@@ -1565,6 +1565,9 @@ void WiFiComponent::disable() {
 #ifdef USE_WIFI_LEASE_CACHE
   this->cancel_timeout(LEASE_RENEW_TIMEOUT_ID);
 #endif
+#ifdef USE_BK72XX
+  this->cancel_timeout(POWER_SAVE_APPLY_TIMEOUT_ID);
+#endif
 #ifdef USE_WIFI_DPP
   this->stop_dpp_listen_();
 #endif
@@ -1900,6 +1903,18 @@ void WiFiComponent::check_connecting_finished(uint32_t now) {
     this->state_ = WIFI_COMPONENT_STATE_STA_CONNECTED;
     // Refresh is_connected() cache; loop()'s refresh ran before this transition.
     this->update_connected_state_();
+
+#ifdef USE_BK72XX
+    // start() applies power save before the interface is up, which Beken ignores.
+    // Wait for the connection to settle, to prevent the extra DTIM request from hanging the Beken WiFi stack.
+    if (this->power_save_ != WIFI_POWER_SAVE_NONE) {
+      this->set_timeout(POWER_SAVE_APPLY_TIMEOUT_ID, 5000, [this]() {
+        if (this->is_connected() && !this->wifi_apply_power_save_()) {
+          ESP_LOGV(TAG, "Setting Power Save Option failed");
+        }
+      });
+    }
+#endif
     this->num_retried_ = 0;
     this->print_connect_params_();
 
