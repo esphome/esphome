@@ -482,6 +482,10 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   if (this->is_failed())
     return false;
 
+  // Accel, gyro, sensortime, event, int_status, step_counter_out,
+  // orient_act/wr_gest_act, internal_status, then temperature: 0x0C to 0x23
+  static constexpr uint8_t REG_READ_LEN = BMI270_REG_TEMP_MSB - BMI270_REG_DATA_8 + 1;
+
   //  Accelerometer: registers 0x0C-0x11 (6 bytes: x_lsb, x_msb, y_lsb, y_msb, z_lsb, z_msb)
   // When the magnetometer is active, the 8 aux data bytes (0x04-0x0B) sit directly before
   // the accel data, so one burst read from AUX_X_LSB fetches both.
