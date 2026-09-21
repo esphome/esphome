@@ -8,6 +8,7 @@
 #ifdef USE_BMI270_BMM150
 #include "bmm150_aux.h"
 #endif
+#include <array>
 
 namespace esphome::bmi270 {
 
@@ -31,6 +32,53 @@ static constexpr uint8_t BMI270_REG_ACC_CONF = 0x40;
 static constexpr uint8_t BMI270_REG_ACC_RANGE = 0x41;
 static constexpr uint8_t BMI270_REG_GYR_CONF = 0x42;
 static constexpr uint8_t BMI270_REG_GYR_RANGE = 0x43;
+
+static const uint8_t BMI270_REG_INT1_IO_CTRL = 0x53;
+static const uint8_t BMI270_REG_INT2_IO_CTRL = 0x54;
+static const uint8_t BMI270_REG_INT_LATCH = 0x55;
+static const uint8_t BMI270_REG_INT1_MAP_FEAT = 0x56;
+static const uint8_t BMI270_REG_INT2_MAP_FEAT = 0x57;
+static const uint8_t BMI270_REG_INT_MAP_DATA = 0x58;
+
+// Advanced features registers
+static const uint8_t BMI270_REG_FEAT_PAGE = 0x2F;
+static const uint8_t BMI270_REG_FEATURES = 0x30;
+
+#ifdef USE_BMI270_LEGACY_CONFIG
+// Page 1
+static const uint8_t BMI270_PAGE_ANYMO = 0x01;
+static const uint8_t BMI270_REG_ANYMO_1 = 0x36;
+static const uint8_t BMI270_REG_ANYMO_2 = 0x38;
+static const uint8_t BMI270_PAGE_NOMO = 0x01;
+static const uint8_t BMI270_REG_NOMO_1 = 0x3A;
+static const uint8_t BMI270_REG_NOMO_2 = 0x3C;
+// Page 3
+static const uint8_t BMI270_PAGE_SIGMO = 0x03;
+static const uint8_t BMI270_REG_SIGMO_1 = 0x34;
+static const uint8_t BMI270_REG_SIGMO_2 = 0x3E;
+// Page 5
+static const uint8_t BMI270_PAGE_TAP_1_4 = 0x05;
+static const uint8_t BMI270_REG_TAP_1 = 0x30;
+static const uint8_t BMI270_REG_TAP_2 = 0x34;
+static const uint8_t BMI270_REG_TAP_3 = 0x36;
+static const uint8_t BMI270_REG_TAP_4 = 0x3E;
+// Page 6
+static const uint8_t BMI270_PAGE_TAP_5_6 = 0x06;
+static const uint8_t BMI270_REG_TAP_5 = 0x30;
+static const uint8_t BMI270_REG_TAP_6 = 0x34;
+#else
+// Page 1
+static const uint8_t BMI270_PAGE_ANYMO = 0x01;
+static const uint8_t BMI270_REG_ANYMO_1 = 0x3C;
+static const uint8_t BMI270_REG_ANYMO_2 = 0x3E;
+// Page 2
+static const uint8_t BMI270_PAGE_NOMO = 0x02;
+static const uint8_t BMI270_REG_NOMO_1 = 0x30;
+static const uint8_t BMI270_REG_NOMO_2 = 0x32;
+static const uint8_t BMI270_PAGE_SIGMO = 0x02;
+static const uint8_t BMI270_REG_SIGMO_1 = 0x34;
+static const uint8_t BMI270_REG_SIGMO_2 = 0x3E;
+#endif
 
 static constexpr uint8_t BMI270_CHIP_ID_VALUE = 0x24;
 
@@ -71,6 +119,22 @@ static constexpr uint8_t BMI270_AUX_IF_CONF_MANUAL_EN = 0x80;
 static constexpr uint8_t BMI270_AUX_IF_CONF_FCU_WRITE_EN = 0x40;
 static constexpr uint8_t BMI270_AUX_IF_CONF_MAN_RD_BURST_8 = 0x0C;  // bits 3:2 = 3
 static constexpr uint8_t BMI270_AUX_IF_CONF_RD_BURST_8 = 0x03;      // bits 1:0 = 3
+// Any motion values
+static constexpr uint8_t BMI270_ANYMO_1_AXIS_X = 0x1 << 13;
+static constexpr uint8_t BMI270_ANYMO_1_AXIS_Y = 0x1 << 14;
+static constexpr uint8_t BMI270_ANYMO_1_AXIS_Z = 0x1 << 15;
+static constexpr uint8_t BMI270_ANYMO_1_ALL_AXES =
+  BMI270_ANYMO_1_AXIS_X | BMI270_ANYMO_1_AXIS_Y | BMI270_ANYMO_1_AXIS_Z;
+static constexpr uint8_t BMI270_ANYMO_2_EN = 0x1 << 15;
+// No motion values
+static constexpr uint8_t BMI270_NOMO_1_AXIS_X = 0x1 << 13;
+static constexpr uint8_t BMI270_NOMO_1_AXIS_Y = 0x1 << 14;
+static constexpr uint8_t BMI270_NOMO_1_AXIS_Z = 0x1 << 15;
+static constexpr uint8_t BMI270_NOMO_1_ALL_AXES =
+  BMI270_NOMO_1_AXIS_X | BMI270_NOMO_1_AXIS_Y | BMI270_NOMO_1_AXIS_Z;
+static constexpr uint8_t BMI270_NOMO_2_EN = 0x1 << 15;
+// Significant motion values
+static constexpr uint8_t BMI270_SIGMO_2_EN = 0x1;
 
 // AUX_X_LSB..AUX_R_MSB (8 bytes) sit directly before the accel data, so one burst can read both.
 static constexpr uint8_t BMI270_AUX_DATA_LEN = 8;
@@ -122,6 +186,34 @@ enum BMI270AuxDevice : uint8_t {
 };
 #endif
 
+#ifdef USE_BMI270_LEGACY_CONFIG
+// Tap axes options
+enum BMI270TapAxes : uint8_t {
+  BMI270_TAP_AXIS_X = 0x00,
+  BMI270_TAP_AXIS_Y = 0x01,
+  BMI270_TAP_AXIS_Z = 0x02,
+};
+#endif
+
+// Interrupts options
+enum BMI270Interrupts : uint8_t {
+  BMI270_INTERRUPT_NONE = 0, // The default value of a std::array entry is 0
+  BMI270_INTERRUPT_SIGMOTION,
+  BMI270_INTERRUPT_STEP_COUNTER,
+  BMI270_INTERRUPT_NOMOTION,
+  BMI270_INTERRUPT_ANYMOTION,
+#ifdef USE_BMI270_LEGACY_CONFIG
+  BMI270_INTERRUPT_HIGH_LOW_G,
+  BMI270_INTERRUPT_TAP,
+  BMI270_INTERRUPT_FLAT,
+  BMI270_INTERRUPT_ORIENTATION,
+#else
+  BMI270_INTERRUPT_STEP_ACTIVITY,
+  BMI270_INTERRUPT_WRIST_WEAR,
+  BMI270_INTERRUPT_WRIST_GESTURE,
+#endif
+};
+
 class BMI270Component final : public motion::MotionComponent, public i2c::I2CDevice {
  public:
   void setup() override;
@@ -134,10 +226,33 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_power_save_enabled(bool p) { this->power_save_enabled_ = p; };
   void set_fifo_self_wakeup(bool w) { this->fifo_self_wakeup_ = w; };
   void set_use_fahrenheit(bool f) { this->use_fahrenheit_ = f; };
+  void set_anymotion_duration(uint32_t d);
+  void set_anymotion_threshold(uint16_t t);
+  void set_nomotion_duration(uint32_t d);
+  void set_nomotion_threshold(uint16_t t);
+  void set_sigmotion_duration(uint32_t d);
+#ifdef USE_BMI270_LEGACY_CONFIG
+  void set_tap_threshold(uint16_t t);
+  void set_max_delay_between_taps(uint32_t d);
+  void set_min_delay_between_taps(uint32_t d);
+  void set_multi_tap_debounce(bool d) { this->multi_tap_debounce_ = d; }
+  void set_tap_axis(BMI270TapAxes a) { this->tap_axis_ = a; }
+#endif
+  void set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_ints, std::array<BMI270Interrupts, 11> pin2_ints);
+
 #ifdef USE_BMI270_BMM150
   void set_aux_device(BMI270AuxDevice device) { this->aux_device_ = device; }
   void set_aux_device_address(uint8_t address) { this->aux_device_address_ = address; }
   HUB_PUBLISHER(magnetometer, const bmm150::BMM150Data &)
+#endif
+
+  template<typename F> void add_any_motion_listener(F &&cb) { this->anymotion_callback_.add(std::forward<F>(cb)); }
+  template<typename F> void add_no_motion_listener(F &&cb) { this->nomotion_callback_.add(std::forward<F>(cb)); }
+  template<typename F> void add_significant_motion_listener(F &&cb) { this->sigmotion_callback_.add(std::forward<F>(cb)); }
+#ifdef USE_BMI270_LEGACY_CONFIG
+  template<typename F> void add_single_tap_listener(F &&cb) { this->single_tap_callback_.add(std::forward<F>(cb)); }
+  template<typename F> void add_double_tap_listener(F &&cb) { this->double_tap_callback_.add(std::forward<F>(cb)); }
+  template<typename F> void add_triple_tap_listener(F &&cb) { this->triple_tap_callback_.add(std::forward<F>(cb)); }
 #endif
 
  protected:
@@ -152,6 +267,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   bool read_aux_block_(uint8_t reg, uint8_t *buf);
   bool write_aux_register_(uint8_t reg, uint8_t value);
 #endif
+  bool set_features_page(uint8_t page);
 
   BMI270AccelRange accel_range_{BMI270_ACCEL_RANGE_4G};
   BMI270AccelODR accel_odr_{BMI270_ACCEL_ODR_100};
@@ -160,11 +276,34 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   bool power_save_enabled_{false};
   bool fifo_self_wakeup_{true};
   bool use_fahrenheit_{false};
+  uint16_t anymotion_duration_{5};
+  uint16_t anymotion_threshold_{0xAA};
+  uint16_t nomotion_duration_{5};
+  uint16_t nomotion_threshold_{0x90};
+  uint16_t sigmotion_duration_{250};
+#ifdef USE_BMI270_LEGACY_CONFIG
+  uint16_t tap_threshold_{9};
+  uint16_t max_delay_between_taps_{130};
+  uint16_t min_delay_between_taps_{80};
+  bool multi_tap_debounce_{false};
+  BMI270TapAxes tap_axis_{BMI270_TAP_AXIS_Z};
+#endif
+  uint8_t pins_interrupts_[2]{0xF, 0x0};
+
 #ifdef USE_BMI270_BMM150
   bmm150::BMM150Trim mag_trim_{};
   BMI270AuxDevice aux_device_{BMI270_AUX_DEVICE_NONE};
   uint8_t aux_device_address_{bmm150::BMM150_DEFAULT_I2C_ADDRESS};
   bool magnetometer_ready_{false};
+#endif
+
+  LazyCallbackManager<void(bool)> anymotion_callback_{};
+  LazyCallbackManager<void(bool)> nomotion_callback_{};
+  LazyCallbackManager<void(bool)> sigmotion_callback_{};
+#ifdef USE_BMI270_LEGACY_CONFIG
+  LazyCallbackManager<void(bool)> single_tap_callback_{};
+  LazyCallbackManager<void(bool)> double_tap_callback_{};
+  LazyCallbackManager<void(bool)> triple_tap_callback_{};
 #endif
 };
 
