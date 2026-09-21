@@ -16,12 +16,16 @@ DEPENDENCIES = ["i2c"]
 
 CONF_AUX_ADDRESS = "aux_address"
 CONF_AUX_DEVICE = "aux_device"
+CONF_POWER_SAVE_ENABLED = "power_save_enabled"
+CONF_FIFO_SELF_WAKEUP = "fifo_self_wakeup"
 
 # to_code skips the setters at these values, so each must match its member default in bmi270.h
 DEFAULT_ACCELEROMETER_RANGE = "4G"
 DEFAULT_ACCELEROMETER_ODR = "100HZ"
 DEFAULT_GYROSCOPE_RANGE = "2000DPS"
 DEFAULT_GYROSCOPE_ODR = "200HZ"
+DEFAULT_POWER_SAVE_ENABLED = False
+DEFAULT_FIFO_SELF_WAKEUP = True
 # The BMM150's fixed address
 DEFAULT_AUX_ADDRESS = 0x10
 
@@ -85,6 +89,8 @@ CONFIG_SCHEMA = (
                 "NONE", "BMM150", upper=True
             ),
             cv.Optional(CONF_AUX_ADDRESS, default=DEFAULT_AUX_ADDRESS): cv.i2c_address,
+            cv.Optional(CONF_POWER_SAVE_ENABLED, default=DEFAULT_POWER_SAVE_ENABLED): cv.boolean,
+            cv.Optional(CONF_FIFO_SELF_WAKEUP, default=DEFAULT_FIFO_SELF_WAKEUP): cv.boolean,
         }
     )
     .extend(i2c.i2c_device_schema(0x68))
@@ -101,6 +107,9 @@ async def to_code(config: ConfigType) -> None:
         (CONF_ACCELEROMETER_ODR, DEFAULT_ACCELEROMETER_ODR, var.set_accel_odr),
         (CONF_GYROSCOPE_RANGE, DEFAULT_GYROSCOPE_RANGE, var.set_gyro_range),
         (CONF_GYROSCOPE_ODR, DEFAULT_GYROSCOPE_ODR, var.set_gyro_odr),
+        (CONF_POWER_SAVE_ENABLED, DEFAULT_POWER_SAVE_ENABLED, var.set_power_save_enabled),
+        (CONF_FIFO_SELF_WAKEUP, DEFAULT_FIFO_SELF_WAKEUP, var.set_fifo_self_wakeup),
+    ),
     ):
         if config[key] != default:
             cg.add(setter(config[key]))

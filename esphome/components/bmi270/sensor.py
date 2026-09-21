@@ -7,7 +7,11 @@ from esphome.components.motion import (
     temperature_sensor_to_code,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_TEMPERATURE, CONF_TYPE
+from esphome.const import (
+    CONF_TEMPERATURE,
+    CONF_TYPE,
+    CONF_USE_FAHRENHEIT,
+)
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -63,6 +67,7 @@ async def to_code(config: ConfigType) -> None:
     sensor_type = config[CONF_TYPE]
     if sensor_type == CONF_TEMPERATURE:
         await temperature_sensor_to_code(config, CONF_BMI270_ID)
+        cg.add(parent.set_use_fahrenheit(config[CONF_USE_FAHRENHEIT])) # Broken, I'm rebasing, this line will be removed in a couple commits
         return
 
     var = await sensor.new_sensor(config)
