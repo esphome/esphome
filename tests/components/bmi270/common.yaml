@@ -2,6 +2,7 @@ sensor:
   - platform: bmi270
     bmi270_id: bmi270_motion
     name: "BMI270 Temperature"
+    use_fahrenheit: false
 
   - platform: bmi270
     bmi270_id: bmi270_motion
@@ -80,10 +81,51 @@ motion:
     gyroscope_range: 1000DPS
     gyroscope_odr: 400HZ
     aux_device: BMM150
+
     axis_map:
       x: y
       y: x
       z: -z
+
+    power_save_enabled: false
+    fifo_self_wakeup: true
+    use_legacy_config: false
+
+    # Advanced features
+    # Anymotion
+    anymotion_duration: 100ms
+    anymotion_threshold: 83 # 0-1000mg (1000mg is Earth's gravity)
+
+    # Nomotion
+    nomotion_duration: 100ms
+    nomotion_threshold: 70 # 0-1000mg (1000mg is Earth's gravity)
+
+    # Significant motion
+    sigmotion_duration: 5000ms
+
+    # Legacy config only advanced features
+    # Single/double/triple tap
+    tap_threshold: 9 # 0-65535, Recommended: 0-15, 1 unit = 78.125mg (milligram)
+    max_delay_between_taps: 650
+    min_delay_between_taps: 400
+    multi_tap_debounce: False
+
+    # The interrupt pins for advanced features.
+    # A dictionary where the key is the advanced feature and the value is a list of pins
+    # Advanced features (keys):
+    #   (Any config): sigmotion, step_counter, nomotion, anymotion
+    #   (Non-legacy config): step_activity, wrist_wear, wrist_gesture
+    #   (Legacy config): high_low_g, tap, flat, orientation
+    # Pins (values): pin1, pin2
+    interrupts:
+      anymotion: pin1
+      nomotion: pin2
+      sigmotion: [pin1, pin2] # list, short-form
+      single_tap: # list, long-form
+        - pin1
+        - pin2
+      double_tap:
+        - pin2
 
 button:
   - platform: template
