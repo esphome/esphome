@@ -113,7 +113,7 @@ void BMI270Component::setup() {
   // Configure advanced features.
   // The accelerometer needs to be enabled before this,
   // if not, the advanced features won't enable properly.
-  if (!this->anymotion_callback_.empty()) {
+  if (!this->any_motion_callback_.empty()) {
     if (!this->setup_check(!set_features_page(BMI270_PAGE_ANYMO)))
       return;
 
@@ -128,7 +128,7 @@ void BMI270Component::setup() {
       return;
   }
 
-  if (!this->nomotion_callback_.empty()) {
+  if (!this->no_motion_callback_.empty()) {
     if (!this->setup_check(!set_features_page(BMI270_PAGE_NOMO)))
       return;
 
@@ -141,12 +141,12 @@ void BMI270Component::setup() {
     if (!this->setup_check(!this->write_bytes(BMI270_REG_NOMO_2, reinterpret_cast<const uint8_t*>(&nomo_2_data), 2)))
       return;
   }
-  if (!this->sigmotion_callback_.empty()) {
+  if (!this->significant_motion_callback_.empty()) {
     if (!this->setup_check(!set_features_page(BMI270_PAGE_SIGMO)))
       return;
 
     // Set duration
-    uint16_t sigmo_1_data = this->sigmotion_duration_;
+    uint16_t sigmo_1_data = this->significant_motion_duration_;
     if (!this->setup_check(!this->write_bytes(BMI270_REG_SIGMO_1, reinterpret_cast<const uint8_t*>(&sigmo_1_data), 2)))
       return;
     // Enable significant motion (SIGMO), and assign output to bit 0 of INT_STATUS_0
@@ -338,48 +338,48 @@ void BMI270Component::dump_config() {
   MotionComponent::dump_config();
 }
 
-void BMI270Component::set_anymotion_duration(uint32_t d) {
+void BMI270Component::set_any_motion_duration(uint32_t d) {
   // Register is 13 bits, max value should be 8191 * 20
   const uint32_t max_value = 8191 * 20;
   if (d % 20 != 0 || d > max_value) {
-    ESP_LOGE(TAG, "anymotion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
+    ESP_LOGE(TAG, "any_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
     return;
   }
-  this->anymotion_duration_ = static_cast<uint16_t>(d / 20);
+  this->any_motion_duration_ = static_cast<uint16_t>(d / 20);
 }
-void BMI270Component::set_anymotion_threshold(uint16_t t) {
+void BMI270Component::set_any_motion_threshold(uint16_t t) {
   if (t > 1000) {
-    ESP_LOGE(TAG, "anymotion_threshold must be between 0mg and 1000mg, received %umg", t);
+    ESP_LOGE(TAG, "any_motion_threshold must be between 0 and 1000 milligravity, received %u milligravity", t);
     return;
   }
-  // Register is 11 bits (0-2047), represents 0-1000mg, transpose and round to the nearest unit
-  this->anymotion_threshold_ = static_cast<uint16_t>((static_cast<uint32_t>(t) * 2047 + 500) / 1000);
+  // Register is 11 bits (0-2047), represents 0-1000 milligravity, transpose and round to the nearest unit
+  this->any_motion_threshold_ = static_cast<uint16_t>((static_cast<uint32_t>(t) * 2047 + 500) / 1000);
 }
-void BMI270Component::set_nomotion_duration(uint32_t d) {
+void BMI270Component::set_no_motion_duration(uint32_t d) {
   // Register is 13 bits, max value should be 8191 * 20
   const uint32_t max_value = 8191 * 20;
   if (d % 20 != 0 || d > max_value) {
-    ESP_LOGE(TAG, "nomotion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
+    ESP_LOGE(TAG, "no_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
     return;
   }
-  this->nomotion_duration_ = static_cast<uint16_t>(d / 20);
+  this->no_motion_duration_ = static_cast<uint16_t>(d / 20);
 }
-void BMI270Component::set_nomotion_threshold(uint16_t t) {
+void BMI270Component::set_no_motion_threshold(uint16_t t) {
   if (t > 1000) {
-    ESP_LOGE(TAG, "nomotion_threshold must be between 0mg and 1000mg, received %umg", t);
+    ESP_LOGE(TAG, "no_motion_threshold must be between 0 and 1000 milligravity, received %u milligravity", t);
     return;
   }
-  // Register is 11 bits (0-2047), represents 0-1000mg, transpose and round to the nearest unit
-  this->nomotion_threshold_ = static_cast<uint16_t>((static_cast<uint32_t>(t) * 2047 + 500) / 1000);
+  // Register is 11 bits (0-2047), represents 0-1000 milligravity, transpose and round to the nearest unit
+  this->no_motion_threshold_ = static_cast<uint16_t>((static_cast<uint32_t>(t) * 2047 + 500) / 1000);
 }
-void BMI270Component::set_sigmotion_duration(uint32_t d) {
+void BMI270Component::set_significant_motion_duration(uint32_t d) {
   // Register is 13 bits, max value should be 8191 * 20
   const uint32_t max_value = 8191 * 20;
   if (d % 20 != 0 || d  > max_value) {
-    ESP_LOGE(TAG, "sigmotion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
+    ESP_LOGE(TAG, "significant_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
     return;
   }
-  this->sigmotion_duration_ = static_cast<uint16_t>(d / 20);
+  this->significant_motion_duration_ = static_cast<uint16_t>(d / 20);
 }
 void BMI270Component::set_tap_threshold(uint16_t t) {
   const uint16_t max_value = UINT16_MAX;
@@ -431,16 +431,16 @@ void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_
       uint8_t bit;
       switch (interrupt) {
         // These apply to both legacy and non-legacy configs
-        case BMI270_INTERRUPT_SIGMOTION:
+        case BMI270_INTERRUPT_SIGNIFICANT_MOTION:
           bit = 0;
           break;
         case BMI270_INTERRUPT_STEP_COUNTER:
           bit = 1;
           break;
-        case BMI270_INTERRUPT_NOMOTION:
+        case BMI270_INTERRUPT_NO_MOTION:
           bit = 5;
           break;
-        case BMI270_INTERRUPT_ANYMOTION:
+        case BMI270_INTERRUPT_ANY_MOTION:
           bit = 6;
           break;
 #ifdef USE_BMI270_LEGACY_CONFIG
@@ -550,8 +550,8 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   static constexpr uint8_t INT_STATUS_0_OFFS = BMI270_REG_INT_STATUS_0 - BMI270_REG_DATA_0;
   uint8_t int_status_0 = raw_data[INT_STATUS_0_OFFS]; // Interrupt status 0
 
-  if (!this->sigmotion_callback_.empty())
-    this->sigmotion_callback_.call(bool(int_status_0 & (1 << 0)));
+  if (!this->significant_motion_callback_.empty())
+    this->significant_motion_callback_.call(bool(int_status_0 & (1 << 0)));
   // Not implemented yet (binary sensor examples):
   // if (!this->step_counter_callback_.empty()) {
   //   this->step_counter_callback_.call(bool(int_status_0 & (1 << 1)));
@@ -586,10 +586,10 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   //   this->wrist_gesture_callback_.call(bool(int_status_0 & (1 << 4)));
   // }
 #endif
-  if (!this->nomotion_callback_.empty())
-    this->nomotion_callback_.call(bool(int_status_0 & (1 << 5)));
-  if (!this->anymotion_callback_.empty())
-    this->anymotion_callback_.call(bool(int_status_0 & (1 << 6)));
+  if (!this->no_motion_callback_.empty())
+    this->no_motion_callback_.call(bool(int_status_0 & (1 << 5)));
+  if (!this->any_motion_callback_.empty())
+    this->any_motion_callback_.call(bool(int_status_0 & (1 << 6)));
   return true;
 }
 

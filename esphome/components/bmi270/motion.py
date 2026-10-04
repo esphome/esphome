@@ -35,11 +35,11 @@ DEFAULT_USE_LEGACY = False
 DEFAULT_POWER_SAVE_ENABLED = False
 DEFAULT_FIFO_SELF_WAKEUP = True
 # Advanced features defaults
-DEFAULT_ANYMO_DURATION = "100ms"
-DEFAULT_ANYMO_THRESHOLD = 83
-DEFAULT_NOMO_DURATION = "100ms"
-DEFAULT_NOMO_THRESHOLD = 70
-DEFAULT_SIGMO_DURATION = "5000ms"
+DEFAULT_ANY_MOTION_DURATION = "100ms"
+DEFAULT_ANY_MOTION_THRESHOLD = 83
+DEFAULT_NO_MOTION_DURATION = "100ms"
+DEFAULT_NO_MOTION_THRESHOLD = 70
+DEFAULT_SIGNIFICANT_MOTION_DURATION = "5000ms"
 DEFAULT_TAP_THRESHOLD = 9
 DEFAULT_MAX_DELAY_BETWEEN_TAPS = "650ms"
 DEFAULT_MIN_DELAY_BETWEEN_TAPS = "400ms"
@@ -88,11 +88,11 @@ GYRO_ODR_OPTIONS = {
 }
 
 # Motion binary sensors
-CONF_ANYMO_DURATION = "anymotion_duration"
-CONF_ANYMO_THRESHOLD = "anymotion_threshold"
-CONF_NOMO_DURATION = "nomotion_duration"
-CONF_NOMO_THRESHOLD = "nomotion_threshold"
-CONF_SIGMO_DURATION = "sigmotion_duration"
+CONF_ANY_MOTION_DURATION = "any_motion_duration"
+CONF_ANY_MOTION_THRESHOLD = "any_motion_threshold"
+CONF_NO_MOTION_DURATION = "no_motion_duration"
+CONF_NO_MOTION_THRESHOLD = "no_motion_threshold"
+CONF_SIGNIFICANT_MOTION_DURATION = "significant_motion_duration"
 
 # Tap
 BMI270TapAxes = bmi270_ns.enum("BMI270TapAxes")
@@ -113,10 +113,10 @@ CONF_PIN1 = "pin1"
 CONF_PIN2 = "pin2"
 BMI270Interrupts = bmi270_ns.enum("BMI270Interrupts")
 INTERRUPTS = {
-    "sigmotion": BMI270Interrupts.BMI270_INTERRUPT_SIGMOTION,
+    "significant_motion": BMI270Interrupts.BMI270_INTERRUPT_SIGNIFICANT_MOTION,
     "step_counter": BMI270Interrupts.BMI270_INTERRUPT_STEP_COUNTER,
-    "nomotion": BMI270Interrupts.BMI270_INTERRUPT_NOMOTION,
-    "anymotion": BMI270Interrupts.BMI270_INTERRUPT_ANYMOTION,
+    "no_motion": BMI270Interrupts.BMI270_INTERRUPT_NO_MOTION,
+    "any_motion": BMI270Interrupts.BMI270_INTERRUPT_ANY_MOTION,
 }
 INTERRUPTS_LEGACY = {
     "high_low_g": BMI270Interrupts.BMI270_INTERRUPT_HIGH_LOW_G,
@@ -154,23 +154,23 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_POWER_SAVE_ENABLED, default=DEFAULT_POWER_SAVE_ENABLED): cv.boolean,
             cv.Optional(CONF_FIFO_SELF_WAKEUP, default=DEFAULT_FIFO_SELF_WAKEUP): cv.boolean,
             # Advanced features config
-            cv.Optional(CONF_ANYMO_DURATION, default=DEFAULT_ANYMO_DURATION): cv.All(
+            cv.Optional(CONF_ANY_MOTION_DURATION, default=DEFAULT_ANY_MOTION_DURATION): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(
                     min=cv.TimePeriod(milliseconds=0),
                     max=cv.TimePeriod(milliseconds=163820),
                 ),
             ),
-            cv.Optional(CONF_ANYMO_THRESHOLD, default=DEFAULT_ANYMO_THRESHOLD): cv.int_range(0, 1000),
-            cv.Optional(CONF_NOMO_DURATION, default=DEFAULT_NOMO_DURATION): cv.All(
+            cv.Optional(CONF_ANY_MOTION_THRESHOLD, default=DEFAULT_ANY_MOTION_THRESHOLD): cv.int_range(0, 1000),
+            cv.Optional(CONF_NO_MOTION_DURATION, default=DEFAULT_NO_MOTION_DURATION): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(
                     min=cv.TimePeriod(milliseconds=0),
                     max=cv.TimePeriod(milliseconds=163820),
                 ),
             ),
-            cv.Optional(CONF_NOMO_THRESHOLD, default=DEFAULT_NOMO_THRESHOLD): cv.int_range(0, 1000),
-            cv.Optional(CONF_SIGMO_DURATION, default=DEFAULT_SIGMO_DURATION): cv.All(
+            cv.Optional(CONF_NO_MOTION_THRESHOLD, default=DEFAULT_NO_MOTION_THRESHOLD): cv.int_range(0, 1000),
+            cv.Optional(CONF_SIGNIFICANT_MOTION_DURATION, default=DEFAULT_SIGNIFICANT_MOTION_DURATION): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(
                     min=cv.TimePeriod(milliseconds=0),
@@ -206,17 +206,17 @@ CONFIG_SCHEMA = (
 )
 
 def _final_validate(config: dict) -> None:
-    if config[CONF_ANYMO_DURATION].total_milliseconds % 20:
+    if config[CONF_ANY_MOTION_DURATION].total_milliseconds % 20:
         raise cv.Invalid(
-            f"{CONF_ANYMO_DURATION} must be divisible by 20ms", path=[CONF_ANYMO_DURATION]
+            f"{CONF_ANY_MOTION_DURATION} must be divisible by 20ms", path=[CONF_ANY_MOTION_DURATION]
         )
-    if config[CONF_NOMO_DURATION].total_milliseconds % 20:
+    if config[CONF_NO_MOTION_DURATION].total_milliseconds % 20:
         raise cv.Invalid(
-            f"{CONF_NOMO_DURATION} must be divisible by 20ms", path=[CONF_NOMO_DURATION]
+            f"{CONF_NO_MOTION_DURATION} must be divisible by 20ms", path=[CONF_NO_MOTION_DURATION]
         )
-    if config[CONF_SIGMO_DURATION].total_milliseconds % 20:
+    if config[CONF_SIGNIFICANT_MOTION_DURATION].total_milliseconds % 20:
         raise cv.Invalid(
-            f"{CONF_SIGMO_DURATION} must be divisible by 20ms", path=[CONF_SIGMO_DURATION]
+            f"{CONF_SIGNIFICANT_MOTION_DURATION} must be divisible by 20ms", path=[CONF_SIGNIFICANT_MOTION_DURATION]
         )
     if config[CONF_MAX_DELAY_BETWEEN_TAPS].total_milliseconds % 5:
         raise cv.Invalid(
@@ -248,11 +248,11 @@ async def to_code(config: ConfigType) -> None:
         (CONF_USE_LEGACY, DEFAULT_USE_LEGACY, var.set_use_legacy),
         (CONF_POWER_SAVE_ENABLED, DEFAULT_POWER_SAVE_ENABLED, var.set_power_save_enabled),
         (CONF_FIFO_SELF_WAKEUP, DEFAULT_FIFO_SELF_WAKEUP, var.set_fifo_self_wakeup),
-        (CONF_ANYMO_DURATION, DEFAULT_ANYMO_DURATION, var.set_anymo_duration),
-        (CONF_ANYMO_THRESHOLD, DEFAULT_ANYMO_THRESHOLD, var.set_anymo_threshold),
-        (CONF_NOMO_DURATION, DEFAULT_NOMO_DURATION, var.set_nomo_duration),
-        (CONF_NOMO_THRESHOLD, DEFAULT_NOMO_THRESHOLD, var.set_nomo_threshold),
-        (CONF_SIGMO_DURATION, DEFAULT_SIGMO_DURATION, var.set_sigmo_duration),
+        (CONF_ANY_MOTION_DURATION, DEFAULT_ANY_MOTION_DURATION, var.set_any_motion_duration),
+        (CONF_ANY_MOTION_THRESHOLD, DEFAULT_ANY_MOTION_THRESHOLD, var.set_any_motion_threshold),
+        (CONF_NO_MOTION_DURATION, DEFAULT_NO_MOTION_DURATION, var.set_no_motion_duration),
+        (CONF_NO_MOTION_THRESHOLD, DEFAULT_NO_MOTION_THRESHOLD, var.set_no_motion_threshold),
+        (CONF_SIGNIFICANT_MOTION_DURATION, DEFAULT_SIGNIFICANT_MOTION_DURATION, var.set_significant_motion_duration),
         (CONF_TAP_THRESHOLD, DEFAULT_TAP_THRESHOLD, var.set_tap_threshold),
         (CONF_MAX_DELAY_BETWEEN_TAPS, DEFAULT_MAX_DELAY_BETWEEN_TAPS, var.set_max_delay_between_taps),
         (CONF_MIN_DELAY_BETWEEN_TAPS, DEFAULT_MIN_DELAY_BETWEEN_TAPS, var.set_min_delay_between_taps),
@@ -271,12 +271,12 @@ async def to_code(config: ConfigType) -> None:
         if (address := config[CONF_AUX_ADDRESS]) != DEFAULT_AUX_ADDRESS:
             cg.add(var.set_aux_device_address(address))
 
-    # Motion binary_sensors
-    cg.add(var.set_anymotion_duration(config[CONF_ANYMO_DURATION]))
-    cg.add(var.set_anymotion_threshold(config[CONF_ANYMO_THRESHOLD]))
-    cg.add(var.set_nomotion_duration(config[CONF_NOMO_DURATION]))
-    cg.add(var.set_nomotion_threshold(config[CONF_NOMO_THRESHOLD]))
-    cg.add(var.set_sigmotion_duration(config[CONF_SIGMO_DURATION]))
+    # Any config motion binary sensors
+    cg.add(var.set_any_motion_duration(config[CONF_ANY_MOTION_DURATION]))
+    cg.add(var.set_any_motion_threshold(config[CONF_ANY_MOTION_THRESHOLD]))
+    cg.add(var.set_no_motion_duration(config[CONF_NO_MOTION_DURATION]))
+    cg.add(var.set_no_motion_threshold(config[CONF_NO_MOTION_THRESHOLD]))
+    cg.add(var.set_significant_motion_duration(config[CONF_SIGNIFICANT_MOTION_DURATION]))
 
     if legacy:
         # Tap binary sensors

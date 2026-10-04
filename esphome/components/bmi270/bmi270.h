@@ -198,10 +198,10 @@ enum BMI270TapAxes : uint8_t {
 // Interrupts options
 enum BMI270Interrupts : uint8_t {
   BMI270_INTERRUPT_NONE = 0, // The default value of a std::array entry is 0
-  BMI270_INTERRUPT_SIGMOTION,
+  BMI270_INTERRUPT_SIGNIFICANT_MOTION,
   BMI270_INTERRUPT_STEP_COUNTER,
-  BMI270_INTERRUPT_NOMOTION,
-  BMI270_INTERRUPT_ANYMOTION,
+  BMI270_INTERRUPT_NO_MOTION,
+  BMI270_INTERRUPT_ANY_MOTION,
 #ifdef USE_BMI270_LEGACY_CONFIG
   BMI270_INTERRUPT_HIGH_LOW_G,
   BMI270_INTERRUPT_TAP,
@@ -226,11 +226,11 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_power_save_enabled(bool p) { this->power_save_enabled_ = p; };
   void set_fifo_self_wakeup(bool w) { this->fifo_self_wakeup_ = w; };
   void set_use_fahrenheit(bool f) { this->use_fahrenheit_ = f; };
-  void set_anymotion_duration(uint32_t d);
-  void set_anymotion_threshold(uint16_t t);
-  void set_nomotion_duration(uint32_t d);
-  void set_nomotion_threshold(uint16_t t);
-  void set_sigmotion_duration(uint32_t d);
+  void set_any_motion_duration(uint32_t d);
+  void set_any_motion_threshold(uint16_t t);
+  void set_no_motion_duration(uint32_t d);
+  void set_no_motion_threshold(uint16_t t);
+  void set_significant_motion_duration(uint32_t d);
 #ifdef USE_BMI270_LEGACY_CONFIG
   void set_tap_threshold(uint16_t t);
   void set_max_delay_between_taps(uint32_t d);
@@ -246,9 +246,9 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   HUB_PUBLISHER(magnetometer, const bmm150::BMM150Data &)
 #endif
 
-  template<typename F> void add_any_motion_listener(F &&cb) { this->anymotion_callback_.add(std::forward<F>(cb)); }
-  template<typename F> void add_no_motion_listener(F &&cb) { this->nomotion_callback_.add(std::forward<F>(cb)); }
-  template<typename F> void add_significant_motion_listener(F &&cb) { this->sigmotion_callback_.add(std::forward<F>(cb)); }
+  template<typename F> void add_any_motion_listener(F &&cb) { this->any_motion_callback_.add(std::forward<F>(cb)); }
+  template<typename F> void add_no_motion_listener(F &&cb) { this->no_motion_callback_.add(std::forward<F>(cb)); }
+  template<typename F> void add_significant_motion_listener(F &&cb) { this->significant_motion_callback_.add(std::forward<F>(cb)); }
 #ifdef USE_BMI270_LEGACY_CONFIG
   template<typename F> void add_single_tap_listener(F &&cb) { this->single_tap_callback_.add(std::forward<F>(cb)); }
   template<typename F> void add_double_tap_listener(F &&cb) { this->double_tap_callback_.add(std::forward<F>(cb)); }
@@ -276,11 +276,11 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   bool power_save_enabled_{false};
   bool fifo_self_wakeup_{true};
   bool use_fahrenheit_{false};
-  uint16_t anymotion_duration_{5};
-  uint16_t anymotion_threshold_{0xAA};
-  uint16_t nomotion_duration_{5};
-  uint16_t nomotion_threshold_{0x90};
-  uint16_t sigmotion_duration_{250};
+  uint16_t any_motion_duration_{5};
+  uint16_t any_motion_threshold_{0xAA};
+  uint16_t no_motion_duration_{5};
+  uint16_t no_motion_threshold_{0x90};
+  uint16_t significant_motion_duration_{250};
 #ifdef USE_BMI270_LEGACY_CONFIG
   uint16_t tap_threshold_{9};
   uint16_t max_delay_between_taps_{130};
@@ -297,9 +297,9 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   bool magnetometer_ready_{false};
 #endif
 
-  LazyCallbackManager<void(bool)> anymotion_callback_{};
-  LazyCallbackManager<void(bool)> nomotion_callback_{};
-  LazyCallbackManager<void(bool)> sigmotion_callback_{};
+  LazyCallbackManager<void(bool)> any_motion_callback_{};
+  LazyCallbackManager<void(bool)> no_motion_callback_{};
+  LazyCallbackManager<void(bool)> significant_motion_callback_{};
 #ifdef USE_BMI270_LEGACY_CONFIG
   LazyCallbackManager<void(bool)> single_tap_callback_{};
   LazyCallbackManager<void(bool)> double_tap_callback_{};

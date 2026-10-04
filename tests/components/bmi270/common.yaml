@@ -92,16 +92,16 @@ motion:
     use_legacy_config: false
 
     # Advanced features
-    # Anymotion
-    anymotion_duration: 100ms
-    anymotion_threshold: 83 # 0-1000mg (1000mg is Earth's gravity)
+    # Any motion
+    any_motion_duration: 100ms
+    any_motion_threshold: 83 # 0-1000mg (1000mg is Earth's gravity)
 
-    # Nomotion
-    nomotion_duration: 100ms
-    nomotion_threshold: 70 # 0-1000mg (1000mg is Earth's gravity)
+    # No motion
+    no_motion_duration: 100ms
+    no_motion_threshold: 70 # 0-1000mg (1000mg is Earth's gravity)
 
     # Significant motion
-    sigmotion_duration: 5000ms
+    significant_motion_duration: 5000ms
 
     # Legacy config only advanced features
     # Single/double/triple tap
@@ -113,14 +113,14 @@ motion:
     # The interrupt pins for advanced features.
     # A dictionary where the key is the advanced feature and the value is a list of pins
     # Advanced features (keys):
-    #   (Any config): sigmotion, step_counter, nomotion, anymotion
+    #   (Any config): significant_motion, step_counter, no_motion, any_motion
     #   (Non-legacy config): step_activity, wrist_wear, wrist_gesture
     #   (Legacy config): high_low_g, tap, flat, orientation
     # Pins (values): pin1, pin2
     interrupts:
-      anymotion: pin1
-      nomotion: pin2
-      sigmotion: [pin1, pin2] # list, short-form
+      any_motion: pin1
+      no_motion: pin2
+      significant_motion: [pin1, pin2] # list, short-form
       single_tap: # list, long-form
         - pin1
         - pin2
