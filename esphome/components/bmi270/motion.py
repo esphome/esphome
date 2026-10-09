@@ -279,7 +279,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_significant_motion_duration(config[CONF_SIGNIFICANT_MOTION_DURATION]))
 
     if legacy:
-        # Tap binary sensors
+        # Legacy-only binary sensors
         cg.add(var.set_tap_threshold(config[CONF_TAP_THRESHOLD]))
         cg.add(var.set_max_delay_between_taps(config[CONF_MAX_DELAY_BETWEEN_TAPS]))
         cg.add(var.set_min_delay_between_taps(config[CONF_MIN_DELAY_BETWEEN_TAPS]))
