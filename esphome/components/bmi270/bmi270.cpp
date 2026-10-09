@@ -236,11 +236,11 @@ void BMI270Component::setup() {
     return;
 
   // Active low | Push pull | Output en | Input dis
-  uint8_t int1_io_ctrl_data = (0x0 << 1) | (0x0 << 2) | (0x1 << 3) | (0x0 << 4);
+  uint8_t int1_io_ctrl_data = (0x0 << 1) | (0x0 << 2) | ((this->pins_interrupts_[0] ? 1 : 0) << 3) | (0x0 << 4);
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT1_IO_CTRL, int1_io_ctrl_data)))
     return;
   // Active low | Push pull | Output en | Input dis
-  uint8_t int2_io_ctrl_data = (0x0 << 1) | (0x0 << 2) | (0x1 << 3) | (0x0 << 4);
+  uint8_t int2_io_ctrl_data = (0x0 << 1) | (0x0 << 2) | ((this->pins_interrupts_[1] ? 1 : 0) << 3) | (0x0 << 4);
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
     return;
 
