@@ -94,18 +94,18 @@ motion:
     # Advanced features
     # Any motion
     any_motion_duration: 100ms
-    any_motion_threshold: 83 # 0-1000mg (1000mg is Earth's gravity)
+    any_motion_threshold: 83 # 0-1000 milligravity
 
     # No motion
     no_motion_duration: 100ms
-    no_motion_threshold: 70 # 0-1000mg (1000mg is Earth's gravity)
+    no_motion_threshold: 70 # 0-1000 milligravity
 
     # Significant motion
     significant_motion_duration: 5000ms
 
     # Legacy config only advanced features
     # Single/double/triple tap
-    tap_threshold: 9 # 0-65535, Recommended: 0-15, 1 unit = 78.125mg (milligram)
+    tap_threshold: 9 # 0-65535, Recommended: 0-15, 1 unit = 78.125 milligravity
     max_delay_between_taps: 650
     min_delay_between_taps: 400
     multi_tap_debounce: False

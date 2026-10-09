@@ -386,11 +386,11 @@ void BMI270Component::set_tap_threshold(uint16_t t) {
   const uint8_t recommended_min_value = 0;
   const uint8_t recommended_max_value = 15;
   if (t > max_value) {
-    ESP_LOGE(TAG, "tap_threshold must be between 0mg and %umg, received %umg", max_value, t);
+    ESP_LOGE(TAG, "tap_threshold must be between 0 and %u milligravity, received %u milligravity", max_value, t);
     return;
   }
   if (t < recommended_min_value || t > recommended_max_value) {
-    ESP_LOGW(TAG, "tap_threshold exceeds recommended values. Should be between %umg and %umg, received %umg", recommended_min_value, recommended_max_value, t);
+    ESP_LOGW(TAG, "tap_threshold exceeds recommended values. Should be between %u and %u milligravity, received %u milligravity", recommended_min_value, recommended_max_value, t);
   }
   this->tap_threshold_ = t;
 }
