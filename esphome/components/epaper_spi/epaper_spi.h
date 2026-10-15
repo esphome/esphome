@@ -132,6 +132,8 @@ class EPaperBase : public Display,
 
   bool is_idle_() const;
   void setup_pins_() const;
+  // Called in UPDATE when full_update_requested_ promotes the update to a full refresh.
+  virtual void on_full_update_requested() {}
   virtual bool reset();
   /// The reset pin part of reset(), for a driver that must skip what its parent adds to it
   bool hardware_reset_();
