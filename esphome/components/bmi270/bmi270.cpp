@@ -206,8 +206,8 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   if (this->is_failed())
     return false;
 
-  //  Accelerometer: registers 0x0C–0x11 (6 bytes: x_lsb, x_msb, y_lsb, y_msb, z_lsb, z_msb)
-  // When the magnetometer is active, the 8 aux data bytes (0x04–0x0B) sit directly before
+  //  Accelerometer: registers 0x0C-0x11 (6 bytes: x_lsb, x_msb, y_lsb, y_msb, z_lsb, z_msb)
+  // When the magnetometer is active, the 8 aux data bytes (0x04-0x0B) sit directly before
   // the accel data, so one burst read from AUX_X_LSB fetches both.
 #ifdef USE_BMI270_BMM150
   const bool read_mag = this->magnetometer_ready_ && this->magnetometer_publisher_ != nullptr;
@@ -240,7 +240,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   data.acceleration[motion::Y_AXIS] = encode_value_le<int16_t>(&raw_data[2]) * scale;
   data.acceleration[motion::Z_AXIS] = encode_value_le<int16_t>(&raw_data[4]) * scale;
 
-  // Gyroscope: registers 0x12–0x17 (6 bytes)
+  // Gyroscope: registers 0x12-0x17 (6 bytes)
   // Scale: full-scale range / 2^15
   alignas(4) static constexpr float GYRO_SCALE[] PROGMEM = {
       2000.0f / 32768.0f, 1000.0f / 32768.0f, 500.0f / 32768.0f, 250.0f / 32768.0f, 125.0f / 32768.0f,
@@ -254,7 +254,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
 
 #ifdef USE_MOTION_TEMPERATURE_PUBLISHER
   if (this->temperature_publisher_ != nullptr) {
-    //  Temperature: registers 0x22–0x23
+    //  Temperature: registers 0x22-0x23
     // Formula from datasheet: T[°C] = raw / 512 + 23
     static constexpr uint8_t TEMP_OFFS = BMI270_REG_TEMP_0 - BMI270_REG_DATA_8;
     int16_t raw_t = encode_value_le<int16_t>(&raw_data[TEMP_OFFS]);
