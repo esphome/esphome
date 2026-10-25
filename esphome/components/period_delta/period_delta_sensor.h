@@ -6,7 +6,6 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
-#include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/time.h"
 #include "esphome/components/sensor/sensor.h"

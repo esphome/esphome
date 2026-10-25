@@ -1,6 +1,8 @@
 #include <cmath>
 
 #include "../common.h"
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::period_delta::testing {
 
@@ -124,6 +126,22 @@ TEST_F(PeriodDeltaTest, PreviousReportPublishesOnlyAtTheBoundary) {
   EXPECT_TRUE(std::isnan(delta.state));
 }
 
+TEST_F(PeriodDeltaTest, IntervalTimerEndsThePeriod) {
+  TestablePeriodDeltaSensor delta(&this->source_);
+  // The first run comes within half the interval and the second a whole interval later.
+  delta.set_fixed_interval(100);
+  delta.set_report(PERIOD_DELTA_REPORT_PREVIOUS);
+  delta.set_restore(false);
+  delta.setup();
+
+  delta.process_(10.0f);
+  delta.process_(13.0f);
+  App.scheduler.call(millis());
+  delay(60);  // NOLINT
+  App.scheduler.call(millis());
+  EXPECT_FLOAT_EQ(delta.state, 3.0f);
+}
+
 TEST_F(PeriodDeltaTest, ResetClearsTheRunningPeriod) {
   TestablePeriodDeltaSensor delta(&this->source_);
   delta.set_fixed_interval(60000);
@@ -192,6 +210,23 @@ TEST_F(PeriodDeltaTest, RestoresTheRunningPeriod) {
   EXPECT_FLOAT_EQ(restored.state, 3.0f);
   restored.process_(15.0f);
   EXPECT_FLOAT_EQ(restored.state, 5.0f);
+}
+
+TEST_F(PeriodDeltaTest, RestoresThePreviousPeriodTotal) {
+  {
+    TestablePeriodDeltaSensor delta(&this->source_);
+    delta.set_fixed_interval(60000);
+    delta.set_report(PERIOD_DELTA_REPORT_PREVIOUS);
+    delta.setup();
+    delta.process_(10.0f);
+    delta.process_(14.0f);
+    delta.end_period_(true);
+  }
+  TestablePeriodDeltaSensor restored(&this->source_);
+  restored.set_fixed_interval(60000);
+  restored.set_report(PERIOD_DELTA_REPORT_PREVIOUS);
+  restored.setup();
+  EXPECT_FLOAT_EQ(restored.state, 4.0f);
 }
 
 TEST_F(PeriodDeltaTest, RestoreAfterTheBoundaryEndsThePeriod) {

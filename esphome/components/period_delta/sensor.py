@@ -26,15 +26,15 @@ PeriodDeltaSensor = period_delta_ns.class_(
 )
 
 PeriodDeltaPeriod = period_delta_ns.enum("PeriodDeltaPeriod")
-PERIODS = PeriodDeltaPeriod.options(
+PERIODS: dict[str, cg.MockObj] = PeriodDeltaPeriod.options(
     "hourly", "daily", "weekly", "monthly", "yearly", prefix="PERIOD_DELTA_PERIOD_"
 )
 PeriodDeltaReport = period_delta_ns.enum("PeriodDeltaReport")
-REPORTS = PeriodDeltaReport.options(
+REPORTS: dict[str, cg.MockObj] = PeriodDeltaReport.options(
     "current", "previous", prefix="PERIOD_DELTA_REPORT_"
 )
 
-BASE_SCHEMA = (
+BASE_SCHEMA: cv.Schema = (
     sensor.sensor_schema(PeriodDeltaSensor)
     .extend(
         {
@@ -46,14 +46,14 @@ BASE_SCHEMA = (
     .extend(cv.COMPONENT_SCHEMA)
 )
 
-PERIOD_SCHEMA = BASE_SCHEMA.extend(
+PERIOD_SCHEMA: cv.Schema = BASE_SCHEMA.extend(
     {
         cv.GenerateID(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
         cv.Required(CONF_PERIOD): cv.enum(PERIODS, lower=True),
     }
 )
 
-INTERVAL_SCHEMA = BASE_SCHEMA.extend(
+INTERVAL_SCHEMA: cv.Schema = BASE_SCHEMA.extend(
     {
         cv.Required(CONF_INTERVAL): cv.All(
             cv.positive_time_period_milliseconds,
