@@ -236,11 +236,11 @@ void BMI270Component::setup() {
     return;
 
   // Active low | Push pull | Output en | Input dis
-  uint8_t int1_io_ctrl_data = (0x0 << 1) | (0x0 << 2) | ((this->pins_interrupts_[0] ? 1 : 0) << 3) | (0x0 << 4);
+  uint8_t int1_io_ctrl_data = (0x00 << 1) | (0x00 << 2) | ((this->pins_interrupts_[0] ? 0x01 : 0x00) << 3) | (0x00 << 4);
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT1_IO_CTRL, int1_io_ctrl_data)))
     return;
   // Active low | Push pull | Output en | Input dis
-  uint8_t int2_io_ctrl_data = (0x0 << 1) | (0x0 << 2) | ((this->pins_interrupts_[1] ? 1 : 0) << 3) | (0x0 << 4);
+  uint8_t int2_io_ctrl_data = (0x00 << 1) | (0x00 << 2) | ((this->pins_interrupts_[1] ? 0x01 : 0x00) << 3) | (0x00 << 4);
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
     return;
 
@@ -422,8 +422,8 @@ void BMI270Component::set_min_delay_between_taps(uint32_t d) {
 }
 void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_ints, std::array<BMI270Interrupts, 11> pin2_ints) {
   std::array<BMI270Interrupts, 11> pins_ints[2] = {pin1_ints, pin2_ints};
-  this->pins_interrupts_[0] = 0x0; // Reset
-  this->pins_interrupts_[1] = 0x0; // Reset
+  this->pins_interrupts_[0] = 0x00; // Reset
+  this->pins_interrupts_[1] = 0x00; // Reset
 
   for (int i = 0; i < 2; i++) {
     for (int j = 0; j < pins_ints[i].size(); j++) {
