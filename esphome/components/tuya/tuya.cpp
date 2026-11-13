@@ -29,7 +29,7 @@ void Tuya::dump_datapoints_() {
   }
 }
 
-void Tuya::handle_datapoint_(const TuyaDatapoint &datapoint) {
+void Tuya::handle_datapoint_(const TuyaDatapoint &datapoint, bool republish) {
   // drop update if datapoint is in ignore_mcu_datapoint_update list
   for (auto i : this->ignore_mcu_update_on_datapoints_) {
     if (datapoint.id == i) {
@@ -52,7 +52,7 @@ void Tuya::handle_datapoint_(const TuyaDatapoint &datapoint) {
 
   // Run through listeners
   for (auto &listener : this->listeners_) {
-    if (listener.datapoint_id == datapoint.id)
+    if (listener.datapoint_id == datapoint.id && !(republish && listener.trigger))
       listener.on_datapoint.call(datapoint);
   }
 }
@@ -185,10 +185,11 @@ void Tuya::set_string_datapoint_value_(uint8_t datapoint_id, const char *value, 
   this->send_datapoint_command(datapoint_id, TuyaDatapointType::STRING, reinterpret_cast<const uint8_t *>(value), len);
 }
 
-void Tuya::register_listener_(uint8_t datapoint_id, Callback<void(const TuyaDatapoint &)> func) {
+void Tuya::register_listener_(uint8_t datapoint_id, Callback<void(const TuyaDatapoint &)> func, bool trigger) {
   this->listeners_.push_back(TuyaDatapointListener{
       .datapoint_id = datapoint_id,
       .on_datapoint = func,
+      .trigger = trigger,
   });
 
   // Run through existing datapoints

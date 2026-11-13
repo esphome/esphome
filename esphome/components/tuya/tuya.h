@@ -42,6 +42,8 @@ struct TuyaDatapoint {
 struct TuyaDatapointListener {
   uint8_t datapoint_id;
   Callback<void(const TuyaDatapoint &)> on_datapoint;
+  /// An on_datapoint_update trigger: it runs only for values the MCU reported
+  bool trigger{false};
 };
 
 /// Transport-agnostic Tuya controller. Subclasses implement send_datapoint_command(), feed received datapoints
@@ -61,6 +63,9 @@ class Tuya : public Component {
 #endif
   template<typename F> void register_listener(uint8_t datapoint_id, F &&func) {
     this->register_listener_(datapoint_id, Callback<void(const TuyaDatapoint &)>::create(std::forward<F>(func)));
+  }
+  template<typename F> void register_update_trigger(uint8_t datapoint_id, F &&func) {
+    this->register_listener_(datapoint_id, Callback<void(const TuyaDatapoint &)>::create(std::forward<F>(func)), true);
   }
   void set_raw_datapoint_value(uint8_t datapoint_id, const std::vector<uint8_t> &value);
   void set_boolean_datapoint_value(uint8_t datapoint_id, bool value);
@@ -84,9 +89,9 @@ class Tuya : public Component {
   }
 
  protected:
-  void register_listener_(uint8_t datapoint_id, Callback<void(const TuyaDatapoint &)> func);
-  /// Store a datapoint received from the MCU and notify listeners.
-  void handle_datapoint_(const TuyaDatapoint &datapoint);
+  void register_listener_(uint8_t datapoint_id, Callback<void(const TuyaDatapoint &)> func, bool trigger = false);
+  /// Store a datapoint received from the MCU and notify listeners. A republished value skips the update triggers.
+  void handle_datapoint_(const TuyaDatapoint &datapoint, bool republish = false);
   void mark_initialized_() { this->initialized_callback_.call(); }
   const TuyaDatapoint *get_datapoint_(uint8_t datapoint_id) const;
   void dump_datapoints_();
