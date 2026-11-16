@@ -101,12 +101,18 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_FIXED_DELAY, default="0us"): cv.time_period_range(
                 cv.positive_time_period_microseconds, max="10000us"
             ),
-            cv.Optional(CONF_FORMATS, default=[{"sample_rate": 48000, "bits_per_sample": 16}]): cv.All(
+            cv.Optional(
+                CONF_FORMATS, default=[{"sample_rate": 48000, "bits_per_sample": 16}]
+            ): cv.All(
                 cv.ensure_list(
                     cv.Schema(
                         {
-                            cv.Required(CONF_SAMPLE_RATE): cv.int_range(min=16000, max=192000),
-                            cv.Required(CONF_BITS_PER_SAMPLE): cv.one_of(16, 24, int=True),
+                            cv.Required(CONF_SAMPLE_RATE): cv.int_range(
+                                min=16000, max=192000
+                            ),
+                            cv.Required(CONF_BITS_PER_SAMPLE): cv.one_of(
+                                16, 24, int=True
+                            ),
                         }
                     )
                 ),
