@@ -235,12 +235,20 @@ void BMI270Component::setup() {
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT_MAP_DATA, 0x00)))
     return;
 
-  // Active low | Push pull | Output en | Input dis
-  uint8_t int1_io_ctrl_data = (0x00 << 1) | (0x00 << 2) | ((this->pins_interrupts_[0] ? 0x01 : 0x00) << 3) | (0x00 << 4);
+  // Configure INT pins
+  uint8_t int1_io_ctrl_data = \
+    this->pin1_io_ctrl_level_ ? BMI270_INT_IO_CTRL_ACTIVE_HIGH : BMI270_INT_IO_CTRL_ACTIVE_LOW
+    | this->pin1_io_ctrl_output_mode_ ? BMI270_INT_IO_CTRL_OPEN_DRAIN : BMI270_INT_IO_CTRL_PUSH_PULL
+    | this->pin1_io_ctrl_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : BMI270_INT_IO_CTRL_OUTPUT_DIS
+    | this->pin1_io_ctrl_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : BMI270_INT_IO_CTRL_INPUT_DIS;
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT1_IO_CTRL, int1_io_ctrl_data)))
     return;
-  // Active low | Push pull | Output en | Input dis
-  uint8_t int2_io_ctrl_data = (0x00 << 1) | (0x00 << 2) | ((this->pins_interrupts_[1] ? 0x01 : 0x00) << 3) | (0x00 << 4);
+
+  uint8_t int2_io_ctrl_data = \
+    this->pin2_io_ctrl_level_ ? BMI270_INT_IO_CTRL_ACTIVE_HIGH : BMI270_INT_IO_CTRL_ACTIVE_LOW
+    | this->pin2_io_ctrl_output_mode_ ? BMI270_INT_IO_CTRL_OPEN_DRAIN : BMI270_INT_IO_CTRL_PUSH_PULL
+    | this->pin2_io_ctrl_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : BMI270_INT_IO_CTRL_OUTPUT_DIS
+    | this->pin2_io_ctrl_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : BMI270_INT_IO_CTRL_INPUT_DIS;
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
     return;
 

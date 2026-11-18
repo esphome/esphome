@@ -127,6 +127,11 @@ motion:
       double_tap:
         - pin2
 
+    pin1_level: active_low
+    pin1_output_mode: push_pull
+    pin1_output_enabled: true
+    pin1_input_enabled: false
+
 button:
   - platform: template
     name: Calibrate Motion

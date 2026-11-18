@@ -5,6 +5,7 @@ from esphome.components.const import (
     CONF_ACCELEROMETER_RANGE,
     CONF_GYROSCOPE_ODR,
     CONF_GYROSCOPE_RANGE,
+    CONF_OPEN_DRAIN,
 )
 from esphome.components.motion import motion_schema, new_motion_component
 import esphome.config_validation as cv
@@ -23,6 +24,9 @@ CONF_AUX_DEVICE = "aux_device"
 CONF_USE_LEGACY_CONFIG = "use_legacy_config"
 CONF_POWER_SAVE_ENABLED = "power_save_enabled"
 CONF_FIFO_SELF_WAKEUP = "fifo_self_wakeup"
+CONF_ACTIVE_LOW = "active_low"
+CONF_ACTIVE_HIGH = "active_high"
+CONF_PUSH_PULL = "push_pull"
 
 # to_code skips the setters at these values, so each must match its member default in bmi270.h
 DEFAULT_ACCELEROMETER_RANGE = "4G"
@@ -46,6 +50,14 @@ DEFAULT_MIN_DELAY_BETWEEN_TAPS = "400ms"
 DEFAULT_MULTI_TAP_DEBOUNCE = False
 DEFAULT_TAP_AXIS = "Z"
 DEFAULT_INTERRUPTS = {}
+DEFAULT_PIN1_LEVEL = CONF_ACTIVE_LOW
+DEFAULT_PIN1_OUTPUT_MODE = CONF_PUSH_PULL
+DEFAULT_PIN1_OUTPUT_ENABLED = False
+DEFAULT_PIN1_INPUT_ENABLED = False
+DEFAULT_PIN2_LEVEL = CONF_ACTIVE_LOW
+DEFAULT_PIN2_OUTPUT_MODE = CONF_PUSH_PULL
+DEFAULT_PIN2_OUTPUT_ENABLED = False
+DEFAULT_PIN2_INPUT_ENABLED = False
 
 #  Enum proxies (must match the C++ enum values exactly)
 BMI270AuxDevice = bmi270_ns.enum("BMI270AuxDevice")
@@ -130,6 +142,24 @@ INTERRUPTS_NON_LEGACY = {
     "wrist_gesture": BMI270Interrupts.BMI270_INTERRUPT_WRIST_GESTURE,
 }
 
+CONF_PIN1_LEVEL = "pin1_level"
+CONF_PIN1_OUTPUT_MODE = "pin1_output_mode"
+CONF_PIN1_OUTPUT_ENABLED = "pin1_output_enabled"
+CONF_PIN1_INPUT_ENABLED = "pin1_input_enabled"
+CONF_PIN2_LEVEL = "pin2_level"
+CONF_PIN2_OUTPUT_MODE = "pin2_output_mode"
+CONF_PIN2_OUTPUT_ENABLED = "pin2_output_enabled"
+CONF_PIN2_INPUT_ENABLED = "pin2_input_enabled"
+
+PIN_LEVELS = [
+    CONF_ACTIVE_LOW,
+    CONF_ACTIVE_HIGH,
+]
+PIN_OUTPUT_MODES = [
+    CONF_PUSH_PULL,
+    CONF_OPEN_DRAIN,
+]
+
 CONFIG_SCHEMA = (
     motion_schema(BMI270Component, has_accel=True, has_gyro=True)
     .extend(
@@ -200,6 +230,26 @@ CONFIG_SCHEMA = (
                     upper=False
                 ): cv.ensure_list(cv.Any(CONF_PIN1, CONF_PIN2))
             }),
+            cv.Optional(CONF_PIN1_LEVEL, default=DEFAULT_PIN1_LEVEL): cv.one_of(
+                *PIN_LEVELS,
+                lower=True
+            ),
+            cv.Optional(CONF_PIN1_OUTPUT_MODE, default=DEFAULT_PIN1_OUTPUT_MODE): cv.one_of(
+                *PIN_OUTPUT_MODES,
+                lower=True
+            ),
+            cv.Optional(CONF_PIN1_OUTPUT_ENABLED, default=DEFAULT_PIN1_OUTPUT_ENABLED): cv.boolean,
+            cv.Optional(CONF_PIN1_INPUT_ENABLED, default=DEFAULT_PIN1_INPUT_ENABLED): cv.boolean,
+            cv.Optional(CONF_PIN2_LEVEL, default=DEFAULT_PIN2_LEVEL): cv.one_of(
+                *PIN_LEVELS,
+                lower=True
+            ),
+            cv.Optional(CONF_PIN2_OUTPUT_MODE, default=DEFAULT_PIN2_OUTPUT_MODE): cv.one_of(
+                *PIN_OUTPUT_MODES,
+                lower=True
+            ),
+            cv.Optional(CONF_PIN2_OUTPUT_ENABLED, default=DEFAULT_PIN2_OUTPUT_ENABLED): cv.boolean,
+            cv.Optional(CONF_PIN2_INPUT_ENABLED, default=DEFAULT_PIN2_INPUT_ENABLED): cv.boolean,
         }
     )
     .extend(i2c.i2c_device_schema(0x68))
@@ -259,7 +309,14 @@ async def to_code(config: ConfigType) -> None:
         (CONF_MULTI_TAP_DEBOUNCE, DEFAULT_MULTI_TAP_DEBOUNCE, var.set_multi_tap_debounce),
         (CONF_TAP_AXIS, DEFAULT_TAP_AXIS, var.set_tap_axis),
         (CONF_INTERRUPTS, DEFAULT_INTERRUPTS, var.set_interrupts),
-    ),
+        (CONF_PIN1_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN1_LEVEL, var.set_pin1_level),
+        (CONF_PIN1_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN1_OUTPUT_MODE, var.set_pin1_output_mode),
+        (CONF_PIN1_OUTPUT_ENABLED, DEFAULT_PIN1_OUTPUT_ENABLED, var.set_pin1_output_enabled),
+        (CONF_PIN1_INPUT_ENABLED, DEFAULT_PIN1_INPUT_ENABLED, var.set_pin1_input_enabled),
+        (CONF_PIN2_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN2_LEVEL, var.set_pin2_level),
+        (CONF_PIN2_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN2_OUTPUT_MODE, var.set_pin2_output_mode),
+        (CONF_PIN2_OUTPUT_ENABLED, DEFAULT_PIN2_OUTPUT_ENABLED, var.set_pin2_output_enabled),
+        (CONF_PIN2_INPUT_ENABLED, DEFAULT_PIN2_INPUT_ENABLED, var.set_pin2_input_enabled),
     ):
         if config[key] != default:
             cg.add(setter(config[key]))

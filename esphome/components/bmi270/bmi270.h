@@ -135,6 +135,15 @@ static constexpr uint8_t BMI270_NOMO_1_ALL_AXES =
 static constexpr uint8_t BMI270_NOMO_2_EN = 0x1 << 15;
 // Significant motion values
 static constexpr uint8_t BMI270_SIGMO_2_EN = 0x1;
+// Interrupts
+static constexpr uint8_t BMI270_INT_IO_CTRL_ACTIVE_LOW = 0x0 << 0;
+static constexpr uint8_t BMI270_INT_IO_CTRL_ACTIVE_HIGH = 0x1 << 0;
+static constexpr uint8_t BMI270_INT_IO_CTRL_PUSH_PULL = 0x0 << 1;
+static constexpr uint8_t BMI270_INT_IO_CTRL_OPEN_DRAIN = 0x1 << 1;
+static constexpr uint8_t BMI270_INT_IO_CTRL_OUTPUT_DIS = 0x0 << 2;
+static constexpr uint8_t BMI270_INT_IO_CTRL_OUTPUT_EN = 0x1 << 2;
+static constexpr uint8_t BMI270_INT_IO_CTRL_INPUT_DIS = 0x0 << 3;
+static constexpr uint8_t BMI270_INT_IO_CTRL_INPUT_EN = 0x1 << 3;
 
 // AUX_X_LSB..AUX_R_MSB (8 bytes) sit directly before the accel data, so one burst can read both.
 static constexpr uint8_t BMI270_AUX_DATA_LEN = 8;
@@ -239,6 +248,14 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_tap_axis(BMI270TapAxes a) { this->tap_axis_ = a; }
 #endif
   void set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_ints, std::array<BMI270Interrupts, 11> pin2_ints);
+  void set_pin1_level(bool l) { this->pin1_level_ = l; }
+  void set_pin1_output_mode(bool m) { this->pin1_output_mode_ = m; }
+  void set_pin1_output_enabled(bool o) { this->pin1_output_enabled_ = o; }
+  void set_pin1_input_enabled(bool i) { this->pin1_input_enabled_ = i; }
+  void set_pin2_level(bool l) { this->pin2_level_ = l; }
+  void set_pin2_output_mode(bool m) { this->pin2_output_mode_ = m; }
+  void set_pin2_output_enabled(bool o) { this->pin2_output_enabled_ = o; }
+  void set_pin2_input_enabled(bool i) { this->pin2_input_enabled_ = i; }
 
 #ifdef USE_BMI270_BMM150
   void set_aux_device(BMI270AuxDevice device) { this->aux_device_ = device; }
@@ -289,6 +306,14 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   BMI270TapAxes tap_axis_{BMI270_TAP_AXIS_Z};
 #endif
   uint8_t pins_interrupts_[2]{0xF, 0x0};
+  bool pin1_level_{false}; // false = active low, true = active high
+  bool pin1_output_mode_{false}; // false = push-pull, true = open-drain
+  bool pin1_output_enabled_{false};
+  bool pin1_input_enabled_{false};
+  bool pin2_level_{false}; // false = active low, true = active high
+  bool pin2_output_mode_{false}; // false = push-pull, true = open-drain
+  bool pin2_output_enabled_{false};
+  bool pin2_input_enabled_{false};
 
 #ifdef USE_BMI270_BMM150
   bmm150::BMM150Trim mag_trim_{};
