@@ -13,6 +13,15 @@ audio_dac:
     volume_min_db: -60dB
     volume_max_db: 0dB
     update_interval: 1s
+    raw_biquads:
+      - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]  # cut, no channel
+      - coefficients: [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
+        channel: left
+      - coefficients: [0.99436725, -1.97418004, 0.98110569, 1.97418004, -0.97547294]
+        channel: right
+      - {coefficients: [1.0, 0.0, 0.0, 0.0, 0.0], channel: right}
+      - words: [0x07FB2FA0, 0xF00E1A3C, 0x07F6BBBD, 0x0FF1E5C4, 0xF80E14A4]
+        channel: left
   - platform: tas58xx
     model: TAS5825M
     id: tas58xx_amp_2

@@ -1,7 +1,9 @@
 #include "tas58xx.h"
 
+#include <algorithm>
 #include <cmath>
 
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -50,6 +52,24 @@ static constexpr uint8_t TAS58XX_MIXER_MUTE = 0x00;
 static constexpr uint8_t TAS58XX_MIXER_MINUS_6DB = 0x40;
 static constexpr uint8_t TAS58XX_MIXER_0DB = 0x80;
 
+/* DSP memory pages hold data registers 0x08 to 0x7F; a write past 0x7F continues on the next page */
+static constexpr uint8_t TAS58XX_DSP_FIRST_REGISTER = 0x08;
+static constexpr uint8_t TAS58XX_DSP_PAGE_END = 0x80;
+static constexpr uint8_t TAS58XX_DSP_PAGE_BYTES = TAS58XX_DSP_PAGE_END - TAS58XX_DSP_FIRST_REGISTER;
+static constexpr uint8_t TAS58XX_UNKNOWN_BOOK_PAGE = 0xFF;
+
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+/* EQ biquads: book 0xAA, b0 b1 b2 a1 a2 as 5.27 fixed point big endian words */
+static constexpr uint8_t TAS58XX_EQ_BOOK = 0xAA;
+static constexpr uint8_t TAS58XX_BIQUAD_BYTES = 20;
+static constexpr uint8_t RAW_BIQUAD_PENDING_LEFT = 0x01;
+static constexpr uint8_t RAW_BIQUAD_PENDING_RIGHT = 0x02;
+// EQ writes per loop() call stop before this time would pass, so no call blocks long (spec: 50 ms warning)
+static constexpr uint32_t EQ_WRITE_BUDGET_US = 20000;
+// The next item is written only if twice the slowest item so far still fits the budget
+static constexpr uint32_t EQ_ITEM_SAFETY = 2;
+#endif
+
 static constexpr uint32_t PDN_LOW_MS = 1;
 static constexpr uint32_t PDN_TO_I2C_MS = 5;  // Minimum time from PDN high to I2C access
 static constexpr uint32_t RESET_SETTLE_MS = 5;
@@ -92,8 +112,41 @@ void TAS58xx::setup() {
 
 bool TAS58xx::select_book_page_(uint8_t book, uint8_t page) {
   // The book can only be changed from page 0
-  return this->write_byte(TAS58XX_PAGE_SELECT, TAS58XX_PAGE_0) && this->write_byte(TAS58XX_BOOK_SELECT, book) &&
-         this->write_byte(TAS58XX_PAGE_SELECT, page);
+  const bool ok = this->write_byte(TAS58XX_PAGE_SELECT, TAS58XX_PAGE_0) &&
+                  this->write_byte(TAS58XX_BOOK_SELECT, book) && this->write_byte(TAS58XX_PAGE_SELECT, page);
+  this->selected_book_ = ok ? book : TAS58XX_UNKNOWN_BOOK_PAGE;
+  this->selected_page_ = ok ? page : TAS58XX_UNKNOWN_BOOK_PAGE;
+  return ok;
+}
+
+bool TAS58xx::write_dsp_bytes_(uint8_t book, uint8_t page, uint8_t reg, const uint8_t *data, uint8_t length) {
+  while (length > 0) {
+    if (book != this->selected_book_) {
+      if (!this->select_book_page_(book, page))
+        return false;
+    } else if (page != this->selected_page_) {
+      if (!this->write_byte(TAS58XX_PAGE_SELECT, page)) {
+        this->selected_book_ = TAS58XX_UNKNOWN_BOOK_PAGE;
+        this->selected_page_ = TAS58XX_UNKNOWN_BOOK_PAGE;
+        return false;
+      }
+      this->selected_page_ = page;
+    }
+    const uint8_t chunk = std::min<uint8_t>(length, TAS58XX_DSP_PAGE_END - reg);
+    if (!this->write_bytes(reg, data, chunk))
+      return false;
+    data += chunk;
+    length -= chunk;
+    page++;
+    reg = TAS58XX_DSP_FIRST_REGISTER;
+  }
+  return true;
+}
+
+bool TAS58xx::return_to_book0_page0_() {
+  if (this->selected_book_ == TAS58XX_BOOK_CONTROL && this->selected_page_ == TAS58XX_PAGE_0)
+    return true;
+  return this->select_book_page_(TAS58XX_BOOK_CONTROL, TAS58XX_PAGE_0);
 }
 
 bool TAS58xx::init_() {
@@ -107,6 +160,10 @@ bool TAS58xx::init_() {
     return false;
   }
   delay(RESET_SETTLE_MS);
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+  // The reset cleared the DSP memory; set before the first DEVICE_CTRL_2 write so the chip starts muted
+  this->mark_eq_pending_();
+#endif
 
   if (!this->write_registers(this->model_->startup_sequence, this->model_->startup_sequence_length)) {
     ESP_LOGE(TAG, "I2C write failed during init");
@@ -191,6 +248,9 @@ void TAS58xx::publish_active_(bool active) {
 }
 
 bool TAS58xx::write_ctrl_state_(uint8_t state, bool muted) {
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+  muted = muted || this->eq_hold_;
+#endif
   if (!this->write_byte(TAS58XX_DEVICE_CTRL_2, state | (muted ? TAS58XX_DEVICE_CTRL_2_MUTE : 0))) {
     ESP_LOGE(TAG, "Failed to write DEVICE_CTRL_2");
     return false;
@@ -268,7 +328,168 @@ void TAS58xx::write_dsp_() {
   if (!this->mixer_written_ && !this->write_mixer_()) {
     ESP_LOGW(TAG, "Failed to write mixer");
   }
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+  // The EQ follows the mixer, written by loop() so no single call blocks for long
+  if (this->mixer_written_ && (this->eq_pending_() || this->eq_hold_))
+    this->enable_loop();
+#endif
 }
+
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+void TAS58xx::add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words) {
+  this->raw_biquads_.push_back(RawBiquad{words, left_bq, right_bq, 0});
+}
+
+void TAS58xx::mark_eq_pending_() {
+  // The define is global: a DAC without raw biquads writes no EQ
+  this->eq_control_written_ = this->raw_biquads_.empty();
+  this->eq_hold_ = !this->raw_biquads_.empty();
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+  this->eq_write_calls_ = 0;
+#endif
+  for (auto &biquad : this->raw_biquads_) {
+    biquad.channels_to_write = (biquad.left_bq != NO_BQ ? RAW_BIQUAD_PENDING_LEFT : 0) |
+                               (biquad.right_bq != NO_BQ ? RAW_BIQUAD_PENDING_RIGHT : 0);
+  }
+}
+
+bool TAS58xx::eq_pending_() const {
+  if (!this->eq_control_written_)
+    return true;
+  for (const auto &biquad : this->raw_biquads_) {
+    if (biquad.channels_to_write != 0)
+      return true;
+  }
+  return false;
+}
+
+void TAS58xx::biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const {
+  // Byte offset from the first data register of BQ1 left's page; 15 left biquads, then 15 right
+  const uint16_t offset = (this->model_->biquad_register - TAS58XX_DSP_FIRST_REGISTER) +
+                          (channel * TAS58XX_BIQUADS_PER_CHANNEL + bq) * TAS58XX_BIQUAD_BYTES;
+  page = this->model_->biquad_page + offset / TAS58XX_DSP_PAGE_BYTES;
+  reg = TAS58XX_DSP_FIRST_REGISTER + offset % TAS58XX_DSP_PAGE_BYTES;
+}
+
+bool TAS58xx::write_biquad_(uint8_t channel, uint8_t bq, const std::array<uint32_t, 5> &words) {
+  uint8_t page, reg;
+  this->biquad_location_(channel, bq, page, reg);
+  uint8_t bytes[TAS58XX_BIQUAD_BYTES];
+  uint8_t *out = bytes;
+  for (const uint32_t word : words)
+    out = put_be32(out, word);
+  return this->write_dsp_bytes_(TAS58XX_EQ_BOOK, page, reg, bytes, sizeof(bytes));
+}
+
+bool TAS58xx::write_next_eq_item_() {
+  const ModelInfo &model = *this->model_;
+  if (!this->eq_control_written_) {
+    // No biquad is written before the EQ control
+    if (!this->write_dsp_bytes_(model.eq_control_book, model.eq_control_page, model.eq_control_register,
+                                model.eq_control_on, model.eq_control_length))
+      return false;
+    this->eq_control_written_ = true;
+    return true;
+  }
+  for (auto &biquad : this->raw_biquads_) {
+    if (biquad.channels_to_write & RAW_BIQUAD_PENDING_LEFT) {
+      if (!this->write_biquad_(TAS58XX_CHANNEL_LEFT, biquad.left_bq, biquad.words))
+        return false;
+      biquad.channels_to_write &= ~RAW_BIQUAD_PENDING_LEFT;
+      return true;
+    }
+    if (biquad.channels_to_write & RAW_BIQUAD_PENDING_RIGHT) {
+      if (!this->write_biquad_(TAS58XX_CHANNEL_RIGHT, biquad.right_bq, biquad.words))
+        return false;
+      biquad.channels_to_write &= ~RAW_BIQUAD_PENDING_RIGHT;
+      return true;
+    }
+  }
+  return true;
+}
+
+bool TAS58xx::write_pending_eq_items_() {
+  // The cached loop time does not move within a call, so micros() measures the items
+  const uint32_t used_before_us = (millis() - App.get_loop_component_start_time()) * 1000;
+  const uint32_t budget_us = EQ_WRITE_BUDGET_US > used_before_us ? EQ_WRITE_BUDGET_US - used_before_us : 0;
+  const uint32_t start_us = micros();
+  uint32_t last_us = start_us;
+  uint32_t slowest_us = 0;
+  while (this->eq_pending_()) {
+    // A failed write ends the call, so a stuck bus costs one timeout per call
+    if (!this->write_next_eq_item_())
+      return false;
+    const uint32_t now_us = micros();
+    slowest_us = std::max(slowest_us, now_us - last_us);
+    last_us = now_us;
+    if (now_us - start_us + slowest_us * EQ_ITEM_SAFETY > budget_us)
+      break;
+  }
+  return true;
+}
+
+bool TAS58xx::release_eq_hold_() {
+  this->eq_hold_ = false;
+  if (!this->return_to_book0_page0_() || !this->write_ctrl_state_(this->ctrl_state_, this->is_muted_)) {
+    this->eq_hold_ = true;
+    return false;
+  }
+  ESP_LOGD(TAG, "[0x%02X] EQ written, mute released: %s", this->address_,
+           this->is_muted_ ? LOG_STR_LITERAL("user mute kept") : LOG_STR_LITERAL("unmuted"));
+  return true;
+}
+
+void TAS58xx::eq_write_failed_() {
+  ESP_LOGW(TAG, "EQ write failed: output stays muted, no sound until it is written (retried each update)");
+  this->status_set_error(LOG_STR("EQ write failed: output muted, no sound"));
+  this->disable_loop();
+}
+
+void TAS58xx::loop() {
+  // Stop when all eq written, or the DSP cannot be written yet
+  uint8_t power_state;
+  // More EQ writes or the mute hold release still to do; write_dsp_() enables the loop again
+  bool more_eq_work = this->eq_pending_() || this->eq_hold_;
+  if (this->is_failed() || !more_eq_work || !this->mixer_written_ || !this->return_to_book0_page0_() ||
+      !this->read_power_state_(power_state) || !dsp_writable(power_state)) {
+    this->disable_loop();
+    return;
+  }
+  // Write the pending EQ items, a few per call; a failure keeps the output muted
+  if (this->eq_pending_()) {
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+    if (this->eq_write_calls_ == 0)
+      this->eq_write_start_ms_ = App.get_loop_component_start_time();
+    this->eq_write_calls_++;
+#endif
+    const bool written = this->write_pending_eq_items_();
+    if (!this->return_to_book0_page0_() || !written) {
+      this->eq_write_failed_();
+      return;
+    }
+    if (this->eq_pending_())
+      return;  // The next call goes on
+
+    // All written: log the full write
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+    ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads in %u ms over %u calls", this->address_,
+             this->raw_biquads_left_, this->raw_biquads_right_,
+             static_cast<unsigned>(millis() - this->eq_write_start_ms_), this->eq_write_calls_);
+#endif
+  }
+  // Release the EQ mute hold once everything is written
+  if (this->eq_hold_) {
+    if (!this->release_eq_hold_()) {
+      this->eq_write_failed_();
+      return;
+    }
+    this->status_clear_error();
+  }
+  // All done
+  this->disable_loop();
+}
+
+#endif
 
 void TAS58xx::update() {
   uint8_t power_state{0};
@@ -313,6 +534,11 @@ void TAS58xx::dump_config() {
                 this->modulation_ == MODULATION_1SPW_MODE ? LOG_STR_LITERAL("1SPW") : LOG_STR_LITERAL("BD"),
                 LOG_STR_ARG(mixer_mode_name(this->mixer_mode_)), this->volume_min_db_, this->volume_max_db_,
                 LOG_STR_ARG(fault_output));
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+  if (!this->raw_biquads_.empty()) {
+    ESP_LOGCONFIG(TAG, "  Raw Biquads: %u left, %u right", this->raw_biquads_left_, this->raw_biquads_right_);
+  }
+#endif
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "Any Fault", this->have_fault_binary_sensor_);
   for (auto *sensor : this->fault_binary_sensors_) {
@@ -328,6 +554,17 @@ void TAS58xx::dump_config() {
 }
 
 bool TAS58xx::set_mute_(bool muted) {
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+  // The DSP stays muted until the EQ is written; once written the user's mute state is applied
+  if (this->eq_hold_) {
+    // Only log on a change: a media player calls this once per pipeline speaker
+    if (!muted && this->is_muted_) {
+      ESP_LOGD(TAG, "Unmute held until EQ is written");
+    }
+    this->is_muted_ = muted;
+    return true;
+  }
+#endif
   if (!this->write_ctrl_state_(this->ctrl_state_, muted))
     return false;
   this->is_muted_ = muted;
@@ -404,10 +641,10 @@ bool TAS58xx::write_mixer_() {
   }
   const uint8_t coefficients[4 * TAS58XX_MIXER_COEFFICIENT_SIZE] = {0, left_to_left,  0, 0, 0, right_to_left,  0, 0,
                                                                     0, left_to_right, 0, 0, 0, right_to_right, 0, 0};
-  bool ok = this->select_book_page_(this->model_->mixer_book, this->model_->mixer_page) &&
-            this->write_bytes(this->model_->mixer_register, coefficients, sizeof(coefficients));
-  // Always return to the control port, even after a failed write
-  ok = this->select_book_page_(TAS58XX_BOOK_CONTROL, TAS58XX_PAGE_0) && ok;
+  bool ok = this->write_dsp_bytes_(this->model_->mixer_book, this->model_->mixer_page, this->model_->mixer_register,
+                                   coefficients, sizeof(coefficients));
+  // Always return to book 0 page 0, even after a failed write
+  ok = this->return_to_book0_page0_() && ok;
   this->mixer_written_ = ok;
   if (ok) {
     ESP_LOGD(TAG, "[0x%02X] Mixer mode written: %s", this->address_, LOG_STR_ARG(mixer_mode_name(this->mixer_mode_)));
