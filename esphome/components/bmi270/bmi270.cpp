@@ -309,10 +309,12 @@ const LogString *BMI270Component::setup_magnetometer_() {
   if (!this->write_aux_register_(BMM150_REG_OP_MODE, BMM150_CMD_NORMAL_MODE_ODR_30HZ))
     return LOG_STR("normal mode");
 
+  uint8_t pwr_ctrl_data;
   if (!(this->write_byte(BMI270_REG_AUX_IF_CONF, BMI270_AUX_IF_CONF_FCU_WRITE_EN | BMI270_AUX_IF_CONF_MAN_RD_BURST_8 |
                                                      BMI270_AUX_IF_CONF_RD_BURST_8) &&
         this->write_byte(BMI270_REG_AUX_RD_ADDR, BMM150_REG_DATA_X_LSB) &&
-        this->write_byte(BMI270_REG_PWR_CTRL, BMI270_PWR_CTRL_IMU | BMI270_PWR_CTRL_AUX_EN)))
+        this->read_byte(BMI270_REG_PWR_CTRL, &pwr_ctrl_data) &&
+        this->write_byte(BMI270_REG_PWR_CTRL, pwr_ctrl_data | BMI270_PWR_CTRL_AUX_EN)))
     return LOG_STR("auto-burst mode");
   return nullptr;
 }
@@ -386,11 +388,11 @@ void BMI270Component::set_tap_threshold(uint16_t t) {
   const uint8_t recommended_min_value = 0;
   const uint8_t recommended_max_value = 15;
   if (t > max_value) {
-    ESP_LOGE(TAG, "tap_threshold must be between 0 and %u milligravity, received %u milligravity", max_value, t);
+    ESP_LOGE(TAG, "tap_threshold must be between 0 and %u, received %u", max_value, t);
     return;
   }
   if (t < recommended_min_value || t > recommended_max_value) {
-    ESP_LOGW(TAG, "tap_threshold exceeds recommended values. Should be between %u and %u milligravity, received %u milligravity", recommended_min_value, recommended_max_value, t);
+    ESP_LOGW(TAG, "tap_threshold exceeds recommended values. Should be between %u and %u, received %u", recommended_min_value, recommended_max_value, t);
   }
   this->tap_threshold_ = t;
 }
