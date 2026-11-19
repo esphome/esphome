@@ -56,9 +56,10 @@ void EthernetComponent::setup() {
   this->eth_->hostname(App.get_name().c_str());
 
   // Configure static IP (must be done before begin())
-#ifdef USE_ETHERNET_MANUAL_IP
-  {
-    const ManualIP manual_ip = load_manual_ip();
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
     this->eth_->config(IPAddress(manual_ip.static_ip), IPAddress(manual_ip.gateway), IPAddress(manual_ip.subnet),
                        IPAddress(manual_ip.dns1), IPAddress(manual_ip.dns2));
   }
@@ -303,18 +304,20 @@ void EthernetComponent::start_connect_() {
 
   // Hostname is already set in setup() via LwipIntf::setHostname()
 
-#ifdef USE_ETHERNET_MANUAL_IP
-  // Static IP was already configured before begin() in setup()
-  // Set DNS servers
-  const ManualIP manual_ip = load_manual_ip();
-  LwIPLock lock;
-  if (manual_ip.dns1.is_set()) {
-    ip_addr_t d = manual_ip.dns1;
-    dns_setserver(0, &d);
-  }
-  if (manual_ip.dns2.is_set()) {
-    ip_addr_t d = manual_ip.dns2;
-    dns_setserver(1, &d);
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+  // Static IP was already configured before begin() in setup().
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
+    LwIPLock lock;
+    if (manual_ip.dns1.is_set()) {
+      ip_addr_t d = manual_ip.dns1;
+      dns_setserver(0, &d);
+    }
+    if (manual_ip.dns2.is_set()) {
+      ip_addr_t d = manual_ip.dns2;
+      dns_setserver(1, &d);
+    }
   }
 #endif
 }

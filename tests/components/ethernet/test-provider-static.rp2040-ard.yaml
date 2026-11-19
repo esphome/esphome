@@ -1,0 +1,3 @@
+packages:
+  ethernet: !include common-ip-config-provider-rp2.yaml
+  provider: !include common-ip-config-provider.yaml

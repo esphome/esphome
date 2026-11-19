@@ -122,6 +122,18 @@ extern const uint8_t ETHERNET_MANUAL_IP[ETHERNET_MANUAL_IP_SIZE] PROGMEM;
 ManualIP load_manual_ip();
 #endif
 
+#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+/// Supplies the effective IPv4 configuration restored by another component.
+/// Register before Ethernet setup, initialize before Ethernet's setup priority,
+/// and keep the configuration unchanged until reboot. Called again on reconnect.
+class EthernetIPConfigProvider {
+ public:
+  /// Return true and fill all fields for static IPv4, or false for DHCP.
+  /// Must not block or allocate. Ethernet does not retain a copy of the result.
+  virtual bool get_manual_ip(ManualIP &manual_ip) const = 0;
+};
+#endif
+
 struct PHYRegister {
   uint32_t address;
   uint32_t value;
@@ -177,6 +189,11 @@ class EthernetComponent final : public Component {
   /// esp_netif handle, used by network for default-route arbitration.
   /// nullptr until the driver/netif installation has run.
   esp_netif_t *get_esp_netif() { return this->eth_netif_; }
+#endif
+
+#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+  /// The provider must outlive Ethernet. Called only by generated setup code.
+  void set_ip_config_provider(EthernetIPConfigProvider *provider) { this->ip_config_provider_ = provider; }
 #endif
 
   void set_type(EthernetType type) { this->type_ = type; }
@@ -249,6 +266,19 @@ class EthernetComponent final : public Component {
 #endif
 
  protected:
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+  ManualIP get_manual_ip_(bool &use_manual_ip) const {
+#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+    ManualIP manual_ip{};
+    // Safe mode skips lower-priority setters. Use DHCP if the provider was skipped.
+    use_manual_ip = this->ip_config_provider_ != nullptr && this->ip_config_provider_->get_manual_ip(manual_ip);
+    return manual_ip;
+#else
+    use_manual_ip = true;
+    return load_manual_ip();
+#endif
+  }
+#endif
   void start_connect_();
   void finish_connect_();
 #if LWIP_IPV6
@@ -376,6 +406,9 @@ class EthernetComponent final : public Component {
 #endif  // USE_RP2
 
   // Common members
+#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+  EthernetIPConfigProvider *ip_config_provider_{nullptr};
+#endif
   uint32_t connect_begin_;
 
   // Group all uint8_t types together (enums and bools)

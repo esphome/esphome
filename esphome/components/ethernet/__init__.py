@@ -55,7 +55,7 @@ from esphome.core import (
     coroutine_with_priority,
 )
 import esphome.final_validate as fv
-from esphome.types import ConfigType
+from esphome.types import ID, ConfigType
 
 AUTO_LOAD = ["network"]
 DOMAIN = "ethernet"
@@ -255,6 +255,46 @@ MANUAL_IP_SCHEMA = cv.Schema(
 )
 
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
+EthernetIPConfigProvider = ethernet_ns.class_("EthernetIPConfigProvider")
+
+
+@dataclass
+class IPConfigProviderData:
+    """Track the single provider registered during code generation."""
+
+    registered: bool = False
+
+
+async def register_ip_config_provider(
+    provider: cg.MockObj, ethernet_id: ID | None = None
+) -> None:
+    """Enable boot-time IPv4 configuration supplied by another component.
+
+    The provider must implement EthernetIPConfigProvider, initialize before
+    Ethernet setup, and keep its effective configuration fixed until reboot.
+    Call from the provider's to_code(), after creating its component. Providers
+    should declare require_ipv4() in their CONFIG_SCHEMA. Safe mode uses DHCP
+    if it skips the generated provider registration.
+    """
+    if (config := CORE.config.get(DOMAIN)) is None:
+        raise cv.Invalid("An Ethernet IP configuration provider requires ethernet")
+    if CONF_MANUAL_IP in config:
+        raise cv.Invalid(
+            "An Ethernet IP configuration provider cannot be combined with ethernet.manual_ip"
+        )
+    if not CORE.config.get("network", {}).get("enable_ipv4", True):
+        raise cv.Invalid("An Ethernet IP configuration provider requires IPv4")
+    data = CORE.data.setdefault(DOMAIN, {}).setdefault(
+        "ip_config_provider", IPConfigProviderData()
+    )
+    if data.registered:
+        raise cv.Invalid(
+            "Only one Ethernet IP configuration provider can be registered"
+        )
+    data.registered = True
+    var = await cg.get_variable(ethernet_id or config[CONF_ID])
+    cg.add_define("USE_ETHERNET_IP_CONFIG_PROVIDER")
+    cg.add(var.set_ip_config_provider(provider))
 
 
 # Options that come from the referenced spi bus when spi_id is set
