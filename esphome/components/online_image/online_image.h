@@ -96,6 +96,10 @@ class OnlineImage final : public PollingComponent,
   /// loop() for a JPEG that is decoded as it downloads
   void loop_stream_();
   void fail_download_();
+  /// Polls the request started by update() and hands the response to response_received_() once it is in
+  void poll_request_();
+  /// Handles the response once its headers are in: checks the status and starts the decoder
+  void response_received_();
   /// Reports download progress, at most every PROGRESS_INTERVAL_MS unless force is set
   void report_progress_(bool force);
 
@@ -115,6 +119,8 @@ class OnlineImage final : public PollingComponent,
   size_t download_buffer_initial_size_;
 
   std::string url_;
+  /// The URL of the request in progress, so that update() can tell a new URL from a repeat
+  std::string request_url_;
 
   std::vector<std::pair<std::string, TemplatableValue<std::string>>> request_headers_;
 
@@ -130,6 +136,10 @@ class OnlineImage final : public PollingComponent,
   uint32_t start_time_{0};
   uint32_t last_data_time_{0};
   uint32_t last_progress_time_{0};
+  bool requesting_{false};  // The request is sent and the response headers have not arrived yet
+  // update() got a new URL while busy; loop() fetches it once the download ends.
+  // That fetch uses url_ as it is then, the URL set last, as a scheduled update() would.
+  bool update_pending_{false};
   bool streaming_{false};       // The decoder reads the download itself, as it arrives
   bool stream_started_{false};  // The decoder has read the headers
 };
