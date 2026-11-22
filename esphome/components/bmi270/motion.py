@@ -37,7 +37,7 @@ DEFAULT_GYROSCOPE_RANGE = "2000DPS"
 DEFAULT_GYROSCOPE_ODR = "200HZ"
 # The BMM150's fixed address
 DEFAULT_AUX_ADDRESS = 0x10
-DEFAULT_USE_LEGACY = False
+DEFAULT_USE_LEGACY_CONFIG = False
 DEFAULT_POWER_SAVE_ENABLED = False
 DEFAULT_FIFO_SELF_WAKEUP = True
 # Advanced features defaults
@@ -292,34 +292,37 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_BMI270_LEGACY_CONFIG")
 
     # The C++ members already hold the schema defaults
-    for key, default, setter in (
-        (CONF_ACCELEROMETER_RANGE, DEFAULT_ACCELEROMETER_RANGE, var.set_accel_range),
-        (CONF_ACCELEROMETER_ODR, DEFAULT_ACCELEROMETER_ODR, var.set_accel_odr),
-        (CONF_GYROSCOPE_RANGE, DEFAULT_GYROSCOPE_RANGE, var.set_gyro_range),
-        (CONF_GYROSCOPE_ODR, DEFAULT_GYROSCOPE_ODR, var.set_gyro_odr),
-        (CONF_USE_LEGACY, DEFAULT_USE_LEGACY, var.set_use_legacy),
-        (CONF_POWER_SAVE_ENABLED, DEFAULT_POWER_SAVE_ENABLED, var.set_power_save_enabled),
-        (CONF_FIFO_SELF_WAKEUP, DEFAULT_FIFO_SELF_WAKEUP, var.set_fifo_self_wakeup),
-        (CONF_ANY_MOTION_DURATION, DEFAULT_ANY_MOTION_DURATION, var.set_any_motion_duration),
-        (CONF_ANY_MOTION_THRESHOLD, DEFAULT_ANY_MOTION_THRESHOLD, var.set_any_motion_threshold),
-        (CONF_NO_MOTION_DURATION, DEFAULT_NO_MOTION_DURATION, var.set_no_motion_duration),
-        (CONF_NO_MOTION_THRESHOLD, DEFAULT_NO_MOTION_THRESHOLD, var.set_no_motion_threshold),
-        (CONF_SIGNIFICANT_MOTION_DURATION, DEFAULT_SIGNIFICANT_MOTION_DURATION, var.set_significant_motion_duration),
-        (CONF_TAP_THRESHOLD, DEFAULT_TAP_THRESHOLD, var.set_tap_threshold),
-        (CONF_MAX_DELAY_BETWEEN_TAPS, DEFAULT_MAX_DELAY_BETWEEN_TAPS, var.set_max_delay_between_taps),
-        (CONF_MIN_DELAY_BETWEEN_TAPS, DEFAULT_MIN_DELAY_BETWEEN_TAPS, var.set_min_delay_between_taps),
-        (CONF_MULTI_TAP_DEBOUNCE, DEFAULT_MULTI_TAP_DEBOUNCE, var.set_multi_tap_debounce),
-        (CONF_TAP_AXIS, DEFAULT_TAP_AXIS, var.set_tap_axis),
-        (CONF_INTERRUPTS, DEFAULT_INTERRUPTS, var.set_interrupts),
-        (CONF_PIN1_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN1_LEVEL, var.set_pin1_level),
-        (CONF_PIN1_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN1_OUTPUT_MODE, var.set_pin1_output_mode),
-        (CONF_PIN1_OUTPUT_ENABLED, DEFAULT_PIN1_OUTPUT_ENABLED, var.set_pin1_output_enabled),
-        (CONF_PIN1_INPUT_ENABLED, DEFAULT_PIN1_INPUT_ENABLED, var.set_pin1_input_enabled),
-        (CONF_PIN2_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN2_LEVEL, var.set_pin2_level),
-        (CONF_PIN2_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN2_OUTPUT_MODE, var.set_pin2_output_mode),
-        (CONF_PIN2_OUTPUT_ENABLED, DEFAULT_PIN2_OUTPUT_ENABLED, var.set_pin2_output_enabled),
-        (CONF_PIN2_INPUT_ENABLED, DEFAULT_PIN2_INPUT_ENABLED, var.set_pin2_input_enabled),
+    # If config_version is not one of "any", "legacy", or "non_legacy", the entry will behave as if it was set to "any"
+    for key, default, setter, config_version in (
+        (CONF_ACCELEROMETER_RANGE, DEFAULT_ACCELEROMETER_RANGE, var.set_accel_range, "any"),
+        (CONF_ACCELEROMETER_ODR, DEFAULT_ACCELEROMETER_ODR, var.set_accel_odr, "any"),
+        (CONF_GYROSCOPE_RANGE, DEFAULT_GYROSCOPE_RANGE, var.set_gyro_range, "any"),
+        (CONF_GYROSCOPE_ODR, DEFAULT_GYROSCOPE_ODR, var.set_gyro_odr, "any"),
+        (CONF_POWER_SAVE_ENABLED, DEFAULT_POWER_SAVE_ENABLED, var.set_power_save_enabled, "any"),
+        (CONF_FIFO_SELF_WAKEUP, DEFAULT_FIFO_SELF_WAKEUP, var.set_fifo_self_wakeup, "any"),
+        (CONF_ANY_MOTION_DURATION, DEFAULT_ANY_MOTION_DURATION, var.set_any_motion_duration, "any"),
+        (CONF_ANY_MOTION_THRESHOLD, DEFAULT_ANY_MOTION_THRESHOLD, var.set_any_motion_threshold, "any"),
+        (CONF_NO_MOTION_DURATION, DEFAULT_NO_MOTION_DURATION, var.set_no_motion_duration, "any"),
+        (CONF_NO_MOTION_THRESHOLD, DEFAULT_NO_MOTION_THRESHOLD, var.set_no_motion_threshold, "any"),
+        (CONF_SIGNIFICANT_MOTION_DURATION, DEFAULT_SIGNIFICANT_MOTION_DURATION, var.set_significant_motion_duration, "any"),
+        (CONF_TAP_THRESHOLD, DEFAULT_TAP_THRESHOLD, var.set_tap_threshold, "legacy"),
+        (CONF_MAX_DELAY_BETWEEN_TAPS, DEFAULT_MAX_DELAY_BETWEEN_TAPS, var.set_max_delay_between_taps, "legacy"),
+        (CONF_MIN_DELAY_BETWEEN_TAPS, DEFAULT_MIN_DELAY_BETWEEN_TAPS, var.set_min_delay_between_taps, "legacy"),
+        (CONF_MULTI_TAP_DEBOUNCE, DEFAULT_MULTI_TAP_DEBOUNCE, var.set_multi_tap_debounce, "legacy"),
+        (CONF_TAP_AXIS, DEFAULT_TAP_AXIS, var.set_tap_axis, "legacy"),
+        (CONF_INTERRUPTS, DEFAULT_INTERRUPTS, var.set_interrupts, "any"),
+        (CONF_PIN1_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN1_LEVEL, var.set_pin1_level, "any"),
+        (CONF_PIN1_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN1_OUTPUT_MODE, var.set_pin1_output_mode, "any"),
+        (CONF_PIN1_OUTPUT_ENABLED, DEFAULT_PIN1_OUTPUT_ENABLED, var.set_pin1_output_enabled, "any"),
+        (CONF_PIN1_INPUT_ENABLED, DEFAULT_PIN1_INPUT_ENABLED, var.set_pin1_input_enabled, "any"),
+        (CONF_PIN2_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN2_LEVEL, var.set_pin2_level, "any"),
+        (CONF_PIN2_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN2_OUTPUT_MODE, var.set_pin2_output_mode, "any"),
+        (CONF_PIN2_OUTPUT_ENABLED, DEFAULT_PIN2_OUTPUT_ENABLED, var.set_pin2_output_enabled, "any"),
+        (CONF_PIN2_INPUT_ENABLED, DEFAULT_PIN2_INPUT_ENABLED, var.set_pin2_input_enabled, "any"),
     ):
+        if (legacy and config_version == "non_legacy") \
+           or (not legacy and config_version == "legacy"):
+            continue
         if config[key] != default:
             cg.add(setter(config[key]))
     # The aux interface code only compiles when some instance has a BMM150; the
