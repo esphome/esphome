@@ -65,7 +65,7 @@ static constexpr uint8_t TAS58XX_BIQUAD_BYTES = 20;
 static constexpr uint8_t RAW_BIQUAD_PENDING_LEFT = 0x01;
 static constexpr uint8_t RAW_BIQUAD_PENDING_RIGHT = 0x02;
 // EQ writes per loop() call stop before this time would pass, so no call blocks long (spec: 50 ms warning)
-static constexpr uint32_t EQ_WRITE_BUDGET_US = 20000;
+static constexpr uint32_t EQ_WRITE_BUDGET_US = 10000;
 // The next item is written only if twice the slowest item so far still fits the budget
 static constexpr uint32_t EQ_ITEM_SAFETY = 2;
 #endif
