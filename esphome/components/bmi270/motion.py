@@ -5,10 +5,12 @@ from esphome.components.const import (
     CONF_ACCELEROMETER_RANGE,
     CONF_GYROSCOPE_ODR,
     CONF_GYROSCOPE_RANGE,
-    CONF_OPEN_DRAIN,
 )
 from esphome.components.motion import motion_schema, new_motion_component
 import esphome.config_validation as cv
+from esphome.const import (
+    CONF_OPEN_DRAIN,
+)
 from esphome.types import ConfigType
 from esphome.core import EnumValue
 from esphome.helpers import add_class_to_obj
