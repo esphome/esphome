@@ -34,9 +34,13 @@ uint8_t *get_zcl_string(const char *str, uint8_t max_size, bool use_max_size = f
 class ZigbeeAttribute;
 
 #ifdef USE_ZIGBEE_OTA
-/// Receives the ZCL OTA Upgrade client callbacks of the stack. Called on the Zigbee task.
+/// The OTA platform's hooks into the stack. Both are called on the Zigbee task.
 class ZigbeeOTAListener {
  public:
+  /// The endpoints are registered and the stack is not started yet: the place for
+  /// settings that look up the OTA client by its endpoint.
+  virtual void on_device_registered() = 0;
+  /// A ZCL OTA Upgrade client callback of the stack.
   virtual void on_ota_action(ezb_zcl_core_action_callback_id_t callback_id, void *message) = 0;
 };
 #endif
@@ -74,13 +78,6 @@ class ZigbeeComponent final : public Component {
   }
 
 #ifdef USE_ZIGBEE_OTA
-  /// Download settings of the OTA Upgrade client on `endpoint_id`, applied once the endpoints are registered.
-  void set_ota_download(uint8_t endpoint_id, uint8_t block_size, uint8_t retries, uint32_t retry_ms) {
-    this->ota_endpoint_ = endpoint_id;
-    this->ota_block_size_ = block_size;
-    this->ota_retries_ = retries;
-    this->ota_retry_ms_ = retry_ms;
-  }
   void set_ota_listener(ZigbeeOTAListener *listener) { this->ota_listener_ = listener; }
   ZigbeeOTAListener *get_ota_listener() const { return this->ota_listener_; }
 #endif
@@ -101,10 +98,6 @@ class ZigbeeComponent final : public Component {
   bool sleepy_{false};
 #ifdef USE_ZIGBEE_OTA
   ZigbeeOTAListener *ota_listener_{nullptr};
-  uint32_t ota_retry_ms_{0};
-  uint8_t ota_endpoint_{0};
-  uint8_t ota_block_size_{0};
-  uint8_t ota_retries_{0};
 #endif
   uint16_t manufacturer_code_{0};
   bool has_manufacturer_code_{false};

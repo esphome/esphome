@@ -306,17 +306,19 @@ bool ZigbeeComponent::register_device() {
     return false;
   }
 #ifdef USE_ZIGBEE_OTA
-  // These look up the OTA client by endpoint, so only after registration; the stack is not running yet.
-  if (this->ota_endpoint_ != 0) {
-    ezb_err_t err = ezb_zcl_ota_upgrade_set_download_block_size(this->ota_endpoint_, this->ota_block_size_);
-    if (err == EZB_ERR_NONE)
-      err = ezb_zcl_ota_upgrade_set_download_retry(this->ota_endpoint_, this->ota_retries_, this->ota_retry_ms_);
-    if (err != EZB_ERR_NONE)
-      ESP_LOGE(TAG, "Could not set the OTA download settings (%d)", err);
-  }
+  if (this->ota_listener_ != nullptr)
+    this->ota_listener_->on_device_registered();
 #endif
   return true;
 }
+
+#if defined(USE_ZIGBEE_OTA) && defined(CONFIG_SECURE_SIGNED_ON_UPDATE)
+// The OTA image check runs on the Zigbee task. With a signature to verify it
+// needs about 4.7 KB of stack.
+static constexpr uint32_t ZIGBEE_TASK_STACK_SIZE = 8192;
+#else
+static constexpr uint32_t ZIGBEE_TASK_STACK_SIZE = 4096;
+#endif
 
 static void ezb_task(void *pv_parameters) {
   if (!global_zigbee->register_device()) {
@@ -412,7 +414,7 @@ void ZigbeeComponent::setup() {
     ezb_af_node_desc_set_manuf_code(this->manufacturer_code_);
 
   // Start the Zigbee task with priority 1 to ensure main loop can still run even if Zigbee is busy
-  xTaskCreate(ezb_task, "Zigbee_main", 4096, NULL, 1, NULL);
+  xTaskCreate(ezb_task, "Zigbee_main", ZIGBEE_TASK_STACK_SIZE, NULL, 1, NULL);
   this->disable_loop();  // loop is only needed for processing events, so disable until we join a network
 }
 

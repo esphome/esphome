@@ -11,6 +11,7 @@
 #include "esphome/components/zigbee/zigbee_esp32.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "ota_block_tracker.h"
 #ifdef USE_ZIGBEE_OTA_CONFIRM
 #include "esphome/components/safe_mode/safe_mode.h"
 #endif
@@ -31,11 +32,13 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
 
   void set_endpoint(uint8_t endpoint) { this->endpoint_ = endpoint; }
   void set_file_version(uint32_t file_version) { this->file_version_ = file_version; }
+  void set_block_size(uint8_t block_size) { this->block_size_ = block_size; }
 #ifdef USE_ZIGBEE_OTA_CONFIRM
   void set_safe_mode(safe_mode::SafeModeComponent *safe_mode) { this->safe_mode_ = safe_mode; }
   void set_confirm_timeout(uint32_t confirm_timeout_ms) { this->confirm_timeout_ms_ = confirm_timeout_ms; }
 #endif
 
+  void on_device_registered() override;
   void on_ota_action(ezb_zcl_core_action_callback_id_t callback_id, void *message) override;
 
  protected:
@@ -58,7 +61,8 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
   void release_inflater_();
   void end_download_();
   void reset_upgrade_status_();
-  void resync_file_offset_(uint32_t block_len);
+  uint32_t get_file_offset_() const;
+  void set_file_offset_(uint32_t offset);
   void notify_(ota::OTAState state, float progress, uint8_t error);
   void check_stall_();
 #ifdef USE_ZIGBEE_OTA_CONFIRM
@@ -66,6 +70,7 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
 #endif
 
   uint8_t endpoint_{1};
+  uint8_t block_size_{0};
   uint32_t file_version_{0};
 #ifdef USE_ZIGBEE_OTA_CONFIRM
   safe_mode::SafeModeComponent *safe_mode_{nullptr};
@@ -74,6 +79,7 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
 
   // Zigbee task only.
   ota::OTABackendPtr backend_{nullptr};
+  std::unique_ptr<OTABlockTracker> tracker_;
   uint32_t file_size_{0};
   uint32_t header_length_{0};
   uint32_t element_left_{0};
@@ -87,7 +93,6 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
   bool inflate_done_{false};
   bool failed_{false};
   uint8_t last_percent_{0};
-  uint8_t resyncs_{0};
 
   // Shared with the main loop.
   std::atomic<uint32_t> offset_{0};

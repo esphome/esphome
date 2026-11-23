@@ -38,8 +38,11 @@ static constexpr uint32_t MIN_HEADER_LEN = 56;
 static constexpr uint32_t STALL_MS = 60000;
 static constexpr uint32_t REBOOT_DELAY_MIN_MS = 2000;
 static constexpr uint32_t REBOOT_DELAY_MAX_S = 86400;
-// Out-of-place blocks in a row tolerated before giving up.
-static constexpr uint8_t MAX_RESYNCS = 50;
+// The stack asks again for a block whose answer has not come within this time
+// (its default is 5 s, short for a server that answers a sleepy device through
+// its parent).
+static constexpr uint32_t BLOCK_RETRY_MS = 10000;
+static constexpr uint8_t BLOCK_RETRIES = 3;
 
 static constexpr uint32_t STALL_INTERVAL_ID = 0;
 static constexpr uint32_t REBOOT_TIMEOUT_ID = 1;
@@ -55,8 +58,16 @@ void ZigbeeOTAComponent::InflaterDeleter::operator()(Inflater *inflater) const {
   RAMAllocator<Inflater>().deallocate(inflater, 1);
 }
 
+void ZigbeeOTAComponent::on_device_registered() {
+  ezb_err_t err = ezb_zcl_ota_upgrade_set_download_block_size(this->endpoint_, this->block_size_);
+  if (err == EZB_ERR_NONE)
+    err = ezb_zcl_ota_upgrade_set_download_retry(this->endpoint_, BLOCK_RETRIES, BLOCK_RETRY_MS);
+  if (err != EZB_ERR_NONE) {
+    ESP_LOGE(TAG, "Could not set the download settings (%d)", err);
+  }
+}
+
 void ZigbeeOTAComponent::setup() {
-  this->parent_->set_ota_listener(this);
 #ifdef USE_ZIGBEE_OTA_CONFIRM
   esp_ota_img_states_t state;
   if (this->safe_mode_ != nullptr && this->confirm_timeout_ms_ > 0 &&
@@ -83,7 +94,8 @@ void ZigbeeOTAComponent::setup() {
 #ifdef USE_ZIGBEE_OTA_CONFIRM
 void ZigbeeOTAComponent::confirm_image_() {
   if (this->cancel_timeout(CONFIRM_TIMEOUT_ID)) {
-    ESP_LOGI(TAG, "Joined, new image confirmed");
+    // safe_mode confirms it now, or as soon as it counts the boot as successful.
+    ESP_LOGI(TAG, "Joined, image confirmed once the boot counts as successful");
     this->safe_mode_->release_app_confirmation();
   }
 }
@@ -93,8 +105,9 @@ void ZigbeeOTAComponent::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "Over-The-Air updates via Zigbee:\n"
                 "  Endpoint: %u\n"
-                "  File version: 0x%08" PRIX32,
-                this->endpoint_, this->file_version_);
+                "  File version: 0x%08" PRIX32 "\n"
+                "  Block size: %u",
+                this->endpoint_, this->file_version_, this->block_size_);
 }
 
 void ZigbeeOTAComponent::loop() {
@@ -223,8 +236,9 @@ ezb_zcl_status_t ZigbeeOTAComponent::on_start_(uint32_t file_size, uint32_t file
   this->pending_len_ = 0;
   this->failed_ = false;
   this->last_percent_ = 0;
-  this->resyncs_ = 0;
   this->offset_ = 0;
+  this->tracker_ = std::make_unique<OTABlockTracker>();
+  this->tracker_->start(file_size, this->block_size_);
 
   this->backend_ = ota::make_ota_backend();
   // The image size is not known before the file is unpacked.
@@ -243,33 +257,37 @@ ezb_zcl_status_t ZigbeeOTAComponent::on_start_(uint32_t file_size, uint32_t file
 }
 
 ezb_zcl_status_t ZigbeeOTAComponent::on_receiving_(uint32_t block_offset, const uint8_t *data, uint32_t len) {
-  if (this->failed_ || !this->downloading_.load())
+  if (this->failed_ || !this->downloading_.load() || this->tracker_ == nullptr)
     return EZB_ZCL_STATUS_ABORT;
-  const uint32_t block_len = len;
   const uint32_t expected = this->offset_.load();
-  if (block_offset > expected || block_offset + len <= expected) {
-    // Not the block we need: a late answer to a block the stack already asked
-    // for again, or a block past a gap that such an answer left behind.
-    if (++this->resyncs_ > MAX_RESYNCS) {
-      ESP_LOGE(TAG, "Block at %" PRIu32 ", expected %" PRIu32 ", giving up after %u skipped blocks in a row",
-               block_offset, expected, MAX_RESYNCS);
-      this->failed_ = true;
-      return EZB_ZCL_STATUS_ABORT;
+  const uint32_t stack_offset = this->get_file_offset_();
+  // Skips a late repeat or a block beyond the data, and says where the stack's
+  // FileOffset has to point so that no data is left out (ota_block_tracker.h).
+  const OTABlockTracker::Step step = this->tracker_->on_block(block_offset, len, stack_offset);
+  if (step.give_up) {
+    ESP_LOGE(TAG, "Block at %" PRIu32 ", expected %" PRIu32 ", giving up after %" PRIu32 " blocks out of place",
+             block_offset, expected, OTABlockTracker::MAX_MISSES);
+    this->failed_ = true;
+    return EZB_ZCL_STATUS_ABORT;
+  }
+  if (step.set_offset) {
+    ESP_LOGD(TAG, "FileOffset %" PRIu32 " set to %" PRIu32, stack_offset, step.offset);
+    this->set_file_offset_(step.offset);
+  }
+  if (step.take == 0) {
+    // An answer to an older request is expected after a FileOffset change.
+    if (step.expected) {
+      ESP_LOGD(TAG, "Block at %" PRIu32 " (expected %" PRIu32 "), skipped", block_offset, expected);
+    } else {
+      ESP_LOGW(TAG, "Block at %" PRIu32 " (expected %" PRIu32 "), skipped", block_offset, expected);
     }
-    ESP_LOGW(TAG, "Block at %" PRIu32 " (expected %" PRIu32 "), skipped", block_offset, expected);
-    this->resync_file_offset_(block_len);
     return EZB_ZCL_STATUS_SUCCESS;
   }
-  if (block_offset < expected) {
-    // Overlaps data already written: keep only the new part.
-    const uint32_t skip = expected - block_offset;
-    data += skip;
-    len -= skip;
-    block_offset = expected;
-  }
-  uint32_t pos = block_offset;
-  this->offset_ = block_offset + len;
-  this->resyncs_ = 0;
+  // Overlapping data already written: only the new part is kept.
+  data += step.skip;
+  len = step.take;
+  uint32_t pos = expected;
+  this->offset_ = this->tracker_->written();
 
   while (len > 0) {
     if (this->header_length_ == 0 || pos < this->header_length_) {
@@ -331,7 +349,6 @@ ezb_zcl_status_t ZigbeeOTAComponent::on_receiving_(uint32_t block_offset, const 
     data += take;
     len -= take;
   }
-  this->resync_file_offset_(block_len);
 
   const uint8_t percent = this->file_size_ ? static_cast<uint8_t>(uint64_t(pos) * 100 / this->file_size_) : 0;
   if (percent / 10 != this->last_percent_ / 10) {
@@ -367,6 +384,7 @@ ezb_zcl_status_t ZigbeeOTAComponent::on_check_() {
     return EZB_ZCL_STATUS_INVALID_IMAGE;
   }
   this->backend_.reset();
+  this->tracker_.reset();
   this->ended_ = true;
   ESP_LOGI(TAG, "Image verified and selected for the next boot");
   return EZB_ZCL_STATUS_SUCCESS;
@@ -489,6 +507,7 @@ void ZigbeeOTAComponent::release_inflater_() {
 
 void ZigbeeOTAComponent::end_download_() {
   this->downloading_ = false;
+  this->tracker_.reset();
   this->release_inflater_();
   if (this->backend_ != nullptr) {
     this->backend_->abort();
@@ -502,31 +521,19 @@ void ZigbeeOTAComponent::reset_upgrade_status_() {
                          EZB_ZCL_ATTR_OTA_UPGRADE_IMAGE_UPGRADE_STATUS_ID, EZB_ZCL_STD_MANUF_CODE, &status, false);
 }
 
-// The stack does not check the offset of a block answer: it adds every
-// answer's length to its FileOffset attribute, a repeated block's too, and asks
-// for the next block from there. After a late duplicate it runs ahead of the
-// data written and leaves a gap. When FileOffset is past where the data ends,
-// it is set back by one block: the answer already on its way (if any) is
-// skipped and the request after it asks for the right block; if nothing is on
-// its way, the stack asks for a block that overlaps the data written, whose
-// new part is kept. Either way it converges on the next answer, and the
-// download cannot end early with the last block still missing.
-// Idea from github.com/jabla/esphome-hiflow-zigbee.
-void ZigbeeOTAComponent::resync_file_offset_(uint32_t block_len) {
+uint32_t ZigbeeOTAComponent::get_file_offset_() const {
   ezb_zcl_attr_desc_t attr =
       ezb_zcl_get_attr_desc(this->endpoint_, EZB_ZCL_CLUSTER_ID_OTA_UPGRADE, EZB_ZCL_CLUSTER_CLIENT,
                             EZB_ZCL_ATTR_OTA_UPGRADE_FILE_OFFSET_ID, EZB_ZCL_STD_MANUF_CODE);
-  uint32_t stack_offset = 0;
-  if (attr == EZB_INVALID_ZCL_ATTR_DESC || ezb_zcl_attr_desc_get_value(attr, &stack_offset) != EZB_ERR_NONE)
-    return;
-  const uint32_t offset = this->offset_.load();
-  if (stack_offset <= offset)
-    return;
-  uint32_t target = offset > block_len ? offset - block_len : 0;
-  ESP_LOGW(TAG, "FileOffset %" PRIu32 " set to %" PRIu32 " (data written up to %" PRIu32 ")", stack_offset, target,
-           offset);
+  uint32_t offset = 0;
+  if (attr == EZB_INVALID_ZCL_ATTR_DESC || ezb_zcl_attr_desc_get_value(attr, &offset) != EZB_ERR_NONE)
+    return UINT32_MAX;
+  return offset;
+}
+
+void ZigbeeOTAComponent::set_file_offset_(uint32_t offset) {
   ezb_zcl_set_attr_value(this->endpoint_, EZB_ZCL_CLUSTER_ID_OTA_UPGRADE, EZB_ZCL_CLUSTER_CLIENT,
-                         EZB_ZCL_ATTR_OTA_UPGRADE_FILE_OFFSET_ID, EZB_ZCL_STD_MANUF_CODE, &target, false);
+                         EZB_ZCL_ATTR_OTA_UPGRADE_FILE_OFFSET_ID, EZB_ZCL_STD_MANUF_CODE, &offset, false);
 }
 
 }  // namespace esphome::zigbee

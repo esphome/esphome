@@ -53,11 +53,8 @@ KEY_ZIGBEE_OTA_MANUFACTURER_ATTR = "zigbee_ota_manufacturer_attr"
 ATTR_CURRENT_FILE_VERSION = 0x0002
 ATTR_MANUFACTURER_ID = 0x0007
 ATTR_IMAGE_TYPE_ID = 0x0008
-# The stack asks again for a block whose answer has not come within this time
-# (its default is 5 s, short for a server that answers a sleepy device through
-# its parent).
-BLOCK_RETRY_MS = 10000
-BLOCK_RETRIES = 3
+# ZCL 11.4.2.6: image types above this are reserved (credentials, log files, wildcard).
+MAX_IMAGE_TYPE = 0xFFBF
 
 zigbee_ns = cg.esphome_ns.namespace("zigbee")
 ZigbeeOTAComponent = zigbee_ns.class_("ZigbeeOTAComponent", OTAComponent)
@@ -108,7 +105,9 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(CONF_ZIGBEE_ID): cv.use_id(ZigbeeComponent),
             # The server offers a file to every device with the same manufacturer
             # code and image type: give each kind of device its own.
-            cv.Required(CONF_IMAGE_TYPE): cv.hex_uint16_t,
+            cv.Required(CONF_IMAGE_TYPE): cv.All(
+                cv.hex_uint16_t, cv.Range(max=MAX_IMAGE_TYPE)
+            ),
             # Defaults to the build time, so every build is newer than the last.
             cv.Optional(CONF_FILE_VERSION): cv.hex_uint32_t,
             # Defaults to the first endpoint.
@@ -158,6 +157,9 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
     zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
     cg.add(var.set_parent(zb))
+    # Set here and not in setup(): the Zigbee task, started by the zigbee
+    # component's setup(), calls the listener when it registers the endpoints.
+    cg.add(zb.set_ota_listener(var))
 
     file_version = config[CONF_FILE_VERSION]
     manufacturer_code = CORE.data[KEY_ZIGBEE][KEY_ZIGBEE_OTA_MANUFACTURER_ATTR][
@@ -167,11 +169,7 @@ async def to_code(config: ConfigType) -> None:
     endpoint = config.get(CONF_ENDPOINT) or get_first_ep_num()
     cg.add(var.set_endpoint(endpoint))
     cg.add(var.set_file_version(file_version))
-    cg.add(
-        zb.set_ota_download(
-            endpoint, config[CONF_BLOCK_SIZE], BLOCK_RETRIES, BLOCK_RETRY_MS
-        )
-    )
+    cg.add(var.set_block_size(config[CONF_BLOCK_SIZE]))
     advanced = (
         CORE.config.get("esp32", {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
     )
@@ -202,7 +200,18 @@ async def to_code(config: ConfigType) -> None:
     # the OTA file wraps the signed image. Signed outside the build, the image
     # has to be wrapped again after signing.
     signed = advanced.get("signed_ota_verification")
-    if signed and "signing_key" not in signed:
+    if signed is None:
+        # The server matches an image by manufacturer code and image type only,
+        # which other devices may share. A signature is what stops a wrong image.
+        _LOGGER.warning(
+            "Zigbee OTA without signed OTA verification: the device installs any "
+            "valid ESP32 image offered for manufacturer code 0x%04X and image type "
+            "0x%04X. Consider 'signed_ota_verification' under 'esp32: framework: "
+            "advanced:'",
+            manufacturer_code,
+            config[CONF_IMAGE_TYPE],
+        )
+    elif "signing_key" not in signed:
         _LOGGER.warning(
             "Signed OTA verification without 'signing_key': %s holds the unsigned "
             "image, which the device rejects. Sign <build>/%s.bin, then wrap it with "
