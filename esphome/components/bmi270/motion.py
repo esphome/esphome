@@ -310,7 +310,6 @@ async def to_code(config: ConfigType) -> None:
         (CONF_MIN_DELAY_BETWEEN_TAPS, DEFAULT_MIN_DELAY_BETWEEN_TAPS, var.set_min_delay_between_taps, "legacy"),
         (CONF_MULTI_TAP_DEBOUNCE, DEFAULT_MULTI_TAP_DEBOUNCE, var.set_multi_tap_debounce, "legacy"),
         (CONF_TAP_AXIS, DEFAULT_TAP_AXIS, var.set_tap_axis, "legacy"),
-        (CONF_INTERRUPTS, DEFAULT_INTERRUPTS, var.set_interrupts, "any"),
         (CONF_PIN1_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN1_LEVEL, var.set_pin1_level, "any"),
         (CONF_PIN1_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN1_OUTPUT_MODE, var.set_pin1_output_mode, "any"),
         (CONF_PIN1_OUTPUT_ENABLED, DEFAULT_PIN1_OUTPUT_ENABLED, var.set_pin1_output_enabled, "any"),
@@ -332,25 +331,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_aux_device(BMI270AuxDevice.BMI270_AUX_DEVICE_BMM150))
         if (address := config[CONF_AUX_ADDRESS]) != DEFAULT_AUX_ADDRESS:
             cg.add(var.set_aux_device_address(address))
-
-    # Any config motion binary sensors
-    cg.add(var.set_any_motion_duration(config[CONF_ANY_MOTION_DURATION]))
-    cg.add(var.set_any_motion_threshold(config[CONF_ANY_MOTION_THRESHOLD]))
-    cg.add(var.set_no_motion_duration(config[CONF_NO_MOTION_DURATION]))
-    cg.add(var.set_no_motion_threshold(config[CONF_NO_MOTION_THRESHOLD]))
-    cg.add(var.set_significant_motion_duration(config[CONF_SIGNIFICANT_MOTION_DURATION]))
-
-    if legacy:
-        # Legacy-only binary sensors
-        cg.add(var.set_tap_threshold(config[CONF_TAP_THRESHOLD]))
-        cg.add(var.set_max_delay_between_taps(config[CONF_MAX_DELAY_BETWEEN_TAPS]))
-        cg.add(var.set_min_delay_between_taps(config[CONF_MIN_DELAY_BETWEEN_TAPS]))
-        cg.add(var.set_multi_tap_debounce(config[CONF_MULTI_TAP_DEBOUNCE]))
-        cg.add(var.set_tap_axis(config[CONF_TAP_AXIS]))
-
-        INTERRUPTS |= INTERRUPTS_LEGACY
-    else:
-        INTERRUPTS |= INTERRUPTS_NON_LEGACY
 
     interrupts_pin1: set[EnumValue] = set()
     for k in INTERRUPTS.keys():
