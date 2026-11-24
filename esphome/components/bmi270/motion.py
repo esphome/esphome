@@ -291,6 +291,10 @@ async def to_code(config: ConfigType) -> None:
     if legacy:
         cg.add_define("USE_BMI270_LEGACY_CONFIG")
 
+        INTERRUPTS |= INTERRUPTS_LEGACY
+    else:
+        INTERRUPTS |= INTERRUPTS_NON_LEGACY
+
     # The C++ members already hold the schema defaults
     # If config_version is not one of "any", "legacy", or "non_legacy", the entry will behave as if it was set to "any"
     for key, default, setter, config_version in (
@@ -340,6 +344,9 @@ async def to_code(config: ConfigType) -> None:
         interrupts_pin1.add(k)
     interrupts_pin2: set[EnumValue] = set()
     for feat, pins in config[CONF_INTERRUPTS].items():
+        if feat not in INTERRUPTS:
+            # feat requires another config version, skip it
+            continue
         interrupts_pin1.discard(feat)
         interrupts_pin2.discard(feat)
         for pin in pins:
