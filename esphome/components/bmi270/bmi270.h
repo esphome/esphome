@@ -223,6 +223,15 @@ enum BMI270Interrupts : uint8_t {
 #endif
 };
 
+enum BMI270PinLevels : uint8_t {
+  BMI270_PIN_LEVEL_ACTIVE_LOW = BMI270_INT_IO_CTRL_ACTIVE_LOW,
+  BMI270_PIN_LEVEL_ACTIVE_HIGH: BMI270_INT_IO_CTRL_ACTIVE_HIGH,
+};
+enum BMI270PinOutputModes : uint8_t {
+  BMI270_PIN_OUTPUT_MODE_PUSH_PULL = BMI270_INT_IO_CTRL_PUSH_PULL,
+  BMI270_PIN_OUTPUT_MODE_OPEN_DRAIN = BMI270_INT_IO_CTRL_OPEN_DRAIN,
+};
+
 class BMI270Component final : public motion::MotionComponent, public i2c::I2CDevice {
  public:
   void setup() override;
@@ -248,12 +257,12 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_tap_axis(BMI270TapAxes a) { this->tap_axis_ = a; }
 #endif
   void set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_ints, std::array<BMI270Interrupts, 11> pin2_ints);
-  void set_pin1_level(bool l) { this->pin1_level_ = l; }
-  void set_pin1_output_mode(bool m) { this->pin1_output_mode_ = m; }
+  void set_pin1_level(BMI270PinLevels l) { this->pin1_level_ = l; }
+  void set_pin1_output_mode(BMI270PinOutputModes m) { this->pin1_output_mode_ = m; }
   void set_pin1_output_enabled(bool o) { this->pin1_output_enabled_ = o; }
   void set_pin1_input_enabled(bool i) { this->pin1_input_enabled_ = i; }
-  void set_pin2_level(bool l) { this->pin2_level_ = l; }
-  void set_pin2_output_mode(bool m) { this->pin2_output_mode_ = m; }
+  void set_pin2_level(BMI270PinLevels l) { this->pin2_level_ = l; }
+  void set_pin2_output_mode(BMI270PinOutputModes m) { this->pin2_output_mode_ = m; }
   void set_pin2_output_enabled(bool o) { this->pin2_output_enabled_ = o; }
   void set_pin2_input_enabled(bool i) { this->pin2_input_enabled_ = i; }
 
@@ -306,12 +315,12 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   BMI270TapAxes tap_axis_{BMI270_TAP_AXIS_Z};
 #endif
   uint8_t pins_interrupts_[2]{0xF, 0x0};
-  bool pin1_level_{false}; // false = active low, true = active high
-  bool pin1_output_mode_{false}; // false = push-pull, true = open-drain
+  BMI270PinLevels pin1_level_{BMI270_PIN_LEVEL_ACTIVE_LOW};
+  BMI270PinOutputModes pin1_output_mode_{BMI270_PIN_OUTPUT_MODE_PUSH_PULL}
   bool pin1_output_enabled_{false};
   bool pin1_input_enabled_{false};
-  bool pin2_level_{false}; // false = active low, true = active high
-  bool pin2_output_mode_{false}; // false = push-pull, true = open-drain
+  BMI270PinLevels pin2_level_{BMI270_PIN_LEVEL_ACTIVE_LOW};
+  BMI270PinOutputModes pin2_output_mode_{BMI270_PIN_OUTPUT_MODE_PUSH_PULL}
   bool pin2_output_enabled_{false};
   bool pin2_input_enabled_{false};
 

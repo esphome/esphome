@@ -152,15 +152,16 @@ CONF_PIN2_LEVEL = "pin2_level"
 CONF_PIN2_OUTPUT_MODE = "pin2_output_mode"
 CONF_PIN2_OUTPUT_ENABLED = "pin2_output_enabled"
 CONF_PIN2_INPUT_ENABLED = "pin2_input_enabled"
-
-PIN_LEVELS = [
-    CONF_ACTIVE_LOW,
-    CONF_ACTIVE_HIGH,
-]
-PIN_OUTPUT_MODES = [
-    CONF_PUSH_PULL,
-    CONF_OPEN_DRAIN,
-]
+BMI270PinLevels = bmi270_ns.enum("BMI270PinLevels")
+PIN_LEVELS = {
+    "active_low": BMI270PinLevels.BMI270_PIN_LEVEL_ACTIVE_LOW,
+    "active_high": BMI270PinLevels.BMI270_PIN_LEVEL_ACTIVE_HIGH,
+}
+BMI270PinOutputModes = bmi270_ns.enum("BMI270PinModes")
+PIN_OUTPUT_MODES = {
+    "push_pull": BMI270PinOutputModes.BMI270_PIN_OUTPUT_MODE_PUSH_PULL,
+    "open_drain": BMI270PinOutputModes.BMI270_PIN_OUTPUT_MODE_OPEN_DRAIN,
+}
 
 CONFIG_SCHEMA = (
     motion_schema(BMI270Component, has_accel=True, has_gyro=True)
@@ -232,22 +233,22 @@ CONFIG_SCHEMA = (
                     upper=False
                 ): cv.ensure_list(cv.Any(CONF_PIN1, CONF_PIN2))
             }),
-            cv.Optional(CONF_PIN1_LEVEL, default=DEFAULT_PIN1_LEVEL): cv.one_of(
-                *PIN_LEVELS,
+            cv.Optional(CONF_PIN1_LEVEL, default=DEFAULT_PIN1_LEVEL): cv.enum(
+                PIN_LEVELS,
                 lower=True
             ),
-            cv.Optional(CONF_PIN1_OUTPUT_MODE, default=DEFAULT_PIN1_OUTPUT_MODE): cv.one_of(
-                *PIN_OUTPUT_MODES,
+            cv.Optional(CONF_PIN1_OUTPUT_MODE, default=DEFAULT_PIN1_OUTPUT_MODE): cv.enum(
+                PIN_OUTPUT_MODES,
                 lower=True
             ),
             cv.Optional(CONF_PIN1_OUTPUT_ENABLED, default=DEFAULT_PIN1_OUTPUT_ENABLED): cv.boolean,
             cv.Optional(CONF_PIN1_INPUT_ENABLED, default=DEFAULT_PIN1_INPUT_ENABLED): cv.boolean,
-            cv.Optional(CONF_PIN2_LEVEL, default=DEFAULT_PIN2_LEVEL): cv.one_of(
-                *PIN_LEVELS,
+            cv.Optional(CONF_PIN2_LEVEL, default=DEFAULT_PIN2_LEVEL): cv.enum(
+                PIN_LEVELS,
                 lower=True
             ),
-            cv.Optional(CONF_PIN2_OUTPUT_MODE, default=DEFAULT_PIN2_OUTPUT_MODE): cv.one_of(
-                *PIN_OUTPUT_MODES,
+            cv.Optional(CONF_PIN2_OUTPUT_MODE, default=DEFAULT_PIN2_OUTPUT_MODE): cv.enum(
+                PIN_OUTPUT_MODES,
                 lower=True
             ),
             cv.Optional(CONF_PIN2_OUTPUT_ENABLED, default=DEFAULT_PIN2_OUTPUT_ENABLED): cv.boolean,
@@ -314,12 +315,12 @@ async def to_code(config: ConfigType) -> None:
         (CONF_MIN_DELAY_BETWEEN_TAPS, DEFAULT_MIN_DELAY_BETWEEN_TAPS, var.set_min_delay_between_taps, "legacy"),
         (CONF_MULTI_TAP_DEBOUNCE, DEFAULT_MULTI_TAP_DEBOUNCE, var.set_multi_tap_debounce, "legacy"),
         (CONF_TAP_AXIS, DEFAULT_TAP_AXIS, var.set_tap_axis, "legacy"),
-        (CONF_PIN1_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN1_LEVEL, var.set_pin1_level, "any"),
-        (CONF_PIN1_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN1_OUTPUT_MODE, var.set_pin1_output_mode, "any"),
+        (CONF_PIN1_LEVEL, DEFAULT_PIN1_LEVEL, var.set_pin1_level, "any"),
+        (CONF_PIN1_OUTPUT_MODE, DEFAULT_PIN1_OUTPUT_MODE, var.set_pin1_output_mode, "any"),
         (CONF_PIN1_OUTPUT_ENABLED, DEFAULT_PIN1_OUTPUT_ENABLED, var.set_pin1_output_enabled, "any"),
         (CONF_PIN1_INPUT_ENABLED, DEFAULT_PIN1_INPUT_ENABLED, var.set_pin1_input_enabled, "any"),
-        (CONF_PIN2_LEVEL == CONF_ACTIVE_HIGH, DEFAULT_PIN2_LEVEL, var.set_pin2_level, "any"),
-        (CONF_PIN2_OUTPUT_MODE == CONF_OPEN_DRAIN, DEFAULT_PIN2_OUTPUT_MODE, var.set_pin2_output_mode, "any"),
+        (CONF_PIN2_LEVEL, DEFAULT_PIN2_LEVEL, var.set_pin2_level, "any"),
+        (CONF_PIN2_OUTPUT_MODE, DEFAULT_PIN2_OUTPUT_MODE, var.set_pin2_output_mode, "any"),
         (CONF_PIN2_OUTPUT_ENABLED, DEFAULT_PIN2_OUTPUT_ENABLED, var.set_pin2_output_enabled, "any"),
         (CONF_PIN2_INPUT_ENABLED, DEFAULT_PIN2_INPUT_ENABLED, var.set_pin2_input_enabled, "any"),
     ):
