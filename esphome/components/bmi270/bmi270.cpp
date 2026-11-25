@@ -84,11 +84,15 @@ void BMI270Component::setup() {
       this->accel_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) | BMI270_ACC_CONF_PERF_MODE;
   const uint8_t gyr_conf = this->gyro_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) |
                            BMI270_GYR_CONF_NOISE_PERF | BMI270_GYR_CONF_FILTER_PERF;
+  const uint8_t pwr_ctrl_data = \
+    BMI270_PWR_CTRL_IMU
+    & ~(this->temperature_callback_.empty() ? 0x00 : BMI270_PWR_CTRL_TEMP_EN);
+  )
   if (!this->setup_check(this->write_byte(BMI270_REG_ACC_CONF, acc_conf) &&
                          this->write_byte(BMI270_REG_ACC_RANGE, this->accel_range_) &&
                          this->write_byte(BMI270_REG_GYR_CONF, gyr_conf) &&
                          this->write_byte(BMI270_REG_GYR_RANGE, this->gyro_range_) &&
-                         this->write_byte(BMI270_REG_PWR_CTRL, BMI270_PWR_CTRL_IMU)))
+                         this->write_byte(BMI270_REG_PWR_CTRL, pwr_ctrl_data)))
     return;
   delay(5);
 
@@ -209,20 +213,6 @@ void BMI270Component::setup() {
     if (!this->setup_check(!this->write_bytes(BMI270_REG_TAP_6, reinterpret_cast<const uint8_t*>(&tap_6_data), 2)))
       return;
   }
-#endif
-
-  // Enable magnetometer, accelerometer, gyroscope, and temperature sensor
-  if (!this->temperature_callback_.empty()) {
-    temp_en = true;
-  }
-  // PWR_CTRL bits: temp_en[3] | gyr_en[2] | acc_en[1] | aux_en[0]
-  uint8_t pwr_ctrl_data = \
-    (aux_en ? BMI270_PWR_CTRL_AUX_EN : 0x00)
-    | (acc_en ? BMI270_PWR_CTRL_ACC_EN : 0x00)
-    | (gyr_en ? BMI270_PWR_CTRL_GYR_EN : 0x00)
-    | (temp_en ? BMI270_PWR_CTRL_TEMP_EN : 0x00);
-  if (!this->setup_check(!this->write_byte(BMI270_REG_PWR_CTRL, pwr_ctrl_data)))
-    return;
 #endif
 
   // Enable interrupts
