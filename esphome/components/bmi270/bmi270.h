@@ -16,18 +16,24 @@ static constexpr uint8_t BMI270_REG_CHIP_ID = 0x00;
 static constexpr uint8_t BMI270_REG_STATUS = 0x03;
 static constexpr uint8_t BMI270_REG_DATA_8 = 0x0C;   // ACC_X LSB
 static constexpr uint8_t BMI270_REG_DATA_14 = 0x12;  // GYR_X LSB
+static constexpr uint8_t BMI270_REG_INT_STATUS_0 = 0x1C;
+static constexpr uint8_t BMI270_REG_INT_STATUS_1 = 0x1D;
+static constexpr uint8_t BMI270_REG_SC_OUT_0 = 0x1E;
+static constexpr uint8_t BMI270_REG_SC_OUT_1 = 0x1F;
+#ifdef USE_BMI270_LEGACY_CONFIG
+static constexpr uint8_t BMI270_REG_ORIENT_ACT = 0x20;
+#else
+static constexpr uint8_t BMI270_REG_WR_GEST_ACT = 0x20;
+#endif
+static constexpr uint8_t BMI270_REG_INTERNAL_STATUS = 0x21;
 static constexpr uint8_t BMI270_REG_TEMP_0 = 0x22;
 static constexpr uint8_t BMI270_REG_TEMP_MSB = 0x23;
-
-// Accel, gyro, 10 unused bytes, then temperature: 0x0C to 0x23
-static constexpr uint8_t REG_READ_LEN = BMI270_REG_TEMP_MSB - BMI270_REG_DATA_8 + 1;
 
 static constexpr uint8_t BMI270_REG_PWR_CONF = 0x7C;
 static constexpr uint8_t BMI270_REG_PWR_CTRL = 0x7D;
 static constexpr uint8_t BMI270_REG_INIT_CTRL = 0x59;
 static constexpr uint8_t BMI270_REG_INIT_DATA = 0x5E;
 static constexpr uint8_t BMI270_REG_INIT_ADDR_0 = 0x5B;
-static constexpr uint8_t BMI270_REG_INTERNAL_STATUS = 0x21;
 static constexpr uint8_t BMI270_REG_ACC_CONF = 0x40;
 static constexpr uint8_t BMI270_REG_ACC_RANGE = 0x41;
 static constexpr uint8_t BMI270_REG_GYR_CONF = 0x42;
@@ -39,6 +45,19 @@ static const uint8_t BMI270_REG_INT_LATCH = 0x55;
 static const uint8_t BMI270_REG_INT1_MAP_FEAT = 0x56;
 static const uint8_t BMI270_REG_INT2_MAP_FEAT = 0x57;
 static const uint8_t BMI270_REG_INT_MAP_DATA = 0x58;
+
+static constexpr uint8_t BMI270_REG_IF_CONF = 0x6B;
+static constexpr uint8_t BMI270_REG_CMD = 0x7E;
+
+//  Auxiliary (secondary I2C master) interface registers.
+//  Used to optionally drive a BMM150 magnetometer wired to the BMI270's AUX pins
+//  instead of the main I2C bus - the BMM150 has no address of its own on that bus.
+static constexpr uint8_t BMI270_REG_AUX_X_LSB = 0x04;  // start of aux data: X,Y,Z,R (8 bytes)
+static constexpr uint8_t BMI270_REG_AUX_DEV_ID = 0x4B;
+static constexpr uint8_t BMI270_REG_AUX_IF_CONF = 0x4C;
+static constexpr uint8_t BMI270_REG_AUX_RD_ADDR = 0x4D;
+static constexpr uint8_t BMI270_REG_AUX_WR_ADDR = 0x4E;
+static constexpr uint8_t BMI270_REG_AUX_WR_DATA = 0x4F;
 
 // Advanced features registers
 static const uint8_t BMI270_REG_FEAT_PAGE = 0x2F;
@@ -80,23 +99,11 @@ static const uint8_t BMI270_REG_SIGMO_1 = 0x34;
 static const uint8_t BMI270_REG_SIGMO_2 = 0x3E;
 #endif
 
-static constexpr uint8_t BMI270_CHIP_ID_VALUE = 0x24;
-
-//  Auxiliary (secondary I2C master) interface registers.
-//  Used to optionally drive a BMM150 magnetometer wired to the BMI270's AUX pins
-//  instead of the main I2C bus - the BMM150 has no address of its own on that bus.
-static constexpr uint8_t BMI270_REG_AUX_X_LSB = 0x04;  // start of aux data: X,Y,Z,R (8 bytes)
-static constexpr uint8_t BMI270_REG_AUX_DEV_ID = 0x4B;
-static constexpr uint8_t BMI270_REG_AUX_IF_CONF = 0x4C;
-static constexpr uint8_t BMI270_REG_AUX_RD_ADDR = 0x4D;
-static constexpr uint8_t BMI270_REG_AUX_WR_ADDR = 0x4E;
-static constexpr uint8_t BMI270_REG_AUX_WR_DATA = 0x4F;
-static constexpr uint8_t BMI270_REG_IF_CONF = 0x6B;
-static constexpr uint8_t BMI270_REG_CMD = 0x7E;
-
 // Register values and bitfields
+static constexpr uint8_t BMI270_CHIP_ID_VALUE = 0x24;
 static constexpr uint8_t BMI270_CMD_SOFT_RESET = 0xB6;
 static constexpr uint8_t BMI270_PWR_CONF_ADV_POWER_SAVE = 0x01;
+static constexpr uint8_t BMI270_PWR_CONF_ADV_POWER_SAVE_OFF = 0x00;
 static constexpr uint8_t BMI270_PWR_CONF_FIFO_SELF_WAKEUP = 0x02;
 static constexpr uint8_t BMI270_INIT_CTRL_LOAD_START = 0x00;
 static constexpr uint8_t BMI270_INIT_CTRL_LOAD_DONE = 0x01;
