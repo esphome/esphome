@@ -42,6 +42,11 @@ CONFIG_SCHEMA = cv.typed_schema(
     {
         CONF_TEMPERATURE: temperature_sensor_schema(
             CONF_BMI270_ID, BMI270Component, type_key=False
+        ).extend( # Broken, currently rebasing
+            _parent_schema(),
+            {
+                cv.Optional(CONF_USE_FAHRENHEIT, default=False): cv.boolean,
+            }
         ),
         **{x: _magnetic_field_sensor_schema() for x in _MAGNETIC_FIELDS},
     },
