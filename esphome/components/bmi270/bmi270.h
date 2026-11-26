@@ -120,29 +120,27 @@ static constexpr uint8_t BMI270_AUX_IF_CONF_FCU_WRITE_EN = 0x40;
 static constexpr uint8_t BMI270_AUX_IF_CONF_MAN_RD_BURST_8 = 0x0C;  // bits 3:2 = 3
 static constexpr uint8_t BMI270_AUX_IF_CONF_RD_BURST_8 = 0x03;      // bits 1:0 = 3
 // Any motion values
-static constexpr uint8_t BMI270_ANYMO_1_AXIS_X = 0x1 << 13;
-static constexpr uint8_t BMI270_ANYMO_1_AXIS_Y = 0x1 << 14;
-static constexpr uint8_t BMI270_ANYMO_1_AXIS_Z = 0x1 << 15;
-static constexpr uint8_t BMI270_ANYMO_1_ALL_AXES =
+static constexpr uint16_t BMI270_ANYMO_1_AXIS_X = 0x1 << 13;
+static constexpr uint16_t BMI270_ANYMO_1_AXIS_Y = 0x1 << 14;
+static constexpr uint16_t BMI270_ANYMO_1_AXIS_Z = 0x1 << 15;
+static constexpr uint16_t BMI270_ANYMO_1_ALL_AXES =
   BMI270_ANYMO_1_AXIS_X | BMI270_ANYMO_1_AXIS_Y | BMI270_ANYMO_1_AXIS_Z;
-static constexpr uint8_t BMI270_ANYMO_2_EN = 0x1 << 15;
+static constexpr uint16_t BMI270_ANYMO_2_EN = 0x1 << 15;
 // No motion values
-static constexpr uint8_t BMI270_NOMO_1_AXIS_X = 0x1 << 13;
-static constexpr uint8_t BMI270_NOMO_1_AXIS_Y = 0x1 << 14;
-static constexpr uint8_t BMI270_NOMO_1_AXIS_Z = 0x1 << 15;
-static constexpr uint8_t BMI270_NOMO_1_ALL_AXES =
+static constexpr uint16_t BMI270_NOMO_1_AXIS_X = 0x1 << 13;
+static constexpr uint16_t BMI270_NOMO_1_AXIS_Y = 0x1 << 14;
+static constexpr uint16_t BMI270_NOMO_1_AXIS_Z = 0x1 << 15;
+static constexpr uint16_t BMI270_NOMO_1_ALL_AXES =
   BMI270_NOMO_1_AXIS_X | BMI270_NOMO_1_AXIS_Y | BMI270_NOMO_1_AXIS_Z;
-static constexpr uint8_t BMI270_NOMO_2_EN = 0x1 << 15;
+static constexpr uint16_t BMI270_NOMO_2_EN = 0x1 << 15;
 // Significant motion values
-static constexpr uint8_t BMI270_SIGMO_2_EN = 0x1;
+static constexpr uint16_t BMI270_SIGMO_2_EN = 0x1;
 // Interrupts
 static constexpr uint8_t BMI270_INT_IO_CTRL_ACTIVE_LOW = 0x0 << 0;
 static constexpr uint8_t BMI270_INT_IO_CTRL_ACTIVE_HIGH = 0x1 << 0;
 static constexpr uint8_t BMI270_INT_IO_CTRL_PUSH_PULL = 0x0 << 1;
 static constexpr uint8_t BMI270_INT_IO_CTRL_OPEN_DRAIN = 0x1 << 1;
-static constexpr uint8_t BMI270_INT_IO_CTRL_OUTPUT_DIS = 0x0 << 2;
 static constexpr uint8_t BMI270_INT_IO_CTRL_OUTPUT_EN = 0x1 << 2;
-static constexpr uint8_t BMI270_INT_IO_CTRL_INPUT_DIS = 0x0 << 3;
 static constexpr uint8_t BMI270_INT_IO_CTRL_INPUT_EN = 0x1 << 3;
 
 // AUX_X_LSB..AUX_R_MSB (8 bytes) sit directly before the accel data, so one burst can read both.
@@ -224,12 +222,12 @@ enum BMI270Interrupts : uint8_t {
 };
 
 enum BMI270PinLevels : uint8_t {
-  BMI270_PIN_LEVEL_ACTIVE_LOW = BMI270_INT_IO_CTRL_ACTIVE_LOW,
-  BMI270_PIN_LEVEL_ACTIVE_HIGH: BMI270_INT_IO_CTRL_ACTIVE_HIGH,
+  BMI270_PIN_LEVEL_ACTIVE_LOW = esphome::bmi270::BMI270_INT_IO_CTRL_ACTIVE_LOW,
+  BMI270_PIN_LEVEL_ACTIVE_HIGH = esphome::bmi270::BMI270_INT_IO_CTRL_ACTIVE_HIGH,
 };
 enum BMI270PinOutputModes : uint8_t {
-  BMI270_PIN_OUTPUT_MODE_PUSH_PULL = BMI270_INT_IO_CTRL_PUSH_PULL,
-  BMI270_PIN_OUTPUT_MODE_OPEN_DRAIN = BMI270_INT_IO_CTRL_OPEN_DRAIN,
+  BMI270_PIN_OUTPUT_MODE_PUSH_PULL = esphome::bmi270::BMI270_INT_IO_CTRL_PUSH_PULL,
+  BMI270_PIN_OUTPUT_MODE_OPEN_DRAIN = esphome::bmi270::BMI270_INT_IO_CTRL_OPEN_DRAIN,
 };
 
 class BMI270Component final : public motion::MotionComponent, public i2c::I2CDevice {
@@ -316,11 +314,11 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
 #endif
   uint8_t pins_interrupts_[2]{0xF, 0x0};
   BMI270PinLevels pin1_level_{BMI270_PIN_LEVEL_ACTIVE_LOW};
-  BMI270PinOutputModes pin1_output_mode_{BMI270_PIN_OUTPUT_MODE_PUSH_PULL}
+  BMI270PinOutputModes pin1_output_mode_{BMI270_PIN_OUTPUT_MODE_PUSH_PULL};
   bool pin1_output_enabled_{false};
   bool pin1_input_enabled_{false};
   BMI270PinLevels pin2_level_{BMI270_PIN_LEVEL_ACTIVE_LOW};
-  BMI270PinOutputModes pin2_output_mode_{BMI270_PIN_OUTPUT_MODE_PUSH_PULL}
+  BMI270PinOutputModes pin2_output_mode_{BMI270_PIN_OUTPUT_MODE_PUSH_PULL};
   bool pin2_output_enabled_{false};
   bool pin2_input_enabled_{false};
 

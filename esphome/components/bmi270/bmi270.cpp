@@ -87,7 +87,6 @@ void BMI270Component::setup() {
   const uint8_t pwr_ctrl_data = \
     BMI270_PWR_CTRL_IMU
     & ~(this->temperature_callback_.empty() ? 0x00 : BMI270_PWR_CTRL_TEMP_EN);
-  )
   if (!this->setup_check(this->write_byte(BMI270_REG_ACC_CONF, acc_conf) &&
                          this->write_byte(BMI270_REG_ACC_RANGE, this->accel_range_) &&
                          this->write_byte(BMI270_REG_GYR_CONF, gyr_conf) &&
@@ -227,18 +226,18 @@ void BMI270Component::setup() {
 
   // Configure INT pins
   uint8_t int1_io_ctrl_data = \
-    this->pin1_level_
-    | this->pin1_output_mode_
-    | this->pin1_io_ctrl_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : BMI270_INT_IO_CTRL_OUTPUT_DIS
-    | this->pin1_io_ctrl_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : BMI270_INT_IO_CTRL_INPUT_DIS;
+    static_cast<uint8_t>(this->pin1_level_)
+    | static_cast<uint8_t>(this->pin1_output_mode_)
+    | (this->pin1_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0)
+    | (this->pin1_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT1_IO_CTRL, int1_io_ctrl_data)))
     return;
 
   uint8_t int2_io_ctrl_data = \
-    this->pin2_level_
-    | this->pin2_output_mode_
-    | this->pin2_io_ctrl_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : BMI270_INT_IO_CTRL_OUTPUT_DIS
-    | this->pin2_io_ctrl_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : BMI270_INT_IO_CTRL_INPUT_DIS;
+    static_cast<uint8_t>(this->pin2_level_)
+    | static_cast<uint8_t>(this->pin2_output_mode_)
+    | (this->pin2_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0)
+    | (this->pin2_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
   if (!this->setup_check(!this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
     return;
 
@@ -551,7 +550,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
 #endif
 
   // Advanced features
-  static constexpr uint8_t INT_STATUS_0_OFFS = BMI270_REG_INT_STATUS_0 - BMI270_REG_DATA_0;
+  static constexpr uint8_t INT_STATUS_0_OFFS = BMI270_REG_INT_STATUS_0 - BMI270_REG_DATA_8;
   uint8_t int_status_0 = raw_data[INT_STATUS_0_OFFS]; // Interrupt status 0
 
   if (!this->significant_motion_callback_.empty())
@@ -564,7 +563,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   // if (!this->high_low_g_callback_.empty()) {
   //   this->high_low_g_callback_.call(bool(int_status_0 & (1 << 2)));
   // }
-  static constexpr uint8_t ORIENT_ACT_OFFS = BMI270_REG_ORIENT_ACT - BMI270_REG_DATA_0;
+  static constexpr uint8_t ORIENT_ACT_OFFS = BMI270_REG_ORIENT_ACT - BMI270_REG_DATA_8;
   uint8_t orient_act = raw_data[ORIENT_ACT_OFFS]; // Orientation activity
   bool tap = int_status_0 & (1 << 3);
   if (!this->single_tap_callback_.empty())
