@@ -67,6 +67,10 @@ bool BMI270Component::load_config_file_() {
   return true;
 }
 
+bool BMI270Component::set_features_page(uint8_t page) {
+  return this->write_byte(BMI270_REG_FEAT_PAGE, page);
+}
+
 void BMI270Component::setup() {
   MotionComponent::setup();
   if (!this->check_chip_id(this, BMI270_REG_CHIP_ID, BMI270_CHIP_ID_VALUE))
