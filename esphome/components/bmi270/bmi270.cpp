@@ -121,53 +121,53 @@ void BMI270Component::setup() {
   // The accelerometer needs to be enabled before this,
   // if not, the advanced features won't enable properly.
   if (!this->any_motion_callback_.empty()) {
-    if (!this->setup_check(!set_features_page(BMI270_PAGE_ANYMO)))
+    if (!this->setup_check(set_features_page(BMI270_PAGE_ANYMO)))
       return;
 
     // Set duration, enable all 3 axes
     uint16_t anymo_1_data = this->any_motion_duration_ | BMI270_ANYMO_1_ALL_AXES;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_ANYMO_1, reinterpret_cast<const uint8_t*>(&anymo_1_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_ANYMO_1, reinterpret_cast<const uint8_t*>(&anymo_1_data), 2)))
       return;
 
     // Set threshold, assign output to bit 6 of INT_STATUS_0, and enable any motion (ANYMO)
     uint16_t anymo_2_data = this->any_motion_threshold_ | (0x7 << 11) | BMI270_ANYMO_2_EN;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_ANYMO_2, reinterpret_cast<const uint8_t*>(&anymo_2_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_ANYMO_2, reinterpret_cast<const uint8_t*>(&anymo_2_data), 2)))
       return;
   }
 
   if (!this->no_motion_callback_.empty()) {
-    if (!this->setup_check(!set_features_page(BMI270_PAGE_NOMO)))
+    if (!this->setup_check(set_features_page(BMI270_PAGE_NOMO)))
       return;
 
     // Set duration, enable all 3 axes
     uint16_t nomo_1_data = this->no_motion_duration_ | BMI270_NOMO_1_ALL_AXES;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_NOMO_1, reinterpret_cast<const uint8_t*>(&nomo_1_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_NOMO_1, reinterpret_cast<const uint8_t*>(&nomo_1_data), 2)))
       return;
     // Set threshold, and assign output to bit 5 of INT_STATUS_0, and enable no motion (NOMO)
     uint16_t nomo_2_data = this->no_motion_threshold_ | (0x6 << 11) | BMI270_NOMO_2_EN;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_NOMO_2, reinterpret_cast<const uint8_t*>(&nomo_2_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_NOMO_2, reinterpret_cast<const uint8_t*>(&nomo_2_data), 2)))
       return;
   }
   if (!this->significant_motion_callback_.empty()) {
-    if (!this->setup_check(!set_features_page(BMI270_PAGE_SIGMO)))
+    if (!this->setup_check(set_features_page(BMI270_PAGE_SIGMO)))
       return;
 
     // Set duration
     uint16_t sigmo_1_data = this->significant_motion_duration_;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_SIGMO_1, reinterpret_cast<const uint8_t*>(&sigmo_1_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_SIGMO_1, reinterpret_cast<const uint8_t*>(&sigmo_1_data), 2)))
       return;
     // Enable significant motion (SIGMO), and assign output to bit 0 of INT_STATUS_0
     uint16_t sigmo_2_data = BMI270_SIGMO_2_EN | (0x1 << 1);
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_SIGMO_2, reinterpret_cast<const uint8_t*>(&sigmo_2_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_SIGMO_2, reinterpret_cast<const uint8_t*>(&sigmo_2_data), 2)))
       return;
   }
 
 #ifdef USE_BMI270_LEGACY_CONFIG
   bool tap_enabled = false;
-  if (!this->setup_check(!set_features_page(BMI270_PAGE_TAP_1_4)))
+  if (!this->setup_check(set_features_page(BMI270_PAGE_TAP_1_4)))
     return;
   uint16_t tap_1_data = 0;
-  if (!this->setup_check(!this->read_bytes(BMI270_REG_TAP_1, reinterpret_cast<uint8_t*>(&tap_1_data), 2)))
+  if (!this->setup_check(this->read_bytes(BMI270_REG_TAP_1, reinterpret_cast<uint8_t*>(&tap_1_data), 2)))
     return;
   if (!this->single_tap_callback_.empty()) {
     tap_enabled = true;
@@ -187,45 +187,45 @@ void BMI270Component::setup() {
   if (tap_enabled) {
     // Use unfiltered accel data for tap detection
     tap_1_data &= ~(0x1 << 3);
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_TAP_1, reinterpret_cast<const uint8_t*>(&tap_1_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_1, reinterpret_cast<const uint8_t*>(&tap_1_data), 2)))
       return;;
     // Set tap threshold
     uint16_t tap_2_data = this->tap_threshold_;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_TAP_2, reinterpret_cast<const uint8_t*>(&tap_2_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_2, reinterpret_cast<const uint8_t*>(&tap_2_data), 2)))
       return;
     // Set max delay between taps
     uint16_t tap_3_data = this->max_delay_between_taps_;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_TAP_3, reinterpret_cast<const uint8_t*>(&tap_3_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_3, reinterpret_cast<const uint8_t*>(&tap_3_data), 2)))
       return;
     // Set min delay between taps
     uint16_t tap_4_data = this->min_delay_between_taps_;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_TAP_4, reinterpret_cast<const uint8_t*>(&tap_4_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_4, reinterpret_cast<const uint8_t*>(&tap_4_data), 2)))
       return;
 
-    if (!this->setup_check(!set_features_page(BMI270_PAGE_TAP_5_6)))
+    if (!this->setup_check(set_features_page(BMI270_PAGE_TAP_5_6)))
       return;
     // Set multi tap debounce
     uint16_t tap_5_data = this->multi_tap_debounce_;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_TAP_5, reinterpret_cast<const uint8_t*>(&tap_5_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_5, reinterpret_cast<const uint8_t*>(&tap_5_data), 2)))
       return;
     // Set tap axis, bits 2 through 15 are reserved
     uint16_t tap_6_data;
-    if (!this->setup_check(!this->read_bytes(BMI270_REG_TAP_6, reinterpret_cast<uint8_t*>(&tap_6_data), 2)))
+    if (!this->setup_check(this->read_bytes(BMI270_REG_TAP_6, reinterpret_cast<uint8_t*>(&tap_6_data), 2)))
       return;
     tap_6_data = (tap_6_data & ~(0x0003)) | this->tap_axis_;
-    if (!this->setup_check(!this->write_bytes(BMI270_REG_TAP_6, reinterpret_cast<const uint8_t*>(&tap_6_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_6, reinterpret_cast<const uint8_t*>(&tap_6_data), 2)))
       return;
   }
 #endif
 
   // Enable interrupts
   // Map advanced features interrupts to BMI270_REG_INT_STATUS_0/1 and INT1/2 pins
-  if (!this->setup_check(!this->write_byte(BMI270_REG_INT1_MAP_FEAT, pins_interrupts_[0])))
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT1_MAP_FEAT, pins_interrupts_[0])))
     return;
-  if (!this->setup_check(!this->write_byte(BMI270_REG_INT2_MAP_FEAT, pins_interrupts_[1])))
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT2_MAP_FEAT, pins_interrupts_[1])))
     return;
   // Map data ready interrupts and others to BMI270_REG_INT_STATUS_0/1 and INT1/2 pins
-  if (!this->setup_check(!this->write_byte(BMI270_REG_INT_MAP_DATA, 0x00)))
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT_MAP_DATA, 0x00)))
     return;
 
   // Configure INT pins
@@ -234,7 +234,7 @@ void BMI270Component::setup() {
     | static_cast<uint8_t>(this->pin1_output_mode_)
     | (this->pin1_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0)
     | (this->pin1_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
-  if (!this->setup_check(!this->write_byte(BMI270_REG_INT1_IO_CTRL, int1_io_ctrl_data)))
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT1_IO_CTRL, int1_io_ctrl_data)))
     return;
 
   uint8_t int2_io_ctrl_data = \
@@ -242,7 +242,7 @@ void BMI270Component::setup() {
     | static_cast<uint8_t>(this->pin2_output_mode_)
     | (this->pin2_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0)
     | (this->pin2_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
-  if (!this->setup_check(!this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
     return;
 
 }
