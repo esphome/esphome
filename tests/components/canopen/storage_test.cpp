@@ -1,4 +1,4 @@
-#ifdef USE_HOST
+#if defined(USE_HOST) && defined(USE_CANOPEN_PDO_STORAGE)
 #include <gtest/gtest.h>
 
 #include <cstdlib>

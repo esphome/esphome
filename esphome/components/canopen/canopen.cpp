@@ -69,7 +69,9 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_PDO
   this->finalize_pdos_();
   if (node) {
+#ifdef USE_CANOPEN_PDO_STORAGE
     this->add_pdo_storage_od_();
+#endif
     this->add_pdo_od_();
   }
 #endif
@@ -113,7 +115,7 @@ void CANopenComponent::setup() {
   }
 #ifdef USE_CANOPEN_NODE
   if (node) {
-#ifdef USE_CANOPEN_PDO
+#ifdef USE_CANOPEN_PDO_STORAGE
     if (!this->init_pdo_storage_()) {
       this->fail_setup_(LOG_STR("PDO storage init failed"));
       return;

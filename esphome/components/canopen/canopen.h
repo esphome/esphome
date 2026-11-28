@@ -16,7 +16,8 @@
 #ifdef USE_CANOPEN_PDO
 #include <initializer_list>
 #include <memory>
-
+#endif
+#ifdef USE_CANOPEN_PDO_STORAGE
 #include "esphome/core/preferences.h"
 #include "storage/CO_storage.h"
 #endif
@@ -44,8 +45,8 @@ inline NMTState to_nmt_state(CO_NMT_internalState_t state) { return static_cast<
 // The implementation is split by feature: canopen.cpp (setup, processing, NMT), driver_can.cpp (CANopenNode's CAN
 // driver, frame reception and transmission), device_info.cpp (identity, device information, SDO server), od.cpp
 // (the object dictionary), od_handler.cpp (OD handlers), node_monitor.cpp (heartbeat consumer), frames.cpp (raw
-// frames, heartbeat / EMCY callbacks), sdo_client.cpp, nmt_master.cpp, pdo.cpp and pdo_storage.cpp (0x1010 / 0x1011).
-// canopen_node.h: base of profile components.
+// frames, heartbeat / EMCY callbacks), sdo_client.cpp, nmt_master.cpp, pdo.cpp and pdo_storage.cpp (0x1010 / 0x1011,
+// optional). canopen_node.h: base of profile components.
 class CANopenComponent : public Component {
  public:
   // CiA 301 node ids are 1..127; 0 is reserved (NMT broadcast), so it can't clash with a real node. It's also
@@ -229,10 +230,11 @@ class CANopenComponent : public Component {
   // sends the TPDO that maps index:sub (an entry with a handler, sub < 32). CANopenNode has one request flag per
   // sub-entry: if several TPDOs map it, only the first one processed is sent.
   bool request_tpdo(uint16_t index, uint8_t sub);
-  // The PDO parameters (communication and mapping records) are the "communication parameters" of 0x1010 / 0x1011
-  // (CiA 301, sub 1 = all, sub 2 = communication): "save" stores them as they are (the host may have changed them
-  // over SDO), and they are loaded at the next boot; "load" restores the configured defaults from the next boot on.
-  // Stored parameters belong to the defaults they were changed from: a firmware with other defaults ignores them.
+  // With canopen.enable_pdo(storage=True), the PDO parameters (communication and mapping records) are the
+  // "communication parameters" of 0x1010 / 0x1011 (CiA 301, sub 1 = all, sub 2 = communication): "save" stores them as
+  // they are (the host may have changed them over SDO), and they are loaded at the next boot; "load" restores the
+  // configured defaults from the next boot on. Stored parameters belong to the defaults they were changed from: a
+  // firmware with other defaults ignores them.
 #endif
 
  protected:
@@ -467,8 +469,10 @@ class CANopenComponent : public Component {
   FixedVector<PdoParams> tpdos_;
   uint8_t tpdo_comm_highest_{5};
   uint8_t rpdo_comm_highest_{5};
+#endif
 
-  // --- PDO parameter storage, 0x1010 / 0x1011 (pdo_storage.cpp) ---
+#ifdef USE_CANOPEN_PDO_STORAGE
+  // --- PDO parameter storage, 0x1010 / 0x1011 (pdo_storage.cpp, enable_pdo(storage=True)) ---
   // add_pdo_storage_od_() loads the stored parameters, so it runs before the PDO records are added
   void add_pdo_storage_od_();
   bool init_pdo_storage_();

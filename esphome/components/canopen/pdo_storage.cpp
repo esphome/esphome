@@ -1,7 +1,7 @@
-// Store / restore of the PDO parameters (0x1010 / 0x1011) in the preferences.
+// Store / restore of the PDO parameters (0x1010 / 0x1011) in the preferences: canopen.enable_pdo(storage=True).
 #include "canopen.h"
 
-#ifdef USE_CANOPEN_PDO
+#ifdef USE_CANOPEN_PDO_STORAGE
 
 #include <type_traits>
 
@@ -123,4 +123,4 @@ ODR_t CANopenComponent::storage_restore(CO_storage_entry_t * /*entry*/, CO_CANmo
 
 }  // namespace esphome::canopen
 
-#endif  // USE_CANOPEN_PDO
+#endif  // USE_CANOPEN_PDO_STORAGE

@@ -169,6 +169,22 @@ def test_register_node(
 
 
 @pytest.mark.parametrize(
+    ("yaml", "storage"), [("profile.yaml", False), ("profile_pdo_storage.yaml", True)]
+)
+def test_pdo_storage_only_when_asked(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    yaml: str,
+    storage: bool,
+) -> None:
+    """0x1010 / 0x1011 (CANopenNode's CO_storage) are built only for enable_pdo(storage=True)."""
+    generate_main(component_config_path(yaml))
+    assert "USE_CANOPEN_PDO" in _defines()
+    assert ("USE_CANOPEN_PDO_STORAGE" in _defines()) == storage
+    assert ("-DCO_CONFIG_STORAGE=0x01" in CORE.build_flags) == storage
+
+
+@pytest.mark.parametrize(
     ("yaml", "monitor"),
     [("canopen.yaml", True), ("profile.yaml", True), ("node.yaml", False)],
 )

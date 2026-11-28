@@ -129,16 +129,21 @@ def enable_sdo_client() -> None:
     cg.add_build_flag("-DCO_CONFIG_SDO_CLI_BUFFER_SIZE=7")
 
 
-def enable_pdo() -> None:
-    """Compile our own PDOs (configure_tpdo(), configure_rpdo(), request_tpdo()): for components that use them."""
-    if not _enable_once("pdo"):
-        return
-    cg.add_define("USE_CANOPEN_PDO")
-    # RPDO | TPDO | RPDO timers | TPDO timers | OD IO access (RPDO data reaches the handlers) | OD dynamic (records
-    # changed over SDO); no SYNC
-    cg.add_build_flag("-DCO_CONFIG_PDO=0x402F")
-    # 0x1010 / 0x1011 store / restore of the PDO parameters (CO_storage, our callbacks on preferences)
-    cg.add_build_flag("-DCO_CONFIG_STORAGE=0x01")
+def enable_pdo(storage: bool = False) -> None:
+    """Compile our own PDOs (configure_tpdo(), configure_rpdo(), request_tpdo()): for components that use them.
+
+    storage=True adds 0x1010 / 0x1011, store / restore of the PDO parameters in the preferences (for a host that
+    changes the PDOs over SDO and saves them). One caller asking for it compiles it for every hub.
+    """
+    if _enable_once("pdo"):
+        cg.add_define("USE_CANOPEN_PDO")
+        # RPDO | TPDO | RPDO timers | TPDO timers | OD IO access (RPDO data reaches the handlers) | OD dynamic
+        # (records changed over SDO); no SYNC
+        cg.add_build_flag("-DCO_CONFIG_PDO=0x402F")
+    if storage and _enable_once("pdo_storage"):
+        cg.add_define("USE_CANOPEN_PDO_STORAGE")
+        # CO_storage, with our callbacks on the preferences
+        cg.add_build_flag("-DCO_CONFIG_STORAGE=0x01")
 
 
 # monitor_node() calls; ESPHOME_CANOPEN_HEARTBEAT_CLIENTS sizes each hub's 0x1016 storage
