@@ -55,8 +55,9 @@ static constexpr size_t MQTT_TOPIC_PREFIX_MAX_LEN = 64;  // Validated in Python:
 static constexpr size_t MQTT_DEFAULT_TOPIC_MAX_LEN =
     MQTT_TOPIC_PREFIX_MAX_LEN + 1 + MQTT_COMPONENT_TYPE_MAX_LEN + 1 + OBJECT_ID_MAX_LEN + 1 + MQTT_SUFFIX_MAX_LEN + 1;
 
-/// Stored callback of an MQTT subscription: the topic, then the payload.
-using mqtt_subscription_callback_t = Callback<void(const std::string &, const std::string &)>;
+/// Stored callback of an MQTT subscription: the topic, then the payload. Both views end in '\0' and are valid
+/// only during the call.
+using mqtt_subscription_callback_t = Callback<void(StringRef, StringRef)>;
 
 // Remove before 2027.6.0
 using mqtt_on_connect_callback_t ESPDEPRECATED(
@@ -270,14 +271,11 @@ class MQTTClientComponent final : public Component {
    * @param qos The QoS of this subscription.
    */
   template<typename T, typename F> void subscribe_json(T &&topic, F &&callback, uint8_t qos = 0) {
-    static_assert(std::is_invocable_v<const std::decay_t<F> &, const std::string &, JsonObject>,
+    static_assert(std::is_invocable_v<const std::decay_t<F> &, StringRef, JsonObject>,
                   "subscribe_json() needs a callback that does not mutate its captures");
     this->subscribe(
         std::forward<T>(topic),
-        [cb = std::forward<F>(callback)](const std::string &topic, const std::string &payload) {
-          call_json(cb, topic, payload);
-        },
-        qos);
+        [cb = std::forward<F>(callback)](StringRef topic, StringRef payload) { call_json(cb, topic, payload); }, qos);
   }
 
   /** Unsubscribe from an MQTT topic.
@@ -347,7 +345,7 @@ class MQTTClientComponent final : public Component {
   void on_log(uint8_t level, const char *tag, const char *message, size_t message_len);
 #endif
 
-  void on_message(const std::string &topic, const std::string &payload);
+  void on_message(StringRef topic, StringRef payload);
 
   bool can_proceed() override;
 
@@ -408,16 +406,30 @@ class MQTTClientComponent final : public Component {
   bool subscribe_(const char *topic, uint8_t qos);
   bool subscribe_topic_(const MQTTTopicSource &topic, uint8_t qos);
   void resubscribe_subscription_(MQTTSubscription *sub);
-  template<typename F> static void call_json(const F &callback, const std::string &topic, const std::string &payload) {
-    JsonDocument doc = json::parse_json(payload);
+  template<typename F> static void call_json(const F &callback, StringRef topic, StringRef payload) {
+    JsonDocument doc = json::parse_json(payload.byte(), payload.size());
     if (doc.overflowed() || doc.isNull())
       return;
     callback(topic, doc.as<JsonObject>());
   }
+  void dispatch_message_(StringRef topic, StringRef payload);
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  /// A received message waiting for the main loop; the topic and payload follow it in the same allocation
+  struct PendingMessage {
+    PendingMessage *next;
+    size_t topic_len;
+    size_t payload_len;
+    char *topic() { return reinterpret_cast<char *>(this + 1); }
+    char *payload() { return this->topic() + this->topic_len + 1; }
+  };
+  static PendingMessage *new_pending_message(StringRef topic, size_t payload_len);
+  void queue_message_(PendingMessage *message);
+  void dispatch_pending_messages_();
+#endif
   void erase_removed_subscriptions_();
 #ifdef USE_MQTT_CRASH_LOG
   void subscribe_crash_log_();
-  void handle_crash_log_request_(const std::string &topic, const std::string &payload);
+  void handle_crash_log_request_(StringRef topic, StringRef payload);
 #endif
   void add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, bool boxed, uint8_t qos);
   /// Returns true when every subscription is subscribed
@@ -453,7 +465,13 @@ class MQTTClientComponent final : public Component {
   };
   std::string topic_prefix_{};
   MQTTMessage log_message_;
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  PendingMessage *receiving_{nullptr};     // filled by the network context as chunks arrive
+  PendingMessage *pending_head_{nullptr};  // complete messages, oldest first, for loop()
+  PendingMessage **pending_tail_{&this->pending_head_};
+#else
   std::string payload_buffer_;
+#endif
   int log_level_{ESPHOME_LOG_LEVEL};
 
   std::vector<MQTTSubscription> subscriptions_;

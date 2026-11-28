@@ -827,11 +827,11 @@ async def to_code(config):
         callback = await automation.build_trigger_callback(
             [(cg.std_string, "x")],
             conf,
-            params=[(cg.std_string, "topic"), (cg.std_string, "payload")],
-            forward=["payload"],
+            params=[(cg.StringRef, "topic"), (cg.StringRef, "payload")],
+            forward=["payload.str()"],
             # The length is compared first; the literal stays in flash on ESP8266.
             when=automation.ApplyCall(
-                "StringRef(payload) == {}",
+                "payload == {}",
                 ((CONF_PAYLOAD, cg.std_string, automation.string_ref_literal),),
             ),
         )
@@ -841,7 +841,7 @@ async def to_code(config):
         callback = await automation.build_trigger_callback(
             [(cg.JsonObjectConst, "x")],
             conf,
-            params=[(cg.std_string, "topic"), (cg.JsonObject, "root")],
+            params=[(cg.StringRef, "topic"), (cg.JsonObject, "root")],
             forward=["root"],
         )
         cg.add(

@@ -201,31 +201,30 @@ void CustomMQTTDevice::subscribe(const std::string &topic,
                                  void (T::*callback)(const std::string &, const std::string &), uint8_t qos) {
   auto *obj = static_cast<T *>(this);
   global_mqtt_client->subscribe(
-      topic, [obj, callback](const std::string &t, const std::string &payload) { (obj->*callback)(t, payload); }, qos);
+      topic, [obj, callback](StringRef t, StringRef payload) { (obj->*callback)(t.str(), payload.str()); }, qos);
 }
 template<typename T>
 void CustomMQTTDevice::subscribe(const std::string &topic, void (T::*callback)(const std::string &), uint8_t qos) {
   auto *obj = static_cast<T *>(this);
   global_mqtt_client->subscribe(
-      topic, [obj, callback](const std::string &, const std::string &payload) { (obj->*callback)(payload); }, qos);
+      topic, [obj, callback](StringRef, StringRef payload) { (obj->*callback)(payload.str()); }, qos);
 }
 template<typename T> void CustomMQTTDevice::subscribe(const std::string &topic, void (T::*callback)(), uint8_t qos) {
   auto *obj = static_cast<T *>(this);
-  global_mqtt_client->subscribe(
-      topic, [obj, callback](const std::string &, const std::string &) { (obj->*callback)(); }, qos);
+  global_mqtt_client->subscribe(topic, [obj, callback](StringRef, StringRef) { (obj->*callback)(); }, qos);
 }
 template<typename T>
 void CustomMQTTDevice::subscribe_json(const std::string &topic, void (T::*callback)(const std::string &, JsonObject),
                                       uint8_t qos) {
   auto *obj = static_cast<T *>(this);
   global_mqtt_client->subscribe_json(
-      topic, [obj, callback](const std::string &t, JsonObject root) { (obj->*callback)(t, root); }, qos);
+      topic, [obj, callback](StringRef t, JsonObject root) { (obj->*callback)(t.str(), root); }, qos);
 }
 template<typename T>
 void CustomMQTTDevice::subscribe_json(const std::string &topic, void (T::*callback)(JsonObject), uint8_t qos) {
   auto *obj = static_cast<T *>(this);
   global_mqtt_client->subscribe_json(
-      topic, [obj, callback](const std::string &, JsonObject root) { (obj->*callback)(root); }, qos);
+      topic, [obj, callback](StringRef, JsonObject root) { (obj->*callback)(root); }, qos);
 }
 
 }  // namespace esphome::mqtt

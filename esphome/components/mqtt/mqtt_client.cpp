@@ -110,19 +110,29 @@ void MQTTClientComponent::setup() {
           }
           return;
         }
-        if (index == 0) {
-          this->payload_buffer_.clear();
-          this->payload_buffer_.reserve(total);
-        }
-
-        // append new payload, may contain incomplete MQTT message
-        this->payload_buffer_.append(payload, len);
-
-        // MQTT fully received
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+        if (index == 0)
+          this->receiving_ = new_pending_message(StringRef(topic), total);
+        memcpy(this->receiving_->payload() + index, payload, len);
         if (len + index == total) {
-          this->on_message(topic, this->payload_buffer_);
-          this->payload_buffer_.clear();
+          this->queue_message_(this->receiving_);
+          this->receiving_ = nullptr;
         }
+#else
+    if (index == 0) {
+      this->payload_buffer_.clear();
+      this->payload_buffer_.reserve(total);
+    }
+
+    // append new payload, may contain incomplete MQTT message
+    this->payload_buffer_.append(payload, len);
+
+    // MQTT fully received
+    if (len + index == total) {
+      this->on_message(StringRef(topic), StringRef(this->payload_buffer_));
+      this->payload_buffer_.clear();
+    }
+#endif
       });
   // AsyncMqttClient calls this from its TCP context; loop() logs it and runs the automations
   this->mqtt_backend_.set_on_disconnect([this](MQTTClientDisconnectReason reason) {
@@ -130,6 +140,11 @@ void MQTTClientComponent::setup() {
     if (this->state_ != MQTT_CLIENT_DISABLED)
       this->state_ = MQTT_CLIENT_DISCONNECTED;
     this->disconnect_reason_ = static_cast<int8_t>(reason);
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+    // A message cut off by the disconnect; this runs in the same network context that fills it
+    delete[] reinterpret_cast<uint8_t *>(this->receiving_);
+    this->receiving_ = nullptr;
+#endif
     // Run the on_disconnect automations without waiting for the next loop interval
     App.wake_loop_threadsafe();
   });
@@ -165,8 +180,7 @@ void MQTTClientComponent::setup() {
 
   if (this->is_discovery_ip_enabled()) {
     this->subscribe(
-        static_topic("esphome/discover"),
-        [this](const std::string &topic, const std::string &payload) { this->send_device_info_(); }, 2);
+        static_topic("esphome/discover"), [this](StringRef topic, StringRef payload) { this->send_device_info_(); }, 2);
 
     static_assert(sizeof("esphome/ping/") + ESPHOME_DEVICE_NAME_MAX_LEN <= MQTT_DEFAULT_TOPIC_MAX_LEN);
     MQTTTopicSource ping_topic{[](const void *, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN> buf) {
@@ -175,8 +189,7 @@ void MQTTClientComponent::setup() {
                                  return StringRef(buf.data(), len);
                                },
                                nullptr};
-    this->subscribe(
-        ping_topic, [this](const std::string &topic, const std::string &payload) { this->send_device_info_(); }, 2);
+    this->subscribe(ping_topic, [this](StringRef topic, StringRef payload) { this->send_device_info_(); }, 2);
   }
 
   if (this->enable_on_boot_) {
@@ -501,6 +514,10 @@ void MQTTClientComponent::check_connected() {
 void MQTTClientComponent::loop() {
   // Call the backend loop first
   mqtt_backend_.loop();
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  if (this->pending_head_ != nullptr)
+    this->dispatch_pending_messages_();
+#endif
 
   if (this->disconnect_reason_ != NO_DISCONNECT) {
     int8_t raw;
@@ -674,7 +691,7 @@ void MQTTClientComponent::subscribe_crash_log_() {
   this->subscribe_(topic, 0);
 }
 
-void MQTTClientComponent::handle_crash_log_request_(const std::string &topic, const std::string &payload) {
+void MQTTClientComponent::handle_crash_log_request_(StringRef topic, StringRef payload) {
   // Only the CLI's empty request counts: a log_topic pointing at this topic would otherwise replay the crash
   // log for every line it logs
   if (!this->crash_log_offered_ || !payload.empty())
@@ -849,11 +866,54 @@ __attribute__((noinline)) static bool topic_matches(const char *message, const M
   return topic_match(message, topic.build(buf).c_str());
 }
 
-void MQTTClientComponent::on_message(const std::string &topic, const std::string &payload) {
+inline void ESPHOME_ALWAYS_INLINE MQTTClientComponent::dispatch_message_(StringRef topic, StringRef payload) {
+#ifdef USE_MQTT_CRASH_LOG
+  this->handle_crash_log_request_(topic, payload);
+#endif
+  // Indexed with the count taken up front: a callback may subscribe, which can reallocate the
+  // vector, and the new entry waits for the next message.
+  // Only the outermost dispatch erases what was unsubscribed meanwhile.
+  const bool outermost = !this->dispatching_;
+  {
+    DispatchGuard dispatching(this->dispatching_);
+    const size_t count = this->subscriptions_.size();
+    for (size_t i = 0; i < count; i++) {
+      const auto &subscription = this->subscriptions_[i];
+      if (!subscription.removed && topic_matches(topic.c_str(), subscription.topic))
+        subscription.callback.call(topic, payload);
+    }
+  }
+  if (outermost && this->removed_while_dispatching_) {
+    this->removed_while_dispatching_ = false;
+    this->erase_removed_subscriptions_();
+  }
+}
+
+void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  PendingMessage *message = new_pending_message(topic, payload.size());
+  memcpy(message->payload(), payload.c_str(), payload.size());
+  this->queue_message_(message);
+#else
+  this->dispatch_message_(topic, payload);
+#endif
+}
+
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+// One allocation holds the header, the topic, '\0', the payload and '\0', so both views end in '\0'
+MQTTClientComponent::PendingMessage *MQTTClientComponent::new_pending_message(StringRef topic, size_t payload_len) {
+  auto *raw = new uint8_t[sizeof(PendingMessage) + topic.size() + 1 + payload_len + 1];
+  auto *message = new (raw) PendingMessage{nullptr, topic.size(), payload_len};
+  memcpy(message->topic(), topic.c_str(), topic.size());
+  message->topic()[topic.size()] = '\0';
+  message->payload()[payload_len] = '\0';
+  return message;
+}
+
+void MQTTClientComponent::queue_message_(PendingMessage *message) {
   // LibreTiny: this runs in the async_tcp task, and a command such as restart would block that task while its
   // teardown waits for the MQTT and API traffic only that task can send, so commands run on the main loop.
-  // IMPORTANT: This defer is REQUIRED to prevent stack overflow crashes on ESP8266.
+  // IMPORTANT: Queuing for the main loop is REQUIRED to prevent stack overflow crashes on ESP8266.
   //
   // On ESP8266, this callback is invoked directly from the lwIP/AsyncTCP network stack
   // which runs in the "sys" context with a very limited stack (~4KB). By the time we
@@ -866,37 +926,36 @@ void MQTTClientComponent::on_message(const std::string &topic, const std::string
   // handshake (if HTTPS) -> request formatting. This easily overflows the remaining
   // system stack space, causing a LoadStoreAlignmentCause exception or silent corruption.
   //
-  // By deferring to the main loop, we ensure callbacks execute with a fresh, full-size
+  // By dispatching from loop(), we ensure callbacks execute with a fresh, full-size
   // stack in the normal application context rather than the constrained network task.
   //
-  // DO NOT REMOVE THIS DEFER without understanding the above. It may appear to work
+  // DO NOT DISPATCH HERE DIRECTLY without understanding the above. It may appear to work
   // in simple tests but will cause crashes with complex automations.
-  this->defer([this, topic, payload]() {
-#endif
-#ifdef USE_MQTT_CRASH_LOG
-    this->handle_crash_log_request_(topic, payload);
-#endif
-    // Indexed with the count taken up front: a callback may subscribe, which can reallocate the
-    // vector, and the new entry waits for the next message.
-    // Only the outermost dispatch erases what was unsubscribed meanwhile.
-    const bool outermost = !this->dispatching_;
-    {
-      DispatchGuard dispatching(this->dispatching_);
-      const size_t count = this->subscriptions_.size();
-      for (size_t i = 0; i < count; i++) {
-        const auto &subscription = this->subscriptions_[i];
-        if (!subscription.removed && topic_matches(topic.c_str(), subscription.topic))
-          subscription.callback.call(topic, payload);
-      }
-    }
-    if (outermost && this->removed_while_dispatching_) {
-      this->removed_while_dispatching_ = false;
-      this->erase_removed_subscriptions_();
-    }
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  });
-#endif
+  {
+    InterruptLock lock;  // the network context appends, the main loop takes the list
+    *this->pending_tail_ = message;
+    this->pending_tail_ = &message->next;
+  }
+  App.wake_loop_threadsafe();  // as defer() did from this context
 }
+
+void MQTTClientComponent::dispatch_pending_messages_() {
+  PendingMessage *message;
+  {
+    InterruptLock lock;
+    message = this->pending_head_;
+    this->pending_head_ = nullptr;
+    this->pending_tail_ = &this->pending_head_;
+  }
+  while (message != nullptr) {
+    PendingMessage *next = message->next;
+    this->dispatch_message_(StringRef(message->topic(), message->topic_len),
+                            StringRef(message->payload(), message->payload_len));
+    delete[] reinterpret_cast<uint8_t *>(message);
+    message = next;
+  }
+}
+#endif
 
 // Setters
 void MQTTClientComponent::disable_log_message() { this->log_message_.topic = ""; }
