@@ -36,7 +36,7 @@ struct MQTTPendingMessage {
   static void destroy(MQTTPendingMessage *message) { free(message); }  // NOLINT(cppcoreguidelines-no-malloc)
 };
 
-/// Complete messages, oldest first. push() and take() run under the caller's lock; empty() needs none
+/// Complete messages, oldest first. push() and take() run under the caller's lock; empty() and size() need none
 class MQTTMessageQueue {
  public:
   MQTTMessageQueue() = default;
@@ -46,19 +46,24 @@ class MQTTMessageQueue {
   void push(MQTTPendingMessage *message) {
     __atomic_store_n(this->tail_, message, __ATOMIC_RELEASE);  // may be head_, which empty() reads unlocked
     this->tail_ = &message->next;
+    __atomic_store_n(&this->size_, static_cast<uint8_t>(this->size_ + 1), __ATOMIC_RELAXED);
   }
   /// Detaches the whole list; walk it through next and destroy each message
   MQTTPendingMessage *take() {
     MQTTPendingMessage *head = this->head_;
     __atomic_store_n(&this->head_, nullptr, __ATOMIC_RELAXED);
     this->tail_ = &this->head_;
+    __atomic_store_n(&this->size_, static_cast<uint8_t>(0), __ATOMIC_RELAXED);
     return head;
   }
   bool empty() const { return __atomic_load_n(&this->head_, __ATOMIC_ACQUIRE) == nullptr; }
+  /// Messages queued since the last take()
+  uint8_t size() const { return __atomic_load_n(&this->size_, __ATOMIC_RELAXED); }
 
  protected:
   MQTTPendingMessage *head_{nullptr};
   MQTTPendingMessage **tail_{&this->head_};
+  uint8_t size_{0};
 };
 
 }  // namespace esphome::mqtt

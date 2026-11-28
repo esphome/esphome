@@ -119,7 +119,7 @@ void MQTTClientComponent::setup() {
         }
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
         if (index == 0)
-          this->receiving_ = new_pending_message(StringRef(topic), total);
+          this->receiving_ = this->new_pending_message_(StringRef(topic), total);
         if (this->receiving_ == nullptr)
           return;  // out of memory: the message is dropped
         memcpy(this->receiving_->payload() + index, payload, len);
@@ -530,7 +530,7 @@ void MQTTClientComponent::loop() {
   // Call the backend loop first
   mqtt_backend_.loop();
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  if (!this->pending_.empty())
+  if (!this->pending_.empty() || this->dropped_messages_ != 0)
     this->dispatch_pending_messages_();
 #endif
 
@@ -908,7 +908,7 @@ inline void ESPHOME_ALWAYS_INLINE MQTTClientComponent::dispatch_message_(StringR
 
 void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  MQTTPendingMessage *message = new_pending_message(topic, payload.size());
+  MQTTPendingMessage *message = this->new_pending_message_(topic, payload.size());
   if (message == nullptr)
     return;
   memcpy(message->payload(), payload.c_str(), payload.size());
@@ -920,14 +920,20 @@ void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
 static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "MQTTPendingMessage stores the payload length in 16 bits");
-MQTTPendingMessage *MQTTClientComponent::new_pending_message(StringRef topic, size_t payload_len) {
+// A burst past this many waiting messages is dropped instead of using up the heap; matches the ESP32 backend's
+// inbound event pool (MQTT_EVENT_POOL_SIZE)
+static constexpr uint8_t MAX_PENDING_MESSAGES = 31;
+
+MQTTPendingMessage *MQTTClientComponent::new_pending_message_(StringRef topic, size_t payload_len) {
   // The lengths are stored in 16 bits; the receive callback already rejects longer payloads, on_message() does not
   MQTTPendingMessage *message = nullptr;
-  if (topic.size() <= UINT16_MAX && payload_len <= MQTT_MAX_PAYLOAD_SIZE)
+  if (this->pending_.size() < MAX_PENDING_MESSAGES && topic.size() <= UINT16_MAX &&
+      payload_len <= MQTT_MAX_PAYLOAD_SIZE)
     message = MQTTPendingMessage::create(topic, payload_len);
   if (message == nullptr) {
-    ESP_LOGW(TAG, "Dropped %u byte message on '%s': too long or out of memory", static_cast<unsigned>(payload_len),
-             topic.c_str());
+    // Counted, not logged: this runs in the network context; loop() reports the count
+    LockGuard guard{this->network_lock_};
+    this->dropped_messages_++;
   }
   return message;
 }
@@ -962,10 +968,15 @@ void MQTTClientComponent::queue_message_(MQTTPendingMessage *message) {
 
 void MQTTClientComponent::dispatch_pending_messages_() {
   MQTTPendingMessage *message;
+  uint16_t dropped;
   {
     LockGuard guard{this->network_lock_};
     message = this->pending_.take();
+    dropped = this->dropped_messages_;
+    this->dropped_messages_ = 0;
   }
+  if (dropped != 0)
+    ESP_LOGW(TAG, "Dropped %u messages: too many waiting, too long or out of memory", dropped);
   while (message != nullptr) {
     MQTTPendingMessage *next = message->next;
     this->dispatch_message_(StringRef(message->topic(), message->topic_len),

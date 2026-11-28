@@ -422,7 +422,7 @@ class MQTTClientComponent final : public Component {
   }
   void dispatch_message_(StringRef topic, StringRef payload);
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  static MQTTPendingMessage *new_pending_message(StringRef topic, size_t payload_len);
+  MQTTPendingMessage *new_pending_message_(StringRef topic, size_t payload_len);
   void queue_message_(MQTTPendingMessage *message);
   void dispatch_pending_messages_();
 #endif
@@ -468,8 +468,9 @@ class MQTTClientComponent final : public Component {
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
   MQTTPendingMessage *receiving_{nullptr};  // filled by the network context as chunks arrive
   MQTTMessageQueue pending_;                // complete messages for loop()
-  // Guards what the backend's network context hands to loop(): the message list and disconnect_reason_. A no-op on
-  // ESP8266, where lwIP callbacks and loop() never interleave
+  uint16_t dropped_messages_{0};            // since loop() last reported them
+  // Guards what the backend's network context hands to loop(): the message list, the drop count and
+  // disconnect_reason_. A no-op on ESP8266, where lwIP callbacks and loop() never interleave
   [[no_unique_address]] Mutex network_lock_;
 #else
   std::string payload_buffer_;
