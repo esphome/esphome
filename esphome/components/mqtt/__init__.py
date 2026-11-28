@@ -387,10 +387,11 @@ def _warn_idf_send_async_default(config: ConfigType) -> ConfigType:
     if not CORE.is_esp32 or CONF_IDF_SEND_ASYNC in config:
         return config
     _LOGGER.warning(
-        "mqtt: '%s' is not set. Its default changes from false to true in 2027.6.0, "
-        "so a slow or lossy network can no longer stall the main loop while a message "
-        "is sent. Set '%s: true' to use the new behaviour now, or '%s: false' to keep "
-        "the current one",
+        "mqtt: '%s' is not set, so messages are sent from the main loop. On a slow "
+        "or lossy network a send can block the main loop for several seconds and "
+        "cause a watchdog reset. The default changes from false to true in 2027.6.0 "
+        "to send them from a separate task. Set '%s: true' to use it now, or "
+        "'%s: false' to keep the current behaviour",
         CONF_IDF_SEND_ASYNC,
         CONF_IDF_SEND_ASYNC,
         CONF_IDF_SEND_ASYNC,
