@@ -1813,8 +1813,7 @@ def _collect_sensitive_values(
         pairs.add((_key_form(key), form))
         # A shorthand (cv.maybe_simple_value) such as `encryption: <key>` is
         # written under the parent key of the validated `encryption: {key: ...}`
-        if parent is not None:
-            pairs.add((_key_form(parent), form))
+        pairs.add((_key_form(parent), form))
         if len(form) >= 8:
             long_values.add(form)
 
