@@ -469,7 +469,9 @@ class MQTTClientComponent final : public Component {
   PendingMessage *receiving_{nullptr};     // filled by the network context as chunks arrive
   PendingMessage *pending_head_{nullptr};  // complete messages, oldest first, for loop()
   PendingMessage **pending_tail_{&this->pending_head_};
-  [[no_unique_address]] Mutex pending_lock_;  // a no-op on ESP8266, where both sides run on one thread
+  // Guards what the backend's network context hands to loop(): the message list and disconnect_reason_. A no-op on
+  // ESP8266, where lwIP callbacks and loop() never interleave
+  [[no_unique_address]] Mutex network_lock_;
 #else
   std::string payload_buffer_;
 #endif

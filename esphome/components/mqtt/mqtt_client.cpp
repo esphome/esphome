@@ -141,11 +141,16 @@ void MQTTClientComponent::setup() {
     // State first, so an automation that loop() runs for this reason is not overwritten
     if (this->state_ != MQTT_CLIENT_DISABLED)
       this->state_ = MQTT_CLIENT_DISCONNECTED;
-    this->disconnect_reason_ = static_cast<int8_t>(reason);
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+    {
+      LockGuard guard{this->network_lock_};
+      this->disconnect_reason_ = static_cast<int8_t>(reason);
+    }
     // A message cut off by the disconnect; this runs in the same network context that fills it
     free(this->receiving_);  // NOLINT(cppcoreguidelines-no-malloc)
     this->receiving_ = nullptr;
+#else
+    this->disconnect_reason_ = static_cast<int8_t>(reason);  // ESP32 reports it from the backend's loop()
 #endif
     // Run the on_disconnect automations without waiting for the next loop interval
     App.wake_loop_threadsafe();
@@ -524,8 +529,10 @@ void MQTTClientComponent::loop() {
   if (this->disconnect_reason_ != NO_DISCONNECT) {
     int8_t raw;
     {
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
       // Read and clear in one step; the backend may report another disconnect from its network task
-      InterruptLock lock;
+      LockGuard guard{this->network_lock_};
+#endif
       raw = this->disconnect_reason_;
       this->disconnect_reason_ = NO_DISCONNECT;
     }
@@ -944,7 +951,7 @@ void MQTTClientComponent::queue_message_(PendingMessage *message) {
   // DO NOT DISPATCH HERE DIRECTLY without understanding the above. It may appear to work
   // in simple tests but will cause crashes with complex automations.
   {
-    LockGuard guard{this->pending_lock_};  // the network context appends, the main loop takes the list
+    LockGuard guard{this->network_lock_};  // the network context appends, the main loop takes the list
     *this->pending_tail_ = message;
     this->pending_tail_ = &message->next;
   }
@@ -954,7 +961,7 @@ void MQTTClientComponent::queue_message_(PendingMessage *message) {
 void MQTTClientComponent::dispatch_pending_messages_() {
   PendingMessage *message;
   {
-    LockGuard guard{this->pending_lock_};
+    LockGuard guard{this->network_lock_};
     message = this->pending_head_;
     this->pending_head_ = nullptr;
     this->pending_tail_ = &this->pending_head_;
