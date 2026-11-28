@@ -422,7 +422,7 @@ class MQTTClientComponent final : public Component {
   }
   void dispatch_message_(StringRef topic, StringRef payload);
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  static MQTTPendingMessage *new_pending_message(StringRef topic, size_t payload_len);
+  MQTTPendingMessage *new_pending_message_(StringRef topic, size_t payload_len);
   void queue_message_(MQTTPendingMessage *message);
   void dispatch_pending_messages_();
 #endif
@@ -468,6 +468,7 @@ class MQTTClientComponent final : public Component {
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
   MQTTPendingMessage *receiving_{nullptr};    // filled by the network context as chunks arrive
   MQTTMessageQueue pending_;                  // complete messages for loop()
+  uint16_t dropped_messages_{0};              // since loop() last reported them
   [[no_unique_address]] Mutex pending_lock_;  // a no-op on ESP8266, where both sides run on one thread
 #else
   std::string payload_buffer_;

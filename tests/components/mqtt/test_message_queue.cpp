@@ -60,7 +60,21 @@ TEST(MQTTPendingMessage, ChunksFillThePayloadInPlace) {
 TEST(MQTTMessageQueue, StartsEmpty) {
   MQTTMessageQueue queue;
   EXPECT_TRUE(queue.empty());
+  EXPECT_EQ(queue.size(), 0);
   EXPECT_EQ(queue.take(), nullptr);
+}
+
+// The client caps waiting messages by size(), so take() must reset it
+TEST(MQTTMessageQueue, SizeCountsWaitingMessagesUntilTake) {
+  MQTTMessageQueue queue;
+  queue.push(make("a", "1"));
+  queue.push(make("b", "2"));
+  EXPECT_EQ(queue.size(), 2);
+  drain(queue);
+  EXPECT_EQ(queue.size(), 0);
+  queue.push(make("c", "3"));
+  EXPECT_EQ(queue.size(), 1);
+  drain(queue);
 }
 
 TEST(MQTTMessageQueue, TakesMessagesOldestFirst) {
