@@ -35,8 +35,8 @@ inline NMTState to_nmt_state(CO_NMT_internalState_t state) { return static_cast<
 // - Before the hub's setup(): OD entries and handlers (get_od()), configure_tpdo() / configure_rpdo(), identity and
 //   device information, from codegen setters or a setup() with priority above the hub's
 //   (setup_priority::HARDWARE - 1). Later ones are logged as errors and ignored.
-// The rest is runtime API: add_frame_listener() and the callbacks (any time), send_frame(), SDO and NMT requests
-// (they wait for the hub's setup()), write_od() / read_od() (fail before it) and request_tpdo() (does nothing before
+// The rest is runtime API: add_frame_listener() and the callbacks (any time), send_frame(), SDO requests (they wait for
+// the hub's setup()), send_nmt() and write_od() / read_od() (fail before it) and request_tpdo() (does nothing before
 // it). The hub's setup() runs before most components' setup() and the default on_boot automations.
 //
 // Client-only mode: without a node id (NO_NODE_ID) the hub is no CANopen node, only an SDO client on the bus (plus
@@ -206,9 +206,9 @@ class CANopenComponent : public Component {
 #ifdef USE_CANOPEN_NMT_MASTER
   // --- NMT master (nmt_master.cpp; with a canopen.nmt action or nmt_master: true) ---
   // NMT command to node_id (0 = all nodes; for our own id or 0 it also applies to us, right away, or after the
-  // processing when called from an automation it runs). False (logged) without node id, for an id above 127, while the
-  // previous command still waits to be sent, for us or all nodes while a command for us waits to be applied, or when
-  // called again from inside its own send (a log handler).
+  // processing when called from an automation it runs). False (logged) before the hub's setup(), without node id, for
+  // an id above 127, while the previous command still waits to be sent, for us or all nodes while a command for us
+  // waits to be applied, or when called again from inside its own send (a log handler).
   bool send_nmt(uint8_t node_id, NMTCommand command);
 #endif
 
