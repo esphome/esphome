@@ -8,7 +8,7 @@ namespace esphome::nmea {
 ESPHOME_LOG_TAG(TAG, "nmea");
 
 void NMEAGNSS::dump_config() {
-  ESP_LOGCONFIG(TAG, "NMEA GNSS:");
+  ESP_LOGCONFIG(TAG, "NMEA:");
   LOG_UPDATE_INTERVAL(this);
 }
 
