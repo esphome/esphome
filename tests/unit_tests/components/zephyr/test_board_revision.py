@@ -88,10 +88,17 @@ def _write_board_yml(board_dir: Path, revision_yaml: str) -> Path:
     return board_dir
 
 
-def _revisions_yaml(fmt: str, *names: str, exact: bool = False) -> str:
+def _revisions_yaml(
+    fmt: str, *names: str, exact: bool = False, default: str | None = None
+) -> str:
+    """Zephyr requires a default unless the format is custom; it is the first name."""
+    if default is None and fmt != "custom":
+        default = names[0]
     return (
         f"  revision:\n    format: {fmt}\n    exact: {'true' if exact else 'false'}\n"
-        "    revisions:\n" + "".join(f"      - name: '{n}'\n" for n in names)
+        + (f"    default: '{default}'\n" if default is not None else "")
+        + "    revisions:\n"
+        + "".join(f"      - name: '{n}'\n" for n in names)
     )
 
 
@@ -105,7 +112,6 @@ def _revisions_yaml(fmt: str, *names: str, exact: bool = False) -> str:
             ),
             "B",
         ),
-        (_revisions_yaml("number", "1"), None),
         ("", None),
         # stm32_min_dev: its revision.cmake builds the same "blue" without @<revision>
         (
@@ -158,6 +164,7 @@ def test_default_revision_of_a_custom_format(
         (
             (
                 "board:\n  name: my_board\n  revision:\n    format: number\n"
+                "    default: '1'\n"
                 "    revisions:\n      - name: '1'\n      - name: '2'\n"
             ),
             ["1", "2"],
@@ -166,7 +173,7 @@ def test_default_revision_of_a_custom_format(
         (
             (
                 "boards:\n  - name: my_board\n    revision:\n      format: number\n"
-                "      revisions:\n        - name: '1'\n"
+                "      default: '1'\n      revisions:\n        - name: '1'\n"
             ),
             ["1"],
         ),
@@ -176,21 +183,20 @@ def test_default_revision_of_a_custom_format(
             (
                 "boards:\n  - extend: base\n  - name: other\n"
                 "  - name: my_board\n    revision:\n      format: number\n"
-                "      revisions:\n        - name: '3'\n"
+                "      default: '3'\n      revisions:\n        - name: '3'\n"
             ),
             ["3"],
         ),
-        ("board:\n  name: other\n  revision:\n    revisions:\n      - name: '1'\n", []),
-        # No revisions list, or an empty one: no names, not an error
         ("board:\n  name: my_board\n  revision:\n    format: custom\n", []),
+        # A repeated name: the last one wins, as in Zephyr's list_boards.py
         (
-            "board:\n  name: my_board\n  revision:\n    format: number\n    revisions:\n",
-            [],
+            (
+                "boards:\n  - name: my_board\n"
+                "  - name: my_board\n    revision:\n      format: number\n"
+                "      default: '4'\n      revisions:\n        - name: '4'\n"
+            ),
+            ["4"],
         ),
-        # Malformed lists
-        ("board:\n  revision:\n    format: number\n    revisions:\n", []),
-        ("boards:\n", []),
-        ("boards:\n  name: b\n", []),
     ],
 )
 def test_declared_revisions(tmp_path: Path, content: str, revisions: list[str]) -> None:
@@ -225,6 +231,7 @@ def test_board_yml_with_a_revision_format_zephyr_rejects(
         (b"- not a mapping\n", "must be a mapping"),
         (b"", "must be a mapping"),
         (b"board:\n  name: \xff\n", "can't read it"),
+        (b"board:\n  name: a\nboards:\n  - name: b\n", "has both board: and boards:"),
     ],
 )
 def test_board_yml_that_cant_be_read(
@@ -235,17 +242,127 @@ def test_board_yml_that_cant_be_read(
         declared_revisions(tmp_path, "my_board")
 
 
-def test_board_yml_that_is_a_folder(tmp_path: Path) -> None:
-    (tmp_path / "board.yml").mkdir()
-    with pytest.raises(ValueError, match="board.yml: can't read it"):
+@pytest.mark.parametrize(
+    "content",
+    [
+        "boards:\n  name: my_board\n",
+        "boards: my_board\n",
+        "boards:\n  - my_board\n",
+        "board: my_board\n",
+        "board:\n  - name: my_board\n",
+        "boards:\n",
+        "board:\n",
+    ],
+)
+def test_board_yml_with_broken_boards(tmp_path: Path, content: str) -> None:
+    (tmp_path / "board.yml").write_text(content)
+    with pytest.raises(ValueError, match="board.yml: board: must be a mapping"):
+        declared_revisions(tmp_path, "my_board")
+
+
+# Zephyr's board schema wants these types
+@pytest.mark.parametrize(
+    ("revision_yaml", "message"),
+    [
+        ("  revision:\n", "revision: that isn't a mapping"),
+        ("  revision: number\n", "revision: that isn't a mapping"),
+        ("  revision:\n    - format: number\n", "revision: that isn't a mapping"),
+        # Unquoted, 1.10 loads as the number 1.1
+        (
+            "  revision:\n    format: custom\n    default: 1.10\n",
+            "revision default that isn't",
+        ),
+        (
+            "  revision:\n    format: custom\n    default:\n",
+            "revision default that isn't",
+        ),
+        (
+            "  revision:\n    format: number\n    exact: 'false'\n",
+            "revision exact that isn't",
+        ),
+        ("  revision:\n    format: number\n    exact:\n", "revision exact that isn't"),
+        (
+            "  revision:\n    format: number\n    exact: 0\n",
+            "revision exact that isn't",
+        ),
+    ],
+)
+def test_board_yml_with_broken_revision_values(
+    tmp_path: Path, revision_yaml: str, message: str
+) -> None:
+    _write_board_yml(tmp_path, revision_yaml)
+    with pytest.raises(
+        ValueError, match=f"board.yml: board 'my_board' has a {message}"
+    ):
         default_revision(tmp_path, "my_board")
 
 
-# Zephyr's board schema has wanted a list of entries with a text name since 2024
+@pytest.mark.parametrize(
+    ("is_folder", "message"), [(True, ": can't read it"), (False, " is missing$")]
+)
+def test_board_yml_that_is_a_folder_or_missing(
+    tmp_path: Path, is_folder: bool, message: str
+) -> None:
+    if is_folder:
+        (tmp_path / "board.yml").mkdir()
+    with pytest.raises(ValueError, match=f"board.yml{message}"):
+        default_revision(tmp_path, "my_board")
+
+
+# Zephyr finds a board only through a board.yml that names it
+@pytest.mark.parametrize(
+    "content",
+    [
+        "board:\n  name: other\n  revision:\n    format: custom\n",
+        "boards:\n  - name: other\n  - extend: my_board\n",
+        "board:\n  revision:\n    format: custom\n",
+        "runners:\n  priority: 1\n",
+    ],
+)
+def test_board_yml_without_the_board(tmp_path: Path, content: str) -> None:
+    (tmp_path / "board.yml").write_text(content)
+    with pytest.raises(ValueError, match="board.yml: doesn't declare board 'my_board'"):
+        declared_revisions(tmp_path, "my_board")
+
+
+# Zephyr's board schema allows no other keys, so a misspelt one isn't skipped
+@pytest.mark.parametrize(
+    ("revision_yaml", "message"),
+    [
+        ("  revison:\n    format: custom\n", "unknown keys revison$"),
+        (
+            _revisions_yaml("letter", "A") + "    exacct: true\n",
+            "unknown revision keys exacct$",
+        ),
+    ],
+)
+def test_board_yml_with_unknown_keys(
+    tmp_path: Path, revision_yaml: str, message: str
+) -> None:
+    _write_board_yml(tmp_path, revision_yaml)
+    with pytest.raises(ValueError, match=f"board 'my_board' has {message}"):
+        declared_revisions(tmp_path, "my_board")
+
+
+@pytest.mark.parametrize("fmt", ["number", "letter", "major.minor.patch"])
+def test_board_yml_with_an_empty_revisions_list(tmp_path: Path, fmt: str) -> None:
+    _write_board_yml(
+        tmp_path,
+        f"  revision:\n    format: {fmt}\n    default: '1'\n    revisions: []\n",
+    )
+    with pytest.raises(ValueError, match="empty revisions list; Zephyr then takes"):
+        default_revision(tmp_path, "my_board")
+
+
+# Zephyr's board schema wants a list of entries with a text name
 @pytest.mark.parametrize(
     "revisions_yaml",
     [
+        "    revisions:\n",
         "    revisions:\n      name: '1'\n",
+        "    revisions: ''\n",
+        "    revisions: {}\n",
+        "    revisions: 0\n",
         "    revisions:\n      - '1'\n",
         "    revisions:\n      - default: '1'\n",
         "    revisions:\n      - name: 1\n",
@@ -257,24 +374,73 @@ def test_board_yml_with_broken_revisions(tmp_path: Path, revisions_yaml: str) ->
         resolve_revision(tmp_path, "my_board", "1")
 
 
+# board.yml needs a full x.y.z, though a requested revision is padded
+@pytest.mark.parametrize(
+    ("fmt", "names", "default", "bad"),
+    [
+        ("major.minor.patch", ("1.0.0", "beta"), "1.0.0", "'beta'"),
+        ("major.minor.patch", ("1.0.0", "1.2.3.4"), "1.0.0", "'1.2.3.4'"),
+        ("major.minor.patch", ("1.0.0", "01.0.0"), "1.0.0", "'01.0.0'"),
+        ("major.minor.patch", ("1.0.0", "1.2"), "1.0.0", "'1.2'"),
+        ("major.minor.patch", ("1.0.0",), "1.0", "'1.0'"),
+        ("letter", ("A", "b", "CD"), "A", "'b', 'CD'"),
+        ("letter", ("A",), "", "''"),
+        ("number", ("1", "rev2"), "1", "'rev2'"),
+    ],
+)
+def test_board_yml_with_revisions_that_dont_fit_the_format(
+    tmp_path: Path, fmt: str, names: tuple[str, ...], default: str, bad: str
+) -> None:
+    _write_board_yml(tmp_path, _revisions_yaml(fmt, *names, default=default))
+    with pytest.raises(
+        ValueError, match=f"has a default or revision names {bad} that don't fit its"
+    ):
+        resolve_revision(tmp_path, "my_board", "1")
+
+
+@pytest.mark.parametrize(
+    ("revision_yaml", "missing"),
+    [
+        ("    revisions:\n      - name: '1'\n", "default"),
+        ("    default: '1'\n", "revisions"),
+        ("", "default or revisions"),
+    ],
+)
+@pytest.mark.parametrize("fmt", ["number", "letter", "major.minor.patch"])
+def test_board_yml_without_a_default_or_revisions(
+    tmp_path: Path, fmt: str, revision_yaml: str, missing: str
+) -> None:
+    _write_board_yml(tmp_path, f"  revision:\n    format: {fmt}\n" + revision_yaml)
+    with pytest.raises(ValueError, match=f"has no revision {missing}; Zephyr requires"):
+        declared_revisions(tmp_path, "my_board")
+
+
 # ---------------------------------------------------------------------------
 # resolve_revision
 # ---------------------------------------------------------------------------
 
 
+# Zephyr refuses any revision then
+def test_resolve_revision_on_a_board_without_revisions(tmp_path: Path) -> None:
+    _write_board_yml(tmp_path, "")
+    with pytest.raises(
+        ValueError, match="'my_board' does not define any revisions; remove @1 from"
+    ):
+        resolve_revision(tmp_path, "my_board", "1")
+
+
+# Only the board's own revision.cmake knows its revisions
 @pytest.mark.parametrize(
     "revision_yaml",
     [
-        pytest.param(None, id="no_board_yml"),
-        pytest.param("", id="no_revision_block"),
-        pytest.param("  revision:\n    format: number\n", id="no_revisions_list"),
+        "  revision:\n    format: custom\n",
+        "  revision:\n    format: custom\n    revisions: []\n",
     ],
 )
-def test_resolve_revision_on_a_board_without_revisions(
-    tmp_path: Path, revision_yaml: str | None
+def test_resolve_revision_on_a_custom_board_without_names(
+    tmp_path: Path, revision_yaml: str
 ) -> None:
-    if revision_yaml is not None:
-        _write_board_yml(tmp_path, revision_yaml)
+    _write_board_yml(tmp_path, revision_yaml)
     assert resolve_revision(tmp_path, "my_board", "1") == (None, False)
 
 
@@ -353,13 +519,3 @@ def test_resolve_revision_rejects_a_malformed_requested_value(
         tmp_path, _revisions_yaml("major.minor.patch", "1.4.0", "2.0.0")
     )
     assert resolve_revision(board_dir, "my_board", requested) == (None, True)
-
-
-@pytest.mark.parametrize("malformed", ["beta", "1.2.3.4"])
-def test_resolve_revision_skips_a_malformed_declared_revision(
-    tmp_path: Path, malformed: str
-) -> None:
-    board_dir = _write_board_yml(
-        tmp_path, _revisions_yaml("major.minor.patch", malformed, "1.0.0")
-    )
-    assert resolve_revision(board_dir, "my_board", "1.5.0") == ("1.0.0", True)
