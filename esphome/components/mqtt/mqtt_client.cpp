@@ -167,8 +167,12 @@ void MQTTClientComponent::setup() {
 #endif
   });
 #ifdef MQTT_CLIENT_QUEUES_MESSAGES
-  // Counted for subscribe pacing, and for the session fingerprint when that is on
-  this->mqtt_backend_.set_on_subscribe([this](uint16_t, uint8_t return_code) { this->subacks_.add(return_code); });
+  // Counted for subscribe pacing, and for the session fingerprint when that is on; a SUBACK can let the next
+  // SUBSCRIBE go, so it wakes loop() even under a raised loop_interval
+  this->mqtt_backend_.set_on_subscribe([this](uint16_t, uint8_t return_code) {
+    this->subacks_.add(return_code);
+    App.wake_loop_threadsafe();
+  });
 #endif
 #ifdef USE_MQTT_SESSION_PERSISTENCE
   load_session_fingerprint(&this->session_fingerprint_);
@@ -634,9 +638,10 @@ __attribute__((noinline)) bool MQTTClientComponent::subscribe_topic_(const MQTTT
 
 bool MQTTClientComponent::can_subscribe_() const {
 #ifdef MQTT_CLIENT_QUEUES_MESSAGES
-  // As the ESP32 backend does: room for each unanswered SUBSCRIBE's retained message in the waiting queue
-  return subscribe_fits(this->subscribes_sent_, this->subacks_.received(),
-                        MQTTMessageQueue::MAX_MESSAGES - this->pending_.size());
+  // As the ESP32 backend does: room for each unanswered SUBSCRIBE's retained message in the waiting queue.
+  // The SUBACKs are read before the queue size, so retained data queued after a counted SUBACK is seen
+  const uint16_t answered = this->subacks_.received();
+  return subscribe_fits(this->subscribes_sent_, answered, MQTTMessageQueue::MAX_MESSAGES - this->pending_.size());
 #else
   return this->mqtt_backend_.can_subscribe();
 #endif
@@ -995,20 +1000,18 @@ void MQTTClientComponent::dispatch_pending_messages_() {
   if (dropped != 0) {
     ESP_LOGW(TAG, "Dropped %u messages: too many waiting, too long or out of memory", dropped);
   }
-  uint8_t dispatched = 0;
   while (message != nullptr) {
     MQTTPendingMessage *next = message->next;
     this->dispatch_message_(StringRef(message->topic(), message->topic_len),
                             StringRef(message->payload(), message->payload_len));
     MQTTPendingMessage::destroy(message);
+    {
+      // Counted until freed, so the cap covers the batch being dispatched; each slot frees as soon as its message does
+      LockGuard guard{this->network_lock_};
+      this->pending_.release(1);
+    }
     message = next;
-    dispatched++;
     App.feed_wdt();  // callbacks run back to back here, so a long burst must not trip the watchdog
-  }
-  if (dispatched != 0) {
-    // Counted until freed, so the cap covers this batch as well as what arrived meanwhile
-    LockGuard guard{this->network_lock_};
-    this->pending_.release(dispatched);
   }
 }
 #endif
