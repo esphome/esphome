@@ -73,6 +73,8 @@ void GT9895Touchscreen::read_info_() {
   if (this->interrupt_pin_ != nullptr) {
     this->interrupt_pin_->setup();
     this->attach_interrupt_(this->interrupt_pin_, gpio::INTERRUPT_FALLING_EDGE);
+    // A report written before the interrupt was attached sends no further interrupt until it is cleared
+    this->store_.touched = true;
   }
 }
 
@@ -98,7 +100,10 @@ void GT9895Touchscreen::update_touches() {
     // Still clear the report below, or the controller will not write the next one
     ESP_LOGV(TAG, "Bad header checksum");
     this->skip_update_ = true;
-  } else if ((data[0] & GT9895_EVENT_TOUCH) != 0 && count != 0) {
+  } else if ((data[0] & GT9895_EVENT_TOUCH) == 0) {
+    // Another kind of event: it has no touch state, so it must not end the current touches
+    this->skip_update_ = true;
+  } else if (count != 0) {
     const size_t needed = GT9895_HEADER_SIZE + count * GT9895_CONTACT_SIZE + GT9895_CHECKSUM_SIZE;
     if (needed > len) {
       if (!this->status_comm_result(this->read_(this->touch_data_address_ + len, data + len, needed - len))) {
@@ -126,14 +131,19 @@ void GT9895Touchscreen::update_touches() {
   uint8_t clear[5];
   put_be32(clear, this->touch_data_address_);
   clear[4] = 0;
+  // The contacts are still delivered; the uncleared report is read again on the next loop
   if (!this->status_comm_result(this->write(clear, sizeof(clear)) == i2c::ERROR_OK))
-    this->comm_failed_();
+    this->read_again_();
 }
 
 void GT9895Touchscreen::comm_failed_() {
   this->skip_update_ = true;
+  this->read_again_();
+}
+
+void GT9895Touchscreen::read_again_() {
   // With an interrupt the base class stops polling, and the controller sends no new interrupt while a report is
-  // pending, so read again on the next loop
+  // pending
   if (this->store_.init)
     this->store_.touched = true;
 }
