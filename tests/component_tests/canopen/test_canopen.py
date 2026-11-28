@@ -366,7 +366,7 @@ def test_invalid_config(
         ),
         (
             "profile_timeout_too_long.yaml",
-            "heartbeat_timeout of node 0x21 is 70000 ms, it must be 1 to 65535 ms",
+            "heartbeat_timeout of node 0x2A is 70000 ms, it must be 1 to 65535 ms",
         ),
         (
             "profile_timeout_zero.yaml",

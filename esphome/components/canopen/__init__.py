@@ -234,7 +234,7 @@ async def register_node(
         and not 1 <= heartbeat_timeout.total_milliseconds <= 65535
     ):
         raise EsphomeError(
-            f"canopen: the heartbeat_timeout of node 0x{config[CONF_NODE_ID]:02x} is "
+            f"canopen: the heartbeat_timeout of node 0x{config[CONF_NODE_ID]:02X} is "
             f"{heartbeat_timeout.total_milliseconds} ms, it must be 1 to 65535 ms (validate it with canopen.UINT16_MS)"
         )
     cg.add_define("USE_CANOPEN_EMCY")
