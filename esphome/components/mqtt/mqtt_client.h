@@ -494,7 +494,8 @@ class MQTTClientComponent final : public Component {
   uint32_t reboot_timeout_{300000};
   uint32_t connect_begin_;
   uint32_t last_connected_{0};
-  // Reason for loop() to report, or NO_DISCONNECT; written from the backend's network context
+  // Reason for loop() to report, or NO_DISCONNECT. On ESP8266/LibreTiny the backend writes it under network_lock_
+  // (from its network context, or the main loop for a forced disconnect); on ESP32 only the main loop writes it
   static constexpr int8_t NO_DISCONNECT = -1;
   std::atomic<int8_t> disconnect_reason_{NO_DISCONNECT};
   bool session_present_{false};
