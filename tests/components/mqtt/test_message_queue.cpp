@@ -65,6 +65,17 @@ TEST(MQTTPendingMessage, ChunksFillThePayloadInPlace) {
   MQTTPendingMessage::destroy(message);
 }
 
+// The largest allowed payload must keep its length in the 16-bit field
+TEST(MQTTPendingMessage, HoldsAPayloadAtTheLimit) {
+  MQTTPendingMessage *message = MQTTPendingMessage::create(StringRef("t"), UINT16_MAX);
+  ASSERT_NE(message, nullptr);
+  EXPECT_EQ(message->payload_len, UINT16_MAX);
+  memset(message->payload(), 'x', UINT16_MAX);
+  EXPECT_EQ(strlen(message->payload()), UINT16_MAX);
+  EXPECT_STREQ(message->topic(), "t");
+  MQTTPendingMessage::destroy(message);
+}
+
 TEST(MQTTMessageQueue, StartsEmpty) {
   MQTTMessageQueue queue;
   EXPECT_FALSE(queue.has_work());
