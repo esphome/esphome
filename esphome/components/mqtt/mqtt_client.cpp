@@ -110,8 +110,9 @@ void MQTTClientComponent::setup() {
         }
 #ifdef MQTT_CLIENT_QUEUES_MESSAGES
         if (index == 0) {
-          MQTTPendingMessage::destroy(this->receiving_);  // one cut off by a disconnect (LibreTiny)
-          this->receiving_ = too_long ? nullptr : this->new_pending_message_(StringRef(topic), total);
+          this->abandon_receiving_();  // one cut off by a disconnect (LibreTiny)
+          if (!too_long)
+            this->receiving_ = this->new_pending_message_(StringRef(topic), total);
         }
         if (this->receiving_ == nullptr)
           return;  // too long, too many waiting or out of memory: the message is dropped
@@ -147,8 +148,7 @@ void MQTTClientComponent::setup() {
 #ifdef USE_ESP8266
     // A message cut off by the disconnect; this runs in the sys context that fills it. LibreTiny can call this from
     // the main loop while async_tcp fills it, so there the next message's first chunk frees it instead
-    MQTTPendingMessage::destroy(this->receiving_);
-    this->receiving_ = nullptr;
+    this->abandon_receiving_();
 #endif
     // Run the on_disconnect automations without waiting for the next loop interval
     App.wake_loop_threadsafe();
@@ -937,10 +937,32 @@ void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 #ifdef MQTT_CLIENT_QUEUES_MESSAGES
 static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "MQTTPendingMessage stores the payload length in 16 bits");
 MQTTPendingMessage *MQTTClientComponent::new_pending_message_(StringRef topic, size_t payload_len) {
-  MQTTPendingMessage *message = this->pending_.full() ? nullptr : MQTTPendingMessage::create(topic, payload_len);
-  if (message == nullptr)
+  bool reserved;
+  {
+    // Reserved under the lock, so a partial receive and a main-loop on_message() cannot both take the last slot
+    LockGuard guard{this->pending_lock_};
+    reserved = this->pending_.reserve();
+  }
+  MQTTPendingMessage *message = reserved ? MQTTPendingMessage::create(topic, payload_len) : nullptr;
+  if (message == nullptr) {
+    if (reserved)
+      this->release_slot_();
     this->count_drop_();
+  }
   return message;
+}
+
+void MQTTClientComponent::release_slot_() {
+  LockGuard guard{this->pending_lock_};
+  this->pending_.release(1);
+}
+
+void MQTTClientComponent::abandon_receiving_() {
+  if (this->receiving_ == nullptr)
+    return;
+  MQTTPendingMessage::destroy(this->receiving_);
+  this->receiving_ = nullptr;
+  this->release_slot_();
 }
 
 void MQTTClientComponent::count_drop_() {
@@ -998,11 +1020,7 @@ void MQTTClientComponent::dispatch_pending_messages_() {
     this->dispatch_message_(StringRef(message->topic(), message->topic_len),
                             StringRef(message->payload(), message->payload_len));
     MQTTPendingMessage::destroy(message);
-    {
-      // Counted until freed, so the cap covers the batch being dispatched; each slot frees as soon as its message does
-      LockGuard guard{this->pending_lock_};
-      this->pending_.release(1);
-    }
+    this->release_slot_();  // each slot frees as soon as its message does
     message = next;
     App.feed_wdt();  // callbacks run back to back here, so a long burst must not trip the watchdog
   }

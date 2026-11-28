@@ -47,11 +47,18 @@ class MQTTMessageQueue {
   MQTTMessageQueue(const MQTTMessageQueue &) = delete;  // tail_ points into this object
   MQTTMessageQueue &operator=(const MQTTMessageQueue &) = delete;
 
-  /// Returns true when the list was empty, so the caller wakes loop() once per batch
+  /// Takes a slot for a message about to be allocated; false when MAX_MESSAGES are alive, so the message is dropped.
+  /// The slot stays taken until release(), whether the message is queued, abandoned or freed after dispatch.
+  bool reserve() {
+    if (this->size_ >= MAX_MESSAGES)
+      return false;
+    __atomic_store_n(&this->size_, static_cast<uint8_t>(this->size_ + 1), __ATOMIC_RELAXED);
+    return true;
+  }
+  /// Queues a message whose slot is reserved; returns true when the list was empty, so the caller wakes loop()
   bool push(MQTTPendingMessage *message) {
     *this->tail_ = message;
     this->tail_ = &message->next;
-    __atomic_store_n(&this->size_, static_cast<uint8_t>(this->size_ + 1), __ATOMIC_RELAXED);
     return this->head_ == message;
   }
   /// Detaches the whole list; walk it through next, destroy each message, then release() the count
@@ -61,14 +68,12 @@ class MQTTMessageQueue {
     this->tail_ = &this->head_;
     return head;
   }
-  /// The taken messages stay counted until they are freed, so size() covers the batch being dispatched
+  /// Gives back reserved slots, once their messages are freed or abandoned
   void release(uint8_t count) {
     __atomic_store_n(&this->size_, static_cast<uint8_t>(this->size_ - count), __ATOMIC_RELAXED);
   }
-  /// Messages alive: waiting or being dispatched
+  /// Messages alive: being received, waiting or being dispatched; never more than MAX_MESSAGES
   uint8_t size() const { return __atomic_load_n(&this->size_, __ATOMIC_RELAXED); }
-  /// A burst past the cap is dropped instead of using up the heap
-  bool full() const { return this->size() >= MAX_MESSAGES; }
 
   void count_drop() { __atomic_store_n(&this->dropped_, static_cast<uint16_t>(this->dropped_ + 1), __ATOMIC_RELAXED); }
   uint16_t take_drops() {
