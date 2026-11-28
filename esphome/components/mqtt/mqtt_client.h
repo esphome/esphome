@@ -417,8 +417,8 @@ class MQTTClientComponent final : public Component {
   /// A received message waiting for the main loop; the topic and payload follow it in the same allocation
   struct PendingMessage {
     PendingMessage *next;
-    size_t topic_len;
-    size_t payload_len;
+    uint16_t topic_len;    // MQTT topics are at most 65535 bytes
+    uint16_t payload_len;  // at most MQTT_MAX_PAYLOAD_SIZE
     char *topic() { return reinterpret_cast<char *>(this + 1); }
     char *payload() { return this->topic() + this->topic_len + 1; }
   };
