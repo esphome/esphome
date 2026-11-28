@@ -739,11 +739,14 @@ void SEN6XComponent::parse_and_publish_number_concentration_() {
 #endif
 
 #ifdef USE_SEN6X_STORE_BASELINE
-// Last step of the poll chain, so its two transfers never interleave with another command. A failed read is
-// retried on the next update; only a state that was read is saved.
+// Last step of the poll chain, so its two transfers never interleave with another command. A failed or skipped
+// read is retried on the next update; only a state that was read is saved.
 void SEN6XComponent::store_voc_state_if_due_() {
   if (this->voc_sensor_ == nullptr || !this->store_baseline_ ||
       App.get_loop_component_start_time() - this->voc_state_stored_at_ < VOC_STATE_STORE_INTERVAL)
+    return;
+  // A callback of the sensors published just before may have stopped the measurement or started another command
+  if (!this->measuring_ || this->command_blocked_())
     return;
   if (!this->write_command(SEN6X_CMD_VOC_ALGORITHM_STATE)) {
     this->status_set_warning();
