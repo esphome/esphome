@@ -18,6 +18,8 @@ static constexpr size_t RUNTIME_ARRAYS_OFFSET = 32;  // length, version, feature
 static constexpr size_t RUNTIME_ARRAY_COUNT = 5;
 static constexpr size_t RUNTIME_MISC_SIZE = 48;
 static constexpr size_t RUNTIME_TOUCH_ADDRESS_OFFSET = 44;  // in the miscellaneous part after the arrays
+// The Wire buffer on ESP8266; longer reads are split
+static constexpr size_t READ_CHUNK_SIZE = 128;
 
 void GT9895Touchscreen::setup() {
   if (this->reset_pin_ != nullptr) {
@@ -85,17 +87,18 @@ void GT9895Touchscreen::update_touches() {
   }
   uint8_t data[GT9895_HEADER_SIZE + GT9895_MAX_TOUCHES * GT9895_CONTACT_SIZE + GT9895_CHECKSUM_SIZE];
   size_t len = GT9895_HEADER_SIZE + GT9895_FIRST_READ_CONTACTS * GT9895_CONTACT_SIZE + GT9895_CHECKSUM_SIZE;
-  if (!this->status_comm_result(this->read_(this->touch_data_address_, data, len))) {
+  if (!this->status_comm_check(this->read_(this->touch_data_address_, data, len))) {
     this->comm_failed_();
     return;
   }
   // No new report since the last one was cleared: keep the current touches
   if (data[0] == 0) {
+    this->status_clear_warning();
     this->skip_update_ = true;
     return;
   }
 
-  const uint8_t count = std::min<uint8_t>(data[2] & 0x0F, GT9895_MAX_TOUCHES);
+  const uint8_t count = clamp_at_most<uint8_t>(data[2] & 0x0F, GT9895_MAX_TOUCHES);
   if (!checksum_ok(data, GT9895_HEADER_SIZE)) {
     // Still clear the report below, or the controller will not write the next one
     ESP_LOGV(TAG, "Bad header checksum");
@@ -106,7 +109,7 @@ void GT9895Touchscreen::update_touches() {
   } else if (count != 0) {
     const size_t needed = GT9895_HEADER_SIZE + count * GT9895_CONTACT_SIZE + GT9895_CHECKSUM_SIZE;
     if (needed > len) {
-      if (!this->status_comm_result(this->read_(this->touch_data_address_ + len, data + len, needed - len))) {
+      if (!this->status_comm_check(this->read_(this->touch_data_address_ + len, data + len, needed - len))) {
         this->comm_failed_();
         return;
       }
@@ -149,9 +152,17 @@ void GT9895Touchscreen::read_again_() {
 }
 
 bool GT9895Touchscreen::read_(uint32_t address, uint8_t *data, size_t len) {
-  uint8_t addr[4];
-  put_be32(addr, address);
-  return this->write_read(addr, sizeof(addr), data, len) == i2c::ERROR_OK;
+  while (len != 0) {
+    const size_t chunk = clamp_at_most(len, READ_CHUNK_SIZE);
+    uint8_t addr[4];
+    put_be32(addr, address);
+    if (this->write_read(addr, sizeof(addr), data, chunk) != i2c::ERROR_OK)
+      return false;
+    address += chunk;
+    data += chunk;
+    len -= chunk;
+  }
+  return true;
 }
 
 bool GT9895Touchscreen::checksum_ok(const uint8_t *data, size_t len) {

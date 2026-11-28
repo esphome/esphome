@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <cstring>
 #include <map>
 #include <vector>
@@ -25,6 +26,7 @@ class MemoryBus final : public i2c::I2CBus {
   std::vector<std::vector<uint8_t>> writes;
   bool fail_reads{false};
   bool fail_writes{false};
+  size_t max_read{SIZE_MAX};
 
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
                              size_t out_size) override {
@@ -41,6 +43,8 @@ class MemoryBus final : public i2c::I2CBus {
     }
     if (this->fail_reads)
       return i2c::ERROR_NOT_ACKNOWLEDGED;
+    if (out_size > this->max_read)
+      return i2c::ERROR_TOO_LARGE;
     for (size_t i = 0; i != out_size; i++) {
       uint8_t *b = this->byte_(addr + i);
       out[i] = b == nullptr ? 0 : *b;

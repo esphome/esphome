@@ -51,6 +51,14 @@ TEST_F(GT9895TouchscreenTest, SetupWithAnInterruptReadsAPendingReport) {
   EXPECT_TRUE(this->hub_.store_.touched);
 }
 
+TEST_F(GT9895TouchscreenTest, SetupReadsALongRuntimeInfoInChunks) {
+  this->bus_.max_read = 128;
+  this->bus_.set_runtime_info({40, 40, 0, 0, 0});
+  this->hub_.setup();
+  EXPECT_FALSE(this->hub_.is_failed());
+  EXPECT_EQ(this->hub_.touch_data_address_, TOUCH_ADDRESS);
+}
+
 TEST_F(GT9895TouchscreenTest, SetupFailsOnABadFirmwareChecksum) {
   this->bus_.blocks[GT9895_REG_FW_VERSION][0] ^= 1;
   this->hub_.setup();
@@ -148,6 +156,17 @@ TEST_F(GT9895TouchscreenTest, ReadsAgainAfterAFailedRead) {
   EXPECT_TRUE(this->hub_.skip_update_);
   EXPECT_TRUE(this->hub_.store_.touched);
   EXPECT_TRUE(this->hub_.status_has_warning());
+}
+
+TEST_F(GT9895TouchscreenTest, ClearsTheWarningWhenNoReportIsPending) {
+  this->hub_.setup();
+  this->bus_.fail_reads = true;
+  this->read_report_();
+  EXPECT_TRUE(this->hub_.status_has_warning());
+  this->bus_.fail_reads = false;
+  this->bus_.set_report(0, {});
+  this->read_report_();
+  EXPECT_FALSE(this->hub_.status_has_warning());
 }
 
 TEST_F(GT9895TouchscreenTest, DeliversTheContactsWhenTheClearFails) {
