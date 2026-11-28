@@ -14,4 +14,3 @@ def test_x_is_a_view_unless_an_action_defers(
     assert "const std::remove_cvref_t<StringRef> & x" in main_cpp
     # A deferring one keeps its own copy of the payload
     assert "Automation<std::string>" in main_cpp
-    assert "payload.str()" in main_cpp

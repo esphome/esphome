@@ -880,7 +880,7 @@ async def to_code(config):
             args,
             conf,
             params=[(cg.StringRef, "topic"), (cg.StringRef, "payload")],
-            forward=["payload" if args[0][0] is cg.StringRef else "payload.str()"],
+            forward=["payload"],  # converts to std::string for a deferring automation
             # The length is compared first; the literal stays in flash on ESP8266.
             when=automation.ApplyCall(
                 "payload == {}",
