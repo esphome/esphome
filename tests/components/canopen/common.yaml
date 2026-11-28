@@ -1,12 +1,3 @@
-# A PDO user (tests/test_build_components/common/canopen_pdo): PDOs have no YAML option, so without it the targets
-# never build them. The source path is relative to the build directory (tests/test_build_components/build/).
-external_components:
-  - source: ../common/canopen_pdo/components
-    components: [canopen_pdo_test]
-
-canopen_pdo_test:
-  canopen_id: canopen_node
-
 canopen:
   - id: canopen_node
     canbus_id: can_bus

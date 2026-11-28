@@ -4,7 +4,8 @@
 #include "esphome/core/component.h"
 
 // A PDO user for the build tests: OD entries, one TPDO and one RPDO, configured before the hub's setup(), and a
-// periodic request_tpdo(). canopen.enable_pdo(storage=True) also builds the parameter storage.
+// periodic request_tpdo(). With storage (the default), canopen.enable_pdo(storage=True) also builds the parameter
+// storage.
 namespace esphome::canopen_pdo_test {
 
 // stores a received command, then logs it

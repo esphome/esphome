@@ -8,3 +8,5 @@ canbus:
 
 packages:
   canopen: !include common.yaml
+  # PDOs with the parameter storage (rp2040-ard: none, the default)
+  canopen_pdo: !include ../../test_build_components/common/canopen_pdo/pdo.yaml
