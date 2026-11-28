@@ -108,8 +108,7 @@ void ATM90E32Component::update() {
   this->set_publish_interval_flag_(true);
 
 #ifdef USE_TEXT_SENSOR
-  this->check_phase_status();
-  this->check_freq_status();
+  this->check_status_(true, true);
 #endif
 }
 
@@ -1296,12 +1295,29 @@ bool ATM90E32Component::verify_offset_writes_(OffsetCalibrationType type) {
 }
 
 #ifdef USE_TEXT_SENSOR
-void ATM90E32Component::check_phase_status() {
+void ATM90E32Component::check_phase_status() { this->check_status_(true, false); }
+
+void ATM90E32Component::check_freq_status() { this->check_status_(false, true); }
+
+void ATM90E32Component::check_status_(bool check_phase, bool check_frequency) {
+  const bool has_phase_status =
+      check_phase &&
+      std::ranges::any_of(this->phase_status_text_sensor_, [](const auto *sensor) { return sensor != nullptr; });
+  if (!has_phase_status && (!check_frequency || this->freq_status_text_sensor_ == nullptr))
+    return;
+
+  const uint16_t state0 = has_phase_status ? this->read16_(ATM90E32_REGISTER_EMMSTATE0) : 0;
+  const uint16_t state1 = this->read16_(ATM90E32_REGISTER_EMMSTATE1);
+  if (has_phase_status)
+    this->publish_phase_status_(state0, state1);
+  if (check_frequency && this->freq_status_text_sensor_ != nullptr)
+    this->publish_freq_status_(state1);
+}
+
+void ATM90E32Component::publish_phase_status_(uint16_t state0, uint16_t state1) {
   static constexpr uint16_t OVER_CURRENT_FLAGS[3] = {ATM90E32_STATUS_S0_OIPHASEAST, ATM90E32_STATUS_S0_OIPHASEBST,
                                                      ATM90E32_STATUS_S0_OIPHASECST};
   static constexpr float LEGACY_OVER_CURRENT_A = 65.53f;
-  uint16_t state0 = this->read16_(ATM90E32_REGISTER_EMMSTATE0);
-  uint16_t state1 = this->read16_(ATM90E32_REGISTER_EMMSTATE1);
   const bool current_configured = !std::isnan(this->threshold_current_peak_a_);
   const float current_limit = current_configured ? this->threshold_current_peak_a_ : LEGACY_OVER_CURRENT_A;
 
@@ -1342,9 +1358,7 @@ void ATM90E32Component::check_phase_status() {
   }
 }
 
-void ATM90E32Component::check_freq_status() {
-  uint16_t state1 = this->read16_(ATM90E32_REGISTER_EMMSTATE1);
-
+void ATM90E32Component::publish_freq_status_(uint16_t state1) {
   std::string freq_status;
 
   if (state1 & ATM90E32_STATUS_S1_FREQHIST) {
@@ -1354,14 +1368,12 @@ void ATM90E32Component::check_freq_status() {
   } else {
     freq_status = "Normal";
   }
-  if (this->freq_status_text_sensor_ != nullptr) {
-    if (freq_status == "Normal") {
-      ESP_LOGD(TAG, "Frequency status: %s", freq_status.c_str());
-    } else {
-      ESP_LOGW(TAG, "Frequency status: %s", freq_status.c_str());
-    }
-    this->freq_status_text_sensor_->publish_state(freq_status);
+  if (freq_status == "Normal") {
+    ESP_LOGD(TAG, "Frequency status: %s", freq_status.c_str());
+  } else {
+    ESP_LOGW(TAG, "Frequency status: %s", freq_status.c_str());
   }
+  this->freq_status_text_sensor_->publish_state(freq_status);
 }
 
 #endif
