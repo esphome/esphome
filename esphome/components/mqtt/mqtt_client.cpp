@@ -944,7 +944,7 @@ void MQTTClientComponent::queue_message_(PendingMessage *message) {
   // DO NOT DISPATCH HERE DIRECTLY without understanding the above. It may appear to work
   // in simple tests but will cause crashes with complex automations.
   {
-    InterruptLock lock;  // the network context appends, the main loop takes the list
+    LockGuard guard{this->pending_lock_};  // the network context appends, the main loop takes the list
     *this->pending_tail_ = message;
     this->pending_tail_ = &message->next;
   }
@@ -954,7 +954,7 @@ void MQTTClientComponent::queue_message_(PendingMessage *message) {
 void MQTTClientComponent::dispatch_pending_messages_() {
   PendingMessage *message;
   {
-    InterruptLock lock;
+    LockGuard guard{this->pending_lock_};
     message = this->pending_head_;
     this->pending_head_ = nullptr;
     this->pending_tail_ = &this->pending_head_;
