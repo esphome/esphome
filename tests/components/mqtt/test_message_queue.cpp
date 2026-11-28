@@ -15,6 +15,12 @@ static MQTTPendingMessage *make(const char *topic, const char *payload) {
   return message;
 }
 
+// Reserves a slot and queues the message, as the client does
+static bool enqueue(MQTTMessageQueue &queue, MQTTPendingMessage *message) {
+  EXPECT_TRUE(queue.reserve());
+  return queue.push(message);
+}
+
 // Takes the list and returns its topics in order, freeing each message and releasing them, as the client does
 static std::vector<std::string> drain(MQTTMessageQueue &queue) {
   std::vector<std::string> topics;
@@ -68,19 +74,19 @@ TEST(MQTTMessageQueue, StartsEmpty) {
 
 TEST(MQTTMessageQueue, PushReportsAnEmptyListOncePerBatch) {
   MQTTMessageQueue queue;
-  EXPECT_TRUE(queue.push(make("a", "1")));  // the caller wakes loop()
-  EXPECT_FALSE(queue.push(make("b", "2")));
+  EXPECT_TRUE(enqueue(queue, make("a", "1")));  // the caller wakes loop()
+  EXPECT_FALSE(enqueue(queue, make("b", "2")));
   drain(queue);
-  EXPECT_TRUE(queue.push(make("c", "3")));
+  EXPECT_TRUE(enqueue(queue, make("c", "3")));
   drain(queue);
 }
 
 TEST(MQTTMessageQueue, TakesMessagesOldestFirst) {
   MQTTMessageQueue queue;
-  queue.push(make("a", "1"));
+  enqueue(queue, make("a", "1"));
   EXPECT_TRUE(queue.has_work());
-  queue.push(make("b", "2"));
-  queue.push(make("c", "3"));
+  enqueue(queue, make("b", "2"));
+  enqueue(queue, make("c", "3"));
   EXPECT_EQ(drain(queue), (std::vector<std::string>{"a", "b", "c"}));
   EXPECT_FALSE(queue.has_work());
 }
@@ -88,33 +94,32 @@ TEST(MQTTMessageQueue, TakesMessagesOldestFirst) {
 // take() must reset the tail, or the next push would link onto a freed message
 TEST(MQTTMessageQueue, PushAfterTakeStartsANewList) {
   MQTTMessageQueue queue;
-  queue.push(make("a", "1"));
-  queue.push(make("b", "2"));
+  enqueue(queue, make("a", "1"));
+  enqueue(queue, make("b", "2"));
   EXPECT_EQ(drain(queue), (std::vector<std::string>{"a", "b"}));
-  queue.push(make("c", "3"));
+  enqueue(queue, make("c", "3"));
   EXPECT_EQ(drain(queue), (std::vector<std::string>{"c"}));
   EXPECT_FALSE(queue.has_work());
 }
 
-// The cap counts a taken batch until it is released, so dispatching one cannot let another MAX_MESSAGES in
-TEST(MQTTMessageQueue, FullCountsTheBatchBeingDispatched) {
+// The cap counts every reserved slot, including a taken batch still being dispatched, until it is released
+TEST(MQTTMessageQueue, ReserveStopsAtTheCapUntilReleased) {
   MQTTMessageQueue queue;
-  for (uint8_t i = 0; i < MQTTMessageQueue::MAX_MESSAGES; i++) {
-    EXPECT_FALSE(queue.full());
-    queue.push(make("t", "x"));
-  }
-  EXPECT_TRUE(queue.full());  // the client drops the next message
+  for (uint8_t i = 0; i < MQTTMessageQueue::MAX_MESSAGES; i++)
+    enqueue(queue, make("t", "x"));
+  EXPECT_FALSE(queue.reserve());  // the client drops the next message
+  EXPECT_EQ(queue.size(), MQTTMessageQueue::MAX_MESSAGES);
   MQTTPendingMessage *batch = queue.take();
-  EXPECT_TRUE(queue.full());  // still alive while dispatched
-  uint8_t freed = 0;
+  EXPECT_FALSE(queue.reserve());  // still alive while dispatched
   while (batch != nullptr) {
     MQTTPendingMessage *next = batch->next;
     MQTTPendingMessage::destroy(batch);
+    queue.release(1);
     batch = next;
-    freed++;
   }
-  queue.release(freed);
-  EXPECT_FALSE(queue.full());
+  EXPECT_EQ(queue.size(), 0);
+  EXPECT_TRUE(queue.reserve());
+  queue.release(1);  // an abandoned reservation gives its slot back
   EXPECT_EQ(queue.size(), 0);
 }
 

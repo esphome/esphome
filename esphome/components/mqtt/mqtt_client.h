@@ -425,6 +425,8 @@ class MQTTClientComponent final : public Component {
   void dispatch_message_(StringRef topic, StringRef payload);
 #ifdef MQTT_CLIENT_QUEUES_MESSAGES
   MQTTPendingMessage *new_pending_message_(StringRef topic, size_t payload_len);
+  void release_slot_();
+  void abandon_receiving_();
   void count_drop_();
   void queue_message_(MQTTPendingMessage *message);
   void dispatch_pending_messages_();
