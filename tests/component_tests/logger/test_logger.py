@@ -12,6 +12,7 @@ from esphome.components.logger import (
     CONFIG_SCHEMA,
     FINAL_VALIDATE_SCHEMA,
     _validate_libretiny_uart_pins,
+    configured_hardware_uart,
     request_tag_log_level,
     serial_hardware_uart,
     validate_task_log_buffer_alignment,
@@ -411,25 +412,29 @@ def test_request_tag_log_level(
 
 
 @pytest.mark.parametrize(
-    ("full_config", "expected"),
+    ("full_config", "serial", "configured"),
     [
-        pytest.param({}, None, id="no_logger"),
+        pytest.param({}, None, None, id="no_logger"),
         pytest.param(
             {CONF_LOGGER: {CONF_BAUD_RATE: 0, CONF_HARDWARE_UART: "UART1"}},
             None,
+            "UART1",
             id="no_serial",
         ),
         pytest.param(
             {CONF_LOGGER: {CONF_BAUD_RATE: 115200, CONF_HARDWARE_UART: "UART1"}},
             "UART1",
+            "UART1",
             id="serial",
         ),
     ],
 )
-def test_serial_hardware_uart(
+def test_hardware_uart_helpers(
     set_core_config: SetCoreConfigCallable,
     full_config: dict[str, ConfigType],
-    expected: str | None,
+    serial: str | None,
+    configured: str | None,
 ) -> None:
     set_core_config(PlatformFramework.ESP8266_ARDUINO, full_config=full_config)
-    assert serial_hardware_uart() == expected
+    assert serial_hardware_uart() == serial
+    assert configured_hardware_uart() == configured

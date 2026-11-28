@@ -462,6 +462,16 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def configured_hardware_uart() -> str | None:
+    """Return the logger's hardware_uart, even with serial logging off, or None without a logger.
+
+    On ESP32 a USB console is set up from it whatever the baud rate. For final validation.
+    """
+    if (config := fv.full_config.get().get(CONF_LOGGER)) is None:
+        return None
+    return config.get(CONF_HARDWARE_UART)
+
+
 def serial_hardware_uart() -> str | None:
     """Return the hardware UART the logger writes to, or None when serial logging is off.
 
