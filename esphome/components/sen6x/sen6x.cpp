@@ -479,6 +479,11 @@ void SEN6XComponent::update() {
   //                               -> write_command (read number concentration)
   //                               -> timeout I2C_READ_DELAY
   //                                 -> parse_and_publish_number_concentration_()
+  //                          -> last, with store_baseline: store_voc_state_if_due_()
+  //                               -> every 2 hours, while measuring and not busy:
+  //                                  write_command (get VOC algorithm state)
+  //                               -> timeout I2C_READ_DELAY
+  //                                 -> read_data, save to flash
   //
   // All timeouts share a single ID (TIMEOUT_POLL) since only one is active
   // at a time. cancel_timeout in update() stops any in-flight chain.
@@ -658,7 +663,8 @@ void SEN6XComponent::parse_and_publish_measurements_() {
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
   // The define says some device in the build has pmc sensors; this one may not
   if (this->has_number_concentration_sensor_()) {
-    this->read_number_concentration_();  // the chain ends there, with the warning cleared
+    // The chain goes on there: that step clears the warning, then reads the VOC state when one is due
+    this->read_number_concentration_();
     return;
   }
 #endif
