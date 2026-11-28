@@ -379,9 +379,7 @@ void DMXComponent::loop() {
   }
   if (this->mode_ == DMXMode::DMX_MODE_TX && this->tx_enabled_) {
     if (this->tx_dirty_ || (now - this->last_tx_ms_ >= this->tx_interval_ms_)) {
-      ESP_LOGI(TAG, "TX: calling send_universe_()");
       this->send_universe_();
-      ESP_LOGI(TAG, "TX: send_universe_() returned");
     }
   }
 }
@@ -438,6 +436,7 @@ void DMXComponent::send_universe_() {
   // Don't overwrite the driver buffer while a frame is still going out.
   if (!dmx_wait_sent(this->dmx_port_, 1)) {
     // Still busy — keep tx_dirty_ so we retry next loop.
+    ESP_LOGW(TAG, "DMX driver still busy");
     return;
   }
 
