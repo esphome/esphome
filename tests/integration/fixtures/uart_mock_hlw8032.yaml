@@ -1,0 +1,216 @@
+esphome:
+  name: uart-mock-hlw8032-test
+
+host:
+api:
+  batch_delay: 0ms # Disable batching to receive all state updates
+logger:
+  level: VERBOSE
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+# Dummy uart entry to satisfy hlw8032's DEPENDENCIES = ["uart"]
+# The actual UART bus used is the uart_mock component below
+uart:
+  baud_rate: 115200
+  port: /dev/null
+
+uart_mock:
+  id: mock_uart
+  baud_rate: 4800
+  data_bits: 8
+  parity: EVEN
+  auto_start: false
+  injections:
+    # Each frame is a 24-byte HLW8032 packet:
+    #   [0]    0x55  state register (normal)
+    #   [1]    0x5A  check register
+    #   [2-4]  voltage parameter (24-bit big-endian)
+    #   [5-7]  voltage register (24-bit big-endian)
+    #   [8-10] current parameter (24-bit big-endian)
+    #   [11-13] current register (24-bit big-endian)
+    #   [14-16] power parameter (24-bit big-endian)
+    #   [17-19] power register (24-bit big-endian)
+    #   [20]   0x70  data-update register (power|current|voltage)
+    #   [21-22] 0x00 0x00
+    #   [23]   checksum = sum(bytes[2..22]) & 0xFF
+    #
+    # With voltage_divider: 1.0 and current_resistor: 0.001 the formulas reduce to
+    #   voltage = v_param / v_reg, power = p_param / p_reg, current = c_param / c_reg
+    #
+    # Frame 1 (t=500ms): power factor above 1, must be clamped to 1.0
+    #   voltage 230.0, current 1.0, power 236.9 -> PF 1.03 -> clamped 1.0
+    - delay: 500ms
+      inject_rx:
+        [
+          0x55,
+          0x5A,
+          0x03,
+          0x82,
+          0x70,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x09,
+          0x41,
+          0x00,
+          0x00,
+          0x0A,
+          0x70,
+          0x00,
+          0x00,
+          0x7A,
+        ]
+    # Frame 2 (t=1500ms): normal load, PF 0.8 unchanged
+    #   voltage 230.0, current 1.0, power 184.0 -> PF 0.8
+    - delay: 1000ms
+      inject_rx:
+        [
+          0x55,
+          0x5A,
+          0x03,
+          0x82,
+          0x70,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x07,
+          0x30,
+          0x00,
+          0x00,
+          0x0A,
+          0x70,
+          0x00,
+          0x00,
+          0x67,
+        ]
+    # Frame 3 (t=2500ms): no load (power register 0)
+    #   voltage 230.0, current 0.0, power 0.0 -> PF 1.0 (ideal, no load)
+    - delay: 1000ms
+      inject_rx:
+        [
+          0x55,
+          0x5A,
+          0x03,
+          0x82,
+          0x70,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x00,
+          0x64,
+          0x00,
+          0x00,
+          0x00,
+          0x70,
+          0x00,
+          0x00,
+          0x8A,
+        ]
+    # Frame 4 (t=3500ms): sub-50mA load, current gated to 0, PF unavailable
+    #   voltage 230.0, current 0.0 (5W < 0.05*230=11.5W), power 5.0 -> PF NaN
+    - delay: 1000ms
+      inject_rx:
+        [
+          0x55,
+          0x5A,
+          0x03,
+          0x82,
+          0x70,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x00,
+          0x32,
+          0x00,
+          0x00,
+          0x0A,
+          0x70,
+          0x00,
+          0x00,
+          0x62,
+        ]
+    # Frame 5 (t=4500ms): regression, PF 0.6 unchanged
+    #   voltage 230.0, current 2.0, power 276.0 -> PF 0.6
+    - delay: 1000ms
+      inject_rx:
+        [
+          0x55,
+          0x5A,
+          0x03,
+          0x82,
+          0x70,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x07,
+          0xD0,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x0A,
+          0xC8,
+          0x00,
+          0x00,
+          0x0A,
+          0x70,
+          0x00,
+          0x00,
+          0xEE,
+        ]
+
+sensor:
+  - platform: hlw8032
+    uart_id: mock_uart
+    current_resistor: 0.001
+    voltage_divider: 1.0
+    voltage:
+      name: "Voltage"
+    current:
+      name: "Current"
+    power:
+      name: "Power"
+    apparent_power:
+      name: "Apparent Power"
+    power_factor:
+      name: "Power Factor"
+
+button:
+  - platform: template
+    name: "Start Scenario"
+    id: start_scenario_btn
+    on_press:
+      - lambda: "id(mock_uart).start_scenario();"
