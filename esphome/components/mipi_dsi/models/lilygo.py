@@ -9,7 +9,7 @@ from . import DsiDriverChip
 #   https://github.com/Llgok/cpp_bus_driver (src/chip/mipi/rm69a10.h)
 # Product page: https://wiki.lilygo.cc/products/t-display-series/t-display-p4/
 DsiDriverChip(
-    "LILYGO-T-DISPLAY-P4-AMOLED",
+    "LILYGO-T-DISPLAY-P4-AMOLED-V1",
     width=568,
     height=1232,
     hsync_back_porch=150,

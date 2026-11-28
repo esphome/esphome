@@ -14,4 +14,4 @@ xl9535:
 
 display:
   - platform: mipi_dsi
-    model: LILYGO-T-DISPLAY-P4-AMOLED
+    model: LILYGO-T-DISPLAY-P4-AMOLED-V1
