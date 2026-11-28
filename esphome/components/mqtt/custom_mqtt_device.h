@@ -51,6 +51,7 @@ class CustomMQTTDevice {
    * @param callback The callback (must be a class member) to subscribe with.
    * @param qos The Quality of Service to subscribe with. Defaults to 0.
    */
+  // Remove before 2027.6.0
   template<typename T>
   ESPDEPRECATED(
       "Take StringRef arguments instead of const std::string &; use .str() to keep a copy. Removed in 2027.6.0",
@@ -58,6 +59,7 @@ class CustomMQTTDevice {
   void subscribe(const std::string &topic, void (T::*callback)(const std::string &, const std::string &),
                  uint8_t qos = 0);
 
+  // Remove before 2027.6.0
   template<typename T>
   ESPDEPRECATED(
       "Take StringRef arguments instead of const std::string &; use .str() to keep a copy. Removed in 2027.6.0",
@@ -103,6 +105,7 @@ class CustomMQTTDevice {
    * @param callback The callback (must be a class member) to subscribe with.
    * @param qos The Quality of Service to subscribe with. Defaults to 0.
    */
+  // Remove before 2027.6.0
   template<typename T>
   ESPDEPRECATED(
       "Take StringRef arguments instead of const std::string &; use .str() to keep a copy. Removed in 2027.6.0",
