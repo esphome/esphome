@@ -533,7 +533,8 @@ void MQTTClientComponent::loop() {
   // Call the backend loop first
   mqtt_backend_.loop();
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  if (!this->pending_.empty() || this->dropped_messages_ != 0)
+  // Unlocked like empty(): the network context writes the count under the lock
+  if (!this->pending_.empty() || __atomic_load_n(&this->dropped_messages_, __ATOMIC_RELAXED) != 0)
     this->dispatch_pending_messages_();
 #endif
 
@@ -716,7 +717,13 @@ void MQTTClientComponent::subscribe_crash_log_() {
     return;
   char topic[ESPHOME_TOPIC_BUFFER_SIZE];
   format_esphome_topic(topic, "logs");
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  // Counted for pacing, since its SUBACK is; with session persistence it is sent after the tally settles
+  if (this->subscribe_(topic, 0))
+    this->subscribes_sent_++;
+#else
   this->subscribe_(topic, 0);
+#endif
 }
 
 void MQTTClientComponent::handle_crash_log_request_(StringRef topic, StringRef payload) {
@@ -982,8 +989,9 @@ void MQTTClientComponent::dispatch_pending_messages_() {
     dropped = this->dropped_messages_;
     this->dropped_messages_ = 0;
   }
-  if (dropped != 0)
+  if (dropped != 0) {
     ESP_LOGW(TAG, "Dropped %u messages: too many waiting, too long or out of memory", dropped);
+  }
   while (message != nullptr) {
     MQTTPendingMessage *next = message->next;
     this->dispatch_message_(StringRef(message->topic(), message->topic_len),
