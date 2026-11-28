@@ -11,6 +11,8 @@ ESPHOME_LOG_TAG(TAG, "epaper_spi.ssd1677_gray4");
 bool HOT EPaperSSD1677Gray4::transfer_data() {
   if (this->is_partial_refresh_())
     return EPaperSSD1677::transfer_data();
+  // Completing this transfer makes the previous frame whole, so refresh_screen() must not see a partial update
+  this->partial_ = false;
 
   auto start_time = millis();
   const bool first_pass = this->send_red_;
