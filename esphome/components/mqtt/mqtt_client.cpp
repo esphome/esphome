@@ -144,7 +144,7 @@ void MQTTClientComponent::setup() {
     this->disconnect_reason_ = static_cast<int8_t>(reason);
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
     // A message cut off by the disconnect; this runs in the same network context that fills it
-    free(this->receiving_);  // NOLINT(cppcoreguidelines-no-malloc)
+    MQTTPendingMessage::destroy(this->receiving_);
     this->receiving_ = nullptr;
 #endif
     // Run the on_disconnect automations without waiting for the next loop interval
@@ -517,7 +517,7 @@ void MQTTClientComponent::loop() {
   // Call the backend loop first
   mqtt_backend_.loop();
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  if (this->pending_head_ != nullptr)
+  if (!this->pending_.empty())
     this->dispatch_pending_messages_();
 #endif
 
@@ -893,7 +893,7 @@ inline void ESPHOME_ALWAYS_INLINE MQTTClientComponent::dispatch_message_(StringR
 
 void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  PendingMessage *message = new_pending_message(topic, payload.size());
+  MQTTPendingMessage *message = new_pending_message(topic, payload.size());
   if (message == nullptr)
     return;
   memcpy(message->payload(), payload.c_str(), payload.size());
@@ -904,25 +904,15 @@ void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 }
 
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-// One allocation holds the header, the topic, '\0', the payload and '\0', so both views end in '\0'
-static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "PendingMessage stores the payload length in 16 bits");
-MQTTClientComponent::PendingMessage *MQTTClientComponent::new_pending_message(StringRef topic, size_t payload_len) {
-  // malloc, not new: in a burst the heap can run out, and dropping one message beats resetting the device
-  void *raw =
-      malloc(sizeof(PendingMessage) + topic.size() + 1 + payload_len + 1);  // NOLINT(cppcoreguidelines-no-malloc)
-  if (raw == nullptr) {
+static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "MQTTPendingMessage stores the payload length in 16 bits");
+MQTTPendingMessage *MQTTClientComponent::new_pending_message(StringRef topic, size_t payload_len) {
+  MQTTPendingMessage *message = MQTTPendingMessage::create(topic, payload_len);
+  if (message == nullptr)
     ESP_LOGW(TAG, "Dropped %u byte message on '%s': out of memory", static_cast<unsigned>(payload_len), topic.c_str());
-    return nullptr;
-  }
-  auto *message =
-      new (raw) PendingMessage{nullptr, static_cast<uint16_t>(topic.size()), static_cast<uint16_t>(payload_len)};
-  memcpy(message->topic(), topic.c_str(), topic.size());
-  message->topic()[topic.size()] = '\0';
-  message->payload()[payload_len] = '\0';
   return message;
 }
 
-void MQTTClientComponent::queue_message_(PendingMessage *message) {
+void MQTTClientComponent::queue_message_(MQTTPendingMessage *message) {
   // LibreTiny: this runs in the async_tcp task, and a command such as restart would block that task while its
   // teardown waits for the MQTT and API traffic only that task can send, so commands run on the main loop.
   // IMPORTANT: Queuing for the main loop is REQUIRED to prevent stack overflow crashes on ESP8266.
@@ -945,26 +935,24 @@ void MQTTClientComponent::queue_message_(PendingMessage *message) {
   // in simple tests but will cause crashes with complex automations.
   {
     LockGuard guard{this->pending_lock_};  // the network context appends, the main loop takes the list
-    *this->pending_tail_ = message;
-    this->pending_tail_ = &message->next;
+    this->pending_.push(message);
   }
   App.wake_loop_threadsafe();  // as defer() did from this context
 }
 
 void MQTTClientComponent::dispatch_pending_messages_() {
-  PendingMessage *message;
+  MQTTPendingMessage *message;
   {
     LockGuard guard{this->pending_lock_};
-    message = this->pending_head_;
-    this->pending_head_ = nullptr;
-    this->pending_tail_ = &this->pending_head_;
+    message = this->pending_.take();
   }
   while (message != nullptr) {
-    PendingMessage *next = message->next;
+    MQTTPendingMessage *next = message->next;
     this->dispatch_message_(StringRef(message->topic(), message->topic_len),
                             StringRef(message->payload(), message->payload_len));
-    free(message);  // NOLINT(cppcoreguidelines-no-malloc)
+    MQTTPendingMessage::destroy(message);
     message = next;
+    App.feed_wdt();  // as the scheduler did after each deferred message
   }
 }
 #endif

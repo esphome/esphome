@@ -23,6 +23,9 @@
 #elif defined(USE_LIBRETINY)
 #include "mqtt_backend_libretiny.h"
 #endif
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+#include "mqtt_message_queue.h"
+#endif
 #if defined(USE_MQTT_SESSION_PERSISTENCE) && !defined(USE_ESP32)
 #include "mqtt_subscription_fingerprint.h"
 #endif
@@ -414,16 +417,8 @@ class MQTTClientComponent final : public Component {
   }
   void dispatch_message_(StringRef topic, StringRef payload);
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  /// A received message waiting for the main loop; the topic and payload follow it in the same allocation
-  struct PendingMessage {
-    PendingMessage *next;
-    uint16_t topic_len;    // MQTT topics are at most 65535 bytes
-    uint16_t payload_len;  // at most MQTT_MAX_PAYLOAD_SIZE
-    char *topic() { return reinterpret_cast<char *>(this + 1); }
-    char *payload() { return this->topic() + this->topic_len + 1; }
-  };
-  static PendingMessage *new_pending_message(StringRef topic, size_t payload_len);
-  void queue_message_(PendingMessage *message);
+  static MQTTPendingMessage *new_pending_message(StringRef topic, size_t payload_len);
+  void queue_message_(MQTTPendingMessage *message);
   void dispatch_pending_messages_();
 #endif
   void erase_removed_subscriptions_();
@@ -466,9 +461,8 @@ class MQTTClientComponent final : public Component {
   std::string topic_prefix_{};
   MQTTMessage log_message_;
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  PendingMessage *receiving_{nullptr};     // filled by the network context as chunks arrive
-  PendingMessage *pending_head_{nullptr};  // complete messages, oldest first, for loop()
-  PendingMessage **pending_tail_{&this->pending_head_};
+  MQTTPendingMessage *receiving_{nullptr};    // filled by the network context as chunks arrive
+  MQTTMessageQueue pending_;                  // complete messages for loop()
   [[no_unique_address]] Mutex pending_lock_;  // a no-op on ESP8266, where both sides run on one thread
 #else
   std::string payload_buffer_;
