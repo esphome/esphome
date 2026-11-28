@@ -451,18 +451,37 @@ def _mark_unfiltered(workspace: Path) -> None:
     _mark_initialized(workspace)
 
 
+@pytest.mark.parametrize(
+    ("active", "subcommands", "first_filter"),
+    [
+        # Nothing goes inactive and nothing is fetched
+        ("manifest\nhal_a\nzephyr\n", ["config", "list"], "-hal_.*,+hal_a,+zephyr"),
+        # A project the old manifest left inactive is fetched like any missing one
+        (
+            "manifest\nzephyr\n",
+            ["config", "list", "config", "update"],
+            "-hal_.*,+zephyr",
+        ),
+    ],
+    ids=["all_active", "inactive_project"],
+)
 def test_install_from_before_the_filter_gets_one(
-    workspace: Path, west: MagicMock
+    workspace: Path,
+    west: MagicMock,
+    active: str,
+    subcommands: list[str],
+    first_filter: str,
 ) -> None:
-    """The filter and the stamp get the projects west keeps active, so none of
-    them goes inactive and nothing is fetched."""
+    """The filter and the stamp start from the projects west keeps active."""
     _mark_unfiltered(workspace)
-    active = (True, "manifest\nhal_a\nzephyr\n", "")
 
-    with patch.object(framework_helpers, "run_command", return_value=active):
+    with patch.object(
+        framework_helpers, "run_command", return_value=(True, active, "")
+    ):
         _fetch(workspace, {"zephyr", "hal_a"})
 
-    assert _subcommands(west) == ["config", "list"]
+    assert _subcommands(west) == subcommands
+    assert _west_call(west, "config", 0).args[0][-1] == first_filter
     assert _project_filter(west) == "-hal_.*,+hal_a,+zephyr"
     assert (workspace / ".west_projects").read_text(encoding="utf-8").split() == [
         "hal_a",
