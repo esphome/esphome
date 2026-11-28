@@ -563,19 +563,21 @@ _VALUE_RANGE_BOUNDS = ApplyCall(
 
 @dataclass(frozen=True)
 class ApplyBytes:
-    """A byte payload key forwarded as ``target``, whose ``{}`` stands for ``data, len``.
+    """A byte payload key forwarded as ``target``, whose last ``{}`` stands for ``data, len``.
 
     A constant payload is a shared PROGMEM table passed as is; on ESP8266 it is first copied
     out, to the stack up to ``stack`` bytes and to the heap beyond, unless ``progmem_target``
     names a call that reads flash itself. A lambda's ``std::vector<uint8_t>`` is passed as
-    its data and size. The template may name the parent as ``{parent}``. An absent key
-    emits nothing.
+    its data and size. ``args`` (as in ``ApplyCall``) fill the ``{}`` before it, e.g.
+    ``"send({}, {})"`` with ``((CONF_DESTINATION, cg.uint8),)``; they are required with the
+    payload. The template may name the parent as ``{parent}``. An absent key emits nothing.
     """
 
     conf_key: str | tuple[str, ...]
     target: str
     stack: int = 64
     progmem_target: str | None = None
+    args: tuple[tuple[Any, ...], ...] = ()
 
     def __post_init__(self) -> None:
         for target in (self.target, self.progmem_target):
@@ -584,8 +586,12 @@ class ApplyBytes:
             fields = [
                 f for _, f, _, _ in string.Formatter().parse(target) if f is not None
             ]
-            if fields.count("") != 1 or any(f not in ("", "parent") for f in fields):
-                raise ValueError(f"apply bytes target {target!r} needs one {{}}")
+            if fields.count("") != len(self.args) + 1 or any(
+                f not in ("", "parent") for f in fields
+            ):
+                raise ValueError(
+                    f"apply bytes target {target!r} needs one {{}} per arg plus one"
+                )
 
 
 def _config_lookup(config: ConfigType, key: str | tuple[str, ...]) -> Any:
@@ -812,6 +818,23 @@ async def _render_call(
     ``compare``: a reduced lambda expression is parenthesized so it binds as a whole
     beside an operator.
     """
+    exprs = await _render_exprs(
+        name, target, members, values, config, parent, args, compare
+    )
+    return target.format(*exprs, parent=parent)
+
+
+async def _render_exprs(
+    name: str,
+    target: str,
+    members: list[tuple[Any, Any, Any]],
+    values: list[Any],
+    config: ConfigType,
+    parent: str | None,
+    args: TemplateArgsType,
+    compare: bool = False,
+) -> list[str]:
+    """Each config value's argument text; every key must be present."""
     if any(value is None for value in values):
         keys = [key for key, _, _ in members]
         raise EsphomeError(f"{name}: {target!r} needs all of {keys}")
@@ -828,7 +851,7 @@ async def _render_call(
             exprs.append(const_fn(config, value))
         else:
             exprs.append(str(cg.safe_exp(value)))
-    return target.format(*exprs, parent=parent)
+    return exprs
 
 
 def _apply_values(config: ConfigType, members: list[tuple[Any, Any, Any]]) -> list[Any]:
@@ -871,16 +894,16 @@ def apply_action_builder(
     """
     # An action stores the value, so a std::string constant stays in flash on ESP8266.
     _check_key_in_schema(name, schema, id_key)
-    statements_spec: list[ApplyBytes | tuple[str, list[tuple[Any, Any, Any]]]] = []
+    statements_spec: list[tuple[str | ApplyBytes, list[tuple[Any, Any, Any]]]] = []
     for f in fields:
         if isinstance(f, ApplyBytes):
             _check_key_in_schema(name, schema, f.conf_key)
-            statements_spec.append(f)
-            continue
-        c = f if isinstance(f, ApplyCall) else f.call()
+            c = ApplyCall(", ".join(["{}"] * len(f.args)), f.args)
+        else:
+            c = f if isinstance(f, ApplyCall) else f.call()
         members = _default_std_string(c.members, flash_string)
         _check_call_keys(name, schema, members)
-        statements_spec.append((c.target, members))
+        statements_spec.append((f if isinstance(f, ApplyBytes) else c.target, members))
     # Named like the generated function, so it cannot clash with an SDK symbol
     table_name = f"esphome__{name.replace('.', '_')}__bytes"
 
@@ -893,16 +916,23 @@ def apply_action_builder(
         parent = await apply_parent(config, id_key)
         receiver = "apply_call." if call else f"{parent}->"
         statements: list[str] = []
-        for spec in statements_spec:
-            if isinstance(spec, ApplyBytes):
+        for target, members in statements_spec:
+            values = _apply_values(config, members)
+            if isinstance(target, ApplyBytes):
                 statements.extend(
                     await _render_bytes(
-                        spec, config, receiver, parent, args, table_name
+                        name,
+                        target,
+                        members,
+                        values,
+                        config,
+                        receiver,
+                        parent,
+                        args,
+                        table_name,
                     )
                 )
                 continue
-            target, members = spec
-            values = _apply_values(config, members)
             if not _apply_call_active(members, values):
                 continue
             rendered = await _render_call(
@@ -921,7 +951,10 @@ def apply_action_builder(
 
 
 async def _render_bytes(
+    name: str,
     spec: ApplyBytes,
+    members: list[tuple[Any, Any, Any]],
+    values: list[Any],
     config: ConfigType,
     receiver: str,
     parent: str,
@@ -932,10 +965,13 @@ async def _render_bytes(
     value = _config_lookup(config, spec.conf_key)
     if value is None:
         return []
+    exprs = await _render_exprs(
+        name, spec.target, members, values, config, parent, args
+    )
 
     # The temporary carries the generated-name prefix so a trigger argument cannot shadow it
     def send(target: str, data: str) -> str:
-        return f"{receiver}{target.format(data, parent=parent)};"
+        return f"{receiver}{target.format(*exprs, data, parent=parent)};"
 
     if isinstance(value, Lambda):
         bind = await bind_lambda(value, args, _BYTE_VECTOR, "esphome__bytes")

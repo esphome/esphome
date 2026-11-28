@@ -1648,6 +1648,59 @@ async def test_apply_bytes_beside_other_fields_and_call_object(
     assert positions == sorted(positions)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["esp32", "esp8266"])
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(
+            {"dest": 4, "data": [0x8F]},
+            f"::{PARENT_OBJ}->send(4, DATA)",
+            id="constant_arg",
+        ),
+        pytest.param(
+            {"dest": Lambda("return x + 1;"), "data": Lambda("return {x};")},
+            "return x + 1;\n  }(x), DATA)",
+            id="lambda_arg",
+        ),
+    ],
+)
+async def test_apply_bytes_args_come_before_the_payload(
+    registries: tuple[Registry, Registry],
+    mock_cg: MockCodegen,
+    platform: str,
+    config: dict[str, object],
+    expected: str,
+) -> None:
+    """Args fill the placeholders before the payload, for a constant or a lambda payload."""
+    CORE.config = {}
+    fields = (ApplyBytes("data", "send({}, {})", args=(("dest", cg.uint8),)),)
+    await _run_apply_action(
+        registries, fields, config, args=[(cg.uint8, "x")], platform=platform
+    )
+    text = _apply_definition(mock_cg)
+    if isinstance(config["data"], Lambda):
+        data = "esphome__bytes.data(), esphome__bytes.size()"
+    elif platform == "esp8266":
+        data = "esphome__bytes, 1"
+    else:
+        data = "::esphome__my_apply__bytes, 1"
+    assert f"{expected.replace('DATA', data)};" in text
+
+
+@pytest.mark.asyncio
+async def test_apply_bytes_args_are_required_with_the_payload(
+    registries: tuple[Registry, Registry], mock_cg: MockCodegen
+) -> None:
+    CORE.config = {}
+    fields = (ApplyBytes("data", "send({}, {})", args=(("dest", cg.uint8),)),)
+    with pytest.raises(EsphomeError, match="needs all of \\['dest'\\]"):
+        await _run_apply_action(registries, fields, {"data": [1]})
+    mock_cg.new_pvariable.reset_mock()
+    await _run_apply_action(registries, fields, {"dest": 4})
+    assert "send(" not in _apply_definition(mock_cg)
+
+
 def test_apply_bytes_checks_its_shape(registries: tuple[Registry, Registry]) -> None:
     # Escaped braces are not placeholders
     assert ApplyBytes("data", "send({{}}, {})").target == "send({{}}, {})"
@@ -1657,6 +1710,16 @@ def test_apply_bytes_checks_its_shape(registries: tuple[Registry, Registry]) -> 
         ApplyBytes("data", "send()")
     with pytest.raises(ValueError, match="needs one {}"):
         ApplyBytes("data", "send({})", progmem_target="send_progmem({}, {})")
+    with pytest.raises(ValueError, match="per arg plus one"):
+        ApplyBytes("data", "send({})", args=(("dest", cg.uint8),))
+    with pytest.raises(ValueError, match="'dst' is not in the schema"):
+        register_apply_action(
+            "my.bad_arg",
+            cv.Schema(
+                {cv.Required(CONF_ID): cv.string, cv.Required("data"): cv.string}
+            ),
+            ApplyBytes("data", "send({}, {})", args=(("dst", cg.uint8),)),
+        )
     with pytest.raises(ValueError, match="'dat' is not in the schema"):
         register_apply_action(
             "my.bad",

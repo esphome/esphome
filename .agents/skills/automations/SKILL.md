@@ -201,8 +201,9 @@ automation.register_apply_action(
 The `ApplyField`, `ApplyCall` and `register_apply_action` docstrings in `esphome/automation.py` cover the
 rest; `cover.control` and `cover.template.publish` are in-tree examples. An action whose input is a byte
 payload passes `automation.ApplyBytes(CONF_DATA, "send({})")` in the same call; a constant payload stays in
-flash and a lambda's vector is forwarded as data and size. `TEMPLATABLE_VALUE` with `cg.templatable` stays
-for actions whose `play()` has real logic beyond forwarding values.
+flash and a lambda's vector is forwarded as data and size. Other arguments go before the payload with `args`,
+like `ApplyCall`: `ApplyBytes(CONF_DATA, "send({}, {})", args=((CONF_DESTINATION, cg.uint8),))`.
+`TEMPLATABLE_VALUE` with `cg.templatable` stays for actions whose `play()` has real logic beyond forwarding values.
 
 Adjacent `register_apply_action` and `lambda:` actions in a list merge into one generated function and one
 object, which saves 12 to 16 bytes of RAM per merged action. An action with its own C++ class ends the merged
