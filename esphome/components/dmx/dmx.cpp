@@ -455,7 +455,7 @@ void DMXComponent::send_universe_() {
 
   const size_t sent = dmx_send_num(this->dmx_port_, DMX_PACKET_SIZE);
 
-  ESP_LOGI(TAG, "TX: wait_sent OK");
+  ESP_LOGI(TAG, "TX: dmx_send_num returned %u", static_cast<unsigned>(sent));
 
   if (sent != DMX_PACKET_SIZE) {
     ESP_LOGW(TAG, "DMX send incomplete: %u / %u", static_cast<unsigned>(sent), static_cast<unsigned>(DMX_PACKET_SIZE));
