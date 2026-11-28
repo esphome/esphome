@@ -32,6 +32,7 @@ _BOARD_KEYS = frozenset(
     ("name", "full_name", "extend", "vendor", "revision", "socs", "variants")
 )
 _REVISION_KEYS = frozenset(("format", "default", "exact", "revisions"))
+_SOC_KEYS = frozenset(("name", "variants"))
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,21 @@ def _read_revision_block(board_dir: Path, board_name: str) -> dict | None:
     where = f"{board_yml}: board {board_name!r}"
     if unknown := sorted(map(str, entry.keys() - _BOARD_KEYS)):
         raise ValueError(f"{where} has unknown keys {', '.join(unknown)}")
+    if "extend" in entry:
+        raise ValueError(f"{where} has both name: and extend:")
+    if not isinstance(entry.get("full_name"), str):
+        raise ValueError(f"{where} has no text full_name")
+    if not isinstance(entry.get("vendor", ""), str):
+        raise ValueError(f"{where} has a vendor that isn't text")
+    socs = entry.get("socs")
+    if not isinstance(socs, list) or not all(
+        isinstance(s, dict) and isinstance(s.get("name"), str) and s.keys() <= _SOC_KEYS
+        for s in socs
+    ):
+        raise ValueError(
+            f"{where} has no socs list of entries with a text name "
+            "(and only name and variants)"
+        )
     if "revision" not in entry:
         return None
     revision = entry["revision"]
@@ -153,26 +169,67 @@ def declared_revisions(board_dir: Path, board_name: str) -> list[str]:
     return _revision_names(revision) if revision is not None else []
 
 
+def _match_revision(revision: dict, requested: str) -> str | None:
+    """Return the declared revision Zephyr's `board_check_revision()` picks for
+    `requested`, or None when it picks none (see `resolve_revision`)."""
+    revisions = _revision_names(revision)
+    fmt = revision["format"]
+    pattern = _REVISION_PATTERNS.get(fmt)
+    if pattern is not None and not pattern.fullmatch(requested):
+        return None
+    if fmt == _MAJOR_MINOR_PATCH:
+        parts = requested.split(".")
+        requested = ".".join(parts + ["0"] * (3 - len(parts)))
+
+    if requested in revisions:
+        return requested
+    # Zephyr picks a lower revision only for letters and versions, never for numbers
+    if revision.get("exact", False) or pattern is None or fmt == "number":
+        return None
+
+    requested_key = _revision_key(fmt, requested)
+    best: str | None = None
+    best_key = None
+    for candidate in revisions:
+        candidate_key = _revision_key(fmt, candidate)
+        # >= as Zephyr: the last of equal versions, such as 1.1.0 and 1.01.0, wins
+        if candidate_key <= requested_key and (
+            best_key is None or candidate_key >= best_key
+        ):
+            best, best_key = candidate, candidate_key
+    return best
+
+
 def default_revision(board_dir: Path, board_name: str) -> str | None:
     """Return the revision Zephyr builds for `board_name` when none is given, or None
     when there is none or it is "".
 
-    Raise ValueError when `board.yml` is broken, or a `custom` format has no default:
-    then only the board's `revision.cmake`, which ESPHome can't run, decides.
+    Raise ValueError when `board.yml` is broken, or Zephyr can't match or isn't given
+    a default.
     """
     revision = _read_revision_block(board_dir, board_name)
     if revision is None:
         return None
     default = revision.get("default")
-    # Zephyr 4.5.0's mcb_rx26t and rsk_rx130 revision.cmake ignore it (a Zephyr bug)
-    if default is None and revision["format"] == "custom":
-        names = ", ".join(f"{board_name}@{n}" for n in _revision_names(revision) if n)
+    names = ", ".join(f"{board_name}@{n}" for n in _revision_names(revision) if n)
+    if revision["format"] != "custom":
+        # Zephyr checks the default as it checks a requested revision
+        if (resolved := _match_revision(revision, default)) is None:
+            raise ValueError(
+                f"Board {board_name!r} has default revision {default!r}, which Zephyr "
+                "matches to none of its revisions; give the revision in the board "
+                f"name, one of {names}"
+            )
+        return resolved
+    if default is None:
         raise ValueError(
             f"Board {board_name!r} gives no default revision, and its revision.cmake "
             "decides what it builds, which ESPHome can't read; give the revision in "
             "the board name"
             + (f", one of {names}" if names else ", as <board>@<revision>")
         )
+    # Zephyr 4.5.0's mcb_rx26t and rsk_rx130 revision.cmake ignore their default (a
+    # Zephyr bug)
     return default or None
 
 
@@ -196,32 +253,6 @@ def resolve_revision(
             f"Board {board_name!r} does not define any revisions; remove "
             f"@{requested} from the board name"
         )
-    if not (revisions := _revision_names(revision)):
+    if not _revision_names(revision):
         return None, False
-
-    fmt = revision["format"]
-    exact = revision.get("exact", False)
-
-    pattern = _REVISION_PATTERNS.get(fmt)
-    if pattern is not None and not pattern.fullmatch(requested):
-        return None, True
-    if fmt == _MAJOR_MINOR_PATCH:
-        parts = requested.split(".")
-        requested = ".".join(parts + ["0"] * (3 - len(parts)))
-
-    if requested in revisions:
-        return requested, True
-    # Zephyr picks a lower revision only for letters and versions, never for numbers
-    if exact or pattern is None or fmt == "number":
-        return None, True
-
-    requested_key = _revision_key(fmt, requested)
-    best: str | None = None
-    best_key = None
-    for candidate in revisions:
-        candidate_key = _revision_key(fmt, candidate)
-        if candidate_key <= requested_key and (
-            best_key is None or candidate_key > best_key
-        ):
-            best, best_key = candidate, candidate_key
-    return best, True
+    return _match_revision(revision, requested), True

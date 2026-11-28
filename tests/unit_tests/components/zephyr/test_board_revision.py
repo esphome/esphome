@@ -80,10 +80,15 @@ def test_parse_board_string_rejects_what_zephyr_rejects(board: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+# What Zephyr's board schema requires of a board with a name, under board: and boards:
+_FIELDS = "  full_name: My Board\n  socs:\n    - name: my_soc\n"
+_LIST_FIELDS = "    full_name: My Board\n    socs:\n      - name: my_soc\n"
+
+
 def _write_board_yml(board_dir: Path, revision_yaml: str) -> Path:
     board_dir.mkdir(parents=True, exist_ok=True)
     (board_dir / "board.yml").write_text(
-        "board:\n  name: my_board\n  vendor: acme\n" + revision_yaml
+        "board:\n  name: my_board\n  vendor: acme\n" + _FIELDS + revision_yaml
     )
     return board_dir
 
@@ -113,6 +118,12 @@ def _revisions_yaml(
             "B",
         ),
         ("", None),
+        # Zephyr checks the default as a requested revision, so a lower one may build
+        (_revisions_yaml("letter", "A", "C", default="B"), "A"),
+        (
+            _revisions_yaml("major.minor.patch", "1.4.0", "2.0.0", default="1.9.0"),
+            "1.4.0",
+        ),
         # stm32_min_dev: its revision.cmake builds the same "blue" without @<revision>
         (
             (
@@ -136,6 +147,32 @@ def test_default_revision(
 ) -> None:
     _write_board_yml(tmp_path, revision_yaml)
     assert default_revision(tmp_path, "my_board") == default
+
+
+# Zephyr then refuses to build the board without @<revision>
+@pytest.mark.parametrize(
+    ("revision_yaml", "message"),
+    [
+        (
+            _revisions_yaml("letter", "A", "C", default="B", exact=True),
+            "'B'.* one of my_board@A, my_board@C$",
+        ),
+        (
+            _revisions_yaml("letter", "B", "C", default="A"),
+            "'A'.* one of my_board@B, my_board@C$",
+        ),
+        (
+            _revisions_yaml("number", "1", "2", default="3"),
+            "'3'.* one of my_board@1, my_board@2$",
+        ),
+    ],
+)
+def test_default_revision_that_matches_no_revision(
+    tmp_path: Path, revision_yaml: str, message: str
+) -> None:
+    _write_board_yml(tmp_path, revision_yaml)
+    with pytest.raises(ValueError, match=f"has default revision {message}"):
+        default_revision(tmp_path, "my_board")
 
 
 # beagleconnect_freedom gives no default, and its revision.cmake then fails
@@ -163,8 +200,8 @@ def test_default_revision_of_a_custom_format(
     [
         (
             (
-                "board:\n  name: my_board\n  revision:\n    format: number\n"
-                "    default: '1'\n"
+                "board:\n  name: my_board\n" + _FIELDS + "  revision:\n"
+                "    format: number\n    default: '1'\n"
                 "    revisions:\n      - name: '1'\n      - name: '2'\n"
             ),
             ["1", "2"],
@@ -172,27 +209,35 @@ def test_default_revision_of_a_custom_format(
         # The newer schema, a list with one board
         (
             (
-                "boards:\n  - name: my_board\n    revision:\n      format: number\n"
+                "boards:\n  - name: my_board\n" + _LIST_FIELDS + "    revision:\n"
+                "      format: number\n"
                 "      default: '1'\n      revisions:\n        - name: '1'\n"
             ),
             ["1"],
         ),
-        ("board:\n  name: my_board\n", []),
+        ("board:\n  name: my_board\n" + _FIELDS, []),
         # Several boards in one file: picked by name, as Zephyr does
         (
             (
                 "boards:\n  - extend: base\n  - name: other\n"
-                "  - name: my_board\n    revision:\n      format: number\n"
+                "  - name: my_board\n" + _LIST_FIELDS + "    revision:\n"
+                "      format: number\n"
                 "      default: '3'\n      revisions:\n        - name: '3'\n"
             ),
             ["3"],
         ),
-        ("board:\n  name: my_board\n  revision:\n    format: custom\n", []),
+        (
+            "board:\n  name: my_board\n"
+            + _FIELDS
+            + "  revision:\n    format: custom\n",
+            [],
+        ),
         # A repeated name: the last one wins, as in Zephyr's list_boards.py
         (
             (
                 "boards:\n  - name: my_board\n"
-                "  - name: my_board\n    revision:\n      format: number\n"
+                "  - name: my_board\n" + _LIST_FIELDS + "    revision:\n"
+                "      format: number\n"
                 "      default: '4'\n      revisions:\n        - name: '4'\n"
             ),
             ["4"],
@@ -344,6 +389,32 @@ def test_board_yml_with_unknown_keys(
         declared_revisions(tmp_path, "my_board")
 
 
+# Zephyr's board schema requires these of a board with a name
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ("", "no text full_name"),
+        ("  full_name: 1\n  socs:\n    - name: my_soc\n", "no text full_name"),
+        ("  full_name: My Board\n", "no socs list"),
+        ("  full_name: My Board\n  socs: my_soc\n", "no socs list"),
+        ("  full_name: My Board\n  socs:\n    - my_soc\n", "no socs list"),
+        ("  full_name: My Board\n  socs:\n    - name: 1\n", "no socs list"),
+        (
+            "  full_name: My Board\n  socs:\n    - name: my_soc\n      cpus: 2\n",
+            "no socs list",
+        ),
+        (_FIELDS + "  vendor: 1\n", "a vendor that isn't text"),
+        (_FIELDS + "  extend: base\n", "both name: and extend:"),
+    ],
+)
+def test_board_yml_without_the_fields_zephyr_requires(
+    tmp_path: Path, fields: str, message: str
+) -> None:
+    (tmp_path / "board.yml").write_text("board:\n  name: my_board\n" + fields)
+    with pytest.raises(ValueError, match=f"board 'my_board' has {message}"):
+        declared_revisions(tmp_path, "my_board")
+
+
 @pytest.mark.parametrize("fmt", ["number", "letter", "major.minor.patch"])
 def test_board_yml_with_an_empty_revisions_list(tmp_path: Path, fmt: str) -> None:
     _write_board_yml(
@@ -483,6 +554,18 @@ def test_resolve_revision_major_minor_patch(
         tmp_path, _revisions_yaml("major.minor.patch", "1.4.0", "2.0.0", exact=exact)
     )
     assert resolve_revision(board_dir, "my_board", requested) == (resolved, True)
+
+
+# Zephyr picks the last of equal versions
+@pytest.mark.parametrize(
+    ("names", "resolved"),
+    [(("1.01.0", "1.1.0"), "1.1.0"), (("1.1.0", "1.01.0"), "1.01.0")],
+)
+def test_resolve_revision_picks_the_last_of_equal_versions(
+    tmp_path: Path, names: tuple[str, ...], resolved: str
+) -> None:
+    board_dir = _write_board_yml(tmp_path, _revisions_yaml("major.minor.patch", *names))
+    assert resolve_revision(board_dir, "my_board", "1.2.0") == (resolved, True)
 
 
 @pytest.mark.parametrize(
