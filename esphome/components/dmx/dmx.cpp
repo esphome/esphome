@@ -433,7 +433,6 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 }
 
 void DMXComponent::send_universe_() {
-
   ESP_LOGI(TAG, "TX: entering send_universe");
 
   // Don't overwrite the driver buffer while a frame is still going out.
