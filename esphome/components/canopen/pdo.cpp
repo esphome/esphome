@@ -140,6 +140,9 @@ void CANopenComponent::request_tpdo(uint8_t n) {
 }
 
 bool CANopenComponent::request_tpdo(uint16_t index, uint8_t sub) {
+  // no TPDOs (none configured, or a client-only hub): nothing could send it
+  if (this->tpdos_.empty())
+    return false;
   OD_entry_t *entry = this->od_.finalized() ? this->od_.find(index) : nullptr;
   // the request flags live in the entry's extension (its handler)
   if (entry == nullptr || entry->extension == nullptr || sub >= OD_FLAGS_PDO_SIZE * 8)

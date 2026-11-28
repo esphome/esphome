@@ -229,14 +229,16 @@ class CANopenComponent : public Component {
                       uint16_t event_timer_ms = 0, uint8_t transmission_type = 254);
   // sends TPDO n at the next processing
   void request_tpdo(uint8_t n);
-  // sends the TPDO that maps index:sub (an entry with a handler, sub < 32). CANopenNode has one request flag per
-  // sub-entry: if several TPDOs map it, only the first one processed is sent.
+  // sends the TPDO that maps index:sub (an entry with a handler, sub < 32). True means the request flag is set: a frame
+  // goes out only if a TPDO maps the entry; false without TPDOs, before setup() or for another entry. CANopenNode has
+  // one request flag per sub-entry: if several TPDOs map it, only the first one processed is sent.
   bool request_tpdo(uint16_t index, uint8_t sub);
   // With canopen.enable_pdo(storage=True), the PDO parameters (communication and mapping records) are the
   // "communication parameters" of 0x1010 / 0x1011 (CiA 301, sub 1 = all, sub 2 = communication): "save" stores them as
   // they are (the host may have changed them over SDO), and they are loaded at the next boot; "load" restores the
   // configured defaults from the next boot on. Stored parameters belong to the defaults they were changed from and to
-  // the hub: a firmware with other defaults ignores them.
+  // the hub: a firmware with other defaults ignores them, and so does a hub whose id changed (the key includes a hash
+  // of it), which starts from the defaults again.
 #ifdef USE_CANOPEN_PDO_STORAGE
   // from codegen: a hash of the hub's id, so hubs with the same node id and PDO defaults keep their own parameters
   void set_pdo_storage_key(uint32_t key) { this->pdo_storage_key_ = key; }

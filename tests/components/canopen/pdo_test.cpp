@@ -158,7 +158,20 @@ TEST(CanopenPdo, ClientOnlyHubRejectsPdos) {
   hub.setup();
   ASSERT_FALSE(hub.is_failed());
   hub.request_tpdo(static_cast<uint8_t>(1));
+  EXPECT_FALSE(hub.request_tpdo(0x1280, 1));
   hub.loop();
+}
+
+// request_tpdo(index, sub) reports false when no TPDO exists that could send it
+TEST(CanopenPdo, RequestWithoutTpdos) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  Value state;
+  hub.get_od().add_var(0x2011, OD_READ | OD_TPDO, &state.value, 4);
+  hub.get_od().set_object(0x2011, &state);
+  hub.setup();
+  ASSERT_FALSE(hub.is_failed());
+  EXPECT_FALSE(hub.request_tpdo(0x2011, 0));
 }
 
 // a TPDO the controller refused waits in the queue; leaving OPERATIONAL drops it instead of sending it later
