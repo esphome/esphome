@@ -42,6 +42,8 @@ bool CANopenComponent::configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std
   if (pdos.size() <= n)
     pdos.resize(n + 1);
   PdoParams &p = pdos[n];
+  // configured again: no mapping entries left from before (CANopenNode checks all 8, also those past map_count)
+  p = PdoParams{};
   // without mappings the PDO would be invalid (CANopenNode sends an EMCY): disabled, for the host to map later
   p.cob_id = cob_id | (mappings.size() == 0 ? 0x80000000 : 0);
   p.transmission_type = transmission_type;
@@ -125,7 +127,45 @@ bool CANopenComponent::init_pdo_() {
     ESP_LOGE(TAG, "CO_CANopenInitPDO failed: %d (OD 0x%04" PRIx32 ")", err, err_info);
     return false;
   }
+  // a mapping that doesn't match the OD isn't an init error: CANopenNode disables the PDO and only sends an EMCY
+  this->log_invalid_pdos_(false);
+  this->log_invalid_pdos_(true);
   return true;
+}
+
+// why CANopenNode can't map an entry (the checks of its PDOconfigMap()), nullptr if it can
+static const LogString *pdo_map_problem(OD_entry_t *entry, uint32_t map, bool tpdo) {
+  const uint8_t sub = map >> 8;
+  if ((map >> 16) < 0x20 && sub == 0)
+    return nullptr;  // a dummy entry (an unused slot is 0)
+  OD_IO_t io;
+  if (OD_getSub(entry, sub, &io, false) != ODR_OK)
+    return LOG_STR("no such entry");
+  if ((io.stream.attribute & (tpdo ? ODA_TPDO : ODA_RPDO)) == 0)
+    return tpdo ? LOG_STR("not mappable to a TPDO (OD_TPDO)") : LOG_STR("not mappable to an RPDO (OD_RPDO)");
+  if (io.stream.dataLength < (map & 0xFF) / 8)
+    return LOG_STR("longer than the entry");
+  return nullptr;
+}
+
+void CANopenComponent::log_invalid_pdos_(bool tpdo) {
+  const auto &pdos = tpdo ? this->tpdos_ : this->rpdos_;
+  for (unsigned n = 0; n < pdos.size(); n++) {
+    const PdoParams &p = pdos[n];
+    const CO_PDO_common_t &common = tpdo ? this->co_->TPDO[n].PDO_common : this->co_->RPDO[n].PDO_common;
+    if ((p.cob_id & 0x80000000) != 0 || common.valid)
+      continue;  // disabled as configured, or running
+    ESP_LOGE(TAG, "%s %u disabled: its mapping (0x%04X) doesn't match the OD",
+             LOG_STR_ARG(tpdo ? LOG_STR("TPDO") : LOG_STR("RPDO")), n, (tpdo ? 0x1A00u : 0x1600u) + n);
+    // all 8 entries, as CANopenNode checks them
+    for (uint32_t map : p.map) {
+      const LogString *problem = pdo_map_problem(this->od_.find(map >> 16), map, tpdo);
+      if (problem != nullptr) {
+        ESP_LOGE(TAG, "  0x%04" PRIX32 ":%" PRIu32 ", %" PRIu32 " bits: %s", map >> 16, (map >> 8) & 0xFF, map & 0xFF,
+                 LOG_STR_ARG(problem));
+      }
+    }
+  }
 }
 
 void CANopenComponent::process_pdo_(uint32_t dt_us) {
@@ -134,9 +174,12 @@ void CANopenComponent::process_pdo_(uint32_t dt_us) {
   CO_process_TPDO(this->co_, false, dt_us, nullptr);
 }
 
-void CANopenComponent::request_tpdo(uint8_t n) {
-  if (this->co_ != nullptr && n < this->tpdos_.size())
-    CO_TPDOsendRequest(&this->co_->TPDO[n]);
+bool CANopenComponent::request_tpdo(uint8_t n) {
+  // before setup(), or a TPDO number past the configured ones (none on a client-only hub)
+  if (this->co_ == nullptr || n >= this->tpdos_.size())
+    return false;
+  CO_TPDOsendRequest(&this->co_->TPDO[n]);
+  return true;
 }
 
 bool CANopenComponent::request_tpdo(uint16_t index, uint8_t sub) {

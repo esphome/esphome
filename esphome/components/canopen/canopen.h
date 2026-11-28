@@ -218,17 +218,19 @@ class CANopenComponent : public Component {
   // communication and mapping records 0x1400 / 0x1600 (RPDO) and 0x1800 / 0x1A00 (TPDO) for PDO 0..n; PDOs that
   // aren't configured stay disabled, and the records can be changed over SDO (CiA 301 order: disable, mapping, enable).
   // COB-IDs are full 11-bit CAN IDs, used as given, not in the ranges CiA 301 restricts (0x000-0x07F, 0x101-0x180,
-  // ...). Mapped
-  // objects need OD_TPDO / OD_RPDO; RPDO data reaches their handler (ObjectDictionary::set_object()). Event-driven
-  // transmission types only (254, 255; no SYNC); PDOs only run in OPERATIONAL, frames still queued when the node leaves
-  // it are dropped. A PDO configured without mappings starts disabled. Invalid configurations return false (logged).
+  // ...). Mapped objects need OD_TPDO / OD_RPDO; RPDO data reaches their handler (ObjectDictionary::set_object()).
+  // Event-driven transmission types only (254, 255; no SYNC); PDOs only run in OPERATIONAL, frames still queued when
+  // the node leaves it are dropped. A PDO configured without mappings starts disabled. Invalid configurations return
+  // false (logged); a mapping that doesn't match the OD (an entry missing, without OD_TPDO / OD_RPDO or shorter than
+  // mapped) is found at setup(): CANopenNode disables that PDO, logged as an error.
   static constexpr uint8_t MAX_PDO = 32;
   bool configure_tpdo(uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
                       uint16_t event_timer_ms = 0, uint16_t inhibit_time_100us = 0, uint8_t transmission_type = 254);
   bool configure_rpdo(uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
                       uint16_t event_timer_ms = 0, uint8_t transmission_type = 254);
-  // sends TPDO n at the next processing
-  void request_tpdo(uint8_t n);
+  // sends TPDO n at the next processing. True means the request is set (a disabled TPDO takes it and sends nothing);
+  // false before setup() or for a TPDO number past the configured ones.
+  bool request_tpdo(uint8_t n);
   // sends the TPDO that maps index:sub (an entry with a handler, sub < 32). True means the request flag is set: a frame
   // goes out only if a TPDO maps the entry; false without TPDOs, before setup() or for another entry. CANopenNode has
   // one request flag per sub-entry: if several TPDOs map it, only the first one processed is sent.
@@ -459,6 +461,8 @@ class CANopenComponent : public Component {
   void add_pdo_od_();
   void config_pdo_(CO_config_t &cfg);
   bool init_pdo_();
+  // after init: the enabled PDOs CANopenNode disabled (a mapping that doesn't match the OD), with the entries at fault
+  void log_invalid_pdos_(bool tpdo);
   void process_pdo_(uint32_t dt_us);
   bool configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
                       uint16_t event_timer_ms, uint16_t inhibit_time_100us, uint8_t transmission_type);

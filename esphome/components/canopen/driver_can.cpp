@@ -257,8 +257,12 @@ void CO_CANmodule_process(CO_CANmodule_t *CANmodule) {
       continue;
     if (!transmit_buffer(CANmodule, tx))
       break;
-    tx->bufferFull = false;
-    CANmodule->CANtxCount--;
+    // a log handler inside the send may have dropped this buffer already (discard_pending_tx(): an NMT state change
+    // discarding the queued TPDOs, an SDO abort given up), so it is counted out only once
+    if (tx->bufferFull) {
+      tx->bufferFull = false;
+      CANmodule->CANtxCount--;
+    }
     CANmodule->firstCANtxMessage = false;
   }
 }

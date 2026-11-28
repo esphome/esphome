@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "esphome/components/canopen/canopen.h"
@@ -32,6 +33,7 @@ TEST(CanopenPdo, TpdoAndRpdo) {
   ASSERT_TRUE(hub.configure_rpdo(0, 0x1B2, {{0x2012, 0, 32}}));
   // no mappings: disabled (an enabled empty PDO would be a mapping error, EMCY)
   ASSERT_TRUE(hub.configure_tpdo(3, 0x390, {}));
+  EXPECT_FALSE(hub.request_tpdo(static_cast<uint8_t>(0)));  // before setup()
   hub.setup();
   ASSERT_FALSE(hub.is_failed());
 
@@ -66,7 +68,8 @@ TEST(CanopenPdo, TpdoAndRpdo) {
 
   // one TPDO
   bus.sent.clear();
-  hub.request_tpdo(static_cast<uint8_t>(2));
+  EXPECT_TRUE(hub.request_tpdo(static_cast<uint8_t>(2)));
+  EXPECT_FALSE(hub.request_tpdo(static_cast<uint8_t>(4)));  // past the configured ones
   hub.loop();
   EXPECT_EQ(bus.count(0x190), 0u);
   EXPECT_EQ(bus.count(0x290), 1u);
@@ -157,7 +160,7 @@ TEST(CanopenPdo, ClientOnlyHubRejectsPdos) {
   EXPECT_FALSE(hub.configure_rpdo(0, 0x1B2, {{0x2012, 0, 8}}));
   hub.setup();
   ASSERT_FALSE(hub.is_failed());
-  hub.request_tpdo(static_cast<uint8_t>(1));
+  EXPECT_FALSE(hub.request_tpdo(static_cast<uint8_t>(1)));
   EXPECT_FALSE(hub.request_tpdo(0x1280, 1));
   hub.loop();
 }
@@ -196,6 +199,101 @@ TEST(CanopenPdo, QueuedTpdoDroppedOnLeavingOperational) {
   hub.loop();
   EXPECT_EQ(hub.get_nmt_state(), NMTState::NMT_STATE_PRE_OPERATIONAL);
   EXPECT_EQ(bus.count(0x190), 1u);
+}
+
+// A log handler inside the flush's send (here the canbus driver) leaving OPERATIONAL drops the queued TPDO being sent.
+// The flush counts it out once: counted twice, the queue count was off by one, and the next frame queued behind it
+// (the heartbeat for the new state) was never sent, nor anything after it.
+TEST(CanopenPdo, TpdoDroppedDuringItsFlush) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  uint32_t value = 1;
+  hub.get_od().add_var(0x2011, OD_READ | OD_TPDO, &value, 4);
+  ASSERT_TRUE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
+  hub.setup();
+  hub.loop();
+  ASSERT_EQ(hub.get_nmt_state(), NMTState::NMT_STATE_OPERATIONAL);
+  ASSERT_EQ(bus.count(0x190), 1u);  // the initial send
+  bus.busy = true;
+  ASSERT_TRUE(hub.request_tpdo(static_cast<uint8_t>(0)));
+  hub.loop();
+  ASSERT_EQ(hub.tx_count(), 1u);  // queued
+  bus.busy = false;
+  bus.on_send = [&](uint32_t can_id) {
+    if (can_id != 0x190)
+      return;
+    bus.on_send = nullptr;
+    EXPECT_TRUE(hub.set_nmt_state(NMTState::NMT_STATE_PRE_OPERATIONAL));
+  };
+  hub.loop();
+  hub.loop();
+  EXPECT_EQ(hub.get_nmt_state(), NMTState::NMT_STATE_PRE_OPERATIONAL);
+  EXPECT_EQ(bus.count(0x190), 2u);  // the driver had it already
+  auto heartbeats = [&](uint8_t state) {
+    return std::count_if(bus.sent.begin(), bus.sent.end(), [state](const FakeCanbus::Frame &f) {
+      return f.can_id == 0x710 && f.data == std::vector<uint8_t>{state};
+    });
+  };
+  EXPECT_EQ(heartbeats(0x7F), 1);  // PRE_OPERATIONAL
+  EXPECT_EQ(hub.tx_count(), 0u);
+  // back in OPERATIONAL: its heartbeat, and the TPDO's initial send
+  ASSERT_TRUE(hub.set_nmt_state(NMTState::NMT_STATE_OPERATIONAL));
+  hub.loop();
+  hub.loop();
+  EXPECT_EQ(heartbeats(0x05), 1);
+  EXPECT_EQ(bus.count(0x190), 3u);
+  EXPECT_EQ(hub.tx_count(), 0u);
+}
+
+// Configured again with fewer mappings: no entries are left from before. CANopenNode checks all 8 slots, so an old
+// entry that can't be mapped would disable the PDO.
+TEST(CanopenPdo, ReconfiguredMappingReplacesTheOld) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  uint32_t value = 0x11223344, other = 0;
+  auto &od = hub.get_od();
+  od.add_var(0x2011, OD_READ | OD_TPDO, &value, 4);
+  od.add_var(0x2013, OD_READ, &other, 4);  // not mappable
+  ASSERT_TRUE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 16}, {0x2013, 0, 16}}));
+  ASSERT_TRUE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
+  hub.setup();
+  ASSERT_FALSE(hub.is_failed());
+  uint32_t mapping = 1;
+  EXPECT_EQ(OD_get_u32(od.find(0x1A00), 2, &mapping, true), ODR_OK);
+  EXPECT_EQ(mapping, 0u);
+  hub.loop();
+  hub.loop();  // an EMCY would go out by now
+  ASSERT_EQ(bus.count(0x190), 1u);
+  EXPECT_EQ(bus.find(0x190)->data, (std::vector<uint8_t>{0x44, 0x33, 0x22, 0x11}));
+  EXPECT_EQ(bus.count(0x90), 0u);  // no EMCY
+}
+
+// A mapping that doesn't match the OD isn't a setup error: CANopenNode disables the PDO and sends an EMCY (the hub
+// logs the PDO and the entries at fault). The other PDOs run.
+TEST(CanopenPdo, MappingNotMatchingTheOd) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  uint32_t value = 1, other = 0;
+  uint16_t small = 0;
+  auto &od = hub.get_od();
+  od.add_var(0x2011, OD_READ | OD_TPDO, &value, 4);
+  od.add_var(0x2013, OD_READ, &other, 4);
+  od.add_var(0x2014, OD_READ_WRITE | OD_RPDO, &small, 2);
+  ASSERT_TRUE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
+  ASSERT_TRUE(hub.configure_tpdo(1, 0x290, {{0x2013, 0, 32}}));  // no OD_TPDO
+  ASSERT_TRUE(hub.configure_tpdo(2, 0x390, {{0x2015, 0, 8}}));   // no such entry
+  ASSERT_TRUE(hub.configure_rpdo(0, 0x1B2, {{0x2014, 0, 32}}));  // longer than the entry
+  hub.setup();
+  ASSERT_FALSE(hub.is_failed());
+  hub.loop();
+  hub.loop();  // EMCY frames go out from PRE_OPERATIONAL / OPERATIONAL on: the pass after the first
+  EXPECT_EQ(bus.count(0x190), 1u);
+  EXPECT_EQ(bus.count(0x290), 0u);
+  EXPECT_EQ(bus.count(0x390), 0u);
+  EXPECT_GT(bus.count(0x90), 0u);  // EMCY (0x80 + node id)
+  hub.frame(0x1B2, {1, 2, 3, 4});
+  hub.loop();
+  EXPECT_EQ(small, 0u);
 }
 
 }  // namespace esphome::canopen::testing
