@@ -162,11 +162,12 @@ def _revision_names(revision: dict) -> list[str]:
     return [r["name"] for r in revision.get("revisions", [])]
 
 
-def declared_revisions(board_dir: Path, board_name: str) -> list[str]:
-    """Return the revision names `board_name` declares in `board_dir/board.yml` (empty
-    if none); raise ValueError when the file is broken (see `_read_revision_block`)."""
+def declared_revisions(board_dir: Path, board_name: str) -> list[str] | None:
+    """Return the revision names `board_name` declares in `board_dir/board.yml`, or
+    None when it has no `revision:` block; raise ValueError when the file is broken
+    (see `_read_revision_block`)."""
     revision = _read_revision_block(board_dir, board_name)
-    return _revision_names(revision) if revision is not None else []
+    return _revision_names(revision) if revision is not None else None
 
 
 def _match_revision(revision: dict, requested: str) -> str | None:

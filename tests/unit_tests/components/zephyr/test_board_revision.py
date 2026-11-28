@@ -215,7 +215,8 @@ def test_default_revision_of_a_custom_format(
             ),
             ["1"],
         ),
-        ("board:\n  name: my_board\n" + _FIELDS, []),
+        # No revision: block, where Zephyr refuses any revision
+        ("board:\n  name: my_board\n" + _FIELDS, None),
         # Several boards in one file: picked by name, as Zephyr does
         (
             (
@@ -226,6 +227,7 @@ def test_default_revision_of_a_custom_format(
             ),
             ["3"],
         ),
+        # A custom format with no names: only its revision.cmake knows them
         (
             "board:\n  name: my_board\n"
             + _FIELDS
@@ -244,7 +246,9 @@ def test_default_revision_of_a_custom_format(
         ),
     ],
 )
-def test_declared_revisions(tmp_path: Path, content: str, revisions: list[str]) -> None:
+def test_declared_revisions(
+    tmp_path: Path, content: str, revisions: list[str] | None
+) -> None:
     (tmp_path / "board.yml").write_text(content)
     assert declared_revisions(tmp_path, "my_board") == revisions
 
