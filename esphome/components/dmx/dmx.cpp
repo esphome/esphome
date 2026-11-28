@@ -434,7 +434,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 
 void DMXComponent::send_universe_() {
   // Don't overwrite the driver buffer while a frame is still going out.
-  if (!dmx_wait_sent(this->dmx_port_, 1)) {
+  if (!dmx_wait_sent(this->dmx_port_, dmx_ms_to_ticks(30))) {
     // Still busy — keep tx_dirty_ so we retry next loop.
     ESP_LOGW(TAG, "DMX driver still busy");
     return;
