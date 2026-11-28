@@ -24,9 +24,10 @@
 #include "mqtt_backend_libretiny.h"
 #endif
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+// AsyncMqttClient calls back outside the main loop, so the client queues messages and paces SUBSCRIBEs itself;
+// the ESP32 backend does both on its own
+#define MQTT_CLIENT_QUEUES_MESSAGES
 #include "mqtt_message_queue.h"
-#endif
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
 #include "mqtt_subscription_fingerprint.h"
 #endif
 #include "lwip/ip_addr.h"
@@ -422,8 +423,9 @@ class MQTTClientComponent final : public Component {
     callback(topic, doc.as<JsonObject>());
   }
   void dispatch_message_(StringRef topic, StringRef payload);
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
   MQTTPendingMessage *new_pending_message_(StringRef topic, size_t payload_len);
+  void count_drop_();
   void queue_message_(MQTTPendingMessage *message);
   void dispatch_pending_messages_();
 #endif
@@ -466,10 +468,9 @@ class MQTTClientComponent final : public Component {
   };
   std::string topic_prefix_{};
   MQTTMessage log_message_;
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
   MQTTPendingMessage *receiving_{nullptr};    // filled by the network context as chunks arrive
-  MQTTMessageQueue pending_;                  // complete messages for loop()
-  uint16_t dropped_messages_{0};              // since loop() last reported them
+  MQTTMessageQueue pending_;                  // complete messages for loop(), and the drop count
   [[no_unique_address]] Mutex pending_lock_;  // a no-op on ESP8266, where both sides run on one thread
 #else
   std::string payload_buffer_;
@@ -510,11 +511,11 @@ class MQTTClientComponent final : public Component {
   bool wait_for_connection_{false};
   bool dispatching_{false};
   bool removed_while_dispatching_{false};
-#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  /// SUBSCRIBEs sent on this connection for the subscriptions the fingerprint covers
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(MQTT_CLIENT_QUEUES_MESSAGES)
+  /// SUBSCRIBEs sent on this connection, for the session fingerprint tally and subscribe pacing
   uint16_t subscribes_sent_{0};
 #endif
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
   SubackCounter subacks_;  // for subscribe pacing and the session fingerprint
 #endif
 #ifdef USE_MQTT_SESSION_PERSISTENCE

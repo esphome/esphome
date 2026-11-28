@@ -36,34 +36,57 @@ struct MQTTPendingMessage {
   static void destroy(MQTTPendingMessage *message) { free(message); }  // NOLINT(cppcoreguidelines-no-malloc)
 };
 
-/// Complete messages, oldest first. push() and take() run under the caller's lock; empty() and size() need none
+/// Complete messages, oldest first, plus a count of dropped ones. Everything but size() and has_work() runs under
+/// the caller's lock; those two are read unlocked by loop() and are atomic for that.
 class MQTTMessageQueue {
  public:
+  /// At most this many messages are alive; matches the ESP32 backend's inbound event pool (MQTT_EVENT_POOL_SIZE)
+  static constexpr uint8_t MAX_MESSAGES = 31;
+
   MQTTMessageQueue() = default;
   MQTTMessageQueue(const MQTTMessageQueue &) = delete;  // tail_ points into this object
   MQTTMessageQueue &operator=(const MQTTMessageQueue &) = delete;
 
-  void push(MQTTPendingMessage *message) {
-    __atomic_store_n(this->tail_, message, __ATOMIC_RELEASE);  // may be head_, which empty() reads unlocked
+  /// Returns true when the list was empty, so the caller wakes loop() once per batch
+  bool push(MQTTPendingMessage *message) {
+    *this->tail_ = message;
     this->tail_ = &message->next;
     __atomic_store_n(&this->size_, static_cast<uint8_t>(this->size_ + 1), __ATOMIC_RELAXED);
+    return this->head_ == message;
   }
-  /// Detaches the whole list; walk it through next and destroy each message
+  /// Detaches the whole list; walk it through next, destroy each message, then release() the count
   MQTTPendingMessage *take() {
     MQTTPendingMessage *head = this->head_;
-    __atomic_store_n(&this->head_, nullptr, __ATOMIC_RELAXED);
+    this->head_ = nullptr;
     this->tail_ = &this->head_;
-    __atomic_store_n(&this->size_, static_cast<uint8_t>(0), __ATOMIC_RELAXED);
     return head;
   }
-  bool empty() const { return __atomic_load_n(&this->head_, __ATOMIC_ACQUIRE) == nullptr; }
-  /// Messages queued since the last take()
+  /// The taken messages stay counted until they are freed, so size() covers the batch being dispatched
+  void release(uint8_t count) {
+    __atomic_store_n(&this->size_, static_cast<uint8_t>(this->size_ - count), __ATOMIC_RELAXED);
+  }
+  /// Messages alive: waiting or being dispatched
   uint8_t size() const { return __atomic_load_n(&this->size_, __ATOMIC_RELAXED); }
+  /// A burst past the cap is dropped instead of using up the heap
+  bool full() const { return this->size() >= MAX_MESSAGES; }
+
+  void count_drop() { __atomic_store_n(&this->dropped_, static_cast<uint16_t>(this->dropped_ + 1), __ATOMIC_RELAXED); }
+  uint16_t take_drops() {
+    const uint16_t dropped = this->dropped_;
+    __atomic_store_n(&this->dropped_, static_cast<uint16_t>(0), __ATOMIC_RELAXED);
+    return dropped;
+  }
+  /// Waiting messages or drops to report; a hint read without the lock
+  bool has_work() const {
+    return __atomic_load_n(&this->size_, __ATOMIC_RELAXED) != 0 ||
+           __atomic_load_n(&this->dropped_, __ATOMIC_RELAXED) != 0;
+  }
 
  protected:
   MQTTPendingMessage *head_{nullptr};
   MQTTPendingMessage **tail_{&this->head_};
   uint8_t size_{0};
+  uint16_t dropped_{0};
 };
 
 }  // namespace esphome::mqtt
