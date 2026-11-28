@@ -34,7 +34,8 @@ class CustomMQTTDevice {
    *   // topic and payload parameters can be removed if not needed
    *   // e.g: void on_message() {
    *
-   *   void on_message(const std::string &topic, const std::string &payload) {
+   *   // Both views are valid only during the call; copy with .str() to keep them
+   *   void on_message(StringRef topic, StringRef payload) {
    *     // do something with topic and payload
    *     if (payload == "ON") {
    *       digitalWrite(5, HIGH);
@@ -51,13 +52,24 @@ class CustomMQTTDevice {
    * @param qos The Quality of Service to subscribe with. Defaults to 0.
    */
   template<typename T>
+  ESPDEPRECATED(
+      "Take StringRef arguments instead of const std::string &; use .str() to keep a copy. Removed in 2027.6.0",
+      "2026.12.0")
   void subscribe(const std::string &topic, void (T::*callback)(const std::string &, const std::string &),
                  uint8_t qos = 0);
 
   template<typename T>
+  ESPDEPRECATED(
+      "Take StringRef arguments instead of const std::string &; use .str() to keep a copy. Removed in 2027.6.0",
+      "2026.12.0")
   void subscribe(const std::string &topic, void (T::*callback)(const std::string &), uint8_t qos = 0);
 
   template<typename T> void subscribe(const std::string &topic, void (T::*callback)(), uint8_t qos = 0);
+
+  /// With views of the topic and payload that are valid only during the call, so nothing is copied
+  template<typename T>
+  void subscribe(const std::string &topic, void (T::*callback)(StringRef, StringRef), uint8_t qos = 0);
+  template<typename T> void subscribe(const std::string &topic, void (T::*callback)(StringRef), uint8_t qos = 0);
 
   /** Subscribe to an MQTT topic and call the callback if the payload can be decoded
    * as JSON with the given Quality of Service.
@@ -75,7 +87,7 @@ class CustomMQTTDevice {
    *   // topic parameter can be remove if not needed:
    *   // e.g.: void on_json_message(JsonObject payload) {
    *
-   *   void on_json_message(const std::string &topic, JsonObject payload) {
+   *   void on_json_message(StringRef topic, JsonObject payload) {
    *     // do something with topic and payload
    *     if (payload["number"] == 1) {
    *       digitalWrite(5, HIGH);
@@ -92,9 +104,15 @@ class CustomMQTTDevice {
    * @param qos The Quality of Service to subscribe with. Defaults to 0.
    */
   template<typename T>
+  ESPDEPRECATED(
+      "Take StringRef arguments instead of const std::string &; use .str() to keep a copy. Removed in 2027.6.0",
+      "2026.12.0")
   void subscribe_json(const std::string &topic, void (T::*callback)(const std::string &, JsonObject), uint8_t qos = 0);
 
   template<typename T> void subscribe_json(const std::string &topic, void (T::*callback)(JsonObject), uint8_t qos = 0);
+  /// As above, with a view of the topic that is valid only during the call
+  template<typename T>
+  void subscribe_json(const std::string &topic, void (T::*callback)(StringRef, JsonObject), uint8_t qos = 0);
 
   /** Publish an MQTT message with the given payload and QoS and retain settings.
    *
@@ -214,6 +232,18 @@ template<typename T> void CustomMQTTDevice::subscribe(const std::string &topic, 
   global_mqtt_client->subscribe(topic, [obj, callback](StringRef, StringRef) { (obj->*callback)(); }, qos);
 }
 template<typename T>
+void CustomMQTTDevice::subscribe(const std::string &topic, void (T::*callback)(StringRef, StringRef), uint8_t qos) {
+  auto *obj = static_cast<T *>(this);
+  global_mqtt_client->subscribe(
+      topic, [obj, callback](StringRef t, StringRef payload) { (obj->*callback)(t, payload); }, qos);
+}
+template<typename T>
+void CustomMQTTDevice::subscribe(const std::string &topic, void (T::*callback)(StringRef), uint8_t qos) {
+  auto *obj = static_cast<T *>(this);
+  global_mqtt_client->subscribe(
+      topic, [obj, callback](StringRef, StringRef payload) { (obj->*callback)(payload); }, qos);
+}
+template<typename T>
 void CustomMQTTDevice::subscribe_json(const std::string &topic, void (T::*callback)(const std::string &, JsonObject),
                                       uint8_t qos) {
   auto *obj = static_cast<T *>(this);
@@ -225,6 +255,14 @@ void CustomMQTTDevice::subscribe_json(const std::string &topic, void (T::*callba
   auto *obj = static_cast<T *>(this);
   global_mqtt_client->subscribe_json(
       topic, [obj, callback](StringRef, JsonObject root) { (obj->*callback)(root); }, qos);
+}
+
+template<typename T>
+void CustomMQTTDevice::subscribe_json(const std::string &topic, void (T::*callback)(StringRef, JsonObject),
+                                      uint8_t qos) {
+  auto *obj = static_cast<T *>(this);
+  global_mqtt_client->subscribe_json(
+      topic, [obj, callback](StringRef t, JsonObject root) { (obj->*callback)(t, root); }, qos);
 }
 
 }  // namespace esphome::mqtt
