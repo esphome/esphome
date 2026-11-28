@@ -121,6 +121,34 @@ TEST(CanopenPdo, InvalidConfiguration) {
   EXPECT_TRUE(hub.configure_rpdo(0, 0x1B2, {{0x2012, 0, 8}}));
 }
 
+// COB-IDs are used as given: CANopenNode's predefined IDs of PDO 0-3 would add the node id to a COB-ID that equals the
+// bare base (0x280 for TPDO 1, 0x200 for RPDO 0)
+TEST(CanopenPdo, CobIdsAsConfigured) {
+  FakeCanbus bus;
+  TestHub hub(&bus);  // node 0x10
+  Value state, command;
+  auto &od = hub.get_od();
+  od.add_var(0x2011, OD_READ | OD_TPDO, &state.value, 4);
+  od.add_var(0x2012, OD_READ_WRITE | OD_RPDO, &command.value, 4);
+  od.set_object(0x2012, &command);
+  ASSERT_TRUE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
+  ASSERT_TRUE(hub.configure_tpdo(1, 0x280, {{0x2011, 0, 32}}));
+  ASSERT_TRUE(hub.configure_rpdo(0, 0x200, {{0x2012, 0, 32}}));
+  hub.setup();
+  ASSERT_FALSE(hub.is_failed());
+  hub.loop();  // operational: every TPDO goes out once
+  EXPECT_EQ(bus.count(0x190), 1u);
+  EXPECT_EQ(bus.count(0x280), 1u);
+  EXPECT_EQ(bus.count(0x290), 0u);
+  uint32_t cob_id = 0;
+  EXPECT_EQ(OD_get_u32(od.find(0x1801), 1, &cob_id, true), ODR_OK);
+  EXPECT_EQ(cob_id, 0x280u);
+  hub.frame(0x200, {0x78, 0x56, 0x34, 0x12});
+  EXPECT_EQ(command.value, 0x12345678u);
+  hub.frame(0x210, {1, 0, 0, 0});
+  EXPECT_EQ(command.value, 0x12345678u);
+}
+
 // a client-only hub has no PDO objects: request_tpdo() would reach a TPDO array CANopenNode never allocated
 TEST(CanopenPdo, ClientOnlyHubRejectsPdos) {
   FakeCanbus bus;

@@ -166,6 +166,9 @@ def test_register_node(
     assert "-DCO_CONFIG_FIFO=0x01" in CORE.build_flags
     assert "-DCO_CONFIG_NMT=0x03" in CORE.build_flags
     assert "-DCO_CONFIG_PDO=0x402F" in CORE.build_flags
+    # COB-IDs as configured (no predefined IDs that add the node id)
+    assert "-DCO_RPDO_DEFAULT_CANID_COUNT=0" in CORE.build_flags
+    assert "-DCO_TPDO_DEFAULT_CANID_COUNT=0" in CORE.build_flags
 
 
 @pytest.mark.parametrize(

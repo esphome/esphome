@@ -217,7 +217,8 @@ class CANopenComponent : public Component {
   // Our own PDOs (canopen.enable_pdo() in codegen), on a hub with a node id. Before setup() only. The hub creates the
   // communication and mapping records 0x1400 / 0x1600 (RPDO) and 0x1800 / 0x1A00 (TPDO) for PDO 0..n; PDOs that
   // aren't configured stay disabled, and the records can be changed over SDO (CiA 301 order: disable, mapping, enable).
-  // COB-IDs are full 11-bit CAN IDs, not in the ranges CiA 301 restricts (0x000-0x07F, 0x101-0x180, ...). Mapped
+  // COB-IDs are full 11-bit CAN IDs, used as given, not in the ranges CiA 301 restricts (0x000-0x07F, 0x101-0x180,
+  // ...). Mapped
   // objects need OD_TPDO / OD_RPDO; RPDO data reaches their handler (ObjectDictionary::set_object()). Event-driven
   // transmission types only (254, 255; no SYNC); PDOs only run in OPERATIONAL, frames still queued when the node leaves
   // it are dropped. A PDO configured without mappings starts disabled. Invalid configurations return false (logged).

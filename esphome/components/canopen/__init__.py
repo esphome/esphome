@@ -149,6 +149,10 @@ def enable_pdo(storage: bool = False) -> None:
         # RPDO | TPDO | RPDO timers | TPDO timers | OD IO access (RPDO data reaches the handlers) | OD dynamic
         # (records changed over SDO); no SYNC
         cg.add_build_flag("-DCO_CONFIG_PDO=0x402F")
+        # COB-IDs as configured: no predefined IDs for PDO 0-3, which would add the node id to a COB-ID equal to the
+        # bare base (0x200 / 0x280 / ...)
+        cg.add_build_flag("-DCO_RPDO_DEFAULT_CANID_COUNT=0")
+        cg.add_build_flag("-DCO_TPDO_DEFAULT_CANID_COUNT=0")
     if storage and _enable_once("pdo_storage"):
         cg.add_define("USE_CANOPEN_PDO_STORAGE")
         # CO_storage, with our callbacks on the preferences
