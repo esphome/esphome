@@ -178,10 +178,12 @@ def test_pdo_storage_only_when_asked(
     storage: bool,
 ) -> None:
     """0x1010 / 0x1011 (CANopenNode's CO_storage) are built only for enable_pdo(storage=True)."""
-    generate_main(component_config_path(yaml))
+    main_cpp = generate_main(component_config_path(yaml))
     assert "USE_CANOPEN_PDO" in _defines()
     assert ("USE_CANOPEN_PDO_STORAGE" in _defines()) == storage
     assert ("-DCO_CONFIG_STORAGE=0x01" in CORE.build_flags) == storage
+    # each hub's stored parameters are its own
+    assert ("canopen_node->set_pdo_storage_key(" in main_cpp) == storage
 
 
 @pytest.mark.parametrize(
@@ -386,6 +388,7 @@ def test_invalid_config(
             "profile_timeout_too_long.yaml",
             "heartbeat_timeout of node 0x2A is 70000 ms, it must be 1 to 65535 ms",
         ),
+        ("client_only_pdo.yaml", "canopen PDOs need a CANopen node"),
         (
             "profile_timeout_zero.yaml",
             "heartbeat_timeout of node 0x21 is 0 ms, it must be 1 to 65535 ms",

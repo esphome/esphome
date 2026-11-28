@@ -110,7 +110,51 @@ TEST(CanopenPdo, InvalidConfiguration) {
   EXPECT_FALSE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 12}}));                   // not whole bytes
   EXPECT_FALSE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 32}, {0x2012, 0, 40}}));  // more than 8 bytes
   EXPECT_FALSE(hub.configure_rpdo(0, 0x000, {{0x2012, 0, 8}}));                    // no CAN ID
+  EXPECT_FALSE(hub.configure_tpdo(0, 0x990, {{0x2011, 0, 8}}));                    // more than 11 bits
+  // CAN IDs CiA 301 restricts: a host couldn't enable such a PDO again over SDO
+  for (uint32_t cob_id : {0x07Fu, 0x101u, 0x180u, 0x581u, 0x601u, 0x6E0u, 0x701u, 0x7FFu})
+    EXPECT_FALSE(hub.configure_tpdo(0, cob_id, {{0x2011, 0, 8}})) << cob_id;
+  // SYNC transmission types aren't built: CANopenNode would treat them as 254 while the record says otherwise
+  EXPECT_FALSE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 8}}, 0, 0, 1));
+  EXPECT_FALSE(hub.configure_rpdo(0, 0x1B2, {{0x2012, 0, 8}}, 0, 240));
+  EXPECT_TRUE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 8}}, 0, 0, 255));
   EXPECT_TRUE(hub.configure_rpdo(0, 0x1B2, {{0x2012, 0, 8}}));
+}
+
+// a client-only hub has no PDO objects: request_tpdo() would reach a TPDO array CANopenNode never allocated
+TEST(CanopenPdo, ClientOnlyHubRejectsPdos) {
+  FakeCanbus bus;
+  TestHub hub(&bus, CANopenComponent::NO_NODE_ID);
+  EXPECT_FALSE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 8}}));
+  EXPECT_FALSE(hub.configure_rpdo(0, 0x1B2, {{0x2012, 0, 8}}));
+  hub.setup();
+  ASSERT_FALSE(hub.is_failed());
+  hub.request_tpdo(static_cast<uint8_t>(1));
+  hub.loop();
+}
+
+// a TPDO the controller refused waits in the queue; leaving OPERATIONAL drops it instead of sending it later
+TEST(CanopenPdo, QueuedTpdoDroppedOnLeavingOperational) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  uint32_t value = 1;
+  hub.get_od().add_var(0x2011, OD_READ | OD_TPDO, &value, 4);
+  ASSERT_TRUE(hub.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
+  hub.setup();
+  hub.loop();
+  ASSERT_EQ(hub.get_nmt_state(), NMTState::NMT_STATE_OPERATIONAL);
+  ASSERT_EQ(bus.count(0x190), 1u);  // the initial send
+  bus.busy = true;
+  hub.request_tpdo(static_cast<uint8_t>(0));
+  hub.loop();
+  ASSERT_EQ(bus.count(0x190), 1u);
+  ASSERT_GT(hub.tx_count(), 0u);  // queued
+  ASSERT_TRUE(hub.set_nmt_state(NMTState::NMT_STATE_PRE_OPERATIONAL));
+  bus.busy = false;
+  hub.loop();
+  hub.loop();
+  EXPECT_EQ(hub.get_nmt_state(), NMTState::NMT_STATE_PRE_OPERATIONAL);
+  EXPECT_EQ(bus.count(0x190), 1u);
 }
 
 }  // namespace esphome::canopen::testing

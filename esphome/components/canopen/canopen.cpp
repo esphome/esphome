@@ -66,7 +66,7 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_SDO_CLIENT
   this->add_sdo_client_od_();
 #endif
-#ifdef USE_CANOPEN_PDO
+#if defined(USE_CANOPEN_PDO) && defined(USE_CANOPEN_NODE)
   this->finalize_pdos_();
   if (node) {
 #ifdef USE_CANOPEN_PDO_STORAGE
@@ -96,7 +96,7 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_SDO_CLIENT
   this->config_sdo_client_(cfg);
 #endif
-#ifdef USE_CANOPEN_PDO
+#if defined(USE_CANOPEN_PDO) && defined(USE_CANOPEN_NODE)
   if (node)
     this->config_pdo_(cfg);
 #endif
@@ -284,6 +284,11 @@ void CANopenComponent::process_node_() {
   NMTState state = to_nmt_state(CO_NMT_getInternalState(this->co_->NMT));
   if (state != this->nmt_state_) {
     this->nmt_state_ = state;
+#ifdef USE_CANOPEN_PDO
+    // PDOs only in OPERATIONAL: a TPDO the controller refused would otherwise go out with the next flush
+    if (state != NMTState::NMT_STATE_OPERATIONAL)
+      this->discard_pending_tpdos_();
+#endif
     ESP_LOGI(TAG, "NMT state: %s", LOG_STR_ARG(nmt_state_to_string(state)));
     this->nmt_state_callback_.call(state);
   }

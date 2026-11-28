@@ -25,6 +25,7 @@ from esphome.core import CORE, ID, EsphomeError
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
+from esphome.helpers import fnv1a_32bit_hash
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -134,7 +135,15 @@ def enable_pdo(storage: bool = False) -> None:
 
     storage=True adds 0x1010 / 0x1011, store / restore of the PDO parameters in the preferences (for a host that
     changes the PDOs over SDO and saves them). One caller asking for it compiles it for every hub.
+
+    PDOs need a node: it fails if every hub is client-only (no node_id).
     """
+    hubs = _hub_configs()
+    # the C++ unit test build has no hubs
+    if hubs and not any(CONF_NODE_ID in hub for hub in hubs):
+        raise EsphomeError(
+            "canopen PDOs need a CANopen node, but no canopen hub has a node_id (SDO client only)"
+        )
     if _enable_once("pdo"):
         cg.add_define("USE_CANOPEN_PDO")
         # RPDO | TPDO | RPDO timers | TPDO timers | OD IO access (RPDO data reaches the handlers) | OD dynamic
@@ -182,6 +191,12 @@ async def _final_build_flags() -> None:
                 "register_node() with a heartbeat_timeout)",
                 hub[CONF_ID],
             )
+    # stored PDO parameters per hub: hubs on other buses may share a node id and PDO defaults
+    if "pdo_storage" in _get_data().enabled:
+        for hub in _hub_configs():
+            if CONF_NODE_ID in hub:
+                var = await cg.get_variable(hub[CONF_ID])
+                cg.add(var.set_pdo_storage_key(fnv1a_32bit_hash(str(hub[CONF_ID]))))
 
 
 def enable_nmt_master() -> None:

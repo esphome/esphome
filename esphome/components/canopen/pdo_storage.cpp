@@ -41,11 +41,13 @@ bool CANopenComponent::init_pdo_storage_() {
   return true;
 }
 
-// marker of a stored PDO configuration ("PDO1"); "load" (0x1011) clears it
-static constexpr uint32_t PDO_STORE_MAGIC = 0x314F4450;
+// "load" (0x1011) and a save in progress set the marker to this
+static constexpr uint32_t PDO_STORE_INVALID = 0;
 
-// The preference keys are a hash of the defaults (and the node id), so parameters stored from other defaults (another
-// firmware, another PDO layout) are ignored instead of being applied to mappings they weren't made for.
+// The preference keys are a hash of the defaults, the node id and the hub (pdo_storage_key_), so parameters stored
+// from other defaults (another firmware, another PDO layout) are ignored instead of being applied to mappings they
+// weren't made for. The marker holds the whole hash too: some backends (ESP8266, RP2) find a preference by its position
+// and check the key only through a short checksum.
 void CANopenComponent::load_pdos_() {
   static_assert(std::is_trivially_copyable_v<PdoParams>, "PdoParams are stored as bytes");
   static_assert(sizeof(PdoParams) == 44, "PdoParams without padding");
@@ -53,6 +55,7 @@ void CANopenComponent::load_pdos_() {
     return;
   uint32_t key = fnv1a_hash_extend(FNV1_OFFSET_BASIS, "canopen_pdo");
   key = fnv1a_hash_extend(key, this->node_id_);
+  key = fnv1a_hash_extend(key, this->pdo_storage_key_);
   for (const auto *pdos : {&this->rpdos_, &this->tpdos_}) {
     key = fnv1a_hash_extend(key, uint32_t(pdos->size()));
     for (const PdoParams &p : *pdos) {
@@ -65,16 +68,17 @@ void CANopenComponent::load_pdos_() {
         key = fnv1a_hash_extend(key, m);
     }
   }
+  this->pdo_fingerprint_ = key != PDO_STORE_INVALID ? key : 1;
   this->pdo_valid_pref_ = global_preferences->make_preference<uint32_t>(key, true);
   this->rpdo_pref_ = global_preferences->make_preference(this->rpdos_.size() * sizeof(PdoParams), key + 1, true);
   this->tpdo_pref_ = global_preferences->make_preference(this->tpdos_.size() * sizeof(PdoParams), key + 2, true);
 
-  uint32_t magic = 0;
-  if (!this->pdo_valid_pref_.load(&magic) || magic != PDO_STORE_MAGIC)
+  uint32_t marker = PDO_STORE_INVALID;
+  if (!this->pdo_valid_pref_.load(&marker) || marker != this->pdo_fingerprint_)
     return;
   // Straight into the tables: the key covers their sizes, and a failed load leaves the buffer as it was (the backends
-  // check the length / checksum before copying). Only a TPDO table that fails after the RPDOs loaded mixes stored and
-  // default parameters; each table is consistent on its own.
+  // check the length / checksum before copying). A valid marker means both tables were saved (store_pdos_()); only a
+  // TPDO table that fails to load after the RPDOs mixes stored and default parameters, each consistent on its own.
   if (!this->rpdos_.empty() && !this->rpdo_pref_.load(reinterpret_cast<uint8_t *>(this->rpdos_.begin()),
                                                       this->rpdos_.size() * sizeof(PdoParams))) {
     ESP_LOGW(TAG, "Stored PDO parameters unreadable, using the defaults");
@@ -89,11 +93,15 @@ void CANopenComponent::load_pdos_() {
 }
 
 bool CANopenComponent::store_pdos_() {
-  bool ok = (this->rpdos_.empty() || this->rpdo_pref_.save(reinterpret_cast<const uint8_t *>(this->rpdos_.begin()),
+  // The marker is invalid while the tables are written: a failed or interrupted save leaves the defaults, never new
+  // RPDOs with old TPDOs (the backends commit each preference on its own).
+  bool ok = this->pdo_valid_pref_.save(&PDO_STORE_INVALID) && global_preferences->sync() &&
+            (this->rpdos_.empty() || this->rpdo_pref_.save(reinterpret_cast<const uint8_t *>(this->rpdos_.begin()),
                                                            this->rpdos_.size() * sizeof(PdoParams))) &&
             (this->tpdos_.empty() || this->tpdo_pref_.save(reinterpret_cast<const uint8_t *>(this->tpdos_.begin()),
                                                            this->tpdos_.size() * sizeof(PdoParams))) &&
-            this->pdo_valid_pref_.save(&PDO_STORE_MAGIC) && global_preferences->sync();
+            global_preferences->sync() && this->pdo_valid_pref_.save(&this->pdo_fingerprint_) &&
+            global_preferences->sync();
   if (ok) {
     ESP_LOGI(TAG, "PDO parameters stored");
   } else {
@@ -103,8 +111,7 @@ bool CANopenComponent::store_pdos_() {
 }
 
 bool CANopenComponent::restore_pdo_defaults_() {
-  static constexpr uint32_t NONE = 0;
-  bool ok = this->pdo_valid_pref_.save(&NONE) && global_preferences->sync();
+  bool ok = this->pdo_valid_pref_.save(&PDO_STORE_INVALID) && global_preferences->sync();
   if (ok) {
     ESP_LOGI(TAG, "PDO parameters: the defaults apply from the next boot");
   } else {

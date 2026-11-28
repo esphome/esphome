@@ -28,7 +28,10 @@ bool CANopenComponent::configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std
     // no CO_CONFIG_PDO_BITWISE_MAPPING: whole bytes
     aligned = aligned && m.bits > 0 && (m.bits % 8) == 0;
   }
-  if (this->od_.finalized() || n >= MAX_PDO || mappings.size() > 8 || bits > 64 || !aligned || (cob_id & 0x7FF) == 0) {
+  // a node's PDOs (a client-only hub has no PDO objects), 11-bit IDs CiA 301 doesn't reserve, event-driven
+  // transmission (no SYNC)
+  if (this->od_.finalized() || this->is_client_only() || n >= MAX_PDO || mappings.size() > 8 || bits > 64 || !aligned ||
+      cob_id > 0x7FF || CO_IS_RESTRICTED_CAN_ID(cob_id) || transmission_type < CO_PDO_TRANSM_TYPE_SYNC_EVENT_LO) {
     ESP_LOGE(TAG, "%s %u: invalid configuration (or after setup), ignored",
              LOG_STR_ARG(tpdo ? LOG_STR("TPDO") : LOG_STR("RPDO")), n);
     return false;
@@ -40,7 +43,7 @@ bool CANopenComponent::configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std
     pdos.resize(n + 1);
   PdoParams &p = pdos[n];
   // without mappings the PDO would be invalid (CANopenNode sends an EMCY): disabled, for the host to map later
-  p.cob_id = (cob_id & 0x7FF) | (mappings.size() == 0 ? 0x80000000 : 0);
+  p.cob_id = cob_id | (mappings.size() == 0 ? 0x80000000 : 0);
   p.transmission_type = transmission_type;
   p.inhibit_time = inhibit_time_100us;
   p.event_timer = event_timer_ms;
@@ -63,6 +66,11 @@ void CANopenComponent::finalize_pdos_() {
   copy_exact(this->rpdos_, this->pdo_pending_->rpdos);
   copy_exact(this->tpdos_, this->pdo_pending_->tpdos);
   this->pdo_pending_.reset();
+}
+
+void CANopenComponent::discard_pending_tpdos_() {
+  for (size_t n = 0; n < this->tpdos_.size(); n++)
+    discard_pending_tx(this->co_->CANmodule, this->co_->TPDO[n].CANtxBuff);
 }
 
 void CANopenComponent::add_pdo_map_(uint16_t index, PdoParams &p) {

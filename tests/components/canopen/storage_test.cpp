@@ -24,7 +24,9 @@ struct Node {
   TestHub hub{&this->bus};
   uint32_t command{0};
 
-  explicit Node(uint32_t cob_id = 0x1B2) {
+  // storage_key: the hub's set_pdo_storage_key() from codegen
+  explicit Node(uint32_t cob_id = 0x1B2, uint32_t storage_key = 0) {
+    this->hub.set_pdo_storage_key(storage_key);
     auto &od = this->hub.get_od();
     od.add_var(0x2012, OD_READ_WRITE | OD_RPDO | OD_TPDO, &this->command, 4);
     this->hub.configure_rpdo(0, cob_id, {{0x2012, 0, 32}});
@@ -106,6 +108,25 @@ TEST_F(CanopenStorage, SaveLoadAndRestoreDefaults) {
     auto e = std::make_unique<Node>(0x1B3);
     ASSERT_FALSE(e->hub.is_failed());
     EXPECT_EQ(e->event_timer(), 0u);
+  }
+}
+
+// hubs with the same node id and PDO defaults (on other buses) keep their own parameters
+TEST_F(CanopenStorage, HubsKeepTheirOwnParameters) {
+  {
+    auto a = std::make_unique<Node>(0x1B2, 1);
+    EXPECT_EQ(a->write_u16(0x1400, 5, 500), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(a->write_u32(0x1010, 2, SAVE), OdResult::OD_RESULT_OK);
+  }
+  {
+    auto b = std::make_unique<Node>(0x1B2, 2);
+    EXPECT_EQ(b->event_timer(), 0u);
+    // the other hub's "load" doesn't clear the first one's parameters
+    EXPECT_EQ(b->write_u32(0x1011, 2, LOAD), OdResult::OD_RESULT_OK);
+  }
+  {
+    auto a = std::make_unique<Node>(0x1B2, 1);
+    EXPECT_EQ(a->event_timer(), 500u);
   }
 }
 
