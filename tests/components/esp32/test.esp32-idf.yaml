@@ -20,6 +20,7 @@ esp32:
       disable_mbedtls_pkcs7: true
       disable_mbedtls_tls_server: true
       disable_mbedtls_tls_extras: true
+      enable_mbedtls_tls13: true
       disable_regi2c_in_iram: true
       disable_fatfs: true
       sram1_as_iram: true
