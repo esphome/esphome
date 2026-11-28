@@ -6,14 +6,9 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_BOARD,
-    CONF_DEBUG_SCHEDULER,
-    CONF_ESPHOME,
-    KEY_CORE,
-    KEY_TARGET_FRAMEWORK,
-)
+from esphome.const import CONF_BOARD, KEY_CORE, KEY_TARGET_FRAMEWORK
 from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core.config import debug_scheduler_enabled
 from esphome.helpers import copy_file_if_changed, write_file_if_changed
 from esphome.types import ConfigType
 from esphome.writer import clean_cmake_cache
@@ -401,7 +396,7 @@ def zephyr_enable_cdc_acm_rate_callback() -> None:
         zephyr_add_prj_conf("CDC_ACM_DTE_RATE_CALLBACK_SUPPORT", True)
         # The callback runs on the USB driver's 1 KB work queue and posts to the scheduler;
         # with debug_scheduler that post formats log lines there, about 1.3 KB of stack
-        if CORE.config[CONF_ESPHOME].get(CONF_DEBUG_SCHEDULER, False):
+        if debug_scheduler_enabled():
             zephyr_add_prj_conf_min("USB_NRFX_WORK_QUEUE_STACK_SIZE", 2048)
 
 
