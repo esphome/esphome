@@ -26,8 +26,8 @@ extern volatile bool g_main_loop_woke;
 // === wake_request flag — signals Application::loop() that a producer queued
 // work for some component's loop() to drain (MQTT RX, USB RX, BLE event, etc.)
 // and the component phase should run this tick instead of being held off by
-// the loop_interval_ gate. Set by every wake_loop_* entry point; consumed
-// (via exchange-and-clear) at the gate in Application::loop(). ===
+// the loop_interval_ gate. Set by every wake_loop_* entry point; taken and
+// cleared by wake_request_take() at the gate in Application::loop(). ===
 //
 // std::atomic<uint8_t> rather than std::atomic<bool> because GCC on Xtensa
 // generates an indirect function call for atomic<bool> ops instead of inlining
