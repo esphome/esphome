@@ -904,8 +904,8 @@ void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "PendingMessage stores the payload length in 16 bits");
 MQTTClientComponent::PendingMessage *MQTTClientComponent::new_pending_message(StringRef topic, size_t payload_len) {
   auto *raw = new uint8_t[sizeof(PendingMessage) + topic.size() + 1 + payload_len + 1];
-  auto *message = new (raw)
-      PendingMessage{nullptr, static_cast<uint16_t>(topic.size()), static_cast<uint16_t>(payload_len)};
+  auto *message =
+      new (raw) PendingMessage{nullptr, static_cast<uint16_t>(topic.size()), static_cast<uint16_t>(payload_len)};
   memcpy(message->topic(), topic.c_str(), topic.size());
   message->topic()[topic.size()] = '\0';
   message->payload()[payload_len] = '\0';
