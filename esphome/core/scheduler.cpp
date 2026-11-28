@@ -314,12 +314,8 @@ optional<uint32_t> HOT Scheduler::next_schedule_in(uint32_t now) {
     return 0;
 #endif
 
-  // Recycled callables still to free (from outside call(), or by cleanup_() here) need a tick right away
-  const bool has_items = this->cleanup_();
-  if (this->pending_release_head_ != nullptr)
-    return 0;
   // If no items, return empty optional
-  if (!has_items)
+  if (!this->cleanup_())
     return {};
 
   SchedulerItem *item = this->items_[0];
@@ -588,25 +584,18 @@ uint32_t HOT Scheduler::call(uint32_t now) {
     has_added_items |= !this->to_add_.empty();
   }
 
-  // Free the callables recycled this pass now that the lock is released: a capture's destructor may call the scheduler.
-  // Then advance `now` past the destructors and merge what they scheduled, so next_schedule_in() sees it.
-  if (this->pending_release_head_ != nullptr) {
-    this->release_pending_();
-    now = millis();
-    has_added_items = true;
-  }
   if (has_added_items) {
     this->process_to_add();
   }
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
   // Verify no items were leaked during this call() cycle.
-  // All items must be in items_, to_add_, defer_queue_, or the pool (items waiting for release_pending_() count as
-  // pool). Safe to check here because:
+  // All items must be in items_, to_add_, defer_queue_, or the pool.
+  // Safe to check here because:
   // - process_defer_queue_ has already run its cleanup_defer_queue_locked_(),
   //   so defer_queue_ contains no nullptr slots inflating the count.
   // - The while loop above has finished, so no items are held in local variables;
-  //   every item has been returned to a container.
+  //   every item has been returned to a container (items_, to_add_, or pool).
   // Lock needed to get a consistent snapshot of all containers.
   {
     SchedulerLockGuard guard{this->lock_};
@@ -678,9 +667,6 @@ uint32_t HOT Scheduler::execute_item_(SchedulerItem *item, uint32_t now) {
   // Guard publishes the item's identity + dispatch time, then times the callback.
   LoopBlockingGuard guard{component, source, now};
   item->callback.run_();
-  // A timeout's capture is freed now, outside the lock, so its item is pooled at once and a burst reuses it
-  if (item->type == SchedulerItem::TIMEOUT && item->callback.is_boxed_())
-    item->callback.release_boxed_();
   uint32_t end = guard.finish();
   // Feed the watchdog after each scheduled item (both main heap and defer
   // queue paths go through here). A run of back-to-back callbacks cannot
@@ -761,41 +747,20 @@ bool HOT Scheduler::cancel_item_locked_(Component *component, NameType name_type
   return total_cancelled > 0;
 }
 
-// Recycle a SchedulerItem. A boxed callable is freed and pooled by release_pending_() after the lock is released, so
-// its destructor may call the scheduler; an inline or already freed one is pooled now.
+// Recycle a SchedulerItem back to the freelist for reuse.
 // IMPORTANT: Caller must hold the scheduler lock.
 void Scheduler::recycle_item_main_loop_(SchedulerItem *item) {
   if (item == nullptr)
     return;
 
-  const bool boxed = item->callback.is_boxed_();
-  SchedulerItem *&head = boxed ? this->pending_release_head_ : this->scheduler_item_pool_head_;
+  // Free and log before pooling, so nothing they run can be handed this item while a cleanup still lists it
+  item->callback.release_();
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  if (!boxed)
-    item->callback.release_();  // empties it for the destructor check
-  // Logged before the item is reachable: an on_message handler that schedules must not reuse it here
   this->scheduler_item_pool_size_++;
-  ESP_LOGD(TAG, "Recycled item (pool size now: %zu)", this->scheduler_item_pool_size_);
+  ESP_LOGD(TAG, "Recycled item to pool (pool size now: %zu)", this->scheduler_item_pool_size_);
 #endif
-  item->next_free = head;
-  head = item;
-}
-
-void Scheduler::release_pending_() {
-  // A freed capture may schedule or cancel but never recycles, so one pass empties the list
-  SchedulerItem *head = this->pending_release_head_;
-  this->pending_release_head_ = nullptr;
-  SchedulerItem *tail = head;
-  for (;;) {
-    tail->callback.release_boxed_();  // only boxed callables wait here
-    if (tail->next_free == nullptr)
-      break;
-    tail = tail->next_free;
-  }
-  // Pooled only after the free, so the item is never handed out while it still holds its old callable
-  SchedulerLockGuard guard{this->lock_};
-  tail->next_free = this->scheduler_item_pool_head_;
-  this->scheduler_item_pool_head_ = head;
+  item->next_free = this->scheduler_item_pool_head_;
+  this->scheduler_item_pool_head_ = item;
 }
 
 // Shrink a SchedulerItem* vector's capacity to its current size.
@@ -830,6 +795,9 @@ void Scheduler::trim_freelist() {
     freed++;
   }
   this->scheduler_item_pool_head_ = nullptr;
+#ifdef ESPHOME_DEBUG_SCHEDULER
+  this->scheduler_item_pool_size_ = 0;
+#endif
 
   // items_/to_add_/defer_queue_ retain their boot-peak vector capacity (vector grows
   // by doubling and otherwise keeps the peak). Reclaim that slack as well.
@@ -840,7 +808,6 @@ void Scheduler::trim_freelist() {
 #endif
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  this->scheduler_item_pool_size_ -= freed;
   ESP_LOGD(TAG, "Freelist trimmed (%zu items freed)", freed);
 #else
   (void) freed;
