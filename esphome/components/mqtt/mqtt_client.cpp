@@ -143,14 +143,12 @@ void MQTTClientComponent::setup() {
     // State first, so an automation that loop() runs for this reason is not overwritten
     if (this->state_ != MQTT_CLIENT_DISABLED)
       this->state_ = MQTT_CLIENT_DISCONNECTED;
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
     {
-      LockGuard guard{this->network_lock_};
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+      LockGuard guard{this->network_lock_};  // ESP32 reports it from the backend's loop(), so needs none
+#endif
       this->disconnect_reason_ = static_cast<int8_t>(reason);
     }
-#else
-    this->disconnect_reason_ = static_cast<int8_t>(reason);  // ESP32 reports it from the backend's loop()
-#endif
 #ifdef USE_ESP8266
     // A message cut off by the disconnect; this runs in the sys context that fills it. LibreTiny can call this from
     // the main loop while async_tcp fills it, so there the next message's first chunk frees it instead
