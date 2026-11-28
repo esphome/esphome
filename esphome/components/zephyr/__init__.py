@@ -19,7 +19,7 @@ from esphome.const import (
     Toolchain,
 )
 from esphome.core import CORE, CoroPriority, coroutine_with_priority
-from esphome.core.config import BOARD_MAX_LENGTH
+from esphome.core.config import BOARD_MAX_LENGTH, debug_scheduler_enabled
 from esphome.helpers import copy_file_if_changed, write_file_if_changed
 from esphome.types import ConfigType
 from esphome.writer import clean_cmake_cache
@@ -447,6 +447,10 @@ def zephyr_enable_cdc_acm_rate_callback() -> None:
     # The new stack reports the rate with a USB device message, so it needs no option
     if not zephyr_use_usb_device_next():
         zephyr_add_prj_conf("CDC_ACM_DTE_RATE_CALLBACK_SUPPORT", True)
+        # The callback runs on the USB driver's 1 KB work queue and posts to the scheduler;
+        # with debug_scheduler that post formats log lines there, about 1.3 KB of stack
+        if debug_scheduler_enabled():
+            zephyr_add_prj_conf_min("USB_NRFX_WORK_QUEUE_STACK_SIZE", 2048)
 
 
 def zephyr_require_cdc_acm() -> None:

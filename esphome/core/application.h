@@ -800,12 +800,12 @@ inline void ESPHOME_ALWAYS_INLINE Application::loop() {
   // (MQTT RX, USB RX, BLE event, etc.) needs the component phase to actually
   // run so its component's loop() can drain the queued work — that is the
   // long-standing semantic of wake_loop_threadsafe(), and the wake_request
-  // flag preserves it. wake_request_take() exchange-clears the flag; wakes
+  // flag preserves it. wake_request_take() takes and clears the flag; wakes
   // that arrive during Phase B re-set it and run Phase B again on the next
   // iteration.
   //
-  // wake_request_take() must always be called first since it does an
-  // atomic exchange to clear the flag, and we want to run the component phase
+  // wake_request_take() must always be called first since it clears the flag
+  // (an atomic exchange where atomics exist), and we want to run the component phase
   // if either the flag was set or the scheduler requested a high-frequency loop.
   const bool do_component_phase = esphome::wake_request_take() || HighFrequencyLoopRequester::is_high_frequency() ||
                                   (now - this->last_loop_ >= this->loop_interval_);
