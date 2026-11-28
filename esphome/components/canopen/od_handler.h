@@ -1,7 +1,6 @@
 #pragma once
 
-// OD handlers for other components: OdObject subclasses get every access to their entries
-// (ObjectDictionary::set_object()), OdStream is one such access, OdResult its result.
+// OD handlers: OdObject subclasses get every access (OdStream) to their entries.
 #include <cstddef>
 #include <cstdint>
 
@@ -13,8 +12,7 @@
 
 namespace esphome::canopen {
 
-// Result of an OD access; anything but OK / PARTIAL becomes the matching SDO abort code. Same values as CANopenNode's
-// ODR_t, so the conversion is free.
+// CANopenNode's ODR_t values; errors become SDO abort codes
 enum class OdResult : int8_t {
   OD_RESULT_PARTIAL = ODR_PARTIAL,  // more read / write calls follow
   OD_RESULT_OK = ODR_OK,
@@ -38,7 +36,7 @@ enum class OdResult : int8_t {
   OD_RESULT_NO_DATA = ODR_NO_DATA,
 };
 
-// One read or write of an OD sub-entry, in chunks for large data (a view of CANopenNode's OD_stream_t).
+// one access to an OD sub-entry, chunked for large data (wraps OD_stream_t)
 class OdStream {
  public:
   explicit OdStream(OD_stream_t *stream) : stream_(stream) {}
@@ -48,15 +46,14 @@ class OdStream {
   // bytes already transferred; a handler returning PARTIAL advances it
   size_t offset() const { return this->stream_->dataOffset; }
   void set_offset(size_t offset) { this->stream_->dataOffset = offset; }
-  // total size: the entry's length. For an entry without a fixed size (a domain) it is 0 during a download until the
-  // last chunk, then the total (CANopenNode's end of transfer indication: the size the client indicated isn't passed
-  // on). A read handler sets it on the first call (offset 0) to indicate the upload size.
+  // the entry's length. A domain download has 0 until the last chunk, then the total; a read handler sets it at
+  // offset 0 to indicate the upload size.
   size_t size() const { return this->stream_->dataLength; }
   void set_size(size_t size) { this->stream_->dataLength = size; }
-  // the entry's storage (nullptr for entries without one)
+  // the entry's storage, may be nullptr
   void *data() const { return this->stream_->dataOrig; }
 
-  // the default access: copy from / to the entry's storage
+  // the default access to the entry's storage
   OdResult read_original(void *buf, size_t count, size_t *done) {
     OD_size_t n = 0;
     auto ret = static_cast<OdResult>(OD_readOriginal(this->stream_, buf, count, &n));
@@ -74,10 +71,8 @@ class OdStream {
   OD_stream_t *stream_;
 };
 
-// Base class of OD handlers (ObjectDictionary::set_object()). Handlers define od_read() / od_write() with these
-// signatures; they are called directly (no virtual functions), and the defaults access the entry's storage. Called for
-// SDO transfers (also local ones) and write_od() / read_od(). The SDO server checks the entry's attributes before
-// calling them.
+// Base of OD handlers (set_object()): subclasses hide od_read() / od_write(), called without virtual dispatch, for SDO
+// transfers and write_od() / read_od(), after the attribute check.
 struct OdObject {
   OdResult od_read(OdStream stream, void *buf, size_t count, size_t *done) {
     return stream.read_original(buf, count, done);

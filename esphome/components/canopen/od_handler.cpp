@@ -1,4 +1,4 @@
-// OD handlers: ObjectDictionary::set_object() and write().
+// ObjectDictionary handlers and access (od.h)
 #include "od.h"
 
 #include <algorithm>
@@ -65,7 +65,7 @@ OdResult ObjectDictionary::read(uint16_t index, uint8_t sub, void *data, size_t 
     if (*len >= max_len)
       return OdResult::OD_RESULT_DATA_LONG;  // more data, no room for it
     if (count == 0)
-      return OdResult::OD_RESULT_GENERAL;  // a handler asking for another call without making progress
+      return OdResult::OD_RESULT_GENERAL;  // PARTIAL without progress
   }
 }
 
@@ -84,7 +84,7 @@ OdResult ObjectDictionary::write(uint16_t index, uint8_t sub, const void *data, 
   if ((io.stream.attribute & ODA_SDO_W) == 0)
     return OdResult::OD_RESULT_READ_ONLY;
   if (io.stream.dataLength == 0) {
-    // no fixed size (domain): the whole write, as an SDO client indicates it
+    // a domain takes the whole write
     io.stream.dataLength = len;
   } else if (len > io.stream.dataLength) {
     return OdResult::OD_RESULT_DATA_LONG;
@@ -93,7 +93,7 @@ OdResult ObjectDictionary::write(uint16_t index, uint8_t sub, const void *data, 
   }
   OD_size_t written = 0;
   ret = static_cast<OdResult>(io.write(&io.stream, data, len, &written));
-  // all data was given: a handler asking for more means the value was too short
+  // all data was given: PARTIAL means too short
   return ret == OdResult::OD_RESULT_PARTIAL ? OdResult::OD_RESULT_DATA_SHORT : ret;
 }
 

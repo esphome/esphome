@@ -34,7 +34,6 @@ DEPENDENCIES = ["canbus"]
 DOMAIN = "canopen"
 MULTI_CONF = True
 
-# for components that refer to a canopen node (cv.use_id(CANopenComponent))
 CONF_CANOPEN_ID = "canopen_id"
 CONF_NODE_ID = "node_id"
 CONF_HEARTBEAT_INTERVAL = "heartbeat_interval"
@@ -59,7 +58,6 @@ CANOPENNODE_VERSION = "4.1.0-esphome.2"
 
 ns = cg.esphome_ns.namespace("canopen")
 CANopenComponent = ns.class_("CANopenComponent", cg.Component)
-# base class of components that drive another node (canopen_node.h)
 CANopenNode = ns.class_("CANopenNode")
 NMTState = ns.enum("NMTState", is_class=True)
 NodeEvent = ns.enum("NodeEvent", is_class=True)
@@ -85,7 +83,7 @@ class CANopenData:
     enabled: set[str] = field(default_factory=set)
     # canbus id -> the canopen nodes on it, in config order (to_code links them, see set_next_local())
     local_nodes: dict[str, list[MockObj]] = field(default_factory=dict)
-    # ids of the hubs that monitor a node through register_node(heartbeat_timeout=...)
+    # hubs with a register_node() heartbeat_timeout
     monitoring_hubs: set[str] = field(default_factory=set)
 
 
@@ -138,9 +136,7 @@ _register_hb_client = cg.slot_list(
 
 
 def enable_node_monitor() -> None:
-    """Compile node monitoring (CANopenNode's heartbeat consumer) for heartbeat_clients and
-    register_node(heartbeat_timeout=...), which register each node through _register_hb_client so the storage is
-    sized. Without it the consumer isn't built."""
+    """Compile the heartbeat consumer; each node registers through _register_hb_client."""
     if not _enable_once("node_monitor"):
         return
     cg.add_define("USE_CANOPEN_NODE_MONITOR")
@@ -153,8 +149,7 @@ def _monitor_node(hub: MockObj, node_id: int, timeout: cv.TimePeriod) -> None:
 
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _final_build_flags() -> None:
-    # after every component's codegen, so that register_node() calls count too: CANopenNode's port header enables the
-    # heartbeat consumer, which links in its code even without monitored nodes
+    # after all codegen, register_node() included: CANopenNode's port header enables the consumer otherwise
     if "node_monitor" not in _get_data().enabled:
         cg.add_build_flag("-DCO_CONFIG_HB_CONS=0")
     # each hub has its own consumer, so another hub's heartbeat_clients don't help
@@ -183,7 +178,7 @@ def enable_nmt_master() -> None:
 
 NODE_ID = cv.All(cv.int_, cv.Range(min=1, max=127))
 
-# for components that drive another node (subclasses of CANopenNode), see register_node()
+# config of a CANopenNode subclass, see register_node()
 CANOPEN_NODE_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_CANOPEN_ID): cv.use_id(CANopenComponent),
@@ -193,8 +188,7 @@ CANOPEN_NODE_SCHEMA = cv.Schema(
 
 
 def require_node_id(hub_id: ID, what: str) -> ConfigType:
-    """Final validation helper for things that need a CANopen node (OD, NMT, ...): the hub hub_id must have a
-    node_id. Returns the hub's config."""
+    """Final validation: hub_id must have a node_id. Returns the hub's config."""
     hub = fv.get_declaring_config(hub_id)
     if CONF_NODE_ID not in hub:
         raise cv.Invalid(
@@ -204,8 +198,7 @@ def require_node_id(hub_id: ID, what: str) -> ConfigType:
 
 
 def final_validate_canopen_node(config: ConfigType) -> ConfigType:
-    """FINAL_VALIDATE_SCHEMA helper for CANOPEN_NODE_SCHEMA: the hub must be a node, and the node can't be the hub's own
-    node id."""
+    """FINAL_VALIDATE_SCHEMA for CANOPEN_NODE_SCHEMA."""
     hub = require_node_id(config[CONF_CANOPEN_ID], "a canopen profile component")
     if hub[CONF_NODE_ID] == config[CONF_NODE_ID]:
         raise cv.Invalid(
@@ -222,12 +215,9 @@ async def register_node(
     nmt: bool = False,
     heartbeat_timeout: cv.TimePeriod | None = None,
 ) -> None:
-    """Codegen for a CANopenNode subclass built from CANOPEN_NODE_SCHEMA.
+    """Codegen for a CANopenNode subclass (CANOPEN_NODE_SCHEMA).
 
-    Compiles the parts of the hub the component uses (SDO client, NMT master) and, with a heartbeat_timeout
-    (TimePeriod, validated with UINT16_MS), monitors the node: its events reach the on_node_* hooks. The hub merges it with
-    heartbeat_clients, keeping the shortest timeout. The node's EMCY frames reach on_node_emcy(). A heartbeat_timeout
-    outside 1 to 65535 ms (0x1016 holds uint16 ms) fails the build.
+    A heartbeat_timeout (1 to 65535 ms, UINT16_MS) monitors the node; with heartbeat_clients the shortest wins.
     """
     if (
         heartbeat_timeout is not None

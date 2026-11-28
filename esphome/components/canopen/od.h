@@ -41,36 +41,30 @@ class ObjectDictionary {
   // expedited). An empty string is one zero byte: CANopenNode aborts zero-length uploads.
   void add_string(uint16_t index, const char *str);
 
-  // Builds the entry list. Entries can't be added after this. False if an index was added twice or a handler has no
-  // entry / a second handler: the OD is invalid then, and write(), read() and value_size() refuse every entry.
+  // No adds after this. False for a duplicate index, a handler without an entry or a second handler; every access
+  // is refused then.
   bool finalize();
   bool finalized() const { return this->od_.list != nullptr; }
 
   OD_entry_t *find(uint16_t index) { return OD_find(&this->od_, index); }
   OD_t *od() { return &this->od_; }
 
-  // --- Handlers (od_handler.h, od_handler.cpp) ---
-  // Calls handler->od_read() / od_write() (an OdObject subclass) for every access to that entry.
+  // --- Handlers (od_handler.cpp) ---
+  // handler->od_read() / od_write() run for every access to the entry
   template<typename T> void set_object(uint16_t index, T *handler) {
     static_assert(std::is_base_of_v<OdObject, T>, "OD handlers derive from canopen::OdObject");
     this->set_extension_(index, OD_extension_t{handler, &read_trampoline<T>, &write_trampoline<T>, {}});
   }
-  // write() and read() transfer the value's bytes exactly: a fixed-size entry takes exactly its size. CANopenNode's
-  // ODA_STR string handling (shorter writes, reads up to the terminator) isn't applied; the OD attributes don't
-  // include it.
-  // Writes a value through the entry's handler, as an SDO download does. Needs write access. After finalize().
+  // Access through the handler, like an SDO transfer, after finalize(). A fixed-size entry takes exactly its size
+  // (no ODA_STR handling).
   OdResult write(uint16_t index, uint8_t sub, const void *data, size_t len);
-  // Reads a value through the entry's handler, as an SDO upload does, into data (max_len bytes); *len is the number of
-  // bytes read. Needs read access. DATA_LONG if the value doesn't fit. A handler may have side effects (e.g. consume
-  // what it returns), also when the value doesn't fit. After finalize().
+  // *len: bytes read. DATA_LONG past max_len; the handler's side effects still happen.
   OdResult read(uint16_t index, uint8_t sub, void *data, size_t max_len, size_t *len);
-  // Size in bytes of an entry's value, without running its handler; 0 if it has no fixed size (a domain) or doesn't
-  // exist, and before finalize().
+  // without running the handler; 0 for a domain, a missing entry or before finalize()
   size_t value_size(uint16_t index, uint8_t sub);
 
  protected:
-  // an entry until finalize(): its object and extension by position in the vars / arrays / records / extensions
-  // collected so far
+  // an entry until finalize(); object and extension are positions in Pending
   struct PendingEntry {
     uint16_t index;
     uint8_t sub_count;
@@ -84,14 +78,13 @@ class ObjectDictionary {
     std::vector<OD_obj_var_t> vars;
     std::vector<OD_obj_array_t> arrays;
     std::vector<OD_obj_record_t> records;  // the subs of all records, each record's in a row
-    // set_object() calls with their entry's index: finalize() links the entries to them, so the order of add_*() and
-    // set_object() doesn't matter
+    // linked in finalize(), so set_object() may come before add_*()
     struct PendingExtension {
       uint16_t index;
       OD_extension_t extension;
     };
     std::vector<PendingExtension> extensions;
-    // set by set_object(), so a node without handlers doesn't link attach_handlers_()
+    // set by set_object(): without handlers attach_handlers_() isn't linked
     bool (ObjectDictionary::*attach)(std::vector<PendingEntry> &){nullptr};
   };
 
@@ -100,8 +93,7 @@ class ObjectDictionary {
 
   // --- Handlers (od_handler.cpp) ---
   void set_extension_(uint16_t index, const OD_extension_t &extension);
-  // finalize(): links the sorted entries to their handlers and keeps the handlers; false for a handler without an
-  // entry or a second handler
+  // links the sorted entries to their handlers; false for a missing entry or a second handler
   bool attach_handlers_(std::vector<PendingEntry> &entries);
   // the entry's sub for an access; DEVICE_STATE before finalize() or after a failed one
   OdResult get_sub_(uint16_t index, uint8_t sub, OD_IO_t *io);
