@@ -1790,6 +1790,10 @@ def _user_forms(value: Any) -> set[str]:
     return forms
 
 
+def _key_form(key: Any) -> Any:
+    return key.casefold() if isinstance(key, str) else key
+
+
 def _collect_sensitive_values(
     conf: Any, key: Any, pairs: set[tuple[Any, str]], long_values: set[str]
 ) -> None:
@@ -1802,7 +1806,7 @@ def _collect_sensitive_values(
     elif isinstance(conf, (yaml_util.SensitiveStr, yaml_util.SensitiveInt)) and (
         form := _sensitive_form(conf)
     ):
-        pairs.add((key, form))
+        pairs.add((_key_form(key), form))
         if len(form) >= 8:
             long_values.add(form)
 
@@ -1818,7 +1822,9 @@ def _mark_sensitive(
     elif (
         isinstance(conf, (str, int, float))
         and not isinstance(conf, (yaml_util.Sensitive, bool))
-        and any((key, f) in pairs or f in long_values for f in _user_forms(conf))
+        and any(
+            (_key_form(key), f) in pairs or f in long_values for f in _user_forms(conf)
+        )
     ):
         if isinstance(conf, str):
             return yaml_util.SensitiveStr(conf)

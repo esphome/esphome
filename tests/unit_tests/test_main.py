@@ -432,6 +432,12 @@ def mock_ram_strings_analyzer() -> Generator[Mock]:
             "substitutions:\n  mqtt-monkey: 1\n  wifi.keyring: 2\n",
             id="punctuated_fragment_not_a_whole_name_segment",
         ),
+        pytest.param(
+            "substitutions:\n  PASSWORD: debug\n  Wifi_Key: k\n",
+            "substitutions:\n  PASSWORD: \\033[8mdebug\\033[28m\n"
+            "  Wifi_Key: \\033[8mk\\033[28m\n",
+            id="uppercase_keys_redacted",
+        ),
     ],
 )
 def test_redact_substitutions(text: str, expected: str) -> None:
@@ -669,6 +675,12 @@ def _marked(user_config: dict[str, Any], validated: dict[str, Any]) -> list[str]
             {"mqtt": {"password": 1234.5}, "s": {"password": 1.5}},
             ["mqtt.password"],
             id="float_written_password",
+        ),
+        pytest.param(
+            {"mqtt": {"password": SensitiveStr("debug")}},
+            {"substitutions": {"PASSWORD": "debug"}, "mqtt": {"Password": "debug"}},
+            ["substitutions.PASSWORD", "mqtt.Password"],
+            id="key_matched_case_insensitively",
         ),
     ],
 )

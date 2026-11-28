@@ -1724,7 +1724,8 @@ def command_config(args: ArgsProtocol, config: ConfigType) -> int | None:
 # (SensitiveStr wrap), ``!secret`` and ``!lambda``.
 _SUBSTITUTION_REDACTION_RE = re.compile(
     r"^(?P<prefix>[\s-]+[^\s:]*?\b(?:\w+_)?(?:password|key|psk|ssid)): "
-    r"(?!\\033\[8m|!secret\b|!lambda\b)(?P<val>.+)"
+    r"(?!\\033\[8m|!secret\b|!lambda\b)(?P<val>.+)",
+    re.IGNORECASE,
 )
 
 
