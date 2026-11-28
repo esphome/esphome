@@ -26,7 +26,7 @@
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
 #include "mqtt_message_queue.h"
 #endif
-#if defined(USE_MQTT_SESSION_PERSISTENCE) && !defined(USE_ESP32)
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
 #include "mqtt_subscription_fingerprint.h"
 #endif
 #include "lwip/ip_addr.h"
@@ -413,6 +413,7 @@ class MQTTClientComponent final : public Component {
 
   bool subscribe_(const char *topic, uint8_t qos);
   bool subscribe_topic_(const MQTTTopicSource &topic, uint8_t qos);
+  bool can_subscribe_() const;
   void resubscribe_subscription_(MQTTSubscription *sub);
   template<typename F> static void call_json(const F &callback, StringRef topic, StringRef payload) {
     JsonDocument doc = json::parse_json(payload.byte(), payload.size());
@@ -509,14 +510,17 @@ class MQTTClientComponent final : public Component {
   bool wait_for_connection_{false};
   bool dispatching_{false};
   bool removed_while_dispatching_{false};
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  /// SUBSCRIBEs sent on this connection for the subscriptions the fingerprint covers
+  uint16_t subscribes_sent_{0};
+#endif
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  SubackCounter subacks_;  // for subscribe pacing and the session fingerprint
+#endif
 #ifdef USE_MQTT_SESSION_PERSISTENCE
   /// Set once every SUBACK of this connection is in (or the session was resumed without subscribing)
   bool subacks_settled_{false};
-  /// SUBSCRIBEs sent on this connection for the subscriptions the fingerprint covers
-  uint16_t subscribes_sent_{0};
-#ifndef USE_ESP32
-  SubackCounter subacks_;
-#endif
+
   /// Fingerprint of the set the broker session is known to hold in full; 0 while a rebuild is in progress
   uint32_t session_fingerprint_{0};
 #endif

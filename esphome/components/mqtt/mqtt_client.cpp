@@ -42,6 +42,11 @@ ESPHOME_LOG_TAG(TAG, "mqtt");
 // Maximum number of MQTT component resends per loop iteration.
 // Limits work to avoid triggering the task watchdog on reconnect.
 static constexpr uint8_t MAX_RESENDS_PER_LOOP = 8;
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+// A burst past this many waiting messages is dropped instead of using up the heap; matches the ESP32 backend's
+// inbound event pool (MQTT_EVENT_POOL_SIZE), and SUBSCRIBEs are paced against it the same way
+static constexpr uint8_t MAX_PENDING_MESSAGES = 31;
+#endif
 #ifdef USE_MQTT_SESSION_PERSISTENCE
 static constexpr uint32_t SESSION_FINGERPRINT_HASH = fnv1a_hash("mqtt_session_fingerprint");
 #ifdef USE_ESP8266
@@ -161,15 +166,16 @@ void MQTTClientComponent::setup() {
   // Always set, so a callback added after setup() still sees whether the session was kept
   this->mqtt_backend_.set_on_connect([this](bool session_present) {
     this->session_present_ = session_present;
-#if defined(USE_MQTT_SESSION_PERSISTENCE) && !defined(USE_ESP32)
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
     // AsyncMqttClient delivers CONNACK and SUBACK in the same context, so the counter has one writer
     this->subacks_.reset();
 #endif
   });
-#ifdef USE_MQTT_SESSION_PERSISTENCE
-#ifndef USE_ESP32
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  // Counted for subscribe pacing, and for the session fingerprint when that is on
   this->mqtt_backend_.set_on_subscribe([this](uint16_t, uint8_t return_code) { this->subacks_.add(return_code); });
 #endif
+#ifdef USE_MQTT_SESSION_PERSISTENCE
   load_session_fingerprint(&this->session_fingerprint_);
 #endif
 #ifdef USE_LOGGER
@@ -487,8 +493,10 @@ void MQTTClientComponent::check_connected() {
   // MQTT Client needs some time to be fully set up.
   delay(100);  // NOLINT
 
-#ifdef USE_MQTT_SESSION_PERSISTENCE
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(USE_ESP8266) || defined(USE_LIBRETINY)
   this->subscribes_sent_ = 0;
+#endif
+#ifdef USE_MQTT_SESSION_PERSISTENCE
   const bool resumed =
       session_has_subscriptions(this->session_present_, this->session_fingerprint_, this->subscriptions_fingerprint_());
   this->subacks_settled_ = resumed;
@@ -627,6 +635,16 @@ __attribute__((noinline)) bool MQTTClientComponent::subscribe_topic_(const MQTTT
   return this->subscribe_(topic.build(buf).c_str(), qos);
 }
 
+bool MQTTClientComponent::can_subscribe_() const {
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+  // As the ESP32 backend does: room for each unanswered SUBSCRIBE's retained message in the waiting queue
+  return subscribe_fits(this->subscribes_sent_, this->subacks_.received(),
+                        MAX_PENDING_MESSAGES - this->pending_.size());
+#else
+  return this->mqtt_backend_.can_subscribe();
+#endif
+}
+
 void MQTTClientComponent::resubscribe_subscription_(MQTTSubscription *sub) {
   if (sub->subscribed)
     return;
@@ -635,11 +653,11 @@ void MQTTClientComponent::resubscribe_subscription_(MQTTSubscription *sub) {
   bool do_resub = sub->resubscribe_timeout == 0 || now - sub->resubscribe_timeout > 1000;
 
   // Paced so the connect burst fits the backend queue
-  if (do_resub && this->mqtt_backend_.can_subscribe()) {
+  if (do_resub && this->can_subscribe_()) {
     sub->subscribed = this->subscribe_topic_(sub->topic, sub->qos);
     sub->resubscribe_timeout = now;
-#ifdef USE_MQTT_SESSION_PERSISTENCE
-    // Only the subscriptions the fingerprint covers are counted
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(USE_ESP8266) || defined(USE_LIBRETINY)
+    // Only the subscriptions the fingerprint covers are counted; they are the ones paced
     if (sub->subscribed)
       this->subscribes_sent_++;
 #endif
@@ -913,10 +931,6 @@ void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
 static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "MQTTPendingMessage stores the payload length in 16 bits");
-// A burst past this many waiting messages is dropped instead of using up the heap; matches the ESP32 backend's
-// inbound event pool (MQTT_EVENT_POOL_SIZE)
-static constexpr uint8_t MAX_PENDING_MESSAGES = 31;
-
 MQTTPendingMessage *MQTTClientComponent::new_pending_message_(StringRef topic, size_t payload_len) {
   // The lengths are stored in 16 bits; the receive callback already rejects longer payloads, on_message() does not
   MQTTPendingMessage *message = nullptr;
