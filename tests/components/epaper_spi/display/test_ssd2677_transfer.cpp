@@ -30,6 +30,11 @@ template<typename Driver> class Testable : public Driver {
   }
 
   void set_byte(size_t index, uint8_t value) { this->buffer_[index] = value; }
+  bool has_comparison_frame() const { return this->sent_.is_valid(); }
+  bool reset_in(EPaperState state) {
+    this->state_ = state;
+    return this->reset();
+  }
   size_t buffer_size() const { return this->buffer_length_; }
 
   /// One push through the base class's state machine, which decides when the previous frame is whole.
@@ -84,6 +89,27 @@ TEST(EPaperSSD2677, SendsTheInitSequenceAgainAfterAnAbandonedUpdate) {
   display.run_initialise();
   EXPECT_EQ(bus.data[0x50], (Bytes{0x77}));
   EXPECT_EQ(bus.data[CMD_FORCE_TEMPERATURE], (Bytes{0xEE}));
+}
+
+/// Partial updates turned on after setup get a previous frame at the next reset.
+TEST(EPaperSSD2677, PartialUpdatesTurnedOnAfterSetupGetAComparisonFrame) {
+  Mono display(8, 1);
+  RecordingDelegate bus(&display.dc);
+  display.install(&bus, 1);
+  ASSERT_FALSE(display.has_comparison_frame());
+
+  display.set_full_update_every(5);
+  EXPECT_FALSE(display.reset_in(EPaperState::RESET));
+  EXPECT_TRUE(display.reset_in(EPaperState::RESET_END));
+  EXPECT_TRUE(display.has_comparison_frame());
+
+  display.set_byte(0, 0xF0);
+  display.run_push();
+  bus.clear();
+  display.set_partial(true);
+  display.set_byte(0, 0xCC);
+  display.run_push();
+  EXPECT_EQ(bus.data[CMD_DTM1], (Bytes{0xFA, 0x50}));
 }
 
 /// A slow bus makes the transfer give the main loop a turn; it continues where it stopped.

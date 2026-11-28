@@ -74,7 +74,7 @@ class SSD2677(EpaperModel):
         return config
 
     # fmt: off
-    def get_init_sequence(self, config: dict):
+    def get_init_sequence(self, config: dict) -> tuple:
         width, _height = self.get_dimensions(config)
         return (
             (0x00, 0x2F, 0x0E),    # Panel setting
