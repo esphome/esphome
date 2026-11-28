@@ -50,9 +50,12 @@ extern volatile uint8_t g_wake_requested;
 
 __attribute__((always_inline)) inline void wake_request_set() { g_wake_requested = 1; }
 __attribute__((always_inline)) inline bool wake_request_take() {
-  uint8_t v = g_wake_requested;
+  // Clear only a wake seen here: clearing after a read of 0 could drop one another task, an interrupt or an lwIP
+  // IRQ callback sets in between. One set after the read of 1 is served by the component phase this take starts.
+  if (g_wake_requested == 0)
+    return false;
   g_wake_requested = 0;
-  return v != 0;
+  return true;
 }
 #endif
 
