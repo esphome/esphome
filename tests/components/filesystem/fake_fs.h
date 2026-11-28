@@ -19,6 +19,7 @@ class FakeFs : public Filesystem {
   bool has_filesystem{true};
   FsError init_error{FsError::FS_ERROR_NONE};
   FsError close_error{FsError::FS_ERROR_NONE};
+  FsError format_error{FsError::FS_ERROR_NONE};
   std::function<void()> on_format;  // Stands in for a log callback that runs during a format
   int mounts{0};
   int formats{0};
@@ -45,6 +46,8 @@ class FakeFs : public Filesystem {
     this->formats++;
     if (this->on_format)
       this->on_format();
+    if (this->format_error != FsError::FS_ERROR_NONE)
+      return this->format_error;
     this->files.clear();
     this->has_filesystem = true;
     return FsError::FS_ERROR_NONE;

@@ -27,7 +27,7 @@ enum class FsError : int8_t {
   FS_ERROR_READ_ONLY = -11,
   FS_ERROR_DENIED = -12,
   FS_ERROR_CLOSED = -13,  // The handle is not open, or the media it was opened on is gone
-  FS_ERROR_BUSY = -14,    // Called from a log callback while the filesystem mounts or formats
+  FS_ERROR_BUSY = -14,    // Called from a log callback while the filesystem mounts or formats, or after shutdown
 };
 
 const LogString *fs_error_to_string(FsError error);
@@ -58,6 +58,8 @@ using FsMutex = storage::NullMutex;
 
 /// A handle to an open file. It closes the file when destroyed; it can be moved but not copied.
 /// Positions and sizes are int32_t, so a file holds at most 2 GiB - 1 bytes.
+/// After writing, call close() and check its result: the last data is written then, and the destructor only logs a
+/// failure.
 class File {
  public:
   File() = default;
@@ -65,7 +67,7 @@ class File {
   File &operator=(File &&other) noexcept;
   File(const File &) = delete;
   File &operator=(const File &) = delete;
-  ~File() { this->close(); }
+  ~File() { this->close_or_log_(); }
 
   /// Read up to len bytes. Returns the number read (0 at the end of the file), or a negative FsError.
   int32_t read(void *buf, uint32_t len);
@@ -88,6 +90,7 @@ class File {
   friend class Filesystem;
   File(Filesystem *fs, uint8_t slot, uint16_t mount) : fs_(fs), slot_(slot), mount_(mount) {}
   void take_(File &other);
+  void close_or_log_();
 
   Filesystem *fs_{nullptr};
   uint8_t slot_{0};
@@ -208,6 +211,7 @@ class Filesystem : public Component {
   /// Mount if needed, unmounting first when the media changed. Returns the error to report, or NONE.
   FsError ready_();
   FsError mount_media_();
+  FsError mount_failed_(FsError error, const LogString *step);
   bool media_current_() const { return this->media_generation_ == this->device_->get_media_generation(); }
   bool file_valid_(uint16_t mount) const {
     return this->mounted_ && mount == this->mount_count_ && this->media_current_();
@@ -231,7 +235,7 @@ class Filesystem : public Component {
   FsError mount_error_{FsError::FS_ERROR_NONE};  // Why mounting the current media failed, so it is not retried
   bool mounted_{false};
   bool format_if_mount_failed_{false};
-  bool changing_{false};  // Mounting or formatting; calls from log callbacks get FS_ERROR_BUSY
+  bool changing_{false};  // Mounting, formatting or shut down; calls from log callbacks get FS_ERROR_BUSY
 };
 
 }  // namespace esphome::filesystem

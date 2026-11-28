@@ -351,6 +351,34 @@ TEST_F(FilesystemTest, UnmountReportsCloseError) {
   EXPECT_EQ(this->fs_.unmount(), FsError::FS_ERROR_NONE);
 }
 
+TEST_F(FilesystemTest, CallsAfterShutdownAreBusy) {
+  this->fs_.call();
+  this->fs_.on_shutdown();
+  EXPECT_FALSE(this->fs_.open("/a", OPEN_WRITE | OPEN_CREATE));
+  EXPECT_EQ(this->fs_.last_error(), FsError::FS_ERROR_BUSY);
+  EXPECT_EQ(this->fs_.format(), FsError::FS_ERROR_BUSY);
+  EXPECT_EQ(this->fs_.mounts, 1);
+  EXPECT_EQ(this->fs_.formats, 0);
+}
+
+TEST_F(FilesystemTest, MountSetsLastError) {
+  this->fs_.has_filesystem = false;
+  this->fs_.call();
+  EXPECT_EQ(this->fs_.mount(), FsError::FS_ERROR_NO_FILESYSTEM);
+  EXPECT_EQ(this->fs_.last_error(), FsError::FS_ERROR_NO_FILESYSTEM);
+}
+
+TEST_F(FilesystemTest, FailedFormatOnMountIsKept) {
+  this->fs_.has_filesystem = false;
+  this->fs_.set_format_if_mount_failed(true);
+  this->fs_.format_error = FsError::FS_ERROR_IO;
+  this->fs_.call();
+  EXPECT_FALSE(this->fs_.open("/a", OPEN_WRITE | OPEN_CREATE));
+  EXPECT_EQ(this->fs_.last_error(), FsError::FS_ERROR_IO);
+  EXPECT_EQ(this->fs_.formats, 1);
+  EXPECT_EQ(this->fs_.mounts, 1);
+}
+
 TEST(Filesystem, ErrorNames) {
   EXPECT_STREQ(LOG_STR_ARG(fs_error_to_string(FsError::FS_ERROR_NONE)), "none");
   EXPECT_STREQ(LOG_STR_ARG(fs_error_to_string(FsError::FS_ERROR_NO_SPACE)), "no space");

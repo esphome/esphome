@@ -19,10 +19,17 @@ const LogString *fs_error_to_string(FsError error) { return FsErrorStrings::get_
 
 File &File::operator=(File &&other) noexcept {
   if (this != &other) {
-    this->close();
+    this->close_or_log_();
     this->take_(other);
   }
   return *this;
+}
+
+void File::close_or_log_() {
+  FsError err = this->close();
+  if (err != FsError::FS_ERROR_NONE && err != FsError::FS_ERROR_CLOSED) {
+    ESP_LOGW(TAG, "Closing a file failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
+  }
 }
 
 void File::take_(File &other) {
@@ -155,9 +162,10 @@ void Filesystem::setup() {
 }
 
 void Filesystem::on_shutdown() {
-  // Other tasks' file calls then wait until the restart instead of writing to the media while it is closed. The
-  // main loop holds the lock, so later calls from it still work.
+  // Other tasks' file calls then wait until the restart instead of writing to the media while it is closed
   this->mutex_.lock();  // never unlocked
+  // Later calls from the main loop, such as a log callback during teardown, get FS_ERROR_BUSY instead of mounting again
+  this->changing_ = true;  // never cleared
   FsError err = this->unmount();
   if (err != FsError::FS_ERROR_NONE) {
     ESP_LOGW(TAG, "Closing files failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
@@ -171,12 +179,15 @@ void Filesystem::dump_config() {
                 "  Max open directories: %u\n"
                 "  Format if mount fails: %s",
                 YESNO(this->mounted_), this->max_files_, this->max_dirs_, YESNO(this->format_if_mount_failed_));
+  if (this->mount_error_ != FsError::FS_ERROR_NONE) {
+    ESP_LOGCONFIG(TAG, "  Mount error: %s", LOG_STR_ARG(fs_error_to_string(this->mount_error_)));
+  }
 }
 
 FsError Filesystem::mount() {
   const std::scoped_lock lock{this->mutex_};
   this->mount_error_ = FsError::FS_ERROR_NONE;
-  return this->ready_();
+  return this->fail_(this->ready_());
 }
 
 FsError Filesystem::unmount() {
@@ -184,6 +195,7 @@ FsError Filesystem::unmount() {
   if (!this->mounted_)
     return FsError::FS_ERROR_NONE;
   FsError first = FsError::FS_ERROR_NONE;
+  uint8_t dropped = 0;
   // Close what is still open so buffered data reaches the media while it is there. After a media change the
   // buffers belong to the old media; writing them would damage whatever is in the slot now.
   if (this->media_current_()) {
@@ -201,11 +213,16 @@ FsError Filesystem::unmount() {
           first = err;
       }
     }
+  } else {
+    dropped = __builtin_popcount(this->files_in_use_);
   }
   this->files_in_use_ = 0;
   this->dirs_in_use_ = 0;
   this->fs_unmount();
   this->mounted_ = false;
+  if (dropped != 0) {
+    ESP_LOGW(TAG, "Media changed with %u files open; their unwritten data is lost", dropped);
+  }
   ESP_LOGD(TAG, "Unmounted");
   return first;
 }
@@ -239,19 +256,23 @@ FsError Filesystem::mount_media_() {
   if (err == FsError::FS_ERROR_NO_FILESYSTEM && this->format_if_mount_failed_) {
     ESP_LOGW(TAG, "No filesystem found, formatting");
     err = this->fs_format();
-    if (err == FsError::FS_ERROR_NONE)
-      err = this->fs_mount();
+    if (err != FsError::FS_ERROR_NONE)
+      return this->mount_failed_(err, LOG_STR("Format"));
+    err = this->fs_mount();
   }
-  if (err != FsError::FS_ERROR_NONE) {
-    this->mount_error_ = err;
-    ESP_LOGW(TAG, "Mount failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
-    return err;
-  }
+  if (err != FsError::FS_ERROR_NONE)
+    return this->mount_failed_(err, LOG_STR("Mount"));
   this->mount_error_ = FsError::FS_ERROR_NONE;
   this->mount_count_++;
   this->mounted_ = true;
   ESP_LOGD(TAG, "Mounted");
   return FsError::FS_ERROR_NONE;
+}
+
+FsError Filesystem::mount_failed_(FsError error, const LogString *step) {
+  this->mount_error_ = error;
+  ESP_LOGW(TAG, "%s failed: %s", LOG_STR_ARG(step), LOG_STR_ARG(fs_error_to_string(error)));
+  return error;
 }
 
 File Filesystem::open(const char *path, uint8_t flags) {
