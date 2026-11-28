@@ -242,6 +242,10 @@ Never a template per bit or a virtual listener base (a second vptr per entity).
 - `MyEnum.options("on", prefix="MY_ENUM_")` builds an enum dict.
 - `button.restart_button_schema(cls)` (and `factory_reset_`, `query_`) are button presets.
 - `fv.get_declaring_config(id)` finds a hub's config in final validation.
+- Another component's settings come from its own helper, never from its keys in `fv.full_config` or
+  `CORE.config`: `logger.serial_hardware_uart()`, `logger.configured_hardware_uart()`,
+  `network.configured_interfaces()`, `debug_scheduler_enabled()`, `fv.platform_entries(...)`. Add one to the
+  owner when none exists.
 
 ## State during code generation
 
