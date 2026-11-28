@@ -19,6 +19,8 @@ from esphome.components.zephyr.const import (
 )
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_DEBUG_SCHEDULER,
+    CONF_ESPHOME,
     KEY_CORE,
     KEY_FRAMEWORK_VERSION,
     KEY_TARGET_PLATFORM,
@@ -161,10 +163,32 @@ def test_rate_callback_options(version: cv.Version, legacy_option: bool) -> None
         KEY_FRAMEWORK_VERSION: version,
     }
     CORE.data[KEY_ZEPHYR] = {KEY_PRJ_CONF: {}}
+    CORE.config = {CONF_ESPHOME: {}}
     zephyr_enable_cdc_acm_rate_callback()
 
     prj_conf = CORE.data[KEY_ZEPHYR][KEY_PRJ_CONF].get("", {})
     assert ("CONFIG_CDC_ACM_DTE_RATE_CALLBACK_SUPPORT" in prj_conf) is legacy_option
+    assert "CONFIG_USB_NRFX_WORK_QUEUE_STACK_SIZE" not in prj_conf
+
+
+# debug_scheduler logs from the rate callback on the legacy stack's USB work queue, which overflows its 1 KB stack
+@pytest.mark.parametrize(
+    ("version", "stack_raised"),
+    [(cv.Version(2, 9, 2), True), (cv.Version(3, 4, 1), False)],
+)
+def test_rate_callback_debug_scheduler_raises_usb_work_queue_stack(
+    version: cv.Version, stack_raised: bool
+) -> None:
+    CORE.data[KEY_CORE] = {
+        KEY_TARGET_PLATFORM: PLATFORM_NRF52,
+        KEY_FRAMEWORK_VERSION: version,
+    }
+    CORE.data[KEY_ZEPHYR] = {KEY_PRJ_CONF: {}}
+    CORE.config = {CONF_ESPHOME: {CONF_DEBUG_SCHEDULER: True}}
+    zephyr_enable_cdc_acm_rate_callback()
+
+    prj_conf = CORE.data[KEY_ZEPHYR][KEY_PRJ_CONF].get("", {})
+    assert ("CONFIG_USB_NRFX_WORK_QUEUE_STACK_SIZE" in prj_conf) is stack_raised
 
 
 @pytest.mark.parametrize(
