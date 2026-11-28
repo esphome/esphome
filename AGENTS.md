@@ -365,6 +365,14 @@ file does, and it is the authority when they disagree. The most useful starting 
     key. File layout, metadata, the `to_code` pattern, `sub_sensors` and the other codegen helpers are in the
     `component-codegen` skill.
 
+*   **Another component's configuration:** never read another component's keys from `fv.full_config` or
+    `CORE.config` (`full_config[CONF_LOGGER].get(CONF_HARDWARE_UART)`); that copies its schema, defaults and
+    meaning into your code, which breaks silently when they change. Ask the owning component instead:
+    `logger.serial_hardware_uart()`, `network.configured_interfaces()`, `debug_scheduler_enabled()`,
+    `fv.get_declaring_config(id)`, `fv.platform_entries(...)`, or a new helper added to that component. A
+    resource is registered with its owner: `use_timer1()` and `zephyr_claim_cdc_acm()` reject a second user,
+    `socket.consume_sockets()` adds up the count.
+
 *   **Automations (Triggers, Actions, Conditions):** prefer `build_callback_automation()` over a `Trigger`
     class, and `register_apply_action` / `register_apply_condition` over a C++ class that only forwards to its
     parent. Callback registration methods are always `template<typename F>`, never `std::function`. Details
