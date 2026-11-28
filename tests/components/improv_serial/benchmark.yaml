@@ -1,0 +1,5 @@
+# The component is built on the Improv library's frame parser.
+# Keep the version in sync with the pin in esphome/components/improv_base/__init__.py.
+esphome:
+  libraries:
+    - improv/Improv@1.2.7
