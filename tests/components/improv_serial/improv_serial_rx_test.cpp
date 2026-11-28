@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include <improv.h>
+
 #include "esphome/components/improv_serial/improv_serial_component.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
