@@ -391,7 +391,6 @@ def test_invalid_config(
             "profile_timeout_too_long.yaml",
             "heartbeat_timeout of node 0x2A is 70000 ms, it must be 1 to 65535 ms",
         ),
-        ("client_only_pdo.yaml", "canopen PDOs need a CANopen node"),
         (
             "profile_timeout_zero.yaml",
             "heartbeat_timeout of node 0x21 is 0 ms, it must be 1 to 65535 ms",

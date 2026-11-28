@@ -1,6 +1,6 @@
 """PDO user for the canopen build tests: PDOs have no YAML option, so without it the targets never build them.
 
-Loaded through the packages next to it (pdo.yaml, pdo_no_storage.yaml), which some canopen build tests include.
+Loaded through the package next to it (pdo.yaml), which some canopen build tests include.
 """
 
 import esphome.codegen as cg
@@ -18,7 +18,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(CANopenPdoTest),
         cv.Required(canopen.CONF_CANOPEN_ID): cv.use_id(canopen.CANopenComponent),
         # enable_pdo(storage=...): the parameter storage (0x1010 / 0x1011) or not
-        cv.Optional(CONF_STORAGE, default=True): cv.boolean,
+        cv.Optional(CONF_STORAGE, default=False): cv.boolean,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 

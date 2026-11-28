@@ -13,10 +13,6 @@
 #include "od.h"
 #include "types.h"
 
-#ifdef USE_CANOPEN_PDO
-#include <initializer_list>
-#include <memory>
-#endif
 #ifdef USE_CANOPEN_PDO_STORAGE
 #include "esphome/core/preferences.h"
 #include "storage/CO_storage.h"
@@ -243,7 +239,7 @@ class CANopenComponent : public Component {
   // of it), which starts from the defaults again.
 #ifdef USE_CANOPEN_PDO_STORAGE
   // from codegen: a hash of the hub's id, so hubs with the same node id and PDO defaults keep their own parameters
-  void set_pdo_storage_key(uint32_t key) { this->pdo_storage_key_ = key; }
+  void set_pdo_storage_key(uint32_t key) { this->pdo_fingerprint_ = key; }
 #endif
 #endif
 
@@ -461,28 +457,22 @@ class CANopenComponent : public Component {
   void add_pdo_od_();
   void config_pdo_(CO_config_t &cfg);
   bool init_pdo_();
-  // after init: the enabled PDOs CANopenNode disabled (a mapping that doesn't match the OD), with the entries at fault
-  void log_invalid_pdos_(bool tpdo);
+  // after init: the enabled PDOs CANopenNode disabled (a mapping that doesn't match the OD)
+  void log_invalid_pdos_();
   void process_pdo_(uint32_t dt_us);
   bool configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
                       uint16_t event_timer_ms, uint16_t inhibit_time_100us, uint8_t transmission_type);
-  // setup(): copies the configured PDOs into rpdos_ / tpdos_ and frees what configure_*pdo() collected
+  // setup(): copies the configured PDOs into pdos_ and frees what configure_*pdo() collected
   void finalize_pdos_();
   // drops TPDO frames still queued for the controller (on leaving OPERATIONAL)
   void discard_pending_tpdos_();
-  void add_pdo_map_(uint16_t index, PdoParams &pdo);
-  bool has_pdos_() const { return !this->rpdos_.empty() || !this->tpdos_.empty(); }
-  // what configure_*pdo() collects until setup(), index = PDO number
-  struct PdoPending {
-    std::vector<PdoParams> rpdos;
-    std::vector<PdoParams> tpdos;
-  };
-  std::unique_ptr<PdoPending> pdo_pending_;
-  // from setup() on, exact size (the OD records point into them), index = PDO number
-  FixedVector<PdoParams> rpdos_;
-  FixedVector<PdoParams> tpdos_;
-  uint8_t tpdo_comm_highest_{5};
-  uint8_t rpdo_comm_highest_{5};
+  bool has_pdos_() const { return !this->pdos_.empty(); }
+  size_t tpdo_count_() const { return this->pdos_.size() - this->rpdo_count_; }
+  // what configure_*pdo() collects until setup(), laid out as pdos_
+  std::unique_ptr<std::vector<PdoParams>> pdo_pending_;
+  // from setup() on, exact size (the OD records point into it): RPDO 0..rpdo_count_ - 1, then the TPDOs
+  FixedVector<PdoParams> pdos_;
+  uint8_t rpdo_count_{0};
 #endif
 
 #ifdef USE_CANOPEN_PDO_STORAGE
@@ -495,19 +485,14 @@ class CANopenComponent : public Component {
   bool restore_pdo_defaults_();
   static ODR_t storage_store(CO_storage_entry_t *entry, CO_CANmodule_t *module);
   static ODR_t storage_restore(CO_storage_entry_t *entry, CO_CANmodule_t *module);
-  bool pdo_storage_{false};  // 0x1010 / 0x1011 exist (PDOs and preferences)
-  // sub 1 (all) and 2 (communication); bit 0: saves on command / restores
-  uint8_t storage_highest_sub_{2};
-  std::array<uint32_t, 2> store_caps_{1, 1};
-  std::array<uint32_t, 2> restore_caps_{1, 1};
   CO_storage_t storage_{};
   CO_storage_entry_t storage_entry_{};
-  // the stored RPDO and TPDO parameters, and a marker that they are valid (cleared by "load")
-  ESPPreferenceObject rpdo_pref_;
-  ESPPreferenceObject tpdo_pref_;
+  // the stored PDO table, and a marker that it is valid (cleared by "load")
+  ESPPreferenceObject pdo_pref_;
   ESPPreferenceObject pdo_valid_pref_;
-  uint32_t pdo_storage_key_{0};  // set_pdo_storage_key()
-  uint32_t pdo_fingerprint_{1};  // the preference key, also the valid marker's value (never PDO_STORE_INVALID)
+  // set_pdo_storage_key() until setup(), then the preference key and the valid marker's value (never
+  // PDO_STORE_INVALID)
+  uint32_t pdo_fingerprint_{0};
 #endif
 };
 

@@ -61,19 +61,17 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_NODE_MONITOR
     this->add_node_monitor_od_();
 #endif
-  }
-#endif
-#ifdef USE_CANOPEN_SDO_CLIENT
-  this->add_sdo_client_od_();
-#endif
-#if defined(USE_CANOPEN_PDO) && defined(USE_CANOPEN_NODE)
-  this->finalize_pdos_();
-  if (node) {
+#ifdef USE_CANOPEN_PDO
+    this->finalize_pdos_();
 #ifdef USE_CANOPEN_PDO_STORAGE
     this->add_pdo_storage_od_();
 #endif
     this->add_pdo_od_();
+#endif
   }
+#endif
+#ifdef USE_CANOPEN_SDO_CLIENT
+  this->add_sdo_client_od_();
 #endif
   if (!od.finalize()) {
     this->fail_setup_(LOG_STR("invalid object dictionary"));
@@ -91,14 +89,13 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_NODE_MONITOR
     this->config_node_monitor_(cfg);
 #endif
+#ifdef USE_CANOPEN_PDO
+    this->config_pdo_(cfg);
+#endif
   }
 #endif
 #ifdef USE_CANOPEN_SDO_CLIENT
   this->config_sdo_client_(cfg);
-#endif
-#if defined(USE_CANOPEN_PDO) && defined(USE_CANOPEN_NODE)
-  if (node)
-    this->config_pdo_(cfg);
 #endif
 
   uint32_t heap = 0;

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "esphome/components/canopen/canopen.h"
+#include "esphome/components/host/preferences.h"
 #include "esphome/core/application.h"
 
 namespace esphome::canopen::testing {
@@ -25,6 +26,25 @@ inline canbus::CanFrame make_frame(uint32_t can_id, const std::vector<uint8_t> &
 inline void advance_loop_clock(uint32_t ms) {
   LoopBlockingGuard clock{nullptr, nullptr, App.get_loop_component_start_time() + ms};
 }
+
+// the static host preferences, empty: a node with PDOs keeps its parameters there (enable_pdo(storage=True))
+inline void setup_test_preferences() {
+  host::setup_preferences();
+  host::host_preferences->reset();
+}
+
+// an OD handler that overrides only od_write(): reads use the storage, writes are counted; value can be the
+// entry's storage
+struct CountingObject : OdObject {
+  uint32_t value{0};
+  int writes{0};
+  uint8_t last_sub{0};
+  OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+    this->writes++;
+    this->last_sub = stream.sub();
+    return stream.write_original(buf, count, done);
+  }
+};
 
 // records the frames the hub sends
 class FakeCanbus : public canbus::Canbus {

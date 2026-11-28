@@ -136,14 +136,8 @@ def enable_pdo(storage: bool = False) -> None:
     storage=True adds 0x1010 / 0x1011, store / restore of the PDO parameters in the preferences (for a host that
     changes the PDOs over SDO and saves them). One caller asking for it compiles it for every hub.
 
-    PDOs need a node: it fails if every hub is client-only (no node_id).
+    PDOs need a node: callers check their hub with require_node_id().
     """
-    hubs = _hub_configs()
-    # the C++ unit test build has no hubs
-    if hubs and not any(CONF_NODE_ID in hub for hub in hubs):
-        raise EsphomeError(
-            "canopen PDOs need a CANopen node, but no canopen hub has a node_id (SDO client only)"
-        )
     if _enable_once("pdo"):
         cg.add_define("USE_CANOPEN_PDO")
         # RPDO | TPDO | RPDO timers | TPDO timers | OD IO access (RPDO data reaches the handlers) | OD dynamic

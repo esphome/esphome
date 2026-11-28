@@ -30,13 +30,13 @@ void ObjectDictionary::add_var(uint16_t index, OD_attr_t attr, void *data, OD_si
 }
 
 void ObjectDictionary::add_array(uint16_t index, OD_attr_t attr, uint8_t *count, void *data, OD_size_t elem_len,
-                                 uint8_t n) {
+                                 uint8_t n, OD_attr_t count_attr) {
   Pending *p = this->pending_(index);
   if (p == nullptr)
     return;
   p->entries.push_back(
       PendingEntry{index, static_cast<uint8_t>(n + 1), ODT_ARR, static_cast<uint16_t>(p->arrays.size())});
-  p->arrays.push_back(OD_obj_array_t{count, data, ODA_SDO_R, multi_byte(attr, elem_len), elem_len, elem_len});
+  p->arrays.push_back(OD_obj_array_t{count, data, count_attr, multi_byte(attr, elem_len), elem_len, elem_len});
 }
 
 void ObjectDictionary::add_record(uint16_t index, const RecordSub *subs, size_t count) {
@@ -59,12 +59,6 @@ void ObjectDictionary::add_string(uint16_t index, const char *str) {
   p->entries.push_back(PendingEntry{index, 1, ODT_VAR, static_cast<uint16_t>(p->vars.size())});
   // no ODA_MB: a string has no byte order
   p->vars.push_back(OD_obj_var_t{const_cast<char *>(str), ODA_SDO_R, len > 0 ? len : 1});
-}
-
-template<typename T> static void copy_exact(FixedVector<T> &to, const std::vector<T> &from) {
-  to.init(from.size());
-  for (const T &item : from)
-    to.push_back(item);
 }
 
 bool ObjectDictionary::finalize() {

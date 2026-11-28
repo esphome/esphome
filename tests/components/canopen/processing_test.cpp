@@ -9,21 +9,13 @@
 // When a hub processes received frames and retries the frames the controller refused.
 namespace esphome::canopen::testing {
 
-struct RpdoTarget : OdObject {
-  uint32_t value{0};
-  int writes{0};
-  OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
-    this->writes++;
-    return stream.write_original(buf, count, done);
-  }
-};
-
 // CANopenNode keeps one received frame per RPDO: a node processes each frame of a canbus pass before the next one
 // overwrites it.
 TEST(CanopenProcessing, NodeAppliesEveryRpdoOfABurst) {
+  setup_test_preferences();
   FakeCanbus bus;
   TestHub hub(&bus);
-  RpdoTarget command;
+  CountingObject command;
   auto &od = hub.get_od();
   od.add_var(0x2012, OD_READ_WRITE | OD_RPDO, &command.value, 4);
   od.set_object(0x2012, &command);

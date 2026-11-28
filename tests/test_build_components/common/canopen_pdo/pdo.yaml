@@ -1,8 +1,12 @@
-# canopen_pdo_test, with the PDO parameter storage: enable_pdo(storage=True).
+# canopen_pdo_test, with the parameter storage only when a test sets canopen_pdo_storage to "true".
 # The source path is relative to the build directory (tests/test_build_components/build/).
+substitutions:
+  canopen_pdo_storage: "false"
+
 external_components:
   - source: ../common/canopen_pdo/components
     components: [canopen_pdo_test]
 
 canopen_pdo_test:
   canopen_id: canopen_node
+  storage: ${canopen_pdo_storage}

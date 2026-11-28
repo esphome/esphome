@@ -12,6 +12,13 @@
 
 namespace esphome::canopen {
 
+// copies collected items into an array of their exact size
+template<typename T> void copy_exact(FixedVector<T> &to, const std::vector<T> &from) {
+  to.init(from.size());
+  for (const T &item : from)
+    to.push_back(item);
+}
+
 // Attributes of OD entries (CANopenNode's ODA_* values)
 constexpr uint8_t OD_READ = ODA_SDO_R;
 constexpr uint8_t OD_WRITE = ODA_SDO_W;
@@ -33,8 +40,9 @@ class ObjectDictionary {
   };
 
   void add_var(uint16_t index, OD_attr_t attr, void *data, OD_size_t len);
-  // ARRAY: sub0 = *count (read only), subs 1..n = elements of elem_len bytes at data
-  void add_array(uint16_t index, OD_attr_t attr, uint8_t *count, void *data, OD_size_t elem_len, uint8_t n);
+  // ARRAY: sub0 = *count (count_attr), subs 1..n = elements of elem_len bytes at data
+  void add_array(uint16_t index, OD_attr_t attr, uint8_t *count, void *data, OD_size_t elem_len, uint8_t n,
+                 OD_attr_t count_attr = ODA_SDO_R);
   // RECORD: subs are looked up by subindex, so sub0 (highest subindex, uint8_t) is passed like the others
   void add_record(uint16_t index, std::initializer_list<RecordSub> subs) {
     this->add_record(index, subs.begin(), subs.size());

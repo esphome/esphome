@@ -5,6 +5,7 @@
 #include <string>
 
 #include "esphome/components/canopen/od.h"
+#include "fake_canbus.h"
 
 namespace esphome::canopen::testing {
 
@@ -59,17 +60,6 @@ TEST(CanopenOD, Record) {
   EXPECT_EQ(OD_get_u8(entry, 0, &count, true), ODR_OK);
   EXPECT_EQ(count, 2);
 }
-
-// overrides only od_write(): reads use the storage, writes are counted
-struct CountingObject : OdObject {
-  int writes{0};
-  uint8_t last_sub{0};
-  OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
-    this->writes++;
-    this->last_sub = stream.sub();
-    return stream.write_original(buf, count, done);
-  }
-};
 
 TEST(CanopenOD, ValueSize) {
   uint8_t u8 = 0;
