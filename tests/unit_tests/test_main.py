@@ -682,6 +682,12 @@ def _marked(user_config: dict[str, Any], validated: dict[str, Any]) -> list[str]
             ["substitutions.PASSWORD", "mqtt.Password"],
             id="key_matched_case_insensitively",
         ),
+        pytest.param(
+            {"packet_transport": {"encryption": {"key": SensitiveStr("pw")}}},
+            {"packet_transport": {"encryption": "pw"}},
+            ["packet_transport.encryption"],
+            id="shorthand_under_parent_key",
+        ),
     ],
 )
 def test_mark_sensitive_user_values(

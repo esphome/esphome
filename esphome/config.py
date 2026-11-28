@@ -1795,18 +1795,26 @@ def _key_form(key: Any) -> Any:
 
 
 def _collect_sensitive_values(
-    conf: Any, key: Any, pairs: set[tuple[Any, str]], long_values: set[str]
+    conf: Any,
+    key: Any,
+    pairs: set[tuple[Any, str]],
+    long_values: set[str],
+    parent: Any = None,
 ) -> None:
     if isinstance(conf, dict):
         for k, v in conf.items():
-            _collect_sensitive_values(v, k, pairs, long_values)
+            _collect_sensitive_values(v, k, pairs, long_values, key)
     elif isinstance(conf, list):
         for v in conf:
-            _collect_sensitive_values(v, key, pairs, long_values)
+            _collect_sensitive_values(v, key, pairs, long_values, parent)
     elif isinstance(conf, (yaml_util.SensitiveStr, yaml_util.SensitiveInt)) and (
         form := _sensitive_form(conf)
     ):
         pairs.add((_key_form(key), form))
+        # A shorthand (cv.maybe_simple_value) such as `encryption: <key>` is
+        # written under the parent key of the validated `encryption: {key: ...}`
+        if parent is not None:
+            pairs.add((_key_form(parent), form))
         if len(form) >= 8:
             long_values.add(form)
 
