@@ -348,6 +348,7 @@ class MQTTClientComponent final : public Component {
   void on_log(uint8_t level, const char *tag, const char *message, size_t message_len);
 #endif
 
+  /// Both views must end in '\0' at size(), as the backends' buffers do
   void on_message(StringRef topic, StringRef payload);
 
   bool can_proceed() override;

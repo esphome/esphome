@@ -103,6 +103,13 @@ static void format_esphome_topic(char (&topic)[ESPHOME_TOPIC_BUFFER_SIZE], const
 void MQTTClientComponent::setup() {
   this->mqtt_backend_.set_on_message(
       [this](const char *topic, const char *payload, size_t len, size_t index, size_t total) {
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+        if (index == 0) {
+          // One cut off by a disconnect (LibreTiny); freed before the size check, which may drop this message
+          MQTTPendingMessage::destroy(this->receiving_);
+          this->receiving_ = nullptr;
+        }
+#endif
         // total comes from the broker; reserving it unchecked can exhaust the heap
         if (total > MQTT_MAX_PAYLOAD_SIZE) {
           if (index == 0) {
@@ -111,10 +118,8 @@ void MQTTClientComponent::setup() {
           return;
         }
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-        if (index == 0) {
-          MQTTPendingMessage::destroy(this->receiving_);  // one cut off by a disconnect (LibreTiny)
+        if (index == 0)
           this->receiving_ = new_pending_message(StringRef(topic), total);
-        }
         if (this->receiving_ == nullptr)
           return;  // out of memory: the message is dropped
         memcpy(this->receiving_->payload() + index, payload, len);
@@ -945,7 +950,7 @@ void MQTTClientComponent::queue_message_(MQTTPendingMessage *message) {
     LockGuard guard{this->pending_lock_};  // the network context appends, the main loop takes the list
     this->pending_.push(message);
   }
-  App.wake_loop_threadsafe();  // as defer() did from this context
+  App.wake_loop_threadsafe();  // the main loop may be asleep; wake it so loop() handles the message now
 }
 
 void MQTTClientComponent::dispatch_pending_messages_() {
