@@ -570,7 +570,8 @@ class ApplyBytes:
     names a call that reads flash itself. A lambda's ``std::vector<uint8_t>`` is passed as
     its data and size. ``args`` (as in ``ApplyCall``) fill the ``{}`` before it, e.g.
     ``"send({}, {})"`` with ``((CONF_DESTINATION, cg.uint8),)``; they are required with the
-    payload. The template may name the parent as ``{parent}``. An absent key emits nothing.
+    payload, and a lambda payload runs before lambda args. The template may name the parent
+    as ``{parent}``. An absent key emits nothing.
     """
 
     conf_key: str | tuple[str, ...]
@@ -898,12 +899,13 @@ def apply_action_builder(
     for f in fields:
         if isinstance(f, ApplyBytes):
             _check_key_in_schema(name, schema, f.conf_key)
-            c = ApplyCall(", ".join(["{}"] * len(f.args)), f.args)
+            c, key = ApplyCall(", ".join(["{}"] * len(f.args)), f.args), f
         else:
             c = f if isinstance(f, ApplyCall) else f.call()
+            key = c.target
         members = _default_std_string(c.members, flash_string)
         _check_call_keys(name, schema, members)
-        statements_spec.append((f if isinstance(f, ApplyBytes) else c.target, members))
+        statements_spec.append((key, members))
     # Named like the generated function, so it cannot clash with an SDK symbol
     table_name = f"esphome__{name.replace('.', '_')}__bytes"
 

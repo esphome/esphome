@@ -1689,6 +1689,27 @@ async def test_apply_bytes_args_come_before_the_payload(
 
 
 @pytest.mark.asyncio
+async def test_apply_bytes_args_reach_the_progmem_target(
+    registries: tuple[Registry, Registry], mock_cg: MockCodegen
+) -> None:
+    CORE.config = {}
+    fields = (
+        ApplyBytes(
+            "data",
+            "send({}, {})",
+            progmem_target="send_progmem({}, {})",
+            args=(("dest", cg.uint8),),
+        ),
+    )
+    await _run_apply_action(
+        registries, fields, {"dest": 4, "data": [1]}, platform="esp8266"
+    )
+    text = _apply_definition(mock_cg)
+    assert f"::{PARENT_OBJ}->send_progmem(4, ::esphome__my_apply__bytes, 1);" in text
+    assert "progmem_memcpy" not in text
+
+
+@pytest.mark.asyncio
 async def test_apply_bytes_args_are_required_with_the_payload(
     registries: tuple[Registry, Registry], mock_cg: MockCodegen
 ) -> None:
