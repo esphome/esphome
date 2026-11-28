@@ -350,6 +350,10 @@ class MQTTClientComponent final : public Component {
 
   /// Both views must end in '\0' at size(), as the backends' buffers do
   void on_message(StringRef topic, StringRef payload);
+  ESPDEPRECATED("on_message() takes StringRef; wrap the arguments in StringRef(). Removed in 2027.6.0", "2026.12.0")
+  void on_message(const std::string &topic, const std::string &payload) {
+    this->on_message(StringRef(topic), StringRef(payload));
+  }
 
   bool can_proceed() override;
 
