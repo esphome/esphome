@@ -8,6 +8,9 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/core/helpers.h"
 #endif
+#ifdef USE_SEN6X_STORE_BASELINE
+#include "esphome/core/preferences.h"
+#endif
 
 namespace esphome::sen6x {
 
@@ -109,6 +112,9 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
                                          gain_factor};
   }
   void set_startup_delay(uint32_t delay_ms) { this->startup_delay_ms_ = delay_ms; }
+#ifdef USE_SEN6X_STORE_BASELINE
+  void set_store_baseline(bool store_baseline) { this->store_baseline_ = store_baseline; }
+#endif
   void set_temperature_compensation(int16_t offset, int16_t normalized_offset_slope, uint16_t time_constant) {
     this->temperature_compensation_ = TemperatureCompensation{offset, normalized_offset_slope, time_constant};
   }
@@ -138,6 +144,7 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
     SETUP_STEP_CO2_ASC,
     SETUP_STEP_ALTITUDE,
     SETUP_STEP_AMBIENT_PRESSURE,
+    SETUP_STEP_VOC_STATE,
     SETUP_STEP_COUNT,
   };
 
@@ -162,6 +169,9 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
 #ifdef SEN6X_STATUS_SENSOR_COUNT
   void parse_and_publish_device_status_();
 #endif
+#ifdef USE_SEN6X_STORE_BASELINE
+  void store_voc_state_if_due_();
+#endif
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
   bool has_number_concentration_sensor_() const;
   void read_number_concentration_();
@@ -184,6 +194,11 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   uint32_t command_wait_{0};
   uint32_t co2_started_at_{0};
   uint32_t co2_wait_{0};
+#ifdef USE_SEN6X_STORE_BASELINE
+  ESPPreferenceObject voc_state_pref_;
+  uint32_t voc_state_stored_at_{0};
+  uint16_t voc_state_[4]{};
+#endif
   uint16_t altitude_compensation_{ALTITUDE_UNSET};
   uint16_t ambient_pressure_{PRESSURE_UNSET};
   // Last pressure written to the device, used to skip redundant writes
@@ -198,6 +213,9 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   bool pressure_range_warned_{false};
   bool measuring_{false};
   bool startup_complete_{false};
+#ifdef USE_SEN6X_STORE_BASELINE
+  bool store_baseline_{false};
+#endif
 };
 
 }  // namespace esphome::sen6x
