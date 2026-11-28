@@ -111,8 +111,10 @@ void MQTTClientComponent::setup() {
           return;
         }
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-        if (index == 0)
+        if (index == 0) {
+          MQTTPendingMessage::destroy(this->receiving_);  // one cut off by a disconnect (LibreTiny)
           this->receiving_ = new_pending_message(StringRef(topic), total);
+        }
         if (this->receiving_ == nullptr)
           return;  // out of memory: the message is dropped
         memcpy(this->receiving_->payload() + index, payload, len);
@@ -142,8 +144,9 @@ void MQTTClientComponent::setup() {
     if (this->state_ != MQTT_CLIENT_DISABLED)
       this->state_ = MQTT_CLIENT_DISCONNECTED;
     this->disconnect_reason_ = static_cast<int8_t>(reason);
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-    // A message cut off by the disconnect; this runs in the same network context that fills it
+#ifdef USE_ESP8266
+    // A message cut off by the disconnect; this runs in the sys context that fills it. LibreTiny can call this from
+    // the main loop while async_tcp fills it, so there the next message's first chunk frees it instead
     MQTTPendingMessage::destroy(this->receiving_);
     this->receiving_ = nullptr;
 #endif
@@ -906,9 +909,14 @@ void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
 static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "MQTTPendingMessage stores the payload length in 16 bits");
 MQTTPendingMessage *MQTTClientComponent::new_pending_message(StringRef topic, size_t payload_len) {
-  MQTTPendingMessage *message = MQTTPendingMessage::create(topic, payload_len);
-  if (message == nullptr)
-    ESP_LOGW(TAG, "Dropped %u byte message on '%s': out of memory", static_cast<unsigned>(payload_len), topic.c_str());
+  // The lengths are stored in 16 bits; the receive callback already rejects longer payloads, on_message() does not
+  MQTTPendingMessage *message = nullptr;
+  if (topic.size() <= UINT16_MAX && payload_len <= MQTT_MAX_PAYLOAD_SIZE)
+    message = MQTTPendingMessage::create(topic, payload_len);
+  if (message == nullptr) {
+    ESP_LOGW(TAG, "Dropped %u byte message on '%s': too long or out of memory", static_cast<unsigned>(payload_len),
+             topic.c_str());
+  }
   return message;
 }
 
@@ -952,7 +960,7 @@ void MQTTClientComponent::dispatch_pending_messages_() {
                             StringRef(message->payload(), message->payload_len));
     MQTTPendingMessage::destroy(message);
     message = next;
-    App.feed_wdt();  // as the scheduler did after each deferred message
+    App.feed_wdt();  // callbacks run back to back here, so a long burst must not trip the watchdog
   }
 }
 #endif
