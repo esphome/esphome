@@ -13,11 +13,18 @@ from esphome.components.logger import (
     FINAL_VALIDATE_SCHEMA,
     _validate_libretiny_uart_pins,
     request_tag_log_level,
+    serial_hardware_uart,
     validate_task_log_buffer_alignment,
 )
 from esphome.config_validation import Invalid
-from esphome.const import PlatformFramework
+from esphome.const import (
+    CONF_BAUD_RATE,
+    CONF_HARDWARE_UART,
+    CONF_LOGGER,
+    PlatformFramework,
+)
 from esphome.core import CORE
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 
@@ -284,7 +291,6 @@ def test_final_validate_checks_libretiny_uart_pins(
         KEY_COMPONENT_DATA,
         KEY_LIBRETINY,
     )
-    from esphome.const import CONF_BAUD_RATE, CONF_HARDWARE_UART
 
     set_core_config(platform)
     CORE.data[KEY_LIBRETINY] = {
@@ -402,3 +408,28 @@ def test_request_tag_log_level(
     assert tag == "lib"
     # MockObj's == builds a C++ expression, so compare the text
     assert str(level) == f"ESPHOME_LOG_LEVEL_{expected}"
+
+
+@pytest.mark.parametrize(
+    ("full_config", "expected"),
+    [
+        pytest.param({}, None, id="no_logger"),
+        pytest.param(
+            {CONF_LOGGER: {CONF_BAUD_RATE: 0, CONF_HARDWARE_UART: "UART1"}},
+            None,
+            id="no_serial",
+        ),
+        pytest.param(
+            {CONF_LOGGER: {CONF_BAUD_RATE: 115200, CONF_HARDWARE_UART: "UART1"}},
+            "UART1",
+            id="serial",
+        ),
+    ],
+)
+def test_serial_hardware_uart(
+    set_core_config: SetCoreConfigCallable,
+    full_config: dict[str, ConfigType],
+    expected: str | None,
+) -> None:
+    set_core_config(PlatformFramework.ESP8266_ARDUINO, full_config=full_config)
+    assert serial_hardware_uart() == expected

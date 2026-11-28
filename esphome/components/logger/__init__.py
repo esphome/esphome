@@ -16,6 +16,7 @@ from esphome.const import (
     CONF_HARDWARE_UART,
     CONF_ID,
     CONF_LEVEL,
+    CONF_LOGGER,
     CONF_LOGS,
     CONF_ON_MESSAGE,
     CONF_TAG,
@@ -31,6 +32,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID, CoroPriority, Lambda, coroutine_with_priority
 from esphome.cpp_generator import MockObj, TemplateArgsType
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -458,6 +460,17 @@ CONFIG_SCHEMA = cv.All(
     validate_wait_for_cdc,
     warn_ram_log_strings,
 )
+
+
+def serial_hardware_uart() -> str | None:
+    """Return the hardware UART the logger writes to, or None when serial logging is off.
+
+    For final validation of components that need a UART to themselves.
+    """
+    config = fv.full_config.get().get(CONF_LOGGER)
+    if config is None or config[CONF_BAUD_RATE] == 0:
+        return None
+    return config.get(CONF_HARDWARE_UART)
 
 
 def _final_validate(config: ConfigType) -> None:
