@@ -56,8 +56,8 @@ void ImprovSerialComponent::setup() {
 
 void ImprovSerialComponent::loop() {
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->last_read_byte_ && (now - this->last_read_byte_ > IMPROV_SERIAL_TIMEOUT)) {
-    this->last_read_byte_ = 0;
+  // The timeout only covers a frame still arriving
+  if (this->rx_len_ != 0 && now - this->last_read_byte_ > IMPROV_SERIAL_TIMEOUT) {
     this->reset_rx_buffer_();
     ESP_LOGV(TAG, "Timeout");
   }
@@ -65,10 +65,8 @@ void ImprovSerialComponent::loop() {
   uint8_t byte;
   while (this->read_byte_(byte)) {
     if (this->parse_improv_serial_byte_(byte)) {
-      // The timeout only covers a frame still arriving
-      this->last_read_byte_ = this->rx_len_ != 0 ? now : 0;
+      this->last_read_byte_ = now;
     } else {
-      this->last_read_byte_ = 0;
       this->reset_rx_buffer_();
     }
   }
