@@ -15,6 +15,9 @@ void CANopenComponent::add_pdo_storage_od_() {
   // stored parameters replace the defaults before the records point into them
   this->load_pdos_();
   this->pdo_storage_ = global_preferences != nullptr && this->has_pdos_();
+  if (global_preferences == nullptr && this->has_pdos_()) {
+    ESP_LOGW(TAG, "No preferences: the PDO parameters can't be stored (no 0x1010 / 0x1011)");
+  }
   if (this->pdo_storage_) {
     auto &od = this->od_;
     od.add_array(0x1010, ODA_SDO_RW, &this->storage_highest_sub_, this->store_caps_.data(), sizeof(uint32_t), 2);

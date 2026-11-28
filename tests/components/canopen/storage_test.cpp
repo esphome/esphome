@@ -17,15 +17,18 @@ namespace fs = std::filesystem;
 static constexpr uint32_t SAVE = 0x65766173;  // "save"
 static constexpr uint32_t LOAD = 0x64616F6C;  // "load"
 
-// One boot of a node with one RPDO (default COB-ID cob_id) and one TPDO: a new instance is a reboot with the same
-// preferences.
+// One boot of a node with one RPDO (default COB-ID cob_id) and one TPDO: a new instance is a reboot. Each boot has its
+// own preferences, which read the file again: a boot finds only what an earlier one synced.
 struct Node {
+  host::HostPreferences prefs;
   FakeCanbus bus;
   TestHub hub{&this->bus};
   uint32_t command{0};
 
   // storage_key: the hub's set_pdo_storage_key() from codegen
   explicit Node(uint32_t cob_id = 0x1B2, uint32_t storage_key = 0) {
+    host::host_preferences = &this->prefs;
+    global_preferences = &this->prefs;
     this->hub.set_pdo_storage_key(storage_key);
     auto &od = this->hub.get_od();
     od.add_var(0x2012, OD_READ_WRITE | OD_RPDO | OD_TPDO, &this->command, 4);
@@ -33,6 +36,10 @@ struct Node {
     this->hub.configure_tpdo(0, 0x192, {{0x2012, 0, 32}});
     this->hub.setup();
   }
+  // the globals point at the static preferences again, not at this boot's
+  ~Node() { host::setup_preferences(); }
+  Node(const Node &) = delete;
+  Node &operator=(const Node &) = delete;
   // the event timer of the RPDO (0x1400) or the TPDO (0x1800)
   uint16_t event_timer(uint16_t index = 0x1400) {
     uint16_t value = 0;
