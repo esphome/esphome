@@ -66,7 +66,9 @@ const Bytes REQUEST = frame(improv::TYPE_RPC, {improv::GET_CURRENT_STATE, 0});
 const Bytes ANSWER = join({frame(improv::TYPE_CURRENT_STATE, {improv::STATE_STOPPED}), {'\n'}});
 // A stale partial frame ("IMPRO"); the request that follows it is lost unless it was dropped first
 const Bytes PARTIAL(REQUEST.begin(), REQUEST.begin() + 5);
-const Bytes REST(REQUEST.begin() + 5, REQUEST.end());
+const Bytes MIDDLE(REQUEST.begin() + 5, REQUEST.begin() + 8);
+const Bytes END(REQUEST.begin() + 8, REQUEST.end());
+const Bytes REST = join({MIDDLE, END});
 
 /// One loop() pass: the loop start time and the bytes waiting in the UART.
 struct Pass {
@@ -95,6 +97,13 @@ const std::vector<RxCase> CASES = {
     {"PartialFromTimeZeroContinuedInTime", {{0, PARTIAL}, {IMPROV_SERIAL_TIMEOUT, REST}}, 1},
     {"PartialContinuedInTime", {{1000, PARTIAL}, {1050, {}}, {1000 + IMPROV_SERIAL_TIMEOUT, REST}}, 1},
     {"PartialContinuedAcrossWrap", {{WRAP, PARTIAL}, {WRAP + IMPROV_SERIAL_TIMEOUT, REST}}, 1},
+    // Each gap is within the timeout but the whole frame is not: every byte restarts it
+    {"PartialRefreshedByLaterBytes",
+     {{1000, PARTIAL}, {1000 + IMPROV_SERIAL_TIMEOUT, MIDDLE}, {1000 + 2 * IMPROV_SERIAL_TIMEOUT, END}},
+     1},
+    {"PartialRefreshedAcrossWrap",
+     {{WRAP, PARTIAL}, {WRAP + IMPROV_SERIAL_TIMEOUT, MIDDLE}, {WRAP + 2 * IMPROV_SERIAL_TIMEOUT, END}},
+     1},
     {"PartialContinuedTooLateIsDropped", {{1000, PARTIAL}, {1000 + PAST_TIMEOUT, REST}}, 0},
     {"BackToBackRequestsInOnePass", {{1000, join({REQUEST, REQUEST})}}, 2},
     {"StrayBytesBeforeRequest", {{1000, join({{0x00, '\n', 'x', 0xFF}, REQUEST})}}, 1},
