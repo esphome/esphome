@@ -102,13 +102,6 @@ struct Call {
   SDOReply reply;
   std::string data;
 };
-static std::vector<Call> *calls = nullptr;
-static void record_call(void *context, const SDOReply &reply) {
-  std::string data;
-  if (reply.data != nullptr)
-    data.assign(reinterpret_cast<const char *>(reply.data), reply.len);
-  calls->push_back({context, reply, data});
-}
 
 // on a running hub: the requests carry the node's id, the replies its context; cancel_sdo() drops only its own
 // requests; NMT commands address the node; the state follows its heartbeats
@@ -122,7 +115,14 @@ TEST(CanopenNode, ForwardsOnARunningHub) {
   ASSERT_FALSE(hub.is_failed());
   hub.loop();
   std::vector<Call> recorded;
+  static std::vector<Call> *calls = nullptr;
   calls = &recorded;
+  auto record_call = [](void *context, const SDOReply &reply) {
+    std::string data;
+    if (reply.data != nullptr)
+      data.assign(reinterpret_cast<const char *>(reply.data), reply.len);
+    calls->push_back({context, reply, data});
+  };
 
   ASSERT_TRUE(drive.read_sdo<uint16_t>(0x1017, 0, record_call));
   hub.loop();
