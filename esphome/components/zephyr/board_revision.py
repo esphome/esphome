@@ -60,15 +60,9 @@ def _revision_key(fmt: str, value: str) -> tuple[int, ...] | str:
     return tuple(int(p) for p in value.split("."))
 
 
-def _read_revision_block(board_dir: Path, board_name: str) -> dict | None:
-    """Return the `revision:` block of `board_name` in `board_dir/board.yml`, or None if
-    the board has none.
-
-    Raise ValueError when the file is missing or unreadable, doesn't declare
-    `board_name`, or breaks Zephyr's board schema for it; also for an empty `revisions`
-    list outside `custom`, where Zephyr reads `.conf` file names, which ESPHome doesn't.
-    """
-    board_yml = board_dir / "board.yml"
+def read_board_entries(board_yml: Path) -> list[dict]:
+    """Return the board entries of `board_yml`; raise ValueError when it is missing,
+    unreadable, or not a `board:` mapping or a `boards:` list of them."""
     try:
         text = board_yml.read_text(encoding="utf-8")
     except FileNotFoundError as err:
@@ -83,13 +77,22 @@ def _read_revision_block(board_dir: Path, board_name: str) -> dict | None:
         raise ValueError(f"{board_yml}: must be a mapping with board: or boards:")
     if "board" in doc and "boards" in doc:
         raise ValueError(f"{board_yml}: has both board: and boards:")
-    # As Zephyr's list_boards.py: a "boards:" list or one "board:", picked by name,
-    # the last one when a name repeats
+    # As Zephyr's list_boards.py: a "boards:" list or one "board:"
     entries = doc.get("boards", [doc["board"]] if "board" in doc else [])
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise ValueError(
             f"{board_yml}: board: must be a mapping, and boards: a list of them"
         )
+    return entries
+
+
+def _read_board_entry(board_dir: Path, board_name: str) -> tuple[dict, str]:
+    """Return the entry of `board_name` in `board_dir/board.yml`, and where it is for
+    messages; raise ValueError when the file is broken, doesn't declare the board, or
+    breaks Zephyr's board schema for it."""
+    board_yml = board_dir / "board.yml"
+    entries = read_board_entries(board_yml)
+    # The last one when a name repeats, as in Zephyr's list_boards.py
     entry = next((e for e in reversed(entries) if e.get("name") == board_name), None)
     if entry is None:
         raise ValueError(f"{board_yml}: doesn't declare board {board_name!r}")
@@ -111,6 +114,25 @@ def _read_revision_block(board_dir: Path, board_name: str) -> dict | None:
             f"{where} has no socs list of entries with a text name "
             "(and only name and variants)"
         )
+    return entry, where
+
+
+def board_socs(board_dir: Path, board_name: str) -> list[str]:
+    """Return the SoC names `board_name` declares in `board_dir/board.yml`; raise
+    ValueError when the file is broken (see `_read_board_entry`)."""
+    entry, _ = _read_board_entry(board_dir, board_name)
+    return [s["name"] for s in entry["socs"]]
+
+
+def _read_revision_block(board_dir: Path, board_name: str) -> dict | None:
+    """Return the `revision:` block of `board_name` in `board_dir/board.yml`, or None if
+    the board has none.
+
+    Raise ValueError when the file is broken (see `_read_board_entry`), or for an empty
+    `revisions` list outside `custom`, where Zephyr reads `.conf` file names, which
+    ESPHome doesn't.
+    """
+    entry, where = _read_board_entry(board_dir, board_name)
     if "revision" not in entry:
         return None
     revision = entry["revision"]

@@ -15,6 +15,7 @@ KEY_ZEPHYR = "zephyr"
 KEY_BOARD: Final = "board"
 KEY_SYSBUILD: Final = "sysbuild"
 KEY_VARIANT_RESOLVED: Final = "variant_resolved"
+KEY_BOARD_DIR_CACHE: Final = "board_dir_cache"
 
 # `framework: version: recommended`, the same as leaving `version:` out
 VERSION_RECOMMENDED: Final = "recommended"
