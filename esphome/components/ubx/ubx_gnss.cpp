@@ -249,7 +249,7 @@ void UBXGNSS::loop() {
 }
 
 void UBXGNSS::dump_config() {
-  ESP_LOGCONFIG(TAG, "UBX GNSS:");
+  ESP_LOGCONFIG(TAG, "UBX:");
   if (this->sw_version_[0] == '\0') {
     ESP_LOGCONFIG(TAG, "  Receiver: no answer to MON-VER yet");
   } else if (this->protocol_version_ == 0) {
