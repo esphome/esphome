@@ -27,22 +27,25 @@ static std::vector<std::string> drain(MQTTMessageQueue &queue) {
   return topics;
 }
 
-TEST(MQTTPendingMessage, HoldsTopicAndPayloadEachEndingInNul) {
-  MQTTPendingMessage *message = make("home/switch/set", "ON");
-  EXPECT_EQ(message->topic_len, 15);
-  EXPECT_EQ(message->payload_len, 2);
-  EXPECT_STREQ(message->topic(), "home/switch/set");
-  EXPECT_STREQ(message->payload(), "ON");
+struct LayoutCase {
+  const char *topic;
+  const char *payload;
+};
+
+class MQTTPendingMessageLayout : public ::testing::TestWithParam<LayoutCase> {};
+
+TEST_P(MQTTPendingMessageLayout, HoldsTopicAndPayloadEachEndingInNul) {
+  const LayoutCase &c = GetParam();
+  MQTTPendingMessage *message = make(c.topic, c.payload);
+  EXPECT_EQ(message->topic_len, strlen(c.topic));
+  EXPECT_EQ(message->payload_len, strlen(c.payload));
+  EXPECT_STREQ(message->topic(), c.topic);
+  EXPECT_STREQ(message->payload(), c.payload);
   MQTTPendingMessage::destroy(message);
 }
 
-TEST(MQTTPendingMessage, EmptyPayloadIsAnEmptyString) {
-  MQTTPendingMessage *message = make("esphome/discover", "");
-  EXPECT_EQ(message->payload_len, 0);
-  EXPECT_STREQ(message->payload(), "");
-  EXPECT_STREQ(message->topic(), "esphome/discover");
-  MQTTPendingMessage::destroy(message);
-}
+INSTANTIATE_TEST_SUITE_P(Messages, MQTTPendingMessageLayout,
+                         ::testing::Values(LayoutCase{"home/switch/set", "ON"}, LayoutCase{"esphome/discover", ""}));
 
 // Chunks arrive at increasing offsets into the payload, as the receive callback writes them
 TEST(MQTTPendingMessage, ChunksFillThePayloadInPlace) {
