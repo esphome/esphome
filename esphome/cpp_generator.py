@@ -462,16 +462,20 @@ class LineComment(Statement):
 
 
 class ProgmemAssignmentExpression(AssignmentExpression):
-    __slots__ = ("constexpr",)
+    __slots__ = ("constexpr", "align")
 
-    def __init__(self, type_, name, rhs, constexpr: bool = True):
+    def __init__(
+        self, type_, name, rhs, constexpr: bool = True, align: int | None = None
+    ):
         super().__init__(type_, "", name, rhs)
         self.constexpr = constexpr
+        self.align = align
 
     def __str__(self):
+        prefix = "" if self.align is None else f"alignas({self.align}) "
         if self.constexpr:
-            return f"static constexpr {self.type} {self.name}[] PROGMEM = {self.rhs}"
-        return f"ESPHOME_FLASH_CONSTINIT static {self.type} const {self.name}[] PROGMEM = {self.rhs}"
+            return f"{prefix}static constexpr {self.type} {self.name}[] PROGMEM = {self.rhs}"
+        return f"{prefix}ESPHOME_FLASH_CONSTINIT static {self.type} const {self.name}[] PROGMEM = {self.rhs}"
 
 
 class StaticConstAssignmentExpression(AssignmentExpression):
@@ -484,10 +488,16 @@ class StaticConstAssignmentExpression(AssignmentExpression):
         return f"static const {self.type} {self.name}[] = {self.rhs}"
 
 
-def progmem_array(id_, rhs) -> "MockObj":
+def progmem_array(id_, rhs, *, align: int | None = None) -> "MockObj":
+    """Emit a ``static constexpr`` PROGMEM array and return a reference to it.
+
+    ``align`` prefixes the declaration with ``alignas(align)``. Without it the array
+    only gets its element type's alignment (1 byte for a byte array), so data read
+    through a cast, such as a flatbuffer model buffer, needs this to stay aligned.
+    """
     rhs = safe_exp(rhs)
     obj = MockObj(id_, ".")
-    assignment = ProgmemAssignmentExpression(id_.type, id_, rhs)
+    assignment = ProgmemAssignmentExpression(id_.type, id_, rhs, align=align)
     CORE.add(assignment)
     CORE.register_variable(id_, obj)
     return obj
@@ -814,6 +824,7 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
         pointer_type = id_.type
         storage_name = _pstorage_name(actual_type, id_.id)
 
+        address = f"reinterpret_cast<{pointer_type} *>({storage_name})"
         # Declare aligned byte array for the object storage
         CORE.add_global(
             RawStatement(
@@ -827,22 +838,26 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
                 f"static {pointer_type}",
                 "*const ",
                 id_,
-                MockObj(f"reinterpret_cast<{pointer_type} *>({storage_name})"),
+                MockObj(address),
             )
         )
         placement_new = CallExpression(f"new({id_.id}) {actual_type}", *call_expr.args)
         CORE.add(ExpressionStatement(placement_new))
         CORE.data.setdefault(_STATIC_POINTER_IDS, set()).add(id_.id)
+        CORE.data.setdefault(_STATIC_POINTER_ADDRESSES, {})[id_.id] = address
     else:
         decl = VariableDeclarationExpression(id_.type, "*", id_, static=True)
         CORE.add_global(decl)
         CORE.add(AssignmentExpression(None, None, id_, rhs))
+        if (address := static_pointer_address(rhs)) is not None:
+            CORE.data[_STATIC_POINTER_ADDRESSES][id_.id] = address
 
     CORE.register_variable(id_, obj)
     return obj
 
 
 _STATIC_POINTER_IDS = "static_pointer_ids"
+_STATIC_POINTER_ADDRESSES = "static_pointer_addresses"
 
 
 def is_static_pointer(obj: SafeExpType) -> bool:
@@ -854,6 +869,13 @@ def is_static_pointer(obj: SafeExpType) -> bool:
     return isinstance(obj, MockObj) and str(obj.base) in CORE.data.get(
         _STATIC_POINTER_IDS, ()
     )
+
+
+def static_pointer_address(obj: SafeExpType) -> str | None:
+    """Constant address expression of a static Pvariable or an alias of one, else None."""
+    if not isinstance(obj, MockObj):
+        return None
+    return CORE.data.get(_STATIC_POINTER_ADDRESSES, {}).get(str(obj.base))
 
 
 def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
@@ -873,6 +895,28 @@ def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
     return Pvariable(id_, rhs)
 
 
+def declare_static_function(
+    name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+) -> Callable[[list[str | Statement]], RawExpression]:
+    """Declare ``static <return_type> <name>(parameters)`` now; return the function that emits the body later.
+
+    The body goes after the user includes, where every id is in scope.
+    """
+    signature = (
+        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+    )
+    add_global(RawStatement(f"{signature};"))
+
+    def define(body: list[str | Statement]) -> RawExpression:
+        lines = indent("\n".join(map(str, body)))
+        add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+        return RawExpression(name)
+
+    return define
+
+
 def static_function(
     name: str,
     return_type: SafeExpType,
@@ -881,19 +925,8 @@ def static_function(
 ) -> RawExpression:
     """Emit ``static <return_type> <name>(parameters) { body }`` at global scope and return an
     expression naming it, for use as a template argument or a function pointer.
-
-    The declaration goes with the other globals, so a template argument can name the function
-    at once; the body goes after the user includes, where every id and everything those
-    headers declare is in scope.
     """
-    signature = (
-        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
-    )
-    add_global(RawStatement(f"{signature};"))
-    add_global_after_includes(
-        RawStatement(f"{signature} {{\n{indent(chr(10).join(map(str, body)))}\n}}")
-    )
-    return RawExpression(name)
+    return declare_static_function(name, return_type, parameters)(body)
 
 
 @dataclass
@@ -1512,7 +1545,7 @@ def call_lambda(lamb: LambdaExpression) -> Expression:
     """
     Given a lambda, either reduce to a simple expression or call it, possibly with parameters
     from the surrounding context.
-    This is for use only with value-returning lambdas, used in places where the value of a lambda call is needed.
+    This is for use where the lambda call is used as an expression (a value, or a void call).
     Use only where the surrounding scope declares the lambda's parameters with the same types.
     :param lamb: The LambdaExpression to call or reduce
     :return: An Expression representing the result of calling the lambda or reducing it to a simple expression
@@ -1520,15 +1553,17 @@ def call_lambda(lamb: LambdaExpression) -> Expression:
     # Developer error if this is called with a lambda that doesn't have a return type
     assert lamb.return_type is not None, "Lambda must have a return type to be called"
     expr = lamb.content.strip()
-    # A lone `return <expr>;` reduces to the expression; anything longer is called as is.
-    # A braced return such as `return {};` needs the lambda's return type, so it is called.
+    # A lone `return <expr>;` reduces to the expression; a longer body, a braced (`return {};`)
+    # or a bare (`return;`) return is called.
+    body = expr[6:-1].strip()
     if (
         re.match(r"^return\b", expr)
         and expr.endswith(";")
         and expr.count(";") == 1
-        and not expr[6:].lstrip().startswith("{")
+        and body
+        and not body.startswith("{")
     ):
-        expr = RawExpression(expr[6:-1].strip())
+        expr = RawExpression(body)
         # Don't cast if the return type is a class
         if isinstance(lamb.return_type, MockObjClass):
             return expr

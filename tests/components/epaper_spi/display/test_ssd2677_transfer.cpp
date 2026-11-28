@@ -18,6 +18,7 @@ template<typename Driver> class Testable : public Driver {
  public:
   Testable(uint16_t width, uint16_t height, const uint8_t *init_sequence = nullptr, size_t init_sequence_length = 0)
       : Driver("test", width, height, init_sequence, init_sequence_length) {}
+  ~Testable() { this->high_frequency_loop_.stop(); }
 
   void install(spi::SPIDelegate *delegate, uint8_t full_update_every = 2) {
     this->delegate_ = delegate;

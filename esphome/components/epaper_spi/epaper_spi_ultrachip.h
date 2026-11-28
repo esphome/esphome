@@ -5,7 +5,7 @@
 namespace esphome::epaper_spi {
 
 /**
- * Shared base for controllers with the UltraChip style command set (UC8179, UC8279, SSD2677).
+ * Shared base for controllers with the UltraChip style command set (UC8151, UC8179, UC8279, SSD2677).
  *
  * It holds the shared commands and the deep-sleep and partial-window handling; the concrete drivers
  * differ in how each refresh is configured and how the image is sent.
@@ -37,7 +37,7 @@ class EPaperUltraChip : public EPaperBase {
   // Sends the deep-sleep command unconditionally; deep_sleep() skips it while partial updates are in use
   void send_deep_sleep_();
   // Enters partial mode and sets the refresh window; x is rounded out to whole bytes
-  void set_partial_window_(uint16_t x_start, uint16_t x_end, uint16_t y_start, uint16_t y_end);
+  virtual void set_partial_window(uint16_t x_start, uint16_t x_end, uint16_t y_start, uint16_t y_end);
 };
 
 }  // namespace esphome::epaper_spi
