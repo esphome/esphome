@@ -463,9 +463,10 @@ CONFIG_SCHEMA = cv.All(
 
 
 def configured_hardware_uart() -> str | None:
-    """Return the logger's hardware_uart, even with serial logging off, or None without a logger.
+    """Return the logger's hardware_uart, even with serial logging off, for final validation.
 
-    On ESP32 a USB console is set up from it whatever the baud rate. For final validation.
+    On ESP32 a USB console is set up from it whatever the baud rate. None without a logger or on a
+    platform with no hardware_uart, such as host.
     """
     if (config := fv.full_config.get().get(CONF_LOGGER)) is None:
         return None
@@ -473,9 +474,9 @@ def configured_hardware_uart() -> str | None:
 
 
 def serial_hardware_uart() -> str | None:
-    """Return the hardware UART the logger writes to, or None when serial logging is off.
+    """Return the hardware UART the logger writes to, for final validation.
 
-    For final validation of components that need a UART to themselves.
+    None without a logger, with serial logging off, or on a platform with no hardware_uart, such as host.
     """
     config = fv.full_config.get().get(CONF_LOGGER)
     if config is None or config[CONF_BAUD_RATE] == 0:
