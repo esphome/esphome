@@ -33,8 +33,7 @@ void GT911Touchscreen::setup() {
     button.sensor->publish_initial_state(false);
 #endif
   if (this->reset_pin_ != nullptr) {
-    this->reset_pin_->setup();
-    this->reset_pin_->digital_write(false);
+    setup_output_pin(this->reset_pin_, false);
     if (this->interrupt_pin_ != nullptr) {
       this->interrupt_pin_->setup();
       this->interrupt_pin_->pin_mode(gpio::FLAG_OUTPUT);

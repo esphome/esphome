@@ -16,8 +16,7 @@ void CST328Touchscreen::setup() {
     button->publish_initial_state(false);
 #endif
   if (this->reset_pin_ != nullptr) {
-    this->reset_pin_->setup();
-    this->reset_pin_->digital_write(true);
+    setup_output_pin(this->reset_pin_, true);
     this->set_timeout(CST328_BEFORE_RESET_TIMEOUT, [this] { this->reset_device_(); });
   } else {
     this->continue_setup_();
