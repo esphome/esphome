@@ -1,9 +1,13 @@
+#include "esphome/core/defines.h"
+
+// The UART read path is compiled only where USE_IMPROV_SERIAL_UART is set (host in defines.h)
+#ifdef USE_IMPROV_SERIAL_UART
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
-#include <ostream>
 #include <string>
 #include <vector>
 
@@ -84,8 +88,6 @@ struct RxCase {
   size_t answers;
 };
 
-void PrintTo(const RxCase &rx_case, std::ostream *os) { *os << rx_case.name; }
-
 constexpr uint32_t WRAP = 0xFFFFFFF0;
 constexpr uint32_t PAST_TIMEOUT = IMPROV_SERIAL_TIMEOUT + 1;
 
@@ -138,3 +140,5 @@ INSTANTIATE_TEST_SUITE_P(Cases, ImprovSerialRxTest, ::testing::ValuesIn(CASES),
                          [](const ::testing::TestParamInfo<RxCase> &info) { return info.param.name; });
 
 }  // namespace esphome::improv_serial::testing
+
+#endif  // USE_IMPROV_SERIAL_UART
