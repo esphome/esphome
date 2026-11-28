@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+import logging
 import re
 
 from esphome import automation, preferences
@@ -97,6 +98,8 @@ from esphome.types import ConfigType, TemplateArgsType
 
 DEPENDENCIES = ["network"]
 DOMAIN = "mqtt"
+
+_LOGGER = logging.getLogger(__name__)
 
 _SHA1_FINGERPRINT_RE = re.compile(
     r"(?:[0-9a-fA-F]{40}|(?:[0-9a-fA-F]{2}:){19}[0-9a-fA-F]{2})"
@@ -379,6 +382,22 @@ _validate_tls = cv.All(
 )
 
 
+def _warn_idf_send_async_default(config: ConfigType) -> ConfigType:
+    """Warn on ESP32 when idf_send_async is unset, as its default becomes true in 2027.6.0."""
+    if not CORE.is_esp32 or CONF_IDF_SEND_ASYNC in config:
+        return config
+    _LOGGER.warning(
+        "mqtt: '%s' is not set. Its default changes from false to true in 2027.6.0, "
+        "so a slow or lossy network can no longer stall the main loop while a message "
+        "is sent. Set '%s: true' to use the new behaviour now, or '%s: false' to keep "
+        "the current one",
+        CONF_IDF_SEND_ASYNC,
+        CONF_IDF_SEND_ASYNC,
+        CONF_IDF_SEND_ASYNC,
+    )
+    return config
+
+
 def _consume_mqtt_sockets(config: ConfigType) -> ConfigType:
     """Register socket needs for MQTT component."""
     # MQTT needs 1 socket for the broker connection
@@ -432,9 +451,7 @@ CONFIG_SCHEMA = cv.All(
                 rtl87xx=16384,
                 ln882x=16384,
             ): cv.All(cv.validate_bytes, cv.int_range(min=512, max=1048576)),
-            cv.SplitDefault(CONF_IDF_SEND_ASYNC, esp32=False): cv.All(
-                cv.boolean, cv.only_on_esp32
-            ),
+            cv.Optional(CONF_IDF_SEND_ASYNC): cv.All(cv.boolean, cv.only_on_esp32),
             cv.Optional(CONF_TLS): cv.All(cv.boolean, cv.only_on_esp32),
             cv.Optional(CONF_VERIFY_SSL): cv.All(cv.boolean, cv.only_on_esp32),
             cv.Optional(CONF_CERTIFICATE_AUTHORITY): cv.All(
@@ -508,6 +525,7 @@ CONFIG_SCHEMA = cv.All(
     ),
     validate_config,
     _validate_tls,
+    _warn_idf_send_async_default,
     cv.only_on(
         [
             PLATFORM_BK72XX,
@@ -809,7 +827,7 @@ async def to_code(config):
         if transport in (MQTT_TRANSPORT_WS, MQTT_TRANSPORT_WSS):
             cg.add(var.set_ws_path(config.get(CONF_WS_PATH, DEFAULT_WS_PATH)))
 
-    if CONF_IDF_SEND_ASYNC in config and config[CONF_IDF_SEND_ASYNC]:
+    if config.get(CONF_IDF_SEND_ASYNC):
         cg.add_define("USE_MQTT_IDF_ENQUEUE")
     # end esp-idf
 
