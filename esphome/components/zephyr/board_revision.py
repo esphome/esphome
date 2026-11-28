@@ -57,14 +57,25 @@ def _revision_key(fmt: str, value: str) -> tuple[int, int, int] | str:
 
 def _read_revision_block(board_dir: Path, board_name: str) -> dict | None:
     """Return the `revision:` block of `board_name` in `board_dir/board.yml`, or None if
-    absent/unreadable; raise ValueError when its `format` isn't one Zephyr allows."""
+    the file or the block is absent.
+
+    Raise ValueError when the file can't be read or parsed, or breaks one of the
+    board schema rules Zephyr has kept since 2024: a known `format`, and `revisions`
+    a list of entries with a text `name`.
+    """
     board_yml = board_dir / "board.yml"
     try:
-        doc = yaml.safe_load(board_yml.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+        text = board_yml.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return None
+    except (OSError, UnicodeDecodeError) as err:
+        raise ValueError(f"{board_yml}: can't read it: {err}") from err
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as err:
+        raise ValueError(f"{board_yml}: not valid YAML: {err}") from err
     if not isinstance(doc, dict):
-        return None
+        raise ValueError(f"{board_yml}: must be a mapping with board: or boards:")
     # As Zephyr's list_boards.py: a "boards:" list or one "board:", picked by name
     entries = doc.get("boards", [doc.get("board")])
     if not isinstance(entries, list):
@@ -80,20 +91,26 @@ def _read_revision_block(board_dir: Path, board_name: str) -> dict | None:
                     f"{revision.get('format')!r}; Zephyr requires one of "
                     + ", ".join(_REVISION_FORMATS)
                 )
+            revisions = revision.get("revisions") or []
+            if not isinstance(revisions, list) or not all(
+                isinstance(r, dict) and isinstance(r.get("name"), str)
+                for r in revisions
+            ):
+                raise ValueError(
+                    f"{board_yml}: board {board_name!r} has revisions that aren't a "
+                    "list of entries with a text name (quote a name such as '1')"
+                )
             return revision
     return None
 
 
 def _revision_names(revision: dict) -> list[str]:
-    revisions = revision.get("revisions")
-    if not isinstance(revisions, list):
-        return []
-    return [str(r["name"]) for r in revisions if isinstance(r, dict) and "name" in r]
+    return [r["name"] for r in revision.get("revisions") or []]
 
 
 def declared_revisions(board_dir: Path, board_name: str) -> list[str]:
     """Return the revision names `board_name` declares in `board_dir/board.yml` (empty
-    if none); raise ValueError when its revision format isn't one Zephyr allows."""
+    if none); raise ValueError when the file is broken (see `_read_revision_block`)."""
     revision = _read_revision_block(board_dir, board_name)
     return _revision_names(revision) if revision is not None else []
 
@@ -104,7 +121,7 @@ def default_revision(board_dir: Path, board_name: str) -> str | None:
 
     Raise ValueError for a `custom` format without a default: only the board's own
     `revision.cmake` knows what it builds then, and ESPHome can't run it. Raise it too
-    when the board's revision format isn't one Zephyr allows.
+    when the file is broken, as `_read_revision_block` says.
     """
     revision = _read_revision_block(board_dir, board_name)
     if revision is None:
@@ -130,8 +147,9 @@ def resolve_revision(
     `board_dir/board.yml`.
 
     Returns `(resolved, declares_revisions)`:
-    - `declares_revisions` is False when the board has no `revision:` block at all --
-      nothing to validate or apply an overlay for.
+    - `declares_revisions` is False when the board declares no revision names: no
+      `revision:` block, or one without a `revisions:` list -- nothing to validate or
+      apply an overlay for.
     - When True, `resolved` is the matched revision string, or None when `requested`
       doesn't resolve: it doesn't fit the board's format, or it isn't listed and
       either `exact: true` is set, the format is `number` or one Zephyr leaves to the
@@ -139,7 +157,7 @@ def resolve_revision(
       it. Like Zephyr's `board_check_revision()`, the closest *lower* revision is
       picked, never a higher one.
 
-    Raise ValueError when the board's revision format isn't one Zephyr allows.
+    Raise ValueError when the file is broken, as `_read_revision_block` says.
     """
     revision = _read_revision_block(board_dir, board_name)
     revisions = _revision_names(revision) if revision is not None else []

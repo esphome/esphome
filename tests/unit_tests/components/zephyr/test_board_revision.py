@@ -181,7 +181,12 @@ def test_default_revision_of_a_custom_format(
             ["3"],
         ),
         ("board:\n  name: other\n  revision:\n    revisions:\n      - name: '1'\n", []),
-        ("- not a mapping\n", []),
+        # No revisions list, or an empty one: no names, not an error
+        ("board:\n  name: my_board\n  revision:\n    format: custom\n", []),
+        (
+            "board:\n  name: my_board\n  revision:\n    format: number\n    revisions:\n",
+            [],
+        ),
         # Malformed lists
         ("board:\n  revision:\n    format: number\n    revisions:\n", []),
         ("boards:\n", []),
@@ -211,6 +216,45 @@ def test_board_yml_with_a_revision_format_zephyr_rejects(
     )
     with pytest.raises(ValueError, match=f"board.yml: .* format {shown}; Zephyr"):
         declared_revisions(tmp_path, "my_board")
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"board: [\n", "not valid YAML"),
+        (b"- not a mapping\n", "must be a mapping"),
+        (b"", "must be a mapping"),
+        (b"board:\n  name: \xff\n", "can't read it"),
+    ],
+)
+def test_board_yml_that_cant_be_read(
+    tmp_path: Path, content: bytes, message: str
+) -> None:
+    (tmp_path / "board.yml").write_bytes(content)
+    with pytest.raises(ValueError, match=f"board.yml: {message}"):
+        declared_revisions(tmp_path, "my_board")
+
+
+def test_board_yml_that_is_a_folder(tmp_path: Path) -> None:
+    (tmp_path / "board.yml").mkdir()
+    with pytest.raises(ValueError, match="board.yml: can't read it"):
+        default_revision(tmp_path, "my_board")
+
+
+# Zephyr's board schema has wanted a list of entries with a text name since 2024
+@pytest.mark.parametrize(
+    "revisions_yaml",
+    [
+        "    revisions:\n      name: '1'\n",
+        "    revisions:\n      - '1'\n",
+        "    revisions:\n      - default: '1'\n",
+        "    revisions:\n      - name: 1\n",
+    ],
+)
+def test_board_yml_with_broken_revisions(tmp_path: Path, revisions_yaml: str) -> None:
+    _write_board_yml(tmp_path, "  revision:\n    format: number\n" + revisions_yaml)
+    with pytest.raises(ValueError, match="board.yml: .* text name"):
+        resolve_revision(tmp_path, "my_board", "1")
 
 
 # ---------------------------------------------------------------------------
