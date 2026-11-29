@@ -6,6 +6,7 @@
 
 #include "bench_helpers.h"
 #include "esphome/components/api/api_connection.h"
+#include "esphome/components/api/api_pb2.h"
 #include "esphome/components/api/api_server.h"
 #include "esphome/components/sensor/sensor.h"
 

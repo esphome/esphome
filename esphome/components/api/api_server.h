@@ -353,9 +353,10 @@ class APIServer final : public Component
 
  protected:
   /// Sends an entity's state to every client subscribed to states; shared by all on_*_update() callbacks
-  void on_entity_state_(EntityBase *obj, uint16_t message_type, uint8_t estimated_size);
-  template<typename R> void on_state_(EntityBase *obj) {
-    this->on_entity_state_(obj, R::MESSAGE_TYPE, R::ESTIMATED_SIZE);
+  void on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size);
+  // A reference, so the cast to EntityBase needs no null check at each call site
+  template<typename R, typename T> void on_state_(T *obj) {
+    this->on_entity_state_(*obj, R::MESSAGE_TYPE, R::ESTIMATED_SIZE);
   }
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_action_response_json_(uint32_t action_call_id, bool success, StringRef error_message,
