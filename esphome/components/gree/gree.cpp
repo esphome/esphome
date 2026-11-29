@@ -761,14 +761,15 @@ void GreeClimate::transmit_state() {
 #endif
   const GreeState state = GreeClimateCodec::encode(this->model_, climate_data);
 
-  auto transmit = this->transmitter_->transmit();
 #ifdef USE_GREE_YAA1FB8
   if (this->model_ == GREE_YAA1FB8) {
     uint8_t ifeel_temperature = 0;
 #ifdef USE_GREE_IFEEL
+    // Before transmit(), which clears the transmitter's buffer: the log line could run an automation that sends IR
     if (climate_data.ifeel)
       ifeel_temperature = this->ifeel_report_temperature_();
 #endif
+    auto transmit = this->transmitter_->transmit();
     GreeProtocol(this->model_)
         .encode_yaa1fb8(transmit.get_data(), state,
                         GreeClimateCodec::encode_yaa1fb8_second(state, climate_data.fan_mode), ifeel_temperature);
@@ -776,6 +777,7 @@ void GreeClimate::transmit_state() {
     return;
   }
 #endif
+  auto transmit = this->transmitter_->transmit();
   GreeProtocol(this->model_).encode(transmit.get_data(), state);
   transmit.perform();
 }
