@@ -177,6 +177,14 @@ void APIServer::loop() {
     this->accept_new_connections_();
   }
 
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  if (this->action_response_unsent_) {
+    // A retry from on_error that is dropped again sets it for the next pass
+    this->action_response_unsent_ = false;
+    this->fail_pending_action_responses_(false, StringRef("Not sent"));
+  }
+#endif
+
   const bool connected = network::is_connected();
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   if (connected && !noise::has_spare_ephemeral()) {
@@ -295,10 +303,9 @@ void APIServer::remove_client_(uint8_t client_index) {
   bool has_subscriber = false;
   for (auto &other : this->active_clients())
     has_subscriber |= other->flags_.service_call_subscription;
-  // Only the calls pending now; one an on_error starts is added behind them and fails on the next loop pass
-  for (size_t n = has_subscriber ? 0 : this->action_response_callbacks_.size();
-       n > 0 && !this->action_response_callbacks_.empty(); n--)
-    this->fail_action_response_(this->action_response_callbacks_.front().call_id, StringRef("Disconnected"));
+  // Calls that were never sent keep their "Not sent" from loop()
+  if (!has_subscriber)
+    this->fail_pending_action_responses_(true, StringRef("Disconnected"));
 #endif
 
   // Last client disconnected - set warning and start tracking for reboot timeout
@@ -495,10 +502,23 @@ bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
 }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
 void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
-  this->action_response_callbacks_.push_back({call_id, std::move(callback)});
-  // On the next loop pass, so an on_error that sends the action again does not recurse
+  this->action_response_callbacks_.push_back({call_id, sent, std::move(callback)});
+  // Failed on the next loop pass, so an on_error that sends the action again does not recurse
   if (!sent)
-    this->defer([this, call_id]() { this->fail_action_response_(call_id, StringRef("Not sent")); });
+    this->action_response_unsent_ = true;
+}
+
+void APIServer::fail_pending_action_responses_(bool sent, StringRef error_message) {
+  auto &pending = this->action_response_callbacks_;
+  // Only the calls pending now: one an on_error starts is added behind them
+  for (size_t i = 0, n = pending.size(); i < n && i < pending.size();) {
+    if (pending[i].sent == sent) {
+      this->fail_action_response_(pending[i].call_id, error_message);  // erases entry i
+      n--;
+    } else {
+      i++;
+    }
+  }
 }
 
 void APIServer::fail_action_response_(uint32_t call_id, StringRef error_message) {
