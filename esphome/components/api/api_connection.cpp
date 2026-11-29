@@ -2285,26 +2285,19 @@ void APIConnection::on_execute_service_request(const ExecuteServiceRequest &msg)
     }
   }
   bool found = false;
+  uint32_t action_call_id = 0;
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
   // Register the call and get a unique server-generated action_call_id
   // This avoids collisions when multiple clients use the same call_id
-  uint32_t action_call_id = 0;
   if (msg.call_id != 0) {
     action_call_id = this->parent_->register_active_action_call(msg.call_id, this);
   }
-  // Use the overload that passes action_call_id separately (avoids copying msg)
+#endif
   for (auto *service : this->parent_->get_user_services()) {
     if (service->execute_service(msg, action_call_id)) {
       found = true;
     }
   }
-#else
-  for (auto *service : this->parent_->get_user_services()) {
-    if (service->execute_service(msg)) {
-      found = true;
-    }
-  }
-#endif
   if (!found) {
     ESP_LOGV(TAG, "Could not find service");
   }

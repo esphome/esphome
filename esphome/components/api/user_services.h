@@ -19,11 +19,8 @@ class UserServiceDescriptor {
   /// Build the list-entities message; its strings may point into flash (PROGMEM).
   virtual ListEntitiesServicesResponse encode_list_service_response() = 0;
 
-  virtual bool execute_service(const ExecuteServiceRequest &req) = 0;
-#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-  // Overload that accepts server-generated action_call_id (avoids client call_id collisions)
+  /// action_call_id is the server-generated id (avoids client call_id collisions); 0 without responses.
   virtual bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id) = 0;
-#endif
 
   bool is_internal() { return false; }
 };
@@ -76,29 +73,18 @@ template<typename... Ts> class UserServiceBase : public UserServiceStatic {
     return this->encode_list_service_response_(arg_types);
   }
 
-  bool execute_service(const ExecuteServiceRequest &req) override {
+  bool execute_service(const ExecuteServiceRequest &req, [[maybe_unused]] uint32_t action_call_id) override {
     if (req.key != this->key_)
       return false;
     if (req.args.size() != sizeof...(Ts))
       return false;
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-    this->execute_(req.args, req.call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
+    this->execute_(req.args, action_call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
 #else
     this->execute_(req.args, 0, false, std::make_index_sequence<sizeof...(Ts)>{});
 #endif
     return true;
   }
-
-#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-  bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id) override {
-    if (req.key != this->key_)
-      return false;
-    if (req.args.size() != sizeof...(Ts))
-      return false;
-    this->execute_(req.args, action_call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
-    return true;
-  }
-#endif
 
  protected:
   virtual void execute(uint32_t call_id, bool return_response, Ts... x) = 0;
@@ -132,30 +118,18 @@ template<typename... Ts> class UserServiceDynamic : public UserServiceDescriptor
     return msg;
   }
 
-  bool execute_service(const ExecuteServiceRequest &req) override {
+  bool execute_service(const ExecuteServiceRequest &req, [[maybe_unused]] uint32_t action_call_id) override {
     if (req.key != this->key_)
       return false;
     if (req.args.size() != sizeof...(Ts))
       return false;
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-    this->execute_(req.args, req.call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
+    this->execute_(req.args, action_call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
 #else
     this->execute_(req.args, 0, false, std::make_index_sequence<sizeof...(Ts)>{});
 #endif
     return true;
   }
-
-#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-  // Dynamic services don't support responses yet, but need to implement the interface
-  bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id) override {
-    if (req.key != this->key_)
-      return false;
-    if (req.args.size() != sizeof...(Ts))
-      return false;
-    this->execute_(req.args, action_call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
-    return true;
-  }
-#endif
 
  protected:
   virtual void execute(uint32_t call_id, bool return_response, Ts... x) = 0;
