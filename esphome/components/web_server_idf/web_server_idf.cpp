@@ -897,7 +897,8 @@ const char *AsyncWebServerRequest::arg_to(const char *name, std::span<char> buf,
     if (!found.has_value())
       return nullptr;
     if (*found < dest.size()) {
-      len = *found;
+      // A decoded %00 ends the value, as before; setters compare up to len
+      len = strnlen(dest.data(), *found);
       return dest.data();
     }
     // The bound did not hold (a value running past the parsed query): treat it as absent, never truncate
