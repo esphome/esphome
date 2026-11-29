@@ -1,6 +1,7 @@
 #pragma once
 
 #include <span>
+#include <vector>
 
 #include "esphome/components/packet_interface/listen_before_talk.h"
 #include "esphome/components/packet_interface/packet_interface.h"
@@ -53,8 +54,20 @@ class RadioLinkBase : public PacketInterface {
  * returns an Error whose value 0 means success. Listener declares on_packet(std::span<const uint8_t> packet, rssi,
  * snr). MaxPacketSize is the radio's limit.
  */
+// While a radio's listener still has the deprecated vector on_packet, a link subclass overriding it would build but
+// never be called: make that a build error. Goes away with the vector form in 2027.6.0.
+template<typename Listener> class RadioLinkListener : public Listener {};
+template<typename Listener>
+  requires requires {
+    static_cast<void (Listener::*)(const std::vector<uint8_t> &, float, float)>(&Listener::on_packet);
+  }
+class RadioLinkListener<Listener> : public Listener {
+ public:
+  void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) final {}
+};
+
 template<typename Radio, typename Listener, typename Error, size_t MaxPacketSize>
-class RadioLink : public RadioLinkBase, public Listener {
+class RadioLink : public RadioLinkBase, public RadioLinkListener<Listener> {
  public:
   RadioLink(Radio *radio, size_t max_packet_size) : RadioLinkBase(max_packet_size), radio_(radio) {}
 
