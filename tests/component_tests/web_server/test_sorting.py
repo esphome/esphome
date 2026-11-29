@@ -79,6 +79,10 @@ def test_sorting_tables(
     assert defines["WEBSERVER_SORTING_ENTITY_COUNT"] == str(entity_count)
     assert re.fullmatch(groups, _table(main_cpp, "SORTING_GROUPS"))
     assert re.fullmatch(entities, _table(main_cpp, "SORTING_ENTITIES"))
+    assert f"static_assert(WEBSERVER_SORTING_GROUP_COUNT == {group_count}," in main_cpp
+    assert (
+        f"static_assert(WEBSERVER_SORTING_ENTITY_COUNT == {entity_count}," in main_cpp
+    )
 
 
 def test_sorting_group_names_in_flash(

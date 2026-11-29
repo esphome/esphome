@@ -1,5 +1,5 @@
 import abc
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 import inspect
 import math
@@ -532,36 +532,113 @@ class ExternProgmemAssignmentExpression(ProgmemAssignmentExpression):
     __slots__ = ()
 
     def __str__(self):
-        # No type: the extern declaration gives it, e.g. a std::array sized by a define
-        if self.type is None:
-            declarator = f"decltype({self.name}) {self.name}"
-        else:
-            declarator = f"const {self.type} {self.name}[]"
-        prefix = "" if self.constexpr else "ESPHOME_FLASH_CONSTINIT "
-        return f"{prefix}{declarator} PROGMEM = {self.rhs}"
+        return f"const {self.type} {self.name}[] PROGMEM = {self.rhs}"
 
 
 def extern_progmem_array(
+    qualified_name: str, type_: "MockObjClass", rhs: SafeExpType
+) -> "MockObj":
+    """Emit an externally linked PROGMEM table that a component declares extern and reads itself."""
+    CORE.add_global(
+        ExternProgmemAssignmentExpression(type_, qualified_name, safe_exp(rhs))
+    )
+    return MockObj(qualified_name, ".")
+
+
+class ExternTableDefinitionExpression(Expression):
+    __slots__ = ("name", "rhs", "constinit")
+
+    def __init__(self, name: str, rhs: Expression, constinit: bool):
+        self.name = name
+        self.rhs = rhs
+        self.constinit = constinit
+
+    def __str__(self):
+        prefix = "ESPHOME_FLASH_CONSTINIT " if self.constinit else ""
+        return f"{prefix}decltype({self.name}) {self.name} PROGMEM = {self.rhs}"
+
+
+def _check_static_pointers(args: Iterable[SafeExpType]) -> None:
+    for arg in args:
+        if isinstance(arg, MockObj) and not is_static_pointer(arg):
+            raise EsphomeError(
+                f"'{arg}' must be created with cg.new_Pvariable so its address is known "
+                "at compile time"
+            )
+
+
+def _define_flags() -> list[tuple[str, str]]:
+    # Lazy: esphome.platformio imports codegen
+    from esphome.platformio.library import lex_build_flags
+
+    # Lexed once per set of flags, so a malformed flag warns once, not once per table
+    flags = tuple(sorted(CORE.build_flags))
+    cached = CORE.data.get("define_flags")
+    if cached is None or cached[0] != flags:
+        cached = CORE.data["define_flags"] = (
+            flags,
+            [
+                tuple(flag[2:].partition("=")[::2])
+                for flag in lex_build_flags(list(flags), "build_flags")
+                if flag.startswith("-D")
+            ],
+        )
+    return cached[1]
+
+
+def defined_values() -> dict[str, set[str]]:
+    """Every value each define has so far, from add_define and from -D build flags."""
+    values: dict[str, set[str]] = {}
+    for define in CORE.defines:
+        values.setdefault(define.name, set()).add(str(define.value))
+    for name, value in _define_flags():
+        values.setdefault(name, set()).add(value)
+    return values
+
+
+def extern_progmem_table(
     qualified_name: str,
-    type_: "MockObjClass | None",
-    rhs: SafeExpType,
+    items: Sequence[SafeExpType],
     *,
+    count_define: str,
+    reason: str,
+    std_array: bool = False,
     constinit: bool = False,
     after_includes: bool = False,
+    message: str | None = None,
 ) -> "MockObj":
-    """Emit an externally linked PROGMEM table that a component declares extern and reads itself.
+    """Define a PROGMEM table declared extern and sized by ``count_define``; see extern_progmem_array.
 
-    ``type_=None`` defines it as ``decltype(name) name``, using the type of its extern declaration.
-    ``constinit`` requires constant initialization. ``after_includes`` places it after the user
-    includes and the shared PROGMEM strings, so it can point at them.
+    Defines ``count_define`` as ``len(items)``, failing with ``reason`` if it is set otherwise, and
+    static_asserts it. ``std_array`` is for ``extern const std::array<T, COUNT>``; else an unsized
+    pointer array, given a nullptr when empty. ``constinit`` needs static pointers.
     """
-    expression = ExternProgmemAssignmentExpression(
-        type_, qualified_name, safe_exp(rhs), constexpr=not constinit
+    from esphome.cpp_types import nullptr
+
+    if others := sorted(defined_values().get(count_define, set()) - {str(len(items))}):
+        raise EsphomeError(
+            f"{count_define} is defined as {', '.join(others)} elsewhere, but codegen sizes it as "
+            f"{len(items)}. Remove that define; {reason}."
+        )
+    if constinit:
+        _check_static_pointers(items)
+    add_define(count_define, len(items))
+    rhs = ArrayInitializer(*items)
+    if std_array:
+        rhs = ArrayInitializer(rhs)
+    elif not items:
+        # Never read, but an unsized array needs an element
+        rhs = ArrayInitializer(nullptr)
+    add_to = add_global_after_includes if after_includes else add_global
+    add_to(ExternTableDefinitionExpression(qualified_name, rhs, constinit))
+    # Also catches a count defined after the check above
+    add_to(
+        CallExpression(
+            RawExpression("static_assert"),
+            RawExpression(f"{count_define} == {len(items)}"),
+            StringLiteral(message or f"{count_define} must match {qualified_name}"),
+        )
     )
-    if after_includes:
-        CORE.add_global_after_includes(expression)
-    else:
-        CORE.add_global(expression)
     return MockObj(qualified_name, ".")
 
 
@@ -584,12 +661,7 @@ def shared_progmem_array(
     arrays: dict[str, MockObj] = CORE.data.setdefault("shared_progmem_array", {})
     rhs = safe_exp(rhs)
     if not constexpr and isinstance(rhs, ArrayInitializer):
-        for arg in rhs.args:
-            if isinstance(arg, MockObj) and not is_static_pointer(arg):
-                raise EsphomeError(
-                    f"'{arg}' must be created with cg.new_Pvariable so its address is known "
-                    "at compile time"
-                )
+        _check_static_pointers(rhs.args)
     key = f"{type_} {rhs} {constexpr}"
     if share and (array := arrays.get(key)) is not None:
         return array

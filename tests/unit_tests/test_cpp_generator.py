@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import io
 import math
 from pathlib import Path
@@ -21,6 +21,7 @@ from esphome.const import (
 from esphome.core import CORE, ID, LINE_DIRECTIVE_RESET, DocumentLocation, EsphomeError
 from esphome.types import ConfigType
 from esphome.yaml_util import parse_yaml
+from tests.testing_helpers import get_define_value
 
 
 class TestExpressions:
@@ -1172,19 +1173,92 @@ def test_extern_progmem_array_is_an_externally_linked_global() -> None:
     ]
 
 
-def test_extern_progmem_array_typed_by_its_declaration_after_includes() -> None:
-    """Without a type it is defined as decltype(name), constinit and after the user includes."""
-    cg.extern_progmem_array(
-        "esphome::ns::TABLE",
-        None,
-        cg.ArrayInitializer(cg.ArrayInitializer(1, 2)),
-        constinit=True,
-        after_includes=True,
+class TestExternProgmemTable:
+    def test_unsized_table_with_count_define_and_static_assert(self) -> None:
+        table = cg.extern_progmem_table(
+            "esphome::ns::LIST", [1, 2], count_define="NS_COUNT", reason="why"
+        )
+        assert str(table) == "esphome::ns::LIST"
+        assert get_define_value("NS_COUNT") == "2"
+        assert [str(st) for st in CORE.global_statements] == [
+            "decltype(esphome::ns::LIST) esphome::ns::LIST PROGMEM = {1, 2};",
+            'static_assert(NS_COUNT == 2, "NS_COUNT must match esphome::ns::LIST");',
+        ]
+        assert not CORE.global_statements_after_includes
+
+    def test_empty_unsized_table_gets_a_placeholder(self) -> None:
+        cg.extern_progmem_table(
+            "LIST", [], count_define="NS_COUNT", reason="why", message="custom"
+        )
+        assert get_define_value("NS_COUNT") == "0"
+        assert [str(st) for st in CORE.global_statements] == [
+            "decltype(LIST) LIST PROGMEM = {nullptr};",
+            'static_assert(NS_COUNT == 0, "custom");',
+        ]
+
+    @pytest.mark.parametrize(
+        ("items", "rhs"), [([], "{{}}"), ([cg.ArrayInitializer(1, 2)], "{{{1, 2}}}")]
     )
-    assert not [st for st in CORE.global_statements if "PROGMEM" in str(st)]
-    assert [str(st) for st in CORE.global_statements_after_includes] == [
-        "ESPHOME_FLASH_CONSTINIT decltype(esphome::ns::TABLE) esphome::ns::TABLE PROGMEM = {{1, 2}};"
-    ]
+    def test_std_array_constinit_after_includes(
+        self, items: list[cg.Expression], rhs: str
+    ) -> None:
+        cg.extern_progmem_table(
+            "TABLE",
+            items,
+            count_define="NS_COUNT",
+            reason="why",
+            std_array=True,
+            constinit=True,
+            after_includes=True,
+        )
+        assert not CORE.global_statements
+        assert [str(st) for st in CORE.global_statements_after_includes] == [
+            f"ESPHOME_FLASH_CONSTINIT decltype(TABLE) TABLE PROGMEM = {rhs};",
+            f'static_assert(NS_COUNT == {len(items)}, "NS_COUNT must match TABLE");',
+        ]
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            lambda: cg.add_define("NS_COUNT", 32),
+            lambda: CORE.build_flags.add("-DNS_COUNT=32"),
+            lambda: CORE.build_flags.add("-D NS_COUNT=32"),
+            lambda: cg.extern_progmem_table(
+                "OTHER", [0] * 32, count_define="NS_COUNT", reason="why"
+            ),
+        ],
+        ids=["add_define", "build_flag", "spaced_build_flag", "earlier_table"],
+    )
+    def test_count_defined_elsewhere_is_rejected(
+        self, override: Callable[[], object]
+    ) -> None:
+        override()
+        with pytest.raises(
+            EsphomeError, match="NS_COUNT is defined as 32 elsewhere.*; the reason."
+        ):
+            cg.extern_progmem_table(
+                "LIST", [1], count_define="NS_COUNT", reason="the reason"
+            )
+
+    def test_same_count_elsewhere_is_accepted(self) -> None:
+        CORE.build_flags.add("-DNS_COUNT=1")
+        cg.extern_progmem_table("LIST", [1], count_define="NS_COUNT", reason="why")
+        assert get_define_value("NS_COUNT") == "1"
+
+    def test_constinit_rejects_dynamic_pointers(self) -> None:
+        CORE.config = {}
+        static = cg.new_Pvariable(ID("static_obj", is_declaration=True, type=ct.uint8))
+        cg.extern_progmem_table(
+            "LIST", [static], count_define="A_COUNT", reason="why", constinit=True
+        )
+        dynamic = cg.Pvariable(
+            ID("dynamic_obj", is_declaration=True, type=ct.uint8),
+            cg.RawExpression("nullptr"),
+        )
+        with pytest.raises(EsphomeError, match="dynamic_obj"):
+            cg.extern_progmem_table(
+                "LIST2", [dynamic], count_define="B_COUNT", reason="why", constinit=True
+            )
 
 
 def test_static_function_declares_early_and_defines_after_includes() -> None:

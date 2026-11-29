@@ -56,7 +56,6 @@ from esphome.const import (  # noqa: F401
     PLATFORM_RTL87XX,
 )
 from esphome.core import CORE, ID, CoroPriority, EsphomeError, coroutine_with_priority
-from esphome.core.app_lists import add_count_define, defined_values
 from esphome.core.entity_helpers import WEBSERVER_SORTING_SCHEMA  # noqa: F401
 from esphome.cpp_generator import MockObj, UnaryOpExpression, static_pointer_address
 import esphome.final_validate as fv
@@ -347,24 +346,6 @@ async def add_entity_config(entity: MockObj, config: ConfigType) -> None:
     )
 
 
-def _emit_table(
-    table: MockObj,
-    entries: list[Any],
-    count_define: str,
-    defined: dict[str, set[str]],
-) -> None:
-    """Emit a flash table declared extern in web_server.h, sized by count_define."""
-    add_count_define(defined, count_define, len(entries))
-    # After the user includes, so it follows the shared PROGMEM strings it points to
-    cg.extern_progmem_array(
-        str(table),
-        None,
-        cg.ArrayInitializer(cg.ArrayInitializer(*entries)),
-        constinit=True,
-        after_includes=True,
-    )
-
-
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
     """Emit the group and entity sorting tables once every entity has been added."""
@@ -373,10 +354,9 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
     if not sorting_groups and not data.sorting_entities:
         return
     cg.add_define("USE_WEBSERVER_SORTING")
-    defined = defined_values()
     groups = web_server_ns.SORTING_GROUPS
     group_index = {group[CONF_ID]: i for i, group in enumerate(sorting_groups)}
-    _emit_table(
+    groups_table = (
         groups,
         [
             cg.ArrayInitializer(
@@ -388,9 +368,8 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
             for group in sorting_groups
         ],
         "WEBSERVER_SORTING_GROUP_COUNT",
-        defined,
     )
-    _emit_table(
+    entities_table = (
         web_server_ns.SORTING_ENTITIES,
         [
             cg.ArrayInitializer(
@@ -404,8 +383,18 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
             for entry in data.sorting_entities
         ],
         "WEBSERVER_SORTING_ENTITY_COUNT",
-        defined,
     )
+    for table, entries, count_define in (groups_table, entities_table):
+        # After the user includes, so it follows the shared PROGMEM strings it points to
+        cg.extern_progmem_table(
+            str(table),
+            entries,
+            count_define=count_define,
+            reason="entities cannot be added at run time",
+            std_array=True,
+            constinit=True,
+            after_includes=True,
+        )
 
 
 def wifi_is_ap_only(wifi_config: ConfigType | None) -> bool:
