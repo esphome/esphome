@@ -102,6 +102,15 @@ performance nit, because it fragments a small shared heap. Flag:
   `get_setup_priority()` returning `setup_priority::DATA`).
 - Wrap string literals passed as printf `%s` args in `LOG_STR_LITERAL()`.
 - Required, invariant dependencies should be constructor parameters, not setters.
+- Almost everything, including `setup()`, `loop()` and every entity, runs only on the main loop and is not
+  thread-safe. Tasks and network callbacks reach the loop through the scheduler (`defer()`, `set_timeout()`); RP2's
+  lwIP callbacks run in a low-priority interrupt the scheduler supports. Hardware interrupt handlers (ISRs) use
+  `enable_loop_soon_any_context()`. Nothing calls a component's `setup()` or `loop()` from outside the loop. Options
+  such as a fan's preset modes are usually set at setup, and any later change also happens on the loop. web_server's
+  handlers, which run outside the loop on every platform, fill a `*Call` (only reading the entity, which is accepted)
+  and defer `call.perform()`. Do not ask for locks or revalidation against an entity changing under a pending call,
+  from another task or a callback inside `perform()`; the one exception is a call's stored index into options a
+  runtime setter can replace, which the call checks before `perform()` applies it.
 - Callback registration methods must be templated (`template<typename F>`), not
   typed as `std::function`, so lightweight forwarders avoid a heap allocation.
 - Two-space indent, `using` over `typedef`, wrap at 120 columns.
@@ -120,11 +129,11 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | hand-written `set_x_sensor()` plus `x_sensor_` member | `SUB_SENSOR(x)`, `SUB_BINARY_SENSOR`, `SUB_TEXT_SENSOR`, `SUB_SWITCH`, ... |
 | `if CONF_X in config: s = await sensor.new_sensor(config[CONF_X])` plus setter | `sensors = sensor.sub_sensors(config)` then `await sensors(CONF_X, hub.set_x_sensor)` |
 | hand-written `{"a": MyEnum.MY_ENUM_A, ...}` dict | `MyEnum.options("a", "b", prefix="MY_ENUM_")` |
-| loops on `available()` / `read_byte()` | UART `read_available(on_byte)`, `discard_available()`, `LineReader<N>`, `FrameReader<N, HEADER...>` |
+| loops on `available()` / `read_byte()` | UART `read_available(on_byte)`, `discard_available()`, `LineReader<N>`, `FrameReader<N, HEADER...>`, `LengthFrameReader<N, FrameFormat<...>...>` |
 | hand-rolled CRC, checksum or bit loop | `crc8`, `crc16`, `xor_bytes`, `sum16_bytes`, `encode_uint16`, ... (`esphome/core/helpers.h`) |
 | integer split into buffer bytes by hand (`buf[0] = v >> 8; buf[1] = v;`) | `put_be16`/`24`/`32`, `put_le16`, `put_le32` (`esphome/core/helpers.h`) |
 | bare `mark_failed()`, or `ESP_LOGE` then `mark_failed()` | `this->mark_failed(LOG_STR("reason"))` or `LOG_STR(ESP_LOG_MSG_COMM_FAIL)` |
-| button/switch/number/select C++ class that only calls the hub | `ApplyButton`, `ApplySwitch`, `ApplyNumber`, `ApplySelect` with `apply=` |
+| button/switch/number/select/text C++ class that only calls the hub | `ApplyButton`, `ApplySwitch`, `ApplyNumber`, `ApplySelect`, `ApplyText` with `apply=` |
 | action or condition class that only forwards to the parent | `register_apply_action` / `register_apply_condition` |
 | enum-to-string `switch` returning literals | `PROGMEM_STRING_TABLE` with `get_log_str` / `get_progmem_str` |
 | `if (x := config.get(CONF_X)) is not None: cg.add(var.set_x(x))` | `cg.add_optional(var.set_x, config.get(CONF_X))`, when the setter takes the value unchanged |
