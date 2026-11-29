@@ -281,6 +281,8 @@ CONFIG_SCHEMA = cv.All(
                 only_on_variant(
                     supported=VARIANT_ESP32P4, msg_prefix=CONF_FULL_SPEED_ONLY
                 ),
+                # The P4 HAL has usb_dwc_ll_hcfg_set_fsls_supp_only() from 5.3.3
+                require_idf_version(cv.Version(5, 3, 3), CONF_FULL_SPEED_ONLY),
                 cv.boolean,
             ),
         }
@@ -327,9 +329,8 @@ async def to_code(config: ConfigType) -> None:
     if config.get(CONF_FULL_SPEED_ONLY):
         cg.add_define("USE_USB_HOST_FULL_SPEED_ONLY")
         # The wrappers are in libsrc.a, which the linker scans before the IDF libraries
-        for symbol in ("usb_dwc_hal_init", "usb_dwc_hal_core_soft_reset"):
-            cg.add_build_flag(f"-Wl,--wrap={symbol}")
-            cg.add_build_flag(f"-Wl,--undefined=__wrap_{symbol}")
+        cg.add_build_flag("-Wl,--wrap=hcd_port_command")
+        cg.add_build_flag("-Wl,--undefined=__wrap_hcd_port_command")
 
     cg.add_define("USB_HOST_MAX_REQUESTS", config[CONF_MAX_TRANSFER_REQUESTS])
     cg.add_define("USB_HOST_MAX_PACKET_SIZE", config[CONF_MAX_PACKET_SIZE])
