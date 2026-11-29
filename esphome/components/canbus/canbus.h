@@ -180,6 +180,8 @@ enum CanEventFlags : uint8_t {
 static constexpr uint32_t CAN_STATUS_UNSET = UINT32_MAX;
 
 struct CanStatus {
+  // user-provided: with only member initializers GCC copies a constant template, which sits in RAM on ESP8266
+  CanStatus() {}  // NOLINT(modernize-use-equals-default)
   bool bus_off{false};
   uint8_t rx_error_counter{0};
   uint8_t tx_error_counter{0};

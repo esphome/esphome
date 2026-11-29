@@ -102,6 +102,15 @@ performance nit, because it fragments a small shared heap. Flag:
   `get_setup_priority()` returning `setup_priority::DATA`).
 - Wrap string literals passed as printf `%s` args in `LOG_STR_LITERAL()`.
 - Required, invariant dependencies should be constructor parameters, not setters.
+- Almost everything, including `setup()`, `loop()` and every entity, runs only on the main loop and is not
+  thread-safe. Tasks and network callbacks reach the loop through the scheduler (`defer()`, `set_timeout()`); RP2's
+  lwIP callbacks run in a low-priority interrupt the scheduler supports. Hardware interrupt handlers (ISRs) use
+  `enable_loop_soon_any_context()`. Nothing calls a component's `setup()` or `loop()` from outside the loop. Options
+  such as a fan's preset modes are usually set at setup, and any later change also happens on the loop. web_server's
+  handlers, which run outside the loop on every platform, fill a `*Call` (only reading the entity, which is accepted)
+  and defer `call.perform()`. Do not ask for locks or revalidation against an entity changing under a pending call,
+  from another task or a callback inside `perform()`; the one exception is a call's stored index into options a
+  runtime setter can replace, which the call checks before `perform()` applies it.
 - Callback registration methods must be templated (`template<typename F>`), not
   typed as `std::function`, so lightweight forwarders avoid a heap allocation.
 - Two-space indent, `using` over `typedef`, wrap at 120 columns.
@@ -143,6 +152,7 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | `remote_base` protocol whose data is plain fields, with hand-written binary sensor and action registration | `register_simple_protocol(name, protocol, schema, *fields)` |
 | buffer sized from the config and allocated in `setup()` | `cg.static_buffer` (`component-codegen` skill) |
 | hub keeping a list of child objects that each take a value, or per-child listener classes | `cg.HubFunction` publishers (`component-codegen` skill) |
+| `fv.full_config.get()` or `CORE.config` read of another component's keys (`[CONF_LOGGER][CONF_HARDWARE_UART]`) | that component's helper, or a new one added to it: `logger.serial_hardware_uart()` / `logger.configured_hardware_uart()` in final validation, `network.configured_interfaces()` / `debug_scheduler_enabled()` in `to_code`; hardware is claimed through its owner (`use_timer1()`, `zephyr_claim_cdc_acm()`), and `socket.consume_sockets()` adds up a count |
 
 
 ## Cleanups automated reviews keep missing

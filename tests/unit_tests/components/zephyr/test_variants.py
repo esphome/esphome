@@ -1,6 +1,7 @@
 """Tests for the shared Zephyr variant code."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from importlib import import_module
 import logging
 import pkgutil
@@ -10,11 +11,15 @@ import pytest
 
 from esphome.components.zephyr import (
     zephyr_framework_type,
+    zephyr_manifest,
     zephyr_set_core_data,
     zephyr_variant,
-    zephyr_variant_family,
+    zephyr_variant_family_module,
+    zephyr_variant_family_name,
+    zephyr_variant_name,
 )
 from esphome.components.zephyr.const import KEY_BOOTLOADER
+from esphome.components.zephyr.framework_helpers import FrameworkSource
 from esphome.components.zephyr.variants import (
     ZEPHYR_MAINLINE,
     ZephyrManifest,
@@ -41,6 +46,13 @@ from esphome.core import CORE
 
 _MANIFEST: ZephyrManifest = ZephyrManifest(
     framework_type="zephyr",
+    source=FrameworkSource(
+        name="Zephyr",
+        url="https://example.com/zephyr",
+        optional=("hal_.*",),
+        required=frozenset(),
+    ),
+    workspace_prefix="zephyr",
     default_version="4.5.0",
     min_version=cv.Version(4, 4, 0),
 )
@@ -51,6 +63,13 @@ _VARIANT: ZephyrVariant = ZephyrVariant(
 )
 _VENDOR_MANIFEST: ZephyrManifest = ZephyrManifest(
     framework_type="vendor",
+    source=FrameworkSource(
+        name="Vendor",
+        url="https://example.com/vendor",
+        optional=(),
+        required=frozenset(),
+    ),
+    workspace_prefix="vendor",
     default_version="2.0.0",
     min_version=cv.Version(2, 0, 0),
 )
@@ -124,10 +143,8 @@ def test_version_below_the_minimum_is_rejected(version: str) -> None:
 
 
 def test_release_meets_a_prerelease_minimum() -> None:
-    manifest = ZephyrManifest(
-        framework_type="zephyr",
-        default_version="4.5.0",
-        min_version=cv.Version(4, 5, 0, "rc2"),
+    manifest = replace(
+        _MANIFEST, default_version="4.5.0", min_version=cv.Version(4, 5, 0, "rc2")
     )
     variant = ZephyrVariant(name="chip1", manifest=manifest)
     for version in ("4.5.0", "4.5.0-rc10"):
@@ -147,37 +164,47 @@ def test_set_variant_core_data(
     resolved = ZephyrVariantResolved(variant, manifest, cv.Version(4, 5, 0))
     set_variant_core_data(resolved, config, bootloader="mcuboot")
 
-    assert zephyr_variant() == "chip1"
-    assert zephyr_variant_family() == family
+    assert zephyr_variant_name() == "chip1"
+    assert zephyr_variant_family_name() == family
     assert zephyr_framework_type() == manifest.framework_type
+    assert zephyr_manifest() is manifest
+    assert zephyr_variant() is variant
+    assert zephyr_variant_family_module() is variant.family_module
     assert CORE.data["zephyr"][CONF_BOARD] == "chip1_dk"
     assert CORE.data["zephyr"][KEY_BOOTLOADER] == "mcuboot"
     assert CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] == "zephyr"
     assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
 
 
+_LOOKUPS: tuple[Callable[[], object], ...] = (
+    zephyr_variant_name,
+    zephyr_variant_family_name,
+    zephyr_framework_type,
+    zephyr_manifest,
+    zephyr_variant,
+    zephyr_variant_family_module,
+)
+
+
 def test_no_variant_on_nrf52_or_other_platforms() -> None:
     """nrf52 sets up Zephyr data without a variant; other platforms have none."""
-    lookups = (zephyr_variant, zephyr_variant_family, zephyr_framework_type)
     CORE.data[KEY_CORE] = {
         KEY_TARGET_PLATFORM: PLATFORM_ESP32,
         KEY_TARGET_FRAMEWORK: "esp-idf",
     }
-    assert [lookup() for lookup in lookups] == [None, None, None]
+    assert [lookup() for lookup in _LOOKUPS] == [None] * len(_LOOKUPS)
     CORE.data[KEY_CORE] = {
         KEY_TARGET_PLATFORM: PLATFORM_NRF52,
         KEY_TARGET_FRAMEWORK: "zephyr",
     }
     zephyr_set_core_data(_config())
-    assert [lookup() for lookup in lookups] == [None, None, None]
+    assert [lookup() for lookup in _LOOKUPS] == [None] * len(_LOOKUPS)
 
 
 @pytest.mark.parametrize("platform", [None, PLATFORM_ESP32, PLATFORM_STM32])
-@pytest.mark.parametrize(
-    "lookup", [zephyr_variant, zephyr_variant_family, zephyr_framework_type]
-)
+@pytest.mark.parametrize("lookup", _LOOKUPS)
 def test_variant_read_before_the_platform_schema_is_rejected(
-    lookup: Callable[[], str | None], platform: str | None
+    lookup: Callable[[], object], platform: str | None
 ) -> None:
     """Until the platform schema sets the target framework, even esp32 may be Zephyr."""
     CORE.data[KEY_CORE] = {} if platform is None else {KEY_TARGET_PLATFORM: platform}
@@ -185,11 +212,9 @@ def test_variant_read_before_the_platform_schema_is_rejected(
         lookup()
 
 
-@pytest.mark.parametrize(
-    "lookup", [zephyr_variant, zephyr_variant_family, zephyr_framework_type]
-)
+@pytest.mark.parametrize("lookup", _LOOKUPS)
 def test_variant_read_on_zephyr_without_zephyr_data_is_rejected(
-    lookup: Callable[[], str | None],
+    lookup: Callable[[], object],
 ) -> None:
     CORE.data[KEY_CORE] = {
         KEY_TARGET_PLATFORM: PLATFORM_STM32,
