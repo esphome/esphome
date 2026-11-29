@@ -655,10 +655,11 @@ def _validate_idf_version(config: ConfigType) -> ConfigType:
     if (
         CORE.is_esp32
         and not config.get(CONF_IDF_SEND_ASYNC)
-        and idf_version() < cv.Version(5, 5, 1)
+        and (version := idf_version()) < cv.Version(5, 5, 1)
     ):
         raise cv.Invalid(
-            f"MQTT needs ESP-IDF 5.5.1 or later, or '{CONF_IDF_SEND_ASYNC}: true'"
+            f"MQTT needs ESP-IDF 5.5.1 or later (Arduino 3.3.1 or later), got "
+            f"ESP-IDF {version}; or set '{CONF_IDF_SEND_ASYNC}: true'"
         )
     return config
 

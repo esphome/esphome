@@ -362,6 +362,8 @@ class MQTTComponent : public Component {
 
   /// Internal method to start sending discovery info, this will call send_discovery().
   bool send_discovery_();
+  /// Marks the state for a resend and returns true when the link is too busy to publish now.
+  bool defer_if_busy_();
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)

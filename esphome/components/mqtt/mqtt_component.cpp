@@ -151,12 +151,11 @@ bool MQTTComponent::publish(const std::string &topic, const char *payload, size_
 bool MQTTComponent::publish(const char *topic, const char *payload, size_t payload_length) {
   if (topic[0] == '\0')
     return false;
-  if (!global_mqtt_client->can_publish()) {
-    // Sent again with the current state once the link can take it
-    this->resend_state_ = true;
-    return false;
-  }
-  return global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_);
+  if (global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_))
+    return true;
+  // The client skips a busy link before sending, or it filled during the send
+  this->defer_if_busy_();
+  return false;
 }
 
 bool MQTTComponent::publish(const char *topic, const char *payload) {
@@ -189,11 +188,13 @@ bool MQTTComponent::publish_float_(StringRef topic, float value, int8_t accuracy
 bool MQTTComponent::publish_json(const char *topic, json::JsonBuildRef f) {
   if (topic[0] == '\0')
     return false;
-  if (!global_mqtt_client->can_publish()) {
-    this->resend_state_ = true;
+  // Checked first so the JSON is not built only to be dropped
+  if (this->defer_if_busy_())
     return false;
-  }
-  return global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_);
+  if (global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_))
+    return true;
+  this->defer_if_busy_();
+  return false;
 }
 
 bool MQTTComponent::send_discovery_() {
@@ -415,6 +416,13 @@ void MQTTComponent::process_resend() {
     if (!this->send_initial_state() && full)
       this->schedule_resend_state();
   }
+}
+bool MQTTComponent::defer_if_busy_() {
+  if (global_mqtt_client->can_publish())
+    return false;
+  // Sent again with the current state once the link can take it
+  this->resend_state_ = true;
+  return true;
 }
 void MQTTComponent::schedule_resend_state() {
   this->resend_discovery_ = true;

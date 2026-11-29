@@ -561,7 +561,7 @@ void MQTTClientComponent::loop() {
           for (MQTTComponent *component : this->children_) {
             if (component->is_resend_pending()) {
               // A busy link ends the pass, so payloads are not rebuilt only to be dropped
-              if (resend_count == 0 && !this->mqtt_backend_.can_publish())
+              if (!this->mqtt_backend_.can_publish())
                 break;
               component->process_resend();
               if (++resend_count >= MAX_RESENDS_PER_LOOP)

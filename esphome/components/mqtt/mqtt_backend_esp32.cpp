@@ -4,6 +4,7 @@
 #ifdef USE_ESP32
 
 #include <algorithm>
+#include <lwip/sockets.h>
 #include <string>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -263,13 +264,13 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
       instance->subacks_.reset();
 #if !defined(USE_MQTT_IDF_ENQUEUE)
       // The task rebuilds its transport list on reconnect, so the handle is only taken while connected
-      instance->transport_handle_.store(instance->find_transport_(), std::memory_order_release);
+      instance->socket_fd_.store(instance->find_socket_(), std::memory_order_release);
 #endif
       instance->task_link_state_.store(LinkState::LINK_STATE_CONNECTED);  // before queueing, see task_link_state_
       break;
 #if !defined(USE_MQTT_IDF_ENQUEUE)
     case MQTT_EVENT_DISCONNECTED:
-      instance->transport_handle_.store(nullptr, std::memory_order_release);
+      instance->socket_fd_.store(-1, std::memory_order_release);
       break;
 #endif
     case MQTT_EVENT_SUBSCRIBED:
@@ -340,19 +341,29 @@ bool MQTTBackendESP32::publish_tracked(const MQTTMessage &message) {
 }
 
 #if !defined(USE_MQTT_IDF_ENQUEUE)
-esp_transport_handle_t MQTTBackendESP32::find_transport_() const {
+int MQTTBackendESP32::find_socket_() const {
   // esp-mqtt's scheme names, indexed by esp_mqtt_transport_t
   static constexpr const char *SCHEMES[] = {nullptr, "mqtt", "mqtts", "ws", "wss"};
   const auto index = static_cast<size_t>(this->mqtt_cfg_.broker.address.transport);
   if (index == 0 || index >= std::size(SCHEMES))
-    return nullptr;
-  return esp_mqtt_client_get_transport(this->handler_.get(), const_cast<char *>(SCHEMES[index]));
+    return -1;
+  esp_transport_handle_t transport =
+      esp_mqtt_client_get_transport(this->handler_.get(), const_cast<char *>(SCHEMES[index]));
+  return transport != nullptr ? esp_transport_get_socket(transport) : -1;
 }
 
 bool MQTTBackendESP32::can_publish() const {
-  esp_transport_handle_t transport = this->transport_handle_.load(std::memory_order_acquire);
-  // 0 means the socket would block; an error is left for esp-mqtt to handle
-  return transport != nullptr && esp_transport_poll_write(transport, 0) != 0;
+  // A copy of the descriptor: the transport's own field turns -1 while the MQTT task closes it
+  const int fd = this->socket_fd_.load(std::memory_order_acquire);
+  if (fd < 0)
+    return false;
+  fd_set writeset;
+  FD_ZERO(&writeset);
+  FD_SET(fd, &writeset);
+  struct timeval timeout{};
+  // 0 means it would block, an error is left to esp-mqtt; lwip_select skips the VFS layer,
+  // which allocates on every call when VFS select is enabled
+  return lwip_select(fd + 1, nullptr, &writeset, nullptr, &timeout) != 0;
 }
 #endif
 

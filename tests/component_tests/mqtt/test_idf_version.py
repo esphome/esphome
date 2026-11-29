@@ -23,4 +23,6 @@ def test_sync_publish_needs_idf_5_5_1(
     CORE.config_path = component_config_path(config_file)
 
     assert (read_config({}) is None) is rejected
-    assert ("MQTT needs ESP-IDF 5.5.1 or later" in capsys.readouterr().out) is rejected
+    out = capsys.readouterr().out
+    assert ("MQTT needs ESP-IDF 5.5.1 or later" in out) is rejected
+    assert ("got ESP-IDF 5.4.2" in out) is rejected
