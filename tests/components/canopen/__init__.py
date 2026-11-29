@@ -1,6 +1,8 @@
 # required for cpp unit testing.
 import esphome.codegen as cg
 from esphome.components.canopen import (
+    _enable_pdo,
+    _pdo_build_flag,
     add_canopennode_library,
     enable_nmt_master,
     enable_node_monitor,
@@ -19,12 +21,18 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         enable_sdo_client()
         enable_nmt_master()
         enable_node_monitor()
+        # the gtests give each hub its PDO table themselves (TestHub::reserve_pdos())
+        _enable_pdo(storage=True)
+        # both directions; a firmware build emits this from its hubs' PDOs in the FINAL job
+        cg.add_build_flag(_pdo_build_flag(rpdos=True, tpdos=True))
         # the C++ unit test build has no hub config to count heartbeat clients from
         cg.add_define("ESPHOME_CANOPEN_HEARTBEAT_CLIENTS", 4)
         cg.add_define("USE_CANOPEN_HEARTBEAT")
         cg.add_define("USE_CANOPEN_EMCY")
         # loopback_test.cpp: nodes on one canbus
         cg.add_define("USE_CANOPEN_LOCAL_NODES")
+        # the tests set handlers (canopen.request_od(handlers=...))
+        cg.add_define("USE_CANOPEN_OD_HANDLERS")
 
     manifest.enable_codegen()
     manifest.to_code = to_code_testing

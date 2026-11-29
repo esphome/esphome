@@ -72,12 +72,13 @@ performance nit, because it fragments a small shared heap. Flag:
   literal already lives in flash).
 - `std::string` / `std::to_string` / string-returning helpers on hot paths where
   a buffer or view API exists.
-- A `set_timeout` / `set_interval` / `defer` lambda whose captures exceed 8 bytes
-  on 32-bit or are not trivially copyable (`this` plus two 4-byte values, `this`
-  plus a member function pointer, a `std::string`, a `std::function`):
-  `std::function` then heap-allocates each time it is scheduled. Flag it on
-  retries, re-armed timeouts and hot-path `defer`; a `set_interval` set up once
-  in `setup()` is a single allocation. `[this]` plus one 4-byte value fits.
+- A `set_timeout` / `set_interval` / `defer` lambda whose captures exceed 12
+  bytes on 32-bit (e.g. `this` plus three 4-byte values), are not trivially
+  copyable (a `std::string`, a `std::function`) or hold a `double` or 64-bit
+  integer: it is then moved into a heap box each time it is scheduled. Flag it
+  on retries, re-armed timeouts and hot-path `defer`; a `set_interval` set up
+  once in `setup()` is a single allocation. `[this]` plus two 4-byte values, or
+  plus a member function pointer, fits.
 
 ## C++ conventions
 
@@ -152,6 +153,7 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | `remote_base` protocol whose data is plain fields, with hand-written binary sensor and action registration | `register_simple_protocol(name, protocol, schema, *fields)` |
 | buffer sized from the config and allocated in `setup()` | `cg.static_buffer` (`component-codegen` skill) |
 | hub keeping a list of child objects that each take a value, or per-child listener classes | `cg.HubFunction` publishers (`component-codegen` skill) |
+| `fv.full_config.get()` or `CORE.config` read of another component's keys (`[CONF_LOGGER][CONF_HARDWARE_UART]`) | that component's helper, or a new one added to it: `logger.serial_hardware_uart()` / `logger.configured_hardware_uart()` in final validation, `network.configured_interfaces()` / `debug_scheduler_enabled()` in `to_code`; hardware is claimed through its owner (`use_timer1()`, `zephyr_claim_cdc_acm()`), and `socket.consume_sockets()` adds up a count |
 
 
 ## Cleanups automated reviews keep missing
