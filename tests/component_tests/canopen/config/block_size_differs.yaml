@@ -11,12 +11,6 @@ canbus:
     bit_rate: 125kbps
     tx_pin: GPIO4
     rx_pin: GPIO5
-  - platform: esp32_can
-    id: can_bus_2
-    can_id: 0
-    bit_rate: 125kbps
-    tx_pin: GPIO16
-    rx_pin: GPIO17
 
 canopen:
   - id: node_a
@@ -27,10 +21,3 @@ canopen:
     canbus_id: can_bus
     node_id: 0x11
     sdo_block_size: 32
-  - id: node_c
-    canbus_id: can_bus
-    node_id: 0x12
-  # another bus: the same id is fine, no loopback
-  - id: node_d
-    canbus_id: can_bus_2
-    node_id: 0x10

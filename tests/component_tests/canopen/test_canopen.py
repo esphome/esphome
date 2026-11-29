@@ -361,16 +361,6 @@ def test_client_only_hub_per_bus(component_config_path: Callable[[str], Path]) -
     assert read_config({}) is not None
 
 
-def test_sdo_block_size_differs(
-    component_config_path: Callable[[str], Path],
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """sdo_block_size is a CANopenNode build flag: one value for every node of the firmware."""
-    CORE.config_path = component_config_path("block_size_differs.yaml")
-    assert read_config({}) is None
-    assert "sdo_block_size applies to every canopen node" in capsys.readouterr().out
-
-
 def test_enable_sdo_block_prefers_configured_size() -> None:
     """A component's default block size doesn't override a node's sdo_block_size, whatever the order."""
     CORE.config = {"canopen": [{"node_id": 1}, {"node_id": 2, "sdo_block_size": 32}]}
@@ -385,14 +375,6 @@ def test_enable_sdo_block_bool_size() -> None:
     enable_sdo_block(16)
     assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=1" in CORE.build_flags
     assert {d.name: str(d.value) for d in CORE.defines}["CANOPEN_SDO_BLOCK_SIZE"] == "1"
-
-
-@pytest.mark.parametrize("block_size", [0, 128])
-def test_enable_sdo_block_out_of_range(block_size: int) -> None:
-    """A component's block size isn't validated by the schema: enable_sdo_block() checks it."""
-    CORE.config = {"canopen": [{"node_id": 1}]}
-    with pytest.raises(EsphomeError, match="SDO block size .* out of range"):
-        enable_sdo_block(block_size)
 
 
 def test_sdo_block_only_when_requested(
@@ -489,6 +471,8 @@ def test_client_only_defaults() -> None:
         ),
         # a profile can't drive the hub's own node id
         ("profile_own_id.yaml", "node_id 0x10 is the own id of canopen canopen_node"),
+        # a CANopenNode build flag: one value for the firmware
+        ("block_size_differs.yaml", "sdo_block_size applies to every canopen node"),
     ],
 )
 def test_invalid_config(

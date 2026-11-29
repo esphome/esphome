@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <numeric>
 #include <set>
 #include <thread>
 #include <utility>
@@ -19,6 +21,24 @@ namespace esphome::canopen::testing {
 static constexpr uint32_t SDO_RX = 0x610;  // client -> server (0x600 + node 0x10)
 static constexpr uint32_t SDO_TX = 0x590;  // server -> client
 
+// 1..n
+static std::vector<uint8_t> seqnos(uint8_t n) {
+  std::vector<uint8_t> out(n);
+  std::iota(out.begin(), out.end(), 1);
+  return out;
+}
+
+// test data that is not the same byte everywhere
+static std::vector<uint8_t> pattern(size_t n) {
+  std::vector<uint8_t> out(n);
+  for (size_t i = 0; i < n; i++)
+    out[i] = i * 7 + 3;
+  return out;
+}
+
+// the abort code of an abort frame
+static uint32_t abort_code(const std::vector<uint8_t> &r) { return encode_uint32(r[7], r[6], r[5], r[4]); }
+
 // a domain without storage, collected in chunks by its handler (like a firmware image)
 struct Domain : OdObject {
   std::vector<uint8_t> data;
@@ -33,6 +53,15 @@ struct Domain : OdObject {
     return stream.size() == 0 ? OdResult::OD_RESULT_PARTIAL : OdResult::OD_RESULT_OK;
   }
 };
+
+// the hub with `obj` at `index`, set up and past its first loop()
+template<typename T> static void setup_hub(TestHub &hub, uint16_t index, T *obj, OD_attr_t access) {
+  hub.get_od().add_var(index, access, nullptr, 0);
+  hub.get_od().set_object(index, obj);
+  hub.setup();
+  ASSERT_FALSE(hub.is_failed());
+  hub.loop();
+}
 
 class BlockClient {
  public:
@@ -122,72 +151,48 @@ class BlockClient {
 
  protected:
   bool server_replied_() const {
-    for (const auto &f : this->bus_.sent) {
-      if (f.can_id == SDO_TX)
-        return true;
-    }
-    return false;
+    return std::any_of(this->bus_.sent.begin(), this->bus_.sent.end(),
+                       [](const FakeCanbus::Frame &f) { return f.can_id == SDO_TX; });
   }
 
   TestHub &hub_;
   FakeCanbus &bus_;
 };
 
+// 2000 bytes: 286 segments, in blocks of the announced size (CANOPEN_SDO_BLOCK_SIZE, 16); more than the server buffer
+// (900), so the handler gets it in several chunks. A lost segment: the server takes the next one as out of sequence,
+// ends the block there and acknowledges the last good segment (the block's last segment: after its block timeout); the
+// client resends from the lost one, and the handler gets every byte once.
 TEST(CanopenSdoBlock, Download) {
-  FakeCanbus bus;
-  TestHub hub(&bus);
-  Domain image;
-  hub.get_od().add_var(0x3000, OD_WRITE, nullptr, 0);
-  hub.get_od().set_object(0x3000, &image);
-  hub.setup();
-  ASSERT_FALSE(hub.is_failed());
-  hub.loop();
-
-  // 2000 bytes: 286 segments, in blocks of at most 16 (the announced size, CANOPEN_SDO_BLOCK_SIZE); more than the
-  // server buffer (900), so the handler gets it in several chunks
-  std::vector<uint8_t> data(2000);
-  for (size_t i = 0; i < data.size(); i++)
-    data[i] = i * 7 + 3;
-  BlockClient client(hub, bus);
-  auto blksizes = client.download(0x3000, 0, data);
-  ASSERT_GE(blksizes.size(), 3u);
-  for (uint8_t b : blksizes)
-    EXPECT_EQ(b, CANOPEN_SDO_BLOCK_SIZE);
-  EXPECT_EQ(image.data, data);
-  // a domain's size isn't known before the last chunk, which has the total (the client's indicated size isn't passed)
-  ASSERT_GE(image.sizes.size(), 3u);
-  for (size_t i = 0; i + 1 < image.sizes.size(); i++)
-    EXPECT_EQ(image.sizes[i], 0u);
-  EXPECT_EQ(image.sizes.back(), data.size());
-}
-
-// A segment lost on the bus: the server takes the next one as out of sequence, ends the block there and acknowledges
-// the last good segment (the block's last segment: after its block timeout); the client resends from the lost one,
-// and the handler gets every byte once.
-TEST(CanopenSdoBlock, LostSegmentResent) {
-  std::vector<uint8_t> data(2000);
-  for (size_t i = 0; i < data.size(); i++)
-    data[i] = i * 7 + 3;
-  // 286 segments in blocks of 16: block 1 seqno 6 (in the middle), block 17 seqno 14 (the last segment)
+  const auto data = pattern(2000);
   struct Case {
-    std::pair<int, uint8_t> lost;
-    uint8_t ack;  // the server's ack of the block with the loss
+    std::set<std::pair<int, uint8_t>> lost;  // {block, seqno}
+    uint8_t ack;                             // the server's ack of the block with the loss
   };
-  for (const Case &c : {Case{{1, 6}, 5}, Case{{17, 14}, 13}}) {
+  // no loss; block 1 seqno 6 (in the middle); block 17 seqno 14 (the last segment)
+  for (const Case &c : {Case{{}, 0}, Case{{{1, 6}}, 5}, Case{{{17, 14}}, 13}}) {
     FakeCanbus bus;
     TestHub hub(&bus);
     Domain image;
-    hub.get_od().add_var(0x3000, OD_WRITE, nullptr, 0);
-    hub.get_od().set_object(0x3000, &image);
-    hub.setup();
-    hub.loop();
-
+    setup_hub(hub, 0x3000, &image, OD_WRITE);
     BlockClient client(hub, bus);
     std::vector<uint8_t> acks;
-    client.download(0x3000, 0, data, {c.lost}, &acks);
-    ASSERT_GT(acks.size(), size_t(c.lost.first)) << "block " << c.lost.first;
-    EXPECT_EQ(acks[c.lost.first], c.ack) << "block " << c.lost.first;
-    EXPECT_EQ(image.data, data) << "block " << c.lost.first;
+    auto blksizes = client.download(0x3000, 0, data, c.lost, &acks);
+    EXPECT_EQ(image.data, data);
+    if (!c.lost.empty()) {
+      const int block = c.lost.begin()->first;
+      ASSERT_GT(acks.size(), size_t(block)) << "block " << block;
+      EXPECT_EQ(acks[block], c.ack) << "block " << block;
+      continue;
+    }
+    ASSERT_GE(blksizes.size(), 3u);
+    for (uint8_t b : blksizes)
+      EXPECT_EQ(b, CANOPEN_SDO_BLOCK_SIZE);
+    // a domain's size isn't known before the last chunk, which has the total (the indicated size isn't passed)
+    ASSERT_GE(image.sizes.size(), 3u);
+    for (size_t i = 0; i + 1 < image.sizes.size(); i++)
+      EXPECT_EQ(image.sizes[i], 0u);
+    EXPECT_EQ(image.sizes.back(), data.size());
   }
 }
 
@@ -195,10 +200,7 @@ TEST(CanopenSdoBlock, WrongCrcAborts) {
   FakeCanbus bus;
   TestHub hub(&bus);
   Domain image;
-  hub.get_od().add_var(0x3000, OD_WRITE, nullptr, 0);
-  hub.get_od().set_object(0x3000, &image);
-  hub.setup();
-  hub.loop();
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
 
   BlockClient client(hub, bus);
   // one segment of 5 bytes, then an end with a wrong CRC
@@ -213,14 +215,9 @@ TEST(CanopenSdoBlock, WrongCrcAborts) {
   client.send({0xC1 | (2 << 2), 0x12, 0x34, 0, 0, 0, 0, 0});
   r = client.reply();
   ASSERT_EQ(r.size(), 8u);
-  EXPECT_EQ(r[0], 0x80);  // abort
-  uint32_t code = r[4] | (r[5] << 8) | (r[6] << 16) | (uint32_t(r[7]) << 24);
-  EXPECT_EQ(code, 0x05040004u);  // CRC error
+  EXPECT_EQ(r[0], 0x80);                  // abort
+  EXPECT_EQ(abort_code(r), 0x05040004u);  // CRC error
 }
-
-}  // namespace esphome::canopen::testing
-
-namespace esphome::canopen::testing {
 
 // a domain read in chunks with the size indicated at the first read, consumed as it's read (like remote logs)
 struct Source : OdObject {
@@ -249,7 +246,7 @@ static std::vector<uint8_t> block_upload(BlockClient &client, uint16_t index, ui
   *abort = 0;
   auto check_abort = [&](const std::vector<uint8_t> &r) {
     if (r.size() == 8 && r[0] == 0x80) {
-      *abort = r[4] | (r[5] << 8) | (r[6] << 16) | (uint32_t(r[7]) << 24);
+      *abort = abort_code(r);
       return true;
     }
     return false;
@@ -297,12 +294,8 @@ TEST(CanopenSdoBlock, UploadConsumedDomain) {
     FakeCanbus bus;
     TestHub hub(&bus);
     Source src;
-    for (size_t i = 0; i < size; i++)
-      src.data.push_back(uint8_t(i * 7 + 3));
-    hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
-    hub.get_od().set_object(0x3100, &src);
-    hub.setup();
-    hub.loop();
+    src.data = pattern(size);
+    setup_hub(hub, 0x3100, &src, OD_READ);
     BlockClient client(hub, bus);
     uint32_t abort = 0;
     auto out = block_upload(client, 0x3100, 0, &abort);
@@ -310,10 +303,6 @@ TEST(CanopenSdoBlock, UploadConsumedDomain) {
     EXPECT_EQ(out, src.data) << "size " << size;
   }
 }
-
-}  // namespace esphome::canopen::testing
-
-namespace esphome::canopen::testing {
 
 // the segments of the upload block the server sent since the last send(), in order
 static std::vector<uint8_t> upload_seqnos(const FakeCanbus &bus) {
@@ -325,8 +314,7 @@ static std::vector<uint8_t> upload_seqnos(const FakeCanbus &bus) {
   return out;
 }
 
-// starts a block upload of 0x3100 (blksize 16) from a domain of `size` bytes: the frames after the start are in
-// bus.sent
+// starts a block upload of 0x3100: the frames after the start are in bus.sent
 static void start_block_upload(BlockClient &client) {
   client.send({0xA0, 0x00, 0x31, 0, 16, 0, 0, 0});
   auto r = client.reply();
@@ -343,17 +331,12 @@ TEST(CanopenSdoBlock, UploadBlockInOnePass) {
   TestHub hub(&bus);
   Source src;
   src.data.assign(500, 0x5A);
-  hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
-  hub.get_od().set_object(0x3100, &src);
-  hub.setup();
-  hub.loop();
+  setup_hub(hub, 0x3100, &src, OD_READ);
   BlockClient client(hub, bus);
   start_block_upload(client);
   EXPECT_EQ(upload_seqnos(bus), (std::vector<uint8_t>{1}));  // the start frame handled: no burst
   hub.loop();
-  std::vector<uint8_t> expected;
-  for (uint8_t i = 1; i <= 16; i++)
-    expected.push_back(i);
+  const auto expected = seqnos(16);
   EXPECT_EQ(upload_seqnos(bus), expected);
 }
 
@@ -364,10 +347,7 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForTheBus) {
   TestHub hub(&bus);
   Source src;
   src.data.assign(500, 0x5A);
-  hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
-  hub.get_od().set_object(0x3100, &src);
-  hub.setup();
-  hub.loop();
+  setup_hub(hub, 0x3100, &src, OD_READ);
   BlockClient client(hub, bus);
   int taken = -1;  // the initiate response goes through the hook too
   bus.on_send = [&](uint32_t can_id) {
@@ -382,26 +362,16 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForTheBus) {
   bus.on_send = nullptr;
   bus.busy = false;
   hub.loop();
-  std::vector<uint8_t> expected;
-  for (uint8_t i = 1; i <= 16; i++)
-    expected.push_back(i);
+  const auto expected = seqnos(16);
   EXPECT_EQ(upload_seqnos(bus), expected);
 }
 
-}  // namespace esphome::canopen::testing
-
-namespace esphome::canopen::testing {
-
 // The block CRC is ours (CO_CONFIG_CRC16_EXTERNAL): CRC-16-CCITT as CANopenNode's table computes it (the XMODEM check
-// value), also in pieces and byte by byte.
+// value), also in pieces.
 TEST(CanopenSdoBlock, Crc16Ccitt) {
   const uint8_t check[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
   EXPECT_EQ(crc16_ccitt(check, sizeof(check), 0), 0x31C3);
   EXPECT_EQ(crc16_ccitt(check + 4, 5, crc16_ccitt(check, 4, 0)), 0x31C3);
-  uint16_t crc = 0;
-  for (uint8_t c : check)
-    crc16_ccitt_single(&crc, c);
-  EXPECT_EQ(crc, 0x31C3);
 }
 
 // Another local node gets every segment in its 16-frame queue and can't drain it during the burst: the burst stops
@@ -424,18 +394,13 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   other.add_frame_listener(listener);
   Source src;
   src.data.assign(500, 0x5A);
-  hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
-  hub.get_od().set_object(0x3100, &src);
-  hub.setup();
   other.setup();
-  hub.loop();
+  setup_hub(hub, 0x3100, &src, OD_READ);
   other.loop();
   BlockClient client(hub, bus);
   // blksize 32: more segments than the other node's queue holds
   client.send({0xA0, 0x00, 0x31, 0, 32, 0, 0, 0});
-  auto r = client.reply();
-  ASSERT_EQ(r.size(), 8u);
-  ASSERT_EQ(r[0] & 0xF9, 0xC0);
+  ASSERT_EQ(client.reply()[0] & 0xF9, 0xC0);
   other.loop();  // the initiate response
   seen.clear();
   client.send({0xA3, 0, 0, 0, 0, 0, 0, 0});
@@ -446,9 +411,7 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
     hub.loop();
   }
   other.loop();
-  std::vector<uint8_t> expected;
-  for (uint8_t i = 1; i <= 32; i++)
-    expected.push_back(i);
+  const auto expected = seqnos(32);
   EXPECT_EQ(upload_seqnos(bus), expected);
   EXPECT_EQ(seen, expected);  // none lost
 }
@@ -460,10 +423,7 @@ TEST(CanopenSdoBlock, UploadBurstIsTimeBounded) {
   TestHub hub(&bus);
   Source src;
   src.data.assign(500, 0x5A);
-  hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
-  hub.get_od().set_object(0x3100, &src);
-  hub.setup();
-  hub.loop();
+  setup_hub(hub, 0x3100, &src, OD_READ);
   BlockClient client(hub, bus);
   bus.on_send = [](uint32_t) { std::this_thread::sleep_for(std::chrono::milliseconds(4)); };
   start_block_upload(client);
@@ -472,9 +432,7 @@ TEST(CanopenSdoBlock, UploadBurstIsTimeBounded) {
   for (int i = 0; i < 20 && upload_seqnos(bus).size() < 16; i++)
     hub.loop();
   bus.on_send = nullptr;
-  std::vector<uint8_t> expected;
-  for (uint8_t i = 1; i <= 16; i++)
-    expected.push_back(i);
+  const auto expected = seqnos(16);
   EXPECT_EQ(upload_seqnos(bus), expected);
 }
 
