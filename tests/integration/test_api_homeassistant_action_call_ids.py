@@ -3,7 +3,7 @@
 Each action that waits for a response must get a call id no other action uses,
 an action dropped before the client subscribed must run on_error and leave no
 callback behind,
-and callbacks a disconnected client never answered must be freed.
+and calls a disconnected client never answered must run on_error and be freed.
 """
 
 from __future__ import annotations
@@ -65,6 +65,7 @@ async def test_api_homeassistant_action_call_ids(
             unanswered_id = await asyncio.wait_for(calls.get(), timeout=5.0)
 
         await waiter.wait_for("Client disconnected", timeout=5.0)
+        await waiter.wait_for("Button action failed: Disconnected", timeout=5.0)
 
         async with api_client_connected() as client:
             await waiter.wait_count(CONNECTED_DROPPED, 2, timeout=5.0)
@@ -82,6 +83,7 @@ async def test_api_homeassistant_action_call_ids(
             client.send_homeassistant_action_response(
                 call_id=call_id, success=False, error_message="failed"
             )
-            await waiter.wait_for("Button action failed", timeout=5.0)
+            await waiter.wait_for("Button action failed: failed", timeout=5.0)
             assert waiter.count(BUTTON_OK) == 1
+            assert waiter.count("Button action failed") == 2
             assert waiter.count("Connected action") == 2

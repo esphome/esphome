@@ -30,4 +30,6 @@ button:
           on_success:
             - logger.log: "Button action succeeded"
           on_error:
-            - logger.log: "Button action failed"
+            - logger.log:
+                format: "Button action failed: %s"
+                args: [error.c_str()]

@@ -291,12 +291,18 @@ void APIServer::remove_client_(uint8_t client_index) {
   this->clients_[last_index].reset();
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-  // No client is left that could answer the pending action calls
+  // No client is left that could answer the pending action calls, so they fail
   bool has_subscriber = false;
   for (auto &other : this->active_clients())
     has_subscriber |= other->flags_.service_call_subscription;
-  if (!has_subscriber)
+  if (!has_subscriber && !this->action_response_callbacks_.empty()) {
+    // Moved out first: an on_error automation may start another action
+    auto pending = std::move(this->action_response_callbacks_);
     this->action_response_callbacks_.clear();
+    const ActionResponse response(false, StringRef("Disconnected"));
+    for (auto &item : pending)
+      item.callback(response);
+  }
 #endif
 
   // Last client disconnected - set warning and start tracking for reboot timeout
