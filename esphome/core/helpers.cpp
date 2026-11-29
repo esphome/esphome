@@ -54,23 +54,25 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,
-                                                       0xc601, 0x06c0, 0x0780, 0xc741, 0x0500, 0xc5c1, 0xc481, 0x0440};
-static const uint16_t CRC16_A001_LE_LUT_H[] PROGMEM = {0x0000, 0xcc01, 0xd801, 0x1400, 0xf001, 0x3c00, 0x2800, 0xe401,
-                                                       0xa001, 0x6c00, 0x7800, 0xb401, 0x5000, 0x9c01, 0x8801, 0x4400};
+// Nybble tables for CRC16: the low half of each entry is indexed by the low nybble, the high half by the high
+// nybble. 32-bit entries, as 32-bit loads from flash are safe on ESP8266.
+static constexpr uint32_t CRC16_A001_LE_LUT[16] PROGMEM = {
+    0x00000000, 0xcc01c0c1, 0xd801c181, 0x14000140, 0xf001c301, 0x3c0003c0, 0x28000280, 0xe401c241,
+    0xa001c601, 0x6c0006c0, 0x78000780, 0xb401c741, 0x50000500, 0x9c01c5c1, 0x8801c481, 0x44000440,
+};
 
 #ifndef USE_ESP32
-static const uint16_t CRC16_8408_LE_LUT_L[] PROGMEM = {0x0000, 0x1189, 0x2312, 0x329b, 0x4624, 0x57ad, 0x6536, 0x74bf,
-                                                       0x8c48, 0x9dc1, 0xaf5a, 0xbed3, 0xca6c, 0xdbe5, 0xe97e, 0xf8f7};
-static const uint16_t CRC16_8408_LE_LUT_H[] PROGMEM = {0x0000, 0x1081, 0x2102, 0x3183, 0x4204, 0x5285, 0x6306, 0x7387,
-                                                       0x8408, 0x9489, 0xa50a, 0xb58b, 0xc60c, 0xd68d, 0xe70e, 0xf78f};
+static constexpr uint32_t CRC16_8408_LE_LUT[16] PROGMEM = {
+    0x00000000, 0x10811189, 0x21022312, 0x3183329b, 0x42044624, 0x528557ad, 0x63066536, 0x738774bf,
+    0x84088c48, 0x94899dc1, 0xa50aaf5a, 0xb58bbed3, 0xc60cca6c, 0xd68ddbe5, 0xe70ee97e, 0xf78ff8f7,
+};
 #endif
 
 #ifndef USE_ESP32
-static const uint16_t CRC16_1021_BE_LUT_L[] PROGMEM = {0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50a5, 0x60c6, 0x70e7,
-                                                       0x8108, 0x9129, 0xa14a, 0xb16b, 0xc18c, 0xd1ad, 0xe1ce, 0xf1ef};
-static const uint16_t CRC16_1021_BE_LUT_H[] PROGMEM = {0x0000, 0x1231, 0x2462, 0x3653, 0x48c4, 0x5af5, 0x6ca6, 0x7e97,
-                                                       0x9188, 0x83b9, 0xb5ea, 0xa7db, 0xd94c, 0xcb7d, 0xfd2e, 0xef1f};
+static constexpr uint32_t CRC16_1021_BE_LUT[16] PROGMEM = {
+    0x00000000, 0x12311021, 0x24622042, 0x36533063, 0x48c44084, 0x5af550a5, 0x6ca660c6, 0x7e9770e7,
+    0x91888108, 0x83b99129, 0xb5eaa14a, 0xa7dbb16b, 0xd94cc18c, 0xcb7dd1ad, 0xfd2ee1ce, 0xef1ff1ef,
+};
 #endif
 
 #if !defined(USE_ESP32) && !defined(USE_LIBRETINY)
@@ -125,8 +127,7 @@ uint16_t crc16(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t reverse
   if (reverse_poly == 0x8408) {
     while (len--) {
       uint8_t combo = crc ^ (uint8_t) *data++;
-      crc = (crc >> 8) ^ progmem_read_uint16(&CRC16_8408_LE_LUT_L[combo & 0x0F]) ^
-            progmem_read_uint16(&CRC16_8408_LE_LUT_H[combo >> 4]);
+      crc = (crc >> 8) ^ (CRC16_8408_LE_LUT[combo & 0x0F] & 0xFFFF) ^ (CRC16_8408_LE_LUT[combo >> 4] >> 16);
     }
   } else
 #endif
@@ -134,8 +135,7 @@ uint16_t crc16(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t reverse
     if (reverse_poly == 0xa001) {
       while (len--) {
         uint8_t combo = crc ^ (uint8_t) *data++;
-        crc = (crc >> 8) ^ progmem_read_uint16(&CRC16_A001_LE_LUT_L[combo & 0x0F]) ^
-              progmem_read_uint16(&CRC16_A001_LE_LUT_H[combo >> 4]);
+        crc = (crc >> 8) ^ (CRC16_A001_LE_LUT[combo & 0x0F] & 0xFFFF) ^ (CRC16_A001_LE_LUT[combo >> 4] >> 16);
       }
     } else {
       while (len--) {
@@ -167,8 +167,7 @@ uint16_t crc16be(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t poly,
   if (poly == 0x1021) {
     while (len--) {
       uint8_t combo = (crc >> 8) ^ *data++;
-      crc = (crc << 8) ^ progmem_read_uint16(&CRC16_1021_BE_LUT_L[combo & 0x0F]) ^
-            progmem_read_uint16(&CRC16_1021_BE_LUT_H[combo >> 4]);
+      crc = (crc << 8) ^ (CRC16_1021_BE_LUT[combo & 0x0F] & 0xFFFF) ^ (CRC16_1021_BE_LUT[combo >> 4] >> 16);
     }
   } else
 #endif
