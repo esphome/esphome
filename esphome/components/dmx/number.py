@@ -2,8 +2,9 @@ import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
 from esphome.const import CONF_CHANNEL, CONF_CHANNELS, ICON_BRIGHTNESS_5, UNIT_EMPTY
+import esphome.final_validate as fv
 
-from . import CONF_DMX_ID, DMXComponent
+from . import CONF_DMX_ID, CONF_MODE, MODE_RX, MODE_TX, DMXComponent
 
 DEPENDENCIES = ["dmx"]
 
@@ -25,6 +26,21 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
+def _final_validate(config):
+    hub_config = fv.get_declaring_config(config[CONF_DMX_ID])
+
+    if hub_config.get(CONF_MODE, MODE_RX) != MODE_TX:
+        raise cv.Invalid(
+            "dmx number requires hub mode 'tx', not 'rx'",
+            [CONF_DMX_ID],
+        )
+
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def to_code(config):
     parent = await cg.get_variable(config[CONF_DMX_ID])
     numbers = number.sub_numbers(config, parent=parent)
@@ -36,6 +52,7 @@ async def to_code(config):
             channel_config,
             None,
             apply=f"set_slot({channel}, value)",
+            publish="after",
             min_value=0,
             max_value=255,
             step=1,
