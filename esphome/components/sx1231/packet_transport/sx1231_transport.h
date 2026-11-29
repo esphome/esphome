@@ -10,7 +10,7 @@ namespace esphome::sx1231 {
 class SX1231Transport final : public packet_transport::PacketTransport, public Parented<SX1231>, public SX1231Listener {
  public:
   void setup() override;
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override;
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override;
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
  protected:

@@ -55,7 +55,7 @@ void SX1231::write_register_(uint8_t reg, uint8_t value) {
   this->disable();
 }
 
-void SX1231::read_fifo_(std::vector<uint8_t> &packet) {
+void SX1231::read_fifo_(std::span<uint8_t> packet) {
   this->enable();
   this->write_byte(REG_FIFO & 0x7F);
   this->read_array(packet.data(), packet.size());
@@ -94,8 +94,6 @@ void SX1231::setup() {
     this->dio0_pin_->attach_interrupt(&SX1231::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
   }
   this->state_ = RadioState::RADIO_STATE_IDLE;
-  // Sized once so later packet reads do not reallocate
-  this->packet_.reserve(SX1231_MAX_PACKET_SIZE);
   this->set_interval(RX_STALL_CHECK_INTERVAL_MS, [this]() { this->restart_stalled_rx_(); });
 }
 
@@ -314,13 +312,13 @@ bool SX1231::packet_waiting_() {
   return this->applied_.packet_mode && (this->read_register_(REG_IRQ_FLAGS2) & PAYLOAD_READY) != 0;
 }
 
-void SX1231::call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr) {
+void SX1231::call_listeners_(std::span<const uint8_t> packet, float rssi, float snr) {
 #ifdef SX1231_LISTENER_COUNT
   for (auto &listener : this->listeners_) {
     listener->on_packet(packet, rssi, snr);
   }
 #endif
-  this->packet_trigger_.trigger(packet, rssi, snr);
+  this->packet_trigger_.trigger(ByteView(packet.data(), packet.size()), rssi, snr);
 }
 
 void SX1231::loop() {
@@ -347,9 +345,9 @@ void SX1231::receive_() {
     this->write_register_(REG_IRQ_FLAGS2, FIFO_OVERRUN);
     return;
   }
-  this->packet_.resize(payload_length);
-  this->read_fifo_(this->packet_);
-  this->call_listeners_(this->packet_, rssi, NAN);
+  const auto packet = std::span(this->packet_).first(payload_length);
+  this->read_fifo_(packet);
+  this->call_listeners_(packet, rssi, NAN);
 }
 
 // A signal above the RX floor that no sync word follows leaves the receiver waiting, with its gain set for that

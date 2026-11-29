@@ -7,6 +7,8 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#include <array>
+#include <span>
 #include <vector>
 
 namespace esphome::sx1231 {
@@ -34,7 +36,7 @@ class SX1231Listener {
  public:
   // Called from loop() with 1 to SX1231_MAX_PACKET_SIZE bytes, which are only valid until this returns.
   // snr is always NAN.
-  virtual void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) = 0;
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr) = 0;
 };
 
 class SX1231 final : public Component,
@@ -85,7 +87,7 @@ class SX1231 final : public Component,
 #endif
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
-  Trigger<std::vector<uint8_t>, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  protected:
   // Settings as last applied by configure(), used by sends and reception
@@ -110,15 +112,15 @@ class SX1231 final : public Component,
   SX1231Error start_transmit_(const uint8_t *data, size_t len);
   void write_registers_(uint8_t reg, const uint8_t *data, size_t len);
   void write_register16_(uint8_t msb_reg, uint16_t value);
-  void read_fifo_(std::vector<uint8_t> &packet);
+  void read_fifo_(std::span<uint8_t> packet);
   void write_register_(uint8_t reg, uint8_t value);
-  void call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr);
+  void call_listeners_(std::span<const uint8_t> packet, float rssi, float snr);
   uint8_t read_register_(uint8_t reg);
-  Trigger<std::vector<uint8_t>, float, float> packet_trigger_;
+  Trigger<ByteView, float, float> packet_trigger_;
 #ifdef SX1231_LISTENER_COUNT
   StaticVector<SX1231Listener *, SX1231_LISTENER_COUNT> listeners_;
 #endif
-  std::vector<uint8_t> packet_;
+  std::array<uint8_t, SX1231_MAX_PACKET_SIZE> packet_;
   InternalGPIOPin *dio0_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   uint32_t bitrate_;
