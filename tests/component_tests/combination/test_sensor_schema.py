@@ -30,19 +30,12 @@ def test_combination_types_require_at_least_one_source(
         CONFIG_SCHEMA({**config, "sources": []})
 
 
-@pytest.mark.parametrize("weight", [0.0, 1.0, 1.401298464324817e-45, 3.4028235e38])
-def test_weighted_mean_accepts_representable_constant_weights(weight: float) -> None:
+@pytest.mark.parametrize("weight", [0.0, 1.5, Lambda("return 1.0f;")])
+def test_weighted_mean_accepts_weights(weight: float | Lambda) -> None:
     config = WEIGHTED_MEAN_SOURCE_SCHEMA({"source": "source", "weight": weight})
     assert config["weight"] == weight
 
 
-@pytest.mark.parametrize("weight", [1e-50, 1e40, float("inf")])
-def test_weighted_mean_rejects_unrepresentable_constant_weights(weight: float) -> None:
-    with pytest.raises(cv.Invalid, match="C\\+\\+ float"):
-        WEIGHTED_MEAN_SOURCE_SCHEMA({"source": "source", "weight": weight})
-
-
-def test_weighted_mean_accepts_templated_weight() -> None:
-    weight = Lambda("return 1.0f;")
-    config = WEIGHTED_MEAN_SOURCE_SCHEMA({"source": "source", "weight": weight})
-    assert config["weight"] is weight
+def test_weighted_mean_rejects_a_negative_weight() -> None:
+    with pytest.raises(cv.Invalid):
+        WEIGHTED_MEAN_SOURCE_SCHEMA({"source": "source", "weight": -1.0})

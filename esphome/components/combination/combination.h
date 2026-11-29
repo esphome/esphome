@@ -50,23 +50,27 @@ class CombinationOneParameterComponent : public CombinationComponent {
     CombinationOneParameterComponent *parent;
   };
 
-  /// @brief Adds a callback to each source sensor
-  void setup() override;
-
   void set_source_storage(std::span<SensorSource> storage) { this->sensor_sources_.init(storage); }
   void add_source(Sensor *sensor, TemplatableFn<float, float> compute) {
     this->sensor_sources_.push_back({sensor, compute, this});
   }
-
-  /// @brief Computes the combination
-  /// @param value Newest sensor measurement
-  virtual void handle_new_value(float value) = 0;
 
   /// @brief Logs all source sensors' names in sensor_sources_
   void log_source_sensors() override;
 
  protected:
   StaticFixedVector<SensorSource> sensor_sources_;
+};
+
+/// @brief One-parameter operations that recompute from all sources on the next loop after any source updates
+class DeferredOneParameterComponent : public CombinationOneParameterComponent {
+ public:
+  /// @brief Adds a callback to each source sensor
+  void setup() override;
+
+  /// @brief Computes the combination
+  /// @param value Newest sensor measurement
+  virtual void handle_new_value(float value) = 0;
 };
 
 class KalmanCombinationComponent final : public CombinationOneParameterComponent {
@@ -76,7 +80,6 @@ class KalmanCombinationComponent final : public CombinationOneParameterComponent
  public:
   void dump_config() override;
   void setup() override;
-  void handle_new_value(float value) override;
 
   void set_process_std_dev(float process_std_dev) {
     this->update_variance_value_ = process_std_dev * process_std_dev * 0.001f;
@@ -96,14 +99,14 @@ class KalmanCombinationComponent final : public CombinationOneParameterComponent
   float variance_{INFINITY};
 };
 
-class LinearCombinationComponent final : public CombinationOneParameterComponent {
+class LinearCombinationComponent final : public DeferredOneParameterComponent {
  public:
   void dump_config() override { this->log_config_(LOG_STR("linear")); }
 
   void handle_new_value(float value) override;
 };
 
-class WeightedMeanCombinationComponent final : public CombinationOneParameterComponent {
+class WeightedMeanCombinationComponent final : public DeferredOneParameterComponent {
  public:
   void dump_config() override { this->log_config_(LOG_STR("weighted_mean")); }
 

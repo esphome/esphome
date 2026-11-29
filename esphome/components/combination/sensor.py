@@ -1,6 +1,3 @@
-import math
-import struct
-
 import esphome.codegen as cg
 from esphome.components import sensor
 from esphome.components.const import CONF_SOURCES
@@ -98,22 +95,10 @@ LINEAR_SOURCE_SCHEMA = cv.Schema(
 )
 
 
-def _validate_weight_float32(value: float) -> float:
-    try:
-        float32_value = struct.unpack("f", struct.pack("f", value))[0]
-    except OverflowError as err:
-        raise cv.Invalid("Weight must be within the C++ float range") from err
-    if not math.isfinite(float32_value) or (value > 0.0 and float32_value == 0.0):
-        raise cv.Invalid("Weight must be representable as a C++ float")
-    return value
-
-
 WEIGHTED_MEAN_SOURCE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_SOURCE): cv.use_id(sensor.Sensor),
-        cv.Required(CONF_WEIGHT): cv.templatable(
-            cv.All(cv.positive_float, _validate_weight_float32)
-        ),
+        cv.Required(CONF_WEIGHT): cv.templatable(cv.positive_float),
     }
 )
 
@@ -218,7 +203,8 @@ async def to_code(config: ConfigType) -> None:
     if process_std_dev := config.get(CONF_PROCESS_STD_DEV):
         cg.add(var.set_process_std_dev(process_std_dev))
 
-    if config[CONF_TYPE] in ONE_PARAMETER_SOURCE_KEYS:
+    parameter_key = ONE_PARAMETER_SOURCE_KEYS.get(config[CONF_TYPE])
+    if parameter_key is not None:
         storage = cg.static_storage(
             config[CONF_ID],
             config[CONF_ID].type.class_("SensorSource"),
@@ -233,9 +219,7 @@ async def to_code(config: ConfigType) -> None:
 
     for source_conf in config[CONF_SOURCES]:
         source = await cg.get_variable(source_conf[CONF_SOURCE])
-        if (
-            parameter_key := ONE_PARAMETER_SOURCE_KEYS.get(config[CONF_TYPE])
-        ) is not None:
+        if parameter_key is not None:
             parameter = await cg.templatable(
                 source_conf[parameter_key],
                 [(float, "x")],

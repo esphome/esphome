@@ -56,33 +56,13 @@ void CombinationNoParameterComponent::setup() {
   }
 }
 
-void CombinationOneParameterComponent::setup() {
-  bool has_source_state = false;
-  float initial_trigger = NAN;
+void DeferredOneParameterComponent::setup() {
   for (const auto &source : this->sensor_sources_) {
     // All sensor updates are deferred until the next loop. This avoids publishing the combined sensor's result
     // repeatedly in the same loop if multiple source senors update.
     source.sensor->add_on_state_callback([this](float value) -> void {
-      this->defer(NEW_VALUE_DEFER_ID, [this, value]() {
-        float trigger = value;
-        if (!std::isfinite(trigger)) {
-          for (const auto &current_source : this->sensor_sources_) {
-            if (std::isfinite(current_source.sensor->state)) {
-              trigger = current_source.sensor->state;
-              break;
-            }
-          }
-        }
-        this->handle_new_value(trigger);
-      });
+      this->defer(NEW_VALUE_DEFER_ID, [this, value]() { this->handle_new_value(value); });
     });
-    has_source_state |= source.sensor->has_state();
-    if (!std::isfinite(initial_trigger) && std::isfinite(source.sensor->state)) {
-      initial_trigger = source.sensor->state;
-    }
-  }
-  if (has_source_state) {
-    this->defer(NEW_VALUE_DEFER_ID, [this, initial_trigger]() { this->handle_new_value(initial_trigger); });
   }
 }
 
@@ -104,8 +84,6 @@ void KalmanCombinationComponent::setup() {
     });
   }
 }
-
-void KalmanCombinationComponent::handle_new_value(float) {}
 
 void KalmanCombinationComponent::update_variance_() {
   uint32_t now = millis();
@@ -170,8 +148,9 @@ void LinearCombinationComponent::handle_new_value(float value) {
 };
 
 void WeightedMeanCombinationComponent::handle_new_value(float) {
-  double weighted_sum = 0.0;
-  double weight_sum = 0.0;
+  // Recomputes from every source's state, so a source that became NaN drops out
+  float weighted_sum = 0.0f;
+  float weight_sum = 0.0f;
 
   for (const auto &source : this->sensor_sources_) {
     const float sensor_state = source.sensor->state;
@@ -182,8 +161,8 @@ void WeightedMeanCombinationComponent::handle_new_value(float) {
     if (!std::isfinite(weight) || weight <= 0.0f)
       continue;
 
-    weighted_sum += static_cast<double>(sensor_state) * static_cast<double>(weight);
-    weight_sum += static_cast<double>(weight);
+    weighted_sum += sensor_state * weight;
+    weight_sum += weight;
   }
 
   this->publish_state(weight_sum > 0.0f ? weighted_sum / weight_sum : NAN);
