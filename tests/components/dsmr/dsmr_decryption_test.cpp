@@ -31,12 +31,12 @@ constexpr std::array<uint8_t, 18 + 76 + 12> ENCRYPTED_FRAME = {
     // GCM tag
     0xAF, 0x52, 0xA4, 0x33, 0x4B, 0x3A, 0x09, 0x89, 0xBC, 0x7B, 0x40, 0x90};
 
-// The text sensor gets the decrypted telegram up to and with the CRC, without the line end after it.
+// The text sensor gets the full decrypted telegram, including the CRLF after the CRC.
 constexpr const char *EXPECTED_TELEGRAM = "/KFM5KAIFA-METER\r\n"
                                           "\r\n"
                                           "1-0:1.8.1(000671.578*kWh)\r\n"
                                           "1-0:1.7.0(00.318*kW)\r\n"
-                                          "!1E1D";
+                                          "!1E1D\r\n";
 
 // An encrypted frame ends when no byte arrives for the receive timeout.
 constexpr uint32_t RECEIVE_TIMEOUT_MS = 10;
