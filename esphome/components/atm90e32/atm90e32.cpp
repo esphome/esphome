@@ -1359,21 +1359,14 @@ void ATM90E32Component::publish_phase_status_(uint16_t state0, uint16_t state1) 
 }
 
 void ATM90E32Component::publish_freq_status_(uint16_t state1) {
-  std::string freq_status;
-
-  if (state1 & ATM90E32_STATUS_S1_FREQHIST) {
-    freq_status = "HIGH";
-  } else if (state1 & ATM90E32_STATUS_S1_FREQLOST) {
-    freq_status = "LOW";
-  } else {
-    freq_status = "Normal";
+  if (state1 & (ATM90E32_STATUS_S1_FREQHIST | ATM90E32_STATUS_S1_FREQLOST)) {
+    const char *freq_status = (state1 & ATM90E32_STATUS_S1_FREQHIST) ? "HIGH" : "LOW";
+    ESP_LOGW(TAG, "Frequency status: %s", freq_status);
+    this->freq_status_text_sensor_->publish_state(freq_status);
+    return;
   }
-  if (freq_status == "Normal") {
-    ESP_LOGD(TAG, "Frequency status: %s", freq_status.c_str());
-  } else {
-    ESP_LOGW(TAG, "Frequency status: %s", freq_status.c_str());
-  }
-  this->freq_status_text_sensor_->publish_state(freq_status);
+  ESP_LOGD(TAG, "Frequency status: Normal");
+  this->freq_status_text_sensor_->publish_state("Normal");
 }
 
 #endif
