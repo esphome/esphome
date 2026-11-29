@@ -210,13 +210,18 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     const bool sent = this->enqueue_(MQTT_QUEUE_TYPE_SUBSCRIBE, topic, qos);
 #else
-    const bool sent = esp_mqtt_client_subscribe(this->handler_.get(), topic, qos) != -1;
+    const bool sent = this->send_subscribe_(topic, qos);
 #endif
     if (sent)
       this->subscribes_sent_++;
     return sent;
   }
   bool can_subscribe() const final {
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+    // A SUBSCRIBE on a full send buffer would block the main loop
+    if (!this->can_publish())
+      return false;
+#endif
     const uint16_t sent = this->sent_on_connection_();
     // Loaded before the queue size, so retained data queued after a counted SUBACK is seen
     const uint16_t answered = this->subacks_.received();
@@ -230,7 +235,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_UNSUBSCRIBE, topic);
 #else
-    return esp_mqtt_client_unsubscribe(handler_.get(), topic) != -1;
+    return this->send_unsubscribe_(topic);
 #endif
   }
 
@@ -241,10 +246,13 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_PUBLISH, topic, qos, retain, payload, length);
 #else
-    // Blocks for up to the 10 s network timeout on a full send buffer; MQTTClientComponent checks can_publish() first
-    return esp_mqtt_client_publish(handler_.get(), topic, payload, length, qos, retain) != -1;
+    return this->publish_result(topic, payload, length, qos, retain) == MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
 #endif
   }
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+  MQTTPublishResult publish_result(const char *topic, const char *payload, size_t length, uint8_t qos,
+                                   bool retain) final;
+#endif
   using MQTTBackend::publish;
   bool publish_tracked(const MQTTMessage &message) final;
   bool publish_acknowledged() const final { return this->tracked_acked_.load(std::memory_order_acquire) != 0; }
@@ -274,6 +282,9 @@ class MQTTBackendESP32 final : public MQTTBackend {
   bool initialize_();
 #if !defined(USE_MQTT_IDF_ENQUEUE)
   ::lwip_sock *find_socket_() const;
+  // Sent only when esp-mqtt's lock is free and the send buffer has room, so the main loop never blocks
+  bool send_subscribe_(const char *topic, uint8_t qos);
+  bool send_unsubscribe_(const char *topic);
 #endif
   void mqtt_event_handler_(const Event &event);
   void handle_disconnected_();
