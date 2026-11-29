@@ -2,6 +2,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include <cinttypes>
+#include <cstring>
 
 namespace esphome::hlw8032 {
 
