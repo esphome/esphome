@@ -418,6 +418,30 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   EXPECT_EQ(seen, expected);  // none lost
 }
 
+// A callback inside a send (logger.on_message) that sets the NMT state doesn't process the node in the middle of the
+// burst, which would send the next segment before the current one: the command waits for the next processing.
+TEST(CanopenSdoBlock, NmtCommandDuringTheBurstWaits) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  Source src;
+  src.data.assign(500, 0x5A);
+  setup_hub(hub, 0x3100, &src, OD_READ);
+  BlockClient client(hub, bus);
+  start_block_upload(client);  // segment 1
+  int segments = 1;
+  bus.on_send = [&](uint32_t can_id) {
+    if (can_id == SDO_TX && ++segments == 4)
+      hub.set_nmt_state(NMTState::NMT_STATE_PRE_OPERATIONAL);  // SDO goes on in PRE_OPERATIONAL
+  };
+  hub.loop();
+  bus.on_send = nullptr;
+  const auto expected = seqnos(16);
+  EXPECT_EQ(upload_seqnos(bus), expected);
+  EXPECT_EQ(hub.get_nmt_state(), NMTState::NMT_STATE_OPERATIONAL);  // not applied during the burst
+  hub.loop();
+  EXPECT_EQ(hub.get_nmt_state(), NMTState::NMT_STATE_PRE_OPERATIONAL);
+}
+
 // A send that waits for room in the controller (esp32_can's tx_enqueue_timeout) doesn't hold the loop for a whole
 // block: the burst ends after UPLOAD_BURST_US, the next passes send the rest, in order.
 TEST(CanopenSdoBlock, UploadBurstIsTimeBounded) {
