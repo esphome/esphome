@@ -13,7 +13,12 @@ import pytest
 
 from esphome.components.zephyr import dts_lookup
 from esphome.components.zephyr.const import KEY_BOARD_EDT_CACHE, KEY_ZEPHYR
-from esphome.components.zephyr.dts_lookup import _DtsReadError, _get_edt, _load_edtlib
+from esphome.components.zephyr.dts_lookup import (
+    _DtsReadError,
+    _get_edt,
+    _load_edtlib,
+    get_rng_node_label,
+)
 from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
 from esphome.core import CORE, EsphomeError
 
@@ -243,3 +248,79 @@ def test_load_edtlib_with_a_broken_copy(
 def test_load_edtlib_without_the_workspace_copy(tmp_path: Path) -> None:
     with pytest.raises(_DtsReadError, match="has no devicetree library"):
         _load_edtlib(tmp_path)
+
+
+class _FakeNode:
+    def __init__(
+        self,
+        labels: list[str],
+        buses: list[str] | None = None,
+        status: str = "okay",
+        compats: list[str] | None = None,
+    ) -> None:
+        self.labels = labels
+        self.buses = buses or []
+        self.status = status
+        self.compats = compats or []
+
+
+class _FakeEdt:
+    def __init__(self, nodes: list[_FakeNode], console: _FakeNode | None) -> None:
+        self.nodes = nodes
+        self._console = console
+
+    def chosen_node(self, name: str) -> _FakeNode | None:
+        return self._console if name == "zephyr,console" else None
+
+
+@pytest.fixture
+def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Give every board the devicetree passed in, with ``console`` as zephyr,console."""
+
+    def _set(nodes: list[_FakeNode], console: _FakeNode | None = None) -> None:
+        edt = _FakeEdt(nodes, console)
+        monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+
+    return _set
+
+
+def _rng(label: str, status: str = "okay") -> _FakeNode:
+    return _FakeNode([label], status=status, compats=["st,stm32-rng"])
+
+
+@pytest.mark.parametrize(
+    ("nodes", "expected"),
+    [
+        # The SoC file ships it disabled; the variant enables it
+        ([_FakeNode(["usart1"]), _rng("rng", "disabled")], "rng"),
+        ([_rng("rng")], "rng"),
+        # A matching node without a label can't be referenced
+        ([_FakeNode([], compats=["st,stm32-rng"]), _rng("rng2")], "rng2"),
+        ([_FakeNode(["usart1"])], None),
+    ],
+)
+def test_rng_node_label(
+    board_edt: Callable[..., None], nodes: list[_FakeNode], expected: str | None
+) -> None:
+    board_edt(nodes)
+    assert get_rng_node_label("nucleo_c5a3zg") == expected
+
+
+def test_rng_node_label_of_another_compatible(board_edt: Callable[..., None]) -> None:
+    board_edt([_rng("rng"), _FakeNode(["trng"], compats=["nxp,els-trng"])])
+    assert get_rng_node_label("frdm_mcxn236", "nxp,els-trng") == "trng"
+
+
+@pytest.mark.parametrize(
+    ("enabled_only", "expected"), [(True, "rng2"), (False, "rng1")]
+)
+def test_find_node_label_by_compat_can_skip_disabled_nodes(
+    board_edt: Callable[..., None], enabled_only: bool, expected: str
+) -> None:
+    board_edt([_rng("rng1", "disabled"), _rng("rng2")])
+    assert (
+        dts_lookup._find_node_label_by_compat(
+            "nucleo_c5a3zg", "st,stm32-rng", enabled_only=enabled_only
+        )
+        == expected
+    )
