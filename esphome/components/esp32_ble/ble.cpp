@@ -3,14 +3,18 @@
 #ifdef USE_ESP32
 
 #include "esphome/core/application.h"
+#include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
+#ifdef USE_ESP32_BLE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
 
+#include "esphome/components/watchdog/watchdog.h"
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
 #include <esp_bt.h>
 #else
-#include "esphome/components/watchdog/watchdog.h"
 #include <cinttypes>
 extern "C" {
 #include <esp_hosted.h>
@@ -21,6 +25,7 @@ extern "C" {
 #include <esp_bt_device.h>
 #include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
+#include <esp_idf_version.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/FreeRTOSConfig.h>
 #include <freertos/task.h>
@@ -117,6 +122,10 @@ static void patch_terminate_until_acked() {
 // (5s of 5s RPCs), controller enable (5s) and the bluedroid host bring-up
 // over the hosted HCI transport.
 static constexpr uint32_t HOSTED_BT_WDT_TIMEOUT_MS = 60000;
+#else
+// With a link still open, esp_bluedroid_disable() blocks for 5 s while Bluedroid waits for it to close, then up
+// to 1.5 s more after it forces the link down; the default task watchdog is 5 s.
+static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 #endif
 
 // GAP event groups for deduplication across gap_event_handler and dispatch_gap_event_
@@ -150,6 +159,13 @@ void ESP32BLE::setup() {
   }
 
   this->state_ = BLE_COMPONENT_STATE_DISABLED;
+#ifdef USE_ESP32_BLE_SWITCH
+  if (this->enabled_switch_ != nullptr) {
+    // The switch's restore mode decides the boot state; enable_on_boot only applies to restore_mode: DISABLED
+    this->enabled_switch_->restore(this->enable_on_boot_);
+    return;
+  }
+#endif
   if (this->enable_on_boot_) {
     this->enable();
   }
@@ -157,7 +173,7 @@ void ESP32BLE::setup() {
 
 // Queue the transition for loop(). A pending transition the other way is
 // cancelled instead, since nothing was torn down or brought up yet; any other
-// state is already there or on its way.
+// state is already there or on its way. The enabled switch, if any, is published with the requested state.
 void ESP32BLE::request_state_(bool enable) {
   if (enable) {
     if (this->state_ == BLE_COMPONENT_STATE_DISABLED) {
@@ -172,6 +188,9 @@ void ESP32BLE::request_state_(bool enable) {
       this->state_ = BLE_COMPONENT_STATE_DISABLED;
     }
   }
+#ifdef USE_ESP32_BLE_SWITCH
+  PUBLISH_STATE(this->enabled_switch_, enable);
+#endif
 }
 
 #ifdef USE_ESP32_BLE_ADVERTISING
@@ -451,6 +470,8 @@ bool ESP32BLE::ble_dismantle_() {
 #ifdef CONFIG_BT_CONTROLLER_DISABLED
   // Same 5 second RPCs as the bring-up path; see HOSTED_BT_WDT_TIMEOUT_MS
   watchdog::WatchdogManager wdt(HOSTED_BT_WDT_TIMEOUT_MS);
+#else
+  watchdog::WatchdogManager wdt(DISMANTLE_WDT_TIMEOUT_MS);
 #endif
   esp_err_t err = esp_bluedroid_disable();
   if (err != ESP_OK) {
@@ -765,6 +786,9 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     case ESP_GAP_BLE_CHANNEL_SELECT_ALGORITHM_EVT:  // BLE 5.0 channel selection algorithm
     case ESP_GAP_BLE_LOCAL_IR_EVT:                  // Local identity root key generated at security init
     case ESP_GAP_BLE_LOCAL_ER_EVT:                  // Local encryption root key generated at security init
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
+    case ESP_GAP_BLE_SET_RPA_TIMEOUT_COMPLETE_EVT:  // Private address timeout set by Bluedroid on every enable
+#endif
       return;
 
     default:
@@ -903,6 +927,9 @@ void ESP32BLE::dump_config() {
   } else {
     ESP_LOGCONFIG(TAG, "Bluetooth stack is not enabled");
   }
+#ifdef USE_ESP32_BLE_SWITCH
+  LOG_SWITCH("  ", "Enabled switch", this->enabled_switch_);
+#endif
 }
 
 ESP32BLE *global_ble = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
