@@ -31,3 +31,4 @@ fake_canopen_profile:
     heartbeat_timeout: 1500ms
   - id: io_module
     node_id: 0x22
+    tpdos: 3

@@ -799,7 +799,6 @@ def _patch_memory_segments():
 
 
 _LDGEN_FRAGMENTS_RE = re.compile(r'--fragments-list\s+"([^"]+)"')
-# Newer ESP-IDF passes a file with one fragment path per line instead
 _LDGEN_FRAGMENTS_FILE_RE = re.compile(r'--fragments-list-file\s+(?:"([^"]+)"|(\S+))')
 _LDGEN_ARCHIVE_RE = re.compile(r"^\s*archive:\s*(\S+)", re.MULTILINE)
 

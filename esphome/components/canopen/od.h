@@ -1,12 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
-#include <memory>
 #include <type_traits>
-#include <vector>
-
-#include "esphome/core/helpers.h"
 
 #include "od_handler.h"  // CANopenNode's CANopen.h, after esphome/core/defines.h
 
@@ -16,10 +13,23 @@ namespace esphome::canopen {
 constexpr uint8_t OD_READ = ODA_SDO_R;
 constexpr uint8_t OD_WRITE = ODA_SDO_W;
 constexpr uint8_t OD_READ_WRITE = ODA_SDO_RW;
+// mappable to a TPDO / RPDO
+constexpr uint8_t OD_TPDO = ODA_TPDO;
+constexpr uint8_t OD_RPDO = ODA_RPDO;
 
-// Object dictionary built at runtime (CO_MULTIPLE_OD). Entries are collected with add_*() and turned into the sorted
-// OD_entry_t list by finalize(), which copies them into arrays of their exact size and frees what was collected. The
-// value storage is owned by the caller and must outlive the OD. All allocation happens in setup.
+// An ObjectDictionary's storage, one per hub, sized by codegen (canopen.request_od()): the entries (plus a blank one,
+// OD_find()'s end marker), vars, arrays, record subs, handlers and the entry each handler is for, back to back.
+template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS, uint16_t HANDLERS> struct OdTable {
+  static constexpr size_t BYTES = (VARS + ARRAYS + RECORDS + 1) * sizeof(OD_entry_t) + VARS * sizeof(OD_obj_var_t) +
+                                  ARRAYS * sizeof(OD_obj_array_t) + RECORD_SUBS * sizeof(OD_obj_record_t) +
+                                  HANDLERS * (sizeof(OD_extension_t) + sizeof(uint16_t));
+  alignas(OD_entry_t) uint8_t storage[BYTES]{};
+};
+// every part starts aligned: all but the uint16_t handler indexes (last) have the entries' alignment
+static_assert(alignof(OD_obj_var_t) == alignof(OD_entry_t) && alignof(OD_obj_array_t) == alignof(OD_entry_t) &&
+              alignof(OD_obj_record_t) == alignof(OD_entry_t) && alignof(OD_extension_t) == alignof(OD_entry_t));
+
+// Object dictionary built at setup (CO_MULTIPLE_OD) in the OdTable from set_table(). The caller owns the value storage.
 class ObjectDictionary {
  public:
   struct RecordSub {
@@ -29,9 +39,21 @@ class ObjectDictionary {
     OD_size_t len;
   };
 
+  // from codegen, before any add
+  template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS, uint16_t HANDLERS>
+  void set_table(OdTable<VARS, ARRAYS, RECORDS, RECORD_SUBS, HANDLERS> *table) {
+    this->table_ = table->storage;
+    this->vars_cap_ = VARS;
+    this->arrays_cap_ = ARRAYS;
+    this->records_cap_ = RECORDS;
+    this->record_subs_cap_ = RECORD_SUBS;
+    this->extensions_cap_ = HANDLERS;
+  }
+
   void add_var(uint16_t index, OD_attr_t attr, void *data, OD_size_t len);
-  // ARRAY: sub0 = *count (read only), subs 1..n = elements of elem_len bytes at data
-  void add_array(uint16_t index, OD_attr_t attr, uint8_t *count, void *data, OD_size_t elem_len, uint8_t n);
+  // ARRAY: sub0 = *count (count_attr), subs 1..n = elements of elem_len bytes at data
+  void add_array(uint16_t index, OD_attr_t attr, uint8_t *count, void *data, OD_size_t elem_len, uint8_t n,
+                 OD_attr_t count_attr = ODA_SDO_R);
   // RECORD: subs are looked up by subindex, so sub0 (highest subindex, uint8_t) is passed like the others
   void add_record(uint16_t index, std::initializer_list<RecordSub> subs) {
     this->add_record(index, subs.begin(), subs.size());
@@ -41,12 +63,14 @@ class ObjectDictionary {
   // expedited). An empty string is one zero byte: CANopenNode aborts zero-length uploads.
   void add_string(uint16_t index, const char *str);
 
-  // No adds after this. False for a duplicate index, a handler without an entry or a second handler; every access
-  // is refused then.
+  // No adds after this. False on a full table, a duplicate index or a stray handler; every access is refused then.
   bool finalize();
+  // used / declared per kind, one config line
+  void dump_usage(const char *tag) const;
   bool finalized() const { return this->od_.list != nullptr; }
 
-  OD_entry_t *find(uint16_t index) { return OD_find(&this->od_, index); }
+  // nullptr before finalize()
+  OD_entry_t *find(uint16_t index) { return this->finalized() ? OD_find(&this->od_, index) : nullptr; }
   OD_t *od() { return &this->od_; }
 
   // --- Handlers (od_handler.cpp) ---
@@ -64,37 +88,35 @@ class ObjectDictionary {
   size_t value_size(uint16_t index, uint8_t sub);
 
  protected:
-  // an entry until finalize(); object and extension are positions in Pending
-  struct PendingEntry {
-    uint16_t index;
-    uint8_t sub_count;
-    uint8_t type;
-    uint16_t object;
-    uint16_t extension{0};  // position + 1, 0 = none
-  };
-  // what add_*() collects until finalize()
-  struct Pending {
-    std::vector<PendingEntry> entries;
-    std::vector<OD_obj_var_t> vars;
-    std::vector<OD_obj_array_t> arrays;
-    std::vector<OD_obj_record_t> records;  // the subs of all records, each record's in a row
-    // linked in finalize(), so set_object() may come before add_*()
-    struct PendingExtension {
-      uint16_t index;
-      OD_extension_t extension;
-    };
-    std::vector<PendingExtension> extensions;
-    // set by set_object(): without handlers attach_handlers_() isn't linked
-    bool (ObjectDictionary::*attach)(std::vector<PendingEntry> &){nullptr};
-  };
-
-  // nullptr once finalized: CANopenNode then holds pointers into the arrays below
-  Pending *pending_(uint16_t index);
+  // logs an add after finalize()
+  bool added_after_finalize_(uint16_t index);
+  // adds needed to used; false past capacity, which fails finalize() (it logs the totals once)
+  bool reserve_(uint16_t &used, uint16_t needed, uint16_t capacity);
+  // kept sorted by index for OD_find(); a duplicate index is logged and fails finalize()
+  void add_entry_(uint16_t index, uint8_t sub_count, uint8_t type, void *object);
+  // the parts of the table (OdTable), from the caps
+  OD_entry_t *entries_() const { return reinterpret_cast<OD_entry_t *>(this->table_); }
+  OD_obj_var_t *vars_() const {
+    return reinterpret_cast<OD_obj_var_t *>(this->entries_() + this->vars_cap_ + this->arrays_cap_ +
+                                            this->records_cap_ + 1);
+  }
+  OD_obj_array_t *arrays_() const { return reinterpret_cast<OD_obj_array_t *>(this->vars_() + this->vars_cap_); }
+  OD_obj_record_t *record_subs_() const {
+    return reinterpret_cast<OD_obj_record_t *>(this->arrays_() + this->arrays_cap_);
+  }
+  OD_extension_t *extensions_() const {
+    return reinterpret_cast<OD_extension_t *>(this->record_subs_() + this->record_subs_cap_);
+  }
+  uint16_t *extension_index_() const {
+    return reinterpret_cast<uint16_t *>(this->extensions_() + this->extensions_cap_);
+  }
 
   // --- Handlers (od_handler.cpp) ---
   void set_extension_(uint16_t index, const OD_extension_t &extension);
+#ifdef USE_CANOPEN_OD_HANDLERS
   // links the sorted entries to their handlers; false for a missing entry or a second handler
-  bool attach_handlers_(std::vector<PendingEntry> &entries);
+  bool attach_handlers_();
+#endif
   // the entry's sub for an access; DEVICE_STATE before finalize() or after a failed one
   OdResult get_sub_(uint16_t index, uint8_t sub, OD_IO_t *io);
   template<typename T>
@@ -112,14 +134,21 @@ class ObjectDictionary {
     return static_cast<ODR_t>(ret);
   }
 
-  std::unique_ptr<Pending> pending_storage_;
-  FixedVector<OD_obj_var_t> vars_;
-  FixedVector<OD_obj_array_t> arrays_;
-  FixedVector<OD_obj_record_t> records_;
-  FixedVector<OD_extension_t> extensions_;
-  FixedVector<OD_entry_t> entries_;
+  // set_table()
+  uint8_t *table_{nullptr};
+  // size: the entries added so far; list: nullptr until finalize()
   OD_t od_{0, nullptr};
-  bool invalid_{false};  // finalize() failed
+  uint16_t vars_cap_{0};
+  uint16_t arrays_cap_{0};
+  uint16_t records_cap_{0};
+  uint16_t record_subs_cap_{0};
+  uint16_t extensions_cap_{0};
+  uint16_t vars_used_{0};
+  uint16_t arrays_used_{0};
+  uint16_t records_used_{0};
+  uint16_t record_subs_used_{0};
+  uint16_t extensions_used_{0};
+  bool invalid_{false};  // an add without room, or finalize() failed
 };
 
 }  // namespace esphome::canopen
