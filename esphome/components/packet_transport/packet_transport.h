@@ -11,6 +11,7 @@
 #endif
 
 #include <map>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -124,6 +125,7 @@ class PacketTransport : public PollingComponent {
 
   // to be called by child classes when a data packet is received.
   void process_(std::span<const uint8_t> data);
+  void init_decrypt_buffer_();
   void send_data_(bool all);
   void flush_();
   void add_data_(uint8_t key, const char *id, float data);
@@ -141,10 +143,14 @@ class PacketTransport : public PollingComponent {
   uint32_t last_key_time_{};
   bool resend_ping_key_{};
   bool is_provider_{};
+  // Words in decrypt_buffer_, allocated in setup() when a provider is encrypted
+  uint16_t decrypt_words_{};
   const char *name_{};
   ESPPreferenceObject pref_{};
 
   std::vector<uint8_t> encryption_key_{};
+  // Received packets are decrypted here, never in the caller's buffer, which other listeners also read
+  std::unique_ptr<uint32_t[]> decrypt_buffer_{};
 
 #ifdef USE_SENSOR
   StaticFixedVector<Sensor> sensors_;

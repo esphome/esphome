@@ -28,6 +28,7 @@ class TestablePacketTransport : public PacketTransport {
   using PacketTransport::header_;
   using PacketTransport::increment_code_;
   using PacketTransport::init_data_;
+  using PacketTransport::init_decrypt_buffer_;
   using PacketTransport::is_encrypted_;
   using PacketTransport::is_provider_;
   using PacketTransport::name_;

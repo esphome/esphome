@@ -3,6 +3,7 @@
 #include "esphome/core/helpers.h"
 #include "packet_transport.h"
 
+#include <algorithm>
 #include <ranges>
 
 #include "esphome/components/xxtea/xxtea.h"
@@ -171,13 +172,7 @@ class PacketDecoder {
     return true;
   }
 
-  bool decrypt(const uint32_t *key) const {
-    if (this->get_remaining_size() % 4 != 0) {
-      return false;
-    }
-    xxtea::decrypt((uint32_t *) (this->buffer_ + this->position_), this->get_remaining_size() / 4, key);
-    return true;
-  }
+  const uint8_t *remaining() const { return this->buffer_ + this->position_; }
 
  protected:
   const uint8_t *buffer_;
@@ -199,6 +194,13 @@ static void add(std::vector<uint8_t> &vec, const char *str) {
   }
 }
 
+void PacketTransport::init_decrypt_buffer_() {
+  if (std::ranges::any_of(this->providers_, [](const auto &entry) { return !entry.second.encryption_key.empty(); })) {
+    this->decrypt_words_ = round4(this->get_max_packet_size()) / 4;
+    this->decrypt_buffer_ = std::make_unique<uint32_t[]>(this->decrypt_words_);
+  }
+}
+
 void PacketTransport::setup() {
   this->name_ = App.get_name().c_str();
   if (strlen(this->name_) > 255) {
@@ -207,6 +209,7 @@ void PacketTransport::setup() {
     return;
   }
   this->resend_ping_key_ = this->ping_pong_enable_;
+  this->init_decrypt_buffer_();
   this->pref_ = global_preferences->make_preference<uint32_t>(PREF_HASH, true);
   if (this->rolling_code_enable_) {
     // restore the upper 32 bits of the rolling code, increment and save.
@@ -481,7 +484,13 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
     ping_key_seen = true;
 
   if (!provider.encryption_key.empty()) {
-    decoder.decrypt((const uint32_t *) provider.encryption_key.data());
+    if (len > this->decrypt_words_ * 4u) {
+      ESP_LOGW(TAG, "Bad payload length %zu", len);
+      return;
+    }
+    memcpy(this->decrypt_buffer_.get(), decoder.remaining(), len);
+    xxtea::decrypt(this->decrypt_buffer_.get(), len / 4, (const uint32_t *) provider.encryption_key.data());
+    decoder = PacketDecoder(reinterpret_cast<const uint8_t *>(this->decrypt_buffer_.get()), len);
   }
   if (decoder.get(byte) != DECODE_OK) {
     ESP_LOGV(TAG, "No key byte");
