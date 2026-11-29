@@ -168,8 +168,9 @@ def enable_sdo_block(block_size: int) -> None:
 
     `block_size` (1..127) caps the segments per block the server announces for downloads (the client sends a
     block back to back, so it must fit the CAN receive path). CANopenNode sizes the server buffer to one such block
-    (`block_size` * 7 + 2 bytes), so it also caps the blocks a client may ask for in an upload (larger requests are
-    aborted with "invalid block size"). Without block transfer the server is segmented only, with a 32-byte buffer.
+    (max(32, `block_size` * 7 + 2) bytes), which also caps the blocks a client may ask for in an upload: larger
+    requests are aborted with "invalid block size", and block sizes 1-3 still allow uploads of 4 segments. Without
+    block transfer the server is segmented only, with a 32-byte buffer.
 
     These are CANopenNode build flags, so they apply to every canopen node of the firmware: a node's
     sdo_block_size (validated to be the same on all of them) wins over `block_size`, otherwise the first call
