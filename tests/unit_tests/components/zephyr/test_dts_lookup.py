@@ -1,6 +1,7 @@
 """Tests for finding a board's devicetree files in the Zephyr workspace."""
 
 from pathlib import Path
+import re
 import shutil
 
 import pytest
@@ -117,11 +118,12 @@ def test_find_board_dir_of_an_extended_board(
 ) -> None:
     """Refused, as ESPHome doesn't read the extension's files."""
     _board(tmp_path / "boards" / "acme" / "my_board")
-    (tmp_path / "boards" / where).mkdir(parents=True, exist_ok=True)
-    (tmp_path / "boards" / where / "board.yml").write_text(content)
+    board_yml = tmp_path / "boards" / where / "board.yml"
+    board_yml.parent.mkdir(parents=True, exist_ok=True)
+    board_yml.write_text(content)
     with pytest.raises(
         ValueError,
-        match=f"^Board 'my_board' has additions in .*{where}/board.yml "
+        match=f"^Board 'my_board' has additions in {re.escape(str(board_yml))} "
         r"\(extend: my_board\), which ESPHome doesn't read$",
     ):
         _find_board_dir(tmp_path, "my_board")
