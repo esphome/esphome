@@ -20,6 +20,7 @@ from .. import (
     CONF_SYNC_VALUE,
     SX1231,
     SX1231Listener,
+    request_listener_slot,
     sx1231_ns,
 )
 
@@ -68,3 +69,4 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     var, _ = await new_packet_transport(config)
     await cg.register_parented(var, config[CONF_SX1231_ID])
+    request_listener_slot(config[CONF_SX1231_ID].id)

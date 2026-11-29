@@ -315,9 +315,11 @@ bool SX1231::packet_waiting_() {
 }
 
 void SX1231::call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr) {
+#ifdef SX1231_LISTENER_COUNT
   for (auto &listener : this->listeners_) {
     listener->on_packet(packet, rssi, snr);
   }
+#endif
   this->packet_trigger_.trigger(packet, rssi, snr);
 }
 

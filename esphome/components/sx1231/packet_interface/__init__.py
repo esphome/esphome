@@ -15,6 +15,7 @@ from .. import (
     MAX_PACKET_SIZE,
     SX1231,
     SX1231Listener,
+    request_listener_slot,
     sx1231_ns,
 )
 
@@ -62,4 +63,5 @@ FINAL_VALIDATE_SCHEMA = radio_link_final_validate(
 
 
 async def to_code(config: ConfigType) -> None:
+    request_listener_slot(config[CONF_SX1231_ID].id)
     await new_radio_link(config, CONF_SX1231_ID, _receive_limit)

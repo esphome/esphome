@@ -4,6 +4,7 @@
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include <vector>
@@ -13,7 +14,7 @@ namespace esphome::sx1231 {
 static constexpr size_t SX1231_MAX_PACKET_SIZE = 64;  // the 66 byte FIFO also holds the length byte
 static constexpr size_t SX1231_MAX_SYNC_SIZE = 8;
 
-enum class SX1231Error {
+enum class SX1231Error : uint8_t {
   SX1231_ERROR_NONE = 0,
   SX1231_ERROR_TIMEOUT,
   SX1231_ERROR_INVALID_PARAMS,
@@ -79,7 +80,9 @@ class SX1231 final : public Component,
   SX1231Error transmit_packet(const std::vector<uint8_t> &packet) {
     return this->transmit_packet(packet.data(), packet.size());
   }
+#ifdef SX1231_LISTENER_COUNT
   void register_listener(SX1231Listener *listener) { this->listeners_.push_back(listener); }
+#endif
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
   Trigger<std::vector<uint8_t>, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
@@ -112,7 +115,9 @@ class SX1231 final : public Component,
   void call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr);
   uint8_t read_register_(uint8_t reg);
   Trigger<std::vector<uint8_t>, float, float> packet_trigger_;
-  std::vector<SX1231Listener *> listeners_;
+#ifdef SX1231_LISTENER_COUNT
+  StaticVector<SX1231Listener *, SX1231_LISTENER_COUNT> listeners_;
+#endif
   std::vector<uint8_t> packet_;
   InternalGPIOPin *dio0_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};

@@ -131,6 +131,10 @@ def validate_raw_data(value: Any) -> bytes | list[int]:
 
 # The radio's 66 byte FIFO also holds the length byte, and empty packets are rejected.
 MAX_PACKET_SIZE = 64
+
+# One per platform that takes packets from a radio, keyed by the radio
+request_listener_slot = cg.slot_counter("SX1231_LISTENER_COUNT")
+
 validate_packet_data = cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
 
 
