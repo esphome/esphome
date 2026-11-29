@@ -12,6 +12,7 @@
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
 #include "esphome/core/progmem.h"
+#include "esphome/core/string_ref.h"
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
 #endif
@@ -101,7 +102,7 @@ struct SortingEntity {
   float weight;
 };
 
-// Flash tables emitted by codegen; every field is 32 bits wide, so ESP8266 reads them directly
+// Flash tables emitted by codegen; every field is a 32-bit word or made of them, so ESP8266 reads them directly
 extern const std::array<SortingGroup, WEBSERVER_SORTING_GROUP_COUNT> SORTING_GROUPS;
 extern const std::array<SortingEntity, WEBSERVER_SORTING_ENTITY_COUNT> SORTING_ENTITIES;
 #endif

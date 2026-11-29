@@ -63,6 +63,36 @@ def test_sorting_tables(
     assert "add_sorting_group" not in main_cpp
 
 
+def test_sorting_weight_only_empty_group_table(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Weights without sorting groups emit an empty group table."""
+    main_cpp = generate_main(component_config_path("sorting_weight_only.yaml"))
+
+    defines = {define.name: str(define.value) for define in CORE.defines}
+    assert defines["WEBSERVER_SORTING_GROUP_COUNT"] == "0"
+    assert defines["WEBSERVER_SORTING_ENTITY_COUNT"] == "1"
+    assert _table(main_cpp, "SORTING_GROUPS") == ""
+    assert re.fullmatch(
+        r"\{[^{}]*weight_only__pstorage\), nullptr, 5\.0f\}",
+        _table(main_cpp, "SORTING_ENTITIES"),
+    )
+
+
+def test_sorting_groups_only_empty_entity_table(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Sorting groups without sorted entities emit an empty entity table."""
+    main_cpp = generate_main(component_config_path("sorting_groups_only.yaml"))
+
+    defines = {define.name: str(define.value) for define in CORE.defines}
+    assert defines["WEBSERVER_SORTING_GROUP_COUNT"] == "1"
+    assert defines["WEBSERVER_SORTING_ENTITY_COUNT"] == "0"
+    assert _table(main_cpp, "SORTING_ENTITIES") == ""
+
+
 def test_sorting_codegen_is_deterministic(
     component_config_path: Callable[[str], Path],
 ) -> None:
