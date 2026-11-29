@@ -406,13 +406,8 @@ void EthernetComponent::ethernet_lazy_init_() {
   phy_config.reset_gpio_num = this->power_pin_;
 
   eth_esp32_emac_config_t esp32_emac_config = eth_esp32_emac_default_config();
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
   esp32_emac_config.smi_gpio.mdc_num = this->mdc_pin_;
   esp32_emac_config.smi_gpio.mdio_num = this->mdio_pin_;
-#else
-  esp32_emac_config.smi_mdc_gpio_num = this->mdc_pin_;
-  esp32_emac_config.smi_mdio_gpio_num = this->mdio_pin_;
-#endif
   // The RGMII types (GENERIC, YT8531) use the RGMII interface and default GPIO map from
   // eth_esp32_emac_default_config(); writing the RMII clock config would clobber that
   // union, so skip the RMII clock override for them.

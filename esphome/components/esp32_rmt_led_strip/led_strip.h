@@ -16,15 +16,9 @@
 
 namespace esphome::esp32_rmt_led_strip {
 
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
 // A copy of the color data
 using RmtBuffer = uint8_t;
 static constexpr size_t rmt_buffer_size(size_t color_bytes) { return color_bytes; }
-#else
-// 1 symbol per bit + 1 for reset
-using RmtBuffer = rmt_symbol_word_t;
-static constexpr size_t rmt_buffer_size(size_t color_bytes) { return color_bytes * 8 + 1; }
-#endif
 
 struct LedParams {
   rmt_symbol_word_t bit0;

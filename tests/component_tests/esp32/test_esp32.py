@@ -1949,20 +1949,28 @@ def test_file_macro_is_basename_only(
     assert "-Wno-builtin-macro-redefined" in CORE.build_flags
 
 
-@pytest.mark.parametrize("version", ["5.0.6", "5.1.6", "5.2.6"])
-def test_esp_idf_before_5_2_is_rejected(
-    set_core_config: SetCoreConfigCallable, version: str
+@pytest.mark.parametrize(
+    ("framework", "version", "message"),
+    [
+        ("esp-idf", "5.1.6", r"Only ESP-IDF 5\.4\+ is supported"),
+        ("esp-idf", "5.2.6", r"Only ESP-IDF 5\.4\+ is supported"),
+        ("esp-idf", "5.3.2", r"Only ESP-IDF 5\.4\+ is supported"),
+        ("arduino", "3.1.3", r"Only Arduino 3\.2\+ is supported"),
+    ],
+)
+def test_framework_before_esp_idf_5_4_is_rejected(
+    set_core_config: SetCoreConfigCallable, framework: str, version: str, message: str
 ) -> None:
-    """ESP-IDF 5.0 and 5.1 are out: they lack APIs such as nvs_entry_find_in_handle()."""
+    """ESP-IDF 5.3 and Arduino 3.1 (built on 5.3) are below the minimum."""
     set_core_config(PlatformFramework.ESP32_IDF)
     from esphome.components.esp32 import CONFIG_SCHEMA
 
-    with pytest.raises(cv.Invalid, match=r"Only ESP-IDF 5\.3\+ is supported"):
+    with pytest.raises(cv.Invalid, match=message):
         CONFIG_SCHEMA(
             {
                 "variant": "esp32",
                 "board": "esp32dev",
-                "framework": {"type": "esp-idf", "version": version},
+                "framework": {"type": framework, "version": version},
             }
         )
 

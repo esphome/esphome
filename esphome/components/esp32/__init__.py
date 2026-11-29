@@ -1271,10 +1271,6 @@ ARDUINO_PLATFORM_VERSION_LOOKUP = {
     cv.Version(3, 3, 0): cv.Version(55, 3, 30, "2"),
     cv.Version(3, 2, 1): cv.Version(54, 3, 21, "2"),
     cv.Version(3, 2, 0): cv.Version(54, 3, 20),
-    cv.Version(3, 1, 3): cv.Version(53, 3, 13),
-    cv.Version(3, 1, 2): cv.Version(53, 3, 12),
-    cv.Version(3, 1, 1): cv.Version(53, 3, 11),
-    cv.Version(3, 1, 0): cv.Version(53, 3, 10),
 }
 # Maps Arduino framework versions to a compatible ESP-IDF version
 # These versions correspond to pioarduino/esp-idf releases
@@ -1296,10 +1292,6 @@ ARDUINO_IDF_VERSION_LOOKUP = {
     cv.Version(3, 3, 0): cv.Version(5, 5, 0),
     cv.Version(3, 2, 1): cv.Version(5, 4, 2),
     cv.Version(3, 2, 0): cv.Version(5, 4, 2),
-    cv.Version(3, 1, 3): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 2): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 1): cv.Version(5, 3, 1),
-    cv.Version(3, 1, 0): cv.Version(5, 3, 0),
 }
 
 # The default/recommended esp-idf framework version
@@ -1325,9 +1317,6 @@ ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(5, 4, 2): cv.Version(54, 3, 21, "2"),
     cv.Version(5, 4, 1): cv.Version(54, 3, 21, "2"),
     cv.Version(5, 4, 0): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 3, 2): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 1): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 0): cv.Version(53, 3, 13),
 }
 
 # The platform-espressif32 version
@@ -1358,12 +1347,12 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     value[CONF_VERSION] = str(version)
 
     if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
-        if version < cv.Version(3, 0, 0):
-            raise cv.Invalid("Only Arduino 3.0+ is supported.")
+        if version < cv.Version(3, 2, 0):
+            raise cv.Invalid("Only Arduino 3.2+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 3, 0):
-            raise cv.Invalid("Only ESP-IDF 5.3+ is supported.")
+        if version < cv.Version(5, 4, 0):
+            raise cv.Invalid("Only ESP-IDF 5.4+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:

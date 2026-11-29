@@ -8,12 +8,11 @@
 #include <esp_idf_version.h>
 #include <esp_ota_ops.h>
 
-// esp_ota_resume() (IDF 5.4.2+, backported to 5.3.3) provides a no-erase OTA
+// esp_ota_resume() (IDF 5.4.2+) provides a no-erase OTA
 // handle, letting write() block-erase 64 KiB ahead of the write cursor
 // (~4x faster than the per-sector lazy erase of OTA_WITH_SEQUENTIAL_WRITES,
 // used as fallback on older IDF).
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2) || \
-    (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 3) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 4, 0))
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2)
 #define USE_OTA_BLOCK_ERASE_AHEAD
 #endif
 
