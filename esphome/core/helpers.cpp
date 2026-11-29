@@ -55,7 +55,7 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
 }
 
 // Nybble tables for CRC16: the low half of each entry is indexed by the low nybble, the high half by the high
-// nybble. 32-bit entries, as 32-bit loads from flash are safe on ESP8266.
+// nybble. 32-bit entries, as only 32-bit loads from flash are safe on ESP8266.
 static constexpr uint32_t CRC16_A001_LE_LUT[16] PROGMEM = {
     0x00000000, 0xcc01c0c1, 0xd801c181, 0x14000140, 0xf001c301, 0x3c0003c0, 0x28000280, 0xe401c241,
     0xa001c601, 0x6c0006c0, 0x78000780, 0xb401c741, 0x50000500, 0x9c01c5c1, 0x8801c481, 0x44000440,
@@ -74,6 +74,14 @@ static constexpr uint32_t CRC16_1021_BE_LUT[16] PROGMEM = {
     0x91888108, 0x83b99129, 0xb5eaa14a, 0xa7dbb16b, 0xd94cc18c, 0xcb7dd1ad, 0xfd2ee1ce, 0xef1ff1ef,
 };
 #endif
+
+// Reads a whole table entry; without the barrier GCC narrows `entry >> 16` to a 16-bit load, which faults on
+// ESP8266 flash.
+static inline uint32_t crc16_lut_entry(const uint32_t *table, uint8_t index) {
+  uint32_t entry = table[index];
+  __asm__("" : "+r"(entry));
+  return entry;
+}
 
 #if !defined(USE_ESP32) && !defined(USE_LIBRETINY)
 // Nybble-at-a-time CRC-32: 64 bytes of table instead of the usual 1 KiB, at
@@ -127,7 +135,8 @@ uint16_t crc16(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t reverse
   if (reverse_poly == 0x8408) {
     while (len--) {
       uint8_t combo = crc ^ (uint8_t) *data++;
-      crc = (crc >> 8) ^ (CRC16_8408_LE_LUT[combo & 0x0F] & 0xFFFF) ^ (CRC16_8408_LE_LUT[combo >> 4] >> 16);
+      crc = (crc >> 8) ^ (crc16_lut_entry(CRC16_8408_LE_LUT, combo & 0x0F) & 0xFFFF) ^
+            (crc16_lut_entry(CRC16_8408_LE_LUT, combo >> 4) >> 16);
     }
   } else
 #endif
@@ -135,7 +144,8 @@ uint16_t crc16(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t reverse
     if (reverse_poly == 0xa001) {
       while (len--) {
         uint8_t combo = crc ^ (uint8_t) *data++;
-        crc = (crc >> 8) ^ (CRC16_A001_LE_LUT[combo & 0x0F] & 0xFFFF) ^ (CRC16_A001_LE_LUT[combo >> 4] >> 16);
+        crc = (crc >> 8) ^ (crc16_lut_entry(CRC16_A001_LE_LUT, combo & 0x0F) & 0xFFFF) ^
+              (crc16_lut_entry(CRC16_A001_LE_LUT, combo >> 4) >> 16);
       }
     } else {
       while (len--) {
@@ -167,7 +177,8 @@ uint16_t crc16be(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t poly,
   if (poly == 0x1021) {
     while (len--) {
       uint8_t combo = (crc >> 8) ^ *data++;
-      crc = (crc << 8) ^ (CRC16_1021_BE_LUT[combo & 0x0F] & 0xFFFF) ^ (CRC16_1021_BE_LUT[combo >> 4] >> 16);
+      crc = (crc << 8) ^ (crc16_lut_entry(CRC16_1021_BE_LUT, combo & 0x0F) & 0xFFFF) ^
+            (crc16_lut_entry(CRC16_1021_BE_LUT, combo >> 4) >> 16);
     }
   } else
 #endif
