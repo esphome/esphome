@@ -7,6 +7,8 @@ test_uart_mock_hlw8032:
   3. No load: current is gated to 0 and the power factor is the ideal 1.0
   4. Sub-50 mA load: current is gated to 0 and the power factor is unavailable
   5. Regression: a power factor (0.6) is reported unchanged
+  6. Power cycle exceeds range: power and current are 0 and the power factor is the ideal 1.0
+  7. No power update: current is gated to 0 and the power factor is unavailable
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ EXPECTED = [
     (230.0, 0.0, 0.0, 0.0, 1.0),  # no load
     (230.0, 0.0, 5.0, 0.0, math.nan),  # sub-50 mA, PF unavailable
     (230.0, 2.0, 276.0, 460.0, 0.6),  # regression
+    (230.0, 0.0, 0.0, 0.0, 1.0),  # power cycle exceeds range, ideal PF
+    (230.0, 0.0, 0.0, 0.0, math.nan),  # no power update, PF unavailable
 ]
 
 

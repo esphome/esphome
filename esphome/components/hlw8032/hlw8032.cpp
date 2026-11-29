@@ -145,7 +145,8 @@ void HLW8032Component::parse_data_() {
   PUBLISH_STATE(this->power_sensor_, power);
 
   // Without a power measurement the current is likely below the 50 mA the chip can measure;
-  // P > I_min·U is P/U > I_min without the division
+  // P > I_min·U is P/U > I_min without the division. The gate is on power (I*PF), so a
+  // load above 50 mA with a low power factor reads 0 A; same trade-off as cse7766
   const bool current_measurable = have_power && voltage > 1.0f && power > MIN_CURRENT_A * voltage;
   float current = 0.0f;
   if (have_current && current_reg && current_measurable) {

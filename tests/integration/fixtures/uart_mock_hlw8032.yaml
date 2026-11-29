@@ -191,6 +191,68 @@ uart_mock:
           0x00,
           0xEE,
         ]
+    # Frame 6 (t=5500ms): power cycle exceeds range (state reg 0xF0, no overflow bits)
+    #   power and current are 0, PF is the ideal 1.0 (pre-existing "no load" path)
+    #   voltage 230.0, current 0.0, power 0.0 -> PF 1.0
+    - delay: 1000ms
+      inject_rx:
+        [
+          0xF0,
+          0x5A,
+          0x03,
+          0x82,
+          0x70,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x09,
+          0x41,
+          0x00,
+          0x00,
+          0x0A,
+          0x70,
+          0x00,
+          0x00,
+          0x7A,
+        ]
+    # Frame 7 (t=6500ms): no power update (update reg 0x60 = current|voltage only)
+    #   current is gated to 0 (have_power false), PF unavailable
+    #   voltage 230.0, current 0.0, power 0.0 -> PF NaN
+    - delay: 1000ms
+      inject_rx:
+        [
+          0x55,
+          0x5A,
+          0x03,
+          0x82,
+          0x70,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x03,
+          0xE8,
+          0x00,
+          0x09,
+          0x41,
+          0x00,
+          0x00,
+          0x0A,
+          0x60,
+          0x00,
+          0x00,
+          0x6A,
+        ]
 
 sensor:
   - platform: hlw8032
