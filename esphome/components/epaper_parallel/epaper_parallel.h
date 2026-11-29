@@ -1,5 +1,7 @@
 #pragma once
 
+#ifdef USE_ESP32_VARIANT_ESP32S3
+
 #include <atomic>
 
 #include "esphome/components/display/display_buffer.h"
@@ -139,3 +141,4 @@ class EPaperParallel final : public display::DisplayBuffer {
 };
 
 }  // namespace esphome::epaper_parallel
+#endif  // USE_ESP32_VARIANT_ESP32S3

@@ -1,3 +1,4 @@
+#ifdef USE_ESP32_VARIANT_ESP32S3
 #include "epaper_parallel.h"
 
 #include <cstring>
@@ -415,3 +416,4 @@ void EPaperParallel::render_lines_(uint8_t *out, int first_line, int lines) {
 }
 
 }  // namespace esphome::epaper_parallel
+#endif  // USE_ESP32_VARIANT_ESP32S3
