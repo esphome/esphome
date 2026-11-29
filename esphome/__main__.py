@@ -44,7 +44,6 @@ from esphome.const import (
     CONF_PORT,
     CONF_SUBSTITUTIONS,
     CONF_TOPIC,
-    CONF_VERSION,
     CONF_WEB_SERVER,
     CONF_WIFI,
     ENV_NOGITIGNORE,
@@ -514,13 +513,11 @@ def has_web_server_logging() -> bool:
     """Check if logs can be streamed over the web_server HTTP SSE endpoint.
 
     The ``web_server`` component exposes a ``/events`` Server-Sent Events
-    stream that carries ``event: log`` frames. This requires version 2+ (the
-    v1 UI has no ``/events`` endpoint) and the ``log`` option enabled (default).
+    stream that carries ``event: log`` frames. This requires the ``log`` option
+    enabled (default).
     """
     web_conf = CORE.config.get(CONF_WEB_SERVER)
     if web_conf is None:
-        return False
-    if web_conf.get(CONF_VERSION, 2) == 1:
         return False
     return web_conf.get(CONF_LOG, True)
 
