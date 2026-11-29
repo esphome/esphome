@@ -317,18 +317,11 @@ sensor:
       id: filter_remaining
       name: Filter Remaining
       update_interval: never
+    # Single-entry form: defaults to the box node
     flow_level:
-      - id: flow_level
-        name: Flow Level
-        update_interval: never
-      - id: flow_level_node_2
-        name: Flow Level Node 2
-        address: 2
-        update_interval: never
-      - id: flow_level_node_3
-        name: Flow Level Node 3
-        address: 3
-        update_interval: never
+      id: flow_level
+      name: Flow Level
+      update_interval: never
     flow_level_request:
       - id: flow_level_request_node_2
         name: Flow Level Request Node 2
@@ -362,3 +355,14 @@ sensor:
       id: temperature_eha
       name: Temperature EHA
       update_interval: never
+  # List form with addresses
+  - platform: duco
+    flow_level:
+      - id: flow_level_node_2
+        name: Flow Level Node 2
+        address: 2
+        update_interval: never
+      - id: flow_level_node_3
+        name: Flow Level Node 3
+        address: 3
+        update_interval: never
