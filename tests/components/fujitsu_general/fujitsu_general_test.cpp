@@ -389,6 +389,7 @@ TEST(FujitsuGeneralTemperatureTest, EncodesPerModel) {
 TEST(FujitsuGeneralTemperatureTest, DecodesPerModel) {
   EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARRAH2E, 24), 22.0f);
   EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARRAH2E, 56), 30.0f);
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARRAH2E, 26), 22.0f);  // not a whole step
   EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARREW4E, 28), 22.0f);
   EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARREW4E, 31), 23.5f);
   EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARREW4E, 44), 30.0f);
