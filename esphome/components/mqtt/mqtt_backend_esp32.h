@@ -307,10 +307,6 @@ class MQTTBackendESP32 final : public MQTTBackend {
 
   bool is_connected_{false};
   bool is_initialized_{false};
-#if !defined(USE_MQTT_IDF_ENQUEUE)
-  // A wait for esp-mqtt's lock timed out; later attempts do not wait until it is taken again
-  mutable bool api_lock_busy_{false};
-#endif
 #if defined(USE_MQTT_IDF_ENQUEUE)
   // Queued SUBSCRIBEs the task could not send
   std::atomic<uint16_t> subscribes_lost_{0};
@@ -344,6 +340,9 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
   // subscribes_lost_ when this connection started
   uint16_t subscribes_lost_at_connect_{0};
+#else
+  // A wait for esp-mqtt's lock timed out; later attempts do not wait until it is taken again
+  mutable bool api_lock_busy_{false};
 #endif
   std::string client_id_;
   uint16_t keep_alive_;

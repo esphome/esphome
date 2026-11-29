@@ -1104,10 +1104,12 @@ _platform_filter = filter_source_files_from_platform(
 )
 
 # Each entity file is fully #ifdef'd on the USE_<ENTITY> define the core
-# emits for entity platforms present in the config.
+# emits for entity platforms present in the config; mqtt_api_lock.c is only
+# needed when to_code emits its private header block.
 _define_filter = filter_source_files_from_defines(
     {
         "mqtt_alarm_control_panel.cpp": "USE_ALARM_CONTROL_PANEL",
+        "mqtt_api_lock.c": "USE_MQTT_IDF_API_LOCK",
         "mqtt_binary_sensor.cpp": "USE_BINARY_SENSOR",
         "mqtt_button.cpp": "USE_BUTTON",
         "mqtt_climate.cpp": "USE_CLIMATE",
