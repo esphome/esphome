@@ -164,12 +164,8 @@ class APIServer final : public Component
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   // Action response handling
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
-  /// Call ids shared by every action that waits for a response; never 0.
-  uint32_t next_action_response_call_id() {
-    if (++this->action_response_call_id_ == 0)
-      this->action_response_call_id_ = 1;
-    return this->action_response_call_id_;
-  }
+  /// Call ids shared by every action that waits for a response, starting at 1.
+  uint32_t next_action_response_call_id() { return ++this->action_response_call_id_; }
   void register_action_response_callback(uint32_t call_id, ActionResponseCallback callback);
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
