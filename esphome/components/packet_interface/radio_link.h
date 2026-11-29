@@ -70,6 +70,7 @@ template<typename Radio, typename Listener, typename Error, size_t MaxPacketSize
 class RadioLink : public RadioLinkBase, public RadioLinkListener<Listener> {
  public:
   RadioLink(Radio *radio, size_t max_packet_size) : RadioLinkBase(max_packet_size), radio_(radio) {}
+  using RadioLinkListener<Listener>::on_packet;
 
   void setup() override {
     this->radio_->register_listener(this);
