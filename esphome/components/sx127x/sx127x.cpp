@@ -57,12 +57,7 @@ uint8_t SX127x::read_register_(uint8_t reg) { return this->read_register(reg & 0
 void SX127x::write_register_(uint8_t reg, uint8_t value) { this->write_register(reg | 0x80, value); }
 
 void SX127x::read_fifo_(std::span<uint8_t> packet) {
-  this->enable();
-  this->write_byte(REG_FIFO & 0x7F);
-  for (auto &byte : packet) {
-    byte = this->transfer_byte(0x00);
-  }
-  this->disable();
+  this->read_registers(REG_FIFO & 0x7F, packet.data(), packet.size());
 }
 
 // Burst write: the radio moves to the next register after each byte, except for REG_FIFO

@@ -175,12 +175,9 @@ uint8_t MAX31865Sensor::read_register_(uint8_t reg) {
 }
 
 uint16_t MAX31865Sensor::read_register_16_(uint8_t reg) {
-  this->enable();
-  this->write_byte(reg);
-  const uint8_t msb(this->read_byte());
-  const uint8_t lsb(this->read_byte());
-  this->disable();
-  const uint16_t value = encode_uint16(msb, lsb);
+  uint8_t buf[2]{};
+  this->read_registers(reg, buf, sizeof(buf));
+  const uint16_t value = encode_uint16(buf[0], buf[1]);
   ESP_LOGVV(TAG, "read_register_16_ 0x%02X: 0x%04X", reg, value);
   return value;
 }

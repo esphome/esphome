@@ -44,11 +44,9 @@ bool BMP280SPIComponent::bmp_read_bytes(uint8_t a_register, uint8_t *data, size_
 }
 
 bool BMP280SPIComponent::bmp_read_byte_16_le(uint8_t a_register, uint16_t *data) {
-  this->enable();
-  this->transfer_byte(set_bit(a_register, 7));
-  const uint8_t lsb = this->transfer_byte(0);
-  *data = encode_uint16(this->transfer_byte(0), lsb);
-  this->disable();
+  uint8_t buf[2]{};
+  this->read_registers(set_bit(a_register, 7), buf, sizeof(buf));
+  *data = encode_uint16(buf[1], buf[0]);
   return true;
 }
 
