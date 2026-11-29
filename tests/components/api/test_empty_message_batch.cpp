@@ -21,6 +21,9 @@ namespace esphome::api::testing {
 // Batches the three empty control messages and stores the {type, payload size} of each plaintext frame sent
 class EmptyMessageBatchTest : public ::testing::TestWithParam<std::vector<uint16_t>> {
  protected:
+  // Also after a setup ASSERT returns early, when the server is already gone
+  void TearDown() override { global_api_server = nullptr; }
+
   // void so the setup checks can ASSERT: a failed connect would otherwise block in accept()
   void send_batch_(const std::vector<uint16_t> &types, std::vector<std::pair<uint16_t, size_t>> &frames) {
     APIServer server;
@@ -57,7 +60,6 @@ class EmptyMessageBatchTest : public ::testing::TestWithParam<std::vector<uint16
       got += n;
     }
     ::close(fds[1]);
-    global_api_server = nullptr;
     // Each frame is a zero byte, the payload size and the type; all fit in one byte here
     for (ssize_t i = 0; i + 3 <= got; i += 3 + buf[i + 1]) {
       EXPECT_EQ(buf[i], 0);
