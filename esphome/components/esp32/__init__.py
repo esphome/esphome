@@ -2234,10 +2234,7 @@ def require_mbedtls_peer_cert() -> None:
 def require_mbedtls_tls13() -> None:
     """Offer TLS 1.3 next to TLS 1.2 (CONFIG_MBEDTLS_SSL_PROTO_TLS1_3).
 
-    For components that connect to servers that may accept only TLS 1.3, such as
-    Home Assistant with its modern SSL profile. TLS 1.3 also keeps the peer
-    certificate. Only affects builds where TLS is compiled in. A user
-    sdkconfig_options value takes precedence.
+    Only affects builds where TLS is compiled in. A user sdkconfig_options value takes precedence.
     """
     _mbedtls_sdkconfig().tls13_required = True
 
