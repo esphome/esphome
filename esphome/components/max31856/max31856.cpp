@@ -159,23 +159,13 @@ void MAX31856Sensor::write_register_(uint8_t reg, uint8_t value) {
   ESP_LOGVV(TAG, "write_register_ raw reg=0x%02X value=0x%02X", reg, value);
   reg |= SPI_WRITE_M;
   ESP_LOGVV(TAG, "write_register_ masked reg=0x%02X value=0x%02X", reg, value);
-  this->enable();
-  ESP_LOGVV(TAG, "write_byte reg=0x%02X", reg);
-  this->write_byte(reg);
-  ESP_LOGVV(TAG, "write_byte value=0x%02X", value);
-  this->write_byte(value);
-  this->disable();
+  this->write_register(reg, value);
   ESP_LOGV(TAG, "write_register_ 0x%02X: 0x%02X", reg, value);
 }
 
 uint8_t MAX31856Sensor::read_register_(uint8_t reg) {
   ESP_LOGVV(TAG, "read_register_ 0x%02X", reg);
-  this->enable();
-  ESP_LOGVV(TAG, "write_byte reg=0x%02X", reg);
-  this->write_byte(reg);
-  const uint8_t value(this->read_byte());
-  ESP_LOGVV(TAG, "read_byte value=0x%02X", value);
-  this->disable();
+  const uint8_t value = this->read_register(reg);
   ESP_LOGV(TAG, "read_register_ reg=0x%02X: value=0x%02X", reg, value);
   return value;
 }
