@@ -105,10 +105,23 @@ void AsyncEventSource::try_send_nodefer(const char *message, size_t message_len,
 }
 
 void AsyncEventSource::deferrable_send_state(void *source, message_generator_t *message_generator) {
+  // Each session first sends what it has queued, so the event keeps its place behind it
   for (auto *ses = this->sessions_; ses != nullptr; ses = ses->next_) {
-    if (ses->is_connected()) {
-      ses->deferrable_send_state(source, false, message_generator);
+    if (ses->wants_state_()) {
+      ses->process_deferred_queue_();
     }
+  }
+  // The first session that can take the event now builds it once for itself and every session after it; the
+  // ones before it queue it
+  auto *ses = this->sessions_;
+  for (; ses != nullptr && !(ses->wants_state_() && ses->idle_()); ses = ses->next_) {
+    // Without a document this only decides whether the session queues it
+    if (!ses->try_send_state_(nullptr, 0)) {
+      ses->deq_push_back_with_dedup_(source, message_generator);
+    }
+  }
+  if (ses != nullptr) {
+    ses->send_json_(source, message_generator, ses->next_);
   }
 }
 
@@ -172,11 +185,15 @@ void AsyncEventSourceResponse::deq_push_back_with_dedup_(void *source, message_g
   this->deferred_queue_.push_back(item);
 }
 
+bool AsyncEventSourceResponse::try_send_state_(const char *json, size_t json_len) {
+  // A send error closes the session and clears the queue; nothing is queued after that
+  return !this->wants_state_() ||
+         (json != nullptr && this->idle_() && this->try_send_nodefer(json, json_len, "state")) || this->is_closing();
+}
+
 void AsyncEventSourceResponse::process_deferred_queue_() {
-  if (this->is_closing()) {
-    return;
-  }
-  while (!deferred_queue_.empty()) {
+  // drain_if_idle_() pushes the tail first, even with nothing queued
+  while (this->drain_if_idle_() && this->tail_len_ == 0 && !this->deferred_queue_.empty()) {
     DeferredEvent &de = deferred_queue_.front();
     if (this->send_json_(de.source_, de.message_generator_)) {
       if (this->is_closing() || deferred_queue_.empty()) {
@@ -290,7 +307,6 @@ void AsyncEventSourceResponse::loop() {
     }
     return;
   }
-  drain_tail_();
   process_deferred_queue_();
   if (this->is_closing())
     return;
@@ -350,31 +366,34 @@ AsyncEventSourceResponse::JsonPrepareResult AsyncEventSourceResponse::prepare_js
   progmem_memcpy(dst + prefix_len + json_len, SSE_SUFFIX, SSE_SUFFIX_LEN);
   this->tail_len_ = total;
   this->tail_sent_ = 0;
+  *size_out = json_len;
   return JsonPrepareResult::JSON_PREPARE_RESULT_TAIL;
 }
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 14 && defined(__OPTIMIZE_SIZE__)
 #pragma GCC diagnostic pop
 #endif
 
-bool AsyncEventSourceResponse::send_json_(void *source, message_generator_t *generator) {
-  if (!this->drain_if_idle_() || this->tail_len_ != 0) {
-    return false;
-  }
+bool AsyncEventSourceResponse::send_json_(void *source, message_generator_t *generator,
+                                          AsyncEventSourceResponse *others) {
   char buffer[JSON_BUF_SIZE];
   size_t size;
   const auto result = this->prepare_json_(source, generator, buffer, &size);
+  const char *json = buffer;
   switch (result) {
     case JsonPrepareResult::JSON_PREPARE_RESULT_BUFFER:
-      return this->try_send_nodefer(buffer, size, "state");
+      break;
     case JsonPrepareResult::JSON_PREPARE_RESULT_TAIL:
-      this->drain_tail_();
-      return true;
+      json = reinterpret_cast<const char *>(this->tail_.get()) + this->tail_len_ - SSE_SUFFIX_LEN - size;
+      break;
     case JsonPrepareResult::JSON_PREPARE_RESULT_NO_MEMORY: {
+      // Every session queues it and builds it again later
       SendGuard guard{*this};
       this->tail_alloc_failed_(size);
-      return false;
+      json = nullptr;
+      break;
     }
     case JsonPrepareResult::JSON_PREPARE_RESULT_TOO_LARGE: {
+      // Too large for every session alike
       SendGuard guard{*this};
       ESP_LOGW(TAG, "State event does not fit %zu bytes, dropped", size);
       this->tail_.reset();
@@ -384,7 +403,25 @@ bool AsyncEventSourceResponse::send_json_(void *source, message_generator_t *gen
       return true;
     }
   }
-  return false;
+  if (others != nullptr) {
+    // This session goes last: a log line from these sends must not reach its tail while the others read the
+    // document from it
+    SendGuard guard{*this};
+    for (auto *ses = others; ses != nullptr; ses = ses->next_) {
+      if (!ses->try_send_state_(json, size)) {
+        ses->deq_push_back_with_dedup_(source, generator);
+      }
+    }
+  }
+  const bool sent = json == buffer ? this->try_send_nodefer(buffer, size, "state") : json != nullptr;
+  if (sent && json != buffer) {
+    this->drain_tail_();
+  }
+  // Called from the queue, this finds the event already there
+  if (!sent && !this->is_closing()) {
+    this->deq_push_back_with_dedup_(source, generator);
+  }
+  return sent;
 }
 
 void AsyncEventSourceResponse::tail_alloc_failed_(size_t cap) {
@@ -470,29 +507,13 @@ bool AsyncEventSourceResponse::try_send_nodefer(const char *message, size_t mess
   return this->stash_chunk_(prefix, prefix_len, message, message_len, g.total, sent);
 }
 
-void AsyncEventSourceResponse::deferrable_send_state(void *source, bool detail_all,
-                                                     message_generator_t *message_generator) {
-  // Let the detail_all listing finish before bare state events, so the web UI never shows unnamed entries and
-  // initial connect sends less
-  if (!detail_all && !this->entities_iterator_.completed())
-    return;
-
-  drain_tail_();
-  process_deferred_queue_();
-
-  if (this->is_closing()) {
-    return;
-  }
-
-  if (this->tail_len_ != 0 || !deferred_queue_.empty()) {
-    // outgoing event buffer or deferred queue still not empty which means downstream tcp send buffer full, no point
-    // trying to send first
-    deq_push_back_with_dedup_(source, message_generator);
-  } else {
-    // A send error closes the session and clears the queue; nothing is queued after that
-    if (!this->send_json_(source, message_generator) && !this->is_closing()) {
-      deq_push_back_with_dedup_(source, message_generator);
-    }
+void AsyncEventSourceResponse::deferrable_send_state(void *source, message_generator_t *message_generator) {
+  // loop() pushed the tail and sent the queue right before it listed this entity
+  if (this->idle_()) {
+    this->send_json_(source, message_generator);
+  } else if (!this->is_closing()) {
+    // The socket has not taken what is pending yet, so there is no point trying to send first
+    this->deq_push_back_with_dedup_(source, message_generator);
   }
 }
 

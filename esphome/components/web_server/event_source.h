@@ -52,10 +52,8 @@ class AsyncEventSourceResponse : public web_server_base::AsyncStreamResponse {
  public:
   bool try_send_nodefer(const char *message, size_t message_len, const char *event = nullptr, uint32_t id = 0,
                         uint32_t reconnect = 0);
-  // detail_all events go out while entities are still being listed; state events wait until listing is done
-  void deferrable_send_state(void *source, bool detail_all, message_generator_t *message_generator);
-  // The old event name argument would otherwise convert to true
-  void deferrable_send_state(void *source, const char *event_type, message_generator_t *message_generator) = delete;
+  // A detail_all event from this session's own listing; state events go through AsyncEventSource
+  void deferrable_send_state(void *source, message_generator_t *message_generator);
   void loop();
 
  protected:
@@ -65,6 +63,17 @@ class AsyncEventSourceResponse : public web_server_base::AsyncStreamResponse {
   void start_session_main_loop_();
 
   void deq_push_back_with_dedup_(void *source, message_generator_t *message_generator);
+  // Takes state events: connected and done listing, so the web UI never shows unnamed entries and initial
+  // connect sends less
+  bool wants_state_() const { return this->is_connected() && this->entities_iterator_.completed(); }
+  // Nothing pending and not inside a send, so a state event can go straight out
+  bool idle_() const {
+    return !this->is_closing() && !this->sending_ && this->tail_len_ == 0 && this->deferred_queue_.empty();
+  }
+  // Send a state event another session built; a null json means none was built. False when the caller has to
+  // queue it; a session that does not want state events or is closing never needs that.
+  bool try_send_state_(const char *json, size_t json_len);
+  // Push the tail, then send queued events while the socket takes them
   void process_deferred_queue_();
   // Not re-entered from a log line and the session is alive after pushing the tail
   bool drain_if_idle_();
@@ -77,8 +86,10 @@ class AsyncEventSourceResponse : public web_server_base::AsyncStreamResponse {
                     size_t sent);
   // Queue a whole chunk behind the unsent part of the tail; false when it does not fit TAIL_QUEUE_SIZE or OOM
   bool append_chunk_(const char *prefix, size_t prefix_len, const char *message, size_t message_len, size_t total);
-  // Send a state event; JSON too large for the stack buffer is serialized into tail_ instead
-  bool send_json_(void *source, message_generator_t *generator);
+  // Send a state event to a session that can take it now, and the same bytes to others and every session after
+  // it; each session that cannot take it queues it. JSON too large for the stack buffer is serialized into tail_
+  // instead. False when this session did not send it.
+  bool send_json_(void *source, message_generator_t *generator, AsyncEventSourceResponse *others = nullptr);
   enum class JsonPrepareResult : uint8_t {
     JSON_PREPARE_RESULT_BUFFER,
     JSON_PREPARE_RESULT_TAIL,
@@ -86,8 +97,8 @@ class AsyncEventSourceResponse : public web_server_base::AsyncStreamResponse {
     JSON_PREPARE_RESULT_TOO_LARGE,
   };
   // Keep the arena out of the caller's frame so it is gone before the state send.
-  // size_out: BUFFER = JSON length, NO_MEMORY = requested tail capacity, TOO_LARGE = available JSON room;
-  // unused for TAIL.
+  // size_out: BUFFER = JSON length, NO_MEMORY = requested tail capacity, TOO_LARGE = available JSON room,
+  // TAIL = JSON length (the document sits right before SSE_SUFFIX at the end of tail_).
   JsonPrepareResult __attribute__((noinline)) prepare_json_(void *source, message_generator_t *generator, char *buffer,
                                                             size_t *size_out);
   // Warn once per stall, and close the session once the stall timeout passes with no memory for the tail
