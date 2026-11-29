@@ -699,10 +699,8 @@ uint8_t GreeClimateCodec::ifeel_report_temperature(climate::ClimateMode mode, fl
   // The remote stops reporting while the unit is off
   if (mode == climate::CLIMATE_MODE_OFF)
     return 0;
-  if (std::isnan(room_temperature)) {
-    ESP_LOGV(TAG, "No room temperature to send in the iFeel report");
+  if (std::isnan(room_temperature))
     return 0;
-  }
   // Clamped before rounding: lroundf() of an infinite value is unspecified
   const auto temperature =
       static_cast<uint8_t>(lroundf(clamp(room_temperature, float{GREE_IFEEL_TEMP_MIN}, float{GREE_IFEEL_TEMP_MAX})));
@@ -712,8 +710,13 @@ uint8_t GreeClimateCodec::ifeel_report_temperature(climate::ClimateMode mode, fl
 
 void GreeClimate::transmit_ifeel_report_() {
   const uint8_t temperature = GreeClimateCodec::ifeel_report_temperature(this->mode, this->current_temperature);
-  if (temperature == 0)
+  if (temperature == 0) {
+    // Warns once, not on every interval; the unit falls back to its own sensor after about 10 minutes
+    if (this->mode != climate::CLIMATE_MODE_OFF)
+      this->status_set_warning(LOG_STR("No room temperature for the iFeel report"));
     return;
+  }
+  this->status_clear_warning();
   auto transmit = this->transmitter_->transmit();
   GreeProtocol::encode_ifeel_report(transmit.get_data(), temperature);
   transmit.perform();
