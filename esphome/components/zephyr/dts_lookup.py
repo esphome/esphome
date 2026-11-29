@@ -1,0 +1,176 @@
+"""Read a board's devicetree from the installed Zephyr workspace."""
+
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from typing import Any
+
+import yaml
+
+from esphome.core import CORE
+from esphome.framework_helpers import get_python_env_executable_path
+
+from .const import KEY_CPP_PATH, KEY_DTS_INCLUDE_PATHS, KEY_ZEPHYR
+from .framework import _get_python_env_path
+
+# A line of zephyr_module.py's settings file, read as zephyr_module.cmake reads it
+_SETTING_RE = re.compile(r'"(.*)":"(.*)"')
+
+
+class _DtsReadError(Exception):
+    """Why a board's devicetree couldn't be read."""
+
+
+def _run(cmd: list[str], label: str, timeout: int, **kwargs: Any) -> str:
+    """Run `cmd` and return its output; raise _DtsReadError naming `label` when it
+    fails, times out or can't start."""
+    try:
+        return subprocess.run(  # noqa: S603
+            cmd, capture_output=True, text=True, check=True, timeout=timeout, **kwargs
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        lines = (exc.stderr or "").strip().splitlines()
+        raise _DtsReadError(
+            f"{label} failed: {lines[-1] if lines else 'no output'}"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise _DtsReadError(f"{label} timed out") from exc
+    except OSError as exc:
+        raise _DtsReadError(f"{label} failed: {exc}") from exc
+
+
+def _cpp_command(
+    cpp: str, include_dirs: list[str], source_files: list[Path], empty_file: Path
+) -> list[str]:
+    """Zephyr's zephyr_dt_preprocess() command, shared by the real run and the
+    candidate check: the sources are included into an empty file."""
+    cmd = [cpp, "-x", "assembler-with-cpp", "-nostdinc"]
+    for d in include_dirs:
+        cmd += ["-isystem", d]
+    for f in source_files:
+        cmd += ["-include", str(f)]
+    # -undef is Zephyr's NOSYSDEF_CFLAG: no host macros such as linux=1. No -P:
+    # Zephyr keeps the linemarkers so dtlib's errors name the real file
+    cmd += ["-undef", "-D__DTS__", "-E", str(empty_file)]
+    return cmd
+
+
+def _preprocess_dts_file(
+    source_files: list[Path], zephyr_base: Path, board_dir: Path
+) -> str:
+    """Run the C preprocessor over `source_files` as Zephyr's devicetree build does.
+    Raises _DtsReadError on failure."""
+    cpp = _find_cpp()
+    if cpp is None:
+        raise _DtsReadError("No working C preprocessor (cpp, gcc or cc) found in PATH")
+
+    include_dirs = _get_dts_include_paths(zephyr_base, board_dir)
+    empty_file = zephyr_base / "misc" / "empty_file.c"
+    return _run(_cpp_command(cpp, include_dirs, source_files, empty_file), "cpp", 30)
+
+
+def _cpp_candidate_works(path: str) -> bool:
+    """On macOS, cpp is a clang alias that fails this command with a file argument."""
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "empty_file.c"
+        src.write_text("")
+        try:
+            result = subprocess.run(  # noqa: S603
+                _cpp_command(path, [], [], src),
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    return result.returncode == 0
+
+
+def _find_cpp() -> str | None:
+    """The first working cpp, gcc or cc on PATH, or None; found once per build.
+
+    Zephyr runs the SDK's compiler, which is installed only when the firmware is
+    built, after code generation has read the devicetree."""
+    zd = CORE.data[KEY_ZEPHYR]
+    if zd[KEY_CPP_PATH] == "":
+        found = None
+        for name in ("cpp", "gcc", "cc"):
+            path = shutil.which(name)
+            if path is not None and _cpp_candidate_works(path):
+                found = path
+                break
+        zd[KEY_CPP_PATH] = found
+    return zd[KEY_CPP_PATH]
+
+
+def _module_dts_roots(zephyr_base: Path) -> list[Path]:
+    """The DTS roots the workspace's modules set, in the build's order, from Zephyr's
+    own zephyr_module.py. Raises _DtsReadError on failure."""
+    workspace = zephyr_base.parent
+    python = get_python_env_executable_path(_get_python_env_path(workspace), "python")
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Path(tmp) / "zephyr_settings.txt"
+        cmd = [
+            str(python),
+            str(zephyr_base / "scripts" / "zephyr_module.py"),
+            "--zephyr-base",
+            str(zephyr_base),
+            "--settings-out",
+            str(settings),
+        ]
+        _run(cmd, "zephyr_module.py", 60, cwd=zephyr_base)
+        try:
+            lines = settings.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise _DtsReadError(f"zephyr_module.py wrote no settings: {exc}") from exc
+    return [
+        Path(m.group(2))
+        for line in lines
+        if not line.startswith("#")
+        and (m := _SETTING_RE.fullmatch(line))
+        and m.group(1) == "DTS_ROOT"
+    ]
+
+
+def _arch_names(zephyr_base: Path) -> list[str]:
+    """The architectures in `arch/archs.yml`, in the reverse order hwm_v2.cmake gives
+    the devicetree. Raises _DtsReadError when the file can't be read."""
+    archs_yml = zephyr_base / "arch" / "archs.yml"
+    try:
+        doc = yaml.safe_load(archs_yml.read_text(encoding="utf-8"))
+        names = [arch["name"] for arch in doc["archs"]]
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError) as exc:
+        raise _DtsReadError(f"can't read the architectures in {archs_yml}") from exc
+    return names[::-1]
+
+
+def _get_dts_include_paths(zephyr_base: Path, board_dir: Path) -> list[str]:
+    """The preprocessor's include folders as Zephyr's pre_dt.cmake finds them, once
+    per board and build: from each DTS root, the module ones, the board folder, then
+    zephyr/. ESPHome's build folder and its library modules add none."""
+    cache = CORE.data[KEY_ZEPHYR][KEY_DTS_INCLUDE_PATHS]
+    if (key := str(board_dir)) in cache:
+        return cache[key]
+
+    subpaths = [
+        "include",
+        "include/zephyr",
+        "dts/common",
+        "dts/vendor",
+        *(f"dts/{arch}" for arch in _arch_names(zephyr_base)),
+        "dts",
+    ]
+    roots: list[Path] = []
+    for root in [*_module_dts_roots(zephyr_base), board_dir, zephyr_base]:
+        if (real := root.resolve()) not in roots:
+            roots.append(real)
+    paths = [
+        str(full)
+        for root in roots
+        for sub in subpaths
+        if (full := (root / sub).resolve()).exists()
+    ]
+    cache[key] = paths
+    return paths

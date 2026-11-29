@@ -1,0 +1,360 @@
+"""Tests for preprocessing a board's devicetree as Zephyr does."""
+
+from pathlib import Path
+import shutil
+import subprocess
+from typing import Any
+
+import pytest
+
+from esphome.components.zephyr import dts_lookup, framework
+from esphome.components.zephyr.const import (
+    KEY_CPP_PATH,
+    KEY_DTS_INCLUDE_PATHS,
+    KEY_ZEPHYR,
+)
+from esphome.components.zephyr.dts_lookup import (
+    _arch_names,
+    _cpp_candidate_works,
+    _cpp_command,
+    _DtsReadError,
+    _find_cpp,
+    _get_dts_include_paths,
+    _module_dts_roots,
+    _preprocess_dts_file,
+)
+from esphome.core import CORE
+
+
+@pytest.fixture(autouse=True)
+def zephyr_data() -> None:
+    """The caches as set_variant_core_data leaves them."""
+    CORE.data[KEY_ZEPHYR] = {KEY_CPP_PATH: "", KEY_DTS_INCLUDE_PATHS: {}}
+
+
+def _completed(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+
+
+def test_cpp_command_is_zephyrs() -> None:
+    """As zephyr_dt_preprocess(): folders as -isystem, sources as -include."""
+    assert _cpp_command(
+        "cpp", ["/a", "/b"], [Path("/x.dts"), Path("/y.overlay")], Path("/e.c")
+    ) == [
+        "cpp",
+        "-x",
+        "assembler-with-cpp",
+        "-nostdinc",
+        "-isystem",
+        "/a",
+        "-isystem",
+        "/b",
+        "-include",
+        "/x.dts",
+        "-include",
+        "/y.overlay",
+        "-undef",
+        "-D__DTS__",
+        "-E",
+        "/e.c",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# _find_cpp and _cpp_candidate_works
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("on_path", "working", "found"),
+    [
+        ({"cpp", "gcc", "cc"}, {"cpp", "gcc", "cc"}, "/bin/cpp"),
+        # macOS: cpp is a clang alias that fails the command
+        ({"cpp", "gcc", "cc"}, {"gcc", "cc"}, "/bin/gcc"),
+        ({"cc"}, {"cc"}, "/bin/cc"),
+        ({"cpp"}, set(), None),
+        (set(), set(), None),
+    ],
+)
+def test_find_cpp(
+    monkeypatch: pytest.MonkeyPatch, on_path: set[str], working: set[str], found: str
+) -> None:
+    checked: list[str] = []
+    monkeypatch.setattr(
+        shutil, "which", lambda name: f"/bin/{name}" if name in on_path else None
+    )
+
+    def works(path: str) -> bool:
+        checked.append(path)
+        return Path(path).name in working
+
+    monkeypatch.setattr(dts_lookup, "_cpp_candidate_works", works)
+    assert _find_cpp() == found
+    # Found, or found missing, once per build
+    assert _find_cpp() == found
+    assert len(checked) == len(set(checked))
+
+
+@pytest.mark.parametrize(
+    ("result", "works"),
+    [
+        (_completed(), True),
+        (_completed(returncode=1), False),
+        (FileNotFoundError("gone"), False),
+        (subprocess.TimeoutExpired("cpp", 10), False),
+    ],
+)
+def test_cpp_candidate_works(
+    monkeypatch: pytest.MonkeyPatch, result: Any, works: bool
+) -> None:
+    def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        # The check runs the real command on an empty file
+        assert cmd[:4] == ["/bin/cpp", "-x", "assembler-with-cpp", "-nostdinc"]
+        assert Path(cmd[-1]).name == "empty_file.c"
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert _cpp_candidate_works("/bin/cpp") is works
+
+
+# ---------------------------------------------------------------------------
+# _preprocess_dts_file
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(shutil.which("cpp") is None, reason="needs a C preprocessor")
+def test_preprocess_dts_file_runs_one_pass_over_every_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An overlay may use a macro that only the base tree's own #include defines."""
+    zephyr_base = tmp_path / "zephyr"
+    (zephyr_base / "misc").mkdir(parents=True)
+    (zephyr_base / "misc" / "empty_file.c").write_text("")
+    (zephyr_base / "include").mkdir()
+    (zephyr_base / "include" / "values.h").write_text("#define MY_VALUE 42\n")
+    board_dir = tmp_path / "board"
+    board_dir.mkdir()
+    (board_dir / "my_board.dts").write_text(
+        "#include <values.h>\n/ { prop = <1>; };\n#ifdef linux\nhost = <1>;\n#endif\n"
+    )
+    (board_dir / "my_board_1.overlay").write_text("/ { value = <MY_VALUE>; };\n")
+    monkeypatch.setattr(
+        dts_lookup, "_get_dts_include_paths", lambda *_: [str(zephyr_base / "include")]
+    )
+
+    out = _preprocess_dts_file(
+        [board_dir / "my_board.dts", board_dir / "my_board_1.overlay"],
+        zephyr_base,
+        board_dir,
+    )
+    assert "value = <42>;" in out
+    assert "prop = <1>;" in out
+    # -undef: no host macros
+    assert "host" not in out
+
+
+@pytest.mark.parametrize(
+    ("result", "message"),
+    [
+        (
+            subprocess.CalledProcessError(1, "cpp", stderr="a\nfatal: no.h\n"),
+            "cpp failed: fatal: no.h",
+        ),
+        (subprocess.CalledProcessError(1, "cpp", stderr=""), "cpp failed: no output"),
+        (subprocess.TimeoutExpired("cpp", 30), "cpp timed out"),
+        (FileNotFoundError("gone"), "cpp failed: gone"),
+    ],
+)
+def test_preprocess_dts_file_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: Exception, message: str
+) -> None:
+    CORE.data[KEY_ZEPHYR][KEY_CPP_PATH] = "/bin/cpp"
+    monkeypatch.setattr(dts_lookup, "_get_dts_include_paths", lambda *_: [])
+
+    def run(*args: Any, **kwargs: Any) -> None:
+        raise result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(_DtsReadError, match=f"^{message}$"):
+        _preprocess_dts_file([tmp_path / "b.dts"], tmp_path, tmp_path)
+
+
+def test_preprocess_dts_file_without_a_preprocessor(tmp_path: Path) -> None:
+    CORE.data[KEY_ZEPHYR][KEY_CPP_PATH] = None
+    with pytest.raises(_DtsReadError, match="No working C preprocessor"):
+        _preprocess_dts_file([tmp_path / "b.dts"], tmp_path, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# _module_dts_roots and _arch_names
+# ---------------------------------------------------------------------------
+
+
+def _fake_zephyr_module(
+    monkeypatch: pytest.MonkeyPatch, settings: str | None, calls: list[dict[str, Any]]
+) -> None:
+    """zephyr_module.py writing `settings` to its --settings-out file."""
+
+    def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        calls.append({"cmd": cmd, **kwargs})
+        if settings is not None:
+            Path(cmd[cmd.index("--settings-out") + 1]).write_text(
+                settings, encoding="utf-8"
+            )
+        return _completed()
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def test_module_dts_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(framework, "get_zephyr_tools_path", lambda: tmp_path / "t")
+    zephyr_base = tmp_path / "zephyr-v4.5.0" / "zephyr"
+    calls: list[dict[str, Any]] = []
+    _fake_zephyr_module(
+        monkeypatch,
+        "# comment\n"
+        '"DTS_ROOT":"/ws/modules/hal/nxp"\n'
+        '"SOC_ROOT":"/ws/modules/hal/nxp"\n'
+        '"DTS_ROOT":"/ws/modules/hal/stm32"\n',
+        calls,
+    )
+    assert _module_dts_roots(zephyr_base) == [
+        Path("/ws/modules/hal/nxp"),
+        Path("/ws/modules/hal/stm32"),
+    ]
+    # In the workspace's venv, from zephyr/, as Zephyr's build runs it
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["cmd"][0].startswith(str(tmp_path / "t" / "penvs" / "zephyr-v4.5.0"))
+    assert call["cmd"][1:4] == [
+        str(zephyr_base / "scripts" / "zephyr_module.py"),
+        "--zephyr-base",
+        str(zephyr_base),
+    ]
+    assert call["cwd"] == zephyr_base
+
+
+@pytest.mark.parametrize(
+    ("result", "message"),
+    [
+        (
+            subprocess.CalledProcessError(1, "py", stderr="x\nERROR: bad module\n"),
+            "zephyr_module.py failed: ERROR: bad module",
+        ),
+        (subprocess.CalledProcessError(1, "py"), "zephyr_module.py failed: no output"),
+        (subprocess.TimeoutExpired("py", 60), "zephyr_module.py timed out"),
+        (FileNotFoundError("no python"), "zephyr_module.py failed: no python"),
+        # It finished but wrote no settings
+        (None, "zephyr_module.py wrote no settings: .*No such file"),
+    ],
+)
+def test_module_dts_roots_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: Any, message: str
+) -> None:
+    if result is None:
+        _fake_zephyr_module(monkeypatch, None, [])
+    else:
+
+        def run(*args: Any, **kwargs: Any) -> None:
+            raise result
+
+        monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(_DtsReadError, match=message):
+        _module_dts_roots(tmp_path / "zephyr")
+
+
+def test_arch_names_reversed(tmp_path: Path) -> None:
+    (tmp_path / "arch").mkdir()
+    (tmp_path / "arch" / "archs.yml").write_text(
+        "archs:\n  - name: arc\n    path: arc\n  - name: arm\n  - name: arm64\n"
+    )
+    assert _arch_names(tmp_path) == ["arm64", "arm", "arc"]
+
+
+@pytest.mark.parametrize("content", [None, "archs: [\n", "other: 1\n", "archs: [1]\n"])
+def test_arch_names_unreadable(tmp_path: Path, content: str | None) -> None:
+    if content is not None:
+        (tmp_path / "arch").mkdir()
+        (tmp_path / "arch" / "archs.yml").write_text(content)
+    with pytest.raises(_DtsReadError, match="can't read the architectures"):
+        _arch_names(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# _get_dts_include_paths
+# ---------------------------------------------------------------------------
+
+
+def _dirs(root: Path, *subdirs: str) -> Path:
+    for sub in subdirs:
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def test_get_dts_include_paths_in_zephyrs_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    zephyr_base = _dirs(
+        tmp_path / "zephyr",
+        "include/zephyr",
+        "dts/common",
+        "dts/vendor",
+        "dts/arm",
+        "dts/arm64",
+        # Not an architecture, so not searched
+        "dts/ti",
+        "dts/bindings",
+    )
+    (zephyr_base / "arch").mkdir()
+    (zephyr_base / "arch" / "archs.yml").write_text(
+        "archs:\n  - name: arm\n  - name: arm64\n  - name: riscv\n"
+    )
+    hal = _dirs(tmp_path / "modules" / "hal" / "vendor", "dts", "include")
+    board_dir = _dirs(tmp_path / "boards" / "my_board", "dts")
+    calls: list[Path] = []
+
+    def module_roots(base: Path) -> list[Path]:
+        calls.append(base)
+        # A root named twice, by two paths, counts once
+        return [hal, hal / ".." / hal.name]
+
+    monkeypatch.setattr(dts_lookup, "_module_dts_roots", module_roots)
+    expected = [
+        str(hal / "include"),
+        str(hal / "dts"),
+        str(board_dir / "dts"),
+        *(
+            str(zephyr_base / sub)
+            for sub in (
+                "include",
+                "include/zephyr",
+                "dts/common",
+                "dts/vendor",
+                "dts/arm64",
+                "dts/arm",
+                "dts",
+            )
+        ),
+    ]
+    assert _get_dts_include_paths(zephyr_base, board_dir) == expected
+    # Once per board folder and build
+    assert _get_dts_include_paths(zephyr_base, board_dir) == expected
+    assert calls == [zephyr_base]
+
+
+def test_get_dts_include_paths_per_board_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    zephyr_base = _dirs(tmp_path / "zephyr", "dts")
+    (zephyr_base / "arch").mkdir()
+    (zephyr_base / "arch" / "archs.yml").write_text("archs: []\n")
+    monkeypatch.setattr(dts_lookup, "_module_dts_roots", lambda _: [])
+    one = _dirs(tmp_path / "one", "include")
+    two = tmp_path / "two"
+    assert _get_dts_include_paths(zephyr_base, one) == [
+        str(one / "include"),
+        str(zephyr_base / "dts"),
+    ]
+    assert _get_dts_include_paths(zephyr_base, two) == [str(zephyr_base / "dts")]

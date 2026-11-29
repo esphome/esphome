@@ -98,6 +98,10 @@ class ZephyrData(TypedDict):
     # The active variant with its resolved manifest and version; set by the chips in a
     # platform's zephyr_variants, not by nrf52
     variant_resolved: NotRequired["ZephyrVariantResolved"]
+    # The devicetree caches (dts_lookup); "" = not looked for, None = no preprocessor
+    cpp_path: NotRequired[str | None]
+    # Board folder -> the preprocessor's include folders
+    dts_include_paths: NotRequired[dict[str, list[str]]]
 
 
 def zephyr_set_core_data(config: ConfigType) -> None:
