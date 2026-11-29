@@ -568,6 +568,11 @@ void SX127x::call_listeners_(std::span<const uint8_t> packet, float rssi, float 
 }
 
 void SX127x::set_payload_length(uint32_t payload_length) {
+  if (payload_length > SX127X_PACKET_BUFFER_SIZE) {
+    ESP_LOGW(TAG, "Payload length %" PRIu32 " exceeds the receive buffer of %u bytes, ignored", payload_length,
+             (unsigned) SX127X_PACKET_BUFFER_SIZE);
+    return;
+  }
   this->payload_length_ = payload_length;
 #ifdef USE_SX127X_LONG_PACKET
   this->payload_length_func_ = nullptr;
@@ -625,8 +630,9 @@ void SX127x::handle_long_packet_(uint8_t irq2) {
     const size_t to_read =
         std::min<size_t>((irq2 & FIFO_LEVEL) ? FIFO_THRESHOLD_HALF + 1 : 1, limit - this->packet_received_length_);
 
-    // Read through an aligned buffer: for an unaligned target the ESP32 SPI driver allocates a bounce buffer
-    alignas(4) uint8_t staged[FIFO_THRESHOLD_HALF + 1];
+    // Read through an aligned buffer: for an unaligned target the ESP32 SPI driver allocates a bounce buffer.
+    // Padded to whole words, since DMA writes the receive buffer in 4-byte units.
+    alignas(4) uint8_t staged[(FIFO_THRESHOLD_HALF + 1 + 3) & ~3u];
     const size_t old_size = this->packet_received_length_;
     if (old_size == 0) {
       // The RSSI register follows the live signal; sample it while the packet is still on air

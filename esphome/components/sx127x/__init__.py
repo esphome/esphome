@@ -312,10 +312,17 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_crc_enable(config[CONF_CRC_ENABLE]))
     if is_long_packet(config):
         cg.add_define("USE_SX127X_LONG_PACKET")
-        # One buffer size for every radio; the same define from each instance is merged
+        # One buffer for every radio, so it also holds the 255 bytes a short packet or LoRa radio needs
         cg.add_define(
             "SX127X_LONG_PACKET_BUFFER_SIZE",
-            max(long_packet_size(c) for c in CORE.config[DOMAIN] if is_long_packet(c)),
+            max(
+                MAX_PACKET_SIZE,
+                *(
+                    long_packet_size(c)
+                    for c in CORE.config[DOMAIN]
+                    if is_long_packet(c)
+                ),
+            ),
         )
     if cg.is_template(config[CONF_PAYLOAD_LENGTH]):
         lambda_ = await cg.process_lambda(

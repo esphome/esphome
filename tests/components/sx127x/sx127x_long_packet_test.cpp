@@ -188,6 +188,14 @@ TEST(SX127xLongPacket, PayloadLengthChangedAtRunTime) {
   hw.radio.loop();
   ASSERT_EQ(packets.packets.size(), 2u);
   EXPECT_EQ(packets.packets[1], make_packet(100));
+
+  // A length beyond the receive buffer is ignored, keeping the previous one
+  hw.radio.set_payload_length(SX127X_PACKET_BUFFER_SIZE + 1);
+  hw.radio.configure();
+  hw.feed(make_packet(100));
+  hw.radio.loop();
+  ASSERT_EQ(packets.packets.size(), 3u);
+  EXPECT_EQ(packets.packets[2], make_packet(100));
 }
 
 // Long packet support is compiled for the whole build, also for a radio that has no DIO1

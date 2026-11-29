@@ -138,6 +138,22 @@ def test_long_packet_define(
     assert "->set_dio1_pin(" in main_cpp
 
 
+@pytest.mark.parametrize(
+    ("config_file", "size"),
+    [("long_packet.yaml", 1024), ("long_packet_100.yaml", 255)],
+)
+def test_long_packet_buffer_size(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    size: int,
+) -> None:
+    """The shared buffer fits the longest packet, and never less than the 255 bytes of a short packet."""
+    generate_main(component_config_path(config_file))
+    defines = {d.name: str(d.value) for d in CORE.defines}
+    assert defines["SX127X_LONG_PACKET_BUFFER_SIZE"] == str(size)
+
+
 def test_short_packet_has_no_long_packet_define(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
