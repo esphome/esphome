@@ -2014,6 +2014,12 @@ def _validate_app_image(binary: Path) -> None:
         raise EsphomeError(
             f"--factory needs the app image; compile the firmware first (missing: {binary})"
         )
+    with binary.open("rb") as file:
+        magic = file.read(1)
+    if magic != bytes([ESP_IMAGE_HEADER_MAGIC]):
+        raise EsphomeError(
+            f"App image '{binary}' does not look like an ESP32 app image"
+        )
 
 
 def _upload_factory_image(
@@ -2054,7 +2060,10 @@ def _upload_factory_image(
         vars(step_args).update(overrides)
         exit_code, resolved = _upload_via_native_api(config, network_devices, step_args)
         if exit_code != 0:
-            _LOGGER.info("--factory stopped at the %s step", name)
+            done = ", ".join(step[0] for step in steps[:index]) or "nothing"
+            _LOGGER.warning(
+                "--factory stopped at the %s step; already written: %s", name, done
+            )
             return exit_code, None
         if resolved:
             network_devices = [resolved]

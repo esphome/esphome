@@ -8672,7 +8672,7 @@ def _write_factory_artifacts(tmp_path: Path) -> None:
     for binary, data in (
         (CORE.bootloader_bin, _make_bootloader_bytes()),
         (CORE.partition_table_bin, _make_partition_table_bytes()),
-        (CORE.firmware_bin, b"app"),
+        (CORE.firmware_bin, bytes([0xE9]) + b"app"),
     ):
         Path(binary).parent.mkdir(parents=True, exist_ok=True)
         Path(binary).write_bytes(data)
@@ -8729,7 +8729,10 @@ def test_upload_program_factory_stops_on_a_failed_step(
     assert result == (1, None)
     assert len(sent) == 1
     assert sleeps == []
-    assert "--factory stopped at the bootloader step" in caplog.text
+    assert (
+        "--factory stopped at the bootloader step; already written: nothing"
+        in caplog.text
+    )
 
 
 @pytest.mark.parametrize(
@@ -8771,6 +8774,7 @@ def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> 
         ),
         (FACTORY_OTA_CONFIG, "partition_table_bin", "Cannot read partition table"),
         (FACTORY_OTA_CONFIG, "firmware_bin", "--factory needs the app image"),
+        (FACTORY_OTA_CONFIG, "bad_app", "does not look like an ESP32 app image"),
     ],
 )
 def test_upload_program_factory_checks_before_any_write(
@@ -8778,7 +8782,9 @@ def test_upload_program_factory_checks_before_any_write(
 ) -> None:
     """Partition access and every image are checked before the first step runs."""
     _write_factory_artifacts(tmp_path)
-    if missing is not None:
+    if missing == "bad_app":
+        Path(CORE.firmware_bin).write_bytes(b"\x00app")
+    elif missing is not None:
         Path(getattr(CORE, missing)).unlink()
     with (
         patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
