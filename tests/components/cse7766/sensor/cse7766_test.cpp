@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
 #include "esphome/components/cse7766/cse7766.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "../common.h"
 
@@ -125,6 +127,20 @@ TEST_F(CSE7766Test, ErrorFramesKeepTheWarningUntilAValidFrame) {
 TEST_F(CSE7766Test, PowerCycleExceedsRangeIsNotAWarning) {
   this->feed_(HEADER_POWER_CYCLE_EXCEEDS_RANGE, 9000000, ADJ_NO_NEW_POWER);
   EXPECT_FALSE(this->sut_.status_has_warning());
+}
+
+// A first header byte from before a gap must not start a frame whose own first byte was lost
+TEST_F(CSE7766Test, HeaderByteBeforeGapIsDropped) {
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 1000};
+    this->uart_.push_rx({HEADER_OK});
+    this->sut_.loop();
+  }
+  const auto frame = make_frame(HEADER_OK, LOW_LOAD_CYCLE, ADJ_NEW_POWER);
+  LoopBlockingGuard clock{nullptr, nullptr, 1600};
+  this->uart_.push_rx({frame.begin() + 1, frame.end()});
+  this->sut_.loop();
+  EXPECT_TRUE(std::isnan(this->power_.state));
 }
 
 // Bytes before a frame that look like the start of one must not cost the frame

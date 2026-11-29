@@ -39,8 +39,10 @@ void CSE7766Component::loop() {
     return;
 
   const uint32_t now = App.get_loop_component_start_time();
-  if (now - this->last_transmission_ >= RX_RESET_TIMEOUT_MS)
+  if (now - this->last_transmission_ >= RX_RESET_TIMEOUT_MS) {
     this->reader_.reset();
+    this->prev_byte_ = 0;  // not a header byte, so a frame cannot start on a byte from before the gap
+  }
   this->last_transmission_ = now;
 
   // At 4800 baud (~480 bytes/sec) with ~122 Hz loop rate, typically ~4 bytes per call
@@ -50,8 +52,14 @@ void CSE7766Component::loop() {
         const uint8_t prev = this->prev_byte_;
         this->prev_byte_ = byte;
         if (frame == nullptr) {
-          if (this->reader_.length() == 1)
+          if (this->reader_.length() == 1) {
+            // Without a first header byte before it, this 0x5A is data
+            if (!is_header1(prev)) {
+              this->reader_.reset();
+              return;
+            }
             this->header1_ = prev;
+          }
           return;
         }
         if (is_header1(this->header1_)) {
