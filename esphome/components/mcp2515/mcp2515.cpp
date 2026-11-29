@@ -287,7 +287,7 @@ canbus::Error MCP2515::set_filter_(const RXF num, const bool extended, const uin
   return canbus::ERROR_OK;
 }
 
-canbus::Error MCP2515::send_message_(TXBn txbn, struct canbus::CanFrame *frame) {
+canbus::Error MCP2515::send_message_(TXBn txbn, struct canbus::CanFrame *frame, uint8_t priority) {
   const struct TxBnRegs *txbuf = &TXB[txbn];
 
   uint8_t data[13];
@@ -297,7 +297,8 @@ canbus::Error MCP2515::send_message_(TXBn txbn, struct canbus::CanFrame *frame) 
       frame->remote_transmission_request ? (frame->can_data_length_code | RTR_MASK) : frame->can_data_length_code;
   memcpy(&data[MCP_DATA], frame->data, frame->can_data_length_code);
   set_registers_(txbuf->SIDH, data, 5 + frame->can_data_length_code);
-  modify_register_(txbuf->CTRL, TXB_TXREQ, TXB_TXREQ);
+  // the priority with the transmit request, in one write while the buffer is still free
+  modify_register_(txbuf->CTRL, TXB_TXREQ | TXB_TXP, TXB_TXREQ | priority);
 
   return canbus::ERROR_OK;
 }
@@ -306,12 +307,29 @@ canbus::Error MCP2515::send_message(struct canbus::CanFrame *frame) {
   if (frame->can_data_length_code > canbus::CAN_MAX_DATA_LENGTH) {
     return canbus::ERROR_FAILTX;
   }
+  // Of the buffers waiting to be sent, the chip sends the one with the highest TXP first and, with equal TXP, the
+  // highest-numbered one (datasheet 3.2), not the oldest. A frame loaded behind waiting ones gets a lower TXP than all
+  // of them, so frames leave in the order they were sent. Once a waiting frame has the lowest TXP (0), the next one is
+  // refused until the waiting frames are sent.
+  int free_buffer = -1;
+  uint8_t priority = TXB_TXP;  // the highest: no frame waiting
   for (int i = 0; i < N_TXBUFFERS; i++) {
-    if ((this->read_register_(TXB[i].CTRL) & TXB_TXREQ) == 0)
-      return this->send_message_(static_cast<TXBn>(i), frame);
+    const uint8_t ctrl = this->read_register_(TXB[i].CTRL);
+    if ((ctrl & TXB_TXREQ) == 0) {
+      if (free_buffer < 0)
+        free_buffer = i;
+      continue;
+    }
+    const uint8_t waiting = ctrl & TXB_TXP;
+    if (waiting == 0)
+      return canbus::ERROR_ALLTXBUSY;
+    if (waiting - 1 < priority)
+      priority = waiting - 1;
   }
+  if (free_buffer < 0)
+    return canbus::ERROR_ALLTXBUSY;
 
-  return canbus::ERROR_ALLTXBUSY;
+  return this->send_message_(static_cast<TXBn>(free_buffer), frame, priority);
 }
 
 canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) {

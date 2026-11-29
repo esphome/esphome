@@ -95,7 +95,7 @@ class MCP2515 final : public canbus::Canbus,
   canbus::Error set_bitrate_(canbus::CanSpeed can_speed, CanClock can_clock);
   canbus::Error set_filter_mask_(MASK mask, bool extended, uint32_t ul_data);
   canbus::Error set_filter_(RXF num, bool extended, uint32_t ul_data);
-  canbus::Error send_message_(TXBn txbn, struct canbus::CanFrame *frame);
+  canbus::Error send_message_(TXBn txbn, struct canbus::CanFrame *frame, uint8_t priority);
   canbus::Error send_message(struct canbus::CanFrame *frame) override;
   canbus::Error read_message_(RXBn rxbn, struct canbus::CanFrame *frame);
   canbus::Error read_message(struct canbus::CanFrame *frame) override;
