@@ -151,7 +151,11 @@ bool MQTTComponent::publish(const std::string &topic, const char *payload, size_
 bool MQTTComponent::publish(const char *topic, const char *payload, size_t payload_length) {
   if (topic[0] == '\0')
     return false;
-  return global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_);
+  if (global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_))
+    return true;
+  // Sends the current state again once the link can take it
+  this->schedule_resend_state();
+  return false;
 }
 
 bool MQTTComponent::publish(const char *topic, const char *payload) {

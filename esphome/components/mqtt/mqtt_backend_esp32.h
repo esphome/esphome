@@ -236,8 +236,9 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_PUBLISH, topic, qos, retain, payload, length);
 #else
-    // might block for several seconds, either due to network timeout (10s)
-    // or if publishing payloads longer than internal buffer (due to message fragmentation)
+    // A full send buffer would block the main loop in esp-mqtt's write for up to its 10 s timeout
+    if (!this->can_send_now_())
+      return false;
     return esp_mqtt_client_publish(handler_.get(), topic, payload, length, qos, retain) != -1;
 #endif
   }
@@ -268,6 +269,9 @@ class MQTTBackendESP32 final : public MQTTBackend {
 
  protected:
   bool initialize_();
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+  bool can_send_now_();
+#endif
   void mqtt_event_handler_(const Event &event);
   void handle_disconnected_();
   static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);

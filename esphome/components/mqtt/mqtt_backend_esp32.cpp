@@ -330,6 +330,31 @@ bool MQTTBackendESP32::publish_tracked(const MQTTMessage &message) {
   return true;
 }
 
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+bool MQTTBackendESP32::can_send_now_() {
+  const char *scheme;
+  switch (this->transport_) {
+    case MQTTTransport::MQTT_TRANSPORT_WS:
+      scheme = "ws";
+      break;
+    case MQTTTransport::MQTT_TRANSPORT_WSS:
+      scheme = "wss";
+      break;
+    case MQTTTransport::MQTT_TRANSPORT_TCP:
+    default:
+#ifdef USE_MQTT_TLS
+      scheme = "mqtts";
+#else
+      scheme = "mqtt";
+#endif
+      break;
+  }
+  esp_transport_handle_t transport = esp_mqtt_client_get_transport(this->handler_.get(), const_cast<char *>(scheme));
+  // 0 means the socket would block; an error is left for esp-mqtt to handle
+  return transport == nullptr || esp_transport_poll_write(transport, 0) != 0;
+}
+#endif
+
 #if defined(USE_MQTT_IDF_ENQUEUE)
 void MQTTBackendESP32::esphome_mqtt_task(void *params) {
   MQTTBackendESP32 *this_mqtt = (MQTTBackendESP32 *) params;
