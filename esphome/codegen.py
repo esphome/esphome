@@ -33,6 +33,7 @@ from esphome.cpp_generator import (  # noqa: F401
     add_platformio_option,
     declare_static_function,
     extern_progmem_array,
+    extern_progmem_table,
     get_variable,
     get_variable_with_full_id,
     is_static_pointer,

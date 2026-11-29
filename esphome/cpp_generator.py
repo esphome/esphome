@@ -1,5 +1,5 @@
 import abc
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 import inspect
 import math
@@ -545,6 +545,89 @@ def extern_progmem_array(
     return MockObj(qualified_name, ".")
 
 
+class ExternTableDefinitionExpression(Expression):
+    __slots__ = ("name", "rhs", "constinit")
+
+    def __init__(self, name: str, rhs: Expression, constinit: bool):
+        self.name = name
+        self.rhs = rhs
+        self.constinit = constinit
+
+    def __str__(self):
+        prefix = "ESPHOME_FLASH_CONSTINIT " if self.constinit else ""
+        return f"{prefix}decltype({self.name}) {self.name} PROGMEM = {self.rhs}"
+
+
+def _check_static_pointers(args: Iterable[SafeExpType]) -> None:
+    for arg in args:
+        if isinstance(arg, MockObj) and not is_static_pointer(arg):
+            raise EsphomeError(
+                f"'{arg}' must be created with cg.new_Pvariable so its address is known "
+                "at compile time"
+            )
+
+
+def defined_values() -> dict[str, set[str]]:
+    """Every value each define has so far, from add_define and from -D build flags."""
+    # Lazy: esphome.platformio imports codegen
+    from esphome.platformio.library import lex_build_flags
+
+    values: dict[str, set[str]] = {}
+    for define in CORE.defines:
+        values.setdefault(define.name, set()).add(str(define.value))
+    for flag in lex_build_flags(sorted(CORE.build_flags), "build_flags"):
+        if flag.startswith("-D"):
+            name, _, value = flag[2:].partition("=")
+            values.setdefault(name, set()).add(value)
+    return values
+
+
+def extern_progmem_table(
+    qualified_name: str,
+    items: Sequence[SafeExpType],
+    *,
+    count_define: str,
+    reason: str,
+    std_array: bool = False,
+    constinit: bool = False,
+    after_includes: bool = False,
+    message: str | None = None,
+) -> "MockObj":
+    """Define a PROGMEM table its header declares extern, sized by ``count_define``.
+
+    Adds ``count_define`` as ``len(items)`` and fails, naming ``reason``, if it is defined otherwise.
+    ``std_array`` is for an ``extern const std::array<T, COUNT>``; else the declaration is an unsized
+    pointer array, which gets a nullptr placeholder when empty. ``constinit`` needs static pointers.
+    """
+    from esphome.cpp_types import nullptr
+
+    if others := sorted(defined_values().get(count_define, set()) - {str(len(items))}):
+        raise EsphomeError(
+            f"{count_define} is defined as {', '.join(others)} elsewhere, but codegen sizes it as "
+            f"{len(items)}. Remove that define; {reason}."
+        )
+    if constinit:
+        _check_static_pointers(items)
+    add_define(count_define, len(items))
+    rhs = ArrayInitializer(*items)
+    if std_array:
+        rhs = ArrayInitializer(rhs)
+    elif not items:
+        # Never read, but an unsized array needs an element
+        rhs = ArrayInitializer(nullptr)
+    add_to = CORE.add_global_after_includes if after_includes else CORE.add_global
+    add_to(ExternTableDefinitionExpression(qualified_name, rhs, constinit))
+    # Also catches a count defined after the check above
+    add_to(
+        CallExpression(
+            RawExpression("static_assert"),
+            RawExpression(f"{count_define} == {len(items)}"),
+            StringLiteral(message or f"{count_define} must match {qualified_name}"),
+        )
+    )
+    return MockObj(qualified_name, ".")
+
+
 def shared_progmem_array(
     name: str,
     type_: "MockObjClass",
@@ -564,12 +647,7 @@ def shared_progmem_array(
     arrays: dict[str, MockObj] = CORE.data.setdefault("shared_progmem_array", {})
     rhs = safe_exp(rhs)
     if not constexpr and isinstance(rhs, ArrayInitializer):
-        for arg in rhs.args:
-            if isinstance(arg, MockObj) and not is_static_pointer(arg):
-                raise EsphomeError(
-                    f"'{arg}' must be created with cg.new_Pvariable so its address is known "
-                    "at compile time"
-                )
+        _check_static_pointers(rhs.args)
     key = f"{type_} {rhs} {constexpr}"
     if share and (array := arrays.get(key)) is not None:
         return array
