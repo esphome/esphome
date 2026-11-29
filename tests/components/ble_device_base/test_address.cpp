@@ -64,4 +64,10 @@ TEST(BleDeviceAddress, Uint64ToMacMsbFirstRoundTrip) {
   EXPECT_EQ(mac_lsb_first_to_uint64(lsb_first), 0xAABBCCDDEEFFULL);
 }
 
+TEST(BleDeviceAddress, MacMsbFirstToUint64RoundTrip) {
+  uint8_t msb_first[6];
+  uint64_to_mac_msb_first(0xAABBCCDDEEFFULL, msb_first);
+  EXPECT_EQ(mac_msb_first_to_uint64(msb_first), 0xAABBCCDDEEFFULL);
+}
+
 }  // namespace esphome::ble_device_base::testing

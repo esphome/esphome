@@ -35,8 +35,14 @@ using ble_device_base::FAST_MIN_CONN_INTERVAL;
 using ble_device_base::MEDIUM_CONN_TIMEOUT;
 using ble_device_base::MEDIUM_MAX_CONN_INTERVAL;
 using ble_device_base::MEDIUM_MIN_CONN_INTERVAL;
+using ble_device_base::RELAXED_MAX_CONN_INTERVAL;
+using ble_device_base::RELAXED_MIN_CONN_INTERVAL;
 using esp32_ble_tracker::ClientState;
 using esp32_ble_tracker::ConnectionType;
+
+// Shared by every slot: a retry can land on another one.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static ble_device_base::RelaxedConnParams relaxed_conn_params;
 
 // ---- tracker surface ----
 
@@ -157,6 +163,9 @@ void BluedroidGattClient::tracker_connect_() {
   this->conn_id_ = UNSET_CONN_ID;
   this->enable_loop();
   this->set_state(ClientState::CONNECTING);
+  uint16_t min_interval = MEDIUM_MIN_CONN_INTERVAL;
+  uint16_t max_interval = MEDIUM_MAX_CONN_INTERVAL;
+  uint16_t timeout = MEDIUM_CONN_TIMEOUT;
   if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
     if (!this->coex_held_) {
@@ -165,14 +174,18 @@ void BluedroidGattClient::tracker_connect_() {
     }
 #endif
     // Fast params for the discovery phase; stepped down at SEARCH_CMPL.
-    this->check_and_log_error_("esp_ble_gap_set_prefer_conn_params",
-                               esp_ble_gap_set_prefer_conn_params(this->remote_bda_, FAST_MIN_CONN_INTERVAL,
-                                                                  FAST_MAX_CONN_INTERVAL, 0, FAST_CONN_TIMEOUT));
-  } else {
-    this->check_and_log_error_("esp_ble_gap_set_prefer_conn_params",
-                               esp_ble_gap_set_prefer_conn_params(this->remote_bda_, MEDIUM_MIN_CONN_INTERVAL,
-                                                                  MEDIUM_MAX_CONN_INTERVAL, 0, MEDIUM_CONN_TIMEOUT));
+    min_interval = FAST_MIN_CONN_INTERVAL;
+    max_interval = FAST_MAX_CONN_INTERVAL;
+    timeout = FAST_CONN_TIMEOUT;
   }
+  if (relaxed_conn_params.contains(ble_device_base::mac_msb_first_to_uint64(this->remote_bda_))) {
+    ESP_LOGD(TAG, "[%d] Relaxed connection interval", this->connection_index_);
+    min_interval = RELAXED_MIN_CONN_INTERVAL;
+    max_interval = RELAXED_MAX_CONN_INTERVAL;
+  }
+  this->check_and_log_error_(
+      "esp_ble_gap_set_prefer_conn_params",
+      esp_ble_gap_set_prefer_conn_params(this->remote_bda_, min_interval, max_interval, 0, timeout));
   auto ret = esp_ble_gattc_open(this->gattc_if_, this->remote_bda_,
                                 static_cast<esp_ble_addr_type_t>(this->remote_addr_type_), true);
   if (ret) {
@@ -668,6 +681,13 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
     ESP_LOGW(TAG, "[%d] Remote closed during discovery", this->connection_index_);
   } else {
     ESP_LOGD(TAG, "[%d] DISCONNECT_EVT reason=0x%02x", this->connection_index_, param->disconnect.reason);
+  }
+  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH) {
+    if (relaxed_conn_params.establish_failed(ble_device_base::mac_msb_first_to_uint64(this->remote_bda_))) {
+      ESP_LOGW(TAG, "[%d] Link not established, next attempt uses a relaxed interval", this->connection_index_);
+    }
+  } else if (this->state() == ClientState::CONNECTED) {
+    relaxed_conn_params.discovery_dropped(ble_device_base::mac_msb_first_to_uint64(this->remote_bda_));
   }
   if (this->state() == ClientState::IDLE) {
     // Active close delivers CLOSE_EVT first; never walk back to DISCONNECTING.

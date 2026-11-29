@@ -207,6 +207,14 @@ inline void uint64_to_mac_msb_first(uint64_t address, uint8_t out[6]) {
     out[i] = (address >> ((5 - i) * 8)) & 0xFF;
 }
 
+/// The inverse of uint64_to_mac_msb_first().
+inline uint64_t mac_msb_first_to_uint64(const uint8_t *mac) {
+  uint64_t addr = 0;
+  for (int i = 0; i < 6; i++)
+    addr = (addr << 8) | mac[i];
+  return addr;
+}
+
 // ---------------------------------------------------------------------------
 // ESPBTDevice — parsed BLE advertisement
 // ---------------------------------------------------------------------------

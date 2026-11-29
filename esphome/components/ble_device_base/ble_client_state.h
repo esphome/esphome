@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace esphome::ble_device_base {
@@ -45,6 +46,39 @@ static constexpr uint16_t MEDIUM_CONN_TIMEOUT = 800;  // 800 * 10ms = 8s
 static constexpr uint16_t FAST_MIN_CONN_INTERVAL = 0x06;  // 6 * 1.25ms = 7.5ms (BLE minimum)
 static constexpr uint16_t FAST_MAX_CONN_INTERVAL = 0x06;  // 6 * 1.25ms = 7.5ms
 static constexpr uint16_t FAST_CONN_TIMEOUT = 1000;       // 1000 * 10ms = 10s
+
+// The BlueZ default range, for peripherals that never answer a connection
+// request at the FAST interval (see RelaxedConnParams).
+static constexpr uint16_t RELAXED_MIN_CONN_INTERVAL = 0x18;  // 24 * 1.25ms = 30ms
+static constexpr uint16_t RELAXED_MAX_CONN_INTERVAL = 0x28;  // 40 * 1.25ms = 50ms
+
+/// Addresses to connect with the RELAXED interval range.
+///
+/// Some peripherals never answer a connection request at 7.5 ms: every attempt
+/// fails to establish (HCI 0x3e) whatever the signal. An address is added when
+/// an attempt fails that way and removed when a relaxed attempt fails the same
+/// way, or when its link drops during service discovery (a device that needs
+/// FAST for a short discovery timeout), so such devices keep getting FAST.
+/// One instance is shared by all connection slots of a backend, since the
+/// reconnect can land on another slot. The oldest entry is replaced when full.
+class RelaxedConnParams {
+ public:
+  static constexpr uint8_t MAX_ADDRESSES = 4;
+
+  bool contains(uint64_t address) const { return this->find_(address) >= 0; }
+  /// An attempt failed to establish. Returns true when the next attempt is relaxed.
+  bool establish_failed(uint64_t address);
+  /// The link dropped during service discovery.
+  void discovery_dropped(uint64_t address);
+
+ protected:
+  int8_t find_(uint64_t address) const;
+  void remove_(int8_t index);
+
+  std::array<uint64_t, MAX_ADDRESSES> addresses_{};
+  uint8_t count_{0};
+  uint8_t next_{0};
+};
 
 enum class ClientState : uint8_t {
   // Connection is allocated
