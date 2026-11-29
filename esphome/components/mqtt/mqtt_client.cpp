@@ -590,12 +590,15 @@ bool MQTTClientComponent::subscribe_(const char *topic, uint8_t qos) {
 
   if (ret) {
     ESP_LOGV(TAG, "subscribe(topic='%s')", topic);
-  } else {
-    delay(5);
-    ESP_LOGV(TAG, "Subscribe failed for topic='%s'. Will retry", topic);
-    this->status_momentary_warning(1000);
+    return true;
   }
-  return ret != 0;
+  // A busy skip (send buffer full or client lock held) is not a failure; the caller retries later
+  if (!this->mqtt_backend_.can_publish())
+    return false;
+  delay(5);
+  ESP_LOGV(TAG, "Subscribe failed for topic='%s'. Will retry", topic);
+  this->status_momentary_warning(1000);
+  return false;
 }
 // Out of line so the topic buffer is not part of loop()'s stack frame
 __attribute__((noinline)) bool MQTTClientComponent::subscribe_topic_(const MQTTTopicSource &topic, uint8_t qos) {
