@@ -47,3 +47,28 @@ button:
             - logger.log:
                 format: "Button action failed: %s"
                 args: [error.c_str()]
+            # Starts one more action from on_error, the first time only
+            - if:
+                condition:
+                  lambda: return !id(retried);
+                then:
+                  - globals.set:
+                      id: retried
+                      value: "true"
+                  - script.execute: retry_script
+
+globals:
+  - id: retried
+    type: bool
+    initial_value: "false"
+
+script:
+  # A homeassistant.action cannot sit directly in another one's on_error
+  - id: retry_script
+    then:
+      - homeassistant.action:
+          action: test.retry_action
+          on_error:
+            - logger.log:
+                format: "Retry action failed: %s"
+                args: [error.c_str()]

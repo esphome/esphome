@@ -93,6 +93,12 @@ async def test_api_homeassistant_action_call_ids(
 
         await waiter.wait_for("Client disconnected", timeout=5.0)
         await waiter.wait_for("Button action failed: Disconnected", timeout=5.0)
+        # The retry its on_error starts is not failed by the same cleanup
+        await waiter.wait_for("Retry action failed: Not sent", timeout=5.0)
+        assert _first_line(waiter, "Button action failed: Disconnected") < _first_line(
+            waiter, "Retry action failed: Not sent"
+        )
+        assert waiter.count("Retry action failed") == 1
 
         async with api_client_connected() as client:
             await waiter.wait_count(CONNECTED_DROPPED, 2, timeout=5.0)
