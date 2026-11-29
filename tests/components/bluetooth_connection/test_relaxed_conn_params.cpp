@@ -14,16 +14,16 @@ constexpr uint64_t SCALE = 0x112233445566ULL;
 constexpr uint64_t LOCK = 0xAABBCCDDEEFFULL;
 
 void relax(RelaxedConnParams &params, uint64_t address) {
-  params.establish_failed(address);
-  params.establish_failed(address);
+  params.establish_failed(address, false);
+  params.establish_failed(address, false);
 }
 }  // namespace
 
 TEST(RelaxedConnParams, TwoFailuresInARowRelax) {
   RelaxedConnParams params;
-  EXPECT_EQ(params.establish_failed(SCALE), RelaxedStep::RELAXED_STEP_STRIKE);
+  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_STRIKE);
   EXPECT_FALSE(params.use_relaxed(SCALE));
-  EXPECT_EQ(params.establish_failed(SCALE), RelaxedStep::RELAXED_STEP_RELAXED);
+  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_RELAXED);
   EXPECT_TRUE(params.use_relaxed(SCALE));
   EXPECT_FALSE(params.use_relaxed(LOCK));
 }
@@ -31,16 +31,33 @@ TEST(RelaxedConnParams, TwoFailuresInARowRelax) {
 TEST(RelaxedConnParams, FailingWhileRelaxedRestoresFast) {
   RelaxedConnParams params;
   relax(params, SCALE);
-  EXPECT_EQ(params.establish_failed(SCALE), RelaxedStep::RELAXED_STEP_CLEARED);
+  EXPECT_EQ(params.establish_failed(SCALE, true), RelaxedStep::RELAXED_STEP_CLEARED);
   EXPECT_FALSE(params.use_relaxed(SCALE));
-  EXPECT_EQ(params.establish_failed(SCALE), RelaxedStep::RELAXED_STEP_STRIKE);  // the cycle starts again
+  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_STRIKE);  // the cycle starts again
+}
+
+TEST(RelaxedConnParams, MediumFailureAfterEvictionIsNoStrike) {
+  RelaxedConnParams params;
+  relax(params, SCALE);
+  for (uint64_t i = 1; i <= RelaxedConnParams::MAX_ADDRESSES; i++)
+    params.establish_failed(i, false);  // evicts SCALE while its MEDIUM open is in flight
+  EXPECT_EQ(params.establish_failed(SCALE, true), RelaxedStep::RELAXED_STEP_CLEARED);
+  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_STRIKE);  // two FAST failures again
+  EXPECT_FALSE(params.use_relaxed(SCALE));
+}
+
+TEST(RelaxedConnParams, FastFailureKeepsAnotherSlotsRelaxedEntry) {
+  RelaxedConnParams params;
+  relax(params, SCALE);  // another slot relaxed it while this one was opening at FAST
+  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_RELAXED);
+  EXPECT_TRUE(params.use_relaxed(SCALE));
 }
 
 TEST(RelaxedConnParams, FastLinkForgetsOneFailure) {
   RelaxedConnParams params;
-  params.establish_failed(LOCK);
+  params.establish_failed(LOCK, false);
   params.fast_connected(LOCK);
-  EXPECT_EQ(params.establish_failed(LOCK), RelaxedStep::RELAXED_STEP_STRIKE);
+  EXPECT_EQ(params.establish_failed(LOCK, false), RelaxedStep::RELAXED_STEP_STRIKE);
   EXPECT_FALSE(params.use_relaxed(LOCK));
 }
 

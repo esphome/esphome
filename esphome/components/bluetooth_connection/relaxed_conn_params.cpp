@@ -9,13 +9,13 @@ bool RelaxedConnParams::use_relaxed(uint64_t address) const {
   return index >= 0 && (this->entries_[index] & RELAXED_FLAG) != 0;
 }
 
-RelaxedStep RelaxedConnParams::establish_failed(uint64_t address) {
+RelaxedStep RelaxedConnParams::establish_failed(uint64_t address, bool opened_relaxed) {
+  if (opened_relaxed) {
+    this->remove(address);
+    return RelaxedStep::RELAXED_STEP_CLEARED;
+  }
   int8_t index = this->find_(address);
   if (index >= 0) {
-    if ((this->entries_[index] & RELAXED_FLAG) != 0) {
-      this->erase_(index);
-      return RelaxedStep::RELAXED_STEP_CLEARED;
-    }
     this->entries_[index] |= RELAXED_FLAG;
     return RelaxedStep::RELAXED_STEP_RELAXED;
   }

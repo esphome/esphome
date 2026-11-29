@@ -21,7 +21,9 @@ class RelaxedConnParams {
   static constexpr uint8_t MAX_ADDRESSES = 4;
 
   bool use_relaxed(uint64_t address) const;
-  RelaxedStep establish_failed(uint64_t address);
+  /// The mode the attempt opened with decides, not the table: an entry evicted while a MEDIUM open was in flight
+  /// must not turn that failure into a first FAST strike.
+  RelaxedStep establish_failed(uint64_t address, bool opened_relaxed);
   /// A FAST link came up: forgets a single earlier failure. Relaxed entries stay.
   void fast_connected(uint64_t address);
   /// Returns true when the address was in the table.

@@ -65,6 +65,7 @@ void BluetoothConnection::initiate_connection(uint8_t address_type) {
   if (relaxed) {
     ESP_LOGD(TAG, "[%d] [%s] Opening with MEDIUM parameters", this->connection_index_, this->address_str_);
   }
+  this->opened_relaxed_ = relaxed;
   this->backend_->set_relaxed_open(relaxed);
   int err = this->backend_->connect(this->address_, address_type);
   if (err != 0) {
@@ -195,7 +196,7 @@ void BluetoothConnection::on_link_open(bool established) {
     relaxed_conn_params.fast_connected(this->address_);
     return;
   }
-  switch (relaxed_conn_params.establish_failed(this->address_)) {
+  switch (relaxed_conn_params.establish_failed(this->address_, this->opened_relaxed_)) {
     case RelaxedStep::RELAXED_STEP_STRIKE:
       break;
     case RelaxedStep::RELAXED_STEP_RELAXED:
