@@ -312,7 +312,7 @@ def bluedroid_headers_cmake(source: str) -> str:
     """Give one esp32_ble source Bluedroid's private include dirs."""
     return idf_private_headers_cmake(
         "bt",
-        f"esphome/components/esp32_ble/{source}",
+        f"esp32_ble/{source}",
         "USE_ESP32_BLE_BLUEDROID_HEADERS",
     )
 
@@ -588,8 +588,7 @@ async def to_code(config: ConfigType) -> None:
         # The headers only feed bluedroid_hex_wraps.cpp's ESP-IDF drift checks
         add_src_cmake(bluedroid_headers_cmake("bluedroid_hex_wraps.cpp"))
 
-    # ESP-IDF 5.5.6 and 6.1.1 drop bond keys on re-encryption (see bluedroid_bond_keys.c); needs
-    # Bluedroid's private headers.
+    # ESP-IDF 5.5.6 and 6.1.1 drop bond keys on re-encryption (see bluedroid_bond_keys.c)
     if idf_private_headers_supported() and _drops_bond_keys(idf_version()):
         cg.add_define("USE_ESP32_BLE_BLUEDROID_BOND_KEYS")
         _wrap_bluedroid_symbols("smp_check_auth_req", "btm_sec_clear_ble_keys")

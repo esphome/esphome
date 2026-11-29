@@ -3174,7 +3174,7 @@ def test_reconcile_unused_idf_features(
 
 def test_idf_private_headers_cmake() -> None:
     """The source gets the component's include dirs and its own define."""
-    cmake = idf_private_headers_cmake("bt", "esphome/components/x/y.c", "USE_X_HEADERS")
+    cmake = idf_private_headers_cmake("bt", "x/y.c", "USE_X_HEADERS")
     assert "idf_component_get_property(esphome_idf_lib bt COMPONENT_LIB)" in cmake
     assert '"${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/x/y.c"' in cmake
     assert (

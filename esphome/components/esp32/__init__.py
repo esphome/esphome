@@ -1201,13 +1201,13 @@ def idf_private_headers_supported() -> bool:
 def idf_private_headers_cmake(idf_component: str, source: str, define: str) -> str:
     """CMake for ``add_src_cmake`` that builds one source with an ESP-IDF component's include dirs.
 
-    ``source`` is relative to the src dir (``esphome/components/<name>/<file>``), and ``define``
-    is set for that source only, so it can tell when the private headers are there.
+    ``source`` is ``<component>/<file>`` under esphome/components, and ``define`` is set for that
+    source only, so it can tell when the private headers are there.
     """
     return f"""\
 idf_component_get_property(esphome_idf_lib {idf_component} COMPONENT_LIB)
 set_source_files_properties(
-    "${{CMAKE_CURRENT_SOURCE_DIR}}/{source}"
+    "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/{source}"
     PROPERTIES
         INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${{esphome_idf_lib}},INCLUDE_DIRECTORIES>"
         COMPILE_DEFINITIONS {define}
