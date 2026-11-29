@@ -63,7 +63,10 @@ template<typename Listener>
   }
 class RadioLinkListener<Listener> : public Listener {
  public:
-  void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) final {}
+  // The radios call the span form; a direct vector call still reaches the link through it
+  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) final {
+    static_cast<Listener *>(this)->on_packet(std::span<const uint8_t>(packet), rssi, snr);
+  }
 };
 
 template<typename Radio, typename Listener, typename Error, size_t MaxPacketSize>

@@ -210,4 +210,31 @@ TEST_F(RadioLinkTest, AcceptedPacketEndsRunOfOversizedOnes) {
   EXPECT_EQ(this->link_.not_understood_count(), 0);
 }
 
+// A radio whose listener still declares the deprecated vector form
+class FakeLegacyListener {
+ public:
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr) = 0;
+  virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
+};
+
+class FakeLegacyRadio : public FakeRadio {
+ public:
+  void register_listener(FakeLegacyListener *listener) { this->legacy_listener = listener; }
+  FakeLegacyListener *legacy_listener{nullptr};
+};
+
+TEST(RadioLinkLegacyTest, VectorCallReachesTheLink) {
+  FakeLegacyRadio radio;
+  RadioLink<FakeLegacyRadio, FakeLegacyListener, FakeError, 16> link{&radio, 16};
+  radio.call();
+  link.call();
+  Packet received;
+  link.add_packet_interface_listener([&](const PacketBuffer &data, const PacketMetaData & /*meta_data*/) {
+    received.resize(data.size());
+    data.copy_to(received.data(), received.size());
+  });
+  radio.legacy_listener->on_packet(Packet{4, 5}, -80.0f, 7.5f);
+  EXPECT_EQ(received, (Packet{4, 5}));
+}
+
 }  // namespace esphome::packet_interface::radio_link_testing
