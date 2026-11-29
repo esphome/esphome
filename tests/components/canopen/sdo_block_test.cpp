@@ -160,9 +160,9 @@ class BlockClient {
 };
 
 // 2000 bytes: 286 segments, in blocks of the announced size (CANOPEN_SDO_BLOCK_SIZE, 16); more than the server buffer
-// (900), so the handler gets it in several chunks. A lost segment: the server takes the next one as out of sequence,
-// ends the block there and acknowledges the last good segment (the block's last segment: after its block timeout); the
-// client resends from the lost one, and the handler gets every byte once.
+// (16 * 7 + 2 bytes), so the handler gets it in several chunks. A lost segment: the server takes the next one as out of
+// sequence, ends the block there and acknowledges the last good segment (the block's last segment: after its block
+// timeout); the client resends from the lost one, and the handler gets every byte once.
 TEST(CanopenSdoBlock, Download) {
   const auto data = pattern(2000);
   struct Case {
@@ -398,8 +398,8 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   setup_hub(hub, 0x3100, &src, OD_READ);
   other.loop();
   BlockClient client(hub, bus);
-  // blksize 32: more segments than the other node's queue holds
-  client.send({0xA0, 0x00, 0x31, 0, 32, 0, 0, 0});
+  // blksize 16 (the most the buffer holds): more segments than half the other node's queue
+  client.send({0xA0, 0x00, 0x31, 0, 16, 0, 0, 0});
   auto r = client.reply();
   ASSERT_EQ(r.size(), 8u);
   ASSERT_EQ(r[0] & 0xF9, 0xC0);
@@ -408,14 +408,30 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   client.send({0xA3, 0, 0, 0, 0, 0, 0, 0});
   hub.loop();
   EXPECT_LE(upload_seqnos(bus).size(), 8u);  // stopped at half the other node's queue
-  for (int i = 0; i < 10 && upload_seqnos(bus).size() < 32; i++) {
+  for (int i = 0; i < 10 && upload_seqnos(bus).size() < 16; i++) {
     other.loop();
     hub.loop();
   }
   other.loop();
-  const auto expected = seqnos(32);
+  const auto expected = seqnos(16);
   EXPECT_EQ(upload_seqnos(bus), expected);
   EXPECT_EQ(seen, expected);  // none lost
+}
+
+// The buffer holds one block of the announced size (16 * 7 + 2 bytes) and a block upload keeps the client's whole
+// block for retransmission: a client asking for more segments is refused at the start ("invalid block size").
+TEST(CanopenSdoBlock, UploadBlockLargerThanTheBufferRefused) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  Source src;
+  src.data.assign(500, 0x5A);
+  setup_hub(hub, 0x3100, &src, OD_READ);
+  BlockClient client(hub, bus);
+  client.send({0xA0, 0x00, 0x31, 0, 17, 0, 0, 0});
+  auto r = client.reply();
+  ASSERT_EQ(r.size(), 8u);
+  EXPECT_EQ(r[0], 0x80);  // abort
+  EXPECT_EQ(abort_code(r), 0x05040002u);
 }
 
 // A callback inside a send (logger.on_message) that sets the NMT state doesn't process the node in the middle of the

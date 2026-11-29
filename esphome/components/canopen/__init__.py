@@ -56,7 +56,7 @@ CONF_DEVICE_NAME = "device_name"
 CONF_SOFTWARE_VERSION = "software_version"
 
 # https://github.com/esphome-libs/CANopenNode: upstream plus ESPHome's CO_driver_target.h
-CANOPENNODE_VERSION = "4.1.0-esphome.2"
+CANOPENNODE_VERSION = "4.1.0-esphome.3"
 
 ns = cg.esphome_ns.namespace("canopen")
 CANopenComponent = ns.class_("CANopenComponent", cg.Component)
@@ -163,16 +163,13 @@ def enable_sdo_client() -> None:
     cg.add_build_flag("-DCO_CONFIG_SDO_CLI_BUFFER_SIZE=7")
 
 
-# CANopenNode's minimum server buffer for block transfer (CO_SDOserver.c checks it)
-SDO_BLOCK_BUFFER_SIZE = 900
-
-
 def enable_sdo_block(block_size: int) -> None:
     """SDO server block transfer (CiA 301), e.g. for firmware or log uploads.
 
     `block_size` (1..127) caps the segments per block the server announces for downloads (the client sends a
-    block back to back, so it must fit the CAN receive path); for uploads the client chooses it. Without block
-    transfer the server is segmented only, with a 32-byte buffer.
+    block back to back, so it must fit the CAN receive path). CANopenNode sizes the server buffer to one such block
+    (`block_size` * 7 + 2 bytes), so it also caps the blocks a client may ask for in an upload (larger requests are
+    aborted with "invalid block size"). Without block transfer the server is segmented only, with a 32-byte buffer.
 
     These are CANopenNode build flags, so they apply to every canopen node of the firmware: a node's
     sdo_block_size (validated to be the same on all of them) wins over `block_size`, otherwise the first call
@@ -188,9 +185,8 @@ def enable_sdo_block(block_size: int) -> None:
     # a bool passes cv.int_range (YAML `true` == 1) unchanged; the flags need the number
     block_size = int(block_size)
     cg.add_define("CANOPEN_SDO_BLOCK_SIZE", block_size)
-    # segmented|block, a whole-block buffer, the download block size cap (pinned CANopenNode patch), external crc16
+    # segmented|block, the block size cap (the buffer follows it, pinned CANopenNode), external crc16
     cg.add_build_flag("-DCO_CONFIG_SDO_SRV=0x06")
-    cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BUFFER_SIZE={SDO_BLOCK_BUFFER_SIZE}")
     cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BLKSIZE={block_size}")
     cg.add_build_flag("-DCO_CONFIG_CRC16=0x03")
 
