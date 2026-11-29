@@ -63,7 +63,9 @@ def test_camera_with_dsi_display_from_flash_is_rejected(displays: list[str]) -> 
 
 
 def test_camera_with_dsi_display_cache_safe_override_is_rejected() -> None:
-    with pytest.raises(cv.Invalid, match="'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled"):
+    with pytest.raises(
+        cv.Invalid, match="'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled"
+    ):
         _final_validate(
             displays=["mipi_dsi"],
             execute_from_psram=True,
