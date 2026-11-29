@@ -1916,7 +1916,8 @@ def final_validate(config) -> None:
         if not psram_is_enabled():
             errs.append(
                 cv.Invalid(
-                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured",
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured and enabled; "
+                    "remove 'disabled: true' from 'psram' or turn off execute_from_psram",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
