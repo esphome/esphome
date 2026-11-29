@@ -54,19 +54,16 @@ static constexpr size_t API_MAX_LOG_BYTES = 168;
   , "BAD_HANDSHAKE_PACKET_LEN", "HANDSHAKESTATE_READ_FAILED", "HANDSHAKESTATE_WRITE_FAILED", \
       "HANDSHAKESTATE_BAD_STATE", "CIPHERSTATE_DECRYPT_FAILED", "CIPHERSTATE_ENCRYPT_FAILED", \
       "HANDSHAKESTATE_SETUP_FAILED", "HANDSHAKESTATE_SPLIT_FAILED", "BAD_HANDSHAKE_ERROR_BYTE"
+static constexpr APIError LAST_NAMED_API_ERROR = APIError::BAD_HANDSHAKE_ERROR_BYTE;
 #else
 #define API_ERROR_NAMES_NOISE
+static constexpr APIError LAST_NAMED_API_ERROR = APIError::CONNECTION_CLOSED;
 #endif
 PROGMEM_STRING_TABLE(APIErrorStrings, API_ERROR_NAMES_BASE API_ERROR_NAMES_NOISE, "UNKNOWN");
 #undef API_ERROR_NAMES_BASE
 #undef API_ERROR_NAMES_NOISE
 
-#ifdef USE_API_NOISE
-static constexpr APIError LAST_NAMED_API_ERROR = APIError::BAD_HANDSHAKE_ERROR_BYTE;
-#else
-static constexpr APIError LAST_NAMED_API_ERROR = APIError::CONNECTION_CLOSED;
-#endif
-// One name per APIError up to the last named one, then UNKNOWN.
+// Checks the name count only: each APIError up to the last named one needs a name, then UNKNOWN.
 static_assert(static_cast<size_t>(LAST_NAMED_API_ERROR) + 1 == APIErrorStrings::LAST_INDEX,
               "APIError and APIErrorStrings are out of sync");
 
