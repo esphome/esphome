@@ -106,8 +106,11 @@ void TinyUSBKeyboard::loop() {
   // Only a pending report may wake a suspended host
   if (!this->keyboard_pending_ && !this->consumer_pending_) {
     this->publish_led_state_();
-    this->disable_loop();
-    return;
+    // A lock sensor automation may have sent a report that still needs a retry
+    if (!this->keyboard_pending_ && !this->consumer_pending_) {
+      this->disable_loop();
+      return;
+    }
   }
 #endif
   this->flush_();
