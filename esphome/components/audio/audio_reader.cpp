@@ -34,7 +34,7 @@ ESPHOME_LOG_TAG(TAG, "audio_reader");
 
 // The URL is not logged: Home Assistant media URLs carry a signature.
 static void log_open_failure(esp_http_client_handle_t client, esp_err_t err) {
-  // esp-tls stores the negated mbedTLS error, so 0x7280 for MBEDTLS_ERR_SSL_CONN_EOF
+  // esp-tls stores the negated mbedTLS error, e.g. 0x7280 for MBEDTLS_ERR_SSL_CONN_EOF
   int tls_code = 0;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2)  // added in 5.4.2
   esp_http_client_get_and_clear_last_tls_error(client, &tls_code, nullptr);
@@ -44,11 +44,12 @@ static void log_open_failure(esp_http_client_handle_t client, esp_err_t err) {
     return;
   }
 #ifndef CONFIG_MBEDTLS_SSL_PROTO_TLS1_3
-  if (tls_code == -MBEDTLS_ERR_SSL_CONN_EOF) {
-    // What a TLS 1.3-only server (Home Assistant's modern SSL profile) does with a TLS 1.2 handshake
+  // A TLS 1.3-only server (Home Assistant's modern SSL profile) closes a TLS 1.2 handshake or sends an alert
+  if (tls_code == -MBEDTLS_ERR_SSL_CONN_EOF || tls_code == -MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
     ESP_LOGE(TAG,
-             "Failed to open URL: the server closed the TLS handshake (-0x%04X). It may only accept TLS 1.3; "
-             "set enable_mbedtls_tls13: true under esp32: framework: advanced:",
+             "Failed to open URL: the server ended the TLS handshake (-0x%04X). It may only accept TLS 1.3; "
+             "set enable_mbedtls_tls13: true under esp32: framework: advanced: and remove any "
+             "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3 from sdkconfig_options",
              tls_code);
     return;
   }
