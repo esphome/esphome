@@ -1874,6 +1874,7 @@ IR_RF_SHARED_HELPER JsonObject WebServer::ir_rf_common_json_(ir_rf_base::IrRfEnt
   }
   return root;
 }
+#undef IR_RF_SHARED_HELPER
 #endif
 
 #ifdef USE_INFRARED
