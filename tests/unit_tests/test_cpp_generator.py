@@ -1172,6 +1172,21 @@ def test_extern_progmem_array_is_an_externally_linked_global() -> None:
     ]
 
 
+def test_extern_progmem_array_typed_by_its_declaration_after_includes() -> None:
+    """Without a type it is defined as decltype(name), constinit and after the user includes."""
+    cg.extern_progmem_array(
+        "esphome::ns::TABLE",
+        None,
+        cg.ArrayInitializer(cg.ArrayInitializer(1, 2)),
+        constinit=True,
+        after_includes=True,
+    )
+    assert not [st for st in CORE.global_statements if "PROGMEM" in str(st)]
+    assert [str(st) for st in CORE.global_statements_after_includes] == [
+        "ESPHOME_FLASH_CONSTINIT decltype(esphome::ns::TABLE) esphome::ns::TABLE PROGMEM = {{1, 2}};"
+    ]
+
+
 def test_static_function_declares_early_and_defines_after_includes() -> None:
     fn = cg.static_function("esphome__act__fn", ct.void, [(ct.int32, "x")], ["return;"])
     assert str(fn) == "esphome__act__fn"

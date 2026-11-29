@@ -5,10 +5,13 @@ from dataclasses import dataclass, field
 from esphome.core import CORE, CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.core.entity_types import DATETIME_SUBTYPES, ENTITY_PLATFORMS
 from esphome.cpp_generator import (
+    ArrayInitializer,
     MockObj,
+    RawExpression,
     RawStatement,
     add_define,
     add_global,
+    extern_progmem_array,
     static_pointer_address,
 )
 
@@ -63,7 +66,7 @@ def add_entity(platform: str, var: MockObj) -> None:
     add_to_list(ENTITY_LISTS[platform], var)
 
 
-def _defined_values() -> dict[str, set[str]]:
+def defined_values() -> dict[str, set[str]]:
     # Lazy: esphome.platformio imports codegen
     from esphome.platformio.library import lex_build_flags
 
@@ -77,7 +80,7 @@ def _defined_values() -> dict[str, set[str]]:
     return values
 
 
-def _add_count_define(
+def add_count_define(
     defined: dict[str, set[str]],
     name: str,
     value: int,
@@ -94,8 +97,9 @@ def _add_count_define(
 def _emit_list(upper: str, objs: list[str], count_define: str) -> None:
     name = f"esphome::app_lists::APP_{upper}_LIST"
     # An empty list still needs a definition; it is never read
-    items = ", ".join(objs) or "nullptr"
-    add_global(RawStatement(f"decltype({name}) {name} PROGMEM = {{{items}}};"))
+    extern_progmem_array(
+        name, None, ArrayInitializer(*map(RawExpression, objs or ["nullptr"]))
+    )
     # Also catches a count defined after the check above
     add_global(
         RawStatement(
@@ -108,7 +112,7 @@ def _emit_list(upper: str, objs: list[str], count_define: str) -> None:
 async def _emit_entity_lists() -> None:
     state = _get_state()
     state.emitted = True
-    defined = _defined_values()
+    defined = defined_values()
     for platform, upper in ENTITY_LISTS.items():
         objs = state.lists.get(upper, [])
         # Decides USE_* and the list together; a USE_* defined directly counts as enabled
@@ -121,12 +125,12 @@ async def _emit_entity_lists() -> None:
         if platform in ("infrared", "radio_frequency"):
             add_define("USE_IR_RF")
         count_define = f"ESPHOME_ENTITY_{platform.upper()}_COUNT"
-        _add_count_define(defined, count_define, len(objs))
+        add_count_define(defined, count_define, len(objs))
         _emit_list(upper, objs, count_define)
     for upper in ("DEVICE", "AREA"):
         if (objs := state.lists.get(upper)) is not None:
             count_define = f"ESPHOME_{upper}_COUNT"
-            _add_count_define(
+            add_count_define(
                 defined,
                 count_define,
                 len(objs),

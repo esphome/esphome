@@ -532,16 +532,36 @@ class ExternProgmemAssignmentExpression(ProgmemAssignmentExpression):
     __slots__ = ()
 
     def __str__(self):
-        return f"const {self.type} {self.name}[] PROGMEM = {self.rhs}"
+        # No type: the extern declaration gives it, e.g. a std::array sized by a define
+        if self.type is None:
+            declarator = f"decltype({self.name}) {self.name}"
+        else:
+            declarator = f"const {self.type} {self.name}[]"
+        prefix = "" if self.constexpr else "ESPHOME_FLASH_CONSTINIT "
+        return f"{prefix}{declarator} PROGMEM = {self.rhs}"
 
 
 def extern_progmem_array(
-    qualified_name: str, type_: "MockObjClass", rhs: SafeExpType
+    qualified_name: str,
+    type_: "MockObjClass | None",
+    rhs: SafeExpType,
+    *,
+    constinit: bool = False,
+    after_includes: bool = False,
 ) -> "MockObj":
-    """Emit an externally linked PROGMEM table that a component declares extern and reads itself."""
-    CORE.add_global(
-        ExternProgmemAssignmentExpression(type_, qualified_name, safe_exp(rhs))
+    """Emit an externally linked PROGMEM table that a component declares extern and reads itself.
+
+    ``type_=None`` defines it as ``decltype(name) name``, using the type of its extern declaration.
+    ``constinit`` requires constant initialization. ``after_includes`` places it after the user
+    includes and the shared PROGMEM strings, so it can point at them.
+    """
+    expression = ExternProgmemAssignmentExpression(
+        type_, qualified_name, safe_exp(rhs), constexpr=not constinit
     )
+    if after_includes:
+        CORE.add_global_after_includes(expression)
+    else:
+        CORE.add_global(expression)
     return MockObj(qualified_name, ".")
 
 
