@@ -147,7 +147,7 @@ void CANopenComponent::deliver_local_() {
     this->handle_frame_(f.ident, f.data.data(), f.len);
   }
   if (this->local_dropped_ != 0) {
-    ESP_LOGW(TAG, "%u frames from other local nodes lost (queue of %u full)", (unsigned) this->local_dropped_,
+    ESP_LOGW(TAG, "%u received frames lost (queue of %u full)", (unsigned) this->local_dropped_,
              (unsigned) LOCAL_QUEUE_SIZE);
     this->local_dropped_ = 0;
   }
@@ -257,8 +257,9 @@ void CO_CANmodule_process(CO_CANmodule_t *CANmodule) {
       continue;
     if (!transmit_buffer(CANmodule, tx))
       break;
-    tx->bufferFull = false;
-    CANmodule->CANtxCount--;
+    // a log handler inside the send may have dropped this buffer already (an NMT state change discarding the queued
+    // TPDOs, an SDO abort given up), so it is counted out only once
+    discard_pending_tx(CANmodule, tx);
     CANmodule->firstCANtxMessage = false;
   }
 }
