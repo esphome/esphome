@@ -290,6 +290,15 @@ void APIServer::remove_client_(uint8_t client_index) {
   this->api_connection_count_--;
   this->clients_[last_index].reset();
 
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  // No client is left that could answer the pending action calls
+  bool has_subscriber = false;
+  for (auto &other : this->active_clients())
+    has_subscriber |= other->flags_.service_call_subscription;
+  if (!has_subscriber)
+    this->action_response_callbacks_.clear();
+#endif
+
   // Last client disconnected - set warning and start tracking for reboot timeout
   // (suppressed while provisioning is pending - see loop()).
   // Refresh on every authenticated removal, not just the last one, so an
@@ -547,7 +556,7 @@ API_DISPATCH_UPDATE(alarm_control_panel::AlarmControlPanel, alarm_control_panel)
 #endif
 
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-void APIServer::send_homeassistant_action(const HomeassistantActionRequest &call) {
+bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call) {
   bool has_subscriber = false;
   for (auto &client : this->active_clients()) {
     has_subscriber |= client->send_homeassistant_action(call);
@@ -562,6 +571,7 @@ void APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
              this->is_connected() ? LOG_STR_LITERAL("client has not subscribed to actions (yet)")
                                   : LOG_STR_LITERAL("no client connected"));
   }
+  return has_subscriber;
 }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
 void APIServer::register_action_response_callback(uint32_t call_id, ActionResponseCallback callback) {

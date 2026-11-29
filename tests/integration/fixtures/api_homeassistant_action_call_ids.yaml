@@ -1,0 +1,31 @@
+esphome:
+  name: test-ha-action-call-ids
+
+host:
+
+api:
+  on_client_connected:
+    # Fires before the client subscribes to actions, so it is dropped.
+    # Its argument types differ from the button action below.
+    - homeassistant.action:
+        action: test.connected_action
+        on_success:
+          - logger.log: "Connected action succeeded"
+        on_error:
+          - logger.log: "Connected action failed"
+  on_client_disconnected:
+    - logger.log: "Client disconnected"
+
+logger:
+  level: DEBUG
+
+button:
+  - platform: template
+    name: Send Action Button
+    on_press:
+      - homeassistant.action:
+          action: test.button_action
+          on_success:
+            - logger.log: "Button action succeeded"
+          on_error:
+            - logger.log: "Button action failed"

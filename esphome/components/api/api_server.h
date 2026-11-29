@@ -158,11 +158,18 @@ class APIServer final : public Component
   void on_water_heater_update(water_heater::WaterHeater *obj);
 #endif
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-  void send_homeassistant_action(const HomeassistantActionRequest &call);
+  /// Returns false when no client has subscribed to actions, so the request was dropped.
+  bool send_homeassistant_action(const HomeassistantActionRequest &call);
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   // Action response handling
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
+  /// Call ids shared by every action that waits for a response; never 0.
+  uint32_t next_action_response_call_id() {
+    if (++this->action_response_call_id_ == 0)
+      this->action_response_call_id_ = 1;
+    return this->action_response_call_id_;
+  }
   void register_action_response_callback(uint32_t call_id, ActionResponseCallback callback);
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
@@ -468,6 +475,7 @@ class APIServer final : public Component
     ActionResponseCallback callback;
   };
   std::vector<PendingActionResponse> action_response_callbacks_;
+  uint32_t action_response_call_id_{0};
 #endif
 
   // Group smaller types together
