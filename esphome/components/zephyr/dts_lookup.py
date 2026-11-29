@@ -13,7 +13,7 @@ from esphome.core import CORE
 from esphome.framework_helpers import get_python_env_executable_path
 
 from .const import KEY_CPP_PATH, KEY_DTS_ROOTS, KEY_ZEPHYR
-from .framework import _get_python_env_path
+from .framework import get_python_env_path
 
 # A line of zephyr_module.py's settings file, read as zephyr_module.cmake reads it
 _SETTING_RE = re.compile(r'"(.*)":"(.*)"')
@@ -31,9 +31,9 @@ def _run(cmd: list[str], label: str, timeout: int, **kwargs: Any) -> str:
             cmd, capture_output=True, text=True, check=True, timeout=timeout, **kwargs
         ).stdout
     except subprocess.CalledProcessError as exc:
-        lines = (exc.stderr or "").strip().splitlines()
+        # All of it: gcc puts its error first, a Python traceback last
         raise _DtsReadError(
-            f"{label} failed: {lines[-1] if lines else 'no output'}"
+            f"{label} failed: {(exc.stderr or '').strip() or 'no output'}"
         ) from exc
     except subprocess.TimeoutExpired as exc:
         raise _DtsReadError(f"{label} timed out") from exc
@@ -63,16 +63,14 @@ def _preprocess_dts_file(
     """Run the C preprocessor over `source_files` as Zephyr's devicetree build does.
     Raises _DtsReadError on failure."""
     cpp = _find_cpp()
-    if cpp is None:
-        raise _DtsReadError("No working C preprocessor (cpp, gcc or cc) found in PATH")
-
     include_dirs = _get_dts_include_paths(zephyr_base, board_dir)
     empty_file = zephyr_base / "misc" / "empty_file.c"
     return _run(_cpp_command(cpp, include_dirs, source_files, empty_file), "cpp", 30)
 
 
-def _cpp_candidate_works(path: str) -> bool:
-    """On macOS, cpp is a clang alias that fails this command with a file argument."""
+def _cpp_candidate_problem(path: str) -> str | None:
+    """Why `path` can't run the command, or None when it can. On macOS, cpp is a
+    clang alias that fails it with a file argument."""
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "empty_file.c"
         src.write_text("")
@@ -80,28 +78,41 @@ def _cpp_candidate_works(path: str) -> bool:
             result = subprocess.run(  # noqa: S603
                 _cpp_command(path, [], [], src),
                 capture_output=True,
+                text=True,
+                errors="replace",
                 check=False,
                 timeout=10,
             )
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-    return result.returncode == 0
+        except subprocess.TimeoutExpired:
+            return "timed out"
+        except OSError as exc:
+            return str(exc)
+    if result.returncode == 0:
+        return None
+    return result.stderr.strip() or f"exit code {result.returncode}"
 
 
-def _find_cpp() -> str | None:
-    """The first working cpp, gcc or cc on PATH, or None; found once per build.
+def _find_cpp() -> str:
+    """The first working cpp, gcc or cc on PATH, found once per build. Raises
+    _DtsReadError with why each one on PATH failed.
 
     Zephyr runs the SDK's compiler, which is installed only when the firmware is
     built, after code generation has read the devicetree."""
     zd = CORE.data[KEY_ZEPHYR]
     if zd[KEY_CPP_PATH] == "":
-        found = None
+        problems = []
         for name in ("cpp", "gcc", "cc"):
-            path = shutil.which(name)
-            if path is not None and _cpp_candidate_works(path):
-                found = path
+            if (path := shutil.which(name)) is None:
+                continue
+            if (problem := _cpp_candidate_problem(path)) is None:
+                zd[KEY_CPP_PATH] = path
                 break
-        zd[KEY_CPP_PATH] = found
+            problems.append(f"{path}: {problem}")
+        else:
+            raise _DtsReadError(
+                "No working C preprocessor (cpp, gcc or cc) found in PATH"
+                + "".join(f"; {p}" for p in problems)
+            )
     return zd[KEY_CPP_PATH]
 
 
@@ -109,7 +120,7 @@ def _module_dts_roots(zephyr_base: Path) -> list[Path]:
     """The DTS roots the workspace's modules set, in the build's order, from Zephyr's
     own zephyr_module.py. Raises _DtsReadError on failure."""
     workspace = zephyr_base.parent
-    python = get_python_env_executable_path(_get_python_env_path(workspace), "python")
+    python = get_python_env_executable_path(get_python_env_path(workspace), "python")
     with tempfile.TemporaryDirectory() as tmp:
         settings = Path(tmp) / "zephyr_settings.txt"
         cmd = [

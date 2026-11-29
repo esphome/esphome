@@ -1,6 +1,7 @@
 """Tests for preprocessing a board's devicetree as Zephyr does."""
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from typing import Any
@@ -11,7 +12,7 @@ from esphome.components.zephyr import dts_lookup, framework
 from esphome.components.zephyr.const import KEY_CPP_PATH, KEY_DTS_ROOTS, KEY_ZEPHYR
 from esphome.components.zephyr.dts_lookup import (
     _arch_names,
-    _cpp_candidate_works,
+    _cpp_candidate_problem,
     _cpp_command,
     _DtsReadError,
     _find_cpp,
@@ -28,8 +29,20 @@ def zephyr_data() -> None:
     CORE.data[KEY_ZEPHYR] = {KEY_CPP_PATH: "", KEY_DTS_ROOTS: {}}
 
 
-def _completed(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProcess:
-    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+# gcc's output for a missing header: the error first, "compilation terminated." last
+_GCC_FATAL = (
+    "In file included from <command-line>:\n"
+    "b.dts:1:10: fatal error: nope.h: No such file or directory\n"
+    "    1 | #include <nope.h>\n"
+    "      |          ^~~~~~~~\n"
+    "compilation terminated.\n"
+)
+
+
+def _completed(
+    stdout: str = "", returncode: int = 0, stderr: str = ""
+) -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
 
 
 def test_cpp_command_is_zephyrs() -> None:
@@ -56,8 +69,25 @@ def test_cpp_command_is_zephyrs() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _find_cpp and _cpp_candidate_works
+# _find_cpp and _cpp_candidate_problem
 # ---------------------------------------------------------------------------
+
+
+def _fake_candidates(
+    monkeypatch: pytest.MonkeyPatch, on_path: set[str], working: set[str]
+) -> list[str]:
+    """Candidates on PATH; the ones not `working` fail with "broken"."""
+    checked: list[str] = []
+    monkeypatch.setattr(
+        shutil, "which", lambda name: f"/bin/{name}" if name in on_path else None
+    )
+
+    def problem(path: str) -> str | None:
+        checked.append(path)
+        return None if Path(path).name in working else "broken"
+
+    monkeypatch.setattr(dts_lookup, "_cpp_candidate_problem", problem)
+    return checked
 
 
 @pytest.mark.parametrize(
@@ -67,51 +97,65 @@ def test_cpp_command_is_zephyrs() -> None:
         # macOS: cpp is a clang alias that fails the command
         ({"cpp", "gcc", "cc"}, {"gcc", "cc"}, "/bin/gcc"),
         ({"cc"}, {"cc"}, "/bin/cc"),
-        ({"cpp"}, set(), None),
-        (set(), set(), None),
     ],
 )
 def test_find_cpp(
     monkeypatch: pytest.MonkeyPatch, on_path: set[str], working: set[str], found: str
 ) -> None:
-    checked: list[str] = []
-    monkeypatch.setattr(
-        shutil, "which", lambda name: f"/bin/{name}" if name in on_path else None
-    )
-
-    def works(path: str) -> bool:
-        checked.append(path)
-        return Path(path).name in working
-
-    monkeypatch.setattr(dts_lookup, "_cpp_candidate_works", works)
+    checked = _fake_candidates(monkeypatch, on_path, working)
     assert _find_cpp() == found
-    # Found, or found missing, once per build
+    # Found once per build
     assert _find_cpp() == found
     assert len(checked) == len(set(checked))
 
 
 @pytest.mark.parametrize(
-    ("result", "works"),
+    ("on_path", "message"),
     [
-        (_completed(), True),
-        (_completed(returncode=1), False),
-        (FileNotFoundError("gone"), False),
-        (subprocess.TimeoutExpired("cpp", 10), False),
+        (
+            {"cpp", "cc"},
+            (
+                "No working C preprocessor (cpp, gcc or cc) found in PATH; "
+                "/bin/cpp: broken; /bin/cc: broken"
+            ),
+        ),
+        (set(), "No working C preprocessor (cpp, gcc or cc) found in PATH"),
     ],
 )
-def test_cpp_candidate_works(
-    monkeypatch: pytest.MonkeyPatch, result: Any, works: bool
+def test_find_cpp_none_works(
+    monkeypatch: pytest.MonkeyPatch, on_path: set[str], message: str
+) -> None:
+    _fake_candidates(monkeypatch, on_path, set())
+    with pytest.raises(_DtsReadError, match=f"^{re.escape(message)}$"):
+        _find_cpp()
+    assert CORE.data[KEY_ZEPHYR][KEY_CPP_PATH] == ""
+
+
+@pytest.mark.parametrize(
+    ("result", "problem"),
+    [
+        (_completed(), None),
+        (_completed(returncode=1, stderr="clang: error: bad\n"), "clang: error: bad"),
+        (_completed(returncode=1), "exit code 1"),
+        (FileNotFoundError("gone"), "gone"),
+        (subprocess.TimeoutExpired("cpp", 10), "timed out"),
+    ],
+)
+def test_cpp_candidate_problem(
+    monkeypatch: pytest.MonkeyPatch, result: Any, problem: str | None
 ) -> None:
     def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         # The check runs the real command on an empty file
         assert cmd[:4] == ["/bin/cpp", "-x", "assembler-with-cpp", "-nostdinc"]
         assert Path(cmd[-1]).name == "empty_file.c"
+        # Output that isn't valid text still gives a reason
+        assert kwargs["errors"] == "replace"
         if isinstance(result, Exception):
             raise result
         return result
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert _cpp_candidate_works("/bin/cpp") is works
+    assert _cpp_candidate_problem("/bin/cpp") == problem
 
 
 # ---------------------------------------------------------------------------
@@ -119,11 +163,14 @@ def test_cpp_candidate_works(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(shutil.which("cpp") is None, reason="needs a C preprocessor")
 def test_preprocess_dts_file_runs_one_pass_over_every_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An overlay may use a macro that only the base tree's own #include defines."""
+    try:
+        _find_cpp()
+    except _DtsReadError as err:
+        pytest.skip(str(err))
     zephyr_base = tmp_path / "zephyr"
     (zephyr_base / "misc").mkdir(parents=True)
     (zephyr_base / "misc" / "empty_file.c").write_text("")
@@ -154,8 +201,8 @@ def test_preprocess_dts_file_runs_one_pass_over_every_source(
     ("result", "message"),
     [
         (
-            subprocess.CalledProcessError(1, "cpp", stderr="a\nfatal: no.h\n"),
-            "cpp failed: fatal: no.h",
+            subprocess.CalledProcessError(1, "cpp", stderr=_GCC_FATAL),
+            "cpp failed: " + _GCC_FATAL.strip(),
         ),
         (subprocess.CalledProcessError(1, "cpp", stderr=""), "cpp failed: no output"),
         (subprocess.TimeoutExpired("cpp", 30), "cpp timed out"),
@@ -172,13 +219,7 @@ def test_preprocess_dts_file_failures(
         raise result
 
     monkeypatch.setattr(subprocess, "run", run)
-    with pytest.raises(_DtsReadError, match=f"^{message}$"):
-        _preprocess_dts_file([tmp_path / "b.dts"], tmp_path, tmp_path)
-
-
-def test_preprocess_dts_file_without_a_preprocessor(tmp_path: Path) -> None:
-    CORE.data[KEY_ZEPHYR][KEY_CPP_PATH] = None
-    with pytest.raises(_DtsReadError, match="No working C preprocessor"):
+    with pytest.raises(_DtsReadError, match=f"^{re.escape(message)}$"):
         _preprocess_dts_file([tmp_path / "b.dts"], tmp_path, tmp_path)
 
 
@@ -236,7 +277,7 @@ def test_module_dts_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     [
         (
             subprocess.CalledProcessError(1, "py", stderr="x\nERROR: bad module\n"),
-            "zephyr_module.py failed: ERROR: bad module",
+            "zephyr_module.py failed: x\nERROR: bad module",
         ),
         (subprocess.CalledProcessError(1, "py"), "zephyr_module.py failed: no output"),
         (subprocess.TimeoutExpired("py", 60), "zephyr_module.py timed out"),
