@@ -46,7 +46,13 @@ enum EFLG : uint8_t {
   EFLG_EWARN = (1 << 0)
 };
 
-enum STAT : uint8_t { STAT_RX0IF = (1 << 0), STAT_RX1IF = (1 << 1) };
+enum STAT : uint8_t {
+  STAT_RX0IF = (1 << 0),
+  STAT_RX1IF = (1 << 1),
+  STAT_TX0REQ = (1 << 2),
+  STAT_TX1REQ = (1 << 4),
+  STAT_TX2REQ = (1 << 6)
+};
 
 static const uint8_t STAT_RXIF_MASK = STAT_RX0IF | STAT_RX1IF;
 static const uint8_t EFLG_ERRORMASK = EFLG_RX1OVR | EFLG_RX0OVR | EFLG_TXBO | EFLG_TXEP | EFLG_RXEP;
@@ -95,7 +101,7 @@ class MCP2515 final : public canbus::Canbus,
   canbus::Error set_bitrate_(canbus::CanSpeed can_speed, CanClock can_clock);
   canbus::Error set_filter_mask_(MASK mask, bool extended, uint32_t ul_data);
   canbus::Error set_filter_(RXF num, bool extended, uint32_t ul_data);
-  canbus::Error send_message_(TXBn txbn, struct canbus::CanFrame *frame, uint8_t priority);
+  canbus::Error send_message_(TXBn txbn, struct canbus::CanFrame *frame);
   canbus::Error send_message(struct canbus::CanFrame *frame) override;
   canbus::Error read_message_(RXBn rxbn, struct canbus::CanFrame *frame);
   canbus::Error read_message(struct canbus::CanFrame *frame) override;
