@@ -146,9 +146,11 @@ static bool can_wake(gpio_num_t pin) { return esp_sleep_is_valid_wakeup_gpio(pin
 void ESP32InternalGPIOPin::enable_wakeup_(gpio_int_type_t type) const {
   gpio_wakeup_enable(this->get_pin_num(), type);
   esp_sleep_enable_gpio_wakeup();
+  gpio_wakeup_armed = true;
 }
 
 static bool can_wake(gpio_num_t pin) { return true; }
+static bool gpio_wakeup_armed = false;
 #endif
 
 void disable_gpio_wakeups() {
@@ -164,12 +166,13 @@ void disable_gpio_wakeups() {
     esp_sleep_disable_ext1_wakeup_io(armed_mask);
 #else
   // disable gpio wakeup for all pins
-  for (int pin = 0; pin < GPIO_NUM_MAX; pin++) {
-    if (GPIO_IS_VALID_GPIO(pin))
-      gpio_wakeup_disable(static_cast<gpio_num_t>(pin));
+  if (gpio_wakeup_armed) {
+    for (int pin = 0; pin < GPIO_NUM_MAX; pin++) {
+      if (GPIO_IS_VALID_GPIO(pin))
+        gpio_wakeup_disable(static_cast<gpio_num_t>(pin));
+    }
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
   }
-  // logs an error if non was active
-  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
 #endif
 }
 #endif
@@ -438,16 +441,19 @@ void ESP32InternalGPIOPin::detach_interrupt() const {
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
   gpio_isr_handler_remove(this->get_pin_num());
   if (esp_sleep_is_valid_wakeup_gpio(this->get_pin_num())) {
+    const bool was_armed = this->wake_enabled_;
     this->disable_wakeup_();
 #if (SOC_RTCIO_PIN_COUNT > 0)
-    // in case ext1 wakeup was used normal gpio mode needs to be re-enabled
-    rtc_gpio_hold_dis(this->get_pin_num());
+    if (was_armed) {
+      // in case ext1 wakeup was used normal gpio mode needs to be re-enabled
+      rtc_gpio_hold_dis(this->get_pin_num());
 #ifdef SOC_RTCIO_WAKE_SUPPORTED
-    rtc_gpio_deinit(this->get_pin_num());
+      rtc_gpio_deinit(this->get_pin_num());
 #endif
 #ifdef USE_GPIO_HOLD
-    this->set_hold(true);
+      this->set_hold(true);
 #endif
+    }
 #endif
   }
   if (this->isr_func_arg_ != nullptr) {
