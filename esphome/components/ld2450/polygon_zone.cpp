@@ -8,8 +8,8 @@ namespace esphome::ld2450 {
 ESPHOME_LOG_TAG(TAG, "ld2450.polygon_zone");
 
 void PolygonZone::setup() {
-  // Bump the version when Polygon's layout changes
-  this->pref_ = this->make_entity_preference<Polygon>(1);
+  // Bump the version when Polygon's layout changes; in flash so an edit survives power loss on ESP8266 too
+  this->pref_ = this->make_entity_preference<Polygon>(1, true);
   Polygon saved;
   if (this->pref_.load(&saved)) {
     if (saved.is_valid()) {
