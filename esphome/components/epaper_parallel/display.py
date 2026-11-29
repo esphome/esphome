@@ -14,8 +14,11 @@ from esphome.const import (
     CONF_FULL_UPDATE_EVERY,
     CONF_HEIGHT,
     CONF_ID,
+    CONF_MIRROR_X,
+    CONF_MIRROR_Y,
     CONF_MODEL,
     CONF_OE_PIN,
+    CONF_TRANSFORM,
     CONF_WIDTH,
 )
 from esphome.core import ID
@@ -37,7 +40,9 @@ CONF_STV_PIN = "stv_pin"
 PHASE_BYTES = 64
 
 epaper_parallel_ns = cg.esphome_ns.namespace("epaper_parallel")
-EPaperParallel = epaper_parallel_ns.class_("EPaperParallel", display.DisplayBuffer)
+EPaperParallel = epaper_parallel_ns.class_("EPaperParallel", display.Display)
+TRANSFORM_MIRROR_X = epaper_parallel_ns.TRANSFORM_MIRROR_X
+TRANSFORM_MIRROR_Y = epaper_parallel_ns.TRANSFORM_MIRROR_Y
 
 # Pins that the LCD peripheral drives through the GPIO matrix
 INTERNAL_PINS = (CONF_PCLK_PIN, CONF_LE_PIN, CONF_SPH_PIN, CONF_CKV_PIN, CONF_STV_PIN)
@@ -97,6 +102,12 @@ CONFIG_SCHEMA = cv.All(
                 cv.int_range(min=4, max=1000), _multiple_of_4
             ),
             cv.Optional(CONF_CLEAR_FRAMES, default=8): cv.int_range(min=0, max=50),
+            cv.Optional(CONF_TRANSFORM): cv.Schema(
+                {
+                    cv.Optional(CONF_MIRROR_X, default=False): cv.boolean,
+                    cv.Optional(CONF_MIRROR_Y, default=False): cv.boolean,
+                }
+            ),
             cv.Optional(CONF_FULL_UPDATE_EVERY, default=10): cv.int_range(
                 min=1, max=1000
             ),
@@ -124,6 +135,19 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_pixel_clock(int(config[CONF_PCLK_FREQUENCY])))
     cg.add(var.set_ckv_high_clocks(config[CONF_CKV_HIGH_CLOCKS]))
     cg.add(var.set_clear_frames(config[CONF_CLEAR_FRAMES]))
+    if transform := config.get(CONF_TRANSFORM):
+        bits = [
+            flag
+            for key, flag in (
+                (CONF_MIRROR_X, TRANSFORM_MIRROR_X),
+                (CONF_MIRROR_Y, TRANSFORM_MIRROR_Y),
+            )
+            if transform[key]
+        ]
+        if bits:
+            cg.add(
+                var.set_transform(cg.RawExpression(" | ".join(str(b) for b in bits)))
+            )
     cg.add(var.set_full_update_every(config[CONF_FULL_UPDATE_EVERY]))
     waveform = cg.progmem_array(
         ID(f"{config[CONF_ID]}_waveform", is_declaration=True, type=cg.uint8),

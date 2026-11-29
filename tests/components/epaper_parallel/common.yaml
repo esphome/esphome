@@ -17,5 +17,8 @@ display:
     oe_pin: GPIO1
     mode_pin: GPIO2
     full_update_every: 5
+    rotation: 90
+    transform:
+      mirror_x: true
     lambda: |-
       it.filled_rectangle(0, 0, it.get_width() / 2, it.get_height(), Color::BLACK);

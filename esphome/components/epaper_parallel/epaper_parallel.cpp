@@ -36,11 +36,6 @@ static constexpr size_t PHASE_BYTES = 64;
 // A frame takes about 10 ms; one that has not finished by then never will
 static constexpr uint32_t FRAME_TIMEOUT_MS = 1000;
 
-// Gray level 0 (black) to 15 (white) from the color's luminance
-static inline uint8_t color_to_level(Color color) {
-  return (color.red * 77 + color.green * 150 + color.blue * 29) >> 12;
-}
-
 void EPaperParallel::setup() {
   const size_t buffer_size = static_cast<size_t>(this->width_) * this->height_ / 2;
   RAMAllocator<uint8_t> allocator(RAMAllocator<uint8_t>::ALLOC_EXTERNAL);
@@ -50,6 +45,7 @@ void EPaperParallel::setup() {
     this->mark_failed(LOG_STR("Frame buffer allocation failed"));
     return;
   }
+  this->canvas_.init(this->buffer_, this->width_, this->height_);
   memset(this->buffer_, 0xFF, buffer_size);
   memset(this->previous_, 0xFF, buffer_size);
   setup_output_pin(this->oe_pin_, false);
@@ -140,25 +136,34 @@ void EPaperParallel::dump_config() {
   LOG_PIN("  MODE Pin: ", this->mode_pin_);
 }
 
+void EPaperParallel::update_transform_() {
+  this->canvas_.set_transform(Gray4Canvas::rotated(this->transform_, this->rotation_));
+}
+
 void EPaperParallel::fill(Color color) {
   if (this->get_clipping().is_set()) {
     Display::fill(color);
     return;
   }
-  const uint8_t level = color_to_level(color);
-  memset(this->buffer_, level | (level << 4), static_cast<size_t>(this->width_) * this->height_ / 2);
+  this->canvas_.fill(Gray4Canvas::color_to_level(color));
 }
 
-void HOT EPaperParallel::draw_absolute_pixel_internal(int x, int y, Color color) {
-  if (x < 0 || y < 0 || x >= this->width_ || y >= this->height_)
+void HOT EPaperParallel::draw_pixel_at(int x, int y, Color color) {
+  if (this->is_point_clipped(x, y))
     return;
-  const size_t index = (static_cast<size_t>(y) * this->width_ + x) / 2;
-  const uint8_t level = color_to_level(color);
-  if (x & 1) {
-    this->buffer_[index] = (this->buffer_[index] & 0x0F) | (level << 4);
-  } else {
-    this->buffer_[index] = (this->buffer_[index] & 0xF0) | level;
+  this->canvas_.draw_pixel(x, y, Gray4Canvas::color_to_level(color));
+}
+
+// RGB565 blocks, as LVGL and images send them, are written straight into the buffer; anything else, or a block
+// drawn with a clipping rectangle set, goes through draw_pixel_at()
+void HOT EPaperParallel::draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr,
+                                              display::ColorBitness bitness, bool big_endian, int x_offset,
+                                              int y_offset, int x_pad) {
+  if (bitness != display::COLOR_BITNESS_565 || this->get_clipping().is_set()) {
+    Display::draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset, x_pad);
+    return;
   }
+  this->canvas_.draw_rgb565(x_start, y_start, w, h, ptr, big_endian, x_offset, y_offset, x_pad);
 }
 
 void EPaperParallel::update() {

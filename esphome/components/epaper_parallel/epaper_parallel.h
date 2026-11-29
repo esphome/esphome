@@ -4,11 +4,12 @@
 
 #include <atomic>
 
-#include "esphome/components/display/display_buffer.h"
+#include "esphome/components/display/display.h"
 #include "esphome/components/tps65185/tps65185.h"
 #include "esphome/core/component.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/helpers.h"
+#include "gray4_canvas.h"
 
 #include <esp_lcd_panel_rgb.h>
 #include <freertos/FreeRTOS.h>
@@ -31,7 +32,7 @@ enum class UpdateState : uint8_t {
   UPDATE_STATE_RUNNING,
 };
 
-class EPaperParallel final : public display::DisplayBuffer {
+class EPaperParallel final : public display::Display {
  public:
   static constexpr size_t DATA_PIN_COUNT = 8;
   static constexpr size_t MAX_PASSES = 3;
@@ -48,6 +49,15 @@ class EPaperParallel final : public display::DisplayBuffer {
     this->stv_pin_ = stv;
   }
   void set_oe_pin(GPIOPin *pin) { this->oe_pin_ = pin; }
+  // TRANSFORM_MIRROR_X and TRANSFORM_MIRROR_Y bits, applied before the rotation
+  void set_transform(uint8_t transform) {
+    this->transform_ = transform;
+    this->update_transform_();
+  }
+  void set_rotation(display::DisplayRotation rotation) override {
+    Display::set_rotation(rotation);
+    this->update_transform_();
+  }
   void set_mode_pin(GPIOPin *pin) { this->mode_pin_ = pin; }
   void set_pixel_clock(uint32_t hz) { this->pixel_clock_ = hz; }
   void set_ckv_high_clocks(uint16_t clocks) { this->ckv_high_clocks_ = clocks; }
@@ -66,6 +76,10 @@ class EPaperParallel final : public display::DisplayBuffer {
 
   display::DisplayType get_display_type() override { return display::DisplayType::DISPLAY_TYPE_GRAYSCALE; }
   void fill(Color color) override;
+  void draw_pixel_at(int x, int y, Color color) override;
+  int get_width() override { return this->canvas_.get_width(); }
+  int get_height() override { return this->canvas_.get_height(); }
+  bool pixel_axes_swapped() const override { return this->canvas_.axes_swapped(); }
   // Paper is white when cleared
   void clear() override { this->fill(display::COLOR_ON); }
   // Makes the next update clear the panel first
@@ -74,7 +88,9 @@ class EPaperParallel final : public display::DisplayBuffer {
  protected:
   int get_width_internal() override { return this->width_; }
   int get_height_internal() override { return this->height_; }
-  void draw_absolute_pixel_internal(int x, int y, Color color) override;
+  void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorBitness bitness,
+                            bool big_endian, int x_offset, int y_offset, int x_pad) override;
+  void update_transform_();
 
   static bool fill_bounce_buffer(esp_lcd_panel_handle_t panel, void *buf, int pos_px, int len_bytes, void *ctx);
   static bool on_frame_end(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *data, void *ctx);
@@ -90,6 +106,8 @@ class EPaperParallel final : public display::DisplayBuffer {
   GPIOPin *oe_pin_{nullptr};
   GPIOPin *mode_pin_{nullptr};
   esp_lcd_panel_handle_t panel_{nullptr};
+  // The image being drawn and the one on the panel, 4 bits per pixel in panel order
+  uint8_t *buffer_{nullptr};
   uint8_t *previous_{nullptr};
   // Two frames of pixel bytes, one per bus word: the LCD sends one while the render tasks build the next.
   // The gate driver bits of each word are added when a frame is copied into a bounce buffer.
@@ -112,6 +130,7 @@ class EPaperParallel final : public display::DisplayBuffer {
   // Command for each 4-pixel position: lut_[n][(new << 4) | old] already shifted into pixel n's bits
   uint8_t lut_[4][256]{};
   std::array<uint8_t, DATA_PIN_COUNT> data_pins_{};
+  Gray4Canvas canvas_;
   uint16_t width_;
   uint16_t height_;
   uint16_t line_words_{0};
@@ -126,6 +145,7 @@ class EPaperParallel final : public display::DisplayBuffer {
   uint8_t ckv_pin_{0};
   uint8_t stv_pin_{0};
   uint8_t clear_frames_{8};
+  uint8_t transform_{0};
   uint8_t waveform_phases_{0};
   uint8_t pass_index_{0};
   uint8_t phase_index_{0};
