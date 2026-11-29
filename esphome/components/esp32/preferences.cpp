@@ -212,9 +212,8 @@ void ESP32Preferences::open() {
         err = ESP_ERR_NOT_SUPPORTED;
       }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) {
-      // nvs_entry_find_in_handle() needs ESP-IDF 5.2
       nvs_iterator_t it{};
-      err = nvs_entry_find(NVS_DEFAULT_PART_NAME, ESPHOME_NAMESPACE, NVS_TYPE_ANY, &it);
+      err = nvs_entry_find_in_handle(this->nvs_handle, NVS_TYPE_ANY, &it);
       nvs_release_iterator(it);
       // NVS is empty: adopt the latest format. Otherwise, or if the search failed (out of memory), keep the
       // original format, which needs no metadata, rather than erase the stored preferences.
