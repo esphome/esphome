@@ -7,6 +7,7 @@
 #include <esp_attr.h>
 #include <nvs_flash.h>
 #include <soc/soc_caps.h>
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -240,22 +241,15 @@ bool ESP32Preferences::sync() {
   uint32_t last_key = 0;
 
   for (const auto &save : s_pending_save) {
-    char key_str[UINT32_MAX_STR_SIZE];
-    uint32_to_str(key_str, save.key);
-    ESP_LOGVV(TAG, "Checking if NVS data %s has changed", key_str);
-    if (this->is_changed_(this->nvs_handle, save, key_str)) {
-      esp_err_t err = nvs_set_blob(this->nvs_handle, key_str, save.data.data(), save.data.size());
-      ESP_LOGV(TAG, "sync: key: %s, len: %zu", key_str, save.data.size());
-      if (err != 0) {
-        ESP_LOGV(TAG, "nvs_set_blob('%s', len=%zu) failed: %s", key_str, save.data.size(), esp_err_to_name(err));
-        failed++;
-        last_err = err;
-        last_key = save.key;
-        continue;
-      }
+    bool changed;
+    esp_err_t err = this->write_if_changed_(save, &changed);
+    if (err != ESP_OK) {
+      failed++;
+      last_err = err;
+      last_key = save.key;
+    } else if (changed) {
       written++;
     } else {
-      ESP_LOGV(TAG, "NVS data not changed skipping %" PRIu32 "  len=%zu", save.key, save.data.size());
       cached++;
     }
   }
@@ -282,26 +276,37 @@ bool ESP32Preferences::sync() {
   return failed == 0;
 }
 
-bool ESP32Preferences::sync_key(uint32_t key) {
-  for (auto it = s_pending_save.begin(); it != s_pending_save.end(); ++it) {
-    if (it->key != key)
-      continue;
-    char key_str[UINT32_MAX_STR_SIZE];
-    uint32_to_str(key_str, key);
-    if (this->is_changed_(this->nvs_handle, *it, key_str)) {
-      // On failure the save stays queued, so the global sync retries it
-      esp_err_t err = nvs_set_blob(this->nvs_handle, key_str, it->data.data(), it->data.size());
-      if (err == ESP_OK)
-        err = nvs_commit(this->nvs_handle);
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "sync_key('%s', len=%zu) failed: %s", key_str, it->data.size(), esp_err_to_name(err));
-        return false;
-      }
-      ESP_LOGV(TAG, "sync_key: key: %s, len: %zu", key_str, it->data.size());
-    }
-    s_pending_save.erase(it);
-    return true;
+esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed) {
+  char key_str[UINT32_MAX_STR_SIZE];
+  uint32_to_str(key_str, save.key);
+  *changed = this->is_changed_(this->nvs_handle, save, key_str);
+  if (!*changed)
+    return ESP_OK;
+  ESP_LOGV(TAG, "sync: key: %s, len: %zu", key_str, save.data.size());
+  esp_err_t err = nvs_set_blob(this->nvs_handle, key_str, save.data.data(), save.data.size());
+  if (err != ESP_OK) {
+    ESP_LOGV(TAG, "nvs_set_blob('%s', len=%zu) failed: %s", key_str, save.data.size(), esp_err_to_name(err));
   }
+  return err;
+}
+
+bool ESP32Preferences::sync_key(uint32_t key) {
+  auto it =
+      std::find_if(s_pending_save.begin(), s_pending_save.end(), [key](const NVSData &d) { return d.key == key; });
+  if (it == s_pending_save.end())
+    return true;
+  if (this->nvs_handle == 0)
+    return false;
+  // On failure the save stays queued, so the global sync retries it
+  bool changed;
+  esp_err_t err = this->write_if_changed_(*it, &changed);
+  if (err == ESP_OK && changed)
+    err = nvs_commit(this->nvs_handle);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Writing key %" PRIu32 " failed: %s", key, esp_err_to_name(err));
+    return false;
+  }
+  s_pending_save.erase(it);
   return true;
 }
 

@@ -246,6 +246,8 @@ bool LibreTinyPreferences::reset() {
 
 static LibreTinyPreferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+bool LibreTinyPreferenceBackend::sync() { return get_preferences()->sync(); }
+
 LibreTinyPreferences *get_preferences() { return &s_preferences; }
 
 void setup_preferences() {

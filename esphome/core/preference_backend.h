@@ -39,12 +39,6 @@ template<typename T>
 concept PreferenceBackendContract = requires(T backend, const uint8_t *src, uint8_t *dest, size_t len) {
   { backend.save(src, len) } -> std::same_as<bool>;
   { backend.load(dest, len) } -> std::same_as<bool>;
-};
-
-// Backends that can write one preference to permanent storage on its own also
-// provide sync(). Platforms that keep all preferences in one flash block do not.
-template<typename T>
-concept PreferenceBackendSyncContract = requires(T backend) {
   { backend.sync() } -> std::same_as<bool>;
 };
 
@@ -54,6 +48,7 @@ concept PreferenceBackendSyncContract = requires(T backend) {
 struct PreferenceBackend {
   bool save(const uint8_t *, size_t) { return false; }
   bool load(uint8_t *, size_t) { return false; }
+  bool sync() { return false; }
 };
 #endif
 
@@ -84,16 +79,9 @@ class ESPPreferenceObject {
     return this->backend_->load(dest, len);
   }
 
-  /// Write this preference's pending save to permanent storage now, leaving the other pending saves queued.
-  /// Each call is a flash write, so use it only for rare saves. Not available on every platform.
-  template<typename B = PreferenceBackend>
-    requires PreferenceBackendSyncContract<B>
-  bool sync() {
-    if (this->backend_ == nullptr)
-      return false;
-    // Through B so that platforms without sync() only fail when it is called
-    return static_cast<B *>(this->backend_)->sync();
-  }
+  /// Write this preference now; platforms with one flash block also write the other pending saves.
+  /// Each call is a flash write, so use it only for rare saves.
+  bool sync() { return this->backend_ != nullptr && this->backend_->sync(); }
 
  protected:
   PreferenceBackend *backend_{nullptr};
