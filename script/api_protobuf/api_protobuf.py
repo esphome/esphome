@@ -3637,35 +3637,19 @@ ESPHOME_LOG_TAG(TAG, "api.service");
 
     serv = file.service[0]
 
-    # Message input types that may be handled before the hello exchange completes
-    no_conn_msgs: set[str] = {
-        m.input_type[1:]
+    # Ids of received messages that may be handled before the hello exchange completes
+    msg_name_to_id: dict[str, int] = {
+        mt.name: id_
+        for mt in file.message_type
+        if (id_ := get_opt(mt, pb.id)) is not None and not mt.options.deprecated
+    }
+    no_conn_ids: list[int] = sorted(
+        id_
         for m in serv.method
         if not get_opt(m, pb.needs_setup_connection, True)
-    }
-
-    # Build a reverse lookup from message id to message name for auth lookups
-    id_to_msg_name: dict[int, str] = {}
-    for mt in file.message_type:
-        id_ = get_opt(mt, pb.id)
-        if id_ is not None and not mt.options.deprecated:
-            id_to_msg_name[id_] = mt.name
-
-    no_conn_ids: set[int] = {
-        id_ for id_, _ in cases if id_to_msg_name.get(id_, "") in no_conn_msgs
-    }
-
-    # Helper to generate case statements with ifdefs
-    def generate_cases(ids: set[int], comment: str) -> str:
-        result = ""
-        for id_ in sorted(ids):
-            _, ifdef, case_label = RECEIVE_CASES[id_]
-            if ifdef:
-                result += _make_ifdef_line(ifdef) + "\n"
-            result += f"    case {case_label}:  {comment}\n"
-            if ifdef:
-                result += "#endif\n"
-        return result
+        and (id_ := msg_name_to_id.get(m.input_type[1:])) in RECEIVE_CASES
+    )
+    assert no_conn_ids, "hello must be allowed before authentication"
 
     # Generate read_message_ as APIConnection method (not base class) so the compiler
     # can devirtualize and inline the on_* handler calls within the same class.
@@ -3679,21 +3663,22 @@ ESPHOME_LOG_TAG(TAG, "api.service");
     out += "void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const uint8_t *msg_data) {\n"
 
     # Auth check block before dispatch switch
-    out += "  // Check authentication/connection requirements\n"
-    if no_conn_ids:
-        out += "  switch (msg_type) {\n"
-        out += generate_cases(no_conn_ids, "// No setup required")
-        out += "      break;\n"
-        out += "    default:\n"
-        out += "      if (!this->check_authenticated_()) {\n"
-        out += "        return;\n"
-        out += "      }\n"
-        out += "      break;\n"
-        out += "  }\n"
-    else:
-        out += "  if (!this->check_authenticated_()) {\n"
-        out += "    return;\n"
-        out += "  }\n"
+    out += "  // Check authentication\n"
+    out += "  switch (msg_type) {\n"
+    for id_ in no_conn_ids:
+        _, ifdef, case_label = RECEIVE_CASES[id_]
+        if ifdef:
+            out += _make_ifdef_line(ifdef) + "\n"
+        out += f"    case {case_label}:  // No setup required\n"
+        if ifdef:
+            out += "#endif\n"
+    out += "      break;\n"
+    out += "    default:\n"
+    out += "      if (!this->check_authenticated_()) {\n"
+    out += "        return;\n"
+    out += "      }\n"
+    out += "      break;\n"
+    out += "  }\n"
 
     # Dispatch switch
     out += "  switch (msg_type) {\n"
