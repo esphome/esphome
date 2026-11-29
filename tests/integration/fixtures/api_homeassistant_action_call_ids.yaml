@@ -23,7 +23,10 @@ api:
                 - globals.set:
                     id: connect_retried
                     value: "true"
-                - lambda: id(connect_fail_loop) = App.get_loop_component_start_time();
+                # Two loop passes can start in the same millisecond; the delay makes the next one later
+                - lambda: |-
+                    id(connect_fail_loop) = App.get_loop_component_start_time();
+                    delay(2);
                 - script.execute: connect_retry_script
     # Logged before the drop's on_error, which waits for the next loop pass
     - logger.log: "Connected action played"
