@@ -38,6 +38,10 @@ api:
                   args: [error.c_str()]
     - action: send_again
       then:
+        # The test starts reading after sending this; wait until the backlog is out
+        - wait_until:
+            condition:
+              lambda: return sndbuf_pin::api_log_client()->try_to_clear_buffer(false);
         - homeassistant.action:
             action: test.second_action
             on_success:
