@@ -189,6 +189,9 @@ void CANopenComponent::dump_config() {
                 "  NMT startup: %s",
                 this->node_id_, this->hb_producer_ms_,
                 this->start_operational_ ? LOG_STR_LITERAL("operational") : LOG_STR_LITERAL("pre-operational"));
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+  ESP_LOGCONFIG(TAG, "  SDO server: block transfer, download block size %u", CANOPEN_SDO_BLOCK_SIZE);
+#endif
   this->dump_device_info_config_();
   this->od_.dump_usage(TAG);
 #ifdef USE_CANOPEN_PDO

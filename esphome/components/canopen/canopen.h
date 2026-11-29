@@ -41,8 +41,8 @@ void discard_pending_tx(CO_CANmodule_t *mod, CO_CANtx_t *buf);
 inline NMTState to_nmt_state(CO_NMT_internalState_t state) { return static_cast<NMTState>(state); }
 
 // Other components configure the node in two phases:
-// - Build time (Python codegen): enable_sdo_client(), enable_nmt_master(), request_pdos() and node monitoring
-//   (heartbeat_clients, register_node(heartbeat_timeout=...)). These set defines and build flags.
+// - Build time (Python codegen): enable_sdo_client(), enable_nmt_master(), request_pdos(), enable_sdo_block() and
+//   node monitoring (heartbeat_clients, register_node(heartbeat_timeout=...)). These set defines and build flags.
 // - Before the hub's setup(): OD entries and handlers (get_od(), declared with canopen.request_od()),
 //   configure_tpdo() / configure_rpdo() (declared with canopen.request_pdos()), identity and
 //   device information, from codegen setters or a setup() with priority above the hub's
