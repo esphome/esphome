@@ -69,10 +69,7 @@ enum class APIError : uint16_t {
   BAD_DATA_PACKET = 1004,
   TCP_NODELAY_FAILED = 1005,
   TCP_NONBLOCKING_FAILED = 1006,
-  CLOSE_FAILED = 1007,
-  SHUTDOWN_FAILED = 1008,
   BAD_STATE = 1009,
-  BAD_ARG = 1010,
   SOCKET_READ_FAILED = 1011,
   SOCKET_WRITE_FAILED = 1012,
   OUT_OF_MEMORY = 1018,
@@ -119,23 +116,11 @@ class APIFrameHelper {
   virtual APIError read_packet(ReadPacketBuffer *buffer) = 0;
   bool can_write_without_blocking() { return this->state_ == State::DATA && this->overflow_buf_.empty(); }
   int getpeername(struct sockaddr *addr, socklen_t *addrlen) { return socket_->getpeername(addr, addrlen); }
-  APIError close() {
+  void close() {
     if (state_ == State::CLOSED)
-      return APIError::OK;  // Already closed
+      return;  // Already closed
     state_ = State::CLOSED;
-    int err = this->socket_->close();
-    if (err == -1)
-      return APIError::CLOSE_FAILED;
-    return APIError::OK;
-  }
-  APIError shutdown(int how) {
-    int err = this->socket_->shutdown(how);
-    if (err == -1)
-      return APIError::SHUTDOWN_FAILED;
-    if (how == SHUT_RDWR) {
-      state_ = State::CLOSED;
-    }
-    return APIError::OK;
+    this->socket_->close();
   }
   // Manage TCP_NODELAY (Nagle's algorithm) based on message type.
   //
