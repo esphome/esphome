@@ -11,8 +11,6 @@ namespace esphome::combination {
 
 ESPHOME_LOG_TAG(TAG, "combination");
 
-static constexpr uint32_t NEW_VALUE_DEFER_ID = 0;
-
 void CombinationComponent::log_config_(const LogString *combo_type) {
   LOG_SENSOR("", "Combination Sensor:", this);
   ESP_LOGCONFIG(TAG, "  Combination Type: %s", LOG_STR_ARG(combo_type));
@@ -47,23 +45,13 @@ void CombinationOneParameterComponent::log_source_sensors() {
 }
 
 void CombinationNoParameterComponent::setup() {
-  for (const auto &sensor : this->sensors_) {
-    // All sensor updates are deferred until the next loop. This avoids publishing the combined sensor's result
-    // repeatedly in the same loop if multiple source senors update.
-    sensor->add_on_state_callback([this](float value) -> void {
-      this->defer(NEW_VALUE_DEFER_ID, [this, value]() { this->handle_new_value(value); });
-    });
-  }
+  for (const auto &sensor : this->sensors_)
+    defer_on_update(this, sensor);
 }
 
 void DeferredOneParameterComponent::setup() {
-  for (const auto &source : this->sensor_sources_) {
-    // All sensor updates are deferred until the next loop. This avoids publishing the combined sensor's result
-    // repeatedly in the same loop if multiple source senors update.
-    source.sensor->add_on_state_callback([this](float value) -> void {
-      this->defer(NEW_VALUE_DEFER_ID, [this, value]() { this->handle_new_value(value); });
-    });
-  }
+  for (const auto &source : this->sensor_sources_)
+    defer_on_update(this, source.sensor);
 }
 
 void KalmanCombinationComponent::dump_config() {
@@ -146,6 +134,17 @@ void LinearCombinationComponent::handle_new_value(float value) {
 
   this->publish_state(sum);
 };
+
+void WeightedMeanCombinationComponent::setup() {
+  DeferredOneParameterComponent::setup();
+  // Reads every source, so sources that published before setup give a value at boot (linear keeps dev's behaviour)
+  for (const auto &source : this->sensor_sources_) {
+    if (std::isfinite(source.sensor->state)) {
+      this->defer(NEW_VALUE_DEFER_ID, [this]() { this->handle_new_value(NAN); });
+      return;
+    }
+  }
+}
 
 void WeightedMeanCombinationComponent::handle_new_value(float) {
   // Recomputes from every source's state, so a source that became NaN drops out

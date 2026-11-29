@@ -13,9 +13,17 @@ class CombinationComponent : public Component, public sensor::Sensor {
   virtual void log_source_sensors() = 0;
 
  protected:
+  static constexpr uint32_t NEW_VALUE_DEFER_ID = 0;
+
   /// @brief Logs the sensor for use in dump_config
   /// @param combo_type Name of the combination operation
   void log_config_(const LogString *combo_type);
+
+  /// Recomputes on the next loop after `sensor` updates, once per loop however many sources update
+  template<typename T> static void defer_on_update(T *self, sensor::Sensor *sensor) {
+    sensor->add_on_state_callback(
+        [self](float value) { self->defer(NEW_VALUE_DEFER_ID, [self, value]() { self->handle_new_value(value); }); });
+  }
 };
 
 /// @brief Base class for operations that do not require an extra parameter to compute the combination
@@ -108,6 +116,7 @@ class LinearCombinationComponent final : public DeferredOneParameterComponent {
 
 class WeightedMeanCombinationComponent final : public DeferredOneParameterComponent {
  public:
+  void setup() override;
   void dump_config() override { this->log_config_(LOG_STR("weighted_mean")); }
 
   void handle_new_value(float value) override;

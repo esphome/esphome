@@ -139,6 +139,20 @@ TEST(CombinationSetup, LinearHoldsItsLastSumWhenASourcePublishesNan) {
   EXPECT_FLOAT_EQ(combination.get_state(), 23.0f);
 }
 
+TEST(CombinationSetup, LinearDoesNotPublishAtBootForExistingSourceStates) {
+  LinearCombinationComponent combination;
+  std::array<sensor::Sensor, 1> sources;
+  std::array<LinearCombinationComponent::SensorSource, 1> storage{};
+  combination.set_source_storage(storage);
+  sources[0].publish_state(4.0f);
+  combination.add_source(&sources[0], [](float) -> float { return 2.0f; });
+
+  combination.setup();
+  App.scheduler.call(millis());
+
+  EXPECT_TRUE(std::isnan(combination.get_state()));
+}
+
 TEST(CombinationSetup, DoesNotPublishSyntheticStateForExistingNoParameterSources) {
   MostRecentCombinationComponent combination;
   sensor::Sensor source;
@@ -199,6 +213,29 @@ TEST(WeightedMeanCombination, ComputesFromFiniteStatesAndPositiveWeights) {
       EXPECT_FLOAT_EQ(result, c.expected);
     }
   }
+}
+
+TEST(WeightedMeanCombination, PublishesOnceAtBootFromExistingSourceStates) {
+  WeightedMeanFixture<2> f({10.0f, 20.0f}, {weight_1, weight_3});
+  size_t publish_count = 0;
+  f.combination.add_on_state_callback([&publish_count](float) { ++publish_count; });
+
+  f.combination.setup();
+  App.scheduler.call(millis());
+
+  EXPECT_FLOAT_EQ(f.combination.get_state(), 17.5f);
+  EXPECT_EQ(publish_count, 1);
+}
+
+TEST(WeightedMeanCombination, NoBootPublishWithoutSourceStates) {
+  WeightedMeanFixture<2> f({NAN, NAN}, {weight_1, weight_3});
+  size_t publish_count = 0;
+  f.combination.add_on_state_callback([&publish_count](float) { ++publish_count; });
+
+  f.combination.setup();
+  App.scheduler.call(millis());
+
+  EXPECT_EQ(publish_count, 0);
 }
 
 TEST(WeightedMeanCombination, UpdatesThroughCallbacksAndScheduler) {
