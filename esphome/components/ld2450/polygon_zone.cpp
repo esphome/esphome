@@ -8,8 +8,8 @@ namespace esphome::ld2450 {
 ESPHOME_LOG_TAG(TAG, "ld2450.polygon_zone");
 
 void PolygonZone::setup() {
-  // Bump the version when Polygon's layout changes; in flash so an edit survives power loss on ESP8266 too
-  this->pref_ = this->make_entity_preference<Polygon>(1, true);
+  // Bump the version when Polygon's layout changes
+  this->pref_ = this->make_entity_preference<Polygon>(1);
   Polygon saved;
   if (this->pref_.load(&saved)) {
     if (saved.is_valid()) {
@@ -40,7 +40,7 @@ void PolygonZone::control(const std::string &value) {
     ESP_LOGW(TAG, "'%s': could not save the polygon; keeping the previous one", LOG_STR_ARG(this->get_log_name()));
   } else {
     this->polygon_ = polygon;
-    // A user-made edit is written to flash now, as wall-powered sensors lose power without warning
+    // Written now where saved settings live in flash, as wall-powered sensors lose power without warning
     this->pref_.sync();
     // A target seen inside the previous polygon must not keep the new one on
     this->last_inside_ms_ = 0;
