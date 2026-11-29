@@ -891,6 +891,16 @@ def task_wdt_timeout_ms() -> int:
     return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
 
 
+def execute_from_psram() -> bool:
+    """Return whether code runs from PSRAM; a raw override that turns it off is rejected.
+
+    For final validation only, as it reads the full config.
+    """
+    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
+
+
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
     """Final-validate that ``key`` is not set while the task watchdog is disabled."""
     if key in config and task_wdt_timeout_ms() == 0:
@@ -1903,6 +1913,15 @@ def final_validate(config) -> None:
             errs.append(
                 cv.Invalid(
                     f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        # The raw option is applied after the generated one, so it would silently win
+        if conf_fw[CONF_SDKCONFIG_OPTIONS].get("CONFIG_SPIRAM_XIP_FROM_PSRAM") == "n":
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' cannot be used with the sdkconfig option "
+                    "'CONFIG_SPIRAM_XIP_FROM_PSRAM: n'; remove one of them",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )

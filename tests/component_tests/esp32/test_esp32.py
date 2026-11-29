@@ -3053,6 +3053,48 @@ def test_nvs_cache_in_psram_explicit_true_errors(
         FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
 
 
+@pytest.mark.parametrize(
+    ("sdkconfig_options", "error_match"),
+    [
+        pytest.param(
+            {"CONFIG_SPIRAM_XIP_FROM_PSRAM": "n"},
+            r"'execute_from_psram' cannot be used with the sdkconfig option 'CONFIG_SPIRAM_XIP_FROM_PSRAM: n'",
+            id="raw_override_turns_xip_off",
+        ),
+        pytest.param({}, None, id="no_raw_override"),
+        pytest.param(
+            {"CONFIG_SPIRAM_XIP_FROM_PSRAM": "y"}, None, id="raw_override_agrees"
+        ),
+    ],
+)
+def test_execute_from_psram_raw_xip_override(
+    sdkconfig_options: dict[str, str],
+    error_match: str | None,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """A raw CONFIG_SPIRAM_XIP_FROM_PSRAM: n would silently win over execute_from_psram."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF, full_config={CONF_ESPHOME: {}, "psram": {}}
+    )
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32p4",
+            "framework": {
+                "type": "esp-idf",
+                "advanced": {"execute_from_psram": True},
+                "sdkconfig_options": sdkconfig_options,
+            },
+        }
+    )
+    if error_match is None:
+        FINAL_VALIDATE_SCHEMA(config)
+    else:
+        with pytest.raises(cv.Invalid, match=error_match):
+            FINAL_VALIDATE_SCHEMA(config)
+
+
 def test_nvs_cache_in_psram_explicit_true_rejects_encryption(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
