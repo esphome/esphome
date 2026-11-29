@@ -10,7 +10,7 @@
 
 namespace esphome::gree {
 
-#if defined(USE_HOST) && defined(USE_GREE_IFEEL)
+#ifdef USE_GREE_IFEEL
 namespace testing {
 class GreeYAA1FB8TransmitTest;
 }
@@ -257,9 +257,8 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 
 #ifdef USE_GREE_IFEEL
-#ifdef USE_HOST
+  // clang-tidy compiles the host tests without USE_HOST, so the friend is unconditional
   friend class testing::GreeYAA1FB8TransmitTest;
-#endif
   /// The room temperature to report, or 0 when there is none. Logs the value, or a warning for 0.
   uint8_t ifeel_report_temperature_() const;
   void transmit_ifeel_report_();

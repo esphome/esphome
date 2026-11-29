@@ -776,7 +776,7 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
       ESP_LOGV(TAG, "YAA1FB8 second message dropped: fan speed invalid");
       return false;
     }
-    this->fan_mode = *fan_mode;
+    this->fan_mode = fan_mode;
     this->publish_state();
     return true;
   }
