@@ -107,7 +107,7 @@ enum Opcode : uint8_t {
   OPCODE_REQUEST_ARC_TERMINATION = 0xC4,
   OPCODE_TERMINATE_ARC = 0xC5,
   OPCODE_CDC_MESSAGE = 0xF8,
-  OPCODE_ABORT = 0xFF,
+  OPCODE_ABORT = 0xFF
 };
 
 // Release/acquire store and load. The read-modify-write forms of std::atomic are not available on

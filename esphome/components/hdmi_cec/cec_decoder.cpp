@@ -381,7 +381,7 @@ const Decoder::CecOpcodeTable Decoder::CEC_OPCODE_TABLE = {
      {OPCODE_GIVE_DEVICE_POWER_STATUS, {"Give Device Power Status", &Decoder::do_operand_<NONE>}},
      {OPCODE_REPORT_POWER_STATUS, {"Report Power Status", &Decoder::do_operand_<POWER_STATUS>}},
      {OPCODE_GET_MENU_LANGUAGE, {"Get Menu Language", &Decoder::do_operand_<NONE>}},
-     {OPCODE_GET_MENU_LANGUAGE,
+     {OPCODE_SELECT_ANALOGUE_SERVICE,
       {"Select Analogue Service",
        &Decoder::do_operand_<three(ANALOG_BROADCAST_TYPE, ANALOG_FREQUENCY, BROADCAST_SYSTEM)>}},
      {OPCODE_SELECT_DIGITAL_SERVICE, {"Select Digital Service", &Decoder::do_operand_<DIGITAL_SERVICE_IDENTIFICATION>}},
