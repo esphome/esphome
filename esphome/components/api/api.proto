@@ -5,20 +5,15 @@ import "api_options.proto";
 service APIConnection {
   rpc hello (HelloRequest) returns (HelloResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
   // REMOVED in ESPHome 2026.1.0: rpc authenticate (AuthenticationRequest) returns (AuthenticationResponse)
   rpc disconnect (DisconnectRequest) returns (DisconnectResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
   rpc ping (PingRequest) returns (PingResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
-  rpc device_info (DeviceInfoRequest) returns (DeviceInfoResponse) {
-    option (needs_authentication) = false;
-  }
+  rpc device_info (DeviceInfoRequest) returns (DeviceInfoResponse) {}
   rpc device_capabilities (DeviceCapabilitiesRequest) returns (DeviceCapabilitiesResponse) {}
   rpc device_wizard (DeviceWizardRequest) returns (DeviceWizardResponse) {}
   rpc wizard_input_set (WizardInputSetRequest) returns (void) {}

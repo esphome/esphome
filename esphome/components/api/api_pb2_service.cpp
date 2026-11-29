@@ -29,11 +29,6 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
     case DisconnectRequest::MESSAGE_TYPE:  // No setup required
     case PingRequest::MESSAGE_TYPE:        // No setup required
       break;
-    case 9 /* DeviceInfoRequest is empty */:  // Connection setup only
-      if (!this->check_connection_setup_()) {
-        return;
-      }
-      break;
     default:
       if (!this->check_authenticated_()) {
         return;

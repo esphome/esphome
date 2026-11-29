@@ -75,7 +75,7 @@ void SerialProxy::loop() {
 #ifdef USE_API
   // Detect subscriber disconnect
   if (this->api_connection_ != nullptr && (this->api_connection_->is_marked_for_removal() ||
-                                           !this->api_connection_->is_connection_setup() || !api_is_connected())) {
+                                           !this->api_connection_->is_authenticated() || !api_is_connected())) {
     ESP_LOGW(TAG, "Subscriber disconnected");
     this->api_connection_ = nullptr;
     this->reset_mode_();
@@ -526,7 +526,7 @@ SerialProxyResult SerialProxy::serial_proxy_request(api::APIConnection *api_conn
         // A living subscriber keeps exclusive access. Its connection may be dead without
         // loop() having noticed yet (e.g. the client crashed and reconnected quickly);
         // in that case let the new client take over instead of locking it out.
-        if (this->api_connection_->is_connection_setup()) {
+        if (this->api_connection_->is_authenticated()) {
           ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
           return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
         }

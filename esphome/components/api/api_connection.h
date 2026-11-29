@@ -81,17 +81,15 @@ class APIConnection final : public APIServerConnectionBase {
   // compiler can devirtualize and inline on_* handler calls within this final class.
   void read_message_(uint32_t msg_size, uint32_t msg_type, const uint8_t *msg_data);
 
-  // Auth helpers defined here (not in ProtoService) so the compiler can
-  // devirtualize is_connection_setup()/on_no_setup_connection() calls
-  // within this final class.
-  inline bool check_connection_setup_() {
-    if (!this->is_connection_setup()) {
+  // Defined here (not in ProtoService) so the compiler can devirtualize
+  // is_authenticated()/on_no_setup_connection() within this final class.
+  inline bool check_authenticated_() {
+    if (!this->is_authenticated()) {
       this->on_no_setup_connection();
       return false;
     }
     return true;
   }
-  inline bool check_authenticated_() { return this->check_connection_setup_(); }
 
  public:
   bool send_list_info_done() {
@@ -330,16 +328,10 @@ class APIConnection final : public APIServerConnectionBase {
 
   // How long a new connection holds off the spare ephemeral refill
   static constexpr uint32_t CONNECT_GRACE_MS = 1000;
-  bool is_authenticated() {
-    return static_cast<ConnectionState>(this->flags_.connection_state) == ConnectionState::AUTHENTICATED;
-  }
+  bool is_authenticated() const { return this->flags_.authenticated; }
   // An older unauthenticated connection is a stale half open client and does not count
   bool is_still_connecting(uint32_t now) {
     return !this->is_authenticated() && now - this->last_traffic_ < CONNECT_GRACE_MS;
-  }
-  bool is_connection_setup() {
-    return static_cast<ConnectionState>(this->flags_.connection_state) == ConnectionState::CONNECTED ||
-           this->is_authenticated();
   }
   bool is_marked_for_removal() const { return this->flags_.remove; }
   uint8_t get_log_subscription_level() const { return this->flags_.log_subscription; }
@@ -689,18 +681,11 @@ class APIConnection final : public APIServerConnectionBase {
   // DeferredBatch here (16 bytes, 4-byte aligned)
   DeferredBatch deferred_batch_;
 
-  // ConnectionState enum for type safety
-  enum class ConnectionState : uint8_t {
-    WAITING_FOR_HELLO = 0,
-    CONNECTED = 1,
-    AUTHENTICATED = 2,
-  };
-
   // Group 5: Pack all small members together to minimize padding
   // This group starts at a 4-byte boundary after DeferredBatch
   struct APIFlags {
-    // Connection state only needs 2 bits (3 states)
-    uint8_t connection_state : 2;
+    // Set once the hello exchange completes
+    uint8_t authenticated : 1;
     // Log subscription needs 3 bits (log levels 0-7)
     uint8_t log_subscription : 3;
     // Boolean flags (1 bit each)
@@ -726,7 +711,7 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-  } flags_{};  // 2 bytes; 3 with HAS_PROTO_MESSAGE_DUMP + USE_API_OUTGOING_CONNECTION + USE_SERIAL_PROXY_USB_IDENTITY
+  } flags_{};  // 2 bytes; 3 only with all four optional flags above
 
   // 2-byte type immediately after flags_ (one padding byte when flags_ is 3 bytes)
   uint16_t batch_message_type_{0};  // Current message type during batch encoding

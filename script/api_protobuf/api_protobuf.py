@@ -3637,22 +3637,12 @@ ESPHOME_LOG_TAG(TAG, "api.service");
 
     serv = file.service[0]
 
-    # Build a mapping of message input types to their authentication requirements
-    message_auth_map: dict[str, bool] = {}
-    message_conn_map: dict[str, bool] = {}
-
-    for m in serv.method:
-        inp = m.input_type[1:]
-        needs_conn = get_opt(m, pb.needs_setup_connection, True)
-        needs_auth = get_opt(m, pb.needs_authentication, True)
-
-        # Store authentication requirements for message types
-        message_auth_map[inp] = needs_auth
-        message_conn_map[inp] = needs_conn
-
-    # Categorize messages by their authentication requirements
-    no_conn_ids: set[int] = set()
-    conn_only_ids: set[int] = set()
+    # Message input types that may be handled before the hello exchange completes
+    no_conn_msgs: set[str] = {
+        m.input_type[1:]
+        for m in serv.method
+        if not get_opt(m, pb.needs_setup_connection, True)
+    }
 
     # Build a reverse lookup from message id to message name for auth lookups
     id_to_msg_name: dict[int, str] = {}
@@ -3661,16 +3651,9 @@ ESPHOME_LOG_TAG(TAG, "api.service");
         if id_ is not None and not mt.options.deprecated:
             id_to_msg_name[id_] = mt.name
 
-    for id_, (_, _, _case_label) in cases:
-        msg_name = id_to_msg_name.get(id_, "")
-        if msg_name in message_auth_map:
-            needs_auth = message_auth_map[msg_name]
-            needs_conn = message_conn_map[msg_name]
-
-            if not needs_conn:
-                no_conn_ids.add(id_)
-            elif not needs_auth:
-                conn_only_ids.add(id_)
+    no_conn_ids: set[int] = {
+        id_ for id_, _ in cases if id_to_msg_name.get(id_, "") in no_conn_msgs
+    }
 
     # Helper to generate case statements with ifdefs
     def generate_cases(ids: set[int], comment: str) -> str:
@@ -3697,20 +3680,10 @@ ESPHOME_LOG_TAG(TAG, "api.service");
 
     # Auth check block before dispatch switch
     out += "  // Check authentication/connection requirements\n"
-    if no_conn_ids or conn_only_ids:
+    if no_conn_ids:
         out += "  switch (msg_type) {\n"
-
-        if no_conn_ids:
-            out += generate_cases(no_conn_ids, "// No setup required")
-            out += "      break;\n"
-
-        if conn_only_ids:
-            out += generate_cases(conn_only_ids, "// Connection setup only")
-            out += "      if (!this->check_connection_setup_()) {\n"
-            out += "        return;\n"
-            out += "      }\n"
-            out += "      break;\n"
-
+        out += generate_cases(no_conn_ids, "// No setup required")
+        out += "      break;\n"
         out += "    default:\n"
         out += "      if (!this->check_authenticated_()) {\n"
         out += "        return;\n"

@@ -1948,11 +1948,11 @@ bool APIConnection::try_send_log_message(int level, const char *tag, const char 
 
 void APIConnection::complete_authentication_() {
   // Early return if already authenticated
-  if (this->flags_.connection_state == static_cast<uint8_t>(ConnectionState::AUTHENTICATED)) {
+  if (this->flags_.authenticated) {
     return;
   }
 
-  this->flags_.connection_state = static_cast<uint8_t>(ConnectionState::AUTHENTICATED);
+  this->flags_.authenticated = true;
   // Reset traffic timer so keepalive starts from authentication, not connection start
   this->last_traffic_ = App.get_loop_component_start_time();
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("connected"));

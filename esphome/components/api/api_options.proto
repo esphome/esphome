@@ -12,7 +12,6 @@ message void {}
 
 extend google.protobuf.MethodOptions {
     optional bool needs_setup_connection = 1038 [default=true];
-    optional bool needs_authentication = 1039 [default=true];
 }
 
 extend google.protobuf.MessageOptions {
