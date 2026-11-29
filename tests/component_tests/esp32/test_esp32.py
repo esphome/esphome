@@ -1949,17 +1949,20 @@ def test_file_macro_is_basename_only(
     assert "-Wno-builtin-macro-redefined" in CORE.build_flags
 
 
-def test_esp_idf_5_0_is_rejected(set_core_config: SetCoreConfigCallable) -> None:
-    """ESP-IDF 5.0 is out: its Kconfig names and toolchain predate what the component writes."""
+@pytest.mark.parametrize("version", ["5.0.6", "5.1.6"])
+def test_esp_idf_before_5_2_is_rejected(
+    set_core_config: SetCoreConfigCallable, version: str
+) -> None:
+    """ESP-IDF 5.0 and 5.1 are out: they lack APIs such as nvs_entry_find_in_handle()."""
     set_core_config(PlatformFramework.ESP32_IDF)
     from esphome.components.esp32 import CONFIG_SCHEMA
 
-    with pytest.raises(cv.Invalid, match=r"Only ESP-IDF 5\.1\+ is supported"):
+    with pytest.raises(cv.Invalid, match=r"Only ESP-IDF 5\.2\+ is supported"):
         CONFIG_SCHEMA(
             {
                 "variant": "esp32",
                 "board": "esp32dev",
-                "framework": {"type": "esp-idf", "version": "5.0.6"},
+                "framework": {"type": "esp-idf", "version": version},
             }
         )
 

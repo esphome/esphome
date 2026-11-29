@@ -1328,8 +1328,6 @@ ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(5, 3, 2): cv.Version(53, 3, 13),
     cv.Version(5, 3, 1): cv.Version(53, 3, 13),
     cv.Version(5, 3, 0): cv.Version(53, 3, 13),
-    cv.Version(5, 1, 6): cv.Version(51, 3, 7),
-    cv.Version(5, 1, 5): cv.Version(51, 3, 7),
 }
 
 # The platform-espressif32 version
@@ -1364,8 +1362,8 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
             raise cv.Invalid("Only Arduino 3.0+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 1, 0):
-            raise cv.Invalid("Only ESP-IDF 5.1+ is supported.")
+        if version < cv.Version(5, 2, 0):
+            raise cv.Invalid("Only ESP-IDF 5.2+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:
