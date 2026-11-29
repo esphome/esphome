@@ -3074,7 +3074,8 @@ def test_execute_from_psram_raw_xip_override(
 ) -> None:
     """A raw CONFIG_SPIRAM_XIP_FROM_PSRAM: n would silently win over execute_from_psram."""
     set_core_config(
-        PlatformFramework.ESP32_IDF, full_config={CONF_ESPHOME: {}, "psram": {}}
+        PlatformFramework.ESP32_IDF,
+        full_config={CONF_ESPHOME: {}, "psram": {"disabled": False}},
     )
     from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
 
@@ -3310,3 +3311,23 @@ def test_execute_from_psram_helper(
     )
     fv.full_config.set({DOMAIN: config})
     assert execute_from_psram() is expected
+
+
+def test_execute_from_psram_rejects_disabled_psram(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """A disabled psram never enables CONFIG_SPIRAM, so XIP would silently stay off."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        full_config={CONF_ESPHOME: {}, "psram": {"disabled": True}},
+    )
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32p4",
+            "framework": {"type": "esp-idf", "advanced": {"execute_from_psram": True}},
+        }
+    )
+    with pytest.raises(cv.Invalid, match="requires PSRAM to be configured"):
+        FINAL_VALIDATE_SCHEMA(config)

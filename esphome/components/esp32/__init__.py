@@ -892,7 +892,7 @@ def task_wdt_timeout_ms() -> int:
 
 
 def execute_from_psram() -> bool:
-    """Return whether code runs from PSRAM; a raw override that turns it off is rejected.
+    """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
 
     For final validation only, as it reads the full config.
     """
@@ -1909,7 +1909,10 @@ def final_validate(config) -> None:
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
-        if PSRAM_DOMAIN not in full_config:
+        # A disabled psram never enables CONFIG_SPIRAM, which XIP depends on
+        if (psram_conf := full_config.get(PSRAM_DOMAIN)) is None or psram_conf[
+            CONF_DISABLED
+        ]:
             errs.append(
                 cv.Invalid(
                     f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured",
