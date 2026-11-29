@@ -79,8 +79,9 @@ class ESPPreferenceObject {
     return this->backend_->load(dest, len);
   }
 
-  /// Write this preference now; platforms with one flash block also write the other pending saves.
-  /// Each call is a flash write, so use it only for rare saves.
+  /// Write this preference to flash now; ESP8266, RP2040, LibreTiny and host also write the other pending saves.
+  /// False when it is not on flash afterwards: no backend, RTC storage or a write error. Each call is a flash write,
+  /// so use it only for rare saves.
   bool sync() { return this->backend_ != nullptr && this->backend_->sync(); }
 
  protected:

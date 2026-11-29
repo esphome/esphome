@@ -246,7 +246,8 @@ bool LibreTinyPreferences::reset() {
 
 static LibreTinyPreferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-bool LibreTinyPreferenceBackend::sync() { return get_preferences()->sync(); }
+// An RTC entry is discarded on a power-on boot
+bool LibreTinyPreferenceBackend::sync() { return !this->is_rtc() && get_preferences()->sync(); }
 
 LibreTinyPreferences *get_preferences() { return &s_preferences; }
 
