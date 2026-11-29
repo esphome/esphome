@@ -2864,7 +2864,7 @@ uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection
 #else
   const void *msg = nullptr;
 #endif
-  // The batched copies carry no fields; the frame header takes the type from batch_message_type_
+  // Batched copies keep every field at its default (empty payload); the type comes from batch_message_type_
   return encode_to_buffer_slow(0, &ProtoMessage::encode_msg, msg, conn, remaining_size);
 }
 

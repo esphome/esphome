@@ -614,7 +614,7 @@ class APIConnection final : public APIServerConnectionBase {
   static uint16_t try_send_camera_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
 #endif
 
-  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest and PingRequest (empty payloads)
+  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest and PingRequest (all defaults, empty payload)
   static uint16_t try_send_empty_message(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
 
   // === Optimal member ordering for 32-bit systems ===
