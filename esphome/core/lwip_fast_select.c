@@ -1,5 +1,5 @@
 // Fast socket monitoring for ESP32 and LibreTiny (LwIP >= 2.1.3)
-// Replaces lwip_select() with direct rcvevent reads and FreeRTOS task notifications.
+// Replaces lwip_select() with direct rcvevent/sendevent reads and FreeRTOS task notifications.
 //
 // This must be a .c file (not .cpp) because:
 // 1. lwip/priv/sockets_priv.h conflicts with C++ compilation units
@@ -151,6 +151,14 @@ _Static_assert(offsetof(struct lwip_sock, rcvevent) % sizeof(((struct lwip_sock 
 // Verify the hardcoded offset used in the header's inline esphome_lwip_socket_has_data().
 _Static_assert(offsetof(struct lwip_sock, rcvevent) == ESPHOME_LWIP_SOCK_RCVEVENT_OFFSET,
                "lwip_sock.rcvevent offset changed — update ESPHOME_LWIP_SOCK_RCVEVENT_OFFSET in lwip_fast_select.h");
+
+// The same checks for sendevent, read by esphome_lwip_socket_writable().
+_Static_assert(sizeof(((struct lwip_sock *) 0)->sendevent) == 2,
+               "sendevent size changed — update uint16_t cast in esphome_lwip_socket_writable() in lwip_fast_select.h");
+_Static_assert(offsetof(struct lwip_sock, sendevent) % sizeof(((struct lwip_sock *) 0)->sendevent) == 0,
+               "lwip_sock.sendevent must be naturally aligned for atomic access");
+_Static_assert(offsetof(struct lwip_sock, sendevent) == ESPHOME_LWIP_SOCK_SENDEVENT_OFFSET,
+               "lwip_sock.sendevent offset changed — update ESPHOME_LWIP_SOCK_SENDEVENT_OFFSET in lwip_fast_select.h");
 
 // Task handle is in main_task.c (esphome_main_task_handle) — shared with wake.h.
 

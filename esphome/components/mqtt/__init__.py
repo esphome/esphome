@@ -106,7 +106,8 @@ _SHA1_FINGERPRINT_RE = re.compile(
 def AUTO_LOAD():
     if CORE.is_esp8266 or CORE.is_libretiny:
         return ["async_tcp", "json"]
-    return ["json"]
+    # socket enables USE_LWIP_FAST_SELECT, whose helpers check the broker socket
+    return ["json", "socket"]
 
 
 CONF_TLS = "tls"
@@ -650,21 +651,28 @@ def _validate_topic_lengths(config: ConfigType) -> ConfigType:
     return config
 
 
-def _validate_idf_version(config: ConfigType) -> ConfigType:
-    """Require ESP-IDF 5.5.1, whose esp-mqtt added the transport lookup the synchronous publish polls."""
-    if (
-        CORE.is_esp32
-        and not config.get(CONF_IDF_SEND_ASYNC)
-        and (version := idf_version()) < cv.Version(5, 5, 1)
-    ):
+def _validate_sync_publish(config: ConfigType) -> ConfigType:
+    """Check what the synchronous ESP32 publish needs to test the broker socket."""
+    if not CORE.is_esp32 or config.get(CONF_IDF_SEND_ASYNC):
+        return config
+    # esp_mqtt_client_get_transport() is new in the esp-mqtt of ESP-IDF 5.5.1
+    if (version := idf_version()) < cv.Version(5, 5, 1):
         raise cv.Invalid(
             f"MQTT needs ESP-IDF 5.5.1 or later (Arduino 3.3.1 or later), got "
             f"ESP-IDF {version}; or set '{CONF_IDF_SEND_ASYNC}: true'"
         )
+    # The socket check uses the fast select helpers, which lwip_tcp leaves out
+    socket_config = fv.full_config.get().get(socket.DOMAIN, {})
+    if socket_config.get(socket.CONF_IMPLEMENTATION) == socket.IMPLEMENTATION_LWIP_TCP:
+        raise cv.Invalid(
+            f"MQTT on ESP32 needs socket implementation "
+            f"'{socket.IMPLEMENTATION_BSD_SOCKETS}' or "
+            f"'{socket.IMPLEMENTATION_LWIP_SOCKETS}'; or set '{CONF_IDF_SEND_ASYNC}: true'"
+        )
     return config
 
 
-FINAL_VALIDATE_SCHEMA = cv.All(_validate_topic_lengths, _validate_idf_version)
+FINAL_VALIDATE_SCHEMA = cv.All(_validate_topic_lengths, _validate_sync_publish)
 
 
 def exp_mqtt_message(
