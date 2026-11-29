@@ -71,10 +71,9 @@ StringRef MQTTComponent::get_discovery_topic_to_(std::span<char, MQTT_DISCOVERY_
   return StringRef(buf.data(), p - buf.data());
 }
 
-StringRef MQTTComponent::get_discovery_object_id_to_(std::span<char, MQTT_DISCOVERY_OBJECT_ID_MAX_LEN> buf,
-                                                     size_t &sub_device_len) const {
+StringRef MQTTComponent::get_discovery_object_id_to_(std::span<char, MQTT_DISCOVERY_OBJECT_ID_MAX_LEN> buf) const {
   // Home Assistant's discovery object id is a single topic level, so "_" joins the sub-device
-  sub_device_len = this->write_sub_device_segment_to_(buf.data());
+  size_t sub_device_len = this->write_sub_device_segment_to_(buf.data());
   char *p = buf.data();
   if (sub_device_len > 0) {
     p = append_char(p + sub_device_len, '_');
@@ -112,7 +111,7 @@ StringRef MQTTComponent::get_default_topic_for_to_(std::span<char, MQTT_DEFAULT_
   return StringRef(buf.data(), p - buf.data());
 }
 
-#if defined(USE_MQTT_SUB_DEVICE_TOPICS) && defined(USE_DEVICES)
+#ifdef USE_MQTT_SUB_DEVICE_TOPICS
 // Mirrored by _sub_device_segment() in __init__.py; keep the two in sync.
 size_t MQTTComponent::write_sub_device_segment_to_(char *buf) const {
   Device *device = this->get_entity()->get_device();
@@ -120,7 +119,7 @@ size_t MQTTComponent::write_sub_device_segment_to_(char *buf) const {
     return 0;
   }
   const char *name = device->get_name();
-  size_t len = std::min(strlen(name), MQTT_SUB_DEVICE_SEGMENT_MAX_LEN - 1);
+  size_t len = strlen(name);
   for (size_t i = 0; i < len; i++) {
     buf[i] = to_sanitized_char(to_snake_case_char(name[i]));
   }
@@ -221,8 +220,7 @@ bool MQTTComponent::send_discovery_() {
   const MQTTDiscoveryInfo &discovery_info = global_mqtt_client->get_discovery_info();
 
   char object_id_buf[MQTT_DISCOVERY_OBJECT_ID_MAX_LEN];
-  size_t sub_device_len;
-  StringRef object_id = this->get_discovery_object_id_to_(object_id_buf, sub_device_len);
+  StringRef object_id = this->get_discovery_object_id_to_(object_id_buf);
 
   char discovery_topic_buf[MQTT_DISCOVERY_TOPIC_MAX_LEN];
   StringRef discovery_topic = this->get_discovery_topic_to_(discovery_topic_buf, discovery_info, object_id);
@@ -237,7 +235,7 @@ bool MQTTComponent::send_discovery_() {
   // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
   return global_mqtt_client->publish_json(
       discovery_topic.c_str(),
-      [this, object_id, sub_device_len](JsonObject root) {
+      [this, object_id](JsonObject root) {
         SendDiscoveryConfig config;
         config.state_topic = true;
         config.command_topic = true;
@@ -298,13 +296,12 @@ bool MQTTComponent::send_discovery_() {
           char name_buf[ENTITY_NAME_BUF_SIZE];
           char friendly_name_hash[9];
           uint32_t name_hash = fnv1_hash(this->get_entity()->get_name_to(name_buf).c_str());
-          if (sub_device_len > 0) {
-            // A NUL between the two, so "power" on "battery" and "powerbattery" on the node hash apart.
-            name_hash = fnv1_hash_extend(name_hash, uint8_t{0});
-            for (size_t i = 0; i < sub_device_len; i++) {
-              name_hash = fnv1_hash_extend(name_hash, object_id[i]);
-            }
+#ifdef USE_MQTT_SUB_DEVICE_TOPICS
+          // Equal names on two sub-devices need two unique ids
+          if (Device *device = this->get_entity()->get_device(); device != nullptr) {
+            name_hash = fnv1_hash_extend(name_hash, device->get_device_id());
           }
+#endif
           buf_append_printf(friendly_name_hash, sizeof(friendly_name_hash), 0, "%08" PRIx32, name_hash);
           // Format: mac-component_type-hash (e.g. "aabbccddeeff-sensor-12345678")
           // MAC (12) + "-" (1) + domain (max 20) + "-" (1) + hash (8) + null (1) = 43
@@ -339,10 +336,9 @@ bool MQTTComponent::send_discovery_() {
         JsonObject device_info = root[MQTT_DEVICE].to<JsonObject>();
         char mac[MAC_ADDRESS_BUFFER_SIZE];
         get_mac_address_into_buffer(mac);
-#if defined(USE_MQTT_SUB_DEVICE_TOPICS) && defined(USE_DEVICES)
-        if (sub_device_len > 0) {
+#ifdef USE_MQTT_SUB_DEVICE_TOPICS
+        if (Device *device = this->get_entity()->get_device(); device != nullptr) {
           // Its own Home Assistant device via this node; no connections, a shared MAC would merge them
-          Device *device = this->get_entity()->get_device();
           char sub_device_ids[MAC_ADDRESS_BUFFER_SIZE + 1 + 8 + 1];
           buf_append_printf(sub_device_ids, sizeof(sub_device_ids), 0, "%s-%08" PRIx32, mac, device->get_device_id());
           device_info[MQTT_DEVICE_IDENTIFIERS] = sub_device_ids;
@@ -352,7 +348,7 @@ bool MQTTComponent::send_discovery_() {
           const char *area = node_area;
 #ifdef USE_AREAS
           for (Area *candidate : App.get_areas()) {
-            if (candidate != nullptr && candidate->get_area_id() == device->get_area_id()) {
+            if (candidate->get_area_id() == device->get_area_id()) {
               area = candidate->get_name();
               break;
             }

@@ -304,9 +304,8 @@ class MQTTComponent : public Component {
   StringRef get_discovery_topic_to_(std::span<char, MQTT_DISCOVERY_TOPIC_MAX_LEN> buf,
                                     const MQTTDiscoveryInfo &discovery_info, StringRef object_id) const;
 
-  /// Write "<sub_device>_<object_id>" (the object id alone on the main device); sets the sub-device part's length.
-  StringRef get_discovery_object_id_to_(std::span<char, MQTT_DISCOVERY_OBJECT_ID_MAX_LEN> buf,
-                                        size_t &sub_device_len) const;
+  /// Write "<sub_device>_<object_id>" (the object id alone on the main device).
+  StringRef get_discovery_object_id_to_(std::span<char, MQTT_DISCOVERY_OBJECT_ID_MAX_LEN> buf) const;
 
   /** Get this components state/command/... topic into a buffer.
    *
@@ -318,7 +317,7 @@ class MQTTComponent : public Component {
                                       size_t suffix_len) const;
 
   /// Write the sanitized sub-device name (not terminated) and return its length, 0 on the main device.
-#if defined(USE_MQTT_SUB_DEVICE_TOPICS) && defined(USE_DEVICES)
+#ifdef USE_MQTT_SUB_DEVICE_TOPICS
   size_t write_sub_device_segment_to_(char *buf) const;
 #else
   size_t write_sub_device_segment_to_(char * /*buf*/) const { return 0; }

@@ -1,9 +1,10 @@
-"""Tests for MQTT topics of entities on sub-devices."""
+"""Tests for the MQTT check that entities do not share topics or discovery ids."""
 
 from __future__ import annotations
 
 from collections.abc import Generator
 import logging
+import re
 
 import pytest
 
@@ -23,7 +24,7 @@ from esphome.const import (
     CONF_STATE_TOPIC,
     CONF_TOPIC_PREFIX,
 )
-from esphome.core import ID
+from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObjClass
 import esphome.final_validate as fv
 
@@ -33,6 +34,7 @@ MQTT_CLASSES: dict[str, MockObjClass] = {
     "binary_sensor": mqtt.MQTTBinarySensorComponent,
     "text_sensor": mqtt.MQTTTextSensor,
     "switch": mqtt.MQTTSwitchComponent,
+    "cover": mqtt.MQTTCoverComponent,
 }
 
 
@@ -76,145 +78,273 @@ def _config(
     }
 
 
-def test_equal_names_on_different_sub_devices_are_found() -> None:
-    _add("living_room", "sensor", "Temperature")
-    _add("bedroom", "sensor", "Temperature")
-    _add("", "sensor", "Temperature")
-    _add("living_room", "sensor", "Humidity")
-    _add(
-        "living_room", "binary_sensor", "Temperature"
-    )  # another platform: another topic
-    assert mqtt._shared_mqtt_ids(_config()) == [
-        (
-            "default topic and discovery id",
-            [
-                "sensor 'Temperature' on the main device",
-                "sensor 'Temperature' on device 'bedroom'",
-                "sensor 'Temperature' on device 'living_room'",
-            ],
-        )
-    ]
+# An entity: sub-device id ("" for the main device), platform, name, options
+Entity = tuple[str, str, str, dict]
+
+_CUSTOM_SWITCH = {CONF_STATE_TOPIC: "own/heater", CONF_COMMAND_TOPIC: "own/heater/set"}
 
 
-def test_warns_when_topics_are_shared(caplog: pytest.LogCaptureFixture) -> None:
-    _add("living_room", "sensor", "Temperature")
-    _add("bedroom", "sensor", "Temperature")
-    with caplog.at_level(logging.WARNING):
-        mqtt._final_validate(_config())
-    assert "share one default topic and discovery id" in caplog.text
-    assert "sub_device_topics: true" in caplog.text
-
-
-def test_no_warning_without_shared_names(caplog: pytest.LogCaptureFixture) -> None:
-    _add("living_room", "sensor", "Temperature")
-    _add("bedroom", "sensor", "Humidity")
-    with caplog.at_level(logging.WARNING):
-        mqtt._final_validate(_config())
-    assert caplog.text == ""
-
-
-def test_sub_device_topics_keep_equal_names_apart(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    _add("living_room", "sensor", "Temperature")
-    _add("bedroom", "sensor", "Temperature")
-    _add("", "sensor", "Temperature")
-    with caplog.at_level(logging.WARNING):
-        mqtt._final_validate(_config(sub_device_topics=True))
-    assert caplog.text == ""
-
-
-def test_sub_device_and_entity_name_meeting_a_main_device_name_is_an_error() -> None:
-    # bedroom_temperature in both discovery ids; the default topics still differ.
-    _add("bedroom", "sensor", "Temperature")
-    _add("", "sensor", "Bedroom Temperature")
-    with pytest.raises(cv.Invalid, match="would share one discovery id,"):
-        mqtt._final_validate(_config(sub_device_topics=True))
-
-
-def test_sub_device_names_that_sanitize_alike_are_an_error() -> None:
-    _add_device("battery_1", "Battery A")
-    _add_device("battery_2", "Battery_A")
-    _add("battery_1", "sensor", "Voltage")
-    _add("battery_2", "sensor", "Voltage")
-    with pytest.raises(
-        cv.Invalid, match="would share one default topic and discovery id"
-    ):
-        mqtt._final_validate(_config(sub_device_topics=True))
-
-
-def test_custom_topics_without_a_topic_prefix_still_share_a_discovery_id(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    _add("living_room", "sensor", "Temperature", **{CONF_STATE_TOPIC: "a/temp"})
-    _add("bedroom", "sensor", "Temperature", **{CONF_STATE_TOPIC: "b/temp"})
-    with caplog.at_level(logging.WARNING):
-        mqtt._final_validate(_config(topic_prefix=""))
-    assert "share one discovery id," in caplog.text
+def _add_all(entities: list[Entity]) -> None:
+    for device_id, platform, name, options in entities:
+        _add(device_id, platform, name, **options)
 
 
 @pytest.mark.parametrize(
-    ("options", "config"),
+    ("entities", "expected"),
     [
-        ({}, _config(topic_prefix="")),  # no default topics: not on MQTT at all
-        ({CONF_STATE_TOPIC: ""}, _config()),  # an empty topic keeps it off MQTT
-        ({CONF_STATE_TOPIC: "own/temp"}, _config(discovery=False)),
-        ({CONF_STATE_TOPIC: "own/temp", CONF_DISCOVERY: False}, _config()),
-    ],
-    ids=[
-        "no_topic_prefix",
-        "empty_state_topic",
-        "discovery_off",
-        "entity_discovery_off",
+        pytest.param(
+            [
+                ("living_room", "sensor", "Temperature", {}),
+                ("bedroom", "sensor", "Temperature", {}),
+                ("", "sensor", "Temperature", {}),
+                ("living_room", "sensor", "Humidity", {}),
+                # Another component type: other topics
+                ("living_room", "binary_sensor", "Temperature", {}),
+            ],
+            [
+                (
+                    "state topic and discovery id",
+                    [
+                        "sensor 'Temperature' on the main device",
+                        "sensor 'Temperature' on device 'bedroom'",
+                        "sensor 'Temperature' on device 'living_room'",
+                    ],
+                    False,
+                )
+            ],
+            id="equal_names_on_sub_devices",
+        ),
+        pytest.param(
+            [
+                # A text sensor publishes as an MQTT sensor; a binary sensor does not
+                ("living_room", "text_sensor", "Status", {}),
+                ("living_room", "sensor", "Status", {}),
+                ("", "binary_sensor", "Status", {}),
+            ],
+            [
+                (
+                    "state topic and discovery id",
+                    [
+                        "sensor 'Status' on device 'living_room'",
+                        "sensor 'Status' on device 'living_room'",
+                    ],
+                    True,
+                )
+            ],
+            id="text_sensor_keyed_as_sensor",
+        ),
     ],
 )
-def test_nothing_shared_when_not_published_or_discovered(
-    options: dict, config: dict, caplog: pytest.LogCaptureFixture
+def test_shared_mqtt_ids(entities: list[Entity], expected: list) -> None:
+    _add_all(entities)
+    assert mqtt._shared_mqtt_ids(_config()) == expected
+
+
+_TWO_SENSORS = [
+    ("living_room", "sensor", "Temperature", {}),
+    ("bedroom", "sensor", "Temperature", {}),
+]
+
+
+@pytest.mark.parametrize(
+    ("entities", "config", "warning"),
+    [
+        pytest.param(
+            _TWO_SENSORS,
+            _config(),
+            "share their state topic and discovery id",
+            id="shared_topics_warn",
+        ),
+        pytest.param(
+            [
+                ("living_room", "sensor", "Temperature", {CONF_STATE_TOPIC: "a/t"}),
+                ("bedroom", "sensor", "Temperature", {CONF_STATE_TOPIC: "b/t"}),
+            ],
+            _config(topic_prefix=""),
+            "share their discovery id,",
+            id="custom_topics_still_share_a_discovery_id",
+        ),
+        pytest.param(
+            _TWO_SENSORS,
+            _config(discovery=False),
+            "share their state topic,",
+            id="discovery_off",
+        ),
+        pytest.param(
+            [
+                ("living_room", "switch", "Heater", {CONF_STATE_TOPIC: "a/heater"}),
+                ("bedroom", "switch", "Heater", {CONF_STATE_TOPIC: "b/heater"}),
+            ],
+            _config(discovery=False),
+            "share their command topic,",
+            id="custom_state_topics_share_a_command_topic",
+        ),
+        pytest.param(
+            [
+                ("living_room", "sensor", "Temperature", {}),
+                ("bedroom", "sensor", "Humidity", {}),
+            ],
+            _config(),
+            None,
+            id="different_names",
+        ),
+        pytest.param(
+            [*_TWO_SENSORS, ("", "sensor", "Temperature", {})],
+            _config(sub_device_topics=True),
+            None,
+            id="sub_device_topics_keep_equal_names_apart",
+        ),
+        pytest.param(
+            [
+                ("living_room", "switch", "Heater", _CUSTOM_SWITCH),
+                ("bedroom", "switch", "Heater", _CUSTOM_SWITCH),
+            ],
+            _config(discovery=False),
+            None,
+            id="custom_state_and_command_topics",
+        ),
+        pytest.param(
+            [
+                ("living_room", "switch", "Heater", {CONF_STATE_TOPIC: "a/heater"}),
+                ("bedroom", "switch", "Heater", {CONF_COMMAND_TOPIC: "b/heater/set"}),
+            ],
+            _config(discovery=False),
+            None,
+            id="disjoint_default_topics",
+        ),
+        pytest.param(
+            [
+                ("", "sensor", "Датчик открытия", {CONF_STATE_TOPIC: "a/t"}),
+                ("", "sensor", "Датчик закрытия", {CONF_STATE_TOPIC: "b/t"}),
+            ],
+            _config(discovery=False),
+            None,
+            id="custom_state_topics_on_one_device",
+        ),
+        pytest.param(
+            [
+                ("bedroom", "sensor", "Temperature", {}),
+                ("", "sensor", "Bedroom Temperature", {CONF_INTERNAL: True}),
+            ],
+            _config(sub_device_topics=True),
+            None,
+            id="internal",
+        ),
+        *(
+            pytest.param(
+                [
+                    ("living_room", "sensor", "Temperature", options),
+                    ("bedroom", "sensor", "Temperature", options),
+                ],
+                config,
+                None,
+                id=test_id,
+            )
+            for test_id, options, config in (
+                # No default topics: not on MQTT at all
+                ("no_topic_prefix", {}, _config(topic_prefix="")),
+                ("empty_state_topic", {CONF_STATE_TOPIC: ""}, _config()),
+                ("discovery_off", {CONF_STATE_TOPIC: "t"}, _config(discovery=False)),
+                (
+                    "entity_discovery_off",
+                    {CONF_STATE_TOPIC: "t", CONF_DISCOVERY: False},
+                    _config(),
+                ),
+            )
+        ),
+    ],
+)
+def test_warnings(
+    entities: list[Entity],
+    config: dict,
+    warning: str | None,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    _add("living_room", "sensor", "Temperature", **options)
-    _add("bedroom", "sensor", "Temperature", **options)
+    _add_all(entities)
     with caplog.at_level(logging.WARNING):
         mqtt._final_validate(config)
-    assert caplog.text == ""
+    if warning is None:
+        assert caplog.text == ""
+    else:
+        assert warning in caplog.text
+        assert "sub_device_topics: true" in caplog.text
 
 
-def test_default_topics_are_shared_with_discovery_off(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize(
+    ("devices", "entities", "config", "match"),
+    [
+        pytest.param(
+            {},
+            [
+                ("bedroom", "sensor", "Temperature", {}),
+                ("", "sensor", "Bedroom Temperature", {}),
+            ],
+            _config(sub_device_topics=True),
+            # The default topics still differ
+            "share their discovery id$",
+            id="sub_device_and_entity_name_meet_a_main_device_name",
+        ),
+        pytest.param(
+            {"battery_1": "Battery A", "battery_2": "Battery_A"},
+            [
+                ("battery_1", "sensor", "Voltage", {}),
+                ("battery_2", "sensor", "Voltage", {}),
+            ],
+            _config(sub_device_topics=True),
+            "share their state topic and discovery id",
+            id="sub_device_names_sanitize_alike",
+        ),
+        pytest.param(
+            {"battery_1": "Battery A", "battery_2": "Battery_A"},
+            [
+                ("battery_1", "cover", "Heater", _CUSTOM_SWITCH),
+                ("battery_2", "cover", "Heater", _CUSTOM_SWITCH),
+            ],
+            _config(sub_device_topics=True, discovery=False),
+            # position/command and the other sub-topics stay default topics
+            "share their default topics",
+            id="sub_topics_despite_custom_topics",
+        ),
+        pytest.param(
+            {},
+            [
+                ("", "sensor", "Датчик открытия", {}),
+                ("", "sensor", "Датчик закрытия", {}),
+            ],
+            _config(),
+            "mqtt builds default topics and discovery topics from the entity object_id",
+            id="names_sanitize_alike_on_one_device",
+        ),
+        pytest.param(
+            {},
+            [
+                ("", "switch", "Датчик открытия", {CONF_STATE_TOPIC: "a/s"}),
+                ("", "switch", "Датчик закрытия", {CONF_STATE_TOPIC: "b/s"}),
+            ],
+            _config(discovery=False),
+            "share their command topic",
+            id="shared_command_topic_on_one_device",
+        ),
+        pytest.param(
+            {},
+            [
+                ("living_room", "text_sensor", "Status", {}),
+                ("living_room", "sensor", "Status", {}),
+            ],
+            _config(),
+            "share their state topic and discovery id",
+            id="text_sensor_and_sensor_on_one_device",
+        ),
+    ],
+)
+def test_errors(
+    devices: dict[str, str], entities: list[Entity], config: dict, match: str
 ) -> None:
-    _add("living_room", "sensor", "Temperature")
-    _add("bedroom", "sensor", "Temperature")
-    with caplog.at_level(logging.WARNING):
-        mqtt._final_validate(_config(discovery=False))
-    assert "share one default topic," in caplog.text
-
-
-def test_custom_state_topics_still_share_a_default_command_topic(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # Both switches still subscribe to node/switch/heater/command
-    _add("living_room", "switch", "Heater", **{CONF_STATE_TOPIC: "a/heater"})
-    _add("bedroom", "switch", "Heater", **{CONF_STATE_TOPIC: "b/heater"})
-    with caplog.at_level(logging.WARNING):
-        mqtt._final_validate(_config(discovery=False))
-    assert "share one default topic," in caplog.text
-
-
-def test_custom_state_and_command_topics_share_nothing(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    for device_id in ("living_room", "bedroom"):
-        _add(
-            device_id,
-            "switch",
-            "Heater",
-            **{
-                CONF_STATE_TOPIC: f"{device_id}/heater",
-                CONF_COMMAND_TOPIC: f"{device_id}/heater/set",
-            },
-        )
-    with caplog.at_level(logging.WARNING):
-        mqtt._final_validate(_config(discovery=False))
-    assert caplog.text == ""
+    for device_id, name in devices.items():
+        _add_device(device_id, name)
+    _add_all(entities)
+    with pytest.raises(cv.Invalid, match=re.compile(match, re.MULTILINE)):
+        mqtt._final_validate(config)
 
 
 def test_platforms_without_an_mqtt_component_are_left_out(
@@ -229,30 +359,8 @@ def test_platforms_without_an_mqtt_component_are_left_out(
     assert caplog.text == ""
 
 
-def test_internal_entities_are_left_out() -> None:
-    _add("bedroom", "sensor", "Temperature")
-    _add("", "sensor", "Bedroom Temperature", **{CONF_INTERNAL: True})
-    mqtt._final_validate(_config(sub_device_topics=True))
-
-
-def test_text_sensors_are_keyed_as_mqtt_sensors() -> None:
-    # A text sensor publishes as an MQTT sensor; a binary sensor does not
-    _add("living_room", "text_sensor", "Status")
-    _add("bedroom", "sensor", "Status")
-    _add("", "binary_sensor", "Status")
-    assert mqtt._shared_mqtt_ids(_config()) == [
-        (
-            "default topic and discovery id",
-            [
-                "sensor 'Status' on device 'bedroom'",
-                "sensor 'Status' on device 'living_room'",
-            ],
-        )
-    ]
-
-
-def test_nothing_shared_without_sub_devices(full_config: Config) -> None:
-    full_config[CONF_ESPHOME][CONF_DEVICES].clear()
-    _add("", "sensor", "Temperature")
-    _add("", "sensor", "Temperature")
-    assert mqtt._shared_mqtt_ids(_config()) == []
+def test_skipped_in_testing_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(CORE, "testing_mode", True)
+    _add("", "sensor", "Датчик открытия")
+    _add("", "sensor", "Датчик закрытия")
+    assert mqtt._final_validate(_config()) is not None

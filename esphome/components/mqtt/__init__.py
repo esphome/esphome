@@ -87,7 +87,6 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE, ID, CoroPriority, HexInt, Lambda, coroutine_with_priority
-from esphome.core.entity_helpers import ObjectIdEntity, validate_no_object_id_conflicts
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.helpers import sanitize, snake_case
@@ -184,11 +183,9 @@ MQTTComponent = mqtt_ns.class_("MQTTComponent", cg.Component)
 _Topic = tuple[str, str]
 # The firmware subscribes to exactly one of these alternatives, chosen by entity traits
 _Subscription = tuple[tuple[_Topic, ...], ...]
-# The subscriptions each entity MQTT class always makes, keyed by class: component type,
-# then the subscriptions
-_COMMAND_TOPICS: dict[str, tuple[str, tuple[_Subscription, ...]]] = {}
-# MQTTComponent::component_type() of each entity MQTT class
-_COMPONENT_TYPES: dict[str, str] = {}
+# Each entity MQTT class: MQTTComponent::component_type(), then the subscriptions it
+# always makes
+_ENTITY_CLASSES: dict[str, tuple[str, tuple[_Subscription, ...]]] = {}
 
 
 def _single_topic(suffix: str, custom_key: str) -> _Subscription:
@@ -205,9 +202,7 @@ def _entity_class(
 ) -> MockObjClass:
     """Declare an entity MQTT class and the command topics it subscribes to."""
     cls = mqtt_ns.class_(name, MQTTComponent)
-    _COMPONENT_TYPES[str(cls)] = component_type
-    if subscriptions:
-        _COMMAND_TOPICS[str(cls)] = (component_type, subscriptions)
+    _ENTITY_CLASSES[str(cls)] = (component_type, subscriptions)
     return cls
 
 
@@ -629,8 +624,8 @@ def _entity_subscriptions(
     sub_device_topics: bool,
 ) -> Iterator[tuple[tuple[str, ...], ...]]:
     """Yield the subscriptions an entity's MQTT component always makes, as known topics."""
-    component_type, subscriptions = _COMMAND_TOPICS[str(config[CONF_MQTT_ID].type)]
-    if _is_internal(config, topic_prefix):
+    component_type, subscriptions = _ENTITY_CLASSES[str(config[CONF_MQTT_ID].type)]
+    if not subscriptions or _is_internal(config, topic_prefix):
         return
     default_topic = ""
     if topic_prefix:
@@ -650,20 +645,31 @@ def _entity_subscriptions(
         )
 
 
-def _uses_default_topic(entity: ConfigType) -> bool:
-    """Whether an entity publishes or subscribes to a topic built from its default topic."""
+# Platforms whose MQTT components derive extra sub-topics (position/command,
+# mode/command, speed/command, ...) from the object_id, each with its own config
+# key; custom state and command topics cannot exempt them from conflicting.
+# The sub-topics are built in the C++ MQTT components of these platforms (mqtt_climate.cpp, ...).
+_SUB_TOPIC_PLATFORMS = frozenset({"climate", "cover", "fan", "valve"})
+
+
+def _default_topics(entity: ConfigType, component_type: str) -> Iterator[str]:
+    """Name the kinds of topic an entity builds from its default topic."""
+    if component_type in _SUB_TOPIC_PLATFORMS:
+        yield "default topics"
+        return
     if CONF_STATE_TOPIC not in entity:
-        return True
-    _, subscriptions = _COMMAND_TOPICS.get(str(entity[CONF_MQTT_ID].type), ("", ()))
+        yield "state topic"
+    _, subscriptions = _ENTITY_CLASSES[str(entity[CONF_MQTT_ID].type)]
     # Only a subscription that needs a default topic whichever alternative the
     # firmware picks is counted
-    return any(
+    if any(
         all(
             any(_custom_topic(entity, key) is None for _, key in alternative)
             for alternative in subscription
         )
         for subscription in subscriptions
-    )
+    ):
+        yield "command topic"
 
 
 def _subscriptions(config: ConfigType) -> Iterator[tuple[tuple[str, ...], ...]]:
@@ -674,15 +680,11 @@ def _subscriptions(config: ConfigType) -> Iterator[tuple[tuple[str, ...], ...]]:
     topic_prefix = config[CONF_TOPIC_PREFIX]
     if prefix_gets_mac_suffix(topic_prefix, CORE.name, mac_suffix):
         topic_prefix += MAC_SUFFIX
+    sub_device_topics = config[CONF_SUB_DEVICE_TOPICS]
     for entity in _mqtt_entities(full_config):
-        if str(entity[CONF_MQTT_ID].type) in _COMMAND_TOPICS:
-            yield from _entity_subscriptions(
-                entity,
-                topic_prefix,
-                mac_suffix,
-                devices,
-                config[CONF_SUB_DEVICE_TOPICS],
-            )
+        yield from _entity_subscriptions(
+            entity, topic_prefix, mac_suffix, devices, sub_device_topics
+        )
     for key in (CONF_ON_MESSAGE, CONF_ON_JSON_MESSAGE):
         for trigger in config.get(key, []):
             yield ((trigger[CONF_TOPIC],),)
@@ -719,48 +721,6 @@ def _validate_topic_lengths(config: ConfigType) -> ConfigType:
     return config
 
 
-# Platforms whose MQTT components subscribe to an object_id-derived command topic;
-# date and time entities belong to the datetime platform
-_COMMAND_TOPIC_PLATFORMS = frozenset(
-    "datetime" if component_type in ("date", "time") else component_type
-    for component_type, _ in _COMMAND_TOPICS.values()
-)
-
-
-# Platforms whose MQTT components derive extra sub-topics (position/command,
-# mode/command, speed/command, ...) from the object_id, each with its own config
-# key; custom state and command topics cannot exempt them from conflicting.
-# The sub-topics are built in the C++ MQTT components of these platforms (mqtt_climate.cpp, ...).
-_SUB_TOPIC_PLATFORMS = frozenset({"climate", "cover", "fan", "valve"})
-
-
-def _topics_conflict(
-    platform: str, entities: list[ObjectIdEntity], config: ConfigType
-) -> bool:
-    """Check whether more than one entity actually uses an object_id-derived topic.
-
-    An empty topic_prefix disables default topics entirely, custom state and
-    command topics avoid the default topics, and disabling discovery (globally
-    or per entity) avoids the discovery config topic.
-    """
-    if config[CONF_TOPIC_PREFIX]:
-        if platform in _SUB_TOPIC_PLATFORMS:
-            return True
-        if sum(CONF_STATE_TOPIC not in entity.config for entity in entities) > 1:
-            return True
-        if (
-            platform in _COMMAND_TOPIC_PLATFORMS
-            and sum(CONF_COMMAND_TOPIC not in entity.config for entity in entities) > 1
-        ):
-            return True
-    if not config[CONF_DISCOVERY]:
-        return False
-    discovery_entities = sum(
-        entity.config.get(CONF_DISCOVERY, True) for entity in entities
-    )
-    return discovery_entities > 1
-
-
 def exp_mqtt_message(
     config: ConfigType | None, topic: cg.MockObj | None = None
 ) -> cg.Expression:
@@ -777,19 +737,18 @@ def exp_mqtt_message(
 
 # The collision check mirrors MQTTComponent::get_default_topic_for_to_() and
 # get_discovery_object_id_to_(); keep them in sync.
-def _shared_mqtt_ids(config: ConfigType) -> list[tuple[str, list[str]]]:
-    """Entities on different devices that get one default topic or discovery id.
+def _shared_mqtt_ids(config: ConfigType) -> list[tuple[str, list[str], bool]]:
+    """Entities whose default topics or discovery ids would be the same.
 
-    The duplicate check lets equally named entities sit on different sub-devices,
-    which the native API keeps apart. Without sub_device_topics, MQTT builds their
-    topics and discovery ids from the name alone; with it, from the sub-device name
-    and the entity name, which can still meet ("Bedroom" + "Temperature" and a
-    "Bedroom Temperature" on the main device). Returns what is shared and the
-    entities sharing it.
+    Names that differ only in characters lost when sanitizing meet on one device.
+    Equally named entities on different sub-devices, which the native API keeps
+    apart, meet too unless sub_device_topics puts the sub-device name in front;
+    even then "Bedroom" + "Temperature" meets a "Bedroom Temperature" on the main
+    device. Returns what is shared, the entities sharing it and whether two of
+    them are on one device.
     """
     full_config = fv.full_config.get()
-    if not (devices := _devices(full_config)):
-        return []
+    devices = _devices(full_config)
     mac_suffix = full_config[CONF_ESPHOME].get(CONF_NAME_ADD_MAC_SUFFIX, False)
     topic_prefix = config[CONF_TOPIC_PREFIX]
     enabled = config[CONF_SUB_DEVICE_TOPICS]
@@ -797,59 +756,67 @@ def _shared_mqtt_ids(config: ConfigType) -> list[tuple[str, list[str]]]:
     for entity in _mqtt_entities(full_config):
         if _is_internal(entity, topic_prefix):
             continue
-        component_type = _COMPONENT_TYPES[str(entity[CONF_MQTT_ID].type)]
+        component_type, _ = _ENTITY_CLASSES[str(entity[CONF_MQTT_ID].type)]
         object_id = _entity_object_id(entity, mac_suffix, devices)
         segment = _sub_device_segment(entity, devices, enabled)
         device = entity.get(CONF_DEVICE_ID)
         entry = (device.id if device is not None else "", entity.get(CONF_NAME) or "")
-        if topic_prefix and _uses_default_topic(entity):
-            key = ("default topic", component_type, f"{segment}/{object_id}")
-            shared.setdefault(key, []).append(entry)
+        if topic_prefix:
+            for what in _default_topics(entity, component_type):
+                key = (what, component_type, f"{segment}/{object_id}")
+                shared.setdefault(key, []).append(entry)
         if config[CONF_DISCOVERY] and entity.get(CONF_DISCOVERY, True):
             discovery_id = f"{segment}_{object_id}" if segment else object_id
             key = ("discovery id", component_type, discovery_id)
             shared.setdefault(key, []).append(entry)
-    groups: dict[tuple[str, ...], list[str]] = {}
-    for (what, component_type, _), entries in sorted(shared.items()):
-        if len({device_id for device_id, _ in entries}) > 1:
-            names = tuple(
-                f"{component_type} '{name}' on "
-                + (f"device {device_id!r}" if device_id else "the main device")
-                for device_id, name in sorted(entries)
-            )
-            groups.setdefault(names, []).append(what)
-    return [(" and ".join(whats), list(names)) for names, whats in groups.items()]
+    groups: dict[tuple[tuple[str, ...], bool], list[str]] = {}
+    for (what, component_type, _), entries in shared.items():
+        if len(entries) < 2:
+            continue
+        device_ids = [device_id for device_id, _ in entries]
+        names = tuple(
+            f"{component_type} '{name}' on "
+            + (f"device {device_id!r}" if device_id else "the main device")
+            for device_id, name in sorted(entries)
+        )
+        same_device = len(set(device_ids)) < len(device_ids)
+        groups.setdefault((names, same_device), []).append(what)
+    return [
+        (" and ".join(whats), list(names), same_device)
+        for (names, same_device), whats in groups.items()
+    ]
 
 
 def _final_validate(config: ConfigType) -> ConfigType:
-    for what, group in _shared_mqtt_ids(config):
-        if config[CONF_SUB_DEVICE_TOPICS]:
-            raise cv.Invalid(
-                f"MQTT: {', '.join(group)} would share one {what}, so one would hide "
-                "the other. Rename one of them; names are compared after lower-casing "
-                "and replacing spaces and symbols with '_'."
-            )
+    # Skip in testing_mode, which merges many configs for grouped component tests
+    if CORE.testing_mode:
+        return config
+    errors: list[str] = []
+    for what, group, same_device in _shared_mqtt_ids(config):
+        if same_device or config[CONF_SUB_DEVICE_TOPICS]:
+            errors.append(f"  - {', '.join(group)} share their {what}")
+            continue
         _LOGGER.warning(
-            "MQTT: %s share one %s, so one hides the other. Set "
+            "MQTT: %s share their %s, so one hides the other. Set "
             "'sub_device_topics: true' under 'mqtt:' to give entities on a "
             "sub-device their own topics and discovery ids.",
             ", ".join(group),
             what,
         )
+    if errors:
+        header = (
+            "mqtt builds default topics and discovery topics from the entity object_id, "
+            "which is the name converted to ASCII, so these entities would conflict:"
+        )
+        fix = (
+            "To fix: rename one of them; names are compared after lower-casing and "
+            "replacing spaces and symbols with '_'."
+        )
+        raise cv.Invalid("\n".join([header, *errors, fix]))
     return config
 
 
-FINAL_VALIDATE_SCHEMA = cv.All(
-    _validate_topic_lengths,
-    # Entities on one device whose names give the same object_id
-    validate_no_object_id_conflicts(
-        "mqtt builds default topics and discovery topics from the entity object_id, "
-        "which is the name converted to ASCII",
-        conflict_filter=_topics_conflict,
-    ),
-    # Entities on different devices
-    _final_validate,
-)
+FINAL_VALIDATE_SCHEMA = cv.All(_validate_topic_lengths, _final_validate)
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -947,11 +914,10 @@ async def to_code(config):
     if config[CONF_USE_ABBREVIATIONS]:
         cg.add_define("USE_MQTT_ABBREVIATIONS")
 
-    if config[CONF_SUB_DEVICE_TOPICS]:
+    if config[CONF_SUB_DEVICE_TOPICS] and (names := _devices(CORE.config).values()):
         cg.add_define("USE_MQTT_SUB_DEVICE_TOPICS")
         # Sizes the topic buffers; the firmware writes one character per name byte
-        names = _devices(CORE.config).values()
-        name_max_len = max((len(name.encode()) for name in names), default=0)
+        name_max_len = max(len(name.encode()) for name in names)
         cg.add_define("MQTT_SUB_DEVICE_NAME_MAX_LEN", name_max_len)
 
     for key, _, methods in _MESSAGES:
