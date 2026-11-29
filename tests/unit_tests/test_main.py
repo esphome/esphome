@@ -8725,12 +8725,12 @@ def test_upload_program_factory_sends_the_three_images_in_order(
     [
         pytest.param(
             [(1, None)],
-            "--factory stopped at the bootloader step; already written: nothing",
+            "--factory stopped at the bootloader step, which may have changed flash; completed before it: nothing",
             id="bootloader",
         ),
         pytest.param(
             [(0, "1.2.3.4"), (1, None)],
-            "--factory stopped at the partition table step; already written: bootloader",
+            "--factory stopped at the partition table step, which may have changed flash; completed before it: bootloader",
             id="partition_table",
         ),
     ],

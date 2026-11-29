@@ -2014,8 +2014,11 @@ def _validate_app_image(binary: Path) -> None:
         raise EsphomeError(
             f"--factory needs the app image; compile the firmware first (missing: {binary})"
         )
-    with binary.open("rb") as file:
-        magic = file.read(1)
+    try:
+        with binary.open("rb") as file:
+            magic = file.read(1)
+    except OSError as err:
+        raise EsphomeError(f"Cannot read app image '{binary}': {err}") from err
     if magic != bytes([ESP_IMAGE_HEADER_MAGIC]):
         raise EsphomeError(
             f"App image '{binary}' does not look like an ESP32 app image"
@@ -2062,7 +2065,10 @@ def _upload_factory_image(
         if exit_code != 0:
             done = ", ".join(step[0] for step in steps[:index]) or "nothing"
             _LOGGER.warning(
-                "--factory stopped at the %s step; already written: %s", name, done
+                "--factory stopped at the %s step, which may have changed flash; "
+                "completed before it: %s",
+                name,
+                done,
             )
             return exit_code, None
         if resolved:
