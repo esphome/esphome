@@ -535,6 +535,8 @@ void RP2GattClient::handle_event_(const RP2GattEvent &event) {
         this->state_ = EngineState::READY;
         // Scanning resumes and runs alongside the established connection.
         this->release_scan_inhibit_();
+        // The first exchange on the link: only now is it established
+        this->listener_->on_link_open(true);
         this->listener_->on_connection_state(true, this->mtu_, 0);
       }
       break;
@@ -585,9 +587,9 @@ void RP2GattClient::handle_connected_(uint8_t status, uint16_t con_handle) {
     this->fail_connection_(status);
     return;
   }
-  // Reported before the teardown below: the link came up even if it closes right away
-  this->listener_->on_link_open(true);
   if (this->cancel_requested_) {
+    // The link came up even though it closes right away
+    this->listener_->on_link_open(true);
     // A disconnect request raced the connection complete and lost; finish
     // the teardown instead of reporting a connection nobody wants.
     this->con_handle_ = con_handle;
@@ -688,6 +690,10 @@ void RP2GattClient::handle_disconnected_(uint8_t reason) {
     return;
   }
   ESP_LOGV(TAG, "[%u] Disconnected, reason=0x%02x", this->engine_index_, reason);
+  if (this->state_ == EngineState::MTU_EXCHANGE) {
+    // BTstack reports a link that never got its first packet exchange as a connection followed by a 0x3e disconnect
+    this->listener_->on_link_open(reason != ERROR_CODE_CONNECTION_FAILED_TO_BE_ESTABLISHED);
+  }
   this->fail_connection_(reason);
 }
 
