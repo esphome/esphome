@@ -95,6 +95,12 @@ class MQTTBackend {
     return this->publish(topic, payload, length, qos, retain) ? MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT
                                                               : MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
   }
+  /// Hand a QoS 1/2 message to the backend's own queue, sent once the link drains, for a publish that has no
+  /// later resend. False when the backend has no such queue or cannot take it now.
+  virtual bool queue_publish(const char * /*topic*/, const char * /*payload*/, size_t /*length*/, uint8_t /*qos*/,
+                             bool /*retain*/) {
+    return false;
+  }
   /// Publish at QoS 1 or higher and keep the packet id, so publish_acknowledged() tells when the broker has
   /// confirmed it. Used for the shutdown message, whose connection is about to close.
   virtual bool publish_tracked(const MQTTMessage &message) = 0;

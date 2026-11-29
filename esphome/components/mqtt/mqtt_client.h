@@ -313,6 +313,10 @@ class MQTTClientComponent final : public Component {
   /// where publish() returns false for both BUSY and FAILED.
   MQTTPublishResult publish_result(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
                                    bool retain);
+  /// publish(), but a QoS 1/2 message that meets a busy link waits in the backend's queue instead of being
+  /// skipped. For one-shot messages with no later resend (the mqtt.publish actions); entity states and discovery
+  /// resend their newest value instead, so a queued older copy cannot arrive after a newer one.
+  bool publish_or_queue(const std::string &topic, const std::string &payload, uint8_t qos, bool retain);
 
   /** Construct and send a JSON MQTT message.
    *
@@ -338,6 +342,15 @@ class MQTTClientComponent final : public Component {
     return this->publish_json(topic, json::json_build_ref(f), qos, retain);
   }
   bool publish_json(const char *topic, json::JsonBuildRef f, uint8_t qos = 0, bool retain = false);
+  /// publish_json() with publish_or_queue()'s handling of a busy link
+  template<json::JsonBuildCallable F>
+  bool publish_json_or_queue(const std::string &topic, F &&f, uint8_t qos, bool retain) {
+    return this->publish_json_or_queue(topic.c_str(), json::json_build_ref(f), qos, retain);
+  }
+  template<json::JsonBuildCallable F> bool publish_json_or_queue(const char *topic, F &&f, uint8_t qos, bool retain) {
+    return this->publish_json_or_queue(topic, json::json_build_ref(f), qos, retain);
+  }
+  bool publish_json_or_queue(const char *topic, json::JsonBuildRef f, uint8_t qos, bool retain);
 
   /// Setup the MQTT client, registering a bunch of callbacks and attempting to connect.
   void setup() override;
@@ -412,6 +425,7 @@ class MQTTClientComponent final : public Component {
   void recalculate_availability_();
 
   bool subscribe_(const char *topic, uint8_t qos);
+  bool publish_or_queue_(const char *topic, const char *payload, size_t payload_length, uint8_t qos, bool retain);
   bool subscribe_topic_(const MQTTTopicSource &topic, uint8_t qos);
   void resubscribe_subscription_(MQTTSubscription *sub);
   template<typename F> static void call_json(const F &callback, const std::string &topic, const std::string &payload) {

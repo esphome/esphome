@@ -68,7 +68,7 @@ def client() -> None:
     ],
 )
 async def test_publish_json_constants_codegen(platform: str, topic: str) -> None:
-    """Constants are passed straight to ``publish_json``; the topic stays in flash on ESP8266."""
+    """Constants are passed straight to ``publish_json_or_queue``; the topic stays in flash on ESP8266."""
     CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] = platform
 
     await automation.build_action(
@@ -80,7 +80,7 @@ async def test_publish_json_constants_codegen(platform: str, topic: str) -> None
     assert "new(act) ApplyAction<esphome__act__fn>();" in CORE.cpp_main_section
     assert (
         "static void esphome__act__fn() {\n"
-        f"  ::client->publish_json({topic}, [&](ArduinoJson::JsonObject root) {{ "
+        f"  ::client->publish_json_or_queue({topic}, [&](ArduinoJson::JsonObject root) {{ "
         "[](ArduinoJson::JsonObject root) -> void {\n"
         '    root["key"] = 1;\n'
         "  }(root); }, 1, true);\n"
@@ -117,7 +117,7 @@ async def test_publish_json_lambdas_codegen() -> None:
         "  const bool esphome__retain = [](int x) -> bool {\n"
         "    return x > 1;\n"
         "  }(x);\n"
-        "  ::client->publish_json(esphome__topic, [&](ArduinoJson::JsonObject root) { "
+        "  ::client->publish_json_or_queue(esphome__topic, [&](ArduinoJson::JsonObject root) { "
         "[](int x, ArduinoJson::JsonObject root) -> void {\n"
         '    root["x"] = x;\n'
         "  }(x, root); }, esphome__qos, esphome__retain);\n"
@@ -146,7 +146,7 @@ async def test_publish_json_lambdas_naming_no_arg_are_reduced() -> None:
         '  const std::string esphome__topic = std::string("a/") + "b";\n'
         "  const uint8_t esphome__qos = static_cast<uint8_t>(1);\n"
         "  const bool esphome__retain = static_cast<bool>(true);\n"
-        "  ::client->publish_json(esphome__topic, [&](ArduinoJson::JsonObject root) { "
+        "  ::client->publish_json_or_queue(esphome__topic, [&](ArduinoJson::JsonObject root) { "
         "[](int x, ArduinoJson::JsonObject root) -> void {\n"
         '    root["key"] = 1;\n'
         "  }(x, root); }, esphome__qos, esphome__retain);\n"

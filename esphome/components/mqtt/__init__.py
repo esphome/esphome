@@ -968,7 +968,7 @@ automation.register_apply_action(
     "mqtt.publish",
     MQTT_PUBLISH_ACTION_SCHEMA,
     automation.ApplyCall(
-        "publish({}, {}, {}, {})",
+        "publish_or_queue({}, {}, {}, {})",
         (
             (CONF_TOPIC, "std::string", _std_string),
             (CONF_PAYLOAD, "std::string", _std_string),
@@ -1028,7 +1028,9 @@ async def mqtt_publish_json_action_to_code(
         f"[&]({cg.JsonObject} root) {{ {automation.immediate_lambda_call(payload)}; }}"
     )
     topic, qos, retain = (values[key] for key in (CONF_TOPIC, CONF_QOS, CONF_RETAIN))
-    statements.append(f"{parent}->publish_json({topic}, {build}, {qos}, {retain});")
+    statements.append(
+        f"{parent}->publish_json_or_queue({topic}, {build}, {qos}, {retain});"
+    )
     return automation.apply_statements_action(action_id, template_arg, args, statements)
 
 

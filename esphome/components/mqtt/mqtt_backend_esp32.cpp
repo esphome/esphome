@@ -403,6 +403,13 @@ MQTTPublishResult MQTTBackendESP32::publish_result(const char *topic, const char
              : MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
 }
 
+bool MQTTBackendESP32::queue_publish(const char *topic, const char *payload, size_t length, uint8_t qos, bool retain) {
+  // Copies into esp-mqtt's outbox without writing the socket; its task sends it once the link drains and drops
+  // it after the outbox expiry if it never does
+  ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
+  return lock.held() && esp_mqtt_client_enqueue(this->handler_.get(), topic, payload, length, qos, retain, true) >= 0;
+}
+
 bool MQTTBackendESP32::send_subscribe_(const char *topic, uint8_t qos) {
   ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
   return lock.held() && this->can_publish() && esp_mqtt_client_subscribe(this->handler_.get(), topic, qos) != -1;

@@ -812,6 +812,20 @@ bool MQTTClientComponent::publish(const char *topic, const char *payload, size_t
   return this->publish_result(topic, payload, payload_length, qos, retain) ==
          MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
 }
+bool MQTTClientComponent::publish_or_queue(const std::string &topic, const std::string &payload, uint8_t qos,
+                                           bool retain) {
+  return this->publish_or_queue_(topic.c_str(), payload.data(), payload.size(), qos, retain);
+}
+bool MQTTClientComponent::publish_or_queue_(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
+                                            bool retain) {
+  const MQTTPublishResult result = this->publish_result(topic, payload, payload_length, qos, retain);
+  if (result != MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY || qos == 0)
+    return result == MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
+  if (this->mqtt_backend_.queue_publish(topic, payload, payload_length, qos, retain))
+    return true;
+  ESP_LOGV(TAG, "Link busy, dropped publish for topic='%s'", topic);
+  return false;
+}
 MQTTPublishResult MQTTClientComponent::publish_result(const char *topic, const char *payload, size_t payload_length,
                                                       uint8_t qos, bool retain) {
   if (!this->is_connected()) {
@@ -847,6 +861,10 @@ MQTTPublishResult MQTTClientComponent::publish_result(const char *topic, const c
 bool MQTTClientComponent::publish_json(const char *topic, json::JsonBuildRef f, uint8_t qos, bool retain) {
   auto message = json::build_json(f);
   return this->publish(topic, message.c_str(), message.size(), qos, retain);
+}
+bool MQTTClientComponent::publish_json_or_queue(const char *topic, json::JsonBuildRef f, uint8_t qos, bool retain) {
+  auto message = json::build_json(f);
+  return this->publish_or_queue_(topic, message.c_str(), message.size(), qos, retain);
 }
 
 void MQTTClientComponent::enable() {
