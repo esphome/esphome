@@ -1288,16 +1288,16 @@ TEST_F(GreeYAA1FB8TransmitTest, CommandSendsThreeMessagesAndTheIFeelReport) {
 
 TEST(GreeYAA1FB8, IFeelReportTemperature) {
   struct Vector {
-    climate::ClimateMode mode;
     float room;
+    climate::ClimateMode mode;
     uint8_t reported;
   };
   static constexpr Vector VECTORS[] = {
-      {climate::CLIMATE_MODE_HEAT, 18.6f, 19},    {climate::CLIMATE_MODE_HEAT, 21.5f, 22},
-      {climate::CLIMATE_MODE_HEAT, -5.0f, 1},     {climate::CLIMATE_MODE_HEAT, 0.4f, 1},
-      {climate::CLIMATE_MODE_HEAT, 80.0f, 50},    {climate::CLIMATE_MODE_HEAT, -INFINITY, 1},
-      {climate::CLIMATE_MODE_HEAT, INFINITY, 50}, {climate::CLIMATE_MODE_HEAT, NAN, 0},
-      {climate::CLIMATE_MODE_OFF, 18.6f, 0},
+      {18.6f, climate::CLIMATE_MODE_HEAT, 19},    {21.5f, climate::CLIMATE_MODE_HEAT, 22},
+      {-5.0f, climate::CLIMATE_MODE_HEAT, 1},     {0.4f, climate::CLIMATE_MODE_HEAT, 1},
+      {80.0f, climate::CLIMATE_MODE_HEAT, 50},    {-INFINITY, climate::CLIMATE_MODE_HEAT, 1},
+      {INFINITY, climate::CLIMATE_MODE_HEAT, 50}, {NAN, climate::CLIMATE_MODE_HEAT, 0},
+      {18.6f, climate::CLIMATE_MODE_OFF, 0},
   };
   for (const auto &vector : VECTORS) {
     SCOPED_TRACE(vector.room);

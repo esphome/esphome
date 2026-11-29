@@ -244,10 +244,11 @@ void GreeProtocol::encode(remote_base::RemoteTransmitData *data, const GreeState
   const GreeFrameSpaces spaces = frame_spaces(this->model_);
   // Each message is followed by a gap, the last one by the closing space
   uint8_t messages = 1;
-  if (this->model_ == GREE_YAW1F)
+  if (this->model_ == GREE_YAW1F) {
     messages = 2;
-  else if (this->model_ == GREE_YAA1FB8)
+  } else if (this->model_ == GREE_YAA1FB8) {
     messages = 3;
+  }
   data->reserve(messages * (GREE_FRAME_TIMINGS + 1) + (ifeel_temperature != 0 ? GREE_REPORT_TIMINGS + 1 : 0));
   data->set_carrier_frequency(GREE_IR_FREQUENCY);
 
