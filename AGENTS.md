@@ -251,10 +251,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         `read_frames(reader, handler, now, last_rx)`, which frees frames a bad length holds; I2C has `update_register`,
         `update_register16`, `read_byte_reg16` and `write_byte_reg16` for 16-bit register addresses,
         `write_registers` (PROGMEM `I2CRegValue` table), `check_chip_id` and `read_bytes_16_le`. SPI has `read_register`,
-        `read_registers`, `write_register` and `write_registers` (a burst write, unlike I2C's table form), each in one
-        chip-select window with the header sent as given: the address with the chip's read or write flag
-        (`reg | 0x80`), or a command and address such as `{INSTRUCTION_READ, reg}`; call them from one wrapper per
-        access type.
+        `read_registers`, `write_register` and `write_registers`; each uses one chip-select window and sends the header
+        as given, so the caller adds the read or write flag (`reg | 0x80`, `{INSTRUCTION_READ, reg}`). SPI
+        `write_registers` is a burst write, unlike I2C's. Call them from one wrapper per access type.
         `if (!this->status_comm_result(ok)) return;` sets or clears the warning; an earlier step of a multi-step
         poll uses `status_comm_check(ok)`, which only sets it, so the last step must clear it; in `setup()`,
         `if (!this->setup_check(ok)) return;` marks the component failed on error.

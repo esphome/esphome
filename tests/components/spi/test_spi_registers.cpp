@@ -7,8 +7,9 @@
 
 namespace esphome::spi::testing {
 
-/// Records each delegate call inside "[" (begin) and "]" (end): "b(..)" for a single byte, "W(..)" for write_array,
-/// "T(..)" for an array transfer and "R(n)" for read_array, with the bytes sent in hex. Replies count up from 0x40.
+/// Records each delegate call inside "[" (begin) and "]" (end): "W(..)" for write_array, "T(..)" for an array
+/// transfer and "R(n)" for read_array, with the bytes sent in hex; a single-byte "b(..)" would show a split transfer.
+/// Replies count up from 0x40.
 class RecordingDelegate : public SPIDelegate {
  public:
   using SPIDelegate::transfer;
@@ -37,12 +38,10 @@ class RecordingDelegate : public SPIDelegate {
 
  protected:
   void record_(char kind, const uint8_t *data, size_t length) {
+    char hex[16];
     this->log_ += kind;
     this->log_ += '(';
-    for (size_t i = 0; i != length; i++) {
-      this->log_ += format_hex_char(data[i] >> 4);
-      this->log_ += format_hex_char(data[i] & 0x0F);
-    }
+    this->log_ += format_hex_to(hex, data, length);
     this->log_ += ')';
   }
 
@@ -79,7 +78,7 @@ TEST(SPIRegisterHelpers, MultiByteHeader) {
   static constexpr uint8_t DATA[] = {0x12, 0x34};
   uint8_t data[2]{};
 
-  // A command and an address, as on the MCP2515, and a 16-bit address with a status byte, as on the SX126x
+  // A command and an address, as on the MCP2515, and a 16-bit address followed by a read or write byte
   EXPECT_EQ(device.read_register({0x03, 0x0E}), 0x42);
   device.read_registers({0x1D, 0x07, 0x40, 0x00}, data, sizeof(data));
   device.write_register({0x02, 0x2B}, 0x5A);
