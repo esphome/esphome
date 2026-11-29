@@ -13,7 +13,27 @@
 #include "od.h"
 #include "types.h"
 
+#ifdef USE_CANOPEN_PDO_STORAGE
+#include "esphome/core/preferences.h"
+#include "storage/CO_storage.h"
+#endif
+
 namespace esphome::canopen {
+
+#ifdef USE_CANOPEN_PDO
+// One PDO's parameters, which its OD records point into. Stored as bytes; no member initializers, so the table is in
+// .bss (set_pdo_table() fills it with PDO_DISABLED).
+struct PdoParams {
+  uint32_t cob_id;
+  std::array<uint32_t, 8> map;
+  uint16_t inhibit_time;  // TPDO only, 100 us
+  uint16_t event_timer;   // ms
+  uint8_t transmission_type;
+  uint8_t map_count;
+};
+// COB-ID bit 31: not valid; event-driven transmission (254)
+static constexpr PdoParams PDO_DISABLED{0x80000000, {}, 0, 0, 254, 0};
+#endif
 
 void discard_pending_tx(CO_CANmodule_t *mod, CO_CANtx_t *buf);
 
@@ -21,25 +41,24 @@ void discard_pending_tx(CO_CANmodule_t *mod, CO_CANtx_t *buf);
 inline NMTState to_nmt_state(CO_NMT_internalState_t state) { return static_cast<NMTState>(state); }
 
 // Other components configure the node in two phases:
-// - Build time (Python codegen): the hub parts they use, enable_sdo_client(), enable_nmt_master(); these set defines
-//   and CANopenNode build flags, so they can't be switched on at runtime. Node monitoring comes from heartbeat_clients
-//   only (enable_node_monitor() and monitor_node() through cg.slot_list()).
-// - Before the hub's setup(), which builds the object dictionary and initialises CANopenNode: identity and device
-//   information. Two places run early enough: setters called from codegen (they run in
-//   main(), before App.setup()), or the setup() of a component whose setup priority is above the hub's
-//   (setup_priority::HARDWARE - 1, after the CAN bus), e.g. HARDWARE - 0.5. Object dictionary entries and monitored
-//   nodes added later are logged as errors and ignored.
-// The rest is runtime API, e.g. from loop() or automations: add_frame_listener() and the callbacks (any time),
-// send_frame(), SDO client and NMT master requests (made before the hub's setup(), they wait for it). The hub's setup()
-// runs before most components' setup() (e.g. sensors, DATA) and the default on_boot automations.
+// - Build time (Python codegen): enable_sdo_client(), enable_nmt_master(), request_pdos() and node monitoring
+//   (heartbeat_clients, register_node(heartbeat_timeout=...)). These set defines and build flags.
+// - Before the hub's setup(): OD entries and handlers (get_od(), declared with canopen.request_od()),
+//   configure_tpdo() / configure_rpdo() (declared with canopen.request_pdos()), identity and
+//   device information, from codegen setters or a setup() with priority above the hub's
+//   (setup_priority::HARDWARE - 1). Later ones are logged as errors and ignored.
+// The rest is runtime API: add_frame_listener() and the callbacks (any time), send_frame(), SDO requests (they wait for
+// the hub's setup()), send_nmt() and write_od() / read_od() (fail before it) and request_tpdo() (does nothing before
+// it). The hub's setup() runs before most components' setup() and the default on_boot automations.
 //
 // Client-only mode: without a node id (NO_NODE_ID) the hub is no CANopen node, only an SDO client on the bus (plus
 // raw frames). CANopenNode's node part (NMT, heartbeat, EMCY, SDO server) isn't initialised, so it isn't linked either.
 //
 // The implementation is split by feature: canopen.cpp (setup, processing, NMT), driver_can.cpp (CANopenNode's CAN
 // driver, frame reception and transmission), device_info.cpp (identity, device information, SDO server), od.cpp
-// (the object dictionary), node_monitor.cpp (heartbeat consumer), frames.cpp (raw frames, heartbeat / EMCY callbacks),
-// sdo_client.cpp and nmt_master.cpp.
+// (the object dictionary), od_handler.cpp (OD handlers), node_monitor.cpp (heartbeat consumer), frames.cpp (raw
+// frames, heartbeat / EMCY callbacks), sdo_client.cpp, nmt_master.cpp, pdo.cpp and pdo_storage.cpp (0x1010 / 0x1011,
+// optional). canopen_node.h: base of profile components.
 class CANopenComponent : public Component {
  public:
   // CiA 301 node ids are 1..127; 0 is reserved (NMT broadcast), so it can't clash with a real node. It's also
@@ -102,14 +121,22 @@ class CANopenComponent : public Component {
     this->identity_ = {vendor_id, product_code, revision_number, serial_number};
   }
   void set_device_name(const char *name) { this->device_name_ = name; }
+  // codegen counts 0x1009 for hardware_version: a component calling this declares it with request_od(hub, vars=1)
   void set_hardware_version(const char *version) { this->hardware_version_ = version; }
   void set_software_version(const char *version) { this->software_version_ = version; }
 #endif
 
   // --- Object dictionary (od.cpp) ---
-  // Object dictionary for other components: entries are added before setup() only (see above), since CANopenNode
-  // can't add entries after its init. The storage must outlive the component.
+  // Entries and handlers (OdObject) are added before setup() only (see above). The storage must outlive the component.
   ObjectDictionary &get_od() { return this->od_; }
+
+  // --- OD access through the handlers: ObjectDictionary::write() / read() ---
+  OdResult write_od(uint16_t index, uint8_t sub, const void *data, size_t len) {
+    return this->od_.write(index, sub, data, len);
+  }
+  OdResult read_od(uint16_t index, uint8_t sub, void *data, size_t max_len, size_t *len) {
+    return this->od_.read(index, sub, data, max_len, len);
+  }
 
   // --- Node monitoring (node_monitor.cpp) ---
   // events of all monitored nodes: (node_id, event, state)
@@ -126,7 +153,7 @@ class CANopenComponent : public Component {
   NMTState get_node_state(uint8_t node_id);
   bool is_node_online(uint8_t node_id);
 #else
-  // no monitored nodes: without heartbeat_clients the heartbeat consumer isn't built
+  // no monitored nodes: the heartbeat consumer isn't built
   NMTState get_node_state(uint8_t /*node_id*/) { return NMTState::NMT_STATE_UNKNOWN; }
   bool is_node_online(uint8_t /*node_id*/) { return false; }
 #endif
@@ -192,10 +219,47 @@ class CANopenComponent : public Component {
 #ifdef USE_CANOPEN_NMT_MASTER
   // --- NMT master (nmt_master.cpp; with a canopen.nmt action or nmt_master: true) ---
   // NMT command to node_id (0 = all nodes; for our own id or 0 it also applies to us, right away, or after the
-  // processing when called from an automation it runs). False (logged) without node id, for an id above 127, while the
-  // previous command still waits to be sent, for us or all nodes while a command for us waits to be applied, or when
-  // called again from inside its own send (a log handler).
+  // processing when called from an automation it runs). False (logged) before the hub's setup(), without node id, for
+  // an id above 127, while the previous command still waits to be sent, for us or all nodes while a command for us
+  // waits to be applied, or when called again from inside its own send (a log handler).
   bool send_nmt(uint8_t node_id, NMTCommand command);
+#endif
+
+#ifdef USE_CANOPEN_PDO
+  // --- PDOs (pdo.cpp, pdo_storage.cpp) ---
+  // Our own PDOs, on a hub with a node id: canopen.request_pdos() reserves PDO 0..n - 1 of each kind, with their
+  // communication and mapping records (0x1400 / 0x1600 RPDO, 0x1800 / 0x1A00 TPDO, changeable over SDO); configuring
+  // a higher number fails the hub's setup(), PDOs left unconfigured (or without mappings) stay disabled.
+  // COB-IDs are 11-bit IDs outside the ranges CiA 301 restricts; mapped objects need OD_TPDO / OD_RPDO (RPDO data
+  // reaches their handler); transmission types 254 / 255 only (no SYNC); PDOs run only in OPERATIONAL.
+  // False (logged) for an invalid configuration or after setup. A mapping that doesn't match the OD is found at
+  // setup(): CANopenNode disables that PDO, logged as an error. PDO numbers are per hub: configuring one again replaces
+  // it, so components sharing a hub use different numbers.
+  bool configure_tpdo(uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
+                      uint16_t event_timer_ms = 0, uint16_t inhibit_time_100us = 0, uint8_t transmission_type = 254);
+  bool configure_rpdo(uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
+                      uint16_t event_timer_ms = 0, uint8_t transmission_type = 254);
+  // sends TPDO n at the next processing. True means the request is set (a disabled TPDO takes it and sends nothing);
+  // false before setup() or for a TPDO number past the reserved ones.
+  bool request_tpdo(uint8_t n);
+  // sends the TPDO that maps index:sub (an entry with a handler, sub < 32). True means the request flag is set: a frame
+  // goes out only if a TPDO maps the entry; false without TPDOs, before setup() or for another entry. CANopenNode has
+  // one request flag per sub-entry: if several TPDOs map it, only the first one processed is sent.
+  bool request_tpdo(uint16_t index, uint8_t sub);
+  // from codegen, RPDOs first, before any configure_*pdo(): all disabled
+  void set_pdo_table(PdoParams *pdos, uint8_t rpdo_count, uint8_t tpdo_count) {
+    this->pdos_ = pdos;
+    this->rpdo_count_ = rpdo_count;
+    this->tpdo_count_ = tpdo_count;
+    for (size_t i = 0; i < this->pdo_count_(); i++)
+      pdos[i] = PDO_DISABLED;
+  }
+#ifdef USE_CANOPEN_PDO_STORAGE
+  // From codegen (request_pdos(storage=True)): a hash of the hub's id. 0x1010 / 0x1011 "save" stores the PDO
+  // parameters for the next boot, "load" restores the defaults; parameters stored from other defaults or hubs are
+  // ignored.
+  void set_pdo_storage_key(uint32_t key) { this->pdo_fingerprint_ = key; }
+#endif
 #endif
 
  protected:
@@ -223,7 +287,7 @@ class CANopenComponent : public Component {
   void stage_bus_frame_(uint16_t ident, const uint8_t *data, uint8_t len);
 #endif
   // A client-only hub with no request queued or running and no frame waiting to be resent. A node always has work
-  // (heartbeat).
+  // (heartbeat, PDO timers).
   bool idle_() const;
   // CO_process() and our node's own processing: per received frame and in loop()
   void process_node_();
@@ -249,7 +313,7 @@ class CANopenComponent : public Component {
 #ifdef USE_CANOPEN_LOCAL_NODES
   CANopenComponent *next_local_{nullptr};
   FixedRingBuffer<LocalFrame, LOCAL_QUEUE_SIZE> local_queue_;
-  uint16_t local_dropped_{0};  // frames lost on a full local_queue_, logged by deliver_local_()
+  uint16_t local_dropped_{0};  // local and bus frames lost on a full local_queue_, logged by deliver_local_()
   // the current bus frame is already in local_queue_ (staged by the local node whose callback ran first); set and
   // cleared within one frame, since canbus calls all callbacks for a frame before it reads the next
   bool bus_frame_staged_{false};
@@ -264,7 +328,7 @@ class CANopenComponent : public Component {
 
   LazyCallbackManager<void(NMTState)> nmt_state_callback_;
   uint32_t cob_emcy_{0x80};                // 0x1014, CANopenNode adds the node id
-  uint32_t last_us_{0};                    // the node's clock (CO_process())
+  uint32_t last_us_{0};                    // the node's clock (CO_process(), PDOs)
   uint32_t reset_deadline_ms_{0};          // NMT reset node: reboot time, see reset_pending_
   uint32_t dev_type_{0};                   // 0x1000
   const char *device_name_{nullptr};       // 0x1008
@@ -309,13 +373,13 @@ class CANopenComponent : public Component {
   static void push_node_event(void *object, uint8_t node_id, NodeEvent event, NMTState state);
   void dispatch_node_events_();
   // Consumer callbacks run before CANopenNode stores the new state, so they only record the event for after
-  // CO_process(); at most 2 per monitored node per pass.
+  // from CO_process(): at most 2 per monitored node per pass
   struct PendingNodeEvent {
     uint8_t node_id;
     NodeEvent event;
     NMTState state;
   };
-  FixedVector<PendingNodeEvent> pending_node_events_;  // allocated in init_node_monitor_()
+  StaticVector<PendingNodeEvent, 2 * ESPHOME_CANOPEN_HEARTBEAT_CLIENTS> pending_node_events_;
   // 0x1016:1.., (node_id << 16) | timeout_ms
   [[no_unique_address]] SlotList<uint32_t, ESPHOME_CANOPEN_HEARTBEAT_CLIENTS> hb_cons_;
 #endif
@@ -396,6 +460,47 @@ class CANopenComponent : public Component {
   bool sdo_busy_{false};
   bool sdo_abort_pending_{false};
   bool sdo_cancel_pending_{false};  // cancel_sdo() hit the active transfer: process_sdo_() aborts it
+#endif
+
+#ifdef USE_CANOPEN_PDO
+  // --- PDOs (pdo.cpp) ---
+  void add_pdo_od_();
+  void config_pdo_(CO_config_t &cfg);
+  bool init_pdo_();
+  // after init: the enabled PDOs CANopenNode disabled (a mapping that doesn't match the OD)
+  void log_invalid_pdos_();
+  void process_pdo_(uint32_t dt_us);
+  bool configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
+                      uint16_t event_timer_ms, uint16_t inhibit_time_100us, uint8_t transmission_type);
+  // drops TPDO frames still queued for the controller (on leaving OPERATIONAL)
+  void discard_pending_tpdos_();
+  size_t pdo_count_() const { return this->rpdo_count_ + this->tpdo_count_; }
+  bool has_pdos_() const { return this->pdo_count_() > 0; }
+  // RPDOs, then TPDOs
+  PdoParams *pdos_{nullptr};
+  uint8_t rpdo_count_{0};
+  uint8_t tpdo_count_{0};
+  bool pdo_not_reserved_{false};  // configure_*pdo() for a PDO request_pdos() didn't reserve: setup() fails
+#endif
+
+#ifdef USE_CANOPEN_PDO_STORAGE
+  // --- PDO parameter storage, 0x1010 / 0x1011 (pdo_storage.cpp, request_pdos(storage=True)) ---
+  // add_pdo_storage_od_() loads the stored parameters, so it runs before the PDO records are added
+  void add_pdo_storage_od_();
+  bool init_pdo_storage_();
+  void load_pdos_();
+  bool store_pdos_();
+  bool restore_pdo_defaults_();
+  static ODR_t storage_store(CO_storage_entry_t *entry, CO_CANmodule_t *module);
+  static ODR_t storage_restore(CO_storage_entry_t *entry, CO_CANmodule_t *module);
+  CO_storage_t storage_{};
+  CO_storage_entry_t storage_entry_{};
+  // the stored PDO table, and a marker that it is valid (cleared by "load")
+  ESPPreferenceObject pdo_pref_;
+  ESPPreferenceObject pdo_valid_pref_;
+  // set_pdo_storage_key() until setup(), then the preference key and the valid marker's value (never
+  // PDO_STORE_INVALID)
+  uint32_t pdo_fingerprint_{0};
 #endif
 };
 
