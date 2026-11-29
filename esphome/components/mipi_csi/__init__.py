@@ -5,23 +5,33 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import esp32, i2c, logger, network
 from esphome.components.const import CONF_PIXEL_FORMAT
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
+from esphome.components.esp32 import (
+    CONF_EXECUTE_FROM_PSRAM,
+    add_idf_component,
+    add_idf_sdkconfig_option,
+)
 from esphome.components.esp32.const import VARIANT_ESP32P4
 from esphome.components.esp_ldo import DOMAIN as ESP_LDO_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ADVANCED,
     CONF_CHANNEL,
+    CONF_FRAMEWORK,
     CONF_FREQUENCY,
     CONF_I2C_ID,
     CONF_ID,
     CONF_PIN,
+    CONF_PLATFORM,
     CONF_RESET_PIN,
     CONF_RESOLUTION,
     CONF_SENSOR,
+    KEY_ESP32,
     Framework,
 )
 from esphome.core import CORE
 from esphome.core.entity_helpers import setup_entity
+from esphome.final_validate import full_config
 from esphome.types import ConfigType
 
 from .const import (
@@ -166,6 +176,33 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _final_validate(config: ConfigType) -> ConfigType:
+    """With a MIPI-DSI display, require the firmware to run from PSRAM.
+
+    When code runs from flash, mipi_dsi makes the DSI interrupt cache safe, and the DW-GDMA
+    driver it shares with the camera then only starts the camera if the CSI interrupt is cache
+    safe too. That interrupt runs during flash writes and hangs the chip on an OTA update.
+    Code running from PSRAM needs neither interrupt to be cache safe.
+    """
+    global_config = full_config.get()
+    has_dsi_display = any(
+        display.get(CONF_PLATFORM) == "mipi_dsi"
+        for display in global_config.get(DISPLAY_DOMAIN, [])
+    )
+    advanced = (
+        global_config.get(KEY_ESP32, {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
+    )
+    if has_dsi_display and not advanced.get(CONF_EXECUTE_FROM_PSRAM, False):
+        raise cv.Invalid(
+            "A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM. "
+            "Set 'execute_from_psram: true' under 'esp32: framework: advanced:'"
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
         CONF_ON_STREAM_START,
@@ -267,7 +304,5 @@ def _add_idf_config(config: ConfigType) -> None:
         # Without its spare buffer the driver writes the next frame over the one being encoded
         "CONFIG_ESP_VIDEO_DISABLE_MIPI_CSI_DRIVER_BACKUP_BUFFER": False,
         "CONFIG_VFS_SUPPORT_IO": True,  # /dev/videoN
-        # With mipi_dsi (ISR cache safe GDMA) the CSI controller must be in internal RAM
-        "CONFIG_CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE": True,
     }.items():
         add_idf_sdkconfig_option(option, value)
