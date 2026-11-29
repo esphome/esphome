@@ -47,15 +47,18 @@ MODE_SCHEMA = select.select_schema(DucoSelect).extend(cv.polling_component_schem
 
 CONFIG_SCHEMA = cv.Any(
     MODE_SCHEMA.extend(DUCO_COMPONENT_SCHEMA),
-    DUCO_COMPONENT_SCHEMA.extend(
-        {
-            cv.Optional(CONF_BYPASS): select.select_schema(
-                DucoBypassControl, entity_category=ENTITY_CATEGORY_CONFIG
-            ).extend(cv.polling_component_schema("60s")),
-            cv.Optional(CONF_ADAPTIVE_BYPASS): select.select_schema(
-                DucoAdaptiveBypassControl, entity_category=ENTITY_CATEGORY_CONFIG
-            ).extend(cv.polling_component_schema("60s")),
-        }
+    cv.All(
+        DUCO_COMPONENT_SCHEMA.extend(
+            {
+                cv.Optional(CONF_BYPASS): select.select_schema(
+                    DucoBypassControl, entity_category=ENTITY_CATEGORY_CONFIG
+                ).extend(cv.polling_component_schema("60s")),
+                cv.Optional(CONF_ADAPTIVE_BYPASS): select.select_schema(
+                    DucoAdaptiveBypassControl, entity_category=ENTITY_CATEGORY_CONFIG
+                ).extend(cv.polling_component_schema("60s")),
+            }
+        ),
+        cv.has_at_least_one_key(CONF_BYPASS, CONF_ADAPTIVE_BYPASS),
     ),
 )
 
