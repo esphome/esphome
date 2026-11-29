@@ -63,7 +63,10 @@ def test_codegen(
     ) in main_cpp
     # SDO block transfer: the CANopenNode configuration and the define for dump_config()
     assert "-DCO_CONFIG_SDO_SRV=0x06" in CORE.build_flags
-    assert "-DCO_CONFIG_SDO_SRV_BUFFER_SIZE=900" in CORE.build_flags
+    # the buffer is CANopenNode's default for the block size
+    assert not any(
+        f.startswith("-DCO_CONFIG_SDO_SRV_BUFFER_SIZE") for f in CORE.build_flags
+    )
     assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
     assert "-DCO_CONFIG_CRC16=0x03" in CORE.build_flags  # enabled, ours
     defines = {d.name: str(d.value) for d in CORE.defines}
