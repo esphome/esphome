@@ -20,6 +20,21 @@ bool ZephyrPreferenceBackend::save(const uint8_t *data, size_t len) {
   return true;
 }
 
+int ZephyrPreferenceBackend::export_to(int (*cb)(const char *name, const void *value, size_t val_len)) {
+  char name[KEY_BUFFER_SIZE];
+  this->format_key(name, sizeof(name));
+  int err = cb(name, this->data.data(), this->data.size());
+  if (err) {
+    ESP_LOGE(TAG, "Cannot save setting %s, err %d", name, err);
+  } else {
+    ESP_LOGV(TAG, "save in flash, name %s, len %zu", name, this->data.size());
+  }
+  return err;
+}
+
+// Like the global export: empty data (nothing stored, or an empty save) deletes the setting
+bool ZephyrPreferenceBackend::sync() { return this->export_to(settings_save_one) == 0; }
+
 bool ZephyrPreferenceBackend::load(uint8_t *data, size_t len) {
   if (len != this->data.size()) {
     char key_buf[KEY_BUFFER_SIZE];
@@ -137,17 +152,9 @@ int ZephyrPreferences::load_setting(const char *name, size_t len, settings_read_
 int ZephyrPreferences::export_settings(int (*cb)(const char *name, const void *value, size_t val_len)) {
   int first_err = 0;
   for (auto *backend : get_preferences()->backends_) {
-    char name[KEY_BUFFER_SIZE];
-    backend->format_key(name, sizeof(name));
-    int err = cb(name, backend->data.data(), backend->data.size());
-    if (err) {
-      ESP_LOGE(TAG, "Cannot save setting %s, err %d", name, err);
-      if (first_err == 0) {
-        first_err = err;
-      }
-      continue;
-    }
-    ESP_LOGV(TAG, "save in flash, name %s, len %zu", name, backend->data.size());
+    int err = backend->export_to(cb);
+    if (err && first_err == 0)
+      first_err = err;
   }
   return first_err;
 }
