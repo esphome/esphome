@@ -311,6 +311,9 @@ canbus::Error MCP2515::send_message(struct canbus::CanFrame *frame) {
   // highest-numbered one (datasheet 3.2), not the oldest. A frame loaded behind waiting ones gets a lower TXP than all
   // of them, so frames leave in the order they were sent. Once a waiting frame has the lowest TXP (0), the next one is
   // refused until the waiting frames are sent.
+  // This trades buffer depth for order: at most four frames in a row before the buffers must drain, so a sender can get
+  // ERROR_ALLTXBUSY with buffers free, and one faster than the bus gets it more often than before. A refused frame is
+  // the caller's to resend (canbus.send doesn't retry; the bus may idle until the next frame is loaded).
   int free_buffer = -1;
   uint8_t priority = TXB_TXP;  // the highest: no frame waiting
   for (int i = 0; i < N_TXBUFFERS; i++) {
