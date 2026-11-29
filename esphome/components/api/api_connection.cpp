@@ -2286,7 +2286,9 @@ void APIConnection::on_execute_service_request(const ExecuteServiceRequest &msg)
   }
   bool found = false;
   uint32_t action_call_id = 0;
+  bool return_response = false;
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
+  return_response = msg.return_response;
   // Register the call and get a unique server-generated action_call_id
   // This avoids collisions when multiple clients use the same call_id
   if (msg.call_id != 0) {
@@ -2294,7 +2296,9 @@ void APIConnection::on_execute_service_request(const ExecuteServiceRequest &msg)
   }
 #endif
   for (auto *service : this->parent_->get_user_services()) {
-    if (service->execute_service(msg, action_call_id)) {
+    if (service->get_key() != msg.key)
+      continue;
+    if (service->execute_service(msg, action_call_id, return_response)) {
       found = true;
     }
   }
