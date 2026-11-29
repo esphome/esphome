@@ -34,9 +34,8 @@ def _completed(stdout: str = "", returncode: int = 0) -> subprocess.CompletedPro
 
 def test_cpp_command_is_zephyrs() -> None:
     """As zephyr_dt_preprocess(): folders as -isystem, sources as -include."""
-    assert _cpp_command(
-        "cpp", ["/a", "/b"], [Path("/x.dts"), Path("/y.overlay")], Path("/e.c")
-    ) == [
+    dts, overlay, empty = Path("/x.dts"), Path("/y.overlay"), Path("/e.c")
+    assert _cpp_command("cpp", ["/a", "/b"], [dts, overlay], empty) == [
         "cpp",
         "-x",
         "assembler-with-cpp",
@@ -46,13 +45,13 @@ def test_cpp_command_is_zephyrs() -> None:
         "-isystem",
         "/b",
         "-include",
-        "/x.dts",
+        str(dts),
         "-include",
-        "/y.overlay",
+        str(overlay),
         "-undef",
         "-D__DTS__",
         "-E",
-        "/e.c",
+        str(empty),
     ]
 
 
