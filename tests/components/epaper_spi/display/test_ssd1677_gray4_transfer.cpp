@@ -22,12 +22,16 @@ class TestableSSD1677Gray4 : public EPaperSSD1677Gray4 {
   void install_with_partials(spi::SPIDelegate *delegate) {
     this->install(delegate);
     this->set_full_update_every(5);
-    this->init_comparison_frame_();
+    this->init_previous_frame_();
     ASSERT_TRUE(this->sent_.is_valid());
   }
 
   /// What the base class would decide; 0 means the next push is a full one.
-  void set_update_count(uint8_t count) { this->update_count_ = count; }
+  void set_update_count(uint8_t count) {
+    this->update_count_ = count;
+    this->partial_ = count != 0;
+    this->sent_valid_ = this->sent_.is_valid();
+  }
 
   /// Pretend only this rectangle changed.
   void set_dirty(uint16_t x_low, uint16_t y_low, uint16_t x_high, uint16_t y_high) {
@@ -45,7 +49,26 @@ class TestableSSD1677Gray4 : public EPaperSSD1677Gray4 {
     return calls;
   }
 
+  bool has_comparison_frame() const { return this->sent_.is_valid(); }
+
+  /// A partial update decided before the comparison frame holds a whole frame.
+  void start_partial_without_previous_frame() {
+    this->update_count_ = 1;
+    this->partial_ = true;
+    this->sent_valid_ = false;
+    this->sent_count_ = 0;
+  }
+
+  /// Run the state machine from TRANSFER_DATA through REFRESH_SCREEN.
+  void run_transfer_and_refresh() {
+    this->state_ = EPaperState::TRANSFER_DATA;
+    while (this->state_ != EPaperState::POWER_OFF)
+      this->process_state_();
+    this->high_frequency_loop_.stop();
+  }
+
   using EPaperSSD1677Gray4::refresh_screen;
+  using EPaperSSD1677Gray4::reset;
   using EPaperSSD1677Gray4::transfer_data;
 
   RecordingPin dc;
@@ -170,6 +193,44 @@ TEST(EPaperSSD1677Gray4, FullPushRecordsTheHighBitsForTheNextPartial) {
   display.set_update_count(1);
   display.run_push();
   EXPECT_EQ(bus.data[0x26], (Bytes{0x33})) << "comparison frame is not the high bits";
+  EXPECT_EQ(bus.data[0x24], (Bytes{0x33}));
+}
+
+/// Partial updates turned on after setup, as a switch calling set_full_update_every() does, get a
+/// comparison frame at the next reset, so the partial updates after the next full one are
+/// black-and-white partials rather than four-level refreshes.
+/// A partial update without a whole previous frame sends four-level data and uses the four-level refresh.
+TEST(EPaperSSD1677Gray4, PartialWithoutPreviousFrameRefreshesInFourLevels) {
+  TestableSSD1677Gray4 display(8, 1);
+  RecordingDelegate bus(&display.dc);
+  display.install(&bus);
+  display.set_full_update_every(5);
+  display.start_partial_without_previous_frame();
+  EXPECT_TRUE(display.reset());
+  ASSERT_TRUE(display.has_comparison_frame());
+
+  draw_row(display, 0, {0, 1, 2, 3, 0, 1, 2, 3});
+  display.run_transfer_and_refresh();
+  EXPECT_EQ(bus.data[0x22], (Bytes{0xD7}));
+}
+
+TEST(EPaperSSD1677Gray4, PartialUpdatesTurnedOnAfterSetupGetAComparisonFrame) {
+  TestableSSD1677Gray4 display(8, 1);
+  RecordingDelegate bus(&display.dc);
+  display.install(&bus);
+  ASSERT_FALSE(display.has_comparison_frame());
+
+  display.set_full_update_every(5);
+  display.set_update_count(0);
+  EXPECT_TRUE(display.reset());
+  EXPECT_TRUE(display.has_comparison_frame());
+
+  draw_row(display, 0, {0, 1, 2, 3, 0, 1, 2, 3});
+  display.run_push();
+  bus.clear();
+  display.set_update_count(1);
+  display.run_push();
+  EXPECT_EQ(bus.data[0x26], (Bytes{0x33})) << "partial update is not black-and-white";
   EXPECT_EQ(bus.data[0x24], (Bytes{0x33}));
 }
 

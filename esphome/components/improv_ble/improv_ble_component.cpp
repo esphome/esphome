@@ -45,10 +45,18 @@ static constexpr uint8_t IMPROV_PROTOCOL_ID_2 = 0x46;  // 'I' << 1 | 'M' >> 7
 
 ImprovBLEComponent::ImprovBLEComponent() { global_improv_component = this; }
 
+static bool provisioning_closed() {
+#ifdef USE_PROVISIONING
+  return provisioning::global_provisioning_manager != nullptr && provisioning::global_provisioning_manager->closed();
+#else
+  return false;
+#endif
+}
+
 void ImprovBLEComponent::setup() {
 #ifdef USE_BINARY_SENSOR
-  if (this->authorizer_ != nullptr) {
-    this->authorizer_->add_on_state_callback([this](bool state) {
+  if (this->authorizer_binary_sensor_ != nullptr) {
+    this->authorizer_binary_sensor_->add_on_state_callback([this](bool state) {
       if (state) {
         this->authorized_start_ = millis();
         this->identify_start_ = 0;
@@ -110,14 +118,20 @@ void ImprovBLEComponent::setup_characteristics() {
 }
 
 void ImprovBLEComponent::loop() {
+  // A Wi-Fi attempt outlives the BLE session that started it
+  this->save_connecting_sta_();
   if (!global_ble_server->is_running()) {
     if (this->state_ != improv::STATE_STOPPED) {
+      this->cancel_timeout(STOP_SERVICE_TIMEOUT_ID);
+      // Offered again after ble.enable, like the service the server restarts, unless stop() cleared its flag
+      this->should_start_ = this->service_->should_start();
       this->state_ = improv::STATE_STOPPED;
 #ifdef USE_IMPROV_BLE_STATE_CALLBACK
       this->state_callback_.call(this->state_, this->error_state_);
 #endif
+      this->release_advertising_();
     }
-    this->release_advertising_();
+    // Also drops a partial command left from a session that stop() ended
     this->incoming_data_.clear();
     return;
   }
@@ -164,7 +178,7 @@ void ImprovBLEComponent::loop() {
       break;
     case improv::STATE_AWAITING_AUTHORIZATION: {
 #ifdef USE_BINARY_SENSOR
-      if (this->authorizer_ == nullptr ||
+      if (this->authorizer_binary_sensor_ == nullptr ||
           (this->authorized_start_ != 0 && ((now - this->authorized_start_) < this->authorized_duration_))) {
         this->set_state_(improv::STATE_AUTHORIZED);
       } else {
@@ -179,7 +193,7 @@ void ImprovBLEComponent::loop() {
     }
     case improv::STATE_AUTHORIZED: {
 #ifdef USE_BINARY_SENSOR
-      if (this->authorizer_ != nullptr && now - this->authorized_start_ > this->authorized_duration_) {
+      if (this->authorizer_binary_sensor_ != nullptr && now - this->authorized_start_ > this->authorized_duration_) {
         ESP_LOGD(TAG, "Authorization timeout");
         this->set_state_(improv::STATE_AWAITING_AUTHORIZATION);
         return;
@@ -308,14 +322,12 @@ void ImprovBLEComponent::start() {
   if (this->should_start_ || this->state_ != improv::STATE_STOPPED)
     return;
 
-#ifdef USE_PROVISIONING
   // Don't (re)start advertising once the provisioning window has closed - e.g. when
   // wifi tries to restart Improv after the window expired at runtime.
-  if (provisioning::global_provisioning_manager != nullptr && provisioning::global_provisioning_manager->closed()) {
+  if (provisioning_closed()) {
     ESP_LOGD(TAG, "Provisioning window closed; not starting Improv");
     return;
   }
-#endif
 
   ESP_LOGD(TAG, "Setting Improv to start");
   this->should_start_ = true;
@@ -324,12 +336,15 @@ void ImprovBLEComponent::start() {
 
 void ImprovBLEComponent::stop() {
   this->should_start_ = false;
+  // Also keeps the server from starting the service again after ble.enable
+  if (this->service_ != nullptr)
+    this->service_->set_should_start(false);
+  if (this->state_ == improv::STATE_STOPPED)
+    return;
   // Wait before stopping the service to ensure all BLE clients see the state change.
   // This prevents clients from repeatedly reconnecting and wasting resources by allowing
   // them to observe that the device is provisioned before the service disappears.
   this->set_timeout(STOP_SERVICE_TIMEOUT_ID, STOP_ADVERTISING_DELAY, [this] {
-    if (this->state_ == improv::STATE_STOPPED || this->service_ == nullptr)
-      return;
     // Release first so removing the service UUID does not restart advertising on the way out
     this->release_advertising_();
     this->service_->stop();
@@ -342,7 +357,7 @@ float ImprovBLEComponent::get_setup_priority() const { return setup_priority::AF
 void ImprovBLEComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Improv BLE:");
 #ifdef USE_BINARY_SENSOR
-  LOG_BINARY_SENSOR("  ", "Authorizer", this->authorizer_);
+  LOG_BINARY_SENSOR("  ", "Authorizer", this->authorizer_binary_sensor_);
 #endif
 #ifdef USE_OUTPUT
   ESP_LOGCONFIG(TAG, "  Status Indicator: '%s'", YESNO(this->status_indicator_ != nullptr));
@@ -372,15 +387,12 @@ void ImprovBLEComponent::process_incoming_data_() {
           this->incoming_data_.clear();
           return;
         }
-#ifdef USE_PROVISIONING
-        if (provisioning::global_provisioning_manager != nullptr &&
-            provisioning::global_provisioning_manager->closed()) {
+        if (provisioning_closed()) {
           ESP_LOGW(TAG, "Provisioning window closed; refusing settings");
           this->set_error_(improv::ERROR_NOT_AUTHORIZED);
           this->incoming_data_.clear();
           return;
         }
-#endif
         if (wifi::global_wifi_component->is_disabled()) {
           // Wi-Fi is disabled, so we can't provision. Respond immediately
           // instead of letting the client wait out its provisioning timeout.
@@ -422,10 +434,14 @@ void ImprovBLEComponent::process_incoming_data_() {
 }
 
 void ImprovBLEComponent::on_wifi_connect_timeout_() {
+  // Once BLE ended the session, Wi-Fi keeps trying these credentials, so they stay pending until it connects
+  if (this->state_ != improv::STATE_PROVISIONING)
+    return;
+  this->connecting_sta_ = {};
   this->set_error_(improv::ERROR_UNABLE_TO_CONNECT);
   this->set_state_(improv::STATE_AUTHORIZED);
 #ifdef USE_BINARY_SENSOR
-  if (this->authorizer_ != nullptr)
+  if (this->authorizer_binary_sensor_ != nullptr)
     this->authorized_start_ = millis();
 #endif
   ESP_LOGW(TAG, "Timed out while connecting to Wi-Fi network");
@@ -433,13 +449,12 @@ void ImprovBLEComponent::on_wifi_connect_timeout_() {
 }
 
 void ImprovBLEComponent::check_wifi_connection_() {
-  if (!wifi::global_wifi_component->is_connected()) {
+  // Also waits for save_connecting_sta_(), which skips a pass while the joined SSID still reads empty
+  if (!wifi::global_wifi_component->is_connected() || !this->connecting_sta_.get_ssid().empty()) {
     return;
   }
 
   if (this->state_ == improv::STATE_PROVISIONING) {
-    wifi::global_wifi_component->save_wifi_sta(this->connecting_sta_.get_ssid(), this->connecting_sta_.get_password());
-    this->connecting_sta_ = {};
     this->cancel_timeout(WIFI_CONNECT_TIMEOUT_ID);
 
     // Build the URL list directly into a stack buffer with no heap allocation
@@ -457,15 +472,7 @@ void ImprovBLEComponent::check_wifi_connection_() {
 #ifdef USE_WEBSERVER
     for (auto &ip : wifi::global_wifi_component->wifi_sta_ip_addresses()) {
       if (ip.is_ip4()) {
-        char ip_buf[network::IP_ADDRESS_BUFFER_SIZE];
-        ip.str_to(ip_buf);
-        // "http://" (7) + IP (40) + ":" (1) + port (5) + null (1) = 54
-        char webserver_url[7 + network::IP_ADDRESS_BUFFER_SIZE + 1 + 5 + 1];
-        size_t len =
-            buf_append_printf(webserver_url, sizeof(webserver_url), 0, "http://%s:%u", ip_buf, USE_WEBSERVER_PORT);
-        if (!builder.add_string(webserver_url, len)) {
-          ESP_LOGW(TAG, "Response full; URL dropped");
-        }
+        this->add_webserver_url_(builder, ip);
         break;
       }
     }
@@ -477,6 +484,20 @@ void ImprovBLEComponent::check_wifi_connection_() {
 
   this->set_state_(improv::STATE_PROVISIONED);
   this->stop();
+}
+
+void ImprovBLEComponent::save_connecting_sta_() {
+  if (this->connecting_sta_.get_ssid().empty() || !wifi::global_wifi_component->is_connected())
+    return;
+  std::array<char, wifi::SSID_BUFFER_SIZE> ssid;
+  const char *joined = wifi::global_wifi_component->wifi_ssid_to(ssid);
+  // Empty while a disconnect is still on its way; check again on the next pass
+  if (joined[0] == '\0')
+    return;
+  // Only for the network Improv asked for: the captive portal may have set another one since
+  if (this->connecting_sta_.get_ssid() == joined)
+    wifi::global_wifi_component->save_wifi_sta(this->connecting_sta_.get_ssid(), this->connecting_sta_.get_password());
+  this->connecting_sta_ = {};
 }
 
 void ImprovBLEComponent::advertise_service_data_() {
@@ -527,6 +548,8 @@ void ImprovBLEComponent::request_advertising_() {
   if (this->advertising_requested_)
     return;
   this->advertising_requested_ = true;
+  // Passive scanners only see the advertising packet
+  esp32_ble::global_ble->advertising_set_priority_uuid(ESPBTUUID::from_raw(improv::SERVICE_UUID));
   esp32_ble::global_ble->advertising_start();
 }
 
@@ -534,13 +557,14 @@ void ImprovBLEComponent::release_advertising_() {
   if (!this->advertising_requested_)
     return;
   this->advertising_requested_ = false;
+  esp32_ble::global_ble->advertising_clear_priority_uuid();
   esp32_ble::global_ble->advertising_stop();
 }
 
 improv::State ImprovBLEComponent::get_initial_state_() const {
 #ifdef USE_BINARY_SENSOR
   // If we have an authorizer, start in awaiting authorization state
-  return this->authorizer_ == nullptr ? improv::STATE_AUTHORIZED : improv::STATE_AWAITING_AUTHORIZATION;
+  return this->authorizer_binary_sensor_ == nullptr ? improv::STATE_AUTHORIZED : improv::STATE_AWAITING_AUTHORIZATION;
 #else
   // No binary_sensor support = no authorizer possible, start as authorized
   return improv::STATE_AUTHORIZED;

@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import socket
+from esphome.components import network, socket
 from esphome.components.light.effects import register_addressable_effect
 from esphome.components.light.types import AddressableLightEffect
 import esphome.config_validation as cv
@@ -8,6 +8,7 @@ from esphome.core import ID
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
+CODEOWNERS = ["@docteurzoidberg"]
 AUTO_LOAD = ["socket"]
 DEPENDENCIES = ["network"]
 DOMAIN = "e131"
@@ -18,16 +19,15 @@ E131AddressableLightEffect = e131_ns.class_(
 )
 E131Component = e131_ns.class_("E131Component", cg.Component)
 
-METHODS = {"UNICAST": e131_ns.E131_UNICAST, "MULTICAST": e131_ns.E131_MULTICAST}
+E131ListenMethod = e131_ns.enum("E131ListenMethod")
+METHODS = E131ListenMethod.options("UNICAST", "MULTICAST", prefix="E131_")
 
-CHANNELS = {
-    "MONO": e131_ns.E131_MONO,
-    "RGB": e131_ns.E131_RGB,
-    "RGBW": e131_ns.E131_RGBW,
-}
+E131LightChannels = e131_ns.enum("E131LightChannels")
+CHANNELS = E131LightChannels.options("MONO", "RGB", "RGBW", prefix="E131_")
 
 CONF_UNIVERSE = "universe"
 CONF_E131_ID = "e131_id"
+CONF_ARBITRATE_SOURCES = "arbitrate_sources"
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -36,8 +36,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_METHOD, default="MULTICAST"): cv.one_of(
                 *METHODS, upper=True
             ),
+            cv.Optional(CONF_ARBITRATE_SOURCES, default=False): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
+    network.require_ipv4("e131"),
     socket.consume_sockets(1, "e131", socket.SocketType.UDP),
 )
 
@@ -46,6 +48,8 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_method(METHODS[config[CONF_METHOD]]))
+    if config[CONF_ARBITRATE_SOURCES]:
+        cg.add_define("USE_E131_ARBITRATION")
 
 
 @register_addressable_effect(
