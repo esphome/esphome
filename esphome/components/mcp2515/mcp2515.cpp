@@ -1,4 +1,6 @@
 #include "mcp2515.h"
+
+#include <cstring>
 #include "esphome/core/log.h"
 
 namespace esphome::mcp2515 {
@@ -116,6 +118,8 @@ uint8_t MCP2515::read_register_(const REGISTER reg) { return this->read_register
 
 // The address pointer auto-increments
 void MCP2515::read_registers_(const REGISTER reg, uint8_t values[], const uint8_t n) {
+  // Arduino's read_array clocks the buffer out on MOSI; clear it so zeros go out as before
+  memset(values, 0, n);
   this->read_registers({INSTRUCTION_READ, reg}, values, n);
 }
 
