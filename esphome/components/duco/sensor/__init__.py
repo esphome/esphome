@@ -18,6 +18,7 @@ from esphome.const import (
 from esphome.types import ConfigType
 
 from .. import (
+    BOX_NODE,
     CONF_DUCO_ID,
     DUCO_COMPONENT_SCHEMA,
     DucoDevice,
@@ -41,8 +42,6 @@ CONF_TIME_REMAINING = "time_remaining"
 
 DucoSensor = duco_ns.class_("DucoSensor", DucoDevice, sensor.Sensor)
 DucoReading = duco_ns.enum("DucoReading", is_class=True)
-
-BOX_NODE = 1
 
 
 def _schema(update_interval: str = "60s", **kwargs) -> cv.Schema:

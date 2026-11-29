@@ -10,6 +10,9 @@ DEPENDENCIES = ["uart"]
 DOMAIN = "duco"
 MULTI_CONF = True
 
+# The ventilation box's own node address
+BOX_NODE = 1
+
 CONF_DISABLE_CRC = "disable_crc"
 CONF_DUCO_ID = "duco_id"
 

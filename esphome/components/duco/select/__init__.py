@@ -5,6 +5,7 @@ from esphome.const import CONF_ADDRESS, CONF_MODE
 from esphome.types import ConfigType
 
 from .. import (
+    BOX_NODE,
     CONF_DUCO_ID,
     DUCO_COMPONENT_SCHEMA,
     DucoDevice,
@@ -37,7 +38,7 @@ DucoSelect = duco_ns.class_("DucoSelect", DucoDevice, select.Select)
 
 MODE_SCHEMA = (
     select.select_schema(DucoSelect)
-    .extend({cv.Optional(CONF_ADDRESS, default=1): cv.int_range(1, 68)})
+    .extend({cv.Optional(CONF_ADDRESS, default=BOX_NODE): cv.int_range(1, 68)})
     .extend(cv.polling_component_schema("3s"))
 )
 CONFIG_SCHEMA = cv.Any(
