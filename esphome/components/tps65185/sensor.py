@@ -1,9 +1,10 @@
 import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import CONF_TPS65185_ID, TPS65185, tps65185_ns
+from . import CONF_TPS65185_ID, DOMAIN, TPS65185, tps65185_ns
 
 DEPENDENCIES = ["tps65185"]
 
@@ -20,6 +21,13 @@ CONFIG_SCHEMA = (
     )
     .extend({cv.GenerateID(CONF_TPS65185_ID): cv.use_id(TPS65185)})
     .extend(cv.polling_component_schema("60s"))
+)
+
+FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
+    domain=sensor.DOMAIN,
+    platform=DOMAIN,
+    keys=(CONF_TPS65185_ID,),
+    message="Only one TPS65185 sensor platform entry is allowed per hub",
 )
 
 

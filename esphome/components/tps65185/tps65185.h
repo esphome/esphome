@@ -14,10 +14,11 @@ namespace esphome::tps65185 {
 
 // What a display driver sees of the panel supply
 enum class PowerState : uint8_t {
+  // Power is not requested; the rails may still be discharging for up to 100 ms
   POWER_STATE_OFF,
   POWER_STATE_STARTING,
   POWER_STATE_GOOD,
-  // The last power-up timed out; cleared by the next request_power(true)
+  // The last power-up failed, or the chip did not answer at setup; cleared by the next request_power(true)
   POWER_STATE_FAILED,
 };
 
@@ -42,7 +43,7 @@ class TPS65185 final : public Component, public i2c::I2CDevice {
       : wakeup_pin_(wakeup_pin), pwrup_pin_(pwrup_pin), vcom_ctrl_pin_(vcom_ctrl_pin), vcom_(vcom) {}
   void set_power_good_pin(GPIOPin *pin) { this->power_good_pin_ = pin; }
 #ifdef USE_TPS65185_TEMPERATURE
-  void set_temperature_sensor(sensor::Sensor *sensor) { this->temperature_sensor_ = sensor; }
+  SUB_SENSOR(temperature)
   // Starts a thermistor reading, waking the chip if it is asleep
   void request_temperature();
 #endif
@@ -61,17 +62,16 @@ class TPS65185 final : public Component, public i2c::I2CDevice {
   void power_down_();
   void power_fault_();
   void sleep_();
+  void start_work_();
   // True while a thermistor conversion holds the chip awake
   bool handle_temperature_(uint32_t now);
+  // Ends a pending thermistor reading with NAN
+  void fail_temperature_();
 
   GPIOPin *wakeup_pin_;
   GPIOPin *pwrup_pin_;
   GPIOPin *vcom_ctrl_pin_;
   GPIOPin *power_good_pin_{nullptr};
-#ifdef USE_TPS65185_TEMPERATURE
-  sensor::Sensor *temperature_sensor_{nullptr};
-#endif
-  HighFrequencyLoopRequester high_freq_;
   uint32_t state_start_{0};
   uint16_t vcom_;  // magnitude in 10 mV steps
   uint8_t revision_{0};
@@ -79,6 +79,7 @@ class TPS65185 final : public Component, public i2c::I2CDevice {
   TemperatureRead temperature_read_{TemperatureRead::TEMPERATURE_READ_NONE};
   bool power_requested_{false};
   bool power_failed_{false};
+  HighFrequencyLoopRequester high_freq_;
 };
 
 #ifdef USE_TPS65185_TEMPERATURE

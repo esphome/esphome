@@ -2,7 +2,7 @@ from esphome import pins
 import esphome.codegen as cg
 from esphome.components import i2c
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_WAKEUP_PIN
+from esphome.const import CONF_WAKEUP_PIN
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@clydebarrow"]
@@ -37,13 +37,11 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await i2c.new_i2c_component(
+        config,
         await cg.gpio_pin_expression(config[CONF_WAKEUP_PIN]),
         await cg.gpio_pin_expression(config[CONF_PWRUP_PIN]),
         await cg.gpio_pin_expression(config[CONF_VCOM_CTRL_PIN]),
         round(abs(config[CONF_VCOM]) * 100),
     )
-    await cg.register_component(var, config)
-    await i2c.register_i2c_device(var, config)
     await cg.add_pin(var.set_power_good_pin, config.get(CONF_POWER_GOOD_PIN))
