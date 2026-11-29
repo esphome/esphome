@@ -76,7 +76,7 @@ static IRAM_ATTR esp_err_t light_sleep_enter_cb(int64_t, void *) {
   for (ISRFuncArg *func_arg = wakeup_args; func_arg != nullptr; func_arg = func_arg->next) {
     if (func_arg->wake_level == func_arg->level)
       continue;
-    esp_err_t ret = apply_ext1(func_arg->pin, func_arg->level);
+    esp_err_t ret = apply_ext1(static_cast<gpio_num_t>(func_arg->pin), func_arg->level);
     if (ret != ESP_OK) {
       portEXIT_CRITICAL(&wakeup_args_mux);
       return ret;
@@ -102,21 +102,6 @@ static void register_sleep_callback() {
     sleep_callback_registered = true;
 }
 
-static void unregister_sleep_callback() {
-  if (!sleep_callback_registered || wakeup_args != nullptr)
-    return;
-  static esp_pm_sleep_cbs_register_config_t cbs_conf = {
-      .enter_cb = &light_sleep_enter_cb,
-      .exit_cb = nullptr,
-      .enter_cb_user_arg = nullptr,
-      .exit_cb_user_arg = nullptr,
-      .enter_cb_prior = 1,
-      .exit_cb_prior = 0,
-  };
-  if (esp_pm_light_sleep_unregister_cbs(&cbs_conf) == ESP_OK)
-    sleep_callback_registered = false;
-}
-
 static void link_wakeup_arg(ISRFuncArg *func_arg) {
   portENTER_CRITICAL(&wakeup_args_mux);
   ISRFuncArg **current = &wakeup_args;
@@ -140,7 +125,6 @@ static void unlink_wakeup_arg(ISRFuncArg *func_arg) {
     func_arg->next = nullptr;
   }
   portEXIT_CRITICAL(&wakeup_args_mux);
-  unregister_sleep_callback();
 }
 
 void ESP32InternalGPIOPin::enable_wakeup_(gpio_int_type_t type) const {
@@ -149,6 +133,12 @@ void ESP32InternalGPIOPin::enable_wakeup_(gpio_int_type_t type) const {
   this->wake_enabled_ = true;
   esp_sleep_enable_ext1_wakeup_io(1ULL << pin,
                                   type == GPIO_INTR_HIGH_LEVEL ? ESP_EXT1_WAKEUP_ANY_HIGH : ESP_EXT1_WAKEUP_ANY_LOW);
+}
+
+void ESP32InternalGPIOPin::disable_wakeup_() const {
+  esp_sleep_disable_ext1_wakeup_io(1ULL << this->get_pin_num());
+  ext1_armed_mask[this->get_pin_num() >> 5] &= ~(1U << (this->get_pin_num() & 0x1F));
+  this->wake_enabled_ = false;
 }
 
 static bool can_wake(gpio_num_t pin) { return esp_sleep_is_valid_wakeup_gpio(pin); }
@@ -169,7 +159,6 @@ void disable_gpio_wakeups() {
   portENTER_CRITICAL(&wakeup_args_mux);
   wakeup_args = nullptr;
   portEXIT_CRITICAL(&wakeup_args_mux);
-  unregister_sleep_callback();
   const uint64_t armed_mask = ext1_armed_mask[0] | (static_cast<uint64_t>(ext1_armed_mask[1]) << 32);
   if (armed_mask > 0)  // calling with 0 would disable all pins
     esp_sleep_disable_ext1_wakeup_io(armed_mask);
@@ -179,6 +168,8 @@ void disable_gpio_wakeups() {
     if (GPIO_IS_VALID_GPIO(pin))
       gpio_wakeup_disable(static_cast<gpio_num_t>(pin));
   }
+  // logs an error if non was active
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
 #endif
 }
 #endif
@@ -232,8 +223,8 @@ static void IRAM_ATTR arm_opposite(const ISRFuncArg *arg, bool level) {
 static void IRAM_ATTR gpio_intr(void *arg) {
   // emulate edge interrupt
   auto *func_arg = reinterpret_cast<ISRFuncArg *>(arg);
-  gpio_num_t pin = func_arg->pin;
-  gpio_int_type_t type = func_arg->type;
+  gpio_num_t pin = static_cast<gpio_num_t>(func_arg->pin);
+  gpio_int_type_t type = static_cast<gpio_int_type_t>(func_arg->type);
   bool level = gpio_hal_get_level(&GPIO_HAL, pin);
   arm_opposite(func_arg, level);
   bool changed = true;
@@ -305,9 +296,7 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
   if (func_args != nullptr) {
     unlink_wakeup_arg(func_args);
-    esp_sleep_disable_ext1_wakeup_io(1ULL << this->get_pin_num());
-    ext1_armed_mask[this->get_pin_num() >> 5] &= ~(1U << (this->get_pin_num() & 0x1F));
-    this->wake_enabled_ = false;
+    this->disable_wakeup_();
   }
 #endif
 
@@ -339,11 +328,14 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
     link_wakeup_arg(func_args);
     if (!sleep_callback_registered) {
       // callback registration failed, fallback
-      ESP_LOGW(TAG, "sleep callback registration failed; interrupts may be missed in light sleep for GPIO%u",
+      ESP_LOGW(TAG,
+               "sleep callback registration failed; peripheral power down is disabled and interrupts may be missed in "
+               "light sleep for GPIO%u",
                this->pin_);
       gpio_set_intr_type(this->get_pin_num(), idf_type);
       gpio_isr_handler_add(this->get_pin_num(), func, arg);
       unlink_wakeup_arg(func_args);
+      esp_sleep_pd_config(ESP_PD_DOMAIN_TOP, ESP_PD_OPTION_ON);
       return;
     }
 #endif
@@ -405,7 +397,8 @@ void ESP32InternalGPIOPin::setup() {
 }
 
 void ESP32InternalGPIOPin::pin_mode(gpio::Flags flags) {
-#if defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP) && (SOC_RTCIO_PIN_COUNT > 0)
+#if defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE) && defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP) && \
+    (SOC_RTCIO_PIN_COUNT > 0)
   // in case ext1 wakeup was used normal gpio mode needs to be re-enabled
   if (this->wake_enabled_) {
     rtc_gpio_hold_dis(this->get_pin_num());
@@ -445,9 +438,17 @@ void ESP32InternalGPIOPin::detach_interrupt() const {
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
   gpio_isr_handler_remove(this->get_pin_num());
   if (esp_sleep_is_valid_wakeup_gpio(this->get_pin_num())) {
-    esp_sleep_disable_ext1_wakeup_io(1ULL << this->get_pin_num());
-    ext1_armed_mask[this->get_pin_num() >> 5] &= ~(1U << (this->get_pin_num() & 0x1F));
-    this->wake_enabled_ = false;
+    this->disable_wakeup_();
+#if (SOC_RTCIO_PIN_COUNT > 0)
+    // in case ext1 wakeup was used normal gpio mode needs to be re-enabled
+    rtc_gpio_hold_dis(this->get_pin_num());
+#ifdef SOC_RTCIO_WAKE_SUPPORTED
+    rtc_gpio_deinit(this->get_pin_num());
+#endif
+#ifdef USE_GPIO_HOLD
+    this->set_hold(true);
+#endif
+#endif
   }
   if (this->isr_func_arg_ != nullptr) {
     unlink_wakeup_arg(this->isr_func_arg_);
@@ -486,7 +487,8 @@ void IRAM_ATTR ISRInternalGPIOPin::clear_interrupt() {
 void IRAM_ATTR ISRInternalGPIOPin::pin_mode(gpio::Flags flags) {
   auto *pin = static_cast<ESP32InternalGPIOPin *>(this->arg_);
   const gpio_num_t num = pin->get_pin_num();
-#if defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP) && (SOC_RTCIO_PIN_COUNT > 0)
+#if defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE) && defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP) && \
+    (SOC_RTCIO_PIN_COUNT > 0)
   // in case ext1 wakeup was used normal gpio mode needs to be re-enabled
   if (pin->wake_enabled_) {
     const uint8_t rtc_io = pin->pin_flags_.rtc_io;

@@ -13,9 +13,9 @@ static_assert(GPIO_DRIVE_CAP_MAX <= 4, "gpio_drive_cap_t has too many values for
 
 #ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
 struct ISRFuncArg {
-  gpio_num_t pin;
-  int rtc_pin;
-  gpio_int_type_t type;
+  uint8_t pin;
+  int8_t rtc_pin;
+  uint8_t type;
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
   bool level;
   bool wake_level;
@@ -71,6 +71,9 @@ class ESP32InternalGPIOPin final : public GPIOPin {
   void attach_interrupt_(void (*func)(void *), void *arg, gpio::InterruptType type) const;
 #ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
   void enable_wakeup_(gpio_int_type_t type) const;
+#ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
+  void disable_wakeup_() const;
+#endif
 #endif
 
   // Memory layout: 8 bytes total on 32-bit systems (4 bytes vtable pointer + the 4 below)
