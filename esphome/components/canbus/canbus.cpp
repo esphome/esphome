@@ -109,10 +109,10 @@ canbus::Error Canbus::send_frame_(const CanFrame &frame) {
   const uint8_t size = frame.payload_length();
   if (frame.use_extended_id) {
     ESP_LOGD(TAG, "send extended id=0x%08" PRIx32 " rtr=%s size=%d", frame.can_id,
-             TRUEFALSE(frame.remote_transmission_request), size);
+             frame.remote_transmission_request ? LOG_STR_LITERAL("TRUE") : LOG_STR_LITERAL("FALSE"), size);
   } else {
     ESP_LOGD(TAG, "send standard id=0x%03" PRIx32 " rtr=%s size=%d", frame.can_id,
-             TRUEFALSE(frame.remote_transmission_request), size);
+             frame.remote_transmission_request ? LOG_STR_LITERAL("TRUE") : LOG_STR_LITERAL("FALSE"), size);
   }
   ESP_LOGV_HEX(TAG, frame.data, size, CAN_FRAME_DATA_LENGTH, "  data=%s");
 
@@ -161,7 +161,8 @@ void Canbus::loop() {
     this->frame_callbacks_.call(can_message);
   }
 
-  if (message_counter == this->max_frames_per_loop_) {
+  this->rx_capped_ = message_counter == this->max_frames_per_loop_;
+  if (this->rx_capped_) {
     ESP_LOGW(TAG,
              "Reached max_frames_per_loop=%" PRIu32 ", deferring remaining CAN frames. Some frames might be dropped",
              this->max_frames_per_loop_);

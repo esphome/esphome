@@ -1,4 +1,3 @@
-import configparser
 from dataclasses import dataclass, field
 import hashlib
 import logging
@@ -7,15 +6,19 @@ from pathlib import Path
 import re
 import sys
 
-from esphome.build_helpers.ccache import ccache_env
 from esphome.build_helpers.tools_cache import SDK_NRF_TOOLS_CACHE, tools_cache_path
+from esphome.components.zephyr.build_zephyr import add_ccache_env
 from esphome.components.zephyr.const import KEY_SYSBUILD, KEY_ZEPHYR
 from esphome.components.zephyr.framework_helpers import (
     ensure_venv,
+    ensure_zephyr_requirements,
+    fetch_missing_west_projects,
+    install_framework,
     needs_venv_rebuild,
     patch_framework_file,
     patch_gen_defines_dts_path,
     patch_west_build_source_dir_relpath,
+    workspace_installed,
 )
 from esphome.components.zephyr.sdk_install import (
     ARM_TOOLCHAIN,
@@ -23,8 +26,8 @@ from esphome.components.zephyr.sdk_install import (
     get_sdk_host_info,
     sdk_toolchain_path,
 )
+from esphome.components.zephyr.variants import NRF_CONNECT_SDK
 import esphome.config_validation as cv
-from esphome.const import KEY_CORE, KEY_FRAMEWORK_VERSION
 from esphome.core import CORE, EsphomeError
 from esphome.framework_helpers import (
     create_venv,
@@ -48,7 +51,7 @@ _TOOLCHAIN_VERSIONS = (TOOLCHAIN_VERSION, _TOOLCHAIN_VERSION_NCS_3_4_0)
 
 def _uses_sdk_ng_1_toolchain() -> bool:
     """True when the framework needs Zephyr SDK 1.0+."""
-    return CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] >= cv.Version(3, 4, 0)
+    return CORE.framework_version >= cv.Version(3, 4, 0)
 
 
 def _get_toolchain_version() -> str:
@@ -97,7 +100,7 @@ def toolchain_tool(name: str) -> Path:
 
 
 def _get_version_str() -> str:
-    framework_ver = CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
+    framework_ver = CORE.framework_version
     return f"v{framework_ver.major}.{framework_ver.minor}.{framework_ver.patch}"
 
 
@@ -134,25 +137,7 @@ def get_build_env(ccache: str | None) -> dict:
     # non-root builds failed to locate the SDK with it, while
     # ZEPHYR_SDK_INSTALL_DIR fixed the same invocation.
     env["ZEPHYR_SDK_INSTALL_DIR"] = str(_get_toolchain_path(_get_toolchain_version()))
-    if ccache is None:
-        # Zephyr wraps compiles with any ccache it finds; unmanaged it
-        # must not cache (a sysbuild image never sees USE_CCACHE=0).
-        env.setdefault("CCACHE_DISABLE", "1")
-    else:
-        env.update(ccache_env(ccache, SDK_NRF_TOOLS_CACHE))
-        # Drop only the per build map entry (posix, CMake's spelling);
-        # its from side covers no compiled sources. A spaced path cannot
-        # survive ccache's space split list, so it stays hashed.
-        source_dir = CORE.relative_build_path("zephyr").as_posix()
-        if any(ch.isspace() for ch in source_dir):
-            _LOGGER.debug(
-                "Whitespace in %s; the per build map stays hashed", source_dir
-            )
-        else:
-            device_map = f"-fmacro-prefix-map={source_dir}=CMAKE_SOURCE_DIR"
-            env["CCACHE_IGNOREOPTIONS"] = (
-                f"{env.get('CCACHE_IGNOREOPTIONS', '')} {device_map}".strip()
-            )
+    add_ccache_env(env, ccache, SDK_NRF_TOOLS_CACHE)
     return env
 
 
@@ -344,17 +329,14 @@ def _patch_uf2conv_escape_sequences(framework_path: Path) -> None:
         )
 
 
-# West projects every build needs; components add others with include_west_project()
-DEFAULT_WEST_PROJECTS = ("cmsis", "hal_nordic", "nrfxlib", "zephyr")
-
 _KEY_NRF52 = "nrf52"
-# The projects a finished install fetched
-_WEST_PROJECTS_FILE = ".west_projects"
 
 
 @dataclass
 class _Nrf52Data:
-    west_projects: set[str] = field(default_factory=lambda: set(DEFAULT_WEST_PROJECTS))
+    west_projects: set[str] = field(
+        default_factory=lambda: set(NRF_CONNECT_SDK.required)
+    )
     variant: str = VARIANT_NRF52840
     board: str = ""
 
@@ -390,7 +372,7 @@ def include_west_project(name: str) -> None:
 
 def bluetooth_west_projects() -> tuple[str, ...]:
     """Bluetooth's crypto: TinyCrypt up to SDK 3.1, PSA (mbedtls, Oberon) from 3.2."""
-    if CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] >= cv.Version(3, 2, 0):
+    if CORE.framework_version >= cv.Version(3, 2, 0):
         return ("mbedtls", "oberon-psa-crypto")
     return ("tinycrypt",)
 
@@ -398,169 +380,12 @@ def bluetooth_west_projects() -> tuple[str, ...]:
 def wanted_west_projects() -> set[str]:
     projects = set(_get_data().west_projects)
     # Zephyr 4.1 moved the Cortex-M core headers to cmsis_6
-    if CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] >= cv.Version(3, 1, 0):
+    if CORE.framework_version >= cv.Version(3, 1, 0):
         projects.add("cmsis_6")
     # Sysbuild builds the MCUboot image with any bootloader
     if CORE.data.get(KEY_ZEPHYR, {}).get(KEY_SYSBUILD):
         projects.add("mcuboot")
     return projects
-
-
-def _set_project_filter(
-    env_python_path: Path, framework_path: Path, projects: set[str]
-) -> bool:
-    # "--" keeps west from reading the leading "-" as an option
-    project_filter = ",".join(["-.*", *(f"+{p}" for p in sorted(projects))])
-    cmd = [str(env_python_path), "-m", "west", "config", "manifest.project-filter"]
-    return run_command_ok([*cmd, "--", project_filter], cwd=framework_path)
-
-
-def _check_west_projects(
-    env_python_path: Path, framework_path: Path, version: str, projects: set[str]
-) -> None:
-    """Raise when the manifest lacks one of ``projects``; needs zephyr cloned.
-
-    west update quietly skips an unknown name in the filter, west list fails on it.
-    """
-    names = sorted(projects)
-    cmd = [str(env_python_path), "-m", "west", "list", "-f", "{name}", *names]
-    if not run_command_ok(cmd, cwd=framework_path):
-        raise EsphomeError(
-            f"west list failed for the requested nRF Connect SDK {version} projects "
-            f"({', '.join(names)}); a project the manifest does not have is the "
-            "usual cause, see west's output above"
-        )
-
-
-def _west_update(
-    env_python_path: Path,
-    framework_path: Path,
-    version: str,
-    projects: set[str],
-    checked: bool = False,
-) -> bool:
-    """Fetch ``projects``; False when the fetch fails."""
-    if not _set_project_filter(env_python_path, framework_path, projects):
-        return False
-    cmd = [
-        str(env_python_path),
-        "-m",
-        "west",
-        "update",
-        "--narrow",
-        "--fetch-opt=--depth=1",
-    ]
-    # Streamed so the clone's progress reaches the log
-    if not run_command_ok(cmd, cwd=framework_path, stream_output=True):
-        return False
-    if not checked:
-        _check_west_projects(env_python_path, framework_path, version, projects)
-    (framework_path / _WEST_PROJECTS_FILE).write_text(
-        "\n".join(sorted(projects)), encoding="utf-8"
-    )
-    return True
-
-
-def _installed_west_projects(framework_path: Path) -> set[str] | None:
-    """The projects a finished install fetched; None when it has every project."""
-    try:
-        stamp = (framework_path / _WEST_PROJECTS_FILE).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        pass
-    else:
-        return set(stamp.split())
-    # No stamp: an install from before the filter has every project, a filtered
-    # one that lost its stamp fetches again
-    config = configparser.ConfigParser()
-    if not config.read(framework_path / ".west" / "config", encoding="utf-8"):
-        return set()
-    if config.has_option("manifest", "project-filter"):
-        return set()
-    return None
-
-
-def _restore_project_filter(
-    env_python_path: Path, framework_path: Path, version: str, installed: set[str]
-) -> None:
-    """Put the filter back to the stamp's projects; the defaults always stay in."""
-    projects = installed | set(DEFAULT_WEST_PROJECTS)
-    if not _set_project_filter(env_python_path, framework_path, projects):
-        _LOGGER.warning(
-            "Couldn't put the nRF Connect SDK %s project filter back; "
-            "the next build that fetches a project sets it again",
-            version,
-        )
-
-
-def _fetch_missing_west_projects(
-    env_python_path: Path, framework_path: Path, version: str, projects: set[str]
-) -> None:
-    """Fetch the wanted projects a finished install lacks; it only ever gains."""
-    if projects <= set(DEFAULT_WEST_PROJECTS):
-        return
-    installed = _installed_west_projects(framework_path)
-    # Before the fetch, so an unknown name costs nothing on any install
-    _check_west_projects(env_python_path, framework_path, version, projects)
-    if installed is None or not (missing := projects - installed):
-        return
-    _LOGGER.info(
-        "Fetching nRF Connect SDK %s projects: %s", version, ", ".join(sorted(missing))
-    )
-    wanted = installed | projects
-    if not _west_update(env_python_path, framework_path, version, wanted, checked=True):
-        _restore_project_filter(env_python_path, framework_path, version, installed)
-        raise EsphomeError(f"Can't update nRF Connect SDK {version}")
-
-
-def _install_framework(
-    env_python_path: Path, framework_path: Path, version: str, projects: set[str]
-) -> None:
-    """Clone the nRF Connect SDK into ``framework_path`` with west.
-
-    A download cut short after ``west init`` leaves the workspace behind;
-    rerunning ``west update`` there only fetches what is missing, so it resumes
-    instead of cloning about 2 GB again. A resume that fails keeps what was
-    fetched (a flaky network is the likely cause) and is retried on the next
-    build; only a second failure in a row starts over clean.
-    """
-    resume_failed = framework_path / ".resume_failed"
-    # Resume only a workspace whose ``west init`` finished (it writes the
-    # config last). ``.ready`` with missing requirements is a damaged install,
-    # not an interrupted one, so it goes the clean way.
-    initialized = (framework_path / ".west" / "config").is_file()
-    if initialized and not (framework_path / ".ready").exists():
-        _LOGGER.info("Resuming the nRF Connect SDK %s download ...", version)
-        if _west_update(env_python_path, framework_path, version, projects):
-            resume_failed.unlink(missing_ok=True)
-            return
-        if not resume_failed.exists():
-            resume_failed.touch()
-            raise EsphomeError(
-                f"Can't resume the nRF Connect SDK {version} download; "
-                "the next build retries it"
-            )
-        _LOGGER.warning(
-            "Resuming failed again; downloading nRF Connect SDK %s anew", version
-        )
-    rmdir(framework_path, msg=f"Clean up {version} framework environment")
-    _LOGGER.info("Initializing nRF Connect SDK %s ...", version)
-    cmd = [
-        str(env_python_path),
-        "-m",
-        "west",
-        "init",
-        "-m",
-        "https://github.com/nrfconnect/sdk-nrf",
-        "-o=--depth=1",
-        "--mr",
-        version,
-        str(framework_path),
-    ]
-    if not run_command_ok(cmd, stream_output=True):
-        raise EsphomeError(f"Can't initialize nRF Connect SDK {version}")
-    _LOGGER.info("Updating nRF Connect SDK %s (this may take a while) ...", version)
-    if not _west_update(env_python_path, framework_path, version, projects):
-        raise EsphomeError(f"Can't update nRF Connect SDK {version}")
 
 
 def check_and_install() -> None:
@@ -575,39 +400,23 @@ def _check_and_install(version: str) -> None:
     install_venv = ensure_venv(python_env_path, _REQUIREMENTS, version)
 
     framework_path = _get_framework_path(version)
-    sentinel = framework_path / ".ready"
-    zephyr_reqs = framework_path / "zephyr" / "scripts" / "requirements.txt"
     projects = wanted_west_projects()
-    if not sentinel.exists() or not zephyr_reqs.exists():
-        _install_framework(env_python_path, framework_path, version, projects)
-        framework_ver = CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
-        if framework_ver < cv.Version(2, 9, 2):
+    if not workspace_installed(framework_path):
+        install_framework(
+            env_python_path, framework_path, NRF_CONNECT_SDK, version, projects
+        )
+        if CORE.framework_version < cv.Version(2, 9, 2):
             _patch_uf2conv_escape_sequences(framework_path)
-        sentinel.touch()
+        (framework_path / ".ready").touch()
     else:
-        _fetch_missing_west_projects(env_python_path, framework_path, version, projects)
+        fetch_missing_west_projects(
+            env_python_path, framework_path, NRF_CONNECT_SDK, version, projects
+        )
     # Every run: existing installs need these too, and they are no-ops once applied
     patch_gen_defines_dts_path(framework_path)
     patch_west_build_source_dir_relpath(framework_path)
 
-    zephyr_sentinel = python_env_path / ".zephyr_reqs_ready"
-    if (
-        install_venv
-        or not zephyr_sentinel.exists()
-        or zephyr_reqs.stat().st_mtime > zephyr_sentinel.stat().st_mtime
-    ):
-        _LOGGER.info("Installing Zephyr requirements ...")
-        cmd = [
-            str(env_python_path),
-            "-m",
-            "pip",
-            "install",
-            "-r",
-            str(zephyr_reqs),
-        ]
-        if not run_command_ok(cmd):
-            raise EsphomeError(f"Install Zephyr requirements for {version} failure")
-        zephyr_sentinel.touch()
+    ensure_zephyr_requirements(python_env_path, framework_path, install_venv, version)
     _patch_pyocd_nrf54lm20a_flash_algo(python_env_path)
 
     _install_toolchain()
