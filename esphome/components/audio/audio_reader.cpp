@@ -46,11 +46,7 @@ static void log_open_failure(esp_http_client_handle_t client, esp_err_t err) {
 #ifndef CONFIG_MBEDTLS_SSL_PROTO_TLS1_3
   // A TLS 1.3-only server (Home Assistant's modern SSL profile) closes a TLS 1.2 handshake or sends an alert
   if (tls_code == -MBEDTLS_ERR_SSL_CONN_EOF || tls_code == -MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
-    ESP_LOGE(TAG,
-             "Failed to open URL: the server ended the TLS handshake (-0x%04X). It may only accept TLS 1.3; "
-             "set enable_mbedtls_tls13: true under esp32: framework: advanced: and remove any "
-             "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3 from sdkconfig_options",
-             tls_code);
+    ESP_LOGE(TAG, "Failed to open URL: TLS error -0x%04X, server may need TLS 1.3 (enable_mbedtls_tls13)", tls_code);
     return;
   }
 #endif
