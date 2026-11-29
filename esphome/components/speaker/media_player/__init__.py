@@ -177,7 +177,7 @@ async def to_code(config):
     await cg.register_component(var, config)
 
     ota.request_ota_state_listeners()
-    # Home Assistant can be set to accept only TLS 1.3 for its media and TTS URLs
+    # Home Assistant can serve media over TLS 1.3 only
     esp32.require_mbedtls_tls13()
 
     cg.add(var.set_buffer_size(config[CONF_BUFFER_SIZE]))
