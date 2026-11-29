@@ -171,6 +171,29 @@ TEST_P(ATM90E32StatusPolling, ReadsOnlyTheRegistersNeededByConfiguredSensors) {
 INSTANTIATE_TEST_SUITE_P(StatusSensors, ATM90E32StatusPolling,
                          ::testing::Combine(::testing::Bool(), ::testing::Bool()));
 
+struct FreqStatusCase {
+  uint16_t emmstate1;
+  const char *expected;
+};
+
+class ATM90E32FreqStatus : public ATM90E32ThresholdRegisters, public ::testing::WithParamInterface<FreqStatusCase> {};
+
+TEST_P(ATM90E32FreqStatus, PublishesTheFrequencyStatus) {
+  text_sensor::TextSensor frequency_status;
+  this->component_.set_freq_status_text_sensor(&frequency_status);
+  this->delegate_.registers[ATM90E32_REGISTER_METEREN] = 1;
+  this->delegate_.registers[ATM90E32_REGISTER_EMMSTATE1] = GetParam().emmstate1;
+  this->component_.update();
+  EXPECT_EQ(frequency_status.state, GetParam().expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    FreqStatus, ATM90E32FreqStatus,
+    ::testing::Values(FreqStatusCase{0, "Normal"}, FreqStatusCase{ATM90E32_STATUS_S1_FREQLOST, "LOW"},
+                      FreqStatusCase{ATM90E32_STATUS_S1_FREQHIST, "HIGH"},
+                      // HIGH wins when both bits are set
+                      FreqStatusCase{ATM90E32_STATUS_S1_FREQHIST | ATM90E32_STATUS_S1_FREQLOST, "HIGH"}));
+
 TEST_F(ATM90E32ThresholdRegisters, UsesNativeVoltageLimitsForDifferentCalibratedGains) {
   text_sensor::TextSensor status_a, status_b;
   this->component_.set_phase_status_text_sensor(0, &status_a);
