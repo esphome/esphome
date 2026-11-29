@@ -1,0 +1,57 @@
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp32-idf.yaml
+
+bq25896:
+  id: bq25896_component
+  i2c_id: i2c_bus
+  input_current_limit: 3A
+  ilim_pin_enabled: false
+  charge_current: 1024mA
+  precharge_current: 64mA
+  termination_current: 128mA
+  charge_voltage: 4.208V
+  minimum_system_voltage: 3.3V
+  charge_enabled: true
+  watchdog: 160s
+
+sensor:
+  - platform: bq25896
+    bq25896_id: bq25896_component
+    battery_voltage:
+      name: "Battery Voltage"
+    system_voltage:
+      name: "System Voltage"
+    bus_voltage:
+      name: "Bus Voltage"
+    charge_current:
+      name: "Charge Current"
+
+binary_sensor:
+  - platform: bq25896
+    bq25896_id: bq25896_component
+    charging:
+      name: "Charging"
+    charged:
+      name: "Charged"
+    power_good:
+      name: "Power Good"
+    boost_fault:
+      name: "Boost Fault"
+    input_fault:
+      name: "Input Fault"
+    thermal_shutdown:
+      name: "Thermal Shutdown"
+    charge_safety_timer:
+      name: "Charge Safety Timer"
+    battery_overvoltage:
+      name: "Battery Overvoltage"
+    ntc_fault:
+      name: "NTC Fault"
+
+text_sensor:
+  - platform: bq25896
+    bq25896_id: bq25896_component
+    charge_status:
+      name: "Charge Status"
+    bus_status:
+      name: "Bus Status"
