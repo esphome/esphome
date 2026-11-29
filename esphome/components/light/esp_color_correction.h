@@ -122,7 +122,7 @@ class ESPColorCorrection {
   /// Reverse gamma: binary search the forward PROGMEM table
   uint8_t gamma_uncorrect_(uint8_t value) const;
   /// Reverse gamma of a 16-bit level: the nearest entry of the forward table
-  uint8_t gamma_uncorrect_16_(uint16_t level) const;
+  uint8_t gamma_uncorrect_16_(uint16_t target) const;
 
   const uint16_t *gamma_table_{nullptr};
   Color max_brightness_{255, 255, 255, 255};
