@@ -12,7 +12,9 @@ api:
         on_success:
           - logger.log: "Connected action succeeded"
         on_error:
-          - logger.log: "Connected action failed"
+          - logger.log:
+              format: "Connected action failed: %s"
+              args: [error.c_str()]
   on_client_disconnected:
     - logger.log: "Client disconnected"
 

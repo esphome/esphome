@@ -185,8 +185,11 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
     if (!send_homeassistant_fields_with(
             [](HomeassistantActionRequest &resp, void *context) { (*static_cast<decltype(prepare) *>(context))(resp); },
             &prepare, this->parent_, false, this->fields_, this->data_count_, this->data_template_count_,
-            this->variables_count_, x...))
-      return;  // Dropped: no response will come
+            this->variables_count_, x...)) {
+      // Dropped: no response will come
+      this->error_trigger_.trigger("Not sent", x...);
+      return;
+    }
 
     auto captured_args = std::make_tuple(x...);
     this->parent_->register_action_response_callback(call_id, [this, captured_args](const ActionResponse &response) {
