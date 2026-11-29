@@ -212,9 +212,9 @@ void PacketTransport::setup() {
     // restore the upper 32 bits of the rolling code, increment and save.
     this->pref_.load(&this->rolling_code_[1]);
     this->rolling_code_[1]++;
-    this->pref_.save(&this->rolling_code_[1]);
     // must make sure it's saved immediately
-    global_preferences->sync();
+    if (this->pref_.save(&this->rolling_code_[1]))
+      this->pref_.sync();
     this->ping_key_ = random_uint32();
     ESP_LOGV(TAG, "Rolling code incremented, upper part now %u", (unsigned) this->rolling_code_[1]);
   }
@@ -587,9 +587,9 @@ void PacketTransport::increment_code_() {
   if (this->rolling_code_enable_) {
     if (++this->rolling_code_[0] == 0) {
       this->rolling_code_[1]++;
-      this->pref_.save(&this->rolling_code_[1]);
       // must make sure it's saved immediately
-      global_preferences->sync();
+      if (this->pref_.save(&this->rolling_code_[1]))
+        this->pref_.sync();
     }
   }
 }

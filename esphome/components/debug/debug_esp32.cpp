@@ -56,8 +56,8 @@ void DebugComponent::on_shutdown() {
     buffer[REBOOT_MAX_LEN - 1] = '\0';
   }
   ESP_LOGD(TAG, "Storing reboot source: %s", buffer);
-  pref.save(&buffer);
-  global_preferences->sync();
+  if (pref.save(&buffer))
+    pref.sync();
 }
 
 const char *DebugComponent::get_reset_reason_(std::span<char, RESET_REASON_BUFFER_SIZE> buffer) {

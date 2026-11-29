@@ -607,8 +607,7 @@ bool APIServer::update_noise_psk_(const SavedNoisePsk &new_psk, const LogString 
     ESP_LOGW(TAG, "%s", LOG_STR_ARG(fail_log_msg));
     return false;
   }
-  // ensure it's written immediately
-  if (!global_preferences->sync()) {
+  if (!this->noise_pref_.sync()) {
     ESP_LOGW(TAG, "Failed to sync preferences");
     return false;
   }

@@ -284,7 +284,7 @@ void ModemComponent::loop() {
   // Written through at once: a power cycle before the periodic flush would send the PIN again
   if (pending & PENDING_SAVE_PIN) {
     // The task leaves pin_record_ alone until pin_save_state_ reports the outcome
-    const bool saved = this->pin_pref_.save(&this->pin_record_) && global_preferences->sync();
+    const bool saved = this->pin_pref_.save(&this->pin_record_) && this->pin_pref_.sync();
     if (!saved) {
       ESP_LOGE(TAG, "Failed to save the PIN record");
     }
