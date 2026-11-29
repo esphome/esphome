@@ -23,6 +23,8 @@ class TestablePacketTransport : public PacketTransport {
  public:
   using PacketTransport::add_key_;
   using PacketTransport::data_;
+  using PacketTransport::decrypt_buffer_;
+  using PacketTransport::decrypt_words_;
   using PacketTransport::encryption_key_;
   using PacketTransport::flush_;
   using PacketTransport::header_;

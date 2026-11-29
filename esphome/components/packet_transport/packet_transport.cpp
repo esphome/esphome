@@ -198,8 +198,7 @@ bool PacketTransport::init_decrypt_buffer_() {
   if (std::ranges::none_of(this->providers_, [](const auto &entry) { return !entry.second.encryption_key.empty(); }))
     return true;
   const uint16_t words = round4(this->get_max_receive_size()) / 4;
-  RAMAllocator<uint32_t> allocator;
-  this->decrypt_buffer_ = allocator.allocate(words);
+  this->decrypt_buffer_ = RAMAllocator<uint32_t>().make_unique_array_for_overwrite(words);
   if (this->decrypt_buffer_ == nullptr)
     return false;
   this->decrypt_words_ = words;
@@ -427,6 +426,9 @@ static bool process_rolling_code(Provider &provider, PacketDecoder &decoder) {
  * Process a received packet
  */
 void PacketTransport::process_(std::span<const uint8_t> data) {
+  // Subclasses register their receive callback even when the base setup() failed
+  if (this->is_failed())
+    return;
   auto ping_key_seen = !this->ping_pong_enable_;
   PacketDecoder decoder(data.data(), data.size());
   char namebuf[256]{};
@@ -494,9 +496,9 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
       ESP_LOGW(TAG, "Bad payload length %zu", len);
       return;
     }
-    memcpy(this->decrypt_buffer_, decoder.remaining(), len);
-    xxtea::decrypt(this->decrypt_buffer_, len / 4, (const uint32_t *) provider.encryption_key.data());
-    decoder = PacketDecoder(reinterpret_cast<const uint8_t *>(this->decrypt_buffer_), len);
+    memcpy(this->decrypt_buffer_.get(), decoder.remaining(), len);
+    xxtea::decrypt(this->decrypt_buffer_.get(), len / 4, (const uint32_t *) provider.encryption_key.data());
+    decoder = PacketDecoder(reinterpret_cast<const uint8_t *>(this->decrypt_buffer_.get()), len);
   }
   if (decoder.get(byte) != DECODE_OK) {
     ESP_LOGV(TAG, "No key byte");

@@ -11,7 +11,6 @@
 #endif
 
 #include <map>
-#include <memory>
 #include <span>
 #include <vector>
 
@@ -153,7 +152,7 @@ class PacketTransport : public PollingComponent {
 
   std::vector<uint8_t> encryption_key_{};
   // Received packets are decrypted here, never in the caller's buffer, which other listeners also read
-  uint32_t *decrypt_buffer_{nullptr};
+  RAMUniquePtr<uint32_t[]> decrypt_buffer_;
 
 #ifdef USE_SENSOR
   StaticFixedVector<Sensor> sensors_;
