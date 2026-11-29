@@ -10,9 +10,10 @@ from tests.testing_helpers import ComponentManifestOverride
 def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code(config: ConfigType) -> None:
         request_log_listener()
-        # The tests register up to two listeners per radio in C++, which no configured transport asks for
-        request_listener_slot()
-        request_listener_slot()
+        # The tests register up to two listeners per radio in C++, which no configured transport asks for;
+        # keyed like the platform requests, since keyed and unkeyed requests cannot be mixed
+        for _ in range(2):
+            request_listener_slot("tests")
         # The tests build a software SPI bus in C++, which no configured bus asks for
         cg.add_define("USE_SPI_SOFTWARE")
 
