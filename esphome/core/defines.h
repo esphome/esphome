@@ -585,7 +585,7 @@
 #define USE_STORAGE_LOCK
 #define USE_ESP32_VASPRINTF_STUB
 #define USE_ESP32_PM_TICK_OVERFLOW_GUARD
-#define USE_MQTT_IDF_ENQUEUE
+// USE_MQTT_IDF_ENQUEUE is left out so analysis covers the default synchronous send path
 #define USE_MQTT_IDF_API_LOCK
 #define USE_MQTT_TLS
 #define USE_MQTT_CERT_BUNDLE
