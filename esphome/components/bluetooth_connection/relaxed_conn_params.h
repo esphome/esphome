@@ -5,13 +5,9 @@
 
 namespace esphome::bluetooth_connection {
 
-// The BlueZ default range (see RelaxedConnParams)
-static constexpr uint16_t RELAXED_MIN_CONN_INTERVAL = 0x18;  // 24 * 1.25ms = 30ms
-static constexpr uint16_t RELAXED_MAX_CONN_INTERVAL = 0x28;  // 40 * 1.25ms = 50ms
-
-/// Addresses to connect with the RELAXED range: some peripherals never answer a request at 7.5 ms (HCI 0x3e).
-/// Shared by all connection slots, since a retry can land on another slot. Entries keep insertion order and the
-/// oldest is replaced when full.
+/// Addresses whose uncached connects open with the MEDIUM parameters instead of FAST: some peripherals never answer a
+/// request at 7.5 ms (HCI 0x3e) but connect at 8.75 ms. Shared by all connection slots, since a retry can land on
+/// another slot. Entries keep insertion order and the oldest is replaced when full.
 class RelaxedConnParams {
  public:
   static constexpr uint8_t MAX_ADDRESSES = 4;

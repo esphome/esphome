@@ -172,14 +172,15 @@ void BluedroidGattClient::tracker_connect_() {
       esp32_ble_tracker::coex_ble_priority_acquire();
     }
 #endif
-    // Fast params for the discovery phase; stepped down at SEARCH_CMPL.
-    min_interval = FAST_MIN_CONN_INTERVAL;
-    max_interval = FAST_MAX_CONN_INTERVAL;
-    timeout = FAST_CONN_TIMEOUT;
-  }
-  if (relaxed_conn_params.contains(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
-    min_interval = RELAXED_MIN_CONN_INTERVAL;
-    max_interval = RELAXED_MAX_CONN_INTERVAL;
+    // Fast params for the discovery phase; stepped down at SEARCH_CMPL. A
+    // peripheral that never answered FAST opens with MEDIUM instead.
+    if (relaxed_conn_params.contains(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
+      ESP_LOGD(TAG, "[%d] Opening with MEDIUM parameters", this->connection_index_);
+    } else {
+      min_interval = FAST_MIN_CONN_INTERVAL;
+      max_interval = FAST_MAX_CONN_INTERVAL;
+      timeout = FAST_CONN_TIMEOUT;
+    }
   }
   this->check_and_log_error_(
       "esp_ble_gap_set_prefer_conn_params",
@@ -680,11 +681,20 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
   } else {
     ESP_LOGD(TAG, "[%d] DISCONNECT_EVT reason=0x%02x", this->connection_index_, param->disconnect.reason);
   }
-  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH &&
-      relaxed_conn_params.establish_failed(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
-    ESP_LOGW(TAG, "[%d] Link not established, next attempt uses a relaxed interval", this->connection_index_);
-  } else if (this->state() == ClientState::CONNECTED) {
-    relaxed_conn_params.remove(esp32_ble::ble_addr_to_uint64(this->remote_bda_));
+  // Only uncached connects open at FAST; cached ones always use MEDIUM. Bluedroid reports a link that failed to
+  // establish with this DISCONNECT_EVT (0x3e) before the OPEN_EVT, whose status is only the generic 133, so the
+  // cause is recorded here while the slot is still CONNECTING.
+  if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
+    uint64_t address = esp32_ble::ble_addr_to_uint64(this->remote_bda_);
+    if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH) {
+      if (relaxed_conn_params.establish_failed(address)) {
+        ESP_LOGW(TAG, "[%d] Link not established at FAST, next attempt uses MEDIUM", this->connection_index_);
+      } else {
+        ESP_LOGW(TAG, "[%d] Link not established at MEDIUM either, back to FAST", this->connection_index_);
+      }
+    } else if (this->state() == ClientState::CONNECTED && relaxed_conn_params.remove(address)) {
+      ESP_LOGW(TAG, "[%d] Dropped during discovery at MEDIUM, back to FAST", this->connection_index_);
+    }
   }
   if (this->state() == ClientState::IDLE) {
     // Active close delivers CLOSE_EVT first; never walk back to DISCONNECTING.
