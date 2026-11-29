@@ -154,7 +154,7 @@ bool MQTTComponent::publish(const char *topic, const char *payload, size_t paylo
   if (global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_))
     return true;
   // Sends the current state again once the link can take it
-  this->schedule_resend_state();
+  this->schedule_state_resend_();
   return false;
 }
 
@@ -188,7 +188,10 @@ bool MQTTComponent::publish_float_(StringRef topic, float value, int8_t accuracy
 bool MQTTComponent::publish_json(const char *topic, json::JsonBuildRef f) {
   if (topic[0] == '\0')
     return false;
-  return global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_);
+  if (global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_))
+    return true;
+  this->schedule_state_resend_();
+  return false;
 }
 
 bool MQTTComponent::send_discovery_() {
@@ -389,27 +392,28 @@ void MQTTComponent::call_setup() {
     }
   }
   if (!this->send_initial_state()) {
-    this->schedule_resend_state();
+    this->schedule_state_resend_();
   }
 }
 
 void MQTTComponent::process_resend() {
   // Called by MQTTClientComponent when connected to process pending resends
   // Note: is_internal() check not needed - internal components are never registered
-  if (!this->resend_state_)
-    return;
-
-  this->resend_state_ = false;
-  if (this->is_discovery_enabled()) {
-    if (!this->send_discovery_()) {
-      this->schedule_resend_state();
-    }
+  if (this->resend_discovery_) {
+    this->resend_discovery_ = false;
+    if (this->is_discovery_enabled() && !this->send_discovery_())
+      this->resend_discovery_ = true;
   }
-  if (!this->send_initial_state()) {
-    this->schedule_resend_state();
+  if (this->resend_state_) {
+    this->resend_state_ = false;
+    if (!this->send_initial_state())
+      this->resend_state_ = true;
   }
 }
-void MQTTComponent::schedule_resend_state() { this->resend_state_ = true; }
+void MQTTComponent::schedule_resend_state() {
+  this->resend_discovery_ = true;
+  this->resend_state_ = true;
+}
 bool MQTTComponent::is_connected_() const { return global_mqtt_client->is_connected(); }
 
 // Pull these properties from EntityBase if not overridden

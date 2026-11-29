@@ -270,7 +270,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
  protected:
   bool initialize_();
 #if !defined(USE_MQTT_IDF_ENQUEUE)
-  bool can_send_now_();
+  esp_transport_handle_t find_transport_(esp_mqtt_client_handle_t client) const;
+  bool can_send_now_() const;
 #endif
   void mqtt_event_handler_(const Event &event);
   void handle_disconnected_();
@@ -306,6 +307,10 @@ class MQTTBackendESP32 final : public MQTTBackend {
 
   // Link state seen by the MQTT task, so loop() can catch a dropped DISCONNECTED
   std::atomic<LinkState> task_link_state_{LinkState::LINK_STATE_DISCONNECTED};
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+  // Set by the MQTT task while connected; polled before each publish
+  std::atomic<esp_transport_handle_t> transport_handle_{nullptr};
+#endif
 
   esp_mqtt_client_config_t mqtt_cfg_{};
 

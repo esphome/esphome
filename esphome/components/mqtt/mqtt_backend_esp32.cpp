@@ -261,8 +261,17 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
       break;
     case MQTT_EVENT_CONNECTED:
       instance->subacks_.reset();
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+      // The task rebuilds its transport list on reconnect, so the handle is only taken while connected
+      instance->transport_handle_.store(instance->find_transport_(mqtt_event->client), std::memory_order_release);
+#endif
       instance->task_link_state_.store(LinkState::LINK_STATE_CONNECTED);  // before queueing, see task_link_state_
       break;
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+    case MQTT_EVENT_DISCONNECTED:
+      instance->transport_handle_.store(nullptr, std::memory_order_release);
+      break;
+#endif
     case MQTT_EVENT_SUBSCRIBED:
       listened = instance->on_subscribe_.size() != 0;
       break;
@@ -331,7 +340,7 @@ bool MQTTBackendESP32::publish_tracked(const MQTTMessage &message) {
 }
 
 #if !defined(USE_MQTT_IDF_ENQUEUE)
-bool MQTTBackendESP32::can_send_now_() {
+esp_transport_handle_t MQTTBackendESP32::find_transport_(esp_mqtt_client_handle_t client) const {
   const char *scheme;
   switch (this->transport_) {
     case MQTTTransport::MQTT_TRANSPORT_WS:
@@ -349,9 +358,20 @@ bool MQTTBackendESP32::can_send_now_() {
 #endif
       break;
   }
-  esp_transport_handle_t transport = esp_mqtt_client_get_transport(this->handler_.get(), const_cast<char *>(scheme));
+  return esp_mqtt_client_get_transport(client, const_cast<char *>(scheme));
+}
+
+bool MQTTBackendESP32::can_send_now_() const {
+  esp_transport_handle_t transport = this->transport_handle_.load(std::memory_order_acquire);
   // 0 means the socket would block; an error is left for esp-mqtt to handle
-  return transport == nullptr || esp_transport_poll_write(transport, 0) != 0;
+  return transport != nullptr && esp_transport_poll_write(transport, 0) != 0;
+}
+#endif
+break;
+}
+esp_transport_handle_t transport = esp_mqtt_client_get_transport(this->handler_.get(), const_cast<char *>(scheme));
+// 0 means the socket would block; an error is left for esp-mqtt to handle
+return transport == nullptr || esp_transport_poll_write(transport, 0) != 0;
 }
 #endif
 
