@@ -3173,12 +3173,15 @@ def test_reconcile_unused_idf_features(
 
 
 def test_idf_private_headers_cmake() -> None:
-    """The source gets the component's include dirs and its own define."""
+    """The source moves to its own object library with the component's include dirs and its define."""
     cmake = idf_private_headers_cmake("bt", "x/y.c", "USE_X_HEADERS")
     assert "idf_component_get_property(esphome_idf_lib bt COMPONENT_LIB)" in cmake
-    assert '"${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/x/y.c"' in cmake
     assert (
-        'INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"'
+        'add_library(esphome_x_y_c OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/x/y.c")'
         in cmake
     )
-    assert "COMPILE_DEFINITIONS USE_X_HEADERS" in cmake
+    assert '"$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"' in cmake
+    assert "USE_X_HEADERS)" in cmake
+    assert (
+        'list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/x/y.c$")' in cmake
+    )
