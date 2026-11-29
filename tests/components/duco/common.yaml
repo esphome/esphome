@@ -38,6 +38,11 @@ text_sensor:
 select:
   - platform: duco
     name: Mode
+  - platform: duco
+    bypass:
+      name: Bypass Control
+    adaptive_bypass:
+      name: Adaptive Bypass Control
 
 sensor:
   - platform: duco
