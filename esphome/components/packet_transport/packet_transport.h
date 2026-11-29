@@ -125,7 +125,7 @@ class PacketTransport : public PollingComponent {
 
   // to be called by child classes when a data packet is received.
   void process_(std::span<const uint8_t> data);
-  void init_decrypt_buffer_();
+  bool init_decrypt_buffer_();
   void send_data_(bool all);
   void flush_();
   void add_data_(uint8_t key, const char *id, float data);
@@ -150,7 +150,7 @@ class PacketTransport : public PollingComponent {
 
   std::vector<uint8_t> encryption_key_{};
   // Received packets are decrypted here, never in the caller's buffer, which other listeners also read
-  std::unique_ptr<uint32_t[]> decrypt_buffer_{};
+  uint32_t *decrypt_buffer_{nullptr};
 
 #ifdef USE_SENSOR
   StaticFixedVector<Sensor> sensors_;

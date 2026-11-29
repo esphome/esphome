@@ -194,11 +194,16 @@ static void add(std::vector<uint8_t> &vec, const char *str) {
   }
 }
 
-void PacketTransport::init_decrypt_buffer_() {
-  if (std::ranges::any_of(this->providers_, [](const auto &entry) { return !entry.second.encryption_key.empty(); })) {
-    this->decrypt_words_ = round4(this->get_max_packet_size()) / 4;
-    this->decrypt_buffer_ = std::make_unique<uint32_t[]>(this->decrypt_words_);
-  }
+bool PacketTransport::init_decrypt_buffer_() {
+  if (std::ranges::none_of(this->providers_, [](const auto &entry) { return !entry.second.encryption_key.empty(); }))
+    return true;
+  const uint16_t words = round4(this->get_max_packet_size()) / 4;
+  RAMAllocator<uint32_t> allocator;
+  this->decrypt_buffer_ = allocator.allocate(words);
+  if (this->decrypt_buffer_ == nullptr)
+    return false;
+  this->decrypt_words_ = words;
+  return true;
 }
 
 void PacketTransport::setup() {
@@ -209,7 +214,8 @@ void PacketTransport::setup() {
     return;
   }
   this->resend_ping_key_ = this->ping_pong_enable_;
-  this->init_decrypt_buffer_();
+  if (!this->setup_check(this->init_decrypt_buffer_(), LOG_STR("Not enough memory for the decrypt buffer")))
+    return;
   this->pref_ = global_preferences->make_preference<uint32_t>(PREF_HASH, true);
   if (this->rolling_code_enable_) {
     // restore the upper 32 bits of the rolling code, increment and save.
@@ -488,9 +494,9 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
       ESP_LOGW(TAG, "Bad payload length %zu", len);
       return;
     }
-    memcpy(this->decrypt_buffer_.get(), decoder.remaining(), len);
-    xxtea::decrypt(this->decrypt_buffer_.get(), len / 4, (const uint32_t *) provider.encryption_key.data());
-    decoder = PacketDecoder(reinterpret_cast<const uint8_t *>(this->decrypt_buffer_.get()), len);
+    memcpy(this->decrypt_buffer_, decoder.remaining(), len);
+    xxtea::decrypt(this->decrypt_buffer_, len / 4, (const uint32_t *) provider.encryption_key.data());
+    decoder = PacketDecoder(reinterpret_cast<const uint8_t *>(this->decrypt_buffer_), len);
   }
   if (decoder.get(byte) != DECODE_OK) {
     ESP_LOGV(TAG, "No key byte");
