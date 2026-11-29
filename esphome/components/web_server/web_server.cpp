@@ -73,11 +73,11 @@ template<typename T, typename Ret = T &, size_t NAME_SIZE = 16> struct ActionEnt
 
 // The action of the entry whose name matches the request's action; nullptr when none does.
 template<typename T, typename Ret, size_t NAME_SIZE, size_t N>
-static auto find_action(const UrlMatch &match, const ActionEntry<T, Ret, NAME_SIZE> (&table)[N]) ->
-    typename ActionEntry<T, Ret, NAME_SIZE>::Action {
+static typename ActionEntry<T, Ret, NAME_SIZE>::Action find_action(const UrlMatch &match,
+                                                                   const ActionEntry<T, Ret, NAME_SIZE> (&table)[N]) {
   for (const auto &entry : table) {
     if (match.method_equals(reinterpret_cast<ProgmemStr>(entry.name))) {
-      typename ActionEntry<T, Ret, NAME_SIZE>::Action action;
+      decltype(entry.action) action;
       progmem_memcpy(&action, &entry.action, sizeof(action));
       return action;
     }
@@ -176,8 +176,8 @@ static size_t find_domain(const UrlMatch &match) {
   return static_cast<size_t>(progmem_string_table_find<DomainNames>(match.domain.c_str(), match.domain.size()));
 }
 
-// Out of line: every GET handler ends with this
-[[maybe_unused]] static void send_json(AsyncWebServerRequest *request, json::JsonBuilder &builder) {
+// Out of line: shared by the GET replies
+static void send_json(AsyncWebServerRequest *request, json::JsonBuilder &builder) {
   auto data = builder.serialize();
   request->send(200, ESPHOME_F("application/json"), data.c_str());
 }
@@ -569,7 +569,7 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
 }
 
 // Helper to get request detail parameter
-[[maybe_unused]] static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
+static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
   return request->arg(ESPHOME_F("detail")) == "all" ? DETAIL_ALL : DETAIL_STATE;
 }
 

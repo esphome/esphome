@@ -8,6 +8,7 @@
 // The host only builds sse_chunk.cpp for unit tests, but other tests can define USE_WEBSERVER there
 #if defined(USE_WEBSERVER) && (defined(USE_ESP32) || defined(USE_ARDUINO))
 #include "event_source.h"
+#include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
