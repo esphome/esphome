@@ -1,8 +1,17 @@
+output:
+  - platform: template
+    id: web_server_light_output
+    type: float
+    write_action:
+      - logger.log: write_action
+
 wifi:
   ssid: MySSID
   password: password1
 
 binary_sensor:
+  - platform: template
+    name: "Template Binary Sensor"
 cover:
   - platform: template
     name: "Template Cover Assumed"
@@ -16,18 +25,64 @@ cover:
     stop_action:
       - logger.log: stop_action
 fan:
+  - platform: template
+    name: "Template Fan"
+    speed_count: 3
 light:
+  - platform: monochromatic
+    name: "Template Light"
+    output: web_server_light_output
 sensor:
+  - platform: template
+    name: "Template Sensor"
+    lambda: "return 1.0f;"
 switch:
+  - platform: template
+    name: "Template Switch"
+    optimistic: true
 button:
+  - platform: template
+    name: "Template Button"
 text_sensor:
+  - platform: template
+    name: "Template Text Sensor"
 climate:
+  - platform: template
+    name: "Template Climate"
+    optimistic: true
+    supported_modes:
+      - "OFF"
+      - HEAT
 number:
+  - platform: template
+    name: "Template Number"
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 1
 text:
+  - platform: template
+    name: "Template Text"
+    optimistic: true
+    mode: text
 select:
+  - platform: template
+    name: "Template Select"
+    optimistic: true
+    options:
+      - one
+      - two
 lock:
+  - platform: template
+    name: "Template Lock"
+    optimistic: true
 valve:
+  - platform: template
+    name: "Template Valve"
+    optimistic: true
 alarm_control_panel:
+  - platform: template
+    name: "Template Alarm Panel"
 api:
 time:
   - platform: homeassistant
@@ -46,7 +101,14 @@ datetime:
     type: datetime
     optimistic: yes
 event:
+  - platform: template
+    name: "Template Event"
+    event_types:
+      - pressed
 update:
 water_heater:
+  - platform: template
+    name: "Template Water Heater"
+    optimistic: true
 infrared:
 radio_frequency:

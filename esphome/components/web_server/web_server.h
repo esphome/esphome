@@ -73,12 +73,10 @@ struct UrlMatch {
   bool include_internal{false};  ///< Whether internal entities may match, the web server's include_internal
 
   // Helper methods for string comparisons
-  bool domain_equals(const char *str) const { return this->domain == str; }
   bool method_equals(const char *str) const { return this->method == str; }
 
 #ifdef USE_ESP8266
   // Overloads for flash strings on ESP8266
-  bool domain_equals(const __FlashStringHelper *str) const { return this->domain == str; }
   bool method_equals(const __FlashStringHelper *str) const { return this->method == str; }
 #endif
 
