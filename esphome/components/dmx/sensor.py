@@ -38,37 +38,11 @@ CONFIG_SCHEMA = cv.All(
     cv.has_exactly_one_key(CONF_CHANNEL, CONF_CHANNEL_ID),
 )
 
-
 def _final_validate(config):
     hub_config = fv.get_declaring_config(config[CONF_DMX_ID])
 
     if hub_config.get(CONF_MODE, MODE_RX) != MODE_RX:
         raise cv.Invalid("dmx sensor requires hub mode 'rx', not 'tx'")
-
-    if CONF_CHANNEL_ID in config:
-        number_config = fv.get_declaring_config(config[CONF_CHANNEL_ID])
-
-        min_value = number_config.get("min_value")
-        max_value = number_config.get("max_value")
-        step = number_config.get("step")
-
-        if min_value != 1:
-            raise cv.Invalid(
-                "channel_id Number must have min_value: 1",
-                [CONF_CHANNEL_ID],
-            )
-
-        if max_value != 512:
-            raise cv.Invalid(
-                "channel_id Number must have max_value: 512",
-                [CONF_CHANNEL_ID],
-            )
-
-        if step != 1:
-            raise cv.Invalid(
-                "channel_id Number must have step: 1",
-                [CONF_CHANNEL_ID],
-            )
 
     return config
 
