@@ -215,34 +215,56 @@ def request_od(
     _get_data().od.setdefault(str(hub_id), OdCounts()).add(counts)
 
 
+# The entries the hub adds itself, in its add_*_od_() functions
+_NODE_OD_VARS = 6  # 0x1000/01/08/0A/14/17
+_HARDWARE_VERSION_OD_VARS = 1  # 0x1009
+_DEVICE_INFO_OD_RECORDS = 2  # 0x1018, 0x1200
+_DEVICE_INFO_OD_RECORD_SUBS = 5 + 3
+_SDO_CLIENT_OD_RECORDS = 1  # 0x1280
+_SDO_CLIENT_OD_RECORD_SUBS = 4
+_NODE_MONITOR_OD_ARRAYS = 1  # 0x1016
+# per PDO a communication record and a mapping array
+_RPDO_OD_RECORD_SUBS = 4  # subs 0, 1, 2, 5
+_TPDO_OD_RECORD_SUBS = 5  # also 3
+_PDO_STORAGE_OD_ARRAYS = 2  # 0x1010, 0x1011
+
+
 def _own_od(hub: ConfigType) -> OdCounts:
-    """The entries the hub adds itself in setup() for the features it has; keep in sync with the add_*_od_()
-    functions."""
+    """The entries the hub adds itself in setup() for the features it has."""
     data = _get_data()
     od = OdCounts()
     if "sdo_client" in data.enabled:
-        od.add(OdCounts(records=1, record_subs=4))  # 0x1280
+        od.add(
+            OdCounts(
+                records=_SDO_CLIENT_OD_RECORDS, record_subs=_SDO_CLIENT_OD_RECORD_SUBS
+            )
+        )
     if CONF_NODE_ID not in hub:
         return od
-    od.add(OdCounts(vars=6))  # 0x1000/01/08/0A/14/17
-    od.add(OdCounts(records=2, record_subs=5 + 3))  # 0x1018, 0x1200
+    od.add(
+        OdCounts(
+            vars=_NODE_OD_VARS,
+            records=_DEVICE_INFO_OD_RECORDS,
+            record_subs=_DEVICE_INFO_OD_RECORD_SUBS,
+        )
+    )
     if CONF_HARDWARE_VERSION in hub:
-        od.add(OdCounts(vars=1))  # 0x1009
+        od.add(OdCounts(vars=_HARDWARE_VERSION_OD_VARS))
     if "node_monitor" in data.enabled and (
         hub[CONF_HEARTBEAT_CLIENTS] or str(hub[CONF_ID]) in data.monitoring_hubs
     ):
-        od.add(OdCounts(arrays=1))  # 0x1016
+        od.add(OdCounts(arrays=_NODE_MONITOR_OD_ARRAYS))
     pdos = data.pdos.get(str(hub[CONF_ID]), PdoCounts())
-    # per PDO a communication record (RPDO 4 subs, TPDO 5) and a mapping array
     od.add(
         OdCounts(
             arrays=pdos.total,
             records=pdos.total,
-            record_subs=4 * pdos.rpdos + 5 * pdos.tpdos,
+            record_subs=pdos.rpdos * _RPDO_OD_RECORD_SUBS
+            + pdos.tpdos * _TPDO_OD_RECORD_SUBS,
         )
     )
     if "pdo_storage" in data.enabled and pdos.total > 0:
-        od.add(OdCounts(arrays=2))  # 0x1010, 0x1011
+        od.add(OdCounts(arrays=_PDO_STORAGE_OD_ARRAYS))
     return od
 
 

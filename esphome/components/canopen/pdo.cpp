@@ -68,7 +68,7 @@ void CANopenComponent::discard_pending_tpdos_() {
 #endif
 }
 
-// communication record subs: RPDO 0, 1, 2, 5; TPDO also 3 (_own_od() counts them)
+// communication record subs: RPDO 0, 1, 2, 5; TPDO also 3 (_RPDO/_TPDO_OD_RECORD_SUBS in __init__.py)
 static constexpr uint8_t RPDO_COMM_SUBS = 4;
 static constexpr uint8_t TPDO_COMM_SUBS = 5;
 
