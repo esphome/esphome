@@ -287,17 +287,11 @@ def read_model_operators(model_path: str | Path) -> frozenset[str]:
     return frozenset(_operator_names(_load(model_path)))
 
 
-def _subgraph(buffer: _FlatBuffer) -> int:
+def _subgraphs(buffer: _FlatBuffer) -> list[int]:
+    """Every subgraph. The first is the main one, which the interpreter invokes."""
     if not (subgraphs := buffer.table_vector(buffer.root(), _MODEL_SUBGRAPHS)):
         raise ModelReadError(f"{buffer.path}: the model has no subgraph")
-    if len(subgraphs) > 1:
-        # Every reader here describes one subgraph, so a control-flow model cannot be
-        # reported or estimated correctly.
-        raise ModelReadError(
-            f"{buffer.path}: the model has {len(subgraphs)} subgraphs, but only one is "
-            f"supported"
-        )
-    return subgraphs[0]
+    return subgraphs
 
 
 def _tensor_spec(buffer: _FlatBuffer, table: int) -> TensorSpec:
@@ -343,9 +337,13 @@ def _tensor_specs(
 
 
 def read_model_io(model_path: str | Path) -> ModelIo:
-    """Every input and output tensor a model declares, with its shape as stored."""
+    """Every input and output tensor a model declares, with its shape as stored.
+
+    These are the tensors of the main subgraph. A model can hold more, such as the
+    one a streaming model calls once to initialize its state.
+    """
     buffer = _load(model_path)
-    subgraph = _subgraph(buffer)
+    subgraph = _subgraphs(buffer)[0]
     return ModelIo(
         inputs=_tensor_specs(buffer, subgraph, _SUBGRAPH_INPUTS),
         outputs=_tensor_specs(buffer, subgraph, _SUBGRAPH_OUTPUTS),
@@ -482,7 +480,14 @@ def _peak_activation_bytes(
 def estimate_tensor_arena(model_path: str | Path) -> ArenaEstimate:
     """Estimate the arena size from the model; the device probe measures the exact size."""
     buffer = _load(model_path)
-    subgraph = _subgraph(buffer)
+    subgraphs = _subgraphs(buffer)
+    if len(subgraphs) > 1:
+        # The estimate covers one subgraph, so it would understate this arena.
+        raise ModelReadError(
+            f"{buffer.path}: the model has {len(subgraphs)} subgraphs, and the arena "
+            f"can only be estimated for one"
+        )
+    subgraph = subgraphs[0]
     tensors = _read_tensors(buffer, subgraph, _buffers_with_data(buffer))
     try:
         peak = _peak_activation_bytes(

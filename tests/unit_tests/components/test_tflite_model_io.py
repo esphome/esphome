@@ -6,6 +6,7 @@ from esphome.components.tflite_model_io.model_reader import (
     TENSOR_TYPE_NAMES,
     ModelReadError,
     _peak_activation_bytes,
+    _subgraphs,
     _Tensor,
 )
 
@@ -40,6 +41,31 @@ def test_an_operator_may_read_and_write_the_same_tensor() -> None:
     operators = [([0], [0])]
 
     assert _peak_activation_bytes(tensors, operators, [0], [0]) == 10
+
+
+class _Model:
+    """The two reads _subgraphs() makes, without a model file."""
+
+    path = "model.tflite"
+
+    def __init__(self, subgraphs: list[int]) -> None:
+        self._subgraphs = subgraphs
+
+    def root(self) -> int:
+        return 0
+
+    def table_vector(self, table: int, field_id: int) -> list[int]:
+        return self._subgraphs
+
+
+def test_several_subgraphs_are_read_with_the_main_one_first() -> None:
+    """A streaming model keeps its state initialization in a second subgraph."""
+    assert _subgraphs(_Model([10, 20])) == [10, 20]
+
+
+def test_a_model_without_a_subgraph_is_an_error() -> None:
+    with pytest.raises(ModelReadError, match="no subgraph"):
+        _subgraphs(_Model([]))
 
 
 def test_the_type_names_cover_every_tflite_tensor_type() -> None:
