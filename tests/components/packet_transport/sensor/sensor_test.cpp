@@ -57,45 +57,19 @@ TEST(PacketTransportSensorTest, EncryptedSensorRoundTrip) {
   local_sensor.state = 99.9f;
   encoder.set_sensor_count(1);
   encoder.add_sensor("temp", &local_sensor);
-
-  encoder.send_data_(true);
-  ASSERT_EQ(encoder.sent_packets.size(), 1u);
-
-  TestablePacketTransport decoder;
-  decoder.init_for_test("receiver");
-  sensor::Sensor remote_sensor;
-  remote_sensor.state = -999.0f;
-  decoder.add_remote_sensor("sender", "temp", &remote_sensor);
-  decoder.set_provider_encryption("sender", key);
-  decoder.init_decrypt_buffer_();
-
-  auto &packet = encoder.sent_packets[0];
-  decoder.process_({packet.data(), packet.size()});
-  EXPECT_FLOAT_EQ(remote_sensor.state, 99.9f);
-}
-
-TEST(PacketTransportSensorTest, EncryptedPacketLeavesCallerBufferAndHandlesMisalignment) {
-  std::vector<uint8_t> key(32);
-  for (int i = 0; i < 32; i++)
-    key[i] = i;
-
-  TestablePacketTransport encoder;
-  encoder.init_for_test("sender");
-  encoder.set_encryption_key(key);
-  sensor::Sensor local_sensor;
-  local_sensor.state = 12.25f;
-  encoder.set_sensor_count(1);
-  encoder.add_sensor("temp", &local_sensor);
   encoder.send_data_(true);
   ASSERT_EQ(encoder.sent_packets.size(), 1u);
   const auto &packet = encoder.sent_packets[0];
 
   TestablePacketTransport decoder;
   decoder.init_for_test("receiver");
+  // A radio whose current mode sends smaller packets than it can receive, e.g. sx127x in FSK switching to LoRa
+  decoder.max_packet_size = 4;
+  decoder.max_receive_size = 512;
   sensor::Sensor remote_sensor;
   decoder.add_remote_sensor("sender", "temp", &remote_sensor);
   decoder.set_provider_encryption("sender", key);
-  decoder.init_decrypt_buffer_();
+  ASSERT_TRUE(decoder.init_decrypt_buffer_());
 
   // Other listeners share the radio's or socket's buffer, so it must stay as received; offset 1 is misaligned
   alignas(uint32_t) uint8_t shared[600];
@@ -103,7 +77,7 @@ TEST(PacketTransportSensorTest, EncryptedPacketLeavesCallerBufferAndHandlesMisal
     remote_sensor.state = -999.0f;
     memcpy(shared + offset, packet.data(), packet.size());
     decoder.process_({shared + offset, packet.size()});
-    EXPECT_FLOAT_EQ(remote_sensor.state, 12.25f) << offset;
+    EXPECT_FLOAT_EQ(remote_sensor.state, 99.9f) << offset;
     EXPECT_EQ(memcmp(shared + offset, packet.data(), packet.size()), 0) << offset;
   }
 }

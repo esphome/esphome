@@ -197,7 +197,7 @@ static void add(std::vector<uint8_t> &vec, const char *str) {
 bool PacketTransport::init_decrypt_buffer_() {
   if (std::ranges::none_of(this->providers_, [](const auto &entry) { return !entry.second.encryption_key.empty(); }))
     return true;
-  const uint16_t words = round4(this->get_max_packet_size()) / 4;
+  const uint16_t words = round4(this->get_max_receive_size()) / 4;
   RAMAllocator<uint32_t> allocator;
   this->decrypt_buffer_ = allocator.allocate(words);
   if (this->decrypt_buffer_ == nullptr)
