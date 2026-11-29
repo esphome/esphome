@@ -5,11 +5,20 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+#include <array>
+#include <span>
 #include <vector>
 
 namespace esphome::sx127x {
 
 static constexpr size_t SX127X_MAX_PACKET_SIZE = 255;  // the payload length register is 8 bits
+#ifdef USE_SX127X_LONG_PACKET
+// The largest long packet any configured radio receives, set by code generation
+static constexpr size_t SX127X_PACKET_BUFFER_SIZE = SX127X_LONG_PACKET_BUFFER_SIZE;
+#else
+static constexpr size_t SX127X_PACKET_BUFFER_SIZE = SX127X_MAX_PACKET_SIZE;
+#endif
 
 enum SX127xBw : uint8_t {
   SX127X_BW_2_6,
@@ -62,12 +71,16 @@ enum class RadioState : uint8_t {
   RADIO_STATE_HOLDING_RX,
 };
 
-using payload_length_func_t = int32_t (*)(const std::vector<uint8_t> &);
+using payload_length_func_t = int32_t (*)(ByteView);
 
 class SX127xListener {
  public:
   // Called from loop(); the packet is only valid until this returns
-  virtual void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) = 0;
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr);
+  // Listeners written for the vector signature keep compiling; the span form above forwards to it.
+  // When the vector form is removed, make the span form pure virtual again.
+  ESPDEPRECATED("Override on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0", "2026.12.0")
+  virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
 };
 
 class SX127x final : public Component,
@@ -136,7 +149,7 @@ class SX127x final : public Component,
   void register_listener(SX127xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
-  Trigger<std::vector<uint8_t>, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  protected:
   // Settings as last applied by configure(), used by sends and reception
@@ -180,14 +193,11 @@ class SX127x final : public Component,
   SX127xError finish_transmit_(SX127xError result);
   void write_registers_(uint8_t reg, const uint8_t *data, size_t len);
   void write_register16_(uint8_t msb_reg, uint16_t value);
-  void read_fifo_(std::vector<uint8_t> &packet);
-  void read_fifo_(uint8_t *data, size_t length);
+  void read_fifo_(std::span<uint8_t> packet);
   void write_register_(uint8_t reg, uint8_t value);
-  void call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr);
-  void dispatch_packet_(float rssi, float snr);
+  void call_listeners_(std::span<const uint8_t> packet, float rssi, float snr);
   uint8_t read_register_(uint8_t reg);
 
-  // Packet handling
 #ifdef USE_SX127X_LONG_PACKET
   bool is_long_packet_mode_() const;
   void reset_long_packet_rx_();
@@ -196,9 +206,9 @@ class SX127x final : public Component,
   void handle_long_packet_(uint8_t irq2);
   void finish_long_packet_();
 #endif
-  Trigger<std::vector<uint8_t>, float, float> packet_trigger_;
+  Trigger<ByteView, float, float> packet_trigger_;
   std::vector<SX127xListener *> listeners_;
-  std::vector<uint8_t> packet_;
+  alignas(4) std::array<uint8_t, SX127X_PACKET_BUFFER_SIZE> packet_;
   std::vector<uint8_t> sync_value_;
   AppliedSettings applied_;
   TxOperation tx_;
@@ -215,6 +225,7 @@ class SX127x final : public Component,
   uint32_t frequency_;
   uint32_t payload_length_{0};
 #ifdef USE_SX127X_LONG_PACKET
+  size_t packet_received_length_{0};
   size_t packet_expected_length_{0};
   uint32_t packet_last_byte_ms_{0};
 #endif

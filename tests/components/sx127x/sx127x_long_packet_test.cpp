@@ -11,8 +11,8 @@ static std::vector<uint8_t> make_packet(size_t length) {
 }
 
 // The first byte is the total length
-static int32_t length_from_first_byte(const std::vector<uint8_t> &x) { return x.empty() ? 0 : x[0]; }
-static int32_t discard(const std::vector<uint8_t> &x) { return -1; }
+static int32_t length_from_first_byte(ByteView x) { return x.empty() ? 0 : x[0]; }
+static int32_t discard(ByteView x) { return -1; }
 
 // FSK packet mode with a payload length above 64 or a lambda selects long packets
 static void configure_long(RadioHardware &hw, uint32_t payload_length, payload_length_func_t func = nullptr) {

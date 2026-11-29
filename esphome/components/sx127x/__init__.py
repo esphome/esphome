@@ -22,6 +22,7 @@ from esphome.components.const import (
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_FREQUENCY
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 DOMAIN = "sx127x"
@@ -47,7 +48,6 @@ CONF_SPREADING_FACTOR = "spreading_factor"
 sx127x_ns = cg.esphome_ns.namespace("sx127x")
 SX127x = sx127x_ns.class_("SX127x", cg.Component, spi.SPIDevice)
 SX127xListener = sx127x_ns.class_("SX127xListener")
-PACKET_TYPE = cg.std_vector.template(cg.uint8)
 SX127xBw = sx127x_ns.enum("SX127xBw")
 SX127xOpMode = sx127x_ns.enum("SX127xOpMode")
 SX127xPaConfig = sx127x_ns.enum("SX127xPaConfig")
@@ -142,6 +142,12 @@ def is_long_packet(config: ConfigType) -> bool:
         return False
     payload_length = config[CONF_PAYLOAD_LENGTH]
     return cg.is_template(payload_length) or payload_length > FIFO_SIZE
+
+
+def long_packet_size(config: ConfigType) -> int:
+    """The largest packet a long packet config receives."""
+    payload_length = config[CONF_PAYLOAD_LENGTH]
+    return MAX_LONG_PACKET_LENGTH if cg.is_template(payload_length) else payload_length
 
 
 def validate_config(config: ConfigType) -> ConfigType:
@@ -280,7 +286,7 @@ async def to_code(config: ConfigType) -> None:
         await automation.build_automation(
             var.get_packet_trigger(),
             [
-                (PACKET_TYPE, "x"),
+                (cg.ByteView, "x"),
                 (cg.float_, "rssi"),
                 (cg.float_, "snr"),
             ],
@@ -306,10 +312,15 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_crc_enable(config[CONF_CRC_ENABLE]))
     if is_long_packet(config):
         cg.add_define("USE_SX127X_LONG_PACKET")
+        # One buffer size for every radio; the same define from each instance is merged
+        cg.add_define(
+            "SX127X_LONG_PACKET_BUFFER_SIZE",
+            max(long_packet_size(c) for c in CORE.config[DOMAIN] if is_long_packet(c)),
+        )
     if cg.is_template(config[CONF_PAYLOAD_LENGTH]):
         lambda_ = await cg.process_lambda(
             config[CONF_PAYLOAD_LENGTH],
-            [(PACKET_TYPE.operator("ref").operator("const"), "x")],
+            [(cg.ByteView, "x")],
             return_type=cg.int32,
         )
         cg.add(var.set_payload_length_lambda(lambda_))
