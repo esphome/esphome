@@ -1,0 +1,141 @@
+#pragma once
+
+#include <atomic>
+
+#include "esphome/components/display/display_buffer.h"
+#include "esphome/components/tps65185/tps65185.h"
+#include "esphome/core/component.h"
+#include "esphome/core/gpio.h"
+#include "esphome/core/helpers.h"
+
+#include <esp_lcd_panel_rgb.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+namespace esphome::epaper_parallel {
+
+// One step of an update: a run of frames that all use one command, or the phases of a waveform
+struct Pass {
+  const uint8_t *phases;  // 64 bytes per phase, nullptr for a single command
+  uint8_t count;
+  uint8_t command;  // without phases: 1 darkens, 2 lightens
+  // Drive only pixels whose level changes; a waveform then treats them as starting from white
+  bool changed_only;
+};
+
+enum class UpdateState : uint8_t {
+  UPDATE_STATE_IDLE,
+  UPDATE_STATE_POWERING_UP,
+  UPDATE_STATE_RUNNING,
+};
+
+class EPaperParallel final : public display::DisplayBuffer {
+ public:
+  static constexpr size_t DATA_PIN_COUNT = 8;
+  static constexpr size_t MAX_PASSES = 3;
+
+  EPaperParallel(uint16_t width, uint16_t height, tps65185::TPS65185 *pmic)
+      : pmic_(pmic), width_(width), height_(height) {}
+
+  void set_data_pins(const std::array<uint8_t, DATA_PIN_COUNT> &pins) { this->data_pins_ = pins; }
+  void set_control_pins(uint8_t pclk, uint8_t le, uint8_t sph, uint8_t ckv, uint8_t stv) {
+    this->pclk_pin_ = pclk;
+    this->le_pin_ = le;
+    this->sph_pin_ = sph;
+    this->ckv_pin_ = ckv;
+    this->stv_pin_ = stv;
+  }
+  void set_oe_pin(GPIOPin *pin) { this->oe_pin_ = pin; }
+  void set_mode_pin(GPIOPin *pin) { this->mode_pin_ = pin; }
+  void set_pixel_clock(uint32_t hz) { this->pixel_clock_ = hz; }
+  void set_ckv_high_clocks(uint16_t clocks) { this->ckv_high_clocks_ = clocks; }
+  void set_clear_frames(uint8_t frames) { this->clear_frames_ = frames; }
+  void set_full_update_every(uint16_t count) { this->full_update_every_ = count; }
+  void set_waveform(const uint8_t *phases, uint8_t count) {
+    this->waveform_ = phases;
+    this->waveform_phases_ = count;
+  }
+
+  void setup() override;
+  void loop() override;
+  void update() override;
+  void dump_config() override;
+  float get_setup_priority() const override { return setup_priority::PROCESSOR; }
+
+  display::DisplayType get_display_type() override { return display::DisplayType::DISPLAY_TYPE_GRAYSCALE; }
+  void fill(Color color) override;
+  // Paper is white when cleared
+  void clear() override { this->fill(display::COLOR_ON); }
+  // Makes the next update clear the panel first
+  void request_full_update() { this->updates_since_full_ = this->full_update_every_; }
+
+ protected:
+  int get_width_internal() override { return this->width_; }
+  int get_height_internal() override { return this->height_; }
+  void draw_absolute_pixel_internal(int x, int y, Color color) override;
+
+  static bool fill_bounce_buffer(esp_lcd_panel_handle_t panel, void *buf, int pos_px, int len_bytes, void *ctx);
+  static bool on_frame_end(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *data, void *ctx);
+  static void render_task(void *param);
+  void render_lines_(uint8_t *out, int first_line, int lines);
+  void start_render_();
+  bool advance_phase_();
+  void load_phase_();
+  void start_update_();
+  void finish_update_();
+
+  tps65185::TPS65185 *pmic_;
+  GPIOPin *oe_pin_{nullptr};
+  GPIOPin *mode_pin_{nullptr};
+  esp_lcd_panel_handle_t panel_{nullptr};
+  uint8_t *previous_{nullptr};
+  // Two frames of pixel bytes, one per bus word: the LCD sends one while the render tasks build the next.
+  // The gate driver bits of each word are added when a frame is copied into a bounce buffer.
+  uint8_t *frames_[2]{};
+  // One render task per core, each building half of the lines
+  TaskHandle_t render_tasks_[2]{};
+  const uint8_t *waveform_{nullptr};
+  uint32_t pixel_clock_{20000000};
+  // The pixel byte of a single-command pass in all 4 bytes, 0 for a pass that looks up each pixel
+  uint32_t constant_pixels_{0};
+  // What each frame holds: the constant_pixels_ it was rendered with
+  uint32_t frame_contents_[2]{};
+  uint32_t update_start_{0};
+  uint32_t frame_start_{0};
+  HighFrequencyLoopRequester high_freq_;
+  std::atomic<bool> frame_done_{false};
+  std::atomic<bool> next_ready_{false};
+  std::atomic<uint8_t> renders_pending_{0};
+  std::array<Pass, MAX_PASSES> passes_{};
+  // Command for each 4-pixel position: lut_[n][(new << 4) | old] already shifted into pixel n's bits
+  uint8_t lut_[4][256]{};
+  std::array<uint8_t, DATA_PIN_COUNT> data_pins_{};
+  uint16_t width_;
+  uint16_t height_;
+  uint16_t line_words_{0};
+  uint16_t total_lines_{0};
+  uint16_t ckv_high_clocks_{60};
+  uint16_t full_update_every_{10};
+  uint16_t updates_since_full_{0};
+  uint16_t frame_count_{0};
+  uint8_t pclk_pin_{0};
+  uint8_t le_pin_{0};
+  uint8_t sph_pin_{0};
+  uint8_t ckv_pin_{0};
+  uint8_t stv_pin_{0};
+  uint8_t clear_frames_{8};
+  uint8_t waveform_phases_{0};
+  uint8_t pass_index_{0};
+  uint8_t phase_index_{0};
+  uint8_t pass_count_{0};
+  // Read by the bounce buffer callback
+  volatile uint8_t front_{0};
+  uint8_t back_{0};
+  // The previous image is all white, so the render reads only the new one
+  bool old_white_{false};
+  bool frame_running_{false};
+  bool have_next_{false};
+  UpdateState state_{UpdateState::UPDATE_STATE_IDLE};
+};
+
+}  // namespace esphome::epaper_parallel
