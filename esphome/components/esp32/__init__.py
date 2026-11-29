@@ -1189,6 +1189,34 @@ def add_src_cmake(block: str) -> None:
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE].append(block)
 
 
+def idf_private_headers_supported() -> bool:
+    """Whether a source can be given an ESP-IDF component's private include dirs (native toolchain only)."""
+    return CORE.using_toolchain_esp_idf
+
+
+def idf_private_headers_cmake(idf_component: str, source: str, define: str) -> str:
+    """CMake for ``add_src_cmake`` that builds one source with an ESP-IDF component's include dirs.
+
+    ``source`` is ``<component>/<file>`` under esphome/components, and ``define`` is set for that
+    source only, so it can tell when the private headers are there. The source is built in its own
+    object library: include dirs set on a single source keep Windows backslashes, which GCC reads as
+    escapes in the response file of a long command line.
+    """
+    name = "esphome_" + re.sub(r"\W", "_", source)
+    return f"""\
+idf_component_get_property(esphome_idf_lib {idf_component} COMPONENT_LIB)
+add_library({name} OBJECT "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/{source}")
+target_include_directories({name} PRIVATE
+    "$<TARGET_PROPERTY:${{COMPONENT_LIB}},INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:${{esphome_idf_lib}},INCLUDE_DIRECTORIES>")
+target_compile_options({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_OPTIONS>")
+target_compile_definitions({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_DEFINITIONS>" {define})
+get_target_property(esphome_srcs ${{COMPONENT_LIB}} SOURCES)
+list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/{source}$")
+set_property(TARGET ${{COMPONENT_LIB}} PROPERTY SOURCES ${{esphome_srcs}} $<TARGET_OBJECTS:{name}>)
+"""
+
+
 def add_extra_build_file(filename: str, path: Path) -> bool:
     """Add an extra build file to the project."""
     if filename not in CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES]:
