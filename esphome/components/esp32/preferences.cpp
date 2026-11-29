@@ -280,8 +280,10 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
   char key_str[UINT32_MAX_STR_SIZE];
   uint32_to_str(key_str, save.key);
   *changed = this->is_changed_(this->nvs_handle, save, key_str);
-  if (!*changed)
+  if (!*changed) {
+    ESP_LOGV(TAG, "NVS data not changed skipping %" PRIu32 "  len=%zu", save.key, save.data.size());
     return ESP_OK;
+  }
   ESP_LOGV(TAG, "sync: key: %s, len: %zu", key_str, save.data.size());
   esp_err_t err = nvs_set_blob(this->nvs_handle, key_str, save.data.data(), save.data.size());
   if (err != ESP_OK) {
