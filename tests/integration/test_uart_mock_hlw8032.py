@@ -16,13 +16,13 @@ from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
 # One value per fixture frame: clamp after a false check byte, PF 0.8 after a bad checksum, no load, <50 mA, cycle range,
-# no power update, 0x5A in the payload
+# no power update, 0x5A in the payload, <50 mA after a frame that lost its state register
 EXPECTED = {
-    "voltage": [230.0] * 7,
-    "current": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.858],
-    "power": [236.9, 184.0, 0.0, 5.0, 0.0, 0.0, 184.0],
-    "apparent_power": [230.0, 230.0, 0.0, 0.0, 0.0, 0.0, 197.34],
-    "power_factor": [1.0, 0.8, 1.0, math.nan, 1.0, math.nan, 184.0 / 197.34],
+    "voltage": [230.0] * 8,
+    "current": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.858, 0.0],
+    "power": [236.9, 184.0, 0.0, 5.0, 0.0, 0.0, 184.0, 5.0],
+    "apparent_power": [230.0, 230.0, 0.0, 0.0, 0.0, 0.0, 197.34, 0.0],
+    "power_factor": [1.0, 0.8, 1.0, math.nan, 1.0, math.nan, 184.0 / 197.34, math.nan],
 }
 
 
