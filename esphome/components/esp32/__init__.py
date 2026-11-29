@@ -1811,7 +1811,10 @@ def _validate_signed_ota_keys(config: ConfigType) -> ConfigType:
 
 def final_validate(config) -> None:
     # Imported locally to avoid circular import issues
-    from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
+    from esphome.components.psram import (
+        DOMAIN as PSRAM_DOMAIN,
+        is_enabled as psram_is_enabled,
+    )
 
     from .gpio import final_validate_pins
 
@@ -1910,9 +1913,7 @@ def final_validate(config) -> None:
                 )
             )
         # A disabled psram never enables CONFIG_SPIRAM, which XIP depends on
-        if (psram_conf := full_config.get(PSRAM_DOMAIN)) is None or psram_conf[
-            CONF_DISABLED
-        ]:
+        if not psram_is_enabled():
             errs.append(
                 cv.Invalid(
                     f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured",

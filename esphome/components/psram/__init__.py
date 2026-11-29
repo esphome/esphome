@@ -108,6 +108,15 @@ def is_guaranteed() -> bool:
     return CORE.data.get(KEY_PSRAM_GUARANTEED, False)
 
 
+def is_enabled() -> bool:
+    """Whether psram is configured and not disabled.
+
+    For final validation only, as it reads the full config. Unlike is_guaranteed(), it allows ignore_not_found.
+    """
+    psram_conf = fv.full_config.get().get(DOMAIN)
+    return psram_conf is not None and not psram_conf[CONF_DISABLED]
+
+
 def request_external_task_stack() -> None:
     """Allow FreeRTOS task stacks to be allocated in external RAM (PSRAM).
 
