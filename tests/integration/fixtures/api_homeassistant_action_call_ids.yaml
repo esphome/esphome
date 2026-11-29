@@ -15,6 +15,16 @@ api:
           - logger.log:
               format: "Connected action failed: %s"
               args: [error.c_str()]
+          # Starts another action that is dropped too, the first time only
+          - if:
+              condition:
+                lambda: return !id(connect_retried);
+              then:
+                - globals.set:
+                    id: connect_retried
+                    value: "true"
+                - lambda: id(connect_fail_loop) = App.get_loop_component_start_time();
+                - script.execute: connect_retry_script
     # Logged before the drop's on_error, which waits for the next loop pass
     - logger.log: "Connected action played"
   on_client_disconnected:
@@ -61,8 +71,25 @@ globals:
   - id: retried
     type: bool
     initial_value: "false"
+  - id: connect_retried
+    type: bool
+    initial_value: "false"
+  - id: connect_fail_loop
+    type: uint32_t
+    initial_value: "0"
 
 script:
+  # Dropped as well; its "Not sent" must wait for a later loop pass than the one that started it
+  - id: connect_retry_script
+    then:
+      - homeassistant.action:
+          action: test.connect_retry_action
+          on_error:
+            - logger.log:
+                format: "Connect retry failed: %s, later pass %d"
+                args:
+                  - error.c_str()
+                  - (int) (App.get_loop_component_start_time() != id(connect_fail_loop))
   # A homeassistant.action cannot sit directly in another one's on_error
   - id: retry_script
     then:

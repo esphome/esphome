@@ -66,6 +66,10 @@ async def test_api_homeassistant_action_call_ids(
         async with api_client_connected() as client:
             await waiter.wait_for(CONNECTED_DROPPED, timeout=5.0)
             await waiter.wait_for(CONNECTED_FAILED, timeout=5.0)
+            # An action dropped again from on_error fails on a later loop pass, not in the same sweep
+            await waiter.wait_for(
+                "Connect retry failed: Not sent, later pass 1", timeout=5.0
+            )
             # on_error waits for the next loop pass, so a retry from it cannot recurse
             assert _first_line(waiter, "Connected action played") < _first_line(
                 waiter, CONNECTED_FAILED

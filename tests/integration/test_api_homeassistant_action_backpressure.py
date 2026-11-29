@@ -1,7 +1,7 @@
 """A Home Assistant action a subscribed client cannot take runs on_error.
 
 The client is subscribed to actions but stops reading, so the request cannot
-be queued. The action must run on_error with "Not sent" at once, the
+be queued. The action must run on_error with "Not sent" on the next loop pass, the
 connection must stay up, and a reply for the dropped call id must not reach
 the action.
 """
