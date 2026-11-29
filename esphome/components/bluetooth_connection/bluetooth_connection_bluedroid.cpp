@@ -7,6 +7,7 @@
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
 #include "bluetooth_connection.h"
 #include "bluetooth_connection_hub.h"
+#include "relaxed_conn_params.h"
 
 #include "esphome/components/bluetooth_proxy/bluetooth_proxy.h"
 #endif
@@ -35,14 +36,12 @@ using ble_device_base::FAST_MIN_CONN_INTERVAL;
 using ble_device_base::MEDIUM_CONN_TIMEOUT;
 using ble_device_base::MEDIUM_MAX_CONN_INTERVAL;
 using ble_device_base::MEDIUM_MIN_CONN_INTERVAL;
-using ble_device_base::RELAXED_MAX_CONN_INTERVAL;
-using ble_device_base::RELAXED_MIN_CONN_INTERVAL;
 using esp32_ble_tracker::ClientState;
 using esp32_ble_tracker::ConnectionType;
 
 // Shared by every slot: a retry can land on another one.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static ble_device_base::RelaxedConnParams relaxed_conn_params;
+static RelaxedConnParams relaxed_conn_params;
 
 // ---- tracker surface ----
 
@@ -178,8 +177,7 @@ void BluedroidGattClient::tracker_connect_() {
     max_interval = FAST_MAX_CONN_INTERVAL;
     timeout = FAST_CONN_TIMEOUT;
   }
-  if (relaxed_conn_params.contains(ble_device_base::mac_msb_first_to_uint64(this->remote_bda_))) {
-    ESP_LOGD(TAG, "[%d] Relaxed connection interval", this->connection_index_);
+  if (relaxed_conn_params.contains(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
     min_interval = RELAXED_MIN_CONN_INTERVAL;
     max_interval = RELAXED_MAX_CONN_INTERVAL;
   }
@@ -682,12 +680,11 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
   } else {
     ESP_LOGD(TAG, "[%d] DISCONNECT_EVT reason=0x%02x", this->connection_index_, param->disconnect.reason);
   }
-  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH) {
-    if (relaxed_conn_params.establish_failed(ble_device_base::mac_msb_first_to_uint64(this->remote_bda_))) {
-      ESP_LOGW(TAG, "[%d] Link not established, next attempt uses a relaxed interval", this->connection_index_);
-    }
+  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH &&
+      relaxed_conn_params.establish_failed(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
+    ESP_LOGW(TAG, "[%d] Link not established, next attempt uses a relaxed interval", this->connection_index_);
   } else if (this->state() == ClientState::CONNECTED) {
-    relaxed_conn_params.discovery_dropped(ble_device_base::mac_msb_first_to_uint64(this->remote_bda_));
+    relaxed_conn_params.remove(esp32_ble::ble_addr_to_uint64(this->remote_bda_));
   }
   if (this->state() == ClientState::IDLE) {
     // Active close delivers CLOSE_EVT first; never walk back to DISCONNECTING.

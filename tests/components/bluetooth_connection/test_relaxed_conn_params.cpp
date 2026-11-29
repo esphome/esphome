@@ -2,9 +2,9 @@
 
 #include <cstdint>
 
-#include "esphome/components/ble_device_base/ble_client_state.h"
+#include "esphome/components/bluetooth_connection/relaxed_conn_params.h"
 
-namespace esphome::ble_device_base::testing {
+namespace esphome::bluetooth_connection::testing {
 
 // A peripheral that never answers at the FAST interval gets the RELAXED range on
 // its next attempt; one that fails either way, or needs FAST for discovery, goes
@@ -34,10 +34,10 @@ TEST(RelaxedConnParams, DropDuringDiscoveryRestoresFast) {
   RelaxedConnParams params;
   params.establish_failed(SCALE);
   params.establish_failed(LOCK);
-  params.discovery_dropped(LOCK);
+  EXPECT_TRUE(params.remove(LOCK));
   EXPECT_FALSE(params.contains(LOCK));
   EXPECT_TRUE(params.contains(SCALE));
-  params.discovery_dropped(LOCK);  // unknown address: no effect
+  EXPECT_FALSE(params.remove(LOCK));  // unknown address: no effect
   EXPECT_TRUE(params.contains(SCALE));
 }
 
@@ -56,11 +56,23 @@ TEST(RelaxedConnParams, RemovalKeepsTheOtherEntries) {
   RelaxedConnParams params;
   for (uint64_t i = 1; i <= RelaxedConnParams::MAX_ADDRESSES; i++)
     params.establish_failed(i);
-  params.discovery_dropped(2);
+  params.remove(2);
   params.establish_failed(100);  // fills the freed slot, evicts nothing
   for (uint64_t i : {1ULL, 3ULL, 4ULL, 100ULL})
     EXPECT_TRUE(params.contains(i));
   EXPECT_FALSE(params.contains(2));
 }
 
-}  // namespace esphome::ble_device_base::testing
+TEST(RelaxedConnParams, OldestRemainingIsReplacedAfterARemoval) {
+  RelaxedConnParams params;
+  for (uint64_t i = 1; i <= RelaxedConnParams::MAX_ADDRESSES; i++)
+    params.establish_failed(i);
+  params.remove(1);
+  params.establish_failed(100);
+  params.establish_failed(200);  // full again: 2 is now the oldest
+  EXPECT_FALSE(params.contains(2));
+  for (uint64_t i : {3ULL, 4ULL, 100ULL, 200ULL})
+    EXPECT_TRUE(params.contains(i));
+}
+
+}  // namespace esphome::bluetooth_connection::testing
