@@ -150,3 +150,30 @@ def _get_edt(board: str) -> Any:
                 f"Can't read the devicetree of board {board!r}: {err}"
             ) from err
     return cache[board]
+
+
+def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
+    """``(label, already_working)`` for the board's watchdog: the node its watchdog0
+    alias names, even if disabled, or else a node whose binding is in Zephyr's
+    bindings/watchdog/ folder, enabled ones first. already_working is True when the
+    aliased node is enabled."""
+    edt = _get_edt(board)
+    aliased = None
+    for node in edt.nodes:
+        if "watchdog0" in node.aliases:
+            if node.status == "okay":
+                return (node.labels[0] if node.labels else None), True
+            aliased = node
+    # The board's own choice, though disabled, before any guess
+    if aliased is not None and aliased.labels:
+        return aliased.labels[0], False
+    watchdogs = [
+        node
+        for node in edt.nodes
+        if node.binding_path
+        and Path(node.binding_path).parent.name == "watchdog"
+        and node.labels
+    ]
+    # Enabled ones first; sort() keeps devicetree order otherwise
+    watchdogs.sort(key=lambda node: node.status != "okay")
+    return (watchdogs[0].labels[0], False) if watchdogs else (None, False)
