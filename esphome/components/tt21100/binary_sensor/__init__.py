@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from operator import itemgetter
+from operator import attrgetter
 
 import esphome.codegen as cg
 from esphome.components import binary_sensor
@@ -25,23 +25,32 @@ _request_button_slot = cg.slot_counter("TT21100_BUTTON_COUNT")
 
 
 @dataclass
+class _Button:
+    index: int
+    hub: cg.MockObj | None = None
+    var: cg.MockObj | None = None
+
+
+@dataclass
 class _ButtonData:
-    # (index, hub, binary sensor) in config order
-    buttons: list[tuple[int, cg.MockObj, cg.MockObj]] = field(default_factory=list)
+    # In config order: each key is listed before its to_code waits on anything
+    buttons: list[_Button] = field(default_factory=list)
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _add_buttons() -> None:
     # Stable sort: each hub's keys publish in index order, config order within one
-    for index, hub, var in sorted(CORE.data[DOMAIN].buttons, key=itemgetter(0)):
-        cg.add(hub.add_button_binary_sensor(var, index))
+    for button in sorted(CORE.data[DOMAIN].buttons, key=attrgetter("index")):
+        cg.add(button.hub.add_button_binary_sensor(button.var, button.index))
 
 
 async def to_code(config: ConfigType) -> None:
-    hub = await cg.get_variable(config[CONF_TT21100_ID])
-    var = await binary_sensor.new_binary_sensor(config)
-    _request_button_slot(str(hub))
     if DOMAIN not in CORE.data:
         CORE.data[DOMAIN] = _ButtonData()
         CORE.add_job(_add_buttons)
-    CORE.data[DOMAIN].buttons.append((config[CONF_INDEX], hub, var))
+    # Listed before the awaits, so a key whose setup waits on a later key keeps its config order
+    button = _Button(config[CONF_INDEX])
+    CORE.data[DOMAIN].buttons.append(button)
+    button.hub = await cg.get_variable(config[CONF_TT21100_ID])
+    button.var = await binary_sensor.new_binary_sensor(config)
+    _request_button_slot(str(button.hub))

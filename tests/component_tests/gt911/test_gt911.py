@@ -23,3 +23,14 @@ def test_buttons_are_added_sorted_by_index(
     assert [a for a in adds if a[0] == "ts2"] == [("ts2", "other0", "0")]
     defines = {d.name: str(d.value) for d in CORE.defines}
     assert defines["GT911_BUTTON_COUNT"] == "3"
+
+
+def test_forward_reference_keeps_config_order(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """A key whose setup waits on a later key is still added first."""
+    main_cpp = generate_main(component_config_path("buttons_forward_ref.yaml"))
+
+    adds = re.findall(r"ts1->add_button_binary_sensor\((\w+), 0\);", main_cpp)
+    assert adds == ["key0", "key0_again"]
