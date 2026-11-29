@@ -5,6 +5,7 @@
 #include <string>
 
 #include "esphome/components/canopen/od.h"
+#include "fake_canbus.h"
 
 namespace esphome::canopen::testing {
 
@@ -23,7 +24,7 @@ static std::string read_var(ObjectDictionary &od, uint16_t index, OD_attr_t *att
 TEST(CanopenOD, Strings) {
   static const char NAME[] = "canopen test node";
   static const char EMPTY[] = "";
-  ObjectDictionary od;
+  TestOd od;
   // added out of order: finalize() sorts
   od.add_string(0x100A, "2026.11.0");
   od.add_string(0x1008, NAME);
@@ -43,7 +44,7 @@ TEST(CanopenOD, Strings) {
 TEST(CanopenOD, Record) {
   uint8_t highest = 2;
   uint32_t a = 0x11223344, b = 0;
-  ObjectDictionary od;
+  TestOd od;
   od.add_record(0x1200, {{0, ODA_SDO_R, &highest, 1}, {1, ODA_SDO_R, &a, 4}, {2, ODA_SDO_RW, &b, 4}});
   od.finalize();
 
@@ -60,22 +61,11 @@ TEST(CanopenOD, Record) {
   EXPECT_EQ(count, 2);
 }
 
-// overrides only od_write(): reads use the storage, writes are counted
-struct CountingObject : OdObject {
-  int writes{0};
-  uint8_t last_sub{0};
-  OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
-    this->writes++;
-    this->last_sub = stream.sub();
-    return stream.write_original(buf, count, done);
-  }
-};
-
 TEST(CanopenOD, ValueSize) {
   uint8_t u8 = 0;
   uint32_t u32 = 0;
   CountingObject handler;
-  ObjectDictionary od;
+  TestOd od;
   od.add_var(0x2000, OD_READ_WRITE, &u8, sizeof(u8));
   od.add_var(0x2001, OD_READ_WRITE, &u32, sizeof(u32));
   od.add_var(0x2002, OD_READ_WRITE, &u32, sizeof(u32));
@@ -108,7 +98,7 @@ TEST(CanopenOD, HandlerWrite) {
   uint32_t value = 7;
   uint16_t ro = 1;
   CountingObject handler;
-  ObjectDictionary od;
+  TestOd od;
   od.add_var(0x2000, OD_READ_WRITE, &value, sizeof(value));
   od.add_var(0x2001, OD_READ, &ro, sizeof(ro));
   od.set_object(0x2000, &handler);
@@ -135,7 +125,7 @@ TEST(CanopenOD, HandlerWrite) {
 
 TEST(CanopenOD, HandlerPartialRead) {
   GeneratedObject handler;
-  ObjectDictionary od;
+  TestOd od;
   od.add_var(0x3100, OD_READ, nullptr, 0);
   od.set_object(0x3100, &handler);
   ASSERT_TRUE(od.finalize());
@@ -173,7 +163,7 @@ TEST(CanopenOD, Read) {
   uint32_t value = 0x12345678;
   uint8_t small = 7, write_only = 0;
   CountingReadObject counting;
-  ObjectDictionary od;
+  TestOd od;
   od.add_var(0x2000, OD_READ, &value, sizeof(value));
   od.add_var(0x2001, OD_READ, &small, sizeof(small));
   od.add_var(0x2002, OD_WRITE, &write_only, sizeof(write_only));
@@ -206,7 +196,7 @@ TEST(CanopenOD, Read) {
 
   // a value in several handler calls
   GeneratedObject generated;
-  ObjectDictionary od2;
+  TestOd od2;
   od2.add_var(0x3100, OD_READ, nullptr, 0);
   od2.set_object(0x3100, &generated);
   ASSERT_TRUE(od2.finalize());
@@ -220,7 +210,7 @@ TEST(CanopenOD, Read) {
 
 TEST(CanopenOD, Errors) {
   uint8_t a = 0, b = 0;
-  ObjectDictionary od;
+  TestOd od;
   EXPECT_EQ(od.write(0x2000, 0, &a, 1), OdResult::OD_RESULT_DEVICE_STATE);  // before finalize()
   od.add_var(0x2000, OD_READ_WRITE, &a, 1);
   od.add_var(0x2000, OD_READ_WRITE, &b, 1);
@@ -237,7 +227,7 @@ TEST(CanopenOD, Errors) {
 TEST(CanopenOD, HandlerBeforeItsEntry) {
   uint32_t value = 0;
   CountingObject handler;
-  ObjectDictionary od;
+  TestOd od;
   od.set_object(0x2000, &handler);
   od.add_var(0x2000, OD_READ_WRITE, &value, sizeof(value));
   ASSERT_TRUE(od.finalize());
@@ -250,7 +240,7 @@ TEST(CanopenOD, HandlerBeforeItsEntry) {
 TEST(CanopenOD, HandlerForAMissingEntry) {
   uint8_t a = 0;
   CountingObject handler;
-  ObjectDictionary od;
+  TestOd od;
   od.add_var(0x2000, OD_READ_WRITE, &a, 1);
   od.set_object(0x2100, &handler);
   EXPECT_FALSE(od.finalize());
@@ -262,7 +252,7 @@ TEST(CanopenOD, HandlerForAMissingEntry) {
 TEST(CanopenOD, SecondHandler) {
   uint8_t a = 0;
   CountingObject first, second;
-  ObjectDictionary od;
+  TestOd od;
   od.add_var(0x2000, OD_READ_WRITE, &a, 1);
   od.set_object(0x2000, &first);
   od.set_object(0x2000, &second);
@@ -274,15 +264,17 @@ TEST(CanopenOD, SecondHandler) {
   EXPECT_EQ(first.writes + second.writes, 0);
 }
 
-// many entries of every kind, handlers set in between: the containers reallocate while the OD is built, and every
-// entry must still reach its own storage and handler
+// many entries of every kind, handlers set in between, added out of order: every entry must still reach its own
+// storage and handler once finalize() sorted them
 TEST(CanopenOD, ManyEntries) {
   static constexpr int N = 100;
   uint32_t vars[N], elems[N][2], subs[N];
   uint8_t counts[N], highest = 1;
   CountingObject handlers[N];
+  static OdTable<N, N, N, 2 * N, N> table;
   ObjectDictionary od;
-  for (int i = 0; i < N; i++) {
+  od.set_table(&table);
+  for (int i = N - 1; i >= 0; i--) {
     vars[i] = i;
     od.add_var(0x2000 + i, OD_READ_WRITE, &vars[i], 4);
     od.add_array(0x3000 + i, OD_READ_WRITE, &counts[i], elems[i], 4, 2);
@@ -309,10 +301,10 @@ TEST(CanopenOD, ManyEntries) {
 TEST(CanopenOD, AfterFinalize) {
   uint32_t a = 1, b = 2;
   CountingObject handler;
-  ObjectDictionary od;
+  TestOd od;
   od.add_var(0x2000, OD_READ_WRITE, &a, 4);
   ASSERT_TRUE(od.finalize());
-  // ignored: the entry list is fixed, and growing a container would move the objects CANopenNode points to
+  // ignored: CANopenNode holds pointers into the sorted entry list
   od.add_var(0x2001, OD_READ_WRITE, &b, 4);
   od.set_object(0x2000, &handler);
   EXPECT_EQ(od.find(0x2001), nullptr);
@@ -320,6 +312,110 @@ TEST(CanopenOD, AfterFinalize) {
   EXPECT_EQ(od.write(0x2000, 0, &v, 4), OdResult::OD_RESULT_OK);
   EXPECT_EQ(handler.writes, 0);
   EXPECT_EQ(a, 5u);
+}
+
+// The table is sized at build time (canopen.request_od() and the hub's own entries): an add or a handler past it is
+// logged and fails finalize(), so the hub's setup() fails instead of running without the entry
+enum class Overflow : uint8_t { VAR, STRING, ARRAY, RECORD, RECORD_SUBS, HANDLER };
+
+class CanopenODFull : public ::testing::TestWithParam<Overflow> {};
+
+TEST_P(CanopenODFull, FailsFinalize) {
+  uint32_t a = 0, b = 0;
+  uint8_t count = 1;
+  CountingObject first, second;
+  // room for one of each, records with up to 3 subs in all
+  OdTable<1, 1, 1, 3, 1> table;
+  ObjectDictionary od;
+  od.set_table(&table);
+  od.add_var(0x2000, OD_READ_WRITE, &a, 4);
+  od.add_array(0x2001, OD_READ, &count, &b, 4, 1);
+  od.add_record(0x2002, {{0, OD_READ, &count, 1}, {1, OD_READ, &b, 4}});
+  od.set_object(0x2000, &first);
+  switch (GetParam()) {
+    case Overflow::VAR:
+      od.add_var(0x2010, OD_READ, &b, 4);
+      break;
+    case Overflow::STRING:
+      od.add_string(0x2010, "text");
+      break;
+    case Overflow::ARRAY:
+      od.add_array(0x2010, OD_READ, &count, &b, 4, 1);
+      break;
+    case Overflow::RECORD:
+      // subs to spare, but no entry left for a second record
+      od.add_record(0x2010, {{0, OD_READ, &count, 1}});
+      break;
+    case Overflow::RECORD_SUBS:
+      od.add_record(0x2010, {{0, OD_READ, &count, 1}, {1, OD_READ, &b, 4}});
+      break;
+    case Overflow::HANDLER:
+      od.set_object(0x2001, &second);
+      break;
+  }
+  EXPECT_EQ(od.find(0x2010), nullptr);
+  EXPECT_FALSE(od.finalize());
+  EXPECT_EQ(od.write(0x2000, 0, &a, 4), OdResult::OD_RESULT_DEVICE_STATE);
+}
+
+INSTANTIATE_TEST_SUITE_P(EveryKind, CanopenODFull,
+                         ::testing::Values(Overflow::VAR, Overflow::STRING, Overflow::ARRAY, Overflow::RECORD,
+                                           Overflow::RECORD_SUBS, Overflow::HANDLER));
+
+// fewer entries than the table holds: the used part is sorted and ends with the blank entry
+TEST(CanopenOD, TableNotFull) {
+  uint32_t a = 1, b = 2;
+  OdTable<4, 2, 2, 8, 2> table;
+  ObjectDictionary od;
+  od.set_table(&table);
+  od.add_var(0x2001, OD_READ, &b, 4);
+  od.add_var(0x2000, OD_READ, &a, 4);
+  ASSERT_TRUE(od.finalize());
+  EXPECT_EQ(od.od()->size, 2u);
+  EXPECT_EQ(od.od()->list[0].index, 0x2000);
+  EXPECT_EQ(od.od()->list[2].index, 0);
+  EXPECT_EQ(od.od()->list[2].odObject, nullptr);
+  EXPECT_NE(od.find(0x2001), nullptr);
+  EXPECT_EQ(od.find(0x2002), nullptr);
+}
+
+// a hub whose table has no room for its own entries fails setup() (codegen counts them, see _own_od())
+TEST(CanopenOD, HubTableTooSmall) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  OdTable<2, 0, 0, 0, 0> table;
+  hub.get_od().set_table(&table);
+  hub.setup();
+  EXPECT_TRUE(hub.is_failed());
+}
+
+// A node with a hardware version, a monitored node, the SDO client and one RPDO and one TPDO with storage: must match
+// _own_od() for that config (test_own_od_matches_gtest in test_canopen.py)
+static constexpr uint16_t OWN_VARS = 7;
+static constexpr uint16_t OWN_ARRAYS = 5;
+static constexpr uint16_t OWN_RECORDS = 5;
+static constexpr uint16_t OWN_RECORD_SUBS = 21;
+
+template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS> bool own_entries_fit() {
+  setup_test_preferences();
+  OdTable<VARS, ARRAYS, RECORDS, RECORD_SUBS, 0> table;
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  hub.get_od().set_table(&table);
+  hub.set_hardware_version("rev B");
+  hub.monitor_node(0x21, 1000);
+  hub.reserve_pdos(1, 1);
+  hub.setup();
+  return !hub.is_failed();
+}
+
+// the counts are exact: the hub's own entries fill their table, one slot fewer of any kind fails setup()
+TEST(CanopenOD, HubOwnEntriesFillTheTable) {
+  EXPECT_TRUE((own_entries_fit<OWN_VARS, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS>()));
+  EXPECT_FALSE((own_entries_fit<OWN_VARS - 1, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS>()));
+  EXPECT_FALSE((own_entries_fit<OWN_VARS, OWN_ARRAYS - 1, OWN_RECORDS, OWN_RECORD_SUBS>()));
+  EXPECT_FALSE((own_entries_fit<OWN_VARS, OWN_ARRAYS, OWN_RECORDS - 1, OWN_RECORD_SUBS>()));
+  EXPECT_FALSE((own_entries_fit<OWN_VARS, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS - 1>()));
 }
 
 }  // namespace esphome::canopen::testing
