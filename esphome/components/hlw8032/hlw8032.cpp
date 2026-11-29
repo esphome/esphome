@@ -144,9 +144,7 @@ void HLW8032Component::parse_data_() {
   }
   PUBLISH_STATE(this->power_sensor_, power);
 
-  // Without a power measurement the current is likely below the 50 mA the chip can measure;
-  // P > I_min·U is P/U > I_min without the division. The gate is on power (I*PF), so a
-  // load above 50 mA with a low power factor reads 0 A; same trade-off as cse7766
+  // Below 50 mA the current register reads noise; gated on power like cse7766, so a low-PF load reads 0 A
   const bool current_measurable = have_power && voltage > 1.0f && power > MIN_CURRENT_A * voltage;
   float current = 0.0f;
   if (have_current && current_reg && current_measurable) {
@@ -156,20 +154,17 @@ void HLW8032Component::parse_data_() {
 
   float pf = NAN;
   const float apparent_power = voltage * current;
-  if (have_voltage && have_current) {
-    if (have_power || power_cycle_exceeds_range) {
-      if (apparent_power > 0) {
-        pf = power / apparent_power;
-        if (pf > 1) {
-          // Noise near the chip's resolution limit pushes the ratio past unity: during inrush, and on
-          // nearly every frame of a steady resistive load, so it is logged only at verbose level
-          ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
-          pf = 1.0f;
-        }
-      } else if (apparent_power == 0 && power == 0) {
-        // No load, report ideal power factor
+  if (have_voltage && have_current && have_power) {
+    if (apparent_power > 0) {
+      pf = power / apparent_power;
+      if (pf > 1) {
+        // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
+        ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
         pf = 1.0f;
       }
+    } else if (power == 0) {
+      // No load, report ideal power factor
+      pf = 1.0f;
     }
   }
   PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
