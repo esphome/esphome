@@ -54,14 +54,9 @@ Color ESPColorCorrection::correct_dark_pixel_(Color color) const {
 uint8_t ESPColorCorrection::gamma_uncorrect_(uint8_t value) const {
   if (this->gamma_table_ == nullptr)
     return value;
-  return this->gamma_uncorrect_16_(value * 257);  // Scale 0-255 to 0-65535
-}
-
-uint8_t ESPColorCorrection::gamma_uncorrect_16_(uint16_t target) const {
-  if (this->gamma_table_ == nullptr)
-    return (target + 128) / 257;
-  if (target == 0)
+  if (value == 0)
     return 0;
+  uint16_t target = value * 257;  // Scale 0-255 to 0-65535
   uint8_t lo = gamma_table_reverse_search(this->gamma_table_, target);
   if (lo >= 255)
     return 255;
@@ -92,31 +87,15 @@ uint8_t ESPColorCorrection::uncorrect_level_(uint8_t value) const {
 #endif
 }
 
-// The caller has checked that neither brightness is 0
-uint8_t ESPColorCorrection::unscale_(uint8_t channel, uint8_t value) const {
+uint8_t ESPColorCorrection::color_uncorrect_channel(uint8_t channel, uint8_t raw_value) const {
   const uint8_t max_brightness = this->max_brightness_[channel];
+  if (max_brightness == 0 || this->local_brightness_ == 0)
+    return 0;
   // Use 32-bit intermediates: when max_brightness and local_brightness_ are small but non-zero,
   // (uncorrected / max_brightness) * 255 can exceed 65535 before the std::min(255) clamp runs.
-  uint32_t uncorrected = value * 255UL;
+  uint32_t uncorrected = this->uncorrect_level_(raw_value) * 255UL;
   uint32_t res = ((uncorrected / max_brightness) * 255UL) / this->local_brightness_;
   return static_cast<uint8_t>(std::min(res, uint32_t(255)));
-}
-
-uint8_t ESPColorCorrection::color_uncorrect_channel(uint8_t channel, uint8_t raw_value) const {
-  if (this->max_brightness_[channel] == 0 || this->local_brightness_ == 0)
-    return 0;
-  return this->unscale_(channel, this->uncorrect_level_(raw_value));
-}
-
-uint8_t ESPColorCorrection::color_uncorrect_channel_16(uint8_t channel, uint16_t level) const {
-  if (this->max_brightness_[channel] == 0 || this->local_brightness_ == 0)
-    return 0;
-#ifdef USE_LIGHT_POWER_ESTIMATION
-  // Undo the limit first, as color_correct_channel_16() applied it last
-  if (level != 0 && this->power_brightness_ != 255)
-    level = std::min<uint32_t>((uint32_t(level) << 8) / (this->power_brightness_ + 1), 65535);
-#endif
-  return this->unscale_(channel, this->gamma_uncorrect_16_(level));
 }
 
 }  // namespace esphome::light

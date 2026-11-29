@@ -123,8 +123,6 @@ class ESPColorCorrection {
   uint8_t gamma_uncorrect_(uint8_t value) const;
   /// Reverse gamma of a 16-bit level: the nearest entry of the forward table
   uint8_t gamma_uncorrect_16_(uint16_t level) const;
-  /// Undo max and local brightness on an uncorrected level; neither may be 0
-  uint8_t unscale_(uint8_t channel, uint8_t value) const;
 
   const uint16_t *gamma_table_{nullptr};
   Color max_brightness_{255, 255, 255, 255};
