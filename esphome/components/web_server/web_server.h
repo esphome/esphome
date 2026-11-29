@@ -590,7 +590,7 @@ class WebServer final : public Component, public AsyncWebHandler {
                                  json::JsonBuilder &builder);
 #endif
 #ifdef USE_EVENT
-  void event_json_(event::Event *obj, StringRef event_type, JsonDetail start_config, json::JsonBuilder &builder);
+  void event_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_WATER_HEATER
   void water_heater_json_(water_heater::WaterHeater *obj, JsonDetail start_config, json::JsonBuilder &builder);

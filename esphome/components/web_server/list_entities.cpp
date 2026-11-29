@@ -17,7 +17,7 @@ void ListEntitiesIterator::send_all_(void *source, message_generator_t *generato
 #pragma push_macro("USE_MEDIA_PLAYER")
 #undef USE_MEDIA_PLAYER
 #define ENTITY_TYPE_(type, singular, plural, count, upper) \
-  bool ListEntitiesIterator::on_##singular(type *obj) { \
+  bool ListEntitiesIterator::on_##singular(type *obj) { /* NOLINT(misc-definitions-in-headers) */ \
     this->send_all_(obj, WebServer::singular##_all_json_generator); \
     return true; \
   }

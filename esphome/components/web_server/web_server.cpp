@@ -140,13 +140,13 @@ static constexpr std::array<RequestHandler, DOMAIN_COUNT> DOMAIN_HANDLERS PROGME
 #define ENTITY_TYPE_(type, singular, plural, count, upper) GET_ONLY_DOMAIN<type>,
 #define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) GET_ONLY_DOMAIN<type>,
 static constexpr uint32_t GET_ONLY_MASK = [] {
-  constexpr std::array<bool, DOMAIN_COUNT> GET_ONLY = {{
+  constexpr std::array<bool, DOMAIN_COUNT> get_only = {{
 #include "esphome/core/entity_types.h"
   }};
   static_assert(DOMAIN_COUNT <= 32, "GET_ONLY_MASK has one bit per domain");
   uint32_t mask = 0;
   for (size_t i = 0; i < DOMAIN_COUNT; i++)
-    mask |= uint32_t{GET_ONLY[i]} << i;
+    mask |= uint32_t{get_only[i]} << i;
   return mask;
 }();
 #undef ENTITY_TYPE_
@@ -2048,7 +2048,7 @@ void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMa
     if (entity_match.action_is_empty) {
       auto detail = get_request_detail(request);
       json::JsonBuilder builder;
-      this->event_json_(obj, StringRef(), detail, builder);
+      this->event_json_(obj, detail, builder);
       send_json(request, builder);
       return;
     }
@@ -2056,23 +2056,20 @@ void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMa
   request->send(404);
 }
 
-static StringRef get_event_type(event::Event *event) { return event ? event->get_last_event_type() : StringRef(); }
-
 void WebServer::event_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   auto *event = static_cast<event::Event *>(source);
-  web_server->event_json_(event, get_event_type(event), DETAIL_STATE, builder);
+  web_server->event_json_(event, DETAIL_STATE, builder);
 }
 // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
 void WebServer::event_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   auto *event = static_cast<event::Event *>(source);
-  web_server->event_json_(event, get_event_type(event), DETAIL_ALL, builder);
+  web_server->event_json_(event, DETAIL_ALL, builder);
 }
-void WebServer::event_json_(event::Event *obj, StringRef event_type, JsonDetail start_config,
-                            json::JsonBuilder &builder) {
+void WebServer::event_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
   set_json_id(root, obj, ESPHOME_F("event"), start_config);
-  if (!event_type.empty()) {
+  if (StringRef event_type = obj->get_last_event_type(); !event_type.empty()) {
     root[ESPHOME_F("event_type")] = linked(event_type);
   }
   if (start_config == DETAIL_ALL) {
