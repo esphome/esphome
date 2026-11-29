@@ -1975,6 +1975,26 @@ def test_framework_before_esp_idf_5_4_is_rejected(
         )
 
 
+@pytest.mark.parametrize(
+    ("framework", "version"), [("esp-idf", "5.4.0"), ("arduino", "3.2.0")]
+)
+def test_framework_minimum_is_accepted(
+    set_core_config: SetCoreConfigCallable, framework: str, version: str
+) -> None:
+    """The lowest supported ESP-IDF and Arduino versions pass validation."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32",
+            "board": "esp32dev",
+            "framework": {"type": framework, "version": version},
+        }
+    )
+    assert str(config["framework"]["version"]) == version
+
+
 def test_native_idf_enables_reproducible_build(
     component_config_path: Callable[[str], Path],
 ) -> None:

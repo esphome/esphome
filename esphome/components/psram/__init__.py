@@ -17,7 +17,6 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S31,
     add_idf_sdkconfig_option,
     get_esp32_variant,
-    idf_version as idf_version,
     variant_filtered_enum,
 )
 import esphome.config_validation as cv

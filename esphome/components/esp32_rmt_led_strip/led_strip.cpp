@@ -9,6 +9,7 @@
 
 #include <esp_attr.h>
 #include <esp_clk_tree.h>
+#include <esp_idf_version.h>
 
 namespace esphome::esp32_rmt_led_strip {
 
@@ -65,7 +66,7 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
   return 1;
 }
 
-void ESP32RMTLEDStripLightOutput::set_buffers(uint8_t *led_data, RmtBuffer *rmt_buf) {
+void ESP32RMTLEDStripLightOutput::set_buffers(uint8_t *led_data, uint8_t *rmt_buf) {
   this->rmt_buf_ = rmt_buf;
   if (led_data != nullptr)
     this->internal_accessor_.set_buffer(led_data, this->num_leds_);

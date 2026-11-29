@@ -80,8 +80,7 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
 #if (defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) || defined(CONFIG_BOOTLOADER_APP_ROLLBACK)) && \
     ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
   // esp_ota_begin() does this on IDF 5.5+; esp_ota_resume() does not. Prevents
-  // booting a half-written slot after a crash mid-OTA. Not available on the
-  // 5.3.3/5.4.2 backports, whose esp_ota_begin() did not invalidate either.
+  // booting a half-written slot after a crash mid-OTA.
   if (err == ESP_OK) {
     esp_ota_invalidate_inactive_ota_data_slot();
   }
