@@ -143,6 +143,46 @@ TEST(HelpersTest, Crc32EmptyReturnsSeed) {
   EXPECT_EQ(crc32(0x12345678, DATA, 0), 0x12345678u);
 }
 
+// Bitwise references for the table-driven CRC16 paths
+static uint16_t crc16_le_bitwise(const uint8_t *data, size_t len, uint16_t crc, uint16_t poly) {
+  while (len--) {
+    crc ^= *data++;
+    for (int i = 0; i < 8; i++)
+      crc = (crc & 1) ? (crc >> 1) ^ poly : crc >> 1;
+  }
+  return crc;
+}
+
+static uint16_t crc16_be_bitwise(const uint8_t *data, size_t len, uint16_t crc, uint16_t poly) {
+  while (len--) {
+    crc ^= *data++ << 8;
+    for (int i = 0; i < 8; i++)
+      crc = (crc & 0x8000) ? (crc << 1) ^ poly : crc << 1;
+  }
+  return crc;
+}
+
+TEST(HelpersTest, Crc16CheckValues) {
+  static constexpr uint8_t DATA[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+  EXPECT_EQ(crc16(DATA, sizeof(DATA)), 0x4B37);                  // CRC-16/MODBUS
+  EXPECT_EQ(crc16(DATA, sizeof(DATA), 0xffff, 0x8408), 0x6F91);  // CRC-16/MCRF4XX
+  EXPECT_EQ(crc16be(DATA, sizeof(DATA)), 0x31C3);                // CRC-16/XMODEM
+}
+
+TEST(HelpersTest, Crc16TablesMatchBitwise) {
+  uint8_t data[256];
+  for (size_t i = 0; i < sizeof(data); i++)
+    data[i] = i;
+  // Every single byte value, then all of them in one run
+  for (size_t i = 0; i <= sizeof(data); i++) {
+    const uint8_t *start = i < sizeof(data) ? data + i : data;
+    const uint16_t len = i < sizeof(data) ? 1 : sizeof(data);
+    EXPECT_EQ(crc16(start, len, 0xffff, 0xa001), crc16_le_bitwise(start, len, 0xffff, 0xa001)) << i;
+    EXPECT_EQ(crc16(start, len, 0xffff, 0x8408), crc16_le_bitwise(start, len, 0xffff, 0x8408)) << i;
+    EXPECT_EQ(crc16be(start, len, 0x1d0f, 0x1021), crc16_be_bitwise(start, len, 0x1d0f, 0x1021)) << i;
+  }
+}
+
 TEST(StaticVectorTest, ConvertingConstructorFromSmaller) {
   StaticVector<uint8_t, 5> small{0x03, 0x00, 0x10, 0x00, 0x01};
   StaticVector<uint8_t, 253> big = small;
