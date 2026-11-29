@@ -58,15 +58,7 @@ void TinyUSBKeyboard::flush_() {
     this->wakeup_requested_ = false;
     // The lock-state sensors keep their last published value while no host is connected; a new host
     // sends its current LED state on attach, which is published via set_led_state().
-#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
-    if (this->led_pending_) {
-      this->enable_loop();
-    } else {
-      this->disable_loop();
-    }
-#else
     this->disable_loop();
-#endif
     return;
   }
   if (tud_suspended()) {
@@ -98,15 +90,7 @@ void TinyUSBKeyboard::flush_() {
   if (this->keyboard_pending_ || this->consumer_pending_) {
     this->enable_loop();
   } else {
-#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
-    if (this->led_pending_) {
-      this->enable_loop();
-    } else {
-      this->disable_loop();
-    }
-#else
     this->disable_loop();
-#endif
   }
 }
 
