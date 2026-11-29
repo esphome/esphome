@@ -40,45 +40,71 @@ def _final_validate(
     FINAL_VALIDATE_SCHEMA({})
 
 
-@pytest.mark.parametrize("execute_from_psram", [False, True])
-def test_camera_without_display(execute_from_psram: bool) -> None:
-    _final_validate(displays=[], execute_from_psram=execute_from_psram)
-
-
-def test_camera_with_other_display_from_flash() -> None:
-    _final_validate(displays=["mipi_spi"], execute_from_psram=False)
-
-
-def test_camera_with_dsi_display_from_psram() -> None:
-    _final_validate(displays=["mipi_dsi"], execute_from_psram=True)
-
-
-@pytest.mark.parametrize("displays", [["mipi_dsi"], ["mipi_spi", "mipi_dsi"]])
-def test_camera_with_dsi_display_from_flash_is_rejected(displays: list[str]) -> None:
-    with pytest.raises(
-        cv.Invalid,
-        match="A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM",
-    ):
-        _final_validate(displays=displays, execute_from_psram=False)
-
-
-def test_camera_with_dsi_display_cache_safe_override_is_rejected() -> None:
-    with pytest.raises(
-        cv.Invalid, match="'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled"
-    ):
-        _final_validate(
-            displays=["mipi_dsi"],
-            execute_from_psram=True,
-            sdkconfig_options={"CONFIG_LCD_DSI_ISR_CACHE_SAFE": "y"},
-        )
-
-
-def test_camera_with_dsi_display_cache_safe_off_override() -> None:
+@pytest.mark.parametrize(
+    ("displays", "execute_from_psram", "sdkconfig_options"),
+    [
+        pytest.param([], False, None, id="no_display_from_flash"),
+        pytest.param([], True, None, id="no_display_from_psram"),
+        pytest.param(["mipi_spi"], False, None, id="other_display_from_flash"),
+        pytest.param(["mipi_dsi"], True, None, id="dsi_from_psram"),
+        pytest.param(
+            ["mipi_dsi"],
+            True,
+            {"CONFIG_LCD_DSI_ISR_CACHE_SAFE": "n"},
+            id="dsi_cache_safe_off_override",
+        ),
+    ],
+)
+def test_accepted(
+    displays: list[str],
+    execute_from_psram: bool,
+    sdkconfig_options: dict[str, str] | None,
+) -> None:
     _final_validate(
-        displays=["mipi_dsi"],
-        execute_from_psram=True,
-        sdkconfig_options={"CONFIG_LCD_DSI_ISR_CACHE_SAFE": "n"},
+        displays=displays,
+        execute_from_psram=execute_from_psram,
+        sdkconfig_options=sdkconfig_options,
     )
+
+
+@pytest.mark.parametrize(
+    ("displays", "execute_from_psram", "sdkconfig_options", "match"),
+    [
+        pytest.param(
+            ["mipi_dsi"],
+            False,
+            None,
+            "requires the firmware to run from PSRAM",
+            id="dsi_from_flash",
+        ),
+        pytest.param(
+            ["mipi_spi", "mipi_dsi"],
+            False,
+            None,
+            "requires the firmware to run from PSRAM",
+            id="dsi_and_other_from_flash",
+        ),
+        pytest.param(
+            ["mipi_dsi"],
+            True,
+            {"CONFIG_LCD_DSI_ISR_CACHE_SAFE": "y"},
+            "'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled",
+            id="dsi_cache_safe_override",
+        ),
+    ],
+)
+def test_rejected(
+    displays: list[str],
+    execute_from_psram: bool,
+    sdkconfig_options: dict[str, str] | None,
+    match: str,
+) -> None:
+    with pytest.raises(cv.Invalid, match=match):
+        _final_validate(
+            displays=displays,
+            execute_from_psram=execute_from_psram,
+            sdkconfig_options=sdkconfig_options,
+        )
 
 
 def test_camera_with_dsi_display_generated_settings(

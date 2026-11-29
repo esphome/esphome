@@ -22,7 +22,6 @@ from esphome.const import (
     CONF_I2C_ID,
     CONF_ID,
     CONF_PIN,
-    CONF_PLATFORM,
     CONF_RESET_PIN,
     CONF_RESOLUTION,
     CONF_SENSOR,
@@ -31,7 +30,7 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from esphome.core.entity_helpers import setup_entity
-from esphome.final_validate import full_config
+from esphome.final_validate import full_config, platform_entries
 from esphome.types import ConfigType
 
 from .const import (
@@ -179,26 +178,22 @@ CONFIG_SCHEMA = cv.All(
 def _final_validate(config: ConfigType) -> ConfigType:
     """With a MIPI-DSI display, require the firmware to run from PSRAM.
 
-    When code runs from flash, mipi_dsi makes the DSI interrupt cache safe, and the DW-GDMA
-    driver it shares with the camera then only starts the camera if the CSI interrupt is cache
-    safe too. That interrupt runs during flash writes and hangs the chip on an OTA update.
-    Code running from PSRAM needs neither interrupt to be cache safe, so the DSI option must
-    not be forced on through sdkconfig_options either.
+    From flash, mipi_dsi makes the DSI interrupt cache safe, and the shared DW-GDMA driver then
+    starts the camera only with a cache-safe CSI interrupt, which hangs the chip on an OTA update.
     """
-    global_config = full_config.get()
-    if not any(
-        display.get(CONF_PLATFORM) == "mipi_dsi"
-        for display in global_config.get(DISPLAY_DOMAIN, [])
-    ):
+    if not platform_entries(domain=DISPLAY_DOMAIN, platform="mipi_dsi"):
         return config
-    framework = global_config.get(KEY_ESP32, {}).get(CONF_FRAMEWORK, {})
-    if not framework.get(CONF_ADVANCED, {}).get(CONF_EXECUTE_FROM_PSRAM, False):
+    # Moves to esp32.execute_from_psram() once https://github.com/esphome/esphome/pull/23524 merges
+    framework = full_config.get()[KEY_ESP32][CONF_FRAMEWORK]
+    if not framework[CONF_ADVANCED][CONF_EXECUTE_FROM_PSRAM]:
         raise cv.Invalid(
             "A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM. "
             "Set 'execute_from_psram: true' under 'esp32: framework: advanced:'"
         )
-    sdkconfig = framework.get(esp32.CONF_SDKCONFIG_OPTIONS, {})
-    if sdkconfig.get("CONFIG_LCD_DSI_ISR_CACHE_SAFE") == "y":
+    if (
+        framework[esp32.CONF_SDKCONFIG_OPTIONS].get("CONFIG_LCD_DSI_ISR_CACHE_SAFE")
+        == "y"
+    ):
         raise cv.Invalid(
             "A MIPI-CSI camera with a MIPI-DSI display requires "
             "'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled. "
