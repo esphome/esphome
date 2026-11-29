@@ -71,12 +71,10 @@ void CSE7766Component::loop() {
           ESP_LOGW(TAG, "Invalid checksum from CSE7766: 0x%02X != 0x%02X", checksum, frame[FRAME_SIZE - 1]);
         }
         this->status_set_warning();
-        // HEADER2 may have been data: realign on one inside the frame, whose header byte precedes it
-        uint8_t rejected[FRAME_SIZE];
-        memcpy(rejected, frame, FRAME_SIZE);
+        // HEADER2 may have been data: resync() realigns on the next one, whose preceding byte is its header
+        if (const auto *next = static_cast<const uint8_t *>(memchr(frame + 1, HEADER2, FRAME_SIZE - 1)))
+          this->header1_ = next[-1];
         this->reader_.resync();
-        if (const size_t len = this->reader_.length())
-          this->header1_ = rejected[FRAME_SIZE - 1 - len];
       },
       avail);
 }
