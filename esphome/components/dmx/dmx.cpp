@@ -433,18 +433,14 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 }
 
 void DMXComponent::send_universe_() {
-  ESP_LOGI(TAG, "TX: entering send_universe");
-
   // Don't overwrite the driver buffer while a frame is still going out.
-  if (!dmx_wait_sent(this->dmx_port_, dmx_ms_to_ticks(30))) {
+  if (!dmx_wait_sent(this->dmx_port_, pdMS_TO_TICKS(30))) {
     // Still busy — keep tx_dirty_ so we retry next loop.
     ESP_LOGW(TAG, "TX: dmx_wait_sent returned false");
     return;
   }
 
   const size_t written = dmx_write(this->dmx_port_, this->tx_data_, DMX_PACKET_SIZE);
-
-  ESP_LOGI(TAG, "TX: dmx_write returned %u", static_cast<unsigned>(written));
 
   if (written != DMX_PACKET_SIZE) {
     ESP_LOGW(TAG, "DMX write incomplete: %u / %u", static_cast<unsigned>(written),
@@ -453,8 +449,6 @@ void DMXComponent::send_universe_() {
   }
 
   const size_t sent = dmx_send_num(this->dmx_port_, DMX_PACKET_SIZE);
-
-  ESP_LOGI(TAG, "TX: dmx_send_num returned %u", static_cast<unsigned>(sent));
 
   if (sent != DMX_PACKET_SIZE) {
     ESP_LOGW(TAG, "DMX send incomplete: %u / %u", static_cast<unsigned>(sent), static_cast<unsigned>(DMX_PACKET_SIZE));
