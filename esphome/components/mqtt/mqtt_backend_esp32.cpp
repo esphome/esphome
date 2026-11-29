@@ -398,16 +398,24 @@ MQTTPublishResult MQTTBackendESP32::publish_result(const char *topic, const char
   ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
   if (!lock.held() || !this->can_publish())
     return MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY;
-  return esp_mqtt_client_publish(this->handler_.get(), topic, payload, length, qos, retain) != -1
-             ? MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT
-             : MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
+  if (esp_mqtt_client_publish(this->handler_.get(), topic, payload, length, qos, retain) == -1)
+    return MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
+  // A direct write went out, so the link is draining again
+  this->queued_publishes_ = 0;
+  return MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
 }
 
 bool MQTTBackendESP32::queue_publish(const char *topic, const char *payload, size_t length, uint8_t qos, bool retain) {
   // Copies into esp-mqtt's outbox without writing the socket; its task sends it once the link drains and drops
   // it after the outbox expiry if it never does
+  static constexpr uint8_t MAX_QUEUED_PUBLISHES = 8;
+  if (this->queued_publishes_ >= MAX_QUEUED_PUBLISHES)
+    return false;
   ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
-  return lock.held() && esp_mqtt_client_enqueue(this->handler_.get(), topic, payload, length, qos, retain, true) >= 0;
+  if (!lock.held() || esp_mqtt_client_enqueue(this->handler_.get(), topic, payload, length, qos, retain, true) < 0)
+    return false;
+  this->queued_publishes_++;
+  return true;
 }
 
 bool MQTTBackendESP32::send_subscribe_(const char *topic, uint8_t qos) {

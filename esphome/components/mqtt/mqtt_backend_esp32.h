@@ -344,6 +344,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #else
   // A wait for esp-mqtt's lock timed out; later attempts do not wait until it is taken again
   mutable bool api_lock_busy_{false};
+  // queue_publish() copies since the last direct publish went out, capped so a stall cannot fill the heap
+  uint8_t queued_publishes_{0};
 #endif
   std::string client_id_;
   uint16_t keep_alive_;

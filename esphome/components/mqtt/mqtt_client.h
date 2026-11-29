@@ -314,8 +314,8 @@ class MQTTClientComponent final : public Component {
   MQTTPublishResult publish_result(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
                                    bool retain);
   /// publish(), but a QoS 1/2 message that meets a busy link waits in the backend's queue instead of being
-  /// skipped. For one-shot messages with no later resend (the mqtt.publish actions); entity states and discovery
-  /// resend their newest value instead, so a queued older copy cannot arrive after a newer one.
+  /// skipped (at most a few per stall). For one-shot messages with no later resend (the mqtt.publish actions);
+  /// entity states and discovery resend their newest value instead, so this queue never holds an older state.
   bool publish_or_queue(const std::string &topic, const std::string &payload, uint8_t qos, bool retain);
 
   /** Construct and send a JSON MQTT message.
