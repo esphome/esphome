@@ -604,7 +604,7 @@ enum EntityCategory {
 }
 
 // Entity field max_data_length values match Python validation constants:
-//   name/object_id = 120 (config_validation.NAME_MAX_LENGTH)
+//   name = 120 (config_validation.NAME_MAX_LENGTH)
 //   icon = 63 (core/config.ICON_MAX_LENGTH)
 //   device_class = 47 (core/config.DEVICE_CLASS_MAX_LENGTH)
 //   unit_of_measurement = 63 (core/config.UNIT_OF_MEASUREMENT_MAX_LENGTH)
@@ -616,7 +616,7 @@ message ListEntitiesBinarySensorResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_BINARY_SENSOR";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -650,7 +650,7 @@ message ListEntitiesCoverResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_COVER";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -738,7 +738,7 @@ message ListEntitiesFanResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_FAN";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -826,7 +826,7 @@ message ListEntitiesLightResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_LIGHT";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -931,7 +931,7 @@ message ListEntitiesSensorResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_SENSOR";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -972,7 +972,7 @@ message ListEntitiesSwitchResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_SWITCH";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1017,7 +1017,7 @@ message ListEntitiesTextSensorResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_TEXT_SENSOR";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1292,7 +1292,7 @@ message ListEntitiesCameraResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_CAMERA";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1384,7 +1384,7 @@ message ListEntitiesClimateResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_CLIMATE";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1499,7 +1499,7 @@ message ListEntitiesWaterHeaterResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_WATER_HEATER";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   string icon = 4 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];
@@ -1579,7 +1579,7 @@ message ListEntitiesNumberResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_NUMBER";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1628,7 +1628,7 @@ message ListEntitiesSelectResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_SELECT";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1672,7 +1672,7 @@ message ListEntitiesSirenResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_SIREN";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1737,7 +1737,7 @@ message ListEntitiesLockResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_LOCK";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1786,7 +1786,7 @@ message ListEntitiesButtonResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_BUTTON";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1855,7 +1855,7 @@ message ListEntitiesMediaPlayerResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_MEDIA_PLAYER";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2455,7 +2455,7 @@ message ListEntitiesAlarmControlPanelResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_ALARM_CONTROL_PANEL";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2502,7 +2502,7 @@ message ListEntitiesTextResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_TEXT";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2550,7 +2550,7 @@ message ListEntitiesDateResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_DATETIME_DATE";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2597,7 +2597,7 @@ message ListEntitiesTimeResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_DATETIME_TIME";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2644,7 +2644,7 @@ message ListEntitiesEventResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_EVENT";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2675,7 +2675,7 @@ message ListEntitiesValveResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_VALVE";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2730,7 +2730,7 @@ message ListEntitiesDateTimeResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_DATETIME_DATETIME";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2773,7 +2773,7 @@ message ListEntitiesUpdateResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_UPDATE";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2873,7 +2873,7 @@ message ListEntitiesInfraredResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_INFRARED";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   string icon = 4 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];
@@ -2942,7 +2942,7 @@ message ListEntitiesRadioFrequencyResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_RADIO_FREQUENCY";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   string icon = 4 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];
