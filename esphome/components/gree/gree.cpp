@@ -516,8 +516,9 @@ optional<GreeClimateData> GreeClimateCodec::decode_legacy(Model model, const Gre
       .target_temperature = static_cast<uint8_t>(GREE_TEMP_MIN + temperature),
       .fan_mode = climate::CLIMATE_FAN_AUTO,
       .swing_mode = climate::CLIMATE_SWING_OFF,
-      .preset = model == GREE_YAC1FB9 && (state[0] & GREE_SLEEP_MASK) ? climate::CLIMATE_PRESET_SLEEP
-                                                                      : climate::CLIMATE_PRESET_NONE,
+      .preset = (model == GREE_YAC1FB9 || model == GREE_YAA1FB8) && (state[0] & GREE_SLEEP_MASK)
+                    ? climate::CLIMATE_PRESET_SLEEP
+                    : climate::CLIMATE_PRESET_NONE,
       .feature_bits = static_cast<uint8_t>(state[2] & supported_feature_mask(model)),
       .fahrenheit = static_cast<bool>(state[3] & GREE_FAHRENHEIT_BIT),
       .half_degree = static_cast<bool>(state[3] & GREE_TEMP_HALF_DEGREE_BIT),

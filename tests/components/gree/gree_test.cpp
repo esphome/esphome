@@ -1384,6 +1384,22 @@ TEST(GreeYAA1FB8, ReceiveUsesTheSecondMessageForTheFanSpeed) {
   EXPECT_EQ(transmitter.send_count, 0U);
 }
 
+TEST(GreeYAA1FB8, SleepPresetSurvivesReceive) {
+  for (const auto preset : {climate::CLIMATE_PRESET_SLEEP, climate::CLIMATE_PRESET_NONE}) {
+    SCOPED_TRACE(static_cast<int>(preset));
+    const GreeClimateData data{
+        .mode = climate::CLIMATE_MODE_HEAT,
+        .target_temperature = 22,
+        .fan_mode = climate::CLIMATE_FAN_LOW,
+        .swing_mode = climate::CLIMATE_SWING_OFF,
+        .preset = preset,
+    };
+    const auto decoded = GreeClimateCodec::decode(GREE_YAA1FB8, GreeClimateCodec::encode(GREE_YAA1FB8, data));
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->preset, preset);
+  }
+}
+
 TEST(GreeYAA1FB8, ReceiveCapturedSwingPositions) {
   struct Vector {
     uint8_t byte0;
