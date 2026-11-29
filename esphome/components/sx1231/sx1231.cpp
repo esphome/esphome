@@ -134,6 +134,10 @@ const LogString *SX1231::configure_radio_() {
   if (this->bandwidth_ >= 0x18 || (this->modulation_ == MOD_OOK && (this->bandwidth_ & 0x07) == 0)) {
     return LOG_STR("Invalid bandwidth");
   }
+  // The same range as the YAML option; the divider is 16 bits and 0 would divide by zero
+  if (this->bitrate_ < 500 || this->bitrate_ > 300000) {
+    return LOG_STR("Invalid bitrate");
+  }
   const bool boost = this->pa_pin_ == PA_PIN_BOOST;
   const int8_t pa_power = clamp<int8_t>(this->pa_power_, boost ? -2 : -18, boost ? 20 : 13);
   if (pa_power != this->pa_power_) {
