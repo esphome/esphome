@@ -87,9 +87,12 @@ void CANopenComponent::load_pdos_() {
 }
 
 bool CANopenComponent::store_pdos_() {
+  // The table is committed before the marker: sync() goes on after a failed write, so one sync could mark
+  // an old table valid
   bool ok = this->pdo_pref_.save(reinterpret_cast<const uint8_t *>(this->pdos_.begin()),
                                  this->pdos_.size() * sizeof(PdoParams)) &&
-            this->pdo_valid_pref_.save(&this->pdo_fingerprint_) && global_preferences->sync();
+            global_preferences->sync() && this->pdo_valid_pref_.save(&this->pdo_fingerprint_) &&
+            global_preferences->sync();
   if (ok) {
     ESP_LOGI(TAG, "PDO parameters stored");
   } else {

@@ -6,10 +6,11 @@ canbus:
     tx_pin: GPIO12
     rx_pin: GPIO14
 
-substitutions:
-  canopen_pdo_storage: "true"
-
 packages:
   canopen: !include common.yaml
   # PDOs with the parameter storage (esp8266-ard: without it, rp2040-ard: no PDOs)
   canopen_pdo: !include ../../test_build_components/common/canopen_pdo/pdo.yaml
+
+# Set here, not through a substitution: grouped builds prefix the test's substitutions but not the package's
+canopen_pdo_test:
+  storage: true
