@@ -57,12 +57,10 @@ void HLW8032Component::loop() {
       }
       ESP_LOGW(TAG, "Invalid checksum: 0x%02X != 0x%02X", check, frame[CHECKSUM_REG_OFFSET]);
     }
-    // The check byte may have been payload: realign on one inside the frame, whose state register precedes it
-    uint8_t rejected[FRAME_SIZE];
-    memcpy(rejected, frame, FRAME_SIZE);
+    // The check byte may have been data: resync() realigns on the next one; the state register precedes it
+    if (const auto *next = static_cast<const uint8_t *>(memchr(frame + 1, CHECK_REG, FRAME_SIZE - 1)))
+      this->state_reg_ = next[-1];
     this->reader_.resync();
-    if (const size_t len = this->reader_.length())
-      this->state_reg_ = rejected[FRAME_SIZE - 1 - len];
   });
 }
 
