@@ -493,9 +493,10 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   root[ESPHOME_F("state")] = state;
 }
 
-// Helper to get request detail parameter
-[[maybe_unused]] static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
-  return request->arg(ESPHOME_F("detail")) == "all" ? DETAIL_ALL : DETAIL_STATE;
+// Helper to get request detail parameter, out of line so the lookup's buffer stays off the handlers' stack
+[[maybe_unused]] static JsonDetail __attribute__((noinline)) get_request_detail(AsyncWebServerRequest *request) {
+  web_server_base::RequestArg detail(request, ESPHOME_F("detail"));
+  return detail.has_value() && strcmp(detail.c_str(), "all") == 0 ? DETAIL_ALL : DETAIL_STATE;
 }
 
 void WebServer::send_state_event_(void *source, const EntityBase *entity, message_generator_t *generator) {
@@ -757,9 +758,9 @@ void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatc
 
       parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
 
-      if (request->hasArg(ESPHOME_F("oscillation"))) {
-        auto speed = request->arg(ESPHOME_F("oscillation"));
-        auto val = parse_on_off(speed.c_str());
+      web_server_base::RequestArg oscillation(request, ESPHOME_F("oscillation"));
+      if (oscillation.has_value()) {
+        auto val = parse_on_off(oscillation.c_str());
         switch (val) {
           case PARSE_ON:
             call.set_oscillating(true);
@@ -1040,13 +1041,12 @@ void WebServer::handle_date_request(AsyncWebServerRequest *request, const UrlMat
 
     auto call = obj->make_call();
 
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
+    web_server_base::RequestArg value(request, ESPHOME_F("value"));
+    if (value.size() == 0) {
       request->send(409);
       return;
     }
-    call.set_date(value.c_str(), value.length());
+    call.set_date(value.c_str(), value.size());
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1095,13 +1095,12 @@ void WebServer::handle_time_request(AsyncWebServerRequest *request, const UrlMat
 
     auto call = obj->make_call();
 
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
+    web_server_base::RequestArg value(request, ESPHOME_F("value"));
+    if (value.size() == 0) {
       request->send(409);
       return;
     }
-    call.set_time(value.c_str(), value.length());
+    call.set_time(value.c_str(), value.size());
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1151,13 +1150,12 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
 
     auto call = obj->make_call();
 
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
+    web_server_base::RequestArg value(request, ESPHOME_F("value"));
+    if (value.size() == 0) {
       request->send(409);
       return;
     }
-    call.set_datetime(value.c_str(), value.length());
+    call.set_datetime(value.c_str(), value.size());
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1807,21 +1805,11 @@ void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const Ur
     // Parse parameters
     auto call = obj->make_call();
 
-    // Parse carrier frequency (optional)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("carrier_frequency")).c_str());
-      if (value.has_value()) {
-        call.set_carrier_frequency(*value);
-      }
-    }
-
-    // Parse repeat count (optional, defaults to 1)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str());
-      if (value.has_value()) {
-        call.set_repeat_count(*value);
-      }
-    }
+    // Optional; the repeat count defaults to 1
+    if (auto value = parse_num_arg<uint32_t>(request, ESPHOME_F("carrier_frequency")))
+      call.set_carrier_frequency(*value);
+    if (auto count = parse_num_arg<uint32_t>(request, ESPHOME_F("repeat_count")))
+      call.set_repeat_count(*count);
 
     // Parse base64url-encoded raw timings (required)
     // Base64url is URL-safe: uses A-Za-z0-9-_ (no special characters needing escaping)
@@ -1895,21 +1883,11 @@ void WebServer::handle_radio_frequency_request(AsyncWebServerRequest *request, c
 
     auto call = obj->make_call();
 
-    // Parse carrier frequency (optional — overrides IC default)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("frequency")).c_str());
-      if (value.has_value()) {
-        call.set_frequency(*value);
-      }
-    }
-
-    // Parse repeat count (optional, defaults to 1)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str());
-      if (value.has_value()) {
-        call.set_repeat_count(*value);
-      }
-    }
+    // Optional; the frequency overrides the IC default and the repeat count defaults to 1
+    if (auto value = parse_num_arg<uint32_t>(request, ESPHOME_F("frequency")))
+      call.set_frequency(*value);
+    if (auto count = parse_num_arg<uint32_t>(request, ESPHOME_F("repeat_count")))
+      call.set_repeat_count(*count);
 
     // Parse base64url-encoded raw timings (required)
     // Base64url is URL-safe: uses A-Za-z0-9-_ (no special characters needing escaping)

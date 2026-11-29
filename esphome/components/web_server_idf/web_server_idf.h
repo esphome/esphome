@@ -178,6 +178,9 @@ class AsyncWebServerRequest {
   bool hasArg(const char *name);
   std::string arg(const char *name);
   std::string arg(const std::string &name) { return this->arg(name.c_str()); }
+  /// Copy a parameter's url-decoded value into buf without heap allocation.
+  /// Returns its length, nullopt when absent, or SIZE_MAX when it does not fit in buf.
+  optional<size_t> arg_to(const char *name, std::span<char> buf) const;
 
 #ifdef USE_WEBSERVER_OTA
   /// Called when the request ends, including early returns.

@@ -887,6 +887,20 @@ std::string AsyncWebServerRequest::arg(const char *name) {
   return {};
 }
 
+optional<size_t> AsyncWebServerRequest::arg_to(const char *name, std::span<char> buf) const {
+  return search_query_sources(this->req_, this->post_query_, name,
+                              [buf](const char *query, size_t, const char *key) -> optional<size_t> {
+                                switch (httpd_query_key_value(query, key, buf.data(), buf.size())) {
+                                  case ESP_OK:
+                                    return url_decode(buf.data());
+                                  case ESP_ERR_HTTPD_RESULT_TRUNC:
+                                    return SIZE_MAX;
+                                  default:
+                                    return {};
+                                }
+                              });
+}
+
 void AsyncWebServerResponse::addHeader(const char *name, const char *value) {
   const auto &defaults = DefaultHeaders::Instance().headers_;
   for (size_t i = 0; i < defaults.size(); i++) {

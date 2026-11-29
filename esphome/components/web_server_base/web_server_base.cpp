@@ -46,6 +46,41 @@ static bool __attribute__((noinline)) is_request_origin_allowed(AsyncWebServerRe
 }
 #endif
 
+RequestArg::RequestArg(AsyncWebServerRequest *request, ProgmemStr name) {
+#ifdef USE_ESP32
+  optional<size_t> len = request->arg_to(name, this->buf_);
+  if (!len.has_value())
+    return;
+  if (*len != SIZE_MAX) {
+    this->value_ = this->buf_;
+    this->size_ = *len;
+    return;
+  }
+  // Longer than the buffer: decode into the heap, growing it until the value fits
+  size_t capacity = sizeof(this->buf_);
+  do {
+    capacity *= 2;
+    this->long_value_.resize(capacity);
+    len = request->arg_to(name, {this->long_value_.data(), capacity + 1});
+  } while (*len == SIZE_MAX);
+  this->long_value_.resize(*len);
+  this->value_ = this->long_value_.c_str();
+  this->size_ = *len;
+#else
+  // The library's flash-name lookups copy the name to a heap String, so names are compared in place instead
+  const AsyncWebParameter *param = nullptr;
+  for (size_t i = 0, n = request->params(); i < n && param == nullptr; i++) {
+    const AsyncWebParameter *candidate = request->getParam(i);
+    if (ESPHOME_strcmp_P(candidate->name().c_str(), reinterpret_cast<ESPHOME_PGM_P>(name)) == 0)
+      param = candidate;
+  }
+  if (param == nullptr)
+    return;
+  this->value_ = param->value().c_str();
+  this->size_ = param->value().length();
+#endif
+}
+
 namespace internal {
 
 bool GuardMiddlewareHandler::check_auth_(AsyncWebServerRequest *request) {

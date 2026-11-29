@@ -28,6 +28,31 @@ namespace esphome::web_server_base {
 class WebServerBase;
 extern WebServerBase *global_web_server_base;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+/// A request parameter's value, found with one lookup. ESPAsyncWebServer already holds the value; on ESP-IDF it is
+/// decoded into a small buffer in this object, and only a longer value is copied to the heap.
+class RequestArg final {
+ public:
+  RequestArg(AsyncWebServerRequest *request, ProgmemStr name);
+  // The value may point into this object
+  RequestArg(const RequestArg &) = delete;
+  RequestArg &operator=(const RequestArg &) = delete;
+
+  bool has_value() const { return this->value_ != nullptr; }
+  /// Only valid when has_value()
+  const char *c_str() const { return this->value_; }
+  /// 0 when absent
+  size_t size() const { return this->size_; }
+
+ protected:
+  const char *value_{nullptr};
+  size_t size_{0};
+#ifdef USE_ESP32
+  // Numbers, modes and option names fit; longer text falls back to the heap
+  char buf_[64];
+  std::string long_value_;
+#endif
+};
+
 namespace internal {
 
 class MiddlewareHandler : public AsyncWebHandler {
