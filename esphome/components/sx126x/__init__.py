@@ -31,6 +31,8 @@ DEPENDENCIES = ["spi"]
 
 CONF_SX126X_ID = "sx126x_id"
 
+request_listener_slot = cg.slot_counter("SX126X_LISTENER_COUNT")
+
 CONF_CODING_RATE = "coding_rate"
 CONF_COLD = "cold"
 CONF_CRC_INVERTED = "crc_inverted"

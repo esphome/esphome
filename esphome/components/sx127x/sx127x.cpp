@@ -492,9 +492,11 @@ bool SX127x::packet_waiting_() {
 }
 
 void SX127x::call_listeners_(std::span<const uint8_t> packet, float rssi, float snr) {
-  for (auto &listener : this->listeners_) {
+#ifdef SX127X_LISTENER_COUNT
+  for (auto *listener : this->listeners_) {
     listener->on_packet(packet, rssi, snr);
   }
+#endif
   this->packet_trigger_.trigger(ByteView(packet.data(), packet.size()), rssi, snr);
 }
 

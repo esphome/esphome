@@ -132,7 +132,9 @@ class SX127x final : public Component,
   // Completes the send with SX127X_ERROR_CANCELLED; false if the listener has none
   bool cancel_transmit_async(SX127xTransmitListener *listener);
   bool is_transmitting() const { return this->state_ == RadioState::RADIO_STATE_TRANSMITTING; }
+#ifdef SX127X_LISTENER_COUNT
   void register_listener(SX127xListener *listener) { this->listeners_.push_back(listener); }
+#endif
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
   Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
@@ -180,7 +182,9 @@ class SX127x final : public Component,
   void call_listeners_(std::span<const uint8_t> packet, float rssi, float snr);
   uint8_t read_register_(uint8_t reg);
   Trigger<ByteView, float, float> packet_trigger_;
-  std::vector<SX127xListener *> listeners_;
+#ifdef SX127X_LISTENER_COUNT
+  StaticVector<SX127xListener *, SX127X_LISTENER_COUNT> listeners_;
+#endif
   std::array<uint8_t, SX127X_MAX_PACKET_SIZE> packet_;
   std::vector<uint8_t> sync_value_;
   AppliedSettings applied_;

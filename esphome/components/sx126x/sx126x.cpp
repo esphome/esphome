@@ -75,9 +75,11 @@ void SX126x::apply_(const RadioEffects &effects) {
   }
   if (effects.received) {
     const ByteView packet(this->packet_.data(), effects.packet_length);
+#ifdef SX126X_LISTENER_COUNT
     for (auto *listener : this->listeners_) {
       listener->on_packet(packet, effects.rssi, effects.snr);
     }
+#endif
     this->packet_trigger_.trigger(packet, effects.rssi, effects.snr);
     this->rx_dispatching_ = false;
   }

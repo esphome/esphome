@@ -103,7 +103,9 @@ class SX126x final : public Component {
   // succeeded. True accepts cancellation; the completion result reports cleanup failure.
   bool cancel_transmit_async(SX126xTransmitListener *listener);
   bool is_transmitting() const { return this->radio_.is_transmitting(); }
+#ifdef SX126X_LISTENER_COUNT
   void register_listener(SX126xListener *listener) { this->listeners_.push_back(listener); }
+#endif
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving() { return this->radio_.is_receiving(); }
   Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
@@ -120,7 +122,9 @@ class SX126x final : public Component {
   RadioProfile requested_profile_;
   char version_[16]{};
   Trigger<ByteView, float, float> packet_trigger_;
-  std::vector<SX126xListener *> listeners_;
+#ifdef SX126X_LISTENER_COUNT
+  StaticVector<SX126xListener *, SX126X_LISTENER_COUNT> listeners_;
+#endif
   std::array<uint8_t, SX126X_MAX_PACKET_SIZE> packet_;
   bool rx_dispatching_{false};
   bool cold_sleep_{false};

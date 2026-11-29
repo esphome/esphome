@@ -31,6 +31,8 @@ DEPENDENCIES = ["spi"]
 
 CONF_SX127X_ID = "sx127x_id"
 
+request_listener_slot = cg.slot_counter("SX127X_LISTENER_COUNT")
+
 CONF_AFC_BANDWIDTH = "afc_bandwidth"
 CONF_AUTO_CAL = "auto_cal"
 CONF_BITSYNC = "bitsync"

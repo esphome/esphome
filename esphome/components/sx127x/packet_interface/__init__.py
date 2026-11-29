@@ -18,6 +18,7 @@ from .. import (
     CONF_SYNC_VALUE,
     SX127x,
     SX127xListener,
+    request_listener_slot,
     sx127x_ns,
 )
 
@@ -70,3 +71,4 @@ FINAL_VALIDATE_SCHEMA = radio_link_final_validate(
 
 async def to_code(config: ConfigType) -> None:
     await new_radio_link(config, CONF_SX127X_ID, _receive_limit)
+    request_listener_slot(config[CONF_SX127X_ID].id)

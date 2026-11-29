@@ -8,7 +8,7 @@ import esphome.config_validation as cv
 from esphome.cpp_types import PollingComponent
 from esphome.types import ConfigType
 
-from .. import CONF_SX127X_ID, SX127x, SX127xListener, sx127x_ns
+from .. import CONF_SX127X_ID, SX127x, SX127xListener, request_listener_slot, sx127x_ns
 
 SX127xTransport = sx127x_ns.class_(
     "SX127xTransport", PacketTransport, PollingComponent, SX127xListener
@@ -24,3 +24,4 @@ CONFIG_SCHEMA = transport_schema(SX127xTransport).extend(
 async def to_code(config: ConfigType) -> None:
     var, _ = await new_packet_transport(config)
     await cg.register_parented(var, config[CONF_SX127X_ID])
+    request_listener_slot(config[CONF_SX127X_ID].id)
