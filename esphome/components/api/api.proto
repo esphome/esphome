@@ -608,7 +608,6 @@ enum EntityCategory {
 //   icon = 63 (core/config.ICON_MAX_LENGTH)
 //   device_class = 47 (core/config.DEVICE_CLASS_MAX_LENGTH)
 //   unit_of_measurement = 63 (core/config.UNIT_OF_MEASUREMENT_MAX_LENGTH)
-// object_id is deprecated: API 1.14+ clients compute it, so the device no longer sends it.
 
 // ==================== BINARY SENSOR ====================
 message ListEntitiesBinarySensorResponse {
