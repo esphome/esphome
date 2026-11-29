@@ -105,11 +105,6 @@ void TinyUSBKeyboard::loop() {
     this->flush_();
   } else {
     this->disable_loop();
-#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
-    if (this->led_pending_) {
-      this->enable_loop();
-    }
-#endif
   }
 }
 
