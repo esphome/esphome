@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "esphome/components/canopen/canopen.h"
+#include "esphome/components/host/preferences.h"
 #include "esphome/core/application.h"
 
 namespace esphome::canopen::testing {
@@ -25,6 +27,32 @@ inline canbus::CanFrame make_frame(uint32_t can_id, const std::vector<uint8_t> &
 inline void advance_loop_clock(uint32_t ms) {
   LoopBlockingGuard clock{nullptr, nullptr, App.get_loop_component_start_time() + ms};
 }
+
+// the static host preferences, empty: a node with PDOs keeps its parameters there (request_pdos(storage=True))
+inline void setup_test_preferences() {
+#ifdef USE_HOST  // the gtests run on host; clang-tidy also checks them for other platforms
+  host::setup_preferences();
+  host::host_preferences->reset();
+#endif
+}
+
+// writes value through the entry's handler, as an SDO download would
+template<typename T> OdResult write_value(ObjectDictionary &od, uint16_t index, uint8_t sub, T value) {
+  return od.write(index, sub, &value, sizeof(value));
+}
+
+// an OD handler that overrides only od_write(): reads use the storage, writes are counted; value can be the
+// entry's storage
+struct CountingObject : OdObject {
+  uint32_t value{0};
+  int writes{0};
+  uint8_t last_sub{0};
+  OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+    this->writes++;
+    this->last_sub = stream.sub();
+    return stream.write_original(buf, count, done);
+  }
+};
 
 // records the frames the hub sends
 class FakeCanbus : public canbus::Canbus {
@@ -78,14 +106,44 @@ class FakeCanbus : public canbus::Canbus {
   }
 };
 
+// the OD table codegen emits per hub (canopen.request_od() and the hub's own entries), large enough for every test
+using TestOdTable = OdTable<32, 24, 24, 128, 8>;
+
+// an ObjectDictionary with its table, as codegen sets it up
+class TestOd : public ObjectDictionary {
+ public:
+  TestOd() { this->set_table(&this->table_); }
+
+ protected:
+  TestOdTable table_;
+};
+
 class TestHub : public CANopenComponent {
  public:
   // frames queued in the CANopenNode driver, waiting to be sent
   uint16_t tx_count() const { return this->co_->CANmodule->CANtxCount; }
-  explicit TestHub(canbus::Canbus *canbus, uint8_t node_id = 0x10) : CANopenComponent(canbus, node_id) {}
+  explicit TestHub(canbus::Canbus *canbus, uint8_t node_id = 0x10) : CANopenComponent(canbus, node_id) {
+    this->od_.set_table(&this->od_table_);
+  }
   // a received frame, as the canbus callback delivers it (processed right away)
   void frame(uint32_t can_id, const std::vector<uint8_t> &data) { this->on_frame_(make_frame(can_id, data)); }
   void frame(const canbus::CanFrame &f) { this->on_frame_(f); }
+  // the hub's event sources, raised as CANopenNode's heartbeat consumer / frame callbacks do
+  void node_event(uint8_t node_id, NodeEvent event, NMTState state) { this->node_event_(node_id, event, state); }
+  void emcy(uint8_t node_id, const Emergency &emergency) { this->emcy_callback_.call(node_id, emergency); }
+#ifdef USE_CANOPEN_PDO
+  // what codegen does for canopen.request_pdos(hub, rpdos=, tpdos=): a table of disabled PDOs, RPDOs first
+  void reserve_pdos(uint8_t rpdos, uint8_t tpdos) {
+    ASSERT_LE(rpdos + tpdos, this->pdo_table_.size());
+    this->set_pdo_table(this->pdo_table_.data(), rpdos, tpdos);
+  }
+#endif
+
+ protected:
+  TestOdTable od_table_;
+#ifdef USE_CANOPEN_PDO
+  std::array<PdoParams, 8> pdo_table_{};
+#endif
 };
 
 // A hub without node id (only its SDO client sends) on a FakeCanbus, recording the replies of its requests.
