@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <memory>
 
 #include "esphome/components/epaper_spi/epaper_spi_jd79660.h"
@@ -21,6 +22,12 @@ class EPaperBaseAccess : public EPaperBase {
   }
   /// The request count is shared by the whole test binary, so a display left mid-update must give its request back.
   static void stop_fast_loop(EPaperBase &display) { (display.*&EPaperBaseAccess::high_frequency_loop_).stop(); }
+  static void reset_bounds(EPaperBase &display) { (display.*&EPaperBaseAccess::reset_bounds_)(); }
+  /// Dirty bounds as {x_low, y_low, x_high, y_high}.
+  static std::array<uint16_t, 4> bounds(const EPaperBase &display) {
+    return {display.*&EPaperBaseAccess::x_low_, display.*&EPaperBaseAccess::y_low_, display.*&EPaperBaseAccess::x_high_,
+            display.*&EPaperBaseAccess::y_high_};
+  }
 };
 
 template<typename Driver, typename... Args> std::unique_ptr<Driver> make_refreshed(Args... args) {
@@ -56,6 +63,18 @@ TYPED_TEST(EPaperFillMarksDrawn, FillOnlyUpdateIsSent) {
   this->display_->fill(Color::WHITE);
 
   EXPECT_TRUE(update_is_sent(*this->display_)) << "fill-only update was skipped";
+}
+
+/// A clipped fill takes the per-pixel path, so only the clipped area is marked.
+TYPED_TEST(EPaperFillMarksDrawn, FillMarksTheFilledArea) {
+  this->display_->fill(Color::BLACK);
+  EXPECT_EQ(EPaperBaseAccess::bounds(*this->display_), (std::array<uint16_t, 4>{0, 0, 16, 2}));
+
+  EPaperBaseAccess::reset_bounds(*this->display_);
+  this->display_->start_clipping(display::Rect(2, 0, 2, 1));
+  this->display_->fill(Color::WHITE);
+  this->display_->end_clipping();
+  EXPECT_EQ(EPaperBaseAccess::bounds(*this->display_), (std::array<uint16_t, 4>{2, 0, 4, 1}));
 }
 
 /// Auto clear fills the frame before the lambda runs, so an update whose lambda draws nothing still erases the
