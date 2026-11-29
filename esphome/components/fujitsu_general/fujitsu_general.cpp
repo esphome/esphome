@@ -26,10 +26,6 @@ constexpr uint8_t FUJITSU_GENERAL_MESSAGE_TYPE_OFF = 0x02;
 // State footer
 constexpr uint8_t FUJITSU_GENERAL_STATE_FOOTER_BYTE0 = 0x20;
 
-// Power on
-constexpr uint8_t FUJITSU_GENERAL_POWER_OFF = 0x00;
-constexpr uint8_t FUJITSU_GENERAL_POWER_ON = 0x01;
-
 // Mode
 // Bit 3 is the clean flag, which is also 10 degree heat on the ARRAH2E and ARREW4E remotes.
 constexpr uint8_t FUJITSU_GENERAL_MODE_MASK = 0b0111;
@@ -118,7 +114,7 @@ void FujitsuGeneralClimate::transmit_state() {
 
   // Set power on
   if (!this->power_) {
-    set_nibble(remote_state, FUJITSU_GENERAL_POWER_ON_NIBBLE, FUJITSU_GENERAL_POWER_ON);
+    remote_state[FUJITSU_GENERAL_TEMPERATURE_BYTE] |= FUJITSU_GENERAL_POWER_ON_BIT;
   }
 
   set_nibble(remote_state, FUJITSU_GENERAL_MODE_NIBBLE, to_ir_code(MODES, this->mode, FUJITSU_GENERAL_MODE_AUTO));

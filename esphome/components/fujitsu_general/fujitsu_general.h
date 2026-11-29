@@ -83,7 +83,6 @@ constexpr void set_nibble(uint8_t *message, uint8_t nibble, uint8_t value) {
 }
 
 // Nibble indices of the state frame fields.
-constexpr uint8_t FUJITSU_GENERAL_POWER_ON_NIBBLE = 17;
 constexpr uint8_t FUJITSU_GENERAL_MODE_NIBBLE = 19;
 constexpr uint8_t FUJITSU_GENERAL_SWING_NIBBLE = 20;
 constexpr uint8_t FUJITSU_GENERAL_FAN_NIBBLE = 21;
@@ -91,6 +90,8 @@ constexpr uint8_t FUJITSU_GENERAL_FAN_NIBBLE = 21;
 // The temperature shares byte 8 with the power and Fahrenheit flags: bits 0 and 1 are those, bits
 // 2-7 hold the temperature. Encoding the value in degrees differs between models.
 constexpr uint8_t FUJITSU_GENERAL_TEMPERATURE_BYTE = 8;
+// Bit 0 of the temperature byte; set means "turn on"
+constexpr uint8_t FUJITSU_GENERAL_POWER_ON_BIT = 0x01;
 constexpr uint8_t FUJITSU_GENERAL_TEMPERATURE_SHIFT = 2;
 constexpr uint8_t FUJITSU_GENERAL_TEMPERATURE_MASK = 0b00111111;
 

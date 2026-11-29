@@ -245,7 +245,7 @@ TEST(FujitsuGeneralCaptureTest, DecodesEveryCapturedFrame) {
     EXPECT_EQ(decode_temperature(get_model(frame.bytes), get_temperature_field(frame.bytes)), frame.temperature);
     // The turn on flag is only written by transmit_state(), so this pins the frame layout rather
     // than a decode path.
-    EXPECT_EQ(get_nibble(frame.bytes, FUJITSU_GENERAL_POWER_ON_NIBBLE) != 0, frame.turn_on);
+    EXPECT_EQ((frame.bytes[FUJITSU_GENERAL_TEMPERATURE_BYTE] & FUJITSU_GENERAL_POWER_ON_BIT) != 0, frame.turn_on);
     EXPECT_EQ(decode_mode(get_nibble(frame.bytes, FUJITSU_GENERAL_MODE_NIBBLE), climate::CLIMATE_MODE_OFF), frame.mode);
     EXPECT_EQ(decode_fan_mode(get_nibble(frame.bytes, FUJITSU_GENERAL_FAN_NIBBLE), climate::CLIMATE_FAN_ON),
               frame.fan_mode);
