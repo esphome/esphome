@@ -19,6 +19,7 @@ from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
     add_idf_sdkconfig_option,
     add_src_cmake,
+    ble_42_and_50_features_enabled,
     const,
     get_esp32_variant,
     idf_version,
@@ -489,9 +490,30 @@ def validate_name_with_mac_suffix(config: ConfigType) -> None:
         ) from err
 
 
+def validate_ble_feature_sets() -> None:
+    """Reject BLE 4.2 and 5.0 features together when a component opens connections.
+
+    With both on, Bluedroid switches every later connect to the BLE 5.0 command after
+    the first PHY update, which the controller refuses until a reboot.
+    """
+    users = CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS)
+    if not users or not ble_42_and_50_features_enabled():
+        return
+    raise cv.Invalid(
+        "CONFIG_BT_BLE_50_FEATURES_SUPPORTED cannot be enabled together with BLE 4.2 "
+        f"features when BLE connections are made (by {', '.join(sorted(set(users)))}). With "
+        "both enabled, ESP-IDF's Bluedroid stack sends every new connection as a BLE "
+        "5.0 request after the first PHY update, the controller refuses it, and "
+        "connections fail with status 133 until a reboot. Remove "
+        "CONFIG_BT_BLE_50_FEATURES_SUPPORTED from sdkconfig_options; BLE 5.0 features "
+        "are off by default."
+    )
+
+
 def final_validation(config: ConfigType) -> None:
     validate_variant(config)
     validate_name_with_mac_suffix(config)
+    validate_ble_feature_sets()
 
     # ESP32-C2 has very limited RAM (~272KB). Without releasing BLE IRAM,
     # esp_bt_controller_init fails with ESP_ERR_NO_MEM.

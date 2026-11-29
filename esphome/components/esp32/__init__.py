@@ -2606,6 +2606,18 @@ CONFIG_SCHEMA = cv.All(
 FINAL_VALIDATE_SCHEMA = cv.Schema(final_validate)
 
 
+def ble_42_and_50_features_enabled() -> bool:
+    """Whether the user's sdkconfig_options turn on BLE 5.0 features with BLE 4.2 left on.
+
+    For final validation. BLE 4.2 is on and 5.0 off unless sdkconfig_options say otherwise.
+    """
+    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return (
+        options.get("CONFIG_BT_BLE_50_FEATURES_SUPPORTED", "n").lower() == "y"
+        and options.get("CONFIG_BT_BLE_42_FEATURES_SUPPORTED", "y").lower() != "n"
+    )
+
+
 def get_user_lwip_max_sockets() -> int | None:
     """CONFIG_LWIP_MAX_SOCKETS from the user's sdkconfig_options, or None when unset.
 
