@@ -6,6 +6,7 @@
 #include <numbers>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::atm90e32 {
 
@@ -1358,15 +1359,17 @@ void ATM90E32Component::publish_phase_status_(uint16_t state0, uint16_t state1) 
   }
 }
 
+PROGMEM_STRING_TABLE(FreqStatusStrings, "Normal", "HIGH", "LOW");
+
 void ATM90E32Component::publish_freq_status_(uint16_t state1) {
-  if (state1 & (ATM90E32_STATUS_S1_FREQHIST | ATM90E32_STATUS_S1_FREQLOST)) {
-    const char *freq_status = (state1 & ATM90E32_STATUS_S1_FREQHIST) ? "HIGH" : "LOW";
-    ESP_LOGW(TAG, "Frequency status: %s", freq_status);
-    this->freq_status_text_sensor_->publish_state(freq_status);
-    return;
+  // HIGH wins when both bits are set
+  const uint8_t idx = (state1 & ATM90E32_STATUS_S1_FREQHIST) ? 1 : (state1 & ATM90E32_STATUS_S1_FREQLOST) ? 2 : 0;
+  if (idx == 0) {
+    ESP_LOGD(TAG, "Frequency status: %s", LOG_STR_ARG(FreqStatusStrings::get_log_str(idx)));
+  } else {
+    ESP_LOGW(TAG, "Frequency status: %s", LOG_STR_ARG(FreqStatusStrings::get_log_str(idx)));
   }
-  ESP_LOGD(TAG, "Frequency status: Normal");
-  this->freq_status_text_sensor_->publish_state("Normal");
+  this->freq_status_text_sensor_->publish_state(FreqStatusStrings::get_progmem_str(idx));
 }
 
 #endif
