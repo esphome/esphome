@@ -185,6 +185,8 @@ def enable_sdo_block(block_size: int) -> None:
     }
     if configured:
         block_size = configured.pop()
+    # a bool passes cv.int_range (YAML `true` == 1) unchanged; the flags need the number
+    block_size = int(block_size)
     # the YAML option is validated; a component's value isn't
     if not 1 <= block_size <= 127:
         raise EsphomeError(

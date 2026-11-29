@@ -259,6 +259,10 @@ void CANopenComponent::loop() {
   if (!this->is_client_only()) {
     this->hold_flush_ = true;
     this->process_node_();
+#if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
+    // here only, not per received frame: one burst, and one time budget, per loop pass
+    this->send_upload_block_();
+#endif
     this->hold_flush_ = false;
   }
 }
@@ -270,9 +274,6 @@ void CANopenComponent::process_node_() {
   uint32_t dt = now - this->last_us_;
   this->last_us_ = now;
   CO_NMT_reset_cmd_t reset = CO_process(this->co_, false, dt, nullptr);
-#ifdef CANOPEN_SDO_BLOCK_SIZE
-  this->send_upload_block_();
-#endif
 #ifdef USE_CANOPEN_NODE_MONITOR
   this->process_node_monitor_(dt);
   this->dispatch_node_events_();
@@ -318,16 +319,17 @@ void CANopenComponent::send_upload_block_() {
   // CANopenNode's server sends one segment of a block upload per call, and no frame comes in until the block ends:
   // without this, one segment per loop pass. The rest of the block goes out now while the bus takes the frames
   // (CO_CANsend() sends at once while nothing is queued; a segment left queued stops it and the flush in loop() sends
-  // it), the other local nodes have room for them (they can't drain their queues meanwhile), and for at most
-  // UPLOAD_BURST_US (a send may wait for room in the controller's queue, e.g. esp32_can's tx_enqueue_timeout). The next
-  // processing goes on. At most one block (127 segments).
+  // it), while the other local nodes' queues are less than half full (they can't drain them meanwhile; the other half
+  // is for the frames sent before they do), and for at most UPLOAD_BURST_US (a send may wait for room in the
+  // controller's queue, e.g. esp32_can's tx_enqueue_timeout). The next loop pass goes on. At most one block (127
+  // segments).
   CO_SDOserver_t *srv = this->co_->SDOserver;
   const CO_NMT_internalState_t nmt = CO_NMT_getInternalState(this->co_->NMT);
   const bool pre_or_operational = nmt == CO_NMT_PRE_OPERATIONAL || nmt == CO_NMT_OPERATIONAL;
   const uint32_t start = micros();
   for (uint8_t i = 0; i < 127 && srv->state == CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ && !srv->CANtxBuff->bufferFull; i++) {
 #ifdef USE_CANOPEN_LOCAL_NODES
-    if (this->local_queue_full_())
+    if (this->local_queues_busy_())
       break;
 #endif
     if (micros() - start >= UPLOAD_BURST_US)
@@ -338,9 +340,9 @@ void CANopenComponent::send_upload_block_() {
 #endif
 
 #if defined(USE_CANOPEN_LOCAL_NODES) && defined(CANOPEN_SDO_BLOCK_SIZE)
-bool CANopenComponent::local_queue_full_() const {
+bool CANopenComponent::local_queues_busy_() const {
   for (CANopenComponent *node = this->next_local_; node != nullptr && node != this; node = node->next_local_) {
-    if (node->local_queue_.capacity() != 0 && node->local_queue_.full())
+    if (node->local_queue_.capacity() != 0 && node->local_queue_.size() >= LOCAL_QUEUE_SIZE / 2)
       return true;
   }
   return false;

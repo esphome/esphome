@@ -292,12 +292,13 @@ class CANopenComponent : public Component {
   // CO_process() and our node's own processing: per received frame and in loop()
   void process_node_();
 #ifdef CANOPEN_SDO_BLOCK_SIZE
-  // the rest of an upload block, while the bus and the other local nodes take the frames, for at most UPLOAD_BURST_US
+  // the rest of an upload block, from loop(): while the bus takes the frames and the other local nodes have room, for
+  // at most UPLOAD_BURST_US
   static constexpr uint32_t UPLOAD_BURST_US = 10000;
   void send_upload_block_();
 #ifdef USE_CANOPEN_LOCAL_NODES
-  // another local node's queue is full
-  bool local_queue_full_() const;
+  // another local node's queue is at least half full
+  bool local_queues_busy_() const;
 #endif
 #endif
 #ifdef USE_CANOPEN_NODE

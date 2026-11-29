@@ -379,6 +379,14 @@ def test_enable_sdo_block_prefers_configured_size() -> None:
     assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" not in CORE.build_flags
 
 
+def test_enable_sdo_block_bool_size() -> None:
+    """A YAML `true` passes cv.int_range as a bool: the flags get the number."""
+    CORE.config = {"canopen": [{"node_id": 1, "sdo_block_size": True}]}
+    enable_sdo_block(16)
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=1" in CORE.build_flags
+    assert {d.name: str(d.value) for d in CORE.defines}["CANOPEN_SDO_BLOCK_SIZE"] == "1"
+
+
 @pytest.mark.parametrize("block_size", [0, 128])
 def test_enable_sdo_block_out_of_range(block_size: int) -> None:
     """A component's block size isn't validated by the schema: enable_sdo_block() checks it."""

@@ -336,7 +336,8 @@ static void start_block_upload(BlockClient &client) {
 }
 
 // CANopenNode sends one upload segment per processing call; a block upload gets no frame until the block ends, so the
-// hub sends the whole block when it processes the start, not one segment per loop pass.
+// hub's loop() sends the rest of the block in one pass, not one segment per pass. Handling a received frame sends only
+// CANopenNode's one segment: one burst, and one time budget, per loop pass.
 TEST(CanopenSdoBlock, UploadBlockInOnePass) {
   FakeCanbus bus;
   TestHub hub(&bus);
@@ -348,10 +349,12 @@ TEST(CanopenSdoBlock, UploadBlockInOnePass) {
   hub.loop();
   BlockClient client(hub, bus);
   start_block_upload(client);
+  EXPECT_EQ(upload_seqnos(bus), (std::vector<uint8_t>{1}));  // the start frame handled: no burst
+  hub.loop();
   std::vector<uint8_t> expected;
   for (uint8_t i = 1; i <= 16; i++)
     expected.push_back(i);
-  EXPECT_EQ(upload_seqnos(bus), expected);  // no loop() needed
+  EXPECT_EQ(upload_seqnos(bus), expected);
 }
 
 // The burst stops at a frame the bus refuses (as with full TX buffers): it stays queued, and once the bus takes frames
@@ -372,6 +375,7 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForTheBus) {
       bus.busy = true;
   };
   start_block_upload(client);
+  hub.loop();
   EXPECT_EQ(upload_seqnos(bus), (std::vector<uint8_t>{1, 2, 3, 4, 5}));
   hub.loop();  // still refused: nothing more
   EXPECT_EQ(upload_seqnos(bus).size(), 5u);
@@ -401,7 +405,8 @@ TEST(CanopenSdoBlock, Crc16Ccitt) {
 }
 
 // Another local node gets every segment in its 16-frame queue and can't drain it during the burst: the burst stops
-// while that queue is full and goes on once the node has handled its frames, so it loses none.
+// while that queue is half full (the other half for frames sent before the node drains it) and goes on once the node
+// has handled its frames, so it loses none.
 TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   FakeCanbus bus;
   TestHub hub(&bus);
@@ -434,7 +439,8 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   other.loop();  // the initiate response
   seen.clear();
   client.send({0xA3, 0, 0, 0, 0, 0, 0, 0});
-  EXPECT_LE(upload_seqnos(bus).size(), 16u);  // stopped at the full queue
+  hub.loop();
+  EXPECT_LE(upload_seqnos(bus).size(), 8u);  // stopped at half the other node's queue
   for (int i = 0; i < 10 && upload_seqnos(bus).size() < 32; i++) {
     other.loop();
     hub.loop();
@@ -461,7 +467,8 @@ TEST(CanopenSdoBlock, UploadBurstIsTimeBounded) {
   BlockClient client(hub, bus);
   bus.on_send = [](uint32_t) { std::this_thread::sleep_for(std::chrono::milliseconds(4)); };
   start_block_upload(client);
-  EXPECT_LT(upload_seqnos(bus).size(), 16u);
+  hub.loop();
+  EXPECT_LT(upload_seqnos(bus).size(), 16u);  // the burst ended after UPLOAD_BURST_US
   for (int i = 0; i < 20 && upload_seqnos(bus).size() < 16; i++)
     hub.loop();
   bus.on_send = nullptr;
