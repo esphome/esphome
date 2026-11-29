@@ -44,6 +44,7 @@ CONF_ON_HEARTBEAT = "on_heartbeat"
 CONF_ON_EMCY = "on_emcy"
 CONF_ON_NMT_STATE_CHANGE = "on_nmt_state_change"
 CONF_NMT_STARTUP = "nmt_startup"
+CONF_SDO_BLOCK_SIZE = "sdo_block_size"
 CONF_RESPONSE_TIMEOUT = "response_timeout"
 CONF_SDO_CLIENT = "sdo_client"
 CONF_NMT_MASTER = "nmt_master"
@@ -160,6 +161,38 @@ def enable_sdo_client() -> None:
     cg.add_build_flag("-DCO_CONFIG_FIFO=0x01")
     # one segment: drained before the next one is requested (sdo_client.cpp)
     cg.add_build_flag("-DCO_CONFIG_SDO_CLI_BUFFER_SIZE=7")
+
+
+# CANopenNode's minimum server buffer for block transfer (CO_SDOserver.c checks it)
+SDO_BLOCK_BUFFER_SIZE = 900
+
+
+def enable_sdo_block(block_size: int) -> None:
+    """SDO server block transfer (CiA 301), e.g. for firmware or log uploads.
+
+    `block_size` (1..127) caps the segments per block the server announces for downloads (the client sends a
+    block back to back, so it must fit the CAN receive path); for uploads the client chooses it. Without block
+    transfer the server is segmented only, with a 32-byte buffer.
+
+    These are CANopenNode build flags, so they apply to every canopen node of the firmware: a node's
+    sdo_block_size (validated to be the same on all of them) wins over `block_size`, otherwise the first call
+    sets it.
+    """
+    if not _enable_once("sdo_block"):
+        return
+    configured = {
+        hub[CONF_SDO_BLOCK_SIZE] for hub in _hub_configs() if CONF_SDO_BLOCK_SIZE in hub
+    }
+    if configured:
+        block_size = configured.pop()
+    # a bool passes cv.int_range (YAML `true` == 1) unchanged; the flags need the number
+    block_size = int(block_size)
+    cg.add_define("CANOPEN_SDO_BLOCK_SIZE", block_size)
+    # segmented|block, a whole-block buffer, the download block size cap (pinned CANopenNode patch), external crc16
+    cg.add_build_flag("-DCO_CONFIG_SDO_SRV=0x06")
+    cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BUFFER_SIZE={SDO_BLOCK_BUFFER_SIZE}")
+    cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BLKSIZE={block_size}")
+    cg.add_build_flag("-DCO_CONFIG_CRC16=0x03")
 
 
 def _enable_pdo(storage: bool) -> None:
@@ -465,6 +498,7 @@ NODE_OPTIONS = (
     CONF_DEVICE_NAME,
     CONF_HARDWARE_VERSION,
     CONF_SOFTWARE_VERSION,
+    CONF_SDO_BLOCK_SIZE,
     CONF_NMT_MASTER,
 )
 
@@ -535,6 +569,8 @@ CONFIG_SCHEMA = cv.All(
             # NMT master (send_nmt()): compiled in for canopen.nmt actions; true = also without them (for lambdas).
             # Firmware-wide.
             cv.Optional(CONF_NMT_MASTER): cv.boolean,
+            # SDO server block transfer, see enable_sdo_block(); firmware-wide
+            cv.Optional(CONF_SDO_BLOCK_SIZE): cv.int_range(min=1, max=127),
             # pre_operational: until an NMT master (or set_nmt_state()) starts the node
             cv.Optional(CONF_NMT_STARTUP, default="operational"): cv.one_of(
                 "operational", "pre_operational", lower=True
@@ -555,6 +591,17 @@ CONFIG_SCHEMA = cv.All(
 
 def _final_validate(config: ConfigType) -> ConfigType:
     for other in fv.full_config.get().get(DOMAIN, []):
+        # CANopenNode build flags (enable_sdo_block()): one value for the whole firmware
+        if (
+            CONF_SDO_BLOCK_SIZE in config
+            and CONF_SDO_BLOCK_SIZE in other
+            and other[CONF_SDO_BLOCK_SIZE] != config[CONF_SDO_BLOCK_SIZE]
+        ):
+            raise cv.Invalid(
+                f"sdo_block_size applies to every canopen node of the firmware: {config[CONF_SDO_BLOCK_SIZE]} "
+                f"here, {other[CONF_SDO_BLOCK_SIZE]} on canopen {other[CONF_ID]}",
+                path=[CONF_SDO_BLOCK_SIZE],
+            )
         # the SDO client is compiled for the whole firmware (enable_sdo_client())
         if config.get(CONF_SDO_CLIENT) is False and (
             other.get(CONF_SDO_CLIENT) is True or CONF_NODE_ID not in other
@@ -642,6 +689,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_heartbeat_interval(config[CONF_HEARTBEAT_INTERVAL]))
     if config[CONF_NMT_STARTUP] != "operational":
         cg.add(var.set_start_operational(False))
+    if (block_size := config.get(CONF_SDO_BLOCK_SIZE)) is not None:
+        enable_sdo_block(block_size)
     identity = config[CONF_IDENTITY]
     cg.add(
         var.set_identity(
