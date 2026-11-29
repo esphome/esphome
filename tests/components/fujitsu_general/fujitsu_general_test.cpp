@@ -113,7 +113,7 @@ namespace {
 struct CapturedFrame {
   const char *label;
   uint8_t bytes[16];
-  uint8_t temperature;
+  float temperature;
   bool turn_on;
   climate::ClimateMode mode;
   climate::ClimateFanMode fan_mode;
@@ -242,7 +242,7 @@ TEST(FujitsuGeneralCaptureTest, DecodesEveryCapturedFrame) {
     SCOPED_TRACE(frame.label);
     // Read through the component's own field accessors, so this also fails if the frame layout the
     // header records ever stops matching what on_receive() reads.
-    EXPECT_EQ(decode_temperature(MODEL_ARRAH2E, get_temperature_field(frame.bytes)), frame.temperature);
+    EXPECT_EQ(decode_temperature(get_model(frame.bytes), get_temperature_field(frame.bytes)), frame.temperature);
     // The turn on flag is only written by transmit_state(), so this pins the frame layout rather
     // than a decode path.
     EXPECT_EQ(get_nibble(frame.bytes, FUJITSU_GENERAL_POWER_ON_NIBBLE) != 0, frame.turn_on);
@@ -442,6 +442,61 @@ TEST(FujitsuGeneralTransmitTest, SendsTheModelProtocolByteAndTemperatureEncoding
   half_degree.sut.set_model(MODEL_ARREW4E);
   half_degree.sut.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(23.5f).perform();
   EXPECT_EQ(half_degree.sent(), arrew4e_23_5);
+}
+
+namespace {
+
+// The timings a handset sends for these bytes, least significant bit first
+remote_base::RawTimings timings_of(const std::vector<uint8_t> &bytes) {
+  remote_base::RawTimings timings{3300, -1600};
+  for (const uint8_t byte : bytes) {
+    for (uint8_t bit = 0; bit < 8; bit++) {
+      timings.push_back(420);
+      timings.push_back((byte >> bit) & 1 ? -1200 : -420);
+    }
+  }
+  timings.push_back(420);
+  timings.push_back(-8000);
+  return timings;
+}
+
+struct ReceivedFrame {
+  const char *label;
+  Model configured;
+  std::vector<uint8_t> bytes;
+  float temperature;
+};
+
+}  // namespace
+
+// The frame's own protocol byte picks the temperature encoding, whichever model the entity is set to
+TEST(FujitsuGeneralReceiveTest, DecodesTheTemperatureBySenderProtocol) {
+  const ReceivedFrame frames[] = {
+      {"ARREW4E handset 24 on ARREW4E",
+       MODEL_ARREW4E,
+       {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x31, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x2E},
+       24.0f},
+      {"ARREW4E handset 24.5 on ARREW4E",
+       MODEL_ARREW4E,
+       {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x31, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x2B},
+       24.5f},
+      {"ARREW4E handset 24.5 on ARRAH2E",
+       MODEL_ARRAH2E,
+       {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x31, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x2B},
+       24.5f},
+      {"ARRAH2E 18 on ARREW4E", MODEL_ARREW4E, captured("auto auto 18"), 18.0f},
+  };
+  for (const auto &frame : frames) {
+    SCOPED_TRACE(frame.label);
+    Fixture f;
+    f.sut.set_model(frame.configured);
+    const remote_base::RawTimings timings = timings_of(frame.bytes);
+    // Through the listener interface the receiver calls
+    remote_base::RemoteReceiverListener &listener = f.sut;
+    ASSERT_TRUE(
+        listener.on_receive(remote_base::RemoteReceiveData(timings, 25, remote_base::TOLERANCE_MODE_PERCENTAGE)));
+    EXPECT_FLOAT_EQ(f.sut.target_temperature, frame.temperature);
+  }
 }
 
 }  // namespace esphome::fujitsu_general::testing

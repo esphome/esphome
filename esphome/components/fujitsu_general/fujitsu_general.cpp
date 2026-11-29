@@ -107,7 +107,8 @@ void FujitsuGeneralClimate::transmit_state() {
   remote_state[4] = FUJITSU_GENERAL_COMMON_BYTE4;
   remote_state[5] = FUJITSU_GENERAL_MESSAGE_TYPE_STATE;
   remote_state[6] = FUJITSU_GENERAL_STATE_HEADER_BYTE0;
-  remote_state[7] = this->model_ == MODEL_ARREW4E ? FUJITSU_GENERAL_PROTOCOL_ARREW4E : FUJITSU_GENERAL_PROTOCOL_ARRAH2E;
+  remote_state[FUJITSU_GENERAL_PROTOCOL_BYTE] =
+      this->model_ == MODEL_ARREW4E ? FUJITSU_GENERAL_PROTOCOL_ARREW4E : FUJITSU_GENERAL_PROTOCOL_ARRAH2E;
 
   // unknown, does not appear to change with any remote settings
   remote_state[14] = FUJITSU_GENERAL_STATE_FOOTER_BYTE0;
@@ -300,7 +301,8 @@ bool FujitsuGeneralClimate::on_receive(remote_base::RemoteReceiveData data) {
   }
 
   if (recv_message_type == FUJITSU_GENERAL_MESSAGE_TYPE_STATE) {
-    const float recv_temperature = decode_temperature(this->model_, get_temperature_field(recv_message));
+    // Decoded by the sending remote's encoding, so a handset of either model reads right on either entity
+    const float recv_temperature = decode_temperature(get_model(recv_message), get_temperature_field(recv_message));
     this->target_temperature = recv_temperature;
     ESP_LOGV(TAG, "Received temperature %.1f", recv_temperature);
 

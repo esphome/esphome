@@ -13,6 +13,7 @@ constexpr uint8_t FUJITSU_GENERAL_TEMP_MAX = 30;  // Celsius
 // State header. The second byte is the "protocol version" in IRremoteESP8266, and it also selects
 // how the temperature is encoded: see the Model enum below.
 constexpr uint8_t FUJITSU_GENERAL_STATE_HEADER_BYTE0 = 0x09;
+constexpr uint8_t FUJITSU_GENERAL_PROTOCOL_BYTE = 7;
 constexpr uint8_t FUJITSU_GENERAL_PROTOCOL_ARRAH2E = 0x30;
 constexpr uint8_t FUJITSU_GENERAL_PROTOCOL_ARREW4E = 0x31;
 
@@ -21,6 +22,11 @@ enum Model : uint8_t {
   MODEL_ARRAH2E = 0,  /// 0x30 protocol byte, temperature in whole degrees
   MODEL_ARREW4E = 1,  /// 0x31 protocol byte, temperature in half degrees
 };
+
+/// The model whose temperature encoding a state frame uses, from the frame's own protocol byte
+constexpr Model get_model(const uint8_t *message) {
+  return message[FUJITSU_GENERAL_PROTOCOL_BYTE] == FUJITSU_GENERAL_PROTOCOL_ARREW4E ? MODEL_ARREW4E : MODEL_ARRAH2E;
+}
 
 // Stateless util commands the button platform sends; OFF is a util message too but changes the
 // climate state, so it stays with transmit_state() in the .cpp
