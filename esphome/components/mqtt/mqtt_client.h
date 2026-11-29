@@ -479,6 +479,7 @@ class MQTTClientComponent final : public Component {
   bool enable_on_boot_{true};
 #ifdef USE_MQTT_CRASH_LOG
   bool crash_log_offered_{false};
+  bool crash_log_retry_{false};
 #endif
   std::vector<MQTTComponent *> children_;
   uint32_t reboot_timeout_{300000};

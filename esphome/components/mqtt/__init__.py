@@ -666,8 +666,7 @@ def _validate_sync_publish(config: ConfigType) -> ConfigType:
             f"ESP-IDF {version}; or set '{CONF_IDF_SEND_ASYNC}: true'"
         )
     # The socket check uses the fast select helpers, which lwip_tcp leaves out
-    socket_config = fv.full_config.get().get(socket.DOMAIN, {})
-    if socket_config.get(socket.CONF_IMPLEMENTATION) == socket.IMPLEMENTATION_LWIP_TCP:
+    if not socket.fast_select_enabled():
         raise cv.Invalid(
             f"MQTT on ESP32 needs socket implementation "
             f"'{socket.IMPLEMENTATION_BSD_SOCKETS}' or "

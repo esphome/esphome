@@ -459,6 +459,9 @@ void MQTTClientComponent::check_connected() {
 
   this->state_ = MQTT_CLIENT_CONNECTED;
   this->sent_birth_message_ = false;
+#ifdef USE_MQTT_CRASH_LOG
+  this->crash_log_retry_ = false;
+#endif
   this->status_clear_warning();
   ESP_LOGI(TAG, "Connected");
   // MQTT Client needs some time to be fully set up.
@@ -545,6 +548,10 @@ void MQTTClientComponent::loop() {
       } else {
         this->last_connected_ = now;
         const bool all_subscribed = this->resubscribe_subscriptions_();
+#ifdef USE_MQTT_CRASH_LOG
+        if (this->crash_log_retry_ && this->mqtt_backend_.can_subscribe())
+          this->subscribe_crash_log_();
+#endif
 #ifdef USE_MQTT_SESSION_PERSISTENCE
         if (all_subscribed && !this->subacks_settled_)
           this->check_subacks_();
@@ -677,7 +684,8 @@ void MQTTClientComponent::subscribe_crash_log_() {
     return;
   char topic[ESPHOME_TOPIC_BUFFER_SIZE];
   format_esphome_topic(topic, "logs");
-  this->subscribe_(topic, 0);
+  // A busy skip is tried again from loop() on this connection
+  this->crash_log_retry_ = !this->subscribe_(topic, 0) && !this->mqtt_backend_.can_publish();
 }
 
 void MQTTClientComponent::handle_crash_log_request_(const std::string &topic, const std::string &payload) {
