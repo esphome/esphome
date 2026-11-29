@@ -19,13 +19,13 @@ void DMXComponent::setup() {
   this->rx_data_[0] = 0;
   this->tx_data_[0] = 0;
 
-  #ifdef USE_ESP32
-    if (uart_is_driver_installed(static_cast<uart_port_t>(this->uart_num_))) {
-      ESP_LOGE(TAG, "UART%d is already in use. Check logger and UART configuration.", this->uart_num_);
-      this->mark_failed();
-      return;
-    }
-  #endif
+#ifdef USE_ESP32
+  if (uart_is_driver_installed(static_cast<uart_port_t>(this->uart_num_))) {
+    ESP_LOGE(TAG, "UART%d is already in use. Check logger and UART configuration.", this->uart_num_);
+    this->mark_failed();
+    return;
+  }
+#endif
 
   dmx_config_t config = DMX_CONFIG_DEFAULT;
 
@@ -48,14 +48,14 @@ void DMXComponent::setup() {
     return;
   }
 
-  ESP_LOGI(TAG, "DMX started on UART%d (TX=%d RX=%d RTS=%d)",
-         this->uart_num_, this->tx_pin_, this->rx_pin_, this->rts_pin_);
+  ESP_LOGI(TAG, "DMX started on UART%d (TX=%d RX=%d RTS=%d)", this->uart_num_, this->tx_pin_, this->rx_pin_,
+           this->rts_pin_);
 }
 
 void DMXComponent::loop() {
   const uint32_t now = App.get_loop_component_start_time();
 
-  // RX mode: receive DMX 
+  // RX mode: receive DMX
   if (this->mode_ == DMXMode::DMX_MODE_RX) {
     dmx_packet_t packet{};
 
@@ -231,7 +231,6 @@ void DMXComponent::dump_config() {
   }
 
   ESP_LOGCONFIG(TAG, "  TX interval: %u ms", static_cast<unsigned>(this->tx_interval_ms_));
-
 }
 
 light::LightTraits DMXLightOutput::get_traits() {

@@ -91,7 +91,6 @@ struct DynamicChannelSensor {
   sensor::Sensor *sensor;
 };
 
-
 class DMXComponent : public Component {
  public:
   void setup() override;
@@ -127,7 +126,7 @@ class DMXComponent : public Component {
 
   SLOT_LIST_REQUIRES(DMX_DYNAMIC_SENSOR_COUNT)
   void register_dynamic_channel_sensor(number::Number *channel_number, sensor::Sensor *sens) {
-    this->dynamic_sensors_.push_back({channel_number, sens});  
+    this->dynamic_sensors_.push_back({channel_number, sens});
   }
 
  protected:
