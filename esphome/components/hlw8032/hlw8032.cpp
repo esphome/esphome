@@ -54,6 +54,8 @@ void HLW8032Component::loop() {
       const uint8_t check = sum_bytes(frame + 1, CHECKSUM_REG_OFFSET - 1);
       if (check == frame[CHECKSUM_REG_OFFSET]) {
         this->parse_data_(this->state_reg_, frame);
+        // The checksum must not stand in for the next frame's state register if that byte is lost
+        this->prev_byte_ = 0;
         return;
       }
       ESP_LOGW(TAG, "Invalid checksum: 0x%02X != 0x%02X", check, frame[CHECKSUM_REG_OFFSET]);
