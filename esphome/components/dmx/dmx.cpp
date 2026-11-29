@@ -54,7 +54,7 @@ static size_t dmx_dynamic_channel_set_handler(dmx_port_t dmx_num, const rdm_para
 static rdm_parameter_definition_t make_channel_definition(RdmChannelType type, const char *description) {
   rdm_parameter_definition_t definition{};
 
-  definition.pid_cc = type == RdmChannelType::DYNAMIC ? RDM_CC_GET_SET : RDM_CC_GET;
+  definition.pid_cc = type == RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC ? RDM_CC_GET_SET : RDM_CC_GET;
 
   definition.ds = RDM_DS_UNSIGNED_WORD;
 
@@ -64,7 +64,7 @@ static rdm_parameter_definition_t make_channel_definition(RdmChannelType type, c
       .handler = rdm_simple_response_handler,
   };
 
-  if (type == RdmChannelType::DYNAMIC) {
+  if (type == RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC) {
     definition.set = {
         .request = {.format = "w"},
         .response = {.format = nullptr},
@@ -202,7 +202,7 @@ void DMXComponent::setup_rdm_() {
       const rdm_pid_t pid = static_cast<rdm_pid_t>(RDM_CHANNEL_PID_BASE + i);
 
       const int parameter_type =
-          channel.type == RdmChannelType::FIXED ? DMX_PARAMETER_TYPE_STATIC : DMX_PARAMETER_TYPE_DYNAMIC;
+          channel.type == RdmChannelType::RDM_CHANNEL_TYPE_FIXED ? DMX_PARAMETER_TYPE_STATIC : DMX_PARAMETER_TYPE_DYNAMIC;
 
       if (!dmx_parameter_add(this->dmx_port_, RDM_SUB_DEVICE_ROOT, pid, parameter_type, &channel.dmx_address,
                              sizeof(channel.dmx_address))) {
@@ -219,7 +219,7 @@ void DMXComponent::setup_rdm_() {
 
       ESP_LOGI(TAG, "RDM: channel %u registered, PID 0x%04X, DMX address %u, type %s", static_cast<unsigned>(i + 1),
                static_cast<unsigned>(pid), channel.dmx_address,
-               channel.type == RdmChannelType::DYNAMIC ? LOG_STR_LITERAL("dynamic") : LOG_STR_LITERAL("fixed"));
+               channel.type == RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC ? LOG_STR_LITERAL("dynamic") : LOG_STR_LITERAL("fixed"));
     }
 
     // Synchronize any Number states that became available during setup.
@@ -242,7 +242,7 @@ void DMXComponent::sync_rdm_to_numbers_() {
     for (size_t i = 0; i < this->rdm_channels_.size(); i++) {
       auto &channel = this->rdm_channels_[i];
 
-      if (channel.type != RdmChannelType::DYNAMIC || channel.number_entity == nullptr) {
+      if (channel.type != RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC || channel.number_entity == nullptr) {
         continue;
       }
 
@@ -285,7 +285,7 @@ void DMXComponent::sync_numbers_to_rdm_() {
     for (size_t i = 0; i < this->rdm_channels_.size(); i++) {
       auto &channel = this->rdm_channels_[i];
 
-      if (channel.type != RdmChannelType::DYNAMIC || channel.number_entity == nullptr ||
+      if (channel.type != RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC || channel.number_entity == nullptr ||
           !channel.number_entity->has_state()) {
         continue;
       }
@@ -527,7 +527,7 @@ void DMXComponent::dump_config() {
     for (size_t i = 0; i < this->rdm_channels_.size(); i++) {
       const auto &channel = this->rdm_channels_[i];
 
-      if (channel.type == RdmChannelType::DYNAMIC && channel.number_entity != nullptr) {
+      if (channel.type == RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC && channel.number_entity != nullptr) {
         ESP_LOGCONFIG(TAG, "    [%u] '%s' → DMX address %u, dynamic, PID 0x%04X", static_cast<unsigned>(i + 1),
                       LOG_STR_ARG(channel.number_entity->get_log_name()), channel.dmx_address,
                       static_cast<unsigned>(RDM_CHANNEL_PID_BASE + i));
