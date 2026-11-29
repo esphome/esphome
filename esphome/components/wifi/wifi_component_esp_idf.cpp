@@ -1477,7 +1477,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
   }
   // When scanning while connected (roaming), return to home channel between
   // each scanned channel to maintain the connection (helps with BLE/WiFi coexistence)
-#ifdef CONFIG_SOC_WIFI_SUPPORTED
+#if defined(CONFIG_SOC_WIFI_SUPPORTED) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 3)
   if (this->is_roaming_scan_active()) {
     config.coex_background_scan = true;
   }
