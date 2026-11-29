@@ -92,21 +92,17 @@ class PdoCounts:
 
 @dataclass
 class OdCounts:
-    """Room in a hub's OdTable, as C++ expressions in OdTable's template order; strings count as vars."""
+    """Room in a hub's OdTable, in OdTable's template order; strings count as vars."""
 
-    vars: str = "0"
-    arrays: str = "0"
-    records: str = "0"
-    record_subs: str = "0"
-    handlers: str = "0"
+    vars: int = 0
+    arrays: int = 0
+    records: int = 0
+    record_subs: int = 0
+    handlers: int = 0
 
     def add(self, other: "OdCounts") -> None:
         for f in fields(self):
-            a, b = getattr(self, f.name), getattr(other, f.name)
-            if a.isdigit() and b.isdigit():
-                setattr(self, f.name, str(int(a) + int(b)))
-            else:
-                setattr(self, f.name, " + ".join(t for t in (a, b) if t != "0"))
+            setattr(self, f.name, getattr(self, f.name) + getattr(other, f.name))
 
 
 @dataclass
@@ -215,54 +211,38 @@ def request_od(
     vars: add_var() / add_string(), arrays: add_array(), records: add_record() calls, record_subs: all their subs
     (sub 0 included), handlers: set_object(). A set_hardware_version() call from C++ is vars=1.
     """
-    counts = (vars, arrays, records, record_subs, handlers)
-    _get_data().od.setdefault(str(hub_id), OdCounts()).add(OdCounts(*map(str, counts)))
-
-
-def _times(count: int, name: str) -> str:
-    """``count`` times the C++ constant canopen::<name>."""
-    if count == 0:
-        return "0"
-    return f"canopen::{name}" if count == 1 else f"{count} * canopen::{name}"
+    counts = OdCounts(vars, arrays, records, record_subs, handlers)
+    _get_data().od.setdefault(str(hub_id), OdCounts()).add(counts)
 
 
 def _own_od(hub: ConfigType) -> OdCounts:
-    """The entries the hub adds itself in setup(), from the C++ counts in canopen.h of the features it has."""
+    """The entries the hub adds itself in setup() for the features it has; keep in sync with the add_*_od_()
+    functions."""
     data = _get_data()
     od = OdCounts()
     if "sdo_client" in data.enabled:
-        od.add(
-            OdCounts(
-                records="canopen::SDO_CLIENT_OD_RECORDS",
-                record_subs="canopen::SDO_CLIENT_OD_RECORD_SUBS",
-            )
-        )
+        od.add(OdCounts(records=1, record_subs=4))  # 0x1280
     if CONF_NODE_ID not in hub:
         return od
-    od.add(
-        OdCounts(
-            vars="canopen::NODE_OD_VARS + canopen::DEVICE_INFO_OD_VARS",
-            records="canopen::DEVICE_INFO_OD_RECORDS",
-            record_subs="canopen::DEVICE_INFO_OD_RECORD_SUBS",
-        )
-    )
+    od.add(OdCounts(vars=6))  # 0x1000/01/08/0A/14/17
+    od.add(OdCounts(records=2, record_subs=5 + 3))  # 0x1018, 0x1200
     if CONF_HARDWARE_VERSION in hub:
-        od.add(OdCounts(vars="canopen::HARDWARE_VERSION_OD_VARS"))
+        od.add(OdCounts(vars=1))  # 0x1009
     if "node_monitor" in data.enabled and (
         hub[CONF_HEARTBEAT_CLIENTS] or str(hub[CONF_ID]) in data.monitoring_hubs
     ):
-        od.add(OdCounts(arrays="canopen::NODE_MONITOR_OD_ARRAYS"))
+        od.add(OdCounts(arrays=1))  # 0x1016
     pdos = data.pdos.get(str(hub[CONF_ID]), PdoCounts())
+    # per PDO a communication record (RPDO 4 subs, TPDO 5) and a mapping array
     od.add(
         OdCounts(
-            arrays=_times(pdos.total, "PDO_OD_ARRAYS"),
-            records=_times(pdos.total, "PDO_OD_RECORDS"),
+            arrays=pdos.total,
+            records=pdos.total,
+            record_subs=4 * pdos.rpdos + 5 * pdos.tpdos,
         )
     )
-    od.add(OdCounts(record_subs=_times(pdos.rpdos, "RPDO_OD_RECORD_SUBS")))
-    od.add(OdCounts(record_subs=_times(pdos.tpdos, "TPDO_OD_RECORD_SUBS")))
     if "pdo_storage" in data.enabled and pdos.total > 0:
-        od.add(OdCounts(arrays="canopen::PDO_STORAGE_OD_ARRAYS"))
+        od.add(OdCounts(arrays=2))  # 0x1010, 0x1011
     return od
 
 
@@ -317,7 +297,7 @@ async def _final_build_flags() -> None:
                 setters.append(var.set_pdo_storage_key(fnv1a_32bit_hash(key)))
         od = _own_od(hub)
         od.add(data.od.get(key, OdCounts()))
-        od_type = OdTable.template(*map(cg.RawExpression, astuple(od)))
+        od_type = OdTable.template(*astuple(od))
         setters.append(
             var.get_od().set_table(cg.static_buffer(hub[CONF_ID], od_type, 1))
         )
@@ -325,7 +305,7 @@ async def _final_build_flags() -> None:
             str(cg.statement(setter)) for setter in setters
         )
     # the code linking handlers to their entries, only when a component declares one
-    if any(od.handlers != "0" for od in data.od.values()):
+    if any(od.handlers for od in data.od.values()):
         cg.add_define("USE_CANOPEN_OD_HANDLERS")
     if "pdo" in data.enabled:
         counts = data.pdos.values()

@@ -389,13 +389,12 @@ TEST(CanopenOD, HubTableTooSmall) {
   EXPECT_TRUE(hub.is_failed());
 }
 
-// A node with a hardware version, a monitored node, the SDO client and one RPDO and one TPDO with storage: its own
-// entries, summed from the counts codegen's _own_od() uses
-static constexpr uint16_t OWN_VARS = NODE_OD_VARS + DEVICE_INFO_OD_VARS + HARDWARE_VERSION_OD_VARS;
-static constexpr uint16_t OWN_ARRAYS = NODE_MONITOR_OD_ARRAYS + 2 * PDO_OD_ARRAYS + PDO_STORAGE_OD_ARRAYS;
-static constexpr uint16_t OWN_RECORDS = DEVICE_INFO_OD_RECORDS + SDO_CLIENT_OD_RECORDS + 2 * PDO_OD_RECORDS;
-static constexpr uint16_t OWN_RECORD_SUBS =
-    DEVICE_INFO_OD_RECORD_SUBS + SDO_CLIENT_OD_RECORD_SUBS + RPDO_OD_RECORD_SUBS + TPDO_OD_RECORD_SUBS;
+// A node with a hardware version, a monitored node, the SDO client and one RPDO and one TPDO with storage: must match
+// _own_od() for that config (test_own_od_matches_gtest in test_canopen.py)
+static constexpr uint16_t OWN_VARS = 7;
+static constexpr uint16_t OWN_ARRAYS = 5;
+static constexpr uint16_t OWN_RECORDS = 5;
+static constexpr uint16_t OWN_RECORD_SUBS = 21;
 
 template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS> bool own_entries_fit() {
   setup_test_preferences();

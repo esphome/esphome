@@ -68,6 +68,10 @@ void CANopenComponent::discard_pending_tpdos_() {
 #endif
 }
 
+// communication record subs: RPDO 0, 1, 2, 5; TPDO also 3 (_own_od() counts them)
+static constexpr uint8_t RPDO_COMM_SUBS = 4;
+static constexpr uint8_t TPDO_COMM_SUBS = 5;
+
 void CANopenComponent::add_pdo_od_() {
   auto &od = this->od_;
   auto *highest = const_cast<uint8_t *>(&PDO_COMM_HIGHEST_SUB);
@@ -76,12 +80,12 @@ void CANopenComponent::add_pdo_od_() {
     const bool tpdo = i >= this->rpdo_count_;
     const uint16_t n = tpdo ? i - this->rpdo_count_ : i;
     // OD_getSub() finds record subs by subindex, so the TPDO's inhibit time (sub 3) can come last
-    const ObjectDictionary::RecordSub comm[TPDO_OD_RECORD_SUBS] = {{0, ODA_SDO_R, highest, 1},
-                                                                   {1, ODA_SDO_RW, &p.cob_id, 4},
-                                                                   {2, ODA_SDO_RW, &p.transmission_type, 1},
-                                                                   {5, ODA_SDO_RW, &p.event_timer, 2},
-                                                                   {3, ODA_SDO_RW, &p.inhibit_time, 2}};
-    od.add_record((tpdo ? 0x1800 : 0x1400) + n, comm, tpdo ? TPDO_OD_RECORD_SUBS : RPDO_OD_RECORD_SUBS);
+    const ObjectDictionary::RecordSub comm[TPDO_COMM_SUBS] = {{0, ODA_SDO_R, highest, 1},
+                                                              {1, ODA_SDO_RW, &p.cob_id, 4},
+                                                              {2, ODA_SDO_RW, &p.transmission_type, 1},
+                                                              {5, ODA_SDO_RW, &p.event_timer, 2},
+                                                              {3, ODA_SDO_RW, &p.inhibit_time, 2}};
+    od.add_record((tpdo ? 0x1800 : 0x1400) + n, comm, tpdo ? TPDO_COMM_SUBS : RPDO_COMM_SUBS);
     // the mapping count is writable: CiA 301 remapping sets it to 0 and back
     od.add_array((tpdo ? 0x1A00 : 0x1600) + n, ODA_SDO_RW, &p.map_count, p.map.data(), sizeof(uint32_t), p.map.size(),
                  ODA_SDO_RW);

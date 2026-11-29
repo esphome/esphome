@@ -35,28 +35,6 @@ struct PdoParams {
 static constexpr PdoParams PDO_DISABLED{0x80000000, {}, 0, 0, 254, 0};
 #endif
 
-// The OD entries the hub adds itself (canopen.request_od() counts for the other components). Codegen sums the ones a
-// hub's features use into its OdTable, so keep them in sync with the add_*_od_() functions named.
-// setup() (canopen.cpp): 0x1001, 0x1014, 0x1017
-static constexpr uint16_t NODE_OD_VARS = 3;
-// add_device_info_od_(): 0x1000, 0x1008, 0x100A; 0x1009 with a hardware version; records 0x1018 (5 subs), 0x1200 (3)
-static constexpr uint16_t DEVICE_INFO_OD_VARS = 3;
-static constexpr uint16_t HARDWARE_VERSION_OD_VARS = 1;
-static constexpr uint16_t DEVICE_INFO_OD_RECORDS = 2;
-static constexpr uint16_t DEVICE_INFO_OD_RECORD_SUBS = 5 + 3;
-// add_sdo_client_od_(): 0x1280
-static constexpr uint16_t SDO_CLIENT_OD_RECORDS = 1;
-static constexpr uint16_t SDO_CLIENT_OD_RECORD_SUBS = 4;
-// add_node_monitor_od_(): 0x1016
-static constexpr uint16_t NODE_MONITOR_OD_ARRAYS = 1;
-// add_pdo_od_(), per PDO: the communication record (RPDO subs 0, 1, 2, 5; TPDO also 3) and the mapping array
-static constexpr uint16_t PDO_OD_RECORDS = 1;
-static constexpr uint16_t PDO_OD_ARRAYS = 1;
-static constexpr uint16_t RPDO_OD_RECORD_SUBS = 4;
-static constexpr uint16_t TPDO_OD_RECORD_SUBS = 5;
-// add_pdo_storage_od_(): 0x1010, 0x1011
-static constexpr uint16_t PDO_STORAGE_OD_ARRAYS = 2;
-
 void discard_pending_tx(CO_CANmodule_t *mod, CO_CANtx_t *buf);
 
 // NMTState uses CANopenNode's values (static_asserts in canopen.cpp)

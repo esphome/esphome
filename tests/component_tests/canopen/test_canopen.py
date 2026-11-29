@@ -48,10 +48,7 @@ def test_codegen(
     assert "canopen_node->set_identity(0x12345678, 0x2A, 0x00, 0x00);" in main_cpp
     assert 'canopen_node->set_hardware_version("rev B");' in main_cpp
     # 0x1009 is counted only with a hardware_version
-    assert (
-        "canopen::NODE_OD_VARS + canopen::DEVICE_INFO_OD_VARS + canopen::HARDWARE_VERSION_OD_VARS,"
-        in main_cpp
-    )
+    assert "static canopen::OdTable<7, 1, 3, 12, 0> " in main_cpp
     assert "set_device_name(" not in main_cpp
     assert "set_software_version(" not in main_cpp
     # sdo_write: a negative value is passed as is, write_sdo() masks it to `size` bytes; no on_success: nullptr
@@ -62,6 +59,24 @@ def test_codegen(
     # canopen.nmt: no action class, a static function calling the hub
     assert (
         "canopen_node->send_nmt(1, canopen::NMTCommand::NMT_COMMAND_PRE_OPERATIONAL);"
+        in main_cpp
+    )
+
+
+# the hub's own entries for own_od.yaml (a hardware version, a monitored node, the SDO client, 1 RPDO + 1 TPDO with
+# storage); the same numbers as OWN_* in tests/components/canopen/od_test.cpp, whose table they must fill exactly
+OWN_VARS, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS = 7, 5, 5, 21
+
+
+def test_own_od_matches_gtest(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Codegen sizes the hub's own entries as the HubOwnEntriesFillTheTable gtest found them."""
+    main_cpp = generate_main(component_config_path("own_od.yaml"))
+    # plus the profile's request_od(): a record of 2 subs and a handler
+    assert (
+        f"static canopen::OdTable<{OWN_VARS}, {OWN_ARRAYS}, {OWN_RECORDS + 1}, {OWN_RECORD_SUBS + 2}, 1> "
         in main_cpp
     )
 
@@ -186,18 +201,9 @@ def test_register_node(
         "canopen_node->set_pdo_table(canopen__canopen_node_buffer__pstorage, 1, 3);"
         in main_cpp
     )
-    # the OD table: the hub's own entries, from the C++ counts of its features (node, device information, 0x1016,
-    # 0x1280, the PDO records and mapping arrays), plus the profiles' request_od() (a record of 2 subs and a handler
-    # each)
-    od_table = (
-        "static canopen::OdTable<"
-        "canopen::NODE_OD_VARS + canopen::DEVICE_INFO_OD_VARS, "
-        "canopen::NODE_MONITOR_OD_ARRAYS + 4 * canopen::PDO_OD_ARRAYS, "
-        "canopen::SDO_CLIENT_OD_RECORDS + canopen::DEVICE_INFO_OD_RECORDS + 4 * canopen::PDO_OD_RECORDS + 2, "
-        "canopen::SDO_CLIENT_OD_RECORD_SUBS + canopen::DEVICE_INFO_OD_RECORD_SUBS + canopen::RPDO_OD_RECORD_SUBS"
-        " + 3 * canopen::TPDO_OD_RECORD_SUBS + 4, "
-        "2> canopen__canopen_node_buffer_2__pstorage[1];"
-    )
+    # the OD table: the hub's own entries (node, device information, 0x1016, 0x1280, 4 PDO records and mapping
+    # arrays), plus the profiles' request_od() (a record of 2 subs and a handler each)
+    od_table = "static canopen::OdTable<6, 5, 9, 35, 2> canopen__canopen_node_buffer_2__pstorage[1];"
     assert od_table in main_cpp
     # both set right after the hub is constructed: components may add entries and configure PDOs from codegen
     tables = main_cpp.index(
@@ -361,10 +367,7 @@ def test_client_only_codegen(
     ):
         assert setter not in main_cpp
     # its OD is 0x1280 alone, and it has no PDOs
-    assert (
-        "static canopen::OdTable<0, 0, canopen::SDO_CLIENT_OD_RECORDS, canopen::SDO_CLIENT_OD_RECORD_SUBS, 0> "
-        in main_cpp
-    )
+    assert "static canopen::OdTable<0, 0, 1, 4, 0> " in main_cpp
     assert "set_pdo_table(" not in main_cpp
     assert "USE_CANOPEN_SDO_CLIENT" in _defines()
     # no own node id: no local transfers
