@@ -11,8 +11,8 @@
 // Thread safety analysis
 // ======================
 // Three threads interact with this code:
-//   1. Main loop task   — calls init, has_data, hook
-//   2. LwIP TCP/IP task — calls event_callback (reads s_original_callback; writes rcvevent
+//   1. Main loop task   — calls init, has_data, writable, hook
+//   2. LwIP TCP/IP task — calls event_callback (reads s_original_callback; writes rcvevent/sendevent
 //                         via the original callback under SYS_ARCH_PROTECT/UNPROTECT mutex)
 //   3. Background tasks — call wake_main_loop
 //
@@ -52,6 +52,10 @@
 // the slot remains allocated, and the slot remains allocated until lwip_close().
 // Any change in LwIP that allows free_socket() to be called outside lwip_close()
 // would invalidate this assumption.
+//
+// One exception: esphome_lwip_socket_writable() may read the sendevent of a socket
+// another task owns and may close. The slot is part of the static array, so the read
+// stays in bounds after close, but the value is then only a hint (see the header).
 //
 // LwIP source references for slot lifetime:
 //   sockets.c (same commit as above):
