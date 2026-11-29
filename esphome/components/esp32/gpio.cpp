@@ -143,6 +143,8 @@ void ESP32InternalGPIOPin::disable_wakeup_() const {
 
 static bool can_wake(gpio_num_t pin) { return esp_sleep_is_valid_wakeup_gpio(pin); }
 #else
+static bool gpio_wakeup_armed = false;
+
 void ESP32InternalGPIOPin::enable_wakeup_(gpio_int_type_t type) const {
   gpio_wakeup_enable(this->get_pin_num(), type);
   esp_sleep_enable_gpio_wakeup();
@@ -150,7 +152,6 @@ void ESP32InternalGPIOPin::enable_wakeup_(gpio_int_type_t type) const {
 }
 
 static bool can_wake(gpio_num_t pin) { return true; }
-static bool gpio_wakeup_armed = false;
 #endif
 
 void disable_gpio_wakeups() {
