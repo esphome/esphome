@@ -42,6 +42,14 @@ def _table(main_cpp: str, name: str) -> str:
             "",
             r"\{[^{}]*weight_only__pstorage\), nullptr, 5\.0f\}",
         ),
+        # An int id that is not a sorting group gives no group instead of failing codegen
+        (
+            "sorting_non_group_id.yaml",
+            0,
+            1,
+            "",
+            r"\{[^{}]*not_a_group__pstorage\), nullptr, 50\.0f\}",
+        ),
         # Groups without sorted entities: an empty entity table
         (
             "sorting_groups_only.yaml",

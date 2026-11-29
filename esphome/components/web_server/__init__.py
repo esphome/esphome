@@ -395,9 +395,10 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
         [
             cg.ArrayInitializer(
                 entry.address,
+                # sorting_group_id is any int id, so one that is not a group gets none, as before
                 cg.nullptr
-                if entry.group_id is None
-                else UnaryOpExpression("&", groups[group_index[entry.group_id]]),
+                if (index := group_index.get(entry.group_id)) is None
+                else UnaryOpExpression("&", groups[index]),
                 entry.weight,
             )
             for entry in data.sorting_entities
