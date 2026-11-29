@@ -291,12 +291,12 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
 }
 
 bool ESP32Preferences::sync_key(uint32_t key) {
+  if (this->nvs_handle == 0)
+    return false;
   auto it =
       std::find_if(s_pending_save.begin(), s_pending_save.end(), [key](const NVSData &d) { return d.key == key; });
   if (it == s_pending_save.end())
     return true;
-  if (this->nvs_handle == 0)
-    return false;
   // On failure the save stays queued, so the global sync retries it
   bool changed;
   esp_err_t err = this->write_if_changed_(*it, &changed);
