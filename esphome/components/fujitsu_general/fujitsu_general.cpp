@@ -202,7 +202,7 @@ uint8_t encode_temperature(Model model, float temperature) {
 float decode_temperature(Model model, uint8_t field) {
   if (model == MODEL_ARREW4E)
     return field / 2.0f + FUJITSU_GENERAL_TEMP_MIN / 2.0f;
-  // Whole degrees, like the handset and IRremoteESP8266: an odd field is not half a degree
+  // Whole degrees, like the handset and IRremoteESP8266's getTemp(): a field that is not a multiple of 4 floors
   const uint8_t degrees = field / 4 + FUJITSU_GENERAL_TEMP_MIN;
   return degrees;
 }
