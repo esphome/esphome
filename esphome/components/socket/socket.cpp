@@ -504,11 +504,11 @@ std::unique_ptr<ListenSocket> socket_ip_listen_tcp(uint16_t port, int backlog, c
     ESP_LOGW(tag, "Socket %s: errno %d", LOG_STR_LITERAL("reuseaddr"), errno);  // not fatal
   }
   struct sockaddr_storage server;
-  socklen_t sl;
+  const socklen_t sl = set_sockaddr_any((struct sockaddr *) &server, sizeof(server), port);
   const char *step;
   if (sock->setblocking(false) != 0) {
     step = LOG_STR_LITERAL("nonblocking");
-  } else if ((sl = set_sockaddr_any((struct sockaddr *) &server, sizeof(server), port)) == 0) {
+  } else if (sl == 0) {
     step = LOG_STR_LITERAL("set sockaddr");
   } else if (sock->bind((struct sockaddr *) &server, sl) != 0) {
     step = LOG_STR_LITERAL("bind");
