@@ -9,6 +9,8 @@ from esphome.components.esp32 import (
     add_idf_component,
     add_src_cmake,
     allow_insecure_tls,
+    idf_private_headers_cmake,
+    idf_private_headers_supported,
     idf_version,
     include_builtin_idf_component,
     request_tls,
@@ -88,7 +90,7 @@ from esphome.const import (
 from esphome.core import CORE, ID, CoroPriority, HexInt, Lambda, coroutine_with_priority
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
-from esphome.helpers import IS_WINDOWS, sanitize, snake_case
+from esphome.helpers import sanitize, snake_case
 from esphome.mqtt_topics import (
     DEFAULT_TOPIC_SUFFIXES,
     per_board_suffix,
@@ -702,17 +704,11 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
-def _api_lock_headers_cmake(component: str) -> str:
+def api_lock_headers_cmake(component: str) -> str:
     """Give mqtt_api_lock.c esp-mqtt's private include dirs."""
-    return f"""\
-idf_component_get_property(esphome_mqtt_lib {component} COMPONENT_LIB)
-set_source_files_properties(
-    "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/mqtt/mqtt_api_lock.c"
-    PROPERTIES
-        INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${{esphome_mqtt_lib}},INCLUDE_DIRECTORIES>"
-        COMPILE_DEFINITIONS USE_MQTT_IDF_API_LOCK_HEADERS
-)
-"""
+    return idf_private_headers_cmake(
+        component, "mqtt/mqtt_api_lock.c", "USE_MQTT_IDF_API_LOCK_HEADERS"
+    )
 
 
 @coroutine_with_priority(CoroPriority.WEB)
@@ -738,14 +734,10 @@ async def to_code(config):
             include_builtin_idf_component("mqtt")
             mqtt_idf_component = "mqtt"
         # The synchronous publish takes esp-mqtt's client lock without waiting; its handle comes from
-        # esp-mqtt's private headers, which only the native toolchain can add (Windows response files lose them)
-        if (
-            not config.get(CONF_IDF_SEND_ASYNC)
-            and CORE.using_toolchain_esp_idf
-            and not IS_WINDOWS
-        ):
+        # esp-mqtt's private headers
+        if not config.get(CONF_IDF_SEND_ASYNC) and idf_private_headers_supported():
             cg.add_define("USE_MQTT_IDF_API_LOCK")
-            add_src_cmake(_api_lock_headers_cmake(mqtt_idf_component))
+            add_src_cmake(api_lock_headers_cmake(mqtt_idf_component))
         # esp-mqtt links transport_ssl.c (esp_tls) even for plain MQTT
         request_tls()
 
