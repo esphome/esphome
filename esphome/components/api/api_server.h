@@ -104,94 +104,58 @@ class APIServer final : public Component
 
   void handle_disconnect(APIConnection *conn);
 #ifdef USE_BINARY_SENSOR
-  void on_binary_sensor_update(binary_sensor::BinarySensor *obj) {
-    this->on_entity_state_(obj, BinarySensorStateResponse::MESSAGE_TYPE, BinarySensorStateResponse::ESTIMATED_SIZE);
-  }
+  void on_binary_sensor_update(binary_sensor::BinarySensor *obj) { this->on_state_<BinarySensorStateResponse>(obj); }
 #endif
 #ifdef USE_COVER
-  void on_cover_update(cover::Cover *obj) {
-    this->on_entity_state_(obj, CoverStateResponse::MESSAGE_TYPE, CoverStateResponse::ESTIMATED_SIZE);
-  }
+  void on_cover_update(cover::Cover *obj) { this->on_state_<CoverStateResponse>(obj); }
 #endif
 #ifdef USE_FAN
-  void on_fan_update(fan::Fan *obj) {
-    this->on_entity_state_(obj, FanStateResponse::MESSAGE_TYPE, FanStateResponse::ESTIMATED_SIZE);
-  }
+  void on_fan_update(fan::Fan *obj) { this->on_state_<FanStateResponse>(obj); }
 #endif
 #ifdef USE_LIGHT
-  void on_light_update(light::LightState *obj) {
-    this->on_entity_state_(obj, LightStateResponse::MESSAGE_TYPE, LightStateResponse::ESTIMATED_SIZE);
-  }
+  void on_light_update(light::LightState *obj) { this->on_state_<LightStateResponse>(obj); }
 #endif
 #ifdef USE_SENSOR
-  void on_sensor_update(sensor::Sensor *obj) {
-    this->on_entity_state_(obj, SensorStateResponse::MESSAGE_TYPE, SensorStateResponse::ESTIMATED_SIZE);
-  }
+  void on_sensor_update(sensor::Sensor *obj) { this->on_state_<SensorStateResponse>(obj); }
 #endif
 #ifdef USE_SWITCH
-  void on_switch_update(switch_::Switch *obj) {
-    this->on_entity_state_(obj, SwitchStateResponse::MESSAGE_TYPE, SwitchStateResponse::ESTIMATED_SIZE);
-  }
+  void on_switch_update(switch_::Switch *obj) { this->on_state_<SwitchStateResponse>(obj); }
 #endif
 #ifdef USE_TEXT_SENSOR
-  void on_text_sensor_update(text_sensor::TextSensor *obj) {
-    this->on_entity_state_(obj, TextSensorStateResponse::MESSAGE_TYPE, TextSensorStateResponse::ESTIMATED_SIZE);
-  }
+  void on_text_sensor_update(text_sensor::TextSensor *obj) { this->on_state_<TextSensorStateResponse>(obj); }
 #endif
 #ifdef USE_CLIMATE
-  void on_climate_update(climate::Climate *obj) {
-    this->on_entity_state_(obj, ClimateStateResponse::MESSAGE_TYPE, ClimateStateResponse::ESTIMATED_SIZE);
-  }
+  void on_climate_update(climate::Climate *obj) { this->on_state_<ClimateStateResponse>(obj); }
 #endif
 #ifdef USE_NUMBER
-  void on_number_update(number::Number *obj) {
-    this->on_entity_state_(obj, NumberStateResponse::MESSAGE_TYPE, NumberStateResponse::ESTIMATED_SIZE);
-  }
+  void on_number_update(number::Number *obj) { this->on_state_<NumberStateResponse>(obj); }
 #endif
 #ifdef USE_DATETIME_DATE
-  void on_date_update(datetime::DateEntity *obj) {
-    this->on_entity_state_(obj, DateStateResponse::MESSAGE_TYPE, DateStateResponse::ESTIMATED_SIZE);
-  }
+  void on_date_update(datetime::DateEntity *obj) { this->on_state_<DateStateResponse>(obj); }
 #endif
 #ifdef USE_DATETIME_TIME
-  void on_time_update(datetime::TimeEntity *obj) {
-    this->on_entity_state_(obj, TimeStateResponse::MESSAGE_TYPE, TimeStateResponse::ESTIMATED_SIZE);
-  }
+  void on_time_update(datetime::TimeEntity *obj) { this->on_state_<TimeStateResponse>(obj); }
 #endif
 #ifdef USE_DATETIME_DATETIME
-  void on_datetime_update(datetime::DateTimeEntity *obj) {
-    this->on_entity_state_(obj, DateTimeStateResponse::MESSAGE_TYPE, DateTimeStateResponse::ESTIMATED_SIZE);
-  }
+  void on_datetime_update(datetime::DateTimeEntity *obj) { this->on_state_<DateTimeStateResponse>(obj); }
 #endif
 #ifdef USE_TEXT
-  void on_text_update(text::Text *obj) {
-    this->on_entity_state_(obj, TextStateResponse::MESSAGE_TYPE, TextStateResponse::ESTIMATED_SIZE);
-  }
+  void on_text_update(text::Text *obj) { this->on_state_<TextStateResponse>(obj); }
 #endif
 #ifdef USE_SELECT
-  void on_select_update(select::Select *obj) {
-    this->on_entity_state_(obj, SelectStateResponse::MESSAGE_TYPE, SelectStateResponse::ESTIMATED_SIZE);
-  }
+  void on_select_update(select::Select *obj) { this->on_state_<SelectStateResponse>(obj); }
 #endif
 #ifdef USE_LOCK
-  void on_lock_update(lock::Lock *obj) {
-    this->on_entity_state_(obj, LockStateResponse::MESSAGE_TYPE, LockStateResponse::ESTIMATED_SIZE);
-  }
+  void on_lock_update(lock::Lock *obj) { this->on_state_<LockStateResponse>(obj); }
 #endif
 #ifdef USE_VALVE
-  void on_valve_update(valve::Valve *obj) {
-    this->on_entity_state_(obj, ValveStateResponse::MESSAGE_TYPE, ValveStateResponse::ESTIMATED_SIZE);
-  }
+  void on_valve_update(valve::Valve *obj) { this->on_state_<ValveStateResponse>(obj); }
 #endif
 #ifdef USE_MEDIA_PLAYER
-  void on_media_player_update(media_player::MediaPlayer *obj) {
-    this->on_entity_state_(obj, MediaPlayerStateResponse::MESSAGE_TYPE, MediaPlayerStateResponse::ESTIMATED_SIZE);
-  }
+  void on_media_player_update(media_player::MediaPlayer *obj) { this->on_state_<MediaPlayerStateResponse>(obj); }
 #endif
 #ifdef USE_WATER_HEATER
-  void on_water_heater_update(water_heater::WaterHeater *obj) {
-    this->on_entity_state_(obj, WaterHeaterStateResponse::MESSAGE_TYPE, WaterHeaterStateResponse::ESTIMATED_SIZE);
-  }
+  void on_water_heater_update(water_heater::WaterHeater *obj) { this->on_state_<WaterHeaterStateResponse>(obj); }
 #endif
 #ifdef USE_API_HOMEASSISTANT_SERVICES
   void send_homeassistant_action(const HomeassistantActionRequest &call);
@@ -246,17 +210,14 @@ class APIServer final : public Component
 
 #ifdef USE_ALARM_CONTROL_PANEL
   void on_alarm_control_panel_update(alarm_control_panel::AlarmControlPanel *obj) {
-    this->on_entity_state_(obj, AlarmControlPanelStateResponse::MESSAGE_TYPE,
-                           AlarmControlPanelStateResponse::ESTIMATED_SIZE);
+    this->on_state_<AlarmControlPanelStateResponse>(obj);
   }
 #endif
 #ifdef USE_EVENT
   void on_event(event::Event *obj);
 #endif
 #ifdef USE_UPDATE
-  void on_update(update::UpdateEntity *obj) {
-    this->on_entity_state_(obj, UpdateStateResponse::MESSAGE_TYPE, UpdateStateResponse::ESTIMATED_SIZE);
-  }
+  void on_update(update::UpdateEntity *obj) { this->on_state_<UpdateStateResponse>(obj); }
 #endif
 #ifdef USE_ZWAVE_PROXY
   void on_zwave_proxy_request(const ZWaveProxyRequest &msg);
@@ -393,6 +354,9 @@ class APIServer final : public Component
  protected:
   /// Sends an entity's state to every client subscribed to states; shared by all on_*_update() callbacks
   void on_entity_state_(EntityBase *obj, uint16_t message_type, uint8_t estimated_size);
+  template<typename R> void on_state_(EntityBase *obj) {
+    this->on_entity_state_(obj, R::MESSAGE_TYPE, R::ESTIMATED_SIZE);
+  }
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_action_response_json_(uint32_t action_call_id, bool success, StringRef error_message,
                                   void (*build)(void *ctx, JsonObject root), void *ctx, bool with_data);
