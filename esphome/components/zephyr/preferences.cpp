@@ -32,10 +32,8 @@ int ZephyrPreferenceBackend::export_to(int (*cb)(const char *name, const void *v
   return err;
 }
 
-bool ZephyrPreferenceBackend::sync() {
-  // Nothing saved yet; an empty value would delete the setting
-  return this->data.empty() || this->export_to(settings_save_one) == 0;
-}
+// Like the global export: empty data (nothing stored, or an empty save) deletes the setting
+bool ZephyrPreferenceBackend::sync() { return this->export_to(settings_save_one) == 0; }
 
 bool ZephyrPreferenceBackend::load(uint8_t *data, size_t len) {
   if (len != this->data.size()) {
