@@ -38,6 +38,7 @@ from esphome.components.esp32 import (
     _user_sdkconfig_wants_tls,
     allow_insecure_tls,
     idf_version,
+    require_fatfs,
     require_idf_version,
 )
 from esphome.components.esp32.boards import BOARDS, STANDARD_BOARDS
@@ -738,6 +739,20 @@ def test_nvs_sec_provider_stays_excluded_when_encryption_is_off(
     assert "nvs_sec_provider" in CORE.data[KEY_ESP32][KEY_EXCLUDE_COMPONENTS]
 
 
+def test_require_fatfs_reincludes_only_fatfs() -> None:
+    """require_fatfs() sets the flag and takes only fatfs off the default exclusions."""
+    CORE.data[KEY_ESP32] = {
+        KEY_EXCLUDE_COMPONENTS: set(DEFAULT_EXCLUDED_IDF_COMPONENTS)
+    }
+
+    require_fatfs()
+
+    assert CORE.data[KEY_ESP32][KEY_FATFS_REQUIRED] is True
+    assert CORE.data[KEY_ESP32][KEY_EXCLUDE_COMPONENTS] == set(
+        DEFAULT_EXCLUDED_IDF_COMPONENTS
+    ) - {"fatfs"}
+
+
 _BUNDLE_OPTIONS = (
     "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE",
     "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN",
@@ -779,6 +794,36 @@ def test_certificate_bundle_sdkconfig(
     generate_main(component_config_path(config_file))
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert tuple(sdkconfig.get(name) for name in _BUNDLE_OPTIONS) == expected
+
+
+@pytest.mark.parametrize(
+    ("config_file", "tls13", "peer_cert"),
+    [
+        pytest.param("tls13_option.yaml", True, True, id="option"),
+        pytest.param("tls13_option_user_off.yaml", False, False, id="user_off_wins"),
+    ],
+)
+def test_enable_mbedtls_tls13_option(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    tls13: bool,
+    peer_cert: bool,
+) -> None:
+    """enable_mbedtls_tls13 with a TLS user turns TLS 1.3 and the peer certificate on; a user n wins."""
+    generate_main(component_config_path(config_file))
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+
+    def enabled(name: str) -> bool:
+        value = sdkconfig.get(name)
+        return (
+            value.value == "y"
+            if isinstance(value, RawSdkconfigValue)
+            else value is True
+        )
+
+    assert enabled("CONFIG_MBEDTLS_SSL_PROTO_TLS1_3") is tls13
+    assert enabled("CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE") is peer_cert
 
 
 def test_user_sdkconfig_certificate_bundle_wins(
@@ -1106,6 +1151,47 @@ _IDF61 = cv.Version(6, 1, 1)
             },
             set(_ESP_TLS_LINKING_COMPONENTS),
             id="idf_tls13_user_peer_cert_wins",
+        ),
+        pytest.param(
+            # require_mbedtls_tls13() turns TLS 1.3 on, and with it the peer certificate.
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls_required=True, tls13_required=True),
+            {},
+            {
+                **_TLS_CLIENT_ONLY,
+                **_TLS_EXTRAS_OFF,
+                "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": True,
+                "CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE": True,
+                "CONFIG_MBEDTLS_PKCS7_C": False,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_required",
+        ),
+        pytest.param(
+            # A user choice to leave TLS 1.3 off wins over require_mbedtls_tls13().
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls_required=True, tls13_required=True),
+            {"CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": RawSdkconfigValue("n")},
+            {
+                "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": RawSdkconfigValue("n"),
+                **_TLS_CLIENT_ONLY,
+                **_TLS_EXTRAS_OFF,
+                **_PEER_CERT_PKCS7_OFF,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_user_off_wins",
+        ),
+        pytest.param(
+            # Without a TLS user, TLS is compiled out and TLS 1.3 is left alone.
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls13_required=True),
+            {},
+            {**_TLS_OFF_IDF5, **_TLS_EXTRAS_OFF, **_PEER_CERT_PKCS7_OFF},
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_required_without_tls",
         ),
         pytest.param(
             # advanced: disable_mbedtls_tls: false keeps TLS with no requester.
@@ -2160,8 +2246,8 @@ def test_reconcile_network_sdkconfig(
             },
             id="user_preset_wins_over_require",
         ),
-        # require_fatfs() with no user preset: long filenames on the heap, 255 chars,
-        # four volumes.
+        # require_fatfs() with no user preset: long filenames on the stack, 255 chars,
+        # four volumes, one shared sector buffer per volume and 512 byte sectors.
         pytest.param(
             {},
             True,
@@ -2172,9 +2258,13 @@ def test_reconcile_network_sdkconfig(
                 "CONFIG_VFS_SUPPORT_SELECT": True,
                 "CONFIG_VFS_SUPPORT_DIR": True,
                 "CONFIG_FATFS_LFN_NONE": False,
-                "CONFIG_FATFS_LFN_HEAP": True,
+                "CONFIG_FATFS_LFN_STACK": True,
                 "CONFIG_FATFS_MAX_LFN": 255,
                 "CONFIG_FATFS_VOLUME_COUNT": 4,
+                "CONFIG_FATFS_PER_FILE_CACHE": False,
+                "CONFIG_WL_SECTOR_SIZE_4096": False,
+                "CONFIG_WL_SECTOR_SIZE_512": True,
+                "CONFIG_FATFS_API_ENCODING_UTF_8": True,
             },
             id="fatfs_required_defaults",
         ),
@@ -2191,6 +2281,10 @@ def test_reconcile_network_sdkconfig(
                 "CONFIG_VFS_SUPPORT_DIR": True,
                 "CONFIG_FATFS_LFN_STACK": "y",
                 "CONFIG_FATFS_VOLUME_COUNT": 4,
+                "CONFIG_FATFS_PER_FILE_CACHE": False,
+                "CONFIG_WL_SECTOR_SIZE_4096": False,
+                "CONFIG_WL_SECTOR_SIZE_512": True,
+                "CONFIG_FATFS_API_ENCODING_UTF_8": True,
             },
             id="fatfs_user_lfn_stack_untouched",
         ),
@@ -2223,6 +2317,10 @@ def test_reconcile_network_sdkconfig(
                 "CONFIG_VFS_SUPPORT_DIR": True,
                 "CONFIG_FATFS_LFN_NONE": "y",
                 "CONFIG_FATFS_VOLUME_COUNT": 4,
+                "CONFIG_FATFS_PER_FILE_CACHE": False,
+                "CONFIG_WL_SECTOR_SIZE_4096": False,
+                "CONFIG_WL_SECTOR_SIZE_512": True,
+                "CONFIG_FATFS_API_ENCODING_UTF_8": True,
             },
             id="fatfs_user_lfn_none_untouched",
         ),
@@ -2267,8 +2365,9 @@ def test_network_wifi_only_reconciles_end_to_end(
     assert "esp_wifi" not in excluded
     assert "wpa_supplicant" not in excluded
     assert "esp_phy" in excluded
-    # With wifi present mdns keeps its predefined interfaces.
-    assert "CONFIG_MDNS_PREDEF_NETIF_STA" not in sdkconfig
+    # With wifi (no AP) mdns keeps only its predefined STA interface.
+    assert sdkconfig.get("CONFIG_MDNS_PREDEF_NETIF_STA") is True
+    assert sdkconfig.get("CONFIG_MDNS_PREDEF_NETIF_AP") is False
     # WiFi stack stays enabled (no ethernet) and no Bluetooth requested.
     assert "CONFIG_ESP_WIFI_ENABLED" not in sdkconfig
     assert "CONFIG_BT_ENABLED" not in sdkconfig

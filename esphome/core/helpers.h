@@ -1115,6 +1115,22 @@ constexpr uint32_t FNV1_OFFSET_BASIS = 2166136261UL;
 /// FNV-1 32-bit prime
 constexpr uint32_t FNV1_PRIME = 16777619UL;
 
+/// FNV-1 hash over len raw bytes, each hashed as an unsigned value so results do not depend on the
+/// signedness of char. read_byte(i) returns byte i, so a name in flash can be hashed through progmem_read_byte().
+/// IMPORTANT: Must match Python fnv1_hash_name() in esphome/helpers.py, which hashes the UTF-8 bytes
+/// of the name. Used to compute entity keys from raw names.
+template<typename ReadByte> inline uint32_t fnv1_hash_bytes(size_t len, ReadByte read_byte) {
+  uint32_t hash = FNV1_OFFSET_BASIS;
+  for (size_t i = 0; i < len; i++) {
+    hash *= FNV1_PRIME;
+    hash ^= static_cast<uint8_t>(read_byte(i));
+  }
+  return hash;
+}
+inline uint32_t fnv1_hash_bytes(const char *str, size_t len) {
+  return fnv1_hash_bytes(len, [str](size_t i) { return str[i]; });
+}
+
 /// Extend a FNV-1 hash with an integer (hashes each byte).
 template<std::integral T> constexpr uint32_t fnv1_hash_extend(uint32_t hash, T value) {
   using UnsignedT = std::make_unsigned_t<T>;
@@ -1442,21 +1458,30 @@ template<size_t N> inline char *str_sanitize_to(char (&buffer)[N], const char *s
 }
 
 /// Calculate FNV-1 hash of a string while applying snake_case + sanitize transformations.
-/// This computes object_id hashes directly from names without creating an intermediate buffer.
-/// read_byte(i) returns character i, so a name in flash can be hashed through progmem_read_byte().
-/// IMPORTANT: Must match Python fnv1_hash_object_id() in esphome/helpers.py.
-/// If you modify this function, update the Python version and tests in both places.
-template<typename ReadByte> inline uint32_t fnv1_hash_object_id(size_t len, ReadByte read_byte) {
+/// This is the LEGACY entity hash, kept to reconstruct the values existing devices already have stored;
+/// see https://github.com/esphome/backlog/issues/85. read_byte(i) returns character i, so a name in
+/// flash can be hashed through progmem_read_byte().
+/// With per_code_point set, UTF-8 continuation bytes are skipped so each multi-byte character
+/// contributes one underscore; this matches Python fnv1_hash_object_id() in esphome/helpers.py,
+/// which produced the hash for named entities. The per-byte form (default) matches the old
+/// runtime hash for entities without their own name. Do not change either behavior.
+/// Known limitation: Python's lower() is Unicode aware, so the rare code points it maps to a
+/// different number of characters or to ASCII (e.g. 'İ', the Kelvin sign) reconstruct wrong.
+template<typename ReadByte>
+inline uint32_t fnv1_hash_object_id(size_t len, ReadByte read_byte, bool per_code_point = false) {
   uint32_t hash = FNV1_OFFSET_BASIS;
   for (size_t i = 0; i < len; i++) {
+    char c = read_byte(i);
+    if (per_code_point && (static_cast<uint8_t>(c) & 0xC0) == 0x80)
+      continue;  // UTF-8 continuation byte, already counted via its lead byte
     hash *= FNV1_PRIME;
     // Apply snake_case (space->underscore, uppercase->lowercase) then sanitize
-    hash ^= static_cast<uint8_t>(to_sanitized_char(to_snake_case_char(read_byte(i))));
+    hash ^= static_cast<uint8_t>(to_sanitized_char(to_snake_case_char(c)));
   }
   return hash;
 }
-inline uint32_t fnv1_hash_object_id(const char *str, size_t len) {
-  return fnv1_hash_object_id(len, [str](size_t i) { return str[i]; });
+inline uint32_t fnv1_hash_object_id(const char *str, size_t len, bool per_code_point = false) {
+  return fnv1_hash_object_id(len, [str](size_t i) { return str[i]; }, per_code_point);
 }
 
 #ifdef USE_ESP8266
@@ -2091,7 +2116,7 @@ constexpr float celsius_to(float value, TemperatureUnit unit) {
 template<typename... X> struct Callback;
 
 template<typename... Ts> struct Callback<void(Ts...)> {
-  // The inline storage path stores callable bytes in ctx_ via memcpy.
+  // The inline storage path stores callable bytes in ctx_ via memcpy and reads them back through a union.
   // sizeof equality with uintptr_t ensures void* can round-trip arbitrary bit patterns,
   // which combined with flat address spaces on all ESPHome targets means no trap representations.
   static_assert(sizeof(void *) == sizeof(std::uintptr_t), "void* must be the same size as uintptr_t");
@@ -2116,17 +2141,19 @@ template<typename... Ts> struct Callback<void(Ts...)> {
     using DecayF = std::decay_t<F>;
     if constexpr (fits_inline<F>()) {
       // Small trivial callable (e.g. [this]() { this->method(); }) - store inline in ctx.
-      // Safe under C++20 (P0593R6): byte copy into aligned storage implicitly
-      // creates objects of implicit-lifetime types (trivially copyable qualifies).
       Callback cb;  // fn and ctx are zero-initialized by default
       // Decay callable to a local variable first. When F is a function reference
       // (e.g. void(&)(int)), &callable would point at machine code, not a pointer variable.
       DecayF decayed = std::forward<F>(callable);
       __builtin_memcpy(&cb.ctx_, &decayed, sizeof(DecayF));
       cb.fn_ = [](void *c, Ts... args) {
-        alignas(DecayF) char buf[sizeof(DecayF)];
-        __builtin_memcpy(buf, &c, sizeof(DecayF));
-        (*std::launder(reinterpret_cast<DecayF *>(buf)))(args...);
+        // Union read (defined by GCC and Clang) instead of a byte buffer: a local array costs a stack
+        // slot and, with -fstack-protector-strong, a canary. std::bit_cast rejects smaller captures.
+        union {
+          void *ptr;
+          DecayF fn;
+        } stored{c};
+        stored.fn(args...);
       };
       return cb;
     } else {
@@ -2300,17 +2327,17 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   template<typename F> void add(F &&callback) { this->add_(Callback<void(Ts...)>::create(std::forward<F>(callback))); }
 
   /// Call all callbacks in this manager. No-op if no callbacks registered.
-  void call(Ts... args) {
-    if (this->callbacks_) {
-      this->callbacks_->call(args...);
-    }
+  /// The null check is always inline so an empty list costs no call.
+  inline void ESPHOME_ALWAYS_INLINE call(Ts... args) {
+    if (this->callbacks_ != nullptr)
+      call_all(this->callbacks_, args...);
   }
 
   /// Return the number of registered callbacks.
   size_t size() const { return this->callbacks_ ? this->callbacks_->size() : 0; }
 
   /// Check if any callbacks are registered.
-  bool empty() const { return !this->callbacks_ || this->callbacks_->size() == 0; }
+  bool empty() const { return this->callbacks_ == nullptr; }
 
   /// Call all callbacks in this manager.
   void operator()(Ts... args) { this->call(args...); }
@@ -2323,7 +2350,30 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
     }
     this->callbacks_->add_(cb);
   }
+  /// Allocated only by add_(), and nothing removes callbacks, so an allocated list is never empty.
   CallbackManager<void(Ts...)> *callbacks_{nullptr};
+
+ private:
+  template<typename T> struct FitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
+  /// Small trivially copyable arguments by value: a reference makes every caller spill them to the stack.
+  /// Anything else borrows call()'s own copy so it is not copied once more, and references pass through.
+  /// D defers the check to the first call, when Ts may be complete; the class itself accepts incomplete Ts.
+  template<typename T, typename D> struct Arg {
+    using type = std::conditional_t<
+        std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>, FitsInRegisters<T>>, T,
+        T &>;
+  };
+
+  /// Left to GCC to inline: one call site inlines it, several share it out of line.
+  template<typename D = void>
+  static void call_all(CallbackManager<void(Ts...)> *cbs, typename Arg<Ts, D>::type... args) {
+    auto *it = cbs->data_;
+    auto *end = it + cbs->size_;
+    do {
+      // Each listener copies from a const source, as CallbackManager::call() does; references pass through.
+      it->call(static_cast<std::conditional_t<std::is_reference_v<Ts>, Ts, const Ts &>>(args)...);
+    } while (++it != end);
+  }
 };
 
 /// Helper class to deduplicate items in a series of values.
