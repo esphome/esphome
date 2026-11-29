@@ -196,8 +196,8 @@ void DMXComponent::setup_rdm_() {
 
       const rdm_pid_t pid = static_cast<rdm_pid_t>(RDM_CHANNEL_PID_BASE + i);
 
-      const int parameter_type =
-          channel.type == RdmChannelType::RDM_CHANNEL_TYPE_FIXED ? DMX_PARAMETER_TYPE_STATIC : DMX_PARAMETER_TYPE_DYNAMIC;
+      const int parameter_type = channel.type == RdmChannelType::RDM_CHANNEL_TYPE_FIXED ? DMX_PARAMETER_TYPE_STATIC
+                                                                                        : DMX_PARAMETER_TYPE_DYNAMIC;
 
       if (!dmx_parameter_add(this->dmx_port_, RDM_SUB_DEVICE_ROOT, pid, parameter_type, &channel.dmx_address,
                              sizeof(channel.dmx_address))) {
@@ -214,7 +214,8 @@ void DMXComponent::setup_rdm_() {
 
       ESP_LOGI(TAG, "RDM: channel %u registered, PID 0x%04X, DMX address %u, type %s", static_cast<unsigned>(i + 1),
                static_cast<unsigned>(pid), channel.dmx_address,
-               channel.type == RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC ? LOG_STR_LITERAL("dynamic") : LOG_STR_LITERAL("fixed"));
+               channel.type == RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC ? LOG_STR_LITERAL("dynamic")
+                                                                        : LOG_STR_LITERAL("fixed"));
     }
 
     // Synchronize any Number states that became available during setup.
