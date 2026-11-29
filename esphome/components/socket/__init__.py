@@ -284,7 +284,9 @@ def _has_fast_select(impl: str) -> bool:
 
 def fast_select_enabled() -> bool:
     """Whether the build has the lwip_fast_select helpers; for final validation."""
-    return _has_fast_select(fv.full_config.get()[DOMAIN][CONF_IMPLEMENTATION])
+    if (socket_config := fv.full_config.get().get(DOMAIN)) is None:
+        return False
+    return _has_fast_select(socket_config[CONF_IMPLEMENTATION])
 
 
 CONFIG_SCHEMA = cv.Schema(
