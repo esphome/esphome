@@ -509,7 +509,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
                     "advanced": {"execute_from_psram": True},
                 },
             },
-            r"'execute_from_psram' requires PSRAM to be configured and enabled; remove 'disabled: true' from 'psram' or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
+            r"'execute_from_psram' requires PSRAM to be configured; add a 'psram:' block or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
             id="execute_from_psram_requires_psram_s3_config",
         ),
         pytest.param(
@@ -520,7 +520,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
                     "advanced": {"execute_from_psram": True},
                 },
             },
-            r"'execute_from_psram' requires PSRAM to be configured and enabled; remove 'disabled: true' from 'psram' or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
+            r"'execute_from_psram' requires PSRAM to be configured; add a 'psram:' block or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
             id="execute_from_psram_requires_psram_p4_config",
         ),
         pytest.param(
@@ -532,7 +532,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
                     "advanced": {"execute_from_psram": True},
                 },
             },
-            r"'execute_from_psram' requires PSRAM to be configured and enabled; remove 'disabled: true' from 'psram' or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
+            r"'execute_from_psram' requires PSRAM to be configured; add a 'psram:' block or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
             id="execute_from_psram_requires_psram_s31_config",
         ),
         pytest.param(
@@ -3329,5 +3329,7 @@ def test_execute_from_psram_rejects_disabled_psram(
             "framework": {"type": "esp-idf", "advanced": {"execute_from_psram": True}},
         }
     )
-    with pytest.raises(cv.Invalid, match="requires PSRAM to be configured and enabled"):
+    with pytest.raises(
+        cv.Invalid, match="requires PSRAM to be enabled; remove .disabled: true."
+    ):
         FINAL_VALIDATE_SCHEMA(config)

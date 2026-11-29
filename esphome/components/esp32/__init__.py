@@ -1912,11 +1912,19 @@ def final_validate(config) -> None:
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
-        # A disabled psram never enables CONFIG_SPIRAM, which XIP depends on
-        if not psram_is_enabled():
+        # Without CONFIG_SPIRAM (no psram block, or a disabled one) XIP stays off
+        if PSRAM_DOMAIN not in full_config:
             errs.append(
                 cv.Invalid(
-                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured and enabled; "
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured; "
+                    "add a 'psram:' block or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        elif not psram_is_enabled():
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be enabled; "
                     "remove 'disabled: true' from 'psram' or turn off execute_from_psram",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
