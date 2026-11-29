@@ -17,7 +17,7 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(CANopenPdoTest),
         cv.Required(canopen.CONF_CANOPEN_ID): cv.use_id(canopen.CANopenComponent),
-        # enable_pdo(storage=...): the parameter storage (0x1010 / 0x1011) or not
+        # request_pdos(storage=...): the parameter storage (0x1010 / 0x1011) or not
         cv.Optional(CONF_STORAGE, default=False): cv.boolean,
     }
 ).extend(cv.COMPONENT_SCHEMA)
@@ -35,4 +35,8 @@ async def to_code(config):
     hub = await cg.get_variable(config[canopen.CONF_CANOPEN_ID])
     var = cg.new_Pvariable(config[CONF_ID], hub)
     await cg.register_component(var, config)
-    canopen.enable_pdo(storage=config[CONF_STORAGE])
+    # canopen_pdo_test.cpp: TPDO 0 and RPDO 0, 0x2100 / 0x2101 with handlers
+    canopen.request_pdos(
+        config[canopen.CONF_CANOPEN_ID], rpdos=1, tpdos=1, storage=config[CONF_STORAGE]
+    )
+    canopen.request_od(config[canopen.CONF_CANOPEN_ID], vars=2, handlers=2)

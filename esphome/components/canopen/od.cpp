@@ -11,93 +11,80 @@ ESPHOME_LOG_TAG(TAG, "canopen.od");
 
 static OD_attr_t multi_byte(OD_attr_t attr, OD_size_t len) { return len >= 2 ? attr | ODA_MB : attr; }
 
-ObjectDictionary::Pending *ObjectDictionary::pending_(uint16_t index) {
+bool ObjectDictionary::has_room_(uint16_t index, uint16_t entries, uint16_t used, uint16_t needed, uint16_t capacity) {
   if (this->finalized()) {
     ESP_LOGE(TAG, "OD 0x%04x added after init, ignored", index);
-    return nullptr;
+    return false;
   }
-  if (!this->pending_storage_)
-    this->pending_storage_ = std::make_unique<Pending>();
-  return this->pending_storage_.get();
+  if (this->entries_cap_ - this->od_.size < entries || capacity - used < needed) {
+    ESP_LOGE(TAG, "OD 0x%04x: no room in the table, its counts aren't declared (canopen.request_od())", index);
+    this->invalid_ = true;
+    return false;
+  }
+  return true;
 }
 
 void ObjectDictionary::add_var(uint16_t index, OD_attr_t attr, void *data, OD_size_t len) {
-  Pending *p = this->pending_(index);
-  if (p == nullptr)
+  if (!this->has_room_(index, 1, this->vars_used_, 1, this->vars_cap_))
     return;
-  p->entries.push_back(PendingEntry{index, 1, ODT_VAR, static_cast<uint16_t>(p->vars.size())});
-  p->vars.push_back(OD_obj_var_t{data, multi_byte(attr, len), len});
+  OD_obj_var_t *var = &this->vars_[this->vars_used_++];
+  *var = OD_obj_var_t{data, multi_byte(attr, len), len};
+  this->add_entry_(index, 1, ODT_VAR, var);
 }
 
 void ObjectDictionary::add_array(uint16_t index, OD_attr_t attr, uint8_t *count, void *data, OD_size_t elem_len,
                                  uint8_t n, OD_attr_t count_attr) {
-  Pending *p = this->pending_(index);
-  if (p == nullptr)
+  if (!this->has_room_(index, 1, this->arrays_used_, 1, this->arrays_cap_))
     return;
-  p->entries.push_back(
-      PendingEntry{index, static_cast<uint8_t>(n + 1), ODT_ARR, static_cast<uint16_t>(p->arrays.size())});
-  p->arrays.push_back(OD_obj_array_t{count, data, count_attr, multi_byte(attr, elem_len), elem_len, elem_len});
+  OD_obj_array_t *array = &this->arrays_[this->arrays_used_++];
+  *array = OD_obj_array_t{count, data, count_attr, multi_byte(attr, elem_len), elem_len, elem_len};
+  this->add_entry_(index, static_cast<uint8_t>(n + 1), ODT_ARR, array);
 }
 
 void ObjectDictionary::add_record(uint16_t index, const RecordSub *subs, size_t count) {
-  Pending *p = this->pending_(index);
-  if (p == nullptr)
+  if (!this->has_room_(index, 1, this->record_subs_used_, count, this->record_subs_cap_))
     return;
-  p->entries.push_back(
-      PendingEntry{index, static_cast<uint8_t>(count), ODT_REC, static_cast<uint16_t>(p->records.size())});
+  OD_obj_record_t *record = &this->record_subs_[this->record_subs_used_];
   for (size_t i = 0; i < count; i++) {
     const RecordSub &s = subs[i];
-    p->records.push_back(OD_obj_record_t{s.data, s.sub, multi_byte(s.attr, s.len), s.len});
+    record[i] = OD_obj_record_t{s.data, s.sub, multi_byte(s.attr, s.len), s.len};
   }
+  this->record_subs_used_ += count;
+  this->add_entry_(index, static_cast<uint8_t>(count), ODT_REC, record);
 }
 
 void ObjectDictionary::add_string(uint16_t index, const char *str) {
-  Pending *p = this->pending_(index);
-  if (p == nullptr)
+  if (!this->has_room_(index, 1, this->vars_used_, 1, this->vars_cap_))
     return;
   OD_size_t len = std::strlen(str);
-  p->entries.push_back(PendingEntry{index, 1, ODT_VAR, static_cast<uint16_t>(p->vars.size())});
+  OD_obj_var_t *var = &this->vars_[this->vars_used_++];
   // no ODA_MB: a string has no byte order
-  p->vars.push_back(OD_obj_var_t{const_cast<char *>(str), ODA_SDO_R, len > 0 ? len : 1});
+  *var = OD_obj_var_t{const_cast<char *>(str), ODA_SDO_R, len > 0 ? len : 1};
+  this->add_entry_(index, 1, ODT_VAR, var);
 }
 
 bool ObjectDictionary::finalize() {
-  // an OD without entries still gets the blank last element
-  if (!this->pending_storage_)
-    this->pending_storage_ = std::make_unique<Pending>();
-  auto &pending = this->pending_storage_->entries;
-  std::sort(pending.begin(), pending.end(),
-            [](const PendingEntry &a, const PendingEntry &b) { return a.index < b.index; });
-  bool ok = true;
-  for (size_t i = 1; i < pending.size(); i++) {
-    if (pending[i].index == pending[i - 1].index) {
-      ESP_LOGE(TAG, "OD 0x%04x added twice", pending[i].index);
+  bool ok = !this->invalid_;
+  if (this->entries_ == nullptr) {
+    // no table: an empty OD, still with the blank last element
+    static OD_entry_t blank{};
+    this->od_.list = &blank;
+    this->invalid_ = !ok;
+    return ok;
+  }
+  OD_entry_t *begin = this->entries_;
+  OD_entry_t *end = begin + this->od_.size;
+  std::sort(begin, end, [](const OD_entry_t &a, const OD_entry_t &b) { return a.index < b.index; });
+  for (OD_entry_t *e = begin + 1; e < end; e++) {
+    if (e->index == (e - 1)->index) {
+      ESP_LOGE(TAG, "OD 0x%04x added twice", e->index);
       ok = false;
     }
   }
-  if (auto attach = this->pending_storage_->attach; attach != nullptr && !(this->*attach)(pending))
+  if (!this->attach_handlers_())
     ok = false;
-  copy_exact(this->vars_, this->pending_storage_->vars);
-  copy_exact(this->arrays_, this->pending_storage_->arrays);
-  copy_exact(this->records_, this->pending_storage_->records);
-  // OD_find() expects a blank last element
-  this->entries_.init(pending.size() + 1);
-  for (const auto &p : pending) {
-    void *obj;
-    if (p.type == ODT_VAR) {
-      obj = &this->vars_[p.object];
-    } else if (p.type == ODT_ARR) {
-      obj = &this->arrays_[p.object];
-    } else {
-      obj = &this->records_[p.object];
-    }
-    OD_extension_t *ext = p.extension ? &this->extensions_[p.extension - 1] : nullptr;
-    this->entries_.push_back(OD_entry_t{p.index, p.sub_count, p.type, obj, ext});
-  }
-  this->entries_.push_back(OD_entry_t{0, 0, 0, nullptr, nullptr});
-  this->pending_storage_.reset();
-  this->od_.size = this->entries_.size() - 1;
-  this->od_.list = this->entries_.begin();
+  // entries_[od_.size] is the blank last element: set_table() leaves it out of entries_cap_
+  this->od_.list = begin;
   this->invalid_ = !ok;
   return ok;
 }

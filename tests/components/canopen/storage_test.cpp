@@ -32,6 +32,7 @@ struct Node {
     this->hub.set_pdo_storage_key(storage_key);
     auto &od = this->hub.get_od();
     od.add_var(0x2012, OD_READ_WRITE | OD_RPDO | OD_TPDO, &this->command, 4);
+    this->hub.reserve_pdos(1, 1);
     this->hub.configure_rpdo(0, cob_id, {{0x2012, 0, 32}});
     this->hub.configure_tpdo(0, 0x192, {{0x2012, 0, 32}});
     this->hub.setup();

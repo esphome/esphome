@@ -62,7 +62,6 @@ void CANopenComponent::setup() {
     this->add_node_monitor_od_();
 #endif
 #ifdef USE_CANOPEN_PDO
-    this->finalize_pdos_();
 #ifdef USE_CANOPEN_PDO_STORAGE
     this->add_pdo_storage_od_();
 #endif
@@ -77,6 +76,12 @@ void CANopenComponent::setup() {
     this->fail_setup_(LOG_STR("invalid object dictionary"));
     return;
   }
+#ifdef USE_CANOPEN_PDO
+  if (this->pdo_not_reserved_) {
+    this->fail_setup_(LOG_STR("PDO not reserved"));
+    return;
+  }
+#endif
 #ifdef USE_CANOPEN_NODE
   if (node) {
     cfg.CNT_NMT = 1;

@@ -10,34 +10,31 @@ namespace esphome::canopen {
 ESPHOME_LOG_TAG(TAG, "canopen.od");
 
 void ObjectDictionary::set_extension_(uint16_t index, const OD_extension_t &extension) {
-  Pending *p = this->pending_(index);
-  if (p == nullptr)
+  if (!this->has_room_(index, 0, this->extensions_used_, 1, this->extensions_cap_))
     return;
-  p->extensions.push_back({index, extension});
-  p->attach = &ObjectDictionary::attach_handlers_;
+  this->extension_index_[this->extensions_used_] = index;
+  this->extensions_[this->extensions_used_++] = extension;
 }
 
-bool ObjectDictionary::attach_handlers_(std::vector<PendingEntry> &entries) {
+bool ObjectDictionary::attach_handlers_() {
   bool ok = true;
-  const auto &extensions = this->pending_storage_->extensions;
-  for (size_t i = 0; i < extensions.size(); i++) {
-    const uint16_t index = extensions[i].index;
+  OD_entry_t *begin = this->entries_;
+  OD_entry_t *end = begin + this->od_.size;
+  for (uint16_t i = 0; i < this->extensions_used_; i++) {
+    const uint16_t index = this->extension_index_[i];
     // entries are sorted by index
-    auto it = std::lower_bound(entries.begin(), entries.end(), index,
-                               [](const PendingEntry &e, uint16_t key) { return e.index < key; });
-    if (it == entries.end() || it->index != index) {
+    OD_entry_t *it =
+        std::lower_bound(begin, end, index, [](const OD_entry_t &e, uint16_t key) { return e.index < key; });
+    if (it == end || it->index != index) {
       ESP_LOGE(TAG, "OD 0x%04x: handler for a missing entry", index);
       ok = false;
-    } else if (it->extension != 0) {
+    } else if (it->extension != nullptr) {
       ESP_LOGE(TAG, "OD 0x%04x: a second handler", index);
       ok = false;
     } else {
-      it->extension = i + 1;
+      it->extension = &this->extensions_[i];
     }
   }
-  this->extensions_.init(extensions.size());
-  for (const auto &e : extensions)
-    this->extensions_.push_back(e.extension);
   return ok;
 }
 

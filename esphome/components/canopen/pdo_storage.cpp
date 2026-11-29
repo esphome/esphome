@@ -1,9 +1,10 @@
-// Store / restore of the PDO parameters (0x1010 / 0x1011) in the preferences: canopen.enable_pdo(storage=True).
+// Store / restore of the PDO parameters (0x1010 / 0x1011) in the preferences: canopen.request_pdos(..., storage=True).
 #include "canopen.h"
 
 #ifdef USE_CANOPEN_PDO_STORAGE
 
 #include <array>
+#include <span>
 #include <type_traits>
 
 #include "esphome/core/log.h"
@@ -61,8 +62,8 @@ void CANopenComponent::load_pdos_() {
   key = fnv1a_hash_extend(key, this->node_id_);
   key = fnv1a_hash_extend(key, this->pdo_fingerprint_);
   key = fnv1a_hash_extend(key, uint32_t(this->rpdo_count_));
-  key = fnv1a_hash_extend(key, uint32_t(this->pdos_.size()));
-  for (const PdoParams &p : this->pdos_) {
+  key = fnv1a_hash_extend(key, uint32_t(this->pdo_count_()));
+  for (const PdoParams &p : std::span(this->pdos_, this->pdo_count_())) {
     key = fnv1a_hash_extend(key, p.cob_id);
     key = fnv1a_hash_extend(key, p.transmission_type);
     key = fnv1a_hash_extend(key, p.inhibit_time);
@@ -73,13 +74,13 @@ void CANopenComponent::load_pdos_() {
   }
   this->pdo_fingerprint_ = key != PDO_STORE_INVALID ? key : 1;
   this->pdo_valid_pref_ = global_preferences->make_preference<uint32_t>(key, true);
-  this->pdo_pref_ = global_preferences->make_preference(this->pdos_.size() * sizeof(PdoParams), key + 1, true);
+  this->pdo_pref_ = global_preferences->make_preference(this->pdo_count_() * sizeof(PdoParams), key + 1, true);
 
   uint32_t marker = PDO_STORE_INVALID;
   if (!this->pdo_valid_pref_.load(&marker) || marker != this->pdo_fingerprint_)
     return;
   // straight into the table: the key covers its size, and a failed load leaves it as it was
-  if (!this->pdo_pref_.load(reinterpret_cast<uint8_t *>(this->pdos_.begin()), this->pdos_.size() * sizeof(PdoParams))) {
+  if (!this->pdo_pref_.load(reinterpret_cast<uint8_t *>(this->pdos_), this->pdo_count_() * sizeof(PdoParams))) {
     ESP_LOGW(TAG, "Stored PDO parameters unreadable, using the defaults");
     return;
   }
@@ -89,10 +90,9 @@ void CANopenComponent::load_pdos_() {
 bool CANopenComponent::store_pdos_() {
   // The table is committed before the marker: sync() goes on after a failed write, so one sync could mark
   // an old table valid
-  bool ok = this->pdo_pref_.save(reinterpret_cast<const uint8_t *>(this->pdos_.begin()),
-                                 this->pdos_.size() * sizeof(PdoParams)) &&
-            global_preferences->sync() && this->pdo_valid_pref_.save(&this->pdo_fingerprint_) &&
-            global_preferences->sync();
+  bool ok =
+      this->pdo_pref_.save(reinterpret_cast<const uint8_t *>(this->pdos_), this->pdo_count_() * sizeof(PdoParams)) &&
+      global_preferences->sync() && this->pdo_valid_pref_.save(&this->pdo_fingerprint_) && global_preferences->sync();
   if (ok) {
     ESP_LOGI(TAG, "PDO parameters stored");
   } else {

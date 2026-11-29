@@ -19,6 +19,7 @@ TEST(CanopenProcessing, NodeAppliesEveryRpdoOfABurst) {
   auto &od = hub.get_od();
   od.add_var(0x2012, OD_READ_WRITE | OD_RPDO, &command.value, 4);
   od.set_object(0x2012, &command);
+  hub.reserve_pdos(1, 0);
   ASSERT_TRUE(hub.configure_rpdo(0, 0x1B2, {{0x2012, 0, 32}}));
   hub.setup();
   ASSERT_FALSE(hub.is_failed());

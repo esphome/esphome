@@ -35,22 +35,18 @@ bool CANopenComponent::configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std
   }
   // a node's PDOs (a client-only hub has no PDO objects), 11-bit IDs CiA 301 doesn't reserve, event-driven
   // transmission (no SYNC)
-  if (this->od_.finalized() || this->is_client_only() || n >= MAX_PDO || mappings.size() > 8 || bits > 64 || !aligned ||
+  if (this->od_.finalized() || this->is_client_only() || mappings.size() > 8 || bits > 64 || !aligned ||
       cob_id > 0x7FF || CO_IS_RESTRICTED_CAN_ID(cob_id) || transmission_type < CO_PDO_TRANSM_TYPE_SYNC_EVENT_LO) {
     ESP_LOGE(TAG, "%s %u: invalid configuration (or after setup), ignored", LOG_STR_ARG(pdo_kind(tpdo)), n);
     return false;
   }
-  if (!this->pdo_pending_)
-    this->pdo_pending_ = std::make_unique<std::vector<PdoParams>>();
-  auto &pdos = *this->pdo_pending_;
-  if (!tpdo && n >= this->rpdo_count_) {
-    pdos.insert(pdos.begin() + this->rpdo_count_, n + 1 - this->rpdo_count_, PdoParams{});
-    this->rpdo_count_ = n + 1;
+  // the table has no slot for it: a component that didn't declare its PDOs, which fails the hub's setup()
+  if (n >= (tpdo ? this->tpdo_count_ : this->rpdo_count_)) {
+    ESP_LOGE(TAG, "%s %u: not reserved (canopen.request_pdos() declares it)", LOG_STR_ARG(pdo_kind(tpdo)), n);
+    this->pdo_not_reserved_ = true;
+    return false;
   }
-  const size_t pos = tpdo ? this->rpdo_count_ + n : n;
-  if (pdos.size() <= pos)
-    pdos.resize(pos + 1);
-  PdoParams &p = pdos[pos];
+  PdoParams &p = this->pdos_[tpdo ? this->rpdo_count_ + n : n];
   // configured again: no mapping entries left from before (CANopenNode checks all 8, also those past map_count)
   p = PdoParams{};
   // without mappings the PDO would be invalid (CANopenNode sends an EMCY): disabled, for the host to map later
@@ -65,22 +61,15 @@ bool CANopenComponent::configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std
   return true;
 }
 
-void CANopenComponent::finalize_pdos_() {
-  if (!this->pdo_pending_)
-    return;
-  copy_exact(this->pdos_, *this->pdo_pending_);
-  this->pdo_pending_.reset();
-}
-
 void CANopenComponent::discard_pending_tpdos_() {
-  for (size_t n = 0; n < this->tpdo_count_(); n++)
+  for (size_t n = 0; n < this->tpdo_count_; n++)
     discard_pending_tx(this->co_->CANmodule, this->co_->TPDO[n].CANtxBuff);
 }
 
 void CANopenComponent::add_pdo_od_() {
   auto &od = this->od_;
   auto *highest = const_cast<uint8_t *>(&PDO_COMM_HIGHEST_SUB);
-  for (size_t i = 0; i < this->pdos_.size(); i++) {
+  for (size_t i = 0; i < this->pdo_count_(); i++) {
     PdoParams &p = this->pdos_[i];
     const bool tpdo = i >= this->rpdo_count_;
     const uint16_t n = tpdo ? i - this->rpdo_count_ : i;
@@ -107,7 +96,7 @@ void CANopenComponent::config_pdo_(CO_config_t &cfg) {
   cfg.CNT_RPDO = this->rpdo_count_;
   cfg.ENTRY_H1400 = this->od_.find(0x1400);
   cfg.ENTRY_H1600 = this->od_.find(0x1600);
-  cfg.CNT_TPDO = this->tpdo_count_();
+  cfg.CNT_TPDO = this->tpdo_count_;
   cfg.ENTRY_H1800 = this->od_.find(0x1800);
   cfg.ENTRY_H1A00 = this->od_.find(0x1A00);
 }
@@ -125,7 +114,7 @@ bool CANopenComponent::init_pdo_() {
 }
 
 void CANopenComponent::log_invalid_pdos_() {
-  for (size_t i = 0; i < this->pdos_.size(); i++) {
+  for (size_t i = 0; i < this->pdo_count_(); i++) {
     const bool tpdo = i >= this->rpdo_count_;
     const unsigned n = tpdo ? i - this->rpdo_count_ : i;
     const CO_PDO_common_t &common = tpdo ? this->co_->TPDO[n].PDO_common : this->co_->RPDO[n].PDO_common;
@@ -140,21 +129,21 @@ void CANopenComponent::process_pdo_(uint32_t dt_us) {
   // no SYNC: event-driven PDOs only
   if (this->rpdo_count_ > 0)
     CO_process_RPDO(this->co_, false, dt_us, nullptr);
-  if (this->tpdo_count_() > 0)
+  if (this->tpdo_count_ > 0)
     CO_process_TPDO(this->co_, false, dt_us, nullptr);
 }
 
 bool CANopenComponent::request_tpdo(uint8_t n) {
-  // before setup(), or a TPDO number past the configured ones (none on a client-only hub)
-  if (this->co_ == nullptr || n >= this->tpdo_count_())
+  // before setup(), or a TPDO number past the reserved ones (none on a client-only hub)
+  if (this->co_ == nullptr || n >= this->tpdo_count_)
     return false;
   CO_TPDOsendRequest(&this->co_->TPDO[n]);
   return true;
 }
 
 bool CANopenComponent::request_tpdo(uint16_t index, uint8_t sub) {
-  // no TPDOs (none configured, or a client-only hub): nothing could send it
-  if (this->tpdo_count_() == 0)
+  // no TPDOs (none reserved, or a client-only hub): nothing could send it
+  if (this->tpdo_count_ == 0)
     return false;
   OD_entry_t *entry = this->od_.finalized() ? this->od_.find(index) : nullptr;
   // the request flags live in the entry's extension (its handler)

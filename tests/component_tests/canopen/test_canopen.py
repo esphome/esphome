@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA
+from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA, request_pdos
 from esphome.config import read_config
 import esphome.config_validation as cv
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, ID, EsphomeError
 
 from ..helpers import get_define_value
 
@@ -169,6 +169,36 @@ def test_register_node(
     # COB-IDs as configured (no predefined IDs that add the node id)
     assert "-DCO_RPDO_DEFAULT_CANID_COUNT=0" in CORE.build_flags
     assert "-DCO_TPDO_DEFAULT_CANID_COUNT=0" in CORE.build_flags
+    # request_pdos(): one table per hub of the most PDOs any profile asked for, RPDOs first
+    assert (
+        "static canopen::PdoParams canopen__canopen_node_buffer__pstorage[4];"
+        in main_cpp
+    )
+    assert (
+        "canopen_node->set_pdo_table(canopen__canopen_node_buffer__pstorage, 1, 3);"
+        in main_cpp
+    )
+    # the OD table: the hub's own entries (7 vars; 0x1016; 0x1018, 0x1200, 0x1280; the PDO records and mapping
+    # arrays) plus the profiles' request_od() (a record of 2 subs and a handler each)
+    assert (
+        "static canopen::OdTable<7, 5, 9, 35, 2> canopen__canopen_node_buffer_2__pstorage[1];"
+        in main_cpp
+    )
+    # both set right after the hub is constructed: components may add entries and configure PDOs from codegen
+    tables = main_cpp.index(
+        "canopen_node->get_od().set_table(canopen__canopen_node_buffer_2__pstorage);"
+    )
+    assert (
+        main_cpp.index("new(canopen_node) canopen::CANopenComponent(")
+        < main_cpp.index("canopen_node->set_pdo_table(")
+        < tables
+        < main_cpp.index("new(drive) fake_canopen_profile::FakeProfile(")
+    )
+
+
+def test_request_pdos_range() -> None:
+    with pytest.raises(EsphomeError, match="at most 32 of each"):
+        request_pdos(ID("canopen_node"), tpdos=33)
 
 
 @pytest.mark.parametrize(
@@ -180,7 +210,7 @@ def test_pdo_storage_only_when_asked(
     yaml: str,
     storage: bool,
 ) -> None:
-    """0x1010 / 0x1011 (CANopenNode's CO_storage) are built only for enable_pdo(storage=True)."""
+    """0x1010 / 0x1011 (CANopenNode's CO_storage) are built only for request_pdos(storage=True)."""
     main_cpp = generate_main(component_config_path(yaml))
     assert "USE_CANOPEN_PDO" in _defines()
     assert ("USE_CANOPEN_PDO_STORAGE" in _defines()) == storage
@@ -306,6 +336,9 @@ def test_client_only_codegen(
         "set_start_operational(",
     ):
         assert setter not in main_cpp
+    # its OD is 0x1280 alone, and it has no PDOs
+    assert "static canopen::OdTable<0, 0, 1, 4, 0> " in main_cpp
+    assert "set_pdo_table(" not in main_cpp
     assert "USE_CANOPEN_SDO_CLIENT" in _defines()
     # no own node id: no local transfers
     assert "-DCO_CONFIG_SDO_CLI=0x03" in CORE.build_flags

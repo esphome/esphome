@@ -20,6 +20,7 @@ class CanopenPdo : public ::testing::Test {
   // TPDO 0 on 0x190 maps value_ (0x2011); setup() and the first loop()
   void start_one_tpdo_() {
     this->hub_.get_od().add_var(0x2011, OD_READ | OD_TPDO, &this->value_, 4);
+    this->hub_.reserve_pdos(0, 1);
     ASSERT_TRUE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
     this->hub_.setup();
     ASSERT_FALSE(this->hub_.is_failed());
@@ -35,8 +36,9 @@ TEST_F(CanopenPdo, TpdoAndRpdo) {
   od.set_object(0x2011, &state);
   od.add_var(0x2012, OD_READ_WRITE | OD_RPDO, &command.value, 4);
   od.set_object(0x2012, &command);
+  this->hub_.reserve_pdos(1, 4);
   ASSERT_TRUE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
-  // TPDO 1 is not configured: a disabled placeholder, so the records stay contiguous
+  // TPDO 1 is not configured: it stays disabled
   ASSERT_TRUE(this->hub_.configure_tpdo(2, 0x290, {{0x2011, 0, 32}}));
   ASSERT_TRUE(this->hub_.configure_rpdo(0, 0x1B2, {{0x2012, 0, 32}}));
   // no mappings: disabled (an enabled empty PDO would be a mapping error, EMCY)
@@ -77,7 +79,7 @@ TEST_F(CanopenPdo, TpdoAndRpdo) {
   // one TPDO
   this->bus_.sent.clear();
   EXPECT_TRUE(this->hub_.request_tpdo(2));
-  EXPECT_FALSE(this->hub_.request_tpdo(4));  // past the configured ones
+  EXPECT_FALSE(this->hub_.request_tpdo(4));  // past the reserved ones
   this->hub_.loop();
   EXPECT_EQ(this->bus_.count(0x190), 0u);
   EXPECT_EQ(this->bus_.count(0x290), 1u);
@@ -109,7 +111,13 @@ TEST_F(CanopenPdo, NotOperational) {
 }
 
 TEST_F(CanopenPdo, InvalidConfiguration) {
-  EXPECT_FALSE(this->hub_.configure_tpdo(CANopenComponent::MAX_PDO, 0x190, {}));
+  // nothing reserved
+  EXPECT_FALSE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 8}}));
+  EXPECT_FALSE(this->hub_.configure_rpdo(0, 0x1B2, {{0x2012, 0, 8}}));
+  this->hub_.reserve_pdos(1, 1);
+  // past the reserved ones
+  EXPECT_FALSE(this->hub_.configure_tpdo(1, 0x190, {{0x2011, 0, 8}}));
+  EXPECT_FALSE(this->hub_.configure_rpdo(1, 0x1B2, {{0x2012, 0, 8}}));
   EXPECT_FALSE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 12}}));                   // not whole bytes
   EXPECT_FALSE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 32}, {0x2012, 0, 40}}));  // more than 8 bytes
   EXPECT_FALSE(this->hub_.configure_rpdo(0, 0x000, {{0x2012, 0, 8}}));                    // no CAN ID
@@ -124,6 +132,16 @@ TEST_F(CanopenPdo, InvalidConfiguration) {
   EXPECT_TRUE(this->hub_.configure_rpdo(0, 0x1B2, {{0x2012, 0, 8}}));
 }
 
+// a PDO past the reserved ones: a component that didn't declare it with canopen.request_pdos() fails the hub's setup()
+TEST_F(CanopenPdo, NotReservedFailsSetup) {
+  this->hub_.get_od().add_var(0x2011, OD_READ | OD_TPDO, &this->value_, 4);
+  this->hub_.reserve_pdos(0, 1);
+  ASSERT_TRUE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
+  EXPECT_FALSE(this->hub_.configure_tpdo(1, 0x290, {{0x2011, 0, 32}}));
+  this->hub_.setup();
+  EXPECT_TRUE(this->hub_.is_failed());
+}
+
 // COB-IDs are used as given: CANopenNode's predefined IDs of PDO 0-3 would add the node id to a COB-ID that equals the
 // bare base (0x280 for TPDO 1, 0x200 for RPDO 0)
 TEST_F(CanopenPdo, CobIdsAsConfigured) {
@@ -132,6 +150,7 @@ TEST_F(CanopenPdo, CobIdsAsConfigured) {
   od.add_var(0x2011, OD_READ | OD_TPDO, &state.value, 4);
   od.add_var(0x2012, OD_READ_WRITE | OD_RPDO, &command.value, 4);
   od.set_object(0x2012, &command);
+  this->hub_.reserve_pdos(1, 2);
   ASSERT_TRUE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
   ASSERT_TRUE(this->hub_.configure_tpdo(1, 0x280, {{0x2011, 0, 32}}));
   ASSERT_TRUE(this->hub_.configure_rpdo(0, 0x200, {{0x2012, 0, 32}}));
@@ -235,6 +254,7 @@ TEST_F(CanopenPdo, ReconfiguredMappingReplacesTheOld) {
   auto &od = this->hub_.get_od();
   od.add_var(0x2011, OD_READ | OD_TPDO, &value, 4);
   od.add_var(0x2013, OD_READ, &other, 4);  // not mappable
+  this->hub_.reserve_pdos(0, 1);
   ASSERT_TRUE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 16}, {0x2013, 0, 16}}));
   ASSERT_TRUE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
   this->hub_.setup();
@@ -279,6 +299,7 @@ TEST_F(CanopenPdo, MappingNotMatchingTheOd) {
   od.add_var(0x2011, OD_READ | OD_TPDO, &value, 4);
   od.add_var(0x2013, OD_READ, &other, 4);
   od.add_var(0x2014, OD_READ_WRITE | OD_RPDO, &small, 2);
+  this->hub_.reserve_pdos(1, 3);
   ASSERT_TRUE(this->hub_.configure_tpdo(0, 0x190, {{0x2011, 0, 32}}));
   ASSERT_TRUE(this->hub_.configure_tpdo(1, 0x290, {{0x2013, 0, 32}}));  // no OD_TPDO
   ASSERT_TRUE(this->hub_.configure_tpdo(2, 0x390, {{0x2015, 0, 8}}));   // no such entry
