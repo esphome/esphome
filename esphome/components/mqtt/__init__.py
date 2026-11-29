@@ -650,7 +650,20 @@ def _validate_topic_lengths(config: ConfigType) -> ConfigType:
     return config
 
 
-FINAL_VALIDATE_SCHEMA = _validate_topic_lengths
+def _validate_idf_version(config: ConfigType) -> ConfigType:
+    """Require ESP-IDF 5.5.1, whose esp-mqtt added the transport lookup the synchronous publish polls."""
+    if (
+        CORE.is_esp32
+        and not config.get(CONF_IDF_SEND_ASYNC)
+        and idf_version() < cv.Version(5, 5, 1)
+    ):
+        raise cv.Invalid(
+            f"MQTT needs ESP-IDF 5.5.1 or later, or '{CONF_IDF_SEND_ASYNC}: true'"
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = cv.All(_validate_topic_lengths, _validate_idf_version)
 
 
 def exp_mqtt_message(
