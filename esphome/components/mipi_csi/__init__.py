@@ -197,6 +197,16 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM. "
             "Set 'execute_from_psram: true' under 'esp32: framework: advanced:'"
         )
+    if has_dsi_display:
+        sdkconfig = global_config[KEY_ESP32][CONF_FRAMEWORK].get(
+            esp32.CONF_SDKCONFIG_OPTIONS, {}
+        )
+        if sdkconfig.get("CONFIG_LCD_DSI_ISR_CACHE_SAFE") == "y":
+            raise cv.Invalid(
+                "A MIPI-CSI camera with a MIPI-DSI display requires "
+                "'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled. "
+                "Remove it from 'esp32: framework: sdkconfig_options:'"
+            )
     return config
 
 
