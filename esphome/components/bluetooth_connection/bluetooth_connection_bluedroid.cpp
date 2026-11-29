@@ -653,6 +653,9 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
   }
   // ALREADY_OPEN on an existing link sends no CONNECT_EVT, so take the id here.
   this->conn_id_ = param->open.conn_id;
+  // The link came up, so a single earlier failure was not consecutive, even if it closes right away
+  if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE)
+    relaxed_conn_params.fast_connected(esp32_ble::ble_addr_to_uint64(this->remote_bda_));
   if (this->disconnect_pending()) {
     // Open resolved with a teardown scheduled: close now (conn_id_ stays set
     // so CLOSE_EVT still matches).
@@ -661,8 +664,6 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
   }
   this->set_state(ClientState::CONNECTED);
   ESP_LOGI(TAG, "[%d] Connection open", this->connection_index_);
-  if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE)
-    relaxed_conn_params.fast_connected(esp32_ble::ble_addr_to_uint64(this->remote_bda_));
   if (this->connection_type_ == ConnectionType::V3_WITH_CACHE) {
     this->set_state(ClientState::ESTABLISHED);
     // No discovery phase: report immediately with the default MTU. The
