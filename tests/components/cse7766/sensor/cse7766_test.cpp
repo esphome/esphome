@@ -156,6 +156,21 @@ INSTANTIATE_TEST_SUITE_P(Prefixes, CSE7766PrefixTest,
                              // A repeated first header byte
                              std::vector<uint8_t>{HEADER_OK},
                              // The start of a frame cut short, so the real one begins inside a rejected frame
-                             std::vector<uint8_t>{HEADER_OK, 0x5A, 0x03, 0x0B, 0xB0, 0x00, 0x03, 0x52}));
+                             std::vector<uint8_t>{HEADER_OK, 0x5A, 0x03, 0x0B, 0xB0, 0x00, 0x03, 0x52},
+                             // The same with another status, which must not stick to the recovered frame
+                             std::vector<uint8_t>{HEADER_NOT_CALIBRATED, 0x5A, 0x03, 0x0B, 0xB0, 0x00, 0x03, 0x52}));
+
+// A checksum of 0x55 must not stand in for the first header byte of a frame that lost it
+TEST_F(CSE7766Test, ChecksumIsNotTheNextHeader) {
+  uint32_t cycle = LOW_LOAD_CYCLE;
+  while (make_frame(HEADER_OK, cycle, ADJ_NEW_POWER)[23] != HEADER_OK)
+    cycle++;
+  const float first = this->feed_(HEADER_OK, cycle, ADJ_NEW_POWER);
+  ASSERT_FALSE(std::isnan(first));
+  const auto frame = make_frame(HEADER_NOT_CALIBRATED, SHORT_CYCLE, ADJ_NEW_POWER);
+  this->uart_.push_rx({frame.begin() + 1, frame.end()});
+  this->sut_.loop();
+  EXPECT_EQ(this->power_.state, first);
+}
 
 }  // namespace esphome::cse7766::testing

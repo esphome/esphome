@@ -66,6 +66,7 @@ void CSE7766Component::loop() {
         if (is_header1(this->header1_)) {
           const uint8_t checksum = sum_bytes(frame + 1, FRAME_SIZE - 2);
           if (checksum == frame[FRAME_SIZE - 1]) {
+            this->prev_byte_ = 0;  // the checksum is not the next frame's first header byte
             this->status_comm_result(this->parse_data_(this->header1_, frame), LOG_STR("Chip reports an error"));
             return;
           }
