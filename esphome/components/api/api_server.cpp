@@ -295,8 +295,9 @@ void APIServer::remove_client_(uint8_t client_index) {
   bool has_subscriber = false;
   for (auto &other : this->active_clients())
     has_subscriber |= other->flags_.service_call_subscription;
-  // An on_error that starts another action adds a call that is dropped and removed at once
-  while (!has_subscriber && !this->action_response_callbacks_.empty())
+  // Only the calls pending now; one an on_error starts is added behind them and fails on the next loop pass
+  for (size_t n = has_subscriber ? 0 : this->action_response_callbacks_.size();
+       n > 0 && !this->action_response_callbacks_.empty(); n--)
     this->fail_action_response_(this->action_response_callbacks_.front().call_id, StringRef("Disconnected"));
 #endif
 
@@ -495,8 +496,9 @@ bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
 void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
   this->action_response_callbacks_.push_back({call_id, std::move(callback)});
+  // On the next loop pass, so an on_error that sends the action again does not recurse
   if (!sent)
-    this->fail_action_response_(call_id, StringRef("Not sent"));
+    this->defer([this, call_id]() { this->fail_action_response_(call_id, StringRef("Not sent")); });
 }
 
 void APIServer::fail_action_response_(uint32_t call_id, StringRef error_message) {

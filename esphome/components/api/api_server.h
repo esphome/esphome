@@ -167,7 +167,8 @@ class APIServer final : public Component
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
   /// Call ids shared by every action that waits for a response, starting at 1.
   uint32_t next_action_response_call_id() { return ++this->action_response_call_id_; }
-  /// Keeps the callback until the response comes, or runs it now with a "Not sent" error when `sent` is false.
+  /// Keeps the callback until the response comes, or fails it with "Not sent" on the next loop pass when `sent` is
+  /// false.
   void register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,

@@ -43,6 +43,10 @@ async def _subscribe(
     )
 
 
+def _first_line(waiter: LineWaiter, text: str) -> int:
+    return next(i for i, line in enumerate(waiter.lines) if text in line)
+
+
 async def _next_call(calls: asyncio.Queue[tuple[str, int]], service: str) -> int:
     name, call_id = await asyncio.wait_for(calls.get(), timeout=5.0)
     assert name == service
@@ -62,6 +66,10 @@ async def test_api_homeassistant_action_call_ids(
         async with api_client_connected() as client:
             await waiter.wait_for(CONNECTED_DROPPED, timeout=5.0)
             await waiter.wait_for(CONNECTED_FAILED, timeout=5.0)
+            # on_error waits for the next loop pass, so a retry from it cannot recurse
+            assert _first_line(waiter, "Connected action played") < _first_line(
+                waiter, CONNECTED_FAILED
+            )
             calls, button_key, tagged = await _subscribe(client)
 
             # Two actions with different argument types, both pending, answered in reverse order
@@ -77,7 +85,7 @@ async def test_api_homeassistant_action_call_ids(
             await waiter.wait_count(BUTTON_OK, 2, timeout=5.0)
             await waiter.wait_for("Tagged action succeeded: a", timeout=5.0)
             assert waiter.count("Tagged action succeeded: b") == 1
-            assert waiter.count("Connected action") == 1  # only its on_error
+            assert waiter.count("Connected action failed") == 1
 
             # Sent but never answered before the client goes away
             client.button_command(button_key)
@@ -105,4 +113,5 @@ async def test_api_homeassistant_action_call_ids(
             await waiter.wait_for("Button action failed: failed", timeout=5.0)
             assert waiter.count(BUTTON_OK) == 2
             assert waiter.count("Button action failed") == 2
-            assert waiter.count("Connected action") == 2
+            assert waiter.count("Connected action failed") == 2
+            assert waiter.count("Connected action succeeded") == 0
