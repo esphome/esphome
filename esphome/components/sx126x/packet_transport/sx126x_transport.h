@@ -10,7 +10,7 @@ namespace esphome::sx126x {
 class SX126xTransport final : public packet_transport::PacketTransport, public Parented<SX126x>, public SX126xListener {
  public:
   void setup() override;
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override;
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override;
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
  protected:

@@ -144,6 +144,18 @@ template<> constexpr int64_t byteswap(int64_t n) { return __builtin_bswap64(n); 
 /// @name Container utilities
 ///@{
 
+/// Read-only view of bytes in a buffer owned elsewhere, valid only until that buffer is written again.
+/// Converts to std::vector, so lambdas written for a std::vector argument keep working.
+class ByteView : public std::span<const uint8_t> {
+ public:
+  using std::span<const uint8_t>::span;
+  operator std::vector<uint8_t>() const { return {this->begin(), this->end()}; }  // NOLINT(google-explicit-constructor)
+  // std::vector's own operator== is a template, so the conversion above is not tried for it
+  bool operator==(const std::vector<uint8_t> &rhs) const {
+    return std::equal(this->begin(), this->end(), rhs.begin(), rhs.end());
+  }
+};
+
 /// Lightweight read-only view over a const array stored in RODATA (will typically be in flash memory).
 /// Iterators are raw pointers like FixedVector. With Owning = true it can also hold a heap copy it
 /// owns (see the specialization below); the default view never frees and has no extra cost.

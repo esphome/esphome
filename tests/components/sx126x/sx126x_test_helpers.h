@@ -224,8 +224,8 @@ class RadioHardware {
 
 class PacketListener : public SX126xListener {
  public:
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override {
-    this->packets.push_back(packet);
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override {
+    this->packets.emplace_back(packet.begin(), packet.end());
     this->rssi = rssi;
     this->snr = snr;
   }

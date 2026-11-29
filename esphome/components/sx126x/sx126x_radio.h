@@ -61,6 +61,8 @@ struct RadioEffects {
   const LogString *warning{nullptr};
   float rssi{0};
   float snr{0};
+  // With received set: the length of the packet in the buffer.
+  uint8_t packet_length{0};
   bool report{false};
   // A send ended, and result is its outcome.
   bool finished{false};
@@ -120,7 +122,7 @@ class SX126xRadio {
   // Sets finished only if listener owns the current send.
   RadioEffects cancel_transmit(SX126xTransmitListener *listener);
   // One loop step: polls a send, or reads a received packet into packet.
-  RadioEffects poll(uint32_t now, std::vector<uint8_t> &packet);
+  RadioEffects poll(uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet);
 
  private:
   struct TxOperation {
@@ -136,7 +138,7 @@ class SX126xRadio {
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
   bool restore_();
   RadioEffects finish_transmit_(SX126xError result);
-  RadioEffects receive_(bool holding, uint32_t now, std::vector<uint8_t> &packet);
+  RadioEffects receive_(bool holding, uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet);
   SX126xCommands commands_;
   AppliedProfile applied_;
   TxOperation tx_;

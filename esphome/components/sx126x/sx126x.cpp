@@ -17,8 +17,6 @@ PROGMEM_STRING_TABLE(SX126xErrorStrings, "none", "timeout", "invalid payload", "
                      "radio busy", "cancelled");
 
 void SX126x::setup() {
-  // Sized once so later packet reads never reallocate; read_packet() sets the length.
-  this->packet_.resize(SX126X_MAX_PACKET_SIZE);
   // setup pins
   GPIOPin *dio1 = this->radio_.get_dio1_pin();
   this->radio_.bus().get_busy_pin()->setup();
@@ -62,10 +60,11 @@ void SX126x::apply_(const RadioEffects &effects) {
     effects.listener->on_transmit_complete(effects.result);
   }
   if (effects.received) {
+    const ByteView packet(this->packet_.data(), effects.packet_length);
     for (auto *listener : this->listeners_) {
-      listener->on_packet(this->packet_, effects.rssi, effects.snr);
+      listener->on_packet(packet, effects.rssi, effects.snr);
     }
-    this->packet_trigger_.trigger(this->packet_, effects.rssi, effects.snr);
+    this->packet_trigger_.trigger(packet, effects.rssi, effects.snr);
     this->rx_dispatching_ = false;
   }
 }

@@ -80,6 +80,7 @@ from esphome.cpp_types import (  # noqa: F401
     NAN,
     App,
     Application,
+    ByteView,
     Component,
     ComponentPtr,
     EntityBase,

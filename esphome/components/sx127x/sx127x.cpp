@@ -53,7 +53,7 @@ void SX127x::write_register_(uint8_t reg, uint8_t value) {
   this->disable();
 }
 
-void SX127x::read_fifo_(std::vector<uint8_t> &packet) {
+void SX127x::read_fifo_(std::span<uint8_t> packet) {
   this->enable();
   this->write_byte(REG_FIFO & 0x7F);
   for (auto &byte : packet) {
@@ -99,8 +99,6 @@ void SX127x::setup() {
     return;
   }
   this->state_ = RadioState::RADIO_STATE_IDLE;
-  // Sized once so later packet reads do not reallocate
-  this->packet_.reserve(this->get_max_packet_size());
 }
 
 void SX127x::configure() {
@@ -479,11 +477,11 @@ bool SX127x::packet_waiting_() {
   return this->applied_.packet_mode && (this->read_register_(REG_IRQ_FLAGS2) & PAYLOAD_READY) != 0;
 }
 
-void SX127x::call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr) {
+void SX127x::call_listeners_(std::span<const uint8_t> packet, float rssi, float snr) {
   for (auto &listener : this->listeners_) {
     listener->on_packet(packet, rssi, snr);
   }
-  this->packet_trigger_.trigger(packet, rssi, snr);
+  this->packet_trigger_.trigger(ByteView(packet.data(), packet.size()), rssi, snr);
 }
 
 void SX127x::loop() {
@@ -519,6 +517,8 @@ void SX127x::loop() {
 void SX127x::receive_() {
   const bool holding = this->state_ == RadioState::RADIO_STATE_HOLDING_RX;
   bool received = false;
+  // Lengths come from 8-bit registers, so every packet fits the buffer
+  std::span<uint8_t> packet;
   float rssi = 0.0f;
   float snr = NAN;  // FSK and OOK have no SNR
   if (this->applied_.modulation == MOD_LORA) {
@@ -529,9 +529,9 @@ void SX127x::receive_() {
       uint8_t addr = this->read_register_(REG_FIFO_RX_CURR_ADDR);
       uint8_t raw_rssi = this->read_register_(REG_PKT_RSSI_VALUE);
       int8_t raw_snr = (int8_t) this->read_register_(REG_PKT_SNR_VALUE);
-      this->packet_.resize(bytes);
+      packet = std::span(this->packet_).first(bytes);
       this->write_register_(REG_FIFO_ADDR_PTR, addr);
-      this->read_fifo_(this->packet_);
+      this->read_fifo_(packet);
       rssi = (float) raw_rssi - (this->applied_.frequency > 700000000 ? RSSI_OFFSET_HF : RSSI_OFFSET_LF);
       snr = (float) raw_snr / 4;
       received = true;
@@ -541,8 +541,8 @@ void SX127x::receive_() {
     if (payload_length == 0) {
       payload_length = this->read_register_(REG_FIFO);
     }
-    this->packet_.resize(payload_length);
-    this->read_fifo_(this->packet_);
+    packet = std::span(this->packet_).first(payload_length);
+    this->read_fifo_(packet);
     received = true;
   }
   if (holding) {
@@ -553,7 +553,7 @@ void SX127x::receive_() {
     }
   }
   if (received) {
-    this->call_listeners_(this->packet_, rssi, snr);
+    this->call_listeners_(packet, rssi, snr);
   }
 }
 

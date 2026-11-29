@@ -28,6 +28,7 @@ byte_span = std_span.template(uint8.operator("const"))
 const_char_ptr = global_ns.namespace("const char *")
 NAN = global_ns.namespace("NAN")
 esphome_ns = global_ns  # using namespace esphome;
+ByteView = esphome_ns.class_("ByteView")
 FixedVector = esphome_ns.class_("FixedVector")
 App = esphome_ns.App
 EntityBase = esphome_ns.class_("EntityBase")

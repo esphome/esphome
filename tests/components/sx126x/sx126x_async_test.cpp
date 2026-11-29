@@ -18,7 +18,7 @@ class TransmitListener : public SX126xTransmitListener {
 
 class ReceiveCallback : public SX126xListener {
  public:
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override { this->on_packet_callback(); }
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override { this->on_packet_callback(); }
   std::function<void()> on_packet_callback;
 };
 
@@ -354,7 +354,9 @@ TEST(SX126xAsync, BackToBackReceiveEchoPreservesBorrowedPacketForAllListeners) {
   class EchoListener : public SX126xListener {
    public:
     std::function<void(const std::vector<uint8_t> &)> callback;
-    void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override { callback(packet); }
+    void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override {
+      callback({packet.begin(), packet.end()});
+    }
   } echo;
   RadioHardware hw;
   TransmitListener tx;

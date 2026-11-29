@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vector>
+#include <span>
 
 #include "esphome/components/packet_interface/listen_before_talk.h"
 #include "esphome/components/packet_interface/packet_interface.h"
@@ -35,7 +35,7 @@ class RadioLinkBase : public PacketInterface {
   void radio_not_ready_(bool failed);
   /// Ends the busy period when loop() finds the radio free.
   void radio_free_();
-  void receive_(const std::vector<uint8_t> &packet, float rssi, float snr);
+  void receive_(std::span<const uint8_t> packet, float rssi, float snr);
 
   // First, so it fills the spare byte at the end of PacketInterface
   bool failed_warned_{false};
@@ -50,8 +50,8 @@ class RadioLinkBase : public PacketInterface {
  * loop() watches the radio and ends the period as soon as the radio is free, so a later reception starts a new one.
  *
  * Radio provides is_receiving(), register_listener(Listener *) and transmit_packet(const uint8_t *, size_t), which
- * returns an Error whose value 0 means success. Listener declares on_packet(packet, rssi, snr). MaxPacketSize is the
- * radio's limit.
+ * returns an Error whose value 0 means success. Listener declares on_packet(std::span<const uint8_t> packet, rssi,
+ * snr). MaxPacketSize is the radio's limit.
  */
 template<typename Radio, typename Listener, typename Error, size_t MaxPacketSize>
 class RadioLink : public RadioLinkBase, public Listener {
@@ -90,9 +90,7 @@ class RadioLink : public RadioLinkBase, public Listener {
     return this->sent_(this->radio_->transmit_packet(buf, size) == Error{}, busy);
   }
 
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override {
-    this->receive_(packet, rssi, snr);
-  }
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override { this->receive_(packet, rssi, snr); }
 
  protected:
   Radio *radio_;

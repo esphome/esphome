@@ -13,6 +13,6 @@ void SX126xTransport::setup() {
 
 void SX126xTransport::send_packet(const std::vector<uint8_t> &buf) const { this->parent_->transmit_packet(buf); }
 
-void SX126xTransport::on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) { this->process_(packet); }
+void SX126xTransport::on_packet(std::span<const uint8_t> packet, float rssi, float snr) { this->process_(packet); }
 
 }  // namespace esphome::sx126x

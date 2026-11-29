@@ -5,6 +5,8 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include <array>
+#include <span>
 #include <vector>
 
 namespace esphome::sx127x {
@@ -65,7 +67,7 @@ enum class RadioState : uint8_t {
 class SX127xListener {
  public:
   // Called from loop(); the packet is only valid until this returns
-  virtual void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) = 0;
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr) = 0;
 };
 
 class SX127x final : public Component,
@@ -128,7 +130,7 @@ class SX127x final : public Component,
   void register_listener(SX127xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
-  Trigger<std::vector<uint8_t>, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  protected:
   // Settings as last applied by configure(), used by sends and reception
@@ -168,13 +170,13 @@ class SX127x final : public Component,
   SX127xError finish_transmit_(SX127xError result);
   void write_registers_(uint8_t reg, const uint8_t *data, size_t len);
   void write_register16_(uint8_t msb_reg, uint16_t value);
-  void read_fifo_(std::vector<uint8_t> &packet);
+  void read_fifo_(std::span<uint8_t> packet);
   void write_register_(uint8_t reg, uint8_t value);
-  void call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr);
+  void call_listeners_(std::span<const uint8_t> packet, float rssi, float snr);
   uint8_t read_register_(uint8_t reg);
-  Trigger<std::vector<uint8_t>, float, float> packet_trigger_;
+  Trigger<ByteView, float, float> packet_trigger_;
   std::vector<SX127xListener *> listeners_;
-  std::vector<uint8_t> packet_;
+  std::array<uint8_t, SX127X_MAX_PACKET_SIZE> packet_;
   std::vector<uint8_t> sync_value_;
   AppliedSettings applied_;
   TxOperation tx_;
