@@ -10,6 +10,7 @@ class ESP8266PreferenceBackend final {
  public:
   bool save(const uint8_t *data, size_t len);
   bool load(uint8_t *data, size_t len);
+  bool sync();
 
   uint32_t type = 0;
   uint16_t offset = 0;

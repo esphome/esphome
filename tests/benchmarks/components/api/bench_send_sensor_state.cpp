@@ -6,14 +6,19 @@
 
 #include "bench_helpers.h"
 #include "esphome/components/api/api_connection.h"
+#include "esphome/components/api/api_pb2.h"
 #include "esphome/components/api/api_server.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/core/entity_base.h"
 
 namespace esphome::api {
 
 // Friend functions declared in APIConnection for benchmark access.
 void bench_enable_immediate_send(APIConnection *conn) { conn->flags_.should_try_send_immediately = true; }
 void bench_clear_batch(APIConnection *conn) { conn->clear_batch_(); }
+bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor) {
+  return conn->send_message_smart_(sensor, SensorStateResponse::MESSAGE_TYPE, SensorStateResponse::ESTIMATED_SIZE);
+}
 void bench_process_batch(APIConnection *conn) { conn->process_batch_(); }
 
 }  // namespace esphome::api
@@ -56,7 +61,7 @@ static void SendSensorState_Immediate(benchmark::State &state) {
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
-      conn->send_sensor_state(&sensor);
+      bench_send_sensor_state(conn.get(), &sensor);
     }
     drain_socket(read_fd);
     benchmark::DoNotOptimize(conn.get());
@@ -81,7 +86,7 @@ static void SendSensorState_Batch_Cold(benchmark::State &state) {
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
-      conn->send_sensor_state(&sensor);
+      bench_send_sensor_state(conn.get(), &sensor);
     }
     benchmark::DoNotOptimize(conn.get());
   }
@@ -104,12 +109,12 @@ static void SendSensorState_Batch_Warm(benchmark::State &state) {
   sensor.publish_state(23.5f);
 
   // Warm up: send once to allocate, then clear to keep capacity
-  conn->send_sensor_state(&sensor);
+  bench_send_sensor_state(conn.get(), &sensor);
   bench_clear_batch(conn.get());
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
-      conn->send_sensor_state(&sensor);
+      bench_send_sensor_state(conn.get(), &sensor);
     }
     benchmark::DoNotOptimize(conn.get());
   }
@@ -132,13 +137,13 @@ static void ProcessBatch_SingleSensor(benchmark::State &state) {
   sensor.publish_state(23.5f);
 
   // Warm up batch vector
-  conn->send_sensor_state(&sensor);
+  bench_send_sensor_state(conn.get(), &sensor);
   bench_process_batch(conn.get());
   drain_socket(read_fd);
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
-      conn->send_sensor_state(&sensor);
+      bench_send_sensor_state(conn.get(), &sensor);
       bench_process_batch(conn.get());
     }
     drain_socket(read_fd);
@@ -167,14 +172,14 @@ static void ProcessBatch_5Sensors(benchmark::State &state) {
 
   // Warm up batch vector
   for (auto &s : sensors)
-    conn->send_sensor_state(&s);
+    bench_send_sensor_state(conn.get(), &s);
   bench_process_batch(conn.get());
   drain_socket(read_fd);
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
       for (auto &s : sensors)
-        conn->send_sensor_state(&s);
+        bench_send_sensor_state(conn.get(), &s);
       bench_process_batch(conn.get());
     }
     drain_socket(read_fd);
