@@ -152,6 +152,7 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | `remote_base` protocol whose data is plain fields, with hand-written binary sensor and action registration | `register_simple_protocol(name, protocol, schema, *fields)` |
 | buffer sized from the config and allocated in `setup()` | `cg.static_buffer` (`component-codegen` skill) |
 | hub keeping a list of child objects that each take a value, or per-child listener classes | `cg.HubFunction` publishers (`component-codegen` skill) |
+| `fv.full_config.get()` or `CORE.config` read of another component's keys (`[CONF_LOGGER][CONF_HARDWARE_UART]`) | that component's helper, or a new one added to it: `logger.serial_hardware_uart()` / `logger.configured_hardware_uart()` in final validation, `network.configured_interfaces()` / `debug_scheduler_enabled()` in `to_code`; hardware is claimed through its owner (`use_timer1()`, `zephyr_claim_cdc_acm()`), and `socket.consume_sockets()` adds up a count |
 
 
 ## Cleanups automated reviews keep missing
