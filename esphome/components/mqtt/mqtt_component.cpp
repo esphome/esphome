@@ -151,11 +151,12 @@ bool MQTTComponent::publish(const std::string &topic, const char *payload, size_
 bool MQTTComponent::publish(const char *topic, const char *payload, size_t payload_length) {
   if (topic[0] == '\0')
     return false;
-  if (global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_))
-    return true;
-  // Sends the current state again once the link can take it
-  this->schedule_state_resend_();
-  return false;
+  if (!global_mqtt_client->can_publish()) {
+    // Sent again with the current state once the link can take it
+    this->resend_state_ = true;
+    return false;
+  }
+  return global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_);
 }
 
 bool MQTTComponent::publish(const char *topic, const char *payload) {
@@ -188,10 +189,11 @@ bool MQTTComponent::publish_float_(StringRef topic, float value, int8_t accuracy
 bool MQTTComponent::publish_json(const char *topic, json::JsonBuildRef f) {
   if (topic[0] == '\0')
     return false;
-  if (global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_))
-    return true;
-  this->schedule_state_resend_();
-  return false;
+  if (!global_mqtt_client->can_publish()) {
+    this->resend_state_ = true;
+    return false;
+  }
+  return global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_);
 }
 
 bool MQTTComponent::send_discovery_() {
@@ -392,15 +394,19 @@ void MQTTComponent::call_setup() {
     }
   }
   if (!this->send_initial_state()) {
-    this->schedule_state_resend_();
+    this->resend_state_ = true;
   }
 }
 
 void MQTTComponent::process_resend() {
   // Called by MQTTClientComponent when connected to process pending resends
   // Note: is_internal() check not needed - internal components are never registered
-  if (this->resend_discovery_)
-    this->resend_discovery_ = this->is_discovery_enabled() && !this->send_discovery_();
+  if (this->resend_discovery_) {
+    // The state waits until discovery is out
+    if (this->is_discovery_enabled() && !this->send_discovery_())
+      return;
+    this->resend_discovery_ = false;
+  }
   if (this->resend_state_) {
     this->resend_state_ = false;
     if (!this->send_initial_state())

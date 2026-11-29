@@ -362,8 +362,6 @@ class MQTTComponent : public Component {
 
   /// Internal method to start sending discovery info, this will call send_discovery().
   bool send_discovery_();
-  /// Resends only the state, so a skipped state publish does not also resend discovery
-  void schedule_state_resend_() { this->resend_state_ = true; }
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string>
 #include <cstring>
+#include <esp_transport.h>
 #include <mqtt_client.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -239,9 +240,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_PUBLISH, topic, qos, retain, payload, length);
 #else
-    // A full send buffer would block the main loop in esp-mqtt's write for up to its 10 s timeout
-    if (!this->can_publish())
-      return false;
+    // Blocks for up to the 10 s network timeout on a full send buffer; MQTTClientComponent checks can_publish() first
     return esp_mqtt_client_publish(handler_.get(), topic, payload, length, qos, retain) != -1;
 #endif
   }

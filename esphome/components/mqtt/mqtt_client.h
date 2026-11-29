@@ -358,6 +358,8 @@ class MQTTClientComponent final : public Component {
   void register_mqtt_component(MQTTComponent *component);
 
   bool is_connected();
+  /// Whether a publish can go out now without blocking the main loop.
+  bool can_publish() const { return this->mqtt_backend_.can_publish(); }
   void set_enable_on_boot(bool enable_on_boot) { this->enable_on_boot_ = enable_on_boot; }
   void enable();
   void disable();
