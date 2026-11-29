@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "esphome/components/cse7766/cse7766.h"
 #include "esphome/components/sensor/sensor.h"
@@ -125,5 +126,20 @@ TEST_F(CSE7766Test, PowerCycleExceedsRangeIsNotAWarning) {
   this->feed_(HEADER_POWER_CYCLE_EXCEEDS_RANGE, 9000000, ADJ_NO_NEW_POWER);
   EXPECT_FALSE(this->sut_.status_has_warning());
 }
+
+// Bytes before a frame that look like the start of one must not cost the frame
+class CSE7766PrefixTest : public CSE7766Test, public ::testing::WithParamInterface<std::vector<uint8_t>> {};
+
+TEST_P(CSE7766PrefixTest, FrameAfterPrefixIsReported) {
+  this->uart_.push_rx(GetParam());
+  EXPECT_NEAR(this->feed_(HEADER_OK, LOW_LOAD_CYCLE, ADJ_NEW_POWER), 2.163f, 0.001f);
+}
+
+INSTANTIATE_TEST_SUITE_P(Prefixes, CSE7766PrefixTest,
+                         ::testing::Values(
+                             // A repeated first header byte
+                             std::vector<uint8_t>{HEADER_OK},
+                             // The start of a frame cut short, so the real one begins inside a rejected frame
+                             std::vector<uint8_t>{HEADER_OK, 0x5A, 0x03, 0x0B, 0xB0, 0x00, 0x03, 0x52}));
 
 }  // namespace esphome::cse7766::testing
