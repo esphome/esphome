@@ -1,4 +1,4 @@
-"""Tests for when the ESP32 publish takes esp-mqtt's client lock without waiting."""
+"""Tests for when the ESP32 publish takes esp-mqtt's client lock with a bounded wait."""
 
 from collections.abc import Callable
 from pathlib import Path

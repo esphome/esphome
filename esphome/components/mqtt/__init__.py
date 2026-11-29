@@ -783,8 +783,8 @@ async def to_code(config):
         else:
             include_builtin_idf_component("mqtt")
             mqtt_idf_component = "mqtt"
-        # The synchronous publish takes esp-mqtt's client lock without waiting; its handle comes from
-        # esp-mqtt's private headers
+        # The synchronous publish waits at most 20 ms for esp-mqtt's client lock instead of blocking;
+        # the lock's handle comes from esp-mqtt's private headers
         if not config.get(CONF_IDF_SEND_ASYNC) and idf_private_headers_supported():
             cg.add_define("USE_MQTT_IDF_API_LOCK")
             add_src_cmake(api_lock_headers_cmake(mqtt_idf_component))
