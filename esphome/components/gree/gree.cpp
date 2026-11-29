@@ -700,7 +700,7 @@ uint8_t GreeClimateCodec::ifeel_report_temperature(climate::ClimateMode mode, fl
   if (mode == climate::CLIMATE_MODE_OFF)
     return 0;
   if (std::isnan(room_temperature)) {
-    ESP_LOGW(TAG, "No room temperature to send in the iFeel report");
+    ESP_LOGV(TAG, "No room temperature to send in the iFeel report");
     return 0;
   }
   // Clamped before rounding: lroundf() of an infinite value is unspecified

@@ -30,6 +30,10 @@ INTERVAL = {CONF_IFEEL_INTERVAL: TimePeriod(minutes=3)}
             {CONF_MODEL: "yaa1fb8", CONF_IFEEL: True},
             "'ifeel' requires 'sensor'",
         ),
+        (
+            {CONF_MODEL: "yaa1fb8", CONF_IFEEL: False, **INTERVAL},
+            "'ifeel_interval' requires 'ifeel: true'",
+        ),
     ],
 )
 def test_invalid_ifeel_config_is_rejected(config: ConfigType, message: str) -> None:
