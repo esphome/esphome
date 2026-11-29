@@ -40,7 +40,7 @@ bool CANopenComponent::configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std
     ESP_LOGE(TAG, "%s %u: invalid configuration (or after setup), ignored", LOG_STR_ARG(pdo_kind(tpdo)), n);
     return false;
   }
-  // the table has no slot for it: a component that didn't declare its PDOs, which fails the hub's setup()
+  // not reserved with request_pdos(): fails the hub's setup()
   if (n >= (tpdo ? this->tpdo_count_ : this->rpdo_count_)) {
     ESP_LOGE(TAG, "%s %u: not reserved (canopen.request_pdos() declares it)", LOG_STR_ARG(pdo_kind(tpdo)), n);
     this->pdo_not_reserved_ = true;
@@ -134,7 +134,7 @@ void CANopenComponent::process_pdo_(uint32_t dt_us) {
 }
 
 bool CANopenComponent::request_tpdo(uint8_t n) {
-  // before setup(), or a TPDO number past the reserved ones (none on a client-only hub)
+  // before setup(), or past the reserved TPDOs
   if (this->co_ == nullptr || n >= this->tpdo_count_)
     return false;
   CO_TPDOsendRequest(&this->co_->TPDO[n]);
@@ -142,7 +142,7 @@ bool CANopenComponent::request_tpdo(uint8_t n) {
 }
 
 bool CANopenComponent::request_tpdo(uint16_t index, uint8_t sub) {
-  // no TPDOs (none reserved, or a client-only hub): nothing could send it
+  // no TPDOs reserved
   if (this->tpdo_count_ == 0)
     return false;
   OD_entry_t *entry = this->od_.finalized() ? this->od_.find(index) : nullptr;

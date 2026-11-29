@@ -21,8 +21,7 @@
 namespace esphome::canopen {
 
 #ifdef USE_CANOPEN_PDO
-// one PDO's communication and mapping parameters (the OD records point into them); the defaults are a disabled PDO.
-// Ordered by size: no padding (stored as bytes, see load_pdos_()).
+// One PDO's parameters, which its OD records point into; the defaults are a disabled PDO. No padding: stored as bytes.
 struct PdoParams {
   uint32_t cob_id{0x80000000};  // not valid
   std::array<uint32_t, 8> map{};
@@ -251,7 +250,7 @@ class CANopenComponent : public Component {
   // configured defaults from the next boot on. Stored parameters belong to the defaults they were changed from and to
   // the hub: a firmware with other defaults ignores them, and so does a hub whose id changed (the key includes a hash
   // of it), which starts from the defaults again.
-  // from codegen: the PDO table request_pdos() sized, RPDOs first, initialised to disabled PDOs
+  // from codegen, RPDOs first
   void set_pdo_table(PdoParams *pdos, uint8_t rpdo_count, uint8_t tpdo_count) {
     this->pdos_ = pdos;
     this->rpdo_count_ = rpdo_count;
@@ -374,7 +373,7 @@ class CANopenComponent : public Component {
   static void push_node_event(void *object, uint8_t node_id, NodeEvent event, NMTState state);
   void dispatch_node_events_();
   // Consumer callbacks run before CANopenNode stores the new state, so they only record the event for after
-  // CO_process(); at most 2 per monitored node per pass (sized for the hub monitoring the most nodes, as hb_cons_).
+  // from CO_process(): at most 2 per monitored node per pass
   struct PendingNodeEvent {
     uint8_t node_id;
     NodeEvent event;
@@ -477,7 +476,7 @@ class CANopenComponent : public Component {
   void discard_pending_tpdos_();
   size_t pdo_count_() const { return this->rpdo_count_ + this->tpdo_count_; }
   bool has_pdos_() const { return this->pdo_count_() > 0; }
-  // set_pdo_table(), the OD records point into it: RPDO 0..rpdo_count_ - 1, then the TPDOs
+  // RPDOs, then TPDOs
   PdoParams *pdos_{nullptr};
   uint8_t rpdo_count_{0};
   uint8_t tpdo_count_{0};

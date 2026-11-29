@@ -17,9 +17,8 @@ constexpr uint8_t OD_READ_WRITE = ODA_SDO_RW;
 constexpr uint8_t OD_TPDO = ODA_TPDO;
 constexpr uint8_t OD_RPDO = ODA_RPDO;
 
-// The storage of an ObjectDictionary, sized at compile time: codegen emits one per hub, from what the hub itself adds
-// and what components declare with canopen.request_od(). Records take one entry each and their subs from
-// RECORD_SUBS; strings are VARS. The last entry stays blank (OD_find()'s end marker).
+// An ObjectDictionary's storage, one per hub, sized by codegen (canopen.request_od()). The extra entry stays blank:
+// OD_find()'s end marker.
 template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS, uint16_t HANDLERS> struct OdTable {
   std::array<OD_entry_t, VARS + ARRAYS + RECORDS + 1> entries{};
   std::array<OD_obj_var_t, VARS> vars{};
@@ -29,9 +28,7 @@ template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS,
   std::array<uint16_t, HANDLERS> extension_index{};  // the entry each handler is for, until finalize()
 };
 
-// Object dictionary built at runtime (CO_MULTIPLE_OD). add_*() write the entries into the OdTable codegen hands over
-// (set_table()), and finalize() sorts them into CANopenNode's OD_entry_t list. More entries than the table holds are
-// logged, and finalize() fails. The value storage is owned by the caller and must outlive the OD.
+// Object dictionary built at setup (CO_MULTIPLE_OD) in the OdTable from set_table(). The caller owns the value storage.
 class ObjectDictionary {
  public:
   struct RecordSub {
@@ -70,12 +67,11 @@ class ObjectDictionary {
   // expedited). An empty string is one zero byte: CANopenNode aborts zero-length uploads.
   void add_string(uint16_t index, const char *str);
 
-  // No adds after this. False for an entry or handler the table had no room for, a duplicate index, a handler without
-  // an entry or a second handler; every access is refused then.
+  // No adds after this. False on a full table, a duplicate index or a stray handler; every access is refused then.
   bool finalize();
   bool finalized() const { return this->od_.list != nullptr; }
 
-  // nullptr before finalize() (od_.size counts the entries added so far)
+  // nullptr before finalize()
   OD_entry_t *find(uint16_t index) { return this->finalized() ? OD_find(&this->od_, index) : nullptr; }
   OD_t *od() { return &this->od_; }
 
@@ -94,8 +90,7 @@ class ObjectDictionary {
   size_t value_size(uint16_t index, uint8_t sub);
 
  protected:
-  // before finalize() and with room for one more entry (entries = 0: a handler) and needed more objects of a kind
-  // (used of capacity); logs and fails finalize() otherwise
+  // logs and fails finalize() when the table is full
   bool has_room_(uint16_t index, uint16_t entries, uint16_t used, uint16_t needed, uint16_t capacity);
   void add_entry_(uint16_t index, uint8_t sub_count, uint8_t type, void *object) {
     this->entries_[this->od_.size++] = OD_entry_t{index, sub_count, type, object, nullptr};

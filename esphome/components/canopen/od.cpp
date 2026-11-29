@@ -83,7 +83,7 @@ bool ObjectDictionary::finalize() {
   }
   if (!this->attach_handlers_())
     ok = false;
-  // entries_[od_.size] is the blank last element: set_table() leaves it out of entries_cap_
+  // entries_[od_.size] stays blank: OD_find()'s end marker
   this->od_.list = begin;
   this->invalid_ = !ok;
   return ok;

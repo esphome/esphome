@@ -88,7 +88,7 @@ class PdoCounts:
 
 @dataclass
 class OdCounts:
-    """OD entries of one kind each (ObjectDictionary's OdTable); strings are vars, a record's subs are record_subs."""
+    """Room in a hub's OdTable; strings count as vars."""
 
     vars: int = 0
     arrays: int = 0
@@ -112,12 +112,10 @@ class CANopenData:
     local_nodes: dict[str, list[MockObj]] = field(default_factory=dict)
     # hubs with a register_node() heartbeat_timeout
     monitoring_hubs: set[str] = field(default_factory=set)
-    # hub id -> the PDOs request_pdos() asked for
+    # hub id -> request_pdos() / request_od() totals
     pdos: dict[str, PdoCounts] = field(default_factory=dict)
-    # hub id -> the OD entries request_od() declared
     od: dict[str, OdCounts] = field(default_factory=dict)
-    # hub id -> where its table setters go: right after the hub is constructed, so components may add entries and
-    # configure PDOs from their codegen, though the sizes are known only after all to_code (_final_build_flags())
+    # hub id -> placeholder after the hub's constructor, filled in _final_build_flags() once all sizes are known
     table_setup: dict[str, cg.RawStatement] = field(default_factory=dict)
 
 
@@ -163,12 +161,12 @@ def enable_sdo_client() -> None:
     cg.add_build_flag("-DCO_CONFIG_SDO_CLI_BUFFER_SIZE=7")
 
 
-# PDO numbers per kind (0..MAX_PDO - 1) a hub can have
+# per kind and hub
 MAX_PDO = 32
 
 
 def _enable_pdo(storage: bool) -> None:
-    """Compile our own PDOs, and with storage the parameter storage; also for the C++ unit test build."""
+    """Compile the PDO code and, with storage, the parameter storage (also used by the C++ unit tests)."""
     if _enable_once("pdo"):
         cg.add_define("USE_CANOPEN_PDO")
         # RPDO | TPDO | RPDO timers | TPDO timers | OD IO access (RPDO data reaches the handlers) | OD dynamic
@@ -187,15 +185,10 @@ def _enable_pdo(storage: bool) -> None:
 def request_pdos(
     hub_id: ID, *, rpdos: int = 0, tpdos: int = 0, storage: bool = False
 ) -> None:
-    """Reserve our own PDOs on hub_id for configure_rpdo() / configure_tpdo() (n = 0..rpdos - 1 / 0..tpdos - 1),
-    and compile them: for components that use them, from to_code.
+    """Reserve PDOs 0..rpdos - 1 / 0..tpdos - 1 on hub_id, from to_code; the largest request per hub wins.
 
-    Each hub gets a table of the most PDOs any caller asks for (callers share the PDO numbers); a PDO configured past
-    it fails the hub's setup(), one reserved but not configured stays disabled. storage=True adds 0x1010 / 0x1011, store / restore
-    of the PDO parameters in the preferences (for a host that changes the PDOs over SDO and saves them). One caller
-    asking for it compiles it for every hub.
-
-    PDOs need a node: callers check their hub with require_node_id().
+    storage=True adds the 0x1010 / 0x1011 store / restore (for every hub). Callers check their hub with
+    require_node_id().
     """
     if not (0 <= rpdos <= MAX_PDO and 0 <= tpdos <= MAX_PDO):
         raise EsphomeError(
@@ -216,12 +209,10 @@ def request_od(
     record_subs: int = 0,
     handlers: int = 0,
 ) -> None:
-    """Declare the OD entries a component adds to hub_id (get_od().add_*() / set_object()), from to_code.
+    """Declare upper limits for the OD entries a component adds to hub_id, from to_code; summed per hub.
 
-    vars counts add_var() and add_string(), arrays add_array(), records add_record() and record_subs the subs of all
-    its records (sub 0 included); handlers counts set_object(). These are capacities: an upper bound is fine, unused
-    room stays empty. The hub's table holds the sum of all callers and the hub's own entries; an add past it fails the
-    hub's setup(). The hub's PDO records come with request_pdos().
+    vars: add_var() / add_string(), arrays: add_array(), records: add_record() calls, record_subs: all their subs
+    (sub 0 included), handlers: set_object().
     """
     _get_data().od.setdefault(str(hub_id), OdCounts()).add(
         OdCounts(vars, arrays, records, record_subs, handlers)
@@ -229,22 +220,21 @@ def request_od(
 
 
 def _own_od(hub: ConfigType) -> OdCounts:
-    """The entries the hub adds itself in setup() (canopen.cpp, device_info.cpp, sdo_client.cpp, node_monitor.cpp,
-    pdo.cpp, pdo_storage.cpp)."""
+    """The entries the hub adds itself in setup(); keep in sync with the add_*() calls."""
     data = _get_data()
     od = OdCounts()
     if "sdo_client" in data.enabled:
         od.add(OdCounts(records=1, record_subs=4))  # 0x1280
     if CONF_NODE_ID not in hub:
         return od
-    # 0x1000, 0x1001, 0x1008, 0x1009 (also set from C++ without the option), 0x100A, 0x1014, 0x1017; 0x1018 and 0x1200
+    # 0x1000/01/08/09/0A/14/17 (0x1009 always: C++ may set it), 0x1018, 0x1200
     od.add(OdCounts(vars=7, records=2, record_subs=5 + 3))
     if "node_monitor" in data.enabled and (
         hub[CONF_HEARTBEAT_CLIENTS] or str(hub[CONF_ID]) in data.monitoring_hubs
     ):
         od.add(OdCounts(arrays=1))  # 0x1016
     pdos = data.pdos.get(str(hub[CONF_ID]), PdoCounts())
-    # per PDO a communication record (RPDO subs 0, 1, 2, 5; TPDO also 3) and a mapping array
+    # per PDO a communication record (RPDO 4 subs, TPDO 5) and a mapping array
     od.add(
         OdCounts(
             arrays=pdos.rpdos + pdos.tpdos,
@@ -293,8 +283,7 @@ async def _final_build_flags() -> None:
                 "register_node() with a heartbeat_timeout)",
                 hub[CONF_ID],
             )
-    # after all request_pdos() / request_od() calls: each hub's PDO table, RPDOs first (PdoParams' defaults:
-    # disabled), and its OD table, set where the hub's to_code left room
+    # each hub's PDO table (RPDOs first, defaults disabled) and OD table, into the placeholder
     data = _get_data()
     for hub in _hub_configs():
         key = str(hub[CONF_ID])
