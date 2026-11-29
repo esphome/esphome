@@ -232,12 +232,15 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #endif
   }
 
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+  bool can_publish() const final;
+#endif
   bool publish(const char *topic, const char *payload, size_t length, uint8_t qos, bool retain) final {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_PUBLISH, topic, qos, retain, payload, length);
 #else
     // A full send buffer would block the main loop in esp-mqtt's write for up to its 10 s timeout
-    if (!this->can_send_now_())
+    if (!this->can_publish())
       return false;
     return esp_mqtt_client_publish(handler_.get(), topic, payload, length, qos, retain) != -1;
 #endif
@@ -270,8 +273,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
  protected:
   bool initialize_();
 #if !defined(USE_MQTT_IDF_ENQUEUE)
-  esp_transport_handle_t find_transport_(esp_mqtt_client_handle_t client) const;
-  bool can_send_now_() const;
+  esp_transport_handle_t find_transport_() const;
 #endif
   void mqtt_event_handler_(const Event &event);
   void handle_disconnected_();

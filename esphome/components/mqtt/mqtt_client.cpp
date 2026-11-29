@@ -556,7 +556,8 @@ void MQTTClientComponent::loop() {
 
         // Process pending resends for all MQTT components centrally
         // Limit work per loop iteration to avoid triggering task WDT on reconnect
-        {
+        // A busy link skips the pass, so payloads are not rebuilt only to be dropped
+        if (this->mqtt_backend_.can_publish()) {
           uint8_t resend_count = 0;
           for (MQTTComponent *component : this->children_) {
             if (component->is_resend_pending()) {
@@ -822,6 +823,9 @@ bool MQTTClientComponent::publish(const char *topic, const char *payload, size_t
 }
 
 bool MQTTClientComponent::publish_json(const char *topic, json::JsonBuildRef f, uint8_t qos, bool retain) {
+  // Checked before the JSON is built
+  if (!this->mqtt_backend_.can_publish())
+    return false;
   auto message = json::build_json(f);
   return this->publish(topic, message.c_str(), message.size(), qos, retain);
 }

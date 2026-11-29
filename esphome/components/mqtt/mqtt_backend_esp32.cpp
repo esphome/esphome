@@ -263,7 +263,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
       instance->subacks_.reset();
 #if !defined(USE_MQTT_IDF_ENQUEUE)
       // The task rebuilds its transport list on reconnect, so the handle is only taken while connected
-      instance->transport_handle_.store(instance->find_transport_(mqtt_event->client), std::memory_order_release);
+      instance->transport_handle_.store(instance->find_transport_(), std::memory_order_release);
 #endif
       instance->task_link_state_.store(LinkState::LINK_STATE_CONNECTED);  // before queueing, see task_link_state_
       break;
@@ -340,38 +340,19 @@ bool MQTTBackendESP32::publish_tracked(const MQTTMessage &message) {
 }
 
 #if !defined(USE_MQTT_IDF_ENQUEUE)
-esp_transport_handle_t MQTTBackendESP32::find_transport_(esp_mqtt_client_handle_t client) const {
-  const char *scheme;
-  switch (this->transport_) {
-    case MQTTTransport::MQTT_TRANSPORT_WS:
-      scheme = "ws";
-      break;
-    case MQTTTransport::MQTT_TRANSPORT_WSS:
-      scheme = "wss";
-      break;
-    case MQTTTransport::MQTT_TRANSPORT_TCP:
-    default:
-#ifdef USE_MQTT_TLS
-      scheme = "mqtts";
-#else
-      scheme = "mqtt";
-#endif
-      break;
-  }
-  return esp_mqtt_client_get_transport(client, const_cast<char *>(scheme));
+esp_transport_handle_t MQTTBackendESP32::find_transport_() const {
+  // esp-mqtt's scheme names, indexed by esp_mqtt_transport_t
+  static constexpr const char *SCHEMES[] = {nullptr, "mqtt", "mqtts", "ws", "wss"};
+  const auto index = static_cast<size_t>(this->mqtt_cfg_.broker.address.transport);
+  if (index == 0 || index >= std::size(SCHEMES))
+    return nullptr;
+  return esp_mqtt_client_get_transport(this->handler_.get(), const_cast<char *>(SCHEMES[index]));
 }
 
-bool MQTTBackendESP32::can_send_now_() const {
+bool MQTTBackendESP32::can_publish() const {
   esp_transport_handle_t transport = this->transport_handle_.load(std::memory_order_acquire);
   // 0 means the socket would block; an error is left for esp-mqtt to handle
   return transport != nullptr && esp_transport_poll_write(transport, 0) != 0;
-}
-#endif
-break;
-}
-esp_transport_handle_t transport = esp_mqtt_client_get_transport(this->handler_.get(), const_cast<char *>(scheme));
-// 0 means the socket would block; an error is left for esp-mqtt to handle
-return transport == nullptr || esp_transport_poll_write(transport, 0) != 0;
 }
 #endif
 

@@ -399,11 +399,8 @@ void MQTTComponent::call_setup() {
 void MQTTComponent::process_resend() {
   // Called by MQTTClientComponent when connected to process pending resends
   // Note: is_internal() check not needed - internal components are never registered
-  if (this->resend_discovery_) {
-    this->resend_discovery_ = false;
-    if (this->is_discovery_enabled() && !this->send_discovery_())
-      this->resend_discovery_ = true;
-  }
+  if (this->resend_discovery_)
+    this->resend_discovery_ = this->is_discovery_enabled() && !this->send_discovery_();
   if (this->resend_state_) {
     this->resend_state_ = false;
     if (!this->send_initial_state())
