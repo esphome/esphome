@@ -24,7 +24,7 @@ def _board(
     folder: Path,
     name: str = "my_board",
     socs: tuple[str, ...] = ("my_soc",),
-    *files: str,
+    files: tuple[str, ...] = (),
 ) -> Path:
     """A board folder with its board.yml and empty `files`."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -170,7 +170,7 @@ def test_find_dts_file(
     board: str,
     found: str | None,
 ) -> None:
-    folder = _board(tmp_path, "my_board", socs, *files)
+    folder = _board(tmp_path, "my_board", socs, files)
     assert _find_dts_file(folder, board) == (folder / found if found else None)
 
 
@@ -211,7 +211,7 @@ def test_find_dts_file_where_zephyr_stops(
     board: str,
     message: str,
 ) -> None:
-    folder = _board(tmp_path, "my_board", socs, *files)
+    folder = _board(tmp_path, "my_board", socs, files)
     with pytest.raises(ValueError, match=f"Board 'my_board' {message}"):
         _find_dts_file(folder, board)
 
@@ -246,20 +246,14 @@ def test_find_revision_overlay(
     revision: str | None,
     found: str | None,
 ) -> None:
-    folder = _board(tmp_path, "my_board", ("my_soc",), *files)
+    folder = _board(tmp_path, "my_board", files=files)
     assert _find_revision_overlay(folder, board, revision) == (
         folder / found if found else None
     )
 
 
 def test_find_revision_overlay_with_both_names(tmp_path: Path) -> None:
-    folder = _board(
-        tmp_path,
-        "my_board",
-        ("my_soc",),
-        "my_board_1.overlay",
-        "my_board_my_soc_1.overlay",
-    )
+    folder = _board(tmp_path, files=("my_board_1.overlay", "my_board_my_soc_1.overlay"))
     with pytest.raises(
         ValueError, match="both my_board_my_soc_1.overlay and my_board_1"
     ):
