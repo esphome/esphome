@@ -69,7 +69,8 @@ class SX127xListener {
  public:
   // Called from loop(); the packet is only valid until this returns
   virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr);
-  // Listeners written for the vector signature keep compiling; the span form above forwards to it
+  // Listeners written for the vector signature keep compiling; the span form above forwards to it.
+  // When the vector form is removed, make the span form pure virtual again.
   ESPDEPRECATED("Override on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0", "2026.12.0")
   virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
 };

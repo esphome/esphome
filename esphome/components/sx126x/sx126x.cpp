@@ -13,12 +13,12 @@ static constexpr uint32_t RECONFIGURE_INTERVAL_ID = 0;
 static constexpr uint32_t RECONFIGURE_INTERVAL_MS = 1000;
 
 void SX126xListener::on_packet(std::span<const uint8_t> packet, float rssi, float snr) {
-  // Only reached by a listener that overrides the deprecated vector form
+  // Only reached by a listener that does not override the span form
   static bool warned = false;
   if (!warned) {
     warned = true;
-    ESP_LOGW(TAG, "A listener overrides the deprecated on_packet(const std::vector<uint8_t> &); override "
-                  "on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0");
+    ESP_LOGW(TAG, "A listener does not override on_packet(std::span<const uint8_t>, float, float); the deprecated "
+                  "vector form is used, removed in 2027.6.0");
   }
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"

@@ -19,7 +19,8 @@ class SX126xListener {
   // Listeners may send, change mode or configure. A send returns BUSY if another packet
   // is already waiting, which is then delivered by the next loop().
   virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr);
-  // Listeners written for the vector signature keep compiling; the span form above forwards to it
+  // Listeners written for the vector signature keep compiling; the span form above forwards to it.
+  // When the vector form is removed, make the span form pure virtual again.
   ESPDEPRECATED("Override on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0", "2026.12.0")
   virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
 };
