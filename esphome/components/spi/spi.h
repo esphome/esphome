@@ -524,6 +524,38 @@ class SPIDevice : public SPIClient {
   void write_array(const std::vector<uint8_t> &data) { this->write_array(data.data(), data.size()); }
 
   template<size_t N> void transfer_array(std::array<uint8_t, N> &data) { this->transfer_array(data.data(), N); }
+
+  /// Register access in one transaction. The address byte is sent as given, so the caller sets the chip's read or
+  /// write flag, e.g. `reg | 0x80` for a read on most sensors or for a write on Semtech radios.
+  uint8_t read_register(uint8_t address) {
+    this->enable();
+    this->write_byte(address);
+    uint8_t value = this->read_byte();
+    this->disable();
+    return value;
+  }
+
+  void read_registers(uint8_t address, uint8_t *data, size_t length) {
+    this->enable();
+    this->write_byte(address);
+    this->read_array(data, length);
+    this->disable();
+  }
+
+  void write_register(uint8_t address, uint8_t value) {
+    this->enable();
+    this->write_byte(address);
+    this->write_byte(value);
+    this->disable();
+  }
+
+  /// Burst write: chips that auto-increment store the bytes in consecutive registers.
+  void write_registers(uint8_t address, const uint8_t *data, size_t length) {
+    this->enable();
+    this->write_byte(address);
+    this->write_array(data, length);
+    this->disable();
+  }
 };
 
 }  // namespace esphome::spi
