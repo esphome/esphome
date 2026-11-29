@@ -13,6 +13,7 @@
 #include "esp_crt_bundle.h"
 #endif
 
+#include "esp_idf_version.h"
 #include "mbedtls/ssl.h"
 
 namespace esphome::audio {
@@ -35,7 +36,9 @@ ESPHOME_LOG_TAG(TAG, "audio_reader");
 static void log_open_failure(esp_http_client_handle_t client, esp_err_t err) {
   // esp-tls stores the negated mbedTLS error, so 0x7280 for MBEDTLS_ERR_SSL_CONN_EOF
   int tls_code = 0;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2)  // added in 5.4.2
   esp_http_client_get_and_clear_last_tls_error(client, &tls_code, nullptr);
+#endif
   if (tls_code == 0) {
     ESP_LOGE(TAG, "Failed to open URL: %s", esp_err_to_name(err));
     return;
@@ -45,7 +48,7 @@ static void log_open_failure(esp_http_client_handle_t client, esp_err_t err) {
     // What a TLS 1.3-only server (Home Assistant's modern SSL profile) does with a TLS 1.2 handshake
     ESP_LOGE(TAG,
              "Failed to open URL: the server closed the TLS handshake (-0x%04X). It may only accept TLS 1.3; "
-             "set CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: y under esp32: framework: sdkconfig_options",
+             "set enable_mbedtls_tls13: true under esp32: framework: advanced:",
              tls_code);
     return;
   }
