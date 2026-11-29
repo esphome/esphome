@@ -657,7 +657,8 @@ def _default_topics(entity: ConfigType, component_type: str) -> Iterator[str]:
     if component_type in _SUB_TOPIC_PLATFORMS:
         yield "default topics"
         return
-    if CONF_STATE_TOPIC not in entity:
+    # A button publishes no state (MQTTButtonComponent::send_discovery)
+    if component_type != "button" and CONF_STATE_TOPIC not in entity:
         yield "state topic"
     _, subscriptions = _ENTITY_CLASSES[str(entity[CONF_MQTT_ID].type)]
     # Only a subscription that needs a default topic whichever alternative the

@@ -35,6 +35,7 @@ MQTT_CLASSES: dict[str, MockObjClass] = {
     "text_sensor": mqtt.MQTTTextSensor,
     "switch": mqtt.MQTTSwitchComponent,
     "cover": mqtt.MQTTCoverComponent,
+    "button": mqtt.MQTTButtonComponent,
 }
 
 
@@ -132,6 +133,24 @@ def _add_all(entities: list[Entity]) -> None:
                 )
             ],
             id="text_sensor_keyed_as_sensor",
+        ),
+        pytest.param(
+            [
+                # Buttons publish no state, and their own command topics share nothing
+                ("living_room", "button", "Restart", {CONF_COMMAND_TOPIC: "own/a"}),
+                ("bedroom", "button", "Restart", {CONF_COMMAND_TOPIC: "own/b"}),
+            ],
+            [
+                (
+                    "discovery id",
+                    [
+                        "button 'Restart' on device 'bedroom'",
+                        "button 'Restart' on device 'living_room'",
+                    ],
+                    False,
+                )
+            ],
+            id="buttons_publish_no_state",
         ),
     ],
 )
