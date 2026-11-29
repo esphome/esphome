@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <atomic>
-#include <chrono>
 #include <thread>
 
 #include "esphome/components/tflite_invoke_lock/invoke_lock.h"
@@ -25,22 +23,32 @@ TEST(InvokeLockTest, ANestedLockOnTheSameTaskIsRefused) {
   EXPECT_TRUE(again.acquired());
 }
 
-TEST(InvokeLockTest, AnotherTaskWaitsUntilTheLockIsReleased) {
-  std::atomic<bool> entered{false};
-  std::thread other;
+namespace {
+/// Whether another thread can take the mutex right now; it gives it back at once.
+bool another_thread_can_lock() {
+  bool locked = false;
+  std::thread probe([&locked]() {
+    EXPECT_FALSE(InvokeLock::held_by_current_task());
+    locked = internal::invoke_mutex().try_lock();
+    if (locked)
+      internal::invoke_mutex().unlock();
+  });
+  probe.join();
+  return locked;
+}
+}  // namespace
+
+TEST(InvokeLockTest, TheGuardKeepsOtherTasksOutUntilItIsReleased) {
   {
     InvokeLock lock;
-    other = std::thread([&entered]() {
-      EXPECT_FALSE(InvokeLock::held_by_current_task());
-      InvokeLock waiting;
-      EXPECT_TRUE(waiting.acquired());
-      entered = true;
-    });
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    EXPECT_FALSE(entered);
+    EXPECT_FALSE(another_thread_can_lock());
+    {
+      InvokeLock nested;
+    }
+    // The refused nested lock must not have released the mutex.
+    EXPECT_FALSE(another_thread_can_lock());
   }
-  other.join();
-  EXPECT_TRUE(entered);
+  EXPECT_TRUE(another_thread_can_lock());
 }
 
 }  // namespace esphome::tflite_invoke_lock::testing

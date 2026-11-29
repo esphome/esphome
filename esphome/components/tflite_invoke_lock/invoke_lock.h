@@ -2,12 +2,39 @@
 
 #include "esphome/core/helpers.h"
 
+// ESP_PLATFORM rather than USE_ESP32: host tests define the latter without having FreeRTOS.
+#ifdef ESP_PLATFORM
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#endif
+
 namespace esphome::tflite_invoke_lock {
 
 namespace internal {
+#ifdef ESP_PLATFORM
+/// A mutex in static storage. The first inference creates it, when the models may have left too little heap for
+/// a dynamically allocated one.
+class InvokeMutex {
+ public:
+  InvokeMutex() : handle_(xSemaphoreCreateMutexStatic(&this->storage_)) {}
+  InvokeMutex(const InvokeMutex &) = delete;
+  InvokeMutex &operator=(const InvokeMutex &) = delete;
+
+  void lock() { xSemaphoreTake(this->handle_, portMAX_DELAY); }
+  bool try_lock() { return xSemaphoreTake(this->handle_, 0) == pdTRUE; }
+  void unlock() { xSemaphoreGive(this->handle_); }
+
+ private:
+  StaticSemaphore_t storage_{};
+  SemaphoreHandle_t handle_;
+};
+#else
+using InvokeMutex = Mutex;
+#endif
+
 /// The one lock of the firmware. A function static, so it exists before its first use.
-inline Mutex &invoke_mutex() {
-  static Mutex mutex;
+inline InvokeMutex &invoke_mutex() {
+  static InvokeMutex mutex;
   return mutex;
 }
 /// Set on the task that holds invoke_mutex().
