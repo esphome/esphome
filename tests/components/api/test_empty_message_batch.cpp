@@ -41,9 +41,17 @@ class EmptyMessageBatchTest : public ::testing::TestWithParam<std::vector<uint16
     for (auto it = types.rbegin(); it != types.rend(); ++it)
       conn.schedule_message_front_(nullptr, *it, 0);
     conn.process_batch_();
+    // A read may return part of the batch; each frame here is 3 bytes, so read until all have arrived
     uint8_t buf[64];
+    const ssize_t want = static_cast<ssize_t>(3 * types.size());
+    ssize_t got = 0;
     pollfd pfd{fds[1], POLLIN, 0};
-    ssize_t got = ::poll(&pfd, 1, 1000) > 0 ? ::recv(fds[1], buf, sizeof(buf), MSG_DONTWAIT) : 0;
+    while (got < want && ::poll(&pfd, 1, 1000) > 0) {
+      ssize_t n = ::recv(fds[1], buf + got, sizeof(buf) - got, MSG_DONTWAIT);
+      if (n <= 0)
+        break;
+      got += n;
+    }
     ::close(fds[1]);
     global_api_server = nullptr;
     std::vector<std::pair<uint16_t, size_t>> frames;
