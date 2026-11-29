@@ -306,14 +306,9 @@ canbus::Error MCP2515::send_message(struct canbus::CanFrame *frame) {
   if (frame->can_data_length_code > canbus::CAN_MAX_DATA_LENGTH) {
     return canbus::ERROR_FAILTX;
   }
-  TXBn tx_buffers[N_TXBUFFERS] = {TXB0, TXB1, TXB2};
-
-  for (auto &tx_buffer : tx_buffers) {
-    const struct TxBnRegs *txbuf = &TXB[tx_buffer];
-    uint8_t ctrlval = read_register_(txbuf->CTRL);
-    if ((ctrlval & TXB_TXREQ) == 0) {
-      return send_message_(tx_buffer, frame);
-    }
+  for (int i = 0; i < N_TXBUFFERS; i++) {
+    if ((this->read_register_(TXB[i].CTRL) & TXB_TXREQ) == 0)
+      return this->send_message_(static_cast<TXBn>(i), frame);
   }
 
   return canbus::ERROR_ALLTXBUSY;
