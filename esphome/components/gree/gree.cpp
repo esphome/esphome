@@ -710,13 +710,15 @@ uint8_t GreeClimateCodec::ifeel_report_temperature(climate::ClimateMode mode, fl
 
 void GreeClimate::transmit_ifeel_report_() {
   const uint8_t temperature = GreeClimateCodec::ifeel_report_temperature(this->mode, this->current_temperature);
-  if (temperature == 0) {
+  if (temperature == 0 && this->mode != climate::CLIMATE_MODE_OFF) {
     // Warns once, not on every interval; the unit falls back to its own sensor after about 10 minutes
-    if (this->mode != climate::CLIMATE_MODE_OFF)
-      this->status_set_warning(LOG_STR("No room temperature for the iFeel report"));
+    this->status_set_warning(LOG_STR("No room temperature for the iFeel report"));
     return;
   }
+  // Also while off: no report is due then
   this->status_clear_warning();
+  if (temperature == 0)
+    return;
   auto transmit = this->transmitter_->transmit();
   GreeProtocol::encode_ifeel_report(transmit.get_data(), temperature);
   transmit.perform();
