@@ -7,11 +7,7 @@ from esphome.components.motion import (
     temperature_sensor_to_code,
 )
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_TEMPERATURE,
-    CONF_TYPE,
-    CONF_USE_FAHRENHEIT,
-)
+from esphome.const import CONF_TEMPERATURE, CONF_TYPE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -42,11 +38,6 @@ CONFIG_SCHEMA = cv.typed_schema(
     {
         CONF_TEMPERATURE: temperature_sensor_schema(
             CONF_BMI270_ID, BMI270Component, type_key=False
-        ).extend( # Broken, currently rebasing
-            _parent_schema(),
-            {
-                cv.Optional(CONF_USE_FAHRENHEIT, default=False): cv.boolean,
-            }
         ),
         **{x: _magnetic_field_sensor_schema() for x in _MAGNETIC_FIELDS},
     },
@@ -72,7 +63,6 @@ async def to_code(config: ConfigType) -> None:
     sensor_type = config[CONF_TYPE]
     if sensor_type == CONF_TEMPERATURE:
         await temperature_sensor_to_code(config, CONF_BMI270_ID)
-        cg.add(parent.set_use_fahrenheit(config[CONF_USE_FAHRENHEIT])) # Broken, I'm rebasing, this line will be removed in a couple commits
         return
 
     var = await sensor.new_sensor(config)

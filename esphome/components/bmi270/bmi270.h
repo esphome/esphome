@@ -248,7 +248,6 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_gyro_odr(BMI270GyroODR o) { this->gyro_odr_ = o; }
   void set_power_save_enabled(bool p) { this->power_save_enabled_ = p; };
   void set_fifo_self_wakeup(bool w) { this->fifo_self_wakeup_ = w; };
-  void set_use_fahrenheit(bool f) { this->use_fahrenheit_ = f; };
   void set_any_motion_duration(uint32_t d);
   void set_any_motion_threshold(uint16_t t);
   void set_no_motion_duration(uint32_t d);
@@ -306,7 +305,6 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   BMI270GyroODR gyro_odr_{BMI270_GYRO_ODR_200};
   bool power_save_enabled_{false};
   bool fifo_self_wakeup_{true};
-  bool use_fahrenheit_{false};
   uint16_t any_motion_duration_{5};
   uint16_t any_motion_threshold_{0xAA};
   uint16_t no_motion_duration_{5};
