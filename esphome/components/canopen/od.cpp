@@ -104,8 +104,8 @@ bool ObjectDictionary::finalize() {
   }
   bool ok = !this->invalid_;
 #ifdef USE_CANOPEN_OD_HANDLERS
-  // without declared handlers none fit, so there is nothing to attach
-  if (!this->attach_handlers_())
+  // a full table may hold fewer handlers than were counted: attach only a complete one
+  if (ok && !this->attach_handlers_())
     ok = false;
 #endif
   this->invalid_ = !ok;

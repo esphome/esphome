@@ -78,8 +78,13 @@ void CANopenComponent::load_pdos_() {
   this->pdo_pref_ = global_preferences->make_preference(this->pdo_count_() * sizeof(PdoParams), key + 1, true);
 
   uint32_t marker = PDO_STORE_INVALID;
-  if (!this->pdo_valid_pref_.load(&marker) || marker != this->pdo_fingerprint_)
+  if (!this->pdo_valid_pref_.load(&marker) || marker == PDO_STORE_INVALID)
     return;
+  // ESP8266 / RP2 find a preference by position and check its key only by checksum
+  if (marker != this->pdo_fingerprint_) {
+    ESP_LOGI(TAG, "Stored PDO parameters are for other defaults, ignored");
+    return;
+  }
   // straight into the table: the key covers its size, and a failed load leaves it as it was
   if (!this->pdo_pref_.load(reinterpret_cast<uint8_t *>(this->pdos_), this->pdo_count_() * sizeof(PdoParams))) {
     ESP_LOGW(TAG, "Stored PDO parameters unreadable, using the defaults");

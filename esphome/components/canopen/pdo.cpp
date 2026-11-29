@@ -148,8 +148,8 @@ void CANopenComponent::process_pdo_(uint32_t dt_us) {
 
 bool CANopenComponent::request_tpdo(uint8_t n) {
 #if ((CO_CONFIG_PDO) & CO_CONFIG_TPDO_ENABLE) != 0
-  // before setup(), or past the reserved TPDOs
-  if (this->co_ == nullptr || n >= this->tpdo_count_)
+  // before setup(), after a failed one, or past the reserved TPDOs
+  if (this->co_ == nullptr || this->is_failed() || n >= this->tpdo_count_)
     return false;
   CO_TPDOsendRequest(&this->co_->TPDO[n]);
   return true;
@@ -160,8 +160,8 @@ bool CANopenComponent::request_tpdo(uint8_t n) {
 
 bool CANopenComponent::request_tpdo(uint16_t index, uint8_t sub) {
 #if ((CO_CONFIG_PDO) & CO_CONFIG_TPDO_ENABLE) != 0
-  // no TPDOs reserved
-  if (this->tpdo_count_ == 0)
+  // no TPDOs reserved, or a failed setup()
+  if (this->tpdo_count_ == 0 || this->is_failed())
     return false;
   OD_entry_t *entry = this->od_.find(index);
   // the request flags live in the entry's extension (its handler)
