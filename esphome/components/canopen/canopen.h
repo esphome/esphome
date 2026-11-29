@@ -233,7 +233,8 @@ class CANopenComponent : public Component {
   // COB-IDs are 11-bit IDs outside the ranges CiA 301 restricts; mapped objects need OD_TPDO / OD_RPDO (RPDO data
   // reaches their handler); transmission types 254 / 255 only (no SYNC); PDOs run only in OPERATIONAL.
   // False (logged) for an invalid configuration or after setup. A mapping that doesn't match the OD is found at
-  // setup(): CANopenNode disables that PDO, logged as an error.
+  // setup(): CANopenNode disables that PDO, logged as an error. PDO numbers are per hub: configuring one again replaces
+  // it, so components sharing a hub use different numbers.
   bool configure_tpdo(uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
                       uint16_t event_timer_ms = 0, uint16_t inhibit_time_100us = 0, uint8_t transmission_type = 254);
   bool configure_rpdo(uint8_t n, uint32_t cob_id, std::initializer_list<PdoMapping> mappings,
