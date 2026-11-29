@@ -59,23 +59,6 @@ size_t request_get_header_to(httpd_req_t *req, const char *name, std::span<char>
   return len;
 }
 
-optional<std::string> query_key_value(const char *query_url, size_t query_len, const char *key) {
-  if (query_url == nullptr || query_len == 0) {
-    return {};
-  }
-
-  // Value can't exceed query_len. Use small stack buffer for typical values,
-  // heap fallback for long ones (e.g. base64 IR data) to limit stack usage
-  // since callers may also have stack buffers for the query string.
-  SmallBufferWithHeapFallback<128, char> val(query_len);
-  if (httpd_query_key_value(query_url, key, val.get(), query_len) != ESP_OK) {
-    return {};
-  }
-
-  url_decode(val.get());
-  return {val.get()};
-}
-
 bool query_has_key(const char *query_url, size_t query_len, const char *key) {
   if (query_url == nullptr || query_len == 0) {
     return false;

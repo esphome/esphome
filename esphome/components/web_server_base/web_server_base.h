@@ -1,6 +1,7 @@
 #pragma once
 #include "esphome/core/defines.h"
 #if defined(USE_NETWORK) && !defined(USE_ZEPHYR) && !defined(USE_HOST)
+#include <memory>
 #include <vector>
 
 #include "esphome/core/progmem.h"
@@ -32,7 +33,13 @@ extern WebServerBase *global_web_server_base;  // NOLINT(cppcoreguidelines-avoid
 /// decoded into a small buffer in this object, and only a longer value is copied to the heap.
 class RequestArg final {
  public:
+#ifdef USE_ESP32
+  RequestArg(AsyncWebServerRequest *request, const char *name) {
+    this->value_ = request->arg_to(name, this->buf_, this->long_value_, this->size_);
+  }
+#else
   RequestArg(AsyncWebServerRequest *request, ProgmemStr name);
+#endif
   // The value may point into this object
   RequestArg(const RequestArg &) = delete;
   RequestArg &operator=(const RequestArg &) = delete;
@@ -49,7 +56,7 @@ class RequestArg final {
 #ifdef USE_ESP32
   // Numbers, modes and option names fit; longer text falls back to the heap
   char buf_[64];
-  std::string long_value_;
+  std::unique_ptr<char[]> long_value_;
 #endif
 };
 
