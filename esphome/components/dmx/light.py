@@ -26,7 +26,7 @@ TYPE_TO_ENUM = {
 
 DMX_OUTPUT_SCHEMA = cv.Schema(
     {
-        cv.Required(CONF_DMX_ID): cv.use_id(DMXComponent),
+        cv.GenerateID(CONF_DMX_ID): cv.use_id(DMXComponent),
         cv.Required(CONF_FIRST_CHANNEL): cv.int_range(min=1, max=512),
     }
 )

@@ -3,6 +3,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
 #include <utility>
+#include <cstdio>
 
 #if __has_include(<rdm/responder.h>)
 #include "dmx/include/service.h"
@@ -96,13 +97,13 @@ void DMXComponent::setup() {
   this->rx_data_[0] = 0;
   this->tx_data_[0] = 0;
 
-#ifdef USE_ESP32
-  if (uart_is_driver_installed(static_cast<uart_port_t>(this->uart_num_))) {
-    ESP_LOGE(TAG, "UART%d is already in use. Check logger and UART configuration.", this->uart_num_);
-    this->mark_failed();
-    return;
-  }
-#endif
+  #ifdef USE_ESP32
+    if (uart_is_driver_installed(static_cast<uart_port_t>(this->uart_num_))) {
+      ESP_LOGE(TAG, "UART%d is already in use. Check logger and UART configuration.", this->uart_num_);
+      this->mark_failed();
+      return;
+    }
+  #endif
 
   dmx_config_t config = DMX_CONFIG_DEFAULT;
 
@@ -115,6 +116,13 @@ void DMXComponent::setup() {
       config.product_category = RDM_PRODUCT_CATEGORY_DATA;
     }
   }
+
+  if (this->uart_num_ < 0 || this->uart_num_ >= UART_NUM_MAX) {
+  ESP_LOGE(TAG, "Invalid UART number %d; available UARTs are 0-%d",
+           this->uart_num_, UART_NUM_MAX - 1);
+  this->mark_failed();
+  return;
+}
 
   if (!dmx_driver_install(this->dmx_port_, &config, nullptr, 0)) {
     ESP_LOGE(TAG, "Failed to install DMX driver on UART%d", this->uart_num_);
@@ -143,7 +151,7 @@ void DMXComponent::setup() {
 
 void DMXComponent::setup_rdm_() {
   if constexpr (ESPHOME_DMX_HAS_RDM) {
-#if __has_include(<rdm/responder.h>)
+  #if __has_include(<rdm/responder.h>)
 
     const size_t count = this->rdm_channels_.size();
 
@@ -154,41 +162,33 @@ void DMXComponent::setup_rdm_() {
                static_cast<unsigned>(count));
     }
 
-    // Reserve memory before storing pointers to descriptions and definitions.
-    this->rdm_descriptions_.reserve(count);
-    this->rdm_definitions_.reserve(count);
-
-    // Build all descriptions first so their c_str() pointers remain stable.
+    // Build all descriptions first so their pointers remain stable.
     for (size_t i = 0; i < count; i++) {
       const auto &channel = this->rdm_channels_[i];
 
-      std::string description;
+      this->rdm_descriptions_.push_back({});
+      auto &description = this->rdm_descriptions_[i];
 
       if (channel.sensor_entity != nullptr) {
         char name_buf[ENTITY_NAME_BUF_SIZE];
         const StringRef name = channel.sensor_entity->get_name_to(name_buf);
-        description = "ESPHome RX sensor: ";
-        description.append(name.c_str(), name.size());
+
+        snprintf(description.data(), description.size(),
+                 "ESPHome RX sensor: %.*s",
+                 static_cast<int>(name.size()), name.c_str());
       } else {
-        char channel_index[UINT32_MAX_STR_SIZE];
-        uint32_to_str(channel_index, static_cast<uint32_t>(i + 1));
-
-        description = std::string("ESPHome RX channel ") + channel_index;
+        snprintf(description.data(), description.size(),
+                 "ESPHome RX channel %u",
+                 static_cast<unsigned>(i + 1));
       }
-
-      // RDM PARAMETER_DESCRIPTION supports up to 32 ASCII characters.
-      if (description.size() > 32) {
-        description.resize(32);
-      }
-
-      this->rdm_descriptions_.push_back(std::move(description));
     }
 
     // Create one parameter definition for every registered RX channel.
     for (size_t i = 0; i < count; i++) {
       const auto &channel = this->rdm_channels_[i];
 
-      this->rdm_definitions_.push_back(make_channel_definition(channel.type, this->rdm_descriptions_[i].c_str()));
+      this->rdm_definitions_.push_back(
+          make_channel_definition(channel.type, this->rdm_descriptions_[i].data()));
     }
 
     // Register all channels in their original sensor registration order.
@@ -229,7 +229,7 @@ void DMXComponent::setup_rdm_() {
       ESP_LOGD(TAG, "RDM enabled; no RX sensor channels registered");
     }
 
-#endif
+  #endif
   } else {
     ESP_LOGW(TAG, "RDM requested but rdm/responder.h not available in esp_dmx build");
   }
@@ -323,7 +323,7 @@ void DMXComponent::loop() {
   if (this->mode_ == DMXMode::DMX_MODE_RX) {
     dmx_packet_t packet{};
 
-    const size_t received_size = dmx_receive(this->dmx_port_, &packet, 1);
+    const size_t received_size = dmx_receive_num(this->dmx_port_, &packet, DMX_PACKET_SIZE, 1);
 
     if (received_size > 0) {
       // Handle valid RDM packets immediately.
@@ -440,10 +440,6 @@ void DMXComponent::send_universe_() {
     return;
   }
 
-  // temporary logging for tx writing lights
-  ESP_LOGI(TAG, "TX buffer: CH1-4 = %u,%u,%u,%u", this->tx_data_[10], this->tx_data_[11], this->tx_data_[12],
-           this->tx_data_[13]);
-
   const size_t written = dmx_write(this->dmx_port_, this->tx_data_, DMX_PACKET_SIZE);
 
   if (written != DMX_PACKET_SIZE) {
@@ -491,15 +487,6 @@ void DMXComponent::set_slots(uint16_t first_channel, const uint8_t *values, size
   if (count > (513U - static_cast<size_t>(first_channel))) {
     return;
   }
-
-  //temporary logging for lights
-  ESP_LOGI(TAG, "SET SLOTS: first=%u count=%u values=%u,%u,%u,%u",
-         first_channel,
-         static_cast<unsigned>(count),
-         values[0],
-         count > 1 ? values[1] : 0,
-         count > 2 ? values[2] : 0,
-         count > 3 ? values[3] : 0);
 
   bool changed = false;
 

@@ -1,10 +1,10 @@
 
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
@@ -14,18 +14,22 @@
 #include "esphome/components/number/number.h"
 
 #if __has_include(<esp_dmx.h>)
-#include <esp_dmx.h>
-#include "driver/uart.h"
+  #include <esp_dmx.h>
+  #include "driver/uart.h"
 
-#if __has_include(<rdm/responder.h>)
-#include <rdm/responder.h>
-#include "rdm/responder/include/utils.h"
-static constexpr bool ESPHOME_DMX_HAS_RDM = true;
+  #if __has_include(<rdm/responder.h>)
+    #include <rdm/responder.h>
+    #include "rdm/responder/include/utils.h"
+    static constexpr bool ESPHOME_DMX_HAS_RDM = true;
+  #else
+    static constexpr bool ESPHOME_DMX_HAS_RDM = false;
+  #endif
+
 #else
-static constexpr bool ESPHOME_DMX_HAS_RDM = false;
+  #ifndef CLANG_TIDY
+  #error "DMX requires esp_dmx.h; check the esp_dmx component dependency"
 #endif
 
-#else
 using dmx_port_t = int;
 
 struct DmxConfigT {
@@ -58,6 +62,7 @@ inline bool dmx_driver_install(dmx_port_t, const dmx_config_t *, const dmx_perso
 inline bool dmx_driver_delete(dmx_port_t) { return true; }
 inline bool dmx_set_pin(dmx_port_t, int, int, int) { return true; }
 inline size_t dmx_receive(dmx_port_t, dmx_packet_t *, int) { return 0; }
+inline size_t dmx_receive_num(dmx_port_t, dmx_packet_t *, size_t, int) { return 0; }
 inline size_t dmx_read(dmx_port_t, void *, size_t) { return 0; }
 inline size_t dmx_write(dmx_port_t, const void *, size_t) { return 0; }
 inline size_t dmx_send_num(dmx_port_t, size_t) { return 0; }
@@ -69,23 +74,23 @@ static constexpr bool ESPHOME_DMX_HAS_RDM = false;
 
 // RDM fallback declarations when the responder library is unavailable.
 #if !__has_include(<rdm/responder.h>)
-using rdm_pid_t = uint16_t;
+  using rdm_pid_t = uint16_t;
 
-inline bool rdm_send_response(dmx_port_t) { return false; }
-inline size_t rdm_get_dmx_start_address(dmx_port_t, uint16_t *addr) {
-  if (addr != nullptr)
-    *addr = 1;
-  return 0;
-}
-inline bool rdm_set_dmx_start_address(dmx_port_t, uint16_t) { return false; }
+  inline bool rdm_send_response(dmx_port_t) { return false; }
+  inline size_t rdm_get_dmx_start_address(dmx_port_t, uint16_t *addr) {
+    if (addr != nullptr)
+      *addr = 1;
+    return 0;
+  }
+  inline bool rdm_set_dmx_start_address(dmx_port_t, uint16_t) { return false; }
 #endif
 
 #ifndef DMX_STATIC_SENSOR_COUNT
-static constexpr size_t DMX_STATIC_SENSOR_COUNT = 0;
+  static constexpr size_t DMX_STATIC_SENSOR_COUNT = 0;
 #endif
 
 #ifndef DMX_DYNAMIC_SENSOR_COUNT
-static constexpr size_t DMX_DYNAMIC_SENSOR_COUNT = 0;
+  static constexpr size_t DMX_DYNAMIC_SENSOR_COUNT = 0;
 #endif
 
 namespace esphome::dmx {
@@ -106,14 +111,14 @@ struct DynamicChannelSensor {
 };
 
 enum class RdmChannelType : uint8_t {
-  FIXED,
-  DYNAMIC,
+  RDM_CHANNEL_TYPE_FIXED,
+  RDM_CHANNEL_TYPE_DYNAMIC,
 };
 
 // One entry for every registered RX sensor.
 // The RDM channel index is the entry's position in rdm_channels_ + 1.
 struct RdmChannel {
-  RdmChannelType type{RdmChannelType::FIXED};
+  RdmChannelType type{RdmChannelType::RDM_CHANNEL_TYPE_FIXED};
   uint16_t dmx_address{1};
   number::Number *number_entity{nullptr};
   sensor::Sensor *sensor_entity{nullptr};
@@ -153,7 +158,7 @@ class DMXComponent : public Component {
     this->static_sensors_.push_back({channel, sens});
 
     RdmChannel binding{};
-    binding.type = RdmChannelType::FIXED;
+    binding.type = RdmChannelType::RDM_CHANNEL_TYPE_FIXED;
     binding.dmx_address = channel;
     binding.sensor_entity = sens;
     this->rdm_channels_.push_back(binding);
@@ -164,7 +169,7 @@ class DMXComponent : public Component {
     this->dynamic_sensors_.push_back({channel_number, sens});
 
     RdmChannel binding{};
-    binding.type = RdmChannelType::DYNAMIC;
+    binding.type = RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC;
     binding.number_entity = channel_number;
     binding.sensor_entity = sens;
 
@@ -188,7 +193,7 @@ class DMXComponent : public Component {
   int tx_pin_{-1};
   int rx_pin_{-1};
   int rts_pin_{-1};
-  int uart_num_{2};
+  int uart_num_{1};
 
   dmx_port_t dmx_port_{};
 
@@ -207,13 +212,17 @@ class DMXComponent : public Component {
   bool rdm_enabled_{true};
 
   // Combined registry of fixed and dynamic RX sensor channels.
-  std::vector<RdmChannel> rdm_channels_{};
+  [[no_unique_address]] SlotList<
+      RdmChannel, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT> rdm_channels_{};
 
 #if __has_include(<rdm/responder.h>)
   // The RDM driver stores pointers to these definitions and descriptions.
-  // Keep both vectors alive for the lifetime of the component.
-  std::vector<std::string> rdm_descriptions_{};
-  std::vector<rdm_parameter_definition_t> rdm_definitions_{};
+  // Keep both SlotLists alive for the lifetime of the component.
+  [[no_unique_address]] SlotList<std::array<char, 33>,
+                                 DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT> rdm_descriptions_{};
+
+  [[no_unique_address]] SlotList<rdm_parameter_definition_t,
+                                 DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT> rdm_definitions_{};
 #endif
 
   [[no_unique_address]] SlotList<StaticChannelSensor, DMX_STATIC_SENSOR_COUNT> static_sensors_;
