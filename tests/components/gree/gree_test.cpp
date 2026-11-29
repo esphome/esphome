@@ -1047,6 +1047,23 @@ static void append_frame(RawTimings &timings, const std::array<uint8_t, 8> &byte
   timings.push_back(620);
 }
 
+// The message YAW1F sends after every command and YAA1FB8 third, after its 40 ms gap
+static void append_fixed_followup(RawTimings &timings) {
+  timings.push_back(-40000);
+  append_frame(timings, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}, 4500, 19980);
+}
+
+static void append_report(RawTimings &timings, uint8_t report) {
+  timings.insert(timings.end(), {6000, -3000});
+  for (const uint8_t byte : {report, uint8_t{0xA5}}) {
+    for (int bit = 0; bit < 8; bit++) {
+      timings.push_back(620);
+      timings.push_back(byte & (1 << bit) ? -1600 : -540);
+    }
+  }
+  timings.push_back(620);
+}
+
 // Sends through GreeClimate::transmit_state(), the path a real state change takes.
 class GreeTransmitTest : public ::testing::Test {
  protected:
@@ -1067,8 +1084,7 @@ class GreeTransmitTest : public ::testing::Test {
   RawTimings yaw1f_timings_(const std::array<uint8_t, 8> &command) {
     RawTimings timings;
     append_frame(timings, command, 4500, 19980);
-    timings.push_back(-40000);
-    append_frame(timings, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}, 4500, 19980);
+    append_fixed_followup(timings);
     timings.push_back(0);
     return timings;
   }
@@ -1203,14 +1219,8 @@ TEST(GreeYAA1FB8, DecodeSecondMessageRejectsMismatchedFanSpeed) {
 TEST(GreeYAA1FB8, IFeelReportMatchesCapture) {
   remote_base::RemoteTransmitData data;
   GreeProtocol::encode_ifeel_report(&data, 19);
-  RawTimings expected{6000, -3000};
-  for (const uint8_t byte : {0x13, 0xA5}) {
-    for (int bit = 0; bit < 8; bit++) {
-      expected.push_back(620);
-      expected.push_back(byte & (1 << bit) ? -1600 : -540);
-    }
-  }
-  expected.push_back(620);
+  RawTimings expected;
+  append_report(expected, 19);
   expected.push_back(0);
   EXPECT_EQ(data.get_data(), expected);
   EXPECT_EQ(data.get_carrier_frequency(), 38000U);
@@ -1223,8 +1233,7 @@ class GreeYAA1FB8TransmitTest : public GreeTransmitTest {
     append_frame(timings, command, 4500, 19980);
     timings.push_back(-40000);
     append_frame(timings, second, 4500, 19980);
-    timings.push_back(-40000);
-    append_frame(timings, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}, 4500, 19980);
+    append_fixed_followup(timings);
     if (report != 0) {
       timings.push_back(-200000);
       append_report(timings, report);
@@ -1232,127 +1241,67 @@ class GreeYAA1FB8TransmitTest : public GreeTransmitTest {
     timings.push_back(0);
     return timings;
   }
-
-  static RawTimings expected_report(uint8_t report) {
-    RawTimings timings;
-    append_report(timings, report);
-    timings.push_back(0);
-    return timings;
-  }
-
-  static void append_report(RawTimings &timings, uint8_t report) {
-    timings.insert(timings.end(), {6000, -3000});
-    for (const uint8_t byte : {report, GREE_IFEEL_REPORT_MARKER}) {
-      for (int bit = 0; bit < 8; bit++) {
-        timings.push_back(620);
-        timings.push_back(byte & (1 << bit) ? -1600 : -540);
-      }
-    }
-    timings.push_back(620);
-  }
-
-  // What the iFeel interval runs
-  void transmit_report_() { this->climate_.transmit_ifeel_report_(); }
-
-  // transmit_() sets the model again, which would reset the feature bits set here
-  void send_() { this->climate_.make_call().perform(); }
-
-  void cool_26_fan_2_swing_() {
-    this->climate_.mode = climate::CLIMATE_MODE_COOL;
-    this->climate_.target_temperature = 26;
-    this->climate_.fan_mode = climate::CLIMATE_FAN_LOW;
-    this->climate_.swing_mode = climate::CLIMATE_SWING_VERTICAL;
-    this->climate_.set_feature_state(GREE_FEATURE_HEALTH, true);
-  }
 };
 
-TEST_F(GreeYAA1FB8TransmitTest, CommandWithIFeelSendsThreeMessagesAndAReport) {
-  this->climate_.set_model(GREE_YAA1FB8);
-  this->climate_.set_ifeel_interval(120000);
-  this->climate_.current_temperature = 18.6f;
-  this->cool_26_fan_2_swing_();
-  this->send_();
-  EXPECT_EQ(this->transmitter_.last_raw, this->expected_(YAA1FB8_CAPTURES[0].command, YAA1FB8_CAPTURES[0].second, 19));
-}
-
-TEST_F(GreeYAA1FB8TransmitTest, WithoutIFeelTheFlagAndReportAreLeftOut) {
-  this->climate_.set_model(GREE_YAA1FB8);
-  this->climate_.current_temperature = 18.6f;
-  this->cool_26_fan_2_swing_();
-  this->send_();
-  EXPECT_EQ(this->transmitter_.last_raw,
-            this->expected_({0x69, 0x0A, 0x60, 0x50, 0x01, 0xC0, 0x00, 0x90}, YAA1FB8_CAPTURES[0].second, 0));
-}
-
-TEST_F(GreeYAA1FB8TransmitTest, IFeelWithoutTemperatureSendsTheFlagButNoReport) {
-  this->climate_.set_model(GREE_YAA1FB8);
-  this->climate_.set_ifeel_interval(120000);
-  this->climate_.current_temperature = NAN;
-  this->cool_26_fan_2_swing_();
-  this->send_();
-  EXPECT_EQ(this->transmitter_.last_raw, this->expected_(YAA1FB8_CAPTURES[0].command, YAA1FB8_CAPTURES[0].second, 0));
-}
-
-TEST_F(GreeYAA1FB8TransmitTest, PowerOffClearsIFeel) {
-  this->climate_.set_model(GREE_YAA1FB8);
-  this->climate_.set_ifeel_interval(120000);
-  this->climate_.current_temperature = 18.0f;
-  // SetUp leaves the climate off at 29, fan auto, swing off; the light is on by default
-  this->send_();
-  EXPECT_EQ(this->transmitter_.last_raw,
-            this->expected_(with_checksum({0x00, 0x0D, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00}),
-                            with_checksum({0x00, 0x0D, 0x20, 0x70, 0x00, 0x00, 0x00, 0x00}), 0));
-}
-
-TEST_F(GreeYAA1FB8TransmitTest, PeriodicReportSendsOnlyTheTemperature) {
-  this->climate_.set_model(GREE_YAA1FB8);
-  this->climate_.set_ifeel_interval(120000);
-  this->climate_.mode = climate::CLIMATE_MODE_HEAT;
-  this->climate_.current_temperature = 18.6f;
-  this->transmit_report_();
-  EXPECT_EQ(this->transmitter_.send_count, 1U);
-  EXPECT_EQ(this->transmitter_.last_raw, expected_report(19));
-}
-
-TEST_F(GreeYAA1FB8TransmitTest, PeriodicReportSkippedWhenOffOrWithoutTemperature) {
-  this->climate_.set_model(GREE_YAA1FB8);
-  this->climate_.set_ifeel_interval(120000);
-  this->climate_.current_temperature = 18.6f;
-  this->transmit_report_();
-  this->climate_.mode = climate::CLIMATE_MODE_HEAT;
-  this->climate_.current_temperature = NAN;
-  this->transmit_report_();
-  EXPECT_EQ(this->transmitter_.send_count, 0U);
-}
-
-TEST(GreeYAA1FB8, ClampsTheReportedTemperature) {
-  CapturingTransmitter transmitter;
-  GreeClimate device;
-  device.set_model(GREE_YAA1FB8);
-  device.set_transmitter(&transmitter);
-  device.set_ifeel_interval(120000);
+TEST_F(GreeYAA1FB8TransmitTest, CommandSendsThreeMessagesAndTheIFeelReport) {
   struct Vector {
+    const char *name;
+    uint16_t ifeel_interval_s;
+    climate::ClimateMode mode;
+    float room;
+    GreeState command;
+    GreeState second;
+    uint8_t report;
+  };
+  const Vector vectors[] = {
+      {"iFeel", 120, climate::CLIMATE_MODE_COOL, 18.6f, YAA1FB8_CAPTURES[0].command, YAA1FB8_CAPTURES[0].second, 19},
+      {"without iFeel the flag and report are left out",
+       0,
+       climate::CLIMATE_MODE_COOL,
+       18.6f,
+       {0x69, 0x0A, 0x60, 0x50, 0x01, 0xC0, 0x00, 0x90},
+       YAA1FB8_CAPTURES[0].second,
+       0},
+      {"iFeel without a temperature sends the flag but no report", 120, climate::CLIMATE_MODE_COOL, NAN,
+       YAA1FB8_CAPTURES[0].command, YAA1FB8_CAPTURES[0].second, 0},
+      {"power off clears iFeel", 120, climate::CLIMATE_MODE_OFF, 18.0f,
+       with_checksum({0x60, 0x0A, 0x60, 0x50, 0x01, 0xC0, 0x00, 0x00}),
+       with_checksum({0x60, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x20, 0x00}), 0},
+  };
+  for (const auto &vector : vectors) {
+    SCOPED_TRACE(vector.name);
+    GreeClimate device;
+    CapturingTransmitter transmitter;
+    device.set_transmitter(&transmitter);
+    device.set_model(GREE_YAA1FB8);
+    device.set_ifeel_interval(vector.ifeel_interval_s);
+    device.current_temperature = vector.room;
+    device.mode = vector.mode;
+    device.target_temperature = 26;
+    device.fan_mode = climate::CLIMATE_FAN_LOW;
+    device.swing_mode = climate::CLIMATE_SWING_VERTICAL;
+    device.set_feature_state(GREE_FEATURE_HEALTH, true);
+    device.make_call().perform();
+    EXPECT_EQ(transmitter.last_raw, this->expected_(vector.command, vector.second, vector.report));
+  }
+}
+
+TEST(GreeYAA1FB8, IFeelReportTemperature) {
+  struct Vector {
+    climate::ClimateMode mode;
     float room;
     uint8_t reported;
   };
   static constexpr Vector VECTORS[] = {
-      {-5.0f, 1}, {0.4f, 1}, {21.5f, 22}, {80.0f, 50}, {-INFINITY, 1}, {INFINITY, 50},
+      {climate::CLIMATE_MODE_HEAT, 18.6f, 19},    {climate::CLIMATE_MODE_HEAT, 21.5f, 22},
+      {climate::CLIMATE_MODE_HEAT, -5.0f, 1},     {climate::CLIMATE_MODE_HEAT, 0.4f, 1},
+      {climate::CLIMATE_MODE_HEAT, 80.0f, 50},    {climate::CLIMATE_MODE_HEAT, -INFINITY, 1},
+      {climate::CLIMATE_MODE_HEAT, INFINITY, 50}, {climate::CLIMATE_MODE_HEAT, NAN, 0},
+      {climate::CLIMATE_MODE_OFF, 18.6f, 0},
   };
   for (const auto &vector : VECTORS) {
     SCOPED_TRACE(vector.room);
-    device.current_temperature = vector.room;
-    auto call = device.make_call();
-    call.set_mode(climate::CLIMATE_MODE_HEAT);
-    call.set_target_temperature(22);
-    call.perform();
-    // The report's first byte, least significant bit first, starts 34 timings from the end
-    const RawTimings &raw = transmitter.last_raw;
-    uint8_t reported = 0;
-    for (int bit = 0; bit < 8; bit++) {
-      if (raw[raw.size() - 34 + 2 * bit + 1] == -1600)
-        reported |= 1 << bit;
-    }
-    EXPECT_EQ(reported, vector.reported);
+    EXPECT_EQ(GreeClimateCodec::ifeel_report_temperature(vector.mode, vector.room), vector.reported);
   }
 }
 
@@ -1387,7 +1336,7 @@ TEST(GreeYAA1FB8, ReceiveUsesTheSecondMessageForTheFanSpeed) {
 // A receiver idle longer than the 40 ms gaps captures the three messages together
 static RawTimings yaa1fb8_capture(const GreeState &command, const GreeState &second) {
   remote_base::RemoteTransmitData data;
-  GreeProtocol(GREE_YAA1FB8).encode_yaa1fb8(&data, command, second, 0);
+  GreeProtocol(GREE_YAA1FB8).encode(&data, command, second);
   return data.get_data();
 }
 

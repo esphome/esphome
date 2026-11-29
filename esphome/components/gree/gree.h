@@ -10,12 +10,6 @@
 
 namespace esphome::gree {
 
-#ifdef USE_GREE_IFEEL
-namespace testing {
-class GreeYAA1FB8TransmitTest;
-}
-#endif
-
 // Values for GREE IR Controllers
 // Temperature
 static constexpr uint8_t GREE_TEMP_MIN = 16;  // Celsius
@@ -164,19 +158,19 @@ class GreeProtocol {
  public:
   explicit GreeProtocol(Model model) : model_(model) {}
 
-  void encode(remote_base::RemoteTransmitData *data, const GreeState &state) const;
+  /// Write a command and the messages the model sends after it. YAA1FB8 only: second is its second message, and
+  /// an iFeel report follows when ifeel_temperature is not 0.
+  void encode(remote_base::RemoteTransmitData *data, const GreeState &state, const GreeState &second = {},
+              uint8_t ifeel_temperature = 0) const;
 #ifdef USE_GREE_YAA1FB8
-  /// Write the YAA1FB8 command, its second message and the fixed third one. An iFeel report follows when
-  /// ifeel_temperature is not 0.
-  void encode_yaa1fb8(remote_base::RemoteTransmitData *data, const GreeState &state, const GreeState &second,
-                      uint8_t ifeel_temperature) const;
   /// Write an iFeel report on its own, as the remote sends it between commands.
   static void encode_ifeel_report(remote_base::RemoteTransmitData *data, uint8_t temperature);
 #endif
 #ifdef USE_GREE_RECEIVER
-  /// Read a command. A YAA1FB8 capture can also hold the second and third messages; the second is then copied to
-  /// yaa1fb8_second when it is not null.
-  optional<GreeState> decode(remote_base::RemoteReceiveData data, GreeState *yaa1fb8_second = nullptr) const;
+  /// Read a command. A YAA1FB8 capture can also hold the second and third messages; the exact fan speed from the
+  /// second is then stored in exact_fan when it is not null.
+  optional<GreeState> decode(remote_base::RemoteReceiveData data,
+                             optional<climate::ClimateFanMode> *exact_fan = nullptr) const;
 #endif
 
   static uint8_t calculate_checksum(const GreeState &state);
@@ -194,6 +188,11 @@ class GreeClimateCodec {
 #ifdef USE_GREE_YAA1FB8
   /// The YAA1FB8 second message: bytes 0 to 2 of the command, and the fan speed in all five steps.
   static GreeState encode_yaa1fb8_second(const GreeState &state, climate::ClimateFanMode fan_mode);
+#endif
+#ifdef USE_GREE_IFEEL
+  /// The room temperature for an iFeel report, or 0 when there is nothing to send: the unit is off or the
+  /// temperature is unknown.
+  static uint8_t ifeel_report_temperature(climate::ClimateMode mode, float room_temperature);
 #endif
 #ifdef USE_GREE_RECEIVER
   /// Decode a frame whose checksum the protocol layer already checked.
@@ -229,7 +228,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 #ifdef USE_GREE_IFEEL
   void dump_config() override;
-  void set_ifeel_interval(uint32_t interval_ms) { this->ifeel_interval_ms_ = interval_ms; }
+  void set_ifeel_interval(uint16_t interval_s) { this->ifeel_interval_s_ = interval_s; }
 #endif
   void set_model(Model model);
 #ifdef USE_GREE_FAHRENHEIT
@@ -259,17 +258,15 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 
 #ifdef USE_GREE_IFEEL
-  // clang-tidy compiles the host tests without USE_HOST, so the friend is unconditional
-  friend class testing::GreeYAA1FB8TransmitTest;
-  /// The room temperature to report, or 0 when there is none. Logs the value, or a warning for 0.
-  uint8_t ifeel_report_temperature_() const;
   void transmit_ifeel_report_();
-
-  // 0 when this climate does not use iFeel
-  uint32_t ifeel_interval_ms_{0};
 #endif
+
   Model model_{};
   uint8_t feature_bits_{0};
+#ifdef USE_GREE_IFEEL
+  // 0 when this climate does not use iFeel
+  uint16_t ifeel_interval_s_{0};
+#endif
 #ifdef USE_GREE_FAHRENHEIT
   bool use_fahrenheit_{false};
 #endif

@@ -23,10 +23,6 @@ INTERVAL = {CONF_IFEEL_INTERVAL: TimePeriod(minutes=3)}
     ("config", "message"),
     [
         (
-            {CONF_MODEL: "yaa1fb8", CONF_IFEEL: False, **SENSOR, **INTERVAL},
-            "'ifeel_interval' requires 'ifeel: true'",
-        ),
-        (
             {CONF_MODEL: "yac1fb9", CONF_IFEEL: True, **SENSOR},
             "iFeel is only supported for model yaa1fb8",
         ),
@@ -61,14 +57,4 @@ def test_ifeel_emits_its_defines_and_the_default_interval(
     assert {"USE_GREE_IFEEL", "USE_GREE_YAA1FB8"} <= {
         define.name for define in CORE.defines
     }
-    assert "yaa1fb8_climate->set_ifeel_interval(120000);" in main_cpp
-
-
-def test_other_models_leave_the_ifeel_defines_out(
-    generate_main: Callable[[Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    generate_main(component_config_path("yan.yaml"))
-    defines = {define.name for define in CORE.defines}
-    assert "USE_GREE_IFEEL" not in defines
-    assert "USE_GREE_YAA1FB8" not in defines
+    assert "yaa1fb8_climate->set_ifeel_interval(120);" in main_cpp

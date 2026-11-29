@@ -29,23 +29,13 @@ MODELS = Model.options(
 CONF_IFEEL = "ifeel"
 CONF_IFEEL_INTERVAL = "ifeel_interval"
 
-# Models whose iFeel frames were captured from a real remote
-IFEEL_MODELS = frozenset({"yaa1fb8"})
-
 
 def _validate_ifeel(config: ConfigType) -> ConfigType:
     if not config[CONF_IFEEL]:
-        if CONF_IFEEL_INTERVAL in config:
-            raise cv.Invalid(
-                f"'{CONF_IFEEL_INTERVAL}' requires '{CONF_IFEEL}: true'",
-                path=[CONF_IFEEL_INTERVAL],
-            )
         return config
-    if config[CONF_MODEL] not in IFEEL_MODELS:
-        raise cv.Invalid(
-            "iFeel is only supported for model " + ", ".join(sorted(IFEEL_MODELS)),
-            path=[CONF_IFEEL],
-        )
+    # The only model whose iFeel frames were captured from a real remote
+    if config[CONF_MODEL] != "yaa1fb8":
+        raise cv.Invalid("iFeel is only supported for model yaa1fb8", path=[CONF_IFEEL])
     if CONF_SENSOR not in config:
         raise cv.Invalid(
             f"'{CONF_IFEEL}' requires '{CONF_SENSOR}', whose temperature it reports",
@@ -61,8 +51,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_USE_FAHRENHEIT, default=False): cv.boolean,
             cv.Optional(CONF_IFEEL, default=False): cv.boolean,
             # The unit goes back to its own sensor after about 10 minutes without a report
-            cv.Optional(CONF_IFEEL_INTERVAL): cv.All(
-                cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_IFEEL_INTERVAL, default="2min"): cv.All(
+                cv.positive_time_period_seconds,
                 cv.Range(min=cv.TimePeriod(seconds=30), max=cv.TimePeriod(minutes=9)),
             ),
         }
@@ -83,7 +73,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_GREE_YAA1FB8")
     if config[CONF_IFEEL]:
         cg.add_define("USE_GREE_IFEEL")
-        interval = config.get(CONF_IFEEL_INTERVAL, cv.TimePeriod(minutes=2))
-        cg.add(var.set_ifeel_interval(interval.total_milliseconds))
+        cg.add(var.set_ifeel_interval(config[CONF_IFEEL_INTERVAL].total_seconds))
     if remote_base.CONF_RECEIVER_ID in config:
         cg.add_define("USE_GREE_RECEIVER")
