@@ -100,8 +100,8 @@ class ZephyrData(TypedDict):
     variant_resolved: NotRequired["ZephyrVariantResolved"]
     # The devicetree caches (dts_lookup); "" = not looked for, None = no preprocessor
     cpp_path: NotRequired[str | None]
-    # Board folder -> the preprocessor's include folders
-    dts_include_paths: NotRequired[dict[str, list[str]]]
+    # Board folder -> its DTS roots, in pre_dt.cmake's order
+    dts_roots: NotRequired[dict[str, list[Path]]]
 
 
 def zephyr_set_core_data(config: ConfigType) -> None:

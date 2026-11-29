@@ -8,11 +8,7 @@ from typing import Any
 import pytest
 
 from esphome.components.zephyr import dts_lookup, framework
-from esphome.components.zephyr.const import (
-    KEY_CPP_PATH,
-    KEY_DTS_INCLUDE_PATHS,
-    KEY_ZEPHYR,
-)
+from esphome.components.zephyr.const import KEY_CPP_PATH, KEY_DTS_ROOTS, KEY_ZEPHYR
 from esphome.components.zephyr.dts_lookup import (
     _arch_names,
     _cpp_candidate_works,
@@ -29,7 +25,7 @@ from esphome.core import CORE
 @pytest.fixture(autouse=True)
 def zephyr_data() -> None:
     """The caches as set_variant_core_data leaves them."""
-    CORE.data[KEY_ZEPHYR] = {KEY_CPP_PATH: "", KEY_DTS_INCLUDE_PATHS: {}}
+    CORE.data[KEY_ZEPHYR] = {KEY_CPP_PATH: "", KEY_DTS_ROOTS: {}}
 
 
 def _completed(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProcess:
@@ -339,9 +335,12 @@ def test_get_dts_include_paths_in_zephyrs_order(
         ),
     ]
     assert _get_dts_include_paths(zephyr_base, board_dir) == expected
-    # Once per board folder and build
+    # The roots are found once per board folder and build
     assert _get_dts_include_paths(zephyr_base, board_dir) == expected
     assert calls == [zephyr_base]
+    assert CORE.data[KEY_ZEPHYR][KEY_DTS_ROOTS] == {
+        str(board_dir): [hal, board_dir, zephyr_base]
+    }
 
 
 def test_get_dts_include_paths_per_board_folder(

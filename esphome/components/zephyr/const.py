@@ -16,7 +16,7 @@ KEY_BOARD: Final = "board"
 KEY_SYSBUILD: Final = "sysbuild"
 KEY_VARIANT_RESOLVED: Final = "variant_resolved"
 KEY_CPP_PATH: Final = "cpp_path"
-KEY_DTS_INCLUDE_PATHS: Final = "dts_include_paths"
+KEY_DTS_ROOTS: Final = "dts_roots"
 
 # `framework: version: recommended`, the same as leaving `version:` out
 VERSION_RECOMMENDED: Final = "recommended"

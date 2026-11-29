@@ -18,11 +18,7 @@ from esphome.components.zephyr import (
     zephyr_variant_family_name,
     zephyr_variant_name,
 )
-from esphome.components.zephyr.const import (
-    KEY_BOOTLOADER,
-    KEY_CPP_PATH,
-    KEY_DTS_INCLUDE_PATHS,
-)
+from esphome.components.zephyr.const import KEY_BOOTLOADER, KEY_CPP_PATH, KEY_DTS_ROOTS
 from esphome.components.zephyr.framework_helpers import FrameworkSource
 from esphome.components.zephyr.variants import (
     ZEPHYR_MAINLINE,
@@ -177,7 +173,7 @@ def test_set_variant_core_data(
     assert CORE.data["zephyr"][CONF_BOARD] == "chip1_dk"
     assert CORE.data["zephyr"][KEY_BOOTLOADER] == "mcuboot"
     assert CORE.data["zephyr"][KEY_CPP_PATH] == ""
-    assert CORE.data["zephyr"][KEY_DTS_INCLUDE_PATHS] == {}
+    assert CORE.data["zephyr"][KEY_DTS_ROOTS] == {}
     assert CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] == "zephyr"
     assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
 

@@ -12,7 +12,7 @@ import yaml
 from esphome.core import CORE
 from esphome.framework_helpers import get_python_env_executable_path
 
-from .const import KEY_CPP_PATH, KEY_DTS_INCLUDE_PATHS, KEY_ZEPHYR
+from .const import KEY_CPP_PATH, KEY_DTS_ROOTS, KEY_ZEPHYR
 from .framework import _get_python_env_path
 
 # A line of zephyr_module.py's settings file, read as zephyr_module.cmake reads it
@@ -146,14 +146,23 @@ def _arch_names(zephyr_base: Path) -> list[str]:
     return names[::-1]
 
 
-def _get_dts_include_paths(zephyr_base: Path, board_dir: Path) -> list[str]:
-    """The preprocessor's include folders as Zephyr's pre_dt.cmake finds them, once
-    per board and build: from each DTS root, the module ones, the board folder, then
-    zephyr/. ESPHome's build folder and its library modules add none."""
-    cache = CORE.data[KEY_ZEPHYR][KEY_DTS_INCLUDE_PATHS]
-    if (key := str(board_dir)) in cache:
-        return cache[key]
+def _dts_roots(zephyr_base: Path, board_dir: Path) -> list[Path]:
+    """The DTS roots as Zephyr's pre_dt.cmake orders them, once per board and build:
+    the module ones, the board folder, then zephyr/. ESPHome's build folder and its
+    library modules add none."""
+    cache = CORE.data[KEY_ZEPHYR][KEY_DTS_ROOTS]
+    if (key := str(board_dir)) not in cache:
+        roots: list[Path] = []
+        for root in [*_module_dts_roots(zephyr_base), board_dir, zephyr_base]:
+            if (real := root.resolve()) not in roots:
+                roots.append(real)
+        cache[key] = roots
+    return cache[key]
 
+
+def _get_dts_include_paths(zephyr_base: Path, board_dir: Path) -> list[str]:
+    """The preprocessor's include folders under each DTS root, as pre_dt.cmake finds
+    them."""
     subpaths = [
         "include",
         "include/zephyr",
@@ -162,15 +171,9 @@ def _get_dts_include_paths(zephyr_base: Path, board_dir: Path) -> list[str]:
         *(f"dts/{arch}" for arch in _arch_names(zephyr_base)),
         "dts",
     ]
-    roots: list[Path] = []
-    for root in [*_module_dts_roots(zephyr_base), board_dir, zephyr_base]:
-        if (real := root.resolve()) not in roots:
-            roots.append(real)
-    paths = [
+    return [
         str(full)
-        for root in roots
+        for root in _dts_roots(zephyr_base, board_dir)
         for sub in subpaths
         if (full := (root / sub).resolve()).exists()
     ]
-    cache[key] = paths
-    return paths

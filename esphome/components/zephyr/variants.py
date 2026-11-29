@@ -25,7 +25,7 @@ from . import zephyr_data, zephyr_set_core_data
 from .const import (
     KEY_BOOTLOADER,
     KEY_CPP_PATH,
-    KEY_DTS_INCLUDE_PATHS,
+    KEY_DTS_ROOTS,
     KEY_VARIANT_RESOLVED,
     KEY_ZEPHYR,
     VERSION_RECOMMENDED,
@@ -190,6 +190,6 @@ def set_variant_core_data(
     zephyr_data()[KEY_VARIANT_RESOLVED] = resolved
     # The devicetree caches, filled as code generation reads the board
     zephyr_data()[KEY_CPP_PATH] = ""
-    zephyr_data()[KEY_DTS_INCLUDE_PATHS] = {}
+    zephyr_data()[KEY_DTS_ROOTS] = {}
     CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] = KEY_ZEPHYR
     CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] = resolved.version
