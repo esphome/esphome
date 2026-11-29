@@ -1,7 +1,7 @@
 #pragma once
 
 // Fast socket monitoring for ESP32 and LibreTiny (LwIP >= 2.1.3)
-// Replaces lwip_select() with direct rcvevent reads and FreeRTOS task notifications.
+// Replaces lwip_select() with direct rcvevent/sendevent reads and FreeRTOS task notifications.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -15,6 +15,8 @@ struct lwip_sock;
 // Verified at compile time in lwip_fast_select.c via _Static_assert.
 // Anonymous enum for a compile-time constant that works in both C and C++.
 enum { ESPHOME_LWIP_SOCK_RCVEVENT_OFFSET = 8 };
+// Byte offset of sendevent (u16_t) within struct lwip_sock, checked the same way.
+enum { ESPHOME_LWIP_SOCK_SENDEVENT_OFFSET = 10 };
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,6 +44,19 @@ static inline bool esphome_lwip_socket_has_data(struct lwip_sock *sock) {
   return *(int16_t *) ((char *) sock + (int) ESPHOME_LWIP_SOCK_RCVEVENT_OFFSET) > 0;
 #else
   return *(volatile int16_t *) ((char *) sock + (int) ESPHOME_LWIP_SOCK_RCVEVENT_OFFSET) > 0;
+#endif
+}
+
+/// Check if a cached LwIP socket can take more data (sendevent, the test lwip_select() uses).
+/// sendevent is a level lwIP re-sets on each ACK, so polling needs no notification; same caller
+/// rules as esphome_lwip_socket_has_data(). The socket may belong to another task (esp-mqtt's): the
+/// slot is in lwIP's static table, so a read after that task closed it is safe but only a hint, and
+/// a reused slot can report writable once, costing at most one send that blocks.
+static inline bool esphome_lwip_socket_writable(struct lwip_sock *sock) {
+#ifdef ESPHOME_THREAD_MULTI_ATOMICS
+  return *(uint16_t *) ((char *) sock + (int) ESPHOME_LWIP_SOCK_SENDEVENT_OFFSET) != 0;
+#else
+  return *(volatile uint16_t *) ((char *) sock + (int) ESPHOME_LWIP_SOCK_SENDEVENT_OFFSET) != 0;
 #endif
 }
 
