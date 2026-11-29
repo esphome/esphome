@@ -182,34 +182,31 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
 #endif
     };
     // One body per Ts, shared with the sends that do not wait for a response
-    if (!send_homeassistant_fields_with(
-            [](HomeassistantActionRequest &resp, void *context) { (*static_cast<decltype(prepare) *>(context))(resp); },
-            &prepare, this->parent_, false, this->fields_, this->data_count_, this->data_template_count_,
-            this->variables_count_, x...)) {
-      // Dropped: no response will come
-      this->error_trigger_.trigger("Not sent", x...);
-      return;
-    }
+    const bool sent = send_homeassistant_fields_with(
+        [](HomeassistantActionRequest &resp, void *context) { (*static_cast<decltype(prepare) *>(context))(resp); },
+        &prepare, this->parent_, false, this->fields_, this->data_count_, this->data_template_count_,
+        this->variables_count_, x...);
 
     auto captured_args = std::make_tuple(x...);
-    this->parent_->register_action_response_callback(call_id, [this, captured_args](const ActionResponse &response) {
-      std::apply(
-          [this, &response](auto &&...args) {
-            if (response.is_success()) {
+    this->parent_->register_action_response_callback(
+        call_id, sent, [this, captured_args](const ActionResponse &response) {
+          std::apply(
+              [this, &response](auto &&...args) {
+                if (response.is_success()) {
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-              if (this->wants_response_) {
-                this->success_trigger_with_response_.trigger(response.get_json(), args...);
-              } else
+                  if (this->wants_response_) {
+                    this->success_trigger_with_response_.trigger(response.get_json(), args...);
+                  } else
 #endif
-              {
-                this->success_trigger_.trigger(args...);
-              }
-            } else {
-              this->error_trigger_.trigger(response.get_error_message(), args...);
-            }
-          },
-          captured_args);
-    });
+                  {
+                    this->success_trigger_.trigger(args...);
+                  }
+                } else {
+                  this->error_trigger_.trigger(response.get_error_message(), args...);
+                }
+              },
+              captured_args);
+        });
   }
 
  protected:

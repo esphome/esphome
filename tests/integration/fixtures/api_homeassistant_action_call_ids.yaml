@@ -17,6 +17,18 @@ api:
               args: [error.c_str()]
   on_client_disconnected:
     - logger.log: "Client disconnected"
+  actions:
+    # Its argument types differ from the button action, so on dev it counted ids on its own
+    - action: send_tagged_action
+      variables:
+        tag: string
+      then:
+        - homeassistant.action:
+            action: test.tagged_action
+            on_success:
+              - logger.log:
+                  format: "Tagged action succeeded: %s"
+                  args: [tag.c_str()]
 
 logger:
   level: DEBUG

@@ -295,14 +295,9 @@ void APIServer::remove_client_(uint8_t client_index) {
   bool has_subscriber = false;
   for (auto &other : this->active_clients())
     has_subscriber |= other->flags_.service_call_subscription;
-  if (!has_subscriber && !this->action_response_callbacks_.empty()) {
-    // Moved out first: an on_error automation may start another action
-    auto pending = std::move(this->action_response_callbacks_);
-    this->action_response_callbacks_.clear();
-    const ActionResponse response(false, StringRef("Disconnected"));
-    for (auto &item : pending)
-      item.callback(response);
-  }
+  // An on_error that starts another action adds a call that is dropped and removed at once
+  while (!has_subscriber && !this->action_response_callbacks_.empty())
+    this->fail_action_response_(this->action_response_callbacks_.front().call_id, StringRef("Disconnected"));
 #endif
 
   // Last client disconnected - set warning and start tracking for reboot timeout
@@ -494,8 +489,18 @@ bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
   return has_subscriber;
 }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-void APIServer::register_action_response_callback(uint32_t call_id, ActionResponseCallback callback) {
+void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
   this->action_response_callbacks_.push_back({call_id, std::move(callback)});
+  if (!sent)
+    this->fail_action_response_(call_id, StringRef("Not sent"));
+}
+
+void APIServer::fail_action_response_(uint32_t call_id, StringRef error_message) {
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
+  this->handle_action_response(call_id, false, error_message, nullptr, 0);
+#else
+  this->handle_action_response(call_id, false, error_message);
+#endif
 }
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON

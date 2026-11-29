@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import asyncio
 
-from aioesphomeapi import APIClient, ButtonInfo, HomeassistantServiceCall
+from aioesphomeapi import APIClient, ButtonInfo, HomeassistantServiceCall, UserService
 import pytest
 
 from .log_utils import LineWaiter
-from .state_utils import require_only_entity
+from .state_utils import require_only_entity, require_service
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
 CONNECTED_DROPPED = (
@@ -25,17 +25,28 @@ CONNECTED_FAILED = "Connected action failed: Not sent"
 BUTTON_OK = "Button action succeeded"
 
 
-async def _subscribe(client: APIClient) -> tuple[asyncio.Queue[int], int]:
-    """Subscribe to actions; return a queue of button call ids and the button key."""
-    calls: asyncio.Queue[int] = asyncio.Queue()
+async def _subscribe(
+    client: APIClient,
+) -> tuple[asyncio.Queue[tuple[str, int]], int, UserService]:
+    """Subscribe to actions; return a queue of (action, call id), the button key and the user action."""
+    calls: asyncio.Queue[tuple[str, int]] = asyncio.Queue()
 
     def on_service_call(call: HomeassistantServiceCall) -> None:
-        if call.service == "test.button_action":
-            calls.put_nowait(call.call_id)
+        calls.put_nowait((call.service, call.call_id))
 
     client.subscribe_service_calls(on_service_call)
-    entities, _ = await client.list_entities_services()
-    return calls, require_only_entity(entities, ButtonInfo).key
+    entities, services = await client.list_entities_services()
+    return (
+        calls,
+        require_only_entity(entities, ButtonInfo).key,
+        require_service(services, "send_tagged_action"),
+    )
+
+
+async def _next_call(calls: asyncio.Queue[tuple[str, int]], service: str) -> int:
+    name, call_id = await asyncio.wait_for(calls.get(), timeout=5.0)
+    assert name == service
+    return call_id
 
 
 @pytest.mark.asyncio
@@ -51,18 +62,26 @@ async def test_api_homeassistant_action_call_ids(
         async with api_client_connected() as client:
             await waiter.wait_for(CONNECTED_DROPPED, timeout=5.0)
             await waiter.wait_for(CONNECTED_FAILED, timeout=5.0)
-            calls, button_key = await _subscribe(client)
+            calls, button_key, tagged = await _subscribe(client)
 
-            # The dropped connect action must not own the button call's id
-            client.button_command(button_key)
-            call_id = await asyncio.wait_for(calls.get(), timeout=5.0)
-            client.send_homeassistant_action_response(call_id=call_id, success=True)
-            await waiter.wait_for(BUTTON_OK, timeout=5.0)
+            # Two actions with different argument types, both pending, answered in reverse order
+            ids: list[int] = []
+            for tag in ("a", "b"):
+                await client.execute_service(tagged, {"tag": tag})
+                ids.append(await _next_call(calls, "test.tagged_action"))
+                client.button_command(button_key)
+                ids.append(await _next_call(calls, "test.button_action"))
+            assert len(set(ids)) == len(ids)
+            for call_id in reversed(ids):
+                client.send_homeassistant_action_response(call_id=call_id, success=True)
+            await waiter.wait_count(BUTTON_OK, 2, timeout=5.0)
+            await waiter.wait_for("Tagged action succeeded: a", timeout=5.0)
+            assert waiter.count("Tagged action succeeded: b") == 1
             assert waiter.count("Connected action") == 1  # only its on_error
 
             # Sent but never answered before the client goes away
             client.button_command(button_key)
-            unanswered_id = await asyncio.wait_for(calls.get(), timeout=5.0)
+            unanswered_id = await _next_call(calls, "test.button_action")
 
         await waiter.wait_for("Client disconnected", timeout=5.0)
         await waiter.wait_for("Button action failed: Disconnected", timeout=5.0)
@@ -70,20 +89,20 @@ async def test_api_homeassistant_action_call_ids(
         async with api_client_connected() as client:
             await waiter.wait_count(CONNECTED_DROPPED, 2, timeout=5.0)
             await waiter.wait_count(CONNECTED_FAILED, 2, timeout=5.0)
-            calls, button_key = await _subscribe(client)
+            calls, button_key, _ = await _subscribe(client)
 
             # The callback for the unanswered call was freed on disconnect
             client.send_homeassistant_action_response(
                 call_id=unanswered_id, success=True
             )
             client.button_command(button_key)
-            call_id = await asyncio.wait_for(calls.get(), timeout=5.0)
+            call_id = await _next_call(calls, "test.button_action")
             assert call_id != unanswered_id
             # Answered with an error so a stale success would show as a second line
             client.send_homeassistant_action_response(
                 call_id=call_id, success=False, error_message="failed"
             )
             await waiter.wait_for("Button action failed: failed", timeout=5.0)
-            assert waiter.count(BUTTON_OK) == 1
+            assert waiter.count(BUTTON_OK) == 2
             assert waiter.count("Button action failed") == 2
             assert waiter.count("Connected action") == 2
