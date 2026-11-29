@@ -17,13 +17,7 @@
 #include <esp_dmx.h>
 #include "driver/uart.h"
 
-#if __has_include(<rdm/responder.h>)
-#include <rdm/responder.h>
-#include "rdm/responder/include/utils.h"
-static constexpr bool ESPHOME_DMX_HAS_RDM = true;
-#else
 static constexpr bool ESPHOME_DMX_HAS_RDM = false;
-#endif
 
 #else
 #ifndef CLANG_TIDY
@@ -72,19 +66,6 @@ inline bool uart_is_driver_installed(dmx_port_t) { return false; }
 static constexpr bool ESPHOME_DMX_HAS_RDM = false;
 #endif
 
-// RDM fallback declarations when the responder library is unavailable.
-#if !__has_include(<rdm/responder.h>)
-using rdm_pid_t = uint16_t;
-
-inline bool rdm_send_response(dmx_port_t) { return false; }
-inline size_t rdm_get_dmx_start_address(dmx_port_t, uint16_t *addr) {
-  if (addr != nullptr)
-    *addr = 1;
-  return 0;
-}
-inline bool rdm_set_dmx_start_address(dmx_port_t, uint16_t) { return false; }
-#endif
-
 #ifndef DMX_STATIC_SENSOR_COUNT
 static constexpr size_t DMX_STATIC_SENSOR_COUNT = 0;
 #endif
@@ -110,19 +91,6 @@ struct DynamicChannelSensor {
   sensor::Sensor *sensor;
 };
 
-enum class RdmChannelType : uint8_t {
-  RDM_CHANNEL_TYPE_FIXED,
-  RDM_CHANNEL_TYPE_DYNAMIC,
-};
-
-// One entry for every registered RX sensor.
-// The RDM channel index is the entry's position in rdm_channels_ + 1.
-struct RdmChannel {
-  RdmChannelType type{RdmChannelType::RDM_CHANNEL_TYPE_FIXED};
-  uint16_t dmx_address{1};
-  number::Number *number_entity{nullptr};
-  sensor::Sensor *sensor_entity{nullptr};
-};
 
 class DMXComponent : public Component {
  public:
@@ -136,7 +104,6 @@ class DMXComponent : public Component {
   void set_uart_num(int num) { this->uart_num_ = num; }
   void set_mode(DMXMode mode) { this->mode_ = mode; }
   void set_tx_interval(uint32_t ms) { this->tx_interval_ms_ = ms; }
-  void set_rdm_enabled(bool enabled) { this->rdm_enabled_ = enabled; }
 
   // Received and transmitted universes are deliberately kept separate.
   uint8_t get_rx_channel(uint16_t channel) const;
@@ -156,39 +123,16 @@ class DMXComponent : public Component {
   SLOT_LIST_REQUIRES(DMX_STATIC_SENSOR_COUNT)
   void register_channel_sensor(uint16_t channel, sensor::Sensor *sens) {
     this->static_sensors_.push_back({channel, sens});
-
-    RdmChannel binding{};
-    binding.type = RdmChannelType::RDM_CHANNEL_TYPE_FIXED;
-    binding.dmx_address = channel;
-    binding.sensor_entity = sens;
-    this->rdm_channels_.push_back(binding);
   }
 
   SLOT_LIST_REQUIRES(DMX_DYNAMIC_SENSOR_COUNT)
   void register_dynamic_channel_sensor(number::Number *channel_number, sensor::Sensor *sens) {
-    this->dynamic_sensors_.push_back({channel_number, sens});
-
-    RdmChannel binding{};
-    binding.type = RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC;
-    binding.number_entity = channel_number;
-    binding.sensor_entity = sens;
-
-    if (channel_number != nullptr && channel_number->has_state()) {
-      const float state = channel_number->state;
-      if (std::isfinite(state) && state >= 1.0f && state <= 512.0f && std::floor(state) == state) {
-        binding.dmx_address = static_cast<uint16_t>(state);
-      }
-    }
-
-    this->rdm_channels_.push_back(binding);
+    this->dynamic_sensors_.push_back({channel_number, sens});  
   }
 
  protected:
   void publish_inputs_(size_t received_size);
   void send_universe_();
-  void setup_rdm_();
-  void sync_rdm_to_numbers_();
-  void sync_numbers_to_rdm_();
 
   int tx_pin_{-1};
   int rx_pin_{-1};
@@ -208,21 +152,6 @@ class DMXComponent : public Component {
 
   DMXMode mode_{DMXMode::DMX_MODE_RX};
   uint32_t tx_interval_ms_{25};
-
-  bool rdm_enabled_{true};
-
-  // Combined registry of fixed and dynamic RX sensor channels.
-  [[no_unique_address]] SlotList<RdmChannel, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT> rdm_channels_{};
-
-#if __has_include(<rdm/responder.h>)
-  // The RDM driver stores pointers to these definitions and descriptions.
-  // Keep both SlotLists alive for the lifetime of the component.
-  [[no_unique_address]] SlotList<std::array<char, 33>, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT>
-      rdm_descriptions_{};
-
-  [[no_unique_address]] SlotList<rdm_parameter_definition_t, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT>
-      rdm_definitions_{};
-#endif
 
   [[no_unique_address]] SlotList<StaticChannelSensor, DMX_STATIC_SENSOR_COUNT> static_sensors_;
   [[no_unique_address]] SlotList<DynamicChannelSensor, DMX_DYNAMIC_SENSOR_COUNT> dynamic_sensors_;
