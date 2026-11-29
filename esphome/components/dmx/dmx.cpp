@@ -440,6 +440,13 @@ void DMXComponent::send_universe_() {
     return;
   }
 
+  // temporary logging for tx writing lights
+  ESP_LOGI(TAG, "TX buffer: CH1-4 = %u,%u,%u,%u",
+         this->tx_data_[10],
+         this->tx_data_[11],
+         this->tx_data_[12],
+         this->tx_data_[13]);
+
   const size_t written = dmx_write(this->dmx_port_, this->tx_data_, DMX_PACKET_SIZE);
 
   if (written != DMX_PACKET_SIZE) {
@@ -603,6 +610,9 @@ void DMXLightOutput::write_state(light::LightState *state) {
       break;
     }
   }
+
+  // Temporary logging for lights
+  ESP_LOGI(TAG, "Light write: type=%u values=%u,%u,%u,%u", static_cast<unsigned>(this->light_type_), values[0], values[1], values[2], values[3]);
 
   this->parent_->enable_tx();
   this->parent_->set_slots(this->first_channel_, values, count);
