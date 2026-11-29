@@ -250,7 +250,7 @@ class APIServer final : public Component
     const APIConnectionPtr *begin() const { return this->begin_; }
     const APIConnectionPtr *end() const { return this->end_; }
   };
-  ActiveClientsView active_clients() const {
+  ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
 
