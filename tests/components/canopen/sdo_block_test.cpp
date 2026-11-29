@@ -400,7 +400,9 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   BlockClient client(hub, bus);
   // blksize 32: more segments than the other node's queue holds
   client.send({0xA0, 0x00, 0x31, 0, 32, 0, 0, 0});
-  ASSERT_EQ(client.reply()[0] & 0xF9, 0xC0);
+  auto r = client.reply();
+  ASSERT_EQ(r.size(), 8u);
+  ASSERT_EQ(r[0] & 0xF9, 0xC0);
   other.loop();  // the initiate response
   seen.clear();
   client.send({0xA3, 0, 0, 0, 0, 0, 0, 0});

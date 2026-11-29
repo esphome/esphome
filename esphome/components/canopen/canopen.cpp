@@ -260,8 +260,11 @@ void CANopenComponent::loop() {
     this->hold_flush_ = true;
     this->process_node_();
 #if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
-    // here only, not per received frame: one burst, and one time budget, per loop pass
+    // here only, not per received frame: one burst, and one time budget, per loop pass; an NMT command a send's
+    // callback issues waits for the next pass, as during processing
+    this->processing_ = true;
     this->send_upload_block_();
+    this->processing_ = false;
 #endif
     this->hold_flush_ = false;
   }
