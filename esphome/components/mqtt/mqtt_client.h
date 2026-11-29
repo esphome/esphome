@@ -309,7 +309,8 @@ class MQTTClientComponent final : public Component {
 
   /// Publish directly without creating MQTTMessage (avoids heap allocation for topic)
   bool publish(const char *topic, const char *payload, size_t payload_length, uint8_t qos = 0, bool retain = false);
-  /// publish(), telling a link too busy to send without blocking apart from a failure.
+  /// Like publish(), but returns SENT, BUSY (skipped because sending would block; try again later) or FAILED,
+  /// where publish() returns false for both BUSY and FAILED.
   MQTTPublishResult publish_result(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
                                    bool retain);
 
