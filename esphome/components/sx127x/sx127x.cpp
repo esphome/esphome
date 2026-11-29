@@ -12,6 +12,20 @@ namespace esphome::sx127x {
 ESPHOME_LOG_TAG(TAG, "sx127x");
 static const uint32_t FXOSC = 32000000u;
 static constexpr uint32_t TRANSMIT_TIMEOUT_MS = 4000;
+
+void SX127xListener::on_packet(std::span<const uint8_t> packet, float rssi, float snr) {
+  // Only reached by a listener that overrides the deprecated vector form
+  static bool warned = false;
+  if (!warned) {
+    warned = true;
+    ESP_LOGW(TAG, "A listener overrides the deprecated on_packet(const std::vector<uint8_t> &); override "
+                  "on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0");
+  }
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  this->on_packet(std::vector<uint8_t>(packet.begin(), packet.end()), rssi, snr);
+#pragma GCC diagnostic pop
+}
 static constexpr uint32_t MAX_TRANSMIT_TIMEOUT_MS = 262143;  // the same range as SX126x
 static constexpr uint32_t MODE_TIMEOUT_MS = 20;
 static constexpr uint32_t RECONFIGURE_INTERVAL_ID = 0;

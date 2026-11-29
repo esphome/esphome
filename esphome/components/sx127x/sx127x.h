@@ -5,6 +5,7 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include <array>
 #include <span>
 #include <vector>
@@ -67,7 +68,10 @@ enum class RadioState : uint8_t {
 class SX127xListener {
  public:
   // Called from loop(); the packet is only valid until this returns
-  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr) = 0;
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr);
+  // Listeners written for the vector signature keep compiling; the span form above forwards to it
+  ESPDEPRECATED("Override on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0", "2026.12.0")
+  virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
 };
 
 class SX127x final : public Component,

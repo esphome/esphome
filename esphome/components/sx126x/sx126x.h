@@ -5,8 +5,10 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "sx126x_reg.h"
 #include <array>
+#include <span>
 #include <vector>
 
 namespace esphome::sx126x {
@@ -16,7 +18,10 @@ class SX126xListener {
   // Called from loop(). The packet is borrowed until this returns; copy what you keep.
   // Listeners may send, change mode or configure. A send returns BUSY if another packet
   // is already waiting, which is then delivered by the next loop().
-  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr) = 0;
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr);
+  // Listeners written for the vector signature keep compiling; the span form above forwards to it
+  ESPDEPRECATED("Override on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0", "2026.12.0")
+  virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
 };
 
 class SX126x final : public Component {
