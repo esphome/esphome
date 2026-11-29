@@ -11,26 +11,11 @@
 namespace esphome::socket {
 
 void TcpListener::try_listen_(TcpClientLinkBase &link, uint8_t backlog) {
-  this->listen_ = socket_ip_loop_monitored(SOCK_STREAM, IPPROTO_TCP);
-  int err = errno;
+  this->listen_ = socket_ip_listen_tcp(link.port(), backlog, this->tag_);
   if (this->listen_ != nullptr) {
-    int yes = 1;
-    this->listen_->setsockopt(SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-    struct sockaddr_storage local;
-    socklen_t local_len = set_sockaddr_any(reinterpret_cast<struct sockaddr *>(&local), sizeof(local), link.port());
-    // A blocking listener would stall loop() inside accept(), so its
-    // setblocking result is part of the success condition.
-    if (this->listen_->setblocking(false) == 0 && local_len != 0 &&
-        this->listen_->bind(reinterpret_cast<struct sockaddr *>(&local), local_len) == 0 &&
-        this->listen_->listen(backlog) == 0) {
-      ESP_LOGI(this->tag_, "Listening on %u", link.port());
-      return;
-    }
-    // Captured before reset(); the close inside can overwrite errno.
-    err = errno;
-    this->listen_.reset();
+    ESP_LOGI(this->tag_, "Listening on %u", link.port());
+    return;
   }
-  ESP_LOGW(this->tag_, "Listen on %u failed: %d", link.port(), err);
   link.note_attempt();
 }
 

@@ -1,6 +1,5 @@
 #include "api_server.h"
 #ifdef USE_API
-#include <cerrno>
 #include <cinttypes>
 #include <cstring>
 #include "api_connection.h"
