@@ -101,6 +101,7 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   void deliver_pending_search_();
   void unconditional_disconnect_();
   void discovery_ended_early_();
+  uint64_t remote_address_() const { return esp32_ble::ble_addr_to_uint64(this->remote_bda_); }
   void cancel_pending_open_();
   void set_idle_();
   void set_disconnecting_();

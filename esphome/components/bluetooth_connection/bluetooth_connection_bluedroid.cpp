@@ -175,7 +175,7 @@ void BluedroidGattClient::tracker_connect_() {
 #endif
     // Fast params for the discovery phase; stepped down at SEARCH_CMPL. A
     // peripheral that never answered FAST opens with MEDIUM instead.
-    if (relaxed_conn_params.use_relaxed(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
+    if (relaxed_conn_params.use_relaxed(this->remote_address_())) {
       ESP_LOGD(TAG, "[%d] Opening with MEDIUM parameters", this->connection_index_);
     } else {
       min_interval = FAST_MIN_CONN_INTERVAL;
@@ -223,16 +223,15 @@ int BluedroidGattClient::gatt_disconnect() {
     }
     return 0;
   }
-  if (st == ClientState::CONNECTED)
-    this->discovery_ended_early_();
+  this->discovery_ended_early_();
   this->unconditional_disconnect_();
   return 0;
 }
 
 void BluedroidGattClient::discovery_ended_early_() {
   // A link that cannot finish discovery at MEDIUM, closed from either end, goes back to FAST
-  if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE &&
-      relaxed_conn_params.remove(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
+  if (this->state() == ClientState::CONNECTED && this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE &&
+      relaxed_conn_params.remove(this->remote_address_())) {
     ESP_LOGW(TAG, "[%d] Discovery ended early at MEDIUM, back to FAST", this->connection_index_);
   }
 }
@@ -655,7 +654,7 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
   this->conn_id_ = param->open.conn_id;
   // The link came up, so a single earlier failure was not consecutive, even if it closes right away
   if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE)
-    relaxed_conn_params.fast_connected(esp32_ble::ble_addr_to_uint64(this->remote_bda_));
+    relaxed_conn_params.fast_connected(this->remote_address_());
   if (this->disconnect_pending()) {
     // Open resolved with a teardown scheduled: close now (conn_id_ stays set
     // so CLOSE_EVT still matches).
@@ -698,22 +697,20 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
   // Only uncached connects open at FAST; cached ones always use MEDIUM. Bluedroid reports a link that failed to
   // establish with this DISCONNECT_EVT (0x3e) before the OPEN_EVT, whose status is only the generic 133, so the
   // cause is recorded here while the slot is still CONNECTING.
-  if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
-    uint64_t address = esp32_ble::ble_addr_to_uint64(this->remote_bda_);
-    if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH) {
-      switch (relaxed_conn_params.establish_failed(address)) {
-        case RelaxedStep::RELAXED_STEP_STRIKE:
-          break;
-        case RelaxedStep::RELAXED_STEP_RELAXED:
-          ESP_LOGW(TAG, "[%d] Link not established at FAST twice, next attempt uses MEDIUM", this->connection_index_);
-          break;
-        case RelaxedStep::RELAXED_STEP_CLEARED:
-          ESP_LOGW(TAG, "[%d] Link not established at MEDIUM either, back to FAST", this->connection_index_);
-          break;
-      }
-    } else if (this->state() == ClientState::CONNECTED) {
-      this->discovery_ended_early_();
+  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH &&
+      this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
+    switch (relaxed_conn_params.establish_failed(this->remote_address_())) {
+      case RelaxedStep::RELAXED_STEP_STRIKE:
+        break;
+      case RelaxedStep::RELAXED_STEP_RELAXED:
+        ESP_LOGW(TAG, "[%d] Link not established at FAST twice, next attempt uses MEDIUM", this->connection_index_);
+        break;
+      case RelaxedStep::RELAXED_STEP_CLEARED:
+        ESP_LOGW(TAG, "[%d] Link not established at MEDIUM either, back to FAST", this->connection_index_);
+        break;
     }
+  } else {
+    this->discovery_ended_early_();
   }
   if (this->state() == ClientState::IDLE) {
     // Active close delivers CLOSE_EVT first; never walk back to DISCONNECTING.

@@ -31,8 +31,9 @@ class RelaxedConnParams {
   int8_t find_(uint64_t address) const;
   void erase_(uint8_t index);
 
-  std::array<uint64_t, MAX_ADDRESSES> addresses_{};
-  std::array<bool, MAX_ADDRESSES> relaxed_{};
+  static constexpr uint64_t RELAXED_FLAG = 1ULL << 63;  // addresses are 48 bits
+
+  std::array<uint64_t, MAX_ADDRESSES> entries_{};  // address, with RELAXED_FLAG once it opens with MEDIUM
   uint8_t count_{0};
 };
 

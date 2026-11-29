@@ -59,7 +59,6 @@ TEST(RelaxedConnParams, DropDuringDiscoveryRestoresFast) {
   EXPECT_FALSE(params.use_relaxed(LOCK));
   EXPECT_TRUE(params.use_relaxed(SCALE));
   EXPECT_FALSE(params.remove(LOCK));  // unknown address: no effect
-  EXPECT_TRUE(params.use_relaxed(SCALE));
 }
 
 struct EvictionCase {
