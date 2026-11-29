@@ -174,35 +174,35 @@ class ChipHardware {
 
 class MCP2515TxOrder : public ::testing::Test {
  protected:
-  void SetUp() override { ASSERT_FALSE(this->hw.chip.is_failed()); }
-  void drain() {
-    while (this->hw.transmit()) {
+  void SetUp() override { ASSERT_FALSE(this->hw_.chip.is_failed()); }
+  void drain_() {
+    while (this->hw_.transmit()) {
     }
   }
-  ChipHardware hw;
+  ChipHardware hw_;
 };
 
 // Frames loaded while others wait (the bus busy) go out in the order they were sent; a 4th waits for a drain.
 TEST_F(MCP2515TxOrder, WaitingFramesLeaveInSendOrder) {
   for (uint32_t id : {0x101, 0x102, 0x103})
-    ASSERT_EQ(this->hw.send(id), canbus::ERROR_OK);
-  EXPECT_EQ(this->hw.send(0x104), canbus::ERROR_ALLTXBUSY);
-  EXPECT_EQ(this->hw.waiting(), 3);
-  this->drain();
-  EXPECT_EQ(this->hw.sent, (std::vector<uint32_t>{0x101, 0x102, 0x103}));
+    ASSERT_EQ(this->hw_.send(id), canbus::ERROR_OK);
+  EXPECT_EQ(this->hw_.send(0x104), canbus::ERROR_ALLTXBUSY);
+  EXPECT_EQ(this->hw_.waiting(), 3);
+  this->drain_();
+  EXPECT_EQ(this->hw_.sent, (std::vector<uint32_t>{0x101, 0x102, 0x103}));
 }
 
 // While TXB0 waits a frame is refused, even with a buffer free, until the waiting frames are sent.
 TEST_F(MCP2515TxOrder, FrameBehindTheLowestBufferWaits) {
   for (uint32_t id : {0x101, 0x102, 0x103})
-    ASSERT_EQ(this->hw.send(id), canbus::ERROR_OK);
-  ASSERT_TRUE(this->hw.transmit());  // 0x101
-  ASSERT_EQ(this->hw.waiting(), 2);  // 0x102, 0x103 (in TXB0): a buffer is free
-  EXPECT_EQ(this->hw.send(0x104), canbus::ERROR_ALLTXBUSY);
-  this->drain();
-  ASSERT_EQ(this->hw.send(0x104), canbus::ERROR_OK);
-  this->drain();
-  EXPECT_EQ(this->hw.sent, (std::vector<uint32_t>{0x101, 0x102, 0x103, 0x104}));
+    ASSERT_EQ(this->hw_.send(id), canbus::ERROR_OK);
+  ASSERT_TRUE(this->hw_.transmit());  // 0x101
+  ASSERT_EQ(this->hw_.waiting(), 2);  // 0x102, 0x103 (in TXB0): a buffer is free
+  EXPECT_EQ(this->hw_.send(0x104), canbus::ERROR_ALLTXBUSY);
+  this->drain_();
+  ASSERT_EQ(this->hw_.send(0x104), canbus::ERROR_OK);
+  this->drain_();
+  EXPECT_EQ(this->hw_.sent, (std::vector<uint32_t>{0x101, 0x102, 0x103, 0x104}));
 }
 
 // Sends and transmissions interleaved at random: every accepted frame goes out once, in the order it was accepted.
@@ -214,16 +214,16 @@ TEST_F(MCP2515TxOrder, InterleavedSendsKeepTheOrder) {
     lcg = lcg * 1103515245u + 12345u;
     if ((lcg >> 16) % 3 != 0) {  // sends twice as often as the bus frees up, so buffers fill
       ASSERT_LT(next_id, 0x700u);
-      if (this->hw.send(next_id) == canbus::ERROR_OK)
+      if (this->hw_.send(next_id) == canbus::ERROR_OK)
         accepted.push_back(next_id);
       next_id++;
     } else {
-      this->hw.transmit();
+      this->hw_.transmit();
     }
   }
-  this->drain();
+  this->drain_();
   EXPECT_GT(accepted.size(), 500u);
-  EXPECT_EQ(this->hw.sent, accepted);
+  EXPECT_EQ(this->hw_.sent, accepted);
 }
 
 }  // namespace esphome::mcp2515::testing
