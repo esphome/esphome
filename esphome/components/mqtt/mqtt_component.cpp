@@ -394,14 +394,17 @@ void MQTTComponent::call_setup() {
     }
   }
   if (!this->send_initial_state()) {
-    this->resend_state_ = true;
+    this->schedule_resend_state();
   }
 }
 
 void MQTTComponent::process_resend() {
   // Called by MQTTClientComponent when connected to process pending resends
   // Note: is_internal() check not needed - internal components are never registered
-  if (this->resend_discovery_) {
+  // A full resend (connect or setup) retries until it succeeds; a state-only one
+  // comes from a busy skip, which publish() re-arms, so other failures are not retried
+  const bool full = this->resend_discovery_;
+  if (full) {
     // The state waits until discovery is out
     if (this->is_discovery_enabled() && !this->send_discovery_())
       return;
@@ -409,8 +412,8 @@ void MQTTComponent::process_resend() {
   }
   if (this->resend_state_) {
     this->resend_state_ = false;
-    if (!this->send_initial_state())
-      this->resend_state_ = true;
+    if (!this->send_initial_state() && full)
+      this->schedule_resend_state();
   }
 }
 void MQTTComponent::schedule_resend_state() {
