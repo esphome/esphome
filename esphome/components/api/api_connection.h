@@ -319,7 +319,7 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_execute_service_response(uint32_t call_id, bool success, StringRef error_message,
-                                     const uint8_t *response_data = nullptr, size_t response_data_len = 0);
+                                     const uint8_t *response_data, size_t response_data_len);
 #else
   void send_execute_service_response(uint32_t call_id, bool success, StringRef error_message);
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON

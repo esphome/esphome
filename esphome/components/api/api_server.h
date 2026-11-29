@@ -165,8 +165,8 @@ class APIServer final : public Component
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
   void register_action_response_callback(uint32_t call_id, ActionResponseCallback callback);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  void handle_action_response(uint32_t call_id, bool success, StringRef error_message,
-                              const uint8_t *response_data = nullptr, size_t response_data_len = 0);
+  void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,
+                              size_t response_data_len);
 #else
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
