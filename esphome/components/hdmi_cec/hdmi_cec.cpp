@@ -43,30 +43,11 @@ static constexpr uint32_t ABORTED_FRAME_US = TOTAL_BIT_US * 15;  // no edge for 
 static constexpr uint8_t MAX_ATTEMPTS = 8;  // CEC allows 5, but a busy bus counts as an attempt here too
 
 // Opcodes of the built-in replies
-static constexpr uint8_t OPCODE_FEATURE_ABORT = 0x00;
-static constexpr uint8_t OPCODE_ABORT = 0xFF;
 static constexpr uint8_t ABORT_REASON_UNRECOGNIZED_OPCODE = 0x00;
 static constexpr uint8_t ABORT_REASON_REFUSED = 0x04;
-static constexpr uint8_t OPCODE_GIVE_OSD_NAME = 0x46;
-static constexpr uint8_t OPCODE_GIVE_PHYSICAL_ADDRESS = 0x83;
-static constexpr uint8_t OPCODE_REPORT_PHYSICAL_ADDRESS = 0x84;
-static constexpr uint8_t OPCODE_GET_CEC_VERSION = 0x9F;
-static constexpr uint8_t OPCODE_CEC_VERSION = 0x9E;
 static constexpr uint8_t CEC_VERSION_1_4 = 0x05;
 
 #ifdef USE_HDMI_CEC_FEATURE_ABORT
-// Directed answers to requests, never aborted
-static constexpr uint8_t OPCODE_TUNER_DEVICE_STATUS = 0x07;
-static constexpr uint8_t OPCODE_DECK_STATUS = 0x1B;
-static constexpr uint8_t OPCODE_SET_OSD_NAME = 0x47;
-static constexpr uint8_t OPCODE_REPORT_AUDIO_STATUS = 0x7A;
-static constexpr uint8_t OPCODE_SYSTEM_AUDIO_MODE_STATUS = 0x7E;
-static constexpr uint8_t OPCODE_MENU_STATUS = 0x8E;
-static constexpr uint8_t OPCODE_REPORT_POWER_STATUS = 0x90;
-static constexpr uint8_t OPCODE_REPORT_SHORT_AUDIO_DESCRIPTOR = 0xA3;
-static constexpr uint8_t OPCODE_REPORT_ARC_INITIATED = 0xC1;
-static constexpr uint8_t OPCODE_REPORT_ARC_TERMINATED = 0xC2;
-
 /// A directed answer to a request, likely one a lambda sent: never aborted, since Feature Abort is
 /// for requests the device does not support
 static bool is_response(uint8_t opcode) {
