@@ -464,20 +464,31 @@ def test_entity_different_platforms_yaml_validation(
     assert result is not None
 
 
-def test_object_id_conflict_mqtt_yaml_validation(
-    yaml_file: Callable[[str], str], capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("fixture", "message"),
+    [
+        (
+            "object_id_conflict_mqtt.yaml",
+            "mqtt builds default topics and discovery topics from the entity object_id",
+        ),
+        (
+            "object_id_conflict_prometheus.yaml",
+            "prometheus builds metric labels from the entity object_id",
+        ),
+    ],
+)
+def test_object_id_conflict_yaml_validation(
+    yaml_file: Callable[[str], str],
+    capsys: pytest.CaptureFixture[str],
+    fixture: str,
+    message: str,
 ) -> None:
-    """Test that names sanitizing to the same object_id fail when mqtt is configured."""
-    result = load_config_from_fixture(
-        yaml_file, "object_id_conflict_mqtt.yaml", FIXTURES_DIR
-    )
+    """Test that names sanitizing to the same object_id fail with mqtt or prometheus."""
+    result = load_config_from_fixture(yaml_file, fixture, FIXTURES_DIR)
     assert result is None
 
     captured = capsys.readouterr()
-    assert (
-        "mqtt builds default topics and discovery topics from the entity object_id"
-        in captured.out
-    )
+    assert message in captured.out
 
 
 def test_object_id_conflict_without_mqtt_yaml_validation(
