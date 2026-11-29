@@ -567,18 +567,32 @@ def _check_static_pointers(args: Iterable[SafeExpType]) -> None:
             )
 
 
-def defined_values() -> dict[str, set[str]]:
-    """Every value each define has so far, from add_define and from -D build flags."""
+def _define_flags() -> list[tuple[str, str]]:
     # Lazy: esphome.platformio imports codegen
     from esphome.platformio.library import lex_build_flags
 
+    # Lexed once per set of flags, so a malformed flag warns once, not once per table
+    flags = tuple(sorted(CORE.build_flags))
+    cached = CORE.data.get("define_flags")
+    if cached is None or cached[0] != flags:
+        cached = CORE.data["define_flags"] = (
+            flags,
+            [
+                tuple(flag[2:].partition("=")[::2])
+                for flag in lex_build_flags(list(flags), "build_flags")
+                if flag.startswith("-D")
+            ],
+        )
+    return cached[1]
+
+
+def defined_values() -> dict[str, set[str]]:
+    """Every value each define has so far, from add_define and from -D build flags."""
     values: dict[str, set[str]] = {}
     for define in CORE.defines:
         values.setdefault(define.name, set()).add(str(define.value))
-    for flag in lex_build_flags(sorted(CORE.build_flags), "build_flags"):
-        if flag.startswith("-D"):
-            name, _, value = flag[2:].partition("=")
-            values.setdefault(name, set()).add(value)
+    for name, value in _define_flags():
+        values.setdefault(name, set()).add(value)
     return values
 
 
@@ -593,11 +607,11 @@ def extern_progmem_table(
     after_includes: bool = False,
     message: str | None = None,
 ) -> "MockObj":
-    """Define a PROGMEM table its header declares extern, sized by ``count_define``.
+    """Define a PROGMEM table declared extern and sized by ``count_define``; see extern_progmem_array.
 
-    Adds ``count_define`` as ``len(items)`` and fails, naming ``reason``, if it is defined otherwise.
-    ``std_array`` is for an ``extern const std::array<T, COUNT>``; else the declaration is an unsized
-    pointer array, which gets a nullptr placeholder when empty. ``constinit`` needs static pointers.
+    Defines ``count_define`` as ``len(items)``, failing with ``reason`` if it is set otherwise, and
+    static_asserts it. ``std_array`` is for ``extern const std::array<T, COUNT>``; else an unsized
+    pointer array, given a nullptr when empty. ``constinit`` needs static pointers.
     """
     from esphome.cpp_types import nullptr
 
@@ -615,7 +629,7 @@ def extern_progmem_table(
     elif not items:
         # Never read, but an unsized array needs an element
         rhs = ArrayInitializer(nullptr)
-    add_to = CORE.add_global_after_includes if after_includes else CORE.add_global
+    add_to = add_global_after_includes if after_includes else add_global
     add_to(ExternTableDefinitionExpression(qualified_name, rhs, constinit))
     # Also catches a count defined after the check above
     add_to(

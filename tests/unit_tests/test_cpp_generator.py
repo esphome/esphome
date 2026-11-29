@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import io
 import math
 from pathlib import Path
@@ -1174,8 +1174,6 @@ def test_extern_progmem_array_is_an_externally_linked_global() -> None:
 
 
 class TestExternProgmemTable:
-    DECLARATOR = "decltype(esphome::ns::TABLE) esphome::ns::TABLE"
-
     def test_unsized_table_with_count_define_and_static_assert(self) -> None:
         table = cg.extern_progmem_table(
             "esphome::ns::LIST", [1, 2], count_define="NS_COUNT", reason="why"
@@ -1205,7 +1203,7 @@ class TestExternProgmemTable:
         self, items: list[cg.Expression], rhs: str
     ) -> None:
         cg.extern_progmem_table(
-            "esphome::ns::TABLE",
+            "TABLE",
             items,
             count_define="NS_COUNT",
             reason="why",
@@ -1215,22 +1213,26 @@ class TestExternProgmemTable:
         )
         assert not CORE.global_statements
         assert [str(st) for st in CORE.global_statements_after_includes] == [
-            f"ESPHOME_FLASH_CONSTINIT {self.DECLARATOR} PROGMEM = {rhs};",
-            f'static_assert(NS_COUNT == {len(items)}, "NS_COUNT must match esphome::ns::TABLE");',
+            f"ESPHOME_FLASH_CONSTINIT decltype(TABLE) TABLE PROGMEM = {rhs};",
+            f'static_assert(NS_COUNT == {len(items)}, "NS_COUNT must match TABLE");',
         ]
 
     @pytest.mark.parametrize(
-        "override", ["add_define", "-DNS_COUNT=32", "-D NS_COUNT=32", "earlier table"]
-    )
-    def test_count_defined_elsewhere_is_rejected(self, override: str) -> None:
-        if override == "add_define":
-            cg.add_define("NS_COUNT", 32)
-        elif override == "earlier table":
-            cg.extern_progmem_table(
+        "override",
+        [
+            lambda: cg.add_define("NS_COUNT", 32),
+            lambda: CORE.build_flags.add("-DNS_COUNT=32"),
+            lambda: CORE.build_flags.add("-D NS_COUNT=32"),
+            lambda: cg.extern_progmem_table(
                 "OTHER", [0] * 32, count_define="NS_COUNT", reason="why"
-            )
-        else:
-            CORE.build_flags.add(override)
+            ),
+        ],
+        ids=["add_define", "build_flag", "spaced_build_flag", "earlier_table"],
+    )
+    def test_count_defined_elsewhere_is_rejected(
+        self, override: Callable[[], object]
+    ) -> None:
+        override()
         with pytest.raises(
             EsphomeError, match="NS_COUNT is defined as 32 elsewhere.*; the reason."
         ):
