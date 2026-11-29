@@ -23,6 +23,7 @@ static constexpr uint8_t CONV_START = 0x80;
 static constexpr uint8_t CONV_RATE = 0x40;
 // REG03
 static constexpr uint8_t WD_RST = 0x40;
+static constexpr uint8_t CHG_CONFIG = 0x10;
 // REG0C: the charger is in default mode, after a power-on reset or an expired watchdog
 static constexpr uint8_t WATCHDOG_FAULT = 0x80;
 
@@ -59,7 +60,8 @@ void BQ25896Component::dump_config() {
 }
 
 bool BQ25896Component::configure_() {
-  bool ok = true;
+  // Charging stays off until every limit is written; the last write sets CHG_CONFIG as configured
+  bool ok = this->update_register(REG_CHARGE_CONTROL, CHG_CONFIG, 0);
   for (uint8_t i = 0; ok && i < this->count_; i++) {
     BQ25896RegisterWrite entry;
     progmem_memcpy(&entry, &this->writes_[i], sizeof(entry));
@@ -86,13 +88,15 @@ void BQ25896Component::update() {
 
 void BQ25896Component::poll_() {
   BQ25896StatusRegisters status;
-  // Multi-byte reads skip REG0C, so each status register is read on its own
-  bool ok = this->read_byte(REG_SYSTEM_STATUS, &status[0]) && this->read_byte(REG_FAULT, &status[1]);
+  bool ok = true;
 #ifdef USE_BQ25896_SENSOR
   // BATV, SYSV, TSPCT, VBUSV and ICHGR (REG0E-REG12)
   std::array<uint8_t, 5> adc;
-  ok = ok && this->read_bytes(REG_BATTERY_VOLTAGE, adc.data(), adc.size());
+  ok = this->read_bytes(REG_BATTERY_VOLTAGE, adc.data(), adc.size());
 #endif
+  // Multi-byte reads skip REG0C, so each status register is read on its own. REG0C is read last: the read clears
+  // WATCHDOG_FAULT, so no later read may fail and drop it.
+  ok = ok && this->read_byte(REG_SYSTEM_STATUS, &status[0]) && this->read_byte(REG_FAULT, &status[1]);
   // Only the configuration write or the watchdog feed below clears the warning
   if (!this->status_comm_check(ok))
     return;

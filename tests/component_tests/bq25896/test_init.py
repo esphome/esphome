@@ -76,6 +76,7 @@ def test_charge_current_range_and_step(value: str, valid: bool) -> None:
         ("40s", 30, True),
         ("40s", 40, False),
         ("160s", 120, True),
+        ("disabled", 1, False),
     ],
 )
 def test_update_interval_must_beat_the_watchdog(
@@ -88,5 +89,5 @@ def test_update_interval_must_beat_the_watchdog(
     if valid:
         _check_watchdog(config)
     else:
-        with pytest.raises(cv.Invalid, match="shorter than the 40 s watchdog"):
+        with pytest.raises(cv.Invalid, match="shorter than the 40 s watchdog|at least"):
             _check_watchdog(config)

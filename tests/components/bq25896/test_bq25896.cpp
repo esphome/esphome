@@ -32,18 +32,26 @@ class RegisterBus final : public i2c::I2CBus {
     EXPECT_EQ(address, ADDRESS);
     if (size > 1 && data[0] == this->fail_write_register)
       return i2c::ERROR_NOT_ACKNOWLEDGED;
+    if (out_size != 0 && size != 0 && data[0] == this->fail_read_register)
+      return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (size != 0) {
       this->pointer_ = data[0];
       for (size_t i = 1; i < size; i++)
         this->registers[this->pointer_++] = data[i];
     }
-    for (size_t i = 0; i < out_size; i++)
-      out[i] = this->registers[this->pointer_++];
+    for (size_t i = 0; i < out_size; i++) {
+      const uint8_t reg = this->pointer_++;
+      out[i] = this->registers[reg];
+      // REG0C keeps a fault until it is read
+      if (reg == 0x0C)
+        this->registers[reg] = 0;
+    }
     return i2c::ERROR_OK;
   }
 
   std::array<uint8_t, 0x100> registers{};
   int fail_write_register{-1};
+  int fail_read_register{-1};
 
  protected:
   uint8_t pointer_{0};
@@ -115,14 +123,31 @@ TEST_F(BQ25896Test, WatchdogFaultRestoresTheConfiguration) {
 
 TEST_F(BQ25896Test, FailedWriteIsRetriedByTheNextPoll) {
   this->fill_unowned_bits_();
+  this->reg_(0x03) |= 0x10;  // CHG_CONFIG at its power-on value
   this->bus_.fail_write_register = 0x06;
   this->hub_.setup();
   EXPECT_TRUE(this->hub_.status_has_warning());
-  EXPECT_EQ(this->reg_(0x03), 0xA1);  // charging is enabled only after every limit
+  EXPECT_EQ(this->reg_(0x03), 0xA1);  // charging stays off until every limit is written
   this->bus_.fail_write_register = -1;
   this->hub_.update();
   EXPECT_FALSE(this->hub_.status_has_warning());
   this->expect_configured_();
+}
+
+TEST_F(BQ25896Test, FailedAdcReadKeepsTheWatchdogFault) {
+  sensor::Sensor battery;
+  this->hub_.set_battery_voltage_sensor(&battery);
+  this->hub_.setup();
+  this->reg_(0x07) = 0x00;
+  this->reg_(REG_FAULT) = WATCHDOG_FAULT;
+  this->bus_.fail_read_register = 0x0E;
+  this->hub_.update();
+  App.scheduler.call(millis());
+  delay(1010);  // NOLINT: waits for the real one second conversion timer
+  App.scheduler.call(millis());
+  // The poll stopped before REG0C was read, so the fault is still there for the next one
+  EXPECT_EQ(this->reg_(REG_FAULT), WATCHDOG_FAULT);
+  EXPECT_EQ(this->reg_(0x07), 0x00);
 }
 
 TEST_F(BQ25896Test, AdcResultsArePublishedAfterOneShotConversion) {

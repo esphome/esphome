@@ -67,6 +67,8 @@ CHG_CONFIG = 0x10  # REG03[4]
 # WATCHDOG, REG07[5:4]. When it expires, all but the input limits go back to their reset values.
 WATCHDOG_CHOICES = {"disabled": 0, "40s": 1, "80s": 2, "160s": 3}
 WATCHDOG_SHIFT = 4
+# A poll with ADC sensors waits 1 s for the conversion; a shorter interval would restart it before it is read
+MIN_UPDATE_INTERVAL = TimePeriod(seconds=2)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -187,6 +189,11 @@ def _field_validator(field: _Field) -> Callable[[object], float]:
 
 def _check_watchdog(config: ConfigType) -> ConfigType:
     """Only the poll feeds the watchdog and restores the configuration after a charger reset."""
+    if config[CONF_UPDATE_INTERVAL] < MIN_UPDATE_INTERVAL:
+        raise cv.Invalid(
+            f"{CONF_UPDATE_INTERVAL} must be at least {MIN_UPDATE_INTERVAL}: a poll waits 1 s for the ADC",
+            path=[CONF_UPDATE_INTERVAL],
+        )
     if config[CONF_UPDATE_INTERVAL].total_milliseconds == SCHEDULER_DONT_RUN:
         raise cv.Invalid(
             f"{CONF_UPDATE_INTERVAL} cannot be never: the poll restores the charger configuration after a reset",
