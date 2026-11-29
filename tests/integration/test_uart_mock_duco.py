@@ -155,13 +155,14 @@ async def test_uart_mock_duco(
             client.select_command(bypass_control.key, option)
             await waiter.wait_for(f"Bypass set to {code}")
             await waiter.wait_count("Bypass read parameter 10", read_count + 1)
-            await wait_for(lambda: state_of(bypass_control) == option, option)
+            await wait_for(lambda expected=option: state_of(bypass_control) == expected, option)
+
         for option, code in (("OFF", "00"), ("ON", "01")):
             read_count = waiter.count("Bypass read parameter 11")
             client.select_command(adaptive_bypass.key, option)
             await waiter.wait_for(f"Adaptive bypass set to {code}")
             await waiter.wait_count("Bypass read parameter 11", read_count + 1)
-            await wait_for(lambda: state_of(adaptive_bypass) == option, option)
+            await wait_for(lambda expected=option: state_of(adaptive_bypass) == expected, option)
 
         read_count = waiter.count("Bypass read parameter 10")
         scheduled = waiter.expect("Bypass write response id")
