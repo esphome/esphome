@@ -59,6 +59,7 @@ from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.espidf.component import IDFComponent, generate_idf_components
 import esphome.final_validate as fv
 from esphome.helpers import (
+    IS_WINDOWS,
     copy_file_if_changed,
     path_define_flag,
     rmtree,
@@ -1187,6 +1188,31 @@ def add_src_cmake(block: str) -> None:
     ``idf_component_register`` so the block never runs in script mode.
     """
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE].append(block)
+
+
+def idf_private_headers_supported() -> bool:
+    """Whether a source can be given an ESP-IDF component's private include dirs.
+
+    Only the native ESP-IDF toolchain adds them; Windows response files lose them.
+    """
+    return CORE.using_toolchain_esp_idf and not IS_WINDOWS
+
+
+def idf_private_headers_cmake(idf_component: str, source: str, define: str) -> str:
+    """CMake for ``add_src_cmake`` that builds one source with an ESP-IDF component's include dirs.
+
+    ``source`` is relative to the src dir (``esphome/components/<name>/<file>``), and ``define``
+    is set for that source only, so it can tell when the private headers are there.
+    """
+    return f"""\
+idf_component_get_property(esphome_idf_lib {idf_component} COMPONENT_LIB)
+set_source_files_properties(
+    "${{CMAKE_CURRENT_SOURCE_DIR}}/{source}"
+    PROPERTIES
+        INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${{esphome_idf_lib}},INCLUDE_DIRECTORIES>"
+        COMPILE_DEFINITIONS {define}
+)
+"""
 
 
 def add_extra_build_file(filename: str, path: Path) -> bool:

@@ -37,6 +37,7 @@ from esphome.components.esp32 import (
     _reconcile_vfs_fatfs_sdkconfig,
     _user_sdkconfig_wants_tls,
     allow_insecure_tls,
+    idf_private_headers_cmake,
     idf_version,
     require_fatfs,
     require_idf_version,
@@ -3169,3 +3170,15 @@ def test_reconcile_unused_idf_features(
     asyncio.run(_reconcile_unused_idf_features())
 
     assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == expected
+
+
+def test_idf_private_headers_cmake() -> None:
+    """The source gets the component's include dirs and its own define."""
+    cmake = idf_private_headers_cmake("bt", "esphome/components/x/y.c", "USE_X_HEADERS")
+    assert "idf_component_get_property(esphome_idf_lib bt COMPONENT_LIB)" in cmake
+    assert '"${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/x/y.c"' in cmake
+    assert (
+        'INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"'
+        in cmake
+    )
+    assert "COMPILE_DEFINITIONS USE_X_HEADERS" in cmake

@@ -76,7 +76,7 @@ def test_wraps_only_on_affected_idf_native_builds(
     windows: bool,
     expected: bool,
 ) -> None:
-    monkeypatch.setattr("esphome.components.esp32_ble.IS_WINDOWS", windows)
+    monkeypatch.setattr("esphome.components.esp32.IS_WINDOWS", windows)
     config = tmp_path / "test.yaml"
     config.write_text(
         "esphome:\n  name: test\n\nesp32:\n  variant: esp32\n"
