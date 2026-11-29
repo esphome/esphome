@@ -94,8 +94,8 @@ void CANopenComponent::load_pdos_() {
 }
 
 bool CANopenComponent::store_pdos_() {
-  // The table is committed before the marker (sync() goes on after a failed write); a failed re-save leaves the
-  // previous save in place
+  // The table is committed before the marker (sync() goes on after a failed write): a failed table write leaves the
+  // previous save in place; once the table is synced, the save has taken effect
   bool ok =
       this->pdo_pref_.save(reinterpret_cast<const uint8_t *>(this->pdos_), this->pdo_count_() * sizeof(PdoParams)) &&
       global_preferences->sync() && this->pdo_valid_pref_.save(&this->pdo_fingerprint_) && global_preferences->sync();
