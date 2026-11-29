@@ -394,7 +394,7 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
     ESP_LOGVV(TAG, "nvs_set_u64('%s'): %s, value=0x%" PRIx64, key_name, esp_err_to_name(err), value);
   } else {
     // Store a value as a blob.
-    size_t current_len;
+    size_t current_len = 0;
     key_name_end[0] = '\0';
     err = nvs_get_blob(this->nvs_handle, key_name, nullptr, &current_len);
     if (err == ESP_OK && current_len == len) {
