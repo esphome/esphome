@@ -3182,6 +3182,4 @@ def test_idf_private_headers_cmake() -> None:
     )
     assert '"$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"' in cmake
     assert "USE_X_HEADERS)" in cmake
-    assert (
-        'list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/x/y.c$")' in cmake
-    )
+    assert r'EXCLUDE REGEX "/esphome/components/x/y\\.c$"' in cmake

@@ -1203,6 +1203,8 @@ def idf_private_headers_cmake(idf_component: str, source: str, define: str) -> s
     escapes in the response file of a long command line.
     """
     name = "esphome_" + re.sub(r"\W", "_", source)
+    # Literal dots in the CMake regex below (\\. in a quoted CMake string is the regex \.)
+    source_regex = source.replace(".", "\\\\.")
     return f"""\
 idf_component_get_property(esphome_idf_lib {idf_component} COMPONENT_LIB)
 add_library({name} OBJECT "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/{source}")
@@ -1212,7 +1214,7 @@ target_include_directories({name} PRIVATE
 target_compile_options({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_OPTIONS>")
 target_compile_definitions({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_DEFINITIONS>" {define})
 get_target_property(esphome_srcs ${{COMPONENT_LIB}} SOURCES)
-list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/{source}$")
+list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/{source_regex}$")
 set_property(TARGET ${{COMPONENT_LIB}} PROPERTY SOURCES ${{esphome_srcs}} $<TARGET_OBJECTS:{name}>)
 """
 
