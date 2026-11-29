@@ -55,6 +55,10 @@ void TinyUSBKeyboard::set_consumer_(uint16_t usage) {
 }
 
 void TinyUSBKeyboard::flush_() {
+#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
+  // A key action calls flush_() directly and may disable the loop before loop() publishes
+  this->publish_led_state_();
+#endif
   if (!tud_mounted()) {
     // No host is listening, and a key held from before it attached would be wrong, so drop the state
     ESP_LOGV(TAG, "No host, dropping report");
@@ -99,9 +103,9 @@ void TinyUSBKeyboard::flush_() {
 
 void TinyUSBKeyboard::loop() {
 #ifdef USE_TINYUSB_KEYBOARD_LED_STATE
-  this->publish_led_state_();
   // Only a pending report may wake a suspended host
   if (!this->keyboard_pending_ && !this->consumer_pending_) {
+    this->publish_led_state_();
     this->disable_loop();
     return;
   }
