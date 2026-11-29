@@ -27,9 +27,12 @@ void TinyUSBKeyboard::publish_led_state_() {
   }
   this->led_pending_ = 0;
   uint8_t led = this->led_state_;
-  PUBLISH_STATE(this->capslock_binary_sensor_, (led & 0x02) != 0);
-  PUBLISH_STATE(this->numlock_binary_sensor_, (led & 0x01) != 0);
-  PUBLISH_STATE(this->scrolllock_binary_sensor_, (led & 0x04) != 0);
+  for (auto *s : this->capslock_binary_sensor_)
+    PUBLISH_STATE(s, (led & 0x02) != 0);
+  for (auto *s : this->numlock_binary_sensor_)
+    PUBLISH_STATE(s, (led & 0x01) != 0);
+  for (auto *s : this->scrolllock_binary_sensor_)
+    PUBLISH_STATE(s, (led & 0x04) != 0);
 }
 #endif
 
@@ -118,6 +121,11 @@ void TinyUSBKeyboard::loop() {
     this->flush_();
   } else {
     this->disable_loop();
+#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
+    if (this->led_pending_) {
+      this->enable_loop();
+    }
+#endif
   }
 }
 

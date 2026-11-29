@@ -65,9 +65,15 @@ class TinyUSBKeyboard final : public Component {
   /// Called by the TinyUSB stack when the host sets a report (for example the keyboard LED state).
   void set_led_state(uint8_t led_state);
 
-  SUB_BINARY_SENSOR(capslock)
-  SUB_BINARY_SENSOR(numlock)
-  SUB_BINARY_SENSOR(scrolllock)
+  void set_capslock_binary_sensor(binary_sensor::BinarySensor *sensor) {
+    this->capslock_binary_sensor_.push_back(sensor);
+  }
+  void set_numlock_binary_sensor(binary_sensor::BinarySensor *sensor) {
+    this->numlock_binary_sensor_.push_back(sensor);
+  }
+  void set_scrolllock_binary_sensor(binary_sensor::BinarySensor *sensor) {
+    this->scrolllock_binary_sensor_.push_back(sensor);
+  }
 #endif
 
  protected:
@@ -95,6 +101,9 @@ class TinyUSBKeyboard final : public Component {
 #ifdef USE_TINYUSB_KEYBOARD_LED_STATE
   std::atomic<uint8_t> led_state_{0};
   std::atomic<uint8_t> led_pending_{0};
+  std::vector<binary_sensor::BinarySensor *> capslock_binary_sensor_;
+  std::vector<binary_sensor::BinarySensor *> numlock_binary_sensor_;
+  std::vector<binary_sensor::BinarySensor *> scrolllock_binary_sensor_;
 #endif
 };
 
