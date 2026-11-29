@@ -568,31 +568,26 @@ void APIServer::register_action_response_callback(uint32_t call_id, ActionRespon
   this->action_response_callbacks_.push_back({call_id, std::move(callback)});
 }
 
-void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message) {
-  for (auto it = this->action_response_callbacks_.begin(); it != this->action_response_callbacks_.end(); ++it) {
-    if (it->call_id == call_id) {
-      auto callback = std::move(it->callback);
-      this->action_response_callbacks_.erase(it);
-      ActionResponse response(success, error_message);
-      callback(response);
-      return;
-    }
-  }
-}
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message,
                                        const uint8_t *response_data, size_t response_data_len) {
+#else
+void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message) {
+#endif
   for (auto it = this->action_response_callbacks_.begin(); it != this->action_response_callbacks_.end(); ++it) {
     if (it->call_id == call_id) {
       auto callback = std::move(it->callback);
       this->action_response_callbacks_.erase(it);
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
       ActionResponse response(success, error_message, response_data, response_data_len);
+#else
+      ActionResponse response(success, error_message);
+#endif
       callback(response);
       return;
     }
   }
 }
-#endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 #endif  // USE_API_HOMEASSISTANT_SERVICES
 
@@ -923,27 +918,26 @@ void APIServer::unregister_active_action_calls_for_connection(APIConnection *con
   }
 }
 
+#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
+void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
+                                     const uint8_t *response_data, size_t response_data_len) {
+#else
 void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message) {
+#endif
   for (auto &call : this->active_action_calls_) {
     if (call.action_call_id == action_call_id) {
+#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
+      call.connection->send_execute_service_response(call.client_call_id, success, error_message, response_data,
+                                                     response_data_len);
+#else
       call.connection->send_execute_service_response(call.client_call_id, success, error_message);
+#endif
       return;
     }
   }
   ESP_LOGW(TAG, "Cannot send response: no active call found for action_call_id %" PRIu32, action_call_id);
 }
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
-void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
-                                     const uint8_t *response_data, size_t response_data_len) {
-  for (auto &call : this->active_action_calls_) {
-    if (call.action_call_id == action_call_id) {
-      call.connection->send_execute_service_response(call.client_call_id, success, error_message, response_data,
-                                                     response_data_len);
-      return;
-    }
-  }
-  ESP_LOGW(TAG, "Cannot send response: no active call found for action_call_id %" PRIu32, action_call_id);
-}
 void APIServer::send_action_response_json_(uint32_t action_call_id, bool success, StringRef error_message,
                                            void (*build)(void *ctx, JsonObject root), void *ctx, bool with_data) {
   if (!with_data) {
