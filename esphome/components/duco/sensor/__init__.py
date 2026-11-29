@@ -52,11 +52,14 @@ def _schema(update_interval: str = "60s", **kwargs) -> cv.Schema:
     ).extend(cv.polling_component_schema(update_interval))
 
 
-def _node_schema(**kwargs) -> cv.All:
+def _node_schema(default_address: int | None = None, **kwargs) -> cv.All:
     """A list of sensors, one per node address."""
-    return cv.ensure_list(
-        _schema(**kwargs).extend({cv.Required(CONF_ADDRESS): cv.int_range(0, 68)})
+    address = (
+        cv.Required(CONF_ADDRESS)
+        if default_address is None
+        else cv.Optional(CONF_ADDRESS, default=default_address)
     )
+    return cv.ensure_list(_schema(**kwargs).extend({address: cv.int_range(0, 68)}))
 
 
 _TEMPERATURE = {
@@ -103,15 +106,10 @@ SENSORS = {
     CONF_FLOW_LEVEL: (
         DucoReading.DUCO_READING_FLOW_LEVEL,
         None,
-        cv.ensure_list(
-            _schema(
-                unit_of_measurement=UNIT_PERCENT,
-                accuracy_decimals=0,
-            ).extend(
-                {
-                    cv.Optional(CONF_ADDRESS, default=BOX_NODE): cv.int_range(0, 68),
-                }
-            )
+        _node_schema(
+            default_address=BOX_NODE,
+            unit_of_measurement=UNIT_PERCENT,
+            accuracy_decimals=0,
         ),
     ),
     CONF_FLOW_LEVEL_REQUEST: (
