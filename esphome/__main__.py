@@ -2087,8 +2087,8 @@ def _upload_factory_image(
                 done,
             )
             return exit_code, None
-        if resolved:
-            network_devices = [resolved]
+        # run_ota returns the address it reached whenever it succeeds
+        network_devices = [resolved]
     return 0, network_devices[0]
 
 

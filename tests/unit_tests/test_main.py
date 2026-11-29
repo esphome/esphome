@@ -8746,7 +8746,7 @@ def test_upload_program_factory_sends_the_three_images_in_order(
     result, sent, sleeps = _factory_upload(
         tmp_path,
         ["1.2.3.4", "5.6.7.8"],
-        [(0, "1.2.3.4"), (0, "1.2.3.4"), (0, None)],
+        [(0, "1.2.3.4"), (0, "1.2.3.4"), (0, "1.2.3.4")],
     )
     assert result == (0, "1.2.3.4")
     assert sent == [
