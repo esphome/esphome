@@ -15,10 +15,7 @@ display:
     color_depth: 24
     pixel_mode: 24bit
 
-esphome:
-  includes:
-    - owned_api.h
-  on_boot:
-    priority: -100
-    then:
-      - lambda: esphome::mipi_dsi::testing::exercise_owned_api(*id(mipi_panel));
+    lambda: |-
+      alignas(uint16_t) uint8_t snapshot[64]{};
+      id(mipi_panel).copy_frame_buffer_rgb565(snapshot, sizeof(snapshot));
+      id(mipi_panel).copy_frame_buffer_rgb565(snapshot, sizeof(snapshot), display::DISPLAY_ROTATION_90_DEGREES);

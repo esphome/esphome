@@ -1,4 +1,4 @@
-#if defined(USE_HOST) && defined(MIPI_TEST_IDF_MAJOR)
+#if defined(USE_HOST) && defined(MIPI_TEST_IDF_MAJOR) && defined(USE_MIPI_DSI_RGB565_OWNED_TRANSFORM)
 #define MIPI_DSI_HOST_TEST
 // Keep the target capability local to this test translation unit.
 #define USE_ESP32_VARIANT_ESP32P4
@@ -18,6 +18,7 @@ struct OwnedRig {
 };
 OwnedRig new_owned() {
   auto *driver = new MipiDsi(8, 4, display::COLOR_BITNESS_565, 16);
+  driver->set_rgb565_transform_enabled();
   driver->set_auto_clear(false);
   driver->set_writer([](display::Display &) {});
   driver->setup();
@@ -151,6 +152,7 @@ TEST_F(MipiOwned, CompletionWorksFromTaskAndIsrAndErrorsNeverWaitForMissingCallb
     mipi_test_sdk::callback_isr = isr;
     ASSERT_TRUE(rig.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
     EXPECT_EQ(mipi_test_sdk::from_isr_gives, isr ? 1u : 0u);
+    EXPECT_EQ(mipi_test_sdk::task_gives, isr ? 0u : 1u);
     EXPECT_EQ(mipi_test_sdk::ppa_calls, 1u);
   }
   auto rig = new_owned();
@@ -203,12 +205,68 @@ TEST_F(MipiOwned, RejectedPanelSubmitNeverWaitsForAnAbsentCallback) {
   mipi_test_sdk::reset_calls();
   mipi_test_sdk::draw_error = ESP_FAIL;
   EXPECT_FALSE(rig.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
-  EXPECT_TRUE(rig.driver->is_failed());
+  EXPECT_FALSE(rig.driver->is_failed());
   EXPECT_EQ(mipi_test_sdk::ppa_calls, 1u);
   EXPECT_EQ(mipi_test_sdk::draw_calls, 1u);
   EXPECT_EQ(mipi_test_sdk::io_waits, 0u);
   EXPECT_FALSE(mipi_test_sdk::pending.active);
+  mipi_test_sdk::draw_error = ESP_OK;
+  EXPECT_TRUE(rig.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
 }
+
+TEST_F(MipiOwned, DefaultInstancesDoNotRegisterAnAccelerator) {
+  auto *driver = new MipiDsi(8, 4, display::COLOR_BITNESS_565, 16);
+  driver->setup();
+  EXPECT_FALSE(driver->supports_rgb565_transform());
+  EXPECT_EQ(mipi_test_sdk::ppa_register_calls, 0u);
+  auto enabled = new_owned();
+  EXPECT_TRUE(enabled.driver->supports_rgb565_transform());
+  EXPECT_EQ(mipi_test_sdk::ppa_register_calls, 1u);
+  EXPECT_FALSE(driver->supports_rgb565_transform());
+}
+TEST_F(MipiOwned, BackgroundAndIsrTransformsCannotTouchTheDisplay) {
+  auto rig = new_owned();
+  uint16_t pixels[6]{};
+  auto c = request(pixels);
+  mipi_test_sdk::reset_calls();
+  const auto before = rig.panel->memory;
+  bool result = true;
+  std::thread background([&] {
+    result = rig.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2);
+    rig.driver->fill(Color(255, 0, 0));
+    rig.driver->draw_pixel_at(0, 0, Color(255, 0, 0));
+    rig.driver->draw_pixels_at(0, 0, 3, 2, reinterpret_cast<uint8_t *>(pixels), display::COLOR_BITNESS_565, false);
+    rig.driver->update();
+  });
+  background.join();
+  EXPECT_FALSE(result);
+  mipi_test_sdk::inside_isr = true;
+  EXPECT_FALSE(rig.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
+  mipi_test_sdk::inside_isr = false;
+  EXPECT_EQ(mipi_test_sdk::ppa_calls, 0u);
+  EXPECT_EQ(mipi_test_sdk::draw_calls, 0u);
+  EXPECT_EQ(mipi_test_sdk::cache_calls, 0u);
+  EXPECT_EQ(rig.panel->memory, before);
+  EXPECT_TRUE(rig.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
+}
+TEST_F(MipiOwned, NestedDrawingCannotMutateAnActiveTransform) {
+  auto actual = new_owned(), expected = new_owned();
+  uint16_t pixels[]{0xf800, 0x07e0, 0x001f, 0xffff, 0, 0xf81f};
+  auto c = request(pixels);
+  bool nested = true;
+  mipi_test_sdk::on_ppa = [&] {
+    nested = actual.driver->draw_rgb565_transformed(c, sizeof(pixels), 1, 1, 3, 2);
+    actual.driver->fill(Color(255, 255, 255));
+    actual.driver->draw_pixel_at(7, 3, Color(255, 255, 255));
+    actual.driver->update();
+  };
+  EXPECT_TRUE(actual.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
+  mipi_test_sdk::on_ppa = {};
+  EXPECT_FALSE(nested);
+  EXPECT_TRUE(expected.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
+  EXPECT_EQ(actual.panel->memory, expected.panel->memory);
+}
+
 class MipiOutputRotation : public MipiOwned, public ::testing::WithParamInterface<display::DisplayRotation> {};
 TEST_P(MipiOutputRotation, ReadbackAddsOnlyTheRequestedClockwiseRotation) {
   auto actual = new_owned();

@@ -8,9 +8,10 @@
 #include "esp_cache.h"
 #include "esp_idf_version.h"
 #include <algorithm>
+#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
 #include <cmath>
+#endif
 #include <cstring>
-#include <limits>
 
 namespace esphome::mipi_dsi {
 
@@ -29,6 +30,7 @@ static constexpr uint32_t DSI_DMA_READ_PRIORITY = 15;
 static bool MIPI_DSI_ISR_ATTR notify_refresh_ready(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *edata,
                                                    void *user_ctx) {
   SemaphoreHandle_t sem = static_cast<SemaphoreHandle_t>(user_ctx);
+  // IDF calls this from the DMA ISR, but synchronously for framebuffer-owned and CPU-copy draws.
   if (xPortInIsrContext()) {
     BaseType_t need_yield = pdFALSE;
     xSemaphoreGiveFromISR(sem, &need_yield);
@@ -58,8 +60,7 @@ void MipiDsi::setup() {
       .num_data_lanes = this->lanes_,  // Number of data lanes to use, can't set a value that
                                        // exceeds the chip's capability
       // phy_clk_src left at 0 to enable runtime auto-select.
-      .lane_bit_rate_mbps = static_cast<decltype(esp_lcd_dsi_bus_config_t::lane_bit_rate_mbps)>(
-          this->lane_bit_rate_),  // Bit rate of the data lanes, in Mbps
+      .lane_bit_rate_mbps = this->lane_bit_rate_,  // Bit rate of the data lanes, in Mbps
   };
   auto err = esp_lcd_new_dsi_bus(&bus_config, &this->bus_handle_);
   if (err != ESP_OK) {
@@ -76,7 +77,6 @@ void MipiDsi::setup() {
     this->smark_failed(LOG_STR("new_panel_io_dbi failed"), err);
     return;
   }
-  const auto dpi_clock = static_cast<decltype(esp_lcd_dpi_panel_config_t::dpi_clock_freq_mhz)>(this->pclk_frequency_);
   // clang-format off
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
   auto color_format = LCD_COLOR_FMT_RGB565;
@@ -85,7 +85,7 @@ void MipiDsi::setup() {
   }
   esp_lcd_dpi_panel_config_t dpi_config = {.virtual_channel = 0,
                                            .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
-                                           .dpi_clock_freq_mhz = dpi_clock,
+                                           .dpi_clock_freq_mhz = this->pclk_frequency_,
                                            .in_color_format = color_format,
 #else
   auto pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565;
@@ -94,7 +94,7 @@ void MipiDsi::setup() {
   }
   esp_lcd_dpi_panel_config_t dpi_config = {.virtual_channel = 0,
                                            .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
-                                           .dpi_clock_freq_mhz = dpi_clock,
+                                           .dpi_clock_freq_mhz = this->pclk_frequency_,
                                            .pixel_format = pixel_format,
 #endif
                                            .num_fbs = 1,  // number of frame buffers to allocate
@@ -198,8 +198,7 @@ void MipiDsi::setup() {
   this->frame_buffer_ = static_cast<uint8_t *>(frame_buffer);
   this->frame_buffer_size_ = this->width_ * this->height_ * (3 - this->color_depth_);
   this->io_lock_ = xSemaphoreCreateBinaryStatic(&this->io_lock_storage_);
-  this->submit_mutex_ = xSemaphoreCreateMutexStatic(&this->submit_mutex_storage_);
-  if (this->io_lock_ == nullptr || this->submit_mutex_ == nullptr) {
+  if (this->io_lock_ == nullptr) {
     this->mark_failed(LOG_STR("Failed to create display transfer locks"));
     return;
   }
@@ -220,7 +219,7 @@ void MipiDsi::setup() {
   axi_icm_ll_set_dw_gdma_qos_arbiter_prio(1, 0, DSI_DMA_READ_PRIORITY);
 
 #ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
-  if (this->color_depth_ == display::COLOR_BITNESS_565 && !this->big_endian_) {
+  if (this->transform_enabled_ && this->color_depth_ == display::COLOR_BITNESS_565 && !this->big_endian_) {
     // DPI allocates this buffer; never export it or borrow a producer's output.
     const size_t line = CONFIG_CACHE_L2_CACHE_LINE_SIZE;
     if (line != 0 && reinterpret_cast<uintptr_t>(this->frame_buffer_) % line == 0 &&
@@ -240,14 +239,13 @@ void MipiDsi::setup() {
 
 bool MipiDsi::supports_rgb565_transform() const {
 #ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
-  return !this->is_failed() && this->color_depth_ == display::COLOR_BITNESS_565 && !this->big_endian_ &&
-         this->frame_buffer_ != nullptr && this->frame_buffer_size_ == this->width_ * this->height_ * 2 &&
-         this->transform_client_ != nullptr;
+  return !this->is_failed() && this->transform_client_ != nullptr;
 #else
   return false;
 #endif
 }
 
+#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
 void MipiDsi::mirror_native_rgb565_(int x, int y, int width, int height, const uint8_t *data, size_t stride) {
   if (this->buffer_ == nullptr)
     return;
@@ -257,27 +255,35 @@ void MipiDsi::mirror_native_rgb565_(int x, int y, int width, int height, const u
   }
 }
 
-bool MipiDsi::submit_bitmap_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr) {
-  if (this->is_failed() || this->handle_ == nullptr || this->io_lock_ == nullptr || this->submit_mutex_ == nullptr) {
+#endif
+
+bool MipiDsi::check_context_() const {
+  if (xPortInIsrContext())
+    return false;
+  if (!is_main_loop_thread()) {
+    ESP_LOGW(TAG, "Display access requires the main loop");
     return false;
   }
-  // esp_lcd exposes one panel transfer completion callback. Serialize the
-  // complete submit-and-wait transaction so LVGL and direct video cannot
-  // consume each other's completion token.
-  xSemaphoreTake(this->submit_mutex_, portMAX_DELAY);
-  const bool success = this->submit_bitmap_locked_(x_start, y_start, x_end, y_end, ptr);
-  xSemaphoreGive(this->submit_mutex_);
+  return true;
+}
+
+bool MipiDsi::submit_bitmap_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr) {
+  if (!this->check_context_() || this->operation_busy_ || this->is_failed() || this->frame_buffer_ == nullptr)
+    return false;
+  this->operation_busy_ = true;
+  const bool success = this->submit_bitmap_inner_(x_start, y_start, x_end, y_end, ptr);
+  this->operation_busy_ = false;
   return success;
 }
 
-bool MipiDsi::submit_bitmap_locked_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr) {
+bool MipiDsi::submit_bitmap_inner_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr) {
   // A binary semaphore may still contain a completion edge from setup or a
   // prior transfer. Drain it before submitting so this transaction can only
   // consume the callback generated by its own DMA operation.
   xSemaphoreTake(this->io_lock_, 0);
   const esp_err_t err = esp_lcd_panel_draw_bitmap(this->handle_, x_start, y_start, x_end, y_end, ptr);
   if (err != ESP_OK) {
-    this->smark_failed(LOG_STR("lcd_panel_draw_bitmap failed"), err);
+    ESP_LOGW(TAG, "lcd_panel_draw_bitmap failed: %s", esp_err_to_name(err));
     return false;
   }
   // A successful submit owns the caller's buffer until the transfer callback.
@@ -289,25 +295,22 @@ bool MipiDsi::submit_bitmap_locked_(int x_start, int y_start, int x_end, int y_e
 }
 
 bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display::DisplayRotation rotation) {
-  if (in_isr_context() || !is_main_loop_thread() || this->updating_ ||
+  if (!this->check_context_() || this->operation_busy_ || this->updating_ ||
       (this->buffer_ != nullptr && this->x_low_ <= this->x_high_ && this->y_low_ <= this->y_high_))
     return false;
   const size_t required = this->width_ * this->height_ * sizeof(uint16_t);
-  if ((rotation != display::DISPLAY_ROTATION_0_DEGREES && rotation != display::DISPLAY_ROTATION_90_DEGREES &&
-       rotation != display::DISPLAY_ROTATION_180_DEGREES && rotation != display::DISPLAY_ROTATION_270_DEGREES) ||
-      this->is_failed() || this->color_depth_ != display::COLOR_BITNESS_565 || target == nullptr ||
+  if (this->is_failed() || this->color_depth_ != display::COLOR_BITNESS_565 || target == nullptr ||
       reinterpret_cast<uintptr_t>(target) % alignof(uint16_t) != 0 || capacity < required ||
-      this->frame_buffer_ == nullptr || this->frame_buffer_size_ != required || this->submit_mutex_ == nullptr ||
-      xSemaphoreTake(this->submit_mutex_, 0) != pdTRUE)
+      this->frame_buffer_ == nullptr || this->frame_buffer_size_ != required)
     return false;
   const uintptr_t source_address = reinterpret_cast<uintptr_t>(this->frame_buffer_);
   const uintptr_t target_address = reinterpret_cast<uintptr_t>(target);
   if ((target_address >= source_address && target_address - source_address < required) ||
       (source_address > target_address && source_address - target_address < required)) {
-    xSemaphoreGive(this->submit_mutex_);
     return false;
   }
-  // Every panel writer already holds submit_mutex_ until its DMA completes.
+  this->operation_busy_ = true;
+  // Main-loop writers wait for their DMA before returning.
   // Reading after M2C synchronization sees the final composed panel buffer,
   // including direct video, without exposing or borrowing a live pointer.
   const bool synced = esp_cache_msync(this->frame_buffer_, required, ESP_CACHE_MSYNC_FLAG_DIR_M2C) == ESP_OK;
@@ -364,7 +367,7 @@ bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display
       }
     }
   }
-  xSemaphoreGive(this->submit_mutex_);
+  this->operation_busy_ = false;
   return synced;
 }
 
@@ -386,17 +389,15 @@ static uint32_t ppa_input_bits(ppa_srm_color_mode_t mode) {
   }
 }
 
-#endif
-
 bool MipiDsi::draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, size_t input_bytes, int logical_x,
                                       int logical_y, int logical_width, int logical_height,
                                       WriteAdmission still_current, void *context) {
-#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
+  if (!this->check_context_() || this->operation_busy_)
+    return false;
   const auto &input = operation.in;
   const uint32_t bits = ppa_input_bits(input.srm_cm);
-  if (!this->supports_rgb565_transform() || this->submit_mutex_ == nullptr || this->io_lock_ == nullptr ||
-      this->handle_ == nullptr || input.buffer == nullptr || input.pic_w == 0 || input.pic_h == 0 || bits == 0 ||
-      input_bytes > UINT32_MAX || uint64_t(input.pic_w) * input.pic_h > uint64_t(input_bytes) * 8 / bits ||
+  if (!this->supports_rgb565_transform() || input.buffer == nullptr || input.pic_w == 0 || input.pic_h == 0 ||
+      bits == 0 || input_bytes > UINT32_MAX || uint64_t(input.pic_w) * input.pic_h > uint64_t(input_bytes) * 8 / bits ||
       input.block_w == 0 || input.block_h == 0 || input.block_offset_x > input.pic_w ||
       input.block_offset_y > input.pic_h || input.block_w > input.pic_w - input.block_offset_x ||
       input.block_h > input.pic_h - input.block_offset_y || operation.rotation_angle != PPA_SRM_ROTATION_ANGLE_0 ||
@@ -455,9 +456,9 @@ bool MipiDsi::draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, si
   config.mode = PPA_TRANS_MODE_BLOCKING;
   config.user_data = nullptr;
 
-  xSemaphoreTake(this->submit_mutex_, portMAX_DELAY);
+  this->operation_busy_ = true;
   if (still_current != nullptr && !still_current(context)) {
-    xSemaphoreGive(this->submit_mutex_);
+    this->operation_busy_ = false;
     return false;
   }
   const esp_err_t error = ppa_do_scale_rotate_mirror(this->transform_client_, &config);
@@ -466,19 +467,16 @@ bool MipiDsi::draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, si
     const auto *pixels = this->frame_buffer_ + (size_t(native_y) * this->width_ + native_x) * sizeof(uint16_t);
     this->mirror_native_rgb565_(native_x, native_y, output_width, output_height, pixels,
                                 this->width_ * sizeof(uint16_t));
-    success =
-        this->submit_bitmap_locked_(native_x, native_y, native_x + output_width, native_y + output_height, pixels);
+    success = this->submit_bitmap_inner_(native_x, native_y, native_x + output_width, native_y + output_height, pixels);
   } else {
     ESP_LOGW(TAG, "PPA framebuffer transform failed: %s", esp_err_to_name(error));
   }
   if (still_current != nullptr && !still_current(context))
     success = false;
-  xSemaphoreGive(this->submit_mutex_);
+  this->operation_busy_ = false;
   return success;
-#else
-  return false;
-#endif
 }
+#endif
 
 void MipiDsi::set_brightness(uint8_t brightness) {
   this->brightness_ = brightness;
@@ -504,6 +502,8 @@ void MipiDsi::send_brightness_() {
 }
 
 void MipiDsi::update() {
+  if (!this->check_context_() || this->operation_busy_ || this->updating_ || this->is_failed())
+    return;
   if (this->auto_clear_enabled_) {
     this->clear();
   }
@@ -540,7 +540,7 @@ void MipiDsi::flush_dirty_() {
 void MipiDsi::draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr,
                                    display::ColorBitness bitness, bool big_endian, int x_offset, int y_offset,
                                    int x_pad) {
-  if (w <= 0 || h <= 0)
+  if (!this->check_context_() || this->operation_busy_ || this->is_failed() || w <= 0 || h <= 0)
     return;
   if (bitness != this->color_depth_ || (bitness == display::COLOR_BITNESS_565 && big_endian != this->big_endian_) ||
       this->rotation_ != display::DISPLAY_ROTATION_0_DEGREES || this->is_clipping()) {
@@ -602,27 +602,24 @@ bool MipiDsi::check_buffer_() {
   auto bytes_per_pixel = 3 - this->color_depth_;
   RAMAllocator<uint8_t> allocator;
   const size_t bytes = this->height_ * this->width_ * bytes_per_pixel;
-  this->buffer_ = allocator.allocate(bytes);
-  if (this->buffer_ == nullptr) {
-    this->mark_failed(LOG_STR("Could not allocate buffer for display!"));
+  auto *buffer = allocator.allocate(bytes);
+  if (buffer == nullptr) {
+    ESP_LOGW(TAG, "Could not allocate display compatibility canvas");
     return false;
   }
-  // A scalar compatibility draw can begin after LVGL/video has already
-  // painted the panel. Seed this existing fallback canvas from that image;
-  // widening its dirty region must not publish uninitialized background.
-  if (this->frame_buffer_ != nullptr && this->frame_buffer_size_ == bytes && this->submit_mutex_ != nullptr) {
-    xSemaphoreTake(this->submit_mutex_, portMAX_DELAY);
-    const bool synced = esp_cache_msync(this->frame_buffer_, bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C) == ESP_OK;
-    if (synced)
-      std::memcpy(this->buffer_, this->frame_buffer_, bytes);
-    xSemaphoreGive(this->submit_mutex_);
-    if (!synced) {
-      this->mark_failed(LOG_STR("Could not synchronize the display compatibility canvas"));
-      return false;
-    }
-  } else {
-    std::memset(this->buffer_, 0, bytes);
+  // Keep the previous composed image when seeding fails; retry the next draw.
+  this->operation_busy_ = true;
+  const bool synced = this->frame_buffer_ != nullptr && this->frame_buffer_size_ == bytes &&
+                      esp_cache_msync(this->frame_buffer_, bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C) == ESP_OK;
+  if (synced)
+    std::memcpy(buffer, this->frame_buffer_, bytes);
+  this->operation_busy_ = false;
+  if (!synced) {
+    allocator.deallocate(buffer, bytes);
+    ESP_LOGW(TAG, "Could not synchronize display compatibility canvas");
+    return false;
   }
+  this->buffer_ = buffer;
   return true;
 }
 
@@ -653,6 +650,8 @@ void MipiDsi::mark_dirty_(int x_start, int y_start, int w, int h) {
 }
 
 void MipiDsi::draw_pixel_at(int x, int y, Color color) {
+  if (!this->check_context_() || this->operation_busy_ || this->is_failed())
+    return;
   if (this->is_point_clipped(x, y))
     return;
 
@@ -692,6 +691,8 @@ void MipiDsi::draw_pixel_at(int x, int y, Color color) {
     this->y_high_ = y;
 }
 void MipiDsi::fill(Color color) {
+  if (!this->check_context_() || this->operation_busy_ || this->is_failed())
+    return;
   if (!this->check_buffer_())
     return;
 

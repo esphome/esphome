@@ -64,7 +64,7 @@ from esphome.core import CORE
 from esphome.final_validate import full_config
 from esphome.types import ConfigType
 
-from . import get_data, mipi_dsi_ns, models
+from . import mipi_dsi_ns, models, register_display_capabilities
 from .models import DsiDriverChip
 
 # Currently only ESP32-P4 is supported, so esp_ldo and psram are required
@@ -190,12 +190,13 @@ def _config_schema(config: ConfigType) -> ConfigType:
         rotation=config.get(CONF_ROTATION, 0),
         draw_rounding=config.get(CONF_DRAW_ROUNDING, 0),
     )
-    # Final validators in external components read these IDs after the normal ID pass.
-    if get_color_depth(config) == 16:
-        capabilities = get_data()
-        capabilities["framebuffer_readback_ids"].append(config[CONF_ID])
-        if config[CONF_BYTE_ORDER] == BYTE_ORDER_LITTLE:
-            capabilities["rgb565_transform_ids"].append(config[CONF_ID])
+    # Final validators in consumer components inspect these after ID resolution.
+    register_display_capabilities(
+        config[CONF_ID],
+        readback=get_color_depth(config) == 16,
+        transform=get_color_depth(config) == 16
+        and config[CONF_BYTE_ORDER] == BYTE_ORDER_LITTLE,
+    )
     return config
 
 
@@ -214,8 +215,6 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    if get_color_depth(config) == 16 and config[CONF_BYTE_ORDER] == BYTE_ORDER_LITTLE:
-        cg.add_define("USE_MIPI_DSI_RGB565_OWNED_TRANSFORM")
     # While flash is written (NVS, OTA) the cache is off; a DSI interrupt that waits for it makes the
     # panel miss a frame, seen as a white flash. Code run from PSRAM does not wait for the flash.
     if not CORE.config[KEY_ESP32][CONF_FRAMEWORK][CONF_ADVANCED][

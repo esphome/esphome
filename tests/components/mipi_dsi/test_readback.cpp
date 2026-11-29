@@ -88,7 +88,7 @@ TEST_P(MipiReadbackPixels, PublicDrawCopiesCompletedDpiPixelsInLogicalLittleEndi
   EXPECT_EQ(mipi_test_sdk::get_calls, 0u);
   EXPECT_EQ(mipi_test_sdk::cache_calls, cache_before + 1u);
   EXPECT_EQ(mipi_test_sdk::blocking_takes, waits_before);
-  EXPECT_EQ(mipi_test_sdk::try_takes, tries_before + 1u);
+  EXPECT_EQ(mipi_test_sdk::try_takes, tries_before);
 }
 
 // GoogleTest registration creates a generated non-const global.
@@ -187,8 +187,40 @@ TEST_F(MipiReadback, WriterReentryAndBackgroundCallAreRejected) {
       [&]() { background_result = rig.display->copy_frame_buffer_rgb565(target.data(), target.size()); });
   background.join();
   EXPECT_FALSE(background_result);
+  mipi_test_sdk::inside_isr = true;
+  EXPECT_FALSE(rig.display->copy_frame_buffer_rgb565(target.data(), target.size()));
+  mipi_test_sdk::inside_isr = false;
   expect_unchanged(target);
 }
+TEST_F(MipiReadback, FailedCanvasSeedPreservesCompositionAndRetriesOnTheNextDraw) {
+  auto rig = make_rig(false);
+  auto source = pattern(8);
+  rig.display->draw_pixels_at(0, 0, 8, 4, source.data(), display::COLOR_BITNESS_565, false);
+  const auto before = rig.panel->memory;
+  mipi_test_sdk::cache_error = ESP_FAIL;
+  rig.display->draw_pixel_at(0, 0, Color(255, 255, 255));
+  rig.display->update();
+  EXPECT_FALSE(rig.display->is_failed());
+  EXPECT_EQ(rig.panel->memory, before);
+  mipi_test_sdk::cache_error = ESP_OK;
+  rig.display->draw_pixel_at(0, 0, Color(255, 255, 255));
+  rig.display->draw_pixel_at(7, 3, Color(255, 255, 255));
+  rig.display->update();
+  source[0] = source[1] = source[62] = source[63] = 0xff;
+  EXPECT_TRUE(std::equal(source.begin(), source.end(), rig.panel->memory.begin()));
+}
+#ifndef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
+template<typename T>
+concept HasOwnedTransform = requires { &T::draw_rgb565_transformed; };
+static_assert(!HasOwnedTransform<MipiDsi>);
+TEST_F(MipiReadback, DisabledTransformBuildKeepsOrdinaryDrawingAndCapture) {
+  auto rig = make_rig(false);
+  EXPECT_FALSE(rig.display->supports_rgb565_transform());
+  EXPECT_EQ(mipi_test_sdk::ppa_register_calls, 0u);
+  std::array<uint8_t, 64> target{};
+  EXPECT_TRUE(rig.display->copy_frame_buffer_rgb565(target.data(), target.size()));
+}
+#endif
 }  // namespace esphome::mipi_dsi::testing
 #undef MIPI_DSI_HOST_TEST
 #endif

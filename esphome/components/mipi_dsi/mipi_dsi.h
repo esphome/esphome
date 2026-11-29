@@ -16,7 +16,9 @@
 #include "esphome/components/display/display.h"
 #include "esphome/components/display/display_color_utils.h"
 
+#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
 #include "driver/ppa.h"
+#endif
 #include "esp_lcd_mipi_dsi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -88,8 +90,10 @@ class MipiDsi final : public display::Display {
 
   void dump_config() override;
 
-  using WriteAdmission = bool (*)(void *context);
   bool supports_rgb565_transform() const;
+#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
+  void set_rgb565_transform_enabled() { this->transform_enabled_ = true; }
+  using WriteAdmission = bool (*)(void *context);
   // Present from normal display/main-loop context. Input remains borrowed until
   // return, including PPA and panel completion; operation.out is not borrowed.
   // Input formats are RGB565/RGB888/ARGB8888/YUV420/YUV444; output is RGB565.
@@ -98,6 +102,7 @@ class MipiDsi final : public display::Display {
   bool draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, size_t input_bytes, int logical_x, int logical_y,
                                int logical_width, int logical_height, WriteAdmission still_current = nullptr,
                                void *context = nullptr);
+#endif
   // Copy completed composition in main-loop context. Default output is logical
   // orientation; rotation is additional clockwise. Busy owners or short buffers
   // return false without replacing the caller's previous image.
@@ -113,9 +118,13 @@ class MipiDsi final : public display::Display {
   void write_to_display_(int x_start, int y_start, int w, int h, const uint8_t *ptr, int x_offset, int y_offset,
                          int x_pad);
   bool check_buffer_();
+  bool check_context_() const;
   bool submit_bitmap_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr);
-  bool submit_bitmap_locked_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr);
+  bool submit_bitmap_inner_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr);
+
+#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
   void mirror_native_rgb565_(int x, int y, int w, int h, const uint8_t *data, size_t stride);
+#endif
 
   /// Send the region touched since the last flush to the panel.
   void flush_dirty_();
@@ -174,11 +183,11 @@ class MipiDsi final : public display::Display {
   esp_lcd_panel_io_handle_t io_handle_{};
   SemaphoreHandle_t io_lock_{};
   StaticSemaphore_t io_lock_storage_{};
-  SemaphoreHandle_t submit_mutex_{};
-  StaticSemaphore_t submit_mutex_storage_{};
+  bool operation_busy_{false};
   uint8_t *frame_buffer_{nullptr};
   size_t frame_buffer_size_{0};
 #ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
+  bool transform_enabled_{false};
   ppa_client_handle_t transform_client_{nullptr};
 #endif
 

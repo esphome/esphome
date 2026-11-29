@@ -15,7 +15,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     manifest.config_schema = cv.Schema({})
 
     async def to_code_testing(config: ConfigType) -> None:
-        cg.add_define("USE_MIPI_DSI_RGB565_OWNED_TRANSFORM")
+        if os.environ.get("MIPI_TEST_TRANSFORM", "1") == "1":
+            cg.add_define("USE_MIPI_DSI_RGB565_OWNED_TRANSFORM")
         cg.add_build_flag("-DCONFIG_CACHE_L2_CACHE_LINE_SIZE=64")
         major = os.environ.get("MIPI_TEST_IDF_MAJOR", "5")
         patch = os.environ.get("MIPI_TEST_IDF_PATCH", "3" if major == "6" else "6")
