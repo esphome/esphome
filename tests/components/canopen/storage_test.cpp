@@ -47,12 +47,6 @@ struct Node {
     EXPECT_EQ(OD_get_u16(this->hub.get_od().find(index), 5, &value, true), ODR_OK);
     return value;
   }
-  OdResult write_u16(uint16_t index, uint8_t sub, uint16_t value) {
-    return this->hub.get_od().write(index, sub, &value, sizeof(value));
-  }
-  OdResult write_u32(uint16_t index, uint8_t sub, uint32_t value) {
-    return this->hub.get_od().write(index, sub, &value, sizeof(value));
-  }
 };
 
 class CanopenStorage : public ::testing::Test {
@@ -63,8 +57,7 @@ class CanopenStorage : public ::testing::Test {
     fs::create_directories(this->temp_dir_);
     setenv("ESPHOME_PREFDIR", this->temp_dir_.c_str(), 1);
     App.pre_setup("test_canopen_storage", strlen("test_canopen_storage"), "", 0);
-    host::setup_preferences();
-    host::host_preferences->reset();
+    setup_test_preferences();
   }
   void TearDown() override {
     unsetenv("ESPHOME_PREFDIR");
@@ -84,10 +77,11 @@ TEST_F(CanopenStorage, SaveLoadAndRestoreDefaults) {
     EXPECT_EQ(OD_get_u32(a->hub.get_od().find(0x1011), 2, &caps, true), ODR_OK);
     EXPECT_EQ(caps, 1u);  // restores
     // the host changes the RPDO (over SDO: through the same handlers) and saves the communication parameters
-    EXPECT_EQ(a->write_u16(0x1400, 5, 500), OdResult::OD_RESULT_OK);
-    EXPECT_EQ(a->write_u16(0x1800, 5, 300), OdResult::OD_RESULT_OK);
-    EXPECT_NE(a->write_u32(0x1010, 2, 0x12345678), OdResult::OD_RESULT_OK);  // not the "save" signature
-    EXPECT_EQ(a->write_u32(0x1010, 2, SAVE), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint16_t>(a->hub.get_od(), 0x1400, 5, 500), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint16_t>(a->hub.get_od(), 0x1800, 5, 300), OdResult::OD_RESULT_OK);
+    // not the "save" signature
+    EXPECT_NE(write_value<uint32_t>(a->hub.get_od(), 0x1010, 2, 0x12345678), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint32_t>(a->hub.get_od(), 0x1010, 2, SAVE), OdResult::OD_RESULT_OK);
   }
   {
     // reboot: the stored parameters
@@ -96,7 +90,7 @@ TEST_F(CanopenStorage, SaveLoadAndRestoreDefaults) {
     EXPECT_EQ(b->event_timer(), 500u);
     EXPECT_EQ(b->event_timer(0x1800), 300u);
     // restore the defaults: from the next boot on
-    EXPECT_EQ(b->write_u32(0x1011, 2, LOAD), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint32_t>(b->hub.get_od(), 0x1011, 2, LOAD), OdResult::OD_RESULT_OK);
     EXPECT_EQ(b->event_timer(), 500u);
   }
   {
@@ -104,8 +98,8 @@ TEST_F(CanopenStorage, SaveLoadAndRestoreDefaults) {
     EXPECT_EQ(c->event_timer(), 0u);
     EXPECT_EQ(c->event_timer(0x1800), 0u);
     // "all" (sub 1) stores them too
-    EXPECT_EQ(c->write_u16(0x1400, 5, 700), OdResult::OD_RESULT_OK);
-    EXPECT_EQ(c->write_u32(0x1010, 1, SAVE), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint16_t>(c->hub.get_od(), 0x1400, 5, 700), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint32_t>(c->hub.get_od(), 0x1010, 1, SAVE), OdResult::OD_RESULT_OK);
   }
   {
     auto d = std::make_unique<Node>();
@@ -123,14 +117,14 @@ TEST_F(CanopenStorage, SaveLoadAndRestoreDefaults) {
 TEST_F(CanopenStorage, HubsKeepTheirOwnParameters) {
   {
     auto a = std::make_unique<Node>(0x1B2, 1);
-    EXPECT_EQ(a->write_u16(0x1400, 5, 500), OdResult::OD_RESULT_OK);
-    EXPECT_EQ(a->write_u32(0x1010, 2, SAVE), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint16_t>(a->hub.get_od(), 0x1400, 5, 500), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint32_t>(a->hub.get_od(), 0x1010, 2, SAVE), OdResult::OD_RESULT_OK);
   }
   {
     auto b = std::make_unique<Node>(0x1B2, 2);
     EXPECT_EQ(b->event_timer(), 0u);
     // the other hub's "load" doesn't clear the first one's parameters
-    EXPECT_EQ(b->write_u32(0x1011, 2, LOAD), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(write_value<uint32_t>(b->hub.get_od(), 0x1011, 2, LOAD), OdResult::OD_RESULT_OK);
   }
   {
     auto a = std::make_unique<Node>(0x1B2, 1);

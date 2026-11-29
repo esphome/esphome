@@ -275,14 +275,13 @@ TEST_F(CanopenPdo, RemapOverSdo) {
   this->hub_.get_od().add_var(0x2016, OD_READ | OD_TPDO, &other, 2);
   ASSERT_NO_FATAL_FAILURE(this->start_one_tpdo_());
   auto &od = this->hub_.get_od();
-  auto write_u32 = [&](uint16_t index, uint8_t sub, uint32_t v) { return od.write(index, sub, &v, sizeof(v)); };
   uint8_t count = 0;
-  EXPECT_EQ(write_u32(0x1800, 1, 0x80000190), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(write_value<uint32_t>(od, 0x1800, 1, 0x80000190), OdResult::OD_RESULT_OK);
   EXPECT_EQ(od.write(0x1A00, 0, &count, 1), OdResult::OD_RESULT_OK);
-  EXPECT_EQ(write_u32(0x1A00, 1, 0x20160010), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(write_value<uint32_t>(od, 0x1A00, 1, 0x20160010), OdResult::OD_RESULT_OK);
   count = 1;
   EXPECT_EQ(od.write(0x1A00, 0, &count, 1), OdResult::OD_RESULT_OK);
-  EXPECT_EQ(write_u32(0x1800, 1, 0x190), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(write_value<uint32_t>(od, 0x1800, 1, 0x190), OdResult::OD_RESULT_OK);
   this->bus_.sent.clear();
   ASSERT_TRUE(this->hub_.request_tpdo(0));
   this->hub_.loop();

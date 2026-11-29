@@ -57,8 +57,9 @@ static constexpr uint32_t PDO_STORE_INVALID = 0;
 // position and check the key only through a short checksum.
 void CANopenComponent::load_pdos_() {
   static_assert(std::is_trivially_copyable_v<PdoParams>, "PdoParams are stored as bytes");
-  static_assert(sizeof(PdoParams) == 44, "PdoParams without padding");
-  uint32_t key = fnv1a_hash_extend(FNV1_OFFSET_BASIS, "canopen_pdo");
+  // 42 bytes of fields and 2 of tail padding
+  static_assert(sizeof(PdoParams) == 44, "PdoParams stored layout");
+  uint32_t key = fnv1a_hash("canopen_pdo");
   key = fnv1a_hash_extend(key, this->node_id_);
   key = fnv1a_hash_extend(key, this->pdo_fingerprint_);
   key = fnv1a_hash_extend(key, uint32_t(this->rpdo_count_));

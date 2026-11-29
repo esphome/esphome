@@ -1,6 +1,6 @@
 #pragma once
 
-#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <type_traits>
@@ -17,16 +17,17 @@ constexpr uint8_t OD_READ_WRITE = ODA_SDO_RW;
 constexpr uint8_t OD_TPDO = ODA_TPDO;
 constexpr uint8_t OD_RPDO = ODA_RPDO;
 
-// An ObjectDictionary's storage, one per hub, sized by codegen (canopen.request_od()). The extra entry stays blank:
-// OD_find()'s end marker.
+// An ObjectDictionary's storage, one per hub, sized by codegen (canopen.request_od()): the entries (plus a blank one,
+// OD_find()'s end marker), vars, arrays, record subs, handlers and the entry each handler is for, back to back.
 template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS, uint16_t HANDLERS> struct OdTable {
-  std::array<OD_entry_t, VARS + ARRAYS + RECORDS + 1> entries{};
-  std::array<OD_obj_var_t, VARS> vars{};
-  std::array<OD_obj_array_t, ARRAYS> arrays{};
-  std::array<OD_obj_record_t, RECORD_SUBS> record_subs{};
-  std::array<OD_extension_t, HANDLERS> extensions{};
-  std::array<uint16_t, HANDLERS> extension_index{};  // the entry each handler is for, until finalize()
+  static constexpr size_t BYTES = (VARS + ARRAYS + RECORDS + 1) * sizeof(OD_entry_t) + VARS * sizeof(OD_obj_var_t) +
+                                  ARRAYS * sizeof(OD_obj_array_t) + RECORD_SUBS * sizeof(OD_obj_record_t) +
+                                  HANDLERS * (sizeof(OD_extension_t) + sizeof(uint16_t));
+  alignas(OD_entry_t) uint8_t storage[BYTES]{};
 };
+// every part starts aligned: all but the uint16_t handler indexes (last) have the entries' alignment
+static_assert(alignof(OD_obj_var_t) == alignof(OD_entry_t) && alignof(OD_obj_array_t) == alignof(OD_entry_t) &&
+              alignof(OD_obj_record_t) == alignof(OD_entry_t) && alignof(OD_extension_t) == alignof(OD_entry_t));
 
 // Object dictionary built at setup (CO_MULTIPLE_OD) in the OdTable from set_table(). The caller owns the value storage.
 class ObjectDictionary {
@@ -41,15 +42,10 @@ class ObjectDictionary {
   // from codegen, before any add
   template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS, uint16_t HANDLERS>
   void set_table(OdTable<VARS, ARRAYS, RECORDS, RECORD_SUBS, HANDLERS> *table) {
-    this->entries_ = table->entries.data();
-    this->vars_ = table->vars.data();
-    this->arrays_ = table->arrays.data();
-    this->record_subs_ = table->record_subs.data();
-    this->extensions_ = table->extensions.data();
-    this->extension_index_ = table->extension_index.data();
-    this->entries_cap_ = VARS + ARRAYS + RECORDS;
+    this->table_ = table->storage;
     this->vars_cap_ = VARS;
     this->arrays_cap_ = ARRAYS;
+    this->records_cap_ = RECORDS;
     this->record_subs_cap_ = RECORD_SUBS;
     this->extensions_cap_ = HANDLERS;
   }
@@ -69,6 +65,8 @@ class ObjectDictionary {
 
   // No adds after this. False on a full table, a duplicate index or a stray handler; every access is refused then.
   bool finalize();
+  // used / declared per kind, one config line
+  void dump_usage(const char *tag) const;
   bool finalized() const { return this->od_.list != nullptr; }
 
   // nullptr before finalize()
@@ -90,16 +88,35 @@ class ObjectDictionary {
   size_t value_size(uint16_t index, uint8_t sub);
 
  protected:
-  // logs and fails finalize() when the table is full
-  bool has_room_(uint16_t index, uint16_t entries, uint16_t used, uint16_t needed, uint16_t capacity);
-  void add_entry_(uint16_t index, uint8_t sub_count, uint8_t type, void *object) {
-    this->entries_[this->od_.size++] = OD_entry_t{index, sub_count, type, object, nullptr};
+  // logs an add after finalize()
+  bool added_after_finalize_(uint16_t index);
+  // adds needed to used; false past capacity, which fails finalize() (it logs the totals once)
+  bool reserve_(uint16_t &used, uint16_t needed, uint16_t capacity);
+  // kept sorted by index for OD_find(); a duplicate index is logged and fails finalize()
+  void add_entry_(uint16_t index, uint8_t sub_count, uint8_t type, void *object);
+  // the parts of the table (OdTable), from the caps
+  OD_entry_t *entries_() const { return reinterpret_cast<OD_entry_t *>(this->table_); }
+  OD_obj_var_t *vars_() const {
+    return reinterpret_cast<OD_obj_var_t *>(this->entries_() + this->vars_cap_ + this->arrays_cap_ +
+                                            this->records_cap_ + 1);
+  }
+  OD_obj_array_t *arrays_() const { return reinterpret_cast<OD_obj_array_t *>(this->vars_() + this->vars_cap_); }
+  OD_obj_record_t *record_subs_() const {
+    return reinterpret_cast<OD_obj_record_t *>(this->arrays_() + this->arrays_cap_);
+  }
+  OD_extension_t *extensions_() const {
+    return reinterpret_cast<OD_extension_t *>(this->record_subs_() + this->record_subs_cap_);
+  }
+  uint16_t *extension_index_() const {
+    return reinterpret_cast<uint16_t *>(this->extensions_() + this->extensions_cap_);
   }
 
   // --- Handlers (od_handler.cpp) ---
   void set_extension_(uint16_t index, const OD_extension_t &extension);
+#ifdef USE_CANOPEN_OD_HANDLERS
   // links the sorted entries to their handlers; false for a missing entry or a second handler
   bool attach_handlers_();
+#endif
   // the entry's sub for an access; DEVICE_STATE before finalize() or after a failed one
   OdResult get_sub_(uint16_t index, uint8_t sub, OD_IO_t *io);
   template<typename T>
@@ -117,22 +134,18 @@ class ObjectDictionary {
     return static_cast<ODR_t>(ret);
   }
 
-  // set_table(); entries_cap_ excludes the blank last entry
-  OD_entry_t *entries_{nullptr};
-  OD_obj_var_t *vars_{nullptr};
-  OD_obj_array_t *arrays_{nullptr};
-  OD_obj_record_t *record_subs_{nullptr};
-  OD_extension_t *extensions_{nullptr};
-  uint16_t *extension_index_{nullptr};
+  // set_table()
+  uint8_t *table_{nullptr};
   // size: the entries added so far; list: nullptr until finalize()
   OD_t od_{0, nullptr};
-  uint16_t entries_cap_{0};
   uint16_t vars_cap_{0};
   uint16_t arrays_cap_{0};
+  uint16_t records_cap_{0};
   uint16_t record_subs_cap_{0};
   uint16_t extensions_cap_{0};
   uint16_t vars_used_{0};
   uint16_t arrays_used_{0};
+  uint16_t records_used_{0};
   uint16_t record_subs_used_{0};
   uint16_t extensions_used_{0};
   bool invalid_{false};  // an add without room, or finalize() failed

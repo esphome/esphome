@@ -190,6 +190,10 @@ void CANopenComponent::dump_config() {
                 this->node_id_, this->hb_producer_ms_,
                 this->start_operational_ ? LOG_STR_LITERAL("operational") : LOG_STR_LITERAL("pre-operational"));
   this->dump_device_info_config_();
+  this->od_.dump_usage(TAG);
+#ifdef USE_CANOPEN_PDO
+  ESP_LOGCONFIG(TAG, "  PDOs reserved: %u RPDO, %u TPDO", this->rpdo_count_, this->tpdo_count_);
+#endif
 #ifdef USE_CANOPEN_SDO_CLIENT
   ESP_LOGCONFIG(TAG, "  SDO client: response timeout %u ms", this->response_timeout_ms_);
 #endif

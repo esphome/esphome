@@ -48,9 +48,9 @@ bool CANopenComponent::configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std
   }
   PdoParams &p = this->pdos_[tpdo ? this->rpdo_count_ + n : n];
   // configured again: no mapping entries left from before (CANopenNode checks all 8, also those past map_count)
-  p = PdoParams{};
+  p = PDO_DISABLED;
   // without mappings the PDO would be invalid (CANopenNode sends an EMCY): disabled, for the host to map later
-  p.cob_id = cob_id | (mappings.size() == 0 ? 0x80000000 : 0);
+  p.cob_id = cob_id | (mappings.size() == 0 ? PDO_DISABLED.cob_id : 0);
   p.transmission_type = transmission_type;
   p.inhibit_time = inhibit_time_100us;
   p.event_timer = event_timer_ms;
@@ -62,8 +62,10 @@ bool CANopenComponent::configure_pdo_(bool tpdo, uint8_t n, uint32_t cob_id, std
 }
 
 void CANopenComponent::discard_pending_tpdos_() {
+#if ((CO_CONFIG_PDO) & CO_CONFIG_TPDO_ENABLE) != 0
   for (size_t n = 0; n < this->tpdo_count_; n++)
     discard_pending_tx(this->co_->CANmodule, this->co_->TPDO[n].CANtxBuff);
+#endif
 }
 
 void CANopenComponent::add_pdo_od_() {
@@ -73,18 +75,13 @@ void CANopenComponent::add_pdo_od_() {
     PdoParams &p = this->pdos_[i];
     const bool tpdo = i >= this->rpdo_count_;
     const uint16_t n = tpdo ? i - this->rpdo_count_ : i;
-    if (tpdo) {
-      od.add_record(0x1800 + n, {{0, ODA_SDO_R, highest, 1},
-                                 {1, ODA_SDO_RW, &p.cob_id, 4},
-                                 {2, ODA_SDO_RW, &p.transmission_type, 1},
-                                 {3, ODA_SDO_RW, &p.inhibit_time, 2},
-                                 {5, ODA_SDO_RW, &p.event_timer, 2}});
-    } else {
-      od.add_record(0x1400 + n, {{0, ODA_SDO_R, highest, 1},
-                                 {1, ODA_SDO_RW, &p.cob_id, 4},
-                                 {2, ODA_SDO_RW, &p.transmission_type, 1},
-                                 {5, ODA_SDO_RW, &p.event_timer, 2}});
-    }
+    // OD_getSub() finds record subs by subindex, so the TPDO's inhibit time (sub 3) can come last
+    const ObjectDictionary::RecordSub comm[TPDO_OD_RECORD_SUBS] = {{0, ODA_SDO_R, highest, 1},
+                                                                   {1, ODA_SDO_RW, &p.cob_id, 4},
+                                                                   {2, ODA_SDO_RW, &p.transmission_type, 1},
+                                                                   {5, ODA_SDO_RW, &p.event_timer, 2},
+                                                                   {3, ODA_SDO_RW, &p.inhibit_time, 2}};
+    od.add_record((tpdo ? 0x1800 : 0x1400) + n, comm, tpdo ? TPDO_OD_RECORD_SUBS : RPDO_OD_RECORD_SUBS);
     // the mapping count is writable: CiA 301 remapping sets it to 0 and back
     od.add_array((tpdo ? 0x1A00 : 0x1600) + n, ODA_SDO_RW, &p.map_count, p.map.data(), sizeof(uint32_t), p.map.size(),
                  ODA_SDO_RW);
@@ -113,44 +110,64 @@ bool CANopenComponent::init_pdo_() {
   return true;
 }
 
+#if ((CO_CONFIG_PDO) & (CO_CONFIG_RPDO_ENABLE | CO_CONFIG_TPDO_ENABLE)) != 0
+static void log_if_invalid(bool tpdo, unsigned n, const PdoParams &p, const CO_PDO_common_t &common) {
+  if ((p.cob_id & PDO_DISABLED.cob_id) != 0 || common.valid)
+    return;  // disabled as configured, or running
+  ESP_LOGE(TAG, "%s %u disabled: its mapping (0x%04X) doesn't match the OD", LOG_STR_ARG(pdo_kind(tpdo)), n,
+           (tpdo ? 0x1A00u : 0x1600u) + n);
+}
+#endif
+
 void CANopenComponent::log_invalid_pdos_() {
-  for (size_t i = 0; i < this->pdo_count_(); i++) {
-    const bool tpdo = i >= this->rpdo_count_;
-    const unsigned n = tpdo ? i - this->rpdo_count_ : i;
-    const CO_PDO_common_t &common = tpdo ? this->co_->TPDO[n].PDO_common : this->co_->RPDO[n].PDO_common;
-    if ((this->pdos_[i].cob_id & 0x80000000) != 0 || common.valid)
-      continue;  // disabled as configured, or running
-    ESP_LOGE(TAG, "%s %u disabled: its mapping (0x%04X) doesn't match the OD", LOG_STR_ARG(pdo_kind(tpdo)), n,
-             (tpdo ? 0x1A00u : 0x1600u) + n);
-  }
+#if ((CO_CONFIG_PDO) & CO_CONFIG_RPDO_ENABLE) != 0
+  for (unsigned n = 0; n < this->rpdo_count_; n++)
+    log_if_invalid(false, n, this->pdos_[n], this->co_->RPDO[n].PDO_common);
+#endif
+#if ((CO_CONFIG_PDO) & CO_CONFIG_TPDO_ENABLE) != 0
+  for (unsigned n = 0; n < this->tpdo_count_; n++)
+    log_if_invalid(true, n, this->pdos_[this->rpdo_count_ + n], this->co_->TPDO[n].PDO_common);
+#endif
 }
 
 void CANopenComponent::process_pdo_(uint32_t dt_us) {
   // no SYNC: event-driven PDOs only
+#if ((CO_CONFIG_PDO) & CO_CONFIG_RPDO_ENABLE) != 0
   if (this->rpdo_count_ > 0)
     CO_process_RPDO(this->co_, false, dt_us, nullptr);
+#endif
+#if ((CO_CONFIG_PDO) & CO_CONFIG_TPDO_ENABLE) != 0
   if (this->tpdo_count_ > 0)
     CO_process_TPDO(this->co_, false, dt_us, nullptr);
+#endif
 }
 
 bool CANopenComponent::request_tpdo(uint8_t n) {
+#if ((CO_CONFIG_PDO) & CO_CONFIG_TPDO_ENABLE) != 0
   // before setup(), or past the reserved TPDOs
   if (this->co_ == nullptr || n >= this->tpdo_count_)
     return false;
   CO_TPDOsendRequest(&this->co_->TPDO[n]);
   return true;
+#else
+  return false;
+#endif
 }
 
 bool CANopenComponent::request_tpdo(uint16_t index, uint8_t sub) {
+#if ((CO_CONFIG_PDO) & CO_CONFIG_TPDO_ENABLE) != 0
   // no TPDOs reserved
   if (this->tpdo_count_ == 0)
     return false;
-  OD_entry_t *entry = this->od_.finalized() ? this->od_.find(index) : nullptr;
+  OD_entry_t *entry = this->od_.find(index);
   // the request flags live in the entry's extension (its handler)
   if (entry == nullptr || entry->extension == nullptr || sub >= OD_FLAGS_PDO_SIZE * 8)
     return false;
   OD_requestTPDO(entry, sub);
   return true;
+#else
+  return false;
+#endif
 }
 
 }  // namespace esphome::canopen

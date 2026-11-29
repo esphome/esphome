@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field, fields
 import logging
 from typing import Any
 
@@ -85,23 +85,28 @@ class PdoCounts:
     rpdos: int = 0
     tpdos: int = 0
 
+    @property
+    def total(self) -> int:
+        return self.rpdos + self.tpdos
+
 
 @dataclass
 class OdCounts:
-    """Room in a hub's OdTable; strings count as vars."""
+    """Room in a hub's OdTable, as C++ expressions in OdTable's template order; strings count as vars."""
 
-    vars: int = 0
-    arrays: int = 0
-    records: int = 0
-    record_subs: int = 0
-    handlers: int = 0
+    vars: str = "0"
+    arrays: str = "0"
+    records: str = "0"
+    record_subs: str = "0"
+    handlers: str = "0"
 
     def add(self, other: "OdCounts") -> None:
-        self.vars += other.vars
-        self.arrays += other.arrays
-        self.records += other.records
-        self.record_subs += other.record_subs
-        self.handlers += other.handlers
+        for f in fields(self):
+            a, b = getattr(self, f.name), getattr(other, f.name)
+            if a.isdigit() and b.isdigit():
+                setattr(self, f.name, str(int(a) + int(b)))
+            else:
+                setattr(self, f.name, " + ".join(t for t in (a, b) if t != "0"))
 
 
 @dataclass
@@ -161,17 +166,10 @@ def enable_sdo_client() -> None:
     cg.add_build_flag("-DCO_CONFIG_SDO_CLI_BUFFER_SIZE=7")
 
 
-# per kind and hub
-MAX_PDO = 32
-
-
 def _enable_pdo(storage: bool) -> None:
     """Compile the PDO code and, with storage, the parameter storage (also used by the C++ unit tests)."""
     if _enable_once("pdo"):
         cg.add_define("USE_CANOPEN_PDO")
-        # RPDO | TPDO | RPDO timers | TPDO timers | OD IO access (RPDO data reaches the handlers) | OD dynamic
-        # (records changed over SDO); no SYNC
-        cg.add_build_flag("-DCO_CONFIG_PDO=0x402F")
         # COB-IDs as configured: no predefined IDs for PDO 0-3, which would add the node id to a COB-ID equal to the
         # bare base (0x200 / 0x280 / ...)
         cg.add_build_flag("-DCO_RPDO_DEFAULT_CANID_COUNT=0")
@@ -182,6 +180,13 @@ def _enable_pdo(storage: bool) -> None:
         cg.add_build_flag("-DCO_CONFIG_STORAGE=0x01")
 
 
+def _pdo_build_flag(rpdos: bool, tpdos: bool) -> str:
+    """CO_CONFIG_PDO: OD IO access (RPDO data reaches the handlers) | OD dynamic (records changed over SDO), plus
+    each direction (enable | timers) only when a hub uses it; no SYNC."""
+    flags = 0x4020 | (0x05 if rpdos else 0) | (0x0A if tpdos else 0)
+    return f"-DCO_CONFIG_PDO=0x{flags:04X}"
+
+
 def request_pdos(
     hub_id: ID, *, rpdos: int = 0, tpdos: int = 0, storage: bool = False
 ) -> None:
@@ -190,10 +195,6 @@ def request_pdos(
     storage=True adds the 0x1010 / 0x1011 store / restore (for every hub). Callers check their hub with
     require_node_id().
     """
-    if not (0 <= rpdos <= MAX_PDO and 0 <= tpdos <= MAX_PDO):
-        raise EsphomeError(
-            f"canopen {hub_id}: {rpdos} RPDOs / {tpdos} TPDOs requested, at most {MAX_PDO} of each"
-        )
     _enable_pdo(storage)
     counts = _get_data().pdos.setdefault(str(hub_id), PdoCounts())
     counts.rpdos = max(counts.rpdos, rpdos)
@@ -212,38 +213,56 @@ def request_od(
     """Declare upper limits for the OD entries a component adds to hub_id, from to_code; summed per hub.
 
     vars: add_var() / add_string(), arrays: add_array(), records: add_record() calls, record_subs: all their subs
-    (sub 0 included), handlers: set_object().
+    (sub 0 included), handlers: set_object(). A set_hardware_version() call from C++ is vars=1.
     """
-    _get_data().od.setdefault(str(hub_id), OdCounts()).add(
-        OdCounts(vars, arrays, records, record_subs, handlers)
-    )
+    counts = (vars, arrays, records, record_subs, handlers)
+    _get_data().od.setdefault(str(hub_id), OdCounts()).add(OdCounts(*map(str, counts)))
+
+
+def _times(count: int, name: str) -> str:
+    """``count`` times the C++ constant canopen::<name>."""
+    if count == 0:
+        return "0"
+    return f"canopen::{name}" if count == 1 else f"{count} * canopen::{name}"
 
 
 def _own_od(hub: ConfigType) -> OdCounts:
-    """The entries the hub adds itself in setup(); keep in sync with the add_*() calls."""
+    """The entries the hub adds itself in setup(), from the C++ counts in canopen.h of the features it has."""
     data = _get_data()
     od = OdCounts()
     if "sdo_client" in data.enabled:
-        od.add(OdCounts(records=1, record_subs=4))  # 0x1280
+        od.add(
+            OdCounts(
+                records="canopen::SDO_CLIENT_OD_RECORDS",
+                record_subs="canopen::SDO_CLIENT_OD_RECORD_SUBS",
+            )
+        )
     if CONF_NODE_ID not in hub:
         return od
-    # 0x1000/01/08/09/0A/14/17 (0x1009 always: C++ may set it), 0x1018, 0x1200
-    od.add(OdCounts(vars=7, records=2, record_subs=5 + 3))
+    od.add(
+        OdCounts(
+            vars="canopen::NODE_OD_VARS + canopen::DEVICE_INFO_OD_VARS",
+            records="canopen::DEVICE_INFO_OD_RECORDS",
+            record_subs="canopen::DEVICE_INFO_OD_RECORD_SUBS",
+        )
+    )
+    if CONF_HARDWARE_VERSION in hub:
+        od.add(OdCounts(vars="canopen::HARDWARE_VERSION_OD_VARS"))
     if "node_monitor" in data.enabled and (
         hub[CONF_HEARTBEAT_CLIENTS] or str(hub[CONF_ID]) in data.monitoring_hubs
     ):
-        od.add(OdCounts(arrays=1))  # 0x1016
+        od.add(OdCounts(arrays="canopen::NODE_MONITOR_OD_ARRAYS"))
     pdos = data.pdos.get(str(hub[CONF_ID]), PdoCounts())
-    # per PDO a communication record (RPDO 4 subs, TPDO 5) and a mapping array
     od.add(
         OdCounts(
-            arrays=pdos.rpdos + pdos.tpdos,
-            records=pdos.rpdos + pdos.tpdos,
-            record_subs=4 * pdos.rpdos + 5 * pdos.tpdos,
+            arrays=_times(pdos.total, "PDO_OD_ARRAYS"),
+            records=_times(pdos.total, "PDO_OD_RECORDS"),
         )
     )
-    if "pdo_storage" in data.enabled and pdos.rpdos + pdos.tpdos > 0:
-        od.add(OdCounts(arrays=2))  # 0x1010, 0x1011
+    od.add(OdCounts(record_subs=_times(pdos.rpdos, "RPDO_OD_RECORD_SUBS")))
+    od.add(OdCounts(record_subs=_times(pdos.tpdos, "TPDO_OD_RECORD_SUBS")))
+    if "pdo_storage" in data.enabled and pdos.total > 0:
+        od.add(OdCounts(arrays="canopen::PDO_STORAGE_OD_ARRAYS"))
     return od
 
 
@@ -283,33 +302,36 @@ async def _final_build_flags() -> None:
                 "register_node() with a heartbeat_timeout)",
                 hub[CONF_ID],
             )
-    # each hub's PDO table (RPDOs first, defaults disabled) and OD table, into the placeholder
+    # each hub's PDO table (RPDOs first, set_pdo_table() disables them), storage key and OD table, into the
+    # placeholder
     data = _get_data()
     for hub in _hub_configs():
         key = str(hub[CONF_ID])
         var = await cg.get_variable(hub[CONF_ID])
         setters = []
-        pdos = data.pdos.get(key)
-        if pdos is not None and pdos.rpdos + pdos.tpdos > 0:
-            table = cg.static_buffer(hub[CONF_ID], PdoParams, pdos.rpdos + pdos.tpdos)
+        if (pdos := data.pdos.get(key, PdoCounts())).total > 0:
+            table = cg.static_buffer(hub[CONF_ID], PdoParams, pdos.total)
             setters.append(var.set_pdo_table(table, pdos.rpdos, pdos.tpdos))
+            # hubs on other buses may share a node id and PDO defaults: each keeps its own stored parameters
+            if "pdo_storage" in data.enabled:
+                setters.append(var.set_pdo_storage_key(fnv1a_32bit_hash(key)))
         od = _own_od(hub)
         od.add(data.od.get(key, OdCounts()))
-        od_type = OdTable.template(
-            od.vars, od.arrays, od.records, od.record_subs, od.handlers
-        )
+        od_type = OdTable.template(*map(cg.RawExpression, astuple(od)))
         setters.append(
             var.get_od().set_table(cg.static_buffer(hub[CONF_ID], od_type, 1))
         )
         data.table_setup[key].text = "\n".join(
             str(cg.statement(setter)) for setter in setters
         )
-    # stored PDO parameters per hub: hubs on other buses may share a node id and PDO defaults
-    if "pdo_storage" in data.enabled:
-        for hub in _hub_configs():
-            if CONF_NODE_ID in hub:
-                var = await cg.get_variable(hub[CONF_ID])
-                cg.add(var.set_pdo_storage_key(fnv1a_32bit_hash(str(hub[CONF_ID]))))
+    # the code linking handlers to their entries, only when a component declares one
+    if any(od.handlers != "0" for od in data.od.values()):
+        cg.add_define("USE_CANOPEN_OD_HANDLERS")
+    if "pdo" in data.enabled:
+        counts = data.pdos.values()
+        cg.add_build_flag(
+            _pdo_build_flag(any(c.rpdos for c in counts), any(c.tpdos for c in counts))
+        )
 
 
 def enable_nmt_master() -> None:

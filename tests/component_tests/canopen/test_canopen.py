@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA, request_pdos
+from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA, _pdo_build_flag
 from esphome.config import read_config
 import esphome.config_validation as cv
-from esphome.core import CORE, ID, EsphomeError
+from esphome.core import CORE, EsphomeError
 
 from ..helpers import get_define_value
 
@@ -41,10 +41,17 @@ def test_codegen(
         assert f"canopen_node->{callback}(" in main_cpp
     defines = {define.name for define in CORE.defines}
     assert {"USE_CANOPEN_HEARTBEAT", "USE_CANOPEN_EMCY"} <= defines
+    # no component declares OD handlers: the code linking them isn't compiled
+    assert "USE_CANOPEN_OD_HANDLERS" not in defines
     assert "canopen_node->set_response_timeout(500);" in main_cpp
     # identity: unset fields are 0; device name / software version keep their C++ defaults
     assert "canopen_node->set_identity(0x12345678, 0x2A, 0x00, 0x00);" in main_cpp
     assert 'canopen_node->set_hardware_version("rev B");' in main_cpp
+    # 0x1009 is counted only with a hardware_version
+    assert (
+        "canopen::NODE_OD_VARS + canopen::DEVICE_INFO_OD_VARS + canopen::HARDWARE_VERSION_OD_VARS,"
+        in main_cpp
+    )
     assert "set_device_name(" not in main_cpp
     assert "set_software_version(" not in main_cpp
     # sdo_write: a negative value is passed as is, write_sdo() masks it to `size` bytes; no on_success: nullptr
@@ -161,6 +168,7 @@ def test_register_node(
         "USE_CANOPEN_NMT_MASTER",
         "USE_CANOPEN_PDO",
         "USE_CANOPEN_EMCY",  # on_node_emcy()
+        "USE_CANOPEN_OD_HANDLERS",  # request_od(handlers=1)
     } <= _defines()
     assert "-DCO_CONFIG_SDO_CLI=0x0B" in CORE.build_flags
     assert "-DCO_CONFIG_FIFO=0x01" in CORE.build_flags
@@ -178,12 +186,19 @@ def test_register_node(
         "canopen_node->set_pdo_table(canopen__canopen_node_buffer__pstorage, 1, 3);"
         in main_cpp
     )
-    # the OD table: the hub's own entries (7 vars; 0x1016; 0x1018, 0x1200, 0x1280; the PDO records and mapping
-    # arrays) plus the profiles' request_od() (a record of 2 subs and a handler each)
-    assert (
-        "static canopen::OdTable<7, 5, 9, 35, 2> canopen__canopen_node_buffer_2__pstorage[1];"
-        in main_cpp
+    # the OD table: the hub's own entries, from the C++ counts of its features (node, device information, 0x1016,
+    # 0x1280, the PDO records and mapping arrays), plus the profiles' request_od() (a record of 2 subs and a handler
+    # each)
+    od_table = (
+        "static canopen::OdTable<"
+        "canopen::NODE_OD_VARS + canopen::DEVICE_INFO_OD_VARS, "
+        "canopen::NODE_MONITOR_OD_ARRAYS + 4 * canopen::PDO_OD_ARRAYS, "
+        "canopen::SDO_CLIENT_OD_RECORDS + canopen::DEVICE_INFO_OD_RECORDS + 4 * canopen::PDO_OD_RECORDS + 2, "
+        "canopen::SDO_CLIENT_OD_RECORD_SUBS + canopen::DEVICE_INFO_OD_RECORD_SUBS + canopen::RPDO_OD_RECORD_SUBS"
+        " + 3 * canopen::TPDO_OD_RECORD_SUBS + 4, "
+        "2> canopen__canopen_node_buffer_2__pstorage[1];"
     )
+    assert od_table in main_cpp
     # both set right after the hub is constructed: components may add entries and configure PDOs from codegen
     tables = main_cpp.index(
         "canopen_node->get_od().set_table(canopen__canopen_node_buffer_2__pstorage);"
@@ -196,9 +211,18 @@ def test_register_node(
     )
 
 
-def test_request_pdos_range() -> None:
-    with pytest.raises(EsphomeError, match="at most 32 of each"):
-        request_pdos(ID("canopen_node"), tpdos=33)
+@pytest.mark.parametrize(
+    ("rpdos", "tpdos", "flag"),
+    [
+        (False, False, "0x4020"),
+        (True, False, "0x4025"),
+        (False, True, "0x402A"),
+        (True, True, "0x402F"),
+    ],
+)
+def test_pdo_build_flag(rpdos: bool, tpdos: bool, flag: str) -> None:
+    """CANopenNode's RPDO / TPDO code (enable and timers) is compiled only for the directions some hub uses."""
+    assert _pdo_build_flag(rpdos, tpdos) == f"-DCO_CONFIG_PDO={flag}"
 
 
 @pytest.mark.parametrize(
@@ -337,7 +361,10 @@ def test_client_only_codegen(
     ):
         assert setter not in main_cpp
     # its OD is 0x1280 alone, and it has no PDOs
-    assert "static canopen::OdTable<0, 0, 1, 4, 0> " in main_cpp
+    assert (
+        "static canopen::OdTable<0, 0, canopen::SDO_CLIENT_OD_RECORDS, canopen::SDO_CLIENT_OD_RECORD_SUBS, 0> "
+        in main_cpp
+    )
     assert "set_pdo_table(" not in main_cpp
     assert "USE_CANOPEN_SDO_CLIENT" in _defines()
     # no own node id: no local transfers

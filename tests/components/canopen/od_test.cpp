@@ -389,4 +389,34 @@ TEST(CanopenOD, HubTableTooSmall) {
   EXPECT_TRUE(hub.is_failed());
 }
 
+// A node with a hardware version, a monitored node, the SDO client and one RPDO and one TPDO with storage: its own
+// entries, summed from the counts codegen's _own_od() uses
+static constexpr uint16_t OWN_VARS = NODE_OD_VARS + DEVICE_INFO_OD_VARS + HARDWARE_VERSION_OD_VARS;
+static constexpr uint16_t OWN_ARRAYS = NODE_MONITOR_OD_ARRAYS + 2 * PDO_OD_ARRAYS + PDO_STORAGE_OD_ARRAYS;
+static constexpr uint16_t OWN_RECORDS = DEVICE_INFO_OD_RECORDS + SDO_CLIENT_OD_RECORDS + 2 * PDO_OD_RECORDS;
+static constexpr uint16_t OWN_RECORD_SUBS =
+    DEVICE_INFO_OD_RECORD_SUBS + SDO_CLIENT_OD_RECORD_SUBS + RPDO_OD_RECORD_SUBS + TPDO_OD_RECORD_SUBS;
+
+template<uint16_t VARS, uint16_t ARRAYS, uint16_t RECORDS, uint16_t RECORD_SUBS> bool own_entries_fit() {
+  setup_test_preferences();
+  OdTable<VARS, ARRAYS, RECORDS, RECORD_SUBS, 0> table;
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  hub.get_od().set_table(&table);
+  hub.set_hardware_version("rev B");
+  hub.monitor_node(0x21, 1000);
+  hub.reserve_pdos(1, 1);
+  hub.setup();
+  return !hub.is_failed();
+}
+
+// the counts are exact: the hub's own entries fill their table, one slot fewer of any kind fails setup()
+TEST(CanopenOD, HubOwnEntriesFillTheTable) {
+  EXPECT_TRUE((own_entries_fit<OWN_VARS, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS>()));
+  EXPECT_FALSE((own_entries_fit<OWN_VARS - 1, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS>()));
+  EXPECT_FALSE((own_entries_fit<OWN_VARS, OWN_ARRAYS - 1, OWN_RECORDS, OWN_RECORD_SUBS>()));
+  EXPECT_FALSE((own_entries_fit<OWN_VARS, OWN_ARRAYS, OWN_RECORDS - 1, OWN_RECORD_SUBS>()));
+  EXPECT_FALSE((own_entries_fit<OWN_VARS, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS - 1>()));
+}
+
 }  // namespace esphome::canopen::testing

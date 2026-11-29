@@ -36,6 +36,11 @@ inline void setup_test_preferences() {
 #endif
 }
 
+// writes value through the entry's handler, as an SDO download would
+template<typename T> OdResult write_value(ObjectDictionary &od, uint16_t index, uint8_t sub, T value) {
+  return od.write(index, sub, &value, sizeof(value));
+}
+
 // an OD handler that overrides only od_write(): reads use the storage, writes are counted; value can be the
 // entry's storage
 struct CountingObject : OdObject {
