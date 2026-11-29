@@ -313,11 +313,11 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
     func_args->arg = arg;
     func_args->rtc_pin = -1;
 #if SOC_RTCIO_WAKE_SUPPORTED
-    if (rtc_gpio_is_valid_gpio(func_args->pin)) {
+    if (rtc_gpio_is_valid_gpio(static_cast<gpio_num_t>(func_args->pin))) {
 #if defined(RTCIO_NEED_MAPPING)
-      func_args->rtc_pin = rtc_io_number_get(func_args->pin);
+      func_args->rtc_pin = rtc_io_number_get(static_cast<gpio_num_t>(func_args->pin));
 #else
-      func_args->rtc_pin = func_args->pin;
+      func_args->rtc_pin = static_cast<gpio_num_t>(func_args->pin);
 #endif
     }
 #endif
