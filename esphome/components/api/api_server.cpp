@@ -414,88 +414,18 @@ void APIServer::dump_config() {
 
 void APIServer::handle_disconnect(APIConnection *conn) {}
 
-// Macro for controller update dispatch
-#define API_DISPATCH_UPDATE(entity_type, entity_name) \
-  void APIServer::on_##entity_name##_update(entity_type *obj) { /* NOLINT(bugprone-macro-parentheses) */ \
-    if (obj->is_internal()) \
-      return; \
-    for (auto &c : this->active_clients()) { \
-      if (c->flags_.state_subscription) \
-        c->send_##entity_name##_state(obj); \
-    } \
+// The checks stay apart from the loop so a publish with no client builds no stack frame
+void APIServer::on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size) {
+  if (!obj.is_internal() && this->api_connection_count_ != 0)
+    this->send_entity_state_(obj, message_type, estimated_size);
+}
+void __attribute__((noinline)) APIServer::send_entity_state_(EntityBase &obj, uint16_t message_type,
+                                                             uint8_t estimated_size) {
+  for (auto &c : this->active_clients()) {
+    if (c->flags_.state_subscription)
+      c->send_message_smart_(&obj, message_type, estimated_size);
   }
-
-#ifdef USE_BINARY_SENSOR
-API_DISPATCH_UPDATE(binary_sensor::BinarySensor, binary_sensor)
-#endif
-
-#ifdef USE_COVER
-API_DISPATCH_UPDATE(cover::Cover, cover)
-#endif
-
-#ifdef USE_FAN
-API_DISPATCH_UPDATE(fan::Fan, fan)
-#endif
-
-#ifdef USE_LIGHT
-API_DISPATCH_UPDATE(light::LightState, light)
-#endif
-
-#ifdef USE_SENSOR
-API_DISPATCH_UPDATE(sensor::Sensor, sensor)
-#endif
-
-#ifdef USE_SWITCH
-API_DISPATCH_UPDATE(switch_::Switch, switch)
-#endif
-
-#ifdef USE_TEXT_SENSOR
-API_DISPATCH_UPDATE(text_sensor::TextSensor, text_sensor)
-#endif
-
-#ifdef USE_CLIMATE
-API_DISPATCH_UPDATE(climate::Climate, climate)
-#endif
-
-#ifdef USE_NUMBER
-API_DISPATCH_UPDATE(number::Number, number)
-#endif
-
-#ifdef USE_DATETIME_DATE
-API_DISPATCH_UPDATE(datetime::DateEntity, date)
-#endif
-
-#ifdef USE_DATETIME_TIME
-API_DISPATCH_UPDATE(datetime::TimeEntity, time)
-#endif
-
-#ifdef USE_DATETIME_DATETIME
-API_DISPATCH_UPDATE(datetime::DateTimeEntity, datetime)
-#endif
-
-#ifdef USE_TEXT
-API_DISPATCH_UPDATE(text::Text, text)
-#endif
-
-#ifdef USE_SELECT
-API_DISPATCH_UPDATE(select::Select, select)
-#endif
-
-#ifdef USE_LOCK
-API_DISPATCH_UPDATE(lock::Lock, lock)
-#endif
-
-#ifdef USE_VALVE
-API_DISPATCH_UPDATE(valve::Valve, valve)
-#endif
-
-#ifdef USE_MEDIA_PLAYER
-API_DISPATCH_UPDATE(media_player::MediaPlayer, media_player)
-#endif
-
-#ifdef USE_WATER_HEATER
-API_DISPATCH_UPDATE(water_heater::WaterHeater, water_heater)
-#endif
+}
 
 #ifdef USE_EVENT
 void APIServer::on_event(event::Event *obj) {
@@ -504,18 +434,6 @@ void APIServer::on_event(event::Event *obj) {
   for (auto &c : this->active_clients()) {
     if (c->flags_.state_subscription)
       c->send_event(obj);
-  }
-}
-#endif
-
-#ifdef USE_UPDATE
-// Update is a special case - the method is called on_update, not on_update_update
-void APIServer::on_update(update::UpdateEntity *obj) {
-  if (obj->is_internal())
-    return;
-  for (auto &c : this->active_clients()) {
-    if (c->flags_.state_subscription)
-      c->send_update_state(obj);
   }
 }
 #endif
@@ -557,10 +475,6 @@ void APIServer::send_infrared_rf_receive_event([[maybe_unused]] uint32_t device_
 
 #endif
 
-#ifdef USE_ALARM_CONTROL_PANEL
-API_DISPATCH_UPDATE(alarm_control_panel::AlarmControlPanel, alarm_control_panel)
-#endif
-
 #ifdef USE_API_HOMEASSISTANT_SERVICES
 bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call) {
   bool has_subscriber = false;
@@ -584,31 +498,26 @@ void APIServer::register_action_response_callback(uint32_t call_id, ActionRespon
   this->action_response_callbacks_.push_back({call_id, std::move(callback)});
 }
 
-void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message) {
-  for (auto it = this->action_response_callbacks_.begin(); it != this->action_response_callbacks_.end(); ++it) {
-    if (it->call_id == call_id) {
-      auto callback = std::move(it->callback);
-      this->action_response_callbacks_.erase(it);
-      ActionResponse response(success, error_message);
-      callback(response);
-      return;
-    }
-  }
-}
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message,
                                        const uint8_t *response_data, size_t response_data_len) {
+#else
+void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message) {
+#endif
   for (auto it = this->action_response_callbacks_.begin(); it != this->action_response_callbacks_.end(); ++it) {
     if (it->call_id == call_id) {
       auto callback = std::move(it->callback);
       this->action_response_callbacks_.erase(it);
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
       ActionResponse response(success, error_message, response_data, response_data_len);
+#else
+      ActionResponse response(success, error_message);
+#endif
       callback(response);
       return;
     }
   }
 }
-#endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 #endif  // USE_API_HOMEASSISTANT_SERVICES
 
@@ -939,27 +848,26 @@ void APIServer::unregister_active_action_calls_for_connection(APIConnection *con
   }
 }
 
+#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
+void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
+                                     const uint8_t *response_data, size_t response_data_len) {
+#else
 void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message) {
+#endif
   for (auto &call : this->active_action_calls_) {
     if (call.action_call_id == action_call_id) {
+#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
+      call.connection->send_execute_service_response(call.client_call_id, success, error_message, response_data,
+                                                     response_data_len);
+#else
       call.connection->send_execute_service_response(call.client_call_id, success, error_message);
+#endif
       return;
     }
   }
   ESP_LOGW(TAG, "Cannot send response: no active call found for action_call_id %" PRIu32, action_call_id);
 }
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
-void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
-                                     const uint8_t *response_data, size_t response_data_len) {
-  for (auto &call : this->active_action_calls_) {
-    if (call.action_call_id == action_call_id) {
-      call.connection->send_execute_service_response(call.client_call_id, success, error_message, response_data,
-                                                     response_data_len);
-      return;
-    }
-  }
-  ESP_LOGW(TAG, "Cannot send response: no active call found for action_call_id %" PRIu32, action_call_id);
-}
 void APIServer::send_action_response_json_(uint32_t action_call_id, bool success, StringRef error_message,
                                            void (*build)(void *ctx, JsonObject root), void *ctx, bool with_data) {
   if (!with_data) {
