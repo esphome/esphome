@@ -14,6 +14,7 @@
 #include "esphome/core/util.h"
 
 #include <cstdlib>
+#include <type_traits>
 
 #ifdef USE_LIGHT
 #include "esphome/components/light/light_json_schema.h"
