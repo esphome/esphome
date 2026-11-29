@@ -186,11 +186,14 @@ class RawApiClient:
         loop = asyncio.get_running_loop()
         await loop.sock_sendall(self._sock, encode_frame(msg_type, payload))
 
+    def _feed(self, data: bytes) -> None:
+        self.bytes_received += len(data)
+        self.frame_counts.update(self._parser.feed(data))
+
     async def _recv_once(self) -> None:
         data = await asyncio.get_running_loop().sock_recv(self._sock, _READ_CHUNK)
         assert data, "server closed the connection unexpectedly"
-        self.bytes_received += len(data)
-        self.frame_counts.update(self._parser.feed(data))
+        self._feed(data)
 
     async def read_until_closed(self, timeout: float = 10.0) -> None:
         """Read until the server closes the connection; frames that arrive first are kept."""
@@ -204,8 +207,7 @@ class RawApiClient:
                     return
                 if not data:
                     return
-                self.bytes_received += len(data)
-                self.frame_counts.update(self._parser.feed(data))
+                self._feed(data)
 
         await asyncio.wait_for(_read_loop(), timeout)
 
