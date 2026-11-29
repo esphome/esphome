@@ -3285,3 +3285,28 @@ def test_reconcile_unused_idf_features(
     asyncio.run(_reconcile_unused_idf_features())
 
     assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == expected
+
+
+@pytest.mark.parametrize(
+    ("advanced", "expected"),
+    [
+        pytest.param({"execute_from_psram": True}, True, id="enabled"),
+        pytest.param({"execute_from_psram": False}, False, id="disabled"),
+        pytest.param({}, False, id="omitted"),
+    ],
+)
+def test_execute_from_psram_helper(
+    advanced: dict[str, bool],
+    expected: bool,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Other components read the setting through esp32.execute_from_psram() in final validation."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome import final_validate as fv
+    from esphome.components.esp32 import CONFIG_SCHEMA, DOMAIN, execute_from_psram
+
+    config = CONFIG_SCHEMA(
+        {"variant": "esp32p4", "framework": {"type": "esp-idf", "advanced": advanced}}
+    )
+    fv.full_config.set({DOMAIN: config})
+    assert execute_from_psram() is expected
