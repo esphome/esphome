@@ -15,7 +15,7 @@ from .state_utils import (
 from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
-# One value per fixture frame: clamp after a false check byte, PF 0.8, no load, <50 mA, cycle range,
+# One value per fixture frame: clamp after a false check byte, PF 0.8 after a bad checksum, no load, <50 mA, cycle range,
 # no power update, 0x5A in the payload
 EXPECTED = {
     "voltage": [230.0] * 7,
