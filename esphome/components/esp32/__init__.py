@@ -949,7 +949,7 @@ def request_wifi(ap: bool = False) -> None:
     if ap:
         net.wifi_ap = True
     include_builtin_idf_component("esp_wifi")
-    # wifi_component.cpp includes esp_eap_client.h/esp_wpa2.h
+    # wifi_component.cpp includes esp_eap_client.h
     include_builtin_idf_component("wpa_supplicant")
 
 
