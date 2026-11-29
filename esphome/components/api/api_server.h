@@ -159,7 +159,7 @@ class APIServer final : public Component
   void on_water_heater_update(water_heater::WaterHeater *obj) { this->on_state_<WaterHeaterStateResponse>(obj); }
 #endif
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-  /// Returns false when no client has subscribed to actions, so the request was dropped.
+  /// Returns false when no subscribed client took the request, so it was dropped.
   bool send_homeassistant_action(const HomeassistantActionRequest &call);
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES

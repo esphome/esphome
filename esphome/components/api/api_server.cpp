@@ -473,8 +473,12 @@ void APIServer::send_infrared_rf_receive_event([[maybe_unused]] uint32_t device_
 #ifdef USE_API_HOMEASSISTANT_SERVICES
 bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call) {
   bool has_subscriber = false;
+  bool sent = false;
   for (auto &client : this->active_clients()) {
-    has_subscriber |= client->send_homeassistant_action(call);
+    if (!client->flags_.service_call_subscription)
+      continue;
+    has_subscriber = true;
+    sent |= client->send_homeassistant_action(call);
   }
   if (!has_subscriber) {
     // Home Assistant subscribes to actions shortly *after* authenticating, so actions
@@ -486,7 +490,7 @@ bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
              this->is_connected() ? LOG_STR_LITERAL("client has not subscribed to actions (yet)")
                                   : LOG_STR_LITERAL("no client connected"));
   }
-  return has_subscriber;
+  return sent;
 }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
 void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
