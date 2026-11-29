@@ -12,8 +12,8 @@ EXPECTED_BODY = [
     f"::charging->publish_state(sy6970::is_charging((({STATUS} >> 3) & 3)));",
     f"::charge_done->publish_state(((({STATUS} >> 3) & 3) == sy6970::CHARGE_STATUS_CHARGE_DONE));",
     (
-        "::vbus_voltage->publish_state(((sy6970::VBUS_BASE_MV + "
-        f"(({REG}[sy6970::SY6970_REG_VBUS_VOLTAGE] & 127) * sy6970::VBUS_STEP_MV)) * 0.001f));"
+        "::vbus_voltage->publish_state((sy6970::vbus_voltage_mv("
+        f"{REG}[sy6970::SY6970_REG_VBUS_VOLTAGE]) * 0.001f));"
     ),
     (
         "::battery_voltage->publish_state(((sy6970::VBAT_BASE_MV + "
@@ -21,7 +21,7 @@ EXPECTED_BODY = [
     ),
     (
         "::system_voltage->publish_state(((sy6970::VSYS_BASE_MV + "
-        f"(({REG}[sy6970::SY6970_REG_VINDPM_STATUS] & 127) * sy6970::VSYS_STEP_MV)) * 0.001f));"
+        f"(({REG}[sy6970::SY6970_REG_SYSV] & 127) * sy6970::VSYS_STEP_MV)) * 0.001f));"
     ),
     (
         "::charge_current->publish_state((("
@@ -33,15 +33,15 @@ EXPECTED_BODY = [
     ),
     (
         "::bus_status->publish_state(sy6970::BusStatusStrings::get_progmem_str("
-        f"(({STATUS} >> 5) & 7), sy6970::BusStatusStrings::LAST_INDEX));"
+        f"(({STATUS} >> 5) & 7)));"
     ),
     (
         "::charge_status->publish_state(sy6970::ChargeStatusStrings::get_progmem_str("
-        f"(({STATUS} >> 3) & 3), sy6970::ChargeStatusStrings::LAST_INDEX));"
+        f"(({STATUS} >> 3) & 3)));"
     ),
     (
         "::ntc_status->publish_state(sy6970::NtcStatusStrings::get_progmem_str("
-        f"({REG}[sy6970::SY6970_REG_FAULT] & 7), sy6970::NtcStatusStrings::LAST_INDEX));"
+        f"({REG}[sy6970::SY6970_REG_FAULT] & 7)));"
     ),
 ]
 
