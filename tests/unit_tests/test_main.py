@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
+import hashlib
 import json
 import logging
 import os
@@ -2903,9 +2904,11 @@ def _make_partition_table_bytes() -> bytes:
     # First entry: ESP_PARTITION_MAGIC (0x50AA) little-endian -> bytes 0xAA, 0x50.
     table[0] = 0xAA
     table[1] = 0x50
-    # MD5 checksum entry at offset 32: ESP_PARTITION_MAGIC_MD5 (0xEBEB) little-endian.
+    # MD5 checksum entry at offset 32: ESP_PARTITION_MAGIC_MD5 (0xEBEB) little-endian,
+    # then 14 bytes of 0xFF and the MD5 of the entries before it, as gen_esp32part.py writes it.
     table[32] = 0xEB
     table[33] = 0xEB
+    table[48:64] = hashlib.md5(bytes(table[:32])).digest()
     return bytes(table)
 
 
@@ -3063,6 +3066,40 @@ def test_validate_partition_table_binary_rejects_missing_md5(tmp_path: Path) -> 
     f.write_bytes(bytes(data))
     with pytest.raises(EsphomeError, match="missing the MD5 checksum entry"):
         _validate_partition_table_binary(f)
+
+
+def _corrupt_partition_table_bytes() -> bytes:
+    """A partition table whose stored MD5 no longer matches its first entry."""
+    data = bytearray(_make_partition_table_bytes())
+    data[2] ^= 0x01
+    return bytes(data)
+
+
+def test_validate_partition_table_binary_rejects_bad_md5(tmp_path: Path) -> None:
+    f = tmp_path / "partitions.bin"
+    f.write_bytes(_corrupt_partition_table_bytes())
+    with pytest.raises(EsphomeError, match="MD5 checksum does not match"):
+        _validate_partition_table_binary(f)
+
+
+@pytest.mark.parametrize("factory", [False, True], ids=["partition_table", "factory"])
+def test_upload_program_rejects_bad_partition_md5_before_any_write(
+    tmp_path: Path, factory: bool
+) -> None:
+    """A partition table with a wrong MD5 is refused before anything is sent."""
+    _write_factory_artifacts(tmp_path)
+    Path(CORE.partition_table_bin).write_bytes(_corrupt_partition_table_bytes())
+    args = (
+        MockArgs(factory=True)
+        if factory
+        else MockArgs(file=CORE.partition_table_bin, partition_table=True)
+    )
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
+        patch("esphome.espota2.run_ota", side_effect=AssertionError),
+        pytest.raises(EsphomeError, match="MD5 checksum does not match"),
+    ):
+        upload_program(FACTORY_OTA_CONFIG, args, ["1.2.3.4"])
 
 
 def test_validate_partition_table_binary_missing_file(tmp_path: Path) -> None:

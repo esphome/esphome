@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import suppress
 import copy
 import functools
+import hashlib
 import importlib
 import logging
 import os
@@ -1590,13 +1591,28 @@ def _validate_partition_table_binary(binary: Path) -> None:
     # The MD5 checksum entry is required: without it the device-side
     # esp_partition_table_verify will accept the table but the bootloader will
     # refuse to boot from it. Scan the 32-byte entries for the MD5 magic.
-    if not any(
-        (data[off] | (data[off + 1] << 8)) == ESP_PARTITION_MAGIC_MD5
-        for off in range(0, _PARTITION_TABLE_MAX_LEN, 32)
-    ):
+    md5_offset = next(
+        (
+            off
+            for off in range(0, _PARTITION_TABLE_MAX_LEN, 32)
+            if (data[off] | (data[off + 1] << 8)) == ESP_PARTITION_MAGIC_MD5
+        ),
+        None,
+    )
+    if md5_offset is None:
         raise EsphomeError(
             f"Partition table file '{binary}' is missing the MD5 checksum entry. "
             "Regenerate the partition table with gen_esp32part.py or rebuild the project."
+        )
+    # The entry's last 16 bytes are the MD5 of every entry before it; the device checks it too, but only
+    # after it has received the table
+    if (
+        hashlib.md5(data[:md5_offset]).digest()
+        != data[md5_offset + 16 : md5_offset + 32]
+    ):
+        raise EsphomeError(
+            f"Partition table file '{binary}' MD5 checksum does not match; the file is corrupt "
+            "or was edited. Rebuild the project."
         )
 
 
