@@ -203,7 +203,8 @@ float decode_temperature(Model model, uint8_t field) {
   if (model == MODEL_ARREW4E)
     return field / 2.0f + FUJITSU_GENERAL_TEMP_MIN / 2.0f;
   // Whole degrees, like the handset and IRremoteESP8266: an odd field is not half a degree
-  return field / 4 + FUJITSU_GENERAL_TEMP_MIN;
+  const uint8_t degrees = field / 4 + FUJITSU_GENERAL_TEMP_MIN;
+  return degrees;
 }
 
 climate::ClimateMode decode_mode(uint8_t mode_field, climate::ClimateMode current_mode) {
