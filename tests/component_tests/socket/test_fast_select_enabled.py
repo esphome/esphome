@@ -29,3 +29,11 @@ def test_fast_select_enabled(
         full_config={socket.DOMAIN: {socket.CONF_IMPLEMENTATION: implementation}},
     )
     assert socket.fast_select_enabled() is expected
+
+
+def test_fast_select_disabled_without_socket(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Without the socket component its to_code never adds the fast select flag."""
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={})
+    assert socket.fast_select_enabled() is False
