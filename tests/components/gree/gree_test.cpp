@@ -1384,6 +1384,53 @@ TEST(GreeYAA1FB8, ReceiveUsesTheSecondMessageForTheFanSpeed) {
   EXPECT_EQ(transmitter.send_count, 0U);
 }
 
+// A receiver idle longer than the 40 ms gaps captures the three messages together
+static RawTimings yaa1fb8_capture(const GreeState &command, const GreeState &second) {
+  remote_base::RemoteTransmitData data;
+  GreeProtocol(GREE_YAA1FB8).encode_yaa1fb8(&data, command, second, 0);
+  return data.get_data();
+}
+
+TEST(GreeYAA1FB8, ReceiveAllThreeMessagesInOneCapture) {
+  GreeClimate device;
+  device.set_model(GREE_YAA1FB8);
+  device.mode = climate::CLIMATE_MODE_OFF;
+
+  // Cool 26, fan 4 of 5
+  EXPECT_TRUE(receive_raw(device, yaa1fb8_capture({0x39, 0x0A, 0x60, 0x50, 0x02, 0xC4, 0x00, 0x90},
+                                                  {0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x40, 0x10})));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_EQ(device.target_temperature, 26);
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_MIDDLE);
+}
+
+TEST(GreeYAA1FB8, ReceiveRejectsAnInvalidCombinedCapture) {
+  const GreeState command{0x39, 0x0A, 0x60, 0x50, 0x02, 0xC4, 0x00, 0x90};
+  const GreeState second{0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x40, 0x10};
+  struct Vector {
+    const char *name;
+    RawTimings raw;
+  };
+  RawTimings bad_third = yaa1fb8_capture(command, second);
+  // Clear the third message's last data bit, which turns 0xA0 in byte 7 into 0x20
+  bad_third[bad_third.size() - 3] = -540;
+  const Vector vectors[] = {
+      {"second message of another command",
+       yaa1fb8_capture(command, with_checksum({0x39, 0x0B, 0x60, 0x70, 0x00, 0x00, 0x40, 0x00}))},
+      {"fan speed of the second message does not match the command",
+       yaa1fb8_capture(command, with_checksum({0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x20, 0x00}))},
+      {"third message is not the fixed one", bad_third},
+  };
+  for (const auto &vector : vectors) {
+    SCOPED_TRACE(vector.name);
+    GreeClimate device;
+    device.set_model(GREE_YAA1FB8);
+    device.mode = climate::CLIMATE_MODE_OFF;
+    EXPECT_FALSE(receive_raw(device, vector.raw));
+    EXPECT_EQ(device.mode, climate::CLIMATE_MODE_OFF);
+  }
+}
+
 TEST(GreeYAA1FB8, SleepPresetSurvivesReceive) {
   for (const auto preset : {climate::CLIMATE_PRESET_SLEEP, climate::CLIMATE_PRESET_NONE}) {
     SCOPED_TRACE(static_cast<int>(preset));

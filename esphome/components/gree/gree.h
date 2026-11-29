@@ -174,7 +174,9 @@ class GreeProtocol {
   static void encode_ifeel_report(remote_base::RemoteTransmitData *data, uint8_t temperature);
 #endif
 #ifdef USE_GREE_RECEIVER
-  optional<GreeState> decode(remote_base::RemoteReceiveData data) const;
+  /// Read a command. A YAA1FB8 capture can also hold the second and third messages; the second is then copied to
+  /// yaa1fb8_second when it is not null.
+  optional<GreeState> decode(remote_base::RemoteReceiveData data, GreeState *yaa1fb8_second = nullptr) const;
 #endif
 
   static uint8_t calculate_checksum(const GreeState &state);

@@ -269,7 +269,7 @@ void GreeProtocol::encode_ifeel_report(remote_base::RemoteTransmitData *data, ui
 #endif  // USE_GREE_YAA1FB8
 
 #ifdef USE_GREE_RECEIVER
-optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data) const {
+optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data, GreeState *yaa1fb8_second) const {
   const GreeFrameSpaces spaces = frame_spaces(this->model_);
   GreeState state{};
   if (!read_frame(data, state, spaces) || !GreeProtocol::valid_checksum(state))
@@ -285,6 +285,23 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data) co
       ESP_LOGV(TAG, "YAW1F frame dropped: second message invalid");
       return {};
     }
+  }
+#endif
+
+#ifdef USE_GREE_YAA1FB8
+  // With a receiver idle longer than the 40 ms gaps, the second and third messages arrive in the same capture
+  if (this->model_ == GREE_YAA1FB8 && data.is_valid(1)) {
+    GreeState second{};
+    GreeState third{};
+    if (!data.expect_space(GREE_FOLLOWUP_SPACE) || !read_frame(data, second, spaces) ||
+        !GreeProtocol::valid_checksum(second) || !std::equal(state.begin(), state.begin() + 3, second.begin()) ||
+        !GreeClimateCodec::decode_yaa1fb8_second(second).has_value() || !data.expect_space(GREE_FOLLOWUP_SPACE) ||
+        !read_frame(data, third, spaces) || !is_fixed_followup(third)) {
+      ESP_LOGV(TAG, "YAA1FB8 frame dropped: second or third message invalid");
+      return {};
+    }
+    if (yaa1fb8_second != nullptr)
+      *yaa1fb8_second = second;
   }
 #endif
 
@@ -765,7 +782,9 @@ void GreeClimate::transmit_state() {
 
 #ifdef USE_GREE_RECEIVER
 bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
-  auto state = GreeProtocol(this->model_).decode(data);
+  // Filled in when a YAA1FB8 capture holds all three messages
+  GreeState second{};
+  auto state = GreeProtocol(this->model_).decode(data, &second);
   if (!state.has_value())
     return false;
 
@@ -802,6 +821,11 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
   }
   this->target_temperature = target;
   this->fan_mode = decoded->fan_mode;
+#ifdef USE_GREE_YAA1FB8
+  // decode() has checked that the second message holds a valid fan speed
+  if (is_yaa1fb8_second(second))
+    this->fan_mode = GreeClimateCodec::decode_yaa1fb8_second(second);
+#endif
   this->swing_mode = decoded->swing_mode;
   this->preset = decoded->preset;
   this->feature_bits_ = decoded->feature_bits;
