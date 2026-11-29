@@ -10,6 +10,7 @@ class RP2PreferenceBackend final {
  public:
   bool save(const uint8_t *data, size_t len);
   bool load(uint8_t *data, size_t len);
+  bool sync();
 
   size_t offset = 0;
   uint32_t type = 0;

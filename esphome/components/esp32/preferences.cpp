@@ -7,6 +7,7 @@
 #include <esp_attr.h>
 #include <nvs_flash.h>
 #include <soc/soc_caps.h>
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -130,6 +131,14 @@ bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
   s_pending_save.push_back(std::move(save));
   ESP_LOGVV(TAG, "s_pending_save: key: %" PRIu32 ", len: %zu", this->key, len);
   return true;
+}
+
+bool ESP32PreferenceBackend::sync() {
+#ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
+  if (!this->in_flash)
+    return false;  // RTC memory does not survive a power loss
+#endif
+  return get_preferences()->sync_key(this->key);
 }
 
 bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
@@ -322,84 +331,29 @@ ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32
 bool ESP32Preferences::sync() {
   if (s_pending_save.empty())
     return true;
+  // No handle after reset() or a failed open, both already logged
+  if (this->nvs_handle == 0) {
+    s_pending_save.clear();
+    return false;
+  }
 
   ESP_LOGV(TAG, "Saving %zu items...", s_pending_save.size());
   int cached = 0, written = 0, failed = 0;
   esp_err_t last_err = ESP_OK;
   uint32_t last_key = 0;
 
-  for (const NVSData &save : s_pending_save) {
-    const uint32_t key = save.key;
-    const uint8_t *const data = save.data.data();
-    const size_t len = save.data.size();
-    ESP_LOGVV(TAG, "Checking if NVS data %" PRIu32 " has changed", key);
-
-    esp_err_t err;
-    char key_name[KEY_NAME_MAX_SIZE];
-    char *const key_name_end = key_name_format_unterminated(key_name, key);
-
-    // Format V2: Store a small value as u64 with the length encoded in the key name.
-    if (s_format >= FORMAT_V2 && len <= 8) {
-      uint64_t value = 0;
-      key_name_terminate_with_value_length(key_name_end, len);
-      err = nvs_get_u64(this->nvs_handle, key_name, &value);
-      if (err == ESP_OK) {
-        ESP_LOGVV(TAG, "nvs_get_u64('%s'): ESP_OK, value=0x%" PRIx64, key_name, value);
-        if (memcmp(data, &value, len) == 0) {
-          goto done_cached;  // NOLINT(cppcoreguidelines-avoid-goto)
-        }
-      }
-      ESP_LOGVV(TAG, "nvs_get_u64('%s'): %s", key_name, esp_err_to_name(err));
-      memcpy(&value, data, len);
-      err = nvs_set_u64(this->nvs_handle, key_name, value);
-      ESP_LOGVV(TAG, "nvs_set_u64('%s'): %s, value=0x%" PRIx64, key_name, esp_err_to_name(err), value);
-      if (err == ESP_OK) {
-        goto done_written;  // NOLINT(cppcoreguidelines-avoid-goto)
-      }
-      goto done_error;  // NOLINT(cppcoreguidelines-avoid-goto)
-    }
-
-    // Store a value as a blob.
-    size_t current_len;
-    key_name_end[0] = '\0';
-    err = nvs_get_blob(this->nvs_handle, key_name, nullptr, &current_len);
-    if (err == ESP_OK) {
-      if (current_len != len) {
-        ESP_LOGVV(TAG, "nvs_get_blob('%s'): ESP_OK, length mismatch (%zu!=%zu)", key_name, current_len, len);
-      } else {
-        SmallBufferWithHeapFallback<256> current_value(len);
-        err = nvs_get_blob(this->nvs_handle, key_name, current_value.get(), &current_len);
-        if (err == ESP_OK) {
-          ESP_LOGVV(TAG, "nvs_get_blob('%s'): ESP_OK, length=%zu", key_name, len);
-          if (memcmp(data, current_value.get(), len) == 0) {
-            goto done_cached;  // NOLINT(cppcoreguidelines-avoid-goto)
-          }
-        }
-      }
-    }
+  for (const auto &save : s_pending_save) {
+    bool changed;
+    esp_err_t err = this->write_if_changed_(save, &changed);
     if (err != ESP_OK) {
-      ESP_LOGVV(TAG, "nvs_get_blob('%s'): %s", key_name, esp_err_to_name(err));
+      failed++;
+      last_err = err;
+      last_key = save.key;
+    } else if (changed) {
+      written++;
+    } else {
+      cached++;
     }
-    err = nvs_set_blob(this->nvs_handle, key_name, data, len);
-    ESP_LOGVV(TAG, "nvs_set_blob('%s'): %s, length=%zu", key_name, esp_err_to_name(err), len);
-    if (err == ESP_OK) {
-      goto done_written;  // NOLINT(cppcoreguidelines-avoid-goto)
-    }
-
-  done_error:
-    failed++;
-    last_err = err;
-    last_key = key;
-    continue;
-
-  done_written:
-    ESP_LOGV(TAG, "NVS changed: key=%" PRIu32 ", length=%zu", key, len);
-    written++;
-    continue;
-
-  done_cached:
-    ESP_LOGV(TAG, "NVS unchanged: key=%" PRIu32 ", length=%zu", key, len);
-    cached++;
   }
   s_pending_save.clear();
 
@@ -422,6 +376,72 @@ bool ESP32Preferences::sync() {
   }
 
   return failed == 0;
+}
+
+esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed) {
+  const uint32_t key = save.key;
+  const uint8_t *const data = save.data.data();
+  const size_t len = save.data.size();
+  *changed = false;
+  esp_err_t err;
+  char key_name[KEY_NAME_MAX_SIZE];
+  char *const key_name_end = key_name_format_unterminated(key_name, key);
+
+  // Format V2: Store a small value as u64 with the length encoded in the key name.
+  if (s_format >= FORMAT_V2 && len <= 8) {
+    uint64_t value = 0;
+    key_name_terminate_with_value_length(key_name_end, len);
+    err = nvs_get_u64(this->nvs_handle, key_name, &value);
+    if (err == ESP_OK && memcmp(data, &value, len) == 0) {
+      ESP_LOGV(TAG, "NVS unchanged: key=%" PRIu32 ", length=%zu", key, len);
+      return ESP_OK;
+    }
+    ESP_LOGVV(TAG, "nvs_get_u64('%s'): %s", key_name, esp_err_to_name(err));
+    memcpy(&value, data, len);
+    err = nvs_set_u64(this->nvs_handle, key_name, value);
+    ESP_LOGVV(TAG, "nvs_set_u64('%s'): %s, value=0x%" PRIx64, key_name, esp_err_to_name(err), value);
+  } else {
+    // Store a value as a blob.
+    size_t current_len;
+    key_name_end[0] = '\0';
+    err = nvs_get_blob(this->nvs_handle, key_name, nullptr, &current_len);
+    if (err == ESP_OK && current_len == len) {
+      SmallBufferWithHeapFallback<256> current_value(len);
+      err = nvs_get_blob(this->nvs_handle, key_name, current_value.get(), &current_len);
+      if (err == ESP_OK && memcmp(data, current_value.get(), len) == 0) {
+        ESP_LOGV(TAG, "NVS unchanged: key=%" PRIu32 ", length=%zu", key, len);
+        return ESP_OK;
+      }
+    }
+    ESP_LOGVV(TAG, "nvs_get_blob('%s'): %s, length=%zu", key_name, esp_err_to_name(err), current_len);
+    err = nvs_set_blob(this->nvs_handle, key_name, data, len);
+    ESP_LOGVV(TAG, "nvs_set_blob('%s'): %s, length=%zu", key_name, esp_err_to_name(err), len);
+  }
+  if (err == ESP_OK) {
+    *changed = true;
+    ESP_LOGV(TAG, "NVS changed: key=%" PRIu32 ", length=%zu", key, len);
+  }
+  return err;
+}
+
+bool ESP32Preferences::sync_key(uint32_t key) {
+  if (this->nvs_handle == 0)
+    return false;
+  auto it =
+      std::find_if(s_pending_save.begin(), s_pending_save.end(), [key](const NVSData &d) { return d.key == key; });
+  if (it == s_pending_save.end())
+    return true;
+  // On failure the save stays queued, so the global sync retries it
+  bool changed;
+  esp_err_t err = this->write_if_changed_(*it, &changed);
+  if (err == ESP_OK && changed)
+    err = nvs_commit(this->nvs_handle);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Writing key %" PRIu32 " failed: %s", key, esp_err_to_name(err));
+    return false;
+  }
+  s_pending_save.erase(it);
+  return true;
 }
 
 bool ESP32Preferences::reset() {

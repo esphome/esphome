@@ -105,6 +105,8 @@ bool HostPreferenceBackend::load(uint8_t *data, size_t len) const {
   return host_preferences->load(this->key_, data, len);
 }
 
+bool HostPreferenceBackend::sync() const { return host_preferences->sync(); }
+
 HostPreferences *host_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 }  // namespace esphome::host

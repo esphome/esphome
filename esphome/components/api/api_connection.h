@@ -47,8 +47,7 @@ void log_dropped_message(const char *tag, int line, const LogString *what);
 #define API_LOG_MSG_DROPPED(tag, what)
 #endif
 
-// Keepalive timeout in milliseconds
-static constexpr uint32_t KEEPALIVE_TIMEOUT_MS = 60000;
+static constexpr uint32_t KEEPALIVE_TIMEOUT_MS = API_KEEPALIVE_TIMEOUT_MS;
 // Deferred batch size cap during initial state/info sync
 static constexpr size_t MAX_INITIAL_BATCH_SIZE = 34;
 // Verify MAX_MESSAGES_PER_BATCH (defined in api_frame_helper.h) can hold the initial batch
@@ -60,16 +59,19 @@ class APIConnection;
 void bench_enable_immediate_send(APIConnection *conn);
 void bench_clear_batch(APIConnection *conn);
 void bench_process_batch(APIConnection *conn);
+bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor);
 #endif
 
 class APIConnection final : public APIServerConnectionBase {
  public:
   friend class APIServer;
   friend class ListEntitiesIterator;
+  friend class InitialStateIterator;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
   friend void bench_process_batch(APIConnection *conn);
+  friend bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor);
 #endif
   APIConnection(std::unique_ptr<socket::Socket> socket, APIServer *parent);
   ~APIConnection();
@@ -99,30 +101,17 @@ class APIConnection final : public APIServerConnectionBase {
     return this->schedule_message_(nullptr, ListEntitiesDoneResponse::MESSAGE_TYPE,
                                    ListEntitiesDoneResponse::ESTIMATED_SIZE);
   }
-#ifdef USE_BINARY_SENSOR
-  bool send_binary_sensor_state(binary_sensor::BinarySensor *binary_sensor);
-#endif
 #ifdef USE_COVER
-  bool send_cover_state(cover::Cover *cover);
   void on_cover_command_request(const CoverCommandRequest &msg);
 #endif
 #ifdef USE_FAN
-  bool send_fan_state(fan::Fan *fan);
   void on_fan_command_request(const FanCommandRequest &msg);
 #endif
 #ifdef USE_LIGHT
-  bool send_light_state(light::LightState *light);
   void on_light_command_request(const LightCommandRequest &msg);
 #endif
-#ifdef USE_SENSOR
-  bool send_sensor_state(sensor::Sensor *sensor);
-#endif
 #ifdef USE_SWITCH
-  bool send_switch_state(switch_::Switch *a_switch);
   void on_switch_command_request(const SwitchCommandRequest &msg);
-#endif
-#ifdef USE_TEXT_SENSOR
-  bool send_text_sensor_state(text_sensor::TextSensor *text_sensor);
 #endif
 #ifdef USE_CAMERA
   void set_camera_state(std::shared_ptr<camera::CameraImage> image);
@@ -132,46 +121,36 @@ class APIConnection final : public APIServerConnectionBase {
   void on_get_yaml_request();
 #endif
 #ifdef USE_CLIMATE
-  bool send_climate_state(climate::Climate *climate);
   void on_climate_command_request(const ClimateCommandRequest &msg);
 #endif
 #ifdef USE_NUMBER
-  bool send_number_state(number::Number *number);
   void on_number_command_request(const NumberCommandRequest &msg);
 #endif
 #ifdef USE_DATETIME_DATE
-  bool send_date_state(datetime::DateEntity *date);
   void on_date_command_request(const DateCommandRequest &msg);
 #endif
 #ifdef USE_DATETIME_TIME
-  bool send_time_state(datetime::TimeEntity *time);
   void on_time_command_request(const TimeCommandRequest &msg);
 #endif
 #ifdef USE_DATETIME_DATETIME
-  bool send_datetime_state(datetime::DateTimeEntity *datetime);
   void on_date_time_command_request(const DateTimeCommandRequest &msg);
 #endif
 #ifdef USE_TEXT
-  bool send_text_state(text::Text *text);
   void on_text_command_request(const TextCommandRequest &msg);
 #endif
 #ifdef USE_SELECT
-  bool send_select_state(select::Select *select);
   void on_select_command_request(const SelectCommandRequest &msg);
 #endif
 #ifdef USE_BUTTON
   void on_button_command_request(const ButtonCommandRequest &msg);
 #endif
 #ifdef USE_LOCK
-  bool send_lock_state(lock::Lock *a_lock);
   void on_lock_command_request(const LockCommandRequest &msg);
 #endif
 #ifdef USE_VALVE
-  bool send_valve_state(valve::Valve *valve);
   void on_valve_command_request(const ValveCommandRequest &msg);
 #endif
 #ifdef USE_MEDIA_PLAYER
-  bool send_media_player_state(media_player::MediaPlayer *media_player);
   void on_media_player_command_request(const MediaPlayerCommandRequest &msg);
 #endif
   bool try_send_log_message(int level, const char *tag, const char *line, size_t message_len);
@@ -227,12 +206,10 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
 
 #ifdef USE_ALARM_CONTROL_PANEL
-  bool send_alarm_control_panel_state(alarm_control_panel::AlarmControlPanel *a_alarm_control_panel);
   void on_alarm_control_panel_command_request(const AlarmControlPanelCommandRequest &msg);
 #endif
 
 #ifdef USE_WATER_HEATER
-  bool send_water_heater_state(water_heater::WaterHeater *water_heater);
   void on_water_heater_command_request(const WaterHeaterCommandRequest &msg);
 #endif
 
@@ -262,7 +239,6 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
 
 #ifdef USE_UPDATE
-  bool send_update_state(update::UpdateEntity *update);
   void on_update_command_request(const UpdateCommandRequest &msg);
 #endif
 
@@ -296,7 +272,11 @@ class APIConnection final : public APIServerConnectionBase {
     this->flags_.state_subscription = true;
     // Start initial state iterator only if no iterator is active
     // If list_entities is running, we'll start initial_state when it completes
-    if (this->active_iterator_ == ActiveIterator::NONE) {
+    if (this->active_iterator_ == ActiveIterator::NONE
+#ifdef USE_API_CLIENT_SYNCED_TRIGGER
+        || this->active_iterator_ == ActiveIterator::CLIENT_SYNCED_PENDING
+#endif
+    ) {
       this->begin_iterator_(ActiveIterator::INITIAL_STATE);
     }
   }
@@ -314,10 +294,11 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_API_USER_DEFINED_ACTIONS
   void on_execute_service_request(const ExecuteServiceRequest &msg);
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-  void send_execute_service_response(uint32_t call_id, bool success, StringRef error_message);
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_execute_service_response(uint32_t call_id, bool success, StringRef error_message,
                                      const uint8_t *response_data, size_t response_data_len);
+#else
+  void send_execute_service_response(uint32_t call_id, bool success, StringRef error_message);
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 #endif
@@ -441,6 +422,7 @@ class APIConnection final : public APIServerConnectionBase {
 
 #ifdef USE_API_HOMEASSISTANT_STATES
   void process_state_subscriptions_();
+  bool send_state_subscription_(const char *entity_id, const char *attribute, bool once);
 #endif
 
   // Non-template buffer management for send_message
@@ -642,7 +624,15 @@ class APIConnection final : public APIServerConnectionBase {
   // Group 2: Iterator union (saves ~16 bytes vs separate iterators)
   // These iterators are never active simultaneously - list_entities runs to completion
   // before initial_state begins, so we use a union with explicit construction/destruction.
-  enum class ActiveIterator : uint8_t { NONE, LIST_ENTITIES, INITIAL_STATE };
+  enum class ActiveIterator : uint8_t {
+    NONE,
+    LIST_ENTITIES,
+    INITIAL_STATE,
+#ifdef USE_API_CLIENT_SYNCED_TRIGGER
+    // Initial states sent, on_client_synced not fired yet; uses no iterator storage
+    CLIENT_SYNCED_PENDING,
+#endif
+  };
 
   union IteratorUnion {
     ListEntitiesIterator list_entities;

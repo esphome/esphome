@@ -31,12 +31,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID
 import esphome.final_validate as fv
-from esphome.helpers import (
-    fnv1_hash,
-    fnv1_hash_object_id,
-    fnv1a_32bit_hash,
-    zstd_module,
-)
+from esphome.helpers import fnv1_hash, fnv1_hash_name, fnv1a_32bit_hash, zstd_module
 from esphome.types import ConfigType
 
 API_DOMAIN = "api"
@@ -83,6 +78,8 @@ class WizardData:
 
     # The entities that components gave a role, and the role, in the order they were registered
     roles: list[tuple[ID, str]] = field(default_factory=list)
+    # The entity ID buffer of each input, by input ID, created on first use
+    buffers: dict[str, cg.MockObj] = field(default_factory=dict)
 
 
 def _get_data() -> WizardData:
@@ -257,6 +254,38 @@ WIZARD_DOMAIN_LIMITED_PLATFORMS = (
 )
 
 
+def _wizard_input_size(conf: ConfigType) -> int:
+    return conf.get(CONF_MAX_LENGTH, WIZARD_ENTITY_ID_MAX_LENGTH) + 1
+
+
+def _wizard_input_buffer(conf: ConfigType) -> cg.MockObj:
+    """The buffer an input's entity ID is written to, declared once by whichever caller comes first."""
+    input_id = _wizard_input_id(conf)
+    data = _get_data()
+    if (buffer := data.buffers.get(input_id.id)) is None:
+        owner = ID(input_id.id, type=WizardInput)
+        buffer = cg.static_buffer(owner, cg.char, _wizard_input_size(conf))
+        data.buffers[input_id.id] = buffer
+    return buffer
+
+
+def _linked_inputs(api_config: ConfigType) -> dict[str, ConfigType]:
+    """The inputs linked to a homeassistant entity, by the entity's ID."""
+    if (wizard := api_config.get(CONF_WIZARD)) is None:
+        return {}
+    return {
+        conf[CONF_ENTITY].id: conf
+        for conf in _wizard_inputs(wizard)
+        if CONF_ENTITY in conf
+    }
+
+
+def wizard_input_buffer(entity_id: ID) -> cg.MockObj | None:
+    """The buffer holding the entity ID of a linked wizard input, or None if the entity is not one."""
+    conf = _linked_inputs(CORE.config.get(API_DOMAIN, {})).get(entity_id.id)
+    return None if conf is None else _wizard_input_buffer(conf)
+
+
 # The C++ base class of each kind of entity a wizard page can show, and the platform an API client
 # knows it by. An entity key is only unique within its platform, so the wizard sends both.
 WIZARD_ENTITY_PLATFORMS: dict[str, str] = {
@@ -300,11 +329,7 @@ def _wizard_entity_platform(
 
 def wizard_input_ids(api_config: ConfigType) -> set[str]:
     """The IDs of the entities that are linked inputs of the wizard in the given api config."""
-    if (wizard := api_config.get(CONF_WIZARD)) is None:
-        return set()
-    return {
-        conf[CONF_ENTITY].id for conf in _wizard_inputs(wizard) if CONF_ENTITY in conf
-    }
+    return set(_linked_inputs(api_config))
 
 
 def _wizard_input_declaration(
@@ -478,7 +503,7 @@ def _entity_document(
     """An entity of the device that the page shows, keyed as ListEntitiesResponse keys it."""
     _, declaration = _wizard_input_declaration(config, conf[CONF_ID])
     document: ConfigType = {
-        "key": fnv1_hash_object_id(declaration[CONF_NAME]),
+        "key": fnv1_hash_name(declaration[CONF_NAME]),
         "platform": _wizard_entity_platform(config, conf[CONF_ID]),
     }
     if (device := declaration.get(CONF_DEVICE_ID)) is not None:
@@ -584,14 +609,13 @@ async def to_code(wizard: ConfigType) -> None:
     entries: list[cg.RawExpression] = []
     for conf in _wizard_inputs(wizard):
         input_id = _wizard_input_id(conf)
-        size = conf.get(CONF_MAX_LENGTH, WIZARD_ENTITY_ID_MAX_LENGTH) + 1
-        buffer = cg.static_buffer(ID(input_id.id, type=WizardInput), cg.char, size)
+        # A linked entity takes its buffer from wizard_input_buffer()
+        buffer = _wizard_input_buffer(conf)
         if CONF_ID in conf:
             cg.new_Pvariable(input_id, buffer)
-        else:
-            cg.add((await cg.get_variable(input_id)).set_entity_id(buffer))
         key = fnv1_hash(input_id.id)
         if conf[CONF_MULTIPLE]:
+            size = _wizard_input_size(conf)
             entries.append(cg.RawExpression(f"{{{key}u, {buffer}, {size}}}"))
         else:
             entries.append(cg.RawExpression(f"{{{key}u, {buffer}}}"))
