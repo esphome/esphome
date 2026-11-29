@@ -1,0 +1,27 @@
+opentherm_boiler:
+  id: boiler
+  in_pin: 4
+  out_pin: 16
+
+sensor:
+  - platform: opentherm_boiler
+    ch_setpoint:
+      name: "Boiler CH setpoint"
+
+number:
+  - platform: opentherm_boiler
+    relative_modulation_level:
+      name: "Boiler Relative modulation level"
+    ch_setpoint:
+      name: "Boiler CH setpoint (simulated)"
+
+switch:
+  - platform: opentherm_boiler
+    fault:
+      name: "Boiler Fault"
+    ch_active:
+      name: "Boiler CH active"
+    dhw_active:
+      name: "Boiler DHW active"
+    flame_active:
+      name: "Boiler Flame active"
