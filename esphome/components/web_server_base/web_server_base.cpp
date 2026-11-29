@@ -53,7 +53,8 @@ RequestArg::RequestArg(AsyncWebServerRequest *request, ProgmemStr name) {
     const AsyncWebParameter *param = request->getParam(i);
     if (ESPHOME_strcmp_P(param->name().c_str(), reinterpret_cast<ESPHOME_PGM_P>(name)) == 0) {
       this->value_ = param->value().c_str();
-      this->size_ = param->value().length();
+      // A NUL in the value ends it, as on ESP-IDF
+      this->size_ = strnlen(this->value_, param->value().length());
       return;
     }
   }

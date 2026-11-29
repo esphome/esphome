@@ -450,11 +450,12 @@ class WebServer final : public Component, public AsyncWebHandler {
 
   void add_sorting_info_(JsonObject &root, EntityBase *entity);
 
-  // Out of line so the lookup's buffer is not part of the handler's stack frame
+  // The RequestArg helpers here are out of line on every platform, unlike ESPHOME_REQUEST_ARG_HELPER: each has many
+  // callers, and inlining them grows the ESP8266 handler frames
   template<typename NumT>
   static optional<NumT> __attribute__((noinline)) parse_num_arg(AsyncWebServerRequest *request,
                                                                 ParamNameType param_name) {
-    web_server_base::RequestArg arg(request, param_name);
+    const web_server_base::RequestArg arg(request, param_name);
     if (!arg.has_value())
       return {};
     return parse_number<NumT>(arg.c_str());
@@ -495,7 +496,7 @@ class WebServer final : public Component, public AsyncWebHandler {
   template<typename T, typename Ret>
   void __attribute__((noinline)) parse_cstr_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
                                                    Ret (T::*setter)(const char *, size_t)) {
-    web_server_base::RequestArg arg(request, param_name);
+    const web_server_base::RequestArg arg(request, param_name);
     if (arg.has_value()) {
       (call.*setter)(arg.c_str(), arg.size());
     }
@@ -508,16 +509,16 @@ class WebServer final : public Component, public AsyncWebHandler {
   template<typename T, typename Ret>
   void __attribute__((noinline)) parse_bool_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
                                                    Ret (T::*setter)(bool)) {
-    web_server_base::RequestArg arg(request, param_name);
+    const web_server_base::RequestArg arg(request, param_name);
     if (arg.size() > 0) {
       // First check on/off (default), then true/false (custom)
       auto val = parse_on_off(arg.c_str());
       if (val == PARSE_NONE) {
         val = parse_on_off(arg.c_str(), "true", "false");
       }
-      if (val == PARSE_ON || strcmp(arg.c_str(), "1") == 0) {
+      if (val == PARSE_ON || arg.ref() == "1") {
         (call.*setter)(true);
-      } else if (val == PARSE_OFF || strcmp(arg.c_str(), "0") == 0) {
+      } else if (val == PARSE_OFF || arg.ref() == "0") {
         (call.*setter)(false);
       }
       // PARSE_NONE/PARSE_TOGGLE: ignore invalid values

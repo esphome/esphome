@@ -179,10 +179,30 @@ class AsyncWebServerRequest {
   bool hasArg(const char *name);
   std::string arg(const char *name);
   std::string arg(const std::string &name) { return this->arg(name.c_str()); }
-  /// Find a parameter's url-decoded value without heap allocation when it fits in buf; a longer one goes
-  /// in heap, allocated to fit. Returns the value and sets len, or returns nullptr and leaves len unchanged
-  /// when absent.
-  const char *arg_to(const char *name, std::span<char> buf, std::unique_ptr<char[]> &heap, size_t &len) const;
+
+  /// A parameter's url-decoded value, found with one lookup. It is decoded into this object, and only a value that
+  /// does not fit goes to the heap. Neither copyable nor movable, since the value may point into the object.
+  class ArgValue {
+   public:
+    ArgValue(const AsyncWebServerRequest *request, const char *name);
+    ArgValue(const ArgValue &) = delete;
+    ArgValue &operator=(const ArgValue &) = delete;
+
+    bool has_value() const { return this->value_ != nullptr; }
+    /// Only valid when has_value()
+    const char *c_str() const { return this->value_; }
+    /// 0 when absent; a decoded NUL ends the value
+    size_t size() const { return this->size_; }
+    /// For comparisons; its size is 0 when absent
+    StringRef ref() const { return {this->value_, this->size_}; }
+
+   protected:
+    const char *value_{nullptr};
+    size_t size_{0};
+    std::unique_ptr<char[]> heap_;
+    // Numbers, modes and option names fit; longer text goes to the heap
+    char buf_[64];
+  };
 
 #ifdef USE_WEBSERVER_OTA
   /// Called when the request ends, including early returns.
@@ -206,7 +226,6 @@ class AsyncWebServerRequest {
   // is faster than tree/hash overhead. AsyncWebParameter stores both name and value to avoid
   // duplicate storage. Only successful lookups are cached to prevent cache pollution when
   // handlers check for optional parameters that don't exist.
-  optional<std::string> find_query_value_(const char *name) const;
   std::vector<AsyncWebParameter *> params_;
   std::string post_query_;
 #ifdef USE_WEBSERVER_OTA

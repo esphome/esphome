@@ -493,11 +493,38 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   root[ESPHOME_F("state")] = state;
 }
 
-// Helper to get request detail parameter, out of line so the lookup's buffer stays off the handlers' stack
+// Helper to get request detail parameter. Out of line on every platform, unlike ESPHOME_REQUEST_ARG_HELPER: it has
+// many callers, and inlining it grows the ESP8266 handlers
 [[maybe_unused]] static JsonDetail __attribute__((noinline)) get_request_detail(AsyncWebServerRequest *request) {
-  web_server_base::RequestArg detail(request, ESPHOME_F("detail"));
-  return detail.has_value() && strcmp(detail.c_str(), "all") == 0 ? DETAIL_ALL : DETAIL_STATE;
+  const web_server_base::RequestArg detail(request, ESPHOME_F("detail"));
+  return detail.ref() == "all" ? DETAIL_ALL : DETAIL_STATE;
 }
+
+#ifdef USE_FAN
+// On, off or toggle, PARSE_NONE when invalid, or nullopt when absent
+static optional<ParseOnOffState> ESPHOME_REQUEST_ARG_HELPER parse_on_off_arg(AsyncWebServerRequest *request,
+                                                                             ParamNameType name) {
+  const web_server_base::RequestArg arg(request, name);
+  if (!arg.has_value())
+    return {};
+  return parse_on_off(arg.c_str());
+}
+#endif
+
+#if defined(USE_DATETIME_DATE) || defined(USE_DATETIME_TIME) || defined(USE_DATETIME_DATETIME)
+// Applies the value parameter, or sends 409 and returns false when it is missing or empty
+template<typename T, typename Ret>
+static bool ESPHOME_REQUEST_ARG_HELPER set_value_arg(AsyncWebServerRequest *request, T &call,
+                                                     Ret (T::*setter)(const char *, size_t)) {
+  const web_server_base::RequestArg value(request, ESPHOME_F("value"));
+  if (value.size() == 0) {
+    request->send(409);
+    return false;
+  }
+  (call.*setter)(value.c_str(), value.size());
+  return true;
+}
+#endif
 
 void WebServer::send_state_event_(void *source, const EntityBase *entity, message_generator_t *generator) {
   if (!entity->is_internal() || this->include_internal_)
@@ -758,10 +785,8 @@ void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatc
 
       parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
 
-      web_server_base::RequestArg oscillation(request, ESPHOME_F("oscillation"));
-      if (oscillation.has_value()) {
-        auto val = parse_on_off(oscillation.c_str());
-        switch (val) {
+      if (auto oscillation = parse_on_off_arg(request, ESPHOME_F("oscillation"))) {
+        switch (*oscillation) {
           case PARSE_ON:
             call.set_oscillating(true);
             break;
@@ -1041,12 +1066,8 @@ void WebServer::handle_date_request(AsyncWebServerRequest *request, const UrlMat
 
     auto call = obj->make_call();
 
-    web_server_base::RequestArg value(request, ESPHOME_F("value"));
-    if (value.size() == 0) {
-      request->send(409);
+    if (!set_value_arg(request, call, &decltype(call)::set_date))
       return;
-    }
-    call.set_date(value.c_str(), value.size());
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1095,12 +1116,8 @@ void WebServer::handle_time_request(AsyncWebServerRequest *request, const UrlMat
 
     auto call = obj->make_call();
 
-    web_server_base::RequestArg value(request, ESPHOME_F("value"));
-    if (value.size() == 0) {
-      request->send(409);
+    if (!set_value_arg(request, call, &decltype(call)::set_time))
       return;
-    }
-    call.set_time(value.c_str(), value.size());
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1150,12 +1167,8 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
 
     auto call = obj->make_call();
 
-    web_server_base::RequestArg value(request, ESPHOME_F("value"));
-    if (value.size() == 0) {
-      request->send(409);
+    if (!set_value_arg(request, call, &decltype(call)::set_datetime))
       return;
-    }
-    call.set_datetime(value.c_str(), value.size());
 
     DEFER_ACTION(call, call.perform());
     request->send(200);

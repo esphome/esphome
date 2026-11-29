@@ -830,15 +830,16 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
   }
 
   // Look up value from query strings
-  auto val = this->find_query_value_(name);
+  const ArgValue value(this, name);
 
   // Don't cache misses to avoid wasting memory when handlers check for
   // optional parameters that don't exist in the request
-  if (!val.has_value()) {
+  if (!value.has_value()) {
     return nullptr;
   }
 
-  auto *param = new AsyncWebParameter(name, val.value());  // NOLINT(cppcoreguidelines-owning-memory)
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+  auto *param = new AsyncWebParameter(name, std::string(value.c_str(), value.size()));
   this->params_.push_back(param);
   return param;
 }
@@ -848,9 +849,9 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
 /// URL query is accessed directly from req->uri (same pattern as url_to()).
 template<typename Func>
 static auto search_query_sources(httpd_req_t *req, const std::string &post_query, const char *name, Func func)
-    -> decltype(func(nullptr, size_t{0}, name)) {
+    -> decltype(func(nullptr, name)) {
   if (!post_query.empty()) {
-    auto result = func(post_query.c_str(), post_query.size(), name);
+    auto result = func(post_query.c_str(), name);
     if (result) {
       return result;
     }
@@ -867,69 +868,48 @@ static auto search_query_sources(httpd_req_t *req, const std::string &post_query
     return {};
   }
   query++;  // skip '?'
-  return func(query, len, name);
+  return func(query, name);
 }
 
-/// Copy a parameter's url-decoded value into buf. Returns its length, nullopt when absent, or when it does not fit
-/// in buf, a bound on its length that is at least buf.size(). Inlined into its one caller, with the lambda, so the
-/// lookup adds no frame to the httpd task stack.
-static optional<size_t> query_value_to(httpd_req_t *req, const std::string &post_query, const char *name,
-                                       std::span<char> buf) {
-  return search_query_sources(req, post_query, name,
-                              [buf](const char *query, size_t query_len, const char *key)
-                                  __attribute__((always_inline)) -> optional<size_t> {
-                                    switch (httpd_query_key_value(query, key, buf.data(), buf.size())) {
-                                      case ESP_OK:
-                                        return url_decode(buf.data());
-                                      case ESP_ERR_HTTPD_RESULT_TRUNC:
-                                        // The value is part of the query, so the query's length bounds it
-                                        return std::max(query_len, buf.size());
-                                      default:
-                                        return {};
-                                    }
-                                  });
-}
-
-const char *AsyncWebServerRequest::arg_to(const char *name, std::span<char> buf, std::unique_ptr<char[]> &heap,
-                                          size_t &len) const {
-  for (std::span<char> dest = buf;;) {
-    const optional<size_t> found = query_value_to(this->req_, this->post_query_, name, dest);
-    if (!found.has_value())
-      return nullptr;
-    if (*found < dest.size()) {
-      // A decoded %00 ends the value, as before; setters compare up to len
-      len = strnlen(dest.data(), *found);
-      return dest.data();
+AsyncWebServerRequest::ArgValue::ArgValue(const AsyncWebServerRequest *request, const char *name) {
+  auto copy_value = [this](const char *query, const char *key) ESPHOME_ALWAYS_INLINE -> char * {
+    switch (httpd_query_key_value(query, key, this->buf_, sizeof(this->buf_))) {
+      case ESP_OK:
+        return this->buf_;
+      case ESP_ERR_HTTPD_RESULT_TRUNC: {
+        // httpd reads the query up to its NUL, so a buffer of that length always holds the value
+        const size_t size = strlen(query) + 1;
+        this->heap_.reset(new char[size]);  // NOLINT(cppcoreguidelines-owning-memory)
+        httpd_query_key_value(query, key, this->heap_.get(), size);
+        return this->heap_.get();
+      }
+      default:
+        return nullptr;
     }
-    // The bound did not hold (a value running past the parsed query): treat it as absent, never truncate
-    if (heap != nullptr)
-      return nullptr;
-    // Longer than buf: decode it again into a heap buffer sized by the bound
-    dest = {new char[*found + 1], *found + 1};  // NOLINT(cppcoreguidelines-owning-memory)
-    heap.reset(dest.data());
-  }
-}
-
-optional<std::string> AsyncWebServerRequest::find_query_value_(const char *name) const {
-  char buf[64];
-  std::unique_ptr<char[]> heap;
-  size_t len;
-  const char *value = this->arg_to(name, buf, heap, len);
+  };
+  char *value = search_query_sources(request->req_, request->post_query_, name, copy_value);
   if (value == nullptr)
-    return {};
-  return std::string(value, len);
+    return;
+  url_decode(value);
+  // A decoded %00 ends the value
+  this->size_ = strlen(value);
+  this->value_ = value;
 }
 
 bool AsyncWebServerRequest::hasArg(const char *name) {
-  return search_query_sources(this->req_, this->post_query_, name, query_has_key);
+  return search_query_sources(this->req_, this->post_query_, name, [](const char *query, const char *key) {
+    // A 1-byte buffer only fits an empty value; a longer one is still found, as truncated
+    char buf[1];
+    const esp_err_t err = httpd_query_key_value(query, key, buf, sizeof(buf));
+    return err == ESP_OK || err == ESP_ERR_HTTPD_RESULT_TRUNC;
+  });
 }
 
 std::string AsyncWebServerRequest::arg(const char *name) {
-  auto val = this->find_query_value_(name);
-  if (val.has_value()) {
-    return std::move(val.value());
-  }
-  return {};
+  const ArgValue value(this, name);
+  if (!value.has_value())
+    return {};
+  return {value.c_str(), value.size()};
 }
 
 void AsyncWebServerResponse::addHeader(const char *name, const char *value) {
