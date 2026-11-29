@@ -187,15 +187,8 @@ def enable_sdo_block(block_size: int) -> None:
         block_size = configured.pop()
     # a bool passes cv.int_range (YAML `true` == 1) unchanged; the flags need the number
     block_size = int(block_size)
-    # the YAML option is validated; a component's value isn't
-    if not 1 <= block_size <= 127:
-        raise EsphomeError(
-            f"canopen: SDO block size {block_size} out of range, it must be 1 to 127"
-        )
     cg.add_define("CANOPEN_SDO_BLOCK_SIZE", block_size)
-    # segmented | block, the buffer for a whole block, the download block size cap (CO_CONFIG_SDO_SRV_BLKSIZE needs
-    # the SDO server block size patch of the pinned CANopenNode), crc16 for the block CRC: ours (external, canopen.cpp),
-    # without CANopenNode's 512-byte table
+    # segmented|block, a whole-block buffer, the download block size cap (pinned CANopenNode patch), external crc16
     cg.add_build_flag("-DCO_CONFIG_SDO_SRV=0x06")
     cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BUFFER_SIZE={SDO_BLOCK_BUFFER_SIZE}")
     cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BLKSIZE={block_size}")
@@ -576,8 +569,7 @@ CONFIG_SCHEMA = cv.All(
             # NMT master (send_nmt()): compiled in for canopen.nmt actions; true = also without them (for lambdas).
             # Firmware-wide.
             cv.Optional(CONF_NMT_MASTER): cv.boolean,
-            # SDO server block transfer, see enable_sdo_block(); without it segmented only. Firmware-wide: the
-            # same on every canopen node
+            # SDO server block transfer, see enable_sdo_block(); firmware-wide
             cv.Optional(CONF_SDO_BLOCK_SIZE): cv.int_range(min=1, max=127),
             # pre_operational: until an NMT master (or set_nmt_state()) starts the node
             cv.Optional(CONF_NMT_STARTUP, default="operational"): cv.one_of(
@@ -697,8 +689,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_heartbeat_interval(config[CONF_HEARTBEAT_INTERVAL]))
     if config[CONF_NMT_STARTUP] != "operational":
         cg.add(var.set_start_operational(False))
-    if CONF_SDO_BLOCK_SIZE in config:
-        enable_sdo_block(config[CONF_SDO_BLOCK_SIZE])
+    if (block_size := config.get(CONF_SDO_BLOCK_SIZE)) is not None:
+        enable_sdo_block(block_size)
     identity = config[CONF_IDENTITY]
     cg.add(
         var.set_identity(

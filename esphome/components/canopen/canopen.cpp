@@ -316,18 +316,16 @@ void CANopenComponent::process_node_() {
 
 #if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
 void CANopenComponent::send_upload_block_() {
-  // CANopenNode's server sends one segment of a block upload per call, and no frame comes in until the block ends:
-  // without this, one segment per loop pass. The rest of the block goes out now while the bus takes the frames
-  // (CO_CANsend() sends at once while nothing is queued; a segment left queued stops it and the flush in loop() sends
-  // it), while the other local nodes' queues are less than half full (they can't drain them meanwhile; the other half
-  // is for the frames sent before they do), and for at most UPLOAD_BURST_US (a send may wait for room in the
-  // controller's queue, e.g. esp32_can's tx_enqueue_timeout). The next loop pass goes on. At most one block (127
-  // segments).
+  // CANopenNode sends one upload segment per call and nothing arrives mid-block: send the rest now, while the bus
+  // takes frames (a segment left queued stops it), the other local nodes' queues are under half full (they can't
+  // drain meanwhile), and for at most UPLOAD_BURST_US (a send may block, e.g. esp32_can's tx_enqueue_timeout)
   CO_SDOserver_t *srv = this->co_->SDOserver;
+  if (srv->state != CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ)
+    return;
   const CO_NMT_internalState_t nmt = CO_NMT_getInternalState(this->co_->NMT);
   const bool pre_or_operational = nmt == CO_NMT_PRE_OPERATIONAL || nmt == CO_NMT_OPERATIONAL;
   const uint32_t start = micros();
-  for (uint8_t i = 0; i < 127 && srv->state == CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ && !srv->CANtxBuff->bufferFull; i++) {
+  while (srv->state == CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ && !srv->CANtxBuff->bufferFull) {
 #ifdef USE_CANOPEN_LOCAL_NODES
     if (this->local_queues_busy_())
       break;
@@ -397,20 +395,11 @@ bool CANopenComponent::set_nmt_state(NMTState state) {
 }  // namespace esphome::canopen
 
 #ifdef CANOPEN_SDO_BLOCK_SIZE
-// CANopenNode's CRC for block transfers (CO_CONFIG_CRC16_EXTERNAL): its own uses a 512-byte table, which ESP8266 keeps
-// in RAM. CRC-16-CCITT (polynomial 0x1021, not reflected, no final XOR), as esphome::crc16be() computes it.
-extern "C" void crc16_ccitt_single(uint16_t *crc, const uint8_t chr) { *crc = esphome::crc16be(&chr, 1, *crc); }
-
+// CO_CONFIG_CRC16_EXTERNAL: CRC-16-CCITT through crc16be(), without CANopenNode's 512-byte table (RAM on ESP8266).
+// CANopenNode only checksums its server buffer, so the length fits crc16be()'s 16 bits.
+static_assert(CO_CONFIG_SDO_SRV_BUFFER_SIZE <= UINT16_MAX);
 // NOLINTNEXTLINE(readability-identifier-naming): the parameter names of CANopenNode's declaration
 extern "C" uint16_t crc16_ccitt(const uint8_t block[], size_t blockLength, uint16_t crc) {
-  size_t block_length = blockLength;
-  // crc16be() takes a 16-bit length
-  while (block_length > 0) {
-    const uint16_t n = block_length > UINT16_MAX ? UINT16_MAX : static_cast<uint16_t>(block_length);
-    crc = esphome::crc16be(block, n, crc);
-    block += n;
-    block_length -= n;
-  }
-  return crc;
+  return esphome::crc16be(block, static_cast<uint16_t>(blockLength), crc);
 }
 #endif
