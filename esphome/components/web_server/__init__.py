@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass, field
 import gzip
 import logging
 import re
@@ -54,9 +55,9 @@ from esphome.const import (  # noqa: F401
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, ID, CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.core.entity_helpers import WEBSERVER_SORTING_SCHEMA  # noqa: F401
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import MockObj, UnaryOpExpression, static_pointer_address
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -92,8 +93,28 @@ DEFAULT_PORT = 80
 
 web_server_ns = cg.esphome_ns.namespace("web_server")
 WebServer = web_server_ns.class_("WebServer", cg.Component)
+ProgmemStringRef = cg.esphome_ns.class_("ProgmemStringRef")
 
-sorting_groups = {}
+DEFAULT_SORTING_WEIGHT = 50.0
+
+
+@dataclass
+class SortingEntry:
+    address: cg.RawExpression
+    group_id: ID | None
+    weight: float
+
+
+@dataclass
+class WebServerData:
+    sorting_groups: list[ConfigType] = field(default_factory=list)
+    sorting_entities: list[SortingEntry] = field(default_factory=list)
+
+
+def _get_data() -> WebServerData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = WebServerData()
+    return CORE.data[DOMAIN]
 
 
 # (css_url, js_url) filled in for each version when the config leaves them out.
@@ -306,29 +327,68 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def add_sorting_groups(web_server_var: MockObj, config: list[ConfigType]) -> None:
-    for group in config:
-        sorting_groups[group[CONF_ID]] = group[CONF_NAME]
-        group_sorting_weight = group.get(CONF_SORTING_WEIGHT, 50)
-        cg.add(
-            web_server_var.add_sorting_group(
-                hash(group[CONF_ID]), group[CONF_NAME], group_sorting_weight
-            )
-        )
-
-
 async def add_entity_config(entity: MockObj, config: ConfigType) -> None:
-    web_server = await cg.get_variable(config[CONF_WEB_SERVER_ID])
-    sorting_weight = config.get(CONF_SORTING_WEIGHT, 50)
-    sorting_group_hash = hash(config.get(CONF_SORTING_GROUP_ID))
-
-    cg.add_define("USE_WEBSERVER_SORTING")
-    cg.add(
-        web_server.add_entity_config(
-            entity,
-            sorting_weight,
-            sorting_group_hash,
+    if (address := static_pointer_address(entity)) is None:
+        raise EsphomeError(
+            f"{entity} must be created with cg.new_Pvariable to be sorted in web_server"
         )
+    _get_data().sorting_entities.append(
+        SortingEntry(
+            cg.RawExpression(address),
+            config.get(CONF_SORTING_GROUP_ID),
+            config.get(CONF_SORTING_WEIGHT, DEFAULT_SORTING_WEIGHT),
+        )
+    )
+
+
+def _emit_table(table: MockObj, entries: list[Any], count_define: str) -> None:
+    """Emit a flash table declared extern in web_server.h, sized by count_define."""
+    name = str(table)
+    cg.add_define(count_define, len(entries))
+    rhs = cg.ArrayInitializer(cg.ArrayInitializer(*entries))
+    # After the user includes, so it follows the shared PROGMEM strings it points to
+    CORE.add_global_after_includes(
+        cg.RawStatement(
+            f"ESPHOME_FLASH_CONSTINIT decltype({name}) {name} PROGMEM = {rhs};"
+        )
+    )
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _emit_sorting_tables() -> None:
+    """Emit the group and entity sorting tables once every entity has been added."""
+    data = _get_data()
+    if not data.sorting_groups and not data.sorting_entities:
+        return
+    cg.add_define("USE_WEBSERVER_SORTING")
+    groups = web_server_ns.SORTING_GROUPS
+    group_index = {group[CONF_ID]: i for i, group in enumerate(data.sorting_groups)}
+    _emit_table(
+        groups,
+        [
+            cg.ArrayInitializer(
+                ProgmemStringRef.static_("from_lit")(
+                    cg.shared_progmem_string(group[CONF_NAME])
+                ),
+                group.get(CONF_SORTING_WEIGHT, DEFAULT_SORTING_WEIGHT),
+            )
+            for group in data.sorting_groups
+        ],
+        "WEBSERVER_SORTING_GROUP_COUNT",
+    )
+    _emit_table(
+        web_server_ns.SORTING_ENTITIES,
+        [
+            cg.ArrayInitializer(
+                entry.address,
+                cg.nullptr
+                if (index := group_index.get(entry.group_id)) is None
+                else UnaryOpExpression("&", groups[index]),
+                entry.weight,
+            )
+            for entry in data.sorting_entities
+        ],
+        "WEBSERVER_SORTING_ENTITY_COUNT",
     )
 
 
@@ -611,9 +671,8 @@ async def to_code(config: ConfigType) -> None:
     if config[CONF_COMPRESSION] == "gzip":
         cg.add_define("USE_WEBSERVER_GZIP")
 
-    if (sorting_group_config := config.get(CONF_SORTING_GROUPS)) is not None:
-        cg.add_define("USE_WEBSERVER_SORTING")
-        add_sorting_groups(var, sorting_group_config)
+    _get_data().sorting_groups = config.get(CONF_SORTING_GROUPS, [])
+    CORE.add_job(_emit_sorting_tables)
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
