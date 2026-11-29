@@ -291,6 +291,10 @@ class CANopenComponent : public Component {
   bool idle_() const;
   // CO_process() and our node's own processing: per received frame and in loop()
   void process_node_();
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+  // the rest of an upload block, while the bus takes the frames
+  void send_upload_block_();
+#endif
 #ifdef USE_CANOPEN_NODE
   // CANopenNode keeps one NMT command for us until CO_process(), where a received NMT frame or another local command
   // would replace it: our own commands are applied right away (not from inside the processing: there it waits for the

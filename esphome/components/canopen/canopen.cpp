@@ -265,6 +265,9 @@ void CANopenComponent::process_node_() {
   uint32_t dt = now - this->last_us_;
   this->last_us_ = now;
   CO_NMT_reset_cmd_t reset = CO_process(this->co_, false, dt, nullptr);
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+  this->send_upload_block_();
+#endif
 #ifdef USE_CANOPEN_NODE_MONITOR
   this->process_node_monitor_(dt);
   this->dispatch_node_events_();
@@ -304,6 +307,20 @@ void CANopenComponent::process_node_() {
   this->processing_ = false;
 #endif  // USE_CANOPEN_NODE
 }
+
+#if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
+void CANopenComponent::send_upload_block_() {
+  // CANopenNode's server sends one segment of a block upload per call, and no frame comes in until the block ends:
+  // without this, one segment per loop pass. The rest of the block goes out now, as long as the bus takes the frames
+  // (CO_CANsend() sends at once while nothing is queued); a segment left queued stops it, the flush in loop() sends it
+  // and the next processing goes on. At most one block (127 segments).
+  CO_SDOserver_t *srv = this->co_->SDOserver;
+  const CO_NMT_internalState_t nmt = CO_NMT_getInternalState(this->co_->NMT);
+  const bool pre_or_operational = nmt == CO_NMT_PRE_OPERATIONAL || nmt == CO_NMT_OPERATIONAL;
+  for (uint8_t i = 0; i < 127 && srv->state == CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ && !srv->CANtxBuff->bufferFull; i++)
+    CO_SDOserver_process(srv, pre_or_operational, 0, nullptr);
+}
+#endif
 
 #ifdef USE_CANOPEN_NODE
 bool CANopenComponent::nmt_command_pending_() const { return this->co_->NMT->internalCommand != CO_NMT_NO_COMMAND; }

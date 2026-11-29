@@ -379,6 +379,14 @@ def test_enable_sdo_block_prefers_configured_size() -> None:
     assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" not in CORE.build_flags
 
 
+@pytest.mark.parametrize("block_size", [0, 128])
+def test_enable_sdo_block_out_of_range(block_size: int) -> None:
+    """A component's block size isn't validated by the schema: enable_sdo_block() checks it."""
+    CORE.config = {"canopen": [{"node_id": 1}]}
+    with pytest.raises(EsphomeError, match="SDO block size .* out of range"):
+        enable_sdo_block(block_size)
+
+
 def test_sdo_block_only_when_requested(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],

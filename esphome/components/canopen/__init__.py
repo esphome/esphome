@@ -181,12 +181,15 @@ def enable_sdo_block(block_size: int) -> None:
     if not _enable_once("sdo_block"):
         return
     configured = {
-        hub[CONF_SDO_BLOCK_SIZE]
-        for hub in CORE.config.get(DOMAIN, [])
-        if CONF_SDO_BLOCK_SIZE in hub
+        hub[CONF_SDO_BLOCK_SIZE] for hub in _hub_configs() if CONF_SDO_BLOCK_SIZE in hub
     }
     if configured:
         block_size = configured.pop()
+    # the YAML option is validated; a component's value isn't
+    if not 1 <= block_size <= 127:
+        raise EsphomeError(
+            f"canopen: SDO block size {block_size} out of range, it must be 1 to 127"
+        )
     cg.add_define("CANOPEN_SDO_BLOCK_SIZE", block_size)
     # segmented | block, the buffer for a whole block, the download block size cap (CO_CONFIG_SDO_SRV_BLKSIZE needs
     # the SDO server block size patch of the pinned CANopenNode), crc16 for the block CRC

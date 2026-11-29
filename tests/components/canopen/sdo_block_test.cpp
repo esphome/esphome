@@ -203,11 +203,15 @@ TEST(CanopenSdoBlock, WrongCrcAborts) {
   BlockClient client(hub, bus);
   // one segment of 5 bytes, then an end with a wrong CRC
   client.send({0xC6, 0x00, 0x30, 0, 5, 0, 0, 0});
-  ASSERT_EQ(client.reply()[0], 0xA4);
-  client.send({0x81, 1, 2, 3, 4, 5, 0, 0});
-  ASSERT_EQ(client.reply()[0], 0xA2);
-  client.send({0xC1 | (2 << 2), 0x12, 0x34, 0, 0, 0, 0, 0});
   auto r = client.reply();
+  ASSERT_EQ(r.size(), 8u);
+  ASSERT_EQ(r[0], 0xA4);
+  client.send({0x81, 1, 2, 3, 4, 5, 0, 0});
+  r = client.reply();
+  ASSERT_EQ(r.size(), 8u);
+  ASSERT_EQ(r[0], 0xA2);
+  client.send({0xC1 | (2 << 2), 0x12, 0x34, 0, 0, 0, 0, 0});
+  r = client.reply();
   ASSERT_EQ(r.size(), 8u);
   EXPECT_EQ(r[0], 0x80);  // abort
   uint32_t code = r[4] | (r[5] << 8) | (r[6] << 16) | (uint32_t(r[7]) << 24);
@@ -256,7 +260,7 @@ static std::vector<uint8_t> block_upload(BlockClient &client, uint16_t index, ui
     return out;
   client.send({0xA3, 0, 0, 0, 0, 0, 0, 0});
   for (int blocks = 0; blocks < 100; blocks++) {
-    // the server sends a block, one segment per processing call
+    // the server sends a block (all of it right away while the bus takes the frames, see UploadBlockInOnePass)
     uint8_t seq = 0;
     bool last = false;
     for (int i = 0; i < 200 && !last; i++) {
@@ -305,6 +309,79 @@ TEST(CanopenSdoBlock, UploadConsumedDomain) {
     EXPECT_EQ(abort, 0u) << "size " << size;
     EXPECT_EQ(out, src.data) << "size " << size;
   }
+}
+
+}  // namespace esphome::canopen::testing
+
+namespace esphome::canopen::testing {
+
+// the segments of the upload block the server sent since the last send(), in order
+static std::vector<uint8_t> upload_seqnos(const FakeCanbus &bus) {
+  std::vector<uint8_t> out;
+  for (const auto &f : bus.sent) {
+    if (f.can_id == SDO_TX)
+      out.push_back(f.data[0] & 0x7F);
+  }
+  return out;
+}
+
+// starts a block upload of 0x3100 (blksize 16) from a domain of `size` bytes: the frames after the start are in
+// bus.sent
+static void start_block_upload(BlockClient &client) {
+  client.send({0xA0, 0x00, 0x31, 0, 16, 0, 0, 0});
+  auto r = client.reply();
+  ASSERT_EQ(r.size(), 8u);
+  ASSERT_EQ(r[0] & 0xF9, 0xC0);  // initiate response
+  client.send({0xA3, 0, 0, 0, 0, 0, 0, 0});
+}
+
+// CANopenNode sends one upload segment per processing call; a block upload gets no frame until the block ends, so the
+// hub sends the whole block when it processes the start, not one segment per loop pass.
+TEST(CanopenSdoBlock, UploadBlockInOnePass) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  Source src;
+  src.data.assign(500, 0x5A);
+  hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
+  hub.get_od().set_object(0x3100, &src);
+  hub.setup();
+  hub.loop();
+  BlockClient client(hub, bus);
+  start_block_upload(client);
+  std::vector<uint8_t> expected;
+  for (uint8_t i = 1; i <= 16; i++)
+    expected.push_back(i);
+  EXPECT_EQ(upload_seqnos(bus), expected);  // no loop() needed
+}
+
+// The burst stops at a frame the bus refuses (as with full TX buffers): it stays queued, and once the bus takes frames
+// again the flush in loop() sends it and the rest of the block follows, in order.
+TEST(CanopenSdoBlock, UploadBlockWaitsForTheBus) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  Source src;
+  src.data.assign(500, 0x5A);
+  hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
+  hub.get_od().set_object(0x3100, &src);
+  hub.setup();
+  hub.loop();
+  BlockClient client(hub, bus);
+  int taken = -1;  // the initiate response goes through the hook too
+  bus.on_send = [&](uint32_t can_id) {
+    if (can_id == SDO_TX && ++taken > 5)
+      bus.busy = true;
+  };
+  start_block_upload(client);
+  EXPECT_EQ(upload_seqnos(bus), (std::vector<uint8_t>{1, 2, 3, 4, 5}));
+  hub.loop();  // still refused: nothing more
+  EXPECT_EQ(upload_seqnos(bus).size(), 5u);
+  bus.on_send = nullptr;
+  bus.busy = false;
+  hub.loop();
+  std::vector<uint8_t> expected;
+  for (uint8_t i = 1; i <= 16; i++)
+    expected.push_back(i);
+  EXPECT_EQ(upload_seqnos(bus), expected);
 }
 
 }  // namespace esphome::canopen::testing
