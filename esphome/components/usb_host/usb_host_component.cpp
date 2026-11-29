@@ -4,8 +4,35 @@
 #include "usb_host.h"
 #include <cinttypes>
 #include "esphome/core/log.h"
-#if defined(USE_USB_HOST_FULL_SPEED_ONLY) && defined(USE_ESP32_VARIANT_ESP32P4)
-#include "soc/usb_dwc_struct.h"
+#ifdef USE_USB_HOST_FULL_SPEED_ONLY
+#include "hal/usb_dwc_hal.h"
+#include "hal/usb_dwc_ll.h"
+
+// espressif/usb's usb_host_config_t.fsls_only needs USB DWC HAL support that ESP-IDF 6.1.1 lacks (it arrives in
+// 6.1.2; switch to it then). A core reset clears HCFG.FSLSSupp, so the HAL calls that reset the core are wrapped
+// (-Wl,--wrap) to set it again before the port is powered or reset, including during a port recovery.
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+extern "C" {
+void __real_usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id);
+void __real_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t *hal);
+
+static void set_full_speed_only(usb_dwc_hal_context_t *hal) {
+  // Only the high-speed port: the full-speed one has no HS PHY
+  if (hal->constant_config.hsphy_type != 0)
+    usb_dwc_ll_hcfg_set_fsls_supp_only(hal->dev);
+}
+
+void __wrap_usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id) {
+  __real_usb_dwc_hal_init(hal, port_id);
+  set_full_speed_only(hal);
+}
+
+void __wrap_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t *hal) {
+  __real_usb_dwc_hal_core_soft_reset(hal);
+  set_full_speed_only(hal);
+}
+}  // extern "C"
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 #endif
 
 namespace esphome::usb_host {
@@ -24,23 +51,9 @@ void USBHost::setup() {
     this->mark_failed();
     return;
   }
-#if defined(USE_USB_HOST_FULL_SPEED_ONLY) && defined(USE_ESP32_VARIANT_ESP32P4)
-  this->hold_full_speed_();
-#endif
 }
 
-#if defined(USE_USB_HOST_FULL_SPEED_ONLY) && defined(USE_ESP32_VARIANT_ESP32P4)
-// espressif/usb 1.6 has usb_host_config_t.fsls_only, but it needs USB DWC HAL support that ESP-IDF 6.1 does not
-// have and refuses the option there. HCFG.FSLSSupp is only cleared by a core soft reset (at install and when the
-// root port recovers), so it is set after install and again whenever it reads back clear. Returns true when it was
-// clear.
-bool USBHost::hold_full_speed_() {
-  if (USB_DWC_HS.hcfg_reg.fslssupp)
-    return false;
-  USB_DWC_HS.hcfg_reg.fslssupp = 1;
-  return true;
-}
-
+#ifdef USE_USB_HOST_FULL_SPEED_ONLY
 void USBHost::dump_config() { ESP_LOGCONFIG(TAG, "USB Host:\n  Full speed only: YES"); }
 #endif
 
@@ -54,12 +67,6 @@ void USBHost::loop() {
   if (event_flags != 0) {
     ESP_LOGD(TAG, "Event flags %" PRIu32 "X", event_flags);
   }
-#if defined(USE_USB_HOST_FULL_SPEED_ONLY) && defined(USE_ESP32_VARIANT_ESP32P4)
-  // A port recovery runs inside usb_host_lib_handle_events() and soft resets the core
-  if (this->hold_full_speed_()) {
-    ESP_LOGI(TAG, "Root port reset; full speed only set again");
-  }
-#endif
 }
 
 }  // namespace esphome::usb_host
