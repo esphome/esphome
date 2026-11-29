@@ -182,31 +182,28 @@ def _final_validate(config: ConfigType) -> ConfigType:
     When code runs from flash, mipi_dsi makes the DSI interrupt cache safe, and the DW-GDMA
     driver it shares with the camera then only starts the camera if the CSI interrupt is cache
     safe too. That interrupt runs during flash writes and hangs the chip on an OTA update.
-    Code running from PSRAM needs neither interrupt to be cache safe.
+    Code running from PSRAM needs neither interrupt to be cache safe, so the DSI option must
+    not be forced on through sdkconfig_options either.
     """
     global_config = full_config.get()
-    has_dsi_display = any(
+    if not any(
         display.get(CONF_PLATFORM) == "mipi_dsi"
         for display in global_config.get(DISPLAY_DOMAIN, [])
-    )
-    advanced = (
-        global_config.get(KEY_ESP32, {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
-    )
-    if has_dsi_display and not advanced.get(CONF_EXECUTE_FROM_PSRAM, False):
+    ):
+        return config
+    framework = global_config.get(KEY_ESP32, {}).get(CONF_FRAMEWORK, {})
+    if not framework.get(CONF_ADVANCED, {}).get(CONF_EXECUTE_FROM_PSRAM, False):
         raise cv.Invalid(
             "A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM. "
             "Set 'execute_from_psram: true' under 'esp32: framework: advanced:'"
         )
-    if has_dsi_display:
-        sdkconfig = global_config[KEY_ESP32][CONF_FRAMEWORK].get(
-            esp32.CONF_SDKCONFIG_OPTIONS, {}
+    sdkconfig = framework.get(esp32.CONF_SDKCONFIG_OPTIONS, {})
+    if sdkconfig.get("CONFIG_LCD_DSI_ISR_CACHE_SAFE") == "y":
+        raise cv.Invalid(
+            "A MIPI-CSI camera with a MIPI-DSI display requires "
+            "'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled. "
+            "Remove it from 'esp32: framework: sdkconfig_options:'"
         )
-        if sdkconfig.get("CONFIG_LCD_DSI_ISR_CACHE_SAFE") == "y":
-            raise cv.Invalid(
-                "A MIPI-CSI camera with a MIPI-DSI display requires "
-                "'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled. "
-                "Remove it from 'esp32: framework: sdkconfig_options:'"
-            )
     return config
 
 
