@@ -10,6 +10,12 @@
 
 namespace esphome::gree {
 
+#if defined(USE_HOST) && defined(USE_GREE_IFEEL)
+namespace testing {
+class GreeYAA1FB8TransmitTest;
+}
+#endif
+
 // Values for GREE IR Controllers
 // Temperature
 static constexpr uint8_t GREE_TEMP_MIN = 16;  // Celsius
@@ -45,11 +51,20 @@ static constexpr uint32_t GREE_YAC_HEADER_MARK = 6000;
 static constexpr uint32_t GREE_YAC_HEADER_SPACE = 3000;
 static constexpr uint32_t GREE_YAC_BIT_MARK = 650;
 
+// iFeel: a flag in byte 5 of every command, and a short report of the room temperature: [degrees C, 0xA5]
+static constexpr uint8_t GREE_IFEEL_BIT = 0x04;
+static constexpr uint8_t GREE_IFEEL_REPORT_MARKER = 0xA5;
+// The reported temperature is clamped to this range, which leaves 0 to mean "nothing to report".
+static constexpr uint8_t GREE_IFEEL_TEMP_MIN = 1;
+static constexpr uint8_t GREE_IFEEL_TEMP_MAX = 50;
+// Gap between the last YAA1FB8 message and the iFeel report that follows it
+static constexpr uint32_t GREE_YAA1FB8_REPORT_SPACE = 200000;
+
 // YAW1F shares the longer YAC1FB9 header and inter-block gap.
 static constexpr uint32_t GREE_YAC1FB9_HEADER_SPACE = 4500;
 static constexpr uint32_t GREE_YAC1FB9_MESSAGE_SPACE = 19980;
-// Gap between the YAW1F primary command and its fixed second message.
-static constexpr uint32_t GREE_YAW1F_FOLLOWUP_SPACE = 40000;
+// Gap between the YAW1F primary command and its fixed second message, and between the YAA1FB8 messages.
+static constexpr uint32_t GREE_FOLLOWUP_SPACE = 40000;
 
 // State Frame size
 static constexpr uint8_t GREE_STATE_FRAME_SIZE = 8;
@@ -116,7 +131,8 @@ enum Model : uint8_t {
   GREE_YB1FA,
   GREE_YX1FF,
   GREE_YAG,
-  GREE_YAW1F
+  GREE_YAW1F,
+  GREE_YAA1FB8
 };
 
 enum GreeFeature : uint8_t {
@@ -140,6 +156,8 @@ struct GreeClimateData {
   // The unit's panel shows Fahrenheit; half_degree adds half a degree Celsius to target_temperature
   bool fahrenheit{false};
   bool half_degree{false};
+  // YAA1FB8 only: the unit uses the reported room temperature instead of its own sensor
+  bool ifeel{false};
 };
 
 class GreeProtocol {
@@ -147,6 +165,14 @@ class GreeProtocol {
   explicit GreeProtocol(Model model) : model_(model) {}
 
   void encode(remote_base::RemoteTransmitData *data, const GreeState &state) const;
+#ifdef USE_GREE_YAA1FB8
+  /// Write the YAA1FB8 command, its second message and the fixed third one. An iFeel report follows when
+  /// ifeel_temperature is not 0.
+  void encode_yaa1fb8(remote_base::RemoteTransmitData *data, const GreeState &state, const GreeState &second,
+                      uint8_t ifeel_temperature) const;
+  /// Write an iFeel report on its own, as the remote sends it between commands.
+  static void encode_ifeel_report(remote_base::RemoteTransmitData *data, uint8_t temperature);
+#endif
 #ifdef USE_GREE_RECEIVER
   optional<GreeState> decode(remote_base::RemoteReceiveData data) const;
 #endif
@@ -163,9 +189,17 @@ class GreeProtocol {
 class GreeClimateCodec {
  public:
   static GreeState encode(Model model, const GreeClimateData &data);
+#ifdef USE_GREE_YAA1FB8
+  /// The YAA1FB8 second message: bytes 0 to 2 of the command, and the fan speed in all five steps.
+  static GreeState encode_yaa1fb8_second(const GreeState &state, climate::ClimateFanMode fan_mode);
+#endif
 #ifdef USE_GREE_RECEIVER
   /// Decode a frame whose checksum the protocol layer already checked.
   static optional<GreeClimateData> decode(Model model, const GreeState &state);
+#ifdef USE_GREE_YAA1FB8
+  /// The fan mode from a YAA1FB8 second message, or nothing when it is not one.
+  static optional<climate::ClimateFanMode> decode_yaa1fb8_second(const GreeState &state);
+#endif
 #endif
 
  protected:
@@ -188,8 +222,12 @@ class GreeClimate final : public climate_ir::ClimateIR {
                               {climate::CLIMATE_SWING_OFF, climate::CLIMATE_SWING_VERTICAL,
                                climate::CLIMATE_SWING_HORIZONTAL, climate::CLIMATE_SWING_BOTH}) {}
 
-#ifdef USE_GREE_FEATURE_SWITCH
+#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL)
   void setup() override;
+#endif
+#ifdef USE_GREE_IFEEL
+  void dump_config() override;
+  void set_ifeel_interval(uint32_t interval_ms) { this->ifeel_interval_ms_ = interval_ms; }
 #endif
   void set_model(Model model);
 #ifdef USE_GREE_FAHRENHEIT
@@ -218,6 +256,17 @@ class GreeClimate final : public climate_ir::ClimateIR {
   std::array<switch_::Switch *, 4> feature_switches_{};
 #endif
 
+#ifdef USE_GREE_IFEEL
+#ifdef USE_HOST
+  friend class testing::GreeYAA1FB8TransmitTest;
+#endif
+  /// The room temperature to report, or 0 when there is none. Logs the value, or a warning for 0.
+  uint8_t ifeel_report_temperature_() const;
+  void transmit_ifeel_report_();
+
+  // 0 when this climate does not use iFeel
+  uint32_t ifeel_interval_ms_{0};
+#endif
   Model model_{};
   uint8_t feature_bits_{0};
 #ifdef USE_GREE_FAHRENHEIT
