@@ -16,8 +16,8 @@ class RecordingDelegate : public SPIDelegate {
     this->log_ += format_hex_char(data & 0x0F);
     return this->reply_++;
   }
-  void begin_transaction() override { this->log_ += "["; }
-  void end_transaction() override { this->log_ += "]"; }
+  void begin_transaction() override { this->log_ += '['; }
+  void end_transaction() override { this->log_ += ']'; }
 
   const std::string &log() const { return this->log_; }
 
