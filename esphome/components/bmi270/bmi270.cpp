@@ -99,7 +99,7 @@ void BMI270Component::setup() {
     return;
   delay(5);
 
-  // Re-enable advanced power save (optional; keeps current low between reads)
+  // Configure advanced power save and FIFO self-wakeup
   uint8_t pwr_conf_data = \
     (this->power_save_enabled_ ? BMI270_PWR_CONF_ADV_POWER_SAVE : 0x00)
     | (this->fifo_self_wakeup_ ? BMI270_PWR_CONF_FIFO_SELF_WAKEUP : 0x00);
