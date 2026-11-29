@@ -1252,6 +1252,18 @@ def upload_program(
     host = devices[0]
     port_type = get_port_type(host)
     ota_key = getattr(args, "ota_key", None)
+    if factory := getattr(args, "factory", False):
+        if not CORE.is_esp32:
+            raise EsphomeError(
+                "--factory is only supported on ESP32; other platforms update the "
+                "app image only"
+            )
+        for flag in ("bootloader", "partition_table", "file"):
+            if getattr(args, flag, None):
+                raise EsphomeError(
+                    "--factory uploads the complete image itself and cannot be "
+                    f"combined with --{flag.replace('_', '-')}"
+                )
     if ota_key and port_type in (PortType.SERIAL, PortType.BOOTSEL):
         _LOGGER.warning(
             "The presented OTA key only applies to network uploads; ignored for %s",
@@ -1280,7 +1292,13 @@ def upload_program(
         raise EsphomeError(
             "The options --partition-table and --bootloader can't be used together."
         )
-    option_string = "--partition-table" if is_partition_table else "--bootloader"
+    option_string = (
+        "--factory"
+        if factory
+        else "--partition-table"
+        if is_partition_table
+        else "--bootloader"
+    )
     if port_type in (PortType.SERIAL, PortType.BOOTSEL) and (
         is_partition_table or is_bootloader
     ):
@@ -1296,6 +1314,8 @@ def upload_program(
 
     if port_type == PortType.SERIAL:
         check_permissions(host)
+        if factory:
+            _LOGGER.info("A serial upload already flashes the complete factory image")
 
         exit_code = 1
         if CORE.is_esp32 or CORE.is_esp8266:
@@ -1316,13 +1336,15 @@ def upload_program(
     if chosen_platform == CONF_WEB_SERVER:
         if ota_key:
             raise EsphomeError(OTA_KEY_PLATFORM_ERROR)
-        if is_partition_table or is_bootloader:
+        if is_partition_table or is_bootloader or factory:
             raise EsphomeError(
                 f"{option_string} is only supported with the esphome OTA platform; "
                 "the web_server OTA path can only update the firmware image."
             )
         return _upload_via_web_server(config, network_devices, _app_ota_image(args))
 
+    if factory:
+        return _upload_factory_image(config, network_devices, args)
     return _upload_via_native_api(config, network_devices, args)
 
 
@@ -1387,6 +1409,23 @@ def _app_ota_image(args: ArgsProtocol) -> Path:
     return ota_image(binary) if ota_image is not None else binary
 
 
+def _check_partition_access(ota_conf: ConfigType, option_string: str) -> None:
+    if not ota_conf.get("allow_partition_access"):
+        raise EsphomeError(
+            f"The option {option_string} requires 'allow_partition_access: true' on the "
+            "esphome OTA platform in the device's YAML configuration. Add it, recompile, "
+            f"flash a build with the option enabled, and then retry {option_string}."
+        )
+
+
+def _raise_missing_bootloader_hint() -> None:
+    """The native toolchain explains why it has no bootloader image to send."""
+    if (native := native_backend()) and (
+        hint := getattr(native, "missing_image_hint", lambda: None)()
+    ):
+        raise EsphomeError(hint)
+
+
 def _upload_via_native_api(
     config: ConfigType, network_devices: list[str], args: ArgsProtocol
 ) -> tuple[int, str | None]:
@@ -1428,29 +1467,17 @@ def _upload_via_native_api(
         noise_psk = str(api_key)
         plaintext_fallback = True
 
-    def check_partition_access(option_string: str) -> None:
-        if not ota_conf.get("allow_partition_access"):
-            raise EsphomeError(
-                f"The option {option_string} requires 'allow_partition_access: true' on the "
-                "esphome OTA platform in the device's YAML configuration. Add it, recompile, "
-                f"flash a build with the option enabled, and then retry {option_string}."
-            )
-
     file = getattr(args, "file", None)
     if getattr(args, "partition_table", False):
         # Fail fast if the resolved ESPHome OTA config does not enable allow_partition_access.
         # The device-side handshake also rejects this with "Device only supports app updates",
         # but checking here surfaces the misconfiguration before opening a network connection.
-        check_partition_access("--partition-table")
+        _check_partition_access(ota_conf, "--partition-table")
         binary = Path(file) if file is not None else CORE.partition_table_bin
     elif getattr(args, "bootloader", False):
-        check_partition_access("--bootloader")
-        if (
-            file is None
-            and (native := native_backend())
-            and (hint := getattr(native, "missing_image_hint", lambda: None)())
-        ):
-            raise EsphomeError(hint)
+        _check_partition_access(ota_conf, "--bootloader")
+        if file is None:
+            _raise_missing_bootloader_hint()
         binary = Path(file) if file is not None else CORE.bootloader_bin
     else:
         binary = _app_ota_image(args)
@@ -1875,14 +1902,6 @@ def command_upload(args: ArgsProtocol, config: ConfigType) -> int | None:
         purpose=Purpose.UPLOADING,
     )
 
-    if getattr(args, "factory", False):
-        exit_code = _upload_factory_image(config, args, devices)
-        if exit_code == 0:
-            _LOGGER.info("Successfully uploaded the complete factory image.")
-        else:
-            _LOGGER.warning("Failed to upload to %s", devices)
-        return exit_code
-
     exit_code, _ = upload_program(config, args, devices)
     if exit_code == 0:
         _LOGGER.info("Successfully uploaded program.")
@@ -1985,99 +2004,61 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
     return exit_code
 
 
-# Device reboot plus Wi-Fi rejoin between factory-ota steps; the following
-# upload's own connect timeout and retries cover the rest of the window.
-OTA_REBOOT_WAIT_SECONDS = 20
+# Lets the device close the finished upload and reboot before the next step
+# connects; run_ota's connect retries cover the Wi-Fi rejoin after that.
+OTA_REBOOT_WAIT_SECONDS = 5
 
 
-def _upload_factory_ota_step(
-    config: ConfigType, args: ArgsProtocol, devices: list[str], **overrides
-) -> tuple[int, str | None]:
-    """One upload step of the factory-ota flow: a native-API upload with
-    per-step ota-type overrides (--partition-table / --bootloader). Returns
-    the exit code and the device the upload landed on."""
-    step_args = copy.copy(args)
-    for key, value in overrides.items():
-        setattr(step_args, key, value)
-    return _upload_via_native_api(config, devices, step_args)
+def _validate_app_image(binary: Path) -> None:
+    if not binary.is_file():
+        raise EsphomeError(
+            f"--factory needs the app image; compile the firmware first (missing: {binary})"
+        )
 
 
 def _upload_factory_image(
-    config: ConfigType, args: ArgsProtocol, devices: list[str]
-) -> int:
-    """Upload the complete factory image over OTA, step by step: bootloader,
-    partition table and app image.
-
-    Every successful OTA upload ends in a device reboot, so each step waits
-    for the device to come back before the next one starts. The order keeps
-    every intermediate state bootable:
-
-    - The bootloader step stages the new bootloader into the inactive OTA
-      slot; the reboot copies it to the bootloader offset and boots the
-      still-active previous app (a newer bootloader boots an older app), so
-      the app never has to run with an unmatched bootloader.
-    - The partition-table step is safe by construction: the device verifies
-      the new table can host the RUNNING app before writing anything - an
-      app partition at the same offset (no copy) or one it can populate
-      with esp_partition_copy - and rejects the upload without touching
-      flash otherwise. The device's YAML must enable 'allow_partition_access'.
-    - The app step writes the new app into the inactive OTA slot. The
-      previous app stays in the active slot and is only marked invalid once
-      the new app confirms itself, so rollback protection survives the
-      whole flow.
-
-    Once a step has resolved a device, later steps are pinned to it: with
-    several candidate devices, a rebooting one could otherwise make a later
-    stage land on a different device.
-    """
-    if _esphome_ota_conf(config) is None:
-        raise EsphomeError(
-            "--factory requires the esphome OTA platform in the "
-            "device's YAML configuration"
-        )
-    for flag in ("bootloader", "partition_table", "file"):
-        if getattr(args, flag, None):
-            raise EsphomeError(
-                "--factory uploads the complete image itself and cannot be "
-                f"combined with --{flag.replace('_', '-')}"
-            )
-
-    # Preflight every artifact before the first write: a missing one must
-    # fail before any flash change, not after two stages are committed.
-    artifacts = (
-        ("bootloader", CORE.bootloader_bin),
-        ("partition table", CORE.partition_table_bin),
-        ("app image", _app_ota_image(args)),
-    )
-    for name, binary in artifacts:
-        if not Path(binary).exists():
-            raise EsphomeError(
-                f"--factory needs the {name} image; compile the firmware "
-                f"first (missing: {binary})"
-            )
-
+    config: ConfigType, network_devices: list[str], args: ArgsProtocol
+) -> tuple[int, str | None]:
+    """Upload the bootloader, the partition table and the app image over OTA, in that
+    order, waiting for each reboot; later steps stay on the device the first one reached.
+    The PR description explains why every intermediate state stays bootable."""
+    _check_partition_access(_esphome_ota_conf(config) or {}, "--factory")
+    _raise_missing_bootloader_hint()
     steps = (
-        ("bootloader", {"bootloader": True}),
-        ("partition table", {"partition_table": True}),
-        ("app image", {}),
+        (
+            "bootloader",
+            {"bootloader": True},
+            CORE.bootloader_bin,
+            _validate_bootloader_binary,
+        ),
+        (
+            "partition table",
+            {"partition_table": True},
+            CORE.partition_table_bin,
+            _validate_partition_table_binary,
+        ),
+        ("app image", {}, _app_ota_image(args), _validate_app_image),
     )
-    for name, overrides in steps:
-        exit_code, resolved = _upload_factory_ota_step(
-            config, args, devices, **overrides
-        )
-        if exit_code != 0:
-            _LOGGER.warning("Failed to upload the %s.", name)
-            return exit_code
-        if resolved:
-            devices = [resolved]
-        if name != steps[-1][0]:
+    # Every image is checked before the first write
+    for _, _, binary, validate in steps:
+        validate(Path(binary))
+
+    for index, (name, overrides, _, _) in enumerate(steps):
+        if index:
             _LOGGER.info(
-                "Waiting %d seconds for the device to reboot ...",
+                "Waiting %d seconds for the device to reboot...",
                 OTA_REBOOT_WAIT_SECONDS,
             )
             time.sleep(OTA_REBOOT_WAIT_SECONDS)
-
-    return 0
+        step_args = copy.copy(args)
+        vars(step_args).update(overrides)
+        exit_code, resolved = _upload_via_native_api(config, network_devices, step_args)
+        if exit_code != 0:
+            _LOGGER.info("--factory stopped at the %s step", name)
+            return exit_code, None
+        if resolved:
+            network_devices = [resolved]
+    return 0, network_devices[0]
 
 
 def command_discover(args: ArgsProtocol, config: ConfigType) -> int | None:
@@ -2799,8 +2780,8 @@ def parse_args(argv):
     )
     parser_upload.add_argument(
         "--factory",
-        help="Upload the complete factory image (partition table, app and "
-        "bootloader) over the air. Requires 'allow_partition_access: true' "
+        help="Upload the complete factory image (bootloader, partition table "
+        "and app) over the air. Requires 'allow_partition_access: true' "
         "on the esphome OTA platform in the device's YAML configuration.",
         action="store_true",
     )

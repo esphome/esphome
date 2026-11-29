@@ -1559,6 +1559,7 @@ class MockArgs:
     prompt_ota_key: bool = False
     ota_key: str | None = None
     env_ota_key: str | None = None
+    factory: bool = False
 
 
 # The keyword half of every run_ota call; a test overrides the one it is about
@@ -2526,22 +2527,6 @@ def test_command_upload_reads_the_ota_key_first() -> None:
         assert command_upload(args, CORE.config) == 0
     assert args.ota_key == key
     upload.assert_called_once()
-
-
-def test_command_upload_factory_failure_warns() -> None:
-    """A failed --factory upload reports the failure and returns its exit code."""
-    setup_core(
-        config={CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME}]}, platform=PLATFORM_ESP32
-    )
-    args = MockArgs()
-    args.device = ["dev.local"]
-    args.factory = True
-    with (
-        patch("esphome.__main__.choose_upload_log_host", return_value=["dev.local"]),
-        patch("esphome.__main__._upload_factory_image", return_value=1) as factory,
-    ):
-        assert command_upload(args, CORE.config) == 1
-    factory.assert_called_once()
 
 
 def test_read_ota_key_stores_prompted_key() -> None:
@@ -8674,168 +8659,195 @@ def test_upload_with_config_ignores_the_password_environment(
     )
 
 
-def _set_target_platform(build_path: Path) -> None:
-    """Point CORE at the esp32 target and a build path (properties read them)."""
-    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: PLATFORM_ESP32}
-    CORE.build_path = build_path
-    CORE.name = "test"
+FACTORY_OTA_CONFIG = {
+    CONF_OTA: [
+        {CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232, "allow_partition_access": True}
+    ]
+}
 
 
-def _touch_factory_artifacts(build_path: Path) -> None:
-    """Create the three factory artifacts at the paths the preflight checks."""
-    _set_target_platform(build_path)
-    for binary in (CORE.bootloader_bin, CORE.partition_table_bin, CORE.firmware_bin):
-        p = Path(binary)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(b"x")
+def _write_factory_artifacts(tmp_path: Path) -> None:
+    """An ESP32 target with valid bootloader, partition table and app images."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    for binary, data in (
+        (CORE.bootloader_bin, _make_bootloader_bytes()),
+        (CORE.partition_table_bin, _make_partition_table_bytes()),
+        (CORE.firmware_bin, b"app"),
+    ):
+        Path(binary).parent.mkdir(parents=True, exist_ok=True)
+        Path(binary).write_bytes(data)
 
 
-def test_upload_factory_image_composes_the_three_ota_types_in_order(
-    monkeypatch: pytest.MonkeyPatch, setup_core: Path
-) -> None:
-    """--factory sends bootloader, partition table and app in that order,
-    pins later stages to the resolved device and waits between steps."""
-    from esphome.__main__ import OTA_REBOOT_WAIT_SECONDS, _upload_factory_image
-
+def _factory_upload(
+    tmp_path: Path, devices: list[str], results: list[tuple[int, str | None]]
+) -> tuple[tuple[int, str | None], list[tuple[bool, bool, list[str]]], list[float]]:
+    """Run upload_program with --factory against a scripted _upload_via_native_api."""
+    _write_factory_artifacts(tmp_path)
     sent: list[tuple[bool, bool, list[str]]] = []
-    sleeps: list[int] = []
+    sleeps: list[float] = []
 
-    def fake_upload(config, devices, args):
-        sent.append((args.partition_table, args.bootloader, list(devices)))
-        if len(sent) == 3:
-            return 0, None  # the last step: nothing left to pin
-        return 0, "1.2.3.4"
+    def fake_upload(config, network_devices, args):
+        sent.append((args.bootloader, args.partition_table, list(network_devices)))
+        return results[len(sent) - 1]
 
-    monkeypatch.setattr("esphome.__main__._upload_via_native_api", fake_upload)
-    monkeypatch.setattr("time.sleep", sleeps.append)
-    _touch_factory_artifacts(setup_core)
-    config = {"ota": [{"platform": "esphome", "port": 3232}]}
-    args = SimpleNamespace(partition_table=False, bootloader=False, file=None)
-    assert _upload_factory_image(config, args, ["1.2.3.4", "5.6.7.8"]) == 0
-    assert [s[:2] for s in sent] == [(False, True), (True, False), (False, False)]
-    assert [s[2] for s in sent] == [
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
+        patch("esphome.__main__._upload_via_native_api", side_effect=fake_upload),
+        patch("time.sleep", side_effect=sleeps.append),
+    ):
+        result = upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), devices)
+    return result, sent, sleeps
+
+
+def test_upload_program_factory_sends_the_three_images_in_order(
+    tmp_path: Path,
+) -> None:
+    """--factory sends bootloader, partition table and app in that order, pins later
+    steps to the device the first one reached and waits for each reboot."""
+    from esphome.__main__ import OTA_REBOOT_WAIT_SECONDS
+
+    result, sent, sleeps = _factory_upload(
+        tmp_path,
         ["1.2.3.4", "5.6.7.8"],
-        ["1.2.3.4"],
-        ["1.2.3.4"],
+        [(0, "1.2.3.4"), (0, "1.2.3.4"), (0, None)],
+    )
+    assert result == (0, "1.2.3.4")
+    assert sent == [
+        (True, False, ["1.2.3.4", "5.6.7.8"]),
+        (False, True, ["1.2.3.4"]),
+        (False, False, ["1.2.3.4"]),
     ]
     assert sleeps == [OTA_REBOOT_WAIT_SECONDS, OTA_REBOOT_WAIT_SECONDS]
 
 
-def test_upload_factory_image_stops_on_a_failed_step(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    setup_core: Path,
+def test_upload_program_factory_stops_on_a_failed_step(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A failed step aborts the remaining ones and returns its exit code."""
-    from esphome.__main__ import _upload_factory_image
-
-    sent: list[tuple[bool, bool]] = []
-    sleeps: list[int] = []
-
-    def fake_upload(config, devices, args):
-        sent.append((args.partition_table, args.bootloader))
-        return 1, None
-
-    monkeypatch.setattr("esphome.__main__._upload_via_native_api", fake_upload)
-    monkeypatch.setattr("time.sleep", sleeps.append)
-    _touch_factory_artifacts(setup_core)
-    config = {"ota": [{"platform": "esphome", "port": 3232}]}
-    args = SimpleNamespace(partition_table=False, bootloader=False, file=None)
-    assert _upload_factory_image(config, args, ["1.2.3.4"]) == 1
-    assert sent == [(False, True)]
+    with caplog.at_level(logging.INFO):
+        result, sent, sleeps = _factory_upload(tmp_path, ["1.2.3.4"], [(1, None)])
+    assert result == (1, None)
+    assert len(sent) == 1
     assert sleeps == []
-    assert "Failed to upload the bootloader." in caplog.text
+    assert "--factory stopped at the bootloader step" in caplog.text
 
 
-def test_upload_factory_image_requires_the_esphome_ota_platform(
-    monkeypatch: pytest.MonkeyPatch, setup_core: Path
+@pytest.mark.parametrize(
+    "override",
+    [{"bootloader": True}, {"partition_table": True}, {"file": "factory.bin"}],
+)
+def test_upload_program_factory_rejects_single_type_flags(
+    tmp_path: Path, override: dict[str, Any]
 ) -> None:
-    """Without an esphome OTA platform the flag has nothing to drive."""
-    from esphome.__main__ import _upload_factory_image
-
-    def fake_upload(config, devices, args):  # pragma: no cover - must not run
-        raise AssertionError("no upload should run")
-
-    monkeypatch.setattr("esphome.__main__._upload_via_native_api", fake_upload)
-    config = {"ota": [{"platform": "http_request"}]}
-    args = SimpleNamespace(partition_table=False, bootloader=False, file=None)
-    with pytest.raises(
-        EsphomeError, match="--factory requires the esphome OTA platform"
+    """--factory composes all steps itself; the single-type flags and --file
+    would change what the steps upload."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
+        pytest.raises(EsphomeError, match="cannot be combined with"),
     ):
-        _upload_factory_image(config, args, ["1.2.3.4"])
+        upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True, **override), ["h"])
 
 
-def test_upload_factory_image_rejects_single_type_flags(
-    monkeypatch: pytest.MonkeyPatch, setup_core: Path
-) -> None:
-    """--factory composes all stages itself; the single-type flags and
-    --file would change what the steps upload."""
-    from esphome.__main__ import _upload_factory_image
-
-    config = {"ota": [{"platform": "esphome", "port": 3232}]}
-    for override in (
-        {"bootloader": True},
-        {"partition_table": True},
-        {"file": "factory.bin"},
+@pytest.mark.parametrize("platform", [PLATFORM_ESP8266, "rp2040", "nrf52"])
+def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> None:
+    """Other platforms have no bootloader or partition table to send; they are
+    rejected before any platform upload hook runs."""
+    setup_core(platform=platform, tmp_path=tmp_path)
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
+        pytest.raises(EsphomeError, match="--factory is only supported on ESP32"),
     ):
-        fields = {"partition_table": False, "bootloader": False, "file": None}
-        fields.update(override)
-        args = SimpleNamespace(**fields)
-        with pytest.raises(EsphomeError, match="cannot be combined with"):
-            _upload_factory_image(config, args, ["1.2.3.4"])
+        upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), ["h"])
 
 
-def test_upload_factory_image_preflights_the_artifacts(
-    monkeypatch: pytest.MonkeyPatch, setup_core: Path
+@pytest.mark.parametrize(
+    ("config", "missing", "match"),
+    [
+        (
+            {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]},
+            None,
+            "--factory requires 'allow_partition_access: true'",
+        ),
+        (FACTORY_OTA_CONFIG, "partition_table_bin", "Cannot read partition table"),
+        (FACTORY_OTA_CONFIG, "firmware_bin", "--factory needs the app image"),
+    ],
+)
+def test_upload_program_factory_checks_before_any_write(
+    tmp_path: Path, config: ConfigType, missing: str | None, match: str
 ) -> None:
-    """A missing artifact fails before any flash is written."""
-    from esphome.__main__ import _upload_factory_image
-
-    def fake_upload(config, devices, args):  # pragma: no cover - must not run
-        raise AssertionError("no upload should run")
-
-    monkeypatch.setattr("esphome.__main__._upload_via_native_api", fake_upload)
-    _set_target_platform(setup_core)
-    config = {"ota": [{"platform": "esphome", "port": 3232}]}
-    args = SimpleNamespace(partition_table=False, bootloader=False, file=None)
-    with pytest.raises(EsphomeError, match="--factory needs the bootloader image"):
-        _upload_factory_image(config, args, ["1.2.3.4"])
+    """Partition access and every image are checked before the first step runs."""
+    _write_factory_artifacts(tmp_path)
+    if missing is not None:
+        Path(getattr(CORE, missing)).unlink()
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
+        patch("esphome.__main__._upload_via_native_api", side_effect=AssertionError),
+        pytest.raises(EsphomeError, match=match),
+    ):
+        upload_program(config, MockArgs(factory=True), ["1.2.3.4"])
 
 
-def test_command_upload_factory_flag_drives_the_factory_flow(
-    monkeypatch: pytest.MonkeyPatch, setup_core: Path
+def test_upload_program_factory_over_serial_is_a_plain_flash(
+    tmp_path: Path,
+    mock_check_permissions: Mock,
+    mock_upload_using_esptool: Mock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """--factory routes upload into the factory flow instead of upload_program."""
-    from esphome.__main__ import command_upload
+    """A serial flash already writes the complete factory image."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    mock_upload_using_esptool.return_value = 0
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.SERIAL),
+        caplog.at_level(logging.INFO),
+    ):
+        assert upload_program(
+            FACTORY_OTA_CONFIG, MockArgs(factory=True), ["/dev/ttyUSB0"]
+        ) == (0, "/dev/ttyUSB0")
+    mock_upload_using_esptool.assert_called_once()
+    assert "already flashes the complete factory image" in caplog.text
 
-    factory_calls: list[SimpleNamespace] = []
-    program_calls: list[SimpleNamespace] = []
 
-    monkeypatch.setattr("esphome.__main__._read_ota_key", lambda args, config: None)
-    monkeypatch.setattr(
-        "esphome.__main__.choose_upload_log_host",
-        lambda **kwargs: ["1.2.3.4"],
-    )
-    monkeypatch.setattr(
-        "esphome.__main__._upload_factory_image",
-        lambda config, args, devices: factory_calls.append(args) or 0,
-    )
-    monkeypatch.setattr(
-        "esphome.__main__.upload_program",
-        lambda config, args, devices: program_calls.append(args) or (0, None),
-    )
+def test_upload_program_factory_resolves_mqtt_devices(tmp_path: Path) -> None:
+    """MQTT names resolve to addresses before the factory steps run."""
+    _write_factory_artifacts(tmp_path)
+    sent: list[list[str]] = []
+    with (
+        patch("esphome.__main__.get_port_type", return_value="MQTTIP"),
+        patch("esphome.__main__._resolve_network_devices", return_value=["10.0.0.5"]),
+        patch(
+            "esphome.__main__._upload_via_native_api",
+            side_effect=lambda config, devices, args: (
+                sent.append(list(devices)) or (0, devices[0])
+            ),
+        ),
+        patch("time.sleep"),
+    ):
+        assert upload_program(
+            FACTORY_OTA_CONFIG, MockArgs(factory=True), ["MQTTIP"]
+        ) == (
+            0,
+            "10.0.0.5",
+        )
+    assert sent == [["10.0.0.5"]] * 3
 
-    config = {"ota": [{"platform": "esphome", "port": 3232}]}
 
-    args = SimpleNamespace(device=None, factory=True)
-    assert command_upload(args, config) == 0
-    assert len(factory_calls) == 1
-    assert program_calls == []
-
-    args = SimpleNamespace(device=None, factory=False)
-    assert command_upload(args, config) == 0
-    assert len(program_calls) == 1
-    assert len(factory_calls) == 1
+def test_upload_program_factory_rejects_web_server(tmp_path: Path) -> None:
+    """The web_server OTA path can only update the app image."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    config = {
+        CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME}, {CONF_PLATFORM: CONF_WEB_SERVER}]
+    }
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
+        patch("esphome.__main__._resolve_network_devices", return_value=["1.2.3.4"]),
+        pytest.raises(
+            EsphomeError, match="--factory is only supported with the esphome OTA"
+        ),
+    ):
+        upload_program(
+            config, MockArgs(factory=True, ota_platform=CONF_WEB_SERVER), ["1.2.3.4"]
+        )
 
 
 def test_upload_without_config_rejects_the_factory_flag() -> None:
