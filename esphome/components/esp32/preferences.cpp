@@ -212,17 +212,15 @@ void ESP32Preferences::open() {
         err = ESP_ERR_NOT_SUPPORTED;
       }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+      // nvs_entry_find_in_handle() needs ESP-IDF 5.2
       nvs_iterator_t it{};
-      err = nvs_entry_find_in_handle(this->nvs_handle, NVS_TYPE_ANY, &it);
+      err = nvs_entry_find(NVS_DEFAULT_PART_NAME, ESPHOME_NAMESPACE, NVS_TYPE_ANY, &it);
       nvs_release_iterator(it);
-      if (err == ESP_OK) {
-        // NVS is not empty: assume the original format.
-        metadata.format = FORMAT_V1;
-      } else if (err == ESP_ERR_NVS_NOT_FOUND) {
-        // NVS is empty: adopt the latest format.
-        adopt_latest_format = true;
-        err = ESP_OK;
-      }
+      // NVS is empty: adopt the latest format. Otherwise, or if the search failed (out of memory), keep the
+      // original format, which needs no metadata, rather than erase the stored preferences.
+      adopt_latest_format = err == ESP_ERR_NVS_NOT_FOUND;
+      metadata.format = FORMAT_V1;
+      err = ESP_OK;
     }
     if (err != ESP_OK) {
       // Try to resolve the error by erasing just the ESPHome namespace within NVS.
@@ -247,14 +245,9 @@ void ESP32Preferences::open() {
   }
   if (adopt_latest_format) {
     metadata.format = FORMAT_LATEST_SUPPORTED;
-    err = nvs_set_u64(this->nvs_handle, METADATA_KEY, metadata.raw);
-    if (err != ESP_OK) {
-      // NVS is in a pretty bad state if we can't even write the metadata so consider it unavailable.
-      s_open_err = err;
-      nvs_close(this->nvs_handle);
-      this->nvs_handle = 0;
-      return;
-    }
+    // A full partition can refuse the metadata: keep the original format, which needs none
+    if (nvs_set_u64(this->nvs_handle, METADATA_KEY, metadata.raw) != ESP_OK)
+      metadata.format = FORMAT_V1;
   }
   s_format = metadata.format;
 }
