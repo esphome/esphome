@@ -320,6 +320,8 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
     if (func_args == nullptr)
       func_args = new ISRFuncArg();  // NOLINT(cppcoreguidelines-owning-memory)
     func_args->pin = this->get_pin_num();
+    func_args->func = func;
+    func_args->arg = arg;
     func_args->rtc_pin = -1;
 #if SOC_RTCIO_WAKE_SUPPORTED
     if (rtc_gpio_is_valid_gpio(func_args->pin)) {
@@ -334,16 +336,21 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
     func_args->level = level;
     func_args->wake_level = level;
+    link_wakeup_arg(func_args);
+    if (!sleep_callback_registered) {
+      // callback registration failed, fallback
+      ESP_LOGW(TAG, "sleep callback registration failed; interrupts may be missed in light sleep for GPIO%u",
+               this->pin_);
+      gpio_set_intr_type(this->get_pin_num(), idf_type);
+      gpio_isr_handler_add(this->get_pin_num(), func, arg);
+      unlink_wakeup_arg(func_args);
+      return;
+    }
 #endif
-    func_args->func = func;
-    func_args->arg = arg;
     arm_opposite(func_args, level);
     gpio_int_type_t opposite = level ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL;
     this->enable_wakeup_(opposite);
     gpio_isr_handler_add(this->get_pin_num(), gpio_intr, func_args);
-#ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
-    link_wakeup_arg(func_args);
-#endif
   }
 #endif
 }
