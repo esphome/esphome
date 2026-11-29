@@ -97,13 +97,13 @@ void DMXComponent::setup() {
   this->rx_data_[0] = 0;
   this->tx_data_[0] = 0;
 
-  #ifdef USE_ESP32
-    if (uart_is_driver_installed(static_cast<uart_port_t>(this->uart_num_))) {
-      ESP_LOGE(TAG, "UART%d is already in use. Check logger and UART configuration.", this->uart_num_);
-      this->mark_failed();
-      return;
-    }
-  #endif
+#ifdef USE_ESP32
+  if (uart_is_driver_installed(static_cast<uart_port_t>(this->uart_num_))) {
+    ESP_LOGE(TAG, "UART%d is already in use. Check logger and UART configuration.", this->uart_num_);
+    this->mark_failed();
+    return;
+  }
+#endif
 
   dmx_config_t config = DMX_CONFIG_DEFAULT;
 
@@ -118,11 +118,10 @@ void DMXComponent::setup() {
   }
 
   if (this->uart_num_ < 0 || this->uart_num_ >= UART_NUM_MAX) {
-  ESP_LOGE(TAG, "Invalid UART number %d; available UARTs are 0-%d",
-           this->uart_num_, UART_NUM_MAX - 1);
-  this->mark_failed();
-  return;
-}
+    ESP_LOGE(TAG, "Invalid UART number %d; available UARTs are 0-%d", this->uart_num_, UART_NUM_MAX - 1);
+    this->mark_failed();
+    return;
+  }
 
   if (!dmx_driver_install(this->dmx_port_, &config, nullptr, 0)) {
     ESP_LOGE(TAG, "Failed to install DMX driver on UART%d", this->uart_num_);
@@ -151,7 +150,7 @@ void DMXComponent::setup() {
 
 void DMXComponent::setup_rdm_() {
   if constexpr (ESPHOME_DMX_HAS_RDM) {
-  #if __has_include(<rdm/responder.h>)
+#if __has_include(<rdm/responder.h>)
 
     const size_t count = this->rdm_channels_.size();
 
@@ -173,13 +172,10 @@ void DMXComponent::setup_rdm_() {
         char name_buf[ENTITY_NAME_BUF_SIZE];
         const StringRef name = channel.sensor_entity->get_name_to(name_buf);
 
-        snprintf(description.data(), description.size(),
-                 "ESPHome RX sensor: %.*s",
-                 static_cast<int>(name.size()), name.c_str());
+        snprintf(description.data(), description.size(), "ESPHome RX sensor: %.*s", static_cast<int>(name.size()),
+                 name.c_str());
       } else {
-        snprintf(description.data(), description.size(),
-                 "ESPHome RX channel %u",
-                 static_cast<unsigned>(i + 1));
+        snprintf(description.data(), description.size(), "ESPHome RX channel %u", static_cast<unsigned>(i + 1));
       }
     }
 
@@ -187,8 +183,7 @@ void DMXComponent::setup_rdm_() {
     for (size_t i = 0; i < count; i++) {
       const auto &channel = this->rdm_channels_[i];
 
-      this->rdm_definitions_.push_back(
-          make_channel_definition(channel.type, this->rdm_descriptions_[i].data()));
+      this->rdm_definitions_.push_back(make_channel_definition(channel.type, this->rdm_descriptions_[i].data()));
     }
 
     // Register all channels in their original sensor registration order.
@@ -229,7 +224,7 @@ void DMXComponent::setup_rdm_() {
       ESP_LOGD(TAG, "RDM enabled; no RX sensor channels registered");
     }
 
-  #endif
+#endif
   } else {
     ESP_LOGW(TAG, "RDM requested but rdm/responder.h not available in esp_dmx build");
   }

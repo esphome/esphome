@@ -5,7 +5,6 @@ import esphome.codegen as cg
 from esphome.components.const import CONF_RTS_PIN
 from esphome.components.esp32 import add_idf_component, get_esp32_variant
 import esphome.config_validation as cv
-
 from esphome.const import (
     CONF_BAUD_RATE,
     CONF_HARDWARE_UART,
