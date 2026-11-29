@@ -175,8 +175,8 @@ TEST(MCP2515TxOrder, WaitingFramesLeaveInSendOrder) {
   EXPECT_EQ(hw.sent, (std::vector<uint32_t>{0x101, 0x102, 0x103}));
 }
 
-// A frame behind one with the lowest priority is refused until the waiting frames are sent, then the order starts
-// again from the highest priority.
+// A frame behind one with the lowest priority is refused, even with a buffer free, until the waiting frames are sent;
+// then the order starts again from the highest priority.
 TEST(MCP2515TxOrder, FrameBehindTheLowestPriorityWaits) {
   ChipHardware hw;
   ASSERT_FALSE(hw.chip.is_failed());
@@ -184,7 +184,10 @@ TEST(MCP2515TxOrder, FrameBehindTheLowestPriorityWaits) {
     ASSERT_EQ(hw.send(id), canbus::ERROR_OK);
   ASSERT_TRUE(hw.transmit());                          // 0x101
   ASSERT_EQ(hw.send(0x104), canbus::ERROR_OK);         // behind 0x102 / 0x103, with the lowest priority
-  EXPECT_EQ(hw.send(0x105), canbus::ERROR_ALLTXBUSY);  // a buffer is free, but 0x105 can't go after 0x104
+  ASSERT_TRUE(hw.transmit());                          // 0x102
+  ASSERT_EQ(hw.waiting(), 2);                          // 0x103, 0x104: a buffer is free
+  EXPECT_EQ(hw.send(0x105), canbus::ERROR_ALLTXBUSY);  // but 0x105 can't go after 0x104
+  EXPECT_EQ(hw.waiting(), 2);
   while (hw.transmit()) {
   }
   ASSERT_EQ(hw.send(0x105), canbus::ERROR_OK);
