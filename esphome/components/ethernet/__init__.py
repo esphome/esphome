@@ -253,11 +253,6 @@ MANUAL_IP_SCHEMA = cv.Schema(
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
 
 
-def _is_framework_spi_polling_mode_supported() -> bool:
-    """SPI Ethernet without IRQ is available on every supported ESP-IDF (ESP32 only)."""
-    return CORE.is_esp32
-
-
 # Options that come from the referenced spi bus when spi_id is set
 _SPI_BUS_PROVIDED_OPTIONS = (
     CONF_CLK_PIN,
@@ -329,7 +324,7 @@ def _validate(config: ConfigType) -> ConfigType:
                     raise cv.Invalid(
                         f"'{CONF_INTERRUPT_PIN}' is a required option for ENC28J60."
                     )
-            elif _is_framework_spi_polling_mode_supported():
+            else:
                 if CONF_POLLING_INTERVAL in config and CONF_INTERRUPT_PIN in config:
                     raise cv.Invalid(
                         f"Cannot specify more than one of {CONF_INTERRUPT_PIN}, {CONF_POLLING_INTERVAL}"
@@ -340,19 +335,6 @@ def _validate(config: ConfigType) -> ConfigType:
                 ):
                     config[CONF_POLLING_INTERVAL] = (
                         SPI_ETHERNET_DEFAULT_POLLING_INTERVAL
-                    )
-            else:
-                if CONF_POLLING_INTERVAL in config:
-                    raise cv.Invalid(
-                        "In this version of the framework "
-                        f"({CORE.target_framework} {CORE.framework_version}), "
-                        f"'{CONF_POLLING_INTERVAL}' is not supported."
-                    )
-                if CONF_INTERRUPT_PIN not in config:
-                    raise cv.Invalid(
-                        "In this version of the framework "
-                        f"({CORE.target_framework} {CORE.framework_version}), "
-                        f"'{CONF_INTERRUPT_PIN}' is a required option for [ethernet]."
                     )
         elif config[CONF_TYPE] in ("GENERIC", "YT8531"):
             from esphome.components.esp32 import (
@@ -739,8 +721,7 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
             cg.add(var.set_interrupt_pin(config[CONF_INTERRUPT_PIN]))
         else:
             cg.add(var.set_polling_interval(config[CONF_POLLING_INTERVAL]))
-        if _is_framework_spi_polling_mode_supported():
-            cg.add_define("USE_ETHERNET_SPI_POLLING_SUPPORT")
+        cg.add_define("USE_ETHERNET_SPI_POLLING_SUPPORT")
         cg.add_optional(var.set_reset_pin, config.get(CONF_RESET_PIN))
         cg.add(var.set_clock_speed(config[CONF_CLOCK_SPEED]))
 
