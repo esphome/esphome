@@ -24,6 +24,9 @@ ESPHOME_LOG_TAG(TAG, "hdmi_cec");
 static HDMICEC *ack_timer_owner = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
+// Max line length to display decoded messages in debug log
+static constexpr uint32_t MESSAGE_LINE_LENGTH = 160;
+
 // Bit timing from the HDMI 1.4 CEC specification, in microseconds
 static constexpr uint32_t START_BIT_MIN_US = 3500;  // a low period at least this long is a start bit
 static constexpr uint32_t START_BIT_NOM_US = 3700;
@@ -115,13 +118,14 @@ int Frame::to_text(char *line, unsigned int line_size) const {
 
   unsigned int length = 0;
   if (format_hex_pretty_size(this->size()) <= line_size) {
-    format_hex_pretty_to(line, this->bytes().data(), this->size());
+    format_hex_pretty_to(line, line_size, this->bytes().data(), this->size());
     length = format_hex_pretty_size(this->size()) - 1;
   }
 #ifdef USE_HDMI_CEC_DECODER
-  length = buf_append_printf(line, line_size, length, ": ");
+  length = buf_append_printf(line, line_size, length, " \"");
   Decoder decoder(*this, line + length, line_size - length);
   length += decoder.decode();
+  length = buf_append_printf(line, line_size, length, "\"");
 #endif
 
   return length;
@@ -196,7 +200,11 @@ void HDMICEC::loop() {
 
 // Polling frames (header only) never get here: the receive interrupt answers them with the acknowledge
 void HDMICEC::handle_received_message_(const Frame *frame) {
-  ESP_LOGD_HEX(TAG, frame->bytes().data(), frame->size(), Frame::MAX_LENGTH, "Received: %s");
+#ifdef ESPHOME_LOG_HAS_DEBUG
+  char line[MESSAGE_LINE_LENGTH];
+  frame->to_text(line, MESSAGE_LINE_LENGTH);
+  ESP_LOGD(TAG, "Received: %s", line);
+#endif
 #ifdef HDMI_CEC_MESSAGE_CALLBACK_COUNT
   this->message_callbacks_.call(frame->initiator_addr(), frame->destination_addr(), frame->payload());
 #endif
@@ -319,9 +327,9 @@ void HDMICEC::transmit_message_() {
   this->transmit_attempts_++;
 #ifdef ESPHOME_LOG_HAS_DEBUG
   if (this->transmit_attempts_ == 1) {
-    char line[format_hex_pretty_size(Frame::MAX_LENGTH)];
-    format_hex_pretty_to(line, frame->bytes().data(), frame->size());
-    ESP_LOGD(TAG, "Sending: %s", );
+    char line[MESSAGE_LINE_LENGTH];
+    frame->to_text(line, MESSAGE_LINE_LENGTH);
+    ESP_LOGD(TAG, "Sending: %s", line);
   }
 #endif
   // The interrupt counts the bytes and acknowledge bits of our own frame

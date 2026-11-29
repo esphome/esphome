@@ -59,7 +59,7 @@ class Frame {
   Frame(uint8_t initiator_addr, uint8_t destination_addr, std::span<const uint8_t> payload);
 
   /// Convert to text, return the number of chars written into 'line'.
-  int Frame::to_text(char *line, unsigned int line_size) const;
+  int to_text(char *line, unsigned int line_size) const;
   ESPHOME_ALWAYS_INLINE uint8_t initiator_addr() const { return this->data_[0] >> 4; }
   ESPHOME_ALWAYS_INLINE uint8_t destination_addr() const { return this->data_[0] & 0xf; }
   ESPHOME_ALWAYS_INLINE bool is_broadcast() const { return this->destination_addr() == BROADCAST_ADDRESS; }
@@ -69,6 +69,8 @@ class Frame {
   std::span<const uint8_t> bytes() const { return {this->data_.data(), this->size_}; }
   /// The bytes after the header, starting with the opcode
   std::span<const uint8_t> payload() const { return this->bytes().subspan(1); }
+  /// Access the frame data as array, only for reading
+  ESPHOME_ALWAYS_INLINE uint8_t at(unsigned int inx) const { return (inx < size_) ? this->data_[inx] : 0; }
   ESPHOME_ALWAYS_INLINE void clear() { this->size_ = 0; }
   /// False when the frame is full already; the bus allows no more
   ESPHOME_ALWAYS_INLINE bool push_back(uint8_t data) {

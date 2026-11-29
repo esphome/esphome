@@ -179,7 +179,7 @@ class Decoder {
    * @return true if a further operand shall be decoded, false to terminate operand decoding
    */
   template<uint32_t N_STRINGS> bool append_operand_(const std::array<const char *, N_STRINGS> &strings) {
-    uint32_t operand_value = frame_[offset_];
+    uint32_t operand_value = frame_.at(offset_);
     const char *s = (operand_value < N_STRINGS) ? strings[operand_value] : "?";
     return append_operand_(s);
   }

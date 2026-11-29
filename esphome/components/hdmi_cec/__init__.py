@@ -39,15 +39,12 @@ CONF_MONITOR_MODE = "monitor_mode"
 CONF_OPCODE = "opcode"
 CONF_PHYSICAL_ADDRESS = "physical_address"
 CONF_OSD_NAME = "osd_name"
-<<<<<<< HEAD
+CONF_DECODE_MESSAGES = "decode_messages"
 # The CEC device type of each logical address, for <Report Physical Address>: 0 TV, 1 recording
 # device, 3 tuner, 4 playback device, 5 audio system; reserved, specific use and unregistered count
 # as playback
 _DEVICE_TYPES = (0, 1, 1, 3, 4, 5, 3, 3, 4, 1, 3, 4, 4, 4, 4, 4)
 _OPCODE_SET_OSD_NAME = "\x47"  # 'G'
-=======
-CONF_DECODE_MESSAGES = "decode_messages"
->>>>>>> edf1c71bbc (Initial addition of cec_decoder, further edits required)
 
 hdmi_cec_ns = cg.esphome_ns.namespace("hdmi_cec")
 HDMICEC = hdmi_cec_ns.class_("HDMICEC", cg.Component)

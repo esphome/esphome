@@ -178,7 +178,7 @@ template<> bool Decoder::do_operand_<Decoder::AUDIO_FORMAT>() {
 template<> bool Decoder::do_operand_<Decoder::AUDIO_STATUS>() {
   char line[20];
   if (offset_ < frame_.size()) {
-    uint8_t field = frame_[offset_];
+    uint8_t field = frame_.at(offset_);
     std::snprintf(line, sizeof(line), "Mute=%d,Vol=%02X", (field >> 7), (field & 0x7f));
     return append_operand_(line);
   } else {
@@ -202,7 +202,7 @@ template<> bool Decoder::do_operand_<Decoder::FEATURE_OPCODE>() {
   if (offset_ >= frame_.size()) {
     return false;
   }
-  uint8_t opcode = frame_[offset_];
+  uint8_t opcode = frame_.at(offset_);
   return append_operand_(find_opcode_name_(opcode));
 }
 
@@ -210,7 +210,7 @@ template<> bool Decoder::do_operand_<Decoder::OSD_STRING>() {
   char line[20];  // frame size() is at most 16
   unsigned int i;
   for (i = 0; i < frame_.size() - offset_; i++) {
-    line[i] = (char) (frame_[offset_ + i]);
+    line[i] = (char) (frame_.at(offset_ + i));
   }
   line[i] = '\0';           // append '\0' termination: that is likely NOT part of the frame
   offset_ = frame_.size();  // no useful data further in this frame
@@ -227,8 +227,8 @@ template<> bool Decoder::do_operand_<Decoder::PHYSICAL_ADDRESS>() {
     return append_operand_("?", 2);
   }
   char line[12];
-  std::snprintf(line, sizeof(line), "%1x.%1x.%1x.%1x", (frame_[offset_] >> 4) & 0xF, frame_[offset_] & 0xF,
-                (frame_[offset_ + 1] >> 4) & 0xF, frame_[offset_ + 1] & 0xF);
+  std::snprintf(line, sizeof(line), "%1x.%1x.%1x.%1x", (frame_.at(offset_) >> 4) & 0xF, frame_.at(offset_) & 0xF,
+                (frame_.at(offset_ + 1) >> 4) & 0xF, frame_.at(offset_ + 1) & 0xF);
   return append_operand_(line, 2);
 }
 
@@ -246,11 +246,11 @@ template<> bool Decoder::do_operand_<Decoder::SHORT_AUDIO_DESCRIPTOR>() {
   uint32_t pos = 0;
   bool ok = true;
   while (ok && (offset_ + 2 < frame_.size())) {
-    const uint8_t descriptor = frame_[offset_];
+    const uint8_t descriptor = frame_.at(offset_);
     uint8_t format = (descriptor >> 3) & 0x0F;
     pos = buf_append_printf(&line[0], line.size(), 0, "%s", AUDIO_FORMATS[format]);
     pos = buf_append_printf(&line[0], line.size(), pos, ",num_channels=%d", (descriptor & 0x07));
-    uint8_t rates = frame_[offset_ + 1];
+    uint8_t rates = frame_.at(offset_ + 1);
     for (int bit = 0; rates; bit++, rates >>= 1) {
       if (rates & 0x1) {
         // show support of various audio sample rates
@@ -259,7 +259,7 @@ template<> bool Decoder::do_operand_<Decoder::SHORT_AUDIO_DESCRIPTOR>() {
     }
     if (format == 1) {
       // for LPCM format
-      uint8_t widths = frame_[offset_ + 2] & 0x7;
+      uint8_t widths = frame_.at(offset_ + 2) & 0x7;
       for (int i = 0; widths; i++, widths >>= 1) {
         if (widths & 0x1) {
           // show support of audio samble bit widths of 16, 20, and/or 24
@@ -279,7 +279,7 @@ template<> bool Decoder::do_operand_<Decoder::SYSTEM_AUDIO_STATUS>() {
 }
 
 template<> bool Decoder::do_operand_<Decoder::UI_COMMAND>() {
-  uint8_t command = frame_[offset_];
+  uint8_t command = frame_.at(offset_);
   bool ok = append_operand_<UI_COMMANDS.size()>(UI_COMMANDS);
   if (!ok) {
     return false;
@@ -309,13 +309,14 @@ template<> bool Decoder::do_operand_<Decoder::VENDOR_ID>() {
   if (offset_ + 2 >= frame_.size()) {
     return append_operand_("?", 3);
   }
-  uint32_t id = (uint32_t) (frame_[offset_]) << 16 | (uint32_t) (frame_[offset_ + 1]) << 8 | frame_[offset_ + 2];
+  uint32_t id =
+      (uint32_t) (frame_.at(offset_)) << 16 | (uint32_t) (frame_.at(offset_ + 1)) << 8 | frame_.at(offset_ + 2);
   const char *const *name_lookup = VENDOR_IDS.find(id);
   const char *vendor_name = name_lookup ? (*name_lookup) : nullptr;
   if (!vendor_name) {
     // if the hdmi-cec vendor id is not in our list, the id value itself is printed.
     char line[12];
-    std::snprintf(line, sizeof(line), "ID=%06x", id);
+    std::snprintf(line, sizeof(line), "ID=%06lx", id);
     return append_operand_(line, 3);
   }
   return append_operand_(vendor_name, 3);
@@ -477,6 +478,5 @@ int Decoder::decode() {
   return length_;
 }
 
-}
 }  // namespace esphome::hdmi_cec
 #endif  // USE_HDMI_CEC_DECODER
