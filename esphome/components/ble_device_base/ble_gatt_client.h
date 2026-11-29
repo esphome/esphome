@@ -88,6 +88,9 @@ struct GattServiceTable {
 class GattClientListener {
  public:
   virtual void on_connection_state(bool connected, uint16_t mtu, int error) {}
+  /// The link of a connect came up (true) or was not established, HCI 0x3e (false). Separate from
+  /// on_connection_state, whose error a backend may report as its own status (Bluedroid's 133).
+  virtual void on_link_open(bool established) {}
   virtual void on_service_discovery_done(int error) {}
   virtual void on_read_result(uint16_t handle, const uint8_t *data, uint16_t len, int error) {}
   virtual void on_write_result(uint16_t handle, int error) {}
@@ -141,6 +144,8 @@ concept BLEGattConnectionContract = requires(T conn, GattClientListener *listene
   // Connection-type hint for backends that tune parameters by it; others
   // carry an inline no-op.
   { conn.set_connection_type(ConnectionType{}) } -> std::same_as<void>;
+  // Open the next uncached connect with the MEDIUM parameters instead of FAST.
+  { conn.set_relaxed_open(bool{}) } -> std::same_as<void>;
 };
 
 }  // namespace esphome::ble_device_base

@@ -108,6 +108,7 @@ class RP2GattClient final : public Component,
   // Cached connections initiate at MEDIUM parameters (esp32 parity); FAST is
   // reserved for the discovery phase of uncached connects.
   void set_connection_type(ble_device_base::ConnectionType ct) { this->connection_type_ = ct; }
+  void set_relaxed_open(bool relaxed) { this->relaxed_open_ = relaxed; }
   void release_services();
 
 #ifdef USE_OTA_STATE_LISTENER
@@ -228,6 +229,8 @@ class RP2GattClient final : public Component,
   // This engine's own hold on the shared scan inhibit, so the pairing stays
   // one-to-one per connection even with multiple slots.
   bool holds_scan_inhibit_{false};
+  // The hub asked for MEDIUM instead of FAST on the next uncached connect.
+  bool relaxed_open_{false};
 
   // Instance registry for routing BTstack events (IRQ context) to engines.
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)

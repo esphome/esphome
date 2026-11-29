@@ -91,6 +91,7 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
 #endif
 
   void set_connection_type(ble_device_base::ConnectionType ct) { this->connection_type_ = ct; }
+  void set_relaxed_open(bool relaxed) { this->relaxed_open_ = relaxed; }
 
  protected:
   bool check_addr_(const esp_bd_addr_t &addr) const;
@@ -100,8 +101,6 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   int handle_search_cmpl_(esp_gatt_status_t status);
   void deliver_pending_search_();
   void unconditional_disconnect_();
-  void discovery_ended_early_();
-  uint64_t remote_address_() const { return esp32_ble::ble_addr_to_uint64(this->remote_bda_); }
   void cancel_pending_open_();
   void set_idle_();
   void set_disconnecting_();
@@ -148,6 +147,8 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   SearchState search_state_ : 3 {SearchState::NONE};
   // esp_gatt_status_t of the completed search, held until claimed.
   uint8_t search_status_{0};
+  // The hub asked for MEDIUM instead of FAST on the next uncached open.
+  bool relaxed_open_{false};
 };
 
 }  // namespace esphome::bluetooth_connection

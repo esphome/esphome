@@ -580,9 +580,13 @@ void RP2GattClient::handle_connected_(uint8_t status, uint16_t con_handle) {
   }
   if (status != 0) {
     ESP_LOGW(TAG, "[%u] Connect failed, status=0x%02x", this->engine_index_, status);
+    if (status == ERROR_CODE_CONNECTION_FAILED_TO_BE_ESTABLISHED)
+      this->listener_->on_link_open(false);
     this->fail_connection_(status);
     return;
   }
+  // Reported before the teardown below: the link came up even if it closes right away
+  this->listener_->on_link_open(true);
   if (this->cancel_requested_) {
     // A disconnect request raced the connection complete and lost; finish
     // the teardown instead of reporting a connection nobody wants.
@@ -955,12 +959,13 @@ int RP2GattClient::try_gap_connect_() {
       // post-connect update procedure to race or silently lose; sustained
       // FAST intervals also starve WiFi on the shared CYW43 radio.
       // Without-cache runs FAST for discovery and steps down in
-      // finish_discovery_.
-      bool cached = this->connection_type_ == ble_device_base::ConnectionType::V3_WITH_CACHE;
+      // finish_discovery_, unless the hub relaxed it for a peripheral that
+      // never answered FAST.
+      bool medium = this->relaxed_open_ || this->connection_type_ == ble_device_base::ConnectionType::V3_WITH_CACHE;
       gap_set_connection_parameters(CONN_SCAN_INTERVAL, CONN_SCAN_WINDOW,
-                                    cached ? MEDIUM_MIN_CONN_INTERVAL : FAST_MIN_CONN_INTERVAL,
-                                    cached ? MEDIUM_MAX_CONN_INTERVAL : FAST_MAX_CONN_INTERVAL, 0,
-                                    cached ? MEDIUM_CONN_TIMEOUT : FAST_CONN_TIMEOUT, CONN_CE_MIN, CONN_CE_MAX);
+                                    medium ? MEDIUM_MIN_CONN_INTERVAL : FAST_MIN_CONN_INTERVAL,
+                                    medium ? MEDIUM_MAX_CONN_INTERVAL : FAST_MAX_CONN_INTERVAL, 0,
+                                    medium ? MEDIUM_CONN_TIMEOUT : FAST_CONN_TIMEOUT, CONN_CE_MIN, CONN_CE_MAX);
       status = gap_connect(this->peer_addr_, this->peer_addr_type_);
       if (status == 0) {
         connect_owner = this;

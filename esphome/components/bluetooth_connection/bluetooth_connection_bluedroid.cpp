@@ -11,8 +11,6 @@
 #include "esphome/components/bluetooth_proxy/bluetooth_proxy.h"
 #endif
 
-#include "relaxed_conn_params.h"
-
 #include "esphome/components/ble_device_base/ble_client_state.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -39,10 +37,6 @@ using ble_device_base::MEDIUM_MAX_CONN_INTERVAL;
 using ble_device_base::MEDIUM_MIN_CONN_INTERVAL;
 using esp32_ble_tracker::ClientState;
 using esp32_ble_tracker::ConnectionType;
-
-// Shared by every slot: a retry can land on another one.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static RelaxedConnParams relaxed_conn_params;
 
 // ---- tracker surface ----
 
@@ -174,10 +168,8 @@ void BluedroidGattClient::tracker_connect_() {
     }
 #endif
     // Fast params for the discovery phase; stepped down at SEARCH_CMPL. A
-    // peripheral that never answered FAST opens with MEDIUM instead.
-    if (relaxed_conn_params.use_relaxed(this->remote_address_())) {
-      ESP_LOGD(TAG, "[%d] Opening with MEDIUM parameters", this->connection_index_);
-    } else {
+    // peripheral that never answered FAST opens with MEDIUM instead (the hub decides).
+    if (!this->relaxed_open_) {
       min_interval = FAST_MIN_CONN_INTERVAL;
       max_interval = FAST_MAX_CONN_INTERVAL;
       timeout = FAST_CONN_TIMEOUT;
@@ -223,17 +215,8 @@ int BluedroidGattClient::gatt_disconnect() {
     }
     return 0;
   }
-  this->discovery_ended_early_();
   this->unconditional_disconnect_();
   return 0;
-}
-
-void BluedroidGattClient::discovery_ended_early_() {
-  // A link that cannot finish discovery at MEDIUM, closed from either end, goes back to FAST
-  if (this->state() == ClientState::CONNECTED && this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE &&
-      relaxed_conn_params.remove(this->remote_address_())) {
-    ESP_LOGW(TAG, "[%d] Discovery ended early at MEDIUM, back to FAST", this->connection_index_);
-  }
 }
 
 void BluedroidGattClient::cancel_pending_open_() {
@@ -652,9 +635,8 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
   }
   // ALREADY_OPEN on an existing link sends no CONNECT_EVT, so take the id here.
   this->conn_id_ = param->open.conn_id;
-  // The link came up, so a single earlier failure was not consecutive, even if it closes right away
-  if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE)
-    relaxed_conn_params.fast_connected(this->remote_address_());
+  // Reported before the teardown below: the link came up even if it closes right away
+  this->listener_->on_link_open(true);
   if (this->disconnect_pending()) {
     // Open resolved with a teardown scheduled: close now (conn_id_ stays set
     // so CLOSE_EVT still matches).
@@ -694,24 +676,10 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
   } else {
     ESP_LOGD(TAG, "[%d] DISCONNECT_EVT reason=0x%02x", this->connection_index_, param->disconnect.reason);
   }
-  // Only uncached connects open at FAST; cached ones always use MEDIUM. Bluedroid reports a link that failed to
-  // establish with this DISCONNECT_EVT (0x3e) before the OPEN_EVT, whose status is only the generic 133, so the
-  // cause is recorded here while the slot is still CONNECTING.
-  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH &&
-      this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
-    switch (relaxed_conn_params.establish_failed(this->remote_address_())) {
-      case RelaxedStep::RELAXED_STEP_STRIKE:
-        break;
-      case RelaxedStep::RELAXED_STEP_RELAXED:
-        ESP_LOGW(TAG, "[%d] Link not established at FAST twice, next attempt uses MEDIUM", this->connection_index_);
-        break;
-      case RelaxedStep::RELAXED_STEP_CLEARED:
-        ESP_LOGW(TAG, "[%d] Link not established at MEDIUM either, back to FAST", this->connection_index_);
-        break;
-    }
-  } else {
-    this->discovery_ended_early_();
-  }
+  // Bluedroid reports a link that failed to establish with this DISCONNECT_EVT (0x3e) before the OPEN_EVT, whose
+  // status is only the generic 133, so the cause is reported here while the slot is still CONNECTING.
+  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH)
+    this->listener_->on_link_open(false);
   if (this->state() == ClientState::IDLE) {
     // Active close delivers CLOSE_EVT first; never walk back to DISCONNECTING.
     return;
