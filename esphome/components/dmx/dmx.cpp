@@ -495,6 +495,15 @@ void DMXComponent::set_slots(uint16_t first_channel, const uint8_t *values, size
     return;
   }
 
+  //temporary logging for lights
+  ESP_LOGI(TAG, "SET SLOTS: first=%u count=%u values=%u,%u,%u,%u",
+         first_channel,
+         static_cast<unsigned>(count),
+         values[0],
+         count > 1 ? values[1] : 0,
+         count > 2 ? values[2] : 0,
+         count > 3 ? values[3] : 0);
+
   bool changed = false;
 
   for (size_t i = 0; i < count; i++) {
