@@ -6,7 +6,9 @@ import re
 
 import pytest
 
-from esphome.core import CORE
+from esphome import codegen as cg
+from esphome.components import web_server
+from esphome.core import CORE, ID, EsphomeError
 
 _GROUPS = (
     r"\{ProgmemStringRef::from_lit\(progmem_str\w*\), 40\.0f\}, "
@@ -88,3 +90,37 @@ def test_sorting_group_names_in_flash(
 
     assert 'progmem_str[] PROGMEM = "Displayed Last";' in main_cpp
     assert 'progmem_str_2[] PROGMEM = "Displayed First";' in main_cpp
+
+
+def _new_switch(name: str) -> cg.MockObj:
+    return cg.new_Pvariable(
+        ID(name, is_declaration=True, type=cg.esphome_ns.class_("Switch"))
+    )
+
+
+def test_runtime_pointer_is_rejected() -> None:
+    runtime = cg.Pvariable(
+        ID("runtime_switch", is_declaration=True, type=cg.esphome_ns.class_("Switch")),
+        cg.RawExpression("make_switch()"),
+    )
+    CORE.add_job(web_server.add_entity_config, runtime, {})
+    with pytest.raises(EsphomeError, match=r"cg\.new_Pvariable to be sorted"):
+        CORE.flush_tasks()
+
+
+def test_entity_added_after_emit_is_rejected() -> None:
+    CORE.add_job(web_server._emit_sorting_tables, [])
+    CORE.flush_tasks()
+    CORE.add_job(web_server.add_entity_config, _new_switch("too_late"), {})
+    with pytest.raises(EsphomeError, match="after the web_server sorting tables"):
+        CORE.flush_tasks()
+
+
+def test_count_define_override_is_rejected() -> None:
+    CORE.add_job(web_server.add_entity_config, _new_switch("only_one"), {})
+    cg.add_define("WEBSERVER_SORTING_ENTITY_COUNT", 32)
+    CORE.add_job(web_server._emit_sorting_tables, [])
+    with pytest.raises(
+        EsphomeError, match="WEBSERVER_SORTING_ENTITY_COUNT is defined as 32"
+    ):
+        CORE.flush_tasks()
