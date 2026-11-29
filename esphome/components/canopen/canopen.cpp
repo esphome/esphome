@@ -4,8 +4,13 @@
 
 #include <array>
 
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+#include "301/crc16-ccitt.h"
+#endif
+
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
@@ -311,14 +316,34 @@ void CANopenComponent::process_node_() {
 #if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
 void CANopenComponent::send_upload_block_() {
   // CANopenNode's server sends one segment of a block upload per call, and no frame comes in until the block ends:
-  // without this, one segment per loop pass. The rest of the block goes out now, as long as the bus takes the frames
-  // (CO_CANsend() sends at once while nothing is queued); a segment left queued stops it, the flush in loop() sends it
-  // and the next processing goes on. At most one block (127 segments).
+  // without this, one segment per loop pass. The rest of the block goes out now while the bus takes the frames
+  // (CO_CANsend() sends at once while nothing is queued; a segment left queued stops it and the flush in loop() sends
+  // it), the other local nodes have room for them (they can't drain their queues meanwhile), and for at most
+  // UPLOAD_BURST_US (a send may wait for room in the controller's queue, e.g. esp32_can's tx_enqueue_timeout). The next
+  // processing goes on. At most one block (127 segments).
   CO_SDOserver_t *srv = this->co_->SDOserver;
   const CO_NMT_internalState_t nmt = CO_NMT_getInternalState(this->co_->NMT);
   const bool pre_or_operational = nmt == CO_NMT_PRE_OPERATIONAL || nmt == CO_NMT_OPERATIONAL;
-  for (uint8_t i = 0; i < 127 && srv->state == CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ && !srv->CANtxBuff->bufferFull; i++)
+  const uint32_t start = micros();
+  for (uint8_t i = 0; i < 127 && srv->state == CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ && !srv->CANtxBuff->bufferFull; i++) {
+#ifdef USE_CANOPEN_LOCAL_NODES
+    if (this->local_queue_full_())
+      break;
+#endif
+    if (micros() - start >= UPLOAD_BURST_US)
+      break;
     CO_SDOserver_process(srv, pre_or_operational, 0, nullptr);
+  }
+}
+#endif
+
+#if defined(USE_CANOPEN_LOCAL_NODES) && defined(CANOPEN_SDO_BLOCK_SIZE)
+bool CANopenComponent::local_queue_full_() const {
+  for (CANopenComponent *node = this->next_local_; node != nullptr && node != this; node = node->next_local_) {
+    if (node->local_queue_.capacity() != 0 && node->local_queue_.full())
+      return true;
+  }
+  return false;
 }
 #endif
 
@@ -368,3 +393,22 @@ bool CANopenComponent::set_nmt_state(NMTState state) {
 }
 
 }  // namespace esphome::canopen
+
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+// CANopenNode's CRC for block transfers (CO_CONFIG_CRC16_EXTERNAL): its own uses a 512-byte table, which ESP8266 keeps
+// in RAM. CRC-16-CCITT (polynomial 0x1021, not reflected, no final XOR), as esphome::crc16be() computes it.
+extern "C" void crc16_ccitt_single(uint16_t *crc, const uint8_t chr) { *crc = esphome::crc16be(&chr, 1, *crc); }
+
+// NOLINTNEXTLINE(readability-identifier-naming): the parameter names of CANopenNode's declaration
+extern "C" uint16_t crc16_ccitt(const uint8_t block[], size_t blockLength, uint16_t crc) {
+  size_t block_length = blockLength;
+  // crc16be() takes a 16-bit length
+  while (block_length > 0) {
+    const uint16_t n = block_length > UINT16_MAX ? UINT16_MAX : static_cast<uint16_t>(block_length);
+    crc = esphome::crc16be(block, n, crc);
+    block += n;
+    block_length -= n;
+  }
+  return crc;
+}
+#endif

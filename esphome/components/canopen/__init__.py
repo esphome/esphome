@@ -192,11 +192,12 @@ def enable_sdo_block(block_size: int) -> None:
         )
     cg.add_define("CANOPEN_SDO_BLOCK_SIZE", block_size)
     # segmented | block, the buffer for a whole block, the download block size cap (CO_CONFIG_SDO_SRV_BLKSIZE needs
-    # the SDO server block size patch of the pinned CANopenNode), crc16 for the block CRC
+    # the SDO server block size patch of the pinned CANopenNode), crc16 for the block CRC: ours (external, canopen.cpp),
+    # without CANopenNode's 512-byte table
     cg.add_build_flag("-DCO_CONFIG_SDO_SRV=0x06")
     cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BUFFER_SIZE={SDO_BLOCK_BUFFER_SIZE}")
     cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BLKSIZE={block_size}")
-    cg.add_build_flag("-DCO_CONFIG_CRC16=0x01")
+    cg.add_build_flag("-DCO_CONFIG_CRC16=0x03")
 
 
 def _enable_pdo(storage: bool) -> None:

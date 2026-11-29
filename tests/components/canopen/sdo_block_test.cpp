@@ -385,3 +385,90 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForTheBus) {
 }
 
 }  // namespace esphome::canopen::testing
+
+namespace esphome::canopen::testing {
+
+// The block CRC is ours (CO_CONFIG_CRC16_EXTERNAL): CRC-16-CCITT as CANopenNode's table computes it (the XMODEM check
+// value), also in pieces and byte by byte.
+TEST(CanopenSdoBlock, Crc16Ccitt) {
+  const uint8_t check[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+  EXPECT_EQ(crc16_ccitt(check, sizeof(check), 0), 0x31C3);
+  EXPECT_EQ(crc16_ccitt(check + 4, 5, crc16_ccitt(check, 4, 0)), 0x31C3);
+  uint16_t crc = 0;
+  for (uint8_t c : check)
+    crc16_ccitt_single(&crc, c);
+  EXPECT_EQ(crc, 0x31C3);
+}
+
+// Another local node gets every segment in its 16-frame queue and can't drain it during the burst: the burst stops
+// while that queue is full and goes on once the node has handled its frames, so it loses none.
+TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  TestHub other(&bus, 0x11);
+  hub.set_next_local(&other);
+  other.set_next_local(&hub);
+  std::vector<uint8_t> seen;  // the segments the other node got
+  struct Seen {
+    std::vector<uint8_t> *seqnos;
+    static void on_frame(void *context, uint32_t, const uint8_t *data, uint8_t) {
+      static_cast<Seen *>(context)->seqnos->push_back(data[0] & 0x7F);
+    }
+  } seen_ctx{&seen};
+  FrameListener listener{SDO_TX, 0x7FF, Seen::on_frame, &seen_ctx};
+  other.add_frame_listener(listener);
+  Source src;
+  src.data.assign(500, 0x5A);
+  hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
+  hub.get_od().set_object(0x3100, &src);
+  hub.setup();
+  other.setup();
+  hub.loop();
+  other.loop();
+  BlockClient client(hub, bus);
+  // blksize 32: more segments than the other node's queue holds
+  client.send({0xA0, 0x00, 0x31, 0, 32, 0, 0, 0});
+  auto r = client.reply();
+  ASSERT_EQ(r.size(), 8u);
+  ASSERT_EQ(r[0] & 0xF9, 0xC0);
+  other.loop();  // the initiate response
+  seen.clear();
+  client.send({0xA3, 0, 0, 0, 0, 0, 0, 0});
+  EXPECT_LE(upload_seqnos(bus).size(), 16u);  // stopped at the full queue
+  for (int i = 0; i < 10 && upload_seqnos(bus).size() < 32; i++) {
+    other.loop();
+    hub.loop();
+  }
+  other.loop();
+  std::vector<uint8_t> expected;
+  for (uint8_t i = 1; i <= 32; i++)
+    expected.push_back(i);
+  EXPECT_EQ(upload_seqnos(bus), expected);
+  EXPECT_EQ(seen, expected);  // none lost
+}
+
+// A send that waits for room in the controller (esp32_can's tx_enqueue_timeout) doesn't hold the loop for a whole
+// block: the burst ends after UPLOAD_BURST_US, the next passes send the rest, in order.
+TEST(CanopenSdoBlock, UploadBurstIsTimeBounded) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  Source src;
+  src.data.assign(500, 0x5A);
+  hub.get_od().add_var(0x3100, OD_READ, nullptr, 0);
+  hub.get_od().set_object(0x3100, &src);
+  hub.setup();
+  hub.loop();
+  BlockClient client(hub, bus);
+  bus.on_send = [](uint32_t) { std::this_thread::sleep_for(std::chrono::milliseconds(4)); };
+  start_block_upload(client);
+  EXPECT_LT(upload_seqnos(bus).size(), 16u);
+  for (int i = 0; i < 20 && upload_seqnos(bus).size() < 16; i++)
+    hub.loop();
+  bus.on_send = nullptr;
+  std::vector<uint8_t> expected;
+  for (uint8_t i = 1; i <= 16; i++)
+    expected.push_back(i);
+  EXPECT_EQ(upload_seqnos(bus), expected);
+}
+
+}  // namespace esphome::canopen::testing

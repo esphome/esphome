@@ -65,7 +65,7 @@ def test_codegen(
     assert "-DCO_CONFIG_SDO_SRV=0x06" in CORE.build_flags
     assert "-DCO_CONFIG_SDO_SRV_BUFFER_SIZE=900" in CORE.build_flags
     assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
-    assert "-DCO_CONFIG_CRC16=0x01" in CORE.build_flags
+    assert "-DCO_CONFIG_CRC16=0x03" in CORE.build_flags  # enabled, ours
     defines = {d.name: str(d.value) for d in CORE.defines}
     assert defines["CANOPEN_SDO_BLOCK_SIZE"] == "16"
     # canopen.nmt: no action class, a static function calling the hub
@@ -394,7 +394,7 @@ def test_sdo_block_only_when_requested(
     """Without sdo_block_size (or a component's enable_sdo_block()) the server is segmented only."""
     generate_main(component_config_path("node.yaml"))
     assert not any(flag.startswith("-DCO_CONFIG_SDO_SRV") for flag in CORE.build_flags)
-    assert "-DCO_CONFIG_CRC16=0x01" not in CORE.build_flags
+    assert not any(flag.startswith("-DCO_CONFIG_CRC16") for flag in CORE.build_flags)
     assert "CANOPEN_SDO_BLOCK_SIZE" not in _defines()
 
 
