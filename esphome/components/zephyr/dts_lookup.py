@@ -5,6 +5,7 @@ import importlib
 import logging
 from pathlib import Path
 import pickle
+import re
 import subprocess
 import sys
 from types import ModuleType
@@ -150,3 +151,73 @@ def _get_edt(board: str) -> Any:
                 f"Can't read the devicetree of board {board!r}: {err}"
             ) from err
     return cache[board]
+
+
+def _natural_key(label: str) -> tuple[list[str | int], str]:
+    """Numbers compare as numbers, so usart2 comes before usart10."""
+    parts = [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", label)]
+    return parts, label
+
+
+def _bus_node_labels(board: str, bus: str) -> list[str]:
+    """Labels of the nodes whose binding says ``bus: <bus>``, enabled
+    ones first; vendors name these nodes too differently for a label pattern."""
+    edt = _get_edt(board)
+    enabled: list[str] = []
+    disabled: list[str] = []
+    for node in edt.nodes:
+        if bus in node.buses and node.labels:
+            (enabled if node.status == "okay" else disabled).append(node.labels[0])
+
+    result = sorted(set(enabled), key=_natural_key) + sorted(
+        set(disabled) - set(enabled), key=_natural_key
+    )
+    _LOGGER.debug("Nodes with bus '%s' on board '%s': %s", bus, board, result)
+    return result
+
+
+def get_console_uart_label(board: str) -> str | None:
+    """The label of the board's ``zephyr,console`` UART, which is UART0, or None."""
+    node = _get_edt(board).chosen_node("zephyr,console")
+    if node is None or not node.labels:
+        return None
+    return node.labels[0]
+
+
+def get_uart_controller_labels(board: str) -> list[str]:
+    """The board's UART labels, enabled ones first."""
+    return _bus_node_labels(board, "uart")
+
+
+def _discover_uart_node_labels(board: str) -> dict[str, str] | None:
+    """UART0, UART1, ... mapped to the board's labels. UART0 is the console; the
+    others follow by label, enabled ones first, so they are not the hardware
+    numbers and can shift when a board file enables another UART."""
+    console = get_console_uart_label(board)
+    if console is None:
+        return None
+    others = [label for label in get_uart_controller_labels(board) if label != console]
+    mapping = {"UART0": console}
+    mapping.update({f"UART{i + 1}": label for i, label in enumerate(others)})
+    return mapping
+
+
+def resolve_uart_node_label(board: str, hw_uart: str) -> str:
+    """The devicetree label of ``hw_uart`` ("UART0", "UART1", ...) on ``board``.
+    Runs during code generation, so it raises EsphomeError."""
+    mapping = _discover_uart_node_labels(board)
+    if mapping is None:
+        raise EsphomeError(
+            f"Cannot determine the console UART for board '{board}': its devicetree "
+            "has no zephyr,console UART"
+        )
+    label = mapping.get(hw_uart)
+    if label is None:
+        others = [v for k, v in mapping.items() if k != "UART0"]
+        raise EsphomeError(
+            f"Board '{board}' has no '{hw_uart}': besides its console "
+            f"({mapping['UART0']}), its devicetree has {len(others)} other "
+            f"UART(s): {', '.join(others) or 'none'}"
+        )
+    _LOGGER.info("%s on board '%s' is %s", hw_uart, board, label)
+    return label
