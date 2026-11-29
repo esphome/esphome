@@ -1160,6 +1160,11 @@ eth_speed_t EthernetComponent::get_link_speed() {
 }
 
 bool EthernetComponent::powerdown() {
+  // If driver install failed, phy_ still points at its freed driver, and pwrctl() would crash
+  if (!this->ethernet_initialized_) {
+    ESP_LOGD(TAG, "Not initialized, not powering down PHY");
+    return false;
+  }
   ESP_LOGI(TAG, "Powering down ethernet PHY");
   if (this->phy_ == nullptr) {
     ESP_LOGE(TAG, "Ethernet PHY not assigned");

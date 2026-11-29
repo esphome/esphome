@@ -256,21 +256,13 @@ EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
 def _is_framework_spi_polling_mode_supported() -> bool:
     """Check if ESP-IDF framework supports SPI polling mode (ESP32 only).
 
-    SPI Ethernet without IRQ feature is added in
-    esp-idf >= (5.3+, 5.2.1+, 5.1.4)
+    SPI Ethernet without IRQ was added in esp-idf 5.2.1.
     """
     if not CORE.is_esp32:
         return False
     from esphome.components.esp32 import idf_version
 
-    ver = idf_version()
-    if ver >= cv.Version(5, 3, 0):
-        return True
-    if cv.Version(5, 3, 0) > ver >= cv.Version(5, 2, 1):
-        return True
-    if cv.Version(5, 2, 0) > ver >= cv.Version(5, 1, 4):  # noqa: SIM103
-        return True
-    return False
+    return idf_version() >= cv.Version(5, 2, 1)
 
 
 # Options that come from the referenced spi bus when spi_id is set

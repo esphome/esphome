@@ -207,17 +207,16 @@ file does, and it is the authority when they disagree. The most useful starting 
         static constexpr uint32_t READ_TIMEOUT_ID = 0;
         this->set_timeout(READ_TIMEOUT_ID, 50, [this]() { this->read_(); });
         ```
-    *   **Scheduler lambdas capture at most 8 bytes:** `set_timeout`, `set_interval` and `defer` store the lambda
-        in a `std::function`, which keeps it inline only when it is at most 8 bytes on 32-bit targets and trivially
-        copyable; anything else is a heap allocation each time it is scheduled, which matters for retries, re-armed
-        timeouts and `defer` on a hot path. `[this]` plus one 4-byte value fits. `[this]` plus two 4-byte values,
-        `[this]` plus a member function pointer (8 bytes), a `std::string` or a `std::function` do not: keep that
-        state in members and capture `[this]`, or capture a small index instead.
+    *   **Scheduler lambdas capture at most 12 bytes:** `set_timeout`, `set_interval` and `defer` keep a trivially
+        copyable lambda of at most 12 bytes on 32-bit, with no `double` or 64-bit capture, inside the scheduler item;
+        anything else is moved into a heap box each time it is scheduled, which matters for retries, re-armed timeouts
+        and `defer` on a hot path. `[this]` plus two 4-byte values, or plus a member function pointer, fits. Keep
+        larger state in members and capture `[this]`, or capture a small index instead.
         ```cpp
-        // Bad - 12 bytes on 32-bit, allocates on every retry
+        // Bad - this plus three uint32_t is 16 bytes on 32-bit, allocates on every retry
+        this->set_timeout(RETRY_ID, 10, [this, reg, value, mask]() { this->write_masked_(reg, value, mask); });
+        // Good - this plus a member function pointer is 12 bytes, stored in the scheduler item
         this->set_timeout(RETRY_ID, 10, [this, configure = config.configure]() { (this->*configure)(); });
-        // Good - 8 bytes, the pointer is looked up when the timeout runs
-        this->set_timeout(RETRY_ID, 10, [this, feature]() { this->run_configure_(feature); });
         ```
     *   **Don't override a default with the same value:** if a base class method already returns what you
         want, do not override it. `Component::get_setup_priority()` returns `setup_priority::DATA`, so a
@@ -333,6 +332,18 @@ file does, and it is the authority when they disagree. The most useful starting 
         sets, `is_failed()` in `loop()` (core stops calling it), a value the config validation already limits, a
         `default:` in a `switch` over every value of an `enum class` the component sets itself (keep it when the
         value is cast from bus data).
+    *   **Entities belong to the main loop:** almost everything, including `setup()`, `loop()` and every entity,
+        runs only on the main loop and is not thread-safe. Code on another task or in a network callback gets work
+        onto the loop through the scheduler (`defer()`, `set_timeout()`), including RP2's lwIP callbacks, which run in a
+        low-priority interrupt the scheduler supports; a hardware interrupt handler (ISR) instead records the work
+        and calls `enable_loop_soon_any_context()`. Never call a
+        component's `setup()` or `loop()` from outside the loop. Options such as a fan's preset modes or a select's
+        options are usually set during setup, and a later change happens on the loop too. web_server shows the
+        pattern: its request handlers run outside the main loop on every platform, fill a `*Call` there (only
+        reading the entity, which is accepted) and defer `call.perform()`. Do not add locks or revalidation against
+        an entity changing under a pending call, from another task or a callback inside `perform()`, or ask for
+        them. One exception: a call that stores an index into options a runtime setter can replace checks that
+        index before `perform()` applies it.
     *   **Member layout:** order fields so the compiler adds no padding (usually largest first), store small codes
         as `uint8_t`, declare `enum class X : uint8_t`, and pack flags into one byte.
     *   **Work out constants in Python:** math that only depends on the configuration (register bytes, scale
@@ -352,6 +363,16 @@ file does, and it is the authority when they disagree. The most useful starting 
     CI). Hub entities go in platform files (`sensor.py`, ...) that take the hub's id, not under the hub's own
     key. File layout, metadata, the `to_code` pattern, `sub_sensors` and the other codegen helpers are in the
     `component-codegen` skill.
+
+*   **Another component's configuration:** never read another component's keys from `fv.full_config` or
+    `CORE.config` (`full_config[CONF_LOGGER].get(CONF_HARDWARE_UART)`); that copies its schema, defaults and
+    meaning into your code, which breaks silently when they change. Ask the owning component instead, or add a
+    helper to it: in final validation `logger.serial_hardware_uart()` and `logger.configured_hardware_uart()`, in
+    `to_code` `network.configured_interfaces()` and `debug_scheduler_enabled()` (`esphome.core.config`). A
+    hardware resource is claimed through its owner, whose check fails the build on a conflict:
+    `use_timer1()` (one user of the ESP8266 timer 1), `zephyr_claim_cdc_acm()` (one user per port, except a
+    write-only user on a port that allows it); `socket.consume_sockets()` adds up a count instead. Reading your
+    own hub's config is fine: `fv.get_declaring_config(id)` and `fv.platform_entries(...)`.
 
 *   **Automations (Triggers, Actions, Conditions):** prefer `build_callback_automation()` over a `Trigger`
     class, and `register_apply_action` / `register_apply_condition` over a C++ class that only forwards to its

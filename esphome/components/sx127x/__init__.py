@@ -233,7 +233,7 @@ async def to_code(config: ConfigType) -> None:
         await automation.build_automation(
             var.get_packet_trigger(),
             [
-                (cg.std_vector.template(cg.uint8), "x"),
+                (cg.ByteView, "x"),
                 (cg.float_, "rssi"),
                 (cg.float_, "snr"),
             ],
