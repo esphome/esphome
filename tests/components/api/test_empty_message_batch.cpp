@@ -1,0 +1,74 @@
+#ifdef USE_HOST
+#include <gtest/gtest.h>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "esphome/components/api/api_connection.h"
+#include "esphome/components/api/api_pb2.h"
+#include "esphome/components/api/api_server.h"
+#include "esphome/components/socket/socket.h"
+
+namespace esphome::api::testing {
+
+// Batches the three empty control messages and returns the {type, payload size} of each plaintext frame sent
+class EmptyMessageBatchTest : public ::testing::TestWithParam<std::vector<uint16_t>> {
+ protected:
+  std::vector<std::pair<uint16_t, size_t>> send_batch_(const std::vector<uint16_t> &types) {
+    APIServer server;
+    // Loopback TCP, as the frame helper sets TCP options on its socket
+    int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof(addr);
+    EXPECT_EQ(::bind(listen_fd, reinterpret_cast<sockaddr *>(&addr), len), 0);
+    EXPECT_EQ(::listen(listen_fd, 1), 0);
+    EXPECT_EQ(::getsockname(listen_fd, reinterpret_cast<sockaddr *>(&addr), &len), 0);
+    int fds[2] = {-1, ::socket(AF_INET, SOCK_STREAM, 0)};
+    EXPECT_EQ(::connect(fds[1], reinterpret_cast<sockaddr *>(&addr), len), 0);
+    fds[0] = ::accept(listen_fd, nullptr, nullptr);
+    ::close(listen_fd);
+    APIConnection conn(std::make_unique<socket::Socket>(fds[0]), &server);
+    conn.start();
+    for (auto it = types.rbegin(); it != types.rend(); ++it)
+      conn.schedule_message_front_(nullptr, *it, 0);
+    conn.process_batch_();
+    uint8_t buf[64];
+    pollfd pfd{fds[1], POLLIN, 0};
+    ssize_t got = ::poll(&pfd, 1, 1000) > 0 ? ::recv(fds[1], buf, sizeof(buf), MSG_DONTWAIT) : 0;
+    ::close(fds[1]);
+    global_api_server = nullptr;
+    std::vector<std::pair<uint16_t, size_t>> frames;
+    // Each frame is a zero byte, the payload size and the type; all fit in one byte here
+    for (ssize_t i = 0; i + 3 <= got; i += 3 + buf[i + 1]) {
+      EXPECT_EQ(buf[i], 0);
+      frames.emplace_back(buf[i + 2], buf[i + 1]);
+    }
+    return frames;
+  }
+};
+
+TEST_P(EmptyMessageBatchTest, EachFrameKeepsItsTypeWithAnEmptyPayload) {
+  std::vector<std::pair<uint16_t, size_t>> expected;
+  for (uint16_t type : GetParam())
+    expected.emplace_back(type, 0);
+  EXPECT_EQ(this->send_batch_(GetParam()), expected);
+}
+
+// One item takes the single message path, several the multi message path
+INSTANTIATE_TEST_SUITE_P(Batches, EmptyMessageBatchTest,
+                         ::testing::Values(std::vector<uint16_t>{PingRequest::MESSAGE_TYPE},
+                                           std::vector<uint16_t>{PingRequest::MESSAGE_TYPE,
+                                                                 DisconnectRequest::MESSAGE_TYPE,
+                                                                 ListEntitiesDoneResponse::MESSAGE_TYPE}));
+
+}  // namespace esphome::api::testing
+#endif  // USE_HOST
