@@ -2,6 +2,7 @@
 
 import pytest
 
+from esphome.components.tflite_model_io import model_reader
 from esphome.components.tflite_model_io.model_reader import (
     TENSOR_TYPE_NAMES,
     ModelReadError,
@@ -58,9 +59,31 @@ class _Model:
         return self._subgraphs
 
 
-def test_several_subgraphs_are_read_with_the_main_one_first() -> None:
+def test_the_inputs_and_outputs_come_from_the_main_subgraph(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A streaming model keeps its state initialization in a second subgraph."""
-    assert _subgraphs(_Model([10, 20])) == [10, 20]
+    read: list[int] = []
+    monkeypatch.setattr(model_reader, "_load", lambda path: _Model([10, 20]))
+    monkeypatch.setattr(
+        model_reader,
+        "_tensor_specs",
+        lambda buffer, subgraph, field_id: read.append(subgraph) or (),
+    )
+
+    model_reader.read_model_io("model.tflite")
+
+    assert read == [10, 10]
+
+
+def test_the_arena_of_several_subgraphs_is_not_estimated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An estimate of the main subgraph alone would be too small."""
+    monkeypatch.setattr(model_reader, "_load", lambda path: _Model([10, 20]))
+
+    with pytest.raises(ModelReadError, match="2 subgraphs"):
+        model_reader.estimate_tensor_arena("model.tflite")
 
 
 def test_a_model_without_a_subgraph_is_an_error() -> None:
