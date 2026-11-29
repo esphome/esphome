@@ -38,6 +38,7 @@ CONFIG_SCHEMA = cv.All(
     cv.has_exactly_one_key(CONF_CHANNEL, CONF_CHANNEL_ID),
 )
 
+
 def _final_validate(config):
     hub_config = fv.get_declaring_config(config[CONF_DMX_ID])
 
