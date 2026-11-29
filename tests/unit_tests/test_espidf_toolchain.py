@@ -861,6 +861,20 @@ def test_warn_if_app_archive_mapped_strict_unreadable_fragments_list_file(
         toolchain._warn_if_app_archive_mapped()
 
 
+def test_warn_if_app_archive_mapped_unreadable_fragments_list_file(
+    setup_core: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A fragments file that cannot be read is a quiet no-op."""
+    _setup_build(setup_core)
+    build_dir = CORE.relative_build_path("build")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "build.ninja").write_text(
+        f"  COMMAND = python ldgen.py --fragments-list-file {tmp_path / 'gone'}\n"
+    )
+    toolchain._warn_if_app_archive_mapped()
+    assert "maps the app archive" not in caplog.text
+
+
 def test_warn_if_app_archive_mapped_scans_past_unreadable(
     setup_core: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
