@@ -8720,19 +8720,36 @@ def test_upload_program_factory_sends_the_three_images_in_order(
     assert sleeps == [OTA_REBOOT_WAIT_SECONDS, OTA_REBOOT_WAIT_SECONDS]
 
 
+@pytest.mark.parametrize(
+    ("results", "message"),
+    [
+        pytest.param(
+            [(1, None)],
+            "--factory stopped at the bootloader step; already written: nothing",
+            id="bootloader",
+        ),
+        pytest.param(
+            [(0, "1.2.3.4"), (1, None)],
+            "--factory stopped at the partition table step; already written: bootloader",
+            id="partition_table",
+        ),
+    ],
+)
 def test_upload_program_factory_stops_on_a_failed_step(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    results: list[tuple[int, str | None]],
+    message: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A failed step aborts the remaining ones and returns its exit code."""
+    """A failed step aborts the remaining ones, says what was written, and returns its exit code."""
+    from esphome.__main__ import OTA_REBOOT_WAIT_SECONDS
+
     with caplog.at_level(logging.INFO):
-        result, sent, sleeps = _factory_upload(tmp_path, ["1.2.3.4"], [(1, None)])
+        result, sent, sleeps = _factory_upload(tmp_path, ["1.2.3.4"], results)
     assert result == (1, None)
-    assert len(sent) == 1
-    assert sleeps == []
-    assert (
-        "--factory stopped at the bootloader step; already written: nothing"
-        in caplog.text
-    )
+    assert len(sent) == len(results)
+    assert sleeps == [OTA_REBOOT_WAIT_SECONDS] * (len(results) - 1)
+    assert message in caplog.text
 
 
 @pytest.mark.parametrize(
