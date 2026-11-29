@@ -399,9 +399,13 @@ void APIServer::dump_config() {
 
 void APIServer::handle_disconnect(APIConnection *conn) {}
 
+// The checks stay apart from the loop so a publish with no client builds no stack frame
 void APIServer::on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size) {
-  if (obj.is_internal())
-    return;
+  if (!obj.is_internal() && this->api_connection_count_ != 0)
+    this->send_entity_state_(obj, message_type, estimated_size);
+}
+void __attribute__((noinline)) APIServer::send_entity_state_(EntityBase &obj, uint16_t message_type,
+                                                             uint8_t estimated_size) {
   for (auto &c : this->active_clients()) {
     if (c->flags_.state_subscription)
       c->send_message_smart_(&obj, message_type, estimated_size);
