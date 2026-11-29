@@ -987,6 +987,7 @@ class MbedtlsSdkconfigData:
     tls_server_required: bool = False  # server-side TLS/DTLS handshake
     tls_extras_required: set[str] = field(default_factory=set)  # kept TLS extras
     peer_cert_required: bool = False  # keep the peer certificate after the handshake
+    tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
     # esp32 advanced disable_mbedtls_* options
@@ -2121,6 +2122,7 @@ CONF_DISABLE_MBEDTLS_TLS = "disable_mbedtls_tls"
 CONF_DISABLE_MBEDTLS_PKCS7 = "disable_mbedtls_pkcs7"
 CONF_DISABLE_MBEDTLS_TLS_SERVER = "disable_mbedtls_tls_server"
 CONF_DISABLE_MBEDTLS_TLS_EXTRAS = "disable_mbedtls_tls_extras"
+CONF_ENABLE_MBEDTLS_TLS13 = "enable_mbedtls_tls13"
 CONF_DISABLE_REGI2C_IN_IRAM = "disable_regi2c_in_iram"
 CONF_DISABLE_FATFS = "disable_fatfs"
 CONF_ADC_ONESHOT_IN_IRAM = "adc_oneshot_in_iram"
@@ -2227,6 +2229,14 @@ def require_mbedtls_peer_cert() -> None:
     A user sdkconfig_options value takes precedence.
     """
     _mbedtls_sdkconfig().peer_cert_required = True
+
+
+def require_mbedtls_tls13() -> None:
+    """Offer TLS 1.3 next to TLS 1.2 (CONFIG_MBEDTLS_SSL_PROTO_TLS1_3).
+
+    Only affects builds where TLS is compiled in. A user sdkconfig_options value takes precedence.
+    """
+    _mbedtls_sdkconfig().tls13_required = True
 
 
 def require_mbedtls_pkcs7() -> None:
@@ -2436,6 +2446,7 @@ FRAMEWORK_SCHEMA = cv.Schema(
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS, default=True): cv.boolean,
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS_SERVER, default=True): cv.boolean,
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS_EXTRAS, default=True): cv.boolean,
+                cv.Optional(CONF_ENABLE_MBEDTLS_TLS13, default=False): cv.boolean,
                 cv.Optional(CONF_DISABLE_REGI2C_IN_IRAM, default=True): cv.boolean,
                 cv.Optional(CONF_ADC_ONESHOT_IN_IRAM, default=False): cv.boolean,
                 cv.Optional(CONF_DISABLE_FATFS, default=True): cv.boolean,
@@ -3082,6 +3093,9 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         for option in MBEDTLS_TLS_EXTRA_OPTIONS:
             if option not in data.tls_extras_required:
                 set_idf_sdkconfig_default(option, False)
+
+    if data.tls13_required and not _mbedtls_tls_compiled_out():
+        set_idf_sdkconfig_default("CONFIG_MBEDTLS_SSL_PROTO_TLS1_3", True)
 
     # Keeping the peer certificate costs ~4KB heap per connection. TLS 1.3
     # depends on it in Kconfig, which silently drops TLS 1.3 without it.
@@ -3882,6 +3896,8 @@ async def to_code(config):
     mbedtls.disable_tls_extras = advanced[CONF_DISABLE_MBEDTLS_TLS_EXTRAS]
     mbedtls.disable_peer_cert = advanced[CONF_DISABLE_MBEDTLS_PEER_CERT]
     mbedtls.disable_pkcs7 = advanced[CONF_DISABLE_MBEDTLS_PKCS7]
+    if advanced[CONF_ENABLE_MBEDTLS_TLS13]:
+        require_mbedtls_tls13()
     CORE.add_job(_reconcile_mbedtls_sdkconfig)
     CORE.add_job(_reconcile_unused_idf_features)
 

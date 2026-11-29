@@ -241,6 +241,9 @@ bool ESP8266Preferences::reset() {
 
 static ESP8266Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+// RTC memory does not survive a power loss
+bool ESP8266PreferenceBackend::sync() { return this->in_flash && get_preferences()->sync(); }
+
 ESP8266Preferences *get_preferences() { return &s_preferences; }
 
 void setup_preferences() {
