@@ -96,23 +96,22 @@ WebServer = web_server_ns.class_("WebServer", cg.Component)
 sorting_groups = {}
 
 
-# (css_url, js_url) filled in for each version when the config leaves them out.
-DEFAULT_URLS = {
-    2: ("", "https://oi.esphome.io/v2/www.js"),
-    3: ("", "https://oi.esphome.io/v3/www.js"),
+# js_url filled in for each version when the config leaves it out; css_url defaults to "".
+DEFAULT_JS_URLS = {
+    2: "https://oi.esphome.io/v2/www.js",
+    3: "https://oi.esphome.io/v3/www.js",
 }
 
 
 def default_url(config: ConfigType) -> ConfigType:
     config = config.copy()
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
-    config.setdefault(CONF_CSS_URL, css_url)
-    config.setdefault(CONF_JS_URL, js_url)
+    config.setdefault(CONF_CSS_URL, "")
+    config.setdefault(CONF_JS_URL, DEFAULT_JS_URLS[config[CONF_VERSION]])
     return config
 
 
-def validate_version_removed(value: Any) -> Any:
-    if value in (1, "1"):
+def validate_version_removed(value: int) -> int:
+    if value == 1:
         raise cv.Invalid(
             "Version 1 of 'web_server' was removed in 2027.1.0. "
             "Use version 2 (the default) or version 3."
@@ -247,7 +246,7 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(WebServer),
             cv.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
             cv.Optional(CONF_VERSION, default=2): cv.All(
-                validate_version_removed, cv.one_of(2, 3, int=True)
+                cv.int_, validate_version_removed, cv.one_of(2, 3)
             ),
             cv.Optional(CONF_CSS_URL): cv.string,
             cv.Optional(CONF_CSS_INCLUDE): cv.file_,
@@ -341,20 +340,19 @@ def wifi_is_ap_only(wifi_config: ConfigType | None) -> bool:
 def custom_frontend(config: ConfigType) -> bool:
     """The config loads its own interface: a URL other than the default. Includes alone
     still depend on the default hosted script, so they do not count."""
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
+    js_url = DEFAULT_JS_URLS[config[CONF_VERSION]]
     return (
-        config.get(CONF_CSS_URL, css_url) != css_url
-        or config.get(CONF_JS_URL, js_url) != js_url
+        config.get(CONF_CSS_URL, "") != "" or config.get(CONF_JS_URL, js_url) != js_url
     )
 
 
 def loads_remote_assets(config: ConfigType) -> bool:
     """The hosted page fetches a URL from another host; empty, relative and data URLs
     are served by the device or inline."""
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
+    js_url = DEFAULT_JS_URLS[config[CONF_VERSION]]
     return any(
         url.lower().startswith(("http://", "https://", "//"))
-        for url in (config.get(CONF_CSS_URL, css_url), config.get(CONF_JS_URL, js_url))
+        for url in (config.get(CONF_CSS_URL, ""), config.get(CONF_JS_URL, js_url))
     )
 
 
@@ -508,8 +506,6 @@ async def to_code(config: ConfigType) -> None:
 
     CORE.register_controller(var)
 
-    version = config[CONF_VERSION]
-
     # Skip the setter when the config matches the C++ initializer (DEFAULT_PORT).
     if (port := config[CONF_PORT]) != DEFAULT_PORT:
         cg.add(paren.set_port(port))
@@ -519,7 +515,7 @@ async def to_code(config: ConfigType) -> None:
         # The event source builds state documents in a 2 KB stack arena; LibreTiny's main task has 8 KB,
         # ESP8266 and RP2040 only 4 KB
         enable_arena()
-    cg.add_define("USE_WEBSERVER_VERSION", version)
+    cg.add_define("USE_WEBSERVER_VERSION", config[CONF_VERSION])
     # Don't compress the index HTML as the data sizes are almost the same.
     add_resource_as_progmem("INDEX_HTML", build_index_html(config), compress=False)
     # OTA is now handled by the web_server OTA platform
