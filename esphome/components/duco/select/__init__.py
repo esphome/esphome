@@ -34,7 +34,9 @@ DUCO_MODE_OPTIONS = [
 
 DucoSelect = duco_ns.class_("DucoSelect", DucoDevice, select.Select)
 DucoBypassControl = duco_ns.class_("DucoBypassControl", DucoDevice, select.Select)
-DucoAdaptiveBypassControl = duco_ns.class_("DucoAdaptiveBypassControl", DucoDevice, select.Select)
+DucoAdaptiveBypassControl = duco_ns.class_(
+    "DucoAdaptiveBypassControl", DucoDevice, select.Select
+)
 
 CONF_BYPASS = "bypass"
 CONF_ADAPTIVE_BYPASS = "adaptive_bypass"
@@ -60,11 +62,17 @@ CONFIG_SCHEMA = cv.Any(
 
 async def to_code(config: ConfigType) -> None:
     if (bypass_config := config.get(CONF_BYPASS)) is not None:
-        var = await select.new_select(bypass_config, options=BYPASS_OPTIONS, fixed_options=True)
+        var = await select.new_select(
+            bypass_config, options=BYPASS_OPTIONS, fixed_options=True
+        )
         await register_duco_device(var, bypass_config, config[CONF_DUCO_ID])
     if (adaptive_config := config.get(CONF_ADAPTIVE_BYPASS)) is not None:
-        var = await select.new_select(adaptive_config, options=ADAPTIVE_BYPASS_OPTIONS, fixed_options=True)
+        var = await select.new_select(
+            adaptive_config, options=ADAPTIVE_BYPASS_OPTIONS, fixed_options=True
+        )
         await register_duco_device(var, adaptive_config, config[CONF_DUCO_ID])
     if CONF_BYPASS not in config and CONF_ADAPTIVE_BYPASS not in config:
-        var = await select.new_select(config, options=DUCO_MODE_OPTIONS, fixed_options=True)
+        var = await select.new_select(
+            config, options=DUCO_MODE_OPTIONS, fixed_options=True
+        )
         await register_duco_device(var, config, config[CONF_DUCO_ID])

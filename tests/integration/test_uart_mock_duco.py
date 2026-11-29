@@ -68,7 +68,9 @@ async def test_uart_mock_duco(
         }
         mode = require_entity(entities, "mode", SelectInfo)
         bypass_control = require_entity(entities, "bypass_control", SelectInfo)
-        adaptive_bypass = require_entity(entities, "adaptive_bypass_control", SelectInfo)
+        adaptive_bypass = require_entity(
+            entities, "adaptive_bypass_control", SelectInfo
+        )
         assert bypass_control.entity_category == EntityCategory.CONFIG
         assert adaptive_bypass.entity_category == EntityCategory.CONFIG
         comfort = require_entity(entities, "comfort_temperature", NumberInfo)
