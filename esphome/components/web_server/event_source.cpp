@@ -105,16 +105,20 @@ void AsyncEventSource::try_send_nodefer(const char *message, size_t message_len,
 }
 
 void AsyncEventSource::deferrable_send_state(void *source, message_generator_t *message_generator) {
-  // Each session first sends what it has queued, so the event keeps its place behind it
-  for (auto *ses = this->sessions_; ses != nullptr; ses = ses->next_) {
+  // Each session first sends what it has queued, so the event keeps its place behind it. A log line from a send
+  // (logger on_message) can publish from inside it: the sessions from that one on are not drained and every
+  // session only queues the newer event (rebuilt when sent), so none gets it ahead of the older one going out.
+  auto *ses = this->sessions_;
+  for (; ses != nullptr && !ses->sending_; ses = ses->next_) {
     if (ses->wants_state_()) {
       ses->process_deferred_queue_();
     }
   }
+  const bool nested = ses != nullptr;
   // The first session that can take the event now builds it once for itself and every session after it; the
   // ones before it queue it
-  auto *ses = this->sessions_;
-  for (; ses != nullptr && !(ses->wants_state_() && ses->idle_()); ses = ses->next_) {
+  ses = this->sessions_;
+  for (; ses != nullptr && (nested || !(ses->wants_state_() && ses->idle_())); ses = ses->next_) {
     // Without a document this only decides whether the session queues it
     if (!ses->try_send_state_(nullptr, 0)) {
       ses->deq_push_back_with_dedup_(source, message_generator);
