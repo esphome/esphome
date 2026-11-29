@@ -313,8 +313,11 @@ canbus::Error MCP2515::send_message(struct canbus::CanFrame *frame) {
   // get ERROR_ALLTXBUSY with buffers free. A refused frame is the caller's to resend (canbus.send doesn't retry; the
   // bus may idle until the next frame is loaded).
   const uint8_t stat = this->get_status_();
-  if (stat & STAT_TX0REQ)
+  if (stat & STAT_TX0REQ) {
+    // canbus only reports the error code, which reads as "all buffers busy" even with buffers free
+    ESP_LOGV(TAG, "TX refused while TXB0 waits (keeps the send order)");
     return canbus::ERROR_ALLTXBUSY;
+  }
   if (stat & STAT_TX1REQ)
     return this->send_message_(TXB0, frame);
   if (stat & STAT_TX2REQ)
