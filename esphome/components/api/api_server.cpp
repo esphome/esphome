@@ -399,88 +399,14 @@ void APIServer::dump_config() {
 
 void APIServer::handle_disconnect(APIConnection *conn) {}
 
-// Macro for controller update dispatch
-#define API_DISPATCH_UPDATE(entity_type, entity_name) \
-  void APIServer::on_##entity_name##_update(entity_type *obj) { /* NOLINT(bugprone-macro-parentheses) */ \
-    if (obj->is_internal()) \
-      return; \
-    for (auto &c : this->active_clients()) { \
-      if (c->flags_.state_subscription) \
-        c->send_##entity_name##_state(obj); \
-    } \
+void APIServer::on_entity_state_(EntityBase *obj, uint16_t message_type, uint8_t estimated_size) {
+  if (obj->is_internal())
+    return;
+  for (auto &c : this->active_clients()) {
+    if (c->flags_.state_subscription)
+      c->send_message_smart_(obj, message_type, estimated_size);
   }
-
-#ifdef USE_BINARY_SENSOR
-API_DISPATCH_UPDATE(binary_sensor::BinarySensor, binary_sensor)
-#endif
-
-#ifdef USE_COVER
-API_DISPATCH_UPDATE(cover::Cover, cover)
-#endif
-
-#ifdef USE_FAN
-API_DISPATCH_UPDATE(fan::Fan, fan)
-#endif
-
-#ifdef USE_LIGHT
-API_DISPATCH_UPDATE(light::LightState, light)
-#endif
-
-#ifdef USE_SENSOR
-API_DISPATCH_UPDATE(sensor::Sensor, sensor)
-#endif
-
-#ifdef USE_SWITCH
-API_DISPATCH_UPDATE(switch_::Switch, switch)
-#endif
-
-#ifdef USE_TEXT_SENSOR
-API_DISPATCH_UPDATE(text_sensor::TextSensor, text_sensor)
-#endif
-
-#ifdef USE_CLIMATE
-API_DISPATCH_UPDATE(climate::Climate, climate)
-#endif
-
-#ifdef USE_NUMBER
-API_DISPATCH_UPDATE(number::Number, number)
-#endif
-
-#ifdef USE_DATETIME_DATE
-API_DISPATCH_UPDATE(datetime::DateEntity, date)
-#endif
-
-#ifdef USE_DATETIME_TIME
-API_DISPATCH_UPDATE(datetime::TimeEntity, time)
-#endif
-
-#ifdef USE_DATETIME_DATETIME
-API_DISPATCH_UPDATE(datetime::DateTimeEntity, datetime)
-#endif
-
-#ifdef USE_TEXT
-API_DISPATCH_UPDATE(text::Text, text)
-#endif
-
-#ifdef USE_SELECT
-API_DISPATCH_UPDATE(select::Select, select)
-#endif
-
-#ifdef USE_LOCK
-API_DISPATCH_UPDATE(lock::Lock, lock)
-#endif
-
-#ifdef USE_VALVE
-API_DISPATCH_UPDATE(valve::Valve, valve)
-#endif
-
-#ifdef USE_MEDIA_PLAYER
-API_DISPATCH_UPDATE(media_player::MediaPlayer, media_player)
-#endif
-
-#ifdef USE_WATER_HEATER
-API_DISPATCH_UPDATE(water_heater::WaterHeater, water_heater)
-#endif
+}
 
 #ifdef USE_EVENT
 void APIServer::on_event(event::Event *obj) {
@@ -489,18 +415,6 @@ void APIServer::on_event(event::Event *obj) {
   for (auto &c : this->active_clients()) {
     if (c->flags_.state_subscription)
       c->send_event(obj);
-  }
-}
-#endif
-
-#ifdef USE_UPDATE
-// Update is a special case - the method is called on_update, not on_update_update
-void APIServer::on_update(update::UpdateEntity *obj) {
-  if (obj->is_internal())
-    return;
-  for (auto &c : this->active_clients()) {
-    if (c->flags_.state_subscription)
-      c->send_update_state(obj);
   }
 }
 #endif
@@ -540,10 +454,6 @@ void APIServer::send_infrared_rf_receive_event([[maybe_unused]] uint32_t device_
     c->send_infrared_rf_receive_event(resp);
 }
 
-#endif
-
-#ifdef USE_ALARM_CONTROL_PANEL
-API_DISPATCH_UPDATE(alarm_control_panel::AlarmControlPanel, alarm_control_panel)
 #endif
 
 #ifdef USE_API_HOMEASSISTANT_SERVICES
