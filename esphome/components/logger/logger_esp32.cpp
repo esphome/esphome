@@ -224,9 +224,13 @@ void log_crash_to_client() {
 }  // namespace esphome::logger
 
 // The version guard keeps builds that define USE_ESP32_LOG_V2 unconditionally (static analysis) off
-// IDF private headers that only 6.1 has
+// IDF log headers that only 6.1 and later have
 #if defined(USE_ESP32_LOG_V2) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 2, 0)
+#include <esp_log_message.h>
+#else
 #include <esp_private/log_message.h>
+#endif
 #include <esp_log_write.h>
 #include <esp_rom_sys.h>
 

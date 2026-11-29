@@ -333,6 +333,18 @@ file does, and it is the authority when they disagree. The most useful starting 
         sets, `is_failed()` in `loop()` (core stops calling it), a value the config validation already limits, a
         `default:` in a `switch` over every value of an `enum class` the component sets itself (keep it when the
         value is cast from bus data).
+    *   **Entities belong to the main loop:** almost everything, including `setup()`, `loop()` and every entity,
+        runs only on the main loop and is not thread-safe. Code on another task or in a network callback gets work
+        onto the loop through the scheduler (`defer()`, `set_timeout()`), including RP2's lwIP callbacks, which run in a
+        low-priority interrupt the scheduler supports; a hardware interrupt handler (ISR) instead records the work
+        and calls `enable_loop_soon_any_context()`. Never call a
+        component's `setup()` or `loop()` from outside the loop. Options such as a fan's preset modes or a select's
+        options are usually set during setup, and a later change happens on the loop too. web_server shows the
+        pattern: its request handlers run outside the main loop on every platform, fill a `*Call` there (only
+        reading the entity, which is accepted) and defer `call.perform()`. Do not add locks or revalidation against
+        an entity changing under a pending call, from another task or a callback inside `perform()`, or ask for
+        them. One exception: a call that stores an index into options a runtime setter can replace checks that
+        index before `perform()` applies it.
     *   **Member layout:** order fields so the compiler adds no padding (usually largest first), store small codes
         as `uint8_t`, declare `enum class X : uint8_t`, and pack flags into one byte.
     *   **Work out constants in Python:** math that only depends on the configuration (register bytes, scale
@@ -352,6 +364,16 @@ file does, and it is the authority when they disagree. The most useful starting 
     CI). Hub entities go in platform files (`sensor.py`, ...) that take the hub's id, not under the hub's own
     key. File layout, metadata, the `to_code` pattern, `sub_sensors` and the other codegen helpers are in the
     `component-codegen` skill.
+
+*   **Another component's configuration:** never read another component's keys from `fv.full_config` or
+    `CORE.config` (`full_config[CONF_LOGGER].get(CONF_HARDWARE_UART)`); that copies its schema, defaults and
+    meaning into your code, which breaks silently when they change. Ask the owning component instead, or add a
+    helper to it: in final validation `logger.serial_hardware_uart()` and `logger.configured_hardware_uart()`, in
+    `to_code` `network.configured_interfaces()` and `debug_scheduler_enabled()` (`esphome.core.config`). A
+    hardware resource is claimed through its owner, whose check fails the build on a conflict:
+    `use_timer1()` (one user of the ESP8266 timer 1), `zephyr_claim_cdc_acm()` (one user per port, except a
+    write-only user on a port that allows it); `socket.consume_sockets()` adds up a count instead. Reading your
+    own hub's config is fine: `fv.get_declaring_config(id)` and `fv.platform_entries(...)`.
 
 *   **Automations (Triggers, Actions, Conditions):** prefer `build_callback_automation()` over a `Trigger`
     class, and `register_apply_action` / `register_apply_condition` over a C++ class that only forwards to its
