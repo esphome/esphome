@@ -2313,29 +2313,24 @@ void APIConnection::on_execute_service_request(const ExecuteServiceRequest &msg)
   // waits) complete first.
 }
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-void APIConnection::send_execute_service_response(uint32_t call_id, bool success, StringRef error_message) {
-  ExecuteServiceResponse resp;
-  resp.call_id = call_id;
-  resp.success = success;
-  resp.error_message = error_message;
-  if (!this->send_message(resp)) {
-    API_LOG_MSG_DROPPED(TAG, "Action response");
-  }
-}
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 void APIConnection::send_execute_service_response(uint32_t call_id, bool success, StringRef error_message,
                                                   const uint8_t *response_data, size_t response_data_len) {
+#else
+void APIConnection::send_execute_service_response(uint32_t call_id, bool success, StringRef error_message) {
+#endif
   ExecuteServiceResponse resp;
   resp.call_id = call_id;
   resp.success = success;
   resp.error_message = error_message;
+#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   resp.response_data = response_data;
   resp.response_data_len = response_data_len;
+#endif
   if (!this->send_message(resp)) {
     API_LOG_MSG_DROPPED(TAG, "Action response");
   }
 }
-#endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 #endif
 
@@ -2362,15 +2357,12 @@ void APIConnection::send_time_request() {
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
 void APIConnection::on_homeassistant_action_response(const HomeassistantActionResponse &msg) {
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  if (msg.response_data_len > 0) {
-    this->parent_->handle_action_response(msg.call_id, msg.success, msg.error_message, msg.response_data,
-                                          msg.response_data_len);
-  } else
+  this->parent_->handle_action_response(msg.call_id, msg.success, msg.error_message, msg.response_data,
+                                        msg.response_data_len);
+#else
+  this->parent_->handle_action_response(msg.call_id, msg.success, msg.error_message);
 #endif
-  {
-    this->parent_->handle_action_response(msg.call_id, msg.success, msg.error_message);
-  }
-};
+}
 #endif
 #ifdef USE_API_NOISE
 bool APIConnection::send_noise_encryption_set_key_response_(const NoiseEncryptionSetKeyRequest &msg) {

@@ -164,10 +164,11 @@ class APIServer final : public Component
   // Action response handling
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
   void register_action_response_callback(uint32_t call_id, ActionResponseCallback callback);
-  void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,
-                              size_t response_data_len);
+  void handle_action_response(uint32_t call_id, bool success, StringRef error_message,
+                              const uint8_t *response_data = nullptr, size_t response_data_len = 0);
+#else
+  void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 #endif  // USE_API_HOMEASSISTANT_SERVICES
@@ -186,10 +187,9 @@ class APIServer final : public Component
   void unregister_active_action_call(uint32_t action_call_id);
   void unregister_active_action_calls_for_connection(APIConnection *conn);
   // Send response for a specific action call (uses action_call_id, sends client_call_id in response)
-  void send_action_response(uint32_t action_call_id, bool success, StringRef error_message);
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
-                            const uint8_t *response_data, size_t response_data_len);
+                            const uint8_t *response_data = nullptr, size_t response_data_len = 0);
   /// Send a response whose data `build` writes into a JSON root; with `with_data` false (an optional response the
   /// client did not ask for), only the status. api.respond passes its data: lambda; the template only forwards it
   /// to one shared out-of-line body.
@@ -201,6 +201,8 @@ class APIServer final : public Component
         [](void *ctx, JsonObject root) { (*static_cast<std::remove_reference_t<F> *>(ctx))(root); },
         const_cast<void *>(static_cast<const void *>(std::addressof(build))), with_data);
   }
+#else
+  void send_action_response(uint32_t action_call_id, bool success, StringRef error_message);
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 #endif
