@@ -3,6 +3,7 @@
 #include <array>
 #include <vector>
 
+#include "esphome/core/alloc_helpers.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::testing {
@@ -37,6 +38,17 @@ TEST(ByteView, ComparesWithVector) {
   EXPECT_FALSE(view == (std::vector<uint8_t>{1, 2}));
   EXPECT_FALSE(view == (std::vector<uint8_t>{1, 2, 4}));
   EXPECT_TRUE(ByteView() == std::vector<uint8_t>{});
+}
+
+TEST(ByteView, FormatsAsHex) {
+  const std::array<uint8_t, 2> buffer{0xAB, 0x01};
+  const ByteView view(buffer.data(), buffer.size());
+  char hex[format_hex_size(2)];
+  EXPECT_STREQ(format_hex_to(hex, view), "ab01");
+  char pretty[format_hex_pretty_size(2)];
+  EXPECT_STREQ(format_hex_pretty_to(pretty, view), "AB:01");
+  EXPECT_EQ(format_hex(view), "ab01");                      // NOLINT
+  EXPECT_EQ(format_hex_pretty(view, ':', false), "AB:01");  // NOLINT
 }
 
 }  // namespace esphome::testing
