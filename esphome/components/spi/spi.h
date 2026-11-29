@@ -4,6 +4,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -525,36 +526,57 @@ class SPIDevice : public SPIClient {
 
   template<size_t N> void transfer_array(std::array<uint8_t, N> &data) { this->transfer_array(data.data(), N); }
 
-  /// Register access in one transaction. The address byte is sent as given, so the caller sets the chip's read or
-  /// write flag, e.g. `reg | 0x80` for a read on most sensors or for a write on Semtech radios.
-  uint8_t read_register(uint8_t address) {
+  /// Register access in one chip-select window. The header is sent as given, so the caller sets the chip's read or
+  /// write flag (`reg | 0x80` reads on most sensors and writes on Semtech radios). It is the address byte, or a
+  /// command and an address (e.g. `{INSTRUCTION_READ, reg}` or a 16-bit address). Call these from one wrapper per
+  /// access type in a driver. Single-register access is one bus transaction.
+  template<size_t N> uint8_t read_register(const uint8_t (&header)[N]) {
+    uint8_t buf[N + 1]{};
+    std::copy_n(header, N, buf);
     this->enable();
-    this->write_byte(address);
-    uint8_t value = this->read_byte();
+    this->transfer_array(buf, N + 1);
     this->disable();
-    return value;
+    return buf[N];
+  }
+  uint8_t read_register(uint8_t address) {
+    const uint8_t header[]{address};
+    return this->read_register(header);
   }
 
-  void read_registers(uint8_t address, uint8_t *data, size_t length) {
+  template<size_t N> void read_registers(const uint8_t (&header)[N], uint8_t *data, size_t length) {
     this->enable();
-    this->write_byte(address);
+    this->write_array(header, N);
     this->read_array(data, length);
     this->disable();
   }
-
-  void write_register(uint8_t address, uint8_t value) {
-    this->enable();
-    this->write_byte(address);
-    this->write_byte(value);
-    this->disable();
+  void read_registers(uint8_t address, uint8_t *data, size_t length) {
+    const uint8_t header[]{address};
+    this->read_registers(header, data, length);
   }
 
-  /// Burst write: chips that auto-increment store the bytes in consecutive registers.
-  void write_registers(uint8_t address, const uint8_t *data, size_t length) {
+  template<size_t N> void write_register(const uint8_t (&header)[N], uint8_t value) {
+    uint8_t buf[N + 1];
+    std::copy_n(header, N, buf);
+    buf[N] = value;
     this->enable();
-    this->write_byte(address);
+    this->write_array(buf, N + 1);
+    this->disable();
+  }
+  void write_register(uint8_t address, uint8_t value) {
+    const uint8_t header[]{address};
+    this->write_register(header, value);
+  }
+
+  /// Burst write, unlike I2C's table form: chips that auto-increment store the bytes in consecutive registers.
+  template<size_t N> void write_registers(const uint8_t (&header)[N], const uint8_t *data, size_t length) {
+    this->enable();
+    this->write_array(header, N);
     this->write_array(data, length);
     this->disable();
+  }
+  void write_registers(uint8_t address, const uint8_t *data, size_t length) {
+    const uint8_t header[]{address};
+    this->write_registers(header, data, length);
   }
 };
 
