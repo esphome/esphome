@@ -24,13 +24,19 @@ namespace esphome::mqtt {
 
 #if !defined(USE_MQTT_IDF_ENQUEUE)
 namespace {
-/// Takes esp-mqtt's client lock only if it is free. esp-mqtt's task holds it across its own blocking writes
-/// (outbox resend, ping); it is recursive, so the esp-mqtt call made under it takes it again without blocking.
+/// Takes esp-mqtt's client lock if it frees up within a short wait. esp-mqtt's task takes it briefly on every
+/// pass, but also holds it across its own blocking writes (outbox resend, ping) for up to the 10 s network
+/// timeout. Once a wait times out (busy), later attempts do not wait until one gets the lock. The lock is
+/// recursive, so the esp-mqtt call made under it takes it again without blocking.
 class ApiTryLock {
  public:
 #ifdef USE_MQTT_IDF_API_LOCK
-  explicit ApiTryLock(esp_mqtt_client_handle_t client)
-      : lock_(esphome_mqtt_api_lock(client)), held_(xSemaphoreTakeRecursive(this->lock_, 0) == pdTRUE) {}
+  static constexpr TickType_t WAIT_TICKS = pdMS_TO_TICKS(20);
+  ApiTryLock(esp_mqtt_client_handle_t client, bool &busy)
+      : lock_(esphome_mqtt_api_lock(client)),
+        held_(xSemaphoreTakeRecursive(this->lock_, busy ? 0 : WAIT_TICKS) == pdTRUE) {
+    busy = !this->held_;
+  }
   ~ApiTryLock() {
     if (this->held_)
       xSemaphoreGiveRecursive(this->lock_);
@@ -42,7 +48,7 @@ class ApiTryLock {
   bool held_;
 #else
   // Without esp-mqtt's private headers the call waits for the lock as before
-  explicit ApiTryLock(esp_mqtt_client_handle_t client) {}
+  ApiTryLock(esp_mqtt_client_handle_t /*client*/, bool & /*busy*/) {}
   bool held() const { return true; }
 #endif
 };
@@ -389,7 +395,7 @@ bool MQTTBackendESP32::publish_tracked(const MQTTMessage &message) {
 MQTTPublishResult MQTTBackendESP32::publish_result(const char *topic, const char *payload, size_t length, uint8_t qos,
                                                    bool retain) {
   // With the lock held, esp-mqtt's task cannot fill the buffer before the write
-  ApiTryLock lock(this->handler_.get());
+  ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
   if (!lock.held() || !this->can_publish())
     return MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY;
   return esp_mqtt_client_publish(this->handler_.get(), topic, payload, length, qos, retain) != -1
@@ -398,16 +404,17 @@ MQTTPublishResult MQTTBackendESP32::publish_result(const char *topic, const char
 }
 
 bool MQTTBackendESP32::send_subscribe_(const char *topic, uint8_t qos) {
-  ApiTryLock lock(this->handler_.get());
+  ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
   return lock.held() && this->can_publish() && esp_mqtt_client_subscribe(this->handler_.get(), topic, qos) != -1;
 }
 
-bool MQTTBackendESP32::send_unsubscribe_(const char *topic) {
-  ApiTryLock lock(this->handler_.get());
-  return lock.held() && this->can_publish() && esp_mqtt_client_unsubscribe(this->handler_.get(), topic) != -1;
-}
-
 bool MQTTBackendESP32::can_publish() const {
+  // While esp-mqtt's task holds its lock, report busy so callers do not build payloads only to drop them
+  if (this->api_lock_busy_) {
+    ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
+    if (!lock.held())
+      return false;
+  }
   // Read on the main loop; a closed or reused socket only gives a stale hint for one call.
   // Without a socket it sends as before: esp-mqtt then skips the write unless connected.
   ::lwip_sock *sock = this->socket_.load(std::memory_order_acquire);

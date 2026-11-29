@@ -235,7 +235,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_UNSUBSCRIBE, topic);
 #else
-    return this->send_unsubscribe_(topic);
+    // Waits for esp-mqtt's lock: rare, and a skipped UNSUBSCRIBE would be lost
+    return esp_mqtt_client_unsubscribe(this->handler_.get(), topic) != -1;
 #endif
   }
 
@@ -282,9 +283,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
   bool initialize_();
 #if !defined(USE_MQTT_IDF_ENQUEUE)
   ::lwip_sock *find_socket_() const;
-  // Sent only when esp-mqtt's lock is free and the send buffer has room, so the main loop never blocks
+  // Sent only when esp-mqtt's lock frees up within a short wait and the send buffer has room
   bool send_subscribe_(const char *topic, uint8_t qos);
-  bool send_unsubscribe_(const char *topic);
 #endif
   void mqtt_event_handler_(const Event &event);
   void handle_disconnected_();
@@ -307,6 +307,10 @@ class MQTTBackendESP32 final : public MQTTBackend {
 
   bool is_connected_{false};
   bool is_initialized_{false};
+#if !defined(USE_MQTT_IDF_ENQUEUE)
+  // A wait for esp-mqtt's lock timed out; later attempts do not wait until it is taken again
+  mutable bool api_lock_busy_{false};
+#endif
 #if defined(USE_MQTT_IDF_ENQUEUE)
   // Queued SUBSCRIBEs the task could not send
   std::atomic<uint16_t> subscribes_lost_{0};
