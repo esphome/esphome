@@ -151,11 +151,8 @@ bool MQTTComponent::publish(const std::string &topic, const char *payload, size_
 bool MQTTComponent::publish(const char *topic, const char *payload, size_t payload_length) {
   if (topic[0] == '\0')
     return false;
-  if (global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_))
-    return true;
-  // The client skips a busy link before sending, or it filled during the send
-  this->defer_if_busy_();
-  return false;
+  return this->sent_or_defer_(
+      global_mqtt_client->publish_result(topic, payload, payload_length, this->qos_, this->retain_));
 }
 
 bool MQTTComponent::publish(const char *topic, const char *payload) {
@@ -189,12 +186,10 @@ bool MQTTComponent::publish_json(const char *topic, json::JsonBuildRef f) {
   if (topic[0] == '\0')
     return false;
   // Checked first so the JSON is not built only to be dropped
-  if (this->defer_if_busy_())
-    return false;
-  if (global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_))
-    return true;
-  this->defer_if_busy_();
-  return false;
+  if (!global_mqtt_client->can_publish())
+    return this->sent_or_defer_(MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY);
+  auto message = json::build_json(f);
+  return this->publish(topic, message.c_str(), message.size());
 }
 
 bool MQTTComponent::send_discovery_() {
@@ -394,7 +389,8 @@ void MQTTComponent::call_setup() {
       this->schedule_resend_state();
     }
   }
-  if (!this->send_initial_state()) {
+  // A busy skip already queued a state-only resend, which must not bring discovery back
+  if (!this->send_initial_state() && !this->resend_state_) {
     this->schedule_resend_state();
   }
 }
@@ -413,16 +409,14 @@ void MQTTComponent::process_resend() {
   }
   if (this->resend_state_) {
     this->resend_state_ = false;
-    if (!this->send_initial_state() && full)
+    if (!this->send_initial_state() && full && !this->resend_state_)
       this->schedule_resend_state();
   }
 }
-bool MQTTComponent::defer_if_busy_() {
-  if (global_mqtt_client->can_publish())
-    return false;
-  // Sent again with the current state once the link can take it
-  this->resend_state_ = true;
-  return true;
+bool MQTTComponent::sent_or_defer_(MQTTPublishResult result) {
+  if (result == MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY)
+    this->resend_state_ = true;
+  return result == MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
 }
 void MQTTComponent::schedule_resend_state() {
   this->resend_discovery_ = true;

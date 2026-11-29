@@ -154,6 +154,13 @@ enum MQTTClientState {
 
 class MQTTComponent;
 
+/// Result of MQTTClientComponent::publish_result(); a busy link is told apart so the state can be resent.
+enum class MQTTPublishResult : uint8_t {
+  MQTT_PUBLISH_RESULT_SENT,
+  MQTT_PUBLISH_RESULT_BUSY,
+  MQTT_PUBLISH_RESULT_FAILED,
+};
+
 class MQTTClientComponent final : public Component {
  public:
   MQTTClientComponent();
@@ -309,6 +316,9 @@ class MQTTClientComponent final : public Component {
 
   /// Publish directly without creating MQTTMessage (avoids heap allocation for topic)
   bool publish(const char *topic, const char *payload, size_t payload_length, uint8_t qos = 0, bool retain = false);
+  /// publish(), telling a link too busy to send without blocking apart from a failure.
+  MQTTPublishResult publish_result(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
+                                   bool retain);
 
   /** Construct and send a JSON MQTT message.
    *

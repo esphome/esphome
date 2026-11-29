@@ -798,18 +798,26 @@ bool MQTTClientComponent::publish(const MQTTMessage &message) {
 }
 bool MQTTClientComponent::publish(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
                                   bool retain) {
+  return this->publish_result(topic, payload, payload_length, qos, retain) ==
+         MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
+}
+MQTTPublishResult MQTTClientComponent::publish_result(const char *topic, const char *payload, size_t payload_length,
+                                                      uint8_t qos, bool retain) {
   if (!this->is_connected()) {
-    return false;
+    return MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
   }
   // A busy link is skipped before the retry and warning below
   if (!this->mqtt_backend_.can_publish())
-    return false;
+    return MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY;
   size_t topic_len = strlen(topic);
   bool logging_topic = (topic_len == this->log_message_.topic.size()) &&
                        (memcmp(this->log_message_.topic.c_str(), topic, topic_len) == 0);
   bool ret = this->mqtt_backend_.publish(topic, payload, payload_length, qos, retain);
   delay(0);
   if (!ret && !logging_topic && this->is_connected()) {
+    // The first attempt may have filled the link, and a send on a full link blocks
+    if (!this->mqtt_backend_.can_publish())
+      return MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY;
     delay(0);
     ret = this->mqtt_backend_.publish(topic, payload, payload_length, qos, retain);
     delay(0);
@@ -824,7 +832,7 @@ bool MQTTClientComponent::publish(const char *topic, const char *payload, size_t
       this->status_momentary_warning(1000);
     }
   }
-  return ret != 0;
+  return ret ? MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT : MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
 }
 
 bool MQTTClientComponent::publish_json(const char *topic, json::JsonBuildRef f, uint8_t qos, bool retain) {

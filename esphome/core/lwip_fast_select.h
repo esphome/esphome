@@ -49,7 +49,9 @@ static inline bool esphome_lwip_socket_has_data(struct lwip_sock *sock) {
 
 /// Check if a cached LwIP socket can take more data (sendevent, the test lwip_select() uses).
 /// sendevent is a level lwIP re-sets on each ACK, so polling needs no notification; same caller
-/// rules as esphome_lwip_socket_has_data().
+/// rules as esphome_lwip_socket_has_data(). The socket may belong to another task (esp-mqtt's): the
+/// slot is in lwIP's static table, so a read after that task closed it is safe but only a hint, and
+/// a reused slot can report writable once, costing at most one send that blocks.
 static inline bool esphome_lwip_socket_writable(struct lwip_sock *sock) {
 #ifdef ESPHOME_THREAD_MULTI_ATOMICS
   return *(uint16_t *) ((char *) sock + (int) ESPHOME_LWIP_SOCK_SENDEVENT_OFFSET) != 0;
