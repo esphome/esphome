@@ -7,10 +7,11 @@
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
 #include "bluetooth_connection.h"
 #include "bluetooth_connection_hub.h"
-#include "relaxed_conn_params.h"
 
 #include "esphome/components/bluetooth_proxy/bluetooth_proxy.h"
 #endif
+
+#include "relaxed_conn_params.h"
 
 #include "esphome/components/ble_device_base/ble_client_state.h"
 #include "esphome/core/hal.h"
@@ -174,7 +175,7 @@ void BluedroidGattClient::tracker_connect_() {
 #endif
     // Fast params for the discovery phase; stepped down at SEARCH_CMPL. A
     // peripheral that never answered FAST opens with MEDIUM instead.
-    if (relaxed_conn_params.contains(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
+    if (relaxed_conn_params.use_relaxed(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
       ESP_LOGD(TAG, "[%d] Opening with MEDIUM parameters", this->connection_index_);
     } else {
       min_interval = FAST_MIN_CONN_INTERVAL;
@@ -222,8 +223,18 @@ int BluedroidGattClient::gatt_disconnect() {
     }
     return 0;
   }
+  if (st == ClientState::CONNECTED)
+    this->discovery_ended_early_();
   this->unconditional_disconnect_();
   return 0;
+}
+
+void BluedroidGattClient::discovery_ended_early_() {
+  // A link that cannot finish discovery at MEDIUM, closed from either end, goes back to FAST
+  if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE &&
+      relaxed_conn_params.remove(esp32_ble::ble_addr_to_uint64(this->remote_bda_))) {
+    ESP_LOGW(TAG, "[%d] Discovery ended early at MEDIUM, back to FAST", this->connection_index_);
+  }
 }
 
 void BluedroidGattClient::cancel_pending_open_() {
@@ -650,6 +661,8 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
   }
   this->set_state(ClientState::CONNECTED);
   ESP_LOGI(TAG, "[%d] Connection open", this->connection_index_);
+  if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE)
+    relaxed_conn_params.fast_connected(esp32_ble::ble_addr_to_uint64(this->remote_bda_));
   if (this->connection_type_ == ConnectionType::V3_WITH_CACHE) {
     this->set_state(ClientState::ESTABLISHED);
     // No discovery phase: report immediately with the default MTU. The
@@ -687,13 +700,18 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
   if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
     uint64_t address = esp32_ble::ble_addr_to_uint64(this->remote_bda_);
     if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH) {
-      if (relaxed_conn_params.establish_failed(address)) {
-        ESP_LOGW(TAG, "[%d] Link not established at FAST, next attempt uses MEDIUM", this->connection_index_);
-      } else {
-        ESP_LOGW(TAG, "[%d] Link not established at MEDIUM either, back to FAST", this->connection_index_);
+      switch (relaxed_conn_params.establish_failed(address)) {
+        case RelaxedStep::RELAXED_STEP_STRIKE:
+          break;
+        case RelaxedStep::RELAXED_STEP_RELAXED:
+          ESP_LOGW(TAG, "[%d] Link not established at FAST twice, next attempt uses MEDIUM", this->connection_index_);
+          break;
+        case RelaxedStep::RELAXED_STEP_CLEARED:
+          ESP_LOGW(TAG, "[%d] Link not established at MEDIUM either, back to FAST", this->connection_index_);
+          break;
       }
-    } else if (this->state() == ClientState::CONNECTED && relaxed_conn_params.remove(address)) {
-      ESP_LOGW(TAG, "[%d] Dropped during discovery at MEDIUM, back to FAST", this->connection_index_);
+    } else if (this->state() == ClientState::CONNECTED) {
+      this->discovery_ended_early_();
     }
   }
   if (this->state() == ClientState::IDLE) {

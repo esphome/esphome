@@ -100,6 +100,7 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   int handle_search_cmpl_(esp_gatt_status_t status);
   void deliver_pending_search_();
   void unconditional_disconnect_();
+  void discovery_ended_early_();
   void cancel_pending_open_();
   void set_idle_();
   void set_disconnecting_();
