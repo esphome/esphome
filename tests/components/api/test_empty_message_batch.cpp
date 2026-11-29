@@ -18,23 +18,27 @@
 
 namespace esphome::api::testing {
 
-// Batches the three empty control messages and returns the {type, payload size} of each plaintext frame sent
+// Batches the three empty control messages and stores the {type, payload size} of each plaintext frame sent
 class EmptyMessageBatchTest : public ::testing::TestWithParam<std::vector<uint16_t>> {
  protected:
-  std::vector<std::pair<uint16_t, size_t>> send_batch_(const std::vector<uint16_t> &types) {
+  // void so the setup checks can ASSERT: a failed connect would otherwise block in accept()
+  void send_batch_(const std::vector<uint16_t> &types, std::vector<std::pair<uint16_t, size_t>> &frames) {
     APIServer server;
     // Loopback TCP, as the frame helper sets TCP options on its socket
     int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GE(listen_fd, 0);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t len = sizeof(addr);
-    EXPECT_EQ(::bind(listen_fd, reinterpret_cast<sockaddr *>(&addr), len), 0);
-    EXPECT_EQ(::listen(listen_fd, 1), 0);
-    EXPECT_EQ(::getsockname(listen_fd, reinterpret_cast<sockaddr *>(&addr), &len), 0);
+    ASSERT_EQ(::bind(listen_fd, reinterpret_cast<sockaddr *>(&addr), len), 0);
+    ASSERT_EQ(::listen(listen_fd, 1), 0);
+    ASSERT_EQ(::getsockname(listen_fd, reinterpret_cast<sockaddr *>(&addr), &len), 0);
     int fds[2] = {-1, ::socket(AF_INET, SOCK_STREAM, 0)};
-    EXPECT_EQ(::connect(fds[1], reinterpret_cast<sockaddr *>(&addr), len), 0);
+    ASSERT_GE(fds[1], 0);
+    ASSERT_EQ(::connect(fds[1], reinterpret_cast<sockaddr *>(&addr), len), 0);
     fds[0] = ::accept(listen_fd, nullptr, nullptr);
+    ASSERT_GE(fds[0], 0);
     ::close(listen_fd);
     APIConnection conn(std::make_unique<socket::Socket>(fds[0]), &server);
     conn.start();
@@ -54,13 +58,11 @@ class EmptyMessageBatchTest : public ::testing::TestWithParam<std::vector<uint16
     }
     ::close(fds[1]);
     global_api_server = nullptr;
-    std::vector<std::pair<uint16_t, size_t>> frames;
     // Each frame is a zero byte, the payload size and the type; all fit in one byte here
     for (ssize_t i = 0; i + 3 <= got; i += 3 + buf[i + 1]) {
       EXPECT_EQ(buf[i], 0);
       frames.emplace_back(buf[i + 2], buf[i + 1]);
     }
-    return frames;
   }
 };
 
@@ -68,7 +70,9 @@ TEST_P(EmptyMessageBatchTest, EachFrameKeepsItsTypeWithAnEmptyPayload) {
   std::vector<std::pair<uint16_t, size_t>> expected;
   for (uint16_t type : GetParam())
     expected.emplace_back(type, 0);
-  EXPECT_EQ(this->send_batch_(GetParam()), expected);
+  std::vector<std::pair<uint16_t, size_t>> frames;
+  this->send_batch_(GetParam(), frames);
+  EXPECT_EQ(frames, expected);
 }
 
 // One item takes the single message path, several the multi message path
