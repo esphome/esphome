@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA
+from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA, _pdo_build_flag
 from esphome.config import read_config
 import esphome.config_validation as cv
 from esphome.core import CORE, EsphomeError
@@ -41,10 +41,14 @@ def test_codegen(
         assert f"canopen_node->{callback}(" in main_cpp
     defines = {define.name for define in CORE.defines}
     assert {"USE_CANOPEN_HEARTBEAT", "USE_CANOPEN_EMCY"} <= defines
+    # no component declares OD handlers: the code linking them isn't compiled
+    assert "USE_CANOPEN_OD_HANDLERS" not in defines
     assert "canopen_node->set_response_timeout(500);" in main_cpp
     # identity: unset fields are 0; device name / software version keep their C++ defaults
     assert "canopen_node->set_identity(0x12345678, 0x2A, 0x00, 0x00);" in main_cpp
     assert 'canopen_node->set_hardware_version("rev B");' in main_cpp
+    # 0x1009 is counted only with a hardware_version
+    assert "static canopen::OdTable<7, 1, 3, 12, 0> " in main_cpp
     assert "set_device_name(" not in main_cpp
     assert "set_software_version(" not in main_cpp
     # sdo_write: a negative value is passed as is, write_sdo() masks it to `size` bytes; no on_success: nullptr
@@ -55,6 +59,24 @@ def test_codegen(
     # canopen.nmt: no action class, a static function calling the hub
     assert (
         "canopen_node->send_nmt(1, canopen::NMTCommand::NMT_COMMAND_PRE_OPERATIONAL);"
+        in main_cpp
+    )
+
+
+# the hub's own entries for own_od.yaml (a hardware version, a monitored node, the SDO client, 1 RPDO + 1 TPDO with
+# storage); the same numbers as OWN_* in tests/components/canopen/od_test.cpp, whose table they must fill exactly
+OWN_VARS, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS = 7, 5, 5, 21
+
+
+def test_own_od_matches_gtest(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Codegen sizes the hub's own entries as the HubOwnEntriesFillTheTable gtest found them."""
+    main_cpp = generate_main(component_config_path("own_od.yaml"))
+    # plus the profile's request_od(): a record of 2 subs and a handler
+    assert (
+        f"static canopen::OdTable<{OWN_VARS}, {OWN_ARRAYS}, {OWN_RECORDS + 1}, {OWN_RECORD_SUBS + 2}, 1> "
         in main_cpp
     )
 
@@ -159,11 +181,72 @@ def test_register_node(
     assert {
         "USE_CANOPEN_SDO_CLIENT",
         "USE_CANOPEN_NMT_MASTER",
+        "USE_CANOPEN_PDO",
         "USE_CANOPEN_EMCY",  # on_node_emcy()
+        "USE_CANOPEN_OD_HANDLERS",  # request_od(handlers=1)
     } <= _defines()
     assert "-DCO_CONFIG_SDO_CLI=0x0B" in CORE.build_flags
     assert "-DCO_CONFIG_FIFO=0x01" in CORE.build_flags
     assert "-DCO_CONFIG_NMT=0x03" in CORE.build_flags
+    assert "-DCO_CONFIG_PDO=0x402F" in CORE.build_flags
+    # COB-IDs as configured (no predefined IDs that add the node id)
+    assert "-DCO_RPDO_DEFAULT_CANID_COUNT=0" in CORE.build_flags
+    assert "-DCO_TPDO_DEFAULT_CANID_COUNT=0" in CORE.build_flags
+    # request_pdos(): one table per hub of the most PDOs any profile asked for, RPDOs first
+    assert (
+        "static canopen::PdoParams canopen__canopen_node_buffer__pstorage[4];"
+        in main_cpp
+    )
+    assert (
+        "canopen_node->set_pdo_table(canopen__canopen_node_buffer__pstorage, 1, 3);"
+        in main_cpp
+    )
+    # the OD table: the hub's own entries (node, device information, 0x1016, 0x1280, 4 PDO records and mapping
+    # arrays), plus the profiles' request_od() (a record of 2 subs and a handler each)
+    od_table = "static canopen::OdTable<6, 5, 9, 35, 2> canopen__canopen_node_buffer_2__pstorage[1];"
+    assert od_table in main_cpp
+    # both set right after the hub is constructed: components may add entries and configure PDOs from codegen
+    tables = main_cpp.index(
+        "canopen_node->get_od().set_table(canopen__canopen_node_buffer_2__pstorage);"
+    )
+    assert (
+        main_cpp.index("new(canopen_node) canopen::CANopenComponent(")
+        < main_cpp.index("canopen_node->set_pdo_table(")
+        < tables
+        < main_cpp.index("new(drive) fake_canopen_profile::FakeProfile(")
+    )
+
+
+@pytest.mark.parametrize(
+    ("rpdos", "tpdos", "flag"),
+    [
+        (False, False, "0x4020"),
+        (True, False, "0x4025"),
+        (False, True, "0x402A"),
+        (True, True, "0x402F"),
+    ],
+)
+def test_pdo_build_flag(rpdos: bool, tpdos: bool, flag: str) -> None:
+    """CANopenNode's RPDO / TPDO code (enable and timers) is compiled only for the directions some hub uses."""
+    assert _pdo_build_flag(rpdos, tpdos) == f"-DCO_CONFIG_PDO={flag}"
+
+
+@pytest.mark.parametrize(
+    ("yaml", "storage"), [("profile.yaml", False), ("profile_pdo_storage.yaml", True)]
+)
+def test_pdo_storage_only_when_asked(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    yaml: str,
+    storage: bool,
+) -> None:
+    """0x1010 / 0x1011 (CANopenNode's CO_storage) are built only for request_pdos(storage=True)."""
+    main_cpp = generate_main(component_config_path(yaml))
+    assert "USE_CANOPEN_PDO" in _defines()
+    assert ("USE_CANOPEN_PDO_STORAGE" in _defines()) == storage
+    assert ("-DCO_CONFIG_STORAGE=0x01" in CORE.build_flags) == storage
+    # each hub's stored parameters are its own
+    assert ("canopen_node->set_pdo_storage_key(" in main_cpp) == storage
 
 
 @pytest.mark.parametrize(
@@ -283,6 +366,9 @@ def test_client_only_codegen(
         "set_start_operational(",
     ):
         assert setter not in main_cpp
+    # its OD is 0x1280 alone, and it has no PDOs
+    assert "static canopen::OdTable<0, 0, 1, 4, 0> " in main_cpp
+    assert "set_pdo_table(" not in main_cpp
     assert "USE_CANOPEN_SDO_CLIENT" in _defines()
     # no own node id: no local transfers
     assert "-DCO_CONFIG_SDO_CLI=0x03" in CORE.build_flags

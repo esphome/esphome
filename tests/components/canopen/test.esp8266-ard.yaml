@@ -6,6 +6,8 @@ substitutions:
 packages:
   spi: !include ../../test_build_components/common/spi/esp8266-ard.yaml
   canopen: !include common.yaml
+  # PDOs without the parameter storage (rp2040-ard: no PDOs)
+  canopen_pdo: !include ../../test_build_components/common/canopen_pdo/pdo.yaml
 
 canbus:
   - platform: mcp2515

@@ -61,6 +61,12 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_NODE_MONITOR
     this->add_node_monitor_od_();
 #endif
+#ifdef USE_CANOPEN_PDO
+#ifdef USE_CANOPEN_PDO_STORAGE
+    this->add_pdo_storage_od_();
+#endif
+    this->add_pdo_od_();
+#endif
   }
 #endif
 #ifdef USE_CANOPEN_SDO_CLIENT
@@ -70,6 +76,12 @@ void CANopenComponent::setup() {
     this->fail_setup_(LOG_STR("invalid object dictionary"));
     return;
   }
+#ifdef USE_CANOPEN_PDO
+  if (this->pdo_not_reserved_) {
+    this->fail_setup_(LOG_STR("PDO not reserved"));
+    return;
+  }
+#endif
 #ifdef USE_CANOPEN_NODE
   if (node) {
     cfg.CNT_NMT = 1;
@@ -81,6 +93,9 @@ void CANopenComponent::setup() {
     this->config_device_info_(cfg);
 #ifdef USE_CANOPEN_NODE_MONITOR
     this->config_node_monitor_(cfg);
+#endif
+#ifdef USE_CANOPEN_PDO
+    this->config_pdo_(cfg);
 #endif
   }
 #endif
@@ -102,6 +117,12 @@ void CANopenComponent::setup() {
   }
 #ifdef USE_CANOPEN_NODE
   if (node) {
+#ifdef USE_CANOPEN_PDO_STORAGE
+    if (!this->init_pdo_storage_()) {
+      this->fail_setup_(LOG_STR("PDO storage init failed"));
+      return;
+    }
+#endif
     uint32_t err_info = 0;
     uint16_t nmt_control = this->start_operational_ ? CO_NMT_STARTUP_TO_OPERATIONAL : 0;
     err = CO_CANopenInit(this->co_, nullptr, nullptr, od.od(), nullptr, nmt_control, 500 /* first HB, ms */, 1000, 0,
@@ -111,6 +132,12 @@ void CANopenComponent::setup() {
       this->fail_setup_(LOG_STR("CO_CANopenInit failed"));
       return;
     }
+#ifdef USE_CANOPEN_PDO
+    if (!this->init_pdo_()) {
+      this->fail_setup_(LOG_STR("PDO init failed"));
+      return;
+    }
+#endif
 #ifdef USE_CANOPEN_NODE_MONITOR
     this->init_node_monitor_();
 #endif
@@ -163,6 +190,10 @@ void CANopenComponent::dump_config() {
                 this->node_id_, this->hb_producer_ms_,
                 this->start_operational_ ? LOG_STR_LITERAL("operational") : LOG_STR_LITERAL("pre-operational"));
   this->dump_device_info_config_();
+  this->od_.dump_usage(TAG);
+#ifdef USE_CANOPEN_PDO
+  ESP_LOGCONFIG(TAG, "  PDOs reserved: %u RPDO, %u TPDO", this->rpdo_count_, this->tpdo_count_);
+#endif
 #ifdef USE_CANOPEN_SDO_CLIENT
   ESP_LOGCONFIG(TAG, "  SDO client: response timeout %u ms", this->response_timeout_ms_);
 #endif
@@ -252,10 +283,18 @@ void CANopenComponent::process_node_() {
     if (static_cast<int32_t>(now_ms - this->reset_deadline_ms_) >= 0)
       App.safe_reboot();
   }
+#ifdef USE_CANOPEN_PDO
+  this->process_pdo_(dt);
+#endif
   // CANopenNode's state change callback has no context pointer, so the state is compared here
   NMTState state = to_nmt_state(CO_NMT_getInternalState(this->co_->NMT));
   if (state != this->nmt_state_) {
     this->nmt_state_ = state;
+#ifdef USE_CANOPEN_PDO
+    // PDOs only in OPERATIONAL: a TPDO the controller refused would otherwise go out with the next flush
+    if (state != NMTState::NMT_STATE_OPERATIONAL)
+      this->discard_pending_tpdos_();
+#endif
     ESP_LOGI(TAG, "NMT state: %s", LOG_STR_ARG(nmt_state_to_string(state)));
     this->nmt_state_callback_.call(state);
   }
