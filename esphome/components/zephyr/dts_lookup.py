@@ -10,14 +10,16 @@ from .const import KEY_BOARD_DIR_CACHE, KEY_ZEPHYR
 
 def _find_board_dir(zephyr_base: Path, board: str) -> Path | None:
     """`board`'s folder: the one whose board.yml declares it, found as Zephyr's
-    list_boards.py does; None when none does. Raise ValueError when several do, or a
-    board.yml that may declare it can't be read."""
+    list_boards.py does; None when none does. Raise ValueError when several do, when
+    another board.yml extends it, which ESPHome doesn't read, or when a board.yml that
+    may declare it can't be read."""
     name = parse_board_string(board).name
     cache = CORE.data[KEY_ZEPHYR][KEY_BOARD_DIR_CACHE]
     if name in cache:
         return Path(cache[name]) if cache[name] else None
 
     found = []
+    extensions = []
     for board_yml in sorted((zephyr_base / "boards").rglob("board.yml")):
         # Only a file naming the board can declare it, so the others aren't parsed
         try:
@@ -25,12 +27,21 @@ def _find_board_dir(zephyr_base: Path, board: str) -> Path | None:
                 continue
         except (OSError, UnicodeDecodeError) as err:
             raise ValueError(f"{board_yml}: can't read it: {err}") from err
-        if any(e.get("name") == name for e in read_board_entries(board_yml)):
+        entries = read_board_entries(board_yml)
+        if any(e.get("name") == name for e in entries):
             found.append(board_yml.parent)
+        if any(e.get("extend") == name for e in entries):
+            extensions.append(board_yml)
     if len(found) > 1:
         raise ValueError(
             f"Board {name!r} is declared in several folders, which Zephyr refuses: "
             + ", ".join(map(str, found))
+        )
+    # Zephyr skips an extension of a board it doesn't have
+    if found and extensions:
+        raise ValueError(
+            f"Board {name!r} has additions in {', '.join(map(str, extensions))} "
+            f"(extend: {name}), which ESPHome doesn't read"
         )
 
     result = found[0] if found else None

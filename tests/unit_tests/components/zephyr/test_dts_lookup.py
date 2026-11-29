@@ -60,7 +60,7 @@ def test_find_board_dir_in_a_boards_list(tmp_path: Path) -> None:
     folder = tmp_path / "boards" / "acme" / "family"
     folder.mkdir(parents=True)
     (folder / "board.yml").write_text(
-        "boards:\n  - extend: my_board\n  - name: other\n  - name: my_board\n"
+        "boards:\n  - extend: other\n  - name: other\n  - name: my_board\n"
     )
     assert _find_board_dir(tmp_path, "my_board") == folder
 
@@ -96,6 +96,36 @@ def test_find_board_dir_declared_twice(tmp_path: Path) -> None:
     assert _find_board_dir(tmp_path, "my_board") == tmp_path / "boards" / "acme" / (
         "my_board"
     )
+
+
+@pytest.mark.parametrize(
+    ("where", "content"),
+    [
+        ("acme/ext", "board:\n  extend: my_board\n"),
+        # In the board's own file too
+        (
+            "acme/my_board",
+            (
+                "boards:\n  - name: my_board\n    full_name: My Board\n"
+                "    socs:\n      - name: my_soc\n  - extend: my_board\n"
+            ),
+        ),
+    ],
+)
+def test_find_board_dir_of_an_extended_board(
+    tmp_path: Path, where: str, content: str
+) -> None:
+    """Refused, as ESPHome doesn't read the extension's files."""
+    _board(tmp_path / "boards" / "acme" / "my_board")
+    (tmp_path / "boards" / where).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "boards" / where / "board.yml").write_text(content)
+    with pytest.raises(
+        ValueError,
+        match=f"^Board 'my_board' has additions in .*{where}/board.yml "
+        r"\(extend: my_board\), which ESPHome doesn't read$",
+    ):
+        _find_board_dir(tmp_path, "my_board")
+    assert CORE.data[KEY_ZEPHYR][KEY_BOARD_DIR_CACHE] == {}
 
 
 @pytest.mark.parametrize(
