@@ -29,8 +29,10 @@ inline void advance_loop_clock(uint32_t ms) {
 
 // the static host preferences, empty: a node with PDOs keeps its parameters there (enable_pdo(storage=True))
 inline void setup_test_preferences() {
+#ifdef USE_HOST  // the gtests run on host; clang-tidy also checks them for other platforms
   host::setup_preferences();
   host::host_preferences->reset();
+#endif
 }
 
 // an OD handler that overrides only od_write(): reads use the storage, writes are counted; value can be the
