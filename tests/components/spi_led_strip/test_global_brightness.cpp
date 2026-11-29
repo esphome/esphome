@@ -1,0 +1,186 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <set>
+
+#include "esphome/components/light/esp_color_correction.h"
+#include "esphome/components/spi_led_strip/spi_led_strip.h"
+
+namespace esphome::spi_led_strip::testing {
+
+namespace {
+
+using Frame = std::array<uint8_t, 4>;
+
+Frame encode(uint16_t red, uint16_t green, uint16_t blue) {
+  Frame frame{};
+  encode_global_brightness(frame.data(), red, green, blue);
+  return frame;
+}
+
+// The level the LED shows, on the 16-bit scale of the input
+double shown(const Frame &frame, size_t byte) { return (frame[0] & 0x1F) / 31.0 * frame[byte] * 257.0; }
+
+std::array<uint16_t, 256> build_gamma_table(double gamma) {
+  std::array<uint16_t, 256> table{};
+  for (int i = 1; i < 256; i++) {
+    double raw = std::round(std::pow(i / 255.0, gamma) * 65535.0);
+    table[i] = static_cast<uint16_t>(std::max(1.0, std::min(65535.0, raw)));
+  }
+  return table;
+}
+
+// Two LEDs between a start frame and an end frame, laid out as SpiLedStrip lays them out
+struct StripFixture {
+  explicit StripFixture(double gamma) : table(build_gamma_table(gamma)), accessor(&correction) {
+    correction.set_gamma_table(table.data());
+    buffer.fill(0xFF);
+    std::fill_n(buffer.begin(), 4, 0);
+    accessor.color_data = buffer.data() + 5;
+    accessor.effect_data = effect_data.data();
+  }
+  Frame frame(int32_t index) const {
+    Frame frame;
+    std::copy_n(buffer.begin() + 4 + index * 4, 4, frame.begin());
+    return frame;
+  }
+  std::array<uint16_t, 256> table;
+  light::ESPColorCorrection correction;
+  GlobalBrightnessColorAccessor accessor;
+  std::array<uint8_t, 2 * 4 + 8> buffer{};
+  std::array<uint8_t, 2> effect_data{};
+};
+
+}  // namespace
+
+TEST(GlobalBrightness, BlackIsAllZero) { EXPECT_EQ(encode(0, 0, 0), (Frame{0xE0, 0, 0, 0})); }
+
+TEST(GlobalBrightness, FullWhiteIsFullFrame) {
+  EXPECT_EQ(encode(65535, 65535, 65535), (Frame{0xFF, 0xFF, 0xFF, 0xFF}));
+}
+
+TEST(GlobalBrightness, ChannelOrderIsBlueGreenRed) {
+  EXPECT_EQ(encode(65535, 0, 0), (Frame{0xFF, 0, 0, 0xFF}));
+  EXPECT_EQ(encode(0, 65535, 0), (Frame{0xFF, 0, 0xFF, 0}));
+  EXPECT_EQ(encode(0, 0, 65535), (Frame{0xFF, 0xFF, 0, 0}));
+}
+
+// Where the peak needs the full global brightness, the levels are the 8-bit rounding the strip sends today
+TEST(GlobalBrightness, FullGlobalBrightnessMatchesEightBitRounding) {
+  for (uint32_t level = 0; level <= 65535; level++) {
+    const Frame frame = encode(65535, level, 0);
+    ASSERT_EQ(frame[0], 0xFF);
+    ASSERT_EQ(frame[2], (level + 128) / 257) << "level=" << level;
+  }
+}
+
+TEST(GlobalBrightness, SmallestGlobalBrightnessWithinHalfAStep) {
+  for (uint32_t peak = 1; peak <= 65535; peak++) {
+    const Frame frame = encode(peak, 0, 0);
+    const uint8_t global = frame[0] & 0x1F;
+    ASSERT_EQ(frame[0] & 0xE0, 0xE0);
+    ASSERT_GE(global, 1);
+    // A smaller global brightness could not have shown the peak within 255
+    ASSERT_GT(peak * 31, 65535 * (global - 1)) << "peak=" << peak;
+    // The shown level is the nearest step, except below the lowest step where a lit LED stays lit
+    const double step = global / 31.0 * 257.0;
+    if (peak >= step / 2) {
+      ASSERT_LE(std::abs(shown(frame, 3) - peak), step / 2 + 1e-9) << "peak=" << peak;
+    } else {
+      ASSERT_EQ(frame[3], 1) << "peak=" << peak;
+    }
+  }
+}
+
+TEST(GlobalBrightness, StrongestChannelsStayLit) {
+  EXPECT_EQ(encode(1, 0, 0), (Frame{0xE1, 0, 0, 1}));
+  EXPECT_EQ(encode(1, 1, 0), (Frame{0xE1, 0, 1, 1}));
+  // A trace of a weaker channel may round to 0
+  EXPECT_EQ(encode(2, 1, 0), (Frame{0xE1, 0, 0, 1}));
+}
+
+TEST(GlobalBrightness, KeepsHueAtLowLevels) {
+  // Red at twice green, far below the lowest 8-bit level: the ratio survives in the 8-bit levels
+  const Frame frame = encode(1000, 500, 0);
+  EXPECT_EQ(frame[0], 0xE1);
+  EXPECT_EQ(frame[3], 121);
+  EXPECT_EQ(frame[2], 60);
+}
+
+TEST(GlobalBrightnessAccessor, WritesOnlyItsOwnFrame) {
+  StripFixture strip(2.8);
+  strip.accessor.set(1, Color(255, 255, 255));
+  EXPECT_EQ(strip.frame(1), (Frame{0xFF, 0xFF, 0xFF, 0xFF}));
+  strip.accessor.set(1, Color(0, 0, 0));
+  EXPECT_EQ(strip.frame(1), (Frame{0xE0, 0, 0, 0}));
+  // The start frame, the other LED and the end frame are untouched
+  EXPECT_EQ(strip.buffer[3], 0);
+  EXPECT_EQ(strip.frame(0), (Frame{0xFF, 0xFF, 0xFF, 0xFF}));
+  for (size_t i = 12; i < strip.buffer.size(); i++)
+    EXPECT_EQ(strip.buffer[i], 0xFF) << "byte=" << i;
+}
+
+TEST(GlobalBrightnessAccessor, FullBrightnessMatchesCorrectedAccessor) {
+  StripFixture strip(2.8);
+  std::array<uint8_t, 16> reference_buffer{};
+  light::CorrectedBufferColorAccessor reference(reference_buffer.data() + 5, nullptr,
+                                                {2, 1, 0, light::ChannelColors::RESERVED_WHITE}, &strip.correction);
+  for (int value = 0; value < 256; value++) {
+    const Color color(255, value, 255 - value);
+    strip.accessor.set(0, color);
+    reference.set(0, color);
+    const Frame frame = strip.frame(0);
+    EXPECT_EQ(frame[0], 0xFF);
+    EXPECT_TRUE(std::equal(frame.begin() + 1, frame.end(), reference_buffer.begin() + 5)) << "value=" << value;
+  }
+}
+
+// Dimming white over the lowest tenth of the brightness range: the frames step far more finely than the 8-bit
+// levels the strip sends today
+TEST(GlobalBrightnessAccessor, FinerStepsAtLowBrightness) {
+  StripFixture strip(2.8);
+  std::set<Frame> frames;
+  std::set<uint8_t> eight_bit_levels;
+  for (int brightness = 1; brightness <= 25; brightness++) {
+    strip.correction.set_local_brightness(brightness);
+    strip.accessor.set(0, Color(255, 255, 255));
+    frames.insert(strip.frame(0));
+    eight_bit_levels.insert(strip.correction.color_correct_red(255));
+  }
+  EXPECT_LE(eight_bit_levels.size(), 2U);
+  EXPECT_GE(frames.size(), 10U);
+}
+
+// Effects read a pixel back and write it again; that must not walk the pixel away
+TEST(GlobalBrightnessAccessor, ReadBackIsStable) {
+  StripFixture strip(2.8);
+  for (int value = 0; value < 256; value++) {
+    strip.accessor.set(0, Color(value, value / 2, 0));
+    const Frame written = strip.frame(0);
+    strip.accessor.set(0, strip.accessor.get(0));
+    EXPECT_EQ(strip.frame(0), written) << "value=" << value;
+  }
+}
+
+TEST(GlobalBrightnessAccessor, RawLevelsAreFullScale) {
+  StripFixture strip(2.8);
+  strip.accessor.set_raw(0, Color(10, 20, 30));
+  EXPECT_EQ(strip.frame(0), (Frame{0xFF, 30, 20, 10}));
+  EXPECT_EQ(strip.accessor.get_raw(0), Color(10, 20, 30));
+  // At a lower global brightness a lit channel reads as at least 1
+  strip.accessor.set(0, Color(1, 0, 0));
+  EXPECT_EQ(strip.accessor.get_raw(0), Color(1, 0, 0));
+  EXPECT_EQ(strip.accessor.get_channel_raw(0, COLOR_CHANNEL_W), 0);
+}
+
+TEST(GlobalBrightnessAccessor, SetChannelKeepsTheOthers) {
+  StripFixture strip(1.0);
+  strip.accessor.set(0, Color(200, 100, 0));
+  strip.accessor.set_channel(0, COLOR_CHANNEL_B, 50);
+  EXPECT_EQ(strip.accessor.get(0), Color(200, 100, 50));
+}
+
+}  // namespace esphome::spi_led_strip::testing
