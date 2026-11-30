@@ -144,6 +144,18 @@ template<> constexpr int64_t byteswap(int64_t n) { return __builtin_bswap64(n); 
 /// @name Container utilities
 ///@{
 
+/// Read-only view of bytes in a buffer owned elsewhere, valid only until that buffer is written again.
+/// Converts to std::vector, so lambdas written for a std::vector argument keep working.
+class ByteView : public std::span<const uint8_t> {
+ public:
+  using std::span<const uint8_t>::span;
+  operator std::vector<uint8_t>() const { return {this->begin(), this->end()}; }  // NOLINT(google-explicit-constructor)
+  // std::vector's own operator== is a template, so the conversion above is not tried for it
+  bool operator==(const std::vector<uint8_t> &rhs) const {
+    return std::equal(this->begin(), this->end(), rhs.begin(), rhs.end());
+  }
+};
+
 /// Lightweight read-only view over a const array stored in RODATA (will typically be in flash memory).
 /// Iterators are raw pointers like FixedVector. With Owning = true it can also hold a heap copy it
 /// owns (see the specialization below); the default view never frees and has no extra cost.
@@ -1115,6 +1127,22 @@ constexpr uint32_t FNV1_OFFSET_BASIS = 2166136261UL;
 /// FNV-1 32-bit prime
 constexpr uint32_t FNV1_PRIME = 16777619UL;
 
+/// FNV-1 hash over len raw bytes, each hashed as an unsigned value so results do not depend on the
+/// signedness of char. read_byte(i) returns byte i, so a name in flash can be hashed through progmem_read_byte().
+/// IMPORTANT: Must match Python fnv1_hash_name() in esphome/helpers.py, which hashes the UTF-8 bytes
+/// of the name. Used to compute entity keys from raw names.
+template<typename ReadByte> inline uint32_t fnv1_hash_bytes(size_t len, ReadByte read_byte) {
+  uint32_t hash = FNV1_OFFSET_BASIS;
+  for (size_t i = 0; i < len; i++) {
+    hash *= FNV1_PRIME;
+    hash ^= static_cast<uint8_t>(read_byte(i));
+  }
+  return hash;
+}
+inline uint32_t fnv1_hash_bytes(const char *str, size_t len) {
+  return fnv1_hash_bytes(len, [str](size_t i) { return str[i]; });
+}
+
 /// Extend a FNV-1 hash with an integer (hashes each byte).
 template<std::integral T> constexpr uint32_t fnv1_hash_extend(uint32_t hash, T value) {
   using UnsignedT = std::make_unsigned_t<T>;
@@ -1442,21 +1470,30 @@ template<size_t N> inline char *str_sanitize_to(char (&buffer)[N], const char *s
 }
 
 /// Calculate FNV-1 hash of a string while applying snake_case + sanitize transformations.
-/// This computes object_id hashes directly from names without creating an intermediate buffer.
-/// read_byte(i) returns character i, so a name in flash can be hashed through progmem_read_byte().
-/// IMPORTANT: Must match Python fnv1_hash_object_id() in esphome/helpers.py.
-/// If you modify this function, update the Python version and tests in both places.
-template<typename ReadByte> inline uint32_t fnv1_hash_object_id(size_t len, ReadByte read_byte) {
+/// This is the LEGACY entity hash, kept to reconstruct the values existing devices already have stored;
+/// see https://github.com/esphome/backlog/issues/85. read_byte(i) returns character i, so a name in
+/// flash can be hashed through progmem_read_byte().
+/// With per_code_point set, UTF-8 continuation bytes are skipped so each multi-byte character
+/// contributes one underscore; this matches Python fnv1_hash_object_id() in esphome/helpers.py,
+/// which produced the hash for named entities. The per-byte form (default) matches the old
+/// runtime hash for entities without their own name. Do not change either behavior.
+/// Known limitation: Python's lower() is Unicode aware, so the rare code points it maps to a
+/// different number of characters or to ASCII (e.g. 'İ', the Kelvin sign) reconstruct wrong.
+template<typename ReadByte>
+inline uint32_t fnv1_hash_object_id(size_t len, ReadByte read_byte, bool per_code_point = false) {
   uint32_t hash = FNV1_OFFSET_BASIS;
   for (size_t i = 0; i < len; i++) {
+    char c = read_byte(i);
+    if (per_code_point && (static_cast<uint8_t>(c) & 0xC0) == 0x80)
+      continue;  // UTF-8 continuation byte, already counted via its lead byte
     hash *= FNV1_PRIME;
     // Apply snake_case (space->underscore, uppercase->lowercase) then sanitize
-    hash ^= static_cast<uint8_t>(to_sanitized_char(to_snake_case_char(read_byte(i))));
+    hash ^= static_cast<uint8_t>(to_sanitized_char(to_snake_case_char(c)));
   }
   return hash;
 }
-inline uint32_t fnv1_hash_object_id(const char *str, size_t len) {
-  return fnv1_hash_object_id(len, [str](size_t i) { return str[i]; });
+inline uint32_t fnv1_hash_object_id(const char *str, size_t len, bool per_code_point = false) {
+  return fnv1_hash_object_id(len, [str](size_t i) { return str[i]; }, per_code_point);
 }
 
 #ifdef USE_ESP8266
@@ -1847,6 +1884,12 @@ template<size_t N, size_t M> inline char *format_hex_to(char (&buffer)[N], const
   return format_hex_to(buffer, data.data(), data.size());
 }
 
+/// Format a ByteView as lowercase hex to buffer, without the copy its std::vector conversion makes.
+template<size_t N, typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+inline char *format_hex_to(char (&buffer)[N], const T &data) {
+  return format_hex_to(buffer, data.data(), data.size());
+}
+
 /// Calculate buffer size needed for format_hex_to: "XXXXXXXX...\0" = bytes * 2 + 1
 constexpr size_t format_hex_size(size_t byte_count) { return byte_count * 2 + 1; }
 
@@ -1905,6 +1948,12 @@ inline char *format_hex_pretty_to(char (&buffer)[N], const std::vector<uint8_t> 
 /// Format std::array<uint8_t, M> as uppercase hex with separator to buffer.
 template<size_t N, size_t M>
 inline char *format_hex_pretty_to(char (&buffer)[N], const std::array<uint8_t, M> &data, char separator = ':') {
+  return format_hex_pretty_to(buffer, data.data(), data.size(), separator);
+}
+
+/// Format a ByteView as uppercase hex with separator to buffer, without the copy its std::vector conversion makes.
+template<size_t N, typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+inline char *format_hex_pretty_to(char (&buffer)[N], const T &data, char separator = ':') {
   return format_hex_pretty_to(buffer, data.data(), data.size(), separator);
 }
 
