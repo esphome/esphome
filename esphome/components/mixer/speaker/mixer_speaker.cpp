@@ -172,6 +172,7 @@ void SourceSpeaker::loop() {
       }
       break;
     }
+    case speaker::STATE_IDLE:  // Intentional fallthrough
     case speaker::STATE_RUNNING:
       if (!this->audio_source_->has_buffered_data() &&
           (this->pending_playback_frames_.load(std::memory_order_acquire) == 0)) {

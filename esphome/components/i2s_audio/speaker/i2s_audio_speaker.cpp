@@ -184,6 +184,7 @@ void I2SAudioSpeakerBase::loop() {
       break;
     }
     case speaker::STATE_RUNNING:   // Intentional fallthrough
+    case speaker::STATE_IDLE:      // Intentional fallthrough
     case speaker::STATE_STOPPING:  // Intentional fallthrough
     case speaker::STATE_STOPPED:
       break;
