@@ -330,6 +330,9 @@ void ImprovBLEComponent::start() {
 
   ESP_LOGD(TAG, "Setting Improv to start");
   this->should_start_ = true;
+  // A service stop() left in place must come back after ble.enable too
+  if (this->service_ != nullptr)
+    this->service_->set_should_start(true);
   this->enable_loop();
 }
 
