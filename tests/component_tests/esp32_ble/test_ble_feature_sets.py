@@ -124,6 +124,41 @@ def test_ble_42_off_rejected_for_legacy_api_users(
             esp32_ble.validate_ble_feature_sets(config)
 
 
+@pytest.mark.parametrize(
+    ("variant", "options"),
+    [
+        (VARIANT_ESP32C3, {"CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n"}),
+        (
+            VARIANT_ESP32C3,
+            {
+                "CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n",
+                "CONFIG_BT_BLE_50_FEATURES_SUPPORTED": "n",
+            },
+        ),
+        (
+            VARIANT_ESP32,
+            {
+                "CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n",
+                "CONFIG_BT_BLE_50_FEATURES_SUPPORTED": "y",
+            },
+        ),
+    ],
+)
+def test_ble_42_off_accepted_without_ble_50(
+    set_component_config: Callable[[str, Any], None],
+    variant: str,
+    options: dict[str, str],
+) -> None:
+    """Bluedroid keeps the BLE 4.2 API whenever BLE 5.0 is off, so 4.2 set to n is harmless."""
+    CORE.data.setdefault(KEY_ESP32, {})[KEY_VARIANT] = variant
+    set_component_config("esp32", {CONF_FRAMEWORK: {CONF_SDKCONFIG_OPTIONS: options}})
+    CORE.loaded_integrations.update(
+        {"esp32_ble_tracker", "bluetooth_proxy", "ble_client"}
+    )
+    esp32_ble.consume_connection_slots(3, "bluetooth_proxy")({})
+    esp32_ble.validate_ble_feature_sets({esp32_ble.CONF_ADVERTISING: True})
+
+
 def _run_schema(consumer: str) -> None:
     """Validate a real consumer config, which reserves its connection slots."""
     if consumer == "bluetooth_proxy":

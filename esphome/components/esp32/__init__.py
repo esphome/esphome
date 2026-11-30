@@ -2614,11 +2614,15 @@ def ble_feature_sets(local_controller: bool = True) -> tuple[bool, bool]:
     with a hosted controller (``local_controller=False``) the option applies on every variant.
     """
     options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
-    return (
-        options.get("CONFIG_BT_BLE_42_FEATURES_SUPPORTED", "y").lower() != "n",
-        options.get("CONFIG_BT_BLE_50_FEATURES_SUPPORTED", "n").lower() == "y"
-        and (not local_controller or get_esp32_variant() != VARIANT_ESP32),
+    ble_50 = options.get(
+        "CONFIG_BT_BLE_50_FEATURES_SUPPORTED", "n"
+    ).lower() == "y" and (not local_controller or get_esp32_variant() != VARIANT_ESP32)
+    # Bluedroid keeps the BLE 4.2 API whenever BLE 5.0 is off, whatever the 4.2 option says
+    ble_42 = (
+        options.get("CONFIG_BT_BLE_42_FEATURES_SUPPORTED", "y").lower() != "n"
+        or not ble_50
     )
+    return ble_42, ble_50
 
 
 def get_user_lwip_max_sockets() -> int | None:
