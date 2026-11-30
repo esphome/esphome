@@ -287,11 +287,18 @@ void RTSPServer::loop() {
       finished |= 1 << i;
   }
   const uint8_t laggards = this->laggards_.update(sending, finished, now);
+  const uint8_t released = this->laggards_.released();
+  const uint32_t behind_ms = this->laggards_.behind_ms(now);
   for (size_t i = 0; i < this->sessions_.size(); i++) {
     if (laggards & (1 << i)) {
       ESP_LOGV(TAG, "Session %u is %" PRIu32 " ms behind the others, dropping frame", static_cast<unsigned>(i),
                FRAME_LAGGARD_MS);
       this->sessions_[i].drop_frame();
+    }
+    if ((released & (1 << i)) && behind_ms > FRAME_SKIP_MIN_MS) {
+      ESP_LOGV(TAG, "Session %u was %" PRIu32 " ms behind the others, skipping frames", static_cast<unsigned>(i),
+               behind_ms);
+      this->sessions_[i].skip_frames(now, behind_ms * FRAME_SKIP_FACTOR);
     }
   }
 
