@@ -213,9 +213,9 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 
 **Lifecycle: before setup, after a failed setup**
 
-- Public methods (`write`, `open`, `update`, actions, lambdas) can be called before `setup()`, from an
-  `on_boot` automation or another component. Check they cope, and that `setup()` does not drop a request
-  queued before it (for example by disabling the loop unconditionally).
+- Documented methods and actions can be called before `setup()`, from an `on_boot` automation or another
+  component. Check they cope, and that `setup()` does not drop a request queued before it (for example by
+  disabling the loop unconditionally).
 - Core stops calling a failed component, but actions, lambdas and other components still call its public
   methods. Check those paths, and that a setup that fails partway registers no callbacks and leaves no rail
   powered.
