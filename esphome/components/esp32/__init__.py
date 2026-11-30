@@ -901,6 +901,15 @@ def execute_from_psram() -> bool:
     ]
 
 
+def user_sdkconfig_option_enabled(name: str) -> bool:
+    """Return whether the user's sdkconfig_options set ``name`` to ``y``.
+
+    For final validation only, as it reads the full config.
+    """
+    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return options.get(name) == "y"
+
+
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
     """Final-validate that ``key`` is not set while the task watchdog is disabled."""
     if key in config and task_wdt_timeout_ms() == 0:
