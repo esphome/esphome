@@ -16,6 +16,9 @@ count.
   Undocumented `public` members are internal.
 - **C++ core and base classes** (`esphome/core/`, `Component`, `Sensor`, etc.): all `public` members are
   public API.
+- **Platform components** (`esp32`, `esp8266`, `rp2`, `libretiny` with `bk72xx`/`rtl87xx`/`ln882x`, `nrf52`,
+  `zephyr`, `host`) count as core: their `public` C++ members and the Python helpers other components call are
+  public API.
 - **Components with global accessors** (`global_wifi_component`, etc.): their documented
   members, such as `global_wifi_component->is_connected()`, are public API, and changing one is a breaking change.
   Their other `public` members are undocumented API: a change ticks "Undocumented C++ API change" in the PR template.

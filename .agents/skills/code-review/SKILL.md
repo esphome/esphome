@@ -309,7 +309,7 @@ leave alone.
 - Check that the test YAML or C++ test manifest actually builds the new path: TLS compiled out, a `USE_*`
   define never set, a header included but never instantiated, a `common.yaml` that enables every option so
   the default combination is never built.
-- No `!extend` or `!remove` in component test YAML; add a standalone entity with its own id instead
+- No `!extend` or `!remove` in a `test.*.yaml`; add a standalone entity with its own id instead
   (`component-tests` skill).
 - No `#ifdef USE_HOST` test hooks in production headers, and an `__init__.py` in every new
   `tests/component_tests/<c>/`.
@@ -355,8 +355,15 @@ Public API:
 
 - What a component documents: its config options, actions and documented lambda methods.
 - Every `public` member of `esphome/core/` and the base classes (`Component`, `Sensor`, ...).
+- The platform components count as core: `esp32`, `esp8266`, `rp2`, `libretiny` (with `bk72xx`, `rtl87xx`,
+  `ln882x`), `nrf52`, `zephyr` and `host`. Their `public` C++ members and the Python helpers other components call
+  (`esp32.add_idf_sdkconfig_option()`, `esp32.execute_from_psram()`) are public API, documented or not.
 - Documented members of a component with a global accessor, such as `global_wifi_component->is_connected()`.
 - Python in `esphome/core/` that existing core components use.
+
+A new helper in core or a platform component is new public API, so it goes in its own PR. Before it is added, find
+every existing site doing the same thing and shape the helper for all of them; a follow-up PR on top converts those
+sites.
 
 Not public API, so it can change or go without a deprecation:
 
