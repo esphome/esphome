@@ -4,7 +4,6 @@
 #ifdef USE_ESP32
 
 #include <algorithm>
-#include <cstring>
 #include <string>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -402,20 +401,6 @@ MQTTPublishResult MQTTBackendESP32::publish_result(const char *topic, const char
   return esp_mqtt_client_publish(this->handler_.get(), topic, payload, length, qos, retain) != -1
              ? MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT
              : MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
-}
-
-bool MQTTBackendESP32::queue_publish(const char *topic, const char *payload, size_t length, uint8_t qos, bool retain) {
-  // Copies into esp-mqtt's outbox without writing the socket; its task sends it once the link drains and drops
-  // it after the outbox expiry if it never does. The outbox, shared with unacknowledged QoS 1/2 publishes, is
-  // capped at 4 KB so a stall cannot fill the heap.
-  static constexpr size_t MAX_OUTBOX_BYTES = 4096;
-  ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
-  if (!lock.held())
-    return false;
-  const auto queued = static_cast<size_t>(esp_mqtt_client_get_outbox_size(this->handler_.get()));
-  if (queued + strlen(topic) + length > MAX_OUTBOX_BYTES)
-    return false;
-  return esp_mqtt_client_enqueue(this->handler_.get(), topic, payload, length, qos, retain, true) >= 0;
 }
 
 bool MQTTBackendESP32::send_subscribe_(const char *topic, uint8_t qos) {

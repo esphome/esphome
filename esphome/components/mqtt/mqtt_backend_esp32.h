@@ -253,7 +253,6 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if !defined(USE_MQTT_IDF_ENQUEUE)
   MQTTPublishResult publish_result(const char *topic, const char *payload, size_t length, uint8_t qos,
                                    bool retain) final;
-  bool queue_publish(const char *topic, const char *payload, size_t length, uint8_t qos, bool retain) final;
 #endif
   using MQTTBackend::publish;
   bool publish_tracked(const MQTTMessage &message) final;
