@@ -150,14 +150,12 @@ void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type 
   }
 
   uint32_t offset = 0;
-  // Take lock early to protect scheduler_item_pool_head_ access
   {
     SchedulerLockGuard guard{this->lock_};
-    // Atomic cancel-and-add; cancel only marks items, so it runs first and the new item is never matched
+    // Cancel and add under one lock; cancel only marks items, so the new item is never matched
     if (!skip_cancel)
       this->cancel_item_locked_(component, name_type, static_name, hash_or_id, type, /* find_first= */ true);
     if (delay != SCHEDULER_DONT_RUN) {
-      // Create and populate the scheduler item
       SchedulerItem *item = this->get_item_from_pool_locked_();
       // SELF_POINTER items store the source name (owning script) in the union slot instead of a component.
       if (name_type == NameType::SELF_POINTER) {
@@ -184,17 +182,13 @@ void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type 
       } else
 #endif /* not ESPHOME_THREAD_SINGLE */
       {
-        uint32_t first_delay = delay;
-        item->interval = 0;
-        if (type == SchedulerItem::INTERVAL) {
-          item->interval = delay;
-          // first execution happens immediately after a random smallish offset
-          offset = this->calculate_interval_offset_(delay);
-          first_delay = offset;
-        }
+        const bool interval = type == SchedulerItem::INTERVAL;
+        item->interval = interval ? delay : 0;
+        // The first delay; an interval first runs after a random smallish offset
+        offset = interval ? this->calculate_interval_offset_(delay) : delay;
         // Only non-defer items need a timestamp for scheduling
         const uint64_t now_64 = millis_64();
-        item->set_next_execution(now_64 + first_delay);
+        item->set_next_execution(now_64 + offset);
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
         this->debug_log_timer_(item, name_type, static_name, hash_or_id, delay, now_64);
