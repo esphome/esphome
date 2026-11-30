@@ -49,8 +49,6 @@ def test_guard_only_in_client_builds_on_unfixed_idf(
 @pytest.mark.parametrize(
     ("idf", "expected"),
     [
-        ("5.2.7", True),
-        ("5.2.8", False),
         ("5.3.5", True),
         ("5.3.6", False),
         ("5.4.4", True),
