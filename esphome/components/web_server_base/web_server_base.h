@@ -31,14 +31,13 @@ class WebServerBase;
 extern WebServerBase *global_web_server_base;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 #ifdef USE_ESP32
-/// A request parameter's value, found with one lookup and decoded into the object itself
+/// One parameter's decoded value; see ArgValue
 using RequestArg = AsyncWebServerRequest::ArgValue;
-/// For a helper with one caller that holds a RequestArg: out of line on ESP-IDF, so the value's buffer is not part of
-/// the caller's stack frame, and left to the compiler elsewhere, where an extra call level only adds stack
+/// Keeps a helper's RequestArg buffer out of its caller's frame on ESP-IDF
 #define ESPHOME_REQUEST_ARG_HELPER __attribute__((noinline))
 #else
 #define ESPHOME_REQUEST_ARG_HELPER
-/// A request parameter's value, found with one lookup; ESPAsyncWebServer already holds it
+/// One parameter's value, pointing into the library's String
 class RequestArg final {
  public:
   ESPHOME_ALWAYS_INLINE RequestArg(AsyncWebServerRequest *request, ProgmemStr name) : RequestArg(find(request, name)) {}
@@ -46,14 +45,13 @@ class RequestArg final {
   bool has_value() const { return this->value_ != nullptr; }
   /// Only valid when has_value()
   const char *c_str() const { return this->value_; }
-  /// 0 when absent; a NUL in the value ends it
+  /// 0 when absent; stops at a NUL
   size_t size() const { return this->size_; }
-  /// For comparisons; its size is 0 when absent
   StringRef ref() const { return {this->value_, this->size_}; }
 
  protected:
   RequestArg(const char *value, size_t size) : value_(value), size_(size) {}
-  // Returned in registers: the value takes no stack in the caller, which can then tail-call its parser
+  // Returned in registers, so the caller can tail-call its parser
   static RequestArg find(AsyncWebServerRequest *request, ProgmemStr name);
 
   const char *value_;

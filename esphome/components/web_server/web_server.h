@@ -450,8 +450,7 @@ class WebServer final : public Component, public AsyncWebHandler {
 
   void add_sorting_info_(JsonObject &root, EntityBase *entity);
 
-  // The RequestArg helpers here are out of line on every platform, unlike ESPHOME_REQUEST_ARG_HELPER: each has many
-  // callers, and inlining them grows the ESP8266 handler frames
+  // Out of line on every platform: inlining these grows the ESP8266 handler frames
   template<typename NumT>
   static optional<NumT> __attribute__((noinline)) parse_num_arg(AsyncWebServerRequest *request,
                                                                 ParamNameType param_name) {

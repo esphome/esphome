@@ -47,7 +47,7 @@ static bool __attribute__((noinline)) is_request_origin_allowed(AsyncWebServerRe
 #endif
 
 #ifndef USE_ESP32
-// Inline instead of strcmp_P, which would add a call level below every lookup
+// Inline: strcmp_P adds a call level to every lookup
 static inline bool ESPHOME_ALWAYS_INLINE name_equals_p(const char *str, ProgmemStr name) {
   const auto *wanted = reinterpret_cast<const uint8_t *>(name);
   for (size_t pos = 0;; pos++) {
@@ -60,12 +60,12 @@ static inline bool ESPHOME_ALWAYS_INLINE name_equals_p(const char *str, ProgmemS
 }
 
 RequestArg RequestArg::find(AsyncWebServerRequest *request, ProgmemStr name) {
-  // The library's flash-name lookups copy the name to a heap String, so names are compared in place instead
+  // The library's flash-name lookups copy the name to a heap String
   const AsyncWebParameter *param;
   for (size_t i = 0; (param = request->getParam(i)) != nullptr; i++) {
     if (name_equals_p(param->name().c_str(), name)) {
       const char *value = param->value().c_str();
-      // A NUL in the value ends it, as on ESP-IDF
+      // Stop at a NUL, as on ESP-IDF
       return {value, strnlen(value, param->value().length())};
     }
   }

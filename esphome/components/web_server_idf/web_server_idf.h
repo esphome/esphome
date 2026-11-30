@@ -180,8 +180,7 @@ class AsyncWebServerRequest {
   std::string arg(const char *name);
   std::string arg(const std::string &name) { return this->arg(name.c_str()); }
 
-  /// A parameter's url-decoded value, found with one lookup. It is decoded into this object, and only a value that
-  /// does not fit goes to the heap. Neither copyable nor movable, since the value may point into the object.
+  /// A parameter's url-decoded value, in this object or on the heap when it does not fit; may point into itself
   class ArgValue {
    public:
     ArgValue(const AsyncWebServerRequest *request, const char *name);
@@ -191,16 +190,15 @@ class AsyncWebServerRequest {
     bool has_value() const { return this->value_ != nullptr; }
     /// Only valid when has_value()
     const char *c_str() const { return this->value_; }
-    /// 0 when absent; a decoded NUL ends the value
+    /// 0 when absent; stops at a decoded NUL
     size_t size() const { return this->size_; }
-    /// For comparisons; its size is 0 when absent
     StringRef ref() const { return {this->value_, this->size_}; }
 
    protected:
     const char *value_{nullptr};
     size_t size_{0};
     std::unique_ptr<char[]> heap_;
-    // Numbers, modes and option names fit; longer text goes to the heap
+    // Numbers, modes and option names fit
     char buf_[64];
   };
 

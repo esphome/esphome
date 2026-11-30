@@ -60,7 +60,7 @@ void CaptivePortal::handle_config(AsyncWebServerRequest *request) {
   request->send(stream);
 }
 void CaptivePortal::handle_wifisave(AsyncWebServerRequest *request) {
-  // std::string by value on ESP-IDF, which the deferred save takes over; const String& elsewhere, so copied
+  // By value on ESP-IDF, so the deferred save can take it
   auto &&ssid = request->arg(ESPHOME_F("ssid"));
   auto &&psk = request->arg(ESPHOME_F("psk"));
   ESP_LOGI(TAG,

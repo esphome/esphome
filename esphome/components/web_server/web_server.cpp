@@ -494,8 +494,7 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   root[ESPHOME_F("state")] = state;
 }
 
-// Helper to get request detail parameter. Out of line on every platform, unlike ESPHOME_REQUEST_ARG_HELPER: it has
-// many callers, and inlining it grows the ESP8266 handlers
+// Helper to get request detail parameter; out of line, since inlining it grows the ESP8266 handlers
 [[maybe_unused]] static JsonDetail __attribute__((noinline)) get_request_detail(AsyncWebServerRequest *request) {
   const web_server_base::RequestArg detail(request, ESPHOME_F("detail"));
   return detail.ref() == "all" ? DETAIL_ALL : DETAIL_STATE;
@@ -1792,7 +1791,7 @@ void WebServer::water_heater_json_(water_heater::WaterHeater *obj, JsonDetail st
 #endif
 
 #if defined(USE_INFRARED) || defined(USE_RADIO_FREQUENCY)
-/// A parameter value the deferred call can own: moved from ESP-IDF's by-value arg(), copied from the library's String
+/// An owned copy for the deferred call, moved on ESP-IDF
 #ifdef USE_ESP32
 static std::string owned_arg(std::string &&value) { return std::move(value); }
 #else
@@ -1908,7 +1907,7 @@ void WebServer::handle_radio_frequency_request(AsyncWebServerRequest *request, c
 
     auto call = obj->make_call();
 
-    // Optional; the frequency overrides the IC default and the repeat count defaults to 1
+    // Optional; frequency overrides the IC default, repeat count defaults to 1
     if (auto value = parse_num_arg<uint32_t>(request, ESPHOME_F("frequency")))
       call.set_frequency(*value);
     if (auto count = parse_num_arg<uint32_t>(request, ESPHOME_F("repeat_count")))
