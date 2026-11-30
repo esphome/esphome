@@ -216,9 +216,7 @@ void DMXComponent::set_slots(uint16_t first_channel, const uint8_t *values, size
 void DMXComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "DMX Hub:");
   ESP_LOGCONFIG(TAG, "  UART: %d", this->uart_num_);
-  ESP_LOGCONFIG(TAG, "  Mode: %s",
-              this->mode_ == DMXMode::DMX_MODE_RX ? LOG_STR_LITERAL("RX")
-                                                   : LOG_STR_LITERAL("TX"));
+  ESP_LOGCONFIG(TAG, "  Mode: %s", this->mode_ == DMXMode::DMX_MODE_RX ? LOG_STR_LITERAL("RX") : LOG_STR_LITERAL("TX"));
   ESP_LOGCONFIG(TAG, "  TX Pin: GPIO%d", this->tx_pin_);
   ESP_LOGCONFIG(TAG, "  RX Pin: GPIO%d", this->rx_pin_);
 
