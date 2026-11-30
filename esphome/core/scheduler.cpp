@@ -136,17 +136,6 @@ uint32_t Scheduler::calculate_interval_offset_(uint32_t delay) {
 void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type type, NameType name_type,
                                       const char *static_name, uint32_t hash_or_id, uint32_t delay,
                                       SchedulerCallback &&func, bool skip_cancel, const LogString *source) {
-  if (delay == SCHEDULER_DONT_RUN) {
-    // Still need to cancel existing timer if we have a name/id
-    if (!skip_cancel) {
-      SchedulerLockGuard guard{this->lock_};
-      this->cancel_item_locked_(component, name_type, static_name, hash_or_id, type, /* find_first= */ true);
-    }
-    // Freed after the cancel, so a capture's destructor that reschedules this key is not cancelled
-    func.release_();
-    return;
-  }
-
   // An interval of 0 means "fire every tick forever," which is misuse: the
   // item would always be due, causing Scheduler::call() to spin and starve
   // the main loop (WDT reset in the field). Coerce to 1ms so existing code
@@ -164,67 +153,69 @@ void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type 
   // Take lock early to protect scheduler_item_pool_head_ access
   {
     SchedulerLockGuard guard{this->lock_};
+    // Atomic cancel-and-add; cancel only marks items, so it runs first and the new item is never matched
+    if (!skip_cancel)
+      this->cancel_item_locked_(component, name_type, static_name, hash_or_id, type, /* find_first= */ true);
+    if (delay != SCHEDULER_DONT_RUN) {
+      // Create and populate the scheduler item
+      SchedulerItem *item = this->get_item_from_pool_locked_();
+      // SELF_POINTER items store the source name (owning script) in the union slot instead of a component.
+      if (name_type == NameType::SELF_POINTER) {
+        item->source_name = source;
+      } else {
+        item->component = component;
+      }
+      item->set_name(name_type, static_name, hash_or_id);
+      item->type = type;
+      item->callback.take_(func);
+      // Reset remove flag - recycled items may have been cancelled (remove=true) in previous use
+      this->set_item_removed_(item, false);
 
-    // Create and populate the scheduler item
-    SchedulerItem *item = this->get_item_from_pool_locked_();
-    // SELF_POINTER items store the source name (owning script) in the union slot instead of a component.
-    if (name_type == NameType::SELF_POINTER) {
-      item->source_name = source;
-    } else {
-      item->component = component;
-    }
-    item->set_name(name_type, static_name, hash_or_id);
-    item->type = type;
-    item->callback.take_(func);
-    // Reset remove flag - recycled items may have been cancelled (remove=true) in previous use
-    this->set_item_removed_(item, false);
-
-    // Determine target container: defer_queue_ for deferred items, to_add_ for everything else.
-    // Using a pointer lets both paths share the cancel + push_back epilogue.
-    auto *target = &this->to_add_;
+      // Determine target container: defer_queue_ for deferred items, to_add_ for everything else.
+      // Using a pointer lets both paths share the push_back epilogue.
+      auto *target = &this->to_add_;
 
 #ifndef ESPHOME_THREAD_SINGLE
-    // Special handling for defer() (delay = 0, type = TIMEOUT)
-    // Single-core platforms don't need thread-safe defer handling
-    if (delay == 0 && type == SchedulerItem::TIMEOUT) {
-      // Put in defer queue for guaranteed FIFO execution
-      target = &this->defer_queue_;
-    } else
+      // Special handling for defer() (delay = 0, type = TIMEOUT)
+      // Single-core platforms don't need thread-safe defer handling
+      if (delay == 0 && type == SchedulerItem::TIMEOUT) {
+        // Put in defer queue for guaranteed FIFO execution
+        target = &this->defer_queue_;
+      } else
 #endif /* not ESPHOME_THREAD_SINGLE */
-    {
-      // Only non-defer items need a timestamp for scheduling
-      const uint64_t now_64 = millis_64();
-
-      // Type-specific setup
-      if (type == SchedulerItem::INTERVAL) {
-        item->interval = delay;
-        // first execution happens immediately after a random smallish offset
-        offset = this->calculate_interval_offset_(delay);
-        item->set_next_execution(now_64 + offset);
-      } else {
+      {
+        uint32_t first_delay = delay;
         item->interval = 0;
-        item->set_next_execution(now_64 + delay);
-      }
+        if (type == SchedulerItem::INTERVAL) {
+          item->interval = delay;
+          // first execution happens immediately after a random smallish offset
+          offset = this->calculate_interval_offset_(delay);
+          first_delay = offset;
+        }
+        // Only non-defer items need a timestamp for scheduling
+        const uint64_t now_64 = millis_64();
+        item->set_next_execution(now_64 + first_delay);
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
-      this->debug_log_timer_(item, name_type, static_name, hash_or_id, delay, now_64);
+        this->debug_log_timer_(item, name_type, static_name, hash_or_id, delay, now_64);
 #endif /* ESPHOME_DEBUG_SCHEDULER */
-    }
+      }
 
-    // Common epilogue: atomic cancel-and-add (unless skip_cancel is true or anonymous)
-    // Anonymous items (STATIC_STRING with nullptr) can never match anything, so skip the scan.
-    if (!skip_cancel && (name_type != NameType::STATIC_STRING || static_name != nullptr)) {
-      this->cancel_item_locked_(component, name_type, static_name, hash_or_id, type, /* find_first= */ true);
-    }
-    target->push_back(item);
-    if (target == &this->to_add_) {
-      this->to_add_count_increment_locked_();
-    }
+      target->push_back(item);
+      if (target == &this->to_add_) {
+        this->to_add_count_increment_locked_();
+      }
 #ifndef ESPHOME_THREAD_SINGLE
-    else {
-      this->defer_count_increment_locked_();
-    }
+      else {
+        this->defer_count_increment_locked_();
+      }
 #endif
+    }
+  }
+  if (delay == SCHEDULER_DONT_RUN) {
+    // Freed after the cancel and unlocked, so a capture's destructor that reschedules this key is not cancelled
+    func.release_();
+    return;
   }
 #ifdef ESPHOME_LOG_HAS_VERBOSE
   // Logged after releasing the lock: a logger on_message automation can call back into the scheduler.
