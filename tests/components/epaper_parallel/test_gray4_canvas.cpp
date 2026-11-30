@@ -118,6 +118,13 @@ TEST_F(Gray4CanvasTest, Rgb565BlockMatchesPerPixelDrawing) {
   }
 }
 
+TEST(Gray4CanvasLevel, WhiteChannelColorsAreGray) {
+  EXPECT_EQ(Gray4Canvas::color_to_level(Color(0, 0, 0, 128)), 8);
+  EXPECT_EQ(Gray4Canvas::color_to_level(Color(0, 0, 0, 255)), 15);
+  EXPECT_EQ(Gray4Canvas::color_to_level(Color(255, 255, 255, 0)), 15);
+  EXPECT_EQ(Gray4Canvas::color_to_level(Color(0, 0, 0, 0)), 0);
+}
+
 }  // namespace esphome::epaper_parallel::testing
 
 #endif  // USE_HOST

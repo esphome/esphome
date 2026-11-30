@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32_VARIANT_ESP32S3
 
+#include <array>
 #include <atomic>
 
 #include "esphome/components/display/display.h"
@@ -9,6 +10,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/helpers.h"
+#include "frame_encoder.h"
 #include "gray4_canvas.h"
 
 #include <esp_lcd_panel_rgb.h>
@@ -16,15 +18,6 @@
 #include <freertos/task.h>
 
 namespace esphome::epaper_parallel {
-
-// One step of an update: a run of frames that all use one command, or the phases of a waveform
-struct Pass {
-  const uint8_t *phases;  // 64 bytes per phase, nullptr for a single command
-  uint8_t count;
-  uint8_t command;  // without phases: 1 darkens, 2 lightens
-  // Drive only pixels whose level changes; a waveform then treats them as starting from white
-  bool changed_only;
-};
 
 enum class UpdateState : uint8_t {
   UPDATE_STATE_IDLE,
@@ -72,6 +65,8 @@ class EPaperParallel final : public display::Display {
   void loop() override;
   void update() override;
   void dump_config() override;
+  // Turns the panel outputs off if an update is running, as loop() no longer runs
+  void on_shutdown() override;
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
   display::DisplayType get_display_type() override { return display::DisplayType::DISPLAY_TYPE_GRAYSCALE; }
@@ -102,6 +97,8 @@ class EPaperParallel final : public display::Display {
   void start_update_();
   // shown is false when the update stopped part way, so the panel image is unknown
   void finish_update_(bool shown);
+  // Frees what setup() allocated, after it failed part way
+  void release_();
 
   tps65185::TPS65185 *pmic_;
   GPIOPin *oe_pin_{nullptr};
@@ -117,19 +114,16 @@ class EPaperParallel final : public display::Display {
   TaskHandle_t render_tasks_[2]{};
   const uint8_t *waveform_{nullptr};
   uint32_t pixel_clock_{20000000};
-  // The pixel byte of a single-command pass in all 4 bytes, 0 for a pass that looks up each pixel
-  uint32_t constant_pixels_{0};
-  // What each frame holds: the constant_pixels_ it was rendered with
+  // What each frame holds: the FrameEncoder::constant() it was rendered with
   uint32_t frame_contents_[2]{};
   uint32_t update_start_{0};
   uint32_t frame_start_{0};
   HighFrequencyLoopRequester high_freq_;
-  std::atomic<bool> frame_done_{false};
-  std::atomic<bool> next_ready_{false};
+  std::atomic<uint8_t> frame_done_{0};
+  std::atomic<uint8_t> next_ready_{0};
   std::atomic<uint8_t> renders_pending_{0};
   std::array<Pass, MAX_PASSES> passes_{};
-  // Command for each 4-pixel position: lut_[n][(new << 4) | old] already shifted into pixel n's bits
-  uint8_t lut_[4][256]{};
+  FrameEncoder encoder_;
   std::array<uint8_t, DATA_PIN_COUNT> data_pins_{};
   Gray4Canvas canvas_;
   uint16_t width_;

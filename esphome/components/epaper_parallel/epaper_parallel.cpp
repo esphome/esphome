@@ -32,9 +32,6 @@ static constexpr uint16_t BOUNCE_LINES = 16;
 static constexpr uint32_t LE_CLOCKS = 4;
 static constexpr uint32_t BACK_PORCH_CLOCKS = 4;
 static constexpr uint32_t FRONT_PORCH_CLOCKS = 12;
-static constexpr uint8_t COMMAND_DARKEN = 1;
-static constexpr uint8_t COMMAND_LIGHTEN = 2;
-static constexpr size_t PHASE_BYTES = 64;
 // A frame takes about 10 ms; one that has not finished by then never will
 static constexpr uint32_t FRAME_TIMEOUT_MS = 1000;
 
@@ -44,6 +41,7 @@ void EPaperParallel::setup() {
   this->buffer_ = allocator.allocate(buffer_size);
   this->previous_ = allocator.allocate(buffer_size);
   if (this->buffer_ == nullptr || this->previous_ == nullptr) {
+    this->release_();
     this->mark_failed(LOG_STR("Frame buffer allocation failed"));
     return;
   }
@@ -58,6 +56,7 @@ void EPaperParallel::setup() {
   for (auto &frame : this->frames_) {
     frame = allocator.allocate(static_cast<size_t>(this->line_words_) * this->total_lines_);
     if (frame == nullptr) {
+      this->release_();
       this->mark_failed(LOG_STR("Frame buffer allocation failed"));
       return;
     }
@@ -65,6 +64,7 @@ void EPaperParallel::setup() {
   // The task on core 1 shares the core with the loop task, so it runs at the loop's priority
   if (xTaskCreatePinnedToCore(render_task, "epd_render0", 3072, this, 5, &this->render_tasks_[0], 0) != pdPASS ||
       xTaskCreatePinnedToCore(render_task, "epd_render1", 3072, this, 1, &this->render_tasks_[1], 1) != pdPASS) {
+    this->release_();
     this->mark_failed(LOG_STR("Render task creation failed"));
     return;
   }
@@ -112,12 +112,45 @@ void EPaperParallel::setup() {
     err = esp_lcd_panel_init(this->panel_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "LCD setup failed: %s", esp_err_to_name(err));
+    this->release_();
     this->mark_failed(LOG_STR("LCD setup failed"));
     return;
   }
   esp_rom_gpio_connect_out_signal(this->stv_pin_, soc_lcd_rgb_signals[0].data_sigs[STV_DATA_LINE], true, false);
   this->updates_since_full_ = this->full_update_every_;
   this->disable_loop();
+}
+
+void EPaperParallel::release_() {
+  for (auto &task : this->render_tasks_) {
+    if (task != nullptr)
+      vTaskDelete(task);
+    task = nullptr;
+  }
+  if (this->panel_ != nullptr)
+    esp_lcd_panel_del(this->panel_);
+  this->panel_ = nullptr;
+  RAMAllocator<uint8_t> allocator(RAMAllocator<uint8_t>::ALLOC_EXTERNAL);
+  const size_t buffer_size = static_cast<size_t>(this->width_) * this->height_ / 2;
+  allocator.deallocate(this->buffer_, buffer_size);
+  allocator.deallocate(this->previous_, buffer_size);
+  this->buffer_ = this->previous_ = nullptr;
+  // An empty canvas ignores drawing
+  this->canvas_.init(nullptr, 0, 0);
+  for (auto &frame : this->frames_) {
+    allocator.deallocate(frame, static_cast<size_t>(this->line_words_) * this->total_lines_);
+    frame = nullptr;
+  }
+}
+
+void EPaperParallel::on_shutdown() {
+  if (this->state_ == UpdateState::UPDATE_STATE_IDLE)
+    return;
+  if (this->oe_pin_ != nullptr)
+    this->oe_pin_->digital_write(false);
+  if (this->mode_pin_ != nullptr)
+    this->mode_pin_->digital_write(false);
+  this->state_ = UpdateState::UPDATE_STATE_IDLE;
 }
 
 void EPaperParallel::dump_config() {
@@ -169,7 +202,8 @@ void HOT EPaperParallel::draw_pixels_internal(int x_start, int y_start, int w, i
 }
 
 void EPaperParallel::update() {
-  if (this->state_ != UpdateState::UPDATE_STATE_IDLE) {
+  // After a frame timeout the render tasks may still be finishing a frame
+  if (this->state_ != UpdateState::UPDATE_STATE_IDLE || this->renders_pending_.load() != 0) {
     ESP_LOGV(TAG, "Update skipped, the previous one is still running");
     return;
   }
@@ -215,6 +249,8 @@ void EPaperParallel::loop() {
           break;
         case tps65185::PowerState::POWER_STATE_FAILED:
           this->status_set_warning(LOG_STR("Panel power failed"));
+          // update() counted this one as done, so a full update it started would be lost
+          this->updates_since_full_ = this->full_update_every_;
           this->high_freq_.stop();
           this->state_ = UpdateState::UPDATE_STATE_IDLE;
           return;
@@ -233,7 +269,7 @@ void EPaperParallel::loop() {
       this->back_ = 0;
       this->have_next_ = true;
       this->frame_running_ = false;
-      this->next_ready_.store(false);
+      this->next_ready_.store(0);
       this->start_render_();
       this->state_ = UpdateState::UPDATE_STATE_RUNNING;
       return;
@@ -256,9 +292,9 @@ void EPaperParallel::loop() {
       }
       if (!this->next_ready_.load())
         return;
-      this->next_ready_.store(false);
+      this->next_ready_.store(0);
       this->front_ = this->back_;
-      this->frame_done_.store(false);
+      this->frame_done_.store(0);
       if (esp_lcd_rgb_panel_refresh(this->panel_) != ESP_OK) {
         this->status_set_warning(LOG_STR("Frame start failed"));
         this->finish_update_(false);
@@ -283,31 +319,7 @@ bool EPaperParallel::advance_phase_() {
   return ++this->pass_index_ < this->pass_count_;
 }
 
-void EPaperParallel::load_phase_() {
-  const Pass &pass = this->passes_[this->pass_index_];
-  if (pass.phases == nullptr && !pass.changed_only) {
-    // 0x55 repeats the command for each of the 4 pixels in a byte
-    this->constant_pixels_ = pass.command * 0x55 * 0x01010101;
-    return;
-  }
-  this->constant_pixels_ = 0;
-  const uint8_t *phase = pass.phases != nullptr ? pass.phases + PHASE_BYTES * this->phase_index_ : nullptr;
-  for (size_t to = 0; to != 16; to++) {
-    for (size_t from = 0; from != 16; from++) {
-      uint8_t code;
-      if (pass.changed_only && to == from) {
-        code = 0;
-      } else if (pass.phases == nullptr) {
-        code = pass.command;
-      } else {
-        const size_t source = pass.changed_only ? 15 : from;
-        code = (progmem_read_byte(&phase[to * 4 + source / 4]) >> (6 - 2 * (source % 4))) & 0x03;
-      }
-      for (size_t n = 0; n != 4; n++)
-        this->lut_[n][(to << 4) | from] = code << (6 - 2 * n);
-    }
-  }
-}
+void EPaperParallel::load_phase_() { this->encoder_.load(this->passes_[this->pass_index_], this->phase_index_); }
 
 void EPaperParallel::finish_update_(bool shown) {
   if (this->oe_pin_ != nullptr)
@@ -330,7 +342,7 @@ void EPaperParallel::finish_update_(bool shown) {
 bool IRAM_ATTR EPaperParallel::on_frame_end(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *data,
                                             void *ctx) {
   auto *self = static_cast<EPaperParallel *>(ctx);
-  self->frame_done_.store(true);
+  self->frame_done_.store(1);
   self->enable_loop_soon_any_context();
   return false;
 }
@@ -360,11 +372,11 @@ bool IRAM_ATTR EPaperParallel::fill_bounce_buffer(esp_lcd_panel_handle_t panel, 
 
 void EPaperParallel::start_render_() {
   // A constant frame already in the back buffer needs no work
-  if (this->constant_pixels_ != 0 && this->frame_contents_[this->back_] == this->constant_pixels_) {
-    this->next_ready_.store(true);
+  if (this->encoder_.constant() != 0 && this->frame_contents_[this->back_] == this->encoder_.constant()) {
+    this->next_ready_.store(1);
     return;
   }
-  this->frame_contents_[this->back_] = this->constant_pixels_;
+  this->frame_contents_[this->back_] = this->encoder_.constant();
   this->renders_pending_.store(2);
   xTaskNotifyGive(this->render_tasks_[0]);
   xTaskNotifyGive(this->render_tasks_[1]);
@@ -379,52 +391,28 @@ void EPaperParallel::render_task(void *param) {
     const int first = half * lines;
     self->render_lines_(self->frames_[self->back_] + first * self->line_words_, first, lines);
     if (self->renders_pending_.fetch_sub(1) == 1) {
-      self->next_ready_.store(true);
+      self->next_ready_.store(1);
       self->enable_loop_soon_any_context();
     }
   }
-}
-
-// The command byte for 4 pixels, from 16 bits of the new and old images
-static inline uint32_t pixel_byte(const uint8_t (*lut)[256], uint32_t n, uint32_t o) {
-  return lut[0][((n << 4) & 0xF0) | (o & 0x0F)] | lut[1][(n & 0xF0) | ((o >> 4) & 0x0F)] |
-         lut[2][((n >> 4) & 0xF0) | ((o >> 8) & 0x0F)] | lut[3][((n >> 8) & 0xF0) | ((o >> 12) & 0x0F)];
 }
 
 __attribute__((optimize("O2")))  // NOLINT(clang-diagnostic-unknown-attributes)
 void EPaperParallel::render_lines_(uint8_t *out, int first_line, int lines) {
   const int line_words = this->line_words_;
   const size_t row_words = this->width_ / 8;
-  const int height = this->height_;
-  const uint8_t (*lut)[256] = this->lut_;
-  const uint32_t constant = this->constant_pixels_;
-  const bool old_white = this->old_white_;
-  const uint32_t *cur_base = reinterpret_cast<const uint32_t *>(this->buffer_);
-  const uint32_t *old_base = reinterpret_cast<const uint32_t *>(this->previous_);
+  const uint32_t constant = this->encoder_.constant();
+  const auto *cur_base = reinterpret_cast<const uint32_t *>(this->buffer_);
+  const auto *old_base = this->old_white_ ? nullptr : reinterpret_cast<const uint32_t *>(this->previous_);
   for (int i = 0; i != lines; i++, out += line_words) {
     const int row = first_line + i - PREFIX_LINES;
-    if (row < 0 || row >= height) {
+    if (row < 0 || row >= this->height_) {
       memset(out, 0, line_words);
-      continue;
-    }
-    if (constant != 0) {
+    } else if (constant != 0) {
       memset(out, constant & 0xFF, line_words);
-      continue;
-    }
-    const uint32_t *cur = cur_base + row * row_words;
-    auto *out16 = reinterpret_cast<uint16_t *>(out);
-    if (old_white) {
-      for (size_t x = 0; x != row_words; x++) {
-        const uint32_t n = cur[x];
-        out16[x] = pixel_byte(lut, n, 0xFFFF) | (pixel_byte(lut, n >> 16, 0xFFFF) << 8);
-      }
     } else {
-      const uint32_t *old = old_base + row * row_words;
-      for (size_t x = 0; x != row_words; x++) {
-        const uint32_t n = cur[x];
-        const uint32_t o = old[x];
-        out16[x] = pixel_byte(lut, n, o) | (pixel_byte(lut, n >> 16, o >> 16) << 8);
-      }
+      this->encoder_.encode_row(out, cur_base + row * row_words,
+                                old_base == nullptr ? nullptr : old_base + row * row_words, row_words);
     }
   }
 }

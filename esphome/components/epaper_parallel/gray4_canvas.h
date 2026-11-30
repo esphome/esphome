@@ -15,8 +15,8 @@ static constexpr uint8_t TRANSFORM_MIRROR_X = 1;
 static constexpr uint8_t TRANSFORM_MIRROR_Y = 2;
 static constexpr uint8_t TRANSFORM_SWAP_XY = 4;
 
-// Each RGB565 channel's share of the luminance that Gray4Canvas::color_to_level() takes, so a 565 pixel becomes a
-// gray level with three table reads and the same result as converting it to a Color first
+// Each RGB565 channel's share of the Rec. 601 luma that Gray4Canvas::color_to_level() takes, so a 565 pixel becomes
+// a gray level with three table reads and the same result as converting it to a Color first
 struct Luma565 {
   uint16_t red[32];
   uint16_t green[64];
@@ -26,11 +26,11 @@ struct Luma565 {
 constexpr Luma565 make_luma565() {
   Luma565 table{};
   for (uint8_t i = 0; i != 32; i++) {
-    table.red[i] = display::expand_field(i, 5) * 77;
-    table.blue[i] = display::expand_field(i, 5) * 29;
+    table.red[i] = display::expand_field(i, 5) * display::REC601_LUMA_R;
+    table.blue[i] = display::expand_field(i, 5) * display::REC601_LUMA_B;
   }
   for (uint8_t i = 0; i != 64; i++)
-    table.green[i] = display::expand_field(i, 6) * 150;
+    table.green[i] = display::expand_field(i, 6) * display::REC601_LUMA_G;
   return table;
 }
 
@@ -66,9 +66,9 @@ class Gray4Canvas {
   int get_height() const { return this->axes_swapped() ? this->width_ : this->height_; }
   size_t size() const { return static_cast<size_t>(this->row_bytes_) * this->height_; }
 
-  /// Gray level 0 (black) to 15 (white) from the color's luminance
+  /// Gray level 0 (black) to 15 (white): the brighter of the white channel and the RGB luma
   static ESPHOME_ALWAYS_INLINE uint8_t color_to_level(Color color) {
-    return (color.red * 77 + color.green * 150 + color.blue * 29) >> 12;
+    return display::ColorUtil::color_to_grayscale4(color);
   }
 
   void fill(uint8_t level) { memset(this->buffer_, level | (level << 4), this->size()); }
@@ -115,7 +115,8 @@ class Gray4Canvas {
 
   template<bool BigEndian> static uint8_t level_565(const uint8_t *source) {
     const uint16_t value = BigEndian ? encode_uint16(source[0], source[1]) : encode_uint16(source[1], source[0]);
-    return (LUMA_565.red[value >> 11] + LUMA_565.green[(value >> 5) & 0x3F] + LUMA_565.blue[value & 0x1F]) >> 12;
+    // The luma is rounded to 8 bits and then scaled to 4, which is one shift
+    return (LUMA_565.red[value >> 11] + LUMA_565.green[(value >> 5) & 0x3F] + LUMA_565.blue[value & 0x1F] + 128) >> 12;
   }
 
   static ESPHOME_ALWAYS_INLINE void set_nibble(uint8_t &byte, bool high, uint8_t level) {

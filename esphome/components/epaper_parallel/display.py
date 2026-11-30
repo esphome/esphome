@@ -1,3 +1,5 @@
+from typing import Any
+
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import display
@@ -21,7 +23,6 @@ from esphome.const import (
     CONF_TRANSFORM,
     CONF_WIDTH,
 )
-from esphome.core import ID
 from esphome.types import ConfigType
 
 from .waveforms import ED047TC1_WHITE_TO_GL16
@@ -61,39 +62,50 @@ MODELS = {
 }
 
 
+# The LCD's line counters are 10 bits: the padded frame plus two vertical sync lines must fit
+MAX_HEIGHT = 1004
+
+
 def _multiple_of_4(value: int) -> int:
     if value % 4:
         raise cv.Invalid("must be a multiple of 4")
     return value
 
 
-def _apply_model(config: ConfigType) -> ConfigType:
-    for key, value in MODELS[config[CONF_MODEL]].items():
-        config.setdefault(key, value)
+def _check_sizes(config: ConfigType) -> ConfigType:
     # Each bus word carries 4 pixels, and the bounce buffer callback handles 4 words at a time
     if config[CONF_WIDTH] % 16:
         raise cv.Invalid("width must be a multiple of 16", [CONF_WIDTH])
-    if config[CONF_CKV_HIGH_CLOCKS] > config[CONF_WIDTH] // 4:
+    # CKV must rise at least 4 clocks into the line, after STV has changed at its start
+    if (limit := config[CONF_WIDTH] // 4 - 4) < config[CONF_CKV_HIGH_CLOCKS]:
         raise cv.Invalid(
-            f"ckv_high_clocks must be at most {config[CONF_WIDTH] // 4}, the clocks in one line",
+            f"ckv_high_clocks must be at most {limit} for a width of {config[CONF_WIDTH]}",
             [CONF_CKV_HIGH_CLOCKS],
         )
     return config
 
 
-CONFIG_SCHEMA = cv.All(
-    display.FULL_DISPLAY_SCHEMA.extend(
+def _model_schema(defaults: dict[str, Any]) -> cv.Schema:
+    """The display schema with a model's size and pins as defaults, so they are checked like configured ones."""
+    return display.FULL_DISPLAY_SCHEMA.extend(
+        cv.polling_component_schema("60s")
+    ).extend(
         {
             cv.GenerateID(): cv.declare_id(EPaperParallel),
             cv.GenerateID(CONF_TPS65185_ID): cv.use_id(TPS65185),
-            cv.Required(CONF_MODEL): cv.one_of(*MODELS, lower=True),
-            cv.Optional(CONF_WIDTH): cv.int_range(min=8, max=2048),
-            cv.Optional(CONF_HEIGHT): cv.int_range(min=8, max=2048),
-            cv.Optional(CONF_DATA_PINS): cv.All(
+            cv.Optional(CONF_WIDTH, default=defaults[CONF_WIDTH]): cv.int_range(
+                min=16, max=2048
+            ),
+            cv.Optional(CONF_HEIGHT, default=defaults[CONF_HEIGHT]): cv.int_range(
+                min=8, max=MAX_HEIGHT
+            ),
+            cv.Optional(CONF_DATA_PINS, default=defaults[CONF_DATA_PINS]): cv.All(
                 [pins.internal_gpio_output_pin_number], cv.Length(min=8, max=8)
             ),
             **{
-                cv.Optional(key): pins.internal_gpio_output_pin_number
+                cv.Optional(
+                    key, default=defaults[key]
+                ): pins.internal_gpio_output_pin_number
                 for key in INTERNAL_PINS
             },
             cv.Optional(CONF_OE_PIN): pins.gpio_output_pin_schema,
@@ -103,9 +115,9 @@ CONFIG_SCHEMA = cv.All(
             ),
             # The gate clock bits are written 4 bus words at a time
             cv.Optional(CONF_CKV_HIGH_CLOCKS, default=60): cv.All(
-                cv.int_range(min=4, max=1000), _multiple_of_4
+                cv.int_range(min=4, max=508), _multiple_of_4
             ),
-            cv.Optional(CONF_CLEAR_FRAMES, default=8): cv.int_range(min=0, max=50),
+            cv.Optional(CONF_CLEAR_FRAMES, default=8): cv.int_range(min=1, max=50),
             cv.Optional(CONF_TRANSFORM): cv.Schema(
                 {
                     cv.Optional(CONF_MIRROR_X, default=False): cv.boolean,
@@ -116,9 +128,17 @@ CONFIG_SCHEMA = cv.All(
                 min=1, max=1000
             ),
         }
+    )
+
+
+CONFIG_SCHEMA = cv.All(
+    cv.typed_schema(
+        {name: _model_schema(defaults) for name, defaults in MODELS.items()},
+        key=CONF_MODEL,
+        lower=True,
     ),
     only_on_variant(supported=[VARIANT_ESP32S3]),
-    _apply_model,
+    _check_sizes,
 )
 
 
@@ -153,8 +173,7 @@ async def to_code(config: ConfigType) -> None:
                 var.set_transform(cg.RawExpression(" | ".join(str(b) for b in bits)))
             )
     cg.add(var.set_full_update_every(config[CONF_FULL_UPDATE_EVERY]))
-    waveform = cg.progmem_array(
-        ID(f"{config[CONF_ID]}_waveform", is_declaration=True, type=cg.uint8),
-        list(ED047TC1_WHITE_TO_GL16),
+    waveform = cg.shared_progmem_array(
+        "epaper_parallel_waveform", cg.uint8, list(ED047TC1_WHITE_TO_GL16)
     )
     cg.add(var.set_waveform(waveform, len(ED047TC1_WHITE_TO_GL16) // PHASE_BYTES))
