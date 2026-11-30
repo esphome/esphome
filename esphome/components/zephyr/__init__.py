@@ -191,6 +191,22 @@ def zephyr_manifest() -> "ZephyrManifest | None":
     return resolved.manifest if resolved is not None else None
 
 
+def zephyr_additional_framework_projects() -> frozenset[str]:
+    """Projects beyond the framework's required ones: the family's HALs on mainline."""
+    # deferred: the variants module imports this one
+    from .variants import ZEPHYR_MAINLINE
+
+    if zephyr_manifest() != ZEPHYR_MAINLINE:
+        return frozenset()
+    # Mainline fetches no vendor HAL by default, so the family must name its own
+    if (family := zephyr_variant_family_module()) is None:
+        raise RuntimeError(
+            f"{zephyr_variant_name()} builds on mainline Zephyr without a family "
+            "to name its vendor HALs"
+        )
+    return family.ADDITIONAL_FRAMEWORK_PROJECTS
+
+
 # `type:` and `version:` are checked by the variant's config_schema, which knows its
 # manifests; see resolve_variant()
 _FRAMEWORK_SCHEMA: cv.Schema = cv.Schema(
