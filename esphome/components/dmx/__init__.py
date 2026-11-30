@@ -70,9 +70,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(
             CONF_TX_INTERVAL, default="25ms"
         ): cv.positive_time_period_milliseconds,
-        cv.Optional(
-            CONF_TIMEOUT, default="5s"
-        ): cv.positive_time_period_milliseconds,
+        cv.Optional(CONF_TIMEOUT, default="5s"): cv.positive_time_period_milliseconds,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
