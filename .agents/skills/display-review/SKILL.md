@@ -1,6 +1,6 @@
 ---
 name: display-review
-description: Review guidance for ESPHome display pull requests. Use this when reviewing a PR that adds or changes a display driver or model (mipi_spi, mipi_rgb, mipi_dsi, epaper_spi and other display platforms), LVGL, a touchscreen driver, or font and image handling, to check it against the display maintainers' conventions for models, init sequences, transforms, schema and testing.
+description: Review guidance for ESPHome display pull requests. Use this when reviewing a PR that adds or changes a display driver or model (mipi_spi, mipi_rgb, mipi_dsi, epaper_spi and other display platforms), LVGL or a touchscreen driver, to check it against the display maintainers' conventions for models, init sequences, transforms, schema and testing.
 ---
 
 # Reviewing ESPHome display pull requests
