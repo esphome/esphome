@@ -829,24 +829,16 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
     }
   }
 
-  // Look up value from query strings
-  std::string value;
-
   // Don't cache misses to avoid wasting memory when handlers check for
   // optional parameters that don't exist in the request
-  if (!this->find_value_to_(name, value)) {
+  const ArgValue value(this, name);
+  if (!value.has_value()) {
     return nullptr;
   }
 
-  auto *param = new AsyncWebParameter(name, std::move(value));  // NOLINT(cppcoreguidelines-owning-memory)
+  auto *param = new AsyncWebParameter(name, value.ref().str());  // NOLINT(cppcoreguidelines-owning-memory)
   this->params_.push_back(param);
   return param;
-}
-
-/// Decodes a NUL-terminated value in place and returns its length; a decoded %00 ends the value
-static inline size_t ESPHOME_ALWAYS_INLINE decode_in_place(char *value) {
-  url_decode(value);
-  return strlen(value);
 }
 
 /// Search post_query then URL query with a callback.
@@ -894,7 +886,8 @@ AsyncWebServerRequest::ArgValue::ArgValue(const AsyncWebServerRequest *request, 
   char *value = search_query_sources(request->req_, request->post_query_, name, copy_value);
   if (value == nullptr)
     return;
-  this->size_ = decode_in_place(value);
+  url_decode(value);
+  this->size_ = strlen(value);
   this->value_ = value;
 }
 
@@ -907,31 +900,9 @@ bool AsyncWebServerRequest::hasArg(const char *name) {
   });
 }
 
-bool AsyncWebServerRequest::find_value_to_(const char *name, std::string &out) const {
-  auto copy_value = [&out](const char *query, const char *key) ESPHOME_ALWAYS_INLINE -> bool {
-    // A value that fits the string's inline storage needs no allocation; a longer one gets one, sized by the query
-    char small[16];
-    switch (httpd_query_key_value(query, key, small, sizeof(small))) {
-      case ESP_OK:
-        out = std::string(small, decode_in_place(small));
-        return true;
-      case ESP_ERR_HTTPD_RESULT_TRUNC:
-        // A string of the query's length always holds the value; built, not resized, to keep the call shallow
-        out = std::string(query, strlen(query));
-        httpd_query_key_value(query, key, out.data(), out.size() + 1);
-        out.erase(decode_in_place(out.data()));
-        return true;
-      default:
-        return false;
-    }
-  };
-  return search_query_sources(this->req_, this->post_query_, name, copy_value);
-}
-
 std::string AsyncWebServerRequest::arg(const char *name) {
-  std::string value;
-  this->find_value_to_(name, value);
-  return value;
+  const ArgValue value(this, name);
+  return value.ref().str();
 }
 
 void AsyncWebServerResponse::addHeader(const char *name, const char *value) {

@@ -220,9 +220,6 @@ class AsyncWebServerRequest {
   bool hasHeader(const char *name) const;
 
  protected:
-  /// Decodes a parameter's value into out with at most one allocation; false when absent
-  bool find_value_to_(const char *name, std::string &out) const;
-
   httpd_req_t *req_;
   AsyncWebServerResponse *rsp_{};
   // Use vector instead of map/unordered_map: most requests have 0-3 params, so linear search
