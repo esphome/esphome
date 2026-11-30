@@ -6,16 +6,11 @@ import esphome.codegen as cg
 from esphome.components import esp32, i2c, logger, network
 from esphome.components.const import CONF_PIXEL_FORMAT
 from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
-from esphome.components.esp32 import (
-    CONF_EXECUTE_FROM_PSRAM,
-    add_idf_component,
-    add_idf_sdkconfig_option,
-)
+from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.esp32.const import VARIANT_ESP32P4
 from esphome.components.esp_ldo import DOMAIN as ESP_LDO_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ADVANCED,
     CONF_CHANNEL,
     CONF_FRAMEWORK,
     CONF_FREQUENCY,
@@ -183,13 +178,12 @@ def _final_validate(config: ConfigType) -> ConfigType:
     """
     if not platform_entries(domain=DISPLAY_DOMAIN, platform="mipi_dsi"):
         return config
-    # Moves to esp32.execute_from_psram() once https://github.com/esphome/esphome/pull/23524 merges
-    framework = full_config.get()[KEY_ESP32][CONF_FRAMEWORK]
-    if not framework[CONF_ADVANCED][CONF_EXECUTE_FROM_PSRAM]:
+    if not esp32.execute_from_psram():
         raise cv.Invalid(
             "A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM. "
             "Set 'execute_from_psram: true' under 'esp32: framework: advanced:'"
         )
+    framework = full_config.get()[KEY_ESP32][CONF_FRAMEWORK]
     if (
         framework[esp32.CONF_SDKCONFIG_OPTIONS].get("CONFIG_LCD_DSI_ISR_CACHE_SAFE")
         == "y"
