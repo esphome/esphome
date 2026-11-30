@@ -4,6 +4,7 @@
 #include "vbus.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include <array>
 #include <cinttypes>
 
 namespace esphome::vbus {
@@ -86,7 +87,8 @@ bool VBusTransmitter::has_time(uint32_t grant_id, uint32_t duration) const {
 }
 
 bool VBusTransmitter::can_send_() {
-  if (!this->receiver_->parent_->is_connected()) {
+  auto *uart = this->receiver_->parent_;
+  if (!uart->is_connected()) {
     // Even a disconnect seen only at send time invalidates this grant.
     this->observed_ = false;
     this->stop_();
@@ -95,8 +97,7 @@ bool VBusTransmitter::can_send_() {
   const uint32_t now = App.get_loop_component_start_time();
   return this->observed_ && now - this->observed_at_ <= MAX_RX_AGE_MS && this->rx_fresh_ && !this->packet_pending_ &&
          !this->awaiting_reply_ && this->receiver_->state_ == 0 && !this->receiver_->available() &&
-         (!this->sent_ || now - this->sent_at_ >= FRAME_TIME_MS) && this->parent_->is_connected() &&
-         this->parent_->available_for_write() >= 16;
+         (!this->sent_ || now - this->sent_at_ >= FRAME_TIME_MS) && uart->available_for_write() >= 16;
 }
 
 bool VBusTransmitter::send_datagram(uint32_t grant_id, uint16_t command, uint16_t value_id, uint32_t value,
@@ -132,7 +133,7 @@ void VBusTransmitter::send_(uint16_t command, uint16_t value_id, uint32_t value,
   this->frame_value_ = value;
   this->sent_ = true;
   this->awaiting_reply_ = expect_reply;
-  this->write_array(bytes);
+  this->receiver_->write_array(bytes);
 #ifdef USE_VBUS_CS_PLUS
   if (command == 0x0300)
     ++this->read_count_;
