@@ -15,12 +15,7 @@ from esphome.components.const import (
     CONF_VOLUME_MIN_DB,
 )
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_CHANNEL,
-    CONF_ENABLE_PIN,
-    CONF_ID,
-    CONF_MODEL,
-)
+from esphome.const import CONF_CHANNEL, CONF_ENABLE_PIN, CONF_ID, CONF_MODEL
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
