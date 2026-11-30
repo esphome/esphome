@@ -1,5 +1,6 @@
 #include <cinttypes>
 #include "mqtt_sensor.h"
+#include "esphome/components/json/json_util.h"
 #include "esphome/core/log.h"
 
 #include "mqtt_const.h"
