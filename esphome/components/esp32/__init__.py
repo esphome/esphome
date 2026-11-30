@@ -2668,10 +2668,9 @@ def ble_feature_sets(local_controller: bool = True) -> tuple[bool, bool]:
     original ESP32's own controller has no BLE 5.0, so ESP-IDF ignores a request for it there;
     with a hosted controller (``local_controller=False``) the option applies on every variant.
     """
-    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
     return (
-        options.get("CONFIG_BT_BLE_42_FEATURES_SUPPORTED", "y").lower() != "n",
-        options.get("CONFIG_BT_BLE_50_FEATURES_SUPPORTED", "n").lower() == "y"
+        user_sdkconfig_bool("CONFIG_BT_BLE_42_FEATURES_SUPPORTED") is not False,
+        user_sdkconfig_bool("CONFIG_BT_BLE_50_FEATURES_SUPPORTED") is True
         and (not local_controller or get_esp32_variant() != VARIANT_ESP32),
     )
 
