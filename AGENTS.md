@@ -68,6 +68,8 @@ file does, and it is the authority when they disagree. The most useful starting 
         on real boards and panels.
     *   `silent-failure-review`: code paths in a branch's diff that fail without telling the user, checked
         before a PR goes up for review.
+    *   `display-review`: what display maintainers ask for in display drivers and models (mipi, e-paper), LVGL,
+        touchscreens, fonts and images.
 
 *   **Formatting:**
     *   **Python:** Uses `ruff` for linting and formatting. Configuration is in `pyproject.toml`.
