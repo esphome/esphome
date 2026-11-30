@@ -90,31 +90,30 @@ void ImprovBLEComponent::setup_characteristics() {
   BLEDescriptor *error_descriptor = new BLE2902();
   this->error_->add_descriptor(error_descriptor);
 
-  this->rpc_ = this->service_->create_characteristic(improv::RPC_COMMAND_UUID, BLECharacteristic::PROPERTY_WRITE);
-  this->rpc_->on_write([this](std::span<const uint8_t> data, uint16_t id) {
+  auto *rpc = this->service_->create_characteristic(improv::RPC_COMMAND_UUID, BLECharacteristic::PROPERTY_WRITE);
+  rpc->on_write([this](std::span<const uint8_t> data, uint16_t id) {
     if (!data.empty()) {
       this->incoming_data_.insert(this->incoming_data_.end(), data.begin(), data.end());
     }
   });
   BLEDescriptor *rpc_descriptor = new BLE2902();
-  this->rpc_->add_descriptor(rpc_descriptor);
+  rpc->add_descriptor(rpc_descriptor);
 
   this->rpc_response_ = this->service_->create_characteristic(
       improv::RPC_RESULT_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
   BLEDescriptor *rpc_response_descriptor = new BLE2902();
   this->rpc_response_->add_descriptor(rpc_response_descriptor);
 
-  this->capabilities_ =
+  auto *capabilities_chr =
       this->service_->create_characteristic(improv::CAPABILITIES_UUID, BLECharacteristic::PROPERTY_READ);
   BLEDescriptor *capabilities_descriptor = new BLE2902();
-  this->capabilities_->add_descriptor(capabilities_descriptor);
+  capabilities_chr->add_descriptor(capabilities_descriptor);
   uint8_t capabilities = 0x00;
 #ifdef USE_OUTPUT
   if (this->status_indicator_ != nullptr)
     capabilities |= improv::CAPABILITY_IDENTIFY;
 #endif
-  this->capabilities_->set_value(ByteBuffer::wrap(capabilities));
-  this->setup_complete_ = true;
+  capabilities_chr->set_value(ByteBuffer::wrap(capabilities));
 }
 
 void ImprovBLEComponent::loop() {
@@ -125,6 +124,8 @@ void ImprovBLEComponent::loop() {
       this->cancel_timeout(STOP_SERVICE_TIMEOUT_ID);
       // Offered again after ble.enable, like the service the server restarts, unless stop() cleared its flag
       this->should_start_ = this->service_->should_start();
+      if (!this->should_start_)
+        this->remove_service_();
       this->state_ = improv::STATE_STOPPED;
 #ifdef USE_IMPROV_BLE_STATE_CALLBACK
       this->state_callback_.call(this->state_, this->error_state_);
@@ -155,7 +156,7 @@ void ImprovBLEComponent::loop() {
     case improv::STATE_STOPPED:
       this->set_status_indicator_state_(false);
 
-      if (this->should_start_ && this->setup_complete_) {
+      if (this->should_start_) {
         // A service that an earlier session stopped stays STOPPED and can be started again
         if (this->service_->is_created() || this->service_->is_stopped()) {
           this->service_->start();
@@ -174,6 +175,9 @@ void ImprovBLEComponent::loop() {
           this->should_start_ = false;  // Clear flag after starting
           ESP_LOGD(TAG, "Service started!");
         }
+      } else if (this->connecting_sta_.get_ssid().empty()) {
+        // Idle until start(); a pending Wi-Fi attempt still needs saving first
+        this->disable_loop();
       }
       break;
     case improv::STATE_AWAITING_AUTHORIZATION: {
@@ -299,11 +303,7 @@ void ImprovBLEComponent::set_error_(improv::Error error) {
   if (error != improv::ERROR_NONE) {
     ESP_LOGE(TAG, "Error: %d", error);
   }
-  // The error_ characteristic is initialized in setup_characteristics() which is called
-  // from the loop, while the BLE disconnect callback is registered in setup().
-  // error_ can be nullptr if:
-  // 1. A client connects/disconnects before setup_characteristics() is called
-  // 2. The device is already provisioned so the service never starts (should_start_ is false)
+  // Null before the service is created and after stop() removes it; disconnects still arrive
   if (this->error_ != nullptr && (this->error_->get_value().empty() || this->error_->get_value()[0] != error)) {
     this->error_->set_value(ByteBuffer::wrap(static_cast<uint8_t>(error)));
     if (this->state_ != improv::STATE_STOPPED)
@@ -336,13 +336,12 @@ void ImprovBLEComponent::start() {
 
 void ImprovBLEComponent::stop() {
   this->should_start_ = false;
-  // Also keeps the server from starting the service again after ble.enable
-  if (this->service_ != nullptr)
-    this->service_->set_should_start(false);
   if (this->state_ == improv::STATE_STOPPED) {
     this->remove_service_();
     return;
   }
+  // Also keeps the server from starting the service again after ble.enable
+  this->service_->set_should_start(false);
   // Wait before stopping the service to ensure all BLE clients see the state change.
   // This prevents clients from repeatedly reconnecting and wasting resources by allowing
   // them to observe that the device is provisioned before the service disappears.
@@ -362,9 +361,7 @@ void ImprovBLEComponent::remove_service_() {
   this->service_ = nullptr;
   this->status_ = nullptr;
   this->error_ = nullptr;
-  this->rpc_ = nullptr;
   this->rpc_response_ = nullptr;
-  this->capabilities_ = nullptr;
 }
 
 float ImprovBLEComponent::get_setup_priority() const { return setup_priority::AFTER_BLUETOOTH; }

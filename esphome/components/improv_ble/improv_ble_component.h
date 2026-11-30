@@ -86,7 +86,6 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
   improv::State state_{improv::STATE_STOPPED};
   improv::Error error_state_{improv::ERROR_NONE};
   bool should_start_{false};
-  bool setup_complete_{false};
   bool status_indicator_state_{false};
   bool advertising_device_name_{false};
   bool advertising_requested_{false};
@@ -94,9 +93,7 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
   BLEService *service_{nullptr};
   BLECharacteristic *status_{nullptr};
   BLECharacteristic *error_{nullptr};
-  BLECharacteristic *rpc_{nullptr};
   BLECharacteristic *rpc_response_{nullptr};
-  BLECharacteristic *capabilities_{nullptr};
 
 #ifdef USE_OUTPUT
   output::BinaryOutput *status_indicator_{nullptr};
