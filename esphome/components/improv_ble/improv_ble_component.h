@@ -111,6 +111,8 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
 
   void set_state_(improv::State state, bool update_advertising = true);
   void set_error_(improv::Error error);
+  // Frees a left-over service once the stack has created it, then idles the loop
+  void finish_stop_();
   void remove_service_();
   improv::State get_initial_state_() const;
   void send_response_(std::span<const uint8_t> response);

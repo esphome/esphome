@@ -130,9 +130,8 @@ void ImprovBLEComponent::loop() {
 #endif
       this->release_advertising_();
     }
-    // Safe while BLE is down: the server already deleted it on the stack
     if (!this->should_start_)
-      this->remove_service_();
+      this->finish_stop_();
     // Also drops a partial command left from a session that stop() ended
     this->incoming_data_.clear();
     return;
@@ -176,13 +175,8 @@ void ImprovBLEComponent::loop() {
           this->should_start_ = false;  // Clear flag after starting
           ESP_LOGD(TAG, "Service started!");
         }
-      } else if (this->service_ != nullptr) {
-        // Not while the stack is creating it: it has no handle to delete yet
-        if (!this->service_->is_creating())
-          this->remove_service_();
-      } else if (this->connecting_sta_.get_ssid().empty()) {
-        // Idle until start(); a pending Wi-Fi attempt still needs saving first
-        this->disable_loop();
+      } else {
+        this->finish_stop_();
       }
       break;
     case improv::STATE_AWAITING_AUTHORIZATION: {
@@ -359,6 +353,17 @@ void ImprovBLEComponent::stop() {
     this->set_state_(improv::STATE_STOPPED);
     this->remove_service_();
   });
+}
+
+void ImprovBLEComponent::finish_stop_() {
+  if (this->service_ != nullptr) {
+    // Not while the stack is creating it, also during ble.enable: it has no handle to delete yet
+    if (!this->service_->is_creating())
+      this->remove_service_();
+  } else if (this->connecting_sta_.get_ssid().empty()) {
+    // Idle until start(); a pending Wi-Fi attempt still needs saving first
+    this->disable_loop();
+  }
 }
 
 void ImprovBLEComponent::remove_service_() {
