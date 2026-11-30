@@ -307,7 +307,7 @@ bool SX1231::packet_waiting_() {
 
 #ifdef SX1231_LISTENER_COUNT
 void SX1231::register_listener(SX1231Listener *listener) {
-  if (this->listeners_.size() == this->listeners_.capacity()) {
+  if (this->listeners_.size() == SX1231_LISTENER_COUNT) {
     ESP_LOGE(TAG, "Listener list full; call sx1231.request_listener_slot(radio_id) from the component's to_code");
     return;
   }
