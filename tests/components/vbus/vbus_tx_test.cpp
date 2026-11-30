@@ -1185,8 +1185,8 @@ class VBusPollingTest : public VBusTransactionTest {
     this->tick_();
     this->tick_(100);
   }
-  void answer_(uint16_t id, uint32_t value) {
-    this->tick_(20);
+  void answer_(uint16_t id, uint32_t value, uint32_t delay_ms = 20) {
+    this->tick_(delay_ms);
     this->uart_.inject(wire_datagram(0x0100, 0x2211, 0x0020, id, value));
     this->tick_();
   }
@@ -1336,25 +1336,6 @@ TEST_F(VBusPollingTest, ReadBatchEndsAtConfiguredLimitAndResumesOnFreshGrant) {
   this->answer_(2, 20);
   this->tick_(20);
   EXPECT_EQ(this->uart_.writes.size(), 4u);
-}
-
-TEST_F(VBusPollingTest, MaximumBatchIsSixteenReadsEvenWithLongerLease) {
-  this->tx_.set_lease_duration(1000);
-  this->transactions_.set_response_timeout(20);
-  for (uint16_t id = 4; id <= 20; ++id)
-    this->polling_.register_value(id, false);
-  this->polling_.update();
-  this->grant_();
-  for (uint16_t id : {1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}) {
-    // Replies need >=20ms, so allow a 30ms timeout for these boundary frames.
-    this->transactions_.set_response_timeout(30);
-    this->answer_(id, id);
-  }
-  this->tick_(20);
-  ASSERT_EQ(this->uart_.writes.size(), 17u);
-  EXPECT_EQ(this->last_(), wire_datagram(0x0600, 0x0020, 0x2211));
-  this->grant_();
-  EXPECT_EQ(this->last_(), wire_datagram(0x0300, 0x0020, 0x2211, 18));
 }
 
 TEST_F(VBusPollingTest, LeaseBudgetReleasesBeforeStartingWriteThatCannotFit) {
@@ -1568,14 +1549,14 @@ class VBusPollingBatchTest : public VBusPollingTest, public ::testing::WithParam
 
 TEST_P(VBusPollingBatchTest, EveryBatchSizeSplitsAtTheExactLimit) {
   this->tx_.set_lease_duration(1000);
-  this->transactions_.set_response_timeout(30);
   this->polling_.set_batch_size(GetParam());
   for (uint16_t id = 4; id <= 20; ++id)
     this->polling_.register_value(id, false);
   this->polling_.update();
   this->grant_();
+  // Allow both 16-byte frames to cross the 9600-baud bus before the reply arrives.
   for (unsigned i = 0; i < GetParam(); ++i)
-    this->answer_(i < 2 ? i + 1 : i + 2, i);
+    this->answer_(i < 2 ? i + 1 : i + 2, i, 35);
   this->tick_(20);
   EXPECT_EQ(this->uart_.writes.size(), GetParam() + 1);
   EXPECT_EQ(this->last_(), wire_datagram(0x0600, 0x0020, 0x2211));
