@@ -1,5 +1,7 @@
 #pragma once
 
+#ifdef USE_LIGHT
+
 #include <cstdint>
 
 #include "esphome/components/light/light_output.h"
@@ -30,3 +32,5 @@ class DMXLightOutput : public light::LightOutput {
 };
 
 }  // namespace esphome::dmx
+
+#endif  // USE_LIGHT

@@ -25,6 +25,7 @@ CONF_DMX_ID = "dmx_id"
 CONF_TX_INTERVAL = "tx_interval"
 
 DEPENDENCIES = ["esp32"]
+MULTI_CONF = True
 DOMAIN = "dmx"
 _LOGGER = logging.getLogger(__name__)
 

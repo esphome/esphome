@@ -137,24 +137,35 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 
 #ifdef USE_NUMBER
   // Dynamic RX channels.
-  for (auto &ds : this->dynamic_sensors_) {
+  for (auto &ds : this->dynamic_sensors_) {  
+    // No valid channel selected: report "unknown" once instead of keeping the value of the previous channel.
+    auto no_channel = [&ds]() {
+      if (!std::isnan(ds.sensor->state)) {
+        ds.sensor->publish_state(NAN);
+      }
+    };
+
     if (ds.channel_number == nullptr || !ds.channel_number->has_state()) {
+      no_channel();
       continue;
     }
 
     const float channel_value = ds.channel_number->state;
 
     if (!std::isfinite(channel_value) || channel_value < 1.0f || channel_value > 512.0f) {
+      no_channel();
       continue;
     }
 
     const uint16_t channel = static_cast<uint16_t>(channel_value);
 
     if (static_cast<float>(channel) != channel_value) {
+      no_channel();
       continue;
     }
 
     if (channel >= received_size) {
+      no_channel();
       continue;
     }
 
