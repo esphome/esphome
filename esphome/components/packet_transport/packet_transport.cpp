@@ -498,7 +498,9 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
     }
     memcpy(this->decrypt_buffer_.get(), decoder.remaining(), len);
     xxtea::decrypt(this->decrypt_buffer_.get(), len / 4, (const uint32_t *) provider.encryption_key.data());
-    decoder = PacketDecoder(reinterpret_cast<const uint8_t *>(this->decrypt_buffer_.get()), len);
+    // From here on data is the decrypted payload, so the unknown-key dump below shows plaintext
+    data = {reinterpret_cast<const uint8_t *>(this->decrypt_buffer_.get()), len};
+    decoder = PacketDecoder(data.data(), data.size());
   }
   if (decoder.get(byte) != DECODE_OK) {
     ESP_LOGV(TAG, "No key byte");
