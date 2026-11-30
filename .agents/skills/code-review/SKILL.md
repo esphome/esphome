@@ -209,7 +209,7 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 
 - Use `esphome::Mutex`, not `std::mutex`, for state shared with another task. A flag shared with another task is a
   `std::atomic<uint8_t>`, not a `std::atomic<bool>`: GCC on Xtensa leaves `atomic<bool>::load()` as an out-of-line
-  call (still on ESP-IDF 6.1.1).
+  call.
 
 **Lifecycle: before setup, after a failed setup**
 
