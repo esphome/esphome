@@ -97,6 +97,8 @@ class EPaperParallel final : public display::Display {
   void load_phase_();
   void start_update_();
   void set_panel_outputs_(bool on);
+  // Bytes in the image buffers, two pixels per byte
+  size_t buffer_size_() const { return static_cast<size_t>(this->width_) * this->height_ / 2; }
   // shown is false when the update stopped part way, so the panel image is unknown
   void finish_update_(bool shown);
   // Frees what setup() allocated, after it failed part way

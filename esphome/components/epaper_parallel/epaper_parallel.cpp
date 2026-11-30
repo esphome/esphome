@@ -37,7 +37,7 @@ static constexpr uint32_t FRONT_PORCH_CLOCKS = 12;
 static constexpr uint32_t FRAME_TIMEOUT_MS = 1000;
 
 void EPaperParallel::setup() {
-  const size_t buffer_size = static_cast<size_t>(this->width_) * this->height_ / 2;
+  const size_t buffer_size = this->buffer_size_();
   RAMAllocator<uint8_t> allocator(RAMAllocator<uint8_t>::ALLOC_EXTERNAL);
   this->buffer_ = allocator.allocate(buffer_size);
   this->previous_ = allocator.allocate(buffer_size);
@@ -132,7 +132,7 @@ void EPaperParallel::release_() {
     esp_lcd_panel_del(this->panel_);
   this->panel_ = nullptr;
   RAMAllocator<uint8_t> allocator(RAMAllocator<uint8_t>::ALLOC_EXTERNAL);
-  const size_t buffer_size = static_cast<size_t>(this->width_) * this->height_ / 2;
+  const size_t buffer_size = this->buffer_size_();
   allocator.deallocate(this->buffer_, buffer_size);
   allocator.deallocate(this->previous_, buffer_size);
   this->buffer_ = this->previous_ = nullptr;
@@ -237,6 +237,12 @@ void EPaperParallel::update() {
     return;
   }
   this->do_update_();
+  // A partial update of an unchanged frame would drive no pixels, and counting it would bring the next full one sooner
+  if (this->updates_since_full_ < this->full_update_every_ &&
+      memcmp(this->buffer_, this->previous_, this->buffer_size_()) == 0) {
+    ESP_LOGV(TAG, "Update skipped, nothing changed");
+    return;
+  }
   if (this->updates_since_full_ >= this->full_update_every_) {
     this->passes_[0] = {nullptr, this->clear_frames_, COMMAND_DARKEN, false};
     this->passes_[1] = {nullptr, this->clear_frames_, COMMAND_LIGHTEN, false};
@@ -351,7 +357,7 @@ void EPaperParallel::finish_update_(bool shown) {
   this->set_panel_outputs_(false);
   this->pmic_->request_power(false);
   if (shown) {
-    memcpy(this->previous_, this->buffer_, static_cast<size_t>(this->width_) * this->height_ / 2);
+    memcpy(this->previous_, this->buffer_, this->buffer_size_());
   } else {
     // What the panel shows is not known, so the next update starts with a clear
     this->updates_since_full_ = this->full_update_every_;
