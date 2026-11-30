@@ -169,6 +169,8 @@ uint8_t MAX31856Sensor::read_register_(uint8_t reg) {
 }
 
 uint32_t MAX31856Sensor::read_register24_(uint8_t reg) {
+  // Zeros keep Arduino delegates sending 0x00 dummy bytes; not `buf[3]{}`, which GCC copies from .rodata (RAM on
+  // ESP8266)
   uint8_t buf[3];
   memset(buf, 0, sizeof(buf));
   this->read_registers(reg, buf, sizeof(buf));
