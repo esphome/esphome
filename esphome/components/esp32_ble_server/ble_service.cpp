@@ -15,15 +15,13 @@ BLEService::~BLEService() {
   for (auto *chr : this->characteristics_) {
     if (chr->owned_) {
       delete chr;  // NOLINT(cppcoreguidelines-owning-memory)
-    } else if (chr->service_ == this) {
-      // A caller-owned characteristic outlives this service, and may already belong to another one
+    } else {
       chr->service_ = nullptr;
     }
   }
 }
 
 bool BLEService::add_characteristic(BLECharacteristic &characteristic) {
-  // Bound until the parent is destroyed
   if (characteristic.service_ != nullptr) {
     ESP_LOGE(TAG, "Already added");
     return false;
@@ -94,7 +92,7 @@ void BLEService::do_delete() {
   }
   this->stop_();
   esp_err_t err = esp_ble_gatts_delete_service(this->handle_);
-  this->handle_ = 0xFFFF;  // a later add creates it again with a new handle
+  this->handle_ = 0xFFFF;  // recreated with a new handle after ble.enable
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gatts_delete_service failed: %d", err);
     return;

@@ -51,12 +51,8 @@ class BLECharacteristic final {
   void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
   /// Takes ownership of a heap-allocated descriptor and frees it with this characteristic.
-  void add_descriptor(BLEDescriptor *descriptor) {
-    if (this->add_descriptor(*descriptor))
-      descriptor->owned_ = true;
-  }
-  /// Adds a descriptor the caller keeps alive (such as a component member); it is never freed here.
-  /// False when it already belongs to a characteristic.
+  void add_descriptor(BLEDescriptor *descriptor);
+  /// Adds a caller-kept descriptor, never freed here; false if it already belongs to a characteristic.
   bool add_descriptor(BLEDescriptor &descriptor);
   void remove_descriptor(BLEDescriptor *descriptor);
 
