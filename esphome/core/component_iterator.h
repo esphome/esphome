@@ -98,7 +98,13 @@ class ComponentIterator {
   bool yield_requested_ : 1 {false};
   bool include_internal_ : 1 {false};
 
-  template<typename T> bool process_item_(T *item, bool skip_internal, bool (ComponentIterator::*on_item)(T *)) {
+  /// nullopt: list exhausted, the caller moves to the next state
+  template<typename List>
+  ESPHOME_ALWAYS_INLINE optional<bool> step_list_(const List &list, size_t at, bool skip_internal,
+                                                  bool (ComponentIterator::*on_item)(typename List::value_type)) {
+    if (at >= list.size())
+      return nullopt;
+    auto *item = list[at];
     // skip_internal first: test builds never construct their entities
     if ((skip_internal && item->is_internal()) || (this->*on_item)(item)) {
       this->at_++;

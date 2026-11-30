@@ -39,9 +39,9 @@ bool ComponentIterator::advance_step_() {
 // NOLINTBEGIN(bugprone-macro-parentheses)
 #define ENTITY_TYPE_(type, singular, plural, count, upper) \
   case IteratorState::upper: \
-    if (at >= App.get_##plural().size()) \
-      break; \
-    return this->process_item_(App.get_##plural()[at], skip_internal, &ComponentIterator::on_##singular);
+    if (auto stepped = this->step_list_(App.get_##plural(), at, skip_internal, &ComponentIterator::on_##singular)) \
+      return *stepped; \
+    break;
 #define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
   ENTITY_TYPE_(type, singular, plural, count, upper)
 #include "esphome/core/entity_types.h"
@@ -50,12 +50,11 @@ bool ComponentIterator::advance_step_() {
       // NOLINTEND(bugprone-macro-parentheses)
 
 #ifdef USE_API_USER_DEFINED_ACTIONS
-    case IteratorState::SERVICE: {
-      const auto &services = api::global_api_server->get_user_services();
-      if (at >= services.size())
-        break;
-      return this->process_item_(services[at], skip_internal, &ComponentIterator::on_service);
-    }
+    case IteratorState::SERVICE:
+      if (auto stepped = this->step_list_(api::global_api_server->get_user_services(), at, skip_internal,
+                                          &ComponentIterator::on_service))
+        return *stepped;
+      break;
 #endif
 
 #ifdef USE_CAMERA
