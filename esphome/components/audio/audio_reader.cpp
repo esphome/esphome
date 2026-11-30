@@ -13,6 +13,9 @@
 #include "esp_crt_bundle.h"
 #endif
 
+#include "esp_idf_version.h"
+#include "mbedtls/ssl.h"
+
 namespace esphome::audio {
 
 static const uint32_t READ_WRITE_TIMEOUT_MS = 20;
@@ -28,6 +31,27 @@ static constexpr int HTTP_BODY_TIMEOUT_MS = 100;
 static const uint8_t MAX_REDIRECTIONS = 5;
 
 ESPHOME_LOG_TAG(TAG, "audio_reader");
+
+// The URL is not logged: Home Assistant media URLs carry a signature.
+static void log_open_failure(esp_http_client_handle_t client, esp_err_t err) {
+  // esp-tls stores the negated mbedTLS error, e.g. 0x7280 for MBEDTLS_ERR_SSL_CONN_EOF
+  int tls_code = 0;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2)  // added in 5.4.2
+  esp_http_client_get_and_clear_last_tls_error(client, &tls_code, nullptr);
+#endif
+  if (tls_code == 0) {
+    ESP_LOGE(TAG, "Failed to open URL: %s", esp_err_to_name(err));
+    return;
+  }
+#ifndef CONFIG_MBEDTLS_SSL_PROTO_TLS1_3
+  // A TLS 1.3-only server (Home Assistant's modern SSL profile) closes a TLS 1.2 handshake or sends an alert
+  if (tls_code == -MBEDTLS_ERR_SSL_CONN_EOF || tls_code == -MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
+    ESP_LOGE(TAG, "Failed to open URL: TLS error -0x%04X, server may need TLS 1.3 (enable_mbedtls_tls13)", tls_code);
+    return;
+  }
+#endif
+  ESP_LOGE(TAG, "Failed to open URL: TLS error -0x%04X", tls_code);
+}
 
 // Some common HTTP status codes - borrowed from http_request component accessed 20241224
 enum HttpStatus {
@@ -124,7 +148,7 @@ esp_err_t AudioReader::start(const std::string &uri, AudioFileType &file_type) {
   esp_err_t err = esp_http_client_open(this->client_, 0);
 
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open URL");
+    log_open_failure(this->client_, err);
     this->cleanup_connection_();
     return err;
   }
