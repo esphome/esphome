@@ -1,3 +1,14 @@
+binary_sensor:
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    name: "BMI270 Any motion"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    name: "BMI270 No motion"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    name: "BMI270 Significant motion"
+
 sensor:
   - platform: bmi270
     bmi270_id: bmi270_motion
