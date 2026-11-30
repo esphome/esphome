@@ -72,10 +72,17 @@ TEST(RelaxedConnParams, DropDuringDiscoveryRestoresFast) {
   RelaxedConnParams params;
   relax(params, SCALE);
   relax(params, LOCK);
-  EXPECT_TRUE(params.remove(LOCK));
+  EXPECT_TRUE(params.discovery_ended_early(LOCK, true));
   EXPECT_FALSE(params.use_relaxed(LOCK));
   EXPECT_TRUE(params.use_relaxed(SCALE));
-  EXPECT_FALSE(params.remove(LOCK));  // unknown address: no effect
+  EXPECT_FALSE(params.discovery_ended_early(LOCK, true));  // unknown address: no effect
+}
+
+TEST(RelaxedConnParams, FastEarlyEndKeepsAnotherSlotsRelaxedEntry) {
+  RelaxedConnParams params;
+  relax(params, SCALE);  // another slot relaxed it while this one was opening at FAST
+  EXPECT_FALSE(params.discovery_ended_early(SCALE, false));
+  EXPECT_TRUE(params.use_relaxed(SCALE));
 }
 
 struct EvictionCase {
@@ -94,7 +101,7 @@ TEST_P(RelaxedConnParamsEviction, KeepsInsertionOrder) {
   for (uint64_t i = 1; i <= RelaxedConnParams::MAX_ADDRESSES; i++)
     relax(params, i);
   for (uint64_t address : c.removed)
-    params.remove(address);
+    params.discovery_ended_early(address, true);
   for (uint64_t address : c.added)
     relax(params, address);
   for (uint64_t address : c.kept)

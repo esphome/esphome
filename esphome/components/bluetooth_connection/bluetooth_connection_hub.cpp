@@ -213,7 +213,7 @@ void BluetoothConnection::on_link_open(bool established) {
 void BluetoothConnection::discovery_ended_early_() {
   // From either end; a teardown asked for before the link came up does not count
   if (this->link_opened_ && (this->state_ == ClientState::CONNECTING || this->state_ == ClientState::CONNECTED) &&
-      relaxed_conn_params.remove(this->address_)) {
+      relaxed_conn_params.discovery_ended_early(this->address_, this->opened_relaxed_)) {
     ESP_LOGW(TAG, "[%d] [%s] Discovery ended early at MEDIUM, back to FAST", this->connection_index_,
              this->address_str_);
   }

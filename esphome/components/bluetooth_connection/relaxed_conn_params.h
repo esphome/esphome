@@ -26,11 +26,13 @@ class RelaxedConnParams {
   RelaxedStep establish_failed(uint64_t address, bool opened_relaxed);
   /// A FAST link came up: forgets a single earlier failure. Relaxed entries stay.
   void fast_connected(uint64_t address);
-  /// Returns true when the address was in the table.
-  bool remove(uint64_t address);
+  /// A link ended before discovery finished. Only an attempt that opened with MEDIUM clears the entry; a FAST
+  /// attempt leaves an entry another slot set. Returns true when an entry was cleared.
+  bool discovery_ended_early(uint64_t address, bool opened_relaxed);
 
  protected:
   int8_t find_(uint64_t address) const;
+  bool remove_(uint64_t address);
   void erase_(uint8_t index);
 
   static constexpr uint64_t RELAXED_FLAG = 1ULL << 63;  // addresses are 48 bits

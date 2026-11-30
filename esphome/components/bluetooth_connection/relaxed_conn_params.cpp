@@ -11,7 +11,7 @@ bool RelaxedConnParams::use_relaxed(uint64_t address) const {
 
 RelaxedStep RelaxedConnParams::establish_failed(uint64_t address, bool opened_relaxed) {
   if (opened_relaxed) {
-    this->remove(address);
+    this->remove_(address);
     return RelaxedStep::RELAXED_STEP_CLEARED;
   }
   int8_t index = this->find_(address);
@@ -31,7 +31,11 @@ void RelaxedConnParams::fast_connected(uint64_t address) {
     this->erase_(index);
 }
 
-bool RelaxedConnParams::remove(uint64_t address) {
+bool RelaxedConnParams::discovery_ended_early(uint64_t address, bool opened_relaxed) {
+  return opened_relaxed && this->remove_(address);
+}
+
+bool RelaxedConnParams::remove_(uint64_t address) {
   int8_t index = this->find_(address);
   if (index < 0)
     return false;
