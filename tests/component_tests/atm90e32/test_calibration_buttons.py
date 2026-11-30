@@ -19,7 +19,7 @@ def test_run_buttons_have_explicit_clear_controls(
     generate_main: Callable[[str | Path], str],
 ) -> None:
     main_cpp = generate_main(YAML)
-    run_only, explicit = CORE.config["button"]
+    run_only, run_with_explicit, explicit = CORE.config["button"]
 
     for kind in ("gain", "offset", "power_offset"):
         run = run_only[f"run_{kind}_calibration"]
@@ -34,5 +34,23 @@ def test_run_buttons_have_explicit_clear_controls(
         "Clear Gain Calibration for Gain Reference"
     )
     custom_clear = explicit["clear_power_offset_calibration"]
-    assert custom_clear[CONF_NAME] == "Reset Power Offsets"
+    assert "clear_power_offset_calibration" not in run_with_explicit
+    assert custom_clear[CONF_NAME] == (
+        "Clear Power Offset Calibration for Run With Explicit Clear"
+    )
     assert not custom_clear[CONF_DISABLED_BY_DEFAULT]
+
+
+def test_generated_clear_uses_a_free_name(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    config_path = tmp_path / YAML.name
+    config_path.write_text(
+        YAML.read_text(encoding="utf-8") + "\n  - platform: template\n"
+        "    name: Clear Gain Calibration for Gain Reference\n"
+        "    device_id: meter_device\n",
+        encoding="utf-8",
+    )
+    generate_main(config_path)
+    clear = CORE.config["button"][0]["clear_gain_calibration"]
+    assert clear[CONF_NAME] == "Clear Gain Calibration for Gain Reference_2"

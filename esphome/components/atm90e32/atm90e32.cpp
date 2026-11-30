@@ -23,8 +23,26 @@ static uint32_t pref_hash(const char *prefix, const char *name_space) {
 
 struct ResetFlagOnExit {
   bool &flag;
-  ~ResetFlagOnExit() { this->flag = false; }
+  bool armed{true};
+  ~ResetFlagOnExit() {
+    if (this->armed)
+      this->flag = false;
+  }
+  void release() {
+    this->flag = false;
+    this->armed = false;
+  }
 };
+
+static void set_calibration_saved(bool saved, bool &has_stored, bool &restored, bool (&mismatches)[3]) {
+  has_stored = saved;
+  restored = saved;
+  for (bool &mismatch : mismatches)
+    mismatch = false;
+}
+
+static constexpr uint32_t ROLLBACK_INTERVAL_ID = 0;
+static constexpr uint32_t CLEAR_SYNC_INTERVAL_ID = 1;
 
 void ATM90E32Component::publish_measurement_(sensor::Sensor *sensor, float value) {
   if (!this->calibration_busy_ && sensor != nullptr && !std::isnan(value))
@@ -256,6 +274,8 @@ void ATM90E32Component::log_calibration_status_() {
   // Pending calibration tables contain temporary offsets, not verified restored values.
   if (this->calibration_busy_)
     return;
+  this->calibration_busy_ = true;
+  const ResetFlagOnExit reservation{this->calibration_busy_};
   const char *cs = this->get_calibration_id_();
 
   bool offset_mismatch = false;
@@ -694,7 +714,7 @@ bool ATM90E32Component::calibration_storage_known_(bool preference_unknown, cons
 void ATM90E32Component::run_gain_calibrations() {
   if (!this->begin_calibration_action_())
     return;
-  const ResetFlagOnExit reservation{this->calibration_busy_};
+  ResetFlagOnExit reservation{this->calibration_busy_};
   const char *cs = this->get_calibration_id_();
   if (!this->enable_gain_calibration_) {
     ESP_LOGW(TAG, "[CALIBRATION][%s] Gain calibration is disabled! Enable it first with enable_gain_calibration: true",
@@ -702,7 +722,8 @@ void ATM90E32Component::run_gain_calibrations() {
     return;
   }
 
-  if (!this->calibration_storage_known_(this->gain_preference_unknown_, LOG_STR("gain")))
+  if (!this->calibration_storage_known_(this->gain_preference_unknown_ && !this->has_stored_gain_calibration_,
+                                        LOG_STR("gain")))
     return;
 
   float ref_voltages[3] = {
@@ -807,22 +828,29 @@ void ATM90E32Component::run_gain_calibrations() {
   for (uint8_t phase = 0; phase < 3; phase++)
     std::swap(this->gain_phase_[phase], gains[phase]);
   this->write_gains_to_registers_();
-  this->finish_gain_calibration_(gains);
+  if (this->finish_gain_calibration_(gains)) {
+    reservation.release();
+    this->log_calibration_saved_(LOG_STR("Gain"));
+  }
 }
 
 template<typename T, typename F>
 bool ATM90E32Component::finish_calibration_(const LogString *name, const LogString *noun,
-                                            ESPPreferenceObject &preference, const T (&values)[3], bool writes_verified,
-                                            bool &has_stored, bool &unknown, bool &restored, bool (&mismatches)[3],
-                                            CalibrationOperation operation, F &&rollback) {
+                                            ESPPreferenceObject &current_pref, ESPPreferenceObject &legacy_pref,
+                                            const T (&values)[3], bool writes_verified, bool &has_stored, bool &unknown,
+                                            bool &restored, bool (&mismatches)[3], CalibrationOperation operation,
+                                            F &&rollback) {
   static_assert(sizeof(values) == CALIBRATION_PAYLOAD_SIZE, "Calibration payload size mismatch");
   const char *cs = this->get_calibration_id_();
   const bool clear = operation == CalibrationOperation::CALIBRATION_OPERATION_CLEAR;
+  // A valid legacy record remains the save target until the user explicitly clears the current slot.
+  const bool use_legacy = !clear && unknown && has_stored;
+  auto &preference = use_legacy ? legacy_pref : current_pref;
   // Raw stored bytes, re-saved on rollback; all zero (the cleared sentinel) when nothing was stored.
   uint8_t previous_stored[CALIBRATION_PAYLOAD_SIZE]{};
   bool attempt = writes_verified && operation != CalibrationOperation::CALIBRATION_OPERATION_ABORT;
   const bool have_backup =
-      (!unknown && !has_stored) || (attempt && (!unknown || clear) && preference.load(&previous_stored));
+      (!unknown && !has_stored) || (attempt && (!unknown || use_legacy || clear) && preference.load(&previous_stored));
   if (attempt && !have_backup && !clear) {
     attempt = false;
     ESP_LOGE(TAG,
@@ -837,17 +865,26 @@ bool ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
     const uint8_t cleared[CALIBRATION_PAYLOAD_SIZE]{};
     const bool saved = clear ? preference.save(&cleared) : preference.save(&values);
     persisted = saved && preference.sync();
+    if (clear && saved && !persisted && !have_backup) {
+      // The backend can still flush this clear. Keep the verified config values and reservation until it does.
+      this->status_set_warning();
+      ESP_LOGW(TAG, "[CALIBRATION][%s] %s clear pending while storage is unavailable.", cs, LOG_STR_ARG(name));
+      this->set_interval(CLEAR_SYNC_INTERVAL_ID, 1000, [this, &current_pref]() {
+        const uint8_t cleared[CALIBRATION_PAYLOAD_SIZE]{};
+        if (current_pref.save(&cleared) && current_pref.sync()) {
+          this->cancel_interval(CLEAR_SYNC_INTERVAL_ID);
+          this->complete_clear_(current_pref);
+        }
+      });
+      return true;
+    }
   }
 
   if (persisted) {
-    has_stored = !clear;
-    unknown = false;
-    restored = !clear;
-    for (bool &mismatch : mismatches)
-      mismatch = false;
-    if (!clear) {
-      ESP_LOGI(TAG, "[CALIBRATION][%s] %s calibration saved to memory. %s calibration completed and verified.", cs,
-               LOG_STR_ARG(name), LOG_STR_ARG(name));
+    if (clear) {
+      this->complete_clear_(current_pref);
+    } else {
+      set_calibration_saved(true, has_stored, restored, mismatches);
     }
     return true;
   }
@@ -877,20 +914,20 @@ bool ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
 }
 
 bool ATM90E32Component::finish_gain_calibration_(const GainCalibration (&previous)[3], CalibrationOperation operation) {
-  return this->finish_calibration_(LOG_STR("Gain"), LOG_STR("gain"), this->gain_calibration_pref_, this->gain_phase_,
-                                   this->verify_gain_writes_(), this->has_stored_gain_calibration_,
-                                   this->gain_preference_unknown_, this->restored_gain_calibration_,
-                                   this->gain_calibration_mismatch_, operation, [this, &previous]() {
-                                     for (uint8_t phase = 0; phase < 3; phase++)
-                                       this->gain_phase_[phase] = previous[phase];
-                                     this->write_gains_to_registers_();
-                                     if (this->verify_gain_writes_())
-                                       return true;
-                                     this->restored_gain_calibration_ = false;
-                                     for (bool &mismatch : this->gain_calibration_mismatch_)
-                                       mismatch = false;
-                                     return false;
-                                   });
+  return this->finish_calibration_(
+      LOG_STR("Gain"), LOG_STR("gain"), this->gain_calibration_pref_, this->legacy_gain_pref_, this->gain_phase_,
+      this->verify_gain_writes_(), this->has_stored_gain_calibration_, this->gain_preference_unknown_,
+      this->restored_gain_calibration_, this->gain_calibration_mismatch_, operation, [this, &previous]() {
+        for (uint8_t phase = 0; phase < 3; phase++)
+          this->gain_phase_[phase] = previous[phase];
+        this->write_gains_to_registers_();
+        if (this->verify_gain_writes_())
+          return true;
+        this->restored_gain_calibration_ = false;
+        for (bool &mismatch : this->gain_calibration_mismatch_)
+          mismatch = false;
+        return false;
+      });
 }
 
 bool ATM90E32Component::finish_offset_calibration_(const OffsetCalibration (&previous)[3], OffsetCalibrationType type,
@@ -899,6 +936,7 @@ bool ATM90E32Component::finish_offset_calibration_(const OffsetCalibration (&pre
   return this->finish_calibration_(
       offset_calibration_name(power_offsets), offset_calibration_name(power_offsets),
       power_offsets ? this->power_offset_pref_ : this->offset_pref_,
+      power_offsets ? this->legacy_power_offset_pref_ : this->legacy_offset_pref_,
       power_offsets ? this->power_offset_phase_ : this->offset_phase_,
       operation != CalibrationOperation::CALIBRATION_OPERATION_ABORT && this->verify_offset_writes_(type),
       power_offsets ? this->has_stored_power_offset_calibration_ : this->has_stored_offset_calibration_,
@@ -913,7 +951,6 @@ bool ATM90E32Component::finish_offset_calibration_(const OffsetCalibration (&pre
           return true;
         }
         // The previous restore and mismatch flags stay hidden until rollback verifies and settles.
-        static constexpr uint32_t ROLLBACK_INTERVAL_ID = 0;
         this->set_interval(ROLLBACK_INTERVAL_ID, 1000, [this, type]() {
           // The failed rollback already copied the intended values into the runtime table.
           const auto &offsets = type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER ? this->power_offset_phase_
@@ -963,7 +1000,8 @@ void ATM90E32Component::start_offset_calibration_(OffsetCalibrationType type) {
 
   const bool power_offsets = type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER;
   if (!this->calibration_storage_known_(
-          power_offsets ? this->power_offset_preference_unknown_ : this->offset_preference_unknown_,
+          power_offsets ? this->power_offset_preference_unknown_ && !this->has_stored_power_offset_calibration_
+                        : this->offset_preference_unknown_ && !this->has_stored_offset_calibration_,
           offset_calibration_name(power_offsets))) {
     this->calibration_busy_ = false;
     return;
@@ -1023,8 +1061,33 @@ void ATM90E32Component::sample_offset_calibration_(OffsetCalibrationType type) {
 }
 
 void ATM90E32Component::complete_offset_calibration_(OffsetCalibrationType type, CalibrationOperation operation) {
-  if (this->finish_offset_calibration_(this->previous_offsets_, type, operation))
+  if (this->finish_offset_calibration_(this->previous_offsets_, type, operation)) {
     this->calibration_busy_ = false;
+    this->log_calibration_saved_(offset_calibration_name(type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER));
+  }
+}
+
+void ATM90E32Component::log_calibration_saved_(const LogString *name) {
+  ESP_LOGI(TAG, "[CALIBRATION][%s] %s calibration saved to memory. %s calibration completed and verified.",
+           this->get_calibration_id_(), LOG_STR_ARG(name), LOG_STR_ARG(name));
+}
+
+void ATM90E32Component::complete_clear_(ESPPreferenceObject &preference) {
+  if (&preference == &this->gain_calibration_pref_) {
+    this->gain_preference_unknown_ = false;
+    set_calibration_saved(false, this->has_stored_gain_calibration_, this->restored_gain_calibration_,
+                          this->gain_calibration_mismatch_);
+    this->calibration_busy_ = false;
+    ESP_LOGI(TAG, "[CALIBRATION][%s] Gain calibrations cleared; config values verified.", this->get_calibration_id_());
+    return;
+  }
+  const bool power = &preference == &this->power_offset_pref_;
+  (power ? this->power_offset_preference_unknown_ : this->offset_preference_unknown_) = false;
+  set_calibration_saved(false,
+                        power ? this->has_stored_power_offset_calibration_ : this->has_stored_offset_calibration_,
+                        power ? this->restored_power_offset_calibration_ : this->restored_offset_calibration_,
+                        power ? this->power_offset_calibration_mismatch_ : this->offset_calibration_mismatch_);
+  this->settle_offsets_(power ? LOG_STR("Power offsets cleared.") : LOG_STR("Offsets cleared."));
 }
 
 void ATM90E32Component::write_gains_to_registers_() {
@@ -1101,6 +1164,7 @@ void ATM90E32Component::write_offsets_to_registers_(uint8_t phase, int16_t first
 }
 
 void ATM90E32Component::restore_gain_calibrations_(ESPPreferenceObject legacy_pref) {
+  this->legacy_gain_pref_ = legacy_pref;
   const char *cs = this->get_calibration_id_();
   for (uint8_t i = 0; i < 3; ++i) {
     this->config_gain_phase_[i].voltage_gain = this->phase_[i].voltage_gain_;
@@ -1167,6 +1231,7 @@ void ATM90E32Component::restore_gain_calibrations_(ESPPreferenceObject legacy_pr
 
 void ATM90E32Component::restore_offset_calibrations_(OffsetCalibrationType type, ESPPreferenceObject legacy_pref) {
   const bool power_offsets = type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER;
+  (power_offsets ? this->legacy_power_offset_pref_ : this->legacy_offset_pref_) = legacy_pref;
   const char *cs = this->get_calibration_id_();
   const LogString *name = power_offsets ? LOG_STR("power offset") : LOG_STR("offset");
   OffsetCalibration(*offsets)[3] = power_offsets ? &this->power_offset_phase_ : &this->offset_phase_;
@@ -1240,7 +1305,6 @@ void ATM90E32Component::restore_offset_calibrations_(OffsetCalibrationType type,
 void ATM90E32Component::clear_gain_calibrations() {
   if (!this->begin_calibration_action_())
     return;
-  const ResetFlagOnExit reservation{this->calibration_busy_};
   const char *cs = this->get_calibration_id_();
   if (!this->has_stored_gain_calibration_ && !this->gain_preference_unknown_) {
     ESP_LOGI(TAG, "[CALIBRATION][%s] No stored gain calibrations to clear. Current values:", cs);
@@ -1252,6 +1316,7 @@ void ATM90E32Component::clear_gain_calibrations() {
                this->gain_phase_[phase].voltage_gain, this->gain_phase_[phase].current_gain);
     }
     ESP_LOGI(TAG, "[CALIBRATION][%s] ==========================================================\n", cs);
+    this->calibration_busy_ = false;
     return;
   }
 
@@ -1275,9 +1340,8 @@ void ATM90E32Component::clear_gain_calibrations() {
   ESP_LOGI(TAG, "[CALIBRATION][%s] ==========================================================\n", cs);
 
   this->write_gains_to_registers_();  // Apply them to the chip immediately
-  if (this->finish_gain_calibration_(previous, CalibrationOperation::CALIBRATION_OPERATION_CLEAR)) {
-    ESP_LOGI(TAG, "[CALIBRATION][%s] Gain calibrations cleared; config values verified.", cs);
-  }
+  if (!this->finish_gain_calibration_(previous, CalibrationOperation::CALIBRATION_OPERATION_CLEAR))
+    this->calibration_busy_ = false;
 }
 
 void ATM90E32Component::clear_offset_calibrations() {
@@ -1319,9 +1383,8 @@ void ATM90E32Component::clear_offset_calibrations_() {
   }
   ESP_LOGI(TAG, "[CALIBRATION][%s] ==============================================================\n", cs);
 
-  if (this->finish_offset_calibration_(previous, OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT,
-                                       CalibrationOperation::CALIBRATION_OPERATION_CLEAR))
-    this->settle_offsets_(LOG_STR("Offsets cleared."));
+  this->finish_offset_calibration_(previous, OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT,
+                                   CalibrationOperation::CALIBRATION_OPERATION_CLEAR);
 }
 
 void ATM90E32Component::clear_power_offset_calibrations() {
@@ -1364,9 +1427,8 @@ void ATM90E32Component::clear_power_offset_calibrations_() {
   }
   ESP_LOGI(TAG, "[CALIBRATION][%s] =====================================================================\n", cs);
 
-  if (this->finish_offset_calibration_(previous, OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER,
-                                       CalibrationOperation::CALIBRATION_OPERATION_CLEAR))
-    this->settle_offsets_(LOG_STR("Power offsets cleared."));
+  this->finish_offset_calibration_(previous, OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER,
+                                   CalibrationOperation::CALIBRATION_OPERATION_CLEAR);
 }
 
 bool ATM90E32Component::calibrate_offset(uint8_t phase, bool voltage, int16_t &offset) {

@@ -42,5 +42,7 @@ button:
     id: other_meter
     run_power_offset_calibration:
       name: Run With Explicit Clear
+  - platform: atm90e32
+    id: other_meter
     clear_power_offset_calibration:
-      name: Reset Power Offsets
+      name: Clear Power Offset Calibration for Run With Explicit Clear

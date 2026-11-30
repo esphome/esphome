@@ -230,18 +230,21 @@ class ATM90E32Component final : public PollingComponent,
   void start_offset_calibration_(OffsetCalibrationType type);
   void sample_offset_calibration_(OffsetCalibrationType type);
   void complete_offset_calibration_(OffsetCalibrationType type, CalibrationOperation operation);
+  void log_calibration_saved_(const LogString *name);
+  void complete_clear_(ESPPreferenceObject &preference);
   bool write_and_verify_offsets_(const OffsetCalibration (&offsets)[3], OffsetCalibrationType type);
   void settle_offsets_(const LogString *completion = nullptr);
   bool finish_gain_calibration_(const GainCalibration (&previous)[3],
                                 CalibrationOperation operation = CalibrationOperation::CALIBRATION_OPERATION_SAVE);
   bool finish_offset_calibration_(const OffsetCalibration (&previous)[3], OffsetCalibrationType type,
                                   CalibrationOperation operation = CalibrationOperation::CALIBRATION_OPERATION_SAVE);
-  // Persists verified register values; otherwise rollback() rewrites the previous values and returns their readback.
+  // Persists verified values or keeps a staged clear pending. Other failures roll back the registers.
   // name starts a sentence; noun is used mid-sentence, keeping the log text the calibration helper matches.
   template<typename T, typename F>
-  bool finish_calibration_(const LogString *name, const LogString *noun, ESPPreferenceObject &preference,
-                           const T (&values)[3], bool writes_verified, bool &has_stored, bool &unknown, bool &restored,
-                           bool (&mismatches)[3], CalibrationOperation operation, F &&rollback);
+  bool finish_calibration_(const LogString *name, const LogString *noun, ESPPreferenceObject &current_pref,
+                           ESPPreferenceObject &legacy_pref, const T (&values)[3], bool writes_verified,
+                           bool &has_stored, bool &unknown, bool &restored, bool (&mismatches)[3],
+                           CalibrationOperation operation, F &&rollback);
   void configure_chip_();
   void write_offsets_to_registers_(uint8_t phase, int16_t first_offset, int16_t second_offset,
                                    OffsetCalibrationType type);
@@ -303,6 +306,9 @@ class ATM90E32Component final : public PollingComponent,
   ESPPreferenceObject offset_pref_;
   ESPPreferenceObject power_offset_pref_;
   ESPPreferenceObject gain_calibration_pref_;
+  ESPPreferenceObject legacy_gain_pref_;
+  ESPPreferenceObject legacy_offset_pref_;
+  ESPPreferenceObject legacy_power_offset_pref_;
 
   friend class ATM90E32CalibrationTestAccess;
 

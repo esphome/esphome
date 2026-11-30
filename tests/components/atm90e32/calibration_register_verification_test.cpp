@@ -281,6 +281,7 @@ class ATM90E32CalibrationTestAccess {
   uint16_t read16(uint16_t reg) { return this->component.read16_(reg); }
   void write16(uint16_t reg, uint16_t value) { this->component.write16_(reg, value); }
   void configure_chip() { this->component.configure_chip_(); }
+  bool calibration_busy() const { return this->component.calibration_busy_; }
   float voltage_average() { return this->component.get_phase_voltage_avg_(0); }
   float current_average() { return this->component.get_phase_current_avg_(0); }
   float energy(bool reverse) {
@@ -360,11 +361,11 @@ class ATM90E32CalibrationTestAccess {
     this->component.finish_offset_calibration_(previous, kind.offset_type);
   }
 
-  void restore(const CalibrationTraits &kind) {
+  void restore(const CalibrationTraits &kind, ESPPreferenceObject legacy = {}) {
     if (kind.gain) {
-      this->component.restore_gain_calibrations_();
+      this->component.restore_gain_calibrations_(legacy);
     } else {
-      this->component.restore_offset_calibrations_(kind.offset_type);
+      this->component.restore_offset_calibrations_(kind.offset_type, legacy);
     }
   }
 
@@ -1253,6 +1254,57 @@ TEST(ATM90E32CalibrationActions, RejectsOffsetCalibrationWhileGainClearLogs) {
   EXPECT_EQ(access.read16(component.voltage_offset_registers[0]), 11);
 }
 
+TEST(ATM90E32CalibrationActions, GainClearCompletionAllowsDeferredCalibration) {
+  Access access;
+  auto &component = access.component;
+  component.set_enable_offset_calibration(true);
+  for (const auto &kind : {Access::GAIN, Access::OFFSET}) {
+    save_values(access.make_preference(kind), kind, SavedValue::SAVED_VALUE_OLD);
+    access.restore(kind);
+  }
+  logger::Logger callback_logger(0);
+  auto *previous_logger = logger::global_logger;
+  callback_logger.pre_setup();
+  callback_logger.add_log_callback(
+      &component, [](void *instance, uint8_t, const char *, const char *message, size_t size) {
+        if (StringRef(message, size).find("Gain calibrations cleared; config values verified.") != std::string::npos)
+          static_cast<ATM90E32Component *>(instance)->run_offset_calibrations();
+      });
+  component.clear_gain_calibrations();
+  logger::global_logger = previous_logger;
+  EXPECT_TRUE(access.calibration_busy());
+  EXPECT_EQ(access.read16(component.voltage_offset_registers[0]), 11);
+  access.settle_calibration();
+}
+
+TEST(ATM90E32CalibrationActions, RestoreDumpReservesCalibrationUntilMarkersFinish) {
+  Access access;
+  auto &component = access.component;
+  component.set_enable_offset_calibration(true);
+  save_values(access.make_preference(Access::OFFSET), Access::OFFSET, SavedValue::SAVED_VALUE_OLD);
+  access.restore(Access::OFFSET);
+  logger::Logger callback_logger(0);
+  auto *previous_logger = logger::global_logger;
+  callback_logger.pre_setup();
+  struct Context {
+    ATM90E32Component &component;
+    bool marker{false};
+  } context{component};
+  callback_logger.add_log_callback(&context,
+                                   [](void *instance, uint8_t, const char *, const char *message, size_t size) {
+                                     auto &context = *static_cast<Context *>(instance);
+                                     const StringRef line{message, size};
+                                     if (line.find("Restored offset calibration from memory") != std::string::npos)
+                                       context.component.run_offset_calibrations();
+                                     if (line.find("Offset calibration restore verified.") != std::string::npos)
+                                       context.marker = true;
+                                   });
+  component.dump_config();
+  logger::global_logger = previous_logger;
+  EXPECT_TRUE(context.marker);
+  EXPECT_FALSE(access.calibration_busy());
+}
+
 TEST_P(ATM90E32CalibrationPersistence, RestoreVerifiesStoredValuesAndConfigFallback) {
   const auto &kind = GetParam();
   for (const bool stored : {false, true}) {
@@ -1431,12 +1483,99 @@ TEST_P(ATM90E32CalibrationPersistence, FreshPersistenceUsesZeroSentinelAndCanRet
 
   access.allow_sync();
   access.set_new_calibration(kind);
-  const auto retry_output = capture_calibration_logs([&]() { access.finish(kind, false); });
+  access.finish(kind, false);
 
   expect_values(preference, kind, SavedValue::SAVED_VALUE_NEW);
   EXPECT_TRUE(access.component.*kind.has_stored);
   EXPECT_TRUE(access.component.*kind.restored);
-  EXPECT_NE(retry_output.find("completed and verified"), std::string::npos);
+}
+
+TEST_P(ATM90E32CalibrationPersistence, UnbackedClearStaysPendingUntilSynced) {
+  const auto &kind = GetParam();
+  Access access;
+  access.fail_sync();
+  auto &preference = access.make_preference(kind);
+  auto legacy = global_preferences->make_preference<GainCalibration[3]>(Access::next_preference_key(), true);
+  save_values(legacy, kind, SavedValue::SAVED_VALUE_OLD);
+  auto &component = access.component;
+  component.set_volt_gain(0, 321);
+  component.set_voltage_offset(0, 321);
+  component.set_active_power_offset(0, 321);
+  const uint16_t reg = kind.gain ? component.voltage_gain_registers[0]
+                       : kind.offset_type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER
+                           ? component.power_offset_registers[0]
+                           : component.voltage_offset_registers[0];
+  access.restore(kind, legacy);
+
+  const auto pending = capture_calibration_logs([&]() { access.clear(kind); });
+  EXPECT_NE(pending.find("clear pending"), std::string::npos);
+  EXPECT_TRUE(access.calibration_busy());
+  EXPECT_EQ(access.read16(reg), 321);
+
+  access.allow_sync();
+  ASSERT_TRUE(global_preferences->sync());
+  EXPECT_TRUE(access.calibration_busy());
+  access.settle_calibration();
+  EXPECT_FALSE(access.component.*kind.has_stored);
+  expect_values(preference, kind, SavedValue::SAVED_VALUE_ZERO);
+  expect_values(legacy, kind, SavedValue::SAVED_VALUE_OLD);
+}
+
+TEST_P(ATM90E32CalibrationPersistence, LegacyOnlyCalibrationCanBeSavedWithoutOverwritingCurrentSlot) {
+  const auto &kind = GetParam();
+  Access access;
+  const auto key = Access::next_preference_key();
+  access.make_preference(kind, key);
+  auto current = global_preferences->make_preference<uint32_t>(key, true);
+  constexpr uint32_t unreadable = 0xA5A55A5A;
+  ASSERT_TRUE(current.save(&unreadable));
+  auto legacy = global_preferences->make_preference<GainCalibration[3]>(Access::next_preference_key(), true);
+  save_values(legacy, kind, SavedValue::SAVED_VALUE_OLD);
+  access.restore(kind, legacy);
+
+  auto &component = access.component;
+  component.set_enable_gain_calibration(true);
+  component.set_enable_offset_calibration(true);
+  for (uint8_t phase = 0; phase < 3; ++phase) {
+    access.delegate.set_register(ATM90E32_REGISTER_URMS + phase, kind.gain ? 6000 : 4);
+    access.delegate.set_register(ATM90E32_REGISTER_IRMS + phase, kind.gain ? 2500 : 2);
+    access.delegate.set_register(ATM90E32_REGISTER_PMEANLSB + phase, 1024);
+  }
+  logger::Logger callback_logger(0);
+  auto *previous_logger = logger::global_logger;
+  callback_logger.pre_setup();
+  struct Context {
+    Access &access;
+    unsigned completions{0};
+  } context{access};
+  callback_logger.add_log_callback(
+      &context, [](void *instance, uint8_t, const char *, const char *message, size_t size) {
+        auto &context = *static_cast<Context *>(instance);
+        if (StringRef(message, size).find("calibration completed and verified.") != std::string::npos) {
+          ++context.completions;
+          EXPECT_FALSE(context.access.calibration_busy());
+        }
+      });
+  if (kind.gain)
+    component.run_gain_calibrations();
+  else
+    access.run_offsets(kind);
+  access.settle_calibration();
+  logger::global_logger = previous_logger;
+  EXPECT_EQ(context.completions, 1U);
+  uint32_t actual;
+  ASSERT_TRUE(current.load(&actual));
+  EXPECT_EQ(actual, unreadable);
+  if (kind.gain) {
+    GainCalibration saved[3];
+    ASSERT_TRUE(legacy.load(&saved));
+    EXPECT_EQ(saved[0].voltage_gain, gain_values(SavedValue::SAVED_VALUE_OLD, 0).voltage_gain * 2);
+  } else {
+    OffsetCalibration saved[3];
+    ASSERT_TRUE(legacy.load(&saved));
+    EXPECT_EQ(saved[0].first_offset,
+              kind.offset_type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER ? -1024 : -2048);
+  }
 }
 
 static void check_clear_retry(const CalibrationTraits &kind, bool other_restored) {
