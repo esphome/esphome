@@ -1,12 +1,13 @@
 ---
-name: display-review
-description: Review guidance for ESPHome display pull requests. Use this when reviewing a PR that adds or changes a display driver or model (mipi_spi, mipi_rgb, mipi_dsi, epaper_spi and other display platforms), LVGL or a touchscreen driver, to check it against the display maintainers' conventions for models, init sequences, transforms, schema and testing.
+name: mipi-display-review
+description: Review guidance for ESPHome mipi display pull requests. Use this when reviewing a PR that adds or changes a mipi_spi, mipi_rgb or mipi_dsi driver or model, to check it against the display maintainers' conventions for models, init sequences, transforms, schema and testing.
 ---
 
-# Reviewing ESPHome display pull requests
+# Reviewing ESPHome mipi display pull requests
 
 Use this with the `code-review` skill, which covers the general rules; this one adds what display maintainers
-ask for again and again. Testing a panel with a camera is in the `display-test` skill.
+ask for again and again in the `mipi_spi`, `mipi_rgb` and `mipi_dsi` drivers. Other display drivers, such as
+e-paper, are not covered here. Testing a panel with a camera is in the `display-test` skill.
 
 How the mipi models work (`esphome/components/mipi/__init__.py`): `DriverChip("CHIP", ...)` defines a
 controller with its native size, and `CHIP.extend("BOARD", ...)` defines a board or panel on it. Offsets and pads
@@ -47,9 +48,7 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
 
 - A model's `transforms` must match what the controller can do: a chip that cannot swap axes must not claim
   hardware 90/270. Rotation is tested at 0, 90, 180 and 270. Do not restate the parent's `transforms`.
-- The default orientation is the native, unrotated one for displays and touchscreens; users rotate with
-  `transform`/`rotation`. A touch driver that takes its raw maximums from the display uses the native, unswapped
-  width and height.
+- The default orientation is the native, unrotated one; users rotate with `transform`/`rotation`.
 - Drivers publish display metadata and set `has_hardware_rotation` when they rotate themselves, so LVGL skips
   software rotation and its extra buffer.
 - Offsets use the mipi `dimensions` options (`offset_height`), not new keys, and only for models that support
@@ -57,8 +56,8 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
 
 ## Config schema
 
-- Model-specific options and validation go through the model class hooks (on the `epaper_spi` model base:
-  `get_config_options()`, `validate_config()`, a model `to_code`), not branches in the shared `display.py`.
+- Model-specific options and validation belong to the model definition, not branches in the shared
+  `display.py`.
 - A value the init sequence fixes is a model default, not a user option. Needed pins are `Required`, and use
   the standard keys (`reset_pin`, `enable_pin`), not custom ones.
 - Board power rails use a `power_supply` with `enable_on_boot: true`, not `on_boot` lambdas or `gpio_config`
@@ -71,8 +70,7 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
 - Reuse the base class (`draw_pixel_at`, `fill`, `reset`, command and data helpers, `transfer_data`) and move code
   two drivers share into a common base. Colour conversion lives in `colorconv.h` or `display_color_utils.h`.
 - Select CS once per write sequence, not per chunk or row.
-- Failures after `setup()` set a warning; an e-paper busy timeout also powers the panel off. `on_shutdown()`
-  turns panel outputs and power rails off.
+- Failures after `setup()` set a warning. `on_shutdown()` turns panel outputs and power rails off.
 - Clip drawing that overhangs the screen edge.
 
 ## Memory and performance
@@ -80,10 +78,9 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
 - Optional features cost nothing unless configured: emit the define only when used, include its headers and
   gate whole functions under it, and watch struct padding.
 - Do not add a cost to every display user for one driver, such as making drawing primitives virtual. Prefer the
-  driver's bulk `draw_pixels_at` over per-pixel loops, and avoid per-byte `SplitBuffer::operator[]` in hot loops.
+  driver's bulk `draw_pixels_at` over per-pixel loops.
 - A new decoder or library comes with measured code size, not only the automated memory report.
-- A changed colour mapping on an existing panel is a breaking change and needs colour conversion tests. On
-  e-paper, white is white and black is black.
+- A changed colour mapping on an existing panel is a breaking change and needs colour conversion tests.
 
 ## Testing, docs and process
 
@@ -91,20 +88,9 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
   already check every model. Real behaviour changes still need tests.
 - Every init or timing change, including one made in review, is retested on the real panel, and the docs PR is
   linked before merge.
-- New e-paper models go in `epaper_spi`, never `waveshare_epaper`.
 - No force pushes once review has started; merge `dev` instead.
 
-## LVGL and touchscreens
-
-- LVGL config is user-friendly rather than a copy of the C API: floats where the user thinks in fractions,
-  semantic types, no placeholder parts. LVGL defines go through `LV_DEFINES` so build flags can override them.
-- Fix problems at the right layer: update coalescing belongs in LVGL or a script waiting for idle, not a display
-  driver queue.
-- Touchscreens: `interrupt_pin` is optional and polling is the fallback; an expander pin is attached as an
-  interrupt only when `is_internal()`. A release is signalled by not reporting the touch again, pressure-0 points
-  are ignored, per-read logs are `LOGV`, and a successful read clears the warning.
-
-## Where display review differs from the generic rules
+## Where mipi display review differs from the generic rules
 
 - No new test YAML per display model, unlike the usual "test every platform" rule.
 - Init sequences are cut to the minimum even where vendor code sends more; the driver's automatic commands win.
