@@ -613,7 +613,7 @@ bool ATM90E32Component::calibration_storage_known_(bool preference_unknown, cons
     return true;
   ESP_LOGE(TAG,
            "[CALIBRATION][%s] Stored %s calibration is unavailable; refusing to overwrite it. "
-           "Clear it before saving.",
+           "Clear it before saving. Enable the matching Clear button if it is disabled.",
            this->get_calibration_id_(), LOG_STR_ARG(name));
   return false;
 }
@@ -773,9 +773,7 @@ bool ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
     restored = !clear;
     for (bool &mismatch : mismatches)
       mismatch = false;
-    if (clear) {
-      ESP_LOGI(TAG, "[CALIBRATION][%s] %s calibrations cleared; config values verified.", cs, LOG_STR_ARG(name));
-    } else {
+    if (!clear) {
       ESP_LOGI(TAG, "[CALIBRATION][%s] %s calibration saved to memory. %s calibration completed and verified.", cs,
                LOG_STR_ARG(name), LOG_STR_ARG(name));
     }
@@ -808,21 +806,21 @@ bool ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
   return false;
 }
 
-void ATM90E32Component::finish_gain_calibration_(const GainCalibration (&previous)[3], CalibrationOperation operation) {
-  this->finish_calibration_(LOG_STR("Gain"), LOG_STR("gain"), this->gain_calibration_pref_, this->gain_phase_,
-                            this->verify_gain_writes_(), this->has_stored_gain_calibration_,
-                            this->gain_preference_unknown_, this->restored_gain_calibration_,
-                            this->gain_calibration_mismatch_, operation, [this, &previous]() {
-                              for (uint8_t phase = 0; phase < 3; phase++)
-                                this->gain_phase_[phase] = previous[phase];
-                              this->write_gains_to_registers_();
-                              if (this->verify_gain_writes_())
-                                return true;
-                              this->restored_gain_calibration_ = false;
-                              for (bool &mismatch : this->gain_calibration_mismatch_)
-                                mismatch = false;
-                              return false;
-                            });
+bool ATM90E32Component::finish_gain_calibration_(const GainCalibration (&previous)[3], CalibrationOperation operation) {
+  return this->finish_calibration_(LOG_STR("Gain"), LOG_STR("gain"), this->gain_calibration_pref_, this->gain_phase_,
+                                   this->verify_gain_writes_(), this->has_stored_gain_calibration_,
+                                   this->gain_preference_unknown_, this->restored_gain_calibration_,
+                                   this->gain_calibration_mismatch_, operation, [this, &previous]() {
+                                     for (uint8_t phase = 0; phase < 3; phase++)
+                                       this->gain_phase_[phase] = previous[phase];
+                                     this->write_gains_to_registers_();
+                                     if (this->verify_gain_writes_())
+                                       return true;
+                                     this->restored_gain_calibration_ = false;
+                                     for (bool &mismatch : this->gain_calibration_mismatch_)
+                                       mismatch = false;
+                                     return false;
+                                   });
 }
 
 bool ATM90E32Component::finish_offset_calibration_(const OffsetCalibration (&previous)[3], OffsetCalibrationType type,
@@ -865,8 +863,13 @@ bool ATM90E32Component::write_and_verify_offsets_(const OffsetCalibration (&offs
   return this->verify_offset_writes_(type);
 }
 
-void ATM90E32Component::settle_offsets_() {
-  this->set_timeout(1000, [this]() { this->calibration_busy_ = false; });
+void ATM90E32Component::settle_offsets_(const LogString *completion) {
+  this->set_timeout(1000, [this, completion]() {
+    this->calibration_busy_ = false;
+    if (completion != nullptr) {
+      ESP_LOGI(TAG, "[CALIBRATION][%s] %s", this->get_calibration_id_(), LOG_STR_ARG(completion));
+    }
+  });
 }
 
 void ATM90E32Component::run_offset_calibrations() {
@@ -1201,7 +1204,9 @@ void ATM90E32Component::clear_gain_calibrations() {
   ESP_LOGI(TAG, "[CALIBRATION][%s] ==========================================================\n", cs);
 
   this->write_gains_to_registers_();  // Apply them to the chip immediately
-  this->finish_gain_calibration_(previous, CalibrationOperation::CALIBRATION_OPERATION_CLEAR);
+  if (this->finish_gain_calibration_(previous, CalibrationOperation::CALIBRATION_OPERATION_CLEAR)) {
+    ESP_LOGI(TAG, "[CALIBRATION][%s] Gain calibrations cleared; config values verified.", cs);
+  }
 }
 
 void ATM90E32Component::clear_offset_calibrations() {
@@ -1257,11 +1262,8 @@ void ATM90E32Component::clear_offsets_(OffsetCalibrationType type) {
     return;
   }
   if (this->finish_offset_calibration_(this->previous_offsets_, type,
-                                       CalibrationOperation::CALIBRATION_OPERATION_CLEAR)) {
-    ESP_LOGI(TAG, "[CALIBRATION][%s] %s", cs,
-             LOG_STR_ARG(power_offsets ? LOG_STR("Power offsets cleared.") : LOG_STR("Offsets cleared.")));
-    this->settle_offsets_();
-  }
+                                       CalibrationOperation::CALIBRATION_OPERATION_CLEAR))
+    this->settle_offsets_(power_offsets ? LOG_STR("Power offsets cleared.") : LOG_STR("Offsets cleared."));
 }
 
 bool ATM90E32Component::calibrate_offset(uint8_t phase, bool voltage, int16_t &offset) {

@@ -4,6 +4,7 @@
 
 #include "esphome/components/atm90e32/atm90e32.h"
 #include "esphome/components/sensor/filter.h"
+#include "esphome/core/string_ref.h"
 #ifdef USE_HOST
 #include <array>
 #include <cstdio>
@@ -1127,6 +1128,53 @@ TEST_P(ATM90E32OffsetPersistence, DefersClearFromPublicationAndSettlesAfterVerif
   component.loop();
   EXPECT_FLOAT_EQ(later.get_state(), 0.0f);
   EXPECT_FALSE(component.status_has_warning());
+}
+
+TEST_P(ATM90E32OffsetPersistence, ClearCompletionAllowsChainedGainCalibration) {
+  const auto &kind = GetParam();
+  Access access;
+  auto &component = access.component;
+  component.set_enable_gain_calibration(true);
+  component.set_enable_offset_calibration(true);
+  auto &gain_preference = access.make_preference(Access::GAIN);
+  save_values(gain_preference, Access::GAIN, SavedValue::SAVED_VALUE_OLD);
+  save_values(access.make_preference(kind), kind, SavedValue::SAVED_VALUE_OLD);
+  access.restore(Access::GAIN);
+  access.restore(kind);
+  for (uint8_t phase = 0; phase < 3; ++phase) {
+    access.delegate.set_register(ATM90E32_REGISTER_URMS + phase, 6000);
+    access.delegate.set_register(ATM90E32_REGISTER_IRMS + phase, 2500);
+  }
+
+  logger::Logger callback_logger(0);
+  auto *previous_logger = logger::global_logger;
+  callback_logger.pre_setup();
+  struct Context {
+    ATM90E32Component &component;
+    const char *completion;
+    unsigned calls{0};
+  } context{component, kind.offset_type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER
+                           ? "Power offsets cleared."
+                           : "Offsets cleared."};
+  callback_logger.add_log_callback(
+      &context, [](void *instance, uint8_t, const char *, const char *message, size_t size) {
+        auto &context = *static_cast<Context *>(instance);
+        const StringRef line{message, size};
+        if (line.find(context.completion) == std::string::npos &&
+            line.find("calibrations cleared; config values verified.") == std::string::npos)
+          return;
+        ++context.calls;
+        context.component.run_gain_calibrations();
+      });
+  access.clear(kind);
+  EXPECT_EQ(context.calls, 0U);
+  access.settle_calibration();
+  logger::global_logger = previous_logger;
+
+  EXPECT_EQ(context.calls, 1U);
+  GainCalibration saved[3];
+  ASSERT_TRUE(gain_preference.load(&saved));
+  EXPECT_EQ(saved[0].voltage_gain, gain_values(SavedValue::SAVED_VALUE_OLD, 0).voltage_gain * 2);
 }
 
 TEST_P(ATM90E32OffsetPersistence, SuppressesRestoreTablesWhileRecalibrationIsPending) {

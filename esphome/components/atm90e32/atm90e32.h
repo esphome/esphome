@@ -220,8 +220,8 @@ class ATM90E32Component final : public PollingComponent,
   void sample_offset_calibration_(OffsetCalibrationType type);
   void complete_offset_calibration_(OffsetCalibrationType type, CalibrationOperation operation);
   bool write_and_verify_offsets_(const OffsetCalibration (&offsets)[3], OffsetCalibrationType type);
-  void settle_offsets_();
-  void finish_gain_calibration_(const GainCalibration (&previous)[3],
+  void settle_offsets_(const LogString *completion = nullptr);
+  bool finish_gain_calibration_(const GainCalibration (&previous)[3],
                                 CalibrationOperation operation = CalibrationOperation::CALIBRATION_OPERATION_SAVE);
   bool finish_offset_calibration_(const OffsetCalibration (&previous)[3], OffsetCalibrationType type,
                                   CalibrationOperation operation = CalibrationOperation::CALIBRATION_OPERATION_SAVE);
