@@ -152,8 +152,9 @@ void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type 
   uint32_t offset = 0;
   {
     SchedulerLockGuard guard{this->lock_};
-    // Cancel and add under one lock; cancel only marks items, so the new item is never matched
-    if (!skip_cancel)
+    // Cancel and add under one lock; cancel only marks items, so the new item is never matched.
+    // Anonymous items (STATIC_STRING with nullptr) match nothing, so skip the call (defer() hot path).
+    if (!skip_cancel && (name_type != NameType::STATIC_STRING || static_name != nullptr))
       this->cancel_item_locked_(component, name_type, static_name, hash_or_id, type, /* find_first= */ true);
     if (delay != SCHEDULER_DONT_RUN) {
       SchedulerItem *item = this->get_item_from_pool_locked_();
