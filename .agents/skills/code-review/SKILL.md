@@ -250,7 +250,6 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 - Flag what CI clang-tidy rejects: unused locals, parameter names that differ between declaration and
   definition, int-to-pointer casts without `NOLINT(performance-no-int-to-ptr)`, `std::move` of a `const &`.
 - "Is X configured" checks `CORE.config` keys; `CORE.loaded_integrations` also lists platform parents.
-- On ESP8266 a dense `switch` returning strings compiles to a jump table in `.rodata`, which is RAM.
 - Validation must reject values the C++ treats as unset (`0xFFFF`), sizes that make the feature useless, and
   options accepted while their parent option is off and then ignored.
 
