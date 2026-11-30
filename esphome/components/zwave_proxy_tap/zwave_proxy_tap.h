@@ -9,10 +9,9 @@
 
 namespace esphome::zwave_proxy_tap {
 
-// ACKs a Z-Wave controller's data frames on behalf of a remote client, so the controller's
-// ACK timeout does not include the network round trip. The client sends only its NAKs.
-// ACKs are sent only while a client has put the port in PROTOCOL mode.
-class ZWaveProxyTap : public serial_proxy::SerialProxyTap, public Component {
+// ACKs the controller's data frames locally while a client holds the port in PROTOCOL mode,
+// so the ACK timeout does not include the network round trip; the client sends only NAKs.
+class ZWaveProxyTap final : public serial_proxy::SerialProxyTap, public Component {
  public:
   explicit ZWaveProxyTap(serial_proxy::SerialProxy *parent) : parent_(parent) {}
 

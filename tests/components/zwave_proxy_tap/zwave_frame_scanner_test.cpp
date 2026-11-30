@@ -31,25 +31,27 @@ std::vector<size_t> feed(ZWaveFrameScanner &scanner, const std::vector<uint8_t> 
 
 }  // namespace
 
-TEST(ZWaveFrameScanner, AcceptsFrameWithoutPayload) {
-  ZWaveFrameScanner scanner;
-  EXPECT_EQ(feed(scanner, NO_PAYLOAD_FRAME), (std::vector<size_t>{4}));
-}
+struct FrameCase {
+  const char *name;
+  std::vector<uint8_t> bytes;
+  std::vector<size_t> acks;  // indexes of the bytes that complete a frame owed an ACK
+};
 
-TEST(ZWaveFrameScanner, AcceptsFrameWithPayload) {
-  ZWaveFrameScanner scanner;
-  EXPECT_EQ(feed(scanner, PAYLOAD_FRAME), (std::vector<size_t>{9}));
-}
-
-TEST(ZWaveFrameScanner, AcceptsBackToBackFrames) {
-  ZWaveFrameScanner scanner;
-  EXPECT_EQ(feed(scanner, concat(NO_PAYLOAD_FRAME, PAYLOAD_FRAME)), (std::vector<size_t>{4, 14}));
-}
-
-TEST(ZWaveFrameScanner, IgnoresBytesBetweenFrames) {
-  ZWaveFrameScanner scanner;
-  // ACK, NAK, CAN and noise between frames
-  EXPECT_EQ(feed(scanner, concat({0x06, 0x15, 0x18, 0xFF, 0x00}, NO_PAYLOAD_FRAME)), (std::vector<size_t>{9}));
+TEST(ZWaveFrameScanner, FrameBoundaries) {
+  const FrameCase cases[] = {
+      {"no payload", NO_PAYLOAD_FRAME, {4}},
+      {"payload", PAYLOAD_FRAME, {9}},
+      {"back to back", concat(NO_PAYLOAD_FRAME, PAYLOAD_FRAME), {4, 14}},
+      // ACK, NAK, CAN and noise between frames
+      {"bytes between frames", concat({0x06, 0x15, 0x18, 0xFF, 0x00}, NO_PAYLOAD_FRAME), {9}},
+      // Node ID 1 is an SOF byte inside the payload, and the frame still ends at its LENGTH
+      {"SOF inside payload", concat(PAYLOAD_FRAME, NO_PAYLOAD_FRAME), {9, 14}},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.name);
+    ZWaveFrameScanner scanner;
+    EXPECT_EQ(feed(scanner, c.bytes), c.acks);
+  }
 }
 
 TEST(ZWaveFrameScanner, RejectsBadChecksum) {
@@ -58,12 +60,6 @@ TEST(ZWaveFrameScanner, RejectsBadChecksum) {
   corrupt[5] ^= 0x01;
   EXPECT_TRUE(feed(scanner, corrupt).empty());
   EXPECT_EQ(feed(scanner, NO_PAYLOAD_FRAME), (std::vector<size_t>{4}));
-}
-
-TEST(ZWaveFrameScanner, SofInsidePayloadIsData) {
-  ZWaveFrameScanner scanner;
-  // Node ID 1 is an SOF byte inside the payload, and the frame still ends at its LENGTH
-  EXPECT_EQ(feed(scanner, concat(PAYLOAD_FRAME, NO_PAYLOAD_FRAME)), (std::vector<size_t>{9, 14}));
 }
 
 TEST(ZWaveFrameScanner, ShortLengthConsumesLengthBytes) {

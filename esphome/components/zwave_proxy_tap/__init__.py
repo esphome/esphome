@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import serial_proxy
+from esphome.components import serial_proxy, wifi
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
 from esphome.types import ConfigType
@@ -22,6 +22,15 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_SERIAL_PROXY_ID): cv.use_id(serial_proxy.SerialProxy),
     }
 ).extend(cv.COMPONENT_SCHEMA)
+
+
+def final_validate(config: ConfigType) -> None:
+    wifi.force_power_save_off(
+        "Z-Wave controllers retransmit when the local ACK arrives late"
+    )
+
+
+FINAL_VALIDATE_SCHEMA = final_validate
 
 
 async def to_code(config: ConfigType) -> None:
