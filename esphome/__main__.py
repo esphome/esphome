@@ -23,7 +23,6 @@ from esphome.build_helpers.native import native_backend
 from esphome.const import (
     ARGUMENT_HELP_DEVICE,
     BUNDLE_EXTENSION,
-    CONF_ADVANCED,
     CONF_API,
     CONF_BAUD_RATE,
     CONF_BROKER,
@@ -32,7 +31,6 @@ from esphome.const import (
     CONF_DISCOVER_IP,
     CONF_ENCRYPTION,
     CONF_ESPHOME,
-    CONF_FRAMEWORK,
     CONF_KEY,
     CONF_LEVEL,
     CONF_LOG,
@@ -2046,11 +2044,16 @@ def _validate_app_image(binary: Path) -> None:
 def _check_build_signs_the_app(config: ConfigType) -> None:
     """--factory sends the build output, which is unsigned when the app is signed
     outside the build; the device would reject it after the first two steps."""
-    from esphome.components.esp32 import CONF_SIGNED_OTA_VERIFICATION, CONF_SIGNING_KEY
+    from esphome.components import esp32
 
-    advanced = config.get(KEY_ESP32, {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
-    signed_ota = advanced.get(CONF_SIGNED_OTA_VERIFICATION)
-    if signed_ota is not None and CONF_SIGNING_KEY not in signed_ota:
+    signing = esp32.signed_ota_signing(config)
+    if signing == esp32.SIGNED_OTA_SIGNED_EXTERNALLY:
+        raise EsphomeError(
+            "--factory sends the build's unsigned app image, but this config verifies "
+            "externally signed OTA images. Send the bootloader and the partition table "
+            "with --bootloader and --partition-table, then the signed app with --file."
+        )
+    if signing == esp32.SIGNED_OTA_SIGNED_EXTERNALLY_MULTI_KEY:
         raise EsphomeError(
             "--factory sends the build's unsigned app image, but this config verifies "
             "externally signed OTA images, and the device also requires a signed bootloader. "

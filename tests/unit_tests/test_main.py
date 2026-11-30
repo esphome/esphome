@@ -8882,7 +8882,24 @@ def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> 
                 },
             },
             None,
-            "this config verifies externally signed OTA images, and the device also requires a signed bootloader",
+            r"verifies externally signed OTA images\. Send the bootloader",
+        ),
+        (
+            {
+                **FACTORY_OTA_CONFIG,
+                KEY_ESP32: {
+                    "framework": {
+                        "advanced": {
+                            "signed_ota_verification": {
+                                "signing_scheme": "rsa3072",
+                                "verification_keys": ["a.pem", "b.pem"],
+                            }
+                        }
+                    }
+                },
+            },
+            None,
+            "the device also requires a signed bootloader",
         ),
     ],
 )
