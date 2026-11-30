@@ -191,3 +191,28 @@ def test_to_code_queues_the_result_callback(setup_core: Path) -> None:
         [],
         on_result[0],
     )
+
+
+def test_to_code_stores_a_compressed_model_when_asked(setup_core: Path) -> None:
+    """The size and checksum stay those of the model; the buffer holds the stream."""
+    model = bytes(1000)
+    codegen, var, _ = _run_to_code(
+        {tflm.CONF_ID: _model_id(), tflm.CONF_COMPRESSED: True}, model_bytes=model
+    )
+
+    assert var.set_compressed_model.call_args.args[1:] == (
+        len(zlib.compress(model, 9)),
+        len(model),
+        zlib.crc32(model) & 0xFFFFFFFF,
+    )
+    var.set_model.assert_not_called()
+    codegen.add_define.assert_called_once_with("USE_TFLITE_MODEL_COMPRESSION")
+
+
+def test_an_uncompressed_model_builds_without_the_decompressor(
+    setup_core: Path,
+) -> None:
+    codegen, var, _ = _run_to_code({tflm.CONF_ID: _model_id()})
+
+    var.set_compressed_model.assert_not_called()
+    codegen.add_define.assert_not_called()

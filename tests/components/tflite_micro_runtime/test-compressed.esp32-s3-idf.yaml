@@ -1,0 +1,7 @@
+# The model is stored in flash as a zlib stream and inflated when it is loaded.
+packages:
+  tflite_micro_runtime: !include common.yaml
+
+tflite_micro_runtime:
+  - id: !extend test_tflite
+    compressed: true

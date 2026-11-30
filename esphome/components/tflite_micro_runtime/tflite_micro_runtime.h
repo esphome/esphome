@@ -5,6 +5,9 @@
 #ifdef USE_TFLITE_MICRO_HELPER
 
 #include "esphome/components/tflite_memory_handler/memory_manager.h"
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+#include "esphome/components/tflite_model_loader/inflated_model.h"
+#endif
 #include "esphome/components/tflite_model_loader/model_handler.h"
 #include "esphome/components/tflite_output_processor/output_processor.h"
 #include "esphome/core/component.h"
@@ -116,6 +119,13 @@ class TFLiteMicroHelper : public Component {
   /// False while a model is loaded or loading. The build-wide resolver capacity is
   /// fixed from the configured models, so a replacement must not need more slots.
   bool set_model(const uint8_t *model_data, size_t model_size, uint32_t expected_crc32);
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+  /// set_model() for a model stored as a zlib stream: load_model() inflates it
+  /// into RAM and unload_model() frees that copy. The size and checksum are those
+  /// of the inflated model.
+  bool set_compressed_model(const uint8_t *compressed_data, size_t compressed_size, size_t model_size,
+                            uint32_t expected_crc32);
+#endif
   /// The name must outlive the component; code generation passes a string literal.
   void set_output_processing(const char *p) { this->output_processing_ = StringRef(p); }
   void set_scale_factor(float f) { this->scale_factor_ = f; }
@@ -255,7 +265,14 @@ class TFLiteMicroHelper : public Component {
   };
   std::atomic<LoadState> state_{LoadState::LOAD_STATE_UNLOADED};
 
+  /// The model in flash, or its inflated copy; nullptr while a compressed model
+  /// is not inflated.
   const uint8_t *model_data_{nullptr};
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+  const uint8_t *compressed_data_{nullptr};  // nullptr for an uncompressed model
+  size_t compressed_length_{0};
+  tflite_model_loader::InflatedModel inflated_model_;
+#endif
   tflite_model_loader::ModelHandler model_handler_;
   InputPipeline *input_pipeline_{nullptr};
   tflite_output_processor::OutputDecoder *output_decoder_{nullptr};
@@ -293,7 +310,10 @@ class TFLiteMicroHelper : public Component {
   bool decode_outputs_locked_();
 
   /// Why the model data does not match the configured checksum, or nullptr.
+  /// Inflates a compressed model first.
   const LogString *check_model_integrity_();
+  /// Free the inflated copy of a compressed model; call once the interpreter is gone.
+  void release_inflated_model_();
   bool allocate_tensor_arena_();
   ModelConfig build_config_();
   bool validate_input_tensor_(const uint8_t *src_data, size_t src_size) const;

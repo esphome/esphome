@@ -29,6 +29,7 @@ from esphome.types import ConfigType
 
 from . import schema as _schema
 from .schema import (
+    CONF_COMPRESSED,
     CONF_ON_RESULT,
     CONF_PIPELINE_ID,
     CONF_TENSOR_ARENA_SIZE,
@@ -91,11 +92,14 @@ async def declare_model(config: ConfigType) -> tuple[cg.MockObj, Path]:
     model_path, model_data = resolve_model_source(config)
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
-    prog_arr = emit_model_buffer(config, model_data)
     # Per-instance CRC32 - MULTI_CONF safe, each helper carries its own checksum.
-    cg.add(
-        var.set_model(prog_arr, len(model_data), zlib.crc32(model_data) & 0xFFFFFFFF)
-    )
+    # It covers the model itself, so it also checks an inflated copy.
+    crc32 = zlib.crc32(model_data) & 0xFFFFFFFF
+    if config.get(CONF_COMPRESSED, False):
+        _add_compressed_model(config, var, model_path, model_data, crc32)
+    else:
+        prog_arr = emit_model_buffer(config, model_data)
+        cg.add(var.set_model(prog_arr, len(model_data), crc32))
     for conf in config.get(CONF_ON_RESULT, []):
         # Queued, not awaited: a lambda may reference the kind's decoder, which the
         # kind declares after this function returns.
@@ -141,6 +145,26 @@ async def declare_model(config: ConfigType) -> tuple[cg.MockObj, Path]:
 
 async def to_code(config: ConfigType) -> None:
     await declare_model(config)
+
+
+def _add_compressed_model(
+    config: ConfigType,
+    var: cg.MockObj,
+    model_path: Path,
+    model_data: bytes,
+    crc32: int,
+) -> None:
+    """Store the model as a zlib stream, which the device inflates to load it."""
+    compressed = zlib.compress(model_data, 9)
+    _LOGGER.info(
+        "Compressed model '%s': %d -> %d bytes of flash",
+        _model_filename(model_path),
+        len(model_data),
+        len(compressed),
+    )
+    cg.add_define("USE_TFLITE_MODEL_COMPRESSION")
+    prog_arr = emit_model_buffer(config, compressed)
+    cg.add(var.set_compressed_model(prog_arr, len(compressed), len(model_data), crc32))
 
 
 def _model_filename(model_path: Path) -> str:

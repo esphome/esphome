@@ -10,6 +10,7 @@ from esphome.const import CONF_DEBUG, CONF_MODEL, CONF_RAW_DATA_ID
 CONF_PIPELINE_ID = "pipeline_id"
 CONF_TENSOR_ARENA_SIZE = "tensor_arena_size"
 CONF_ON_RESULT = "on_result"
+CONF_COMPRESSED = "compressed"
 
 tflite_micro_runtime_ns = cg.esphome_ns.namespace("tflite_micro_runtime")
 # A Component, so setup() loads the configured model even without a consumer.
@@ -25,6 +26,7 @@ PER_MODEL_SCHEMA = cv.Schema(
         cv.Required(CONF_MODEL): MODEL_SOURCE_SCHEMA,
         cv.GenerateID(CONF_RAW_DATA_ID): cv.declare_id(cg.uint8),
         cv.Optional(CONF_TENSOR_ARENA_SIZE): TENSOR_ARENA_SIZE_SCHEMA,
+        cv.Optional(CONF_COMPRESSED, default=False): cv.boolean,
         cv.Optional(CONF_DEBUG, default=False): cv.boolean,
         cv.Optional(CONF_ON_RESULT): automation.validate_automation({}),
     }

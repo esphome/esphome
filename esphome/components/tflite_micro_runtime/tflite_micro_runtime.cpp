@@ -94,6 +94,9 @@ void TFLiteMicroHelper::setup() {
     {
       LockGuard guard(this);
       reason = guard.locked() ? this->check_model_integrity_() : LOG_STR("Runtime re-entered during setup");
+      // The consumer's load_model() inflates it again.
+      if (guard.locked())
+        this->release_inflated_model_();
     }
     if (reason != nullptr) {
       this->mark_failed(reason);
@@ -130,6 +133,11 @@ void TFLiteMicroHelper::dump_config() {
                 "  Tensor arena: %zu bytes configured",
                 this->input_pipeline_ != nullptr ? this->input_pipeline_->name() : LOG_STR_ARG(LOG_STR_LITERAL("raw")),
                 this->model_length_, this->tensor_arena_size_requested_);
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+  if (this->compressed_data_ != nullptr) {
+    ESP_LOGCONFIG(TAG, "  Compressed in flash: %zu bytes", this->compressed_length_);
+  }
+#endif
 
   if (!this->is_model_loaded()) {
     ESP_LOGCONFIG(TAG, "  Model not loaded");
@@ -164,12 +172,47 @@ bool TFLiteMicroHelper::set_model(const uint8_t *model_data, size_t model_size, 
     ESP_LOGE(TAG, "set_model() while a model is loaded -- call unload_model() first");
     return false;
   }
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+  this->compressed_data_ = nullptr;
+  this->compressed_length_ = 0;
+  this->inflated_model_.reset();
+#endif
   this->model_data_ = model_data;
   this->model_length_ = model_size;
   this->expected_crc32_ = expected_crc32;
   // A different model needs its own probe.
   this->arena_size_probed_ = 0;
   return true;
+}
+
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+bool TFLiteMicroHelper::set_compressed_model(const uint8_t *compressed_data, size_t compressed_size, size_t model_size,
+                                             uint32_t expected_crc32) {
+  LockGuard guard(this);
+  if (!guard.locked())
+    return false;
+  if (this->state_.load(std::memory_order_relaxed) == LoadState::LOAD_STATE_READY) {
+    ESP_LOGE(TAG, "set_compressed_model() while a model is loaded -- call unload_model() first");
+    return false;
+  }
+  this->inflated_model_.reset();
+  this->compressed_data_ = compressed_data;
+  this->compressed_length_ = compressed_size;
+  this->model_data_ = nullptr;
+  this->model_length_ = model_size;
+  this->expected_crc32_ = expected_crc32;
+  this->arena_size_probed_ = 0;
+  return true;
+}
+#endif
+
+void TFLiteMicroHelper::release_inflated_model_() {
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+  if (this->compressed_data_ == nullptr)
+    return;
+  this->inflated_model_.reset();
+  this->model_data_ = nullptr;
+#endif
 }
 
 bool TFLiteMicroHelper::allocate_tensor_arena_() {
@@ -497,6 +540,15 @@ optional<ProcessedOutput> TFLiteMicroHelper::run_inference(const uint8_t *src_da
 }
 
 const LogString *TFLiteMicroHelper::check_model_integrity_() {
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+  if (this->compressed_data_ != nullptr) {
+    const uint32_t start = millis();
+    if (!this->inflated_model_.inflate(this->compressed_data_, this->compressed_length_, this->model_length_))
+      return LOG_STR("Model decompression failed");
+    this->model_data_ = this->inflated_model_.data();
+    ESP_LOGD(TAG, "Model inflated in %" PRIu32 " ms", millis() - start);
+  }
+#endif
   if (this->model_data_ == nullptr || this->model_length_ == 0)
     return LOG_STR("Model data is NULL or empty");
   if (this->expected_crc32_ == 0) {
@@ -522,6 +574,7 @@ bool TFLiteMicroHelper::load_model() {
   stats.load_start_ms = millis();
   if (const LogString *reason = this->check_model_integrity_(); reason != nullptr) {
     ESP_LOGE(TAG, "%s", LOG_STR_ARG(reason));
+    this->release_inflated_model_();
     stats.total_load_time_ms = millis() - stats.load_start_ms;
     this->last_load_stats_ = stats;
     return false;
@@ -562,6 +615,7 @@ bool TFLiteMicroHelper::load_model() {
   stats.parse_time_ms = millis() - stats.load_start_ms;
   uint32_t arena_alloc_start = millis();
   if (!this->allocate_tensor_arena_()) {
+    this->release_inflated_model_();
     stats.arena_alloc_time_ms = millis() - arena_alloc_start;
     stats.total_load_time_ms = millis() - stats.load_start_ms;
     this->last_load_stats_ = stats;
@@ -572,6 +626,7 @@ bool TFLiteMicroHelper::load_model() {
   auto fail_load = [&]() {
     this->model_handler_.unload();
     this->tensor_arena_allocation_.reset();
+    this->release_inflated_model_();
     stats.total_load_time_ms = millis() - stats.load_start_ms;
     this->last_load_stats_ = stats;
     return false;
@@ -622,6 +677,7 @@ bool TFLiteMicroHelper::unload_model(bool reset_config) {
   this->model_handler_.unload();
   // The arena is owned here; load_model() hands it to the loader, which never frees it.
   this->tensor_arena_allocation_.reset();
+  this->release_inflated_model_();
   // Config is kept by default so a same-model reload works without re-issuing setters.
   if (reset_config) {
     this->reset_config();
@@ -646,6 +702,11 @@ void TFLiteMicroHelper::debug_test_parameters(const std::vector<std::vector<uint
 
 void TFLiteMicroHelper::reset_config() {
   ESP_LOGD(TAG, "Resetting model configuration to defaults");
+#ifdef USE_TFLITE_MODEL_COMPRESSION
+  this->compressed_data_ = nullptr;
+  this->compressed_length_ = 0;
+  this->inflated_model_.reset();
+#endif
   this->model_data_ = nullptr;
   this->model_length_ = 0;
   this->tensor_arena_size_requested_ = tflite_model_loader::ModelLoader::DEFAULT_TENSOR_ARENA_SIZE;
