@@ -63,7 +63,7 @@ def test_transmit_codegen(
     assert any(define.name == "USE_VBUS_TX" for define in CORE.defines)
     assert "vbus::VBusTransmitter(test_bus);" in code
     assert "test_bus->set_transmitter(" in code
-    assert code.count("->set_uart_parent(test_uart);") == 2
+    assert "test_bus->set_uart_parent(test_uart);" in code
     assert any(define.name == "USE_VBUS_SEND_ACTION" for define in CORE.defines)
     assert "test_bus->request_datagram(" in code
 

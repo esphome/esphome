@@ -360,7 +360,6 @@ async def to_code(config: ConfigType) -> None:
 # A series without an entry keeps the guard until a fixed release is tagged; the guard is
 # harmless on fixed sources. The 5.4, 5.5 and 6.1 branches carry the fix but have no tag yet.
 DIRECT_CONN_FIX_VERSIONS = {
-    (5, 2): cv.Version(5, 2, 8),
     (5, 3): cv.Version(5, 3, 6),
     (6, 0): cv.Version(6, 0, 3),
 }
