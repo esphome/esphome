@@ -2751,13 +2751,9 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
 #endif
     // Special messages (not entity state/info)
     case ListEntitiesDoneResponse::MESSAGE_TYPE:
-      func = &try_send_list_info_done;
-      break;
     case DisconnectRequest::MESSAGE_TYPE:
-      func = &try_send_disconnect_request;
-      break;
     case PingRequest::MESSAGE_TYPE:
-      func = &try_send_ping_request;
+      func = &try_send_empty_message;
       break;
     default:
       return 0;
@@ -2769,19 +2765,23 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
   return func(item.entity, this, remaining_size);
 }
 
-uint16_t APIConnection::try_send_list_info_done(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
-  ListEntitiesDoneResponse resp;
-  return encode_message_to_buffer(resp, conn, remaining_size);
-}
-
-uint16_t APIConnection::try_send_disconnect_request(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
-  DisconnectRequest req;
-  return encode_message_to_buffer(req, conn, remaining_size);
-}
-
-uint16_t APIConnection::try_send_ping_request(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
-  PingRequest req;
-  return encode_message_to_buffer(req, conn, remaining_size);
+uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  // log_only_mode logs the message by name, so pick the real message for the batch item's type
+  ListEntitiesDoneResponse done;
+  DisconnectRequest disconnect;
+  PingRequest ping;
+  const ProtoMessage *msg = &done;
+  if (conn->batch_message_type_ == DisconnectRequest::MESSAGE_TYPE) {
+    msg = &disconnect;
+  } else if (conn->batch_message_type_ == PingRequest::MESSAGE_TYPE) {
+    msg = &ping;
+  }
+#else
+  const void *msg = nullptr;
+#endif
+  // Batched copies keep every field at its default (empty payload); the type comes from batch_message_type_
+  return encode_to_buffer_slow(0, &ProtoMessage::encode_msg, msg, conn, remaining_size);
 }
 
 #ifdef USE_API_HOMEASSISTANT_STATES
