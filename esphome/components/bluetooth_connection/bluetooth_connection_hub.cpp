@@ -103,8 +103,8 @@ void BluetoothConnection::reset_connection_(conn_err_t reason) {
     reason = this->pending_error_;
     this->pending_error_ = 0;
   }
-  if (this->forget_relaxed_ && !this->services_discovered_)
-    relaxed_conn_params.forget(this->address_);
+  if (this->forget_relaxed_ && !this->services_discovered_ && relaxed_conn_params.forget(this->address_))
+    this->log_mode_change_(false);
   this->forget_relaxed_ = false;
   this->state_ = ClientState::IDLE;
   this->services_discovered_ = false;
@@ -193,9 +193,15 @@ void BluetoothConnection::on_link_open(bool established) {
   } else if (established) {
     relaxed_conn_params.fast_connected(this->address_);
   } else if (relaxed_conn_params.fast_failed(this->address_)) {
-    ESP_LOGW(TAG, "[%d] [%s] Link not established at FAST twice, next attempt uses MEDIUM", this->connection_index_,
-             this->address_str_);
+    this->log_mode_change_(true);
   }
+}
+
+void BluetoothConnection::log_mode_change_(bool relaxed) {
+  ESP_LOGW(TAG, "[%d] [%s] %s, next attempt uses %s", this->connection_index_, this->address_str_,
+           relaxed ? LOG_STR_LITERAL("Link not established at FAST twice")
+                   : LOG_STR_LITERAL("MEDIUM attempt did not finish"),
+           relaxed ? LOG_STR_LITERAL("MEDIUM") : LOG_STR_LITERAL("FAST"));
 }
 
 void BluetoothConnection::on_service_discovery_done(int error) {

@@ -216,6 +216,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   /// Advance the retry budget and abandon at the limit, without sending.
   void age_services_done_();
   void reset_connection_(conn_err_t reason);
+  void log_mode_change_(bool relaxed);
   conn_err_t check_connected_op_(const char *action, const char *type) const;
   void log_gatt_operation_error_(const char *operation, uint16_t handle, int status);
 

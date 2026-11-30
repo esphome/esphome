@@ -31,11 +31,11 @@ TEST(RelaxedConnParams, ForgetRestoresFast) {
   RelaxedConnParams params;
   relax(params, SCALE);
   relax(params, LOCK);
-  params.forget(LOCK);
+  EXPECT_TRUE(params.forget(LOCK));
   EXPECT_FALSE(params.use_relaxed(LOCK));
   EXPECT_TRUE(params.use_relaxed(SCALE));
   EXPECT_FALSE(params.fast_failed(LOCK));  // the cycle starts again
-  params.forget(0x123ULL);                 // unknown address: no effect
+  EXPECT_FALSE(params.forget(0x123ULL));   // unknown address: no effect
   EXPECT_TRUE(params.use_relaxed(SCALE));
 }
 
@@ -44,7 +44,7 @@ TEST(RelaxedConnParams, ForgetAfterEvictionIsNoStrike) {
   relax(params, SCALE);
   for (uint64_t i = 1; i <= RelaxedConnParams::MAX_ADDRESSES; i++)
     params.fast_failed(i);  // evicts SCALE while its MEDIUM open is in flight
-  params.forget(SCALE);
+  EXPECT_FALSE(params.forget(SCALE));
   EXPECT_FALSE(params.fast_failed(SCALE));  // two FAST failures again
   EXPECT_FALSE(params.use_relaxed(SCALE));
 }

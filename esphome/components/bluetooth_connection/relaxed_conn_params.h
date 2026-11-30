@@ -34,10 +34,13 @@ class RelaxedConnParams {
     if (entry != nullptr && *entry != 0 && (*entry & RELAXED_FLAG) == 0)
       this->erase_(entry);
   }
-  void forget(uint64_t address) {
+  /// Returns true when an entry was removed.
+  bool forget(uint64_t address) {
     uint64_t *entry = this->find_(address);
-    if (entry != nullptr && *entry != 0)
-      this->erase_(entry);
+    if (entry == nullptr || *entry == 0)
+      return false;
+    this->erase_(entry);
+    return true;
   }
 
  protected:
