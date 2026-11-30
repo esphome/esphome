@@ -836,8 +836,7 @@ bool ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
   if (attempt) {
     const uint8_t cleared[CALIBRATION_PAYLOAD_SIZE]{};
     const bool saved = clear ? preference.save(&cleared) : preference.save(&values);
-    const bool synced = global_preferences->sync();
-    persisted = saved && synced;
+    persisted = saved && preference.sync();
   }
 
   if (persisted) {
@@ -863,9 +862,7 @@ bool ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
   const bool rollback_verified = rollback();
 
   if (attempt && have_backup) {
-    const bool rollback_saved = preference.save(&previous_stored);
-    const bool rollback_synced = global_preferences->sync();
-    if (!rollback_saved || !rollback_synced) {
+    if (!preference.save(&previous_stored) || !preference.sync()) {
       ESP_LOGE(TAG, "[CALIBRATION][%s] Failed to persist restored %s calibration values!", cs, LOG_STR_ARG(noun));
     }
   }

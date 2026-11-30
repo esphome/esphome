@@ -487,13 +487,15 @@ TEST(ATM90E32RegisterAccess, HandlesFullTenBitAddress) {
   EXPECT_EQ(access.read16(0x3FF), 0xABCD);
 }
 
+static optional<float> clamp_measurement(float value) { return sensor::clamp_filter_value(value, 0.0f, 200.0f, false); }
+
 TEST(ATM90E32Measurements, RejectsCorruptSamplesAndRecovers) {
   for (const uint16_t address : {ATM90E32_REGISTER_URMS, ATM90E32_REGISTER_IRMS, ATM90E32_REGISTER_PFMEAN,
                                  ATM90E32_REGISTER_PMEAN, ATM90E32_REGISTER_PMEANLSB}) {
     SCOPED_TRACE(address);
     Access access;
     sensor::Sensor measurement;
-    sensor::ClampFilter clamp(0, 200, false);
+    sensor::ApplyFilter<clamp_measurement> clamp;
     measurement.add_filter(&clamp);
     unsigned publications = 0;
     measurement.add_on_raw_state_callback([&](float) { ++publications; });
