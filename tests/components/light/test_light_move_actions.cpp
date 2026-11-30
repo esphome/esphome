@@ -464,7 +464,7 @@ TEST(LightMoveActions, BrightnessMoveDuringTheFadeOutOfAnInterlockedTransitionSt
   EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::RGB);
 }
 
-// ---- Color temperature ----
+// ---- Taking over and timing ----
 
 // The move of 1 ms is over before loop() applies its end; a move the other way at once must not go on to the end
 TEST(LightMoveActions, MoveBackAfterTheTimeIsUpBeforeTheNextLoopDoesNotDim) {
