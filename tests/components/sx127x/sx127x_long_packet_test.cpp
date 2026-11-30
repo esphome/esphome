@@ -17,17 +17,9 @@ static int32_t discard(ByteView x) { return -1; }
 // FSK packet mode with a payload length above 64 or a lambda selects long packets
 static void configure_long(RadioHardware &hw, uint32_t payload_length, payload_length_func_t func = nullptr) {
   hw.radio.set_dio1_pin(&hw.dio1);
-  hw.radio.set_modulation(MOD_FSK);
-  hw.radio.set_bandwidth(SX127X_BW_50_0);
-  hw.radio.set_bitrate(4800);
-  hw.radio.set_deviation(5000);
-  hw.radio.set_packet_mode(true);
-  hw.radio.set_rx_start(true);
-  hw.radio.set_crc_enable(false);
+  hw.apply_settings(false, true, payload_length);
   if (func != nullptr) {
     hw.radio.set_payload_length_lambda(func);
-  } else {
-    hw.radio.set_payload_length(payload_length);
   }
   hw.radio.call();  // The normal component lifecycle runs setup().
 }
@@ -235,13 +227,12 @@ class SX127xLongPacketTimeout : public ::testing::Test {
     this->hw_.feed(make_packet(40));
     this->hw_.radio.loop();
   }
-  void TearDown() override { this->loop_at_(0); }
+  // Puts the loop clock back for the next test
+  void TearDown() override { LoopBlockingGuard clock{nullptr, nullptr, this->start_}; }
   // A loop pass that starts ms after the first 40 bytes were read
   void loop_at_(uint32_t ms) {
     LoopBlockingGuard clock{nullptr, nullptr, this->start_ + ms};
-    if (ms != 0) {
-      this->hw_.radio.loop();
-    }
+    this->hw_.radio.loop();
   }
 
   RadioHardware hw_;

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from esphome.components.sx127x import is_long_packet, validate_config
+from esphome.components.sx127x import validate_config
 import esphome.config_validation as cv
 from esphome.core import CORE, Lambda
 
@@ -28,7 +28,8 @@ def _config(**overrides: Any) -> dict[str, Any]:
         "spreading_factor": 7,
     }
     config.update(overrides)
-    return config
+    # None leaves the option out
+    return {k: v for k, v in config.items() if v is not None}
 
 
 @pytest.mark.parametrize(
@@ -38,6 +39,8 @@ def _config(**overrides: Any) -> dict[str, Any]:
         {"payload_length": 1024, "dio1_pin": 27},
         {"payload_length": LENGTH_LAMBDA, "dio1_pin": 27},
         {"modulation": "LORA", "payload_length": 255},
+        # Long packets do not use DIO0
+        {"payload_length": LENGTH_LAMBDA, "dio1_pin": 27, "dio0_pin": None},
     ],
 )
 def test_payload_length_valid(overrides: dict[str, Any]) -> None:
@@ -46,32 +49,19 @@ def test_payload_length_valid(overrides: dict[str, Any]) -> None:
     assert validate_config(config) is config
 
 
-def test_dio0_pin_optional_for_long_packets() -> None:
-    """Long packets do not use DIO0, so dio0_pin may be left out."""
-    config = _config(payload_length=LENGTH_LAMBDA, dio1_pin=27)
-    del config["dio0_pin"]
-    assert validate_config(config) is config
-
-
-def test_dio0_pin_required_for_short_packets() -> None:
-    """Short packets in packet mode still need dio0_pin for PayloadReady."""
-    config = _config(payload_length=8)
-    del config["dio0_pin"]
-    with pytest.raises(cv.Invalid, match="dio0_pin"):
-        validate_config(config)
-
-
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
         (
             {"packet_mode": False, "payload_length": 65},
-            "payload_length must be <= 64 when packet_mode is disabled",
+            "packet_mode is required when payload_length > 64 or is a lambda",
         ),
         (
             {"packet_mode": False, "payload_length": LENGTH_LAMBDA, "dio1_pin": 27},
-            "packet_mode is required when payload_length is a lambda",
+            "packet_mode is required when payload_length > 64 or is a lambda",
         ),
+        # Short packets in packet mode need DIO0 for PayloadReady
+        ({"payload_length": 8, "dio0_pin": None}, "dio0_pin"),
         (
             {"payload_length": 65},
             "dio1_pin is required",
@@ -112,21 +102,6 @@ def test_payload_length_invalid(overrides: dict[str, Any], message: str) -> None
         validate_config(_config(**overrides))
 
 
-@pytest.mark.parametrize(
-    ("overrides", "expected"),
-    [
-        ({"payload_length": 64}, False),
-        ({"payload_length": 65}, True),
-        ({"payload_length": LENGTH_LAMBDA}, True),
-        ({"packet_mode": False, "payload_length": 65}, False),
-        ({"modulation": "LORA", "payload_length": 200}, False),
-    ],
-)
-def test_is_long_packet(overrides: dict[str, Any], expected: bool) -> None:
-    """Long packet RX applies to FSK/OOK packet mode above 64 bytes or with a lambda."""
-    assert is_long_packet(_config(**overrides)) is expected
-
-
 def test_long_packet_define(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
@@ -140,7 +115,11 @@ def test_long_packet_define(
 
 @pytest.mark.parametrize(
     ("config_file", "size"),
-    [("long_packet.yaml", 1024), ("long_packet_100.yaml", 255)],
+    [
+        ("long_packet.yaml", 1024),
+        ("long_packet_100.yaml", 255),
+        ("long_packet_two_radios.yaml", 1024),
+    ],
 )
 def test_long_packet_buffer_size(
     generate_main: Callable[[str | Path], str],
@@ -148,22 +127,12 @@ def test_long_packet_buffer_size(
     config_file: str,
     size: int,
 ) -> None:
-    """The shared buffer fits the longest packet, and never less than the 255 bytes of a short packet."""
+    """One define sized for the longest packet, and never below the 255 bytes of a short packet."""
     generate_main(component_config_path(config_file))
-    defines = {d.name: str(d.value) for d in CORE.defines}
-    assert defines["SX127X_LONG_PACKET_BUFFER_SIZE"] == str(size)
-
-
-def test_long_packet_buffer_size_defined_once(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Two long packet radios share one buffer define, sized for the longer one."""
-    generate_main(component_config_path("long_packet_two_radios.yaml"))
     sizes = [
         str(d.value) for d in CORE.defines if d.name == "SX127X_LONG_PACKET_BUFFER_SIZE"
     ]
-    assert sizes == ["1024"]
+    assert sizes == [str(size)]
     assert [d.name for d in CORE.defines].count("USE_SX127X_LONG_PACKET") == 1
 
 

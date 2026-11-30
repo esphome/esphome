@@ -99,14 +99,18 @@ class RadioHardware {
   }
 
   void configure(bool lora, bool rx, bool fixed = false) {
+    this->apply_settings(lora, rx, fixed ? 3 : 0);
+    this->radio.call();  // The normal component lifecycle runs setup().
+  }
+  // The settings configure() applies, without starting the radio
+  void apply_settings(bool lora, bool rx, uint32_t payload_length) {
     this->radio.set_modulation(lora ? MOD_LORA : MOD_FSK);
     this->radio.set_bandwidth(lora ? SX127X_BW_125_0 : SX127X_BW_50_0);
     this->radio.set_bitrate(4800);
     this->radio.set_deviation(5000);
     this->radio.set_packet_mode(true);
     this->radio.set_rx_start(rx);
-    this->radio.set_payload_length(fixed ? 3 : 0);
-    this->radio.call();  // The normal component lifecycle runs setup().
+    this->radio.set_payload_length(payload_length);
   }
 
   bool lora() const { return (this->regs[REG_OP_MODE] & MOD_LORA) != 0; }

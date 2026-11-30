@@ -17,7 +17,12 @@ def _parent(**overrides: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     "overrides",
-    [{}, {"payload_length": 64}, {"modulation": "LORA", "payload_length": 200}],
+    [
+        {},
+        {"payload_length": 64},
+        {"modulation": "LORA", "payload_length": 200},
+        {"packet_mode": False, "payload_length": 65},
+    ],
 )
 def test_parent_with_short_packets_is_accepted(overrides: dict[str, Any]) -> None:
     """packet_transport works with packets that fit the 64 byte FIFO."""

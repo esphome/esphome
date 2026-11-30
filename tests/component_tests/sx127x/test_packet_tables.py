@@ -44,8 +44,7 @@ def test_packet_data_length_limit() -> None:
 
 
 def test_payload_length_limit() -> None:
-    """payload_length allows up to 1024 for FSK/OOK long-packet RX; LoRa's 8 bit
-    register limit (255) is enforced separately in validate_config()."""
+    """payload_length allows up to 1024; LoRa's 255 limit is in validate_config()."""
     validator = next(
         v for k, v in CONFIG_SCHEMA.schema.items() if str(k) == "payload_length"
     )
