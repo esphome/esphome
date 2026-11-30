@@ -172,10 +172,7 @@ async def to_code(config):
 
     cg.add(var.set_tx_pin(config[CONF_TX_PIN]))
     cg.add(var.set_rx_pin(config[CONF_RX_PIN]))
-    if CONF_RTS_PIN in config:
-        cg.add(var.set_rts_pin(config[CONF_RTS_PIN]))
-    else:
-        cg.add(var.set_rts_pin(-1))
+    cg.add_optional(var.set_rts_pin, config.get(CONF_RTS_PIN))
     cg.add(var.set_uart_num(config[CONF_UART_NUM]))
     cg.add(var.set_mode(MODE_TO_ENUM[config[CONF_MODE]]))
     cg.add(var.set_tx_interval(config[CONF_TX_INTERVAL].total_milliseconds))

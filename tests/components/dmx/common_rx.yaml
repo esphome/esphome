@@ -8,7 +8,7 @@ dmx:
   rx_pin: ${dmx_rx_pin}
   tx_interval: ${dmx_tx_interval}
 
-# Home Assistant Numbers voor kanaalselectie
+# Home Assistant number entities for channel selection
 number:
   - platform: template
     name: "DMX Channel"
@@ -54,7 +54,7 @@ number:
     initial_value: 30
     restore_value: true
 
-# DMX ontvangst-sensors
+# DMX sensors
 sensor:
   - platform: dmx
     dmx_id: dmx_bus

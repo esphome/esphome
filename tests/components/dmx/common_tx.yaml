@@ -8,7 +8,7 @@ dmx:
   rx_pin: ${dmx_rx_pin}
   tx_interval: ${dmx_tx_interval}
 
-# DMX uitgangs-Number
+# DMX output-Number
 number:
   - platform: dmx
     dmx_id: dmx_bus

@@ -17,8 +17,6 @@
 #include <esp_dmx.h>
 #include "driver/uart.h"
 
-static constexpr bool ESPHOME_DMX_HAS_RDM = false;
-
 #else
 #ifndef CLANG_TIDY
 #error "DMX requires esp_dmx.h; check the esp_dmx component dependency"
@@ -63,7 +61,6 @@ inline size_t dmx_send_num(dmx_port_t, size_t) { return 0; }
 inline bool dmx_wait_sent(dmx_port_t, int) { return true; }
 inline bool uart_is_driver_installed(dmx_port_t) { return false; }
 
-static constexpr bool ESPHOME_DMX_HAS_RDM = false;
 #endif
 
 #ifndef DMX_STATIC_SENSOR_COUNT
@@ -107,9 +104,6 @@ class DMXComponent : public Component {
   // Received and transmitted universes are deliberately kept separate.
   uint8_t get_rx_channel(uint16_t channel) const;
   uint8_t get_tx_channel(uint16_t channel) const;
-
-  // Backwards-compatible alias.
-  uint8_t get_channel(uint16_t channel) const { return this->get_rx_channel(channel); }
 
   void set_slot(uint16_t channel, uint8_t value);
   void set_slots(uint16_t first_channel, const uint8_t *values, size_t count);
