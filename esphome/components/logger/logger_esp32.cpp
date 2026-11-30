@@ -133,10 +133,8 @@ void Logger::wait_tx_done_() {
   if (this->baud_rate_ == 0)
     return;
 #ifdef USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
   if (usb_serial_jtag_is_connected())
     usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(100));
-#endif
 #else
   uart_wait_tx_done(this->get_uart_num(), pdMS_TO_TICKS(100));
 #endif

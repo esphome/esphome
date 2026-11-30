@@ -1953,16 +1953,16 @@ def test_file_macro_is_basename_only(
 @pytest.mark.parametrize(
     ("framework", "version", "message"),
     [
-        ("esp-idf", "5.0.6", r"Only ESP-IDF 5\.3\+ is supported"),
-        ("esp-idf", "5.1.6", r"Only ESP-IDF 5\.3\+ is supported"),
-        ("esp-idf", "5.2.6", r"Only ESP-IDF 5\.3\+ is supported"),
-        ("arduino", "3.0.7", r"Only Arduino 3\.1\+ is supported"),
+        ("esp-idf", "5.2.6", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("esp-idf", "5.3.2", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("esp-idf", "5.4.2", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("arduino", "3.2.1", r"Only Arduino 3\.3\+ is supported"),
     ],
 )
-def test_framework_before_esp_idf_5_3_is_rejected(
+def test_framework_before_esp_idf_5_4_3_is_rejected(
     set_core_config: SetCoreConfigCallable, framework: str, version: str, message: str
 ) -> None:
-    """ESP-IDF 5.2 and Arduino 3.0 (built on 5.1) are below the minimum."""
+    """ESP-IDF 5.4.2 and Arduino 3.2 (built on 5.4.2) are below the minimum."""
     set_core_config(PlatformFramework.ESP32_IDF)
     from esphome.components.esp32 import CONFIG_SCHEMA
 
@@ -1977,7 +1977,7 @@ def test_framework_before_esp_idf_5_3_is_rejected(
 
 
 @pytest.mark.parametrize(
-    ("framework", "version"), [("esp-idf", "5.3.0"), ("arduino", "3.1.0")]
+    ("framework", "version"), [("esp-idf", "5.4.3"), ("arduino", "3.3.0")]
 )
 def test_framework_minimum_is_accepted(
     set_core_config: SetCoreConfigCallable, framework: str, version: str
