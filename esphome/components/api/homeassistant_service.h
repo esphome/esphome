@@ -48,16 +48,16 @@ template<typename... Ts> struct HomeAssistantField {
 // the callback is invoked synchronously while the message is on the stack).
 class ActionResponse {
  public:
-  ActionResponse(bool success, StringRef error_message) : success_(success), error_message_(error_message) {}
-
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  ActionResponse(bool success, StringRef error_message, const uint8_t *data, size_t data_len)
+  ActionResponse(bool success, StringRef error_message, const uint8_t *data = nullptr, size_t data_len = 0)
       : success_(success), error_message_(error_message) {
     if (data == nullptr || data_len == 0)
       return;
     JsonDocument tmp = json::parse_json(data, data_len);
     swap(this->json_document_, tmp);
   }
+#else
+  ActionResponse(bool success, StringRef error_message) : success_(success), error_message_(error_message) {}
 #endif
 
   bool is_success() const { return this->success_; }
