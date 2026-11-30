@@ -8869,6 +8869,7 @@ def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> 
         (FACTORY_OTA_CONFIG, "partition_table_bin", "Cannot read partition table"),
         (FACTORY_OTA_CONFIG, "firmware_bin", "--factory needs the app image"),
         (FACTORY_OTA_CONFIG, "bad_app", "does not look like an ESP32 app image"),
+        (FACTORY_OTA_CONFIG, "unreadable_app", "Cannot read app image"),
         (
             {
                 **FACTORY_OTA_CONFIG,
@@ -8890,13 +8891,21 @@ def test_upload_program_factory_checks_before_any_write(
 ) -> None:
     """Partition access and every image are checked before the first step runs."""
     _write_factory_artifacts(tmp_path)
+    real_open = Path.open
+
+    def open_or_fail(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if missing == "unreadable_app" and self == Path(CORE.firmware_bin):
+            raise PermissionError("denied")
+        return real_open(self, *args, **kwargs)
+
     if missing == "bad_app":
         Path(CORE.firmware_bin).write_bytes(b"\x00app")
-    elif missing is not None:
+    elif missing not in (None, "unreadable_app"):
         Path(getattr(CORE, missing)).unlink()
     with (
         patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
         patch("esphome.__main__._upload_via_native_api", side_effect=AssertionError),
+        patch.object(Path, "open", open_or_fail),
         pytest.raises(EsphomeError, match=match),
     ):
         upload_program(config, MockArgs(factory=True), ["1.2.3.4"])
