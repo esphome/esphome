@@ -626,10 +626,13 @@ bool SX127x::resolve_length_() {
   return true;
 }
 
+// length 0: the buffer filled before the length was known
 void SX127x::discard_too_long_(uint32_t length) {
   this->restart_long_packet_rx_();
-  ESP_LOGW(TAG, "Packet length exceeds maximum, discarding packet: length=%" PRIu32 " max=%u", length,
-           (unsigned) this->packet_.size());
+  const unsigned size = this->packet_.size();
+  ESP_LOGW(TAG, "Discarding packet: length %s %" PRIu32 " bytes, buffer %u",
+           length == 0 ? LOG_STR_LITERAL("unresolved after") : LOG_STR_LITERAL("is"),
+           length == 0 ? static_cast<uint32_t>(size) : length, size);
 }
 
 void SX127x::handle_long_packet_(uint8_t irq2) {
@@ -676,7 +679,7 @@ void SX127x::handle_long_packet_(uint8_t irq2) {
 
     // The buffer is full and the length is still unknown
     if (this->packet_expected_length_ == 0 && this->packet_received_length_ >= this->packet_.size()) {
-      this->discard_too_long_(this->packet_received_length_);
+      this->discard_too_long_(0);
       return;
     }
 
