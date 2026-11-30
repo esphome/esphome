@@ -21,6 +21,8 @@ from esphome.components.esp32 import (
     add_src_cmake,
     const,
     get_esp32_variant,
+    idf_private_headers_cmake,
+    idf_private_headers_supported,
     idf_version,
     request_bluetooth,
 )
@@ -39,7 +41,6 @@ from esphome.const import (
 )
 from esphome.core import CORE, TimePeriod
 import esphome.final_validate as fv
-from esphome.helpers import IS_WINDOWS
 from esphome.types import ConfigType
 
 # ble_uuid.h builds on the neutral ESPBTUUID; the task watchdog is raised while BLE is torn down
@@ -308,16 +309,12 @@ def _wrap_bluedroid_symbols(*symbols: str) -> None:
 
 
 def bluedroid_headers_cmake(source: str) -> str:
-    """Give one esp32_ble source Bluedroid's private include dirs (native ESP-IDF toolchain only)."""
-    return f"""\
-idf_component_get_property(esphome_bt_lib bt COMPONENT_LIB)
-set_source_files_properties(
-    "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/esp32_ble/{source}"
-    PROPERTIES
-        INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${{esphome_bt_lib}},INCLUDE_DIRECTORIES>"
-        COMPILE_DEFINITIONS USE_ESP32_BLE_BLUEDROID_HEADERS
-)
-"""
+    """Give one esp32_ble source Bluedroid's private include dirs."""
+    return idf_private_headers_cmake(
+        "bt",
+        f"esp32_ble/{source}",
+        "USE_ESP32_BLE_BLUEDROID_HEADERS",
+    )
 
 
 esp32_ble_ns = cg.esphome_ns.namespace("esp32_ble")
@@ -591,24 +588,15 @@ async def to_code(config: ConfigType) -> None:
         # The headers only feed bluedroid_hex_wraps.cpp's ESP-IDF drift checks
         add_src_cmake(bluedroid_headers_cmake("bluedroid_hex_wraps.cpp"))
 
-    # ESP-IDF 5.5.6 and 6.1.1 drop bond keys on re-encryption (see bluedroid_bond_keys.c). Needs
-    # the native toolchain for Bluedroid's private headers; Windows response files lose them.
-    if (
-        CORE.using_toolchain_esp_idf
-        and not IS_WINDOWS
-        and _drops_bond_keys(idf_version())
-    ):
+    # ESP-IDF 5.5.6 and 6.1.1 drop bond keys on re-encryption (see bluedroid_bond_keys.c)
+    if idf_private_headers_supported() and _drops_bond_keys(idf_version()):
         cg.add_define("USE_ESP32_BLE_BLUEDROID_BOND_KEYS")
         _wrap_bluedroid_symbols("smp_check_auth_req", "btm_sec_clear_ble_keys")
         add_src_cmake(bluedroid_headers_cmake("bluedroid_bond_keys.c"))
 
     # Bluedroid runs a queued MTU or execute write request that fails at once again until the BTU task stack
     # overflows (see bluedroid_gattc_queue.c); every ESP-IDF release so far. Private headers, as above.
-    if (
-        CORE.using_toolchain_esp_idf
-        and not IS_WINDOWS
-        and _has_gatt_client(CORE.config)
-    ):
+    if idf_private_headers_supported() and _has_gatt_client(CORE.config):
         cg.add_define("USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE")
         _wrap_bluedroid_symbols(
             "bta_gattc_cfg_mtu",

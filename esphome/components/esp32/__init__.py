@@ -949,7 +949,7 @@ def request_wifi(ap: bool = False) -> None:
     if ap:
         net.wifi_ap = True
     include_builtin_idf_component("esp_wifi")
-    # wifi_component.cpp includes esp_eap_client.h/esp_wpa2.h
+    # wifi_component.cpp includes esp_eap_client.h
     include_builtin_idf_component("wpa_supplicant")
 
 
@@ -1190,6 +1190,36 @@ def add_src_cmake(block: str) -> None:
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE].append(block)
 
 
+def idf_private_headers_supported() -> bool:
+    """Whether a source can be given an ESP-IDF component's private include dirs (native toolchain only)."""
+    return CORE.using_toolchain_esp_idf
+
+
+def idf_private_headers_cmake(idf_component: str, source: str, define: str) -> str:
+    """CMake for ``add_src_cmake`` that builds one source with an ESP-IDF component's include dirs.
+
+    ``source`` is ``<component>/<file>`` under esphome/components, and ``define`` is set for that
+    source only, so it can tell when the private headers are there. The source is built in its own
+    object library: include dirs set on a single source keep Windows backslashes, which GCC reads as
+    escapes in the response file of a long command line.
+    """
+    name = "esphome_" + re.sub(r"\W", "_", source)
+    # Literal dots in the CMake regex below (\\. in a quoted CMake string is the regex \.)
+    source_regex = source.replace(".", "\\\\.")
+    return f"""\
+idf_component_get_property(esphome_idf_lib {idf_component} COMPONENT_LIB)
+add_library({name} OBJECT "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/{source}")
+target_include_directories({name} PRIVATE
+    "$<TARGET_PROPERTY:${{COMPONENT_LIB}},INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:${{esphome_idf_lib}},INCLUDE_DIRECTORIES>")
+target_compile_options({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_OPTIONS>")
+target_compile_definitions({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_DEFINITIONS>" {define})
+get_target_property(esphome_srcs ${{COMPONENT_LIB}} SOURCES)
+list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/{source_regex}$")
+set_property(TARGET ${{COMPONENT_LIB}} PROPERTY SOURCES ${{esphome_srcs}} $<TARGET_OBJECTS:{name}>)
+"""
+
+
 def add_extra_build_file(filename: str, path: Path) -> bool:
     """Add an extra build file to the project."""
     if filename not in CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES]:
@@ -1269,12 +1299,6 @@ ARDUINO_PLATFORM_VERSION_LOOKUP = {
     cv.Version(3, 3, 2): cv.Version(55, 3, 31, "2"),
     cv.Version(3, 3, 1): cv.Version(55, 3, 31, "2"),
     cv.Version(3, 3, 0): cv.Version(55, 3, 30, "2"),
-    cv.Version(3, 2, 1): cv.Version(54, 3, 21, "2"),
-    cv.Version(3, 2, 0): cv.Version(54, 3, 20),
-    cv.Version(3, 1, 3): cv.Version(53, 3, 13),
-    cv.Version(3, 1, 2): cv.Version(53, 3, 12),
-    cv.Version(3, 1, 1): cv.Version(53, 3, 11),
-    cv.Version(3, 1, 0): cv.Version(53, 3, 10),
 }
 # Maps Arduino framework versions to a compatible ESP-IDF version
 # These versions correspond to pioarduino/esp-idf releases
@@ -1294,12 +1318,6 @@ ARDUINO_IDF_VERSION_LOOKUP = {
     cv.Version(3, 3, 2): cv.Version(5, 5, 1),
     cv.Version(3, 3, 1): cv.Version(5, 5, 1),
     cv.Version(3, 3, 0): cv.Version(5, 5, 0),
-    cv.Version(3, 2, 1): cv.Version(5, 4, 2),
-    cv.Version(3, 2, 0): cv.Version(5, 4, 2),
-    cv.Version(3, 1, 3): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 2): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 1): cv.Version(5, 3, 1),
-    cv.Version(3, 1, 0): cv.Version(5, 3, 0),
 }
 
 # The default/recommended esp-idf framework version
@@ -1322,14 +1340,6 @@ ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(5, 5, 1): cv.Version(55, 3, 31, "2"),
     cv.Version(5, 5, 0): cv.Version(55, 3, 31, "2"),
     cv.Version(5, 4, 3): cv.Version(55, 3, 32),
-    cv.Version(5, 4, 2): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 4, 1): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 4, 0): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 3, 2): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 1): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 0): cv.Version(53, 3, 13),
-    cv.Version(5, 1, 6): cv.Version(51, 3, 7),
-    cv.Version(5, 1, 5): cv.Version(51, 3, 7),
 }
 
 # The platform-espressif32 version
@@ -1360,12 +1370,12 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     value[CONF_VERSION] = str(version)
 
     if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
-        if version < cv.Version(3, 0, 0):
-            raise cv.Invalid("Only Arduino 3.0+ is supported.")
+        if version < cv.Version(3, 3, 0):
+            raise cv.Invalid("Only Arduino 3.3+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 1, 0):
-            raise cv.Invalid("Only ESP-IDF 5.1+ is supported.")
+        if version < cv.Version(5, 4, 3):
+            raise cv.Invalid("Only ESP-IDF 5.4.3+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:
