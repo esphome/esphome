@@ -208,8 +208,9 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 
 **State shared with another task**
 
-- Use `esphome::Mutex`, not `std::mutex`, and `std::atomic<uint8_t>`, not `std::atomic<bool>`, for state shared with
-  another task: GCC on Xtensa leaves `atomic<bool>::load()` as an out-of-line call (still on ESP-IDF 6.1.1).
+- Use `esphome::Mutex`, not `std::mutex`, for state shared with another task. A flag shared with another task is a
+  `std::atomic<uint8_t>`, not a `std::atomic<bool>`: GCC on Xtensa leaves `atomic<bool>::load()` as an out-of-line
+  call (still on ESP-IDF 6.1.1).
 
 **Lifecycle: before setup, after a failed setup**
 
@@ -260,8 +261,8 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 
 - A new chip component that duplicates the register map or protocol of an existing one should extend that
   component instead.
-- Pin external libraries to a release or full commit SHA, never a branch, and update `platformio.ini` and
-  `esphome/idf_component.yml` together.
+- Pin external libraries to a release or full commit SHA, never a branch. A library both the PlatformIO and the
+  ESP-IDF builds use is updated in `platformio.ini` and `esphome/idf_component.yml` together.
 - Compare the PR description and docs PR with the code: a promised warning that is `ESP_LOGV`, an option
   documented as requiring another that the schema does not enforce, a title left stale after a rework.
 - Ask a contributor making a substantial addition to an existing component to add themselves to `CODEOWNERS`.
