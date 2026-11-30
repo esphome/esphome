@@ -920,9 +920,13 @@ void SX127x::retune(uint32_t frequency) {
     ESP_LOGW(TAG, "Frequency %" PRIu32 " Hz out of range, ignored", frequency);
     return;
   }
+  const bool configured = this->state_ != RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
+  if (configured && !this->can_change_mode_()) {
+    return;
+  }
   // Kept for the next configuration, which is all an unconfigured radio gets
   this->frequency_ = frequency;
-  if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION || !this->can_change_mode_()) {
+  if (!configured) {
     return;
   }
   if (!this->set_mode_(this->applied_.modulation, MODE_STDBY)) {

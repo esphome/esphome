@@ -68,6 +68,16 @@ TEST_P(SX127xRetuneModulation, KeepsAReceivedPacketAndIgnoresASecondRetuneUntilT
   EXPECT_NE(hw.frf(), FRF);
 }
 
+TEST_P(SX127xRetuneModulation, AnIgnoredRetuneIsNotKeptForTheNextConfiguration) {
+  RadioHardware hw;
+  hw.configure(GetParam(), true);
+  hw.receive({0x01});
+  hw.radio.retune(FREQUENCY);
+  hw.radio.retune(OTHER_FREQUENCY);  // ignored: the packet is held
+  hw.radio.configure();
+  EXPECT_EQ(hw.frf(), FRF);
+}
+
 TEST_P(SX127xRetuneModulation, ListenersKeepTheirPacketWhenOneRetunes) {
   RadioHardware hw;
   PacketListener first, second;

@@ -79,6 +79,10 @@ TEST(SX126xRetune, IgnoredWhileSending) {
   hw.radio.retune(FREQUENCY);
   EXPECT_TRUE(hw.transactions.empty());
   EXPECT_TRUE(hw.radio.is_transmitting());
+  // Not kept for the next configuration either
+  ASSERT_TRUE(hw.radio.cancel_transmit_async(&listener));
+  hw.radio.configure();
+  EXPECT_EQ(std::find(hw.transactions.begin(), hw.transactions.end(), set_frequency_command()), hw.transactions.end());
 }
 
 TEST(SX126xRetune, AbandonsAPacketBegunOnTheOldFrequency) {
