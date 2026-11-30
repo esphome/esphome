@@ -85,6 +85,9 @@ def _build_edt(board: str) -> Any:
         "-P",
         str(zephyr_base / _PACKAGE_HELPER),
     ]
+    edt_pickle = build_dir / "zephyr" / "edt.pickle"
+    # A run that writes none must not read an earlier run's
+    edt_pickle.unlink(missing_ok=True)
     try:
         result = subprocess.run(  # noqa: S603
             cmd,
@@ -112,7 +115,6 @@ def _build_edt(board: str) -> Any:
         _LOGGER.debug("Zephyr's devicetree step: %s", stderr)
 
     _load_edtlib(zephyr_base)
-    edt_pickle = build_dir / "zephyr" / "edt.pickle"
     try:
         with edt_pickle.open("rb") as f:
             # Written by Zephyr's own gen_edt.py just now
@@ -131,7 +133,9 @@ def _build_edt(board: str) -> Any:
 def _get_edt(board: str) -> Any:
     """The parsed devicetree of `board`, read once per board and build. Raises
     EsphomeError when it can't be read."""
-    cache = CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE]
+    # Set with the variant; nrf52 has none
+    if (cache := CORE.data[KEY_ZEPHYR].get(KEY_BOARD_EDT_CACHE)) is None:
+        raise EsphomeError("This build has no Zephyr variant, so no devicetree to read")
     if board not in cache:
         try:
             cache[board] = _build_edt(board)

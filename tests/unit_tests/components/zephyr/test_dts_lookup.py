@@ -157,6 +157,14 @@ def _broken_pickle(step: _Step) -> None:
     step.edt = b"not a pickle"
 
 
+def _stale_pickle(step: _Step) -> None:
+    """A run that writes no pickle leaves an earlier run's."""
+    out = CORE.relative_build_path(".zephyr_dts") / "zephyr"
+    out.mkdir(parents=True)
+    (out / "edt.pickle").write_bytes(pickle.dumps({"nodes": "earlier board"}))
+    step.edt = None
+
+
 @pytest.mark.parametrize(
     ("setup", "message"),
     [
@@ -166,6 +174,7 @@ def _broken_pickle(step: _Step) -> None:
         (_silent_failure, "CMake exit code 2"),
         (_no_pickle, "can't read .*edt.pickle: "),
         (_broken_pickle, "can't read .*edt.pickle: "),
+        (_stale_pickle, "can't read .*edt.pickle: "),
     ],
 )
 def test_get_edt_failures(
@@ -177,6 +186,12 @@ def test_get_edt_failures(
     ):
         _get_edt(BOARD)
     assert BOARD not in CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE]
+
+
+def test_get_edt_without_a_variant() -> None:
+    CORE.data[KEY_ZEPHYR] = {}
+    with pytest.raises(EsphomeError, match="This build has no Zephyr variant"):
+        _get_edt(BOARD)
 
 
 # ---------------------------------------------------------------------------
