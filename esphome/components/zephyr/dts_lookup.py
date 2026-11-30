@@ -26,6 +26,8 @@ _LOGGER = logging.getLogger(__name__)
 # Runs some of Zephyr's CMake modules without a full build
 _PACKAGE_HELPER = Path("cmake") / "package_helper.cmake"
 _DTS_STEP_TIMEOUT = 120
+# Lines of stdout shown when a failing step wrote nothing to stderr
+_STDOUT_TAIL_LINES = 10
 # Zephyr's package helper writes this notice to stderr on every run
 _LOADING_NOTICE = "Loading Zephyr module(s)"
 
@@ -109,7 +111,11 @@ def _build_edt(board: str) -> Any:
         if not line.startswith(_LOADING_NOTICE)
     ).strip()
     if result.returncode != 0:
-        raise _DtsReadError(stderr or f"CMake exit code {result.returncode}")
+        # CMake's errors go to stderr, its STATUS messages to stdout
+        detail = stderr or "\n".join(
+            result.stdout.strip().splitlines()[-_STDOUT_TAIL_LINES:]
+        )
+        raise _DtsReadError(detail or f"CMake exit code {result.returncode}")
     if stderr:
         # The devicetree's warnings; the firmware build prints them again
         _LOGGER.debug("Zephyr's devicetree step: %s", stderr)

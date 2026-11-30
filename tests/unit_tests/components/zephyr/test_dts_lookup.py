@@ -149,6 +149,13 @@ def _silent_failure(step: _Step) -> None:
     step.result = subprocess.CompletedProcess([], 2, stdout="", stderr=NOTICE)
 
 
+def _stdout_only_failure(step: _Step) -> None:
+    """The end of stdout when stderr has only the notice."""
+    stdout = "".join(f"line {i}\n" for i in range(1, 13))
+    step.edt = None
+    step.result = subprocess.CompletedProcess([], 1, stdout=stdout, stderr=NOTICE)
+
+
 def _no_pickle(step: _Step) -> None:
     step.edt = None
 
@@ -172,6 +179,7 @@ def _stale_pickle(step: _Step) -> None:
         (_no_cmake, "can't run CMake: no cmake"),
         (_cmake_error, "CMake Error: Invalid BOARD"),
         (_silent_failure, "CMake exit code 2"),
+        (_stdout_only_failure, "line 3\nline 4\n(.|\n)*line 12$"),
         (_no_pickle, "can't read .*edt.pickle: "),
         (_broken_pickle, "can't read .*edt.pickle: "),
         (_stale_pickle, "can't read .*edt.pickle: "),
