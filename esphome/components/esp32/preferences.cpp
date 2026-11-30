@@ -49,10 +49,6 @@ union Metadata {
 static constexpr size_t KEY_NAME_MAX_SIZE = UINT32_MAX_STR_SIZE + 2;
 static_assert(KEY_NAME_MAX_SIZE <= NVS_KEY_NAME_MAX_SIZE);
 
-static char *key_name_format_unterminated(char *key_name, uint32_t key) {
-  return uint32_to_str_unchecked(key_name, key);
-}
-
 // Encode the length of a value stored as a u64 into the key name (len <= 8).
 static void key_name_terminate_with_value_length(char *key_name_end, size_t len) {
   key_name_end[0] = ':';
@@ -68,7 +64,7 @@ static bool stored_as_u64(size_t len) { return s_format >= FORMAT_V2 && len <= 8
 // Fills key_name for the current format and reads exactly len bytes into out; with out null, only checks that a
 // value of that length is stored.
 static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, uint8_t *out, size_t len) {
-  char *const key_name_end = key_name_format_unterminated(key_name, key);
+  char *const key_name_end = uint32_to_str_unchecked(key_name, key);
   if (stored_as_u64(len)) {
     key_name_terminate_with_value_length(key_name_end, len);
     uint64_t value = 0;
