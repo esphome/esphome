@@ -1358,12 +1358,12 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     value[CONF_VERSION] = str(version)
 
     if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
-        if version < cv.Version(3, 0, 0):
-            raise cv.Invalid("Only Arduino 3.0+ is supported.")
+        if version < cv.Version(3, 1, 0):
+            raise cv.Invalid("Only Arduino 3.1+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 2, 0):
-            raise cv.Invalid("Only ESP-IDF 5.2+ is supported.")
+        if version < cv.Version(5, 3, 0):
+            raise cv.Invalid("Only ESP-IDF 5.3+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:

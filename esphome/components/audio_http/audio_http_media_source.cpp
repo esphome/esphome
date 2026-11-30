@@ -20,12 +20,9 @@ static constexpr uint32_t AUDIO_WRITE_TIMEOUT_MS = 50;            // Max blockin
 static constexpr uint32_t READER_WRITE_TIMEOUT_MS = 50;           // Max blocking time when writing into the ring buffer
 static constexpr uint8_t READER_TASK_PRIORITY = 2;
 static constexpr uint8_t DECODER_TASK_PRIORITY = 2;
-#ifdef CONFIG_MBEDTLS_SSL_PROTO_TLS1_3
-// A TLS 1.3 handshake peaks at about 4.3 KB of reader stack
+// A TLS handshake overflows 4 KB of reader stack: TLS 1.3 peaks at about 4.3 KB, and so does an ECDSA TLS 1.2 one on
+// ESP-IDF 6.1
 static constexpr size_t READER_TASK_STACK_SIZE = 6144;
-#else
-static constexpr size_t READER_TASK_STACK_SIZE = 4096;
-#endif
 static constexpr size_t DECODER_TASK_STACK_SIZE = 5120;
 static constexpr uint32_t PAUSE_POLL_DELAY_MS = 20;
 static constexpr const char *const HTTP_URI_PREFIX = "http://";
