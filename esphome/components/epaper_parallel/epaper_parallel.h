@@ -100,7 +100,8 @@ class EPaperParallel final : public display::Display {
   bool advance_phase_();
   void load_phase_();
   void start_update_();
-  void finish_update_();
+  // shown is false when the update stopped part way, so the panel image is unknown
+  void finish_update_(bool shown);
 
   tps65185::TPS65185 *pmic_;
   GPIOPin *oe_pin_{nullptr};

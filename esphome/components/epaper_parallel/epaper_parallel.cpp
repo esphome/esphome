@@ -26,6 +26,8 @@ static constexpr uint16_t CKV_BIT = 1 << CKV_DATA_LINE;
 static constexpr uint16_t STV_BIT = 1 << STV_DATA_LINE;
 // Lines before the first row: STV with one gate clock, then one more gate clock
 static constexpr uint16_t PREFIX_LINES = 2;
+// Lines after the last row, with no-op data, so the gate driver clocks the last row out
+static constexpr uint16_t SUFFIX_LINES = 2;
 static constexpr uint16_t BOUNCE_LINES = 16;
 static constexpr uint32_t LE_CLOCKS = 4;
 static constexpr uint32_t BACK_PORCH_CLOCKS = 4;
@@ -52,7 +54,7 @@ void EPaperParallel::setup() {
   setup_output_pin(this->mode_pin_, false);
 
   this->line_words_ = this->width_ / 4;
-  this->total_lines_ = (this->height_ + PREFIX_LINES + 2 + BOUNCE_LINES - 1) / BOUNCE_LINES * BOUNCE_LINES;
+  this->total_lines_ = (this->height_ + PREFIX_LINES + SUFFIX_LINES + BOUNCE_LINES - 1) / BOUNCE_LINES * BOUNCE_LINES;
   for (auto &frame : this->frames_) {
     frame = allocator.allocate(static_cast<size_t>(this->line_words_) * this->total_lines_);
     if (frame == nullptr) {
@@ -192,6 +194,7 @@ void EPaperParallel::update() {
 }
 
 void EPaperParallel::start_update_() {
+  // Called from update() after the drawing, so not the cached loop time, which predates the drawing
   this->update_start_ = millis();
   this->frame_count_ = 0;
   this->pmic_->request_power(true);
@@ -218,7 +221,7 @@ void EPaperParallel::loop() {
         default:
           return;
       }
-      ESP_LOGV(TAG, "Panel power up took %" PRIu32 " ms", millis() - this->update_start_);
+      ESP_LOGV(TAG, "Panel power up took %" PRIu32 " ms", App.get_loop_component_start_time() - this->update_start_);
       this->status_clear_warning();
       if (this->oe_pin_ != nullptr)
         this->oe_pin_->digital_write(true);
@@ -240,7 +243,7 @@ void EPaperParallel::loop() {
         if (!this->frame_done_.load()) {
           if (App.get_loop_component_start_time() - this->frame_start_ > FRAME_TIMEOUT_MS) {
             this->status_set_warning(LOG_STR("Frame timed out"));
-            this->finish_update_();
+            this->finish_update_(false);
           }
           return;
         }
@@ -248,7 +251,7 @@ void EPaperParallel::loop() {
         this->frame_count_++;
       }
       if (!this->have_next_) {
-        this->finish_update_();
+        this->finish_update_(true);
         return;
       }
       if (!this->next_ready_.load())
@@ -258,7 +261,7 @@ void EPaperParallel::loop() {
       this->frame_done_.store(false);
       if (esp_lcd_rgb_panel_refresh(this->panel_) != ESP_OK) {
         this->status_set_warning(LOG_STR("Frame start failed"));
-        this->finish_update_();
+        this->finish_update_(false);
         return;
       }
       this->frame_start_ = App.get_loop_component_start_time();
@@ -306,14 +309,20 @@ void EPaperParallel::load_phase_() {
   }
 }
 
-void EPaperParallel::finish_update_() {
+void EPaperParallel::finish_update_(bool shown) {
   if (this->oe_pin_ != nullptr)
     this->oe_pin_->digital_write(false);
   if (this->mode_pin_ != nullptr)
     this->mode_pin_->digital_write(false);
   this->pmic_->request_power(false);
-  memcpy(this->previous_, this->buffer_, static_cast<size_t>(this->width_) * this->height_ / 2);
-  ESP_LOGV(TAG, "Update took %" PRIu32 " ms for %u frames", millis() - this->update_start_, this->frame_count_);
+  if (shown) {
+    memcpy(this->previous_, this->buffer_, static_cast<size_t>(this->width_) * this->height_ / 2);
+  } else {
+    // What the panel shows is not known, so the next update starts with a clear
+    this->updates_since_full_ = this->full_update_every_;
+  }
+  ESP_LOGV(TAG, "Update took %" PRIu32 " ms for %u frames", App.get_loop_component_start_time() - this->update_start_,
+           this->frame_count_);
   this->high_freq_.stop();
   this->state_ = UpdateState::UPDATE_STATE_IDLE;
 }

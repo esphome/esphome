@@ -68,12 +68,16 @@ def _multiple_of_4(value: int) -> int:
 
 
 def _apply_model(config: ConfigType) -> ConfigType:
-    model = MODELS[config[CONF_MODEL]]
-    for key, value in model.items():
+    for key, value in MODELS[config[CONF_MODEL]].items():
         config.setdefault(key, value)
-    for key in (CONF_DATA_PINS, *INTERNAL_PINS):
-        if key not in config:
-            raise cv.Invalid(f"'{key}' is required for model {config[CONF_MODEL]}")
+    # Each bus word carries 4 pixels, and the bounce buffer callback handles 4 words at a time
+    if config[CONF_WIDTH] % 16:
+        raise cv.Invalid("width must be a multiple of 16", [CONF_WIDTH])
+    if config[CONF_CKV_HIGH_CLOCKS] > config[CONF_WIDTH] // 4:
+        raise cv.Invalid(
+            f"ckv_high_clocks must be at most {config[CONF_WIDTH] // 4}, the clocks in one line",
+            [CONF_CKV_HIGH_CLOCKS],
+        )
     return config
 
 
