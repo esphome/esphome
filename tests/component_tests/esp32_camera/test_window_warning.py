@@ -49,8 +49,8 @@ esp32_camera:
         ("VGA", (1, 0, 640, 480), "640x480 for SC030IOT"),
         # The same frame size spelled as an alias must be checked as well.
         ("QVGA", (100, 0, 320, 240), "the offset is preserved there only while"),
-        # Larger than the frame itself: no sensor can use it.
-        ("QVGA", (0, 0, 400, 100), "no sensor can read it out"),
+        # Larger than the frame itself: only a smaller window fits.
+        ("QVGA", (0, 0, 400, 100), "reduce its size to fit"),
         # Not the resolution and reaching past it: the SC sensors reject it.
         ("QVGA", (100, 0, 300, 240), "cannot be used there"),
     ],

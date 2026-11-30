@@ -341,16 +341,22 @@ def _check_window_fits(config: ConfigType) -> None:
     resolved frame size rather than the spelling in the config.
 
     How far a window may reach depends on the sensor, which is not known here, so
-    the warning is worded per case:
+    the warning is worded per case. A sensor that does not support the configured
+    resolution runs at its own largest frame size instead, which is not known
+    here either, so the checks are against the configured one.
 
-    * a window larger than the frame itself is usable on no sensor;
+    * a window larger than the configured frame has to be made smaller;
     * a full-resolution window with an offset keeps that offset on the SC
       sensors, which count it in pixels of the whole sensor, only while the
       window fits their readout (1280x720 on the SC101IOT, 640x480 on the
       SC030IOT); so a VGA window at an offset is clamped back to 0 on the
-      SC030IOT. Everything else, including the OV sensors, clamps it;
-    * a window that is not the resolution is clamped by the OV sensors and
+      SC030IOT. The OV sensors drop the offset;
+    * a window that is not the resolution is clamped by the OV sensors, and
       rejected by the SC sensors, which require the size to equal it.
+
+    The OV2640 takes a window only with JPEG output. The OV3660 and OV5640 only
+    scale down, so they reject a window covering fewer sensor pixels than the
+    frame.
     """
     window = config.get(CONF_WINDOW)
     if window is None:
@@ -373,8 +379,9 @@ def _check_window_fits(config: ConfigType) -> None:
 
     if width > frame_width or height > frame_height:
         _LOGGER.warning(
-            "The camera window at (%d,%d) sized %dx%d is larger than the %dx%d "
-            "frame itself, so no sensor can read it out as written.",
+            "The camera window at (%d,%d) sized %dx%d is larger than the configured "
+            "%dx%d resolution; reduce its size to fit. This does not apply if the "
+            "sensor cannot run at that resolution and uses another frame size.",
             offset_x,
             offset_y,
             width,
@@ -387,12 +394,12 @@ def _check_window_fits(config: ConfigType) -> None:
     if width == frame_width and height == frame_height:
         _LOGGER.warning(
             "The camera window at (%d,%d) is the whole %dx%d resolution, so it "
-            "reaches (%d,%d). The OV2640, OV3660 and OV5640 clamp such a window, "
-            "which changes the crop; use a larger `resolution` to read the window "
-            "as written. The SC101IOT and SC030IOT count the offset in pixels of "
-            "the whole sensor, so the offset is preserved there only while the "
-            "window fits within that sensor's readout (1280x720 for SC101IOT, "
-            "640x480 for SC030IOT); otherwise it is clamped as well.",
+            "reaches (%d,%d). The OV3660, OV5640 and, with JPEG output, the OV2640 "
+            "drop the offset; reduce the window size, or use a larger `resolution` "
+            "if the sensor supports one. The SC101IOT and SC030IOT count the offset "
+            "in pixels of the whole sensor, so the offset is preserved there only "
+            "while the window fits within that sensor's readout (1280x720 for "
+            "SC101IOT, 640x480 for SC030IOT); otherwise it is clamped as well.",
             offset_x,
             offset_y,
             frame_width,
@@ -404,10 +411,11 @@ def _check_window_fits(config: ConfigType) -> None:
 
     _LOGGER.warning(
         "The camera window at (%d,%d) sized %dx%d reaches (%d,%d), outside the "
-        "%dx%d resolution. The OV2640, OV3660 and OV5640 clamp such a window, "
-        "which changes the crop; use a larger `resolution` to read the window as "
-        "written. The SC101IOT and SC030IOT require the window size to equal the "
-        "`resolution`, so this window cannot be used there.",
+        "%dx%d resolution; reduce its offset or size to fit. The OV3660, OV5640 "
+        "and, with JPEG output, the OV2640 move such a window inside the frame, "
+        "which changes the crop, and the OV3660 and OV5640 reject it if it covers "
+        "fewer sensor pixels than the frame. The SC101IOT and SC030IOT require the "
+        "window size to equal the `resolution`, so this window cannot be used there.",
         offset_x,
         offset_y,
         width,
