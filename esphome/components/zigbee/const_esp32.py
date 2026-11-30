@@ -27,28 +27,10 @@ DEVICE_ID = {
     "CUSTOM_ATTR": 0xFFF2,
 }
 cluster_id = cg.esphome_ns.enum("ezb_zcl_cluster_id_e")
-CLUSTER_ID = cluster_id.options(
-    "BASIC",
-    "POWER_CONFIG",
-    "ON_OFF",
-    "TIME",
-    "ANALOG_INPUT",
-    "ANALOG_OUTPUT",
-    "BINARY_INPUT",
-    "BINARY_OUTPUT",
-    "ILLUMINANCE_MEASUREMENT",
-    "TEMPERATURE_MEASUREMENT",
-    "PRESSURE_MEASUREMENT",
-    "FLOW_MEASUREMENT",
-    "REL_HUMIDITY_MEASUREMENT",
-    "OCCUPANCY_SENSING",
-    "CARBON_DIOXIDE_MEASUREMENT",
-    "PM2_5_MEASUREMENT",
-    prefix="EZB_ZCL_CLUSTER_ID_",
-)
 CLUSTER_ID_VALUE = {
     "BASIC": 0x0000,
     "POWER_CONFIG": 0x0001,
+    "IDENTIFY": 0x0003,
     "ON_OFF": 0x0006,
     "TIME": 0x000A,
     "ANALOG_INPUT": 0x000C,
@@ -65,6 +47,7 @@ CLUSTER_ID_VALUE = {
     "PM2_5_MEASUREMENT": 0x042A,
 }
 CLUSTER_ID_BY_VALUE = {value: name for name, value in CLUSTER_ID_VALUE.items()}
+CLUSTER_ID = cluster_id.options(*CLUSTER_ID_VALUE, prefix="EZB_ZCL_CLUSTER_ID_")
 CLUSTER_ROLE = {
     "SERVER": cg.RawExpression("EZB_ZCL_CLUSTER_SERVER"),
     "CLIENT": cg.RawExpression("EZB_ZCL_CLUSTER_CLIENT"),
