@@ -1,3 +1,5 @@
+#include "esphome/core/defines.h"
+
 #ifdef USE_LIGHT
 
 #include "dmx_light.h"

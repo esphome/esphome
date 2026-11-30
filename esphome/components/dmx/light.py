@@ -85,5 +85,3 @@ async def to_code(config):
     cg.add(var.set_parent(parent))
     cg.add(var.set_first_channel(config[CONF_FIRST_CHANNEL]))
     cg.add(var.set_light_type(TYPE_TO_ENUM[config[CONF_TYPE]]))
-
-    cg.add_global(cg.RawExpression('#include "esphome/components/dmx/dmx_light.h"'))

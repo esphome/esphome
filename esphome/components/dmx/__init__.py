@@ -166,5 +166,5 @@ async def to_code(config):
     add_idf_component(
         name="esp_dmx",
         repo="https://github.com/KoenBreeman/esp_dmx.git",
-        ref="fix/cmake-esp-driver-gptimer",
+        ref="56a9ba4ef126f798a9a5bc9558796af416f3b03c",
     )
