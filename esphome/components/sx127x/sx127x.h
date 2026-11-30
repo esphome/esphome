@@ -119,7 +119,7 @@ class SX127x final : public Component,
   void set_payload_length(uint32_t payload_length);
   void set_payload_length_lambda(payload_length_func_t func) { this->payload_length_func_ = func; }
 #else
-  void set_payload_length(uint32_t payload_length) { this->payload_length_ = payload_length; }
+  void set_payload_length(uint8_t payload_length) { this->payload_length_ = payload_length; }
 #endif
   void set_preamble_errors(uint8_t preamble_errors) { this->preamble_errors_ = preamble_errors; }
   void set_preamble_polarity(uint8_t preamble_polarity) { this->preamble_polarity_ = preamble_polarity; }
