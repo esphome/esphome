@@ -903,6 +903,39 @@ TEST_F(RTSPAudioSessionTest, StalledReaderHoldsNoFramesBehindAudio) {
   }
 }
 
+TEST_F(RTSPAudioSessionTest, LaggardDropBehindBlockedAudioTakesNoFrames) {
+  int fds[2];
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+  int size = 4096;
+  ::setsockopt(fds[0], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+  ::close(this->peer_fd_);
+  this->peer_fd_ = fds[1];
+  this->session_.open(std::make_unique<socket::Socket>(fds[0]), this->now_);
+  this->session_.set_audio_track(&this->track_);
+  this->play(true, true);
+  // The peer does not read, so audio fills the socket buffer and output stays pending.
+  for (int i = 0; i < 40; i++) {
+    this->now_ += AUDIO_PACKET_MS;
+    this->produce();
+    this->loops(1);
+  }
+  // Each frame is dropped as a laggard, well before the stall limit, as when a healthy peer finished it quickly.
+  // No frame may be taken behind the blocked audio after the first drop, or the drops would repeat and the stall
+  // check, whose timer restarts with every frame taken, would never fire.
+  auto image = std::make_shared<StubImage>(2 * QTABLE_LEN + 3000);
+  ASSERT_TRUE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+  for (int i = 0; i < 20; i++) {
+    this->now_ += FRAME_LAGGARD_MS + 1;
+    this->produce();
+    this->loops(1);
+    if (this->session_.has_frame())
+      this->session_.drop_frame();
+    auto next = std::make_shared<StubImage>(2 * QTABLE_LEN + 100);
+    EXPECT_FALSE(this->session_.on_new_frame(next, stub_jpeg(*next), this->now_, this->now_))
+        << "frame taken at step " << i;
+  }
+}
+
 // ITU-T G.711 decoders, to check the encoders against.
 static int16_t decode_ulaw(uint8_t code) {
   code = ~code;

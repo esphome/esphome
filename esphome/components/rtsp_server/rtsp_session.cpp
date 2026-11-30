@@ -327,9 +327,6 @@ void RTSPSession::service_(uint32_t now, uint16_t port) {
   if (this->frame_ != nullptr && now - this->frame_progress_ms_ > FRAME_STALL_MS) {
     ESP_LOGV(TAG, "Session %s stalled, dropping frame", this->session_id_);
     this->drop_frame();
-#ifdef USE_RTSP_SERVER_AUDIO
-    this->stalled_ = true;
-#endif
   }
   if (!this->flush_(now))
     return;
@@ -750,6 +747,10 @@ void RTSPSession::on_audio_slot_reuse(uint32_t index) {
 
 void RTSPSession::drop_frame() {
   this->frame_.reset();
+#ifdef USE_RTSP_SERVER_AUDIO
+  // Stall and laggard drops alike: until something is written again, no frame is taken behind pending audio.
+  this->stalled_ = true;
+#endif
   if (this->output_ == Output::OUTPUT_FRAME)
     this->detach_payload_();
 }
