@@ -3,15 +3,12 @@ import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.const import CONF_DESTINATION
 from esphome.components.esp32 import include_builtin_idf_component
-from esphome.components.logger import UART1
+from esphome.components.logger import UART1, serial_hardware_uart
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADDRESS,
-    CONF_BAUD_RATE,
     CONF_DATA,
-    CONF_HARDWARE_UART,
     CONF_ID,
-    CONF_LOGGER,
     CONF_NUMBER,
     CONF_ON_MESSAGE,
     CONF_PIN,
@@ -160,8 +157,7 @@ def _esp8266_uart1(hub_config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"{DOMAIN} needs the hardware UART1 on the ESP8266: tx_pin GPIO2 and no rx_pin"
         )
-    logger = fv.full_config.get().get(CONF_LOGGER, {})
-    if logger.get(CONF_HARDWARE_UART) == UART1 and logger.get(CONF_BAUD_RATE) != 0:
+    if serial_hardware_uart() == UART1:
         raise cv.Invalid(f"{DOMAIN} needs UART1 on the ESP8266, which the logger uses")
     return hub_config
 
