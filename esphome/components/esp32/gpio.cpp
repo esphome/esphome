@@ -59,10 +59,10 @@ static gpio_mode_t flags_to_mode(gpio::Flags flags) {
 
 #ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
-static ISRFuncArg *wakeup_args = nullptr;
-static portMUX_TYPE wakeup_args_mux = portMUX_INITIALIZER_UNLOCKED;
-static bool sleep_callback_registered = false;
-static uint32_t ext1_armed_mask[2] = {};
+static ISRFuncArg *wakeup_args = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static portMUX_TYPE wakeup_args_mux = portMUX_INITIALIZER_UNLOCKED;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool sleep_callback_registered = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static uint32_t ext1_armed_mask[2] = {};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static esp_err_t apply_ext1(gpio_num_t pin, bool level) {
   if (level) {
@@ -143,7 +143,7 @@ void ESP32InternalGPIOPin::disable_wakeup_() const {
 
 static bool can_wake(gpio_num_t pin) { return esp_sleep_is_valid_wakeup_gpio(pin); }
 #else
-static bool gpio_wakeup_armed = false;
+static bool gpio_wakeup_armed = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void ESP32InternalGPIOPin::enable_wakeup_(gpio_int_type_t type) const {
   gpio_wakeup_enable(this->get_pin_num(), type);
