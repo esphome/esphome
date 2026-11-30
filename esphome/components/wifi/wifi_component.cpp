@@ -6,11 +6,7 @@
 #include <type_traits>
 
 #ifdef USE_ESP32
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
 #include <esp_eap_client.h>
-#else
-#include <esp_wpa2.h>
-#endif
 #endif
 
 #if defined(USE_ESP32)
@@ -1313,9 +1309,9 @@ void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
   SavedWifiSettings save{};  // zero-initialized - all bytes set to \0, guaranteeing null termination
   strncpy(save.ssid, ssid, sizeof(save.ssid) - 1);              // max 32 chars, byte 32 remains \0
   strncpy(save.password, password, sizeof(save.password) - 1);  // max 64 chars, byte 64 remains \0
-  this->pref_.save(&save);
   // ensure it's written immediately
-  global_preferences->sync();
+  if (this->pref_.save(&save))
+    this->pref_.sync();
 
   WiFiAP sta{};
   sta.set_ssid(ssid);
