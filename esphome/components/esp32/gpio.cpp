@@ -60,9 +60,10 @@ static gpio_mode_t flags_to_mode(gpio::Flags flags) {
 #ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
 static ISRFuncArg *wakeup_args = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static portMUX_TYPE wakeup_args_mux = portMUX_INITIALIZER_UNLOCKED;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static portMUX_TYPE wakeup_args_mux =
+    portMUX_INITIALIZER_UNLOCKED;               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool sleep_callback_registered = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static uint32_t ext1_armed_mask[2] = {};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static uint32_t ext1_armed_mask[2] = {};        // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static esp_err_t apply_ext1(gpio_num_t pin, bool level) {
   if (level) {
