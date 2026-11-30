@@ -901,13 +901,15 @@ def execute_from_psram() -> bool:
     ]
 
 
-def user_sdkconfig_option_enabled(name: str) -> bool:
-    """Return whether the user's sdkconfig_options set ``name`` to ``y``.
+def user_sdkconfig_bool(name: str) -> bool | None:
+    """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, None if unset.
 
     For final validation only, as it reads the full config.
     """
     options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
-    return options.get(name) == "y"
+    if (value := options.get(name)) is None:
+        return None
+    return value.lower() == "y"
 
 
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
