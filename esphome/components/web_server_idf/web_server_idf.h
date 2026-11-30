@@ -220,6 +220,10 @@ class AsyncWebServerRequest {
   bool hasHeader(const char *name) const;
 
  protected:
+  /// Searches the POST body's query, then the URL query. Returns the raw value, not decoded and not NUL-terminated,
+  /// and sets size; nullptr when absent.
+  const char *find_raw_value_(const char *name, size_t &size) const;
+
   httpd_req_t *req_;
   AsyncWebServerResponse *rsp_{};
   // Use vector instead of map/unordered_map: most requests have 0-3 params, so linear search
