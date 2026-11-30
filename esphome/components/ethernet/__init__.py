@@ -146,6 +146,7 @@ ETHERNET_TYPES = EthernetType.options(
     "YT8531",
     "CH390",
     "KSZ8851SNL",
+    "USB",
     prefix="ETHERNET_TYPE_",
 )
 
@@ -170,6 +171,7 @@ _PHY_TYPE_TO_DEFINE = {
     "YT8531": "USE_ETHERNET_YT8531",
     "CH390": "USE_ETHERNET_CH390",
     "KSZ8851SNL": "USE_ETHERNET_KSZ8851SNL",
+    "USB": "USE_ETHERNET_USB",
 }
 
 
@@ -202,16 +204,19 @@ _ALWAYS_EXTERNAL_IDF_COMPONENTS = {"LAN8670", "ENC28J60", "CH390"}
 
 # ESP32-only SPI ethernet types (W5100 is RP2040-only, no ESP-IDF driver)
 SPI_ETHERNET_TYPES = {"W5500", "DM9051", "ENC28J60", "CH390", "KSZ8851SNL"}
-# RP2-supported ethernet types (SPI and PIO QSPI). Applies to the whole
-# RP2 family (RP2040 and RP2350); the chip-specific W5100 caveat in the
-# comment above is about ESP-IDF driver coverage, not the RP2 platform.
+# RP2 SPI and PIO QSPI ethernet types. Applies to the whole RP2 family
+# (RP2040 and RP2350); the chip-specific W5100 caveat in the comment above
+# is about ESP-IDF driver coverage, not the RP2 platform.
 RP2_ETHERNET_TYPES = {"W5100", "W5500", "W6100", "W6300", "ENC28J60"}
-_RP2_SPI_LIBRARIES = {
+# Every type RP2 accepts, including USB NCM
+_RP2_ALL_ETHERNET_TYPES = RP2_ETHERNET_TYPES | {"USB"}
+_RP2_ETHERNET_LIBRARIES = {
     "W5100": "lwIP_w5100",
     "W5500": "lwIP_w5500",
     "ENC28J60": "lwIP_enc28j60",
     "W6100": "lwIP_w6100",
     "W6300": "lwIP_w6300",
+    "USB": "lwIP_USB_NCM",
 }
 SPI_ETHERNET_DEFAULT_POLLING_INTERVAL = TimePeriodMilliseconds(milliseconds=10)
 
@@ -246,26 +251,6 @@ MANUAL_IP_SCHEMA = cv.Schema(
 )
 
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
-
-
-def _is_framework_spi_polling_mode_supported() -> bool:
-    """Check if ESP-IDF framework supports SPI polling mode (ESP32 only).
-
-    SPI Ethernet without IRQ feature is added in
-    esp-idf >= (5.3+, 5.2.1+, 5.1.4)
-    """
-    if not CORE.is_esp32:
-        return False
-    from esphome.components.esp32 import idf_version
-
-    ver = idf_version()
-    if ver >= cv.Version(5, 3, 0):
-        return True
-    if cv.Version(5, 3, 0) > ver >= cv.Version(5, 2, 1):
-        return True
-    if cv.Version(5, 2, 0) > ver >= cv.Version(5, 1, 4):  # noqa: SIM103
-        return True
-    return False
 
 
 # Options that come from the referenced spi bus when spi_id is set
@@ -339,7 +324,7 @@ def _validate(config: ConfigType) -> ConfigType:
                     raise cv.Invalid(
                         f"'{CONF_INTERRUPT_PIN}' is a required option for ENC28J60."
                     )
-            elif _is_framework_spi_polling_mode_supported():
+            else:
                 if CONF_POLLING_INTERVAL in config and CONF_INTERRUPT_PIN in config:
                     raise cv.Invalid(
                         f"Cannot specify more than one of {CONF_INTERRUPT_PIN}, {CONF_POLLING_INTERVAL}"
@@ -350,19 +335,6 @@ def _validate(config: ConfigType) -> ConfigType:
                 ):
                     config[CONF_POLLING_INTERVAL] = (
                         SPI_ETHERNET_DEFAULT_POLLING_INTERVAL
-                    )
-            else:
-                if CONF_POLLING_INTERVAL in config:
-                    raise cv.Invalid(
-                        "In this version of the framework "
-                        f"({CORE.target_framework} {CORE.framework_version}), "
-                        f"'{CONF_POLLING_INTERVAL}' is not supported."
-                    )
-                if CONF_INTERRUPT_PIN not in config:
-                    raise cv.Invalid(
-                        "In this version of the framework "
-                        f"({CORE.target_framework} {CORE.framework_version}), "
-                        f"'{CONF_INTERRUPT_PIN}' is a required option for [ethernet]."
                     )
         elif config[CONF_TYPE] in ("GENERIC", "YT8531"):
             from esphome.components.esp32 import (
@@ -394,9 +366,9 @@ def _validate(config: ConfigType) -> ConfigType:
                     f"{config[CONF_TYPE]} PHY requires RMII interface and is only supported "
                     f"on ESP32 classic and ESP32-P4, not {variant}"
                 )
-    elif CORE.is_rp2 and config[CONF_TYPE] not in RP2_ETHERNET_TYPES:
+    elif CORE.is_rp2 and config[CONF_TYPE] not in _RP2_ALL_ETHERNET_TYPES:
         raise cv.Invalid(
-            f"Only {', '.join(sorted(RP2_ETHERNET_TYPES))} are supported on the RP2 "
+            f"Only {', '.join(sorted(_RP2_ALL_ETHERNET_TYPES))} are supported on the RP2 "
             f"platform, not {config[CONF_TYPE]}"
         )
     return config
@@ -560,6 +532,7 @@ CONFIG_SCHEMA = cv.All(
             "LAN8670": RMII_SCHEMA,
             "GENERIC": GENERIC_SCHEMA,
             "YT8531": GENERIC_SCHEMA,
+            "USB": cv.All(BASE_SCHEMA, cv.only_on([Platform.RP2])),
         },
         upper=True,
     ),
@@ -748,8 +721,6 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
             cg.add(var.set_interrupt_pin(config[CONF_INTERRUPT_PIN]))
         else:
             cg.add(var.set_polling_interval(config[CONF_POLLING_INTERVAL]))
-        if _is_framework_spi_polling_mode_supported():
-            cg.add_define("USE_ETHERNET_SPI_POLLING_SUPPORT")
         cg.add_optional(var.set_reset_pin, config.get(CONF_RESET_PIN))
         cg.add(var.set_clock_speed(config[CONF_CLOCK_SPEED]))
 
@@ -801,15 +772,17 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
 
 
 async def _to_code_rp2040(var: cg.MockObj, config: ConfigType) -> None:
-    cg.add(var.set_clk_pin(config[CONF_CLK_PIN]))
-    cg.add(var.set_miso_pin(config[CONF_MISO_PIN]))
-    cg.add(var.set_mosi_pin(config[CONF_MOSI_PIN]))
-    cg.add(var.set_cs_pin(config[CONF_CS_PIN]))
-    cg.add_optional(var.set_interrupt_pin, config.get(CONF_INTERRUPT_PIN))
-    cg.add_optional(var.set_reset_pin, config.get(CONF_RESET_PIN))
+    if config[CONF_TYPE] in RP2_ETHERNET_TYPES:
+        cg.add(var.set_clk_pin(config[CONF_CLK_PIN]))
+        cg.add(var.set_miso_pin(config[CONF_MISO_PIN]))
+        cg.add(var.set_mosi_pin(config[CONF_MOSI_PIN]))
+        cg.add(var.set_cs_pin(config[CONF_CS_PIN]))
+        cg.add_optional(var.set_interrupt_pin, config.get(CONF_INTERRUPT_PIN))
+        cg.add_optional(var.set_reset_pin, config.get(CONF_RESET_PIN))
 
-    cg.add_define("USE_ETHERNET_SPI")
-    cg.add_library(_RP2_SPI_LIBRARIES[config[CONF_TYPE]], None)
+        cg.add_define("USE_ETHERNET_SPI")
+
+    cg.add_library(_RP2_ETHERNET_LIBRARIES[config[CONF_TYPE]], None)
 
 
 def _final_validate_rmii_pins(config: ConfigType) -> None:
@@ -916,15 +889,15 @@ def _filter_source_files() -> list[str]:
     eth_data = CORE.data.get(DOMAIN, {})
     eth_type = eth_data.get(ETHERNET_TYPE_KEY)
     # Only compile the custom JL1101 driver when JL1101 is configured
-    # and pioarduino doesn't have it builtin (IDF 5.4.2 to 5.x)
+    # and pioarduino doesn't have it builtin (it does before IDF 6.0)
     if eth_type != "JL1101":
         excluded.append("esp_eth_phy_jl1101.c")
     elif CORE.is_esp32 and not CORE.using_toolchain_esp_idf:
         from esphome.components.esp32 import idf_version
 
-        # pioarduino has JL1101 builtin on IDF 5.4.2-5.x; exclude custom driver
+        # pioarduino has JL1101 builtin before IDF 6.0; exclude the custom driver
         # to avoid shadowing. Native IDF builds always need the custom driver.
-        if cv.Version(5, 4, 2) <= idf_version() < cv.Version(6, 0, 0):
+        if idf_version() < cv.Version(6, 0, 0):
             excluded.append("esp_eth_phy_jl1101.c")
     # The platform and define filters can both name the same file
     return list(dict.fromkeys(excluded))

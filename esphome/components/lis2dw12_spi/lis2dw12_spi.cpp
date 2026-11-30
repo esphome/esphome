@@ -16,18 +16,12 @@ void LIS2DW12SPIComponent::dump_config() {
 }
 
 bool LIS2DW12SPIComponent::write_byte(uint8_t a_register, uint8_t data) {
-  this->enable();
-  this->transfer_byte(a_register & 0x3F);
-  this->transfer_byte(data);
-  this->disable();
+  this->write_register(a_register & 0x3F, data);
   return true;
 }
 
 bool LIS2DW12SPIComponent::read_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->enable();
-  this->transfer_byte(a_register | 0x80);
-  this->read_array(data, len);
-  this->disable();
+  this->read_registers(a_register | 0x80, data, len);
   return true;
 }
 
