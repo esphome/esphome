@@ -175,6 +175,10 @@ void ImprovBLEComponent::loop() {
           this->should_start_ = false;  // Clear flag after starting
           ESP_LOGD(TAG, "Service started!");
         }
+      } else if (this->service_ != nullptr) {
+        // Not until the stack has created it: before that it has no handle to delete
+        if (this->service_->is_created() || this->service_->is_failed())
+          this->remove_service_();
       } else if (this->connecting_sta_.get_ssid().empty()) {
         // Idle until start(); a pending Wi-Fi attempt still needs saving first
         this->disable_loop();
@@ -337,7 +341,8 @@ void ImprovBLEComponent::start() {
 void ImprovBLEComponent::stop() {
   this->should_start_ = false;
   if (this->state_ == improv::STATE_STOPPED) {
-    this->remove_service_();
+    // loop() removes a service that was created but never started
+    this->enable_loop();
     return;
   }
   // Also keeps the server from starting the service again after ble.enable
