@@ -13,8 +13,9 @@ Full policy: https://developers.esphome.io/contributing/code/#public-api-and-bre
   Undocumented `public` members are internal.
 - **C++ core and base classes** (`esphome/core/`, `Component`, `Sensor`, etc.): all `public` members are
   public API.
-- **Components with global accessors** (`global_api_server`, etc.): all `public` members are public API
-  (except config setters).
+- **Components with global accessors** (`global_api_server`, etc.): their undocumented `public` members are still
+  internal. When lambda users may depend on one, tick "Undocumented C++ API change" in the PR template instead of
+  adding a deprecation.
 - **Python:** all documented configuration options are public API. Python code in `esphome/core/` that
   existing core components use is stable API. Other Python code is internal unless explicitly documented
   for external component use.
