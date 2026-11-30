@@ -12,7 +12,7 @@ Full policy: https://developers.esphome.io/contributing/code/#public-api-and-bre
 "Documented" means documented on esphome.io or developers.esphome.io; a comment or docstring in the code does not
 count.
 
-- **C++ in components:** only features documented at [esphome.io](https://esphome.io) are public API.
+- **C++ in components:** only documented features are public API.
   Undocumented `public` members are internal.
 - **C++ core and base classes** (`esphome/core/`, `Component`, `Sensor`, etc.): all `public` members are
   public API.

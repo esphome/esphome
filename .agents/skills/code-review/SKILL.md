@@ -353,7 +353,7 @@ count.
 
 Public API:
 
-- What a component documents at esphome.io: its config options, actions and documented lambda methods.
+- What a component documents: its config options, actions and documented lambda methods.
 - Every `public` member of `esphome/core/` and the base classes (`Component`, `Sensor`, ...).
 - Documented members of a component with a global accessor, such as `global_wifi_component->is_connected()`.
 - Python in `esphome/core/` that existing core components use.
