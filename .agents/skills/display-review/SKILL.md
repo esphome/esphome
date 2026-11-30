@@ -118,4 +118,4 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
 - Link the ESP-IDF vendor component in a model; ESPHome does not use it.
 - Remove `final` or add production code only to make testing easier.
 - Mask broken bit packing with extra masks; fix the packing.
-- Chase bot nitpicks, or grow the PR's scope late; new ideas go in a follow-up PR.
+- Grow the PR's scope late; new ideas go in a follow-up PR.
