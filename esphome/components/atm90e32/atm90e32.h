@@ -193,6 +193,17 @@ class ATM90E32Component final : public PollingComponent,
   bool read32_(uint16_t addr_h, uint16_t addr_l, int32_t &value);
   void write16_(uint16_t a_register, uint16_t val, bool validate = true);
   void publish_measurement_(sensor::Sensor *sensor, float value);
+  float get_local_phase_voltage_(uint8_t phase);
+  float get_local_phase_current_(uint8_t phase);
+  float get_local_phase_active_power_(uint8_t phase);
+  float get_local_phase_reactive_power_(uint8_t phase);
+  float get_local_phase_apparent_power_(uint8_t phase);
+  float get_local_phase_power_factor_(uint8_t phase);
+  float get_local_phase_forward_active_energy_(uint8_t phase);
+  float get_local_phase_reverse_active_energy_(uint8_t phase);
+  float get_local_phase_angle_(uint8_t phase);
+  float get_local_phase_harmonic_active_power_(uint8_t phase);
+  float get_local_phase_peak_current_(uint8_t phase);
   float get_phase_voltage_(uint8_t phase);
   float get_phase_voltage_avg_(uint8_t phase);
   float get_phase_current_(uint8_t phase);
@@ -214,8 +225,8 @@ class ATM90E32Component final : public PollingComponent,
   void restore_gain_calibrations_(ESPPreferenceObject legacy_pref = {});
   bool begin_calibration_action_();
   bool calibration_storage_known_(bool preference_unknown, const LogString *name);
-  void start_offset_clear_(OffsetCalibrationType type);
-  void clear_offsets_(OffsetCalibrationType type);
+  void clear_offset_calibrations_();
+  void clear_power_offset_calibrations_();
   void start_offset_calibration_(OffsetCalibrationType type);
   void sample_offset_calibration_(OffsetCalibrationType type);
   void complete_offset_calibration_(OffsetCalibrationType type, CalibrationOperation operation);
@@ -246,6 +257,17 @@ class ATM90E32Component final : public PollingComponent,
   struct ATM90E32Phase {
     uint16_t voltage_gain_{0};
     uint16_t ct_gain_{0};
+    float voltage_{0};
+    float current_{0};
+    float active_power_{0};
+    float reactive_power_{0};
+    float apparent_power_{0};
+    float power_factor_{0};
+    float forward_active_energy_{0};
+    float reverse_active_energy_{0};
+    float phase_angle_{0};
+    float harmonic_active_power_{0};
+    float peak_current_{0};
     sensor::Sensor *voltage_sensor_{nullptr};
     sensor::Sensor *current_sensor_{nullptr};
     sensor::Sensor *power_sensor_{nullptr};

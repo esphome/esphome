@@ -32,51 +32,94 @@ void ATM90E32Component::publish_measurement_(sensor::Sensor *sensor, float value
 }
 
 void ATM90E32Component::loop() {
-  if (this->calibration_busy_ || this->poll_in_progress_ || !this->get_publish_interval_flag_())
+  if (this->calibration_busy_ || this->poll_in_progress_)
     return;
-  this->poll_in_progress_ = true;
-  const ResetFlagOnExit poll{this->poll_in_progress_};
-  this->set_publish_interval_flag_(false);
-  for (uint8_t phase = 0; phase < 3 && !this->calibration_busy_; phase++) {
-    const auto &data = this->phase_[phase];
-    const auto sample = [this, phase](const sensor::Sensor *sensor, auto read) {
-      return sensor != nullptr && !this->calibration_busy_ ? (this->*read)(phase) : NAN;
-    };
-    const float voltage = sample(data.voltage_sensor_, &ATM90E32Component::get_phase_voltage_);
-    const float current = sample(data.current_sensor_, &ATM90E32Component::get_phase_current_);
-    const float power = sample(data.power_sensor_, &ATM90E32Component::get_phase_active_power_);
-    const float power_factor = sample(data.power_factor_sensor_, &ATM90E32Component::get_phase_power_factor_);
-    const float reactive_power = sample(data.reactive_power_sensor_, &ATM90E32Component::get_phase_reactive_power_);
-    const float apparent_power = sample(data.apparent_power_sensor_, &ATM90E32Component::get_phase_apparent_power_);
-    const float forward_active_energy =
-        sample(data.forward_active_energy_sensor_, &ATM90E32Component::get_phase_forward_active_energy_);
-    const float reverse_active_energy =
-        sample(data.reverse_active_energy_sensor_, &ATM90E32Component::get_phase_reverse_active_energy_);
-    const float phase_angle = sample(data.phase_angle_sensor_, &ATM90E32Component::get_phase_angle_);
-    const float harmonic_active_power =
-        sample(data.harmonic_active_power_sensor_, &ATM90E32Component::get_phase_harmonic_active_power_);
-    const float peak_current = sample(data.peak_current_sensor_, &ATM90E32Component::get_phase_peak_current_);
+  if (this->get_publish_interval_flag_()) {
+    this->poll_in_progress_ = true;
+    const ResetFlagOnExit poll{this->poll_in_progress_};
+    this->set_publish_interval_flag_(false);
+    for (uint8_t phase = 0; phase < 3 && !this->calibration_busy_; phase++) {
+      if (this->phase_[phase].voltage_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].voltage_ = this->get_phase_voltage_(phase);
 
-    // Collect a phase's readings together before handing them to filters and callbacks.
-    this->publish_measurement_(data.voltage_sensor_, voltage);
-    this->publish_measurement_(data.current_sensor_, current);
-    this->publish_measurement_(data.power_sensor_, power);
-    this->publish_measurement_(data.power_factor_sensor_, power_factor);
-    this->publish_measurement_(data.reactive_power_sensor_, reactive_power);
-    this->publish_measurement_(data.apparent_power_sensor_, apparent_power);
-    this->publish_measurement_(data.forward_active_energy_sensor_, forward_active_energy);
-    this->publish_measurement_(data.reverse_active_energy_sensor_, reverse_active_energy);
-    this->publish_measurement_(data.phase_angle_sensor_, phase_angle);
-    this->publish_measurement_(data.harmonic_active_power_sensor_, harmonic_active_power);
-    this->publish_measurement_(data.peak_current_sensor_, peak_current);
+      if (this->phase_[phase].current_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].current_ = this->get_phase_current_(phase);
+
+      if (this->phase_[phase].power_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].active_power_ = this->get_phase_active_power_(phase);
+
+      if (this->phase_[phase].power_factor_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].power_factor_ = this->get_phase_power_factor_(phase);
+
+      if (this->phase_[phase].reactive_power_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].reactive_power_ = this->get_phase_reactive_power_(phase);
+
+      if (this->phase_[phase].apparent_power_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].apparent_power_ = this->get_phase_apparent_power_(phase);
+
+      const float forward_energy =
+          this->phase_[phase].forward_active_energy_sensor_ != nullptr && !this->calibration_busy_
+              ? this->get_phase_forward_active_energy_(phase)
+              : NAN;
+      if (!std::isnan(forward_energy))
+        this->phase_[phase].forward_active_energy_ = forward_energy;
+
+      const float reverse_energy =
+          this->phase_[phase].reverse_active_energy_sensor_ != nullptr && !this->calibration_busy_
+              ? this->get_phase_reverse_active_energy_(phase)
+              : NAN;
+      if (!std::isnan(reverse_energy))
+        this->phase_[phase].reverse_active_energy_ = reverse_energy;
+
+      if (this->phase_[phase].phase_angle_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].phase_angle_ = this->get_phase_angle_(phase);
+
+      if (this->phase_[phase].harmonic_active_power_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].harmonic_active_power_ = this->get_phase_harmonic_active_power_(phase);
+
+      if (this->phase_[phase].peak_current_sensor_ != nullptr && !this->calibration_busy_)
+        this->phase_[phase].peak_current_ = this->get_phase_peak_current_(phase);
+
+      // Collect a phase's readings together before handing them to filters and callbacks.
+      this->publish_measurement_(this->phase_[phase].voltage_sensor_, this->get_local_phase_voltage_(phase));
+
+      this->publish_measurement_(this->phase_[phase].current_sensor_, this->get_local_phase_current_(phase));
+
+      this->publish_measurement_(this->phase_[phase].power_sensor_, this->get_local_phase_active_power_(phase));
+
+      this->publish_measurement_(this->phase_[phase].power_factor_sensor_, this->get_local_phase_power_factor_(phase));
+
+      this->publish_measurement_(this->phase_[phase].reactive_power_sensor_,
+                                 this->get_local_phase_reactive_power_(phase));
+
+      this->publish_measurement_(this->phase_[phase].apparent_power_sensor_,
+                                 this->get_local_phase_apparent_power_(phase));
+
+      if (!std::isnan(forward_energy)) {
+        this->publish_measurement_(this->phase_[phase].forward_active_energy_sensor_,
+                                   this->get_local_phase_forward_active_energy_(phase));
+      }
+
+      if (!std::isnan(reverse_energy)) {
+        this->publish_measurement_(this->phase_[phase].reverse_active_energy_sensor_,
+                                   this->get_local_phase_reverse_active_energy_(phase));
+      }
+
+      this->publish_measurement_(this->phase_[phase].phase_angle_sensor_, this->get_local_phase_angle_(phase));
+
+      this->publish_measurement_(this->phase_[phase].harmonic_active_power_sensor_,
+                                 this->get_local_phase_harmonic_active_power_(phase));
+
+      this->publish_measurement_(this->phase_[phase].peak_current_sensor_, this->get_local_phase_peak_current_(phase));
+    }
+
+    if (!this->calibration_busy_ && this->freq_sensor_ != nullptr)
+      this->publish_measurement_(this->freq_sensor_, this->get_frequency_());
+    if (!this->calibration_busy_ && this->chip_temperature_sensor_ != nullptr)
+      this->publish_measurement_(this->chip_temperature_sensor_, this->get_chip_temperature_());
+    if (!this->calibration_busy_ && this->poll_ok_)
+      this->status_comm_result(true);
   }
-
-  if (!this->calibration_busy_ && this->freq_sensor_ != nullptr)
-    this->publish_measurement_(this->freq_sensor_, this->get_frequency_());
-  if (!this->calibration_busy_ && this->chip_temperature_sensor_ != nullptr)
-    this->publish_measurement_(this->chip_temperature_sensor_, this->get_chip_temperature_());
-  if (!this->calibration_busy_ && this->poll_ok_)
-    this->status_comm_result(true);
 }
 
 void ATM90E32Component::update() {
@@ -149,20 +192,21 @@ void ATM90E32Component::configure_chip_() {
   this->write16_(ATM90E32_REGISTER_QPHASETH, 0x02EE);       // Each phase Reactive Phase Threshold - 10%
 
   if (this->enable_offset_calibration_) {
-    this->offset_pref_ =
-        global_preferences->make_preference<OffsetCalibration[3]>(pref_hash("_offset_calibration_", cs), true);
+    // Initialize flash storage for offset calibrations
+    uint32_t o_hash = pref_hash("_offset_calibration_", cs);
+    this->offset_pref_ = global_preferences->make_preference<OffsetCalibration[3]>(o_hash, true);
     ESPPreferenceObject legacy_offset_pref;
     if (has_distinct_legacy_namespace) {
-      legacy_offset_pref =
-          global_preferences->make_preference<OffsetCalibration[3]>(pref_hash("_offset_calibration_", legacy_cs), true);
+      uint32_t legacy_o_hash = pref_hash("_offset_calibration_", legacy_cs);
+      legacy_offset_pref = global_preferences->make_preference<OffsetCalibration[3]>(legacy_o_hash, true);
     }
     // Keep the allocation order for slot-based preference backends.
-    this->power_offset_pref_ =
-        global_preferences->make_preference<OffsetCalibration[3]>(pref_hash("_power_offset_calibration_", cs), true);
+    uint32_t po_hash = pref_hash("_power_offset_calibration_", cs);
+    this->power_offset_pref_ = global_preferences->make_preference<OffsetCalibration[3]>(po_hash, true);
     ESPPreferenceObject legacy_power_offset_pref;
     if (has_distinct_legacy_namespace) {
-      legacy_power_offset_pref = global_preferences->make_preference<OffsetCalibration[3]>(
-          pref_hash("_power_offset_calibration_", legacy_cs), true);
+      uint32_t legacy_po_hash = pref_hash("_power_offset_calibration_", legacy_cs);
+      legacy_power_offset_pref = global_preferences->make_preference<OffsetCalibration[3]>(legacy_po_hash, true);
     }
     this->restore_offset_calibrations_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT,
                                        legacy_offset_pref);
@@ -183,12 +227,13 @@ void ATM90E32Component::configure_chip_() {
   }
 
   if (this->enable_gain_calibration_) {
-    this->gain_calibration_pref_ =
-        global_preferences->make_preference<GainCalibration[3]>(pref_hash("_gain_calibration_", cs), true);
+    // Initialize flash storage for gain calibration
+    uint32_t g_hash = pref_hash("_gain_calibration_", cs);
+    this->gain_calibration_pref_ = global_preferences->make_preference<GainCalibration[3]>(g_hash, true);
     ESPPreferenceObject legacy_gain_pref;
     if (has_distinct_legacy_namespace) {
-      legacy_gain_pref =
-          global_preferences->make_preference<GainCalibration[3]>(pref_hash("_gain_calibration_", legacy_cs), true);
+      uint32_t legacy_g_hash = pref_hash("_gain_calibration_", legacy_cs);
+      legacy_gain_pref = global_preferences->make_preference<GainCalibration[3]>(legacy_g_hash, true);
     }
     this->restore_gain_calibrations_(legacy_gain_pref);
   } else {
@@ -441,6 +486,34 @@ void ATM90E32Component::write16_(uint16_t a_register, uint16_t val, bool validat
   if (validate)
     this->validate_spi_read_(val, "write16()");
 }
+
+float ATM90E32Component::get_local_phase_voltage_(uint8_t phase) { return this->phase_[phase].voltage_; }
+
+float ATM90E32Component::get_local_phase_current_(uint8_t phase) { return this->phase_[phase].current_; }
+
+float ATM90E32Component::get_local_phase_active_power_(uint8_t phase) { return this->phase_[phase].active_power_; }
+
+float ATM90E32Component::get_local_phase_reactive_power_(uint8_t phase) { return this->phase_[phase].reactive_power_; }
+
+float ATM90E32Component::get_local_phase_apparent_power_(uint8_t phase) { return this->phase_[phase].apparent_power_; }
+
+float ATM90E32Component::get_local_phase_power_factor_(uint8_t phase) { return this->phase_[phase].power_factor_; }
+
+float ATM90E32Component::get_local_phase_forward_active_energy_(uint8_t phase) {
+  return this->phase_[phase].forward_active_energy_;
+}
+
+float ATM90E32Component::get_local_phase_reverse_active_energy_(uint8_t phase) {
+  return this->phase_[phase].reverse_active_energy_;
+}
+
+float ATM90E32Component::get_local_phase_angle_(uint8_t phase) { return this->phase_[phase].phase_angle_; }
+
+float ATM90E32Component::get_local_phase_harmonic_active_power_(uint8_t phase) {
+  return this->phase_[phase].harmonic_active_power_;
+}
+
+float ATM90E32Component::get_local_phase_peak_current_(uint8_t phase) { return this->phase_[phase].peak_current_; }
 
 float ATM90E32Component::get_phase_voltage_(uint8_t phase) {
   const int32_t voltage = this->read16_checked_(ATM90E32_REGISTER_URMS + phase);
@@ -898,8 +971,9 @@ void ATM90E32Component::start_offset_calibration_(OffsetCalibrationType type) {
     this->calibration_busy_ = false;
     return;
   }
-  const auto &offsets = power_offsets ? this->power_offset_phase_ : this->offset_phase_;
-  std::copy_n(offsets, 3, this->previous_offsets_);
+  const auto *offsets = power_offsets ? this->power_offset_phase_ : this->offset_phase_;
+  for (uint8_t phase = 0; phase < 3; phase++)
+    this->previous_offsets_[phase] = offsets[phase];
   // A sensor or logging callback can request calibration during a measurement/publication pass.
   this->defer([this, type]() {
     for (uint8_t phase = 0; phase < 3; phase++)
@@ -1210,60 +1284,92 @@ void ATM90E32Component::clear_gain_calibrations() {
 }
 
 void ATM90E32Component::clear_offset_calibrations() {
-  this->start_offset_clear_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT);
+  if (this->begin_calibration_action_())
+    this->defer([this]() { this->clear_offset_calibrations_(); });
+}
+
+void ATM90E32Component::clear_offset_calibrations_() {
+  const char *cs = this->get_calibration_id_();
+  if (!this->has_stored_offset_calibration_ && !this->offset_preference_unknown_) {
+    const ResetFlagOnExit reservation{this->calibration_busy_};
+    ESP_LOGI(TAG, "[CALIBRATION][%s] No stored offset calibrations to clear. Current values:", cs);
+    ESP_LOGI(TAG, "[CALIBRATION][%s] --------------------------------------------------------------", cs);
+    ESP_LOGI(TAG, "[CALIBRATION][%s] | Phase | offset_voltage | offset_current |", cs);
+    ESP_LOGI(TAG, "[CALIBRATION][%s] --------------------------------------------------------------", cs);
+    for (uint8_t phase = 0; phase < 3; phase++) {
+      ESP_LOGI(TAG, "[CALIBRATION][%s] |   %c   |     %6d      |     %6d      |", cs, 'A' + phase,
+               this->offset_phase_[phase].first_offset, this->offset_phase_[phase].second_offset);
+    }
+    ESP_LOGI(TAG, "[CALIBRATION][%s] ==============================================================\n", cs);
+    return;
+  }
+
+  ESP_LOGI(TAG, "[CALIBRATION][%s] Clearing stored offset calibrations and restoring config-defined values", cs);
+  OffsetCalibration previous[3] = {this->offset_phase_[0], this->offset_phase_[1], this->offset_phase_[2]};
+  ESP_LOGI(TAG, "[CALIBRATION][%s] --------------------------------------------------------------", cs);
+  ESP_LOGI(TAG, "[CALIBRATION][%s] | Phase | offset_voltage | offset_current |", cs);
+  ESP_LOGI(TAG, "[CALIBRATION][%s] --------------------------------------------------------------", cs);
+
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    int16_t voltage_offset =
+        this->has_config_voltage_offset_[phase] ? this->config_offset_phase_[phase].first_offset : 0;
+    int16_t current_offset =
+        this->has_config_current_offset_[phase] ? this->config_offset_phase_[phase].second_offset : 0;
+    this->write_offsets_to_registers_(phase, voltage_offset, current_offset,
+                                      OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT);
+    ESP_LOGI(TAG, "[CALIBRATION][%s] |   %c   |     %6d      |     %6d      |", cs, 'A' + phase, voltage_offset,
+             current_offset);
+  }
+  ESP_LOGI(TAG, "[CALIBRATION][%s] ==============================================================\n", cs);
+
+  if (this->finish_offset_calibration_(previous, OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT,
+                                       CalibrationOperation::CALIBRATION_OPERATION_CLEAR))
+    this->settle_offsets_(LOG_STR("Offsets cleared."));
 }
 
 void ATM90E32Component::clear_power_offset_calibrations() {
-  this->start_offset_clear_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER);
-}
-
-void ATM90E32Component::start_offset_clear_(OffsetCalibrationType type) {
   if (this->begin_calibration_action_())
-    this->defer([this, type]() { this->clear_offsets_(type); });
+    this->defer([this]() { this->clear_power_offset_calibrations_(); });
 }
 
-void ATM90E32Component::clear_offsets_(OffsetCalibrationType type) {
-  const bool power_offsets = type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER;
-  const bool has_stored =
-      power_offsets ? this->has_stored_power_offset_calibration_ : this->has_stored_offset_calibration_;
-  const bool unknown = power_offsets ? this->power_offset_preference_unknown_ : this->offset_preference_unknown_;
-  const auto &current = power_offsets ? this->power_offset_phase_ : this->offset_phase_;
-  const auto &configured = power_offsets ? this->config_power_offset_phase_ : this->config_offset_phase_;
+void ATM90E32Component::clear_power_offset_calibrations_() {
   const char *cs = this->get_calibration_id_();
-  const bool clear = has_stored || unknown;
-  if (clear) {
-    ESP_LOGI(TAG, "[CALIBRATION][%s] %s", cs,
-             LOG_STR_ARG(power_offsets
-                             ? LOG_STR("Clearing stored power offsets and restoring config-defined values")
-                             : LOG_STR("Clearing stored offset calibrations and restoring config-defined values")));
-    std::copy_n(current, 3, this->previous_offsets_);
-  } else {
-    ESP_LOGI(TAG, "[CALIBRATION][%s] %s", cs,
-             LOG_STR_ARG(power_offsets ? LOG_STR("No stored power offsets to clear. Current values:")
-                                       : LOG_STR("No stored offset calibrations to clear. Current values:")));
+  if (!this->has_stored_power_offset_calibration_ && !this->power_offset_preference_unknown_) {
+    const ResetFlagOnExit reservation{this->calibration_busy_};
+    ESP_LOGI(TAG, "[CALIBRATION][%s] No stored power offsets to clear. Current values:", cs);
+    ESP_LOGI(TAG, "[CALIBRATION][%s] ---------------------------------------------------------------------", cs);
+    ESP_LOGI(TAG, "[CALIBRATION][%s] | Phase | offset_active_power | offset_reactive_power |", cs);
+    ESP_LOGI(TAG, "[CALIBRATION][%s] ---------------------------------------------------------------------", cs);
+    for (uint8_t phase = 0; phase < 3; phase++) {
+      ESP_LOGI(TAG, "[CALIBRATION][%s] |   %c   |       %6d        |        %6d        |", cs, 'A' + phase,
+               this->power_offset_phase_[phase].first_offset, this->power_offset_phase_[phase].second_offset);
+    }
+    ESP_LOGI(TAG, "[CALIBRATION][%s] =====================================================================\n", cs);
+    return;
   }
 
+  ESP_LOGI(TAG, "[CALIBRATION][%s] Clearing stored power offsets and restoring config-defined values", cs);
+  OffsetCalibration previous[3] = {this->power_offset_phase_[0], this->power_offset_phase_[1],
+                                   this->power_offset_phase_[2]};
   ESP_LOGI(TAG, "[CALIBRATION][%s] ---------------------------------------------------------------------", cs);
-  ESP_LOGI(TAG, "[CALIBRATION][%s] %s", cs,
-           LOG_STR_ARG(power_offsets ? LOG_STR("| Phase | offset_active_power | offset_reactive_power |")
-                                     : LOG_STR("| Phase | offset_voltage | offset_current |")));
+  ESP_LOGI(TAG, "[CALIBRATION][%s] | Phase | offset_active_power | offset_reactive_power |", cs);
   ESP_LOGI(TAG, "[CALIBRATION][%s] ---------------------------------------------------------------------", cs);
+
   for (uint8_t phase = 0; phase < 3; phase++) {
-    const auto &values = clear ? configured[phase] : current[phase];
-    if (clear)
-      this->write_offsets_to_registers_(phase, values.first_offset, values.second_offset, type);
-    ESP_LOGI(TAG, "[CALIBRATION][%s] |   %c   |       %6d        |        %6d        |", cs, 'A' + phase,
-             values.first_offset, values.second_offset);
+    int16_t active_offset =
+        this->has_config_active_power_offset_[phase] ? this->config_power_offset_phase_[phase].first_offset : 0;
+    int16_t reactive_offset =
+        this->has_config_reactive_power_offset_[phase] ? this->config_power_offset_phase_[phase].second_offset : 0;
+    this->write_offsets_to_registers_(phase, active_offset, reactive_offset,
+                                      OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER);
+    ESP_LOGI(TAG, "[CALIBRATION][%s] |   %c   |       %6d        |        %6d        |", cs, 'A' + phase, active_offset,
+             reactive_offset);
   }
   ESP_LOGI(TAG, "[CALIBRATION][%s] =====================================================================\n", cs);
 
-  if (!clear) {
-    this->calibration_busy_ = false;
-    return;
-  }
-  if (this->finish_offset_calibration_(this->previous_offsets_, type,
+  if (this->finish_offset_calibration_(previous, OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER,
                                        CalibrationOperation::CALIBRATION_OPERATION_CLEAR))
-    this->settle_offsets_(power_offsets ? LOG_STR("Power offsets cleared.") : LOG_STR("Offsets cleared."));
+    this->settle_offsets_(LOG_STR("Power offsets cleared."));
 }
 
 bool ATM90E32Component::calibrate_offset(uint8_t phase, bool voltage, int16_t &offset) {
