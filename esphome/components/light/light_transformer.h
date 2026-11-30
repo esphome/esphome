@@ -34,8 +34,7 @@ class LightTransformer {
   virtual void stop() {}
 
 #ifdef USE_LIGHT_MOVE
-  /// Where this transformation has got to, for a move to start from. `current` is what apply() last returned, which is
-  /// right unless apply() writes the output itself.
+  /// Where the transformation has got to; `current` is right unless apply() writes the output itself.
   virtual LightColorValues get_reached_values(const LightColorValues &current) { return current; }
 #endif
 

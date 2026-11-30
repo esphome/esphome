@@ -43,8 +43,7 @@ void cycle_effect(LightState *state, bool forward, bool include_none) {
 #ifdef USE_LIGHT_MOVE
 ESPHOME_LOG_TAG(TAG, "light");
 
-// `start` is where the light is now (get_shown_values()), not remote_values, which already holds the target of a
-// running transition. The brightness range of 100% takes full_range_ms to cross.
+// `start` is what is shown now; remote_values already holds a running transition's target
 static void move_to(LightState *state, LightCall &call, const LightColorValues &start, float from, float target,
                     int32_t full_range_ms) {
   if (full_range_ms <= 0) {
@@ -53,8 +52,7 @@ static void move_to(LightState *state, LightCall &call, const LightColorValues &
     call.set_transition_length(0).perform();
     return;
   }
-  // At most 2^31 ms, as the duration is an int32_t. At least 1 ms, so the call makes a transition that
-  // stop_move() can freeze.
+  // At least 1 ms, so the call makes a transition that stop_move() can freeze
   const auto length = static_cast<uint32_t>(std::fabs(target - from) * static_cast<float>(full_range_ms));
   call.set_transition_length(std::max<uint32_t>(length, 1));
   state->perform_move(call, start);
@@ -68,38 +66,30 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   const bool wants_on = state->remote_values.is_on();
   if (!wants_on && !up)
     return;  // off, or fading out
-  // A light fading out keeps its brightness, one that is off starts at the minimum
   LightColorValues start = state->get_shown_values();
   const bool shown_on = start.is_on();
-  if (!shown_on) {
+  if (shown_on) {
+    // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness
+    start.set_brightness(start.get_brightness() * start.get_state());
+  } else {
     start = state->remote_values;
-    start.set_state(true);
     start.set_brightness(min_brightness);
   }
-  if (shown_on) {
-    // The shown state may be a fraction (the second half of an interlocked RGB to white transition fades it in): fold
-    // it into the brightness, so the move starts at what is shown and does not fade the state in on the way
-    start.set_brightness(start.get_brightness() * start.get_state());
-    start.set_state(true);
-  }
+  start.set_state(true);
   const float from = start.get_brightness();
   const float target = up ? max_brightness : min_brightness;
   if (up ? from >= target : from <= target) {
-    // A running move of brightness the other way would go on, as the light is at the limit of this one
+    // Already at this limit: a move the other way must not go on
     if (state->is_moving())
       state->stop_move();
     return;
   }
   auto call = state->make_call();
-  // A move to 0% needs an explicit state: it stays on until it gets there. A change at once has no there, and a
-  // brightness of 0 alone turns the light off.
+  // A timed move to 0% stays on until it gets there
   if (full_range_ms > 0 || target > 0.0f)
     call.set_state(true);
   call.set_brightness(target);
-  // A running transition would go on to its end, and a stop would jump there, as it replays only the brightness and
-  // the rest comes from remote_values, the target of the transition: hold the white attributes and the color brightness
-  // where they are shown. RGB is not held: the call renormalises it, so it keeps the call's target, as it does in any
-  // other call.
+  // Hold what a running transition shows, or a stop jumps to its target; RGB is not held, the call renormalises it
   const ColorMode mode = start.get_color_mode();
   if (shown_on && state->is_transitioning()) {
     if ((mode & ColorCapability::COLOR_TEMPERATURE) || (mode & ColorCapability::COLD_WARM_WHITE)) {
@@ -109,12 +99,11 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     }
     if (mode & ColorCapability::WHITE)
       call.set_white(start.get_white());
-    // Setting the white, the color brightness or the channels also holds the color mode shown: a change between RGB and
-    // white that runs is dropped, and the move stays in the mode shown
+    // Also holds the shown color mode, dropping a running RGB/white change
     if (mode & ColorCapability::RGB)
       call.set_color_brightness(start.get_color_brightness());
   }
-  // A timed move to 0% is saved when it ends or stops: a reset on the way restores the state before it, not on at 0%
+  // Saved when it ends or stops, so a reset on the way does not restore on at 0%
   if (target == 0.0f && full_range_ms > 0)
     call.set_save(false);
   move_to(state, call, start, from, target, full_range_ms);

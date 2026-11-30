@@ -200,11 +200,10 @@ inline constexpr uint8_t subtract_scaled_difference(uint8_t a, uint8_t b, int32_
 LightColorValues AddressableLightTransformer::get_reached_values(const LightColorValues &current) {
   if (this->light_.is_effect_active())
     return current;  // apply() returns the values then
-  // Nothing drawn yet: the light is where it was, also when it is off and about to fade in
+  // Nothing drawn yet
   if (!this->uniform_start_scanned_)
     return this->start_values_;
-  // apply() writes the LEDs and leaves current_values at the start. It fades in from dark when the light turns on and
-  // out to dark when it turns off.
+  // apply() fades on from dark and off to dark
   LightColorValues start = this->start_values_;
   LightColorValues end = this->target_values_;
   if (!start.is_on() && end.is_on()) {
@@ -214,8 +213,7 @@ LightColorValues AddressableLightTransformer::get_reached_values(const LightColo
     end = start;
     end.set_brightness(0.0f);
   }
-  // The progress of the last frame apply() wrote, not of the clock: a delayed strip update shows less than the clock
-  // says
+  // The last frame written, not the clock: a delayed strip update shows less
   return LightColorValues::lerp(start, end, this->last_transition_progress_);
 }
 #endif

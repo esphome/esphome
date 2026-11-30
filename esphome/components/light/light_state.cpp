@@ -169,7 +169,7 @@ void LightState::apply_effect_and_transformer_() {
       // if the transition has written directly to the output, current_values is outdated, so update it
       this->current_values = this->transformer_->get_target_values();
 #ifdef USE_LIGHT_MOVE
-      // Like Matter's MoveWithOnOff: a move to 0% keeps the light on while it dims and turns it off at the end
+      // Like Matter's MoveWithOnOff: a move to 0% turns the light off at the end
       const bool move_ended_dark =
           this->moving_ && this->current_values.is_on() && this->current_values.get_brightness() == 0.0f;
 #endif
@@ -179,7 +179,7 @@ void LightState::apply_effect_and_transformer_() {
 #ifdef USE_LIGHT_MOVE
       this->moving_ = false;
       if (move_ended_dark) {
-        // Before the listeners run, so a command of theirs is not overwritten. The call notifies them and publishes.
+        // Before the listeners run, so a command of theirs is not overwritten
         this->make_call().set_state(false).set_transition_length(0).perform();
         this->disable_loop_if_idle_();
         return;
@@ -244,13 +244,11 @@ void LightState::perform_move(LightCall &call, const LightColorValues &start) {
 void LightState::stop_move() {
   if (!this->moving_ || this->transformer_ == nullptr)
     return;
-  // The last applied values, also when the move's time is up and loop() has not applied its end yet. Only the
-  // brightness is replayed: a call normalises, for instance, the RGB of a transition's middle to full brightness.
+  // Only the brightness is replayed: a call would renormalise mid-transition RGB
   const LightColorValues shown = this->get_shown_values();
   auto call = this->make_call();
   call.set_transition_length(0);
-  // Frozen at 0%, the light is off, as a move to 0% ends: a brightness of 0 on its own would leave it on at 0%. The
-  // brightness is set too, or the light is off at the target of the move and turns on there.
+  // Brightness 0 is set too, or the light turns on later at the move's target
   if (shown.get_brightness() > 0.0f) {
     call.set_state(true).set_brightness(shown.get_brightness());
   } else {
@@ -447,11 +445,10 @@ void LightState::stop_effect_() {
 #ifdef USE_LIGHT_MOVE
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values,
                                    uint8_t move) {
-  // A strip's own transition leaves current_values at its start: one that replaces it starts from its last frame, so
-  // a move taking over later starts where the light is. A move call sets current_values itself.
+  // A strip's own transition leaves current_values at its start; a move call sets current_values itself
   const LightColorValues start = move != LightCall::MOVE_NONE ? this->current_values : this->get_shown_values();
   this->moving_ = move != LightCall::MOVE_NONE;
-  // Not the output's default: that eases in and out, and on an addressable light leaves current_values behind
+  // Not the output's default, which eases and on a strip leaves current_values behind
   this->transformer_ =
       this->moving_ ? make_unique<LightTransitionTransformer>(true) : this->output_->create_default_transition();
   this->transformer_->setup(start, target, length);

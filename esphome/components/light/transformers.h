@@ -12,7 +12,7 @@ namespace esphome::light {
 class LightTransitionTransformer : public LightTransformer {
  public:
 #ifdef USE_LIGHT_MOVE
-  /// A linear transition runs at constant speed, which a light.move needs; the default eases in and out.
+  /// light.move needs a linear transition; the default eases in and out.
   explicit LightTransitionTransformer(bool linear = false) : linear_(linear) {}
 #endif
 
