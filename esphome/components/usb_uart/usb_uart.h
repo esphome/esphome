@@ -44,7 +44,8 @@ struct CdcEps {
   // bInterfaceClass of each interface above, which decides how a host binds the port
   uint8_t bulk_interface_class{0};
   uint8_t interrupt_interface_class{0};
-  // This port's place among all of the device's ports, in parse_descriptors() order
+  // Position among the device's ports, for chips that address ports this way on one interface (CH34x);
+  // drivers whose ports are separate interfaces use the interface number
   uint8_t device_port{0};
 };
 
