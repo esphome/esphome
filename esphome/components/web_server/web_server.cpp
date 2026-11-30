@@ -1850,7 +1850,7 @@ void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const Ur
     // it outlives the call - set_raw_timings_base64url stores a pointer, so the string
     // must remain valid until perform() completes.
     // ESP8266 also needs this because ESPAsyncWebServer callbacks run in "sys" context.
-    this->defer([call, encoded = owned_arg(std::move(data_arg))]() mutable {
+    this->defer([call, encoded = owned_arg(std::forward<decltype(data_arg)>(data_arg))]() mutable {
       call.set_raw_timings_base64url(encoded);
       call.perform();
     });
@@ -1928,7 +1928,7 @@ void WebServer::handle_radio_frequency_request(AsyncWebServerRequest *request, c
     // it outlives the call - set_raw_timings_base64url stores a pointer, so the string
     // must remain valid until perform() completes.
     // ESP8266 also needs this because ESPAsyncWebServer callbacks run in "sys" context.
-    this->defer([call, encoded = owned_arg(std::move(data_arg))]() mutable {
+    this->defer([call, encoded = owned_arg(std::forward<decltype(data_arg)>(data_arg))]() mutable {
       call.set_raw_timings_base64url(encoded);
       call.perform();
     });

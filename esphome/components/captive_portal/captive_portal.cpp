@@ -71,7 +71,7 @@ void CaptivePortal::handle_wifisave(AsyncWebServerRequest *request) {
   wifi::global_wifi_component->save_wifi_sta(ssid.c_str(), psk.c_str());
 #else
   // Defer save to main loop thread to avoid NVS operations from HTTP thread
-  this->defer([ssid = std::move(ssid), psk = std::move(psk)]() {
+  this->defer([ssid = std::forward<decltype(ssid)>(ssid), psk = std::forward<decltype(psk)>(psk)]() {
     wifi::global_wifi_component->save_wifi_sta(ssid.c_str(), psk.c_str());
   });
 #endif
