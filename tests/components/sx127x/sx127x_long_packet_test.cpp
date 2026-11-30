@@ -17,6 +17,7 @@ static int32_t discard(ByteView x) { return -1; }
 // FSK packet mode with a payload length above 64 or a lambda selects long packets
 static void configure_long(RadioHardware &hw, uint32_t payload_length, payload_length_func_t func = nullptr) {
   hw.radio.set_dio1_pin(&hw.dio1);
+  hw.radio.set_crc_enable(false);  // Long packets reject crc_enable
   hw.apply_settings(false, true, payload_length);
   if (func != nullptr) {
     hw.radio.set_payload_length_lambda(func);
