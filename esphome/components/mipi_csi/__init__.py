@@ -173,6 +173,11 @@ def _final_validate(config: ConfigType) -> ConfigType:
 
     From flash, mipi_dsi makes the DSI interrupt cache safe, and the shared DW-GDMA driver then
     starts the camera only with a cache-safe CSI interrupt, which hangs the chip on an OTA update.
+
+    Revisit once ESP-IDF has the DW-GDMA fix (after 6.1.1) and esp_video has #106: the CSI option
+    can then go back on when DSI is cache safe, and the PSRAM requirement can be dropped.
+    https://github.com/espressif/esp-idf/commit/d04febe477f099d527e2a24feb8707bd7bafc181
+    https://github.com/espressif/esp-video-components/pull/106
     """
     if not platform_entries(domain=DISPLAY_DOMAIN, platform="mipi_dsi"):
         return config
