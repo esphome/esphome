@@ -29,6 +29,19 @@ CONF_PSRAM = "psram"
 CONF_PSRAM_BLOCK = "psram_block"
 CONF_PSRAM_MIN_FREE = "psram_min_free"
 
+# Shared by all PSRAM sensors so their requirements and metadata stay in sync.
+PSRAM_SENSOR_SCHEMA = cv.All(
+    cv.only_on_esp32,
+    cv.requires_component(PSRAM_DOMAIN),
+    sensor.sensor_schema(
+        unit_of_measurement=UNIT_BYTES,
+        icon=ICON_COUNTER,
+        accuracy_decimals=0,
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        state_class=STATE_CLASS_MEASUREMENT,
+    ),
+)
+
 CONFIG_SCHEMA = {
     cv.GenerateID(CONF_DEBUG_ID): cv.use_id(DebugComponent),
     cv.Optional(CONF_FREE): sensor.sensor_schema(
@@ -79,39 +92,9 @@ CONFIG_SCHEMA = {
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         state_class=STATE_CLASS_MEASUREMENT,
     ),
-    cv.Optional(CONF_PSRAM): cv.All(
-        cv.only_on_esp32,
-        cv.requires_component(PSRAM_DOMAIN),
-        sensor.sensor_schema(
-            unit_of_measurement=UNIT_BYTES,
-            icon=ICON_COUNTER,
-            accuracy_decimals=0,
-            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
-    ),
-    cv.Optional(CONF_PSRAM_BLOCK): cv.All(
-        cv.only_on_esp32,
-        cv.requires_component(PSRAM_DOMAIN),
-        sensor.sensor_schema(
-            unit_of_measurement=UNIT_BYTES,
-            icon=ICON_COUNTER,
-            accuracy_decimals=0,
-            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
-    ),
-    cv.Optional(CONF_PSRAM_MIN_FREE): cv.All(
-        cv.only_on_esp32,
-        cv.requires_component(PSRAM_DOMAIN),
-        sensor.sensor_schema(
-            unit_of_measurement=UNIT_BYTES,
-            icon=ICON_COUNTER,
-            accuracy_decimals=0,
-            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
-    ),
+    cv.Optional(CONF_PSRAM): PSRAM_SENSOR_SCHEMA,
+    cv.Optional(CONF_PSRAM_BLOCK): PSRAM_SENSOR_SCHEMA,
+    cv.Optional(CONF_PSRAM_MIN_FREE): PSRAM_SENSOR_SCHEMA,
     cv.Optional(CONF_CPU_FREQUENCY): cv.All(
         sensor.sensor_schema(
             kind=sensor.FREQUENCY,
