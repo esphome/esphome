@@ -61,7 +61,6 @@ void DMXComponent::setup() {
     this->enable_tx();
     ESP_LOGI(TAG, "DMX transmitter enabled");
   }
-
 }
 
 void DMXComponent::loop() {
@@ -101,8 +100,7 @@ void DMXComponent::loop() {
         ESP_LOGW(TAG, "DMX error: %d", packet.err);
       }
     }
-    if (!this->rx_timeout_triggered_ &&
-        now - this->last_rx_ms_ >= this->timeout_ms_) {
+    if (!this->rx_timeout_triggered_ && now - this->last_rx_ms_ >= this->timeout_ms_) {
       this->publish_timeout_();
       this->rx_timeout_triggered_ = true;
     }
