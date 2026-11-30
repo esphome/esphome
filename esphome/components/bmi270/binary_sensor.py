@@ -12,8 +12,6 @@ from . import CONF_BMI270_ID, BMI270Component
 
 AUTO_LOAD = ["bmi270"]
 
-ICON_VIBRATE_OFF = "mdi:vibrate-off"
-
 CONF_ANY_MOTION = "any_motion"
 CONF_NO_MOTION = "no_motion"
 CONF_SIGNIFICANT_MOTION = "significant_motion"
@@ -21,36 +19,33 @@ CONF_SINGLE_TAP = "single_tap"
 CONF_DOUBLE_TAP = "double_tap"
 CONF_TRIPLE_TAP = "triple_tap"
 
-SENSOR_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(CONF_BMI270_ID): cv.use_id(BMI270Component),
-        cv.Optional(CONF_TYPE): cv.one_of(
-            CONF_ANY_MOTION, CONF_NO_MOTION, CONF_SIGNIFICANT_MOTION,
-            CONF_SINGLE_TAP, CONF_DOUBLE_TAP, CONF_TRIPLE_TAP,
-        ),
-    }
-)
+ICON_TAP = "mdi:gesture-tap"
+ICON_DOUBLE_TAP = "mdi:gesture-double-tap"
+ICON_VIBRATE_OFF = "mdi:vibrate-off"
+
+def _parent_schema() -> cv.Schema:
+    return cv.Schema({cv.GenerateID(CONF_BMI270_ID): cv.use_id(BMI270Component)})
 
 def _generic_motion_schema():
     return binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_MOTION,
         icon=ICON_VIBRATE,
-    ).extend(SENSOR_SCHEMA)
+    ).extend(_parent_schema())
 def _no_motion_schema():
     return binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_MOTION,
         icon=ICON_VIBRATE_OFF,
-    ).extend(SENSOR_SCHEMA)
+    ).extend(_parent_schema())
 def _single_tap_schema():
     return binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_MOTION,
-        icon="mdi:gesture-tap",
-    ).extend(SENSOR_SCHEMA)
+        icon=ICON_TAP,
+    ).extend(_parent_schema())
 def _multiple_tap_schema():
     return binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_MOTION,
-        icon="mdi:gesture-double-tap",
-    ).extend(SENSOR_SCHEMA)
+        icon=ICON_DOUBLE_TAP,
+    ).extend(_parent_schema())
 
 CONFIG_SCHEMA = cv.typed_schema(
     {

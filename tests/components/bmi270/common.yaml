@@ -80,7 +80,6 @@ motion:
     gyroscope_range: 1000DPS
     gyroscope_odr: 400HZ
     aux_device: BMM150
-
     axis_map:
       x: y
       y: x
