@@ -65,8 +65,10 @@ class EPaperParallel final : public display::Display {
   void loop() override;
   void update() override;
   void dump_config() override;
-  // Turns the panel outputs off if an update is running, as loop() no longer runs
-  void on_shutdown() override;
+  // Finishes a running or queued update before the power is cut, as a refresh cut short leaves a faded image
+  bool teardown() override;
+  // Turns the panel outputs off if an update is still running after teardown
+  void on_powerdown() override;
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
   display::DisplayType get_display_type() override { return display::DisplayType::DISPLAY_TYPE_GRAYSCALE; }
@@ -126,6 +128,8 @@ class EPaperParallel final : public display::Display {
   std::atomic<uint8_t> frame_done_{0};
   std::atomic<uint8_t> next_ready_{0};
   std::atomic<uint8_t> renders_pending_{0};
+  // An update asked for while one was running, done once it ends
+  bool update_pending_{false};
   std::array<Pass, MAX_PASSES> passes_{};
   FrameEncoder encoder_;
   std::array<uint8_t, DATA_PIN_COUNT> data_pins_{};

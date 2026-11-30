@@ -144,7 +144,18 @@ void EPaperParallel::release_() {
   }
 }
 
-void EPaperParallel::on_shutdown() {
+bool EPaperParallel::teardown() {
+  if (this->is_failed())
+    return true;
+  if (this->state_ == UpdateState::UPDATE_STATE_IDLE && this->renders_pending_.load() == 0 && !this->update_pending_)
+    return true;
+  // Teardown passes don't move the loop clock on, which loop() times its frames by
+  LoopBlockingGuard clock{this, LOG_STR("teardown"), millis()};
+  this->loop();
+  return false;
+}
+
+void EPaperParallel::on_powerdown() {
   if (this->state_ == UpdateState::UPDATE_STATE_IDLE)
     return;
   this->set_panel_outputs_(false);
@@ -233,9 +244,12 @@ void EPaperParallel::update() {
     return;
   // After a frame timeout the render tasks may still be finishing a frame
   if (this->state_ != UpdateState::UPDATE_STATE_IDLE || this->renders_pending_.load() != 0) {
-    ESP_LOGV(TAG, "Update skipped, the previous one is still running");
+    ESP_LOGV(TAG, "Update queued, the previous one is still running");
+    this->update_pending_ = true;
+    this->enable_loop();
     return;
   }
+  this->update_pending_ = false;
   this->do_update_();
   // A partial update of an unchanged frame would drive no pixels, and counting it would bring the next full one sooner
   if (this->updates_since_full_ < this->full_update_every_ &&
@@ -275,7 +289,11 @@ void EPaperParallel::start_update_() {
 void EPaperParallel::loop() {
   switch (this->state_) {
     case UpdateState::UPDATE_STATE_IDLE:
-      this->disable_loop();
+      if (this->update_pending_ && this->renders_pending_.load() == 0) {
+        this->update();
+      } else if (!this->update_pending_) {
+        this->disable_loop();
+      }
       return;
 
     case UpdateState::UPDATE_STATE_POWERING_UP:
