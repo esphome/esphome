@@ -311,7 +311,7 @@ leave alone.
   the default combination is never built.
 - No `!extend` or `!remove` in component test YAML; add a standalone entity with its own id instead
   (`component-tests` skill).
-- No test-only `friend` or `#ifdef USE_HOST` hooks in production headers, and an `__init__.py` in every new
+- No `#ifdef USE_HOST` test hooks in production headers, and an `__init__.py` in every new
   `tests/component_tests/<c>/`.
 - A change to device behaviour (a driver, a bus, a platform, a fix for a fault
   seen on a device) needs a hardware test report on a head that includes the
