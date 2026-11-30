@@ -2,8 +2,9 @@ import logging
 
 from esphome import pins
 import esphome.codegen as cg
+from esphome.components import uart
 from esphome.components.const import CONF_RTS_PIN
-from esphome.components.esp32 import add_idf_component, get_esp32_variant
+from esphome.components.esp32 import add_idf_component
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BAUD_RATE,
@@ -60,7 +61,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_TX_PIN): pins.internal_gpio_pin_number,
         cv.Required(CONF_RX_PIN): pins.internal_gpio_input_pin_number,
         cv.Optional(CONF_RTS_PIN): pins.internal_gpio_pin_number,
-        cv.Optional(CONF_UART_NUM, default=1): cv.int_range(min=0, max=2),
+        cv.Optional(CONF_UART_NUM, default=1): cv.int_range(min=0),
         cv.Optional(CONF_MODE, default=MODE_RX): cv.one_of(
             MODE_RX, MODE_TX, lower=True
         ),
@@ -104,30 +105,7 @@ def _final_validate(config) -> None:
     full_config = fv.full_config.get()
     uart_num = config[CONF_UART_NUM]
 
-    # Validate UART availability for the selected ESP32 variant.
-    variant = get_esp32_variant()
-
-    uart_counts = {
-        "ESP32": 3,
-        "ESP32S2": 2,
-        "ESP32S3": 3,
-        "ESP32C2": 2,
-        "ESP32C3": 2,
-        "ESP32C5": 2,
-        "ESP32C6": 2,
-        "ESP32C61": 3,
-        "ESP32H2": 2,
-        "ESP32P4": 4,
-    }
-
-    uart_count = uart_counts.get(variant)
-
-    if uart_count is not None and uart_num >= uart_count:
-        raise cv.Invalid(
-            f"uart_num: {uart_num} is not available on {variant}. "
-            f"Available UART numbers are 0-{uart_count - 1}.",
-            [CONF_UART_NUM],
-        )
+    uart.validate_uart_num(uart_num)
 
     mode = config[CONF_MODE]
     if mode == MODE_TX and CONF_RTS_PIN not in config:
