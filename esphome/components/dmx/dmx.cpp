@@ -93,7 +93,7 @@ void DMXComponent::loop() {
 
   // TX mode: ESPHome is the DMX controller.
   if (this->mode_ == DMXMode::DMX_MODE_TX && this->tx_enabled_) {
-    if (this->tx_dirty_ || (now - this->last_tx_ms_ >= this->tx_interval_ms_)) {
+    if (now - this->last_tx_ms_ >= this->tx_interval_ms_) {
       this->send_universe_();
     }
   }
@@ -112,9 +112,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 
     const float value = static_cast<float>(this->rx_data_[cs.channel]);
 
-    if (!cs.sensor->has_state() || cs.sensor->get_raw_state() != value) {
-      cs.sensor->publish_state(value);
-    }
+    cs.sensor->publish_state(value);
   }
 
   // Dynamic RX channels.
@@ -141,17 +139,13 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 
     const float value = static_cast<float>(this->rx_data_[channel]);
 
-    if (!ds.sensor->has_state() || ds.sensor->get_raw_state() != value) {
-      ds.sensor->publish_state(value);
-    }
+    ds.sensor->publish_state(value);
   }
 }
 
 void DMXComponent::send_universe_() {
   // Don't overwrite the driver buffer while a frame is still going out.
-  if (!dmx_wait_sent(this->dmx_port_, pdMS_TO_TICKS(30))) {
-    // Still busy — keep tx_dirty_ so we retry next loop.
-    ESP_LOGW(TAG, "TX: dmx_wait_sent returned false");
+  if (!dmx_wait_sent(this->dmx_port_, 0)) {
     return;
   }
 
@@ -299,11 +293,6 @@ void DMXLightOutput::write_state(light::LightState *state) {
     }
   }
 
-  // Temporary logging for lights
-  ESP_LOGI(TAG, "Light write: type=%u values=%u,%u,%u,%u", static_cast<unsigned>(this->light_type_), values[0],
-           values[1], values[2], values[3]);
-
-  this->parent_->enable_tx();
   this->parent_->set_slots(this->first_channel_, values, count);
 }
 
