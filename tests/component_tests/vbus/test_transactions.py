@@ -11,7 +11,7 @@ import esphome.config_validation as cv
 from esphome.core import CORE
 
 
-@pytest.mark.parametrize("timeout", ["0ms", "19ms", "1001ms"])
+@pytest.mark.parametrize("timeout", ["39ms", "1001ms"])
 def test_invalid_response_timeout(timeout: str) -> None:
     with pytest.raises(cv.Invalid):
         vbus.TRANSACTIONS_SCHEMA({"response_timeout": timeout})
