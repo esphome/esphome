@@ -821,67 +821,6 @@ void AsyncWebServerRequest::requestAuthentication() const {
 }
 #endif  // USE_WEBSERVER_AUTH
 
-static inline char ascii_lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; }
-
-/// Finds key in the first len bytes of query as httpd_query_key_value() does, keys compared ignoring case, but without
-/// reading past them, so a URL fragment after the query is never searched. A leaf, out of line so that its loops do
-/// not spill registers in the caller.
-static const char *__attribute__((noinline)) find_query_value(const char *query, size_t len, const char *key,
-                                                              size_t &size) {
-  const char *end = query + len;
-  while (query < end) {
-    const char *k = key;
-    while (query < end && *k != '\0' && ascii_lower(*query) == ascii_lower(*k)) {
-      query++;
-      k++;
-    }
-    const bool match = *k == '\0' && query < end && *query == '=';
-    while (query < end && *query != '=')
-      query++;
-    if (query == end)
-      break;
-    const char *value = ++query;
-    while (query < end && *query != '&')
-      query++;
-    if (match) {
-      size = query - value;
-      return value;
-    }
-    if (query == end)
-      break;
-    query++;
-  }
-  return nullptr;
-}
-
-const char *AsyncWebServerRequest::find_raw_value_(const char *name, size_t &size) const {
-  if (!this->post_query_.empty()) {
-    if (const char *value = find_query_value(this->post_query_.data(), this->post_query_.size(), name, size))
-      return value;
-  }
-  // http_parser gives the query by length and leaves req->uri unchanged, the same pattern as url_to()
-  const size_t len = httpd_req_get_url_query_len(this->req_);
-  if (len == 0)
-    return nullptr;
-  const char *query = strchr(this->req_->uri, '?');
-  if (query == nullptr)
-    return nullptr;
-  return find_query_value(query + 1, len, name, size);
-}
-
-/// Decodes a NUL-terminated value in place and returns its length; a decoded %00 ends the value
-static inline size_t ESPHOME_ALWAYS_INLINE decode_in_place(char *value) {
-  url_decode(value);
-  return strlen(value);
-}
-
-/// Decodes a raw value into a string of its own, allocated once at its raw size
-static std::string decode_value(const char *raw, size_t size) {
-  std::string value(raw, size);
-  value.erase(decode_in_place(value.data()));
-  return value;
-}
-
 AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
   // Check cache first - only successful lookups are cached
   for (auto *param : this->params_) {
@@ -891,47 +830,109 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
   }
 
   // Look up value from query strings
-  size_t size;
-  const char *raw = this->find_raw_value_(name, size);
+  std::string value;
 
   // Don't cache misses to avoid wasting memory when handlers check for
   // optional parameters that don't exist in the request
-  if (raw == nullptr) {
+  if (!this->find_value_to_(name, value)) {
     return nullptr;
   }
 
-  auto *param = new AsyncWebParameter(name, decode_value(raw, size));  // NOLINT(cppcoreguidelines-owning-memory)
+  auto *param = new AsyncWebParameter(name, std::move(value));  // NOLINT(cppcoreguidelines-owning-memory)
   this->params_.push_back(param);
   return param;
 }
 
-AsyncWebServerRequest::ArgValue::ArgValue(const AsyncWebServerRequest *request, const char *name) {
-  // size_ holds the raw size until the value is decoded, which keeps it off the stack
-  const char *raw = request->find_raw_value_(name, this->size_);
-  if (raw == nullptr)
-    return;
-  char *value = this->buf_;
-  if (this->size_ >= sizeof(this->buf_)) {
-    this->heap_.reset(new char[this->size_ + 1]);  // NOLINT(cppcoreguidelines-owning-memory)
-    value = this->heap_.get();
+/// Search post_query then URL query with a callback.
+/// Returns first truthy result, or value-initialized default.
+/// URL query is accessed directly from req->uri (same pattern as url_to()).
+template<typename Func>
+static auto search_query_sources(httpd_req_t *req, const std::string &post_query, const char *name, Func func)
+    -> decltype(func(nullptr, name)) {
+  if (!post_query.empty()) {
+    auto result = func(post_query.c_str(), name);
+    if (result) {
+      return result;
+    }
   }
-  memcpy(value, raw, this->size_);
-  value[this->size_] = '\0';
-  this->size_ = decode_in_place(value);
+  // Use httpd API for query length, then access string directly from URI.
+  // http_parser identifies components by offset/length without modifying the URI string.
+  // This is the same pattern used by url_to().
+  auto len = httpd_req_get_url_query_len(req);
+  if (len == 0) {
+    return {};
+  }
+  const char *query = strchr(req->uri, '?');
+  if (query == nullptr) {
+    return {};
+  }
+  query++;  // skip '?'
+  return func(query, name);
+}
+
+AsyncWebServerRequest::ArgValue::ArgValue(const AsyncWebServerRequest *request, const char *name) {
+  auto copy_value = [this](const char *query, const char *key) ESPHOME_ALWAYS_INLINE -> char * {
+    switch (httpd_query_key_value(query, key, this->buf_, sizeof(this->buf_))) {
+      case ESP_OK:
+        return this->buf_;
+      case ESP_ERR_HTTPD_RESULT_TRUNC: {
+        // httpd reads the query up to its NUL, so a buffer of that length always holds the value
+        const size_t size = strlen(query) + 1;
+        this->heap_.reset(new char[size]);  // NOLINT(cppcoreguidelines-owning-memory)
+        httpd_query_key_value(query, key, this->heap_.get(), size);
+        return this->heap_.get();
+      }
+      default:
+        return nullptr;
+    }
+  };
+  char *value = search_query_sources(request->req_, request->post_query_, name, copy_value);
+  if (value == nullptr)
+    return;
+  url_decode(value);
+  // A decoded %00 ends the value
+  this->size_ = strlen(value);
   this->value_ = value;
 }
 
 bool AsyncWebServerRequest::hasArg(const char *name) {
-  size_t size;
-  return this->find_raw_value_(name, size) != nullptr;
+  return search_query_sources(this->req_, this->post_query_, name, [](const char *query, const char *key) {
+    // A 1-byte buffer only fits an empty value; a longer one is still found, as truncated
+    char buf[1];
+    const esp_err_t err = httpd_query_key_value(query, key, buf, sizeof(buf));
+    return err == ESP_OK || err == ESP_ERR_HTTPD_RESULT_TRUNC;
+  });
+}
+
+bool AsyncWebServerRequest::find_value_to_(const char *name, std::string &out) const {
+  auto copy_value = [&out](const char *query, const char *key) ESPHOME_ALWAYS_INLINE -> bool {
+    // A value that fits the string's inline storage needs no allocation; a longer one gets one, sized by the query
+    char small[16];
+    switch (httpd_query_key_value(query, key, small, sizeof(small))) {
+      case ESP_OK:
+        url_decode(small);
+        // A decoded %00 ends the value
+        out = std::string(small, strlen(small));
+        return true;
+      case ESP_ERR_HTTPD_RESULT_TRUNC:
+        // httpd reads the query up to its NUL, so a string of the query's length always holds the value and its NUL;
+        // a copy of the query is the shallowest way to make one
+        out = std::string(query, strlen(query));
+        httpd_query_key_value(query, key, out.data(), out.size() + 1);
+        url_decode(out.data());
+        out.erase(strlen(out.c_str()));
+        return true;
+      default:
+        return false;
+    }
+  };
+  return search_query_sources(this->req_, this->post_query_, name, copy_value);
 }
 
 std::string AsyncWebServerRequest::arg(const char *name) {
-  size_t size;
-  const char *raw = this->find_raw_value_(name, size);
-  if (raw == nullptr)
-    return {};
-  return decode_value(raw, size);
+  std::string value;
+  this->find_value_to_(name, value);
+  return value;
 }
 
 void AsyncWebServerResponse::addHeader(const char *name, const char *value) {

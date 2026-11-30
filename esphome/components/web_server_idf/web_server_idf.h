@@ -220,10 +220,6 @@ class AsyncWebServerRequest {
   bool hasHeader(const char *name) const;
 
  protected:
-  /// Searches the POST body's query, then the URL query. Returns the raw value, not decoded and not NUL-terminated,
-  /// and sets size; nullptr when absent.
-  const char *find_raw_value_(const char *name, size_t &size) const;
-
   httpd_req_t *req_;
   AsyncWebServerResponse *rsp_{};
   // Use vector instead of map/unordered_map: most requests have 0-3 params, so linear search
@@ -232,6 +228,8 @@ class AsyncWebServerRequest {
   // handlers check for optional parameters that don't exist.
   std::vector<AsyncWebParameter *> params_;
   std::string post_query_;
+  /// Decodes a parameter's value into out with at most one allocation; false when absent
+  bool find_value_to_(const char *name, std::string &out) const;
 #ifdef USE_WEBSERVER_OTA
   std::function<void()> on_disconnect_;
 #endif
