@@ -168,7 +168,8 @@ uint8_t MAX31856Sensor::read_register_(uint8_t reg) {
 }
 
 uint32_t MAX31856Sensor::read_register24_(uint8_t reg) {
-  uint8_t buf[3]{};
+  uint8_t buf[3];
+  memset(buf, 0, sizeof(buf));
   this->read_registers(reg, buf, sizeof(buf));
   const uint32_t value = encode_uint24(buf[0], buf[1], buf[2]);
   ESP_LOGV(TAG, "read_register_24_ reg=0x%02X: value=0x%06" PRIX32, reg, value);
