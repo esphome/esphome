@@ -124,14 +124,15 @@ void ImprovBLEComponent::loop() {
       this->cancel_timeout(STOP_SERVICE_TIMEOUT_ID);
       // Offered again after ble.enable, like the service the server restarts, unless stop() cleared its flag
       this->should_start_ = this->service_->should_start();
-      if (!this->should_start_)
-        this->remove_service_();
       this->state_ = improv::STATE_STOPPED;
 #ifdef USE_IMPROV_BLE_STATE_CALLBACK
       this->state_callback_.call(this->state_, this->error_state_);
 #endif
       this->release_advertising_();
     }
+    // Safe while BLE is down: the server already deleted it on the stack
+    if (!this->should_start_)
+      this->remove_service_();
     // Also drops a partial command left from a session that stop() ended
     this->incoming_data_.clear();
     return;
@@ -176,8 +177,8 @@ void ImprovBLEComponent::loop() {
           ESP_LOGD(TAG, "Service started!");
         }
       } else if (this->service_ != nullptr) {
-        // Not until the stack has created it: before that it has no handle to delete
-        if (this->service_->is_created() || this->service_->is_failed())
+        // Not while the stack is creating it: it has no handle to delete yet
+        if (!this->service_->is_creating())
           this->remove_service_();
       } else if (this->connecting_sta_.get_ssid().empty()) {
         // Idle until start(); a pending Wi-Fi attempt still needs saving first
@@ -340,21 +341,23 @@ void ImprovBLEComponent::start() {
 
 void ImprovBLEComponent::stop() {
   this->should_start_ = false;
+  // Also keeps the server from starting the service again after ble.enable
+  if (this->service_ != nullptr)
+    this->service_->set_should_start(false);
   if (this->state_ == improv::STATE_STOPPED) {
-    // loop() removes a service that was created but never started
+    // loop() removes a service that is left over
     this->enable_loop();
     return;
   }
-  // Also keeps the server from starting the service again after ble.enable
-  this->service_->set_should_start(false);
   // Wait before stopping the service to ensure all BLE clients see the state change.
   // This prevents clients from repeatedly reconnecting and wasting resources by allowing
   // them to observe that the device is provisioned before the service disappears.
   this->set_timeout(STOP_SERVICE_TIMEOUT_ID, STOP_ADVERTISING_DELAY, [this] {
     // Release first so removing the service UUID does not restart advertising on the way out
     this->release_advertising_();
-    this->remove_service_();
+    // Stopped first, so a stop() from a state callback or log listener sees no active state without a service
     this->set_state_(improv::STATE_STOPPED);
+    this->remove_service_();
   });
 }
 
