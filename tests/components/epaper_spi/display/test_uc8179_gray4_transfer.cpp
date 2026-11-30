@@ -56,6 +56,7 @@ using Bytes = std::vector<uint8_t>;
 
 namespace {
 
+constexpr uint8_t PANEL_SETTING = 0x00;
 constexpr uint8_t DTM1 = 0x10;
 constexpr uint8_t DTM2 = 0x13;
 constexpr uint8_t LUT_VCOM = 0x20;
@@ -334,7 +335,6 @@ TEST(EPaperUC8179Gray4, ADrawDuringTheTransferAsksForAFourLevelUpdate) {
 /// sequence, as a four-level one does. With the driver's waveforms the init sequence is the one
 /// for those, so the driver sends the black-and-white settings itself.
 TEST(EPaperUC8179Gray4, BlackAndWhiteUpdateTakesItsSettingsFromTheInitSequenceWhereItCan) {
-  constexpr uint8_t PANEL_SETTING = 0x00;
   for (const bool driver_waveforms : {false, true}) {
     TestableUC8179Gray4 display(8, 1, driver_waveforms);
     RecordingDelegate bus(&display.dc);
