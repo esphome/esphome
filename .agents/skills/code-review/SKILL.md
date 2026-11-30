@@ -282,8 +282,12 @@ Maintainers consistently decline these; skip them.
 - Locks or revalidation around main-loop state (see C++ conventions), and permission or redaction
   concerns: ESPHome is a single-user system and configured values are logged like any other.
 - Keeping a `StringRef` or `ByteView` trigger argument past the call; it is valid only during the call.
-- Warming a pool eagerly, replacing a `set_interval` with a self re-arming `set_timeout`, or removing a
-  "unused" public method or argument without checking the PR description and its docs PR.
+- Asking to fill an `EventPool` (or a similar pool) at setup: it grows on first use on purpose, so a device that
+  never uses the feature spends no RAM on it.
+- Asking to replace a `set_interval` poll with a `set_timeout` that re-arms itself: the re-armed timeout rebuilds
+  its callback and holds an extra scheduler item each time, to save almost no CPU.
+- Asking to remove a public method or argument because nothing in the tree calls it: user lambdas and external
+  components may, and the PR description or its docs PR often documents it. Check both before asking.
 
 ## Python conventions
 
