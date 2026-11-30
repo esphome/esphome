@@ -94,15 +94,12 @@ def _esp32_config_schema() -> cv.All:
     CONNECTION_SCHEMA = bluetooth_connection.hub_connection_schema(PLATFORM_ESP32)
 
     def validate_connections(config: ConfigType) -> ConfigType:
-        if CONF_CONNECTIONS in config:
-            # Explicit entries claim slots like the generated ones; dev
-            # historically skipped this, letting an explicit-connections
-            # config evade the controller budget.
-            bluetooth_connection.consume_gatt_slot(
-                "bluetooth_proxy", len(config[CONF_CONNECTIONS])
-            )(config)
-            return config
         if not config[CONF_ACTIVE]:
+            return config
+        if (connections := config.get(CONF_CONNECTIONS)) is not None:
+            bluetooth_connection.consume_gatt_slot("bluetooth_proxy", len(connections))(
+                config
+            )
             return config
         connection_slots: int = config[CONF_CONNECTION_SLOTS]
         bluetooth_connection.consume_gatt_slot("bluetooth_proxy", connection_slots)(

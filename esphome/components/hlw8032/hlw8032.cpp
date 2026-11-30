@@ -28,6 +28,8 @@ static constexpr uint8_t STATE_REG_CORRECTION_FUNC_FAIL = 0xAA;
 static constexpr uint8_t STATE_REG_CORRECTION_MASK = 0xF0;
 static constexpr uint8_t STATE_REG_OVERFLOW_MASK = 0xF;
 static constexpr uint8_t PACKET_LENGTH = 24;
+// Datasheet: the smallest current the chip measures
+static constexpr float MIN_CURRENT_A = 0.05f;
 
 void HLW8032Component::loop() {
   this->read_available([this](uint8_t data) {
@@ -142,26 +144,27 @@ void HLW8032Component::parse_data_() {
   }
   PUBLISH_STATE(this->power_sensor_, power);
 
+  // Below 50 mA the current register reads noise; gated on power like cse7766, so a low-PF load reads 0 A
+  const bool current_measurable = have_power && voltage > 1.0f && power > MIN_CURRENT_A * voltage;
   float current = 0.0f;
-  if (have_current && current_reg) {
+  if (have_current && current_reg && current_measurable) {
     current = float(current_parameter) * current_multiplier / float(current_reg);
   }
   PUBLISH_STATE(this->current_sensor_, current);
 
   float pf = NAN;
   const float apparent_power = voltage * current;
-  if (have_voltage && have_current) {
-    if (have_power || power_cycle_exceeds_range) {
-      if (apparent_power > 0) {
-        pf = power / apparent_power;
-        if (pf < 0 || pf > 1) {
-          ESP_LOGD(TAG, "Impossible power factor: %.4f not in interval [0, 1]", pf);
-          pf = NAN;
-        }
-      } else if (apparent_power == 0 && power == 0) {
-        // No load, report ideal power factor
+  if (have_voltage && have_current && have_power) {
+    if (apparent_power > 0) {
+      pf = power / apparent_power;
+      if (pf > 1) {
+        // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
+        ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
         pf = 1.0f;
       }
+    } else if (power == 0) {
+      // No load, report ideal power factor
+      pf = 1.0f;
     }
   }
   PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
