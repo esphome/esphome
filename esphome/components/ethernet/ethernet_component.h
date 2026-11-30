@@ -209,9 +209,7 @@ class EthernetComponent final : public Component {
 #ifdef USE_SPI
   void set_spi_parent(spi::SPIComponent *parent) { this->spi_parent_ = parent; }
 #endif
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   void set_polling_interval(uint32_t polling_interval) { this->polling_interval_ = polling_interval; }
-#endif
 #else
   void set_phy_addr(uint8_t phy_addr) { this->phy_addr_ = phy_addr; }
   void set_power_pin(int power_pin) { this->power_pin_ = power_pin; }
@@ -311,9 +309,7 @@ class EthernetComponent final : public Component {
   // and the ethernet chip only adds a device to it.
   spi::SPIComponent *spi_parent_{nullptr};
 #endif
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   uint32_t polling_interval_{0};
-#endif
 #else
   // Group all 32-bit members first
   int power_pin_{-1};
