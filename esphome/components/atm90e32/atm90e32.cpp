@@ -460,8 +460,16 @@ uint16_t ATM90E32Component::read16_(uint16_t a_register) {
   return output;
 }
 
-int32_t ATM90E32Component::read16_checked_(uint16_t a_register) {
-  // Logging callbacks may access this meter: capture LastSPIData before emitting any diagnostics.
+int32_t ATM90E32Component::read16_checked_(uint16_t a_register, bool read_clear) {
+  // MeterEn reads 1 while polling. Verify the echo before reading a register that clears on read.
+  if (read_clear &&
+      (this->read16_(ATM90E32_REGISTER_METEREN) != 1 || this->read16_(ATM90E32_REGISTER_LASTSPIDATA) != 1)) {
+    this->poll_ok_ = false;
+    this->status_set_warning();
+    ESP_LOGW(TAG, "Could not verify LastSPIData before reading energy register 0x%04X", a_register);
+    return -1;
+  }
+  // Capture LastSPIData before emitting the ATM90E32 read diagnostic.
   const uint16_t value = this->read16_(a_register);
   const uint16_t last = this->read16_(ATM90E32_REGISTER_LASTSPIDATA);
   if (last != value) {
@@ -604,7 +612,7 @@ float ATM90E32Component::get_phase_power_factor_(uint8_t phase) {
 }
 
 float ATM90E32Component::get_phase_forward_active_energy_(uint8_t phase) {
-  const int32_t val = this->read16_checked_(ATM90E32_REGISTER_APENERGY + phase);
+  const int32_t val = this->read16_checked_(ATM90E32_REGISTER_APENERGY + phase, true);
   if (val < 0)
     return NAN;
   if ((UINT32_MAX - this->phase_[phase].cumulative_forward_active_energy_) > val) {
@@ -617,7 +625,7 @@ float ATM90E32Component::get_phase_forward_active_energy_(uint8_t phase) {
 }
 
 float ATM90E32Component::get_phase_reverse_active_energy_(uint8_t phase) {
-  const int32_t val = this->read16_checked_(ATM90E32_REGISTER_ANENERGY + phase);
+  const int32_t val = this->read16_checked_(ATM90E32_REGISTER_ANENERGY + phase, true);
   if (val < 0)
     return NAN;
   if (UINT32_MAX - this->phase_[phase].cumulative_reverse_active_energy_ > val) {

@@ -554,7 +554,7 @@ TEST(ATM90E32Measurements, AccumulatesOnlyVerifiedReadClearEnergy) {
         EXPECT_FLOAT_EQ(reading, 65535 * (10.0f / 3200.0f));
       }
       EXPECT_EQ(access.delegate.read_count(address), 1);
-      EXPECT_EQ(access.delegate.read_count(ATM90E32_REGISTER_LASTSPIDATA), 1);
+      EXPECT_EQ(access.delegate.read_count(ATM90E32_REGISTER_LASTSPIDATA), 2);
       EXPECT_EQ(access.component.status_has_warning(), corrupt);
       access.delegate.corrupt_read(0xFFFF);
       EXPECT_FLOAT_EQ(access.energy(reverse), corrupt ? 0.0f : 65535 * (10.0f / 3200.0f));
@@ -566,8 +566,8 @@ TEST(ATM90E32Measurements, MissedEnergyAddressPreservesTheDeltaForTheNextPoll) {
   for (const bool reverse : {false, true}) {
     Access access;
     const uint16_t address = reverse ? ATM90E32_REGISTER_ANENERGY : ATM90E32_REGISTER_APENERGY;
-    access.delegate.set_register(ATM90E32_REGISTER_URMS, 12000);
-    ASSERT_EQ(access.read16(ATM90E32_REGISTER_URMS), 12000);
+    access.delegate.set_register(ATM90E32_REGISTER_URMS, 0xFFFF);
+    ASSERT_EQ(access.read16(ATM90E32_REGISTER_URMS), 0xFFFF);
     access.delegate.set_register(address, 32);
     access.delegate.miss_next_address(address);
 
@@ -579,14 +579,16 @@ TEST(ATM90E32Measurements, MissedEnergyAddressPreservesTheDeltaForTheNextPoll) {
   }
 }
 
-TEST(ATM90E32Measurements, DiscardsEnergyWhenLastSpiIsUnstable) {
+TEST(ATM90E32Measurements, LeavesEnergyPendingWhenLastSpiDataCannotBePrimed) {
   Access access;
   access.delegate.set_register(ATM90E32_REGISTER_APENERGY, 100);
   access.delegate.unstable_last_spi();
   EXPECT_TRUE(std::isnan(access.energy(false)));
   EXPECT_TRUE(access.component.status_has_warning());
-  EXPECT_EQ(access.delegate.read_count(ATM90E32_REGISTER_APENERGY), 1);
+  EXPECT_EQ(access.delegate.read_count(ATM90E32_REGISTER_APENERGY), 0);
   EXPECT_EQ(access.delegate.read_count(ATM90E32_REGISTER_LASTSPIDATA), 1);
+  access.delegate.unstable_last_spi(false);
+  EXPECT_FLOAT_EQ(access.energy(false), 100 * (10.0f / 3200.0f));
 }
 
 TEST(ATM90E32Measurements, CapturesEnergyBeforeLoggingCallbacksReadOtherRegisters) {
@@ -642,11 +644,11 @@ TEST(ATM90E32Measurements, SkipsUnrecoverableEnergyPublicationsAndResumesAccumul
     EXPECT_EQ(publications, 1);
     access.component.update();
     access.delegate.set_register(address, 200);
-    access.delegate.unstable_last_spi();
+    access.delegate.corrupt_read(address);
     access.component.loop();
     EXPECT_FLOAT_EQ(energy.get_state(), 100 * (10.0f / 3200.0f));
     EXPECT_EQ(publications, 1);
-    access.delegate.unstable_last_spi(false);
+    access.delegate.corrupt_read(0xFFFF);
     access.delegate.set_register(address, 50);
     access.component.update();
     access.component.loop();

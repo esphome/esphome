@@ -189,7 +189,7 @@ class ATM90E32Component final : public PollingComponent,
 #endif
   uint16_t read16_(uint16_t a_register);
   // Returns 0..65535 on success, or -1 on SPI validation failure.
-  int32_t read16_checked_(uint16_t a_register);
+  int32_t read16_checked_(uint16_t a_register, bool read_clear = false);
   bool read32_(uint16_t addr_h, uint16_t addr_l, int32_t &value);
   void write16_(uint16_t a_register, uint16_t val, bool validate = true);
   void publish_measurement_(sensor::Sensor *sensor, float value);
