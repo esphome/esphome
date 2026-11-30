@@ -30,8 +30,9 @@ static constexpr const char METADATA_KEY[] = "metadata";
 // All values are stored in NVS as blobs.
 static constexpr uint8_t FORMAT_V1 = 1;
 
-// Only values larger than 8 bytes are stored in NVS as blobs; other values are stored in NVS as u64.
-// The key name encodes the actual length of the value.
+// Values of up to 7 bytes are stored as a u64 with the length in the top byte, 8-byte values as an i64 and larger
+// values as blobs, all under the same key name. Values still held as V1 blobs are read until they are next written.
+// Writing a key with another type replaces the old entry (ESP-IDF 5.2 and later), so a value has one entry.
 static constexpr uint8_t FORMAT_V2 = 2;
 
 // The most recently supported format.
@@ -46,34 +47,18 @@ union Metadata {
   uint64_t raw;
 };
 
-static constexpr size_t KEY_NAME_MAX_SIZE = UINT32_MAX_STR_SIZE + 2;
+static constexpr size_t KEY_NAME_MAX_SIZE = UINT32_MAX_STR_SIZE;
 static_assert(KEY_NAME_MAX_SIZE <= NVS_KEY_NAME_MAX_SIZE);
 
-// Encode the length of a value stored as a u64 into the key name (len <= 8).
-static void key_name_terminate_with_value_length(char *key_name_end, size_t len) {
-  key_name_end[0] = ':';
-  key_name_end[1] = '0' + len;
-  key_name_end[2] = '\0';
-}
+// Bit position of the length byte in a value stored as a u64.
+static constexpr unsigned U64_LENGTH_SHIFT = 56;
 
 // The preference format, zero when preferences are not initialized.
 static uint8_t s_format{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-static bool stored_as_u64(size_t len) { return s_format >= FORMAT_V2 && len <= 8; }
+static bool stored_as_integer(size_t len) { return s_format >= FORMAT_V2 && len <= sizeof(uint64_t); }
 
-// Fills key_name for the current format and reads exactly len bytes into out; with out null, only checks that a
-// value of that length is stored.
-static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, uint8_t *out, size_t len) {
-  char *const key_name_end = uint32_to_str_unchecked(key_name, key);
-  if (stored_as_u64(len)) {
-    key_name_terminate_with_value_length(key_name_end, len);
-    uint64_t value = 0;
-    const esp_err_t err = nvs_get_u64(handle, key_name, &value);
-    if (err == ESP_OK && out != nullptr)
-      memcpy(out, &value, len);
-    return err;
-  }
-  key_name_end[0] = '\0';
+static esp_err_t nvs_read_blob(uint32_t handle, const char *key_name, uint8_t *out, size_t len) {
   size_t current_len;
   const esp_err_t err = nvs_get_blob(handle, key_name, nullptr, &current_len);
   if (err != ESP_OK)
@@ -81,6 +66,33 @@ static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, u
   if (current_len != len)
     return ESP_ERR_NVS_INVALID_LENGTH;
   return out == nullptr ? ESP_OK : nvs_get_blob(handle, key_name, out, &current_len);
+}
+
+// Fills key_name and reads exactly len bytes into out; with out null, only checks that a value of that length is
+// stored. A value not yet rewritten in the integer form is read from its blob.
+static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, uint8_t *out, size_t len) {
+  uint32_to_str_unchecked(key_name, key);
+  if (stored_as_integer(len)) {
+    uint64_t value = 0;
+    esp_err_t err;
+    if (len == sizeof(uint64_t)) {
+      int64_t stored = 0;
+      err = nvs_get_i64(handle, key_name, &stored);
+      value = static_cast<uint64_t>(stored);
+    } else {
+      err = nvs_get_u64(handle, key_name, &value);
+      if (err == ESP_OK && (value >> U64_LENGTH_SHIFT) != len)
+        return ESP_ERR_NVS_INVALID_LENGTH;
+    }
+    if (err == ESP_OK) {
+      if (out != nullptr)
+        memcpy(out, &value, len);
+      return ESP_OK;
+    }
+    if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_ERR_NVS_TYPE_MISMATCH)
+      return err;
+  }
+  return nvs_read_blob(handle, key_name, out, len);
 }
 
 static std::vector<NVSData> s_pending_save;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -131,7 +143,8 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
 // must be deferred until after global_logger is set. This is emitted from the
 // first make_preference() call, which runs from the generated setup() after
 // log->pre_setup() has run at EARLY_INIT priority.
-static esp_err_t s_open_err = ESP_OK;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static esp_err_t s_open_err = ESP_OK;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_partition_erased = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
@@ -205,11 +218,8 @@ void ESP32Preferences::open() {
         err = ESP_ERR_NOT_SUPPORTED;
       }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) {
-      // NVS is empty: adopt the latest format. Otherwise, or if counting failed, keep the original format, which
-      // needs no metadata, rather than erase the stored preferences.
-      size_t used_entries = 0;
-      adopt_latest_format = nvs_get_used_entry_count(this->nvs_handle, &used_entries) == ESP_OK && used_entries == 0;
-      metadata.format = FORMAT_V1;
+      // New or V1 preferences: V2 still reads the V1 blobs and converts each value when it next changes
+      adopt_latest_format = true;
       err = ESP_OK;
     } else if (err != ESP_ERR_NVS_TYPE_MISMATCH) {
       // A read error says nothing about the stored data: leave it alone and run this boot without preferences
@@ -229,6 +239,7 @@ void ESP32Preferences::open() {
   }
   if (err != ESP_OK) {
     // For unrecoverable errors, erase the entire NVS partition including other namespaces.
+    s_partition_erased = true;
     nvs_close(this->nvs_handle);
     this->nvs_handle = 0;
     nvs_flash_deinit();
@@ -272,8 +283,10 @@ ESPPreferenceObject ESP32Preferences::make_preference(size_t length, uint32_t ty
   if (s_open_err != ESP_OK) {
     if (this->nvs_handle == 0) {
       ESP_LOGW(TAG, "Open failed: %s - NVS unavailable", esp_err_to_name(s_open_err));
+    } else if (s_partition_erased) {
+      ESP_LOGW(TAG, "Open failed: %s - erased the whole NVS partition", esp_err_to_name(s_open_err));
     } else {
-      ESP_LOGW(TAG, "Open failed: %s - erased NVS", esp_err_to_name(s_open_err));
+      ESP_LOGW(TAG, "Open failed: %s - erased the stored preferences", esp_err_to_name(s_open_err));
     }
     s_open_err = ESP_OK;
   }
@@ -384,12 +397,17 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
     }
   }
   ESP_LOGVV(TAG, "NVS read '%s': %s", key_name, esp_err_to_name(err));
-  // key_name already names this value's slot for the current format
-  if (stored_as_u64(len)) {
+  // A V1 blob under this key is replaced by the integer entry
+  if (stored_as_integer(len)) {
     uint64_t value = 0;
     memcpy(&value, data, len);
-    err = nvs_set_u64(this->nvs_handle, key_name, value);
-    ESP_LOGVV(TAG, "nvs_set_u64('%s'): %s, value=0x%" PRIx64, key_name, esp_err_to_name(err), value);
+    if (len == sizeof(uint64_t)) {
+      err = nvs_set_i64(this->nvs_handle, key_name, static_cast<int64_t>(value));
+    } else {
+      value |= static_cast<uint64_t>(len) << U64_LENGTH_SHIFT;
+      err = nvs_set_u64(this->nvs_handle, key_name, value);
+    }
+    ESP_LOGVV(TAG, "NVS set '%s': %s, value=0x%" PRIx64, key_name, esp_err_to_name(err), value);
   } else {
     err = nvs_set_blob(this->nvs_handle, key_name, data, len);
     ESP_LOGVV(TAG, "nvs_set_blob('%s'): %s, length=%zu", key_name, esp_err_to_name(err), len);
