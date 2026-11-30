@@ -146,12 +146,8 @@ void PylontechComponent::loop() {
       if (line != nullptr) {
         this->process_line_(line);
       } else if (this->line_reader_.overflowed()) {
-        this->line_reader_.log_if_overflowed(TAG);
-        // Tlow.Id sits near the start, so a too long header still sets the column layout
-        const char *partial = this->line_reader_.partial();
-        if (strncmp(partial, "Power", 5) == 0) {
-          this->parse_header_(partial);
-        }
+        // Parsed columns sit near the start, so a too long line is parsed from its start
+        this->process_line_(this->line_reader_.partial());
       }
     }
 #endif
