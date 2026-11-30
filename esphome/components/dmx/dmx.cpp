@@ -77,8 +77,7 @@ void DMXComponent::loop() {
       }
 
       // Handle normal DMX packets, including shorter-than-expected frames.
-      if ((packet.err == DMX_OK || packet.err == DMX_ERR_NOT_ENOUGH_SLOTS) && !packet.is_rdm &&
-          packet.sc == 0x00) {
+      if ((packet.err == DMX_OK || packet.err == DMX_ERR_NOT_ENOUGH_SLOTS) && !packet.is_rdm && packet.sc == 0x00) {
         const size_t packet_size = packet.size;
 
         if (packet_size == 0 || packet_size > DMX_PACKET_SIZE) {
@@ -94,8 +93,8 @@ void DMXComponent::loop() {
             this->publish_inputs_(packet_size);
 #endif
           } else {
-            ESP_LOGW(TAG, "Incomplete DMX read: expected %u bytes, received %u",
-                     static_cast<unsigned>(packet_size), static_cast<unsigned>(bytes_read));
+            ESP_LOGW(TAG, "Incomplete DMX read: expected %u bytes, received %u", static_cast<unsigned>(packet_size),
+                     static_cast<unsigned>(bytes_read));
           }
         }
       } else if (packet.err != DMX_OK && packet.err != DMX_ERR_NOT_ENOUGH_SLOTS) {
