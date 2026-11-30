@@ -72,8 +72,9 @@ class EPaperParallel final : public display::Display {
   display::DisplayType get_display_type() override { return display::DisplayType::DISPLAY_TYPE_GRAYSCALE; }
   void fill(Color color) override;
   void draw_pixel_at(int x, int y, Color color) override;
-  int get_width() override { return this->canvas_.get_width(); }
-  int get_height() override { return this->canvas_.get_height(); }
+  // From the configured size, as a touchscreen reads them before setup()
+  int get_width() override { return this->canvas_.axes_swapped() ? this->height_ : this->width_; }
+  int get_height() override { return this->canvas_.axes_swapped() ? this->width_ : this->height_; }
   bool pixel_axes_swapped() const override { return this->canvas_.axes_swapped(); }
   // Paper is white when cleared
   void clear() override { this->fill(display::COLOR_ON); }
@@ -95,6 +96,7 @@ class EPaperParallel final : public display::Display {
   bool advance_phase_();
   void load_phase_();
   void start_update_();
+  void set_panel_outputs_(bool on);
   // shown is false when the update stopped part way, so the panel image is unknown
   void finish_update_(bool shown);
   // Frees what setup() allocated, after it failed part way

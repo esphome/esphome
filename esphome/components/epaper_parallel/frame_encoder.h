@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"

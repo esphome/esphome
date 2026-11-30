@@ -5,10 +5,12 @@ from typing import Any
 import pytest
 
 from esphome import config_validation as cv
+from esphome.components.display import get_display_metadata
 from esphome.components.epaper_parallel.display import (
     CONF_CKV_HIGH_CLOCKS,
     CONF_CLEAR_FRAMES,
     MODELS,
+    _add_metadata,
     _check_sizes,
     _model_schema,
 )
@@ -16,6 +18,7 @@ from esphome.components.esp32 import KEY_BOARD, KEY_VARIANT, VARIANT_ESP32S3
 from esphome.const import (
     CONF_DATA_PINS,
     CONF_HEIGHT,
+    CONF_ID,
     CONF_UPDATE_INTERVAL,
     CONF_WIDTH,
     PlatformFramework,
@@ -40,6 +43,15 @@ def test_model_supplies_size_pins_and_interval() -> None:
     assert config[CONF_HEIGHT] == 540
     assert config[CONF_DATA_PINS] == [5, 6, 7, 15, 16, 17, 18, 8]
     assert config[CONF_UPDATE_INTERVAL].total_seconds == 60
+
+
+@pytest.mark.usefixtures("esp32s3")
+def test_metadata_offers_hardware_rotation() -> None:
+    config = _add_metadata(_model_schema(T5)({}))
+    meta = get_display_metadata(config[CONF_ID])
+    assert meta.has_hardware_rotation
+    assert (meta.width, meta.height) == (960, 540)
+    assert not meta.has_writer
 
 
 @pytest.mark.usefixtures("esp32s3")

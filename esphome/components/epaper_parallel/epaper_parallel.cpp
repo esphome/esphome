@@ -146,11 +146,15 @@ void EPaperParallel::release_() {
 void EPaperParallel::on_shutdown() {
   if (this->state_ == UpdateState::UPDATE_STATE_IDLE)
     return;
-  if (this->oe_pin_ != nullptr)
-    this->oe_pin_->digital_write(false);
-  if (this->mode_pin_ != nullptr)
-    this->mode_pin_->digital_write(false);
+  this->set_panel_outputs_(false);
   this->state_ = UpdateState::UPDATE_STATE_IDLE;
+}
+
+void EPaperParallel::set_panel_outputs_(bool on) {
+  if (this->oe_pin_ != nullptr)
+    this->oe_pin_->digital_write(on);
+  if (this->mode_pin_ != nullptr)
+    this->mode_pin_->digital_write(on);
 }
 
 void EPaperParallel::dump_config() {
@@ -194,6 +198,9 @@ void HOT EPaperParallel::draw_pixel_at(int x, int y, Color color) {
 void HOT EPaperParallel::draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr,
                                               display::ColorBitness bitness, bool big_endian, int x_offset,
                                               int y_offset, int x_pad) {
+  // After a failed setup the canvas is empty, and the fast path does no bounds checks
+  if (this->buffer_ == nullptr)
+    return;
   if (bitness != display::COLOR_BITNESS_565 || this->get_clipping().is_set()) {
     Display::draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset, x_pad);
     return;
@@ -202,6 +209,9 @@ void HOT EPaperParallel::draw_pixels_internal(int x_start, int y_start, int w, i
 }
 
 void EPaperParallel::update() {
+  // A failed component's loop never runs, so it could not turn the panel power off again
+  if (this->is_failed())
+    return;
   // After a frame timeout the render tasks may still be finishing a frame
   if (this->state_ != UpdateState::UPDATE_STATE_IDLE || this->renders_pending_.load() != 0) {
     ESP_LOGV(TAG, "Update skipped, the previous one is still running");
@@ -259,10 +269,7 @@ void EPaperParallel::loop() {
       }
       ESP_LOGV(TAG, "Panel power up took %" PRIu32 " ms", App.get_loop_component_start_time() - this->update_start_);
       this->status_clear_warning();
-      if (this->oe_pin_ != nullptr)
-        this->oe_pin_->digital_write(true);
-      if (this->mode_pin_ != nullptr)
-        this->mode_pin_->digital_write(true);
+      this->set_panel_outputs_(true);
       this->pass_index_ = 0;
       this->phase_index_ = 0;
       this->load_phase_();
@@ -322,10 +329,7 @@ bool EPaperParallel::advance_phase_() {
 void EPaperParallel::load_phase_() { this->encoder_.load(this->passes_[this->pass_index_], this->phase_index_); }
 
 void EPaperParallel::finish_update_(bool shown) {
-  if (this->oe_pin_ != nullptr)
-    this->oe_pin_->digital_write(false);
-  if (this->mode_pin_ != nullptr)
-    this->mode_pin_->digital_write(false);
+  this->set_panel_outputs_(false);
   this->pmic_->request_power(false);
   if (shown) {
     memcpy(this->previous_, this->buffer_, static_cast<size_t>(this->width_) * this->height_ / 2);

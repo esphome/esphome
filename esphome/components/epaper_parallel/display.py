@@ -3,6 +3,7 @@ from typing import Any
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import display
+from esphome.components.display import CONF_SHOW_TEST_CARD
 from esphome.components.esp32 import (
     VARIANT_ESP32S3,
     add_idf_sdkconfig_option,
@@ -12,14 +13,18 @@ from esphome.components.mipi import CONF_PCLK_FREQUENCY, CONF_PCLK_PIN
 from esphome.components.tps65185 import CONF_TPS65185_ID, TPS65185
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_AUTO_CLEAR_ENABLED,
     CONF_DATA_PINS,
     CONF_FULL_UPDATE_EVERY,
     CONF_HEIGHT,
     CONF_ID,
+    CONF_LAMBDA,
     CONF_MIRROR_X,
     CONF_MIRROR_Y,
     CONF_MODEL,
     CONF_OE_PIN,
+    CONF_PAGES,
+    CONF_ROTATION,
     CONF_TRANSFORM,
     CONF_WIDTH,
 )
@@ -85,6 +90,23 @@ def _check_sizes(config: ConfigType) -> ConfigType:
     return config
 
 
+def _add_metadata(config: ConfigType) -> ConfigType:
+    # Rotation goes through the canvas transform, so LVGL needs no rotated copy of each block
+    display.add_metadata(
+        config[CONF_ID],
+        config[CONF_WIDTH],
+        config[CONF_HEIGHT],
+        has_hardware_rotation=True,
+        byte_order=cv.UNDEFINED,
+        has_writer=config.get(CONF_AUTO_CLEAR_ENABLED) is True
+        or config.get(CONF_PAGES) is not None
+        or config.get(CONF_LAMBDA) is not None
+        or config.get(CONF_SHOW_TEST_CARD) is True,
+        rotation=config.get(CONF_ROTATION, 0),
+    )
+    return config
+
+
 def _model_schema(defaults: dict[str, Any]) -> cv.Schema:
     """The display schema with a model's size and pins as defaults, so they are checked like configured ones."""
     return display.FULL_DISPLAY_SCHEMA.extend(
@@ -139,6 +161,7 @@ CONFIG_SCHEMA = cv.All(
     ),
     only_on_variant(supported=[VARIANT_ESP32S3]),
     _check_sizes,
+    _add_metadata,
 )
 
 
