@@ -42,8 +42,9 @@ void TcpListener::accept_(TcpClientLink &link) {
   socklen_t peer_len = sizeof(peer);
   auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {
-    // A reset during the handshake or a signal only affects that connection.
-    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED || errno == EINTR) {
+    // A reset during the handshake or a signal only affects that connection. lwIP reports a connection reset
+    // before it was accepted as ENOTCONN.
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED || errno == ENOTCONN || errno == EINTR) {
       return;
     }
     // Rebuild the listener after the backoff instead of spinning on it.
