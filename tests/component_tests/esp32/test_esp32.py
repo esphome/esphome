@@ -3349,6 +3349,7 @@ def test_execute_from_psram_helper(
         pytest.param({"CONFIG_FOO": "Y"}, True, id="upper_y"),
         pytest.param({"CONFIG_FOO": "n"}, False, id="n"),
         pytest.param({}, None, id="unset"),
+        pytest.param({"CONFIG_FOO": "yes"}, None, id="not_y_or_n"),
     ],
 )
 def test_user_sdkconfig_bool(
