@@ -26,6 +26,8 @@ enum State : uint8_t {
   STATE_STARTING,
   STATE_RUNNING,
   STATE_STOPPING,
+  // Running with nothing left to play
+  STATE_IDLE,
 };
 
 class Speaker {
@@ -58,6 +60,8 @@ class Speaker {
   // while *STOP()* will break directly.
   // When finish() is not implemented on the platform component it should just do a normal stop.
   virtual void finish() { this->stop(); }
+  /// @brief No more audio for now. Speakers that support it go idle once played out; others finish().
+  virtual void drain() { this->finish(); }
 
   // Pauses processing incoming audio. Needs to be implemented specifically per speaker component
   virtual void set_pause_state(bool pause_state) {}
@@ -65,8 +69,10 @@ class Speaker {
 
   virtual bool has_buffered_data() const = 0;
 
-  bool is_running() const { return this->state_ == STATE_RUNNING; }
+  bool is_running() const { return this->state_ == STATE_RUNNING || this->state_ == STATE_IDLE; }
   bool is_stopped() const { return this->state_ == STATE_STOPPED; }
+  /// @brief Running with nothing left to play. Safe from any task; false as soon as play() writes audio.
+  bool is_idle() const { return this->state_ == STATE_IDLE && !this->has_unplayed_audio_(); }
 
   // Volume and mute are independent: changing one never alters the other's stored state. Volume control is
   // handled by the configured audio dac components, every one of them getting the same volume and mute. Individual
@@ -116,6 +122,9 @@ class Speaker {
   }
 
  protected:
+  /// @brief Override when written audio can be in flight where has_buffered_data() does not see it.
+  virtual bool has_unplayed_audio_() const { return this->has_buffered_data(); }
+
   /// @brief Whether the output should be silent: muted, or the volume is effectively zero.
   /// Volume steps from media players can leave a positive value near float epsilon instead of exactly zero.
   bool is_silent_() const { return this->mute_state_ || this->volume_ < SILENT_VOLUME_THRESHOLD; }

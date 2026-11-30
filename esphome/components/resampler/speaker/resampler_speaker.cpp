@@ -185,6 +185,7 @@ void ResamplerSpeaker::loop() {
       }
       break;
     }
+    case speaker::STATE_IDLE:  // Intentional fallthrough
     case speaker::STATE_RUNNING:
       if (this->output_speaker_->is_stopped()) {
         this->enter_stopping_state_();
