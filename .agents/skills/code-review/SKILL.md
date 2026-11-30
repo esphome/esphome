@@ -361,9 +361,9 @@ Public API:
 - Documented members of a component with a global accessor, such as `global_wifi_component->is_connected()`.
 - Python in `esphome/core/` that existing core components use.
 
-A new helper in core or a platform component is new public API, so it goes in its own PR. Before it is added, find
-every existing site doing the same thing and shape the helper for all of them; a follow-up PR on top converts those
-sites.
+A new helper in core or a platform component that other components call is new public API, so it goes in its own
+PR. Before it is added, find every existing site doing the same thing and shape the helper for all of them; a
+follow-up PR on top converts those sites. A helper a component uses only inside itself is not covered.
 
 Not public API, so it can change or go without a deprecation:
 
