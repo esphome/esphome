@@ -394,11 +394,12 @@ bool SX1231::set_mode_(uint8_t mode) {
 }
 
 void SX1231::change_mode_(uint8_t mode) {
+  // Kept while a configure() retry is pending, which applies it once the radio is back
+  this->mode_ = mode;
   if (this->state_ != RadioState::RADIO_STATE_IDLE) {
-    ESP_LOGW(TAG, "Radio unavailable, mode change ignored");
+    ESP_LOGW(TAG, "Radio unavailable, mode set after the next configure");
     return;
   }
-  this->mode_ = mode;
   if (!this->set_mode_(mode)) {
     this->fail_(set_mode_failure());
   }
