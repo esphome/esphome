@@ -193,6 +193,9 @@ detail.
   of `const LogString *`.
 - **Leaf classes** that are not `final`.
 - **Unused helpers, includes and imports** left behind; lint does not catch most of them.
+- **Methods or arguments the PR adds that nothing calls**: ask to drop them, unless the PR description or its docs
+  PR documents them for lambdas; documented features are public API
+  (https://developers.esphome.io/contributing/code/#public-api-and-breaking-changes).
 - **Comments that restate the code** or tell its history: a block comment that walks through the next
   ten lines, a docstring that repeats the signature, a derivation that a one-line note plus a datasheet
   section would cover.
@@ -290,9 +293,6 @@ leave alone.
   on purpose (espnow), so a device that never uses the feature spends no RAM. Check which the component chose.
 - Asking to replace a `set_interval` poll with a `set_timeout` that re-arms itself: the re-armed timeout rebuilds
   its callback and holds an extra scheduler item each time, to save almost no CPU.
-- Asking to drop a method or argument the PR adds only because nothing in the tree calls it, when the PR description
-  or its docs PR documents it for lambdas: documented features are public API
-  (https://developers.esphome.io/contributing/code/#public-api-and-breaking-changes).
 
 ## Python conventions
 
