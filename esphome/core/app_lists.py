@@ -10,7 +10,7 @@ from esphome.cpp_generator import (
     add_define,
     defined_values,
     extern_progmem_table,
-    static_pointer_address,
+    require_static_address,
 )
 
 DOMAIN = "app_lists"
@@ -52,11 +52,10 @@ def _check_not_emitted(what: str) -> AppListsState:
 
 def add_to_list(upper: str, var: MockObj) -> None:
     state = _check_not_emitted(f"{var} was added to the {upper} list")
-    if (address := static_pointer_address(var)) is None:
-        raise EsphomeError(
-            f"{var} must be created with cg.new_Pvariable to be added to the {upper} list; "
-            "entities cannot be added at run time"
-        )
+    address = require_static_address(
+        var,
+        f"to be added to the {upper} list; entities cannot be added at run time",
+    )
     state.lists.setdefault(upper, []).append(address)
 
 
@@ -70,7 +69,6 @@ def _emit_list(upper: str, objs: list[str], count_define: str, reason: str) -> N
         [RawExpression(obj) for obj in objs],
         count_define=count_define,
         reason=reason,
-        message=f"{count_define} must match the {upper} list",
     )
 
 
