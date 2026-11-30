@@ -873,7 +873,7 @@ AsyncWebServerRequest::ArgValue::ArgValue(const AsyncWebServerRequest *request, 
       case ESP_OK:
         return this->buf_;
       case ESP_ERR_HTTPD_RESULT_TRUNC: {
-        // A buffer the query's length always holds the value
+        // httpd reads up to the query's NUL, so a buffer that long always fits
         const size_t size = strlen(query) + 1;
         this->heap_.reset(new char[size]);  // NOLINT(cppcoreguidelines-owning-memory)
         httpd_query_key_value(query, key, this->heap_.get(), size);

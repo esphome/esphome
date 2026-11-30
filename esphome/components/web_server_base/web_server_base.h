@@ -41,6 +41,7 @@ class RequestArg final {
   ESPHOME_ALWAYS_INLINE RequestArg(AsyncWebServerRequest *request, ProgmemStr name) : RequestArg(find(request, name)) {}
 
   bool has_value() const { return this->value_ != nullptr; }
+  /// nullptr when absent, unlike arg()
   const char *c_str() const { return this->value_; }
   /// Stops at a NUL
   size_t size() const { return this->size_; }

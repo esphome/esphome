@@ -188,6 +188,7 @@ class AsyncWebServerRequest {
     ArgValue &operator=(const ArgValue &) = delete;
 
     bool has_value() const { return this->value_ != nullptr; }
+    /// nullptr when absent, unlike arg()
     const char *c_str() const { return this->value_; }
     /// Stops at a decoded NUL
     size_t size() const { return this->size_; }
