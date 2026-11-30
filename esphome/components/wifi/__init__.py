@@ -429,6 +429,27 @@ def _validate_min_auth_mode(value: str) -> str:
     return value
 
 
+_VALIDATE_POWER_SAVE_MODE = cv.enum(WIFI_POWER_SAVE_MODES, upper=True)
+_POWER_SAVE_MODE_DEFAULTS = {
+    Platform.ESP8266: "none",
+    Platform.ESP32: "light",
+    Platform.RP2: "light",
+    Platform.BK72XX: "none",
+    Platform.RTL87XX: "none",
+    Platform.LN882X: "none",
+}
+
+
+def _apply_power_save_mode_default(config: ConfigType) -> ConfigType:
+    """Apply the platform default for power_save_mode, noting whether the user set it."""
+    CORE.data[POWER_SAVE_MODE_SET_KEY] = CONF_POWER_SAVE_MODE in config
+    if CONF_POWER_SAVE_MODE not in config and (
+        default := _POWER_SAVE_MODE_DEFAULTS.get(CORE.target_platform)
+    ):
+        config[CONF_POWER_SAVE_MODE] = _VALIDATE_POWER_SAVE_MODE(default)
+    return config
+
+
 def _apply_min_auth_mode_default(config):
     """Apply platform-specific default for min_auth_mode."""
     if CONF_MIN_AUTH_MODE not in config and (CORE.is_esp8266 or CORE.is_esp32):
@@ -706,15 +727,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_REBOOT_TIMEOUT, default=DEFAULT_REBOOT_TIMEOUT
             ): cv.positive_time_period_milliseconds,
-            cv.SplitDefault(
-                CONF_POWER_SAVE_MODE,
-                esp8266="none",
-                esp32="light",
-                rp2="light",
-                bk72xx="none",
-                rtl87xx="none",
-                ln882x="none",
-            ): cv.enum(WIFI_POWER_SAVE_MODES, upper=True),
+            cv.Optional(CONF_POWER_SAVE_MODE): _VALIDATE_POWER_SAVE_MODE,
             cv.Optional(CONF_FAST_CONNECT, default=False): _fast_connect_schema,
             cv.Optional(CONF_LEASE_CACHE, default=False): _lease_cache_schema,
             cv.Optional(CONF_USE_ADDRESS): cv.string_strict,
@@ -769,6 +782,7 @@ CONFIG_SCHEMA = cv.All(
         hint="With 'networks', put 'hidden' inside the network entry",
     ),
     _apply_min_auth_mode_default,
+    _apply_power_save_mode_default,
     _validate,
     _report_provisioning_credentials,
 )
@@ -980,11 +994,13 @@ async def to_code(config):
         cg.add(var.set_reboot_timeout(reboot_timeout))
     if (power_save_mode := config[CONF_POWER_SAVE_MODE]) != "NONE":
         if reasons := CORE.data.get(POWER_SAVE_OFF_REASONS_KEY):
-            _LOGGER.warning(
-                "power_save_mode %s is not applied: %s",
-                power_save_mode,
-                "; ".join(reasons),
-            )
+            # The platform default is dropped silently; only a mode the user chose warns
+            if CORE.data.get(POWER_SAVE_MODE_SET_KEY):
+                _LOGGER.warning(
+                    "power_save_mode %s is not applied: %s",
+                    power_save_mode,
+                    "; ".join(reasons),
+                )
         else:
             cg.add(var.set_power_save_mode(power_save_mode))
     # From here on force_power_save_off() can no longer take effect
@@ -1181,6 +1197,7 @@ KEEP_SCAN_RESULTS_KEY = "wifi_keep_scan_results"
 RUNTIME_POWER_SAVE_KEY = "wifi_runtime_power_save"
 POWER_SAVE_OFF_REASONS_KEY = "wifi_power_save_off_reasons"
 POWER_SAVE_APPLIED_KEY = "wifi_power_save_applied"
+POWER_SAVE_MODE_SET_KEY = "wifi_power_save_mode_set"
 RUNTIME_ROAMING_SUPPRESSION_KEY = "wifi_runtime_roaming_suppression"
 # Keys for listener counts
 IP_STATE_LISTENERS_KEY = "wifi_ip_state_listeners"
