@@ -12,7 +12,7 @@ const char CHUNK_END[] PROGMEM = "\r\n";
 const char SSE_SEP[] PROGMEM = "\r\ndata: ";
 const char SSE_SUFFIX[] PROGMEM = "\r\n\r\n\r\n";
 const char SSE_STATE_FIELDS[] PROGMEM = "event: state\r\ndata: ";
-static_assert(sizeof("event: state\r\ndata: ") - 1 == SSE_STATE_FIELDS_LEN, "SSE_STATE_FIELDS_LEN");
+static_assert(sizeof(SSE_STATE_FIELDS) - 1 == SSE_STATE_FIELDS_LEN, "SSE_STATE_FIELDS_LEN");
 const char SSE_STATUS[] PROGMEM = "200 OK";
 const char SSE_CONTENT_TYPE[] PROGMEM = "text/event-stream";
 const char SSE_FIRST_CHUNK[] PROGMEM = "2\r\n\r\n\r\n";
