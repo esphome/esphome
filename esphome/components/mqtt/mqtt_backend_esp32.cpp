@@ -4,6 +4,7 @@
 #ifdef USE_ESP32
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -398,24 +399,22 @@ MQTTPublishResult MQTTBackendESP32::publish_result(const char *topic, const char
   ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
   if (!lock.held() || !this->can_publish())
     return MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY;
-  if (esp_mqtt_client_publish(this->handler_.get(), topic, payload, length, qos, retain) == -1)
-    return MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
-  // A direct write went out, so the link is draining again
-  this->queued_publishes_ = 0;
-  return MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
+  return esp_mqtt_client_publish(this->handler_.get(), topic, payload, length, qos, retain) != -1
+             ? MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT
+             : MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
 }
 
 bool MQTTBackendESP32::queue_publish(const char *topic, const char *payload, size_t length, uint8_t qos, bool retain) {
   // Copies into esp-mqtt's outbox without writing the socket; its task sends it once the link drains and drops
-  // it after the outbox expiry if it never does
-  static constexpr uint8_t MAX_QUEUED_PUBLISHES = 8;
-  if (this->queued_publishes_ >= MAX_QUEUED_PUBLISHES)
-    return false;
+  // it after the outbox expiry if it never does. The outbox's total size is capped so a stall cannot fill the heap.
+  static constexpr size_t MAX_OUTBOX_BYTES = 4096;
   ApiTryLock lock(this->handler_.get(), this->api_lock_busy_);
-  if (!lock.held() || esp_mqtt_client_enqueue(this->handler_.get(), topic, payload, length, qos, retain, true) < 0)
+  if (!lock.held())
     return false;
-  this->queued_publishes_++;
-  return true;
+  const auto queued = static_cast<size_t>(esp_mqtt_client_get_outbox_size(this->handler_.get()));
+  if (queued + strlen(topic) + length > MAX_OUTBOX_BYTES)
+    return false;
+  return esp_mqtt_client_enqueue(this->handler_.get(), topic, payload, length, qos, retain, true) >= 0;
 }
 
 bool MQTTBackendESP32::send_subscribe_(const char *topic, uint8_t qos) {
