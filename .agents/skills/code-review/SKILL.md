@@ -170,10 +170,10 @@ detail.
 - **State that copies other state:** a `write_pending_` bool beside a timer (use the return value of
   `cancel_timeout(ID)`), a `has_x_` bool beside `x_` (use `NAN` or a sentinel), an enum that can be worked
   out from stored fields.
-- **Dead guards:** null checks on members codegen always sets, `is_failed()` checks in `loop()`, range
-  checks the schema already enforces, `default:` in a `switch` over every value of an `enum class` the
-  component sets itself (not one cast from bus data), calls that set a member to its default
-  (`set_cs_pin(nullptr)`).
+- **Dead guards:** null checks on members codegen always sets, `is_failed()` checks in `loop()`, range checks the
+  schema already enforces or on values only codegen or the component's own callers pass, `default:` in a `switch`
+  over every value of an `enum class` the component sets itself (not one cast from bus data), calls that set a
+  member to its default (`set_cs_pin(nullptr)`).
 - **Member layout:** field order that leaves padding, `int`/`uint32_t` for values that fit a `uint8_t`,
   an `enum class` without `: uint8_t`, several `bool` members that could share a byte. Each costs RAM per
   instance.
@@ -230,21 +230,6 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 - Flag busy-waits, polled TX loops and flush loops that hold the main loop for tens of milliseconds at
   realistic settings.
 
-**Tests that prove something**
-
-- Ask whether each new test would fail with the change reverted: a recorder that cannot tell one bulk write
-  from several, an assertion that matches both outcomes, a `sleep` instead of a synchronised wait, a flag set
-  directly instead of through `to_code`, a reply indexed before its size is checked.
-- Check that the test YAML or C++ test manifest actually builds the new path: TLS compiled out, a `USE_*`
-  define never set, a header included but never instantiated, a `common.yaml` that enables every option so
-  the default combination is never built.
-- Prefer a standalone entity with its own id to `!extend` or `!remove` in test YAML: they are valid, but CI can no
-  longer group that component's builds with others, which makes them slower.
-- No test-only `friend` or `#ifdef USE_HOST` hooks in production headers, and an `__init__.py` in every new
-  `tests/component_tests/<c>/`.
-- A simulated or loopback run is worth having and catches a lot (state machines, error paths, timing that is hard to
-  force on a board), but once device behaviour changes it adds to a test on a real device rather than replacing it.
-
 **Build combinations and CI**
 
 - Code under one define must not use symbols declared only under another; check each `USE_*` combination
@@ -257,15 +242,12 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 - Validation must reject values the C++ treats as unset (`0xFFFF`), sizes that make the feature useless, and
   options accepted while their parent option is off and then ignored.
 
-**Scope and dependencies**
+**Dependencies**
 
 - A new chip component that duplicates the register map or protocol of an existing one should extend that
   component instead.
 - Pin external libraries to a release or full commit SHA, never a branch. A library both the PlatformIO and the
   ESP-IDF builds use is updated in `platformio.ini` and `esphome/idf_component.yml` together.
-- Compare the PR description and docs PR with the code: a promised warning that is `ESP_LOGV`, an option
-  documented as requiring another that the schema does not enforce, a title left stale after a rework.
-- Ask a contributor making a substantial addition to an existing component to add themselves to `CODEOWNERS`.
 
 ## Do not raise
 
@@ -276,8 +258,6 @@ leave alone.
   entries where a device has a handful, a race that needs a task to stall between two statements.
 - Asking to roll back state after a failed flash or NVS write; a failed write means a full or broken partition, and
   keeping the save queued for the next `sync()` is the contract.
-- Asking for range guards on values only code generation or the component's own callers pass, or that a library
-  rejects at build time.
 - Asking for tests that only repeat a data table, for production code restructured only so the host can test it,
   for host tests of what the host cannot run (NVS, stack size), or for codegen tests of one-line helpers.
 - Asking for robustness that costs RAM per instance for a rare case (RAM is weighed at about eight times flash), or
@@ -324,6 +304,16 @@ leave alone.
   group builds. List-style packages or top-level merge keys block grouping.
 - Config-only checks use the `validate.*.yaml` prefix; compiled checks use
   `test.*.yaml`.
+- Ask whether each new test would fail with the change reverted: a recorder that cannot tell one bulk write
+  from several, an assertion that matches both outcomes, a `sleep` instead of a synchronised wait, a flag set
+  directly instead of through `to_code`, a reply indexed before its size is checked.
+- Check that the test YAML or C++ test manifest actually builds the new path: TLS compiled out, a `USE_*`
+  define never set, a header included but never instantiated, a `common.yaml` that enables every option so
+  the default combination is never built.
+- Prefer a standalone entity with its own id to `!extend` or `!remove` in test YAML: they are valid, but CI can no
+  longer group that component's builds with others, which makes them slower.
+- No test-only `friend` or `#ifdef USE_HOST` hooks in production headers, and an `__init__.py` in every new
+  `tests/component_tests/<c>/`.
 - A change to device behaviour (a driver, a bus, a platform, a fix for a fault
   seen on a device) needs a hardware test report on a head that includes the
   last change to device code. Either form is fine:
@@ -337,7 +327,8 @@ leave alone.
   tools tests by hand. "Compiles and runs on my board" does not show the
   changed path ran; for a fix whose trigger is rare, ask how it can be forced
   (a simulated device, an injected error, an AT command, a pulled wire, or the
-  skill's recipes). If the author has no board, note that the change is
+  skill's recipes); such a simulated run catches a lot but adds to the board
+  test rather than replacing it. If the author has no board, note that the change is
   untested on hardware instead of blocking. Validation, codegen-only and
   documentation changes need no board.
 
@@ -370,4 +361,8 @@ below.
   inline comments short and only where the code is not self-explanatory; do not
   restate what the code says.
 - Verify the PR fills out `.github/PULL_REQUEST_TEMPLATE.md` and adds
-  `CODEOWNERS` entries for a new component.
+  `CODEOWNERS` entries for a new component; a contributor making a substantial
+  addition to an existing component can add themselves too.
+- Compare the description and docs PR with the code: a promised warning that is
+  `ESP_LOGV`, an option documented as requiring another that the schema does not
+  enforce, a title left stale after a rework.
