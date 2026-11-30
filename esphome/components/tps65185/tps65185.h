@@ -17,6 +17,7 @@ enum class PowerState : uint8_t {
   // Power is not requested; the rails may still be discharging for up to 100 ms
   POWER_STATE_OFF,
   POWER_STATE_STARTING,
+  // Checked once at power up; a rail fault while the power stays on is not seen
   POWER_STATE_GOOD,
   // The last power-up failed, or the chip did not answer at setup; cleared by the next request_power(true)
   POWER_STATE_FAILED,
