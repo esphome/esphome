@@ -76,8 +76,7 @@ void TeleInfo::update() {
 void TeleInfo::loop() {
   switch (state_) {
     case STATE_OFF:
-      /* The meter keeps sending: drop chars until the next update so the UART buffer does not overflow.
-       * Read only the chars already there, so the loop returns even when more arrive while it reads. */
+      /* Drop what the meter sends between updates; only what is there now, so a fast stream cannot stall loop() */
       this->read_available([](uint8_t) {});
       break;
     case STATE_ON:

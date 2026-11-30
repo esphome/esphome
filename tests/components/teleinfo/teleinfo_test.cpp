@@ -77,36 +77,33 @@ class TeleInfoTest : public ::testing::Test {
 };
 }  // namespace
 
-// The meter sends without pause. A frame that arrives between two updates is old by the next update,
-// so it is dropped and the update publishes the frame that starts after it.
-TEST_F(TeleInfoTest, DropsFrameSentBetweenUpdates) {
-  this->uart_.push_rx(FRAME_500_VA);
-  this->teleinfo_.loop();  // Before the update: drops the frame.
+// What arrives before update() is old by then, whether a whole frame or the start of one that update() cuts:
+// the update publishes the frame after it.
+struct IdleDropCase {
+  const char *before_update;
+  const char *after_update;
+};
+
+class TeleInfoIdleDrop : public TeleInfoTest, public ::testing::WithParamInterface<IdleDropCase> {};
+
+TEST_P(TeleInfoIdleDrop, PublishesTheFrameAfterTheUpdate) {
+  this->uart_.push_rx(GetParam().before_update);
+  this->teleinfo_.loop();  // Idle: drops it
 
   this->teleinfo_.update();
+  this->uart_.push_rx(GetParam().after_update);
   this->uart_.push_rx(FRAME_750_VA);
-  this->teleinfo_.loop();  // Finds the start byte 0x02.
-  this->teleinfo_.loop();  // Reads up to the end byte 0x03.
-  this->teleinfo_.loop();  // Decodes the frame and publishes PAPP.
+  this->teleinfo_.loop();  // Finds the start byte 0x02 of FRAME_750_VA
+  this->teleinfo_.loop();  // Reads up to the end byte 0x03
+  this->teleinfo_.loop();  // Decodes and publishes PAPP
 
   EXPECT_THAT(this->listener_.values, ::testing::ElementsAre("00750"));
 }
 
-// update() can come in the middle of a frame. The idle hub has already dropped the start of that frame,
-// so the update drops the rest of it as well and publishes the frame that starts after it.
-TEST_F(TeleInfoTest, DropsRestOfFrameCutByUpdate) {
-  this->uart_.push_rx("\x02\nPAPP ");  // The first 7 of the 16 bytes of FRAME_500_VA, from the start byte 0x02.
-  this->teleinfo_.loop();              // Before the update: drops them.
-
-  this->teleinfo_.update();
-  this->uart_.push_rx("00500 &\r\x03");  // The other 9 bytes: the value, its checksum and the end byte 0x03.
-  this->uart_.push_rx(FRAME_750_VA);
-  this->teleinfo_.loop();  // Drops those 9 bytes and finds the start byte 0x02 of FRAME_750_VA.
-  this->teleinfo_.loop();  // Reads up to the end byte 0x03.
-  this->teleinfo_.loop();  // Decodes the frame and publishes PAPP.
-
-  EXPECT_THAT(this->listener_.values, ::testing::ElementsAre("00750"));
-}
+INSTANTIATE_TEST_SUITE_P(WholeOrCutFrame, TeleInfoIdleDrop,
+                         ::testing::Values(IdleDropCase{FRAME_500_VA, ""},
+                                           // FRAME_500_VA split where update() comes
+                                           IdleDropCase{"\x02\nPAPP ", "00500 &\r\x03"}));
 
 // Bytes can come in as fast as the idle hub drops them. The hub drops only the bytes that were there when
 // the loop started, so the loop returns, and the bytes that came in meanwhile wait for the next loop.
