@@ -208,9 +208,12 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 
 **Re-entry and state**
 
-- Commit every state change before logging, publishing or firing a callback: a `logger.on_message`,
-  `on_value` or trigger automation runs synchronously and can call back into the component, losing the outer
-  request or reading a vector that was reallocated. This is the most common accepted finding.
+- Finish changing the component's state before it logs, publishes or fires a callback. Each of these can run a user
+  automation on the spot (`logger.on_message`, `on_value`, a trigger), and that automation can call back into the
+  same component and find it half-updated. For example, freeing a service and only then calling `set_state_()`,
+  which logs, lets a `stop()` from the log listener see an active state with no service. Other forms: the nested
+  call's request is overwritten when the outer one carries on, or a reference into a vector dangles because the
+  nested call grew it. This is the most common accepted finding.
 - Use `esphome::Mutex`, not `std::mutex`, and `std::atomic<uint8_t>`, not `std::atomic<bool>` (an
   out-of-line call on Xtensa), for state shared with another task.
 
