@@ -10,12 +10,7 @@
 
 #ifdef USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG
 #include <driver/usb_serial_jtag.h>
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 3, 0)
-#include <esp_vfs_dev.h>
-#include <esp_vfs_usb_serial_jtag.h>
-#else
 #include <driver/usb_serial_jtag_vfs.h>
-#endif
 #endif
 // The logger accepts USB_CDC on targets without USB OTG (C3, C6, H2, ...), where IDF has no CDC console
 #if defined(USE_LOGGER_CONSOLE) && defined(USE_LOGGER_UART_SELECTION_USB_CDC) && defined(CONFIG_ESP_CONSOLE_USB_CDC)
@@ -66,17 +61,10 @@ void write_usb_serial_jtag_line(const char *msg, size_t len) {
 static bool init_usb_serial_jtag() {
   setvbuf(stdin, NULL, _IONBF, 0);  // Disable buffering on stdin
 
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 3, 0)
-  // Minicom, screen, idf_monitor send CR when ENTER key is pressed
-  esp_vfs_dev_usb_serial_jtag_set_rx_line_endings(ESP_LINE_ENDINGS_CR);
-  // Move the caret to the beginning of the next line on '\n'
-  esp_vfs_dev_usb_serial_jtag_set_tx_line_endings(ESP_LINE_ENDINGS_CRLF);
-#else
   // Minicom, screen, idf_monitor send CR when ENTER key is pressed
   usb_serial_jtag_vfs_set_rx_line_endings(ESP_LINE_ENDINGS_CR);
   // Move the caret to the beginning of the next line on '\n'
   usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_CRLF);
-#endif
 
   // Enable non-blocking mode on stdin and stdout
   fcntl(fileno(stdout), F_SETFL, 0);
@@ -100,11 +88,7 @@ static bool init_usb_serial_jtag() {
   }
 
   // Tell vfs to use usb-serial-jtag driver
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 3, 0)
-  esp_vfs_usb_serial_jtag_use_driver();
-#else
   usb_serial_jtag_vfs_use_driver();
-#endif
   return true;
 }
 #endif
@@ -223,9 +207,13 @@ void log_crash_to_client() {
 }  // namespace esphome::logger
 
 // The version guard keeps builds that define USE_ESP32_LOG_V2 unconditionally (static analysis) off
-// IDF private headers that only 6.1 has
+// IDF log headers that only 6.1 and later have
 #if defined(USE_ESP32_LOG_V2) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 2, 0)
+#include <esp_log_message.h>
+#else
 #include <esp_private/log_message.h>
+#endif
 #include <esp_log_write.h>
 #include <esp_rom_sys.h>
 
