@@ -902,14 +902,13 @@ def execute_from_psram() -> bool:
 
 
 def user_sdkconfig_bool(name: str) -> bool | None:
-    """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, None if unset.
+    """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, in any case.
 
+    None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
     For final validation only, as it reads the full config.
     """
     options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
-    if (value := options.get(name)) is None:
-        return None
-    return value.lower() == "y"
+    return {"y": True, "n": False}.get(options.get(name, "").lower())
 
 
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
