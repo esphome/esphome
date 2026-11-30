@@ -18,10 +18,8 @@ namespace esphome::genibus_ble {
 
 namespace espbt = esphome::esp32_ble_tracker;
 
-/// A GENIbus master over Bluetooth LE, as spoken by the Grundfos ALPHA pumps and the Grundfos GO app.
-/// The link counts as connected only once notifications of the GENI characteristic are enabled, the connection is
-/// encrypted and the link has settled.
-/// Whether the pump is seen at all is left to ble_client: it scans quietly and connects when it sees it.
+/// A GENIbus master over Bluetooth LE, as the Grundfos ALPHA pumps and the Grundfos GO app speak it. The link is
+/// connected once notifications are on, the connection is encrypted and the link has settled.
 class GenibusBLE final : public genibus::GenibusBus, public ble_client::BLEClientNode {
  public:
   void dump_config() override;
@@ -33,8 +31,8 @@ class GenibusBLE final : public genibus::GenibusBus, public ble_client::BLEClien
   bool is_connected() const override;
 
  protected:
-  static constexpr uint32_t SETTLE_TIMEOUT_ID = 0;
-  static constexpr uint32_t SETUP_TIMEOUT_ID = 1;
+  static constexpr uint32_t SETTLE_TIMEOUT_ID = TRANSPORT_TIMEOUT_ID;
+  static constexpr uint32_t SETUP_TIMEOUT_ID = TRANSPORT_TIMEOUT_ID + 1;
 
   bool write_frame(std::span<const uint8_t> frame) override;
   bool node_connected_() const {

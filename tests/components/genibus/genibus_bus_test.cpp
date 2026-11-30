@@ -43,6 +43,7 @@ class TestBus : public GenibusBus {
     this->connected = false;
     this->connection_lost_();
   }
+  void fail_queued_write() { this->write_failed_(); }
   void establish_connection() {
     this->connected = true;
     this->connection_established_();
@@ -71,6 +72,7 @@ class TestDevice : public GenibusDevice {
   void update() override {}
   void on_response(const GenibusResponse &response) override {
     this->responses.push_back({response.error, Bytes(response.apdus.begin(), response.apdus.end())});
+    this->busy_in_response = this->parent_->is_busy(this);
     if (this->send_next) {
       this->send_next = false;
       this->sent_from_response = this->parent_->send(this, GET_POWER);
@@ -90,6 +92,7 @@ class TestDevice : public GenibusDevice {
   std::vector<Received> responses;
   int connects{0};
   int disconnects{0};
+  bool busy_in_response{false};
   bool send_next{false};
   bool sent_from_response{false};
   bool send_on_connect{false};
@@ -531,6 +534,31 @@ TEST_F(GenibusBusTest, RefusesBadRequests) {
   EXPECT_FALSE(this->bus_.is_busy(&stranger));
   this->run_();
   EXPECT_TRUE(this->bus_.written.empty());
+}
+
+TEST_F(GenibusBusTest, BusyWhileAnswerIsHandled) {
+  this->bus_.send(&this->pump_, GET_FLOW_HEAD);
+  this->run_();
+  this->receive_(REPLY_FLOW_HEAD);
+  ASSERT_EQ(this->pump_.responses.size(), 1u);
+  EXPECT_TRUE(this->pump_.busy_in_response);  // an update() run from the answer must not send in between
+  EXPECT_FALSE(this->bus_.is_busy(&this->pump_));
+}
+
+TEST_F(GenibusBusTest, QueuedWriteFailureEndsTransaction) {
+  this->bus_.send(&this->pump_, GET_FLOW_HEAD);
+  this->run_();
+  this->bus_.fail_queued_write();
+  ASSERT_EQ(this->pump_.responses.size(), 1u);
+  EXPECT_EQ(this->pump_.responses[0].error, GenibusError::GENIBUS_ERROR_WRITE_FAILED);
+  EXPECT_TRUE(this->bus_.status_has_warning());
+  this->bus_.fail_queued_write();  // a second failed piece of the same frame ends nothing more
+  EXPECT_EQ(this->pump_.responses.size(), 1u);
+  ASSERT_TRUE(this->bus_.send(&this->pump_, GET_POWER));
+  this->run_(QUIET_MS - 1);
+  EXPECT_EQ(this->bus_.written.size(), 1u);  // the pump may have got part of the frame
+  this->run_(1);
+  EXPECT_EQ(this->bus_.written.size(), 2u);
 }
 
 }  // namespace esphome::genibus::testing

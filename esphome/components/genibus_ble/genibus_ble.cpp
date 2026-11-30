@@ -18,7 +18,7 @@ static const espbt::ESPBTUUID GENI_CHARACTERISTIC_UUID = espbt::ESPBTUUID::from_
 static constexpr size_t CHUNK_SIZE = 20;
 // How long the link settles after notifications are on before the first request
 static constexpr uint32_t SETTLE_MS = 500;
-// How long the link may take from the service discovery until it is up: notifications, encryption and settling
+// How long the link may take from the connection until it is up: discovery, notifications, encryption, settling
 static constexpr uint32_t SETUP_TIMEOUT_MS = 10000;
 
 void GenibusBLE::dump_config() {
@@ -29,18 +29,27 @@ void GenibusBLE::dump_config() {
 void GenibusBLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                      esp_ble_gattc_cb_param_t *param) {
   switch (event) {
-    case ESP_GATTC_CONNECT_EVT: {
+    case ESP_GATTC_OPEN_EVT:
+      // Also sent for an open on a link that is already up, which sends no CONNECT
+      if (!this->node_connected_())
+        break;
       // Start clean even if the last connection ended without CLOSE or got stuck in its setup
       this->link_down_();
+      this->set_timeout(SETUP_TIMEOUT_ID, SETUP_TIMEOUT_MS, [this]() {
+        if (this->node_connected_()) {
+          this->link_fault_(LOG_STR("Connection setup timed out"));
+        } else {
+          this->link_down_();
+        }
+      });
       // The pump answers only on an encrypted link
-      esp_err_t err = this->parent_->pair();
-      if (err != ESP_OK) {
-        ESP_LOGD(TAG, "[%s] Starting encryption failed: %s", this->parent_->address_str(), esp_err_to_name(err));
+      if (this->parent_->pair() != ESP_OK)
         this->link_fault_(LOG_STR("Starting encryption failed"));
-      }
       break;
-    }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
+      // A link that is already being closed, for example after a failed pairing
+      if (!this->node_connected_())
+        break;
       auto *chr = this->parent_->get_characteristic(GENI_SERVICE_UUID, GENI_CHARACTERISTIC_UUID);
       if (chr == nullptr) {
         this->link_fault_(LOG_STR("No GENI characteristic"));
@@ -53,21 +62,12 @@ void GenibusBLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
         break;
       }
       this->link_.set_handles(chr->handle, descr->handle);
-      if (this->parent_->register_for_notify(chr->handle) != ESP_OK) {
+      if (this->parent_->register_for_notify(chr->handle) != ESP_OK)
         this->link_fault_(LOG_STR("Notify registration failed"));
-        break;
-      }
-      this->set_timeout(SETUP_TIMEOUT_ID, SETUP_TIMEOUT_MS, [this]() {
-        if (this->node_connected_()) {
-          this->link_fault_(LOG_STR("Connection setup timed out"));
-        } else {
-          this->link_down_();
-        }
-      });
       break;
     }
-    case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
-      if (!this->link_.is_ours(param->reg_for_notify.handle))
+    case ESP_GATTC_REG_FOR_NOTIFY_EVT:
+      if (!this->node_connected_() || !this->link_.is_ours(param->reg_for_notify.handle))
         break;
       if (param->reg_for_notify.status != ESP_GATT_OK) {
         this->link_fault_(LOG_STR("Notify registration failed"));
@@ -76,8 +76,7 @@ void GenibusBLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
       // BLEClientBase has just requested the descriptor write in this event, using the GATT cache
       this->node_state = espbt::ClientState::ESTABLISHED;
       break;
-    }
-    case ESP_GATTC_WRITE_DESCR_EVT: {
+    case ESP_GATTC_WRITE_DESCR_EVT:
       if (param->write.conn_id != this->parent_->get_conn_id() || !this->link_.is_our_descriptor(param->write.handle))
         break;
       // Only the pump's write response tells that notifications are on
@@ -85,9 +84,8 @@ void GenibusBLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
         this->link_fault_(LOG_STR("Enabling notifications failed"));
         break;
       }
-      // The pump drops requests sent soon after notifications are on. Measured on an ALPHA3 from a Mac, 10
-      // connections each: with waits of 0, 100 and 200 ms 4 to 5 lost a request, with 300 and 500 ms none.
-      // Wait without blocking; a disconnect cancels the wait.
+      // The pump drops requests sent soon after notifications are on: on an ALPHA3, 10 connections each lost
+      // 4 to 5 requests with waits of 0 to 200 ms and none with 300 and 500 ms. A disconnect cancels the wait.
       if (this->link_.settle()) {
         this->set_timeout(SETTLE_TIMEOUT_ID, SETTLE_MS, [this]() {
           if (this->link_.settled())
@@ -95,12 +93,16 @@ void GenibusBLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
         });
       }
       break;
-    }
-    case ESP_GATTC_NOTIFY_EVT: {
+    case ESP_GATTC_WRITE_CHAR_EVT:
+      // A queued write that failed
+      if (param->write.status != ESP_GATT_OK && param->write.conn_id == this->parent_->get_conn_id() &&
+          this->link_.is_ours(param->write.handle))
+        this->write_failed_();
+      break;
+    case ESP_GATTC_NOTIFY_EVT:
       if (this->link_.accepts(param->notify.handle))
         this->receive_bytes({param->notify.value, param->notify.value_len});
       break;
-    }
     // A passive disconnect sends DISCONNECT, then CLOSE; an active one may send only CLOSE
     case ESP_GATTC_DISCONNECT_EVT:
     case ESP_GATTC_CLOSE_EVT:
@@ -123,9 +125,8 @@ void GenibusBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_
   const auto state = this->parent_->state();
   if (state != espbt::ClientState::CONNECTED && state != espbt::ClientState::ESTABLISHED)
     return;
-  // esp32_ble_client logs every failure with its reason. Without encryption the pump does not answer, so free its
-  // only connection. The docs explain how to pair. They must not tell users to hold the Connect button: holding it
-  // for 2 s changes the control mode of an ALPHA3 (installation and operating instructions 99392378, section 7.10).
+  // esp32_ble_client logs the reason. Without encryption the pump does not answer, so free its only connection. The
+  // docs must not tell users to hold the Connect button: 2 s change the control mode of an ALPHA3 (manual, 7.10).
   this->link_fault_(LOG_STR("Pairing failed"));
 }
 

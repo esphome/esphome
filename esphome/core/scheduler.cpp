@@ -9,10 +9,31 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#if defined(USE_RP2) && (defined(USE_WIFI) || defined(USE_ETHERNET))
+#include <hardware/sync.h>
+#endif
 
 namespace esphome {
 
 ESPHOME_LOG_TAG(TAG, "scheduler");
+#ifdef ESPHOME_DEBUG_SCHEDULER
+const char *const SCHEDULER_LOG_TAG = TAG;
+#endif
+
+#if defined(USE_RP2) && (defined(USE_WIFI) || defined(USE_ETHERNET))
+// lwIP callbacks add and cancel items from a low-priority IRQ on RP2, where lock_ is an empty Mutex: hold interrupts
+// off instead. Not the lwIP lock: each release re-arms arduino-pico's 20 ms Ethernet poll, starving reception.
+class SchedulerLockGuard {
+ public:
+  explicit SchedulerLockGuard(Mutex & /*mutex*/) : state_(save_and_disable_interrupts()) {}
+  ~SchedulerLockGuard() { restore_interrupts(this->state_); }
+
+ private:
+  uint32_t state_;
+};
+#else
+using SchedulerLockGuard = LockGuard;
+#endif
 
 // Maximum number of logically deleted (cancelled) items before forcing cleanup.
 // Empirically chosen to balance cleanup overhead against tombstone accumulation in items_.
@@ -114,13 +135,15 @@ uint32_t Scheduler::calculate_interval_offset_(uint32_t delay) {
 // name_type determines storage type: STATIC_STRING uses static_name, others use hash_or_id
 void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type type, NameType name_type,
                                       const char *static_name, uint32_t hash_or_id, uint32_t delay,
-                                      std::function<void()> &&func, bool skip_cancel, const LogString *source) {
+                                      SchedulerCallback &&func, bool skip_cancel, const LogString *source) {
   if (delay == SCHEDULER_DONT_RUN) {
     // Still need to cancel existing timer if we have a name/id
     if (!skip_cancel) {
-      LockGuard guard{this->lock_};
+      SchedulerLockGuard guard{this->lock_};
       this->cancel_item_locked_(component, name_type, static_name, hash_or_id, type, /* find_first= */ true);
     }
+    // Freed after the cancel, so a capture's destructor that reschedules this key is not cancelled
+    func.release_();
     return;
   }
 
@@ -140,7 +163,7 @@ void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type 
   uint32_t offset = 0;
   // Take lock early to protect scheduler_item_pool_head_ access
   {
-    LockGuard guard{this->lock_};
+    SchedulerLockGuard guard{this->lock_};
 
     // Create and populate the scheduler item
     SchedulerItem *item = this->get_item_from_pool_locked_();
@@ -152,13 +175,7 @@ void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type 
     }
     item->set_name(name_type, static_name, hash_or_id);
     item->type = type;
-    // Use destroy + placement-new instead of move-assignment.
-    // GCC's std::function::operator=(function&&) does a full swap dance even when the
-    // target is empty. Since recycled/new items always have an empty callback, we can
-    // destroy the empty one (no-op) and move-construct directly, saving ~40 bytes of
-    // swap/destructor code on Xtensa.
-    item->callback.~function();
-    new (&item->callback) std::function<void()>(std::move(func));
+    item->callback.take_(func);
     // Reset remove flag - recycled items may have been cancelled (remove=true) in previous use
     this->set_item_removed_(item, false);
 
@@ -222,13 +239,12 @@ void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type 
     wake_scheduler_threadsafe();
 }
 
-void HOT Scheduler::set_timeout(Component *component, const char *name, uint32_t timeout,
-                                std::function<void()> &&func) {
+void HOT Scheduler::set_timeout(Component *component, const char *name, uint32_t timeout, SchedulerCallback &&func) {
   this->set_timer_common_(component, SchedulerItem::TIMEOUT, NameType::STATIC_STRING, name, 0, timeout,
                           std::move(func));
 }
 
-void HOT Scheduler::set_timeout(Component *component, uint32_t id, uint32_t timeout, std::function<void()> &&func) {
+void HOT Scheduler::set_timeout(Component *component, uint32_t id, uint32_t timeout, SchedulerCallback &&func) {
   this->set_timer_common_(component, SchedulerItem::TIMEOUT, NameType::NUMERIC_ID, nullptr, id, timeout,
                           std::move(func));
 }
@@ -238,12 +254,11 @@ bool HOT Scheduler::cancel_timeout(Component *component, const char *name) {
 bool HOT Scheduler::cancel_timeout(Component *component, uint32_t id) {
   return this->cancel_item_(component, NameType::NUMERIC_ID, nullptr, id, SchedulerItem::TIMEOUT);
 }
-void HOT Scheduler::set_interval(Component *component, const char *name, uint32_t interval,
-                                 std::function<void()> &&func) {
+void HOT Scheduler::set_interval(Component *component, const char *name, uint32_t interval, SchedulerCallback &&func) {
   this->set_timer_common_(component, SchedulerItem::INTERVAL, NameType::STATIC_STRING, name, 0, interval,
                           std::move(func));
 }
-void HOT Scheduler::set_interval(Component *component, uint32_t id, uint32_t interval, std::function<void()> &&func) {
+void HOT Scheduler::set_interval(Component *component, uint32_t id, uint32_t interval, SchedulerCallback &&func) {
   this->set_timer_common_(component, SchedulerItem::INTERVAL, NameType::NUMERIC_ID, nullptr, id, interval,
                           std::move(func));
 }
@@ -258,11 +273,11 @@ bool HOT Scheduler::cancel_interval(Component *component, uint32_t id) {
 // passed through the existing static_name pointer slot. Matching is by raw pointer equality
 // (see matches_item_locked_'s SELF_POINTER branch). No Component pointer is stored, so
 // is_failed() skip and component-based log attribution don't apply.
-void HOT Scheduler::set_timeout(const void *self, uint32_t timeout, std::function<void()> &&func) {
+void HOT Scheduler::set_timeout(const void *self, uint32_t timeout, SchedulerCallback &&func) {
   this->set_timer_common_(nullptr, SchedulerItem::TIMEOUT, NameType::SELF_POINTER, static_cast<const char *>(self), 0,
                           timeout, std::move(func));
 }
-void HOT Scheduler::set_interval(const void *self, uint32_t interval, std::function<void()> &&func) {
+void HOT Scheduler::set_interval(const void *self, uint32_t interval, SchedulerCallback &&func) {
   this->set_timer_common_(nullptr, SchedulerItem::INTERVAL, NameType::SELF_POINTER, static_cast<const char *>(self), 0,
                           interval, std::move(func));
 }
@@ -317,7 +332,7 @@ void Scheduler::full_cleanup_removed_items_() {
   // 2. Other threads must see either the old state or the new state, not intermediate states
   // 3. The operation is already expensive (O(n)), so lock overhead is negligible
   // 4. No operations inside can block or take other locks, so no deadlock risk
-  LockGuard guard{this->lock_};
+  SchedulerLockGuard guard{this->lock_};
 
   // Compact in-place: move valid items forward, recycle removed ones
   size_t write = 0;
@@ -440,7 +455,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
     while (!this->items_.empty()) {
       SchedulerItem *item;
       {
-        LockGuard guard{this->lock_};
+        SchedulerLockGuard guard{this->lock_};
         item = this->pop_raw_locked_();
       }
 
@@ -457,7 +472,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
     ESP_LOGD(TAG, "\n");
 
     {
-      LockGuard guard{this->lock_};
+      SchedulerLockGuard guard{this->lock_};
       this->items_ = std::move(old_items);
       // Rebuild heap after moving items back
       std::make_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
@@ -494,7 +509,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 #ifdef ESPHOME_THREAD_MULTI_NO_ATOMICS
     // Multi-threaded platforms without atomics: must take lock to safely read remove flag
     {
-      LockGuard guard{this->lock_};
+      SchedulerLockGuard guard{this->lock_};
       if (is_item_removed_locked_(item)) {
         this->recycle_item_main_loop_(this->pop_raw_locked_());
         this->to_remove_decrement_locked_();
@@ -504,7 +519,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 #else
     // Single-threaded or multi-threaded with atomics: can check without lock
     if (is_item_removed_(item)) {
-      LockGuard guard{this->lock_};
+      SchedulerLockGuard guard{this->lock_};
       this->recycle_item_main_loop_(this->pop_raw_locked_());
       this->to_remove_decrement_locked_();
       continue;
@@ -513,7 +528,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 
     // Don't run on failed components (is_item_failed_ exempts SELF_POINTER delays).
     if (this->is_item_failed_(item)) {
-      LockGuard guard{this->lock_};
+      SchedulerLockGuard guard{this->lock_};
       this->recycle_item_main_loop_(this->pop_raw_locked_());
       continue;
     }
@@ -533,7 +548,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
     //  - timeouts/intervals get cancelled
     now = this->execute_item_(item, now);
 
-    LockGuard guard{this->lock_};
+    SchedulerLockGuard guard{this->lock_};
 
     // Only pop after function call, this ensures we were reachable
     // during the function call and know if we were cancelled.
@@ -583,7 +598,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
   //   every item has been returned to a container (items_, to_add_, or pool).
   // Lock needed to get a consistent snapshot of all containers.
   {
-    LockGuard guard{this->lock_};
+    SchedulerLockGuard guard{this->lock_};
     this->debug_verify_no_leak_();
   }
 #endif
@@ -592,7 +607,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
   return now;
 }
 void HOT Scheduler::process_to_add_slow_path_() {
-  LockGuard guard{this->lock_};
+  SchedulerLockGuard guard{this->lock_};
   for (auto *&it : this->to_add_) {
     if (is_item_removed_locked_(it)) {
       // Recycle cancelled items
@@ -616,7 +631,7 @@ bool HOT Scheduler::cleanup_slow_path_() {
   // 4. We need a consistent view of items_ and to_remove_ throughout the operation
   // Without the lock, we could access items_ while another thread is reading it,
   // leading to race conditions
-  LockGuard guard{this->lock_};
+  SchedulerLockGuard guard{this->lock_};
   while (!this->items_.empty()) {
     SchedulerItem *item = this->items_[0];
     if (!this->is_item_removed_locked_(item))
@@ -651,7 +666,7 @@ uint32_t HOT Scheduler::execute_item_(SchedulerItem *item, uint32_t now) {
   }
   // Guard publishes the item's identity + dispatch time, then times the callback.
   LoopBlockingGuard guard{component, source, now};
-  item->callback();
+  item->callback.run_();
   uint32_t end = guard.finish();
   // Feed the watchdog after each scheduled item (both main heap and defer
   // queue paths go through here). A run of back-to-back callbacks cannot
@@ -664,7 +679,7 @@ uint32_t HOT Scheduler::execute_item_(SchedulerItem *item, uint32_t now) {
 // Common implementation for cancel operations - handles locking
 bool HOT Scheduler::cancel_item_(Component *component, NameType name_type, const char *static_name, uint32_t hash_or_id,
                                  SchedulerItem::Type type) {
-  LockGuard guard{this->lock_};
+  SchedulerLockGuard guard{this->lock_};
   // Public cancel path uses default find_first=false to cancel ALL matches because
   // DelayAction parallel mode (skip_cancel=true) can create multiple items with the same key.
   return this->cancel_item_locked_(component, name_type, static_name, hash_or_id, type);
@@ -738,13 +753,14 @@ void Scheduler::recycle_item_main_loop_(SchedulerItem *item) {
   if (item == nullptr)
     return;
 
-  item->callback = nullptr;  // release captured resources
+  // Free and log before pooling, so nothing they run can be handed this item while a cleanup still lists it
+  item->callback.release_();
+#ifdef ESPHOME_DEBUG_SCHEDULER
+  ESP_LOGD(TAG, "Recycled item to pool (pool size now: %zu)", this->scheduler_item_pool_size_ + 1);
+#endif
   item->next_free = this->scheduler_item_pool_head_;
   this->scheduler_item_pool_head_ = item;
   this->scheduler_item_pool_size_++;
-#ifdef ESPHOME_DEBUG_SCHEDULER
-  ESP_LOGD(TAG, "Recycled item to pool (pool size now: %zu)", this->scheduler_item_pool_size_);
-#endif
 }
 
 // Shrink a SchedulerItem* vector's capacity to its current size.
@@ -766,7 +782,7 @@ void __attribute__((noinline)) Scheduler::shrink_scheduler_vector_(std::vector<S
 }
 
 void Scheduler::trim_freelist() {
-  LockGuard guard{this->lock_};
+  SchedulerLockGuard guard{this->lock_};
   SchedulerItem *item = this->scheduler_item_pool_head_;
   size_t freed = 0;
   while (item != nullptr) {
@@ -841,6 +857,11 @@ Scheduler::SchedulerItem *Scheduler::get_item_from_pool_locked_() {
 }
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
+void SchedulerCallback::report_dropped() {
+  ESP_LOGE(TAG, "SchedulerCallback dropped before reaching the scheduler");
+  ESPHOME_ABORT_WITH_REASON("SchedulerCallback dropped before reaching the scheduler");
+}
+
 bool Scheduler::debug_verify_no_leak_() const {
   // Invariant: every live SchedulerItem must be in exactly one container.
   // debug_live_items_ tracks allocations minus deletions.

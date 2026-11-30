@@ -13,7 +13,6 @@ ESPHOME_LOG_TAG(TAG, "genibus");
 
 static constexpr size_t MAX_LOG_BYTES = 64;
 
-// GenibusError, in order
 PROGMEM_STRING_TABLE(GenibusErrorStrings, "none", "no answer", "CRC error", "malformed answer", "write failed",
                      "disconnected");
 
@@ -48,7 +47,7 @@ bool GenibusBus::send(GenibusDevice *device, std::span<const uint8_t> apdus) {
 }
 
 bool GenibusBus::is_busy(const GenibusDevice *device) const {
-  if (this->active_ == device)
+  if (this->active_ == device || this->delivering_ == device)
     return true;
   for (const auto &pending : this->pending_) {
     if (pending.device == device)
@@ -96,6 +95,7 @@ void GenibusBus::transmit_next_() {
     this->active_ = pending.device;
     this->active_address_ = pending.device->get_address();
     this->sent_at_ = App.get_loop_component_start_time();
+    this->wake_after_(RESPONSE_TIMEOUT_MS);
     this->rx_.reset();
     ESP_LOGV_HEX(TAG, frame.data(), size, MAX_LOG_BYTES, "TX %s");
     // build_request() cannot fail here: send() limits the request to MAX_REQUEST_SIZE
@@ -127,8 +127,7 @@ void GenibusBus::handle_frame_() {
     this->finish_(GenibusError::GENIBUS_ERROR_CRC);
     return;
   }
-  // Another node's traffic on a shared bus, or our own echo. Exact addresses: a request to the broadcast or
-  // connection request address would never match.
+  // Another node's traffic on a shared bus, or our own echo
   if (frame[0] != START_REPLY || frame[2] != this->master_address_ || frame[3] != this->active_address_)
     return;
   ApduReader reader(this->rx_.apdus());
@@ -144,15 +143,16 @@ void GenibusBus::handle_frame_() {
 
 void GenibusBus::finish_(GenibusError error, std::span<const uint8_t> apdus) {
   GenibusDevice *device = this->active_;
-  this->active_ = nullptr;
   this->enable_loop();
-  // A lost connection is the transport's to report
+  this->cancel_timeout(WAKE_TIMEOUT_ID);
+  // A lost connection is the transport's to report. The device stays busy until its answer is handled.
   if (error != GenibusError::GENIBUS_ERROR_DISCONNECTED) {
     const bool ok = error == GenibusError::GENIBUS_ERROR_NONE;
     // After a timeout, a corrupt reply or a frame that went out only in part, the device may still be sending
     if (!ok) {
       this->quiet_ = true;
       this->quiet_since_ = App.get_loop_component_start_time();
+      this->wake_after_(QUIET_MS);
     }
     const LogString *text = GenibusErrorStrings::get_log_str(static_cast<uint8_t>(error), 0);
     this->status_comm_result(ok, text);
@@ -160,8 +160,22 @@ void GenibusBus::finish_(GenibusError error, std::span<const uint8_t> apdus) {
       ESP_LOGD(TAG, "Request to 0x%02X: %s", this->active_address_, LOG_STR_ARG(text));
     }
   }
-  if (device != nullptr)
-    device->on_response({error, apdus});
+  if (device == nullptr || this->active_ != device)  // a disconnect while logging ended it
+    return;
+  this->active_ = nullptr;
+  this->delivering_ = device;
+  device->on_response({error, apdus});
+  this->delivering_ = nullptr;
+}
+
+void GenibusBus::write_failed_() {
+  if (this->active_ != nullptr)
+    this->finish_(GenibusError::GENIBUS_ERROR_WRITE_FAILED);
+}
+
+void GenibusBus::wake_after_(uint32_t ms) {
+  // Under a long loop_interval the loop alone would see the deadline late
+  this->set_timeout(WAKE_TIMEOUT_ID, ms, []() { App.wake_loop_threadsafe(); });
 }
 
 void GenibusBus::connection_lost_() {
