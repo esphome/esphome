@@ -12,6 +12,7 @@ from esphome.components.esp_ldo import DOMAIN as ESP_LDO_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CHANNEL,
+    CONF_FRAMEWORK,
     CONF_FREQUENCY,
     CONF_I2C_ID,
     CONF_ID,
@@ -19,11 +20,12 @@ from esphome.const import (
     CONF_RESET_PIN,
     CONF_RESOLUTION,
     CONF_SENSOR,
+    KEY_ESP32,
     Framework,
 )
 from esphome.core import CORE
 from esphome.core.entity_helpers import setup_entity
-from esphome.final_validate import platform_entries
+from esphome.final_validate import full_config, platform_entries
 from esphome.types import ConfigType
 
 from .const import (
@@ -181,7 +183,9 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM. "
             "Set 'execute_from_psram: true' under 'esp32: framework: advanced:'"
         )
-    if esp32.user_sdkconfig_bool("CONFIG_LCD_DSI_ISR_CACHE_SAFE"):
+    # Moves to esp32.user_sdkconfig_bool() once https://github.com/esphome/esphome/pull/23575 merges
+    options = full_config.get()[KEY_ESP32][CONF_FRAMEWORK][esp32.CONF_SDKCONFIG_OPTIONS]
+    if options.get("CONFIG_LCD_DSI_ISR_CACHE_SAFE") == "y":
         raise cv.Invalid(
             "A MIPI-CSI camera with a MIPI-DSI display requires "
             "'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled. "

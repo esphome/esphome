@@ -3342,35 +3342,6 @@ def test_execute_from_psram_helper(
     assert execute_from_psram() is expected
 
 
-@pytest.mark.parametrize(
-    ("options", "expected"),
-    [
-        pytest.param({"CONFIG_FOO": "y"}, True, id="y"),
-        pytest.param({"CONFIG_FOO": "Y"}, True, id="upper_y"),
-        pytest.param({"CONFIG_FOO": "n"}, False, id="n"),
-        pytest.param({}, None, id="unset"),
-    ],
-)
-def test_user_sdkconfig_bool(
-    options: dict[str, str],
-    expected: bool | None,
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    """Other components read the user's bool sdkconfig_options through this in final validation."""
-    set_core_config(PlatformFramework.ESP32_IDF)
-    from esphome import final_validate as fv
-    from esphome.components.esp32 import CONFIG_SCHEMA, DOMAIN, user_sdkconfig_bool
-
-    config = CONFIG_SCHEMA(
-        {
-            "variant": "esp32p4",
-            "framework": {"type": "esp-idf", "sdkconfig_options": options},
-        }
-    )
-    fv.full_config.set({DOMAIN: config})
-    assert user_sdkconfig_bool("CONFIG_FOO") is expected
-
-
 def test_execute_from_psram_rejects_disabled_psram(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
