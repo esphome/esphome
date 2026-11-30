@@ -8882,7 +8882,7 @@ def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> 
                 },
             },
             None,
-            "this config verifies externally signed OTA images",
+            "this config verifies externally signed OTA images, and the device also requires a signed bootloader",
         ),
     ],
 )

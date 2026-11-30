@@ -2053,8 +2053,10 @@ def _check_build_signs_the_app(config: ConfigType) -> None:
     if signed_ota is not None and CONF_SIGNING_KEY not in signed_ota:
         raise EsphomeError(
             "--factory sends the build's unsigned app image, but this config verifies "
-            "externally signed OTA images. Send the bootloader and the partition table "
-            "with --bootloader and --partition-table, then the signed app with --file."
+            "externally signed OTA images, and the device also requires a signed bootloader. "
+            "Sign and 4 KiB-pad the bootloader and the app, then send the bootloader with "
+            "--bootloader --file, the partition table with --partition-table, and the app "
+            "with --file."
         )
 
 
