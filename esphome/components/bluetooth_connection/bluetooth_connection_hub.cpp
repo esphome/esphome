@@ -105,6 +105,7 @@ void BluetoothConnection::reset_connection_(conn_err_t reason) {
   }
   if (this->forget_relaxed_ && !this->services_discovered_)
     relaxed_conn_params.forget(this->address_);
+  this->forget_relaxed_ = false;
   this->state_ = ClientState::IDLE;
   this->services_discovered_ = false;
   this->paired_ = false;
