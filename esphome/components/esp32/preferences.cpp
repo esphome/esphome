@@ -71,7 +71,7 @@ static esp_err_t nvs_read_blob(uint32_t handle, const char *key_name, uint8_t *o
 // Fills key_name and reads exactly len bytes into out; with out null, only checks that a value of that length is
 // stored. A value not yet rewritten in the integer form is read from its blob.
 static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, uint8_t *out, size_t len) {
-  uint32_to_str_unchecked(key_name, key);
+  *uint32_to_str_unchecked(key_name, key) = '\0';
   if (stored_as_integer(len)) {
     uint64_t value = 0;
     esp_err_t err;
