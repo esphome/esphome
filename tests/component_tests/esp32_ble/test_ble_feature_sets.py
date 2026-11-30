@@ -124,6 +124,22 @@ def test_ble_42_off_rejected_for_legacy_api_users(
             esp32_ble.validate_ble_feature_sets(config)
 
 
+def test_ble_42_value_other_than_n_keeps_it_on(
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """A value other than y or n leaves BLE 4.2 at its default, on."""
+    set_component_config(
+        "esp32",
+        {
+            CONF_FRAMEWORK: {
+                CONF_SDKCONFIG_OPTIONS: {"CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "true"}
+            }
+        },
+    )
+    CORE.loaded_integrations.add("esp32_ble_tracker")
+    esp32_ble.validate_ble_feature_sets({esp32_ble.CONF_ADVERTISING: True})
+
+
 @pytest.mark.parametrize(
     ("variant", "options", "integrations", "advertising", "message"),
     [
