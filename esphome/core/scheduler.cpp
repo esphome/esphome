@@ -54,7 +54,7 @@ struct SchedulerNameLog {
   // Returns pointer to formatted string (the static name or internal buffer)
   const char *format(Scheduler::NameType name_type, uintptr_t key) {
     using NameType = Scheduler::NameType;
-    const char *static_name = reinterpret_cast<const char *>(key);
+    const char *static_name = reinterpret_cast<const char *>(key);  // NOLINT(performance-no-int-to-ptr)
     const auto hash_or_id = static_cast<uint32_t>(key);
     if (name_type == NameType::STATIC_STRING) {
       if (static_name)
@@ -72,7 +72,8 @@ struct SchedulerNameLog {
       ESPHOME_snprintf_P(buffer, sizeof(buffer), ESPHOME_PSTR("iid:%" PRIu32), hash_or_id);
       return buffer;
     } else {  // SELF_POINTER
-      ESPHOME_snprintf_P(buffer, sizeof(buffer), ESPHOME_PSTR("self:%p"), reinterpret_cast<void *>(key));
+      ESPHOME_snprintf_P(buffer, sizeof(buffer), ESPHOME_PSTR("self:%p"),
+                         reinterpret_cast<void *>(key));  // NOLINT(performance-no-int-to-ptr)
       return buffer;
     }
   }
@@ -235,7 +236,7 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
 }
 
 void HOT Scheduler::set_timeout(Component *component, const char *name, uint32_t timeout, SchedulerCallback &&func) {
-  this->set_timer_common_(component, SchedulerItem::TIMEOUT, NameType::STATIC_STRING, key_(name), timeout,
+  this->set_timer_common_(component, SchedulerItem::TIMEOUT, NameType::STATIC_STRING, name_key(name), timeout,
                           std::move(func));
 }
 
@@ -243,20 +244,20 @@ void HOT Scheduler::set_timeout(Component *component, uint32_t id, uint32_t time
   this->set_timer_common_(component, SchedulerItem::TIMEOUT, NameType::NUMERIC_ID, id, timeout, std::move(func));
 }
 bool HOT Scheduler::cancel_timeout(Component *component, const char *name) {
-  return this->cancel_item_(component, NameType::STATIC_STRING, key_(name), SchedulerItem::TIMEOUT);
+  return this->cancel_item_(component, NameType::STATIC_STRING, name_key(name), SchedulerItem::TIMEOUT);
 }
 bool HOT Scheduler::cancel_timeout(Component *component, uint32_t id) {
   return this->cancel_item_(component, NameType::NUMERIC_ID, id, SchedulerItem::TIMEOUT);
 }
 void HOT Scheduler::set_interval(Component *component, const char *name, uint32_t interval, SchedulerCallback &&func) {
-  this->set_timer_common_(component, SchedulerItem::INTERVAL, NameType::STATIC_STRING, key_(name), interval,
+  this->set_timer_common_(component, SchedulerItem::INTERVAL, NameType::STATIC_STRING, name_key(name), interval,
                           std::move(func));
 }
 void HOT Scheduler::set_interval(Component *component, uint32_t id, uint32_t interval, SchedulerCallback &&func) {
   this->set_timer_common_(component, SchedulerItem::INTERVAL, NameType::NUMERIC_ID, id, interval, std::move(func));
 }
 bool HOT Scheduler::cancel_interval(Component *component, const char *name) {
-  return this->cancel_item_(component, NameType::STATIC_STRING, key_(name), SchedulerItem::INTERVAL);
+  return this->cancel_item_(component, NameType::STATIC_STRING, name_key(name), SchedulerItem::INTERVAL);
 }
 bool HOT Scheduler::cancel_interval(Component *component, uint32_t id) {
   return this->cancel_item_(component, NameType::NUMERIC_ID, id, SchedulerItem::INTERVAL);
@@ -266,18 +267,18 @@ bool HOT Scheduler::cancel_interval(Component *component, uint32_t id) {
 // stored as the name key and matched by pointer equality. No Component pointer is stored, so
 // is_failed() skip and component-based log attribution don't apply.
 void HOT Scheduler::set_timeout(const void *self, uint32_t timeout, SchedulerCallback &&func) {
-  this->set_timer_common_(nullptr, SchedulerItem::TIMEOUT, NameType::SELF_POINTER, key_(self), timeout,
+  this->set_timer_common_(nullptr, SchedulerItem::TIMEOUT, NameType::SELF_POINTER, name_key(self), timeout,
                           std::move(func));
 }
 void HOT Scheduler::set_interval(const void *self, uint32_t interval, SchedulerCallback &&func) {
-  this->set_timer_common_(nullptr, SchedulerItem::INTERVAL, NameType::SELF_POINTER, key_(self), interval,
+  this->set_timer_common_(nullptr, SchedulerItem::INTERVAL, NameType::SELF_POINTER, name_key(self), interval,
                           std::move(func));
 }
 bool HOT Scheduler::cancel_timeout(const void *self) {
-  return this->cancel_item_(nullptr, NameType::SELF_POINTER, key_(self), SchedulerItem::TIMEOUT);
+  return this->cancel_item_(nullptr, NameType::SELF_POINTER, name_key(self), SchedulerItem::TIMEOUT);
 }
 bool HOT Scheduler::cancel_interval(const void *self) {
-  return this->cancel_item_(nullptr, NameType::SELF_POINTER, key_(self), SchedulerItem::INTERVAL);
+  return this->cancel_item_(nullptr, NameType::SELF_POINTER, name_key(self), SchedulerItem::INTERVAL);
 }
 
 optional<uint32_t> HOT Scheduler::next_schedule_in(uint32_t now) {
@@ -775,7 +776,7 @@ void Scheduler::trim_freelist() {
 void Scheduler::debug_log_timer_(const SchedulerItem *item, uint32_t delay, uint64_t now) {
   // Validate static strings in debug mode
   if (item->get_name_type() == NameType::STATIC_STRING && item->name_key_ != 0) {
-    validate_static_string(reinterpret_cast<const char *>(item->name_key_));
+    validate_static_string(reinterpret_cast<const char *>(item->name_key_));  // NOLINT(performance-no-int-to-ptr)
   }
 
   // Debug logging

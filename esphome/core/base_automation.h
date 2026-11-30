@@ -223,7 +223,7 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
     // chained delays. Read after the delay is evaluated, so it is not held across that call.
     const uint32_t delay = this->delay_.value(x...);
     App.scheduler.set_timer_common_(/* owner= */ App.get_current_source(), Scheduler::SchedulerItem::TIMEOUT,
-                                    Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::key_(this), delay,
+                                    Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::name_key(this), delay,
                                     std::move(f), /* skip_cancel= */ this->num_running_ > 1);
   }
 

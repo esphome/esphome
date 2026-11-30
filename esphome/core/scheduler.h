@@ -258,7 +258,7 @@ class Scheduler {
 
   // Common implementation for both timeout and interval
   // The name key of a string literal or a SELF_POINTER `self`
-  static uintptr_t key_(const void *ptr) { return reinterpret_cast<uintptr_t>(ptr); }
+  static uintptr_t name_key(const void *ptr) { return reinterpret_cast<uintptr_t>(ptr); }
 
   // `owner` is the Component, or for SELF_POINTER items the source name (a LogString *, may be null).
   // `key` is the name as SchedulerItem::name_key_ stores it.
@@ -340,9 +340,9 @@ class Scheduler {
     if (item->name_key_ == key)
       return true;
     // Distinct pointers to equal static strings (e.g. names built into separate static buffers) still match
-    const char *name = reinterpret_cast<const char *>(item->name_key_);
+    const char *name = reinterpret_cast<const char *>(item->name_key_);  // NOLINT(performance-no-int-to-ptr)
     return name_type == NameType::STATIC_STRING && name != nullptr &&
-           strcmp(name, reinterpret_cast<const char *>(key)) == 0;
+           strcmp(name, reinterpret_cast<const char *>(key)) == 0;  // NOLINT(performance-no-int-to-ptr)
   }
 
   // Helper to execute a scheduler item
