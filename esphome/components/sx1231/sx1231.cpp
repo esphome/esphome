@@ -316,6 +316,16 @@ bool SX1231::packet_waiting_() {
   return this->applied_.packet_mode && (this->read_register_(REG_IRQ_FLAGS2) & PAYLOAD_READY) != 0;
 }
 
+#ifdef SX1231_LISTENER_COUNT
+void SX1231::register_listener(SX1231Listener *listener) {
+  if (this->listeners_.size() == this->listeners_.capacity()) {
+    ESP_LOGE(TAG, "Listener list full; call sx1231.request_listener_slot(radio_id) from the component's to_code");
+    return;
+  }
+  this->listeners_.push_back(listener);
+}
+#endif
+
 void SX1231::call_listeners_(std::span<const uint8_t> packet, float rssi, float snr) {
 #ifdef SX1231_LISTENER_COUNT
   for (auto &listener : this->listeners_) {

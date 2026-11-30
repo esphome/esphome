@@ -83,7 +83,8 @@ class SX1231 final : public Component,
     return this->transmit_packet(packet.data(), packet.size());
   }
 #ifdef SX1231_LISTENER_COUNT
-  void register_listener(SX1231Listener *listener) { this->listeners_.push_back(listener); }
+  /// Listeners must request a slot from their to_code: sx1231.request_listener_slot(radio_id).
+  void register_listener(SX1231Listener *listener);
 #endif
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
