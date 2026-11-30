@@ -5,6 +5,9 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+#include <array>
+#include <span>
 #include <vector>
 
 namespace esphome::sx127x {
@@ -13,6 +16,12 @@ static constexpr size_t SX127X_MAX_PACKET_SIZE = 255;  // the payload length reg
 // The frequencies the configuration accepts, which retune() also checks
 static constexpr uint32_t MIN_FREQUENCY = 137000000;
 static constexpr uint32_t MAX_FREQUENCY = 1020000000;
+#ifdef USE_SX127X_LONG_PACKET
+// Each radio's own receive buffer, sized by code generation to the largest any configured radio needs
+static constexpr size_t SX127X_PACKET_BUFFER_SIZE = SX127X_LONG_PACKET_BUFFER_SIZE;
+#else
+static constexpr size_t SX127X_PACKET_BUFFER_SIZE = SX127X_MAX_PACKET_SIZE;
+#endif
 
 enum SX127xBw : uint8_t {
   SX127X_BW_2_6,
@@ -65,10 +74,16 @@ enum class RadioState : uint8_t {
   RADIO_STATE_HOLDING_RX,
 };
 
+using payload_length_func_t = int32_t (*)(ByteView);
+
 class SX127xListener {
  public:
   // Called from loop(); the packet is only valid until this returns
-  virtual void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) = 0;
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr);
+  // Listeners written for the vector signature keep compiling; the span form above forwards to it.
+  // When the vector form is removed, make the span form pure virtual again.
+  ESPDEPRECATED("Override on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0", "2026.12.0")
+  virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
 };
 
 class SX127x final : public Component,
@@ -89,6 +104,9 @@ class SX127x final : public Component,
   void set_crc_enable(bool crc_enable) { this->crc_enable_ = crc_enable; }
   void set_deviation(uint32_t deviation) { this->deviation_ = deviation; }
   void set_dio0_pin(GPIOPin *dio0_pin) { this->dio0_pin_ = dio0_pin; }
+#ifdef USE_SX127X_LONG_PACKET
+  void set_dio1_pin(GPIOPin *dio1_pin) { this->dio1_pin_ = dio1_pin; }
+#endif
   void set_frequency(uint32_t frequency) { this->frequency_ = frequency; }
   // Ignored unless the radio is idle
   void set_mode_rx();
@@ -100,7 +118,12 @@ class SX127x final : public Component,
   void set_pa_power(uint8_t power) { this->pa_power_ = power; }
   void set_pa_ramp(uint8_t ramp) { this->pa_ramp_ = ramp; }
   void set_packet_mode(bool packet_mode) { this->packet_mode_ = packet_mode; }
+#ifdef USE_SX127X_LONG_PACKET
+  void set_payload_length(uint32_t payload_length);
+  void set_payload_length_lambda(payload_length_func_t func) { this->payload_length_func_ = func; }
+#else
   void set_payload_length(uint8_t payload_length) { this->payload_length_ = payload_length; }
+#endif
   void set_preamble_errors(uint8_t preamble_errors) { this->preamble_errors_ = preamble_errors; }
   void set_preamble_polarity(uint8_t preamble_polarity) { this->preamble_polarity_ = preamble_polarity; }
   void set_preamble_size(uint16_t preamble_size) { this->preamble_size_ = preamble_size; }
@@ -135,7 +158,7 @@ class SX127x final : public Component,
   void register_listener(SX127xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
-  Trigger<std::vector<uint8_t>, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  protected:
   // Settings as last applied by configure(), used by sends and reception
@@ -145,6 +168,10 @@ class SX127x final : public Component,
     uint8_t modulation{0};
     bool packet_mode{false};
     bool rx_start{false};
+#ifdef USE_SX127X_LONG_PACKET
+    uint16_t idle_timeout_ms{0};
+    payload_length_func_t payload_length_func{nullptr};
+#endif
   };
   struct TxOperation {
     SX127xTransmitListener *listener{nullptr};
@@ -169,24 +196,38 @@ class SX127x final : public Component,
   void fail_(const LogString *reason);
   bool packet_waiting_();
   void receive_();
-  // Reads a packet the chip has received into packet_; false if there is none, or it failed its CRC
-  bool read_packet_(std::vector<uint8_t> &packet, float &rssi, float &snr);
   SX127xError start_transmit_(SX127xTransmitListener *listener, const uint8_t *data, size_t len, uint32_t timeout_ms);
   // True once the send has ended, with its outcome in result
   bool poll_transmit_(uint32_t now, SX127xError &result);
   SX127xError finish_transmit_(SX127xError result);
   void write_registers_(uint8_t reg, const uint8_t *data, size_t len);
   void write_register16_(uint8_t msb_reg, uint16_t value);
-  void read_fifo_(std::vector<uint8_t> &packet);
+  void read_fifo_(std::span<uint8_t> packet);
   void write_register_(uint8_t reg, uint8_t value);
-  void call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr);
+  void call_listeners_(std::span<const uint8_t> packet, float rssi, float snr);
   uint8_t read_register_(uint8_t reg);
-  Trigger<std::vector<uint8_t>, float, float> packet_trigger_;
+
+#ifdef USE_SX127X_LONG_PACKET
+  bool is_long_packet_mode_() const;
+  void reset_long_packet_rx_();
+  void restart_long_packet_rx_();
+  void loop_long_packet_();
+  void handle_long_packet_(uint8_t irq2);
+  bool resolve_length_();
+  void discard_too_long_(uint32_t length);
+  void finish_long_packet_();
+#endif
+  void setup_irq_pin_(GPIOPin *pin, gpio::InterruptType type);
+  Trigger<ByteView, float, float> packet_trigger_;
   std::vector<SX127xListener *> listeners_;
-  std::vector<uint8_t> packet_;
+  alignas(4) std::array<uint8_t, SX127X_PACKET_BUFFER_SIZE> packet_;
   std::vector<uint8_t> sync_value_;
   AppliedSettings applied_;
   TxOperation tx_;
+#ifdef USE_SX127X_LONG_PACKET
+  payload_length_func_t payload_length_func_{nullptr};
+  GPIOPin *dio1_pin_{nullptr};
+#endif
   GPIOPin *dio0_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   SX127xBw afc_bandwidth_{SX127X_BW_50_0};
@@ -194,9 +235,17 @@ class SX127x final : public Component,
   uint32_t bitrate_;
   uint32_t deviation_;
   uint32_t frequency_;
-  uint32_t payload_length_;
+  uint32_t payload_length_{0};
+#ifdef USE_SX127X_LONG_PACKET
+  uint32_t packet_last_byte_ms_{0};
+  uint16_t packet_received_length_{0};
+  uint16_t packet_expected_length_{0};
+#endif
   uint16_t preamble_size_;
   uint8_t coding_rate_;
+#ifdef USE_SX127X_LONG_PACKET
+  uint8_t long_packet_rssi_{0};  // raw RSSI register
+#endif
   uint8_t modulation_;
   uint8_t pa_pin_;
   uint8_t pa_power_;
@@ -213,11 +262,6 @@ class SX127x final : public Component,
   bool packet_mode_{false};
   bool rx_start_{false};
   bool reconfigure_pending_{false};
-  // A packet read by retune() and not yet given to the listeners
-  std::vector<uint8_t> held_packet_;
-  bool packet_held_{false};
-  float held_rssi_{0.0f};
-  float held_snr_{NAN};
   RadioState state_{RadioState::RADIO_STATE_NEEDS_CONFIGURATION};
 };
 

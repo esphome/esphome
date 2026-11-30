@@ -71,19 +71,20 @@ TEST_P(SX127xRetuneModulation, FailureWarnsAndTheRetryUsesTheNewFrequency) {
   EXPECT_EQ(frf(hw), FRF);
 }
 
-TEST_P(SX127xRetuneModulation, ASecondRetuneBeforeTheLoopWaitsForTheHeldPacket) {
+TEST_P(SX127xRetuneModulation, ASecondRetuneBeforeTheLoopIsIgnored) {
   RadioHardware hw;
   PacketListener listener;
   hw.configure(GetParam(), true);
   hw.radio.register_listener(&listener);
   hw.receive({0x01});
   hw.radio.retune(FREQUENCY);
-  hw.receive({0x02});
   hw.radio.retune(OTHER_FREQUENCY);
   EXPECT_EQ(frf(hw), FRF);
   hw.radio.loop();
-  hw.radio.loop();
-  EXPECT_EQ(listener.packets, (std::vector<std::vector<uint8_t>>{{0x01}, {0x02}}));
+  EXPECT_EQ(listener.packets, (std::vector<std::vector<uint8_t>>{{0x01}}));
+  EXPECT_EQ(hw.mode(), MODE_RX);
+  hw.radio.retune(OTHER_FREQUENCY);
+  EXPECT_NE(frf(hw), FRF);
 }
 
 TEST_P(SX127xRetuneModulation, ListenersKeepTheirPacketWhenOneRetunes) {

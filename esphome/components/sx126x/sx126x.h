@@ -5,12 +5,14 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "sx126x_reg.h"
+#include <array>
+#include <span>
 #include <vector>
 
 namespace esphome::sx126x {
 
-static constexpr size_t SX126X_MAX_PACKET_SIZE = 255;
 // The frequencies the configuration accepts, which retune() also checks
 static constexpr uint32_t MIN_FREQUENCY = 137000000;
 static constexpr uint32_t MAX_FREQUENCY = 1020000000;
@@ -20,7 +22,11 @@ class SX126xListener {
   // Called from loop(). The packet is borrowed until this returns; copy what you keep.
   // Listeners may send, change mode or configure. A send returns BUSY if another packet
   // is already waiting, which is then delivered by the next loop().
-  virtual void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) = 0;
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr);
+  // Listeners written for the vector signature keep compiling; the span form above forwards to it.
+  // When the vector form is removed, make the span form pure virtual again.
+  ESPDEPRECATED("Override on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0", "2026.12.0")
+  virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
 };
 
 class SX126x final : public Component {
@@ -109,7 +115,7 @@ class SX126x final : public Component {
   void register_listener(SX126xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving() { return this->radio_.is_receiving(); }
-  Trigger<std::vector<uint8_t>, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  private:
   static void IRAM_ATTR gpio_intr(SX126x *arg) { arg->enable_loop_soon_any_context(); }
@@ -122,9 +128,9 @@ class SX126x final : public Component {
   SX126xRadio radio_;
   RadioProfile requested_profile_;
   char version_[16]{};
-  Trigger<std::vector<uint8_t>, float, float> packet_trigger_;
+  Trigger<ByteView, float, float> packet_trigger_;
   std::vector<SX126xListener *> listeners_;
-  std::vector<uint8_t> packet_;
+  std::array<uint8_t, SX126X_MAX_PACKET_SIZE> packet_;
   bool rx_dispatching_{false};
   bool cold_sleep_{false};
   bool reconfigure_pending_{false};
