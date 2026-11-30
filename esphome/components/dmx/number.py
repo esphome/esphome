@@ -57,6 +57,3 @@ async def to_code(config):
             max_value=255,
             step=1,
         )
-
-    if config[CONF_CHANNELS]:
-        cg.add(parent.enable_tx())

@@ -50,6 +50,13 @@ void DMXComponent::setup() {
 
   ESP_LOGI(TAG, "DMX started on UART%d (TX=%d RX=%d RTS=%d)", this->uart_num_, this->tx_pin_, this->rx_pin_,
            this->rts_pin_);
+
+  // Automatically enable DMX transmission in TX mode.
+  if (this->mode_ == DMXMode::DMX_MODE_TX) {
+    this->enable_tx();
+    ESP_LOGI(TAG, "DMX transmitter enabled");
+  }
+
 }
 
 void DMXComponent::loop() {
