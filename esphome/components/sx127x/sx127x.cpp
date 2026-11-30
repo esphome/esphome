@@ -785,7 +785,8 @@ void SX127x::receive_() {
     if (payload_length == 0) {
       payload_length = this->read_register_(REG_FIFO);
     }
-    // Read RSSI before emptying the FIFO, which restarts the receiver (AutoRestartRxMode)
+    // Best effort: sampled after PayloadReady, so a very short packet may read the noise floor. Read before
+    // emptying the FIFO, which restarts the receiver (AutoRestartRxMode). Long packets sample on the first drain.
     rssi = rssi_dbm(this->read_register_(REG_RSSI_VALUE_FSK));
     packet = std::span(this->packet_).first(payload_length);
     this->read_fifo_(packet);
