@@ -56,7 +56,6 @@ void DMXComponent::setup() {
     this->enable_tx();
     ESP_LOGI(TAG, "DMX transmitter enabled");
   }
-
 }
 
 void DMXComponent::loop() {
