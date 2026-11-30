@@ -511,6 +511,7 @@ def validate_ble_feature_sets(config: ConfigType) -> None:
     ble_42, ble_50 = ble_feature_sets(
         local_controller=ESP32_HOSTED_DOMAIN not in fv.full_config.get()
     )
+    connection_users = CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS)
     if not ble_42:
         users = [name for name in BLE_42_API_USERS if name in CORE.loaded_integrations]
         if config[CONF_ADVERTISING]:
@@ -522,11 +523,17 @@ def validate_ble_feature_sets(config: ConfigType) -> None:
                 "advertising and connect functions that ESP-IDF leaves out when "
                 "CONFIG_BT_BLE_42_FEATURES_SUPPORTED is off, so the firmware would not link. "
                 "Remove CONFIG_BT_BLE_42_FEATURES_SUPPORTED: n from sdkconfig_options."
+                + (
+                    " Also remove CONFIG_BT_BLE_50_FEATURES_SUPPORTED, which breaks BLE "
+                    "connections when 4.2 is on."
+                    if ble_50 and connection_users
+                    else ""
+                )
             )
         return
-    users = CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS)
-    if not users or not ble_50:
+    if not connection_users or not ble_50:
         return
+    users = connection_users
     raise cv.Invalid(
         "CONFIG_BT_BLE_50_FEATURES_SUPPORTED cannot be enabled together with BLE 4.2 "
         f"features when BLE connections are made (by {', '.join(sorted(set(users)))}). With "

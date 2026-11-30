@@ -169,6 +169,38 @@ def test_ble_42_off_rejected_without_ble_50(
         esp32_ble.validate_ble_feature_sets({esp32_ble.CONF_ADVERTISING: advertising})
 
 
+@pytest.mark.parametrize(
+    ("ble_50", "connects", "clause"),
+    [("y", True, True), ("y", False, False), ("n", True, False)],
+)
+def test_ble_42_off_message_mentions_ble_50(
+    set_component_config: Callable[[str, Any], None],
+    ble_50: str,
+    connects: bool,
+    clause: bool,
+) -> None:
+    """The 4.2-off error also asks to drop 5.0 only when 5.0 is on and connections are made."""
+    set_component_config(
+        "esp32",
+        {
+            CONF_FRAMEWORK: {
+                CONF_SDKCONFIG_OPTIONS: {
+                    "CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n",
+                    "CONFIG_BT_BLE_50_FEATURES_SUPPORTED": ble_50,
+                }
+            }
+        },
+    )
+    CORE.loaded_integrations.update({"esp32_ble_tracker", "bluetooth_proxy"})
+    if connects:
+        esp32_ble.consume_connection_slots(1, "bluetooth_proxy")({})
+    with pytest.raises(cv.Invalid) as err:
+        esp32_ble.validate_ble_feature_sets({esp32_ble.CONF_ADVERTISING: False})
+    assert (
+        "Also remove CONFIG_BT_BLE_50_FEATURES_SUPPORTED" in str(err.value)
+    ) is clause
+
+
 def _run_schema(consumer: str) -> None:
     """Validate a real consumer config, which reserves its connection slots."""
     if consumer == "bluetooth_proxy":
