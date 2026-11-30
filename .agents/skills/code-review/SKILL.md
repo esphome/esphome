@@ -364,6 +364,8 @@ Not public API, so it can change or go without a deprecation:
   of a global-accessor component such as `global_wifi_component`. Changing one that lambda users may depend on is
   an undocumented API change: the PR ticks "Undocumented C++ API change", with no deprecation. Changing a
   documented member is a breaking change.
+- A `public` member that only code generation calls (a configuration setter `to_code` emits), not meant to be called
+  at run time. Changing it needs neither box.
 - Other Python, unless it is documented for external components.
 - The signature of a lambda that code generation injects.
 
@@ -377,7 +379,7 @@ Check the PR template boxes against this:
   that leave every documented call working.
 - "Undocumented C++ API change" is for a change to an undocumented `public` member, not for protected or private
   members or pure additions.
-- Neither box is needed for code that has not been in a release yet.
+- Neither box is needed for code that has not been in a release yet, or for a member only code generation calls.
 - A change to a documented member also updates its esphome.io or developers.esphome.io page in the same release, so
   published examples keep compiling.
 

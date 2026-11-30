@@ -31,7 +31,8 @@ count.
 - The migration path goes in the PR description (it generates the release notes).
 - A blog post is required for core/base class changes or significant architectural changes.
 - Tick "Developer breaking change" for a change to public API, and "Undocumented C++ API change" for a change to an
-  undocumented `public` member. Code that has not been in a release yet needs neither.
+  undocumented `public` member meant to be called at run time. Code that has not been in a release yet, and a member
+  only code generation calls (a configuration setter), need neither.
 
 Checklist:
 - [ ] Clear justification (RAM/flash savings, architectural improvement)
