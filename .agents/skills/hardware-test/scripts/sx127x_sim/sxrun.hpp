@@ -28,7 +28,7 @@ inline const char *ename(SX127xError e) {
 
 struct PktL : SX127xListener {
   uint32_t n{0};
-  void on_packet(const std::vector<uint8_t> &p, float rssi, float snr) override {
+  void on_packet(std::span<const uint8_t> p, float rssi, float snr) override {
     n++;
     char h[80];
     sxsim::hex(h, sizeof(h), p.data(), std::min<size_t>(p.size(), 32));
