@@ -147,7 +147,7 @@ void PylontechComponent::loop() {
         this->process_line_(line);
       } else if (this->line_reader_.overflowed()) {
         // Parsed columns sit near the start, so a too long line is parsed from its start
-        this->process_line_(this->line_reader_.partial());
+        this->process_line_(this->line_reader_.partial(), true);
       }
     }
 #endif
@@ -204,7 +204,7 @@ void PylontechComponent::parse_header_(const char *buffer) {
 }
 
 // Runs while the UART drains: no logging above VERBOSE and no publishing here
-void PylontechComponent::process_line_(const char *buffer) {
+void PylontechComponent::process_line_(const char *buffer, bool truncated) {
 #ifdef PYLONTECH_CELL_BATTERY_COUNT
   if (strcmp(buffer, "$$") == 0) {
     // Every reply ends with "$$"; after the "pwr" reply one "bat N" follows per battery with cell sensors.
@@ -297,6 +297,10 @@ void PylontechComponent::process_line_(const char *buffer) {
   get_token(cursor, token_buf);  // Skip B.V.St
   get_token(cursor, token_buf);  // Skip B.T.St
   PARSE_INT(l.mostempr, "Mostempr");
+  if (truncated && *cursor == '\0') {
+    this->reject_line_();  // the cut may have split the MosTempr number
+    return;
+  }
 
   this->pending_ |= slot_bit;
 }

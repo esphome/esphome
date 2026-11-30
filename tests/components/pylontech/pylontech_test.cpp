@@ -274,6 +274,17 @@ TEST_F(PylontechTest, OverlongLineCutBeforeMosTemprIsRejected) {
   EXPECT_TRUE(this->published_().empty());
 }
 
+TEST_F(PylontechTest, OverlongLineCutInsideMosTemprIsRejected) {
+  // The 255 character limit leaves "227" of "22700"
+  std::string line(BAT1);
+  line.insert(line.find("22700"), 252 - line.find("22700"), ' ');
+  ASSERT_EQ(line.find("22700"), 252u);
+  this->uart_.push_rx({HEADER, line});
+  this->hub_.loop();
+  this->hub_.loop();
+  EXPECT_TRUE(this->published_().empty());
+}
+
 TEST_F(PylontechTest, BatteryWithoutListenerIsIgnored) {
   this->uart_.push_rx(
       {HEADER, bat_line(5, 49000), bat_line(17, 49000), bat_line(0, 49000), bat_line(INT32_MIN, 49000), BAT1, BAT2});

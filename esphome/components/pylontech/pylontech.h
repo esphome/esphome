@@ -83,7 +83,7 @@ class PylontechComponent final : public PollingComponent, public uart::UARTDevic
 #endif
 
  protected:
-  void process_line_(const char *buffer);
+  void process_line_(const char *buffer, bool truncated = false);
   void parse_header_(const char *buffer);
   void dispatch_one_();
   void reject_line_() {
