@@ -82,7 +82,6 @@ class VBusTransmitTest : public ::testing::Test {
   void SetUp() override {
     this->bus_.set_uart_parent(&this->uart_);
     this->bus_.set_transmitter(&this->tx_);
-    this->tx_.set_uart_parent(&this->uart_);
     this->tx_.set_destination(0x2211);
     this->tx_.add_on_bus_grant_callback([this](uint32_t grant_id) {
       ++this->grants_;
@@ -129,7 +128,6 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   VBusTransmitter other_tx(&other_bus);
   other_bus.set_uart_parent(&other_uart);
   other_bus.set_transmitter(&other_tx);
-  other_tx.set_uart_parent(&other_uart);
   other_tx.set_destination(0x2211);
   auto cycle_both = [this, &other_bus, &other_tx] {
     this->cycle_();

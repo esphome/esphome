@@ -20,7 +20,7 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines({"vbus_tx.cpp": "USE_VBUS
 
 vbus_ns = cg.esphome_ns.namespace("vbus")
 VBus = vbus_ns.class_("VBus", uart.UARTDevice, cg.Component)
-VBusTransmitter = vbus_ns.class_("VBusTransmitter", uart.UARTDevice, cg.Component)
+VBusTransmitter = vbus_ns.class_("VBusTransmitter", cg.Component)
 
 CONF_VBUS_ID = "vbus_id"
 CONF_ON_DATAGRAM = "on_datagram"
@@ -161,7 +161,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_VBUS_TX")
         tx = cg.new_Pvariable(transmit[CONF_ID], var)
         await cg.register_component(tx, transmit)
-        await uart.register_uart_device(tx, config)
         cg.add(var.set_transmitter(tx))
         cg.add(tx.set_source(transmit[CONF_SOURCE]))
         cg.add(tx.set_destination(transmit[CONF_DESTINATION]))
