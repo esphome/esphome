@@ -54,6 +54,10 @@ static constexpr size_t MAX_INITIAL_BATCH_SIZE = 34;
 static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
               "MAX_MESSAGES_PER_BATCH must be >= MAX_INITIAL_BATCH_SIZE");
 
+namespace testing {
+class EmptyMessageBatchTest;
+}  // namespace testing
+
 #ifdef USE_BENCHMARK
 class APIConnection;
 void bench_enable_immediate_send(APIConnection *conn);
@@ -67,6 +71,7 @@ class APIConnection final : public APIServerConnectionBase {
   friend class APIServer;
   friend class ListEntitiesIterator;
   friend class InitialStateIterator;
+  friend class testing::EmptyMessageBatchTest;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
@@ -84,17 +89,15 @@ class APIConnection final : public APIServerConnectionBase {
   // compiler can devirtualize and inline on_* handler calls within this final class.
   void read_message_(uint32_t msg_size, uint32_t msg_type, const uint8_t *msg_data);
 
-  // Auth helpers defined here (not in ProtoService) so the compiler can
-  // devirtualize is_connection_setup()/on_no_setup_connection() calls
-  // within this final class.
-  inline bool check_connection_setup_() {
-    if (!this->is_connection_setup()) {
+  // Defined here (not in ProtoService) so the compiler can devirtualize
+  // is_authenticated()/on_no_setup_connection() within this final class.
+  inline bool check_authenticated_() {
+    if (!this->is_authenticated()) {
       this->on_no_setup_connection();
       return false;
     }
     return true;
   }
-  inline bool check_authenticated_() { return this->check_connection_setup_(); }
 
  public:
   bool send_list_info_done() {
@@ -155,9 +158,7 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
   bool try_send_log_message(int level, const char *tag, const char *line, size_t message_len);
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-  // Returns whether this client has subscribed to Home Assistant actions; the message
-  // is only handed to the send path when subscribed. A true return does not guarantee
-  // delivery - it lets the caller warn when no connected client has the subscription.
+  // Returns false when the request could not be queued; the caller checks the subscription.
   bool send_homeassistant_action(const HomeassistantActionRequest &call);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   void on_homeassistant_action_response(const HomeassistantActionResponse &msg);
@@ -308,16 +309,10 @@ class APIConnection final : public APIServerConnectionBase {
 
   // How long a new connection holds off the spare ephemeral refill
   static constexpr uint32_t CONNECT_GRACE_MS = 1000;
-  bool is_authenticated() {
-    return static_cast<ConnectionState>(this->flags_.connection_state) == ConnectionState::AUTHENTICATED;
-  }
+  bool is_authenticated() const { return this->flags_.authenticated; }
   // An older unauthenticated connection is a stale half open client and does not count
   bool is_still_connecting(uint32_t now) {
     return !this->is_authenticated() && now - this->last_traffic_ < CONNECT_GRACE_MS;
-  }
-  bool is_connection_setup() {
-    return static_cast<ConnectionState>(this->flags_.connection_state) == ConnectionState::CONNECTED ||
-           this->is_authenticated();
   }
   bool is_marked_for_removal() const { return this->flags_.remove; }
   uint8_t get_log_subscription_level() const { return this->flags_.log_subscription; }
@@ -437,14 +432,6 @@ class APIConnection final : public APIServerConnectionBase {
   // All cold callers share this single copy instead of each getting an ALWAYS_INLINE expansion.
   static uint16_t encode_to_buffer_slow(uint32_t calculated_size, MessageEncodeFn encode_fn, const void *msg,
                                         APIConnection *conn, uint32_t remaining_size);
-
-  // Thin template wrapper — uses noinline encode_to_buffer_slow since
-  // encode_message_to_buffer callers are cold paths (zero-payload control messages).
-  // Hot paths (state/info) go through fill_and_encode_entity_state/info instead.
-  // batch_message_type_ is already set by dispatch_message_ before reaching here.
-  template<typename T> static uint16_t encode_message_to_buffer(T &msg, APIConnection *conn, uint32_t remaining_size) {
-    return encode_to_buffer_slow(T::calc_size_msg(&msg), &T::encode_msg, &msg, conn, remaining_size);
-  }
 
   // Non-template core — fills state fields and encodes
   static uint16_t fill_and_encode_entity_state(EntityBase *entity, StateResponseProtoMessage &msg,
@@ -600,14 +587,8 @@ class APIConnection final : public APIServerConnectionBase {
   static uint16_t try_send_camera_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
 #endif
 
-  // Method for ListEntitiesDone batching
-  static uint16_t try_send_list_info_done(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
-
-  // Method for DisconnectRequest batching
-  static uint16_t try_send_disconnect_request(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
-
-  // Batch message method for ping requests
-  static uint16_t try_send_ping_request(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
+  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest and PingRequest (all defaults, empty payload)
+  static uint16_t try_send_empty_message(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
 
   // === Optimal member ordering for 32-bit systems ===
 
@@ -667,18 +648,11 @@ class APIConnection final : public APIServerConnectionBase {
   // DeferredBatch here (16 bytes, 4-byte aligned)
   DeferredBatch deferred_batch_;
 
-  // ConnectionState enum for type safety
-  enum class ConnectionState : uint8_t {
-    WAITING_FOR_HELLO = 0,
-    CONNECTED = 1,
-    AUTHENTICATED = 2,
-  };
-
   // Group 5: Pack all small members together to minimize padding
   // This group starts at a 4-byte boundary after DeferredBatch
   struct APIFlags {
-    // Connection state only needs 2 bits (3 states)
-    uint8_t connection_state : 2;
+    // Set once the hello exchange completes
+    uint8_t authenticated : 1;
     // Log subscription needs 3 bits (log levels 0-7)
     uint8_t log_subscription : 3;
     // Boolean flags (1 bit each)
@@ -704,7 +678,7 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-  } flags_{};  // 2 bytes; 3 with HAS_PROTO_MESSAGE_DUMP + USE_API_OUTGOING_CONNECTION + USE_SERIAL_PROXY_USB_IDENTITY
+  } flags_{};  // 2 bytes; 3 only with all four optional flags above
 
   // 2-byte type immediately after flags_ (one padding byte when flags_ is 3 bytes)
   uint16_t batch_message_type_{0};  // Current message type during batch encoding
