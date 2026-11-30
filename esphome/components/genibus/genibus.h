@@ -13,8 +13,7 @@
 
 namespace esphome::genibus {
 
-// The APDUs of one request. A class 10 GET needs 5 bytes; the largest request planned for writing is a class 10 SET
-// of an 18 byte object: 2 + 9 + 18 = 29 bytes.
+// The APDUs of one request; a class 10 SET of an 18 byte object needs 2 + 9 + 18 = 29 bytes
 static constexpr size_t MAX_REQUEST_SIZE = 32;
 
 enum class GenibusError : uint8_t {
@@ -26,13 +25,10 @@ enum class GenibusError : uint8_t {
   GENIBUS_ERROR_DISCONNECTED,
 };
 
-/// The answer to a request; apdus points into the receive buffer and is valid only during the callback. It is empty
-/// on error, and also on success when the reply has no APDU (LE = 2).
-/// GENIBUS_ERROR_NONE only means a valid reply frame arrived: an APDU with an ACK code other than 0 (unknown class or
-/// ID, illegal operation) is still a success for the bus and clears its warning, so the device checks each ACK.
-/// GENIbus has no transaction id: a reply that comes after the timeout and the quiet period is taken for the answer
-/// to the device's next request. A device checks class, object type and version of every reply, and counts a write
-/// as done only after reading the value back, never on the acknowledgement alone.
+/// The answer to a request; apdus points into the receive buffer, is valid only during the callback and is empty on
+/// error. GENIBUS_ERROR_NONE only means a valid reply frame arrived, so the device checks the ACK of each APDU.
+/// GENIbus has no transaction id: a reply after the timeout and the quiet period is taken for the answer to the next
+/// request, so a device checks class, type and version of every reply and reads every write back.
 struct GenibusResponse {
   GenibusError error;
   std::span<const uint8_t> apdus;
@@ -47,9 +43,8 @@ struct GenibusPending {
   uint8_t size;
 };
 
-/// The protocol side of a GENIbus master. A transport derives from it, writes frames and feeds received bytes.
-/// Only one transaction is on the wire at a time; each device has at most one request open.
-/// The status warning is per bus: the last transaction sets or clears it.
+/// The protocol side of a GENIbus master; a transport derives from it, writes frames and feeds received bytes.
+/// One transaction is on the wire at a time, each device has at most one request open, and the last sets the warning.
 class GenibusBus : public Component {
  public:
   void loop() override;
@@ -60,10 +55,9 @@ class GenibusBus : public Component {
   SLOT_LIST_REQUIRES(GENIBUS_DEVICE_COUNT)
   void register_device(GenibusDevice *device) { this->pending_.push_back({device, {}, 0}); }
 
-  /// Queue the request of device. Returns false, queueing nothing, when the bus is not connected, the request is
-  /// empty or longer than MAX_REQUEST_SIZE, the device is not registered, or it already has a request open (see
-  /// is_busy()). Every accepted request gets exactly one on_response(); the device's slot is free again when
-  /// on_response() runs, so it may send its next request from there.
+  /// Queue the request of device; false when not connected, the size is wrong, the device is unknown or is_busy().
+  /// Every accepted request gets exactly one on_response(), which may send the next one; is_busy() stays true until
+  /// on_response() returns.
   bool send(GenibusDevice *device, std::span<const uint8_t> apdus);
   /// Whether device has a request waiting or on the wire.
   bool is_busy(const GenibusDevice *device) const;
@@ -87,14 +81,21 @@ class GenibusBus : public Component {
   void handle_frame_();
   void transmit_next_();
   void finish_(GenibusError error, std::span<const uint8_t> apdus = {});
+  /// Call when a write of the open request failed after write_frame() had accepted it.
+  void write_failed_();
+  void wake_after_(uint32_t ms);
 
+  // A transport numbers its scheduler ids from TRANSPORT_TIMEOUT_ID
+  static constexpr uint32_t WAKE_TIMEOUT_ID = 0;
+  static constexpr uint32_t TRANSPORT_TIMEOUT_ID = 1;
   static constexpr uint32_t RESPONSE_TIMEOUT_MS = 1000;
   // After a failed transaction, a late reply must not be taken for the answer to the next request
   static constexpr uint32_t QUIET_MS = 250;
 
   [[no_unique_address]] SlotList<GenibusPending, GENIBUS_DEVICE_COUNT> pending_;
   FrameAssembler rx_;
-  GenibusDevice *active_{nullptr};  // the device whose request is on the wire
+  GenibusDevice *active_{nullptr};      // the device whose request is on the wire
+  GenibusDevice *delivering_{nullptr};  // the device whose answer is being handled
   uint32_t sent_at_{0};
   uint32_t quiet_since_{0};
   uint8_t next_slot_{0};  // where the round-robin search for the next request starts

@@ -24,17 +24,22 @@ CONFIG_SCHEMA = (
 
 
 def _final_validate(config: ConfigType) -> ConfigType:
-    # Two buses on one connection would both take every reply of the pump
+    # Two masters on one connection would both take every reply of the pump
     client_id = config[ble_client.CONF_BLE_CLIENT_ID]
     users = [
         conf
         for conf in fv.full_config.get().get(DOMAIN, [])
         if conf[ble_client.CONF_BLE_CLIENT_ID] == client_id
     ]
+    users += fv.platform_entries(
+        domain="sensor",
+        platform="alpha3",
+        match={ble_client.CONF_BLE_CLIENT_ID: client_id},
+    )
     if len(users) > 1:
         raise cv.Invalid(
-            f"BLE client '{client_id}' is used by more than one {DOMAIN}; "
-            "give each pump its own ble_client",
+            f"BLE client '{client_id}' is used by more than one {DOMAIN} or alpha3; "
+            "give each pump its own ble_client and use one of the two per pump",
             path=[ble_client.CONF_BLE_CLIENT_ID],
         )
     return config

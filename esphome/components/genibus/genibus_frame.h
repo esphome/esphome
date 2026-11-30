@@ -16,16 +16,12 @@ static constexpr uint8_t START_MESSAGE = 0x26;
 static constexpr size_t FRAME_OVERHEAD = 4;
 static constexpr size_t MIN_FRAME_SIZE = FRAME_OVERHEAD + 2;
 static constexpr size_t MAX_FRAME_SIZE = FRAME_OVERHEAD + 255;
-
 static constexpr uint8_t CLASS_DATA_OBJECT = 10;
-
 // Operation in bits 7-6 of the second APDU byte of a request; bits 5-0 hold the data length
 static constexpr uint8_t OPERATION_GET = 0x00;
 static constexpr uint8_t APDU_LENGTH_MASK = 0x3F;
-
 // status, type (2), version, size (3)
 static constexpr size_t DATA_OBJECT_HEADER_SIZE = 7;
-
 // ACK code of a reply APDU: the data item ID is unknown
 static constexpr uint8_t ACK_UNKNOWN_ID = 2;
 // The only data byte of a class 10 reply to a GET of an object the device does not have
@@ -37,9 +33,7 @@ uint16_t frame_crc(const uint8_t *data, size_t len);
 /// Build a request frame around apdus into out; returns its size, or 0 when it does not fit.
 size_t build_request(std::span<uint8_t> out, uint8_t destination, uint8_t source, std::span<const uint8_t> apdus);
 
-/// Write a class 10 GET APDU of object/sub_id (5 bytes: class, length, object, sub ID) and return the pointer past
-/// it. The 2005 specification does not describe class 10; this is the request the Grundfos GO app and the alpha3
-/// component send, and a real ALPHA3 answers it.
+/// Write the 5 byte class 10 GET APDU of object/sub_id, as the Grundfos GO app sends it; returns the pointer past it.
 uint8_t *put_get_object(uint8_t *dst, uint8_t object, uint16_t sub_id);
 
 /// One APDU; data points into the frame.
@@ -72,16 +66,14 @@ struct DataObject {
 /// Parse a class 10 reply APDU with ACK 0 whose size field matches its body.
 bool parse_data_object(const Apdu &apdu, DataObject &object);
 
-/// Whether a class 10 reply to a GET says the device does not have the object. An ALPHA3 answers with ACK 0 and the
-/// single data byte 4 (24 05 F8 E7 0A 01 04 EE 26); the 2005 specification has ACK 2 for an unknown ID. Use it only on
-/// the reply to a GET: to a SET, a single data byte 4 means the write failed.
+/// Whether a reply to a class 10 GET says the device lacks the object: ACK 2, or ACK 0 with the single data byte 4
+/// as an ALPHA3 sends it. To a SET, that byte means the write failed.
 bool is_object_missing(const Apdu &apdu);
 
 /// Collects bytes that may arrive in any chunks into one frame.
 class FrameAssembler {
  public:
-  /// Add a byte; true when it completes a frame. Bytes before a start delimiter are dropped, and so is a complete
-  /// frame when the next byte comes before reset().
+  /// Add a byte; true when it completes a frame. Bytes before a start delimiter and an unreset frame are dropped.
   bool feed(uint8_t byte);
   void reset() { this->size_ = 0; }
   std::span<const uint8_t> frame() const { return {this->buffer_.data(), this->size_}; }
