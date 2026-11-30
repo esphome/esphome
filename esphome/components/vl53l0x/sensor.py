@@ -3,6 +3,7 @@ from typing import Any
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import i2c, sensor
+from esphome.components.const import CONF_TIMING_BUDGET
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADDRESS,
@@ -22,7 +23,6 @@ VL53L0XSensor = vl53l0x_ns.class_(
 
 CONF_SIGNAL_RATE_LIMIT = "signal_rate_limit"
 CONF_LONG_RANGE = "long_range"
-CONF_TIMING_BUDGET = "timing_budget"
 
 
 def check_keys(obj: ConfigType) -> ConfigType:
@@ -69,8 +69,8 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await sensor.new_sensor(config)
-    await cg.register_component(var, config)
+    var = await i2c.new_i2c_component(config)
+    await sensor.register_sensor(var, config)
     cg.add(var.set_signal_rate_limit(config[CONF_SIGNAL_RATE_LIMIT]))
     cg.add(var.set_long_range(config[CONF_LONG_RANGE]))
     cg.add(var.set_timeout_us(config[CONF_TIMEOUT]))
@@ -79,5 +79,3 @@ async def to_code(config: ConfigType) -> None:
 
     if timing_budget := config.get(CONF_TIMING_BUDGET):
         cg.add(var.set_timing_budget(timing_budget))
-
-    await i2c.register_i2c_device(var, config)
