@@ -27,14 +27,10 @@ class TcpListener {
   /// Call from setup(); tag names the log lines.
   void begin(const char *tag) { this->tag_ = tag; }
   /// Server state machine; call every loop. may_accept lets the caller hold
-  /// accepts until its own disconnect edge has run.
-  void poll(TcpClientLinkBase &link, bool may_accept) {
-    if (this->poll_listen(link) && may_accept && !link.connected()) {
-      if (auto client = this->accept(link)) {
-        link.adopt(std::move(client));
-      }
-    }
-  }
+  /// accepts until its own disconnect edge has run. A peer that arrives while
+  /// link is connected is sent reject_msg and closed instead of waiting in the
+  /// backlog; leaving reject_msg unset keeps it queued.
+  void poll(TcpClientLinkBase &link, bool may_accept, const char *reject_msg = nullptr);
   /// Opens the listen socket on link's port after its backoff; true when a connection waits.
   /// A backlog of 1 serves one client at a time; a second waits in the stack until the first drops.
   bool poll_listen(TcpClientLinkBase &link, uint8_t backlog = 1) {
@@ -48,16 +44,20 @@ class TcpListener {
   }
   /// Accepts a waiting connection that the allow list admits, or returns nullptr.
   /// A listener error closes the listen socket until link's backoff has passed.
-  std::unique_ptr<Socket> accept(TcpClientLinkBase &link);
+  /// log is false for a peer that is about to be rejected, so it is not logged as connected.
+  std::unique_ptr<Socket> accept(TcpClientLinkBase &link, bool log = true);
   void close() { this->listen_.reset(); }
   /// One config line per allowed network.
   void dump_config() const;
 
  protected:
   void try_listen_(TcpClientLinkBase &link, uint8_t backlog);
+  /// One rate limited line: a client retrying in a loop must not fill the log.
+  void log_rejected_();
 
   std::unique_ptr<ListenSocket> listen_;
   const char *tag_{nullptr};
+  uint32_t last_reject_log_ms_{0};
 #ifdef USE_SOCKET_IPV4_ALLOW
   Ipv4Allow allow_;
 #endif
