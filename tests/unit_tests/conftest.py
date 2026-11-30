@@ -15,6 +15,7 @@ from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
 
+from hypothesis import HealthCheck, settings
 import pytest
 
 from esphome import yaml_util
@@ -22,6 +23,10 @@ from esphome.core import CORE
 from esphome.espidf import toolchain
 
 here = Path(__file__).parent
+
+# The too_slow check times example generation, which fails on loaded CI runners for reasons unrelated to the test
+settings.register_profile("esphome", suppress_health_check=[HealthCheck.too_slow])
+settings.load_profile("esphome")
 
 # Configure location of package root
 package_root = here.parent.parent
