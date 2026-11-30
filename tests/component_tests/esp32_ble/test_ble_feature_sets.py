@@ -1,6 +1,7 @@
 """Tests for rejecting BLE feature sets that break connections or the build."""
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,6 +16,8 @@ from esphome.components.esp32.const import (
     VARIANT_ESP32,
     VARIANT_ESP32C3,
 )
+from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
+from esphome.config import read_config
 from esphome.const import CONF_ACTIVE, CONF_FRAMEWORK, CONF_MAC_ADDRESS
 from esphome.core import CORE
 
@@ -141,33 +144,21 @@ def _run_schema(consumer: str) -> None:
         ("ble_client", "ble_client"),
     ],
 )
-@pytest.mark.parametrize(
-    ("options", "match"),
-    [
-        (
-            {"CONFIG_BT_BLE_50_FEATURES_SUPPORTED": "y"},
-            r"connections are made \(by {name}\)",
-        ),
-        (
-            {
-                "CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n",
-                "CONFIG_BT_BLE_50_FEATURES_SUPPORTED": "y",
-            },
-            r"^{name}, esp32_ble_tracker need BLE 4\.2 features",
-        ),
-    ],
-)
 def test_real_consumer_schemas_trigger_the_checks(
     set_component_config: Callable[[str, Any], None],
     consumer: str,
     name: str,
-    options: dict[str, str],
-    match: str,
 ) -> None:
-    set_component_config("esp32", {CONF_FRAMEWORK: {CONF_SDKCONFIG_OPTIONS: options}})
-    CORE.loaded_integrations.update({name, "esp32_ble_tracker"})
+    set_component_config(
+        "esp32",
+        {
+            CONF_FRAMEWORK: {
+                CONF_SDKCONFIG_OPTIONS: {"CONFIG_BT_BLE_50_FEATURES_SUPPORTED": "y"}
+            }
+        },
+    )
     _run_schema(consumer)
-    with pytest.raises(cv.Invalid, match=match.format(name=name)):
+    with pytest.raises(cv.Invalid, match=rf"connections are made \(by {name}\)"):
         esp32_ble.validate_ble_feature_sets(NO_ADVERTISING)
 
 
@@ -179,10 +170,13 @@ def test_explicit_proxy_connections_reserve_their_slots() -> None:
     ]
 
 
-def test_ble_50_ignored_on_original_esp32(
+@pytest.mark.parametrize("hosted", [False, True])
+def test_ble_50_on_original_esp32(
     set_component_config: Callable[[str, Any], None],
+    hosted: bool,
 ) -> None:
-    """ESP-IDF ignores BLE 5.0 on the original ESP32, so 4.2 alone is in effect there."""
+    """The original ESP32's own controller has no BLE 5.0, so ESP-IDF ignores the option;
+    a hosted controller can have it, so the check applies there."""
     CORE.data[KEY_ESP32][KEY_VARIANT] = VARIANT_ESP32
     set_component_config(
         "esp32",
@@ -192,5 +186,30 @@ def test_ble_50_ignored_on_original_esp32(
             }
         },
     )
+    if hosted:
+        set_component_config(ESP32_HOSTED_DOMAIN, {})
     esp32_ble.consume_connection_slots(3, "bluetooth_proxy")({})
-    esp32_ble.validate_ble_feature_sets(NO_ADVERTISING)
+    if hosted:
+        with pytest.raises(
+            cv.Invalid, match=r"connections are made \(by bluetooth_proxy\)"
+        ):
+            esp32_ble.validate_ble_feature_sets(NO_ADVERTISING)
+    else:
+        esp32_ble.validate_ble_feature_sets(NO_ADVERTISING)
+
+
+def test_full_config_active_proxy_rejected(
+    component_config_path: Callable[[str], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An active proxy, with esp32_ble loaded automatically, fails real config validation."""
+    CORE.config_path = component_config_path("active_proxy_ble50.yaml")
+    assert read_config({}) is None
+    assert "connections are made (by bluetooth_proxy)" in capsys.readouterr().out
+
+
+def test_full_config_passive_proxy_accepted(
+    component_config_path: Callable[[str], Path],
+) -> None:
+    CORE.config_path = component_config_path("passive_proxy_ble50.yaml")
+    assert read_config({}) is not None

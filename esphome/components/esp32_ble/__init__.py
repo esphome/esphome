@@ -508,7 +508,9 @@ def validate_ble_feature_sets(config: ConfigType) -> None:
     after the first PHY update, which the controller refuses until a reboot. With 4.2 off,
     the scan, advertising and connect calls ESPHome makes are not built and linking fails.
     """
-    ble_42, ble_50 = ble_feature_sets()
+    ble_42, ble_50 = ble_feature_sets(
+        local_controller=ESP32_HOSTED_DOMAIN not in fv.full_config.get()
+    )
     if not ble_42:
         users = [name for name in BLE_42_API_USERS if name in CORE.loaded_integrations]
         if config[CONF_ADVERTISING]:
