@@ -6,7 +6,7 @@ microphone:
     i2s_audio_id: i2s_audio_bus
     i2s_din_pin: ${mic_din_pin}
     adc_type: external
-    pdm: true
+    pdm: false
     bits_per_sample: 16bit
 
 tflite_audio:
