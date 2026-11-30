@@ -891,6 +891,16 @@ def task_wdt_timeout_ms() -> int:
     return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
 
 
+def execute_from_psram() -> bool:
+    """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
+
+    For final validation only, as it reads the full config.
+    """
+    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
+
+
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
     """Final-validate that ``key`` is not set while the task watchdog is disabled."""
     if key in config and task_wdt_timeout_ms() == 0:
@@ -1813,7 +1823,10 @@ def _validate_signed_ota_keys(config: ConfigType) -> ConfigType:
 
 def final_validate(config) -> None:
     # Imported locally to avoid circular import issues
-    from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
+    from esphome.components.psram import (
+        DOMAIN as PSRAM_DOMAIN,
+        is_enabled as psram_is_enabled,
+    )
 
     from .gpio import final_validate_pins
 
@@ -1911,10 +1924,29 @@ def final_validate(config) -> None:
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
+        # Without CONFIG_SPIRAM (no psram block, or a disabled one) XIP stays off
         if PSRAM_DOMAIN not in full_config:
             errs.append(
                 cv.Invalid(
-                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured",
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured; "
+                    "add a 'psram:' block or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        elif not psram_is_enabled():
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be enabled; "
+                    "remove 'disabled: true' from 'psram' or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        # The raw option is applied after the generated one, so it would silently win
+        if conf_fw[CONF_SDKCONFIG_OPTIONS].get("CONFIG_SPIRAM_XIP_FROM_PSRAM") == "n":
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' cannot be used with the sdkconfig option "
+                    "'CONFIG_SPIRAM_XIP_FROM_PSRAM: n'; remove one of them",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
