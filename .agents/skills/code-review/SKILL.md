@@ -371,6 +371,16 @@ Changing public API needs a reason, a migration path in the PR description and, 
 window (`ESPDEPRECATED` in C++, `cv.rename_key(..., removed_in=...)` in Python). Do not ask for a deprecation of
 something that is not public API.
 
+Check the PR template boxes against this:
+
+- "Developer breaking change" is for a change to public API above, not for build changes or marking classes `final`
+  that leave every documented call working.
+- "Undocumented C++ API change" is for a change to an undocumented `public` member, not for protected or private
+  members or pure additions.
+- Neither box is needed for code that has not been in a release yet.
+- A change to a documented member also updates its esphome.io or developers.esphome.io page in the same release, so
+  published examples keep compiling.
+
 ## Process and PR hygiene
 
 - PR titles start with a `[tag]` prefix: the component name (e.g. `[uart] ...`)

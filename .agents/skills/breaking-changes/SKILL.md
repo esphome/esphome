@@ -30,13 +30,16 @@ count.
 - Clean breaks are allowed for signature changes, deep refactorings and resource constraints.
 - The migration path goes in the PR description (it generates the release notes).
 - A blog post is required for core/base class changes or significant architectural changes.
+- Tick "Developer breaking change" for a change to public API, and "Undocumented C++ API change" for a change to an
+  undocumented `public` member. Code that has not been in a release yet needs neither.
 
 Checklist:
 - [ ] Clear justification (RAM/flash savings, architectural improvement)
 - [ ] Explored non-breaking alternatives
 - [ ] Added deprecation warnings if possible (`ESPDEPRECATED` for C++)
 - [ ] Documented migration path in the PR description with before/after examples
-- [ ] Updated all internal usage and esphome.io
+- [ ] Updated all internal usage, and the esphome.io or developers.esphome.io pages that show the changed member, in
+  the same release
 - [ ] Tested backward compatibility during the deprecation period
 
 ## Deprecating C++
