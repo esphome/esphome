@@ -721,7 +721,6 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
             cg.add(var.set_interrupt_pin(config[CONF_INTERRUPT_PIN]))
         else:
             cg.add(var.set_polling_interval(config[CONF_POLLING_INTERVAL]))
-        cg.add_define("USE_ETHERNET_SPI_POLLING_SUPPORT")
         cg.add_optional(var.set_reset_pin, config.get(CONF_RESET_PIN))
         cg.add(var.set_clock_speed(config[CONF_CLOCK_SPEED]))
 

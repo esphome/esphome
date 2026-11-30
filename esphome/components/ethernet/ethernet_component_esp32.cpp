@@ -366,18 +366,14 @@ void EthernetComponent::ethernet_lazy_init_() {
 
 #if defined(USE_ETHERNET_W5500)
   w5500_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   w5500_config.poll_period_ms = this->polling_interval_;
-#endif
   // Install the custom SPI driver that offloads the bulk RX/TX frame transfers off the busy-wait
   // path. w5500_config (and the devcfg it references) outlives esp_eth_mac_new_w5500() below, which
   // runs the driver's init().
   install_w5500_async_spi(w5500_config);
 #elif defined(USE_ETHERNET_DM9051)
   dm9051_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   dm9051_config.poll_period_ms = this->polling_interval_;
-#endif
 #elif defined(USE_ETHERNET_ENC28J60)
   // ENC28J60 does not support poll_period_ms. CS must stay asserted for the chip's CS hold
   // time (t10, 210 ns) after the last clock or MAC/MII register reads fail ("wrong chip ID")
@@ -385,14 +381,10 @@ void EthernetComponent::ethernet_lazy_init_() {
   enc28j60_config.int_gpio_num = this->interrupt_pin_;
 #elif defined(USE_ETHERNET_CH390)
   ch390_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   ch390_config.poll_period_ms = this->polling_interval_;
-#endif
 #elif defined(USE_ETHERNET_KSZ8851SNL)
   ksz8851snl_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   ksz8851snl_config.poll_period_ms = this->polling_interval_;
-#endif
 #endif
 
   phy_config.phy_addr = this->phy_addr_spi_;
@@ -741,12 +733,9 @@ void EthernetComponent::dump_config() {
     }
     ESP_LOGCONFIG(TAG, "  Interface: %s", spi_interface);
   }
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   if (this->polling_interval_ != 0) {
     ESP_LOGCONFIG(TAG, "  Polling Interval: %" PRIu32 " ms", this->polling_interval_);
-  } else
-#endif
-  {
+  } else {
     ESP_LOGCONFIG(TAG, "  IRQ Pin: %d", this->interrupt_pin_);
   }
   ESP_LOGCONFIG(TAG,
