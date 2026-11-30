@@ -63,6 +63,29 @@ static void key_name_terminate_with_value_length(char *key_name_end, size_t len)
 // The preference format, zero when preferences are not initialized.
 static uint8_t s_format{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+static bool stored_as_u64(size_t len) { return s_format >= FORMAT_V2 && len <= 8; }
+
+// Fills key_name for the current format and reads exactly len bytes into out.
+static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, uint8_t *out, size_t len) {
+  char *const key_name_end = key_name_format_unterminated(key_name, key);
+  if (stored_as_u64(len)) {
+    key_name_terminate_with_value_length(key_name_end, len);
+    uint64_t value = 0;
+    const esp_err_t err = nvs_get_u64(handle, key_name, &value);
+    if (err == ESP_OK)
+      memcpy(out, &value, len);
+    return err;
+  }
+  key_name_end[0] = '\0';
+  size_t current_len;
+  const esp_err_t err = nvs_get_blob(handle, key_name, nullptr, &current_len);
+  if (err != ESP_OK)
+    return err;
+  if (current_len != len)
+    return ESP_ERR_NVS_INVALID_LENGTH;
+  return nvs_get_blob(handle, key_name, out, &current_len);
+}
+
 static std::vector<NVSData> s_pending_save;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // RTC memory backend for preferences requested with in_flash=false. Survives deep sleep and
@@ -158,40 +181,13 @@ bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
     }
   }
 
-  esp_err_t err;
   char key_name[KEY_NAME_MAX_SIZE];
-  char *const key_name_end = key_name_format_unterminated(key_name, this->key);
-
-  // Format V2: Load a small value as u64 with the length encoded in the key name.
-  if (s_format >= FORMAT_V2 && len <= 8) {
-    uint64_t value = 0;
-    key_name_terminate_with_value_length(key_name_end, len);
-    err = nvs_get_u64(this->nvs_handle, key_name, &value);
-    if (err == ESP_OK) {
-      ESP_LOGVV(TAG, "nvs_get_u64('%s'): ESP_OK, value=0x%" PRIx64, key_name, value);
-      memcpy(data, &value, len);
-      return true;
-    }
-    ESP_LOGV(TAG, "nvs_get_u64('%s'): %s", key_name, esp_err_to_name(err));
-    return false;
-  }
-
-  // Load a value as a blob.
-  size_t current_len;
-  key_name_end[0] = '\0';
-  err = nvs_get_blob(this->nvs_handle, key_name, nullptr, &current_len);
+  const esp_err_t err = nvs_read_value(this->nvs_handle, this->key, key_name, data, len);
   if (err == ESP_OK) {
-    if (current_len != len) {
-      ESP_LOGVV(TAG, "nvs_get_blob('%s'): ESP_OK, length mismatch (%zu!=%zu)", key_name, current_len, len);
-      return false;
-    }
-    err = nvs_get_blob(this->nvs_handle, key_name, data, &current_len);
-  }
-  if (err == ESP_OK) {
-    ESP_LOGVV(TAG, "nvs_get_blob('%s'): ESP_OK, length=%zu", key_name, len);
+    ESP_LOGVV(TAG, "NVS read '%s': length=%zu", key_name, len);
     return true;
   }
-  ESP_LOGV(TAG, "nvs_get_blob('%s'): %s", key_name, esp_err_to_name(err));
+  ESP_LOGV(TAG, "NVS read '%s': %s", key_name, esp_err_to_name(err));
   return false;
 }
 
@@ -212,12 +208,10 @@ void ESP32Preferences::open() {
         err = ESP_ERR_NOT_SUPPORTED;
       }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) {
-      nvs_iterator_t it{};
-      err = nvs_entry_find_in_handle(this->nvs_handle, NVS_TYPE_ANY, &it);
-      nvs_release_iterator(it);
-      // NVS is empty: adopt the latest format. Otherwise, or if the search failed (out of memory), keep the
-      // original format, which needs no metadata, rather than erase the stored preferences.
-      adopt_latest_format = err == ESP_ERR_NVS_NOT_FOUND;
+      // NVS is empty: adopt the latest format. Otherwise, or if counting failed, keep the original format, which
+      // needs no metadata, rather than erase the stored preferences.
+      size_t used_entries = 0;
+      adopt_latest_format = nvs_get_used_entry_count(this->nvs_handle, &used_entries) == ESP_OK && used_entries == 0;
       metadata.format = FORMAT_V1;
       err = ESP_OK;
     }
@@ -375,37 +369,24 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
   const uint8_t *const data = save.data.data();
   const size_t len = save.data.size();
   *changed = false;
-  esp_err_t err;
   char key_name[KEY_NAME_MAX_SIZE];
-  char *const key_name_end = key_name_format_unterminated(key_name, key);
-
-  // Format V2: Store a small value as u64 with the length encoded in the key name.
-  if (s_format >= FORMAT_V2 && len <= 8) {
-    uint64_t value = 0;
-    key_name_terminate_with_value_length(key_name_end, len);
-    err = nvs_get_u64(this->nvs_handle, key_name, &value);
-    if (err == ESP_OK && memcmp(data, &value, len) == 0) {
+  {
+    SmallBufferWithHeapFallback<256> current(len);
+    const esp_err_t err = nvs_read_value(this->nvs_handle, key, key_name, current.get(), len);
+    if (err == ESP_OK && memcmp(data, current.get(), len) == 0) {
       ESP_LOGV(TAG, "NVS unchanged: key=%" PRIu32 ", length=%zu", key, len);
       return ESP_OK;
     }
-    ESP_LOGVV(TAG, "nvs_get_u64('%s'): %s", key_name, esp_err_to_name(err));
+    ESP_LOGVV(TAG, "NVS read '%s': %s", key_name, esp_err_to_name(err));
+  }
+  // key_name already names this value's slot for the current format
+  esp_err_t err;
+  if (stored_as_u64(len)) {
+    uint64_t value = 0;
     memcpy(&value, data, len);
     err = nvs_set_u64(this->nvs_handle, key_name, value);
     ESP_LOGVV(TAG, "nvs_set_u64('%s'): %s, value=0x%" PRIx64, key_name, esp_err_to_name(err), value);
   } else {
-    // Store a value as a blob.
-    size_t current_len = 0;
-    key_name_end[0] = '\0';
-    err = nvs_get_blob(this->nvs_handle, key_name, nullptr, &current_len);
-    if (err == ESP_OK && current_len == len) {
-      SmallBufferWithHeapFallback<256> current_value(len);
-      err = nvs_get_blob(this->nvs_handle, key_name, current_value.get(), &current_len);
-      if (err == ESP_OK && memcmp(data, current_value.get(), len) == 0) {
-        ESP_LOGV(TAG, "NVS unchanged: key=%" PRIu32 ", length=%zu", key, len);
-        return ESP_OK;
-      }
-    }
-    ESP_LOGVV(TAG, "nvs_get_blob('%s'): %s, length=%zu", key_name, esp_err_to_name(err), current_len);
     err = nvs_set_blob(this->nvs_handle, key_name, data, len);
     ESP_LOGVV(TAG, "nvs_set_blob('%s'): %s, length=%zu", key_name, esp_err_to_name(err), len);
   }
