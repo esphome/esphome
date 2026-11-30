@@ -125,15 +125,14 @@ def test_ble_42_off_rejected_for_legacy_api_users(
 
 
 @pytest.mark.parametrize(
-    ("variant", "options"),
+    ("variant", "options", "integrations", "advertising", "message"),
     [
-        (VARIANT_ESP32C3, {"CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n"}),
         (
             VARIANT_ESP32C3,
-            {
-                "CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n",
-                "CONFIG_BT_BLE_50_FEATURES_SUPPORTED": "n",
-            },
+            {"CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n"},
+            {"esp32_ble_tracker", "bluetooth_proxy"},
+            False,
+            "bluetooth_proxy, esp32_ble_tracker need",
         ),
         (
             VARIANT_ESP32,
@@ -141,22 +140,33 @@ def test_ble_42_off_rejected_for_legacy_api_users(
                 "CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n",
                 "CONFIG_BT_BLE_50_FEATURES_SUPPORTED": "y",
             },
+            {"esp32_ble_tracker", "bluetooth_proxy"},
+            True,
+            "bluetooth_proxy, esp32_ble advertising, esp32_ble_tracker need",
+        ),
+        (
+            VARIANT_ESP32C3,
+            {"CONFIG_BT_BLE_42_FEATURES_SUPPORTED": "n"},
+            {"esp32_ble_beacon"},
+            False,
+            "esp32_ble_beacon needs",
         ),
     ],
 )
-def test_ble_42_off_accepted_without_ble_50(
+def test_ble_42_off_rejected_without_ble_50(
     set_component_config: Callable[[str, Any], None],
     variant: str,
     options: dict[str, str],
+    integrations: set[str],
+    advertising: bool,
+    message: str,
 ) -> None:
-    """Bluedroid keeps the BLE 4.2 API whenever BLE 5.0 is off, so 4.2 set to n is harmless."""
+    """With BLE 4.2 off, ESP-IDF leaves out the legacy scan and advertising calls even with BLE 5.0 off."""
     CORE.data.setdefault(KEY_ESP32, {})[KEY_VARIANT] = variant
     set_component_config("esp32", {CONF_FRAMEWORK: {CONF_SDKCONFIG_OPTIONS: options}})
-    CORE.loaded_integrations.update(
-        {"esp32_ble_tracker", "bluetooth_proxy", "ble_client"}
-    )
-    esp32_ble.consume_connection_slots(3, "bluetooth_proxy")({})
-    esp32_ble.validate_ble_feature_sets({esp32_ble.CONF_ADVERTISING: True})
+    CORE.loaded_integrations.update(integrations)
+    with pytest.raises(cv.Invalid, match=rf"^{message}"):
+        esp32_ble.validate_ble_feature_sets({esp32_ble.CONF_ADVERTISING: advertising})
 
 
 def _run_schema(consumer: str) -> None:
