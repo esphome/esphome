@@ -3,7 +3,7 @@ vbus:
   transmit:
     destination: 0x2211
     transactions:
-      response_timeout: 100ms
+      response_timeout: 40ms
       on_result:
         - lambda: |-
             ESP_LOGI("vbus.result", "%u %u %u %u %u", grant_id, command, value_id, value,

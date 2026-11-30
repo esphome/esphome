@@ -3,16 +3,14 @@
 #include "esphome/core/defines.h"
 
 #ifdef USE_VBUS_TX
-#include <array>
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
-#include "esphome/components/uart/uart.h"
 
 namespace esphome::vbus {
 
 class VBus;
 
-class VBusTransmitter final : public Component, public uart::UARTDevice {
+class VBusTransmitter final : public Component {
  public:
   explicit VBusTransmitter(VBus *receiver) : receiver_(receiver) {}
   void setup() override;
