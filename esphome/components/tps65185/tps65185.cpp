@@ -62,6 +62,12 @@ void TPS65185::dump_config() {
   LOG_PIN("  PWR_GOOD Pin: ", this->power_good_pin_);
 }
 
+void TPS65185::on_shutdown() {
+  this->power_requested_ = false;
+  this->power_down_();
+  this->sleep_();
+}
+
 void TPS65185::request_power(bool on) {
   if (on)
     this->power_failed_ = false;

@@ -51,6 +51,8 @@ class TPS65185 final : public Component, public i2c::I2CDevice {
   void setup() override;
   void loop() override;
   void dump_config() override;
+  // loop() no longer runs, so the rails are turned off here; the chip discharges them before it sleeps
+  void on_shutdown() override;
 
   // Turns the panel rails on or off. The rails come up over several loop passes; poll get_power_state().
   void request_power(bool on);

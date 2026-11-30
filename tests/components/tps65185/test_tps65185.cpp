@@ -383,6 +383,17 @@ TEST_F(TPS65185Test, PowerOffWhileStartingStopsThePowerUp) {
   EXPECT_EQ(this->chip_.get_power_state(), PowerState::POWER_STATE_OFF);
 }
 
+TEST_F(TPS65185Test, ShutdownTurnsTheRailsOff) {
+  this->setup_chip_();
+  this->chip_.request_power(true);
+  ASSERT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
+  this->chip_.on_shutdown();
+  EXPECT_FALSE(this->pwrup_.level);
+  EXPECT_FALSE(this->vcom_ctrl_.level);
+  EXPECT_FALSE(this->wakeup_.level);
+  EXPECT_EQ(this->chip_.get_power_state(), PowerState::POWER_STATE_OFF);
+}
+
 }  // namespace esphome::tps65185::testing
 
 #endif  // USE_HOST
