@@ -42,7 +42,7 @@ void IT8951Display::loop() { this->run_next_op_(); }
 bool IT8951Display::teardown() {
   // Power is cut after teardown, so finish a queued update and let the panel
   // refresh end first; a refresh cut short leaves a faded image.
-  if (!this->initialised_ || this->is_failed())
+  if (this->is_failed() || (!this->initialised_ && !this->update_pending_))
     return true;
   if (this->phase_ == Phase::IDLE && !this->update_pending_) {
     this->set_phase_(Phase::SHUTDOWN_WAIT);
@@ -458,6 +458,8 @@ void IT8951Display::enqueue_update_refresh_() {
 
 void IT8951Display::enqueue_update_sleep_() {
   if (this->sleep_when_done_) {
+    // The panel supply may be cut once the controller is asleep, so let the refresh end first.
+    this->enqueue_lut_idle_poll_();
     this->enqueue_(OpType::CMD, TCON_SLEEP);
     // Remember that the controller is now asleep so the next update wakes it
     // (see enqueue_update_transfer_) before polling any register.
