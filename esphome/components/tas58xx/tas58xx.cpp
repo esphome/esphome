@@ -62,8 +62,6 @@ static constexpr uint8_t TAS58XX_UNKNOWN_BOOK_PAGE = 0xFF;
 /* EQ biquads: book 0xAA, b0 b1 b2 a1 a2 as 5.27 fixed point big endian words */
 static constexpr uint8_t TAS58XX_EQ_BOOK = 0xAA;
 static constexpr uint8_t TAS58XX_BIQUAD_BYTES = 20;
-static constexpr uint8_t RAW_BIQUAD_PENDING_LEFT = 0x01;
-static constexpr uint8_t RAW_BIQUAD_PENDING_RIGHT = 0x02;
 // EQ writes per loop() call stop before this time would pass, so no call blocks long (ESPHome warns at 50 ms)
 static constexpr uint32_t EQ_WRITE_BUDGET_US = 10000;
 // The next item is written only if twice the slowest item so far still fits the budget
@@ -345,8 +343,8 @@ void TAS58xx::mark_eq_pending_() {
   this->eq_control_written_ = this->raw_biquads_.empty();
   this->eq_hold_ = !this->raw_biquads_.empty();
   for (auto &biquad : this->raw_biquads_) {
-    biquad.channels_to_write = (biquad.left_bq != NO_BQ ? RAW_BIQUAD_PENDING_LEFT : 0) |
-                               (biquad.right_bq != NO_BQ ? RAW_BIQUAD_PENDING_RIGHT : 0);
+    biquad.channels_to_write = (biquad.left_bq != NO_BQ ? 1 << TAS58XX_CHANNEL_LEFT : 0) |
+                               (biquad.right_bq != NO_BQ ? 1 << TAS58XX_CHANNEL_RIGHT : 0);
   }
 }
 
@@ -389,16 +387,14 @@ bool TAS58xx::write_next_eq_item_() {
     return true;
   }
   for (auto &biquad : this->raw_biquads_) {
-    if (biquad.channels_to_write & RAW_BIQUAD_PENDING_LEFT) {
-      if (!this->write_biquad_(TAS58XX_CHANNEL_LEFT, biquad.left_bq, biquad.words))
+    for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
+      const uint8_t pending = 1 << channel;
+      if (!(biquad.channels_to_write & pending))
+        continue;
+      const uint8_t bq = channel == TAS58XX_CHANNEL_LEFT ? biquad.left_bq : biquad.right_bq;
+      if (!this->write_biquad_(channel, bq, biquad.words))
         return false;
-      biquad.channels_to_write &= ~RAW_BIQUAD_PENDING_LEFT;
-      return true;
-    }
-    if (biquad.channels_to_write & RAW_BIQUAD_PENDING_RIGHT) {
-      if (!this->write_biquad_(TAS58XX_CHANNEL_RIGHT, biquad.right_bq, biquad.words))
-        return false;
-      biquad.channels_to_write &= ~RAW_BIQUAD_PENDING_RIGHT;
+      biquad.channels_to_write &= ~pending;
       return true;
     }
   }

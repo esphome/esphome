@@ -232,7 +232,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
     std::array<uint32_t, 5> words;
     uint8_t left_bq;
     uint8_t right_bq;
-    uint8_t channels_to_write;  // none=0, left=1, right=2 or both=3
+    uint8_t channels_to_write;  // Bit per channel: 1 << TAS58XX_CHANNEL_LEFT or _RIGHT
   };
   /// Mark EQ control and every raw biquad pending, after a reset
   void mark_eq_pending_();

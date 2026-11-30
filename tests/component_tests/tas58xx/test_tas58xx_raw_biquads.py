@@ -214,24 +214,3 @@ def test_fifteen_per_channel() -> None:
         _error(_config(*[{"coefficients": FLAT, "channel": "left"}] * 16))
         == "left channel has 16 raw biquads; the maximum is 15"
     )
-
-
-def test_warning_below_400khz(
-    generate_main: Callable[[str | Path], str], caplog: pytest.LogCaptureFixture
-) -> None:
-    """Raw biquads on a bus below 400 kHz give a build warning with the bus time."""
-    generate_main(
-        "tests/component_tests/tas58xx/test_tas58xx_raw_biquads_slow_i2c.yaml"
-    )
-    # Default 50 kHz; one item for the EQ control and two for the flat biquad on both channels
-    assert (
-        "amp_slow: I2C frequency 50kHz is below 400kHz: writing the EQ takes about 14 ms of bus time"
-        in caplog.text
-    )
-
-
-def test_no_warning_at_400khz(
-    generate_main: Callable[[str | Path], str], caplog: pytest.LogCaptureFixture
-) -> None:
-    generate_main("tests/component_tests/tas58xx/test_tas58xx_raw_biquads.yaml")
-    assert "below 400kHz" not in caplog.text

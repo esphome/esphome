@@ -18,13 +18,10 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_CHANNEL,
     CONF_ENABLE_PIN,
-    CONF_FREQUENCY,
-    CONF_I2C_ID,
     CONF_ID,
     CONF_MODEL,
 )
 from esphome.cpp_generator import MockObj
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -76,9 +73,6 @@ BOOST_LIMIT_DB = 0.1
 BOOST_SWEEP_MIN_HZ = 5.0
 BOOST_SWEEP_MAX_HZ = 48000.0
 BOOST_SWEEP_STEPS = 4000  # 0.23 % per step, about 20 steps across a Q 20 peak
-# bus time estimate: about 7,250 bits for the EQ control and 30 biquads
-BITS_PER_EQ_ITEM = 240
-EQ_I2C_FREQUENCY = 400000
 
 _request_raw_biquad_slot = cg.slot_counter("TAS58XX_RAW_BIQUAD_COUNT")
 
@@ -335,27 +329,6 @@ def _validate_config(config: ConfigType) -> ConfigType:
         )
     validate_raw_biquads(config)
     return config
-
-
-def _final_validate(config: ConfigType) -> ConfigType:
-    if not (biquads := config.get(CONF_RAW_BIQUADS)):
-        return config
-    bus = fv.get_declaring_config(config[CONF_I2C_ID])
-    frequency = bus.get(CONF_FREQUENCY)
-    if frequency is not None and frequency < EQ_I2C_FREQUENCY:
-        bqs = raw_biquad_bqs(biquads, config[CONF_DAC_MODE] == "pbtl")
-        items = 1 + sum((left != NO_BQ) + (right != NO_BQ) for left, right in bqs)
-        _LOGGER.warning(
-            "%s: I2C frequency %gkHz is below 400kHz: writing the EQ takes about %.0f ms of bus time; "
-            "set I2C frequency: 400kHz",
-            config[CONF_ID],
-            frequency / 1000,
-            items * BITS_PER_EQ_ITEM / frequency * 1000,
-        )
-    return config
-
-
-FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 CONFIG_SCHEMA = cv.All(
