@@ -843,9 +843,14 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
   return param;
 }
 
+/// Decodes a NUL-terminated value in place and returns its length; a decoded %00 ends the value
+static inline size_t ESPHOME_ALWAYS_INLINE decode_in_place(char *value) {
+  url_decode(value);
+  return strlen(value);
+}
+
 /// Search post_query then URL query with a callback.
 /// Returns first truthy result, or value-initialized default.
-/// URL query is accessed directly from req->uri (same pattern as url_to()).
 template<typename Func>
 static auto search_query_sources(httpd_req_t *req, const std::string &post_query, const char *name, Func func)
     -> decltype(func(nullptr, name)) {
@@ -889,9 +894,7 @@ AsyncWebServerRequest::ArgValue::ArgValue(const AsyncWebServerRequest *request, 
   char *value = search_query_sources(request->req_, request->post_query_, name, copy_value);
   if (value == nullptr)
     return;
-  url_decode(value);
-  // A decoded %00 ends the value
-  this->size_ = strlen(value);
+  this->size_ = decode_in_place(value);
   this->value_ = value;
 }
 
@@ -910,17 +913,13 @@ bool AsyncWebServerRequest::find_value_to_(const char *name, std::string &out) c
     char small[16];
     switch (httpd_query_key_value(query, key, small, sizeof(small))) {
       case ESP_OK:
-        url_decode(small);
-        // A decoded %00 ends the value
-        out = std::string(small, strlen(small));
+        out = std::string(small, decode_in_place(small));
         return true;
       case ESP_ERR_HTTPD_RESULT_TRUNC:
-        // httpd reads the query up to its NUL, so a string of the query's length always holds the value and its NUL;
-        // a copy of the query is the shallowest way to make one
+        // A string of the query's length always holds the value; built, not resized, to keep the call shallow
         out = std::string(query, strlen(query));
         httpd_query_key_value(query, key, out.data(), out.size() + 1);
-        url_decode(out.data());
-        out.erase(strlen(out.c_str()));
+        out.erase(decode_in_place(out.data()));
         return true;
       default:
         return false;
