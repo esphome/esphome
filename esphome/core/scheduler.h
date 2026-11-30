@@ -151,7 +151,7 @@ class Scheduler {
       Component *component;          // live, non-SELF_POINTER: owning component
       const LogString *source_name;  // live SELF_POINTER: owning script name (log attribution)
       SchedulerItem *next_free;      // while pooled
-      const void *owner;             // either of the first two, as set_timer_common_ stores it
+      const void *owner;             // component or source_name, untyped; how matching compares it
     };
     // The name as one key: the string pointer (STATIC_STRING), the caller's pointer (SELF_POINTER) or the
     // zero-extended hash or id, so items of one name type match by a single compare
@@ -217,21 +217,8 @@ class Scheduler {
     SchedulerItem(SchedulerItem &&) = delete;
     SchedulerItem &operator=(SchedulerItem &&) = delete;
 
-    // Helper to get the pointer-slot value (valid for STATIC_STRING and SELF_POINTER types).
-    // Both share the same union member, so callers (e.g. log formatters) can read either uniformly.
-    const char *get_name() const {
-      return (name_type_ == NameType::STATIC_STRING || name_type_ == NameType::SELF_POINTER)
-                 ? reinterpret_cast<const char *>(name_key_)
-                 : nullptr;
-    }
-
     // Helper to get the name type
     NameType get_name_type() const { return name_type_; }
-
-    void set_name(NameType type, uintptr_t key) {
-      name_key_ = key;
-      name_type_ = type;
-    }
 
     // Heap order for items_: the item due first is on top. A function object rather than a function, so the
     // heap algorithms call it directly and can inline it.
@@ -270,6 +257,9 @@ class Scheduler {
   };
 
   // Common implementation for both timeout and interval
+  // The name key of a string literal or a SELF_POINTER `self`
+  static uintptr_t key_(const void *ptr) { return reinterpret_cast<uintptr_t>(ptr); }
+
   // `owner` is the Component, or for SELF_POINTER items the source name (a LogString *, may be null).
   // `key` is the name as SchedulerItem::name_key_ stores it.
   void set_timer_common_(const void *owner, SchedulerItem::Type type, NameType name_type, uintptr_t key, uint32_t delay,
@@ -327,24 +317,24 @@ class Scheduler {
   // the cancel-before-add invariant guarantees at most one match).
   // When find_first=false (default), cancels ALL matches (needed for DelayAction parallel
   // mode where skip_cancel=true allows multiple items with the same key).
-  bool cancel_item_locked_(Component *component, NameType name_type, uintptr_t key, SchedulerItem::Type type,
+  bool cancel_item_locked_(const void *owner, NameType name_type, uintptr_t key, SchedulerItem::Type type,
                            bool find_first = false);
 
   // Common implementation for cancel operations - handles locking
-  bool cancel_item_(Component *component, NameType name_type, uintptr_t key, SchedulerItem::Type type);
+  bool cancel_item_(const void *owner, NameType name_type, uintptr_t key, SchedulerItem::Type type);
 
   // Helper function to check if item matches criteria for cancellation
   // IMPORTANT: Must be called with scheduler lock held; a STATIC_STRING key is never null
-  inline bool HOT matches_item_locked_(SchedulerItem *item, Component *component, NameType name_type, uintptr_t key,
+  inline bool HOT matches_item_locked_(SchedulerItem *item, const void *owner, NameType name_type, uintptr_t key,
                                        SchedulerItem::Type type) const {
     // THREAD SAFETY: Check for nullptr first to prevent LoadProhibited crashes. On multi-threaded
     // platforms, items can be nulled in defer_queue_ during processing.
     // Fixes: https://github.com/esphome/esphome/issues/11940
     if (item == nullptr)
       return false;
-    // SELF_POINTER items match by the `self` key alone; their slot holds a source name, not a component
-    if (item->get_name_type() != name_type || item->type != type ||
-        (name_type != NameType::SELF_POINTER && item->component != component) || this->is_item_removed_locked_(item)) {
+    // SELF_POINTER items match by the `self` key alone; their owner is a source name, not a component
+    if ((name_type != NameType::SELF_POINTER && item->owner != owner) || item->get_name_type() != name_type ||
+        item->type != type || this->is_item_removed_locked_(item)) {
       return false;
     }
     if (item->name_key_ == key)
@@ -470,18 +460,18 @@ class Scheduler {
   // Returns the number of items marked for removal.
   // IMPORTANT: Must be called with scheduler lock held
   // Inlined: the fast path (empty container) avoids calling the out-of-line scan.
-  inline size_t HOT mark_matching_items_removed_locked_(std::vector<SchedulerItem *> &container, Component *component,
+  inline size_t HOT mark_matching_items_removed_locked_(std::vector<SchedulerItem *> &container, const void *owner,
                                                         NameType name_type, uintptr_t key, SchedulerItem::Type type,
                                                         bool find_first = false) {
     if (container.empty())
       return 0;
-    return this->mark_matching_items_removed_slow_locked_(container, component, name_type, key, type, find_first);
+    return this->mark_matching_items_removed_slow_locked_(container, owner, name_type, key, type, find_first);
   }
 
   // Out-of-line slow path for mark_matching_items_removed_locked_ when container is non-empty.
   // IMPORTANT: Must be called with scheduler lock held
   __attribute__((noinline)) size_t mark_matching_items_removed_slow_locked_(std::vector<SchedulerItem *> &container,
-                                                                            Component *component, NameType name_type,
+                                                                            const void *owner, NameType name_type,
                                                                             uintptr_t key, SchedulerItem::Type type,
                                                                             bool find_first);
 
@@ -547,7 +537,7 @@ class Scheduler {
 #ifndef ESPHOME_THREAD_SINGLE
   // Single-core platforms don't need the defer queue and save ~32 bytes of RAM
   // Using std::vector instead of std::deque avoids 512-byte chunked allocations
-  // Index tracking avoids O(n) erase() calls when draining the queue each loop
+  // Drained by index each loop, so the processed items are erased at once
   std::vector<SchedulerItem *> defer_queue_;  // FIFO queue for defer() calls
 
   // Fast-path counter for process_defer_queue_() to skip lock when nothing to

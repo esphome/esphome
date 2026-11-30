@@ -51,7 +51,7 @@ struct SchedulerNameLog {
   char buffer[28];
 
   // Format a scheduler item name for logging
-  // Returns pointer to formatted string (either static_name or internal buffer)
+  // Returns pointer to formatted string (the static name or internal buffer)
   const char *format(Scheduler::NameType name_type, uintptr_t key) {
     using NameType = Scheduler::NameType;
     const char *static_name = reinterpret_cast<const char *>(key);
@@ -72,10 +72,7 @@ struct SchedulerNameLog {
       ESPHOME_snprintf_P(buffer, sizeof(buffer), ESPHOME_PSTR("iid:%" PRIu32), hash_or_id);
       return buffer;
     } else {  // SELF_POINTER
-      // static_name carries the void* key for SELF_POINTER (pointer-width union slot).
-      // %p is specified as void* (not const void*), so strip const for the varargs call.
-      ESPHOME_snprintf_P(buffer, sizeof(buffer), ESPHOME_PSTR("self:%p"),
-                         const_cast<void *>(static_cast<const void *>(static_name)));
+      ESPHOME_snprintf_P(buffer, sizeof(buffer), ESPHOME_PSTR("self:%p"), reinterpret_cast<void *>(key));
       return buffer;
     }
   }
@@ -136,13 +133,11 @@ uint32_t Scheduler::calculate_interval_offset_(uint32_t delay) {
 // Common implementation for both timeout and interval
 void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type type, NameType name_type, uintptr_t key,
                                       uint32_t delay, SchedulerCallback &&func, bool skip_cancel) {
-  // Matching ignores the component of SELF_POINTER items, so the owner can be passed as is
-  auto *component = static_cast<Component *>(const_cast<void *>(owner));
   if (delay == SCHEDULER_DONT_RUN) {
     // Still need to cancel existing timer if we have a name/id
     if (!skip_cancel) {
       SchedulerLockGuard guard{this->lock_};
-      this->cancel_item_locked_(component, name_type, key, type, /* find_first= */ true);
+      this->cancel_item_locked_(owner, name_type, key, type, /* find_first= */ true);
     }
     // Freed after the cancel, so a capture's destructor that reschedules this key is not cancelled
     func.release_();
@@ -157,8 +152,10 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
   // the intended mechanism for running fast in the main loop. Zero-delay
   // timeouts (defer) remain legitimate one-shots and are not affected.
   if (type == SchedulerItem::INTERVAL && delay == 0) [[unlikely]] {
-    ESP_LOGE(TAG, "[%s] set_interval(0) would spin main loop - coercing to 1ms (use HighFrequencyLoopRequester)",
-             component ? LOG_STR_ARG(component->get_component_log_str()) : LOG_STR_LITERAL("?"));
+    // An interval's owner is a Component or null: only DelayAction passes a source, and only for timeouts
+    ESP_LOGE(
+        TAG, "[%s] set_interval(0) would spin main loop - coercing to 1ms (use HighFrequencyLoopRequester)",
+        owner ? LOG_STR_ARG(static_cast<const Component *>(owner)->get_component_log_str()) : LOG_STR_LITERAL("?"));
     delay = 1;
   }
 
@@ -170,7 +167,8 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
     // Create and populate the scheduler item
     SchedulerItem *item = this->get_item_from_pool_locked_();
     item->owner = owner;
-    item->set_name(name_type, key);
+    item->name_key_ = key;
+    item->name_type_ = name_type;
     item->type = type;
     item->callback.take_(func);
     // Reset remove flag - recycled items may have been cancelled (remove=true) in previous use
@@ -211,7 +209,7 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
     // Common epilogue: atomic cancel-and-add (unless skip_cancel is true or anonymous)
     // Anonymous items (STATIC_STRING with nullptr) can never match anything, so skip the scan.
     if (!skip_cancel && (name_type != NameType::STATIC_STRING || key != 0)) {
-      this->cancel_item_locked_(component, name_type, key, type, /* find_first= */ true);
+      this->cancel_item_locked_(owner, name_type, key, type, /* find_first= */ true);
     }
     target->push_back(item);
     if (target == &this->to_add_) {
@@ -237,30 +235,28 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
 }
 
 void HOT Scheduler::set_timeout(Component *component, const char *name, uint32_t timeout, SchedulerCallback &&func) {
-  this->set_timer_common_(component, SchedulerItem::TIMEOUT, NameType::STATIC_STRING, reinterpret_cast<uintptr_t>(name),
-                          timeout, std::move(func));
+  this->set_timer_common_(component, SchedulerItem::TIMEOUT, NameType::STATIC_STRING, key_(name), timeout,
+                          std::move(func));
 }
 
 void HOT Scheduler::set_timeout(Component *component, uint32_t id, uint32_t timeout, SchedulerCallback &&func) {
   this->set_timer_common_(component, SchedulerItem::TIMEOUT, NameType::NUMERIC_ID, id, timeout, std::move(func));
 }
 bool HOT Scheduler::cancel_timeout(Component *component, const char *name) {
-  return this->cancel_item_(component, NameType::STATIC_STRING, reinterpret_cast<uintptr_t>(name),
-                            SchedulerItem::TIMEOUT);
+  return this->cancel_item_(component, NameType::STATIC_STRING, key_(name), SchedulerItem::TIMEOUT);
 }
 bool HOT Scheduler::cancel_timeout(Component *component, uint32_t id) {
   return this->cancel_item_(component, NameType::NUMERIC_ID, id, SchedulerItem::TIMEOUT);
 }
 void HOT Scheduler::set_interval(Component *component, const char *name, uint32_t interval, SchedulerCallback &&func) {
-  this->set_timer_common_(component, SchedulerItem::INTERVAL, NameType::STATIC_STRING,
-                          reinterpret_cast<uintptr_t>(name), interval, std::move(func));
+  this->set_timer_common_(component, SchedulerItem::INTERVAL, NameType::STATIC_STRING, key_(name), interval,
+                          std::move(func));
 }
 void HOT Scheduler::set_interval(Component *component, uint32_t id, uint32_t interval, SchedulerCallback &&func) {
   this->set_timer_common_(component, SchedulerItem::INTERVAL, NameType::NUMERIC_ID, id, interval, std::move(func));
 }
 bool HOT Scheduler::cancel_interval(Component *component, const char *name) {
-  return this->cancel_item_(component, NameType::STATIC_STRING, reinterpret_cast<uintptr_t>(name),
-                            SchedulerItem::INTERVAL);
+  return this->cancel_item_(component, NameType::STATIC_STRING, key_(name), SchedulerItem::INTERVAL);
 }
 bool HOT Scheduler::cancel_interval(Component *component, uint32_t id) {
   return this->cancel_item_(component, NameType::NUMERIC_ID, id, SchedulerItem::INTERVAL);
@@ -270,19 +266,18 @@ bool HOT Scheduler::cancel_interval(Component *component, uint32_t id) {
 // stored as the name key and matched by pointer equality. No Component pointer is stored, so
 // is_failed() skip and component-based log attribution don't apply.
 void HOT Scheduler::set_timeout(const void *self, uint32_t timeout, SchedulerCallback &&func) {
-  this->set_timer_common_(nullptr, SchedulerItem::TIMEOUT, NameType::SELF_POINTER, reinterpret_cast<uintptr_t>(self),
-                          timeout, std::move(func));
+  this->set_timer_common_(nullptr, SchedulerItem::TIMEOUT, NameType::SELF_POINTER, key_(self), timeout,
+                          std::move(func));
 }
 void HOT Scheduler::set_interval(const void *self, uint32_t interval, SchedulerCallback &&func) {
-  this->set_timer_common_(nullptr, SchedulerItem::INTERVAL, NameType::SELF_POINTER, reinterpret_cast<uintptr_t>(self),
-                          interval, std::move(func));
+  this->set_timer_common_(nullptr, SchedulerItem::INTERVAL, NameType::SELF_POINTER, key_(self), interval,
+                          std::move(func));
 }
 bool HOT Scheduler::cancel_timeout(const void *self) {
-  return this->cancel_item_(nullptr, NameType::SELF_POINTER, reinterpret_cast<uintptr_t>(self), SchedulerItem::TIMEOUT);
+  return this->cancel_item_(nullptr, NameType::SELF_POINTER, key_(self), SchedulerItem::TIMEOUT);
 }
 bool HOT Scheduler::cancel_interval(const void *self) {
-  return this->cancel_item_(nullptr, NameType::SELF_POINTER, reinterpret_cast<uintptr_t>(self),
-                            SchedulerItem::INTERVAL);
+  return this->cancel_item_(nullptr, NameType::SELF_POINTER, key_(self), SchedulerItem::INTERVAL);
 }
 
 optional<uint32_t> HOT Scheduler::next_schedule_in(uint32_t now) {
@@ -375,10 +370,6 @@ void HOT Scheduler::process_defer_queue_slow_path_(uint32_t &now) {
   // Reset counter and snapshot queue end under lock
   this->defer_count_clear_locked_();
   const size_t defer_queue_end = this->defer_queue_.size();
-  if (defer_queue_end == 0) {
-    this->lock_.unlock();
-    return;
-  }
   size_t front = 0;
   while (front < defer_queue_end) {
     // Take ownership of the item, leaving nullptr in the vector slot.
@@ -652,11 +643,11 @@ uint32_t HOT Scheduler::execute_item_(SchedulerItem *item, uint32_t now) {
 }
 
 // Common implementation for cancel operations - handles locking
-bool HOT Scheduler::cancel_item_(Component *component, NameType name_type, uintptr_t key, SchedulerItem::Type type) {
+bool HOT Scheduler::cancel_item_(const void *owner, NameType name_type, uintptr_t key, SchedulerItem::Type type) {
   SchedulerLockGuard guard{this->lock_};
   // Public cancel path uses default find_first=false to cancel ALL matches because
   // DelayAction parallel mode (skip_cancel=true) can create multiple items with the same key.
-  return this->cancel_item_locked_(component, name_type, key, type);
+  return this->cancel_item_locked_(owner, name_type, key, type);
 }
 
 // Helper to cancel matching items - must be called with lock held.
@@ -664,12 +655,12 @@ bool HOT Scheduler::cancel_item_(Component *component, NameType name_type, uintp
 // (used by set_timer_common_ where cancel-before-add guarantees at most one match).
 // When find_first=false, cancels ALL matches across all containers (needed for
 // public cancel path where DelayAction parallel mode can create duplicates).
-size_t Scheduler::mark_matching_items_removed_slow_locked_(std::vector<SchedulerItem *> &container,
-                                                           Component *component, NameType name_type, uintptr_t key,
-                                                           SchedulerItem::Type type, bool find_first) {
+size_t Scheduler::mark_matching_items_removed_slow_locked_(std::vector<SchedulerItem *> &container, const void *owner,
+                                                           NameType name_type, uintptr_t key, SchedulerItem::Type type,
+                                                           bool find_first) {
   size_t count = 0;
   for (auto *item : container) {
-    if (this->matches_item_locked_(item, component, name_type, key, type)) {
+    if (this->matches_item_locked_(item, owner, name_type, key, type)) {
       this->set_item_removed_(item, true);
       if (find_first)
         return 1;
@@ -679,8 +670,8 @@ size_t Scheduler::mark_matching_items_removed_slow_locked_(std::vector<Scheduler
   return count;
 }
 
-bool HOT Scheduler::cancel_item_locked_(Component *component, NameType name_type, uintptr_t key,
-                                        SchedulerItem::Type type, bool find_first) {
+bool HOT Scheduler::cancel_item_locked_(const void *owner, NameType name_type, uintptr_t key, SchedulerItem::Type type,
+                                        bool find_first) {
   // Early return if static string name is invalid
   if (name_type == NameType::STATIC_STRING && key == 0) {
     return false;
@@ -692,7 +683,7 @@ bool HOT Scheduler::cancel_item_locked_(Component *component, NameType name_type
   // Mark items in defer queue as cancelled (they'll be skipped when processed)
   if (type == SchedulerItem::TIMEOUT) {
     total_cancelled +=
-        this->mark_matching_items_removed_locked_(this->defer_queue_, component, name_type, key, type, find_first);
+        this->mark_matching_items_removed_locked_(this->defer_queue_, owner, name_type, key, type, find_first);
     if (find_first && total_cancelled > 0)
       return true;
   }
@@ -705,7 +696,7 @@ bool HOT Scheduler::cancel_item_locked_(Component *component, NameType name_type
   // Only the main loop in call() should recycle items after execution completes.
   {
     size_t heap_cancelled =
-        this->mark_matching_items_removed_locked_(this->items_, component, name_type, key, type, find_first);
+        this->mark_matching_items_removed_locked_(this->items_, owner, name_type, key, type, find_first);
     total_cancelled += heap_cancelled;
     this->to_remove_add_locked_(heap_cancelled);
     if (find_first && total_cancelled > 0)
@@ -713,8 +704,7 @@ bool HOT Scheduler::cancel_item_locked_(Component *component, NameType name_type
   }
 
   // Cancel items in to_add_
-  total_cancelled +=
-      this->mark_matching_items_removed_locked_(this->to_add_, component, name_type, key, type, find_first);
+  total_cancelled += this->mark_matching_items_removed_locked_(this->to_add_, owner, name_type, key, type, find_first);
 
   return total_cancelled > 0;
 }
@@ -785,7 +775,7 @@ void Scheduler::trim_freelist() {
 void Scheduler::debug_log_timer_(const SchedulerItem *item, uint32_t delay, uint64_t now) {
   // Validate static strings in debug mode
   if (item->get_name_type() == NameType::STATIC_STRING && item->name_key_ != 0) {
-    validate_static_string(item->get_name());
+    validate_static_string(reinterpret_cast<const char *>(item->name_key_));
   }
 
   // Debug logging
