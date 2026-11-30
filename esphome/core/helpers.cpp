@@ -54,8 +54,7 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-// Nybble tables for CRC16, one per nybble of the input byte. Each entry is a whole 32-bit word and the loops use
-// every bit of it: GCC would turn a half-word use into a 16-bit load, which faults on ESP8266 flash.
+// Whole-word entries: GCC narrows a half-word use to a 16-bit load, which faults on ESP8266 flash
 static constexpr uint32_t CRC16_A001_LE_LO[16] PROGMEM = {
     0x00000000, 0x0000c0c1, 0x0000c181, 0x00000140, 0x0000c301, 0x000003c0, 0x00000280, 0x0000c241,
     0x0000c601, 0x000006c0, 0x00000780, 0x0000c741, 0x00000500, 0x0000c5c1, 0x0000c481, 0x00000440,
@@ -75,7 +74,7 @@ static constexpr uint32_t CRC16_8408_LE_HI[16] PROGMEM = {
     0x00008408, 0x00009489, 0x0000a50a, 0x0000b58b, 0x0000c60c, 0x0000d68d, 0x0000e70e, 0x0000f78f,
 };
 
-// Values in the high half, so the left shifts keep every bit of the word in play
+// Values in the high half so the shifts use the whole word
 static constexpr uint32_t CRC16_1021_BE_LO[16] PROGMEM = {
     0x00000000, 0x10210000, 0x20420000, 0x30630000, 0x40840000, 0x50a50000, 0x60c60000, 0x70e70000,
     0x81080000, 0x91290000, 0xa14a0000, 0xb16b0000, 0xc18c0000, 0xd1ad0000, 0xe1ce0000, 0xf1ef0000,
