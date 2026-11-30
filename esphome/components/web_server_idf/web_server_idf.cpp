@@ -825,8 +825,7 @@ static inline char ascii_lower(char c) { return c >= 'A' && c <= 'Z' ? static_ca
 
 /// Finds key in the first len bytes of query as httpd_query_key_value() does, keys compared ignoring case, but without
 /// reading past them, so a URL fragment after the query is never searched. A leaf, out of line so that its loops do
-/// not spill registers in the caller. Returns the raw value, not decoded and not NUL-terminated, and sets size; nullptr
-/// when absent.
+/// not spill registers in the caller.
 static const char *__attribute__((noinline)) find_query_value(const char *query, size_t len, const char *key,
                                                               size_t &size) {
   const char *end = query + len;
@@ -870,6 +869,19 @@ const char *AsyncWebServerRequest::find_raw_value_(const char *name, size_t &siz
   return find_query_value(query + 1, len, name, size);
 }
 
+/// Decodes a NUL-terminated value in place and returns its length; a decoded %00 ends the value
+static inline size_t ESPHOME_ALWAYS_INLINE decode_in_place(char *value) {
+  url_decode(value);
+  return strlen(value);
+}
+
+/// Decodes a raw value into a string of its own, allocated once at its raw size
+static std::string decode_value(const char *raw, size_t size) {
+  std::string value(raw, size);
+  value.erase(decode_in_place(value.data()));
+  return value;
+}
+
 AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
   // Check cache first - only successful lookups are cached
   for (auto *param : this->params_) {
@@ -879,16 +891,16 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
   }
 
   // Look up value from query strings
-  const ArgValue value(this, name);
+  size_t size;
+  const char *raw = this->find_raw_value_(name, size);
 
   // Don't cache misses to avoid wasting memory when handlers check for
   // optional parameters that don't exist in the request
-  if (!value.has_value()) {
+  if (raw == nullptr) {
     return nullptr;
   }
 
-  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  auto *param = new AsyncWebParameter(name, std::string(value.c_str(), value.size()));
+  auto *param = new AsyncWebParameter(name, decode_value(raw, size));  // NOLINT(cppcoreguidelines-owning-memory)
   this->params_.push_back(param);
   return param;
 }
@@ -905,9 +917,7 @@ AsyncWebServerRequest::ArgValue::ArgValue(const AsyncWebServerRequest *request, 
   }
   memcpy(value, raw, this->size_);
   value[this->size_] = '\0';
-  url_decode(value);
-  // A decoded %00 ends the value
-  this->size_ = strlen(value);
+  this->size_ = decode_in_place(value);
   this->value_ = value;
 }
 
@@ -917,10 +927,11 @@ bool AsyncWebServerRequest::hasArg(const char *name) {
 }
 
 std::string AsyncWebServerRequest::arg(const char *name) {
-  const ArgValue value(this, name);
-  if (!value.has_value())
+  size_t size;
+  const char *raw = this->find_raw_value_(name, size);
+  if (raw == nullptr)
     return {};
-  return {value.c_str(), value.size()};
+  return decode_value(raw, size);
 }
 
 void AsyncWebServerResponse::addHeader(const char *name, const char *value) {
