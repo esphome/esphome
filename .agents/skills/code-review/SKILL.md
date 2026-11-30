@@ -41,7 +41,9 @@ helper and moves its callers at once).
 
 Not shared code: the component's own platform files (`esphome/components/<c>/sensor.py`,
 `text_sensor/__init__.py`, ...), its new `USE_*` lines in `esphome/core/defines.h`,
-and its `CODEOWNERS` entry.
+and its `CODEOWNERS` entry. Another ordinary component the change needs (for example
+`esp32_ble_server` under `improv_ble`) is not shared code either, nor is a codegen helper that only this
+PR uses.
 
 ## YAML language freeze
 
@@ -126,7 +128,7 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | `if (this->x_sensor_ != nullptr) this->x_sensor_->publish_state(v);` | `PUBLISH_STATE(this->x_sensor_, v);` (`esphome/core/entity_base.h`) |
 | set warning / `return` / clear warning around a bus result | `if (!this->status_comm_result(ok)) return;` |
 | set warning / `return` around an earlier step of a multi-step poll | `if (!this->status_comm_check(ok)) return;` |
-| warning set, but no `status_comm_result` or `status_clear_warning` on the success path | the last step uses `status_comm_result(ok)`, or the warning never clears |
+| warning set, but no `status_comm_result` or `status_clear_warning` on the success path | the last step uses `status_comm_result(ok)`, or the warning never clears; check early returns too ("device off", a failure that only publishes `NAN`) |
 | hand-written `set_x_sensor()` plus `x_sensor_` member | `SUB_SENSOR(x)`, `SUB_BINARY_SENSOR`, `SUB_TEXT_SENSOR`, `SUB_SWITCH`, ... |
 | `if CONF_X in config: s = await sensor.new_sensor(config[CONF_X])` plus setter | `sensors = sensor.sub_sensors(config)` then `await sensors(CONF_X, hub.set_x_sensor)` |
 | hand-written `{"a": MyEnum.MY_ENUM_A, ...}` dict | `MyEnum.options("a", "b", prefix="MY_ENUM_")` |
@@ -195,6 +197,96 @@ detail.
   section would cover.
 - **Tests:** near-identical test functions that differ only in inputs (ask for `pytest.mark.parametrize`
   or a table-driven gtest), tests that repeat another test, test YAML that sets options to their defaults.
+
+## Findings that keep coming back
+
+Automated and maintainer reviews raise these on PR after PR. Check each one; the fix is usually small.
+
+**Re-entry and state**
+
+- Commit every state change before logging, publishing or firing a callback: a `logger.on_message`,
+  `on_value` or trigger automation runs synchronously and can call back into the component, losing the outer
+  request or reading a vector that was reallocated. This is the most common accepted finding.
+- Use `esphome::Mutex`, not `std::mutex`, and `std::atomic<uint8_t>`, not `std::atomic<bool>` (an
+  out-of-line call on Xtensa), for state shared with another task.
+
+**Lifecycle: before setup, after a failed setup**
+
+- Public methods (`write`, `open`, `update`, actions, lambdas) can be called before `setup()`, from an
+  `on_boot` automation or another component. Check they cope, and that `setup()` does not drop a request
+  queued before it (for example by disabling the loop unconditionally).
+- Core stops calling a failed component, but actions, lambdas and other components still call its public
+  methods. Check those paths, and that a setup that fails partway registers no callbacks and leaves no rail
+  powered.
+
+**Data from devices and the network**
+
+- Check a field's length before reading it, check a count in a header against the bytes received, and reject
+  malformed input (a fraction where an integer is expected, a truncated sentence) instead of publishing it.
+- A templatable value from a user lambda skips the schema's range check: mask or check it at run time where a
+  bad value would corrupt other bits or misprogram the hardware.
+- Flag busy-waits, polled TX loops and flush loops that hold the main loop for tens of milliseconds at
+  realistic settings.
+
+**Tests that prove something**
+
+- Ask whether each new test would fail with the change reverted: a recorder that cannot tell one bulk write
+  from several, an assertion that matches both outcomes, a `sleep` instead of a synchronised wait, a flag set
+  directly instead of through `to_code`, a reply indexed before its size is checked.
+- Check that the test YAML or C++ test manifest actually builds the new path: TLS compiled out, a `USE_*`
+  define never set, a header included but never instantiated, a `common.yaml` that enables every option so
+  the default combination is never built.
+- No `!extend` or `!remove` in test YAML (it makes the component ungroupable in CI), no test-only `friend` or
+  `#ifdef USE_HOST` hooks in production headers, and an `__init__.py` in every new `tests/component_tests/<c>/`.
+- A simulated or loopback run does not replace a test on a real device after device behaviour changed.
+
+**Build combinations and CI**
+
+- Code under one define must not use symbols declared only under another; check each `USE_*` combination
+  the PR's defines allow, and that a lambda-callable API does not exist only when a YAML action is used.
+- A new ESP-IDF call or struct field needs an `ESP_IDF_VERSION` guard or `require_idf_version` matching the
+  supported floor; check version comparisons across major versions (`>= 5.5.5` is also true for 6.0).
+- Flag what CI clang-tidy rejects: unused locals, parameter names that differ between declaration and
+  definition, int-to-pointer casts without `NOLINT(performance-no-int-to-ptr)`, `std::move` of a `const &`.
+- "Is X configured" checks `CORE.config` keys; `CORE.loaded_integrations` also lists platform parents.
+- On ESP8266 a dense `switch` returning strings compiles to a jump table in `.rodata`, which is RAM.
+- Validation must reject values the C++ treats as unset (`0xFFFF`), sizes that make the feature useless, and
+  options accepted while their parent option is off and then ignored.
+
+**Scope and dependencies**
+
+- A removal or version-floor PR should also remove the branches, version checks, helpers and comments it
+  made dead.
+- A new chip component that duplicates the register map or protocol of an existing one should extend that
+  component instead.
+- Pin external libraries to a release or full commit SHA, never a branch, and update `platformio.ini` and
+  `esphome/idf_component.yml` together.
+- Compare the PR description and docs PR with the code: a promised warning that is `ESP_LOGV`, an option
+  documented as requiring another that the schema does not enforce, a title left stale after a rework.
+- Ask a contributor making a substantial addition to an existing component to add themselves to `CODEOWNERS`.
+
+## Do not raise
+
+Maintainers consistently decline these; skip them.
+
+- Configurations or timing nobody runs: inverted or virtual UARTs on a bus line, hundreds of entries where a
+  device has a handful, a race that needs a task to stall between two statements.
+- Rolling back state after a failed flash or NVS write; a failed write means a full or broken partition, and
+  keeping the save queued for the next `sync()` is the contract.
+- Range guards on values only code generation or the component's own callers pass, or that a library
+  rejects at build time.
+- Tests that repeat a data table, production code restructured only so the host can test it, host tests for
+  what the host cannot run (NVS, stack size), and codegen tests for one-line helpers.
+- Pre-existing behaviour the PR does not change, or bugs inside a library; those get their own PR or an
+  upstream report.
+- Robustness that costs RAM per instance for a rare case (RAM is weighed at about eight times flash), and
+  helpers that remove duplication but add flash or stack.
+- Complexity concerns about a handful of items where the alternative allocates on the heap.
+- Locks or revalidation around main-loop state (see C++ conventions), and permission or redaction
+  concerns: ESPHome is a single-user system and configured values are logged like any other.
+- Keeping a `StringRef` or `ByteView` trigger argument past the call; it is valid only during the call.
+- Warming a pool eagerly, replacing a `set_interval` with a self re-arming `set_timeout`, or removing a
+  "unused" public method or argument without checking the PR description and its docs PR.
 
 ## Python conventions
 
