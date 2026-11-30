@@ -114,6 +114,7 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
 
   void set_state_(improv::State state, bool update_advertising = true);
   void set_error_(improv::Error error);
+  void remove_service_();
   improv::State get_initial_state_() const;
   void send_response_(std::span<const uint8_t> response);
   void process_incoming_data_();

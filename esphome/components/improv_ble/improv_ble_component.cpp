@@ -135,7 +135,7 @@ void ImprovBLEComponent::loop() {
     this->incoming_data_.clear();
     return;
   }
-  if (this->service_ == nullptr) {
+  if (this->service_ == nullptr && this->should_start_) {
     // Setup the service
     ESP_LOGD(TAG, "Creating Improv service");
     this->service_ = global_ble_server->create_service(ESPBTUUID::from_raw(improv::SERVICE_UUID), true);
@@ -339,17 +339,32 @@ void ImprovBLEComponent::stop() {
   // Also keeps the server from starting the service again after ble.enable
   if (this->service_ != nullptr)
     this->service_->set_should_start(false);
-  if (this->state_ == improv::STATE_STOPPED)
+  if (this->state_ == improv::STATE_STOPPED) {
+    this->remove_service_();
     return;
+  }
   // Wait before stopping the service to ensure all BLE clients see the state change.
   // This prevents clients from repeatedly reconnecting and wasting resources by allowing
   // them to observe that the device is provisioned before the service disappears.
   this->set_timeout(STOP_SERVICE_TIMEOUT_ID, STOP_ADVERTISING_DELAY, [this] {
     // Release first so removing the service UUID does not restart advertising on the way out
     this->release_advertising_();
-    this->service_->stop();
+    this->remove_service_();
     this->set_state_(improv::STATE_STOPPED);
   });
+}
+
+void ImprovBLEComponent::remove_service_() {
+  if (this->service_ == nullptr)
+    return;
+  // Frees the characteristics and descriptors too; the next start() creates them again
+  global_ble_server->remove_service(this->service_->get_uuid(), this->service_->get_inst_id());
+  this->service_ = nullptr;
+  this->status_ = nullptr;
+  this->error_ = nullptr;
+  this->rpc_ = nullptr;
+  this->rpc_response_ = nullptr;
+  this->capabilities_ = nullptr;
 }
 
 float ImprovBLEComponent::get_setup_priority() const { return setup_priority::AFTER_BLUETOOTH; }
