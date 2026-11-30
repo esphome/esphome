@@ -796,6 +796,36 @@ def test_certificate_bundle_sdkconfig(
     assert tuple(sdkconfig.get(name) for name in _BUNDLE_OPTIONS) == expected
 
 
+@pytest.mark.parametrize(
+    ("config_file", "tls13", "peer_cert"),
+    [
+        pytest.param("tls13_option.yaml", True, True, id="option"),
+        pytest.param("tls13_option_user_off.yaml", False, False, id="user_off_wins"),
+    ],
+)
+def test_enable_mbedtls_tls13_option(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    tls13: bool,
+    peer_cert: bool,
+) -> None:
+    """enable_mbedtls_tls13 with a TLS user turns TLS 1.3 and the peer certificate on; a user n wins."""
+    generate_main(component_config_path(config_file))
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+
+    def enabled(name: str) -> bool:
+        value = sdkconfig.get(name)
+        return (
+            value.value == "y"
+            if isinstance(value, RawSdkconfigValue)
+            else value is True
+        )
+
+    assert enabled("CONFIG_MBEDTLS_SSL_PROTO_TLS1_3") is tls13
+    assert enabled("CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE") is peer_cert
+
+
 def test_user_sdkconfig_certificate_bundle_wins(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
@@ -1121,6 +1151,47 @@ _IDF61 = cv.Version(6, 1, 1)
             },
             set(_ESP_TLS_LINKING_COMPONENTS),
             id="idf_tls13_user_peer_cert_wins",
+        ),
+        pytest.param(
+            # require_mbedtls_tls13() turns TLS 1.3 on, and with it the peer certificate.
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls_required=True, tls13_required=True),
+            {},
+            {
+                **_TLS_CLIENT_ONLY,
+                **_TLS_EXTRAS_OFF,
+                "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": True,
+                "CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE": True,
+                "CONFIG_MBEDTLS_PKCS7_C": False,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_required",
+        ),
+        pytest.param(
+            # A user choice to leave TLS 1.3 off wins over require_mbedtls_tls13().
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls_required=True, tls13_required=True),
+            {"CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": RawSdkconfigValue("n")},
+            {
+                "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": RawSdkconfigValue("n"),
+                **_TLS_CLIENT_ONLY,
+                **_TLS_EXTRAS_OFF,
+                **_PEER_CERT_PKCS7_OFF,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_user_off_wins",
+        ),
+        pytest.param(
+            # Without a TLS user, TLS is compiled out and TLS 1.3 is left alone.
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls13_required=True),
+            {},
+            {**_TLS_OFF_IDF5, **_TLS_EXTRAS_OFF, **_PEER_CERT_PKCS7_OFF},
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_required_without_tls",
         ),
         pytest.param(
             # advanced: disable_mbedtls_tls: false keeps TLS with no requester.
@@ -1878,19 +1949,50 @@ def test_file_macro_is_basename_only(
     assert "-Wno-builtin-macro-redefined" in CORE.build_flags
 
 
-def test_esp_idf_5_0_is_rejected(set_core_config: SetCoreConfigCallable) -> None:
-    """ESP-IDF 5.0 is out: its Kconfig names and toolchain predate what the component writes."""
+@pytest.mark.parametrize(
+    ("framework", "version", "message"),
+    [
+        ("esp-idf", "5.0.6", r"Only ESP-IDF 5\.3\+ is supported"),
+        ("esp-idf", "5.1.6", r"Only ESP-IDF 5\.3\+ is supported"),
+        ("esp-idf", "5.2.6", r"Only ESP-IDF 5\.3\+ is supported"),
+        ("arduino", "3.0.7", r"Only Arduino 3\.1\+ is supported"),
+    ],
+)
+def test_framework_before_esp_idf_5_3_is_rejected(
+    set_core_config: SetCoreConfigCallable, framework: str, version: str, message: str
+) -> None:
+    """ESP-IDF 5.2 and Arduino 3.0 (built on 5.1) are below the minimum."""
     set_core_config(PlatformFramework.ESP32_IDF)
     from esphome.components.esp32 import CONFIG_SCHEMA
 
-    with pytest.raises(cv.Invalid, match=r"Only ESP-IDF 5\.1\+ is supported"):
+    with pytest.raises(cv.Invalid, match=message):
         CONFIG_SCHEMA(
             {
                 "variant": "esp32",
                 "board": "esp32dev",
-                "framework": {"type": "esp-idf", "version": "5.0.6"},
+                "framework": {"type": framework, "version": version},
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("framework", "version"), [("esp-idf", "5.3.0"), ("arduino", "3.1.0")]
+)
+def test_framework_minimum_is_accepted(
+    set_core_config: SetCoreConfigCallable, framework: str, version: str
+) -> None:
+    """The lowest supported ESP-IDF and Arduino versions pass validation."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32",
+            "board": "esp32dev",
+            "framework": {"type": framework, "version": version},
+        }
+    )
+    assert str(config["framework"]["version"]) == version
 
 
 def test_native_idf_enables_reproducible_build(
