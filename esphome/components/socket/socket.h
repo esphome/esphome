@@ -177,7 +177,7 @@ inline std::unique_ptr<ListenSocket> socket_ip_loop_monitored(int type, int prot
 }
 
 /// Opens a non-blocking, loop-monitored TCP listener on the any address and port.
-/// A failed step is logged as "Socket <step>: errno <n>" with tag, and nullptr is returned.
+/// A failed step is logged as "Socket <step>, port <port>: errno <n>" with tag, and nullptr is returned.
 std::unique_ptr<ListenSocket> socket_ip_listen_tcp(uint16_t port, int backlog, const char *tag);
 
 /// Set a sockaddr to the specified address and port for the IP version used by socket_ip().

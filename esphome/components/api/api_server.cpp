@@ -127,7 +127,7 @@ void APIServer::setup() {
     // Dial-out needs no listener; degrade instead of stopping the component
     this->status_set_error(LOG_STR("listen socket failed"));
 #else
-    this->mark_failed();
+    this->mark_failed(LOG_STR("listen socket failed"));
 #endif
   }
 }

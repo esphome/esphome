@@ -41,7 +41,7 @@ static constexpr int64_t DELIVERY_JUMP_US = 500000;
 void RTSPServer::setup() {
   this->socket_ = socket::socket_ip_listen_tcp(this->port_, 4, TAG).release();
   if (this->socket_ == nullptr) {
-    this->mark_failed();
+    this->mark_failed(LOG_STR("listen socket failed"));
     return;
   }
 

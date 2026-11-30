@@ -79,7 +79,7 @@ void ESPHomeOTAComponent::setup() {
 #endif
   this->server_ = socket::socket_ip_listen_tcp(this->port_, 1, TAG).release();  // Only one client at a time
   if (this->server_ == nullptr) {
-    this->mark_failed();
+    this->mark_failed(LOG_STR("listen socket failed"));
     return;
   }
 
