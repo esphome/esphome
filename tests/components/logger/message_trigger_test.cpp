@@ -112,4 +112,25 @@ TEST_F(LoggerMessageTriggerTest, LineLoggedFromTheActionNeverReachesIt) {
   EXPECT_FALSE(rec.log_once);
 }
 
+TEST_F(LoggerMessageTriggerTest, ScopedGuardPausesListenersAndKeepsConsoleOutput) {
+  Recorder rec;
+  OnMessage<ESPHOME_LOG_LEVEL_WARN> on_message(&this->logger_, &rec);
+  this->logger_.set_baud_rate(115200);
+  ::testing::internal::CaptureStdout();
+  {
+    const Logger::LogCallbackGuard outer{&this->logger_};
+    {
+      const Logger::LogCallbackGuard inner{&this->logger_};
+      ESP_LOGW(TRIGGER_TAG, "inner scope");
+    }
+    ESP_LOGW(TRIGGER_TAG, "outer scope");
+  }
+  ESP_LOGW(TRIGGER_TAG, "listeners restored");
+  const auto output = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(output.find("inner scope"), std::string::npos);
+  EXPECT_NE(output.find("outer scope"), std::string::npos);
+  ASSERT_EQ(rec.events.size(), 1U);
+  EXPECT_NE(rec.events[0].message.find("listeners restored"), std::string::npos);
+}
+
 }  // namespace esphome::logger::testing

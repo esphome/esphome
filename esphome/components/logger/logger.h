@@ -243,6 +243,28 @@ class Logger final : public Component {
 
   inline uint8_t level_for(const char *tag);
 #ifdef USE_LOG_LISTENERS
+  // Main-loop scope for device operations that must not run synchronous log listeners.
+  // Console logging and boot log capture remain available.
+  class LogCallbackGuard {
+   public:
+    explicit LogCallbackGuard(Logger *logger) : logger_(logger) {
+      if (this->logger_ != nullptr) {
+        this->previous_ = this->logger_->suppress_callbacks_;
+        this->logger_->suppress_callbacks_ = true;
+      }
+    }
+    ~LogCallbackGuard() {
+      if (this->logger_ != nullptr)
+        this->logger_->suppress_callbacks_ = this->previous_;
+    }
+    LogCallbackGuard(const LogCallbackGuard &) = delete;
+    LogCallbackGuard &operator=(const LogCallbackGuard &) = delete;
+
+   private:
+    Logger *const logger_;
+    bool previous_{false};
+  };
+
   /// Register a log callback to receive log messages
   void add_log_callback(void *instance, void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {
     this->log_callbacks_.push_back(LogCallback{instance, fn});
@@ -332,6 +354,8 @@ class Logger final : public Component {
   // Helper to notify log callbacks
   inline void HOT notify_listeners_(uint8_t level, const char *tag, const LogBuffer &buf) {
 #ifdef USE_LOG_LISTENERS
+    if (this->suppress_callbacks_)
+      return;
     for (auto &cb : this->log_callbacks_)
       cb.invoke(level, tag, buf.data, buf.pos);
 #endif
@@ -446,6 +470,7 @@ class Logger final : public Component {
 #ifdef USE_LOG_LISTENERS
   StaticVector<LogCallback, ESPHOME_LOG_MAX_LISTENERS>
       log_callbacks_;  // Log message callbacks (API, MQTT, syslog, etc.)
+  bool suppress_callbacks_{false};
 #endif
 #ifdef USE_LOGGER_LEVEL_LISTENERS
   std::vector<LoggerLevelListener *> level_listeners_;  // Log level change listeners
