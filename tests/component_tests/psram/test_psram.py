@@ -264,12 +264,12 @@ def test_psram_final_validation(
 def test_external_task_stack_uses_the_current_kconfig_name(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    """The pre-5.4 name is still mapped, but reported on every configure."""
+    """The external task stack is requested with the current Kconfig option name."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
         platform_data={
             KEY_VARIANT: VARIANT_ESP32,
-            KEY_IDF_VERSION: cv.Version(5, 4, 0),
+            KEY_IDF_VERSION: cv.Version(5, 4, 3),
             KEY_SDKCONFIG_OPTIONS: {},
         },
     )

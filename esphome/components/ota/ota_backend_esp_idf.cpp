@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
+#include <esp_idf_version.h>
 #include <esp_ota_ops.h>
 #include <sdkconfig.h>
 #include <spi_flash_mmap.h>
@@ -62,20 +63,19 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
 
-  // Both lazy-erase paths below replace esp_ota_begin()'s blocking full erase.
+  // esp_ota_resume() plus erase_ahead_() replaces esp_ota_begin()'s blocking full erase.
   // Size check replaces the one that erase performed (0 = unknown size,
   // e.g. web_server uploads).
   if (image_size != 0 && image_size > this->partition_->size) {
     return OTA_RESPONSE_ERROR_ESP32_NOT_ENOUGH_SPACE;
   }
   this->written_ = 0;
-  esp_err_t err;
   this->erased_end_ = 0;
   // Unlike esp_ota_begin(), esp_ota_resume() does not reject a running app in
   // ESP_OTA_IMG_PENDING_VERIFY; that state is unreachable here because the app
   // was marked valid at boot (esp32/hal.cpp) or just above under USE_OTA_ROLLBACK.
-  // erase_size 0 (!= OTA_WITH_SEQUENTIAL_WRITES) means no erase; erase_ahead_() handles it
-  err = esp_ota_resume(this->partition_, 0, 0, &this->update_handle_);
+  // erase_size 0 means no erase; erase_ahead_() erases as the data arrives
+  esp_err_t err = esp_ota_resume(this->partition_, 0, 0, &this->update_handle_);
 #if (defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) || defined(CONFIG_BOOTLOADER_APP_ROLLBACK)) && \
     ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
   // esp_ota_begin() does this on IDF 5.5+; esp_ota_resume() does not. Prevents

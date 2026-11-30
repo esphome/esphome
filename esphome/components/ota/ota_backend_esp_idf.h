@@ -5,12 +5,7 @@
 #include "esphome/components/md5/md5.h"
 #include "esphome/core/defines.h"
 
-#include <esp_idf_version.h>
 #include <esp_ota_ops.h>
-
-// esp_ota_resume() provides a no-erase OTA handle, letting write() block-erase
-// 64 KiB ahead of the write cursor (~4x faster than the per-sector lazy erase of
-// OTA_WITH_SEQUENTIAL_WRITES).
 
 namespace esphome::ota {
 
@@ -65,6 +60,7 @@ class IDFOTABackend final {
 #endif
 
  private:
+  // Erases the partition 64 KiB ahead of the write cursor; esp_ota_resume() gives a handle that never erases.
   OTAResponseTypes erase_ahead_(size_t len);
 #ifdef USE_OTA_SIGNED_VERIFICATION_MULTI_KEY
   // Accept an image signed by any key the running app trusts (up to 3 blocks),
