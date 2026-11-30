@@ -152,6 +152,7 @@ class Scheduler {
       const LogString *source_name;  // live SELF_POINTER: owning script name (log attribution)
       SchedulerItem *next_free;      // while pooled
       const void *owner;             // component or source_name, untyped; how matching compares it
+      // Matching reads owner only for listed items; an item recycled while still listed keeps remove set
     };
     // The name as one key: the string pointer (STATIC_STRING), the caller's pointer (SELF_POINTER) or the
     // zero-extended hash or id, so items of one name type match by a single compare
@@ -177,14 +178,14 @@ class Scheduler {
 
     // Bit-packed fields (4 bits used, 4 bits padding in 1 byte)
     enum Type : uint8_t { TIMEOUT, INTERVAL } type : 1;
-    NameType name_type_ : 3;  // Discriminator for name_ union (0–4, see NameType enum)
+    NameType name_type_ : 3;  // How name_key_ is read and matched (0–4, see NameType enum)
                               // 4 bits padding
 #else
     // Single-threaded or multi-threaded without atomics: can pack all fields together
     // Bit-packed fields (5 bits used, 3 bits padding in 1 byte)
     enum Type : uint8_t { TIMEOUT, INTERVAL } type : 1;
     bool remove : 1;
-    NameType name_type_ : 3;  // Discriminator for name_ union (0–4, see NameType enum)
+    NameType name_type_ : 3;  // How name_key_ is read and matched (0–4, see NameType enum)
                               // 3 bits padding
 #endif
 
@@ -256,10 +257,10 @@ class Scheduler {
     }
   };
 
-  // Common implementation for both timeout and interval
   // The name key of a string literal or a SELF_POINTER `self`
   static uintptr_t name_key(const void *ptr) { return reinterpret_cast<uintptr_t>(ptr); }
 
+  // Common implementation for both timeout and interval
   // `owner` is the Component, or for SELF_POINTER items the source name (a LogString *, may be null).
   // `key` is the name as SchedulerItem::name_key_ stores it.
   void set_timer_common_(const void *owner, SchedulerItem::Type type, NameType name_type, uintptr_t key, uint32_t delay,
