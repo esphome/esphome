@@ -15,6 +15,7 @@ from esphome.const import (
     CONF_AREA,
     CONF_AREAS,
     CONF_BUILD_PATH,
+    CONF_DEBUG_SCHEDULER,
     CONF_DEVICES,
     CONF_ESPHOME,
     CONF_FRIENDLY_NAME,
@@ -38,6 +39,7 @@ from esphome.core.config import (
     SBOM_SCHEMA,
     SHARED_DEVICE_RELATION_DEFINES,
     Area,
+    debug_scheduler_enabled,
     get_loop_interval,
     make_app_name_cpp,
     preload_core_config,
@@ -182,7 +184,10 @@ async def test_core_area_recorded_at_config_load(
     # Recorded already at config-load time, before any code generation.
     assert CORE.area == expected_area
 
-    with patch("esphome.core.config.cg") as mock_cg:
+    with (
+        patch("esphome.core.config.cg") as mock_cg,
+        patch("esphome.core.config.app_lists"),
+    ):
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
         mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
         await config.to_code(result[CONF_ESPHOME])
@@ -201,7 +206,10 @@ async def test_app_is_default_initialized(
     result = load_config_from_fixture(yaml_file, "valid_area_device.yaml", FIXTURES_DIR)
     assert result is not None
 
-    with patch("esphome.core.config.cg") as mock_cg:
+    with (
+        patch("esphome.core.config.cg") as mock_cg,
+        patch("esphome.core.config.app_lists"),
+    ):
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
         mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
         await config.to_code(result[CONF_ESPHOME])
@@ -231,7 +239,10 @@ async def test_no_exceptions_flag_skipped_on_native_cmake_builds(
     assert result is not None
     CORE.toolchain = toolchain
 
-    with patch("esphome.core.config.cg") as mock_cg:
+    with (
+        patch("esphome.core.config.cg") as mock_cg,
+        patch("esphome.core.config.app_lists"),
+    ):
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
         mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
         await config.to_code(result[CONF_ESPHOME])
@@ -343,6 +354,13 @@ def test_loop_interval_no_warn_esp32_watchdog_disabled(
     assert result is not None
 
     assert "maximum sleep" not in caplog.text
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_debug_scheduler_enabled(enabled: bool) -> None:
+    """Components ask core whether debug_scheduler is on instead of reading its config."""
+    CORE.config = {CONF_ESPHOME: {CONF_DEBUG_SCHEDULER: enabled}}
+    assert debug_scheduler_enabled() is enabled
 
 
 @pytest.mark.parametrize(
@@ -496,7 +514,10 @@ async def test_device_relation_to_code(
     result = load_config_from_fixture(yaml_file, fixture, FIXTURES_DIR)
     assert result is not None
 
-    with patch("esphome.core.config.cg") as mock_cg:
+    with (
+        patch("esphome.core.config.cg") as mock_cg,
+        patch("esphome.core.config.app_lists"),
+    ):
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
         mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
         await config.to_code(result[CONF_ESPHOME])

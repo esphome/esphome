@@ -72,12 +72,13 @@ performance nit, because it fragments a small shared heap. Flag:
   literal already lives in flash).
 - `std::string` / `std::to_string` / string-returning helpers on hot paths where
   a buffer or view API exists.
-- A `set_timeout` / `set_interval` / `defer` lambda whose captures exceed 8 bytes
-  on 32-bit or are not trivially copyable (`this` plus two 4-byte values, `this`
-  plus a member function pointer, a `std::string`, a `std::function`):
-  `std::function` then heap-allocates each time it is scheduled. Flag it on
-  retries, re-armed timeouts and hot-path `defer`; a `set_interval` set up once
-  in `setup()` is a single allocation. `[this]` plus one 4-byte value fits.
+- A `set_timeout` / `set_interval` / `defer` lambda whose captures exceed 12
+  bytes on 32-bit (e.g. `this` plus three 4-byte values), are not trivially
+  copyable (a `std::string`, a `std::function`) or hold a `double` or 64-bit
+  integer: it is then moved into a heap box each time it is scheduled. Flag it
+  on retries, re-armed timeouts and hot-path `defer`; a `set_interval` set up
+  once in `setup()` is a single allocation. `[this]` plus two 4-byte values, or
+  plus a member function pointer, fits.
 
 ## C++ conventions
 
@@ -102,6 +103,15 @@ performance nit, because it fragments a small shared heap. Flag:
   `get_setup_priority()` returning `setup_priority::DATA`).
 - Wrap string literals passed as printf `%s` args in `LOG_STR_LITERAL()`.
 - Required, invariant dependencies should be constructor parameters, not setters.
+- Almost everything, including `setup()`, `loop()` and every entity, runs only on the main loop and is not
+  thread-safe. Tasks and network callbacks reach the loop through the scheduler (`defer()`, `set_timeout()`); RP2's
+  lwIP callbacks run in a low-priority interrupt the scheduler supports. Hardware interrupt handlers (ISRs) use
+  `enable_loop_soon_any_context()`. Nothing calls a component's `setup()` or `loop()` from outside the loop. Options
+  such as a fan's preset modes are usually set at setup, and any later change also happens on the loop. web_server's
+  handlers, which run outside the loop on every platform, fill a `*Call` (only reading the entity, which is accepted)
+  and defer `call.perform()`. Do not ask for locks or revalidation against an entity changing under a pending call,
+  from another task or a callback inside `perform()`; the one exception is a call's stored index into options a
+  runtime setter can replace, which the call checks before `perform()` applies it.
 - Callback registration methods must be templated (`template<typename F>`), not
   typed as `std::function`, so lightweight forwarders avoid a heap allocation.
 - Two-space indent, `using` over `typedef`, wrap at 120 columns.
@@ -120,7 +130,7 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | hand-written `set_x_sensor()` plus `x_sensor_` member | `SUB_SENSOR(x)`, `SUB_BINARY_SENSOR`, `SUB_TEXT_SENSOR`, `SUB_SWITCH`, ... |
 | `if CONF_X in config: s = await sensor.new_sensor(config[CONF_X])` plus setter | `sensors = sensor.sub_sensors(config)` then `await sensors(CONF_X, hub.set_x_sensor)` |
 | hand-written `{"a": MyEnum.MY_ENUM_A, ...}` dict | `MyEnum.options("a", "b", prefix="MY_ENUM_")` |
-| loops on `available()` / `read_byte()` | UART `read_available(on_byte)`, `discard_available()`, `LineReader<N>`, `FrameReader<N, HEADER...>` |
+| loops on `available()` / `read_byte()` | UART `read_available(on_byte)`, `discard_available()`, `LineReader<N>`, `FrameReader<N, HEADER...>`, `LengthFrameReader<N, FrameFormat<...>...>` |
 | hand-rolled CRC, checksum or bit loop | `crc8`, `crc16`, `xor_bytes`, `sum16_bytes`, `encode_uint16`, ... (`esphome/core/helpers.h`) |
 | integer split into buffer bytes by hand (`buf[0] = v >> 8; buf[1] = v;`) | `put_be16`/`24`/`32`, `put_le16`, `put_le32` (`esphome/core/helpers.h`) |
 | bare `mark_failed()`, or `ESP_LOGE` then `mark_failed()` | `this->mark_failed(LOG_STR("reason"))` or `LOG_STR(ESP_LOG_MSG_COMM_FAIL)` |
@@ -143,6 +153,7 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | `remote_base` protocol whose data is plain fields, with hand-written binary sensor and action registration | `register_simple_protocol(name, protocol, schema, *fields)` |
 | buffer sized from the config and allocated in `setup()` | `cg.static_buffer` (`component-codegen` skill) |
 | hub keeping a list of child objects that each take a value, or per-child listener classes | `cg.HubFunction` publishers (`component-codegen` skill) |
+| `fv.full_config.get()` or `CORE.config` read of another component's keys (`[CONF_LOGGER][CONF_HARDWARE_UART]`) | that component's helper, or a new one added to it: `logger.serial_hardware_uart()` / `logger.configured_hardware_uart()` in final validation, `network.configured_interfaces()` / `debug_scheduler_enabled()` in `to_code`; hardware is claimed through its owner (`use_timer1()`, `zephyr_claim_cdc_acm()`), and `socket.consume_sockets()` adds up a count |
 
 
 ## Cleanups automated reviews keep missing
