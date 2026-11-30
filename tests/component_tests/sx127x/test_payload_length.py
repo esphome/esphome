@@ -154,6 +154,19 @@ def test_long_packet_buffer_size(
     assert defines["SX127X_LONG_PACKET_BUFFER_SIZE"] == str(size)
 
 
+def test_long_packet_buffer_size_defined_once(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Two long packet radios share one buffer define, sized for the longer one."""
+    generate_main(component_config_path("long_packet_two_radios.yaml"))
+    sizes = [
+        str(d.value) for d in CORE.defines if d.name == "SX127X_LONG_PACKET_BUFFER_SIZE"
+    ]
+    assert sizes == ["1024"]
+    assert [d.name for d in CORE.defines].count("USE_SX127X_LONG_PACKET") == 1
+
+
 def test_short_packet_has_no_long_packet_define(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],

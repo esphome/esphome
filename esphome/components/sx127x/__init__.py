@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Any
 
 from esphome import automation, pins
@@ -280,6 +281,18 @@ CONFIG_SCHEMA = (
 )
 
 
+@dataclass
+class SX127xData:
+    # The long packet defines depend on every radio's config, so the first long packet radio adds them
+    long_packet_defines_added: bool = False
+
+
+def _get_data() -> SX127xData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = SX127xData()
+    return CORE.data[DOMAIN]
+
+
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
     if CONF_ON_PACKET in config:
@@ -310,7 +323,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_pa_power(config[CONF_PA_POWER]))
     cg.add(var.set_shaping(config[CONF_SHAPING]))
     cg.add(var.set_crc_enable(config[CONF_CRC_ENABLE]))
-    if is_long_packet(config):
+    if is_long_packet(config) and not (data := _get_data()).long_packet_defines_added:
+        data.long_packet_defines_added = True
         cg.add_define("USE_SX127X_LONG_PACKET")
         # One buffer for every radio, so it also holds the 255 bytes a short packet or LoRa radio needs
         cg.add_define(
