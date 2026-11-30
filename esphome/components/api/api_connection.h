@@ -155,9 +155,7 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
   bool try_send_log_message(int level, const char *tag, const char *line, size_t message_len);
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-  // Returns whether this client has subscribed to Home Assistant actions; the message
-  // is only handed to the send path when subscribed. A true return does not guarantee
-  // delivery - it lets the caller warn when no connected client has the subscription.
+  // Returns false when the request could not be queued; the caller checks the subscription.
   bool send_homeassistant_action(const HomeassistantActionRequest &call);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   void on_homeassistant_action_response(const HomeassistantActionResponse &msg);

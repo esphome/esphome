@@ -2262,12 +2262,10 @@ void APIConnection::send_execute_service_response(uint32_t call_id, bool success
 
 #ifdef USE_API_HOMEASSISTANT_SERVICES
 bool APIConnection::send_homeassistant_action(const HomeassistantActionRequest &call) {
-  if (!this->flags_.service_call_subscription)
-    return false;
-  if (!this->send_message(call)) {
-    API_LOG_MSG_DROPPED(TAG, "Action request");
-  }
-  return true;
+  if (this->send_message(call))
+    return true;
+  API_LOG_MSG_DROPPED(TAG, "Action request");
+  return false;
 }
 #endif  // USE_API_HOMEASSISTANT_SERVICES
 
