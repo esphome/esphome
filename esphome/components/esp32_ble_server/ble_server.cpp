@@ -180,21 +180,19 @@ void BLEServer::remove_service(ESPBTUUID uuid, uint8_t inst_id) {
   uuid.to_str(uuid_buf);
   ESP_LOGV(TAG, "Removing BLE service - %s %d", uuid_buf, inst_id);
 #endif
-  for (auto it = this->services_.begin(); it != this->services_.end(); ++it) {
-    BLEService *service = *it;
-    if (service->get_inst_id() == inst_id && service->get_uuid() == uuid) {
-      service->do_delete();
-      // A service still waiting to start must not stay queued once it is unregistered or freed
-      std::erase(this->services_to_start_, service);
-      if (service->owned_)
-        delete service;  // NOLINT(cppcoreguidelines-owning-memory)
-      this->services_.erase(it);
-      return;
-    }
+  BLEService *service = this->get_service(uuid, inst_id);
+  if (service == nullptr) {
+    char warn_uuid_buf[esp32_ble::UUID_STR_LEN];
+    uuid.to_str(warn_uuid_buf);
+    ESP_LOGW(TAG, "BLE service %s %d does not exist", warn_uuid_buf, inst_id);
+    return;
   }
-  char warn_uuid_buf[esp32_ble::UUID_STR_LEN];
-  uuid.to_str(warn_uuid_buf);
-  ESP_LOGW(TAG, "BLE service %s %d does not exist", warn_uuid_buf, inst_id);
+  service->do_delete();
+  // A service still waiting to start must not stay queued once it is unregistered or freed
+  std::erase(this->services_to_start_, service);
+  std::erase(this->services_, service);
+  if (service->owned_)
+    delete service;  // NOLINT(cppcoreguidelines-owning-memory)
 }
 
 BLEService *BLEServer::get_service(ESPBTUUID uuid, uint8_t inst_id) {
