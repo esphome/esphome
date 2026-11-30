@@ -51,4 +51,32 @@ TEST(ByteView, FormatsAsHex) {
   EXPECT_EQ(format_hex_pretty(view, ':', false), "AB:01");  // NOLINT
 }
 
+// Like CanPayload and RemoteBytes: converts to std::vector and, through std::span, to ByteView
+class ConvertibleBytes : public StaticVector<uint8_t, 4> {
+ public:
+  using StaticVector<uint8_t, 4>::StaticVector;
+  operator std::vector<uint8_t>() const { return {this->begin(), this->end()}; }  // NOLINT(google-explicit-constructor)
+};
+
+TEST(ByteView, OtherContainersFormatWithoutAmbiguity) {
+  ConvertibleBytes bytes;
+  bytes.push_back(0xAB);
+  bytes.push_back(0x01);
+  const std::vector<uint8_t> vec{0xAB, 0x01};
+  const std::array<uint8_t, 2> arr{0xAB, 0x01};
+  EXPECT_EQ(format_hex(bytes), "ab01");                      // NOLINT
+  EXPECT_EQ(format_hex_pretty(bytes, ':', false), "AB:01");  // NOLINT
+  EXPECT_EQ(format_hex(vec), "ab01");                        // NOLINT
+  EXPECT_EQ(format_hex_pretty(vec, ':', false), "AB:01");    // NOLINT
+  EXPECT_EQ(format_hex(arr), "ab01");                        // NOLINT
+  char hex[format_hex_size(2)];
+  EXPECT_STREQ(format_hex_to(hex, bytes), "ab01");
+  EXPECT_STREQ(format_hex_to(hex, vec), "ab01");
+  EXPECT_STREQ(format_hex_to(hex, arr), "ab01");
+  char pretty[format_hex_pretty_size(2)];
+  EXPECT_STREQ(format_hex_pretty_to(pretty, bytes), "AB:01");
+  EXPECT_STREQ(format_hex_pretty_to(pretty, vec), "AB:01");
+  EXPECT_STREQ(format_hex_pretty_to(pretty, arr), "AB:01");
+}
+
 }  // namespace esphome::testing
