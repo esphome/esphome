@@ -287,7 +287,8 @@ Maintainers consistently decline these; skip them.
 - Asking to replace a `set_interval` poll with a `set_timeout` that re-arms itself: the re-armed timeout rebuilds
   its callback and holds an extra scheduler item each time, to save almost no CPU.
 - Asking to drop a method or argument the PR adds only because nothing in the tree calls it, when the PR description
-  or its docs PR documents it for lambdas: documented features are public API (`breaking-changes` skill).
+  or its docs PR documents it for lambdas: documented features are public API
+  (https://developers.esphome.io/contributing/code/#public-api-and-breaking-changes).
 
 ## Python conventions
 
