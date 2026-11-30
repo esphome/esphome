@@ -8716,16 +8716,22 @@ def _write_factory_artifacts(tmp_path: Path) -> None:
 
 
 def _factory_upload(
-    tmp_path: Path, devices: list[str], results: list[tuple[int, str | None]]
+    tmp_path: Path,
+    devices: list[str],
+    results: list[tuple[int, str | None] | BaseException],
 ) -> tuple[tuple[int, str | None], list[tuple[bool, bool, list[str]]], list[float]]:
-    """Run upload_program with --factory against a scripted _upload_via_native_api."""
+    """Run upload_program with --factory against a scripted _upload_via_native_api;
+    an exception in the script is raised by that step."""
     _write_factory_artifacts(tmp_path)
     sent: list[tuple[bool, bool, list[str]]] = []
     sleeps: list[float] = []
 
     def fake_upload(config, network_devices, args):
         sent.append((args.bootloader, args.partition_table, list(network_devices)))
-        return results[len(sent) - 1]
+        result = results[len(sent) - 1]
+        if isinstance(result, BaseException):
+            raise result
+        return result
 
     with (
         patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
@@ -8848,6 +8854,23 @@ def test_upload_program_factory_stops_on_a_failed_step(
     assert len(sent) == len(results)
     assert sleeps == [OTA_REBOOT_WAIT_SECONDS] * (len(results) - 1)
     assert message in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [EsphomeError("upload failed"), KeyboardInterrupt()],
+    ids=["esphome_error", "keyboard_interrupt"],
+)
+def test_upload_program_factory_warns_when_a_step_raises(
+    error: BaseException, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A step that raises still says what was written before it, then re-raises."""
+    with caplog.at_level(logging.INFO), pytest.raises(type(error)):
+        _factory_upload(tmp_path, ["1.2.3.4"], [(0, "1.2.3.4"), error])
+    assert (
+        "--factory stopped at the partition table step, which may have changed flash; "
+        "completed before it: bootloader"
+    ) in caplog.text
 
 
 @pytest.mark.parametrize(

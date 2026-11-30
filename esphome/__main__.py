@@ -2063,6 +2063,16 @@ def _check_build_signs_the_app(config: ConfigType) -> None:
         )
 
 
+def _warn_factory_stopped(name: str, completed: list) -> None:
+    done = ", ".join(step[0] for step in completed) or "nothing"
+    _LOGGER.warning(
+        "--factory stopped at the %s step, which may have changed flash; "
+        "completed before it: %s",
+        name,
+        done,
+    )
+
+
 def _upload_factory_image(
     config: ConfigType, network_devices: list[str], args: ArgsProtocol
 ) -> tuple[int, str | None]:
@@ -2092,23 +2102,23 @@ def _upload_factory_image(
         validate(Path(binary))
 
     for index, (name, overrides, _, _) in enumerate(steps):
-        if index:
-            _LOGGER.info(
-                "Waiting %d seconds for the device to reboot...",
-                OTA_REBOOT_WAIT_SECONDS,
+        try:
+            if index:
+                _LOGGER.info(
+                    "Waiting %d seconds for the device to reboot...",
+                    OTA_REBOOT_WAIT_SECONDS,
+                )
+                time.sleep(OTA_REBOOT_WAIT_SECONDS)
+            step_args = copy.copy(args)
+            vars(step_args).update(overrides)
+            exit_code, resolved = _upload_via_native_api(
+                config, network_devices, step_args
             )
-            time.sleep(OTA_REBOOT_WAIT_SECONDS)
-        step_args = copy.copy(args)
-        vars(step_args).update(overrides)
-        exit_code, resolved = _upload_via_native_api(config, network_devices, step_args)
+        except BaseException:
+            _warn_factory_stopped(name, steps[:index])
+            raise
         if exit_code != 0:
-            done = ", ".join(step[0] for step in steps[:index]) or "nothing"
-            _LOGGER.warning(
-                "--factory stopped at the %s step, which may have changed flash; "
-                "completed before it: %s",
-                name,
-                done,
-            )
+            _warn_factory_stopped(name, steps[:index])
             return exit_code, None
         # run_ota returns the address it reached whenever it succeeds
         network_devices = [resolved]
