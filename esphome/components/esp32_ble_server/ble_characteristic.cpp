@@ -17,8 +17,7 @@ BLECharacteristic::~BLECharacteristic() {
   for (auto *descriptor : this->descriptors_) {
     if (descriptor->owned_) {
       delete descriptor;  // NOLINT(cppcoreguidelines-owning-memory)
-    } else if (descriptor->characteristic_ == this) {
-      // A caller-owned descriptor outlives this characteristic, and may already belong to another one
+    } else {
       descriptor->characteristic_ = nullptr;
     }
   }
@@ -97,8 +96,12 @@ void BLECharacteristic::do_delete() {
   }
 }
 
+void BLECharacteristic::add_descriptor(BLEDescriptor *descriptor) {
+  if (this->add_descriptor(*descriptor))
+    descriptor->owned_ = true;
+}
+
 bool BLECharacteristic::add_descriptor(BLEDescriptor &descriptor) {
-  // Bound until removed or the parent is destroyed
   if (descriptor.characteristic_ != nullptr) {
     ESP_LOGE(TAG, "Already added");
     return false;
