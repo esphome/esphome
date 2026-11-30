@@ -1,8 +1,5 @@
 #include "ble_server.h"
 
-#include <algorithm>
-#include <vector>
-
 #include "esphome/components/ble_device_base/ble_device.h"
 #include "esphome/components/esp32_ble/ble.h"
 #include "esphome/core/log.h"
@@ -118,51 +115,31 @@ void BLEServer::release_advertising_() {
 }
 
 BLEService *BLEServer::create_service(ESPBTUUID uuid, bool advertise, uint16_t num_handles) {
-  // Checked before allocating, so a failure never deletes a service and pulls in its destructor
-  const uint8_t inst_id = this->free_inst_id_(uuid);
-  if (inst_id == INVALID_INST_ID)
-    return nullptr;
-  auto *service = new BLEService(uuid, num_handles, advertise);  // NOLINT(cppcoreguidelines-owning-memory)
-  service->owned_ = true;
-  this->register_service_(*service, inst_id);
-  return service;
-}
-
-bool BLEServer::add_service(BLEService &service) {
-  // Adding it twice would free or start it twice
-  if (std::ranges::find(this->services_, &service) != this->services_.end()) {
-    ESP_LOGE(TAG, "Already added");
-    return false;
-  }
-  const uint8_t inst_id = this->free_inst_id_(service.get_uuid());
-  if (inst_id == INVALID_INST_ID)
-    return false;
-  this->register_service_(service, inst_id);
-  return true;
-}
-
-uint8_t BLEServer::free_inst_id_(const ESPBTUUID &uuid) {
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   char uuid_buf[esp32_ble::UUID_STR_LEN];
   uuid.to_str(uuid_buf);
-  ESP_LOGV(TAG, "Adding BLE service - %s", uuid_buf);
+  ESP_LOGV(TAG, "Creating BLE service - %s", uuid_buf);
 #endif
-  for (uint8_t inst_id = 0; inst_id < INVALID_INST_ID; inst_id++) {
-    if (this->get_service(uuid, inst_id) == nullptr)
-      return inst_id;
+  // Calculate the inst_id for the service
+  uint8_t inst_id = 0;
+  for (; inst_id < 0xFF; inst_id++) {
+    if (this->get_service(uuid, inst_id) == nullptr) {
+      break;
+    }
   }
-  char warn_uuid_buf[esp32_ble::UUID_STR_LEN];
-  uuid.to_str(warn_uuid_buf);
-  ESP_LOGW(TAG, "Could not create BLE service %s, too many instances", warn_uuid_buf);
-  return INVALID_INST_ID;
-}
-
-void BLEServer::register_service_(BLEService &service, uint8_t inst_id) {
-  service.inst_id_ = inst_id;
-  this->services_.push_back(&service);
+  if (inst_id == 0xFF) {
+    char warn_uuid_buf[esp32_ble::UUID_STR_LEN];
+    uuid.to_str(warn_uuid_buf);
+    ESP_LOGW(TAG, "Could not create BLE service %s, too many instances", warn_uuid_buf);
+    return nullptr;
+  }
+  BLEService *service =  // NOLINT(cppcoreguidelines-owning-memory)
+      new BLEService(uuid, num_handles, inst_id, advertise);
+  this->services_.push_back(service);
   if (this->parent_->is_active() && this->registered_) {
-    service.do_create(this);
+    service->do_create(this);
   }
+  return service;
 }
 
 void BLEServer::remove_service(ESPBTUUID uuid, uint8_t inst_id) {
@@ -180,8 +157,7 @@ void BLEServer::remove_service(ESPBTUUID uuid, uint8_t inst_id) {
   }
   service->do_delete();
   std::erase(this->services_, service);
-  if (service->owned_)
-    delete service;  // NOLINT(cppcoreguidelines-owning-memory)
+  delete service;  // NOLINT(cppcoreguidelines-owning-memory)
 }
 
 BLEService *BLEServer::get_service(ESPBTUUID uuid, uint8_t inst_id) {
@@ -238,15 +214,6 @@ void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t ga
   // Indexed: a handler (an on_write lambda) can create a service, and push_back may move the vector.
   for (size_t i = 0; i < this->services_.size(); i++) {  // NOLINT(modernize-loop-convert)
     this->services_[i]->gatts_event_handler(event, gatts_if, param);
-  }
-  // A service this server asked for but removed while the stack was still creating it is deleted once its handle
-  // arrives; services of other GATT applications are left alone
-  if (event == ESP_GATTS_CREATE_EVT && gatts_if == this->gatts_if_ && param->create.status == ESP_GATT_OK) {
-    for (auto *service : this->services_) {
-      if (service->get_handle() == param->create.service_handle)
-        return;
-    }
-    esp_ble_gatts_delete_service(param->create.service_handle);
   }
 }
 
