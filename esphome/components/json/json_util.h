@@ -30,6 +30,11 @@ JsonString linked(std::string &&) = delete;  // a temporary dies before the docu
 #ifdef USE_ESP8266
 // A PROGMEM string is copied out of flash
 inline ProgmemStr linked(ProgmemStr s) { return s; }
+// A LogString is in flash on ESP8266, so it is copied out like a PROGMEM string
+inline ProgmemStr linked(const LogString *s) { return reinterpret_cast<ProgmemStr>(s); }
+#else
+// Elsewhere a LogString is a plain string literal
+inline JsonString linked(const LogString *s) { return linked(reinterpret_cast<const char *>(s)); }
 #endif
 
 /// Buffer for JSON serialization that uses stack allocation for small payloads.

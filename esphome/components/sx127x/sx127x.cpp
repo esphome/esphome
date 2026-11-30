@@ -58,34 +58,19 @@ void SX127xListener::on_packet(std::span<const uint8_t> packet, float rssi, floa
 #pragma GCC diagnostic pop
 }
 
-uint8_t SX127x::read_register_(uint8_t reg) {
-  this->enable();
-  this->write_byte(reg & 0x7F);
-  uint8_t value = this->read_byte();
-  this->disable();
-  return value;
-}
+uint8_t SX127x::read_register_(uint8_t reg) { return this->read_register(reg & 0x7F); }
 
-void SX127x::write_register_(uint8_t reg, uint8_t value) {
-  this->enable();
-  this->write_byte(reg | 0x80);
-  this->write_byte(value);
-  this->disable();
-}
+void SX127x::write_register_(uint8_t reg, uint8_t value) { this->write_register(reg | 0x80, value); }
 
 void SX127x::read_fifo_(std::span<uint8_t> packet) {
-  this->enable();
-  this->write_byte(REG_FIFO & 0x7F);
-  this->read_array(packet.data(), packet.size());
-  this->disable();
+  // Arduino's read_array clocks the buffer out on MOSI; clear it so no stale packet bytes are sent
+  memset(packet.data(), 0, packet.size());
+  this->read_registers(REG_FIFO & 0x7F, packet.data(), packet.size());
 }
 
 // Burst write: the radio moves to the next register after each byte, except for REG_FIFO
 void SX127x::write_registers_(uint8_t reg, const uint8_t *data, size_t len) {
-  this->enable();
-  this->write_byte(reg | 0x80);
-  this->write_array(data, len);
-  this->disable();
+  this->write_registers(reg | 0x80, data, len);
 }
 
 void SX127x::write_register16_(uint8_t msb_reg, uint16_t value) {
