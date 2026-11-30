@@ -152,16 +152,18 @@ void ATM90E32Component::configure_chip_() {
     this->offset_pref_ =
         global_preferences->make_preference<OffsetCalibration[3]>(pref_hash("_offset_calibration_", cs), true);
     ESPPreferenceObject legacy_offset_pref;
-    if (has_distinct_legacy_namespace)
+    if (has_distinct_legacy_namespace) {
       legacy_offset_pref =
           global_preferences->make_preference<OffsetCalibration[3]>(pref_hash("_offset_calibration_", legacy_cs), true);
+    }
     // Keep the allocation order for slot-based preference backends.
     this->power_offset_pref_ =
         global_preferences->make_preference<OffsetCalibration[3]>(pref_hash("_power_offset_calibration_", cs), true);
     ESPPreferenceObject legacy_power_offset_pref;
-    if (has_distinct_legacy_namespace)
+    if (has_distinct_legacy_namespace) {
       legacy_power_offset_pref = global_preferences->make_preference<OffsetCalibration[3]>(
           pref_hash("_power_offset_calibration_", legacy_cs), true);
+    }
     this->restore_offset_calibrations_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT,
                                        legacy_offset_pref);
     this->restore_offset_calibrations_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER, legacy_power_offset_pref);
@@ -184,9 +186,10 @@ void ATM90E32Component::configure_chip_() {
     this->gain_calibration_pref_ =
         global_preferences->make_preference<GainCalibration[3]>(pref_hash("_gain_calibration_", cs), true);
     ESPPreferenceObject legacy_gain_pref;
-    if (has_distinct_legacy_namespace)
+    if (has_distinct_legacy_namespace) {
       legacy_gain_pref =
           global_preferences->make_preference<GainCalibration[3]>(pref_hash("_gain_calibration_", legacy_cs), true);
+    }
     this->restore_gain_calibrations_(legacy_gain_pref);
   } else {
     ESP_LOGI(TAG, "[CALIBRATION][%s] Gain calibration is disabled. Using config file values.", cs);
