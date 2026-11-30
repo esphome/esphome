@@ -37,6 +37,7 @@ from esphome.components.esp32 import (
     _reconcile_vfs_fatfs_sdkconfig,
     _user_sdkconfig_wants_tls,
     allow_insecure_tls,
+    idf_private_headers_cmake,
     idf_version,
     require_fatfs,
     require_idf_version,
@@ -1949,22 +1950,50 @@ def test_file_macro_is_basename_only(
     assert "-Wno-builtin-macro-redefined" in CORE.build_flags
 
 
-@pytest.mark.parametrize("version", ["5.0.6", "5.1.6"])
-def test_esp_idf_before_5_2_is_rejected(
-    set_core_config: SetCoreConfigCallable, version: str
+@pytest.mark.parametrize(
+    ("framework", "version", "message"),
+    [
+        ("esp-idf", "5.2.6", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("esp-idf", "5.3.2", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("esp-idf", "5.4.2", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("arduino", "3.2.1", r"Only Arduino 3\.3\+ is supported"),
+    ],
+)
+def test_framework_before_esp_idf_5_4_3_is_rejected(
+    set_core_config: SetCoreConfigCallable, framework: str, version: str, message: str
 ) -> None:
-    """ESP-IDF 5.0 and 5.1 are out: they lack APIs such as nvs_entry_find_in_handle()."""
+    """ESP-IDF 5.4.2 and Arduino 3.2 (built on 5.4.2) are below the minimum."""
     set_core_config(PlatformFramework.ESP32_IDF)
     from esphome.components.esp32 import CONFIG_SCHEMA
 
-    with pytest.raises(cv.Invalid, match=r"Only ESP-IDF 5\.2\+ is supported"):
+    with pytest.raises(cv.Invalid, match=message):
         CONFIG_SCHEMA(
             {
                 "variant": "esp32",
                 "board": "esp32dev",
-                "framework": {"type": "esp-idf", "version": version},
+                "framework": {"type": framework, "version": version},
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("framework", "version"), [("esp-idf", "5.4.3"), ("arduino", "3.3.0")]
+)
+def test_framework_minimum_is_accepted(
+    set_core_config: SetCoreConfigCallable, framework: str, version: str
+) -> None:
+    """The lowest supported ESP-IDF and Arduino versions pass validation."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32",
+            "board": "esp32dev",
+            "framework": {"type": framework, "version": version},
+        }
+    )
+    assert str(config["framework"]["version"]) == version
 
 
 def test_native_idf_enables_reproducible_build(
@@ -3243,3 +3272,16 @@ def test_reconcile_unused_idf_features(
     asyncio.run(_reconcile_unused_idf_features())
 
     assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == expected
+
+
+def test_idf_private_headers_cmake() -> None:
+    """The source moves to its own object library with the component's include dirs and its define."""
+    cmake = idf_private_headers_cmake("bt", "x/y.c", "USE_X_HEADERS")
+    assert "idf_component_get_property(esphome_idf_lib bt COMPONENT_LIB)" in cmake
+    assert (
+        'add_library(esphome_x_y_c OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/x/y.c")'
+        in cmake
+    )
+    assert '"$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"' in cmake
+    assert "USE_X_HEADERS)" in cmake
+    assert r'EXCLUDE REGEX "/esphome/components/x/y\\.c$"' in cmake

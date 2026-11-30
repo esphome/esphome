@@ -500,17 +500,6 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   return detail.ref() == "all" ? DETAIL_ALL : DETAIL_STATE;
 }
 
-#ifdef USE_FAN
-// On, off or toggle, PARSE_NONE when invalid, or nullopt when absent
-static optional<ParseOnOffState> ESPHOME_REQUEST_ARG_HELPER parse_on_off_arg(AsyncWebServerRequest *request,
-                                                                             ParamNameType name) {
-  const web_server_base::RequestArg arg(request, name);
-  if (!arg.has_value())
-    return {};
-  return parse_on_off(arg.c_str());
-}
-#endif
-
 #if defined(USE_DATETIME_DATE) || defined(USE_DATETIME_TIME) || defined(USE_DATETIME_DATETIME)
 // Applies the value parameter, or sends 409 and returns false when it is missing or empty
 template<typename T, typename Ret>
@@ -785,21 +774,10 @@ void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatc
 
       parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
 
-      if (auto oscillation = parse_on_off_arg(request, ESPHOME_F("oscillation"))) {
-        switch (*oscillation) {
-          case PARSE_ON:
-            call.set_oscillating(true);
-            break;
-          case PARSE_OFF:
-            call.set_oscillating(false);
-            break;
-          case PARSE_TOGGLE:
-            call.set_oscillating(!obj->oscillating);
-            break;
-          case PARSE_NONE:
-            request->send(404);
-            return;
-        }
+      const web_server_base::RequestArg oscillation(request, ESPHOME_F("oscillation"));
+      if (oscillation.has_value() && !call.parse_oscillating(oscillation.c_str())) {
+        request->send(404);
+        return;
       }
       DEFER_ACTION(call, call.perform());
       request->send(200);
@@ -2386,24 +2364,16 @@ bool WebServer::isRequestHandlerTrivial() const { return false; }
 
 void WebServer::add_sorting_info_(JsonObject &root, EntityBase *entity) {
 #ifdef USE_WEBSERVER_SORTING
-  if (this->sorting_entities_.contains(entity)) {
-    root[ESPHOME_F("sorting_weight")] = this->sorting_entities_[entity].weight;
-    if (this->sorting_groups_.contains(this->sorting_entities_[entity].group_id)) {
-      root[ESPHOME_F("sorting_group")] = linked(this->sorting_groups_[this->sorting_entities_[entity].group_id].name);
-    }
+  for (const auto &sorting : SORTING_ENTITIES) {
+    if (sorting.entity != entity)
+      continue;
+    root[ESPHOME_F("sorting_weight")] = sorting.weight;
+    if (sorting.group != nullptr)
+      root[ESPHOME_F("sorting_group")] = linked(sorting.group->name);
+    return;
   }
 #endif
 }
-
-#ifdef USE_WEBSERVER_SORTING
-void WebServer::add_entity_config(EntityBase *entity, float weight, uint64_t group) {
-  this->sorting_entities_[entity] = SortingComponents{weight, group};
-}
-
-void WebServer::add_sorting_group(uint64_t group_id, const std::string &group_name, float weight) {
-  this->sorting_groups_[group_id] = SortingGroup{group_name, weight};
-}
-#endif
 
 }  // namespace esphome::web_server
 #endif
