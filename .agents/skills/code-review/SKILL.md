@@ -375,8 +375,8 @@ something that is not public API.
 
 Check the PR template boxes against this:
 
-- "Developer breaking change" is for a change to public API above, not for build changes or marking classes `final`
-  that leave every documented call working.
+- "Developer breaking change" is for a change to public API above, including marking a class `final`, not for
+  build changes that leave every documented call working.
 - "Undocumented C++ API change" is for a change to an undocumented `public` member, not for protected or private
   members or pure additions.
 - Neither box is needed for code that has not been in a release yet, or for a member only code generation calls.
