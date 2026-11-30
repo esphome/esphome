@@ -24,9 +24,11 @@ class SM300D2Sensor final : public PollingComponent, public uart::UARTDevice {
   void dump_config() override;
 
  protected:
+  void publish_(const uint8_t *response);
+
   FrameReader<SM300D2_RESPONSE_LENGTH, 0x3C, 0x02> reader_;
-  uint8_t frame_[SM300D2_RESPONSE_LENGTH];
-  bool has_frame_{false};
+  // Set by update(); the next valid frame is published
+  bool requested_{false};
 };
 
 }  // namespace esphome::sm300d2

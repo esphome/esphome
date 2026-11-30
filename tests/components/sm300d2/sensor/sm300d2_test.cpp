@@ -5,6 +5,7 @@
 
 #include "esphome/components/sm300d2/sm300d2.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/core/helpers.h"
 #include "../common.h"
 
 namespace esphome::sm300d2::testing {
@@ -26,11 +27,7 @@ std::vector<uint8_t> frame(uint16_t co2, uint8_t humidity = 48) {
       0x1B,     0x03,  // 27.3 °C
       humidity, 0x02,  // humidity in percent, then tenths
   };
-  // Checksum: the low byte of the sum of the 16 bytes above
-  uint8_t sum = 0;
-  for (uint8_t b : f)
-    sum += b;
-  f.push_back(sum);
+  f.push_back(sum_bytes(f.data(), f.size()));
   return f;
 }
 
@@ -60,9 +57,17 @@ class SM300D2Test : public ::testing::Test {
 
 }  // namespace
 
-TEST_F(SM300D2Test, FrameIsPublishedAtTheNextUpdate) {
-  this->receive_(frame(2300));
+static std::vector<uint8_t> with_checksum_delta(std::vector<uint8_t> f, uint8_t delta) {
+  f[16] += delta;
+  return f;
+}
+
+static std::vector<uint8_t> first_bytes(const std::vector<uint8_t> &f, size_t n) { return {f.begin(), f.begin() + n}; }
+static std::vector<uint8_t> last_bytes(const std::vector<uint8_t> &f, size_t n) { return {f.end() - n, f.end()}; }
+
+TEST_F(SM300D2Test, DocumentationExampleIsPublishedAfterTheUpdate) {
   this->sut_.update();
+  this->receive_(frame(2300));
   ASSERT_EQ(this->co2_published_.size(), 1u);
   EXPECT_FLOAT_EQ(this->co2_published_[0], 2300);
   EXPECT_FLOAT_EQ(this->temperature_.state, 27.3f);
@@ -70,93 +75,51 @@ TEST_F(SM300D2Test, FrameIsPublishedAtTheNextUpdate) {
   EXPECT_FALSE(this->sut_.status_has_warning());
 }
 
-// The sensor sends a frame about once a second and update() runs every 60 s: 60 frames of 17 bytes are 1020 bytes,
-// four times the default 256-byte RX buffer. loop() takes each frame off the UART as it arrives.
-TEST_F(SM300D2Test, LoopTakesEachFrameOffTheUart) {
-  this->receive_(frame(400));
-  EXPECT_TRUE(this->uart_.rx.empty());
-}
-
-// Three frames, one second apart, between two polls: update() publishes the newest.
-TEST_F(SM300D2Test, UpdatePublishesTheNewestFrame) {
-  this->receive_(frame(400));
-  this->receive_(frame(410));
-  this->receive_(frame(420));
+// A poll with no valid frame by the next poll warns; the next frame clears it.
+TEST_F(SM300D2Test, UpdateWithoutAFrameSinceTheLastWarns) {
   this->sut_.update();
-  ASSERT_EQ(this->co2_published_.size(), 1u);
-  EXPECT_FLOAT_EQ(this->co2_published_[0], 420);
-}
-
-// At 9600 baud a frame takes 18 ms, longer than one 16 ms loop pass, so it often arrives in two parts.
-TEST_F(SM300D2Test, FrameInTwoPartsIsJoined) {
-  const std::vector<uint8_t> f = frame(400);
-  this->receive_(std::vector<uint8_t>(f.begin(), f.begin() + 8));
-  this->receive_(std::vector<uint8_t>(f.begin() + 8, f.end()));
   this->sut_.update();
-  ASSERT_EQ(this->co2_published_.size(), 1u);
-  EXPECT_FLOAT_EQ(this->co2_published_[0], 400);
-}
-
-// Each frame is published once; a poll without a new frame since the last one is a warning.
-TEST_F(SM300D2Test, UpdateWithoutNewFrameWarns) {
+  EXPECT_TRUE(this->sut_.status_has_warning());
   this->receive_(frame(400));
-  this->sut_.update();
   EXPECT_FALSE(this->sut_.status_has_warning());
-  this->sut_.update();
   EXPECT_EQ(this->co2_published_.size(), 1u);
-  EXPECT_TRUE(this->sut_.status_has_warning());
 }
 
-TEST_F(SM300D2Test, BadChecksumIsNotPublished) {
-  std::vector<uint8_t> bad = frame(400);
-  bad[16] += 1;  // checksum off by one
-  this->receive_(bad);
+struct ReceiveCase {
+  const char *name;
+  std::vector<std::vector<uint8_t>> before_update;
+  std::vector<std::vector<uint8_t>> after_update;  // each one loop() pass
+  std::vector<float> published;
+};
+
+class SM300D2Receive : public SM300D2Test, public ::testing::WithParamInterface<ReceiveCase> {};
+
+TEST_P(SM300D2Receive, PublishesTheFirstValidFrameAfterTheUpdate) {
+  for (const auto &chunk : GetParam().before_update)
+    this->receive_(chunk);
   this->sut_.update();
-  EXPECT_TRUE(this->co2_published_.empty());
-  EXPECT_TRUE(this->sut_.status_has_warning());
+  for (const auto &chunk : GetParam().after_update)
+    this->receive_(chunk);
+  // loop() takes everything off the UART, so the RX buffer cannot overflow between polls
+  EXPECT_TRUE(this->uart_.rx.empty());
+  EXPECT_EQ(this->co2_published_, GetParam().published);
 }
 
-// The sensor sometimes sends a checksum 0x80 off, for example at negative temperatures. frame(400) and frame(2300)
-// have checksums above and below 0x80, so one arrives 0x80 lower and the other 0x80 higher.
-TEST_F(SM300D2Test, ChecksumOffBy0x80IsPublished) {
-  std::vector<uint8_t> lower = frame(400);
-  lower[16] -= 0x80;  // 0xA5 - 0x80 = 0x25
-  this->receive_(lower);
-  this->sut_.update();
-  EXPECT_FALSE(this->sut_.status_has_warning());
-
-  std::vector<uint8_t> higher = frame(2300);
-  higher[16] += 0x80;  // 0x18 + 0x80 = 0x98
-  this->receive_(higher);
-  this->sut_.update();
-  EXPECT_FALSE(this->sut_.status_has_warning());
-
-  ASSERT_EQ(this->co2_published_.size(), 2u);
-  EXPECT_FLOAT_EQ(this->co2_published_[0], 400);
-  EXPECT_FLOAT_EQ(this->co2_published_[1], 2300);
-}
-
-// A frame with a bad checksum is dropped as it arrives, so the poll publishes the good frame before it.
-TEST_F(SM300D2Test, BadFrameDoesNotReplaceTheGoodOne) {
-  std::vector<uint8_t> bad = frame(410);
-  bad[16] += 1;  // checksum off by one
-  this->receive_(frame(400));
-  this->receive_(bad);
-  this->sut_.update();
-  ASSERT_EQ(this->co2_published_.size(), 1u);
-  EXPECT_FLOAT_EQ(this->co2_published_[0], 400);
-}
-
-// At 60.2 % humidity a frame holds 0x3C 0x02, the same two bytes as the header. When reading starts in the middle of
-// such a frame, the reader first takes these two bytes for the header; the 17 bytes from there fail the checksum, and
-// the reader finds the real header of the next frame in them.
-TEST_F(SM300D2Test, ReaderFindsTheRealHeaderAfterAFalseOne) {
-  const std::vector<uint8_t> first = frame(400, 60);
-  this->receive_(std::vector<uint8_t>(first.end() - 9, first.end()));  // only the last 9 of its 17 bytes arrive
-  this->receive_(frame(410, 60));
-  this->sut_.update();
-  ASSERT_EQ(this->co2_published_.size(), 1u);
-  EXPECT_FLOAT_EQ(this->co2_published_[0], 410);
-}
+INSTANTIATE_TEST_SUITE_P(
+    Frames, SM300D2Receive,
+    ::testing::Values(
+        ReceiveCase{"OlderFrameIsNotPublished", {frame(400)}, {frame(410)}, {410}},
+        ReceiveCase{"OneFramePerUpdate", {}, {frame(400), frame(410)}, {400}},
+        // At 9600 baud a frame takes 18 ms, longer than a 16 ms loop pass
+        ReceiveCase{"FrameInTwoPartsIsJoined", {}, {first_bytes(frame(400), 8), last_bytes(frame(400), 9)}, {400}},
+        ReceiveCase{"BadChecksumIsNotPublished", {}, {with_checksum_delta(frame(400), 1)}, {}},
+        ReceiveCase{"BadFrameIsSkipped", {}, {with_checksum_delta(frame(410), 1), frame(400)}, {400}},
+        // The sensor sometimes flips bit 7 of the checksum: 0xA5 becomes 0x25, 0x18 becomes 0x98
+        ReceiveCase{"ChecksumBit7LowIsPublished", {}, {with_checksum_delta(frame(400), 0x80)}, {400}},
+        ReceiveCase{"ChecksumBit7HighIsPublished", {}, {with_checksum_delta(frame(2300), 0x80)}, {2300}},
+        // At 60.2 % humidity a frame holds 0x3C 0x02, the header bytes; starting mid-frame, the reader resyncs
+        ReceiveCase{
+            "ReaderFindsTheRealHeaderAfterAFalseOne", {}, {last_bytes(frame(400, 60), 9), frame(410, 60)}, {410}}),
+    [](const ::testing::TestParamInfo<ReceiveCase> &info) { return info.param.name; });
 
 }  // namespace esphome::sm300d2::testing

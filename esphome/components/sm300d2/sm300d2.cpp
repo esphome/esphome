@@ -1,6 +1,5 @@
 #include "sm300d2.h"
 #include "esphome/core/log.h"
-#include <cstring>
 
 namespace esphome::sm300d2 {
 
@@ -12,32 +11,32 @@ void SM300D2Sensor::loop() {
     const uint8_t *response = this->reader_.feed(c);
     if (response == nullptr)
       return;
-    uint16_t calculated_checksum = sum_bytes(response, SM300D2_RESPONSE_LENGTH - 1);
-    // Occasionally the checksum has a +/- 0x80 offset. Negative temperatures are
-    // responsible for some of these. The rest are unknown/undocumented.
-    if ((calculated_checksum != response[SM300D2_RESPONSE_LENGTH - 1]) &&
-        (calculated_checksum - 0x80 != response[SM300D2_RESPONSE_LENGTH - 1]) &&
-        (calculated_checksum + 0x80 != response[SM300D2_RESPONSE_LENGTH - 1])) {
-      ESP_LOGV(TAG, "SM300D2 Checksum doesn't match: 0x%02X!=0x%02X", response[SM300D2_RESPONSE_LENGTH - 1],
-               calculated_checksum);
+    const uint8_t checksum = response[SM300D2_RESPONSE_LENGTH - 1];
+    const uint8_t calculated = sum_bytes(response, SM300D2_RESPONSE_LENGTH - 1);
+    // Bit 7 of the checksum is sometimes flipped, for example at negative temperatures
+    if (((calculated ^ checksum) & 0x7F) != 0) {
+      ESP_LOGV(TAG, "SM300D2 Checksum doesn't match: 0x%02X!=0x%02X", checksum, calculated);
       // The header may have been part of the payload of a misaligned frame, so realign instead of dropping everything
       this->reader_.resync();
       return;
     }
-    memcpy(this->frame_, response, SM300D2_RESPONSE_LENGTH);
-    this->has_frame_ = true;
+    if (this->requested_) {
+      this->requested_ = false;
+      this->publish_(response);
+    }
   });
 }
 
 void SM300D2Sensor::update() {
-  if (!this->has_frame_) {
+  // The sensor sends about once a second, so a request still open from the last poll means no valid frame since
+  if (this->requested_) {
     ESP_LOGW(TAG, "Reading data from SM300D2 failed!");
     this->status_set_warning();
-    return;
   }
-  this->has_frame_ = false;
-  const uint8_t *response = this->frame_;
+  this->requested_ = true;
+}
 
+void SM300D2Sensor::publish_(const uint8_t *response) {
   this->status_clear_warning();
 
   ESP_LOGD(TAG, "Successfully read SM300D2 data");
