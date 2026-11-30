@@ -1,3 +1,5 @@
+#ifdef USE_LIGHT
+
 #include "dmx_light.h"
 #include "dmx.h"
 
@@ -79,3 +81,4 @@ void DMXLightOutput::write_state(light::LightState *state) {
 }
 
 }  // namespace esphome::dmx
+#endif  // USE_LIGHT
