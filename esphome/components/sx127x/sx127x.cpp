@@ -40,7 +40,6 @@ static constexpr uint8_t BW_FSK_OOK[22] PROGMEM = {
 static const int32_t RSSI_OFFSET_HF = 157;
 static const int32_t RSSI_OFFSET_LF = 164;
 static constexpr uint8_t FIFO_SIZE = 64;
-static constexpr uint16_t PACKET_IDLE_TIMEOUT_BYTES = 64;
 static constexpr uint32_t PACKET_IDLE_TIMEOUT_MIN_MS = 5;
 
 static float rssi_dbm(uint8_t rssi) { return -(float) rssi / 2.0f; }
@@ -95,29 +94,24 @@ void SX127x::write_register16_(uint8_t msb_reg, uint16_t value) {
   this->write_registers_(msb_reg, bytes, sizeof(bytes));
 }
 
+void SX127x::setup_irq_pin_(GPIOPin *pin, gpio::InterruptType type) {
+  if (pin == nullptr) {
+    return;
+  }
+  pin->setup();
+  if (pin->is_internal()) {
+    static_cast<InternalGPIOPin *>(pin)->attach_interrupt(&SX127x::gpio_intr, this, type);
+  }
+}
+
 void SX127x::setup() {
   // setup reset
   this->rst_pin_->setup();
 
-  // setup dio0
-  if (this->dio0_pin_ != nullptr) {
-    this->dio0_pin_->setup();
-    if (this->dio0_pin_->is_internal()) {
-      static_cast<InternalGPIOPin *>(this->dio0_pin_)
-          ->attach_interrupt(&SX127x::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-    }
-  }
-
+  this->setup_irq_pin_(this->dio0_pin_, gpio::INTERRUPT_RISING_EDGE);
 #ifdef USE_SX127X_LONG_PACKET
-  // setup dio1 (FifoEmpty falling edge during long packet RX)
-  // Unset on a radio without long packets when another radio in the build has them
-  if (this->dio1_pin_ != nullptr) {
-    this->dio1_pin_->setup();
-    if (this->dio1_pin_->is_internal()) {
-      static_cast<InternalGPIOPin *>(this->dio1_pin_)
-          ->attach_interrupt(&SX127x::gpio_intr, this, gpio::INTERRUPT_FALLING_EDGE);
-    }
-  }
+  // FifoEmpty falling edge during long packet RX; unset on a radio without long packets
+  this->setup_irq_pin_(this->dio1_pin_, gpio::INTERRUPT_FALLING_EDGE);
 #endif
 
   // start spi
@@ -171,8 +165,12 @@ const LogString *SX127x::configure_radio_() {
   this->state_ = RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
   this->applied_ = {this->frequency_, this->payload_length_, this->modulation_, this->packet_mode_, this->rx_start_};
 #ifdef USE_SX127X_LONG_PACKET
-  this->applied_.bitrate = this->bitrate_;
   this->applied_.payload_length_func = this->payload_length_func_;
+  if (this->is_long_packet_mode_()) {
+    // A packet is dropped when no byte arrives for the air time of a full FIFO
+    this->applied_.idle_timeout_ms =
+        std::max<uint32_t>((8u * FIFO_SIZE * 1000u) / this->bitrate_, PACKET_IDLE_TIMEOUT_MIN_MS);
+  }
 #endif
 
   // toggle chip reset
@@ -277,23 +275,17 @@ void SX127x::configure_fsk_ook_() {
     const bool long_packet = this->is_long_packet_mode_();
 #else
     const bool long_packet = false;
-    if (this->payload_length_ > FIFO_SIZE) {
-      ESP_LOGW(TAG, "Payload length %" PRIu32 " needs a configured payload_length above %u", this->payload_length_,
-               FIFO_SIZE);
-    }
 #endif
+    this->write_register_(REG_FIFO_THRESH, TX_START_FIFO_EMPTY | (long_packet ? FIFO_THRESHOLD_HALF : 0));
     if (long_packet) {
       // Unlimited length format: PacketFormat=fixed, PayloadLength=0. The total length (known
       // upfront or resolved from a lambda) is tracked entirely in software; see handle_long_packet_().
-      this->write_register_(REG_FIFO_THRESH, TX_START_FIFO_EMPTY | FIFO_THRESHOLD_HALF);
       this->write_register_(REG_PAYLOAD_LENGTH_LSB, 0);
       this->write_register_(REG_PACKET_CONFIG_1, crc_mode | FIXED_LENGTH);
     } else if (this->payload_length_ > 0) {
-      this->write_register_(REG_FIFO_THRESH, TX_START_FIFO_EMPTY);
       this->write_register_(REG_PAYLOAD_LENGTH_LSB, this->payload_length_);
       this->write_register_(REG_PACKET_CONFIG_1, crc_mode | FIXED_LENGTH);
     } else {
-      this->write_register_(REG_FIFO_THRESH, TX_START_FIFO_EMPTY);
       this->write_register_(REG_PAYLOAD_LENGTH_LSB, this->get_max_packet_size());
       this->write_register_(REG_PACKET_CONFIG_1, crc_mode | VARIABLE_LENGTH);
     }
@@ -389,7 +381,7 @@ size_t SX127x::get_max_packet_size() {
     return SX127X_MAX_PACKET_SIZE;
   }
   // The 64 byte FIFO also holds the length byte
-  return 63;
+  return FIFO_SIZE - 1;
 }
 
 SX127xError SX127x::transmit_packet(const uint8_t *data, size_t len) {
@@ -567,6 +559,7 @@ void SX127x::call_listeners_(std::span<const uint8_t> packet, float rssi, float 
   this->packet_trigger_.trigger(ByteView(packet.data(), packet.size()), rssi, snr);
 }
 
+#ifdef USE_SX127X_LONG_PACKET
 void SX127x::set_payload_length(uint32_t payload_length) {
   if (payload_length > SX127X_PACKET_BUFFER_SIZE) {
     ESP_LOGW(TAG, "Payload length %" PRIu32 " exceeds the receive buffer of %u bytes, ignored", payload_length,
@@ -574,12 +567,9 @@ void SX127x::set_payload_length(uint32_t payload_length) {
     return;
   }
   this->payload_length_ = payload_length;
-#ifdef USE_SX127X_LONG_PACKET
   this->payload_length_func_ = nullptr;
-#endif
 }
 
-#ifdef USE_SX127X_LONG_PACKET
 bool SX127x::is_long_packet_mode_() const {
   return this->applied_.packet_mode && this->applied_.modulation != MOD_LORA &&
          (this->applied_.payload_length > FIFO_SIZE || this->applied_.payload_length_func);
@@ -589,10 +579,11 @@ void SX127x::reset_long_packet_rx_() {
   this->packet_received_length_ = 0;
   // When the length is known upfront (not resolved via payload_length_func_), set it immediately so each
   // drain is capped to the bytes still missing
-  this->packet_expected_length_ = this->applied_.payload_length_func ? 0 : this->applied_.payload_length;
-  this->packet_last_byte_ms_ = 0;
+  this->packet_expected_length_ =
+      this->applied_.payload_length_func ? 0 : static_cast<uint16_t>(this->applied_.payload_length);
 }
 
+// Always back to RX, unlike restore_(): long packet radios only receive
 void SX127x::restart_long_packet_rx_() {
   // set_mode_() clears the FIFO and the long packet state on each mode change
   if (!this->set_mode_(this->applied_.modulation, MODE_STDBY) || !this->enter_rx_()) {
@@ -605,6 +596,39 @@ void SX127x::finish_long_packet_() {
   // Restart RX before dispatching, so a mode set by a callback is kept; the restart leaves the buffer alone
   this->restart_long_packet_rx_();
   this->call_listeners_(std::span(this->packet_).first(length), rssi_dbm(this->long_packet_rssi_), NAN);
+}
+
+// Resolves the packet length with the lambda; false once the packet was discarded
+bool SX127x::resolve_length_() {
+  const int32_t expected =
+      this->applied_.payload_length_func(ByteView(this->packet_.data(), this->packet_received_length_));
+  const auto received = (unsigned) this->packet_received_length_;
+  if (expected < 0) {
+    this->restart_long_packet_rx_();
+    ESP_LOGVV(TAG, "Long packet length lambda discarded packet: received=%u", received);
+    return false;
+  }
+  if (expected > 0) {
+    if ((size_t) expected > this->packet_.size()) {
+      this->discard_too_long_();
+      return false;
+    }
+    if ((size_t) expected + FIFO_THRESHOLD_HALF + 1 < received) {
+      this->restart_long_packet_rx_();
+      ESP_LOGW(TAG, "Invalid computed packet length, discarding packet: length=%" PRId32 " received=%u", expected,
+               received);
+      return false;
+    }
+    this->packet_expected_length_ = static_cast<uint16_t>(expected);
+    ESP_LOGVV(TAG, "Resolved packet length: received=%u expected=%u", received,
+              (unsigned) this->packet_expected_length_);
+  }
+  return true;
+}
+
+void SX127x::discard_too_long_() {
+  this->restart_long_packet_rx_();
+  ESP_LOGW(TAG, "Packet length exceeds maximum, discarding packet: max=%u", (unsigned) this->packet_.size());
 }
 
 void SX127x::handle_long_packet_(uint8_t irq2) {
@@ -640,43 +664,18 @@ void SX127x::handle_long_packet_(uint8_t irq2) {
     }
     this->read_fifo_(std::span(staged, to_read));
     std::memcpy(this->packet_.data() + old_size, staged, to_read);
-    this->packet_received_length_ = old_size + to_read;
+    this->packet_received_length_ = static_cast<uint16_t>(old_size + to_read);
     this->packet_last_byte_ms_ = App.get_loop_component_start_time();
     ESP_LOGVV(TAG, "Drained RX FIFO: read=%u received=%u expected=%u", (unsigned) to_read,
               (unsigned) this->packet_received_length_, (unsigned) this->packet_expected_length_);
 
-    if (this->packet_expected_length_ == 0 && this->applied_.payload_length_func) {
-      int32_t expected =
-          this->applied_.payload_length_func(ByteView(this->packet_.data(), this->packet_received_length_));
-      const auto received = (unsigned) this->packet_received_length_;
-      if (expected < 0) {
-        this->restart_long_packet_rx_();
-        ESP_LOGVV(TAG, "Long packet length lambda discarded packet: received=%u", received);
-        return;
-      }
-      if ((size_t) expected > this->packet_.size()) {
-        this->restart_long_packet_rx_();
-        ESP_LOGW(TAG, "Packet length exceeds maximum, discarding packet: length=%" PRId32 " max=%u", expected,
-                 (unsigned) this->packet_.size());
-        return;
-      }
-      if (expected > 0 && (size_t) expected + FIFO_THRESHOLD_HALF + 1 < received) {
-        this->restart_long_packet_rx_();
-        ESP_LOGW(TAG, "Invalid computed packet length, discarding packet: length=%" PRId32 " received=%u", expected,
-                 received);
-        return;
-      }
-      if (expected > 0) {
-        this->packet_expected_length_ = (size_t) expected;
-        ESP_LOGVV(TAG, "Resolved packet length: received=%u expected=%u", (unsigned) this->packet_received_length_,
-                  (unsigned) this->packet_expected_length_);
-      }
+    if (this->packet_expected_length_ == 0 && this->applied_.payload_length_func && !this->resolve_length_()) {
+      return;
     }
 
     // The buffer is full and the length is still unknown
     if (this->packet_expected_length_ == 0 && this->packet_received_length_ >= this->packet_.size()) {
-      this->restart_long_packet_rx_();
-      ESP_LOGW(TAG, "Packet length exceeds maximum, discarding packet: max=%u", (unsigned) this->packet_.size());
+      this->discard_too_long_();
       return;
     }
 
@@ -696,12 +695,8 @@ void SX127x::loop_long_packet_() {
   }
   uint8_t irq2 = this->read_register_(REG_IRQ_FLAGS2);
   if (this->packet_received_length_ > 0) {
-    // Discard a packet when no byte arrived for the air time of PACKET_IDLE_TIMEOUT_BYTES. Bytes waiting in the
-    // FIFO get the time it takes to fill on top: without an overrun, a longer gap still had that much silence in
-    // it, and what arrived after it is not part of this packet.
-    static_assert(PACKET_IDLE_TIMEOUT_BYTES >= FIFO_SIZE, "the idle timeout must cover a FIFO fill");
-    const uint32_t timeout_ms = std::max<uint32_t>((8u * PACKET_IDLE_TIMEOUT_BYTES * 1000u) / this->applied_.bitrate,
-                                                   PACKET_IDLE_TIMEOUT_MIN_MS);
+    // Bytes waiting in the FIFO get one more FIFO fill time: without an overrun, the gap held that much silence
+    const uint32_t timeout_ms = this->applied_.idle_timeout_ms;
     const uint32_t idle_ms = App.get_loop_component_start_time() - this->packet_last_byte_ms_;
     if (idle_ms > ((irq2 & FIFO_EMPTY) ? timeout_ms : 2 * timeout_ms)) {
       const auto received = (unsigned) this->packet_received_length_;
@@ -1004,12 +999,10 @@ void SX127x::dump_config() {
 #ifdef USE_SX127X_LONG_PACKET
     if (this->payload_length_func_) {
       ESP_LOGCONFIG(TAG, "  Payload Length: lambda");
-    } else
+    }
 #endif
-        if (this->payload_length_ > 0) {
+    if (this->payload_length_ > 0) {
       ESP_LOGCONFIG(TAG, "  Payload Length: %" PRIu32, this->payload_length_);
-    } else if (this->packet_mode_) {
-      ESP_LOGCONFIG(TAG, "  Payload Length: variable");
     }
     if (!this->sync_value_.empty()) {
       char hex_buf[17];  // 8 bytes max = 16 hex chars + null

@@ -14,7 +14,7 @@ namespace esphome::sx127x {
 
 static constexpr size_t SX127X_MAX_PACKET_SIZE = 255;  // the payload length register is 8 bits
 #ifdef USE_SX127X_LONG_PACKET
-// The largest long packet any configured radio receives, set by code generation
+// Each radio's own receive buffer, sized by code generation to the largest any configured radio needs
 static constexpr size_t SX127X_PACKET_BUFFER_SIZE = SX127X_LONG_PACKET_BUFFER_SIZE;
 #else
 static constexpr size_t SX127X_PACKET_BUFFER_SIZE = SX127X_MAX_PACKET_SIZE;
@@ -115,9 +115,11 @@ class SX127x final : public Component,
   void set_pa_power(uint8_t power) { this->pa_power_ = power; }
   void set_pa_ramp(uint8_t ramp) { this->pa_ramp_ = ramp; }
   void set_packet_mode(bool packet_mode) { this->packet_mode_ = packet_mode; }
-  void set_payload_length(uint32_t payload_length);
 #ifdef USE_SX127X_LONG_PACKET
+  void set_payload_length(uint32_t payload_length);
   void set_payload_length_lambda(payload_length_func_t func) { this->payload_length_func_ = func; }
+#else
+  void set_payload_length(uint32_t payload_length) { this->payload_length_ = payload_length; }
 #endif
   void set_preamble_errors(uint8_t preamble_errors) { this->preamble_errors_ = preamble_errors; }
   void set_preamble_polarity(uint8_t preamble_polarity) { this->preamble_polarity_ = preamble_polarity; }
@@ -160,7 +162,7 @@ class SX127x final : public Component,
     bool packet_mode{false};
     bool rx_start{false};
 #ifdef USE_SX127X_LONG_PACKET
-    uint32_t bitrate{0};
+    uint16_t idle_timeout_ms{0};
     payload_length_func_t payload_length_func{nullptr};
 #endif
   };
@@ -204,8 +206,11 @@ class SX127x final : public Component,
   void restart_long_packet_rx_();
   void loop_long_packet_();
   void handle_long_packet_(uint8_t irq2);
+  bool resolve_length_();
+  void discard_too_long_();
   void finish_long_packet_();
 #endif
+  void setup_irq_pin_(GPIOPin *pin, gpio::InterruptType type);
   Trigger<ByteView, float, float> packet_trigger_;
   std::vector<SX127xListener *> listeners_;
   alignas(4) std::array<uint8_t, SX127X_PACKET_BUFFER_SIZE> packet_;
@@ -225,9 +230,9 @@ class SX127x final : public Component,
   uint32_t frequency_;
   uint32_t payload_length_{0};
 #ifdef USE_SX127X_LONG_PACKET
-  size_t packet_received_length_{0};
-  size_t packet_expected_length_{0};
   uint32_t packet_last_byte_ms_{0};
+  uint16_t packet_received_length_{0};
+  uint16_t packet_expected_length_{0};
 #endif
   uint16_t preamble_size_;
   uint8_t coding_rate_;
