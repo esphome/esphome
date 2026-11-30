@@ -254,33 +254,24 @@ class _FakeNode:
     def __init__(
         self,
         labels: list[str],
-        buses: list[str] | None = None,
         status: str = "okay",
         aliases: list[str] | None = None,
         binding_path: str | None = None,
+        path: str = "/soc/node",
     ) -> None:
         self.labels = labels
-        self.buses = buses or []
         self.status = status
         self.aliases = aliases or []
         self.binding_path = binding_path
-
-
-class _FakeEdt:
-    def __init__(self, nodes: list[_FakeNode], console: _FakeNode | None) -> None:
-        self.nodes = nodes
-        self._console = console
-
-    def chosen_node(self, name: str) -> _FakeNode | None:
-        return self._console if name == "zephyr,console" else None
+        self.path = path
 
 
 @pytest.fixture
-def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Give every board the devicetree passed in, with ``console`` as zephyr,console."""
+def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[[list[_FakeNode]], None]:
+    """Give every board the devicetree passed in."""
 
-    def _set(nodes: list[_FakeNode], console: _FakeNode | None = None) -> None:
-        edt = _FakeEdt(nodes, console)
+    def _set(nodes: list[_FakeNode]) -> None:
+        edt = SimpleNamespace(nodes=nodes)
         monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
 
     return _set
@@ -342,9 +333,41 @@ _WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml
     ],
 )
 def test_watchdog_node_label(
-    board_edt: Callable[..., None],
+    board_edt: Callable[[list[_FakeNode]], None],
     nodes: list[_FakeNode],
     expected: tuple[str | None, bool],
 ) -> None:
     board_edt(nodes)
     assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+
+
+@pytest.mark.parametrize(
+    ("others", "expected", "instead"),
+    [
+        ([_FakeNode(["iwdg"], binding_path=_WDT_BINDING)], "iwdg", "iwdg"),
+        ([], None, "no watchdog"),
+    ],
+)
+def test_watchdog_node_label_unlabeled_alias(
+    board_edt: Callable[[list[_FakeNode]], None],
+    caplog: pytest.LogCaptureFixture,
+    others: list[_FakeNode],
+    expected: str | None,
+    instead: str,
+) -> None:
+    """A disabled aliased node without a label can't be enabled: the guess, with a warning."""
+    aliased = _FakeNode(
+        [],
+        status="disabled",
+        aliases=["watchdog0"],
+        binding_path=_WDT_BINDING,
+        path="/soc/watchdog@40003000",
+    )
+    board_edt([aliased, *others])
+    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
+        assert get_watchdog_node_label("nucleo_c5a3zg") == (expected, False)
+    message = (
+        "Board 'nucleo_c5a3zg': its watchdog0 alias names /soc/watchdog@40003000, "
+        f"which is disabled and has no label to enable it by; using {instead} instead"
+    )
+    assert [r.getMessage() for r in caplog.records] == [message]

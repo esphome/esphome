@@ -156,7 +156,8 @@ def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
     """``(label, already_working)`` for the board's watchdog: the node its watchdog0
     alias names, even if disabled, or else a node whose binding is in Zephyr's
     bindings/watchdog/ folder, enabled ones first. already_working is True when the
-    aliased node is enabled."""
+    aliased node is enabled. A disabled aliased node without a label can't be
+    enabled, so the guess replaces it with a warning."""
     edt = _get_edt(board)
     aliased = None
     for node in edt.nodes:
@@ -176,4 +177,13 @@ def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
     ]
     # Enabled ones first; sort() keeps devicetree order otherwise
     watchdogs.sort(key=lambda node: node.status != "okay")
-    return (watchdogs[0].labels[0], False) if watchdogs else (None, False)
+    label = watchdogs[0].labels[0] if watchdogs else None
+    if aliased is not None:
+        _LOGGER.warning(
+            "Board '%s': its watchdog0 alias names %s, which is disabled and has no "
+            "label to enable it by; using %s instead",
+            board,
+            aliased.path,
+            label or "no watchdog",
+        )
+    return label, False
