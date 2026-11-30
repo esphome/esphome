@@ -351,7 +351,8 @@ void ImprovBLEComponent::stop() {
     this->release_advertising_();
     // Stopped first, so a stop() from a state callback or log listener sees no active state without a service
     this->set_state_(improv::STATE_STOPPED);
-    this->remove_service_();
+    // loop() frees it through finish_stop_(), which waits if ble.enable is re-creating it
+    this->enable_loop();
   });
 }
 
