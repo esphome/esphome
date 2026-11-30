@@ -17,27 +17,6 @@ void EPaperUC8179Gray4::setup() {
     this->init_sent_frame_(this->buffer_length_);
 }
 
-void EPaperUC8179Gray4::fill(Color color) {
-  if (this->get_clipping().is_set()) {
-    // Falls back to the generic per-pixel implementation for the clipped rectangle.
-    EPaperBase::fill(color);
-    return;
-  }
-  const uint8_t level = color_to_gray4(color);
-  this->buffer_.fill((uint8_t) (level | (level << 2) | (level << 4) | (level << 6)));
-  this->mark_all_drawn_();
-}
-
-void HOT EPaperUC8179Gray4::draw_pixel_at(int x, int y, Color color) {
-  if (!this->rotate_coordinates_(x, y))
-    return;
-  const uint8_t level = color_to_gray4(color);
-  const size_t byte_position = (size_t) y * this->row_width_ + x / 4;
-  const uint8_t shift = (uint8_t) (6 - 2 * (x % 4));  // most significant pixel first
-  const uint8_t original = this->buffer_[byte_position];
-  this->buffer_[byte_position] = (uint8_t) ((original & ~(0x03 << shift)) | (level << shift));
-}
-
 namespace {
 
 constexpr uint8_t CMD_PANEL_SETTING = 0x00;

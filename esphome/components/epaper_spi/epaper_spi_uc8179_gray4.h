@@ -1,6 +1,6 @@
 #pragma once
 
-#include "colorconv.h"
+#include "epaper_spi_gray4.h"
 #include "epaper_spi_uc8179.h"
 
 namespace esphome::epaper_spi {
@@ -41,15 +41,11 @@ namespace esphome::epaper_spi {
  * whichever its new level is nearer. The rest keep what they show, greys included. For this the
  * driver keeps a copy of the level every pixel was last driven to.
  */
-class EPaperUC8179Gray4 : public EPaperUC8179 {
+class EPaperUC8179Gray4 : public EPaperGray4<EPaperUC8179> {
  public:
-  EPaperUC8179Gray4(const char *name, uint16_t width, uint16_t height, const uint8_t *init_sequence,
-                    size_t init_sequence_length)
-      : EPaperUC8179(name, width, height, init_sequence, init_sequence_length, DISPLAY_TYPE_GRAYSCALE, 2) {}
+  using EPaperGray4::EPaperGray4;
 
   void setup() override;
-  void fill(Color color) override;
-  void draw_pixel_at(int x, int y, Color color) override;
   void set_driver_waveforms(bool driver_waveforms) { this->driver_waveforms_ = driver_waveforms; }
 
  protected:
