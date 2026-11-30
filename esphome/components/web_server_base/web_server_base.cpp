@@ -47,17 +47,29 @@ static bool __attribute__((noinline)) is_request_origin_allowed(AsyncWebServerRe
 #endif
 
 #ifndef USE_ESP32
-RequestArg::RequestArg(AsyncWebServerRequest *request, ProgmemStr name) {
+// Inline instead of strcmp_P, which would add a call level below every lookup
+static inline bool ESPHOME_ALWAYS_INLINE name_equals_p(const char *str, ProgmemStr name) {
+  const auto *wanted = reinterpret_cast<const uint8_t *>(name);
+  for (size_t pos = 0;; pos++) {
+    const char c = static_cast<char>(progmem_read_byte(wanted + pos));
+    if (c != str[pos])
+      return false;
+    if (c == '\0')
+      return true;
+  }
+}
+
+RequestArg RequestArg::find(AsyncWebServerRequest *request, ProgmemStr name) {
   // The library's flash-name lookups copy the name to a heap String, so names are compared in place instead
-  for (size_t i = 0, n = request->params(); i < n; i++) {
-    const AsyncWebParameter *param = request->getParam(i);
-    if (ESPHOME_strcmp_P(param->name().c_str(), reinterpret_cast<ESPHOME_PGM_P>(name)) == 0) {
-      this->value_ = param->value().c_str();
+  const AsyncWebParameter *param;
+  for (size_t i = 0; (param = request->getParam(i)) != nullptr; i++) {
+    if (name_equals_p(param->name().c_str(), name)) {
+      const char *value = param->value().c_str();
       // A NUL in the value ends it, as on ESP-IDF
-      this->size_ = strnlen(this->value_, param->value().length());
-      return;
+      return {value, strnlen(value, param->value().length())};
     }
   }
+  return {nullptr, size_t{0}};
 }
 #endif
 

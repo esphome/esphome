@@ -3,6 +3,7 @@
 #if defined(USE_NETWORK) && !defined(USE_ZEPHYR) && !defined(USE_HOST)
 #include <vector>
 
+#include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
 #include "esphome/core/string_ref.h"
 #include "origin.h"
@@ -40,9 +41,7 @@ using RequestArg = AsyncWebServerRequest::ArgValue;
 /// A request parameter's value, found with one lookup; ESPAsyncWebServer already holds it
 class RequestArg final {
  public:
-  RequestArg(AsyncWebServerRequest *request, ProgmemStr name);
-  RequestArg(const RequestArg &) = delete;
-  RequestArg &operator=(const RequestArg &) = delete;
+  ESPHOME_ALWAYS_INLINE RequestArg(AsyncWebServerRequest *request, ProgmemStr name) : RequestArg(find(request, name)) {}
 
   bool has_value() const { return this->value_ != nullptr; }
   /// Only valid when has_value()
@@ -53,8 +52,12 @@ class RequestArg final {
   StringRef ref() const { return {this->value_, this->size_}; }
 
  protected:
-  const char *value_{nullptr};
-  size_t size_{0};
+  RequestArg(const char *value, size_t size) : value_(value), size_(size) {}
+  // Returned in registers: the value takes no stack in the caller, which can then tail-call its parser
+  static RequestArg find(AsyncWebServerRequest *request, ProgmemStr name);
+
+  const char *value_;
+  size_t size_;
 };
 #endif
 
