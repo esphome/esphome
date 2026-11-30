@@ -174,8 +174,6 @@ void BLEServer::remove_service(ESPBTUUID uuid, uint8_t inst_id) {
   for (auto it = this->services_.begin(); it != this->services_.end(); ++it) {
     if (it->uuid == uuid && it->inst_id == inst_id) {
       it->service->do_delete();
-      // A service still waiting to start must not stay queued once it is unregistered or freed
-      std::erase(this->services_to_start_, it->service);
       if (it->owned)
         delete it->service;  // NOLINT(cppcoreguidelines-owning-memory)
       this->services_.erase(it);
