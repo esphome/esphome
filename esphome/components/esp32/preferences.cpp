@@ -419,7 +419,7 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
     ESP_LOGVV(TAG, "NVS set '%s': %s, value=0x%" PRIx64, key_name, esp_err_to_name(err), value);
   } else {
     err = nvs_set_blob(this->nvs_handle, key_name, data, len);
-    ESP_LOGVV(TAG, "nvs_set_blob('%s'): %s, length=%zu", key_name, esp_err_to_name(err), len);
+    ESP_LOGVV(TAG, "NVS set '%s': %s, length=%zu", key_name, esp_err_to_name(err), len);
   }
   if (err == ESP_OK) {
     *changed = true;
