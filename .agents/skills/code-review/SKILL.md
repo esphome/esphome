@@ -208,8 +208,8 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 
 **State shared with another task**
 
-- Use `esphome::Mutex`, not `std::mutex`, and `std::atomic<uint8_t>`, not `std::atomic<bool>` (an
-  out-of-line call on Xtensa), for state shared with another task.
+- Use `esphome::Mutex`, not `std::mutex`, and `std::atomic<uint8_t>`, not `std::atomic<bool>`, for state shared with
+  another task: GCC on Xtensa leaves `atomic<bool>::load()` as an out-of-line call (still on ESP-IDF 6.1.1).
 
 **Lifecycle: before setup, after a failed setup**
 
