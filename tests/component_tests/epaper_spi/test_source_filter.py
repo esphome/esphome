@@ -64,7 +64,10 @@ FIX_HINT = (
     "its class's .cpp and every parent class's .cpp, excluding epaper_spi.cpp."
 )
 
-CLASS_RE = re.compile(r"^class\s+(\w+)\s+(?:final\s+)?:\s*public\s+(\w+)", re.MULTILINE)
+# A header-only template base such as EPaperGray4<EPaperSSD2677> has no source, so its argument counts as the parent
+CLASS_RE = re.compile(
+    r"^class\s+(\w+)\s+(?:final\s+)?:\s*public\s+(?:\w+<)?(\w+)", re.MULTILINE
+)
 
 
 def _class_table() -> dict[str, tuple[str, str]]:
@@ -194,4 +197,17 @@ def test_sources_filtered_for_two_models(
         "epaper_spi_mono.cpp",
         "epaper_spi_ultrachip.cpp",
         "epaper_spi_uc8179.cpp",
+    }
+
+
+def test_sources_filtered_for_uc8151_mono(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("uc8151_gdew029t5_test.yaml"))
+
+    assert _cpp_names(_resource_names()) == {
+        BASE_SOURCE_FILE,
+        "epaper_spi_ultrachip.cpp",
+        "epaper_spi_uc8151.cpp",
     }
