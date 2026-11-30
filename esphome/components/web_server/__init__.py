@@ -46,7 +46,6 @@ from esphome.const import (  # noqa: F401
     CONF_USERNAME,
     CONF_VERSION,
     CONF_WEB_SERVER,
-    CONF_WEB_SERVER_ID,
     CONF_WIFI,
     PLATFORM_BK72XX,
     PLATFORM_ESP32,
@@ -354,10 +353,15 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
     if not sorting_groups and not data.sorting_entities:
         return
     cg.add_define("USE_WEBSERVER_SORTING")
-    groups = web_server_ns.SORTING_GROUPS
-    group_index = {group[CONF_ID]: i for i, group in enumerate(sorting_groups)}
-    groups_table = (
-        groups,
+    # After the user includes, so the tables follow the shared PROGMEM strings they point to
+    options = {
+        "reason": "entities cannot be added at run time",
+        "std_array": True,
+        "constinit": True,
+        "after_includes": True,
+    }
+    groups = cg.extern_progmem_table(
+        "web_server::SORTING_GROUPS",
         [
             cg.ArrayInitializer(
                 ProgmemStringRef.static_("from_lit")(
@@ -367,10 +371,12 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
             )
             for group in sorting_groups
         ],
-        "WEBSERVER_SORTING_GROUP_COUNT",
+        count_define="WEBSERVER_SORTING_GROUP_COUNT",
+        **options,
     )
-    entities_table = (
-        web_server_ns.SORTING_ENTITIES,
+    group_index = {group[CONF_ID]: i for i, group in enumerate(sorting_groups)}
+    cg.extern_progmem_table(
+        "web_server::SORTING_ENTITIES",
         [
             cg.ArrayInitializer(
                 entry.address,
@@ -382,19 +388,9 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
             )
             for entry in data.sorting_entities
         ],
-        "WEBSERVER_SORTING_ENTITY_COUNT",
+        count_define="WEBSERVER_SORTING_ENTITY_COUNT",
+        **options,
     )
-    for table, entries, count_define in (groups_table, entities_table):
-        # After the user includes, so it follows the shared PROGMEM strings it points to
-        cg.extern_progmem_table(
-            str(table),
-            entries,
-            count_define=count_define,
-            reason="entities cannot be added at run time",
-            std_array=True,
-            constinit=True,
-            after_includes=True,
-        )
 
 
 def wifi_is_ap_only(wifi_config: ConfigType | None) -> bool:

@@ -96,16 +96,17 @@ def test_sorting_group_names_in_flash(
     assert 'progmem_str_2[] PROGMEM = "Displayed First";' in main_cpp
 
 
+def _switch_id(name: str) -> ID:
+    return ID(name, is_declaration=True, type=cg.esphome_ns.class_("Switch"))
+
+
 def _new_switch(name: str) -> cg.MockObj:
-    return cg.new_Pvariable(
-        ID(name, is_declaration=True, type=cg.esphome_ns.class_("Switch"))
-    )
+    return cg.new_Pvariable(_switch_id(name))
 
 
 def test_runtime_pointer_is_rejected() -> None:
     runtime = cg.Pvariable(
-        ID("runtime_switch", is_declaration=True, type=cg.esphome_ns.class_("Switch")),
-        cg.RawExpression("make_switch()"),
+        _switch_id("runtime_switch"), cg.RawExpression("make_switch()")
     )
     CORE.add_job(web_server.add_entity_config, runtime, {})
     with pytest.raises(EsphomeError, match=r"cg\.new_Pvariable to be sorted"):
