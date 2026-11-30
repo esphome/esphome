@@ -1,5 +1,6 @@
 """Tests for preprocessing a board's devicetree as Zephyr does."""
 
+import locale
 from pathlib import Path
 import re
 import shutil
@@ -40,8 +41,9 @@ _GCC_FATAL = (
 
 
 def _completed(
-    stdout: str = "", returncode: int = 0, stderr: str = ""
+    stdout: str | bytes = "", returncode: int = 0, stderr: str | bytes = ""
 ) -> subprocess.CompletedProcess:
+    """Text for the candidate check; the tests of _run pass every field as bytes."""
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
 
 
@@ -197,28 +199,74 @@ def test_preprocess_dts_file_runs_one_pass_over_every_source(
     assert "host" not in out
 
 
+def _fake_run(monkeypatch: pytest.MonkeyPatch, result: Any) -> None:
+    def run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess:
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+@pytest.fixture
+def fake_cpp(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A preprocessor already found, with no include folders."""
+    CORE.data[KEY_ZEPHYR][KEY_CPP_PATH] = "/bin/cpp"
+    monkeypatch.setattr(dts_lookup, "_get_dts_include_paths", lambda *_: [])
+
+
+@pytest.mark.usefixtures("fake_cpp")
+def test_preprocess_dts_file_reads_utf8_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As dtlib reads the file, whatever the host's locale, with text mode's newlines."""
+    _fake_run(monkeypatch, _completed('a = "µ";\r\nb;\rc;\n'.encode(), 0, b""))
+    out = _preprocess_dts_file([tmp_path / "b.dts"], tmp_path, tmp_path)
+    assert out == 'a = "µ";\nb;\nc;\n'
+
+
+@pytest.mark.usefixtures("fake_cpp")
 @pytest.mark.parametrize(
     ("result", "message"),
     [
         (
-            subprocess.CalledProcessError(1, "cpp", stderr=_GCC_FATAL),
+            _completed(b"", 1, _GCC_FATAL.encode()),
             "cpp failed: " + _GCC_FATAL.strip(),
         ),
-        (subprocess.CalledProcessError(1, "cpp", stderr=""), "cpp failed: no output"),
+        (_completed(b"", 1, b""), "cpp failed: exit code 1"),
         (subprocess.TimeoutExpired("cpp", 30), "cpp timed out"),
         (FileNotFoundError("gone"), "cpp failed: gone"),
+        (
+            _completed(b"\xff", 0, b""),
+            (
+                "cpp output isn't UTF-8: 'utf-8' codec can't decode byte 0xff in "
+                "position 0: invalid start byte"
+            ),
+        ),
     ],
 )
 def test_preprocess_dts_file_failures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: Exception, message: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: Any, message: str
 ) -> None:
-    CORE.data[KEY_ZEPHYR][KEY_CPP_PATH] = "/bin/cpp"
-    monkeypatch.setattr(dts_lookup, "_get_dts_include_paths", lambda *_: [])
+    _fake_run(monkeypatch, result)
+    with pytest.raises(_DtsReadError, match=f"^{re.escape(message)}$"):
+        _preprocess_dts_file([tmp_path / "b.dts"], tmp_path, tmp_path)
 
-    def run(*args: Any, **kwargs: Any) -> None:
-        raise result
 
-    monkeypatch.setattr(subprocess, "run", run)
+@pytest.mark.usefixtures("fake_cpp")
+@pytest.mark.parametrize(
+    ("encoding", "message"),
+    [
+        ("latin-1", "cpp failed: bad ÿ byte"),
+        # A byte the host's encoding can't read doesn't hide the failure
+        ("ascii", "cpp failed: bad � byte"),
+    ],
+)
+def test_preprocess_dts_file_failure_in_the_hosts_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str, message: str
+) -> None:
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda _: encoding)
+    _fake_run(monkeypatch, _completed(b"", 1, b"bad \xff byte\n"))
     with pytest.raises(_DtsReadError, match=f"^{re.escape(message)}$"):
         _preprocess_dts_file([tmp_path / "b.dts"], tmp_path, tmp_path)
 
@@ -239,7 +287,7 @@ def _fake_zephyr_module(
             Path(cmd[cmd.index("--settings-out") + 1]).write_text(
                 settings, encoding="utf-8"
             )
-        return _completed()
+        return _completed(b"", 0, b"")
 
     monkeypatch.setattr(subprocess, "run", run)
 
@@ -276,10 +324,10 @@ def test_module_dts_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     ("result", "message"),
     [
         (
-            subprocess.CalledProcessError(1, "py", stderr="x\nERROR: bad module\n"),
+            _completed(b"", 1, b"x\nERROR: bad module\n"),
             "zephyr_module.py failed: x\nERROR: bad module",
         ),
-        (subprocess.CalledProcessError(1, "py"), "zephyr_module.py failed: no output"),
+        (_completed(b"", 1, b""), "zephyr_module.py failed: exit code 1"),
         (subprocess.TimeoutExpired("py", 60), "zephyr_module.py timed out"),
         (FileNotFoundError("no python"), "zephyr_module.py failed: no python"),
         # It finished but wrote no settings
@@ -292,11 +340,7 @@ def test_module_dts_roots_failures(
     if result is None:
         _fake_zephyr_module(monkeypatch, None, [])
     else:
-
-        def run(*args: Any, **kwargs: Any) -> None:
-            raise result
-
-        monkeypatch.setattr(subprocess, "run", run)
+        _fake_run(monkeypatch, result)
     with pytest.raises(_DtsReadError, match=message):
         _module_dts_roots(tmp_path / "zephyr")
 

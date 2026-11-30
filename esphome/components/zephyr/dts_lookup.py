@@ -1,5 +1,6 @@
 """Read a board's devicetree from the installed Zephyr workspace."""
 
+import locale
 from pathlib import Path
 import re
 import shutil
@@ -24,21 +25,32 @@ class _DtsReadError(Exception):
 
 
 def _run(cmd: list[str], label: str, timeout: int, **kwargs: Any) -> str:
-    """Run `cmd` and return its output; raise _DtsReadError naming `label` when it
-    fails, times out or can't start."""
+    """Run `cmd` and return its output, read as UTF-8 as dtlib reads it; raise
+    _DtsReadError naming `label` when it fails, times out, can't start or writes
+    something that isn't UTF-8."""
+    # Bytes, so a failure is reported even when its output isn't UTF-8
     try:
-        return subprocess.run(  # noqa: S603
-            cmd, capture_output=True, text=True, check=True, timeout=timeout, **kwargs
-        ).stdout
-    except subprocess.CalledProcessError as exc:
-        # All of it: gcc puts its error first, a Python traceback last
-        raise _DtsReadError(
-            f"{label} failed: {(exc.stderr or '').strip() or 'no output'}"
-        ) from exc
+        result = subprocess.run(  # noqa: S603
+            cmd, capture_output=True, check=False, timeout=timeout, **kwargs
+        )
     except subprocess.TimeoutExpired as exc:
         raise _DtsReadError(f"{label} timed out") from exc
     except OSError as exc:
         raise _DtsReadError(f"{label} failed: {exc}") from exc
+    if result.returncode != 0:
+        # All of it, in the host's encoding as text mode read it: gcc puts its
+        # error first, a Python traceback last
+        encoding = locale.getpreferredencoding(False)
+        stderr = result.stderr.decode(encoding, errors="replace").strip()
+        raise _DtsReadError(
+            f"{label} failed: {stderr or f'exit code {result.returncode}'}"
+        )
+    try:
+        out = result.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise _DtsReadError(f"{label} output isn't UTF-8: {exc}") from exc
+    # Universal newlines, as text mode gave and dtlib's open() reads
+    return out.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _cpp_command(
