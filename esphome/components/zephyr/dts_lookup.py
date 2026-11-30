@@ -1,0 +1,144 @@
+"""Read a board's devicetree with Zephyr's own devicetree step."""
+
+import contextlib
+import importlib
+import logging
+from pathlib import Path
+import pickle
+import subprocess
+import sys
+from types import ModuleType
+from typing import Any
+
+from esphome.core import CORE, EsphomeError
+
+from .const import KEY_BOARD_EDT_CACHE, KEY_ZEPHYR
+from .framework import (
+    build_workspace,
+    get_build_env,
+    get_build_paths,
+    install_toolchain,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+# Runs some of Zephyr's CMake modules without a full build
+_PACKAGE_HELPER = Path("cmake") / "package_helper.cmake"
+_DTS_STEP_TIMEOUT = 120
+# Zephyr's package helper writes this notice to stderr on every run
+_LOADING_NOTICE = "Loading Zephyr module(s)"
+
+
+class _DtsReadError(Exception):
+    """Why a board's devicetree couldn't be read."""
+
+
+def _load_edtlib(zephyr_base: Path) -> ModuleType:
+    """Import the workspace's own edtlib, which edt.pickle's classes come from.
+    Raises _DtsReadError."""
+    bundled = (zephyr_base / "scripts" / "dts" / "python-devicetree" / "src").resolve()
+    if not bundled.is_dir():
+        raise _DtsReadError(f"the workspace has no devicetree library in {bundled}")
+    # Another workspace's copy may be loaded already
+    for key in [
+        k for k in sys.modules if k == "devicetree" or k.startswith("devicetree.")
+    ]:
+        del sys.modules[key]
+    sys.path.insert(0, str(bundled))
+    importlib.invalidate_caches()
+    try:
+        return importlib.import_module("devicetree.edtlib")
+    except ImportError as exc:
+        raise _DtsReadError(f"can't load edtlib from {bundled}: {exc}") from exc
+    finally:
+        # Only needed for the import; the modules stay loaded
+        with contextlib.suppress(ValueError):
+            sys.path.remove(str(bundled))
+
+
+def _build_edt(board: str) -> Any:
+    """Run Zephyr's dts CMake module for `board` as its build does, with the SDK's
+    compiler, and load the edt.pickle it writes. Raises _DtsReadError."""
+    # deferred: zephyr's __init__ may import this module
+    from . import zephyr_variant
+
+    # build_workspace raises without a variant
+    python, framework_path = get_build_paths(*build_workspace())
+    zephyr_base = framework_path / "zephyr"
+    # Installed with the workspace when the variant was resolved; this finds its folder
+    sdk_path = install_toolchain(framework_path, zephyr_variant().toolchain)
+
+    build_dir = CORE.relative_build_path(".zephyr_dts")
+    # The app folder Zephyr takes an app.overlay from; the components' one is
+    # written later, from what this devicetree says
+    app_dir = build_dir / "app"
+    app_dir.mkdir(parents=True, exist_ok=True)
+    # Zephyr's configuration_files.cmake stops without one
+    (app_dir / "prj.conf").touch()
+    cmd = [
+        str(python.with_name(f"cmake{python.suffix}")),
+        f"-DBOARD={board}",
+        f"-DWEST_PYTHON={python}",
+        "-S",
+        str(app_dir),
+        "-B",
+        str(build_dir),
+        "-DMODULES=dts",
+        "-P",
+        str(zephyr_base / _PACKAGE_HELPER),
+    ]
+    try:
+        result = subprocess.run(  # noqa: S603
+            cmd,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=get_build_env(python, framework_path, sdk_path, None),
+            cwd=framework_path,
+            check=False,
+            timeout=_DTS_STEP_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise _DtsReadError("Zephyr's devicetree step timed out") from exc
+    except OSError as exc:
+        raise _DtsReadError(f"can't run CMake: {exc}") from exc
+    stderr = "\n".join(
+        line
+        for line in result.stderr.splitlines()
+        if not line.startswith(_LOADING_NOTICE)
+    ).strip()
+    if result.returncode != 0:
+        raise _DtsReadError(stderr or f"CMake exit code {result.returncode}")
+    if stderr:
+        # The devicetree's warnings; the firmware build prints them again
+        _LOGGER.debug("Zephyr's devicetree step: %s", stderr)
+
+    _load_edtlib(zephyr_base)
+    edt_pickle = build_dir / "zephyr" / "edt.pickle"
+    try:
+        with edt_pickle.open("rb") as f:
+            # Written by Zephyr's own gen_edt.py just now
+            return pickle.load(f)  # noqa: S301
+    except (
+        OSError,
+        EOFError,
+        pickle.UnpicklingError,
+        AttributeError,
+        ImportError,
+        ValueError,
+    ) as exc:
+        raise _DtsReadError(f"can't read {edt_pickle}: {exc}") from exc
+
+
+def _get_edt(board: str) -> Any:
+    """The parsed devicetree of `board`, read once per board and build. Raises
+    EsphomeError when it can't be read."""
+    cache = CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE]
+    if board not in cache:
+        try:
+            cache[board] = _build_edt(board)
+        except _DtsReadError as err:
+            raise EsphomeError(
+                f"Can't read the devicetree of board {board!r}: {err}"
+            ) from err
+    return cache[board]
