@@ -969,7 +969,7 @@ void ATM90E32Component::write_thresholds_() {
     uint16_t max{0};
   };
   // Reads back the gain registers of the configured phases; {0, 0} when none are configured.
-  auto read_gain_range = [this](const bool(&configured)[3], const uint16_t(&registers)[3]) {
+  auto read_gain_range = [this](const bool (&configured)[3], const uint16_t (&registers)[3]) {
     GainRange range;
     for (uint8_t phase = 0; phase < 3; phase++) {
       if (configured[phase]) {
