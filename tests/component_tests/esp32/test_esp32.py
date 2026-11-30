@@ -1950,10 +1950,10 @@ def test_file_macro_is_basename_only(
 
 
 @pytest.mark.parametrize("version", ["5.0.6", "5.1.6", "5.2.6"])
-def test_esp_idf_before_5_2_is_rejected(
+def test_esp_idf_before_5_3_is_rejected(
     set_core_config: SetCoreConfigCallable, version: str
 ) -> None:
-    """ESP-IDF 5.0 and 5.1 are out: they lack APIs such as nvs_entry_find_in_handle()."""
+    """ESP-IDF 5.2 and older are out: the logger needs usb_serial_jtag_vfs_*() from 5.3."""
     set_core_config(PlatformFramework.ESP32_IDF)
     from esphome.components.esp32 import CONFIG_SCHEMA
 
@@ -1965,6 +1965,20 @@ def test_esp_idf_before_5_2_is_rejected(
                 "framework": {"type": "esp-idf", "version": version},
             }
         )
+
+
+def test_esp_idf_5_3_is_accepted(set_core_config: SetCoreConfigCallable) -> None:
+    """ESP-IDF 5.3.0, the oldest supported version, passes validation."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA
+
+    CONFIG_SCHEMA(
+        {
+            "variant": "esp32",
+            "board": "esp32dev",
+            "framework": {"type": "esp-idf", "version": "5.3.0"},
+        }
+    )
 
 
 def test_native_idf_enables_reproducible_build(
