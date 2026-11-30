@@ -409,11 +409,14 @@ bool MipiDsi::present_framebuffer(void *fb, bool defer) {
   bool valid = false;
   for (uint8_t i = 0; i < this->num_fbs_; i++)
     valid |= fb == this->framebuffers_[i];
-  if (!valid || (defer && this->num_fbs_ != 3))
+  if (!valid || (defer && this->num_fbs_ != 3)) {
+    ESP_LOGD(TAG, "Presentation refused: not a panel buffer, or deferred mode without three buffers");
     return false;
+  }
 
   // Claim exclusive ownership; ordinary drawing must not touch the scan-out buffers.
   if (!this->native_owner_) {
+    ESP_LOGI(TAG, "Native presentation taken over; LVGL, lambda and VNC drawing are ignored from now on");
     this->native_owner_ = true;
     this->stop_poller();
   }
@@ -421,9 +424,11 @@ bool MipiDsi::present_framebuffer(void *fb, bool defer) {
     return false;
 
   const auto err = esp_lcd_panel_draw_bitmap(this->handle_, 0, 0, this->width_, this->height_, fb);
+  // Relies on two undocumented ESP-IDF behaviours: the zero-copy branch of dpi_panel_draw_bitmap()
+  // signals on_color_trans_done from this task, so there is nothing to wait for, and the DMA reload
+  // happens in the block-done ISR, so two fresh events cover one already in flight when the buffer
+  // changed. Re-check both when bumping the IDF pin; neither raises a compile error if it changes.
   xSemaphoreTake(this->io_lock_, 0);
-  // Discard stale completions. Two new DMA events cover an ISR already in flight
-  // when the selected buffer changed.
   xSemaphoreTake(this->frame_complete_, 0);
   xSemaphoreTake(this->frame_complete_, 0);
   this->pending_completions_ = 2;
@@ -600,7 +605,10 @@ void MipiDsi::dump_config() {
                 this->hsync_pulse_width_, this->hsync_back_porch_, this->hsync_front_porch_, this->vsync_pulse_width_,
                 this->vsync_back_porch_, this->vsync_front_porch_, (3 - this->color_depth_) * 8, this->pixel_mode_,
                 YESNO(this->invert_colors_), this->pclk_frequency_);
-  ESP_LOGCONFIG(TAG, "  Framebuffers: %u", this->num_fbs_);
+  ESP_LOGCONFIG(TAG,
+                "  Framebuffers: %u"
+                "\n  Native presentation: %s",
+                this->num_fbs_, YESNO(this->frame_complete_ != nullptr));
   LOG_PIN("  Reset Pin ", this->reset_pin_);
 }
 }  // namespace esphome::mipi_dsi

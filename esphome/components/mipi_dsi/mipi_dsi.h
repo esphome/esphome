@@ -72,13 +72,21 @@ class MipiDsi final : public display::Display {
   uint8_t get_num_framebuffers() const { return this->num_fbs_; }
   /// Native panel buffer. Buffer zero is initially scanned out by the panel.
   void *get_framebuffer(uint8_t index) const { return index < this->num_fbs_ ? this->framebuffers_[index] : nullptr; }
-  /// Present a complete native framebuffer and wait until the previous buffer is safe to reuse.
+  /// True when this build can present native buffers at all: it needs an ESP-IDF version with a
+  /// DMA framebuffer-completion callback, and deferred mode also needs three buffers. Check this
+  /// before claiming ownership, and use the copy path when it is false.
+  bool supports_native_presentation(bool defer = false) const {
+    return this->frame_complete_ != nullptr && (!defer || this->num_fbs_ == 3);
+  }
+  /// Present a complete native framebuffer, fencing the previous submission before the swap.
   /// Call only from the ESPHome main loop, with an exclusive external display writer.
-  /// On failure, stop rendering and retry the same submission without modifying the buffers.
-  /// Native presentation needs an IDF version with a DMA framebuffer-completion callback.
-  /// With defer=true, requires three buffers used in strict rotation, starting away from scan-out.
-  /// The previous submission is fenced before the next swap; never write to either of the two
-  /// most recently submitted buffers. Do not mix deferred and synchronous modes or drawing APIs.
+  /// Success releases the buffers submitted before this one, never the one just submitted: the
+  /// panel is still scanning that out. Never write to either of the two most recently submitted
+  /// buffers. With defer=true, requires three buffers used in strict rotation, starting away from
+  /// scan-out. Do not mix deferred and synchronous modes or drawing APIs.
+  /// Returns false without presenting when supports_native_presentation() is false, when fb is not
+  /// one of the panel's buffers, or on a fence timeout. Only the timeout is worth retrying with the
+  /// same buffer, so check supports_native_presentation() first rather than retrying for ever.
   bool present_framebuffer(void *fb, bool defer = false);
   /// Set the panel brightness with the MIPI DCS command; before setup the value is stored and sent after the init
   /// sequence.
