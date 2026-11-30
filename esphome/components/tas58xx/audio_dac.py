@@ -85,14 +85,14 @@ _request_raw_biquad_slot = cg.slot_counter("TAS58XX_RAW_BIQUAD_COUNT")
 
 @dataclass(frozen=True)
 class Model:
-    """C++ side of a model is its ModelInfo constant"""
+    """Limits of one model. The C++ side of a model is its ModelInfo constant."""
 
     model_info: MockObj
     analog_gain_min_db: float
     volume_min_db: float
     volume_max_db: float
     default_address: int
-    # Pins that can report FAULTZ: name -> pin number n (ModelInfo::fault_output_pins)
+    # Pins that can report FAULTZ: name -> pin number n, selected at 0x61 + n (ModelInfo::fault_output_pins)
     fault_outputs: dict[str, int]
     default_fault_output: str
 
@@ -326,8 +326,8 @@ def _validate_config(config: ConfigType) -> ConfigType:
     elif not config[CONF_IGNORE_ENABLE_PIN_WARNING]:
         # Without PDN high the device does not answer on I2C, and setup only reports an I2C failure
         _LOGGER.warning(
-            "%s: %s not configured - if PDN (power down) is not hardwired high then add %s; "
-            "set %s: true to hide this warning",
+            "%s: %s not configured - if PDN (power down) is not hardwired high then add %s. "
+            "Set %s: true to hide this warning",
             config[CONF_ID],
             CONF_ENABLE_PIN,
             CONF_ENABLE_PIN,

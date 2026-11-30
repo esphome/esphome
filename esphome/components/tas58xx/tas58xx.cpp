@@ -64,7 +64,7 @@ static constexpr uint8_t TAS58XX_EQ_BOOK = 0xAA;
 static constexpr uint8_t TAS58XX_BIQUAD_BYTES = 20;
 static constexpr uint8_t RAW_BIQUAD_PENDING_LEFT = 0x01;
 static constexpr uint8_t RAW_BIQUAD_PENDING_RIGHT = 0x02;
-// EQ writes per loop() call stop before this time would pass, so no call blocks long (spec: 50 ms warning)
+// EQ writes per loop() call stop before this time would pass, so no call blocks long (ESPHome warns at 50 ms)
 static constexpr uint32_t EQ_WRITE_BUDGET_US = 10000;
 // The next item is written only if twice the slowest item so far still fits the budget
 static constexpr uint32_t EQ_ITEM_SAFETY = 2;
@@ -443,11 +443,11 @@ void TAS58xx::eq_write_failed_() {
 }
 
 void TAS58xx::loop() {
-  // Stop when all eq written, or the DSP cannot be written yet
+  // Stop when all EQ is written, or the DSP cannot be written yet
   uint8_t power_state;
   // More EQ writes or the mute hold release still to do; write_dsp_() enables the loop again
   bool more_eq_work = this->eq_pending_() || this->eq_hold_;
-  if (this->is_failed() || !more_eq_work || !this->mixer_written_ || !this->return_to_book0_page0_() ||
+  if (!more_eq_work || !this->mixer_written_ || !this->return_to_book0_page0_() ||
       !this->read_power_state_(power_state) || !dsp_writable(power_state)) {
     this->disable_loop();
     return;
@@ -474,7 +474,6 @@ void TAS58xx::loop() {
     }
     this->status_clear_error();
   }
-  // All done
   this->disable_loop();
 }
 
