@@ -75,13 +75,9 @@ static constexpr uint32_t CRC16_1021_BE_LUT[16] PROGMEM = {
 };
 #endif
 
-// Reads a whole table entry; without the barrier GCC narrows `entry >> 16` to a 16-bit load, which faults on
+// Volatile forces one 32-bit load; otherwise GCC narrows `entry >> 16` to a 16-bit load, which faults on
 // ESP8266 flash.
-static inline uint32_t crc16_lut_entry(const uint32_t *table, uint8_t index) {
-  uint32_t entry = table[index];
-  __asm__("" : "+r"(entry));
-  return entry;
-}
+static inline uint32_t crc16_lut_entry(const volatile uint32_t *table, uint8_t index) { return table[index]; }
 
 #if !defined(USE_ESP32) && !defined(USE_LIBRETINY)
 // Nybble-at-a-time CRC-32: 64 bytes of table instead of the usual 1 KiB, at
