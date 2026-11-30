@@ -28,7 +28,7 @@ enum class SX1231Error : uint8_t {
 enum class RadioState : uint8_t {
   // Before setup or after a failed mode change; configure() is retried every second
   RADIO_STATE_NEEDS_CONFIGURATION,
-  // In the mode set by configure() or by the last mode action
+  // Receiving or sleeping as rx_start says, or in the mode set by the last mode action (untracked)
   RADIO_STATE_IDLE,
 };
 
@@ -71,10 +71,7 @@ class SX1231 final : public Component,
   void set_preamble_size(uint16_t preamble_size) { this->preamble_size_ = preamble_size; }
   void set_rst_pin(GPIOPin *rst_pin) { this->rst_pin_ = rst_pin; }
   void set_rx_floor(float floor) { this->rx_floor_ = floor; }
-  void set_rx_start(bool start) {
-    this->rx_start_ = start;
-    this->mode_ = start ? MODE_RX : MODE_SLEEP;
-  }
+  void set_rx_start(bool start) { this->rx_start_ = start; }
   void set_shaping(uint8_t shaping) { this->shaping_ = shaping; }
   void set_sync_value(const StaticVector<uint8_t, SX1231_MAX_SYNC_SIZE> &sync_value) { this->sync_value_ = sync_value; }
   void configure();
@@ -96,6 +93,7 @@ class SX1231 final : public Component,
     uint8_t payload_length{0};
     bool packet_mode{false};
     bool high_power{false};
+    bool rx_start{false};
   };
   static void IRAM_ATTR gpio_intr(SX1231 *arg) { arg->enable_loop_soon_any_context(); }
   // Returns the failure reason, or nullptr
@@ -103,7 +101,7 @@ class SX1231 final : public Component,
   // False if the chip did not enter the mode
   bool set_mode_(uint8_t mode);
   void change_mode_(uint8_t mode);
-  // Puts the radio back in its mode after a send
+  // After a send or configure(): RX if rx_start, else sleep
   bool restore_();
   // Retries configure() every second
   void fail_(const LogString *reason);
@@ -132,8 +130,6 @@ class SX1231 final : public Component,
   uint16_t preamble_size_;
   AppliedSettings applied_;
   uint8_t bandwidth_;
-  // Set by set_rx_start() or the last mode action; configure() and sends return the radio to it
-  uint8_t mode_{MODE_SLEEP};
   uint8_t modulation_;
   uint8_t pa_pin_;
   int8_t pa_power_;

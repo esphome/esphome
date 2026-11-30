@@ -140,7 +140,7 @@ const LogString *SX1231::configure_radio_() {
     this->pa_power_ = pa_power;
   }
   const bool high_power = this->pa_power_ > 17;
-  this->applied_ = {this->payload_length_, this->packet_mode_, high_power};
+  this->applied_ = {this->payload_length_, this->packet_mode_, high_power, this->rx_start_};
 
   // Reset is active high
   if (this->rst_pin_ != nullptr) {
@@ -292,7 +292,7 @@ bool SX1231::restore_() {
   if (!this->set_mode_(MODE_STDBY)) {
     return false;
   }
-  return this->set_mode_(this->mode_);
+  return this->set_mode_(this->applied_.rx_start ? MODE_RX : MODE_SLEEP);
 }
 
 bool SX1231::is_receiving() {
@@ -394,10 +394,8 @@ bool SX1231::set_mode_(uint8_t mode) {
 }
 
 void SX1231::change_mode_(uint8_t mode) {
-  // Kept while a configure() retry is pending, which applies it once the radio is back
-  this->mode_ = mode;
   if (this->state_ != RadioState::RADIO_STATE_IDLE) {
-    ESP_LOGW(TAG, "Radio unavailable, mode set after the next configure");
+    ESP_LOGW(TAG, "Radio unavailable, mode change ignored");
     return;
   }
   if (!this->set_mode_(mode)) {
