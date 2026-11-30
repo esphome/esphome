@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components import audio, media_source, psram
+from esphome.components import audio, esp32, media_source, psram
 from esphome.components.const import CONF_VERIFY_SSL
 import esphome.config_validation as cv
 from esphome.const import CONF_BUFFER_SIZE, CONF_ID, CONF_TASK_STACK_IN_PSRAM
@@ -85,6 +85,8 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await media_source.register_media_source(var, config)
+    # Home Assistant can serve media over TLS 1.3 only
+    esp32.require_mbedtls_tls13()
 
     if config.get(CONF_TASK_STACK_IN_PSRAM):
         cg.add(var.set_task_stack_in_psram(True))
