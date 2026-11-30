@@ -4,6 +4,8 @@
 
 #include "zigbee_helpers_esp32.h"
 #include "ezbee/zha.h"
+#include "esp_log.h"
+static const char *TAG = "zigbee.helpers";
 
 ezb_err_t esphome_zb_cluster_add_or_update_attr(uint16_t cluster_id, ezb_zcl_cluster_desc_t cluster_desc,
                                                 uint16_t attr_id, uint8_t attr_type, uint8_t attr_access,
@@ -390,6 +392,10 @@ ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_i
       return ezb_zcl_touchlink_commissioning_create_cluster_desc(NULL, role_mask);
 #endif
     default: {
+      if (cluster_id < 0x8000) {
+        // standard clusters are not supported by ezb_zcl_custom_create_cluster_desc
+        ESP_LOGW(TAG, "cluster 0x%4X is not supported.");
+      }
       ezb_zcl_custom_cluster_config_t config = {0};
       config.cluster_id = cluster_id;
       return ezb_zcl_custom_create_cluster_desc(&config, role_mask);
