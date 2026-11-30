@@ -136,7 +136,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 
 #ifdef USE_NUMBER
   // Dynamic RX channels.
-  for (auto &ds : this->dynamic_sensors_) {  
+  for (auto &ds : this->dynamic_sensors_) {
     // No valid channel selected: report "unknown" once instead of keeping the value of the previous channel.
     auto no_channel = [&ds]() {
       if (!std::isnan(ds.sensor->state)) {
