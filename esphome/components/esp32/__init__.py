@@ -949,7 +949,7 @@ def request_wifi(ap: bool = False) -> None:
     if ap:
         net.wifi_ap = True
     include_builtin_idf_component("esp_wifi")
-    # wifi_component.cpp includes esp_eap_client.h/esp_wpa2.h
+    # wifi_component.cpp includes esp_eap_client.h
     include_builtin_idf_component("wpa_supplicant")
 
 
@@ -1328,8 +1328,6 @@ ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(5, 3, 2): cv.Version(53, 3, 13),
     cv.Version(5, 3, 1): cv.Version(53, 3, 13),
     cv.Version(5, 3, 0): cv.Version(53, 3, 13),
-    cv.Version(5, 1, 6): cv.Version(51, 3, 7),
-    cv.Version(5, 1, 5): cv.Version(51, 3, 7),
 }
 
 # The platform-espressif32 version
@@ -1360,12 +1358,12 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     value[CONF_VERSION] = str(version)
 
     if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
-        if version < cv.Version(3, 0, 0):
-            raise cv.Invalid("Only Arduino 3.0+ is supported.")
+        if version < cv.Version(3, 1, 0):
+            raise cv.Invalid("Only Arduino 3.1+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 1, 0):
-            raise cv.Invalid("Only ESP-IDF 5.1+ is supported.")
+        if version < cv.Version(5, 3, 0):
+            raise cv.Invalid("Only ESP-IDF 5.3+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:
