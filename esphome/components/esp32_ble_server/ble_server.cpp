@@ -38,20 +38,12 @@ void BLEServer::loop() {
   }
   switch (this->state_) {
     case RUNNING: {
-      // Start all services that are pending to start
-      if (!this->services_to_start_.empty()) {
-        size_t write_idx = 0;
-        for (auto *service : this->services_to_start_) {
-          if (service->is_created()) {
-            service->start();  // Needs to be called once per characteristic in the service
-          }
-          // Remove services that have started or are starting
-          if (!service->is_starting() && !service->is_running()) {
-            this->services_to_start_[write_idx++] = service;
-          }
-        }
-        this->services_to_start_.erase(this->services_to_start_.begin() + write_idx, this->services_to_start_.end());
+      // start() adds one characteristic per call; the create events wake the loop for the next one
+      for (auto &entry : this->services_) {
+        if (entry.service->should_start() && entry.service->is_created())
+          entry.service->start();
       }
+      this->disable_loop();
       break;
     }
     case INIT: {
@@ -182,8 +174,6 @@ void BLEServer::remove_service(ESPBTUUID uuid, uint8_t inst_id) {
   for (auto it = this->services_.begin(); it != this->services_.end(); ++it) {
     if (it->uuid == uuid && it->inst_id == inst_id) {
       it->service->do_delete();
-      // A service still waiting to start must not stay queued once it is unregistered or freed
-      std::erase(this->services_to_start_, it->service);
       if (it->owned)
         delete it->service;  // NOLINT(cppcoreguidelines-owning-memory)
       this->services_.erase(it);
@@ -237,6 +227,11 @@ void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t ga
       this->registered_ = true;
       break;
     }
+    case ESP_GATTS_CREATE_EVT:
+    case ESP_GATTS_ADD_CHAR_EVT:
+    case ESP_GATTS_ADD_CHAR_DESCR_EVT:
+      this->enable_loop();
+      break;
     default:
       break;
   }
@@ -319,6 +314,7 @@ void BLEServer::ble_before_disabled_event_handler() {
   }
   this->registered_ = false;
   this->state_ = INIT;
+  this->enable_loop();
 }
 
 #ifdef USE_ESP32_BLE_SERVER_SECURITY

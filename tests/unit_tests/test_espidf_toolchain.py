@@ -826,6 +826,55 @@ def test_warn_if_app_archive_mapped_warns(
     assert "maps the app archive" in caplog.text
 
 
+@pytest.mark.parametrize("quote", ['"', ""])
+def test_warn_if_app_archive_mapped_fragments_list_file(
+    setup_core: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, quote: str
+) -> None:
+    """Newer ESP-IDF names the fragments in a file, one path per line."""
+    _setup_build(setup_core)
+    frag = tmp_path / "linker.lf"
+    frag.write_text("[mapping:evil]\narchive: libsrc.a\nentries:\n")
+    build_dir = CORE.relative_build_path("build")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    fragments_file = tmp_path / "ldgen_fragments"
+    fragments_file.write_text(f"{tmp_path / 'other.lf'}\n{frag}")
+    (build_dir / "build.ninja").write_text(
+        "  COMMAND = python ldgen.py --fragments-list-file "
+        f"{quote}{fragments_file}{quote} --input x\n"
+    )
+    toolchain._warn_if_app_archive_mapped()
+    assert "maps the app archive" in caplog.text
+
+
+def test_warn_if_app_archive_mapped_strict_unreadable_fragments_list_file(
+    setup_core: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under strict, a fragments file that cannot be read fails the check."""
+    monkeypatch.setenv("ESPHOME_LDGEN_STRICT", "1")
+    _setup_build(setup_core)
+    build_dir = CORE.relative_build_path("build")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "build.ninja").write_text(
+        f"  COMMAND = python ldgen.py --fragments-list-file {tmp_path / 'gone'}\n"
+    )
+    with pytest.raises(EsphomeError, match="could not read"):
+        toolchain._warn_if_app_archive_mapped()
+
+
+def test_warn_if_app_archive_mapped_unreadable_fragments_list_file(
+    setup_core: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A fragments file that cannot be read is a quiet no-op."""
+    _setup_build(setup_core)
+    build_dir = CORE.relative_build_path("build")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "build.ninja").write_text(
+        f"  COMMAND = python ldgen.py --fragments-list-file {tmp_path / 'gone'}\n"
+    )
+    toolchain._warn_if_app_archive_mapped()
+    assert "maps the app archive" not in caplog.text
+
+
 def test_warn_if_app_archive_mapped_scans_past_unreadable(
     setup_core: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -866,6 +866,23 @@ def _is_idf_sdkconfig_option_not_disabled(name: str) -> bool:
     return value is None or _format_sdkconfig_val(value) == "y"
 
 
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _reconcile_unused_idf_features() -> None:
+    """Default off ESP-IDF features nothing in ESPHome uses; user
+    sdkconfig_options win. Runs at FINAL priority, after every component's
+    requests. Arduino's libraries are prebuilt, so it is skipped."""
+    if CORE.using_arduino:
+        return
+    # ESPHome's access point is open or WPA2, never WPA3 SAE.
+    set_idf_sdkconfig_default("CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT", False)
+    # Nothing provisions keys for the digital signature peripheral, yet esp-tls
+    # links its PSA driver whenever this is on.
+    set_idf_sdkconfig_default("CONFIG_ESP_TLS_USE_DS_PERIPHERAL", False)
+    # CONFIG_MBEDTLS_GCM_SUPPORT_NON_AES_CIPHER stays on: with hardware AES its
+    # software fallback is also the only path PSA AES-CCM has (xiaomi_ble,
+    # bthome_mithermometer).
+
+
 def task_wdt_timeout_ms() -> int:
     """Return the configured task watchdog timeout; 0 when it is disabled.
 
@@ -932,7 +949,7 @@ def request_wifi(ap: bool = False) -> None:
     if ap:
         net.wifi_ap = True
     include_builtin_idf_component("esp_wifi")
-    # wifi_component.cpp includes esp_eap_client.h/esp_wpa2.h
+    # wifi_component.cpp includes esp_eap_client.h
     include_builtin_idf_component("wpa_supplicant")
 
 
@@ -970,6 +987,7 @@ class MbedtlsSdkconfigData:
     tls_server_required: bool = False  # server-side TLS/DTLS handshake
     tls_extras_required: set[str] = field(default_factory=set)  # kept TLS extras
     peer_cert_required: bool = False  # keep the peer certificate after the handshake
+    tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
     # esp32 advanced disable_mbedtls_* options
@@ -1310,8 +1328,6 @@ ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(5, 3, 2): cv.Version(53, 3, 13),
     cv.Version(5, 3, 1): cv.Version(53, 3, 13),
     cv.Version(5, 3, 0): cv.Version(53, 3, 13),
-    cv.Version(5, 1, 6): cv.Version(51, 3, 7),
-    cv.Version(5, 1, 5): cv.Version(51, 3, 7),
 }
 
 # The platform-espressif32 version
@@ -1342,12 +1358,12 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     value[CONF_VERSION] = str(version)
 
     if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
-        if version < cv.Version(3, 0, 0):
-            raise cv.Invalid("Only Arduino 3.0+ is supported.")
+        if version < cv.Version(3, 1, 0):
+            raise cv.Invalid("Only Arduino 3.1+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 1, 0):
-            raise cv.Invalid("Only ESP-IDF 5.1+ is supported.")
+        if version < cv.Version(5, 3, 0):
+            raise cv.Invalid("Only ESP-IDF 5.3+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:
@@ -2104,6 +2120,7 @@ CONF_DISABLE_MBEDTLS_TLS = "disable_mbedtls_tls"
 CONF_DISABLE_MBEDTLS_PKCS7 = "disable_mbedtls_pkcs7"
 CONF_DISABLE_MBEDTLS_TLS_SERVER = "disable_mbedtls_tls_server"
 CONF_DISABLE_MBEDTLS_TLS_EXTRAS = "disable_mbedtls_tls_extras"
+CONF_ENABLE_MBEDTLS_TLS13 = "enable_mbedtls_tls13"
 CONF_DISABLE_REGI2C_IN_IRAM = "disable_regi2c_in_iram"
 CONF_DISABLE_FATFS = "disable_fatfs"
 CONF_ADC_ONESHOT_IN_IRAM = "adc_oneshot_in_iram"
@@ -2212,6 +2229,14 @@ def require_mbedtls_peer_cert() -> None:
     _mbedtls_sdkconfig().peer_cert_required = True
 
 
+def require_mbedtls_tls13() -> None:
+    """Offer TLS 1.3 next to TLS 1.2 (CONFIG_MBEDTLS_SSL_PROTO_TLS1_3).
+
+    Only affects builds where TLS is compiled in. A user sdkconfig_options value takes precedence.
+    """
+    _mbedtls_sdkconfig().tls13_required = True
+
+
 def require_mbedtls_pkcs7() -> None:
     """Keep mbedTLS PKCS#7 support (CONFIG_MBEDTLS_PKCS7_C). A user sdkconfig_options value takes precedence."""
     _mbedtls_sdkconfig().pkcs7_required = True
@@ -2276,9 +2301,11 @@ def require_fatfs() -> None:
     """Mark that FATFS support is required by a component.
 
     Call this from components that use FATFS (e.g., SD card, storage components).
-    This prevents FATFS from being disabled when disable_fatfs is set.
+    This prevents FATFS from being disabled when disable_fatfs is set, and builds the
+    IDF fatfs component with the components it requires.
     """
     CORE.data[KEY_ESP32][KEY_FATFS_REQUIRED] = True
+    include_builtin_idf_component("fatfs")
 
 
 def require_adc_oneshot_iram() -> None:
@@ -2417,6 +2444,7 @@ FRAMEWORK_SCHEMA = cv.Schema(
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS, default=True): cv.boolean,
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS_SERVER, default=True): cv.boolean,
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS_EXTRAS, default=True): cv.boolean,
+                cv.Optional(CONF_ENABLE_MBEDTLS_TLS13, default=False): cv.boolean,
                 cv.Optional(CONF_DISABLE_REGI2C_IN_IRAM, default=True): cv.boolean,
                 cv.Optional(CONF_ADC_ONESHOT_IN_IRAM, default=False): cv.boolean,
                 cv.Optional(CONF_DISABLE_FATFS, default=True): cv.boolean,
@@ -2789,16 +2817,31 @@ MBEDTLS_TLS_EXTRA_OPTIONS = (
     "CONFIG_MBEDTLS_ECDSA_DETERMINISTIC",
 )
 
-# Wi-Fi (SAE, OWE, DPP), Bluetooth and OpenThread only use P-256, and their
-# Kconfig selects it. Without TLS nothing needs another curve, yet IDF 6's PSA
-# crypto links every enabled one.
-MBEDTLS_NON_P256_CURVE_OPTIONS = (
-    "CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED",
-    "CONFIG_MBEDTLS_ECP_DP_SECP521R1_ENABLED",
+# Wi-Fi Enterprise options: native esp_wifi and, on IDF 6.1, esp_wifi_remote.
+# Each one selects TLS back on.
+_WIFI_ENTERPRISE_OPTIONS = (
+    "CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT",
+    "CONFIG_WIFI_RMT_ENTERPRISE_SUPPORT",
+)
+
+# Curves public CAs never sign with and few TLS servers use (most use RSA,
+# P-256, P-384, P-521 and X25519); a private server or client certificate on
+# one of them needs it re-enabled in sdkconfig_options. TLS builds link them on IDF 6.
+# Wi-Fi Enterprise keeps them: private RADIUS PKIs do use Brainpool.
+MBEDTLS_RARE_TLS_CURVE_OPTIONS = (
     "CONFIG_MBEDTLS_ECP_DP_SECP256K1_ENABLED",
     "CONFIG_MBEDTLS_ECP_DP_BP256R1_ENABLED",
     "CONFIG_MBEDTLS_ECP_DP_BP384R1_ENABLED",
     "CONFIG_MBEDTLS_ECP_DP_BP512R1_ENABLED",
+)
+
+# Wi-Fi (SAE, OWE, DPP), Bluetooth and OpenThread only use P-256, and their
+# Kconfig selects it. Without TLS nothing needs another curve, yet IDF 6's PSA
+# crypto links every enabled one.
+MBEDTLS_NON_P256_CURVE_OPTIONS = (
+    *MBEDTLS_RARE_TLS_CURVE_OPTIONS,
+    "CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED",
+    "CONFIG_MBEDTLS_ECP_DP_SECP521R1_ENABLED",
     "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED",
 )
 
@@ -2893,6 +2936,7 @@ _MBEDTLS_TRIM_KEPT_BY = {
     "CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED": (
         "CONFIG_SECURE_BOOT_ECDSA_KEY_LEN_384_BITS",
     ),
+    **dict.fromkeys(MBEDTLS_RARE_TLS_CURVE_OPTIONS, _WIFI_ENTERPRISE_OPTIONS),
 }
 
 
@@ -2951,8 +2995,7 @@ _MBEDTLS_TLS_ON_OPTIONS = (
     # Border router defaults the border agent (and its DTLS) on.
     "CONFIG_OPENTHREAD_BORDER_ROUTER",
     # Enterprise WiFi selects TLS back on (see the TLS-off block).
-    "CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT",
-    "CONFIG_WIFI_RMT_ENTERPRISE_SUPPORT",
+    *_WIFI_ENTERPRISE_OPTIONS,
 )
 # Any user option under these prefixes only makes sense with TLS compiled in.
 _TLS_OPTION_PREFIXES = ("CONFIG_ESP_TLS_", "CONFIG_MBEDTLS_SSL_", "CONFIG_ESP_HTTPS_")
@@ -3049,6 +3092,9 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
             if option not in data.tls_extras_required:
                 set_idf_sdkconfig_default(option, False)
 
+    if data.tls13_required and not _mbedtls_tls_compiled_out():
+        set_idf_sdkconfig_default("CONFIG_MBEDTLS_SSL_PROTO_TLS1_3", True)
+
     # Keeping the peer certificate costs ~4KB heap per connection. TLS 1.3
     # depends on it in Kconfig, which silently drops TLS 1.3 without it.
     tls13 = is_idf_sdkconfig_option_enabled("CONFIG_MBEDTLS_SSL_PROTO_TLS1_3")
@@ -3090,6 +3136,8 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
 
     # Arduino's libraries call mbedTLS directly, so its builds keep every mode.
     if idf6 and not CORE.using_arduino:
+        if not _mbedtls_tls_compiled_out():
+            _trim_mbedtls_options(MBEDTLS_RARE_TLS_CURVE_OPTIONS)
         hardware_aes = _uses_hardware_aes()
         _trim_mbedtls_options(
             option
@@ -3201,10 +3249,22 @@ async def _reconcile_vfs_fatfs_sdkconfig(
     user_picked_lfn = any(k in opts for k in lfn_keys)
     if CORE.data[KEY_ESP32].get(KEY_FATFS_REQUIRED, False):
         if not user_picked_lfn:
+            # On the stack, so a long name costs no heap allocation per call
             set_idf_sdkconfig_default("CONFIG_FATFS_LFN_NONE", False)
-            set_idf_sdkconfig_default("CONFIG_FATFS_LFN_HEAP", True)
+            set_idf_sdkconfig_default("CONFIG_FATFS_LFN_STACK", True)
             set_idf_sdkconfig_default("CONFIG_FATFS_MAX_LFN", 255)
         set_idf_sdkconfig_default("CONFIG_FATFS_VOLUME_COUNT", 4)
+        # One sector buffer per volume shared by its open files, and 512 byte sectors only, instead of
+        # a 4 KiB buffer per file sized for wear levelling
+        set_idf_sdkconfig_default("CONFIG_FATFS_PER_FILE_CACHE", False)
+        if not any(
+            k in opts
+            for k in ("CONFIG_WL_SECTOR_SIZE_512", "CONFIG_WL_SECTOR_SIZE_4096")
+        ):
+            set_idf_sdkconfig_default("CONFIG_WL_SECTOR_SIZE_4096", False)
+            set_idf_sdkconfig_default("CONFIG_WL_SECTOR_SIZE_512", True)
+        if "CONFIG_FATFS_API_ENCODING_ANSI_OEM" not in opts:
+            set_idf_sdkconfig_default("CONFIG_FATFS_API_ENCODING_UTF_8", True)
     elif disable_fatfs:
         if not user_picked_lfn:
             set_idf_sdkconfig_default("CONFIG_FATFS_LFN_NONE", True)
@@ -3834,7 +3894,10 @@ async def to_code(config):
     mbedtls.disable_tls_extras = advanced[CONF_DISABLE_MBEDTLS_TLS_EXTRAS]
     mbedtls.disable_peer_cert = advanced[CONF_DISABLE_MBEDTLS_PEER_CERT]
     mbedtls.disable_pkcs7 = advanced[CONF_DISABLE_MBEDTLS_PKCS7]
+    if advanced[CONF_ENABLE_MBEDTLS_TLS13]:
+        require_mbedtls_tls13()
     CORE.add_job(_reconcile_mbedtls_sdkconfig)
+    CORE.add_job(_reconcile_unused_idf_features)
 
     # FINAL: require_*() calls can come from to_code at or below this priority, so an
     # inline read would be iteration-order-dependent; reconcile once after every job ran.
