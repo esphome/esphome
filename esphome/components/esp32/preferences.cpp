@@ -290,13 +290,10 @@ ESPPreferenceObject ESP32Preferences::make_preference(size_t length, uint32_t ty
 
 ESPPreferenceObject ESP32Preferences::make_preference(size_t length, uint32_t type) {
   if (s_open_err != ESP_OK) {
-    if (this->nvs_handle == 0) {
-      ESP_LOGW(TAG, "Open failed: %s - NVS unavailable", esp_err_to_name(s_open_err));
-    } else if (s_partition_erased) {
-      ESP_LOGW(TAG, "Open failed: %s - erased the whole NVS partition", esp_err_to_name(s_open_err));
-    } else {
-      ESP_LOGW(TAG, "Open failed: %s - erased the stored preferences", esp_err_to_name(s_open_err));
-    }
+    const LogString *outcome = this->nvs_handle == 0 ? LOG_STR("NVS unavailable")
+                               : s_partition_erased  ? LOG_STR("erased the whole NVS partition")
+                                                     : LOG_STR("erased the stored preferences");
+    ESP_LOGW(TAG, "Open failed: %s - %s", esp_err_to_name(s_open_err), LOG_STR_ARG(outcome));
     s_open_err = ESP_OK;
   }
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
