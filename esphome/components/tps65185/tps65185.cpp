@@ -44,9 +44,8 @@ void TPS65185::setup() {
   delay(WAKEUP_DELAY_MS);
   const bool ok = this->read_byte(REG_REVID, &this->revision_);
   this->wakeup_pin_->digital_write(false);
-  if (!this->setup_check(ok))
-    return;
-  this->disable_loop();
+  // loop() disables itself when idle; a request made before setup() keeps it running
+  this->setup_check(ok);
 }
 
 void TPS65185::dump_config() {
@@ -111,11 +110,12 @@ void TPS65185::loop() {
         break;
       // Sleep resets the registers, so VCOM is written after every wake up
       if (!this->write_vcom_()) {
-        this->status_set_warning(LOG_STR("VCOM write failed"));
         if (this->power_requested_)
           this->power_failed_ = true;
         this->power_requested_ = false;
         this->sleep_();
+        // A logger callback may request power again, so the warning comes after the state changes
+        this->status_set_warning(LOG_STR("VCOM write failed"));
         this->fail_temperature_();
         break;
       }
@@ -201,17 +201,20 @@ void TPS65185::power_fault_() {
   uint8_t pg;
   uint8_t int1;
   uint8_t int2;
-  if (this->read_byte(REG_PG, &pg) && this->read_byte(REG_INT1, &int1) && this->read_byte(REG_INT2, &int2)) {
-    ESP_LOGW(TAG, "Power up timed out: PG 0x%02X, INT1 0x%02X, INT2 0x%02X", pg, int1, int2);
-  } else {
-    ESP_LOGW(TAG, "Power up timed out; status registers unreadable");
-  }
-  this->status_set_warning(LOG_STR("Power up failed"));
+  const bool read =
+      this->read_byte(REG_PG, &pg) && this->read_byte(REG_INT1, &int1) && this->read_byte(REG_INT2, &int2);
   this->power_requested_ = false;
   this->power_failed_ = true;
   this->power_down_();
   // Sleep resets the fault bits even when reading INT1 and INT2 failed, so the next power up starts clean
   this->sleep_();
+  // Logged after the state changes, as a logger callback may request power again
+  if (read) {
+    ESP_LOGW(TAG, "Power up timed out: PG 0x%02X, INT1 0x%02X, INT2 0x%02X", pg, int1, int2);
+  } else {
+    ESP_LOGW(TAG, "Power up timed out; status registers unreadable");
+  }
+  this->status_set_warning(LOG_STR("Power up failed"));
 }
 
 void TPS65185::sleep_() {
@@ -223,7 +226,12 @@ void TPS65185::sleep_() {
 #ifdef USE_TPS65185_TEMPERATURE
 void TPS65185::request_temperature() {
   if (this->is_failed()) {
+    // Marking a reading as pending makes a retry from a state callback return here without recursing
+    if (this->temperature_read_ != TemperatureRead::TEMPERATURE_READ_NONE)
+      return;
+    this->temperature_read_ = TemperatureRead::TEMPERATURE_READ_REQUESTED;
     this->temperature_sensor_->publish_state(NAN);
+    this->temperature_read_ = TemperatureRead::TEMPERATURE_READ_NONE;
     return;
   }
   if (this->temperature_read_ == TemperatureRead::TEMPERATURE_READ_NONE)

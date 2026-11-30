@@ -197,6 +197,15 @@ TEST_F(TPS65185Test, SetupReadsRevisionAndSleeps) {
   EXPECT_FALSE(this->pwrup_.level);
   EXPECT_FALSE(this->vcom_ctrl_.level);
   EXPECT_EQ(this->model_.early_accesses, 0);
+  this->run_(1);
+  EXPECT_TRUE(this->chip_.is_idle());
+}
+
+TEST_F(TPS65185Test, PowerRequestedBeforeSetupIsServed) {
+  this->chip_.request_power(true);
+  this->setup_chip_();
+  EXPECT_FALSE(this->chip_.is_idle());
+  EXPECT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
 }
 
 TEST_F(TPS65185Test, PowerUpWritesVcomAndEnablesAllRails) {
@@ -315,6 +324,16 @@ TEST_F(TPS65185Test, FailedSetupReportsPowerFailed) {
   this->chip_.request_temperature();
   EXPECT_EQ(this->publications_, 1);
   EXPECT_TRUE(std::isnan(this->last_temperature_));
+}
+
+TEST_F(TPS65185Test, RetryFromCallbackAfterFailedSetupDoesNotRecurse) {
+  this->model_.fail_read = REG_REVID;
+  this->setup_chip_();
+  this->temperature_.add_on_state_callback([this](float) { this->chip_.request_temperature(); });
+  this->chip_.request_temperature();
+  EXPECT_EQ(this->publications_, 1);
+  this->chip_.request_temperature();
+  EXPECT_EQ(this->publications_, 2);
 }
 
 TEST_F(TPS65185Test, TemperatureWhileAsleepWakesReadsAndSleeps) {
