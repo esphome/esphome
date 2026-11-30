@@ -23,6 +23,9 @@
 #ifndef USE_TFLITE_MODEL_DEBUG
 #define USE_TFLITE_MODEL_DEBUG
 #endif
+#ifndef USE_TFLITE_MODEL_COMPRESSION
+#define USE_TFLITE_MODEL_COMPRESSION
+#endif
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise the ESP-only runtime with the host doubles.
 #include "esphome/components/tflite_micro_runtime/tflite_micro_runtime.cpp"
 
@@ -272,6 +275,53 @@ TEST_F(ResultLifecycleTest, AReloadAfterUnloadRunsAgain) {
   ASSERT_TRUE(this->helper.load_model());
   EXPECT_TRUE(this->run());
   EXPECT_EQ(engine.invocations, 2u);
+}
+
+TEST_F(ResultLifecycleTest, ACompressedModelIsHeldOnlyWhileItIsLoaded) {
+  TFLiteMicroHelper packed;
+  ASSERT_TRUE(packed.set_compressed_model(MODEL_DATA, sizeof(MODEL_DATA), 8, 1));
+  EXPECT_EQ(engine.inflated_copies, 0u);
+  for (int round = 0; round < 2; round++) {
+    ASSERT_TRUE(packed.load_model());
+    EXPECT_EQ(engine.inflated_copies, 1u);
+    EXPECT_TRUE(packed.run(this->input, sizeof(this->input)));
+    EXPECT_FALSE(packed.set_compressed_model(MODEL_DATA, sizeof(MODEL_DATA), 8, 1));
+    ASSERT_TRUE(packed.unload_model());
+    EXPECT_EQ(engine.inflated_copies, 0u);
+  }
+  EXPECT_EQ(packed.get_model_size_bytes(), 8u);
+}
+
+TEST_F(ResultLifecycleTest, EveryFailedLoadFreesTheInflatedCopy) {
+  TFLiteMicroHelper packed;
+  ASSERT_TRUE(packed.set_compressed_model(MODEL_DATA, sizeof(MODEL_DATA), 8, 1));
+  for (bool *step :
+       {&engine.inflate_succeeds, &engine.crc_succeeds, &engine.allocation_succeeds, &engine.load_succeeds}) {
+    *step = false;
+    EXPECT_FALSE(packed.load_model());
+    EXPECT_EQ(engine.inflated_copies, 0u);
+    *step = true;
+  }
+  EXPECT_TRUE(packed.load_model());
+  EXPECT_EQ(engine.inflated_copies, 1u);
+}
+
+TEST_F(ResultLifecycleTest, ADeferredSetupChecksACompressedModelAndFreesIt) {
+  TFLiteMicroHelper packed;
+  ASSERT_TRUE(packed.set_compressed_model(MODEL_DATA, sizeof(MODEL_DATA), 8, 1));
+  packed.set_defer_load(true);
+  packed.setup();
+  EXPECT_FALSE(packed.is_failed());
+  EXPECT_FALSE(packed.is_model_loaded());
+  EXPECT_EQ(engine.inflated_copies, 0u);
+
+  TFLiteMicroHelper broken;
+  ASSERT_TRUE(broken.set_compressed_model(MODEL_DATA, sizeof(MODEL_DATA), 8, 1));
+  broken.set_defer_load(true);
+  engine.crc_succeeds = false;
+  broken.setup();
+  EXPECT_TRUE(broken.is_failed());
+  EXPECT_EQ(engine.inflated_copies, 0u);
 }
 
 TEST_F(ResultLifecycleTest, AnUnloadWaitsForAnInferenceSession) {

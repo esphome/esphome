@@ -10,6 +10,9 @@ struct Engine {
   TfLiteStatus invoke_status{kTfLiteOk};
   bool load_succeeds{true};
   bool allocation_succeeds{true};
+  bool inflate_succeeds{true};
+  bool crc_succeeds{true};
+  unsigned inflated_copies{0};  // inflated models still held
   unsigned invocations{0};
   unsigned unloads{0};
   std::function<void()> during_invoke;

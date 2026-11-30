@@ -29,7 +29,7 @@ struct ModelLoader {
 class ModelHandler {
  public:
   void set_debug(bool) {}
-  bool verify_model_crc(const uint8_t *, size_t, uint32_t) { return true; }
+  bool verify_model_crc(const uint8_t *, size_t, uint32_t) { return tflite_runtime_testing::engine.crc_succeeds; }
   size_t probe_arena_size(const uint8_t *, size_t, size_t seed, tflite::MicroResourceVariables *) { return seed; }
   bool load_model_with_arena(const uint8_t *, size_t, uint8_t *, size_t, const ModelConfig &config,
                              tflite::MicroResourceVariables *) {
