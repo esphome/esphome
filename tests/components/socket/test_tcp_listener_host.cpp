@@ -22,6 +22,7 @@ class ListenerUnderTest : public TcpListener {
  public:
   void set_listen(std::unique_ptr<ListenSocket> sock) { this->listen_ = std::move(sock); }
   bool listening() const { return this->listen_ != nullptr; }
+  bool rejecting() const { return this->reject_socket_ != nullptr; }
 };
 
 class TcpListenerAccept : public ::testing::Test {
@@ -73,6 +74,13 @@ class TcpListenerAccept : public ::testing::Test {
     ASSERT_EQ(::poll(&pfd, 1, 1000), 1);
   }
   void connect_client(uint16_t port) { this->connect_to(port, this->client_fd_); }
+  // Drive poll() with a reject message until the listener has finished with the newcomer.
+  // The message may need a couple of passes to drain, so a single poll is not enough.
+  void poll_reject_until_done(const char *msg, int max_polls = 8) {
+    for (int i = 0; i < max_polls && this->listener_.rejecting(); i++) {
+      this->listener_.poll(this->link_, false, msg);
+    }
+  }
   // What the peer sends before the stack closes it, up to want bytes.
   std::string read_from(int fd, size_t want) {
     std::string out;
@@ -219,8 +227,11 @@ TEST_F(TcpListenerAccept, PeerWhileBusyGetsTheRejectTextAndIsClosed) {
   // No reject text means the newcomer stays in the backlog, as before.
   this->listener_.poll(this->link_, false);
   EXPECT_TRUE(this->link_.connected());
+  EXPECT_FALSE(this->listener_.rejecting());
   // With it, the newcomer is accepted on its own socket, told, and hung up on.
   this->listener_.poll(this->link_, false, BUSY_MSG);
+  this->poll_reject_until_done(BUSY_MSG);
+  EXPECT_FALSE(this->listener_.rejecting());
   EXPECT_EQ(this->read_from(this->second_fd_, strlen(BUSY_MSG)), BUSY_MSG);
   this->expect_closed(this->second_fd_);
   EXPECT_TRUE(this->listener_.listening());
@@ -243,8 +254,41 @@ TEST_F(TcpListenerAccept, PeerThatTalksFirstStillGetsTheTextAndAnEndOfStream) {
   // The clients this message is for connect and start talking straight away.
   ASSERT_EQ(::write(this->second_fd_, "M110 N0\n", 8), 8);
   this->listener_.poll(this->link_, false, BUSY_MSG);
+  this->poll_reject_until_done(BUSY_MSG);
+  EXPECT_FALSE(this->listener_.rejecting());
   EXPECT_EQ(this->read_from(this->second_fd_, strlen(BUSY_MSG)), BUSY_MSG);
   // The close is a FIN: an unread byte from the peer must not turn it into a reset.
+  this->expect_closed(this->second_fd_);
+}
+
+TEST_F(TcpListenerAccept, ConstrainedWindowTalkFirstPeerStillGetsTheTextAndAnEndOfStream) {
+  static constexpr const char *BUSY_MSG = "Another client already connected - Bye Bye\n";
+  const uint16_t port = this->listen_on_loopback();
+  this->connect_client(port);
+  this->link_.adopt(this->listener_.accept(this->link_));
+  ASSERT_TRUE(this->link_.connected());
+  // Best effort at a small receive window: loopback clamps SO_RCVBUF to a minimum far above the
+  // message, so a true partial write cannot be forced here. The value is the repeated-poll drain
+  // path: a talk-first peer that is slow to read still gets the whole message and then a FIN.
+  int small_rcvbuf = 1024;
+  this->second_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+  ASSERT_GE(this->second_fd_, 0);
+  ASSERT_EQ(::setsockopt(this->second_fd_, SOL_SOCKET, SO_RCVBUF, &small_rcvbuf, sizeof(small_rcvbuf)), 0);
+  struct sockaddr_in addr {};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(port);
+  ASSERT_EQ(::connect(this->second_fd_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)), 0);
+  struct pollfd pfd {
+    this->listen_fd_, POLLIN, 0
+  };
+  ASSERT_EQ(::poll(&pfd, 1, 1000), 1);
+  // Talk first, then be slow to drain while the listener works through its polls.
+  ASSERT_EQ(::write(this->second_fd_, "M110 N0\n", 8), 8);
+  this->listener_.poll(this->link_, false, BUSY_MSG);
+  this->poll_reject_until_done(BUSY_MSG);
+  EXPECT_FALSE(this->listener_.rejecting());
+  EXPECT_EQ(this->read_from(this->second_fd_, strlen(BUSY_MSG)), BUSY_MSG);
   this->expect_closed(this->second_fd_);
 }
 
