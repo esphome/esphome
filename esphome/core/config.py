@@ -232,6 +232,11 @@ def get_loop_interval() -> TimePeriodMilliseconds:
     )
 
 
+def debug_scheduler_enabled() -> bool:
+    """Whether the configuration turns on debug_scheduler; for code generation."""
+    return CORE.config[CONF_ESPHOME][CONF_DEBUG_SCHEDULER]
+
+
 def validate_loop_interval(config: ConfigType) -> ConfigType:
     if CONF_LOOP_INTERVAL in config and not (CORE.is_host or CORE.is_esp8266):
         # max_loop interval is calculated from WDT_FEED_INTERVAL_MS. Make sure to align with application.h
