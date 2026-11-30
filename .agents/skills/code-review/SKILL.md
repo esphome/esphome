@@ -352,13 +352,14 @@ Public API:
 
 - What a component documents at esphome.io: its config options, actions and documented lambda methods.
 - Every `public` member of `esphome/core/` and the base classes (`Component`, `Sensor`, ...).
+- Documented members of a component with a global accessor, such as `global_wifi_component->is_connected()`.
 - Python in `esphome/core/` that existing core components use.
 
 Not public API, so it can change or go without a deprecation:
 
-- Undocumented `public` members of a component, even though a lambda could call them, including components with a
-  global accessor (`global_api_server`, ...). When lambda users may depend on one, the PR ticks "Undocumented C++
-  API change" in the template instead of adding a deprecation.
+- Undocumented `public` members of a component, even though a lambda could call them, including the other members
+  of a global-accessor component (most of `global_api_server`'s). A change lambda users may depend on ticks
+  "Undocumented C++ API change" in the PR template instead of adding a deprecation.
 - Other Python, unless it is documented for external components.
 - The signature of a lambda that code generation injects.
 
