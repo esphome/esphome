@@ -65,14 +65,15 @@ static uint8_t s_format{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-
 
 static bool stored_as_u64(size_t len) { return s_format >= FORMAT_V2 && len <= 8; }
 
-// Fills key_name for the current format and reads exactly len bytes into out.
+// Fills key_name for the current format and reads exactly len bytes into out; with out null, only checks that a
+// value of that length is stored.
 static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, uint8_t *out, size_t len) {
   char *const key_name_end = key_name_format_unterminated(key_name, key);
   if (stored_as_u64(len)) {
     key_name_terminate_with_value_length(key_name_end, len);
     uint64_t value = 0;
     const esp_err_t err = nvs_get_u64(handle, key_name, &value);
-    if (err == ESP_OK)
+    if (err == ESP_OK && out != nullptr)
       memcpy(out, &value, len);
     return err;
   }
@@ -83,7 +84,7 @@ static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, u
     return err;
   if (current_len != len)
     return ESP_ERR_NVS_INVALID_LENGTH;
-  return nvs_get_blob(handle, key_name, out, &current_len);
+  return out == nullptr ? ESP_OK : nvs_get_blob(handle, key_name, out, &current_len);
 }
 
 static std::vector<NVSData> s_pending_save;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -214,6 +215,12 @@ void ESP32Preferences::open() {
       adopt_latest_format = nvs_get_used_entry_count(this->nvs_handle, &used_entries) == ESP_OK && used_entries == 0;
       metadata.format = FORMAT_V1;
       err = ESP_OK;
+    } else if (err != ESP_ERR_NVS_TYPE_MISMATCH) {
+      // A read error says nothing about the stored data: leave it alone and run this boot without preferences
+      s_open_err = err;
+      nvs_close(this->nvs_handle);
+      this->nvs_handle = 0;
+      return;
     }
     if (err != ESP_OK) {
       // Try to resolve the error by erasing just the ESPHome namespace within NVS.
@@ -370,17 +377,18 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
   const size_t len = save.data.size();
   *changed = false;
   char key_name[KEY_NAME_MAX_SIZE];
-  {
+  // Only a stored value of the same length can be unchanged, so the comparison buffer is not allocated otherwise
+  esp_err_t err = nvs_read_value(this->nvs_handle, key, key_name, nullptr, len);
+  if (err == ESP_OK) {
     SmallBufferWithHeapFallback<256> current(len);
-    const esp_err_t err = nvs_read_value(this->nvs_handle, key, key_name, current.get(), len);
+    err = nvs_read_value(this->nvs_handle, key, key_name, current.get(), len);
     if (err == ESP_OK && memcmp(data, current.get(), len) == 0) {
       ESP_LOGV(TAG, "NVS unchanged: key=%" PRIu32 ", length=%zu", key, len);
       return ESP_OK;
     }
-    ESP_LOGVV(TAG, "NVS read '%s': %s", key_name, esp_err_to_name(err));
   }
+  ESP_LOGVV(TAG, "NVS read '%s': %s", key_name, esp_err_to_name(err));
   // key_name already names this value's slot for the current format
-  esp_err_t err;
   if (stored_as_u64(len)) {
     uint64_t value = 0;
     memcpy(&value, data, len);
