@@ -108,6 +108,8 @@ class DMXComponent : public Component {
   void set_slot(uint16_t channel, uint8_t value);
   void set_slots(uint16_t first_channel, const uint8_t *values, size_t count);
 
+  void set_timeout(uint32_t timeout) { this->timeout_ms_ = timeout; }
+
   void enable_tx() {
     this->tx_enabled_ = true;
     this->tx_dirty_ = true;
@@ -131,6 +133,10 @@ class DMXComponent : public Component {
   int rx_pin_{-1};
   int rts_pin_{-1};
   int uart_num_{1};
+
+  uint32_t last_rx_ms_{0};
+  uint32_t timeout_ms_{5000};
+  bool rx_timeout_triggered_{false};
 
   dmx_port_t dmx_port_{};
 

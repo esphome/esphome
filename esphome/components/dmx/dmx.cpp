@@ -51,11 +51,17 @@ void DMXComponent::setup() {
   ESP_LOGI(TAG, "DMX started on UART%d (TX=%d RX=%d RTS=%d)", this->uart_num_, this->tx_pin_, this->rx_pin_,
            this->rts_pin_);
 
+  if (this->mode_ == DMXMode::DMX_MODE_RX) {
+    this->last_rx_ms_ = App.get_loop_component_start_time();
+    this->rx_timeout_triggered_ = false;
+  }
+
   // Automatically enable DMX transmission in TX mode.
   if (this->mode_ == DMXMode::DMX_MODE_TX) {
     this->enable_tx();
     ESP_LOGI(TAG, "DMX transmitter enabled");
   }
+
 }
 
 void DMXComponent::loop() {
@@ -83,6 +89,8 @@ void DMXComponent::loop() {
           const size_t bytes_read = dmx_read(this->dmx_port_, this->rx_data_, packet_size);
 
           if (bytes_read == packet_size) {
+            this->last_rx_ms_ = now;
+            this->rx_timeout_triggered_ = false;
             this->publish_inputs_(packet_size);
           } else {
             ESP_LOGW(TAG, "Incomplete DMX read: expected %u bytes, received %u", static_cast<unsigned>(packet_size),
@@ -93,7 +101,11 @@ void DMXComponent::loop() {
         ESP_LOGW(TAG, "DMX error: %d", packet.err);
       }
     }
-
+    if (!this->rx_timeout_triggered_ &&
+        now - this->last_rx_ms_ >= this->timeout_ms_) {
+      this->publish_timeout_();
+      this->rx_timeout_triggered_ = true;
+    }
     return;
   }
 
@@ -147,6 +159,18 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 
     ds.sensor->publish_state(value);
   }
+}
+
+void DMXComponent::publish_timeout_() {
+  for (auto &cs : this->static_sensors_) {
+    cs.sensor->publish_state(-1);
+  }
+
+  for (auto &ds : this->dynamic_sensors_) {
+    ds.sensor->publish_state(-1);
+  }
+
+  ESP_LOGW(TAG, "DMX input timeout");
 }
 
 void DMXComponent::send_universe_() {

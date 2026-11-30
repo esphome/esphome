@@ -13,6 +13,7 @@ from esphome.const import (
     CONF_LOGGER,
     CONF_MODE,
     CONF_RX_PIN,
+    CONF_TIMEOUT,
     CONF_TX_PIN,
 )
 import esphome.final_validate as fv
@@ -22,6 +23,7 @@ CODEOWNERS = ["@KoenBreeman"]
 CONF_UART_NUM = "uart_num"
 CONF_DMX_ID = "dmx_id"
 CONF_TX_INTERVAL = "tx_interval"
+
 DEPENDENCIES = ["esp32"]
 DOMAIN = "dmx"
 _LOGGER = logging.getLogger(__name__)
@@ -67,6 +69,9 @@ CONFIG_SCHEMA = cv.Schema(
         ),
         cv.Optional(
             CONF_TX_INTERVAL, default="25ms"
+        ): cv.positive_time_period_milliseconds,
+        cv.Optional(
+            CONF_TIMEOUT, default="5s"
         ): cv.positive_time_period_milliseconds,
     }
 ).extend(cv.COMPONENT_SCHEMA)
@@ -154,6 +159,7 @@ async def to_code(config):
     cg.add(var.set_uart_num(config[CONF_UART_NUM]))
     cg.add(var.set_mode(MODE_TO_ENUM[config[CONF_MODE]]))
     cg.add(var.set_tx_interval(config[CONF_TX_INTERVAL].total_milliseconds))
+    cg.add(var.set_timeout(config[CONF_TIMEOUT].total_milliseconds))
 
     add_idf_component(
         name="esp_dmx",
