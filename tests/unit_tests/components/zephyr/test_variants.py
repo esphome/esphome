@@ -10,6 +10,8 @@ from types import ModuleType
 import pytest
 
 from esphome.components.zephyr import (
+    framework,
+    zephyr_additional_framework_projects,
     zephyr_framework_type,
     zephyr_manifest,
     zephyr_set_core_data,
@@ -59,7 +61,7 @@ _MANIFEST: ZephyrManifest = ZephyrManifest(
 _FAMILY_MODULE: ModuleType = ModuleType("chipfam_family")
 _FAMILY_MODULE.FAMILY = "chipfam"
 _VARIANT: ZephyrVariant = ZephyrVariant(
-    name="chip1", family_module=_FAMILY_MODULE, manifest=_MANIFEST
+    name="chip1", family_module=_FAMILY_MODULE, manifest=_MANIFEST, toolchain="tc"
 )
 _VENDOR_MANIFEST: ZephyrManifest = ZephyrManifest(
     framework_type="vendor",
@@ -74,7 +76,10 @@ _VENDOR_MANIFEST: ZephyrManifest = ZephyrManifest(
     min_version=cv.Version(2, 0, 0),
 )
 _ALT_VARIANT: ZephyrVariant = ZephyrVariant(
-    name="chip1", manifest=_MANIFEST, alt_manifests=(_VENDOR_MANIFEST,)
+    name="chip1",
+    manifest=_MANIFEST,
+    alt_manifests=(_VENDOR_MANIFEST,),
+    toolchain="tc",
 )
 
 
@@ -146,7 +151,7 @@ def test_release_meets_a_prerelease_minimum() -> None:
     manifest = replace(
         _MANIFEST, default_version="4.5.0", min_version=cv.Version(4, 5, 0, "rc2")
     )
-    variant = ZephyrVariant(name="chip1", manifest=manifest)
+    variant = ZephyrVariant(name="chip1", manifest=manifest, toolchain="tc")
     for version in ("4.5.0", "4.5.0-rc10"):
         resolve_variant(variant, _config(version), "chip1 support")
 
@@ -156,9 +161,18 @@ def test_release_meets_a_prerelease_minimum() -> None:
     [(_VARIANT, _MANIFEST, "chipfam"), (_ALT_VARIANT, _VENDOR_MANIFEST, None)],
 )
 def test_set_variant_core_data(
-    variant: ZephyrVariant, manifest: ZephyrManifest, family: str | None
+    variant: ZephyrVariant,
+    manifest: ZephyrManifest,
+    family: str | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     CORE.data[KEY_CORE] = {}
+    installs: list[tuple[frozenset[str], str]] = []
+    monkeypatch.setattr(
+        framework,
+        "install_workspace_and_toolchain",
+        lambda projects, toolchain: installs.append((projects, toolchain)),
+    )
 
     config = {CONF_BOARD: "chip1_dk", CONF_FRAMEWORK: {}}
     resolved = ZephyrVariantResolved(variant, manifest, cv.Version(4, 5, 0))
@@ -174,6 +188,43 @@ def test_set_variant_core_data(
     assert CORE.data["zephyr"][KEY_BOOTLOADER] == "mcuboot"
     assert CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] == "zephyr"
     assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
+    # As soon as the variant is known; neither manifest is mainline, so no HALs
+    assert installs == [(frozenset(), "tc")]
+
+
+@pytest.mark.parametrize(
+    ("family_module", "manifest", "projects"),
+    [
+        (_FAMILY_MODULE, ZEPHYR_MAINLINE, {"hal_chipfam"}),
+        (_FAMILY_MODULE, _MANIFEST, set()),
+        (None, ZEPHYR_MAINLINE, set()),
+    ],
+)
+def test_additional_projects_are_the_family_hals_on_mainline(
+    family_module: ModuleType | None,
+    manifest: ZephyrManifest,
+    projects: set[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        _FAMILY_MODULE,
+        "ADDITIONAL_FRAMEWORK_PROJECTS",
+        frozenset({"hal_chipfam"}),
+        raising=False,
+    )
+    installs: list[frozenset[str]] = []
+    monkeypatch.setattr(
+        framework,
+        "install_workspace_and_toolchain",
+        lambda projects, toolchain: installs.append(projects),
+    )
+    CORE.data[KEY_CORE] = {}
+    variant = replace(_VARIANT, family_module=family_module, manifest=manifest)
+    resolved = ZephyrVariantResolved(variant, manifest, cv.Version(4, 5, 0))
+    set_variant_core_data(resolved, {CONF_BOARD: "chip1_dk"}, bootloader="")
+
+    assert zephyr_additional_framework_projects(manifest) == projects
+    assert installs == [projects]
 
 
 _LOOKUPS: tuple[Callable[[], object], ...] = (

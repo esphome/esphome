@@ -180,6 +180,20 @@ def zephyr_manifest() -> "ZephyrManifest | None":
     return resolved.manifest if resolved is not None else None
 
 
+def zephyr_additional_framework_projects(manifest: "ZephyrManifest") -> frozenset[str]:
+    """The framework projects this build needs beyond the framework's required ones:
+    the family's vendor HALs on mainline."""
+    # deferred: the variants module imports this one
+    from .variants import ZEPHYR_MAINLINE
+
+    if (
+        manifest is ZEPHYR_MAINLINE
+        and (family := zephyr_variant_family_module()) is not None
+    ):
+        return family.ADDITIONAL_FRAMEWORK_PROJECTS
+    return frozenset()
+
+
 def zephyr_add_prj_conf(
     name: str,
     value: PrjConfValueType,

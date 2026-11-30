@@ -2,8 +2,13 @@
 
 import pytest
 
-from esphome.components.stm32.zephyr_variants import stm32_family, stm32c5
+from esphome.components.stm32.zephyr_variants import (
+    VARIANT_MODULES,
+    stm32_family,
+    stm32c5,
+)
 from esphome.components.zephyr import (
+    framework,
     zephyr_data,
     zephyr_framework_type,
     zephyr_variant_family_name,
@@ -16,8 +21,16 @@ from esphome.core import CORE
 
 
 @pytest.fixture(autouse=True)
-def core_data() -> None:
+def installs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[frozenset[str], str]]:
+    """Clean core data, and the workspace and toolchain installs config_schema asks for."""
     CORE.data[KEY_CORE] = {}
+    calls: list[tuple[frozenset[str], str]] = []
+    monkeypatch.setattr(
+        framework,
+        "install_workspace_and_toolchain",
+        lambda projects, toolchain: calls.append((projects, toolchain)),
+    )
+    return calls
 
 
 def _prj_conf() -> dict[str, bool]:
@@ -37,6 +50,14 @@ def test_config_schema_defaults_to_the_largest_nucleo() -> None:
     assert zephyr_variant_family_name() == "stm32"
     assert zephyr_framework_type() == "zephyr"
     assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
+
+
+def test_config_schema_installs_the_stm32_hal_and_arm_toolchain(
+    installs: list[tuple[frozenset[str], str]],
+) -> None:
+    stm32c5.config_schema({CONF_FRAMEWORK: {}})
+
+    assert installs == [(frozenset({"hal_stm32"}), "arm-zephyr-eabi")]
 
 
 def test_config_schema_keeps_the_board() -> None:
@@ -67,3 +88,10 @@ def test_family_to_code() -> None:
     assert _prj_conf()["CPP"] is True
     assert _prj_conf()["REQUIRES_FULL_LIBCPP"] is True
     assert _prj_conf()["FPU"] is True
+
+
+def test_every_family_names_its_vendor_hals() -> None:
+    for module in VARIANT_MODULES.values():
+        hals = module.VARIANT.family_module.ADDITIONAL_FRAMEWORK_PROJECTS
+        assert hals
+        assert all(h.startswith("hal_") for h in hals)
