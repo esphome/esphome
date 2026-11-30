@@ -70,7 +70,7 @@ void DMXLightOutput::write_state(light::LightState *state) {
       count = 4;
       break;
     }
-    
+
     default:
       return;
   }

@@ -41,9 +41,7 @@ dmx_ns = cg.esphome_ns.namespace("dmx")
 DMXComponent = dmx_ns.class_("DMXComponent", cg.Component)
 DMXMode = dmx_ns.enum("DMXMode", is_class=True)
 
-FILTER_SOURCE_FILES = filter_source_files_from_defines(
-    {"dmx_light.cpp": "USE_LIGHT"}
-)
+FILTER_SOURCE_FILES = filter_source_files_from_defines({"dmx_light.cpp": "USE_LIGHT"})
 
 MODE_TO_ENUM = {
     MODE_RX: DMXMode.DMX_MODE_RX,
