@@ -13,7 +13,7 @@
 namespace esphome::sx127x {
 
 static constexpr size_t SX127X_MAX_PACKET_SIZE = 255;  // the payload length register is 8 bits
-// The frequencies the configuration accepts, which retune() also checks
+// Same range as the frequency config option
 static constexpr uint32_t MIN_FREQUENCY = 137000000;
 static constexpr uint32_t MAX_FREQUENCY = 1020000000;
 #ifdef USE_SX127X_LONG_PACKET
@@ -135,9 +135,8 @@ class SX127x final : public Component,
   void set_spreading_factor(uint8_t spreading_factor) { this->spreading_factor_ = spreading_factor; }
   void set_sync_value(const std::vector<uint8_t> &sync_value) { this->sync_value_ = sync_value; }
   void run_image_cal();
-  // Moves the radio to another frequency without configuring it again, then receives or sleeps as the configuration
-  // says. The frequency is kept for later configurations. Ignored with a warning unless the radio is idle. The image is
-  // calibrated for the band the radio started in: run run_image_cal() after a move to another band.
+  // Moves the radio to another frequency without a reset, then receives or sleeps as configured. Ignored unless idle;
+  // an unconfigured radio gets it at its next configuration. Run run_image_cal() after a band change.
   void retune(uint32_t frequency);
   // Ignored while a send is on air; discards a held packet
   void configure();
@@ -192,6 +191,11 @@ class SX127x final : public Component,
   void change_mode_(uint8_t mode);
   // Puts the radio back in RX or sleep after a send or a held packet
   bool restore_();
+  // restore_() from standby
+  bool resume_();
+  // True if a received packet was left in the FIFO for loop()
+  bool hold_received_();
+  void write_frequency_(uint32_t frequency);
   // Retries configure() every second
   void fail_(const LogString *reason);
   bool packet_waiting_();

@@ -61,7 +61,7 @@ RadioEffects SX126xRadio::retune(uint32_t frequency) {
   this->commands_.clear_irqs(IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID);
   this->commands_.set_frequency(frequency);
   // A radio that sleeps keeps a received packet in standby, held, so that reading it puts the radio back to sleep
-  const bool hold = !this->applied_.rx_start && ((this->commands_.read_irq() | this->pending_irq_) & IRQ_RX_DONE) != 0;
+  const bool hold = !this->applied_.rx_start && this->packet_waiting_();
   if (this->applied_.rx_start) {
     this->commands_.receive();
   } else if (!hold) {
@@ -75,6 +75,11 @@ RadioEffects SX126xRadio::retune(uint32_t frequency) {
                 : hold ? RadioState::RADIO_STATE_HOLDING_RX
                        : RadioState::RADIO_STATE_IDLE);
   return comm_report(ok);
+}
+
+bool SX126xRadio::packet_waiting_() {
+  const uint16_t irq = this->commands_.read_irq() | this->pending_irq_;
+  return (irq & IRQ_RX_DONE) && !(irq & IRQ_CRC_ERROR);
 }
 
 RadioEffects SX126xRadio::change_mode(ModeCommand command, uint8_t arg) {
@@ -128,8 +133,7 @@ RadioEffects SX126xRadio::start_transmit(SX126xTransmitListener *listener, const
   // RX cannot advance in standby. Keep a packet that completed before standby intact for
   // poll(), before clearing IRQs or overwriting the shared FIFO. A failed read returns 0.
   // A packet that failed its CRC is not delivered, so it does not hold up the send.
-  const uint16_t irq = this->commands_.read_irq() | this->pending_irq_;
-  if ((irq & IRQ_RX_DONE) && !(irq & IRQ_CRC_ERROR)) {
+  if (this->packet_waiting_()) {
     this->commit_(RadioState::RADIO_STATE_HOLDING_RX);
     effects.result = SX126xError::SX126X_ERROR_BUSY;
     return effects;

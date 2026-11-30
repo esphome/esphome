@@ -124,19 +124,16 @@ void SX126x::retune(uint32_t frequency) {
     ESP_LOGW(TAG, "Frequency %" PRIu32 " Hz out of range, ignored", frequency);
     return;
   }
-  if (this->cold_sleep_) {
-    // The configuration was lost; waking configures the radio again, on this frequency
-    this->requested_profile_.frequency = frequency;
+  // Kept for the next configuration, which is all an unconfigured or cold-sleeping radio gets
+  this->requested_profile_.frequency = frequency;
+  if (this->radio_.state() == RadioState::RADIO_STATE_NEEDS_CONFIGURATION) {
     return;
   }
   if (!this->radio_.can_change_mode()) {
     ESP_LOGW(TAG, "Radio unavailable, frequency change ignored");
     return;
   }
-  this->requested_profile_.frequency = frequency;
   this->apply_(this->radio_.retune(frequency));
-  // A packet held for a radio that sleeps is read by loop()
-  this->enable_loop();
 }
 
 void SX126x::change_mode_(ModeCommand command, uint8_t arg) {

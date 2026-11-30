@@ -140,6 +140,8 @@ class SX126xRadio {
   static RadioEffects comm_report(bool ok);
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
   bool restore_();
+  // A received packet that passed its CRC is in the FIFO
+  bool packet_waiting_();
   RadioEffects finish_transmit_(SX126xError result);
   RadioEffects receive_(bool holding, uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet);
   SX126xCommands commands_;
