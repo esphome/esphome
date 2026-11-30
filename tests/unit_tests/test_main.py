@@ -8757,6 +8757,46 @@ def test_upload_program_factory_sends_the_three_images_in_order(
     assert sleeps == [OTA_REBOOT_WAIT_SECONDS, OTA_REBOOT_WAIT_SECONDS]
 
 
+def test_upload_program_factory_sends_each_image_through_run_ota(
+    tmp_path: Path,
+) -> None:
+    """With the real upload helper, each step sends its own image and OTA type, and
+    later steps stay on the address the first one reached."""
+    from esphome import espota2
+
+    _write_factory_artifacts(tmp_path)
+    calls: list[tuple[list[str], int, Path, int]] = []
+
+    def fake_run_ota(devices, port, password, binary, ota_type, noise_psk, **kwargs):
+        calls.append((list(devices), port, Path(binary), ota_type))
+        return 0, "5.6.7.8"
+
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
+        patch("esphome.espota2.run_ota", side_effect=fake_run_ota),
+        patch("time.sleep"),
+    ):
+        result = upload_program(
+            FACTORY_OTA_CONFIG, MockArgs(factory=True), ["1.2.3.4", "5.6.7.8"]
+        )
+    assert result == (0, "5.6.7.8")
+    assert calls == [
+        (
+            ["1.2.3.4", "5.6.7.8"],
+            3232,
+            Path(CORE.bootloader_bin),
+            espota2.OTA_TYPE_UPDATE_BOOTLOADER,
+        ),
+        (
+            ["5.6.7.8"],
+            3232,
+            Path(CORE.partition_table_bin),
+            espota2.OTA_TYPE_UPDATE_PARTITION_TABLE,
+        ),
+        (["5.6.7.8"], 3232, Path(CORE.firmware_bin), espota2.OTA_TYPE_UPDATE_APP),
+    ]
+
+
 @pytest.mark.parametrize(
     ("results", "message"),
     [
@@ -8829,6 +8869,20 @@ def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> 
         (FACTORY_OTA_CONFIG, "partition_table_bin", "Cannot read partition table"),
         (FACTORY_OTA_CONFIG, "firmware_bin", "--factory needs the app image"),
         (FACTORY_OTA_CONFIG, "bad_app", "does not look like an ESP32 app image"),
+        (
+            {
+                **FACTORY_OTA_CONFIG,
+                KEY_ESP32: {
+                    "framework": {
+                        "advanced": {
+                            "signed_ota_verification": {"signing_scheme": "rsa3072"}
+                        }
+                    }
+                },
+            },
+            None,
+            "this config verifies externally signed OTA images",
+        ),
     ],
 )
 def test_upload_program_factory_checks_before_any_write(

@@ -23,6 +23,7 @@ from esphome.build_helpers.native import native_backend
 from esphome.const import (
     ARGUMENT_HELP_DEVICE,
     BUNDLE_EXTENSION,
+    CONF_ADVANCED,
     CONF_API,
     CONF_BAUD_RATE,
     CONF_BROKER,
@@ -31,6 +32,7 @@ from esphome.const import (
     CONF_DISCOVER_IP,
     CONF_ENCRYPTION,
     CONF_ESPHOME,
+    CONF_FRAMEWORK,
     CONF_KEY,
     CONF_LEVEL,
     CONF_LOG,
@@ -2041,6 +2043,21 @@ def _validate_app_image(binary: Path) -> None:
         )
 
 
+def _check_build_signs_the_app(config: ConfigType) -> None:
+    """--factory sends the build output, which is unsigned when the app is signed
+    outside the build; the device would reject it after the first two steps."""
+    from esphome.components.esp32 import CONF_SIGNED_OTA_VERIFICATION, CONF_SIGNING_KEY
+
+    advanced = config.get(KEY_ESP32, {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
+    signed_ota = advanced.get(CONF_SIGNED_OTA_VERIFICATION)
+    if signed_ota is not None and CONF_SIGNING_KEY not in signed_ota:
+        raise EsphomeError(
+            "--factory sends the build's unsigned app image, but this config verifies "
+            "externally signed OTA images. Send the bootloader and the partition table "
+            "with --bootloader and --partition-table, then the signed app with --file."
+        )
+
+
 def _upload_factory_image(
     config: ConfigType, network_devices: list[str], args: ArgsProtocol
 ) -> tuple[int, str | None]:
@@ -2048,6 +2065,7 @@ def _upload_factory_image(
     order, waiting for each reboot; later steps stay on the device the first one reached.
     The PR description explains why every intermediate state stays bootable."""
     _check_partition_access(_esphome_ota_conf(config) or {}, "--factory")
+    _check_build_signs_the_app(config)
     _raise_missing_bootloader_hint()
     steps = (
         (
