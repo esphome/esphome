@@ -306,12 +306,23 @@ canbus::Error MCP2515::send_message(struct canbus::CanFrame *frame) {
   if (frame->can_data_length_code > canbus::CAN_MAX_DATA_LENGTH) {
     return canbus::ERROR_FAILTX;
   }
-  for (int i = 0; i < N_TXBUFFERS; i++) {
-    if ((this->read_register_(TXB[i].CTRL) & TXB_TXREQ) == 0)
-      return this->send_message_(static_cast<TXBn>(i), frame);
+  // With equal TXP the chip sends the highest-numbered waiting buffer first (datasheet 3.2), not the oldest: load
+  // from TXB2 down, each frame below the lowest waiting one, so they leave in the order sent. With TXB0 waiting,
+  // refuse until the waiting frames are sent.
+  // This trades buffer depth for order: at most three frames in a row before the buffers must drain, so a sender can
+  // get ERROR_ALLTXBUSY with buffers free. A refused frame is the caller's to resend (canbus.send doesn't retry; the
+  // bus may idle until the next frame is loaded).
+  const uint8_t stat = this->get_status_();
+  if (stat & STAT_TX0REQ) {
+    // canbus only reports the error code, which reads as "all buffers busy" even with buffers free
+    ESP_LOGV(TAG, "TX refused while TXB0 waits (keeps the send order)");
+    return canbus::ERROR_ALLTXBUSY;
   }
-
-  return canbus::ERROR_ALLTXBUSY;
+  if (stat & STAT_TX1REQ)
+    return this->send_message_(TXB0, frame);
+  if (stat & STAT_TX2REQ)
+    return this->send_message_(TXB1, frame);
+  return this->send_message_(TXB2, frame);
 }
 
 canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) {
