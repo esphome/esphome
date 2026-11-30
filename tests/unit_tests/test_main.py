@@ -8757,11 +8757,34 @@ def test_upload_program_factory_sends_the_three_images_in_order(
     assert sleeps == [OTA_REBOOT_WAIT_SECONDS, OTA_REBOOT_WAIT_SECONDS]
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(FACTORY_OTA_CONFIG, id="unsigned"),
+        pytest.param(
+            {
+                **FACTORY_OTA_CONFIG,
+                KEY_ESP32: {
+                    "framework": {
+                        "advanced": {
+                            "signed_ota_verification": {
+                                "signing_scheme": "rsa3072",
+                                "signing_key": "key.pem",
+                            }
+                        }
+                    }
+                },
+            },
+            id="signed_by_build",
+        ),
+    ],
+)
 def test_upload_program_factory_sends_each_image_through_run_ota(
-    tmp_path: Path,
+    tmp_path: Path, config: ConfigType
 ) -> None:
     """With the real upload helper, each step sends its own image and OTA type, and
-    later steps stay on the address the first one reached."""
+    later steps stay on the address the first one reached. A build that signs the app
+    itself is sent the same way."""
     from esphome import espota2
 
     _write_factory_artifacts(tmp_path)
@@ -8776,9 +8799,7 @@ def test_upload_program_factory_sends_each_image_through_run_ota(
         patch("esphome.espota2.run_ota", side_effect=fake_run_ota),
         patch("time.sleep"),
     ):
-        result = upload_program(
-            FACTORY_OTA_CONFIG, MockArgs(factory=True), ["1.2.3.4", "5.6.7.8"]
-        )
+        result = upload_program(config, MockArgs(factory=True), ["1.2.3.4", "5.6.7.8"])
     assert result == (0, "5.6.7.8")
     assert calls == [
         (
