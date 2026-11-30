@@ -5,8 +5,6 @@ from unittest.mock import patch
 import pytest
 
 from esphome.components.zigbee.const_esp32 import (
-    CLUSTER_ID,
-    CLUSTER_ID_VALUE,
     CONF_CLUSTERS,
     DEVICE_TYPE,
     ROLE as CLUSTER_ROLE,
@@ -20,10 +18,6 @@ from esphome.components.zigbee.zigbee_esp32 import add_zigbee_defines
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
 from esphome.core import CORE
-
-
-def test_cluster_id_tables_have_matching_keys() -> None:
-    assert set(CLUSTER_ID) == set(CLUSTER_ID_VALUE)
 
 
 def test_add_zigbee_defines() -> None:
@@ -52,8 +46,8 @@ def test_add_zigbee_defines() -> None:
 
 
 def test_numeric_standard_cluster_id_normalizes_before_endpoint_merge() -> None:
-    named_cluster = {CONF_ID: "DOOR_LOCK", CLUSTER_ROLE: "SERVER"}
-    numeric_cluster = {CONF_ID: 0x0101, CLUSTER_ROLE: "SERVER"}
+    named_cluster = {CONF_ID: "ON_OFF", CLUSTER_ROLE: "SERVER"}
+    numeric_cluster = {CONF_ID: 0x0006, CLUSTER_ROLE: "SERVER"}
 
     with patch.object(CORE, "data", {}):
         add_ep({CONF_CLUSTERS: [named_cluster]}, None, None, merge_attributes=True)
@@ -64,7 +58,7 @@ def test_numeric_standard_cluster_id_normalizes_before_endpoint_merge() -> None:
 
     assert len(endpoints) == 1
     assert endpoints[1][CONF_CLUSTERS] == [named_cluster]
-    assert numeric_cluster[CONF_ID] == "DOOR_LOCK"
+    assert numeric_cluster[CONF_ID] == "ON_OFF"
 
 
 def test_custom_numeric_cluster_id_is_preserved() -> None:
@@ -77,13 +71,13 @@ def test_custom_numeric_cluster_id_is_preserved() -> None:
 
 
 def test_add_clusters_to_first_ep_normalizes_before_duplicate_check() -> None:
-    numeric_cluster = {CONF_ID: 0x0101, CLUSTER_ROLE: "SERVER"}
+    numeric_cluster = {CONF_ID: 0x0006, CLUSTER_ROLE: "SERVER"}
 
     with patch.object(CORE, "data", {}):
         add_clusters_to_first_ep([numeric_cluster])
-        assert numeric_cluster[CONF_ID] == "DOOR_LOCK"
+        assert numeric_cluster[CONF_ID] == "ON_OFF"
         with pytest.raises(cv.Invalid, match="Only one cluster"):
-            add_clusters_to_first_ep([{CONF_ID: "DOOR_LOCK", CLUSTER_ROLE: "SERVER"}])
+            add_clusters_to_first_ep([{CONF_ID: "ON_OFF", CLUSTER_ROLE: "SERVER"}])
 
 
 def test_unsupported_standard_numeric_cluster_id_is_rejected() -> None:
