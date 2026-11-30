@@ -610,7 +610,7 @@ bool SX127x::resolve_length_() {
   }
   if (expected > 0) {
     if ((size_t) expected > this->packet_.size()) {
-      this->discard_too_long_();
+      this->discard_too_long_(expected);
       return false;
     }
     if ((size_t) expected + FIFO_THRESHOLD_HALF + 1 < received) {
@@ -626,9 +626,10 @@ bool SX127x::resolve_length_() {
   return true;
 }
 
-void SX127x::discard_too_long_() {
+void SX127x::discard_too_long_(uint32_t length) {
   this->restart_long_packet_rx_();
-  ESP_LOGW(TAG, "Packet length exceeds maximum, discarding packet: max=%u", (unsigned) this->packet_.size());
+  ESP_LOGW(TAG, "Packet length exceeds maximum, discarding packet: length=%" PRIu32 " max=%u", length,
+           (unsigned) this->packet_.size());
 }
 
 void SX127x::handle_long_packet_(uint8_t irq2) {
@@ -675,7 +676,7 @@ void SX127x::handle_long_packet_(uint8_t irq2) {
 
     // The buffer is full and the length is still unknown
     if (this->packet_expected_length_ == 0 && this->packet_received_length_ >= this->packet_.size()) {
-      this->discard_too_long_();
+      this->discard_too_long_(this->packet_received_length_);
       return;
     }
 

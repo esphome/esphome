@@ -207,7 +207,7 @@ class SX127x final : public Component,
   void loop_long_packet_();
   void handle_long_packet_(uint8_t irq2);
   bool resolve_length_();
-  void discard_too_long_();
+  void discard_too_long_(uint32_t length);
   void finish_long_packet_();
 #endif
   void setup_irq_pin_(GPIOPin *pin, gpio::InterruptType type);
