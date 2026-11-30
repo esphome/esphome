@@ -286,8 +286,8 @@ Maintainers consistently decline these; skip them.
   on purpose (espnow), so a device that never uses the feature spends no RAM. Check which the component chose.
 - Asking to replace a `set_interval` poll with a `set_timeout` that re-arms itself: the re-armed timeout rebuilds
   its callback and holds an extra scheduler item each time, to save almost no CPU.
-- Asking to remove a public method or argument because nothing in the tree calls it: user lambdas and external
-  components may, and the PR description or its docs PR often documents it. Check both before asking.
+- Asking to drop a method or argument the PR adds only because nothing in the tree calls it, when the PR description
+  or its docs PR documents it for lambdas: documented features are public API (`breaking-changes` skill).
 
 ## Python conventions
 
