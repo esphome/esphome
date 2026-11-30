@@ -529,6 +529,7 @@ class SPIDevice : public SPIClient {
   /// Register access in one chip-select window. The header (an address byte, or a command and address such as
   /// `{INSTRUCTION_READ, reg}`) is sent as given, so the caller adds the chip's read or write flag (`reg | 0x80`).
   template<size_t N> uint8_t read_register(const uint8_t (&header)[N]) {
+    // Not `buf[N + 1]{}`: GCC copies the zeros from .rodata, which is RAM on ESP8266
     uint8_t buf[N + 1];
     std::copy_n(header, N, buf);
     buf[N] = 0;
