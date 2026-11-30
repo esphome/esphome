@@ -76,7 +76,10 @@ std::string format_hex(const std::vector<uint8_t> &data);
 
 /// Format the ByteView \p data in lowercased hex, without the copy its std::vector conversion makes.
 /// @warning Allocates heap memory. Use format_hex_to() with a stack buffer instead.
-inline std::string format_hex(const ByteView &data) { return format_hex(data.data(), data.size()); }
+/// Only ByteView itself matches, so a container that converts to both std::vector and ByteView is not ambiguous.
+template<typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0> std::string format_hex(const T &data) {
+  return format_hex(data.data(), data.size());
+}
 
 /// Format an unsigned integer in lowercased hex, starting with the most significant byte.
 /// @warning Allocates heap memory. Use format_hex_to() with a stack buffer instead.
@@ -105,7 +108,8 @@ std::string format_hex_pretty(const std::vector<uint8_t> &data, char separator =
 
 /// Format a ByteView in pretty-printed hex format, without the copy its std::vector conversion makes.
 /// @warning Allocates heap memory. Use format_hex_pretty_to() with a stack buffer instead.
-inline std::string format_hex_pretty(const ByteView &data, char separator = '.', bool show_length = true) {
+template<typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+std::string format_hex_pretty(const T &data, char separator = '.', bool show_length = true) {
   return format_hex_pretty(data.data(), data.size(), separator, show_length);
 }
 
