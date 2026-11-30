@@ -64,7 +64,16 @@ void TPS65185::dump_config() {
   LOG_PIN("  PWR_GOOD Pin: ", this->power_good_pin_);
 }
 
-void TPS65185::on_shutdown() {
+bool TPS65185::teardown() {
+  if (this->is_failed() || !this->power_requested_)
+    return true;
+  // Teardown passes don't move the loop clock on, which loop() times the power sequence by
+  LoopBlockingGuard clock{this, LOG_STR("teardown"), millis()};
+  this->loop();
+  return false;
+}
+
+void TPS65185::on_powerdown() {
   this->power_requested_ = false;
   this->power_down_();
   this->sleep_();
