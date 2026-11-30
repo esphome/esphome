@@ -1885,7 +1885,8 @@ template<size_t N, size_t M> inline char *format_hex_to(char (&buffer)[N], const
 }
 
 /// Format a ByteView as lowercase hex to buffer, without the copy its std::vector conversion makes.
-template<size_t N> inline char *format_hex_to(char (&buffer)[N], const ByteView &data) {
+template<size_t N, typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+inline char *format_hex_to(char (&buffer)[N], const T &data) {
   return format_hex_to(buffer, data.data(), data.size());
 }
 
@@ -1951,7 +1952,8 @@ inline char *format_hex_pretty_to(char (&buffer)[N], const std::array<uint8_t, M
 }
 
 /// Format a ByteView as uppercase hex with separator to buffer, without the copy its std::vector conversion makes.
-template<size_t N> inline char *format_hex_pretty_to(char (&buffer)[N], const ByteView &data, char separator = ':') {
+template<size_t N, typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+inline char *format_hex_pretty_to(char (&buffer)[N], const T &data, char separator = ':') {
   return format_hex_pretty_to(buffer, data.data(), data.size(), separator);
 }
 
