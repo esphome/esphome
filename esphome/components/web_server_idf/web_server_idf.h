@@ -180,7 +180,7 @@ class AsyncWebServerRequest {
   std::string arg(const char *name);
   std::string arg(const std::string &name) { return this->arg(name.c_str()); }
 
-  /// A parameter's url-decoded value, in this object or on the heap when it does not fit; may point into itself
+  /// Decoded into buf_, or onto the heap when it does not fit
   class ArgValue {
    public:
     ArgValue(const AsyncWebServerRequest *request, const char *name);
@@ -188,9 +188,8 @@ class AsyncWebServerRequest {
     ArgValue &operator=(const ArgValue &) = delete;
 
     bool has_value() const { return this->value_ != nullptr; }
-    /// Only valid when has_value()
     const char *c_str() const { return this->value_; }
-    /// 0 when absent; stops at a decoded NUL
+    /// Stops at a decoded NUL
     size_t size() const { return this->size_; }
     StringRef ref() const { return {this->value_, this->size_}; }
 

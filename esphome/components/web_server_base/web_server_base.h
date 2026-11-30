@@ -31,21 +31,18 @@ class WebServerBase;
 extern WebServerBase *global_web_server_base;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 #ifdef USE_ESP32
-/// One parameter's decoded value; see ArgValue
 using RequestArg = AsyncWebServerRequest::ArgValue;
 /// Keeps a helper's RequestArg buffer out of its caller's frame on ESP-IDF
 #define ESPHOME_REQUEST_ARG_HELPER __attribute__((noinline))
 #else
 #define ESPHOME_REQUEST_ARG_HELPER
-/// One parameter's value, pointing into the library's String
 class RequestArg final {
  public:
   ESPHOME_ALWAYS_INLINE RequestArg(AsyncWebServerRequest *request, ProgmemStr name) : RequestArg(find(request, name)) {}
 
   bool has_value() const { return this->value_ != nullptr; }
-  /// Only valid when has_value()
   const char *c_str() const { return this->value_; }
-  /// 0 when absent; stops at a NUL
+  /// Stops at a NUL
   size_t size() const { return this->size_; }
   StringRef ref() const { return {this->value_, this->size_}; }
 
