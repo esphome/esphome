@@ -1790,6 +1790,17 @@ void WebServer::water_heater_json_(water_heater::WaterHeater *obj, JsonDetail st
 }
 #endif
 
+#if defined(USE_INFRARED) || defined(USE_RADIO_FREQUENCY)
+/// A parameter value the deferred call can own: moved from ESP-IDF's by-value arg(), copied from the library's String
+#ifdef USE_ESP32
+static std::string owned_arg(std::string &&value) { return std::move(value); }
+#else
+static ESPHOME_ALWAYS_INLINE std::string owned_arg(const String &value) {
+  return std::string(value.c_str(), value.length());
+}
+#endif
+#endif
+
 #ifdef USE_INFRARED
 void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   for (infrared::Infrared *obj : App.get_infrareds()) {
@@ -1826,7 +1837,7 @@ void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const Ur
 
     // Parse base64url-encoded raw timings (required)
     // Base64url is URL-safe: uses A-Za-z0-9-_ (no special characters needing escaping)
-    const auto &data_arg = request->arg(ESPHOME_F("data"));
+    auto &&data_arg = request->arg(ESPHOME_F("data"));
 
     // Validate base64url is not empty (also catches missing parameter since arg() returns empty string)
     // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
@@ -1839,7 +1850,7 @@ void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const Ur
     // it outlives the call - set_raw_timings_base64url stores a pointer, so the string
     // must remain valid until perform() completes.
     // ESP8266 also needs this because ESPAsyncWebServer callbacks run in "sys" context.
-    this->defer([call, encoded = std::string(data_arg.c_str(), data_arg.length())]() mutable {
+    this->defer([call, encoded = owned_arg(std::move(data_arg))]() mutable {
       call.set_raw_timings_base64url(encoded);
       call.perform();
     });
@@ -1904,7 +1915,7 @@ void WebServer::handle_radio_frequency_request(AsyncWebServerRequest *request, c
 
     // Parse base64url-encoded raw timings (required)
     // Base64url is URL-safe: uses A-Za-z0-9-_ (no special characters needing escaping)
-    const auto &data_arg = request->arg(ESPHOME_F("data"));
+    auto &&data_arg = request->arg(ESPHOME_F("data"));
 
     // Validate base64url is not empty (also catches missing parameter since arg() returns empty string)
     // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
@@ -1917,7 +1928,7 @@ void WebServer::handle_radio_frequency_request(AsyncWebServerRequest *request, c
     // it outlives the call - set_raw_timings_base64url stores a pointer, so the string
     // must remain valid until perform() completes.
     // ESP8266 also needs this because ESPAsyncWebServer callbacks run in "sys" context.
-    this->defer([call, encoded = std::string(data_arg.c_str(), data_arg.length())]() mutable {
+    this->defer([call, encoded = owned_arg(std::move(data_arg))]() mutable {
       call.set_raw_timings_base64url(encoded);
       call.perform();
     });

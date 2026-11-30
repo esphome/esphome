@@ -58,8 +58,9 @@ void CaptivePortal::handle_config(AsyncWebServerRequest *request) {
   request->send(stream);
 }
 void CaptivePortal::handle_wifisave(AsyncWebServerRequest *request) {
-  const auto &ssid = request->arg(ESPHOME_F("ssid"));
-  const auto &psk = request->arg(ESPHOME_F("psk"));
+  // std::string by value on ESP-IDF, which the deferred save takes over; const String& elsewhere, so copied
+  auto &&ssid = request->arg(ESPHOME_F("ssid"));
+  auto &&psk = request->arg(ESPHOME_F("psk"));
   ESP_LOGI(TAG,
            "Requested WiFi Settings Change:\n"
            "  SSID='%s'\n"
@@ -70,7 +71,9 @@ void CaptivePortal::handle_wifisave(AsyncWebServerRequest *request) {
   wifi::global_wifi_component->save_wifi_sta(ssid.c_str(), psk.c_str());
 #else
   // Defer save to main loop thread to avoid NVS operations from HTTP thread
-  this->defer([ssid, psk]() { wifi::global_wifi_component->save_wifi_sta(ssid.c_str(), psk.c_str()); });
+  this->defer([ssid = std::move(ssid), psk = std::move(psk)]() {
+    wifi::global_wifi_component->save_wifi_sta(ssid.c_str(), psk.c_str());
+  });
 #endif
   request->send(200, ESPHOME_F("text/plain"), ESPHOME_F("Saved. Connecting..."));
 }
