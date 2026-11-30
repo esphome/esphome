@@ -2,6 +2,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/sx126x/sx126x.h"
+#include "esphome/components/sx126x/sx126x_commands.h"
 #include "esphome/components/packet_transport/packet_transport.h"
 #include <vector>
 
