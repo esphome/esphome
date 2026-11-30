@@ -24,6 +24,8 @@ class Router final : public Component, public speaker::Speaker {
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Passes the drain on to the active output; during a switch, leaves the new output stopped.
+  void drain() override;
 
   bool has_buffered_data() const override;
 
@@ -51,6 +53,8 @@ class Router final : public Component, public speaker::Speaker {
   }
 
  protected:
+  bool has_unplayed_audio_() const override { return !this->get_active_output()->is_idle(); }
+
   // Frames written to the active output but not yet played: incremented in play() and decremented
   // (clamped at zero) by the active output's audio_output_callback. Mirrors mixer_speaker's
   // frames_in_pipeline_.
@@ -69,6 +73,8 @@ class Router final : public Component, public speaker::Speaker {
   // is_stopped(). Required because shared-bus drivers (e.g. two i2s_audio
   // speakers on one i2s_bus) reject start() until the previous user releases.
   std::atomic<int8_t> pending_start_prev_idx_{-1};
+  // The pending switch leaves the new output stopped
+  std::atomic<bool> stop_after_switch_{false};
 
  private:
   StaticFixedVector<speaker::Speaker *> outputs_;
