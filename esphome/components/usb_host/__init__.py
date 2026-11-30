@@ -17,9 +17,10 @@ from esphome.components.esp32 import (
     only_on_variant,
     require_idf_version,
     set_idf_sdkconfig_default,
+    user_sdkconfig_bool,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_DEVICES, CONF_FRAMEWORK, CONF_ID
+from esphome.const import CONF_DEVICES, CONF_ID
 from esphome.core import CORE
 from esphome.cpp_generator import MockObj
 from esphome.cpp_types import Component
@@ -195,9 +196,7 @@ def _fifo_lines(size: int) -> int:
 
 
 def _bias_option() -> str | None:
-    framework = fv.full_config.get().get("esp32", {}).get(CONF_FRAMEWORK, {})
-    options = framework.get("sdkconfig_options", {})
-    return next((o for o in FIFO_BIAS_OPTIONS if options.get(o) in ("y", True)), None)
+    return next((o for o in FIFO_BIAS_OPTIONS if user_sdkconfig_bool(o)), None)
 
 
 def fifo_split() -> tuple[int, int, int] | None:
@@ -311,7 +310,7 @@ async def register_usb_client(config: ConfigType) -> MockObj:
 async def to_code(config: ConfigType) -> None:
     # IDF 6.0 moved USB host to an external component
     if idf_version() >= cv.Version(6, 0, 0):
-        add_idf_component(name="espressif/usb", ref="1.4.1")
+        add_idf_component(name="espressif/usb", ref="1.6.1")
     set_idf_sdkconfig_default("CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", 1024)
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
