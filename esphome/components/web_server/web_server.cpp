@@ -1,6 +1,7 @@
 #include "web_server.h"
 
 #include <algorithm>
+#include <utility>
 #ifdef USE_WEBSERVER
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/progmem.h"

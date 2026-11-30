@@ -1,5 +1,7 @@
 #include "captive_portal.h"
 #ifdef USE_CAPTIVE_PORTAL
+#include <utility>
+
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
