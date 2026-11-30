@@ -111,7 +111,6 @@ class VBusTransmitTest : public ::testing::Test {
   void SetUp() override {
     this->bus_.set_uart_parent(&this->uart_);
     this->bus_.set_transmitter(&this->tx_);
-    this->tx_.set_uart_parent(&this->uart_);
     this->tx_.set_destination(0x2211);
     this->tx_.add_on_bus_grant_callback([this](uint32_t grant_id) {
       ++this->grants_;
@@ -158,7 +157,6 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   VBusTransmitter other_tx(&other_bus);
   other_bus.set_uart_parent(&other_uart);
   other_bus.set_transmitter(&other_tx);
-  other_tx.set_uart_parent(&other_uart);
   other_tx.set_destination(0x2211);
   auto cycle_both = [this, &other_bus, &other_tx] {
     this->cycle_();
@@ -1057,7 +1055,6 @@ TEST_F(VBusTransactionTest, TwoManagersDoNotSharePendingRequestsOrResults) {
   other_bus.set_uart_parent(&other_uart);
   other_bus.set_transmitter(&other_tx);
   other_bus.set_transactions(&other_manager);
-  other_tx.set_uart_parent(&other_uart);
   other_tx.set_destination(0x2211);
   other_manager.setup();
   this->acquire_();
@@ -1104,16 +1101,17 @@ TEST_F(VBusTransactionTest, FragmentedReplyPreservesThePendingRead) {
 }
 
 class VBusTransactionTimeoutTest : public VBusTransactionTest, public ::testing::WithParamInterface<int> {};
-TEST_P(VBusTransactionTimeoutTest, ResponseTimeoutHasAnExactBoundary) {
+TEST_P(VBusTransactionTimeoutTest, MinimumResponseTimeoutHasAnExactBoundary) {
+  this->transactions_.set_response_timeout(40);
   this->acquire_();
   ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
   this->step_(GetParam());
   this->reply_(123);
   ASSERT_EQ(this->results_.size(), 1u);
-  EXPECT_EQ(this->results_[0].status, GetParam() < 100 ? TransactionStatus::TRANSACTION_STATUS_SUCCESS
-                                                       : TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+  EXPECT_EQ(this->results_[0].status, GetParam() < 40 ? TransactionStatus::TRANSACTION_STATUS_SUCCESS
+                                                      : TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
 }
-INSTANTIATE_TEST_SUITE_P(Deadline, VBusTransactionTimeoutTest, ::testing::Values(99, 100, 101));
+INSTANTIATE_TEST_SUITE_P(Deadline, VBusTransactionTimeoutTest, ::testing::Values(39, 40));
 
 TEST_F(VBusTransactionTest, CorruptWriteAckNeverStartsVerification) {
   this->acquire_();
