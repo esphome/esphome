@@ -2060,20 +2060,24 @@ class MemoryAnalyzer:
             Tuple of (unattributed_bss, unattributed_data, total_unattributed)
             These are bytes in RAM sections that have no corresponding symbols.
         """
-        bss_section = self.sections.get(".bss")
-        data_section = self.sections.get(".data")
-
-        unattributed_bss = 0
-        unattributed_data = 0
-
-        if bss_section:
-            unattributed_bss = max(0, bss_section.total_size - bss_section.symbol_size)
-        if data_section:
-            unattributed_data = max(
-                0, data_section.total_size - data_section.symbol_size
-            )
-
+        unattributed_bss = self._unattributed_size(".bss")
+        unattributed_data = self._unattributed_size(".data")
         return unattributed_bss, unattributed_data, unattributed_bss + unattributed_data
+
+    def get_unattributed_flash(self) -> tuple[int, int]:
+        """Flash bytes no symbol covers, as (text, rodata).
+
+        Merged string literals have no symbols, so most of the .rodata share is
+        strings. On ESP8266 .rodata is RAM and is left out here.
+        """
+        rodata = 0 if self.rodata_in_ram else self._unattributed_size(".rodata")
+        return self._unattributed_size(".text"), rodata
+
+    def _unattributed_size(self, name: str) -> int:
+        """Bytes of a section no symbol covers; 0 for a missing section."""
+        if (section := self.sections.get(name)) is None:
+            return 0
+        return max(0, section.total_size - section.symbol_size)
 
     def _find_sdk_library_dirs(self) -> list[Path]:
         """Find SDK library directories based on platform.
