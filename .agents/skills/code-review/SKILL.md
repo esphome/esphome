@@ -238,7 +238,8 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
   the default combination is never built.
 - No `!extend` or `!remove` in test YAML (it makes the component ungroupable in CI), no test-only `friend` or
   `#ifdef USE_HOST` hooks in production headers, and an `__init__.py` in every new `tests/component_tests/<c>/`.
-- A simulated or loopback run does not replace a test on a real device after device behaviour changed.
+- A simulated or loopback run is worth having and catches a lot (state machines, error paths, timing that is hard to
+  force on a board), but once device behaviour changes it adds to a test on a real device rather than replacing it.
 
 **Build combinations and CI**
 
