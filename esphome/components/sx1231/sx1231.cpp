@@ -40,13 +40,7 @@ static const LogString *shaping_name(uint8_t modulation, uint8_t shaping) {
   return shaping == GAUSSIAN_BT_0_5 ? LOG_STR("GAUSSIAN_BT_0_5") : LOG_STR("GAUSSIAN_BT_1_0");
 }
 
-uint8_t SX1231::read_register_(uint8_t reg) {
-  this->enable();
-  this->write_byte(reg & 0x7F);
-  uint8_t value = this->read_byte();
-  this->disable();
-  return value;
-}
+uint8_t SX1231::read_register_(uint8_t reg) { return this->read_register(reg & 0x7F); }
 
 void SX1231::write_register_(uint8_t reg, uint8_t value) {
   this->enable();
@@ -56,10 +50,7 @@ void SX1231::write_register_(uint8_t reg, uint8_t value) {
 }
 
 void SX1231::read_fifo_(std::span<uint8_t> packet) {
-  this->enable();
-  this->write_byte(REG_FIFO & 0x7F);
-  this->read_array(packet.data(), packet.size());
-  this->disable();
+  this->read_registers(REG_FIFO & 0x7F, packet.data(), packet.size());
 }
 
 // Burst write: the radio moves to the next register after each byte, except for REG_FIFO
