@@ -21,10 +21,8 @@ void SPIAS3935Component::write_register(uint8_t reg, uint8_t mask, uint8_t bits,
   write_reg &= (~mask);
   write_reg |= (bits << start_pos);
 
-  this->enable();
-  this->write_byte(reg);
-  this->write_byte(write_reg);
-  this->disable();
+  // This class's own read_register/write_register hide the SPIDevice helpers
+  SPIDevice::write_register(reg, write_reg);
 }
 
 uint8_t SPIAS3935Component::read_register(uint8_t reg) {

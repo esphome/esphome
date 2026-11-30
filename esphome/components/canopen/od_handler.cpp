@@ -1,8 +1,6 @@
 // ObjectDictionary handlers and access (od.h)
 #include "od.h"
 
-#include <algorithm>
-
 #include "esphome/core/log.h"
 
 namespace esphome::canopen {
@@ -10,36 +8,32 @@ namespace esphome::canopen {
 ESPHOME_LOG_TAG(TAG, "canopen.od");
 
 void ObjectDictionary::set_extension_(uint16_t index, const OD_extension_t &extension) {
-  Pending *p = this->pending_(index);
-  if (p == nullptr)
+  const uint16_t slot = this->extensions_used_;
+  if (this->added_after_finalize_(index) || !this->reserve_(this->extensions_used_, 1, this->extensions_cap_))
     return;
-  p->extensions.push_back({index, extension});
-  p->attach = &ObjectDictionary::attach_handlers_;
+  this->extension_index_()[slot] = index;
+  this->extensions_()[slot] = extension;
 }
 
-bool ObjectDictionary::attach_handlers_(std::vector<PendingEntry> &entries) {
+#ifdef USE_CANOPEN_OD_HANDLERS
+bool ObjectDictionary::attach_handlers_() {
   bool ok = true;
-  const auto &extensions = this->pending_storage_->extensions;
-  for (size_t i = 0; i < extensions.size(); i++) {
-    const uint16_t index = extensions[i].index;
-    // entries are sorted by index
-    auto it = std::lower_bound(entries.begin(), entries.end(), index,
-                               [](const PendingEntry &e, uint16_t key) { return e.index < key; });
-    if (it == entries.end() || it->index != index) {
+  for (uint16_t i = 0; i < this->extensions_used_; i++) {
+    const uint16_t index = this->extension_index_()[i];
+    OD_entry_t *entry = OD_find(&this->od_, index);
+    if (entry == nullptr) {
       ESP_LOGE(TAG, "OD 0x%04x: handler for a missing entry", index);
       ok = false;
-    } else if (it->extension != 0) {
+    } else if (entry->extension != nullptr) {
       ESP_LOGE(TAG, "OD 0x%04x: a second handler", index);
       ok = false;
     } else {
-      it->extension = i + 1;
+      entry->extension = &this->extensions_()[i];
     }
   }
-  this->extensions_.init(extensions.size());
-  for (const auto &e : extensions)
-    this->extensions_.push_back(e.extension);
   return ok;
 }
+#endif
 
 OdResult ObjectDictionary::get_sub_(uint16_t index, uint8_t sub, OD_IO_t *io) {
   if (!this->finalized() || this->invalid_)
