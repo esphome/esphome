@@ -3,6 +3,7 @@
 #include <string>
 
 #include "esphome/components/atm90e32/atm90e32.h"
+#include "esphome/components/sensor/filter.h"
 #ifdef USE_HOST
 #include <array>
 #include <cstdio>
@@ -44,7 +45,9 @@ template<typename F> static std::string capture_calibration_logs(F action) {
 
 class CalibrationRegisterDelegate final : public spi::SPIDelegate {
  public:
-  explicit CalibrationRegisterDelegate(const ATM90E32Component &component) : component_(component) {}
+  explicit CalibrationRegisterDelegate(const ATM90E32Component &component) : component_(component) {
+    this->registers_[ATM90E32_REGISTER_METEREN] = 1;
+  }
 
   uint8_t transfer(uint8_t) override { return 0; }
 
@@ -254,7 +257,7 @@ class ATM90E32CalibrationTestAccess {
   }
 
   ~ATM90E32CalibrationTestAccess() {
-    if (this->component.offset_calibration_pending_) {
+    if (this->component.calibration_busy_) {
       this->delegate.corrupt_calibration_writes(false);
       this->delegate.corrupt_read(0xFFFF);
       this->settle_calibration();
@@ -290,14 +293,19 @@ class ATM90E32CalibrationTestAccess {
       this->component.run_offset_calibrations();
     App.scheduler.call(millis());
   }
+  void clear(const CalibrationTraits &kind) {
+    (this->component.*kind.clear)();
+    App.scheduler.call(millis());
+  }
+
   void advance_calibration() {
     delay(1100);  // NOLINT - The host scheduler uses real time.
     App.scheduler.call(millis());
   }
   void settle_calibration() {
-    for (uint8_t step = 0; step < 3 && this->component.offset_calibration_pending_; ++step)
+    for (uint8_t step = 0; step < 3 && this->component.calibration_busy_; ++step)
       this->advance_calibration();
-    EXPECT_FALSE(this->component.offset_calibration_pending_);
+    EXPECT_FALSE(this->component.calibration_busy_);
   }
 
   ESPPreferenceObject &preference(const CalibrationTraits &kind) { return this->component.*kind.preference; }
@@ -484,6 +492,10 @@ TEST(ATM90E32Measurements, RejectsCorruptSamplesAndRecovers) {
     SCOPED_TRACE(address);
     Access access;
     sensor::Sensor measurement;
+    sensor::ClampFilter clamp(0, 200, false);
+    measurement.add_filter(&clamp);
+    unsigned publications = 0;
+    measurement.add_on_raw_state_callback([&](float) { ++publications; });
     auto &component = access.component;
     switch (address) {
       case ATM90E32_REGISTER_URMS:
@@ -506,12 +518,19 @@ TEST(ATM90E32Measurements, RejectsCorruptSamplesAndRecovers) {
     component.loop();
 
     EXPECT_TRUE(std::isnan(measurement.get_state()));
+    EXPECT_EQ(publications, 0);
     EXPECT_TRUE(component.status_has_warning());
+    component.update();
+    EXPECT_TRUE(component.status_has_warning());
+    component.loop();
+    EXPECT_EQ(publications, 0);
     access.delegate.corrupt_read(0xFFFF);
     access.delegate.set_register(address, 0);
     component.update();
+    EXPECT_TRUE(component.status_has_warning());
     component.loop();
     EXPECT_FLOAT_EQ(measurement.get_state(), 0.0f);
+    EXPECT_EQ(publications, 1);
     EXPECT_FALSE(component.status_has_warning());
   }
 }
@@ -810,7 +829,7 @@ TEST_P(ATM90E32CalibrationPersistence, FailedClearWritePreservesStoredAndRuntime
   access.restore(kind);
   access.delegate.drop_next_calibration_write();
 
-  (access.component.*kind.clear)();
+  access.clear(kind);
 
   expect_values(preference, kind, SavedValue::SAVED_VALUE_OLD);
   access.expect_previous_runtime_values(kind, true);
@@ -831,7 +850,7 @@ TEST_P(ATM90E32CalibrationPersistence, FailedClearPersistenceRestoresOriginalPay
   save_values(preference, kind, SavedValue::SAVED_VALUE_OLD);
   access.restore(kind);
 
-  (access.component.*kind.clear)();
+  access.clear(kind);
 
   expect_values(preference, kind, SavedValue::SAVED_VALUE_OLD);
   access.expect_previous_runtime_values(kind, true);
@@ -861,7 +880,7 @@ TEST_P(ATM90E32OffsetPersistence, MinusOneOffsetRequiresValidReadback) {
     if (corrupt)
       access.delegate.corrupt_read(power ? component.power_offset_registers[0] : component.voltage_offset_registers[0]);
 
-    (component.*kind.clear)();
+    access.clear(kind);
 
     EXPECT_EQ(component.*kind.has_stored, corrupt);
     expect_values(preference, kind, corrupt ? SavedValue::SAVED_VALUE_OLD : SavedValue::SAVED_VALUE_ZERO);
@@ -990,38 +1009,51 @@ TEST_P(ATM90E32OffsetPersistence, FailedZeroingRestoresPreviousCalibration) {
 
 TEST_P(ATM90E32OffsetPersistence, ResumesPollingOnlyAfterRollbackRegistersRecoverAndSettle) {
   const auto &kind = GetParam();
-  Access access;
-  auto &component = access.component;
-  save_values(access.make_preference(kind), kind, SavedValue::SAVED_VALUE_OLD);
-  access.restore(kind);
-  component.set_enable_offset_calibration(true);
-  sensor::Sensor voltage;
-  component.set_voltage_sensor(0, &voltage);
-  voltage.publish_state(42.0f);
-  access.delegate.set_register(ATM90E32_REGISTER_METEREN, 1);
-  access.delegate.set_register(ATM90E32_REGISTER_URMS, 12000);
-  auto poll = [&]() {
-    component.update();
-    component.loop();
-    return voltage.get_state();
-  };
+  for (const bool clear : {false, true}) {
+    SCOPED_TRACE(clear);
+    Access access;
+    auto &component = access.component;
+    save_values(access.make_preference(kind), kind, SavedValue::SAVED_VALUE_OLD);
+    access.restore(kind);
+    component.set_enable_offset_calibration(true);
+    component.set_enable_gain_calibration(true);
+    (component.*kind.mismatches)[0] = true;
+    sensor::Sensor voltage;
+    component.set_voltage_sensor(0, &voltage);
+    voltage.publish_state(42.0f);
+    access.delegate.set_register(ATM90E32_REGISTER_URMS, 12000);
+    auto poll = [&]() {
+      component.update();
+      component.loop();
+      return voltage.get_state();
+    };
 
-  access.delegate.corrupt_calibration_writes();
-  access.run_offsets(kind);
-  access.advance_calibration();
-  EXPECT_FLOAT_EQ(poll(), 42.0f);
-  EXPECT_TRUE(component.status_has_warning());
+    access.delegate.corrupt_calibration_writes();
+    if (clear)
+      access.clear(kind);
+    else
+      access.run_offsets(kind);
+    EXPECT_FLOAT_EQ(poll(), 42.0f);
+    EXPECT_TRUE(component.status_has_warning());
+    auto dump = capture_calibration_logs([&]() { component.dump_config(); });
+    EXPECT_EQ(dump.find("restore verified"), std::string::npos);
 
-  access.delegate.corrupt_calibration_writes(false);
-  access.advance_calibration();
-  const auto reg = kind.offset_type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER
-                       ? component.power_offset_registers[0]
-                       : component.voltage_offset_registers[0];
-  EXPECT_EQ(access.read16(reg), 11);
-  EXPECT_FLOAT_EQ(poll(), 42.0f);
-  access.advance_calibration();
-  EXPECT_FLOAT_EQ(poll(), 120.0f);
-  EXPECT_FALSE(component.status_has_warning());
+    access.delegate.corrupt_calibration_writes(false);
+    access.advance_calibration();
+    const auto reg = kind.offset_type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER
+                         ? component.power_offset_registers[0]
+                         : component.voltage_offset_registers[0];
+    EXPECT_EQ(access.read16(reg), 11);
+    EXPECT_FLOAT_EQ(poll(), 42.0f);
+    const auto calibration = capture_calibration_logs([&]() { component.run_gain_calibrations(); });
+    EXPECT_NE(calibration.find("Calibration in progress"), std::string::npos);
+    access.advance_calibration();
+    EXPECT_FLOAT_EQ(poll(), 120.0f);
+    EXPECT_FALSE(component.status_has_warning());
+    dump = capture_calibration_logs([&]() { component.dump_config(); });
+    EXPECT_NE(dump.find("restore verified"), std::string::npos);
+    EXPECT_NE(dump.find("using flash values"), std::string::npos);
+  }
 }
 
 TEST_P(ATM90E32OffsetPersistence, DefersOffsetWritesUntilSensorCallbacksReturn) {
@@ -1053,12 +1085,48 @@ TEST_P(ATM90E32OffsetPersistence, DefersOffsetWritesUntilSensorCallbacksReturn) 
     access.delegate.set_register(ATM90E32_REGISTER_URMS + 1, 12000);
     component.update();
     component.loop();
-    EXPECT_FLOAT_EQ(later.get_state(), 120.0f);
+    EXPECT_TRUE(std::isnan(later.get_state()));
     EXPECT_EQ(access.read16(offset_register), 11);
     App.scheduler.call(millis());
     EXPECT_EQ(access.read16(offset_register), 0);
     access.settle_calibration();
   }
+}
+
+TEST_P(ATM90E32OffsetPersistence, DefersClearFromPublicationAndSettlesAfterVerifiedRollback) {
+  const auto &kind = GetParam();
+  Access access;
+  auto &component = access.component;
+  save_values(access.make_preference(kind), kind, SavedValue::SAVED_VALUE_OLD);
+  access.restore(kind);
+  sensor::Sensor first, later;
+  component.set_voltage_sensor(0, &first);
+  component.set_voltage_sensor(1, &later);
+  const auto reg = kind.offset_type == OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER
+                       ? component.power_offset_registers[0]
+                       : component.voltage_offset_registers[0];
+  first.add_on_raw_state_callback([&](float) {
+    (component.*kind.clear)();
+    EXPECT_EQ(access.read16(reg), 11);
+  });
+  access.delegate.drop_next_calibration_write();
+  component.update();
+  component.loop();
+  EXPECT_TRUE(std::isnan(later.get_state()));
+  EXPECT_EQ(access.read16(reg), 11);
+
+  App.scheduler.call(millis());
+  EXPECT_TRUE(component.status_has_warning());
+  EXPECT_EQ(access.read16(reg), 11);
+  component.set_voltage_sensor(0, nullptr);
+  component.update();
+  component.loop();
+  EXPECT_TRUE(std::isnan(later.get_state()));
+  access.advance_calibration();
+  component.update();
+  component.loop();
+  EXPECT_FLOAT_EQ(later.get_state(), 0.0f);
+  EXPECT_FALSE(component.status_has_warning());
 }
 
 TEST_P(ATM90E32OffsetPersistence, SuppressesRestoreTablesWhileRecalibrationIsPending) {
@@ -1103,6 +1171,36 @@ TEST(ATM90E32CalibrationActions, ReportsWhyEachActionIsRejected) {
       EXPECT_NE(output.find(failed ? "Component failed" : "Calibration in progress"), std::string::npos);
     }
   }
+}
+
+TEST(ATM90E32CalibrationActions, RejectsOffsetCalibrationWhileGainClearLogs) {
+  Access access;
+  auto &component = access.component;
+  save_values(access.make_preference(Access::GAIN), Access::GAIN, SavedValue::SAVED_VALUE_OLD);
+  save_values(access.make_preference(Access::OFFSET), Access::OFFSET, SavedValue::SAVED_VALUE_OLD);
+  access.restore(Access::GAIN);
+  access.restore(Access::OFFSET);
+  component.set_enable_offset_calibration(true);
+  logger::Logger callback_logger(0);
+  auto *previous_logger = logger::global_logger;
+  callback_logger.pre_setup();
+  struct Context {
+    ATM90E32Component &component;
+    bool requested{false};
+  } context{component};
+  callback_logger.add_log_callback(&context, [](void *instance, uint8_t, const char *, const char *, size_t) {
+    auto &context = *static_cast<Context *>(instance);
+    if (!context.requested) {
+      context.requested = true;
+      context.component.run_offset_calibrations();
+    }
+  });
+  access.clear(Access::GAIN);
+  logger::global_logger = previous_logger;
+
+  EXPECT_TRUE(context.requested);
+  expect_values(access.preference(Access::GAIN), Access::GAIN, SavedValue::SAVED_VALUE_ZERO);
+  EXPECT_EQ(access.read16(component.voltage_offset_registers[0]), 11);
 }
 
 TEST_P(ATM90E32CalibrationPersistence, RestoreVerifiesStoredValuesAndConfigFallback) {
@@ -1228,9 +1326,43 @@ TEST_P(ATM90E32CalibrationPersistence, UnreadableStoredCalibrationBlocksSaveButA
   EXPECT_NE(output.find("refusing to overwrite them"), std::string::npos);
   EXPECT_EQ(output.find("completed and verified"), std::string::npos);
 
-  (access.component.*kind.clear)();
+  access.settle_calibration();
+  access.clear(kind);
   expect_values(access.preference(kind), kind, SavedValue::SAVED_VALUE_ZERO);
   EXPECT_FALSE(access.component.*kind.has_stored);
+}
+
+TEST_P(ATM90E32CalibrationPersistence, UnreadableAtStartupRequiresAnExplicitClear) {
+  const auto &kind = GetParam();
+  Access access;
+  auto &component = access.component;
+  component.set_enable_gain_calibration(true);
+  component.set_enable_offset_calibration(true);
+  const auto key = Access::next_preference_key();
+  auto &preference = access.make_preference(kind, key);
+  auto raw_preference = global_preferences->make_preference<uint32_t>(key, true);
+  constexpr uint32_t raw_value = 0xA5A55A5A;
+  ASSERT_TRUE(raw_preference.save(&raw_value));
+  ASSERT_TRUE(global_preferences->sync());
+  access.restore(kind);
+
+  const auto output = capture_calibration_logs([&]() {
+    if (kind.gain)
+      component.run_gain_calibrations();
+    else
+      access.run_offsets(kind);
+  });
+  EXPECT_NE(output.find("Clear it before saving"), std::string::npos);
+  uint32_t actual = 0;
+  ASSERT_TRUE(raw_preference.load(&actual));
+  EXPECT_EQ(actual, raw_value);
+
+  access.clear(kind);
+  expect_values(preference, kind, SavedValue::SAVED_VALUE_ZERO);
+  access.settle_calibration();
+  access.set_new_calibration(kind);
+  access.finish(kind, false);
+  expect_values(preference, kind, SavedValue::SAVED_VALUE_NEW);
 }
 
 TEST_P(ATM90E32CalibrationPersistence, FreshPersistenceUsesZeroSentinelAndCanRetry) {
@@ -1267,7 +1399,7 @@ static void check_clear_retry(const CalibrationTraits &kind, bool other_restored
   component.*kind.other_restored = other_restored;
   (component.*kind.mismatches)[1] = true;
 
-  const auto first_output = capture_calibration_logs([&]() { (component.*kind.clear)(); });
+  const auto first_output = capture_calibration_logs([&]() { access.clear(kind); });
 
   EXPECT_TRUE(component.*kind.has_stored);
   EXPECT_TRUE(component.*kind.restored);
@@ -1279,7 +1411,8 @@ static void check_clear_retry(const CalibrationTraits &kind, bool other_restored
   EXPECT_EQ(first_output.find("Power offsets cleared."), std::string::npos);
 
   access.allow_sync();
-  const auto second_output = capture_calibration_logs([&]() { (component.*kind.clear)(); });
+  access.settle_calibration();
+  const auto second_output = capture_calibration_logs([&]() { access.clear(kind); });
 
   EXPECT_FALSE(component.*kind.has_stored);
   EXPECT_FALSE(component.*kind.restored);
@@ -1293,7 +1426,7 @@ TEST_P(ATM90E32CalibrationPersistence, ClearFailureRetainsRetryEligibility) {
   check_clear_retry(GetParam(), true);
 }
 
-TEST_P(ATM90E32OffsetPersistence, RollbackReadbackFailureInvalidatesState) {
+TEST_P(ATM90E32OffsetPersistence, RollbackReadbackFailureHidesUnverifiedState) {
   const auto &kind = GetParam();
   Access access;
   auto &component = access.component;
@@ -1309,9 +1442,12 @@ TEST_P(ATM90E32OffsetPersistence, RollbackReadbackFailureInvalidatesState) {
   const auto output = capture_calibration_logs([&]() { access.finish(kind, true); });
 
   EXPECT_TRUE(component.*kind.has_stored);
-  EXPECT_FALSE(component.*kind.restored);
+  EXPECT_TRUE(component.*kind.restored);
   EXPECT_TRUE(component.*kind.other_restored);
-  access.expect_mismatches_cleared(kind);
+  EXPECT_TRUE((component.*kind.mismatches)[0]);
+  const auto dump = capture_calibration_logs([&]() { component.dump_config(); });
+  EXPECT_EQ(dump.find("restore verified"), std::string::npos);
+  EXPECT_EQ(dump.find("using flash values"), std::string::npos);
   EXPECT_NE(output.find("rollback readback verification failed"), std::string::npos);
   EXPECT_EQ(output.find("completed and verified"), std::string::npos);
 }
