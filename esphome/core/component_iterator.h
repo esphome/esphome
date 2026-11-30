@@ -98,16 +98,9 @@ class ComponentIterator {
   bool yield_requested_ : 1 {false};
   bool include_internal_ : 1 {false};
 
-  template<typename Container>
-  bool process_platform_item_(const Container &items,
-                              bool (ComponentIterator::*on_item)(typename Container::value_type)) {
-    if (this->at_ >= items.size()) {
-      this->advance_platform_();
-      return true;
-    }
-    typename Container::value_type item = items[this->at_];
-    // include_internal_ first: test builds never construct their entities
-    if ((!this->include_internal_ && item->is_internal()) || (this->*on_item)(item)) {
+  template<typename T> bool process_item_(T *item, bool skip_internal, bool (ComponentIterator::*on_item)(T *)) {
+    // skip_internal first: test builds never construct their entities
+    if ((skip_internal && item->is_internal()) || (this->*on_item)(item)) {
       this->at_++;
       return true;
     }

@@ -18,7 +18,7 @@ class StubCamera : public camera::Camera {
 
 // Iterator that accepts everything except the camera, which can refuse a
 // configurable number of times. The CAMERA state is a singleton path
-// distinct from process_platform_item_; this pins the same contract:
+// distinct from the entity lists; this pins the same contract:
 // a refused camera is re-offered, never skipped.
 class CameraRefusingIterator : public ComponentIterator {
  public:

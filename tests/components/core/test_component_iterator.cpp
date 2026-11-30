@@ -163,7 +163,10 @@ class ItemRefusingIterator : public RefusingIterator {
       this->yield_after_step_();
     return true;
   }
-  bool step_list() { return this->process_platform_item_(TEST_LIST, &ComponentIterator::on_sensor); }
+  // Item step only; the end-of-list advance is covered by the full walks
+  bool step_list() {
+    return this->process_item_(TEST_LIST[this->at_], !this->include_internal_, &ComponentIterator::on_sensor);
+  }
   uint16_t at() const { return this->at_; }
   bool yield_requested() const { return this->yield_requested_; }
 
@@ -184,9 +187,7 @@ TEST(ComponentIteratorList, RefusedItemIsReofferedNotSkipped) {
   EXPECT_EQ(it.at(), 1);
   EXPECT_TRUE(it.step_list());
   EXPECT_EQ(it.last_sensor, &sensor_b);
-  EXPECT_EQ(it.sensor_calls, 4);
-  EXPECT_TRUE(it.step_list());
-  EXPECT_EQ(it.at(), 0);
+  EXPECT_EQ(it.at(), 2);
   EXPECT_EQ(it.sensor_calls, 4);
 }
 
