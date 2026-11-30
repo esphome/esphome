@@ -651,15 +651,12 @@ DriverChip(
 )
 # Register setup from LovyanGFX's Panel_JD9853 (FreeBSD licence):
 # https://github.com/lovyan03/LovyanGFX/blob/master/src/lgfx/v1/panel/Panel_JD9853.hpp
-# The controller memory is 240x320; panels with this chip show 296 rows of it.
 # fmt: off
-DriverChip(
+JD9853 = DriverChip(
     "JD9853",
     mirror_x=True,
-    native_width=240,
-    native_height=320,
     width=240,
-    height=296,
+    height=320,
     initsequence=(
         (0xDF, 0x98, 0x53),
         (0xDE, 0x00),
@@ -687,6 +684,9 @@ DriverChip(
     ),
 )
 # fmt: on
+# 2.01" 240x296 IPS module marked "TFT 2.01 SPI" on the board, 8-pin header.
+# It shows 296 of the controller's 320 rows; the other 24 become pad_height.
+JD9853.extend("TFT-2.01-SPI", height=296)
 ST7735 = DriverChip(
     "ST7735",
     color_order=MODE_RGB,

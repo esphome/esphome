@@ -671,15 +671,22 @@ class TestGC9107Dimensions:
 
 
 class TestJD9853Dimensions:
-    """The JD9853 panel shows 296 of the 320 rows in the controller memory."""
+    """The JD9853 chip uses its full 240x320 memory; the 2.01" panel shows 296 rows."""
 
+    @pytest.mark.parametrize(
+        ("model", "height", "pad_height"),
+        [("JD9853", 320, 0), ("TFT-2.01-SPI", 296, 24)],
+    )
     @pytest.mark.parametrize("rotation", [0, 180])
-    def test_jd9853_pads_bottom_rows(
+    def test_jd9853_dimensions_and_madctl(
         self,
+        model: str,
+        height: int,
+        pad_height: int,
         rotation: int,
         set_core_config: SetCoreConfigCallable,
     ) -> None:
-        """The 24 unused rows are a pad, so a mirrored row axis still lands on the panel."""
+        """Unused rows are a pad, so a mirrored row axis still lands on the panel."""
         set_core_config(
             PlatformFramework.ESP32_IDF,
             platform_data={
@@ -689,10 +696,12 @@ class TestJD9853Dimensions:
         )
 
         config = validated_config(
-            {"model": "JD9853", "dc_pin": 16, "cs_pin": 5, "rotation": rotation}
+            {"model": model, "dc_pin": 16, "cs_pin": 5, "rotation": rotation}
         )
         _, templateargs = get_instance(config)
 
         # WIDTH, HEIGHT, OFFSET_WIDTH, OFFSET_HEIGHT, PAD_WIDTH, PAD_HEIGHT
-        assert templateargs[5:11] == [240, 296, 0, 0, 0, 24]
+        assert templateargs[5:11] == [240, height, 0, 0, 0, pad_height]
+        # mirror_x is on by default (MADCTL 0x48); the panel is mirrored without it
+        assert templateargs[11] == 0x48
         assert templateargs[12] is True
