@@ -19,7 +19,7 @@ from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
     add_idf_sdkconfig_option,
     add_src_cmake,
-    ble_42_and_50_features_enabled,
+    ble_feature_sets,
     const,
     get_esp32_variant,
     idf_version,
@@ -490,14 +490,39 @@ def validate_name_with_mac_suffix(config: ConfigType) -> None:
         ) from err
 
 
-def validate_ble_feature_sets() -> None:
-    """Reject BLE 4.2 and 5.0 features together when a component opens connections.
+# Components that call Bluedroid's BLE 4.2 scan, advertising or connect API, which ESP-IDF
+# compiles out when CONFIG_BT_BLE_42_FEATURES_SUPPORTED is off.
+BLE_42_API_USERS = (
+    "ble_client",
+    "bluetooth_proxy",
+    "esp32_ble_beacon",
+    "esp32_ble_server",
+    "esp32_ble_tracker",
+)
 
-    With both on, Bluedroid switches every later connect to the BLE 5.0 command after
-    the first PHY update, which the controller refuses until a reboot.
+
+def validate_ble_feature_sets(config: ConfigType) -> None:
+    """Reject BLE feature sets that break the connections or the build.
+
+    With 4.2 and 5.0 both on, Bluedroid switches every later connect to the BLE 5.0 command
+    after the first PHY update, which the controller refuses until a reboot. With 4.2 off,
+    the scan, advertising and connect calls ESPHome makes are not built and linking fails.
     """
+    ble_42, ble_50 = ble_feature_sets()
+    if not ble_42:
+        users = [name for name in BLE_42_API_USERS if name in CORE.loaded_integrations]
+        if config[CONF_ADVERTISING]:
+            users.append("esp32_ble advertising")
+        if users:
+            raise cv.Invalid(
+                f"{', '.join(sorted(users))} need BLE 4.2 features: they use the BLE scan, "
+                "advertising and connect functions that ESP-IDF leaves out when "
+                "CONFIG_BT_BLE_42_FEATURES_SUPPORTED is off, so the firmware would not link. "
+                "Remove CONFIG_BT_BLE_42_FEATURES_SUPPORTED: n from sdkconfig_options."
+            )
+        return
     users = CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS)
-    if not users or not ble_42_and_50_features_enabled():
+    if not users or not ble_50:
         return
     raise cv.Invalid(
         "CONFIG_BT_BLE_50_FEATURES_SUPPORTED cannot be enabled together with BLE 4.2 "
@@ -513,7 +538,7 @@ def validate_ble_feature_sets() -> None:
 def final_validation(config: ConfigType) -> None:
     validate_variant(config)
     validate_name_with_mac_suffix(config)
-    validate_ble_feature_sets()
+    validate_ble_feature_sets(config)
 
     # ESP32-C2 has very limited RAM (~272KB). Without releasing BLE IRAM,
     # esp_bt_controller_init fails with ESP_ERR_NO_MEM.
