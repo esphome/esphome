@@ -394,7 +394,7 @@ ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_i
     default: {
       if (cluster_id < 0x8000) {
         // standard clusters are not supported by ezb_zcl_custom_create_cluster_desc
-        ESP_LOGW(TAG, "cluster 0x%4X is not supported.");
+        ESP_LOGW(TAG, "cluster 0x%04X is not supported.", cluster_id);
       }
       ezb_zcl_custom_cluster_config_t config = {0};
       config.cluster_id = cluster_id;
