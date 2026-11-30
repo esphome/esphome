@@ -436,7 +436,10 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
         if (device_type := ep.get(DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
             cg.add_define(f"USE_ZB_DEVICE_{device_type}")
         for cluster in ep.get(CONF_CLUSTERS, []):
-            if (cluster_id := cluster[CONF_ID]) in CLUSTER_ID:
+            if (cluster_id := cluster[CONF_ID]) in CLUSTER_ID and cluster_id not in (
+                "BASIC",
+                "IDENTIFY",
+            ):
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
 
 
