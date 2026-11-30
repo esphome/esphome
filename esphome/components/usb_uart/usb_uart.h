@@ -35,15 +35,18 @@ struct CdcEps {
   const usb_ep_desc_t *notify_ep;
   const usb_ep_desc_t *in_ep;
   const usb_ep_desc_t *out_ep;
-  // 0xFF marks a channel that was never matched to a CDC function on the device
-  uint8_t bulk_interface_number{0xFF};
+  // NO_INTERFACE marks a channel that was never matched to a CDC function on the device
+  uint8_t bulk_interface_number{usb_host::NO_INTERFACE};
   // Also the wIndex target for CDC class requests (SET_LINE_CODING etc.), so it
   // must remain valid even when the interface itself is not claimed.
-  uint8_t interrupt_interface_number{0xFF};
+  uint8_t interrupt_interface_number{usb_host::NO_INTERFACE};
   bool interrupt_interface_claimed{false};
   // bInterfaceClass of each interface above, which decides how a host binds the port
   uint8_t bulk_interface_class{0};
   uint8_t interrupt_interface_class{0};
+  // Position among the device's ports, for chips that address ports this way on one interface (CH34x);
+  // drivers whose ports are separate interfaces use the interface number
+  uint8_t device_port{0};
 };
 
 enum CH34xChipType : uint8_t {
@@ -172,14 +175,16 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   /// USB interface number a host driver binds to for this channel: the communication
   /// interface of a CDC ACM function, otherwise the data interface.
   uint8_t get_interface_number() const {
-    return this->cdc_dev_.interrupt_interface_number != 0xFF ? this->cdc_dev_.interrupt_interface_number
-                                                             : this->cdc_dev_.bulk_interface_number;
+    return this->cdc_dev_.interrupt_interface_number != usb_host::NO_INTERFACE
+               ? this->cdc_dev_.interrupt_interface_number
+               : this->cdc_dev_.bulk_interface_number;
   }
 
   /// bInterfaceClass of the interface `get_interface_number()` names
   uint8_t get_interface_class() const {
-    return this->cdc_dev_.interrupt_interface_number != 0xFF ? this->cdc_dev_.interrupt_interface_class
-                                                             : this->cdc_dev_.bulk_interface_class;
+    return this->cdc_dev_.interrupt_interface_number != usb_host::NO_INTERFACE
+               ? this->cdc_dev_.interrupt_interface_class
+               : this->cdc_dev_.bulk_interface_class;
   }
 
   /// Index of this port among the ports on its interface. Every driver here exposes one
@@ -243,9 +248,9 @@ class USBUartComponent : public usb_host::USBClient {
   void setup() override;
   void loop() override;
   void dump_config() override;
-  std::vector<USBUartChannelBase *> get_channels() { return this->channels_; }
+  const auto &get_channels() const { return this->channels_; }
 
-  void add_channel(USBUartChannelBase *channel) { this->channels_.push_back(channel); }
+  SLOT_LIST(USBUartChannelBase, channels_, add_channel, USB_UART_CHANNEL_COUNT)
 
   virtual void start_input(USBUartChannelBase *channel);
   void start_output(USBUartChannelBase *channel);
@@ -305,8 +310,6 @@ class USBUartComponent : public usb_host::USBClient {
   // Called at the end of on_connected(); continues in on_interface_string().
   void read_interface_descriptions_();
   void on_interface_string(uint8_t interface_number, const usb_str_desc_t *desc) override;
-
-  std::vector<USBUartChannelBase *> channels_{};
 
   // Config state machine
   USBUartChannelBase *cfg_single_{nullptr};  // non-null: single-channel run (RELOAD or MODEM)
