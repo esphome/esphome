@@ -2618,6 +2618,21 @@ CONFIG_SCHEMA = cv.All(
 FINAL_VALIDATE_SCHEMA = cv.Schema(final_validate)
 
 
+def ble_feature_sets(local_controller: bool = True) -> tuple[bool, bool]:
+    """Whether BLE 4.2 and BLE 5.0 features are on, from the user's sdkconfig_options.
+
+    For final validation. BLE 4.2 is on and 5.0 off unless sdkconfig_options say otherwise. The
+    original ESP32's own controller has no BLE 5.0, so ESP-IDF ignores a request for it there;
+    with a hosted controller (``local_controller=False``) the option applies on every variant.
+    """
+    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return (
+        options.get("CONFIG_BT_BLE_42_FEATURES_SUPPORTED", "y").lower() != "n",
+        options.get("CONFIG_BT_BLE_50_FEATURES_SUPPORTED", "n").lower() == "y"
+        and (not local_controller or get_esp32_variant() != VARIANT_ESP32),
+    )
+
+
 def get_user_lwip_max_sockets() -> int | None:
     """CONFIG_LWIP_MAX_SOCKETS from the user's sdkconfig_options, or None when unset.
 
