@@ -67,13 +67,20 @@ _PSTORAGE_SUFFIX = "__pstorage"
 
 def _split_patterns(
     table: dict[str, list[str]],
-) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...] | None], ...]:
-    """Split a pattern table into (category, substrings, prefixes or None), in table order."""
+) -> tuple[
+    tuple[str, tuple[str, ...], tuple[str, ...] | None, frozenset[str] | None], ...
+]:
+    """Split a pattern table into (category, substrings, prefixes, exact names), in table order.
+
+    Prefixes and exact names are None when a category has none.
+    """
     result = []
     for category, patterns in table.items():
-        prefixes = tuple(p[1:] for p in patterns if p.startswith("^"))
+        anchored = [p[1:] for p in patterns if p.startswith("^")]
+        exact = frozenset(p[:-1] for p in anchored if p.endswith("$"))
+        prefixes = tuple(p for p in anchored if not p.endswith("$"))
         substrings = tuple(p for p in patterns if not p.startswith("^"))
-        result.append((category, substrings, prefixes or None))
+        result.append((category, substrings, prefixes or None, exact or None))
     return tuple(result)
 
 
@@ -741,19 +748,20 @@ class MemoryAnalyzer:
         if component := self._source_symbol_map.get(symbol_name):
             return component
 
-        # Check against symbol patterns
-        for component, substrings, prefixes in _SYMBOL_MATCHERS:
-            if (prefixes and symbol_name.startswith(prefixes)) or any(
-                pattern in symbol_name for pattern in substrings
-            ):
-                return self._heuristic_to_lib.get(component, component)
-
-        # Check against demangled patterns
-        for component, substrings, prefixes in _DEMANGLED_MATCHERS:
-            if (prefixes and demangled.startswith(prefixes)) or any(
-                pattern in demangled for pattern in substrings
-            ):
-                return self._heuristic_to_lib.get(component, component)
+        # C patterns would match pieces of a mangled name ("K" in every "PKc"),
+        # so C++ names try them last, demangled
+        if symbol_name.startswith("_Z"):
+            checks = ((_DEMANGLED_MATCHERS, demangled), (_SYMBOL_MATCHERS, demangled))
+        else:
+            checks = ((_SYMBOL_MATCHERS, symbol_name), (_DEMANGLED_MATCHERS, demangled))
+        for matchers, name in checks:
+            for component, substrings, prefixes, exact in matchers:
+                if (
+                    (exact and name in exact)
+                    or (prefixes and name.startswith(prefixes))
+                    or any(pattern in name for pattern in substrings)
+                ):
+                    return self._heuristic_to_lib.get(component, component)
 
         # Special cases that need more complex logic
 
