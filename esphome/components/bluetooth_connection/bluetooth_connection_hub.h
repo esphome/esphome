@@ -216,8 +216,6 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   /// Advance the retry budget and abandon at the limit, without sending.
   void age_services_done_();
   void reset_connection_(conn_err_t reason);
-  /// A relaxed link closed before discovery finished: the address goes back to FAST.
-  void discovery_ended_early_();
   conn_err_t check_connected_op_(const char *action, const char *type) const;
   void log_gatt_operation_error_(const char *operation, uint16_t handle, int status);
 
@@ -270,8 +268,8 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   bool ack_deferred_warned_ : 1 {false};
   /// Set on the first dropped notify; later drops log at verbose only.
   bool notify_drop_warned_ : 1 {false};
-  /// The link of an uncached connect came up; set until the slot is freed.
-  bool link_opened_ : 1 {false};
+  /// This MEDIUM attempt failed or its link came up; reset sends the address back to FAST unless discovery finished.
+  bool forget_relaxed_ : 1 {false};
   /// This attempt opened with MEDIUM.
   bool opened_relaxed_ : 1 {false};
   // Plain byte after the bitfields: takes the padding byte instead of

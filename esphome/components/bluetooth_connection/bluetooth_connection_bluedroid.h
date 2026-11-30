@@ -126,7 +126,9 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   esp_gatt_if_t gattc_if_{ESP_GATT_IF_NONE};  // uint8_t width keeps the object at 48 bytes
   // Stored narrow (the enum is 4 bytes); widened at the esp_ble_gattc_open call.
   uint8_t remote_addr_type_{0};
-  esp32_ble_tracker::ConnectionType connection_type_{esp32_ble_tracker::ConnectionType::V3_WITHOUT_CACHE};
+  esp32_ble_tracker::ConnectionType connection_type_ : 2 {esp32_ble_tracker::ConnectionType::V3_WITHOUT_CACHE};
+  // The hub asked for MEDIUM instead of FAST on the next uncached open.
+  bool relaxed_open_ : 1 {false};
   uint8_t connection_index_{0};
   // Terminates an in-flight stream (never send a partial list as authoritative)
   // and marks a cleaned cache unsafe to walk (Bluedroid asserts).
@@ -147,8 +149,6 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   SearchState search_state_ : 3 {SearchState::NONE};
   // esp_gatt_status_t of the completed search, held until claimed.
   uint8_t search_status_{0};
-  // The hub asked for MEDIUM instead of FAST on the next uncached open.
-  bool relaxed_open_{false};
 };
 
 }  // namespace esphome::bluetooth_connection

@@ -58,13 +58,9 @@ void BluetoothConnection::initiate_connection(uint8_t address_type) {
   // No connect timeout here: the API client's own timeout or the api-gone
   // sweep drives disconnect().
   this->state_ = ClientState::CONNECTING;
-  this->link_opened_ = false;
-  // Only uncached connects open with FAST; cached ones always use MEDIUM.
-  bool relaxed =
-      this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE && relaxed_conn_params.use_relaxed(this->address_);
-  if (relaxed) {
-    ESP_LOGD(TAG, "[%d] [%s] Opening with MEDIUM parameters", this->connection_index_, this->address_str_);
-  }
+  this->forget_relaxed_ = false;
+  // Backends apply it to uncached connects only; cached ones always use MEDIUM
+  bool relaxed = relaxed_conn_params.use_relaxed(this->address_);
   this->opened_relaxed_ = relaxed;
   this->backend_->set_relaxed_open(relaxed);
   int err = this->backend_->connect(this->address_, address_type);
@@ -81,7 +77,6 @@ void BluetoothConnection::disconnect() {
   if (this->state_ == ClientState::IDLE || this->state_ == ClientState::DISCONNECTING) {
     return;
   }
-  this->discovery_ended_early_();
   int err = this->backend_->gatt_disconnect();
   if (err != 0) {
     // Nonzero means nothing to tear down (both backends): free the slot.
@@ -108,10 +103,11 @@ void BluetoothConnection::reset_connection_(conn_err_t reason) {
     reason = this->pending_error_;
     this->pending_error_ = 0;
   }
+  if (this->forget_relaxed_ && !this->services_discovered_)
+    relaxed_conn_params.forget(this->address_);
   this->state_ = ClientState::IDLE;
   this->services_discovered_ = false;
   this->paired_ = false;
-  this->link_opened_ = false;
   // Link gone: the slot may hold a different device before the drain runs.
   this->clear_owed_flags_();
   this->backend_->release_services();
@@ -183,38 +179,20 @@ void BluetoothConnection::on_connection_state(bool connected, uint16_t mtu, int 
   }
   ESP_LOGD(TAG, "[%d] [%s] Disconnected, reason=0x%02x, freeing slot", this->connection_index_, this->address_str_,
            error);
-  this->discovery_ended_early_();
   this->reset_connection_(error);
 }
 
 void BluetoothConnection::on_link_open(bool established) {
   if (this->address_ == 0 || this->connection_type_ != ConnectionType::V3_WITHOUT_CACHE)
     return;
-  if (established) {
-    // A single earlier failure was not consecutive, even if the link closes right away
-    this->link_opened_ = true;
+  if (this->opened_relaxed_) {
+    // A link that came up only after a cancel won the race does not count
+    if (!established || this->state_ != ClientState::DISCONNECTING)
+      this->forget_relaxed_ = true;
+  } else if (established) {
     relaxed_conn_params.fast_connected(this->address_);
-    return;
-  }
-  switch (relaxed_conn_params.establish_failed(this->address_, this->opened_relaxed_)) {
-    case RelaxedStep::RELAXED_STEP_STRIKE:
-      break;
-    case RelaxedStep::RELAXED_STEP_RELAXED:
-      ESP_LOGW(TAG, "[%d] [%s] Link not established at FAST twice, next attempt uses MEDIUM", this->connection_index_,
-               this->address_str_);
-      break;
-    case RelaxedStep::RELAXED_STEP_CLEARED:
-      ESP_LOGW(TAG, "[%d] [%s] Link not established at MEDIUM either, back to FAST", this->connection_index_,
-               this->address_str_);
-      break;
-  }
-}
-
-void BluetoothConnection::discovery_ended_early_() {
-  // From either end; a teardown asked for before the link came up does not count
-  if (this->link_opened_ && (this->state_ == ClientState::CONNECTING || this->state_ == ClientState::CONNECTED) &&
-      relaxed_conn_params.discovery_ended_early(this->address_, this->opened_relaxed_)) {
-    ESP_LOGW(TAG, "[%d] [%s] Discovery ended early at MEDIUM, back to FAST", this->connection_index_,
+  } else if (relaxed_conn_params.fast_failed(this->address_)) {
+    ESP_LOGW(TAG, "[%d] [%s] Link not established at FAST twice, next attempt uses MEDIUM", this->connection_index_,
              this->address_str_);
   }
 }

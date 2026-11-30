@@ -5,35 +5,61 @@
 
 namespace esphome::bluetooth_connection {
 
-/// What a failed establish did to an address's entry.
-enum class RelaxedStep : uint8_t {
-  RELAXED_STEP_STRIKE,   // first FAST failure: noted, the next attempt is still FAST
-  RELAXED_STEP_RELAXED,  // second FAST failure in a row: the next attempt opens with MEDIUM
-  RELAXED_STEP_CLEARED,  // failed with MEDIUM too: back to FAST
-};
-
 /// Addresses that failed at FAST twice in a row and now open with MEDIUM; the oldest is replaced when full.
 class RelaxedConnParams {
  public:
   static constexpr uint8_t MAX_ADDRESSES = 4;
 
-  bool use_relaxed(uint64_t address) const;
-  /// Decided by the mode the attempt opened with, not by the table.
-  RelaxedStep establish_failed(uint64_t address, bool opened_relaxed);
+  bool use_relaxed(uint64_t address) {
+    uint64_t *entry = this->find_(address);
+    return entry != nullptr && (*entry & RELAXED_FLAG) != 0;
+  }
+  /// A FAST attempt failed; returns true when it was the second in a row.
+  bool fast_failed(uint64_t address) {
+    uint64_t *entry = this->find_(address);
+    if (entry != nullptr && *entry != 0) {
+      *entry |= RELAXED_FLAG;
+      return true;
+    }
+    if (entry == nullptr) {
+      this->erase_(this->entries_.data());
+      entry = &this->entries_.back();
+    }
+    *entry = address;
+    return false;
+  }
   /// A FAST link came up: forgets a single earlier failure. Relaxed entries stay.
-  void fast_connected(uint64_t address);
-  /// A MEDIUM attempt that ended before discovery finished clears its entry; returns true when one was cleared.
-  bool discovery_ended_early(uint64_t address, bool opened_relaxed);
+  void fast_connected(uint64_t address) {
+    uint64_t *entry = this->find_(address);
+    if (entry != nullptr && *entry != 0 && (*entry & RELAXED_FLAG) == 0)
+      this->erase_(entry);
+  }
+  void forget(uint64_t address) {
+    uint64_t *entry = this->find_(address);
+    if (entry != nullptr && *entry != 0)
+      this->erase_(entry);
+  }
 
  protected:
-  int8_t find_(uint64_t address) const;
-  bool remove_(uint64_t address);
-  void erase_(uint8_t index);
+  // The matching entry, else the first free one; nullptr when full without a match
+  uint64_t *find_(uint64_t address) {
+    for (uint64_t &entry : this->entries_) {
+      if (entry == 0 || (entry & ~RELAXED_FLAG) == address)
+        return &entry;
+    }
+    return nullptr;
+  }
+  // Shifts the rest down to keep insertion order for oldest-first eviction
+  void erase_(uint64_t *entry) {
+    for (uint64_t *last = &this->entries_.back(); entry != last; entry++)
+      entry[0] = entry[1];
+    this->entries_.back() = 0;
+  }
 
   static constexpr uint64_t RELAXED_FLAG = 1ULL << 63;  // addresses are 48 bits
 
-  std::array<uint64_t, MAX_ADDRESSES> entries_{};  // address, with RELAXED_FLAG once it opens with MEDIUM
-  uint8_t count_{0};
+  // In insertion order; 0 marks the free tail, as no address is 0
+  std::array<uint64_t, MAX_ADDRESSES> entries_{};
 };
 
 }  // namespace esphome::bluetooth_connection

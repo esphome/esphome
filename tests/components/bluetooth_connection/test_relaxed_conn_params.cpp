@@ -13,74 +13,61 @@ constexpr uint64_t SCALE = 0x112233445566ULL;
 constexpr uint64_t LOCK = 0xAABBCCDDEEFFULL;
 
 void relax(RelaxedConnParams &params, uint64_t address) {
-  params.establish_failed(address, false);
-  params.establish_failed(address, false);
+  params.fast_failed(address);
+  params.fast_failed(address);
 }
 }  // namespace
 
 TEST(RelaxedConnParams, TwoFailuresInARowRelax) {
   RelaxedConnParams params;
-  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_STRIKE);
+  EXPECT_FALSE(params.fast_failed(SCALE));
   EXPECT_FALSE(params.use_relaxed(SCALE));
-  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_RELAXED);
+  EXPECT_TRUE(params.fast_failed(SCALE));
   EXPECT_TRUE(params.use_relaxed(SCALE));
   EXPECT_FALSE(params.use_relaxed(LOCK));
 }
 
-TEST(RelaxedConnParams, FailingWhileRelaxedRestoresFast) {
+TEST(RelaxedConnParams, ForgetRestoresFast) {
   RelaxedConnParams params;
   relax(params, SCALE);
-  EXPECT_EQ(params.establish_failed(SCALE, true), RelaxedStep::RELAXED_STEP_CLEARED);
-  EXPECT_FALSE(params.use_relaxed(SCALE));
-  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_STRIKE);  // the cycle starts again
+  relax(params, LOCK);
+  params.forget(LOCK);
+  EXPECT_FALSE(params.use_relaxed(LOCK));
+  EXPECT_TRUE(params.use_relaxed(SCALE));
+  EXPECT_FALSE(params.fast_failed(LOCK));  // the cycle starts again
+  params.forget(0x123ULL);                 // unknown address: no effect
+  EXPECT_TRUE(params.use_relaxed(SCALE));
 }
 
-TEST(RelaxedConnParams, MediumFailureAfterEvictionIsNoStrike) {
+TEST(RelaxedConnParams, ForgetAfterEvictionIsNoStrike) {
   RelaxedConnParams params;
   relax(params, SCALE);
   for (uint64_t i = 1; i <= RelaxedConnParams::MAX_ADDRESSES; i++)
-    params.establish_failed(i, false);  // evicts SCALE while its MEDIUM open is in flight
-  EXPECT_EQ(params.establish_failed(SCALE, true), RelaxedStep::RELAXED_STEP_CLEARED);
-  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_STRIKE);  // two FAST failures again
+    params.fast_failed(i);  // evicts SCALE while its MEDIUM open is in flight
+  params.forget(SCALE);
+  EXPECT_FALSE(params.fast_failed(SCALE));  // two FAST failures again
   EXPECT_FALSE(params.use_relaxed(SCALE));
 }
 
 TEST(RelaxedConnParams, FastFailureKeepsAnotherSlotsRelaxedEntry) {
   RelaxedConnParams params;
   relax(params, SCALE);  // another slot relaxed it while this one was opening at FAST
-  EXPECT_EQ(params.establish_failed(SCALE, false), RelaxedStep::RELAXED_STEP_RELAXED);
+  EXPECT_TRUE(params.fast_failed(SCALE));
   EXPECT_TRUE(params.use_relaxed(SCALE));
 }
 
 TEST(RelaxedConnParams, FastLinkForgetsOneFailure) {
   RelaxedConnParams params;
-  params.establish_failed(LOCK, false);
+  params.fast_failed(LOCK);
   params.fast_connected(LOCK);
-  EXPECT_EQ(params.establish_failed(LOCK, false), RelaxedStep::RELAXED_STEP_STRIKE);
+  EXPECT_FALSE(params.fast_failed(LOCK));
   EXPECT_FALSE(params.use_relaxed(LOCK));
 }
 
-TEST(RelaxedConnParams, ConnectingKeepsARelaxedEntry) {
-  RelaxedConnParams params;
-  relax(params, SCALE);
-  params.fast_connected(SCALE);
-  EXPECT_TRUE(params.use_relaxed(SCALE));
-}
-
-TEST(RelaxedConnParams, DropDuringDiscoveryRestoresFast) {
-  RelaxedConnParams params;
-  relax(params, SCALE);
-  relax(params, LOCK);
-  EXPECT_TRUE(params.discovery_ended_early(LOCK, true));
-  EXPECT_FALSE(params.use_relaxed(LOCK));
-  EXPECT_TRUE(params.use_relaxed(SCALE));
-  EXPECT_FALSE(params.discovery_ended_early(LOCK, true));  // unknown address: no effect
-}
-
-TEST(RelaxedConnParams, FastEarlyEndKeepsAnotherSlotsRelaxedEntry) {
+TEST(RelaxedConnParams, FastLinkKeepsARelaxedEntry) {
   RelaxedConnParams params;
   relax(params, SCALE);  // another slot relaxed it while this one was opening at FAST
-  EXPECT_FALSE(params.discovery_ended_early(SCALE, false));
+  params.fast_connected(SCALE);
   EXPECT_TRUE(params.use_relaxed(SCALE));
 }
 
@@ -100,7 +87,7 @@ TEST_P(RelaxedConnParamsEviction, KeepsInsertionOrder) {
   for (uint64_t i = 1; i <= RelaxedConnParams::MAX_ADDRESSES; i++)
     relax(params, i);
   for (uint64_t address : c.removed)
-    params.discovery_ended_early(address, true);
+    params.forget(address);
   for (uint64_t address : c.added)
     relax(params, address);
   for (uint64_t address : c.kept)
