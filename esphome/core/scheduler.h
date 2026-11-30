@@ -394,16 +394,26 @@ class Scheduler {
   // Slow path for process_defer_queue_() - defined in scheduler.cpp
   void process_defer_queue_slow_path_(uint32_t &now);
 
-  // Drops the `processed` items at the front of defer_queue_, keeping any added while they ran.
+  // Helper to cleanup defer_queue_ after processing.
   // IMPORTANT: Caller must hold the scheduler lock before calling this function.
-  inline void cleanup_defer_queue_locked_(size_t processed) {
-    if (processed >= this->defer_queue_.size()) {
-      // Common case: no new items
+  inline void cleanup_defer_queue_locked_(size_t front) {
+    // Check if new items were added by producers during processing
+    if (front >= this->defer_queue_.size()) {
+      // Common case: no new items - clear everything
       this->defer_queue_.clear();
     } else {
-      // Rare case: a deferred callback or another thread deferred more; cancelled ones are skipped when run
-      this->defer_queue_.erase(this->defer_queue_.begin(), this->defer_queue_.begin() + processed);
+      // Rare case: new items were added during processing
+      this->compact_defer_queue_locked_(front);
     }
+  }
+
+  // Cold path for compacting defer_queue_ when new items were added during processing.
+  // IMPORTANT: Caller must hold the scheduler lock before calling this function.
+  // Forced inline: it is one erase() call, whose body (vector::_M_erase) is already out of line.
+  // Cancelled items kept here are skipped by should_skip_item_() and recycled when the queue next runs.
+  inline void ESPHOME_ALWAYS_INLINE compact_defer_queue_locked_(size_t front) {
+    // Erasing the processed items shares vector::_M_erase with full_cleanup_removed_items_().
+    this->defer_queue_.erase(this->defer_queue_.begin(), this->defer_queue_.begin() + front);
   }
 #endif /* not ESPHOME_THREAD_SINGLE */
 
