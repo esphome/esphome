@@ -242,7 +242,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   /// Page and register of a biquad: channel TAS58XX_CHANNEL_LEFT or _RIGHT; BQ 0-14
   void biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const;
   bool write_biquad_(uint8_t channel, uint8_t bq, const std::array<uint32_t, 5> &words);
-  /// Write EQ items pending, as many as fit in this loop() call (about 20 ms); then continue next loop() call
+  /// Write EQ items pending, as many as fit in this loop() call (about 10 ms); then continue next loop() call
   /// False if a write failed
   bool write_pending_eq_items_();
   /// Release the EQ mute hold after the last EQ write: the DSP now follows the user's mute state
@@ -251,10 +251,6 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void eq_write_failed_();
 
   StaticVector<RawBiquad, TAS58XX_RAW_BIQUAD_COUNT> raw_biquads_;
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-  uint32_t eq_write_start_ms_{0};  // Start of the first loop() call that wrote EQ items after a reset
-  uint16_t eq_write_calls_{0};     // loop() calls that wrote EQ items since the reset
-#endif
   uint8_t raw_biquads_left_{0};  // DSP biquads used per channel, from codegen
   uint8_t raw_biquads_right_{0};
   bool eq_control_written_{false};

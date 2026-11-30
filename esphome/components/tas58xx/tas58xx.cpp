@@ -344,9 +344,6 @@ void TAS58xx::mark_eq_pending_() {
   // The define is global: a DAC without raw biquads writes no EQ
   this->eq_control_written_ = this->raw_biquads_.empty();
   this->eq_hold_ = !this->raw_biquads_.empty();
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-  this->eq_write_calls_ = 0;
-#endif
   for (auto &biquad : this->raw_biquads_) {
     biquad.channels_to_write = (biquad.left_bq != NO_BQ ? RAW_BIQUAD_PENDING_LEFT : 0) |
                                (biquad.right_bq != NO_BQ ? RAW_BIQUAD_PENDING_RIGHT : 0);
@@ -457,11 +454,6 @@ void TAS58xx::loop() {
   }
   // Write the pending EQ items, a few per call; a failure keeps the output muted
   if (this->eq_pending_()) {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-    if (this->eq_write_calls_ == 0)
-      this->eq_write_start_ms_ = App.get_loop_component_start_time();
-    this->eq_write_calls_++;
-#endif
     const bool written = this->write_pending_eq_items_();
     if (!this->return_to_book0_page0_() || !written) {
       this->eq_write_failed_();
@@ -470,12 +462,9 @@ void TAS58xx::loop() {
     if (this->eq_pending_())
       return;  // The next call goes on
 
-    // All written: log the full write
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-    ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads in %u ms over %u calls", this->address_,
-             this->raw_biquads_left_, this->raw_biquads_right_,
-             static_cast<unsigned>(millis() - this->eq_write_start_ms_), this->eq_write_calls_);
-#endif
+    // All written
+    ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
+             this->raw_biquads_right_);
   }
   // Release the EQ mute hold once everything is written
   if (this->eq_hold_) {
