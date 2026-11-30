@@ -348,6 +348,9 @@ Judge every "is this a breaking change" or "can this be removed" question agains
 https://developers.esphome.io/contributing/code/#public-api-and-breaking-changes, and the `breaking-changes` skill
 has the deprecation patterns.
 
+"Documented" means documented on esphome.io or developers.esphome.io. A comment or docstring in the code does not
+count.
+
 Public API:
 
 - What a component documents at esphome.io: its config options, actions and documented lambda methods.
