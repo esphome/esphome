@@ -186,6 +186,9 @@ class AddressableLightTransformer : public LightTransformer {
   Color uniform_start_color_{};
   bool uniform_start_scanned_{false};
   bool uniform_start_is_uniform_{false};
+#ifdef USE_LIGHT_MOVE
+  bool applied_values_{false};  // the last apply() returned values instead of drawing
+#endif
 };
 
 }  // namespace esphome::light

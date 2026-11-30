@@ -198,8 +198,8 @@ inline constexpr uint8_t subtract_scaled_difference(uint8_t a, uint8_t b, int32_
 
 #ifdef USE_LIGHT_MOVE
 LightColorValues AddressableLightTransformer::get_reached_values(const LightColorValues &current) {
-  if (this->light_.is_effect_active())
-    return current;  // apply() returns the values then
+  if (this->light_.is_effect_active() || this->applied_values_)
+    return current;  // apply() returned the values
   // Nothing drawn yet
   if (!this->uniform_start_scanned_)
     return this->start_values_;
@@ -224,6 +224,10 @@ optional<LightColorValues> AddressableLightTransformer::apply() {
   // When running an output-buffer modifying effect, don't try to transition individual LEDs, but instead just fade the
   // LightColorValues. write_state() then picks up the change in brightness, and the color change is picked up by the
   // effects which respect it.
+#ifdef USE_LIGHT_MOVE
+  // Kept for get_reached_values(): the effect may have stopped since
+  this->applied_values_ = this->light_.is_effect_active();
+#endif
   if (this->light_.is_effect_active())
     return LightColorValues::lerp(this->get_start_values(), this->get_target_values(), smoothed_progress);
 

@@ -77,29 +77,34 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   }
   start.set_state(true);
   const float from = start.get_brightness();
-  const float target = up ? max_brightness : min_brightness;
+  float target = up ? max_brightness : min_brightness;
   if (up ? from >= target : from <= target) {
     // Already at this limit: a move the other way must not go on
-    if (state->is_moving())
+    if (state->is_moving()) {
       state->stop_move();
-    return;
+      return;
+    }
+    if (!state->is_transitioning())
+      return;
+    // Hold a fade the other way where it is, as a move light.stop can end
+    target = from;
   }
   auto call = state->make_call();
-  // A timed move to 0% stays on until it gets there
-  if (full_range_ms > 0 || target > 0.0f)
-    call.set_state(true);
+  // A timed move to 0% stays on until it gets there; an instant one turns off explicitly, which stops an effect
+  call.set_state(full_range_ms > 0 || target > 0.0f);
   call.set_brightness(target);
   // Hold what a running transition shows, or a stop jumps to its target; RGB is not held, the call renormalises it
   const ColorMode mode = start.get_color_mode();
   if (shown_on && state->is_transitioning()) {
+    // The shown mode, or a hint of 0 or a compatible mode lets the call keep the transition's target mode
+    call.set_color_mode(mode);
     if ((mode & ColorCapability::COLOR_TEMPERATURE) || (mode & ColorCapability::COLD_WARM_WHITE)) {
       call.set_color_temperature(start.get_color_temperature());
       if (!(mode & ColorCapability::COLOR_TEMPERATURE))
-        call.set_color_mode(mode).set_cold_white(start.get_cold_white()).set_warm_white(start.get_warm_white());
+        call.set_cold_white(start.get_cold_white()).set_warm_white(start.get_warm_white());
     }
     if (mode & ColorCapability::WHITE)
       call.set_white(start.get_white());
-    // Also holds the shown color mode, dropping a running RGB/white change
     if (mode & ColorCapability::RGB)
       call.set_color_brightness(start.get_color_brightness());
   }

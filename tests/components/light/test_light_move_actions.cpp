@@ -5,6 +5,7 @@
 #include <string>
 
 #include "esphome/components/light/automation.h"
+#include "esphome/components/light/base_light_effects.h"
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"
 #include "esphome/core/hal.h"
@@ -79,6 +80,18 @@ class InterlockedRgbwwOutput : public LightOutput {
   LightTraits get_traits() override {
     LightTraits traits;
     traits.set_supported_color_modes({ColorMode::RGB, ColorMode::COLD_WARM_WHITE});
+    traits.set_min_mireds(153.0f);
+    traits.set_max_mireds(500.0f);
+    return traits;
+  }
+  void write_state(LightState *state) override {}
+};
+
+class CtAndRgbCtOutput : public LightOutput {
+ public:
+  LightTraits get_traits() override {
+    LightTraits traits;
+    traits.set_supported_color_modes({ColorMode::COLOR_TEMPERATURE, ColorMode::RGB_COLOR_TEMPERATURE});
     traits.set_min_mireds(153.0f);
     traits.set_max_mireds(500.0f);
     return traits;
@@ -253,6 +266,20 @@ TEST(LightMoveActions, OppositeMoveAtItsLimitStopsTheRunningMoveWithoutALoopTick
   EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 0.01f);
 }
 
+// A fade away from the limit does not go on: the light holds where it is, and light.stop ends the hold
+TEST(LightMoveActions, MoveAtItsLimitHoldsATransitionTheOtherWay) {
+  BrightnessOutput output;
+  LightState state(&output);
+  turn_on_at(state, 1.0f);
+  state.make_call().set_state(false).set_transition_length(1000).perform();
+
+  move_brightness(&state, true, 1000, 0.01f, 1.0f);
+  EXPECT_TRUE(state.remote_values.is_on());
+  finish(state);
+  EXPECT_TRUE(state.current_values.is_on());
+  EXPECT_GT(brightness(state), 0.9f);
+}
+
 TEST(LightMoveActions, RepeatedMoveRestartsFromWhereTheLightIsAtTheNewSpeed) {
   BrightnessOutput output;
   LightState state(&output);
@@ -334,6 +361,39 @@ TEST(LightMoveActions, DurationOfZeroDownToZeroTurnsOffAtOnce) {
   EXPECT_FALSE(state.remote_values.is_on());
   EXPECT_FALSE(state.current_values.is_on());
   EXPECT_EQ(recorder.take(), "FS");
+}
+
+TEST(LightMoveActions, DurationOfZeroDownToZeroStopsAnEffect) {
+  BrightnessOutput output;
+  LightState state(&output);
+  PulseLightEffect pulse("Pulse");
+  pulse.set_transition_on_length(100);
+  pulse.set_transition_off_length(100);
+  pulse.set_update_interval(200);
+  LightEffect *effects[] = {&pulse};
+  state.add_effects(effects, 1);
+  state.setup();
+  state.loop();
+  state.make_call().set_state(true).set_brightness(0.5f).set_effect("Pulse").perform();
+  state.loop();
+
+  move_brightness(&state, false, 0, 0.0f, 1.0f);
+  EXPECT_EQ(state.get_current_effect_index(), 0u);
+  EXPECT_FALSE(state.remote_values.is_on());
+}
+
+// A light that has never been on has no color mode yet: the move must not fade through a mode change
+TEST(LightMoveActions, UpFromAFreshMultiModeLightStartsAtTheMinimum) {
+  InterlockedRgbwwOutput output;
+  LightState state(&output);
+  state.setup();
+  state.loop();
+  ASSERT_EQ(state.remote_values.get_color_mode(), ColorMode::UNKNOWN);
+
+  move_brightness(&state, true, 1000, 0.1f, 1.0f);
+  wait_a_little(state);
+  EXPECT_TRUE(state.current_values.is_on());
+  EXPECT_GT(brightness(state) * state.current_values.get_state(), 0.1f);
 }
 
 TEST(LightMoveActions, LongestDurationMovesSlowly) {
@@ -462,6 +522,30 @@ TEST(LightMoveActions, BrightnessMoveDuringTheFadeOutOfAnInterlockedTransitionSt
   EXPECT_FLOAT_EQ(state.current_values.get_brightness(), effective);
   state.stop_move();
   EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::RGB);
+}
+
+// Both modes have color temperature, so only the mode set on the call keeps the shown one
+TEST(LightMoveActions, BrightnessMoveDuringAChangeToACompatibleModeStaysInTheShownMode) {
+  CtAndRgbCtOutput output;
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.8f)
+      .set_color_temperature(300.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call()
+      .set_color_mode(ColorMode::RGB_COLOR_TEMPERATURE)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_transition_length(1000)
+      .perform();
+  wait_a_little(state);
+  ASSERT_EQ(state.get_shown_values().get_color_mode(), ColorMode::COLOR_TEMPERATURE);
+
+  move_brightness(&state, false, 1000, 0.0f, 1.0f);
+  ASSERT_TRUE(state.is_moving());
+  EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::COLOR_TEMPERATURE);
 }
 
 // ---- Taking over and timing ----
