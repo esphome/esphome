@@ -1,17 +1,20 @@
 
 #pragma once
 
-#include <array>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <string>
 
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
-#include "esphome/components/light/light_output.h"
+
+#ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
+#endif
+
+#if defined(USE_SENSOR) && defined(USE_NUMBER)
 #include "esphome/components/number/number.h"
+#endif
 
 #if __has_include(<esp_dmx.h>)
 #include <esp_dmx.h>
@@ -53,9 +56,8 @@ static constexpr dmx_config_t DMX_CONFIG_DEFAULT{};
 inline bool dmx_driver_install(dmx_port_t, const dmx_config_t *, const dmx_personality_t *, int) { return true; }
 inline bool dmx_driver_delete(dmx_port_t) { return true; }
 inline bool dmx_set_pin(dmx_port_t, int, int, int) { return true; }
-inline size_t dmx_receive(dmx_port_t, dmx_packet_t *, int) { return 0; }
-inline size_t dmx_receive_num(dmx_port_t, dmx_packet_t *, size_t, int) { return 0; }
 inline size_t dmx_read(dmx_port_t, void *, size_t) { return 0; }
+inline size_t dmx_receive_num(dmx_port_t, dmx_packet_t *, size_t, int) { return 0; }
 inline size_t dmx_write(dmx_port_t, const void *, size_t) { return 0; }
 inline size_t dmx_send_num(dmx_port_t, size_t) { return 0; }
 inline bool dmx_wait_sent(dmx_port_t, int) { return true; }
@@ -78,15 +80,19 @@ enum class DMXMode : uint8_t {
   DMX_MODE_TX = 1,
 };
 
+#ifdef USE_SENSOR
 struct StaticChannelSensor {
   uint16_t channel;
   sensor::Sensor *sensor;
 };
+#endif
 
+#if defined(USE_SENSOR) && defined(USE_NUMBER)
 struct DynamicChannelSensor {
   number::Number *channel_number;
   sensor::Sensor *sensor;
 };
+#endif
 
 class DMXComponent : public Component {
  public:
@@ -110,23 +116,25 @@ class DMXComponent : public Component {
 
   void set_timeout(uint32_t timeout) { this->timeout_ms_ = timeout; }
 
-  void enable_tx() {
-    this->tx_enabled_ = true;
-    this->tx_dirty_ = true;
-  }
-
+#ifdef USE_SENSOR
   SLOT_LIST_REQUIRES(DMX_STATIC_SENSOR_COUNT)
   void register_channel_sensor(uint16_t channel, sensor::Sensor *sens) {
     this->static_sensors_.push_back({channel, sens});
   }
+#endif
 
+#if defined(USE_SENSOR) && defined(USE_NUMBER)
   SLOT_LIST_REQUIRES(DMX_DYNAMIC_SENSOR_COUNT)
   void register_dynamic_channel_sensor(number::Number *channel_number, sensor::Sensor *sens) {
     this->dynamic_sensors_.push_back({channel_number, sens});
   }
+#endif
 
  protected:
+#ifdef USE_SENSOR
   void publish_inputs_(size_t received_size);
+#endif
+  void publish_timeout_();
   void send_universe_();
 
   int tx_pin_{-1};
@@ -145,36 +153,18 @@ class DMXComponent : public Component {
   uint8_t rx_data_[DMX_PACKET_SIZE]{};
   uint8_t tx_data_[DMX_PACKET_SIZE]{};
 
-  bool tx_enabled_{false};
-  bool tx_dirty_{false};
   uint32_t last_tx_ms_{0};
 
   DMXMode mode_{DMXMode::DMX_MODE_RX};
   uint32_t tx_interval_ms_{25};
 
+#ifdef USE_SENSOR
   [[no_unique_address]] SlotList<StaticChannelSensor, DMX_STATIC_SENSOR_COUNT> static_sensors_;
+
+#ifdef USE_NUMBER
   [[no_unique_address]] SlotList<DynamicChannelSensor, DMX_DYNAMIC_SENSOR_COUNT> dynamic_sensors_;
-};
-
-enum class DMXLightType : uint8_t {
-  DMX_LIGHT_TYPE_DIMMER,
-  DMX_LIGHT_TYPE_RGB,
-  DMX_LIGHT_TYPE_RGBW,
-};
-
-class DMXLightOutput : public light::LightOutput {
- public:
-  void set_parent(DMXComponent *parent) { this->parent_ = parent; }
-  void set_first_channel(uint16_t channel) { this->first_channel_ = channel; }
-  void set_light_type(DMXLightType type) { this->light_type_ = type; }
-
-  light::LightTraits get_traits() override;
-  void write_state(light::LightState *state) override;
-
- protected:
-  DMXComponent *parent_{nullptr};
-  uint16_t first_channel_{1};
-  DMXLightType light_type_{DMXLightType::DMX_LIGHT_TYPE_DIMMER};
+#endif
+#endif
 };
 
 }  // namespace esphome::dmx

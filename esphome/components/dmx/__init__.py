@@ -5,6 +5,7 @@ import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.const import CONF_RTS_PIN
 from esphome.components.esp32 import add_idf_component
+from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BAUD_RATE,
@@ -18,7 +19,6 @@ from esphome.const import (
 )
 import esphome.final_validate as fv
 
-AUTO_LOAD = ["light", "sensor", "number"]
 CODEOWNERS = ["@KoenBreeman"]
 CONF_UART_NUM = "uart_num"
 CONF_DMX_ID = "dmx_id"
@@ -41,6 +41,10 @@ dmx_ns = cg.esphome_ns.namespace("dmx")
 DMXComponent = dmx_ns.class_("DMXComponent", cg.Component)
 DMXMode = dmx_ns.enum("DMXMode", is_class=True)
 
+FILTER_SOURCE_FILES = filter_source_files_from_defines(
+    {"dmx_light.cpp": "USE_LIGHT"}
+)
+
 MODE_TO_ENUM = {
     MODE_RX: DMXMode.DMX_MODE_RX,
     MODE_TX: DMXMode.DMX_MODE_TX,
@@ -51,6 +55,7 @@ register_channel_sensor = cg.slot_list(
     "register_channel_sensor",
     DOMAIN,
 )
+
 register_dynamic_channel_sensor = cg.slot_list(
     "DMX_DYNAMIC_SENSOR_COUNT",
     "register_dynamic_channel_sensor",

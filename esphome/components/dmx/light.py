@@ -80,9 +80,12 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config):
     var = await light.new_light(config)
-
     parent = await cg.get_variable(config[CONF_DMX_ID])
 
     cg.add(var.set_parent(parent))
     cg.add(var.set_first_channel(config[CONF_FIRST_CHANNEL]))
     cg.add(var.set_light_type(TYPE_TO_ENUM[config[CONF_TYPE]]))
+
+    cg.add_global(
+        cg.RawExpression('#include "esphome/components/dmx/dmx_light.h"')
+    )

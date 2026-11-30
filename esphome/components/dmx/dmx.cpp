@@ -2,8 +2,7 @@
 #include "dmx.h"
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
-#include <utility>
-#include <cstdio>
+#include <cmath>
 
 #ifdef USE_ESP32
 #include "driver/uart.h"
@@ -19,6 +18,12 @@ void DMXComponent::setup() {
   this->rx_data_[0] = 0;
   this->tx_data_[0] = 0;
 
+  if (this->uart_num_ < 0 || this->uart_num_ >= UART_NUM_MAX) {
+    ESP_LOGE(TAG, "Invalid UART number %d; available UARTs are 0-%d", this->uart_num_, UART_NUM_MAX - 1);
+    this->mark_failed();
+    return;
+  }
+
 #ifdef USE_ESP32
   if (uart_is_driver_installed(static_cast<uart_port_t>(this->uart_num_))) {
     ESP_LOGE(TAG, "UART%d is already in use. Check logger and UART configuration.", this->uart_num_);
@@ -28,12 +33,6 @@ void DMXComponent::setup() {
 #endif
 
   dmx_config_t config = DMX_CONFIG_DEFAULT;
-
-  if (this->uart_num_ < 0 || this->uart_num_ >= UART_NUM_MAX) {
-    ESP_LOGE(TAG, "Invalid UART number %d; available UARTs are 0-%d", this->uart_num_, UART_NUM_MAX - 1);
-    this->mark_failed();
-    return;
-  }
 
   if (!dmx_driver_install(this->dmx_port_, &config, nullptr, 0)) {
     ESP_LOGE(TAG, "Failed to install DMX driver on UART%d", this->uart_num_);
@@ -58,7 +57,6 @@ void DMXComponent::setup() {
 
   // Automatically enable DMX transmission in TX mode.
   if (this->mode_ == DMXMode::DMX_MODE_TX) {
-    this->enable_tx();
     ESP_LOGI(TAG, "DMX transmitter enabled");
   }
 }
@@ -66,7 +64,7 @@ void DMXComponent::setup() {
 void DMXComponent::loop() {
   const uint32_t now = App.get_loop_component_start_time();
 
-  // RX mode: receive DMX
+  // RX mode: receive DMX.
   if (this->mode_ == DMXMode::DMX_MODE_RX) {
     dmx_packet_t packet{};
 
@@ -79,7 +77,8 @@ void DMXComponent::loop() {
       }
 
       // Handle normal DMX packets, including shorter-than-expected frames.
-      if ((packet.err == DMX_OK || packet.err == DMX_ERR_NOT_ENOUGH_SLOTS) && !packet.is_rdm && packet.sc == 0x00) {
+      if ((packet.err == DMX_OK || packet.err == DMX_ERR_NOT_ENOUGH_SLOTS) && !packet.is_rdm &&
+          packet.sc == 0x00) {
         const size_t packet_size = packet.size;
 
         if (packet_size == 0 || packet_size > DMX_PACKET_SIZE) {
@@ -90,31 +89,37 @@ void DMXComponent::loop() {
           if (bytes_read == packet_size) {
             this->last_rx_ms_ = now;
             this->rx_timeout_triggered_ = false;
+
+#ifdef USE_SENSOR
             this->publish_inputs_(packet_size);
+#endif
           } else {
-            ESP_LOGW(TAG, "Incomplete DMX read: expected %u bytes, received %u", static_cast<unsigned>(packet_size),
-                     static_cast<unsigned>(bytes_read));
+            ESP_LOGW(TAG, "Incomplete DMX read: expected %u bytes, received %u",
+                     static_cast<unsigned>(packet_size), static_cast<unsigned>(bytes_read));
           }
         }
       } else if (packet.err != DMX_OK && packet.err != DMX_ERR_NOT_ENOUGH_SLOTS) {
         ESP_LOGW(TAG, "DMX error: %d", packet.err);
       }
     }
+
     if (!this->rx_timeout_triggered_ && now - this->last_rx_ms_ >= this->timeout_ms_) {
       this->publish_timeout_();
       this->rx_timeout_triggered_ = true;
     }
+
     return;
   }
 
   // TX mode: ESPHome is the DMX controller.
-  if (this->mode_ == DMXMode::DMX_MODE_TX && this->tx_enabled_) {
+  if (this->mode_ == DMXMode::DMX_MODE_TX) {
     if (now - this->last_tx_ms_ >= this->tx_interval_ms_) {
       this->send_universe_();
     }
   }
 }
 
+#ifdef USE_SENSOR
 void DMXComponent::publish_inputs_(size_t received_size) {
   // Fixed RX channels.
   for (auto &cs : this->static_sensors_) {
@@ -127,10 +132,10 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     }
 
     const float value = static_cast<float>(this->rx_data_[cs.channel]);
-
     cs.sensor->publish_state(value);
   }
 
+#ifdef USE_NUMBER
   // Dynamic RX channels.
   for (auto &ds : this->dynamic_sensors_) {
     if (ds.channel_number == nullptr || !ds.channel_number->has_state()) {
@@ -154,19 +159,24 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     }
 
     const float value = static_cast<float>(this->rx_data_[channel]);
-
     ds.sensor->publish_state(value);
   }
+#endif  // USE_NUMBER
 }
+#endif  // USE_SENSOR
 
 void DMXComponent::publish_timeout_() {
+#ifdef USE_SENSOR
   for (auto &cs : this->static_sensors_) {
     cs.sensor->publish_state(-1);
   }
 
+#ifdef USE_NUMBER
   for (auto &ds : this->dynamic_sensors_) {
     ds.sensor->publish_state(-1);
   }
+#endif
+#endif
 
   ESP_LOGW(TAG, "DMX input timeout");
 }
@@ -192,7 +202,6 @@ void DMXComponent::send_universe_() {
     return;
   }
 
-  this->tx_dirty_ = false;
   this->last_tx_ms_ = App.get_loop_component_start_time();
 }
 
@@ -224,20 +233,9 @@ void DMXComponent::set_slots(uint16_t first_channel, const uint8_t *values, size
   if (count > (513U - static_cast<size_t>(first_channel))) {
     return;
   }
-
-  bool changed = false;
-
   for (size_t i = 0; i < count; i++) {
     const size_t index = static_cast<size_t>(first_channel) + i;
-
-    if (this->tx_data_[index] != values[i]) {
-      this->tx_data_[index] = values[i];
-      changed = true;
-    }
-  }
-
-  if (changed) {
-    this->tx_dirty_ = true;
+    this->tx_data_[index] = values[i];
   }
 }
 
@@ -253,74 +251,6 @@ void DMXComponent::dump_config() {
   }
 
   ESP_LOGCONFIG(TAG, "  TX interval: %u ms", static_cast<unsigned>(this->tx_interval_ms_));
-}
-
-light::LightTraits DMXLightOutput::get_traits() {
-  auto traits = light::LightTraits();
-
-  switch (this->light_type_) {
-    case DMXLightType::DMX_LIGHT_TYPE_DIMMER:
-      traits.set_supported_color_modes({light::ColorMode::BRIGHTNESS});
-      break;
-
-    case DMXLightType::DMX_LIGHT_TYPE_RGB:
-      traits.set_supported_color_modes({light::ColorMode::RGB});
-      break;
-
-    case DMXLightType::DMX_LIGHT_TYPE_RGBW:
-      traits.set_supported_color_modes({light::ColorMode::RGB_WHITE});
-      break;
-  }
-
-  return traits;
-}
-
-void DMXLightOutput::write_state(light::LightState *state) {
-  if (this->parent_ == nullptr || state == nullptr) {
-    return;
-  }
-
-  uint8_t values[4]{};
-  size_t count = 0;
-
-  switch (this->light_type_) {
-    case DMXLightType::DMX_LIGHT_TYPE_DIMMER: {
-      float brightness;
-      state->current_values_as_brightness(&brightness);
-
-      values[0] = static_cast<uint8_t>(std::lroundf(brightness * 255.0f));
-
-      count = 1;
-      break;
-    }
-
-    case DMXLightType::DMX_LIGHT_TYPE_RGB: {
-      float red, green, blue;
-      state->current_values_as_rgb(&red, &green, &blue);
-
-      values[0] = static_cast<uint8_t>(std::lroundf(red * 255.0f));
-      values[1] = static_cast<uint8_t>(std::lroundf(green * 255.0f));
-      values[2] = static_cast<uint8_t>(std::lroundf(blue * 255.0f));
-
-      count = 3;
-      break;
-    }
-
-    case DMXLightType::DMX_LIGHT_TYPE_RGBW: {
-      float red, green, blue, white;
-      state->current_values_as_rgbw(&red, &green, &blue, &white);
-
-      values[0] = static_cast<uint8_t>(std::lroundf(red * 255.0f));
-      values[1] = static_cast<uint8_t>(std::lroundf(green * 255.0f));
-      values[2] = static_cast<uint8_t>(std::lroundf(blue * 255.0f));
-      values[3] = static_cast<uint8_t>(std::lroundf(white * 255.0f));
-
-      count = 4;
-      break;
-    }
-  }
-
-  this->parent_->set_slots(this->first_channel_, values, count);
 }
 
 }  // namespace esphome::dmx
