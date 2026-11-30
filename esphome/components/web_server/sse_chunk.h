@@ -26,6 +26,9 @@ constexpr size_t SSE_SEP_LEN = 8;
 // End of the last data line, the blank line ending the event, and the chunk terminator
 extern const char SSE_SUFFIX[];
 constexpr size_t SSE_SUFFIX_LEN = 6;
+// What build_chunk_prefix() writes after the chunk header for a state event
+extern const char SSE_STATE_FIELDS[];
+constexpr size_t SSE_STATE_FIELDS_LEN = 20;
 
 // Status, Content-Type and headers of the /events response head
 // In flash on ESP8266; the stream helpers read them with the _P functions

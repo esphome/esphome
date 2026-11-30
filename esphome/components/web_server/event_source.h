@@ -70,9 +70,12 @@ class AsyncEventSourceResponse : public web_server_base::AsyncStreamResponse {
   bool idle_() const {
     return !this->is_closing() && !this->sending_ && this->tail_len_ == 0 && this->deferred_queue_.empty();
   }
-  // Send a state event another session built; a null json means none was built. False when the caller has to
-  // queue it; a session that does not want state events or is closing never needs that.
-  bool try_send_state_(const char *json, size_t json_len);
+  // Send a framed state event another session built; a null chunk means none was built. False when the caller has
+  // to queue it; a session that does not want state events or is closing never needs that.
+  bool try_send_state_(const uint8_t *chunk, size_t len);
+  // Send a framed chunk with nothing pending and outside a send (write() refuses a closed session); the rest goes
+  // to tail_ when the socket takes only part of it
+  bool write_chunk_(const uint8_t *chunk, size_t len);
   // Push the tail, then send queued events while the socket takes them
   void process_deferred_queue_();
   // Not re-entered from a log line and the session is alive after pushing the tail
@@ -84,21 +87,37 @@ class AsyncEventSourceResponse : public web_server_base::AsyncStreamResponse {
   // Keep the whole chunk in tail_ and continue from sent; false when the tail cannot be allocated.
   bool stash_chunk_(const char *prefix, size_t prefix_len, const char *message, size_t message_len, size_t total,
                     size_t sent);
+  // After write(): true once the whole chunk is out or the rest is kept in tail_
+  bool finish_write_(ssize_t sent, const char *prefix, size_t prefix_len, const char *message, size_t message_len,
+                     size_t total);
   // Queue a whole chunk behind the unsent part of the tail; false when it does not fit TAIL_QUEUE_SIZE or OOM
   bool append_chunk_(const char *prefix, size_t prefix_len, const char *message, size_t message_len, size_t total);
   // Send a state event to a session that can take it now, and the same bytes to others and every session after
   // it; each session that cannot take it queues it. JSON too large for the stack buffer is serialized into tail_
   // instead. False when this session did not send it.
   bool send_json_(void *source, message_generator_t *generator, AsyncEventSourceResponse *others = nullptr);
+  enum class StateSendResult : uint8_t {
+    STATE_SEND_RESULT_SENT,
+    STATE_SEND_RESULT_NOT_SENT,
+    // In tail_ or not built for lack of memory: the caller sends or queues it once the stack buffer is gone
+    STATE_SEND_RESULT_PENDING,
+  };
+  // Holds the stack buffer: builds the event and sends one that fits it
+  StateSendResult __attribute__((noinline)) send_json_from_stack_(void *source, message_generator_t *generator,
+                                                                  AsyncEventSourceResponse *others);
+  // Send a framed state event to others and then this session; a null chunk queues it everywhere. False when this
+  // session did not send it.
+  bool send_chunk_(const uint8_t *chunk, size_t len, void *source, message_generator_t *generator,
+                   AsyncEventSourceResponse *others);
   enum class JsonPrepareResult : uint8_t {
     JSON_PREPARE_RESULT_BUFFER,
     JSON_PREPARE_RESULT_TAIL,
     JSON_PREPARE_RESULT_NO_MEMORY,
     JSON_PREPARE_RESULT_TOO_LARGE,
   };
-  // Keep the arena out of the caller's frame so it is gone before the state send.
-  // size_out: BUFFER = JSON length, NO_MEMORY = requested tail capacity, TOO_LARGE = available JSON room,
-  // TAIL = JSON length (the document sits right before SSE_SUFFIX at the end of tail_).
+  // Keep the arena out of the caller's frame so it is gone before the state send. The event is framed as a whole
+  // chunk in buffer (STATE_BUF_SIZE) or, when the JSON does not fit, in tail_.
+  // size_out: BUFFER and TAIL = chunk length, NO_MEMORY = requested tail capacity, TOO_LARGE = available JSON room.
   JsonPrepareResult __attribute__((noinline)) prepare_json_(void *source, message_generator_t *generator, char *buffer,
                                                             size_t *size_out);
   // Warn once per stall, and close the session once the stall timeout passes with no memory for the tail
@@ -141,6 +160,9 @@ class AsyncEventSourceResponse : public web_server_base::AsyncStreamResponse {
   static constexpr size_t MAX_SEND_IOV = 1 + 2 * MAX_SEND_LINES;
   // Chunk header, retry/id/event lines and the first "data: "
   static constexpr size_t PREFIX_BUF_SIZE = 128;
+  // A state event's chunk header and fields, and the stack buffer that frames JSON_BUF_SIZE bytes of it
+  static constexpr size_t STATE_PREFIX_LEN = CHUNK_HDR_LEN + SSE_STATE_FIELDS_LEN;
+  static constexpr size_t STATE_BUF_SIZE = STATE_PREFIX_LEN + JSON_BUF_SIZE + SSE_SUFFIX_LEN;
   // Same ceiling JsonBuilder::serialize() applies (max_heap_size in json_util.cpp); a larger
   // document is dropped before anything is on the wire
   static constexpr size_t JSON_MAX_SIZE = 5120;

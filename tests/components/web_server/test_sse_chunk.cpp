@@ -154,6 +154,20 @@ TEST(SseChunk, CopyChunkMatchesBuiltChunk) {
   EXPECT_EQ(as_string(buf, want.size()), want);
 }
 
+// prepare_json_() frames a state event with SSE_STATE_FIELDS; write_chunk_() stashes it as one prefix
+TEST(SseChunk, StateFramingMatchesBuiltChunk) {
+  const char json[] = R"({"id":"sensor-x","state":"1"})";
+  const std::string want = build_chunk(json, sizeof(json) - 1, "state", 0, 0);
+  char prefix[128];
+  ASSERT_EQ(build_chunk_prefix(prefix, sizeof(prefix), "state", 0, 0, true), CHUNK_HDR_LEN + SSE_STATE_FIELDS_LEN);
+  EXPECT_EQ(std::string(prefix + CHUNK_HDR_LEN, SSE_STATE_FIELDS_LEN),
+            std::string(SSE_STATE_FIELDS, SSE_STATE_FIELDS_LEN));
+  uint8_t buf[128];
+  const size_t body = want.size() - SSE_SUFFIX_LEN;
+  EXPECT_EQ(copy_chunk(buf, want.data(), body, want.data(), 0), want.size());
+  EXPECT_EQ(as_string(buf, want.size()), want);
+}
+
 TEST(SseChunk, QueueIntoEmptyBuffer) {
   const std::string want = build_chunk("a\nb", 3, "log", 0, 0);
   uint8_t buf[128];

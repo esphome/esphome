@@ -185,10 +185,34 @@ void AsyncEventSourceResponse::deq_push_back_with_dedup_(void *source, message_g
   this->deferred_queue_.push_back(item);
 }
 
-bool AsyncEventSourceResponse::try_send_state_(const char *json, size_t json_len) {
+bool AsyncEventSourceResponse::try_send_state_(const uint8_t *chunk, size_t len) {
   // A send error closes the session and clears the queue; nothing is queued after that
-  return !this->wants_state_() ||
-         (json != nullptr && this->idle_() && this->try_send_nodefer(json, json_len, "state")) || this->is_closing();
+  return !this->wants_state_() || (chunk != nullptr && this->idle_() && this->write_chunk_(chunk, len)) ||
+         this->is_closing();
+}
+
+bool AsyncEventSourceResponse::write_chunk_(const uint8_t *chunk, size_t len) {
+  SendGuard guard{*this};
+  web_server_base::StreamIovec iov{const_cast<uint8_t *>(chunk), len};
+  const ssize_t sent = this->write(&iov, 1);
+  // Kept as everything but the suffix and an empty (non-null) message; copy_chunk() adds the suffix back
+  const char *text = reinterpret_cast<const char *>(chunk);
+  return this->finish_write_(sent, text, len - SSE_SUFFIX_LEN, text, 0, len);
+}
+
+bool AsyncEventSourceResponse::finish_write_(ssize_t sent, const char *prefix, size_t prefix_len, const char *message,
+                                             size_t message_len, size_t total) {
+  if (sent < 0) {
+    return false;
+  }
+  if (sent > 0) {
+    this->no_memory_logged_ = false;
+  }
+  if (static_cast<size_t>(sent) == total) {
+    return true;
+  }
+  // The caller's buffers do not outlive this call, so keep the chunk and continue from loop()
+  return this->stash_chunk_(prefix, prefix_len, message, message_len, total, sent);
 }
 
 void AsyncEventSourceResponse::process_deferred_queue_() {
@@ -331,42 +355,41 @@ AsyncEventSourceResponse::JsonPrepareResult AsyncEventSourceResponse::prepare_js
   json::JsonBuilder builder;
 #endif
   generator(this->web_server_, source, builder);
-  *size_out = builder.serialize_to(buffer, JSON_BUF_SIZE);
-  if (*size_out < JSON_BUF_SIZE) {
+  // The same bytes try_send_nodefer() sends for a one line "state" event, framed around the JSON in place
+  char *dst = buffer;
+  size_t json_len = builder.serialize_to(dst + STATE_PREFIX_LEN, JSON_BUF_SIZE);
+  if (json_len >= JSON_BUF_SIZE) {
+    // Nothing reaches the wire until the complete document and its framing are owned by the caller.
+    size_t cap = std::max<size_t>(JSON_BUF_SIZE * 2, this->tail_cap_);
+    for (;;) {
+      if (!this->reserve_tail_(cap)) {
+        *size_out = cap;
+        return JsonPrepareResult::JSON_PREPARE_RESULT_NO_MEMORY;
+      }
+      const size_t room = cap - STATE_PREFIX_LEN - SSE_SUFFIX_LEN;
+      dst = reinterpret_cast<char *>(this->tail_.get());
+      json_len = builder.serialize_to(dst + STATE_PREFIX_LEN, room);
+      if (json_len < room) {
+        break;
+      }
+      if (cap >= TAIL_MAX_SIZE) {
+        *size_out = room;
+        return JsonPrepareResult::JSON_PREPARE_RESULT_TOO_LARGE;
+      }
+      cap = std::min<size_t>(cap * 2, TAIL_MAX_SIZE);
+    }
+  }
+
+  const size_t total = STATE_PREFIX_LEN + json_len + SSE_SUFFIX_LEN;
+  write_chunk_header(dst, total - CHUNK_HDR_LEN - CHUNK_END_LEN);
+  progmem_memcpy(dst + CHUNK_HDR_LEN, SSE_STATE_FIELDS, SSE_STATE_FIELDS_LEN);
+  progmem_memcpy(dst + STATE_PREFIX_LEN + json_len, SSE_SUFFIX, SSE_SUFFIX_LEN);
+  *size_out = total;
+  if (dst == buffer) {
     return JsonPrepareResult::JSON_PREPARE_RESULT_BUFFER;
   }
-
-  char prefix[PREFIX_BUF_SIZE];
-  const size_t prefix_len = build_chunk_prefix(prefix, sizeof(prefix), "state", 0, 0, true);
-
-  // Nothing reaches the wire until the complete document and its framing are owned by the caller.
-  size_t json_len = 0;
-  size_t cap = std::max<size_t>(JSON_BUF_SIZE * 2, this->tail_cap_);
-  for (;;) {
-    if (!this->reserve_tail_(cap)) {
-      *size_out = cap;
-      return JsonPrepareResult::JSON_PREPARE_RESULT_NO_MEMORY;
-    }
-    const size_t room = cap - prefix_len - SSE_SUFFIX_LEN;
-    json_len = builder.serialize_to(reinterpret_cast<char *>(this->tail_.get()) + prefix_len, room);
-    if (json_len < room) {
-      break;
-    }
-    if (cap >= TAIL_MAX_SIZE) {
-      *size_out = room;
-      return JsonPrepareResult::JSON_PREPARE_RESULT_TOO_LARGE;
-    }
-    cap = std::min<size_t>(cap * 2, TAIL_MAX_SIZE);
-  }
-
-  const size_t total = prefix_len + json_len + SSE_SUFFIX_LEN;
-  write_chunk_header(prefix, total - CHUNK_HDR_LEN - CHUNK_END_LEN);
-  uint8_t *dst = this->tail_.get();
-  std::memcpy(dst, prefix, prefix_len);
-  progmem_memcpy(dst + prefix_len + json_len, SSE_SUFFIX, SSE_SUFFIX_LEN);
   this->tail_len_ = total;
   this->tail_sent_ = 0;
-  *size_out = json_len;
   return JsonPrepareResult::JSON_PREPARE_RESULT_TAIL;
 }
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 14 && defined(__OPTIMIZE_SIZE__)
@@ -375,21 +398,30 @@ AsyncEventSourceResponse::JsonPrepareResult AsyncEventSourceResponse::prepare_js
 
 bool AsyncEventSourceResponse::send_json_(void *source, message_generator_t *generator,
                                           AsyncEventSourceResponse *others) {
-  char buffer[JSON_BUF_SIZE];
+  const auto result = this->send_json_from_stack_(source, generator, others);
+  if (result != StateSendResult::STATE_SEND_RESULT_PENDING) {
+    return result == StateSendResult::STATE_SEND_RESULT_SENT;
+  }
+  // Framed in tail_, or not built for lack of memory; the stack buffer is gone before anything is sent
+  const uint8_t *chunk = this->tail_len_ != 0 ? this->tail_.get() : nullptr;
+  return this->send_chunk_(chunk, this->tail_len_, source, generator, others);
+}
+
+AsyncEventSourceResponse::StateSendResult AsyncEventSourceResponse::send_json_from_stack_(
+    void *source, message_generator_t *generator, AsyncEventSourceResponse *others) {
+  char buffer[STATE_BUF_SIZE];
   size_t size;
-  const auto result = this->prepare_json_(source, generator, buffer, &size);
-  const char *json = buffer;
-  switch (result) {
+  switch (this->prepare_json_(source, generator, buffer, &size)) {
     case JsonPrepareResult::JSON_PREPARE_RESULT_BUFFER:
-      break;
+      return this->send_chunk_(reinterpret_cast<const uint8_t *>(buffer), size, source, generator, others)
+                 ? StateSendResult::STATE_SEND_RESULT_SENT
+                 : StateSendResult::STATE_SEND_RESULT_NOT_SENT;
     case JsonPrepareResult::JSON_PREPARE_RESULT_TAIL:
-      json = reinterpret_cast<const char *>(this->tail_.get()) + this->tail_len_ - SSE_SUFFIX_LEN - size;
       break;
     case JsonPrepareResult::JSON_PREPARE_RESULT_NO_MEMORY: {
       // Every session queues it and builds it again later
       SendGuard guard{*this};
       this->tail_alloc_failed_(size);
-      json = nullptr;
       break;
     }
     case JsonPrepareResult::JSON_PREPARE_RESULT_TOO_LARGE: {
@@ -400,22 +432,32 @@ bool AsyncEventSourceResponse::send_json_(void *source, message_generator_t *gen
       this->tail_cap_ = 0;
       this->stall_.clear();
       this->no_memory_logged_ = false;
-      return true;
+      return StateSendResult::STATE_SEND_RESULT_SENT;
     }
   }
+  return StateSendResult::STATE_SEND_RESULT_PENDING;
+}
+
+bool AsyncEventSourceResponse::send_chunk_(const uint8_t *chunk, size_t len, void *source,
+                                           message_generator_t *generator, AsyncEventSourceResponse *others) {
   if (others != nullptr) {
     // This session goes last: a log line from these sends must not reach its tail while the others read the
     // document from it
     SendGuard guard{*this};
     for (auto *ses = others; ses != nullptr; ses = ses->next_) {
-      if (!ses->try_send_state_(json, size)) {
+      if (!ses->try_send_state_(chunk, len)) {
         ses->deq_push_back_with_dedup_(source, generator);
       }
     }
   }
-  const bool sent = json == buffer ? this->try_send_nodefer(buffer, size, "state") : json != nullptr;
-  if (sent && json != buffer) {
+  bool sent = false;
+  if (chunk == nullptr) {
+    // Not built; queued below
+  } else if (chunk == this->tail_.get()) {
     this->drain_tail_();
+    sent = true;
+  } else {
+    sent = this->write_chunk_(chunk, len);
   }
   // Called from the queue, this finds the event already there
   if (!sent && !this->is_closing()) {
@@ -494,17 +536,7 @@ bool AsyncEventSourceResponse::try_send_nodefer(const char *message, size_t mess
   }
   // A message with more lines than the list holds skips straight to the tail
   const ssize_t sent = g.fits ? this->write(g.iov, g.iovcnt) : 0;
-  if (sent < 0) {
-    return false;
-  }
-  if (sent > 0) {
-    this->no_memory_logged_ = false;
-  }
-  if (static_cast<size_t>(sent) == g.total) {
-    return true;
-  }
-  // The caller's buffers do not outlive this call, so keep the chunk and continue from loop()
-  return this->stash_chunk_(prefix, prefix_len, message, message_len, g.total, sent);
+  return this->finish_write_(sent, prefix, prefix_len, message, message_len, g.total);
 }
 
 void AsyncEventSourceResponse::deferrable_send_state(void *source, message_generator_t *message_generator) {
