@@ -56,7 +56,7 @@ from esphome.const import (  # noqa: F401
 )
 from esphome.core import CORE, ID, CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.core.entity_helpers import WEBSERVER_SORTING_SCHEMA  # noqa: F401
-from esphome.cpp_generator import MockObj, UnaryOpExpression, static_pointer_address
+from esphome.cpp_generator import MockObj, UnaryOpExpression
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -332,10 +332,7 @@ async def add_entity_config(entity: MockObj, config: ConfigType) -> None:
             f"{entity} was sorted after the web_server sorting tables were emitted; "
             "do it from to_code, not a FINAL job"
         )
-    if (address := static_pointer_address(entity)) is None:
-        raise EsphomeError(
-            f"{entity} must be created with cg.new_Pvariable to be sorted in web_server"
-        )
+    address = cg.require_static_address(entity, "to be sorted in web_server")
     data.sorting_entities.append(
         SortingEntry(
             cg.RawExpression(address),
@@ -353,13 +350,7 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
     if not sorting_groups and not data.sorting_entities:
         return
     cg.add_define("USE_WEBSERVER_SORTING")
-    # After the user includes, so the tables follow the shared PROGMEM strings they point to
-    options = {
-        "reason": "entities cannot be added at run time",
-        "std_array": True,
-        "constinit": True,
-        "after_includes": True,
-    }
+    reason = "entities cannot be added at run time"
     groups = cg.extern_progmem_table(
         "web_server::SORTING_GROUPS",
         [
@@ -372,7 +363,8 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
             for group in sorting_groups
         ],
         count_define="WEBSERVER_SORTING_GROUP_COUNT",
-        **options,
+        reason=reason,
+        std_array=True,
     )
     group_index = {group[CONF_ID]: i for i, group in enumerate(sorting_groups)}
     cg.extern_progmem_table(
@@ -389,7 +381,8 @@ async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
             for entry in data.sorting_entities
         ],
         count_define="WEBSERVER_SORTING_ENTITY_COUNT",
-        **options,
+        reason=reason,
+        std_array=True,
     )
 
 
