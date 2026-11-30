@@ -20,6 +20,9 @@
 #ifndef USE_TFLITE_MICRO_HELPER
 #define USE_TFLITE_MICRO_HELPER
 #endif
+#ifndef USE_TFLITE_MODEL_DEBUG
+#define USE_TFLITE_MODEL_DEBUG
+#endif
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise the ESP-only runtime with the host doubles.
 #include "esphome/components/tflite_micro_runtime/tflite_micro_runtime.cpp"
 
@@ -181,6 +184,35 @@ TEST_F(ResultLifecycleTest, AnInvocationHoldsTheSharedLockAndRefusesANestedOne) 
   EXPECT_EQ(engine.invocations, 1u);
   EXPECT_FALSE(tflite_invoke_lock::InvokeLock::held_by_current_task());
   EXPECT_EQ(other.invoke(), kTfLiteOk);
+}
+
+TEST_F(ResultLifecycleTest, ARawRunStoresItsResultWithoutASubscriber) {
+  ASSERT_TRUE(this->run());
+  EXPECT_TRUE(this->helper.get_last_result().valid);
+  EXPECT_EQ(this->helper.get_last_result().value, 1.0f);
+}
+
+TEST_F(ResultLifecycleTest, AComponentThatFailedToBootRefusesNotifiedRuns) {
+  TFLiteMicroHelper failed;
+  ASSERT_TRUE(failed.set_model(MODEL_DATA, sizeof(MODEL_DATA), 0));
+  engine.load_succeeds = false;
+  failed.setup();
+  ASSERT_TRUE(failed.is_failed());
+  engine.load_succeeds = true;
+  ASSERT_TRUE(failed.load_model());
+  EXPECT_TRUE(failed.run(this->input, sizeof(this->input)));  // nothing to deliver
+  failed.add_on_result_callback([]() {});
+  EXPECT_FALSE(failed.run(this->input, sizeof(this->input)));
+  EXPECT_FALSE(failed.run_inference(this->input, sizeof(this->input)).has_value());
+  EXPECT_TRUE(failed.unload_model());
+}
+
+TEST_F(ResultLifecycleTest, AParameterSweepHoldsTheSharedLock) {
+  bool held = false;
+  engine.during_invoke = [&held]() { held = tflite_invoke_lock::InvokeLock::held_by_current_task(); };
+  this->helper.debug_test_parameters({});
+  EXPECT_TRUE(held);
+  EXPECT_FALSE(tflite_invoke_lock::InvokeLock::held_by_current_task());
 }
 
 TEST_F(ResultLifecycleTest, ADecoderRunDropsTheResultOfAnEarlierRun) {

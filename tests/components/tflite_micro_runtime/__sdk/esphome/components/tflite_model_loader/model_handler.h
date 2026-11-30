@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 #include "esphome/components/tflite_model_loader/engine.h"
 #include "esphome/components/tflite_output_processor/output_processor.h"
 #include "tensorflow/lite/c/common.h"
@@ -36,6 +37,10 @@ class ModelHandler {
     return tflite_runtime_testing::engine.load_succeeds;
   }
   void unload() { ++tflite_runtime_testing::engine.unloads; }
+  void debug_test_parameters(const std::vector<std::vector<uint8_t>> &) {
+    if (tflite_runtime_testing::engine.during_invoke)
+      tflite_runtime_testing::engine.during_invoke();
+  }
   TfLiteStatus invoke() {
     auto &engine = tflite_runtime_testing::engine;
     this->output_value_ = static_cast<float>(++engine.invocations);

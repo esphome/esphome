@@ -262,6 +262,11 @@ bool TFLiteMicroHelper::validate_input_tensor_(const uint8_t *src_data, size_t s
 bool TFLiteMicroHelper::reserve_result_locked_() {
   if (this->result_callback_.empty())
     return true;  // no subscriber, so there is no notification to protect
+  // A failed component keeps no loop, so a result from another task would stay reserved for good.
+  if (this->is_failed()) {
+    ESP_LOGW(TAG, "The component failed during setup, so on_result cannot be delivered");
+    return false;
+  }
   if (this->dispatching_.load(std::memory_order_acquire)) {
     ESP_LOGD(TAG, "A result callback is running; start the next inference after it returns");
     return false;
@@ -423,8 +428,10 @@ bool TFLiteMicroHelper::run_locked_(const uint8_t *src_data, size_t src_size) {
     TfLiteTensor *inputs[MAX_INPUTS];
     for (size_t i = 0; i < input_count; i++)
       inputs[i] = this->model_handler_.input(i);
-    if (!this->input_pipeline_->fill_all(inputs, input_count, src_data, src_size))
+    if (!this->input_pipeline_->fill_all(inputs, input_count, src_data, src_size)) {
+      ESP_LOGE(TAG, "The input pipeline could not fill the model inputs");
       return false;
+    }
   } else {
     if (!this->fill_raw_input_locked_(src_data, src_size))
       return false;
@@ -440,16 +447,14 @@ bool TFLiteMicroHelper::run_locked_(const uint8_t *src_data, size_t src_size) {
   // A raw model has no decoder, so store the processed result for get_last_result().
   // A successful invocation is still notified when its output has no
   // classification mapping; the stored result is then marked invalid.
-  if (!this->result_callback_.empty()) {
-    TfLiteTensor *output = this->model_handler_.output_tensor();
-    if (output == nullptr) {
-      ESP_LOGW(TAG, "No output tensor; get_last_result() is invalid for this run");
-    } else if (has_classification_mapping(output)) {
-      this->last_result_ = this->model_handler_.process_output(output);
-    } else {
-      // The processor would log an error on every run for a type it cannot classify.
-      ESP_LOGV(TAG, "The output type has no classification mapping; get_last_result() is invalid");
-    }
+  TfLiteTensor *output = this->model_handler_.output_tensor();
+  if (output == nullptr) {
+    ESP_LOGW(TAG, "No output tensor; get_last_result() is invalid for this run");
+  } else if (has_classification_mapping(output)) {
+    this->last_result_ = this->model_handler_.process_output(output);
+  } else {
+    // The processor would log an error on every run for a type it cannot classify.
+    ESP_LOGV(TAG, "The output type has no classification mapping; get_last_result() is invalid");
   }
   return true;
 }
@@ -694,6 +699,12 @@ void TFLiteMicroHelper::debug_test_parameters(const std::vector<std::vector<uint
   // result or a running callback reads the tensors it would overwrite.
   if (this->result_blocks_inference_locked_()) {
     ESP_LOGW(TAG, "A result callback is pending; skipping the parameter sweep");
+    return;
+  }
+  // Held for the whole sweep, so other models wait until it ends.
+  InvokeLock invoke_lock;
+  if (!invoke_lock.acquired()) {
+    ESP_LOGE(TAG, "Cannot sweep the parameters while this task is invoking a model");
     return;
   }
   this->model_handler_.debug_test_parameters(zone_data);
