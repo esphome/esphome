@@ -54,30 +54,47 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-// Nybble tables for CRC16: the low half of each entry is indexed by the low nybble, the high half by the high
-// nybble. 32-bit entries, as only 32-bit loads from flash are safe on ESP8266.
-static constexpr uint32_t CRC16_A001_LE_LUT[16] PROGMEM = {
-    0x00000000, 0xcc01c0c1, 0xd801c181, 0x14000140, 0xf001c301, 0x3c0003c0, 0x28000280, 0xe401c241,
-    0xa001c601, 0x6c0006c0, 0x78000780, 0xb401c741, 0x50000500, 0x9c01c5c1, 0x8801c481, 0x44000440,
+// Nybble tables for CRC16, one per nybble of the input byte. Each entry is a whole 32-bit word and the loops use
+// every bit of it: GCC would turn a half-word use into a 16-bit load, which faults on ESP8266 flash.
+static constexpr uint32_t CRC16_A001_LE_LO[16] PROGMEM = {
+    0x00000000, 0x0000c0c1, 0x0000c181, 0x00000140, 0x0000c301, 0x000003c0, 0x00000280, 0x0000c241,
+    0x0000c601, 0x000006c0, 0x00000780, 0x0000c741, 0x00000500, 0x0000c5c1, 0x0000c481, 0x00000440,
+};
+static constexpr uint32_t CRC16_A001_LE_HI[16] PROGMEM = {
+    0x00000000, 0x0000cc01, 0x0000d801, 0x00001400, 0x0000f001, 0x00003c00, 0x00002800, 0x0000e401,
+    0x0000a001, 0x00006c00, 0x00007800, 0x0000b401, 0x00005000, 0x00009c01, 0x00008801, 0x00004400,
 };
 
 #ifndef USE_ESP32
-static constexpr uint32_t CRC16_8408_LE_LUT[16] PROGMEM = {
-    0x00000000, 0x10811189, 0x21022312, 0x3183329b, 0x42044624, 0x528557ad, 0x63066536, 0x738774bf,
-    0x84088c48, 0x94899dc1, 0xa50aaf5a, 0xb58bbed3, 0xc60cca6c, 0xd68ddbe5, 0xe70ee97e, 0xf78ff8f7,
+static constexpr uint32_t CRC16_8408_LE_LO[16] PROGMEM = {
+    0x00000000, 0x00001189, 0x00002312, 0x0000329b, 0x00004624, 0x000057ad, 0x00006536, 0x000074bf,
+    0x00008c48, 0x00009dc1, 0x0000af5a, 0x0000bed3, 0x0000ca6c, 0x0000dbe5, 0x0000e97e, 0x0000f8f7,
+};
+static constexpr uint32_t CRC16_8408_LE_HI[16] PROGMEM = {
+    0x00000000, 0x00001081, 0x00002102, 0x00003183, 0x00004204, 0x00005285, 0x00006306, 0x00007387,
+    0x00008408, 0x00009489, 0x0000a50a, 0x0000b58b, 0x0000c60c, 0x0000d68d, 0x0000e70e, 0x0000f78f,
+};
+
+// Values in the high half, so the left shifts keep every bit of the word in play
+static constexpr uint32_t CRC16_1021_BE_LO[16] PROGMEM = {
+    0x00000000, 0x10210000, 0x20420000, 0x30630000, 0x40840000, 0x50a50000, 0x60c60000, 0x70e70000,
+    0x81080000, 0x91290000, 0xa14a0000, 0xb16b0000, 0xc18c0000, 0xd1ad0000, 0xe1ce0000, 0xf1ef0000,
+};
+static constexpr uint32_t CRC16_1021_BE_HI[16] PROGMEM = {
+    0x00000000, 0x12310000, 0x24620000, 0x36530000, 0x48c40000, 0x5af50000, 0x6ca60000, 0x7e970000,
+    0x91880000, 0x83b90000, 0xb5ea0000, 0xa7db0000, 0xd94c0000, 0xcb7d0000, 0xfd2e0000, 0xef1f0000,
 };
 #endif
 
-#ifndef USE_ESP32
-static constexpr uint32_t CRC16_1021_BE_LUT[16] PROGMEM = {
-    0x00000000, 0x12311021, 0x24622042, 0x36533063, 0x48c44084, 0x5af550a5, 0x6ca660c6, 0x7e9770e7,
-    0x91888108, 0x83b99129, 0xb5eaa14a, 0xa7dbb16b, 0xd94cc18c, 0xcb7dd1ad, 0xfd2ee1ce, 0xef1ff1ef,
-};
-#endif
-
-// Volatile forces one 32-bit load; otherwise GCC narrows `entry >> 16` to a 16-bit load, which faults on
-// ESP8266 flash.
-static inline uint32_t crc16_lut_entry(const volatile uint32_t *table, uint8_t index) { return table[index]; }
+static uint16_t crc16_le_nybbles(const uint8_t *data, uint16_t len, uint32_t crc, const uint32_t *lo,
+                                 const uint32_t *hi) {
+  const uint8_t *end = data + len;
+  while (data != end) {
+    uint32_t combo = (crc ^ *data++) & 0xFF;
+    crc = (crc >> 8) ^ lo[combo & 0x0F] ^ hi[combo >> 4];
+  }
+  return crc;
+}
 
 #if !defined(USE_ESP32) && !defined(USE_LIBRETINY)
 // Nybble-at-a-time CRC-32: 64 bytes of table instead of the usual 1 KiB, at
@@ -129,20 +146,12 @@ uint16_t crc16(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t reverse
   }
 #ifndef USE_ESP32
   if (reverse_poly == 0x8408) {
-    while (len--) {
-      uint8_t combo = crc ^ (uint8_t) *data++;
-      crc = (crc >> 8) ^ (crc16_lut_entry(CRC16_8408_LE_LUT, combo & 0x0F) & 0xFFFF) ^
-            (crc16_lut_entry(CRC16_8408_LE_LUT, combo >> 4) >> 16);
-    }
+    crc = crc16_le_nybbles(data, len, crc, CRC16_8408_LE_LO, CRC16_8408_LE_HI);
   } else
 #endif
   {
     if (reverse_poly == 0xa001) {
-      while (len--) {
-        uint8_t combo = crc ^ (uint8_t) *data++;
-        crc = (crc >> 8) ^ (crc16_lut_entry(CRC16_A001_LE_LUT, combo & 0x0F) & 0xFFFF) ^
-              (crc16_lut_entry(CRC16_A001_LE_LUT, combo >> 4) >> 16);
-      }
+      crc = crc16_le_nybbles(data, len, crc, CRC16_A001_LE_LO, CRC16_A001_LE_HI);
     } else {
       while (len--) {
         crc ^= *data++;
@@ -171,11 +180,15 @@ uint16_t crc16be(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t poly,
   }
 #ifndef USE_ESP32
   if (poly == 0x1021) {
-    while (len--) {
-      uint8_t combo = (crc >> 8) ^ *data++;
-      crc = (crc << 8) ^ (crc16_lut_entry(CRC16_1021_BE_LUT, combo & 0x0F) & 0xFFFF) ^
-            (crc16_lut_entry(CRC16_1021_BE_LUT, combo >> 4) >> 16);
+    const uint32_t *lo = CRC16_1021_BE_LO;
+    const uint32_t *hi = CRC16_1021_BE_HI;
+    uint32_t acc = uint32_t(crc) << 16;
+    const uint8_t *end = data + len;
+    while (data != end) {
+      uint32_t combo = ((acc >> 24) ^ *data++) & 0xFF;
+      acc = (acc << 8) ^ lo[combo & 0x0F] ^ hi[combo >> 4];
     }
+    crc = acc >> 16;
   } else
 #endif
   {

@@ -183,6 +183,22 @@ TEST(HelpersTest, Crc16TablesMatchBitwise) {
   }
 }
 
+TEST(HelpersTest, Crc16TablesMatchBitwiseRefinRefout) {
+  static constexpr uint8_t DATA[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+  for (bool refin : {false, true}) {
+    for (bool refout : {false, true}) {
+      const uint16_t in = refin ? 0x1234 ^ 0xffff : 0x1234;
+      const uint16_t out = refout ? 0xffff : 0;
+      EXPECT_EQ(crc16(DATA, sizeof(DATA), 0x1234, 0xa001, refin, refout),
+                crc16_le_bitwise(DATA, sizeof(DATA), in, 0xa001) ^ out);
+      EXPECT_EQ(crc16(DATA, sizeof(DATA), 0x1234, 0x8408, refin, refout),
+                crc16_le_bitwise(DATA, sizeof(DATA), in, 0x8408) ^ out);
+      EXPECT_EQ(crc16be(DATA, sizeof(DATA), 0x1234, 0x1021, refin, refout),
+                crc16_be_bitwise(DATA, sizeof(DATA), in, 0x1021) ^ out);
+    }
+  }
+}
+
 TEST(StaticVectorTest, ConvertingConstructorFromSmaller) {
   StaticVector<uint8_t, 5> small{0x03, 0x00, 0x10, 0x00, 0x01};
   StaticVector<uint8_t, 253> big = small;
