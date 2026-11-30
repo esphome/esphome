@@ -125,6 +125,8 @@ void ImprovBLEComponent::loop() {
       // Offered again after ble.enable, like the service the server restarts, unless stop() cleared its flag
       this->should_start_ = this->service_->should_start();
       this->state_ = improv::STATE_STOPPED;
+      // The loop may go idle below, so the STOPPED branch would not get to turn it off
+      this->set_status_indicator_state_(false);
 #ifdef USE_IMPROV_BLE_STATE_CALLBACK
       this->state_callback_.call(this->state_, this->error_state_);
 #endif
