@@ -10,13 +10,6 @@ namespace esphome::epaper_spi {
 
 ESPHOME_LOG_TAG(TAG, "epaper_spi.uc8179_gray4");
 
-void EPaperUC8179Gray4::setup() {
-  EPaperUC8179::setup();
-  // What each pixel was last driven to, for the black-and-white updates in between
-  if (this->is_using_partial_update_())
-    this->init_sent_frame_(this->buffer_length_);
-}
-
 namespace {
 
 constexpr uint8_t CMD_PANEL_SETTING = 0x00;
@@ -114,11 +107,16 @@ void EPaperUC8179Gray4::select_stored_waveforms_() {
 // A black-and-white update needs the copy of what the panel shows; without it every update is a
 // four-level one
 bool EPaperUC8179Gray4::initialise(bool partial) {
+  // full_update_every can be raised after setup
+  this->init_previous_frame_();
   this->mono_push_ = partial && this->sent_valid_;
-  if (!this->mono_push_)
+  // With the panel's own waveforms the init sequence is the black-and-white model's, which is what
+  // a black-and-white update needs as well
+  if (!this->mono_push_ || !this->driver_waveforms_)
     return EPaperUC8179::initialise(partial);
-  // As the black-and-white model sets the panel up, with its waveforms from the OTP. Keep this the
-  // same as UC8179.get_init_sequence() in models/uc8179.py.
+  // With the driver's waveforms the init sequence is the one for those, so set the panel up here as
+  // the black-and-white model does, with its waveforms from the OTP. Keep this the same as
+  // UC8179.get_init_sequence() in models/uc8179.py.
   this->cmd_data(CMD_POWER_SETTING, {0x07, 0x07, 0x3F, 0x3F});
   this->cmd_data(CMD_BOOSTER_SOFT_START, {0x17, 0x17, 0x28, 0x17});
   this->cmd_data(CMD_PANEL_SETTING, {0x1F});
@@ -132,7 +130,13 @@ bool EPaperUC8179Gray4::initialise(bool partial) {
 }
 
 bool HOT EPaperUC8179Gray4::transfer_data() {
-  return this->mono_push_ ? this->transfer_mono_() : this->transfer_gray_();
+  const bool done = this->mono_push_ ? this->transfer_mono_() : this->transfer_gray_();
+  // The two planes are read from the buffer in a pass each. Something drawn in between leaves the
+  // panel, and the copy of what it shows, out of step with each other, so make the next update a
+  // four-level one, which sets both again.
+  if (done && this->drawn_since_hash_)
+    this->request_full_update();
+  return done;
 }
 
 // A pixel's two bits, DTM2 then DTM1, choose its waveform.

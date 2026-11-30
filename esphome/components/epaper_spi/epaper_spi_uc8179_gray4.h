@@ -45,10 +45,12 @@ class EPaperUC8179Gray4 : public EPaperGray4<EPaperUC8179> {
  public:
   using EPaperGray4::EPaperGray4;
 
-  void setup() override;
   void set_driver_waveforms(bool driver_waveforms) { this->driver_waveforms_ = driver_waveforms; }
 
  protected:
+  // The level each pixel was last driven to, for the black-and-white updates in between
+  bool needs_previous_frame() const override { return true; }
+  size_t sent_frame_length() const override { return this->buffer_length_; }
   bool initialise(bool partial) override;
   bool transfer_data() override;
   bool transfer_gray_();

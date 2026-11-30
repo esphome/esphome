@@ -22,25 +22,32 @@ class TestableUC8179Gray4 : public EPaperUC8179Gray4 {
     ASSERT_TRUE(this->init_buffer_(this->buffer_length_));
   }
 
-  /// As configured with full_update_every > 1.
+  /// As configured with full_update_every > 1. The first update allocates the copy of what the
+  /// panel shows.
   void install_with_partials(spi::SPIDelegate *delegate) {
     this->install(delegate);
     this->set_full_update_every(5);
-    ASSERT_TRUE(this->init_sent_frame_(this->buffer_length_));
   }
 
   /// One update as the state machine runs it, from initialise to the end of the transfer; returns
   /// how many calls the transfer took. A partial one is black and white if the panel's state is known.
-  int run_push(bool partial = false) {
+  int run_push(bool partial = false, bool draw_during_transfer = false) {
     this->sent_count_ = 0;
+    this->drawn_since_hash_ = false;
     this->initialise(partial);
     int calls = 1;
-    while (!this->transfer_data())
+    while (!this->transfer_data()) {
+      if (draw_during_transfer && calls == 1)
+        this->draw_pixel_at(0, 0, Color::BLACK);
       calls++;
+    }
     if (this->sent_.is_valid() && this->sent_count_ == this->sent_.size())
       this->sent_valid_ = true;
     return calls;
   }
+
+  bool has_shown_copy() const { return this->sent_.is_valid(); }
+  bool full_update_requested() const { return this->full_update_requested_; }
 
   RecordingPin dc;
 };
@@ -292,6 +299,52 @@ TEST(EPaperUC8179Gray4, UpdatesAreFourLevelUntilThePanelStateIsKnown) {
   bus.clear();
   display.run_push(false);
   EXPECT_EQ(bus.data[LUT_WW].size(), 42u) << "full update was not four-level";
+}
+
+/// full_update_every can be raised after setup, so the copy of what the panel shows is allocated
+/// by the first update which finds it wanted, not only in setup().
+TEST(EPaperUC8179Gray4, AllocatesTheShownCopyWhenPartialUpdatesAreEnabledLater) {
+  TestableUC8179Gray4 display(8, 1);
+  RecordingDelegate bus(&display.dc);
+  display.install(&bus);
+
+  display.run_push();
+  EXPECT_FALSE(display.has_shown_copy());
+
+  display.set_full_update_every(5);
+  display.run_push();
+  EXPECT_TRUE(display.has_shown_copy());
+}
+
+/// The planes are read from the buffer in two passes. A draw between them leaves the panel and
+/// the copy of what it shows out of step, so the next update has to be a four-level one.
+TEST(EPaperUC8179Gray4, ADrawDuringTheTransferAsksForAFourLevelUpdate) {
+  TestableUC8179Gray4 display(1024, 4);
+  RecordingDelegate bus(&display.dc, 6);
+  display.install_with_partials(&bus);
+
+  display.run_push();
+  EXPECT_FALSE(display.full_update_requested());
+
+  EXPECT_GT(display.run_push(true, true), 1);
+  EXPECT_TRUE(display.full_update_requested());
+}
+
+/// With the panel's own waveforms, a black-and-white update sets the panel up from the init
+/// sequence, as a four-level one does. With the driver's waveforms the init sequence is the one
+/// for those, so the driver sends the black-and-white settings itself.
+TEST(EPaperUC8179Gray4, BlackAndWhiteUpdateTakesItsSettingsFromTheInitSequenceWhereItCan) {
+  constexpr uint8_t PANEL_SETTING = 0x00;
+  for (const bool driver_waveforms : {false, true}) {
+    TestableUC8179Gray4 display(8, 1, driver_waveforms);
+    RecordingDelegate bus(&display.dc);
+    display.install_with_partials(&bus);
+
+    display.run_push();
+    bus.clear();
+    display.run_push(true);
+    EXPECT_EQ(std::count(bus.commands.begin(), bus.commands.end(), PANEL_SETTING), driver_waveforms ? 1 : 0);
+  }
 }
 
 /// The partial updates do not depend on where the four-level waveforms come from: with the

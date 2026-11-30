@@ -505,3 +505,46 @@ def test_ssd2677_busy_pin_is_active_low(
         }
 
     assert CONFIG_SCHEMA(config)["busy_pin"]["inverted"] is True
+
+
+@pytest.mark.parametrize(("width", "height"), [(808, 480), (800, 601)])
+def test_uc8179_gray4_dimensions_beyond_the_controller_rejected(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+    width: int,
+    height: int,
+) -> None:
+    """The UC8179 addresses at most 800 sources and 600 gates."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+
+    with pytest.raises(cv.Invalid, match="at most 800x600"):
+        CONFIG_SCHEMA(
+            {
+                "id": "test_display",
+                "model": "waveshare-7.5in-v2-gray4",
+                "dc_pin": 21,
+                "dimensions": {"width": width, "height": height},
+            }
+        )
+
+
+def test_uc8179_gray4_dimensions_within_the_controller_accepted(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+
+    result = CONFIG_SCHEMA(
+        {
+            "id": "test_display",
+            "model": "waveshare-7.5in-v2-gray4",
+            "dc_pin": 21,
+            "dimensions": {"width": 640, "height": 600},
+        }
+    )
+
+    assert result["dimensions"]["height"] == 600

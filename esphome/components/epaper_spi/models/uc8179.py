@@ -22,12 +22,17 @@ from typing import Any
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_DATA_RATE
+from esphome.const import CONF_DATA_RATE, CONF_DIMENSIONS
 from esphome.cpp_generator import MockObj
+from esphome.types import ConfigType
 
 from . import EpaperModel, ultrachip_resolution
 
 CONF_DRIVER_WAVEFORMS = "driver_waveforms"
+
+# UC8179 resolution setting (0x61) limits
+MAX_SOURCES = 800
+MAX_GATES = 600
 
 
 class UC8179(EpaperModel):
@@ -103,6 +108,16 @@ class UC8179Gray4(UC8179):
 
     def get_config_options(self) -> dict:
         return {cv.Optional(CONF_DRIVER_WAVEFORMS, default=False): cv.boolean}
+
+    def validate_config(self, config: ConfigType) -> ConfigType:
+        config = super().validate_config(config)
+        width, height = self.get_dimensions(config)
+        if width > MAX_SOURCES or height > MAX_GATES:
+            raise cv.Invalid(
+                f"{self.name} supports at most {MAX_SOURCES}x{MAX_GATES} pixels (width x height)",
+                path=[CONF_DIMENSIONS],
+            )
+        return config
 
     async def to_code(self, var: MockObj, config: dict) -> dict:
         if config[CONF_DRIVER_WAVEFORMS]:
