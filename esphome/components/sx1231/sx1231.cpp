@@ -138,6 +138,10 @@ const LogString *SX1231::configure_radio_() {
   if (this->bitrate_ < 500 || this->bitrate_ > 300000) {
     return LOG_STR("Invalid bitrate");
   }
+  // A longer fixed length would make the receive path read past packet_
+  if (this->payload_length_ > SX1231_MAX_PACKET_SIZE) {
+    return LOG_STR("Invalid payload length");
+  }
   const bool boost = this->pa_pin_ == PA_PIN_BOOST;
   const int8_t pa_power = clamp<int8_t>(this->pa_power_, boost ? -2 : -18, boost ? 20 : 13);
   if (pa_power != this->pa_power_) {
