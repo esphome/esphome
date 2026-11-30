@@ -17,8 +17,9 @@ documentation at https://developers.esphome.io explains the component lifecycle
 and the reasoning behind these rules. This skill lists the concrete things worth
 flagging in a review; read the matching skill for the detail behind any item.
 
-Only raise findings that the diff actually introduces or changes. Do not ask for
-drive-by cleanup of pre-existing code the PR did not touch.
+Findings that block are the ones the diff introduces or changes. A real bug you notice in pre-existing code
+the PR does not change, or inside a library, is still worth reporting, marked as pre-existing and not
+blocking. Do not ask for drive-by cleanup of pre-existing code the PR did not touch.
 
 For error paths that fail without telling the user (early returns, swallowed
 errors, ignored results), the `silent-failure-review` skill has its own checklist.
@@ -275,8 +276,6 @@ Maintainers consistently decline these; skip them.
   rejects at build time.
 - Tests that repeat a data table, production code restructured only so the host can test it, host tests for
   what the host cannot run (NVS, stack size), and codegen tests for one-line helpers.
-- Pre-existing behaviour the PR does not change, or bugs inside a library; those get their own PR or an
-  upstream report.
 - Robustness that costs RAM per instance for a rare case (RAM is weighed at about eight times flash), and
   helpers that remove duplication but add flash or stack.
 - Complexity concerns about a handful of items where the alternative allocates on the heap.
