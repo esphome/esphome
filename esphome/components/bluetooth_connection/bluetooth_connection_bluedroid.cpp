@@ -157,6 +157,9 @@ void BluedroidGattClient::tracker_connect_() {
   this->conn_id_ = UNSET_CONN_ID;
   this->enable_loop();
   this->set_state(ClientState::CONNECTING);
+  uint16_t min_interval = MEDIUM_MIN_CONN_INTERVAL;
+  uint16_t max_interval = MEDIUM_MAX_CONN_INTERVAL;
+  uint16_t timeout = MEDIUM_CONN_TIMEOUT;
   if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
     if (!this->coex_held_) {
@@ -164,15 +167,16 @@ void BluedroidGattClient::tracker_connect_() {
       esp32_ble_tracker::coex_ble_priority_acquire();
     }
 #endif
-    // Fast params for the discovery phase; stepped down at SEARCH_CMPL.
-    this->check_and_log_error_("esp_ble_gap_set_prefer_conn_params",
-                               esp_ble_gap_set_prefer_conn_params(this->remote_bda_, FAST_MIN_CONN_INTERVAL,
-                                                                  FAST_MAX_CONN_INTERVAL, 0, FAST_CONN_TIMEOUT));
-  } else {
-    this->check_and_log_error_("esp_ble_gap_set_prefer_conn_params",
-                               esp_ble_gap_set_prefer_conn_params(this->remote_bda_, MEDIUM_MIN_CONN_INTERVAL,
-                                                                  MEDIUM_MAX_CONN_INTERVAL, 0, MEDIUM_CONN_TIMEOUT));
+    // FAST for discovery, stepped down at SEARCH_CMPL; MEDIUM when the hub relaxed this peripheral
+    if (!this->relaxed_open_) {
+      min_interval = FAST_MIN_CONN_INTERVAL;
+      max_interval = FAST_MAX_CONN_INTERVAL;
+      timeout = FAST_CONN_TIMEOUT;
+    }
   }
+  this->check_and_log_error_(
+      "esp_ble_gap_set_prefer_conn_params",
+      esp_ble_gap_set_prefer_conn_params(this->remote_bda_, min_interval, max_interval, 0, timeout));
   auto ret = esp_ble_gattc_open(this->gattc_if_, this->remote_bda_,
                                 static_cast<esp_ble_addr_type_t>(this->remote_addr_type_), true);
   if (ret) {
@@ -630,6 +634,8 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
   }
   // ALREADY_OPEN on an existing link sends no CONNECT_EVT, so take the id here.
   this->conn_id_ = param->open.conn_id;
+  // Reported before the teardown below: the link came up even if it closes right away
+  this->listener_->on_link_open(true);
   if (this->disconnect_pending()) {
     // Open resolved with a teardown scheduled: close now (conn_id_ stays set
     // so CLOSE_EVT still matches).
@@ -669,6 +675,9 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
   } else {
     ESP_LOGD(TAG, "[%d] DISCONNECT_EVT reason=0x%02x", this->connection_index_, param->disconnect.reason);
   }
+  // A failed establish arrives here as 0x3e before OPEN_EVT, whose status is only the generic 133
+  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH)
+    this->listener_->on_link_open(false);
   if (this->state() == ClientState::IDLE) {
     // Active close delivers CLOSE_EVT first; never walk back to DISCONNECTING.
     return;
