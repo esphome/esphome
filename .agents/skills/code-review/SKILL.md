@@ -255,8 +255,6 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 
 **Scope and dependencies**
 
-- A removal or version-floor PR should also remove the branches, version checks, helpers and comments it
-  made dead.
 - A new chip component that duplicates the register map or protocol of an existing one should extend that
   component instead.
 - Pin external libraries to a release or full commit SHA, never a branch, and update `platformio.ini` and
