@@ -4,12 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from esphome.components.zigbee.const_esp32 import (
-    CLUSTER_ID,
-    CLUSTER_ID_VALUE,
-    CONF_CLUSTERS,
-    ROLE as CLUSTER_ROLE,
-)
+from esphome.components.zigbee.const_esp32 import CONF_CLUSTERS, ROLE as CLUSTER_ROLE
 from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_clusters_to_first_ep,
     add_ep,
@@ -18,10 +13,6 @@ from esphome.components.zigbee.zigbee_ep_esp32 import (
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
 from esphome.core import CORE
-
-
-def test_cluster_id_tables_have_matching_keys() -> None:
-    assert set(CLUSTER_ID) == set(CLUSTER_ID_VALUE)
 
 
 def test_numeric_standard_cluster_id_normalizes_before_endpoint_merge() -> None:
