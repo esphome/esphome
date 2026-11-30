@@ -5,7 +5,6 @@
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
-#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <span>
@@ -61,13 +60,11 @@ void TcpListener::start_reject_(std::unique_ptr<Socket> client, const char *reje
   }
   int yes = 1;
   client->setsockopt(IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
-  const size_t msg_len = strlen(reject_msg);
-  const size_t len = std::min(msg_len, REJECT_BUFFER_SIZE);
-  if (msg_len > REJECT_BUFFER_SIZE) {
-    ESP_LOGW(this->tag_, "Reject message truncated to %u bytes", static_cast<unsigned>(REJECT_BUFFER_SIZE));
-  }
-  std::memcpy(this->reject_buf_.data(), reject_msg, len);
-  this->reject_len_ = len;
+  // Keep the caller's pointer, not a copy: reject_msg is a string literal in
+  // static storage, so it stays valid for every poll that drains it. A caller
+  // passing a non-static string is a caller bug.
+  this->reject_msg_ = reject_msg;
+  this->reject_len_ = strlen(reject_msg);
   this->reject_sent_ = 0;
   this->reject_deadline_ms_ = App.get_loop_component_start_time() + REJECT_TIMEOUT_MS;
   this->reject_socket_ = std::move(client);
@@ -80,8 +77,10 @@ void TcpListener::drain_reject_() {
     return;
   }
   while (this->reject_sent_ < this->reject_len_) {
-    const ssize_t written = this->reject_socket_->write(this->reject_buf_.data() + this->reject_sent_,
-                                                        this->reject_len_ - this->reject_sent_);
+    // reject_msg_ points at a string literal, so a plain const char* is directly
+    // readable on every platform (ESP8266 included); no progmem accessor needed.
+    const ssize_t written =
+        this->reject_socket_->write(this->reject_msg_ + this->reject_sent_, this->reject_len_ - this->reject_sent_);
     if (written > 0) {
       this->reject_sent_ += static_cast<size_t>(written);
       continue;
@@ -140,7 +139,7 @@ std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link, bool log) {
   if (this->listen_ == nullptr) {
     return nullptr;
   }
-  struct sockaddr_storage peer{};
+  struct sockaddr_storage peer {};
   socklen_t peer_len = sizeof(peer);
   auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {
