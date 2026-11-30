@@ -173,9 +173,14 @@ class TPS65185Test : public ::testing::Test {
     });
   }
 
-  void setup_chip_() {
-    LoopBlockingGuard clock{nullptr, nullptr, this->now_};
-    this->chip_.setup();
+  // Runs setup(), then moves the loop clock past the wait for a discharge after setup when settle is set
+  void setup_chip_(bool settle = true) {
+    {
+      LoopBlockingGuard clock{nullptr, nullptr, this->now_};
+      this->chip_.setup();
+    }
+    if (settle)
+      this->now_ += 200;
   }
 
   // Runs loop() passes, moving the loop clock on by step_ms each time; a real 1 ms passes too, for the wake wait
@@ -414,7 +419,7 @@ TEST_F(TPS65185Test, WakeWaitsForThePowerDownToFinish) {
   this->chip_.request_power(true);
   EXPECT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
   this->chip_.request_power(false);
-  this->run_(2);
+  this->run_(3);
   EXPECT_FALSE(this->wakeup_.level);
   this->chip_.request_temperature();
   this->run_(1, 100);
@@ -465,6 +470,56 @@ TEST_F(TPS65185Test, PowerdownTurnsTheRailsOff) {
   EXPECT_FALSE(this->vcom_ctrl_.level);
   EXPECT_FALSE(this->wakeup_.level);
   EXPECT_EQ(this->chip_.get_power_state(), PowerState::POWER_STATE_OFF);
+}
+
+TEST_F(TPS65185Test, WakeAfterSetupWaitsForADischarge) {
+  this->setup_chip_(false);
+  this->chip_.request_power(true);
+  this->run_(1, 100);
+  EXPECT_FALSE(this->wakeup_.level);
+  this->run_(1, 100);
+  EXPECT_TRUE(this->wakeup_.level);
+  EXPECT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
+}
+
+TEST_F(TPS65185Test, PowerOnDuringThePowerDownWaitsForIt) {
+  this->setup_chip_();
+  this->chip_.request_power(true);
+  ASSERT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
+  this->chip_.request_power(false);
+  this->run_(1);
+  ASSERT_FALSE(this->pwrup_.level);
+  this->chip_.request_power(true);
+  this->run_(4, 20);
+  EXPECT_FALSE(this->pwrup_.level);
+  EXPECT_EQ(this->chip_.get_power_state(), PowerState::POWER_STATE_STARTING);
+  EXPECT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
+  EXPECT_EQ(this->pwrup_.rises, 2);
+}
+
+TEST_F(TPS65185Test, TeardownReadsThePgRegisterInsteadOfThePin) {
+  this->chip_.set_power_good_pin(&this->power_good_);
+  this->setup_chip_();
+  this->chip_.request_power(true);
+  bool done = false;
+  for (int i = 0; i != 50 && !done; i++) {
+    delay(1);
+    this->chip_.teardown();
+    done = this->chip_.get_power_state() != PowerState::POWER_STATE_STARTING;
+  }
+  EXPECT_EQ(this->chip_.get_power_state(), PowerState::POWER_STATE_GOOD);
+  EXPECT_NE(this->model_.pg_reads, 0);
+  this->chip_.on_powerdown();
+}
+
+TEST_F(TPS65185Test, TemperatureRequestWithoutASensorIsIgnored) {
+  TPS65185 chip{&this->wakeup_, &this->pwrup_, &this->vcom_ctrl_, 156};
+  chip.set_i2c_bus(&this->model_);
+  chip.set_i2c_address(0x68);
+  chip.request_temperature();
+  EXPECT_FALSE(chip.status_has_warning());
+  chip.mark_failed();
+  chip.request_temperature();
 }
 
 TEST_F(TPS65185Test, TeardownWaitsWhileThePowerIsRequested) {

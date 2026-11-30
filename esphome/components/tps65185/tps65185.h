@@ -24,12 +24,13 @@ enum class PowerState : uint8_t {
 };
 
 enum class ChipState : uint8_t {
-  CHIP_STATE_SLEEP,        // WAKEUP low, registers reset
-  CHIP_STATE_WAKING,       // WAKEUP high, waiting until I2C is accepted
-  CHIP_STATE_STANDBY,      // I2C works, rails off
-  CHIP_STATE_POWERING_UP,  // PWRUP high, waiting for the panel rails
-  CHIP_STATE_CHECKING,     // rails enabled, waiting for every PG bit
-  CHIP_STATE_ACTIVE,       // all rails in regulation
+  CHIP_STATE_SLEEP,          // WAKEUP low, registers reset
+  CHIP_STATE_WAKING,         // WAKEUP high, waiting until I2C is accepted
+  CHIP_STATE_STANDBY,        // I2C works, rails off
+  CHIP_STATE_POWERING_DOWN,  // PWRUP low, the power-down sequence running
+  CHIP_STATE_POWERING_UP,    // PWRUP high, waiting for the panel rails
+  CHIP_STATE_CHECKING,       // rails enabled, waiting for every PG bit
+  CHIP_STATE_ACTIVE,         // all rails in regulation
 };
 
 enum class TemperatureRead : uint8_t {
@@ -84,6 +85,7 @@ class TPS65185 final : public Component, public i2c::I2CDevice {
   TemperatureRead temperature_read_{TemperatureRead::TEMPERATURE_READ_NONE};
   bool power_requested_{false};
   bool power_failed_{false};
+  bool tearing_down_{false};
   HighFrequencyLoopRequester high_freq_;
 };
 

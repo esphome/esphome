@@ -34,9 +34,10 @@ static constexpr uint8_t TMST1_CONV_END = 0x20;
 static constexpr uint32_t WAKEUP_DELAY_MS = 3;
 static constexpr uint32_t POWER_UP_TIMEOUT_MS = 500;
 static constexpr uint32_t CONVERSION_TIMEOUT_MS = 100;
-// The default power-down sequence (3 + 6 + 24 + 48 ms) and the 100 ms discharge delay, which end before the chip
-// sleeps and resets its registers
-static constexpr uint32_t SLEEP_ENTRY_MS = 181;
+// The default power-down sequence (3 + 6 + 24 + 48 ms)
+static constexpr uint32_t POWER_DOWN_MS = 81;
+// The power-down sequence and the 100 ms discharge delay, which end before the chip sleeps and resets its registers
+static constexpr uint32_t SLEEP_ENTRY_MS = POWER_DOWN_MS + 100;
 
 void TPS65185::setup() {
   setup_output_pin(this->pwrup_pin_, false);
@@ -46,7 +47,8 @@ void TPS65185::setup() {
     this->power_good_pin_->setup();
   delay(WAKEUP_DELAY_MS);
   const bool ok = this->read_byte(REG_REVID, &this->revision_);
-  this->wakeup_pin_->digital_write(false);
+  // After a restart that skipped the shutdown hooks the rails may still be on, so the wake waits for their discharge
+  this->sleep_();
   // loop() disables itself when idle; a request made before setup() keeps it running
   this->setup_check(ok);
 }
@@ -67,6 +69,7 @@ void TPS65185::dump_config() {
 bool TPS65185::teardown() {
   if (this->is_failed() || !this->power_requested_)
     return true;
+  this->tearing_down_ = true;
   // Teardown passes don't move the loop clock on, which loop() times the power sequence by
   LoopBlockingGuard clock{this, LOG_STR("teardown"), millis()};
   this->loop();
@@ -149,6 +152,13 @@ void TPS65185::loop() {
       this->state_ = ChipState::CHIP_STATE_POWERING_UP;
       break;
 
+    case ChipState::CHIP_STATE_POWERING_DOWN:
+      // A power-up started before the sequence ends would read power good from rails still going down
+      if (this->power_requested_ && now - this->state_start_ < POWER_DOWN_MS)
+        break;
+      this->state_ = ChipState::CHIP_STATE_STANDBY;
+      break;
+
     case ChipState::CHIP_STATE_POWERING_UP:
     case ChipState::CHIP_STATE_CHECKING:
       if (!this->power_requested_) {
@@ -174,7 +184,7 @@ void TPS65185::loop() {
       break;
 
     case ChipState::CHIP_STATE_ACTIVE:
-      // A reading in progress continues in STANDBY; power off does not wait for it
+      // A reading in progress continues after the power down; power off does not wait for it
       if (this->power_requested_ && this->handle_temperature_(now))
         break;
       // A sensor callback run by handle_temperature_() may have asked to turn the power off
@@ -193,7 +203,8 @@ void TPS65185::loop() {
 bool TPS65185::power_good_() {
   uint8_t mask = PG_ALL_RAILS;
   if (this->state_ == ChipState::CHIP_STATE_POWERING_UP) {
-    if (this->power_good_pin_ != nullptr)
+    // An expander's cached input is not refreshed during teardown, as its loop() no longer runs
+    if (this->power_good_pin_ != nullptr && !this->tearing_down_)
       return this->power_good_pin_->digital_read();
     mask = PG_PIN_RAILS;
   }
@@ -209,7 +220,8 @@ bool TPS65185::write_vcom_() {
 void TPS65185::power_down_() {
   this->vcom_ctrl_pin_->digital_write(false);
   this->pwrup_pin_->digital_write(false);
-  this->state_ = ChipState::CHIP_STATE_STANDBY;
+  this->state_start_ = App.get_loop_component_start_time();
+  this->state_ = ChipState::CHIP_STATE_POWERING_DOWN;
 }
 
 void TPS65185::power_fault_() {
@@ -241,6 +253,9 @@ void TPS65185::sleep_() {
 
 #ifdef USE_TPS65185_TEMPERATURE
 void TPS65185::request_temperature() {
+  // The define is set for every hub when any of them has a sensor
+  if (this->temperature_sensor_ == nullptr)
+    return;
   if (this->is_failed()) {
     // Marking a reading as pending makes a retry from a state callback return here without recursing
     if (this->temperature_read_ != TemperatureRead::TEMPERATURE_READ_NONE)
