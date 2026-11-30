@@ -515,7 +515,8 @@ def validate_ble_feature_sets(config: ConfigType) -> None:
             users.append("esp32_ble advertising")
         if users:
             raise cv.Invalid(
-                f"{', '.join(sorted(users))} need BLE 4.2 features: they use the BLE scan, "
+                f"{', '.join(sorted(users))} {'needs' if len(users) == 1 else 'need'} BLE 4.2 "
+                f"features: {'it uses' if len(users) == 1 else 'they use'} the BLE scan, "
                 "advertising and connect functions that ESP-IDF leaves out when "
                 "CONFIG_BT_BLE_42_FEATURES_SUPPORTED is off, so the firmware would not link. "
                 "Remove CONFIG_BT_BLE_42_FEATURES_SUPPORTED: n from sdkconfig_options."
