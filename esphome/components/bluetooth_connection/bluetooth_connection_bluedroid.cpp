@@ -167,8 +167,7 @@ void BluedroidGattClient::tracker_connect_() {
       esp32_ble_tracker::coex_ble_priority_acquire();
     }
 #endif
-    // Fast params for the discovery phase; stepped down at SEARCH_CMPL. A
-    // peripheral that never answered FAST opens with MEDIUM instead (the hub decides).
+    // FAST for discovery, stepped down at SEARCH_CMPL; MEDIUM when the hub relaxed this peripheral
     if (!this->relaxed_open_) {
       min_interval = FAST_MIN_CONN_INTERVAL;
       max_interval = FAST_MAX_CONN_INTERVAL;
@@ -676,8 +675,7 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
   } else {
     ESP_LOGD(TAG, "[%d] DISCONNECT_EVT reason=0x%02x", this->connection_index_, param->disconnect.reason);
   }
-  // Bluedroid reports a link that failed to establish with this DISCONNECT_EVT (0x3e) before the OPEN_EVT, whose
-  // status is only the generic 133, so the cause is reported here while the slot is still CONNECTING.
+  // A failed establish arrives here as 0x3e before OPEN_EVT, whose status is only the generic 133
   if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH)
     this->listener_->on_link_open(false);
   if (this->state() == ClientState::IDLE) {

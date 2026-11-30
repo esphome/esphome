@@ -588,8 +588,7 @@ void RP2GattClient::handle_connected_(uint8_t status, uint16_t con_handle) {
     return;
   }
   if (this->cancel_requested_) {
-    // No link-open report: BTstack can still follow this with a 0x3e disconnect, so only the MTU exchange proves
-    // the link worked, and a strike from an earlier failure stays.
+    // No link-open report: BTstack may still follow with a 0x3e disconnect, so an earlier strike stays
     // A disconnect request raced the connection complete and lost; finish
     // the teardown instead of reporting a connection nobody wants.
     this->con_handle_ = con_handle;
@@ -691,7 +690,7 @@ void RP2GattClient::handle_disconnected_(uint8_t reason) {
   }
   ESP_LOGV(TAG, "[%u] Disconnected, reason=0x%02x", this->engine_index_, reason);
   if (this->state_ == EngineState::MTU_EXCHANGE) {
-    // BTstack reports a link that never got its first packet exchange as a connection followed by a 0x3e disconnect
+    // BTstack reports a failed establish as a connection followed by a 0x3e disconnect
     this->listener_->on_link_open(reason != ERROR_CODE_CONNECTION_FAILED_TO_BE_ESTABLISHED);
   }
   this->fail_connection_(reason);
@@ -964,9 +963,7 @@ int RP2GattClient::try_gap_connect_() {
       // consumes the fast interval without a discovery phase), so there is no
       // post-connect update procedure to race or silently lose; sustained
       // FAST intervals also starve WiFi on the shared CYW43 radio.
-      // Without-cache runs FAST for discovery and steps down in
-      // finish_discovery_, unless the hub relaxed it for a peripheral that
-      // never answered FAST.
+      // Without-cache runs FAST for discovery unless the hub relaxed this peripheral.
       bool medium = this->relaxed_open_ || this->connection_type_ == ble_device_base::ConnectionType::V3_WITH_CACHE;
       gap_set_connection_parameters(CONN_SCAN_INTERVAL, CONN_SCAN_WINDOW,
                                     medium ? MEDIUM_MIN_CONN_INTERVAL : FAST_MIN_CONN_INTERVAL,

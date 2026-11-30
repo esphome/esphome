@@ -7,8 +7,7 @@
 
 namespace esphome::bluetooth_connection::testing {
 
-// A peripheral that fails to establish at FAST twice in a row opens with MEDIUM;
-// a single failure (weak signal, busy radio) is forgotten once a FAST link comes up.
+// Two FAST failures in a row open with MEDIUM; one is forgotten once a FAST link comes up
 namespace {
 constexpr uint64_t SCALE = 0x112233445566ULL;
 constexpr uint64_t LOCK = 0xAABBCCDDEEFFULL;

@@ -246,8 +246,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
 
   // Group 5: bit-packed tail. The first two bytes were already full, so the
   // first added bit forced a third and took the 8-aligned object 48 -> 56;
-  // the handle, error and retry counter ride in that padding. No bitfield
-  // bits left; another byte-sized member costs 8 per slot.
+  // the handle, error and retry counter ride in that padding. No bitfield bits left.
   static_assert(static_cast<uint8_t>(ClientState::ESTABLISHED) < (1 << 3), "state_ bitfield too narrow");
   static_assert(static_cast<uint8_t>(ConnectionType::V3_WITHOUT_CACHE) < (1 << 2),
                 "connection_type_ bitfield too narrow");
@@ -273,7 +272,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   bool notify_drop_warned_ : 1 {false};
   /// The link of an uncached connect came up; set until the slot is freed.
   bool link_opened_ : 1 {false};
-  /// This attempt opened with MEDIUM; its failure clears the address even if the entry was evicted meanwhile.
+  /// This attempt opened with MEDIUM.
   bool opened_relaxed_ : 1 {false};
   // Plain byte after the bitfields: takes the padding byte instead of
   // straddling pending_ack_'s storage unit and growing the object.

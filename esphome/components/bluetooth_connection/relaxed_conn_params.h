@@ -12,22 +12,17 @@ enum class RelaxedStep : uint8_t {
   RELAXED_STEP_CLEARED,  // failed with MEDIUM too: back to FAST
 };
 
-/// Addresses whose uncached connects open with the MEDIUM parameters instead of FAST: some peripherals never answer a
-/// request at 7.5 ms (HCI 0x3e) but connect at 8.75 ms. Two failures in a row are needed, as weak signal or a busy
-/// radio also causes 0x3e. Shared by all connection slots, since a retry can land on another slot. Entries keep
-/// insertion order and the oldest is replaced when full.
+/// Addresses that failed at FAST twice in a row and now open with MEDIUM; the oldest is replaced when full.
 class RelaxedConnParams {
  public:
   static constexpr uint8_t MAX_ADDRESSES = 4;
 
   bool use_relaxed(uint64_t address) const;
-  /// The mode the attempt opened with decides, not the table: an entry evicted while a MEDIUM open was in flight
-  /// must not turn that failure into a first FAST strike.
+  /// Decided by the mode the attempt opened with, not by the table.
   RelaxedStep establish_failed(uint64_t address, bool opened_relaxed);
   /// A FAST link came up: forgets a single earlier failure. Relaxed entries stay.
   void fast_connected(uint64_t address);
-  /// A link ended before discovery finished. Only an attempt that opened with MEDIUM clears the entry; a FAST
-  /// attempt leaves an entry another slot set. Returns true when an entry was cleared.
+  /// A MEDIUM attempt that ended before discovery finished clears its entry; returns true when one was cleared.
   bool discovery_ended_early(uint64_t address, bool opened_relaxed);
 
  protected:

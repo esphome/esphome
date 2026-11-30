@@ -34,7 +34,7 @@ namespace esphome::bluetooth_connection {
 
 ESPHOME_LOG_TAG(TAG, "bluetooth_connection");
 
-// Addresses whose uncached connects open with MEDIUM; shared by every slot, as a retry can land on another one.
+// Shared by every slot, as a retry can land on another one
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static RelaxedConnParams relaxed_conn_params;
 
