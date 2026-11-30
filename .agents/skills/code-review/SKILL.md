@@ -266,22 +266,24 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 
 ## Do not raise
 
-Maintainers consistently decline these; skip them.
+Maintainers consistently decline these requests; do not ask for them. Each line names the request, not code to
+leave alone.
 
-- Configurations or timing nobody runs: inverted or virtual UARTs on a bus line, hundreds of entries where a
-  device has a handful, a race that needs a task to stall between two statements.
-- Rolling back state after a failed flash or NVS write; a failed write means a full or broken partition, and
+- Asking to handle configurations or timing nobody runs: inverted or virtual UARTs on a bus line, hundreds of
+  entries where a device has a handful, a race that needs a task to stall between two statements.
+- Asking to roll back state after a failed flash or NVS write; a failed write means a full or broken partition, and
   keeping the save queued for the next `sync()` is the contract.
-- Range guards on values only code generation or the component's own callers pass, or that a library
+- Asking for range guards on values only code generation or the component's own callers pass, or that a library
   rejects at build time.
-- Tests that repeat a data table, production code restructured only so the host can test it, host tests for
-  what the host cannot run (NVS, stack size), and codegen tests for one-line helpers.
-- Robustness that costs RAM per instance for a rare case (RAM is weighed at about eight times flash), and
-  helpers that remove duplication but add flash or stack.
+- Asking for tests that only repeat a data table, for production code restructured only so the host can test it,
+  for host tests of what the host cannot run (NVS, stack size), or for codegen tests of one-line helpers.
+- Asking for robustness that costs RAM per instance for a rare case (RAM is weighed at about eight times flash), or
+  for helpers that remove duplication but add flash or stack.
 - Complexity concerns about a handful of items where the alternative allocates on the heap.
-- Locks or revalidation around main-loop state (see C++ conventions), and permission or redaction
-  concerns: ESPHome is a single-user system and configured values are logged like any other.
-- Keeping a `StringRef` or `ByteView` trigger argument past the call; it is valid only during the call.
+- Asking for locks or revalidation around main-loop state (see C++ conventions), or raising permission or
+  redaction concerns: ESPHome is a single-user system and configured values are logged like any other.
+- Asking a trigger to copy a `StringRef` or `ByteView` argument in case a user lambda keeps it; the argument is
+  valid only during the call. Component code that stores one past the call is still a bug.
 - Asking to fill an `EventPool` (or a similar pool) at setup as a general rule: some components grow it on first use
   on purpose (espnow), so a device that never uses the feature spends no RAM. Check which the component chose.
 - Asking to replace a `set_interval` poll with a `set_timeout` that re-arms itself: the re-armed timeout rebuilds
