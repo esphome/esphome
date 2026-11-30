@@ -86,6 +86,8 @@ MAX_OOK_BITRATE = 32768
 
 # RFO is the output of the RFM69W and RFM69CW, BOOST that of the RFM69HW and RFM69HCW
 PA_PIN = SX1231PaLevel.options("RFO", "BOOST", prefix="PA_PIN_")
+# Lowest and highest PA power in dBm for each PA pin
+PA_POWER_RANGE = {"RFO": (-18, 13), "BOOST": (-2, 20)}
 
 RAMP = {
     "10us": SX1231PaRamp.PA_RAMP_10,
@@ -214,11 +216,27 @@ def validate_config(config: ConfigType) -> ConfigType:
             "The radio does not support a sync value byte of 0x00",
             path=[CONF_SYNC_VALUE],
         )
-    if config[CONF_PA_PIN] == "RFO" and config[CONF_PA_POWER] > 13:
-        raise cv.Invalid("PA power must be <= 13 dbm when using the RFO pin")
-    if config[CONF_PA_PIN] == "BOOST" and config[CONF_PA_POWER] < -2:
-        raise cv.Invalid("PA power must be >= -2 dbm when using the BOOST pin")
+    low, high = PA_POWER_RANGE[config[CONF_PA_PIN]]
+    if not low <= config[CONF_PA_POWER] <= high:
+        raise cv.Invalid(
+            f"PA power must be {low} to {high} dBm when using the {config[CONF_PA_PIN]} pin",
+            path=[CONF_PA_POWER],
+        )
     return config
+
+
+def require_packet_radio(radio: ConfigType, user: str, sync_reason: str) -> None:
+    """Raise unless the radio sends packets and has a sync word, for a component that uses it."""
+    if not radio[CONF_PACKET_MODE]:
+        raise cv.Invalid(
+            f"The radio's '{CONF_PACKET_MODE}' must be true, as {user} sends packets",
+            path=[CONF_SX1231_ID],
+        )
+    if not radio[CONF_SYNC_VALUE]:
+        raise cv.Invalid(
+            f"The radio needs a '{CONF_SYNC_VALUE}', so that {sync_reason}",
+            path=[CONF_SX1231_ID],
+        )
 
 
 CONFIG_SCHEMA = (

@@ -27,20 +27,11 @@ static constexpr uint16_t RAMP[16] PROGMEM = {3400, 2000, 1000, 500, 250, 125, 1
 // FSK width of a RegRxBw code: RxBwMant (16, 20 or 24) in bits 4:3 and RxBwExp in bits 2:0
 static uint32_t bandwidth_hz(uint8_t rx_bw) { return FXOSC / ((16 + 4 * (rx_bw >> 3)) << ((rx_bw & 0x07) + 2)); }
 
-static const LogString *shaping_name(uint8_t modulation, uint8_t shaping) {
-  if (shaping == SHAPING_NONE) {
-    return LOG_STR("NONE");
-  }
-  if (modulation == MOD_OOK) {
-    return shaping == CUTOFF_BR_X_2 ? LOG_STR("CUTOFF_BR_X_2") : LOG_STR("CUTOFF_BR_X_1");
-  }
-  if (shaping == GAUSSIAN_BT_0_3) {
-    return LOG_STR("GAUSSIAN_BT_0_3");
-  }
-  return shaping == GAUSSIAN_BT_0_5 ? LOG_STR("GAUSSIAN_BT_0_5") : LOG_STR("GAUSSIAN_BT_1_0");
-}
+// Indexed by the shaping code, plus 4 for OOK
+PROGMEM_STRING_TABLE(ShapingStrings, "NONE", "GAUSSIAN_BT_1_0", "GAUSSIAN_BT_0_5", "GAUSSIAN_BT_0_3", "NONE",
+                     "CUTOFF_BR_X_1", "CUTOFF_BR_X_2");
 
-uint8_t SX1231::read_register_(uint8_t reg) { return this->read_register(reg & 0x7F); }
+uint8_t SX1231::read_register_(uint8_t reg) { return this->read_register(reg); }
 
 void SX1231::write_register_(uint8_t reg, uint8_t value) {
   this->enable();
@@ -49,14 +40,14 @@ void SX1231::write_register_(uint8_t reg, uint8_t value) {
   this->disable();
 }
 
-void SX1231::read_fifo_(std::span<uint8_t> packet) {
-  this->read_registers(REG_FIFO & 0x7F, packet.data(), packet.size());
+// Burst write: the radio moves to the next register after each byte
+void SX1231::write_registers_(uint8_t reg, const uint8_t *data, size_t len) {
+  this->write_registers(reg | 0x80, data, len);
 }
 
-// Burst write: the radio moves to the next register after each byte, except for REG_FIFO
-void SX1231::write_registers_(uint8_t reg, const uint8_t *data, size_t len) {
+void SX1231::write_fifo_(const uint8_t *data, size_t len) {
   this->enable();
-  this->write_byte(reg | 0x80);
+  this->write_byte(REG_FIFO | 0x80);
   // Not write_array(): in a multi-byte write the FIFO sometimes stores a byte with its last bit cleared
   for (size_t i = 0; i < len; i++) {
     this->write_byte(data[i]);
@@ -129,7 +120,7 @@ const LogString *SX1231::configure_radio_() {
   if (this->bitrate_ < 500 || this->bitrate_ > 300000) {
     return LOG_STR("Invalid bitrate");
   }
-  // A longer fixed length would make the receive path read past packet_
+  // A longer fixed length would make the receive path read past its buffer
   if (this->payload_length_ > SX1231_MAX_PACKET_SIZE) {
     return LOG_STR("Invalid payload length");
   }
@@ -182,6 +173,9 @@ const LogString *SX1231::configure_radio_() {
   this->write_register_(REG_PA_LEVEL, pa_level);
   this->write_register_(REG_PA_RAMP, this->pa_ramp_);
   this->write_register_(REG_OCP, high_power ? OCP_OFF : OCP_ON_95MA);
+  // set_mode_() switches these only when the +20 dBm settings are used
+  this->write_register_(REG_TEST_PA1, TEST_PA1_NORMAL);
+  this->write_register_(REG_TEST_PA2, TEST_PA2_NORMAL);
 
   uint8_t rx_bw = this->bandwidth_;
   if (this->modulation_ == MOD_OOK) {
@@ -279,7 +273,7 @@ SX1231Error SX1231::start_transmit_(const uint8_t *data, size_t len) {
   if (this->applied_.payload_length == 0) {
     this->write_register_(REG_FIFO, len);
   }
-  this->write_registers_(REG_FIFO, data, len);
+  this->write_fifo_(data, len);
   if (!this->set_mode_(MODE_TX)) {
     this->fail_(set_mode_failure());
     return SX1231Error::SX1231_ERROR_NOT_READY;
@@ -354,9 +348,9 @@ void SX1231::receive_() {
     this->write_register_(REG_IRQ_FLAGS2, FIFO_OVERRUN);
     return;
   }
-  const auto packet = std::span(this->packet_).first(payload_length);
-  this->read_fifo_(packet);
-  this->call_listeners_(packet, rssi, NAN);
+  uint8_t packet[SX1231_MAX_PACKET_SIZE];
+  this->read_registers(REG_FIFO, packet, payload_length);
+  this->call_listeners_(std::span<const uint8_t>(packet, payload_length), rssi, NAN);
 }
 
 // A signal above the RX floor that no sync word follows leaves the receiver waiting, with its gain set for that
@@ -380,9 +374,11 @@ bool SX1231::set_mode_(uint8_t mode) {
     this->write_register_(REG_DIO_MAPPING1, DIO0_MAPPING_00);
   }
   // The +20 dBm settings must be off except while sending
-  const bool high_power = mode == MODE_TX && this->applied_.high_power;
-  this->write_register_(REG_TEST_PA1, high_power ? TEST_PA1_HIGH_POWER : TEST_PA1_NORMAL);
-  this->write_register_(REG_TEST_PA2, high_power ? TEST_PA2_HIGH_POWER : TEST_PA2_NORMAL);
+  if (this->applied_.high_power) {
+    const bool tx = mode == MODE_TX;
+    this->write_register_(REG_TEST_PA1, tx ? TEST_PA1_HIGH_POWER : TEST_PA1_NORMAL);
+    this->write_register_(REG_TEST_PA2, tx ? TEST_PA2_HIGH_POWER : TEST_PA2_NORMAL);
+  }
   uint32_t start = millis();
   this->write_register_(REG_OP_MODE, mode);
   while ((this->read_register_(REG_IRQ_FLAGS1) & MODE_READY) == 0) {
@@ -426,7 +422,7 @@ void SX1231::dump_config() {
                 this->frequency_, bandwidth_hz(this->bandwidth_),
                 this->pa_pin_ == PA_PIN_BOOST ? LOG_STR_LITERAL("BOOST") : LOG_STR_LITERAL("RFO"), this->pa_power_,
                 progmem_read_uint16(&RAMP[this->pa_ramp_]),
-                LOG_STR_ARG(shaping_name(this->modulation_, this->shaping_)));
+                LOG_STR_ARG(ShapingStrings::get_log_str(this->shaping_ + (this->modulation_ == MOD_OOK ? 4 : 0))));
   if (this->modulation_ == MOD_FSK) {
     ESP_LOGCONFIG(TAG, "  Deviation: %" PRIu32 " Hz", this->deviation_);
   }

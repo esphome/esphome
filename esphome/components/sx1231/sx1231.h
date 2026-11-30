@@ -7,7 +7,6 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
-#include <array>
 #include <span>
 #include <vector>
 
@@ -111,7 +110,7 @@ class SX1231 final : public Component,
   SX1231Error start_transmit_(const uint8_t *data, size_t len);
   void write_registers_(uint8_t reg, const uint8_t *data, size_t len);
   void write_register16_(uint8_t msb_reg, uint16_t value);
-  void read_fifo_(std::span<uint8_t> packet);
+  void write_fifo_(const uint8_t *data, size_t len);
   void write_register_(uint8_t reg, uint8_t value);
   void call_listeners_(std::span<const uint8_t> packet, float rssi, float snr);
   uint8_t read_register_(uint8_t reg);
@@ -119,7 +118,6 @@ class SX1231 final : public Component,
 #ifdef SX1231_LISTENER_COUNT
   StaticVector<SX1231Listener *, SX1231_LISTENER_COUNT> listeners_;
 #endif
-  std::array<uint8_t, SX1231_MAX_PACKET_SIZE> packet_;
   InternalGPIOPin *dio0_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   uint32_t bitrate_;

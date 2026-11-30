@@ -13,14 +13,13 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from .. import (
-    CONF_PACKET_MODE,
     CONF_PAYLOAD_LENGTH,
     CONF_RX_START,
     CONF_SX1231_ID,
-    CONF_SYNC_VALUE,
     SX1231,
     SX1231Listener,
     request_listener_slot,
+    require_packet_radio,
     sx1231_ns,
 )
 
@@ -37,19 +36,10 @@ CONFIG_SCHEMA = transport_schema(SX1231Transport).extend(
 
 def _final_validate(config: ConfigType) -> ConfigType:
     radio = fv.get_declaring_config(config[CONF_SX1231_ID])
-    if not radio[CONF_PACKET_MODE]:
-        raise cv.Invalid(
-            f"The radio's '{CONF_PACKET_MODE}' must be true, as the transport sends packets",
-            path=[CONF_SX1231_ID],
-        )
+    require_packet_radio(radio, "the transport", "it does not take noise for packets")
     if radio[CONF_PAYLOAD_LENGTH] != 0:
         raise cv.Invalid(
             f"Packets vary in length, so the radio's '{CONF_PAYLOAD_LENGTH}' must be 0",
-            path=[CONF_SX1231_ID],
-        )
-    if not radio[CONF_SYNC_VALUE]:
-        raise cv.Invalid(
-            f"The radio needs a '{CONF_SYNC_VALUE}', so that it does not take noise for packets",
             path=[CONF_SX1231_ID],
         )
     # Providers are listed, or only named by the sensors that take their values

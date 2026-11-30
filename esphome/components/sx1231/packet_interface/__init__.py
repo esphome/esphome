@@ -7,15 +7,14 @@ import esphome.config_validation as cv
 from esphome.types import ConfigType
 
 from .. import (
-    CONF_PACKET_MODE,
     CONF_PAYLOAD_LENGTH,
     CONF_RX_START,
     CONF_SX1231_ID,
-    CONF_SYNC_VALUE,
     MAX_PACKET_SIZE,
     SX1231,
     SX1231Listener,
     request_listener_slot,
+    require_packet_radio,
     sx1231_ns,
 )
 
@@ -36,21 +35,12 @@ CONFIG_SCHEMA = packet_interface.packet_interface_schema(
 
 
 def _check(config: ConfigType, radio: ConfigType) -> None:
-    """The radio must send packets, not a continuous bit stream.
-
-    It can tell that a packet is arriving only from its sync word, which listen before talk needs.
-    """
-    if not radio[CONF_PACKET_MODE]:
-        raise cv.Invalid(
-            f"The radio's '{CONF_PACKET_MODE}' must be true, as a link sends packets",
-            path=[CONF_SX1231_ID],
-        )
-    if not radio[CONF_SYNC_VALUE]:
-        raise cv.Invalid(
-            f"The radio needs a '{CONF_SYNC_VALUE}', so that the link can tell when a packet is arriving and "
-            "not send over it",
-            path=[CONF_SX1231_ID],
-        )
+    """The radio must send packets, and listen before talk needs its sync word to tell a packet is arriving."""
+    require_packet_radio(
+        radio,
+        "a link",
+        "the link can tell when a packet is arriving and not send over it",
+    )
 
 
 def _receive_limit(radio: ConfigType) -> int:

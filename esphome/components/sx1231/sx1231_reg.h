@@ -51,7 +51,6 @@ enum SX1231OpMode : uint8_t {
 enum SX1231DataModul : uint8_t {
   CONTINUOUS_BIT_SYNC_OFF = 0x60,
   CONTINUOUS_BIT_SYNC_ON = 0x40,
-  PACKET_MODE = 0x00,
   MOD_OOK = 0x08,
   MOD_FSK = 0x00,
   GAUSSIAN_BT_0_3 = 0x03,
@@ -98,9 +97,6 @@ enum SX1231Lna : uint8_t {
 
 enum SX1231RxBw : uint8_t {
   DCC_FREQ_4_PERCENT = 0x40,
-  RX_BW_MANT_24 = 0x10,
-  RX_BW_MANT_20 = 0x08,
-  RX_BW_MANT_16 = 0x00,
 };
 
 enum SX1231DioMapping1 : uint8_t {

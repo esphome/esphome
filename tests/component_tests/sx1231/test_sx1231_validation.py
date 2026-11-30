@@ -1,5 +1,6 @@
 """Tests for the sx1231 config validation and its platforms' final validation."""
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -118,8 +119,8 @@ def test_config_valid(config: ConfigType) -> None:
         (_without("dio0_pin"), "'dio0_pin' required in packet mode"),
         (_radio(bitsync=False), "'bitsync' cannot be turned off in packet mode"),
         (_radio(sync_value=[0x2D, 0x00]), "sync value byte of 0x00"),
-        (_radio(pa_pin="RFO", pa_power=14), "PA power must be <= 13 dbm"),
-        (_radio(pa_pin="BOOST", pa_power=-3), "PA power must be >= -2 dbm"),
+        (_radio(pa_pin="RFO", pa_power=14), "PA power must be -18 to 13 dBm"),
+        (_radio(pa_pin="BOOST", pa_power=-3), "PA power must be -2 to 20 dBm"),
         (_radio(preamble_size=1852), "takes 3202 ms to send, and the limit is 3200 ms"),
         (
             _radio(preamble_size=1906, payload_length=10),
@@ -169,14 +170,27 @@ def test_packet_data_schema_is_extractable() -> None:
     assert sx1231.validate_raw_data(SCHEMA_EXTRACT)([0x01]) == [0x01]
 
 
+@pytest.mark.parametrize(
+    ("dio0", "packet_mode", "message"),
+    [
+        (15, True, None),
+        (16, False, None),
+        (16, True, "GPIO16 has no interrupt"),
+    ],
+)
 def test_esp8266_gpio16_rejected_as_dio0(
     set_core_config: SetCoreConfigCallable,
+    dio0: int,
+    packet_mode: bool,
+    message: str | None,
 ) -> None:
     set_core_config(PlatformFramework.ESP8266_ARDUINO)
-    sx1231.validate_config(_radio(dio0_pin={"number": 15}))
-    sx1231.validate_config(_radio(dio0_pin={"number": 16}, packet_mode=False))
-    with pytest.raises(cv.Invalid, match="GPIO16 has no interrupt"):
-        sx1231.validate_config(_radio(dio0_pin={"number": 16}))
+    radio = _radio(dio0_pin={"number": dio0}, packet_mode=packet_mode)
+    if message is None:
+        sx1231.validate_config(radio)
+        return
+    with pytest.raises(cv.Invalid, match=message):
+        sx1231.validate_config(radio)
 
 
 @pytest.mark.parametrize(
@@ -201,6 +215,19 @@ def test_spi_bus_pins(
         return
     with pytest.raises(cv.Invalid, match=message):
         sx1231.FINAL_VALIDATE_SCHEMA(radio)
+
+
+def _check(
+    validator: Callable[[ConfigType], ConfigType],
+    config: ConfigType,
+    message: str | None,
+) -> None:
+    """Assert that the validator accepts the config unchanged, or rejects it with the message."""
+    if message is None:
+        assert validator(config) is config
+        return
+    with pytest.raises(cv.Invalid, match=message):
+        validator(config)
 
 
 def _transport(providers: list[ConfigType]) -> ConfigType:
@@ -232,11 +259,7 @@ def test_packet_transport_final_validate(
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF, full_config=_full_config(radio))
     config = _transport(providers)
-    if message is None:
-        assert packet_transport.FINAL_VALIDATE_SCHEMA(config) is config
-        return
-    with pytest.raises(cv.Invalid, match=message):
-        packet_transport.FINAL_VALIDATE_SCHEMA(config)
+    _check(packet_transport.FINAL_VALIDATE_SCHEMA, config, message)
 
 
 @pytest.mark.parametrize(
@@ -262,11 +285,7 @@ def test_packet_transport_provider_named_by_sensor(
         }
     )
     config = _transport([])
-    if message is None:
-        assert packet_transport.FINAL_VALIDATE_SCHEMA(config) is config
-        return
-    with pytest.raises(cv.Invalid, match=message):
-        packet_transport.FINAL_VALIDATE_SCHEMA(config)
+    _check(packet_transport.FINAL_VALIDATE_SCHEMA, config, message)
 
 
 @pytest.mark.parametrize(
@@ -290,8 +309,4 @@ def test_packet_interface_final_validate(
         "sx1231_id": ID(RADIO_ID, is_declaration=False, type="sx1231"),
         "max_packet_size": 64,
     }
-    if message is None:
-        assert packet_interface.FINAL_VALIDATE_SCHEMA(config) is config
-        return
-    with pytest.raises(cv.Invalid, match=message):
-        packet_interface.FINAL_VALIDATE_SCHEMA(config)
+    _check(packet_interface.FINAL_VALIDATE_SCHEMA, config, message)
