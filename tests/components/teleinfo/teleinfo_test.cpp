@@ -116,4 +116,11 @@ TEST_F(TeleInfoTest, DropsOnlyBytesAlreadyThereWhileIdle) {
   EXPECT_EQ(std::string(this->uart_.rx.begin(), this->uart_.rx.end()), FRAME_750_VA);
 }
 
+// A full RX buffer is dropped over several passes, so one pass cannot hold up other components for long.
+TEST_F(TeleInfoTest, DropsAtMost128BytesPerIdlePass) {
+  this->uart_.push_rx(std::string(200, 'x').c_str());
+  this->teleinfo_.loop();
+  EXPECT_EQ(this->uart_.rx.size(), 72u);
+}
+
 }  // namespace esphome::teleinfo::testing
