@@ -57,6 +57,8 @@ class FanCall {
     this->oscillating_ = to_byte(oscillating);
     return *this;
   }
+  /// Set oscillation from text: on, off or toggle (or the given on/off words). False if the text is none of them.
+  bool parse_oscillating(const char *str, const char *on = nullptr, const char *off = nullptr);
   optional<bool> get_oscillating() const { return from_byte<bool>(this->oscillating_); }
   FanCall &set_speed(int speed) {
     this->speed_ = speed;
