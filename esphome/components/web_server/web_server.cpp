@@ -758,21 +758,10 @@ void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatc
       parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
 
       if (request->hasArg(ESPHOME_F("oscillation"))) {
-        auto speed = request->arg(ESPHOME_F("oscillation"));
-        auto val = parse_on_off(speed.c_str());
-        switch (val) {
-          case PARSE_ON:
-            call.set_oscillating(true);
-            break;
-          case PARSE_OFF:
-            call.set_oscillating(false);
-            break;
-          case PARSE_TOGGLE:
-            call.set_oscillating(!obj->oscillating);
-            break;
-          case PARSE_NONE:
-            request->send(404);
-            return;
+        auto oscillation = request->arg(ESPHOME_F("oscillation"));
+        if (!call.parse_oscillating(oscillation.c_str())) {
+          request->send(404);
+          return;
         }
       }
       DEFER_ACTION(call, call.perform());
