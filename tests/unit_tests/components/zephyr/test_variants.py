@@ -10,7 +10,6 @@ from types import ModuleType
 import pytest
 
 from esphome.components.zephyr import (
-    framework,
     zephyr_additional_framework_projects,
     zephyr_framework_type,
     zephyr_manifest,
@@ -161,18 +160,9 @@ def test_release_meets_a_prerelease_minimum() -> None:
     [(_VARIANT, _MANIFEST, "chipfam"), (_ALT_VARIANT, _VENDOR_MANIFEST, None)],
 )
 def test_set_variant_core_data(
-    variant: ZephyrVariant,
-    manifest: ZephyrManifest,
-    family: str | None,
-    monkeypatch: pytest.MonkeyPatch,
+    variant: ZephyrVariant, manifest: ZephyrManifest, family: str | None
 ) -> None:
     CORE.data[KEY_CORE] = {}
-    installs: list[tuple[frozenset[str], str]] = []
-    monkeypatch.setattr(
-        framework,
-        "install_workspace_and_toolchain",
-        lambda projects, toolchain: installs.append((projects, toolchain)),
-    )
 
     config = {CONF_BOARD: "chip1_dk", CONF_FRAMEWORK: {}}
     resolved = ZephyrVariantResolved(variant, manifest, cv.Version(4, 5, 0))
@@ -189,16 +179,16 @@ def test_set_variant_core_data(
     assert CORE.data["zephyr"][KEY_BOARD_EDT_CACHE] == {}
     assert CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] == "zephyr"
     assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
-    # As soon as the variant is known; neither manifest is mainline, so no HALs
-    assert installs == [(frozenset(), "tc")]
 
 
 @pytest.mark.parametrize(
     ("family_module", "manifest", "projects"),
     [
         (_FAMILY_MODULE, ZEPHYR_MAINLINE, {"hal_chipfam"}),
+        # An equal copy is mainline too
+        (_FAMILY_MODULE, replace(ZEPHYR_MAINLINE), {"hal_chipfam"}),
         (_FAMILY_MODULE, _MANIFEST, set()),
-        (None, ZEPHYR_MAINLINE, set()),
+        (None, _MANIFEST, set()),
     ],
 )
 def test_additional_projects_are_the_family_hals_on_mainline(
@@ -213,19 +203,23 @@ def test_additional_projects_are_the_family_hals_on_mainline(
         frozenset({"hal_chipfam"}),
         raising=False,
     )
-    installs: list[frozenset[str]] = []
-    monkeypatch.setattr(
-        framework,
-        "install_workspace_and_toolchain",
-        lambda projects, toolchain: installs.append(projects),
-    )
     CORE.data[KEY_CORE] = {}
     variant = replace(_VARIANT, family_module=family_module, manifest=manifest)
     resolved = ZephyrVariantResolved(variant, manifest, cv.Version(4, 5, 0))
     set_variant_core_data(resolved, {CONF_BOARD: "chip1_dk"}, bootloader="")
 
-    assert zephyr_additional_framework_projects(manifest) == projects
-    assert installs == [projects]
+    assert zephyr_additional_framework_projects() == projects
+
+
+def test_mainline_variant_without_a_family_is_rejected() -> None:
+    """Otherwise its HAL would be filtered out and the build fail much later."""
+    CORE.data[KEY_CORE] = {}
+    variant = replace(_VARIANT, family_module=None, manifest=ZEPHYR_MAINLINE)
+    resolved = ZephyrVariantResolved(variant, ZEPHYR_MAINLINE, cv.Version(4, 5, 0))
+    set_variant_core_data(resolved, {CONF_BOARD: "chip1_dk"}, bootloader="")
+
+    with pytest.raises(RuntimeError, match="chip1 builds on mainline Zephyr without"):
+        zephyr_additional_framework_projects()
 
 
 _LOOKUPS: tuple[Callable[[], object], ...] = (

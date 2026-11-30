@@ -21,7 +21,7 @@ from esphome.const import (
 from esphome.core import CORE
 from esphome.types import ConfigType
 
-from . import zephyr_additional_framework_projects, zephyr_data, zephyr_set_core_data
+from . import zephyr_data, zephyr_set_core_data
 from .const import (
     KEY_BOARD_EDT_CACHE,
     KEY_BOOTLOADER,
@@ -58,7 +58,7 @@ class ZephyrVariant:
     manifest: ZephyrManifest
     # Other manifests `framework: type:` may select
     alt_manifests: tuple[ZephyrManifest, ...] = ()
-    # Zephyr SDK cross-compiler the variant builds with, e.g. "arm-zephyr-eabi"
+    # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
     toolchain: str
 
     @property
@@ -186,19 +186,10 @@ def set_variant_core_data(
     *,
     bootloader: str,
 ) -> None:
-    """Fill CORE.data for a variant's config_schema; ``bootloader`` is "" for none.
-    Then install the workspace and the variant's toolchain, as soon as the variant
-    is known."""
+    """Fill CORE.data for a variant's config_schema; ``bootloader`` is "" for none."""
     zephyr_set_core_data({**config, KEY_BOOTLOADER: bootloader})
     zephyr_data()[KEY_VARIANT_RESOLVED] = resolved
     # Filled as code generation reads the board's devicetree
     zephyr_data()[KEY_BOARD_EDT_CACHE] = {}
     CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] = KEY_ZEPHYR
     CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] = resolved.version
-    # deferred: framework imports this module
-    from .framework import install_workspace_and_toolchain
-
-    install_workspace_and_toolchain(
-        zephyr_additional_framework_projects(resolved.manifest),
-        resolved.variant.toolchain,
-    )

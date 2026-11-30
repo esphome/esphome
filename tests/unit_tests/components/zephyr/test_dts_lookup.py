@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 
-from esphome.components import zephyr
 from esphome.components.zephyr import dts_lookup
 from esphome.components.zephyr.const import KEY_BOARD_EDT_CACHE, KEY_ZEPHYR
 from esphome.components.zephyr.dts_lookup import _DtsReadError, _get_edt, _load_edtlib
@@ -41,7 +40,7 @@ class _Step:
         CORE.build_path = tmp_path / "build"
         CORE.config_path = tmp_path / "test.yaml"
         monkeypatch.setattr(
-            zephyr, "zephyr_variant", lambda: SimpleNamespace(toolchain=TOOLCHAIN)
+            dts_lookup, "zephyr_variant", lambda: SimpleNamespace(toolchain=TOOLCHAIN)
         )
         monkeypatch.setattr(
             dts_lookup, "build_workspace", lambda: (ZEPHYR_MAINLINE, "v4.5.0")

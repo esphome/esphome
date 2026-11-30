@@ -12,6 +12,7 @@ from typing import Any
 
 from esphome.core import CORE, EsphomeError
 
+from . import zephyr_variant
 from .const import KEY_BOARD_EDT_CACHE, KEY_ZEPHYR
 from .framework import (
     build_workspace,
@@ -59,13 +60,10 @@ def _load_edtlib(zephyr_base: Path) -> ModuleType:
 def _build_edt(board: str) -> Any:
     """Run Zephyr's dts CMake module for `board` as its build does, with the SDK's
     compiler, and load the edt.pickle it writes. Raises _DtsReadError."""
-    # deferred: zephyr's __init__ may import this module
-    from . import zephyr_variant
-
     # build_workspace raises without a variant
     python, framework_path = get_build_paths(*build_workspace())
     zephyr_base = framework_path / "zephyr"
-    # Installed with the workspace when the variant was resolved; this finds its folder
+    # Installed when code generation started; this finds its folder
     sdk_path = install_toolchain(framework_path, zephyr_variant().toolchain)
 
     build_dir = CORE.relative_build_path(".zephyr_dts")

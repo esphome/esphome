@@ -4,8 +4,7 @@ from esphome.components.zephyr import zephyr_add_prj_conf
 from esphome.types import ConfigType
 
 FAMILY = "stm32"
-# Vendor HAL west projects this family builds against on mainline Zephyr; the other
-# vendor HALs are not fetched.
+# Fetched on mainline Zephyr, which skips the vendor HALs no build asks for
 ADDITIONAL_FRAMEWORK_PROJECTS: frozenset[str] = frozenset({"hal_stm32"})
 
 
