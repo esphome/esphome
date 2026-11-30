@@ -891,6 +891,26 @@ def task_wdt_timeout_ms() -> int:
     return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
 
 
+def execute_from_psram() -> bool:
+    """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
+
+    For final validation only, as it reads the full config.
+    """
+    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
+
+
+def user_sdkconfig_bool(name: str) -> bool | None:
+    """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, in any case.
+
+    None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
+    For final validation only, as it reads the full config.
+    """
+    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return {"y": True, "n": False}.get(options.get(name, "").lower())
+
+
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
     """Final-validate that ``key`` is not set while the task watchdog is disabled."""
     if key in config and task_wdt_timeout_ms() == 0:
@@ -949,7 +969,7 @@ def request_wifi(ap: bool = False) -> None:
     if ap:
         net.wifi_ap = True
     include_builtin_idf_component("esp_wifi")
-    # wifi_component.cpp includes esp_eap_client.h/esp_wpa2.h
+    # wifi_component.cpp includes esp_eap_client.h
     include_builtin_idf_component("wpa_supplicant")
 
 
@@ -987,6 +1007,7 @@ class MbedtlsSdkconfigData:
     tls_server_required: bool = False  # server-side TLS/DTLS handshake
     tls_extras_required: set[str] = field(default_factory=set)  # kept TLS extras
     peer_cert_required: bool = False  # keep the peer certificate after the handshake
+    tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
     # esp32 advanced disable_mbedtls_* options
@@ -1189,6 +1210,36 @@ def add_src_cmake(block: str) -> None:
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE].append(block)
 
 
+def idf_private_headers_supported() -> bool:
+    """Whether a source can be given an ESP-IDF component's private include dirs (native toolchain only)."""
+    return CORE.using_toolchain_esp_idf
+
+
+def idf_private_headers_cmake(idf_component: str, source: str, define: str) -> str:
+    """CMake for ``add_src_cmake`` that builds one source with an ESP-IDF component's include dirs.
+
+    ``source`` is ``<component>/<file>`` under esphome/components, and ``define`` is set for that
+    source only, so it can tell when the private headers are there. The source is built in its own
+    object library: include dirs set on a single source keep Windows backslashes, which GCC reads as
+    escapes in the response file of a long command line.
+    """
+    name = "esphome_" + re.sub(r"\W", "_", source)
+    # Literal dots in the CMake regex below (\\. in a quoted CMake string is the regex \.)
+    source_regex = source.replace(".", "\\\\.")
+    return f"""\
+idf_component_get_property(esphome_idf_lib {idf_component} COMPONENT_LIB)
+add_library({name} OBJECT "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/{source}")
+target_include_directories({name} PRIVATE
+    "$<TARGET_PROPERTY:${{COMPONENT_LIB}},INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:${{esphome_idf_lib}},INCLUDE_DIRECTORIES>")
+target_compile_options({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_OPTIONS>")
+target_compile_definitions({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_DEFINITIONS>" {define})
+get_target_property(esphome_srcs ${{COMPONENT_LIB}} SOURCES)
+list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/{source_regex}$")
+set_property(TARGET ${{COMPONENT_LIB}} PROPERTY SOURCES ${{esphome_srcs}} $<TARGET_OBJECTS:{name}>)
+"""
+
+
 def add_extra_build_file(filename: str, path: Path) -> bool:
     """Add an extra build file to the project."""
     if filename not in CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES]:
@@ -1268,12 +1319,6 @@ ARDUINO_PLATFORM_VERSION_LOOKUP = {
     cv.Version(3, 3, 2): cv.Version(55, 3, 31, "2"),
     cv.Version(3, 3, 1): cv.Version(55, 3, 31, "2"),
     cv.Version(3, 3, 0): cv.Version(55, 3, 30, "2"),
-    cv.Version(3, 2, 1): cv.Version(54, 3, 21, "2"),
-    cv.Version(3, 2, 0): cv.Version(54, 3, 20),
-    cv.Version(3, 1, 3): cv.Version(53, 3, 13),
-    cv.Version(3, 1, 2): cv.Version(53, 3, 12),
-    cv.Version(3, 1, 1): cv.Version(53, 3, 11),
-    cv.Version(3, 1, 0): cv.Version(53, 3, 10),
 }
 # Maps Arduino framework versions to a compatible ESP-IDF version
 # These versions correspond to pioarduino/esp-idf releases
@@ -1293,12 +1338,6 @@ ARDUINO_IDF_VERSION_LOOKUP = {
     cv.Version(3, 3, 2): cv.Version(5, 5, 1),
     cv.Version(3, 3, 1): cv.Version(5, 5, 1),
     cv.Version(3, 3, 0): cv.Version(5, 5, 0),
-    cv.Version(3, 2, 1): cv.Version(5, 4, 2),
-    cv.Version(3, 2, 0): cv.Version(5, 4, 2),
-    cv.Version(3, 1, 3): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 2): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 1): cv.Version(5, 3, 1),
-    cv.Version(3, 1, 0): cv.Version(5, 3, 0),
 }
 
 # The default/recommended esp-idf framework version
@@ -1321,14 +1360,6 @@ ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(5, 5, 1): cv.Version(55, 3, 31, "2"),
     cv.Version(5, 5, 0): cv.Version(55, 3, 31, "2"),
     cv.Version(5, 4, 3): cv.Version(55, 3, 32),
-    cv.Version(5, 4, 2): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 4, 1): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 4, 0): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 3, 2): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 1): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 0): cv.Version(53, 3, 13),
-    cv.Version(5, 1, 6): cv.Version(51, 3, 7),
-    cv.Version(5, 1, 5): cv.Version(51, 3, 7),
 }
 
 # The platform-espressif32 version
@@ -1359,12 +1390,12 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     value[CONF_VERSION] = str(version)
 
     if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
-        if version < cv.Version(3, 0, 0):
-            raise cv.Invalid("Only Arduino 3.0+ is supported.")
+        if version < cv.Version(3, 3, 0):
+            raise cv.Invalid("Only Arduino 3.3+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 1, 0):
-            raise cv.Invalid("Only ESP-IDF 5.1+ is supported.")
+        if version < cv.Version(5, 4, 3):
+            raise cv.Invalid("Only ESP-IDF 5.4.3+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:
@@ -1802,7 +1833,10 @@ def _validate_signed_ota_keys(config: ConfigType) -> ConfigType:
 
 def final_validate(config) -> None:
     # Imported locally to avoid circular import issues
-    from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
+    from esphome.components.psram import (
+        DOMAIN as PSRAM_DOMAIN,
+        is_enabled as psram_is_enabled,
+    )
 
     from .gpio import final_validate_pins
 
@@ -1900,10 +1934,29 @@ def final_validate(config) -> None:
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
+        # Without CONFIG_SPIRAM (no psram block, or a disabled one) XIP stays off
         if PSRAM_DOMAIN not in full_config:
             errs.append(
                 cv.Invalid(
-                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured",
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured; "
+                    "add a 'psram:' block or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        elif not psram_is_enabled():
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be enabled; "
+                    "remove 'disabled: true' from 'psram' or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        # The raw option is applied after the generated one, so it would silently win
+        if conf_fw[CONF_SDKCONFIG_OPTIONS].get("CONFIG_SPIRAM_XIP_FROM_PSRAM") == "n":
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' cannot be used with the sdkconfig option "
+                    "'CONFIG_SPIRAM_XIP_FROM_PSRAM: n'; remove one of them",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
@@ -2121,6 +2174,7 @@ CONF_DISABLE_MBEDTLS_TLS = "disable_mbedtls_tls"
 CONF_DISABLE_MBEDTLS_PKCS7 = "disable_mbedtls_pkcs7"
 CONF_DISABLE_MBEDTLS_TLS_SERVER = "disable_mbedtls_tls_server"
 CONF_DISABLE_MBEDTLS_TLS_EXTRAS = "disable_mbedtls_tls_extras"
+CONF_ENABLE_MBEDTLS_TLS13 = "enable_mbedtls_tls13"
 CONF_DISABLE_REGI2C_IN_IRAM = "disable_regi2c_in_iram"
 CONF_DISABLE_FATFS = "disable_fatfs"
 CONF_ADC_ONESHOT_IN_IRAM = "adc_oneshot_in_iram"
@@ -2227,6 +2281,14 @@ def require_mbedtls_peer_cert() -> None:
     A user sdkconfig_options value takes precedence.
     """
     _mbedtls_sdkconfig().peer_cert_required = True
+
+
+def require_mbedtls_tls13() -> None:
+    """Offer TLS 1.3 next to TLS 1.2 (CONFIG_MBEDTLS_SSL_PROTO_TLS1_3).
+
+    Only affects builds where TLS is compiled in. A user sdkconfig_options value takes precedence.
+    """
+    _mbedtls_sdkconfig().tls13_required = True
 
 
 def require_mbedtls_pkcs7() -> None:
@@ -2436,6 +2498,7 @@ FRAMEWORK_SCHEMA = cv.Schema(
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS, default=True): cv.boolean,
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS_SERVER, default=True): cv.boolean,
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS_EXTRAS, default=True): cv.boolean,
+                cv.Optional(CONF_ENABLE_MBEDTLS_TLS13, default=False): cv.boolean,
                 cv.Optional(CONF_DISABLE_REGI2C_IN_IRAM, default=True): cv.boolean,
                 cv.Optional(CONF_ADC_ONESHOT_IN_IRAM, default=False): cv.boolean,
                 cv.Optional(CONF_DISABLE_FATFS, default=True): cv.boolean,
@@ -2595,6 +2658,20 @@ CONFIG_SCHEMA = cv.All(
 
 
 FINAL_VALIDATE_SCHEMA = cv.Schema(final_validate)
+
+
+def ble_feature_sets(local_controller: bool = True) -> tuple[bool, bool]:
+    """Whether BLE 4.2 and BLE 5.0 features are on, from the user's sdkconfig_options.
+
+    For final validation. BLE 4.2 is on and 5.0 off unless sdkconfig_options say otherwise. The
+    original ESP32's own controller has no BLE 5.0, so ESP-IDF ignores a request for it there;
+    with a hosted controller (``local_controller=False``) the option applies on every variant.
+    """
+    return (
+        user_sdkconfig_bool("CONFIG_BT_BLE_42_FEATURES_SUPPORTED") is not False,
+        user_sdkconfig_bool("CONFIG_BT_BLE_50_FEATURES_SUPPORTED") is True
+        and (not local_controller or get_esp32_variant() != VARIANT_ESP32),
+    )
 
 
 def get_user_lwip_max_sockets() -> int | None:
@@ -3082,6 +3159,9 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         for option in MBEDTLS_TLS_EXTRA_OPTIONS:
             if option not in data.tls_extras_required:
                 set_idf_sdkconfig_default(option, False)
+
+    if data.tls13_required and not _mbedtls_tls_compiled_out():
+        set_idf_sdkconfig_default("CONFIG_MBEDTLS_SSL_PROTO_TLS1_3", True)
 
     # Keeping the peer certificate costs ~4KB heap per connection. TLS 1.3
     # depends on it in Kconfig, which silently drops TLS 1.3 without it.
@@ -3882,6 +3962,8 @@ async def to_code(config):
     mbedtls.disable_tls_extras = advanced[CONF_DISABLE_MBEDTLS_TLS_EXTRAS]
     mbedtls.disable_peer_cert = advanced[CONF_DISABLE_MBEDTLS_PEER_CERT]
     mbedtls.disable_pkcs7 = advanced[CONF_DISABLE_MBEDTLS_PKCS7]
+    if advanced[CONF_ENABLE_MBEDTLS_TLS13]:
+        require_mbedtls_tls13()
     CORE.add_job(_reconcile_mbedtls_sdkconfig)
     CORE.add_job(_reconcile_unused_idf_features)
 

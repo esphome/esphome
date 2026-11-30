@@ -18,18 +18,10 @@ constexpr float gyro_scale(uint8_t range) { return (250.0f * (1U << range)) / 32
 
 }  // namespace
 
-void ICM20689Component::write_register_(uint8_t reg, uint8_t value) {
-  this->enable();
-  this->write_byte(reg & 0x7F);
-  this->write_byte(value);
-  this->disable();
-}
+void ICM20689Component::write_register_(uint8_t reg, uint8_t value) { this->write_register(reg & 0x7F, value); }
 
 void ICM20689Component::read_registers_(uint8_t reg, uint8_t *data, size_t len) {
-  this->enable();
-  this->write_byte(reg | ICM20689_READ_BIT);
-  this->read_array(data, len);
-  this->disable();
+  this->read_registers(reg | ICM20689_READ_BIT, data, len);
 }
 
 void ICM20689Component::setup() {
