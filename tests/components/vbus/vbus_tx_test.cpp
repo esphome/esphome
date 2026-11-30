@@ -1104,16 +1104,17 @@ TEST_F(VBusTransactionTest, FragmentedReplyPreservesThePendingRead) {
 }
 
 class VBusTransactionTimeoutTest : public VBusTransactionTest, public ::testing::WithParamInterface<int> {};
-TEST_P(VBusTransactionTimeoutTest, ResponseTimeoutHasAnExactBoundary) {
+TEST_P(VBusTransactionTimeoutTest, MinimumResponseTimeoutHasAnExactBoundary) {
+  this->transactions_.set_response_timeout(40);
   this->acquire_();
   ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
   this->step_(GetParam());
   this->reply_(123);
   ASSERT_EQ(this->results_.size(), 1u);
-  EXPECT_EQ(this->results_[0].status, GetParam() < 100 ? TransactionStatus::TRANSACTION_STATUS_SUCCESS
-                                                       : TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+  EXPECT_EQ(this->results_[0].status, GetParam() < 40 ? TransactionStatus::TRANSACTION_STATUS_SUCCESS
+                                                      : TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
 }
-INSTANTIATE_TEST_SUITE_P(Deadline, VBusTransactionTimeoutTest, ::testing::Values(99, 100, 101));
+INSTANTIATE_TEST_SUITE_P(Deadline, VBusTransactionTimeoutTest, ::testing::Values(39, 40));
 
 TEST_F(VBusTransactionTest, CorruptWriteAckNeverStartsVerification) {
   this->acquire_();

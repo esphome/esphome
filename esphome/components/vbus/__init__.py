@@ -80,8 +80,9 @@ TRANSACTIONS_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(VBusTransactions),
         cv.Optional(CONF_RESPONSE_TIMEOUT, default="100ms"): cv.All(
             cv.positive_time_period_milliseconds,
+            # At 9600 8N1, a 16-byte request and a 16-byte reply take 33.3 ms on the wire.
             cv.Range(
-                min=cv.TimePeriod(milliseconds=20), max=cv.TimePeriod(milliseconds=1000)
+                min=cv.TimePeriod(milliseconds=40), max=cv.TimePeriod(milliseconds=1000)
             ),
         ),
         cv.Optional(CONF_ON_RESULT): automation.validate_automation({}),
