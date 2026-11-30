@@ -151,6 +151,7 @@ class Scheduler {
       Component *component;          // live, non-SELF_POINTER: owning component
       const LogString *source_name;  // live SELF_POINTER: owning script name (log attribution)
       SchedulerItem *next_free;      // while pooled
+      const void *owner;             // either of the first two, as set_timer_common_ stores it
     };
     // The name as one key: the string pointer (STATIC_STRING), the caller's pointer (SELF_POINTER) or the
     // zero-extended hash or id, so items of one name type match by a single compare
@@ -269,11 +270,10 @@ class Scheduler {
   };
 
   // Common implementation for both timeout and interval
+  // `owner` is the Component, or for SELF_POINTER items the source name (a LogString *, may be null).
   // `key` is the name as SchedulerItem::name_key_ stores it.
-  // `source` is stored (in the union slot) only for SELF_POINTER items; ignored otherwise.
-  void set_timer_common_(Component *component, SchedulerItem::Type type, NameType name_type, uintptr_t key,
-                         uint32_t delay, SchedulerCallback &&func, bool skip_cancel = false,
-                         const LogString *source = nullptr);
+  void set_timer_common_(const void *owner, SchedulerItem::Type type, NameType name_type, uintptr_t key, uint32_t delay,
+                         SchedulerCallback &&func, bool skip_cancel = false);
 
   // Extend a 32-bit millis() value to 64-bit. Use when the caller already has a fresh now.
   // On platforms with native 64-bit time (ESP32, Host, Zephyr, RP2040 — see
@@ -342,10 +342,9 @@ class Scheduler {
     // Fixes: https://github.com/esphome/esphome/issues/11940
     if (item == nullptr)
       return false;
-    // get_component() is nullptr for SELF_POINTER items (their cancels pass nullptr too), so they
-    // match by the `this` key alone.
-    if (item->get_component() != component || item->type != type || this->is_item_removed_locked_(item) ||
-        item->get_name_type() != name_type) {
+    // SELF_POINTER items match by the `self` key alone; their slot holds a source name, not a component
+    if (item->get_name_type() != name_type || item->type != type ||
+        (name_type != NameType::SELF_POINTER && item->component != component) || this->is_item_removed_locked_(item)) {
       return false;
     }
     if (item->name_key_ == key)

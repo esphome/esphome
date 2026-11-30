@@ -134,9 +134,10 @@ uint32_t Scheduler::calculate_interval_offset_(uint32_t delay) {
 }
 
 // Common implementation for both timeout and interval
-void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type type, NameType name_type, uintptr_t key,
-                                      uint32_t delay, SchedulerCallback &&func, bool skip_cancel,
-                                      const LogString *source) {
+void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type type, NameType name_type, uintptr_t key,
+                                      uint32_t delay, SchedulerCallback &&func, bool skip_cancel) {
+  // Matching ignores the component of SELF_POINTER items, so the owner can be passed as is
+  auto *component = static_cast<Component *>(const_cast<void *>(owner));
   if (delay == SCHEDULER_DONT_RUN) {
     // Still need to cancel existing timer if we have a name/id
     if (!skip_cancel) {
@@ -168,12 +169,7 @@ void HOT Scheduler::set_timer_common_(Component *component, SchedulerItem::Type 
 
     // Create and populate the scheduler item
     SchedulerItem *item = this->get_item_from_pool_locked_();
-    // SELF_POINTER items store the source name (owning script) in the union slot instead of a component.
-    if (name_type == NameType::SELF_POINTER) {
-      item->source_name = source;
-    } else {
-      item->component = component;
-    }
+    item->owner = owner;
     item->set_name(name_type, key);
     item->type = type;
     item->callback.take_(func);
