@@ -1765,7 +1765,7 @@ void WebServer::water_heater_json_(water_heater::WaterHeater *obj, JsonDetail st
 #ifdef USE_ESP32
 static std::string owned_arg(std::string &&value) { return std::move(value); }
 #else
-static ESPHOME_ALWAYS_INLINE std::string owned_arg(const String &value) {
+static inline ESPHOME_ALWAYS_INLINE std::string owned_arg(const String &value) {
   return std::string(value.c_str(), value.length());
 }
 #endif
