@@ -5,6 +5,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <span>
@@ -12,39 +13,24 @@
 namespace esphome::socket {
 
 static constexpr uint32_t REJECT_LOG_INTERVAL_MS = 5000;
-
-// Turn a peer away. The accepted socket blocks on every implementation but raw lwIP, so
-// keep the write non-blocking; shutdown(SHUT_WR) puts the FIN behind the text, which a
-// plain close() would replace with a reset over any byte the peer sent that we never read.
-static void reject_and_close(Socket &sock, const char *text) {
-  sock.setblocking(false);
-  int yes = 1;
-  sock.setsockopt(IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
-  const size_t len = strlen(text);
-  size_t sent = 0;
-  while (sent < len) {
-    const ssize_t written = sock.write(text + sent, len - sent);
-    if (written <= 0) {
-      break;
-    }
-    sent += static_cast<size_t>(written);
-  }
-  sock.shutdown(SHUT_WR);
-  sock.close();
-}
+// A talk-first peer with a small receive window can keep the send buffer full; give up after this.
+static constexpr uint32_t REJECT_TIMEOUT_MS = 1000;
 
 void TcpListener::poll(TcpClientLinkBase &link, bool may_accept, const char *reject_msg) {
+  // A reject socket from an earlier pass needs the loop to finish draining before the next accept.
+  this->drain_reject_();
   if (!this->poll_listen(link)) {
     return;
   }
   if (link.connected()) {
     // No room for a second peer: with a message, turn the newcomer away on its
     // own socket and leave the live peer's link alone; without one, leave it queued.
-    if (reject_msg == nullptr) {
+    // While a reject socket is still draining, leave the newcomer in the backlog.
+    if (reject_msg == nullptr || this->reject_socket_ != nullptr) {
       return;
     }
     if (auto client = this->accept(link, false)) {
-      reject_and_close(*client, reject_msg);
+      this->start_reject_(std::move(client), reject_msg);
       this->log_rejected_();
     }
     return;
@@ -54,6 +40,56 @@ void TcpListener::poll(TcpClientLinkBase &link, bool may_accept, const char *rej
       link.adopt(std::move(client));
     }
   }
+}
+
+void TcpListener::start_reject_(std::unique_ptr<Socket> client, const char *reject_msg) {
+  // A blocking socket would stall loop() inside write(), so a setblocking failure is fatal
+  // to the reject, exactly as try_listen_ treats it; drop the socket without writing.
+  if (client->setblocking(false) != 0) {
+    return;
+  }
+  int yes = 1;
+  client->setsockopt(IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
+  const size_t msg_len = strlen(reject_msg);
+  const size_t len = std::min(msg_len, REJECT_BUFFER_SIZE);
+  if (msg_len > REJECT_BUFFER_SIZE) {
+    ESP_LOGW(this->tag_, "Reject message truncated to %u bytes", static_cast<unsigned>(REJECT_BUFFER_SIZE));
+  }
+  std::memcpy(this->reject_buf_.data(), reject_msg, len);
+  this->reject_len_ = len;
+  this->reject_sent_ = 0;
+  this->reject_deadline_ms_ = App.get_loop_component_start_time() + REJECT_TIMEOUT_MS;
+  this->reject_socket_ = std::move(client);
+  // Queue what fits now; the rest drains on later polls.
+  this->drain_reject_();
+}
+
+void TcpListener::drain_reject_() {
+  if (this->reject_socket_ == nullptr) {
+    return;
+  }
+  while (this->reject_sent_ < this->reject_len_) {
+    const ssize_t written = this->reject_socket_->write(this->reject_buf_.data() + this->reject_sent_,
+                                                        this->reject_len_ - this->reject_sent_);
+    if (written > 0) {
+      this->reject_sent_ += static_cast<size_t>(written);
+      continue;
+    }
+    if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+      // Send buffer full: keep the socket for the next poll unless the deadline has passed.
+      if (static_cast<int32_t>(App.get_loop_component_start_time() - this->reject_deadline_ms_) >= 0) {
+        this->reject_socket_.reset();
+      }
+      return;
+    }
+    // The peer is gone or the socket failed: nothing left to send.
+    this->reject_socket_.reset();
+    return;
+  }
+  // All queued: shutdown(SHUT_WR) puts the FIN behind the text, which a plain close()
+  // would replace with a reset over any byte the peer sent that we never read.
+  this->reject_socket_->shutdown(SHUT_WR);
+  this->reject_socket_.reset();
 }
 
 void TcpListener::log_rejected_() {
