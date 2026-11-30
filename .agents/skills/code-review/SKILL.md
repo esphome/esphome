@@ -193,9 +193,8 @@ detail.
   of `const LogString *`.
 - **Leaf classes** that are not `final`.
 - **Unused helpers, includes and imports** left behind; lint does not catch most of them.
-- **Methods or arguments the PR adds that nothing calls**: ask to drop them, unless the PR description or its docs
-  PR documents them for lambdas; documented features are public API
-  (https://developers.esphome.io/contributing/code/#public-api-and-breaking-changes).
+- **Methods or arguments the PR adds that nothing calls**: ask to drop them unless they are public API (see
+  "Public API" below), such as a lambda method its docs PR documents.
 - **Comments that restate the code** or tell its history: a block comment that walks through the next
   ten lines, a docstring that repeats the signature, a derivation that a one-line note plus a datasheet
   section would cover.
@@ -341,17 +340,30 @@ is hard to fix once released. Flag:
   state, e.g. `set_power(bool on)`.
 - A name that differs from a sibling component's name for the same operation.
 
-Before a release, rename outright; after, follow the breaking-change policy
-below.
+Before a release, rename outright; after, follow the public API rules below.
 
-## Breaking changes and public API
+## Public API: what it is and what it is not
 
-- Base classes under `esphome/core/` and documented config options are public
-  API. Undocumented `public` members of a component are internal.
-- A breaking change needs justification, a migration path in the PR description,
-  and a deprecation window where feasible (`ESPDEPRECATED` in C++,
-  `cv.rename_key(..., removed_in=...)` in Python). Changing a codegen-injected
-  lambda signature is not a breaking change.
+Judge every "is this a breaking change" or "can this be removed" question against this list. The full policy is
+https://developers.esphome.io/contributing/code/#public-api-and-breaking-changes, and the `breaking-changes` skill
+has the deprecation patterns.
+
+Public API:
+
+- What a component documents at esphome.io: its config options, actions and documented lambda methods.
+- Every `public` member of `esphome/core/` and the base classes (`Component`, `Sensor`, ...).
+- Every `public` member of a component with a global accessor (`global_api_server`, ...), except config setters.
+- Python in `esphome/core/` that existing core components use.
+
+Not public API, so it can change or go without a deprecation:
+
+- Undocumented `public` members of a component, even though a lambda could call them.
+- Other Python, unless it is documented for external components.
+- The signature of a lambda that code generation injects.
+
+Changing public API needs a reason, a migration path in the PR description and, where feasible, a deprecation
+window (`ESPDEPRECATED` in C++, `cv.rename_key(..., removed_in=...)` in Python). Do not ask for a deprecation of
+something that is not public API.
 
 ## Process and PR hygiene
 
