@@ -280,7 +280,7 @@ leave alone.
 - Asking for tests that only repeat a data table, for production code restructured only so the host can test it,
   for host tests of what the host cannot run (NVS, stack size), or for codegen tests of one-line helpers.
 - Asking for robustness that costs RAM per instance for a rare case (RAM is weighed at about eight times flash), or
-  for helpers that remove duplication but add flash or stack.
+  for helpers that remove duplication but add significant flash or stack.
 - Complexity concerns about a handful of items where the alternative allocates on the heap.
 - Asking for locks or revalidation around main-loop state (see C++ conventions), or raising permission or
   redaction concerns: ESPHome is a single-user system and configured values are logged like any other.
