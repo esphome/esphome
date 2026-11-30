@@ -27,6 +27,16 @@ std::string progmem_string(ProgmemStr str) {
   memcpy_P(result.data(), src, result.size());
   return result;
 }
+
+// Out of line: progmem_copy_str() is forced inline, and this has many callers
+size_t buf_append_str_p(char *buf, size_t size, size_t pos, PGM_P str) {
+  if (pos >= size) {
+    return size;
+  }
+  char *end = progmem_copy_str(buf + pos, buf + size - 1, str);  // reserve space for null terminator
+  *end = '\0';
+  return end - buf;
+}
 #endif
 
 ESPHOME_LOG_TAG(TAG, "helpers");
@@ -803,11 +813,7 @@ void rgb_to_hsv(float red, float green, float blue, int &hue, float &saturation,
     hue = int(fmodf((60.0f * ((red - green) / delta)) + 240.0f, 360.0f));
   }
 
-  if (max_color_value == 0) {
-    saturation = 0;
-  } else {
-    saturation = delta / max_color_value;
-  }
+  saturation = max_color_value == 0 ? 0 : delta / max_color_value;
 
   value = max_color_value;
 }
@@ -853,17 +859,11 @@ void hsv_to_rgb(int hue, float saturation, float value, float &red, float &green
 }
 
 uint8_t HighFrequencyLoopRequester::num_requests = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-void HighFrequencyLoopRequester::start() {
-  if (this->started_)
+void HighFrequencyLoopRequester::set(bool active) {
+  if (this->started_ == active)
     return;
-  num_requests++;
-  this->started_ = true;
-}
-void HighFrequencyLoopRequester::stop() {
-  if (!this->started_)
-    return;
-  num_requests--;
-  this->started_ = false;
+  this->started_ = active;
+  num_requests += active ? 1 : -1;
 }
 
 void get_mac_address_into_buffer(std::span<char, MAC_ADDRESS_BUFFER_SIZE> buf) {
