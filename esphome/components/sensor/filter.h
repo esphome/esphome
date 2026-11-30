@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 #include "esphome/core/automation.h"
+#include "esphome/core/chain.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -19,7 +20,7 @@ class Sensor;
  * This class is purposefully kept quite simple, since more complicated
  * filters should really be done with the filter sensor in Home Assistant.
  */
-class Filter {
+class Filter : public ChainNode<Filter, Sensor> {
  public:
   /** This will be called every time the filter receives a new value.
    *
@@ -41,9 +42,6 @@ class Filter {
 
  protected:
   friend Sensor;
-
-  Filter *next_{nullptr};
-  Sensor *parent_{nullptr};
 };
 
 /** Base class for filters that use a sliding window of values.
@@ -272,53 +270,10 @@ class ThrottleAverageFilter : public Filter {
   uint32_t have_nan_ : 1 {0};
 };
 
-using lambda_filter_t = std::function<optional<float>(float)>;
-
-/** This class allows for creation of simple template filters.
- *
- * The constructor accepts a lambda of the form float -> optional<float>.
- * It will be called with each new value in the filter chain and returns the modified
- * value that shall be passed down the filter chain. Returning an empty Optional
- * means that the value shall be discarded.
- */
-class LambdaFilter : public Filter {
- public:
-  explicit LambdaFilter(lambda_filter_t lambda_filter);
-
-  optional<float> new_value(float value) override;
-
-  const lambda_filter_t &get_lambda_filter() const;
-  void set_lambda_filter(const lambda_filter_t &lambda_filter) { this->lambda_filter_ = lambda_filter; }
-
- protected:
-  lambda_filter_t lambda_filter_;
-};
-
 /// Codegen use only: the filter's work and constants are one generated function, so the object is only the base.
 template<auto Fn> class ApplyFilter final : public Filter {
  public:
   optional<float> new_value(float value) override { return Fn(value); }
-};
-
-/// A simple filter that adds `offset` to each value it receives.
-class OffsetFilter : public Filter {
- public:
-  explicit OffsetFilter(TemplatableFn<float> offset);
-
-  optional<float> new_value(float value) override;
-
- protected:
-  TemplatableFn<float> offset_;
-};
-
-/// A simple filter that multiplies to each value it receives by `multiplier`.
-class MultiplyFilter : public Filter {
- public:
-  explicit MultiplyFilter(TemplatableFn<float> multiplier);
-  optional<float> new_value(float value) override;
-
- protected:
-  TemplatableFn<float> multiplier_;
 };
 
 // Value tables are read in place from flash, which ESP8266 only allows for whole words.
@@ -574,17 +529,6 @@ class CalibratePolynomialFilter : public Filter {
   const float *coefficients_;  // [count, c0, c1, ...]
 };
 
-class ClampFilter : public Filter {
- public:
-  ClampFilter(float min, float max, bool ignore_out_of_range);
-  optional<float> new_value(float value) override;
-
- protected:
-  float min_{NAN};
-  float max_{NAN};
-  bool ignore_out_of_range_;
-};
-
 class RoundFilter : public Filter {
  public:
   explicit RoundFilter(uint8_t precision);
@@ -616,27 +560,13 @@ template<uint8_t Digits> class RoundSignificantDigitsFilter : public Filter {
   }
 };
 
-class ToNTCResistanceFilter : public Filter {
- public:
-  ToNTCResistanceFilter(double a, double b, double c) : a_(a), b_(b), c_(c) {}
-  optional<float> new_value(float value) override;
+/// Clamp to [min, max] for the clamp filter; a non-finite bound is no bound, and NaN input fails the first set bound.
+/// Out of range gives the bound, or empty to drop the value with `ignore_out_of_range`.
+optional<float> clamp_filter_value(float value, float min, float max, bool ignore_out_of_range);
 
- protected:
-  double a_;
-  double b_;
-  double c_;
-};
-
-class ToNTCTemperatureFilter : public Filter {
- public:
-  ToNTCTemperatureFilter(double a, double b, double c) : a_(a), b_(b), c_(c) {}
-  optional<float> new_value(float value) override;
-
- protected:
-  double a_;
-  double b_;
-  double c_;
-};
+/// Steinhart-Hart conversions in double precision for the to_ntc_* filters; non-finite input gives NaN.
+float steinhart_hart_resistance(float temperature, double a, double b, double c);
+float steinhart_hart_temperature(float resistance, double a, double b, double c);
 
 /** RH Temperature correction filter
  *
