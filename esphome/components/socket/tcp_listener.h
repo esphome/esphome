@@ -10,6 +10,8 @@
 #include "socket.h"
 #include "tcp_client_link.h"
 
+#include "esphome/core/progmem.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -32,15 +34,15 @@ class TcpListener {
   /// link is connected is sent reject_msg and closed instead of waiting in the
   /// backlog; leaving reject_msg unset keeps it queued.
   ///
-  /// reject_msg must be a string literal (static storage): its bytes are read
-  /// across polls, so a pointer to a temporary is invalid.
+  /// reject_msg is a ProgmemStr (wrap literals with F(...) / ESPHOME_F(...)):
+  /// its bytes are read across polls, so it must be static flash storage.
   ///
   /// Rejecting a peer needs a second TCP socket: accept() runs while the live
   /// peer's socket is still open, so a caller that enables rejection must also
   /// reserve one extra socket (e.g. socket.consume_sockets(1, ...)). Without it
   /// a full socket pool leaves accept() unable to take the newcomer and the
   /// message is never sent.
-  void poll(TcpClientLinkBase &link, bool may_accept, const char *reject_msg = nullptr);
+  void poll(TcpClientLinkBase &link, bool may_accept, ProgmemStr reject_msg = nullptr);
   /// Opens the listen socket on link's port after its backoff; true when a connection waits.
   /// A backlog of 1 serves one client at a time; a second waits in the stack until the first drops.
   bool poll_listen(TcpClientLinkBase &link, uint8_t backlog = 1) {
@@ -66,7 +68,7 @@ class TcpListener {
   /// One rate limited line: a client retrying in a loop must not fill the log.
   void log_rejected_();
   /// Begin turning a freshly accepted newcomer away; keeps reject_msg and queues the first write.
-  void start_reject_(std::unique_ptr<Socket> client, const char *reject_msg);
+  void start_reject_(std::unique_ptr<Socket> client, ProgmemStr reject_msg);
   /// Advance the in-flight reject socket; call every poll until it is closed.
   void drain_reject_();
 #endif
@@ -77,8 +79,8 @@ class TcpListener {
   uint32_t last_reject_log_ms_{0};
   // A rejected peer whose message has not fully drained yet; at most one at a time.
   std::unique_ptr<Socket> reject_socket_;
-  // The reject text is a string literal, so only the pointer is kept; no RAM copy.
-  const char *reject_msg_{nullptr};
+  // The reject text is a ProgmemStr (flash string); only the pointer is kept.
+  ProgmemStr reject_msg_{nullptr};
   size_t reject_len_{0};
   size_t reject_sent_{0};
   uint32_t reject_deadline_ms_{0};

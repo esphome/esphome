@@ -3,7 +3,9 @@
 #if defined(USE_SOCKET_IMPL_LWIP_TCP) || defined(USE_SOCKET_IMPL_LWIP_SOCKETS) || defined(USE_SOCKET_IMPL_BSD_SOCKETS)
 
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #include <cerrno>
 #include <cstring>
@@ -15,9 +17,11 @@ namespace esphome::socket {
 static constexpr uint32_t REJECT_LOG_INTERVAL_MS = 5000;
 // A talk-first peer with a small receive window can keep the send buffer full; give up after this.
 static constexpr uint32_t REJECT_TIMEOUT_MS = 1000;
+// Stack chunk copied out of the flash message per write(); small to keep loop() stack use low.
+static constexpr size_t REJECT_CHUNK = 64;
 #endif
 
-void TcpListener::poll(TcpClientLinkBase &link, bool may_accept, const char *reject_msg) {
+void TcpListener::poll(TcpClientLinkBase &link, bool may_accept, ProgmemStr reject_msg) {
 #ifdef USE_SOCKET_TCP_LISTENER_REJECT
   // A reject socket from an earlier pass needs the loop to finish draining before the next accept.
   this->drain_reject_();
@@ -52,7 +56,7 @@ void TcpListener::poll(TcpClientLinkBase &link, bool may_accept, const char *rej
 }
 
 #ifdef USE_SOCKET_TCP_LISTENER_REJECT
-void TcpListener::start_reject_(std::unique_ptr<Socket> client, const char *reject_msg) {
+void TcpListener::start_reject_(std::unique_ptr<Socket> client, ProgmemStr reject_msg) {
   // A blocking socket would stall loop() inside write(), so a setblocking failure is fatal
   // to the reject, exactly as try_listen_ treats it; drop the socket without writing.
   if (client->setblocking(false) != 0) {
@@ -60,11 +64,11 @@ void TcpListener::start_reject_(std::unique_ptr<Socket> client, const char *reje
   }
   int yes = 1;
   client->setsockopt(IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
-  // Keep the caller's pointer, not a copy: reject_msg is a string literal in
-  // static storage, so it stays valid for every poll that drains it. A caller
+  // Keep the caller's pointer, not a copy: reject_msg is a ProgmemStr in static
+  // flash storage, so it stays valid for every poll that drains it. A caller
   // passing a non-static string is a caller bug.
   this->reject_msg_ = reject_msg;
-  this->reject_len_ = strlen(reject_msg);
+  this->reject_len_ = ESPHOME_strlen_P(reject_msg);
   this->reject_sent_ = 0;
   this->reject_deadline_ms_ = App.get_loop_component_start_time() + REJECT_TIMEOUT_MS;
   this->reject_socket_ = std::move(client);
@@ -77,10 +81,13 @@ void TcpListener::drain_reject_() {
     return;
   }
   while (this->reject_sent_ < this->reject_len_) {
-    // reject_msg_ points at a string literal, so a plain const char* is directly
-    // readable on every platform (ESP8266 included); no progmem accessor needed.
-    const ssize_t written =
-        this->reject_socket_->write(this->reject_msg_ + this->reject_sent_, this->reject_len_ - this->reject_sent_);
+    // write() takes a RAM buffer, so copy a small chunk out of the flash string
+    // first. progmem_memcpy reads flash on ESP8266 and is a plain memcpy elsewhere.
+    char buf[REJECT_CHUNK];
+    const size_t remaining = this->reject_len_ - this->reject_sent_;
+    const size_t chunk = remaining < sizeof(buf) ? remaining : sizeof(buf);
+    progmem_memcpy(buf, this->reject_msg_ + this->reject_sent_, chunk);
+    const ssize_t written = this->reject_socket_->write(buf, chunk);
     if (written > 0) {
       this->reject_sent_ += static_cast<size_t>(written);
       continue;
@@ -139,7 +146,7 @@ std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link, bool log) {
   if (this->listen_ == nullptr) {
     return nullptr;
   }
-  struct sockaddr_storage peer {};
+  struct sockaddr_storage peer{};
   socklen_t peer_len = sizeof(peer);
   auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {

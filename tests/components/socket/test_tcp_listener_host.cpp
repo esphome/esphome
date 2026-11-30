@@ -1,4 +1,3 @@
-#include <cstring>
 #include <string>
 #include <gtest/gtest.h>
 
@@ -10,6 +9,7 @@
 #include <unistd.h>
 
 #include "esphome/components/socket/tcp_listener.h"
+#include "esphome/core/progmem.h"
 
 #ifdef USE_HOST
 
@@ -74,7 +74,7 @@ class TcpListenerAccept : public ::testing::Test {
   void connect_client(uint16_t port) { this->connect_to(port, this->client_fd_); }
   // Drive poll() with a reject message until the listener has finished with the newcomer.
   // The message may need a couple of passes to drain, so a single poll is not enough.
-  void poll_reject_until_done(const char *msg, int max_polls = 8) {
+  void poll_reject_until_done(ProgmemStr msg, int max_polls = 8) {
     for (int i = 0; i < max_polls && this->listener_.rejecting(); i++) {
       this->listener_.poll(this->link_, false, msg);
     }
@@ -212,7 +212,7 @@ TEST_F(TcpListenerAccept, AcceptedClientIsAdopted) {
 
 TEST_F(TcpListenerAccept, PeerWhileBusyGetsTheRejectTextAndIsClosed) {
   // The exact wording a caller hands to poll().
-  static constexpr const char *BUSY_MSG = "Another client already connected - Bye Bye\n";
+  static constexpr ProgmemStr BUSY_MSG = ESPHOME_F("Another client already connected - Bye Bye\n");
   const uint16_t port = this->listen_on_loopback();
   this->connect_client(port);
   this->link_.adopt(this->listener_.accept(this->link_));
@@ -226,7 +226,7 @@ TEST_F(TcpListenerAccept, PeerWhileBusyGetsTheRejectTextAndIsClosed) {
   this->listener_.poll(this->link_, false, BUSY_MSG);
   this->poll_reject_until_done(BUSY_MSG);
   EXPECT_FALSE(this->listener_.rejecting());
-  EXPECT_EQ(this->read_from(this->second_fd_, strlen(BUSY_MSG)), BUSY_MSG);
+  EXPECT_EQ(this->read_from(this->second_fd_, ESPHOME_strlen_P(BUSY_MSG)), BUSY_MSG);
   this->expect_closed(this->second_fd_);
   EXPECT_TRUE(this->listener_.listening());
   EXPECT_FALSE(this->link_.in_backoff());
@@ -239,7 +239,7 @@ TEST_F(TcpListenerAccept, PeerWhileBusyGetsTheRejectTextAndIsClosed) {
 }
 
 TEST_F(TcpListenerAccept, PeerThatTalksFirstStillGetsTheTextAndAnEndOfStream) {
-  static constexpr const char *BUSY_MSG = "Another client already connected - Bye Bye\n";
+  static constexpr ProgmemStr BUSY_MSG = ESPHOME_F("Another client already connected - Bye Bye\n");
   const uint16_t port = this->listen_on_loopback();
   this->connect_client(port);
   this->link_.adopt(this->listener_.accept(this->link_));
@@ -250,13 +250,13 @@ TEST_F(TcpListenerAccept, PeerThatTalksFirstStillGetsTheTextAndAnEndOfStream) {
   this->listener_.poll(this->link_, false, BUSY_MSG);
   this->poll_reject_until_done(BUSY_MSG);
   EXPECT_FALSE(this->listener_.rejecting());
-  EXPECT_EQ(this->read_from(this->second_fd_, strlen(BUSY_MSG)), BUSY_MSG);
+  EXPECT_EQ(this->read_from(this->second_fd_, ESPHOME_strlen_P(BUSY_MSG)), BUSY_MSG);
   // The close is a FIN: an unread byte from the peer must not turn it into a reset.
   this->expect_closed(this->second_fd_);
 }
 
 TEST_F(TcpListenerAccept, ConstrainedWindowTalkFirstPeerStillGetsTheTextAndAnEndOfStream) {
-  static constexpr const char *BUSY_MSG = "Another client already connected - Bye Bye\n";
+  static constexpr ProgmemStr BUSY_MSG = ESPHOME_F("Another client already connected - Bye Bye\n");
   const uint16_t port = this->listen_on_loopback();
   this->connect_client(port);
   this->link_.adopt(this->listener_.accept(this->link_));
@@ -280,7 +280,7 @@ TEST_F(TcpListenerAccept, ConstrainedWindowTalkFirstPeerStillGetsTheTextAndAnEnd
   this->listener_.poll(this->link_, false, BUSY_MSG);
   this->poll_reject_until_done(BUSY_MSG);
   EXPECT_FALSE(this->listener_.rejecting());
-  EXPECT_EQ(this->read_from(this->second_fd_, strlen(BUSY_MSG)), BUSY_MSG);
+  EXPECT_EQ(this->read_from(this->second_fd_, ESPHOME_strlen_P(BUSY_MSG)), BUSY_MSG);
   this->expect_closed(this->second_fd_);
 }
 
