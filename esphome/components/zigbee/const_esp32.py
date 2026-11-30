@@ -70,6 +70,30 @@ DEVICE_ID = {
     "CUSTOM_GATEWAY": cg.RawExpression("EZB_ZHA_CUSTOM_GATEWAY_DEVICE_ID"),
     "CUSTOM_ATTR": 0xFFF2,
 }
+
+DEVICE_TYPES_WITH_HELPER_CASES = frozenset(
+    {
+        "COLOR_DIMMABLE_LIGHT",
+        "COLOR_DIMMER_SWITCH",
+        "CONFIGURATION_TOOL",
+        "CUSTOM_GATEWAY",
+        "DIMMABLE_LIGHT",
+        "DIMMER_SWITCH",
+        "DOOR_LOCK",
+        "DOOR_LOCK_CONTROLLER",
+        "LIGHT_SENSOR",
+        "MAINS_POWER_OUTLET",
+        "ON_OFF_LIGHT",
+        "ON_OFF_SWITCH",
+        "SHADE",
+        "SHADE_CONTROLLER",
+        "TEMPERATURE_SENSOR",
+        "THERMOSTAT",
+        "WINDOW_COVERING",
+        "WINDOW_COVERING_CONTROLLER",
+    }
+)
+
 cluster_id = cg.esphome_ns.enum("ezb_zcl_cluster_id_e")
 CLUSTER_ID = cluster_id.options(
     "BASIC",
@@ -83,7 +107,6 @@ CLUSTER_ID = cluster_id.options(
     "LEVEL",
     "ALARMS",
     "TIME",
-    "RSSI_LOCATION",
     "ANALOG_INPUT",
     "ANALOG_OUTPUT",
     "ANALOG_VALUE",
@@ -93,21 +116,16 @@ CLUSTER_ID = cluster_id.options(
     "MULTISTATE_INPUT",
     "MULTISTATE_OUTPUT",
     "MULTISTATE_VALUE",
-    "COMMISSIONING",
     "OTA_UPGRADE",
     "POLL_CONTROL",
-    "GREEN_POWER",
-    "KEEP_ALIVE",
     "SHADE_CONFIG",
     "DOOR_LOCK",
     "WINDOW_COVERING",
-    "PUMP_CONFIG_CONTROL",
     "THERMOSTAT",
     "FAN_CONTROL",
     "DEHUMIDIFICATION_CONTROL",
     "THERMOSTAT_UI_CONFIG",
     "COLOR_CONTROL",
-    "BALLAST_CONFIG",
     "ILLUMINANCE_MEASUREMENT",
     "TEMPERATURE_MEASUREMENT",
     "PRESSURE_MEASUREMENT",
@@ -123,12 +141,9 @@ CLUSTER_ID = cluster_id.options(
     "IAS_ACE",
     "IAS_WD",
     "PRICE",
-    "DRLC",
     "METERING",
-    "TUNNEL",
     "METER_IDENTIFICATION",
     "ELECTRICAL_MEASUREMENT",
-    "DIAGNOSTICS",
     "TOUCHLINK_COMMISSIONING",
     prefix="EZB_ZCL_CLUSTER_ID_",
 )

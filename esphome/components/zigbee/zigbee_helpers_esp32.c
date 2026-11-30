@@ -197,10 +197,8 @@ ezb_af_ep_desc_t esphome_zb_zha_default_ep_desc_create(uint8_t ep_id, uint16_t d
 
 ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_id, uint8_t role_mask) {
   switch (cluster_id) {
-#ifdef USE_ZB_CLUSTER_BASIC
     case EZB_ZCL_CLUSTER_ID_BASIC:
       return ezb_zcl_basic_create_cluster_desc(NULL, role_mask);
-#endif
 #ifdef USE_ZB_CLUSTER_POWER_CONFIG
     case EZB_ZCL_CLUSTER_ID_POWER_CONFIG:
       return ezb_zcl_power_config_create_cluster_desc(NULL, role_mask);
@@ -209,10 +207,8 @@ ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_i
     case EZB_ZCL_CLUSTER_ID_DEVICE_TEMP_CONFIG:
       return ezb_zcl_device_temp_config_create_cluster_desc(NULL, role_mask);
 #endif
-#ifdef USE_ZB_CLUSTER_IDENTIFY
     case EZB_ZCL_CLUSTER_ID_IDENTIFY:
       return ezb_zcl_identify_create_cluster_desc(NULL, role_mask);
-#endif
 #ifdef USE_ZB_CLUSTER_GROUPS
     case EZB_ZCL_CLUSTER_ID_GROUPS:
       return ezb_zcl_groups_create_cluster_desc(NULL, role_mask);
@@ -404,10 +400,8 @@ ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_i
 ezb_err_t esphome_zb_cluster_add_attr(uint16_t cluster_id, ezb_zcl_cluster_desc_t cluster_desc, uint16_t attr_id,
                                       void *value_p) {
   switch (cluster_id) {
-#ifdef USE_ZB_CLUSTER_BASIC
     case EZB_ZCL_CLUSTER_ID_BASIC:
       return ezb_zcl_basic_cluster_desc_add_attr(cluster_desc, attr_id, value_p);
-#endif
 #ifdef USE_ZB_CLUSTER_POWER_CONFIG
     case EZB_ZCL_CLUSTER_ID_POWER_CONFIG:
       return ezb_zcl_power_config_cluster_desc_add_attr(cluster_desc, attr_id, value_p);
@@ -416,10 +410,8 @@ ezb_err_t esphome_zb_cluster_add_attr(uint16_t cluster_id, ezb_zcl_cluster_desc_
     case EZB_ZCL_CLUSTER_ID_DEVICE_TEMP_CONFIG:
       return ezb_zcl_device_temp_config_cluster_desc_add_attr(cluster_desc, attr_id, value_p);
 #endif
-#ifdef USE_ZB_CLUSTER_IDENTIFY
     case EZB_ZCL_CLUSTER_ID_IDENTIFY:
       return ezb_zcl_identify_cluster_desc_add_attr(cluster_desc, attr_id, value_p);
-#endif
 #ifdef USE_ZB_CLUSTER_GROUPS
     case EZB_ZCL_CLUSTER_ID_GROUPS:
       return ezb_zcl_groups_cluster_desc_add_attr(cluster_desc, attr_id, value_p);

@@ -77,6 +77,7 @@ from .const_esp32 import (
     CONNECT,
     DEVICE_ID,
     DEVICE_TYPE,
+    DEVICE_TYPES_WITH_HELPER_CASES,
     KEY_ZIGBEE_ATTRIBUTES,
     KEY_ZIGBEE_EP,
     ROLE,
@@ -432,7 +433,7 @@ async def _zigbee_add_sdkconfigs(config: ConfigType) -> None:
 
 def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
     for ep in ep_dict.values():
-        if (device_type := ep.get(DEVICE_TYPE)) in DEVICE_ID:
+        if (device_type := ep.get(DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
             cg.add_define(f"USE_ZB_DEVICE_{device_type}")
         for cluster in ep.get(CONF_CLUSTERS, []):
             if (cluster_id := cluster[CONF_ID]) in CLUSTER_ID:
