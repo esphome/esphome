@@ -5,6 +5,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
 #include <esp_attr.h>
+#include <esp_idf_version.h>
 #include <nvs_flash.h>
 #include <soc/soc_caps.h>
 #include <algorithm>
@@ -32,12 +33,20 @@ static constexpr uint8_t FORMAT_V1 = 1;
 
 // Values of up to 7 bytes are stored as a u64 with the length in the top byte, 8-byte values as an i64 and larger
 // values as blobs, all under the same key name. Values still held as V1 blobs are read until they are next written.
-// Writing a key with another type replaces the old entry (ESP-IDF 5.2 and later), so a value has one entry.
+// Writing a key with another type replaces the old entry, so a value has one entry.
 static constexpr uint8_t FORMAT_V2 = 2;
 
 // The most recently supported format.
 // Preferences will be erased on a downgrade when the stored format version is greater than this value.
 static constexpr uint8_t FORMAT_LATEST_SUPPORTED = FORMAT_V2;
+
+// The format new and converted preferences use. NVS replaces an integer with a blob only from ESP-IDF 5.5, and its
+// legacy duplicate key mode never replaces another type, so those builds stay on V1.
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0) && !defined(CONFIG_NVS_LEGACY_DUP_KEYS_COMPATIBILITY)
+static constexpr uint8_t FORMAT_ADOPTED = FORMAT_V2;
+#else
+static constexpr uint8_t FORMAT_ADOPTED = FORMAT_V1;
+#endif
 
 union Metadata {
   struct {
@@ -251,9 +260,9 @@ void ESP32Preferences::open() {
     adopt_latest_format = true;
   }
   if (adopt_latest_format) {
-    metadata.format = FORMAT_LATEST_SUPPORTED;
+    metadata.format = FORMAT_ADOPTED;
     // A full partition can refuse the metadata: keep the original format, which needs none
-    if (nvs_set_u64(this->nvs_handle, METADATA_KEY, metadata.raw) != ESP_OK)
+    if (FORMAT_ADOPTED != FORMAT_V1 && nvs_set_u64(this->nvs_handle, METADATA_KEY, metadata.raw) != ESP_OK)
       metadata.format = FORMAT_V1;
   }
   s_format = metadata.format;
