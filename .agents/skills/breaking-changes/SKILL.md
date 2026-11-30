@@ -13,7 +13,7 @@ Full policy: https://developers.esphome.io/contributing/code/#public-api-and-bre
   Undocumented `public` members are internal.
 - **C++ core and base classes** (`esphome/core/`, `Component`, `Sensor`, etc.): all `public` members are
   public API.
-- **Components with global accessors** (`global_wifi_component`, `global_api_server`, etc.): their documented
+- **Components with global accessors** (`global_wifi_component`, etc.): their documented
   members, such as `global_wifi_component->is_connected()`, are public API, and changing one is a breaking change.
   Their other `public` members are undocumented API: a change ticks "Undocumented C++ API change" in the PR template.
 - **Python:** all documented configuration options are public API. Python code in `esphome/core/` that
