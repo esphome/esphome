@@ -31,7 +31,7 @@ static constexpr const char METADATA_KEY[] = "metadata";
 // All values are stored in NVS as blobs.
 static constexpr uint8_t FORMAT_V1 = 1;
 
-// Values of up to 7 bytes are stored as a u64 with the length in the top byte, 8-byte values as an i64 and larger
+// Values of up to 7 bytes are stored as an i64 with the length in the top byte, 8-byte values as a u64 and larger
 // values as blobs, all under the same key name. Values still held as V1 blobs are read until they are next written.
 // Writing a key with another type replaces the old entry, so a value has one entry.
 static constexpr uint8_t FORMAT_V2 = 2;
@@ -59,8 +59,8 @@ union Metadata {
 static constexpr size_t KEY_NAME_MAX_SIZE = UINT32_MAX_STR_SIZE;
 static_assert(KEY_NAME_MAX_SIZE <= NVS_KEY_NAME_MAX_SIZE);
 
-// Bit position of the length byte in a value stored as a u64.
-static constexpr unsigned U64_LENGTH_SHIFT = 56;
+// Bit position of the length byte in a value stored as an i64; the length keeps the sign bit clear.
+static constexpr unsigned I64_LENGTH_SHIFT = 56;
 
 // The preference format, zero when preferences are not initialized.
 static uint8_t s_format{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -85,12 +85,12 @@ static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, u
     uint64_t value = 0;
     esp_err_t err;
     if (len == sizeof(uint64_t)) {
+      err = nvs_get_u64(handle, key_name, &value);
+    } else {
       int64_t stored = 0;
       err = nvs_get_i64(handle, key_name, &stored);
       value = static_cast<uint64_t>(stored);
-    } else {
-      err = nvs_get_u64(handle, key_name, &value);
-      if (err == ESP_OK && (value >> U64_LENGTH_SHIFT) != len)
+      if (err == ESP_OK && (value >> I64_LENGTH_SHIFT) != len)
         return ESP_ERR_NVS_INVALID_LENGTH;
     }
     if (err == ESP_OK) {
@@ -408,10 +408,10 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
     uint64_t value = 0;
     memcpy(&value, data, len);
     if (len == sizeof(uint64_t)) {
-      err = nvs_set_i64(this->nvs_handle, key_name, static_cast<int64_t>(value));
-    } else {
-      value |= static_cast<uint64_t>(len) << U64_LENGTH_SHIFT;
       err = nvs_set_u64(this->nvs_handle, key_name, value);
+    } else {
+      value |= static_cast<uint64_t>(len) << I64_LENGTH_SHIFT;
+      err = nvs_set_i64(this->nvs_handle, key_name, static_cast<int64_t>(value));
     }
     ESP_LOGVV(TAG, "NVS set '%s': %s, value=0x%" PRIx64, key_name, esp_err_to_name(err), value);
   } else {
