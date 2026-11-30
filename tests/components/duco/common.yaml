@@ -8,6 +8,7 @@ time:
 
 duco:
   id: duco_box
+  uart_id: uart_bus
   discovery: {}
   time:
     time_id: sntp_time
