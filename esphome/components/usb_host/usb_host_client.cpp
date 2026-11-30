@@ -446,7 +446,8 @@ void USBClient::handle_get_desc_state_() {
       return;
   }
   if (this->matched_interface_ == NO_INTERFACE) {
-    ESP_LOGD(TAG, "Device does not match interface filter, closing");
+    // Every other filter matched, so this is most likely a typo in interface_description
+    ESP_LOGW(TAG, "No interface matches interface_description, closing");
     this->disconnect();
     return;
   }
