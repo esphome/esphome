@@ -901,6 +901,16 @@ def execute_from_psram() -> bool:
     ]
 
 
+def user_sdkconfig_bool(name: str) -> bool | None:
+    """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, in any case.
+
+    None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
+    For final validation only, as it reads the full config.
+    """
+    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return {"y": True, "n": False}.get(options.get(name, "").lower())
+
+
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
     """Final-validate that ``key`` is not set while the task watchdog is disabled."""
     if key in config and task_wdt_timeout_ms() == 0:
