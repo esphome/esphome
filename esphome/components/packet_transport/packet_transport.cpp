@@ -426,7 +426,7 @@ static bool process_rolling_code(Provider &provider, PacketDecoder &decoder) {
  * Process a received packet
  */
 void PacketTransport::process_(std::span<const uint8_t> data) {
-  // Subclasses register their receive callback even when the base setup() failed
+  // In-tree transports skip registering after a failed setup(); external subclasses may not
   if (this->is_failed())
     return;
   auto ping_key_seen = !this->ping_pong_enable_;
