@@ -191,23 +191,15 @@ def validate_config(config: ConfigType) -> ConfigType:
             raise cv.Invalid("Config 'bitsync' required with FSK/OOK")
         if CONF_PACKET_MODE not in config:
             raise cv.Invalid("Config 'packet_mode' required with FSK/OOK")
-        if (
-            config[CONF_PACKET_MODE]
-            and not is_long_packet(config)
-            and CONF_DIO0_PIN not in config
-        ):
+        long_packet = is_long_packet(config)
+        if config[CONF_PACKET_MODE] and not long_packet and CONF_DIO0_PIN not in config:
             raise cv.Invalid("Config 'dio0_pin' required in packet mode")
-        if (
-            not payload_length_is_lambda
-            and config[CONF_PAYLOAD_LENGTH] > FIFO_SIZE
-            and not config[CONF_PACKET_MODE]
+        if not config[CONF_PACKET_MODE] and (
+            payload_length_is_lambda or config[CONF_PAYLOAD_LENGTH] > FIFO_SIZE
         ):
             raise cv.Invalid(
-                f"payload_length must be <= {FIFO_SIZE} when packet_mode is disabled"
+                f"packet_mode is required when payload_length > {FIFO_SIZE} or is a lambda"
             )
-        if payload_length_is_lambda and not config[CONF_PACKET_MODE]:
-            raise cv.Invalid("packet_mode is required when payload_length is a lambda")
-        long_packet = is_long_packet(config)
         if long_packet and CONF_DIO1_PIN not in config:
             raise cv.Invalid(
                 f"dio1_pin is required when payload_length > {FIFO_SIZE} or is a lambda"
@@ -326,7 +318,7 @@ async def to_code(config: ConfigType) -> None:
     if is_long_packet(config) and not (data := _get_data()).long_packet_defines_added:
         data.long_packet_defines_added = True
         cg.add_define("USE_SX127X_LONG_PACKET")
-        # One buffer for every radio, so it also holds the 255 bytes a short packet or LoRa radio needs
+        # Each radio's own buffer gets this size, so it also fits the 255 bytes a short or LoRa radio needs
         cg.add_define(
             "SX127X_LONG_PACKET_BUFFER_SIZE",
             max(
