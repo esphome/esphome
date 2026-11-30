@@ -46,18 +46,27 @@ class Gray4CanvasTest : public ::testing::Test {
   }
 };
 
+// A configured mirror applies to the panel position that the rotation gives
 TEST_F(Gray4CanvasTest, RotationMatchesDisplayBuffer) {
-  for (int degrees : ROTATIONS) {
-    this->canvas_.set_transform(Gray4Canvas::rotated(0, degrees));
-    const int w = this->canvas_.get_width();
-    const int h = this->canvas_.get_height();
-    EXPECT_EQ(w, degrees % 180 ? HEIGHT : WIDTH);
-    EXPECT_EQ(h, degrees % 180 ? WIDTH : HEIGHT);
-    for (auto [col, row] : {std::pair{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}, {3, 2}}) {
-      this->canvas_.fill(15);
-      this->canvas_.draw_pixel(col, row, 0);
-      const auto [px, py] = display_buffer_position(col, row, degrees);
-      EXPECT_EQ(this->level_at_(px, py), 0) << "rotation " << degrees << " at " << col << "," << row;
+  // Every combination of TRANSFORM_MIRROR_X and TRANSFORM_MIRROR_Y
+  for (uint8_t mirror = 0; mirror != 4; mirror++) {
+    for (int degrees : ROTATIONS) {
+      this->canvas_.set_transform(Gray4Canvas::rotated(mirror, degrees));
+      const int w = this->canvas_.get_width();
+      const int h = this->canvas_.get_height();
+      EXPECT_EQ(w, degrees % 180 ? HEIGHT : WIDTH);
+      EXPECT_EQ(h, degrees % 180 ? WIDTH : HEIGHT);
+      for (auto [col, row] : {std::pair{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}, {3, 2}}) {
+        this->canvas_.fill(15);
+        this->canvas_.draw_pixel(col, row, 0);
+        auto [px, py] = display_buffer_position(col, row, degrees);
+        if (mirror & TRANSFORM_MIRROR_X)
+          px = WIDTH - px - 1;
+        if (mirror & TRANSFORM_MIRROR_Y)
+          py = HEIGHT - py - 1;
+        EXPECT_EQ(this->level_at_(px, py), 0)
+            << "mirror " << int(mirror) << " rotation " << degrees << " at " << col << "," << row;
+      }
     }
   }
 }

@@ -6,6 +6,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/gpio_pin.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <esp_attr.h>
@@ -205,6 +206,24 @@ void HOT EPaperParallel::draw_pixels_internal(int x_start, int y_start, int w, i
     Display::draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset, x_pad);
     return;
   }
+  // LVGL's draw rounding can extend a block past the screen edge
+  if (x_start < 0) {
+    x_offset -= x_start;
+    w += x_start;
+    x_start = 0;
+  }
+  if (y_start < 0) {
+    y_offset -= y_start;
+    h += y_start;
+    y_start = 0;
+  }
+  if (const int over = x_start + w - this->get_width(); over > 0) {
+    x_pad += over;
+    w -= over;
+  }
+  h = clamp_at_most(h, this->get_height() - y_start);
+  if (w <= 0 || h <= 0)
+    return;
   this->canvas_.draw_rgb565(x_start, y_start, w, h, ptr, big_endian, x_offset, y_offset, x_pad);
 }
 
