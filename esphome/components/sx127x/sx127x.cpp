@@ -63,7 +63,7 @@ uint8_t SX127x::read_register_(uint8_t reg) { return this->read_register(reg & 0
 void SX127x::write_register_(uint8_t reg, uint8_t value) { this->write_register(reg | 0x80, value); }
 
 void SX127x::read_fifo_(std::span<uint8_t> packet) {
-  // Arduino's read_array clocks the buffer out on MOSI; clear it so zeros go out as before
+  // Arduino's read_array clocks the buffer out on MOSI; clear it so no stale packet bytes are sent
   memset(packet.data(), 0, packet.size());
   this->read_registers(REG_FIFO & 0x7F, packet.data(), packet.size());
 }
