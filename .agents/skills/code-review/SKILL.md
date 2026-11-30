@@ -23,6 +23,8 @@ drive-by cleanup of pre-existing code the PR did not touch.
 For error paths that fail without telling the user (early returns, swallowed
 errors, ignored results), the `silent-failure-review` skill has its own checklist.
 
+For display, LVGL, touchscreen, font or image PRs, also load the `display-review` skill.
+
 ## Scope: shared code does not ride a component PR
 
 Check the file list first. A PR titled for one component (`[ld2450] ...`) must

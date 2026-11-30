@@ -10,8 +10,9 @@ ask for again and again. Testing a panel with a camera is in the `display-test` 
 
 How the mipi models work (`esphome/components/mipi/__init__.py`): `DriverChip("CHIP", ...)` defines a
 controller with its native size, and `CHIP.extend("BOARD", ...)` defines a board or panel on it. Offsets and pads
-are derived from the native size, and `get_sequence()` adds SWRESET, PIXFMT (0x3A), MADCTL (0x36), INVON, SLPOUT
-and DISPON with their delays.
+are derived from the native size. Where they apply, `get_sequence()` adds SWRESET (no reset pin and no
+`no_swreset`), PIXFMT (0x3A), MADCTL (0x36, unless the model turns it off), INVON or INVOFF, brightness, SLPOUT
+(unless `no_slpout`) and DISPON, with their delays.
 
 ## Models and dimensions
 
@@ -30,8 +31,9 @@ and DISPON with their delays.
 
 ## Init sequences
 
-- No commands the driver adds itself: SLPOUT, DISPON, MADCTL, PIXFMT, INVON, CASET/RASET, or their delays. No
-  `no_slpout=True` just to keep a vendor delay.
+- A model's init sequence repeats none of the commands the driver adds (above) or their delays, and uses no
+  `no_slpout=True` just to keep a vendor delay. CASET/RASET stay out of it too: the driver sends them before every
+  pixel write.
 - Strip redundant vendor commands (a page select already active, TEON on a board that does not use it, repeated
   power-on defaults), keeping the final page-0 select, and retest on the panel after each removal.
 - Question delays copied from vendor code: use the model's `reset_delay`, not a `delay(120)` at the start; the
@@ -46,7 +48,8 @@ and DISPON with their delays.
 - A model's `transforms` must match what the controller can do: a chip that cannot swap axes must not claim
   hardware 90/270. Rotation is tested at 0, 90, 180 and 270. Do not restate the parent's `transforms`.
 - The default orientation is the native, unrotated one for displays and touchscreens; users rotate with
-  `transform`/`rotation`. Touch raw maximums default to the display's native width and height.
+  `transform`/`rotation`. A touch driver that takes its raw maximums from the display uses the native, unswapped
+  width and height.
 - Drivers publish display metadata and set `has_hardware_rotation` when they rotate themselves, so LVGL skips
   software rotation and its extra buffer.
 - Offsets use the mipi `dimensions` options (`offset_height`), not new keys, and only for models that support
@@ -54,8 +57,8 @@ and DISPON with their delays.
 
 ## Config schema
 
-- Model-specific options and validation go through the model class hooks (`get_config_options()`,
-  `config_validator()`, a model `to_code`), not branches in the shared `display.py`.
+- Model-specific options and validation go through the model class hooks (on the `epaper_spi` model base:
+  `get_config_options()`, `validate_config()`, a model `to_code`), not branches in the shared `display.py`.
 - A value the init sequence fixes is a model default, not a user option. Needed pins are `Required`, and use
   the standard keys (`reset_pin`, `enable_pin`), not custom ones.
 - Board power rails use a `power_supply` with `enable_on_boot: true`, not `on_boot` lambdas or `gpio_config`
