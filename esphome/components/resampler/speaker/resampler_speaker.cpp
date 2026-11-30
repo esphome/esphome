@@ -86,7 +86,7 @@ void ResamplerSpeaker::loop() {
   // Process commands with priority: STOP > FINISH > START
   // This ensures stop commands take precedence over conflicting start commands
   if (event_group_bits & ResamplingEventGroupBits::COMMAND_STOP) {
-    if (this->state_ == speaker::STATE_RUNNING || this->state_ == speaker::STATE_STARTING) {
+    if (this->is_running() || this->state_ == speaker::STATE_STARTING) {
       // Clear STOP, START, and FINISH bits - stop takes precedence
       xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_STOP |
                                                    ResamplingEventGroupBits::COMMAND_START |
@@ -101,7 +101,7 @@ void ResamplerSpeaker::loop() {
     }
     // Leave bits set if STATE_STOPPING - will be processed once stopped
   } else if (event_group_bits & ResamplingEventGroupBits::COMMAND_FINISH) {
-    if (this->state_ == speaker::STATE_RUNNING) {
+    if (this->is_running()) {
       xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_FINISH);
       this->output_speaker_->finish();
     } else if (this->state_ == speaker::STATE_STOPPED) {
@@ -113,7 +113,7 @@ void ResamplerSpeaker::loop() {
     if (this->state_ == speaker::STATE_STOPPED) {
       xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_START);
       this->state_ = speaker::STATE_STARTING;
-    } else if (this->state_ == speaker::STATE_RUNNING) {
+    } else if (this->is_running()) {
       // Already running, just clear the command bit
       xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_START);
     }
@@ -189,6 +189,8 @@ void ResamplerSpeaker::loop() {
     case speaker::STATE_RUNNING:
       if (this->output_speaker_->is_stopped()) {
         this->enter_stopping_state_();
+      } else {
+        this->state_ = this->has_unplayed_audio_() ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
       }
       break;
     case speaker::STATE_STOPPING: {
@@ -239,6 +241,9 @@ size_t ResamplerSpeaker::play(const uint8_t *data, size_t length, TickType_t tic
     if (temp_ring_buffer != nullptr) {
       // Only write to the ring buffer if the reference is valid
       bytes_written = temp_ring_buffer->write_without_replacement(data, length, ticks_to_wait);
+      if (bytes_written > 0) {
+        this->ring_writes_.fetch_add(1, std::memory_order_release);
+      }
     } else {
       // Delay to avoid repeatedly hammering while waiting for the speaker to start
       vTaskDelay(ticks_to_wait);
@@ -271,6 +276,9 @@ esp_err_t ResamplerSpeaker::start_() {
 
   this->output_speaker_->set_audio_stream_info(this->target_stream_info_);
   this->output_speaker_->start();
+
+  // A stop can leave writes undrained
+  this->drained_ring_writes_.store(this->ring_writes_.load(std::memory_order_acquire), std::memory_order_release);
 
   if (this->requires_resampling_()) {
     // Start the resampler task to handle converting sample rates
@@ -305,6 +313,13 @@ bool ResamplerSpeaker::has_buffered_data() const {
     }
   }
   return (has_ring_buffer_data || this->output_speaker_->has_buffered_data());
+}
+
+bool ResamplerSpeaker::has_unplayed_audio_() const {
+  // Without a task (passthrough), nothing drains the count
+  return (this->task_.is_created() && (this->ring_writes_.load(std::memory_order_acquire) !=
+                                       this->drained_ring_writes_.load(std::memory_order_acquire))) ||
+         !this->output_speaker_->is_idle();
 }
 
 void ResamplerSpeaker::set_mute_state(bool mute_state) {
@@ -369,13 +384,17 @@ void ResamplerSpeaker::resample_task(void *params) {
         break;
       }
 
-      // Stop gracefully if the decoder is done
+      // Read before resample() checks the buffers, so a later write is never marked drained
+      const uint32_t ring_writes = this_resampler->ring_writes_.load(std::memory_order_acquire);
       int32_t ms_differential = 0;
-      audio::AudioResamplerState resampler_state = resampler->resample(false, &ms_differential);
-
+      // FINISHED: all buffers empty; returns without waiting for audio
+      audio::AudioResamplerState resampler_state = resampler->resample(true, &ms_differential);
       if (resampler_state == audio::AudioResamplerState::FINISHED) {
-        break;
-      } else if (resampler_state == audio::AudioResamplerState::FAILED) {
+        this_resampler->drained_ring_writes_.store(ring_writes, std::memory_order_release);
+        resampler_state = resampler->resample(false, &ms_differential);
+      }
+
+      if (resampler_state == audio::AudioResamplerState::FAILED) {
         xEventGroupSetBits(this_resampler->event_group_, ResamplingEventGroupBits::ERR_ESP_FAIL);
         break;
       }
