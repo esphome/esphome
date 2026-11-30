@@ -716,11 +716,11 @@ void Scheduler::recycle_item_main_loop_(SchedulerItem *item) {
   // Free and log before pooling, so nothing they run can be handed this item while a cleanup still lists it
   item->callback.release_();
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  ESP_LOGD(TAG, "Recycled item to pool (pool size now: %zu)", this->scheduler_item_pool_size_ + 1);
+  this->scheduler_item_pool_size_++;
+  ESP_LOGD(TAG, "Recycled item to pool (pool size now: %zu)", this->scheduler_item_pool_size_);
 #endif
   item->next_free = this->scheduler_item_pool_head_;
   this->scheduler_item_pool_head_ = item;
-  this->scheduler_item_pool_size_++;
 }
 
 // Shrink a SchedulerItem* vector's capacity to its current size.
@@ -755,7 +755,9 @@ void Scheduler::trim_freelist() {
     freed++;
   }
   this->scheduler_item_pool_head_ = nullptr;
+#ifdef ESPHOME_DEBUG_SCHEDULER
   this->scheduler_item_pool_size_ = 0;
+#endif
 
   // items_/to_add_/defer_queue_ retain their boot-peak vector capacity (vector grows
   // by doubling and otherwise keeps the peak). Reclaim that slack as well.
@@ -799,8 +801,8 @@ Scheduler::SchedulerItem *Scheduler::get_item_from_pool_locked_() {
   if (this->scheduler_item_pool_head_ != nullptr) {
     SchedulerItem *item = this->scheduler_item_pool_head_;
     this->scheduler_item_pool_head_ = item->next_free;
-    this->scheduler_item_pool_size_--;
 #ifdef ESPHOME_DEBUG_SCHEDULER
+    this->scheduler_item_pool_size_--;
     ESP_LOGD(TAG, "Reused item from pool (pool size now: %zu)", this->scheduler_item_pool_size_);
 #endif
     return item;
