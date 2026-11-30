@@ -1,5 +1,7 @@
 """STM32C5 chips."""
 
+import logging
+
 import esphome.codegen as cg
 from esphome.components.zephyr import (
     zephyr_add_overlay,
@@ -18,6 +20,10 @@ from esphome.types import ConfigType
 
 from ..const import VARIANT_STM32C5
 from . import stm32_family
+
+_LOGGER = logging.getLogger(__name__)
+
+_RNG_COMPAT: str = "st,stm32-rng"
 
 # The largest C5 Nucleo (1M flash, 256K RAM)
 _DEFAULT_BOARD = "nucleo_c5a3zg"
@@ -45,9 +51,16 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("REBOOT", True)
 
     # random_bytes() needs an entropy source: the SoC's RNG when the devicetree has
-    # one, otherwise Zephyr's test generator, which is not cryptographically secure
-    if (rng_label := get_rng_node_label(config[CONF_BOARD])) is not None:
+    # one, otherwise Zephyr's test generator
+    board = config[CONF_BOARD]
+    if (rng_label := get_rng_node_label(board, _RNG_COMPAT)) is not None:
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
         zephyr_add_overlay(f'&{rng_label} {{ status = "okay"; }};')
     else:
+        _LOGGER.warning(
+            "Board '%s' has no labelled %s node, so random numbers come from "
+            "Zephyr's test generator and are not cryptographically secure",
+            board,
+            _RNG_COMPAT,
+        )
         zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)

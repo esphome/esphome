@@ -152,21 +152,15 @@ def _get_edt(board: str) -> Any:
     return cache[board]
 
 
-def _find_node_label_by_compat(
-    board: str, compat: str, *, enabled_only: bool
-) -> str | None:
-    """The label of the first node whose ``compatible`` has ``compat``, or None.
-    ``enabled_only=False`` finds nodes the SoC file ships disabled, such as STM32's RNG."""
+def _find_node_label_by_compat(board: str, compat: str) -> str | None:
+    """The label of the first node whose ``compatible`` has ``compat``, enabled or
+    not, or None if the board has no labelled one."""
     for node in _get_edt(board).nodes:
-        if (
-            compat in node.compats
-            and node.labels
-            and (not enabled_only or node.status == "okay")
-        ):
+        if compat in node.compats and node.labels:
             return node.labels[0]
     return None
 
 
-def get_rng_node_label(board: str, compat: str = "st,stm32-rng") -> str | None:
-    """The label of the board's ``compat`` RNG node, enabled or not, or None."""
-    return _find_node_label_by_compat(board, compat, enabled_only=False)
+def get_rng_node_label(board: str, compat: str) -> str | None:
+    """The label of the board's ``compat`` RNG node; SoC files may ship it disabled."""
+    return _find_node_label_by_compat(board, compat)

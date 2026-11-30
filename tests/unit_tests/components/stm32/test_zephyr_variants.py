@@ -1,6 +1,7 @@
 """Tests for the STM32 Zephyr variants."""
 
 from collections.abc import Callable
+import logging
 
 import pytest
 
@@ -63,10 +64,14 @@ def test_config_schema_keeps_the_board() -> None:
 
 @pytest.fixture
 def rng_label(monkeypatch: pytest.MonkeyPatch) -> Callable[[str | None], None]:
-    """Give the board the RNG node label passed in, or none."""
+    """Give the board the st,stm32-rng node label passed in, or none."""
 
     def _set(label: str | None) -> None:
-        monkeypatch.setattr(stm32c5, "get_rng_node_label", lambda board: label)
+        monkeypatch.setattr(
+            stm32c5,
+            "get_rng_node_label",
+            lambda board, compat: label if compat == "st,stm32-rng" else None,
+        )
 
     return _set
 
@@ -85,29 +90,46 @@ def test_to_code(rng_label: Callable[[str | None], None]) -> None:
     assert _prj_conf()["SETTINGS"] is True
 
 
+_NO_RNG_WARNING = (
+    "Board 'nucleo_c5a3zg' has no labelled st,stm32-rng node, so random numbers "
+    "come from Zephyr's test generator and are not cryptographically secure"
+)
+
+
 @pytest.mark.parametrize(
-    ("label", "prj_conf", "overlay"),
+    ("label", "prj_conf", "overlay", "warnings"),
     [
-        ("rng", "ENTROPY_GENERATOR", '&rng { status = "okay"; };'),
-        (None, "TEST_RANDOM_GENERATOR", ""),
+        ("rng", "ENTROPY_GENERATOR", '&rng { status = "okay"; };', []),
+        (
+            None,
+            "TEST_RANDOM_GENERATOR",
+            "",
+            [_NO_RNG_WARNING],
+        ),
     ],
 )
 def test_to_code_picks_the_entropy_source(
     rng_label: Callable[[str | None], None],
+    caplog: pytest.LogCaptureFixture,
     label: str | None,
     prj_conf: str,
     overlay: str,
+    warnings: list[str],
 ) -> None:
-    """The SoC's RNG when the devicetree has one, else the test generator."""
+    """The SoC's RNG when the devicetree has one, else the test generator with a warning."""
     rng_label(label)
     stm32c5.config_schema({CONF_FRAMEWORK: {}})
 
-    stm32c5.to_code({CONF_BOARD: "nucleo_c5a3zg"})
+    with caplog.at_level(logging.WARNING, logger=stm32c5.__name__):
+        stm32c5.to_code({CONF_BOARD: "nucleo_c5a3zg"})
 
     other = ({"ENTROPY_GENERATOR", "TEST_RANDOM_GENERATOR"} - {prj_conf}).pop()
     assert _prj_conf()[prj_conf] is True
     assert other not in _prj_conf()
     assert zephyr_data()[KEY_OVERLAY].get("", "").strip() == overlay
+    assert [r.getMessage() for r in caplog.records if r.name == stm32c5.__name__] == (
+        warnings
+    )
 
 
 def test_family_to_code() -> None:

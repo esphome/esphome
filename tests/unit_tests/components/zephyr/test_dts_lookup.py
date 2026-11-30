@@ -254,31 +254,20 @@ class _FakeNode:
     def __init__(
         self,
         labels: list[str],
-        buses: list[str] | None = None,
         status: str = "okay",
         compats: list[str] | None = None,
     ) -> None:
         self.labels = labels
-        self.buses = buses or []
         self.status = status
         self.compats = compats or []
 
 
-class _FakeEdt:
-    def __init__(self, nodes: list[_FakeNode], console: _FakeNode | None) -> None:
-        self.nodes = nodes
-        self._console = console
-
-    def chosen_node(self, name: str) -> _FakeNode | None:
-        return self._console if name == "zephyr,console" else None
-
-
 @pytest.fixture
-def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Give every board the devicetree passed in, with ``console`` as zephyr,console."""
+def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[[list[_FakeNode]], None]:
+    """Give every board the devicetree passed in."""
 
-    def _set(nodes: list[_FakeNode], console: _FakeNode | None = None) -> None:
-        edt = _FakeEdt(nodes, console)
+    def _set(nodes: list[_FakeNode]) -> None:
+        edt = SimpleNamespace(nodes=nodes)
         monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
 
     return _set
@@ -289,38 +278,31 @@ def _rng(label: str, status: str = "okay") -> _FakeNode:
 
 
 @pytest.mark.parametrize(
-    ("nodes", "expected"),
+    ("nodes", "compat", "expected"),
     [
         # The SoC file ships it disabled; the variant enables it
-        ([_FakeNode(["usart1"]), _rng("rng", "disabled")], "rng"),
-        ([_rng("rng")], "rng"),
+        ([_FakeNode(["usart1"]), _rng("rng", "disabled")], "st,stm32-rng", "rng"),
+        ([_rng("rng")], "st,stm32-rng", "rng"),
         # A matching node without a label can't be referenced
-        ([_FakeNode([], compats=["st,stm32-rng"]), _rng("rng2")], "rng2"),
-        ([_FakeNode(["usart1"])], None),
+        (
+            [_FakeNode([], compats=["st,stm32-rng"]), _rng("rng2")],
+            "st,stm32-rng",
+            "rng2",
+        ),
+        ([_FakeNode(["usart1"])], "st,stm32-rng", None),
+        # Another vendor's compatible
+        (
+            [_rng("rng"), _FakeNode(["trng"], compats=["nxp,els-trng"])],
+            "nxp,els-trng",
+            "trng",
+        ),
     ],
 )
 def test_rng_node_label(
-    board_edt: Callable[..., None], nodes: list[_FakeNode], expected: str | None
+    board_edt: Callable[[list[_FakeNode]], None],
+    nodes: list[_FakeNode],
+    compat: str,
+    expected: str | None,
 ) -> None:
     board_edt(nodes)
-    assert get_rng_node_label("nucleo_c5a3zg") == expected
-
-
-def test_rng_node_label_of_another_compatible(board_edt: Callable[..., None]) -> None:
-    board_edt([_rng("rng"), _FakeNode(["trng"], compats=["nxp,els-trng"])])
-    assert get_rng_node_label("frdm_mcxn236", "nxp,els-trng") == "trng"
-
-
-@pytest.mark.parametrize(
-    ("enabled_only", "expected"), [(True, "rng2"), (False, "rng1")]
-)
-def test_find_node_label_by_compat_can_skip_disabled_nodes(
-    board_edt: Callable[..., None], enabled_only: bool, expected: str
-) -> None:
-    board_edt([_rng("rng1", "disabled"), _rng("rng2")])
-    assert (
-        dts_lookup._find_node_label_by_compat(
-            "nucleo_c5a3zg", "st,stm32-rng", enabled_only=enabled_only
-        )
-        == expected
-    )
+    assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
