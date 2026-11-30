@@ -30,6 +30,7 @@ def _set_variant(
     set_core_config(
         PlatformFramework.ESP32_IDF,
         platform_data={KEY_VARIANT: variant, KEY_IDF_VERSION: idf},
+        full_config={"esp32": {CONF_FRAMEWORK: {"sdkconfig_options": {}}}},
     )
 
 
