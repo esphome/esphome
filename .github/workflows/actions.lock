@@ -38,7 +38,7 @@ workflows:
         - 'awalsh128/cache-apt-pkgs-action@v1.6.3'
         - 'codecov/codecov-action@v7.1.1'
         - 'codspeedhq/action@v5.8.0'
-        - 'j178/prek-action@v3.1.1'
+        - 'j178/prek-action@v3.1.2'
         - 'pre-commit-ci/lite-action@v1.2.0'
     '.github/workflows/close-pr-from-fork-default-branch.yml':
         - 'actions/github-script@v9.0.0'
@@ -216,9 +216,9 @@ dependencies:
         commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
         owner_id: 9919
         repo_id: 259445878
-    'j178/prek-action@v3.1.1':
-        ref: 'v3.1.1'
-        commit: 'sha1-7b101f8338a08d2bd6fdb3625e4e7692428763a3'
+    'j178/prek-action@v3.1.2':
+        ref: 'v3.1.2'
+        commit: 'sha1-ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2'
         owner_id: 10510431
         repo_id: 1052387486
     'peter-evans/create-pull-request@v8.1.3':
