@@ -358,8 +358,9 @@ Public API:
 Not public API, so it can change or go without a deprecation:
 
 - Undocumented `public` members of a component, even though a lambda could call them, including the other members
-  of a global-accessor component such as `global_wifi_component`. A change lambda users may depend on ticks
-  "Undocumented C++ API change" in the PR template instead of adding a deprecation.
+  of a global-accessor component such as `global_wifi_component`. Changing one that lambda users may depend on is
+  an undocumented API change: the PR ticks "Undocumented C++ API change", with no deprecation. Changing a
+  documented member is a breaking change.
 - Other Python, unless it is documented for external components.
 - The signature of a lambda that code generation injects.
 
