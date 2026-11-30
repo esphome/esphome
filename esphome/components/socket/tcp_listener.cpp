@@ -12,17 +12,24 @@
 
 namespace esphome::socket {
 
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
 static constexpr uint32_t REJECT_LOG_INTERVAL_MS = 5000;
 // A talk-first peer with a small receive window can keep the send buffer full; give up after this.
 static constexpr uint32_t REJECT_TIMEOUT_MS = 1000;
+#endif
 
 void TcpListener::poll(TcpClientLinkBase &link, bool may_accept, const char *reject_msg) {
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
   // A reject socket from an earlier pass needs the loop to finish draining before the next accept.
   this->drain_reject_();
+#else
+  (void) reject_msg;
+#endif
   if (!this->poll_listen(link)) {
     return;
   }
   if (link.connected()) {
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
     // No room for a second peer: with a message, turn the newcomer away on its
     // own socket and leave the live peer's link alone; without one, leave it queued.
     // While a reject socket is still draining, leave the newcomer in the backlog.
@@ -33,6 +40,9 @@ void TcpListener::poll(TcpClientLinkBase &link, bool may_accept, const char *rej
       this->start_reject_(std::move(client), reject_msg);
       this->log_rejected_();
     }
+#else
+    // No room for a second peer: leave it queued in the backlog.
+#endif
     return;
   }
   if (may_accept) {
@@ -42,6 +52,7 @@ void TcpListener::poll(TcpClientLinkBase &link, bool may_accept, const char *rej
   }
 }
 
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
 void TcpListener::start_reject_(std::unique_ptr<Socket> client, const char *reject_msg) {
   // A blocking socket would stall loop() inside write(), so a setblocking failure is fatal
   // to the reject, exactly as try_listen_ treats it; drop the socket without writing.
@@ -99,6 +110,7 @@ void TcpListener::log_rejected_() {
     ESP_LOGW(this->tag_, "Rejected a second peer");
   }
 }
+#endif  // USE_SOCKET_TCP_LISTENER_REJECT
 
 void TcpListener::try_listen_(TcpClientLinkBase &link, uint8_t backlog) {
   this->listen_ = socket_ip_loop_monitored(SOCK_STREAM, IPPROTO_TCP);
@@ -128,7 +140,7 @@ std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link, bool log) {
   if (this->listen_ == nullptr) {
     return nullptr;
   }
-  struct sockaddr_storage peer{};
+  struct sockaddr_storage peer {};
   socklen_t peer_len = sizeof(peer);
   auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {

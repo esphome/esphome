@@ -17,8 +17,10 @@
 
 namespace esphome::socket {
 
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
 /// Cap on the reject message; a longer one is truncated. The buffer is a fixed member, no heap use.
 inline constexpr size_t REJECT_BUFFER_SIZE = 128;
+#endif
 
 /// The server side of a bridged TCP link: owns the listen socket and the
 /// allow list. The link supplies the listen port and the retry backoff;
@@ -63,15 +65,18 @@ class TcpListener {
 
  protected:
   void try_listen_(TcpClientLinkBase &link, uint8_t backlog);
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
   /// One rate limited line: a client retrying in a loop must not fill the log.
   void log_rejected_();
   /// Begin turning a freshly accepted newcomer away; copies reject_msg and queues the first write.
   void start_reject_(std::unique_ptr<Socket> client, const char *reject_msg);
   /// Advance the in-flight reject socket; call every poll until it is closed.
   void drain_reject_();
+#endif
 
   std::unique_ptr<ListenSocket> listen_;
   const char *tag_{nullptr};
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
   uint32_t last_reject_log_ms_{0};
   // A rejected peer whose message has not fully drained yet; at most one at a time.
   std::unique_ptr<Socket> reject_socket_;
@@ -79,6 +84,7 @@ class TcpListener {
   size_t reject_len_{0};
   size_t reject_sent_{0};
   uint32_t reject_deadline_ms_{0};
+#endif
 #ifdef USE_SOCKET_IPV4_ALLOW
   Ipv4Allow allow_;
 #endif
