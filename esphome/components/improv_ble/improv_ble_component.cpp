@@ -163,6 +163,8 @@ void ImprovBLEComponent::loop() {
         if (this->service_->is_created() || this->service_->is_stopped()) {
           this->service_->start();
         } else if (this->service_->is_running()) {
+          // A stop() that landed while the service was starting cleared this; ble.enable must offer it again
+          this->service_->set_should_start(true);
           // Start by advertising the device name first BEFORE setting any state
           ESP_LOGV(TAG, "Starting with device name advertising");
           this->advertising_device_name_ = true;
