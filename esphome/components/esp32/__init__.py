@@ -2609,12 +2609,14 @@ FINAL_VALIDATE_SCHEMA = cv.Schema(final_validate)
 def ble_feature_sets() -> tuple[bool, bool]:
     """Whether BLE 4.2 and BLE 5.0 features are on, from the user's sdkconfig_options.
 
-    For final validation. BLE 4.2 is on and 5.0 off unless sdkconfig_options say otherwise.
+    For final validation. BLE 4.2 is on and 5.0 off unless sdkconfig_options say otherwise. The
+    original ESP32's controller has no BLE 5.0, so ESP-IDF ignores a request for it there.
     """
     options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
     return (
         options.get("CONFIG_BT_BLE_42_FEATURES_SUPPORTED", "y").lower() != "n",
-        options.get("CONFIG_BT_BLE_50_FEATURES_SUPPORTED", "n").lower() == "y",
+        options.get("CONFIG_BT_BLE_50_FEATURES_SUPPORTED", "n").lower() == "y"
+        and get_esp32_variant() != VARIANT_ESP32,
     )
 
 

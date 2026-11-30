@@ -9,10 +9,22 @@ from esphome import config_validation as cv
 from esphome.components import ble_client, bluetooth_proxy, esp32_ble
 from esphome.components.bluetooth_proxy import CONF_CONNECTIONS
 from esphome.components.esp32 import CONF_SDKCONFIG_OPTIONS
+from esphome.components.esp32.const import (
+    KEY_ESP32,
+    KEY_VARIANT,
+    VARIANT_ESP32,
+    VARIANT_ESP32C3,
+)
 from esphome.const import CONF_ACTIVE, CONF_FRAMEWORK, CONF_MAC_ADDRESS
 from esphome.core import CORE
 
 NO_ADVERTISING = {esp32_ble.CONF_ADVERTISING: False}
+
+
+@pytest.fixture(autouse=True)
+def variant() -> None:
+    """Run on a chip whose controller supports BLE 5.0."""
+    CORE.data.setdefault(KEY_ESP32, {})[KEY_VARIANT] = VARIANT_ESP32C3
 
 
 @pytest.mark.parametrize(
@@ -165,3 +177,20 @@ def test_explicit_proxy_connections_reserve_their_slots() -> None:
         "bluetooth_proxy",
         "bluetooth_proxy",
     ]
+
+
+def test_ble_50_ignored_on_original_esp32(
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """ESP-IDF ignores BLE 5.0 on the original ESP32, so 4.2 alone is in effect there."""
+    CORE.data[KEY_ESP32][KEY_VARIANT] = VARIANT_ESP32
+    set_component_config(
+        "esp32",
+        {
+            CONF_FRAMEWORK: {
+                CONF_SDKCONFIG_OPTIONS: {"CONFIG_BT_BLE_50_FEATURES_SUPPORTED": "y"}
+            }
+        },
+    )
+    esp32_ble.consume_connection_slots(3, "bluetooth_proxy")({})
+    esp32_ble.validate_ble_feature_sets(NO_ADVERTISING)
