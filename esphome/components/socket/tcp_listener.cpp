@@ -128,7 +128,7 @@ std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link, bool log) {
   if (this->listen_ == nullptr) {
     return nullptr;
   }
-  struct sockaddr_storage peer {};
+  struct sockaddr_storage peer{};
   socklen_t peer_len = sizeof(peer);
   auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {

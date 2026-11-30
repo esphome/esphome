@@ -46,7 +46,7 @@ class TcpListenerAccept : public ::testing::Test {
   uint16_t listen_on_loopback() {
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     EXPECT_GE(fd, 0);
-    struct sockaddr_in addr {};
+    struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t len = sizeof(addr);
@@ -62,15 +62,13 @@ class TcpListenerAccept : public ::testing::Test {
   void connect_to(uint16_t port, int &fd) {
     fd = ::socket(AF_INET, SOCK_STREAM, 0);
     ASSERT_GE(fd, 0);
-    struct sockaddr_in addr {};
+    struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons(port);
     ASSERT_EQ(::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)), 0);
     // The stack may queue the connection for accept() a moment after connect() returns.
-    struct pollfd pfd {
-      this->listen_fd_, POLLIN, 0
-    };
+    struct pollfd pfd{this->listen_fd_, POLLIN, 0};
     ASSERT_EQ(::poll(&pfd, 1, 1000), 1);
   }
   void connect_client(uint16_t port) { this->connect_to(port, this->client_fd_); }
@@ -85,9 +83,7 @@ class TcpListenerAccept : public ::testing::Test {
   std::string read_from(int fd, size_t want) {
     std::string out;
     while (out.size() < want) {
-      struct pollfd pfd {
-        fd, POLLIN, 0
-      };
+      struct pollfd pfd{fd, POLLIN, 0};
       if (::poll(&pfd, 1, 1000) != 1) {
         break;
       }
@@ -102,9 +98,7 @@ class TcpListenerAccept : public ::testing::Test {
   }
   // The peer sees the close as an end of stream.
   void expect_closed(int fd) {
-    struct pollfd pfd {
-      fd, POLLIN, 0
-    };
+    struct pollfd pfd{fd, POLLIN, 0};
     ASSERT_EQ(::poll(&pfd, 1, 1000), 1);
     char b;
     EXPECT_EQ(::read(fd, &b, 1), 0);
@@ -113,7 +107,7 @@ class TcpListenerAccept : public ::testing::Test {
   // One accept() while no descriptor is free, which fails with EMFILE.
   void accept_without_free_descriptor() {
     // A limit at the lowest free number leaves none for accept().
-    struct rlimit saved {};
+    struct rlimit saved{};
     ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &saved), 0);
     const int lowest_free = ::dup(this->client_fd_);
     ::close(lowest_free);
@@ -274,14 +268,12 @@ TEST_F(TcpListenerAccept, ConstrainedWindowTalkFirstPeerStillGetsTheTextAndAnEnd
   this->second_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
   ASSERT_GE(this->second_fd_, 0);
   ASSERT_EQ(::setsockopt(this->second_fd_, SOL_SOCKET, SO_RCVBUF, &small_rcvbuf, sizeof(small_rcvbuf)), 0);
-  struct sockaddr_in addr {};
+  struct sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   addr.sin_port = htons(port);
   ASSERT_EQ(::connect(this->second_fd_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)), 0);
-  struct pollfd pfd {
-    this->listen_fd_, POLLIN, 0
-  };
+  struct pollfd pfd{this->listen_fd_, POLLIN, 0};
   ASSERT_EQ(::poll(&pfd, 1, 1000), 1);
   // Talk first, then be slow to drain while the listener works through its polls.
   ASSERT_EQ(::write(this->second_fd_, "M110 N0\n", 8), 8);
@@ -317,9 +309,7 @@ TEST_F(TcpListenerAccept, PeerOutsideTheAllowListIsClosed) {
   EXPECT_TRUE(this->listener_.listening());
   EXPECT_FALSE(this->link_.in_backoff());
   // The peer sees the close.
-  struct pollfd pfd {
-    this->client_fd_, POLLIN, 0
-  };
+  struct pollfd pfd{this->client_fd_, POLLIN, 0};
   ASSERT_EQ(::poll(&pfd, 1, 1000), 1);
   char b;
   EXPECT_EQ(::read(this->client_fd_, &b, 1), 0);
