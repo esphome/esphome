@@ -588,8 +588,8 @@ void RP2GattClient::handle_connected_(uint8_t status, uint16_t con_handle) {
     return;
   }
   if (this->cancel_requested_) {
-    // The link came up even though it closes right away
-    this->listener_->on_link_open(true);
+    // No link-open report: BTstack can still follow this with a 0x3e disconnect, so only the MTU exchange proves
+    // the link worked, and a strike from an earlier failure stays.
     // A disconnect request raced the connection complete and lost; finish
     // the teardown instead of reporting a connection nobody wants.
     this->con_handle_ = con_handle;
