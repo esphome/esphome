@@ -72,7 +72,7 @@ class OdStream {
 };
 
 // Base of OD handlers (set_object()): subclasses hide od_read() / od_write(), called without virtual dispatch, for SDO
-// transfers and write_od() / read_od(), after the attribute check.
+// transfers, write_od() / read_od() and PDO-mapped entries, after the attribute check.
 struct OdObject {
   OdResult od_read(OdStream stream, void *buf, size_t count, size_t *done) {
     return stream.read_original(buf, count, done);
