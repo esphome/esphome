@@ -237,8 +237,10 @@ Automated and maintainer reviews raise these on PR after PR. Check each one; the
 - Check that the test YAML or C++ test manifest actually builds the new path: TLS compiled out, a `USE_*`
   define never set, a header included but never instantiated, a `common.yaml` that enables every option so
   the default combination is never built.
-- No `!extend` or `!remove` in test YAML (it makes the component ungroupable in CI), no test-only `friend` or
-  `#ifdef USE_HOST` hooks in production headers, and an `__init__.py` in every new `tests/component_tests/<c>/`.
+- Prefer a standalone entity with its own id to `!extend` or `!remove` in test YAML: they are valid, but CI can no
+  longer group that component's builds with others, which makes them slower.
+- No test-only `friend` or `#ifdef USE_HOST` hooks in production headers, and an `__init__.py` in every new
+  `tests/component_tests/<c>/`.
 - A simulated or loopback run is worth having and catches a lot (state machines, error paths, timing that is hard to
   force on a board), but once device behaviour changes it adds to a test on a real device rather than replacing it.
 
