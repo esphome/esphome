@@ -42,7 +42,7 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
 
 vbus_ns = cg.esphome_ns.namespace("vbus")
 VBus = vbus_ns.class_("VBus", uart.UARTDevice, cg.Component)
-VBusTransmitter = vbus_ns.class_("VBusTransmitter", uart.UARTDevice, cg.Component)
+VBusTransmitter = vbus_ns.class_("VBusTransmitter", cg.Component)
 VBusTransactions = vbus_ns.class_("VBusTransactions", cg.Component)
 VBusPolling = vbus_ns.class_("VBusPolling", cg.PollingComponent)
 ResolDeltaSolCSPlus = vbus_ns.class_("ResolDeltaSolCSPlus", cg.PollingComponent)
@@ -203,8 +203,9 @@ TRANSACTIONS_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(VBusTransactions),
         cv.Optional(CONF_RESPONSE_TIMEOUT, default="100ms"): cv.All(
             cv.positive_time_period_milliseconds,
+            # At 9600 8N1, a 16-byte request and a 16-byte reply take 33.3 ms on the wire.
             cv.Range(
-                min=cv.TimePeriod(milliseconds=20), max=cv.TimePeriod(milliseconds=1000)
+                min=cv.TimePeriod(milliseconds=40), max=cv.TimePeriod(milliseconds=1000)
             ),
         ),
         cv.Optional(CONF_ON_RESULT): automation.validate_automation({}),
@@ -378,7 +379,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_VBUS_TX")
         tx = cg.new_Pvariable(transmit[CONF_ID], var)
         await cg.register_component(tx, transmit)
-        await uart.register_uart_device(tx, config)
         cg.add(var.set_transmitter(tx))
         cg.add(tx.set_source(transmit[CONF_SOURCE]))
         cg.add(tx.set_destination(transmit[CONF_DESTINATION]))
