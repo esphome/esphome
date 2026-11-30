@@ -324,16 +324,23 @@ def test_console_uart_label(
 
 
 @pytest.mark.parametrize(
-    ("hw_uart", "label"),
-    [("UART0", "usart2"), ("UART1", "lpuart1"), ("UART2", "usart1")],
+    ("console", "labels"),
+    [
+        # UART0 is the console whatever its name
+        (_uart("usart2"), ["usart2", "lpuart1", "usart1"]),
+        # No console, or one without a label: every UART from UART0
+        (None, ["lpuart1", "usart2", "usart1"]),
+        (_FakeNode([]), ["lpuart1", "usart2", "usart1"]),
+    ],
 )
-def test_resolve_uart_node_label_counts_from_the_console(
-    board_edt: Callable[..., None], hw_uart: str, label: str
+def test_resolve_uart_node_label(
+    board_edt: Callable[..., None], console: _FakeNode | None, labels: list[str]
 ) -> None:
-    """UART0 is the console whatever its name; the others follow, enabled first."""
-    console = _uart("usart2")
-    board_edt([_uart("usart1", "disabled"), console, _uart("lpuart1")], console)
-    assert resolve_uart_node_label("nucleo_c5a3zg", hw_uart) == label
+    """After the console, the UARTs by label, enabled ones first."""
+    board_edt([_uart("usart1", "disabled"), _uart("usart2"), _uart("lpuart1")], console)
+    assert [
+        resolve_uart_node_label("nucleo_c5a3zg", f"UART{i}") for i in range(3)
+    ] == labels
 
 
 def test_resolve_uart_node_label_rejects_a_missing_uart(
@@ -342,24 +349,15 @@ def test_resolve_uart_node_label_rejects_a_missing_uart(
     console = _uart("usart2")
     board_edt([console, _uart("lpuart1")], console)
     with pytest.raises(
-        EsphomeError, match=r"no 'UART2': .*\(usart2\), .* 1 other UART\(s\): lpuart1"
+        EsphomeError,
+        match=r"no 'UART2': its devicetree has 2 UART\(s\): UART0=usart2, UART1=lpuart1$",
     ):
         resolve_uart_node_label("nucleo_c5a3zg", "UART2")
 
 
-def test_resolve_uart_node_label_on_a_board_with_only_the_console(
+def test_resolve_uart_node_label_on_a_board_without_uarts(
     board_edt: Callable[..., None],
 ) -> None:
-    console = _uart("usart2")
-    board_edt([console], console)
-    with pytest.raises(EsphomeError, match=r"0 other UART\(s\): none"):
-        resolve_uart_node_label("nucleo_c5a3zg", "UART1")
-
-
-@pytest.mark.parametrize("console", [None, _FakeNode([])])
-def test_resolve_uart_node_label_needs_the_console(
-    board_edt: Callable[..., None], console: _FakeNode | None
-) -> None:
-    board_edt([_uart("usart1")], console)
-    with pytest.raises(EsphomeError, match="Cannot determine the console UART"):
+    board_edt([])
+    with pytest.raises(EsphomeError, match=r"0 UART\(s\): none$"):
         resolve_uart_node_label("nucleo_c5a3zg", "UART0")
