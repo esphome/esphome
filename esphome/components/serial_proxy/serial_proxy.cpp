@@ -31,14 +31,8 @@ uint32_t SerialProxy::stall_spent_ms = 0;
 
 void SerialProxy::setup() {
   // Set up modem control pins if configured
-  if (this->rts_pin_ != nullptr) {
-    this->rts_pin_->setup();
-    this->rts_pin_->digital_write(this->rts_state_);
-  }
-  if (this->dtr_pin_ != nullptr) {
-    this->dtr_pin_->setup();
-    this->dtr_pin_->digital_write(this->dtr_state_);
-  }
+  setup_output_pin(this->rts_pin_, this->rts_state_);
+  setup_output_pin(this->dtr_pin_, this->dtr_state_);
 #ifdef USE_API
   // instance_index_ is fixed at registration time; pre-set it so loop() only needs to update data
   this->outgoing_msg_.instance = this->instance_index_;
@@ -81,7 +75,7 @@ void SerialProxy::loop() {
 #ifdef USE_API
   // Detect subscriber disconnect
   if (this->api_connection_ != nullptr && (this->api_connection_->is_marked_for_removal() ||
-                                           !this->api_connection_->is_connection_setup() || !api_is_connected())) {
+                                           !this->api_connection_->is_authenticated() || !api_is_connected())) {
     ESP_LOGW(TAG, "Subscriber disconnected");
     this->api_connection_ = nullptr;
     this->reset_mode_();
@@ -258,8 +252,7 @@ SerialProxyResult SerialProxy::configure(api::APIConnection *api_connection, uin
   uart_comp->set_parity(PARITY_MAP[parity]);
   uart_comp->set_flow_control(uart_flow_control);
 
-  // load_settings() is available on ESP8266 and ESP32 platforms
-#if defined(USE_ESP8266) || defined(USE_ESP32)
+#ifdef USE_UART_LOAD_SETTINGS
   uart_comp->load_settings(true);
 #endif
   return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
@@ -533,7 +526,7 @@ SerialProxyResult SerialProxy::serial_proxy_request(api::APIConnection *api_conn
         // A living subscriber keeps exclusive access. Its connection may be dead without
         // loop() having noticed yet (e.g. the client crashed and reconnected quickly);
         // in that case let the new client take over instead of locking it out.
-        if (this->api_connection_->is_connection_setup()) {
+        if (this->api_connection_->is_authenticated()) {
           ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
           return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
         }
