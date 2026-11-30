@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from ipaddress import IPv4Address
 import logging
 import math
@@ -442,7 +443,7 @@ _POWER_SAVE_MODE_DEFAULTS = {
 
 def _apply_power_save_mode_default(config: ConfigType) -> ConfigType:
     """Apply the platform default for power_save_mode, noting whether the user set it."""
-    CORE.data[POWER_SAVE_MODE_SET_KEY] = CONF_POWER_SAVE_MODE in config
+    _get_data().power_save_mode_set = CONF_POWER_SAVE_MODE in config
     if CONF_POWER_SAVE_MODE not in config and (
         default := _POWER_SAVE_MODE_DEFAULTS.get(CORE.target_platform)
     ):
@@ -995,7 +996,7 @@ async def to_code(config):
     if (power_save_mode := config[CONF_POWER_SAVE_MODE]) != "NONE":
         if reasons := CORE.data.get(POWER_SAVE_OFF_REASONS_KEY):
             # The platform default is dropped silently; only a mode the user chose warns
-            if CORE.data.get(POWER_SAVE_MODE_SET_KEY):
+            if _get_data().power_save_mode_set:
                 _LOGGER.warning(
                     "power_save_mode %s is not applied: %s",
                     power_save_mode,
@@ -1197,8 +1198,20 @@ KEEP_SCAN_RESULTS_KEY = "wifi_keep_scan_results"
 RUNTIME_POWER_SAVE_KEY = "wifi_runtime_power_save"
 POWER_SAVE_OFF_REASONS_KEY = "wifi_power_save_off_reasons"
 POWER_SAVE_APPLIED_KEY = "wifi_power_save_applied"
-POWER_SAVE_MODE_SET_KEY = "wifi_power_save_mode_set"
 RUNTIME_ROAMING_SUPPRESSION_KEY = "wifi_runtime_roaming_suppression"
+
+
+@dataclass
+class WifiData:
+    power_save_mode_set: bool = False
+
+
+def _get_data() -> WifiData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = WifiData()
+    return CORE.data[DOMAIN]
+
+
 # Keys for listener counts
 IP_STATE_LISTENERS_KEY = "wifi_ip_state_listeners"
 SCAN_RESULTS_LISTENERS_KEY = "wifi_scan_results_listeners"
