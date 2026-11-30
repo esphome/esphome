@@ -14,7 +14,7 @@ namespace esphome::tps65185 {
 
 // What a display driver sees of the panel supply
 enum class PowerState : uint8_t {
-  // Power is not requested; the rails may still be discharging for up to 100 ms
+  // Power is not requested; the rails may still be discharging for up to 181 ms
   POWER_STATE_OFF,
   POWER_STATE_STARTING,
   // Checked once at power up; a rail fault while the power stays on is not seen

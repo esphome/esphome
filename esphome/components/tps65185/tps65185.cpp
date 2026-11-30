@@ -34,6 +34,9 @@ static constexpr uint8_t TMST1_CONV_END = 0x20;
 static constexpr uint32_t WAKEUP_DELAY_MS = 3;
 static constexpr uint32_t POWER_UP_TIMEOUT_MS = 500;
 static constexpr uint32_t CONVERSION_TIMEOUT_MS = 100;
+// The default power-down sequence (3 + 6 + 24 + 48 ms) and the 100 ms discharge delay, which end before the chip
+// sleeps and resets its registers
+static constexpr uint32_t SLEEP_ENTRY_MS = 181;
 
 void TPS65185::setup() {
   setup_output_pin(this->pwrup_pin_, false);
@@ -99,6 +102,8 @@ void TPS65185::loop() {
     case ChipState::CHIP_STATE_SLEEP:
       if (!this->power_requested_ && this->temperature_read_ == TemperatureRead::TEMPERATURE_READ_NONE)
         break;
+      if (now - this->state_start_ < SLEEP_ENTRY_MS)
+        break;
       this->wakeup_pin_->digital_write(true);
       // An I/O expander write can take a while, so the wait starts after it, not at the cached loop time
       this->state_start_ = millis();
@@ -160,7 +165,8 @@ void TPS65185::loop() {
       break;
 
     case ChipState::CHIP_STATE_ACTIVE:
-      if (this->handle_temperature_(now))
+      // A reading in progress continues in STANDBY; power off does not wait for it
+      if (this->power_requested_ && this->handle_temperature_(now))
         break;
       // A sensor callback run by handle_temperature_() may have asked to turn the power off
       if (!this->power_requested_)
@@ -220,6 +226,7 @@ void TPS65185::power_fault_() {
 void TPS65185::sleep_() {
   // The chip finishes discharging the rails before it sleeps
   this->wakeup_pin_->digital_write(false);
+  this->state_start_ = App.get_loop_component_start_time();
   this->state_ = ChipState::CHIP_STATE_SLEEP;
 }
 

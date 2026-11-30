@@ -4,7 +4,6 @@
 
 #include <array>
 #include <cmath>
-#include <functional>
 
 #include "esphome/components/tps65185/tps65185.h"
 #include "esphome/core/application.h"
@@ -29,13 +28,17 @@ class FakePin final : public GPIOPin {
   void pin_mode(gpio::Flags flags) override {}
   bool digital_read() override { return this->level; }
   void digital_write(bool value) override {
-    if (value != this->level)
+    if (value != this->level) {
       this->changed_at = millis();
+      ++(value ? this->rises : this->falls);
+    }
     this->level = value;
   }
   gpio::Flags get_flags() const override { return gpio::FLAG_NONE; }
   bool level{false};
   uint32_t changed_at{0};
+  unsigned rises{0};
+  unsigned falls{0};
 };
 
 // The chip as the driver sees it: registers behind I2C, gated by the WAKEUP and PWRUP pins
@@ -92,15 +95,17 @@ class TPS65185Model final : public i2c::I2CBus {
     this->registers[REG_REVID] = 0x66;
   }
 
+  // Pin edges are counted as they happen, so a sleep and wake between two transfers is still seen
   void track_pins_() {
     // Sleep resets the registers; a PWRUP rising edge starts the power-up sequence
-    if (!this->wakeup_.level)
+    if (!this->wakeup_.level || this->wakeup_.falls != this->wakeup_falls_)
       this->reset_();
-    if (this->pwrup_.level && !this->last_pwrup_)
+    if (this->pwrup_.rises != this->pwrup_rises_)
       this->pg_reads = 0;
     if (!this->pwrup_.level)
       this->registers[REG_PG] = 0;
-    this->last_pwrup_ = this->pwrup_.level;
+    this->wakeup_falls_ = this->wakeup_.falls;
+    this->pwrup_rises_ = this->pwrup_.rises;
   }
 
   void write_(uint8_t reg, uint8_t value) {
@@ -141,7 +146,8 @@ class TPS65185Model final : public i2c::I2CBus {
   FakePin &wakeup_;
   FakePin &pwrup_;
   int conversion_left_{0};
-  bool last_pwrup_{false};
+  unsigned wakeup_falls_{0};
+  unsigned pwrup_rises_{0};
 };
 
 class TPS65185Test : public ::testing::Test {
@@ -261,7 +267,7 @@ TEST_F(TPS65185Test, PowerUpTimeoutFailsAndSleeps) {
   this->model_.rails_after_reads = 1;
   this->chip_.request_power(true);
   EXPECT_EQ(this->chip_.get_power_state(), PowerState::POWER_STATE_STARTING);
-  EXPECT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
+  EXPECT_EQ(this->run_until_settled_(30, 20), PowerState::POWER_STATE_GOOD);
   EXPECT_FALSE(this->chip_.status_has_warning());
 }
 
@@ -310,7 +316,7 @@ TEST_F(TPS65185Test, VcomFailureOnTemperatureWakeKeepsPowerFailure) {
   EXPECT_EQ(this->run_until_settled_(20, 50), PowerState::POWER_STATE_FAILED);
   this->model_.fail_write = REG_VCOM1;
   this->chip_.request_temperature();
-  this->run_(10);
+  this->run_(20, 20);
   EXPECT_EQ(this->chip_.get_power_state(), PowerState::POWER_STATE_FAILED);
   EXPECT_TRUE(std::isnan(this->last_temperature_));
 }
@@ -367,7 +373,7 @@ TEST_F(TPS65185Test, ConversionThatNeverEndsPublishesNan) {
   // A good reading clears the warning
   this->model_.conversion_reads = 1;
   this->chip_.request_temperature();
-  this->run_(10);
+  this->run_(20, 20);
   EXPECT_FLOAT_EQ(this->last_temperature_, 24);
   EXPECT_FALSE(this->chip_.status_has_warning());
 }
@@ -387,6 +393,54 @@ TEST_F(TPS65185Test, PowerOffRequestedFromTemperatureCallbackIsNotLost) {
   EXPECT_FALSE(this->pwrup_.level);
   EXPECT_FALSE(this->wakeup_.level);
   EXPECT_TRUE(this->chip_.is_idle());
+}
+
+TEST_F(TPS65185Test, SleepResetsTheRegisters) {
+  this->setup_chip_();
+  this->chip_.request_power(true);
+  EXPECT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
+  EXPECT_EQ(this->model_.registers[REG_ENABLE], 0x3F);
+  this->chip_.request_power(false);
+  this->run_(3);
+  this->chip_.request_temperature();
+  this->run_(20, 20);
+  EXPECT_EQ(this->publications_, 1);
+  EXPECT_EQ(this->model_.registers[REG_ENABLE], 0x00);
+  EXPECT_EQ(this->model_.registers[REG_VCOM1], 0x9C);
+}
+
+TEST_F(TPS65185Test, WakeWaitsForThePowerDownToFinish) {
+  this->setup_chip_();
+  this->chip_.request_power(true);
+  EXPECT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
+  this->chip_.request_power(false);
+  this->run_(2);
+  EXPECT_FALSE(this->wakeup_.level);
+  this->chip_.request_temperature();
+  this->run_(1, 100);
+  EXPECT_FALSE(this->wakeup_.level);
+  this->run_(1, 100);
+  EXPECT_TRUE(this->wakeup_.level);
+  this->run_(10);
+  EXPECT_EQ(this->publications_, 1);
+}
+
+TEST_F(TPS65185Test, PowerOffDuringAReadingTurnsTheRailsOffAtOnce) {
+  this->setup_chip_();
+  this->chip_.request_power(true);
+  EXPECT_EQ(this->run_until_settled_(), PowerState::POWER_STATE_GOOD);
+  this->model_.conversion_reads = 1000;
+  this->chip_.request_temperature();
+  this->run_(3);
+  EXPECT_EQ(this->publications_, 0);
+  this->chip_.request_power(false);
+  this->run_(1);
+  EXPECT_FALSE(this->pwrup_.level);
+  EXPECT_FALSE(this->vcom_ctrl_.level);
+  this->run_(20, 10);
+  EXPECT_EQ(this->publications_, 1);
+  EXPECT_TRUE(std::isnan(this->last_temperature_));
+  EXPECT_FALSE(this->wakeup_.level);
 }
 
 TEST_F(TPS65185Test, PowerOffWhileStartingStopsThePowerUp) {
