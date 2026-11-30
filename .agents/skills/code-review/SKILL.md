@@ -309,8 +309,8 @@ leave alone.
 - Check that the test YAML or C++ test manifest actually builds the new path: TLS compiled out, a `USE_*`
   define never set, a header included but never instantiated, a `common.yaml` that enables every option so
   the default combination is never built.
-- Prefer a standalone entity with its own id to `!extend` or `!remove` in test YAML: they are valid, but CI can no
-  longer group that component's builds with others, which makes them slower.
+- No `!extend` or `!remove` in component test YAML; add a standalone entity with its own id instead
+  (`component-tests` skill).
 - No test-only `friend` or `#ifdef USE_HOST` hooks in production headers, and an `__init__.py` in every new
   `tests/component_tests/<c>/`.
 - A change to device behaviour (a driver, a bus, a platform, a fix for a fault
