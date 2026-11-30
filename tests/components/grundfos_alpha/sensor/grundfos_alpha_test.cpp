@@ -172,6 +172,16 @@ TEST_F(GrundfosAlphaTest, SkipsUpdateWhileBusy) {
   EXPECT_TRUE(this->next_request_().empty());
 }
 
+TEST_F(GrundfosAlphaTest, UpdateFromSensorCallbackDoesNotBreakTheChain) {
+  this->read_all_();
+  // An on_value automation that runs component.update while the answer is decoded
+  this->flow_.add_on_state_callback([this](float) { this->pump_.update(); });
+  this->pump_.update();
+  ASSERT_EQ(this->next_request_(), FRAME_PROCESS);
+  this->reply_(REPLY_PROCESS);
+  EXPECT_EQ(this->next_request_(), FRAME_MOTOR);
+}
+
 TEST_F(GrundfosAlphaTest, NotConnectedSkipsQuietly) {
   this->bus_.connected = false;
   this->pump_.update();
