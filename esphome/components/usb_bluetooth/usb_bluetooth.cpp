@@ -335,7 +335,9 @@ void USBBluetooth::loop() {
 bool USBBluetooth::check_length_(size_t len, size_t needed) {
   if (len >= needed)
     return true;
-  ESP_LOGE(TAG, "HCI answer too short: %u bytes, expected %u", static_cast<unsigned>(len),
+  // command_ still holds the command that was answered
+  ESP_LOGE(TAG, "Answer to HCI command 0x%04X too short: %u bytes, expected %u",
+           encode_uint16(this->command_[1], this->command_[0]), static_cast<unsigned>(len),
            static_cast<unsigned>(needed));
   this->finish_probe_(false);
   return false;
