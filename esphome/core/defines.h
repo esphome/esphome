@@ -444,6 +444,7 @@
 #define USE_TMP102_TEXT_SENSOR
 #define USE_TOSHIBA_RAS_25J2KVSG_ND
 #define USE_TOUCHSCREEN
+#define USE_TPS65185_TEMPERATURE
 #define USE_TUYA_DUMP_PUBLISHER
 #define USE_UART_DEBUGGER
 #define USE_UART_HARDWARE
@@ -763,6 +764,10 @@
 #if defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S2) || defined(USE_ESP32_VARIANT_ESP32S3) || \
     defined(USE_ESP32_VARIANT_ESP32S31) || defined(USE_ESP32_VARIANT_ESP32H4)
 #define USE_SERIAL_PROXY_USB_IDENTITY
+#endif
+// The high-speed USB port only exists on the ESP32-P4
+#ifdef USE_ESP32_VARIANT_ESP32P4
+#define USE_USB_HOST_FULL_SPEED_ONLY
 #endif
 // usb_host_uac supports only these variants
 #if defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S2) || defined(USE_ESP32_VARIANT_ESP32S3) || \
