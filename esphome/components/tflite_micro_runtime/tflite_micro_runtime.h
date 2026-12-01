@@ -5,6 +5,9 @@
 #ifdef USE_TFLITE_MICRO_HELPER
 
 #include "esphome/components/tflite_memory_handler/memory_manager.h"
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
+#include "esphome/components/tflite_model_loader/file_model.h"
+#endif
 #ifdef USE_TFLITE_MODEL_COMPRESSION
 #include "esphome/components/tflite_model_loader/inflated_model.h"
 #endif
@@ -111,6 +114,12 @@ class TFLiteMicroHelper : public Component {
   ~TFLiteMicroHelper() { this->model_handler_.unload(); }
 
   void setup() override;
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
+  /// A model file is read in setup(), so that waits for the components that mount filesystems.
+  float get_setup_priority() const override {
+    return this->model_path_ != nullptr ? setup_priority::DATA - 1.0f : Component::get_setup_priority();
+  }
+#endif
   void loop() override;
   void dump_config() override;
 
@@ -125,6 +134,13 @@ class TFLiteMicroHelper : public Component {
   /// of the inflated model.
   bool set_compressed_model(const uint8_t *compressed_data, size_t compressed_size, size_t model_size,
                             uint32_t expected_crc32);
+#endif
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
+  /// set_model() for a model on a mounted filesystem: load_model() reads it into
+  /// RAM and unload_model() frees the copy. The file must be the one the firmware
+  /// was built with: model_size and expected_crc32 describe it. The path must
+  /// outlive the component.
+  bool set_model_file(const char *path, size_t model_size, uint32_t expected_crc32);
 #endif
   /// The name must outlive the component; code generation passes a string literal.
   void set_output_processing(const char *p) { this->output_processing_ = StringRef(p); }
@@ -273,6 +289,10 @@ class TFLiteMicroHelper : public Component {
   size_t compressed_length_{0};
   tflite_model_loader::InflatedModel inflated_model_;
 #endif
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
+  const char *model_path_{nullptr};  // nullptr for a model built into the firmware
+  tflite_model_loader::FileModel file_model_;
+#endif
   tflite_model_loader::ModelHandler model_handler_;
   InputPipeline *input_pipeline_{nullptr};
   tflite_output_processor::OutputDecoder *output_decoder_{nullptr};
@@ -312,8 +332,10 @@ class TFLiteMicroHelper : public Component {
   /// Why the model data does not match the configured checksum, or nullptr.
   /// Inflates a compressed model first.
   const LogString *check_model_integrity_();
-  /// Free the inflated copy of a compressed model; call once the interpreter is gone.
-  void release_inflated_model_();
+  /// Free the RAM copy of a compressed or filesystem model; call once the interpreter is gone.
+  void release_model_copy_();
+  /// Forget a compressed or filesystem model, when another one replaces it.
+  void clear_model_source_();
   bool allocate_tensor_arena_();
   ModelConfig build_config_();
   bool validate_input_tensor_(const uint8_t *src_data, size_t src_size) const;

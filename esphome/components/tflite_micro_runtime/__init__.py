@@ -17,7 +17,10 @@ from esphome.components.tflite_model_io.model_reader import (
     read_model_io,
 )
 from esphome.components.tflite_model_loader import emit_model_buffer
-from esphome.components.tflite_model_source import resolve_model_source
+from esphome.components.tflite_model_source import (
+    device_model_path,
+    resolve_model_source,
+)
 from esphome.components.tflite_op_processor import (
     add_model_operator_defines,
     validate_model_operators,
@@ -95,7 +98,11 @@ async def declare_model(config: ConfigType) -> tuple[cg.MockObj, Path]:
     # Per-instance CRC32 - MULTI_CONF safe, each helper carries its own checksum.
     # It covers the model itself, so it also checks an inflated copy.
     crc32 = zlib.crc32(model_data) & 0xFFFFFFFF
-    if config.get(CONF_COMPRESSED, False):
+    if (device_path := device_model_path(config)) is not None:
+        # Only the path and what identifies the model go into the firmware.
+        cg.add_define("USE_TFLITE_MODEL_FILESYSTEM")
+        cg.add(var.set_model_file(device_path, len(model_data), crc32))
+    elif config.get(CONF_COMPRESSED, False):
         _add_compressed_model(config, var, model_path, model_data, crc32)
     else:
         prog_arr = emit_model_buffer(config, model_data)
@@ -195,6 +202,12 @@ def final_validate(config: ConfigType) -> None:
     A model kind points its own ``FINAL_VALIDATE_SCHEMA`` here, so the operator check
     also runs for kind entries, which do not go through this component's schema.
     """
+    if config.get(CONF_COMPRESSED) and device_model_path(config) is not None:
+        raise cv.Invalid(
+            f"{CONF_COMPRESSED} applies to a model stored in flash, not to one the "
+            f"device reads from a filesystem",
+            path=[CONF_COMPRESSED],
+        )
     model_path, _ = resolve_model_source(config)
     validate_model_operators(model_path)
     _validate_model_tensor_counts(model_path)
