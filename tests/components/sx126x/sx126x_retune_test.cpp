@@ -94,6 +94,17 @@ TEST(SX126xRetune, AbandonsAPacketBegunOnTheOldFrequency) {
   EXPECT_FALSE(hw.radio.is_receiving());
 }
 
+TEST(SX126xRetune, ARadioThatSleepsClearsAFailedPacket) {
+  RadioHardware hw;
+  hw.configure(true, false);
+  hw.irq = IRQ_RX_DONE | IRQ_CRC_ERROR;
+  hw.radio.retune(FREQUENCY);
+  EXPECT_EQ(hw.irq, 0);
+  hw.clear_trace();
+  hw.radio.loop();
+  EXPECT_TRUE(hw.transactions.empty());
+}
+
 TEST(SX126xRetune, FailureWarnsAndTheRetryUsesTheNewFrequency) {
   RadioHardware hw;
   hw.configure(true, true);

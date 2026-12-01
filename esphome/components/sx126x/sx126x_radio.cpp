@@ -65,6 +65,9 @@ RadioEffects SX126xRadio::retune(uint32_t frequency) {
   if (this->applied_.rx_start) {
     this->commands_.receive();
   } else if (!hold) {
+    // A CRC error or timeout left flagged would keep DIO1 high, and reading it would wake the radio
+    this->commands_.clear_irqs();
+    this->pending_irq_ = 0;
     this->commands_.sleep();
   }
   const bool ok = this->bus().ok();
