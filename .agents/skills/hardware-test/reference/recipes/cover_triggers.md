@@ -11,8 +11,8 @@
   `substitutions:` (name), the platform block and `packages: common: !include cvcommon.yaml`.
 - `drive.py HOST OUT [prime|bench|reenter]` drives the covers over the API and writes `OUT-events.txt`;
   `../api_button.py HOST - press Restart` restarts the board; `norm.sh CAP` keeps the trigger lines after the first
-  `Restarting device` with timestamps, millis and counters stripped; `bench.py CAP...` prints mean, min, max and
-  spread per cover and pattern.
+  `Restarting device` with timestamps, millis and counters stripped; `bench.py CAP...` prints mean, median, min, max
+  and spread per cover and pattern (or per fan).
 
 Flow per build: upload, `prime` (A and B closed) and restart, the main drive, restart again (the restore boot),
 `bench`, `reenter`. Compare builds with `diff` of the `norm.sh` output of the serial captures.

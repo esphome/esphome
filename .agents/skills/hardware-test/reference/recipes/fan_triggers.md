@@ -9,7 +9,7 @@
   afterwards, one logs x after a delay), internal BenchT and BenchN fans and a Bench button that runs 10,000
   `publish_state()` per fan per round. Per-board files include it as a package, as for the cover kit.
 - `drive.py HOST OUT [prime|bench]`, `../api_button.py HOST - press Restart`, `norm.sh CAP` (lines after the first
-  `Restarting device`) and `bench.py CAP...`, as in [`cover_triggers.md`](cover_triggers.md).
+  `Restarting device`) and `../cover_triggers/bench.py CAP...`, as in [`cover_triggers.md`](cover_triggers.md).
 
 Flow per build: upload, `prime` (off, then on at speed 1 forward with oscillation off, then off) and restart, the main
 drive, restart, `bench`. The prime must start with off: if the fan is already on, `on_turn_on` does not fire and the

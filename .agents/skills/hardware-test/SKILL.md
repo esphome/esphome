@@ -219,7 +219,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `espnow_link/` and `tcp_link/` (packet_interface links over ESP-NOW, UDP and TCP with checked streams)
 - `ezo_fake_bus/` (fake EZO I2C bus and step config, runner)
 - `fan_triggers/` (fan trigger package generator with nested speed calls and benchmark fans, API driver, log
-  normaliser and cycle summary)
+  normaliser; `cover_triggers/bench.py` summarises its cycles)
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)

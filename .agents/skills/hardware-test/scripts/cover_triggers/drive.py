@@ -78,7 +78,7 @@ async def main():
 
     target = [None]
 
-    async def idle(tmo=12.0):
+    async def idle():
         t = target[0]
         await until(
             lambda s: (
