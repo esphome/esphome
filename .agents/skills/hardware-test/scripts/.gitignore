@@ -53,6 +53,9 @@ flac_stream_changes/*.txt
 flac_stream_changes/media/
 gatt_uuid/*.json
 gatt_uuid/*.txt
+haier_hon/*.log
+haier_hon/*.txt
+haier_hon/*.yaml
 homeassistant_button/habtn*.yaml
 hub_input_sim/hubsim*.yaml
 i2c_recovery/*.log
