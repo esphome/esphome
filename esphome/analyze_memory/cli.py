@@ -480,9 +480,7 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
         if unattributed_flash := unattributed_text + unattributed_rodata:
             parts = [f".text: {unattributed_text:,} B"]
             if unattributed_rodata:
-                parts.append(
-                    f".rodata: {unattributed_rodata:,} B, mostly string literals"
-                )
+                parts.append(f".rodata: {unattributed_rodata:,} B")
             lines.append("")
             lines.append(
                 f"Unattributed flash: {unattributed_flash:,} B ({' | '.join(parts)})"
