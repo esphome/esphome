@@ -260,4 +260,32 @@ TEST_F(M5StackPM1Test, WakeConfigurationRetriesFromTheInterval) {
   EXPECT_FALSE(this->component_.status_has_warning());
 }
 
+TEST_F(M5StackPM1Test, SuccessfulOutputWriteKeepsAPendingPinWarning) {
+  this->bus_.fail_transactions = 1;
+  this->component_.pin_mode(0, gpio::FLAG_INPUT | gpio::FLAG_PULLUP);
+  EXPECT_TRUE(this->component_.status_has_warning());
+
+  this->component_.digital_write(3, true);
+
+  EXPECT_TRUE(this->component_.status_has_warning());
+  // The warning clears once the pending configuration succeeds.
+  this->component_.pin_mode(0, gpio::FLAG_INPUT | gpio::FLAG_PULLUP);
+  EXPECT_FALSE(this->component_.status_has_warning());
+}
+
+TEST_F(M5StackPM1Test, SuccessfulIrqClearKeepsAPendingPinWarning) {
+  this->component_.set_interrupt_pin(&this->int_pin_);
+  this->int_pin_.set_inverted(true);  // INT released
+  this->bus_.fail_transactions = 1;
+  this->component_.pin_mode(0, gpio::FLAG_INPUT | gpio::FLAG_PULLUP);
+  EXPECT_TRUE(this->component_.status_has_warning());
+
+  this->component_.loop();
+
+  EXPECT_TRUE(this->component_.status_has_warning());
+  // The warning clears once the pending configuration succeeds.
+  this->component_.pin_mode(0, gpio::FLAG_INPUT | gpio::FLAG_PULLUP);
+  EXPECT_FALSE(this->component_.status_has_warning());
+}
+
 }  // namespace esphome::m5stack_pm1::testing

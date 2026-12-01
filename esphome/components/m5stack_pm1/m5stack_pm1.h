@@ -47,6 +47,7 @@ class M5StackPM1Component final : public gpio_expander::CachedGpioExpanderCompon
   void apply_pin_config_(uint8_t pin, gpio::Flags flags);
   void set_pin_config_pending_(uint8_t pin, bool pending);
   void apply_wake_();
+  bool report_comm_(bool ok);
   void report_config_(uint8_t bit, bool success);
   void retry_pin_config_();
   bool read_device_info_();

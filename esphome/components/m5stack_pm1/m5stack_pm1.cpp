@@ -107,7 +107,7 @@ bool M5StackPM1Component::process_irq_() {
     return false;
   }
   static constexpr uint8_t CLEAR[3] = {0, 0, 0};
-  return this->status_comm_result(this->write_bytes(REG_IRQ_STAT_1, CLEAR, sizeof(CLEAR)));
+  return this->report_comm_(this->write_bytes(REG_IRQ_STAT_1, CLEAR, sizeof(CLEAR)));
 }
 
 void M5StackPM1Component::dump_config() {
@@ -166,14 +166,17 @@ void M5StackPM1Component::apply_wake_() {
                                              this->write_byte(REG_GPIO_WAKE_EN, this->wake_enable_));
 }
 
+bool M5StackPM1Component::report_comm_(bool ok) {
+  // A successful operation must not hide a pin or wake configuration still waiting for its retry.
+  if (this->pending_pin_config_mask_ != 0) {
+    return this->status_comm_check(ok);
+  }
+  return this->status_comm_result(ok);
+}
+
 void M5StackPM1Component::report_config_(uint8_t bit, bool success) {
   this->set_pin_config_pending_(bit, !success);
-  // Keep the warning while anything is still waiting for its configuration.
-  if (this->pending_pin_config_mask_ != 0) {
-    this->status_comm_check(success);
-  } else {
-    this->status_comm_result(success);
-  }
+  this->report_comm_(success);
 }
 
 void M5StackPM1Component::set_pin_config_pending_(uint8_t pin, bool pending) {
@@ -209,12 +212,7 @@ bool M5StackPM1Component::digital_read_hw(uint8_t pin) {
   if (this->is_failed()) {
     return false;
   }
-  const bool ok = this->read_byte(REG_GPIO_IN, &this->input_[0]);
-  // A successful read must not hide a pin that is still waiting for its configuration.
-  if (this->pending_pin_config_mask_ != 0) {
-    return this->status_comm_check(ok);
-  }
-  return this->status_comm_result(ok);
+  return this->report_comm_(this->read_byte(REG_GPIO_IN, &this->input_[0]));
 }
 
 void M5StackPM1Component::digital_write_hw(uint8_t pin, bool value) {
@@ -222,7 +220,7 @@ void M5StackPM1Component::digital_write_hw(uint8_t pin, bool value) {
     return;
   }
   assign_bits(this->gpio_regs_.output, 1 << pin, value);
-  this->status_comm_result(this->write_byte(REG_GPIO_OUT, this->gpio_regs_.output));
+  this->report_comm_(this->write_byte(REG_GPIO_OUT, this->gpio_regs_.output));
 }
 
 }  // namespace esphome::m5stack_pm1
