@@ -654,7 +654,6 @@ DriverChip(
 # fmt: off
 JD9853 = DriverChip(
     "JD9853",
-    mirror_x=True,
     width=240,
     height=320,
     initsequence=(
@@ -686,7 +685,8 @@ JD9853 = DriverChip(
 # fmt: on
 # 2.01" 240x296 IPS module marked "TFT 2.01 SPI" on the board, 8-pin header.
 # It shows 296 of the controller's 320 rows; the other 24 become pad_height.
-JD9853.extend("TFT-2.01-SPI", height=296)
+# Its wiring mirrors the column axis, so mirror_x is on.
+JD9853.extend("TFT-2.01-SPI", height=296, mirror_x=True)
 ST7735 = DriverChip(
     "ST7735",
     color_order=MODE_RGB,
