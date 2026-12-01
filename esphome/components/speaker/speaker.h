@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -69,7 +70,10 @@ class Speaker {
 
   virtual bool has_buffered_data() const = 0;
 
-  bool is_running() const { return this->state_ == STATE_RUNNING || this->state_ == STATE_IDLE; }
+  bool is_running() const {
+    const State state = this->state_;
+    return state == STATE_RUNNING || state == STATE_IDLE;
+  }
   bool is_stopped() const { return this->state_ == STATE_STOPPED; }
   /// @brief Running with nothing left to play. Safe from any task; false as soon as play() writes audio.
   bool is_idle() const { return this->state_ == STATE_IDLE && !this->has_unplayed_audio(); }
@@ -123,6 +127,7 @@ class Speaker {
 
  protected:
   /// @brief Override when written audio can be in flight where has_buffered_data() does not see it.
+  /// Called from any task.
   virtual bool has_unplayed_audio() const { return this->has_buffered_data(); }
 
   /// @brief Whether the output should be silent: muted, or the volume is effectively zero.
@@ -153,7 +158,8 @@ class Speaker {
   }
 #endif
 
-  State state_{STATE_STOPPED};
+  // Atomic: is_running() and is_idle() are read from audio tasks
+  std::atomic<State> state_{STATE_STOPPED};
   bool mute_state_{false};
   audio::AudioStreamInfo audio_stream_info_;
   float volume_{1.0f};
