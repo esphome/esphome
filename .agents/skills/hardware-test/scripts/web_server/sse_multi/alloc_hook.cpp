@@ -9,15 +9,15 @@ void *__real_malloc(size_t size);
 void *__real_calloc(size_t n, size_t size);
 void *__real_realloc(void *ptr, size_t size);
 void *IRAM_ATTR __wrap_malloc(size_t size) {
-  g_alloc_count++;
+  g_alloc_count = g_alloc_count + 1;
   return __real_malloc(size);
 }
 void *IRAM_ATTR __wrap_calloc(size_t n, size_t size) {
-  g_alloc_count++;
+  g_alloc_count = g_alloc_count + 1;
   return __real_calloc(n, size);
 }
 void *IRAM_ATTR __wrap_realloc(void *ptr, size_t size) {
-  g_alloc_count++;
+  g_alloc_count = g_alloc_count + 1;
   return __real_realloc(ptr, size);
 }
 }
@@ -33,7 +33,7 @@ uint32_t probe_min_stack() { return ESP.getFreeContStack(); }
 #include <freertos/task.h>
 extern "C" {
 volatile uint32_t g_alloc_count = 0;
-void IRAM_ATTR esp_heap_trace_alloc_hook(void *ptr, size_t size, uint32_t caps) { g_alloc_count++; }
+void IRAM_ATTR esp_heap_trace_alloc_hook(void *ptr, size_t size, uint32_t caps) { g_alloc_count = g_alloc_count + 1; }
 void IRAM_ATTR esp_heap_trace_free_hook(void *ptr) {}
 }
 uint32_t probe_free_heap() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
