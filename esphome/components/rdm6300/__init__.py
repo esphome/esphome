@@ -6,7 +6,6 @@ from esphome.const import CONF_ON_TAG
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["uart"]
-AUTO_LOAD = ["binary_sensor"]
 DOMAIN = "rdm6300"
 MULTI_CONF = True
 

@@ -9,7 +9,7 @@ CONF_TOUCH_THRESHOLD = "touch_threshold"
 CONF_ALLOW_MULTIPLE_TOUCHES = "allow_multiple_touches"
 
 DEPENDENCIES = ["i2c"]
-AUTO_LOAD = ["binary_sensor", "output"]
+AUTO_LOAD = ["output"]
 CODEOWNERS = ["@mreditor97"]
 DOMAIN = "cap1188"
 

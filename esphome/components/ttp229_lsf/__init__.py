@@ -4,7 +4,6 @@ import esphome.config_validation as cv
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["i2c"]
-AUTO_LOAD = ["binary_sensor"]
 DOMAIN = "ttp229_lsf"
 
 CONF_TTP229_ID = "ttp229_id"

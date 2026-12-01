@@ -53,10 +53,16 @@ TEST_F(SX1509KeypadTest, PublishesPressAndReleaseOfEachKey) {
 }
 
 TEST_F(SX1509KeypadTest, ScansWithoutAPublisher) {
+  // Keypad keys only: the key provider still gets the key when no binary sensor publisher is set
+  static const uint8_t KEYS[] = {'1', '2', '3', '4'};
+  std::vector<uint8_t> keys;
+  this->chip_.set_keys(KEYS);
+  this->chip_.add_on_key_callback([&keys](uint8_t key) { keys.push_back(key); });
   this->chip_.setup();
   this->scan_((1 << 0) | (1 << 9));
   EXPECT_FALSE(this->chip_.is_failed());
   EXPECT_TRUE(key_row0_col1.states.empty());
+  EXPECT_EQ(keys, (std::vector<uint8_t>{'2'}));
 }
 
 }  // namespace esphome::sx1509::testing
