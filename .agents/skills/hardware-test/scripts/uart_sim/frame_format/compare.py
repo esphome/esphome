@@ -1,0 +1,118 @@
+"""compare.py PR_CAP DEV_CAP EXPECT: per-case A/B of the frsim capture (esphome#23337) plus the CN105 stream."""
+
+import pathlib
+import re
+import sys
+
+LINE = re.compile(r"^\[\d\d:\d\d:\d\d\]\[(\w)\]\[([\w.]+)(?::\d+)?\]: ?(.*)$")
+MARK = {
+    "bha": re.compile(r"'bha targets' >> (\d+)"),
+    "fda": re.compile(r"Sensitivity: (\d+)"),
+    "ld51": re.compile(r"'ld51 t1 distance' >> ([\d.]+)"),
+    "pms": re.compile(r"'pms pm1 std' >> (\d+)"),
+    "tuya": re.compile(r"'tuya dp101' >> (\d+)"),
+}
+CN_TAGS = ("mitsubishi_cn105", "climate")
+
+
+def norm(path):
+    cases, cn, cur, other = {}, [], None, []
+    started = False
+    for raw in (
+        pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    ):
+        m = LINE.match(raw.rstrip("\n"))
+        if not m:
+            continue
+        lvl, tag, msg = m.groups()
+        if lvl == "C":
+            continue
+        s = f"[{lvl}][{tag}] {msg.rstrip()}"
+        if (
+            tag.startswith(CN_TAGS)
+            or (tag == "frsim" and msg.startswith("CN "))
+            or "'cn AC'" in msg
+        ):
+            if started:
+                cn.append(s)
+            continue
+        # Tuya heartbeats follow wall time, not the cases
+        if tag.startswith("tuya") and ("CMD=0x00" in msg or "Heartbeat" in msg):
+            continue
+        if tag == "frsim" and (
+            "55 AA 03 00 00 01" in msg or msg.startswith("TUYA HUB cmd")
+        ):
+            continue
+        if tag == "frsim" and msg.startswith("CASE "):
+            started = True
+            cur = msg.split(" ", 2)[2]
+            cases[cur] = []
+            continue
+        if not started:
+            continue
+        if tag == "frsim" and msg.startswith("ALL CASES DONE"):
+            cur = None
+            continue
+        if cur is not None:
+            cases[cur].append(s)
+        else:
+            other.append(s)
+    return cases, cn
+
+
+pr_cases, pr_cn = norm(sys.argv[1])
+dv_cases, dv_cn = norm(sys.argv[2])
+expect = [
+    ln.split("\t")
+    for ln in pathlib.Path(sys.argv[3]).read_text(encoding="utf-8").splitlines()
+]
+same = diff = 0
+miss = []
+for name, marks in expect:
+    a, b = pr_cases.get(name), dv_cases.get(name)
+    if a is None or b is None:
+        print(f"MISSING case {name}: pr={a is not None} dev={b is not None}")
+        diff += 1
+        continue
+    if a == b:
+        same += 1
+    else:
+        diff += 1
+        print(f"DIFF case {name}")
+        import difflib
+
+        for ln in difflib.unified_diff(b, a, "dev", "pr", lineterm="", n=1):
+            print("   ", ln)
+    comp = name.split(" ")[0]
+    got = [m.group(1) for ln in a for m in [MARK[comp].search(ln)] if m]
+    miss.extend(
+        f"{name}: marker {want} not published (got {got})"
+        for want in [x for x in marks.split(",") if x]
+        if want not in [g.split(".")[0] for g in got]
+    )
+print(f"cases identical {same}/{len(expect)}, different {diff}")
+for m in miss:
+    print("NOT PUBLISHED", m)
+n = min(len(pr_cn), len(dv_cn))
+first = next((i for i in range(n) if pr_cn[i] != dv_cn[i]), None)
+print(
+    f"CN105 stream: pr {len(pr_cn)} lines, dev {len(dv_cn)} lines, common prefix identical up to "
+    f"{n if first is None else first}"
+)
+if first is not None:
+    for ln in pr_cn[max(0, first - 3) : first + 5]:
+        print("  pr ", ln)
+    for ln in dv_cn[max(0, first - 3) : first + 5]:
+        print("  dev", ln)
+
+
+def counts(cases, cn):
+    allc = [ln for v in cases.values() for ln in v] + cn
+    return {
+        k: sum(1 for ln in allc if ln.startswith(k))
+        for k in ("[E]", "[W]", "[V]", "[D]")
+    }
+
+
+print("level counts pr ", counts(pr_cases, pr_cn))
+print("level counts dev", counts(dv_cases, dv_cn))
