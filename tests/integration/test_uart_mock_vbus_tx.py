@@ -17,15 +17,19 @@ async def test_uart_mock_vbus_tx(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ESPHOME_PCH_ENABLE", "0")
-    writes: list[str] = []
+    events: list[str] = []
     readings: list[str] = []
     rejected: list[str] = []
     replies: list[str] = []
     received = asyncio.Event()
 
     def on_line(line: str) -> None:
+        if "P2 checksum failed" in line:
+            events.append("invalid grant")
+        if "Injecting valid grant" in line:
+            events.append("valid grant")
         if "[vbus.tx_test:" in line:
-            writes.append(line)
+            events.append("tx")
         if "[vbus.rx_test:" in line and "P1=1" in line:
             readings.append(line)
             received.set()
@@ -42,11 +46,9 @@ async def test_uart_mock_vbus_tx(
         start = find_entity(entities, "start_scenario", ButtonInfo)
         assert start is not None
         client.button_command(start.key)
-        await asyncio.sleep(0.2)
-        assert not writes
         await asyncio.wait_for(received.wait(), timeout=5.0)
         assert len(rejected) == 1
         assert len(replies) == 1
         assert "value=123" in replies[0]
         assert len(readings) == 1
-        assert len(writes) == 2
+        assert events == ["invalid grant", "valid grant", "tx", "tx"]
