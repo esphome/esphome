@@ -216,6 +216,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `esp8266_lock_load/` (DS18B20 search and one-pin IR DUTs with a busy-wait control, UDP and HTTP load, runner)
 - `espnow_link/` and `tcp_link/` (packet_interface links over ESP-NOW, UDP and TCP with checked streams)
 - `ezo_fake_bus/` (fake EZO I2C bus and step config, runner)
+- `filesystem/` (removable RAM block device and heap-free fake filesystem components, on-boot suites with media
+  change, remount and allocation checks, shutdown phase, ESP32, ESP8266 and host configs)
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)

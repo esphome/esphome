@@ -1,0 +1,27 @@
+import esphome.codegen as cg
+from esphome.components import storage
+import esphome.config_validation as cv
+from esphome.const import CONF_ID, CONF_SIZE
+from esphome.core import CORE
+
+swapdisk_ns = cg.esphome_ns.namespace("swapdisk")
+SwapDisk = swapdisk_ns.class_("SwapDisk", storage.BlockDevice, cg.Component)
+CONF_NOINIT = "noinit"
+
+CONFIG_SCHEMA = storage.block_device_schema(SwapDisk).extend(
+    {
+        cv.Required(CONF_SIZE): storage.storage_size,
+        cv.Optional(CONF_NOINIT, default=False): cv.boolean,
+    }
+)
+
+
+async def to_code(config):
+    size = config[CONF_SIZE]
+    noinit = config[CONF_NOINIT]
+    if noinit:
+        if not CORE.is_esp32:
+            raise cv.Invalid("noinit is ESP32 only")
+        cg.add_define("SWAPDISK_NOINIT_SIZE", size)
+    var = cg.new_Pvariable(config[CONF_ID], 512, size // 512, noinit)
+    await cg.register_component(var, config)
