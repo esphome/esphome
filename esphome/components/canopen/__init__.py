@@ -21,7 +21,7 @@ from esphome.const import (
     CONF_TIMEOUT,
     CONF_VALUE,
 )
-from esphome.core import CORE, ID, EsphomeError
+from esphome.core import CORE, ID, EsphomeError, core_data_accessor
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
@@ -121,10 +121,7 @@ class CANopenData:
     table_setup: dict[str, cg.RawStatement] = field(default_factory=dict)
 
 
-def _get_data() -> CANopenData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = CANopenData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, CANopenData)
 
 
 def _enable_once(key: str) -> bool:

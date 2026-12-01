@@ -39,6 +39,14 @@ class VBus final : public uart::UARTDevice, public Component {
   void dump_config() override;
   void loop() override;
 
+  bool can_request_bus() const {
+#ifdef USE_VBUS_TX
+    return this->transmitter_ != nullptr && this->transmitter_->can_request_bus();
+#else
+    return false;
+#endif
+  }
+
   void register_listener(VBusListener *listener) { this->listeners_.push_back(listener); }
 #ifdef USE_VBUS_TX
   void set_transmitter(VBusTransmitter *transmitter) { this->transmitter_ = transmitter; }

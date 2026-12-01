@@ -35,7 +35,7 @@ from esphome.const import (
     CONF_VERSION,
     CONF_WIDTH,
 )
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -211,10 +211,7 @@ class SendspinConfiguration:
     player_config: ConfigType | None = None
 
 
-def _get_data() -> SendspinConfiguration:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = SendspinConfiguration()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, SendspinConfiguration)
 
 
 def request_artwork_support() -> None:
