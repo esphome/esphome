@@ -34,6 +34,7 @@ from esphome.const import (
     CONF_TASK_STACK_IN_PSRAM,
     CONF_VOLUME,
 )
+from esphome.types import ConfigType
 
 AUTO_LOAD = ["audio"]
 DEPENDENCIES = ["network"]
@@ -80,7 +81,7 @@ _validate_pipeline = media_player.validate_preferred_format(
 )
 
 
-def _consume_reader_sockets(config):
+def _consume_reader_sockets(config: ConfigType) -> ConfigType:
     # The announcement and media readers can hold independent connections.
     readers = 2 if CONF_MEDIA_PIPELINE in config else 1
     return socket.consume_sockets(readers, "speaker_media_player")(config)
