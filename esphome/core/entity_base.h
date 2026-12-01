@@ -21,7 +21,7 @@ namespace esphome {
 
 // MQTT registers on every exposed entity, so the list is held inline instead of allocated on first add.
 #ifdef USE_MQTT
-template<typename Sig> using EntityCallbackManager = InlineCallbackManager<Sig>;
+template<typename Sig> using EntityCallbackManager = CallbackManager<Sig>;
 #else
 template<typename Sig> using EntityCallbackManager = LazyCallbackManager<Sig>;
 #endif

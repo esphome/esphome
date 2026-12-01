@@ -2207,18 +2207,20 @@ template<typename... Ts> class CallbackManager<void(Ts...)> {
   /// are stored inline without heap allocation or std::function.
   template<typename F> void add(F &&callback) { this->add_(CbType::create(std::forward<F>(callback))); }
 
-  /// Call all callbacks in this manager.
-  inline void ESPHOME_ALWAYS_INLINE call(const Ts &...args) {
+  /// Call all callbacks in this manager. The arguments are taken by value, so a listener that changes
+  /// the caller's source (an entity publishing again) does not change what later listeners see.
+  inline void ESPHOME_ALWAYS_INLINE call(Ts... args) {
     if (this->size_ != 0) {
       for (auto *it = this->data_, *end = it + this->size_; it != end; ++it) {
-        it->call(args...);
+        it->call(static_cast<std::conditional_t<std::is_reference_v<Ts>, Ts, const Ts &>>(args)...);
       }
     }
   }
   uint16_t size() const { return this->size_; }
+  bool empty() const { return this->size_ == 0; }
 
   /// Call all callbacks in this manager.
-  void operator()(const Ts &...args) { this->call(args...); }
+  void operator()(Ts... args) { this->call(args...); }
 
  protected:
   template<typename...> friend class LazyCallbackManager;
@@ -2349,16 +2351,6 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
       it->call(static_cast<std::conditional_t<std::is_reference_v<Ts>, Ts, const Ts &>>(args)...);
     } while (++it != end);
   }
-};
-
-/// CallbackManager whose call() copies the arguments like LazyCallbackManager, so a listener that
-/// publishes again does not change what later listeners see.
-template<typename... X> class InlineCallbackManager;
-template<typename... Ts> class InlineCallbackManager<void(Ts...)> : public CallbackManager<void(Ts...)> {
- public:
-  void call(Ts... args) { CallbackManager<void(Ts...)>::call(args...); }
-  void operator()(Ts... args) { this->call(args...); }
-  bool empty() const { return this->size_ == 0; }
 };
 
 /// Helper class to deduplicate items in a series of values.
