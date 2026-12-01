@@ -26,7 +26,7 @@ struct Node {
 };
 // index = address; 0 unused
 inline Node nodes[6] = {{0, false, 0, 0, 0},     {17, true, 0x04, 21930, 0}, {10, true, 0x05, 600, 10},
-                        {16, true, 0x06, 0, 20}, {9, true, 0x00, 3600, 40},  {2, false, 0xFF, 0, 55}};
+                        {16, true, 0x06, 0, 20}, {9, true, 0x00, 3600, 40},  {2, false, 0xFF, 0, 50}};
 inline uint32_t requests = 0, mode_writes = 0, status_reads[10] = {0}, absent = 0, last_tick = 0;
 inline uint32_t fn_count[256] = {0};
 

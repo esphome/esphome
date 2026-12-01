@@ -163,7 +163,7 @@ inline bool sweep_step() {
   size_t pos = 0;
   for (int k = 0; k < 8 && sweep_next <= 255; k++, sweep_next++) {
     char name[16];
-    const char *src = LOG_STR_ARG(esphome::duco::node_type_name(static_cast<uint8_t>(sweep_next)));
+    const char *src = LOG_STR_ARG(esphome::duco::node_type_name(static_cast<uint8_t>(sweep_next), 0));
 #ifdef USE_ESP8266
     strncpy_P(name, src, sizeof(name) - 1);  // flash string: byte reads only
 #else

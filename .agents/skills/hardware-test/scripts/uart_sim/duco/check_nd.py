@@ -96,3 +96,4 @@ print(
 print("mode writes", writes)
 print("counts", dict(counts))
 print("request shapes (len:fn:id:data)", dict(sorted(shapes.items())))
+sys.exit(1 if bad or not checked else 0)

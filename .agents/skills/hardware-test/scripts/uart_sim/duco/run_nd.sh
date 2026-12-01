@@ -11,12 +11,13 @@ $PY "$H/gen_nd.py" "$N" "$B" "$V" > "$D/$N.yaml" || exit 1
 "$S/pio_build.sh" compile "$N" "$D/$N.yaml" || exit 1
 "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 1
 $PY "$S/serial_capture.py" "$P" "$SECS" "$D/$N-ser.txt" --reset > /dev/null 2>&1 &
-CAP=$!
+CAP=$!; RC=0
 if IP=$("$S/resolve.sh" "$N" 60); then
   sleep 2
-  $PY "$H/drive_nd.py" "$IP" "$PLAN" "$D/$N-drive.txt" > "$D/$N-drive.out" 2>&1
+  $PY "$H/drive_nd.py" "$IP" "$PLAN" "$D/$N-drive.txt" > "$D/$N-drive.out" 2>&1 || { echo "drive_nd.py failed"; RC=1; }
 else
-  echo "WARNING: $N.local did not resolve, no selects driven"
+  echo "ERROR: $N.local did not resolve, no selects driven"; RC=1
 fi
-wait $CAP
-$PY "$H/check_nd.py" "$D/$N-ser.txt"
+wait $CAP || { echo "serial capture failed"; RC=1; }
+$PY "$H/check_nd.py" "$D/$N-ser.txt" || RC=1
+exit $RC
