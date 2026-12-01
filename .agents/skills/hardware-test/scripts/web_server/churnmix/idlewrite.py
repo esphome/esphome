@@ -2,7 +2,8 @@
 
 usage: idlewrite.py HOST --idles 30,60,120 --reps 3 [--streams 3] [--json OUT]
 Pass per stream and trial: the stream is open through the idle, the post-idle Relay state arrives, and a second
-toggle 5 s later also arrives (so the stream survived the first write after the idle).
+toggle 5 s later also arrives (so the stream survived the first write after the idle). A stream that receives
+anything during the idle fails the trial: the idle was not quiet (see idle2-common.yaml for the ping patch).
 """
 
 import argparse
@@ -88,8 +89,11 @@ class Stream(threading.Thread):
                 self.bytes += len(d)
                 self.last_rx = now()
                 self.buf += d
-                if not self.head and b"\r\n\r\n" in self.buf:
+                if not self.head:
+                    if b"\r\n\r\n" not in self.buf:
+                        continue
                     self.head = True
+                    self.buf = self.buf.split(b"\r\n\r\n", 1)[1]
                 # scan data lines for Relay state
                 while b"\n" in self.buf:
                     line, self.buf = self.buf.split(b"\n", 1)
@@ -103,8 +107,8 @@ class Stream(threading.Thread):
                         try:
                             j = json.loads(line[5:].strip())
                             self.relay.append((now(), j.get("value", j.get("state"))))
-                        except Exception:  # noqa: BLE001
-                            self.relay.append((now(), "?"))
+                        except (ValueError, AttributeError):
+                            pass  # a malformed line must not count as a received state
             s.close()
         except Exception as e:  # noqa: BLE001
             self.err = repr(e)
@@ -169,6 +173,7 @@ for rep in range(args.reps):
                     "eof": None if st.eof is None else round(st.eof - t1, 2),
                     "err": st.err,
                     "ok": st.head
+                    and not rx_in_idle[i]
                     and open_after_idle[i]
                     and lat1[i] is not None
                     and lat2[i] is not None
@@ -195,7 +200,10 @@ for rep in range(args.reps):
 
 tot = sum(len(r["streams"]) for r in results)
 ok = sum(s["ok"] for r in results for s in r["streams"])
-print(f"TOTAL {ok}/{tot} stream-trials ok")
+noisy = sum(s["rx_in_idle"] for r in results for s in r["streams"])
+print(
+    f"TOTAL {ok}/{tot} stream-trials ok; {noisy} had traffic in the idle window (not a quiet stream: invalid)"
+)
 if args.json:
     with pathlib.Path(args.json).open("w", encoding="utf-8") as f:
         json.dump(results, f, indent=1)

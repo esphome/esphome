@@ -100,6 +100,7 @@ class Session(threading.Thread):
                 head = buf[:i]
                 chunked = b"chunked" in head.lower()
                 buf = buf[i + 4 :]
+            n0 = len(body)
             if chunked:
                 while True:
                     i = buf.find(b"\r\n")
@@ -113,7 +114,7 @@ class Session(threading.Thread):
             else:
                 body += buf
                 buf = b""
-            self.raw += body
+            self.raw += body[n0:]
             while b"\n" in body:
                 line, body = body.split(b"\n", 1)
                 line = line.rstrip(b"\r")
