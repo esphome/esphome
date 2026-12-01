@@ -5,7 +5,6 @@
 #include "esphome/core/log.h"
 #include "usb/usb_helpers.h"
 
-#include <algorithm>
 #include <cstring>
 
 namespace esphome::usb_bluetooth {
@@ -19,17 +18,13 @@ static constexpr uint8_t HCI_CLASS = 0xE0;
 // An HCI command is a class request to the device on endpoint 0
 static constexpr uint8_t HCI_COMMAND_REQUEST_TYPE =
     usb_host::USB_DIR_OUT | usb_host::USB_TYPE_CLASS | usb_host::USB_RECIP_DEVICE;
-static constexpr uint8_t HCI_EVENT_COMMAND_COMPLETE = 0x0E;
+// Opcode and parameter length; none of the commands sent here has parameters
+static constexpr size_t HCI_COMMAND_LENGTH = 3;
 
 static constexpr uint16_t OP_RESET = 0x0C03;
 static constexpr uint16_t OP_READ_LOCAL_NAME = 0x0C14;
 static constexpr uint16_t OP_READ_LOCAL_VERSION = 0x1001;
 static constexpr uint16_t OP_READ_BD_ADDR = 0x1009;
-// Realtek vendor commands, as used by Linux drivers/bluetooth/btrtl.c
-static constexpr uint16_t OP_RTL_DOWNLOAD = 0xFC20;
-static constexpr uint16_t OP_RTL_READ_ROM_VERSION = 0xFC6D;
-static constexpr size_t RTL_FRAGMENT = 252;
-static constexpr uint16_t MANUFACTURER_REALTEK = 93;
 
 // Bluetooth SIG assigned numbers for the HCI version
 static const char *core_version(uint8_t version) {
@@ -43,7 +38,7 @@ USBBluetooth::FindResult USBBluetooth::find_interface_() {
   if (usb_host_get_active_config_descriptor(this->device_handle_, &cfg) != ESP_OK)
     return FindResult::FIND_RESULT_ERROR;
   this->intf_ = 0xFF;
-  this->evt_ep_ = this->acl_in_ep_ = this->acl_out_ep_ = 0;
+  this->evt_ep_ = 0;
   uint8_t found = 0xFF;
   bool in_hci = false;
   int offset = 0;
@@ -63,24 +58,15 @@ USBBluetooth::FindResult USBBluetooth::find_interface_() {
     if (desc->bDescriptorType != USB_W_VALUE_DT_ENDPOINT || !in_hci)
       continue;
     const auto *ep = reinterpret_cast<const usb_ep_desc_t *>(desc);
-    const uint8_t type = USB_EP_DESC_GET_XFERTYPE(ep);
-    const bool in = USB_EP_DESC_GET_EP_DIR(ep);
-    if (type == USB_BM_ATTRIBUTES_XFER_INT && in) {
+    if (USB_EP_DESC_GET_XFERTYPE(ep) == USB_BM_ATTRIBUTES_XFER_INT && USB_EP_DESC_GET_EP_DIR(ep)) {
       this->evt_ep_ = ep->bEndpointAddress;
       this->evt_mps_ = USB_EP_DESC_GET_MPS(ep);
-    } else if (type == USB_BM_ATTRIBUTES_XFER_BULK && in) {
-      this->acl_in_ep_ = ep->bEndpointAddress;
-      this->acl_in_mps_ = USB_EP_DESC_GET_MPS(ep);
-    } else if (type == USB_BM_ATTRIBUTES_XFER_BULK) {
-      this->acl_out_ep_ = ep->bEndpointAddress;
-      this->acl_out_mps_ = USB_EP_DESC_GET_MPS(ep);
     }
   }
   if (found == 0xFF)
     return FindResult::FIND_RESULT_NONE;
-  if (this->evt_ep_ == 0 || this->acl_in_ep_ == 0 || this->acl_out_ep_ == 0 || this->evt_mps_ == 0 ||
-      this->evt_mps_ > usb_host::USB_MAX_PACKET_SIZE) {
-    ESP_LOGE(TAG, "Bluetooth interface %u lacks usable event or ACL endpoints", found);
+  if (this->evt_ep_ == 0 || this->evt_mps_ == 0 || this->evt_mps_ > usb_host::USB_MAX_PACKET_SIZE) {
+    ESP_LOGE(TAG, "Bluetooth interface %u lacks a usable event endpoint", found);
     return FindResult::FIND_RESULT_ERROR;
   }
   this->intf_ = found;
@@ -95,8 +81,7 @@ void USBBluetooth::decline_() {
 
 void USBBluetooth::setup() {
   usb_host::USBClient::setup();
-  // The longest command is a Realtek download fragment: opcode, length, index and RTL_FRAGMENT bytes
-  this->command_.reserve(3 + 1 + RTL_FRAGMENT);
+  this->command_.reserve(HCI_COMMAND_LENGTH);
 }
 
 void USBBluetooth::on_connected() {
@@ -123,7 +108,7 @@ void USBBluetooth::on_connected() {
     return;
   }
   ESP_LOGI(TAG, "Bluetooth controller on interface %u", this->intf_);
-  this->event_len_ = 0;
+  this->assembler_.reset();
   this->complete_ready_.store(false, std::memory_order_release);
   this->events_stopped_.store(false, std::memory_order_release);
   if (!this->read_event_(generation)) {
@@ -131,17 +116,13 @@ void USBBluetooth::on_connected() {
     return;
   }
   this->step_ = ProbeStep::PROBE_STEP_RESET;
-  this->send_command_(OP_RESET, nullptr, 0);
+  this->send_command_(OP_RESET);
 }
 
 bool USBBluetooth::release_interface_() {
-  // Stop and cancel the transfers queued on the interface's endpoints; it cannot be released before
-  for (const uint8_t ep : {this->evt_ep_, this->acl_in_ep_, this->acl_out_ep_}) {
-    if (ep == 0)
-      continue;
-    usb_host_endpoint_halt(this->device_handle_, ep);
-    usb_host_endpoint_flush(this->device_handle_, ep);
-  }
+  // Stop and cancel the event read; the interface cannot be released before
+  usb_host_endpoint_halt(this->device_handle_, this->evt_ep_);
+  usb_host_endpoint_flush(this->device_handle_, this->evt_ep_);
   // A command still on endpoint 0 completes by itself
   if (this->commands_in_flight_.load(std::memory_order_acquire) != 0)
     return false;
@@ -176,7 +157,6 @@ void USBBluetooth::disconnect() {
 
 void USBBluetooth::on_disconnected() {
   this->complete_ready_.store(false, std::memory_order_release);
-  this->download_ = nullptr;
   memset(this->address_, 0, sizeof(this->address_));
   if (this->intf_ != 0xFF) {
     // Released by disconnect()
@@ -211,26 +191,24 @@ bool USBBluetooth::read_event_(uint32_t generation) {
           }
           return;
         }
-        const size_t take = std::min(status.data_len, EVENT_MAX - this->event_len_);
-        memcpy(this->event_ + this->event_len_, status.data, take);
-        this->event_len_ += take;
-        if (this->event_len_ >= 2 && this->event_len_ >= 2u + this->event_[1]) {
-          const size_t len = 2u + this->event_[1];
-          this->event_len_ = 0;
-          // Command Complete: code, length, number of packets, opcode, status, return parameters
-          const uint16_t pending = this->pending_opcode_.load(std::memory_order_acquire);
-          if (this->event_[0] == HCI_EVENT_COMMAND_COMPLETE && len >= 6 && pending != 0 &&
-              encode_uint16(this->event_[4], this->event_[3]) == pending &&
-              !this->complete_ready_.load(std::memory_order_acquire)) {
-            memcpy(this->complete_, this->event_, len);
-            this->complete_len_ = len;
-            this->complete_ready_.store(true, std::memory_order_release);
-            this->enable_loop_soon_any_context();
+        switch (this->assembler_.add(status.data, status.data_len, this->evt_mps_)) {
+          case HciEventAssembler::Result::RESULT_COMPLETE: {
+            HciCommandAnswer answer;
+            if (!this->complete_ready_.load(std::memory_order_acquire) &&
+                parse_command_answer(this->assembler_.data(), this->assembler_.size(),
+                                     this->pending_opcode_.load(std::memory_order_acquire), answer)) {
+              memcpy(this->complete_, this->assembler_.data(), this->assembler_.size());
+              this->complete_len_ = this->assembler_.size();
+              this->complete_ready_.store(true, std::memory_order_release);
+              this->enable_loop_soon_any_context();
+            }
+            break;
           }
-        } else if (this->event_len_ > 0 && (status.data_len < this->evt_mps_ || this->event_len_ == EVENT_MAX)) {
-          // Each event starts a transfer, so a short packet ends it: drop a broken one and start over
-          ESP_LOGW(TAG, "Dropped an incomplete HCI event (%u bytes)", static_cast<unsigned>(this->event_len_));
-          this->event_len_ = 0;
+          case HciEventAssembler::Result::RESULT_BROKEN:
+            ESP_LOGW(TAG, "Dropped an incomplete HCI event (%u bytes)", static_cast<unsigned>(this->assembler_.size()));
+            break;
+          case HciEventAssembler::Result::RESULT_INCOMPLETE:
+            break;
         }
         if (!this->read_event_(generation)) {
           this->events_stopped_.store(true, std::memory_order_release);
@@ -246,12 +224,17 @@ bool USBBluetooth::read_event_(uint32_t generation) {
 
 void USBBluetooth::try_next_device_() {
   // Busy with another device: the scan runs again when that one is closed
-  if (this->state_ != usb_host::USB_CLIENT_INIT)
+  if (this->state_ != usb_host::USB_CLIENT_INIT) {
+    ESP_LOGD(TAG, "Busy, looking at other devices later");
     return;
+  }
   uint8_t addrs[32];
   int count = 0;
-  if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count) != ESP_OK)
+  const esp_err_t err = usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Listing devices failed: %s", esp_err_to_name(err));
     return;
+  }
   // Addresses are reused: forget declined devices that are gone
   uint32_t present[4]{};
   for (int i = 0; i < count; i++) {
@@ -272,13 +255,9 @@ void USBBluetooth::try_next_device_() {
   }
 }
 
-void USBBluetooth::send_command_(uint16_t opcode, const uint8_t *params, size_t len) {
+void USBBluetooth::send_command_(uint16_t opcode) {
   // Reserved in setup(): assign() reuses the buffer
-  this->command_.assign(3, 0);
-  this->command_[0] = static_cast<uint8_t>(opcode & 0xFF);
-  this->command_[1] = static_cast<uint8_t>(opcode >> 8);
-  this->command_[2] = static_cast<uint8_t>(len);
-  this->command_.insert(this->command_.end(), params, params + len);
+  this->command_.assign({static_cast<uint8_t>(opcode & 0xFF), static_cast<uint8_t>(opcode >> 8), 0});
   this->pending_opcode_.store(opcode, std::memory_order_release);
   // Counted before the submit: the completion can run before it returns
   this->commands_in_flight_.fetch_add(1, std::memory_order_acq_rel);
@@ -327,136 +306,71 @@ void USBBluetooth::loop() {
   if (this->complete_ready_.load(std::memory_order_acquire)) {
     work = true;
     this->cancel_timeout(COMMAND_TIMEOUT_ID);
-    this->pending_opcode_.store(0, std::memory_order_release);
-    const uint8_t status = this->complete_[5];
-    const uint16_t opcode = encode_uint16(this->complete_[4], this->complete_[3]);
+    // Zero after a timeout: the late answer is then ignored
+    const uint16_t opcode = this->pending_opcode_.exchange(0, std::memory_order_acq_rel);
     // Copy out before the flag lets the USB task write the buffer again
-    uint8_t ret[EVENT_MAX];
-    const size_t len = this->complete_len_ - 6;
-    memcpy(ret, this->complete_ + 6, len);
+    uint8_t event[HCI_EVENT_MAX];
+    const size_t len = this->complete_len_;
+    memcpy(event, this->complete_, len);
     this->complete_ready_.store(false, std::memory_order_release);
-    if (status != 0 && this->step_ == ProbeStep::PROBE_STEP_READ_NAME) {
-      // Read Local Name is a BR/EDR command: an LE-only controller may refuse it and still work
-      ESP_LOGI(TAG, "Controller ready: Bluetooth %s, manufacturer %u, no name", core_version(this->hci_version_),
-               this->manufacturer_);
-      this->finish_probe_(true);
-    } else if (status != 0) {
-      ESP_LOGE(TAG, "HCI command 0x%04X failed, status 0x%02X", opcode, status);
-      this->finish_probe_(false);
-    } else {
-      this->handle_command_complete_(ret, len);
+    HciCommandAnswer answer;
+    if (parse_command_answer(event, len, opcode, answer)) {
+      if (answer.status == 0) {
+        this->handle_command_complete_(answer.params, answer.params_len);
+      } else if (this->step_ == ProbeStep::PROBE_STEP_READ_NAME) {
+        // Read Local Name is a BR/EDR command: an LE-only controller may refuse it and still work
+        ESP_LOGI(TAG, "Controller ready: Bluetooth %s, manufacturer %u, no name", core_version(this->hci_version_),
+                 this->manufacturer_);
+        this->finish_probe_(true);
+      } else {
+        ESP_LOGE(TAG, "HCI command 0x%04X failed, status 0x%02X", opcode, answer.status);
+        this->finish_probe_(false);
+      }
     }
   }
   if (!work)
     this->disable_loop();
 }
 
+bool USBBluetooth::check_length_(size_t len, size_t needed) {
+  if (len >= needed)
+    return true;
+  ESP_LOGE(TAG, "HCI answer too short: %u bytes, expected %u", static_cast<unsigned>(len),
+           static_cast<unsigned>(needed));
+  this->finish_probe_(false);
+  return false;
+}
+
 void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
   switch (this->step_) {
     case ProbeStep::PROBE_STEP_RESET:
       this->step_ = ProbeStep::PROBE_STEP_READ_VERSION;
-      this->send_command_(OP_READ_LOCAL_VERSION, nullptr, 0);
+      this->send_command_(OP_READ_LOCAL_VERSION);
       return;
 
     case ProbeStep::PROBE_STEP_READ_VERSION:
-    case ProbeStep::PROBE_STEP_READ_VERSION_PATCHED: {
       // HCI version, HCI revision, LMP version, manufacturer, LMP subversion
-      if (len < 8) {
-        this->finish_probe_(false);
+      if (!this->check_length_(len, 8))
         return;
-      }
       this->hci_version_ = ret[0];
-      this->hci_revision_ = encode_uint16(ret[2], ret[1]);
       this->manufacturer_ = encode_uint16(ret[5], ret[4]);
-      this->lmp_subver_ = encode_uint16(ret[7], ret[6]);
-      if (this->step_ == ProbeStep::PROBE_STEP_READ_VERSION_PATCHED) {
-        if (this->lmp_subver_ == this->rom_lmp_subver_) {
-          // Linux btrtl does not check this either; the controller may still work
-          ESP_LOGW(TAG, "Controller still reports its ROM version after the download (LMP subversion 0x%04X)",
-                   this->lmp_subver_);
-        } else {
-          ESP_LOGI(TAG, "Firmware loaded: revision 0x%04X, LMP subversion 0x%04X", this->hci_revision_,
-                   this->lmp_subver_);
-        }
-      } else if (this->manufacturer_ == MANUFACTURER_REALTEK) {
-        // A controller on its ROM reports the lmp_subver of its chip, a patched one that of its firmware
-        bool for_chip = false;
-        for (const auto &image : this->realtek_images_)
-          for_chip |= image.lmp_subver == this->lmp_subver_;
-        if (for_chip) {
-          this->rom_lmp_subver_ = this->lmp_subver_;
-          this->step_ = ProbeStep::PROBE_STEP_RTL_READ_ROM_VERSION;
-          this->send_command_(OP_RTL_READ_ROM_VERSION, nullptr, 0);
-          return;
-        }
-        if (this->realtek_images_.empty()) {
-          ESP_LOGW(TAG, "Realtek controller without firmware configured: on its ROM it does not work on the air");
-        } else {
-          // Already patched (after a reboot of the ESP), or firmware for another chip
-          ESP_LOGI(TAG, "No firmware for LMP subversion 0x%04X (configured: 0x%04X); treated as patched",
-                   this->lmp_subver_, this->realtek_images_[0].lmp_subver);
-        }
-      }
+      ESP_LOGD(TAG, "HCI revision 0x%04X, LMP subversion 0x%04X", encode_uint16(ret[2], ret[1]),
+               encode_uint16(ret[7], ret[6]));
       this->step_ = ProbeStep::PROBE_STEP_READ_ADDRESS;
-      this->send_command_(OP_READ_BD_ADDR, nullptr, 0);
-      return;
-    }
-
-    case ProbeStep::PROBE_STEP_RTL_READ_ROM_VERSION: {
-      if (len < 1) {
-        this->finish_probe_(false);
-        return;
-      }
-      this->download_ = nullptr;
-      for (const auto &image : this->realtek_images_) {
-        if (image.lmp_subver == this->lmp_subver_ && image.rom_version == ret[0])
-          this->download_ = &image;
-      }
-      if (this->download_ == nullptr) {
-        // On its ROM the controller does not work on the air
-        ESP_LOGE(TAG, "The firmware has no patch for ROM version %u", ret[0]);
-        this->finish_probe_(false);
-        return;
-      }
-      ESP_LOGD(TAG, "Realtek ROM version %u: downloading %u bytes", ret[0],
-               static_cast<unsigned>(this->download_->length));
-      this->step_ = ProbeStep::PROBE_STEP_RTL_DOWNLOAD;
-      this->fragment_ = 0;
-      this->fragment_count_ = this->download_->length / RTL_FRAGMENT + 1;
-      this->next_fragment_();
-      return;
-    }
-
-    case ProbeStep::PROBE_STEP_RTL_DOWNLOAD:
-      // The return parameters carry the index of the fragment taken. Every fragment has the same opcode,
-      // so a stale answer would otherwise skip a fragment. command_[3] is the index that was sent.
-      if (len < 1 || (ret[0] & 0x7F) != (this->command_[3] & 0x7F)) {
-        ESP_LOGE(TAG, "Realtek download fragment %u not acknowledged", static_cast<unsigned>(this->fragment_));
-        this->finish_probe_(false);
-        return;
-      }
-      if (++this->fragment_ < this->fragment_count_) {
-        this->next_fragment_();
-        return;
-      }
-      this->download_ = nullptr;
-      this->step_ = ProbeStep::PROBE_STEP_READ_VERSION_PATCHED;
-      this->send_command_(OP_READ_LOCAL_VERSION, nullptr, 0);
+      this->send_command_(OP_READ_BD_ADDR);
       return;
 
     case ProbeStep::PROBE_STEP_READ_ADDRESS:
-      if (len < 6) {
-        this->finish_probe_(false);
+      if (!this->check_length_(len, 6))
         return;
-      }
       for (size_t i = 0; i < 6; i++)
         this->address_[i] = ret[5 - i];
       this->step_ = ProbeStep::PROBE_STEP_READ_NAME;
-      this->send_command_(OP_READ_LOCAL_NAME, nullptr, 0);
+      this->send_command_(OP_READ_LOCAL_NAME);
       return;
 
     case ProbeStep::PROBE_STEP_READ_NAME: {
-      // The name is NUL terminated, but some controllers (Realtek) pad it with 0xFF instead
+      // The name is NUL terminated, but some controllers pad it with 0xFF instead
       size_t name_len = 0;
       while (name_len < len && ret[name_len] != 0x00 && ret[name_len] != 0xFF)
         name_len++;
@@ -476,26 +390,9 @@ void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
   }
 }
 
-// Fragments of RTL_FRAGMENT bytes, the last one flagged 0x80 and carrying the remainder; the
-// index runs 0..0x7F and then wraps to 1, as rtl_download_firmware() in btrtl.c does.
-void USBBluetooth::next_fragment_() {
-  const uint32_t i = this->fragment_;
-  uint8_t index = i <= 0x7F ? static_cast<uint8_t>(i) : static_cast<uint8_t>((i - 0x80) % 0x7F + 1);
-  size_t take = RTL_FRAGMENT;
-  if (i + 1 == this->fragment_count_) {
-    index |= 0x80;
-    take = this->download_->length % RTL_FRAGMENT;
-  }
-  uint8_t params[1 + RTL_FRAGMENT];
-  params[0] = index;
-  memcpy(params + 1, this->download_->data + i * RTL_FRAGMENT, take);
-  this->send_command_(OP_RTL_DOWNLOAD, params, 1 + take);
-}
-
 void USBBluetooth::finish_probe_(bool ok) {
   this->cancel_timeout(COMMAND_TIMEOUT_ID);
   this->pending_opcode_.store(0, std::memory_order_release);
-  this->download_ = nullptr;
   this->step_ = ok ? ProbeStep::PROBE_STEP_READY : ProbeStep::PROBE_STEP_FAILED;
   if (ok) {
     this->status_clear_warning();
@@ -504,11 +401,6 @@ void USBBluetooth::finish_probe_(bool ok) {
   }
   // Presence and controller readiness are reported separately.
   this->report_connected_();
-}
-
-void USBBluetooth::dump_config() {
-  usb_host::USBClient::dump_config();
-  ESP_LOGCONFIG(TAG, "  Realtek firmware images: %u", static_cast<unsigned>(this->realtek_images_.size()));
 }
 
 }  // namespace esphome::usb_bluetooth
