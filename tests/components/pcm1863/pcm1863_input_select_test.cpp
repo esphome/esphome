@@ -52,7 +52,7 @@ class PCM1863InputSelectTest : public ::testing::Test {
 };
 
 TEST_F(PCM1863InputSelectTest, EveryOptionWritesItsMuxBitsToBothChannels) {
-  this->adc_.setup();
+  this->adc_.call();
   ASSERT_FALSE(this->adc_.is_failed());
   static constexpr std::array<uint8_t, 7> MUX = {0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20};
   for (size_t index = 0; index < MUX.size(); index++) {
@@ -66,7 +66,7 @@ TEST_F(PCM1863InputSelectTest, EveryOptionWritesItsMuxBitsToBothChannels) {
 }
 
 TEST_F(PCM1863InputSelectTest, FailedWriteLeavesTheSelectUnpublished) {
-  this->adc_.setup();
+  this->adc_.call();
   this->bus_.fail = true;
   this->choose_(2);
   EXPECT_EQ(this->publishes_, 0u);
@@ -74,7 +74,7 @@ TEST_F(PCM1863InputSelectTest, FailedWriteLeavesTheSelectUnpublished) {
 }
 
 TEST_F(PCM1863InputSelectTest, FailedWriteDoesNotLeakIntoTheNextRequest) {
-  this->adc_.setup();
+  this->adc_.call();
   this->bus_.fail = true;
   this->choose_(2);
   this->bus_.fail = false;
@@ -86,7 +86,7 @@ TEST_F(PCM1863InputSelectTest, FailedWriteDoesNotLeakIntoTheNextRequest) {
 
 TEST_F(PCM1863InputSelectTest, FailedSetupRejectsTheSelect) {
   this->bus_.fail = true;
-  this->adc_.setup();
+  this->adc_.call();
   ASSERT_TRUE(this->adc_.is_failed());
   this->bus_.fail = false;
   this->choose_(3);
