@@ -597,6 +597,9 @@ async def add_light(entity: cg.MockObj, config: ConfigType) -> None:
     ):
         cg.add(var.set_report(report))
     cg.add(var.connect(entity))
+    # level and color control clusters are added in setup
+    cg.add_define("USE_ZB_CLUSTER_LEVEL")
+    cg.add_define("USE_ZB_CLUSTER_COLOR_CONTROL")
 
 
 async def add_number(entity: cg.MockObj, config: ConfigType) -> None:
