@@ -44,11 +44,26 @@ static_assert(InternalGPIOPinContract<InternalGPIOPin>,
 
 class Component;
 
+namespace internal {
+/// Out of line so every caller shares one IRAM copy.
+void wake_loop_isr(Component *component);
+}  // namespace internal
+
 /// Wake \p component's loop() from \p pin's interrupt, through one ISR shared by every caller.
 /// The pin must not be null and must already be set up.
-void attach_wake_interrupt(InternalGPIOPin *pin, Component *component, gpio::InterruptType type);
+inline void attach_wake_interrupt(InternalGPIOPin *pin, Component *component, gpio::InterruptType type) {
+  pin->attach_interrupt(&internal::wake_loop_isr, component, type);
+}
 
 /// Set up \p pin and attach the wake interrupt when it is a GPIO of the chip itself. Does nothing when pin is
 /// null. Returns whether the interrupt is attached: false for a null pin or an I/O expander pin, which is polled.
-bool setup_wake_interrupt(GPIOPin *pin, Component *component, gpio::InterruptType type);
+inline bool setup_wake_interrupt(GPIOPin *pin, Component *component, gpio::InterruptType type) {
+  if (pin == nullptr)
+    return false;
+  pin->setup();
+  if (!pin->is_internal())
+    return false;
+  attach_wake_interrupt(static_cast<InternalGPIOPin *>(pin), component, type);
+  return true;
+}
 }  // namespace esphome
