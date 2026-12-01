@@ -88,6 +88,9 @@ enum class Phase : uint8_t {
   UPDATE_REFRESH,   // wait LUT idle, optionally enable 1bpp, send DPY_BUF_AREA
   UPDATE_SLEEP,     // direct draw: wait for the waveform to end; optional deep sleep
   BLANK,            // erase the panel to white without touching image memory
+  // Shutdown flow
+  SHUTDOWN_WAIT,  // wait for the panel refresh to end, then put the controller to sleep
+  SHUTDOWN_DONE,
 };
 
 // Controller state machine shared by the buffered and direct-draw classes.
@@ -101,7 +104,7 @@ class IT8951Display : public Display,
   void setup() override;
   void loop() override;
   void dump_config() override;
-  void on_safe_shutdown() override;
+  bool teardown() override;
   void on_powerdown() override;
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
@@ -204,6 +207,7 @@ class IT8951Display : public Display,
   void enqueue_(OpType type, uint16_t a = 0, uint16_t b = 0);
   void prepend_(OpType type, uint16_t a = 0, uint16_t b = 0);
   bool is_busy_() const;
+  void run_next_op_();
   void process_op_(const Op &op);
   void advance_phase_();
   void set_phase_(Phase next);

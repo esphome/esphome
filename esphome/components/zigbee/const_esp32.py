@@ -8,6 +8,7 @@ CONF_ATTRIBUTES = "attributes"
 CONF_ATTRIBUTE_ID = "attribute_id"
 KEY_ZIGBEE_ATTRIBUTES = "zigbee_attributes"
 CONNECT = "connect"
+ACCESS = "access"
 SCALE = "scale"
 KEY_ZIGBEE_EP = "zigbee_ep"
 KEY_ZIGBEE_EP_NO_NUM = "zigbee_ep_no_num"
@@ -26,24 +27,27 @@ DEVICE_ID = {
     "CUSTOM_ATTR": 0xFFF2,
 }
 cluster_id = cg.esphome_ns.enum("ezb_zcl_cluster_id_e")
-CLUSTER_ID = cluster_id.options(
-    "BASIC",
-    "ON_OFF",
-    "TIME",
-    "BINARY_INPUT",
-    "BINARY_OUTPUT",
-    "ANALOG_INPUT",
-    "ANALOG_OUTPUT",
-    "ILLUMINANCE_MEASUREMENT",
-    "TEMPERATURE_MEASUREMENT",
-    "PRESSURE_MEASUREMENT",
-    "FLOW_MEASUREMENT",
-    "REL_HUMIDITY_MEASUREMENT",
-    "OCCUPANCY_SENSING",
-    "CARBON_DIOXIDE_MEASUREMENT",
-    "PM2_5_MEASUREMENT",
-    prefix="EZB_ZCL_CLUSTER_ID_",
-)
+CLUSTER_ID_VALUE = {
+    "BASIC": 0x0000,
+    "POWER_CONFIG": 0x0001,
+    "IDENTIFY": 0x0003,
+    "ON_OFF": 0x0006,
+    "TIME": 0x000A,
+    "ANALOG_INPUT": 0x000C,
+    "ANALOG_OUTPUT": 0x000D,
+    "BINARY_INPUT": 0x000F,
+    "BINARY_OUTPUT": 0x0010,
+    "ILLUMINANCE_MEASUREMENT": 0x0400,
+    "TEMPERATURE_MEASUREMENT": 0x0402,
+    "PRESSURE_MEASUREMENT": 0x0403,
+    "FLOW_MEASUREMENT": 0x0404,
+    "REL_HUMIDITY_MEASUREMENT": 0x0405,
+    "OCCUPANCY_SENSING": 0x0406,
+    "CARBON_DIOXIDE_MEASUREMENT": 0x040D,
+    "PM2_5_MEASUREMENT": 0x042A,
+}
+CLUSTER_ID_BY_VALUE = {value: name for name, value in CLUSTER_ID_VALUE.items()}
+CLUSTER_ID = cluster_id.options(*CLUSTER_ID_VALUE, prefix="EZB_ZCL_CLUSTER_ID_")
 CLUSTER_ROLE = {
     "SERVER": cg.RawExpression("EZB_ZCL_CLUSTER_SERVER"),
     "CLIENT": cg.RawExpression("EZB_ZCL_CLUSTER_CLIENT"),
@@ -54,6 +58,7 @@ ATTR_TYPE = attr_type.options(
     "MAP8",
     "UINT8",
     "UINT16",
+    "UINT32",
     "INT8",
     "INT16",
     "ENUM8",
@@ -63,3 +68,9 @@ ATTR_TYPE = attr_type.options(
     "DOUBLE",
     prefix="EZB_ZCL_ATTR_TYPE_",
 )
+
+ATTR_ACCESS = {
+    "READ": 1,
+    "WRITE": 2,
+    "REPORT": 4,
+}

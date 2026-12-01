@@ -45,6 +45,14 @@ static constexpr uint8_t IMPROV_PROTOCOL_ID_2 = 0x46;  // 'I' << 1 | 'M' >> 7
 
 ImprovBLEComponent::ImprovBLEComponent() { global_improv_component = this; }
 
+static bool provisioning_closed() {
+#ifdef USE_PROVISIONING
+  return provisioning::global_provisioning_manager != nullptr && provisioning::global_provisioning_manager->closed();
+#else
+  return false;
+#endif
+}
+
 void ImprovBLEComponent::setup() {
 #ifdef USE_BINARY_SENSOR
   if (this->authorizer_binary_sensor_ != nullptr) {
@@ -82,46 +90,55 @@ void ImprovBLEComponent::setup_characteristics() {
   BLEDescriptor *error_descriptor = new BLE2902();
   this->error_->add_descriptor(error_descriptor);
 
-  this->rpc_ = this->service_->create_characteristic(improv::RPC_COMMAND_UUID, BLECharacteristic::PROPERTY_WRITE);
-  this->rpc_->on_write([this](std::span<const uint8_t> data, uint16_t id) {
+  auto *rpc = this->service_->create_characteristic(improv::RPC_COMMAND_UUID, BLECharacteristic::PROPERTY_WRITE);
+  rpc->on_write([this](std::span<const uint8_t> data, uint16_t id) {
     if (!data.empty()) {
       this->incoming_data_.insert(this->incoming_data_.end(), data.begin(), data.end());
     }
   });
   BLEDescriptor *rpc_descriptor = new BLE2902();
-  this->rpc_->add_descriptor(rpc_descriptor);
+  rpc->add_descriptor(rpc_descriptor);
 
   this->rpc_response_ = this->service_->create_characteristic(
       improv::RPC_RESULT_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
   BLEDescriptor *rpc_response_descriptor = new BLE2902();
   this->rpc_response_->add_descriptor(rpc_response_descriptor);
 
-  this->capabilities_ =
+  auto *capabilities_chr =
       this->service_->create_characteristic(improv::CAPABILITIES_UUID, BLECharacteristic::PROPERTY_READ);
   BLEDescriptor *capabilities_descriptor = new BLE2902();
-  this->capabilities_->add_descriptor(capabilities_descriptor);
+  capabilities_chr->add_descriptor(capabilities_descriptor);
   uint8_t capabilities = 0x00;
 #ifdef USE_OUTPUT
   if (this->status_indicator_ != nullptr)
     capabilities |= improv::CAPABILITY_IDENTIFY;
 #endif
-  this->capabilities_->set_value(ByteBuffer::wrap(capabilities));
-  this->setup_complete_ = true;
+  capabilities_chr->set_value(ByteBuffer::wrap(capabilities));
 }
 
 void ImprovBLEComponent::loop() {
+  // A Wi-Fi attempt outlives the BLE session that started it
+  this->save_connecting_sta_();
   if (!global_ble_server->is_running()) {
     if (this->state_ != improv::STATE_STOPPED) {
+      this->cancel_timeout(STOP_SERVICE_TIMEOUT_ID);
+      // Offered again after ble.enable, like the service the server restarts, unless stop() cleared its flag
+      this->should_start_ = this->service_->should_start();
       this->state_ = improv::STATE_STOPPED;
+      // Turned off here: the STOPPED branch below is skipped while BLE is off
+      this->set_status_indicator_state_(false);
 #ifdef USE_IMPROV_BLE_STATE_CALLBACK
       this->state_callback_.call(this->state_, this->error_state_);
 #endif
+      this->release_advertising_();
     }
-    this->release_advertising_();
+    if (!this->should_start_)
+      this->finish_stop_();
+    // Also drops a partial command left from a session that stop() ended
     this->incoming_data_.clear();
     return;
   }
-  if (this->service_ == nullptr) {
+  if (this->service_ == nullptr && this->should_start_) {
     // Setup the service
     ESP_LOGD(TAG, "Creating Improv service");
     this->service_ = global_ble_server->create_service(ESPBTUUID::from_raw(improv::SERVICE_UUID), true);
@@ -141,11 +158,13 @@ void ImprovBLEComponent::loop() {
     case improv::STATE_STOPPED:
       this->set_status_indicator_state_(false);
 
-      if (this->should_start_ && this->setup_complete_) {
+      if (this->should_start_) {
         // A service that an earlier session stopped stays STOPPED and can be started again
         if (this->service_->is_created() || this->service_->is_stopped()) {
           this->service_->start();
         } else if (this->service_->is_running()) {
+          // A stop() that landed while the service was starting cleared this; ble.enable must offer it again
+          this->service_->set_should_start(true);
           // Start by advertising the device name first BEFORE setting any state
           ESP_LOGV(TAG, "Starting with device name advertising");
           this->advertising_device_name_ = true;
@@ -160,6 +179,8 @@ void ImprovBLEComponent::loop() {
           this->should_start_ = false;  // Clear flag after starting
           ESP_LOGD(TAG, "Service started!");
         }
+      } else {
+        this->finish_stop_();
       }
       break;
     case improv::STATE_AWAITING_AUTHORIZATION: {
@@ -285,11 +306,7 @@ void ImprovBLEComponent::set_error_(improv::Error error) {
   if (error != improv::ERROR_NONE) {
     ESP_LOGE(TAG, "Error: %d", error);
   }
-  // The error_ characteristic is initialized in setup_characteristics() which is called
-  // from the loop, while the BLE disconnect callback is registered in setup().
-  // error_ can be nullptr if:
-  // 1. A client connects/disconnects before setup_characteristics() is called
-  // 2. The device is already provisioned so the service never starts (should_start_ is false)
+  // Null before the service is created and after stop() removes it; disconnects still arrive
   if (this->error_ != nullptr && (this->error_->get_value().empty() || this->error_->get_value()[0] != error)) {
     this->error_->set_value(ByteBuffer::wrap(static_cast<uint8_t>(error)));
     if (this->state_ != improv::STATE_STOPPED)
@@ -308,14 +325,12 @@ void ImprovBLEComponent::start() {
   if (this->should_start_ || this->state_ != improv::STATE_STOPPED)
     return;
 
-#ifdef USE_PROVISIONING
   // Don't (re)start advertising once the provisioning window has closed - e.g. when
   // wifi tries to restart Improv after the window expired at runtime.
-  if (provisioning::global_provisioning_manager != nullptr && provisioning::global_provisioning_manager->closed()) {
+  if (provisioning_closed()) {
     ESP_LOGD(TAG, "Provisioning window closed; not starting Improv");
     return;
   }
-#endif
 
   ESP_LOGD(TAG, "Setting Improv to start");
   this->should_start_ = true;
@@ -324,17 +339,47 @@ void ImprovBLEComponent::start() {
 
 void ImprovBLEComponent::stop() {
   this->should_start_ = false;
+  // Also keeps the server from starting the service again after ble.enable
+  if (this->service_ != nullptr)
+    this->service_->set_should_start(false);
+  if (this->state_ == improv::STATE_STOPPED) {
+    // loop() removes a service that is left over
+    this->enable_loop();
+    return;
+  }
   // Wait before stopping the service to ensure all BLE clients see the state change.
   // This prevents clients from repeatedly reconnecting and wasting resources by allowing
   // them to observe that the device is provisioned before the service disappears.
   this->set_timeout(STOP_SERVICE_TIMEOUT_ID, STOP_ADVERTISING_DELAY, [this] {
-    if (this->state_ == improv::STATE_STOPPED || this->service_ == nullptr)
-      return;
     // Release first so removing the service UUID does not restart advertising on the way out
     this->release_advertising_();
-    this->service_->stop();
+    // Stopped first, so a stop() from a state callback or log listener sees no active state without a service
     this->set_state_(improv::STATE_STOPPED);
+    // loop() frees it through finish_stop_(), which waits if ble.enable is re-creating it
+    this->enable_loop();
   });
+}
+
+void ImprovBLEComponent::finish_stop_() {
+  if (this->service_ != nullptr) {
+    // Not while the stack is creating it, also during ble.enable: it has no handle to delete yet
+    if (!this->service_->is_creating())
+      this->remove_service_();
+  } else if (this->connecting_sta_.get_ssid().empty()) {
+    // Idle until start(); a pending Wi-Fi attempt still needs saving first
+    this->disable_loop();
+  }
+}
+
+void ImprovBLEComponent::remove_service_() {
+  if (this->service_ == nullptr)
+    return;
+  // Frees the characteristics and descriptors too; the next start() creates them again
+  global_ble_server->remove_service(this->service_->get_uuid(), this->service_->get_inst_id());
+  this->service_ = nullptr;
+  this->status_ = nullptr;
+  this->error_ = nullptr;
+  this->rpc_response_ = nullptr;
 }
 
 float ImprovBLEComponent::get_setup_priority() const { return setup_priority::AFTER_BLUETOOTH; }
@@ -372,15 +417,12 @@ void ImprovBLEComponent::process_incoming_data_() {
           this->incoming_data_.clear();
           return;
         }
-#ifdef USE_PROVISIONING
-        if (provisioning::global_provisioning_manager != nullptr &&
-            provisioning::global_provisioning_manager->closed()) {
+        if (provisioning_closed()) {
           ESP_LOGW(TAG, "Provisioning window closed; refusing settings");
           this->set_error_(improv::ERROR_NOT_AUTHORIZED);
           this->incoming_data_.clear();
           return;
         }
-#endif
         if (wifi::global_wifi_component->is_disabled()) {
           // Wi-Fi is disabled, so we can't provision. Respond immediately
           // instead of letting the client wait out its provisioning timeout.
@@ -422,6 +464,10 @@ void ImprovBLEComponent::process_incoming_data_() {
 }
 
 void ImprovBLEComponent::on_wifi_connect_timeout_() {
+  // Once BLE ended the session, Wi-Fi keeps trying these credentials, so they stay pending until it connects
+  if (this->state_ != improv::STATE_PROVISIONING)
+    return;
+  this->connecting_sta_ = {};
   this->set_error_(improv::ERROR_UNABLE_TO_CONNECT);
   this->set_state_(improv::STATE_AUTHORIZED);
 #ifdef USE_BINARY_SENSOR
@@ -433,13 +479,12 @@ void ImprovBLEComponent::on_wifi_connect_timeout_() {
 }
 
 void ImprovBLEComponent::check_wifi_connection_() {
-  if (!wifi::global_wifi_component->is_connected()) {
+  // Also waits for save_connecting_sta_(), which skips a pass while the joined SSID still reads empty
+  if (!wifi::global_wifi_component->is_connected() || !this->connecting_sta_.get_ssid().empty()) {
     return;
   }
 
   if (this->state_ == improv::STATE_PROVISIONING) {
-    wifi::global_wifi_component->save_wifi_sta(this->connecting_sta_.get_ssid(), this->connecting_sta_.get_password());
-    this->connecting_sta_ = {};
     this->cancel_timeout(WIFI_CONNECT_TIMEOUT_ID);
 
     // Build the URL list directly into a stack buffer with no heap allocation
@@ -457,15 +502,7 @@ void ImprovBLEComponent::check_wifi_connection_() {
 #ifdef USE_WEBSERVER
     for (auto &ip : wifi::global_wifi_component->wifi_sta_ip_addresses()) {
       if (ip.is_ip4()) {
-        char ip_buf[network::IP_ADDRESS_BUFFER_SIZE];
-        ip.str_to(ip_buf);
-        // "http://" (7) + IP (40) + ":" (1) + port (5) + null (1) = 54
-        char webserver_url[7 + network::IP_ADDRESS_BUFFER_SIZE + 1 + 5 + 1];
-        size_t len =
-            buf_append_printf(webserver_url, sizeof(webserver_url), 0, "http://%s:%u", ip_buf, USE_WEBSERVER_PORT);
-        if (!builder.add_string(webserver_url, len)) {
-          ESP_LOGW(TAG, "Response full; URL dropped");
-        }
+        this->add_webserver_url_(builder, ip);
         break;
       }
     }
@@ -477,6 +514,20 @@ void ImprovBLEComponent::check_wifi_connection_() {
 
   this->set_state_(improv::STATE_PROVISIONED);
   this->stop();
+}
+
+void ImprovBLEComponent::save_connecting_sta_() {
+  if (this->connecting_sta_.get_ssid().empty() || !wifi::global_wifi_component->is_connected())
+    return;
+  std::array<char, wifi::SSID_BUFFER_SIZE> ssid;
+  const char *joined = wifi::global_wifi_component->wifi_ssid_to(ssid);
+  // Empty while a disconnect is still on its way; check again on the next pass
+  if (joined[0] == '\0')
+    return;
+  // Only for the network Improv asked for: the captive portal may have set another one since
+  if (this->connecting_sta_.get_ssid() == joined)
+    wifi::global_wifi_component->save_wifi_sta(this->connecting_sta_.get_ssid(), this->connecting_sta_.get_password());
+  this->connecting_sta_ = {};
 }
 
 void ImprovBLEComponent::advertise_service_data_() {

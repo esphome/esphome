@@ -44,7 +44,26 @@ bool IT8951Display::is_busy_() const {
   return !this->busy_pin_->digital_read();
 }
 
-void IT8951Display::loop() {
+void IT8951Display::loop() { this->run_next_op_(); }
+
+bool IT8951Display::teardown() {
+  // Power is cut after teardown, so finish a queued update and let the panel
+  // refresh end first; a refresh cut short leaves a faded image.
+  if (this->is_failed() || (!this->initialised_ && !this->update_pending_))
+    return true;
+  if (this->phase_ == Phase::IDLE && !this->update_pending_) {
+    this->set_phase_(Phase::SHUTDOWN_WAIT);
+    if (!this->asleep_) {
+      this->enqueue_wait_lut_idle_();
+      this->enqueue_(OpType::CMD, TCON_SLEEP);
+      this->asleep_ = true;
+    }
+  }
+  this->run_next_op_();
+  return this->phase_ == Phase::SHUTDOWN_DONE;
+}
+
+void IT8951Display::run_next_op_() {
   const uint32_t now = millis();
   if (static_cast<int32_t>(now - this->delay_until_) < 0)
     return;
@@ -179,13 +198,8 @@ void IT8951Display::set_phase_(Phase next) {
   // and restore phases (register polls, 1bpp enable/restore, DPY) would dominate
   // a partial update's latency. The LUT-idle polls are DELAY_MS-paced, so this
   // doesn't hammer SPI — it only spends a little extra CPU during the (short,
-  // infrequent) update instead of sleeping between ops. start()/stop() are
-  // idempotent, so driving them off the transition is safe.
-  if (next == Phase::IDLE) {
-    this->high_freq_.stop();
-  } else {
-    this->high_freq_.start();
-  }
+  // infrequent) update instead of sleeping between ops.
+  this->high_freq_.set(next != Phase::IDLE && next != Phase::SHUTDOWN_DONE);
   this->phase_ = next;
   this->phase_started_at_ = millis();
 }
@@ -332,6 +346,14 @@ void IT8951Display::advance_phase_() {
       this->set_phase_(Phase::IDLE);
       this->advance_phase_();
       break;
+
+    case Phase::SHUTDOWN_WAIT:
+      this->set_phase_(Phase::SHUTDOWN_DONE);
+      break;
+
+    case Phase::SHUTDOWN_DONE:
+      this->disable_loop();
+      break;
   }
 }
 
@@ -345,14 +367,10 @@ void IT8951Display::setup() {
 
   // Power on the panel before reset and the init handshake.
   for (auto *pin : this->enable_pins_) {
-    pin->setup();
-    pin->digital_write(true);
+    setup_output_pin(pin, true);
   }
 
-  if (this->reset_pin_ != nullptr) {
-    this->reset_pin_->setup();
-    this->reset_pin_->digital_write(true);
-  }
+  setup_output_pin(this->reset_pin_, true);
   if (this->busy_pin_ != nullptr) {
     this->busy_pin_->setup();
   }
@@ -366,11 +384,6 @@ void IT8951Display::setup() {
   this->set_phase_(Phase::INIT_RESET);
   this->enqueue_init_reset_();
   this->enable_loop();
-}
-
-void IT8951Display::on_safe_shutdown() {
-  // Best-effort synchronous sleep — runs during shutdown so we don't queue.
-  this->spi_cmd_(TCON_SLEEP);
 }
 
 void IT8951Display::on_powerdown() {
@@ -518,7 +531,8 @@ void IT8951Display::enqueue_update_sleep_() {
   // Returning to IDLE is what lets LVGL render again (update_when_display_idle),
   // so a class whose renders land in image RAM holds IDLE back until the
   // waveform reading that RAM has finished.
-  if (this->waits_for_waveform())
+  // The panel supply may be cut once the controller is asleep, so let the refresh end first.
+  if (this->waits_for_waveform() || this->sleep_when_done_)
     this->enqueue_wait_lut_idle_();
   if (this->sleep_when_done_) {
     this->enqueue_(OpType::CMD, TCON_SLEEP);
