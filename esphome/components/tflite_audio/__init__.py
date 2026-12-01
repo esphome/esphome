@@ -1,7 +1,8 @@
 """Wake word detection with a streaming model, on top of tflite_micro_runtime.
 
-This component captures the audio, turns it into spectrogram features and decides on a
-detection. The runtime and its sub-components load and run the model.
+Each entry is one model. The models of one microphone share an engine, which captures
+the audio and turns it into spectrogram features once. The runtime and its
+sub-components load and run the models.
 """
 
 from pathlib import Path
@@ -20,7 +21,15 @@ from esphome.components.tflite_micro_runtime import (
 from esphome.components.tflite_model_io.model_reader import read_model_io
 from esphome.components.tflite_model_source import resolve_model_source
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_MICROPHONE, CONF_TASK_STACK_IN_PSRAM
+from esphome.const import (
+    CONF_BITS_PER_SAMPLE,
+    CONF_CHANNELS,
+    CONF_GAIN_FACTOR,
+    CONF_ID,
+    CONF_MICROPHONE,
+    CONF_TASK_STACK_IN_PSRAM,
+)
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@nliaudat"]
@@ -37,6 +46,7 @@ AUDIO_DEFAULT_TENSOR_ARENA_SIZE = 100 * 1024
 # Spectrogram features per slice, as in tflite_audio.h.
 FEATURE_COUNT = 40
 
+CONF_ENGINE_ID = "engine_id"
 CONF_FEATURES_STEP_SIZE = "features_step_size"
 CONF_ON_DETECTION = "on_detection"
 CONF_PROBABILITY_CUTOFF = "probability_cutoff"
@@ -47,11 +57,14 @@ CONF_WAKE_WORD = "wake_word"
 tflite_audio_ns = cg.esphome_ns.namespace("tflite_audio")
 # The component extends the helper, so the runtime finds the entry's model.
 TFLiteAudio = tflite_audio_ns.class_("TFLiteAudio", TFLiteMicroHelper)
+AudioEngine = tflite_audio_ns.class_("AudioEngine", cg.Component)
 
 CONFIG_SCHEMA = cv.All(
     PER_MODEL_SCHEMA.extend(
         {
             cv.GenerateID(): cv.declare_id(TFLiteAudio),
+            # Used by the first entry of each engine
+            cv.GenerateID(CONF_ENGINE_ID): cv.declare_id(AudioEngine),
             cv.Optional(
                 CONF_MICROPHONE, default={}
             ): microphone.microphone_source_schema(
@@ -134,8 +147,41 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 )
 
 
+def engine_key(config: ConfigType) -> tuple:
+    """What two models must have in common to share the capture and the features."""
+    source = config[CONF_MICROPHONE]
+    return (
+        str(source[CONF_MICROPHONE]),
+        source[CONF_BITS_PER_SAMPLE],
+        tuple(source[CONF_CHANNELS]),
+        source[CONF_GAIN_FACTOR],
+        config[CONF_FEATURES_STEP_SIZE],
+    )
+
+
+async def _engine_for(config: ConfigType) -> cg.MockObj:
+    """The engine of this entry, created by the first entry that needs it."""
+    engines = CORE.data.setdefault(DOMAIN, {})
+    key = engine_key(config)
+    if (engine := engines.get(key)) is not None:
+        return engine
+    # Stored and sized before the first await, so no other entry can slip in between.
+    engine = engines[key] = cg.new_Pvariable(config[CONF_ENGINE_ID])
+    entries = [e for e in CORE.config[DOMAIN] if engine_key(e) == key]
+    cg.add(engine.init_models(len(entries)))
+    cg.add(engine.set_features_step_size(config[CONF_FEATURES_STEP_SIZE]))
+    if any(e.get(CONF_TASK_STACK_IN_PSRAM) for e in entries):
+        cg.add(engine.set_task_stack_in_psram(True))
+        psram.request_external_task_stack()
+    ota.request_ota_state_listeners()
+    await cg.register_component(engine, {})
+    mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
+    cg.add(engine.set_microphone_source(mic_source))
+    return engine
+
+
 async def to_code(config: ConfigType) -> None:
-    """Create the runtime helper from this entry, then the detector settings."""
+    """Create the runtime helper from this entry, then add it to its engine."""
     # Set before declare_model() runs the generic estimator, which rejects the
     # resource tensors a streaming model contains.
     if CONF_TENSOR_ARENA_SIZE not in config:
@@ -144,18 +190,14 @@ async def to_code(config: ConfigType) -> None:
     # The inference task loads the model, with resource variables of its own.
     cg.add(var.set_defer_load(True))
 
-    mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
-    cg.add(var.set_microphone_source(mic_source))
+    engine = await _engine_for(config)
+    cg.add(var.set_engine(engine))
+    cg.add(engine.add_model(var))
     cg.add(var.set_wake_word(config.get(CONF_WAKE_WORD, str(config[CONF_ID]))))
     # The detector compares quantized probabilities, 0-255.
     cg.add(var.set_probability_cutoff(int(config[CONF_PROBABILITY_CUTOFF] * 255)))
     cg.add(var.set_sliding_window_size(config[CONF_SLIDING_WINDOW_SIZE]))
-    cg.add(var.set_features_step_size(config[CONF_FEATURES_STEP_SIZE]))
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
-    if config.get(CONF_TASK_STACK_IN_PSRAM):
-        cg.add(var.set_task_stack_in_psram(True))
-        psram.request_external_task_stack()
-    ota.request_ota_state_listeners()
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
 
     if on_detected := config.get(CONF_ON_DETECTION):

@@ -29,3 +29,12 @@ tflite_audio:
                 - tflite_audio.is_running: test_audio
           then:
             - tflite_audio.start: test_audio
+  # A second model on the same microphone and step size shares the engine.
+  - id: test_audio_shared
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
+    features_step_size: 20
+  # Another step size needs features, and so an engine, of its own.
+  - id: test_audio_own_engine
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
