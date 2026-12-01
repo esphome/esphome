@@ -100,5 +100,26 @@ TEST(RtttlSpeaker, WaitsForASpeakerThatIsStillPlaying) {
   EXPECT_EQ(speaker.written, 0u);
 }
 
+TEST(RtttlSpeaker, RestartsASpeakerThatStopsBeforeTheFirstWrite) {
+  RtttlFakeSpeaker speaker;
+  speaker.set_audio_stream_info(RTTTL_FORMAT);
+  speaker.set_state(speaker::STATE_IDLE);
+  Rtttl player;
+  player.set_speaker(&speaker);
+  player.play(StaticSong{SONG});
+  // Takes the idle speaker and reads the first note
+  player.loop();
+  // A queued finish or a timeout stops the speaker before rtttl writes
+  speaker.set_state(speaker::STATE_STOPPED);
+  player.loop();
+  player.loop();
+  EXPECT_EQ(speaker.start_calls, 1);
+  EXPECT_EQ(speaker.written, 0u);
+  // The first note was kept, so it is written as soon as the speaker runs again
+  player.loop();
+  EXPECT_GT(speaker.written, 0u);
+  EXPECT_TRUE(player.is_playing());
+}
+
 }  // namespace esphome::rtttl::testing
 #endif  // USE_HOST

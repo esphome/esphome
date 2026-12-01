@@ -127,6 +127,9 @@ void Rtttl::loop() {
       if (this->speaker_->is_running()) {
         this->set_state_(State::RUNNING);
       }
+    } else if (this->state_ == State::RUNNING && this->speaker_->is_stopped()) {
+      // Something else stopped the speaker; start it again and go on with the current note
+      this->set_state_(State::INIT);
     }
     if (this->state_ != State::RUNNING || !this->speaker_->is_running()) {
       return;
