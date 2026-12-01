@@ -32,7 +32,7 @@ mqtt:
     [
         ("esp-idf", "5.5.0", "", "got ESP-IDF 5.5.0"),
         ("esp-idf", "5.5.1", "", None),
-        ("esp-idf", "5.4.2", "  idf_send_async: true\n", None),
+        ("esp-idf", "5.4.3", "  idf_send_async: true\n", None),
         ("arduino", "3.3.0", "", "got ESP-IDF 5.5.0"),
         ("arduino", "3.3.1", "", None),
         ("arduino", "3.3.0", "  idf_send_async: true\n", None),
