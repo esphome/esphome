@@ -71,8 +71,10 @@ SECTION_MAPPING = {
 
 # Component identification rules
 # In SYMBOL_PATTERNS and DEMANGLED_PATTERNS a pattern matches anywhere in the name,
-# or only at the start when it begins with "^"; other tables are plain substrings.
-# Symbol patterns: patterns found in raw symbol names
+# only at the start when it begins with "^", or the whole name when it also ends
+# with "$"; other tables are plain substrings.
+# Symbol patterns: patterns found in C symbol names; mangled C++ names are only
+# matched in demangled form
 SYMBOL_PATTERNS = {
     "freertos": [
         "vTask",
@@ -556,7 +558,7 @@ SYMBOL_PATTERNS = {
     "ota": ["ota_", "OTA", "esp_ota", "app_desc"],
     # cpp_runtime: Removed _ZN, _ZL to let DEMANGLED_PATTERNS categorize C++ symbols properly
     # Only keep patterns that are truly runtime-specific and not categorizable by namespace
-    "cpp_runtime": ["__cxx", "_ZSt", "__gxx_personality", "_Z16"],
+    "cpp_runtime": ["__cxx", "__gxx_personality", "^__wrap__ZSt"],
     "exception_handling": [
         "__cxa_",
         "_Unwind_",
@@ -799,7 +801,6 @@ SYMBOL_PATTERNS = {
         "s_ni",
         "s_reg_dump",
         "d_mult_table",
-        "K",
         "fcstab",
     ],
     "smartconfig": ["sc_ack_send"],
@@ -916,6 +917,7 @@ SYMBOL_PATTERNS = {
         "MD5Transform",  # MD5 hash function
         "SHA256",
         "SHA512",
+        "^K$",  # SHA-256 round constants
     ],
     "event_buffer": ["g_eb_list_desc", "eb_space"],
     "base_node": ["base_node_", "base_node_add_handler"],
@@ -1132,8 +1134,10 @@ DEMANGLED_PATTERNS = {
         "ble_l2cap",
         "ble_sm",
     ],
-    "crypto": ["mbedtls", "crypto", "sha", "aes", "rsa", "ecc", "tls", "ssl"],
+    "cpp_anonymous": ["(anonymous namespace)"],
+    # Before crypto: "sha" and friends match inside names such as std::make_shared
     "cpp_stdlib": ["std::", "__gnu_cxx::", "__cxxabiv"],
+    "crypto": ["mbedtls", "crypto", "sha", "aes", "rsa", "ecc", "tls", "ssl"],
     "static_init": ["__static_initialization"],
     "rtti": ["__type_info", "__class_type_info"],
     "web_server_lib": ["AsyncWebServer", "AsyncWebHandler", "WebServer"],
@@ -1152,7 +1156,7 @@ DEMANGLED_PATTERNS = {
     "libgcc": ["libgcc"],
     "esp_system": ["esp_", "ESP"],
     "arduino": ["arduino"],
-    "nvs": ["nvs_", "_ZTVN3nvs", "nvs::"],
+    "nvs": ["nvs_", "nvs::"],
     "filesystem": ["spiffs", "vfs"],
     "libc": ["newlib"],
 }
