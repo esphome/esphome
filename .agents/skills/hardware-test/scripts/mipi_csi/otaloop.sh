@@ -1,0 +1,24 @@
+#!/bin/bash
+# otaloop.sh NAME YAML SERIAL_LOG [N]: N (default 5) OTA uploads of YAML as NAME while camdrv.py keeps a stream open;
+# counts the resets that SERIAL_LOG (a running serial_capture.py of the board) shows during each OTA.
+# env: TREE, PY, PIO_CORE
+D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
+N=${1:?name}; Y=${2:?yaml}; LOG=${3:?serial log}; CNT=${4:-5}
+T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}
+for k in $(seq "$CNT"); do
+  IP=$(grep -a "IP Address" "$LOG" | tail -1 | awk '{print $NF}')
+  until $PY -c "import socket; socket.create_connection(('$IP', 6053), 2)" 2> /dev/null; do sleep 2; done
+  sleep 5
+  timeout 200 $PY "$D/camdrv.py" "$IP" stream 150 "$D/ota-$N-$k" > "$D/ota-$N-$k-cam.txt" 2>&1 &
+  CP=$!
+  sleep 15
+  R0=$(grep -a -c "rst:" "$LOG")
+  TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$IP" > "$D/ota-$N-$k.log" 2>&1
+  rc=$?
+  sleep 30
+  R1=$(grep -a -c "rst:" "$LOG")
+  kill $CP 2> /dev/null; wait $CP 2> /dev/null
+  echo "OTA $k rc=$rc result=$(tail -1 "$D/ota-$N-$k.log" | cut -c1-120) resets=$((R1 - R0))" \
+    "frames=$(grep -a -o 'STAT frames=[0-9]*' "$D/ota-$N-$k-cam.txt" | tail -1)"
+  [ $((R1 - R0)) -gt 0 ] && grep -a "rst:" "$LOG" | tail -$((R1 - R0)) | sed 's/^/   /'
+done

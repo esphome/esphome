@@ -209,6 +209,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `entity_icons/` (icon and device class readback over the API, MQTT discovery, web_server and dump_config, with a
   comparer)
 - `entity_transport/trcheck.py` (remote entity values against the sender's)
+- `esp32_camera/` (ESP32-S3-ETH OV5640 package with control numbers and heap logging, SCCB and pin diagnostics, API
+  driver for quality, frame size and stream timing)
 - `esp8266_edges/` (GPIO edge logger and 8N1 decoder, `jsn_sr04t` probe and counters, I2C bus sniffer and decoder, SDA
   unstick, VL53L1X register logger)
 - `esp8266_flash_prefs/` (Wi-Fi scan versus flash erase repro, interrupt load during the flash sync, reset and restore
@@ -270,6 +272,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `mcp251xfd/` (CAN FD loopback stream, queue, TX object, forced mode, chip reset and CS counter harness, package with
   loopback, CLASSIC window and bus-off configs, runner)
 - `mdns/` (unicast mDNS dump, hammer and latency)
+- `mipi_csi/` (ESP32-P4 camera base and trigger packages, NVS burst package, variant runner, single image and stream
+  driver, NVS burst driver, OTA loop while streaming)
 - `modem/` (button and sensor driver over the plaintext API, also used for the BLE MIDI boards, AT commands for the UART
   passthrough; SIM7670G and SIM7080G CFUN fallback configs with a PPP traffic button, flash, reboot and disable flow,
   OTA flow, AT line filter, USB AT port client)
