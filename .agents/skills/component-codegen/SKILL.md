@@ -256,7 +256,8 @@ persist between compilation runs if the host process (e.g. device-builder) doesn
 
 ```python
 from dataclasses import dataclass, field
-from esphome.core import CORE
+
+from esphome.core import core_data_accessor
 
 DOMAIN = "my_component"
 
@@ -268,10 +269,8 @@ class MyComponentData:
     items: list[str] = field(default_factory=list)
 
 
-def _get_data() -> MyComponentData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = MyComponentData()
-    return CORE.data[DOMAIN]
+# Creates the entry on first use
+_get_data = core_data_accessor(DOMAIN, MyComponentData)
 
 
 def request_feature() -> None:

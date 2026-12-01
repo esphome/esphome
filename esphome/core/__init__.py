@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
@@ -645,10 +646,7 @@ class EsphomeCore:
         #   class MyComponentData:
         #       feature_enabled: bool = False
         #
-        #   def _get_data() -> MyComponentData:
-        #       if DOMAIN not in CORE.data:
-        #           CORE.data[DOMAIN] = MyComponentData()
-        #       return CORE.data[DOMAIN]
+        #   _get_data = core_data_accessor(DOMAIN, MyComponentData)
         #
         # The first key should always be the component domain name (DOMAIN constant).
         self.data = {}
@@ -1336,3 +1334,17 @@ class EnumValue:
 
 
 CORE = EsphomeCore()
+
+
+def core_data_accessor[T](key: str, factory: Callable[[], T]) -> Callable[[], T]:
+    """Return a function giving ``CORE.data[key]``, created with ``factory`` on first use.
+
+    Not atomic: code that runs in worker threads keeps ``CORE.data.setdefault``.
+    """
+
+    def get() -> T:
+        if key not in CORE.data:
+            CORE.data[key] = factory()
+        return CORE.data[key]
+
+    return get
