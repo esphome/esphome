@@ -128,3 +128,5 @@ One file per component, named after it:
 - [`tca9548a.md`](tca9548a.md): real PCA9548A with a BMI270 behind it, Wire transaction trace, soft watchdog during the config upload
 - [`esp32_ble_server.md`](esp32_ble_server.md): YAML server, Improv over BLE and runtime service create, stop, start and remove checked directly and through a proxy, a service created inside `on_write`
 - [`esp32_hosted.md`](esp32_hosted.md): Wi-Fi throughput A/B on the ESP32-P4-WIFI6 with a socket bench component, C6 co-processor firmware update from the P4
+- [`ds1307.md`](ds1307.md): DS1307, PCF8563, PCF85063 and BM8563 register-file RTCs on a fake I2C bus: write and read-back, weekday, 12-hour mode, halt flags and stale registers
+- [`sht3xd.md`](sht3xd.md): two SHT3x on a fake I2C bus: soft reset busy window, heater, disconnects and a seeded soak; real chip timing after a reset

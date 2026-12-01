@@ -235,6 +235,9 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `i2c_isr_fault/` (software INA219 with seeded faults on the master's own pads, bus package, runner and summary)
 - `i2c_recovery/` (wedge planting package with VL53L1X and Qwiic PIR files, ESP-IDF and RP2 recovery probes, scenario
   table)
+- `i2c_sim/rtc/` (fake DS1307, PCF8563, PCF85063 and BM8563 register files with a scripted check timeline, size A/B
+  config)
+- `i2c_sim/sht3x/` (two fake SHT3x with reset busy window, heater, disconnect and fault timeline plus a seeded soak)
 - `i2c_slave/` (D1 mini slave and BK7238 master configs)
 - `i2c_wire_ab/` (I2C wire token streams from host stubs, GPIO sniffers and an in-firmware target, `mux/` simulated
   TCA9548A host harness, device sweep, target and comparers)
