@@ -195,4 +195,37 @@ TEST(HciVersion, RefusesShortParameters) {
   EXPECT_FALSE(parse_local_version(params, sizeof(params), version));
 }
 
+TEST(HciCommandCredits, CommandComplete) {
+  const uint8_t event[] = {0x0E, 0x04, 0x00, 0x03, 0x0C, 0x00};
+  uint8_t credits = 0xFF;
+  ASSERT_TRUE(parse_command_credits(event, sizeof(event), credits));
+  EXPECT_EQ(credits, 0);
+}
+
+TEST(HciCommandCredits, CommandCompleteWithoutAnOpcode) {
+  // Only says that the controller takes commands again: code, length, number of packets, opcode 0
+  const uint8_t event[] = {0x0E, 0x03, 0x01, 0x00, 0x00};
+  uint8_t credits = 0;
+  ASSERT_TRUE(parse_command_credits(event, sizeof(event), credits));
+  EXPECT_EQ(credits, 1);
+}
+
+TEST(HciCommandCredits, CommandStatus) {
+  const uint8_t event[] = {0x0F, 0x04, 0x00, 0x02, 0x03, 0x0C};
+  uint8_t credits = 0;
+  ASSERT_TRUE(parse_command_credits(event, sizeof(event), credits));
+  EXPECT_EQ(credits, 2);
+}
+
+TEST(HciCommandCredits, TooShortAndOtherEvents) {
+  const uint8_t short_complete[] = {0x0E, 0x00};
+  const uint8_t short_status[] = {0x0F, 0x01, 0x00};
+  const uint8_t other_event[] = {0xFF, 0x04, 0x01, 0x03, 0x0C, 0x00};
+  uint8_t credits = 7;
+  EXPECT_FALSE(parse_command_credits(short_complete, sizeof(short_complete), credits));
+  EXPECT_FALSE(parse_command_credits(short_status, sizeof(short_status), credits));
+  EXPECT_FALSE(parse_command_credits(other_event, sizeof(other_event), credits));
+  EXPECT_EQ(credits, 7);
+}
+
 }  // namespace esphome::usb_bluetooth::testing

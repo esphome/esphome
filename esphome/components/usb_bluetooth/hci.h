@@ -72,6 +72,23 @@ class HciEventAssembler {
   size_t size_{0};
 };
 
+/// How many commands the controller takes after this event: Num_HCI_Command_Packets of a Command
+/// Complete (also one for opcode 0, which only carries this number) or of a Command Status. False for
+/// other events, which leave the number as it was.
+inline bool parse_command_credits(const uint8_t *event, size_t len, uint8_t &credits) {
+  // Command Complete: code, length, number of packets
+  if (len >= 3 && event[0] == HCI_EVENT_COMMAND_COMPLETE) {
+    credits = event[2];
+    return true;
+  }
+  // Command Status: code, length, status, number of packets
+  if (len >= 4 && event[0] == HCI_EVENT_COMMAND_STATUS) {
+    credits = event[3];
+    return true;
+  }
+  return false;
+}
+
 /// The controller's answer to a command.
 struct HciCommandAnswer {
   uint8_t status;
