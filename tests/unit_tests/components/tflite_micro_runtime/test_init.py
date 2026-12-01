@@ -13,7 +13,7 @@ from esphome.components import tflite_micro_runtime as tflm
 from esphome.components.tflite_model_io.model_reader import ModelReadError
 import esphome.config_validation as cv
 from esphome.const import CONF_RAW_DATA_ID
-from esphome.core import CORE, ID, EsphomeError
+from esphome.core import ID, EsphomeError
 from esphome.types import ConfigType
 
 MODEL_PATH = Path("/models/digit.tflite")
@@ -86,30 +86,24 @@ def test_build_defines_emit_the_helper_flag() -> None:
     ]
 
 
-def test_only_entries_with_a_runtime_id_are_models(setup_core: Path) -> None:
-    """A display or gas sensor also has a `model` key, but is not one of ours."""
-    CORE.config = {
-        "tflite_image": [_model_entry()],
-        "ili9xxx": [
-            {
-                tflm.CONF_ID: ID("display", is_declaration=True, type=ct.uint8),
-                "model": "ILI9341",
-            }
-        ],
-        "esphome": {"name": "test"},
-    }
-    with patch.object(tflm, "resolve_model_source", return_value=(MODEL_PATH, b"")):
-        paths = tflm._configured_model_paths()
+def test_final_validate_registers_the_model_path(setup_core: Path) -> None:
+    """The operators of every entry come from the paths its final validation recorded."""
+    with (
+        patch.object(tflm, "resolve_model_source", return_value=(MODEL_PATH, b"")),
+        patch.object(tflm, "validate_model_operators"),
+        patch.object(tflm, "read_model_tensor_counts", return_value=(1, 1)),
+    ):
+        tflm.FINAL_VALIDATE_SCHEMA({})
+        tflm.FINAL_VALIDATE_SCHEMA({})
 
-    assert paths == [MODEL_PATH]
+    assert tflm._configured_model_paths() == [MODEL_PATH, MODEL_PATH]
 
 
 def test_final_validate_checks_the_model_operators(setup_core: Path) -> None:
-    model_io = MagicMock(inputs=[object()], outputs=[object()])
     with (
         patch.object(tflm, "resolve_model_source", return_value=(MODEL_PATH, b"")),
         patch.object(tflm, "validate_model_operators") as check,
-        patch.object(tflm, "read_model_io", return_value=model_io),
+        patch.object(tflm, "read_model_tensor_counts", return_value=(1, 1)),
     ):
         tflm.FINAL_VALIDATE_SCHEMA({})
 
@@ -118,11 +112,10 @@ def test_final_validate_checks_the_model_operators(setup_core: Path) -> None:
 
 def test_a_model_with_too_many_tensors_is_rejected(setup_core: Path) -> None:
     """A pipeline or decoder holds the tensors in fixed arrays."""
-    model_io = MagicMock(inputs=[object()] * 9, outputs=[object()])
     with (
         patch.object(tflm, "resolve_model_source", return_value=(MODEL_PATH, b"")),
         patch.object(tflm, "validate_model_operators"),
-        patch.object(tflm, "read_model_io", return_value=model_io),
+        patch.object(tflm, "read_model_tensor_counts", return_value=(9, 1)),
         pytest.raises(cv.Invalid, match="at most 8"),
     ):
         tflm.FINAL_VALIDATE_SCHEMA({})

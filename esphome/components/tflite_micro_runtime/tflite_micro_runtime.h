@@ -195,7 +195,8 @@ class TFLiteMicroHelper : public Component {
   size_t tensor_arena_size_requested_{tflite_model_loader::ModelLoader::DEFAULT_TENSOR_ARENA_SIZE};
   size_t tensor_arena_size_effective_{0};  // after probing; 0 before the first load
   size_t arena_size_probed_{0};            // last proven probe; 0 = probe again
-  uint32_t expected_crc32_{0};             // 0 = skip verification, set from __init__.py
+  uint32_t expected_crc32_{0};             // set from __init__.py; zero is a valid checksum
+  bool crc32_expected_{false};             // false = no checksum was configured, skip verification
   StringRef output_processing_{"argmax"};  // passed by name; ModelConfig parses it
   float scale_factor_{1.0f};
   LoadStats last_load_stats_{};
