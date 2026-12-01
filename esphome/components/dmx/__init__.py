@@ -74,7 +74,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(
             CONF_TX_INTERVAL, default="25ms"
         ): cv.positive_time_period_milliseconds,
-        cv.Optional(CONF_TIMEOUT, default="5s"): cv.positive_time_period_milliseconds,
+        cv.Optional(CONF_TIMEOUT): cv.positive_time_period_milliseconds,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -161,10 +161,11 @@ async def to_code(config):
     cg.add(var.set_uart_num(config[CONF_UART_NUM]))
     cg.add(var.set_mode(MODE_TO_ENUM[config[CONF_MODE]]))
     cg.add(var.set_tx_interval(config[CONF_TX_INTERVAL].total_milliseconds))
-    cg.add(var.set_timeout(config[CONF_TIMEOUT].total_milliseconds))
+    if CONF_TIMEOUT in config:
+        cg.add(var.set_timeout(config[CONF_TIMEOUT].total_milliseconds))
 
     add_idf_component(
         name="esp_dmx",
         repo="https://github.com/KoenBreeman/esp_dmx.git",
-        ref="56a9ba4ef126f798a9a5bc9558796af416f3b03c",
+        ref="bec2584e4b17770d48a11e7fca9d17d3baa90424",
     )

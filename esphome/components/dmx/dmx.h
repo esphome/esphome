@@ -1,6 +1,7 @@
 
 #pragma once
 
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 
@@ -91,6 +92,7 @@ struct StaticChannelSensor {
 struct DynamicChannelSensor {
   number::Number *channel_number;
   sensor::Sensor *sensor;
+  uint16_t last_channel{0};
 };
 #endif
 
@@ -143,7 +145,9 @@ class DMXComponent : public Component {
   int uart_num_{1};
 
   uint32_t last_rx_ms_{0};
-  uint32_t timeout_ms_{5000};
+
+  // Timeout disabled by default.
+  uint32_t timeout_ms_{0};
   bool rx_timeout_triggered_{false};
 
   dmx_port_t dmx_port_{};
@@ -165,6 +169,11 @@ class DMXComponent : public Component {
   [[no_unique_address]] SlotList<DynamicChannelSensor, DMX_DYNAMIC_SENSOR_COUNT> dynamic_sensors_;
 #endif
 #endif
+
+ private:
+  // Tracks which DMX channels have ever been received.
+  // Index 0 is reserved for the DMX start code.
+  std::bitset<513> received_channels_{};
 };
 
 }  // namespace esphome::dmx

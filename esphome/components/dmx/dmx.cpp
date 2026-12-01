@@ -55,7 +55,6 @@ void DMXComponent::setup() {
     this->rx_timeout_triggered_ = false;
   }
 
-  // Automatically enable DMX transmission in TX mode.
   if (this->mode_ == DMXMode::DMX_MODE_TX) {
     ESP_LOGI(TAG, "DMX transmitter enabled");
   }
@@ -89,6 +88,12 @@ void DMXComponent::loop() {
             this->last_rx_ms_ = now;
             this->rx_timeout_triggered_ = false;
 
+            // Mark all channels present in this DMX frame as received.
+            // The start code at index 0 is not a DMX channel.
+            for (size_t channel = 1; channel < packet_size; channel++) {
+              this->received_channels_.set(channel);
+            }
+
 #ifdef USE_SENSOR
             this->publish_inputs_(packet_size);
 #endif
@@ -102,7 +107,10 @@ void DMXComponent::loop() {
       }
     }
 
-    if (!this->rx_timeout_triggered_ && now - this->last_rx_ms_ >= this->timeout_ms_) {
+    // Only check timeout when explicitly configured.
+    if (this->timeout_ms_ > 0 &&
+        !this->rx_timeout_triggered_ &&
+        now - this->last_rx_ms_ >= this->timeout_ms_) {
       this->publish_timeout_();
       this->rx_timeout_triggered_ = true;
     }
@@ -126,6 +134,8 @@ void DMXComponent::publish_inputs_(size_t received_size) {
       continue;
     }
 
+    // Keep the last received value if the channel is missing
+    // from a short DMX frame.
     if (cs.channel >= received_size) {
       continue;
     }
@@ -137,7 +147,6 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 #ifdef USE_NUMBER
   // Dynamic RX channels.
   for (auto &ds : this->dynamic_sensors_) {
-    // No valid channel selected: report "unknown" once instead of keeping the value of the previous channel.
     auto no_channel = [&ds]() {
       if (!std::isnan(ds.sensor->state)) {
         ds.sensor->publish_state(NAN);
@@ -145,6 +154,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     };
 
     if (ds.channel_number == nullptr || !ds.channel_number->has_state()) {
+      ds.last_channel = 0;
       no_channel();
       continue;
     }
@@ -152,6 +162,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     const float channel_value = ds.channel_number->state;
 
     if (!std::isfinite(channel_value) || channel_value < 1.0f || channel_value > 512.0f) {
+      ds.last_channel = 0;
       no_channel();
       continue;
     }
@@ -159,12 +170,32 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     const uint16_t channel = static_cast<uint16_t>(channel_value);
 
     if (static_cast<float>(channel) != channel_value) {
+      ds.last_channel = 0;
       no_channel();
       continue;
     }
 
+    // Detect a change in the selected channel.
+    if (channel != ds.last_channel) {
+      ds.last_channel = channel;
+
+      // The selected channel has never been received.
+      if (!this->received_channels_.test(channel)) {
+        no_channel();
+        continue;
+      }
+
+      // The channel was received previously.
+      // Use its last value from the RX buffer, even if it is
+      // not present in the current short DMX frame.
+      const float value = static_cast<float>(this->rx_data_[channel]);
+      ds.sensor->publish_state(value);
+      continue;
+    }
+
+    // Same channel as before, but missing from this short frame.
+    // Keep the last published value.
     if (channel >= received_size) {
-      no_channel();
       continue;
     }
 
@@ -243,6 +274,7 @@ void DMXComponent::set_slots(uint16_t first_channel, const uint8_t *values, size
   if (count > (513U - static_cast<size_t>(first_channel))) {
     return;
   }
+
   for (size_t i = 0; i < count; i++) {
     const size_t index = static_cast<size_t>(first_channel) + i;
     this->tx_data_[index] = values[i];
