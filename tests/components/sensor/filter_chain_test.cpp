@@ -5,15 +5,15 @@
 
 namespace esphome::sensor::testing {
 
-static float two() { return 2.0f; }
 static float one() { return 1.0f; }
-static float ten() { return 10.0f; }
+static optional<float> add_ten(float value) { return value + 10.0f; }
+static optional<float> double_value(float value) { return value * 2.0f; }
 static constexpr TemplatableFn<float> ONE_ONLY[] = {one, {}};
 
 TEST(SensorFilterChain, EveryFilterRunsInOrderThenTheSensorGetsTheValue) {
   Sensor sensor;
-  OffsetFilter offset(ten);
-  MultiplyFilter multiply(two);
+  ApplyFilter<add_ten> offset;
+  ApplyFilter<double_value> multiply;
   sensor.add_filter(&offset);
   sensor.add_filter(&multiply);
   sensor.publish_state(1.0f);
@@ -25,7 +25,7 @@ TEST(SensorFilterChain, FilterBeforeTheLastFindsTheSensor) {
   Sensor sensor;
   sensor.set_accuracy_decimals(1);
   FilterOutValueFilter filter_out(ONE_ONLY);
-  MultiplyFilter multiply(two);
+  ApplyFilter<double_value> multiply;
   sensor.add_filter(&filter_out);
   sensor.add_filter(&multiply);
   sensor.publish_state(5.0f);
@@ -41,7 +41,7 @@ TEST(SensorFilterChain, FilterInsideOrFindsTheSensor) {
   sensor.set_accuracy_decimals(1);
   FilterOutValueFilter filter_out(ONE_ONLY);
   OrFilter<1> or_filter(&filter_out);
-  MultiplyFilter multiply(two);
+  ApplyFilter<double_value> multiply;
   sensor.add_filter(&or_filter);
   sensor.add_filter(&multiply);
   sensor.publish_state(1.04f);
