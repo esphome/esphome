@@ -8,9 +8,9 @@
 //    and before the devices) passes every call to the real SPIDelegateHw unchanged, feeds the chip model and answers
 //    reads from it. SPI3 as a slave sniffer (CLK/MOSI pads and the device's CS pad routed in through the GPIO matrix)
 //    captures each chip select window from the wire (up to 64 bytes), recorded as a "W" line.
-// Records: "REC CASE <chip> <phase>", "REC T <mosi> / <miso> [xN]" (identical consecutive windows folded; for a
-// read_array the MOSI column is the buffer content before the call), HW only "REC K <delegate calls>" and
-// "REC W <wire bytes>", then "REC REGS", "REC END". Sensor states as "REC S <name> <float bits>".
+// Records: "REC CASE <chip> <phase>", "REC T <mosi> / <miso> [xN]" (identical consecutive windows folded; a
+// read_array's MOSI bytes are unknown and recorded as 00), HW only "REC K <delegate calls>" and "REC W <wire bytes>",
+// then "REC REGS", "REC END". Long lines go on as "REC +". Sensor states as "REC S <name> <float bits>".
 #include <cinttypes>
 #include <cstring>
 #include <string>
@@ -22,7 +22,10 @@
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
 #endif
-#if defined(SPIREC_HW) && defined(USE_ESP_IDF)
+#ifdef USE_ESP_IDF
+#include <soc/soc_caps.h>
+#endif
+#if defined(SPIREC_HW) && defined(USE_ESP_IDF) && SOC_SPI_PERIPH_NUM > 2  // the sniffer needs SPI3
 #define SPIREC_SNIFF
 #endif
 #ifdef SPIREC_SNIFF
@@ -73,7 +76,7 @@ struct Chip {
   uint8_t cmd{0}, bm_mask{0}, ade_hi{0};
   bool hdr_done{false}, space_b{false};
   uint16_t pos{0};
-  uint32_t windows{0}, bytes{0};
+  uint32_t windows{0}, bytes{0}, dropped{0};  // dropped: distinct windows past the log cap
 
   uint8_t read_at_(int i) {
     i &= 0xFF;
@@ -246,6 +249,8 @@ struct Chip {
     else if (log.size() < 600)
 #endif
       log.push_back(cur);
+    else
+      dropped++;
   }
 };
 
@@ -387,6 +392,16 @@ struct ModeTag {
   friend type get(ModeTag);
 };
 template struct Rob<ModeTag, &spi::SPIClient::mode_>;
+struct ReleaseTag {
+  using type = bool spi::SPIClient::*;
+  friend type get(ReleaseTag);
+};
+template struct Rob<ReleaseTag, &spi::SPIClient::release_device_>;
+struct WriteOnlyTag {
+  using type = bool spi::SPIClient::*;
+  friend type get(WriteOnlyTag);
+};
+template struct Rob<WriteOnlyTag, &spi::SPIClient::write_only_>;
 
 #ifdef SPIREC_SNIFF
 static constexpr int SCS = 14;  // nominal slave CS, a spare pad held high
@@ -423,6 +438,7 @@ inline void slave_init(int mode) {  // mode | 4 = LSB first
   SLAVE_MODE = mode;
 }
 static uint32_t WIRE_OK = 0, WIRE_BAD = 0, WIRE_LONG = 0, WIRE_FAIL = 0;
+static bool SNIFF_DEAD = false;  // a missed capture could not be flushed: stop sniffing
 #endif
 
 class Tee : public spi::SPIDelegate {
@@ -430,17 +446,21 @@ class Tee : public spi::SPIDelegate {
   Tee(spi::SPIDelegate *hw, int idx, int cs_pad, int mode) : hw_(hw), idx_(idx), cs_pad_(cs_pad), mode_(mode) {}
   void begin_transaction() override {
 #ifdef SPIREC_SNIFF
-    slave_init(this->mode_);
-    memset(s_rx, 0, sizeof(s_rx));
-    auto &t = this->t_;
-    t = {};
-    t.length = SNIFF * 8;
-    t.tx_buffer = s_tx;
-    t.rx_buffer = s_rx;
-    this->queued_ = spi_slave_queue_trans(SPI3_HOST, &t, pdMS_TO_TICKS(100)) == ESP_OK;
-    esp_rom_delay_us(300);
-    gpio_input_enable((gpio_num_t) this->cs_pad_);
-    esp_rom_gpio_connect_in_signal(this->cs_pad_, spi_periph_signal[SPI3_HOST].spics_in, false);
+    this->queued_ = false;
+    this->unknown_ = 0;
+    if (!SNIFF_DEAD) {
+      slave_init(this->mode_);
+      memset(s_rx, 0, sizeof(s_rx));
+      auto &t = this->t_;
+      t = {};
+      t.length = SNIFF * 8;
+      t.tx_buffer = s_tx;
+      t.rx_buffer = s_rx;
+      this->queued_ = spi_slave_queue_trans(SPI3_HOST, &t, pdMS_TO_TICKS(100)) == ESP_OK;
+      esp_rom_delay_us(300);
+      gpio_input_enable((gpio_num_t) this->cs_pad_);
+      esp_rom_gpio_connect_in_signal(this->cs_pad_, spi_periph_signal[SPI3_HOST].spics_in, false);
+    }
 #endif
     CHIPS[this->idx_].begin();
     this->hw_->begin_transaction();
@@ -454,6 +474,14 @@ class Tee : public spi::SPIDelegate {
     if (this->queued_ && spi_slave_get_trans_result(SPI3_HOST, &r, pdMS_TO_TICKS(200)) == ESP_OK)
       bits = r->trans_len;
     esp_rom_gpio_connect_in_signal(SCS, spi_periph_signal[SPI3_HOST].spics_in, false);
+    if (this->queued_ && bits < 0) {  // the slave still owns the descriptor: pulse the nominal CS to finish it
+      gpio_set_level((gpio_num_t) SCS, 0);
+      esp_rom_delay_us(20);
+      gpio_set_level((gpio_num_t) SCS, 1);
+      SNIFF_DEAD = spi_slave_get_trans_result(SPI3_HOST, &r, pdMS_TO_TICKS(200)) != ESP_OK;
+      if (SNIFF_DEAD)
+        ESP_LOGE(TAG, "sniffer stuck, wire capture stopped");
+    }
     c.cur.wire_bits = bits;
     const auto &sent = c.cur.mosi;
     if (bits < 0) {
@@ -462,7 +490,10 @@ class Tee : public spi::SPIDelegate {
       WIRE_LONG++;
     } else {
       c.cur.wire.assign(s_rx, s_rx + std::min<size_t>(SNIFF, (bits + 7) / 8));
-      if ((size_t) bits == sent.size() * 8 && memcmp(s_rx, sent.data(), sent.size()) == 0) {
+      bool same = (size_t) bits == sent.size() * 8;
+      for (size_t i = 0; same && i < sent.size(); i++)
+        same = ((this->unknown_ >> i) & 1) || s_rx[i] == sent[i];  // read_array MOSI bytes are not known
+      if (same) {
         WIRE_OK++;
       } else {
         WIRE_BAD++;
@@ -508,24 +539,57 @@ class Tee : public spi::SPIDelegate {
     for (size_t i = 0; i < length; i++)
       c.byte(ptr[i], c.reply());
   }
+  // the MOSI bytes are whatever the delegate's buffer holds: recorded as 00 and left out of the wire check
   void read_array(uint8_t *ptr, size_t length) override {
     Chip &c = CHIPS[this->idx_];
     c.cur.kinds += 'r' + std::to_string(length);
-    std::vector<uint8_t> before(ptr, ptr + length);
+#ifdef SPIREC_SNIFF
+    for (size_t i = c.cur.mosi.size(); i < c.cur.mosi.size() + length && i < 64; i++)
+      this->unknown_ |= 1ULL << i;
+#endif
     this->hw_->read_array(ptr, length);
     for (size_t i = 0; i < length; i++) {
       if (!c.passthru)
         ptr[i] = c.reply();
-      c.byte(before[i], ptr[i]);
+      c.byte(0, ptr[i]);
     }
+  }
+  // 16 bit writes go to the real delegate as they are; the bytes are recorded in the device's bit order
+  void write(uint16_t data, size_t num_bits) override {
+    CHIPS[this->idx_].cur.kinds += 'v' + std::to_string(num_bits);
+    this->hw_->write(data, num_bits);
+    this->record16_(data, (num_bits + 7) / 8);
+  }
+  void write16(uint16_t data) override {
+    CHIPS[this->idx_].cur.kinds += 'h';
+    this->hw_->write16(data);
+    this->record16_(data, 2);
+  }
+  void write_array16(const uint16_t *data, size_t length) override {
+    CHIPS[this->idx_].cur.kinds += 'a' + std::to_string(length);
+    this->hw_->write_array16(data, length);
+    for (size_t i = 0; i < length; i++)
+      this->record16_(data[i], 2);
   }
   bool is_ready() override { return this->hw_->is_ready(); }
 
  protected:
+  void record16_(uint16_t v, size_t n) {
+    Chip &c = CHIPS[this->idx_];
+    const uint8_t hi = v >> 8, lo = v & 0xFF;
+    if (n == 1) {
+      c.byte(lo, c.reply());
+      return;
+    }
+    const bool lsb = this->mode_ & 4;
+    c.byte(lsb ? lo : hi, c.reply());
+    c.byte(lsb ? hi : lo, c.reply());
+  }
   spi::SPIDelegate *hw_;
   int idx_, cs_pad_, mode_;
 #ifdef SPIREC_SNIFF
   bool queued_{false};
+  uint64_t unknown_{0};  // MOSI positions of this window that read_array sent
   spi_slave_transaction_t t_{};
 #endif
 };
@@ -536,25 +600,36 @@ inline void attach_hw(spi::SPIComponent *bus, spi::SPIClient *dev, int idx, uint
                       spi::SPIBitOrder order = spi::BIT_ORDER_MSB_FIRST) {
   GPIOPin *cs = dev->*get(CsTag());
   const spi::SPIMode mode = dev->*get(ModeTag());
+  const int pad = cs != nullptr && cs->is_internal() ? static_cast<InternalGPIOPin *>(cs)->get_pin() : -1;
+#ifdef SPIREC_SNIFF
+  if (pad < 0) {
+    ESP_LOGE(TAG, "%s: the sniffer needs an internal CS pin, not attached", CHIPS[idx].name);
+    return;
+  }
+#endif
   auto *owner = new spi::SPIClient(order, mode, rate);
-  spi::SPIDelegate *hw = bus->register_device(owner, mode, order, rate, cs, false, false);
-  const int pad = static_cast<InternalGPIOPin *>(cs)->get_pin();
+  spi::SPIDelegate *hw =
+      bus->register_device(owner, mode, order, rate, cs, dev->*get(ReleaseTag()), dev->*get(WriteOnlyTag()));
   dev->*get(DelegateTag()) = new Tee(hw, idx, pad, (int) mode | (order == spi::BIT_ORDER_LSB_FIRST ? 4 : 0));
   ESP_LOGI(TAG, "tee on %s (CS pad %d, mode %d)", CHIPS[idx].name, pad, (int) mode);
 }
 #endif
 
-inline size_t hex(char *line, size_t o, size_t cap, const uint8_t *v, size_t n) {
-  for (size_t i = 0; i < n && o + 4 < cap; i++)
-    o += snprintf(line + o, cap - o, " %02X", v[i]);
+// Lines stay under the default 512 byte logger buffer: a full line is logged and continues as "REC +"
+static char line[400];
+inline size_t hex(size_t o, const uint8_t *v, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    if (o + 16 > sizeof(line)) {  // room for " /" and " xN" after the bytes
+      ESP_LOGI(TAG, "%s", line);
+      o = snprintf(line, sizeof(line), "REC +");
+    }
+    o += snprintf(line + o, sizeof(line) - o, " %02X", v[i]);
+  }
   return o;
 }
-inline size_t hex(char *line, size_t o, size_t cap, const std::vector<uint8_t> &v) {
-  return hex(line, o, cap, v.data(), v.size());
-}
+inline size_t hex(size_t o, const std::vector<uint8_t> &v) { return hex(o, v.data(), v.size()); }
 
 inline void dump(const char *phase, bool last = false) {
-  static char line[1400];
   for (int i = 0; i < NCHIPS; i++) {
     Chip &c = CHIPS[i];
     ESP_LOGI(TAG, "REC CASE %s %s", c.name, phase);
@@ -565,9 +640,9 @@ inline void dump(const char *phase, bool last = false) {
         reps += c.log[k + n++].n;
       const Window &w = c.log[k];
       size_t o = snprintf(line, sizeof(line), "REC T");
-      o = hex(line, o, sizeof(line), w.mosi);
+      o = hex(o, w.mosi);
       o += snprintf(line + o, sizeof(line) - o, " /");
-      o = hex(line, o, sizeof(line), w.miso);
+      o = hex(o, w.miso);
       if (reps > 1)
         snprintf(line + o, sizeof(line) - o, " x%u", (unsigned) reps);
       ESP_LOGI(TAG, "%s", line);
@@ -576,16 +651,16 @@ inline void dump(const char *phase, bool last = false) {
 #endif
 #ifdef SPIREC_SNIFF
       o = snprintf(line, sizeof(line), "REC W bits=%d", w.wire_bits);
-      hex(line, o, sizeof(line), w.wire);
+      hex(o, w.wire);
       ESP_LOGI(TAG, "%s", line);
 #endif
       k += n;
       delay(3);
     }
-    const size_t o = snprintf(line, sizeof(line), "REC REGS");
-    hex(line, o, sizeof(line), c.regs, sizeof(c.regs));
+    hex(snprintf(line, sizeof(line), "REC REGS"), c.regs, sizeof(c.regs));
     ESP_LOGI(TAG, "%s", line);
-    ESP_LOGI(TAG, "REC END windows=%u bytes=%u", (unsigned) c.windows, (unsigned) c.bytes);
+    ESP_LOGI(TAG, "REC END windows=%u bytes=%u dropped=%u", (unsigned) c.windows, (unsigned) c.bytes,
+             (unsigned) c.dropped);
     c.log.clear();
     delay(15);
     App.feed_wdt();
@@ -696,8 +771,8 @@ static uint8_t lis_hook(Chip &, int a, uint8_t v) {
   return v;
 }
 inline void setup_lis2dw12(Chip &c) { c.regs[0x0F] = 0x44; }
-// INA228 (4 bytes per register in the model): manufacturer "TI", device 0x2281
-inline void setup_ina228(Chip &c) {
+// INA229 (4 bytes per register in the model): manufacturer "TI", device 0x2291
+inline void setup_ina229(Chip &c) {
   c.regs[0x3E * 4] = 0x54;
   c.regs[0x3E * 4 + 1] = 0x49;
   c.regs[0x3F * 4] = 0x22;
@@ -771,8 +846,12 @@ static uint8_t cc1101_hook(Chip &, int a, uint8_t v) {
       return 0x00;
     case 0xB1:
       return 0x14;
-    case 0xB5:
-      return CC_STROBE == 0x34 ? 0x0D : CC_STROBE == 0x35 ? 0x13 : 0x01;
+    case 0xB5: {  // SRX: RX, SFSTXON: FSTXON, STX: TX once then IDLE (packet sent)
+      const uint8_t s = CC_STROBE;
+      if (s == 0x35)
+        CC_STROBE = 0x36;
+      return s == 0x34 ? 0x0D : s == 0x35 ? 0x13 : s == 0x31 ? 0x12 : 0x01;
+    }
     case 0xBA:
     case 0xBB:
       return 0;
@@ -807,7 +886,7 @@ inline void sx127x_rx(Chip &c, size_t len, uint8_t b0) {
   c.regs[0x19] = 0xF6;
   c.rx_pending = true;
 }
-// DIO0: high while the model is in TX, or while a received packet waits
+// DIO0: high while the model is in TX, or while a received packet waits in the FIFO (reading it does not clear it)
 class DioPin : public NopPin {
  public:
   explicit DioPin(int idx) : idx_(idx) {}
@@ -815,11 +894,9 @@ class DioPin : public NopPin {
     Chip &c = CHIPS[this->idx_];
     if ((c.regs[0x01] & 7) == 3)
       return true;
-    if (c.rx_pending) {
-      c.rx_pending = false;
-      return true;
-    }
-    return false;
+    if (c.rx_pending && c.rxi >= c.rxq.size())
+      c.rx_pending = false;  // the FIFO was read out
+    return c.rx_pending;
   }
 
  protected:
