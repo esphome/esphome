@@ -192,7 +192,9 @@ MediaPlayerCall &MediaPlayerCall::set_announcement(bool announce) {
 }
 
 void MediaPlayer::publish_state() {
-  this->state_callback_.call(this->state);
+  // A copy, not the member: a listener that publishes again must not change what later listeners see.
+  const MediaPlayerState state = this->state;
+  this->state_callback_.call(state);
 #if defined(USE_MEDIA_PLAYER) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_media_player_update(this);
 #endif

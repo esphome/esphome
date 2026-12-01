@@ -38,6 +38,9 @@ class KeyCollector final : public Component {
   void send_key(uint8_t key);
 
  protected:
+  /// A copy for the listeners, so one that clears the collector does not change what later listeners see.
+  uint8_t start_key_copy_() const { return this->start_key_; }
+
   uint16_t min_length_{0};
   uint16_t max_length_{0};
   StringRef start_keys_;
