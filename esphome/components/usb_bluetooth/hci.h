@@ -8,8 +8,8 @@
 // The parts of the HCI USB transport that need no hardware.
 namespace esphome::usb_bluetooth {
 
-static constexpr uint8_t HCI_EVENT_COMMAND_COMPLETE = 0x0E;
-static constexpr uint8_t HCI_EVENT_COMMAND_STATUS = 0x0F;
+static constexpr uint8_t EVENT_COMMAND_COMPLETE = 0x0E;
+static constexpr uint8_t EVENT_COMMAND_STATUS = 0x0F;
 // An event is code, parameter length and up to 255 parameter bytes
 static constexpr size_t HCI_EVENT_MAX = 2 + 255;
 
@@ -55,12 +55,12 @@ class HciEventAssembler {
 /// other events, which leave the number as it was.
 inline bool parse_command_credits(const uint8_t *event, size_t len, uint8_t &credits) {
   // Command Complete: code, length, number of packets
-  if (len >= 3 && event[0] == HCI_EVENT_COMMAND_COMPLETE) {
+  if (len >= 3 && event[0] == EVENT_COMMAND_COMPLETE) {
     credits = event[2];
     return true;
   }
   // Command Status: code, length, status, number of packets
-  if (len >= 4 && event[0] == HCI_EVENT_COMMAND_STATUS) {
+  if (len >= 4 && event[0] == EVENT_COMMAND_STATUS) {
     credits = event[3];
     return true;
   }
@@ -81,12 +81,12 @@ inline bool parse_command_answer(const uint8_t *event, size_t len, uint16_t opco
   if (opcode == 0 || len < 6)
     return false;
   // Command Complete: code, length, number of packets, opcode, status, return parameters
-  if (event[0] == HCI_EVENT_COMMAND_COMPLETE && (event[3] | (event[4] << 8)) == opcode) {
+  if (event[0] == EVENT_COMMAND_COMPLETE && (event[3] | (event[4] << 8)) == opcode) {
     answer = {event[5], event + 6, len - 6};
     return true;
   }
   // Command Status: code, length, status, number of packets, opcode
-  if (event[0] == HCI_EVENT_COMMAND_STATUS && event[2] != 0 && (event[4] | (event[5] << 8)) == opcode) {
+  if (event[0] == EVENT_COMMAND_STATUS && event[2] != 0 && (event[4] | (event[5] << 8)) == opcode) {
     answer = {event[2], event + 6, 0};
     return true;
   }

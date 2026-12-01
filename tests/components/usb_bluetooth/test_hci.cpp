@@ -17,7 +17,7 @@ constexpr uint16_t OP_RESET = 0x0C03;
 
 // An event with this many parameter bytes, counting up
 std::vector<uint8_t> make_event(size_t params) {
-  std::vector<uint8_t> event{HCI_EVENT_COMMAND_COMPLETE, static_cast<uint8_t>(params)};
+  std::vector<uint8_t> event{EVENT_COMMAND_COMPLETE, static_cast<uint8_t>(params)};
   for (size_t i = 0; i < params; i++)
     event.push_back(static_cast<uint8_t>(i));
   return event;
@@ -70,7 +70,7 @@ TEST(HciEventAssembler, LongestEvent) {
 
 TEST(HciEventAssembler, OneBytePacketsOfAHeaderOnlyEvent) {
   HciEventAssembler assembler;
-  const std::vector<uint8_t> event{HCI_EVENT_COMMAND_COMPLETE, 0};
+  const std::vector<uint8_t> event{EVENT_COMMAND_COMPLETE, 0};
   EXPECT_EQ(feed(assembler, event, 1), (std::vector<Result>{Result::RESULT_INCOMPLETE, Result::RESULT_COMPLETE}));
   EXPECT_EQ(assembled(assembler), event);
 }
