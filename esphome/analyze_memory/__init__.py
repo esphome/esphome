@@ -41,9 +41,6 @@ _LIBC_PRINTF_SCANF_FAMILY = frozenset(["printf", "fprintf", "sprintf", "scanf"])
 
 # Regex pattern for parsing readelf section headers
 # Format: [ #] name type addr off size
-_READELF_SECTION_PATTERN = re.compile(
-    r"\s*\[\s*\d+\]\s+([\.\w]+)\s+\w+\s+[\da-fA-F]+\s+[\da-fA-F]+\s+([\da-fA-F]+)"
-)
 
 # Regex for extracting call targets from objdump disassembly
 # Matches direct call instructions across architectures:
@@ -622,16 +619,19 @@ class MemoryAnalyzer:
     def _parse_sections(self) -> None:
         """Parse section headers from ELF file."""
         result = subprocess.run(
-            [self.readelf_path, "-S", str(self.elf_path)],
+            # -W: without it readelf cuts long names (".flash_copys[...]" on LN882H)
+            [self.readelf_path, "-SW", str(self.elf_path)],
             capture_output=True,
             text=True,
             check=True,
         )
 
+        # Only sections loaded into memory (A flag); Xtensa's .xt.prop.<function>
+        # metadata would otherwise match "text" or "bss" in the function's name
         raw_sections = [
-            (match.group(1), int(match.group(2), 16))
+            (match.group(2), int(match.group(4), 16))
             for line in result.stdout.splitlines()
-            if (match := _READELF_SECTION_PATTERN.match(line))
+            if (match := _OBJ_SECTION_PATTERN.match(line)) and "A" in match.group(5)
         ]
         self.rodata_in_ram = any(
             name == _ESP8266_FLASH_CODE_SECTION for name, _ in raw_sections
