@@ -1,0 +1,23 @@
+esphome:
+  name: canopen-block-size-test
+
+esp32:
+  board: esp32dev
+
+canbus:
+  - platform: esp32_can
+    id: can_bus
+    can_id: 0
+    bit_rate: 125kbps
+    tx_pin: GPIO4
+    rx_pin: GPIO5
+
+canopen:
+  - id: node_a
+    canbus_id: can_bus
+    node_id: 0x10
+    sdo_block_size: 16
+  - id: node_b
+    canbus_id: can_bus
+    node_id: 0x11
+    sdo_block_size: 32
