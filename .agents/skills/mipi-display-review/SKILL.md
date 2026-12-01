@@ -11,9 +11,10 @@ e-paper, are not covered here. Testing a panel with a camera is in the `display-
 
 How the mipi models work (`esphome/components/mipi/__init__.py`): `DriverChip("CHIP", ...)` defines a
 controller with its native size, and `CHIP.extend("BOARD", ...)` defines a board or panel on it. Offsets and pads
-are derived from the native size. Where they apply, `get_sequence()` adds SWRESET (no reset pin and no
-`no_swreset`), PIXFMT (0x3A), MADCTL (0x36, unless the model turns it off), INVON or INVOFF, brightness, SLPOUT
-(unless `no_slpout`) and DISPON, with their delays.
+are derived from the native size. `get_sequence()` adds PIXFMT (0x3A), INVON or INVOFF, brightness when set,
+SLPOUT (unless `no_slpout`) and DISPON, with their delays. `mipi_spi` and `mipi_rgb` also get a reset step: SWRESET
+when there is no reset pin and the model does not skip it, then the model's `reset_delay`. `mipi_rgb` and
+`mipi_dsi` also get MADCTL (0x36); `mipi_spi` sends MADCTL itself.
 
 ## Models and dimensions
 
@@ -39,8 +40,8 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
   pixel write.
 - Strip redundant vendor commands (a page select already active, TEON on a board that does not use it, repeated
   power-on defaults), keeping the final page-0 select, and retest on the panel after each removal.
-- Question delays copied from vendor code: use the model's `reset_delay`, not a `delay(120)` at the start; the
-  driver already times reset to SLPOUT.
+- Question delays copied from vendor code. On `mipi_spi` and `mipi_rgb` use the model's `reset_delay`, not a
+  `delay(120)` at the start; the driver already waits until 120 ms after reset before SLPOUT.
 - Init sequences and their delays are built in Python, never as tables or runtime detection in C++. Shared
   sequence code belongs in `mipi`, not `display`. Delays in config keep their time unit.
 - Panel-specific settings stay out of the generic chip model: leave its sequence empty if it is all panel
@@ -70,7 +71,7 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
 - Never block the loop: no `delay()`, busy-waits or `App.feed_wdt()` in `draw_pixel_at`; split transfers across
   `loop()` calls and use the existing state machine instead of overriding `loop()`.
 - Reuse the base class (`draw_pixel_at`, `fill`, `reset`, command and data helpers, `transfer_data`) and move code
-  two drivers share into a common base. Colour conversion lives in `colorconv.h` or `display_color_utils.h`.
+  two drivers share into a common base. Colour conversion lives in `display/display_color_utils.h`.
 - Select CS once per write sequence, not per chunk or row.
 - Failures after `setup()` set a warning. `on_shutdown()` turns panel outputs and power rails off.
 - Clip drawing that overhangs the screen edge.
