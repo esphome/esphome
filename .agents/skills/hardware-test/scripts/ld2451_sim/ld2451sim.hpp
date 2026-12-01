@@ -1,6 +1,7 @@
 // Simulated HLK-LD2451 for esphome#23330: builds data and ACK frames, injects them into the hub's virtual_uart,
 // checks the published states per case, then runs an idle-frame soak. Driven from a 20 ms interval (sim::tick()).
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -135,7 +136,7 @@ template<typename U> struct Runner {
     float cv = c.count < 0 ? NAN : (float) c.count;
     if (!eq(ctx.count, cv)) {
       ok = false;
-      k += snprintf(why + k, n - k, " count=%.0f", ctx.count->state);
+      k = std::min(n - 1, k + snprintf(why + k, n - k, " count=%.0f", ctx.count->state));
     }
     for (int i = 0; i < 5; i++) {
       float e[4] = {NAN, NAN, NAN, NAN};
@@ -150,22 +151,22 @@ template<typename U> struct Runner {
         if (!eq(ctx.s[i][f], e[f])) {
           ok = false;
           if (k < n - 24)
-            k += snprintf(why + k, n - k, " t%d.%d=%.0f/%.0f", i + 1, f, ctx.s[i][f]->state, e[f]);
+            k = std::min(n - 1, k + snprintf(why + k, n - k, " t%d.%d=%.0f/%.0f", i + 1, f, ctx.s[i][f]->state, e[f]));
         }
       }
     }
     uint32_t w = warns - w0, fr = frame_lines - f0, d = dist1_pubs - d0;
     if (w != c.warns) {
       ok = false;
-      k += snprintf(why + k, n - k, " warns=%u/%u", (unsigned) w, (unsigned) c.warns);
+      k = std::min(n - 1, k + snprintf(why + k, n - k, " warns=%u/%u", (unsigned) w, (unsigned) c.warns));
     }
     if (fr != c.frames) {
       ok = false;
-      k += snprintf(why + k, n - k, " frames=%u/%u", (unsigned) fr, (unsigned) c.frames);
+      k = std::min(n - 1, k + snprintf(why + k, n - k, " frames=%u/%u", (unsigned) fr, (unsigned) c.frames));
     }
     if (c.dist1_pubs >= 0 && (int) d != c.dist1_pubs) {
       ok = false;
-      k += snprintf(why + k, n - k, " d1pubs=%u/%d", (unsigned) d, c.dist1_pubs);
+      k = std::min(n - 1, k + snprintf(why + k, n - k, " d1pubs=%u/%d", (unsigned) d, c.dist1_pubs));
     }
     return ok;
   }
