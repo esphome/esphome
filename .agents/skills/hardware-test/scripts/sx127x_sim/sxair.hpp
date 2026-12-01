@@ -738,6 +738,289 @@ class Sx126xRst : public NopPin {
   }
 };
 
+// ---------------------------------------------------------------- SX1231 / RFM69 (esphome#23170)
+// Packet mode FSK/OOK register model: 66 byte FIFO shared by TX and RX (length byte in variable length mode), RegOpMode
+// mode bits 4:2 (ModeReady at once), DIO0 by RegDioMapping1 bits 7:6 (TX 00 PacketSent; RX 00 CrcOk, 01 PayloadReady),
+// IrqFlags1 SyncAddressMatch while a packet is on air and until the FIFO is read, IrqFlags2 FifoNotEmpty/PacketSent/
+// PayloadReady/CrcOk, RegRssiValue = -2 * rssi, version 0x24 at 0x10. A CRC error is dropped by the chip
+// (CrcAutoClearOff clear), a variable length packet longer than RegPayloadLength is dropped. Writing FifoOverrun
+// empties the FIFO. Knobs: force_len_next (next delivered packet carries this length byte: 0 or > 64), timeout_flag
+// (RxTimeout without sync, cleared by RestartRx), version.
+struct Sx1231 : Radio, AirChip {
+  static constexpr uint8_t FIFO_SIZE = 66;
+  uint8_t reg[128]{};
+  uint8_t fifo[FIFO_SIZE]{};
+  uint8_t fhead{0}, fcount{0};
+  uint8_t addr{0};
+  bool payload_ready{false}, crc_ok{false}, packet_sent{false}, tx_active{false}, sync_hold{false}, signal{false};
+  bool timeout_flag{false};
+  uint8_t raw_rssi{0xFF};
+  uint8_t version{0x24};
+  int force_len_next{-1};
+  uint32_t fifo_underflow{0}, fifo_overflow{0}, fifo_clears{0}, restarts{0}, resets{0}, phantom_tx{0};
+  uint32_t bad_len_delivered{0}, tx_empty{0}, mode_writes{0};
+
+  Sx1231() { reset_regs(); }
+  void reset_regs() {
+    memset(reg, 0, sizeof(reg));
+    reg[0x01] = 0x04;
+    reg[0x03] = 0x1A;
+    reg[0x04] = 0x0B;
+    reg[0x2C] = 0x00;
+    reg[0x2D] = 0x03;
+    reg[0x2E] = 0x98;
+    reg[0x37] = 0x10;
+    reg[0x38] = 0x40;
+  }
+  uint8_t mode() const { return (reg[0x01] >> 2) & 7; }
+  bool variable() const { return (reg[0x37] & 0x80) != 0; }
+  bool listening() override { return mode() == 4; }
+  bool lora() override { return false; }
+  bool crc_on() override { return (reg[0x37] & 0x10) != 0; }
+  uint32_t airtime_us(uint16_t len) override {
+    const uint32_t br = 32000000u / std::max<uint32_t>(1, (reg[0x03] << 8) | reg[0x04]);
+    const uint32_t bytes = ((reg[0x2C] << 8) | reg[0x2D]) + ((reg[0x2E] & 0x80) ? ((reg[0x2E] >> 3) & 7) + 1 : 0) +
+                           (variable() ? 1 : 0) + len + (crc_on() ? 2 : 0);
+    return (uint32_t) ((uint64_t) bytes * 8 * 1000000 / br);
+  }
+  void show_signal_locked(bool on) override {
+    signal = on;
+    if (!on && !payload_ready)
+      sync_hold = false;
+  }
+  bool signal_visible() override { return signal || sync_hold; }
+  void update_dio_locked() override {
+    const uint8_t map = reg[0x25] >> 6;
+    bool lvl = false;
+    if (mode() == 3)
+      lvl = map == 0 && packet_sent;
+    else if (mode() == 4)
+      lvl = map == 1 ? payload_ready : map == 0 ? (payload_ready && crc_ok) : map == 2 ? signal_visible() : false;
+    set_dio_locked(lvl);
+  }
+  void fifo_push(uint8_t v) {
+    if (fcount < FIFO_SIZE) {
+      fifo[(fhead + fcount) % FIFO_SIZE] = v;
+      fcount++;
+    } else {
+      fifo_overflow++;
+    }
+  }
+  uint8_t fifo_pop() {
+    if (fcount == 0) {
+      fifo_underflow++;
+      return 0;
+    }
+    const uint8_t v = fifo[fhead];
+    fhead = (fhead + 1) % FIFO_SIZE;
+    fcount--;
+    return v;
+  }
+  void fifo_clear() {
+    fhead = fcount = 0;
+    payload_ready = crc_ok = false;
+    sync_hold = false;
+  }
+  bool unread_locked() override { return payload_ready; }
+  void put_locked(const uint8_t *data, uint16_t len, bool crc_error) override {
+    signal = jam;
+    if (crc_error && crc_on() && (reg[0x37] & 0x08) == 0) {
+      rx_crc++;  // the chip drops it and restarts RX
+      sync_hold = false;
+      update_dio_locked();
+      return;
+    }
+    // Fixed length: the chip takes reg[0x38] bytes, so a packet of another length fails its CRC check
+    if (force_len_next < 0 && !variable() && len != reg[0x38] && crc_on() && (reg[0x37] & 0x08) == 0) {
+      rx_crc++;
+      sync_hold = false;
+      update_dio_locked();
+      return;
+    }
+    if (force_len_next < 0 && variable() && len > reg[0x38]) {
+      rx_too_long++;
+      sync_hold = false;
+      update_dio_locked();
+      return;
+    }
+    fifo_clear();
+    if (variable())
+      fifo_push(force_len_next >= 0 ? (uint8_t) force_len_next : (uint8_t) len);
+    for (uint16_t i = 0; i < len; i++)
+      fifo_push(crc_error ? data[i] ^ 0x5A : data[i]);
+    if (force_len_next >= 0) {
+      bad_len_delivered++;
+      force_len_next = -1;
+    }
+    raw_rssi = (uint8_t) std::lround(-rssi * 2);
+    payload_ready = true;
+    crc_ok = !crc_error;
+    sync_hold = true;
+    rx_ok++;
+    last_rx_len = len;
+    update_dio_locked();
+  }
+  void tx_done_locked() override {
+    if (!tx_active || mode() != 3)
+      return;
+    tx_active = false;
+    packet_sent = true;
+    update_dio_locked();
+  }
+  void reset_locked() {
+    AIR.abort_tx_locked(this);
+    reset_regs();
+    fifo_clear();
+    packet_sent = tx_active = false;
+    timeout_flag = false;
+    resets++;
+    update_dio_locked();
+  }
+  void start_tx_locked_() {
+    if (fcount == 0) {
+      tx_empty++;  // TxStartCondition FifoNotEmpty: nothing to send
+      return;
+    }
+    uint8_t buf[256];
+    uint16_t n = 0;
+    const uint8_t len = variable() ? fifo_pop() : reg[0x38];
+    for (uint16_t i = 0; i < len; i++)
+      buf[n++] = fifo_pop();
+    tx_active = true;
+    start_tx_locked(this, buf, n);
+  }
+  void write_mode_locked(uint8_t v) {
+    mode_writes++;
+    const uint8_t prev = mode();
+    reg[0x01] = v;
+    const uint8_t nm = mode();
+    if (prev == 4 && nm != 4) {
+      AIR.left_rx_locked(this);
+      sync_hold = false;
+    }
+    if (prev == 3 && nm != 3) {
+      if (tx_active) {
+        tx_active = false;
+        AIR.abort_tx_locked(this);
+      }
+      packet_sent = false;
+    }
+    if (nm == 0 || (nm == 4 && prev != 4)) {
+      fifo_clear();
+      timeout_flag = false;
+    }
+    if (nm == 3 && prev != 3)
+      start_tx_locked_();
+    update_dio_locked();
+  }
+  uint8_t read_locked(uint8_t a) {
+    switch (a) {
+      case 0x00: {
+        const uint8_t v = fifo_pop();
+        if (fcount == 0)
+          fifo_clear();
+        return v;
+      }
+      case 0x10:
+        return version;
+      case 0x24:
+        return raw_rssi;
+      case 0x27:
+        return 0x80 | (mode() == 4 ? 0x40 : 0) | (mode() == 3 ? 0x20 : 0) | (mode() >= 2 ? 0x10 : 0) |
+               (timeout_flag && listening() ? 0x04 : 0) | (listening() && signal_visible() ? 0x01 : 0);
+      case 0x28:
+        return (fcount >= FIFO_SIZE ? 0x80 : 0) | (fcount ? 0x40 : 0) | (packet_sent ? 0x08 : 0) |
+               (payload_ready ? 0x04 : 0) | (payload_ready && crc_ok ? 0x02 : 0);
+      default:
+        return reg[a & 0x7F];
+    }
+  }
+  void write_locked(uint8_t a, uint8_t v) {
+    switch (a) {
+      case 0x00:
+        fifo_push(v);
+        return;
+      case 0x01:
+        write_mode_locked(v);
+        return;
+      case 0x10:
+      case 0x24:
+      case 0x27:
+        return;
+      case 0x28:
+        if (v & 0x10) {
+          fifo_clears++;
+          fifo_clear();
+        }
+        return;
+      case 0x3D:
+        reg[a] = v & ~0x04;
+        if (v & 0x04) {
+          restarts++;
+          timeout_flag = false;
+          sync_hold = false;
+        }
+        return;
+      default:
+        reg[a & 0x7F] = v;
+    }
+  }
+  uint8_t burst_reg(uint16_t p) const {
+    const uint8_t a = addr & 0x7F;
+    return a == 0 ? 0 : (uint8_t) ((a + p - 1) & 0x7F);
+  }
+  uint8_t reply_locked(uint16_t p) override {
+    if (p == 0 || (addr & 0x80))
+      return 0;
+    return read_locked(burst_reg(p));
+  }
+  void byte_locked(uint16_t p, uint8_t v) override {
+    if (p == 0)
+      addr = v;
+    else if (addr & 0x80)
+      write_locked(burst_reg(p), v);
+  }
+  void end_locked() override {
+    last_spi_us = now_us();
+    update_dio_locked();
+  }
+};
+
+// Reset is active high on the SX1231
+class Sx1231Rst : public NopPin {
+ public:
+  Sx1231 *m{nullptr};
+  void digital_write(bool v) override {
+    if (v) {
+      portENTER_CRITICAL(&MUX);
+      m->reset_locked();
+      portEXIT_CRITICAL(&MUX);
+    }
+  }
+};
+
+// A send by the model alone (no driver): the radio stays in RX in the model and its driver never knows. Stands in
+// for the async send the SX1231 driver does not have, so the other radio's listen before talk sees a busy channel.
+inline bool phantom_send(Sx1231 *m, const uint8_t *d, uint16_t n) {
+  portENTER_CRITICAL(&MUX);
+  const bool ok = !m->on_air;
+  if (ok) {
+    m->phantom_tx++;
+    start_tx_locked(m, d, n);
+  }
+  portEXIT_CRITICAL(&MUX);
+  return ok;
+}
+
+inline void log_sx1231(const char *label, Sx1231 *m) {
+  ESP_LOGI(TAG,
+           "SX1231 %s %s mode=%u fifo=%u underflow=%u overflow=%u clears=%u restarts=%u resets=%u phantom=%u "
+           "bad_len_delivered=%u tx_empty=%u mode_writes=%u",
+           label, m->name, m->mode(), m->fcount, (unsigned) m->fifo_underflow, (unsigned) m->fifo_overflow,
+           (unsigned) m->fifo_clears, (unsigned) m->restarts, (unsigned) m->resets, (unsigned) m->phantom_tx,
+           (unsigned) m->bad_len_delivered, (unsigned) m->tx_empty, (unsigned) m->mode_writes);
+}
+
 // ---------------------------------------------------------------- install helpers
 inline void start_air() {
   if (AIR.timer != nullptr)
@@ -780,6 +1063,20 @@ inline void install_sx126x(spi::SPIComponent *bus, R *radio, Sx126x *m, PinSet *
   radio->set_cs_pin(&p->cs);
   radio->set_rst_pin(rst);
   radio->set_busy_pin(&p->busy);
+  add_radio(m, name, dio_gpio);
+  start_air();
+}
+
+template<typename R>
+inline void install_sx1231(spi::SPIComponent *bus, R *radio, Sx1231 *m, PinSet *p, Sx1231Rst *rst, const char *name,
+                           int dio_gpio) {
+  p->bind(m);
+  rst->m = m;
+  bus->set_clk(&p->clk);
+  bus->set_mosi(&p->mosi);
+  bus->set_miso(&p->miso);
+  radio->set_cs_pin(&p->cs);
+  radio->set_rst_pin(rst);
   add_radio(m, name, dio_gpio);
   start_air();
 }
