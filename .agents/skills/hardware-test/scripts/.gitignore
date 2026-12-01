@@ -56,6 +56,10 @@ gatt_uuid/*.txt
 homeassistant_button/habtn*.yaml
 hub_input_sim/hubsim*.yaml
 i2c_recovery/*.log
+i2c_sim/touch_hubs/*.ev
+i2c_sim/touch_hubs/*.log
+i2c_sim/touch_hubs/binary_sensors.yaml
+i2c_sim/touch_hubs/touch-*-api.txt
 i2c_wire_ab/*/*-compile.log
 i2c_wire_ab/*/*-flash.log
 i2c_wire_ab/*/*-ser*.txt
