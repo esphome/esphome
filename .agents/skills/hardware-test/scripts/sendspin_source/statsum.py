@@ -22,7 +22,7 @@ for f in sys.argv[1:]:
         return s.mean(int(x[k]) for x in st)
 
     def c(k, cpu=cpu):
-        return s.mean(x.get(k, 0.0) for x in cpu)
+        return s.mean(x.get(k, 0.0) for x in cpu) if cpu else float("nan")
 
     print(
         f"{f.split('/')[-1]}: n={len(st)} heap_int={m('heap_int'):.0f} min_int={min(int(x['min_int']) for x in st)} "

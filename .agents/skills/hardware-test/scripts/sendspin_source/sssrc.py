@@ -166,6 +166,9 @@ async def main() -> None:
             ev = await asyncio.wait_for(started.get(), 20)
         except TimeoutError:
             print(f"CYCLE {cyc} NO STREAM", flush=True)
+            role.request_stop()
+            st["csv"].close()
+            st["csv"] = None
             continue
         fmt = ev.audio_format
         w = wave.open(f"{a.out}-{cyc}.wav", "wb")  # noqa: SIM115
@@ -182,8 +185,10 @@ async def main() -> None:
                 pcm, _ts = await asyncio.wait_for(
                     it.__anext__(), max(0.05, t_end - time.monotonic())
                 )
-            except (TimeoutError, StopAsyncIteration):
+            except TimeoutError:
                 continue
+            except StopAsyncIteration:
+                break
             w.writeframes(pcm)
             pcm_bytes += len(pcm)
             if time.monotonic() - last_stat >= 5:

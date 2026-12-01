@@ -55,10 +55,11 @@ if "--pattern" in sys.argv and ch == 2 and sw == 2:
     d = np.diff(c) % 65520
     gaps = np.nonzero(d != 1)[0]
     back = d[gaps] > 32760
-    missing = int(np.sum(d[gaps][~back] - 1))
-    replayed = int(np.sum(65520 - d[gaps][back] + 1))
+    dup = d[gaps] == 0  # the same frame twice in a row
+    missing = int(np.sum(d[gaps][~back & ~dup] - 1))
+    replayed = int(np.sum(65520 - d[gaps][back] + 1)) + int(np.sum(dup))
     out.append(
-        f"pattern_L_mismatch={badL} breaks={len(gaps)} forward_jumps={int(np.sum(~back))} missing_frames={missing} backward_jumps={int(np.sum(back))} repeated_frames~={replayed}"
+        f"pattern_L_mismatch={badL} breaks={len(gaps)} forward_jumps={int(np.sum(~back & ~dup))} missing_frames={missing} backward_jumps={int(np.sum(back))} repeated_frames~={replayed}"
     )
     if len(gaps):
         out.append(

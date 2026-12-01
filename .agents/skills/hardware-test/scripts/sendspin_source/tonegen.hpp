@@ -132,6 +132,8 @@ inline void stats(const char *tag) {
   TaskStatus_t cur[MAXT];
   uint32_t total = 0;
   const int n = uxTaskGetSystemState(cur, MAXT, &total);
+  if (n == 0)
+    ESP_LOGW("tg", "CPU skipped: more than %d tasks", MAXT);
   const uint32_t dt = total - prev_total;
   if (prev_total && dt) {
     char line[400];

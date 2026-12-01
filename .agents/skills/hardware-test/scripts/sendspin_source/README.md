@@ -12,5 +12,5 @@
   default ring a starved writer replays old DMA buffers and looks like stream reordering. STAT and CPU lines (run time
   per task) every 5 s; `statsum.py` averages them.
 - `boxcommon.yaml`: ESP32-S3-BOX-3 ES7210 microphone at 48 kHz stereo with the same stats.
-- `runcase.sh LABEL PORT DEVICE CLIENT_ID CODECS SECONDS [CYCLES]` (env `PY`, `SSPY`): serial capture, `sssrc.py` and
-  `srccheck.py` per recording. `flash.sh NAME PORT` writes the factory image and captures the boot.
+- `runcase.sh LABEL PORT DEVICE CLIENT_ID CODECS SECONDS [CYCLES]` (env `PY`, `SSPY`, `PATTERN=1` on the S3 loopback):
+  serial capture, `sssrc.py` and `srccheck.py` per recording. `flash.sh NAME PORT` writes the factory image and captures the boot.
