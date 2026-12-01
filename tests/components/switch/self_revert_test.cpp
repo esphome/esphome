@@ -11,12 +11,12 @@ class PlainSwitch : public Switch {
   void write_state(bool state) override { this->publish_state(state); }
 };
 
-// Listeners in the order codegen registers on_turn_on before on_turn_off; each filters like its trigger.
 struct Counts {
   int on_turn_on{0};
   int on_turn_off{0};
 };
 
+// Listeners in the order codegen registers on_turn_on before on_turn_off; each filters like its trigger.
 static void add_triggers(PlainSwitch &sw, Counts &counts, bool revert_on, bool revert_off) {
   sw.add_on_state_callback([&sw, &counts, revert_on](bool state) {
     if (!state)

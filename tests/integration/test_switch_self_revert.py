@@ -6,13 +6,13 @@ switch must end on the reverted state.
 
 from __future__ import annotations
 
-import asyncio
+from collections.abc import Awaitable
 
 from aioesphomeapi import EntityState, SwitchState
 import pytest
 
 from .log_utils import LineWaiter
-from .state_utils import require_entity
+from .state_utils import require_entity, subscribe_after_initial_states
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
 
@@ -24,11 +24,6 @@ async def test_switch_self_revert(
 ) -> None:
     """on_turn_on and on_turn_off each run once when the switch reverts itself."""
     waiter = LineWaiter()
-    latest: dict[int, bool] = {}
-
-    def on_state(state: EntityState) -> None:
-        if isinstance(state, SwitchState):
-            latest[state.key] = state.state
 
     async with (
         run_compiled(yaml_config, line_callback=waiter.callback),
@@ -38,13 +33,16 @@ async def test_switch_self_revert(
         guard = require_entity(entities, "guard_switch", exact=True)
         keep_on = require_entity(entities, "keep_on_switch", exact=True)
         sync = require_entity(entities, "sync", exact=True)
-        client.subscribe_states(on_state)
+        sub = await subscribe_after_initial_states(client, entities)
+        assert sub.initial_states[keep_on.key].state is True
 
-        async def final_state(key: int, expected: bool) -> None:
-            # State messages and log lines arrive on separate streams
-            async with asyncio.timeout(5.0):
-                while latest.get(key) is not expected:
-                    await asyncio.sleep(0.05)
+        def ends_on(key: int, value: bool) -> Awaitable[EntityState]:
+            return sub.waiter.expect(
+                lambda s: (
+                    isinstance(s, SwitchState) and s.key == key and s.state is value
+                ),
+                label=f"switch {key} ends {value}",
+            )
 
         async def sync_after(count: int) -> None:
             # The button press is handled after every change the command caused has run
@@ -53,7 +51,6 @@ async def test_switch_self_revert(
 
         # Restoring the initial states at boot runs the triggers too; count from here
         await sync_after(1)
-        await final_state(keep_on.key, True)
         boot = {
             line: waiter.count(line)
             for line in (
@@ -67,14 +64,16 @@ async def test_switch_self_revert(
         def ran(line: str) -> int:
             return waiter.count(line) - boot[line]
 
+        guard_off = ends_on(guard.key, False)
         client.switch_command(guard.key, True)
         await sync_after(2)
+        await guard_off
         assert ran("GUARD on_turn_on") == 1
         assert ran("GUARD on_turn_off") == 1
-        await final_state(guard.key, False)
 
+        keep_on_on = ends_on(keep_on.key, True)
         client.switch_command(keep_on.key, False)
         await sync_after(3)
+        await keep_on_on
         assert ran("KEEP on_turn_off") == 1
         assert ran("KEEP on_turn_on") == 1
-        await final_state(keep_on.key, True)
