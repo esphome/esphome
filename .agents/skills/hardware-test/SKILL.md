@@ -326,6 +326,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   and slot blanking UF2, Thread device config)
 - `speaker_media_player/` (API player driver, pipeline task case runner)
 - `speaker_tts_pause/` (streamed TTS with a pause)
+- `spi_rec/` (fake register chips for 20 SPI drivers with a chip select window recorder, hardware bus tee and SPI3
+  wire sniffer)
 - `spi_self/` (config generator for four boards, capture header, runner, checker and build diff)
 - `static_buffer/` (`cg.static_buffer` probe components and config)
 - `sun/` (longitude sweep package, runner and checker)
