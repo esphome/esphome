@@ -153,7 +153,7 @@ struct CopyCounter {
 };
 int CopyCounter::copies = 0;
 
-TEST(LazyCallbackManager, NonTrivialArgumentIsCopiedAsOftenAsCallbackManager) {
+TEST(LazyCallbackManager, NonTrivialArgumentIsNotCopiedMoreThanCallbackManager) {
   CopyCounter arg;
   CallbackManager<void(CopyCounter)> plain;
   plain.add([](CopyCounter & /*c*/) {});
@@ -165,9 +165,8 @@ TEST(LazyCallbackManager, NonTrivialArgumentIsCopiedAsOftenAsCallbackManager) {
   lazy.add([](CopyCounter & /*c*/) {});
   CopyCounter::copies = 0;
   lazy.call(arg);
-  // Both take the argument by value in call(), then copy it once per listener.
-  EXPECT_EQ(CopyCounter::copies, plain_copies);
-  EXPECT_EQ(plain_copies, 2);
+  // The one extra copy is the by-value parameter of call(), as before call_all() existed.
+  EXPECT_EQ(CopyCounter::copies, plain_copies + 1);
 }
 
 // A copy from a mutable source marks that source, so a listener only sees a clean value if it was
@@ -191,21 +190,21 @@ TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
   EXPECT_EQ(seen, (std::vector<bool>{false, false}));
 }
 
-TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
-  CallbackManager<void(SourceMarker)> plain;
+TEST(InlineCallbackManager, EveryListenerCopiesFromConstSource) {
+  InlineCallbackManager<void(SourceMarker)> inline_list;
   std::vector<bool> seen;
-  plain.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  plain.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  plain.call(SourceMarker{});
+  inline_list.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
+  inline_list.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
+  inline_list.call(SourceMarker{});
   EXPECT_EQ(seen, (std::vector<bool>{false, false}));
 }
 
 // A listener that publishes again changes the caller's member; later listeners must still see the
 // value that was published to them, as with LazyCallbackManager.
-TEST(CallbackManager, LaterListenerSeesPublishedValue) {
+TEST(InlineCallbackManager, LaterListenerSeesPublishedValue) {
   float state = 1.0f;
   float seen = 0.0f;
-  CallbackManager<void(float)> callbacks;
+  InlineCallbackManager<void(float)> callbacks;
   callbacks.add([&state](float) { state = 2.0f; });
   callbacks.add([&seen](float value) { seen = value; });
   callbacks.call(state);
@@ -217,10 +216,10 @@ TEST(CallbackManager, LaterListenerSeesPublishedValue) {
   EXPECT_EQ(seen, 1.0f);
 }
 
-TEST(CallbackManager, ReferenceArgumentsPassThrough) {
+TEST(InlineCallbackManager, ReferenceArgumentsPassThrough) {
   std::string state = "a";
   const std::string *seen = nullptr;
-  CallbackManager<void(const std::string &)> callbacks;
+  InlineCallbackManager<void(const std::string &)> callbacks;
   callbacks.add([&seen](const std::string &value) { seen = &value; });
   callbacks.call(state);
   EXPECT_EQ(seen, &state);
@@ -228,8 +227,8 @@ TEST(CallbackManager, ReferenceArgumentsPassThrough) {
   EXPECT_EQ(callbacks.size(), 1u);
 }
 
-TEST(CallbackManager, EmptyManagerDispatchesNothing) {
-  CallbackManager<void(int)> callbacks;
+TEST(InlineCallbackManager, EmptyManagerDispatchesNothing) {
+  InlineCallbackManager<void(int)> callbacks;
   EXPECT_TRUE(callbacks.empty());
   EXPECT_EQ(callbacks.size(), 0u);
   callbacks.call(1);

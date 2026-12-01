@@ -102,7 +102,7 @@ class Microphone {
     this->data_callbacks_.call(AudioCapture{data, stream_info, capture_time_us});
   }
 
-  bool has_data_callbacks_() const { return !this->data_callbacks_.empty(); }
+  bool has_data_callbacks_() const { return this->data_callbacks_.size() > 0; }
 
   State state_{STATE_STOPPED};
   bool mute_state_{false};
