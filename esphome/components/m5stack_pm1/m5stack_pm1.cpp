@@ -13,6 +13,8 @@ ESPHOME_LOG_TAG(TAG, "m5stack_pm1");
 // The writable part of the GPIO window starts at the drive register; 0x12 is read only.
 static constexpr size_t GPIO_CONFIG_OFFSET = offsetof(M5StackPM1GPIORegs, drive);
 static constexpr size_t GPIO_CONFIG_LEN = sizeof(M5StackPM1GPIORegs) - GPIO_CONFIG_OFFSET;
+// The PM1 needs up to about a second after power-on before it answers; the retries below are 100 ms apart.
+static constexpr uint8_t STARTUP_ATTEMPTS = 11;
 
 /// Set a pin's 2-bit field in a register pair: pins 0-3 use the first register, pin 4 the second.
 static constexpr void set_pin_field(uint8_t (&fields)[2], uint8_t pin, uint8_t value) {
@@ -22,26 +24,23 @@ static constexpr void set_pin_field(uint8_t (&fields)[2], uint8_t pin, uint8_t v
 }
 
 /// The controller may still be starting after the power cycle, so retry the first transactions.
-template<typename F> static bool retry_while_starting(F &&attempt) {
-  static constexpr uint8_t MAX_ATTEMPTS = 6;
+template<typename F> static bool retry_while_starting(F &&attempt, uint8_t max_attempts = 6) {
   static constexpr uint32_t RETRY_DELAY_MS = 100;
   for (uint8_t i = 1;; i++) {
     if (attempt())
       return true;
-    if (i == MAX_ATTEMPTS)
+    if (i == max_attempts)
       return false;
     delay(RETRY_DELAY_MS);  // NOLINT
   }
 }
 
 void M5StackPM1Component::setup() {
-  // The M5Stack PM1 reset/download sequence powers the rails off for 500 ms before turning them on again.
-  // Give that sequence time to finish before the first I2C transaction, then tolerate a slow firmware start.
-  delay(500);  // NOLINT
   // The controller starts in the 100 kHz mode; SPD selects the 400 kHz mode.
   const uint8_t speed = this->fast_mode_ ? M5STACK_PM1_I2C_CFG_SPD : 0;
-  if (!this->setup_check(retry_while_starting([this, speed]() { return this->write_byte(REG_I2C_CFG, speed); }),
-                         LOG_STR("Unable to configure I2C speed")) ||
+  if (!this->setup_check(
+          retry_while_starting([this, speed]() { return this->write_byte(REG_I2C_CFG, speed); }, STARTUP_ATTEMPTS),
+          LOG_STR("Unable to configure I2C speed")) ||
       !this->setup_check(this->read_device_info_(), LOG_STR("Unable to read device information")) ||
       !this->setup_check(
           this->read_bytes(REG_GPIO_MODE, reinterpret_cast<uint8_t *>(&this->gpio_regs_), sizeof(this->gpio_regs_)),
