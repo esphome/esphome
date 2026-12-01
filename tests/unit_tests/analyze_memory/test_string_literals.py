@@ -137,7 +137,7 @@ def test_string_literals_missing_rodata_warns(
             _sections(str(obj_dir / WEB_OBJ), str(obj_dir / LIGHT_OBJ)), obj_dir
         )
     assert analyzer._string_literals == []
-    (record,) = [r for r in caplog.records if "No .rodata dump" in r.getMessage()]
+    (record,) = (r for r in caplog.records if "No .rodata dump" in r.getMessage())
     assert record.levelname == level
 
 
