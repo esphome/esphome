@@ -106,11 +106,17 @@ class Session(threading.Thread):
                     i = buf.find(b"\r\n")
                     if i < 0:
                         break
-                    size = int(buf[:i].split(b";")[0], 16)
+                    try:
+                        size = int(buf[:i].split(b";")[0], 16)
+                    except ValueError:
+                        self.end = f"bad-chunk:{buf[:i][:20]!r}@{now():.1f}"
+                        break
                     if len(buf) < i + 2 + size + 2:
                         break
                     body += buf[i + 2 : i + 2 + size]
                     buf = buf[i + 2 + size + 2 :]
+                if self.end.startswith("bad-chunk"):
+                    break
             else:
                 body += buf
                 buf = b""

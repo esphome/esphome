@@ -125,13 +125,14 @@ for rep in range(args.reps):
             st.start()
             time.sleep(0.3)
         time.sleep(6)  # greeting
+        stim = []  # a failed stimulus means the race was never set up: the trial cannot pass
         if args.busy:
-            post("/switch/Busy/turn_on")
+            stim.append(post("/switch/Busy/turn_on"))
             time.sleep(args.busy)
-            post("/switch/Busy/turn_off")
+            stim.append(post("/switch/Busy/turn_off"))
         else:
             for _ in range(args.burst):
-                toggle()
+                stim.append(toggle())
                 time.sleep(0.15)
         time.sleep(2)
         t_idle = now()
@@ -151,6 +152,7 @@ for rep in range(args.reps):
             "idle": idle,
             "post1": s1,
             "post2": s2,
+            "stimulus": stim,
             "streams": [
                 {
                     "head": st.head,
@@ -160,7 +162,8 @@ for rep in range(args.reps):
                     "lat2": lat2[i],
                     "eof": None if st.eof is None else round(st.eof - t1, 2),
                     "err": st.err,
-                    "ok": st.head
+                    "ok": all(x == 200 for x in stim)
+                    and st.head
                     and not rx_in_idle[i]
                     and open_after_idle[i]
                     and lat1[i] is not None
