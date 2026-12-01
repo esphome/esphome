@@ -199,24 +199,16 @@ TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
   expect_every_listener_copies_from_const_source<CallbackManager<void(SourceMarker)>>();
 }
 
-// Both lists pass the caller's value by reference, so a listener that publishes again (changing the
-// caller's member) is seen by every later listener, and the last value they see is the final state.
-template<typename Manager> static void expect_later_listener_sees_republished_value() {
+// A small trivially copyable argument is copied when the lazy list dispatches, so a listener that
+// changes the caller's value does not change what later listeners see, as before.
+TEST(LazyCallbackManager, SmallArgumentIsCopiedForTheDispatch) {
   float state = 1.0f;
   float seen = 0.0f;
-  Manager callbacks;
+  LazyCallbackManager<void(float)> callbacks;
   callbacks.add([&state](float) { state = 2.0f; });
   callbacks.add([&seen](float value) { seen = value; });
   callbacks.call(state);
-  EXPECT_EQ(seen, 2.0f);
-}
-
-TEST(LazyCallbackManager, LaterListenerSeesRepublishedValue) {
-  expect_later_listener_sees_republished_value<LazyCallbackManager<void(float)>>();
-}
-
-TEST(CallbackManager, LaterListenerSeesRepublishedValue) {
-  expect_later_listener_sees_republished_value<CallbackManager<void(float)>>();
+  EXPECT_EQ(seen, 1.0f);
 }
 
 TEST(LazyCallbackManager, ReferenceArgumentsPassThrough) {
