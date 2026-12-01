@@ -1,5 +1,3 @@
-from dataclasses import dataclass
-
 import esphome.codegen as cg
 from esphome.components import switch
 from esphome.components.api import wizard
@@ -48,31 +46,9 @@ FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class _SwitchType:
-    """How the code for one switch type is generated.
-
-    Attributes:
-        setter: Name of the hub method that is given the switch, e.g. ``set_enabled_switch``.
-        apply: Hub call the switch makes when it is turned on or off, with ``state`` in scope,
-            e.g. ``set_enabled(state)``.
-    """
-
-    setter: str
-    apply: str
-
-
-_SWITCH_TYPES: dict[str, _SwitchType] = {
-    CONF_ENABLED: _SwitchType(setter="set_enabled_switch", apply="set_enabled(state)"),
-}
-
-
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_BLE_ID])
     switches = switch.sub_switches(config, parent=hub)
-    switch_type = _SWITCH_TYPES[config[CONF_TYPE]]
     # The hub restores the switch in setup() and publishes every enable or disable request.
-    await switches.create(
-        config, getattr(hub, switch_type.setter), apply=switch_type.apply
-    )
+    await switches.create(config, hub.set_enabled_switch, apply="set_enabled(state)")
     cg.add_define("USE_ESP32_BLE_SWITCH")
