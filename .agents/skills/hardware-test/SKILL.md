@@ -206,6 +206,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `dfrobot_sen0395/` (API driver and case runner)
 - `display_recorder/` (recording fake display component, test image writer, scene package, host checker)
 - `ds248x_sim/` (DS2482-800 simulator, configs, driver)
+- `e131/` (hand-built sACN sender with several sources, pixel change monitor, ESP32 and ESP8266 packages, scenario
+  scripts for arbitration, handoff and omitted slots, runner and summaries)
 - `entity_icons/` (icon and device class readback over the API, MQTT discovery, web_server and dump_config, with a
   comparer)
 - `entity_transport/trcheck.py` (remote entity values against the sender's)

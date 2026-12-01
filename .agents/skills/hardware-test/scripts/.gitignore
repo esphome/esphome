@@ -38,6 +38,11 @@ climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
 display_recorder/*.png
 display_recorder/*.txt
+e131/*-log.txt
+e131/*-send.txt
+e131/*-web.txt
+e131/*.err
+e131/*.log
 esp8266_edges/*-cap.txt
 esp8266_edges/*.log
 esp8266_flash_prefs/*-api.txt
