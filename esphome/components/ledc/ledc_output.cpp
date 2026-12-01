@@ -1,4 +1,5 @@
 #include "ledc_output.h"
+#include "ledc_duty.h"
 #include "esphome/core/log.h"
 
 #ifdef USE_ESP32
@@ -161,9 +162,8 @@ void LEDCOutput::write_duty_() {
 #ifdef USE_LEDC_DITHERING
   fractional_bits = this->dithering_ ? 4 : 0;
 #endif
-  const uint32_t max_duty = ((uint32_t(1) << this->bit_depth_) - 1) << fractional_bits;
-  const float duty_rounded = roundf(this->duty_ * max_duty);
-  auto duty = static_cast<uint32_t>(duty_rounded);
+  const uint32_t max_duty = full_scale_ticks(this->bit_depth_, fractional_bits);
+  const uint32_t duty = duty_to_ticks(this->duty_, this->bit_depth_, fractional_bits);
   if (duty == this->last_duty_) {
     this->status_clear_warning();
     this->disable_loop();
@@ -218,8 +218,7 @@ void LEDCOutput::setup() {
 #if !defined(CLANG_TIDY)
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
     PERIPH_RCC_ATOMIC() { ledc_ll_reset_register(0); }
-#elif ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0) || \
-    (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0) && !defined(__PERIPH_CTRL_ALLOW_LEGACY_API))
+#elif ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0) || !defined(__PERIPH_CTRL_ALLOW_LEGACY_API)
     // Also on the targets whose periph_module_reset() is an empty stub in ESP-IDF 5.x (P4, C5, C61, H4)
     PERIPH_RCC_ATOMIC() {
       ledc_ll_enable_reset_reg(true);

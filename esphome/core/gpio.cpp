@@ -1,4 +1,5 @@
 #include "esphome/core/gpio.h"
+#include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -19,6 +20,13 @@ void log_pin(const char *tag, const char *prefix, GPIOPin *pin) {
 }
 #endif
 
+void pulse_pin(GPIOPin *pin, bool level, uint32_t width_us) {
+  pin->digital_write(level);
+  if (width_us != 0)
+    delayMicroseconds(width_us);
+  pin->digital_write(!level);
+}
+
 namespace internal {
 void pulse_reset_ms(GPIOPin *pin, uint32_t high_before_ms, uint32_t low_ms, uint32_t high_after_ms) {
   if (pin == nullptr)
@@ -31,6 +39,17 @@ void pulse_reset_ms(GPIOPin *pin, uint32_t high_before_ms, uint32_t low_ms, uint
     delay(waits[i]);
   }
 }
+}  // namespace internal
+
+void setup_output_pin(GPIOPin *pin, bool level) {
+  if (pin == nullptr)
+    return;
+  pin->setup();
+  pin->digital_write(level);
+}
+
+namespace internal {
+void IRAM_ATTR wake_loop_isr(Component *component) { component->enable_loop_soon_any_context(); }
 }  // namespace internal
 
 }  // namespace esphome
