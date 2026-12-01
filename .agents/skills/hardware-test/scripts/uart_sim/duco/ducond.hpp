@@ -105,6 +105,10 @@ inline void tick() {
 }
 
 inline void handle(std::vector<uint8_t> frame) {
+  if (frame.size() < 5) {
+    ESP_LOGW("box", "RX request too short");
+    return;
+  }
   const uint16_t crc = esphome::crc16(frame.data(), frame.size() - 2);
   if ((crc & 0xFF) != frame[frame.size() - 2] || (crc >> 8) != frame[frame.size() - 1])
     ESP_LOGW("box", "RX request with a bad CRC");

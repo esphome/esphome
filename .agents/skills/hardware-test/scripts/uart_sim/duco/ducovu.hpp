@@ -81,6 +81,10 @@ inline void node_info(uint8_t address, uint8_t &type, uint8_t &network) {
 }
 
 inline void handle(const std::vector<uint8_t> &frame) {
+  if (frame.size() < 5) {
+    ESP_LOGW("box", "RX request too short");
+    return;
+  }
   const uint16_t crc = esphome::crc16(frame.data(), frame.size() - 2);
   if ((crc & 0xFF) != frame[frame.size() - 2] || (crc >> 8) != frame[frame.size() - 1])
     ESP_LOGW("box", "RX request with a bad CRC");
@@ -135,33 +139,25 @@ template<typename V> void poll(V *vu) {
       rx.erase(rx.begin());
       continue;
     }
-    // the hub stuffs AA as AA 01 too; unstuff while collecting
-    std::vector<uint8_t> frame;
-    size_t i = 2;
-    while (i < rx.size()) {
-      frame.push_back(rx[i]);
-      if (rx[i] == 0xAA && i + 1 < rx.size() && rx[i + 1] == 0x01)
-        i++;
-      i++;
-      if (frame.size() >= 1 && frame.size() == static_cast<size_t>(frame[0]) + 3)
-        break;
-    }
-    if (frame.empty() || frame.size() < static_cast<size_t>(frame[0]) + 3)
-      return;  // incomplete
-    rx.erase(rx.begin(), rx.begin() + i);
+    // Duco::send() does not byte stuff requests, so take len + 3 raw bytes
+    const size_t total = 2 + rx[2] + 3;
+    if (rx.size() < total)
+      return;
+    std::vector<uint8_t> frame(rx.begin() + 2, rx.begin() + total);
+    rx.erase(rx.begin(), rx.begin() + total);
     handle(frame);
     return;
   }
 }
 
-// Every node type byte straight through node_type_name(), four per call; returns false when done.
+// Every node type byte straight through node_type_name(), eight per call; returns false when done.
 inline uint16_t sweep_next = 0;
 inline bool sweep_step() {
   if (sweep_next > 255)
     return false;
   char line[160];
   size_t pos = 0;
-  for (int k = 0; k < 8 && sweep_next <= 255; k++, sweep_next++) {
+  for (int k = 0; k < 8 && sweep_next <= 255 && pos + 21 < sizeof(line); k++, sweep_next++) {
     char name[16];
     const char *src = LOG_STR_ARG(esphome::duco::node_type_name(static_cast<uint8_t>(sweep_next), 0));
 #ifdef USE_ESP8266
