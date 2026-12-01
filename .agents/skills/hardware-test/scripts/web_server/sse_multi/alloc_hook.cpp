@@ -21,10 +21,12 @@ void *IRAM_ATTR __wrap_realloc(void *ptr, size_t size) {  // NOLINT
   return __real_realloc(ptr, size);
 }
 }
-uint32_t probe_free_heap() { return ESP.getFreeHeap(); }
+uint32_t probe_free_heap() { return ESP.getFreeHeap(); }  // NOLINT(readability-static-accessed-through-instance)
 uint32_t probe_sys_min_heap() { return 0; }
-uint32_t probe_largest_block() { return ESP.getMaxFreeBlockSize(); }
-uint32_t probe_min_stack() { return ESP.getFreeContStack(); }
+uint32_t probe_largest_block() {
+  return ESP.getMaxFreeBlockSize();  // NOLINT(readability-static-accessed-through-instance)
+}
+uint32_t probe_min_stack() { return ESP.getFreeContStack(); }  // NOLINT(readability-static-accessed-through-instance)
 #endif
 #ifdef USE_ESP32
 #include <esp_attr.h>
