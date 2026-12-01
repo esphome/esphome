@@ -106,8 +106,9 @@ ES3C35P = DriverChip(
 # The speakerless variant uses the same display
 ES3C35P.extend("ES3C35P-NS")
 
-# 2.8" 240x320 ILI9341V IPS panel on an ESP32-S3. Init sequence from LCDwiki's ILI9341V_Init.txt
-# for this board: https://www.lcdwiki.com/res/ES3C28P/ILI9341V_Init.txt
+# 2.8" 240x320 ILI9341V IPS panel on an ESP32-S3; the ES3N28P without touch has the same display.
+# Init sequence from LCDwiki's ILI9341V_Init.txt for this board:
+# https://www.lcdwiki.com/res/ES3C28P/ILI9341V_Init.txt
 # Its power and VCOM values differ from the generic ILI9341 model, whose values leave an
 # afterimage on this panel. DFUNCTR 0xA2 sets the source scan direction, so no mirror_x is needed.
 # fmt: off
@@ -139,6 +140,3 @@ ES3C28P = ILI9341.extend(
     ),
 )
 # fmt: on
-
-# The variant without touch uses the same display
-ES3C28P.extend("ES3N28P")
