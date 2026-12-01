@@ -3,6 +3,8 @@
 // Register-file chips with an auto-increment pointer: MPR121 (0x5A, 0x5B, idle 0x5C), CAP1188 (0x29, idle 0x28),
 // SX1509 keypad (0x3E), TTP229-LSF (0x57, raw 2-byte read). tick() walks a scripted press/release list and checks
 // every tracked binary sensor's state and its state-change count after each step; lines: STEP, CHECK, SUMMARY, DONE.
+#include <algorithm>
+#include <cstdarg>
 #include <cstring>
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/i2c/i2c_bus.h"
@@ -32,6 +34,19 @@ inline Dev devs[] = {
     {0x5A, K_MPR}, {0x5B, K_MPR}, {0x5C, K_MPR}, {0x29, K_CAP}, {0x28, K_CAP}, {0x3E, K_SX}, {0x57, K_TTP},
 };
 enum DevIdx { MA, MB, MC, CA, CB, SX, TT };
+
+// snprintf append that never moves k past the end of buf, so a long diagnostic is cut, not overrun.
+inline void appendf(char *buf, size_t size, size_t &k, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+inline void appendf(char *buf, size_t size, size_t &k, const char *fmt, ...) {
+  if (k + 1 >= size)
+    return;
+  va_list ap;
+  va_start(ap, fmt);
+  int r = vsnprintf(buf + k, size - k, fmt, ap);
+  va_end(ap);
+  if (r > 0)
+    k = std::min(k + (size_t) r, size - 1);
+}
 
 inline void reset_dev(Dev &d) {
   memset(d.regs, 0, sizeof(d.regs));
@@ -214,8 +229,8 @@ inline void boot_snapshot() {
   char buf[200];
   size_t k = 0;
   for (int e = 0; e < E_N; e++)
-    k += snprintf(buf + k, sizeof(buf) - k, "%s=%s ", ENT_NAMES[e],
-                  !ents[e]->has_state() ? "none" : (ents[e]->state ? "ON" : "OFF"));
+    appendf(buf, sizeof(buf), k, "%s=%s ", ENT_NAMES[e],
+            !ents[e]->has_state() ? "none" : (ents[e]->state ? "ON" : "OFF"));
   ESP_LOGI(TAG, "BOOT %s", buf);
 }
 
@@ -227,8 +242,8 @@ inline void dump_thresholds() {
     for (int ch = 0; ch < 12; ch++) {
       uint8_t t = 0x41 + 2 * ch, r = 0x42 + 2 * ch;
       if (d.writes_at[t] || d.writes_at[r])
-        k += snprintf(buf + k, sizeof(buf) - k, "ch%d=%02X/%02X(w%u) ", ch, d.regs[t], d.regs[r],
-                      (unsigned) (d.writes_at[t] + d.writes_at[r]));
+        appendf(buf, sizeof(buf), k, "ch%d=%02X/%02X(w%u) ", ch, d.regs[t], d.regs[r],
+                (unsigned) (d.writes_at[t] + d.writes_at[r]));
     }
     buf[k] = 0;
     ESP_LOGI(TAG, "THRESH %02X %s| ECR=%02X status_reads=%u gpio_reads=%u xfers=%u", d.addr, k ? buf : "none ",
@@ -286,20 +301,20 @@ inline void end_step() {
     bool st = ents[e]->has_state() && ents[e]->state;
     if (st != want_on || delta != want_delta) {
       ok = false;
-      k += snprintf(buf + k, sizeof(buf) - k, "%s:%s/d%u(want %s/d%u) ", ENT_NAMES[e], st ? "ON" : "OFF",
-                    (unsigned) delta, want_on ? "ON" : "OFF", (unsigned) want_delta);
+      appendf(buf, sizeof(buf), k, "%s:%s/d%u(want %s/d%u) ", ENT_NAMES[e], st ? "ON" : "OFF", (unsigned) delta,
+              want_on ? "ON" : "OFF", (unsigned) want_delta);
     }
   }
   for (int c = 1; c < 256; c++) {
     uint32_t d = keys_seen[c] - keys_before[c];
     if (d != (c == s.key ? 1u : 0u)) {
       ok = false;
-      k += snprintf(buf + k, sizeof(buf) - k, "key'%c' d%u ", c, (unsigned) d);
+      appendf(buf, sizeof(buf), k, "key'%c' d%u ", c, (unsigned) d);
     }
   }
   if (s.rdm_n && tags_seen - tags_before != s.rdm_n) {
     ok = false;
-    k += snprintf(buf + k, sizeof(buf) - k, "on_tag d%u want %u ", (unsigned) (tags_seen - tags_before), s.rdm_n);
+    appendf(buf, sizeof(buf), k, "on_tag d%u want %u ", (unsigned) (tags_seen - tags_before), s.rdm_n);
   }
   buf[k] = 0;
   char what[64];
