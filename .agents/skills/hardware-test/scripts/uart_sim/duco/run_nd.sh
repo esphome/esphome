@@ -19,5 +19,5 @@ else
   echo "ERROR: $N.local did not resolve, no selects driven"; RC=1
 fi
 wait $CAP || { echo "serial capture failed"; RC=1; }
-$PY "$H/check_nd.py" "$D/$N-ser.txt" || RC=1
+$PY "$H/check_nd.py" "$D/$N-ser.txt" "$D/$N-drive.txt" || RC=1
 exit $RC
