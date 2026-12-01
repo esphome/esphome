@@ -55,13 +55,19 @@ def _vals(seq: int) -> dict:
     }
 
 
+def _clock(seq: int) -> str:
+    """A valid YYMMDDhhmmssX time SEQ seconds after 10:00:00."""
+    s = seq % 36000
+    return f"261128{10 + s // 3600:02d}{s // 60 % 60:02d}{s % 60:02d}W"
+
+
 def _dsmr5_body(seq: int, version: str, extra: list[str] | None = None) -> str:
     v = _vals(seq)
     lines = [
         "/ISK5\\2M550T-1012",
         "",
         f"1-3:0.2.8({version})",
-        f"0-0:1.0.0(2611281{seq % 100000:05d}W)",
+        f"0-0:1.0.0({_clock(seq)})",
         "0-0:96.1.1(4530303434303037313331363530363137)",
         f"1-0:1.8.1({v['t1']:010.3f}*kWh)",
         f"1-0:1.8.2({v['t2']:010.3f}*kWh)",
@@ -104,7 +110,7 @@ def lux(seq: int = 0) -> bytes:
         "/Lux5\\253833635_A",
         "",
         "1-3:0.2.8(42)",
-        f"0-0:1.0.0(2611281{seq % 100000:05d}W)",
+        f"0-0:1.0.0({_clock(seq)})",
         "0-0:42.0.0(53414731303330373030303330303030)",
         f"1-0:1.8.0({v['lux']:010.3f}*kWh)",
         "1-0:2.8.0(000000.000*kWh)",

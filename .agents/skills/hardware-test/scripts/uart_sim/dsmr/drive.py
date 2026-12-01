@@ -19,11 +19,12 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
-from apiconn import connect, log_text  # noqa: E402
+from apiconn import connect, log_text, stop_event  # noqa: E402
 import dsmrsim as d  # noqa: E402
 
 KEY = "00112233445566778899AABBCCDDEEFF"
 OTHER_KEY = "FFEEDDCCBBAA99887766554433221100"
+HEAP = ("heap_free", "heap_min", "heap_block", "loop_stack_free")
 
 
 class Port:
@@ -65,13 +66,11 @@ class Dev:
         self.states: list[tuple[float, str, object]] = []
         self.logs: list[tuple[float, str]] = []
         self.names: dict[int, str] = {}
-        self.last: dict[str, object] = {}
 
     def on_state(self, st) -> None:
         name = self.names.get(st.key, str(st.key))
         v = getattr(st, "state", None)
         self.states.append((time.monotonic(), name, v))
-        self.last[name] = v
 
     def on_log(self, msg) -> None:
         self.logs.append((time.monotonic(), log_text(msg)))
@@ -99,10 +98,12 @@ async def case(
 ) -> dict:
     """SENDS: (delay before write, bytes). EXPECT: the telegrams the PR should publish (for the summary only)."""
     t0, m = time.monotonic(), port.mark()
-    sent = b""
+    sent, due = b"", t0
     for delay, b in sends:
-        await asyncio.sleep(delay)
-        port.write(b)
+        # delays run from the previous write's start, so slow writes at 9600 baud do not stretch the interval
+        due += delay
+        await asyncio.sleep(max(0.0, due - time.monotonic()))
+        await asyncio.to_thread(port.write, b)
         sent += b
     await asyncio.sleep(settle)
     # the telegram text sensor is internal by default (no API state): the on_value lambda logs each value's length
@@ -125,6 +126,9 @@ async def case(
         "dsmr_logs": [
             x for x in dev.logs_since(t0, "[dsmr") if "Telegram content" not in x
         ][:16],
+        "pin_high_logs": len(
+            [x for x in dev.logs_since(t0, "[dsmr") if "pin to 1" in x]
+        ),
         "tg_logs": tgl,
         "pub_offsets_s": [
             round(t - t0, 2) for t, x in dev.logs if t >= t0 and "TG len=" in x
@@ -137,7 +141,11 @@ async def case(
         r["p1out_equals_expected_without_crlf"] = out == b"".join(
             e[:-2] for e in expect
         )
-    r["sensors"] = {k: v for k, v in dev.last.items() if k != "telegram"}
+    r["sensors"] = [
+        (round(t - t0, 2), n, v)
+        for t, n, v in dev.states
+        if t >= t0 and n != "telegram" and n not in HEAP
+    ]
     keys = [
         "case",
         "published",
@@ -166,9 +174,7 @@ def classify(out: bytes, lens: list[int], sent: list[bytes]) -> list[str]:
         i += n
         if p in sent:
             res.append("exact")
-        elif any(x.endswith(b"\r\n") and p == x[:-2] for x in sent) or any(
-            p + b"\r\n" in x for x in sent if p.startswith(b"/")
-        ):
+        elif any(x.endswith(b"\r\n") and p == x[:-2] for x in sent):
             res.append("without_final_crlf")
         elif any(b"!" in x and p == x[: x.rindex(b"!") + 1] for x in sent):
             res.append("up_to_bang_only")
@@ -273,8 +279,9 @@ async def run_b(dev: Dev, port: Port, soak: int) -> list[dict]:
         2.0,
         None,
     )
-    r["pin_high_logs"] = len([x for x in r["dsmr_logs"] if "pin to 1" in x])
     R.append(r)
+    if soak:
+        R.append(await soak_run(dev, port, soak, lambda s: d.dsmr22(1000 + s)))
     return R
 
 
@@ -299,7 +306,7 @@ async def run_c(dev: Dev, port: Port, soak: int) -> list[dict]:
             "encrypted_plaintext_without_final_crlf_x2",
             [(1.2, d.encrypt(p, KEY, 30)), (1.2, d.encrypt(p, KEY, 31))],
             2.0,
-            None,
+            [p, p],
         )
     )
     p = d.bad_crc(d.lux(40))
@@ -354,10 +361,10 @@ async def soak_run(dev: Dev, port: Port, seconds: int, gen, plain=None) -> dict:
     s = 0
     while time.monotonic() - t0 < seconds:
         b = gen(s)
-        port.write(b)
+        await asyncio.to_thread(port.write, b)
         sent.append(plain(s) if plain else b)
         s += 1
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(max(0.0, t0 + s - time.monotonic()))
     await asyncio.sleep(3)
     lens = [
         int(x.split("TG len=")[1].split()[0]) for x in dev.logs_since(t0, "TG len=")
@@ -368,19 +375,15 @@ async def soak_run(dev: Dev, port: Port, seconds: int, gen, plain=None) -> dict:
     for n in lens:
         pieces.append(out[i : i + n])
         i += n
-    sset = set(sent) | {x[:-2] for x in sent}
-    heap = {
-        k: [v for t, n, v in dev.states if n == k and t >= t0]
-        for k in ("heap_free", "heap_min", "heap_block", "loop_stack_free")
-    }
+    exact = set(sent)
+    sset = exact | {x[:-2] for x in sent}
+    heap = {k: [v for t, n, v in dev.states if n == k and t >= t0] for k in HEAP}
     r = {
         "case": f"soak_{seconds}s_1_per_s",
         "sent": len(sent),
         "published": len(lens),
-        "pieces_exact_sent_with_crlf": sum(p in set(sent) for p in pieces),
-        "pieces_sent_without_crlf": sum(
-            p in sset and p not in set(sent) for p in pieces
-        ),
+        "pieces_exact_sent_with_crlf": sum(p in exact for p in pieces),
+        "pieces_sent_without_crlf": sum(p in sset and p not in exact for p in pieces),
         "p1out_matches_lens": len(out) == sum(lens),
         "p1out_len": len(out),
         "heap": {
@@ -403,7 +406,8 @@ async def main() -> None:
     baud, seven = (9600, True) if a.kind == "b" else (115200, False)
     port = Port(a.port, baud, seven)
     dev = Dev()
-    cli = await connect(a.host or f"{a.name}.local", tries=60)
+    lost, on_stop = stop_event()
+    cli = await connect(a.host or f"{a.name}.local", tries=60, on_stop=on_stop)
     info = await cli.device_info()
     ents, _ = await cli.list_entities_services()
     dev.names = {e.key: e.name for e in ents}
@@ -423,17 +427,18 @@ async def main() -> None:
                 "compiled": info.compilation_time,
                 "esphome": info.esphome_version,
                 "idle_rx_bytes_before": idle_junk,
+                "api_lost": lost.is_set(),
                 "results": results,
             },
             f,
             indent=1,
         )
-    with pathlib.Path(a.out.replace(".json", "-logs.txt")).open(
-        "w", encoding="utf-8"
-    ) as f:
+    out = pathlib.Path(a.out)
+    with out.with_name(f"{out.stem}-logs.txt").open("w", encoding="utf-8") as f:
         f.writelines(f"{t:.3f} {x}\n" for t, x in dev.logs)
-    with pathlib.Path(a.out.replace(".json", "-p1out.bin")).open("wb") as f:
-        f.write(port.since(0))
+    out.with_name(f"{out.stem}-p1out.bin").write_bytes(port.since(0))
+    if lost.is_set():
+        sys.exit("API connection lost during the run: results are incomplete")
     await cli.disconnect()
 
 
