@@ -52,7 +52,7 @@ class FeedbackCover final : public cover::Cover, public Component {
   void control(const cover::CoverCall &call) override;
   void stop_prev_trigger_();
   bool is_at_target_() const;
-  void start_direction_(cover::CoverOperation dir);
+  void start_direction_(cover::CoverOperation dir, bool skip_wait = false);
   void update_operation_(cover::CoverOperation dir);
   void endstop_reached_(bool open_endstop);
   void recompute_position_();
@@ -78,6 +78,13 @@ class FeedbackCover final : public cover::Cover, public Component {
   bool has_movement_sensors_() const {
 #ifdef USE_FEEDBACK_COVER_MOVEMENT
     return this->open_feedback_ != nullptr && this->close_feedback_ != nullptr;
+#else
+    return false;
+#endif
+  }
+  bool is_awaiting_movement_() const {
+#ifdef USE_FEEDBACK_COVER_MOVEMENT
+    return this->awaiting_movement_;
 #else
     return false;
 #endif
@@ -111,6 +118,7 @@ class FeedbackCover final : public cover::Cover, public Component {
   bool assumed_state_{false};
 #ifdef USE_FEEDBACK_COVER_MOVEMENT
   bool infer_endstop_{false};
+  bool awaiting_movement_{false};
 #endif
 
   cover::CoverOperation last_operation_{cover::COVER_OPERATION_OPENING};

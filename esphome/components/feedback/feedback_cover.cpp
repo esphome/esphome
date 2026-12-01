@@ -117,7 +117,9 @@ void FeedbackCover::on_feedback_(bool open, bool state) {
   if (!state && this->infer_endstop_ && this->current_trigger_operation_ == operation) {
     this->endstop_reached_(open);
   }
-  this->set_current_operation_(state ? operation : COVER_OPERATION_IDLE, false);
+  // In a reversal the other sensor may already report the new direction
+  if (state || this->current_operation == operation)
+    this->set_current_operation_(state ? operation : COVER_OPERATION_IDLE, false);
 }
 #endif
 
@@ -167,9 +169,22 @@ void FeedbackCover::endstop_reached_(bool open_endstop) {
 void FeedbackCover::set_current_operation_(cover::CoverOperation operation, bool is_triggered) {
   if (is_triggered) {
     this->current_trigger_operation_ = operation;
+#ifdef USE_FEEDBACK_COVER_MOVEMENT
     // With movement sensors they set the actual operation
-    if (this->has_movement_sensors_())
+    if (this->has_movement_sensors_()) {
+      // max_duration counts from the command, or from the end of a movement being reversed
+      this->awaiting_movement_ = operation != COVER_OPERATION_IDLE && operation != this->current_operation;
+      if (this->awaiting_movement_) {
+        if (this->current_operation == COVER_OPERATION_IDLE)
+          this->start_dir_time_ = App.get_loop_component_start_time();
+        // The loop checks max_duration while the command waits for movement
+        this->enable_loop();
+      }
       return;
+    }
+  } else if (operation == this->current_trigger_operation_) {
+    this->awaiting_movement_ = false;
+#endif
   }
 
   const uint32_t now = App.get_loop_component_start_time();
@@ -209,7 +224,9 @@ void FeedbackCover::on_obstacle_(bool open, bool state) {
 #endif
 
 void FeedbackCover::loop() {
-  if (this->current_operation == COVER_OPERATION_IDLE) {
+  const bool moving = this->current_operation != COVER_OPERATION_IDLE;
+  // A command waiting for its movement sensor still needs the max_duration check
+  if (!moving && !this->is_awaiting_movement_()) {
     this->disable_loop();
     return;
   }
@@ -220,7 +237,7 @@ void FeedbackCover::loop() {
   // if we initiated the move, check if we reached position or max time
   // (stopping from endstop sensor is handled in callback)
   if (this->current_trigger_operation_ != COVER_OPERATION_IDLE) {
-    if (this->is_at_target_()) {
+    if (moving && this->is_at_target_()) {
       const bool at_end = this->target_position_ == COVER_OPEN || this->target_position_ == COVER_CLOSED;
       if (this->has_built_in_endstop_ && at_end) {
         // Don't trigger stop, let the cover stop by itself.
@@ -247,7 +264,7 @@ void FeedbackCover::loop() {
   }
 
   // Publish intermediate positions without saving them
-  if (now - this->last_publish_time_ > this->update_interval_) {
+  if (moving && now - this->last_publish_time_ > this->update_interval_) {
     this->publish_state(false);
     this->last_publish_time_ = now;
   }
@@ -313,7 +330,7 @@ bool FeedbackCover::is_at_target_() const {
   }
 }
 
-void FeedbackCover::start_direction_(CoverOperation dir) {
+void FeedbackCover::start_direction_(CoverOperation dir, bool skip_wait) {
   Trigger<> *trig;
 #ifdef USE_FEEDBACK_COVER_OBSTACLE
   binary_sensor::BinarySensor *obstacle{nullptr};
@@ -357,12 +374,13 @@ void FeedbackCover::start_direction_(CoverOperation dir) {
   }
 #endif
 
-  if (this->direction_change_waittime_ != UINT32_MAX && dir != COVER_OPERATION_IDLE &&
+  if (!skip_wait && this->direction_change_waittime_ != UINT32_MAX && dir != COVER_OPERATION_IDLE &&
       this->current_operation != COVER_OPERATION_IDLE && dir != this->current_operation) {
     ESP_LOGD(TAG, "'%s' - Reversing direction.", LOG_STR_ARG(this->get_log_name()));
     this->start_direction_(COVER_OPERATION_IDLE);
+    // The movement sensor may still report the old direction, which would reverse again on every pass
     this->set_timeout(DIRECTION_CHANGE_TIMEOUT_ID, this->direction_change_waittime_,
-                      [this, dir]() { this->start_direction_(dir); });
+                      [this, dir]() { this->start_direction_(dir, true); });
   } else {
     this->set_current_operation_(dir, true);
     this->prev_command_trigger_ = trig;
