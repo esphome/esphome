@@ -37,7 +37,7 @@ void GT9895Touchscreen::read_info_() {
     return;
   }
   memcpy(this->product_id_, fw + 10, 8);
-  this->firmware_version_ = encode_uint32(fw[21], fw[20], fw[19], fw[18]);
+  this->firmware_version_ = encode_value_le<uint32_t>(fw + 18);
 
   // The runtime information gives the address of the touch reports
   uint8_t len_bytes[2];
@@ -45,7 +45,7 @@ void GT9895Touchscreen::read_info_() {
     this->mark_failed(LOG_STR("Failed to read the runtime information"));
     return;
   }
-  const size_t len = encode_uint16(len_bytes[1], len_bytes[0]);
+  const size_t len = encode_value_le<uint16_t>(len_bytes);
   if (len < RUNTIME_ARRAYS_OFFSET + RUNTIME_ARRAY_COUNT + RUNTIME_MISC_SIZE + GT9895_CHECKSUM_SIZE ||
       len > GT9895_RUNTIME_INFO_MAX_SIZE) {
     ESP_LOGE(TAG, "Runtime information length %u", (unsigned) len);
@@ -66,7 +66,7 @@ void GT9895Touchscreen::read_info_() {
     return;
   }
   const uint8_t *addr = &info[offset + RUNTIME_TOUCH_ADDRESS_OFFSET];
-  this->touch_data_address_ = encode_uint32(addr[3], addr[2], addr[1], addr[0]);
+  this->touch_data_address_ = encode_value_le<uint32_t>(addr);
   if (this->touch_data_address_ == 0) {
     this->mark_failed(LOG_STR("Invalid runtime information"));
     return;
@@ -121,9 +121,9 @@ void GT9895Touchscreen::update_touches() {
     } else {
       for (uint8_t i = 0; i != count; i++) {
         const uint8_t *p = contacts + i * GT9895_CONTACT_SIZE;
-        const uint16_t x = encode_uint16(p[3], p[2]);
-        const uint16_t y = encode_uint16(p[5], p[4]);
-        const uint16_t pressure = encode_uint16(p[7], p[6]);
+        const uint16_t x = encode_value_le<uint16_t>(p + 2);
+        const uint16_t y = encode_value_le<uint16_t>(p + 4);
+        const uint16_t pressure = encode_value_le<uint16_t>(p + 6);
         ESP_LOGV(TAG, "Touch %u: x=%u, y=%u, pressure=%u", p[0] >> 4, x, y, pressure);
         this->add_raw_touch_position_(p[0] >> 4, x, y, pressure);
       }
@@ -167,7 +167,7 @@ bool GT9895Touchscreen::read_(uint32_t address, uint8_t *data, size_t len) {
 
 bool GT9895Touchscreen::checksum_ok(const uint8_t *data, size_t len) {
   const size_t body = len - GT9895_CHECKSUM_SIZE;
-  return sum16_bytes(data, body) == encode_uint16(data[body + 1], data[body]);
+  return sum16_bytes(data, body) == encode_value_le<uint16_t>(data + body);
 }
 
 void GT9895Touchscreen::dump_config() {
