@@ -363,6 +363,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `web_server/churnmix/` (`/events` close pattern churn with observers and REST, quiet rate run, HTTPS 501 check with a
   bench HTTPS component, summary)
 - `web_server/json_ab.py` (byte-level A/B of every web_server JSON document, with its entity package)
+- `web_server/rest_ab/` (one entity per REST domain with light readback sensors, all-domain REST driver with an
+  `/events` capture, two-build compare and runner)
 - `wifi_channel/` (channel switching with a bench AP)
 - `wifi_outage/` (test router and outage driver with a DHCP release hook)
 - `wifi_restart/` (WPA3 mixed WISP upstream, static IP DUTs with syslog, runner and summary)
