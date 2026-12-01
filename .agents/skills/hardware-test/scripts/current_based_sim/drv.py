@@ -81,7 +81,8 @@ async def wait_idle(timeout=75):
         if c is not None and c.current_operation == CoverOperation.IDLE:
             return time.monotonic() - t
         await asyncio.sleep(0.1)
-    return None
+    show("TIMEOUT")
+    raise SystemExit(f"cover not IDLE after {timeout}s")
 
 
 async def main():
@@ -97,7 +98,7 @@ async def main():
             )
             d = await wait_idle()
             await asyncio.sleep(1.5)
-            show(f"{step} done after {d and round(d, 1)}s:")
+            show(f"{step} done after {round(d, 1)}s:")
         elif name in ("openfor", "closefor"):
             cli.cover_command(k, position=1.0 if name == "openfor" else 0.0)
             await asyncio.sleep(float(arg))
@@ -110,7 +111,7 @@ async def main():
             cli.cover_command(k, position=0.0)
             d = await wait_idle()
             await asyncio.sleep(1.5)
-            show(f"openrev {arg}s then close, idle after {d and round(d, 1)}s:")
+            show(f"openrev {arg}s then close, idle after {round(d, 1)}s:")
         elif name == "num":
             n, _, v = arg.partition("=")
             cli.number_command(keys[n], float(v))
@@ -128,6 +129,8 @@ async def main():
             cli = await setup()
             k = keys["blind"]
             show("after restart")
+        else:
+            raise SystemExit(f"unknown step {step}")
     await cli.disconnect()
 
 
