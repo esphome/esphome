@@ -1,29 +1,11 @@
 """analyze2.py TAG: per CASE run, the CHG sequence (relative to the run start) and the case checks."""
 
-import pathlib
 import re
 import sys
 
-
-def hms(s):
-    """Seconds since midnight of an HH:MM:SS[.fff] stamp."""
-    h, m, sec = s.split(":")
-    return int(h) * 3600 + int(m) * 60 + float(sec)
-
-
-def read_lines(path):
-    return pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
-
+from e131common import hms, read_lines
 
 tag = sys.argv[1]
-
-
-def ts(s):
-    return hms(s)
-
-
-def tsc(s):
-    return hms(s)
 
 
 chg = []
@@ -33,33 +15,22 @@ for line in read_lines(f"{tag}-log.txt"):
     mt = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\].*terminated its stream", line)
     mg = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\].*GAP t=\d+ g=(\d+)", line)
     if mg:
-        gaps.append(
-            (
-                hms(mg[1]),
-                int(mg[2]),
-            )
-        )
+        gaps.append((hms(mg[1]), int(mg[2])))
     if mt:
         term.append(hms(mt[1]))
     m = re.match(
         r"\[(\d\d:\d\d:\d\d\.\d+)\].*CHG t=(\d+) sig=(\S+)(?: age=(\d+))?", line
     )
     if m:
-        chg.append(
-            (
-                hms(m[1]),
-                int(m[4]) if m[4] else -1,
-                m[3],
-            )
-        )
+        chg.append((hms(m[1]), int(m[4]) if m[4] else -1, m[3]))
 runs, cur = [], None
 for line in read_lines(f"{tag}-send.txt"):
     m = re.match(r"\[(\d\d:\d\d:\d\d)\] CASE (\S+) (\S+)", line)
     if m:
         if cur:
-            cur["end"] = tsc(m[1])
+            cur["end"] = hms(m[1])
             runs.append(cur)
-        cur = {"case": m[2], "rep": m[3], "start": tsc(m[1]), "ev": {}}
+        cur = {"case": m[2], "rep": m[3], "start": hms(m[1]), "ev": {}}
         continue
     m = re.match(
         r"\[(\d\d:\d\d:\d\d\.\d+)\] (\S+) (START|LAST|TERMINATED|PRIO \d+)", line

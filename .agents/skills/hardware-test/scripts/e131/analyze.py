@@ -1,26 +1,12 @@
 """analyze.py TAG: per scenario window, the SUM loop counts by pixel class and the CHG lines (from TAG-log.txt and
 TAG-send.txt). Windows: [event start + 0.6 s, event end] on host time."""
 
-import pathlib
 import re
 import sys
 
-
-def hms(s):
-    """Seconds since midnight of an HH:MM:SS[.fff] stamp."""
-    h, m, sec = s.split(":")
-    return int(h) * 3600 + int(m) * 60 + float(sec)
-
-
-def read_lines(path):
-    return pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
-
+from e131common import hms, read_lines
 
 tag = sys.argv[1]
-
-
-def ts(s):
-    return hms(s)
 
 
 send = [line.rstrip() for line in read_lines(f"{tag}-send.txt")]
@@ -32,10 +18,10 @@ for line in log:
         line,
     )
     if m:
-        sums.append((ts(m[1]), [int(x) for x in m.groups()[1:]]))
+        sums.append((hms(m[1]), [int(x) for x in m.groups()[1:]]))
     m = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\].*CHG t=\d+ sig=(\S+)", line)
     if m:
-        chgs.append((ts(m[1]), m[2]))
+        chgs.append((hms(m[1]), m[2]))
 ev = {}
 scen = None
 for line in send:
@@ -45,7 +31,7 @@ for line in send:
         continue
     m = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\] (\S+) (START|LAST|TERMINATED)", line)
     if m and scen:
-        ev[(scen, m[2], m[3])] = ts(m[1])
+        ev[(scen, m[2], m[3])] = hms(m[1])
 
 
 def win(name, a, b):
