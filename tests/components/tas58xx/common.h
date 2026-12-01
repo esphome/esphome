@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <map>
 #include <tuple>
 #include <vector>
@@ -140,6 +141,7 @@ struct Amp {
       this->loop();
       passes++;
     }
+    EXPECT_LT(passes, limit) << "the loop never went idle";
     return passes;
   }
 

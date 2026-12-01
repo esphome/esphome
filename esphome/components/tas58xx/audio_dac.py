@@ -56,11 +56,13 @@ CHANNEL_LEFT = "left"
 CHANNEL_RIGHT = "right"
 CHANNEL_BOTH = "both"
 BIQUAD_VALUE_NAMES = ("b0", "b1", "b2", "a1", "a2")
-BIQUADS_PER_CHANNEL = 15
-NO_BQ = 0xFF  # the raw biquad does not apply to that channel
+BIQUADS_PER_CHANNEL = 15  # same as TAS58XX_BIQUADS_PER_CHANNEL in tas58xx.h
+NO_BQ = (
+    0xFF  # the raw biquad does not apply to that channel; same as NO_BQ in tas58xx.h
+)
 # 5.27 fixed point as the TI tuning software packs it
 COEFFICIENT_LIMIT = 16.0
-COEFFICIENT_UNIT = (2**31 - 1) / 16
+COEFFICIENT_UNIT = (2**31 - 1) / COEFFICIENT_LIMIT
 WORD_MAX = 0xFFFFFFFF
 # DSP is set to run internally at 96 kHz whatever the input rate
 DESIGN_SAMPLE_RATE = 96000.0
@@ -229,6 +231,11 @@ def raw_biquad_bqs(biquads: list[ConfigType], pbtl: bool) -> list[tuple[int, int
     return bqs
 
 
+def raw_biquad_counts(bqs: list[tuple[int, int]]) -> tuple[int, int]:
+    """DSP biquads used on the left and right channel"""
+    return tuple(sum(bq[side] != NO_BQ for bq in bqs) for side in (0, 1))
+
+
 def validate_raw_biquads(config: ConfigType) -> None:
     biquads = config.get(CONF_RAW_BIQUADS, [])
     pbtl = config[CONF_DAC_MODE] == "pbtl"
@@ -242,8 +249,9 @@ def validate_raw_biquads(config: ConfigType) -> None:
                 path + [CONF_CHANNEL],
             )
     bqs = raw_biquad_bqs(biquads, pbtl)
-    for channel, side in ((CHANNEL_LEFT, 0), (CHANNEL_RIGHT, 1)):
-        count = sum(1 for bq in bqs if bq[side] != NO_BQ)
+    for channel, count in zip(
+        (CHANNEL_LEFT, CHANNEL_RIGHT), raw_biquad_counts(bqs), strict=True
+    ):
         if count > BIQUADS_PER_CHANNEL:
             raise cv.Invalid(
                 f"{channel} channel has {count} raw biquads; the maximum is {BIQUADS_PER_CHANNEL}",
@@ -366,9 +374,4 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.add_raw_biquad(left_bq, right_bq, words))
     if biquads:
         # DSP biquads used per channel, for the logs
-        cg.add(
-            var.set_raw_biquad_counts(
-                sum(left != NO_BQ for left, _ in bqs),
-                sum(right != NO_BQ for _, right in bqs),
-            )
-        )
+        cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs)))

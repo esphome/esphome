@@ -1,3 +1,7 @@
+#include <array>
+#include <tuple>
+#include <vector>
+
 #include "common.h"
 
 namespace esphome::tas58xx::testing {
@@ -267,6 +271,15 @@ TEST(TAS58xxRawBiquads, UpdateKeepsTheWarningWhileTheEqIsHeld) {
   EXPECT_FALSE(amp.amp.status_has_warning());
 }
 
+TEST(TAS58xxRawBiquads, DumpConfigWithRawBiquads) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.amp.set_raw_biquad_counts(1, 1);
+  amp.setup();
+  amp.amp.dump_config();  // logs the biquad counts
+  EXPECT_TRUE(amp.amp.eq_hold());
+}
+
 TEST(TAS58xxRawBiquads, NothingWrittenOutsidePlay) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
@@ -452,7 +465,7 @@ TEST(TAS58xxRawBiquads, FailedFinalPowerStateReadKeepsTheHold) {
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
-TEST(TAS58xxRawBiquads, StatusReadFailureWhileHeldKeepsTheWarningUntilTheRelease) {
+TEST(TAS58xxRawBiquads, StatusReadFailureBeforeAudioClearsOnTheNextRead) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
@@ -461,11 +474,9 @@ TEST(TAS58xxRawBiquads, StatusReadFailureWhileHeldKeepsTheWarningUntilTheRelease
   EXPECT_TRUE(amp.amp.status_has_warning());
 
   amp.bus.fail_reads = false;
-  amp.amp.update();  // the status read works, but the EQ is not written yet
-  EXPECT_TRUE(amp.amp.status_has_warning());
-  amp.loop_until_idle();
-  EXPECT_FALSE(amp.amp.eq_hold());
+  amp.amp.update();  // the EQ is held but no EQ write failed
   EXPECT_FALSE(amp.amp.status_has_warning());
+  amp.loop_until_idle();
 }
 
 }  // namespace esphome::tas58xx::testing

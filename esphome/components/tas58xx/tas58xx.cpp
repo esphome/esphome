@@ -152,7 +152,7 @@ bool TAS58xx::init_() {
   }
   delay(RESET_SETTLE_MS);
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
-  // The reset cleared the DSP memory; set before the first DEVICE_CTRL_2 write so the chip starts muted
+  // The reset cleared the DSP memory; set before the write that leaves Hi-Z, so the chip starts muted
   this->mark_eq_pending_();
 #endif
 
@@ -418,6 +418,7 @@ void TAS58xx::stop_eq_loop_() {
 }
 
 void TAS58xx::eq_write_failed_(const LogString *message) {
+  this->eq_failed_ = true;
   this->status_set_warning(
       message != nullptr ? message
                          : LOG_STR("EQ write incomplete: output muted until the EQ is written, retried each update"));
@@ -469,6 +470,7 @@ void TAS58xx::loop() {
       this->eq_write_failed_(LOG_STR("EQ written, unmute failed: output muted, retried each update"));
       return;
     }
+    this->eq_failed_ = false;
     this->status_clear_warning();
   }
   this->stop_eq_loop_();
@@ -479,12 +481,12 @@ void TAS58xx::loop() {
 void TAS58xx::update() {
   uint8_t power_state{0};
   const bool read_ok = this->read_faults_() && this->read_power_state_(power_state);
-  bool eq_held = false;
+  bool eq_failed = false;
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
-  eq_held = this->eq_hold_;  // While the EQ is held, only the EQ release clears the warning
+  eq_failed = this->eq_failed_;  // After a failed EQ write, only the EQ release clears the warning
 #endif
-  if (!(eq_held ? this->status_comm_check(read_ok)
-                : this->status_comm_result(read_ok, LOG_STR("Failed to read status"))))
+  if (!(eq_failed ? this->status_comm_check(read_ok)
+                  : this->status_comm_result(read_ok, LOG_STR("Failed to read status"))))
     return;
 
   if (power_state != this->power_state_) {

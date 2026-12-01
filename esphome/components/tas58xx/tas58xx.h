@@ -121,13 +121,15 @@ struct ModelInfo {
 #endif
 };
 
-/// Biquads per channel in the EQ
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+/// Biquads per channel in the EQ; same as BIQUADS_PER_CHANNEL in audio_dac.py
 static constexpr uint8_t TAS58XX_BIQUADS_PER_CHANNEL = 15;
-/// Raw biquad BQ number for a channel the biquad does not apply to
+/// Raw biquad BQ number for a channel the biquad does not apply to; same as NO_BQ in audio_dac.py
 static constexpr uint8_t NO_BQ = 0xFF;
 /// EQ channels: left biquads come first in DSP memory, then right
 static constexpr uint8_t TAS58XX_CHANNEL_LEFT = 0;
 static constexpr uint8_t TAS58XX_CHANNEL_RIGHT = 1;
+#endif
 
 #ifdef USE_TAS58XX_TAS5805M
 extern const ModelInfo TAS5805M_MODEL;
@@ -276,8 +278,9 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   uint8_t raw_biquads_left_{0};           // DSP biquads used per channel, from codegen
   uint8_t raw_biquads_right_{0};
   bool eq_control_written_{false};
-  bool eq_hold_{false};  // DSP held muted until every EQ write has succeeded
-  bool eq_run_{false};   // The power state was read for this run of loop() calls
+  bool eq_hold_{false};    // DSP held muted until every EQ write has succeeded
+  bool eq_failed_{false};  // An EQ write failed: its warning stays until the EQ is written
+  bool eq_run_{false};     // The power state was read for this run of loop() calls
 #endif
 };
 
