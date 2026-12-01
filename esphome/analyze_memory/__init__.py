@@ -38,12 +38,6 @@ _CPP_RUNTIME_PATTERNS = frozenset(["vtable", "typeinfo", "thunk"])
 # libc printf/scanf family base names (used to detect variants like _printf_r, vfprintf, etc.)
 _LIBC_PRINTF_SCANF_FAMILY = frozenset(["printf", "fprintf", "sprintf", "scanf"])
 
-# Regex pattern for parsing readelf section headers
-# Format: [ #] name type addr off size
-_READELF_SECTION_PATTERN = re.compile(
-    r"\s*\[\s*\d+\]\s+([\.\w]+)\s+\w+\s+[\da-fA-F]+\s+[\da-fA-F]+\s+([\da-fA-F]+)"
-)
-
 # Regex for extracting call targets from objdump disassembly
 # Matches direct call instructions across architectures:
 #   Xtensa: call0/call4/call8/call12/callx0/callx4/callx8/callx12 <addr> <symbol>
@@ -585,16 +579,19 @@ class MemoryAnalyzer:
     def _parse_sections(self) -> None:
         """Parse section headers from ELF file."""
         result = subprocess.run(
-            [self.readelf_path, "-S", str(self.elf_path)],
+            # -W: without it readelf cuts long names (".flash_copys[...]" on LN882H)
+            [self.readelf_path, "-SW", str(self.elf_path)],
             capture_output=True,
             text=True,
             check=True,
         )
 
+        # Only sections loaded into memory (A flag); Xtensa's .xt.prop.<function>
+        # metadata would otherwise match "text" or "bss" in the function's name
         raw_sections = [
-            (match.group(1), int(match.group(2), 16))
+            (match.group(2), int(match.group(4), 16))
             for line in result.stdout.splitlines()
-            if (match := _READELF_SECTION_PATTERN.match(line))
+            if (match := _OBJ_SECTION_PATTERN.match(line)) and "A" in match.group(5)
         ]
         self.rodata_in_ram = any(
             name == _ESP8266_FLASH_CODE_SECTION for name, _ in raw_sections
@@ -2068,20 +2065,22 @@ class MemoryAnalyzer:
             Tuple of (unattributed_bss, unattributed_data, total_unattributed)
             These are bytes in RAM sections that have no corresponding symbols.
         """
-        bss_section = self.sections.get(".bss")
-        data_section = self.sections.get(".data")
-
-        unattributed_bss = 0
-        unattributed_data = 0
-
-        if bss_section:
-            unattributed_bss = max(0, bss_section.total_size - bss_section.symbol_size)
-        if data_section:
-            unattributed_data = max(
-                0, data_section.total_size - data_section.symbol_size
-            )
-
+        unattributed_bss = self._unattributed_size(".bss")
+        unattributed_data = self._unattributed_size(".data")
         return unattributed_bss, unattributed_data, unattributed_bss + unattributed_data
+
+    def get_unattributed_flash(self) -> tuple[int, int]:
+        """Flash bytes no symbol covers, as (text, rodata).
+
+        On ESP8266 .rodata is counted as .data (RAM), so it is not here.
+        """
+        return self._unattributed_size(".text"), self._unattributed_size(".rodata")
+
+    def _unattributed_size(self, name: str) -> int:
+        """Bytes of a section no symbol covers; 0 for a missing section."""
+        if (section := self.sections.get(name)) is None:
+            return 0
+        return max(0, section.total_size - section.symbol_size)
 
     def _find_sdk_library_dirs(self) -> list[Path]:
         """Find SDK library directories based on platform.

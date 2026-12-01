@@ -476,6 +476,16 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
                 "ESP8266 keeps .rodata in RAM, so constants are counted in RAM (data)."
             )
 
+        unattributed_text, unattributed_rodata = self.get_unattributed_flash()
+        if unattributed_flash := unattributed_text + unattributed_rodata:
+            parts = [f".text: {unattributed_text:,} B"]
+            if unattributed_rodata:
+                parts.append(f".rodata: {unattributed_rodata:,} B")
+            lines.append("")
+            lines.append(
+                f"Unattributed flash: {unattributed_flash:,} B ({' | '.join(parts)})"
+            )
+
         # Show unattributed RAM (SDK/framework overhead)
         unattributed_bss, unattributed_data, unattributed_total = (
             self.get_unattributed_ram()
