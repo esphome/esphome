@@ -27,7 +27,7 @@ for cap in sys.argv[1:]:
             and not ph.startswith(("beep", "router", "stop", "mixer_conc", "ann_in"))
         ):
             d = float(m.group(1))
-            if 15 < d < 990 and int(m.group(2)) < 1500:
+            if 15 < d < 1900 and int(m.group(2)) < 1500:
                 drops[ph] = drops.get(ph, 0) + 1
     print(
         f"{cap.split('/')[-1]}: phases={phases} source_errors={errs} dropouts={drops}"

@@ -167,7 +167,6 @@ inline void on_data(const esphome::microphone::AudioCapture &c) {
     return;
   const double fus = 1e6 / mic_rate;
   int64_t t0 = c.capture_time_us != 0 ? c.capture_time_us : cb - (int64_t) (frames * fus);
-  const int64_t lm = last_mic_us.load();
   if (prev_end_us != 0 && t0 - prev_end_us > 30000) {
     ESP_LOGI(TAG, "CLK gap %.1f ms (%.1f -> %.1f)", (t0 - prev_end_us) / 1000.0, prev_end_us / 1000.0, t0 / 1000.0);
   }
@@ -175,7 +174,6 @@ inline void on_data(const esphome::microphone::AudioCapture &c) {
     ESP_LOGI(TAG, "CLK on t=%.1f", t0 / 1000.0);
     clk_off_logged = false;
   }
-  (void) lm;
   const int16_t *s = reinterpret_cast<const int16_t *>(c.data.data());
   for (size_t i = 0; i < frames; i++) {
     const int64_t t = t0 + (int64_t) (i * fus);

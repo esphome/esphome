@@ -133,6 +133,7 @@ speaker_idle/*.log
 speaker_idle/*.wav
 speaker_idle/cap-*.txt
 speaker_idle/drv-*.txt
+speaker_idle/spkidle*.yaml
 sun/sunesp*.yaml
 sx127x_sim/*pair/
 tca9548a_real/*-cap.txt

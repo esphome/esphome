@@ -48,6 +48,10 @@ EXTRA = {
 # fmt: on
 
 
+if bad := [n for n in ONLY if n not in PHASES and n not in EXTRA]:
+    sys.exit(f"unknown phase {bad}; valid: {[*PHASES, *EXTRA]}")
+
+
 async def main() -> None:
     c = APIClient(HOST, 6053, None, noise_psk=os.environ.get("API_KEY"))
     await c.connect(login=True)
@@ -62,15 +66,18 @@ async def main() -> None:
             else None
         )
     )
+    # the analyzer thresholds assume volume 0.5 unmuted; a saved player state may differ
+    c.media_player_command(player.key, volume=0.5)
+    c.media_player_command(player.key, command=MediaPlayerCommand.UNMUTE)
     await asyncio.sleep(0.5)
 
     async def waitidle() -> None:
-        end = time.monotonic() + 6
-        while int(st["v"] or 0) == 1 and time.monotonic() < end:  # 1 = IDLE
-            await asyncio.sleep(0.05)
-        end = time.monotonic() + 40
-        while int(st["v"] or 0) != 1 and time.monotonic() < end:
-            await asyncio.sleep(0.05)
+        for want_idle, secs, what in ((False, 6, "left IDLE"), (True, 40, "went idle")):
+            end = time.monotonic() + secs
+            while (int(st["v"] or 0) == 1) != want_idle:  # 1 = IDLE
+                if time.monotonic() > end:
+                    sys.exit(f"player never {what}")
+                await asyncio.sleep(0.05)
 
     t0 = time.monotonic()
     for name in ONLY or PHASES:
