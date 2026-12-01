@@ -5,6 +5,7 @@ input and output pipelines for a model kind (image, audio, ...) are added by the
 components that implement them.
 """
 
+from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 import zlib
@@ -14,7 +15,7 @@ import esphome.codegen as cg
 from esphome.components import esp32
 from esphome.components.tflite_model_io.model_reader import (
     estimate_tensor_arena,
-    read_model_io,
+    read_model_tensor_counts,
 )
 from esphome.components.tflite_model_loader import emit_model_buffer
 from esphome.components.tflite_model_source import (
@@ -182,16 +183,13 @@ def _model_filename(model_path: Path) -> str:
 def _validate_model_tensor_counts(model_path: Path) -> None:
     """Reject a model with more tensors than the pipelines can hold."""
     try:
-        model_io = read_model_io(model_path)
+        inputs, outputs = read_model_tensor_counts(model_path)
     except ValueError as err:
         raise cv.Invalid(str(err)) from err
-    if (
-        len(model_io.inputs) > MAX_MODEL_TENSORS
-        or len(model_io.outputs) > MAX_MODEL_TENSORS
-    ):
+    if inputs > MAX_MODEL_TENSORS or outputs > MAX_MODEL_TENSORS:
         raise cv.Invalid(
-            f"Model '{_model_filename(model_path)}' declares {len(model_io.inputs)} "
-            f"inputs and {len(model_io.outputs)} outputs; the runtime supports at "
+            f"Model '{_model_filename(model_path)}' declares {inputs} "
+            f"inputs and {outputs} outputs; the runtime supports at "
             f"most {MAX_MODEL_TENSORS} of each"
         )
 
@@ -211,6 +209,7 @@ def final_validate(config: ConfigType) -> None:
     model_path, _ = resolve_model_source(config)
     validate_model_operators(model_path)
     _validate_model_tensor_counts(model_path)
+    CORE.data.setdefault(DOMAIN, ModelPaths()).paths.append(model_path)
 
 
 FINAL_VALIDATE_SCHEMA = final_validate
@@ -221,35 +220,13 @@ def _add_build_defines() -> None:
     cg.add_define("USE_TFLITE_MICRO_HELPER")
 
 
+@dataclass
+class ModelPaths:
+    """The model of each runtime or kind entry, recorded by its final validation."""
+
+    paths: list[Path] = field(default_factory=list)
+
+
 def _configured_model_paths() -> list[Path]:
     """The model each configured runtime or kind entry uses."""
-    if CORE.config is None:
-        return []
-    return [resolve_model_source(entry)[0] for entry in _model_entries(CORE.config)]
-
-
-def _is_runtime_model_entry(entry: object) -> bool:
-    """True for an entry whose id is a TFLiteMicroHelper.
-
-    Other components (displays, gas sensors) also have a ``model`` key, so the key
-    names alone would send their hardware model strings to the source resolver.
-    """
-    if not isinstance(entry, dict):
-        return False
-    model_type = getattr(entry.get(CONF_ID), "type", None)
-    return isinstance(model_type, cg.MockObjClass) and model_type.inherits_from(
-        TFLiteMicroHelper
-    )
-
-
-def _model_entries(config: ConfigType) -> list[ConfigType]:
-    """Every model entry in the configuration, whichever component owns it.
-
-    A model kind is the entry of its own component, so the operators cannot be
-    gathered from this component's key alone.
-    """
-    entries: list[ConfigType] = []
-    for value in config.values():
-        candidates = value if isinstance(value, list) else [value]
-        entries.extend(entry for entry in candidates if _is_runtime_model_entry(entry))
-    return entries
+    return CORE.data.setdefault(DOMAIN, ModelPaths()).paths

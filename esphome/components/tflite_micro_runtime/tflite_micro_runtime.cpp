@@ -185,6 +185,7 @@ bool TFLiteMicroHelper::set_model(const uint8_t *model_data, size_t model_size, 
   this->model_data_ = model_data;
   this->model_length_ = model_size;
   this->expected_crc32_ = expected_crc32;
+  this->crc32_expected_ = true;
   // A different model needs its own probe.
   this->arena_size_probed_ = 0;
   return true;
@@ -206,6 +207,7 @@ bool TFLiteMicroHelper::set_compressed_model(const uint8_t *compressed_data, siz
   this->model_data_ = nullptr;
   this->model_length_ = model_size;
   this->expected_crc32_ = expected_crc32;
+  this->crc32_expected_ = true;
   this->arena_size_probed_ = 0;
   return true;
 }
@@ -225,6 +227,7 @@ bool TFLiteMicroHelper::set_model_file(const char *path, size_t model_size, uint
   this->model_data_ = nullptr;
   this->model_length_ = model_size;
   this->expected_crc32_ = expected_crc32;
+  this->crc32_expected_ = true;
   this->arena_size_probed_ = 0;
   return true;
 }
@@ -607,7 +610,7 @@ const LogString *TFLiteMicroHelper::check_model_integrity_() {
 #endif
   if (this->model_data_ == nullptr || this->model_length_ == 0)
     return LOG_STR("Model data is NULL or empty");
-  if (this->expected_crc32_ == 0) {
+  if (!this->crc32_expected_) {
     ESP_LOGW(TAG, "No expected CRC32 configured -- skipping the integrity check");
     return nullptr;
   }
@@ -772,6 +775,7 @@ void TFLiteMicroHelper::reset_config() {
   this->arena_size_probed_ = 0;
   this->arena_heap_ = ArenaHeap::ARENA_HEAP_UNKNOWN;
   this->expected_crc32_ = 0;
+  this->crc32_expected_ = false;
   this->output_processing_ = StringRef("argmax");
   this->scale_factor_ = 1.0f;
 }
