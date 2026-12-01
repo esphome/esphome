@@ -30,7 +30,8 @@ Run each config once per build with a bounded `serial_capture.py --reset` captur
 two logs chip by chip and phase by phase. First reject a phase with `dropped` above 0, and on a sniffer run any
 `no_capture` above 0 (`bits=-1`); windows over 64 bytes (`over64`) are not wire checked. `REC K` lines differ when a
 change only swaps delegate calls (a register helper using `write_array` instead of `transfer`); compare the `REC T`
-bytes and the registers then. `read_array` MOSI bytes are recorded as 00 and left out of the wire check.
+bytes and the registers then. `read_array` MOSI bytes are recorded as 00 and left out of the wire check. A tee-only run therefore cannot tell `read_array` MOSI
+payloads apart; on a sniffer run also compare the captured `REC W` bytes and reject any `WIRE differ`.
 
 ESP-IDF fact: `read_array` (no tx buffer) clocks stale buffer bytes out on MOSI, not zeros; a per-byte `transfer(0)`
 sends zeros.
