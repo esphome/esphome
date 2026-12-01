@@ -246,6 +246,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY) {
         // SPDIF continuous mode never tears the channel down on graceful stop. Clear the flag and
         // let the audio simply drain through the always-fill loop into the silence-timeout path.
+        // The speaker keeps running, so it reports IDLE once drained, like a drain().
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
       }
 
