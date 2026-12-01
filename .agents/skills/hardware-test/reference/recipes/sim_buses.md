@@ -93,7 +93,8 @@ The header targets the SPI API of the #22188 branch (`SPIBus` and `SPIComponent:
 word with bit 15 = read, then 16 data bits; LastSPIData 0x78 follows every other read and every write) with per
 register read and write counts, a transaction count and a bad frame length count. The hook is the one the SX127x kit
 uses: an `interface: software` bus whose CLK, MOSI and MISO, and one fake `CsPin` per hub, are swapped in at on_boot
-**950** (atm90e32 sets up at IO/900, so 800 is too late).
+**1001**, before the bus sets up at 1000, so the real pads are never driven (`atm66.yaml` also sets
+`early_pin_init: false`).
 - `atmrun.hpp` runs three hubs on the shared model (hub0 without status text sensors, hub1 with frequency_status
   only, hub2 with phase_status a/b/c and frequency_status, all `update_interval: never`). Per scenario it loads
   EMMState0/1 and IRMS B, calls one hub's `update()`, and on the next 100 ms tick logs `COUNT` (transactions, EMMState

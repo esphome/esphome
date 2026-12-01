@@ -121,7 +121,7 @@ inline void dump_sensors(int s) {
 static int k = -1, pending = -1;
 static bool done = false;
 inline void tick(atm90e32::ATM90E32Component *const hubs[3]) {
-  if (done || millis() < 8000)
+  if (done || esphome::millis() < 8000)
     return;
   if (k < 0) {
     atmsim::log_counts("setup");

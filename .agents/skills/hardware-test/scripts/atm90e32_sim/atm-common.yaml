@@ -7,7 +7,7 @@ esphome:
   platformio_options:
     build_flags: -Wl,--wrap=malloc
   on_boot:
-    - priority: 950
+    - priority: 1001
       then:
         - lambda: |-
             atmsim::install(id(spibus));

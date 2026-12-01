@@ -1,8 +1,8 @@
 #pragma once
 // Fake ATM90E32 behind a software SPI bus (ESP32 with ESP-IDF, or ESP8266). The bus's CLK/MOSI/MISO pins and each hub's
-// CS pin are swapped for fake GPIOPin objects at on_boot priority 950 (after the bus at 1000, before atm90e32 at
-// IO/900), so the real SPIDelegateBitBash clocks every bit into this model. Works with any atm90e32 revision: only
-// public setters.
+// CS pin are swapped for fake GPIOPin objects at on_boot priority 1001, before the bus sets up at 1000, so no real pad
+// is ever driven, and the real SPIDelegateBitBash clocks every bit into this model. Works with any atm90e32
+// revision: only public setters.
 //
 // Frame (mode 3, MSB first): 16-bit address word (bit 15 = read, bits 9..0 = register) then 16 data bits. A read
 // returns R[addr]; a write stores it. LastSPIData (0x78) follows the data of every other read and every write.
@@ -75,10 +75,11 @@ class MisoPin : public NopPin {
     if (!M.sel)
       return false;
     bool b = false;
-    if (M.bits >= 16 && M.is_read)
+    if (M.bits >= 16 && M.bits < 32 && M.is_read)
       b = (M.out >> (31 - M.bits)) & 1;
     M.in = (M.in << 1) | (M.mosi ? 1 : 0);
-    M.bits++;
+    if (M.bits < 33)
+      M.bits++;  // stops at 33 so a long frame still counts as bad_len
     if (M.bits == 16) {
       M.is_read = (M.in & 0x8000) != 0;
       M.addr = M.in & 0x3FF;
@@ -105,7 +106,7 @@ static NopPin CLK;
 static MosiPin MOSI;
 static MisoPin MISO;
 
-// on_boot priority 950: after the SPI bus setup, before the atm90e32 hubs
+// on_boot priority 1001: before the SPI bus setup, so the real pads are never set up
 inline void install(spi::SPIComponent *bus) {
   bus->set_clk(&CLK);
   bus->set_mosi(&MOSI);
