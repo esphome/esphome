@@ -26,7 +26,7 @@ CI runs pytest on Linux, macOS and Windows, so a test that passes on one can fai
   `re.escape(str(...))` inside a regex. Windows writes `\`.
 - Compare paths both resolved or both not: on macOS the temp folder is usually under `/var`, a link to
   `/private/var`.
-- Don't rely on file names that differ only by case; macOS ignores case by default.
+- Don't rely on file names that differ only by case; macOS and Windows ignore case by default.
 
 ## YAML build tests
 
