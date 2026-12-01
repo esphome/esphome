@@ -159,9 +159,13 @@ def body_of(t: bytes) -> bytes:
     return t[: t.rindex(b"!") + 1]
 
 
+def _has_crc(t: bytes) -> bool:
+    return len(t) - t.rindex(b"!") - 1 == 6
+
+
 def pad_to(t: bytes, n: int) -> bytes:
     """Insert a 0-0:96.13.0(<digits>) line before '!' so the result is exactly N bytes long (CRC + CRLF kept)."""
-    has_crc = len(t) - t.rindex(b"!") - 1 == 6
+    has_crc = _has_crc(t)
     body = body_of(t)[:-1].decode()
     base = len(body) + len("0-0:96.13.0()\r\n") + 1 + (6 if has_crc else 2)
     k = n - base
@@ -174,7 +178,7 @@ def pad_to(t: bytes, n: int) -> bytes:
 
 
 def lf_only(t: bytes) -> bytes:
-    has_crc = len(t) - t.rindex(b"!") - 1 == 6
+    has_crc = _has_crc(t)
     body = body_of(t).replace(b"\r\n", b"\n")
     if has_crc:
         return body + f"{crc16(body):04X}".encode() + b"\n"

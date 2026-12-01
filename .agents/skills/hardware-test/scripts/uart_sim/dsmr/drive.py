@@ -75,11 +75,22 @@ class Dev:
     def on_log(self, msg) -> None:
         self.logs.append((time.monotonic(), log_text(msg)))
 
-    def window(self, t0: float, name: str = "telegram") -> list:
-        return [(t, v) for t, n, v in self.states if n == name and t >= t0]
-
     def logs_since(self, t0: float, needle: str) -> list[str]:
         return [x for t, x in self.logs if t >= t0 and needle in x]
+
+
+def lens_of(tg_logs: list[str]) -> list[int]:
+    """The published telegram lengths from the on_value 'TG len=' log lines."""
+    return [int(x.split("TG len=")[1].split()[0]) for x in tg_logs]
+
+
+def split(out: bytes, lens: list[int]) -> list[bytes]:
+    """P1 out cut into the published values."""
+    pieces, i = [], 0
+    for n in lens:
+        pieces.append(out[i : i + n])
+        i += n
+    return pieces
 
 
 def esc(b: bytes | str) -> str:
@@ -109,7 +120,7 @@ async def case(
     # the telegram text sensor is internal by default (no API state): the on_value lambda logs each value's length
     # and tail and writes the value to P1 out, so the P1 out bytes are the published values byte for byte
     tgl = dev.logs_since(t0, "TG len=")
-    lens = [int(x.split("TG len=")[1].split()[0]) for x in tgl]
+    lens = lens_of(tgl)
     out = port.since(m)
     r = {
         "case": name,
@@ -168,10 +179,8 @@ async def case(
 
 def classify(out: bytes, lens: list[int], sent: list[bytes]) -> list[str]:
     """Split P1 out by the logged lengths; name each piece by how it relates to a telegram that was sent."""
-    res, i = [], 0
-    for n in lens:
-        p = out[i : i + n]
-        i += n
+    res = []
+    for p in split(out, lens):
         if p in sent:
             res.append("exact")
         elif any(x.endswith(b"\r\n") and p == x[:-2] for x in sent):
@@ -366,15 +375,9 @@ async def soak_run(dev: Dev, port: Port, seconds: int, gen, plain=None) -> dict:
         s += 1
         await asyncio.sleep(max(0.0, t0 + s - time.monotonic()))
     await asyncio.sleep(3)
-    lens = [
-        int(x.split("TG len=")[1].split()[0]) for x in dev.logs_since(t0, "TG len=")
-    ]
+    lens = lens_of(dev.logs_since(t0, "TG len="))
     out = port.since(m)
-    # split P1 out by the published lengths and check each piece is one of the telegrams sent
-    pieces, i = [], 0
-    for n in lens:
-        pieces.append(out[i : i + n])
-        i += n
+    pieces = split(out, lens)
     exact = set(sent)
     sset = exact | {x[:-2] for x in sent}
     heap = {k: [v for t, n, v in dev.states if n == k and t >= t0] for k in HEAP}
