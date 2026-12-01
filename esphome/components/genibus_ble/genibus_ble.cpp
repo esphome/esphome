@@ -94,9 +94,9 @@ void GenibusBLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
       }
       break;
     case ESP_GATTC_WRITE_CHAR_EVT:
-      // A queued write that failed
-      if (param->write.status != ESP_GATT_OK && param->write.conn_id == this->parent_->get_conn_id() &&
-          this->link_.is_ours(param->write.handle))
+      // A queued write that failed; CONGESTED still sent the data
+      if (param->write.status != ESP_GATT_OK && param->write.status != ESP_GATT_CONGESTED &&
+          param->write.conn_id == this->parent_->get_conn_id() && this->link_.is_ours(param->write.handle))
         this->write_failed_();
       break;
     case ESP_GATTC_NOTIFY_EVT:
