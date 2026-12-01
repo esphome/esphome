@@ -279,12 +279,12 @@ def _edit_args(**changes: Any) -> None:
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        (lambda s: touch(s.dts, 10), "boards dir/xiao_stm32c5.dts changed"),
+        (lambda s: touch(s.dts, 10), r"boards dir[\\/]xiao_stm32c5\.dts changed"),
         (lambda s: touch(s.dtsi, 10), "soc.dtsi changed"),
         (lambda s: touch(s.binding, 10), "st,stm32-uart.yaml changed"),
         (lambda s: touch(s.gen_edt, 10), "gen_edt.py changed"),
         # A project was fetched
-        (lambda s: touch(s.west_config, 10), r"\.west/config changed"),
+        (lambda s: touch(s.west_config, 10), r"\.west[\\/]config changed"),
         (lambda s: s.dtsi.unlink(), "can't check .*soc.dtsi: "),
         (lambda s: _args_file().unlink(), "no finished earlier run$"),
         (
