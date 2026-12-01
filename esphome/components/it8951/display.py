@@ -55,6 +55,7 @@ CONF_DITHERING = "dithering"
 CONF_UPDATE_MODE = "update_mode"
 CONF_USE_LEGACY_DPY_AREA = "use_legacy_dpy_area"
 CONF_DIRECT_DRAW = "direct_draw"
+CONF_CLEAN = "clean"
 
 # VCOM SET sub-command selectors. The IT8951 firmware accepts different
 # values across panels; most respond to 0x0001, but a few — e.g. the Seeed
@@ -87,12 +88,7 @@ UPDATE_MODE_OPTIONS = {
     "FULL": UpdateMode.UPDATE_MODE_GC16,
     "DEFAULT": UpdateMode.UPDATE_MODE_NONE,
 }
-# BLANK erases the panel without touching image memory. It is not a waveform
-# that shows memory, so only it8951.refresh accepts it.
-MODE_BLANK = "BLANK"
-REFRESH_MODE_OPTIONS = {**UPDATE_MODE_OPTIONS, MODE_BLANK: UpdateMode.UPDATE_MODE_BLANK}
 update_mode = cv.enum(UPDATE_MODE_OPTIONS, upper=True)
-refresh_mode = cv.enum(REFRESH_MODE_OPTIONS, upper=True)
 
 
 # Transform flag values mirror the C++ TRANSFORM_* constants.
@@ -345,14 +341,13 @@ def _customise_schema(config: ConfigType) -> ConfigType:
         # Report the configured rotation so LVGL can detect (and reject) a
         # rotation set in the display config instead of the LVGL config.
         rotation=model_config.get(CONF_ROTATION, 0),
-        # What the hardware actually requires of a LOAD is a 4-pixel boundary in
-        # 4bpp, or 16 for the 8bpp-packed monochrome trick. The 32-pixel X snap
-        # that partial REFRESH needs is applied separately in
-        # prepare_update_region_ and only on X, so asking LVGL for 32 here would
-        # round both axes and inflate every redraw: a one-pixel text change would
-        # become 32x32 of converted pixels. 16 satisfies both pixel formats and
-        # survives mirroring (see _final_validate).
-        draw_rounding=16,
+        # Direct draw loads each LVGL block as it is: a load starts and ends on a
+        # 4-pixel boundary in grayscale, 16 for the 8bpp-packed monochrome load,
+        # and an aligned panel width (see _final_validate) keeps mirrored and
+        # clipped blocks aligned. The framebuffer has no such need. The 32-pixel X
+        # snap a partial refresh needs is applied when presenting, on X only, so
+        # rounding LVGL's areas to it would only inflate every redraw.
+        draw_rounding=(16 if direct_draw and not model_config[CONF_GRAYSCALE] else 4),
         requires_update_when_display_idle=direct_draw,
     )
 
@@ -368,11 +363,21 @@ def _final_validate(config: ConfigType) -> None:
         config
     )
 
-    if config[CONF_DIRECT_DRAW] and not display.has_external_writer(config[CONF_ID]):
-        raise cv.Invalid(
-            f"'{CONF_DIRECT_DRAW}' requires a component that draws on this display.",
-            [CONF_DIRECT_DRAW],
-        )
+    if config[CONF_DIRECT_DRAW]:
+        from esphome.components.lvgl import draws_on_display
+
+        if not draws_on_display(config[CONF_ID]):
+            raise cv.Invalid(
+                f"'{CONF_DIRECT_DRAW}' requires an LVGL instance that draws on this display.",
+                [CONF_DIRECT_DRAW],
+            )
+        # They draw at any position, and not only while the panel is idle
+        if writers := display.get_external_writers(config[CONF_ID]):
+            raise cv.Invalid(
+                f"'{CONF_DIRECT_DRAW}' cannot be used with {', '.join(sorted(set(writers)))}, "
+                "which draws on the display outside LVGL.",
+                [CONF_DIRECT_DRAW],
+            )
 
     if CONF_LAMBDA not in config and CONF_PAGES not in config:
         if display.has_external_writer(config[CONF_ID]):
@@ -414,10 +419,17 @@ async def to_code(config: ConfigType) -> None:
     width, height = model.get_dimensions(config)
 
     var_id = config[CONF_ID]
-    var_id.type = (
-        IT8951DirectDisplay if config[CONF_DIRECT_DRAW] else IT8951BufferedDisplay
-    )
-    var = cg.new_Pvariable(var_id, model.name, width, height)
+    if config[CONF_DIRECT_DRAW]:
+        var_id.type = IT8951DirectDisplay
+        # One row of the widest block in the wire format, as row_bytes() in it8951_pixels.h
+        row_bytes = (
+            (width + 1) // 2 if config[CONF_GRAYSCALE] else (width + 15) // 16 * 2
+        )
+        row_buffer = cg.static_buffer(var_id, cg.uint8, row_bytes)
+        var = cg.new_Pvariable(var_id, model.name, width, height, row_buffer)
+    else:
+        var_id.type = IT8951BufferedDisplay
+        var = cg.new_Pvariable(var_id, model.name, width, height)
     await display.register_display(var, config)
     await spi.register_spi_device(var, config, write_only=False)
 
@@ -497,8 +509,13 @@ automation.register_apply_action(
     automation.maybe_simple_id(
         {
             cv.Required(CONF_ID): cv.use_id(IT8951Display),
-            cv.Optional(CONF_MODE, default="DEFAULT"): cv.templatable(refresh_mode),
+            cv.Optional(CONF_MODE, default="DEFAULT"): cv.templatable(update_mode),
+            # Drive every pixel to the background level first, so a fast waveform
+            # shows the frame without a ghost of the previous one
+            cv.Optional(CONF_CLEAN, default=False): cv.templatable(cv.boolean),
         }
     ),
-    automation.ApplyField(CONF_MODE, "refresh_now", UpdateMode),
+    automation.ApplyCall(
+        "refresh_now({}, {})", ((CONF_MODE, UpdateMode), (CONF_CLEAN, cg.bool_))
+    ),
 )

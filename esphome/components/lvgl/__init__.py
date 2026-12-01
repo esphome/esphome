@@ -1,4 +1,5 @@
 import importlib
+import math
 from pathlib import Path
 import pkgutil
 import re
@@ -252,6 +253,15 @@ def multi_conf_validate(configs: list[dict]):
                 )
 
 
+def draws_on_display(display_id: ID) -> bool:
+    """Tell a display driver's final validation whether an LVGL instance draws on the display."""
+    return any(
+        disp.id == display_id.id
+        for config in full_config.get().get(DOMAIN, [])
+        for disp in config[df.CONF_DISPLAYS]
+    )
+
+
 def final_validation(config_list):
     global_config = full_config.get()
     # Resolve byte_order from display metadata before multi-config validation
@@ -274,8 +284,11 @@ def final_validation(config_list):
             raise cv.Invalid(
                 "use of 'rotation' in the display config is not compatible with LVGL, please set rotation in the LVGL config instead"
             )
-        config[CONF_DRAW_ROUNDING] = max(
-            [m.draw_rounding for m in metas] + [config[CONF_DRAW_ROUNDING]]
+        # A multiple of every display's rounding (0 is none) and the configured
+        # one, so each display's alignment holds even when they are not powers of two
+        config[CONF_DRAW_ROUNDING] = math.lcm(
+            config[CONF_DRAW_ROUNDING],
+            *(m.draw_rounding for m in metas if m.draw_rounding),
         )
         display_byte_orders = {
             m.byte_order for m in metas if m.byte_order is not cv.UNDEFINED
