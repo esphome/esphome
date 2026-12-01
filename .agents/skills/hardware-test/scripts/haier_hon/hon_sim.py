@@ -337,11 +337,13 @@ class HonSim:
             self.send(0x02, self.status_payload(st), use_crc, "")
         elif sub == 0x6001:
             c = d[2:]
+            if len(c) != 10:
+                # a wrong size would resize the state model; keep it and leave the DUT unanswered
+                self.log(f"WARN group size {len(c)}, ignored: {c.hex(' ')}")
+                return
             self.log(f"RX CONTROL 6001 GROUP {c.hex(' ')} :: {describe_ctrl(c)}")
             self.event("group", describe_ctrl(c))
-            if len(c) != 10:
-                self.log(f"WARN group size {len(c)}")
-            self.ctrl[:] = c[:10]
+            self.ctrl[:] = c
             # the AC reports its own beeper bit as 0
             set_field(self.ctrl, CTRL["beeper_off"], 0)
             self.send(

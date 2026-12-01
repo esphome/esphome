@@ -34,6 +34,7 @@ sim = HonSim(PORT, f"{OUT}-sim.log")
 apilog = pathlib.Path(f"{OUT}-api.log").open("a", encoding="utf-8", buffering=1)  # noqa: SIM115
 res = pathlib.Path(f"{OUT}-results.txt").open("a", encoding="utf-8", buffering=1)  # noqa: SIM115
 states: dict[str, object] = {}
+raw: dict[str, str] = {}  # unquoted text and select values
 keys: dict[str, int] = {}
 names: dict[int, str] = {}
 
@@ -60,6 +61,7 @@ def on_state(s) -> None:
             f"action={ClimateAction(s.action).name} target={s.target_temperature} current={s.current_temperature}"
         )
     elif isinstance(s, (TextSensorState, SelectState)):
+        raw[n] = s.state
         v = repr(s.state)
     elif isinstance(s, BinarySensorState):
         v = f"{s.state} missing={s.missing_state}"
@@ -96,7 +98,10 @@ async def wait_for(pred, timeout: float) -> bool:
         if pred():
             return True
         await asyncio.sleep(0.1)
-    return pred()
+    if pred():
+        return True
+    R(f"WAIT TIMEOUT after {timeout}s")  # keeps a failed wait visible in -results.txt
+    return False
 
 
 def ac_bits() -> str:
@@ -189,7 +194,6 @@ async def main() -> None:
                 await asyncio.sleep(4)
                 R(f"{method} airflow {btn}: frames={frames_since(t)} | AC vswing=0x{sim.get_ctrl('vswing'):X} | "
                   f"select={states.get('Vertical airflow')}")
-            t = sim.now()
             for opt in ("Center", "Max Down"):
                 t = sim.now()
                 cli.select_command(keys["Vertical airflow"], opt)
@@ -241,6 +245,8 @@ async def main() -> None:
                 if await asyncio.to_thread(sim.wait_event, "bigdata_request", t, 0.5):
                     break
                 await asyncio.sleep(0.5)
+            else:
+                R(f"hvac_action {label}: WAIT TIMEOUT for a Big Data poll")
             await asyncio.sleep(1.5)
             R(f"hvac_action {label}: reported: {climate()}")
         # alarms, all unsolicited ALARM_STATUS frames like a real unit sends them
@@ -271,11 +277,11 @@ async def main() -> None:
                 sim.set_alarm_codes([7])
                 sim.send_alarm_unsolicited("during handshake loss, just before the reset")
                 await asyncio.sleep(1)
-                R(f"alarm 7 during loss: text={states.get('Active alarms')!r}")
+                R(f"alarm 7 during loss: text={raw.get('Active alarms')!r}")
             ok = await wait_for(lambda: "target=nan" in climate(), 120)
             await asyncio.sleep(1)
             R(f"protocol reset seen={ok} after {sim.now() - t:.1f}s: alarm_active={states.get('Alarm active')} "
-              f"text={states.get('Active alarms')!r} | {climate()}")
+              f"text={raw.get('Active alarms')!r} | {climate()}")
             if "--keep-alarms" not in sys.argv:
                 sim.set_alarm_codes([])
             sim.mute_all = False
@@ -285,15 +291,15 @@ async def main() -> None:
                 for i in range(16):
                     sim.send_alarm_unsolicited(f"repeat {i}")
                     await asyncio.sleep(5)
-                    R(f"repeat same alarm {i}: text={states.get('Active alarms')!r}")
-            R(f"after reconnect, no alarms: alarm_active={states.get('Alarm active')} text={states.get('Active alarms')!r}")
+                    R(f"repeat same alarm {i}: text={raw.get('Active alarms')!r}")
+            R(f"after reconnect, no alarms: alarm_active={states.get('Alarm active')} text={raw.get('Active alarms')!r}")
             late = float(arg("late", "0"))
             if late:
                 await asyncio.sleep(late)
             sim.set_alarm_codes([12])
             sim.send_alarm_unsolicited("after reconnect")
             await asyncio.sleep(12)
-            R(f"alarm 12 after reconnect: alarm_active={states.get('Alarm active')} text={states.get('Active alarms')!r}")
+            R(f"alarm 12 after reconnect: alarm_active={states.get('Alarm active')} text={raw.get('Active alarms')!r}")
         # many updates for heap growth
         heap_lines_before = len(pathlib.Path(f"{OUT}-api.log").read_text(encoding="utf-8").splitlines())
         gap = float(arg("churn-gap", "1.2"))
@@ -311,7 +317,7 @@ async def main() -> None:
     R(f"sim counts: {sim.counts}")
     # fmt: on
     if "Active alarms" in states:
-        R(f"final text len={len(str(states.get('Active alarms')))}")
+        R(f"final text len={len(raw.get('Active alarms', ''))}")
     await cli.disconnect()
     sim.stop()
 
