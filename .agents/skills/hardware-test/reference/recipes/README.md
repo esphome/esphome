@@ -128,3 +128,5 @@ One file per component, named after it:
 - [`tca9548a.md`](tca9548a.md): real PCA9548A with a BMI270 behind it, Wire transaction trace, soft watchdog during the config upload
 - [`esp32_ble_server.md`](esp32_ble_server.md): YAML server, Improv over BLE and runtime service create, stop, start and remove checked directly and through a proxy, a service created inside `on_write`
 - [`esp32_hosted.md`](esp32_hosted.md): Wi-Fi throughput A/B on the ESP32-P4-WIFI6 with a socket bench component, C6 co-processor firmware update from the P4
+- [`pcm1863.md`](pcm1863.md): PCM1863 audio ADC on a fake I2C bus, setup writes, select and mic gain with NACK and reboot scenarios
+- [`sy6970.md`](sy6970.md): SY6970 and BQ25896 chargers on a fake I2C bus, status and ADC decode through a scripted timeline
