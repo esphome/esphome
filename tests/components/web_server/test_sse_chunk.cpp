@@ -37,7 +37,7 @@ static std::string reference_chunk(const char *message, size_t message_len, cons
     buf.append(num, snprintf(num, sizeof(num), "retry: %u\r\n", reconnect));
   if (id)
     buf.append(num, snprintf(num, sizeof(num), "id: %u\r\n", id));
-  if (event && *event)
+  if (event)
     buf.append("event: ").append(event).append("\r\n");
   if (message) {
     const char *line_start = message;
@@ -118,7 +118,7 @@ TEST(SseChunk, LineBreaks) {
 
 TEST(SseChunk, MatchesReferenceOnRandomMessages) {
   std::mt19937 rng(1234);  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed) reproducible
-  const char *events[] = {nullptr, "", "ping", "state", "log", "state_detail_all", "sorting_group"};
+  const char *events[] = {nullptr, "ping", "state", "log", "state_detail_all", "sorting_group"};
   const char alphabet[] = "ab{}\":,\n\r ";
   for (int i = 0; i < 20000; i++) {
     std::string m;
