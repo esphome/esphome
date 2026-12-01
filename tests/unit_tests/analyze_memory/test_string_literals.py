@@ -538,6 +538,6 @@ def test_missing_objects_message(
     analyzer.rodata_in_ram = rodata_in_ram
     with caplog.at_level("DEBUG", logger="esphome.analyze_memory"):
         analyzer._analyze_object_rodata()
-    (record,) = [r for r in caplog.records if "No object files" in r.getMessage()]
+    (record,) = (r for r in caplog.records if "No object files" in r.getMessage())
     assert record.levelname == level
     assert record.getMessage().endswith(skipped)
