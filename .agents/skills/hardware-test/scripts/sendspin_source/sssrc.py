@@ -161,6 +161,8 @@ async def main() -> None:
         )
         csv_path = pathlib.Path(f"{a.out}-{cyc}-chunks.csv")
         st["csv"] = csv_path.open("w", encoding="utf-8")  # noqa: SIM115
+        while not started.empty():  # drop a late start from a NO STREAM cycle
+            started.get_nowait()
         role.request_start()
         try:
             ev = await asyncio.wait_for(started.get(), 20)

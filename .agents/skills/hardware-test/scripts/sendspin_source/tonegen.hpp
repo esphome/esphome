@@ -135,7 +135,7 @@ inline void stats(const char *tag) {
   if (n == 0)
     ESP_LOGW("tg", "CPU skipped: more than %d tasks", MAXT);
   const uint32_t dt = total - prev_total;
-  if (prev_total && dt) {
+  if (n && prev_total && dt) {
     char line[400];
     line[0] = 0;
     int pos = 0;
