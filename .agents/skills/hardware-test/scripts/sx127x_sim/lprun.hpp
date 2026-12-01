@@ -131,7 +131,12 @@ static float got_rssi = 0, got_snr = 0;
 static uint32_t stray = 0;
 static uint8_t expect[1200];
 static uint16_t elen = 0;
+static uint16_t ecmp = 0;  // leading bytes compared; a noise case only knows the bytes sent before the cut
 static int ercv = -1;
+
+#ifdef LP_Q
+static_assert(sx127x::SX127X_PACKET_BUFFER_SIZE == 255, "a 100 byte long radio must not grow the shared buffer");
+#endif
 
 inline void rx(int r, const uint8_t *d, size_t n, float rssi, float snr) {
   if (r != ercv) {
@@ -143,15 +148,22 @@ inline void rx(int r, const uint8_t *d, size_t n, float rssi, float snr) {
   got_len = n;
   got_rssi = rssi;
   got_snr = snr;
-  got_match = n == elen && memcmp(d, expect, n) == 0;
+  got_match = n == elen && memcmp(d, expect, ecmp) == 0;
   got_first_diff = -1;
   if (!got_match) {
-    for (size_t i = 0; i < n && i < elen; i++)
+    for (size_t i = 0; i < n && i < ecmp; i++)
       if (d[i] != expect[i]) {
         got_first_diff = i;
         break;
       }
   }
+}
+
+inline uint32_t heard(int r) {
+  portENTER_CRITICAL(&sxair::MUX);
+  const uint32_t v = M[r].streams_heard;
+  portEXIT_CRITICAL(&sxair::MUX);
+  return v;
 }
 
 inline void install(int i, spi::SPIComponent *bus, sx127x::SX127x *radio, int dio0, int dio1) {
@@ -165,7 +177,7 @@ inline void install(int i, spi::SPIComponent *bus, sx127x::SX127x *radio, int di
 
 // state
 static int ci = -1;
-static uint32_t k = 0, st = 0, t_mark = 0, t_case = 0, n0 = 0;
+static uint32_t k = 0, st = 0, t_mark = 0, t_case = 0, n0 = 0, heard0 = 0;
 static uint8_t pk[1200];
 static uint16_t plen = 0;
 static int pr = 0;
@@ -229,6 +241,7 @@ inline void build_packet(const Case &c) {
   pelen = c.kind == SOAK ? plen : c.elen == SAME ? plen : c.elen;
   memcpy(expect, pk, pelen);
   elen = pelen;
+  ecmp = c.noise && c.cut ? std::min(c.cut, pelen) : pelen;
   ercv = pr;
 }
 
@@ -281,6 +294,8 @@ inline void tick() {
       return;
     }
     const Case &c = CASES[ci];
+    ESP_LOGI(TAG, "LP CASE %s r=%s n=%u len=%u cut=%u br=%u block=%u", c.name, RN[c.r], (unsigned) c.n,
+             (unsigned) c.len, (unsigned) c.cut, (unsigned) c.br, (unsigned) c.block_ms);
     if (c.kind == CFG) {
       RADIO[c.r]->set_payload_length(c.len);
       RADIO[c.r]->configure();
@@ -316,8 +331,6 @@ inline void tick() {
     if (c.kind == SOAK) {
       soak_ok[0] = soak_ok[1] = soak_bad[0] = soak_bad[1] = soak_missing[0] = soak_missing[1] = 0;
     }
-    ESP_LOGI(TAG, "LP CASE %s r=%s n=%u len=%u cut=%u br=%u block=%u", c.name, RN[c.r], (unsigned) c.n,
-             (unsigned) c.len, (unsigned) c.cut, (unsigned) c.br, (unsigned) c.block_ms);
     t_mark = now;
     return;
   }
@@ -353,6 +366,7 @@ inline void tick() {
       }
       build_packet(c);
       n0 = got_n;
+      heard0 = heard(pr);
       if (c.kind == SHORT)
         sxair::deliver(&M[pr], pk, plen);
       else
@@ -360,12 +374,16 @@ inline void tick() {
       st = 1;
       return;
     }
-    case 1:  // on air
-      if (c.kind != SHORT && M[pr].streaming)
+    case 1: {  // on air
+      portENTER_CRITICAL(&sxair::MUX);
+      const bool on_air = M[pr].streaming;
+      portEXIT_CRITICAL(&sxair::MUX);
+      if (c.kind != SHORT && on_air)
         return;
       t_mark = now;
       st = 2;
       return;
+    }
     case 2: {  // after the gap, judge it
       if (now - t_mark < c.gap_ms)
         return;
@@ -381,7 +399,10 @@ inline void tick() {
       }
       bool bad = false;
       if (pelen == 0) {
-        if (d > 0) {
+        if (c.kind != SHORT && heard(pr) == heard0) {
+          c_missing++;  // never heard: the discard path was not exercised
+          bad = true;
+        } else if (d > 0) {
           c_extra++;
           bad = true;
         } else {

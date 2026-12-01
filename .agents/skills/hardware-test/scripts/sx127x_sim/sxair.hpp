@@ -548,6 +548,7 @@ struct Sx127x : Radio, AirChip {
         payload_ready = false;
         sync_hold = false;
       }
+      update_dio_locked();
       return v;
     }
     if (a == 0x01)
@@ -931,8 +932,11 @@ inline void stream_tick(void *) {
 inline void add_streamer(Sx127x *m, int dio1_gpio) {
   if (NSTREAM >= 8)
     return;
+  portENTER_CRITICAL(&MUX);
   m->dio1_gpio = dio1_gpio;
-  STREAMERS[NSTREAM++] = m;
+  STREAMERS[NSTREAM] = m;
+  NSTREAM++;
+  portEXIT_CRITICAL(&MUX);
   if (STREAM_TIMER == nullptr) {
     esp_timer_create_args_t args{};
     args.callback = stream_tick;

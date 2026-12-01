@@ -7,8 +7,12 @@ dev: the three short radios only, for a dev build without long packet support.
 import pathlib
 import sys
 
+if not 3 <= len(sys.argv) <= 4 or sys.argv[2] not in ("pr", "q", "dev"):
+    sys.exit(__doc__)
 name, kind = sys.argv[1], sys.argv[2]
 board = sys.argv[3] if len(sys.argv) > 3 else "pico"
+if board not in ("pico", "s3box"):
+    sys.exit(__doc__)
 # interrupt pads in radio order fv, f32, lora, l200, llam, l16; S3-BOX-3: dock PMOD pins, nothing attached
 FAKES = {"pico": [13, 14, 15, 5, 2], "s3box": [38, 39, 40, 41, 42]}[
     board
