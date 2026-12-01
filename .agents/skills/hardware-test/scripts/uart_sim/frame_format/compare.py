@@ -99,6 +99,9 @@ print(
     f"CN105 stream: pr {len(pr_cn)} lines, dev {len(dv_cn)} lines, common prefix identical up to "
     f"{n if first is None else first}"
 )
+cn_bad = first is not None or not pr_cn or not dv_cn
+if not pr_cn or not dv_cn:
+    print("CN105 stream EMPTY: the CN105 bus did not run")
 if first is not None:
     for ln in pr_cn[max(0, first - 3) : first + 5]:
         print("  pr ", ln)
@@ -116,3 +119,4 @@ def counts(cases, cn):
 
 print("level counts pr ", counts(pr_cases, pr_cn))
 print("level counts dev", counts(dv_cases, dv_cn))
+sys.exit(1 if diff or miss or cn_bad else 0)
