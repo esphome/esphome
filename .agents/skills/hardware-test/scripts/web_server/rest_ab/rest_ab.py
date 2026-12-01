@@ -132,12 +132,11 @@ class Rec:
 
 
 class Sse(threading.Thread):
-    """Reads /events until stopped; keeps state and log events."""
+    """Reads /events until stopped; parse() returns its events."""
 
     def __init__(self, host: str) -> None:
         super().__init__(daemon=True)
         self.host = host
-        self.events: list[tuple[str, str]] = []
         self.stop = False
         self.raw = b""
         self.error = ""
@@ -241,7 +240,7 @@ def main() -> int:
             "mode=OFF&target_temperature=50&away=false&is_on=true",
         ),
     ]:
-        R.rec("reset", "POST", u(st[0], st[1], st[2], st[3]), 0.2)
+        R.rec("reset", "POST", u(*st), 0.2)
     time.sleep(1.5)
 
     # Root page
