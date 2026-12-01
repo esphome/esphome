@@ -68,6 +68,8 @@ file does, and it is the authority when they disagree. The most useful starting 
         on real boards and panels.
     *   `silent-failure-review`: code paths in a branch's diff that fail without telling the user, checked
         before a PR goes up for review.
+    *   `mipi-display-review`: what display maintainers ask for in the `mipi_spi`, `mipi_rgb` and `mipi_dsi`
+        drivers and models.
 
 *   **Formatting:**
     *   **Python:** Uses `ruff` for linting and formatting. Configuration is in `pyproject.toml`.
@@ -250,7 +252,10 @@ file does, and it is the authority when they disagree. The most useful starting 
         with `LengthFrameReader<N, FrameFormat<FrameHeader<...>, PayloadLengthU16LE<LengthField{...}>>...>` fed by
         `read_frames(reader, handler, now, last_rx)`, which frees frames a bad length holds; I2C has `update_register`,
         `update_register16`, `read_byte_reg16` and `write_byte_reg16` for 16-bit register addresses,
-        `write_registers` (PROGMEM `I2CRegValue` table), `check_chip_id` and `read_bytes_16_le`.
+        `write_registers` (PROGMEM `I2CRegValue` table), `check_chip_id` and `read_bytes_16_le`. SPI has `read_register`,
+        `read_registers`, `write_register` and `write_registers`; each uses one chip-select window and sends the header
+        as given, so the caller adds the read or write flag (`reg | 0x80`, `{INSTRUCTION_READ, reg}`). SPI
+        `write_registers` is a burst write, unlike I2C's. Call them from one wrapper per access type.
         `if (!this->status_comm_result(ok)) return;` sets or clears the warning; an earlier step of a multi-step
         poll uses `status_comm_check(ok)`, which only sets it, so the last step must clear it; in `setup()`,
         `if (!this->setup_check(ok)) return;` marks the component failed on error.
@@ -491,7 +496,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         The `embedded-memory` skill has the full container guidelines.
 
     *   **State Management:** keep code generation state in `CORE.data`, namespaced under the component's
-        `DOMAIN` in a `@dataclass`, never in module-level mutable globals (see the `component-codegen` skill).
+        `DOMAIN` in a `@dataclass` read through `_get_data = core_data_accessor(DOMAIN, MyComponentData)`, never in
+        module-level mutable globals (see the `component-codegen` skill). Write the getter by hand only when first use
+        must do more than create a top-level entry, such as scheduling a job or nesting under another component's key.
 
 *   **Security:** Be mindful of security when making changes to the API, web server, or any other network-related code. Do not hardcode secrets or keys.
 
