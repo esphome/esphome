@@ -20,5 +20,3 @@ Expected differences that are not bugs:
 
 - Two mismatches on `speedA`/`speedB` in the scripted run: a nested speed 3 set from inside `on_speed_set` makes the
   triggers see 2 then 3, while the raw callback registered after them sees only 3.
-- In the soak, the monochromatic `on_turn_on` count is one below the driver model when the light was restored on at
-  the soak start (the driver assumes off).

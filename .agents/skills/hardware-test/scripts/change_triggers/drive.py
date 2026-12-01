@@ -13,7 +13,7 @@ import time
 from aioesphomeapi import (
     ButtonInfo,
     CoverInfo,
-    CoverState,
+    EntityState,
     FanDirection,
     FanInfo,
     LightInfo,
@@ -40,7 +40,7 @@ async def main() -> None:
     seen: dict[str, asyncio.Event] = {}
     reports: list[str] = []
     rep_ev = asyncio.Event()
-    cover_state: dict[int, CoverState] = {}
+    states: dict[int, EntityState] = {}
 
     def on_log(m) -> None:
         t = log_text(m)
@@ -54,8 +54,7 @@ async def main() -> None:
                 rep_ev.set()
 
     def on_state(s) -> None:
-        if isinstance(s, CoverState):
-            cover_state[s.key] = s
+        states[s.key] = s
 
     c.subscribe_logs(on_log, log_level=LogLevel.LOG_LEVEL_INFO)
     c.subscribe_states(on_state)
@@ -92,7 +91,7 @@ async def main() -> None:
         k = covers["blind"]
         end = time.time() + tmo
         while time.time() < end:
-            s = cover_state.get(k)
+            s = states.get(k)
             if (
                 s is not None
                 and s.current_operation == 0
@@ -101,7 +100,7 @@ async def main() -> None:
                 await S(0.4)
                 return
             await S(0.05)
-        print(f"  TIMEOUT blind idle at {target}", flush=True)
+        raise SystemExit(f"TIMEOUT blind idle at {target}")
 
     async def blind_pos(p: float) -> None:
         await step(f"blind position {p}")
@@ -115,7 +114,7 @@ async def main() -> None:
         try:
             await asyncio.wait_for(rep_ev.wait(), 15)
         except TimeoutError:
-            return "no report"
+            raise SystemExit("no REPORT") from None
         return reports[-2] + " | " + reports[-1]
 
     await S(1.5)
@@ -216,7 +215,7 @@ async def main() -> None:
         k = covers["blind"]
         end = time.time() + 10
         while time.time() < end:
-            s = cover_state.get(k)
+            s = states.get(k)
             if s is not None and s.current_operation == 1 and 0.2 < s.position < 0.8:
                 break
             await S(0.02)
@@ -247,8 +246,16 @@ async def main() -> None:
         await step("soak start")
         r0 = await report()
         print("R0", r0, flush=True)
-        st = cover_state.get(covers["blind"])
+        st = states.get(covers["blind"])
         model["blind"][0] = st.position if st else 0.0
+        # Seed on/off from the restored states so a light restored on does not skew the counts
+        for name, key in (
+            ("fan", fan),
+            ("mono", lights["mono"]),
+            ("bin", lights["bin"]),
+        ):
+            if (st := states.get(key)) is not None:
+                model[name][0] = st.state
         end = time.time() + SOAK_S
         nxt_rep = time.time() + 60
         n = 0
