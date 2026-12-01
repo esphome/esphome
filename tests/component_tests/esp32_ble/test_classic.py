@@ -8,6 +8,7 @@ import pytest
 from esphome import config_validation as cv
 from esphome.components import esp32_ble
 from esphome.components.esp32 import (
+    CONF_SDKCONFIG_OPTIONS,
     KEY_SDKCONFIG_OPTIONS,
     KEY_VARIANT,
     VARIANT_ESP32,
@@ -16,6 +17,7 @@ from esphome.components.esp32 import (
 )
 from esphome.const import (
     CONF_ESPHOME,
+    CONF_FRAMEWORK,
     CONF_NAME_ADD_MAC_SUFFIX,
     KEY_ESP32,
     PlatformFramework,
@@ -33,7 +35,10 @@ def _stage(
     set_core_config(
         framework,
         platform_data={KEY_VARIANT: variant, KEY_SDKCONFIG_OPTIONS: {}},
-        full_config={CONF_ESPHOME: {CONF_NAME_ADD_MAC_SUFFIX: False}},
+        full_config={
+            KEY_ESP32: {CONF_FRAMEWORK: {CONF_SDKCONFIG_OPTIONS: {}}},
+            CONF_ESPHOME: {CONF_NAME_ADD_MAC_SUFFIX: False},
+        },
     )
 
 
@@ -221,7 +226,10 @@ def test_classic_budget_with_deprecated_tracker_limit(
     set_core_config(
         PlatformFramework.ESP32_IDF,
         platform_data={KEY_VARIANT: VARIANT_ESP32, KEY_SDKCONFIG_OPTIONS: {}},
-        full_config={"esp32_ble_tracker": {"max_connections": tracker}},
+        full_config={
+            KEY_ESP32: {CONF_FRAMEWORK: {CONF_SDKCONFIG_OPTIONS: {}}},
+            "esp32_ble_tracker": {"max_connections": tracker},
+        },
     )
     config = esp32_ble.CONFIG_SCHEMA({**ble_config, "classic_bt": True})
     esp32_ble.final_validation(config)
