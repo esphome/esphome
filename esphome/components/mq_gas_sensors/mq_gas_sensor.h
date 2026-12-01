@@ -56,19 +56,20 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
 #endif
   /// Log the value that is about to be published at `INFO` on every update. It
   /// is the "normal mode" line: the detailed chain (V / RS / ratio) stays at
-  /// `DEBUG` and only appears with the logger tag back at `DEBUG`.
+  /// `VERBOSE` and only appears with the logger at `VERBOSE`.
   void set_log_ppm(bool log_ppm) { this->log_ppm_ = log_ppm; }
 
   /// Console level of a `log_message_()` call. The order mirrors the verbosity
   /// of ESP-IDF's `esp_log_level_t`: `LOG_SEVERITY_ERROR` is always printed,
-  /// `LOG_SEVERITY_DEBUG` only with `logger: level: DEBUG`. The message is
-  /// mirrored to `log_sensor:` either way, so the measurement chain stays
-  /// readable from Home Assistant.
+  /// `LOG_SEVERITY_VERBOSE`, the level of the per-update messages, only with
+  /// `logger: level: VERBOSE`. The message is mirrored to `log_sensor:` either
+  /// way, so the measurement chain stays readable from Home Assistant.
   enum class LogSeverity : uint8_t {
-    LOG_SEVERITY_DEBUG = 0,
-    LOG_SEVERITY_INFO = 1,
-    LOG_SEVERITY_WARN = 2,
-    LOG_SEVERITY_ERROR = 3,
+    LOG_SEVERITY_VERBOSE = 0,
+    LOG_SEVERITY_DEBUG = 1,
+    LOG_SEVERITY_INFO = 2,
+    LOG_SEVERITY_WARN = 3,
+    LOG_SEVERITY_ERROR = 4,
   };
 
   /// Size of the message buffer of `log_message_()` (also the text sensor limit).
@@ -82,13 +83,12 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
   /// percent above `vcc:`. Within this band it is the top of the measuring range.
   static constexpr float SATURATION_TOLERANCE = 0.05f;
 
-  /// Minimum interval between two *per-update* (`LOG_SEVERITY_DEBUG`) messages
+  /// Minimum interval between two *per-update* (`LOG_SEVERITY_VERBOSE`) messages
   /// mirrored to `log_sensor_`. The sensor may poll at 1 Hz, and a text state
-  /// per second would flood the Home Assistant recorder - calibration messages,
-  /// warnings and errors are always mirrored immediately (the console log is
-  /// never throttled).
+  /// per second would flood the Home Assistant recorder - every other message is
+  /// mirrored immediately (the console log is never throttled).
 #ifdef USE_MQ_GAS_SENSORS_LOG_SENSOR
-  static constexpr uint32_t LOG_SENSOR_DEBUG_INTERVAL_MS = 30000;
+  static constexpr uint32_t LOG_SENSOR_VERBOSE_INTERVAL_MS = 30000;
 #endif
 
   bool has_r0() const { return this->r0_ > 0.0f; }
@@ -119,13 +119,13 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
   void publish_fault_diagnostics_();
   /// Log the value published by the next `publish_state()` at `INFO`
   /// (`'<type> <gas>': <ppm> ppm`), the "normal mode" counterpart of the
-  /// `LOG_SEVERITY_DEBUG` chain in `update()`. No-op when `log_ppm:` is off or
+  /// `LOG_SEVERITY_VERBOSE` chain in `update()`. No-op when `log_ppm:` is off or
   /// the reading is invalid; console only - the chain is what reaches
   /// `log_sensor_`.
   void log_reading_(float ppm);
   /// Publish a message to `log_sensor_` (no-op when it is not configured);
-  /// `LOG_SEVERITY_DEBUG` messages are rate limited to
-  /// `LOG_SENSOR_DEBUG_INTERVAL_MS`.
+  /// `LOG_SEVERITY_VERBOSE` messages are rate limited to
+  /// `LOG_SENSOR_VERBOSE_INTERVAL_MS`.
 #ifdef USE_MQ_GAS_SENSORS_LOG_SENSOR
   void publish_log_(LogSeverity level, const char *message);
 #endif
@@ -183,7 +183,7 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
   uint32_t calibration_partial_{0};
 #ifdef USE_MQ_GAS_SENSORS_LOG_SENSOR
   text_sensor::TextSensor *log_sensor_{nullptr};
-  uint32_t last_log_sensor_debug_{0};  ///< `App.get_loop_component_start_time()` of the last mirrored DEBUG message
+  uint32_t last_log_sensor_verbose_{0};  ///< `App.get_loop_component_start_time()` of the last mirrored VERBOSE message
 #endif
 
   RegressionMethod regression_method_{RegressionMethod::REGRESSION_METHOD_EXPONENTIAL};

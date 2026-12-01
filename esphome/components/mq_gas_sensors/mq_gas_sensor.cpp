@@ -25,14 +25,14 @@ static const LogString *regression_method_name(RegressionMethod method) {
 void MQGasSensor::publish_log_(LogSeverity level, const char *message) {
   if (this->log_sensor_ == nullptr)
     return;
-  if (level == LogSeverity::LOG_SEVERITY_DEBUG) {
+  if (level == LogSeverity::LOG_SEVERITY_VERBOSE) {
     // The per-update line: at a 1 s update interval a text state per second would
     // flood the Home Assistant recorder, so it is mirrored at most every
-    // LOG_SENSOR_DEBUG_INTERVAL_MS (the console log keeps every line).
+    // LOG_SENSOR_VERBOSE_INTERVAL_MS (the console log keeps every line).
     const uint32_t now = App.get_loop_component_start_time();
-    if (this->last_log_sensor_debug_ != 0 && now - this->last_log_sensor_debug_ < LOG_SENSOR_DEBUG_INTERVAL_MS)
+    if (this->last_log_sensor_verbose_ != 0 && now - this->last_log_sensor_verbose_ < LOG_SENSOR_VERBOSE_INTERVAL_MS)
       return;
-    this->last_log_sensor_debug_ = now;
+    this->last_log_sensor_verbose_ = now;
   }
   this->log_sensor_->publish_state(message);
 }
@@ -74,8 +74,11 @@ void MQGasSensor::log_message_(LogSeverity level, const LogString *format, ...) 
     case LogSeverity::LOG_SEVERITY_INFO:
       ESP_LOGI(TAG, "%s", message);
       break;
-    default:
+    case LogSeverity::LOG_SEVERITY_DEBUG:
       ESP_LOGD(TAG, "%s", message);
+      break;
+    default:
+      ESP_LOGV(TAG, "%s", message);
       break;
   }
 
@@ -178,7 +181,7 @@ void MQGasSensor::update() {
     // The R0 is about to change: never keep a value that was computed with the
     // previous one. The message also reaches `log_sensor:`.
     this->publish_state(NAN);
-    this->log_message_(LogSeverity::LOG_SEVERITY_DEBUG,
+    this->log_message_(LogSeverity::LOG_SEVERITY_VERBOSE,
                        LOG_STR("update skipped, a calibration is running - the sensor must be in clean air"));
     return;
   }
@@ -323,7 +326,7 @@ void MQGasSensor::update() {
     this->clear_ratio_warning_();
     this->log_reading_(ppm);
     this->warn_ceiling_(ppm);
-    this->log_message_(LogSeverity::LOG_SEVERITY_DEBUG,
+    this->log_message_(LogSeverity::LOG_SEVERITY_VERBOSE,
                        LOG_STR("V=%.4f V is at the supply - the sensor is saturated, reporting the top of the range"),
                        this->sensor_voltage_);
     this->publish_diagnostics_();
@@ -359,7 +362,7 @@ void MQGasSensor::update() {
   this->warn_ceiling_(ppm);
 
   this->log_reading_(ppm);
-  this->log_message_(LogSeverity::LOG_SEVERITY_DEBUG, LOG_STR("V=%.4f V, RS=%.4f kOhm, ratio=%.4f -> %.1f ppm"),
+  this->log_message_(LogSeverity::LOG_SEVERITY_VERBOSE, LOG_STR("V=%.4f V, RS=%.4f kOhm, ratio=%.4f -> %.1f ppm"),
                      this->sensor_voltage_, this->rs_, this->ratio_, ppm);
 
   this->publish_diagnostics_();
@@ -491,7 +494,7 @@ void MQGasSensor::finish_calibration_() {
 
   const uint32_t attempts = this->calibration_attempts_;
   const uint32_t valid = this->calibration_count_;
-  const uint32_t required = std::max<uint32_t>((attempts + 1) / 2, 2);
+  const uint32_t required = std::max<uint32_t>(attempts / 2 + 1, 2);
 
   if (valid < required) {
     // Name the reason each rejected sample failed, so a wrong `vcc:` is not
