@@ -18,8 +18,10 @@ static constexpr uint8_t HCI_CLASS = 0xE0;
 // An HCI command is a class request to the device on endpoint 0
 static constexpr uint8_t HCI_COMMAND_REQUEST_TYPE =
     usb_host::USB_DIR_OUT | usb_host::USB_TYPE_CLASS | usb_host::USB_RECIP_DEVICE;
-// Opcode and parameter length; none of the commands sent here has parameters
-static constexpr size_t HCI_COMMAND_LENGTH = 3;
+// Opcode and parameter length; the commands sent here have no parameters, those of a
+// vendor setup up to 255 bytes
+static constexpr size_t HCI_COMMAND_HEADER = 3;
+static constexpr size_t HCI_PARAMETERS_MAX = 255;
 
 static constexpr uint16_t OP_RESET = 0x0C03;
 static constexpr uint16_t OP_READ_LOCAL_NAME = 0x0C14;
@@ -81,7 +83,7 @@ void USBBluetooth::decline_() {
 
 void USBBluetooth::setup() {
   usb_host::USBClient::setup();
-  this->command_.reserve(HCI_COMMAND_LENGTH);
+  this->command_.reserve(HCI_COMMAND_HEADER + (this->vendor_setup_ != nullptr ? HCI_PARAMETERS_MAX : 0));
 }
 
 void USBBluetooth::on_connected() {
@@ -255,9 +257,11 @@ void USBBluetooth::try_next_device_() {
   }
 }
 
-void USBBluetooth::send_command_(uint16_t opcode) {
-  // Reserved in setup(): assign() reuses the buffer
-  this->command_.assign({static_cast<uint8_t>(opcode & 0xFF), static_cast<uint8_t>(opcode >> 8), 0});
+void USBBluetooth::send_command_(uint16_t opcode, const uint8_t *params, size_t len) {
+  // Reserved in setup(): assign() and insert() reuse the buffer
+  this->command_.assign(
+      {static_cast<uint8_t>(opcode & 0xFF), static_cast<uint8_t>(opcode >> 8), static_cast<uint8_t>(len)});
+  this->command_.insert(this->command_.end(), params, params + len);
   this->pending_opcode_.store(opcode, std::memory_order_release);
   // Counted before the submit: the completion can run before it returns
   this->commands_in_flight_.fetch_add(1, std::memory_order_acq_rel);
@@ -351,15 +355,31 @@ void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
       return;
 
     case ProbeStep::PROBE_STEP_READ_VERSION:
-      // HCI version, HCI revision, LMP version, manufacturer, LMP subversion
-      if (!this->check_length_(len, 8))
+    case ProbeStep::PROBE_STEP_READ_VERSION_AFTER_SETUP: {
+      HciVersion version;
+      if (!parse_local_version(ret, len, version)) {
+        this->check_length_(len, HCI_VERSION_LENGTH);
         return;
-      this->hci_version_ = ret[0];
-      this->manufacturer_ = encode_uint16(ret[5], ret[4]);
-      ESP_LOGD(TAG, "HCI revision 0x%04X, LMP subversion 0x%04X", encode_uint16(ret[2], ret[1]),
-               encode_uint16(ret[7], ret[6]));
-      this->step_ = ProbeStep::PROBE_STEP_READ_ADDRESS;
-      this->send_command_(OP_READ_BD_ADDR);
+      }
+      this->hci_version_ = version.hci_version;
+      this->manufacturer_ = version.manufacturer;
+      ESP_LOGD(TAG, "HCI revision 0x%04X, LMP subversion 0x%04X", version.hci_revision, version.lmp_subversion);
+      if (this->step_ == ProbeStep::PROBE_STEP_READ_VERSION_AFTER_SETUP) {
+        this->vendor_setup_->on_version_changed(version);
+      } else if (this->vendor_setup_ != nullptr) {
+        // Set before the call: a command that cannot be sent leaves the probe failed
+        this->step_ = ProbeStep::PROBE_STEP_VENDOR_SETUP;
+        this->handle_vendor_result_(this->vendor_setup_->start(*this, version));
+        return;
+      } else if (version.manufacturer == HCI_MANUFACTURER_REALTEK) {
+        ESP_LOGW(TAG, "Realtek controller without 'realtek:' firmware: on its ROM it does not work on the air");
+      }
+      this->read_address_();
+      return;
+    }
+
+    case ProbeStep::PROBE_STEP_VENDOR_SETUP:
+      this->handle_vendor_result_(this->vendor_setup_->on_command_complete(*this, ret, len));
       return;
 
     case ProbeStep::PROBE_STEP_READ_ADDRESS:
@@ -392,6 +412,28 @@ void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
   }
 }
 
+void USBBluetooth::handle_vendor_result_(VendorSetup::Result result) {
+  switch (result) {
+    case VendorSetup::Result::RESULT_PENDING:
+      return;
+    case VendorSetup::Result::RESULT_DONE:
+      this->step_ = ProbeStep::PROBE_STEP_READ_VERSION_AFTER_SETUP;
+      this->send_command_(OP_READ_LOCAL_VERSION);
+      return;
+    case VendorSetup::Result::RESULT_SKIPPED:
+      this->read_address_();
+      return;
+    case VendorSetup::Result::RESULT_FAILED:
+      this->finish_probe_(false);
+      return;
+  }
+}
+
+void USBBluetooth::read_address_() {
+  this->step_ = ProbeStep::PROBE_STEP_READ_ADDRESS;
+  this->send_command_(OP_READ_BD_ADDR);
+}
+
 void USBBluetooth::finish_probe_(bool ok) {
   this->cancel_timeout(COMMAND_TIMEOUT_ID);
   this->pending_opcode_.store(0, std::memory_order_release);
@@ -403,6 +445,12 @@ void USBBluetooth::finish_probe_(bool ok) {
   }
   // Presence and controller readiness are reported separately.
   this->report_connected_();
+}
+
+void USBBluetooth::dump_config() {
+  usb_host::USBClient::dump_config();
+  if (this->vendor_setup_ != nullptr)
+    this->vendor_setup_->dump_config();
 }
 
 }  // namespace esphome::usb_bluetooth

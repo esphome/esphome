@@ -12,6 +12,28 @@ static constexpr uint8_t HCI_EVENT_COMMAND_COMPLETE = 0x0E;
 static constexpr uint8_t HCI_EVENT_COMMAND_STATUS = 0x0F;
 // An event is code, parameter length and up to 255 parameter bytes
 static constexpr size_t HCI_EVENT_MAX = 2 + 255;
+// Bluetooth SIG company identifier, as reported in the local version
+static constexpr uint16_t HCI_MANUFACTURER_REALTEK = 93;
+
+/// The return parameters of Read Local Version Information.
+struct HciVersion {
+  uint8_t hci_version;
+  uint16_t hci_revision;
+  uint16_t manufacturer;
+  uint16_t lmp_subversion;
+};
+
+static constexpr size_t HCI_VERSION_LENGTH = 8;
+
+/// False when the parameters are shorter than HCI_VERSION_LENGTH.
+inline bool parse_local_version(const uint8_t *params, size_t len, HciVersion &version) {
+  if (len < HCI_VERSION_LENGTH)
+    return false;
+  // HCI version, HCI revision, LMP version, manufacturer, LMP subversion; little endian
+  version = {params[0], static_cast<uint16_t>(params[1] | (params[2] << 8)),
+             static_cast<uint16_t>(params[4] | (params[5] << 8)), static_cast<uint16_t>(params[6] | (params[7] << 8))};
+  return true;
+}
 
 /// Puts HCI events back together from the packets of the interrupt IN endpoint. Where an event
 /// ends follows from its length field: one that is a whole number of packets long ends without

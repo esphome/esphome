@@ -178,4 +178,21 @@ TEST(HciCommandAnswer, TooShortAndOtherEvents) {
   EXPECT_FALSE(parse_command_answer(other_event, sizeof(other_event), OP_RESET, answer));
 }
 
+TEST(HciVersion, ParsesTheReturnParameters) {
+  // HCI 5.1, revision 0x000B, LMP 5.1, Realtek, LMP subversion 0x8761
+  const uint8_t params[] = {0x0A, 0x0B, 0x00, 0x0A, 0x5D, 0x00, 0x61, 0x87};
+  HciVersion version;
+  ASSERT_TRUE(parse_local_version(params, sizeof(params), version));
+  EXPECT_EQ(version.hci_version, 0x0A);
+  EXPECT_EQ(version.hci_revision, 0x000B);
+  EXPECT_EQ(version.manufacturer, HCI_MANUFACTURER_REALTEK);
+  EXPECT_EQ(version.lmp_subversion, 0x8761);
+}
+
+TEST(HciVersion, RefusesShortParameters) {
+  const uint8_t params[7]{};
+  HciVersion version;
+  EXPECT_FALSE(parse_local_version(params, sizeof(params), version));
+}
+
 }  // namespace esphome::usb_bluetooth::testing

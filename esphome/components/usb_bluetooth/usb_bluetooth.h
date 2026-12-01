@@ -6,6 +6,7 @@
 #include "esphome/components/usb_host/usb_host.h"
 #include "esphome/core/component.h"
 #include "hci.h"
+#include "vendor_setup.h"
 
 #include <atomic>
 #include <cstdint>
@@ -17,13 +18,17 @@ namespace esphome::usb_bluetooth {
 ///
 /// HCI commands are class requests on endpoint 0 and events arrive on the interrupt IN endpoint
 /// of the controller interface (class E0, subclass 01, protocol 01). On connect the controller is
-/// reset, and its version, address and name are read and logged.
-class USBBluetooth final : public usb_host::USBClient {
+/// reset, a configured VendorSetup runs, and the version, address and name are read and logged.
+class USBBluetooth final : public usb_host::USBClient, public HciCommandSender {
  public:
   using usb_host::USBClient::USBClient;
 
   void setup() override;
   void loop() override;
+  void dump_config() override;
+
+  /// Set before setup(); the object must outlive this one.
+  void set_vendor_setup(VendorSetup *vendor_setup) { this->vendor_setup_ = vendor_setup; }
 
   /// Whether a controller is connected and answered the start-up commands.
   bool is_controller_ready() const { return this->step_ == ProbeStep::PROBE_STEP_READY; }
@@ -35,6 +40,8 @@ class USBBluetooth final : public usb_host::USBClient {
     PROBE_STEP_IDLE,
     PROBE_STEP_RESET,
     PROBE_STEP_READ_VERSION,
+    PROBE_STEP_VENDOR_SETUP,
+    PROBE_STEP_READ_VERSION_AFTER_SETUP,
     PROBE_STEP_READ_ADDRESS,
     PROBE_STEP_READ_NAME,
     PROBE_STEP_READY,
@@ -57,12 +64,18 @@ class USBBluetooth final : public usb_host::USBClient {
   // Main loop: stop and release the interface; false while a transfer has not completed
   bool release_interface_();
   // Main loop.
-  void send_command_(uint16_t opcode);
+  void send_command_(uint16_t opcode, const uint8_t *params = nullptr, size_t len = 0);
+  void send_vendor_command(uint16_t opcode, const uint8_t *params, size_t len) override {
+    this->send_command_(opcode, params, len);
+  }
   void handle_command_complete_(const uint8_t *ret, size_t len);
+  void handle_vendor_result_(VendorSetup::Result result);
+  void read_address_();
   // False, after failing the probe, when the return parameters are shorter than needed
   bool check_length_(size_t len, size_t needed);
   void finish_probe_(bool ok);
 
+  VendorSetup *vendor_setup_{nullptr};
   // The HCI command being sent, reserved in setup() so sending allocates nothing
   std::vector<uint8_t> command_{};
   // Device addresses (0..127) already looked at and not to be opened again while they stay plugged in
