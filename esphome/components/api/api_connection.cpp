@@ -1874,11 +1874,11 @@ bool APIConnection::try_send_log_message(int level, const char *tag, const char 
 
 void APIConnection::complete_authentication_() {
   // Early return if already authenticated
-  if (this->flags_.connection_state == static_cast<uint8_t>(ConnectionState::AUTHENTICATED)) {
+  if (this->flags_.authenticated) {
     return;
   }
 
-  this->flags_.connection_state = static_cast<uint8_t>(ConnectionState::AUTHENTICATED);
+  this->flags_.authenticated = true;
   // Reset traffic timer so keepalive starts from authentication, not connection start
   this->last_traffic_ = App.get_loop_component_start_time();
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("connected"));
@@ -2211,26 +2211,23 @@ void APIConnection::on_execute_service_request(const ExecuteServiceRequest &msg)
     }
   }
   bool found = false;
+  uint32_t action_call_id = 0;
+  bool return_response = false;
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
+  return_response = msg.return_response;
   // Register the call and get a unique server-generated action_call_id
   // This avoids collisions when multiple clients use the same call_id
-  uint32_t action_call_id = 0;
   if (msg.call_id != 0) {
     action_call_id = this->parent_->register_active_action_call(msg.call_id, this);
   }
-  // Use the overload that passes action_call_id separately (avoids copying msg)
-  for (auto *service : this->parent_->get_user_services()) {
-    if (service->execute_service(msg, action_call_id)) {
-      found = true;
-    }
-  }
-#else
-  for (auto *service : this->parent_->get_user_services()) {
-    if (service->execute_service(msg)) {
-      found = true;
-    }
-  }
 #endif
+  for (auto *service : this->parent_->get_user_services()) {
+    if (service->get_key() != msg.key)
+      continue;
+    if (service->execute_service(msg, action_call_id, return_response)) {
+      found = true;
+    }
+  }
   if (!found) {
     ESP_LOGV(TAG, "Could not find service");
   }
@@ -2262,12 +2259,10 @@ void APIConnection::send_execute_service_response(uint32_t call_id, bool success
 
 #ifdef USE_API_HOMEASSISTANT_SERVICES
 bool APIConnection::send_homeassistant_action(const HomeassistantActionRequest &call) {
-  if (!this->flags_.service_call_subscription)
-    return false;
-  if (!this->send_message(call)) {
-    API_LOG_MSG_DROPPED(TAG, "Action request");
-  }
-  return true;
+  if (this->send_message(call))
+    return true;
+  API_LOG_MSG_DROPPED(TAG, "Action request");
+  return false;
 }
 #endif  // USE_API_HOMEASSISTANT_SERVICES
 
@@ -2753,13 +2748,9 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
 #endif
     // Special messages (not entity state/info)
     case ListEntitiesDoneResponse::MESSAGE_TYPE:
-      func = &try_send_list_info_done;
-      break;
     case DisconnectRequest::MESSAGE_TYPE:
-      func = &try_send_disconnect_request;
-      break;
     case PingRequest::MESSAGE_TYPE:
-      func = &try_send_ping_request;
+      func = &try_send_empty_message;
       break;
     default:
       return 0;
@@ -2771,19 +2762,23 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
   return func(item.entity, this, remaining_size);
 }
 
-uint16_t APIConnection::try_send_list_info_done(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
-  ListEntitiesDoneResponse resp;
-  return encode_message_to_buffer(resp, conn, remaining_size);
-}
-
-uint16_t APIConnection::try_send_disconnect_request(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
-  DisconnectRequest req;
-  return encode_message_to_buffer(req, conn, remaining_size);
-}
-
-uint16_t APIConnection::try_send_ping_request(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
-  PingRequest req;
-  return encode_message_to_buffer(req, conn, remaining_size);
+uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  // log_only_mode logs the message by name, so pick the real message for the batch item's type
+  ListEntitiesDoneResponse done;
+  DisconnectRequest disconnect;
+  PingRequest ping;
+  const ProtoMessage *msg = &done;
+  if (conn->batch_message_type_ == DisconnectRequest::MESSAGE_TYPE) {
+    msg = &disconnect;
+  } else if (conn->batch_message_type_ == PingRequest::MESSAGE_TYPE) {
+    msg = &ping;
+  }
+#else
+  const void *msg = nullptr;
+#endif
+  // Batched copies keep every field at its default (empty payload); the type comes from batch_message_type_
+  return encode_to_buffer_slow(0, &ProtoMessage::encode_msg, msg, conn, remaining_size);
 }
 
 #ifdef USE_API_HOMEASSISTANT_STATES

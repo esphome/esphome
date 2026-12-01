@@ -4,6 +4,10 @@
 
 #include "esphome/core/log.h"
 
+#if defined(USE_WIFI) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
+#include "esphome/components/wifi/wifi_component.h"
+#endif
+
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -20,12 +24,9 @@ static constexpr uint32_t AUDIO_WRITE_TIMEOUT_MS = 50;            // Max blockin
 static constexpr uint32_t READER_WRITE_TIMEOUT_MS = 50;           // Max blocking time when writing into the ring buffer
 static constexpr uint8_t READER_TASK_PRIORITY = 2;
 static constexpr uint8_t DECODER_TASK_PRIORITY = 2;
-#ifdef CONFIG_MBEDTLS_SSL_PROTO_TLS1_3
-// A TLS 1.3 handshake peaks at about 4.3 KB of reader stack
+// A TLS handshake overflows 4 KB of reader stack: TLS 1.3 peaks at about 4.3 KB, and so does an ECDSA TLS 1.2 one on
+// ESP-IDF 6.1
 static constexpr size_t READER_TASK_STACK_SIZE = 6144;
-#else
-static constexpr size_t READER_TASK_STACK_SIZE = 4096;
-#endif
 static constexpr size_t DECODER_TASK_STACK_SIZE = 5120;
 static constexpr uint32_t PAUSE_POLL_DELAY_MS = 20;
 static constexpr const char *const HTTP_URI_PREFIX = "http://";
@@ -125,14 +126,14 @@ void AudioHTTPMediaSource::handle_command(media_source::MediaSourceCommand comma
       // PAUSE does not stop the decoder task. Instead, on_audio_write() returns 0 and temporarily
       // yields, which fills the ring buffer and applies back pressure that effectively pauses both
       // the decoder and HTTP reader tasks.
-      this->set_state_(media_source::MediaSourceState::PAUSED);
+      this->update_state_(media_source::MediaSourceState::PAUSED);
       this->pause_.store(true, std::memory_order_relaxed);
       break;
     case media_source::MediaSourceCommand::PLAY:
       // Only resume from PAUSED; don't fabricate a PLAYING state from IDLE/ERROR.
       if (this->get_state() != media_source::MediaSourceState::PAUSED)
         break;
-      this->set_state_(media_source::MediaSourceState::PLAYING);
+      this->update_state_(media_source::MediaSourceState::PLAYING);
       this->pause_.store(false, std::memory_order_relaxed);
       break;
     default:
@@ -156,24 +157,37 @@ void AudioHTTPMediaSource::on_stream_info(const micro_decoder::AudioStreamInfo &
 }
 
 // microDecoder invokes on_state_change() from inside decoder_->loop(), so this runs on the main
-// loop thread and it's safe to call set_state_() directly.
+// loop thread and it's safe to call update_state_() directly.
 void AudioHTTPMediaSource::on_state_change(micro_decoder::DecoderState state) {
   switch (state) {
     case micro_decoder::DecoderState::IDLE:
       // Retire completed workers before an IDLE listener can start another playback.
       this->decoder_->stop();
       this->disable_loop();
-      this->set_state_(media_source::MediaSourceState::IDLE);
+      this->update_state_(media_source::MediaSourceState::IDLE);
       break;
     case micro_decoder::DecoderState::PLAYING:
-      this->set_state_(media_source::MediaSourceState::PLAYING);
+      this->update_state_(media_source::MediaSourceState::PLAYING);
       break;
     case micro_decoder::DecoderState::FAILED:
-      this->set_state_(media_source::MediaSourceState::ERROR);
+      this->update_state_(media_source::MediaSourceState::ERROR);
       break;
     default:
       break;
   }
+}
+
+void AudioHTTPMediaSource::update_state_(media_source::MediaSourceState state) {
+#if defined(USE_WIFI) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
+  auto streaming = [](media_source::MediaSourceState s) {
+    return s == media_source::MediaSourceState::PLAYING || s == media_source::MediaSourceState::PAUSED;
+  };
+  const bool now_streaming = streaming(state);
+  if (now_streaming != streaming(this->get_state()) && wifi::global_wifi_component != nullptr) {
+    wifi::global_wifi_component->set_roaming_suppressed(now_streaming);
+  }
+#endif
+  this->set_state_(state);
 }
 
 }  // namespace esphome::audio_http
