@@ -18,12 +18,14 @@ class FakeSpeaker : public Speaker {
   }
   void start() override {}
   void stop() override { this->stop_calls++; }
+  void finish() override { this->finish_calls++; }
   bool has_buffered_data() const override { return this->buffered; }
 
   void set_state(State state) { this->state_ = state; }
 
   bool buffered{false};
   int stop_calls{0};
+  int finish_calls{0};
 };
 
 // Holds audio in flight outside has_buffered_data()
@@ -76,7 +78,8 @@ TEST(SpeakerState, IdleUsesTheSpeakersUnplayedAudio) {
 TEST(SpeakerState, DrainFinishesASpeakerWithoutIdleSupport) {
   FakeSpeaker speaker;
   speaker.drain();
-  EXPECT_EQ(speaker.stop_calls, 1);
+  EXPECT_EQ(speaker.finish_calls, 1);
+  EXPECT_EQ(speaker.stop_calls, 0);
 }
 
 }  // namespace esphome::speaker::testing
