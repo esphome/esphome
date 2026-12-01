@@ -246,6 +246,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   add-ons, runner and analyzer)
 - `ld2420_sim/` (fake LD2420 answering the hub's commands on a UART0 loopback, API state recorder, two-build comparer
   and runner)
+- `ld2451_sim/` (LD2451 frame builder and simulator on a virtual_uart with per case checks and an idle soak, config
+  generator, host frame printer)
 - `ld2450/` (zone number driver, loopback harness driver with number and binary sensor states and TX frame summarizer,
   frame stream harness with presence hold and link loss drivers, BT MAC driver)
 - `led_driver_sniff/` (SPI slave capture header with selftest, config generator, window comparer and runner)
@@ -324,6 +326,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   Home Assistant and wizard drivers)
 - `smp_udp_ota/` (SMP reset fault injector, OTA runner, per mode result check, MCUboot swap limit, running image check
   and slot blanking UF2, Thread device config)
+- `smt100_sim/` (SMT100 model on a virtual_uart with late, cut and malformed answers, loop state sampling, capture
+  analyzer)
 - `speaker_media_player/` (API player driver, pipeline task case runner)
 - `speaker_tts_pause/` (streamed TTS with a pause)
 - `spi_self/` (config generator for four boards, capture header, runner, checker and build diff)

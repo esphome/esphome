@@ -67,6 +67,8 @@ improv/*.log
 interval/ivl*.yaml
 ld2420_sim/ldenergy*.yaml
 ld2420_sim/ldsimple*.yaml
+ld2451_sim/*.log
+ld2451_sim/*.txt
 led_driver_sniff/led*.yaml
 length_frame_reader/*.json
 length_frame_reader/*.log
@@ -128,6 +130,8 @@ secrets.yaml
 sensor_filters/sf?*.yaml
 serial_proxy/*.log
 serial_proxy/*.txt
+smt100_sim/*.log
+smt100_sim/*.txt
 sun/sunesp*.yaml
 sx127x_sim/*pair/
 tca9548a_real/*-cap.txt
