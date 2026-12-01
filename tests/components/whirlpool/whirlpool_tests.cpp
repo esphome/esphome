@@ -535,7 +535,7 @@ TEST(WhirlpoolWlp, CoolAndOffMatchCapturedFrames) {
 
 TEST(WhirlpoolWlp, ReceiveModesFanSilentSwingAndPresets) {
   Fixture f(MODEL_WLP);
-  // Silent (byte 4 = 0x80)
+  // Silent (index 4 is 0x80)
   EXPECT_TRUE(
       wlp_receive(f.climate, {0x57, 0x4C, 0x50, 0x00, 0x80, 0x24, 0x23, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC1}));
   EXPECT_EQ(f.climate.mode, climate::CLIMATE_MODE_COOL);
