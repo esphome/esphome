@@ -5,7 +5,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable
 
-from aioesphomeapi import CoverInfo, CoverOperation, CoverState, EntityState, SwitchInfo
+from aioesphomeapi import (
+    BinarySensorInfo,
+    BinarySensorState,
+    CoverInfo,
+    CoverOperation,
+    CoverState,
+    EntityState,
+    SwitchInfo,
+)
 import pytest
 
 from .log_utils import LineWaiter
@@ -42,6 +50,7 @@ async def test_feedback_cover_loop_wake(
         time_cover = require_entity(entities, "time_cover", CoverInfo)
         max_cover = require_entity(entities, "max_duration_cover", CoverInfo)
         sensor_cover = require_entity(entities, "sensor_cover", CoverInfo)
+        loop_idle = require_entity(entities, "time_cover_loop_idle", BinarySensorInfo)
 
         def on_state(state: EntityState) -> None:
             if isinstance(state, CoverState) and state.key == sensor_cover.key:
@@ -54,11 +63,28 @@ async def test_feedback_cover_loop_wake(
         start = sub.initial_states[time_cover.key].position
         target = 0.2 if start >= 0.5 else 0.8
 
+        def _expect_loop_idle(idle: bool) -> Awaitable[EntityState]:
+            return waiter.expect(
+                lambda s: (
+                    isinstance(s, BinarySensorState)
+                    and s.key == loop_idle.key
+                    and s.state == idle
+                ),
+                label=f"time cover loop idle={idle}",
+            )
+
+        # A parked cover has its loop turned off
+        assert sub.initial_states[loop_idle.key].state is True
+
         # Only loop() stops a time-only cover at its target
+        busy = _expect_loop_idle(False)
         done = _expect_idle(waiter, time_cover)
         client.cover_command(key=time_cover.key, position=target)
+        await busy
+        parked = _expect_loop_idle(True)
         state = await done
         assert state.position == pytest.approx(target, abs=0.05)
+        await parked
 
         # Stop mid move, then a new command must move it again and stop at the target
         stopped = _expect_idle(waiter, time_cover)

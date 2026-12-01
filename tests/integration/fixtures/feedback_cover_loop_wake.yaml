@@ -29,10 +29,14 @@ binary_sensor:
     internal: true
     condition:
       switch.is_on: external_close
+  - platform: template
+    name: "Time Cover Loop Idle"
+    lambda: return id(time_cover).is_idle();
 
 cover:
   - platform: feedback
     name: "Time Cover"
+    id: time_cover
     open_action:
       - logger.log: "time_cover open"
     close_action:
