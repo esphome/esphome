@@ -1337,14 +1337,12 @@ CORE = EsphomeCore()
 
 
 def core_data_accessor[T](key: str, factory: Callable[[], T]) -> Callable[[], T]:
-    """Return a function giving ``CORE.data[key]``, created with ``factory`` on first use.
-
-    Not atomic: code that runs in worker threads keeps ``CORE.data.setdefault``.
-    """
+    """Return a function giving ``CORE.data[key]``, created with ``factory`` on first use."""
 
     def get() -> T:
-        if key not in CORE.data:
-            CORE.data[key] = factory()
-        return CORE.data[key]
+        if (data := CORE.data.get(key)) is not None:
+            return data
+        # setdefault keeps a first use racing in worker threads to one entry
+        return CORE.data.setdefault(key, factory())
 
     return get
