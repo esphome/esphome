@@ -35,13 +35,13 @@ static bool checksum(const uint8_t *data, int start, int count) {
 
 void VBus::loop() {
   const uint32_t now = App.get_loop_component_start_time();
+  // A delayed loop can still complete a partial frame with data waiting in the UART RX buffer.
   const size_t available = this->available();
 #ifdef USE_VBUS_TX
   if (this->transmitter_ != nullptr)
     this->transmitter_->observe_rx(available);
 #endif
   if (available == 0) {
-    // Preserve queued bytes even if a delayed loop would otherwise exceed the timeout.
     if (this->state_ != 0 && now - this->last_rx_ms_ >= VBUS_RX_IDLE_TIMEOUT_MS) {
       this->state_ = 0;
       this->buffer_.clear();
