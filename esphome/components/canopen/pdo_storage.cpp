@@ -93,7 +93,7 @@ bool CANopenComponent::store_pdos_() {
   // previous save in place; once the table is synced, the save has taken effect
   bool ok =
       this->pdo_pref_.save(reinterpret_cast<const uint8_t *>(this->pdos_), this->pdo_count_() * sizeof(PdoParams)) &&
-      global_preferences->sync() && this->pdo_valid_pref_.save(&this->pdo_fingerprint_) && global_preferences->sync();
+      this->pdo_pref_.sync() && this->pdo_valid_pref_.save(&this->pdo_fingerprint_) && this->pdo_valid_pref_.sync();
   if (ok) {
     ESP_LOGI(TAG, "PDO parameters stored");
   } else {
@@ -103,7 +103,7 @@ bool CANopenComponent::store_pdos_() {
 }
 
 bool CANopenComponent::restore_pdo_defaults_() {
-  bool ok = this->pdo_valid_pref_.save(&PDO_STORE_INVALID) && global_preferences->sync();
+  bool ok = this->pdo_valid_pref_.save(&PDO_STORE_INVALID) && this->pdo_valid_pref_.sync();
   if (ok) {
     ESP_LOGI(TAG, "PDO parameters: the defaults apply from the next boot");
   } else {

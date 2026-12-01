@@ -23,7 +23,7 @@ from esphome.const import (
     KEY_IDF_VERSION,
     KEY_VARIANT,
 )
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, EsphomeError, core_data_accessor
 from esphome.espidf import variant_to_idf_target
 from esphome.espidf.component_mirror import component_mirror_env, sync_component_mirror
 from esphome.espidf.framework import check_esp_idf_install, get_framework_env
@@ -48,10 +48,7 @@ class _CacheData:
     mirror_sync_failed: bool = False
 
 
-def _cache() -> _CacheData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _CacheData()
-    return CORE.data[DOMAIN]
+_cache = core_data_accessor(DOMAIN, _CacheData)
 
 
 def _get_core_framework_version():

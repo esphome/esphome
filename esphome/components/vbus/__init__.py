@@ -216,10 +216,15 @@ def final_validate(config: ConfigType) -> None:
             raise cv.Invalid(
                 "VBus transmit requires esphome.loop_interval of at most 50ms"
             )
+        rx_config = fv.get_declaring_config(uart_id)
+        if rx_config.get(uart.CONF_DEBUG, {}).get(uart.CONF_DUMMY_RECEIVER):
+            raise cv.Invalid(
+                "Disable dummy_receiver on the VBus UART when using transmit"
+            )
         # A busy RX line must become visible on the first byte, even without an idle gap.
         if (
             CORE.is_esp32
-            and uart.CONF_RX_TIMEOUT in (rx_config := fv.get_declaring_config(uart_id))
+            and uart.CONF_RX_TIMEOUT in rx_config
             and rx_config.setdefault(uart.CONF_RX_FULL_THRESHOLD, 1) != 1
         ):
             raise cv.Invalid(
@@ -331,6 +336,10 @@ def validate_tx_action(config: ConfigType) -> ConfigType:
 
 
 TX_ID_SCHEMA = cv.Schema({cv.Required(CONF_ID): cv.use_id(VBus)})
+
+automation.register_apply_condition(
+    "vbus.can_request", TX_ID_SCHEMA, "can_request_bus()"
+)
 
 
 def validate_send(config: ConfigType) -> ConfigType:
