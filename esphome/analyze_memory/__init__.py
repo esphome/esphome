@@ -407,6 +407,8 @@ class _FunctionDefinitions:
     weak: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     strong: set[str] = field(default_factory=set)  # Global, non-weak
     count: Counter[str] = field(default_factory=Counter)  # Objects defining it
+    # Functions and data each object defines
+    defined: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
 
     def linked_copy_unknown(self, file_path: str, functions: list[str]) -> bool:
         """True if another object's copy of these functions may be the linked one."""
@@ -448,6 +450,8 @@ def _parse_unnamed_rodata(
             fields = line.split()
             if len(fields) < 8:
                 continue
+            if fields[3] in ("FUNC", "OBJECT") and fields[6] != "UND":
+                definitions.defined[file_path].add(fields[7])
             if fields[3] == "OBJECT" and (
                 section := sections[file_path].get(fields[6])
             ):
@@ -599,9 +603,9 @@ class MemoryAnalyzer:
         )
 
         for section_name, size in raw_sections:
-            if map_section_name(section_name) == ".rodata":
+            if (mapped := map_section_name(section_name)) == ".rodata":
                 self._rodata_section_names.append(section_name)
-            mapped_section = self._standard_section(map_section_name(section_name))
+            mapped_section = self._standard_section(mapped)
             if not mapped_section:
                 continue
 
@@ -1586,8 +1590,7 @@ class MemoryAnalyzer:
         )
 
     def _analyze_object_rodata(self) -> None:
-        """Attribute .rodata without a symbol to components: string literals, and on
-        ESP8266, where .rodata is RAM, unnamed constants too."""
+        """Attribute .rodata without a symbol: literals, and unnamed constants where it is RAM."""
         if (found := self._rodata_objects()) is None:
             _LOGGER.warning(
                 "No object files next to the ELF, so string literals are not listed"
@@ -1595,7 +1598,6 @@ class MemoryAnalyzer:
             return
         obj_dir, objects = found
         chunks = []
-        # Batches keep the command line short; an ESP-IDF build has hundreds of objects
         for start in range(0, len(objects), _READELF_BATCH):
             batch = objects[start : start + _READELF_BATCH]
             result = run_tool([self.readelf_path, "-SW", "-sW", *batch])
@@ -1631,7 +1633,10 @@ class MemoryAnalyzer:
         self._batch_demangle_symbols(sorted(names - self._demangle_cache.keys()))
 
     def _rodata_objects(self) -> tuple[Path, list[str]] | None:
-        """The object directory and the objects in it, or None if there are none."""
+        """The object directory and the objects in it, or None if there are none.
+
+        Only this pass reads native ESP-IDF objects; the nm scans still expect src/*.o.
+        """
         if (obj_dir := self._find_object_files_dir()) is not None:
             return obj_dir, [str(f) for f in sorted(obj_dir.rglob("*.o"))]
         # Native ESP-IDF build: esp-idf/<component>/CMakeFiles/__idf_<component>.dir/
@@ -1689,21 +1694,27 @@ class MemoryAnalyzer:
         # Literal -> component -> functions or data using it
         users: dict[bytes, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
         for file_path, sections in _parse_string_sections(output).items():
+            # Nothing of an object the link dropped can use a literal
+            if definitions.defined[file_path].isdisjoint(self._elf_symbol_names):
+                continue
             rel_path = Path(file_path).relative_to(obj_dir)
             component = self._source_file_to_component(rel_path.as_posix())
             # ESP-IDF framework code is in rows named by symbol; its strings join them
-            by_symbol = rel_path.parts[1:2] == (
-                "CMakeFiles",
-            ) and not component.startswith(_COMPONENT_PREFIX_ESPHOME)
+            framework = len(rel_path.parts) > 1 and rel_path.parts[1] == "CMakeFiles"
+            owners = (
+                self._symbol_components
+                if framework
+                and not component.startswith(
+                    (_COMPONENT_PREFIX_ESPHOME, _COMPONENT_PREFIX_EXTERNAL)
+                )
+                else {}
+            )
             for text, found in self._scan_object_strings(file_path, sections).items():
+                if not text:
+                    continue
                 for user in found & self._elf_symbol_names:
-                    if text and not definitions.linked_copy_unknown(file_path, [user]):
-                        owner = (
-                            self._symbol_components.get(user, component)
-                            if by_symbol
-                            else component
-                        )
-                        users[text][owner].add(user)
+                    if not definitions.linked_copy_unknown(file_path, [user]):
+                        users[text][owners.get(user, component)].add(user)
 
         literals = (
             StringLiteral(
@@ -1716,8 +1727,7 @@ class MemoryAnalyzer:
         self._string_literals = sorted(
             (s for s in literals if s.size), key=lambda s: (-s.size, s.text)
         )
-        # .rodata is RAM (copied like .data) on ESP8266, flash elsewhere
-        section = ".data" if self.rodata_in_ram else ".rodata"
+        section = self._standard_section(".rodata")
         for literal in self._string_literals:
             # A literal used by several components is not charged to any of them
             if len(literal.users) == 1:

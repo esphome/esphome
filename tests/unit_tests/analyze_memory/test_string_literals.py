@@ -32,18 +32,31 @@ Section Headers:
   [209] .rodata.str1.1    PROGBITS        00000000 000598 00000a 01 AMS  0   0  1
   [481] .rodata.{cover_json}.str1.1 PROGBITS        00000000 003910 00000c 01 AMS  0   0  1
 
+Symbol table '.symtab' contains 2 entries:
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+     1: 00000000    40 FUNC    GLOBAL DEFAULT   12 {cover_json}
+     2: 00000000    40 FUNC    LOCAL  DEFAULT   13 {match_url}
+
 File: {light}
 
 Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
   [ 30] .rodata.{dump_json}.str1.1 PROGBITS        00000000 000100 000007 01 AMS  0   0  1
+
+Symbol table '.symtab' contains 1 entry:
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+     1: 00000000    40 FUNC    GLOBAL DEFAULT   12 {dump_json}
 """
 
 
 def _sections(web: str, light: str) -> str:
     """``readelf -SW`` output for the two objects."""
     return _SECTIONS.format(
-        web=web, light=light, cover_json=COVER_JSON, dump_json=DUMP_JSON
+        web=web,
+        light=light,
+        cover_json=COVER_JSON,
+        match_url=MATCH_URL,
+        dump_json=DUMP_JSON,
     )
 
 
@@ -141,11 +154,11 @@ def _new_analyzer(obj_dir: Path, kept: set[str]) -> MemoryAnalyzerCLI:
 
 
 def _analyze(
-    obj_dir: Path, kept: set[str], rodata_section: str = ".rodata"
+    obj_dir: Path, kept: set[str], in_flash: bool = False
 ) -> MemoryAnalyzerCLI:
-    """Run the .rodata pass; any section name but ".rodata" means it is in flash."""
     analyzer = _new_analyzer(obj_dir, kept)
-    if rodata_section != ".rodata":
+    rodata_section = ".flash.rodata" if in_flash else ".rodata"
+    if in_flash:
         analyzer.rodata_in_ram = False
         analyzer._rodata_section_names = [rodata_section]
         analyzer.sections[".rodata"] = MemorySection(".rodata", total_size=1000)
@@ -186,9 +199,7 @@ def test_string_literals_attributed(obj_dir: Path) -> None:
 
 def test_string_literals_in_flash(obj_dir: Path) -> None:
     """Where .rodata is flash (".flash.rodata" on ESP32) literals are charged to it."""
-    analyzer = _analyze(
-        obj_dir, {COVER_JSON, MATCH_URL, DUMP_JSON}, rodata_section=".flash.rodata"
-    )
+    analyzer = _analyze(obj_dir, {COVER_JSON, MATCH_URL, DUMP_JSON}, in_flash=True)
     assert analyzer.components["[esphome]web_server"].rodata_size == 11
     assert analyzer.components["[esphome]light"].rodata_size == 4
     assert analyzer.sections[".rodata"].symbol_size == 15
@@ -213,7 +224,12 @@ def test_idf_framework_strings_follow_their_users(tmp_path: Path) -> None:
         ),
         patch("esphome.analyze_memory.run_tool", return_value=completed(ELF_RODATA)),
     ):
-        analyzer._attribute_string_literals("", tmp_path)
+        analyzer._attribute_string_literals(
+            f"File: {obj}\n"
+            "     1: 00000000    40 FUNC    GLOBAL DEFAULT   12 tcp_input\n"
+            "     2: 00000000    40 FUNC    GLOBAL DEFAULT   13 dhcp_recv\n",
+            tmp_path,
+        )
     assert {s.text: s.users for s in analyzer._string_literals} == {
         "OFF": {"network_stack": {"tcp_input"}},
         "all": {"dhcp": {"dhcp_recv"}},
@@ -228,6 +244,19 @@ def test_idf_build_objects_found(tmp_path: Path) -> None:
     analyzer = make_analyzer()
     analyzer.elf_path = tmp_path / "device.elf"
     assert analyzer._rodata_objects() == (tmp_path / "esp-idf", [str(obj)])
+
+
+def test_dropped_objects_not_read(obj_dir: Path) -> None:
+    """An object none of whose code or data was linked is not read at all."""
+    analyzer = _new_analyzer(obj_dir, {DUMP_JSON})
+    with (
+        patch.object(analyzer, "_scan_object_strings", return_value={}) as scan,
+        patch("esphome.analyze_memory.run_tool", return_value=completed(ELF_RODATA)),
+    ):
+        analyzer._attribute_string_literals(
+            _sections(str(obj_dir / WEB_OBJ), str(obj_dir / LIGHT_OBJ)), obj_dir
+        )
+    assert [call.args[0] for call in scan.call_args_list] == [str(obj_dir / LIGHT_OBJ)]
 
 
 def test_string_literals_skip_dropped_functions(obj_dir: Path) -> None:
