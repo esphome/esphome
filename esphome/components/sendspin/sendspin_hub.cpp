@@ -266,7 +266,7 @@ void SendspinHub::dump_config() {
 #ifdef USE_SENDSPIN_SOURCE
   ESP_LOGCONFIG(TAG,
                 "  Source:\n"
-                "    Codec: %s\n"
+                "    Preferred codec: %s\n"
                 "    Sample rate: %" PRIu32 " Hz\n"
                 "    Channels: %u\n"
                 "    Bits per sample: %u\n"
