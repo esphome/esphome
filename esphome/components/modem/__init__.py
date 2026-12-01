@@ -63,9 +63,9 @@ MODEM_MODELS = {
 }
 # How long the power key is held low to switch the modem on and off, and how long until its UART answers after
 # switching on, from each model's hardware design guide: BG96 V1.4 (on >= 500 ms, off >= 650 ms, UART >= 4.9 s),
-# SIM800 V1.10 (on >= 1.2 s, off >= 1.5 s), SIM7000 V1.04 (on >= 1 s, off >= 1.2 s, UART >= 4.5 s), SIM7080G V1.03
-# (on >= 1 s, off >= 1.2 s, UART >= 2.5 s; the SIM7070 takes the same) and SIM7600 V1.06 (on 500 ms typical,
-# off 2.5 s to 5 s, UART 11 to 12 s).
+# SIM800 V1.10 (on >= 1.2 s, off >= 1.5 s), SIM7000 V1.04 (on >= 1 s, off >= 1.2 s, UART >= 4.5 s), SIM7070
+# V1.03 (on >= 1 s, off >= 1.2 s, UART >= 1.8 s), SIM7080G V1.03 (on >= 1 s, off >= 1.2 s, UART >= 2.5 s) and SIM7600
+# V1.06 (on 500 ms typical, off 2.5 s to 5 s, UART 11 to 12 s).
 # The off hold has a margin over the minimum, the boot wait at least 5 s, since a modem sent bytes while it still
 # boots (SIM7070G) stayed silent until switched off. Models missing here need all three times in the config.
 POWER_KEY_TIMINGS = {
