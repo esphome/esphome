@@ -219,7 +219,10 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
 
  protected:
   // Not directly instantiable; construct a concrete channel type instead.
-  USBUartChannelBase(uint8_t index, uint16_t buffer_size) : index_(index) { this->input_buffer_.init(buffer_size); }
+  USBUartChannelBase(uint8_t index, uint16_t buffer_size) : index_(index) {
+    this->input_buffer_.init(buffer_size);
+    this->set_rx_buffer_size(buffer_size);
+  }
   void check_logger_conflict() override {}
   LineStopBits line_stop_bits_() const;
   LineParity line_parity_() const;
