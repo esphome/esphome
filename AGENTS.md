@@ -495,7 +495,8 @@ file does, and it is the authority when they disagree. The most useful starting 
 
     *   **State Management:** keep code generation state in `CORE.data`, namespaced under the component's
         `DOMAIN` in a `@dataclass` read through `_get_data = core_data_accessor(DOMAIN, MyComponentData)`, never in
-        module-level mutable globals or a hand-written getter (see the `component-codegen` skill).
+        module-level mutable globals (see the `component-codegen` skill). Write the getter by hand only when first use
+        must do more than create the entry, such as scheduling a job.
 
 *   **Security:** Be mindful of security when making changes to the API, web server, or any other network-related code. Do not hardcode secrets or keys.
 
