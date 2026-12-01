@@ -86,9 +86,18 @@ void TotalDailyEnergy::publish_state_and_save(float state) {
 }
 
 void TotalDailyEnergy::process_new_state_(float state) {
-  if (std::isnan(state))
+  // No valid reading: drop the time base, so a gap in the source adds nothing.
+  if (std::isnan(state)) {
+    this->last_power_state_ = NAN;
     return;
+  }
   const uint32_t now = App.get_loop_component_start_time();
+  // First valid reading after a gap: only restart the time base.
+  if (std::isnan(this->last_power_state_)) {
+    this->last_power_state_ = state;
+    this->last_update_ = now;
+    return;
+  }
   const float old_state = this->last_power_state_;
   const float new_state = state;
   float delta_hours = (now - this->last_update_) / static_cast<float>(MILLIS_PER_SECOND) / SECONDS_PER_HOUR;
