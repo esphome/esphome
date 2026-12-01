@@ -1,6 +1,7 @@
 """tcp_uart multi-client driver for ext/tcpbridge: tcpcli.py HOST [--port P] CMD (reference/recipes/tcp_uart.md)."""
 
 import argparse
+from collections.abc import Iterator
 import json
 import random
 import socket
@@ -10,7 +11,7 @@ import threading
 import time
 
 
-def frame(t, cid, seq, f):
+def frame(t: str, cid: int, seq: int, f: int) -> bytes:
     b = bytes([ord(t), cid & 0xFF, (seq >> 8) & 0xFF, seq & 0xFF, f & 0xFF])
     x = 0
     for c in b:
@@ -19,7 +20,7 @@ def frame(t, cid, seq, f):
 
 
 class Cli:
-    def __init__(self, host, port, cid, timeout=3.0):
+    def __init__(self, host: str, port: int, cid: int, timeout: float = 3.0) -> None:
         self.cid = cid
         self.s = socket.create_connection((host, port), timeout=5)
         self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -38,14 +39,14 @@ class Cli:
             "lat": [],
         }
 
-    def close(self, rst=False):
+    def close(self, rst: bool = False) -> None:
         if rst:
             self.s.setsockopt(
                 socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
             )
         self.s.close()
 
-    def _frames(self, deadline):
+    def _frames(self, deadline: float) -> Iterator[bytes]:
         while True:
             while len(self.buf) >= 6:
                 f, self.buf = self.buf[:6], self.buf[6:]
@@ -66,7 +67,7 @@ class Cli:
                 raise ConnectionError("closed")
             self.buf += d
 
-    def request(self, f=0, kind="Q"):
+    def request(self, f: int = 0, kind: str = "Q") -> float | int | None:
         self.seq = (self.seq + 1) & 0xFFFF
         seq = self.seq
         n = (f & 3) or 1
@@ -78,7 +79,9 @@ class Cli:
             self.st["lost"] += 1
             raise
 
-    def _exchange(self, req, kind, seq, n, t0):
+    def _exchange(
+        self, req: bytes, kind: str, seq: int, n: int, t0: float
+    ) -> float | int | None:
         self.s.sendall(req)
         want = ord("c") if kind == "C" else ord("A")
         got = 0
@@ -111,14 +114,14 @@ class Cli:
         return None
 
 
-def pct(v, p):
+def pct(v: list[float], p: float) -> float:
     if not v:
         return 0
     v = sorted(v)
     return v[min(len(v) - 1, int(len(v) * p))]
 
 
-def summary(clis, label):
+def summary(clis: list[Cli], label: str) -> dict:
     tot = {
         "sent": 0,
         "ok": 0,
@@ -157,18 +160,18 @@ def summary(clis, label):
     return out
 
 
-def reset(a):
+def reset(a: argparse.Namespace) -> None:
     c = Cli(a.host, a.port, 99)
     c.request(2, kind="C")
     c.close()
     time.sleep(0.3)
 
 
-def cmd_reset(a):
+def cmd_reset(a: argparse.Namespace) -> None:
     reset(a)
 
 
-def cmd_load(a):
+def cmd_load(a: argparse.Namespace) -> None:
     if a.reset:
         reset(a)
     clis = [Cli(a.host, a.port, i + 1, a.reply_timeout) for i in range(a.n)]
@@ -176,7 +179,7 @@ def cmd_load(a):
     flags = [int(x, 0) for x in a.flags.split(",")]
     failed = []
 
-    def run(c):
+    def run(c: Cli) -> None:
         rnd = random.Random(c.cid)
         try:
             while time.monotonic() < end:
@@ -198,7 +201,7 @@ def cmd_load(a):
         sys.exit(f"clients stopped early: {sorted(failed)}")
 
 
-def alive(c):
+def alive(c: Cli) -> bool:
     """True if the server has not closed this connection; peeks on a duplicate so reader threads keep their timeout."""
     with c.s.dup() as d:
         d.settimeout(0)
@@ -210,7 +213,7 @@ def alive(c):
             return False
 
 
-def cmd_pool2(a):
+def cmd_pool2(a: argparse.Namespace) -> None:
     """Holder is the quietest-by-last-io candidate: 4 open, 2 holds a long turn and is otherwise idle longest."""
     cl = [Cli(a.host, a.port, i + 1) for i in range(4)]
     for c in cl:
@@ -243,7 +246,7 @@ def cmd_pool2(a):
         c.close()
 
 
-def cmd_allow(a):
+def cmd_allow(a: argparse.Namespace) -> None:
     cl = [Cli(a.host, a.port, i + 1) for i in range(4)]
     for c in cl:
         c.request()
@@ -255,7 +258,7 @@ def cmd_allow(a):
         c.close()
 
 
-def cmd_timeout(a):
+def cmd_timeout(a: argparse.Namespace) -> None:
     """timeout 8 s: an idle client closes; a holder silent for 10 s and a client whose request waits stay open."""
     idle = Cli(a.host, a.port, 1)
     idle.request()
@@ -291,7 +294,7 @@ def cmd_timeout(a):
         c.close()
 
 
-def cmd_stopread(a):
+def cmd_stopread(a: argparse.Namespace) -> None:
     """Bridge stops reading and reboots in 3 s; meanwhile this client sends 2.5 KB that stay partly unread."""
     c = Cli(a.host, a.port, 7)
     c.request()
@@ -307,7 +310,7 @@ def cmd_stopread(a):
     c.close()
 
 
-def cmd_churn(a):
+def cmd_churn(a: argparse.Namespace) -> None:
     ok = fail = 0
     t0 = time.monotonic()
     for i in range(a.count):
@@ -335,7 +338,7 @@ def cmd_churn(a):
     )
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("host")
     p.add_argument("--port", type=int, default=8899)
