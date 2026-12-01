@@ -4,6 +4,27 @@
 #include "usb_host.h"
 #include <cinttypes>
 #include "esphome/core/log.h"
+#ifdef USE_USB_HOST_FULL_SPEED_ONLY
+#include "hal/usb_dwc_ll.h"
+
+// espressif/usb's usb_host_config_t.fsls_only needs USB DWC HAL support that ESP-IDF 6.1.1 lacks (it arrives in
+// 6.1.2; switch to it then). HCFG.FSLSSupp only sticks once the core is in host mode, and every core reset (install,
+// port recovery) clears it, so it is set as the HCD powers the port on (-Wl,--wrap), before any port reset.
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+extern "C" {
+// hcd.h is private to the USB host component: the handle is a pointer, HCD_PORT_CMD_POWER_ON the first command
+static constexpr int HCD_PORT_CMD_POWER_ON = 0;
+esp_err_t __real_hcd_port_command(void *port_hdl, int command);
+
+esp_err_t __wrap_hcd_port_command(void *port_hdl, int command) {
+  // usb_host_install() leaves peripheral_map at 0, so the only root port is 0: the high-speed USB-DWC
+  if (command == HCD_PORT_CMD_POWER_ON)
+    usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(0));
+  return __real_hcd_port_command(port_hdl, command);
+}
+}  // extern "C"
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+#endif
 
 namespace esphome::usb_host {
 
@@ -22,6 +43,11 @@ void USBHost::setup() {
     return;
   }
 }
+
+#ifdef USE_USB_HOST_FULL_SPEED_ONLY
+void USBHost::dump_config() { ESP_LOGCONFIG(TAG, "USB Host:\n  Full speed only: YES"); }
+#endif
+
 void USBHost::loop() {
   int err;
   uint32_t event_flags;
