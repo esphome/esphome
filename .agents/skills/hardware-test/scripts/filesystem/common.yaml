@@ -23,7 +23,7 @@ esphome:
               fstest::media(id(ffake), id(dfake), "fake");
               fstest::wrap(id(ffake), id(dfake), "fake");
               fstest::cycles(id(ffake), id(dfake), "fake", 300);
-              fstest::mount_fail(id(ffake), id(dfake), "fake", id(ffake));
+              fstest::mount_fail(id(ffake), id(dfake), "fake");
               fstest::heap(id(ffake), "fake", 1000);
               fstest::summary("phase0");
               fstest::prep_shutdown(id(ffake), "fake", id(ffake), id(dfake));

@@ -38,12 +38,6 @@ static uint32_t fst_allocs() { return 0; }
 static uint32_t fst_free() { return 0; }
 #endif
 
-#ifdef USE_ESP8266
-#define FST_STRCMP(ram, maybe_flash) strcmp_P(ram, maybe_flash)  // names and tags can be in flash
-#else
-#define FST_STRCMP(ram, maybe_flash) strcmp(ram, maybe_flash)
-#endif
-
 namespace fstest {
 using namespace esphome;
 using namespace esphome::filesystem;
@@ -289,7 +283,7 @@ void cycles(FakeFs *fs, SwapDisk *disk, const char *t, int n) {
           "%s cycles", t);
 }
 
-void mount_fail(Filesystem *fs, SwapDisk *disk, const char *t, FakeFs *fake) {
+void mount_fail(Filesystem *fs, SwapDisk *disk, const char *t) {
   ESP_LOGI(TAG, "== mount_fail %s", t);
   fs->set_format_if_mount_failed(false);
   disk->eject();
