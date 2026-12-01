@@ -177,7 +177,6 @@ class SX127x final : public Component,
     uint32_t started_ms{0};
     uint32_t timeout_ms{0};
   };
-  static void IRAM_ATTR gpio_intr(SX127x *arg) { arg->enable_loop_soon_any_context(); }
   // Each returns the failure reason, or nullptr
   const LogString *configure_radio_();
   const LogString *image_cal_();
@@ -223,7 +222,6 @@ class SX127x final : public Component,
   void discard_too_long_(uint32_t length);
   void finish_long_packet_();
 #endif
-  void setup_irq_pin_(GPIOPin *pin, gpio::InterruptType type);
   Trigger<ByteView, float, float> packet_trigger_;
   std::vector<SX127xListener *> listeners_;
   alignas(4) std::array<uint8_t, SX127X_PACKET_BUFFER_SIZE> packet_;

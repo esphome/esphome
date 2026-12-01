@@ -95,7 +95,6 @@ class SX1231 final : public Component,
     bool high_power{false};
     bool rx_start{false};
   };
-  static void IRAM_ATTR gpio_intr(SX1231 *arg) { arg->enable_loop_soon_any_context(); }
   // Returns the failure reason, or nullptr
   const LogString *configure_radio_();
   // False if the chip did not enter the mode
