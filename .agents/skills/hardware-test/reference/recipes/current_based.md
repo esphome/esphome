@@ -7,15 +7,16 @@ blind or motor is needed. Kit: `scripts/current_based_sim/`.
   `p0 + dir * elapsed / travel_ms` (template numbers `sim_open_ms` and `sim_close_ms`, changed over the API to simulate
   wear), two 100 ms template current sensors (0.5 A while a relay is on and the end is not reached, else 0), a
   `Sim mode` number (1 = never any current, 2 = NaN while moving, 3 = +inf while moving), a restart button and
-  `flash_write_interval: 5s`. `cover-learn.yaml` and `cover-plain.yaml` hold the cover (60 s durations,
-  `max_duration: 40s`), `cover-learn-hooks.yaml` adds `on_opened`/`on_closed` hooks that log the learned durations,
-  `getters.yaml` the duration sensors (PR builds only). `example-esp8266.yaml` and `example-esp32c3.yaml` show the
-  per-board file; `-s name X` and `-s open_duration 50s` override per run.
+  `flash_write_interval: 5s`. `cover-learn.yaml` and `cover-plain.yaml` hold the cover (`open_duration` and
+  `close_duration` substitutions, 20 s in the examples, `max_duration: 40s`), `cover-learn-hooks.yaml` adds
+  `on_opened`/`on_closed` hooks that log the learned durations, `getters.yaml` the duration sensors (PR builds only).
+  `example-esp8266.yaml` and `example-esp32c3.yaml` show the per-board file; `-s name X` and `-s open_duration 50s`
+  override per run.
 - `drv.py HOST LOG STEP...` (open, close, openfor:S, closefor:S, openrev:S, pos:X, num:obj=val, restart, wait:S, show)
   waits for the cover to leave IDLE before waiting for IDLE, since ESP8266 state updates lag up to 2 s and a command to
-  the current position does nothing. `run.sh NAME YAML PORT STEP...` (env `TREE`, `PY`, `EXTRA`) erases the flash,
-  uploads, runs the steps and prints the learning lines. Run step lists from bash; zsh does not split a variable into
-  words.
+  the current position does nothing. `run.sh NAME YAML PORT STEP...` (env `TREE`, `PY`, `EXTRA`) builds, erases the
+  flash, uploads, runs the steps, prints the learning lines and exits with the driver's status. Run step lists from
+  bash; zsh does not split a variable into words.
 
 Traps found while building it:
 

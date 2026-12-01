@@ -1,5 +1,6 @@
 substitutions:
-  open_duration: 60s
+  open_duration: 20s
+  close_duration: 20s
 esphome:
   name: ${name}
 esp32:

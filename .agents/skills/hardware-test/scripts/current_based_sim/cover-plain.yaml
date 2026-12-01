@@ -9,7 +9,7 @@ cover:
       - switch.turn_on: open_relay
     close_sensor: close_current
     close_moving_current_threshold: 0.1
-    close_duration: 60s
+    close_duration: ${close_duration}
     close_action:
       - switch.turn_on: close_relay
     stop_action:

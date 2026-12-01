@@ -18,7 +18,21 @@ Functional (`lgfunc.yaml` with `lghelp.hpp`, `runf.sh NAME PORT`, driver `drive.
 
 Benchmark (`lgbench.yaml`, `runb.sh NAME PORT BOOTS`, `bench.py`, `ana.py NAME...`):
 
-- `logger: baud_rate: 0`; the driver connects without a log subscription, presses Bench (10,000 INFO lines, 10,000
+- The per-board file sets `logger: baud_rate: 0` and counts in `hits`; drop `on_message` for the baseline build:
+
+  ```yaml
+  substitutions: {name: lgb8266}
+  esp8266: {board: d1_mini}
+  logger:
+    baud_rate: 0
+    on_message:
+      - level: WARN
+        then:
+          - lambda: id(hits) += 1;
+  packages: {bench: !include lgbench.yaml}
+  ```
+
+- The driver connects without a log subscription, presses Bench (10,000 INFO lines, 10,000
   WARN lines and an empty loop, seven times), then subscribes and presses Report. Cycles come from the CPU cycle counter.
 - ESP8266 counts are steady within a boot but sit on one of two levels per boot (about 17 cycles per line apart, also on
   byte-identical builds), and the first boot after a serial flash is about 3.5 % faster again. Compare only boots after

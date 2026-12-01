@@ -12,7 +12,8 @@ CAP=$!
 for _ in $(seq 60); do grep -a -q BOOTDONE "$N-cap.txt" 2>/dev/null && break; sleep 1; done
 IP=$("$S/resolve.sh" "$N") || { echo "no address"; kill $CAP; exit 1; }
 sleep 3
-$PY drive.py "$IP" "$N" > "$N-drive.out" 2>&1 || echo "drive failed"
+$PY drive.py "$IP" "$N" > "$N-drive.out" 2>&1; RC=$?
 sleep 3
 kill $CAP 2>/dev/null; wait $CAP 2>/dev/null
+[ $RC = 0 ] || { echo "drive failed"; exit 1; }
 echo "done $N"

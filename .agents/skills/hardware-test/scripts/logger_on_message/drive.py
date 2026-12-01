@@ -8,7 +8,6 @@ import time
 from aioesphomeapi import ButtonInfo, LogLevel
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-import pathlib
 
 from apiconn import connect, log_text  # noqa: E402
 

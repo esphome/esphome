@@ -14,7 +14,6 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-import pathlib
 
 from aioesphomeapi import CoverOperation, LogLevel  # noqa: E402
 from apiconn import connect, log_text  # noqa: E402

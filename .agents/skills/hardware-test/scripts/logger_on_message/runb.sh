@@ -7,12 +7,14 @@ D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 N=${1:?name}; P=${2:?port}; B=${3:?boots}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}
 cd "$D" || exit 1
+RC=0
 TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 1
 for b in $(seq 1 "$B"); do
   $PY "$S/serial_capture.py" "$P" 3 "$N-rst.txt" --reset > /dev/null 2>&1
   sleep 10
   IP=$("$S/resolve.sh" "$N" 40) || { echo "no address"; exit 1; }
   sleep 5
-  $PY bench.py "$IP" "$N-b$b" 1 > "$N-b$b-bench.out" 2>&1 || { echo "bench failed"; tail -3 "$N-b$b-bench.out"; }
+  $PY bench.py "$IP" "$N-b$b" 1 > "$N-b$b-bench.out" 2>&1 || { echo "bench failed"; tail -3 "$N-b$b-bench.out"; RC=1; }
 done
 echo "done $N"
+exit $RC
