@@ -160,8 +160,8 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
       ps.last_source = ps.active_source;
       ps.active_source = nullptr;
 
-      // Finish the speaker to ensure it's ready for the next playback
-      ps.speaker->finish();
+      // Play out the buffer; a speaker that supports it stays running for the next playback
+      ps.speaker->drain();
 
       // Only advance the playlist if the track finished naturally (not stopped by the orchestrator)
       if (!was_stopping) {
@@ -305,10 +305,10 @@ void SpeakerSourceMediaPlayer::loop() {
     this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
   }
 
-  // After the source goes idle the speaker still plays its buffered audio, so also wait until it has stopped
+  // After the source goes idle the speaker still plays its buffered audio
   if (this->is_media_playing_() ||
       (ann_ps.is_configured() && ann_ps.active_source == nullptr && ann_ps.pending_source == nullptr &&
-       !announcement_playlist_active && ann_ps.speaker->is_stopped())) {
+       !announcement_playlist_active && ann_ps.speaker_played_out())) {
     this->announcement_volume_.end(this->volume, this->speaker_volume_applier_());
   }
 
@@ -325,7 +325,7 @@ bool SpeakerSourceMediaPlayer::is_media_playing_() const {
     return source->get_state() == media_source::MediaSourceState::PLAYING;
   }
   // After the source goes idle the speaker still plays its buffered audio
-  return ps.is_configured() && !ps.speaker->is_stopped();
+  return ps.is_configured() && !ps.speaker_played_out();
 }
 
 media_source::MediaSource *SpeakerSourceMediaPlayer::find_source_for_uri_(const std::string &uri, uint8_t pipeline) {
@@ -390,7 +390,7 @@ bool SpeakerSourceMediaPlayer::try_execute_play_uri_(const std::string &uri, uin
   ps.stopping_source = nullptr;
 
   // Check if speaker is ready
-  if (!ps.speaker->is_stopped()) {
+  if (!ps.speaker_played_out()) {
     return false;  // Speaker not ready yet, retry later
   }
 
