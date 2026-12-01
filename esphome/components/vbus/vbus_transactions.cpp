@@ -16,7 +16,9 @@ void VBusTransactions::setup() {
       [this](uint16_t command, uint16_t source, uint16_t destination, uint16_t value_id, uint32_t value) {
         this->on_datagram_(command, source, destination, value_id, value);
       });
-  this->disable_loop();
+  // An on_boot automation can already be waiting for a grant.
+  if (!this->is_busy())
+    this->disable_loop();
 }
 
 #ifdef USE_VBUS_TRANSACTION_ACTION
