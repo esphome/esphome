@@ -1,0 +1,22 @@
+esphome:
+  name: ${name}
+  includes:
+    - lpt.hpp
+    - lptclk.hpp
+    - retest.hpp
+esp32:
+  variant: esp32p4
+  board: esp32-p4-evboard
+  engineering_sample: true
+  framework:
+    type: esp-idf
+logger:
+  hardware_uart: UART0
+  level: DEBUG
+interval:
+  - interval: 3s
+    startup_delay: 8s
+    then:
+      - lambda: |-
+          static bool more = true;
+          if (more) more = lpt::retest(id(lp));
