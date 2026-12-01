@@ -32,7 +32,7 @@ class InFlightSpeaker : public FakeSpeaker {
   bool in_flight{false};
 
  protected:
-  bool has_unplayed_audio_() const override { return this->in_flight; }
+  bool has_unplayed_audio() const override { return this->in_flight; }
 };
 
 TEST(SpeakerState, StateQueries) {

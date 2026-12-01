@@ -72,7 +72,7 @@ class Speaker {
   bool is_running() const { return this->state_ == STATE_RUNNING || this->state_ == STATE_IDLE; }
   bool is_stopped() const { return this->state_ == STATE_STOPPED; }
   /// @brief Running with nothing left to play. Safe from any task; false as soon as play() writes audio.
-  bool is_idle() const { return this->state_ == STATE_IDLE && !this->has_unplayed_audio_(); }
+  bool is_idle() const { return this->state_ == STATE_IDLE && !this->has_unplayed_audio(); }
 
   // Volume and mute are independent: changing one never alters the other's stored state. Volume control is
   // handled by the configured audio dac components, every one of them getting the same volume and mute. Individual
@@ -123,7 +123,7 @@ class Speaker {
 
  protected:
   /// @brief Override when written audio can be in flight where has_buffered_data() does not see it.
-  virtual bool has_unplayed_audio_() const { return this->has_buffered_data(); }
+  virtual bool has_unplayed_audio() const { return this->has_buffered_data(); }
 
   /// @brief Whether the output should be silent: muted, or the volume is effectively zero.
   /// Volume steps from media players can leave a positive value near float epsilon instead of exactly zero.
