@@ -12,4 +12,4 @@ IP=$(grep -a -o 'IP Address: [0-9.]*' "cap-$N-boot.txt" | grep -v 0.0.0.0 | tail
 [ -n "$IP" ] || IP=$("$S/resolve.sh" "$N" 10) || exit 1
 echo "$N at $IP, crash lines: $(grep -a -c -E 'Rebooting|Exception|abort|Guru|rst cause' "cap-$N-boot.txt")"
 sleep 5
-for i in 1 2; do $PY -I rest_ab.py "$IP" "r-$N-$i.jsonl" --sse-out "sse-$N-$i.txt" "$@"; done
+for i in 1 2; do $PY -I rest_ab.py "$IP" "r-$N-$i.jsonl" --sse-out "sse-$N-$i.txt" "$@" || exit 1; done

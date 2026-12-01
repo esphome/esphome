@@ -461,6 +461,7 @@ def main() -> int:
         sse.join(5)
         if sse.error or not (events := sse.parse()):
             print(f"SSE capture failed: {sse.error or 'no events'}")
+            pathlib.Path(a.sse_out).unlink(missing_ok=True)
             return 1
         with pathlib.Path(a.sse_out).open("w", encoding="utf-8") as f:
             for ev, data in events:
