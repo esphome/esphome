@@ -68,14 +68,14 @@ bool IT8951Display::teardown() {
   // leaves a faded image
   if (this->is_failed() || (!this->initialised_ && !this->request_.pending))
     return true;
-  if (this->step_ == Step::IDLE && (!this->request_.pending || (this->paused_ && !this->request_.committed))) {
+  if (this->step_ == Step::STEP_IDLE && (!this->request_.pending || (this->paused_ && !this->request_.committed))) {
     if (this->asleep_)
       return true;
-    this->wait_for_(WaveformWait::FINISHED);
-    this->step_ = Step::SHUTDOWN_SLEEP;
+    this->wait_for_(WaveformWait::WAVEFORM_WAIT_FINISHED);
+    this->step_ = Step::STEP_SHUTDOWN_SLEEP;
   }
   this->run_(millis());
-  return this->step_ == Step::SHUTDOWN_DONE;
+  return this->step_ == Step::STEP_SHUTDOWN_DONE;
 }
 
 // --- State machine -----------------------------------------------------------
@@ -90,19 +90,19 @@ void IT8951Display::run_(uint32_t now) {
   // A deadline left behind would look like a future one once the clock is 2^31 ms past it
   this->delay_until_ = now;
 
-  const bool uses_spi =
-      this->wait_ != WaveformWait::NONE || (this->step_ != Step::IDLE && this->step_ != Step::RESET_RELEASE &&
-                                            this->step_ != Step::FINISH && this->step_ != Step::SHUTDOWN_DONE);
+  const bool uses_spi = this->wait_ != WaveformWait::WAVEFORM_WAIT_NONE ||
+                        (this->step_ != Step::STEP_IDLE && this->step_ != Step::STEP_RESET_RELEASE &&
+                         this->step_ != Step::STEP_FINISH && this->step_ != Step::STEP_SHUTDOWN_DONE);
   if (uses_spi && !this->controller_ready_(now))
     return;
-  if (this->wait_ != WaveformWait::NONE && !this->poll_waveform_(now))
+  if (this->wait_ != WaveformWait::WAVEFORM_WAIT_NONE && !this->poll_waveform_(now))
     return;
   if (!this->run_step_(now)) {
     ESP_LOGW(TAG, "Controller stopped responding in step %u", static_cast<unsigned>(this->step_));
     this->recover_(now);
     return;
   }
-  this->high_freq_.set(this->step_ != Step::IDLE && this->step_ != Step::SHUTDOWN_DONE && !this->is_failed());
+  this->high_freq_.set(this->step_ != Step::STEP_IDLE && this->step_ != Step::STEP_SHUTDOWN_DONE && !this->is_failed());
 }
 
 bool IT8951Display::controller_ready_(uint32_t now) {
@@ -126,7 +126,7 @@ bool IT8951Display::controller_ready_(uint32_t now) {
 
 void IT8951Display::wait_for_(WaveformWait wait) {
   this->wait_ = wait;
-  this->wait_count_ = wait == WaveformWait::STARTED ? WAVEFORM_START_POLLS : WAVEFORM_IDLE_READS;
+  this->wait_count_ = wait == WaveformWait::WAVEFORM_WAIT_STARTED ? WAVEFORM_START_POLLS : WAVEFORM_IDLE_READS;
 }
 
 bool IT8951Display::poll_waveform_(uint32_t now) {
@@ -137,22 +137,22 @@ bool IT8951Display::poll_waveform_(uint32_t now) {
     return false;
   }
   switch (this->wait_) {
-    case WaveformWait::IDLE:
+    case WaveformWait::WAVEFORM_WAIT_IDLE:
       if (status != 0) {
         this->delay_(now, WAVEFORM_POLL_MS);
         return false;
       }
       break;
-    case WaveformWait::STARTED:
+    case WaveformWait::WAVEFORM_WAIT_STARTED:
       if (status == 0 && --this->wait_count_ != 0) {
         this->delay_(now, WAVEFORM_START_POLL_MS);
         return false;
       }
       // Running, or too short to catch: either way it is over after enough zero reads
-      this->wait_for_(WaveformWait::FINISHED);
+      this->wait_for_(WaveformWait::WAVEFORM_WAIT_FINISHED);
       this->delay_(now, WAVEFORM_POLL_MS);
       return false;
-    case WaveformWait::FINISHED:
+    case WaveformWait::WAVEFORM_WAIT_FINISHED:
       if (status != 0) {
         this->wait_count_ = WAVEFORM_IDLE_READS;
         this->delay_(now, WAVEFORM_POLL_MS);
@@ -163,79 +163,79 @@ bool IT8951Display::poll_waveform_(uint32_t now) {
         return false;
       }
       break;
-    case WaveformWait::NONE:
+    case WaveformWait::WAVEFORM_WAIT_NONE:
       break;
   }
-  this->wait_ = WaveformWait::NONE;
+  this->wait_ = WaveformWait::WAVEFORM_WAIT_NONE;
   return true;
 }
 
 // Runs the current step. False when the controller stopped answering partway, which resets it.
 bool IT8951Display::run_step_(uint32_t now) {
   switch (this->step_) {
-    case Step::IDLE:
+    case Step::STEP_IDLE:
       if (!this->on_idle())
         return false;
       // on_idle() may have reset the controller
-      if (this->step_ == Step::IDLE && !this->start_present_(now))
+      if (this->step_ == Step::STEP_IDLE && !this->start_present_(now))
         this->disable_loop();
       return true;
-    case Step::RESET_RELEASE:
+    case Step::STEP_RESET_RELEASE:
       this->reset_pin_->digital_write(true);
       this->delay_(now, BOOT_DELAY_MS);
-      this->step_ = Step::BOOT;
+      this->step_ = Step::STEP_BOOT;
       return true;
-    case Step::BOOT:
+    case Step::STEP_BOOT:
       this->delay_(now, SYS_RUN_SETTLE_MS);
-      this->step_ = Step::DEV_INFO_REQUEST;
+      this->step_ = Step::STEP_DEV_INFO_REQUEST;
       return this->command_(TCON_SYS_RUN);
-    case Step::DEV_INFO_REQUEST:
+    case Step::STEP_DEV_INFO_REQUEST:
       // Packed write mode, then DevInfo, which the controller prepares while HW_RDY is low
-      this->step_ = Step::DEV_INFO;
+      this->step_ = Step::STEP_DEV_INFO;
       return this->write_reg_(I80CPCR, 0x0001) && this->command_(I80_CMD_GET_DEV_INFO);
-    case Step::DEV_INFO:
+    case Step::STEP_DEV_INFO:
       return this->step_dev_info_(now);
-    case Step::TEMPERATURE:
+    case Step::STEP_TEMPERATURE:
       // Panels with on-die temperature sensing off (the reTerminal E1003) otherwise run the grayscale waveforms
       // against the wrong table, and pixels do not visibly change
-      this->step_ = Step::READY;
+      this->step_ = Step::STEP_READY;
       return this->command_(I80_CMD_FORCE_TEMP) && this->write_word_(I80_CMD_FORCE_TEMP_WRITE) &&
              this->write_word_(static_cast<uint16_t>(this->force_temperature_));
-    case Step::READY:
+    case Step::STEP_READY:
       this->step_ready_();
       return true;
-    case Step::WAKE:
+    case Step::STEP_WAKE:
       // Sleep only stops the clocks: registers and image memory are kept
       this->asleep_ = false;
       this->delay_(now, SYS_RUN_SETTLE_MS);
       this->to_first_present_step_();
       return this->command_(TCON_SYS_RUN);
-    case Step::TRANSFER:
+    case Step::STEP_TRANSFER:
       return this->step_transfer_();
-    case Step::CLEAN:
+    case Step::STEP_CLEAN:
       return this->step_clean_();
-    case Step::CLEAN_RESTORE:
+    case Step::STEP_CLEAN_RESTORE:
       // The clean waveform has finished, so the display command can follow at once
-      this->step_ = Step::DISPLAY;
+      this->step_ = Step::STEP_DISPLAY;
       return this->write_reg_(UP1SR + 2, this->clean_saved_up1sr_) && this->write_reg_(BGVR, this->clean_saved_bgvr_);
-    case Step::DISPLAY:
+    case Step::STEP_DISPLAY:
       return this->step_display_();
-    case Step::SLEEP:
+    case Step::STEP_SLEEP:
       this->asleep_ = true;
-      this->step_ = Step::FINISH;
+      this->step_ = Step::STEP_FINISH;
       return this->command_(TCON_SLEEP);
-    case Step::FINISH:
+    case Step::STEP_FINISH:
       ESP_LOGV(TAG, "Update took %" PRIu32 " ms (mode %u, %ux%u at %u,%u)", now - this->present_started_at_,
                static_cast<unsigned>(this->active_mode_), this->area_w_, this->area_h_, this->area_x_, this->area_y_);
-      this->step_ = Step::IDLE;
+      this->step_ = Step::STEP_IDLE;
       return true;
-    case Step::SHUTDOWN_SLEEP:
+    case Step::STEP_SHUTDOWN_SLEEP:
       // Best effort: power is about to go anyway
       this->command_(TCON_SLEEP);
       this->asleep_ = true;
-      this->step_ = Step::SHUTDOWN_DONE;
+      this->step_ = Step::STEP_SHUTDOWN_DONE;
       return true;
-    case Step::SHUTDOWN_DONE:
+    case Step::STEP_SHUTDOWN_DONE:
       this->disable_loop();
       return true;
   }
@@ -251,7 +251,7 @@ bool IT8951Display::step_dev_info_(uint32_t now) {
       ESP_LOGW(TAG, "DevInfo attempt %u returned invalid data (W=%u H=%u), retrying", this->dev_info_attempts_,
                info.panel_width, info.panel_height);
       this->delay_(now, DEV_INFO_RETRY_MS);
-      this->step_ = Step::DEV_INFO_REQUEST;
+      this->step_ = Step::STEP_DEV_INFO_REQUEST;
       return true;
     }
     ESP_LOGE(TAG, "DevInfo invalid after %u attempts (W=%u H=%u)", this->dev_info_attempts_, info.panel_width,
@@ -273,7 +273,7 @@ bool IT8951Display::step_dev_info_(uint32_t now) {
   ESP_LOGI(TAG, "DevInfo: %ux%u, ImgBuf 0x%04X%04X", this->width_, this->height_, this->img_buf_addr_h_,
            this->img_buf_addr_l_);
   // The VCOM SET selector depends on the panel (see I80_CMD_VCOM_WRITE_ALT); writing the same value again is harmless
-  this->step_ = this->force_temperature_set_ ? Step::TEMPERATURE : Step::READY;
+  this->step_ = this->force_temperature_set_ ? Step::STEP_TEMPERATURE : Step::STEP_READY;
   return this->command_(I80_CMD_VCOM) && this->write_word_(this->vcom_register_) && this->write_word_(this->vcom_);
 }
 
@@ -287,15 +287,15 @@ void IT8951Display::step_ready_() {
   this->recovery_attempts_ = 0;
   this->status_clear_warning();
   ESP_LOGD(TAG, "Controller ready");
-  this->step_ = Step::IDLE;
+  this->step_ = Step::STEP_IDLE;
   this->on_initialised();
 }
 
 void IT8951Display::stop_() {
   // Only after mark_failed(), which already takes the component out of the loop: disable_loop() would overwrite the
   // failed state
-  this->step_ = Step::IDLE;
-  this->wait_ = WaveformWait::NONE;
+  this->step_ = Step::STEP_IDLE;
+  this->wait_ = WaveformWait::WAVEFORM_WAIT_NONE;
   this->high_freq_.stop();
 }
 
@@ -303,12 +303,12 @@ void IT8951Display::begin_reset_(uint32_t now) {
   // The reset leaves the controller running once BOOT has sent SYS_RUN
   this->asleep_ = false;
   this->initialised_ = false;
-  this->wait_ = WaveformWait::NONE;
+  this->wait_ = WaveformWait::WAVEFORM_WAIT_NONE;
   this->busy_waiting_ = false;
   this->dev_info_attempts_ = 0;
   this->reset_pin_->digital_write(false);
   this->delay_(now, this->reset_duration_);
-  this->step_ = Step::RESET_RELEASE;
+  this->step_ = Step::STEP_RESET_RELEASE;
   this->enable_loop();
 }
 
@@ -413,7 +413,7 @@ bool IT8951Display::start_present_(uint32_t now) {
     return false;
   }
   if (this->asleep_) {
-    this->step_ = Step::WAKE;
+    this->step_ = Step::STEP_WAKE;
   } else {
     this->to_first_present_step_();
   }
@@ -468,15 +468,15 @@ bool IT8951Display::prepare_present_(const PresentRequest &request) {
 void IT8951Display::to_first_present_step_() {
   if (this->needs_transfer()) {
     this->transfer_row_ = 0;
-    this->step_ = Step::TRANSFER;
+    this->step_ = Step::STEP_TRANSFER;
   } else {
     this->to_waveform_steps_();
   }
 }
 
 void IT8951Display::to_waveform_steps_() {
-  this->wait_for_(WaveformWait::IDLE);
-  this->step_ = this->active_clean_ ? Step::CLEAN : Step::DISPLAY;
+  this->wait_for_(WaveformWait::WAVEFORM_WAIT_IDLE);
+  this->step_ = this->active_clean_ ? Step::STEP_CLEAN : Step::STEP_DISPLAY;
 }
 
 bool IT8951Display::step_transfer_() {
@@ -506,8 +506,8 @@ bool IT8951Display::step_clean_() {
       !this->write_reg_(BGVR, level) || !this->display_area_(0, 0, this->width_, this->height_, UPDATE_MODE_GC16))
     return false;
   // The registers have to stay as they are until the waveform has really run
-  this->wait_for_(WaveformWait::STARTED);
-  this->step_ = Step::CLEAN_RESTORE;
+  this->wait_for_(WaveformWait::WAVEFORM_WAIT_STARTED);
+  this->step_ = Step::STEP_CLEAN_RESTORE;
   return true;
 }
 
@@ -524,12 +524,12 @@ bool IT8951Display::step_display_() {
   if (this->waits_for_waveform() || this->sleep_when_done_) {
     // Direct draw: LVGL draws into image memory once this is idle, so stay busy until the waveform has read it.
     // Sleep: the panel supply may be cut once the controller sleeps, so let the waveform end first.
-    this->wait_for_(WaveformWait::STARTED);
-    this->step_ = this->sleep_when_done_ ? Step::SLEEP : Step::FINISH;
+    this->wait_for_(WaveformWait::WAVEFORM_WAIT_STARTED);
+    this->step_ = this->sleep_when_done_ ? Step::STEP_SLEEP : Step::STEP_FINISH;
   } else {
     // The next update waits for an idle display engine before its display command, which keeps this waveform off
     // this update's time
-    this->step_ = Step::FINISH;
+    this->step_ = Step::STEP_FINISH;
   }
   return true;
 }
@@ -850,7 +850,7 @@ void IT8951DirectDisplay::on_initialised() {
 
 bool IT8951DirectDisplay::begin_write_() {
   // From the start of an update until its waveform has finished, the state machine owns the bus and image memory
-  if (!this->initialised_ || this->step_ != Step::IDLE)
+  if (!this->initialised_ || this->step_ != Step::STEP_IDLE)
     return false;
   if (this->asleep_) {
     if (!this->command_(TCON_SYS_RUN)) {

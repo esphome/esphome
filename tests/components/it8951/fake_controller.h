@@ -243,7 +243,7 @@ class TestDisplay : public IT8951Display {
     const uint32_t end = this->now + limit_ms;
     while (this->now < end && !this->is_failed()) {
       this->run_(this->now);
-      if (this->step_ == Step::IDLE && this->is_idle())
+      if (this->step_ == Step::STEP_IDLE && this->is_idle())
         return true;
       this->now++;
     }

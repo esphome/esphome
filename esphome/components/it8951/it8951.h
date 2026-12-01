@@ -21,33 +21,33 @@ using namespace display;
 // itself and takes microseconds. Only the long waits span loop passes: the reset and boot delays, a busy controller,
 // the buffered transfer and the waveform.
 enum class Step : uint8_t {
-  IDLE,
+  STEP_IDLE,
   // Startup, and recovery after a hardware reset
-  RESET_RELEASE,     // reset pin back high, then give the ROM time to boot
-  BOOT,              // run the controller
-  DEV_INFO_REQUEST,  // packed write mode, then ask for DevInfo
-  DEV_INFO,          // read and check DevInfo, set VCOM
-  TEMPERATURE,       // force the temperature that picks the waveform tables
-  READY,             // switch to the configured SPI speed; updates can start
+  STEP_RESET_RELEASE,     // reset pin back high, then give the ROM time to boot
+  STEP_BOOT,              // run the controller
+  STEP_DEV_INFO_REQUEST,  // packed write mode, then ask for DevInfo
+  STEP_DEV_INFO,          // read and check DevInfo, set VCOM
+  STEP_TEMPERATURE,       // force the temperature that picks the waveform tables
+  STEP_READY,             // switch to the configured SPI speed; updates can start
   // Presenting what is in image memory
-  WAKE,           // bring the controller out of sleep
-  TRANSFER,       // buffered only: stream the update area into image memory
-  CLEAN,          // drive every pixel to the background level with a full-screen GC16
-  CLEAN_RESTORE,  // put back the display registers the clean pass changed
-  DISPLAY,        // start the waveform for the update area
-  SLEEP,          // put the controller to sleep (sleep_when_done)
-  FINISH,
+  STEP_WAKE,           // bring the controller out of sleep
+  STEP_TRANSFER,       // buffered only: stream the update area into image memory
+  STEP_CLEAN,          // drive every pixel to the background level with a full-screen GC16
+  STEP_CLEAN_RESTORE,  // put back the display registers the clean pass changed
+  STEP_DISPLAY,        // start the waveform for the update area
+  STEP_SLEEP,          // put the controller to sleep (sleep_when_done)
+  STEP_FINISH,
   // Shutdown
-  SHUTDOWN_SLEEP,
-  SHUTDOWN_DONE,
+  STEP_SHUTDOWN_SLEEP,
+  STEP_SHUTDOWN_DONE,
 };
 
 // What the current step waits for in LUTAFSR, the display engine status, before it runs.
 enum class WaveformWait : uint8_t {
-  NONE,
-  IDLE,      // no waveform running: one read of 0
-  STARTED,   // a waveform was just sent: non-zero for a short while, then FINISHED
-  FINISHED,  // several reads of 0 in a row, since it also reads 0 before a waveform starts
+  WAVEFORM_WAIT_NONE,
+  WAVEFORM_WAIT_IDLE,      // no waveform running: one read of 0
+  WAVEFORM_WAIT_STARTED,   // a waveform was just sent: non-zero for a short while, then FINISHED
+  WAVEFORM_WAIT_FINISHED,  // several reads of 0 in a row, since it also reads 0 before a waveform starts
 };
 
 // A request to show image memory on the panel. A request made while another one waits is merged into it.
@@ -261,8 +261,8 @@ class IT8951Display : public Display,
   UpdateMode default_update_mode_{UPDATE_MODE_NONE};
   UpdateMode active_mode_{UPDATE_MODE_NONE};
   PresentRequest request_{};
-  Step step_{Step::IDLE};
-  WaveformWait wait_{WaveformWait::NONE};
+  Step step_{Step::STEP_IDLE};
+  WaveformWait wait_{WaveformWait::WAVEFORM_WAIT_NONE};
   // Reads left: start polls for STARTED, zero reads for FINISHED
   uint8_t wait_count_{0};
   uint8_t transform_{0};
