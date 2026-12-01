@@ -40,11 +40,7 @@ void VBusSettingNumber::on_setting_snapshot() {
   }
 }
 
-void VBusSettingNumber::control(float value) {
-  if (!this->controller_->request_setting(this->index_, value)) {
-    ESP_LOGW(TAG, "Setting %u request rejected; retaining confirmed state", this->index_);
-  }
-}
+void VBusSettingNumber::control(float value) { this->controller_->request_setting(this->index_, value); }
 
 }  // namespace esphome::vbus
 #endif

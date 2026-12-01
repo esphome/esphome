@@ -889,15 +889,15 @@ def _filter_source_files() -> list[str]:
     eth_data = CORE.data.get(DOMAIN, {})
     eth_type = eth_data.get(ETHERNET_TYPE_KEY)
     # Only compile the custom JL1101 driver when JL1101 is configured
-    # and pioarduino doesn't have it builtin (IDF 5.4.2 to 5.x)
+    # and pioarduino doesn't have it builtin (it does before IDF 6.0)
     if eth_type != "JL1101":
         excluded.append("esp_eth_phy_jl1101.c")
     elif CORE.is_esp32 and not CORE.using_toolchain_esp_idf:
         from esphome.components.esp32 import idf_version
 
-        # pioarduino has JL1101 builtin on IDF 5.4.2-5.x; exclude custom driver
+        # pioarduino has JL1101 builtin before IDF 6.0; exclude the custom driver
         # to avoid shadowing. Native IDF builds always need the custom driver.
-        if cv.Version(5, 4, 2) <= idf_version() < cv.Version(6, 0, 0):
+        if idf_version() < cv.Version(6, 0, 0):
             excluded.append("esp_eth_phy_jl1101.c")
     # The platform and define filters can both name the same file
     return list(dict.fromkeys(excluded))
