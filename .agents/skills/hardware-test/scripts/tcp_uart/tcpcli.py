@@ -1,0 +1,354 @@
+"""tcp_uart multi-client driver for ext/tcpbridge: tcpcli.py HOST [--port P] CMD (reference/recipes/tcp_uart.md)."""
+
+import argparse
+import json
+import random
+import socket
+import struct
+import sys
+import threading
+import time
+
+
+def frame(t, cid, seq, f):
+    b = bytes([ord(t), cid & 0xFF, (seq >> 8) & 0xFF, seq & 0xFF, f & 0xFF])
+    x = 0
+    for c in b:
+        x ^= c
+    return b + bytes([x])
+
+
+class Cli:
+    def __init__(self, host, port, cid, timeout=3.0):
+        self.cid = cid
+        self.s = socket.create_connection((host, port), timeout=5)
+        self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.buf = b""
+        self.seq = 0
+        self.timeout = timeout
+        self.st = {
+            "sent": 0,
+            "ok": 0,
+            "lost": 0,
+            "cross": 0,
+            "late": 0,
+            "dup": 0,
+            "bad": 0,
+            "closed": 0,
+            "lat": [],
+        }
+
+    def close(self, rst=False):
+        if rst:
+            self.s.setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+            )
+        self.s.close()
+
+    def _frames(self, deadline):
+        while True:
+            while len(self.buf) >= 6:
+                f, self.buf = self.buf[:6], self.buf[6:]
+                yield f
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return
+            self.s.settimeout(rem)
+            try:
+                d = self.s.recv(256)
+            except TimeoutError:
+                return
+            except OSError:
+                self.st["closed"] += 1
+                raise
+            if not d:
+                self.st["closed"] += 1
+                raise ConnectionError("closed")
+            self.buf += d
+
+    def request(self, f=0, kind="Q"):
+        self.seq = (self.seq + 1) & 0xFFFF
+        seq = self.seq
+        n = (f & 3) or 1
+        t0 = time.monotonic()
+        self.s.sendall(frame(kind, self.cid, seq, f))
+        self.st["sent"] += 1
+        got = 0
+        deadline = t0 + self.timeout
+        for fr in self._frames(deadline):
+            x = 0
+            for c in fr[:5]:
+                x ^= c
+            if x != fr[5] or fr[0] not in (ord("A"), ord("c")):
+                self.st["bad"] += 1
+                continue
+            rid, rseq, k = fr[1], (fr[2] << 8) | fr[3], fr[4]
+            if rid != self.cid:
+                self.st["cross"] += 1
+                continue
+            if rseq != seq:
+                self.st["late"] += 1
+                continue
+            if kind == "C":
+                return k
+            if k != got + 1:
+                self.st["dup"] += 1
+                continue
+            got += 1
+            if got == n:
+                self.st["ok"] += 1
+                lat = (time.monotonic() - t0) * 1000
+                self.st["lat"].append(lat)
+                return lat
+        self.st["lost"] += 1
+        return None
+
+
+def pct(v, p):
+    if not v:
+        return 0
+    v = sorted(v)
+    return v[min(len(v) - 1, int(len(v) * p))]
+
+
+def summary(clis, label):
+    tot = {
+        "sent": 0,
+        "ok": 0,
+        "lost": 0,
+        "cross": 0,
+        "late": 0,
+        "dup": 0,
+        "bad": 0,
+        "closed": 0,
+    }
+    lat = []
+    rows = []
+    for c in clis:
+        for k in tot:
+            tot[k] += c.st[k]
+        lat += c.st["lat"]
+        rows.append(
+            {
+                "cid": c.cid,
+                **{k: c.st[k] for k in tot},
+                "p50": round(pct(c.st["lat"], 0.5)),
+                "p95": round(pct(c.st["lat"], 0.95)),
+                "max": round(max(c.st["lat"] or [0])),
+            }
+        )
+    out = {
+        "label": label,
+        "total": tot,
+        "p50": round(pct(lat, 0.5)),
+        "p95": round(pct(lat, 0.95)),
+        "p99": round(pct(lat, 0.99)),
+        "max": round(max(lat or [0])),
+        "clients": rows,
+    }
+    print(json.dumps(out))
+    return out
+
+
+def reset(a):
+    c = Cli(a.host, a.port, 99)
+    c.request(2, kind="C")
+    c.close()
+    time.sleep(0.3)
+
+
+def cmd_reset(a):
+    reset(a)
+
+
+def cmd_load(a):
+    if a.reset:
+        reset(a)
+    clis = [Cli(a.host, a.port, i + 1, a.reply_timeout) for i in range(a.n)]
+    end = time.monotonic() + a.dur
+    flags = [int(x, 0) for x in a.flags.split(",")]
+
+    def run(c):
+        rnd = random.Random(c.cid)
+        try:
+            while time.monotonic() < end:
+                c.request(rnd.choice(flags))
+                time.sleep(rnd.uniform(a.think_min, a.think_max) / 1000)
+        except Exception as e:  # noqa: BLE001
+            print(f"client {c.cid} error {e!r}", file=sys.stderr)
+
+    th = [threading.Thread(target=run, args=(c,)) for c in clis]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join()
+    for c in clis:
+        c.close()
+    summary(clis, f"load n={a.n} dur={a.dur} flags={a.flags}")
+
+
+def alive(c):
+    """True if the server has not closed this connection (non-blocking peek)."""
+    c.s.setblocking(False)
+    try:
+        d = c.s.recv(1, socket.MSG_PEEK)
+        return d != b""
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        c.s.setblocking(True)
+
+
+def cmd_pool2(a):
+    """Holder is the quietest-by-last-io candidate: 4 open, 2 holds a long turn and is otherwise idle longest."""
+    cl = [Cli(a.host, a.port, i + 1) for i in range(4)]
+    for c in cl:
+        c.request()
+    res = {}
+    th = threading.Thread(
+        target=lambda: res.setdefault("c1", cl[0].request(0x03 | 0x0C))
+    )
+    th.start()  # client 1 (oldest traffic) starts a 3 x 400 ms held transaction
+    time.sleep(0.1)
+    # clients 2..4 send now; their requests wait for the turn
+    w = []
+    for c in cl[1:]:
+        t = threading.Thread(
+            target=lambda c=c: res.setdefault(f"c{c.cid}", c.request())
+        )
+        t.start()
+        w.append(t)
+    time.sleep(0.2)
+    c5 = Cli(a.host, a.port, 5)
+    time.sleep(0.3)
+    print("after 5th connect: alive", [alive(c) for c in cl])
+    th.join()
+    for t in w:
+        t.join()
+    print("results", res)
+    print("c5 req ->", c5.request())
+    print("alive", [alive(c) for c in cl], "c5", alive(c5))
+    for c in cl + [c5]:
+        c.close()
+
+
+def cmd_allow(a):
+    cl = [Cli(a.host, a.port, i + 1) for i in range(4)]
+    for c in cl:
+        c.request()
+    print("rogue cmd ->", cl[0].request(1, kind="C"))
+    time.sleep(3.5)
+    print("alive after rogue", [alive(c) for c in cl])
+    print("reqs", [c.request() for c in cl])
+    for c in cl:
+        c.close()
+
+
+def cmd_timeout(a):
+    """timeout 8 s: an idle client closes; a holder silent for 10 s and a client whose request waits stay open."""
+    idle = Cli(a.host, a.port, 1)
+    idle.request()
+    holder = Cli(a.host, a.port, 2, timeout=15)
+    waiter = Cli(a.host, a.port, 3, timeout=15)
+    holder.request()
+    waiter.request()
+    res = {}
+    t0 = time.monotonic()
+    th = threading.Thread(
+        target=lambda: res.setdefault("h", holder.request(3, kind="C"))
+    )
+    th.start()
+    time.sleep(0.5)
+    tw = threading.Thread(
+        target=lambda: res.setdefault("w", (waiter.request(), time.monotonic() - t0))
+    )
+    tw.start()
+    time.sleep(9.0)
+    print(
+        f"t={time.monotonic() - t0:.1f} s: idle alive {alive(idle)} "
+        f"holder alive {alive(holder)} waiter alive {alive(waiter)}"
+    )
+    th.join()
+    tw.join()
+    print("holder reply", res.get("h"), "waiter (lat ms, t)", res.get("w"))
+    time.sleep(9.5)
+    print(
+        f"t={time.monotonic() - t0:.1f} s after 9.5 s quiet: "
+        f"holder alive {alive(holder)} waiter alive {alive(waiter)}"
+    )
+    for c in (idle, holder, waiter):
+        c.close()
+
+
+def cmd_stopread(a):
+    """Bridge stops reading and reboots in 3 s; meanwhile this client sends 2.5 KB that stay partly unread."""
+    c = Cli(a.host, a.port, 7)
+    c.request()
+    c.s.sendall(frame("C", 7, 1, 4))
+    time.sleep(0.3)
+    c.s.settimeout(2)
+    try:
+        c.s.sendall(b"z" * 2500)
+    except OSError as e:
+        print("send", repr(e))
+    time.sleep(6)
+    print("stopread done; client alive", alive(c))
+    c.close()
+
+
+def cmd_churn(a):
+    ok = fail = 0
+    t0 = time.monotonic()
+    for i in range(a.count):
+        try:
+            c = Cli(a.host, a.port, (i % 200) + 1, timeout=2)
+            if i % 3 != 2:
+                r = c.request()
+                ok += r is not None
+                fail += r is None
+            c.close(rst=(i % 2 == 0))
+        except Exception as e:  # noqa: BLE001
+            fail += 1
+            print("churn err", i, repr(e), file=sys.stderr)
+            time.sleep(0.2)
+    print(
+        json.dumps(
+            {
+                "label": "churn",
+                "count": a.count,
+                "ok": ok,
+                "fail": fail,
+                "secs": round(time.monotonic() - t0, 1),
+            }
+        )
+    )
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("host")
+    p.add_argument("--port", type=int, default=8899)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    ld = sub.add_parser("load")
+    ld.add_argument("--n", type=int, default=4)
+    ld.add_argument("--dur", type=float, default=60)
+    ld.add_argument("--flags", default="1,2,3,5,6")
+    ld.add_argument("--think-min", type=float, default=0)
+    ld.add_argument("--think-max", type=float, default=30)
+    ld.add_argument("--reply-timeout", type=float, default=3)
+    ld.add_argument("--reset", action="store_true")
+    sub.add_parser("reset")
+    sub.add_parser("pool2")
+    sub.add_parser("allow")
+    sub.add_parser("stopread")
+    sub.add_parser("timeout")
+    c = sub.add_parser("churn")
+    c.add_argument("--count", type=int, default=300)
+    a = p.parse_args()
+    globals()["cmd_" + a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()
