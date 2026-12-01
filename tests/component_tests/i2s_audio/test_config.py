@@ -42,6 +42,9 @@ def test_keep_alive_rejected(
         ("drain_never.yaml", True),
         ("drain_timeout.yaml", False),
         ("drain_never_shared_mic.yaml", False),
+        ("drain_never_duplex_mic.yaml", True),
+        ("drain_never_two_speakers.yaml", False),
+        ("drain_never_duplex_two_speakers.yaml", False),
     ],
 )
 def test_drain_keeps_running_only_without_timeout_on_own_bus(
