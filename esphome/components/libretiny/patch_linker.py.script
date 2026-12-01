@@ -5,10 +5,10 @@ import os
 import re
 import subprocess
 
-# ESPHome marks ISR code IRAM_ATTR, which on LibreTiny maps to a per-family
-# section routed into RAM-executable memory (see esphome/core/hal.h). The
-# input section name is always .sram.text; only the output section it lands
-# in differs per family.
+# ESPHome marks ISR code IRAM_ATTR, which on LibreTiny puts each function in
+# its own .sram.text.<n> input section (see esphome/components/libretiny/hal.h).
+# *(.sram.text*) routes them into RAM-executable memory; only the output
+# section they land in differs per family.
 #
 # This script is NOT loaded on BK72xx (IRAM_ATTR is a no-op there; the SDK
 # masks FIQ+IRQ around flash writes). On the remaining families:
