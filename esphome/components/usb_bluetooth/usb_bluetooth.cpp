@@ -51,8 +51,11 @@ USBBluetooth::FindResult USBBluetooth::find_interface_() {
   while ((desc = usb_parse_next_descriptor(desc, cfg->wTotalLength, &offset)) != nullptr) {
     if (desc->bDescriptorType == USB_W_VALUE_DT_INTERFACE) {
       const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
-      in_hci = found == 0xFF && intf->bAlternateSetting == 0 && intf->bInterfaceClass == HCI_CLASS &&
-               intf->bInterfaceSubClass == 0x01 && intf->bInterfaceProtocol == 0x01;
+      // With interface_description set, only the interface that matched it is taken
+      in_hci =
+          found == 0xFF && intf->bAlternateSetting == 0 && intf->bInterfaceClass == HCI_CLASS &&
+          intf->bInterfaceSubClass == 0x01 && intf->bInterfaceProtocol == 0x01 &&
+          (this->matched_interface_ == usb_host::NO_INTERFACE || intf->bInterfaceNumber == this->matched_interface_);
       if (in_hci)
         found = intf->bInterfaceNumber;
       continue;
@@ -73,8 +76,12 @@ USBBluetooth::FindResult USBBluetooth::find_interface_() {
       this->acl_out_mps_ = USB_EP_DESC_GET_MPS(ep);
     }
   }
-  if (found == 0xFF)
+  if (found == 0xFF) {
+    if (this->matched_interface_ != usb_host::NO_INTERFACE) {
+      ESP_LOGW(TAG, "Interface %u matches the filter but is not a Bluetooth controller", this->matched_interface_);
+    }
     return FindResult::FIND_RESULT_NONE;
+  }
   if (this->evt_ep_ == 0 || this->acl_in_ep_ == 0 || this->acl_out_ep_ == 0 || this->evt_mps_ == 0 ||
       this->evt_mps_ > usb_host::USB_MAX_PACKET_SIZE) {
     ESP_LOGE(TAG, "Bluetooth interface %u lacks usable event or ACL endpoints", found);
@@ -131,6 +138,46 @@ void USBBluetooth::on_connected() {
   this->send_command_(OP_RESET, nullptr, 0);
 }
 
+bool USBBluetooth::release_interface_() {
+  // Stop and cancel the transfers queued on the interface's endpoints; it cannot be released before
+  for (const uint8_t ep : {this->evt_ep_, this->acl_in_ep_, this->acl_out_ep_}) {
+    if (ep == 0)
+      continue;
+    usb_host_endpoint_halt(this->device_handle_, ep);
+    usb_host_endpoint_flush(this->device_handle_, ep);
+  }
+  // A command still on endpoint 0 completes by itself
+  if (this->commands_in_flight_.load(std::memory_order_acquire) != 0)
+    return false;
+  // Refused with ESP_ERR_INVALID_STATE until the callbacks of all those transfers have returned
+  const esp_err_t err = usb_host_interface_release(this->handle_, this->device_handle_, this->intf_);
+  if (err == ESP_ERR_INVALID_STATE)
+    return false;
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Releasing interface %u failed: %s", this->intf_, esp_err_to_name(err));
+  }
+  return true;
+}
+
+void USBBluetooth::disconnect() {
+  if (this->intf_ != 0xFF) {
+    // Completions from here on see an old generation and leave the buffers alone
+    if (!this->closing_) {
+      this->generation_.fetch_add(1, std::memory_order_acq_rel);
+      this->cancel_timeout(COMMAND_TIMEOUT_ID);
+      this->pending_opcode_.store(0, std::memory_order_release);
+      this->step_ = ProbeStep::PROBE_STEP_IDLE;
+      this->closing_ = true;
+    }
+    if (!this->release_interface_()) {
+      this->enable_loop();
+      return;
+    }
+    this->closing_ = false;
+  }
+  usb_host::USBClient::disconnect();
+}
+
 void USBBluetooth::on_disconnected() {
   this->generation_.fetch_add(1, std::memory_order_acq_rel);
   this->cancel_timeout(COMMAND_TIMEOUT_ID);
@@ -140,19 +187,11 @@ void USBBluetooth::on_disconnected() {
   this->download_ = nullptr;
   memset(this->address_, 0, sizeof(this->address_));
   if (this->intf_ != 0xFF) {
-    // Stop and cancel the transfers still queued on the interface's endpoints; it cannot be released before
-    for (const uint8_t ep : {this->evt_ep_, this->acl_in_ep_, this->acl_out_ep_}) {
-      if (ep == 0)
-        continue;
-      usb_host_endpoint_halt(this->device_handle_, ep);
-      usb_host_endpoint_flush(this->device_handle_, ep);
-    }
-    const esp_err_t err = usb_host_interface_release(this->handle_, this->device_handle_, this->intf_);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Releasing interface %u failed: %s", this->intf_, esp_err_to_name(err));
-    }
+    // Released by disconnect()
     this->intf_ = 0xFF;
     ESP_LOGI(TAG, "Bluetooth controller removed");
+    // Another device may have taken a declined device's address meanwhile: look at all again
+    memset(this->declined_, 0, sizeof(this->declined_));
   } else {
     // Not a Bluetooth dongle, or refused by the vid/pid filter: not opened again while plugged in
     this->decline_();
@@ -214,6 +253,9 @@ bool USBBluetooth::read_event_(uint32_t generation) {
 }
 
 void USBBluetooth::try_next_device_() {
+  // Busy with another device: the scan runs again when that one is closed
+  if (this->state_ != usb_host::USB_CLIENT_INIT)
+    return;
   uint8_t addrs[32];
   int count = 0;
   if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count) != ESP_OK)
@@ -232,6 +274,7 @@ void USBBluetooth::try_next_device_() {
       // Each device is looked at once, also when the vid/pid filter refuses it
       this->declined_[addr / 32] |= 1u << (addr % 32);
       this->on_opened(addr);
+      this->enable_loop();
       return;
     }
   }
@@ -245,16 +288,20 @@ void USBBluetooth::send_command_(uint16_t opcode, const uint8_t *params, size_t 
   this->command_[2] = static_cast<uint8_t>(len);
   this->command_.insert(this->command_.end(), params, params + len);
   this->pending_opcode_.store(opcode, std::memory_order_release);
+  // Counted before the submit: the completion can run before it returns
+  this->commands_in_flight_.fetch_add(1, std::memory_order_acq_rel);
   // A device-recipient class request: wIndex is 0 (Bluetooth Core, USB transport)
   const bool sent = this->control_transfer(
       HCI_COMMAND_REQUEST_TYPE, 0, 0, 0,
-      [opcode](const usb_host::TransferStatus &status) {
+      [this, opcode](const usb_host::TransferStatus &status) {
         if (!status.success) {
           ESP_LOGW(TAG, "HCI command 0x%04X not taken (status %u)", opcode, status.error_code);
         }
+        this->commands_in_flight_.fetch_sub(1, std::memory_order_acq_rel);
       },
       this->command_);
   if (!sent) {
+    this->commands_in_flight_.fetch_sub(1, std::memory_order_acq_rel);
     ESP_LOGE(TAG, "HCI command 0x%04X not submitted", opcode);
     this->finish_probe_(false);
     return;
@@ -267,6 +314,18 @@ void USBBluetooth::send_command_(uint16_t opcode, const uint8_t *params, size_t 
 
 void USBBluetooth::loop() {
   bool work = this->process_usb_events_();
+  if (this->closing_) {
+    this->disconnect();
+    return;
+  }
+  // A device that could not be opened is left with its address set and is not announced again:
+  // skip it and look at the other ones
+  if (this->state_ == usb_host::USB_CLIENT_INIT && this->device_addr_ >= 0) {
+    this->decline_();
+    this->device_addr_ = -1;
+    this->try_next_device_();
+    work = true;
+  }
   // After process_usb_events_(): a stop caused by removing the dongle is then already a disconnect
   if (this->events_stopped_.exchange(false, std::memory_order_acq_rel) && this->intf_ != 0xFF &&
       this->step_ != ProbeStep::PROBE_STEP_FAILED) {

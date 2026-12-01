@@ -83,6 +83,7 @@ def test_v1_first_patch_for_a_chip_id_wins() -> None:
     ("offset", "length"),
     [
         (None, 0x7FFF),  # past the end of the file
+        (None, 9),  # into the extension instructions
         (None, 12),  # into the extension signature
         (0, None),  # the header
         (realtek.EPATCH_HEADER_LEN + 4, None),  # the patch table

@@ -49,7 +49,8 @@ class NotFirmware(Exception):
     """Not a Realtek epatch file this can read."""
 
 
-def _project_id(fw: bytes) -> int:
+def _project_id(fw: bytes) -> tuple[int, int]:
+    """The project id, and where its instruction starts: patch data ends before that."""
     # Instructions are (data, length, opcode) read backwards from before the extension
     # signature; opcode 0 with length 1 carries the project id, 0xFF ends them.
     at = len(fw) - len(EXTENSION_SIG)
@@ -61,7 +62,7 @@ def _project_id(fw: bytes) -> int:
         if length == 0:
             raise NotFirmware("an instruction with length 0")
         if opcode == 0 and length == 1:
-            return data
+            return data, at
         at -= length
     raise NotFirmware("no project id in the file")
 
@@ -143,7 +144,7 @@ def images(fw: bytes, config: bytes | None) -> tuple[dict[int, bytes], int]:
     if fw[-len(EXTENSION_SIG) :] != EXTENSION_SIG:
         raise NotFirmware("extension signature missing (truncated file?)")
 
-    project = _project_id(fw)
+    project, extension = _project_id(fw)
     if project not in PROJECT_ID_LMP:
         raise NotFirmware(f"unknown project id {project}")
 
@@ -171,9 +172,9 @@ def images(fw: bytes, config: bytes | None) -> tuple[dict[int, bytes], int]:
     lengths = struct.unpack_from(f"<{count}H", fw, base + 2 * count)
     offsets = struct.unpack_from(f"<{count}I", fw, base + 4 * count)
 
-    # A patch lies between the patch table and the extension signature
+    # A patch lies between the patch table and the extension instructions
     first = base + 8 * count
-    last = len(fw) - len(EXTENSION_SIG)
+    last = extension
     out: dict[int, bytes] = {}
     for chip_id, length, offset in zip(chip_ids, lengths, offsets, strict=True):
         # The controller reports its ROM version in one byte, and takes the patch with chip id ROM + 1
