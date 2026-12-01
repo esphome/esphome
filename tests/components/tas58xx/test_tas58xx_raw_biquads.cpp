@@ -259,6 +259,71 @@ TEST(TAS58xxRawBiquads, NothingWrittenOutsidePlay) {
   EXPECT_FALSE(amp.amp.eq_pending());
 }
 
+TEST(TAS58xxRawBiquads, LeavingPlayDuringTheRunWritesEverythingAgain) {
+  Amp amp(&TAS5805M_MODEL);
+  for (uint8_t bq = 0; bq < 3; bq++)
+    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.loop();  // the EQ control
+  amp.loop();
+  amp.loop();
+  amp.bus.power_state = HIZ;
+  amp.loop();  // the last biquad; the power state is checked before the mute is released
+  EXPECT_EQ(amp.bus.eq_writes(), 3u);
+  EXPECT_TRUE(amp.amp.eq_pending());
+  EXPECT_TRUE(amp.amp.eq_hold());
+  EXPECT_TRUE(amp.bus.chip_muted());
+  EXPECT_TRUE(amp.amp.is_idle());
+  EXPECT_FALSE(amp.amp.status_has_error());
+
+  amp.bus.power_state = PLAY;
+  amp.amp.update();
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 6u);
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+TEST(TAS58xxRawBiquads, VolumeChangeBetweenCallsGoesToTheControlBook) {
+  Amp amp(&TAS5805M_MODEL);
+  for (uint8_t bq = 0; bq < 3; bq++)
+    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.loop();
+  amp.loop();
+  EXPECT_NE(amp.bus.book, 0);  // the EQ book stays selected between calls
+  amp.bus.writes.clear();
+  EXPECT_TRUE(amp.amp.set_volume(0.5f));
+  ASSERT_EQ(amp.bus.writes.size(), 1u);
+  EXPECT_EQ(amp.bus.writes[0].book, 0);
+  EXPECT_EQ(amp.bus.writes[0].page, 0);
+
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);  // the biquads still to write
+  EXPECT_FALSE(amp.amp.eq_pending());
+}
+
+TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
+  Amp amp(&TAS5805M_MODEL);
+  for (uint8_t bq = 0; bq < 3; bq++)
+    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.loop();
+  amp.loop();
+  amp.amp.update();  // reads the faults and the power state on book 0
+  EXPECT_FALSE(amp.amp.is_idle());
+  EXPECT_TRUE(amp.amp.eq_hold());
+
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 3u);  // each biquad once
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.amp.status_has_error());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
 TEST(TAS58xxRawBiquads, DacWithoutRawBiquadsWritesNoEq) {
   Amp amp(&TAS5825M_MODEL);
   amp.setup();

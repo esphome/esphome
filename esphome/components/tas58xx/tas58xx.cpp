@@ -244,7 +244,8 @@ bool TAS58xx::write_ctrl_state_(uint8_t state, bool muted) {
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   muted = muted || this->eq_hold_;
 #endif
-  if (!this->write_byte(TAS58XX_DEVICE_CTRL_2, state | (muted ? TAS58XX_DEVICE_CTRL_2_MUTE : 0))) {
+  if (!this->return_to_book0_page0_() ||
+      !this->write_byte(TAS58XX_DEVICE_CTRL_2, state | (muted ? TAS58XX_DEVICE_CTRL_2_MUTE : 0))) {
     ESP_LOGE(TAG, "Failed to write DEVICE_CTRL_2");
     return false;
   }
@@ -255,7 +256,8 @@ bool TAS58xx::write_ctrl_state_(uint8_t state, bool muted) {
 // Returns false if the fault registers could not be read
 bool TAS58xx::read_faults_() {
   uint8_t fault_registers[TAS58XX_FAULT_REGISTER_COUNT];
-  if (!this->read_bytes(TAS58XX_CHAN_FAULT, fault_registers, sizeof(fault_registers)))
+  if (!this->return_to_book0_page0_() ||
+      !this->read_bytes(TAS58XX_CHAN_FAULT, fault_registers, sizeof(fault_registers)))
     return false;
   uint32_t faults = 0;
   for (uint8_t reg = 0; reg < TAS58XX_FAULT_REGISTER_COUNT; reg++)
@@ -310,7 +312,7 @@ void TAS58xx::on_audio_started() {
 }
 
 bool TAS58xx::read_power_state_(uint8_t &power_state) {
-  if (!this->read_byte(TAS58XX_POWER_STATE, &power_state))
+  if (!this->return_to_book0_page0_() || !this->read_byte(TAS58XX_POWER_STATE, &power_state))
     return false;
   power_state &= TAS58XX_CTRL_STATE_MASK;
   return true;
@@ -399,7 +401,7 @@ bool TAS58xx::write_next_eq_item_() {
 
 bool TAS58xx::release_eq_hold_() {
   this->eq_hold_ = false;
-  if (!this->return_to_book0_page0_() || !this->write_ctrl_state_(this->ctrl_state_, this->is_muted_)) {
+  if (!this->write_ctrl_state_(this->ctrl_state_, this->is_muted_)) {
     this->eq_hold_ = true;
     return false;
   }
@@ -408,35 +410,53 @@ bool TAS58xx::release_eq_hold_() {
   return true;
 }
 
-void TAS58xx::eq_write_failed_() {
-  ESP_LOGW(TAG, "EQ write failed: output stays muted, no sound until it is written (retried each update)");
-  this->status_set_error(LOG_STR("EQ write failed: output muted, no sound"));
+void TAS58xx::stop_eq_loop_() {
+  this->eq_run_ = false;
   this->high_freq_.stop();
   this->disable_loop();
 }
 
+void TAS58xx::eq_write_failed_() {
+  ESP_LOGW(TAG, "EQ write failed: output stays muted, no sound until it is written (retried each update)");
+  this->status_set_error(LOG_STR("EQ write failed: output muted, no sound"));
+  this->stop_eq_loop_();
+}
+
 void TAS58xx::loop() {
-  // Stop when all EQ is written, or the DSP cannot be written yet
-  uint8_t power_state;
   // More EQ writes or the mute hold release still to do; write_dsp_() enables the loop again
-  bool more_eq_work = this->eq_pending_() || this->eq_hold_;
-  if (!more_eq_work || !this->mixer_written_ || !this->return_to_book0_page0_() ||
-      !this->read_power_state_(power_state) || !dsp_writable(power_state)) {
-    this->high_freq_.stop();
-    this->disable_loop();
+  if ((!this->eq_pending_() && !this->eq_hold_) || !this->mixer_written_) {
+    this->stop_eq_loop_();
     return;
+  }
+  // The DSP must be in Play; read once per run of calls. A call leaves its book and page selected for the next.
+  uint8_t power_state;
+  if (!this->eq_run_) {
+    if (!this->read_power_state_(power_state) || !dsp_writable(power_state)) {
+      this->stop_eq_loop_();
+      return;
+    }
+    this->eq_run_ = true;
   }
   // Write one pending EQ item per call; a failure keeps the output muted
   if (this->eq_pending_()) {
-    const bool written = this->write_next_eq_item_();
-    if (!this->return_to_book0_page0_() || !written) {
+    if (!this->write_next_eq_item_()) {
+      this->return_to_book0_page0_();
       this->eq_write_failed_();
       return;
     }
     if (this->eq_pending_())
       return;  // The next call goes on
 
-    // All written
+    // All written; if the DSP left Play meanwhile, write everything again once it is back
+    if (!this->read_power_state_(power_state)) {
+      this->eq_write_failed_();
+      return;
+    }
+    if (!dsp_writable(power_state)) {
+      this->mark_eq_pending_();
+      this->stop_eq_loop_();
+      return;
+    }
     ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
              this->raw_biquads_right_);
   }
@@ -448,8 +468,7 @@ void TAS58xx::loop() {
     }
     this->status_clear_error();
   }
-  this->high_freq_.stop();
-  this->disable_loop();
+  this->stop_eq_loop_();
 }
 
 #endif
@@ -550,7 +569,7 @@ bool TAS58xx::write_volume_() {
   const uint8_t dig_vol = static_cast<uint8_t>(
       lroundf(clamp(TAS58XX_DIG_VOL_0DB - volume_db * 2.0f, 0.0f, float{TAS58XX_DIG_VOL_MINUS_103DB})));
   ESP_LOGV(TAG, "Setting volume to 0x%02X", dig_vol);
-  return this->write_byte(TAS58XX_DIG_VOL, dig_vol);
+  return this->return_to_book0_page0_() && this->write_byte(TAS58XX_DIG_VOL, dig_vol);
 }
 
 #ifdef USE_SELECT

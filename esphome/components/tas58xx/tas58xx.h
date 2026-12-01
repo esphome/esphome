@@ -209,7 +209,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void publish_active_(bool active);
   bool select_book_page_(uint8_t book, uint8_t page);
   /// Write bytes at book / page / register, continuing on the next page at 0x08 past 0x7F. Selects the book and page
-  /// only when they change; call return_to_book0_page0_() afterwards, also after a failure.
+  /// only when they change and leaves them selected; the control register accesses below select book 0 page 0 first.
   bool write_dsp_bytes_(uint8_t book, uint8_t page, uint8_t reg, const uint8_t *data, uint8_t length);
   /// Select book 0 page 0; no writes if already selected
   bool return_to_book0_page0_();
@@ -219,7 +219,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   bool write_volume_();
   bool write_mixer_();
   bool read_faults_();
-  /// Read POWER_STATE, masked to device state; false if read failed
+  /// Read POWER_STATE, masked to device state; false if select or read failed
   bool read_power_state_(uint8_t &power_state);
   /// Write DSP settings not written since last reset; call only while DSP is writable
   void write_dsp_();
@@ -246,6 +246,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   bool release_eq_hold_();
   /// Log the EQ write failure, set the error status and stop the loop; the output stays muted
   void eq_write_failed_();
+  void stop_eq_loop_();
 
   HighFrequencyLoopRequester high_freq_;  // Fast loop while EQ items are pending
   StaticVector<RawBiquad, TAS58XX_RAW_BIQUAD_COUNT> raw_biquads_;
@@ -253,6 +254,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   uint8_t raw_biquads_right_{0};
   bool eq_control_written_{false};
   bool eq_hold_{false};  // DSP held muted until every EQ write has succeeded
+  bool eq_run_{false};   // The power state was read for this run of loop() calls
 #endif
 
   const ModelInfo *model_;
