@@ -14,6 +14,8 @@ MARK = {
     "tuya": re.compile(r"'tuya dp101' >> (\d+)"),
 }
 CN_TAGS = ("mitsubishi_cn105", "climate")
+CN_ANSWER = re.compile(r"CN ANSWER #(\d+) ")
+CN_MODES = 15  # CN_MODE_COUNT in frsim.hpp
 
 
 def norm(path):
@@ -34,8 +36,7 @@ def norm(path):
             or (tag == "frsim" and msg.startswith("CN "))
             or "'cn AC'" in msg
         ):
-            if started:
-                cn.append(s)
+            cn.append(s)
             continue
         # Tuya heartbeats follow wall time, not the cases
         if tag.startswith("tuya") and ("CMD=0x00" in msg or "Heartbeat" in msg):
@@ -90,20 +91,39 @@ for name, marks in expect:
 print(f"cases identical {same}/{len(expect)}, different {diff}")
 for m in miss:
     print("NOT PUBLISHED", m)
-n = min(len(pr_cn), len(dv_cn))
-first = next((i for i in range(n) if pr_cn[i] != dv_cn[i]), None)
-print(
-    f"CN105 stream: pr {len(pr_cn)} lines, dev {len(dv_cn)} lines, common prefix identical up to "
-    f"{n if first is None else first}"
-)
-cn_bad = first is not None or not pr_cn or not dv_cn
-if not pr_cn or not dv_cn:
-    print("CN105 stream EMPTY: the CN105 bus did not run")
-if first is not None:
-    for ln in pr_cn[max(0, first - 3) : first + 5]:
-        print("  pr ", ln)
-    for ln in dv_cn[max(0, first - 3) : first + 5]:
-        print("  dev", ln)
+
+
+def answers(cn):
+    return {int(m[1]): i for i, s in enumerate(cn) if (m := CN_ANSWER.search(s))}
+
+
+# The CN105 model runs on wall time from boot: align both streams on the first answer index they share and compare
+# exactly one cycle of every mangling mode; a stream that stops before the cycle ends fails.
+pa, da = answers(pr_cn), answers(dv_cn)
+k0 = max(min(pa, default=0), min(da, default=0))
+k1 = k0 + CN_MODES
+if not {k0, k1} <= pa.keys() or not {k0, k1} <= da.keys():
+    print(
+        f"CN105 stream INCOMPLETE: answers #{k0}..#{k1} missing (pr {len(pa)}, dev {len(da)} answers)"
+    )
+    pr_win = dv_win = []
+    cn_bad = True
+else:
+    pr_win, dv_win = pr_cn[pa[k0] : pa[k1]], dv_cn[da[k0] : da[k1]]
+    first = next(
+        (i for i, (a, b) in enumerate(zip(pr_win, dv_win, strict=False)) if a != b),
+        None if len(pr_win) == len(dv_win) else min(len(pr_win), len(dv_win)),
+    )
+    cn_bad = first is not None
+    print(
+        f"CN105 answers #{k0}..#{k1 - 1}: pr {len(pr_win)} lines, dev {len(dv_win)} lines, "
+        + ("identical" if first is None else f"first difference at line {first}")
+    )
+    if first is not None:
+        for ln in pr_win[max(0, first - 3) : first + 5]:
+            print("  pr ", ln)
+        for ln in dv_win[max(0, first - 3) : first + 5]:
+            print("  dev", ln)
 
 
 def counts(cases, cn):
