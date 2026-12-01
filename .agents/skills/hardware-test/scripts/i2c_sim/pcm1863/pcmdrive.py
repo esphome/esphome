@@ -116,7 +116,7 @@ async def scenario(name: str, button: str, changes: bool) -> None:
     await d.press("Report", 1.0)
     lines, _ = d.take()
     for ln in grep(lines, "STATE") + grep(lines, "REGS"):
-        emit(f"END {re.sub(r' seq=', ' seq=', ln)}")
+        emit(f"END {ln}")
     await d.c.disconnect()
 
 
