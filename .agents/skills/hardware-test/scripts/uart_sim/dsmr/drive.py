@@ -380,6 +380,8 @@ async def soak_run(dev: Dev, port: Port, seconds: int, gen, plain=None) -> dict:
     pieces = split(out, lens)
     exact = set(sent)
     sset = exact | {x[:-2] for x in sent}
+    index = {x[:-2]: i for i, x in enumerate(sent)} | {x: i for i, x in enumerate(sent)}
+    order = [index[p] for p in pieces if p in index]
     heap = {k: [v for t, n, v in dev.states if n == k and t >= t0] for k in HEAP}
     r = {
         "case": f"soak_{seconds}s_1_per_s",
@@ -389,6 +391,8 @@ async def soak_run(dev: Dev, port: Port, seconds: int, gen, plain=None) -> dict:
         "pieces_sent_without_crlf": sum(p in sset and p not in exact for p in pieces),
         "p1out_matches_lens": len(out) == sum(lens),
         "p1out_len": len(out),
+        "duplicates": len(order) - len(set(order)),
+        "in_send_order": order == sorted(order),
         "heap": {
             k: [min(v), max(v), v[0], v[-1]] if v else None for k, v in heap.items()
         },
@@ -412,6 +416,8 @@ async def main() -> None:
     lost, on_stop = stop_event()
     cli = await connect(a.host or f"{a.name}.local", tries=60, on_stop=on_stop)
     info = await cli.device_info()
+    if info.name != a.name:
+        sys.exit(f"connected to {info.name}, expected {a.name}")
     ents, _ = await cli.list_entities_services()
     dev.names = {e.key: e.name for e in ents}
     cli.subscribe_logs(dev.on_log, log_level=6)  # VERBOSE
