@@ -1,6 +1,7 @@
-#include "vbus_tx.h"
-
+#include "esphome/core/defines.h"
 #ifdef USE_VBUS_TX
+
+#include "vbus_tx.h"
 #include "vbus.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
