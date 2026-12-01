@@ -48,11 +48,16 @@ TEST(SwitchSelfRevert, OnTurnOffThatTurnsOnRunsEachTriggerOnce) {
   PlainSwitch sw;
   Counts counts;
   add_triggers(sw, counts, false, true);
+  // The reverting on_turn_off is the last trigger, so a later listener is what can see a wrong value
+  std::vector<bool> seen;
+  sw.add_on_state_callback([&seen](bool state) { seen.push_back(state); });
   sw.publish_state(true);
   counts = {};
+  seen.clear();
   sw.turn_off();
   EXPECT_EQ(counts.on_turn_off, 1);
   EXPECT_EQ(counts.on_turn_on, 1);
+  EXPECT_EQ(seen, (std::vector<bool>{true, false}));
   EXPECT_TRUE(sw.state);
 }
 

@@ -17,7 +17,7 @@ switch:
       - switch.turn_off: guard_switch
     on_turn_off:
       - logger.log: "GUARD on_turn_off"
-  # Turns itself back on from its own on_turn_off
+  # Turns itself back on from its own on_turn_off; as the last trigger it checks symmetry, the C++ test guards it
   - platform: template
     id: keep_on_switch
     name: "Keep On Switch"
