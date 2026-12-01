@@ -1,4 +1,4 @@
-"""Tests for attributing ESP8266 string literals in RAM to components."""
+"""Tests for attributing string literals in .rodata to components."""
 
 from pathlib import Path
 import re
@@ -10,8 +10,9 @@ import pytest
 from esphome.analyze_memory import (
     MemorySection,
     StringLiteral,
+    _linked_string_size,
+    _parse_string_labels,
     _parse_string_sections,
-    _ram_string_size,
 )
 from esphome.analyze_memory.cli import MemoryAnalyzerCLI
 
@@ -32,18 +33,31 @@ Section Headers:
   [209] .rodata.str1.1    PROGBITS        00000000 000598 00000a 01 AMS  0   0  1
   [481] .rodata.{cover_json}.str1.1 PROGBITS        00000000 003910 00000c 01 AMS  0   0  1
 
+Symbol table '.symtab' contains 2 entries:
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+     1: 00000000    40 FUNC    GLOBAL DEFAULT   12 {cover_json}
+     2: 00000000    40 FUNC    LOCAL  DEFAULT   13 {match_url}
+
 File: {light}
 
 Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
   [ 30] .rodata.{dump_json}.str1.1 PROGBITS        00000000 000100 000007 01 AMS  0   0  1
+
+Symbol table '.symtab' contains 1 entry:
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+     1: 00000000    40 FUNC    GLOBAL DEFAULT   12 {dump_json}
 """
 
 
 def _sections(web: str, light: str) -> str:
     """``readelf -SW`` output for the two objects."""
     return _SECTIONS.format(
-        web=web, light=light, cover_json=COVER_JSON, dump_json=DUMP_JSON
+        web=web,
+        light=light,
+        cover_json=COVER_JSON,
+        match_url=MATCH_URL,
+        dump_json=DUMP_JSON,
     )
 
 
@@ -65,7 +79,8 @@ WEB_REFERRERS = hex_dump(f".text.{MATCH_URL}", bytes(4) + (3).to_bytes(4, "littl
 LIGHT_STRINGS = hex_dump(f".rodata.{DUMP_JSON}.str1.1", b"ON\0OFF\0")
 
 # Linked .rodata: "OPEN" and "ON" were dropped
-ELF_RODATA = hex_dump(".rodata", b"OFF\0CLOSED\0all\0", 0x3FFE86B0)
+ELF_RODATA_BYTES = b"OFF\0CLOSED\0all\0"
+ELF_RODATA = hex_dump(".rodata", ELF_RODATA_BYTES, 0x3FFE86B0)
 
 
 def test_parse_string_sections() -> None:
@@ -91,31 +106,39 @@ def test_parse_string_sections() -> None:
         (b"all", 4),
     ],
 )
-def test_ram_string_size(text: bytes, expected: int) -> None:
+def test_linked_string_size(text: bytes, expected: int) -> None:
     """A literal stored only as the tail of a longer one, or dropped, takes no RAM."""
     rodata = b"MON\0OFF\0CLOSED\0\x00\x00\x80\x3fall\0"
     literals = {b"MON", b"OFF", b"ON", b"CLOSED", b"all", b"missing"}
-    assert _ram_string_size(text, rodata, literals) == expected
+    assert _linked_string_size(text, rodata, literals) == expected
 
 
-def test_ram_string_size_tail_after_other_data() -> None:
+def test_linked_string_size_tail_after_other_data() -> None:
     """A tail of a literal that follows binary data is still only a tail."""
     rodata = b"\x00\x00\x80\x3fMON\0"
-    assert _ram_string_size(b"MON", rodata, {b"MON", b"ON"}) == 4
-    assert _ram_string_size(b"ON", rodata, {b"MON", b"ON"}) == 0
+    assert _linked_string_size(b"MON", rodata, {b"MON", b"ON"}) == 4
+    assert _linked_string_size(b"ON", rodata, {b"MON", b"ON"}) == 0
 
 
+@pytest.mark.parametrize(
+    ("rodata_in_ram", "level"), [(True, "WARNING"), (False, "DEBUG")]
+)
 def test_string_literals_missing_rodata_warns(
-    obj_dir: Path, caplog: pytest.LogCaptureFixture
+    obj_dir: Path, caplog: pytest.LogCaptureFixture, rodata_in_ram: bool, level: str
 ) -> None:
-    """Without the ELF's .rodata dump the report says why strings are missing."""
+    """Without the ELF's .rodata dump the report says why; only ESP8266 loses RAM detail."""
     analyzer = _new_analyzer(obj_dir, {COVER_JSON})
-    with patch("esphome.analyze_memory.run_tool", return_value=completed("")):
+    analyzer.rodata_in_ram = rodata_in_ram
+    with (
+        caplog.at_level("DEBUG", logger="esphome.analyze_memory"),
+        patch("esphome.analyze_memory.run_tool", return_value=completed("")),
+    ):
         analyzer._attribute_string_literals(
             _sections(str(obj_dir / WEB_OBJ), str(obj_dir / LIGHT_OBJ)), obj_dir
         )
     assert analyzer._string_literals == []
-    assert "No .rodata dump" in caplog.text
+    (record,) = (r for r in caplog.records if "No .rodata dump" in r.getMessage())
+    assert record.levelname == level
 
 
 @pytest.fixture
@@ -131,6 +154,7 @@ def _new_analyzer(obj_dir: Path, kept: set[str]) -> MemoryAnalyzerCLI:
     analyzer = make_analyzer(cls=MemoryAnalyzerCLI)
     analyzer.elf_path = obj_dir.parent / "firmware.elf"
     analyzer.rodata_in_ram = True
+    analyzer._rodata_section_names = [".rodata"]
     analyzer.sections[".data"] = MemorySection(".data", total_size=1000)
     analyzer._elf_symbol_names = kept
     # Unnamed constants have their own tests
@@ -138,16 +162,24 @@ def _new_analyzer(obj_dir: Path, kept: set[str]) -> MemoryAnalyzerCLI:
     return analyzer
 
 
-def _analyze(obj_dir: Path, kept: set[str]) -> MemoryAnalyzerCLI:
+def _analyze(
+    obj_dir: Path, kept: set[str], in_flash: bool = False
+) -> MemoryAnalyzerCLI:
     analyzer = _new_analyzer(obj_dir, kept)
+    rodata_section = ".flash.rodata" if in_flash else ".rodata"
+    if in_flash:
+        analyzer.rodata_in_ram = False
+        analyzer._rodata_section_names = [rodata_section]
+        analyzer.sections[".rodata"] = MemorySection(".rodata", total_size=1000)
+    elf_rodata = hex_dump(rodata_section, ELF_RODATA_BYTES, 0x3FFE86B0)
     light = str(obj_dir / LIGHT_OBJ)
     sections = _sections(str(obj_dir / WEB_OBJ), light)
 
     def run_tool(cmd: list[str]) -> subprocess.CompletedProcess[str]:
         if "-SW" in cmd:
             return completed(sections)
-        if cmd[-1].endswith("firmware.elf"):
-            return completed(ELF_RODATA)
+        if cmd[-1].endswith(".elf"):
+            return completed(elf_rodata)
         if cmd[-1] == light:
             return completed(LIGHT_STRINGS)
         if "-rW" not in cmd:
@@ -172,6 +204,102 @@ def test_string_literals_attributed(obj_dir: Path) -> None:
     assert analyzer.components["[esphome]web_server"].data_size == 11
     assert analyzer.components["[esphome]light"].data_size == 4
     assert analyzer.sections[".data"].symbol_size == 15
+
+
+def test_string_literals_in_flash(obj_dir: Path) -> None:
+    """Where .rodata is flash (".flash.rodata" on ESP32) literals are charged to it."""
+    analyzer = _analyze(obj_dir, {COVER_JSON, MATCH_URL, DUMP_JSON}, in_flash=True)
+    assert analyzer.components["[esphome]web_server"].rodata_size == 11
+    assert analyzer.components["[esphome]light"].rodata_size == 4
+    assert analyzer.sections[".rodata"].symbol_size == 15
+    assert analyzer.sections[".data"].symbol_size == 0
+    assert "String Literals (.rodata)" in analyzer.generate_report()
+
+
+def test_idf_framework_strings_follow_their_users(tmp_path: Path) -> None:
+    """ESP-IDF framework literals go to the rows their users' code is in."""
+    obj = tmp_path / "lwip/CMakeFiles/__idf_lwip.dir/tcp.c.obj"
+    obj.parent.mkdir(parents=True)
+    obj.touch()
+    analyzer = _new_analyzer(tmp_path, {"tcp_input", "dhcp_recv"})
+    analyzer._symbol_components = {"tcp_input": "network_stack", "dhcp_recv": "dhcp"}
+    sections = {str(obj): {"9": (".rodata.str1.1", None)}}
+    with (
+        patch("esphome.analyze_memory._parse_string_sections", return_value=sections),
+        patch.object(
+            analyzer,
+            "_scan_object_strings",
+            return_value={b"OFF": {"tcp_input"}, b"all": {"dhcp_recv"}},
+        ),
+        patch("esphome.analyze_memory.run_tool", return_value=completed(ELF_RODATA)),
+    ):
+        analyzer._attribute_string_literals(
+            f"File: {obj}\n"
+            "     1: 00000000    40 FUNC    GLOBAL DEFAULT   12 tcp_input\n"
+            "     2: 00000000    40 FUNC    GLOBAL DEFAULT   13 dhcp_recv\n",
+            tmp_path,
+        )
+    assert {s.text: s.users for s in analyzer._string_literals} == {
+        "OFF": {"network_stack": {"tcp_input"}},
+        "all": {"dhcp": {"dhcp_recv"}},
+    }
+
+
+def test_idf_build_objects_found(tmp_path: Path) -> None:
+    """A native ESP-IDF build keeps its objects under esp-idf/ next to the ELF."""
+    obj = tmp_path / "esp-idf/src/CMakeFiles/__idf_src.dir/main.cpp.obj"
+    obj.parent.mkdir(parents=True)
+    obj.touch()
+    analyzer = make_analyzer()
+    analyzer.elf_path = tmp_path / "device.elf"
+    assert analyzer._rodata_objects() == (tmp_path / "esp-idf", [str(obj)])
+
+
+def test_riscv_label_references(obj_dir: Path) -> None:
+    """RISC-V code reaches a shared literal through a local label (.LC1)."""
+    obj = str(obj_dir / WEB_OBJ)
+    symtab = f"""\
+File: {obj}
+
+Section Headers:
+  [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
+  [ 9] .rodata.str1.4    PROGBITS        00000000 0000a4 000007 01 AMS  0   0  4
+
+Symbol table '.symtab' contains 2 entries:
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+   432: 00000000     0 NOTYPE  LOCAL  DEFAULT    9 .LC0
+   433: 00000003     0 NOTYPE  LOCAL  DEFAULT    9 .LC1
+"""
+    sections = _parse_string_sections(symtab)
+    labels = _parse_string_labels(symtab, sections)
+    assert labels == {
+        obj: {".LC0": (".rodata.str1.4", 0), ".LC1": (".rodata.str1.4", 3)}
+    }
+    relocations = """\
+Relocation section '.rela.text.scan' at offset 0x100 contains 2 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name + Addend
+00000008  0001b01a R_RISCV_HI20           00000003   .LC1 + 0
+00000016  0001b01b R_RISCV_LO12_I         00000003   .LC1 + 0
+
+"""
+    output = relocations + hex_dump(".rodata.str1.4", b"ON\0all\0")
+    analyzer = _new_analyzer(obj_dir, set())
+    with patch("esphome.analyze_memory.run_tool", return_value=completed(output)):
+        users = analyzer._scan_object_strings(obj, sections[obj], labels[obj])
+    assert users == {b"all": {"scan"}}
+
+
+def test_dropped_objects_not_read(obj_dir: Path) -> None:
+    """An object none of whose code or data was linked is not read at all."""
+    analyzer = _new_analyzer(obj_dir, {DUMP_JSON})
+    with (
+        patch.object(analyzer, "_scan_object_strings", return_value={}) as scan,
+        patch("esphome.analyze_memory.run_tool", return_value=completed(ELF_RODATA)),
+    ):
+        analyzer._attribute_string_literals(
+            _sections(str(obj_dir / WEB_OBJ), str(obj_dir / LIGHT_OBJ)), obj_dir
+        )
+    assert [call.args[0] for call in scan.call_args_list] == [str(obj_dir / LIGHT_OBJ)]
 
 
 def test_string_literals_skip_dropped_functions(obj_dir: Path) -> None:
@@ -210,6 +338,7 @@ def test_string_literals_shared_between_components(obj_dir: Path) -> None:
 def test_report_groups_by_component() -> None:
     """Strings are listed by component with the function that uses them."""
     analyzer = make_analyzer(cls=MemoryAnalyzerCLI)
+    analyzer.rodata_in_ram = True
     analyzer._demangle_cache = {
         "setup": "setup",
         COVER_JSON: "WebServer::cover_json_()",
@@ -294,6 +423,7 @@ def test_unnamed_table_and_its_strings_charged_once(tmp_path: Path) -> None:
     analyzer = make_analyzer(cls=MemoryAnalyzerCLI)
     analyzer.elf_path = tmp_path / "firmware.elf"
     analyzer.rodata_in_ram = True
+    analyzer._rodata_section_names = [".rodata"]
     analyzer.sections[".data"] = MemorySection(".data", total_size=1000)
     analyzer._elf_symbol_names = {"setup"}
     names = b"0.pool.ntp.org\0001.pool.ntp.org\0002.pool.ntp.org\0"
@@ -371,3 +501,51 @@ Relocation section '.rela.text._Z1bv' at offset 0x100 contains 1 entry:
     with patch("esphome.analyze_memory.run_tool", side_effect=run_tool):
         users = analyzer._scan_object_strings("a.o", {"7": (section, "_Z1av")})
     assert users == {b"ON": {"_Z1av"}, b"OFF": {"_Z1av", "_Z1bv"}}
+
+
+def test_readelf_batches_keep_every_object(obj_dir: Path) -> None:
+    """Objects are read in batches; a last batch of one still names its file."""
+    objects = sorted(str(p) for p in obj_dir.rglob("*.o"))
+    analyzer = _new_analyzer(obj_dir, set())
+    calls: list[list[str]] = []
+
+    def run_tool(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        batch = cmd[3:]
+        calls.append(batch)
+        if len(batch) == 1:
+            return completed("Section Headers:\n")
+        return completed("".join(f"File: {o}\n\nSection Headers:\n" for o in batch))
+
+    with (
+        patch("esphome.analyze_memory._READELF_BATCH", 2),
+        patch("esphome.analyze_memory.run_tool", side_effect=run_tool),
+        patch.object(analyzer, "_attribute_string_literals"),
+    ):
+        analyzer._analyze_object_rodata()
+    assert calls == [objects[:2], objects[2:]]
+    assert analyzer._rodata_scanned_objects == {Path(o).resolve() for o in objects}
+
+
+@pytest.mark.parametrize(
+    ("rodata_in_ram", "level", "skipped"),
+    [
+        (True, "WARNING", "constants in RAM and string literals are not listed"),
+        (False, "DEBUG", "string literals are not listed"),
+    ],
+)
+def test_missing_objects_message(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    rodata_in_ram: bool,
+    level: str,
+    skipped: str,
+) -> None:
+    """ESP8266 says the RAM constants are skipped too; elsewhere it is only DEBUG."""
+    analyzer = make_analyzer()
+    analyzer.elf_path = tmp_path / "firmware.elf"
+    analyzer.rodata_in_ram = rodata_in_ram
+    with caplog.at_level("DEBUG", logger="esphome.analyze_memory"):
+        analyzer._analyze_object_rodata()
+    (record,) = (r for r in caplog.records if "No object files" in r.getMessage())
+    assert record.levelname == level
+    assert record.getMessage().endswith(skipped)
