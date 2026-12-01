@@ -23,8 +23,8 @@ itself. A `mipi_rgb` panel without an SPI bus has no init sequence.
   Cutting a chip model down to one panel breaks offsets and rotation for every other panel
   ([example](https://github.com/esphome/esphome/pull/22525#pullrequestreview-6111539189)).
 - Define the chip instance first, named after the controller, then extend it per board. Width, height and similar
-  values are model defaults, not custom constructor arguments or C++; init bytes that encode the resolution are
-  computed from the configured size, so users can still override it.
+  values are model defaults, not custom constructor arguments or C++. A model whose init bytes encode the
+  resolution builds them in its Python from the configured size, so users can still override it.
 - Board models are named as printed on the board, with no filler suffixes (`-base`) and no second name for the
   same screen. Existing model names are not renamed: that breaks user configs.
 - A board model pre-configures the board's fixed pins and needs (`reset_pin`, `cs_pin`, expander pins,
