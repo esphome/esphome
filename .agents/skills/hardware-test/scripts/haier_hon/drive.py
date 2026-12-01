@@ -38,6 +38,13 @@ keys: dict[str, int] = {}
 names: dict[int, str] = {}
 
 
+def arg(name: str, default: str) -> str:
+    """Value of a --name=value option."""
+    return next(
+        (a.split("=", 1)[1] for a in sys.argv if a.startswith(f"--{name}=")), default
+    )
+
+
 def R(text: str) -> None:
     line = f"{sim.now():8.2f} {text}"
     print(line, flush=True)
@@ -101,9 +108,7 @@ def ac_bits() -> str:
 
 async def main() -> None:
     sim.first_alarm_unsolicited = FIRST_UNSOLICITED
-    for a in sys.argv:
-        if a.startswith("--boot-alarms="):
-            sim.set_alarm_codes([int(x) for x in a.split("=", 1)[1].split(",") if x])
+    sim.set_alarm_codes([int(x) for x in arg("boot-alarms", "").split(",") if x])
     sim.start()
     if "--reset" in sys.argv:
         sim.ser.rts = True
@@ -206,7 +211,7 @@ async def main() -> None:
             R(f"external {label}: DUT control frames in 15 s={frames_since(t)} | AC: {ac_bits()} | reported: {climate()}"
               f" | select={states.get('Vertical airflow')}")
     elif SCEN == "boot":
-        await asyncio.sleep(float(next((a.split("=")[1] for a in sys.argv if a.startswith("--hold=")), "5")))
+        await asyncio.sleep(float(arg("hold", "5")))
         R(f"boot: alarm_active={states.get('Alarm active')} text={states.get('Active alarms')} | {climate()}")
     elif SCEN == "diag":
         await asyncio.sleep(3)
@@ -250,7 +255,7 @@ async def main() -> None:
                 break
             sim.set_alarm_codes(codes)
             sim.send_alarm_unsolicited(label)
-            await asyncio.sleep(float(next((a.split("=")[1] for a in sys.argv if a.startswith("--alarm-gap=")), "3")))
+            await asyncio.sleep(float(arg("alarm-gap", "3")))
             R(f"alarm {label}: alarm_active={states.get('Alarm active')} text={states.get('Active alarms')}")
         if "--reset-case" in sys.argv:
             for label, codes in (("alarm 5 before reset", [5]),):
@@ -282,7 +287,7 @@ async def main() -> None:
                     await asyncio.sleep(5)
                     R(f"repeat same alarm {i}: text={states.get('Active alarms')!r}")
             R(f"after reconnect, no alarms: alarm_active={states.get('Alarm active')} text={states.get('Active alarms')!r}")
-            late = float(next((a.split("=")[1] for a in sys.argv if a.startswith("--late=")), "0"))
+            late = float(arg("late", "0"))
             if late:
                 await asyncio.sleep(late)
             sim.set_alarm_codes([12])
@@ -291,8 +296,8 @@ async def main() -> None:
             R(f"alarm 12 after reconnect: alarm_active={states.get('Alarm active')} text={states.get('Active alarms')!r}")
         # many updates for heap growth
         heap_lines_before = len(pathlib.Path(f"{OUT}-api.log").read_text(encoding="utf-8").splitlines())
-        gap = float(next((a.split("=")[1] for a in sys.argv if a.startswith("--churn-gap=")), "1.2"))
-        n = int(next((a.split("=")[1] for a in sys.argv if a.startswith("--churn-n=")), "200"))
+        gap = float(arg("churn-gap", "1.2"))
+        n = int(arg("churn-n", "200"))
         resets_before = sim.counts.get("version", 0)
         for i in range(n):
             sim.set_alarm_codes([i % 64, (i * 7) % 64] if i % 3 else [])

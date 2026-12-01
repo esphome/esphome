@@ -99,41 +99,13 @@ if "nobig" not in feat:
     compressor_frequency:
       name: Compressor frequency
 """
-if "alarmbin" in feat and "diag" not in feat:
-    y += """binary_sensor:
-  - platform: haier
-    haier_id: haier_ac
-    alarm_active:
-      name: Alarm active
-"""
+filt = "diag" in feat and "filt" in feat
+if "alarmbin" in feat or "diag" in feat:
+    y += "binary_sensor:\n  - platform: haier\n    haier_id: haier_ac\n    alarm_active:\n      name: Alarm active\n"
+    if filt:
+        y += "      filters:\n        - invert:\n        - delayed_on: 2s\n"
 if "diag" in feat:
-    y += (
-        """binary_sensor:
-  - platform: haier
-    haier_id: haier_ac
-    alarm_active:
-      name: Alarm active
-"""
-        + (
-            """      filters:
-        - invert:
-        - delayed_on: 2s
-"""
-            if "filt" in feat
-            else ""
-        )
-        + """text_sensor:
-  - platform: haier
-    haier_id: haier_ac
-    active_alarms_text:
-      name: Active alarms
-"""
-        + (
-            """      filters:
-        - throttle: 10s
-"""
-            if "filt" in feat
-            else ""
-        )
-    )
+    y += "text_sensor:\n  - platform: haier\n    haier_id: haier_ac\n    active_alarms_text:\n      name: Active alarms\n"
+    if filt:
+        y += "      filters:\n        - throttle: 10s\n"
 pathlib.Path(f"{name}.yaml").write_text(y, encoding="utf-8")
