@@ -19,7 +19,7 @@ def test_parameter_sensor_codegen(
     assert "vbus::VBusP2Sensor(polled_values, 1, true)" in code
     assert "vbus::VBusP2Sensor(polled_values, 2, false)" in code
     assert "vbus::DeltaSolCSPlusSensor()" in code
-    assert "MultiplyFilter" in code
+    assert "return x * 0.1f;" in code
 
 
 @pytest.mark.parametrize("value_id", [-1, 65536])
