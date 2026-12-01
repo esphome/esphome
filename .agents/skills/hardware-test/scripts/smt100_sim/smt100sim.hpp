@@ -35,9 +35,10 @@ inline uint32_t requests = 0, last_req_ms = 0;
 inline uint32_t samples = 0, samples_on = 0, enables = 0, total_enables = 0;
 inline bool was_on = false, was_warn = false, sampled = false;
 
-inline std::string answer(uint32_t n) {
-  char buf[48];
-  snprintf(buf, sizeof(buf), "%u,17.%02u,30.59,22.945,5.10\r\n", (unsigned) (10000 + n), (unsigned) (n % 100));
+// REST is the fields after counts and permittivity
+inline std::string answer(uint32_t n, const char *rest = "30.59,22.945,5.10") {
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%u,17.%02u,%s\r\n", (unsigned) (10000 + n), (unsigned) (n % 100), rest);
   return buf;
 }
 
@@ -52,7 +53,6 @@ inline void on_request() {
            (unsigned) samples, (unsigned) enables, (unsigned) total_enables);
   samples = samples_on = enables = 0;
   last_req_ms = now;
-  char buf[64];
   switch (mode) {
     case GOOD:
       push(now + ANSWER_MS, n, answer(n));
@@ -63,16 +63,13 @@ inline void on_request() {
       push(now + 1200, n, answer(n));
       break;
     case TEXT:
-      snprintf(buf, sizeof(buf), "%u,17.%02u,abc,22.945,5.10\r\n", (unsigned) (10000 + n), (unsigned) (n % 100));
-      push(now + ANSWER_MS, n, buf);
+      push(now + ANSWER_MS, n, answer(n, "abc,22.945,5.10"));
       break;
     case FOUR:
-      snprintf(buf, sizeof(buf), "%u,17.%02u,30.59,22.945\r\n", (unsigned) (10000 + n), (unsigned) (n % 100));
-      push(now + ANSWER_MS, n, buf);
+      push(now + ANSWER_MS, n, answer(n, "30.59,22.945"));
       break;
     case SIX:
-      snprintf(buf, sizeof(buf), "%u,17.%02u,30.59,22.945,5.10,1\r\n", (unsigned) (10000 + n), (unsigned) (n % 100));
-      push(now + ANSWER_MS, n, buf);
+      push(now + ANSWER_MS, n, answer(n, "30.59,22.945,5.10,1"));
       break;
     case CUT:  // the first 10 characters, no line end
       push(now + ANSWER_MS, n, answer(n).substr(0, 10));

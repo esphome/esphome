@@ -82,8 +82,8 @@ struct Ctx {
   esphome::sensor::Sensor *s[5][4] = {};  // angle, distance, speed, snr
 };
 inline Ctx ctx;
-inline uint32_t warns = 0, frame_lines = 0, rejected_lines = 0, other_warn = 0;
-inline uint32_t dist1_pubs = 0, count_pubs = 0, any_pubs = 0;
+inline uint32_t warns = 0, frame_lines = 0, other_warn = 0;
+inline uint32_t dist1_pubs = 0, count_pubs = 0;
 inline uint32_t pass = 0, fail = 0;
 
 inline void on_log(uint8_t level, const char *tag, const char *msg) {
@@ -92,14 +92,11 @@ inline void on_log(uint8_t level, const char *tag, const char *msg) {
       warns++;
     else if (strstr(msg, "Frame: ") != nullptr)
       frame_lines++;
-    else if (strstr(msg, "Rejected: ") != nullptr)
-      rejected_lines++;
   } else if (level <= ESPHOME_LOG_LEVEL_WARN && strcmp(tag, "ldsim") != 0) {
     other_warn++;
   }
 }
 inline void on_pub(int slot, int field) {
-  any_pubs++;
   if (slot == -1)
     count_pubs++;
   if (slot == 0 && field == 1)

@@ -50,9 +50,9 @@ for n in sorted(reqs):
     )
 
 soak = [n for n in reqs if n > 22 and n < last]
-good = sum(1 for n in soak if [p[1] for p in reqs[n]["pubs"]] == [str(10000 + n)])
-warns = sum(len(reqs[n]["warn"]) for n in soak)
 bad = [n for n in soak if [p[1] for p in reqs[n]["pubs"]] != [str(10000 + n)]]
+good = len(soak) - len(bad)
+warns = sum(len(reqs[n]["warn"]) for n in soak)
 dts = [reqs[n]["dt"] for n in soak]
 lat = [reqs[n]["pubs"][0][0] for n in soak if reqs[n]["pubs"]]
 en = [reqs[n]["loop"][2] for n in soak if "loop" in reqs[n]]
