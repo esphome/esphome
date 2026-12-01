@@ -1,7 +1,6 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
-from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.cpp_generator import MockObjClass
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@randybb"]
@@ -34,7 +33,14 @@ FIX_PUBLISHER = cg.HubFunction(
     [(GeolocationData.const_ref(), "data")],
     define="USE_GEOLOCATION_FIX_PUBLISHER",
 )
+# Children's dump_config lines under the platform's tag; add with a DATA_PUBLISHER item, whose define it uses
+DUMP_PUBLISHER = cg.HubFunction(
+    "dump",
+    cg.void,
+    [(cg.const_char_ptr, "log_tag")],
+)
 DATA = DATA_PUBLISHER.param("data")
+DUMP_TAG = DUMP_PUBLISHER.param("log_tag")
 FIX = FIX_PUBLISHER.param("data")
 
 
@@ -73,14 +79,11 @@ def geolocation_schema(class_: MockObjClass) -> cv.Schema:
     ).extend(cv.polling_component_schema("20s"))
 
 
-async def new_geolocation(config: ConfigType) -> MockObj:
-    """Create and register a geolocation platform."""
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+def request_options(config: ConfigType) -> None:
+    """Compile in what the platform's options turn on; call from its to_code."""
     if config[CONF_FIELD_AGE]:
         request_field_age()
     if config[CONF_MILLISECOND]:
         request_millisecond()
     if config[CONF_GEOID_SEPARATION]:
         request_geoid_separation()
-    return var

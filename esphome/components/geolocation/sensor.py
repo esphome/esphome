@@ -17,7 +17,14 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_GEOLOCATION_ID, DATA, DATA_PUBLISHER, GEOLOCATION_CHILD_SCHEMA
+from . import (
+    CONF_GEOLOCATION_ID,
+    DATA,
+    DATA_PUBLISHER,
+    DUMP_PUBLISHER,
+    DUMP_TAG,
+    GEOLOCATION_CHILD_SCHEMA,
+)
 
 CONF_HDOP = "hdop"
 
@@ -93,3 +100,10 @@ async def to_code(config: ConfigType) -> None:
         f"{DATA}.has(geolocation::GEOLOCATION_FIELD_{field}) ? {DATA}.{member} : NAN"
     )
     DATA_PUBLISHER.add(parent, parent_ref(var).publish_state(value))
+    label = "HDOP" if config[CONF_TYPE] == CONF_HDOP else config[CONF_TYPE].title()
+    DUMP_PUBLISHER.add(
+        parent,
+        cg.RawExpression(
+            f'sensor::log_sensor({DUMP_TAG}, "  ", LOG_STR_LITERAL("{label}"), {parent_ref(var)})'
+        ),
+    )

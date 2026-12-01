@@ -2,7 +2,7 @@ from esphome.components import uart
 from esphome.components.geolocation import (
     GeolocationComponent,
     geolocation_schema,
-    new_geolocation,
+    request_options,
 )
 from esphome.types import ConfigType
 
@@ -17,5 +17,5 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema("nmea", require_rx=Tru
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await new_geolocation(config)
-    await uart.register_uart_device(var, config)
+    await uart.new_uart_component(config)
+    request_options(config)

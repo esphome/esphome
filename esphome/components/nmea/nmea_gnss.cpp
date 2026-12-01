@@ -10,6 +10,7 @@ ESPHOME_LOG_TAG(TAG, "nmea");
 void NMEAGNSS::dump_config() {
   ESP_LOGCONFIG(TAG, "NMEA:");
   LOG_UPDATE_INTERVAL(this);
+  this->dump_children_(TAG);
 }
 
 void NMEAGNSS::loop() {

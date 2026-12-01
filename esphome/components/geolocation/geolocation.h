@@ -125,12 +125,21 @@ class GeolocationComponent : public PollingComponent {
 
 #ifdef USE_GEOLOCATION_DATA_PUBLISHER
   HUB_PUBLISHER(data, const GeolocationData &)
+  HUB_PUBLISHER(dump, const char *)
 #endif
 #ifdef USE_GEOLOCATION_FIX_PUBLISHER
   HUB_PUBLISHER(fix, const GeolocationData &)
 #endif
 
  protected:
+  /// The sensors' lines, for the platform's dump_config()
+  void dump_children_(const char *tag) {
+#ifdef USE_GEOLOCATION_DATA_PUBLISHER
+    if (this->dump_publisher_ != nullptr)
+      this->dump_publisher_(tag);
+#endif
+  }
+
   void publish_fix_() {
 #ifdef USE_GEOLOCATION_FIELD_AGE
     const uint64_t now = millis_64();
