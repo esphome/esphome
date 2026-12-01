@@ -168,10 +168,6 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
         this->queue_command_(MediaPlayerControlCommand::PLAYLIST_ADVANCE, pipeline);
       }
     }
-  } else if (state == media_source::MediaSourceState::ERROR) {
-    // Logged here, on the transition, because the source stays in ERROR until the next play or stop
-    ESP_LOGE(TAG, "%s source error",
-             pipeline == ANNOUNCEMENT_PIPELINE ? LOG_STR_LITERAL("Announcement") : LOG_STR_LITERAL("Media"));
   } else if (state == media_source::MediaSourceState::PLAYING) {
     // Source started playing - make it the active source if no one else is active
     if (ps.active_source == nullptr) {
@@ -182,6 +178,16 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
       if (ps.pending_source == source) {
         ps.pending_source = nullptr;
       }
+    }
+  } else if (state == media_source::MediaSourceState::ERROR) {
+    // Logged here, on the transition, because the source stays in ERROR until the next play or stop
+    ESP_LOGE(TAG, "%s source error",
+             pipeline == ANNOUNCEMENT_PIPELINE ? LOG_STR_LITERAL("Announcement") : LOG_STR_LITERAL("Media"));
+    // A source that fails before reaching PLAYING never becomes the active source, so its IDLE never advances the
+    // playlist and every item enqueued after it would wait behind it. Advance past it now, unless it is being stopped.
+    // It stays pending so a stop still reaches it; its later IDLE advances nothing because it was never active.
+    if (ps.pending_source == source && ps.active_source != source && ps.stopping_source != source) {
+      this->queue_command_(MediaPlayerControlCommand::PLAYLIST_ADVANCE, pipeline);
     }
   }
 }
