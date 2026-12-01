@@ -5,6 +5,8 @@
 #include <numbers>
 #include <string>
 
+#include "rtttl_with_speaker.h"
+
 #include "esphome/components/rtttl/rtttl.h"
 
 namespace esphome::rtttl::testing {
