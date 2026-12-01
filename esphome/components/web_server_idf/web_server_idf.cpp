@@ -387,7 +387,8 @@ esp_err_t AsyncWebServer::request_post_handler(httpd_req_t *r) {
   if (!request_has_header(r, "Content-Length")) {
     ESP_LOGW(TAG, "Content length is required for post: %s", r->uri);
     httpd_resp_send_err(r, HTTPD_411_LENGTH_REQUIRED, nullptr);
-    return ESP_OK;
+    // Close the session; an unread chunked body would otherwise be parsed as the next request
+    return ESP_FAIL;
   }
 
   if (content_type.has_value()) {

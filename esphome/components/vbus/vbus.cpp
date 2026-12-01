@@ -61,13 +61,13 @@ static bool checksum(const uint8_t *data, int start, int count) {
 
 void VBus::loop() {
   const uint32_t now = App.get_loop_component_start_time();
+  // A delayed loop can still complete a partial frame with data waiting in the UART RX buffer.
   const size_t available = this->available();
 #ifdef USE_VBUS_TX
   if (this->transmitter_ != nullptr)
     this->transmitter_->observe_rx(available);
 #endif
   if (available == 0) {
-    // Preserve queued bytes even if a delayed loop would otherwise exceed the timeout.
     if (this->state_ != 0 && now - this->last_rx_ms_ >= VBUS_RX_IDLE_TIMEOUT_MS) {
       this->state_ = 0;
       this->buffer_.clear();
@@ -120,12 +120,12 @@ void VBus::loop() {
         septet_spread(this->buffer_.data(), 7, 6, this->buffer_[13]);
         uint16_t id = encode_value_le<uint16_t>(this->buffer_.data() + 7);
         uint32_t value = encode_uint32(this->buffer_[12], this->buffer_[11], this->buffer_[10], this->buffer_[9]);
+        ESP_LOGV(TAG, "P2 C%04x %04x->%04x: %04x %04" PRIx32 " (%" PRIu32 ")", this->command_, this->source_,
+                 this->dest_, id, value, value);
 #ifdef USE_VBUS_TX
         if (this->transmitter_ != nullptr)
           this->transmitter_->on_datagram(this->command_, this->source_, this->dest_, id, value);
 #endif
-        ESP_LOGV(TAG, "P2 C%04x %04x->%04x: %04x %04" PRIx32 " (%" PRIu32 ")", this->command_, this->source_,
-                 this->dest_, id, value, value);
 #ifdef USE_VBUS_DATAGRAM
         this->datagram_callback_.call(this->command_, this->source_, this->dest_, id, value);
 #endif
