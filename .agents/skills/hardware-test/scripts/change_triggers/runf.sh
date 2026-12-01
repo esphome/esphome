@@ -1,0 +1,26 @@
+#!/bin/bash
+# runf.sh NAME PORT [SOAK_S]: upload NAME.yaml from TREE, capture the serial log, then the prime run and restart, the
+# main run and restart, and a seeded random soak (default 900 s). Compare builds with norm.sh, soaks with soakana.py.
+# Set RESET=1 for boards whose USB bridge resets the chip (ESP8266) so the capture starts from a reset.
+# env: TREE, PY, PIO_CORE
+D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
+N=${1:?name}; P=${2:?port}; SOAK=${3:-900}
+T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}
+cd "$D" || exit 1
+TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 1
+R=(); [ "${RESET:-0}" = 1 ] && R=(--reset)
+$PY "$S/serial_capture.py" "$P" $((SOAK + 600)) "$N-cap.txt" "${R[@]}" > "$N-cap.err" 2>&1 &
+CAP=$!
+boots() { grep -a -c BOOTDONE "$N-cap.txt" 2>/dev/null || echo 0; }
+waitboot() { for _ in $(seq 90); do [ "$(boots)" -ge "$1" ] && return 0; sleep 1; done; echo "no boot $1"; return 1; }
+waitboot 1
+IP=$("$S/resolve.sh" "$N") || { echo "no address"; kill $CAP; exit 1; }
+sleep 3
+$PY drive.py "$IP" "$N-prime" prime > "$N-prime.out" 2>&1 || echo "prime failed"
+waitboot 2; sleep 6
+$PY drive.py "$IP" "$N-main" main > "$N-main.out" 2>&1 || echo "main failed"
+waitboot 3; sleep 8
+$PY drive.py "$IP" "$N-soak" soak "$SOAK" > "$N-soak.out" 2>&1 || echo "soak failed"
+sleep 3
+kill $CAP 2>/dev/null; wait $CAP 2>/dev/null
+echo "done $N"

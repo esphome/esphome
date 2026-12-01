@@ -32,6 +32,10 @@ canopen/*-a.txt
 canopen/*-b.txt
 canopen/*-events.txt
 cc1101_long/*.log
+change_triggers/*.err
+change_triggers/*.json
+change_triggers/*.out
+change_triggers/*.txt
 climate_ir_loop/*-*.txt
 climate_ir_loop/*-frames.json
 climate_ir_loop/whirlpool/w??base.yaml
