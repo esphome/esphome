@@ -61,7 +61,6 @@ static constexpr uint16_t WLP_HEADER_SPACE = 1375;
 static constexpr uint16_t WLP_BIT_MARK = 560;
 static constexpr remote_base::BitTimings WLP_BIT_TIMINGS{
     .bit_mark = WLP_BIT_MARK, .one_space = 1045, .zero_space = 310};
-static constexpr uint32_t WLP_GAP = WLP_HEADER_SPACE;
 static constexpr uint32_t WLP_FRAME_TIMINGS = 2 + WLP_STATE_LENGTH * 16 + 2;
 
 static constexpr uint8_t WLP_HDR_0 = 0x57;  // 'W'
@@ -89,6 +88,7 @@ static constexpr uint8_t WLP_FAN_AUTO = 0x00;
 static constexpr uint8_t WLP_FAN_LOW = 0x02;
 static constexpr uint8_t WLP_FAN_MED = 0x03;
 static constexpr uint8_t WLP_FAN_HIGH = 0x05;
+static constexpr uint8_t WLP_FAN_MASK = 0x07;  // byte 8
 
 // Header, 21 bytes of 8 bits, two dividers and the footer mark
 static constexpr uint32_t WHIRLPOOL_FRAME_TIMINGS = 2 + WHIRLPOOL_STATE_LENGTH * 16 + 2 * 2 + 1;
@@ -462,7 +462,7 @@ void WhirlpoolClimate::transmit_wlp_() {
   data->space(WLP_HEADER_SPACE);
   data->item_bytes<WLP_BIT_TIMINGS>(remote_state, WLP_STATE_LENGTH);
   data->mark(WLP_BIT_MARK);
-  data->space(WLP_GAP);
+  data->space(WLP_HEADER_SPACE);  // the gap after the frame is as long as the header space
   transmit.perform();
 #endif
 }
@@ -498,17 +498,18 @@ bool WhirlpoolClimate::receive_wlp_(remote_base::RemoteReceiveData &data) {
   if ((remote_state[5] & WLP_POWER_MASK) == 0) {
     this->mode = climate::CLIMATE_MODE_OFF;
   } else {
-    this->mode = from_ir_code(WLP_MODES, static_cast<uint8_t>(remote_state[6] & 0x0F), this->mode);
+    this->mode = from_ir_code(WLP_MODES, low_nibble(remote_state[6]), this->mode);
   }
 
-  int temp = WLP_TEMP_OFFSET - (remote_state[7] & 0x0F);
+  int temp = WLP_TEMP_OFFSET - low_nibble(remote_state[7]);
   this->target_temperature =
       clamp(temp, static_cast<int>(this->temperature_min_()), static_cast<int>(this->temperature_max_()));
 
   if ((remote_state[4] & WLP_SILENT_MASK) != 0) {
     this->fan_mode = climate::CLIMATE_FAN_QUIET;
   } else {
-    this->fan_mode = from_ir_code(WLP_FANS, static_cast<uint8_t>(remote_state[8] & 0x07), climate::CLIMATE_FAN_AUTO);
+    this->fan_mode =
+        from_ir_code(WLP_FANS, static_cast<uint8_t>(remote_state[8] & WLP_FAN_MASK), climate::CLIMATE_FAN_AUTO);
   }
 
   if ((remote_state[5] & WLP_TURBO_B5_MASK) || (remote_state[8] & WLP_TURBO_B8_MASK)) {

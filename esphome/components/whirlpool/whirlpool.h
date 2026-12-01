@@ -41,13 +41,11 @@ class WhirlpoolClimate final : public climate_ir::ClimateIR {
     this->model_ = model;
     this->minimum_temperature_ = temperature_min_();
     this->maximum_temperature_ = temperature_max_();
-#ifdef USE_WHIRLPOOL_WLP
-    if (model == MODEL_WLP) {
+    if (this->is_wlp_()) {
       this->fan_modes_.insert(climate::CLIMATE_FAN_QUIET);
       this->presets_ = {climate::CLIMATE_PRESET_NONE, climate::CLIMATE_PRESET_ECO, climate::CLIMATE_PRESET_BOOST,
                         climate::CLIMATE_PRESET_SLEEP};
     }
-#endif
   }
 
   // used to track when to send the power toggle command
