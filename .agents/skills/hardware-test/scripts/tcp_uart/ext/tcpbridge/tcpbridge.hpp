@@ -80,14 +80,8 @@ class TcpBridge : public Component {
   void setup() override {
     this->hf_.start();
     // Self test of the wire: one byte from dev to resp and back.
-    while (this->resp_->available()) {
-      uint8_t b;
-      this->resp_->read_byte(&b);
-    }
-    while (this->dev_->available()) {
-      uint8_t b;
-      this->dev_->read_byte(&b);
-    }
+    drain_(this->resp_);
+    drain_(this->dev_);
     this->dev_->write_byte(0xA5);
     this->resp_->write_byte(0x5A);
     uint32_t t0 = millis();
@@ -135,6 +129,13 @@ class TcpBridge : public Component {
   }
 
  protected:
+  static uint32_t drain_(uart::UARTComponent *u) {
+    uint32_t n = 0;
+    uint8_t b;
+    while (u->available() && u->read_byte(&b))
+      n++;
+    return n;
+  }
   static uint32_t free_heap_() {
     return RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_INTERNAL).get_free_heap_size();
   }
@@ -160,10 +161,7 @@ class TcpBridge : public Component {
     if (this->state_ == 0) {
       uint8_t b;
       // A reply that came after its timeout must not reach the next request
-      while (this->dev_->available()) {
-        this->dev_->read_byte(&b);
-        this->stale_++;
-      }
+      this->stale_ += drain_(this->dev_);
       while (this->tcp_->available()) {
         if (this->rq_len_ > 0 && turn_() != this->rq_turn_) {
           this->pdrop_++;
@@ -245,7 +243,7 @@ class TcpBridge : public Component {
     }
     if (this->state_ == 3 && now - this->t0_ >= 10000) {
       uint8_t r[6] = {'c', this->rq_[1], this->rq_[2], this->rq_[3], 3, 0};
-      r[5] = r[0] ^ r[1] ^ r[2] ^ r[3] ^ r[4];
+      r[5] = xor_bytes(r, 5);
       if (turn_() != this->rq_turn_) {
         this->stale_ += sizeof(r);
       } else {
@@ -315,7 +313,7 @@ class TcpBridge : public Component {
     }
 #endif
     uint8_t r[6] = {'c', this->rq_[1], this->rq_[2], this->rq_[3], res, 0};
-    r[5] = r[0] ^ r[1] ^ r[2] ^ r[3] ^ r[4];
+    r[5] = xor_bytes(r, 5);
     this->tcp_->write_array(r, 6);
     this->last_release_ = now;
     this->last_turn_ = this->rq_turn_;
@@ -359,7 +357,7 @@ class TcpBridge : public Component {
       if (this->rl_ < 6)
         continue;
       this->rl_ = 0;
-      if ((this->rb_[0] ^ this->rb_[1] ^ this->rb_[2] ^ this->rb_[3] ^ this->rb_[4]) != this->rb_[5]) {
+      if (xor_bytes(this->rb_, 5) != this->rb_[5]) {
         this->rbad_++;
         continue;
       }
@@ -377,7 +375,7 @@ class TcpBridge : public Component {
     }
     if (this->pactive_ && (int32_t) (now - this->pnext_) >= 0) {
       uint8_t r[6] = {'A', this->pid_, this->psh_, this->psl_, this->pk_, 0};
-      r[5] = r[0] ^ r[1] ^ r[2] ^ r[3] ^ r[4];
+      r[5] = xor_bytes(r, 5);
       this->resp_->write_array(r, 6);
       if (++this->pk_ > this->pn_)
         this->pactive_ = false;
