@@ -168,6 +168,10 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
         this->queue_command_(MediaPlayerControlCommand::PLAYLIST_ADVANCE, pipeline);
       }
     }
+  } else if (state == media_source::MediaSourceState::ERROR) {
+    // Logged here, on the transition, because the source stays in ERROR until the next play or stop
+    ESP_LOGE(TAG, "%s source error",
+             pipeline == ANNOUNCEMENT_PIPELINE ? LOG_STR_LITERAL("Announcement") : LOG_STR_LITERAL("Media"));
   } else if (state == media_source::MediaSourceState::PLAYING) {
     // Source started playing - make it the active source if no one else is active
     if (ps.active_source == nullptr) {
@@ -237,8 +241,6 @@ media_player::MediaPlayerState SpeakerSourceMediaPlayer::get_source_state_(
       case media_source::MediaSourceState::PAUSED:
         return media_player::MEDIA_PLAYER_STATE_PAUSED;
       case media_source::MediaSourceState::ERROR:
-        ESP_LOGE(TAG, "Media source error");
-        return media_player::MEDIA_PLAYER_STATE_IDLE;
       case media_source::MediaSourceState::IDLE:
       default:
         return media_player::MEDIA_PLAYER_STATE_IDLE;
@@ -280,7 +282,6 @@ void SpeakerSourceMediaPlayer::loop() {
           this->state = media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
           break;
         case media_source::MediaSourceState::ERROR:
-          ESP_LOGE(TAG, "Announcement source error");
           // Fall through to media pipeline state
           this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
           break;
