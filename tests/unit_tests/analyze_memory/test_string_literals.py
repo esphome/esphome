@@ -65,7 +65,8 @@ WEB_REFERRERS = hex_dump(f".text.{MATCH_URL}", bytes(4) + (3).to_bytes(4, "littl
 LIGHT_STRINGS = hex_dump(f".rodata.{DUMP_JSON}.str1.1", b"ON\0OFF\0")
 
 # Linked .rodata: "OPEN" and "ON" were dropped
-ELF_RODATA = hex_dump(".rodata", b"OFF\0CLOSED\0all\0", 0x3FFE86B0)
+ELF_RODATA_BYTES = b"OFF\0CLOSED\0all\0"
+ELF_RODATA = hex_dump(".rodata", ELF_RODATA_BYTES, 0x3FFE86B0)
 
 
 def test_parse_string_sections() -> None:
@@ -131,6 +132,7 @@ def _new_analyzer(obj_dir: Path, kept: set[str]) -> MemoryAnalyzerCLI:
     analyzer = make_analyzer(cls=MemoryAnalyzerCLI)
     analyzer.elf_path = obj_dir.parent / "firmware.elf"
     analyzer.rodata_in_ram = True
+    analyzer._rodata_section_names = [".rodata"]
     analyzer.sections[".data"] = MemorySection(".data", total_size=1000)
     analyzer._elf_symbol_names = kept
     # Unnamed constants have their own tests
@@ -138,16 +140,24 @@ def _new_analyzer(obj_dir: Path, kept: set[str]) -> MemoryAnalyzerCLI:
     return analyzer
 
 
-def _analyze(obj_dir: Path, kept: set[str]) -> MemoryAnalyzerCLI:
+def _analyze(
+    obj_dir: Path, kept: set[str], rodata_section: str = ".rodata"
+) -> MemoryAnalyzerCLI:
+    """Run the .rodata pass; any section name but ".rodata" means it is in flash."""
     analyzer = _new_analyzer(obj_dir, kept)
+    if rodata_section != ".rodata":
+        analyzer.rodata_in_ram = False
+        analyzer._rodata_section_names = [rodata_section]
+        analyzer.sections[".rodata"] = MemorySection(".rodata", total_size=1000)
+    elf_rodata = hex_dump(rodata_section, ELF_RODATA_BYTES, 0x3FFE86B0)
     light = str(obj_dir / LIGHT_OBJ)
     sections = _sections(str(obj_dir / WEB_OBJ), light)
 
     def run_tool(cmd: list[str]) -> subprocess.CompletedProcess[str]:
         if "-SW" in cmd:
             return completed(sections)
-        if cmd[-1].endswith("firmware.elf"):
-            return completed(ELF_RODATA)
+        if cmd[-1].endswith(".elf"):
+            return completed(elf_rodata)
         if cmd[-1] == light:
             return completed(LIGHT_STRINGS)
         if "-rW" not in cmd:
@@ -172,6 +182,52 @@ def test_string_literals_attributed(obj_dir: Path) -> None:
     assert analyzer.components["[esphome]web_server"].data_size == 11
     assert analyzer.components["[esphome]light"].data_size == 4
     assert analyzer.sections[".data"].symbol_size == 15
+
+
+def test_string_literals_in_flash(obj_dir: Path) -> None:
+    """Where .rodata is flash (".flash.rodata" on ESP32) literals are charged to it."""
+    analyzer = _analyze(
+        obj_dir, {COVER_JSON, MATCH_URL, DUMP_JSON}, rodata_section=".flash.rodata"
+    )
+    assert analyzer.components["[esphome]web_server"].rodata_size == 11
+    assert analyzer.components["[esphome]light"].rodata_size == 4
+    assert analyzer.sections[".rodata"].symbol_size == 15
+    assert analyzer.sections[".data"].symbol_size == 0
+    assert "String Literals in Flash (.rodata)" in analyzer.generate_report()
+
+
+def test_idf_framework_strings_follow_their_users(tmp_path: Path) -> None:
+    """ESP-IDF framework literals go to the rows their users' code is in."""
+    obj = tmp_path / "lwip/CMakeFiles/__idf_lwip.dir/tcp.c.obj"
+    obj.parent.mkdir(parents=True)
+    obj.touch()
+    analyzer = _new_analyzer(tmp_path, {"tcp_input", "dhcp_recv"})
+    analyzer._symbol_components = {"tcp_input": "network_stack", "dhcp_recv": "dhcp"}
+    sections = {str(obj): {"9": (".rodata.str1.1", None)}}
+    with (
+        patch("esphome.analyze_memory._parse_string_sections", return_value=sections),
+        patch.object(
+            analyzer,
+            "_scan_object_strings",
+            return_value={b"OFF": {"tcp_input"}, b"all": {"dhcp_recv"}},
+        ),
+        patch("esphome.analyze_memory.run_tool", return_value=completed(ELF_RODATA)),
+    ):
+        analyzer._attribute_string_literals("", tmp_path)
+    assert {s.text: s.users for s in analyzer._string_literals} == {
+        "OFF": {"network_stack": {"tcp_input"}},
+        "all": {"dhcp": {"dhcp_recv"}},
+    }
+
+
+def test_idf_build_objects_found(tmp_path: Path) -> None:
+    """A native ESP-IDF build keeps its objects under esp-idf/ next to the ELF."""
+    obj = tmp_path / "esp-idf/src/CMakeFiles/__idf_src.dir/main.cpp.obj"
+    obj.parent.mkdir(parents=True)
+    obj.touch()
+    analyzer = make_analyzer()
+    analyzer.elf_path = tmp_path / "device.elf"
+    assert analyzer._rodata_objects() == (tmp_path / "esp-idf", [str(obj)])
 
 
 def test_string_literals_skip_dropped_functions(obj_dir: Path) -> None:
@@ -210,6 +266,7 @@ def test_string_literals_shared_between_components(obj_dir: Path) -> None:
 def test_report_groups_by_component() -> None:
     """Strings are listed by component with the function that uses them."""
     analyzer = make_analyzer(cls=MemoryAnalyzerCLI)
+    analyzer.rodata_in_ram = True
     analyzer._demangle_cache = {
         "setup": "setup",
         COVER_JSON: "WebServer::cover_json_()",
@@ -294,6 +351,7 @@ def test_unnamed_table_and_its_strings_charged_once(tmp_path: Path) -> None:
     analyzer = make_analyzer(cls=MemoryAnalyzerCLI)
     analyzer.elf_path = tmp_path / "firmware.elf"
     analyzer.rodata_in_ram = True
+    analyzer._rodata_section_names = [".rodata"]
     analyzer.sections[".data"] = MemorySection(".data", total_size=1000)
     analyzer._elf_symbol_names = {"setup"}
     names = b"0.pool.ntp.org\0001.pool.ntp.org\0002.pool.ntp.org\0"

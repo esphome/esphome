@@ -241,13 +241,14 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
         lines.append("")
 
     def _add_string_literals_analysis(self, lines: list[str]) -> None:
-        """Add the string literals in RAM (ESP8266 .rodata) section, by component."""
-        self._add_section_header(lines, "String Literals in RAM (.rodata)")
+        """Add the string literals in .rodata section, by component."""
+        where = "RAM" if self.rodata_in_ram else "Flash"
+        self._add_section_header(lines, f"String Literals in {where} (.rodata)")
         total_size = sum(s.size for s in self._string_literals)
-        lines.append(
-            f"Total: {len(self._string_literals)} string(s), {total_size:,} B. "
-            "LOG_STR, ESPHOME_F or a PROGMEM table keeps a literal in flash."
-        )
+        total = f"Total: {len(self._string_literals)} string(s), {total_size:,} B."
+        if self.rodata_in_ram:
+            total += " LOG_STR, ESPHOME_F or a PROGMEM table keeps a literal in flash."
+        lines.append(total)
         lines.append(
             "Only literals whose user is known are counted; one used by several components is "
             "listed under each and charged to none."
@@ -480,9 +481,7 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
         if unattributed_flash := unattributed_text + unattributed_rodata:
             parts = [f".text: {unattributed_text:,} B"]
             if unattributed_rodata:
-                parts.append(
-                    f".rodata: {unattributed_rodata:,} B, mostly string literals"
-                )
+                parts.append(f".rodata: {unattributed_rodata:,} B")
             lines.append("")
             lines.append(
                 f"Unattributed flash: {unattributed_flash:,} B ({' | '.join(parts)})"

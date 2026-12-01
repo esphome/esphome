@@ -22,7 +22,7 @@ def test_unattributed_flash_counts_text_and_rodata() -> None:
     analyzer = _analyzer(rodata_in_ram=False)
     assert analyzer.get_unattributed_flash() == (100, 300)
     assert (
-        "Unattributed flash: 400 B (.text: 100 B | .rodata: 300 B, mostly string literals)"
+        "Unattributed flash: 400 B (.text: 100 B | .rodata: 300 B)"
         in analyzer.generate_report()
     )
 

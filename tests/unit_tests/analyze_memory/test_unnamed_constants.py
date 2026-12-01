@@ -173,6 +173,8 @@ def test_parse_sections_esp8266_counts_rodata_as_data() -> None:
     analyzer = _parse_sections(".irom0.text")
     assert analyzer.rodata_in_ram
     assert ".rodata" not in analyzer.sections
+    # Its literals are still dumped from the ELF's .rodata
+    assert analyzer._rodata_section_names == [".rodata"]
     assert analyzer.sections[".data"].total_size == 0x668 + 0xB90
 
 
@@ -220,12 +222,11 @@ def test_unnamed_constants_skip_garbage_collected(obj_dir: Path) -> None:
 
 
 def test_unnamed_constants_skipped_when_rodata_in_flash(obj_dir: Path) -> None:
-    """Other platforms keep .rodata in flash, so there is nothing to scan."""
+    """Other platforms keep .rodata in flash; only string literals are scanned there."""
     analyzer, run_tool = _esp8266_analyzer(obj_dir, {SETUP, MATCH_URL})
     analyzer.rodata_in_ram = False
-    with patch("esphome.analyze_memory.run_tool", side_effect=run_tool) as mock:
+    with patch("esphome.analyze_memory.run_tool", side_effect=run_tool):
         analyzer._analyze_object_rodata()
-    mock.assert_not_called()
     assert analyzer._unnamed_constants == []
 
 
