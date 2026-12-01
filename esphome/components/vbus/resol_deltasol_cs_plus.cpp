@@ -304,10 +304,6 @@ bool ResolDeltaSolCSPlus::start_scan_(bool partial) {
   this->planned_.reset();
   this->received_.reset();
   this->working_values_.fill(0);
-#ifdef USE_VBUS_CS_PLUS_ADAPTIVE
-  if (this->partial_scan_)
-    this->working_values_ = this->snapshot_;
-#endif
   this->plan_count_ = this->position_ = 0;
   this->request_count_ = this->received_count_ = this->group_count_ = this->release_count_ = 0;
   this->elapsed_ms_ = 0;
