@@ -266,7 +266,8 @@ SX1231Error SX1231::start_transmit_(const uint8_t *data, size_t len) {
   // Drop any part of a packet that was still arriving
   this->write_register_(REG_IRQ_FLAGS2, FIFO_OVERRUN);
   if (this->applied_.payload_length == 0) {
-    this->write_register_(REG_FIFO, len);
+    const uint8_t length = len;
+    this->write_fifo_(&length, 1);
   }
   this->write_fifo_(data, len);
   if (!this->set_mode_(MODE_TX)) {
