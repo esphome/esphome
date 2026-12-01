@@ -19,10 +19,9 @@ void VBusSettingNumber::on_setting_snapshot() {
     return;
   float minimum, maximum, step;
   const bool available = this->controller_->setting_range(this->index_, minimum, maximum, step);
-  if (available) {
-    if (this->traits.get_min_value() != minimum || this->traits.get_max_value() != maximum ||
-        this->traits.get_step() != step)
-      this->controller_->note_metadata_change();
+  if (available && (this->traits.get_min_value() != minimum || this->traits.get_max_value() != maximum ||
+                    this->traits.get_step() != step)) {
+    this->controller_->note_metadata_change();
     this->traits.set_min_value(minimum);
     this->traits.set_max_value(maximum);
     this->traits.set_step(step);
