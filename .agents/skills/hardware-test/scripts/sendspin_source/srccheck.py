@@ -6,6 +6,7 @@ Always: duration, per-channel RMS (dBFS), dominant frequency of channel 0.
 """
 
 import math
+import os
 import sys
 import wave
 
@@ -66,7 +67,7 @@ if "--pattern" in sys.argv and ch == 2 and sw == 2:
             "first_breaks="
             + ",".join(
                 f"{g / sr:.3f}s:+{int(d[g]) - 1}"
-                for g in gaps[: int(__import__("os").environ.get("NB", "8"))]
+                for g in gaps[: int(os.environ.get("NB", "8"))]
             )
         )
 print(" ".join(out))
