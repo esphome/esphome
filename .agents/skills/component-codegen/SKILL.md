@@ -298,7 +298,6 @@ class MyComponentData:
     items: list[str] = field(default_factory=list)
 
 
-# Creates the entry on first use
 _get_data = core_data_accessor(DOMAIN, MyComponentData)
 
 

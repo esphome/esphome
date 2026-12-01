@@ -1112,10 +1112,9 @@ def test_core_data_accessor_creates_entry_once() -> None:
 
     assert "test_domain" not in core.CORE.data
     first = get()
-    first.append(1)
 
     assert get() is first
-    assert core.CORE.data["test_domain"] == [1]
+    assert core.CORE.data["test_domain"] is first
 
 
 def test_core_data_accessor_keeps_existing_entry() -> None:
