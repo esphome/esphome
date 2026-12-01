@@ -6,7 +6,9 @@ from tests.testing_helpers import get_define_value
 
 
 def _global_lines() -> list[str]:
-    return [line for line in CORE.cpp_global_section.splitlines() if "_LIST" in line]
+    return [
+        line for line in CORE.cpp_global_section.splitlines() if "_LIST PROGMEM" in line
+    ]
 
 
 def _new_sensor(name: str) -> cg.MockObj:
