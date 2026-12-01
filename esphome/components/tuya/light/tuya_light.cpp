@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "esphome/core/log.h"
 #include "tuya_light.h"
 #include "esphome/core/helpers.h"
@@ -32,8 +34,20 @@ void TuyaLight::setup() {
         return;
       }
 
+      // Ignore the MCU echoing a value we wrote: our state already accounts for it, and mapping it back
+      // through the truncating conversion below could otherwise nudge the brightness down one step.
+      for (uint8_t i = 0; i < this->dimmer_writes_count_; i++) {
+        if (this->dimmer_writes_[i] == datapoint.value_uint) {
+          this->dimmer_writes_[i] = this->dimmer_writes_[--this->dimmer_writes_count_];
+          return;
+        }
+      }
+
+      // The datapoint holds the gamma-corrected output value (see write_state()), so undo the
+      // correction to get back to the light's brightness. Without this, any gamma_correct other than
+      // 1.0 turns each echo into a lower brightness and the light fades down to its minimum.
       auto call = this->state_->make_call();
-      call.set_brightness(float(datapoint.value_uint) / this->max_value_);
+      call.set_brightness(this->state_->gamma_uncorrect_lut(float(datapoint.value_uint) / this->max_value_));
       call.perform();
     });
   }
@@ -183,6 +197,12 @@ void TuyaLight::write_state(light::LightState *state) {
       auto brightness_int = static_cast<uint32_t>(brightness * this->max_value_);
       brightness_int = std::max(brightness_int, this->min_value_);
 
+      if (this->dimmer_writes_count_ == DIMMER_WRITES_SIZE) {
+        // Drop the oldest pending echo.
+        std::copy(this->dimmer_writes_.begin() + 1, this->dimmer_writes_.end(), this->dimmer_writes_.begin());
+        this->dimmer_writes_count_--;
+      }
+      this->dimmer_writes_[this->dimmer_writes_count_++] = brightness_int;
       this->parent_->set_integer_datapoint_value(*this->dimmer_id_, brightness_int);
     }
   }

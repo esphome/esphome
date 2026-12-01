@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 #include "esphome/core/component.h"
 #include "esphome/components/tuya/tuya.h"
 #include "esphome/components/light/light_output.h"
@@ -53,6 +55,11 @@ class TuyaLight final : public Component, public light::LightOutput {
   optional<uint8_t> color_id_{};
   optional<TuyaColorType> color_type_{};
   optional<uint8_t> color_temperature_id_{};
+  // Dimmer values written to the MCU whose echo has not arrived yet. A slider drag sends a burst of
+  // writes whose echoes trail behind.
+  static constexpr uint8_t DIMMER_WRITES_SIZE = 8;
+  std::array<uint32_t, DIMMER_WRITES_SIZE> dimmer_writes_{};
+  uint8_t dimmer_writes_count_{0};
   uint32_t min_value_ = 0;
   uint32_t max_value_ = 255;
   uint32_t color_temperature_max_value_ = 255;
