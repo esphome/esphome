@@ -43,7 +43,7 @@ for line in read_lines(f"{tag}-send.txt"):
     if m and cur:
         if m[3] == "START" and cur["t0"] is None:
             cur["t0"] = hms(m[1])
-        if m[3] in ("LAST", "WEB") or (m[3] == "TERMINATED"):
+        if m[3] in ("LAST", "TERMINATED"):
             cur["host"].append((hms(m[1]), f"[{m[2]} {m[3]}]"))
 for r in runs:
     if r["case"] == "end":

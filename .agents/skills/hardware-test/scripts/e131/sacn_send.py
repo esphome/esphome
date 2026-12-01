@@ -24,6 +24,7 @@ import argparse
 import pathlib
 import socket
 import struct
+import sys
 import threading
 import time
 
@@ -100,6 +101,14 @@ def run_source(sock, host, s, t0, log, stats):
     blue = [0, 0, 255] * s["px"]
     opts = 0x80 if s["preview"] else 0
     period = 1.0 / s["fps"]
+
+    def tx(pkt, key):
+        try:
+            sock.sendto(pkt, (host, PORT))
+            stats[key] = stats.get(key, 0) + 1
+        except OSError:
+            stats[nm + "_err"] = stats.get(nm + "_err", 0) + 1
+
     while time.monotonic() < t0 + s["start"]:
         time.sleep(0.005)
     log(
@@ -139,19 +148,14 @@ def run_source(sock, host, s, t0, log, stats):
             if s["vary"]:
                 slots = [v - (n % 32) if v > 200 else v for v in s["color"]] * s["px"]
             pkt = build(s["cid"], nm, prio, seq, opts, s["uni"], slots)
-        try:
-            sock.sendto(pkt, (host, PORT))
-            stats[nm] = stats.get(nm, 0) + 1
-        except OSError:
-            stats[nm + "_err"] = stats.get(nm + "_err", 0) + 1
+        tx(pkt, nm)
         seq = (seq + 1) & 0xFF
         n += 1
         if s["oos"] and n % s["oos"] == 0:
-            sock.sendto(
+            tx(
                 build(s["cid"], nm, prio, (seq - 5) & 0xFF, opts, s["uni"], blue),
-                (host, PORT),
+                nm + "_oos",
             )
-            stats[nm + "_oos"] = stats.get(nm + "_oos", 0) + 1
         nxt += period
         d = nxt - time.monotonic()
         if d > 0:
@@ -161,9 +165,9 @@ def run_source(sock, host, s, t0, log, stats):
     log(f"{nm} LAST seq={(seq - 1) & 0xFF} sent={n}")
     if s["term"]:
         for _ in range(3):
-            sock.sendto(
+            tx(
                 build(s["cid"], nm, s["prio"], seq, opts | 0x40, s["uni"], slots),
-                (host, PORT),
+                nm + "_term",
             )
             seq = (seq + 1) & 0xFF
             time.sleep(s["termgap"])
@@ -196,6 +200,8 @@ def main():
     for t in th:
         t.join(a.duration + 5)
     log(f"DONE stats={stats}")
+    if any(k.endswith("_err") for k in stats):
+        sys.exit("send errors, see stats")
 
 
 if __name__ == "__main__":

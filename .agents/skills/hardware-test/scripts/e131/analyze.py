@@ -34,7 +34,11 @@ for line in send:
         ev[(scen, m[2], m[3])] = hms(m[1])
 
 
-def win(name, a, b):
+def win(name, a, b, da=0.0, db=0.0):
+    if a is None or b is None:
+        print(f"  {name:34s} missing")
+        return
+    a, b = a + da, b + db
     s = [v for t, v in sums if a + 1.05 <= t <= b]
     tot = [sum(x) for x in zip(*s, strict=True)] if s else [0] * 9
     c = [(t, g) for t, g in chgs if a <= t <= b]
@@ -48,6 +52,8 @@ def win(name, a, b):
 
 
 def first_after(t0, pred, t1=float("inf")):
+    if t0 is None or t1 is None:
+        return None
     for t, g in chgs:
         if t0 < t < t1 and pred(g):
             return t - t0
@@ -62,7 +68,7 @@ if E("S1", "B", "START"):
     print("S1 priority 100 vs 150")
     win("A only", E("S1", "A", "START"), E("S1", "B", "START"))
     win("B active (no term)", E("S1", "B", "START"), E("S1", "B", "LAST"))
-    win("after B stops (to +2.4 s)", E("S1", "B", "LAST"), E("S1", "B", "LAST") + 2.4)
+    win("after B stops (to +2.4 s)", E("S1", "B", "LAST"), E("S1", "B", "LAST"), db=2.4)
     print(
         f"   return to R after B LAST: {first_after(E('S1', 'B', 'LAST'), lambda g: g == 'R' * 10)} s"
     )
@@ -73,8 +79,9 @@ if E("S1", "B", "START"):
     )
     win(
         "after B2 term (to end)",
-        E("S1", "B2", "TERMINATED") + 0.3,
+        E("S1", "B2", "TERMINATED"),
         E("S1", "A", "LAST"),
+        da=0.3,
     )
 if E("S2", "Blow", "START"):
     print("S2 equal priority")
@@ -93,7 +100,7 @@ if E("S3", "P", "START"):
 if E("S4", "B4", "START"):
     print("S4 B sends 4 of 10 pixels")
     win("B4 active", E("S4", "B4", "START"), E("S4", "B4", "LAST"))
-    win("after B4 term", E("S4", "B4", "TERMINATED") + 0.3, E("S4", "A", "LAST"))
+    win("after B4 term", E("S4", "B4", "TERMINATED"), E("S4", "A", "LAST"), da=0.3)
 if E("S5", "Mover", "START"):
     print("S5 malformed")
     win("A + count too large", E("S5", "Mover", "START"), E("S5", "Mover", "LAST"))
