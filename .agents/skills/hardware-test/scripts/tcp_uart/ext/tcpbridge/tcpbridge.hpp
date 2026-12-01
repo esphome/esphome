@@ -298,17 +298,23 @@ class TcpBridge : public Component {
     if (this->rq_[4] == 1 && this->rogue_fd_ < 0 && this->self_port_ != 0) {
       int fd = lwip_socket(AF_INET, SOCK_STREAM, 0);
       if (fd >= 0) {
-        int fl = lwip_fcntl(fd, F_GETFL, 0);
-        lwip_fcntl(fd, F_SETFL, fl | O_NONBLOCK);
         struct sockaddr_in sa{};
         sa.sin_family = AF_INET;
         sa.sin_port = htons(this->self_port_);
         sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        lwip_connect(fd, (struct sockaddr *) &sa, sizeof(sa));
-        this->rogue_fd_ = fd;
-        this->rogue_t0_ = now;
-        res = 1;
-        ESP_LOGI(BTAG, "ROGUE self-connect started fd=%d", fd);
+        int fl = lwip_fcntl(fd, F_GETFL, 0);
+        bool ok = fl >= 0 && lwip_fcntl(fd, F_SETFL, fl | O_NONBLOCK) >= 0;
+        // a local failure must not reach rogue_(), which would log it as "closed by server"
+        ok = ok && (lwip_connect(fd, (struct sockaddr *) &sa, sizeof(sa)) == 0 || errno == EINPROGRESS);
+        if (!ok) {
+          ESP_LOGW(BTAG, "ROGUE self-connect failed locally errno=%d", errno);
+          lwip_close(fd);
+        } else {
+          this->rogue_fd_ = fd;
+          this->rogue_t0_ = now;
+          res = 1;
+          ESP_LOGI(BTAG, "ROGUE self-connect started fd=%d", fd);
+        }
       }
     }
 #endif

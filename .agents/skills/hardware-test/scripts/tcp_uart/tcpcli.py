@@ -2,6 +2,7 @@
 
 import argparse
 from collections.abc import Iterator
+import contextlib
 import json
 import random
 import socket
@@ -314,17 +315,21 @@ def cmd_churn(a: argparse.Namespace) -> None:
     ok = fail = 0
     t0 = time.monotonic()
     for i in range(a.count):
+        c = None
         try:
             c = Cli(a.host, a.port, (i % 200) + 1, timeout=2)
             if i % 3 != 2:
                 r = c.request()
                 ok += r is not None
                 fail += r is None
-            c.close(rst=(i % 2 == 0))
         except Exception as e:  # noqa: BLE001
             fail += 1
             print("churn err", i, repr(e), file=sys.stderr)
             time.sleep(0.2)
+        finally:
+            if c is not None:  # keep the FIN/RST pattern on the error path too
+                with contextlib.suppress(OSError):
+                    c.close(rst=(i % 2 == 0))
     print(
         json.dumps(
             {
