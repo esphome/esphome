@@ -10,9 +10,9 @@ def read_lines(cap):
         return f.readlines()
 
 
-def parse(cap):
+def parse(lines):
     ph, out = None, {}
-    for line in read_lines(cap):
+    for line in lines:
         m = re.search(r"\[si:\d+\](?:\[\w+\])?: (.*)", line)
         if not m:
             continue
@@ -69,9 +69,11 @@ def fmt(v):
     return "-" if v is None else f"{v:+.1f}"
 
 
-for cap in sys.argv[1:]:
-    d = parse(cap)
-    errs = sum(1 for line in read_lines(cap) if "source error" in line)
+CAPS = {cap: read_lines(cap) for cap in sys.argv[1:]}
+PARSED = {cap: parse(lines) for cap, lines in CAPS.items()}
+for cap, lines in CAPS.items():
+    d = PARSED[cap]
+    errs = sum(1 for line in lines if "source error" in line)
     print(f"#### {cap.split('/')[-1]} source_errors={errs}")
     for ph in [k for k in d if k.startswith("beep")]:
         ev = d[ph]["ev"]
@@ -172,8 +174,7 @@ for cap in sys.argv[1:]:
         )
 
 # gaps phase(s): every click end -> next tone start, plus restarts per speaker
-for cap in sys.argv[1:]:
-    d = parse(cap)
+for cap, d in PARSED.items():
     for ph, v in d.items():
         if not ph.startswith("gaps"):
             continue
