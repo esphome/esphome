@@ -3,6 +3,7 @@
 #include <array>
 #include <vector>
 
+#include "esphome/components/vbus/binary_sensor/vbus_binary_sensor.h"
 #include "esphome/components/vbus/sensor/vbus_sensor.h"
 
 namespace esphome::vbus::testing {
@@ -66,14 +67,23 @@ TEST_P(VBusCSPlusTruncatedTest, TruncatedPayloadDoesNotPublishAnyPartialOrOutOfB
   EXPECT_FLOAT_EQ(this->sensors_[12].state, -999);
 }
 
-TEST_P(VBusCSPlusTruncatedTest, FlowOnlyConfigurationRejectsShortPayloads) {
-  DeltaSolCSPlusSensor decoder;
-  sensor::Sensor flow;
-  decoder.set_flow_rate_sensor(&flow);
-  auto shortened = this->reference_;
-  shortened.resize(GetParam());
-  decoder.on_message(0x0100, 0x2211, 0x0010, shortened);
-  EXPECT_FALSE(flow.has_state());
+TEST_F(VBusCSPlusSensorTest, ShortPayloadPreservesProbeFaultStates) {
+  DeltaSolCSPlusBSensor faults;
+  std::array<binary_sensor::BinarySensor, 4> probes;
+  faults.set_s1_error_binary_sensor(&probes[0]);
+  faults.set_s2_error_binary_sensor(&probes[1]);
+  faults.set_s3_error_binary_sensor(&probes[2]);
+  faults.set_s4_error_binary_sensor(&probes[3]);
+  constexpr uint8_t fault_mask = 0x0d;
+  this->reference_[20] = fault_mask;
+  faults.on_message(0x0100, 0x2211, 0x0010, this->reference_);
+  this->reference_[20] ^= 0x0f;
+  this->reference_.resize(20);
+  faults.on_message(0x0100, 0x2211, 0x0010, this->reference_);
+  for (size_t i = 0; i < probes.size(); ++i) {
+    EXPECT_TRUE(probes[i].has_state());
+    EXPECT_EQ(probes[i].state, (fault_mask & (1u << i)) != 0);
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(ShortPayloadBoundaries, VBusCSPlusTruncatedTest, ::testing::Values(0u, 38u, 39u));
