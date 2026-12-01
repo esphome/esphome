@@ -4,6 +4,10 @@ import pathlib
 import re
 import sys
 
+WANT = [
+    b"dense burst line %d of 40 padding padding padding\x1b[0m" % k for k in range(40)
+] + [b"BURSTEND\x1b[0m"]
+
 for p in sys.argv[1:]:
     seg = pathlib.Path(p).read_bytes().split(b"Running through setup()")[-1]
     lines = seg.split(b"\n")[1:-1]
@@ -19,13 +23,9 @@ for p in sys.argv[1:]:
     while i < len(lines):
         if b"BURSTSTART" in lines[i]:
             bursts += 1
-            want = [
-                b"dense burst line %d of 40 padding padding padding\x1b[0m" % k
-                for k in range(40)
-            ] + [b"BURSTEND\x1b[0m"]
             got = [ln.rstrip(b"\r") for ln in lines[i + 1 : i + 42]]
             if len(got) == 41 and all(
-                g.endswith(w) for g, w in zip(got, want, strict=True)
+                g.endswith(w) for g, w in zip(got, WANT, strict=True)
             ):
                 good += 1
             i += 42

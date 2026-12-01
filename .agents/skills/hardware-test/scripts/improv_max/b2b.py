@@ -53,6 +53,14 @@ def main() -> None:
         return e[1] == 2 and e[3]
 
     reqs = [(2, is_state), (3, is_info), (4, is_scan_end), (2, is_state)]
+    bad = bytearray(frame(3))
+    bad[-1] ^= 0x5A  # wrong checksum
+    # checksum good but the RPC inside does not parse (length byte too big)
+    body = b"IMPROV" + bytes([1, 3, 2, 3, 5])
+    malformed = [
+        ("badgood", bytes(bad)),
+        ("unparsed-good", body + bytes([sum(body) & 0xFF])),
+    ]
     tot: dict[str, list[int]] = {}
     sent = 0
     for _ in range(o.rounds):
@@ -89,33 +97,18 @@ def main() -> None:
                 t[0] += ok
                 t[1] += 1
             d.pump(0.3)
-            # bad checksum, then a good frame at once
-            bad = bytearray(frame(3))
-            bad[-1] ^= 0x5A
-            j = len(d.events)
-            d.ser.write(bytes(bad) + tail + frame(3) + tail)
-            sent += 2
-            d.pump(1.0)
-            ev = d.events[j:]
-            t = tot.setdefault(f"badgood-{key}", [0, 0, 0])
-            t[0] += any(map(is_info, ev))
-            t[1] += 1
-            t[2] += any(map(is_err, ev))
-            d.pump(0.3)
-            # checksum good but the RPC inside does not parse (length byte too big), then a good frame at once
-            inner = bytes([3, 5])
-            body = b"IMPROV" + bytes([1, 3, len(inner)]) + inner
-            unk = body + bytes([sum(body) & 0xFF])
-            j = len(d.events)
-            d.ser.write(unk + tail + frame(3) + tail)
-            sent += 2
-            d.pump(1.0)
-            ev = d.events[j:]
-            t = tot.setdefault(f"unparsed-good-{key}", [0, 0, 0])
-            t[0] += any(map(is_info, ev))
-            t[1] += 1
-            t[2] += any(map(is_err, ev))
-            d.pump(0.3)
+            # a malformed frame, then a good frame at once
+            for name, first in malformed:
+                j = len(d.events)
+                d.ser.write(first + tail + frame(3) + tail)
+                sent += 2
+                d.pump(1.0)
+                ev = d.events[j:]
+                t = tot.setdefault(f"{name}-{key}", [0, 0, 0])
+                t[0] += any(map(is_info, ev))
+                t[1] += 1
+                t[2] += any(map(is_err, ev))
+                d.pump(0.3)
     d.pump(11)
     for k, v in tot.items():
         extra = f" (error frames seen {v[2]})" if len(v) == 3 else ""
