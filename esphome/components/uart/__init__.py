@@ -63,7 +63,13 @@ from esphome.const import (
     PLATFORM_HOST,
     PlatformFramework,
 )
-from esphome.core import CORE, ID, CoroPriority, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 import esphome.final_validate as fv
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
@@ -709,10 +715,7 @@ class UARTData:
     unclocked: list[ID] = field(default_factory=list)
 
 
-def _get_data() -> UARTData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = UARTData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, UARTData)
 
 
 def inherit_settings(uart_id: ID, source_id: ID) -> None:
