@@ -717,6 +717,17 @@ class VBusTransactionTest : public VBusTransmitTest {
   std::vector<TransactionResult> results_;
 };
 
+TEST_F(VBusTransmitTest, RequestBeforeSetupRecoversAfterGrantTimeout) {
+  VBusTransactions transactions(&this->bus_, &this->tx_);
+  transactions.enable_standalone();
+  ASSERT_TRUE(transactions.request_value(0x0300, 2, 0));
+  transactions.call();  // Setup after the early request.
+  this->advance_(10000);
+  transactions.call();  // A parked component would skip its loop.
+  EXPECT_FALSE(transactions.is_busy());
+  EXPECT_TRUE(transactions.request_value(0x0300, 3, 0));
+}
+
 TEST_F(VBusTransactionTest, ReadRequiresAValidMatchingReplyAndDoesNotConsumeRawCallbacks) {
   size_t raw = 0;
   this->bus_.add_on_datagram_callback([&raw](uint16_t, uint16_t, uint16_t, uint16_t, uint32_t) { ++raw; });
