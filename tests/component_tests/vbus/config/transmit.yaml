@@ -16,6 +16,9 @@ button:
   - platform: template
     name: Read VBus Value
     on_press:
+      - wait_until:
+          vbus.can_request:
+            id: test_bus
       - vbus.send_datagram:
           id: null
           command: 0x0300

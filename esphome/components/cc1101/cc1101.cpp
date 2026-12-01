@@ -668,10 +668,7 @@ void CC1101Component::write_(Register reg) {
     return;  // wake_up() writes state_ to the chip
   }
   uint8_t index = static_cast<uint8_t>(reg);
-  this->enable();
-  this->write_byte(index);
-  this->write_array(&this->state_.regs()[index], 1);
-  this->disable();
+  this->write_register(index, this->state_.regs()[index]);
 }
 
 void CC1101Component::write_(Register reg, uint8_t value) {
@@ -686,26 +683,17 @@ void CC1101Component::write_(Register reg, const uint8_t *buffer, size_t length)
     return;
   }
   uint8_t index = static_cast<uint8_t>(reg);
-  this->enable();
-  this->write_byte(index | BUS_WRITE | BUS_BURST);
-  this->write_array(buffer, length);
-  this->disable();
+  this->write_registers(index | BUS_WRITE | BUS_BURST, buffer, length);
 }
 
 void CC1101Component::read_(Register reg) {
   uint8_t index = static_cast<uint8_t>(reg);
-  this->enable();
-  this->write_byte(index | BUS_READ | BUS_BURST);
-  this->state_.regs()[index] = this->transfer_byte(0);
-  this->disable();
+  this->state_.regs()[index] = this->read_register(index | BUS_READ | BUS_BURST);
 }
 
 void CC1101Component::read_(Register reg, uint8_t *buffer, size_t length) {
   uint8_t index = static_cast<uint8_t>(reg);
-  this->enable();
-  this->write_byte(index | BUS_READ | BUS_BURST);
-  this->read_array(buffer, length);
-  this->disable();
+  this->read_registers(index | BUS_READ | BUS_BURST, buffer, length);
 }
 
 CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {

@@ -4,7 +4,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from hypothesis import given, settings
+from hypothesis import given
 import pytest
 
 from esphome import const, core
@@ -31,7 +31,6 @@ class TestHexInt:
 
 
 class TestMACAddress:
-    @settings(deadline=None)
     @given(value=mac_addr_strings())
     def test_init__valid(self, value):
         core.MACAddress(*value.split(":"))
@@ -41,7 +40,6 @@ class TestMACAddress:
         with pytest.raises(ValueError, match="MAC Address must consist of 6 items"):
             core.MACAddress(*value.split(":"))
 
-    @settings(deadline=None)
     @given(value=mac_addr_strings())
     def test_str(self, value):
         target = core.MACAddress(*(int(v, 16) for v in value.split(":")))
@@ -1105,3 +1103,19 @@ class TestEsphomeCore:
             "CMake arg MY_ARG already set to one; overwriting with two" in caplog.text
         )
         assert target.cmake_args == {"MY_ARG": "two"}
+
+
+def test_core_data_accessor_creates_entry_once() -> None:
+    get = core.core_data_accessor("test_domain", list[int])
+
+    assert "test_domain" not in core.CORE.data
+    first = get()
+
+    assert get() is first
+    assert core.CORE.data["test_domain"] is first
+
+
+def test_core_data_accessor_keeps_existing_entry() -> None:
+    core.CORE.data["test_domain"] = {"a": 1}
+
+    assert core.core_data_accessor("test_domain", dict)() == {"a": 1}

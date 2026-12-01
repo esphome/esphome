@@ -5,20 +5,15 @@ import "api_options.proto";
 service APIConnection {
   rpc hello (HelloRequest) returns (HelloResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
   // REMOVED in ESPHome 2026.1.0: rpc authenticate (AuthenticationRequest) returns (AuthenticationResponse)
   rpc disconnect (DisconnectRequest) returns (DisconnectResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
   rpc ping (PingRequest) returns (PingResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
-  rpc device_info (DeviceInfoRequest) returns (DeviceInfoResponse) {
-    option (needs_authentication) = false;
-  }
+  rpc device_info (DeviceInfoRequest) returns (DeviceInfoResponse) {}
   rpc device_capabilities (DeviceCapabilitiesRequest) returns (DeviceCapabilitiesResponse) {}
   rpc device_wizard (DeviceWizardRequest) returns (DeviceWizardResponse) {}
   rpc wizard_input_set (WizardInputSetRequest) returns (void) {}
@@ -490,8 +485,9 @@ message DeviceWizardRequest {
 // a client matches an entity by platform, device_id and key together. A client that does
 // not know platform ignores it, so the version stays 1.
 // Its role, when set, is a stable name that the device's firmware gives the entity
-// (always <component>.<name>), so a client can recognise it. The user cannot change it,
-// and no two entities of a wizard share one.
+// (always <component>.<name>), so a client can recognise it. It is fixed when the firmware
+// is built, by the component or by the device's configuration, and no two entities of a
+// wizard share one.
 //
 // An input is filled in by the user with the id of a Home Assistant entity. It either
 // stands for one entity of the device's homeassistant platform (sensor, binary_sensor,

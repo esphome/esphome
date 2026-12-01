@@ -21,7 +21,7 @@ from esphome.components.const import CONF_DTR_PIN, CONF_RTS_PIN
 from esphome.components.usb_uart import is_usb_uart_channel
 import esphome.config_validation as cv
 from esphome.const import CONF_NAME, CONF_UART_ID
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -51,10 +51,7 @@ class SerialProxyData:
     count: int = 0
 
 
-def _get_data() -> SerialProxyData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = SerialProxyData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, SerialProxyData)
 
 
 CONFIG_SCHEMA = (
