@@ -8,6 +8,7 @@
 // Time remaining counts down once a second; a timed manual mode returns to AUTO at 0. The request level of each node
 // steps every 30 s; a node's flow follows its mode (MAN1/2/3 = 33/66/100, CNTx = 33/66/100, EMPT 10, AUTO = request).
 #include <span>
+#include <utility>
 #include <vector>
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -28,7 +29,6 @@ struct Node {
 inline Node nodes[6] = {{0, false, 0, 0, 0},     {17, true, 0x04, 21930, 0}, {10, true, 0x05, 600, 10},
                         {16, true, 0x06, 0, 20}, {9, true, 0x00, 3600, 40},  {2, false, 0xFF, 0, 50}};
 inline uint32_t requests = 0, mode_writes = 0, status_reads[10] = {0}, absent = 0, last_tick = 0;
-inline uint32_t fn_count[256] = {0};
 
 inline uint8_t request_level(uint8_t a) {
   // steps 0..100 in 10s, one step every 30 s, offset per node
@@ -104,7 +104,7 @@ inline void tick() {
   }
 }
 
-inline void handle(std::vector<uint8_t> frame, const std::vector<uint8_t> &wire) {
+inline void handle(std::vector<uint8_t> frame) {
   const uint16_t crc = esphome::crc16(frame.data(), frame.size() - 2);
   if ((crc & 0xFF) != frame[frame.size() - 2] || (crc >> 8) != frame[frame.size() - 1])
     ESP_LOGW("box", "RX request with a bad CRC");
@@ -115,7 +115,6 @@ inline void handle(std::vector<uint8_t> frame, const std::vector<uint8_t> &wire)
     frame.resize(12, 0);
   const uint8_t *d = frame.data() + 3;
   requests++;
-  fn_count[function]++;
   const uint8_t a = d[1];
   const bool present = function == 0x0c && a >= 1 && a <= 5;
 
@@ -176,10 +175,9 @@ template<typename V> void poll(V *vu) {
     const size_t total = 2 + rx[2] + 3;
     if (rx.size() < total)
       return;
-    std::vector<uint8_t> wire(rx.begin(), rx.begin() + total);
     std::vector<uint8_t> frame(rx.begin() + 2, rx.begin() + total);
     rx.erase(rx.begin(), rx.begin() + total);
-    handle(frame, wire);
+    handle(std::move(frame));
     return;
   }
 }
