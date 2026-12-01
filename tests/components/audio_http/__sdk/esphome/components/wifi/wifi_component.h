@@ -1,4 +1,7 @@
 #pragma once
+// This directory is on every translation unit's include path, so only the audio_http test, which defines
+// AUDIO_HTTP_TEST_WIFI_STAND_IN, gets the stand-in; everything else gets the real header.
+#ifdef AUDIO_HTTP_TEST_WIFI_STAND_IN
 // Stand-in for the Wi-Fi component: counts the roaming suppression requests and releases audio_http makes.
 #include <cstdint>
 
@@ -26,3 +29,6 @@ class WiFiComponent {
 inline WiFiComponent *global_wifi_component{nullptr};
 
 }  // namespace esphome::wifi
+#else
+#include_next <esphome/components/wifi/wifi_component.h>
+#endif

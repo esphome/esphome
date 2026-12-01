@@ -19,13 +19,18 @@
 
 // Enable only this existing ESP adapter translation unit; the workers remain native pthreads.
 #define USE_ESP32
-// Roaming suppression goes to the stand-in Wi-Fi component in __sdk
+#ifndef USE_WIFI
+// Without the real Wi-Fi component in this build, roaming suppression goes to the stand-in in __sdk
+#define AUDIO_HTTP_TEST_WIFI_STAND_IN
 #define USE_WIFI
 #define USE_WIFI_RUNTIME_ROAMING_SUPPRESSION
+#endif
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise production code with the host SDK boundary.
 #include "esphome/components/audio_http/audio_http_media_source.cpp"
+#ifdef AUDIO_HTTP_TEST_WIFI_STAND_IN
 #undef USE_WIFI_RUNTIME_ROAMING_SUPPRESSION
 #undef USE_WIFI
+#endif
 #undef USE_ESP32
 
 namespace esphome::audio_http::testing {
@@ -208,6 +213,9 @@ TEST_F(HttpRetirement, ExplicitStopPublishesIdleOnceAfterJoiningWorkers) {
 // Roaming stays suppressed from the first PLAYING until the stream ends, with one request and one release,
 // whether it ends with a stop or a decoder failure. Another component's request is never released.
 TEST_F(HttpRetirement, RoamingSuppressedWhileStreaming) {
+#ifndef AUDIO_HTTP_TEST_WIFI_STAND_IN
+  GTEST_SKIP() << "The real wifi component is in this build, so the stand-in is not used";
+#else
   using namespace esphome;
   using media_source::MediaSourceCommand;
   using media_source::MediaSourceState;
@@ -248,6 +256,7 @@ TEST_F(HttpRetirement, RoamingSuppressedWhileStreaming) {
     EXPECT_EQ(wifi.count, 1u);
   }
   wifi::global_wifi_component = nullptr;
+#endif
 }
 
 }  // namespace esphome::audio_http::testing
