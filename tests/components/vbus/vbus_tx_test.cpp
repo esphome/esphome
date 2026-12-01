@@ -154,6 +154,7 @@ class VBusTransmitTest : public ::testing::Test {
 TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   TransmitTestUART other_uart;
   VBus other_bus;
+  EXPECT_FALSE(other_bus.can_request_bus());
   VBusTransmitter other_tx(&other_bus);
   other_bus.set_uart_parent(&other_uart);
   other_bus.set_transmitter(&other_tx);
@@ -168,7 +169,10 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
     this->now_ += 10;
     cycle_both();
   }
+  EXPECT_TRUE(this->bus_.can_request_bus());
   ASSERT_TRUE(this->bus_.request_datagram(0x0100, 2, 0x12345678, false));
+  EXPECT_FALSE(this->bus_.can_request_bus());
+  EXPECT_TRUE(other_bus.can_request_bus());
   ASSERT_TRUE(other_bus.request_datagram(0x0100, 7, 9, false));
   EXPECT_FALSE(this->bus_.request_datagram(0x0300, 3, 0));
   this->uart_.inject(wire_datagram());
@@ -179,6 +183,7 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   }
   ASSERT_EQ(this->uart_.writes.size(), 1u);
   EXPECT_EQ(this->uart_.writes[0], wire_datagram(0x0100, 0x0020, 0x2211, 2, 0x12345678));
+  EXPECT_FALSE(this->bus_.can_request_bus());
   EXPECT_TRUE(other_uart.writes.empty());
   other_uart.inject(wire_datagram());
   cycle_both();
@@ -190,6 +195,8 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   EXPECT_EQ(other_uart.writes[0], wire_datagram(0x0100, 0x0020, 0x2211, 7, 9));
   EXPECT_EQ(other_uart.writes[1], wire_datagram(0x0600, 0x0020, 0x2211));
   EXPECT_EQ(this->uart_.writes.size(), 2u);
+  EXPECT_TRUE(this->bus_.can_request_bus());
+  EXPECT_TRUE(other_bus.can_request_bus());
 }
 
 TEST_F(VBusTransmitTest, ExpiredRequestCannotTransmitOnALaterGrant) {
@@ -197,6 +204,7 @@ TEST_F(VBusTransmitTest, ExpiredRequestCannotTransmitOnALaterGrant) {
   EXPECT_FALSE(this->bus_.request_datagram(0x0200, 2, 1, false));
   ASSERT_TRUE(this->bus_.request_datagram(0x0200, 2, 1));
   this->advance_(10000);
+  EXPECT_TRUE(this->bus_.can_request_bus());
   this->feed_(wire_datagram());
   this->advance_(100);
   EXPECT_TRUE(this->uart_.writes.empty());
@@ -370,6 +378,7 @@ TEST_F(VBusTransmitTest, DelayedCallbackAndShutdownCannotTransmit) {
   this->advance_(10);
   this->acquire_();
   this->tx_.on_shutdown();
+  EXPECT_FALSE(this->bus_.can_request_bus());
   EXPECT_FALSE(this->tx_.request_bus());
   EXPECT_FALSE(this->tx_.send_datagram(this->grant_id_, 0x0200, 2, 1));
   this->advance_(1000);
@@ -716,6 +725,17 @@ class VBusTransactionTest : public VBusTransmitTest {
   VBusTransactions transactions_{&this->bus_, &this->tx_};
   std::vector<TransactionResult> results_;
 };
+
+TEST_F(VBusTransmitTest, RequestBeforeSetupRecoversAfterGrantTimeout) {
+  VBusTransactions transactions(&this->bus_, &this->tx_);
+  transactions.enable_standalone();
+  ASSERT_TRUE(transactions.request_value(0x0300, 2, 0));
+  transactions.call();  // Setup after the early request.
+  this->advance_(10000);
+  transactions.call();  // A parked component would skip its loop.
+  EXPECT_FALSE(transactions.is_busy());
+  EXPECT_TRUE(transactions.request_value(0x0300, 3, 0));
+}
 
 TEST_F(VBusTransactionTest, ReadRequiresAValidMatchingReplyAndDoesNotConsumeRawCallbacks) {
   size_t raw = 0;
