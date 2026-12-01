@@ -56,6 +56,9 @@ class RadioHardware {
           case RADIO_SET_PACKETPARAMS:
             this->packet_params = command;
             break;
+          case RADIO_SET_DIOIRQPARAMS:
+            this->dio1_mask = (uint16_t(command[3]) << 8) | command[4];
+            break;
           case RADIO_CLR_IRQSTATUS:
             this->irq &= ~((uint16_t(command[1]) << 8) | command[2]);
             break;
@@ -97,7 +100,7 @@ class RadioHardware {
       }
       return bit;
     };
-    this->dio.on_read = [this]() { return this->irq != 0; };
+    this->dio.on_read = [this]() { return (this->irq & this->dio1_mask) != 0; };
     this->rst.on_write = [this](bool high) {
       if (!high) {
         this->irq = 0;
@@ -159,6 +162,8 @@ class RadioHardware {
   size_t ends{0};
   unsigned sends{0};
   uint16_t irq{0};
+  // The IRQs routed to DIO1
+  uint16_t dio1_mask{0xFFFF};
   // The channel power the chip reports, in -0.5 dBm steps
   uint8_t rssi_inst{0};
   // Called as each command ends, with its opcode

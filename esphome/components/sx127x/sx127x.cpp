@@ -498,18 +498,44 @@ bool SX127x::restore_() {
 }
 
 float SX127x::get_rssi_instant() {
-  if (this->state_ != RadioState::RADIO_STATE_IDLE || !this->applied_.rx_start || this->is_receiving()) {
+  if (this->state_ != RadioState::RADIO_STATE_IDLE) {
     return NAN;
   }
+  // The mode register, not rx_start: an action can start or stop receiving
   const uint8_t mode = this->read_register_(REG_OP_MODE) & MODE_MASK;
   if (mode != MODE_RX && mode != MODE_RX_SINGLE) {
     return NAN;
   }
   if (this->applied_.modulation == MOD_LORA) {
+    // The modem status follows the signal from its preamble on, so it is never left set
+    if ((this->read_register_(REG_IRQ_FLAGS) & RX_DONE) != 0 ||
+        (this->read_register_(REG_MODEM_STAT) &
+         (MODEM_STAT_SIGNAL_DETECTED | MODEM_STAT_SIGNAL_SYNCHRONIZED | MODEM_STAT_HEADER_VALID)) != 0) {
+      return NAN;
+    }
     return (float) this->read_register_(REG_RSSI_VALUE) -
            (this->applied_.frequency > 700000000 ? RSSI_OFFSET_HF : RSSI_OFFSET_LF);
   }
-  return this->read_register_(REG_RSSI_VALUE_FSK) / -2.0f;
+#ifdef USE_SX127X_LONG_PACKET
+  if (this->packet_received_length_ > 0) {
+    return NAN;
+  }
+#endif
+  // Bytes in the FIFO belong to a packet that is arriving or has not been read yet
+  if (this->applied_.packet_mode &&
+      (this->read_register_(REG_IRQ_FLAGS2) & (PAYLOAD_READY | FIFO_EMPTY)) != FIFO_EMPTY) {
+    return NAN;
+  }
+  const uint8_t flags1 = this->read_register_(REG_IRQ_FLAGS_1);
+  if (flags1 & IRQ_FLAGS_1_SYNC_ADDRESS_MATCH) {
+    return NAN;
+  }
+  if (flags1 & IRQ_FLAGS_1_PREAMBLE_DETECT) {
+    // The flag stays set when no sync word follows, so it is cleared here and only this sample is skipped
+    this->write_register_(REG_IRQ_FLAGS_1, IRQ_FLAGS_1_PREAMBLE_DETECT);
+    return NAN;
+  }
+  return rssi_dbm(this->read_register_(REG_RSSI_VALUE_FSK));
 }
 
 bool SX127x::is_receiving() {

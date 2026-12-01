@@ -215,13 +215,23 @@ bool SX126xRadio::is_receiving() {
 }
 
 float SX126xRadio::read_rssi_instant() {
-  // A radio that sleeps after sending is not listening, and reading it would wake it
-  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->applied_.rx_start || this->is_receiving()) {
+  // Reading a radio that sleeps would wake it. DIO1 signals a received packet that loop() has not read yet.
+  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->commands_.receiving() ||
+      this->pending_irq_ != 0 || this->dio1_pin_->digital_read()) {
     return NAN;
   }
   this->busy_ = true;
   this->bus().begin();
-  const float rssi = this->commands_.read_rssi_instant();
+  const uint16_t status = this->commands_.read_irq();
+  float rssi = NAN;
+  if ((status & (IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID)) == 0) {
+    if (status & IRQ_PREAMBLE_DETECTED) {
+      // The flag stays set when no packet follows, so it is cleared here and only this sample is skipped
+      this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED);
+    } else {
+      rssi = this->commands_.read_rssi_instant();
+    }
+  }
   this->busy_ = false;
   return this->bus().ok() ? rssi : NAN;
 }

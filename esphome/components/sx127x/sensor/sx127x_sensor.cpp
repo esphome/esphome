@@ -31,9 +31,14 @@ void SX127xSensor::update() {
     this->noise_floor_sensor_->publish_state(NAN);
     return;
   }
-  auto *middle = this->samples_.begin() + this->samples_.size() / 2;
-  std::nth_element(this->samples_.begin(), middle, this->samples_.end());
-  this->noise_floor_sensor_->publish_state(*middle / 2.0f);
+  auto *upper = this->samples_.begin() + this->samples_.size() / 2;
+  std::nth_element(this->samples_.begin(), upper, this->samples_.end());
+  // In quarter dB: twice the middle sample, or the sum of the two middle samples for an even count
+  int sum = *upper * 2;
+  if (this->samples_.size() % 2 == 0) {
+    sum = *upper + *std::max_element(this->samples_.begin(), upper);
+  }
+  this->noise_floor_sensor_->publish_state(sum / 4.0f);
   this->samples_.clear();
 }
 

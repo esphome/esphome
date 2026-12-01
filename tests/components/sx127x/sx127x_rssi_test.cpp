@@ -26,6 +26,48 @@ TEST(SX127xRssi, NotDuringAPacket) {
   EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
 }
 
+TEST(SX127xRssi, ReadsAfterReceiveIsStartedByAnAction) {
+  RadioHardware hw;
+  hw.configure(false, false);
+  hw.radio.set_mode_rx();
+  hw.regs[REG_RSSI_VALUE_FSK] = 221;
+  EXPECT_FLOAT_EQ(hw.radio.get_rssi_instant(), -110.5f);
+}
+
+TEST(SX127xRssi, NotAfterTheRadioIsPutToSleep) {
+  RadioHardware hw;
+  hw.configure(true, true);
+  hw.radio.set_mode_sleep();
+  EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
+}
+
+TEST(SX127xRssi, FskADetectedPreambleSkipsOneSample) {
+  RadioHardware hw;
+  hw.configure(false, true);
+  hw.regs[REG_RSSI_VALUE_FSK] = 221;
+  hw.regs[REG_IRQ_FLAGS_1] = IRQ_FLAGS_1_PREAMBLE_DETECT;
+  EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
+  EXPECT_EQ(hw.regs[REG_IRQ_FLAGS_1], 0);
+  EXPECT_FLOAT_EQ(hw.radio.get_rssi_instant(), -110.5f);
+}
+
+TEST(SX127xRssi, FskNotDuringAPacket) {
+  RadioHardware hw;
+  hw.configure(false, true);
+  hw.regs[REG_IRQ_FLAGS_1] = IRQ_FLAGS_1_PREAMBLE_DETECT | IRQ_FLAGS_1_SYNC_ADDRESS_MATCH;
+  EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
+  hw.regs[REG_IRQ_FLAGS_1] = 0;
+  hw.receive({0x01});
+  EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
+}
+
+TEST(SX127xRssi, LoRaNotDuringAPreamble) {
+  RadioHardware hw;
+  hw.configure(true, true);
+  hw.regs[REG_MODEM_STAT] = MODEM_STAT_SIGNAL_DETECTED;
+  EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
+}
+
 TEST(SX127xRssi, NotWhileAsleepOrSending) {
   RadioHardware asleep;
   asleep.configure(true, false);

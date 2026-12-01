@@ -52,6 +52,7 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
   applied.payload_length = profile.payload_length;
   applied.modulation = profile.modulation;
   applied.rx_start = profile.rx_start;
+  this->receiving_ = false;
   encode_packet_params(profile, applied);
   uint8_t buf[8];
   // wakeup
@@ -243,6 +244,7 @@ void SX126xCommands::calibrate_image(uint32_t frequency) {
   }
   if (buf[0] > 0 && buf[1] > 0) {
     this->write_opcode_(RADIO_CALIBRATEIMAGE, buf, 2);
+    this->receiving_ = false;  // The chip ends calibration in standby
   }
 }
 
@@ -257,9 +259,9 @@ void SX126xCommands::set_dio_irq_params_(uint16_t flags, uint16_t dio1) {
 }
 
 void SX126xCommands::receive() {
-  // A valid header or sync word is flagged for SX126xRadio::is_receiving(), but not signalled on DIO1
+  // A detected preamble, valid header or sync word is flagged for SX126xRadio, but not signalled on DIO1
   const uint16_t irq = IRQ_RX_DONE | IRQ_RX_TX_TIMEOUT | IRQ_CRC_ERROR;
-  this->set_dio_irq_params_(irq | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID, irq);
+  this->set_dio_irq_params_(irq | IRQ_PREAMBLE_DETECTED | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID, irq);
 
   uint8_t buf[3];
 
@@ -272,6 +274,7 @@ void SX126xCommands::receive() {
   buf[1] = 0xFF;
   buf[2] = 0xFF;
   this->write_opcode_(RADIO_SET_RX, buf, 3);
+  this->receiving_ = true;
 }
 
 void SX126xCommands::transmit(uint32_t timeout_ms) {
@@ -282,17 +285,20 @@ void SX126xCommands::transmit(uint32_t timeout_ms) {
   const uint32_t ticks = timeout_ms * 64;
   put_be24(buf, ticks);
   this->write_opcode_(RADIO_SET_TX, buf, 3);
+  this->receiving_ = false;
 }
 
 void SX126xCommands::sleep(bool cold) {
   // 0x04 = warm start (config retained), 0x00 = cold start (config lost, lowest power)
   const uint8_t mode = cold ? 0x00 : 0x04;
   this->write_opcode_(RADIO_SET_SLEEP, &mode, 1);
+  this->receiving_ = false;
 }
 
 void SX126xCommands::standby(SX126xStandbyMode mode) {
   const uint8_t value = mode;
   this->write_opcode_(RADIO_SET_STANDBY, &value, 1);
+  this->receiving_ = false;
 }
 
 uint32_t SX126xCommands::bandwidth_hz(SX126xBw bw) { return BW_HZ[bw]; }
