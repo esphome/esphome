@@ -13,7 +13,7 @@ from esphome.components.esp32 import (
 )
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,10 +39,7 @@ class WebServerIdfData:
     plain_http: list[str] = field(default_factory=list)
 
 
-def _get_data() -> WebServerIdfData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = WebServerIdfData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, WebServerIdfData)
 
 
 def consume_ssl_sockets(config: ConfigType) -> ConfigType:

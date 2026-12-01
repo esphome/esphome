@@ -19,7 +19,7 @@ from esphome.const import (
     CONF_PRIORITY,
     CONF_WIFI,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -278,10 +278,7 @@ def has_high_performance_networking() -> bool:
     return CORE.data.get(KEY_HIGH_PERFORMANCE_NETWORKING, False)
 
 
-def _get_data() -> NetworkData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = NetworkData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, NetworkData)
 
 
 def _ip_request(
