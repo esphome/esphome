@@ -84,6 +84,14 @@ TEST_F(PCM1863InputSelectTest, FailedWriteDoesNotLeakIntoTheNextRequest) {
   EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_L], PCM1863_INPUT_SEL_RSV | 0x10);
 }
 
+TEST_F(PCM1863InputSelectTest, InputSetBeforeSetupIsWrittenBySetup) {
+  EXPECT_TRUE(this->adc_.set_input(PCM1863_INPUT_VIN3));
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_L], 0);
+  this->adc_.call();
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_L], PCM1863_INPUT_SEL_RSV | 0x04);
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_R], PCM1863_INPUT_SEL_RSV | 0x04);
+}
+
 TEST_F(PCM1863InputSelectTest, FailedSetupRejectsTheSelect) {
   this->bus_.fail = true;
   this->adc_.call();
