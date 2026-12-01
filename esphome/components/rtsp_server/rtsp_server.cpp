@@ -298,7 +298,8 @@ void RTSPServer::loop() {
     if ((released & (1 << i)) && behind_ms > FRAME_SKIP_MIN_MS) {
       ESP_LOGV(TAG, "Session %u was %" PRIu32 " ms behind the others, skipping frames", static_cast<unsigned>(i),
                behind_ms);
-      this->sessions_[i].skip_frames(now, behind_ms * FRAME_SKIP_FACTOR);
+      // Capped, so a pause of the main loop does not turn into a long video outage
+      this->sessions_[i].skip_frames(now, std::min(behind_ms, FRAME_LAGGARD_MS) * FRAME_SKIP_FACTOR);
     }
   }
 
