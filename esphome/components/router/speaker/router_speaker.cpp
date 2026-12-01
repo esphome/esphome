@@ -76,8 +76,9 @@ void Router::loop() {
       }
 
       this->apply_cached_state_to_active_();
-      if (this->stop_after_switch_.exchange(false, std::memory_order_relaxed)) {
-        // The next play() starts the new output
+      // A switch while idle or a drain during the switch leaves the new output for the next play()
+      const bool stop_after_switch = this->stop_after_switch_.exchange(0, std::memory_order_relaxed) != 0;
+      if ((this->drain_pending_.exchange(0, std::memory_order_relaxed) != 0) || stop_after_switch) {
         this->state_ = speaker::STATE_STOPPED;
       } else {
         this->state_ = speaker::STATE_STARTING;
@@ -108,11 +109,19 @@ void Router::loop() {
     }
   } else if (active->is_stopped()) {
     this->state_ = speaker::STATE_STOPPED;
-  } else if (this->is_running()) {
-    // Can overwrite a concurrent stop() or finish(); fixed once the output stops
-    const speaker::State state = this->has_unplayed_audio() ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
-    if (state != this->state_) {
-      this->state_ = state;
+  } else {
+    speaker::State current = this->state_;
+    if ((current == speaker::STATE_RUNNING) || (current == speaker::STATE_IDLE)) {
+      const speaker::State next = this->has_unplayed_audio() ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
+      // Replaces only RUNNING or IDLE, so a concurrent stop() or finish() is kept
+      if (next != current) {
+        this->state_.compare_exchange_strong(current, next);
+      }
+      // Only once the output has started, so the drain cannot cancel its start
+      if ((this->drain_pending_.load(std::memory_order_relaxed) != 0) &&
+          (this->drain_pending_.exchange(0, std::memory_order_relaxed) != 0)) {
+        active->drain();
+      }
     }
   }
 }
@@ -154,7 +163,8 @@ size_t Router::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait
 }
 
 void Router::start() {
-  this->stop_after_switch_.store(false, std::memory_order_relaxed);
+  this->stop_after_switch_.store(0, std::memory_order_relaxed);
+  this->drain_pending_.store(0, std::memory_order_relaxed);
   this->frames_in_pipeline_.store(0, std::memory_order_release);
   this->apply_cached_state_to_active_();
   this->state_ = speaker::STATE_STARTING;
@@ -166,25 +176,21 @@ void Router::start() {
 void Router::stop() {
   // Cancel any pending mid-switch start; the producer wants us stopped.
   this->pending_start_prev_idx_.store(-1, std::memory_order_relaxed);
-  this->stop_after_switch_.store(false, std::memory_order_relaxed);
+  this->stop_after_switch_.store(0, std::memory_order_relaxed);
+  this->drain_pending_.store(0, std::memory_order_relaxed);
   this->state_ = speaker::STATE_STOPPING;
   this->get_active_output()->stop();
 }
 
 void Router::finish() {
   this->pending_start_prev_idx_.store(-1, std::memory_order_relaxed);
-  this->stop_after_switch_.store(false, std::memory_order_relaxed);
+  this->stop_after_switch_.store(0, std::memory_order_relaxed);
+  this->drain_pending_.store(0, std::memory_order_relaxed);
   this->state_ = speaker::STATE_STOPPING;
   this->get_active_output()->finish();
 }
 
-void Router::drain() {
-  if (this->pending_start_prev_idx_.load(std::memory_order_relaxed) >= 0) {
-    this->stop_after_switch_.store(true, std::memory_order_relaxed);
-  } else {
-    this->get_active_output()->drain();
-  }
-}
+void Router::drain() { this->drain_pending_.store(1, std::memory_order_relaxed); }
 
 bool Router::has_buffered_data() const { return this->get_active_output()->has_buffered_data(); }
 
@@ -237,7 +243,7 @@ bool Router::switch_to_output(speaker::Speaker *target) {
   const bool was_active = (this->state_ == speaker::STATE_STARTING || this->is_running());
   const int8_t old_idx = this->active_output_idx_.load(std::memory_order_relaxed);
   // Idle means no audio is coming, so leave the new output for the next play()
-  this->stop_after_switch_.store(this->state_ == speaker::STATE_IDLE, std::memory_order_relaxed);
+  this->stop_after_switch_.store(this->speaker::Speaker::is_idle() ? 1 : 0, std::memory_order_relaxed);
 
   if (was_active) {
     this->outputs_[old_idx]->stop();
