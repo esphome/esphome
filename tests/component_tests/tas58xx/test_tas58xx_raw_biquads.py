@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import math
 from pathlib import Path
 import re
 
@@ -90,6 +91,10 @@ def test_placement_and_generated_calls(
         "0x00000000",
         "0x00000000",
     ]
+    # DSP biquads per channel for the logs; PBTL counts on the left only; none without entries
+    assert "amp_btl->set_raw_biquad_counts(3, 3);" in main_cpp
+    assert "amp_pbtl->set_raw_biquad_counts(1, 0);" in main_cpp
+    assert "amp_none->set_raw_biquad_counts(" not in main_cpp
 
 
 def test_cut_without_channel_is_both() -> None:
@@ -113,7 +118,6 @@ def test_boost_with_channel_is_allowed(channel: str) -> None:
 
 def test_peak_gain_finds_a_narrow_peak() -> None:
     """A Q 20 peak of +1 dB at 1 kHz, designed at 96 kHz (RBJ peaking EQ, TI signs)."""
-    import math
 
     a = 10 ** (1 / 40)
     w0 = 2 * math.pi * 1000 / 96000

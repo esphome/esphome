@@ -357,13 +357,6 @@ bool TAS58xx::eq_pending_() const {
   return false;
 }
 
-uint8_t TAS58xx::raw_biquads_on_(uint8_t channel) const {
-  uint8_t count = 0;
-  for (const auto &biquad : this->raw_biquads_)
-    count += biquad.bq[channel] != NO_BQ;
-  return count;
-}
-
 void TAS58xx::biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const {
   // Byte offset from the first data register of BQ1 left's page; 15 left biquads, then 15 right
   const uint16_t offset = (this->model_->biquad_register - TAS58XX_DSP_FIRST_REGISTER) +
@@ -467,8 +460,8 @@ void TAS58xx::loop() {
       this->stop_eq_loop_();
       return;
     }
-    ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_,
-             this->raw_biquads_on_(TAS58XX_CHANNEL_LEFT), this->raw_biquads_on_(TAS58XX_CHANNEL_RIGHT));
+    ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
+             this->raw_biquads_right_);
   }
   // Release the EQ mute hold once everything is written
   if (this->eq_hold_) {
@@ -533,8 +526,7 @@ void TAS58xx::dump_config() {
                 LOG_STR_ARG(fault_output));
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   if (!this->raw_biquads_.empty()) {
-    ESP_LOGCONFIG(TAG, "  Raw Biquads: %u left, %u right", this->raw_biquads_on_(TAS58XX_CHANNEL_LEFT),
-                  this->raw_biquads_on_(TAS58XX_CHANNEL_RIGHT));
+    ESP_LOGCONFIG(TAG, "  Raw Biquads: %u left, %u right", this->raw_biquads_left_, this->raw_biquads_right_);
   }
 #endif
 #ifdef USE_BINARY_SENSOR

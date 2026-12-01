@@ -149,6 +149,11 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void loop() override;
   /// Codegen only: add a raw biquad; left_bq / right_bq 0-14 (BQ1-BQ15), or NO_BQ for a channel it does not apply to
   void add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words);
+  /// Codegen only: DSP biquads used on each channel, for the logs
+  void set_raw_biquad_counts(uint8_t left, uint8_t right) {
+    this->raw_biquads_left_ = left;
+    this->raw_biquads_right_ = right;
+  }
 #endif
 
   /// Clear faults, leave deep sleep and switch to play; the device waits in Hi-Z until an I2S clock is present.
@@ -233,8 +238,6 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   /// Mark EQ control and every raw biquad pending, after a reset
   void mark_eq_pending_();
   bool eq_pending_() const;
-  /// DSP biquads used on a channel, for the logs
-  uint8_t raw_biquads_on_(uint8_t channel) const;
   /// Write next pending EQ item (the EQ control, or one raw biquad on one channel); false if the write failed
   bool write_next_eq_item_();
   /// Page and register of a biquad: channel TAS58XX_CHANNEL_LEFT or _RIGHT; BQ 0-14
@@ -270,6 +273,8 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   bool mixer_written_{false};  // False while mixer write is pending
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   HighFrequencyLoopRequester high_freq_;  // Fast loop while EQ items are pending
+  uint8_t raw_biquads_left_{0};           // DSP biquads used per channel, from codegen
+  uint8_t raw_biquads_right_{0};
   bool eq_control_written_{false};
   bool eq_hold_{false};  // DSP held muted until every EQ write has succeeded
   bool eq_run_{false};   // The power state was read for this run of loop() calls
