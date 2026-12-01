@@ -332,15 +332,18 @@ void TAS58xx::write_dsp_() {
 
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
 void TAS58xx::add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words) {
-  this->raw_biquads_.push_back(RawBiquad{words, left_bq, right_bq, 0});
+  this->raw_biquads_.push_back(RawBiquad{words, {left_bq, right_bq}, 0});
 }
 
 void TAS58xx::mark_eq_pending_() {
   this->eq_control_written_ = this->raw_biquads_.empty();
   this->eq_hold_ = !this->raw_biquads_.empty();
   for (auto &biquad : this->raw_biquads_) {
-    biquad.channels_to_write = (biquad.left_bq != NO_BQ ? 1 << TAS58XX_CHANNEL_LEFT : 0) |
-                               (biquad.right_bq != NO_BQ ? 1 << TAS58XX_CHANNEL_RIGHT : 0);
+    biquad.channels_to_write = 0;
+    for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
+      if (biquad.bq[channel] != NO_BQ)
+        biquad.channels_to_write |= 1 << channel;
+    }
   }
 }
 
@@ -357,7 +360,7 @@ bool TAS58xx::eq_pending_() const {
 uint8_t TAS58xx::raw_biquads_on_(uint8_t channel) const {
   uint8_t count = 0;
   for (const auto &biquad : this->raw_biquads_)
-    count += (channel == TAS58XX_CHANNEL_LEFT ? biquad.left_bq : biquad.right_bq) != NO_BQ;
+    count += biquad.bq[channel] != NO_BQ;
   return count;
 }
 
@@ -394,7 +397,7 @@ bool TAS58xx::write_next_eq_item_() {
       const uint8_t pending = 1 << channel;
       if (!(biquad.channels_to_write & pending))
         continue;
-      const uint8_t bq = channel == TAS58XX_CHANNEL_LEFT ? biquad.left_bq : biquad.right_bq;
+      const uint8_t bq = biquad.bq[channel];
       if (!this->write_biquad_(channel, bq, biquad.words))
         return false;
       biquad.channels_to_write &= ~pending;
@@ -421,9 +424,10 @@ void TAS58xx::stop_eq_loop_() {
   this->disable_loop();
 }
 
-void TAS58xx::eq_write_failed_() {
-  ESP_LOGW(TAG, "EQ write incomplete: output stays muted, no sound until the EQ is written (retried each update)");
-  this->status_set_warning(LOG_STR("EQ write incomplete: output muted, no sound"));
+void TAS58xx::eq_write_failed_(const LogString *message) {
+  this->status_set_warning(
+      message != nullptr ? message
+                         : LOG_STR("EQ write incomplete: output muted until the EQ is written, retried each update"));
   this->stop_eq_loop_();
 }
 
@@ -458,6 +462,7 @@ void TAS58xx::loop() {
       return;
     }
     if (!dsp_writable(power_state)) {
+      ESP_LOGD(TAG, "[0x%02X] DSP left Play: EQ written again when it returns", this->address_);
       this->mark_eq_pending_();
       this->stop_eq_loop_();
       return;
@@ -468,7 +473,7 @@ void TAS58xx::loop() {
   // Release the EQ mute hold once everything is written
   if (this->eq_hold_) {
     if (!this->release_eq_hold_()) {
-      this->eq_write_failed_();
+      this->eq_write_failed_(LOG_STR("EQ written, unmute failed: output muted, retried each update"));
       return;
     }
     this->status_clear_warning();
@@ -567,6 +572,8 @@ bool TAS58xx::set_mute_(bool muted) {
 }
 
 bool TAS58xx::set_volume(float volume) {
+  if (this->is_failed())
+    return false;
   float previous = this->volume_;
   this->volume_ = clamp(volume, 0.0f, 1.0f);
   if (!this->write_volume_()) {

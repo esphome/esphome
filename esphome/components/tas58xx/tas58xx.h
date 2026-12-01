@@ -107,6 +107,7 @@ struct ModelInfo {
   uint8_t fault_output_pins;
   /// Name of FAULTZ pin n, for dump_config
   const LogString *(*fault_output_name)(uint8_t pin);
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
   /// First EQ biquad (BQ1 left) in book 0xAA; 15 left then 15 right follow, 20 bytes each
   uint8_t biquad_page;
   uint8_t biquad_register;
@@ -117,6 +118,7 @@ struct ModelInfo {
   uint8_t eq_control_length;
   /// EQ on: unique left/right coefficients, EQ not bypassed, as the TI tuning software writes it
   uint8_t eq_control_on[8];
+#endif
 };
 
 /// Biquads per channel in the EQ
@@ -225,8 +227,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   struct RawBiquad {
     std::array<uint32_t, 5> words;
-    uint8_t left_bq;
-    uint8_t right_bq;
+    std::array<uint8_t, 2> bq;  // BQ number per channel, NO_BQ where it does not apply
     uint8_t channels_to_write;  // Bit per channel: 1 << TAS58XX_CHANNEL_LEFT or _RIGHT
   };
   /// Mark EQ control and every raw biquad pending, after a reset
@@ -241,15 +242,11 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   bool write_biquad_(uint8_t channel, uint8_t bq, const std::array<uint32_t, 5> &words);
   /// Release the EQ mute hold after the last EQ write: the DSP now follows the user's mute state
   bool release_eq_hold_();
-  /// Log the incomplete EQ write, set the warning status and stop the loop; the output stays muted
-  void eq_write_failed_();
+  /// Set the warning status (default: EQ write incomplete) and stop the loop; the output stays muted
+  void eq_write_failed_(const LogString *message = nullptr);
   void stop_eq_loop_();
 
-  HighFrequencyLoopRequester high_freq_;  // Fast loop while EQ items are pending
   StaticVector<RawBiquad, TAS58XX_RAW_BIQUAD_COUNT> raw_biquads_;
-  bool eq_control_written_{false};
-  bool eq_hold_{false};  // DSP held muted until every EQ write has succeeded
-  bool eq_run_{false};   // The power state was read for this run of loop() calls
 #endif
 
   const ModelInfo *model_;
@@ -271,6 +268,12 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   uint8_t selected_book_{0};   // Book and page last selected; 0xFF when unknown after a failed write
   uint8_t selected_page_{0};
   bool mixer_written_{false};  // False while mixer write is pending
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+  HighFrequencyLoopRequester high_freq_;  // Fast loop while EQ items are pending
+  bool eq_control_written_{false};
+  bool eq_hold_{false};  // DSP held muted until every EQ write has succeeded
+  bool eq_run_{false};   // The power state was read for this run of loop() calls
+#endif
 };
 
 }  // namespace esphome::tas58xx

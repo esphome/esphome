@@ -181,13 +181,15 @@ TEST(TAS58xxRawBiquads, WritesOneItemPerCallAtTheFastLoopRate) {
   EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
 }
 
-TEST(TAS58xxRawBiquads, FailedComponentRefusesTheMuteChange) {
+TEST(TAS58xxRawBiquads, FailedComponentRefusesMuteAndVolumeChanges) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   amp.amp.mark_failed();
-  EXPECT_FALSE(amp.amp.set_mute_on());  // not stored while the EQ hold is set
+  EXPECT_FALSE(amp.amp.set_mute_on());
   EXPECT_FALSE(amp.amp.is_muted());
+  EXPECT_FALSE(amp.amp.set_volume(0.5f));
+  EXPECT_NE(amp.amp.volume(), 0.5f);
 }
 
 TEST(TAS58xxRawBiquads, MuteHoldKeepsTheChipMuted) {
@@ -376,10 +378,6 @@ TEST(TAS58xxRawBiquads, MixerWriteUnchanged) {
   EXPECT_EQ(amp.bus.page, 0);
 }
 
-}  // namespace esphome::tas58xx::testing
-
-namespace esphome::tas58xx::testing {
-
 TEST(TAS58xxRawBiquads, FailedPageSelectStopsAndReturnsToControlPort) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(5, NO_BQ, WORDS_A);  // BQ6 left continues on the next page
@@ -413,6 +411,61 @@ TEST(TAS58xxRawBiquads, PowerStateReadFailureWritesNothing) {
   amp.amp.update();
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_pending());
+}
+
+TEST(TAS58xxRawBiquads, FailedBookSelectStopsAndReturnsToControlPort) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, NO_BQ, WORDS_A);
+  amp.setup();
+  amp.bus.fail_eq_book_select = true;
+  start_audio(amp);
+  amp.loop_until_idle();
+  EXPECT_TRUE(amp.amp.eq_pending());
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_EQ(amp.bus.book, 0);
+  EXPECT_EQ(amp.bus.page, 0);
+
+  amp.amp.update();
+  amp.loop_until_idle();
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_EQ(biquad_at(amp.bus, 0x24, 0x18), BYTES_A);
+}
+
+TEST(TAS58xxRawBiquads, FailedFinalPowerStateReadKeepsTheHold) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.bus.reads_left = 1;  // the read at the start of the run works, the one after the last item fails
+  amp.loop_until_idle();
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_TRUE(amp.amp.eq_hold());
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.bus.chip_muted());
+  EXPECT_TRUE(amp.amp.is_idle());
+
+  amp.bus.reads_left = -1;
+  amp.amp.update();
+  amp.loop_until_idle();
+  EXPECT_FALSE(amp.amp.eq_hold());
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+TEST(TAS58xxRawBiquads, StatusReadFailureWhileHeldKeepsTheWarningUntilTheRelease) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  amp.bus.fail_reads = true;
+  amp.amp.update();
+  EXPECT_TRUE(amp.amp.status_has_warning());
+
+  amp.bus.fail_reads = false;
+  amp.amp.update();  // the status read works, but the EQ is not written yet
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  amp.loop_until_idle();
+  EXPECT_FALSE(amp.amp.eq_hold());
+  EXPECT_FALSE(amp.amp.status_has_warning());
 }
 
 }  // namespace esphome::tas58xx::testing

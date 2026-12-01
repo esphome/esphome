@@ -134,8 +134,13 @@ def _five_values(key: str, validator: Callable) -> Callable:
 RAW_BIQUAD_SCHEMA = cv.All(
     cv.Schema(
         {
-            cv.Optional(CONF_COEFFICIENTS): _five_values(CONF_COEFFICIENTS, cv.float_),
-            cv.Optional(CONF_WORDS): _five_values(CONF_WORDS, cv.int_),
+            cv.Optional(CONF_COEFFICIENTS): _five_values(
+                CONF_COEFFICIENTS,
+                cv.float_range(min=-COEFFICIENT_LIMIT, max=COEFFICIENT_LIMIT),
+            ),
+            cv.Optional(CONF_WORDS): _five_values(
+                CONF_WORDS, cv.int_range(min=0, max=WORD_MAX)
+            ),
             cv.Optional(CONF_CHANNEL): cv.one_of(
                 CHANNEL_LEFT, CHANNEL_RIGHT, CHANNEL_BOTH, lower=True
             ),
@@ -181,17 +186,6 @@ def peak_gain(values: list[float]) -> tuple[float, float]:
 
 
 def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) -> None:
-    for name, value in zip(
-        BIQUAD_VALUE_NAMES, entry.get(CONF_COEFFICIENTS, []), strict=False
-    ):
-        if not -COEFFICIENT_LIMIT <= value <= COEFFICIENT_LIMIT:
-            raise cv.Invalid(
-                f"coefficient {name} = {value} does not fit the DSP's 5.27 format",
-                path,
-            )
-    for name, value in zip(BIQUAD_VALUE_NAMES, entry.get(CONF_WORDS, []), strict=False):
-        if not 0 <= value <= WORD_MAX:
-            raise cv.Invalid(f"word {name} = {value} is not a 32-bit word", path)
     # Checked on the words the DSP runs
     values = [decode_word(word) for word in raw_biquad_words(entry)]
     b0, b1, b2, a1, a2 = values

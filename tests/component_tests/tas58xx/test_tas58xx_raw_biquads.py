@@ -144,6 +144,13 @@ def test_peak_gain_finds_a_narrow_peak() -> None:
             "coefficients must have exactly 5 values: b0 b1 b2 a1 a2",
         ),
         ({"words": [0] * 6}, "words must have exactly 5 values: b0 b1 b2 a1 a2"),
+        ({"coefficients": [16.5, 0.0, 0.0, 0.0, 0.0]}, "value must be at most 16.0"),
+        ({"coefficients": [-16.5, 0.0, 0.0, 0.0, 0.0]}, "value must be at least -16.0"),
+        (
+            {"words": [0x08000000, 0, 0, 0, 0x100000000]},
+            "value must be at most 4294967295",
+        ),
+        ({"words": [-1, 0, 0, 0, 0]}, "value must be at least 0"),
     ],
 )
 def test_schema_errors(entry: dict, message: str) -> None:
@@ -154,14 +161,6 @@ def test_schema_errors(entry: dict, message: str) -> None:
 @pytest.mark.parametrize(
     ("entry", "message"),
     [
-        (
-            {"coefficients": [16.5, 0.0, 0.0, 0.0, 0.0], "channel": "left"},
-            "coefficient b0 = 16.5 does not fit the DSP's 5.27 format",
-        ),
-        (
-            {"words": [0x08000000, 0, 0, 0, 0x100000000], "channel": "left"},
-            "word a2 = 4294967296 is not a 32-bit word",
-        ),
         (
             {"coefficients": [1.0, 0.0, 0.0, 0.0, 1.0], "channel": "left"},
             "Raw biquad 1 is unstable: check that a1 and a2 use the TI sign convention",

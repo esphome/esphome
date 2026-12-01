@@ -42,8 +42,17 @@ class DspBus final : public i2c::I2CBus {
       this->fail_eq_page_select = 0;
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     }
-    if (out_size != 0 && (this->fail_reads || (this->fail_eq_reads && this->book == EQ_BOOK)))
+    // The next select of the EQ book fails once
+    if (size == 2 && reg == 0x7F && this->fail_eq_book_select && data[1] == EQ_BOOK) {
+      this->fail_eq_book_select = false;
       return i2c::ERROR_NOT_ACKNOWLEDGED;
+    }
+    if (out_size != 0) {
+      if (this->fail_reads || this->reads_left == 0)
+        return i2c::ERROR_NOT_ACKNOWLEDGED;
+      if (this->reads_left > 0)
+        this->reads_left--;
+    }
     if (size > 1 && reg != 0x00 && reg != 0x7F) {
       this->writes.push_back({this->book, this->page, reg, std::vector<uint8_t>(data + 1, data + size)});
     }
@@ -79,10 +88,10 @@ class DspBus final : public i2c::I2CBus {
   int eq_writes_left{-1};  // Data writes in the EQ book that succeed before the rest fail; -1 for all
   bool fail_eq_control{false};
   bool fail_device_ctrl_2{false};
-  bool fail_mixer{false};
-  uint8_t fail_eq_page_select{0};  // Page in the EQ book whose next select fails once; 0 for none
+  uint8_t fail_eq_page_select{0};   // Page in the EQ book whose next select fails once; 0 for none
+  bool fail_eq_book_select{false};  // The next select of the EQ book fails once
+  int reads_left{-1};               // Reads that succeed before the rest fail; -1 for all
   bool fail_reads{false};
-  bool fail_eq_reads{false};  // Reads in the EQ book
 
  protected:
   bool fails_(uint8_t reg) {
@@ -96,14 +105,12 @@ class DspBus final : public i2c::I2CBus {
     }
     const bool control = (this->book == 0 && this->page == 0 && reg == 0x66) ||
                          (this->book == 0x8C && this->page == 0x0B && reg == 0x28);
-    const bool mixer = (this->book == 0x8C && this->page == 0x29 && reg == 0x18) ||
-                       (this->book == 0x8C && this->page == 0x0B && reg == 0x14);
     const bool ctrl_2 = this->book == 0 && this->page == 0 && reg == DEVICE_CTRL_2;
-    return (control && this->fail_eq_control) || (mixer && this->fail_mixer) || (ctrl_2 && this->fail_device_ctrl_2);
+    return (control && this->fail_eq_control) || (ctrl_2 && this->fail_device_ctrl_2);
   }
 };
 
-class TestTAS58xx : public TAS58xx {
+class TestTAS58xx final : public TAS58xx {
  public:
   explicit TestTAS58xx(const ModelInfo *model) : TAS58xx(model) {}
   bool eq_hold() const { return this->eq_hold_; }

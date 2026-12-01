@@ -120,6 +120,7 @@ const ModelInfo TAS5825M_MODEL = {
         },
     .fault_output_pins = 3,  // GPIO0, GPIO1, GPIO2 (ADR is an analog input only on TAS5825M)
     .fault_output_name = fault_output_name,
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
     .biquad_page = 0x01,
     .biquad_register = 0x30,
     .eq_control_book = 0x8C,
@@ -128,6 +129,7 @@ const ModelInfo TAS5825M_MODEL = {
     .eq_control_length = 8,
     // Gang EQ and Bypass EQ flags, 4 bytes each: EQ on, not ganged
     .eq_control_on = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+#endif
 };
 
 }  // namespace esphome::tas58xx
