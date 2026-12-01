@@ -516,3 +516,28 @@ def test_readelf_batches_keep_every_object(obj_dir: Path) -> None:
         analyzer._analyze_object_rodata()
     assert calls == [objects[:2], objects[2:]]
     assert analyzer._rodata_scanned_objects == {Path(o).resolve() for o in objects}
+
+
+@pytest.mark.parametrize(
+    ("rodata_in_ram", "level", "skipped"),
+    [
+        (True, "WARNING", "constants in RAM and string literals are not listed"),
+        (False, "DEBUG", "string literals are not listed"),
+    ],
+)
+def test_missing_objects_message(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    rodata_in_ram: bool,
+    level: str,
+    skipped: str,
+) -> None:
+    """ESP8266 says the RAM constants are skipped too; elsewhere it is only DEBUG."""
+    analyzer = make_analyzer()
+    analyzer.elf_path = tmp_path / "firmware.elf"
+    analyzer.rodata_in_ram = rodata_in_ram
+    with caplog.at_level("DEBUG", logger="esphome.analyze_memory"):
+        analyzer._analyze_object_rodata()
+    (record,) = [r for r in caplog.records if "No object files" in r.getMessage()]
+    assert record.levelname == level
+    assert record.getMessage().endswith(skipped)

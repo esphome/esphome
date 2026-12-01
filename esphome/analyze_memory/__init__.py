@@ -1631,10 +1631,15 @@ class MemoryAnalyzer:
 
     def _analyze_object_rodata(self) -> None:
         """Attribute .rodata without a symbol: literals, and unnamed constants where it is RAM."""
+        skipped = (
+            "constants in RAM and string literals"
+            if self.rodata_in_ram
+            else "string literals"
+        )
         if (found := self._rodata_objects()) is None:
             # Only ESP8266 loses RAM detail; elsewhere the bytes stay in unattributed flash
             (_LOGGER.warning if self.rodata_in_ram else _LOGGER.debug)(
-                "No object files next to the ELF, so string literals are not listed"
+                "No object files next to the ELF, so %s are not listed", skipped
             )
             return
         obj_dir, objects = found
@@ -1643,7 +1648,7 @@ class MemoryAnalyzer:
             batch = objects[start : start + _READELF_BATCH]
             result = run_tool([self.readelf_path, "-SW", "-sW", *batch])
             if result is None:
-                _LOGGER.warning("readelf failed, so string literals are not listed")
+                _LOGGER.warning("readelf failed, so %s are not listed", skipped)
                 return
             if result.returncode != 0:
                 # readelf still prints every object it could read
@@ -1724,6 +1729,8 @@ class MemoryAnalyzer:
             + [str(self.elf_path)]
         )
         dumps = _parse_hex_dumps(result.stdout) if result else {}
+        if missing := [n for n in names if n not in dumps]:
+            _LOGGER.debug("No hex dump of %s in %s", ", ".join(missing), self.elf_path)
         rodata = b"\0".join(bytes(dumps[n]) for n in names if n in dumps)
         if not rodata:
             _LOGGER.warning(
