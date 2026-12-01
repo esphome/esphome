@@ -146,8 +146,7 @@ bool TFLiteAudio::load_with_arena_(size_t arena_size) {
 }
 
 bool TFLiteAudio::load_streaming_model_() {
-  // The runtime takes the size of a stateful model's arena as it is. What a manifest names does not hold on every
-  // chip and esp-nn version, so larger ones are tried before giving up.
+  // The runtime takes a stateful model's arena size as it is, so larger sizes are tried before giving up.
   const size_t size = this->get_tensor_arena_size();
   bool loaded = false;
   for (const size_t arena_size : {size, size + size / 2, size * 2}) {

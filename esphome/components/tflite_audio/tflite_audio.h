@@ -47,7 +47,6 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void set_probability_cutoff(uint8_t cutoff) { this->probability_cutoff_ = cutoff; }
   void set_sliding_window_size(size_t size) { this->sliding_window_size_ = size; }
   void set_stop_after_detection(bool stop) { this->stop_after_detection_ = stop; }
-  /// Restores the saved enable state.
   void set_preference_key(uint32_t key);
   Trigger<std::string> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
 
@@ -86,7 +85,6 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   /// On the task: unload and report why.
   void fail_(Error error);
   void set_enabled_(bool enabled);
-  /// Started and enabled.
   bool should_listen_() const { return this->wanted_ && this->enabled_; }
 
   AudioEngine *engine_{nullptr};

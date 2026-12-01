@@ -36,7 +36,8 @@ class DetectionWindow {
   }
   /// Count one feature slice toward the cool-off, which only advances while the model is below the cutoff.
   void count_feature(uint8_t cutoff) {
-    if (this->cool_off_ > 0 && this->probabilities_[this->last_] < cutoff)
+    const uint8_t latest = this->probabilities_[this->last_];
+    if (this->cool_off_ > 0 && (latest < cutoff || latest == 0))
       this->cool_off_--;
   }
   /// True when a new probability lifts the average above the cutoff.

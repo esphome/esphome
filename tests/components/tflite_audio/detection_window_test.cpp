@@ -78,4 +78,13 @@ TEST(DetectionWindowTest, ResetClearsTheWindowAndRestartsTheCoolOff) {
   EXPECT_FALSE(window.detect(CUTOFF));
 }
 
+TEST(DetectionWindowTest, AZeroCutoffStillEndsTheCoolOff) {
+  DetectionWindow window;
+  window.init(1);
+  for (int i = 0; i < DetectionWindow::COOL_OFF_FEATURES; i++)
+    window.count_feature(0);
+  window.add(1);
+  EXPECT_TRUE(window.detect(0));
+}
+
 }  // namespace esphome::tflite_audio::testing

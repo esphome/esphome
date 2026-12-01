@@ -61,24 +61,20 @@ CONF_SLIDING_WINDOW_SIZE = "sliding_window_size"
 CONF_STOP_AFTER_DETECTION = "stop_after_detection"
 CONF_WAKE_WORD = "wake_word"
 
-# Used when neither the entry nor a manifest sets them.
 TUNING_DEFAULTS = {
     CONF_PROBABILITY_CUTOFF: 0.9,
     CONF_SLIDING_WINDOW_SIZE: 5,
     CONF_FEATURES_STEP_SIZE: 10,
 }
-# What the models of a version 1 manifest need; that format does not name them.
 V1_MANIFEST_VALUES = {CONF_FEATURES_STEP_SIZE: 20, CONF_TENSOR_ARENA_SIZE: 45672}
 
 SLIDING_WINDOW_RANGE = cv.int_range(min=1, max=255)
 FEATURES_STEP_RANGE = cv.int_range(min=1, max=30)
 
-# The "micro" section of a manifest, in the format micro_wake_word reads: for each
-# name, the option it supplies and its validator.
+# The "micro" section of a manifest: for each name, the option it supplies and its validator.
 MANIFEST_KEYS = {
     "probability_cutoff": (CONF_PROBABILITY_CUTOFF, cv.float_range(min=0, max=1)),
     "sliding_window_size": (CONF_SLIDING_WINDOW_SIZE, SLIDING_WINDOW_RANGE),
-    # The name in version 1
     "sliding_window_average_size": (CONF_SLIDING_WINDOW_SIZE, SLIDING_WINDOW_RANGE),
     "feature_step_size": (CONF_FEATURES_STEP_SIZE, FEATURES_STEP_RANGE),
     "tensor_arena_size": (CONF_TENSOR_ARENA_SIZE, cv.int_range(min=1)),
@@ -139,7 +135,6 @@ CONFIG_SCHEMA = cv.All(
                 max_channels=1,
             ),
             cv.Optional(CONF_WAKE_WORD): cv.string_strict,
-            # No schema defaults: apply_manifest fills these in.
             cv.Optional(CONF_PROBABILITY_CUTOFF): cv.percentage,
             cv.Optional(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
             cv.Optional(CONF_FEATURES_STEP_SIZE): FEATURES_STEP_RANGE,
@@ -262,7 +257,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_probability_cutoff(int(config[CONF_PROBABILITY_CUTOFF] * 255)))
     cg.add(var.set_sliding_window_size(config[CONF_SLIDING_WINDOW_SIZE]))
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
-    # Where the enable state is saved
     cg.add(var.set_preference_key(fnv1a_32bit_hash(f"{DOMAIN} {config[CONF_ID]}")))
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
 

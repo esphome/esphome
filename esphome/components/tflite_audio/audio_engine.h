@@ -71,6 +71,7 @@ class AudioEngine final : public Component
   microphone::MicrophoneSource *microphone_source_{nullptr};
   FixedVector<TFLiteAudio *> models_;
   std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
+  Mutex ring_buffer_mutex_;  // guards ring_buffer_, which a microphone callback may read as it is replaced
   struct FrontendConfig frontend_config_{};
   struct FrontendState frontend_state_{};
   EventGroupHandle_t event_group_{nullptr};
