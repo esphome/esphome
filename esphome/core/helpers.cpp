@@ -54,7 +54,8 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-// Whole-word entries: GCC narrows a half-word use to a 16-bit load, which faults on ESP8266 flash
+#ifdef USE_ESP8266
+// Whole-word entries in flash: GCC narrows a half-word use to a 16-bit load, which faults on ESP8266 flash
 static constexpr uint32_t CRC16_A001_LE_LO[16] PROGMEM = {
     0x00000000, 0x0000c0c1, 0x0000c181, 0x00000140, 0x0000c301, 0x000003c0, 0x00000280, 0x0000c241,
     0x0000c601, 0x000006c0, 0x00000780, 0x0000c741, 0x00000500, 0x0000c5c1, 0x0000c481, 0x00000440,
@@ -64,7 +65,6 @@ static constexpr uint32_t CRC16_A001_LE_HI[16] PROGMEM = {
     0x0000a001, 0x00006c00, 0x00007800, 0x0000b401, 0x00005000, 0x00009c01, 0x00008801, 0x00004400,
 };
 
-#ifndef USE_ESP32
 static constexpr uint32_t CRC16_8408_LE_LO[16] PROGMEM = {
     0x00000000, 0x00001189, 0x00002312, 0x0000329b, 0x00004624, 0x000057ad, 0x00006536, 0x000074bf,
     0x00008c48, 0x00009dc1, 0x0000af5a, 0x0000bed3, 0x0000ca6c, 0x0000dbe5, 0x0000e97e, 0x0000f8f7,
@@ -83,7 +83,6 @@ static constexpr uint32_t CRC16_1021_BE_HI[16] PROGMEM = {
     0x00000000, 0x12310000, 0x24620000, 0x36530000, 0x48c40000, 0x5af50000, 0x6ca60000, 0x7e970000,
     0x91880000, 0x83b90000, 0xb5ea0000, 0xa7db0000, 0xd94c0000, 0xcb7d0000, 0xfd2e0000, 0xef1f0000,
 };
-#endif
 
 static uint16_t crc16_le_nybbles(const uint8_t *data, uint16_t len, uint32_t crc, const uint32_t *lo,
                                  const uint32_t *hi) {
@@ -94,6 +93,26 @@ static uint16_t crc16_le_nybbles(const uint8_t *data, uint16_t len, uint32_t crc
   }
   return crc;
 }
+#else
+static const uint16_t CRC16_A001_LE_LUT_L[] = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,
+                                               0xc601, 0x06c0, 0x0780, 0xc741, 0x0500, 0xc5c1, 0xc481, 0x0440};
+static const uint16_t CRC16_A001_LE_LUT_H[] = {0x0000, 0xcc01, 0xd801, 0x1400, 0xf001, 0x3c00, 0x2800, 0xe401,
+                                               0xa001, 0x6c00, 0x7800, 0xb401, 0x5000, 0x9c01, 0x8801, 0x4400};
+
+#ifndef USE_ESP32
+static const uint16_t CRC16_8408_LE_LUT_L[] = {0x0000, 0x1189, 0x2312, 0x329b, 0x4624, 0x57ad, 0x6536, 0x74bf,
+                                               0x8c48, 0x9dc1, 0xaf5a, 0xbed3, 0xca6c, 0xdbe5, 0xe97e, 0xf8f7};
+static const uint16_t CRC16_8408_LE_LUT_H[] = {0x0000, 0x1081, 0x2102, 0x3183, 0x4204, 0x5285, 0x6306, 0x7387,
+                                               0x8408, 0x9489, 0xa50a, 0xb58b, 0xc60c, 0xd68d, 0xe70e, 0xf78f};
+#endif
+
+#ifndef USE_ESP32
+static const uint16_t CRC16_1021_BE_LUT_L[] = {0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50a5, 0x60c6, 0x70e7,
+                                               0x8108, 0x9129, 0xa14a, 0xb16b, 0xc18c, 0xd1ad, 0xe1ce, 0xf1ef};
+static const uint16_t CRC16_1021_BE_LUT_H[] = {0x0000, 0x1231, 0x2462, 0x3653, 0x48c4, 0x5af5, 0x6ca6, 0x7e97,
+                                               0x9188, 0x83b9, 0xb5ea, 0xa7db, 0xd94c, 0xcb7d, 0xfd2e, 0xef1f};
+#endif
+#endif  // USE_ESP8266
 
 #if !defined(USE_ESP32) && !defined(USE_LIBRETINY)
 // Nybble-at-a-time CRC-32: 64 bytes of table instead of the usual 1 KiB, at
@@ -145,12 +164,26 @@ uint16_t crc16(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t reverse
   }
 #ifndef USE_ESP32
   if (reverse_poly == 0x8408) {
+#ifdef USE_ESP8266
     crc = crc16_le_nybbles(data, len, crc, CRC16_8408_LE_LO, CRC16_8408_LE_HI);
+#else
+    while (len--) {
+      uint8_t combo = crc ^ (uint8_t) *data++;
+      crc = (crc >> 8) ^ CRC16_8408_LE_LUT_L[combo & 0x0F] ^ CRC16_8408_LE_LUT_H[combo >> 4];
+    }
+#endif
   } else
 #endif
   {
     if (reverse_poly == 0xa001) {
+#ifdef USE_ESP8266
       crc = crc16_le_nybbles(data, len, crc, CRC16_A001_LE_LO, CRC16_A001_LE_HI);
+#else
+      while (len--) {
+        uint8_t combo = crc ^ (uint8_t) *data++;
+        crc = (crc >> 8) ^ CRC16_A001_LE_LUT_L[combo & 0x0F] ^ CRC16_A001_LE_LUT_H[combo >> 4];
+      }
+#endif
     } else {
       while (len--) {
         crc ^= *data++;
@@ -179,6 +212,7 @@ uint16_t crc16be(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t poly,
   }
 #ifndef USE_ESP32
   if (poly == 0x1021) {
+#ifdef USE_ESP8266
     const uint32_t *lo = CRC16_1021_BE_LO;
     const uint32_t *hi = CRC16_1021_BE_HI;
     uint32_t acc = uint32_t(crc) << 16;
@@ -188,6 +222,12 @@ uint16_t crc16be(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t poly,
       acc = (acc << 8) ^ lo[combo & 0x0F] ^ hi[combo >> 4];
     }
     crc = acc >> 16;
+#else
+    while (len--) {
+      uint8_t combo = (crc >> 8) ^ *data++;
+      crc = (crc << 8) ^ CRC16_1021_BE_LUT_L[combo & 0x0F] ^ CRC16_1021_BE_LUT_H[combo >> 4];
+    }
+#endif
   } else
 #endif
   {
