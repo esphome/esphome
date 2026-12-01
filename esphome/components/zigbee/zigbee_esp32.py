@@ -33,8 +33,6 @@ from esphome.const import (
     CONF_VALUE,
     CONF_VERSION,
     CONF_WIFI,
-    CONF_ZIGBEE_ID,
-    CONF_ZIGBEE_NUMBER,
     DEVICE_CLASS_BATTERY,
     DEVICE_CLASS_OUTLET,
     DEVICE_CLASS_VOLTAGE,
@@ -56,6 +54,8 @@ from .const import (
     CONF_ROUTER,
     CONF_SLEEPY,
     CONF_USE_DEVICE_TYPE,
+    CONF_ZIGBEE_ID,
+    CONF_ZIGBEE_NUMBER,
     KEY_ZIGBEE,
     KEY_ZIGBEE_AREA_STR,
     KEY_ZIGBEE_VERSION_STR,
@@ -77,6 +77,7 @@ from .const_esp32 import (
     CONNECT,
     DEVICE_ID,
     DEVICE_TYPE,
+    DEVICE_TYPES_WITH_HELPER_CASES,
     KEY_ZIGBEE_ATTRIBUTES,
     KEY_ZIGBEE_EP,
     ROLE,
@@ -430,6 +431,18 @@ async def _zigbee_add_sdkconfigs(config: ConfigType) -> None:
         add_idf_sdkconfig_option("CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE", 4096)
 
 
+def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
+    for ep in ep_dict.values():
+        if (device_type := ep.get(DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
+            cg.add_define(f"USE_ZB_DEVICE_{device_type}")
+        for cluster in ep.get(CONF_CLUSTERS, []):
+            if (cluster_id := cluster[CONF_ID]) in CLUSTER_ID and cluster_id not in (
+                "BASIC",
+                "IDENTIFY",
+            ):
+                cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
+
+
 async def attributes_to_code(
     var: cg.Pvariable, ep_num: int, cl: dict[str, Any]
 ) -> None:
@@ -490,6 +503,7 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     # create endpoints
     zb_data = CORE.data.get(KEY_ZIGBEE, {})
     ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
+    add_zigbee_defines(ep_dict)
 
     # setup zigbee components
     var = cg.new_Pvariable(config[CONF_ID])

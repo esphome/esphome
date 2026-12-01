@@ -1,6 +1,7 @@
 import abc
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+import functools
 import inspect
 import math
 import re
@@ -545,6 +546,117 @@ def extern_progmem_array(
     return MockObj(qualified_name, ".")
 
 
+class ExternTableDefinitionExpression(Expression):
+    __slots__ = ("name", "rhs", "constinit")
+
+    def __init__(self, name: str, rhs: Expression, constinit: bool) -> None:
+        self.name = name
+        self.rhs = rhs
+        self.constinit = constinit
+
+    def __str__(self) -> str:
+        prefix = "ESPHOME_FLASH_CONSTINIT " if self.constinit else ""
+        return f"{prefix}decltype({self.name}) {self.name} PROGMEM = {self.rhs}"
+
+
+def _check_static_pointers(args: Iterable[SafeExpType]) -> None:
+    # Lazy: esphome.cpp_types imports this module
+    from esphome.cpp_types import nullptr
+
+    for arg in args:
+        # A null pointer is a constant initializer too
+        if (
+            isinstance(arg, MockObj)
+            and arg is not nullptr
+            and not is_static_pointer(arg)
+        ):
+            raise EsphomeError(
+                f"'{arg}' must be created with cg.new_Pvariable so its address is known "
+                "at compile time"
+            )
+
+
+@functools.lru_cache(maxsize=16)
+def _lex_define_flags(flags: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """(name, value) of each -D flag; cached so a malformed flag warns once, not once per table."""
+    # Lazy: esphome.platformio imports codegen
+    from esphome.platformio.library import lex_build_flags
+
+    return tuple(
+        (name, value)
+        for flag in lex_build_flags(list(flags), "build_flags")
+        if flag.startswith("-D")
+        for name, _, value in (flag[2:].partition("="),)
+    )
+
+
+def _define_flags() -> tuple[tuple[str, str], ...]:
+    return _lex_define_flags(tuple(sorted(CORE.build_flags)))
+
+
+def defined_values() -> dict[str, set[str]]:
+    """Every value each define has so far, from add_define and from -D build flags."""
+    values: dict[str, set[str]] = {}
+    for define in CORE.defines:
+        values.setdefault(define.name, set()).add(str(define.value))
+    for name, value in _define_flags():
+        values.setdefault(name, set()).add(value)
+    return values
+
+
+def add_count_define(name: str, value: int, *, reason: str) -> None:
+    """``add_define(name, value)`` for a count codegen sizes, failing with ``reason`` if
+    ``name`` is already defined as anything else by add_define or a -D build flag."""
+    defined = {str(define.value) for define in CORE.defines if define.name == name}
+    defined.update(
+        flag_value for flag_name, flag_value in _define_flags() if flag_name == name
+    )
+    if others := sorted(defined - {str(value)}):
+        raise EsphomeError(
+            f"{name} is defined as {', '.join(others)} elsewhere, but codegen sizes it as "
+            f"{value}. Remove that define; {reason}."
+        )
+    add_define(name, value)
+
+
+def extern_progmem_table(
+    qualified_name: str,
+    items: Sequence[SafeExpType],
+    *,
+    count_define: str,
+    reason: str,
+    std_array: bool = False,
+) -> "MockObj":
+    """Define a PROGMEM table declared extern and sized by ``count_define``; see extern_progmem_array.
+
+    Sets ``count_define`` to ``len(items)`` with add_count_define and static_asserts it. Without
+    ``std_array`` the declaration is an unsized pointer array, given a nullptr when empty.
+    ``std_array`` is for ``extern const std::array<T, COUNT>``: the table is ESPHOME_FLASH_CONSTINIT
+    and goes after the user includes, so it follows the shared PROGMEM strings it may point to.
+    """
+    from esphome.cpp_types import nullptr
+
+    add_count_define(count_define, len(items), reason=reason)
+    rhs = ArrayInitializer(*items)
+    if std_array:
+        rhs = ArrayInitializer(rhs)
+    elif not items:
+        # Never read, but an unsized array needs an element
+        rhs = ArrayInitializer(nullptr)
+    add_to = add_global_after_includes if std_array else add_global
+    add_to(ExternTableDefinitionExpression(qualified_name, rhs, std_array))
+    # Also catches a count defined after the check above
+    add_to(
+        CallExpression(
+            RawExpression("static_assert"),
+            # Raw, not BinOpExpression, which would wrap the comparison in parentheses
+            RawExpression(f"{count_define} == {len(items)}"),
+            StringLiteral(f"{count_define} must match {qualified_name}"),
+        )
+    )
+    return MockObj(qualified_name, ".")
+
+
 def shared_progmem_array(
     name: str,
     type_: "MockObjClass",
@@ -564,12 +676,7 @@ def shared_progmem_array(
     arrays: dict[str, MockObj] = CORE.data.setdefault("shared_progmem_array", {})
     rhs = safe_exp(rhs)
     if not constexpr and isinstance(rhs, ArrayInitializer):
-        for arg in rhs.args:
-            if isinstance(arg, MockObj) and not is_static_pointer(arg):
-                raise EsphomeError(
-                    f"'{arg}' must be created with cg.new_Pvariable so its address is known "
-                    "at compile time"
-                )
+        _check_static_pointers(rhs.args)
     key = f"{type_} {rhs} {constexpr}"
     if share and (array := arrays.get(key)) is not None:
         return array
@@ -824,6 +931,7 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
         pointer_type = id_.type
         storage_name = _pstorage_name(actual_type, id_.id)
 
+        address = f"reinterpret_cast<{pointer_type} *>({storage_name})"
         # Declare aligned byte array for the object storage
         CORE.add_global(
             RawStatement(
@@ -837,22 +945,26 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
                 f"static {pointer_type}",
                 "*const ",
                 id_,
-                MockObj(f"reinterpret_cast<{pointer_type} *>({storage_name})"),
+                MockObj(address),
             )
         )
         placement_new = CallExpression(f"new({id_.id}) {actual_type}", *call_expr.args)
         CORE.add(ExpressionStatement(placement_new))
         CORE.data.setdefault(_STATIC_POINTER_IDS, set()).add(id_.id)
+        CORE.data.setdefault(_STATIC_POINTER_ADDRESSES, {})[id_.id] = address
     else:
         decl = VariableDeclarationExpression(id_.type, "*", id_, static=True)
         CORE.add_global(decl)
         CORE.add(AssignmentExpression(None, None, id_, rhs))
+        if (address := static_pointer_address(rhs)) is not None:
+            CORE.data[_STATIC_POINTER_ADDRESSES][id_.id] = address
 
     CORE.register_variable(id_, obj)
     return obj
 
 
 _STATIC_POINTER_IDS = "static_pointer_ids"
+_STATIC_POINTER_ADDRESSES = "static_pointer_addresses"
 
 
 def is_static_pointer(obj: SafeExpType) -> bool:
@@ -864,6 +976,20 @@ def is_static_pointer(obj: SafeExpType) -> bool:
     return isinstance(obj, MockObj) and str(obj.base) in CORE.data.get(
         _STATIC_POINTER_IDS, ()
     )
+
+
+def static_pointer_address(obj: SafeExpType) -> str | None:
+    """Constant address expression of a static Pvariable or an alias of one, else None."""
+    if not isinstance(obj, MockObj):
+        return None
+    return CORE.data.get(_STATIC_POINTER_ADDRESSES, {}).get(str(obj.base))
+
+
+def require_static_address(var: SafeExpType, what: str) -> str:
+    """``static_pointer_address`` of ``var``; ``what`` ends the error raised when it has none."""
+    if (address := static_pointer_address(var)) is None:
+        raise EsphomeError(f"{var} must be created with cg.new_Pvariable {what}")
+    return address
 
 
 def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
