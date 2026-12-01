@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <random>
 #include <string>
 
@@ -125,7 +126,7 @@ TEST(SseChunk, MatchesReferenceOnRandomMessages) {
     const size_t len = rng() % 120;
     for (size_t k = 0; k < len; k++)
       m += alphabet[rng() % (sizeof(alphabet) - 1)];
-    expect_same(m, events[rng() % 7], (rng() % 3 == 0) ? 0 : rng(), (rng() % 4 == 0) ? 30000 : 0);
+    expect_same(m, events[rng() % std::size(events)], (rng() % 3 == 0) ? 0 : rng(), (rng() % 4 == 0) ? 30000 : 0);
   }
 }
 
