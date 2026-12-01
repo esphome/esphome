@@ -15,11 +15,15 @@ SMTW = re.compile(r"\[W\]\[smt100[^\]]*\]: (.*)")
 
 reqs: dict[int, dict] = {}
 cur = 0
+restarts = 0
 for line in (
     pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
 ):
     if m := REQ.search(line):
         n = int(m[1])
+        if n <= cur:  # counter restarted: the device rebooted, keep only the last boot
+            restarts += 1
+            reqs.clear()
         if cur in reqs:
             reqs[cur]["loop"] = (int(m[5]), int(m[6]), int(m[7]))
         cur = n
@@ -67,3 +71,8 @@ if soak:
         f"{min(lat) if lat else '-'}..{max(lat) if lat else '-'} ms, loop enables per cycle {set(en)}, "
         f"loop on share {min(on):.3f}..{max(on):.3f}"
     )
+if restarts:
+    print(
+        f"FAIL: request counter restarted {restarts} time(s); only the last boot is summarized"
+    )
+    sys.exit(1)
