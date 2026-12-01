@@ -92,6 +92,18 @@ TEST_F(PCM1863InputSelectTest, InputSetBeforeSetupIsWrittenBySetup) {
   EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_R], PCM1863_INPUT_SEL_RSV | 0x04);
 }
 
+TEST_F(PCM1863InputSelectTest, MicGainSetBeforeSetupIsWrittenBySetupThenApplied) {
+  // 0.5 dB steps: 6 dB is 12, 10 dB is 20
+  EXPECT_TRUE(this->adc_.set_mic_gain(6.0f));
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_L], 0);
+  this->adc_.call();
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_L], 12);
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_R], 12);
+  EXPECT_TRUE(this->adc_.set_mic_gain(10.0f));
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_L], 20);
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_R], 20);
+}
+
 TEST_F(PCM1863InputSelectTest, FailedSetupRejectsTheSelect) {
   this->bus_.fail = true;
   this->adc_.call();
