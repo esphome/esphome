@@ -51,7 +51,7 @@ TEST(SpeakerState, StateQueries) {
     FakeSpeaker speaker;
     speaker.set_state(c.state);
     EXPECT_EQ(speaker.is_running(), c.running);
-    EXPECT_EQ(speaker.is_idle(), c.idle);
+    EXPECT_EQ(speaker.is_played_out(), c.idle);
     EXPECT_EQ(speaker.is_stopped(), c.stopped);
   }
 }
@@ -61,16 +61,16 @@ TEST(SpeakerState, AudioWrittenWhileIdleIsNotIdle) {
   speaker.set_state(STATE_IDLE);
   const uint8_t data[4] = {};
   speaker.play(data, sizeof(data));
-  EXPECT_FALSE(speaker.is_idle());
+  EXPECT_FALSE(speaker.is_played_out());
   EXPECT_TRUE(speaker.is_running());
 }
 
 TEST(SpeakerState, IdleUsesTheSpeakersUnplayedAudio) {
   InFlightSpeaker speaker;
   speaker.set_state(STATE_IDLE);
-  EXPECT_TRUE(speaker.is_idle());
+  EXPECT_TRUE(speaker.is_played_out());
   speaker.in_flight = true;
-  EXPECT_FALSE(speaker.is_idle());
+  EXPECT_FALSE(speaker.is_played_out());
 }
 
 TEST(SpeakerState, DrainFinishesASpeakerWithoutIdleSupport) {

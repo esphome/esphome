@@ -76,7 +76,7 @@ class Speaker {
   }
   bool is_stopped() const { return this->state_ == STATE_STOPPED; }
   /// @brief Running with nothing left to play. Safe from any task; false as soon as play() writes audio.
-  bool is_idle() const { return this->state_ == STATE_IDLE && !this->has_unplayed_audio(); }
+  bool is_played_out() const { return this->state_ == STATE_IDLE && !this->has_unplayed_audio(); }
 
   // Volume and mute are independent: changing one never alters the other's stored state. Volume control is
   // handled by the configured audio dac components, every one of them getting the same volume and mute. Individual
@@ -158,7 +158,7 @@ class Speaker {
   }
 #endif
 
-  // Atomic: is_running() and is_idle() are read from audio tasks
+  // Atomic: is_running() and is_played_out() are read from audio tasks
   std::atomic<State> state_{STATE_STOPPED};
   bool mute_state_{false};
   audio::AudioStreamInfo audio_stream_info_;
