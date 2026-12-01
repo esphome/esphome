@@ -17,7 +17,7 @@ from esphome.const import (
     CONF_NUMBER,
     CONF_PIN,
 )
-from esphome.core import CORE, core_data_accessor
+from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -87,7 +87,10 @@ class ZephyrPWMData:
     pwm_blocks: list[PWMBlock] = field(default_factory=list)
 
 
-_get_data = core_data_accessor(DOMAIN, ZephyrPWMData)
+def _get_data() -> ZephyrPWMData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = ZephyrPWMData()
+    return CORE.data[DOMAIN]
 
 
 def _allocate_blocks() -> None:

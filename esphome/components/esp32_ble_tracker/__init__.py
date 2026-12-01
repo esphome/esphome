@@ -31,13 +31,7 @@ from esphome.const import (
     CONF_MAX_CONNECTIONS,
     CONF_TRIGGER_ID,
 )
-from esphome.core import (
-    CORE,
-    CoroPriority,
-    TimePeriod,
-    core_data_accessor,
-    coroutine_with_priority,
-)
+from esphome.core import CORE, CoroPriority, TimePeriod, coroutine_with_priority
 from esphome.enum import StrEnum
 from esphome.types import ConfigType
 
@@ -64,9 +58,9 @@ class BLEFeatures(StrEnum):
 ESP32_BLE_TRACKER_REQUIRED_FEATURES_KEY = "esp32_ble_tracker_required_features"
 
 
-_get_required_features = core_data_accessor(
-    ESP32_BLE_TRACKER_REQUIRED_FEATURES_KEY, set[BLEFeatures]
-)
+def _get_required_features() -> set[BLEFeatures]:
+    """Get the set of required BLE features from CORE.data."""
+    return CORE.data.setdefault(ESP32_BLE_TRACKER_REQUIRED_FEATURES_KEY, set())
 
 
 # Slot counters sizing the tracker's StaticVector storage; one request per
@@ -139,7 +133,10 @@ class TrackerData:
     connection_window_injected: bool = False
 
 
-_get_data = core_data_accessor(DOMAIN, TrackerData)
+def _get_data() -> TrackerData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = TrackerData()
+    return CORE.data[DOMAIN]
 
 
 def _scan_window_default() -> TimePeriod:

@@ -23,7 +23,7 @@ from esphome.components.const import (
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_FREQUENCY
-from esphome.core import CORE, core_data_accessor
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 DOMAIN = "sx127x"
@@ -279,7 +279,10 @@ class SX127xData:
     long_packet_defines_added: bool = False
 
 
-_get_data = core_data_accessor(DOMAIN, SX127xData)
+def _get_data() -> SX127xData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = SX127xData()
+    return CORE.data[DOMAIN]
 
 
 async def to_code(config: ConfigType) -> None:

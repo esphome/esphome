@@ -5,7 +5,7 @@ from esphome import automation
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_ON_TIMEOUT, CONF_TIMEOUT
-from esphome.core import core_data_accessor
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@esphome/core"]
@@ -27,7 +27,10 @@ class ProvisioningData:
     ap_without_sta: bool = False
 
 
-_get_data = core_data_accessor(DOMAIN, ProvisioningData)
+def _get_data() -> ProvisioningData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = ProvisioningData()
+    return CORE.data[DOMAIN]
 
 
 def register_source(name: str) -> None:

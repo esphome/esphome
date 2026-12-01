@@ -61,7 +61,6 @@ from esphome.core import (
     ID,
     CoroPriority,
     Lambda,
-    core_data_accessor,
     coroutine,
     coroutine_with_priority,
 )
@@ -155,7 +154,8 @@ class _RemoteBaseData:
     flash_dumpers: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
-_get_data = core_data_accessor(DOMAIN, _RemoteBaseData)
+def _get_data() -> _RemoteBaseData:
+    return CORE.data.setdefault(DOMAIN, _RemoteBaseData())
 
 
 def _get_dumper_tables() -> dict[str, tuple[MockObj, list[MockObj]]]:

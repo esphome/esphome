@@ -36,7 +36,7 @@ async def test_register_component(monkeypatch):
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
 
-    core_mock = Mock(component_ids=["foo.bar"])
+    core_mock = Mock(component_ids=["foo.bar"], data={})
     monkeypatch.setattr(ch, "CORE", core_mock)
 
     add_mock = Mock()
@@ -73,7 +73,7 @@ async def test_register_component__with_setup_priority(monkeypatch):
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
 
-    core_mock = Mock(component_ids=["foo.bar"])
+    core_mock = Mock(component_ids=["foo.bar"], data={})
     monkeypatch.setattr(ch, "CORE", core_mock)
 
     add_mock = Mock()
@@ -95,14 +95,15 @@ async def test_register_component__with_setup_priority(monkeypatch):
     assert core_mock.component_ids == []
 
 
-def test_register_component_source_empty_name() -> None:
+def test_register_component_source_empty_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ch, "CORE", Mock(data={}))
     assert register_component_source("") == 0
 
 
 def test_register_component_source_deduplicates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(ch, "CORE", Mock())  # swallows the table job
+    monkeypatch.setattr(ch, "CORE", Mock(data={}))
     idx1 = register_component_source("wifi")
     idx2 = register_component_source("api")
     idx3 = register_component_source("wifi")
@@ -137,6 +138,7 @@ async def test_generate_component_source_table_empty_pool(
     """Test that _generate_component_source_table does nothing with an empty pool."""
     from esphome.cpp_helpers import _generate_component_source_table
 
+    monkeypatch.setattr(ch, "CORE", Mock(data={}))
     add_global_mock = Mock()
     monkeypatch.setattr(ch, "add_global", add_global_mock)
     await _generate_component_source_table()
@@ -151,8 +153,9 @@ def test_register_component_source_overflow_warns(
         sources={f"comp_{i}": i + 1 for i in range(0xFF)},
         table_registered=True,
     )
-    ch.CORE.data[ch._COMPONENT_SOURCE_DOMAIN] = pool
-    monkeypatch.setattr(ch.CORE, "testing_mode", False)
+    monkeypatch.setattr(
+        ch, "CORE", Mock(data={ch._COMPONENT_SOURCE_DOMAIN: pool}, testing_mode=False)
+    )
     with caplog.at_level(logging.WARNING):
         idx = register_component_source("overflow_component")
     assert idx == 0
@@ -168,8 +171,9 @@ def test_register_component_source_overflow_suppressed_in_testing_mode(
         sources={f"comp_{i}": i + 1 for i in range(0xFF)},
         table_registered=True,
     )
-    ch.CORE.data[ch._COMPONENT_SOURCE_DOMAIN] = pool
-    monkeypatch.setattr(ch.CORE, "testing_mode", True)
+    monkeypatch.setattr(
+        ch, "CORE", Mock(data={ch._COMPONENT_SOURCE_DOMAIN: pool}, testing_mode=True)
+    )
     with caplog.at_level(logging.WARNING):
         idx = register_component_source("overflow_component")
     assert idx == 0
@@ -392,7 +396,7 @@ async def test_new_bus_component_source_is_the_caller(
     base.__str__ = lambda self: "foo.bar"
     var = Mock(base=base)
     monkeypatch.setattr(ch, "new_Pvariable", Mock(return_value=var))
-    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"]))
+    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"], data={}))
     monkeypatch.setattr(ch, "add", Mock())
     monkeypatch.setattr(ch, "App", Mock())
     source = Mock(return_value=1)
@@ -469,7 +473,7 @@ def _register_component_mocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mo
     var = Mock(base=base)
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
-    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"]))
+    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"], data={}))
     monkeypatch.setattr(ch, "add", Mock())
     return var, app_mock
 

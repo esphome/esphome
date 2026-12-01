@@ -1105,3 +1105,20 @@ class TestEsphomeCore:
             "CMake arg MY_ARG already set to one; overwriting with two" in caplog.text
         )
         assert target.cmake_args == {"MY_ARG": "two"}
+
+
+def test_core_data_accessor_creates_entry_once() -> None:
+    get = core.core_data_accessor("test_domain", list[int])
+
+    assert "test_domain" not in core.CORE.data
+    first = get()
+    first.append(1)
+
+    assert get() is first
+    assert core.CORE.data["test_domain"] == [1]
+
+
+def test_core_data_accessor_keeps_existing_entry() -> None:
+    core.CORE.data["test_domain"] = {"a": 1}
+
+    assert core.core_data_accessor("test_domain", dict)() == {"a": 1}

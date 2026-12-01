@@ -16,7 +16,7 @@ from esphome.const import (
     CONF_SAMPLE_RATE,
     CONF_SIZE,
 )
-from esphome.core import core_data_accessor
+from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -73,7 +73,10 @@ class AudioData:
     opus: OpusOptions = field(default_factory=OpusOptions)
 
 
-_get_data = core_data_accessor(DOMAIN, AudioData)
+def _get_data() -> AudioData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = AudioData()
+    return CORE.data[DOMAIN]
 
 
 def request_flac_support() -> None:

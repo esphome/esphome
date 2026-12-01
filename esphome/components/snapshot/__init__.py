@@ -12,7 +12,7 @@ from esphome import automation
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
-from esphome.core import CORE, core_data_accessor
+from esphome.core import CORE
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
@@ -65,7 +65,10 @@ class SnapshotData:
     directory_defined: bool = False
 
 
-_get_data = core_data_accessor(DOMAIN, SnapshotData)
+def _get_data() -> SnapshotData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = SnapshotData()
+    return CORE.data[DOMAIN]
 
 
 async def register_snapshot(var: MockObj, config: ConfigType) -> None:

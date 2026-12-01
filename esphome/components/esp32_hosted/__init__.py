@@ -18,7 +18,7 @@ from esphome.const import (
     CONF_TYPE,
     CONF_VARIANT,
 )
-from esphome.core import core_data_accessor
+from esphome.core import CORE
 from esphome.cpp_generator import add_build_flag, add_define
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -39,7 +39,10 @@ class ESP32HostedData:
     variant: str | None = None
 
 
-_get_data = core_data_accessor(DOMAIN, ESP32HostedData)
+def _get_data() -> ESP32HostedData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = ESP32HostedData()
+    return CORE.data[DOMAIN]
 
 
 def get_coprocessor_variant() -> str | None:

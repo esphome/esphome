@@ -76,7 +76,6 @@ from esphome.core import (
     CoroPriority,
     EsphomeError,
     HexInt,
-    core_data_accessor,
     coroutine_with_priority,
 )
 import esphome.final_validate as fv
@@ -1207,7 +1206,10 @@ class WifiData:
     power_save_mode_set: bool = False
 
 
-_get_data = core_data_accessor(DOMAIN, WifiData)
+def _get_data() -> WifiData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = WifiData()
+    return CORE.data[DOMAIN]
 
 
 # Keys for listener counts

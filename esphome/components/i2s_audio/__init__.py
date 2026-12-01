@@ -29,7 +29,7 @@ from esphome.const import (
     CONF_SAMPLE_RATE,
     CONF_SPEAKER,
 )
-from esphome.core import ID, core_data_accessor
+from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -239,7 +239,10 @@ class I2SAudioData:
     full_duplex_buses: set[str] = field(default_factory=set)
 
 
-_get_data = core_data_accessor(DOMAIN, I2SAudioData)
+def _get_data() -> I2SAudioData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = I2SAudioData()
+    return CORE.data[DOMAIN]
 
 
 def _assign_ports() -> None:

@@ -80,14 +80,7 @@ from esphome.const import (
     DEVICE_CLASS_WIND_DIRECTION,
     DEVICE_CLASS_WIND_SPEED,
 )
-from esphome.core import (
-    CORE,
-    ID,
-    CoroPriority,
-    core_data_accessor,
-    coroutine_with_priority,
-    entity_helpers,
-)
+from esphome.core import CORE, ID, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.config import UNIT_OF_MEASUREMENT_MAX_LENGTH
 from esphome.core.entity_helpers import (
     ApplyEntity,
@@ -285,7 +278,10 @@ class NumberData:
     ranges: dict[tuple[float, float, float], list[ID]] = field(default_factory=dict)
 
 
-_get_data = core_data_accessor(DOMAIN, NumberData)
+def _get_data() -> NumberData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = NumberData()
+    return CORE.data[DOMAIN]
 
 
 @dataclass(slots=True)

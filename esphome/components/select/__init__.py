@@ -18,14 +18,7 @@ from esphome.const import (
     CONF_OPTION,
     CONF_OPTIONS,
 )
-from esphome.core import (
-    CORE,
-    ID,
-    CoroPriority,
-    core_data_accessor,
-    coroutine_with_priority,
-    entity_helpers,
-)
+from esphome.core import CORE, ID, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.entity_helpers import (
     ApplyEntity,
     SubEntities,
@@ -63,7 +56,10 @@ class SelectData:
     fixed_options: dict[str, list[str]] = field(default_factory=dict)
 
 
-_get_data = core_data_accessor(DOMAIN, SelectData)
+def _get_data() -> SelectData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = SelectData()
+    return CORE.data[DOMAIN]
 
 
 def _record_options(

@@ -6,7 +6,7 @@ from esphome.components import esp32, light
 from esphome.components.const import CONF_CHANNEL_COLORS
 import esphome.config_validation as cv
 from esphome.const import CONF_NUM_LEDS, CONF_OUTPUT_ID, CONF_PIN
-from esphome.core import core_data_accessor
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 from . import DOMAIN
@@ -52,7 +52,10 @@ class I2SClocklessLedStripData:
     num_ports: int = 0
 
 
-_get_data = core_data_accessor(DOMAIN, I2SClocklessLedStripData)
+def _get_data() -> I2SClocklessLedStripData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = I2SClocklessLedStripData()
+    return CORE.data[DOMAIN]
 
 
 def _final_validate(_: ConfigType) -> None:

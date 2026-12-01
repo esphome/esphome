@@ -13,7 +13,7 @@ from esphome.const import (
     CONF_PAYLOAD,
     CONF_TYPE,
 )
-from esphome.core import ID, HexInt, Lambda, core_data_accessor
+from esphome.core import CORE, ID, HexInt, Lambda
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
@@ -31,7 +31,8 @@ class RS485FrameData:
     send_frames: list[tuple[ID, int]] = field(default_factory=list)
 
 
-_data = core_data_accessor(DOMAIN, RS485FrameData)
+def _data() -> RS485FrameData:
+    return CORE.data.setdefault(DOMAIN, RS485FrameData())
 
 
 rs485_frame_ns = cg.esphome_ns.namespace("rs485_frame")

@@ -12,14 +12,7 @@ from esphome.const import (
     CONF_UPDATE_INTERVAL,
     KEY_PAST_SAFE_MODE,
 )
-from esphome.core import (
-    CORE,
-    ID,
-    CoroPriority,
-    core_data_accessor,
-    coroutine,
-    coroutine_with_priority,
-)
+from esphome.core import CORE, ID, CoroPriority, coroutine, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
     AssignmentExpression,
@@ -65,7 +58,11 @@ class ComponentSourcePool:
     table_registered: bool = False
 
 
-_get_source_pool = core_data_accessor(_COMPONENT_SOURCE_DOMAIN, ComponentSourcePool)
+def _get_source_pool() -> ComponentSourcePool:
+    """Get or create the component source pool from CORE.data."""
+    if _COMPONENT_SOURCE_DOMAIN not in CORE.data:
+        CORE.data[_COMPONENT_SOURCE_DOMAIN] = ComponentSourcePool()
+    return CORE.data[_COMPONENT_SOURCE_DOMAIN]
 
 
 _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
@@ -84,9 +81,10 @@ class _RegisteredComponents:
     emitted: bool = False
 
 
-_get_registered_components = core_data_accessor(
-    _REGISTERED_COMPONENTS_DOMAIN, _RegisteredComponents
-)
+def _get_registered_components() -> _RegisteredComponents:
+    if _REGISTERED_COMPONENTS_DOMAIN not in CORE.data:
+        CORE.data[_REGISTERED_COMPONENTS_DOMAIN] = _RegisteredComponents()
+    return CORE.data[_REGISTERED_COMPONENTS_DOMAIN]
 
 
 @coroutine_with_priority(_AFTER_ALL_JOBS)
@@ -217,7 +215,11 @@ class _SlotCounterState:
     emitted: set[str] = field(default_factory=set)
 
 
-_get_slot_counter_state = core_data_accessor(_SLOT_COUNTER_DOMAIN, _SlotCounterState)
+def _get_slot_counter_state() -> _SlotCounterState:
+    """Get or create the slot counter state from CORE.data."""
+    if _SLOT_COUNTER_DOMAIN not in CORE.data:
+        CORE.data[_SLOT_COUNTER_DOMAIN] = _SlotCounterState()
+    return CORE.data[_SLOT_COUNTER_DOMAIN]
 
 
 def get_slot_count(define: str) -> int:
@@ -338,7 +340,8 @@ class _HubFunctionData:
     names: set[str] = field(default_factory=set)
 
 
-_hub_function_data = core_data_accessor(_HUB_FUNCTION_DOMAIN, _HubFunctionData)
+def _hub_function_data() -> _HubFunctionData:
+    return CORE.data.setdefault(_HUB_FUNCTION_DOMAIN, _HubFunctionData())
 
 
 def _arg(name: str) -> str:

@@ -15,7 +15,7 @@ from esphome.const import (
     CONF_MIN_POWER,
     CONF_POWER_SUPPLY,
 )
-from esphome.core import CORE, ID, core_data_accessor
+from esphome.core import CORE, ID
 from esphome.core.entity_helpers import ApplyEntity, SubEntities
 from esphome.cpp_generator import MockObj, SafeExpType
 import esphome.final_validate as fv
@@ -33,7 +33,10 @@ class OutputData:
     power_scaling: bool = False
 
 
-_get_data = core_data_accessor(DOMAIN, OutputData)
+def _get_data() -> OutputData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = OutputData()
+    return CORE.data[DOMAIN]
 
 
 BINARY_OUTPUT_SCHEMA = cv.Schema(

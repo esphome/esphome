@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import esphome.codegen as cg
-from esphome.core import core_data_accessor
+from esphome.core import CORE
 from esphome.cpp_generator import MockObj
 
 CODEOWNERS = ["@clydebarrow"]
@@ -21,7 +21,10 @@ class LzssData:
     chains: MockObj | None = None
 
 
-_get_data = core_data_accessor(DOMAIN, LzssData)
+def _get_data() -> LzssData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = LzssData()
+    return CORE.data[DOMAIN]
 
 
 def shared_chains() -> MockObj:

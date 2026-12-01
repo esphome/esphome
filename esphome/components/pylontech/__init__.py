@@ -7,7 +7,7 @@ from esphome.components import uart
 from esphome.components.const import CONF_ENABLED
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
-from esphome.core import core_data_accessor
+from esphome.core import CORE
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
@@ -40,7 +40,10 @@ class PylontechData:
     cell_batteries: set[tuple[str, int]] = field(default_factory=set)
 
 
-_get_data = core_data_accessor(DOMAIN, PylontechData)
+def _get_data() -> PylontechData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = PylontechData()
+    return CORE.data[DOMAIN]
 
 
 async def register_listener(

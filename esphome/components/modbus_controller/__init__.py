@@ -19,7 +19,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_OFFSET,
 )
-from esphome.core import core_data_accessor
+from esphome.core import CORE
 from esphome.cpp_helpers import logging
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -77,7 +77,10 @@ class ModbusControllerData:
     skip_updates_warned: bool = False
 
 
-_get_data = core_data_accessor(DOMAIN, ModbusControllerData)
+def _get_data() -> ModbusControllerData:
+    if DOMAIN not in CORE.data:
+        CORE.data[DOMAIN] = ModbusControllerData()
+    return CORE.data[DOMAIN]
 
 
 # Remove before 2027.2.0
