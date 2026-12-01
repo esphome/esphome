@@ -61,9 +61,9 @@ def win(name, a, b):
     )
 
 
-def first_after(t0, pred):
+def first_after(t0, pred, t1=float("inf")):
     for t, g in chgs:
-        if t > t0 and pred(g):
+        if t0 < t < t1 and pred(g):
             return t - t0
     return None
 
@@ -82,7 +82,8 @@ if E("S1", "B", "START"):
     )
     win("B2 active (then term)", E("S1", "B2", "START"), E("S1", "B2", "LAST"))
     print(
-        f"   return to R after B2 TERMINATED: {first_after(E('S1', 'B2', 'TERMINATED'), lambda g: g == 'R' * 10)} s"
+        f"   return to R after B2 LAST (termination start): "
+        f"{first_after(E('S1', 'B2', 'LAST'), lambda g: g == 'R' * 10, E('S1', 'A', 'LAST'))} s"
     )
     win(
         "after B2 term (to end)",

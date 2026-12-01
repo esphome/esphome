@@ -90,7 +90,8 @@ for r in runs:
             )
     if r["case"] in ("c2", "c3", "c4"):
         bad = {"c2": "C", "c3": "C", "c4": "A"}[r["case"]]
-        kt = ev.get("A TERMINATED") if r["case"] != "c4" else ev.get("C TERMINATED")
+        # from the terminating source's LAST packet, just before its termination burst
+        kt = ev.get("A LAST") if r["case"] != "c4" else ev.get("C LAST")
         after = [n for t, _, n in seq if kt and t > kt]
         mx = max([g for t, g in gaps if kt and kt - 3 <= t <= kt + 1.5] or [0])
         extra = f"after term: {after}  forbidden {bad} shown: {after.count(bad)}  max stream gap near term={mx} ms"
