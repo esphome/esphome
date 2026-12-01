@@ -40,8 +40,8 @@ itself. A `mipi_rgb` panel without an SPI bus has no init sequence.
 
 - A model's init sequence repeats none of the commands the driver adds (above) or their delays. With
   `no_slpout=True` the model owns SLPOUT and its delay instead; that is for a panel that needs different timing (the
-  LilyGO `mipi_dsi` model needs 120 ms after SLPOUT before DISPON), not for keeping a vendor delay. On `mipi_spi`, CASET/RASET stay out of it too: the driver sends them
-  before every pixel write.
+  LilyGO `mipi_dsi` model needs 120 ms after SLPOUT before DISPON), not for keeping a vendor delay. On `mipi_spi`,
+  CASET/RASET stay out of it too: the driver sends them before every pixel write.
 - Strip redundant vendor commands (a page select already active, TEON on a board that does not use it, repeated
   power-on defaults), keeping the final page-0 select, and retest on the panel after each removal.
 - Question delays copied from vendor code. On `mipi_spi` and a `mipi_rgb` panel with an SPI bus use the model's
