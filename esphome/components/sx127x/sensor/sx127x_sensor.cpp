@@ -1,4 +1,5 @@
 #include "sx127x_sensor.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include <algorithm>
 #include <cmath>
@@ -7,15 +8,12 @@ namespace esphome::sx127x {
 
 ESPHOME_LOG_TAG(TAG, "sx127x.sensor");
 
-void SX127xSensor::setup() {
-  this->samples_.init(this->max_samples_);
-  this->set_interval(this->sample_interval_ms_, [this]() { this->sample_(); });
-}
-
-void SX127xSensor::sample_() {
-  if (this->samples_.full()) {
+void SX127xSensor::loop() {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (now - this->last_sample_ms_ < this->sample_interval_ms_ || this->samples_.size() == this->samples_.capacity()) {
     return;
   }
+  this->last_sample_ms_ = now;
   const float rssi = this->parent_->get_rssi_instant();
   if (!std::isnan(rssi)) {
     this->samples_.push_back(static_cast<int16_t>(lroundf(rssi * 2)));
@@ -23,9 +21,6 @@ void SX127xSensor::sample_() {
 }
 
 void SX127xSensor::update() {
-  if (this->noise_floor_sensor_ == nullptr) {
-    return;
-  }
   if (this->samples_.empty()) {
     // Not listening for the whole interval
     this->noise_floor_sensor_->publish_state(NAN);

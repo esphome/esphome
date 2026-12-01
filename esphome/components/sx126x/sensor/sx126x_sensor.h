@@ -4,28 +4,27 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "../sx126x.h"
+#include <span>
 
 namespace esphome::sx126x {
 
 // The noise floor: the median of the channel power, sampled while the radio listens with no packet arriving, over
-// each update interval. Samples are taken at the sample interval and kept in a buffer allocated once at setup.
-class SX126xSensor : public PollingComponent, public Parented<SX126x> {
+// each update interval. Samples are taken from loop() at the sample interval, into storage sized by code generation.
+class SX126xSensor final : public PollingComponent, public Parented<SX126x> {
  public:
-  void setup() override;
+  SX126xSensor(sensor::Sensor *noise_floor_sensor, uint32_t sample_interval_ms)
+      : noise_floor_sensor_(noise_floor_sensor), sample_interval_ms_(sample_interval_ms) {}
+  void loop() override;
   void update() override;
   void dump_config() override;
-  void set_noise_floor_sensor(sensor::Sensor *sensor) { this->noise_floor_sensor_ = sensor; }
-  void set_sample_interval(uint32_t interval_ms) { this->sample_interval_ms_ = interval_ms; }
-  void set_max_samples(size_t max_samples) { this->max_samples_ = max_samples; }
+  void set_sample_storage(std::span<int16_t> storage) { this->samples_.init(storage); }
 
  protected:
-  void sample_();
-
-  sensor::Sensor *noise_floor_sensor_{nullptr};
+  sensor::Sensor *noise_floor_sensor_;
   // In half dB, the radio's resolution
-  FixedVector<int16_t> samples_;
-  size_t max_samples_{0};
-  uint32_t sample_interval_ms_{100};
+  StaticFixedVector<int16_t> samples_;
+  uint32_t sample_interval_ms_;
+  uint32_t last_sample_ms_{0};
 };
 
 }  // namespace esphome::sx126x
