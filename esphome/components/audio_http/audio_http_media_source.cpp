@@ -184,11 +184,7 @@ void AudioHTTPMediaSource::update_state_(media_source::MediaSourceState state) {
   };
   const bool now_streaming = streaming(state);
   if (now_streaming != streaming(this->get_state()) && wifi::global_wifi_component != nullptr) {
-    if (now_streaming) {
-      wifi::global_wifi_component->request_roaming_suppression();
-    } else {
-      wifi::global_wifi_component->release_roaming_suppression();
-    }
+    wifi::global_wifi_component->set_roaming_suppressed(now_streaming);
   }
 #endif
   this->set_state_(state);
