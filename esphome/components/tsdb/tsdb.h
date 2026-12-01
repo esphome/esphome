@@ -40,15 +40,21 @@ enum class HistoryState : uint8_t {
   HISTORY_STATE_UNREADABLE = 2,
 };
 
-// The one flag shared with the sync task: the main loop sets RUNNING, the task leaves the
-// outcome, and the main loop consumes it back to IDLE. The main loop leaves the database
-// alone in every state but IDLE.
-enum class SyncState : uint8_t {
-  SYNC_STATE_IDLE = 0,
-  SYNC_STATE_RUNNING = 1,
-  SYNC_STATE_OK = 2,
-  SYNC_STATE_FAILED = 3,
-  SYNC_STATE_CLOSED = 4,
+// What the storage task is asked to do: every one of these can rewrite most of the file.
+enum class StorageJob : uint8_t {
+  STORAGE_JOB_WRITE = 0,
+  STORAGE_JOB_SYNC = 1,
+  STORAGE_JOB_CLEAR = 2,
+  STORAGE_JOB_CLOSE = 3,
+};
+
+// The one flag shared with the storage task: the main loop sets RUNNING, the task sets DONE,
+// and the main loop applies the result and returns it to IDLE. The main loop leaves the
+// database, the values and the job results alone in every state but IDLE.
+enum class StorageState : uint8_t {
+  STORAGE_STATE_IDLE = 0,
+  STORAGE_STATE_RUNNING = 1,
+  STORAGE_STATE_DONE = 2,
 };
 
 struct TsdbColumn {
@@ -88,6 +94,7 @@ class TsdbComponent final : public PollingComponent {
 
   void setup() override;
   void update() override;
+  void loop() override;
   void dump_config() override;
   void on_shutdown() override;
 
@@ -150,16 +157,22 @@ class TsdbComponent final : public PollingComponent {
   bool resolve_timestamp_(uint32_t *timestamp, const LogString *&degraded);
   bool collect_values_(const LogString *&degraded);
   bool write_record_();
+  void finish_write_();
+  void after_write_();
+  void finish_clear_();
   void publish_errors_();
   void flush_(bool force);
-  void sync_now_();
-  bool consume_sync_result_();
-  void finish_sync_(SyncState result);
-  bool wait_for_sync_();
-  bool sync_in_flight_() const {
-    return this->sync_state_.load(std::memory_order_acquire) != static_cast<uint8_t>(SyncState::SYNC_STATE_IDLE);
+  void finish_sync_();
+  void start_job_(StorageJob job);
+  void run_job_();
+  void consume_job_result_();
+  bool wait_for_job_();
+  bool busy_() const {
+    return this->storage_state_.load(std::memory_order_acquire) !=
+           static_cast<uint8_t>(StorageState::STORAGE_STATE_IDLE);
   }
-  static void sync_task_fn(void *arg);
+  static void storage_task_fn(void *arg);
+  bool saved_names_match_() const;
   PathBuffer format_path_() const;
   bool remove_sidecars_();
   bool sidecar_advanced_();
@@ -195,7 +208,7 @@ class TsdbComponent final : public PollingComponent {
   void *db_{nullptr};
 
   uint32_t partition_size_{512 * 1024};
-  uint32_t max_file_size_{384 * 1024};
+  uint32_t max_file_size_{224 * 1024};
   uint32_t index_stride_{tsdbmath::INDEX_DEFAULT_STRIDE};
   uint32_t buffer_pool_size_{4096};
   uint32_t page_size_{2048};
@@ -219,9 +232,12 @@ class TsdbComponent final : public PollingComponent {
   uint32_t records_{0};
   // Newest durable header slot sequence seen, so a failed slot write is noticed.
   uint32_t newest_sidecar_seq_{0};
-  StaticTask sync_task_;
-  // Written by the sync task, read and reset by the main loop.
-  std::atomic<uint8_t> sync_state_{static_cast<uint8_t>(SyncState::SYNC_STATE_IDLE)};
+  StaticTask storage_task_;
+  // The record being written, applied by the main loop once the job is done.
+  const LogString *pending_degraded_{nullptr};
+  uint32_t pending_timestamp_{0};
+  // Set by the job, read by the main loop after DONE.
+  esp_err_t job_error_{ESP_OK};
   uint32_t writes_{0};
   uint32_t write_errors_{0};
   uint32_t reopen_errors_{0};
@@ -235,6 +251,8 @@ class TsdbComponent final : public PollingComponent {
   esp_err_t mount_error_{ESP_OK};
   esp_err_t format_error_{ESP_OK};
 
+  std::atomic<uint8_t> storage_state_{static_cast<uint8_t>(StorageState::STORAGE_STATE_IDLE)};
+  StorageJob job_{StorageJob::STORAGE_JOB_WRITE};
   tsdbmath::MemoryMode memory_mode_{tsdbmath::MEMORY_AUTO};
   tsdbmath::MissingPolicy missing_policy_{tsdbmath::MISSING_SKIP};
   bool format_on_first_boot_{true};
@@ -250,6 +268,9 @@ class TsdbComponent final : public PollingComponent {
   bool warned_time_{false};
   // Report the next completed sync as the answer to a flush request.
   bool report_flush_{false};
+  // Whether the job's result reached the flash: the engine does not report every failed write.
+  bool job_durable_{false};
+  bool shutting_down_{false};
   // Raised by a failed sync and cleared by the next one, never by a successful write.
   bool sync_failed_{false};
 };

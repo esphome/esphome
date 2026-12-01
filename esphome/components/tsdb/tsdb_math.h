@@ -101,10 +101,7 @@ constexpr bool is_valid_timestamp(uint32_t timestamp) { return timestamp >= MIN_
 constexpr uint32_t record_bytes(uint32_t columns) { return TIMESTAMP_BYTES + COLUMN_BYTES * columns; }
 
 constexpr uint32_t records_per_block(uint32_t columns) {
-  const uint32_t record = record_bytes(columns);
-  if (record == 0)
-    return 0;
-  return (BLOCK_SIZE - BLOCK_HEADER_SIZE) / record;
+  return (BLOCK_SIZE - BLOCK_HEADER_SIZE) / record_bytes(columns);
 }
 
 constexpr uint32_t max_records_for_bytes(uint64_t bytes, uint32_t columns) {
