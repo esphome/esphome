@@ -1,5 +1,6 @@
 """compare.py PR_CAP DEV_CAP EXPECT: per-case A/B of the frsim capture (esphome#23337) plus the CN105 stream."""
 
+import difflib
 import pathlib
 import re
 import sys
@@ -16,7 +17,7 @@ CN_TAGS = ("mitsubishi_cn105", "climate")
 
 
 def norm(path):
-    cases, cn, cur, other = {}, [], None, []
+    cases, cn, cur = {}, [], None
     started = False
     for raw in (
         pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
@@ -55,8 +56,6 @@ def norm(path):
             continue
         if cur is not None:
             cases[cur].append(s)
-        else:
-            other.append(s)
     return cases, cn
 
 
@@ -79,8 +78,6 @@ for name, marks in expect:
     else:
         diff += 1
         print(f"DIFF case {name}")
-        import difflib
-
         for ln in difflib.unified_diff(b, a, "dev", "pr", lineterm="", n=1):
             print("   ", ln)
     comp = name.split(" ")[0]

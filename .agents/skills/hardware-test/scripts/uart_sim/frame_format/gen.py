@@ -6,13 +6,6 @@ import struct
 import sys
 
 name, plat = sys.argv[1], sys.argv[2]
-UARTS = [
-    "vu_bha",
-    "vu_fda",
-    "vu_ld51",
-    "vu_pms",
-    "vu_tuya",
-]  # scripted; vu_cn is driven by the box model
 BYTEWISE_MS = 20
 SPLIT_MS = 40
 END_MS = 400  # > read_frames' 250 ms idle gap, so each case ends with the idle flush
@@ -107,15 +100,12 @@ COMP = {
             mr60(0x0B04, u32(9)),
         ],  # bad header checksum; unknown type
         "overlong": mr60(0x0A04, [7] * 120),  # 129 bytes > 128: warns
-        "overlong_badcheck": mr60(
-            0x0A04, [7] * 4, dlen=200, bad_hck=True
-        ),  # fails the check first: no warning
-        "overlong_hdr": mr60(0x0A04, [], dlen=300)[
-            :8
-        ],  # header only, valid check, length 309: warns
-        "short": mr60(
-            0x0F09, []
-        ),  # empty payload, 9 bytes: a frame for bha2 (no FrameMinLength)
+        # fails the check first: no warning
+        "overlong_badcheck": mr60(0x0A04, [7] * 4, dlen=200, bad_hck=True),
+        # header only, valid check, length 309: warns
+        "overlong_hdr": mr60(0x0A04, [], dlen=300)[:8],
+        # empty payload, 9 bytes: a frame for bha2 (no FrameMinLength)
+        "short": mr60(0x0F09, []),
         "badck": mr60(0x0A04, u32(9), bad_dck=True),
         "maxlen": mr60(0x0A04, u32(77) + [0] * 115),  # 128 bytes exactly
     },
@@ -141,9 +131,7 @@ COMP = {
         "overlong_hdr": mr60(0x0E02, [], dlen=300)[:8],
         "short": mr60(0x0F09, []),  # 9 bytes < FrameMinLength 10
         "badck": fda_good(9)[:-1] + [fda_good(9)[-1] ^ 0x5A],
-        "maxlen": mr60(
-            0x0E06, f32(2.5) + f32(0.3) + u32(78) + [0] * 16
-        ),  # 37 bytes exactly
+        "maxlen": mr60(0x0E06, f32(2.5) + f32(0.3) + u32(78) + [0] * 16),  # 37 bytes
     },
     "ld51": {
         "u": 2,
@@ -173,16 +161,11 @@ COMP = {
         "overlong": pms(9, plen=40),  # 44 > 40: warns
         "overlong_badcheck": None,
         "overlong_hdr": [0x42, 0x4D, 0x01, 0x00],
-        "short": [
-            0x42,
-            0x4D,
-            0x00,
-            0x00,
-        ],  # 4 byte frame: the handler rejects the payload length
+        # 4 byte frame: the handler rejects the payload length
+        "short": [0x42, 0x4D, 0x00, 0x00],
         "badck": pms(9, bad_ck=True),
-        "maxlen": pms(
-            500, plen=36
-        ),  # 40 bytes, wrong length for PMSX003: handler warns
+        # 40 bytes, wrong length for PMSX003: handler warns
+        "maxlen": pms(500, plen=36),
     },
     "tuya": {
         "u": 4,
@@ -191,16 +174,14 @@ COMP = {
         "at": None,
         "alt": [tuya(0x07, [101, 2, 0, 4, 0, 0, 3, 0xE8, 102, 1, 0, 1, 1])],
         "badcheck": [],
-        "overlong": tuya(
-            0x07, [101, 2, 0, 4, 0, 0, 0, 9] + [0] * 250
-        ),  # 257 > 255: warns
+        # 257 > 255: warns
+        "overlong": tuya(0x07, [101, 2, 0, 4, 0, 0, 0, 9] + [0] * 250),
         "overlong_badcheck": None,
         "overlong_hdr": [0x55, 0xAA, 0x03, 0x07, 0x02, 0x00],
         "short": tuya(0x07, []),
         "badck": tuya_good(9)[:-1] + [tuya_good(9)[-1] ^ 0x5A],
-        "maxlen": tuya(
-            0x07, [101, 2, 0, 4, 0, 0, 1, 0xF4] + [0] * 240
-        ),  # 255 bytes exactly
+        # 255 bytes exactly
+        "maxlen": tuya(0x07, [101, 2, 0, 4, 0, 0, 1, 0xF4] + [0] * 240),
     },
 }
 
