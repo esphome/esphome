@@ -108,9 +108,7 @@ void DMXComponent::loop() {
     }
 
     // Only check timeout when explicitly configured.
-    if (this->timeout_ms_ > 0 &&
-        !this->rx_timeout_triggered_ &&
-        now - this->last_rx_ms_ >= this->timeout_ms_) {
+    if (this->timeout_ms_ > 0 && !this->rx_timeout_triggered_ && now - this->last_rx_ms_ >= this->timeout_ms_) {
       this->publish_timeout_();
       this->rx_timeout_triggered_ = true;
     }
