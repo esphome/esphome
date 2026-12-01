@@ -79,24 +79,14 @@ void SX127x::write_register16_(uint8_t msb_reg, uint16_t value) {
   this->write_registers_(msb_reg, bytes, sizeof(bytes));
 }
 
-void SX127x::setup_irq_pin_(GPIOPin *pin, gpio::InterruptType type) {
-  if (pin == nullptr) {
-    return;
-  }
-  pin->setup();
-  if (pin->is_internal()) {
-    static_cast<InternalGPIOPin *>(pin)->attach_interrupt(&SX127x::gpio_intr, this, type);
-  }
-}
-
 void SX127x::setup() {
   // setup reset
   this->rst_pin_->setup();
 
-  this->setup_irq_pin_(this->dio0_pin_, gpio::INTERRUPT_RISING_EDGE);
+  setup_wake_interrupt(this->dio0_pin_, this, gpio::INTERRUPT_RISING_EDGE);
 #ifdef USE_SX127X_LONG_PACKET
   // FifoEmpty falling edge during long packet RX; unset on a radio without long packets
-  this->setup_irq_pin_(this->dio1_pin_, gpio::INTERRUPT_FALLING_EDGE);
+  setup_wake_interrupt(this->dio1_pin_, this, gpio::INTERRUPT_FALLING_EDGE);
 #endif
 
   // start spi

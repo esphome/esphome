@@ -35,10 +35,7 @@ void SX126x::setup() {
   GPIOPin *dio1 = this->radio_.get_dio1_pin();
   this->radio_.bus().get_busy_pin()->setup();
   this->radio_.get_rst_pin()->setup();
-  dio1->setup();
-  if (dio1->is_internal()) {
-    static_cast<InternalGPIOPin *>(dio1)->attach_interrupt(&SX126x::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-  }
+  setup_wake_interrupt(dio1, this, gpio::INTERRUPT_RISING_EDGE);
 
   // start spi
   this->radio_.bus().setup();
