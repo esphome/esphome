@@ -329,7 +329,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `spi_self/` (config generator for four boards, capture header, runner, checker and build diff)
 - `static_buffer/` (`cg.static_buffer` probe components and config)
 - `sun/` (longitude sweep package, runner and checker)
-- `sx127x_sim/` (fake SX1276 and SX126x, two radios on a simulated air, SPI byte stream recorder and comparer)
+- `sx127x_sim/` (fake SX1276 and SX126x, two radios on a simulated air, SPI byte stream recorder and comparer, long
+  packet FIFO level model with a config generator, runner and summary)
 - `tca9548a_real/` (mux scan, Wire transaction trace, soft watchdog runner)
 - `tcpbench/` (TCP and UDP throughput component, host bench, P4-WIFI6 builds, round runner, summary, C6 co-processor
   update)

@@ -32,7 +32,7 @@ inline uint32_t now_us() { return (uint32_t) esp_timer_get_time(); }
 
 struct Radio;
 struct Air {
-  Radio *r[4]{};
+  Radio *r[8]{};
   int n{0};
   uint32_t drop_next{0}, corrupt_next{0};
   uint32_t dropped{0}, corrupted{0}, collisions{0};
@@ -56,6 +56,9 @@ struct Radio {
   const char *name{"?"};
   int dio_gpio{-1};
   bool drive{false}, dio{false};
+  // second interrupt pad (SX127x FSK DIO1 for long packets, #18547); -1 when not wired
+  int dio1_gpio{-1};
+  bool dio1_drive{false}, dio1{false};
   // sending
   bool on_air{false};
   uint32_t air_end_us{0};
@@ -200,7 +203,7 @@ inline void Air::left_rx_locked(Radio *y) {
 }
 
 // The sender's bytes, kept per sender for delivery at the end of the airtime
-static uint8_t TX_PAYLOAD[4][256];
+static uint8_t TX_PAYLOAD[8][256];
 
 inline void air_tick(void *) {
   portENTER_CRITICAL(&MUX);
@@ -271,6 +274,21 @@ struct Sx127x : Radio, AirChip {
   uint8_t rx_len{0}, raw_rssi{0};
   int8_t raw_snr{0};
   uint8_t addr{0};
+  // Long packets (#18547): a packet streamed into the FSK FIFO byte by byte at the bitrate in RegBitrate, after the
+  // preamble and sync word airtime. FifoLevel/FifoEmpty/FifoFull/FifoOverrun in RegIrqFlags2, DIO1 per RegDioMapping1
+  // bits 5:4 (00 FifoLevel, 01 FifoEmpty, 10 FifoFull). A byte that lands on a full FIFO is lost and sets FifoOverrun;
+  // writing FifoOverrun clears the flag and the FIFO. Leaving RX mid packet loses the rest of it. noise_after: once the
+  // packet ends (or is cut), keep feeding random bytes while the receiver stays in RX, as an unlimited length receiver
+  // probably does on a real chip.
+  bool overrun{false};
+  uint32_t overruns{0}, overrun_bytes{0};
+  uint8_t sdata[1200];
+  uint16_t slen{0}, spos{0}, scut{0};
+  bool streaming{false}, ssynced{false}, noise_after{false}, snoise{false};
+  uint32_t st0_us{0}, spre_us{0}, sbr{0}, snoise_bytes{0};
+  uint32_t streams{0}, streams_heard{0}, stream_bytes{0}, stream_lost_sync{0};
+  uint8_t fifo_max{0};
+  uint8_t fifo_thresh() const { return fsk[0x35] & 0x3F; }
 
   bool is_lora_mode() const { return (opmode & 0x80) != 0; }
   uint8_t mode() const { return opmode & 7; }
@@ -307,6 +325,13 @@ struct Sx127x : Radio, AirChip {
       lvl = map == 0x40 ? (irq & 0x08) != 0 : map == 0x00 ? (irq & 0x40) != 0 : false;
     } else {
       lvl = mode() == 3 ? packet_sent : payload_ready;
+      if (dio1_gpio >= 0) {
+        const uint8_t m1 = (fsk[0x40] >> 4) & 3;
+        const bool l1 = m1 == 0 ? fcount > fifo_thresh() : m1 == 1 ? fcount == 0 : m1 == 2 ? fcount == 64 : false;
+        dio1 = l1;
+        if (dio1_drive)
+          gpio_set_level((gpio_num_t) dio1_gpio, l1);
+      }
     }
     set_dio_locked(lvl);
   }
@@ -314,10 +339,78 @@ struct Sx127x : Radio, AirChip {
   void ffifo_push(uint8_t v) {
     if (fcount == 64) {
       fifo_over++;
+      if (!overrun)
+        overruns++;
+      overrun = true;
+      overrun_bytes++;
       return;
     }
     ffifo[(fhead + fcount) % 64] = v;
     fcount++;
+    if (fcount > fifo_max)
+      fifo_max = fcount;
+  }
+  // Start a packet on air towards this receiver only, at the bitrate in its own registers
+  void stream_start_locked(const uint8_t *d, uint16_t len, uint16_t cut) {
+    len = std::min<uint16_t>(len, sizeof(sdata));
+    memcpy(sdata, d, len);
+    slen = len;
+    scut = cut ? std::min(cut, len) : len;
+    spos = 0;
+    sbr = 32000000u / std::max<uint32_t>(1, (fsk[2] << 8) | fsk[3]);
+    const uint32_t pre = ((fsk[0x25] << 8) | fsk[0x26]) + ((fsk[0x27] & 0x10) ? (fsk[0x27] & 7) + 1 : 0);
+    spre_us = (uint32_t) ((uint64_t) pre * 8 * 1000000 / sbr);
+    st0_us = now_us();
+    streaming = true;
+    ssynced = false;
+    snoise = false;
+    snoise_bytes = 0;
+    streams++;
+  }
+  void stream_tick_locked(uint32_t t) {
+    if (!streaming)
+      return;
+    const int32_t el = (int32_t) (t - st0_us - spre_us);
+    if (el < 0)
+      return;
+    if (spos == 0 && !ssynced && !snoise) {
+      if (!listening() || is_lora_mode()) {
+        streaming = false;  // nobody heard the sync word
+        return;
+      }
+      ssynced = true;
+      signal = true;
+      streams_heard++;
+    }
+    if (ssynced && !listening()) {
+      ssynced = false;
+      stream_lost_sync++;
+    }
+    const uint32_t due = (uint32_t) ((uint64_t) el * sbr / 8000000);
+    bool changed = false;
+    while (spos < due) {
+      if (spos < scut) {
+        if (ssynced) {
+          ffifo_push(sdata[spos]);
+          stream_bytes++;
+          changed = true;
+        }
+      } else if (noise_after && ssynced && snoise_bytes < 2048) {
+        ffifo_push((uint8_t) esp_random());
+        snoise_bytes++;
+        changed = true;
+      } else {
+        break;
+      }
+      spos++;
+    }
+    if (spos >= scut && (!noise_after || !ssynced || snoise_bytes >= 2048)) {
+      streaming = false;
+      ssynced = false;
+      signal = jam;
+    }
+    if (changed)
+      update_dio_locked();
   }
   uint8_t ffifo_pop() {
     if (fcount == 0) {
@@ -397,6 +490,7 @@ struct Sx127x : Radio, AirChip {
     irq = 0;
     fhead = fcount = 0;
     payload_ready = packet_sent = tx_active = sync_hold = false;
+    overrun = streaming = ssynced = false;
   }
 
   void start_tx_locked_() {
@@ -424,8 +518,13 @@ struct Sx127x : Radio, AirChip {
       return;  // still sending: only standby or sleep stop it
     const uint8_t lrbit = prev == 0 ? (v & 0x80) : (opmode & 0x80);
     opmode = lrbit | (v & 0x78) | nm;
-    if (prev == 5 && nm != 5)
+    if (prev == 5 && nm != 5) {
       AIR.left_rx_locked(this);
+      if (ssynced) {
+        ssynced = false;
+        stream_lost_sync++;
+      }
+    }
     if (prev == 3 && nm != 3) {
       if (tx_active) {
         tx_active = false;
@@ -476,7 +575,10 @@ struct Sx127x : Radio, AirChip {
       if (a == 0x3E)
         return 0x80 | ((signal || sync_hold) ? 0x03 : 0x00);
       if (a == 0x3F)
-        return (payload_ready ? 0x04 : 0) | (packet_sent ? 0x08 : 0) | (fcount == 0 ? 0x40 : 0);
+        return (payload_ready ? 0x04 : 0) | (packet_sent ? 0x08 : 0) | (fcount == 0 ? 0x40 : 0) |
+               (fcount == 64 ? 0x80 : 0) | (fcount > fifo_thresh() ? 0x20 : 0) | (overrun ? 0x10 : 0);
+      if (a == 0x11)  // RegRssiValue: the packet's level while one is heard or held, else a -115 dBm floor
+        return (signal || sync_hold || ssynced) ? (uint8_t) std::lround(-rssi * 2) : 230;
       if (a == 0x3B)
         return fsk[0x3B] & ~0x20;
     }
@@ -499,19 +601,31 @@ struct Sx127x : Radio, AirChip {
       irq &= ~v;
       return;
     }
+    if (!is_lora_mode() && a == 0x3F) {
+      if (v & 0x10) {  // clears FifoOverrun and the FIFO
+        overrun = false;
+        fhead = fcount = 0;
+      }
+      return;
+    }
     *bank(a) = v;
   }
 
+  // Burst access: the address auto-increments, except on the FIFO (register 0)
+  uint8_t burst_reg(uint16_t p) const {
+    const uint8_t a = addr & 0x7F;
+    return a == 0 ? 0 : (uint8_t) ((a + p - 1) & 0x7F);
+  }
   uint8_t reply_locked(uint16_t p) override {
     if (p == 0 || (addr & 0x80))
       return 0;
-    return read_locked(addr & 0x7F);
+    return read_locked(burst_reg(p));
   }
   void byte_locked(uint16_t p, uint8_t v) override {
     if (p == 0)
       addr = v;
     else if (addr & 0x80)
-      write_locked(addr & 0x7F, v);
+      write_locked(burst_reg(p), v);
   }
   void end_locked() override {
     last_spi_us = now_us();
@@ -750,6 +864,10 @@ inline void start_air() {
 }
 
 inline void add_radio(Radio *r, const char *name, int dio_gpio) {
+  if (AIR.n >= (int) (sizeof(AIR.r) / sizeof(AIR.r[0]))) {
+    ESP_LOGE(TAG, "too many radios");
+    return;
+  }
   r->name = name;
   r->dio_gpio = dio_gpio;
   r->index = AIR.n;
@@ -787,12 +905,53 @@ inline void install_sx126x(spi::SPIComponent *bus, R *radio, Sx126x *m, PinSet *
 // After the radios' setup: the interrupt pads become outputs the models drive
 inline void late_pins() {
   for (int i = 0; i < AIR.n; i++) {
-    gpio_set_direction((gpio_num_t) AIR.r[i]->dio_gpio, GPIO_MODE_INPUT_OUTPUT);
+    if (AIR.r[i]->dio_gpio >= 0)
+      gpio_set_direction((gpio_num_t) AIR.r[i]->dio_gpio, GPIO_MODE_INPUT_OUTPUT);
+    if (AIR.r[i]->dio1_gpio >= 0)
+      gpio_set_direction((gpio_num_t) AIR.r[i]->dio1_gpio, GPIO_MODE_INPUT_OUTPUT);
     portENTER_CRITICAL(&MUX);
-    AIR.r[i]->drive = true;
+    AIR.r[i]->drive = AIR.r[i]->dio_gpio >= 0;
+    AIR.r[i]->dio1_drive = AIR.r[i]->dio1_gpio >= 0;
     AIR.r[i]->update_dio_locked();
     portEXIT_CRITICAL(&MUX);
   }
+}
+
+// Long packet streams (#18547): every 100 us, push the bytes each streaming SX127x is due by now
+static Sx127x *STREAMERS[8]{};
+static int NSTREAM = 0;
+static esp_timer_handle_t STREAM_TIMER = nullptr;
+inline void stream_tick(void *) {
+  portENTER_CRITICAL(&MUX);
+  const uint32_t t = now_us();
+  for (int i = 0; i < NSTREAM; i++)
+    STREAMERS[i]->stream_tick_locked(t);
+  portEXIT_CRITICAL(&MUX);
+}
+inline void add_streamer(Sx127x *m, int dio1_gpio) {
+  if (NSTREAM >= 8)
+    return;
+  m->dio1_gpio = dio1_gpio;
+  STREAMERS[NSTREAM++] = m;
+  if (STREAM_TIMER == nullptr) {
+    esp_timer_create_args_t args{};
+    args.callback = stream_tick;
+    args.name = "sxstream";
+    ESP_ERROR_CHECK(esp_timer_create(&args, &STREAM_TIMER));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(STREAM_TIMER, 100));
+  }
+}
+// One packet on air towards this receiver only; cut > 0 stops the sender after that many bytes
+inline void stream(Sx127x *m, const uint8_t *d, uint16_t len, uint16_t cut = 0) {
+  portENTER_CRITICAL(&MUX);
+  m->stream_start_locked(d, len, cut);
+  portEXIT_CRITICAL(&MUX);
+}
+// A short packet handed to the receiver at once (PayloadReady or RxDone), as the air does at the end of the airtime
+inline void deliver(Radio *r, const uint8_t *d, uint16_t len) {
+  portENTER_CRITICAL(&MUX);
+  r->deliver_locked(d, len, false);
+  portEXIT_CRITICAL(&MUX);
 }
 
 inline void jam(Radio *r, uint32_t ms) {
