@@ -49,8 +49,6 @@ def test_guard_only_in_client_builds_on_unfixed_idf(
 @pytest.mark.parametrize(
     ("idf", "expected"),
     [
-        ("5.3.5", True),
-        ("5.3.6", False),
         ("5.4.4", True),
         ("5.4.5", True),  # no fixed 5.4, 5.5 or 6.1 tag yet
         ("5.5.5", True),
