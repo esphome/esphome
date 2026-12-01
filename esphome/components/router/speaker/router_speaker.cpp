@@ -243,7 +243,7 @@ bool Router::switch_to_output(speaker::Speaker *target) {
   const bool was_active = (this->state_ == speaker::STATE_STARTING || this->is_running());
   const int8_t old_idx = this->active_output_idx_.load(std::memory_order_relaxed);
   // Idle means no audio is coming, so leave the new output for the next play()
-  this->stop_after_switch_.store(this->speaker::Speaker::is_idle() ? 1 : 0, std::memory_order_relaxed);
+  this->stop_after_switch_.store(this->is_played_out() ? 1 : 0, std::memory_order_relaxed);
 
   if (was_active) {
     this->outputs_[old_idx]->stop();
