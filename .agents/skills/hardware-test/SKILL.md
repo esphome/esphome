@@ -340,6 +340,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
 - `uart_sim/duco/` (Duco box model, config generator, runner)
+- `uart_sim/dsmr/` (DSMR and Luxembourg telegram builders and serial meter, config generator, case and soak driver
+  over the API)
 - `uart_sim/pms_feed/` (PMS5003T feeder and capture on the logger port, power management variants)
 - `uart_sim/virtual_uart/` (sds011 and mhz19 models on virtual_uart buses with overflow and ring checks, per platform
   configs, API capture)

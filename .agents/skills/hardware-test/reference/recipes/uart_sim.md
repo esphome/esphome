@@ -150,3 +150,11 @@ records API states and logs. No wiring; `vu-esp8266.yaml`, `vu-c3.yaml` and `vu-
 - `discard_available()` is on `UARTDevice`, not on the component; drain with `read_array` in a harness.
 - A RP2040 build with only virtual buses still links arduino-pico `SerialUART` (about 2 KB flash, 400 B RAM),
   because `uart_component_rp2.cpp` is compiled.
+
+## DSMR / P1 meter fed from the host (#23459)
+
+`scripts/uart_sim/dsmr/` (see its README): the host plays the smart meter on the board's USB serial bridge, which
+drives UART0 RX, and reads the P1 out copy back on UART0 TX, so no wire is needed. `gen.py` writes DSMR 5 (CRC on),
+DSMR 2.2 style (CRC off, 7E1, request pin) and Luxembourg encrypted configs for ESP32 and ESP8266; `drive.py` runs
+the telegram cases (good, bad CRC, exact maximum length, LF only line ends, wrong key, back to back telegrams) over
+the API and writes JSON for a PR and dev comparison.
