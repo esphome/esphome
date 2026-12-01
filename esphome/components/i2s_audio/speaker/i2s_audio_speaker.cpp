@@ -262,7 +262,7 @@ bool I2SAudioSpeakerBase::has_buffered_data() const {
   return false;
 }
 
-bool I2SAudioSpeakerBase::has_unplayed_audio_() const {
+bool I2SAudioSpeakerBase::has_unplayed_audio() const {
   // Ring buffer first: the task clears TASK_IDLE before emptying it
   return this->has_buffered_data() || !(xEventGroupGetBits(this->event_group_) & SpeakerEventGroupBits::TASK_IDLE);
 }

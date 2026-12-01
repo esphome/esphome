@@ -98,7 +98,7 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   void set_mute_state(bool mute_state) override;
 
  protected:
-  bool has_unplayed_audio_() const override;
+  bool has_unplayed_audio() const override;
 
   /// @brief Posts the ramp target derived from the current volume and mute state. No-op when an audio dac owns
   /// volume. Main loop only.
