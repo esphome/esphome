@@ -188,6 +188,8 @@ class SX127x final : public Component,
   bool enter_rx_();
   bool enter_tx_();
   bool can_change_mode_();
+  // False while a send is on air, a packet is held or a long packet is arriving
+  bool can_retune_();
   void change_mode_(uint8_t mode);
   // Puts the radio back in RX or sleep after a send or a held packet
   bool restore_();

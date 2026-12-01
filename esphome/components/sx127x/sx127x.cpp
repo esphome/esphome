@@ -921,7 +921,8 @@ void SX127x::retune(uint32_t frequency) {
     return;
   }
   const bool configured = this->state_ != RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
-  if (configured && !this->can_change_mode_()) {
+  if (configured && !this->can_retune_()) {
+    ESP_LOGW(TAG, "Radio unavailable, frequency change ignored");
     return;
   }
   // Kept for the next configuration, which is all an unconfigured radio gets
@@ -939,6 +940,20 @@ void SX127x::retune(uint32_t frequency) {
   if (!this->hold_received_() && !this->resume_()) {
     this->fail_(set_mode_failure());
   }
+}
+
+bool SX127x::can_retune_() {
+  if (this->state_ != RadioState::RADIO_STATE_IDLE) {
+    return false;
+  }
+#ifdef USE_SX127X_LONG_PACKET
+  // The mode change drops a long packet that is partly read or still in the FIFO
+  if (this->is_long_packet_mode_() &&
+      (this->packet_received_length_ > 0 || (this->read_register_(REG_IRQ_FLAGS2) & FIFO_EMPTY) == 0)) {
+    return false;
+  }
+#endif
+  return true;
 }
 
 void SX127x::set_mode_rx() { this->change_mode_(MODE_RX); }
