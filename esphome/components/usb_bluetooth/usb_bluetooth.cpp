@@ -111,6 +111,9 @@ void USBBluetooth::on_connected() {
   this->assembler_.reset();
   this->complete_ready_.store(false, std::memory_order_release);
   this->events_stopped_.store(false, std::memory_order_release);
+  // A host may send one command before the controller has said how many it takes
+  this->command_allowed_.store(true, std::memory_order_release);
+  this->command_queued_ = false;
   if (!this->read_event_(generation)) {
     this->finish_probe_(false);
     return;
@@ -143,6 +146,7 @@ void USBBluetooth::disconnect() {
       this->generation_.fetch_add(1, std::memory_order_acq_rel);
       this->cancel_timeout(COMMAND_TIMEOUT_ID);
       this->pending_opcode_.store(0, std::memory_order_release);
+      this->command_queued_ = false;
       this->step_ = ProbeStep::PROBE_STEP_IDLE;
       this->closing_ = true;
     }
@@ -193,6 +197,13 @@ bool USBBluetooth::read_event_(uint32_t generation) {
         }
         switch (this->assembler_.add(status.data, status.data_len, this->evt_mps_)) {
           case HciEventAssembler::Result::RESULT_COMPLETE: {
+            // Stored before the answer is handed over, so the main loop sees it with the answer
+            uint8_t credits;
+            if (parse_command_credits(this->assembler_.data(), this->assembler_.size(), credits)) {
+              this->command_allowed_.store(credits != 0, std::memory_order_release);
+              if (credits != 0)
+                this->enable_loop_soon_any_context();
+            }
             HciCommandAnswer answer;
             if (!this->complete_ready_.load(std::memory_order_acquire) &&
                 parse_command_answer(this->assembler_.data(), this->assembler_.size(),
@@ -258,6 +269,20 @@ void USBBluetooth::try_next_device_() {
 void USBBluetooth::send_command_(uint16_t opcode) {
   // Reserved in setup(): assign() reuses the buffer
   this->command_.assign({static_cast<uint8_t>(opcode & 0xFF), static_cast<uint8_t>(opcode >> 8), 0});
+  this->submit_command_();
+}
+
+void USBBluetooth::submit_command_() {
+  const uint16_t opcode = encode_uint16(this->command_[1], this->command_[0]);
+  this->command_queued_ = !this->command_allowed_.load(std::memory_order_acquire);
+  if (this->command_queued_) {
+    // loop() submits it when an event allows a command again
+    this->set_timeout(COMMAND_TIMEOUT_ID, COMMAND_TIMEOUT_MS, [this]() {
+      ESP_LOGE(TAG, "Controller does not take HCI command 0x%04X", encode_uint16(this->command_[1], this->command_[0]));
+      this->finish_probe_(false);
+    });
+    return;
+  }
   this->pending_opcode_.store(opcode, std::memory_order_release);
   // Counted before the submit: the completion can run before it returns
   this->commands_in_flight_.fetch_add(1, std::memory_order_acq_rel);
@@ -328,6 +353,10 @@ void USBBluetooth::loop() {
       }
     }
   }
+  if (this->command_queued_ && this->command_allowed_.load(std::memory_order_acquire)) {
+    work = true;
+    this->submit_command_();
+  }
   if (!work)
     this->disable_loop();
 }
@@ -396,6 +425,7 @@ void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
 void USBBluetooth::finish_probe_(bool ok) {
   this->cancel_timeout(COMMAND_TIMEOUT_ID);
   this->pending_opcode_.store(0, std::memory_order_release);
+  this->command_queued_ = false;
   this->step_ = ok ? ProbeStep::PROBE_STEP_READY : ProbeStep::PROBE_STEP_FAILED;
   if (ok) {
     this->status_clear_warning();

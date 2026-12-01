@@ -60,6 +60,8 @@ class USBBluetooth final : public usb_host::USBClient {
   bool release_interface_();
   // Main loop.
   void send_command_(uint16_t opcode);
+  // Main loop: submit command_, or leave it queued while the controller takes no command
+  void submit_command_();
   void handle_command_complete_(const uint8_t *ret, size_t len);
   // False, after failing the probe, when the return parameters are shorter than needed
   bool check_length_(size_t len, size_t needed);
@@ -77,6 +79,8 @@ class USBBluetooth final : public usb_host::USBClient {
   std::atomic<bool> complete_ready_{false};
   // Set by the USB task when the event read stopped and could not be queued again.
   std::atomic<bool> events_stopped_{false};
+  // Whether the controller takes a command, as its last event with that number said; USB task writes
+  std::atomic<bool> command_allowed_{true};
   // Control transfers not yet completed; the host stack asserts on closing a device with one
   std::atomic<uint8_t> commands_in_flight_{0};
   uint8_t complete_[HCI_EVENT_MAX]{};
@@ -94,6 +98,8 @@ class USBBluetooth final : public usb_host::USBClient {
   uint8_t intf_{0xFF};
   uint8_t evt_ep_{0};
   ProbeStep step_{ProbeStep::PROBE_STEP_IDLE};
+  // command_ waits until the controller takes a command; main loop only
+  bool command_queued_{false};
   // disconnect() is waiting for the transfers to finish
   bool closing_{false};
 };
