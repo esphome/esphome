@@ -37,9 +37,7 @@ const LogString *SX126xRadio::apply_configuration_(const RadioProfile &requested
   }
   this->rst_pin_->digital_write(true);
   delayMicroseconds(RESET_DELAY_HIGH_US);
-  this->rst_pin_->digital_write(false);
-  delayMicroseconds(RESET_DELAY_LOW_US);
-  this->rst_pin_->digital_write(true);
+  pulse_pin(this->rst_pin_, false, RESET_DELAY_LOW_US);
   delayMicroseconds(RESET_DELAY_HIGH_US);
   this->bus().begin();
   AppliedProfile applied;
@@ -228,7 +226,7 @@ float SX126xRadio::read_rssi_instant() {
   return this->bus().ok() ? rssi : NAN;
 }
 
-RadioEffects SX126xRadio::poll(uint32_t now, std::vector<uint8_t> &packet) {
+RadioEffects SX126xRadio::poll(uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet) {
   if (this->busy_) {
     return {};
   }
@@ -251,7 +249,7 @@ RadioEffects SX126xRadio::poll(uint32_t now, std::vector<uint8_t> &packet) {
   return this->receive_(holding, now, packet);
 }
 
-RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::vector<uint8_t> &packet) {
+RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet) {
   this->busy_ = true;
   this->bus().begin();
   // A packet whose read failed has had its flags cleared, so they are kept until it is read.
@@ -263,8 +261,9 @@ RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::vector<uint8
     this->commands_.clear_irqs(status);
   }
   float rssi = 0, snr = 0;
+  uint8_t length = 0;
   if (received) {
-    this->commands_.read_packet(this->applied_.modulation, packet, rssi, snr);
+    this->commands_.read_packet(this->applied_.modulation, packet, length, rssi, snr);
   }
   const bool read = this->bus().ok();
   this->pending_irq_ = read ? 0 : status;
@@ -280,6 +279,7 @@ RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::vector<uint8
   effects.received = read && received;
   effects.rssi = rssi;
   effects.snr = snr;
+  effects.packet_length = length;
   return effects;
 }
 
