@@ -10,13 +10,12 @@ await sleep(5000);
 await openDialog();
 await waitFor((s) => s.state === "DASHBOARD" && s.items.includes("Connect to Wi-Fi"), 20000);
 await click("Connect to Wi-Fi");
-let w = await waitFor((s) => s.hasForm, 30000);
+await waitFor((s) => s.hasForm, 30000);
 await sleep(4000); // let the scan list fill
 await pickSsid(SSID);
 await typePw(PW);
 let s = await snap();
 ev.push([T(), "typed", `selOk=${s.selected === SSID}`, `pwOk=${s.pwLen === PW.length}`]);
-const startPolls = 0;
 for (let i = 0; i < 30; i++) {
   await sleep(1000);
   s = await snap();
@@ -26,7 +25,7 @@ ev.push([T(), "after30s", s.state, `selOk=${s.selected === SSID}`, `pwOk=${s.pwL
 await shot(`788-${B}-B-typed`);
 const tc = Date.now();
 await click("Connect");
-w = await waitFor((x) => x.messages.some((m) => /connected/i.test(m)) || x.error.length > 0, 60000, 100);
+const w = await waitFor((x) => x.messages.some((m) => /connected/i.test(m)) || x.error.length > 0, 60000, 100);
 ev.push([T(), "result", `${((Date.now() - tc) / 1000).toFixed(1)}s`, w.s.state, `msg=${w.s.messages.join("|")}`, `err=${w.s.error.join("|")}`, `improv=${w.s.clientState}`]);
 await sleep(1000);
 await shot(`788-${B}-B-result`);
