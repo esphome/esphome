@@ -419,7 +419,8 @@ void WhirlpoolClimate::transmit_wlp_() {
     remote_state[6] |= WLP_MODE_COOL;
   }
 
-  auto temp = static_cast<uint8_t>(roundf(clamp(this->target_temperature, this->temperature_min_(), this->temperature_max_())));
+  auto temp =
+      static_cast<uint8_t>(roundf(clamp(this->target_temperature, this->temperature_min_(), this->temperature_max_())));
   this->target_temperature = temp;
   remote_state[7] = static_cast<uint8_t>(WLP_TEMP_OFFSET - temp);
 
@@ -521,7 +522,7 @@ bool WhirlpoolClimate::receive_wlp_(remote_base::RemoteReceiveData &data) {
   }
 
   this->swing_mode = ((remote_state[8] & WLP_VSWING_MASK) == WLP_VSWING_MASK) ? climate::CLIMATE_SWING_VERTICAL
-                                                                               : climate::CLIMATE_SWING_OFF;
+                                                                              : climate::CLIMATE_SWING_OFF;
 
   this->publish_state();
   return true;
