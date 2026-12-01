@@ -376,6 +376,33 @@ def test_get_edt_reruns_for_another_board(step: _Step) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PWD",
+        "OLDPWD",
+        "HOSTNAME",
+        "SHLVL",
+        "_",
+        "SSH_CONNECTION",
+        "VSCODE_IPC_HOOK_CLI",
+        "WSL_INTEROP",
+        "TERM_SESSION_ID",
+        "WT_SESSION",
+        "EFC_1404_1592913036",
+    ],
+)
+def test_get_edt_reuses_across_sessions(
+    step: _Step, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Session variables Zephyr doesn't read don't cause a rerun."""
+    monkeypatch.setenv(name, "first session")
+    _get_edt(BOARD)
+    monkeypatch.setenv(name, "second session")
+    _second_build()
+    assert len(step.calls) == 1
+
+
 def test_get_edt_saves_no_environment_values(
     step: _Step, monkeypatch: pytest.MonkeyPatch
 ) -> None:

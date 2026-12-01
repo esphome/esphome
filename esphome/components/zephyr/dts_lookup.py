@@ -40,6 +40,30 @@ _DTS_DEPS = "zephyr.dts.d"
 _BINDINGS_USED = "dts_bindings_used.txt"
 # Writes edt.pickle; Zephyr's build reruns the step when it changes too
 _GEN_EDT = Path("scripts") / "dts" / "gen_edt.py"
+# Variables that change between sessions, folders or ways of starting ESPHome, and
+# that nothing in Zephyr's devicetree step reads: left out of the environment hash
+_ENV_NOT_HASHED = frozenset(
+    {
+        "PWD",
+        "OLDPWD",
+        "HOSTNAME",
+        "SHLVL",
+        "_",
+        # macOS; names are case-sensitive there
+        "TERM_SESSION_ID",
+        "ITERM_SESSION_ID",
+        "SECURITYSESSIONID",
+        "XPC_SERVICE_NAME",
+        "LaunchInstanceID",
+        # Windows; Python upper-cases names there
+        "WT_SESSION",
+        "SESSIONNAME",
+        "CLIENTNAME",
+    }
+)
+# EFC_<number>_<number>: set by Windows 11's Explorer, with names that change
+# between sign-ins
+_ENV_PREFIXES_NOT_HASHED = ("SSH_", "VSCODE_", "WSL_", "EFC_")
 # The arguments of the last run that finished; written last, so its presence means
 # edt.pickle is complete
 _RUN_ARGS = "esphome_dts_args.json"
@@ -101,7 +125,12 @@ def _reuse_or_build_edt(board: str) -> Any:
     env = get_build_env(python, framework_path, sdk_path, None)
     # Zephyr reads many of its settings from the environment; a hash, since it
     # may hold secrets
-    env_hash = hashlib.sha256(json.dumps(sorted(env.items())).encode()).hexdigest()
+    hashed = sorted(
+        (name, value)
+        for name, value in env.items()
+        if name not in _ENV_NOT_HASHED and not name.startswith(_ENV_PREFIXES_NOT_HASHED)
+    )
+    env_hash = hashlib.sha256(json.dumps(hashed).encode()).hexdigest()
     run_args = {"cmd": cmd, "env": env_hash}
     out_dir = build_dir / "zephyr"
     edt_pickle = out_dir / "edt.pickle"
