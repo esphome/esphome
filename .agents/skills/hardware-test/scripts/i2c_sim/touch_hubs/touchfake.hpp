@@ -312,7 +312,7 @@ inline void end_step() {
       appendf(buf, sizeof(buf), k, "key'%c' d%u ", c, (unsigned) d);
     }
   }
-  if (s.rdm_n && tags_seen - tags_before != s.rdm_n) {
+  if (tags_seen - tags_before != s.rdm_n) {
     ok = false;
     appendf(buf, sizeof(buf), k, "on_tag d%u want %u ", (unsigned) (tags_seen - tags_before), s.rdm_n);
   }
