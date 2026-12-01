@@ -10,15 +10,8 @@
 #include "esphome/components/tcp_uart/tcp_uart.h"
 #include "esphome/components/uart/uart_component.h"
 #ifdef USE_ESP32
-#include <esp_heap_caps.h>
 #include <lwip/sockets.h>
 #include <fcntl.h>
-#endif
-#ifdef USE_ESP8266
-#include <Esp.h>
-#endif
-#ifdef USE_RP2040
-#include <malloc.h>
 #endif
 
 namespace esphome::tcpbridge {
@@ -51,7 +44,7 @@ class MemUart : public uart::UARTComponent {
   }
   size_t available() override { return this->len_; }
   uart::UARTFlushResult flush() override { return uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
-#if defined(USE_ESP8266) || defined(USE_ESP32)
+#ifdef USE_UART_LOAD_SETTINGS
   void load_settings(bool dump_config) override {}
   using UARTComponent::load_settings;
 #endif
@@ -143,16 +136,7 @@ class TcpBridge : public Component {
 
  protected:
   static uint32_t free_heap_() {
-#ifdef USE_ESP32
-    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-#elif defined(USE_ESP8266)
-    return ESP.getFreeHeap();
-#elif defined(USE_RP2040)
-    // bytes in use (mallinfo), not free: lower is better here
-    return mallinfo().uordblks;
-#else
-    return 0;
-#endif
+    return RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_INTERNAL).get_free_heap_size();
   }
   uint16_t turn_() {
 #ifdef TCPB_TURNS
@@ -175,6 +159,11 @@ class TcpBridge : public Component {
   void bridge_(uint32_t now) {
     if (this->state_ == 0) {
       uint8_t b;
+      // A reply that came after its timeout must not reach the next request
+      while (this->dev_->available()) {
+        this->dev_->read_byte(&b);
+        this->stale_++;
+      }
       while (this->tcp_->available()) {
         if (this->rq_len_ > 0 && turn_() != this->rq_turn_) {
           this->pdrop_++;
@@ -257,7 +246,11 @@ class TcpBridge : public Component {
     if (this->state_ == 3 && now - this->t0_ >= 10000) {
       uint8_t r[6] = {'c', this->rq_[1], this->rq_[2], this->rq_[3], 3, 0};
       r[5] = r[0] ^ r[1] ^ r[2] ^ r[3] ^ r[4];
-      this->tcp_->write_array(r, 6);
+      if (turn_() != this->rq_turn_) {
+        this->stale_ += sizeof(r);
+      } else {
+        this->tcp_->write_array(r, 6);
+      }
       ESP_LOGI(BTAG, "LONGHOLD end turn=%u", (unsigned) turn_());
       this->finish_(now);
       return;
@@ -296,7 +289,7 @@ class TcpBridge : public Component {
       return;
     }
     if (this->rq_[4] == 2) {
-      this->done_ = this->timeouts_ = this->pdrop_ = this->junk_ = this->rbad_ = 0;
+      this->done_ = this->timeouts_ = this->pdrop_ = this->junk_ = this->rbad_ = this->stale_ = this->cmds_ = 0;
       this->hand_n_ = this->hand_sum_ = this->hand_max_ = this->same_n_ = 0;
       this->hand_min_ = UINT32_MAX;
       this->min_heap_ = free_heap_();

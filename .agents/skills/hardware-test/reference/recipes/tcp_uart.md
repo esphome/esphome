@@ -18,9 +18,10 @@ simulated request/reply device behind the server and checks that every reply rea
   2 reset the stats, 3 hold the turn 10 s with no traffic then answer (idle timeout check), 4 stop reading and
   `App.safe_reboot()` in 3 s (a link with unread bytes is closed in `on_shutdown`).
 - `base.yaml` (package) with `esp32-wire.yaml` (two UARTs crossed through the GPIO matrix, no jumper) and
-  `esp8266-wire.yaml` (two jumpers, software serial at 9600); any other board includes `base.yaml` alone. Set
-  `max_connections` per run (`turn_timeout` needs it above 1), `timeout:` for the idle check and `allowed_ips:` for
-  the allow list check.
+  `esp8266-wire.yaml` (two jumpers, software serial at 9600); any other board includes `base.yaml` alone. Copy or
+  symlink `ext/` next to the top-level config: local external component paths resolve from there. Set
+  `max_connections` per run (`turn_timeout`, default 100 ms, only above 1), `timeout:` for the idle check and
+  `allowed_ips:` for the allow list check.
 - `tcpcli.py HOST [--port P] CMD`:
   - `load --n 4 --dur 300 --flags 1,2,3,5,6 --reply-timeout 10 --reset`: JSON with per client sent, ok, lost, `cross`
     (a reply carrying another client's id), late and dup counts and latency percentiles.

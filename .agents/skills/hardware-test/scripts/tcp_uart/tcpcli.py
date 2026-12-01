@@ -71,15 +71,22 @@ class Cli:
         seq = self.seq
         n = (f & 3) or 1
         t0 = time.monotonic()
-        self.s.sendall(frame(kind, self.cid, seq, f))
         self.st["sent"] += 1
+        try:
+            return self._exchange(frame(kind, self.cid, seq, f), kind, seq, n, t0)
+        except OSError:
+            self.st["lost"] += 1
+            raise
+
+    def _exchange(self, req, kind, seq, n, t0):
+        self.s.sendall(req)
+        want = ord("c") if kind == "C" else ord("A")
         got = 0
-        deadline = t0 + self.timeout
-        for fr in self._frames(deadline):
+        for fr in self._frames(t0 + self.timeout):
             x = 0
             for c in fr[:5]:
                 x ^= c
-            if x != fr[5] or fr[0] not in (ord("A"), ord("c")):
+            if x != fr[5] or fr[0] != want:
                 self.st["bad"] += 1
                 continue
             rid, rseq, k = fr[1], (fr[2] << 8) | fr[3], fr[4]
@@ -167,6 +174,7 @@ def cmd_load(a):
     clis = [Cli(a.host, a.port, i + 1, a.reply_timeout) for i in range(a.n)]
     end = time.monotonic() + a.dur
     flags = [int(x, 0) for x in a.flags.split(",")]
+    failed = []
 
     def run(c):
         rnd = random.Random(c.cid)
@@ -175,6 +183,7 @@ def cmd_load(a):
                 c.request(rnd.choice(flags))
                 time.sleep(rnd.uniform(a.think_min, a.think_max) / 1000)
         except Exception as e:  # noqa: BLE001
+            failed.append(c.cid)
             print(f"client {c.cid} error {e!r}", file=sys.stderr)
 
     th = [threading.Thread(target=run, args=(c,)) for c in clis]
@@ -185,20 +194,20 @@ def cmd_load(a):
     for c in clis:
         c.close()
     summary(clis, f"load n={a.n} dur={a.dur} flags={a.flags}")
+    if failed:
+        sys.exit(f"clients stopped early: {sorted(failed)}")
 
 
 def alive(c):
-    """True if the server has not closed this connection (non-blocking peek)."""
-    c.s.setblocking(False)
-    try:
-        d = c.s.recv(1, socket.MSG_PEEK)
-        return d != b""
-    except BlockingIOError:
-        return True
-    except OSError:
-        return False
-    finally:
-        c.s.setblocking(True)
+    """True if the server has not closed this connection; peeks on a duplicate so reader threads keep their timeout."""
+    with c.s.dup() as d:
+        d.settimeout(0)
+        try:
+            return d.recv(1, socket.MSG_PEEK) != b""
+        except BlockingIOError:
+            return True
+        except OSError:
+            return False
 
 
 def cmd_pool2(a):

@@ -21,7 +21,6 @@ tcp_uart:
     role: server
     port: 8899
     max_connections: ${max_connections}
-    turn_timeout: 100ms
 tcpbridge:
   tcp_id: tcpu
   turns: ${turns}
