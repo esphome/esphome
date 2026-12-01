@@ -128,6 +128,11 @@ secrets.yaml
 sensor_filters/sf?*.yaml
 serial_proxy/*.log
 serial_proxy/*.txt
+speaker_idle/*.flac
+speaker_idle/*.log
+speaker_idle/*.wav
+speaker_idle/cap-*.txt
+speaker_idle/drv-*.txt
 sun/sunesp*.yaml
 sx127x_sim/*pair/
 tca9548a_real/*-cap.txt
