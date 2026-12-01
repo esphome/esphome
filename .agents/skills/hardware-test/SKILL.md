@@ -361,8 +361,10 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   config, `/events` head, multi-client, stall, Wi-Fi drop and churn modes with their config, head comparer and runner,
   `async_bump/` ESPAsyncWebServer bump flows and ESP8266 web OTA cases)
 - `web_server/churnmix/` (`/events` close pattern churn with observers and REST, quiet rate run, HTTPS 501 check with a
-  bench HTTPS component, summary)
+  bench HTTPS component, summary, idle-then-write stream check with its package)
 - `web_server/json_ab.py` (byte-level A/B of every web_server JSON document, with its entity package)
+- `web_server/sse_multi/` (multi-session `/events` reader with stalls and late joins, counter and probe packages with
+  an allocation counter, runner, phase and build comparers)
 - `wifi_channel/` (channel switching with a bench AP)
 - `wifi_outage/` (test router and outage driver with a DHCP release hook)
 - `wifi_restart/` (WPA3 mixed WISP upstream, static IP DUTs with syslog, runner and summary)
