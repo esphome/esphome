@@ -32,7 +32,7 @@
       ws.onmessage = (ev) => {
         if (typeof ev.data === "string") {
           const w = this._acks.shift();
-          if (w) w(JSON.parse(ev.data));
+          if (w) w.res(JSON.parse(ev.data));
         } else if (this._ctrl) {
           try {
             this._ctrl.enqueue(new Uint8Array(ev.data));
@@ -41,14 +41,16 @@
       };
       ws.onclose = () => {
         this._ws = null;
+        for (const w of this._acks.splice(0)) w.rej(new DOMException("bridge disconnected", "NetworkError"));
         this._teardown();
         this.dispatchEvent(new Event("disconnect"));
       };
       this._ws = ws;
     }
     _cmd(obj) {
-      return new Promise((res) => {
-        this._acks.push(res);
+      return new Promise((res, rej) => {
+        if (!this._ws) return rej(new DOMException("bridge disconnected", "NetworkError"));
+        this._acks.push({ res, rej });
         this._ws.send(JSON.stringify(obj));
       });
     }

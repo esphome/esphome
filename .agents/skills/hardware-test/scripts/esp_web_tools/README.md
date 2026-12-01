@@ -10,7 +10,8 @@ real UI code; flashing works too (esptool-js through the fake, USB Serial/JTAG r
   attach. JSON control frames: `open {baud}`, `close`, `signals {dtr,rts,brk}`, `reset` (a DTR edge then an RTS pulse:
   needed on macOS, where a lone RTS change does not reset a USB Serial/JTAG chip) and `mark {text}`. The log has
   timestamps, Improv frame summaries (type, command and length, no payloads, so no credentials) and device lines that
-  match `--watch`. Reopens the port if it vanishes. Run it with a checkout's venv python (pyserial and websockets).
+  match `--watch`. Reopens the port if it vanishes. Accepts only pages served from 127.0.0.1 or localhost. Run it with
+  a checkout's venv python (pyserial and websockets).
 - `fake_web_serial.js`: injected before page load. `navigator.serial.requestPort()` and `getPorts()` return one fake
   port whose `open`, `close`, `readable`, `writable`, `setSignals`, `getSignals`, `getInfo` and `forget` behave like Web
   Serial (a cancelled readable is replaced on the next access while open). `getInfo()` reports 303a:1001 so esptool-js
@@ -21,8 +22,9 @@ real UI code; flashing works too (esptool-js through the fake, USB Serial/JTAG r
   page messages, progress, `p.error`, buttons, form, selected network, password length, Improv client state and network
   state). `curl --data-binary @file.js 127.0.0.1:PORT/eval` runs the file as an async function body with `page`,
   `snap`, `click(text)`, `openDialog`, `waitFor(fn, ms)`, `shot(name)`, `bridge(obj)` and `sleep`; `/quit` closes
-  Chrome. The browser console goes to `logs/console-PORT.log`. Needs `npm i --no-save puppeteer-core` (with
-  `PUPPETEER_SKIP_DOWNLOAD=1`) next to it. One driver per board, each with its own profile directory.
+  Chrome. Only POSTs without an Origin header run, so browser pages cannot reach it. The browser console goes to
+  `logs/console-PORT.log`. Needs `npm i --no-save puppeteer-core` (with `PUPPETEER_SKIP_DOWNLOAD=1`) next to it.
+  One driver per board, each with its own profile directory.
 - `wifi_helpers.js`: prepend to a flow. Reads `wifi_ssid` and `wifi_password` from `$EWT_SECRETS` (never printed);
   `pickSsid(name)` clicks the select and falls back to "Join other" plus typing when the scan is empty (always the case
   on a device that is already connected); `typePw(pw)` types real keystrokes.
@@ -34,7 +36,7 @@ real UI code; flashing works too (esptool-js through the fake, USB Serial/JTAG r
 - `flows/flowC.js`: erase and install the manifest firmware through the dialog (erase checkbox, Confirm, flash), then
   Next; logs where Next lands.
 - `flows/flowOld.js`: flowB against a device without network state (`manifest-c3`, `e788old`).
-- `flows/flow787.js`: fresh wrong, fresh right, Change Wi-Fi wrong (watched for 130 s) and Change Wi-Fi right, timing
+- `flows/flow787.js`: fresh wrong, fresh right, Change Wi-Fi right and Change Wi-Fi wrong (watched for 130 s), timing
   each Connect to its error or success.
 - `fw/`: device configs. `common.yaml` wipes the preferences on every boot when `wipe` is true, so a bridge `reset`
   gives an unprovisioned device. `s3eth-base.yaml` (Waveshare ESP32-S3-ETH, W5500) runs `ethernet.enable` after

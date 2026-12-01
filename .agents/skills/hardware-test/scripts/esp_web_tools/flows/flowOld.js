@@ -1,4 +1,4 @@
-// Flow B: no cable, form kept while polling, then connect with the right password.
+// Flow Old: flowB against a device without network state (manifest-c3, e788old).
 const B = "__B__";
 await page.goto(`http://127.0.0.1:8790/${B}/?m=manifest-c3.json`, { waitUntil: "networkidle0" });
 await bridge({ op: "mark", text: `flowOld ${B} start` });

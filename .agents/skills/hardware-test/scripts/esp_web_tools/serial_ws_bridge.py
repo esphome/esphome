@@ -51,8 +51,8 @@ class Bridge:
         self.ser: serial.Serial | None = None
         self.attached = False
         self.ws = None
+        self.baud = 115200
         self.loop: asyncio.AbstractEventLoop | None = None
-        self.lock = threading.Lock()
         self.t0 = time.monotonic()
         self.tail = b""
         self.watch = None
@@ -64,10 +64,10 @@ class Bridge:
             self.log.write(line + "\n")
             self.log.flush()
 
-    def open_serial(self, baud: int = 115200) -> None:
+    def open_serial(self) -> None:
         s = serial.Serial()
         s.port = self.port_name
-        s.baudrate = baud
+        s.baudrate = self.baud
         s.timeout = 0.05
         s.dtr = False
         s.rts = False
@@ -125,8 +125,10 @@ class Bridge:
                 m = json.loads(msg)
                 op = m["op"]
                 if op == "open":
-                    if m.get("baud") and self.ser:
-                        self.ser.baudrate = m["baud"]
+                    if m.get("baud"):
+                        self.baud = m["baud"]
+                        if self.ser:
+                            self.ser.baudrate = self.baud
                     self.ser and self.ser.reset_input_buffer()
                     self.attached = True
                 elif op == "close":
@@ -177,7 +179,11 @@ async def main() -> None:
     b.loop = asyncio.get_running_loop()
     b.open_serial()
     threading.Thread(target=b.reader, daemon=True).start()
-    async with websockets.serve(b.handler, "127.0.0.1", a.ws_port, max_size=None):
+    # only pages served from this machine (any browser tab can open a WebSocket to localhost)
+    local = re.compile(r"https?://(127\.0\.0\.1|localhost)(:\d+)?")
+    async with websockets.serve(
+        b.handler, "127.0.0.1", a.ws_port, max_size=None, origins=[local]
+    ):
         b.p(f"listening ws://127.0.0.1:{a.ws_port}")
         await asyncio.Future()
 

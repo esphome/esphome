@@ -3,6 +3,7 @@
 // tiny HTTP control port so a test can be stepped from the shell:
 //   node drv.mjs --url http://127.0.0.1:8790/pr788/ --bridge ws://127.0.0.1:8765 --ctl 8799 --profile DIR
 //   curl -s --data-binary 'return await snap()' 127.0.0.1:8799/eval
+// Requests with an Origin header (any browser page) or a non-local Host are refused.
 // The posted text is the body of an async function(page, h) where h has the
 // helpers below; snap(), click(text), etc. are also in scope.
 import http from "node:http";
@@ -81,6 +82,7 @@ const browser = await puppeteer.launch({
   args: ["--no-first-run", "--no-default-browser-check", "--disable-extensions"],
 });
 const page = (await browser.pages())[0] || (await browser.newPage());
+fs.mkdirSync(path.join(here, "logs"), { recursive: true });
 const consoleLog = fs.createWriteStream(path.join(here, "logs", `console-${CTL}.log`), { flags: "a" });
 const t0 = Date.now();
 const stamp = () => `${new Date().toISOString().slice(11, 23)} +${((Date.now() - t0) / 1000).toFixed(3)}`;
@@ -131,6 +133,12 @@ http
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", async () => {
+      const local = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || "");
+      if (req.headers.origin !== undefined || !local || req.method !== "POST" || !["/eval", "/quit"].includes(req.url)) {
+        res.statusCode = 403;
+        res.end("forbidden\n");
+        return;
+      }
       try {
         if (req.url === "/quit") {
           res.end("bye\n");
