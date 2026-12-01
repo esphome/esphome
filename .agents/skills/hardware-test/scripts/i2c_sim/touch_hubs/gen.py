@@ -16,14 +16,14 @@ def bs(platform: str, hubkey: str, hubid: str, ident: str, extra: str) -> None:
     )
 
 
-for c in (0, 3, 7):
-    bs("cap1188", "cap1188_id", "cap", f"cap_{c}", f"    channel: {c}\n")
-for c in (0, 5, 11):
-    bs("mpr121", "mpr121_id", "mpr", f"mpr_{c}", f"    channel: {c}\n")
-for c in (0, 8, 15):
-    bs("ttp229_lsf", "ttp229_id", "lsf", f"lsf_{c}", f"    channel: {c}\n")
-for c in (0, 8, 15):
-    bs("ttp229_bsf", "ttp229_id", "bsf", f"bsf_{c}", f"    channel: {c}\n")
+for platform, hubkey, hubid, channels in (
+    ("cap1188", "cap1188_id", "cap", (0, 3, 7)),
+    ("mpr121", "mpr121_id", "mpr", (0, 5, 11)),
+    ("ttp229_lsf", "ttp229_id", "lsf", (0, 8, 15)),
+    ("ttp229_bsf", "ttp229_id", "bsf", (0, 8, 15)),
+):
+    for c in channels:
+        bs(platform, hubkey, hubid, f"{hubid}_{c}", f"    channel: {c}\n")
 for r in (0, 1):
     for c in (0, 1):
         bs("sx1509", "sx1509_id", "sx", f"sx_r{r}c{c}", f"    row: {r}\n    col: {c}\n")
