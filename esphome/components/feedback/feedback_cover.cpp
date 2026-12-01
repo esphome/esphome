@@ -172,8 +172,10 @@ void FeedbackCover::set_current_operation_(cover::CoverOperation operation, bool
 #ifdef USE_FEEDBACK_COVER_MOVEMENT
     // With movement sensors they set the actual operation
     if (this->has_movement_sensors_()) {
-      // max_duration counts from the command, or from the end of a movement being reversed
-      this->awaiting_movement_ = operation != COVER_OPERATION_IDLE && operation != this->current_operation;
+      // max_duration counts from the command, or from the end of a movement being reversed; without it nothing
+      // needs to wait, the movement sensor wakes the loop when the motor starts
+      this->awaiting_movement_ = this->max_duration_ != UINT32_MAX && operation != COVER_OPERATION_IDLE &&
+                                 operation != this->current_operation;
       if (this->awaiting_movement_) {
         if (this->current_operation == COVER_OPERATION_IDLE)
           this->start_dir_time_ = App.get_loop_component_start_time();
