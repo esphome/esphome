@@ -1,3 +1,4 @@
+#ifdef USE_HOST
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -153,3 +154,4 @@ TEST(RtttlParser, RejectsASongWithoutAName) {
 }
 
 }  // namespace esphome::rtttl::testing
+#endif  // USE_HOST

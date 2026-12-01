@@ -1,3 +1,4 @@
+#ifdef USE_HOST
 #include <gtest/gtest.h>
 
 #include "rtttl_with_speaker.h"
@@ -100,3 +101,4 @@ TEST(RtttlSpeaker, WaitsForASpeakerThatIsStillPlaying) {
 }
 
 }  // namespace esphome::rtttl::testing
+#endif  // USE_HOST
