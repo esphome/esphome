@@ -63,7 +63,11 @@ void AudioEngine::setup() {
   }
 
   this->microphone_source_->add_data_callback([this](const microphone::AudioCapture &capture) {
-    std::shared_ptr<ring_buffer::RingBuffer> buffer = this->ring_buffer_.lock();
+    std::shared_ptr<ring_buffer::RingBuffer> buffer;
+    {
+      LockGuard guard(this->ring_buffer_mutex_);
+      buffer = this->ring_buffer_.lock();
+    }
     // A chunk is accepted whole or not at all, and only the task may empty a full buffer.
     if (buffer != nullptr &&
         buffer->write_without_replacement(capture.data.data(), capture.data.size(), 0, false) == 0) {
@@ -183,7 +187,10 @@ void AudioEngine::run_() {
     if (!listening)
       return;
     if (!capturing) {
-      this->ring_buffer_ = buffer;
+      {
+        LockGuard guard(this->ring_buffer_mutex_);
+        this->ring_buffer_ = buffer;
+      }
       this->microphone_source_->start();
       capturing = true;
     }
