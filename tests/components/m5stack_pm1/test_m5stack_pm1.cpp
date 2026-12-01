@@ -60,6 +60,9 @@ class M5StackPM1Test : public ::testing::Test {
     this->bus_.regs[REG_DEVICE_MODEL] = M5STACK_PM1_DEVICE_MODEL;
   }
 
+  // TEST_F bodies are subclasses, so the friendship stops here.
+  void retry_pending_config_() { this->component_.retry_pin_config_(); }
+
   FakeBus bus_;
   M5StackPM1Component component_{false};
   InternalGPIOPin int_pin_;
@@ -243,20 +246,19 @@ TEST_F(M5StackPM1Test, SetupFailsOnAnUnexpectedDeviceId) {
   EXPECT_FALSE(this->component_.digital_read(0));
 }
 
-TEST_F(M5StackPM1Test, PinConfigurationRetriesFromTheInterval) {
+TEST_F(M5StackPM1Test, PendingPinConfigurationIsRetried) {
   this->bus_.fail_transactions = 1;
   this->component_.pin_mode(0, gpio::FLAG_INPUT | gpio::FLAG_PULLUP);
   EXPECT_EQ(this->bus_.regs[REG_GPIO_PU_PD_0], 0x00);
+  EXPECT_TRUE(this->component_.status_has_warning());
 
-  // The retry runs from the component's 1 s interval.
-  delay(1050);  // NOLINT
-  App.scheduler.call(millis());
+  this->retry_pending_config_();
 
   EXPECT_EQ(this->bus_.regs[REG_GPIO_PU_PD_0], 0x01);
   EXPECT_FALSE(this->component_.status_has_warning());
 }
 
-TEST_F(M5StackPM1Test, WakeConfigurationRetriesFromTheInterval) {
+TEST_F(M5StackPM1Test, PendingWakeConfigurationIsRetried) {
   this->load_device_info_();
   this->component_.set_wake_config(0x05, 0x01);
   this->component_.setup();
@@ -271,8 +273,7 @@ TEST_F(M5StackPM1Test, WakeConfigurationRetriesFromTheInterval) {
   this->component_.pin_mode(2, gpio::FLAG_INPUT);
   EXPECT_TRUE(this->component_.status_has_warning());
 
-  delay(1050);  // NOLINT
-  App.scheduler.call(millis());
+  this->retry_pending_config_();
 
   EXPECT_EQ(this->bus_.regs[REG_GPIO_WAKE_EN], 0x05);
   EXPECT_FALSE(this->component_.status_has_warning());

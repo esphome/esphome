@@ -10,6 +10,10 @@
 
 namespace esphome::m5stack_pm1 {
 
+namespace testing {
+class M5StackPM1Test;
+}  // namespace testing
+
 /// Hub for the M5Stack PM1 power management and GPIO expander.
 class M5StackPM1Component final : public gpio_expander::CachedGpioExpanderComponent<uint8_t, 8>, public i2c::I2CDevice {
  public:
@@ -36,6 +40,8 @@ class M5StackPM1Component final : public gpio_expander::CachedGpioExpanderCompon
   void pin_mode(uint8_t pin, gpio::Flags flags);
 
  protected:
+  friend class testing::M5StackPM1Test;
+
   static constexpr uint32_t PIN_CONFIG_RETRY_ID = 0;
   static constexpr uint32_t PIN_CONFIG_RETRY_INTERVAL_MS = 1000;
   /// Bit in pending_pin_config_mask_ for the wake registers; bits 0-4 are the pins
