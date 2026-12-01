@@ -97,3 +97,16 @@ and largest block from an `on_boot` priority 800 lambda and every 10 s, plus a 2
 (keeps config dump lines, `lm` lines and state lines, and replaces addresses, the device name, signal, setup times
 and per-boot values with placeholders instead of dropping the lines) so two builds' captures diff cleanly. Recent ESPHome logs sensor states and switch, light and fan calls only at VERBOSE; at
 DEBUG a log diff sees none of them, so `lm-common.yaml` logs at VERBOSE.
+
+## esp-web-tools dialog in a real browser (esp-web-tools #787, #788, #789)
+
+`scripts/esp_web_tools/` (README) runs an installed Chrome through puppeteer-core with an isolated profile and
+`navigator.serial` replaced by a fake that talks to the board through `serial_ws_bridge.py`. The whole dialog runs for
+real: dashboard, Improv provisioning, erase and install through esptool-js (the USB Serial/JTAG reset works through the
+fake), and Next.
+
+- The bridge's `reset` needs a DTR edge before the RTS pulse on macOS; a lone RTS change does not reset a C3 or S3.
+- A connected ESPHome device answers the scan with an empty list, so "Change Wi-Fi" shows "Join other"; type the name.
+- Change Wi-Fi with a wrong password on dev: the device tries every access point of a mesh network and reports
+  `unable_to_connect` after 90 s; a fresh connect reports after 30 s. Network state (RPC 7) first shipped in ESPHome
+  2026.9.0; 2026.8.2 is the "no network state" control (it needs its own ESP-IDF install, see the README).

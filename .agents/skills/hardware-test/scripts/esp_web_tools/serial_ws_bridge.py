@@ -1,0 +1,186 @@
+"""WebSocket <-> serial bridge for the fake navigator.serial in fake_web_serial.js.
+
+Usage: serial_ws_bridge.py PORT [--ws-port 8765] [--log FILE] [--raw FILE]
+
+The serial port is opened once (DTR and RTS low before open, so a native USB
+ESP chip is reset at most once) and kept open; the page's open()/close() only
+attach and detach. Text frames are JSON control messages, each answered with
+{"ack": op}: open {baud}, close, signals {dtr, rts, brk}, reset (RTS pulse,
+bridge-only helper), mark {text}. Binary frames are data in both directions.
+The log has timestamps and Improv frame summaries only (no payloads), so
+Wi-Fi credentials never land in it. --raw keeps every device byte (local only).
+"""
+
+import argparse
+import asyncio
+import contextlib
+import json
+import pathlib
+import re
+import threading
+import time
+
+import serial
+import websockets
+
+ANSI = re.compile(rb"\x1b\[[0-9;]*m")
+IMPROV_TYPES = {1: "STATE", 2: "ERROR", 3: "RPC", 4: "RPC_RESULT"}
+
+
+def improv_frames(buf: bytes) -> list[str]:
+    out = []
+    i = buf.find(b"IMPROV")
+    while i >= 0 and i + 9 <= len(buf):
+        typ, ln = buf[i + 7], buf[i + 8]
+        data = buf[i + 9 : i + 9 + ln]
+        desc = IMPROV_TYPES.get(typ, str(typ))
+        if typ in (1, 2) and data:
+            desc += f" {data[0]}"
+        elif typ in (3, 4) and data:
+            desc += f" cmd={data[0]} len={ln}"
+        out.append(desc)
+        i = buf.find(b"IMPROV", i + 9)
+    return out
+
+
+class Bridge:
+    def __init__(self, port: str, log, raw) -> None:
+        self.port_name = port
+        self.log = log
+        self.raw = raw
+        self.ser: serial.Serial | None = None
+        self.attached = False
+        self.ws = None
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.lock = threading.Lock()
+        self.t0 = time.monotonic()
+        self.tail = b""
+        self.watch = None
+
+    def p(self, msg: str) -> None:
+        line = f"{time.strftime('%H:%M:%S')} +{time.monotonic() - self.t0:8.3f} {msg}"
+        print(line, flush=True)
+        if self.log:
+            self.log.write(line + "\n")
+            self.log.flush()
+
+    def open_serial(self, baud: int = 115200) -> None:
+        s = serial.Serial()
+        s.port = self.port_name
+        s.baudrate = baud
+        s.timeout = 0.05
+        s.dtr = False
+        s.rts = False
+        s.open()
+        self.ser = s
+        self.p(f"serial open {self.port_name}")
+
+    def reader(self) -> None:
+        while True:
+            try:
+                if self.ser is None or not self.ser.is_open:
+                    self.open_serial()
+                data = self.ser.read(4096)
+            except (serial.SerialException, OSError) as e:
+                self.p(f"serial error {e!r}, reopening")
+                with contextlib.suppress(serial.SerialException, OSError):
+                    if self.ser:
+                        self.ser.close()
+                self.ser = None
+                time.sleep(0.3)
+                continue
+            if not data:
+                continue
+            if self.raw:
+                self.raw.write(data)
+                self.raw.flush()
+            for f in improv_frames(data):
+                self.p(f"dev> {f}")
+            self.tail = (self.tail + data)[-4096:]
+            while b"\n" in self.tail:
+                line, self.tail = self.tail.split(b"\n", 1)
+                t = ANSI.sub(b"", line).decode(errors="replace").strip()
+                if self.watch and self.watch.search(t):
+                    self.p(f"log| {t[:160]}")
+            if self.attached and self.ws and self.loop:
+                asyncio.run_coroutine_threadsafe(self._send(data), self.loop)
+
+    async def _send(self, data: bytes) -> None:
+        with contextlib.suppress(websockets.ConnectionClosed):
+            await self.ws.send(data)
+
+    async def handler(self, ws) -> None:
+        self.ws = ws
+        self.p("ws connected")
+        try:
+            async for msg in ws:
+                if isinstance(msg, bytes):
+                    for f in improv_frames(msg):
+                        self.p(f"host> {f}")
+                    try:
+                        self.ser.write(msg)
+                    except (serial.SerialException, OSError, AttributeError) as e:
+                        self.p(f"write failed {e!r}")
+                    continue
+                m = json.loads(msg)
+                op = m["op"]
+                if op == "open":
+                    if m.get("baud") and self.ser:
+                        self.ser.baudrate = m["baud"]
+                    self.ser and self.ser.reset_input_buffer()
+                    self.attached = True
+                elif op == "close":
+                    self.attached = False
+                elif op == "signals":
+                    if "dtr" in m:
+                        self.ser.dtr = m["dtr"]
+                    if "rts" in m:
+                        self.ser.rts = m["rts"]
+                    if m.get("brk") is not None:
+                        self.ser.break_condition = m["brk"]
+                elif op == "reset":
+                    # The DTR edge makes macOS send the line state with RTS set.
+                    self.ser.dtr = True
+                    self.ser.rts = False
+                    await asyncio.sleep(0.1)
+                    self.ser.dtr = False
+                    self.ser.rts = True
+                    await asyncio.sleep(0.2)
+                    self.ser.rts = False
+                elif op == "mark":
+                    pass
+                self.p(f"ctl {json.dumps(m)}")
+                await ws.send(json.dumps({"ack": op}))
+        finally:
+            self.attached = False
+            self.ws = None
+            self.p("ws closed")
+
+
+async def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("port")
+    ap.add_argument("--ws-port", type=int, default=8765)
+    ap.add_argument("--log")
+    ap.add_argument("--raw")
+    ap.add_argument(
+        "--watch",
+        help="regex of device log lines to copy into the log (never credentials)",
+    )
+    a = ap.parse_args()
+    b = Bridge(
+        a.port,
+        pathlib.Path(a.log).open("a", encoding="utf-8") if a.log else None,  # noqa: SIM115
+        pathlib.Path(a.raw).open("ab") if a.raw else None,  # noqa: SIM115
+    )
+    b.watch = re.compile(a.watch) if a.watch else None
+    b.loop = asyncio.get_running_loop()
+    b.open_serial()
+    threading.Thread(target=b.reader, daemon=True).start()
+    async with websockets.serve(b.handler, "127.0.0.1", a.ws_port, max_size=None):
+        b.p(f"listening ws://127.0.0.1:{a.ws_port}")
+        await asyncio.Future()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

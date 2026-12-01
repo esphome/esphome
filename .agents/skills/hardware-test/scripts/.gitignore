@@ -45,6 +45,12 @@ esp8266_flash_prefs/*-cap.err
 esp8266_flash_prefs/*-ping.txt
 esp8266_flash_prefs/*-results.txt
 esp8266_flash_prefs/*.log
+esp_web_tools/chrome-profile*/
+esp_web_tools/logs/
+esp_web_tools/node_modules/
+esp_web_tools/package*.json
+esp_web_tools/shots/
+esp_web_tools/www/
 espnow_link/*.err
 espnow_link/*.log
 ezo_fake_bus/ezo?*.yaml
