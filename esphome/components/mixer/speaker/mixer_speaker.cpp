@@ -173,7 +173,7 @@ void SourceSpeaker::loop() {
     }
     case speaker::STATE_IDLE:  // Intentional fallthrough
     case speaker::STATE_RUNNING:
-      if (this->has_unplayed_audio_()) {
+      if (this->has_unplayed_audio()) {
         this->state_ = speaker::STATE_RUNNING;
       } else if ((this->timeout_ms_.has_value() &&
                   // Not the loop time: play() sets last_seen_data_ms_ from another task
@@ -289,7 +289,7 @@ bool SourceSpeaker::has_buffered_data() const {
   return ((this->audio_source_ != nullptr) && this->audio_source_->has_buffered_data());
 }
 
-bool SourceSpeaker::has_unplayed_audio_() const {
+bool SourceSpeaker::has_unplayed_audio() const {
   // The mixer task adds pending frames before consuming them
   return this->has_buffered_data() || (this->pending_playback_frames_.load(std::memory_order_acquire) > 0);
 }

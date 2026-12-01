@@ -94,7 +94,7 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
 
  protected:
   friend class MixerSpeaker;
-  bool has_unplayed_audio_() const override;
+  bool has_unplayed_audio() const override;
   esp_err_t start_();
   void enter_stopping_state_();
   void send_command_(uint32_t command_bit, bool wake_loop = false);
