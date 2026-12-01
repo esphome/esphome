@@ -659,7 +659,7 @@ void LvButtonMatrixType::set_obj(lv_obj_t *lv_obj) {
       lv_obj,
       [](lv_event_t *event) {
         auto *self = static_cast<LvButtonMatrixType *>(lv_event_get_user_data(event));
-        if (self->key_callback_.size() == 0)
+        if (self->key_callback_.empty())
           return;
         auto key_idx = lv_buttonmatrix_get_selected_button(self->obj);
         if (key_idx == LV_BUTTONMATRIX_BUTTON_NONE)
@@ -691,7 +691,7 @@ void LvKeyboardType::set_obj(lv_obj_t *lv_obj) {
       lv_obj,
       [](lv_event_t *event) {
         auto *self = static_cast<LvKeyboardType *>(lv_event_get_user_data(event));
-        if (self->key_callback_.size() == 0)
+        if (self->key_callback_.empty())
           return;
 
         auto key_idx = lv_buttonmatrix_get_selected_button(self->obj);
