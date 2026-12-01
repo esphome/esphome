@@ -1286,8 +1286,8 @@ def enable_runtime_roaming_suppression() -> None:
 
     Components that are disrupted by the radio briefly going off-channel during a
     roaming scan (e.g., audio playback) should call this function during their code
-    generation. This enables the request_roaming_suppression() and
-    release_roaming_suppression() APIs, which pause periodic roaming scans while active.
+    generation. This enables set_roaming_suppressed() and its request_roaming_suppression()
+    and release_roaming_suppression() wrappers, which pause periodic roaming scans while active.
 
     Only supported on ESP32.
     """
