@@ -521,27 +521,50 @@ TEST(WhirlpoolWlp, CoolAndOffMatchCapturedFrames) {
   expect_frame(frame, {0x57, 0x4C, 0x50, 0x00, 0x00, 0x20, 0x23, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3D});
 }
 
-TEST(WhirlpoolWlp, ReceiveModesFanSilentSwingAndPresets) {
-  struct Case {
-    WlpFrame frame;
-    climate::ClimateMode mode;
-    float temperature;
-    climate::ClimateFanMode fan;
-    climate::ClimatePreset preset;
-    climate::ClimateSwingMode swing;
-  };
-  const Case cases[] = {
-      {wlp_frame({0x00, 0x80, 0x24, 0x23, 0x07, 0x00}), climate::CLIMATE_MODE_COOL, 24, climate::CLIMATE_FAN_QUIET,
-       climate::CLIMATE_PRESET_NONE, climate::CLIMATE_SWING_OFF},
-      {wlp_frame({0x00, 0x00, 0x64, 0x23, 0x06, 0x78}), climate::CLIMATE_MODE_COOL, 25, climate::CLIMATE_FAN_AUTO,
-       climate::CLIMATE_PRESET_BOOST, climate::CLIMATE_SWING_VERTICAL},
-      {wlp_frame({0x00, 0x40, 0x24, 0x23, 0x07, 0x02}), climate::CLIMATE_MODE_COOL, 24, climate::CLIMATE_FAN_LOW,
-       climate::CLIMATE_PRESET_ECO, climate::CLIMATE_SWING_OFF},
-      {wlp_frame({0x00, 0x00, 0x20, 0x23, 0x07, 0x00}), climate::CLIMATE_MODE_OFF, 24, climate::CLIMATE_FAN_AUTO,
-       climate::CLIMATE_PRESET_NONE, climate::CLIMATE_SWING_OFF},
-  };
+/// Settings and the frame that carries them; transmit runs them in order, so each case also clears the one before
+struct WlpCase {
+  WlpFrame frame;
+  climate::ClimateMode mode;
+  float temperature;
+  climate::ClimateFanMode fan;
+  climate::ClimatePreset preset;
+  climate::ClimateSwingMode swing;
+};
+static const WlpCase WLP_CASES[] = {
+    {wlp_frame({0x00, 0x00, 0x64, 0x23, 0x06, 0x78}), climate::CLIMATE_MODE_COOL, 25, climate::CLIMATE_FAN_AUTO,
+     climate::CLIMATE_PRESET_BOOST, climate::CLIMATE_SWING_VERTICAL},
+    {wlp_frame({0x00, 0x00, 0x24, 0x23, 0x07, 0x00}), climate::CLIMATE_MODE_COOL, 24, climate::CLIMATE_FAN_AUTO,
+     climate::CLIMATE_PRESET_NONE, climate::CLIMATE_SWING_OFF},
+    {wlp_frame({0x00, 0x80, 0x24, 0x23, 0x07, 0x00}), climate::CLIMATE_MODE_COOL, 24, climate::CLIMATE_FAN_QUIET,
+     climate::CLIMATE_PRESET_NONE, climate::CLIMATE_SWING_OFF},
+    {wlp_frame({0x00, 0x40, 0x24, 0x23, 0x07, 0x02}), climate::CLIMATE_MODE_COOL, 24, climate::CLIMATE_FAN_LOW,
+     climate::CLIMATE_PRESET_ECO, climate::CLIMATE_SWING_OFF},
+    {wlp_frame({0x00, 0x00, 0x24, 0x23, 0x07, 0x80}), climate::CLIMATE_MODE_COOL, 24, climate::CLIMATE_FAN_AUTO,
+     climate::CLIMATE_PRESET_SLEEP, climate::CLIMATE_SWING_OFF},
+    {wlp_frame({0x00, 0x00, 0x20, 0x23, 0x07, 0x00}), climate::CLIMATE_MODE_OFF, 24, climate::CLIMATE_FAN_AUTO,
+     climate::CLIMATE_PRESET_NONE, climate::CLIMATE_SWING_OFF},
+};
+
+TEST(WhirlpoolWlp, TransmitFanSwingAndPresets) {
   Fixture f(MODEL_WLP);
-  for (const Case &c : cases) {
+  for (const WlpCase &c : WLP_CASES) {
+    SCOPED_TRACE(hex(c.frame));
+    auto call = f.climate.make_call();
+    call.set_mode(c.mode);
+    call.set_target_temperature(c.temperature);
+    call.set_fan_mode(c.fan);
+    call.set_preset(c.preset);
+    call.set_swing_mode(c.swing);
+    call.perform();
+    WlpFrame frame{};
+    ASSERT_TRUE(decode(f.transmitter.frames.back(), frame));
+    expect_frame(frame, c.frame);
+  }
+}
+
+TEST(WhirlpoolWlp, ReceiveFanSwingAndPresets) {
+  Fixture f(MODEL_WLP);
+  for (const WlpCase &c : WLP_CASES) {
     SCOPED_TRACE(hex(c.frame));
     EXPECT_TRUE(receive(f.climate, c.frame));
     EXPECT_EQ(f.climate.mode, c.mode);
