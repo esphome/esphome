@@ -6,15 +6,16 @@ namespace esphome::wifi {
 
 class WiFiComponent {
  public:
-  void request_roaming_suppression() {
-    this->requests++;
-    this->count++;
-  }
   // Like the real one, a release with no outstanding request is ignored
-  void release_roaming_suppression() {
-    this->releases++;
-    if (this->count > 0)
-      this->count--;
+  void set_roaming_suppressed(bool suppressed) {
+    if (suppressed) {
+      this->requests++;
+      this->count++;
+    } else {
+      this->releases++;
+      if (this->count > 0)
+        this->count--;
+    }
   }
 
   unsigned requests{0};

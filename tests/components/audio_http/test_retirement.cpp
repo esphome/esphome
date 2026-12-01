@@ -214,7 +214,7 @@ TEST_F(HttpRetirement, RoamingSuppressedWhileStreaming) {
   fixture().natural_end.store(false);
   wifi::WiFiComponent wifi;
   wifi::global_wifi_component = &wifi;
-  wifi.request_roaming_suppression();  // held by another component, such as sendspin
+  wifi.set_roaming_suppressed(true);  // held by another component, such as sendspin
   for (bool fail : {false, true}) {
     SCOPED_TRACE(fail ? "ends in ERROR" : "ends with STOP");
     wifi.requests = 0;
