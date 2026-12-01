@@ -87,6 +87,29 @@ ESP32 SPI slave cannot fake.
 The header targets the SPI API of the #22188 branch (`SPIBus` and `SPIComponent::spi_bus_`); dev has since dropped
 `SPIBus`, so on a newer tree the bus hook has to move to the new delegate creation before it builds.
 
+## ATM90E32 fake chip (#23472)
+
+`scripts/atm90e32_sim/`: `atmsim.hpp` is a fake ATM90E32 (1024 x 16-bit registers; mode 3 frames of a 16-bit address
+word with bit 15 = read, then 16 data bits; LastSPIData 0x78 follows every other read and every write) with per
+register read and write counts, a transaction count and a bad frame length count. The hook is the one the SX127x kit
+uses: an `interface: software` bus whose CLK, MOSI and MISO, and one fake `CsPin` per hub, are swapped in at on_boot
+**950** (atm90e32 sets up at IO/900, so 800 is too late).
+- `atmrun.hpp` runs three hubs on the shared model (hub0 without status text sensors, hub1 with frequency_status
+  only, hub2 with phase_status a/b/c and frequency_status, all `update_interval: never`). Per scenario it loads
+  EMMState0/1 and IRMS B, calls one hub's `update()`, and on the next 100 ms tick logs `COUNT` (transactions, EMMState
+  reads, an `addr:reads/writes` list), `MALLOC` (malloc calls in that cycle through `-Wl,--wrap=malloc`), `TS` and
+  `TSHEX` (text sensor states and their bytes) and `SN` (every sensor). `ALLDONE` ends the run.
+- `atm-common.yaml` is the package; `atm32.yaml` (ESP32-S3, log on USB Serial/JTAG) and `atm66.yaml` (ESP8266) set
+  the platform and pads. One 45 s `serial_capture.py --reset` capture per build covers it. Compare PR and dev with
+  the line numbers stripped (`sed 's/\[atm90e32:[0-9]*\]/[atm90e32]/'`). `sz32.yaml` and `sz66.yaml` with
+  `size-common.yaml` are plain configs for flash and RAM deltas.
+- ESP8266: lx106 has no `__atomic_fetch_add_4`, so `atmrun.hpp` uses volatile counters there, and the logger needs
+  `tx_buffer_size: 1024` so the hub2 COUNT line is not cut. ESP8266 MALLOC counts are noise (1 to 3 per cycle even on
+  hub0, and they differ between two runs of one image); ESP32 MALLOC counts are stable.
+- On #23472 the PR read EMMState0/1 0/0 times per update with no status sensors, 0/1 with frequency status only and
+  1/1 with phase and frequency status (dev 1/2 always); text sensor states, warnings and every sensor value matched
+  dev.
+
 ## SX127x fake chip (#22733)
 
 `scripts/sx127x_sim/`: `sxsim.hpp` is a fake SX1276, `sxrun.hpp` the scenario runner, `sxsim.yaml` the ESP32-PICO-D4
