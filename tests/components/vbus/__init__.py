@@ -31,6 +31,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     manifest.to_code = to_code_testing
     manifest.auto_load = [
         *manifest.auto_load,
+        "binary_sensor",
         "sensor",
         "number",
         "select",
@@ -38,6 +39,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         "datetime",
     ]
     manifest.add_resources(
+        FileResource("esphome.components.vbus", "binary_sensor/vbus_binary_sensor.h"),
+        FileResource("esphome.components.vbus", "binary_sensor/vbus_binary_sensor.cpp"),
         FileResource("esphome.components.vbus", "text_sensor/vbus_text_sensor.h"),
         FileResource("esphome.components.vbus", "sensor/vbus_sensor.h"),
         FileResource("esphome.components.vbus", "sensor/vbus_sensor.cpp"),

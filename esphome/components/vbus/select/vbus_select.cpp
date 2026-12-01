@@ -67,9 +67,7 @@ void VBusSettingSelect::control(size_t index) {
   const auto label = StringRef(this->option_at(index));
   for (size_t i = 0; i < this->labels_.size(); ++i) {
     if (label == this->labels_[i]) {
-      if (!this->controller_->request_setting(this->index_, this->minimum_ + i)) {
-        ESP_LOGW(TAG, "Setting %u request rejected; retaining confirmed state", this->index_);
-      }
+      this->controller_->request_setting(this->index_, this->minimum_ + i);
       return;
     }
   }

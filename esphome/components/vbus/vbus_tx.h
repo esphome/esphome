@@ -37,6 +37,7 @@ class VBusTransmitter final : public Component {
 #ifdef USE_VBUS_SEND_ACTION
   bool request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply);
 #endif
+  bool can_request_bus() const { return !this->stopped_ && this->state_ == State::STATE_IDLE; }
   bool request_bus();
   bool has_bus() const;
   bool waiting_for_grant() const {
