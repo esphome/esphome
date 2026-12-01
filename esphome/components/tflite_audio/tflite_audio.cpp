@@ -39,9 +39,10 @@ void TFLiteAudio::dump_config() {
                 this->wake_word_, this->probability_cutoff_ / 255.0f, this->sliding_window_size_);
 }
 
+// Also called before setup(), from on_boot: loop() acts on the request once the component is set up.
 void TFLiteAudio::start() {
-  if (!this->is_ready() || this->is_failed() || this->engine_->is_failed()) {
-    ESP_LOGW(TAG, "'%s' can't start, the component is not set up", this->wake_word_);
+  if (this->is_failed() || this->engine_->is_failed()) {
+    ESP_LOGW(TAG, "'%s' can't start, the component failed", this->wake_word_);
     return;
   }
   this->wanted_ = true;
@@ -64,6 +65,10 @@ void TFLiteAudio::loop() {
     // After stop(), so an automation can call start() again.
     this->wake_word_detected_trigger_.trigger(this->wake_word_);
   }
+
+  // An engine that failed after start() runs no task for anyone.
+  if (this->engine_->is_failed())
+    this->wanted_ = false;
 
   // The engine sees this and brings up its task.
   if (this->wanted_ && this->state_ == State::STATE_STOPPED)
