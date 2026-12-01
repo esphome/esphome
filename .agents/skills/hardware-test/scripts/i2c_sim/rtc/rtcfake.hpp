@@ -165,7 +165,7 @@ inline void dump(Chip &c, const char *what) {
   ESP_LOGI(TAG, "REGS %s %s: %s| written: %s", KIND_NAMES[c.kind], what, line, m ? w : "none");
 }
 
-// write_time() at E1, then compare the calendar bytes with mask applied to the chip's flag bits.
+// write_time() at t, then compare the seven calendar bytes with encode(t).
 inline void write_expect(Chip &c, const char *name, const Cal &t) {
   clk.set(t.epoch);
   c.written = 0;
@@ -341,9 +341,9 @@ inline void tick(uint32_t now) {
   Chip &c = bus.chips[next++];
   if (c.read == nullptr) {
     ESP_LOGW(TAG, "%s not bound", KIND_NAMES[c.kind]);
-    return;
+  } else {
+    run_chip(c);
   }
-  run_chip(c);
   if (next == 4) {
     uint32_t p = 0, f = 0;
     for (auto &x : bus.chips) {

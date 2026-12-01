@@ -15,10 +15,11 @@
 - disconnects (every transaction NACKed; a reconnect after a NACKed transaction counts as a power cycle, an outage
   that no transaction saw keeps the chip state) and a NACK on the heater enable command.
 
-It logs the time from the end of each reset to the next command. `tick()` runs a scripted timeline (normal, a
-disconnect with NACK, one with dropped commands, the heater fault, a busy window sweep of 1000, 1900, 2500 and
-4000 us) and then a 600 s soak driven by a fixed seed PRNG, so the PR and dev see the same episodes. Grep the `PHASE`
-and `SOAK` lines. One run takes about 13 minutes; capture 800 s with `serial_capture.py --reset`.
+It logs the time from the end of each reset to the next command. `tick()` runs a scripted timeline (normal, a disconnect
+with NACK, one with dropped commands, the heater fault, a busy window sweep of 1000, 1900, 2500 and 4000 us; build with
+`-DSHTFAKE_RESET_US=<us>` to pin one window for every phase) and then a 600 s soak driven by a fixed seed PRNG, so the
+PR and dev see the same episodes. Grep the `PHASE` and `SOAK` lines. One run takes about 13 minutes; capture 800 s with
+`serial_capture.py --reset`.
 
 On a real SHT3x the chip stays busy for about 0.29 ms after a soft reset taken with the heater off and after a heater
 enable command (not after a heater disable, and not after a reset taken with the heater on). At 100 kHz the 2 byte
