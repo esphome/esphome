@@ -31,6 +31,7 @@ from esphome.core import CORE, Lambda
 from .const import CONF_MAX_EP_NUMBER, CONF_USE_DEVICE_TYPE, KEY_ZIGBEE
 from .const_esp32 import (
     ALLOWED_UNITS,
+    CLUSTER_ID_BY_VALUE,
     CONF_ATTRIBUTE_ID,
     CONF_ATTRIBUTES,
     CONF_CLUSTERS,
@@ -45,6 +46,21 @@ from .const_esp32 import (
 
 _KEY_EP_REFS = "ep_refs"
 _MERGE_ATTRIBUTES = "_merge_attributes"
+
+
+def _normalize_cluster_ids(clusters: list[dict[str, Any]]) -> None:
+    for cluster in clusters:
+        cluster_id = cluster[CONF_ID]
+        if not isinstance(cluster_id, int) or isinstance(cluster_id, bool):
+            continue
+        if (cluster_name := CLUSTER_ID_BY_VALUE.get(cluster_id)) is not None:
+            cluster[CONF_ID] = cluster_name
+        elif not 0x8000 <= cluster_id <= 0xFFFF:
+            raise cv.Invalid(
+                f"Unsupported Zigbee cluster ID {cluster_id:#06x}; "
+                "custom cluster IDs must be in the range 0x8000-0xFFFF."
+            )
+
 
 # endpoint configs:
 ANALOG_INPUT_EP = {
@@ -618,6 +634,7 @@ def add_ep(
         merge_attributes: Merge attributes in a cluster that is already in the list
     """
     zb_data = CORE.data.setdefault(KEY_ZIGBEE, {})
+    _normalize_cluster_ids(ep.get(CONF_CLUSTERS, []))
     if ep_ref is not None:
         if ep_num is not None:
             ep_ref[CONF_NUMBER] = ep_num
@@ -681,6 +698,7 @@ def add_clusters_to_first_ep(
     Args:
         cl: list of cluster dictionaries.
     """
+    _normalize_cluster_ids(cl)
     zb_data = CORE.data.setdefault(KEY_ZIGBEE, {})
     cl_list: list[dict] = zb_data.setdefault(KEY_ZIGBEE_FIRST_EP_CL, [])
     if clusters := _compare_clusters(

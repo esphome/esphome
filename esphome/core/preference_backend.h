@@ -38,6 +38,7 @@ template<typename T>
 concept PreferenceBackendContract = requires(T backend, const uint8_t *src, uint8_t *dest, size_t len) {
   { backend.save(src, len) } -> std::same_as<bool>;
   { backend.load(dest, len) } -> std::same_as<bool>;
+  { backend.sync() } -> std::same_as<bool>;
 };
 
 #if !defined(USE_ESP32) && !defined(USE_ESP8266) && !defined(USE_RP2) && !defined(USE_LIBRETINY) && \
@@ -46,6 +47,7 @@ concept PreferenceBackendContract = requires(T backend, const uint8_t *src, uint
 struct PreferenceBackend {
   bool save(const uint8_t *, size_t) { return false; }
   bool load(uint8_t *, size_t) { return false; }
+  bool sync() { return false; }
 };
 #endif
 
@@ -75,6 +77,11 @@ class ESPPreferenceObject {
       return false;
     return this->backend_->load(dest, len);
   }
+
+  /// Write this preference to flash now; ESP8266, RP2040, LibreTiny and host also write the other pending saves.
+  /// False when it is not on flash afterwards: no backend, RTC storage or a write error. Each call can write flash,
+  /// so use it only for rare saves.
+  bool sync() { return this->backend_ != nullptr && this->backend_->sync(); }
 
  protected:
   PreferenceBackend *backend_{nullptr};

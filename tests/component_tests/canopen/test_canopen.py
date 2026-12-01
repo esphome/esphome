@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA, _pdo_build_flag
+from esphome.components.canopen import (
+    CONFIG_SCHEMA,
+    SDO_WRITE_SCHEMA,
+    _pdo_build_flag,
+    enable_sdo_block,
+)
 from esphome.config import read_config
 import esphome.config_validation as cv
 from esphome.core import CORE, EsphomeError
@@ -22,7 +27,7 @@ def test_codegen(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Heartbeat clients become monitor_node() calls, node options setters, triggers callbacks."""
+    """Heartbeat clients become monitor_node() calls, triggers become callbacks."""
     main_cpp = generate_main(component_config_path("canopen.yaml"))
 
     assert "canopen::CANopenComponent(can_bus, 16)" in main_cpp
@@ -56,6 +61,16 @@ def test_codegen(
         "::canopen_node->write_sdo(1, 0x1017, 0x00, -1, 2, canopen::sdo_write_reply"
         "<nullptr, esphome__lambdaaction_id_5__fn>, nullptr);"
     ) in main_cpp
+    # SDO block transfer: the CANopenNode configuration and the define for dump_config()
+    assert "-DCO_CONFIG_SDO_SRV=0x06" in CORE.build_flags
+    # the buffer is CANopenNode's default for the block size
+    assert not any(
+        f.startswith("-DCO_CONFIG_SDO_SRV_BUFFER_SIZE") for f in CORE.build_flags
+    )
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
+    assert "-DCO_CONFIG_CRC16=0x03" in CORE.build_flags  # enabled, ours
+    defines = {d.name: str(d.value) for d in CORE.defines}
+    assert defines["CANOPEN_SDO_BLOCK_SIZE"] == "16"
     # canopen.nmt: no action class, a static function calling the hub
     assert (
         "canopen_node->send_nmt(1, canopen::NMTCommand::NMT_COMMAND_PRE_OPERATIONAL);"
@@ -86,6 +101,7 @@ def test_defaults() -> None:
     assert config["heartbeat_interval"].total_milliseconds == 5000
     assert config["heartbeat_clients"] == []
     assert config["nmt_startup"] == "operational"
+    assert "sdo_block_size" not in config  # segmented only
     assert config["identity"] == {
         "vendor_id": 0,
         "product_code": 0,
@@ -185,6 +201,7 @@ def test_register_node(
         "USE_CANOPEN_EMCY",  # on_node_emcy()
         "USE_CANOPEN_OD_HANDLERS",  # request_od(handlers=1)
     } <= _defines()
+    # segmented only (block transfer is optional in servers, CANopenNode's client doesn't fall back)
     assert "-DCO_CONFIG_SDO_CLI=0x0B" in CORE.build_flags
     assert "-DCO_CONFIG_FIFO=0x01" in CORE.build_flags
     assert "-DCO_CONFIG_NMT=0x03" in CORE.build_flags
@@ -347,6 +364,33 @@ def test_client_only_hub_per_bus(component_config_path: Callable[[str], Path]) -
     assert read_config({}) is not None
 
 
+def test_enable_sdo_block_prefers_configured_size() -> None:
+    """A component's default block size doesn't override a node's sdo_block_size, whatever the order."""
+    CORE.config = {"canopen": [{"node_id": 1}, {"node_id": 2, "sdo_block_size": 32}]}
+    enable_sdo_block(16)
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=32" in CORE.build_flags
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" not in CORE.build_flags
+
+
+def test_enable_sdo_block_bool_size() -> None:
+    """A YAML `true` passes cv.int_range as a bool: the flags get the number."""
+    CORE.config = {"canopen": [{"node_id": 1, "sdo_block_size": True}]}
+    enable_sdo_block(16)
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=1" in CORE.build_flags
+    assert {d.name: str(d.value) for d in CORE.defines}["CANOPEN_SDO_BLOCK_SIZE"] == "1"
+
+
+def test_sdo_block_only_when_requested(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Without sdo_block_size (or a component's enable_sdo_block()) the server is segmented only."""
+    generate_main(component_config_path("node.yaml"))
+    assert not any(flag.startswith("-DCO_CONFIG_SDO_SRV") for flag in CORE.build_flags)
+    assert not any(flag.startswith("-DCO_CONFIG_CRC16") for flag in CORE.build_flags)
+    assert "CANOPEN_SDO_BLOCK_SIZE" not in _defines()
+
+
 def _defines() -> set[str]:
     return {define.name for define in CORE.defines}
 
@@ -394,6 +438,7 @@ def test_client_only_codegen(
         {"nmt_startup": "pre_operational"},
         {"identity": {"vendor_id": 1}},
         {"device_name": "x"},
+        {"sdo_block_size": 16},
         {"nmt_master": True},
     ],
 )
@@ -429,6 +474,8 @@ def test_client_only_defaults() -> None:
         ),
         # a profile can't drive the hub's own node id
         ("profile_own_id.yaml", "node_id 0x10 is the own id of canopen canopen_node"),
+        # a CANopenNode build flag: one value for the firmware
+        ("block_size_differs.yaml", "sdo_block_size applies to every canopen node"),
     ],
 )
 def test_invalid_config(
