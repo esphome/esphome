@@ -1,4 +1,4 @@
-"""Tests for attributing ESP8266 string literals in RAM to components."""
+"""Tests for attributing string literals in .rodata to components."""
 
 from pathlib import Path
 import re
@@ -10,8 +10,9 @@ import pytest
 from esphome.analyze_memory import (
     MemorySection,
     StringLiteral,
+    _linked_string_size,
+    _parse_string_labels,
     _parse_string_sections,
-    _ram_string_size,
 )
 from esphome.analyze_memory.cli import MemoryAnalyzerCLI
 
@@ -105,18 +106,18 @@ def test_parse_string_sections() -> None:
         (b"all", 4),
     ],
 )
-def test_ram_string_size(text: bytes, expected: int) -> None:
+def test_linked_string_size(text: bytes, expected: int) -> None:
     """A literal stored only as the tail of a longer one, or dropped, takes no RAM."""
     rodata = b"MON\0OFF\0CLOSED\0\x00\x00\x80\x3fall\0"
     literals = {b"MON", b"OFF", b"ON", b"CLOSED", b"all", b"missing"}
-    assert _ram_string_size(text, rodata, literals) == expected
+    assert _linked_string_size(text, rodata, literals) == expected
 
 
-def test_ram_string_size_tail_after_other_data() -> None:
+def test_linked_string_size_tail_after_other_data() -> None:
     """A tail of a literal that follows binary data is still only a tail."""
     rodata = b"\x00\x00\x80\x3fMON\0"
-    assert _ram_string_size(b"MON", rodata, {b"MON", b"ON"}) == 4
-    assert _ram_string_size(b"ON", rodata, {b"MON", b"ON"}) == 0
+    assert _linked_string_size(b"MON", rodata, {b"MON", b"ON"}) == 4
+    assert _linked_string_size(b"ON", rodata, {b"MON", b"ON"}) == 0
 
 
 def test_string_literals_missing_rodata_warns(
@@ -204,7 +205,7 @@ def test_string_literals_in_flash(obj_dir: Path) -> None:
     assert analyzer.components["[esphome]light"].rodata_size == 4
     assert analyzer.sections[".rodata"].symbol_size == 15
     assert analyzer.sections[".data"].symbol_size == 0
-    assert "String Literals in Flash (.rodata)" in analyzer.generate_report()
+    assert "String Literals (.rodata)" in analyzer.generate_report()
 
 
 def test_idf_framework_strings_follow_their_users(tmp_path: Path) -> None:
@@ -244,6 +245,40 @@ def test_idf_build_objects_found(tmp_path: Path) -> None:
     analyzer = make_analyzer()
     analyzer.elf_path = tmp_path / "device.elf"
     assert analyzer._rodata_objects() == (tmp_path / "esp-idf", [str(obj)])
+
+
+def test_riscv_label_references(obj_dir: Path) -> None:
+    """RISC-V code reaches a shared literal through a local label (.LC1)."""
+    obj = str(obj_dir / WEB_OBJ)
+    symtab = f"""\
+File: {obj}
+
+Section Headers:
+  [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
+  [ 9] .rodata.str1.4    PROGBITS        00000000 0000a4 000007 01 AMS  0   0  4
+
+Symbol table '.symtab' contains 2 entries:
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+   432: 00000000     0 NOTYPE  LOCAL  DEFAULT    9 .LC0
+   433: 00000003     0 NOTYPE  LOCAL  DEFAULT    9 .LC1
+"""
+    sections = _parse_string_sections(symtab)
+    labels = _parse_string_labels(symtab, sections)
+    assert labels == {
+        obj: {".LC0": (".rodata.str1.4", 0), ".LC1": (".rodata.str1.4", 3)}
+    }
+    relocations = """\
+Relocation section '.rela.text.scan' at offset 0x100 contains 2 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name + Addend
+00000008  0001b01a R_RISCV_HI20           00000003   .LC1 + 0
+00000016  0001b01b R_RISCV_LO12_I         00000003   .LC1 + 0
+
+"""
+    output = relocations + hex_dump(".rodata.str1.4", b"ON\0all\0")
+    analyzer = _new_analyzer(obj_dir, set())
+    with patch("esphome.analyze_memory.run_tool", return_value=completed(output)):
+        users = analyzer._scan_object_strings(obj, sections[obj], labels[obj])
+    assert users == {b"all": {"scan"}}
 
 
 def test_dropped_objects_not_read(obj_dir: Path) -> None:
@@ -458,3 +493,26 @@ Relocation section '.rela.text._Z1bv' at offset 0x100 contains 1 entry:
     with patch("esphome.analyze_memory.run_tool", side_effect=run_tool):
         users = analyzer._scan_object_strings("a.o", {"7": (section, "_Z1av")})
     assert users == {b"ON": {"_Z1av"}, b"OFF": {"_Z1av", "_Z1bv"}}
+
+
+def test_readelf_batches_keep_every_object(obj_dir: Path) -> None:
+    """Objects are read in batches; a last batch of one still names its file."""
+    objects = sorted(str(p) for p in obj_dir.rglob("*.o"))
+    analyzer = _new_analyzer(obj_dir, set())
+    calls: list[list[str]] = []
+
+    def run_tool(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        batch = cmd[3:]
+        calls.append(batch)
+        if len(batch) == 1:
+            return completed("Section Headers:\n")
+        return completed("".join(f"File: {o}\n\nSection Headers:\n" for o in batch))
+
+    with (
+        patch("esphome.analyze_memory._READELF_BATCH", 2),
+        patch("esphome.analyze_memory.run_tool", side_effect=run_tool),
+        patch.object(analyzer, "_attribute_string_literals"),
+    ):
+        analyzer._analyze_object_rodata()
+    assert calls == [objects[:2], objects[2:]]
+    assert analyzer._rodata_scanned_objects == {Path(o).resolve() for o in objects}

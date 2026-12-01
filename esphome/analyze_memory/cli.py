@@ -242,8 +242,8 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
 
     def _add_string_literals_analysis(self, lines: list[str]) -> None:
         """Add the string literals in .rodata section, by component."""
-        where = "RAM" if self.rodata_in_ram else "Flash"
-        self._add_section_header(lines, f"String Literals in {where} (.rodata)")
+        where = " in RAM" if self.rodata_in_ram else ""
+        self._add_section_header(lines, f"String Literals{where} (.rodata)")
         total_size = sum(s.size for s in self._string_literals)
         total = f"Total: {len(self._string_literals)} string(s), {total_size:,} B."
         if self.rodata_in_ram:

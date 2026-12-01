@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Container
+from collections.abc import Container, Mapping
 from dataclasses import dataclass, field
 import filecmp
 from functools import cache, cached_property
@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 import re
 import subprocess
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from .const import (
@@ -324,8 +325,8 @@ def _parse_string_sections(output: str) -> dict[str, dict[str, tuple[str, str | 
     return sections
 
 
-def _ram_string_size(text: bytes, rodata: bytes, literals: Container[bytes]) -> int:
-    """Bytes a literal takes in RAM: 0 if dropped or only the tail of another literal."""
+def _linked_string_size(text: bytes, rodata: bytes, literals: Container[bytes]) -> int:
+    """Bytes a literal takes in the linked .rodata: 0 if dropped or only the tail of another."""
     needle = text + b"\0"
     start = rodata.find(needle)
     while start != -1:
@@ -387,11 +388,43 @@ def _pointed_literal(
     referrer: bytes, offset: int, addend: int, strings: bytes
 ) -> bytes | None:
     """Read the string literal a relocated pointer refers to, or None if out of range."""
-    start = _pointer_target(referrer, offset, addend)
+    return _literal_at(strings, _pointer_target(referrer, offset, addend))
+
+
+def _literal_at(strings: bytes, start: int | None) -> bytes | None:
+    """The string literal starting at ``start``, or None if out of range."""
     if start is None or not 0 <= start < len(strings):
         return None
     end = strings.find(b"\0", start)
     return bytes(strings[start : end if end != -1 else len(strings)])
+
+
+def _parse_string_labels(
+    output: str, string_sections: dict[str, dict[str, tuple[str, str | None]]]
+) -> dict[str, dict[str, tuple[str, int]]]:
+    """Map local labels in string sections (RISC-V ".LC0") in ``readelf -sW`` output.
+
+    Returns:
+        Object path -> label -> (string section, offset in it)
+    """
+    labels: dict[str, dict[str, tuple[str, int]]] = defaultdict(dict)
+    sections: dict[str, tuple[str, str | None]] = {}
+    file_path = ""
+    for line in output.splitlines():
+        if line.startswith("File: "):
+            file_path = line[6:]
+            sections = string_sections.get(file_path, {})
+            continue
+        # Num: Value Size Type Bind Vis Ndx Name
+        fields = line.split()
+        if (
+            len(fields) == 8
+            and fields[3] == "NOTYPE"
+            and fields[7].startswith(".L")
+            and (section := sections.get(fields[6]))
+        ):
+            labels[file_path][fields[7]] = (section[0], int(fields[1], 16))
+    return labels
 
 
 def _section_user(section: str) -> str | None:
@@ -539,6 +572,8 @@ class MemoryAnalyzer:
         )
         # Track ELF symbol names for SDK cross-reference
         self._elf_symbol_names: set[str] = set()
+        # Alias -> the symbol at the same address whose size is counted
+        self._symbol_aliases: dict[str, str] = {}
         # SDK symbols not in ELF (static/local symbols from closed-source libs)
         self._sdk_symbols: list[SDKSymbol] = []
         # CSWTCH symbols: list of (name, size, source_file, component)
@@ -628,8 +663,8 @@ class MemoryAnalyzer:
             check=True,
         )
 
-        # Track seen addresses to avoid duplicates
-        seen_addresses: set[str] = set()
+        # First symbol at each address; later ones are aliases (e.g. C1/C2 constructors)
+        seen_addresses: dict[str, str] = {}
 
         for line in result.stdout.splitlines():
             if not (symbol_info := parse_symbol_line(line)):
@@ -642,13 +677,13 @@ class MemoryAnalyzer:
                 continue
             # Every alias is in the ELF, even when its size is counted once
             self._elf_symbol_names.add(name)
-            # Skip duplicate symbols at the same address (e.g., C1/C2 constructors)
-            if address in seen_addresses:
+            if (primary := seen_addresses.get(address)) is not None:
+                self._symbol_aliases[name] = primary
                 continue
 
             self.sections[section].symbols.append((name, size, ""))
             self.sections[section].symbol_size += size
-            seen_addresses.add(address)
+            seen_addresses[address] = name
             self._symbol_spans.append((int(address, 16), size, name))
 
     def _categorize_symbols(self) -> None:
@@ -699,6 +734,11 @@ class MemoryAnalyzer:
                         self._ram_symbols[component].append(
                             (symbol_name, demangled, size, section_name)
                         )
+
+        # Aliases belong where their counted symbol went
+        for alias, primary in self._symbol_aliases.items():
+            if (component := self._symbol_components.get(primary)) is not None:
+                self._symbol_components[alias] = component
 
     def _identify_component(self, symbol_name: str) -> str:
         """Identify which component a symbol belongs to."""
@@ -1592,7 +1632,8 @@ class MemoryAnalyzer:
     def _analyze_object_rodata(self) -> None:
         """Attribute .rodata without a symbol: literals, and unnamed constants where it is RAM."""
         if (found := self._rodata_objects()) is None:
-            _LOGGER.warning(
+            # Only ESP8266 loses RAM detail; elsewhere the bytes stay in unattributed flash
+            (_LOGGER.warning if self.rodata_in_ram else _LOGGER.debug)(
                 "No object files next to the ELF, so string literals are not listed"
             )
             return
@@ -1693,7 +1734,9 @@ class MemoryAnalyzer:
         _, definitions = _parse_unnamed_rodata(output)
         # Literal -> component -> functions or data using it
         users: dict[bytes, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-        for file_path, sections in _parse_string_sections(output).items():
+        string_sections = _parse_string_sections(output)
+        string_labels = _parse_string_labels(output, string_sections)
+        for file_path, sections in string_sections.items():
             # Nothing of an object the link dropped can use a literal
             if definitions.defined[file_path].isdisjoint(self._elf_symbol_names):
                 continue
@@ -1709,7 +1752,9 @@ class MemoryAnalyzer:
                 )
                 else {}
             )
-            for text, found in self._scan_object_strings(file_path, sections).items():
+            for text, found in self._scan_object_strings(
+                file_path, sections, string_labels.get(file_path, {})
+            ).items():
                 if not text:
                     continue
                 for user in found & self._elf_symbol_names:
@@ -1719,7 +1764,7 @@ class MemoryAnalyzer:
         literals = (
             StringLiteral(
                 text.decode("utf-8", "backslashreplace"),
-                _ram_string_size(text, rodata, users),
+                _linked_string_size(text, rodata, users),
                 by_component,
             )
             for text, by_component in users.items()
@@ -1734,13 +1779,17 @@ class MemoryAnalyzer:
                 self._charge_unnamed(next(iter(literal.users)), literal.size, section)
 
     def _scan_object_strings(
-        self, file_path: str, sections: dict[str, tuple[str, str | None]]
+        self,
+        file_path: str,
+        sections: dict[str, tuple[str, str | None]],
+        labels: Mapping[str, tuple[str, int]] = MappingProxyType({}),
     ) -> dict[bytes, set[str]]:
         """Map each string literal of one object to the functions or data using it.
 
         Args:
             file_path: Object file to read
             sections: String sections by index, with the function each is named after
+            labels: Local labels in those sections, as (section, offset)
         """
         result = run_tool(
             [self.readelf_path, "-rW"]
@@ -1775,14 +1824,23 @@ class MemoryAnalyzer:
                 and _CODE_SECTION_PATTERN.match(section)
             ):
                 table_users[target].add(function)
+
+        def users_of(section: str) -> set[str]:
+            return {u} if (u := _section_user(section)) else table_users[section]
+
+        # RISC-V reaches literals through local labels; their offset is in the symtab
+        for section, _, target, addend in relocations:
+            if not (label := labels.get(target)) or not (found := users_of(section)):
+                continue
+            name, value = label
+            if (text := _literal_at(contents[name], value + addend)) is not None:
+                users[text] |= found
         # Other users are found from the pointers they hold
         refs = [
             (section, found, offset, target, addend)
             for section, offset, target, addend in relocations
             if target in owners
-            and (
-                found := {u} if (u := _section_user(section)) else table_users[section]
-            )
+            and (found := users_of(section))
             and found != {owners[target]}
         ]
         unnamed = sum(

@@ -255,7 +255,7 @@ def test_unnamed_constants_inline_copies_counted_once(
 
 
 def test_parse_symbols_keeps_alias_names() -> None:
-    """C1/C2 constructor aliases share an address; both names are in the ELF."""
+    """C1/C2 constructor aliases share an address; both are in the ELF, one component."""
     objdump = """4020b558 g     F .irom0.text\t0000007e _ZN7esphome3FooC1Ev
 4020b558 g     F .irom0.text\t0000007e _ZN7esphome3FooC2Ev
 """
@@ -267,6 +267,11 @@ def test_parse_symbols_keeps_alias_names() -> None:
         analyzer._parse_symbols()
     assert {"_ZN7esphome3FooC1Ev", "_ZN7esphome3FooC2Ev"} <= analyzer._elf_symbol_names
     assert analyzer.sections[".text"].symbol_size == 0x7E
+    analyzer._demangle_cache = dict.fromkeys(
+        ("_ZN7esphome3FooC1Ev", "_ZN7esphome3FooC2Ev"), "esphome::Foo::Foo()"
+    )
+    analyzer._categorize_symbols()
+    assert analyzer._symbol_components["_ZN7esphome3FooC2Ev"] == "[esphome]core"
 
 
 def test_unnamed_constants_skip_named_bytes() -> None:
