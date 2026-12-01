@@ -477,4 +477,91 @@ TEST(WhirlpoolHitachiHCRA31NEWH, ReceiveRejectsShortFrame) {
   EXPECT_EQ(f.climate.mode, climate::CLIMATE_MODE_OFF);
 }
 
+#ifdef USE_WHIRLPOOL_WLP
+using WlpFrame = std::array<uint8_t, 14>;
+
+static remote_base::RawTimings wlp_waveform(const WlpFrame &bytes) {
+  remote_base::RawTimings raw;
+  raw.push_back(3350);
+  raw.push_back(-1375);
+  for (uint8_t b : bytes) {
+    for (int bit = 0; bit < 8; bit++) {
+      raw.push_back(560);
+      raw.push_back((b >> bit) & 1 ? -1045 : -310);
+    }
+  }
+  raw.push_back(560);
+  raw.push_back(-1375);
+  return raw;
+}
+
+static WlpFrame wlp_decode(const remote_base::RawTimings &raw) {
+  WlpFrame out{};
+  EXPECT_GE(raw.size(), 2u + 14u * 16u + 1u);
+  if (raw.size() < 2u + 14u * 16u + 1u)
+    return out;
+  EXPECT_EQ(raw[0], 3350);
+  EXPECT_EQ(raw[1], -1375);
+  size_t pos = 2;
+  for (size_t i = 0; i < 14; i++) {
+    uint8_t v = 0;
+    for (int bit = 0; bit < 8; bit++) {
+      EXPECT_EQ(raw[pos], 560);
+      if (raw[pos + 1] == -1045)
+        v |= 1 << bit;
+      pos += 2;
+    }
+    out[i] = v;
+  }
+  return out;
+}
+
+static bool wlp_receive(WhirlpoolClimate &climate, const WlpFrame &bytes) {
+  const remote_base::RawTimings raw = wlp_waveform(bytes);
+  remote_base::RemoteReceiveData data(raw, 25, remote_base::TOLERANCE_MODE_PERCENTAGE);
+  return static_cast<remote_base::RemoteReceiverListener &>(climate).on_receive(data);
+}
+
+TEST(WhirlpoolWlp, CoolAndOffMatchCapturedFrames) {
+  Fixture f(MODEL_WLP);
+  f.command(climate::CLIMATE_MODE_COOL, 24, climate::CLIMATE_FAN_AUTO, climate::CLIMATE_SWING_OFF);
+  WlpFrame expected_cool = {0x57, 0x4C, 0x50, 0x00, 0x00, 0x24, 0x23, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41};
+  EXPECT_EQ(wlp_decode(f.transmitter.frames.back()), expected_cool);
+
+  f.command(climate::CLIMATE_MODE_OFF, 24, climate::CLIMATE_FAN_AUTO, climate::CLIMATE_SWING_OFF);
+  WlpFrame expected_off = {0x57, 0x4C, 0x50, 0x00, 0x00, 0x20, 0x23, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3D};
+  EXPECT_EQ(wlp_decode(f.transmitter.frames.back()), expected_off);
+}
+
+TEST(WhirlpoolWlp, ReceiveModesFanSilentSwingAndPresets) {
+  Fixture f(MODEL_WLP);
+  // Silent (byte 4 = 0x80)
+  EXPECT_TRUE(wlp_receive(f.climate, {0x57, 0x4C, 0x50, 0x00, 0x80, 0x24, 0x23, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC1}));
+  EXPECT_EQ(f.climate.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_FLOAT_EQ(f.climate.target_temperature, 24);
+  EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_QUIET);
+
+  // Turbo (Boost preset) + Swing
+  EXPECT_TRUE(wlp_receive(f.climate, {0x57, 0x4C, 0x50, 0x00, 0x00, 0x64, 0x23, 0x06, 0x78, 0x00, 0x00, 0x00, 0x00, 0xF8}));
+  EXPECT_FLOAT_EQ(f.climate.target_temperature, 25);
+  EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_BOOST);
+  EXPECT_EQ(f.climate.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+
+  // Eco preset + Low fan
+  EXPECT_TRUE(wlp_receive(f.climate, {0x57, 0x4C, 0x50, 0x00, 0x40, 0x24, 0x23, 0x07, 0x02, 0x00, 0x00, 0x00, 0x00, 0x83}));
+  EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_ECO);
+  EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_LOW);
+
+  // Off frame
+  EXPECT_TRUE(wlp_receive(f.climate, {0x57, 0x4C, 0x50, 0x00, 0x00, 0x20, 0x23, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3D}));
+  EXPECT_EQ(f.climate.mode, climate::CLIMATE_MODE_OFF);
+}
+
+TEST(WhirlpoolWlp, ReceiveRejectsBadHeaderOrChecksum) {
+  Fixture f(MODEL_WLP);
+  EXPECT_FALSE(wlp_receive(f.climate, {0x23, 0xCB, 0x26, 0x01, 0x00, 0x24, 0x03, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5F}));
+  EXPECT_FALSE(wlp_receive(f.climate, {0x57, 0x4C, 0x50, 0x00, 0x00, 0x24, 0x23, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x42}));
+}
+#endif
+
 }  // namespace esphome::whirlpool::testing
