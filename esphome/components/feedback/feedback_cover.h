@@ -114,11 +114,11 @@ class FeedbackCover final : public cover::Cover, public Component {
 #endif
   uint32_t direction_change_waittime_{UINT32_MAX};
   uint32_t acceleration_wait_time_{0};
-  bool has_built_in_endstop_ : 1 {false};
-  bool assumed_state_ : 1 {false};
+  bool has_built_in_endstop_{false};
+  bool assumed_state_{false};
 #ifdef USE_FEEDBACK_COVER_MOVEMENT
-  bool infer_endstop_ : 1 {false};
-  bool awaiting_movement_ : 1 {false};
+  bool infer_endstop_{false};
+  bool awaiting_movement_{false};
 #endif
 
   cover::CoverOperation last_operation_{cover::COVER_OPERATION_OPENING};
