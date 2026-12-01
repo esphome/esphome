@@ -14,8 +14,9 @@ inline bool sweep(IDFUARTComponent *u) {
   char label[16];
   snprintf(label, sizeof(label), "sw%" PRIu32, b);
   rebaud(u, b, false, label);
-  uint32_t ci = HAL_FORCE_READ_U32_REG_FIELD(hw(u)->clkdiv_sync, clkdiv_int);
-  uint32_t cf = HAL_FORCE_READ_U32_REG_FIELD(hw(u)->clkdiv_sync, clkdiv_frag);
+  // raw register bits: the integer field is clkdiv_int on the C6 and clkdiv on the P4
+  uint32_t ci = hw(u)->clkdiv_sync.val & 0xFFF;
+  uint32_t cf = (hw(u)->clkdiv_sync.val >> 20) & 0xF;
   ESP_LOGI(TAG, "DIV %s int=%" PRIu32 " frag=%" PRIu32, label, ci, cf);
   Tot t;
   for (int r = 0; r < 5; r++)

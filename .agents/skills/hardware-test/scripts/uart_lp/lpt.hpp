@@ -208,7 +208,7 @@ inline void rebaud(IDFUARTComponent *u, uint32_t baud, bool live, const char *la
   state(u, label);
 }
 
-// Bypass the PR's cap: program a raw threshold through ESP-IDF, then send a burst
+// Bypass the component's threshold cap: program a raw threshold through ESP-IDF, then send a burst
 inline void raw_thr(IDFUARTComponent *u, uint32_t thr, size_t len, int reps) {
   if (u->is_failed())
     return;
@@ -240,14 +240,12 @@ inline void lambda_thr(IDFUARTComponent *u, size_t v, size_t len, int reps, cons
 }
 
 static int STEP = 0;
-static uint32_t HP_BAUD0 = 0;
 
 // One step per call; returns false when done
 inline bool step(IDFUARTComponent *lp, IDFUARTComponent *hp) {
   int s = STEP++;
   switch (s) {
     case 0:
-      HP_BAUD0 = hp->get_baud_rate();
       if (!lp->is_failed())
         loopback(lp);
       if (!hp->is_failed())
