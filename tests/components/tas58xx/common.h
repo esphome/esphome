@@ -43,6 +43,11 @@ class DspBus final : public i2c::I2CBus {
       this->fail_eq_page_select = 0;
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     }
+    // The next select of the control book fails once
+    if (size == 2 && reg == 0x7F && this->fail_control_select && data[1] == 0) {
+      this->fail_control_select = false;
+      return i2c::ERROR_NOT_ACKNOWLEDGED;
+    }
     // The next select of the EQ book fails once
     if (size == 2 && reg == 0x7F && this->fail_eq_book_select && data[1] == EQ_BOOK) {
       this->fail_eq_book_select = false;
@@ -91,6 +96,7 @@ class DspBus final : public i2c::I2CBus {
   bool fail_device_ctrl_2{false};
   uint8_t fail_eq_page_select{0};   // Page in the EQ book whose next select fails once; 0 for none
   bool fail_eq_book_select{false};  // The next select of the EQ book fails once
+  bool fail_control_select{false};  // The next select of the control book fails once
   int reads_left{-1};               // Reads that succeed before the rest fail; -1 for all
   bool fail_reads{false};
 
@@ -114,7 +120,7 @@ class DspBus final : public i2c::I2CBus {
 class TestTAS58xx final : public TAS58xx {
  public:
   explicit TestTAS58xx(const ModelInfo *model) : TAS58xx(model) {}
-  bool eq_hold() const { return this->eq_hold_; }
+  bool eq_force_mute() const { return this->eq_force_mute_; }
   bool eq_pending() const { return this->eq_pending_(); }
 };
 

@@ -57,14 +57,13 @@ CHANNEL_RIGHT = "right"
 CHANNEL_BOTH = "both"
 BIQUAD_VALUE_NAMES = ("b0", "b1", "b2", "a1", "a2")
 BIQUADS_PER_CHANNEL = 15  # same as TAS58XX_BIQUADS_PER_CHANNEL in tas58xx.h
-NO_BQ = (
-    0xFF  # the raw biquad does not apply to that channel; same as NO_BQ in tas58xx.h
-)
+# The raw biquad does not apply to that channel; same as NO_BQ in tas58xx.h
+NO_BQ = 0xFF
 # 5.27 fixed point as the TI tuning software packs it
 COEFFICIENT_LIMIT = 16.0
 COEFFICIENT_UNIT = (2**31 - 1) / COEFFICIENT_LIMIT
 WORD_MAX = 0xFFFFFFFF
-# DSP is set to run internally at 96 kHz whatever the input rate
+# The DSP runs at 96 kHz whatever the input rate (TI process flows SLOA263A, SLAA786A)
 DESIGN_SAMPLE_RATE = 96000.0
 BOOST_LIMIT_DB = 0.1
 BOOST_SWEEP_MIN_HZ = 5.0
@@ -188,7 +187,7 @@ def peak_gain(values: list[float]) -> tuple[float, float]:
 
 
 def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) -> None:
-    # Checked on the words the DSP runs
+    # Checked on the words the DSP runs; sets channel to both when the filter does not boost
     values = [decode_word(word) for word in raw_biquad_words(entry)]
     b0, b1, b2, a1, a2 = values
     if b0 == 0 and b1 == 0 and b2 == 0:
@@ -196,7 +195,7 @@ def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) 
             f"Raw biquad {number} has b0, b1 and b2 all 0, which silences its channel",
             path,
         )
-    # Standard signs are -a1, -a2: stable inside the triangle |a2| < 1, |a1| < 1 + a2
+    # TI signs a1 = -A1, a2 = -A2: stable when |a2| < 1 and |a1| < 1 - a2
     if not (abs(a2) < 1 and abs(a1) < 1 - a2):
         raise cv.Invalid(
             f"Raw biquad {number} is unstable: check that a1 and a2 use the TI sign convention",
@@ -206,7 +205,7 @@ def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) 
         peak_db, peak_hz = peak_gain(values)
         if peak_db > BOOST_LIMIT_DB:
             raise cv.Invalid(
-                f"{CONF_RAW_BIQUADS}: entry {number} (channel not set): channel required on a filter that "
+                f"Raw biquad {number} has no channel: channel required on a filter that "
                 f"boosts (up to +{peak_db:.1f} dB at {peak_hz:.0f} Hz); on both channels a boost meant for one "
                 "speaker could damage another; set channel: left or right (or both, if the boost is meant for "
                 "every speaker)",

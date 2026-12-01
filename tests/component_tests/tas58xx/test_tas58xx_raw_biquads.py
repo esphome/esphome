@@ -11,6 +11,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components.tas58xx import audio_dac
+from esphome.core import CORE
 
 FLAT = [1.0, 0.0, 0.0, 0.0, 0.0]
 CUT = [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]  # 63 Hz -4 dB Q 5
@@ -95,6 +96,19 @@ def test_placement_and_generated_calls(
     assert "amp_btl->set_raw_biquad_counts(3, 3);" in main_cpp
     assert "amp_pbtl->set_raw_biquad_counts(1, 0);" in main_cpp
     assert "amp_none->set_raw_biquad_counts(" not in main_cpp
+    assert "TAS58XX_RAW_BIQUAD_COUNT" in {define.name for define in CORE.defines}
+
+
+def test_no_raw_biquad_code_without_entries(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """A configuration without raw_biquads gets no raw biquad define or calls."""
+    main_cpp = generate_main(
+        "tests/component_tests/tas58xx/test_tas58xx_activate_switch.yaml"
+    )
+    assert "set_raw_biquad_counts" not in main_cpp
+    assert "add_raw_biquad" not in main_cpp
+    assert "TAS58XX_RAW_BIQUAD_COUNT" not in {define.name for define in CORE.defines}
 
 
 def test_cut_without_channel_is_both() -> None:
@@ -106,7 +120,7 @@ def test_cut_without_channel_is_both() -> None:
 def test_boost_without_channel_is_an_error() -> None:
     message = _error(_config({"coefficients": CUT}, {"coefficients": BOOST}))
     assert message.startswith(
-        "raw_biquads: entry 2 (channel not set): channel required on a filter that boosts (up to +"
+        "Raw biquad 2 has no channel: channel required on a filter that boosts (up to +"
     )
     assert "set channel: left or right" in message
 

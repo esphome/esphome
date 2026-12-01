@@ -54,10 +54,10 @@ static constexpr uint8_t TAS58XX_MIXER_0DB = 0x80;
 /* DSP memory pages hold data registers 0x08 to 0x7F; a write past 0x7F continues on the next page */
 static constexpr uint8_t TAS58XX_DSP_FIRST_REGISTER = 0x08;
 static constexpr uint8_t TAS58XX_DSP_PAGE_END = 0x80;
-static constexpr uint8_t TAS58XX_DSP_PAGE_BYTES = TAS58XX_DSP_PAGE_END - TAS58XX_DSP_FIRST_REGISTER;
 static constexpr uint8_t TAS58XX_UNKNOWN_BOOK_PAGE = 0xFF;
 
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
+static constexpr uint8_t TAS58XX_DSP_PAGE_BYTES = TAS58XX_DSP_PAGE_END - TAS58XX_DSP_FIRST_REGISTER;
 /* EQ biquads: book 0xAA, b0 b1 b2 a1 a2 as 5.27 fixed point big endian words */
 static constexpr uint8_t TAS58XX_EQ_BOOK = 0xAA;
 static constexpr uint8_t TAS58XX_BIQUAD_BYTES = 20;
@@ -97,6 +97,9 @@ void TAS58xx::setup() {
   if (!this->setup_check(this->init_()))
     return;
   this->publish_active_(true);  // init_() leaves the device in play
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+  this->disable_loop();  // write_dsp_() enables it when the EQ has work
+#endif
 #ifdef USE_SELECT
   // After init, so an on_value handler acts on a ready amplifier and init does not undo it
   this->publish_mixer_mode_();
@@ -240,7 +243,7 @@ void TAS58xx::publish_active_(bool active) {
 
 bool TAS58xx::write_ctrl_state_(uint8_t state, bool muted) {
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
-  muted = muted || this->eq_hold_;
+  muted = muted || this->eq_force_mute_;
 #endif
   if (!this->return_to_book0_page0_() ||
       !this->write_byte(TAS58XX_DEVICE_CTRL_2, state | (muted ? TAS58XX_DEVICE_CTRL_2_MUTE : 0))) {
@@ -323,8 +326,9 @@ void TAS58xx::write_dsp_() {
   }
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   // The EQ follows the mixer, written by loop() one item per call at the fast loop rate
-  if (this->mixer_written_ && (this->eq_pending_() || this->eq_hold_)) {
-    this->high_freq_.set(this->eq_pending_());
+  const bool pending = this->eq_pending_();
+  if (this->mixer_written_ && (pending || this->eq_force_mute_)) {
+    this->high_freq_.set(pending);
     this->enable_loop();
   }
 #endif
@@ -337,7 +341,7 @@ void TAS58xx::add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array
 
 void TAS58xx::mark_eq_pending_() {
   this->eq_control_written_ = this->raw_biquads_.empty();
-  this->eq_hold_ = !this->raw_biquads_.empty();
+  this->eq_force_mute_ = !this->raw_biquads_.empty();
   for (auto &biquad : this->raw_biquads_) {
     biquad.channels_to_write = 0;
     for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
@@ -400,19 +404,19 @@ bool TAS58xx::write_next_eq_item_() {
   return true;
 }
 
-bool TAS58xx::release_eq_hold_() {
-  this->eq_hold_ = false;
+bool TAS58xx::release_eq_force_mute_() {
+  this->eq_force_mute_ = false;
   if (!this->write_ctrl_state_(this->ctrl_state_, this->is_muted_)) {
-    this->eq_hold_ = true;
+    this->eq_force_mute_ = true;
     return false;
   }
-  ESP_LOGD(TAG, "[0x%02X] EQ written, mute released: %s", this->address_,
+  ESP_LOGD(TAG, "[0x%02X] EQ written, forced mute released: %s", this->address_,
            this->is_muted_ ? LOG_STR_LITERAL("user mute kept") : LOG_STR_LITERAL("unmuted"));
   return true;
 }
 
 void TAS58xx::stop_eq_loop_() {
-  this->eq_run_ = false;
+  this->eq_write_running_ = false;
   this->high_freq_.stop();
   this->disable_loop();
 }
@@ -425,25 +429,27 @@ void TAS58xx::eq_write_failed_(const LogString *message) {
   this->stop_eq_loop_();
 }
 
+// EQ biquads are written each loop cycle
 void TAS58xx::loop() {
-  // More EQ writes or the mute hold release still to do; write_dsp_() enables the loop again
-  if ((!this->eq_pending_() && !this->eq_hold_) || !this->mixer_written_) {
+  // When no EQ to write or no mute to release, or mixer is not written yet: stop loop(); write_dsp_() re-enables loop()
+  const bool pending = this->eq_pending_();
+  if ((!pending && !this->eq_force_mute_) || !this->mixer_written_) {
     this->stop_eq_loop_();
     return;
   }
   // The DSP must be in Play; read once per run of calls. A call leaves its book and page selected for the next.
   uint8_t power_state;
-  if (!this->eq_run_) {
+  if (!this->eq_write_running_) {
     if (!this->read_power_state_(power_state) || !dsp_writable(power_state)) {
       this->stop_eq_loop_();
       return;
     }
-    this->eq_run_ = true;
+    this->eq_write_running_ = true;
   }
-  // Write one pending EQ item per call; a failure keeps the output muted
-  if (this->eq_pending_()) {
+  // A failed write keeps the output muted
+  if (pending) {
     if (!this->write_next_eq_item_()) {
-      this->return_to_book0_page0_();  // A failure here leaves the cache unknown; the next access selects again
+      this->return_to_book0_page0_();  // Result unused: a failed select leaves the book and page unknown
       this->eq_write_failed_();
       return;
     }
@@ -464,14 +470,15 @@ void TAS58xx::loop() {
     ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
              this->raw_biquads_right_);
   }
-  // Release the EQ mute hold once everything is written
-  if (this->eq_hold_) {
-    if (!this->release_eq_hold_()) {
-      this->eq_write_failed_(LOG_STR("EQ written, unmute failed: output muted, retried each update"));
+  if (this->eq_force_mute_) {
+    if (!this->release_eq_force_mute_()) {
+      this->eq_write_failed_(LOG_STR("EQ written, forced mute release failed: output muted, retried each update"));
       return;
     }
-    this->eq_failed_ = false;
-    this->status_clear_warning();
+    if (this->eq_failed_) {
+      this->eq_failed_ = false;
+      this->status_clear_warning();
+    }
   }
   this->stop_eq_loop_();
 }
@@ -550,10 +557,10 @@ bool TAS58xx::set_mute_(bool muted) {
     return false;
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   // The DSP stays muted until the EQ is written; once written the user's mute state is applied
-  if (this->eq_hold_) {
+  if (this->eq_force_mute_) {
     // Only log on a change: a media player calls this once per pipeline speaker
     if (!muted && this->is_muted_) {
-      ESP_LOGD(TAG, "Unmute held until EQ is written");
+      ESP_LOGD(TAG, "[0x%02X] Mute forced until all EQ is written", this->address_);
     }
     this->is_muted_ = muted;
     return true;

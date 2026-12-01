@@ -120,7 +120,7 @@ TEST(TAS58xxRawBiquads, NoBiquadWhileEqControlFails) {
   EXPECT_EQ(amp.bus.eq_writes(), 0u);
   EXPECT_TRUE(amp.amp.eq_pending());
   EXPECT_TRUE(amp.amp.status_has_warning());
-  EXPECT_TRUE(amp.amp.eq_hold());
+  EXPECT_TRUE(amp.amp.eq_force_mute());
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_EQ(amp.bus.book, 0);  // back on book 0 page 0 after the failure
   EXPECT_EQ(amp.bus.page, 0);
@@ -196,25 +196,25 @@ TEST(TAS58xxRawBiquads, FailedComponentRefusesMuteAndVolumeChanges) {
   EXPECT_NE(amp.amp.volume(), 0.5f);
 }
 
-TEST(TAS58xxRawBiquads, MuteHoldKeepsTheChipMuted) {
+TEST(TAS58xxRawBiquads, ForcedMuteKeepsTheChipMuted) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   EXPECT_TRUE(amp.bus.chip_muted());  // muted from the first DEVICE_CTRL_2 write
   EXPECT_FALSE(amp.amp.is_muted());
 
-  EXPECT_TRUE(amp.amp.set_mute_off());  // held, not refused
+  EXPECT_TRUE(amp.amp.set_mute_off());  // stored, not refused
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_FALSE(amp.amp.is_muted());
 
-  // activate() keeps the hold
+  // activate() keeps the forced mute
   amp.amp.deactivate();
   amp.amp.activate();
   EXPECT_TRUE(amp.bus.chip_muted());
 
   start_audio(amp);
   amp.loop_until_idle();
-  EXPECT_FALSE(amp.amp.eq_hold());
+  EXPECT_FALSE(amp.amp.eq_force_mute());
   EXPECT_FALSE(amp.bus.chip_muted());  // released with the user's state: unmuted
   EXPECT_EQ(amp.bus.at(0, 0, DEVICE_CTRL_2) & 0x03, PLAY);
 }
@@ -226,10 +226,10 @@ TEST(TAS58xxRawBiquads, UserMuteKeptAfterTheHold) {
   EXPECT_TRUE(amp.amp.set_mute_on());
   start_audio(amp);
   amp.loop_until_idle();
-  EXPECT_FALSE(amp.amp.eq_hold());
+  EXPECT_FALSE(amp.amp.eq_force_mute());
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_TRUE(amp.amp.is_muted());
-  // After the hold, mute changes reach the chip again
+  // After the forced mute, mute changes reach the chip again
   EXPECT_TRUE(amp.amp.set_mute_off());
   EXPECT_FALSE(amp.bus.chip_muted());
 }
@@ -242,14 +242,14 @@ TEST(TAS58xxRawBiquads, FailedReleaseKeepsTheHold) {
   amp.bus.fail_device_ctrl_2 = true;
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_pending());
-  EXPECT_TRUE(amp.amp.eq_hold());
+  EXPECT_TRUE(amp.amp.eq_force_mute());
   EXPECT_TRUE(amp.amp.status_has_warning());
   EXPECT_TRUE(amp.bus.chip_muted());
 
   amp.bus.fail_device_ctrl_2 = false;
   amp.amp.update();
   amp.loop_until_idle();
-  EXPECT_FALSE(amp.amp.eq_hold());
+  EXPECT_FALSE(amp.amp.eq_force_mute());
   EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.bus.chip_muted());
 }
@@ -277,7 +277,7 @@ TEST(TAS58xxRawBiquads, DumpConfigWithRawBiquads) {
   amp.amp.set_raw_biquad_counts(1, 1);
   amp.setup();
   amp.amp.dump_config();  // logs the biquad counts
-  EXPECT_TRUE(amp.amp.eq_hold());
+  EXPECT_TRUE(amp.amp.eq_force_mute());
 }
 
 TEST(TAS58xxRawBiquads, NothingWrittenOutsidePlay) {
@@ -313,7 +313,7 @@ TEST(TAS58xxRawBiquads, LeavingPlayDuringTheRunWritesEverythingAgain) {
   amp.loop();  // the last biquad; the power state is checked before the mute is released
   EXPECT_EQ(amp.bus.eq_writes(), 3u);
   EXPECT_TRUE(amp.amp.eq_pending());
-  EXPECT_TRUE(amp.amp.eq_hold());
+  EXPECT_TRUE(amp.amp.eq_force_mute());
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_TRUE(amp.amp.is_idle());
   EXPECT_FALSE(amp.amp.status_has_warning());
@@ -356,7 +356,7 @@ TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
   amp.loop();
   amp.amp.update();  // reads the faults and the power state on book 0
   EXPECT_FALSE(amp.amp.is_idle());
-  EXPECT_TRUE(amp.amp.eq_hold());
+  EXPECT_TRUE(amp.amp.eq_force_mute());
 
   amp.loop_until_idle();
   EXPECT_EQ(amp.bus.eq_writes(), 3u);  // each biquad once
@@ -369,7 +369,7 @@ TEST(TAS58xxRawBiquads, DacWithoutRawBiquadsWritesNoEq) {
   Amp amp(&TAS5825M_MODEL);
   amp.setup();
   EXPECT_FALSE(amp.bus.chip_muted());
-  EXPECT_FALSE(amp.amp.eq_hold());
+  EXPECT_FALSE(amp.amp.eq_force_mute());
   start_audio(amp);
   amp.loop_until_idle();
   EXPECT_EQ(amp.bus.eq_writes(), 0u);
@@ -452,7 +452,7 @@ TEST(TAS58xxRawBiquads, FailedFinalPowerStateReadKeepsTheHold) {
   amp.bus.reads_left = 1;  // the read at the start of the run works, the one after the last item fails
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_pending());
-  EXPECT_TRUE(amp.amp.eq_hold());
+  EXPECT_TRUE(amp.amp.eq_force_mute());
   EXPECT_TRUE(amp.amp.status_has_warning());
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_TRUE(amp.amp.is_idle());
@@ -460,9 +460,66 @@ TEST(TAS58xxRawBiquads, FailedFinalPowerStateReadKeepsTheHold) {
   amp.bus.reads_left = -1;
   amp.amp.update();
   amp.loop_until_idle();
-  EXPECT_FALSE(amp.amp.eq_hold());
+  EXPECT_FALSE(amp.amp.eq_force_mute());
   EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+TEST(TAS58xxRawBiquads, UserMuteChangesDuringTheHoldAreStoredNotWritten) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  EXPECT_TRUE(amp.amp.set_mute_on());
+  EXPECT_TRUE(amp.amp.is_muted());
+  EXPECT_TRUE(amp.amp.set_mute_off());  // the unmute waits for the release
+  EXPECT_FALSE(amp.amp.is_muted());
+  EXPECT_TRUE(amp.bus.chip_muted());
+}
+
+TEST(TAS58xxRawBiquads, FailedReturnToControlPortFailsTheStatusReadAndRecovers) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.loop();  // the EQ control, then the first biquad: the EQ book stays selected
+  amp.loop();
+  amp.bus.fail_control_select = true;
+  amp.amp.update();
+  EXPECT_TRUE(amp.amp.status_has_warning());
+
+  amp.amp.update();
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  amp.loop_until_idle();
+  EXPECT_FALSE(amp.amp.eq_force_mute());
+}
+
+TEST(TAS58xxRawBiquads, FailedReturnToControlPortRefusesTheVolumeChange) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.loop();
+  amp.loop();  // the EQ book stays selected
+  amp.bus.fail_control_select = true;
+  EXPECT_FALSE(amp.amp.set_volume(0.5f));
+  EXPECT_NE(amp.amp.volume(), 0.5f);
+  EXPECT_TRUE(amp.amp.set_volume(0.5f));
+  amp.loop_until_idle();
+}
+
+TEST(TAS58xxRawBiquads, StatusReadFailureAfterAFailedEqWriteKeepsTheWarning) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.bus.fail_device_ctrl_2 = true;
+  amp.loop_until_idle();
+  EXPECT_TRUE(amp.amp.status_has_warning());
+
+  amp.bus.fail_reads = true;
+  amp.amp.update();
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.amp.is_idle());  // the failed read stops update() before it restarts the loop
 }
 
 TEST(TAS58xxRawBiquads, StatusReadFailureBeforeAudioClearsOnTheNextRead) {
@@ -474,7 +531,7 @@ TEST(TAS58xxRawBiquads, StatusReadFailureBeforeAudioClearsOnTheNextRead) {
   EXPECT_TRUE(amp.amp.status_has_warning());
 
   amp.bus.fail_reads = false;
-  amp.amp.update();  // the EQ is held but no EQ write failed
+  amp.amp.update();  // the mute is forced but no EQ write failed
   EXPECT_FALSE(amp.amp.status_has_warning());
   amp.loop_until_idle();
 }

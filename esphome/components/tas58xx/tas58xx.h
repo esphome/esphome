@@ -245,8 +245,8 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   /// Page and register of a biquad: channel TAS58XX_CHANNEL_LEFT or _RIGHT; BQ 0-14
   void biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const;
   bool write_biquad_(uint8_t channel, uint8_t bq, const std::array<uint32_t, 5> &words);
-  /// Release the EQ mute hold after the last EQ write: the DSP now follows the user's mute state
-  bool release_eq_hold_();
+  /// Release the forced EQ mute after the last EQ write: the DSP now follows the user's mute state
+  bool release_eq_force_mute_();
   /// Set the warning status (default: EQ write incomplete) and stop the loop; the output stays muted
   void eq_write_failed_(const LogString *message = nullptr);
   void stop_eq_loop_();
@@ -278,9 +278,9 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   uint8_t raw_biquads_left_{0};           // DSP biquads used per channel, from codegen
   uint8_t raw_biquads_right_{0};
   bool eq_control_written_{false};
-  bool eq_hold_{false};    // DSP held muted until every EQ write has succeeded
-  bool eq_failed_{false};  // An EQ write failed: its warning stays until the EQ is written
-  bool eq_run_{false};     // The power state was read for this run of loop() calls
+  bool eq_force_mute_{false};     // Output muted until every EQ write has succeeded
+  bool eq_failed_{false};         // An EQ write failed: its warning stays until the EQ is written
+  bool eq_write_running_{false};  // An EQ write run is in progress; the power state was read at its start
 #endif
 };
 
