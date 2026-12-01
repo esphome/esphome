@@ -21,22 +21,18 @@ switch:
     name: "Open Endstop"
     id: open_endstop_switch
     optimistic: true
-    restore_mode: ALWAYS_OFF
   - platform: template
     name: "Close Endstop"
     id: close_endstop_switch
     optimistic: true
-    restore_mode: ALWAYS_OFF
   - platform: template
     name: "Open Obstacle"
     id: open_obstacle_switch
     optimistic: true
-    restore_mode: ALWAYS_OFF
   - platform: template
     name: "Close Obstacle"
     id: close_obstacle_switch
     optimistic: true
-    restore_mode: ALWAYS_OFF
 
 binary_sensor:
   - platform: template
