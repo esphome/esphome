@@ -5,18 +5,18 @@
 #include <Arduino.h>
 extern "C" {
 volatile uint32_t g_alloc_count = 0;
-void *__real_malloc(size_t size);
-void *__real_calloc(size_t n, size_t size);
-void *__real_realloc(void *ptr, size_t size);
-void *IRAM_ATTR __wrap_malloc(size_t size) {
+void *__real_malloc(size_t size);              // NOLINT
+void *__real_calloc(size_t n, size_t size);    // NOLINT
+void *__real_realloc(void *ptr, size_t size);  // NOLINT
+void *IRAM_ATTR __wrap_malloc(size_t size) {   // NOLINT
   g_alloc_count = g_alloc_count + 1;
   return __real_malloc(size);
 }
-void *IRAM_ATTR __wrap_calloc(size_t n, size_t size) {
+void *IRAM_ATTR __wrap_calloc(size_t n, size_t size) {  // NOLINT
   g_alloc_count = g_alloc_count + 1;
   return __real_calloc(n, size);
 }
-void *IRAM_ATTR __wrap_realloc(void *ptr, size_t size) {
+void *IRAM_ATTR __wrap_realloc(void *ptr, size_t size) {  // NOLINT
   g_alloc_count = g_alloc_count + 1;
   return __real_realloc(ptr, size);
 }
