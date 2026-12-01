@@ -18,6 +18,11 @@ class ExpanderPin : public GPIOPin {
   int setups{0};
 };
 
+class WakeComponent : public Component {
+ public:
+  bool wake_requested() const { return this->pending_enable_loop_; }
+};
+
 }  // namespace
 
 TEST(SetupWakeInterrupt, NullPinIsIgnored) {
@@ -32,12 +37,27 @@ TEST(SetupWakeInterrupt, ExpanderPinIsSetUpWithoutInterrupt) {
   EXPECT_EQ(pin.setups, 1);
 }
 
-TEST(SetupWakeInterrupt, InternalPinAttachesTheInterrupt) {
-  Component component;
+TEST(SetupWakeInterrupt, InternalPinWakesTheComponentOnInterrupt) {
+  WakeComponent component;
+  WakeComponent other;
   InternalGPIOPin pin;
   pin.set_pin(4);
   pin.set_flags(gpio::FLAG_INPUT);
   EXPECT_TRUE(setup_wake_interrupt(&pin, &component, gpio::INTERRUPT_RISING_EDGE));
+  EXPECT_EQ(pin.get_interrupt_type(), gpio::INTERRUPT_RISING_EDGE);
+  EXPECT_FALSE(component.wake_requested());
+  pin.trigger_interrupt();
+  EXPECT_TRUE(component.wake_requested());
+  EXPECT_FALSE(other.wake_requested());
+}
+
+TEST(SetupWakeInterrupt, AttachOnlyWakesTheComponentOnInterrupt) {
+  WakeComponent component;
+  InternalGPIOPin pin;
+  attach_wake_interrupt(&pin, &component, gpio::INTERRUPT_FALLING_EDGE);
+  EXPECT_EQ(pin.get_interrupt_type(), gpio::INTERRUPT_FALLING_EDGE);
+  pin.trigger_interrupt();
+  EXPECT_TRUE(component.wake_requested());
 }
 
 }  // namespace esphome::core::testing
