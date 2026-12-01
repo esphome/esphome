@@ -1,8 +1,8 @@
-"""Camera driver: camdrv.py HOST single N OUTDIR | stream SECONDS OUTDIR [renew_s] [stop_after]
+"""Camera driver: camdrv.py HOST single N OUTDIR | stream SECONDS OUTDIR [renew_s]
 
 single: request N single images, one at a time, save each JPEG.
 stream: keep a stream open (re-request every renew_s), count frames, log heap sensors and TRIG lines,
-save every 100th frame; after the run, stop renewing and wait for stream_stop.
+save every 100th frame; after the run, stop renewing and wait 8 s for stream_stop. Exits 1 when no frame arrived.
 """
 
 import asyncio
@@ -103,6 +103,9 @@ async def main() -> None:
         print("waiting for stream stop (no renew)", flush=True)
         await asyncio.sleep(8)
         print(f"after stop: frames={len(frames)} (was {n})", flush=True)
+        if n == 0:
+            await c.disconnect()
+            sys.exit("no frames")
     await c.disconnect()
 
 

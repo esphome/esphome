@@ -162,13 +162,12 @@ button:
           if (s == nullptr) { ESP_LOGW("camtest", "no sensor"); id(cam).dump_config(); return; }
           ESP_LOGI("camtest", "PID 0x%04x framesize %d quality %d brightness %d contrast %d",
                    s->id.PID, s->status.framesize, s->status.quality, s->status.brightness, s->status.contrast);
-          ESP_LOGI("camtest", "state failed %d error %d warning %d", id(cam).is_failed(), id(cam).status_has_error(),
-                   id(cam).status_has_warning());
           id(cam).dump_config();
   - platform: template
     name: Pins
     on_press:
       - lambda: diag_pins();
+  # Only for a camera that failed to probe: it retakes the driver's XCLK timer at 20 MHz
   - platform: template
     name: Readdress
     on_press:

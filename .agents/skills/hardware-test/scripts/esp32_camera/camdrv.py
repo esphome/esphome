@@ -1,7 +1,8 @@
 """Camera driver: camdrv.py HOST OUTPREFIX STEPS...
-Steps: q=N (quality), fs=N (frame size index), br=N, ct=N, wait=S, stream=S (stream for S seconds, collect frames),
-single (single image request), dump, save=NAME (save next frame), fscycle=N:IDX,IDX,... (N rounds while streaming),
-fssingle=N:IDX,... (each change during a pending single image request)."""
+Steps: q=N (quality), fs=N (frame size index), br=N, ct=N, hog=MB (PSRAM hog), pwr=on|off (camera rail), wait=S,
+stream=S (stream for S seconds, collect frames), single (single image request), dump, pins, readdr, save=NAME (save
+next frame), fscycle=N:IDX,IDX,... (N rounds while streaming), fssingle=N:IDX,... (each change during a pending
+single image request)."""
 
 import asyncio
 import contextlib

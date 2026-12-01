@@ -4,7 +4,7 @@
 # env: TREE, PY, PIO_CORE
 D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 N=${1:?name}; Y=${2:?yaml}; LOG=${3:?serial log}; CNT=${4:-5}
-T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}
+T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; FAIL=0
 for k in $(seq "$CNT"); do
   IP=$(grep -a "IP Address" "$LOG" | tail -1 | awk '{print $NF}')
   UP=0
@@ -21,7 +21,7 @@ for k in $(seq "$CNT"); do
     { echo "OTA $k: no camera frame before the upload"; kill $CP; exit 1; }
   R0=$(grep -a -c "rst:" "$LOG")
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$IP" > "$D/ota-$N-$k.log" 2>&1
-  rc=$?
+  rc=$?; [ $rc = 0 ] || FAIL=1
   sleep 30
   R1=$(grep -a -c "rst:" "$LOG")
   kill $CP 2> /dev/null; wait $CP 2> /dev/null
@@ -29,3 +29,4 @@ for k in $(seq "$CNT"); do
     "frames=$(grep -a -o 'STAT frames=[0-9]*' "$D/ota-$N-$k-cam.txt" | tail -1)"
   [ $((R1 - R0)) -gt 0 ] && grep -a "rst:" "$LOG" | tail -$((R1 - R0)) | sed 's/^/   /'
 done
+exit $FAIL
