@@ -210,12 +210,12 @@ TEST(MqMath, SourceTrackerLearnsTheCadence) {
 }
 
 TEST(MqMath, SourceTrackerKeepsIntervalsOfDays) {
-  constexpr uint32_t WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  constexpr uint32_t week_ms = 7 * 24 * 60 * 60 * 1000;
   SourceTracker tracker;
   for (uint32_t i = 0; i < 4; i++)
-    tracker.record(20.0f, 1000 + i * WEEK_MS);
-  EXPECT_EQ(WEEK_MS, tracker.gap_ms);
-  EXPECT_EQ(3 * WEEK_MS, tracker.max_age());
+    tracker.record(20.0f, 1000 + i * week_ms);
+  EXPECT_EQ(week_ms, tracker.gap_ms);
+  EXPECT_EQ(3 * week_ms, tracker.max_age());
 
   // Three periods beyond the 32-bit clock saturate short of `never`.
   tracker.gap_ms = 20u * 24 * 60 * 60 * 1000;
