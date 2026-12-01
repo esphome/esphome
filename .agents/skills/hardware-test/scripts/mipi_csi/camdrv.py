@@ -29,6 +29,8 @@ async def main() -> None:
     def on_state(s) -> None:
         if isinstance(s, CameraState) and s.key == cam.key:
             frames.append((time.monotonic() - t0, len(s.data)))
+            if len(frames) == 1:
+                print(f"{frames[0][0]:7.1f} FIRST frame", flush=True)
             newest[:] = [s.data]
             got.set()
         elif isinstance(s, SensorState) and s.key in sens:

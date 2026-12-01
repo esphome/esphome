@@ -14,9 +14,14 @@ IP=$(grep -a -m1 "IP Address" "$L" | awk '{print $NF}')
 echo "boot: $(grep -a -E 'BUILDTAG|PID=|Sensor format|Capture format|Resolution:|Frame rate:|Flip:|\[E\]|sensor runs at' "$L" |
   sed 's/^\[[0-9:]*\]//' | sort -u | tr '\n' '|')"
 sleep 5
-timeout 90 $PY "$D/camdrv.py" "$IP" single 3 "$D/img-$N" 2>&1 | grep SINGLE
-timeout $((SECS + 60)) $PY "$D/camdrv.py" "$IP" stream "$SECS" "$D/str-$N" 2>&1 |
-  grep -E "RESULT|after stop|stream_stop|\[E\]" | sort -u | head
+timeout 90 $PY "$D/camdrv.py" "$IP" single 3 "$D/img-$N" > "$D/$N-single.txt" 2>&1
+RC1=$?
+grep SINGLE "$D/$N-single.txt"
+timeout $((SECS + 60)) $PY "$D/camdrv.py" "$IP" stream "$SECS" "$D/str-$N" > "$D/$N-stream.txt" 2>&1
+RC2=$?
+grep -E "RESULT|after stop|stream_stop|\[E\]" "$D/$N-stream.txt" | sort -u | head
 echo "stream_start lines: $(grep -a -c stream_start "$L")"
 grep -a -E "Guru|abort|panic|Reset Reason|rst:" "$L" | head -5
 kill $CAP 2> /dev/null
+[ $RC1 -eq 0 ] && [ $RC2 -eq 0 ] ||
+  { echo "camera driver failed (single rc=$RC1, stream rc=$RC2): see $D/$N-single.txt and $D/$N-stream.txt"; exit 1; }

@@ -23,7 +23,7 @@ async def main() -> None:
     nvs_logs: list[str] = []
     lost = asyncio.Event()
     t0 = time.monotonic()
-    ok = drops = 0
+    ok = drops = stalls = 0
 
     async def on_stop(expected: bool) -> None:
         lost.set()
@@ -95,6 +95,13 @@ async def main() -> None:
             await asyncio.sleep(3)
             c, btn, task = await session()
             await asyncio.sleep(gap)
+        elif before == 0 or after == 0:
+            # no frames on one side: the stream did not run or did not survive the writes
+            stalls += 1
+            print(
+                f"{el:7.1f} BURST {i} STALL frames_before={before} frames_after={after}",
+                flush=True,
+            )
         else:
             ok += 1
             print(
@@ -103,7 +110,8 @@ async def main() -> None:
                 flush=True,
             )
     print(
-        f"RESULT bursts={i} ok={ok} drops={drops} frames_total={frames[0]}", flush=True
+        f"RESULT bursts={i} ok={ok} stalls={stalls} drops={drops} frames_total={frames[0]}",
+        flush=True,
     )
     task.cancel()
     await c.disconnect()
