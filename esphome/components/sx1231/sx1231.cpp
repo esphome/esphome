@@ -66,10 +66,7 @@ void SX1231::setup() {
     return;
   }
   // After the radio is known to work: core keeps a loop request from a failed component pending for good
-  if (this->dio0_pin_ != nullptr) {
-    this->dio0_pin_->setup();
-    this->dio0_pin_->attach_interrupt(&SX1231::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-  }
+  setup_wake_interrupt(this->dio0_pin_, this, gpio::INTERRUPT_RISING_EDGE);
   this->state_ = RadioState::RADIO_STATE_IDLE;
   this->set_interval(RX_STALL_CHECK_INTERVAL_MS, [this]() { this->restart_stalled_rx_(); });
 }
