@@ -336,7 +336,7 @@ bool ResamplerSpeaker::has_unhandled_writes_() const {
 }
 
 bool ResamplerSpeaker::has_unplayed_audio() const {
-  return this->has_unhandled_writes_() || !this->output_speaker_->is_idle();
+  return this->has_unhandled_writes_() || !this->output_speaker_->is_played_out();
 }
 
 void ResamplerSpeaker::set_mute_state(bool mute_state) {
