@@ -69,8 +69,6 @@ def config(board: str, kind: str, tree: str) -> str:
     b, k = BOARDS[board], KINDS[kind]
     name = f"dm{board}{kind}{tree}"
     u, out = uart(board, k)
-    k_fmt = k["fmt"].replace("    ", "    ")
-    u = u.replace(k["fmt"], k_fmt)
     sensors = [
         "energy_delivered_tariff1",
         "energy_delivered_tariff2",

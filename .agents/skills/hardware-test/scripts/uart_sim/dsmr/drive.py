@@ -315,7 +315,7 @@ async def run_c(dev: Dev, port: Port, soak: int) -> list[dict]:
             "encrypted_plaintext_without_final_crlf_x2",
             [(1.2, d.encrypt(p, KEY, 30)), (1.2, d.encrypt(p, KEY, 31))],
             2.0,
-            [p, p],
+            [],  # dsmr_parser needs the final CRLF inside the decrypted telegram
         )
     )
     p = d.bad_crc(d.lux(40))
