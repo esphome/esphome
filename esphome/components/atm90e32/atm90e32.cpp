@@ -199,9 +199,10 @@ void ATM90E32Component::configure_chip_() {
       }
     }
 
-    if (migrated_offset || migrated_power_offset) {
-      global_preferences->sync();
-    }
+    if (migrated_offset)
+      this->offset_pref_.sync();
+    if (migrated_power_offset)
+      this->power_offset_pref_.sync();
 
     this->restore_offset_calibrations_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT);
     this->restore_offset_calibrations_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER);
@@ -239,9 +240,8 @@ void ATM90E32Component::configure_chip_() {
       }
     }
 
-    if (migrated_gain) {
-      global_preferences->sync();
-    }
+    if (migrated_gain)
+      this->gain_calibration_pref_.sync();
 
     this->restore_gain_calibrations_();
   } else {
@@ -740,9 +740,7 @@ void ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
 
   bool persisted = false;
   if (attempt) {
-    const bool saved = preference.save(&values);
-    const bool synced = global_preferences->sync();
-    persisted = saved && synced;
+    persisted = preference.save(&values) && preference.sync();
   }
 
   if (persisted) {
@@ -762,9 +760,7 @@ void ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
   const bool rollback_verified = rollback();
 
   if (attempt) {
-    const bool rollback_saved = preference.save(&previous_stored);
-    const bool rollback_synced = global_preferences->sync();
-    if (!rollback_saved || !rollback_synced) {
+    if (!preference.save(&previous_stored) || !preference.sync()) {
       ESP_LOGE(TAG, "[CALIBRATION][%s] Failed to persist restored %s calibration values!", cs, LOG_STR_ARG(noun));
     }
   }
@@ -1091,14 +1087,13 @@ void ATM90E32Component::restore_offset_calibrations_(OffsetCalibrationType type)
 bool ATM90E32Component::clear_calibration_pref_(ESPPreferenceObject &preference, bool &has_stored, bool &restored,
                                                 bool (&mismatches)[3]) {
   const uint8_t cleared[CALIBRATION_PAYLOAD_SIZE]{};
-  const bool saved = preference.save(&cleared);
-  const bool synced = global_preferences->sync();
-  if (saved && synced)
+  const bool persisted = preference.save(&cleared) && preference.sync();
+  if (persisted)
     has_stored = false;
   restored = false;
   for (bool &mismatch : mismatches)
     mismatch = false;
-  return saved && synced;
+  return persisted;
 }
 
 void ATM90E32Component::clear_gain_calibrations() {

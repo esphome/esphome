@@ -32,7 +32,6 @@ class StubImage : public camera::CameraImage {
 
 class RTSPSessionUnderTest : public RTSPSession {
  public:
-  bool has_frame() const { return this->frame_ != nullptr; }
   bool audio_in_flight() const { return this->output_ == Output::OUTPUT_AUDIO && this->iov_pos_ < this->iov_count_; }
   uint32_t audio_in_flight_index() const { return this->audio_in_flight_; }
   uint16_t filler_len() const { return this->filler_len_; }
@@ -329,6 +328,75 @@ TEST_F(RTSPSessionTest, RepeatPlayContinuesSequence) {
   EXPECT_EQ(after[0], static_cast<uint16_t>(sequences[0] + 1));
 }
 
+TEST_F(RTSPSessionTest, NewFrameReportsWhetherTaken) {
+  auto image = std::make_shared<StubImage>(2 * QTABLE_LEN + 5000);
+  EXPECT_FALSE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_)) << "not playing";
+  this->start_playing();
+  EXPECT_TRUE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+  EXPECT_FALSE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_)) << "busy with the first";
+  this->session_.drop_frame();
+  EXPECT_FALSE(this->session_.has_frame());
+  EXPECT_FALSE(this->session_.finished_frame()) << "dropped, not sent";
+}
+
+TEST_F(RTSPSessionTest, FrameSentInFullIsFinished) {
+  this->start_playing();
+  auto image = std::make_shared<StubImage>(2 * QTABLE_LEN + 5000);
+  ASSERT_TRUE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+  EXPECT_FALSE(this->session_.finished_frame());
+  for (int i = 0; i < 20 && this->session_.has_frame(); i++) {
+    this->receive();
+    this->loops(1);
+  }
+  EXPECT_FALSE(this->session_.has_frame());
+  EXPECT_TRUE(this->session_.finished_frame());
+  // Taking the next frame clears it.
+  auto next = std::make_shared<StubImage>(2 * QTABLE_LEN + 5000);
+  ASSERT_TRUE(this->session_.on_new_frame(next, stub_jpeg(*next), this->now_, this->now_));
+  EXPECT_FALSE(this->session_.finished_frame());
+}
+
+TEST(RTSPFrameLaggards, SingleSessionIsNeverCutShort) {
+  FrameLaggards laggards;
+  laggards.start(0b01);
+  EXPECT_EQ(laggards.update(0b01, 0b00, 1000), 0);
+  EXPECT_EQ(laggards.update(0b01, 0b00, 60000), 0);
+  EXPECT_EQ(laggards.update(0b00, 0b01, 60001), 0);
+}
+
+TEST(RTSPFrameLaggards, SlowSessionDropsAfterTheOthersFinish) {
+  FrameLaggards laggards;
+  laggards.start(0b111);
+  EXPECT_EQ(laggards.update(0b111, 0b000, 1000), 0);
+  EXPECT_EQ(laggards.update(0b110, 0b001, 1100), 0);  // session 0 finished
+  EXPECT_EQ(laggards.update(0b100, 0b011, 1100 + FRAME_LAGGARD_MS), 0);
+  EXPECT_EQ(laggards.update(0b100, 0b011, 1101 + FRAME_LAGGARD_MS), 0b100);
+  EXPECT_EQ(laggards.update(0b100, 0b011, 1200 + FRAME_LAGGARD_MS), 0) << "reported once";
+}
+
+TEST(RTSPFrameLaggards, OnlyTheSessionsThatTookTheFrameCount) {
+  FrameLaggards laggards;
+  laggards.start(0b01);
+  // Session 1 holds an older frame it did not take now; it is not compared with session 0.
+  EXPECT_EQ(laggards.update(0b11, 0b00, 1000), 0);
+  EXPECT_EQ(laggards.update(0b11, 0b00, 5000), 0);
+  laggards.start(0b11);  // the next frame restarts the count
+  EXPECT_EQ(laggards.update(0b01, 0b10, 6000), 0);
+  EXPECT_EQ(laggards.update(0b01, 0b10, 6001 + FRAME_LAGGARD_MS), 0b01);
+}
+
+TEST(RTSPFrameLaggards, SessionThatStopsWithoutFinishingIsNoFinisher) {
+  FrameLaggards laggards;
+  laggards.start(0b111);
+  // Session 0 closed, paused or stalled part way: the others are not cut short by it.
+  EXPECT_EQ(laggards.update(0b110, 0b000, 1000), 0);
+  EXPECT_EQ(laggards.update(0b110, 0b000, 60000), 0);
+  // Once session 1 sends the whole frame, session 2 has FRAME_LAGGARD_MS from then.
+  EXPECT_EQ(laggards.update(0b100, 0b010, 61000), 0);
+  EXPECT_EQ(laggards.update(0b100, 0b010, 61000 + FRAME_LAGGARD_MS), 0);
+  EXPECT_EQ(laggards.update(0b100, 0b010, 61001 + FRAME_LAGGARD_MS), 0b100);
+}
+
 struct InterleavedPacket {
   uint8_t channel;
   std::string data;
@@ -424,6 +492,19 @@ class RTSPAudioSessionTest : public RTSPSessionTest {
   AudioTrack track_;
   char sdp_[256];
 };
+
+TEST_F(RTSPAudioSessionTest, FrameSentBetweenAudioIsFinished) {
+  this->play(true, true);
+  auto image = std::make_shared<StubImage>(2 * QTABLE_LEN + 5000);
+  ASSERT_TRUE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+  for (int i = 0; i < 40 && this->session_.has_frame(); i++) {
+    this->produce();
+    this->receive();
+    this->loops(1);
+  }
+  EXPECT_FALSE(this->session_.has_frame());
+  EXPECT_TRUE(this->session_.finished_frame());
+}
 
 TEST_F(RTSPAudioSessionTest, DescribeOffersAudioTrack) {
   this->send(request("DESCRIBE", 1));
@@ -819,6 +900,39 @@ TEST_F(RTSPAudioSessionTest, StalledReaderHoldsNoFramesBehindAudio) {
     this->session_.on_new_frame(next, stub_jpeg(*next), this->now_, this->now_);
     this->loops(1);
     ASSERT_EQ(next.use_count(), 1) << "frame taken at step " << i;
+  }
+}
+
+TEST_F(RTSPAudioSessionTest, LaggardDropBehindBlockedAudioTakesNoFrames) {
+  int fds[2];
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+  int size = 4096;
+  ::setsockopt(fds[0], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+  ::close(this->peer_fd_);
+  this->peer_fd_ = fds[1];
+  this->session_.open(std::make_unique<socket::Socket>(fds[0]), this->now_);
+  this->session_.set_audio_track(&this->track_);
+  this->play(true, true);
+  // The peer does not read, so audio fills the socket buffer and output stays pending.
+  for (int i = 0; i < 40; i++) {
+    this->now_ += AUDIO_PACKET_MS;
+    this->produce();
+    this->loops(1);
+  }
+  // Each frame is dropped as a laggard, well before the stall limit, as when a healthy peer finished it quickly.
+  // No frame may be taken behind the blocked audio after the first drop, or the drops would repeat and the stall
+  // check, whose timer restarts with every frame taken, would never fire.
+  auto image = std::make_shared<StubImage>(2 * QTABLE_LEN + 3000);
+  ASSERT_TRUE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+  for (int i = 0; i < 20; i++) {
+    this->now_ += FRAME_LAGGARD_MS + 1;
+    this->produce();
+    this->loops(1);
+    if (this->session_.has_frame())
+      this->session_.drop_frame();
+    auto next = std::make_shared<StubImage>(2 * QTABLE_LEN + 100);
+    EXPECT_FALSE(this->session_.on_new_frame(next, stub_jpeg(*next), this->now_, this->now_))
+        << "frame taken at step " << i;
   }
 }
 

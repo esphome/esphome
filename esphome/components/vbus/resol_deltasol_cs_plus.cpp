@@ -275,10 +275,9 @@ void ResolDeltaSolCSPlus::on_result_(uint32_t, uint16_t command, uint16_t index,
   if (this->phase_ != Phase::PHASE_GROUP || command != 0x0300)
     return;
   const auto position = cs_plus::setting_position(index);
-  const auto spec = cs_plus::find_setting(index);
-  if (status != TransactionStatus::TRANSACTION_STATUS_SUCCESS || !position.has_value() || !spec.has_value() ||
-      !this->planned_[*position] || this->received_[*position] ||
-      !cs_plus::setting_shape_valid(*spec, static_cast<int32_t>(value))) {
+  const auto spec = position.has_value() ? cs_plus::setting_at(*position) : std::nullopt;
+  if (status != TransactionStatus::TRANSACTION_STATUS_SUCCESS || !spec.has_value() || !this->planned_[*position] ||
+      this->received_[*position] || !cs_plus::setting_shape_valid(*spec, static_cast<int32_t>(value))) {
     this->abort_();
     return;
   }

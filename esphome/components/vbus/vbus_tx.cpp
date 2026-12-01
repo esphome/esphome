@@ -1,6 +1,7 @@
-#include "vbus_tx.h"
-
+#include "esphome/core/defines.h"
 #ifdef USE_VBUS_TX
+
+#include "vbus_tx.h"
 #include "vbus.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -54,7 +55,7 @@ void VBusTransmitter::dump_config() {
 }
 
 bool VBusTransmitter::request_bus() {
-  if (this->stopped_ || this->state_ != State::STATE_IDLE)
+  if (!this->can_request_bus())
     return false;
   this->requested_at_ = App.get_loop_component_start_time();
   if (this->receiver_->available() != 0 || this->receiver_->state_ != 0) {
