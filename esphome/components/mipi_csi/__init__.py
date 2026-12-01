@@ -21,7 +21,7 @@ from esphome.const import (
     CONF_SENSOR,
     Framework,
 )
-from esphome.core import CORE
+from esphome.core import CORE, HexInt
 from esphome.core.entity_helpers import setup_entity
 from esphome.final_validate import platform_entries
 from esphome.types import ConfigType
@@ -58,16 +58,40 @@ _LOGGER = logging.getLogger(__name__)
 CSI_LDO_CHANNEL = 3
 
 
-def _fourcc(code: str) -> int:
-    return int.from_bytes(code.encode(), "little")
+def _fourcc(code: str) -> HexInt:
+    return HexInt(int.from_bytes(code.encode(), "little"))
 
 
 # V4L2 fourcc, JPEG encoder input, chroma subsampling, bytes per pixel, matching sensor output
 PIXEL_FORMATS = {
-    "RGB565": (_fourcc("RGBP"), "RGB565", "YUV422", 2, "RGB565"),
-    "RGB888": (_fourcc("RGB3"), "RGB888", "YUV444", 3, "RGB888"),
-    "YUV422": (_fourcc("UYVY"), "YUV422", "YUV422", 2, "YUV422"),
-    "GRAYSCALE": (_fourcc("GREY"), "GRAY", "GRAY", 1, "GRAYSCALE"),
+    "RGB565": (
+        _fourcc("RGBP"),
+        cg.global_ns.JPEG_ENCODE_IN_FORMAT_RGB565,
+        cg.global_ns.JPEG_DOWN_SAMPLING_YUV422,
+        2,
+        cg.global_ns.ESP_CAM_SENSOR_PIXFORMAT_RGB565,
+    ),
+    "RGB888": (
+        _fourcc("RGB3"),
+        cg.global_ns.JPEG_ENCODE_IN_FORMAT_RGB888,
+        cg.global_ns.JPEG_DOWN_SAMPLING_YUV444,
+        3,
+        cg.global_ns.ESP_CAM_SENSOR_PIXFORMAT_RGB888,
+    ),
+    "YUV422": (
+        _fourcc("UYVY"),
+        cg.global_ns.JPEG_ENCODE_IN_FORMAT_YUV422,
+        cg.global_ns.JPEG_DOWN_SAMPLING_YUV422,
+        2,
+        cg.global_ns.ESP_CAM_SENSOR_PIXFORMAT_YUV422,
+    ),
+    "GRAYSCALE": (
+        _fourcc("GREY"),
+        cg.global_ns.JPEG_ENCODE_IN_FORMAT_GRAY,
+        cg.global_ns.JPEG_DOWN_SAMPLING_GRAY,
+        1,
+        cg.global_ns.ESP_CAM_SENSOR_PIXFORMAT_GRAYSCALE,
+    ),
 }
 # The prebuilt esp_ipa library logs at DEBUG on every frame, past ESPHome's IDF log level
 IPA_LOG_TAGS = (
@@ -226,15 +250,15 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_SENSOR],
         await cg.get_variable(config[CONF_I2C_ID]),
         int(config[CONF_SCCB_FREQUENCY]),
-        cg.RawExpression(f"{fourcc:#010x}"),
+        fourcc,
         bytes_per_pixel,
-        cg.RawExpression(f"JPEG_ENCODE_IN_FORMAT_{jpeg_input}"),
-        cg.RawExpression(f"JPEG_DOWN_SAMPLING_{sub_sample}"),
+        jpeg_input,
+        sub_sample,
         config[CONF_JPEG_QUALITY],
         config[CONF_FRAME_BUFFER_COUNT],
         int(config[CONF_FRAMERATE]),
         int(1000 / idle_framerate) if idle_framerate else 0,
-        cg.RawExpression(f"ESP_CAM_SENSOR_PIXFORMAT_{sensor_format}"),
+        sensor_format,
     )
     # On a UART logger esp_ipa's per-frame logs starve the main loop
     for tag in IPA_LOG_TAGS:
