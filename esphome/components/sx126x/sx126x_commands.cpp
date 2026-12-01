@@ -314,7 +314,8 @@ void SX126xCommands::write_fifo(const uint8_t *data, size_t size) {
   this->spi_device_.write(header, {data, size});
 }
 
-void SX126xCommands::read_packet(uint8_t modulation, std::vector<uint8_t> &packet, float &rssi, float &snr) {
+void SX126xCommands::read_packet(uint8_t modulation, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length,
+                                 float &rssi, float &snr) {
   uint8_t data[3]{};
   this->read_opcode_(RADIO_GET_PACKETSTATUS, data, 3);
   rssi = (modulation == PACKET_TYPE_LORA ? data[0] : data[2]) / -2.0f;
@@ -324,9 +325,9 @@ void SX126xCommands::read_packet(uint8_t modulation, std::vector<uint8_t> &packe
   if (!this->spi_device_.ok()) {
     return;  // The length and offset were not read.
   }
-  packet.resize(data[0]);
+  length = data[0];
   const uint8_t header[] = {RADIO_READ_BUFFER, data[1], 0};
-  this->spi_device_.read(header, packet);
+  this->spi_device_.read(header, packet.first(length));
 }
 
 }  // namespace esphome::sx126x
