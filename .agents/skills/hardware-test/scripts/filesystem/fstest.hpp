@@ -33,6 +33,7 @@ extern "C" void esp_heap_trace_alloc_hook(void *ptr, size_t size, uint32_t caps)
 static uint32_t fst_allocs() { return g_fst_allocs; }
 static uint32_t fst_free() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
 #else
+#define FST_NO_ALLOC_COUNT  // host: no allocation counter, heap() checks only the cycles
 static uint32_t fst_allocs() { return 0; }
 static uint32_t fst_free() { return 0; }
 #endif
@@ -71,13 +72,6 @@ static void fill(uint32_t seed, uint32_t n) {
   for (uint32_t i = 0; i < n; i++)
     g_buf[i] = static_cast<uint8_t>((i * 31 + seed * 7 + (i >> 8)) & 0xFF);
 }
-
-// Pool sizes the base class was built with, read through a derived class
-struct Peek : Filesystem {
-  static uint8_t files(Filesystem *f) { return static_cast<Peek *>(f)->max_files_; }
-  static uint8_t dirs(Filesystem *f) { return static_cast<Peek *>(f)->max_dirs_; }
-  static uint16_t mounts(Filesystem *f) { return static_cast<Peek *>(f)->mount_count_; }
-};
 
 void summary(const char *what) {
   ESP_LOGI(TAG, "SUMMARY %s pass=%u fail=%u", what, (unsigned) g_pass, (unsigned) g_fail);
@@ -171,8 +165,8 @@ void basic(Filesystem *fs, const char *t) {
   ESP_LOGI(TAG, "== basic %s done pass=%u fail=%u", t, (unsigned) g_pass, (unsigned) g_fail);
 }
 
-void pools(Filesystem *fs, const char *t, int want_files, int want_dirs) {
-  const int pf = Peek::files(fs), pd = Peek::dirs(fs);
+void pools(FakeFs *fs, const char *t, int want_files, int want_dirs) {
+  const int pf = fs->pool_files(), pd = fs->pool_dirs();
   ESP_LOGI(TAG, "== pools %s: built with files=%d dirs=%d (want %d/%d)", t, pf, pd, want_files, want_dirs);
   FSCHECK(pf == want_files && pd == want_dirs, "%s pool sizes %d/%d", t, pf, pd);
   static File files[34];
@@ -218,7 +212,7 @@ void pools(Filesystem *fs, const char *t, int want_files, int want_dirs) {
   }
 }
 
-void media(Filesystem *fs, SwapDisk *disk, const char *t) {
+void media(FakeFs *fs, SwapDisk *disk, const char *t) {
   ESP_LOGI(TAG, "== media %s gen=%u", t, (unsigned) disk->get_media_generation());
   {
     File keep = fs->open("/keep.txt", OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE);
@@ -227,7 +221,7 @@ void media(Filesystem *fs, SwapDisk *disk, const char *t) {
   File f = fs->open("/m.txt", OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE);
   Dir d = fs->open_dir("/");
   FSCHECK(f.is_open() && d.is_open() && f.write("abc", 3) == 3, "%s open before eject", t);
-  const uint16_t mounts0 = Peek::mounts(fs);
+  const uint16_t mounts0 = fs->mount_count();
   disk->eject();
   FSCHECK(!f.is_open() && !d.is_open() && !fs->is_mounted(), "%s handles closed on eject", t);
   FSCHECK(f.write("x", 1) == static_cast<int32_t>(FsError::FS_ERROR_CLOSED), "%s write after eject", t);
@@ -241,8 +235,8 @@ void media(Filesystem *fs, SwapDisk *disk, const char *t) {
   disk->insert(false);
   FSCHECK(!f.is_open(), "%s old handle still closed after insert", t);
   File h = fs->open("/keep.txt", OPEN_READ);
-  FSCHECK(h.is_open() && fs->is_mounted() && Peek::mounts(fs) == mounts0 + 1, "%s remount on next call: %s mounts %u",
-          t, en(fs->last_error()), (unsigned) Peek::mounts(fs));
+  FSCHECK(h.is_open() && fs->is_mounted() && fs->mount_count() == mounts0 + 1, "%s remount on next call: %s mounts %u",
+          t, en(fs->last_error()), (unsigned) fs->mount_count());
   int32_t r = h.read(g_rd, 16);
   FSCHECK(r == 7 && memcmp(g_rd, "persist", 7) == 0, "%s closed file survives eject/insert %d", t, (int) r);
   FSCHECK(f.write("y", 1) == static_cast<int32_t>(FsError::FS_ERROR_CLOSED), "%s stale write on new mount", t);
@@ -274,9 +268,9 @@ void wrap(Filesystem *fs, SwapDisk *disk, const char *t) {
   FSCHECK(h.is_open(), "%s remount after wrap: %s", t, en(fs->last_error()));
 }
 
-void cycles(Filesystem *fs, SwapDisk *disk, const char *t, int n) {
+void cycles(FakeFs *fs, SwapDisk *disk, const char *t, int n) {
   fs->remove("/cyc.txt");
-  const uint16_t m0 = Peek::mounts(fs);
+  const uint16_t m0 = fs->mount_count();
   int ok = 0;
   for (int i = 0; i < n; i++) {
     disk->eject();
@@ -290,8 +284,8 @@ void cycles(Filesystem *fs, SwapDisk *disk, const char *t, int n) {
   FileInfo info{};
   fs->stat("/cyc.txt", info);
   ESP_LOGI(TAG, "== cycles %s: %d/%d ok, size=%u, gen=%u, mounts %u -> %u", t, ok, n, (unsigned) info.size,
-           (unsigned) disk->get_media_generation(), (unsigned) m0, (unsigned) Peek::mounts(fs));
-  FSCHECK(ok == n && info.size == static_cast<uint32_t>(n) && Peek::mounts(fs) == static_cast<uint16_t>(m0 + n),
+           (unsigned) disk->get_media_generation(), (unsigned) m0, (unsigned) fs->mount_count());
+  FSCHECK(ok == n && info.size == static_cast<uint32_t>(n) && fs->mount_count() == static_cast<uint16_t>(m0 + n),
           "%s cycles", t);
 }
 
@@ -353,15 +347,21 @@ void heap(Filesystem *fs, const char *t, int n) {
     Dir d = fs->open_dir("/");
   }
   const uint32_t a0 = fst_allocs(), h0 = fst_free();
+  int files_ok = 0, dirs_ok = 0;
   for (int i = 0; i < n; i++) {
     File f = fs->open("/h.txt", OPEN_READ | OPEN_WRITE);
-    f.seek(0);
-    f.write("h", 1);
-    f.close();
+    if (f.is_open() && f.seek(0) == 0 && f.write("h", 1) == 1 && f.close() == FsError::FS_ERROR_NONE)
+      files_ok++;
     Dir d = fs->open_dir("/");
-    d.close();
+    if (d.is_open() && d.close() == FsError::FS_ERROR_NONE)
+      dirs_ok++;
   }
   const uint32_t a1 = fst_allocs(), h1 = fst_free();
+  FSCHECK(files_ok == n && dirs_ok == n, "%s cycles completed: files %d dirs %d of %d", t, files_ok, dirs_ok, n);
+#ifdef FST_NO_ALLOC_COUNT
+  ESP_LOGI(TAG, "== heap %s: no allocation counter on this platform, allocation checks skipped", t);
+  return;
+#endif
   // Positive control: one malloc must show in the counter
   void *volatile probe = malloc(24);
   const uint32_t a2 = fst_allocs();
@@ -383,6 +383,8 @@ static void powerdown_check(SwapDisk *disk) {
   if (g_shut_fake != nullptr) {
     const int32_t sz = g_shut_fake->raw_size("/shut.txt");
     ESP_LOGI(TAG, "POWERDOWN fakefs media size of /shut.txt = %d (want 300)", (int) sz);
+    FSCHECK(sz == 300, "open file not closed on shutdown: media size %d", (int) sz);
+    summary("shutdown");
   }
 }
 void prep_shutdown(Filesystem *fs, const char *t, FakeFs *fake, SwapDisk *disk) {
