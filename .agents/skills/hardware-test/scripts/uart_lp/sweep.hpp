@@ -1,17 +1,16 @@
 #pragma once
 // Baud sweep near the XTAL_D2 / RC boundary of the LP UART: one baud per call, 64-byte frames plus a timed burst
 #include "lpt.hpp"
-#include "lptclk.hpp"
 namespace lpt {
-static const uint32_t SWEEP[] = {4882, 4883, 4884, 4885, 4886, 4888, 4890, 4895, 4900, 4910, 4925, 4950, 4975,
-                                 5000, 5050, 5100, 5200, 5400, 5600, 6000, 6500, 7000, 8000, 9000, 9600, 4800};
-static int SWI = 0;
 inline bool sweep(IDFUARTComponent *u) {
-  if (SWI >= (int) (sizeof(SWEEP) / sizeof(SWEEP[0]))) {
+  static constexpr uint32_t SWEEP[] = {4882, 4883, 4884, 4885, 4886, 4888, 4890, 4895, 4900, 4910, 4925, 4950, 4975,
+                                       5000, 5050, 5100, 5200, 5400, 5600, 6000, 6500, 7000, 8000, 9000, 9600, 4800};
+  static int next = 0;
+  if (next >= (int) (sizeof(SWEEP) / sizeof(SWEEP[0]))) {
     ESP_LOGI(TAG, "SWEEP DONE");
     return false;
   }
-  uint32_t b = SWEEP[SWI++];
+  uint32_t b = SWEEP[next++];
   char label[16];
   snprintf(label, sizeof(label), "sw%" PRIu32, b);
   rebaud(u, b, false, label);

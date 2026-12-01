@@ -5,7 +5,6 @@ esphome:
   name: ${name}
   includes:
     - lpt.hpp
-    - lptclk.hpp
 esp32:
   variant: esp32s31
   framework:

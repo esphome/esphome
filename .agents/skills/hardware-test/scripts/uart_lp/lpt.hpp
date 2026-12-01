@@ -43,7 +43,29 @@ inline void loopback(IDFUARTComponent *u) {
 }
 inline uint32_t hw_thr(IDFUARTComponent *u) { return LPT_THR_FIELD(hw(u)); }
 
-inline const char *LPT_CLK_NAME(IDFUARTComponent *u);
+// Which clock feeds the LP UART, read back from the clock select register; HP UARTs report "hp"
+inline const char *clk_name(IDFUARTComponent *u) {
+  if (!is_lp(u))
+    return "hp";
+#if SOC_UART_LP_NUM >= 1
+  soc_module_clk_t c;
+  lp_uart_ll_get_sclk(hw(u), &c);
+  static char buf[40];
+  uint32_t f = 0;
+  esp_clk_tree_src_get_freq_hz(c, ESP_CLK_TREE_SRC_FREQ_PRECISION_EXACT, &f);
+  const char *n = "other";
+  if (c == (soc_module_clk_t) LP_UART_SCLK_DEFAULT)
+    n = "default(rc)";
+#if defined(CONFIG_IDF_TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32P4)
+  if (c == (soc_module_clk_t) LP_UART_SCLK_XTAL_D2)
+    n = "xtal_d2";
+#endif
+  snprintf(buf, sizeof(buf), "%s@%" PRIu32 "Hz", n, f);
+  return buf;
+#else
+  return "none";
+#endif
+}
 
 inline void state(IDFUARTComponent *u, const char *what) {
   uint32_t b = 0;
@@ -52,7 +74,7 @@ inline void state(IDFUARTComponent *u, const char *what) {
            "STATE %s uart%d lp=%d failed=%d set_baud=%" PRIu32 " reg_baud=%" PRIu32
            " (%s) thr_member=%u thr_reg=%" PRIu32 " clk=%s",
            what, (int) num(u), (int) is_lp(u), (int) u->is_failed(), u->get_baud_rate(), b, esp_err_to_name(e),
-           (unsigned) u->get_rx_full_threshold(), u->is_failed() ? 0 : hw_thr(u), LPT_CLK_NAME(u));
+           (unsigned) u->get_rx_full_threshold(), u->is_failed() ? 0 : hw_thr(u), clk_name(u));
 }
 
 struct Tot {

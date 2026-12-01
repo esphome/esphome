@@ -1,20 +1,7 @@
-# LP UART at 115200 with the 10 ms default threshold (codegen 114)
+# Retest around the XTAL_D2 / RC boundary with divider readback
 substitutions:
   name: lpc6r
+  lp_baud: "115200"
+  step: lpt::retest(id(lp))
 packages:
-  common: !include c6retest.yaml
-uart:
-  - id: hp0
-    tx_pin: 22
-    rx_pin: 23
-    baud_rate: 115200
-  - id: hp
-    tx_pin: 18
-    rx_pin: 19
-    baud_rate: 115200
-    rx_buffer_size: 2048
-  - id: lp
-    tx_pin: 5
-    rx_pin: 4
-    baud_rate: 115200
-    rx_buffer_size: 2048
+  common: !include c6common.yaml

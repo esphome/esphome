@@ -1,6 +1,6 @@
 # LP UART and HP UART internal loopback (#22775)
 
-`scripts/uart_lp/` (`lpt.hpp`, `lptclk.hpp`, `sweep.hpp`, `retest.hpp`, per-chip configs, `run.sh`) needs no wires:
+`scripts/uart_lp/` (`lpt.hpp`, `sweep.hpp`, `retest.hpp`, per-chip configs, `run.sh`) needs no wires:
 after every settings load `lpt::loopback()` sets `uart_ll_set_loop_back(UART_LL_GET_HW(port), true)`, waits 5 ms
 and flushes (switching RX to the loop can clock in one glitch 0xFF byte). An `interval: 3s` lambda calls
 `lpt::step(id(lp), id(hp))` (or `lpt::sweep(id(lp))`, `lpt::retest(id(lp))`), one step per call; the results are
