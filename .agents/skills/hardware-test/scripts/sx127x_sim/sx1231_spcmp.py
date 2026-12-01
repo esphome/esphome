@@ -11,22 +11,39 @@ R = re.compile(
 S = re.compile(
     r"SPSUM s=(\d+) from=([AB]) radio=([AB]) windows=(\d+) entries=(\d+) ovf=(\d+) longw=(\d+)"
 )
+P6 = re.compile(r"P6RESULT (.*)")
+MUST_BE_ZERO = ("bad_bytes", "bad_rssi", "bad_snr", "extra", "lost", "tx_err")
 
 
 def load(p):
-    d, sums = defaultdict(list), {}
+    d, sums, problems, done = defaultdict(list), {}, [], False
     for line in (
         pathlib.Path(p).read_text(encoding="utf-8", errors="replace").splitlines()
     ):
+        done = done or "P6DONE" in line
+        if m := P6.search(line):
+            for kv in m[1].split():
+                k, _, v = kv.partition("=")
+                if k in MUST_BE_ZERO and any(int(x) for x in v.split("/")):
+                    problems.append(f"{p}: P6RESULT {kv}")
         if m := R.search(line):
             d[(int(m[1]), m[2], m[3])].append((int(m[6]), m[7], m[8], int(m[5])))
         elif m := S.search(line):
             sums[(int(m[1]), m[2], m[3])] = tuple(int(x) for x in m.groups()[3:])
-    return d, sums
+    if not done:
+        problems.append(f"{p}: no P6DONE (truncated run)")
+    if not d or not set(d) <= set(sums):
+        problems.append(f"{p}: SP streams and SPSUM lines do not match")
+    for k, v in sums.items():
+        if v[2] or v[3] or v[1] != len(d.get(k, [])):
+            problems.append(
+                f"{p}: stream {k} overflow, long window or missing SP lines"
+            )
+    return d, sums, problems
 
 
-a, sa = load(sys.argv[1])
-b, sb = load(sys.argv[2])
+a, sa, pa = load(sys.argv[1])
+b, sb, pb = load(sys.argv[2])
 keys = sorted(set(a) | set(b))
 same = diff = repdiff = 0
 win_a = win_b = bytes_cmp = 0
@@ -57,23 +74,21 @@ print(
 )
 
 
-# Second pass: without the IRQ flag polls (0x27, 0x28 reads), whose number depends on loop timing
+# Second pass: without the IRQ flag polls (0x27, 0x28 reads), whose number depends on loop timing; the repeat counts
+# of everything else are kept, summed where dropping a poll joins two equal entries.
 def strip(entries):
     out = []
     for x in entries:
         if x[0] == 2 and x[1][:2] in ("27", "28"):
             continue
         if out and out[-1][:3] == x[:3]:
+            out[-1] = (*x[:3], out[-1][3] + x[3])
             continue
         out.append(x)
     return out
 
 
-d2 = [
-    k
-    for k in keys
-    if [x[:3] for x in strip(a.get(k, []))] != [x[:3] for x in strip(b.get(k, []))]
-]
+d2 = [k for k in keys if strip(a.get(k, [])) != strip(b.get(k, []))]
 print("without IRQ flag polls: differ=", len(d2), d2[:5])
 fa = {(x[1], x[2]) for v in a.values() for x in v}
 fb = {(x[1], x[2]) for v in b.values() for x in v}
@@ -93,3 +108,7 @@ fifo = [x for v in b.values() for x in v if x[1][:2] == "00" and x[0] > 2]
 print(
     "fifo burst reads b:", len(fifo), "max_len:", max(x[0] for x in fifo) if fifo else 0
 )
+for p in pa + pb:
+    print("FAIL", p)
+print("VERDICT", "FAIL" if pa or pb or d2 else "PASS")
+sys.exit(1 if pa or pb or d2 else 0)
