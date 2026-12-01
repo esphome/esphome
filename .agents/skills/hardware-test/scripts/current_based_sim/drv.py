@@ -91,11 +91,13 @@ async def main():
     for step in sys.argv[3:]:
         name, _, arg = step.partition(":")
         out(f"STEP {step}")
-        if name in ("open", "close"):
-            cli.cover_command(k, position=1.0 if name == "open" else 0.0)
+        if name in ("open", "close", "pos"):
+            cli.cover_command(
+                k, position=float(arg) if name == "pos" else float(name == "open")
+            )
             d = await wait_idle()
             await asyncio.sleep(1.5)
-            show(f"{name} done after {d and round(d, 1)}s:")
+            show(f"{step} done after {d and round(d, 1)}s:")
         elif name in ("openfor", "closefor"):
             cli.cover_command(k, position=1.0 if name == "openfor" else 0.0)
             await asyncio.sleep(float(arg))
@@ -109,11 +111,6 @@ async def main():
             d = await wait_idle()
             await asyncio.sleep(1.5)
             show(f"openrev {arg}s then close, idle after {d and round(d, 1)}s:")
-        elif name == "pos":
-            cli.cover_command(k, position=float(arg))
-            d = await wait_idle()
-            await asyncio.sleep(1.5)
-            show(f"pos {arg} done after {d and round(d, 1)}s:")
         elif name == "num":
             n, _, v = arg.partition("=")
             cli.number_command(keys[n], float(v))
