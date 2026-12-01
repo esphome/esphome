@@ -176,6 +176,10 @@ def validate_tx_action(config: ConfigType) -> ConfigType:
 
 TX_ID_SCHEMA = cv.Schema({cv.Required(CONF_ID): cv.use_id(VBus)})
 
+automation.register_apply_condition(
+    "vbus.can_request", TX_ID_SCHEMA, "can_request_bus()"
+)
+
 
 def validate_send(config: ConfigType) -> ConfigType:
     if (

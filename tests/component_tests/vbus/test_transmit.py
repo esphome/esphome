@@ -65,6 +65,7 @@ def test_transmit_codegen(
     assert "test_bus->set_transmitter(" in code
     assert "test_bus->set_uart_parent(test_uart);" in code
     assert any(define.name == "USE_VBUS_SEND_ACTION" for define in CORE.defines)
+    assert "test_bus->can_request_bus()" in code
     assert "test_bus->request_datagram(" in code
 
 
@@ -75,6 +76,7 @@ def test_rx_only_does_not_generate_transmit(
     code = generate_main(component_config_path("transmit_rx_only.yaml"))
     assert all(define.name != "USE_VBUS_TX" for define in CORE.defines)
     assert "VBusTransmitter" not in code
+    assert "rx_bus->can_request_bus()" in code
 
 
 @pytest.mark.parametrize(
