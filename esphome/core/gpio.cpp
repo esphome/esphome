@@ -1,4 +1,5 @@
 #include "esphome/core/gpio.h"
+#include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -45,6 +46,22 @@ void setup_output_pin(GPIOPin *pin, bool level) {
     return;
   pin->setup();
   pin->digital_write(level);
+}
+
+static void IRAM_ATTR wake_loop_isr(Component *component) { component->enable_loop_soon_any_context(); }
+
+void attach_wake_interrupt(InternalGPIOPin *pin, Component *component, gpio::InterruptType type) {
+  pin->attach_interrupt(&wake_loop_isr, component, type);
+}
+
+bool setup_wake_interrupt(GPIOPin *pin, Component *component, gpio::InterruptType type) {
+  if (pin == nullptr)
+    return false;
+  pin->setup();
+  if (!pin->is_internal())
+    return false;
+  attach_wake_interrupt(static_cast<InternalGPIOPin *>(pin), component, type);
+  return true;
 }
 
 }  // namespace esphome

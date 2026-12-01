@@ -41,4 +41,14 @@ namespace esphome {
 static_assert(InternalGPIOPinContract<InternalGPIOPin>,
               "The platform's internal pin class is missing part of the InternalGPIOPin surface "
               "(esphome/core/gpio_pin.h)");
+
+class Component;
+
+/// Wake \p component's loop() from \p pin's interrupt, through one ISR shared by every caller.
+/// The pin must not be null and must already be set up.
+void attach_wake_interrupt(InternalGPIOPin *pin, Component *component, gpio::InterruptType type);
+
+/// Set up \p pin and attach the wake interrupt when it is a GPIO of the chip itself. Does nothing when pin is
+/// null. Returns whether the interrupt is attached: false for a null pin or an I/O expander pin, which is polled.
+bool setup_wake_interrupt(GPIOPin *pin, Component *component, gpio::InterruptType type);
 }  // namespace esphome

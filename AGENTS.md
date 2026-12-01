@@ -265,6 +265,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         to back, and the pin must not be null. `pulse_reset(pin, {.low_ms = 10, .high_after_ms = 5})` sets up an
         active-low reset pin and drives its whole reset sequence (`.high_before_ms` drives it high first); it is
         null-safe too.
+    *   **Pin interrupt that only wakes `loop()`:** `setup_wake_interrupt(pin, this, gpio::INTERRUPT_FALLING_EDGE)`
+        (`esphome/core/gpio.h`) sets the pin up and attaches one ISR shared by every component; it returns false for
+        a null or expander pin, which is then polled.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **Text into a fixed buffer:** `buf_append_str(buf, size, pos, "literal")` (a literal only) and
