@@ -22,7 +22,7 @@ def test_all_58_number_parameters_codegen(
     assert "USE_VBUS_CS_PLUS_WRITE" in {define.name for define in CORE.defines}
     assert "number_controller, 48)" in code
     assert "number_controller, 385)" in code
-    assert "set_step(0.5f)" in code
+    assert "{1.0f, 30.0f, 0.5f}" in code
     assert code.count("number_controller->register_setting_listener(") == 58
     assert "App.register_component_(vbus_vbussettingnumber" not in code
 
