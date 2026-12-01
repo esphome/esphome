@@ -71,7 +71,7 @@ async def main() -> None:
         try:
             await asyncio.wait_for(ev.wait(), 15)
         except TimeoutError:
-            print("  no STEP echo", flush=True)
+            raise SystemExit(f"no STEP echo for {s}") from None
         await S(0.15)
 
     def F(**kw) -> None:

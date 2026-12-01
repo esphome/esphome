@@ -106,7 +106,7 @@ static void ch_report() {
                                   {5, E_FSPD},  {6, E_FPRE},  {7, E_MON},   {8, E_MON},   {9, E_MOFF},
                                   {10, E_MOFF}, {11, E_MST},  {12, E_BON},  {13, E_BOFF}, {14, E_BST},
                                   {15, E_COPD}, {16, E_CCLD}, {17, E_COPG}, {18, E_CCLG}, {19, E_CIDL}};
-  char buf[200];
+  char buf[20 * 22 + 1];  // 20 full-width "%u/%u " pairs
   size_t n = 0;
   int bad = 0;
   for (auto &m : MAP) {
