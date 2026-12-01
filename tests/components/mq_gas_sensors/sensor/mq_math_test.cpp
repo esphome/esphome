@@ -215,11 +215,27 @@ TEST(MqMath, SourceTrackerKeepsIntervalsOfDays) {
   for (uint32_t i = 0; i < 4; i++)
     tracker.record(20.0f, 1000 + i * week_ms);
   EXPECT_EQ(week_ms, tracker.gap_ms);
-  EXPECT_EQ(3 * week_ms, tracker.max_age());
+  // Three weeks exceed the cap.
+  EXPECT_EQ(SourceTracker::MAX_DERIVED_MS, tracker.max_age());
 
-  // Three periods beyond the 32-bit clock saturate short of `never`.
+  // A long cadence is capped well below the 32-bit clock, so the expiry cannot
+  // fall into one millisecond that polling misses.
   tracker.gap_ms = 20u * 24 * 60 * 60 * 1000;
-  EXPECT_EQ(UINT32_MAX - 1, tracker.max_age());
+  EXPECT_EQ(SourceTracker::MAX_DERIVED_MS, tracker.max_age());
+  EXPECT_LT(SourceTracker::MAX_DERIVED_MS, UINT32_MAX / 2);
+}
+
+TEST(MqMath, SourceTrackerCappedAgeExpiresAndStaysStale) {
+  SourceTracker tracker;
+  tracker.gap_ms = 20u * 24 * 60 * 60 * 1000;
+  tracker.record(20.0f, 1000);
+  const uint32_t limit = SourceTracker::MAX_DERIVED_MS;
+  EXPECT_TRUE(tracker.fresh(1000 + limit));
+  // A source that stopped is stale from the cap on, for a window that a poll of
+  // any realistic period cannot step over.
+  EXPECT_FALSE(tracker.fresh(1000 + limit + 1));
+  EXPECT_FALSE(tracker.fresh(1000 + limit + 24u * 60 * 60 * 1000));
+  EXPECT_FALSE(tracker.fresh(1000 + UINT32_MAX / 2));
 }
 
 TEST(MqMath, SourceTrackerFollowsAConfiguredTimeout) {

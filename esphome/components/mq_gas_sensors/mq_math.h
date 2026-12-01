@@ -203,6 +203,10 @@ struct SourceTracker {
   /// Allowed age before the first gap is known: bounded, so a source that
   /// published once and died is still caught.
   static constexpr uint32_t UNLEARNED_MS = 30 * 60 * 1000;
+  /// Longest age derived from the cadence. Well under half of the 32-bit clock
+  /// (49.7 days), so a stopped source is seen as stale for most of a cycle and
+  /// polling cannot step over the expiry before the timestamp looks recent again.
+  static constexpr uint32_t MAX_DERIVED_MS = 14u * 24 * 60 * 60 * 1000;
   /// A gap this many times the estimate is an outage, not the cadence.
   static constexpr uint32_t OUTAGE_FACTOR = 3;
   /// Weight of the estimate in the moving average: (WEIGHT - 1) parts old, 1 part new.
@@ -239,16 +243,16 @@ struct SourceTracker {
   }
 
   /// Longest age the last state may have: the configured one, or else three
-  /// publication periods, never below `STALE_MS`, and a bounded window until the
+  /// publication periods, never below `STALE_MS` or above `MAX_DERIVED_MS`, and a bounded window until the
   /// first gap is known. `UINT32_MAX` never expires.
   uint32_t max_age() const {
     if (this->timeout_ms != 0)
       return this->timeout_ms;
     if (this->gap_ms == 0)
       return UNLEARNED_MS;
-    // A derived age stays finite: `UINT32_MAX` is reserved for `never`.
+    // A derived age stays bounded (see `MAX_DERIVED_MS`); `UINT32_MAX` is reserved for `never`.
     const uint64_t periods = static_cast<uint64_t>(this->gap_ms) * OUTAGE_FACTOR;
-    return static_cast<uint32_t>(std::min<uint64_t>(std::max<uint64_t>(periods, STALE_MS), UINT32_MAX - 1));
+    return static_cast<uint32_t>(std::min<uint64_t>(std::max<uint64_t>(periods, STALE_MS), MAX_DERIVED_MS));
   }
 
   /// The source delivered a finite state recently enough, judged at `now_ms`.
