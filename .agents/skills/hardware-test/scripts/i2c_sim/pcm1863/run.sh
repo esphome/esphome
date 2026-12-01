@@ -11,6 +11,8 @@ $PY "$S/serial_capture.py" "$PORT" 300 "serial-$N.txt" --reset --baud 460800 > "
 CAP=$!
 sleep 8
 IP=$("$S/resolve.sh" "$N" 40) || { kill $CAP; exit 1; }
-PYTHONPATH=$S timeout 280 $PY "$D/pcmdrive.py" "$IP" "drive-$N.txt" > "drive-$N.log" 2>&1; echo "drive exit $?"
-sleep 2; kill $CAP 2>/dev/null
+rm -f "drive-$N.txt"
+PYTHONPATH=$S timeout 280 $PY "$D/pcmdrive.py" "$IP" "drive-$N.txt" > "drive-$N.log" 2>&1; RC=$?; echo "drive exit $RC"
+sleep 2; kill $CAP 2>/dev/null; wait $CAP 2>/dev/null
+[ $RC = 0 ] || { tail -5 "drive-$N.log"; exit $RC; }
 echo "$N crash=$(grep -a -c -E 'Guru|abort\(\)|Backtrace' "serial-$N.txt") lines=$(wc -l < "drive-$N.txt")"
