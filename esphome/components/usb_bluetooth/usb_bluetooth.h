@@ -18,7 +18,8 @@ namespace esphome::usb_bluetooth {
 ///
 /// HCI commands are class requests on endpoint 0 and events arrive on the interrupt IN endpoint
 /// of the controller interface (class E0, subclass 01, protocol 01). On connect the controller is
-/// reset, a configured VendorSetup runs, and the version, address and name are read and logged.
+/// reset, a configured VendorSetup runs, and the version, address and name are read and logged, as
+/// are the dongle's USB IDs and names; dump_config() shows them again.
 class USBBluetooth final : public usb_host::USBClient, public HciCommandSender {
  public:
   using usb_host::USBClient::USBClient;
@@ -98,6 +99,8 @@ class USBBluetooth final : public usb_host::USBClient, public HciCommandSender {
   std::atomic<uint16_t> pending_opcode_{0};
   uint16_t evt_mps_{0};
   uint16_t manufacturer_{0};
+  uint16_t hci_revision_{0};
+  uint16_t lmp_subversion_{0};
   uint8_t address_[6]{};
   uint8_t hci_version_{0};
   uint8_t intf_{0xFF};

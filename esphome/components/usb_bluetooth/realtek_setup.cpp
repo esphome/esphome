@@ -17,6 +17,7 @@ static constexpr size_t FRAGMENT_SIZE = 252;
 
 VendorSetup::Result RealtekSetup::start(HciCommandSender &sender, const HciVersion &version) {
   this->image_ = nullptr;
+  this->rom_version_ = -1;
   if (version.manufacturer != HCI_MANUFACTURER_REALTEK) {
     ESP_LOGI(TAG, "Not a Realtek controller (manufacturer %u): firmware not downloaded", version.manufacturer);
     return Result::RESULT_SKIPPED;
@@ -44,6 +45,7 @@ VendorSetup::Result RealtekSetup::on_command_complete(HciCommandSender &sender, 
   }
   if (this->image_ == nullptr) {
     const uint8_t rom_version = params[0];
+    this->rom_version_ = rom_version;
     for (const auto &image : this->images_) {
       if (image.lmp_subversion == this->rom_lmp_subversion_ && image.rom_version == rom_version)
         this->image_ = &image;
@@ -102,6 +104,10 @@ void RealtekSetup::on_version_changed(const HciVersion &version) {
 
 void RealtekSetup::dump_config() {
   ESP_LOGCONFIG(TAG, "  Realtek firmware images: %u", static_cast<unsigned>(this->images_.size()));
+  if (this->rom_version_ >= 0) {
+    ESP_LOGCONFIG(TAG, "  Realtek ROM: LMP subversion 0x%04X, ROM version %d", this->rom_lmp_subversion_,
+                  this->rom_version_);
+  }
 }
 
 }  // namespace esphome::usb_bluetooth

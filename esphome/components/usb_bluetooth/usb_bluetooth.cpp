@@ -363,6 +363,8 @@ void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
       }
       this->hci_version_ = version.hci_version;
       this->manufacturer_ = version.manufacturer;
+      this->hci_revision_ = version.hci_revision;
+      this->lmp_subversion_ = version.lmp_subversion;
       ESP_LOGD(TAG, "HCI revision 0x%04X, LMP subversion 0x%04X", version.hci_revision, version.lmp_subversion);
       if (this->step_ == ProbeStep::PROBE_STEP_READ_VERSION_AFTER_SETUP) {
         this->vendor_setup_->on_version_changed(version);
@@ -372,7 +374,10 @@ void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
         this->handle_vendor_result_(this->vendor_setup_->start(*this, version));
         return;
       } else if (version.manufacturer == HCI_MANUFACTURER_REALTEK) {
-        ESP_LOGW(TAG, "Realtek controller without 'realtek:' firmware: on its ROM it does not work on the air");
+        ESP_LOGW(TAG,
+                 "Realtek controller (HCI revision 0x%04X, LMP subversion 0x%04X) without 'realtek:' firmware: on its "
+                 "ROM it does not work on the air",
+                 version.hci_revision, version.lmp_subversion);
       }
       this->read_address_();
       return;
@@ -445,12 +450,40 @@ void USBBluetooth::finish_probe_(bool ok) {
   }
   // Presence and controller readiness are reported separately.
   this->report_connected_();
+  // Which dongle this is, also when it did not start; readable from here on
+  usb_host::UsbDeviceInfo info;
+  if (this->get_device_info(info)) {
+    ESP_LOGI(TAG, "Dongle %04X:%04X, manufacturer '%s', product '%s'", info.vendor_id, info.product_id,
+             info.manufacturer, info.product);
+  }
 }
 
 void USBBluetooth::dump_config() {
   usb_host::USBClient::dump_config();
+  ESP_LOGCONFIG(TAG, "USB Bluetooth:");
   if (this->vendor_setup_ != nullptr)
     this->vendor_setup_->dump_config();
+  usb_host::UsbDeviceInfo info;
+  if (!this->get_device_info(info)) {
+    ESP_LOGCONFIG(TAG, "  Dongle: none, or still starting");
+    return;
+  }
+  ESP_LOGCONFIG(TAG,
+                "  Dongle: %04X:%04X\n"
+                "  Manufacturer: %s\n"
+                "  Product: %s",
+                info.vendor_id, info.product_id, info.manufacturer, info.product);
+  if (!this->is_controller_ready()) {
+    ESP_LOGCONFIG(TAG, "  Controller: not ready");
+    return;
+  }
+  ESP_LOGCONFIG(TAG,
+                "  Controller: Bluetooth %s, manufacturer %u\n"
+                "  HCI revision: 0x%04X, LMP subversion: 0x%04X\n"
+                "  Address: %02X:%02X:%02X:%02X:%02X:%02X",
+                core_version(this->hci_version_), this->manufacturer_, this->hci_revision_, this->lmp_subversion_,
+                this->address_[0], this->address_[1], this->address_[2], this->address_[3], this->address_[4],
+                this->address_[5]);
 }
 
 }  // namespace esphome::usb_bluetooth

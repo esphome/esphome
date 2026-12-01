@@ -45,6 +45,8 @@ class RealtekSetup final : public VendorSetup {
   uint32_t fragment_count_{0};
   // The LMP subversion of the ROM, to check that the download took
   uint16_t rom_lmp_subversion_{0};
+  // The ROM version of the controller connected last, or -1 when it was not read
+  int16_t rom_version_{-1};
   // The index byte of the fragment sent last
   uint8_t index_{0};
 };
