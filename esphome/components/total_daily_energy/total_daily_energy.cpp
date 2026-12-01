@@ -1,4 +1,7 @@
 #include "total_daily_energy.h"
+
+#include <cmath>
+
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 

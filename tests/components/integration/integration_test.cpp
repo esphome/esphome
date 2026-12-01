@@ -6,6 +6,7 @@
 
 #include "esphome/components/integration/integration_sensor.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::integration::testing {
 
@@ -26,12 +27,15 @@ TEST(IntegrationSensor, NaNGapAddsNothing) {
   source.publish_state(0.0f);
   source.publish_state(NAN);
   wait_ms(100);
+  const uint32_t restart = millis();
   source.publish_state(1.0f);  // without the reset: ~100 ms * (0 + 1) / 2 = ~50
   EXPECT_EQ(integration.state, 0.0f);
 
-  wait_ms(100);
-  source.publish_state(1.0f);  // ~100 ms * (1 + 1) / 2
-  EXPECT_GT(integration.state, 80.0f);
+  wait_ms(20);
+  source.publish_state(1.0f);  // (1 + 1) / 2 over the time since the restart
+  EXPECT_GT(integration.state, 0.0f);
+  // A time base that wasn't restarted would also count the 100 ms gap.
+  EXPECT_LE(integration.state, millis() - restart);
 }
 
 }  // namespace esphome::integration::testing
