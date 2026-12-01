@@ -120,13 +120,6 @@ def test_the_entry_wins_over_the_manifest_and_the_default(
     assert tflite_audio.apply_manifest(configured)["probability_cutoff"] == expected
 
 
-@pytest.mark.parametrize("option", ["task_core", "ring_buffer_duration"])
-def test_one_engine_takes_one_value(option: str) -> None:
-    tflite_audio.check_engine_options([{option: 1}, {}, {option: 1}])
-    with pytest.raises(cv.Invalid, match=option):
-        tflite_audio.check_engine_options([{option: 1}, {}, {option: 0}])
-
-
 def _entry(**changes: object) -> dict:
     source = {"microphone": "mic", "bits_per_sample": 16, "channels": [0]}
     return {

@@ -56,10 +56,6 @@ class AudioEngine final : public Component
   void set_microphone_source(microphone::MicrophoneSource *source) { this->microphone_source_ = source; }
   void set_features_step_size(uint8_t ms) { this->features_step_size_ = ms; }
   void set_task_stack_in_psram(bool in_psram) { this->task_stack_in_psram_ = in_psram; }
-  /// -1 for either core.
-  void set_task_core(int8_t core) { this->task_core_ = core; }
-  /// How much audio is kept for the task while it is busy.
-  void set_ring_buffer_duration(uint16_t ms) { this->ring_buffer_duration_ms_ = ms; }
 
  protected:
   static void inference_task(void *params);
@@ -80,9 +76,7 @@ class AudioEngine final : public Component
   EventGroupHandle_t event_group_{nullptr};
   StaticTask task_;
 
-  uint16_t ring_buffer_duration_ms_{120};
   uint8_t features_step_size_{10};
-  int8_t task_core_{-1};
   bool task_exists_{false};
   bool task_stack_in_psram_{false};
 };

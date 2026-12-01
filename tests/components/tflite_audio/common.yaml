@@ -18,8 +18,6 @@ tflite_audio:
     sliding_window_size: 10
     features_step_size: 20
     stop_after_detection: false
-    task_core: 0
-    ring_buffer_duration: 300ms
     on_detection:
       - logger.log:
           format: "Detected %s"
