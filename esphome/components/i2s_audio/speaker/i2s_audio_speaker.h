@@ -177,7 +177,7 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   void drain_lockstep_(uint32_t extra_frames);
 
   /// @brief Clears TASK_IDLE if audio is waiting or the speaker is paused. Speaker task only; while it returns true,
-  /// do not wait on the source, or is_idle() can miss audio in flight.
+  /// do not wait on the source, or is_played_out() can miss audio in flight.
   /// @return Whether the task is still idle
   bool leave_idle_if_needed_(uint32_t event_group_bits, const audio::RingBufferAudioSource &audio_source);
 
