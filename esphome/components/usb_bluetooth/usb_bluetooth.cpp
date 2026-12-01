@@ -76,12 +76,8 @@ USBBluetooth::FindResult USBBluetooth::find_interface_() {
       this->acl_out_mps_ = USB_EP_DESC_GET_MPS(ep);
     }
   }
-  if (found == 0xFF) {
-    if (this->matched_interface_ != usb_host::NO_INTERFACE) {
-      ESP_LOGW(TAG, "Interface %u matches the filter but is not a Bluetooth controller", this->matched_interface_);
-    }
+  if (found == 0xFF)
     return FindResult::FIND_RESULT_NONE;
-  }
   if (this->evt_ep_ == 0 || this->acl_in_ep_ == 0 || this->acl_out_ep_ == 0 || this->evt_mps_ == 0 ||
       this->evt_mps_ > usb_host::USB_MAX_PACKET_SIZE) {
     ESP_LOGE(TAG, "Bluetooth interface %u lacks usable event or ACL endpoints", found);
@@ -179,11 +175,7 @@ void USBBluetooth::disconnect() {
 }
 
 void USBBluetooth::on_disconnected() {
-  this->generation_.fetch_add(1, std::memory_order_acq_rel);
-  this->cancel_timeout(COMMAND_TIMEOUT_ID);
-  this->pending_opcode_.store(0, std::memory_order_release);
   this->complete_ready_.store(false, std::memory_order_release);
-  this->step_ = ProbeStep::PROBE_STEP_IDLE;
   this->download_ = nullptr;
   memset(this->address_, 0, sizeof(this->address_));
   if (this->intf_ != 0xFF) {

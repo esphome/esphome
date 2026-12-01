@@ -67,8 +67,7 @@ class USBBluetooth final : public usb_host::USBClient {
 
   void on_connected() override;
   void on_disconnected() override;
-  // Closes the device only once no completion is due any more and the interface is released;
-  // until then loop() calls it again.
+  // Closes the device once the interface is released; until then loop() calls it again
   void disconnect() override;
   bool reports_connection_itself() const override { return true; }
 
@@ -80,8 +79,7 @@ class USBBluetooth final : public usb_host::USBClient {
   void try_next_device_();
   // USB task (main loop for the first read). False when no transfer slot was free.
   bool read_event_(uint32_t generation);
-  // Main loop: stop the interface's transfers and release it. False while one is still queued or
-  // running its callback, so nothing may be torn down yet.
+  // Main loop: stop and release the interface; false while a transfer has not completed
   bool release_interface_();
   // Main loop.
   void send_command_(uint16_t opcode, const uint8_t *params, size_t len);
@@ -103,8 +101,7 @@ class USBBluetooth final : public usb_host::USBClient {
   std::atomic<bool> complete_ready_{false};
   // Set by the USB task when the event read stopped and could not be queued again.
   std::atomic<bool> events_stopped_{false};
-  // HCI commands submitted whose control transfer has not completed. The host stack asserts on
-  // closing a device with one pending.
+  // Control transfers not yet completed; the host stack asserts on closing a device with one
   std::atomic<uint8_t> commands_in_flight_{0};
   uint8_t complete_[EVENT_MAX]{};
   size_t complete_len_{0};
