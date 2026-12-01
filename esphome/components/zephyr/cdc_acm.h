@@ -15,7 +15,7 @@ class CdcAcm final {
   /// component that holds setup back with can_proceed() runs the scheduler earlier, and a subscriber registered
   /// after that tick misses the boot-time rate.
   template<typename F> static void add_on_rate_callback(F &&callback) {
-    if (rate_callbacks.size() == 0)
+    if (rate_callbacks.empty())
       start();
     rate_callbacks.add(std::forward<F>(callback));
   }

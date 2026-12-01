@@ -2220,7 +2220,7 @@ template<typename... Ts> class CallbackManager<void(Ts...)> {
   bool empty() const { return this->size_ == 0; }
 
   /// Call all callbacks in this manager.
-  void operator()(Ts... args) { this->call(args...); }
+  void operator()(Ts... args) { this->call(std::forward<Ts>(args)...); }
 
  protected:
   template<typename...> friend class LazyCallbackManager;
@@ -2317,7 +2317,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   bool empty() const { return this->callbacks_ == nullptr; }
 
   /// Call all callbacks in this manager.
-  void operator()(Ts... args) { this->call(args...); }
+  void operator()(Ts... args) { this->call(std::forward<Ts>(args)...); }
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
