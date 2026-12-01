@@ -44,17 +44,7 @@ def post(path):
 
 
 def toggle():
-    try:
-        c = http.client.HTTPConnection(H, 80, timeout=5)
-        c.request(
-            "POST", "/switch/Relay/toggle", body=b"", headers={"Content-Length": "0"}
-        )
-        r = c.getresponse()
-        r.read()
-        c.close()
-        return r.status
-    except Exception as e:  # noqa: BLE001
-        return repr(e)
+    return post("/switch/Relay/toggle")
 
 
 class Stream(threading.Thread):
@@ -101,8 +91,7 @@ class Stream(threading.Thread):
                     if (
                         line.startswith(b"data:")
                         and b"switch" in line
-                        and b"Relay" in line
-                        or (line.startswith(b"data:") and b'"switch-relay"' in line)
+                        and (b"Relay" in line or b"-relay" in line)
                     ):
                         try:
                             j = json.loads(line[5:].strip())
