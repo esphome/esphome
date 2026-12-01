@@ -181,9 +181,15 @@ async def main():
             t = time.monotonic()
             while save_next[0] and time.monotonic() - t < 10:
                 await asyncio.sleep(0.05)
+            if save_next[0]:
+                print(f"SAVE {v} FAILED: no frame in 10 s", flush=True)
+                save_next[0] = None
         elif k in ("fscycle", "fssingle"):
             rounds, _, idxs = v.partition(":")
             idxs = [int(x) for x in idxs.split(",")]
+            if k == "fssingle":
+                # let an earlier stream expire (5 s) so only single requests run
+                await asyncio.sleep(6)
             for rnd in range(int(rounds)):
                 for ix in idxs:
                     t_set = time.monotonic()

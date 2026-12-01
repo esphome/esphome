@@ -19,11 +19,13 @@ for k in $(seq "$CNT"); do
   for _ in $(seq 30); do grep -a -q "FIRST frame" "$D/ota-$N-$k-cam.txt" && break; sleep 1; done
   grep -a -q "FIRST frame" "$D/ota-$N-$k-cam.txt" ||
     { echo "OTA $k: no camera frame before the upload"; kill $CP; exit 1; }
-  R0=$(grep -a -c "rst:" "$LOG")
+  R0=$(grep -a -c "rst:" "$LOG"); S0=$(wc -c < "$LOG")
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$IP" > "$D/ota-$N-$k.log" 2>&1
   rc=$?; [ $rc = 0 ] || FAIL=1
   sleep 30
   R1=$(grep -a -c "rst:" "$LOG")
+  # the board logs after every OTA; a log that did not grow means the capture died and resets=0 is not a result
+  [ "$(wc -c < "$LOG")" -gt "$S0" ] || { echo "OTA $k: $LOG did not grow, is the serial capture running?"; FAIL=1; }
   kill $CP 2> /dev/null; wait $CP 2> /dev/null
   echo "OTA $k rc=$rc result=$(tail -1 "$D/ota-$N-$k.log" | cut -c1-120) resets=$((R1 - R0))" \
     "frames=$(grep -a -o 'STAT frames=[0-9]*' "$D/ota-$N-$k-cam.txt" | tail -1)"

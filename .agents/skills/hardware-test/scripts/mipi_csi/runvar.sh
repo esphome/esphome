@@ -6,7 +6,8 @@ D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 N=${1:?name}; Y=${2:?yaml}; P=${3:?port}; SECS=${4:-30}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; L=$D/$N-boot.log
 TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$P" || exit 1
-$PY "$S/serial_capture.py" "$P" $((SECS + 120)) "$L" --reset > "$D/$N-capture.err" 2>&1 &
+: > "$L"  # a reused NAME must not show the previous boot
+$PY "$S/serial_capture.py" "$P" $((SECS + 400)) "$L" --reset > "$D/$N-capture.err" 2>&1 &
 CAP=$!
 for _ in $(seq 60); do grep -a -q "IP Address" "$L" 2> /dev/null && break; sleep 2; done
 IP=$(grep -a -m1 "IP Address" "$L" | awk '{print $NF}')
