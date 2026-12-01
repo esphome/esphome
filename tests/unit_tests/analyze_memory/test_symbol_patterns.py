@@ -62,6 +62,12 @@ def test_split_patterns() -> None:
         # C patterns still apply to the demangled name when nothing else matches
         ("_Z5setupv", "setup()", "app_framework"),
         ("_ZSt9terminatev", "std::terminate()", "cpp_stdlib"),
+        (
+            "_ZSt11make_sharedISt6vectorIhSaIhEEJEESt10shared_ptrIT_EDpOT0_",
+            "std::shared_ptr<std::vector<unsigned char> > std::make_shared<std::vector<unsigned char> >()",
+            "cpp_stdlib",
+        ),
+        ("_ZN12_GLOBAL__N_13fooEv", "(anonymous namespace)::foo()", "cpp_anonymous"),
         # ESPHome's wrappers of libstdc++ throw helpers are C symbols
         (
             "__wrap__ZSt19__throw_logic_errorPKc",

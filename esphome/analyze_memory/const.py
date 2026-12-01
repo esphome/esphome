@@ -1134,8 +1134,10 @@ DEMANGLED_PATTERNS = {
         "ble_l2cap",
         "ble_sm",
     ],
-    "crypto": ["mbedtls", "crypto", "sha", "aes", "rsa", "ecc", "tls", "ssl"],
+    "cpp_anonymous": ["(anonymous namespace)"],
+    # Before crypto: "sha" and friends match inside names such as std::make_shared
     "cpp_stdlib": ["std::", "__gnu_cxx::", "__cxxabiv"],
+    "crypto": ["mbedtls", "crypto", "sha", "aes", "rsa", "ecc", "tls", "ssl"],
     "static_init": ["__static_initialization"],
     "rtti": ["__type_info", "__class_type_info"],
     "web_server_lib": ["AsyncWebServer", "AsyncWebHandler", "WebServer"],
