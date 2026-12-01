@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "esphome/components/host/preferences.h"
+#include "esphome/components/logger/logger.h"
 #include "esphome/components/media_player/media_player.h"
 #include "esphome/components/media_source/media_source.h"
 #include "esphome/core/application.h"
@@ -133,14 +134,16 @@ TEST_F(SpeakerSourceStop, StopReachesASourceThatHasNotStartedYet) {
 
 TEST_F(SpeakerSourceStop, StopOfAStartingSourceThatGoesIdleLater) {
   this->play("http://a");
-  // An error before PLAYING keeps the source pending; the player only acts on PLAYING and IDLE
+  // An error before PLAYING advances the playlist past the source but keeps it pending, so the stop still reaches it
   this->report(MediaSourceState::ERROR);
+  EXPECT_EQ(this->playlist_advances(), 1);
 
   this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
   EXPECT_EQ(this->source_.commands, std::vector<MediaSourceCommand>{MediaSourceCommand::STOP});
 
+  // Neither the stop nor the IDLE it causes advances the playlist again
   this->report(MediaSourceState::IDLE);
-  EXPECT_EQ(this->playlist_advances(), 0);
+  EXPECT_EQ(this->playlist_advances(), 1);
   EXPECT_EQ(this->source_.played, std::vector<std::string>{"http://a"});
   EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_IDLE);
 }
@@ -179,6 +182,22 @@ TEST_F(SpeakerSourceStop, StopOfASourceWithItsOwnPlaylistEndsPlayback) {
   EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_IDLE);
 }
 
+TEST_F(SpeakerSourceStop, AnErrorBeforePlayingDoesNotHoldBackLaterItems) {
+  this->source_.idle_on_stop = true;
+  this->enqueue("http://a");
+  ASSERT_EQ(this->source_.played, std::vector<std::string>{"http://a"});
+
+  // The source cannot open the first item and fails before it reports PLAYING
+  this->report(MediaSourceState::ERROR);
+  EXPECT_EQ(this->playlist_advances(), 1);
+
+  // An item enqueued after the failure plays instead of waiting behind it
+  this->enqueue("http://b");
+  EXPECT_EQ(this->source_.played, (std::vector<std::string>{"http://a", "http://b"}));
+  EXPECT_EQ(this->source_.commands, std::vector<MediaSourceCommand>{MediaSourceCommand::STOP});
+  EXPECT_EQ(this->playlist_advances(), 1);
+}
+
 TEST_F(SpeakerSourceStop, NaturalEndAdvancesThePlaylist) {
   this->play("http://a");
   this->report(MediaSourceState::PLAYING);
@@ -188,6 +207,36 @@ TEST_F(SpeakerSourceStop, NaturalEndAdvancesThePlaylist) {
   EXPECT_EQ(this->playlist_advances(), 1);
   EXPECT_EQ(this->source_.played, (std::vector<std::string>{"http://a", "http://b"}));
   EXPECT_TRUE(this->source_.commands.empty());
+}
+
+TEST_F(SpeakerSourceStop, SourceErrorIsLoggedOnce) {
+  for (bool started : {true, false}) {
+    SCOPED_TRACE(started ? "error after PLAYING" : "error before PLAYING");
+    this->play("http://a");
+    if (started)
+      this->report(MediaSourceState::PLAYING);
+
+    const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+    logger::global_logger->set_baud_rate(115200);
+    ::testing::internal::CaptureStdout();
+    this->report(MediaSourceState::ERROR);
+    // The source stays in ERROR until the next play or stop, across many loop passes
+    for (int i = 0; i < 10; i++)
+      this->run_loop();
+    const std::string log = ::testing::internal::GetCapturedStdout();
+    logger::global_logger->set_baud_rate(baud_rate);
+
+    size_t count = 0;
+    for (size_t pos = log.find("Media source error"); pos != std::string::npos;
+         pos = log.find("Media source error", pos + 1))
+      count++;
+    EXPECT_EQ(count, 1u) << log;
+    EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_IDLE);
+
+    // Leave the source idle for the next case
+    this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+    this->report(MediaSourceState::IDLE);
+  }
 }
 
 }  // namespace esphome::speaker_source::testing

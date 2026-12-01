@@ -179,6 +179,16 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
         ps.pending_source = nullptr;
       }
     }
+  } else if (state == media_source::MediaSourceState::ERROR) {
+    // Logged here, on the transition, because the source stays in ERROR until the next play or stop
+    ESP_LOGE(TAG, "%s source error",
+             pipeline == ANNOUNCEMENT_PIPELINE ? LOG_STR_LITERAL("Announcement") : LOG_STR_LITERAL("Media"));
+    // A source that fails before reaching PLAYING never becomes the active source, so its IDLE never advances the
+    // playlist and every item enqueued after it would wait behind it. Advance past it now, unless it is being stopped.
+    // It stays pending so a stop still reaches it; its later IDLE advances nothing because it was never active.
+    if (ps.pending_source == source && ps.active_source != source && ps.stopping_source != source) {
+      this->queue_command_(MediaPlayerControlCommand::PLAYLIST_ADVANCE, pipeline);
+    }
   }
 }
 
@@ -194,8 +204,14 @@ size_t SpeakerSourceMediaPlayer::handle_media_output_(uint8_t pipeline, media_so
   if (ps.active_source == source) {
     // This source is active - play the audio
     if (ps.speaker->get_audio_stream_info() != stream_info) {
-      // Setup the speaker to play this stream
-      ps.speaker->set_audio_stream_info(stream_info);
+      if (ps.speaker->is_stopped()) {
+        // Setup the speaker to play this stream
+        ps.speaker->set_audio_stream_info(stream_info);
+      } else {
+        // A running speaker drops the audio already written when its format changes, so play that out first
+        // and reopen the speaker in the new format once it stops
+        ps.speaker->finish();
+      }
       vTaskDelay(pdMS_TO_TICKS(timeout_ms));
       return 0;
     }
@@ -231,8 +247,6 @@ media_player::MediaPlayerState SpeakerSourceMediaPlayer::get_source_state_(
       case media_source::MediaSourceState::PAUSED:
         return media_player::MEDIA_PLAYER_STATE_PAUSED;
       case media_source::MediaSourceState::ERROR:
-        ESP_LOGE(TAG, "Media source error");
-        return media_player::MEDIA_PLAYER_STATE_IDLE;
       case media_source::MediaSourceState::IDLE:
       default:
         return media_player::MEDIA_PLAYER_STATE_IDLE;
@@ -274,7 +288,6 @@ void SpeakerSourceMediaPlayer::loop() {
           this->state = media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
           break;
         case media_source::MediaSourceState::ERROR:
-          ESP_LOGE(TAG, "Announcement source error");
           // Fall through to media pipeline state
           this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
           break;
