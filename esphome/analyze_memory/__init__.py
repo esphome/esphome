@@ -38,9 +38,6 @@ _CPP_RUNTIME_PATTERNS = frozenset(["vtable", "typeinfo", "thunk"])
 # libc printf/scanf family base names (used to detect variants like _printf_r, vfprintf, etc.)
 _LIBC_PRINTF_SCANF_FAMILY = frozenset(["printf", "fprintf", "sprintf", "scanf"])
 
-# Regex pattern for parsing readelf section headers
-# Format: [ #] name type addr off size
-
 # Regex for extracting call targets from objdump disassembly
 # Matches direct call instructions across architectures:
 #   Xtensa: call0/call4/call8/call12/callx0/callx4/callx8/callx12 <addr> <symbol>
