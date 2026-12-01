@@ -2,6 +2,10 @@ from dataclasses import dataclass
 
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components.ble_device_base.server_automation import (
+    register_server_apply_action,
+)
+from esphome.components.const import CONF_ACCEPT, CONF_ON_NUMERIC_COMPARISON_REQUEST
 from esphome.components.nrf52.framework import (
     bluetooth_west_projects,
     include_west_project,
@@ -9,7 +13,7 @@ from esphome.components.nrf52.framework import (
 from esphome.components.zephyr import zephyr_add_prj_conf
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, Framework
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 from esphome.types import ConfigType
 
 # BLE LE Data Length Extension maximum LL PDU payload (BLE spec)
@@ -24,10 +28,7 @@ class _BLEServerData:
     mtu_emitted: bool = False
 
 
-def _get_data() -> _BLEServerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _BLEServerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, _BLEServerData)
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
@@ -54,8 +55,6 @@ def request_ble_l2cap_mtu(l2cap_mtu: int) -> None:
 zephyr_ble_server_ns = cg.esphome_ns.namespace("zephyr_ble_server")
 BLEServer = zephyr_ble_server_ns.class_("BLEServer", cg.Component)
 
-CONF_ON_NUMERIC_COMPARISON_REQUEST = "on_numeric_comparison_request"
-CONF_ACCEPT = "accept"
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -109,8 +108,9 @@ BLE_NUMERIC_COMPARISON_REPLY_ACTION_SCHEMA = cv.Schema(
 )
 
 
-automation.register_apply_action(
+register_server_apply_action(
     "ble_server.numeric_comparison_reply",
+    lambda: CORE.using_zephyr,
     BLE_NUMERIC_COMPARISON_REPLY_ACTION_SCHEMA,
     automation.ApplyField(CONF_ACCEPT, "numeric_comparison_reply", cg.bool_),
 )

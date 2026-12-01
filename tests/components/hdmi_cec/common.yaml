@@ -2,6 +2,8 @@ hdmi_cec:
   id: cec
   pin: ${cec_pin}  # HDMI pin 13, with HDMI pin 17 as ground
   address: 0x5
+  physical_address: 0x4000
+  osd_name: ESPHome
   promiscuous_mode: true
   on_message:
     - opcode: 0x8F  # Give Device Power Status
@@ -9,10 +11,23 @@ hdmi_cec:
         - hdmi_cec.send:
             destination: !lambda return source;
             data: [0x90, 0x01]  # Report Power Status: standby
+        - hdmi_cec.send:
+            destination: 0x0
+            data: !lambda return {0x90, 0x01};
+        - hdmi_cec.send:
+            destination: 0x0
+            data: []  # a poll
     - opcode: 0x8C  # Give Device Vendor ID
       then:
         - lambda: |-
             id(cec).send(0xf, {0x87, 0x00, 0x09, 0xb0});
+    - opcode: 0x9F  # Get CEC Version, asked of a playback device we send for (frames to it are not acknowledged)
+      destination: 0x4
+      then:
+        - hdmi_cec.send_as:
+            source: 0x4
+            destination: !lambda return source;
+            data: [0x9E, 0x05]  # CEC Version 1.4
     - data: [0x44, 0x41]  # User Control Pressed: Volume Up
       then:
         - logger.log: "HDMI-CEC Volume Up"

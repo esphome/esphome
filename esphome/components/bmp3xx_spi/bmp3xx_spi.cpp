@@ -21,34 +21,22 @@ void BMP3XXSPIComponent::setup() {
 }
 
 bool BMP3XXSPIComponent::read_byte(uint8_t a_register, uint8_t *data) {
-  this->enable();
-  this->transfer_byte(set_bit(a_register, 7));
-  *data = this->transfer_byte(0);
-  this->disable();
+  *data = this->read_register(set_bit(a_register, 7));
   return true;
 }
 
 bool BMP3XXSPIComponent::write_byte(uint8_t a_register, uint8_t data) {
-  this->enable();
-  this->transfer_byte(clear_bit(a_register, 7));
-  this->transfer_byte(data);
-  this->disable();
+  this->write_register(clear_bit(a_register, 7), data);
   return true;
 }
 
 bool BMP3XXSPIComponent::read_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->enable();
-  this->transfer_byte(set_bit(a_register, 7));
-  this->read_array(data, len);
-  this->disable();
+  this->read_registers(set_bit(a_register, 7), data, len);
   return true;
 }
 
 bool BMP3XXSPIComponent::write_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->enable();
-  this->transfer_byte(clear_bit(a_register, 7));
-  this->transfer_array(data, len);
-  this->disable();
+  this->write_registers(clear_bit(a_register, 7), data, len);
   return true;
 }
 
