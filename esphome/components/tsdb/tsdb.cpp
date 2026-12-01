@@ -518,9 +518,13 @@ bool TsdbComponent::open_database_() {
   // new reading.
   bool schema_changed = false;
   if (this->db_ != nullptr) {
-    schema_changed = !this->schema_matches_();
+    bool metadata_unreadable = false;
+    schema_changed = !this->schema_matches_(&metadata_unreadable);
     if (schema_changed)
       this->close_database_();
+    // A damaged .enc says nothing about the encoding, so it never allows a recreate.
+    if (metadata_unreadable)
+      return false;
   } else {
     // Only the file's own header may tell a column-count change from another failure.
     const uint32_t stored = read_stored_columns(path);
@@ -533,7 +537,9 @@ bool TsdbComponent::open_database_() {
   if (schema_changed && this->recreate_on_schema_change_) {
     ESP_LOGW(TAG, "%s: the column set changed - recreating the history", this->file_.c_str());
     if (remove(path) != 0 && errno != ENOENT) {
-      ESP_LOGW(TAG, "%s: could not be deleted", path);
+      // Dropping the metadata of a history that is still there would adopt the new encoding.
+      ESP_LOGE(TAG, "%s: could not be deleted - keeping the history", path);
+      return false;
     }
     // The durable header slots would otherwise bring the old schema's history back.
     this->remove_sidecars_();
@@ -542,7 +548,7 @@ bool TsdbComponent::open_database_() {
     remove(encoding);
     this->db_ = tsdb_open(&config);
     // A file that could not be deleted still carries the old columns.
-    if (this->db_ != nullptr && !this->schema_matches_())
+    if (this->db_ != nullptr && !this->schema_matches_(nullptr))
       this->close_database_();
     if (this->db_ != nullptr)
       this->publish_log_("history recreated (the column set changed)");
@@ -604,8 +610,9 @@ bool TsdbComponent::saved_names_match_() const {
 
 // The header keeps the column names but not how a value is stored, so scale_factor and offset
 // are kept in <file>.enc. A change would reread every retained sample under the new encoding.
-// A history without one (written before it existed) adopts the configured values.
-bool TsdbComponent::encoding_matches_() const {
+// Only a missing file (a history written before it existed) adopts the configured values; a
+// file that cannot be read in full is reported through `unreadable` and never adopted.
+bool TsdbComponent::encoding_matches_(bool *unreadable) const {
   const PathBuffer path_buffer = this->format_path_();
   char enc_path[PATH_BUFFER_SIZE + 8];
   snprintf(enc_path, sizeof(enc_path), "%s%s", path_buffer.data(), ENCODING_SUFFIX);
@@ -614,27 +621,46 @@ bool TsdbComponent::encoding_matches_() const {
     wanted.push_back(column.scale);
     wanted.push_back(column.offset);
   }
-  std::vector<double> saved(wanted.size());
+  const size_t bytes = wanted.size() * sizeof(double);
   FILE *file = fopen(enc_path, "rb");
-  const bool have = file != nullptr && fread(saved.data(), sizeof(double), saved.size(), file) == saved.size();
-  if (file != nullptr)
+  if (file != nullptr) {
+    std::vector<double> saved(wanted.size());
+    const bool whole = fread(saved.data(), 1, bytes, file) == bytes && fgetc(file) == EOF && ferror(file) == 0;
     fclose(file);
-  if (have) {
-    if (memcmp(saved.data(), wanted.data(), wanted.size() * sizeof(double)) == 0)
+    if (!whole) {
+      ESP_LOGE(TAG, "%s: %s is damaged - delete it to adopt the configured scale_factor and offset",
+               this->file_.c_str(), enc_path);
+      if (unreadable != nullptr)
+        *unreadable = true;
+      return false;
+    }
+    if (memcmp(saved.data(), wanted.data(), bytes) == 0)
       return true;
     ESP_LOGE(TAG, "%s: scale_factor or offset differs from the history", this->file_.c_str());
     return false;
   }
-  file = fopen(enc_path, "wb");
-  if (file == nullptr || fwrite(wanted.data(), sizeof(double), wanted.size(), file) != wanted.size()) {
-    ESP_LOGW(TAG, "%s: could not record scale_factor and offset", this->file_.c_str());
+  if (errno != ENOENT) {
+    ESP_LOGE(TAG, "%s: %s cannot be opened", this->file_.c_str(), enc_path);
+    if (unreadable != nullptr)
+      *unreadable = true;
+    return false;
   }
+  // Written aside and renamed, so an interruption never leaves a short file behind.
+  char tmp_path[PATH_BUFFER_SIZE + 12];
+  snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", enc_path);
+  file = fopen(tmp_path, "wb");
+  const bool written = file != nullptr && fwrite(wanted.data(), 1, bytes, file) == bytes;
   if (file != nullptr)
     fclose(file);
+  if (!written || rename(tmp_path, enc_path) != 0) {
+    ESP_LOGW(TAG, "%s: could not record scale_factor and offset", this->file_.c_str());
+  }
   return true;
 }
 
-bool TsdbComponent::schema_matches_() const { return this->saved_names_match_() && this->encoding_matches_(); }
+bool TsdbComponent::schema_matches_(bool *unreadable) const {
+  return this->saved_names_match_() && this->encoding_matches_(unreadable);
+}
 
 bool TsdbComponent::read_saved_index_stride_(uint32_t *stride) const {
   const PathBuffer path_buffer = this->format_path_();
