@@ -284,9 +284,9 @@ struct Sx127x : Radio, AirChip {
   uint32_t overruns{0}, overrun_bytes{0};
   uint8_t sdata[1200];
   uint16_t slen{0}, spos{0}, scut{0};
-  bool streaming{false}, ssynced{false}, noise_after{false}, snoise{false};
+  bool streaming{false}, ssynced{false}, noise_after{false};
   uint32_t st0_us{0}, spre_us{0}, sbr{0}, snoise_bytes{0};
-  uint32_t streams{0}, streams_heard{0}, stream_bytes{0}, stream_lost_sync{0};
+  uint32_t streams{0}, streams_heard{0}, stream_bytes{0}, stream_lost_sync{0}, stream_bad_cfg{0};
   uint8_t fifo_max{0};
   uint8_t fifo_thresh() const { return fsk[0x35] & 0x3F; }
 
@@ -363,7 +363,6 @@ struct Sx127x : Radio, AirChip {
     st0_us = now_us();
     streaming = true;
     ssynced = false;
-    snoise = false;
     snoise_bytes = 0;
     streams++;
   }
@@ -373,9 +372,15 @@ struct Sx127x : Radio, AirChip {
     const int32_t el = (int32_t) (t - st0_us - spre_us);
     if (el < 0)
       return;
-    if (spos == 0 && !ssynced && !snoise) {
+    if (spos == 0 && !ssynced) {
       if (!listening() || is_lora_mode()) {
         streaming = false;  // nobody heard the sync word
+        return;
+      }
+      // a long packet needs packet mode with the unlimited length format (fixed, PayloadLength 0)
+      if ((fsk[0x30] & 0x80) || !(fsk[0x31] & 0x40) || (fsk[0x31] & 7) || fsk[0x32]) {
+        streaming = false;
+        stream_bad_cfg++;
         return;
       }
       ssynced = true;
@@ -930,8 +935,10 @@ inline void stream_tick(void *) {
   portEXIT_CRITICAL(&MUX);
 }
 inline void add_streamer(Sx127x *m, int dio1_gpio) {
-  if (NSTREAM >= 8)
+  if (NSTREAM >= 8) {
+    ESP_LOGE(TAG, "too many streamers, %s skipped", m->name);
     return;
+  }
   portENTER_CRITICAL(&MUX);
   m->dio1_gpio = dio1_gpio;
   STREAMERS[NSTREAM] = m;
@@ -954,7 +961,8 @@ inline void stream(Sx127x *m, const uint8_t *d, uint16_t len, uint16_t cut = 0) 
 // A short packet handed to the receiver at once (PayloadReady or RxDone), as the air does at the end of the airtime
 inline void deliver(Radio *r, const uint8_t *d, uint16_t len) {
   portENTER_CRITICAL(&MUX);
-  r->deliver_locked(d, len, false);
+  if (r->listening())  // a radio not in RX hears nothing
+    r->deliver_locked(d, len, false);
   portEXIT_CRITICAL(&MUX);
 }
 

@@ -121,6 +121,7 @@ static const Case CASES[] = {
 };
 static constexpr int NCASES = sizeof(CASES) / sizeof(CASES[0]);
 static constexpr uint32_t SOAK_SECS = 600;
+static constexpr uint32_t AIR_TIMEOUT_MS = 15000;  // a stream that never ends: count it missing and go on
 
 // last delivery
 static uint32_t got_n = 0;
@@ -247,6 +248,7 @@ inline void build_packet(const Case &c) {
 
 inline void case_result(const Case &c) {
   const int r = c.r;
+  c_bad += stray;  // a packet on the wrong radio is a routing bug
   char snr_buf[16];
   if (!c_snr_set)
     snprintf(snr_buf, sizeof(snr_buf), "-");
@@ -285,10 +287,12 @@ inline void tick() {
     if (ci >= NCASES) {
       for (int i = 0; i < NR; i++)
         if (RADIO[i] != nullptr)
-          ESP_LOGI(TAG, "LP MODEL r=%s streams=%u heard=%u bytes=%u overruns=%u lost_sync=%u underflow=%u fifo_max=%u",
-                   RN[i], (unsigned) M[i].streams, (unsigned) M[i].streams_heard, (unsigned) M[i].stream_bytes,
-                   (unsigned) M[i].overruns, (unsigned) M[i].stream_lost_sync, (unsigned) M[i].fifo_under,
-                   (unsigned) M[i].fifo_max);
+          ESP_LOGI(TAG,
+                   "LP MODEL r=%s streams=%u heard=%u bad_cfg=%u bytes=%u overruns=%u lost_sync=%u underflow=%u "
+                   "fifo_max=%u",
+                   RN[i], (unsigned) M[i].streams, (unsigned) M[i].streams_heard, (unsigned) M[i].stream_bad_cfg,
+                   (unsigned) M[i].stream_bytes, (unsigned) M[i].overruns, (unsigned) M[i].stream_lost_sync,
+                   (unsigned) M[i].fifo_under, (unsigned) M[i].fifo_max);
       ESP_LOGI(TAG, "LP ALLDONE");
       done = true;
       return;
@@ -302,6 +306,7 @@ inline void tick() {
       ESP_LOGI(TAG, "LP CFG r=%s set_payload_length(%u) + configure() done, max_packet=%u", RN[c.r], (unsigned) c.len,
                (unsigned) RADIO[c.r]->get_max_packet_size());
     }
+    bool br_bad = false;
     if (c.br != 0) {
       RADIO[c.r]->set_bitrate(c.br);
       RADIO[c.r]->set_deviation(std::max<uint32_t>(5000, c.br / 2));
@@ -310,6 +315,12 @@ inline void tick() {
         RADIO[R_LLAM]->set_bitrate(c.br);
         RADIO[R_LLAM]->configure();
       }
+      portENTER_CRITICAL(&sxair::MUX);
+      const uint32_t got = 32000000u / std::max<uint32_t>(1, (M[c.r].fsk[2] << 8) | M[c.r].fsk[3]);
+      portEXIT_CRITICAL(&sxair::MUX);
+      br_bad = got + c.br / 50 < c.br || got > c.br + c.br / 50;
+      if (br_bad)
+        ESP_LOGE(TAG, "LP BRMISMATCH r=%s want=%u programmed=%u", RN[c.r], (unsigned) c.br, (unsigned) got);
     }
     for (int i = 0; i < NR; i++) {
       ov0[i] = M[i].overruns;
@@ -320,7 +331,8 @@ inline void tick() {
       M[i].noise_after = false;
     }
     M[c.r].noise_after = c.noise;
-    c_ok = c_bad = c_missing = c_extra = c_delivered = 0;
+    c_ok = c_missing = c_extra = c_delivered = 0;
+    c_bad = br_bad ? 1 : 0;
     c_rssi_min = 1000;
     c_rssi_max = -1000;
     c_snr_set = c_snr_nan = false;
@@ -371,14 +383,20 @@ inline void tick() {
         sxair::deliver(&M[pr], pk, plen);
       else
         sxair::stream(&M[pr], pk, plen, c.cut);
+      t_mark = now;
       st = 1;
       return;
     }
     case 1: {  // on air
       portENTER_CRITICAL(&sxair::MUX);
       const bool on_air = M[pr].streaming;
+      const bool timeout = on_air && now - t_mark > AIR_TIMEOUT_MS;
+      if (timeout)
+        M[pr].streaming = false;
       portEXIT_CRITICAL(&sxair::MUX);
-      if (c.kind != SHORT && on_air)
+      if (timeout)
+        ESP_LOGW(TAG, "LP TIMEOUT case=%s k=%u r=%s", c.name, (unsigned) k, RN[pr]);
+      else if (c.kind != SHORT && on_air)
         return;
       t_mark = now;
       st = 2;
