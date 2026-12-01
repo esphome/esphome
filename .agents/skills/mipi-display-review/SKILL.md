@@ -27,6 +27,8 @@ are derived from the native size. Where they apply, `get_sequence()` adds SWRESE
   same screen. Existing model names are not renamed: that breaks user configs.
 - A board model pre-configures the board's fixed pins and needs (`reset_pin`, `cs_pin`, expander pins,
   `requires={"psram"}`), so the user only writes `model:`. An expander pin already implies the expander.
+- Where there are multiple expanders of the same type on a board, the i2c address can be used to select the correct one in a model pin definition.
+  If only one expander instance exists, its ID can be set to `None` which will select the singular instance.
 - Before accepting a new chip model or driver class, check whether an existing model already drives the chip;
   vendor demo timings do not prove a new driver is needed.
 
