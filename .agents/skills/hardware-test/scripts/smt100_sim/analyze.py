@@ -10,6 +10,7 @@ REQ = re.compile(
 PUB = re.compile(r"PUB req (\d+) \+(\d+) ms c=(\S+) p=(\S+) m=(\S+) t=(\S+) v=(\S+)")
 WARN = re.compile(r"SIM WARN (on|off) at \+(\d+) ms")
 TX = re.compile(r"SIM TX for req (\d+) at \+(\d+) ms: '(.*)'")
+NCASES = 22  # must match the length of CASES in smt100sim.hpp
 SMTW = re.compile(r"\[W\]\[smt100[^\]]*\]: (.*)")
 
 reqs: dict[int, dict] = {}
@@ -41,7 +42,7 @@ for line in (
 last = max(reqs) if reqs else 0
 for n in sorted(reqs):
     r = reqs[n]
-    if n > 22:
+    if n > NCASES:
         break
     lp = r.get("loop", ("?", "?", "?"))
     print(
@@ -49,7 +50,7 @@ for n in sorted(reqs):
         + " ; ".join(r["ev"])
     )
 
-soak = [n for n in reqs if n > 22 and n < last]
+soak = [n for n in reqs if n > NCASES and n < last]
 bad = [n for n in soak if [p[1] for p in reqs[n]["pubs"]] != [str(10000 + n)]]
 good = len(soak) - len(bad)
 warns = sum(len(reqs[n]["warn"]) for n in soak)

@@ -19,7 +19,7 @@ static const char *const MODE_NAMES[] = {"good", "none", "late1200", "text",    
                                          "six",  "cut",  "tail",     "noise_idle", "late_next"};
 static constexpr Mode CASES[] = {GOOD, GOOD, NONE, GOOD, LATE, GOOD,       TEXT, GOOD,      FOUR, GOOD, SIX,
                                  GOOD, CUT,  GOOD, TAIL, GOOD, NOISE_IDLE, GOOD, LATE_NEXT, GOOD, GOOD, GOOD};
-static constexpr uint32_t NCASES = sizeof(CASES) / sizeof(CASES[0]);
+static constexpr uint32_t NCASES = sizeof(CASES) / sizeof(CASES[0]);  // analyze.py NCASES must match
 static constexpr uint32_t ANSWER_MS = 400;
 
 struct Pending {
