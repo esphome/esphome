@@ -24,6 +24,8 @@ blocking. Do not ask for drive-by cleanup of pre-existing code the PR did not to
 For error paths that fail without telling the user (early returns, swallowed
 errors, ignored results), the `silent-failure-review` skill has its own checklist.
 
+For `mipi_spi`, `mipi_rgb` or `mipi_dsi` driver PRs, also load the `mipi-display-review` skill.
+
 ## Scope: shared code does not ride a component PR
 
 Check the file list first. A PR titled for one component (`[ld2450] ...`) must
