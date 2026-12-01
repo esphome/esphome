@@ -74,6 +74,7 @@ async def main():
                 return
             await S(0.02)
         mark(f"TIMEOUT waiting for {what}")
+        raise TimeoutError(what)
 
     target = [None]
 

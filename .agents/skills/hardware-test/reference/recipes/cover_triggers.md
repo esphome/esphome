@@ -10,8 +10,9 @@
   Bench button that times 10,000 `publish_state(false)` calls with `arch_get_cpu_cycle_count()`. Each per-board file is
   `substitutions:` (name), the platform block and `packages: common: !include cvcommon.yaml`.
 - `drive.py HOST OUT [prime|bench|reenter]` drives the covers over the API and writes `OUT-events.txt`;
-  `restart.py HOST` presses Restart; `norm.sh CAP` keeps the trigger lines after the first `Restarting device` with
-  timestamps, millis and counters stripped; `bench.py CAP...` prints mean, min, max and spread per cover and pattern.
+  `../api_button.py HOST - press Restart` restarts the board; `norm.sh CAP` keeps the trigger lines after the first
+  `Restarting device` with timestamps, millis and counters stripped; `bench.py CAP...` prints mean, min, max and
+  spread per cover and pattern.
 
 Flow per build: upload, `prime` (A and B closed) and restart, the main drive, restart again (the restore boot),
 `bench`, `reenter`. Compare builds with `diff` of the `norm.sh` output of the serial captures.

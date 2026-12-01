@@ -8,8 +8,8 @@
   oscillation on through a nested call, four `on_speed_set` automations (one sets speed 3 when x is 2 and logs x
   afterwards, one logs x after a delay), internal BenchT and BenchN fans and a Bench button that runs 10,000
   `publish_state()` per fan per round. Per-board files include it as a package, as for the cover kit.
-- `drive.py HOST OUT [prime|bench]`, `restart.py HOST`, `norm.sh CAP` (lines after the first `Restarting device`) and
-  `bench.py CAP...`, as in [`cover_triggers.md`](cover_triggers.md).
+- `drive.py HOST OUT [prime|bench]`, `../api_button.py HOST - press Restart`, `norm.sh CAP` (lines after the first
+  `Restarting device`) and `bench.py CAP...`, as in [`cover_triggers.md`](cover_triggers.md).
 
 Flow per build: upload, `prime` (off, then on at speed 1 forward with oscillation off, then off) and restart, the main
 drive, restart, `bench`. The prime must start with off: if the fan is already on, `on_turn_on` does not fire and the
