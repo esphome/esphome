@@ -253,6 +253,20 @@ def resolve_model_source(entry_config: ConfigType) -> tuple[Path, bytes]:
     raise cv.Invalid(f"Unknown model source type: {source_type}")
 
 
+def resolve_model_manifest(entry_config: ConfigType) -> dict | None:
+    """Return the JSON manifest the model was named by, ``None`` for a model file.
+
+    Only an ``http(s)://`` source can name a manifest.
+    """
+    model_spec = entry_config[CONF_MODEL]
+    if model_spec[CONF_TYPE] != TYPE_HTTP or _is_model_url(model_spec[CONF_URL]):
+        return None
+    # Downloads and checks the manifest, unless this run already did.
+    _http_model_path(model_spec[CONF_URL])
+    manifest_path = _cache_dir(model_spec[CONF_URL]) / "manifest.json"
+    return json.loads(manifest_path.read_bytes())
+
+
 def _read_model_file(model_path: str | Path) -> tuple[Path, bytes]:
     model_path = Path(model_path)
     try:

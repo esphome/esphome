@@ -237,6 +237,30 @@ def test_http_manifest_downloads_referenced_model(tmp_path, monkeypatch):
     assert download.calls[1][0] == "https://example.com/manifests/digit.tflite"
 
 
+def test_resolve_model_manifest_returns_the_manifest(tmp_path, monkeypatch):
+    manifest = {"model": "digit.tflite", "micro": {"sliding_window_size": 5}}
+    download = _fake_download({"manifest.json": json.dumps(manifest).encode()})
+    monkeypatch.setattr("esphome.external_files.download_content", download)
+    monkeypatch.setattr(model_source, "_cache_dir", lambda url: tmp_path)
+    config = model_source.MODEL_SOURCE_SCHEMA(
+        "https://example.com/manifests/digit.json"
+    )
+
+    assert model_source.resolve_model_manifest({CONF_MODEL: config}) == manifest
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {CONF_TYPE: TYPE_HTTP, CONF_URL: "https://example.com/digit.tflite"},
+        {CONF_TYPE: TYPE_LOCAL},
+        {CONF_TYPE: TYPE_GIT},
+    ],
+)
+def test_resolve_model_manifest_without_a_manifest(spec):
+    assert model_source.resolve_model_manifest({CONF_MODEL: spec}) is None
+
+
 def test_local_model_source_round_trip(tmp_path):
     (tmp_path / "model.tflite").write_bytes(b"\x18\x00\x00\x00")
 
