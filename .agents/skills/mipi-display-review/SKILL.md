@@ -12,9 +12,10 @@ e-paper, are not covered here. Testing a panel with a camera is in the `display-
 How the mipi models work (`esphome/components/mipi/__init__.py`): `DriverChip("CHIP", ...)` defines a
 controller with its native size, and `CHIP.extend("BOARD", ...)` defines a board or panel on it. Offsets and pads
 are derived from the native size. `get_sequence()` adds PIXFMT (0x3A), INVON or INVOFF, brightness when set,
-SLPOUT (unless `no_slpout`) and DISPON, with their delays. `mipi_spi` and `mipi_rgb` also get a reset step: SWRESET
-when there is no reset pin and the model does not skip it, then the model's `reset_delay`. `mipi_rgb` and
-`mipi_dsi` also get MADCTL (0x36); `mipi_spi` sends MADCTL itself.
+SLPOUT (unless `no_slpout`) and DISPON, with their delays. `mipi_spi` and a `mipi_rgb` panel with an SPI bus also
+get a reset step: SWRESET when there is no reset pin and the model does not skip it, then the model's
+`reset_delay`. A `mipi_rgb` panel with an SPI bus and `mipi_dsi` also get MADCTL (0x36); `mipi_spi` sends MADCTL
+itself. A `mipi_rgb` panel without an SPI bus has no init sequence.
 
 ## Models and dimensions
 
@@ -42,8 +43,8 @@ when there is no reset pin and the model does not skip it, then the model's `res
   pixel write.
 - Strip redundant vendor commands (a page select already active, TEON on a board that does not use it, repeated
   power-on defaults), keeping the final page-0 select, and retest on the panel after each removal.
-- Question delays copied from vendor code. On `mipi_spi` and `mipi_rgb` use the model's `reset_delay`, not a
-  `delay(120)` at the start; the driver already waits until 120 ms after reset before SLPOUT.
+- Question delays copied from vendor code. On `mipi_spi` and a `mipi_rgb` panel with an SPI bus use the model's
+  `reset_delay`, not a `delay(120)` at the start; the driver already waits until 120 ms after reset before SLPOUT.
 - Init sequences and their delays are built in Python, never as tables or runtime detection in C++. Shared
   sequence code belongs in `mipi`, not `display`. Delays in config keep their time unit.
 - Panel-specific settings stay out of the generic chip model: leave its sequence empty if it is all panel
