@@ -336,6 +336,19 @@ def _tensor_specs(
     return tuple(specs)
 
 
+def read_model_tensor_counts(model_path: str | Path) -> tuple[int, int]:
+    """The number of inputs and outputs of the main subgraph, without reading their tensors.
+
+    This accepts a model whose tensors ``read_model_io()`` refuses, such as per-axis quantization.
+    """
+    buffer = _load(model_path)
+    subgraph = _subgraphs(buffer)[0]
+    return (
+        len(buffer.i32_vector(subgraph, _SUBGRAPH_INPUTS)),
+        len(buffer.i32_vector(subgraph, _SUBGRAPH_OUTPUTS)),
+    )
+
+
 def read_model_io(model_path: str | Path) -> ModelIo:
     """Every input and output tensor a model declares, with its shape as stored.
 

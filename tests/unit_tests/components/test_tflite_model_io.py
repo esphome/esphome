@@ -116,3 +116,22 @@ def test_the_type_names_cover_every_tflite_tensor_type() -> None:
     }
 
     assert expected == TENSOR_TYPE_NAMES
+
+
+def test_the_tensors_are_counted_without_reading_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tensor `read_model_io()` refuses still counts."""
+
+    class _Counted(_Model):
+        def i32_vector(self, table: int, field_id: int) -> list[int]:
+            return [0, 1] if field_id == model_reader._SUBGRAPH_INPUTS else [2]
+
+    monkeypatch.setattr(model_reader, "_load", lambda path: _Counted([10]))
+    monkeypatch.setattr(
+        model_reader,
+        "_tensor_specs",
+        lambda *args: pytest.fail("the tensors must not be read"),
+    )
+
+    assert model_reader.read_model_tensor_counts("model.tflite") == (2, 1)
