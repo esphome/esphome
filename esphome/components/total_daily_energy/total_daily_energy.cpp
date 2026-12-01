@@ -29,8 +29,6 @@ void TotalDailyEnergy::setup() {
   }
   this->publish_state_and_save(initial_value);
 
-  this->last_update_ = App.get_loop_component_start_time();
-
   this->parent_->add_on_state_callback([this](float state) { this->process_new_state_(state); });
 
   // Schedule initial midnight reset if time is already valid, otherwise
@@ -95,7 +93,7 @@ void TotalDailyEnergy::process_new_state_(float state) {
     return;
   }
   const uint32_t now = App.get_loop_component_start_time();
-  // First valid reading after a gap: only restart the time base.
+  // First valid reading since boot or since a gap: only start the time base.
   if (std::isnan(this->last_power_state_)) {
     this->last_power_state_ = state;
     this->last_update_ = now;

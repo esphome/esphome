@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/hal.h"
@@ -37,7 +39,7 @@ class TotalDailyEnergy final : public sensor::Sensor, public Component {
   uint32_t last_update_{0};
   bool restore_;
   float total_energy_{0.0f};
-  float last_power_state_{0.0f};
+  float last_power_state_{NAN};  // NAN: no time base yet
 };
 
 }  // namespace esphome::total_daily_energy

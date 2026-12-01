@@ -18,8 +18,6 @@ void IntegrationSensor::setup() {
     this->result_ = preference_value;
   }
 
-  this->last_update_ = millis();
-
   this->publish_and_save_(this->result_);
   this->source_sensor_->add_on_state_callback([this](float state) { this->process_sensor_value_(state); });
 }
@@ -31,7 +29,7 @@ void IntegrationSensor::process_sensor_value_(float value) {
     return;
   }
   const uint32_t now = millis();
-  // First valid reading after a gap: only restart the time base.
+  // First valid reading since boot or since a gap: only start the time base.
   if (std::isnan(this->last_value_)) {
     this->last_value_ = value;
     this->last_update_ = now;

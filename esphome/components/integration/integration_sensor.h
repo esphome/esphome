@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/automation.h"
@@ -66,9 +68,9 @@ class IntegrationSensor final : public sensor::Sensor, public Component {
   bool restore_;
   ESPPreferenceObject pref_;
 
-  uint32_t last_update_;
+  uint32_t last_update_{0};
   double result_{0.0f};
-  float last_value_{0.0f};
+  float last_value_{NAN};  // NAN: no time base yet
 };
 
 }  // namespace esphome::integration
