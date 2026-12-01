@@ -30,8 +30,6 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from .waveforms import ED047TC1_WHITE_TO_GL16
-
 DEPENDENCIES = ["esp32", "psram", "tps65185"]
 
 CONF_CKV_PIN = "ckv_pin"
@@ -41,9 +39,6 @@ CONF_LE_PIN = "le_pin"
 CONF_MODE_PIN = "mode_pin"
 CONF_SPH_PIN = "sph_pin"
 CONF_STV_PIN = "stv_pin"
-
-# Bytes in one waveform phase: 16 target levels by 16 source levels, 2 bits each
-PHASE_BYTES = 64
 
 epaper_parallel_ns = cg.esphome_ns.namespace("epaper_parallel")
 EPaperParallel = epaper_parallel_ns.class_("EPaperParallel", display.Display)
@@ -196,7 +191,3 @@ async def to_code(config: ConfigType) -> None:
                 var.set_transform(cg.RawExpression(" | ".join(str(b) for b in bits)))
             )
     cg.add(var.set_full_update_every(config[CONF_FULL_UPDATE_EVERY]))
-    waveform = cg.shared_progmem_array(
-        "epaper_parallel_waveform", cg.uint8, list(ED047TC1_WHITE_TO_GL16)
-    )
-    cg.add(var.set_waveform(waveform, len(ED047TC1_WHITE_TO_GL16) // PHASE_BYTES))

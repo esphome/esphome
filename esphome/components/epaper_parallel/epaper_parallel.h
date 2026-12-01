@@ -56,10 +56,6 @@ class EPaperParallel final : public display::Display {
   void set_ckv_high_clocks(uint16_t clocks) { this->ckv_high_clocks_ = clocks; }
   void set_clear_frames(uint8_t frames) { this->clear_frames_ = frames; }
   void set_full_update_every(uint16_t count) { this->full_update_every_ = count; }
-  void set_waveform(const uint8_t *phases, uint8_t count) {
-    this->waveform_ = phases;
-    this->waveform_phases_ = count;
-  }
 
   void setup() override;
   void loop() override;
@@ -118,7 +114,6 @@ class EPaperParallel final : public display::Display {
   uint8_t *frames_[2]{};
   // One render task per core, each building half of the lines
   TaskHandle_t render_tasks_[2]{};
-  const uint8_t *waveform_{nullptr};
   uint32_t pixel_clock_{20000000};
   // What each frame holds: the FrameEncoder::constant() it was rendered with
   uint32_t frame_contents_[2]{};
@@ -149,7 +144,6 @@ class EPaperParallel final : public display::Display {
   uint8_t stv_pin_{0};
   uint8_t clear_frames_{8};
   uint8_t transform_{0};
-  uint8_t waveform_phases_{0};
   uint8_t pass_index_{0};
   uint8_t phase_index_{0};
   uint8_t pass_count_{0};

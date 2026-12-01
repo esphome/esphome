@@ -1,5 +1,6 @@
 #ifdef USE_ESP32_VARIANT_ESP32S3
 #include "epaper_parallel.h"
+#include "waveforms.h"
 
 #include <cstring>
 
@@ -260,7 +261,7 @@ void EPaperParallel::update() {
   if (this->updates_since_full_ >= this->full_update_every_) {
     this->passes_[0] = {nullptr, this->clear_frames_, COMMAND_DARKEN, false};
     this->passes_[1] = {nullptr, this->clear_frames_, COMMAND_LIGHTEN, false};
-    this->passes_[2] = {this->waveform_, this->waveform_phases_, 0, false};
+    this->passes_[2] = {ED047TC1_WHITE_TO_GL16, ED047TC1_WHITE_TO_GL16_PHASES, 0, false};
     this->pass_count_ = 3;
     // The full waveform starts from white, which the clear leaves behind
     this->old_white_ = true;
@@ -268,7 +269,7 @@ void EPaperParallel::update() {
   } else {
     // Changed pixels go to white, then down to their new level, as in a full update
     this->passes_[0] = {nullptr, this->clear_frames_, COMMAND_LIGHTEN, true};
-    this->passes_[1] = {this->waveform_, this->waveform_phases_, 0, true};
+    this->passes_[1] = {ED047TC1_WHITE_TO_GL16, ED047TC1_WHITE_TO_GL16_PHASES, 0, true};
     this->pass_count_ = 2;
     this->old_white_ = false;
   }
