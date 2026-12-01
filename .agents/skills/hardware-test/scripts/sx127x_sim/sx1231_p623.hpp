@@ -1,7 +1,7 @@
 #pragma once
 // SPI record (esphome#23623) (MOSI|MISO per CS window) of setup, configure() and TX/RX on two simulated SX1231,
 // variable length sizes 1..64 then fixed length 1..64 both ways, with on_packet bytes and RSSI checked.
-// Record keys (spcmp.py): s=0 boot/setup, s=1..64 variable, s=100+L configure fixed L, s=200+L fixed TX/RX,
+// Record keys (sx1231_spcmp.py): s=0 boot/setup, s=1..64 variable, s=100+L configure fixed L, s=200+L fixed TX/RX,
 // s=300 configure back to variable, s=301 variable 64 after it.
 #include <cmath>
 #include "sx1231_sprec.hpp"
@@ -104,14 +104,11 @@ inline bool xfer(uint32_t now, int size, int from, int key) {
       step = 2;
       return false;
     case 2: {
-      MA.stop();
-      MB.stop();
       const bool d = got[to] != got0;
       if (!d)
         lost++;
       ESP_LOGI(TAG, "SPX s=%d from=%c delivered=%d", key, from ? 'B' : 'A', d);
-      sp::dump(MA, "A", key, from);
-      sp::dump(MB, "B", key, from);
+      stop_dump(key, from);
       expect_to = -1;
       step = 0;
       t_next = now + 60;
