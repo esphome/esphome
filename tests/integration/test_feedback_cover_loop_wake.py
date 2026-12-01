@@ -38,7 +38,10 @@ async def test_feedback_cover_loop_wake(
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
-    """Test that target position, max_duration and movement sensors still work with the loop idled."""
+    """Test that target position, max_duration and movement sensors still work with the loop idled.
+
+    The movement checks also pass on dev; the loop idle checks on the time cover need disable_loop().
+    """
     lines = LineWaiter()
     max_stopped = lines.expect("Max duration reached")
     async with (
@@ -73,7 +76,7 @@ async def test_feedback_cover_loop_wake(
                 label=f"time cover loop idle={idle}",
             )
 
-        # A parked cover has its loop turned off
+        # A parked cover has its loop turned off (new with this change; fails on dev)
         assert sub.initial_states[loop_idle.key].state is True
 
         # Only loop() stops a time-only cover at its target
