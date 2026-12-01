@@ -318,6 +318,8 @@ class TFLiteMicroHelper : public Component {
   /// True while the main loop is inside the callback. A run started there is
   /// refused, so the callbacks for the current result all read that result.
   std::atomic<bool> dispatching_{false};
+  /// Mirrors is_failed() for other tasks, which must not read the component state the main loop changes.
+  std::atomic<bool> setup_failed_{false};
   /// Set once per re-entry so the nested error log cannot recurse forever.
   mutable std::atomic<bool> reentry_reported_{false};
   /// True from the start of a run until its callback is delivered, so another

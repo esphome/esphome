@@ -99,6 +99,7 @@ void TFLiteMicroHelper::setup() {
         this->release_model_copy_();
     }
     if (reason != nullptr) {
+      this->setup_failed_.store(true, std::memory_order_release);
       this->mark_failed(reason);
       return;
     }
@@ -106,8 +107,10 @@ void TFLiteMicroHelper::setup() {
     return;
   }
   // Usable without a consumer: load here so the model is verified and reported at boot.
-  if (!this->load_model())
+  if (!this->load_model()) {
+    this->setup_failed_.store(true, std::memory_order_release);
     this->mark_failed(LOG_STR("Model load failed"));
+  }
 }
 
 void TFLiteMicroHelper::loop() {
@@ -302,7 +305,7 @@ bool TFLiteMicroHelper::reserve_result_locked_() {
   if (this->result_callback_.empty())
     return true;  // no subscriber, so there is no notification to protect
   // A failed component keeps no loop, so a result from another task would stay reserved for good.
-  if (this->is_failed()) {
+  if (this->setup_failed_.load(std::memory_order_acquire)) {
     ESP_LOGW(TAG, "The component failed during setup, so on_result cannot be delivered");
     return false;
   }
