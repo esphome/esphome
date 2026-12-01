@@ -126,7 +126,7 @@ struct PipelineContext {
   bool is_configured() const { return this->speaker != nullptr; }
 
   /// @brief Whether the speaker has played everything written to it
-  bool speaker_played_out() const { return this->speaker->is_stopped() || this->speaker->is_idle(); }
+  bool speaker_played_out() const { return this->speaker->is_stopped() || this->speaker->is_played_out(); }
 };
 
 struct MediaPlayerControlCommand {

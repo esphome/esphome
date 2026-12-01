@@ -234,7 +234,7 @@ TEST_F(SpeakerSourceStop, NaturalEndKeepsAnIdleSpeakerRunning) {
 
   // The speaker drains to idle instead of stopping, and the next track plays on it
   this->report(MediaSourceState::IDLE);
-  EXPECT_TRUE(this->speaker_.is_idle());
+  EXPECT_TRUE(this->speaker_.is_played_out());
   EXPECT_EQ(this->speaker_.stops, 0);
   EXPECT_EQ(this->playlist_advances(), 1);
   EXPECT_EQ(this->source_.played, (std::vector<std::string>{"http://a", "http://b"}));
@@ -274,7 +274,7 @@ TEST_F(SpeakerSourceAnnouncement, VolumeReturnsWhenTheAnnouncementSpeakerGoesIdl
   EXPECT_FLOAT_EQ(this->ann_speaker_.get_volume(), ANNOUNCEMENT_VOLUME);
 
   this->report_announcement(MediaSourceState::IDLE);
-  ASSERT_TRUE(this->ann_speaker_.is_idle());
+  ASSERT_TRUE(this->ann_speaker_.is_played_out());
   EXPECT_FLOAT_EQ(this->ann_speaker_.get_volume(), media_volume);
 }
 
@@ -283,7 +283,7 @@ TEST_F(SpeakerSourceAnnouncement, IdleMediaSpeakerDoesNotCountAsPlaying) {
   this->report(MediaSourceState::PLAYING);
   this->speaker_.start();
   this->report(MediaSourceState::IDLE);
-  ASSERT_TRUE(this->speaker_.is_idle());
+  ASSERT_TRUE(this->speaker_.is_played_out());
 
   // Nothing is audible, so the announcement uses its own volume
   this->announce("http://ann");
