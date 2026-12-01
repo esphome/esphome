@@ -496,7 +496,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         The `embedded-memory` skill has the full container guidelines.
 
     *   **State Management:** keep code generation state in `CORE.data`, namespaced under the component's
-        `DOMAIN` in a `@dataclass`, never in module-level mutable globals (see the `component-codegen` skill).
+        `DOMAIN` in a `@dataclass` read through `_get_data = core_data_accessor(DOMAIN, MyComponentData)`, never in
+        module-level mutable globals (see the `component-codegen` skill). Write the getter by hand only when first use
+        must do more than create a top-level entry, such as scheduling a job or nesting under another component's key.
 
 *   **Security:** Be mindful of security when making changes to the API, web server, or any other network-related code. Do not hardcode secrets or keys.
 
