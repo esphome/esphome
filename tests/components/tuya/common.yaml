@@ -89,6 +89,13 @@ light:
     gamma_correct: 1
     color_type: RGB
     color_type_lowercase: true
+  - platform: tuya
+    id: tuya_dimmer_gamma
+    name: Tuya Dimmer Gamma
+    dimmer_datapoint: 103
+    min_value: 10
+    max_value: 1000
+    gamma_correct: 2.8
 
 number:
   - platform: tuya

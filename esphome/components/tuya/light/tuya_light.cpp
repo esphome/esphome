@@ -36,9 +36,13 @@ void TuyaLight::setup() {
 
       // Ignore the MCU echoing a value we wrote: our state already accounts for it, and mapping it back
       // through the truncating conversion below could otherwise nudge the brightness down one step.
+      // Echoes arrive in write order, so the writes before this one were echoed already or never sent
+      // (the controller skips a value the MCU already reported), and are dropped with it.
       for (uint8_t i = 0; i < this->dimmer_writes_count_; i++) {
         if (this->dimmer_writes_[i] == datapoint.value_uint) {
-          this->dimmer_writes_[i] = this->dimmer_writes_[--this->dimmer_writes_count_];
+          std::copy(this->dimmer_writes_.begin() + i + 1, this->dimmer_writes_.begin() + this->dimmer_writes_count_,
+                    this->dimmer_writes_.begin());
+          this->dimmer_writes_count_ -= i + 1;
           return;
         }
       }
