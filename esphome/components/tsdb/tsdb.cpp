@@ -12,6 +12,7 @@
 #include <cstring>
 #include <ctime>
 #include <sys/stat.h>
+#include <vector>
 
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
@@ -39,6 +40,8 @@ static constexpr uint32_t DROP_LOG_EVERY = 10;
 static constexpr uint32_t PROBE_LOG_EVERY = 100;
 // The engine keeps its durable header slots beside the database, in two layouts.
 static constexpr const char *const SIDECAR_SUFFIXES[] = {".h0", ".h1", ".d/h0", ".d/h1"};
+// Beside the database: the scale_factor and offset of every column.
+static constexpr const char *const ENCODING_SUFFIX = ".enc";
 // A shutdown gives up on a storage job that does not finish in this time.
 static constexpr uint32_t SHUTDOWN_JOB_TIMEOUT_MS = 30000;
 #ifdef USE_TSDB_DUMP
@@ -444,7 +447,13 @@ HistoryState TsdbComponent::inspect_history_(const char *path, const LogString *
   }
   tsdb_header_t header = {};
   const size_t read = fread(&header, 1, sizeof(header), file);
+  const bool read_failed = ferror(file) != 0;
   fclose(file);
+  if (read_failed) {
+    // fread() also returns 0 on an I/O error: a history that cannot be read is not an empty one.
+    *reason = LOG_STR("read error");
+    return HistoryState::HISTORY_STATE_UNREADABLE;
+  }
   if (read == 0) {
     // An empty file holds no history; the engine recreates it.
     return HistoryState::HISTORY_STATE_MISSING;
@@ -509,7 +518,7 @@ bool TsdbComponent::open_database_() {
   // new reading.
   bool schema_changed = false;
   if (this->db_ != nullptr) {
-    schema_changed = !this->saved_names_match_();
+    schema_changed = !this->schema_matches_();
     if (schema_changed)
       this->close_database_();
   } else {
@@ -528,9 +537,12 @@ bool TsdbComponent::open_database_() {
     }
     // The durable header slots would otherwise bring the old schema's history back.
     this->remove_sidecars_();
+    char encoding[PATH_BUFFER_SIZE + 8];
+    snprintf(encoding, sizeof(encoding), "%s%s", path, ENCODING_SUFFIX);
+    remove(encoding);
     this->db_ = tsdb_open(&config);
     // A file that could not be deleted still carries the old columns.
-    if (this->db_ != nullptr && !this->saved_names_match_())
+    if (this->db_ != nullptr && !this->schema_matches_())
       this->close_database_();
     if (this->db_ != nullptr)
       this->publish_log_("history recreated (the column set changed)");
@@ -589,6 +601,39 @@ bool TsdbComponent::saved_names_match_() const {
   }
   return true;
 }
+
+// The header keeps the column names but not how a value is stored, so scale_factor and offset
+// are kept in <file>.enc. A change would reread every retained sample under the new encoding.
+// A history without one (written before it existed) adopts the configured values.
+bool TsdbComponent::encoding_matches_() const {
+  const PathBuffer path_buffer = this->format_path_();
+  char enc_path[PATH_BUFFER_SIZE + 8];
+  snprintf(enc_path, sizeof(enc_path), "%s%s", path_buffer.data(), ENCODING_SUFFIX);
+  std::vector<double> wanted;
+  for (const auto &column : this->columns_) {
+    wanted.push_back(column.scale);
+    wanted.push_back(column.offset);
+  }
+  std::vector<double> saved(wanted.size());
+  FILE *file = fopen(enc_path, "rb");
+  const bool have = file != nullptr && fread(saved.data(), sizeof(double), saved.size(), file) == saved.size();
+  if (file != nullptr)
+    fclose(file);
+  if (have) {
+    if (memcmp(saved.data(), wanted.data(), wanted.size() * sizeof(double)) == 0)
+      return true;
+    ESP_LOGE(TAG, "%s: scale_factor or offset differs from the history", this->file_.c_str());
+    return false;
+  }
+  file = fopen(enc_path, "wb");
+  if (file == nullptr || fwrite(wanted.data(), sizeof(double), wanted.size(), file) != wanted.size())
+    ESP_LOGW(TAG, "%s: could not record scale_factor and offset", this->file_.c_str());
+  if (file != nullptr)
+    fclose(file);
+  return true;
+}
+
+bool TsdbComponent::schema_matches_() const { return this->saved_names_match_() && this->encoding_matches_(); }
 
 bool TsdbComponent::read_saved_index_stride_(uint32_t *stride) const {
   const PathBuffer path_buffer = this->format_path_();

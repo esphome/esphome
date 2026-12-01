@@ -16,6 +16,7 @@ from esphome.const import (
     UNIT_BYTES,
 )
 from esphome.core import CORE
+from esphome.core.entity_helpers import UNRESOLVED_PROPERTY, resolve_inherited_property
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -99,12 +100,19 @@ def _inherit_source_metadata(
         # Looked up by ID, so a sensor nested in a platform (a DHT's humidity) is found.
         path = full.get_path_for_id(by_name[column[CONF_COLUMN]][CONF_SENSOR])
         source = full.get_config_for_path(path[:-1])
+        source_id = by_name[column[CONF_COLUMN]][CONF_SENSOR]
         for key in _AGGREGATES:
             aggregate = column.get(key)
             if aggregate is None:
                 continue
             for metadata in _METADATA:
-                if metadata not in aggregate and (value := source.get(metadata)):
+                if metadata in aggregate:
+                    continue
+                # Follows a copy of a copy, so it does not depend on validation order.
+                value = resolve_inherited_property(source_id, metadata)
+                if value is UNRESOLVED_PROPERTY:
+                    value = source.get(metadata)
+                if value:
                     aggregate[metadata] = value
 
 
