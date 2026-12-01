@@ -140,6 +140,7 @@ class Sse(threading.Thread):
         self.events: list[tuple[str, str]] = []
         self.stop = False
         self.raw = b""
+        self.error = ""
 
     def run(self) -> None:
         try:
@@ -158,7 +159,7 @@ class Sse(threading.Thread):
                 self.raw += chunk
             sk.close()
         except Exception as e:  # noqa: BLE001
-            self.raw += f"\nSSE-ERROR {e!r}\n".encode()
+            self.error = repr(e)
 
     def body(self) -> bytes:
         head, _, rest = self.raw.partition(b"\r\n\r\n")
@@ -459,14 +460,19 @@ def main() -> int:
         time.sleep(1)
         sse.stop = True
         sse.join(5)
+        if sse.error or not (events := sse.parse()):
+            print(f"SSE capture failed: {sse.error or 'no events'}")
+            return 1
         with pathlib.Path(a.sse_out).open("w", encoding="utf-8") as f:
-            for ev, data in sse.parse():
+            for ev, data in events:
                 if ev == "log":
                     f.write("log " + mask_log(data) + "\n")
                 elif ev == "state":
                     f.write("state " + data + "\n")
                 elif ev == "ping":
-                    f.write("ping " + re.sub(r"\d+", "N", data) + "\n")
+                    f.write(
+                        "ping " + re.sub(r'"uptime":\d+', '"uptime":N', data) + "\n"
+                    )
                 else:
                     f.write(f"{ev} {data}\n")
 
@@ -476,6 +482,9 @@ def main() -> int:
     time.sleep(8)
     s2.stop = True
     s2.join(5)
+    if s2.error:
+        print(f"SSE listing failed: {s2.error}")
+        return 1
     listing = sorted(
         {
             json.loads(d).get("id", "?")

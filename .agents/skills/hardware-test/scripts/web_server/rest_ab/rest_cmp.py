@@ -49,6 +49,7 @@ def main() -> int:
     ra, rb = load(a, na), load(b, nb)
     if len(ra) != len(rb):
         print(f"row count differs: {len(ra)} vs {len(rb)}")
+        return 2
     stats: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
     diffs = []
     for x, y in zip(ra, rb, strict=False):
