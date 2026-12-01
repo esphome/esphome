@@ -261,6 +261,39 @@ def test_resolve_model_manifest_without_a_manifest(spec):
     assert model_source.resolve_model_manifest({CONF_MODEL: spec}) is None
 
 
+def test_filesystem_source_builds_from_the_local_copy(tmp_path):
+    (tmp_path / "model.tflite").write_bytes(b"MODEL")
+    config = {
+        CONF_MODEL: model_source.MODEL_SOURCE_SCHEMA(
+            {
+                "type": "filesystem",
+                "path": "/sdcard/models/digit.tflite",
+                "file": "model.tflite",
+            }
+        )
+    }
+
+    assert model_source.resolve_model_source(config)[1] == b"MODEL"
+    assert model_source.device_model_path(config) == "/sdcard/models/digit.tflite"
+
+
+@pytest.mark.parametrize("path", ["models/digit.tflite", "/sdcard/models/"])
+def test_filesystem_source_needs_the_path_of_a_file(tmp_path, path):
+    (tmp_path / "model.tflite").write_bytes(b"MODEL")
+
+    with pytest.raises(cv.Invalid, match="absolute path of a file"):
+        model_source.MODEL_SOURCE_SCHEMA(
+            {"type": "filesystem", "path": path, "file": "model.tflite"}
+        )
+
+
+def test_a_model_in_the_firmware_has_no_device_path(tmp_path):
+    (tmp_path / "model.tflite").write_bytes(b"MODEL")
+    config = {CONF_MODEL: model_source.MODEL_SOURCE_SCHEMA("model.tflite")}
+
+    assert model_source.device_model_path(config) is None
+
+
 def test_local_model_source_round_trip(tmp_path):
     (tmp_path / "model.tflite").write_bytes(b"\x18\x00\x00\x00")
 

@@ -2,7 +2,7 @@
 
 Handles local file, git shorthand (github://, gitlab://, codeberg://), and
 http(s):// URL model sources, including external-file caching and JSON
-manifest downloads.
+manifest downloads, and files the device reads from a mounted filesystem.
 """
 
 from dataclasses import dataclass, field
@@ -37,6 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 _DOMAIN = "tflite_model_source"
 
 TYPE_HTTP = "http"
+TYPE_FILESYSTEM = "filesystem"
 
 # Local file paths, git shorthands and http(s):// URLs that point at a model
 # file share this suffix; every other remote source is a JSON manifest.
@@ -216,11 +217,32 @@ HTTP_SCHEMA = cv.All({cv.Required(CONF_URL): cv.url}, _process_http_source)
 LOCAL_SCHEMA = cv.Schema({cv.Required(CONF_PATH): cv.All(cv.file_, cv.string)})
 
 
+def _validate_device_path(value: object) -> str:
+    value = cv.string_strict(value)
+    if not value.startswith("/") or value.endswith("/"):
+        raise cv.Invalid(
+            f"'{value}' is not the absolute path of a file on the device, "
+            f"such as /sdcard/models/digit{MODEL_SUFFIX}"
+        )
+    return value
+
+
+# path: where the device reads the model. file: the same model on the build machine,
+# which gives the build its size, checksum and operators.
+FILESYSTEM_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_PATH): _validate_device_path,
+        cv.Required(CONF_FILE): cv.All(cv.file_, cv.string),
+    }
+)
+
+
 MODEL_SOURCE_MAPPING_SCHEMA = cv.typed_schema(
     {
         TYPE_GIT: GIT_SCHEMA,
         TYPE_LOCAL: LOCAL_SCHEMA,
         TYPE_HTTP: HTTP_SCHEMA,
+        TYPE_FILESYSTEM: FILESYSTEM_SCHEMA,
     }
 )
 
@@ -250,7 +272,17 @@ def resolve_model_source(entry_config: ConfigType) -> tuple[Path, bytes]:
         return _read_model_file(_git_model_path(model_spec))
     if source_type == TYPE_HTTP:
         return _read_model_file(_http_model_path(model_spec[CONF_URL]))
+    if source_type == TYPE_FILESYSTEM:
+        return _read_model_file(CORE.relative_config_path(model_spec[CONF_FILE]))
     raise cv.Invalid(f"Unknown model source type: {source_type}")
+
+
+def device_model_path(entry_config: ConfigType) -> str | None:
+    """Where the device reads the model, ``None`` for a model built into the firmware."""
+    model_spec = entry_config[CONF_MODEL]
+    if model_spec[CONF_TYPE] != TYPE_FILESYSTEM:
+        return None
+    return model_spec[CONF_PATH]
 
 
 def resolve_model_manifest(entry_config: ConfigType) -> dict | None:
