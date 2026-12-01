@@ -214,14 +214,16 @@ inline void phase_report(const char *name) {
 }
 
 inline void soak_report(uint32_t now, uint32_t episodes, uint32_t stuck) {
-  for (auto &d : bus.devs)
+  for (auto &d : bus.devs) {
+    // a warning still active counts toward the maximum
+    const uint32_t max_warn = d.warn && now - d.warn_since > d.max_warn_ms ? now - d.warn_since : d.max_warn_ms;
     ESP_LOGI(TAG,
              "SOAK t=%us [%02X heater_cfg=%d] episodes=%u resets=%u busy=%u heater_nacks=%u meas_reads=%u "
              "meas_heater_off=%u pub=%u pub_heater_off=%u warn_sets=%u warn_clears=%u max_warn_ms=%u warn=%d stuck=%u "
              "unseen=%u",
              now / 1000, d.addr, d.heater_cfg, episodes, d.resets, d.busy_hits, d.heater_nacks, d.meas_reads,
-             d.meas_heater_off, d.pub, d.pub_heater_off, d.warn_sets, d.warn_clears, d.max_warn_ms, d.warn, stuck,
-             d.unseen);
+             d.meas_heater_off, d.pub, d.pub_heater_off, d.warn_sets, d.warn_clears, max_warn, d.warn, stuck, d.unseen);
+  }
 }
 
 // Scripted timeline, update_interval 2 s. Times in ms since boot.
