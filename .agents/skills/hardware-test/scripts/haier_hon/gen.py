@@ -1,9 +1,10 @@
 """gen.py NAME PLATFORM FEATURES...: write NAME.yaml for the hOn simulator bench.
 
-PLATFORM: esp32 (ESP-IDF, esp32dev) or esp8266 (nodemcuv2). The haier UART is on GPIO1/GPIO3 (the USB bridge),
-logger on baud_rate 0, logs over the API.
+PLATFORM: esp32 (ESP-IDF, esp32dev), esp8266 (nodemcuv2) or esp32c3. The haier UART is on GPIO1/GPIO3 (the USB
+bridge; GPIO21/GPIO20 on esp32c3), logger on baud_rate 0, logs over the API.
 FEATURES: eco (ECO in supported_presets), maxdown (climate.haier.set_vertical_airflow MAX_DOWN button),
-diag (hvac_action + alarm_active + active_alarms_text), nobig (no Big Data sensors).
+diag (hvac_action + alarm_active + active_alarms_text), filt (filters on the diag entities), alarmbin (alarm_active
+only), hvac (hvac_action only), nobig (no Big Data sensors).
 """
 
 import pathlib
@@ -98,7 +99,7 @@ if "nobig" not in feat:
     compressor_frequency:
       name: Compressor frequency
 """
-if "alarmbin" in feat:
+if "alarmbin" in feat and "diag" not in feat:
     y += """binary_sensor:
   - platform: haier
     haier_id: haier_ac

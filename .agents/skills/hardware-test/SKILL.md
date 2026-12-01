@@ -221,7 +221,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)
 - `gpio_hold/` (ISR pin hold self test with ESP32 and S3 configs)
 - `haier_hon/` (hOn air conditioner simulator on the USB bridge UART, config generator with run-time control method
-  buttons, preset, airflow, hvac_action and alarm scenario driver, runner and heap summary)
+  buttons, preset, airflow, hvac_action and alarm scenario driver and runner)
 - `heap_alloc/` (operator new caller recorder, dump saver and decoder, cover cycle driver)
 - `homeassistant_button/` (raw plaintext API client for action calls and wizard inputs, package and runner)
 - `homeassistant_light/` (direct bulb driver, held-report case driver)

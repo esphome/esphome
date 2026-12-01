@@ -110,7 +110,7 @@ async def main() -> None:
         await asyncio.sleep(0.2)
         sim.ser.rts = False
         R("DUT reset through EN")
-    hs = sim.wait_event("version", 0, 90)
+    hs = await asyncio.to_thread(sim.wait_event, "version", 0, 90)
     R(f"handshake seen: {hs is not None}")
     cli = await connect(HOST, tries=90)
     ents, _ = await cli.list_entities_services()
@@ -233,7 +233,7 @@ async def main() -> None:
             await asyncio.sleep(1.5)
             # the reply to a control frame has no Big Data; wait for the next Big Data poll
             for _ in range(60):
-                if sim.wait_event("bigdata_request", t, 0.5):
+                if await asyncio.to_thread(sim.wait_event, "bigdata_request", t, 0.5):
                     break
                 await asyncio.sleep(0.5)
             await asyncio.sleep(1.5)
@@ -277,7 +277,6 @@ async def main() -> None:
             await wait_for(lambda: "target=nan" not in climate(), 60)
             await asyncio.sleep(4)
             if "--repeat-same" in sys.argv:
-                t + (sim.now() - t)
                 for i in range(16):
                     sim.send_alarm_unsolicited(f"repeat {i}")
                     await asyncio.sleep(5)

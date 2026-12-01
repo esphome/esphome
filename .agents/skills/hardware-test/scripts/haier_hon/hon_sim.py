@@ -221,7 +221,6 @@ class HonSim:
         self.mute_all = False  # drop every frame, as if the unit stopped answering
         self._sent_first_unsolicited = False
         self._stop = threading.Event()
-        self._pending_tx: list[bytes] = []
 
     # logging and bookkeeping
     def now(self) -> float:
@@ -256,10 +255,6 @@ class HonSim:
                         self._handle(ftype, payload, use_crc)
                     except Exception as e:  # noqa: BLE001
                         self.log(f"ERROR handling frame: {e!r}")
-            with self.lock:
-                pending, self._pending_tx = self._pending_tx, []
-            for frame in pending:
-                self.ser.write(frame)
 
     def send(
         self, ftype: int, data: bytes = b"", use_crc: bool = True, note: str = ""
