@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
@@ -20,6 +21,7 @@ from esphome.const import (
     CONF_WEB_SERVER,
     CONF_WIFI,
     KEY_CORE,
+    KEY_FRAMEWORK_VERSION,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
     NATIVE_TOOLCHAINS,
@@ -644,10 +646,7 @@ class EsphomeCore:
         #   class MyComponentData:
         #       feature_enabled: bool = False
         #
-        #   def _get_data() -> MyComponentData:
-        #       if DOMAIN not in CORE.data:
-        #           CORE.data[DOMAIN] = MyComponentData()
-        #       return CORE.data[DOMAIN]
+        #   _get_data = core_data_accessor(DOMAIN, MyComponentData)
         #
         # The first key should always be the component domain name (DOMAIN constant).
         self.data = {}
@@ -1036,6 +1035,11 @@ class EsphomeCore:
         return self.data[KEY_CORE][KEY_TARGET_FRAMEWORK]
 
     @property
+    def framework_version(self) -> Version:
+        """The version of the target platform's framework, set by the platform component."""
+        return self.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
+
+    @property
     def using_arduino(self):
         return self.target_framework == "arduino"
 
@@ -1330,3 +1334,15 @@ class EnumValue:
 
 
 CORE = EsphomeCore()
+
+
+def core_data_accessor[T](key: str, factory: Callable[[], T]) -> Callable[[], T]:
+    """Return a function giving ``CORE.data[key]``, created with ``factory`` on first use."""
+
+    def get() -> T:
+        if (data := CORE.data.get(key)) is not None:
+            return data
+        # setdefault keeps a first use racing in worker threads to one entry
+        return CORE.data.setdefault(key, factory())
+
+    return get
