@@ -28,12 +28,10 @@ esphome:
               fstest::summary("phase0");
               fstest::prep_shutdown(id(ffake), "fake", id(ffake), id(dfake));
               id(phase) = 1;
-              global_preferences->sync();
               ESP_LOGI("fstest", "REBOOT via App.safe_reboot()");
             } else if (id(phase) == 1) {
               fstest::summary("phase1");
               id(phase) = 2;
-              global_preferences->sync();
             } else {
               ESP_LOGI("fstest", "ALL DONE (phase %d)", id(phase));
             }

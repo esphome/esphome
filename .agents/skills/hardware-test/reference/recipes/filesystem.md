@@ -24,8 +24,9 @@ inserted, and a small filesystem that keeps everything on that device. Copy the 
 Notes:
 
 - The phase is a `restore_value` global with a run key from `fnv1_hash(__DATE__ " " __TIME__)`, so every rebuild
-  starts at phase 0 (`App.get_build_time()` only changes with the config hash). Call `global_preferences->sync()`
-  after the assignment: the globals component saves in its own loop.
+  of `main.cpp` starts at phase 0 (`App.get_build_time()` only changes with the config hash); to rerun without a code
+  change, touch `fstest.hpp`. The globals component saves the phase in `on_shutdown()`, which `App.safe_reboot()`
+  runs; a `global_preferences->sync()` right after the assignment would save nothing.
 - ESP8266: `strcmp` on a `fs_error_to_string()` result or a log tag crashes (LoadStoreError in the ROM `strcmp`), as
   both live in flash; compare with `strcmp_P(ram, flash)`.
 - Allocation counting: `-Wl,--wrap=malloc` on the ESP8266, `CONFIG_HEAP_USE_HOOKS` with `esp_heap_trace_alloc_hook`

@@ -13,7 +13,7 @@
 #include <Esp.h>
 static volatile uint32_t g_fst_allocs = 0;
 extern "C" void *__real_malloc(size_t n);
-extern "C" void *__wrap_malloc(size_t n) {
+extern "C" void *IRAM_ATTR __wrap_malloc(size_t n) {  // in flash it crash-loops
   g_fst_allocs = g_fst_allocs + 1;
   return __real_malloc(n);
 }
