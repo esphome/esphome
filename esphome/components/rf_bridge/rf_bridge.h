@@ -85,7 +85,7 @@ class RFBridgeComponent final : public uart::UARTDevice, public Component {
   bool bucket_frame_candidate_{false};
 
   CallbackManager<void(RFBridgeData)> data_callback_;
-  CallbackManager<void(RFBridgeAdvancedData)> advanced_data_callback_;
+  CallbackManager<void(const RFBridgeAdvancedData &)> advanced_data_callback_;
 };
 
 }  // namespace esphome::rf_bridge
