@@ -190,7 +190,7 @@ void ResamplerSpeaker::loop() {
       if (this->output_speaker_->is_stopped()) {
         this->enter_stopping_state_();
       } else {
-        this->state_ = this->has_unplayed_audio_() ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
+        this->state_ = this->has_unplayed_audio() ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
       }
       break;
     case speaker::STATE_STOPPING: {
@@ -315,7 +315,7 @@ bool ResamplerSpeaker::has_buffered_data() const {
   return (has_ring_buffer_data || this->output_speaker_->has_buffered_data());
 }
 
-bool ResamplerSpeaker::has_unplayed_audio_() const {
+bool ResamplerSpeaker::has_unplayed_audio() const {
   // Without a task (passthrough), nothing drains the count
   return (this->task_.is_created() && (this->ring_writes_.load(std::memory_order_acquire) !=
                                        this->drained_ring_writes_.load(std::memory_order_acquire))) ||

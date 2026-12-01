@@ -64,7 +64,7 @@ class ResamplerSpeaker final : public Component, public speaker::Speaker {
   void set_buffer_duration(uint32_t buffer_duration_ms) { this->buffer_duration_ms_ = buffer_duration_ms; }
 
  protected:
-  bool has_unplayed_audio_() const override;
+  bool has_unplayed_audio() const override;
 
   /// @brief Starts the output speaker after setting the resampled stream info. If resampling is required, it starts the
   /// task.
