@@ -1,0 +1,41 @@
+"""densechk.py RAW...: per capture, SEQ gaps and whether every BURSTSTART is followed by lines 0..39 then BURSTEND."""
+
+import pathlib
+import re
+import sys
+
+for p in sys.argv[1:]:
+    seg = pathlib.Path(p).read_bytes().split(b"Running through setup()")[-1]
+    lines = seg.split(b"\n")[1:-1]
+    seqs = [
+        int(m.group(1))
+        for ln in lines
+        if (m := re.search(rb"\[burst[^\]]*\]: SEQ (\d+)\x1b\[0m\r?$", ln))
+    ]
+    gaps = sum(1 for a, b in zip(seqs, seqs[1:], strict=False) if b != a + 1)
+    bursts = good = 0
+    other_burst = 0
+    i = 0
+    while i < len(lines):
+        if b"BURSTSTART" in lines[i]:
+            bursts += 1
+            want = [
+                b"dense burst line %d of 40 padding padding padding\x1b[0m" % k
+                for k in range(40)
+            ] + [b"BURSTEND\x1b[0m"]
+            got = [ln.rstrip(b"\r") for ln in lines[i + 1 : i + 42]]
+            if len(got) == 41 and all(
+                g.endswith(w) for g, w in zip(got, want, strict=True)
+            ):
+                good += 1
+            i += 42
+            continue
+        if b"[burst" in lines[i] and not re.search(
+            rb"(SEQ \d+|plain line without arguments)\x1b\[0m\r?$", lines[i]
+        ):
+            other_burst += 1
+        i += 1
+    print(
+        f"{p}: SEQ {seqs[0] if seqs else '-'}..{seqs[-1] if seqs else '-'} n={len(seqs)} gaps={gaps} "
+        f"dense bursts {good}/{bursts} intact, other broken burst lines {other_burst}"
+    )

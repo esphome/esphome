@@ -64,6 +64,8 @@ i2c_wire_ab/mux/*-ser*.txt*
 i2c_wire_ab/mux/*.log
 improv/*-stress.bin
 improv/*.log
+improv_max/*.log
+improv_max/out-*/
 interval/ivl*.yaml
 ld2420_sim/ldenergy*.yaml
 ld2420_sim/ldsimple*.yaml
