@@ -38,6 +38,7 @@ def main() -> None:
 
     d.log.write = tee  # type: ignore[method-assign]
     d.pump(o.settle)
+    d.boots = 0  # the boot during the settle is expected
 
     def is_state(e):
         return e[1] == 1 and e[3]
@@ -123,7 +124,12 @@ def main() -> None:
     print(f"requests sent {sent}; heap lines: {[h.decode() for h in heap]}")
     bad = sum(1 for e in d.events if not e[3])
     print(f"frames={len(d.events)} badframes={bad} setup_lines={d.boots}")
-    ok = all(v[0] == v[1] for v in tot.values()) and not bad and not d.boots
+    # the malformed-frame cases must also get an error frame back each time
+    ok = (
+        all(v[0] == v[1] and v[-1] == v[1] for v in tot.values())
+        and not bad
+        and not d.boots
+    )
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

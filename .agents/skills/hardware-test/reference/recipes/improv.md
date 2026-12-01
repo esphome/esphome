@@ -130,7 +130,7 @@ DEBUG a log diff sees none of them, so `lm-common.yaml` logs at VERBOSE.
 
 - `scripts/improv_max/b2b.py PORT OUT ROUNDS` sends state, info, scan and state in one write and one by one right after
   each reply, bare and with `\n`, plus bad checksum + good and checksummed but unparseable + good pairs; it prints
-  counts only. `run.sh b2b NAME YAML PORT ROUNDS` uploads, erases the preferences, runs `b2b.py` and then two
+  counts only. `run.sh b2b NAME YAML PORT ROUNDS` builds, uploads, erases the preferences, runs `b2b.py` and then two
   `improvmax.py` rounds.
 - Dev before #23408: bare back-to-back frames lose exactly half (50 of 100 on the ESP8266 and the C3); with `\n` all
   are answered.

@@ -111,9 +111,9 @@ def main() -> None:
         end = time.time() + 10
         while b"BURSTSTART" not in raw[b0:] and time.time() < end:
             d.pump(0.005)
-        print(
-            f"burst sync: {'BURSTSTART seen, sending now' if b'BURSTSTART' in raw[b0:] else 'NOT seen'}"
-        )
+        synced = b"BURSTSTART" in raw[b0:]
+        print(f"burst sync: {'BURSTSTART seen, sending now' if synced else 'NOT seen'}")
+        ok &= synced  # without the burst the busy-console check did not run
     m = len(d.events)
     raw_mark = len(raw)
     t1 = time.time()
