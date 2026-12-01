@@ -78,6 +78,13 @@ async def step(d: Dev, label: str, fn, wait: float = 1.2) -> None:
     )
 
 
+async def report(d: Dev, tag: str, strip_seq: bool) -> None:
+    await d.press("Report", 1.0)
+    lines, _ = d.take()
+    for ln in grep(lines, "STATE") + grep(lines, "REGS"):
+        emit(f"{tag} {re.sub(r' seq=.*', '', ln) if strip_seq else ln}")
+
+
 async def scenario(name: str, button: str, changes: bool) -> None:
     d = Dev()
     await d.open()
@@ -95,10 +102,7 @@ async def scenario(name: str, button: str, changes: bool) -> None:
         emit(ln)
     for w in pcmf(lines):
         emit(f"BOOT {w}")
-    await d.press("Report", 1.0)
-    lines, _ = d.take()
-    for ln in grep(lines, "STATE") + grep(lines, "REGS"):
-        emit(f"REPORT {re.sub(r' seq=.*', '', ln)}")
+    await report(d, "REPORT", True)
     if changes:
         for opt in OPTIONS[3:] + OPTIONS[:3] + ["VIN2"]:
             await step(
@@ -113,10 +117,7 @@ async def scenario(name: str, button: str, changes: bool) -> None:
             d, "select VIN4", lambda: d.c.select_command(d.keys["Input"], "VIN4")
         )
         await step(d, "gain 12.5", lambda: d.c.number_command(d.keys["Mic Gain"], 12.5))
-    await d.press("Report", 1.0)
-    lines, _ = d.take()
-    for ln in grep(lines, "STATE") + grep(lines, "REGS"):
-        emit(f"END {ln}")
+    await report(d, "END", False)
     await d.c.disconnect()
 
 
