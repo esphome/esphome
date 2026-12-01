@@ -36,6 +36,8 @@ climate_ir_loop/*-*.txt
 climate_ir_loop/*-frames.json
 climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
+cover_triggers/*.txt
+cover_triggers/*.yaml
 display_recorder/*.png
 display_recorder/*.txt
 esp8266_edges/*-cap.txt
@@ -48,6 +50,8 @@ esp8266_flash_prefs/*.log
 espnow_link/*.err
 espnow_link/*.log
 ezo_fake_bus/ezo?*.yaml
+fan_triggers/*.txt
+fan_triggers/*.yaml
 flac_stream_changes/*.err
 flac_stream_changes/*.txt
 flac_stream_changes/media/
