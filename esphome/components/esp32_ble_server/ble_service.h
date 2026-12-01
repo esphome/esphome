@@ -48,6 +48,7 @@ class BLEService final {
   void stop();
 
   bool is_failed();
+  bool is_creating() const { return this->state_ == CREATING; }
   bool is_created() { return this->state_ == CREATED; }
   bool is_running() { return this->state_ == RUNNING; }
   bool is_starting() { return this->state_ == STARTING; }

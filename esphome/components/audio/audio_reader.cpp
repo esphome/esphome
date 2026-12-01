@@ -13,7 +13,6 @@
 #include "esp_crt_bundle.h"
 #endif
 
-#include "esp_idf_version.h"
 #include "mbedtls/ssl.h"
 
 namespace esphome::audio {
@@ -36,9 +35,7 @@ ESPHOME_LOG_TAG(TAG, "audio_reader");
 static void log_open_failure(esp_http_client_handle_t client, esp_err_t err) {
   // esp-tls stores the negated mbedTLS error, e.g. 0x7280 for MBEDTLS_ERR_SSL_CONN_EOF
   int tls_code = 0;
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2)  // added in 5.4.2
   esp_http_client_get_and_clear_last_tls_error(client, &tls_code, nullptr);
-#endif
   if (tls_code == 0) {
     ESP_LOGE(TAG, "Failed to open URL: %s", esp_err_to_name(err));
     return;
