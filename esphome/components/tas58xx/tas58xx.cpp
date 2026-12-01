@@ -417,8 +417,8 @@ void TAS58xx::stop_eq_loop_() {
 }
 
 void TAS58xx::eq_write_failed_() {
-  ESP_LOGW(TAG, "EQ write failed: output stays muted, no sound until it is written (retried each update)");
-  this->status_set_error(LOG_STR("EQ write failed: output muted, no sound"));
+  ESP_LOGW(TAG, "EQ write incomplete: output stays muted, no sound until the EQ is written (retried each update)");
+  this->status_set_warning(LOG_STR("EQ write incomplete: output muted, no sound"));
   this->stop_eq_loop_();
 }
 
@@ -466,7 +466,7 @@ void TAS58xx::loop() {
       this->eq_write_failed_();
       return;
     }
-    this->status_clear_error();
+    this->status_clear_warning();
   }
   this->stop_eq_loop_();
 }
@@ -536,6 +536,8 @@ void TAS58xx::dump_config() {
 }
 
 bool TAS58xx::set_mute_(bool muted) {
+  if (this->is_failed())
+    return false;
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   // The DSP stays muted until the EQ is written; once written the user's mute state is applied
   if (this->eq_hold_) {

@@ -115,7 +115,7 @@ TEST(TAS58xxRawBiquads, NoBiquadWhileEqControlFails) {
 
   EXPECT_EQ(amp.bus.eq_writes(), 0u);
   EXPECT_TRUE(amp.amp.eq_pending());
-  EXPECT_TRUE(amp.amp.status_has_error());
+  EXPECT_TRUE(amp.amp.status_has_warning());
   EXPECT_TRUE(amp.amp.eq_hold());
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_EQ(amp.bus.book, 0);  // back on book 0 page 0 after the failure
@@ -126,7 +126,7 @@ TEST(TAS58xxRawBiquads, NoBiquadWhileEqControlFails) {
   amp.amp.update();
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_pending());
-  EXPECT_FALSE(amp.amp.status_has_error());
+  EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
@@ -144,7 +144,7 @@ TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndStaysPending) {
   EXPECT_EQ(biquad_at(amp.bus, 0x24, 0x18), BYTES_A);
   EXPECT_EQ(amp.bus.eq_writes(), 1u);  // nothing tried after the failure
   EXPECT_TRUE(amp.amp.eq_pending());
-  EXPECT_TRUE(amp.amp.status_has_error());
+  EXPECT_TRUE(amp.amp.status_has_warning());
   EXPECT_TRUE(amp.bus.chip_muted());
 
   amp.bus.eq_writes_left = -1;
@@ -153,7 +153,7 @@ TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndStaysPending) {
   amp.loop_until_idle();
   EXPECT_EQ(amp.bus.eq_writes(), 2u);  // only the two still pending
   EXPECT_FALSE(amp.amp.eq_pending());
-  EXPECT_FALSE(amp.amp.status_has_error());
+  EXPECT_FALSE(amp.amp.status_has_warning());
 }
 
 TEST(TAS58xxRawBiquads, WritesOneItemPerCallAtTheFastLoopRate) {
@@ -179,6 +179,15 @@ TEST(TAS58xxRawBiquads, WritesOneItemPerCallAtTheFastLoopRate) {
   EXPECT_FALSE(amp.amp.eq_pending());
   EXPECT_FALSE(amp.bus.chip_muted());
   EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+}
+
+TEST(TAS58xxRawBiquads, FailedComponentRefusesTheMuteChange) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  amp.amp.mark_failed();
+  EXPECT_FALSE(amp.amp.set_mute_on());  // not stored while the EQ hold is set
+  EXPECT_FALSE(amp.amp.is_muted());
 }
 
 TEST(TAS58xxRawBiquads, MuteHoldKeepsTheChipMuted) {
@@ -228,14 +237,14 @@ TEST(TAS58xxRawBiquads, FailedReleaseKeepsTheHold) {
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_pending());
   EXPECT_TRUE(amp.amp.eq_hold());
-  EXPECT_TRUE(amp.amp.status_has_error());
+  EXPECT_TRUE(amp.amp.status_has_warning());
   EXPECT_TRUE(amp.bus.chip_muted());
 
   amp.bus.fail_device_ctrl_2 = false;
   amp.amp.update();
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_hold());
-  EXPECT_FALSE(amp.amp.status_has_error());
+  EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
@@ -248,7 +257,7 @@ TEST(TAS58xxRawBiquads, NothingWrittenOutsidePlay) {
   amp.loop_until_idle();
   EXPECT_EQ(amp.bus.eq_writes(), 0u);
   EXPECT_TRUE(amp.amp.eq_pending());
-  EXPECT_FALSE(amp.amp.status_has_error());  // not a failure, just not yet
+  EXPECT_FALSE(amp.amp.status_has_warning());  // not a failure, just not yet
 
   // update() does not start the loop outside Play
   amp.amp.update();
@@ -275,7 +284,7 @@ TEST(TAS58xxRawBiquads, LeavingPlayDuringTheRunWritesEverythingAgain) {
   EXPECT_TRUE(amp.amp.eq_hold());
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_TRUE(amp.amp.is_idle());
-  EXPECT_FALSE(amp.amp.status_has_error());
+  EXPECT_FALSE(amp.amp.status_has_warning());
 
   amp.bus.power_state = PLAY;
   amp.amp.update();
@@ -320,7 +329,7 @@ TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
   amp.loop_until_idle();
   EXPECT_EQ(amp.bus.eq_writes(), 3u);  // each biquad once
   EXPECT_FALSE(amp.amp.eq_pending());
-  EXPECT_FALSE(amp.amp.status_has_error());
+  EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
@@ -362,7 +371,7 @@ TEST(TAS58xxRawBiquads, FailedPageSelectStopsAndReturnsToControlPort) {
   start_audio(amp);
   amp.loop_until_idle();
   EXPECT_TRUE(amp.amp.eq_pending());
-  EXPECT_TRUE(amp.amp.status_has_error());
+  EXPECT_TRUE(amp.amp.status_has_warning());
   EXPECT_EQ(amp.bus.book, 0);  // the page cache was dropped, so the full book and page select ran
   EXPECT_EQ(amp.bus.page, 0);
 

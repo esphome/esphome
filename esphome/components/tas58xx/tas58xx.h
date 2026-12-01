@@ -143,7 +143,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   float get_setup_priority() const override { return setup_priority::IO; }
   void update() override;
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
-  /// Writes pending EQ items in Play, a few per call; disabled while nothing is pending
+  /// Writes pending EQ items in Play, one per call; disabled while nothing is pending
   void loop() override;
   /// Codegen only: add a raw biquad; left_bq / right_bq 0-14 (BQ1-BQ15), or NO_BQ for a channel it does not apply to
   void add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words);
@@ -244,7 +244,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   bool write_biquad_(uint8_t channel, uint8_t bq, const std::array<uint32_t, 5> &words);
   /// Release the EQ mute hold after the last EQ write: the DSP now follows the user's mute state
   bool release_eq_hold_();
-  /// Log the EQ write failure, set the error status and stop the loop; the output stays muted
+  /// Log the incomplete EQ write, set the warning status and stop the loop; the output stays muted
   void eq_write_failed_();
   void stop_eq_loop_();
 
