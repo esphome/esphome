@@ -89,8 +89,7 @@ async def main() -> None:
                 flush=True,
             )
             task.cancel()
-            with_retry = drops < max_lost
-            if not with_retry:
+            if drops >= max_lost:
                 break
             await asyncio.sleep(3)
             c, btn, task = await session()

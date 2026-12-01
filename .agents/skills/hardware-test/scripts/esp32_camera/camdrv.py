@@ -14,7 +14,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from aioesphomeapi import ButtonInfo, CameraState, NumberInfo, SwitchInfo  # noqa: E402
-from apiconn import connect  # noqa: E402
+from apiconn import connect, log_text  # noqa: E402
 
 
 def append(path, text):
@@ -66,12 +66,7 @@ async def main():
     print("entities", sorted(keys), flush=True)
 
     def on_log(m):
-        txt = (
-            m.message.decode(errors="replace")
-            if isinstance(m.message, bytes)
-            else m.message
-        )
-        append(logf, f"{time.strftime('%H:%M:%S')} {txt}\n")
+        append(logf, f"{time.strftime('%H:%M:%S')} {log_text(m)}\n")
 
     cli.subscribe_logs(on_log, log_level=5)
     cli.subscribe_states(on_state)
@@ -104,15 +99,14 @@ async def main():
         append(res, json.dumps(r) + "\n")
         return r
 
-    async def wait_dims(want, t_set, timeout=15, keep_stream=True):
+    async def wait_dims(want, t_set, timeout=15):
         # first frame with the wanted width x height after t_set
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
             for f in frames:
                 if f[0] > t_set and f[2] == want:
                     return f[0] - t_set
-            if keep_stream:
-                cli.request_image_stream()
+            cli.request_image_stream()
             frame_evt.clear()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(frame_evt.wait(), 0.5)
@@ -138,37 +132,31 @@ async def main():
         16: (1080, 1920),
         17: (2560, 1920),
     }
+    numbers = {
+        "q": "quality",
+        "fs": "frame_size",
+        "br": "brightness",
+        "ct": "contrast",
+        "hog": "psram_hog_mb",
+    }
+    buttons = {
+        "pins": ("pins", 3),
+        "readdr": ("readdress", 0.5),
+        "dump": ("sensor_dump", 0.5),
+    }
     for st in steps:
         k, _, v = st.partition("=")
-        if k == "q":
-            num("quality", v)
+        if k in numbers:
+            num(numbers[k], v)
             await asyncio.sleep(0.5)
-        elif k == "fs":
-            num("frame_size", v)
-            await asyncio.sleep(0.5)
-        elif k == "br":
-            num("brightness", v)
-            await asyncio.sleep(0.5)
-        elif k == "ct":
-            num("contrast", v)
-            await asyncio.sleep(0.5)
+        elif k in buttons:
+            cli.button_command(keys[buttons[k][0]])
+            await asyncio.sleep(buttons[k][1])
         elif k == "wait":
             await asyncio.sleep(float(v))
-        elif k == "pins":
-            cli.button_command(keys["pins"])
-            await asyncio.sleep(3)
-        elif k == "hog":
-            num("psram_hog_mb", v)
-            await asyncio.sleep(0.5)
         elif k == "pwr":
             cli.switch_command(swkey, v == "off")
             await asyncio.sleep(0.3)
-        elif k == "readdr":
-            cli.button_command(keys["readdress"])
-            await asyncio.sleep(0.5)
-        elif k == "dump":
-            cli.button_command(keys["sensor_dump"])
-            await asyncio.sleep(0.5)
         elif k == "stream":
             await stream_for(float(v.split(":")[0]), v)
         elif k == "single":
@@ -188,7 +176,6 @@ async def main():
             append(res, json.dumps(r) + "\n")
         elif k == "save":
             save_next[0] = v
-            n0 = len(frames)
             cli.request_single_image()
             t = time.monotonic()
             while save_next[0] and time.monotonic() - t < 10:
@@ -223,10 +210,7 @@ async def main():
                         continue
                     cli.request_image_stream()
                     num("frame_size", ix)
-                    lat = await wait_dims(W[ix], t_set, keep_stream=(k == "fscycle"))
-                    if lat is None and k == "fssingle":
-                        cli.request_single_image()
-                        lat = await wait_dims(W[ix], t_set, 10, keep_stream=False)
+                    lat = await wait_dims(W[ix], t_set)
                     r = {
                         "label": k,
                         "round": rnd,
