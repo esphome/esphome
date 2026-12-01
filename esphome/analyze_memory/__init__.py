@@ -2109,10 +2109,9 @@ class MemoryAnalyzer:
         """Flash bytes no symbol covers, as (text, rodata).
 
         String literals charged to a component count as covered. On ESP8266
-        .rodata is RAM and is left out here.
+        .rodata is counted as .data (RAM), so it is not here.
         """
-        rodata = 0 if self.rodata_in_ram else self._unattributed_size(".rodata")
-        return self._unattributed_size(".text"), rodata
+        return self._unattributed_size(".text"), self._unattributed_size(".rodata")
 
     def _unattributed_size(self, name: str) -> int:
         """Bytes of a section no symbol covers; 0 for a missing section."""
