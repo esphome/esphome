@@ -55,11 +55,11 @@ class GenibusBus : public Component {
   SLOT_LIST_REQUIRES(GENIBUS_DEVICE_COUNT)
   void register_device(GenibusDevice *device) { this->pending_.push_back({device, {}, 0}); }
 
-  /// Queue the request of device; false when not connected, the size is wrong, the device is unknown or is_busy().
-  /// Every accepted request gets exactly one on_response(), which may send the next one; is_busy() stays true until
-  /// on_response() returns.
+  /// Queue the request of device; false when not connected, the size is wrong, the device is unknown or has a request
+  /// waiting or on the wire. Every accepted request gets exactly one on_response(), which may send the next one.
+  /// is_busy() also stays true while on_response() runs.
   bool send(GenibusDevice *device, std::span<const uint8_t> apdus);
-  /// Whether device has a request waiting or on the wire.
+  /// Whether device has a request waiting or on the wire, or its on_response() is running.
   bool is_busy(const GenibusDevice *device) const;
 
   /// Feed received bytes, in any chunks. Call from the main loop only.
