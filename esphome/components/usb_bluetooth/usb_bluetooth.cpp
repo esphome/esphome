@@ -356,8 +356,9 @@ void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
         return;
       this->hci_version_ = ret[0];
       this->manufacturer_ = encode_uint16(ret[5], ret[4]);
-      ESP_LOGD(TAG, "HCI revision 0x%04X, LMP subversion 0x%04X", encode_uint16(ret[2], ret[1]),
-               encode_uint16(ret[7], ret[6]));
+      this->hci_revision_ = encode_uint16(ret[2], ret[1]);
+      this->lmp_subversion_ = encode_uint16(ret[7], ret[6]);
+      ESP_LOGD(TAG, "HCI revision 0x%04X, LMP subversion 0x%04X", this->hci_revision_, this->lmp_subversion_);
       this->step_ = ProbeStep::PROBE_STEP_READ_ADDRESS;
       this->send_command_(OP_READ_BD_ADDR);
       return;
@@ -403,6 +404,38 @@ void USBBluetooth::finish_probe_(bool ok) {
   }
   // Presence and controller readiness are reported separately.
   this->report_connected_();
+  // Which dongle this is, also when it did not start; readable from here on
+  usb_host::UsbDeviceInfo info;
+  if (this->get_device_info(info)) {
+    ESP_LOGI(TAG, "Dongle %04X:%04X, manufacturer '%s', product '%s'", info.vendor_id, info.product_id,
+             info.manufacturer, info.product);
+  }
+}
+
+void USBBluetooth::dump_config() {
+  usb_host::USBClient::dump_config();
+  usb_host::UsbDeviceInfo info;
+  if (!this->get_device_info(info)) {
+    ESP_LOGCONFIG(TAG, "USB Bluetooth:\n  Dongle: none, or still starting");
+    return;
+  }
+  ESP_LOGCONFIG(TAG,
+                "USB Bluetooth:\n"
+                "  Dongle: %04X:%04X\n"
+                "  Manufacturer: %s\n"
+                "  Product: %s",
+                info.vendor_id, info.product_id, info.manufacturer, info.product);
+  if (!this->is_controller_ready()) {
+    ESP_LOGCONFIG(TAG, "  Controller: not ready");
+    return;
+  }
+  ESP_LOGCONFIG(TAG,
+                "  Controller: Bluetooth %s, manufacturer %u\n"
+                "  HCI revision: 0x%04X, LMP subversion: 0x%04X\n"
+                "  Address: %02X:%02X:%02X:%02X:%02X:%02X",
+                core_version(this->hci_version_), this->manufacturer_, this->hci_revision_, this->lmp_subversion_,
+                this->address_[0], this->address_[1], this->address_[2], this->address_[3], this->address_[4],
+                this->address_[5]);
 }
 
 }  // namespace esphome::usb_bluetooth
