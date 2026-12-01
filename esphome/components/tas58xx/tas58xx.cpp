@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -62,10 +61,6 @@ static constexpr uint8_t TAS58XX_UNKNOWN_BOOK_PAGE = 0xFF;
 /* EQ biquads: book 0xAA, b0 b1 b2 a1 a2 as 5.27 fixed point big endian words */
 static constexpr uint8_t TAS58XX_EQ_BOOK = 0xAA;
 static constexpr uint8_t TAS58XX_BIQUAD_BYTES = 20;
-// EQ writes per loop() call stop before this time would pass, so no call blocks long (ESPHome warns at 50 ms)
-static constexpr uint32_t EQ_WRITE_BUDGET_US = 10000;
-// The next item is written only if twice the slowest item so far still fits the budget
-static constexpr uint32_t EQ_ITEM_SAFETY = 2;
 #endif
 
 static constexpr uint32_t PDN_LOW_MS = 1;
@@ -327,9 +322,11 @@ void TAS58xx::write_dsp_() {
     ESP_LOGW(TAG, "Failed to write mixer");
   }
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
-  // The EQ follows the mixer, written by loop() so no single call blocks for long
-  if (this->mixer_written_ && (this->eq_pending_() || this->eq_hold_))
+  // The EQ follows the mixer, written by loop() one item per call at the fast loop rate
+  if (this->mixer_written_ && (this->eq_pending_() || this->eq_hold_)) {
+    this->high_freq_.set(this->eq_pending_());
     this->enable_loop();
+  }
 #endif
 }
 
@@ -339,7 +336,6 @@ void TAS58xx::add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array
 }
 
 void TAS58xx::mark_eq_pending_() {
-  // The define is global: a DAC without raw biquads writes no EQ
   this->eq_control_written_ = this->raw_biquads_.empty();
   this->eq_hold_ = !this->raw_biquads_.empty();
   for (auto &biquad : this->raw_biquads_) {
@@ -401,26 +397,6 @@ bool TAS58xx::write_next_eq_item_() {
   return true;
 }
 
-bool TAS58xx::write_pending_eq_items_() {
-  // The cached loop time does not move within a call, so micros() measures the items
-  const uint32_t used_before_us = (millis() - App.get_loop_component_start_time()) * 1000;
-  const uint32_t budget_us = EQ_WRITE_BUDGET_US > used_before_us ? EQ_WRITE_BUDGET_US - used_before_us : 0;
-  const uint32_t start_us = micros();
-  uint32_t last_us = start_us;
-  uint32_t slowest_us = 0;
-  while (this->eq_pending_()) {
-    // A failed write ends the call, so a stuck bus costs one timeout per call
-    if (!this->write_next_eq_item_())
-      return false;
-    const uint32_t now_us = micros();
-    slowest_us = std::max(slowest_us, now_us - last_us);
-    last_us = now_us;
-    if (now_us - start_us + slowest_us * EQ_ITEM_SAFETY > budget_us)
-      break;
-  }
-  return true;
-}
-
 bool TAS58xx::release_eq_hold_() {
   this->eq_hold_ = false;
   if (!this->return_to_book0_page0_() || !this->write_ctrl_state_(this->ctrl_state_, this->is_muted_)) {
@@ -435,6 +411,7 @@ bool TAS58xx::release_eq_hold_() {
 void TAS58xx::eq_write_failed_() {
   ESP_LOGW(TAG, "EQ write failed: output stays muted, no sound until it is written (retried each update)");
   this->status_set_error(LOG_STR("EQ write failed: output muted, no sound"));
+  this->high_freq_.stop();
   this->disable_loop();
 }
 
@@ -445,12 +422,13 @@ void TAS58xx::loop() {
   bool more_eq_work = this->eq_pending_() || this->eq_hold_;
   if (!more_eq_work || !this->mixer_written_ || !this->return_to_book0_page0_() ||
       !this->read_power_state_(power_state) || !dsp_writable(power_state)) {
+    this->high_freq_.stop();
     this->disable_loop();
     return;
   }
-  // Write the pending EQ items, a few per call; a failure keeps the output muted
+  // Write one pending EQ item per call; a failure keeps the output muted
   if (this->eq_pending_()) {
-    const bool written = this->write_pending_eq_items_();
+    const bool written = this->write_next_eq_item_();
     if (!this->return_to_book0_page0_() || !written) {
       this->eq_write_failed_();
       return;
@@ -470,6 +448,7 @@ void TAS58xx::loop() {
     }
     this->status_clear_error();
   }
+  this->high_freq_.stop();
   this->disable_loop();
 }
 

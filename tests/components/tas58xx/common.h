@@ -2,9 +2,7 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <map>
-#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -48,8 +46,6 @@ class DspBus final : public i2c::I2CBus {
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (size > 1 && reg != 0x00 && reg != 0x7F) {
       this->writes.push_back({this->book, this->page, reg, std::vector<uint8_t>(data + 1, data + size)});
-      if (this->book == EQ_BOOK && this->eq_write_delay_us != 0)
-        std::this_thread::sleep_for(std::chrono::microseconds(this->eq_write_delay_us));
     }
     for (size_t i = 1; i < size; i++, reg++) {
       if (reg == 0x00) {
@@ -87,7 +83,6 @@ class DspBus final : public i2c::I2CBus {
   uint8_t fail_eq_page_select{0};  // Page in the EQ book whose next select fails once; 0 for none
   bool fail_reads{false};
   bool fail_eq_reads{false};  // Reads in the EQ book
-  uint32_t eq_write_delay_us{0};
 
  protected:
   bool fails_(uint8_t reg) {

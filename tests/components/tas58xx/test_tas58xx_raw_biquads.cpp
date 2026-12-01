@@ -140,7 +140,7 @@ TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndStaysPending) {
   start_audio(amp);
   const int passes = amp.loop_until_idle();
 
-  EXPECT_EQ(passes, 1);  // the failure ended the call and turned the loop off
+  EXPECT_EQ(passes, 3);  // the EQ control, the first biquad, then the failure turned the loop off
   EXPECT_EQ(biquad_at(amp.bus, 0x24, 0x18), BYTES_A);
   EXPECT_EQ(amp.bus.eq_writes(), 1u);  // nothing tried after the failure
   EXPECT_TRUE(amp.amp.eq_pending());
@@ -156,28 +156,29 @@ TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndStaysPending) {
   EXPECT_FALSE(amp.amp.status_has_error());
 }
 
-TEST(TAS58xxRawBiquads, BudgetSplitsTheWritesOverCalls) {
+TEST(TAS58xxRawBiquads, WritesOneItemPerCallAtTheFastLoopRate) {
   Amp amp(&TAS5805M_MODEL);
   for (uint8_t bq = 0; bq < 6; bq++)
     amp.amp.add_raw_biquad(bq, bq, WORDS_A);
   amp.setup();
-  amp.bus.eq_write_delay_us = 4000;  // 12 items of 4 ms do not fit one 20 ms call
   start_audio(amp);
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
 
-  amp.loop();
-  const size_t first_call = amp.bus.eq_writes();
-  EXPECT_GE(first_call, 1u);
-  EXPECT_LT(first_call, 12u);
+  amp.loop();  // the EQ control
+  EXPECT_EQ(amp.bus.eq_writes(), 0u);
+  amp.loop();  // the first biquad
+  EXPECT_EQ(amp.bus.eq_writes(), 1u);
   EXPECT_TRUE(amp.amp.eq_pending());
   EXPECT_FALSE(amp.amp.is_idle());
   EXPECT_TRUE(amp.bus.chip_muted());
 
   const int passes = amp.loop_until_idle();
-  EXPECT_GE(passes, 2);
-  // 12 items; BQ6 left and BQ3 right cross a page, so each takes two data writes
+  EXPECT_EQ(passes, 11);  // 12 items, the first two were written above
+  // BQ6 left and BQ3 right cross a page, so each takes two data writes
   EXPECT_EQ(amp.bus.eq_writes(), 14u);
   EXPECT_FALSE(amp.amp.eq_pending());
   EXPECT_FALSE(amp.bus.chip_muted());
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
 }
 
 TEST(TAS58xxRawBiquads, MuteHoldKeepsTheChipMuted) {
