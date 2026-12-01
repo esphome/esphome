@@ -4,6 +4,7 @@
 #include "esphome/core/log.h"
 
 #include <cerrno>
+#include <cinttypes>
 #include <cstdio>
 #include <cstring>
 
@@ -22,9 +23,9 @@ bool FileModel::read(const char *path, size_t model_size) {
     return false;
   }
   // The size comes from the build. Checked first, so another file is never read into the buffer.
-  const long size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+  const auto size = static_cast<int32_t>(fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1);
   if (size < 0 || static_cast<size_t>(size) != model_size || fseek(file, 0, SEEK_SET) != 0) {
-    ESP_LOGE(TAG, "%s holds %ld bytes, the firmware was built for a model of %zu bytes", path, size, model_size);
+    ESP_LOGE(TAG, "%s holds %" PRId32 " bytes, the firmware was built for a model of %zu bytes", path, size, model_size);
     fclose(file);
     return false;
   }
