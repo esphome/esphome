@@ -203,6 +203,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `crash_report/quiet_then_subscribe.py` (drains a crash record, then subscribes to logs only after N quiet reboots)
 - `crc32/` (vector header and package)
 - `cse7766/` (API observer with ping)
+- `current_based_sim/` (simulated relays, position and current sensors for current_based, cover packages with learning
+  hooks, step driver and runner)
 - `dfrobot_sen0395/` (API driver and case runner)
 - `display_recorder/` (recording fake display component, test image writer, scene package, host checker)
 - `ds248x_sim/` (DS2482-800 simulator, configs, driver)
@@ -260,6 +262,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `log_macros/` (log text A/B package and normaliser)
 - `log_str_tables/` (fake I2C and UART devices, per-PR packages, voice_assistant driver, log normaliser, diffs and name
   coverage)
+- `logger_on_message/` (on_message trigger package with stack tag and delay cases, driver and runner, dispatch
+  benchmark package, per-boot runner and summary)
 - `lognorm.py` (strips colours, timestamps and source line numbers from logs before a diff)
 - `lt_platform.py` (newest LibreTiny platform for the flash wrappers)
 - `lvgl_snapshot/` (LVGL snapshot and chart series dump header, package, PNG rebuilder)
