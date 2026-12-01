@@ -39,8 +39,8 @@ itself. A `mipi_rgb` panel without an SPI bus has no init sequence.
 ## Init sequences
 
 - A model's init sequence repeats none of the commands the driver adds (above) or their delays, and uses no
-  `no_slpout=True` just to keep a vendor delay. CASET/RASET stay out of it too: the driver sends them before every
-  pixel write.
+  `no_slpout=True` just to keep a vendor delay. On `mipi_spi`, CASET/RASET stay out of it too: the driver sends them
+  before every pixel write.
 - Strip redundant vendor commands (a page select already active, TEON on a board that does not use it, repeated
   power-on defaults), keeping the final page-0 select, and retest on the panel after each removal.
 - Question delays copied from vendor code. On `mipi_spi` and a `mipi_rgb` panel with an SPI bus use the model's
@@ -75,7 +75,7 @@ itself. A `mipi_rgb` panel without an SPI bus has no init sequence.
   `loop()` calls and use the existing state machine instead of overriding `loop()`.
 - Reuse the base class (`draw_pixel_at`, `fill`, `reset`, command and data helpers, `transfer_data`) and move code
   two drivers share into a common base. Colour conversion lives in `display/display_color_utils.h`.
-- Select CS once per write sequence, not per chunk or row.
+- On `mipi_spi`, select CS once per write sequence, not per chunk or row.
 - Failures after `setup()` set a warning. `on_shutdown()` turns panel outputs and power rails off.
 - Clip drawing that overhangs the screen edge.
 
