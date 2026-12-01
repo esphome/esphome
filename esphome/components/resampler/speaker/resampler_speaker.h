@@ -28,8 +28,8 @@ class ResamplerSpeaker final : public Component, public speaker::Speaker {
   void start() override;
   void stop() override;
   void finish() override;
-  /// @brief Passes the drain on to the output speaker.
-  void drain() override { this->output_speaker_->drain(); }
+  /// @brief Passes the drain on to the output speaker once this speaker's own buffers are empty.
+  void drain() override;
 
   void set_pause_state(bool pause_state) override { this->output_speaker_->set_pause_state(pause_state); }
   bool get_pause_state() const override { return this->output_speaker_->get_pause_state(); }
@@ -65,6 +65,8 @@ class ResamplerSpeaker final : public Component, public speaker::Speaker {
 
  protected:
   bool has_unplayed_audio() const override;
+  /// @brief True while the ring buffer or the resampler task's own buffers may hold audio.
+  bool has_unhandled_writes_() const;
 
   /// @brief Starts the output speaker after setting the resampled stream info. If resampling is required, it starts the
   /// task.

@@ -28,6 +28,7 @@ enum ResamplingEventGroupBits : uint32_t {
   COMMAND_STOP = (1 << 0),       // signals stop request
   COMMAND_START = (1 << 1),      // signals start request
   COMMAND_FINISH = (1 << 2),     // signals finish request (graceful stop)
+  COMMAND_DRAIN = (1 << 3),      // signals drain request
   TASK_COMMAND_STOP = (1 << 5),  // signals the task to stop
   STATE_STARTING = (1 << 10),
   STATE_RUNNING = (1 << 11),
@@ -87,17 +88,17 @@ void ResamplerSpeaker::loop() {
   // This ensures stop commands take precedence over conflicting start commands
   if (event_group_bits & ResamplingEventGroupBits::COMMAND_STOP) {
     if (this->is_running() || this->state_ == speaker::STATE_STARTING) {
-      // Clear STOP, START, and FINISH bits - stop takes precedence
-      xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_STOP |
-                                                   ResamplingEventGroupBits::COMMAND_START |
-                                                   ResamplingEventGroupBits::COMMAND_FINISH);
+      // Clear all command bits - stop takes precedence
+      xEventGroupClearBits(this->event_group_,
+                           ResamplingEventGroupBits::COMMAND_STOP | ResamplingEventGroupBits::COMMAND_START |
+                               ResamplingEventGroupBits::COMMAND_FINISH | ResamplingEventGroupBits::COMMAND_DRAIN);
       this->waiting_for_output_ = false;
       this->enter_stopping_state_();
     } else if (this->state_ == speaker::STATE_STOPPED) {
       // Already stopped, just clear the command bits
-      xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_STOP |
-                                                   ResamplingEventGroupBits::COMMAND_START |
-                                                   ResamplingEventGroupBits::COMMAND_FINISH);
+      xEventGroupClearBits(this->event_group_,
+                           ResamplingEventGroupBits::COMMAND_STOP | ResamplingEventGroupBits::COMMAND_START |
+                               ResamplingEventGroupBits::COMMAND_FINISH | ResamplingEventGroupBits::COMMAND_DRAIN);
     }
     // Leave bits set if STATE_STOPPING - will be processed once stopped
   } else if (event_group_bits & ResamplingEventGroupBits::COMMAND_FINISH) {
@@ -118,6 +119,17 @@ void ResamplerSpeaker::loop() {
       xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_START);
     }
     // Leave bit set if transitioning states - will be processed once state allows
+  }
+
+  // Outside the chain above, so a drain waiting on the buffers does not hold back other commands. Passing it on
+  // early could let the output finish while audio is still here, or cancel the output's start.
+  if (event_group_bits & ResamplingEventGroupBits::COMMAND_DRAIN) {
+    if (this->state_ == speaker::STATE_STOPPED) {
+      xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_DRAIN);
+    } else if (this->is_running() && !this->has_unhandled_writes_()) {
+      xEventGroupClearBits(this->event_group_, ResamplingEventGroupBits::COMMAND_DRAIN);
+      this->output_speaker_->drain();
+    }
   }
 
   // Re-read bits after command processing (enter_stopping_state_ may have set task bits)
@@ -304,6 +316,8 @@ void ResamplerSpeaker::enter_stopping_state_() {
 
 void ResamplerSpeaker::finish() { this->send_command_(ResamplingEventGroupBits::COMMAND_FINISH); }
 
+void ResamplerSpeaker::drain() { this->send_command_(ResamplingEventGroupBits::COMMAND_DRAIN); }
+
 bool ResamplerSpeaker::has_buffered_data() const {
   bool has_ring_buffer_data = false;
   if (this->requires_resampling_()) {
@@ -315,11 +329,14 @@ bool ResamplerSpeaker::has_buffered_data() const {
   return (has_ring_buffer_data || this->output_speaker_->has_buffered_data());
 }
 
-bool ResamplerSpeaker::has_unplayed_audio() const {
+bool ResamplerSpeaker::has_unhandled_writes_() const {
   // Without a task (passthrough), nothing drains the count
-  return (this->task_.is_created() && (this->ring_writes_.load(std::memory_order_acquire) !=
-                                       this->drained_ring_writes_.load(std::memory_order_acquire))) ||
-         !this->output_speaker_->is_idle();
+  return this->task_.is_created() && (this->ring_writes_.load(std::memory_order_acquire) !=
+                                      this->drained_ring_writes_.load(std::memory_order_acquire));
+}
+
+bool ResamplerSpeaker::has_unplayed_audio() const {
+  return this->has_unhandled_writes_() || !this->output_speaker_->is_idle();
 }
 
 void ResamplerSpeaker::set_mute_state(bool mute_state) {
