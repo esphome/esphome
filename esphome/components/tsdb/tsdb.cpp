@@ -626,8 +626,9 @@ bool TsdbComponent::encoding_matches_() const {
     return false;
   }
   file = fopen(enc_path, "wb");
-  if (file == nullptr || fwrite(wanted.data(), sizeof(double), wanted.size(), file) != wanted.size())
+  if (file == nullptr || fwrite(wanted.data(), sizeof(double), wanted.size(), file) != wanted.size()) {
     ESP_LOGW(TAG, "%s: could not record scale_factor and offset", this->file_.c_str());
+  }
   if (file != nullptr)
     fclose(file);
   return true;
