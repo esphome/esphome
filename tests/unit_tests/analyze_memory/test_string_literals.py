@@ -120,17 +120,25 @@ def test_linked_string_size_tail_after_other_data() -> None:
     assert _linked_string_size(b"ON", rodata, {b"MON", b"ON"}) == 0
 
 
+@pytest.mark.parametrize(
+    ("rodata_in_ram", "level"), [(True, "WARNING"), (False, "DEBUG")]
+)
 def test_string_literals_missing_rodata_warns(
-    obj_dir: Path, caplog: pytest.LogCaptureFixture
+    obj_dir: Path, caplog: pytest.LogCaptureFixture, rodata_in_ram: bool, level: str
 ) -> None:
-    """Without the ELF's .rodata dump the report says why strings are missing."""
+    """Without the ELF's .rodata dump the report says why; only ESP8266 loses RAM detail."""
     analyzer = _new_analyzer(obj_dir, {COVER_JSON})
-    with patch("esphome.analyze_memory.run_tool", return_value=completed("")):
+    analyzer.rodata_in_ram = rodata_in_ram
+    with (
+        caplog.at_level("DEBUG", logger="esphome.analyze_memory"),
+        patch("esphome.analyze_memory.run_tool", return_value=completed("")),
+    ):
         analyzer._attribute_string_literals(
             _sections(str(obj_dir / WEB_OBJ), str(obj_dir / LIGHT_OBJ)), obj_dir
         )
     assert analyzer._string_literals == []
-    assert "No .rodata dump" in caplog.text
+    (record,) = [r for r in caplog.records if "No .rodata dump" in r.getMessage()]
+    assert record.levelname == level
 
 
 @pytest.fixture

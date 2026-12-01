@@ -1733,7 +1733,8 @@ class MemoryAnalyzer:
             _LOGGER.debug("No hex dump of %s in %s", ", ".join(missing), self.elf_path)
         rodata = b"\0".join(bytes(dumps[n]) for n in names if n in dumps)
         if not rodata:
-            _LOGGER.warning(
+            # Some links keep no .rodata (LN882H puts constants in .flash_text)
+            (_LOGGER.warning if self.rodata_in_ram else _LOGGER.debug)(
                 "No .rodata dump of %s, so string literals are not listed",
                 self.elf_path,
             )
