@@ -370,11 +370,3 @@ async def to_code(config: ConfigType) -> None:
             *(cg.RawExpression(f"0x{word:08X}") for word in raw_biquad_words(entry))
         )
         cg.add(var.add_raw_biquad(left_bq, right_bq, words))
-    if biquads:
-        # DSP biquads used per channel, for the logs
-        cg.add(
-            var.set_raw_biquad_counts(
-                sum(left != NO_BQ for left, _ in bqs),
-                sum(right != NO_BQ for _, right in bqs),
-            )
-        )

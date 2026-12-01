@@ -90,10 +90,6 @@ def test_placement_and_generated_calls(
         "0x00000000",
         "0x00000000",
     ]
-    # DSP biquads per channel for the logs; PBTL counts on the left only; none without entries
-    assert "amp_btl->set_raw_biquad_counts(3, 3);" in main_cpp
-    assert "amp_pbtl->set_raw_biquad_counts(1, 0);" in main_cpp
-    assert "amp_none->set_raw_biquad_counts(" not in main_cpp
 
 
 def test_cut_without_channel_is_both() -> None:

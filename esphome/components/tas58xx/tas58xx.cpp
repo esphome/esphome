@@ -118,12 +118,10 @@ bool TAS58xx::write_dsp_bytes_(uint8_t book, uint8_t page, uint8_t reg, const ui
       if (!this->select_book_page_(book, page))
         return false;
     } else if (page != this->selected_page_) {
-      if (!this->write_byte(TAS58XX_PAGE_SELECT, page)) {
-        this->selected_book_ = TAS58XX_UNKNOWN_BOOK_PAGE;
-        this->selected_page_ = TAS58XX_UNKNOWN_BOOK_PAGE;
+      const bool ok = this->write_byte(TAS58XX_PAGE_SELECT, page);
+      this->selected_page_ = ok ? page : TAS58XX_UNKNOWN_BOOK_PAGE;
+      if (!ok)
         return false;
-      }
-      this->selected_page_ = page;
     }
     const uint8_t chunk = std::min<uint8_t>(length, TAS58XX_DSP_PAGE_END - reg);
     if (!this->write_bytes(reg, data, chunk))
@@ -356,6 +354,13 @@ bool TAS58xx::eq_pending_() const {
   return false;
 }
 
+uint8_t TAS58xx::raw_biquads_on_(uint8_t channel) const {
+  uint8_t count = 0;
+  for (const auto &biquad : this->raw_biquads_)
+    count += (channel == TAS58XX_CHANNEL_LEFT ? biquad.left_bq : biquad.right_bq) != NO_BQ;
+  return count;
+}
+
 void TAS58xx::biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const {
   // Byte offset from the first data register of BQ1 left's page; 15 left biquads, then 15 right
   const uint16_t offset = (this->model_->biquad_register - TAS58XX_DSP_FIRST_REGISTER) +
@@ -440,7 +445,7 @@ void TAS58xx::loop() {
   // Write one pending EQ item per call; a failure keeps the output muted
   if (this->eq_pending_()) {
     if (!this->write_next_eq_item_()) {
-      this->return_to_book0_page0_();
+      this->return_to_book0_page0_();  // A failure here leaves the cache unknown; the next access selects again
       this->eq_write_failed_();
       return;
     }
@@ -457,8 +462,8 @@ void TAS58xx::loop() {
       this->stop_eq_loop_();
       return;
     }
-    ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
-             this->raw_biquads_right_);
+    ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_,
+             this->raw_biquads_on_(TAS58XX_CHANNEL_LEFT), this->raw_biquads_on_(TAS58XX_CHANNEL_RIGHT));
   }
   // Release the EQ mute hold once everything is written
   if (this->eq_hold_) {
@@ -475,8 +480,13 @@ void TAS58xx::loop() {
 
 void TAS58xx::update() {
   uint8_t power_state{0};
-  if (!this->status_comm_result(this->read_faults_() && this->read_power_state_(power_state),
-                                LOG_STR("Failed to read status")))
+  const bool read_ok = this->read_faults_() && this->read_power_state_(power_state);
+  bool eq_held = false;
+#ifdef TAS58XX_RAW_BIQUAD_COUNT
+  eq_held = this->eq_hold_;  // While the EQ is held, only the EQ release clears the warning
+#endif
+  if (!(eq_held ? this->status_comm_check(read_ok)
+                : this->status_comm_result(read_ok, LOG_STR("Failed to read status"))))
     return;
 
   if (power_state != this->power_state_) {
@@ -518,7 +528,8 @@ void TAS58xx::dump_config() {
                 LOG_STR_ARG(fault_output));
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   if (!this->raw_biquads_.empty()) {
-    ESP_LOGCONFIG(TAG, "  Raw Biquads: %u left, %u right", this->raw_biquads_left_, this->raw_biquads_right_);
+    ESP_LOGCONFIG(TAG, "  Raw Biquads: %u left, %u right", this->raw_biquads_on_(TAS58XX_CHANNEL_LEFT),
+                  this->raw_biquads_on_(TAS58XX_CHANNEL_RIGHT));
   }
 #endif
 #ifdef USE_BINARY_SENSOR

@@ -248,6 +248,23 @@ TEST(TAS58xxRawBiquads, FailedReleaseKeepsTheHold) {
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
+TEST(TAS58xxRawBiquads, UpdateKeepsTheWarningWhileTheEqIsHeld) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.bus.fail_device_ctrl_2 = true;
+  amp.loop_until_idle();
+  EXPECT_TRUE(amp.amp.status_has_warning());
+
+  amp.amp.update();  // the status read works, but the output is still muted
+  EXPECT_TRUE(amp.amp.status_has_warning());
+
+  amp.bus.fail_device_ctrl_2 = false;
+  amp.loop_until_idle();  // the retry started by update()
+  EXPECT_FALSE(amp.amp.status_has_warning());
+}
+
 TEST(TAS58xxRawBiquads, NothingWrittenOutsidePlay) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
