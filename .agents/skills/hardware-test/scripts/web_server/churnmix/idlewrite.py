@@ -135,7 +135,6 @@ for rep in range(args.reps):
                 time.sleep(0.15)
         time.sleep(2)
         t_idle = now()
-        last_rx_before = [st.last_rx for st in streams]
         time.sleep(idle)
         rx_in_idle = [st.last_rx is not None and st.last_rx > t_idle for st in streams]
         open_after_idle = [st.eof is None for st in streams]

@@ -180,7 +180,9 @@ def analyse(ses):
                 first_bare_i = i
             bare.append((t, obj["id"], counter_of(obj), data))
     r.update(detail=detail, bare=len(bare), invalid_json=bad, other=other)
-    r["listing_first"] = first_bare_i is None or last_detail_i < first_bare_i
+    r["listing_first"] = detail > 0 and (
+        first_bare_i is None or last_detail_i < first_bare_i
+    )
     r["details_after_first_bare"] = (
         sum(
             1
@@ -318,9 +320,7 @@ for s in sessions + late:
     r, bare = analyse(s)
     bares[s.idx] = bare
     (summary["late"] if s.idx >= 100 else summary["sessions"]).append(r)
-healthy = [
-    s.idx for s in sessions if not (stall and stall[0] == s.idx) and bares[s.idx]
-]
+healthy = [s.idx for s in sessions if not (stall and stall[0] == s.idx)]
 if len(healthy) >= 2:
     summary["cross"] = cross([bares[i] for i in healthy])
 if stall:
@@ -340,6 +340,12 @@ if stall:
         "first_after_resume": next((round(x[0] - b, 2) for x in sb if x[0] >= b), None),
     }
     # The stalled session's view must still be a valid subsequence: no value goes backwards per entity
+    last, back = {}, 0
+    for _t, eid, n, _d in sb:
+        if n is not None:
+            back += n < last.get(eid, n)
+            last[eid] = n
+    summary["stalled"]["backwards"] = back
 with pathlib.Path(f"{args.out}-summary.json").open("w", encoding="utf-8") as f:
     json.dump(summary, f, indent=1)
 print(json.dumps(summary, indent=1))

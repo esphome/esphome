@@ -23,7 +23,10 @@ def load(lab):
             v = o.get("value")
             if isinstance(v, bool) or v is None:
                 continue
-            n = int(v.split(":")[0]) if isinstance(v, str) else int(v)
+            try:
+                n = int(v.split(":")[0]) if isinstance(v, str) else int(v)
+            except ValueError:
+                continue
             out.setdefault((o["id"], n), set()).add(e["data"])
     return out
 

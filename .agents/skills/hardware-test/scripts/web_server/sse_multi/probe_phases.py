@@ -51,7 +51,8 @@ for ph in ("idle", "one", "three"):
         f"{ph:6s} allocs/s {rate:7.1f}  free_end {rs[-1][1]}  lowest_free {min(r[1] for r in rs)}"
         f"  min_tracked {rs[-1][2]}  sysmin {rs[-1][3]}  lowest_blk {min(r[4] for r in rs)}  stack_min {rs[-1][5]}"
     )
-r = rows[-1]
-print(
-    f"last   free {r[1]} min_tracked {r[2]} sysmin {r[3]} blk {r[4]} stack_min {r[5]}"
-)
+if rows:
+    r = rows[-1]
+    print(
+        f"last   free {r[1]} min_tracked {r[2]} sysmin {r[3]} blk {r[4]} stack_min {r[5]}"
+    )
