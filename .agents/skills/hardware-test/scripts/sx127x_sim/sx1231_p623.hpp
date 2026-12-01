@@ -17,7 +17,7 @@ inline sp::Rec &model(int r) { return r == 0 ? MA : MB; }
 static uint32_t got[2]{}, bad_bytes[2]{}, bad_rssi[2]{}, bad_snr[2]{}, extra[2]{};
 static int expect_len = -1, expect_to = -1;
 static float expect_rssi = 0;
-static uint32_t refused = 0, tx_err = 0, lost = 0;
+static uint32_t refused = 0, bad_refuse = 0, tx_err = 0, lost = 0;
 static uint32_t lambda_calls[2]{};
 
 // on_packet lambda
@@ -35,6 +35,7 @@ inline void seen(int r, const uint8_t *d, size_t n, float rssi, float snr) {
   const bool rssi_ok = std::fabs(rssi - expect_rssi) < 0.01f;
   const bool snr_ok = std::isnan(snr);
   got[r]++;
+  expect_to = -1;  // a second callback for this packet counts as extra
   if (!ok)
     bad_bytes[r]++;
   if (!rssi_ok)
@@ -118,15 +119,18 @@ inline bool xfer(uint32_t now, int size, int from, int key) {
   return false;
 }
 
-// Wrong size in fixed mode is refused before anything is written
+// Wrong size in fixed mode must be refused with no SPI traffic on either radio
 inline void wrong_size(int len, int size) {
   start_rec();
   buf[0] = 0xA7;
   const int rc = (int) radio(0)->transmit_packet(buf, size);
   MA.stop();
   MB.stop();
-  if (rc != 0)
+  if (rc != 0 && MA.total == 0 && MB.total == 0) {
     refused++;
+  } else {
+    bad_refuse++;
+  }
   ESP_LOGI(TAG, "P6 WRONGSIZE fixed=%d size=%d rc=%d windows_a=%u", len, size, rc, (unsigned) MA.total);
 }
 
@@ -185,12 +189,12 @@ inline void run() {
         sxair::log_sx1231("final", &model(r));
       ESP_LOGI(TAG,
                "P6RESULT got_a=%u got_b=%u bad_bytes=%u/%u bad_rssi=%u/%u bad_snr=%u/%u extra=%u/%u lambda=%u/%u "
-               "lost=%u tx_err=%u refused=%u warn=%d/%d",
+               "lost=%u tx_err=%u refused=%u bad_refuse=%u warn=%d/%d",
                (unsigned) got[0], (unsigned) got[1], (unsigned) bad_bytes[0], (unsigned) bad_bytes[1],
                (unsigned) bad_rssi[0], (unsigned) bad_rssi[1], (unsigned) bad_snr[0], (unsigned) bad_snr[1],
                (unsigned) extra[0], (unsigned) extra[1], (unsigned) lambda_calls[0], (unsigned) lambda_calls[1],
-               (unsigned) lost, (unsigned) tx_err, (unsigned) refused, radio(0)->status_has_warning(),
-               radio(1)->status_has_warning());
+               (unsigned) lost, (unsigned) tx_err, (unsigned) refused, (unsigned) bad_refuse,
+               radio(0)->status_has_warning(), radio(1)->status_has_warning());
       ESP_LOGI(TAG, "P6DONE");
       phase = 6;
       return;

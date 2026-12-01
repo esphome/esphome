@@ -22,9 +22,6 @@ struct Rec : sxair::Sx1231 {
   Tx log[MAXT];
   uint16_t nlog{0};
   uint32_t total{0}, ovf{0}, longw{0};
-  // TestPa1/TestPa2 writes, and their values when TX mode is written
-  uint32_t pa_writes{0}, ntx{0};
-  uint8_t tx_t1{0}, tx_t2{0};
   uint8_t reply_locked(uint16_t p) override {
     const uint8_t v = sxair::Sx1231::reply_locked(p);
     if (this->on && p < MAXB)
@@ -41,13 +38,6 @@ struct Rec : sxair::Sx1231 {
       }
     }
     sxair::Sx1231::byte_locked(p, v);
-    if (p == 1 && (this->addr == (0x5A | 0x80) || this->addr == (0x5C | 0x80)))
-      this->pa_writes++;
-    if (p == 1 && this->addr == (0x01 | 0x80) && ((v >> 2) & 7) == 3) {
-      this->ntx++;
-      this->tx_t1 = this->reg[0x5A];
-      this->tx_t2 = this->reg[0x5C];
-    }
   }
   void begin_locked() override { this->cur.n = 0; }
   void end_locked() override {

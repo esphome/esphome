@@ -12,7 +12,16 @@ S = re.compile(
     r"SPSUM s=(\d+) from=([AB]) radio=([AB]) windows=(\d+) entries=(\d+) ovf=(\d+) longw=(\d+)"
 )
 P6 = re.compile(r"P6RESULT (.*)")
-MUST_BE_ZERO = ("bad_bytes", "bad_rssi", "bad_snr", "extra", "lost", "tx_err")
+MUST_BE_ZERO = (
+    "bad_bytes",
+    "bad_rssi",
+    "bad_snr",
+    "bad_refuse",
+    "extra",
+    "lost",
+    "tx_err",
+)
+REFUSED = 3  # wrong-size sends at fixed L=1, 32, 64
 
 
 def load(p):
@@ -26,6 +35,8 @@ def load(p):
                 k, _, v = kv.partition("=")
                 if k in MUST_BE_ZERO and any(int(x) for x in v.split("/")):
                     problems.append(f"{p}: P6RESULT {kv}")
+                if k == "refused" and int(v) != REFUSED:
+                    problems.append(f"{p}: P6RESULT {kv}, expected {REFUSED}")
         if m := R.search(line):
             d[(int(m[1]), m[2], m[3])].append((int(m[6]), m[7], m[8], int(m[5])))
         elif m := S.search(line):
