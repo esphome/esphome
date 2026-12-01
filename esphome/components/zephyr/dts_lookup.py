@@ -86,9 +86,6 @@ def _reuse_or_build_edt(board: str) -> Any:
     # The app folder Zephyr takes an app.overlay from; the components' one is
     # written later, from what this devicetree says
     app_dir = build_dir / "app"
-    app_dir.mkdir(parents=True, exist_ok=True)
-    # Zephyr's configuration_files.cmake stops without one
-    (app_dir / "prj.conf").touch()
     cmd = [
         str(python.with_name(f"cmake{python.suffix}")),
         f"-DBOARD={board}",
@@ -119,12 +116,15 @@ def _reuse_or_build_edt(board: str) -> Any:
             reason = str(err)
     # Seconds on a slow machine, so the user sees why
     _LOGGER.info("Reading the devicetree of board %s: %s", board, reason)
-    # A run that doesn't finish must leave nothing to reuse or read
     try:
+        # A run that doesn't finish must leave nothing to reuse or read
         args_file.unlink(missing_ok=True)
         edt_pickle.unlink(missing_ok=True)
+        app_dir.mkdir(parents=True, exist_ok=True)
+        # Zephyr's configuration_files.cmake stops without one
+        (app_dir / "prj.conf").touch()
     except OSError as exc:
-        raise _DtsReadError(f"can't clear the last run: {exc}") from exc
+        raise _DtsReadError(f"can't prepare the run: {exc}") from exc
     _run_dts_step(cmd, env, framework_path)
     edt = _read_edt(edt_pickle)
     try:

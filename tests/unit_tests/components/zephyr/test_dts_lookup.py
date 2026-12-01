@@ -197,13 +197,16 @@ def _stdout_only_failure(step: _Step) -> None:
     step.result = subprocess.CompletedProcess([], 1, stdout=stdout, stderr=NOTICE)
 
 
-def _cant_clear(step: _Step) -> None:
-    """A build folder the user can't write to."""
+def _denied(method: str) -> Callable[[_Step], None]:
+    """A build folder the user can't write to: Path.`method` fails."""
 
-    def _denied(self: Path, missing_ok: bool = False) -> None:
-        raise PermissionError("denied")
+    def _setup(step: _Step) -> None:
+        def _raise(*args: Any, **kwargs: Any) -> None:
+            raise PermissionError("denied")
 
-    step.monkeypatch.setattr(Path, "unlink", _denied)
+        step.monkeypatch.setattr(Path, method, _raise)
+
+    return _setup
 
 
 def _no_pickle(step: _Step) -> None:
@@ -230,7 +233,15 @@ def _stale_pickle(step: _Step) -> None:
         (_cmake_error, "CMake Error: Invalid BOARD"),
         (_silent_failure, "CMake exit code 2"),
         (_stdout_only_failure, "line 3\nline 4\n(.|\n)*line 12$"),
-        (_cant_clear, "can't clear the last run: denied"),
+        pytest.param(
+            _denied("unlink"), "can't prepare the run: denied", id="unlink_denied"
+        ),
+        pytest.param(
+            _denied("mkdir"), "can't prepare the run: denied", id="mkdir_denied"
+        ),
+        pytest.param(
+            _denied("touch"), "can't prepare the run: denied", id="touch_denied"
+        ),
         (_no_pickle, "can't read .*edt.pickle: "),
         (_broken_pickle, "can't read .*edt.pickle: "),
         (_stale_pickle, "can't read .*edt.pickle: "),
