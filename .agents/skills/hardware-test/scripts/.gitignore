@@ -125,6 +125,10 @@ rp2_web_ble/*.txt
 scd30/*.log
 scd30/run-*.txt
 secrets.yaml
+sendspin_source/*-boot.txt
+sendspin_source/*-dev.txt
+sendspin_source/*-srv.txt
+sendspin_source/rec/
 sensor_filters/sf?*.yaml
 serial_proxy/*.log
 serial_proxy/*.txt

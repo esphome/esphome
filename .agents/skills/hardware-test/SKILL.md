@@ -317,6 +317,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `rtttl_edge_tap/` (note onset and release tap)
 - `scd30/` (SCD30 package, clock stretch timer, SDA unstick, runner and counts)
 - `sensor_filters/` (every filter shape with a fixed input sequence, per-board packages and runner)
+- `sendspin_source/` (Sendspin source server with codec choice and client approval, bit-exact S3 loopback tone generator,
+  frame checker, stats summary, runner and flasher)
 - `serial_proxy/` (simulated serial device, raw API client, case suite)
 - `sigma_delta/` (sigma_delta pin density probe, sequence generator, analyzer, runner)
 - `signed_ota/` (C3 config with `verification_keys`, signing and CRC corruption script, OTA sequence runner)
