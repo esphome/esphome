@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 #include "esphome/core/application.h"
@@ -74,11 +75,6 @@ void TsdbComponent::format_path_(char *buffer, size_t size) const {
 }
 
 void TsdbComponent::setup() {
-  if (this->columns_.empty()) {
-    ESP_LOGE(TAG, "no columns configured");
-    this->mark_failed(LOG_STR("no columns configured"));
-    return;
-  }
   if (!this->mount_filesystem_()) {
     this->mark_failed(LOG_STR("mounting the LittleFS partition"));
     return;
@@ -94,13 +90,11 @@ void TsdbComponent::setup() {
 }
 
 void TsdbComponent::on_shutdown() {
-  if (this->db_ == nullptr) {
-    this->unmount_filesystem_();
-    return;
+  if (this->db_ != nullptr) {
+    this->flush_(true);
+    ESP_LOGI(TAG, "%s: closing on shutdown", this->file_.c_str());
+    this->close_database_();
   }
-  this->flush_(true);
-  ESP_LOGI(TAG, "%s: closing on shutdown", this->file_.c_str());
-  this->close_database_();
   this->unmount_filesystem_();
 }
 
@@ -197,6 +191,16 @@ bool TsdbComponent::open_database_() {
     ESP_LOGE(TAG, "%s: esp_tsdb refused to open %s (%" PRIu32 " columns, up to %" PRIu32 " records)",
              this->file_.c_str(), path, static_cast<uint32_t>(this->columns_.size()), max_records);
     return false;
+  }
+  // The engine only compares the column count: reordered names would mislabel every new reading.
+  for (size_t index = 0; index < names.size(); index++) {
+    const char *saved = tsdb_get_param_name_h(static_cast<tsdb_t *>(this->db_), index);
+    if (saved == nullptr || strcmp(saved, names[index]) != 0) {
+      ESP_LOGE(TAG, "%s: saved column names differ at '%s' - restore them or recreate the history", this->file_.c_str(),
+               names[index]);
+      this->close_database_();
+      return false;
+    }
   }
 
   tsdb_stats_t stats = {};

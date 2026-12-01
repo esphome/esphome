@@ -120,7 +120,7 @@ def _config(columns: list[dict] | None = None, **overrides: int) -> dict:
     config = {
         CONF_COLUMNS: [_column()] if columns is None else columns,
         CONF_PARTITION_SIZE: 512 * 1024,
-        CONF_MAX_FILE_SIZE: 384 * 1024,
+        CONF_MAX_FILE_SIZE: 224 * 1024,
     }
     config.update(overrides)
     return config
@@ -155,12 +155,17 @@ def test_validate_config_accepts_finite_boundaries() -> None:
     assert _validate_config(config) is config
 
 
-def test_validate_config_reserves_room_for_filesystem_metadata() -> None:
-    # A budget within LITTLEFS_RESERVED_BYTES of the partition leaves LittleFS
-    # no blocks for its own metadata.
-    with pytest.raises(cv.Invalid, match="leaves no room for the filesystem metadata"):
-        _validate_config(_config(max_file_size=500 * 1024))
-    assert _validate_config(_config())[CONF_MAX_FILE_SIZE] == 384 * 1024
+def test_validate_config_limits_column_names_by_utf8_bytes() -> None:
+    assert _validate_config(_config(columns=[_column("é" * 15 + "A")]))
+    with pytest.raises(cv.Invalid, match="longer than 31 bytes"):
+        _validate_config(_config(columns=[_column("é" * 16)]))
+
+
+def test_validate_config_needs_room_for_a_second_copy_of_the_file() -> None:
+    # (512KB - 16KB of metadata) / 2 = 248KB is the largest file that can be rewritten.
+    assert _validate_config(_config(max_file_size=248 * 1024))
+    with pytest.raises(cv.Invalid, match="must hold max_file_size twice"):
+        _validate_config(_config(max_file_size=248 * 1024 + 1))
 
 
 def test_idf_manifest_declares_the_engine_versions() -> None:

@@ -66,11 +66,7 @@ CONF_ON_MISSING = "on_missing"
 CONF_SCALE_FACTOR = "scale_factor"
 CONF_TSDB_ID = "tsdb_id"
 
-MISSING_POLICIES = {
-    "skip": MissingPolicy.MISSING_SKIP,
-    "hold": MissingPolicy.MISSING_HOLD,
-    "sentinel": MissingPolicy.MISSING_SENTINEL,
-}
+MISSING_POLICIES = MissingPolicy.options("skip", "hold", "sentinel", prefix="MISSING_")
 
 _SIZE_UNITS = {
     "": 1,
@@ -141,6 +137,8 @@ def _validate_config(config: ConfigType) -> ConfigType:
         raise cv.Invalid(f"duplicate column name(s): {', '.join(duplicates)}")
     for column in columns:
         name = column[CONF_NAME]
+        if len(name.encode()) > TSDB_MAX_NAME_LENGTH:  # the engine stores bytes
+            raise cv.Invalid(f"'{name}': longer than {TSDB_MAX_NAME_LENGTH} bytes")
         scale = column[CONF_SCALE_FACTOR]
         # YAML `.nan`/`.inf` pass cv.float_ and reach the int16 cast as UB, or as the literal `inff`.
         if not math.isfinite(scale):
@@ -151,10 +149,11 @@ def _validate_config(config: ConfigType) -> ConfigType:
             raise cv.Invalid(f"'{name}': offset must be a finite number")
     partition = config[CONF_PARTITION_SIZE]
     max_file = config[CONF_MAX_FILE_SIZE]
-    if max_file + LITTLEFS_RESERVED_BYTES > partition:
+    # A sync rewrites the whole file copy-on-write, so the partition holds it twice.
+    if 2 * max_file + LITTLEFS_RESERVED_BYTES > partition:
         raise cv.Invalid(
-            "max_file_size leaves no room for the filesystem metadata in "
-            f"partition_size (at least {LITTLEFS_RESERVED_BYTES // 1024}KB is needed)"
+            "partition_size must hold max_file_size twice, plus "
+            f"{LITTLEFS_RESERVED_BYTES // 1024}KB of filesystem metadata"
         )
     return config
 
@@ -189,7 +188,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_PARTITION_SIZE, default="512KB"): _validate_partition_size,
             cv.Optional(CONF_FORMAT_ON_FIRST_BOOT, default=True): cv.boolean,
-            cv.Optional(CONF_MAX_FILE_SIZE, default="384KB"): _validate_size,
+            cv.Optional(CONF_MAX_FILE_SIZE, default="224KB"): _validate_size,
             cv.Optional(CONF_INDEX_STRIDE, default=380): cv.int_range(
                 min=1, max=100000
             ),

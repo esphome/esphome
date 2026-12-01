@@ -82,7 +82,7 @@ class TsdbComponent : public PollingComponent {
 #endif
   void *db_{nullptr};
   uint32_t partition_size_{512 * 1024};
-  uint32_t max_file_size_{384 * 1024};
+  uint32_t max_file_size_{224 * 1024};
   uint32_t index_stride_{tsdbmath::INDEX_DEFAULT_STRIDE};
   uint32_t buffer_pool_size_{4096};
   uint32_t sync_interval_{60000};
