@@ -74,9 +74,10 @@ TEST(MqMath, CalibrationNeedsTwoValidSamplesAndAMajority) {
   EXPECT_EQ(2u, calibration_required(1));
   EXPECT_EQ(2u, calibration_required(2));
   EXPECT_EQ(2u, calibration_required(3));
+  EXPECT_EQ(3u, calibration_required(4));  // half is not enough
   // Then a majority of the attempts.
   EXPECT_EQ(3u, calibration_required(5));
-  EXPECT_EQ(25u, calibration_required(50));
+  EXPECT_EQ(26u, calibration_required(50));
 }
 
 TEST(MqMath, RailLimitFollowsTheCurveAndRatioConvention) {
@@ -206,6 +207,19 @@ TEST(MqMath, SourceTrackerLearnsTheCadence) {
   tracker.record(20.0f, 61000 + 2400000);
   EXPECT_EQ(1200000u, tracker.gap_ms);
   EXPECT_EQ(3600000u, tracker.max_age());
+}
+
+TEST(MqMath, SourceTrackerKeepsIntervalsOfDays) {
+  constexpr uint32_t WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  SourceTracker tracker;
+  for (uint32_t i = 0; i < 4; i++)
+    tracker.record(20.0f, 1000 + i * WEEK_MS);
+  EXPECT_EQ(WEEK_MS, tracker.gap_ms);
+  EXPECT_EQ(3 * WEEK_MS, tracker.max_age());
+
+  // Three periods beyond the 32-bit clock saturate short of `never`.
+  tracker.gap_ms = 20u * 24 * 60 * 60 * 1000;
+  EXPECT_EQ(UINT32_MAX - 1, tracker.max_age());
 }
 
 TEST(MqMath, SourceTrackerFollowsAConfiguredTimeout) {

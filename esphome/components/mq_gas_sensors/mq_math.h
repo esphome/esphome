@@ -182,7 +182,7 @@ inline bool calibration_is_stable(float min_value, float max_value, float mean) 
 
 /// Valid samples a calibration needs: a majority of its attempts, two at least, so
 /// a one-sample run can never become the reference.
-inline uint32_t calibration_required(uint32_t attempts) { return std::max<uint32_t>((attempts + 1) / 2, 2); }
+inline uint32_t calibration_required(uint32_t attempts) { return std::max<uint32_t>(attempts / 2 + 1, 2); }
 
 /// True when a source state is recent enough to be used.
 ///
@@ -222,10 +222,12 @@ struct SourceTracker {
   void record(float value, uint32_t now_ms) {
     if (this->last_ms != 0) {
       const uint32_t gap = now_ms - this->last_ms;
-      if (this->gap_ms == 0) {
+      // Intervals of days overflow 32 bits once weighted or multiplied.
+      const uint64_t estimate = this->gap_ms;
+      if (estimate == 0) {
         this->gap_ms = gap;
-      } else if (gap < this->gap_ms * OUTAGE_FACTOR) {
-        this->gap_ms = (this->gap_ms * (AVERAGE_WEIGHT - 1) + gap) / AVERAGE_WEIGHT;
+      } else if (gap < estimate * OUTAGE_FACTOR) {
+        this->gap_ms = static_cast<uint32_t>((estimate * (AVERAGE_WEIGHT - 1) + gap) / AVERAGE_WEIGHT);
         this->slow_gaps = 0;
       } else if (++this->slow_gaps >= SLOW_GAPS_TO_ADOPT) {
         this->gap_ms = gap;
@@ -242,7 +244,11 @@ struct SourceTracker {
   uint32_t max_age() const {
     if (this->timeout_ms != 0)
       return this->timeout_ms;
-    return this->gap_ms == 0 ? UNLEARNED_MS : std::max<uint32_t>(STALE_MS, this->gap_ms * OUTAGE_FACTOR);
+    if (this->gap_ms == 0)
+      return UNLEARNED_MS;
+    // A derived age stays finite: `UINT32_MAX` is reserved for `never`.
+    const uint64_t periods = static_cast<uint64_t>(this->gap_ms) * OUTAGE_FACTOR;
+    return static_cast<uint32_t>(std::min<uint64_t>(std::max<uint64_t>(periods, STALE_MS), UINT32_MAX - 1));
   }
 
   /// The source delivered a finite state recently enough, judged at `now_ms`.

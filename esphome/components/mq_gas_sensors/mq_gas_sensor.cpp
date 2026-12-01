@@ -36,14 +36,14 @@ static const LogString *regression_method_name(RegressionMethod method) {
 void MQGasSensor::publish_log_(LogSeverity level, const char *message) {
   if (this->log_sensor_ == nullptr)
     return;
-  if (level == LogSeverity::LOG_SEVERITY_DEBUG) {
+  if (level == LogSeverity::LOG_SEVERITY_VERBOSE) {
     // The per-update line: at a 1 s update interval a text state per second would
     // flood the Home Assistant recorder, so it is mirrored at most every
-    // LOG_SENSOR_DEBUG_INTERVAL_MS (the console log keeps every line).
+    // LOG_SENSOR_VERBOSE_INTERVAL_MS (the console log keeps every line).
     const uint32_t now = App.get_loop_component_start_time();
-    if (this->last_log_sensor_debug_ != 0 && now - this->last_log_sensor_debug_ < LOG_SENSOR_DEBUG_INTERVAL_MS)
+    if (this->last_log_sensor_verbose_ != 0 && now - this->last_log_sensor_verbose_ < LOG_SENSOR_VERBOSE_INTERVAL_MS)
       return;
-    this->last_log_sensor_debug_ = now;
+    this->last_log_sensor_verbose_ = now;
   }
   this->log_sensor_->publish_state(message);
 }
@@ -85,8 +85,11 @@ void MQGasSensor::log_message_(LogSeverity level, const LogString *format, ...) 
     case LogSeverity::LOG_SEVERITY_INFO:
       ESP_LOGI(TAG, "%s", message);
       break;
-    default:
+    case LogSeverity::LOG_SEVERITY_DEBUG:
       ESP_LOGD(TAG, "%s", message);
+      break;
+    default:
+      ESP_LOGV(TAG, "%s", message);
       break;
   }
 
@@ -461,7 +464,7 @@ void MQGasSensor::update() {
     this->correction_ = NAN;
     this->publish_diagnostics_();
     this->publish_state(NAN);
-    this->log_message_(LogSeverity::LOG_SEVERITY_DEBUG,
+    this->log_message_(LogSeverity::LOG_SEVERITY_VERBOSE,
                        LOG_STR("update skipped, a calibration is running - the sensor must be in clean air"));
     return;
   }
@@ -546,7 +549,7 @@ void MQGasSensor::update() {
     this->clear_reading_warnings_();
     this->log_reading_(ppm);
     this->warn_ceiling_(ppm);
-    this->log_message_(LogSeverity::LOG_SEVERITY_DEBUG,
+    this->log_message_(LogSeverity::LOG_SEVERITY_VERBOSE,
                        LOG_STR("V=%.4f V is at the supply - the sensor is saturated, reporting the top of the range"),
                        this->sensor_voltage_);
     this->publish_reading_(ppm);
@@ -581,7 +584,7 @@ void MQGasSensor::update() {
   this->warn_ceiling_(ppm);
 
   this->log_reading_(ppm);
-  this->log_message_(LogSeverity::LOG_SEVERITY_DEBUG,
+  this->log_message_(LogSeverity::LOG_SEVERITY_VERBOSE,
                      LOG_STR("V=%.4f V, RS=%.4f kOhm, ratio=%.4f (correction=%.4f) -> %.1f ppm"), this->sensor_voltage_,
                      this->rs_, this->ratio_, this->correction_, ppm);
 
