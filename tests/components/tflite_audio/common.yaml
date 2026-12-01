@@ -18,11 +18,20 @@ tflite_audio:
     sliding_window_size: 10
     features_step_size: 20
     stop_after_detection: false
+    task_core: 0
+    ring_buffer_duration: 300ms
     on_detection:
       - logger.log:
           format: "Detected %s"
           args: [wake_word.c_str()]
       - tflite_audio.stop: test_audio
+      - if:
+          condition:
+            - tflite_audio.is_enabled: test_audio_shared
+          then:
+            - tflite_audio.disable: test_audio_shared
+          else:
+            - tflite_audio.enable: test_audio_shared
       - if:
           condition:
             - not:

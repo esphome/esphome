@@ -50,6 +50,83 @@ def test_unreadable_model_is_rejected(tmp_path: Path) -> None:
         tflite_audio.validate_model_io(model)
 
 
+def test_manifest_supplies_the_tuning_values() -> None:
+    manifest = {
+        "version": 2,
+        "wake_word": "Okay Nabu",
+        "micro": {
+            "probability_cutoff": 0.85,
+            "sliding_window_size": 5,
+            "feature_step_size": 10,
+            "tensor_arena_size": 26080,
+        },
+    }
+    assert tflite_audio.manifest_values(manifest) == {
+        "wake_word": "Okay Nabu",
+        "probability_cutoff": 0.85,
+        "sliding_window_size": 5,
+        "features_step_size": 10,
+        "tensor_arena_size": 26080,
+    }
+
+
+def test_version_1_manifest_implies_step_and_arena() -> None:
+    manifest = {
+        "version": 1,
+        "micro": {"probability_cutoff": 0.5, "sliding_window_average_size": 10},
+    }
+    assert tflite_audio.manifest_values(manifest) == {
+        "probability_cutoff": 0.5,
+        "sliding_window_size": 10,
+        "features_step_size": 20,
+        "tensor_arena_size": 45672,
+    }
+
+
+def test_manifest_of_another_kind_supplies_nothing() -> None:
+    assert not tflite_audio.manifest_values({"model": "digit.tflite"})
+
+
+@pytest.mark.parametrize(
+    "micro",
+    [
+        {"probability_cutoff": 1.5},
+        {"sliding_window_size": 0},
+        {"feature_step_size": 40},
+        {"minimum_esphome_version": "2999.1.0"},
+        "not a mapping",
+    ],
+)
+def test_invalid_manifest_is_rejected(micro: object) -> None:
+    with pytest.raises(cv.Invalid, match="Invalid model manifest"):
+        tflite_audio.manifest_values({"version": 2, "micro": micro})
+
+
+@pytest.mark.parametrize(
+    ("manifest", "configured", "expected"),
+    [
+        (None, {}, 0.9),
+        ({"micro": {"probability_cutoff": 0.7}}, {}, 0.7),
+        ({"micro": {"probability_cutoff": 0.7}}, {"probability_cutoff": 0.6}, 0.6),
+    ],
+)
+def test_the_entry_wins_over_the_manifest_and_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+    manifest: dict | None,
+    configured: dict,
+    expected: float,
+) -> None:
+    monkeypatch.setattr(tflite_audio, "resolve_model_manifest", lambda _: manifest)
+    assert tflite_audio.apply_manifest(configured)["probability_cutoff"] == expected
+
+
+@pytest.mark.parametrize("option", ["task_core", "ring_buffer_duration"])
+def test_one_engine_takes_one_value(option: str) -> None:
+    tflite_audio.check_engine_options([{option: 1}, {}, {option: 1}])
+    with pytest.raises(cv.Invalid, match=option):
+        tflite_audio.check_engine_options([{option: 1}, {}, {option: 0}])
+
+
 def _entry(**changes: object) -> dict:
     source = {"microphone": "mic", "bits_per_sample": 16, "channels": [0]}
     return {

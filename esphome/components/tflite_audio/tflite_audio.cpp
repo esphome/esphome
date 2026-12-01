@@ -29,14 +29,28 @@ void TFLiteAudio::setup() {
     this->window_.init(this->sliding_window_size_);
 }
 
+void TFLiteAudio::set_preference_key(uint32_t key) {
+  this->preference_ = global_preferences->make_preference<bool>(key);
+  bool enabled;
+  if (this->preference_.load(&enabled))
+    this->enabled_ = enabled;
+}
+
+void TFLiteAudio::set_enabled_(bool enabled) {
+  if (this->enabled_.exchange(enabled) != enabled)
+    this->preference_.save(&enabled);
+}
+
 void TFLiteAudio::dump_config() {
   TFLiteMicroHelper::dump_config();
   ESP_LOGCONFIG(TAG,
                 "TFLite Audio model:\n"
                 "  Wake word: %s\n"
                 "  Probability cutoff: %.2f\n"
-                "  Sliding window size: %zu",
-                this->wake_word_, this->probability_cutoff_ / 255.0f, this->sliding_window_size_);
+                "  Sliding window size: %zu\n"
+                "  Enabled: %s",
+                this->wake_word_, this->probability_cutoff_ / 255.0f, this->sliding_window_size_,
+                YESNO(this->enabled_.load()));
 }
 
 // Also called before setup(), from on_boot: loop() acts on the request once the component is set up.
@@ -57,7 +71,7 @@ void TFLiteAudio::loop() {
         LOG_STR_ARG(error == Error::ERROR_MODEL ? LOG_STR("could not load the model") : LOG_STR("inference failed")));
   }
 
-  if (this->detected_.exchange(false) && this->wanted_) {
+  if (this->detected_.exchange(false) && this->should_listen_()) {
     ESP_LOGD(TAG, "Detected '%s' with an average probability of %.2f", this->wake_word_,
              this->detected_probability_.load() / 255.0f);
     if (this->stop_after_detection_)
@@ -71,7 +85,7 @@ void TFLiteAudio::loop() {
     this->wanted_ = false;
 
   // The engine sees this and brings up its task.
-  if (this->wanted_ && this->state_ == State::STATE_STOPPED)
+  if (this->should_listen_() && this->state_ == State::STATE_STOPPED)
     this->state_ = State::STATE_STARTING;
 }
 
@@ -79,7 +93,7 @@ bool TFLiteAudio::service(bool paused, bool *loaded) {
   const State state = this->state_;
   if (state == State::STATE_STOPPED)
     return false;
-  if (!this->wanted_) {
+  if (!this->should_listen_()) {
     this->unload_streaming_model_();
     this->state_ = State::STATE_STOPPED;
     return false;
@@ -96,7 +110,7 @@ bool TFLiteAudio::service(bool paused, bool *loaded) {
 }
 
 void TFLiteAudio::process_features(const int8_t *features) {
-  if (this->state_ != State::STATE_DETECTING || !this->wanted_)
+  if (this->state_ != State::STATE_DETECTING || !this->should_listen_())
     return;
   if (!this->invoke_on_(features)) {
     this->fail_(Error::ERROR_INFERENCE);
@@ -118,7 +132,7 @@ void TFLiteAudio::fail_(Error error) {
   App.wake_loop_threadsafe();
 }
 
-bool TFLiteAudio::load_streaming_model_() {
+bool TFLiteAudio::load_with_arena_(size_t arena_size) {
   RAMAllocator<uint8_t> allocator;
   this->variable_arena_ = allocator.allocate(VARIABLE_ARENA_SIZE);
   if (this->variable_arena_ == nullptr)
@@ -127,8 +141,28 @@ bool TFLiteAudio::load_streaming_model_() {
   if (micro_allocator == nullptr)
     return false;
   this->set_resource_variables(tflite::MicroResourceVariables::Create(micro_allocator, MAX_RESOURCE_VARIABLES));
-  if (!this->load_model())
+  this->set_tensor_arena_size(arena_size);
+  return this->load_model();
+}
+
+bool TFLiteAudio::load_streaming_model_() {
+  // The runtime takes the size of a stateful model's arena as it is. What a manifest names does not hold on every
+  // chip and esp-nn version, so larger ones are tried before giving up.
+  const size_t size = this->get_tensor_arena_size();
+  bool loaded = false;
+  for (const size_t arena_size : {size, size + size / 2, size * 2}) {
+    if (arena_size != size) {
+      ESP_LOGW(TAG, "'%s': trying a tensor arena of %zu bytes", this->wake_word_, arena_size);
+    }
+    loaded = this->load_with_arena_(arena_size);
+    if (loaded)
+      break;
+    this->unload_streaming_model_();  // the next attempt needs fresh resource variables
+  }
+  if (!loaded) {
+    this->set_tensor_arena_size(size);  // the next start() begins from the configured size again
     return false;
+  }
 
   tflite_micro_runtime::InferenceSession session(this);
   const TfLiteTensor *input = session.input_tensor();

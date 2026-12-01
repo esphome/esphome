@@ -2,7 +2,8 @@
 
 Each entry is one model. The models of one microphone share an engine, which captures
 the audio and turns it into spectrogram features once. The runtime and its
-sub-components load and run the models.
+sub-components load and run the models. A JSON manifest that names the model also
+supplies the tuning values the entry does not set.
 """
 
 from pathlib import Path
@@ -19,17 +20,26 @@ from esphome.components.tflite_micro_runtime import (
     final_validate,
 )
 from esphome.components.tflite_model_io.model_reader import read_model_io
-from esphome.components.tflite_model_source import resolve_model_source
+from esphome.components.tflite_model_source import (
+    resolve_model_manifest,
+    resolve_model_source,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_CHANNELS,
+    CONF_FRAMEWORK,
     CONF_GAIN_FACTOR,
     CONF_ID,
     CONF_MICROPHONE,
+    CONF_MODEL,
     CONF_TASK_STACK_IN_PSRAM,
+    CONF_VERSION,
+    PLATFORM_ESP32,
 )
 from esphome.core import CORE
+import esphome.final_validate as fv
+from esphome.helpers import fnv1a_32bit_hash
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@nliaudat"]
@@ -50,14 +60,78 @@ CONF_ENGINE_ID = "engine_id"
 CONF_FEATURES_STEP_SIZE = "features_step_size"
 CONF_ON_DETECTION = "on_detection"
 CONF_PROBABILITY_CUTOFF = "probability_cutoff"
+CONF_RING_BUFFER_DURATION = "ring_buffer_duration"
 CONF_SLIDING_WINDOW_SIZE = "sliding_window_size"
 CONF_STOP_AFTER_DETECTION = "stop_after_detection"
+CONF_TASK_CORE = "task_core"
 CONF_WAKE_WORD = "wake_word"
+
+# Used when neither the entry nor a manifest sets them.
+TUNING_DEFAULTS = {
+    CONF_PROBABILITY_CUTOFF: 0.9,
+    CONF_SLIDING_WINDOW_SIZE: 5,
+    CONF_FEATURES_STEP_SIZE: 10,
+}
+# What the models of a version 1 manifest need; that format does not name them.
+V1_MANIFEST_VALUES = {CONF_FEATURES_STEP_SIZE: 20, CONF_TENSOR_ARENA_SIZE: 45672}
+
+PROBABILITY_CUTOFF_RANGE = cv.float_range(min=0, max=1)
+SLIDING_WINDOW_RANGE = cv.int_range(min=1, max=255)
+FEATURES_STEP_RANGE = cv.int_range(min=1, max=30)
+
+# The "micro" section of a manifest, in the format micro_wake_word reads.
+MANIFEST_MICRO_SCHEMA = cv.Schema(
+    {
+        cv.Optional("probability_cutoff"): PROBABILITY_CUTOFF_RANGE,
+        cv.Optional("sliding_window_size"): SLIDING_WINDOW_RANGE,
+        # The name in version 1
+        cv.Optional("sliding_window_average_size"): SLIDING_WINDOW_RANGE,
+        cv.Optional("feature_step_size"): FEATURES_STEP_RANGE,
+        cv.Optional("tensor_arena_size"): cv.int_range(min=1),
+        cv.Optional("minimum_esphome_version"): cv.All(
+            cv.version_number, cv.validate_esphome_version
+        ),
+    },
+    extra=cv.ALLOW_EXTRA,
+)
+# From the name in the manifest to the option it supplies
+MANIFEST_KEYS = {
+    "probability_cutoff": CONF_PROBABILITY_CUTOFF,
+    "sliding_window_size": CONF_SLIDING_WINDOW_SIZE,
+    "sliding_window_average_size": CONF_SLIDING_WINDOW_SIZE,
+    "feature_step_size": CONF_FEATURES_STEP_SIZE,
+    "tensor_arena_size": CONF_TENSOR_ARENA_SIZE,
+}
 
 tflite_audio_ns = cg.esphome_ns.namespace("tflite_audio")
 # The component extends the helper, so the runtime finds the entry's model.
 TFLiteAudio = tflite_audio_ns.class_("TFLiteAudio", TFLiteMicroHelper)
 AudioEngine = tflite_audio_ns.class_("AudioEngine", cg.Component)
+
+
+def manifest_values(manifest: dict) -> ConfigType:
+    """The options a model manifest supplies; none for a manifest of another kind."""
+    if "micro" not in manifest:
+        return {}
+    try:
+        micro = MANIFEST_MICRO_SCHEMA(manifest["micro"])
+        values = dict(V1_MANIFEST_VALUES) if manifest.get(CONF_VERSION) == 1 else {}
+        if CONF_WAKE_WORD in manifest:
+            values[CONF_WAKE_WORD] = cv.string_strict(manifest[CONF_WAKE_WORD])
+    except cv.Invalid as err:
+        raise cv.Invalid(f"Invalid model manifest: {err}", path=[CONF_MODEL]) from err
+    values.update(
+        {option: micro[key] for key, option in MANIFEST_KEYS.items() if key in micro}
+    )
+    return values
+
+
+def apply_manifest(config: ConfigType) -> ConfigType:
+    """Fill in what the entry leaves out: from the manifest first, then the defaults."""
+    manifest = resolve_model_manifest(config)
+    values = {} if manifest is None else manifest_values(manifest)
+    return TUNING_DEFAULTS | values | config
+
 
 CONFIG_SCHEMA = cv.All(
     PER_MODEL_SCHEMA.extend(
@@ -74,15 +148,20 @@ CONFIG_SCHEMA = cv.All(
                 max_channels=1,
             ),
             cv.Optional(CONF_WAKE_WORD): cv.string_strict,
-            cv.Optional(CONF_PROBABILITY_CUTOFF, default="90%"): cv.percentage,
-            cv.Optional(CONF_SLIDING_WINDOW_SIZE, default=5): cv.int_range(
-                min=1, max=255
-            ),
-            cv.Optional(CONF_FEATURES_STEP_SIZE, default=10): cv.int_range(
-                min=1, max=30
-            ),
+            # No schema defaults: apply_manifest fills these in.
+            cv.Optional(CONF_PROBABILITY_CUTOFF): cv.percentage,
+            cv.Optional(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
+            cv.Optional(CONF_FEATURES_STEP_SIZE): FEATURES_STEP_RANGE,
             cv.Optional(CONF_STOP_AFTER_DETECTION, default=True): cv.boolean,
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
+            # -1 leaves the choice to the scheduler
+            cv.Optional(CONF_TASK_CORE): cv.int_range(min=-1, max=1),
+            cv.Optional(CONF_RING_BUFFER_DURATION): cv.All(
+                cv.positive_time_period_milliseconds,
+                cv.Range(
+                    min=cv.TimePeriod(milliseconds=120), max=cv.TimePeriod(seconds=1)
+                ),
+            ),
             cv.Optional(CONF_ON_DETECTION): automation.validate_automation(single=True),
             cv.Optional(CONF_ON_RESULT): cv.invalid(
                 f"tflite_audio reports detections through {CONF_ON_DETECTION}"
@@ -90,6 +169,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
+    apply_manifest,
 )
 
 
@@ -126,10 +206,51 @@ def validate_model_io(model_path: Path) -> None:
         )
 
 
-def _validate_model(config: ConfigType) -> None:
+def _validate_model(config: ConfigType) -> ConfigType:
     final_validate(config)
     model_path, _ = resolve_model_source(config)
     validate_model_io(model_path)
+    return config
+
+
+def _validate_task_core(config: ConfigType) -> None:
+    if config.get(CONF_TASK_CORE) != 1:
+        return
+    esp32.only_on_variant(
+        supported=[
+            esp32.VARIANT_ESP32,
+            esp32.VARIANT_ESP32S3,
+            esp32.VARIANT_ESP32P4,
+            esp32.VARIANT_ESP32H4,
+            esp32.VARIANT_ESP32S31,
+        ],
+        msg_prefix="tflite_audio task_core: 1",
+    )(config)
+    sdkconfig = fv.full_config.get()[PLATFORM_ESP32][CONF_FRAMEWORK][
+        esp32.CONF_SDKCONFIG_OPTIONS
+    ]
+    if sdkconfig.get("CONFIG_FREERTOS_UNICORE") == "y":
+        raise cv.Invalid("task_core: 1 requires FreeRTOS dual-core mode")
+
+
+def check_engine_options(entries: list[ConfigType]) -> None:
+    """Reject two settings for the one task and buffer that entries share."""
+    for option in (CONF_TASK_CORE, CONF_RING_BUFFER_DURATION):
+        values = [e[option] for e in entries if option in e]
+        if any(value != values[0] for value in values):
+            raise cv.Invalid(
+                f"Entries that share an engine (same microphone settings and "
+                f"{CONF_FEATURES_STEP_SIZE}) have different values for {option}",
+                path=[option],
+            )
+
+
+def _validate_engine_options(config: ConfigType) -> None:
+    _validate_task_core(config)
+    key = engine_key(config)
+    check_engine_options(
+        [e for e in fv.full_config.get()[DOMAIN] if engine_key(e) == key]
+    )
 
 
 FINAL_VALIDATE_SCHEMA = cv.All(
@@ -144,6 +265,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
         extra=cv.ALLOW_EXTRA,
     ),
     _validate_model,
+    _validate_engine_options,
 )
 
 
@@ -173,6 +295,12 @@ async def _engine_for(config: ConfigType) -> cg.MockObj:
     if any(e.get(CONF_TASK_STACK_IN_PSRAM) for e in entries):
         cg.add(engine.set_task_stack_in_psram(True))
         psram.request_external_task_stack()
+    # Equal wherever they are set; check_engine_options() saw to that.
+    shared = {key: value for entry in entries for key, value in entry.items()}
+    if (core := shared.get(CONF_TASK_CORE)) is not None:
+        cg.add(engine.set_task_core(core))
+    if (duration := shared.get(CONF_RING_BUFFER_DURATION)) is not None:
+        cg.add(engine.set_ring_buffer_duration(duration.total_milliseconds))
     ota.request_ota_state_listeners()
     await cg.register_component(engine, {})
     mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
@@ -198,6 +326,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_probability_cutoff(int(config[CONF_PROBABILITY_CUTOFF] * 255)))
     cg.add(var.set_sliding_window_size(config[CONF_SLIDING_WINDOW_SIZE]))
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
+    # Where the enable state is saved
+    cg.add(var.set_preference_key(fnv1a_32bit_hash(f"{DOMAIN} {config[CONF_ID]}")))
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
 
     if on_detected := config.get(CONF_ON_DETECTION):
@@ -224,4 +354,17 @@ automation.register_apply_action(
 )
 automation.register_apply_condition(
     "tflite_audio.is_running", TFLITE_AUDIO_ACTION_SCHEMA, "is_running()"
+)
+automation.register_apply_action(
+    "tflite_audio.enable",
+    TFLITE_AUDIO_ACTION_SCHEMA,
+    automation.ApplyCall("enable()"),
+)
+automation.register_apply_action(
+    "tflite_audio.disable",
+    TFLITE_AUDIO_ACTION_SCHEMA,
+    automation.ApplyCall("disable()"),
+)
+automation.register_apply_condition(
+    "tflite_audio.is_enabled", TFLITE_AUDIO_ACTION_SCHEMA, "is_enabled()"
 )

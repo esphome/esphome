@@ -10,6 +10,7 @@
 
 #include "esphome/components/tflite_micro_runtime/tflite_micro_runtime.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/preferences.h"
 
 #include <atomic>
 #include <string>
@@ -34,6 +35,11 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void stop() { this->wanted_ = false; }
   bool is_running() const { return this->state_ != State::STATE_STOPPED; }
 
+  /// A disabled model stays out of memory, started or not. Saved across restarts.
+  void enable() { this->set_enabled_(true); }
+  void disable() { this->set_enabled_(false); }
+  bool is_enabled() const { return this->enabled_; }
+
   void set_engine(AudioEngine *engine) { this->engine_ = engine; }
   /// The name must outlive the component; code generation passes a string literal.
   void set_wake_word(const char *wake_word) { this->wake_word_ = wake_word; }
@@ -41,6 +47,8 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void set_probability_cutoff(uint8_t cutoff) { this->probability_cutoff_ = cutoff; }
   void set_sliding_window_size(size_t size) { this->sliding_window_size_ = size; }
   void set_stop_after_detection(bool stop) { this->stop_after_detection_ = stop; }
+  /// Restores the saved enable state.
+  void set_preference_key(uint32_t key);
   Trigger<std::string> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
 
   // For the engine.
@@ -70,11 +78,16 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   };
 
   bool load_streaming_model_();
+  /// Create the resource variables and load the model with an arena of this size.
+  bool load_with_arena_(size_t arena_size);
   void unload_streaming_model_();
   /// Add one feature slice to the model input and invoke once the input holds a full stride.
   bool invoke_on_(const int8_t *features);
   /// On the task: unload and report why.
   void fail_(Error error);
+  void set_enabled_(bool enabled);
+  /// Started and enabled.
+  bool should_listen_() const { return this->wanted_ && this->enabled_; }
 
   AudioEngine *engine_{nullptr};
   const char *wake_word_{""};
@@ -84,11 +97,13 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   size_t sliding_window_size_{5};
   size_t stride_{1};  // feature slices per inference, from the model input
   size_t stride_step_{0};
+  ESPPreferenceObject preference_;
 
   // Written by one side and read by the other.
   std::atomic<State> state_{State::STATE_STOPPED};
   std::atomic<Error> error_{Error::ERROR_NONE};
   std::atomic<bool> wanted_{false};
+  std::atomic<bool> enabled_{true};
   std::atomic<bool> detected_{false};
   std::atomic<uint8_t> detected_probability_{0};
 
