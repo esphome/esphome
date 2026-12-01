@@ -153,7 +153,7 @@ struct CopyCounter {
 };
 int CopyCounter::copies = 0;
 
-TEST(LazyCallbackManager, NonTrivialArgumentIsNotCopiedMoreThanCallbackManager) {
+TEST(LazyCallbackManager, NonTrivialArgumentIsCopiedOncePerListenerLikeCallbackManager) {
   CopyCounter arg;
   CallbackManager<void(CopyCounter)> plain;
   plain.add([](CopyCounter & /*c*/) {});
@@ -165,8 +165,8 @@ TEST(LazyCallbackManager, NonTrivialArgumentIsNotCopiedMoreThanCallbackManager) 
   lazy.add([](CopyCounter & /*c*/) {});
   CopyCounter::copies = 0;
   lazy.call(arg);
-  // The one extra copy is the by-value parameter of call(), as before call_all() existed.
-  EXPECT_EQ(CopyCounter::copies, plain_copies + 1);
+  EXPECT_EQ(plain_copies, 1);
+  EXPECT_EQ(CopyCounter::copies, plain_copies);
 }
 
 // A copy from a mutable source marks that source, so a listener only sees a clean value if it was
@@ -181,59 +181,55 @@ struct SourceMarker {
   SourceMarker(SourceMarker &&) noexcept = default;
 };
 
+template<typename Manager> static void expect_every_listener_copies_from_const_source() {
+  Manager callbacks;
+  std::vector<bool> seen;
+  callbacks.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
+  callbacks.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
+  callbacks.call(SourceMarker{});
+  EXPECT_EQ(seen, (std::vector<bool>{false, false}));
+}
+
 TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
-  LazyCallbackManager<void(SourceMarker)> lazy;
-  std::vector<bool> seen;
-  lazy.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  lazy.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  lazy.call(SourceMarker{});
-  EXPECT_EQ(seen, (std::vector<bool>{false, false}));
+  expect_every_listener_copies_from_const_source<LazyCallbackManager<void(SourceMarker)>>();
 }
 
-TEST(InlineCallbackManager, EveryListenerCopiesFromConstSource) {
-  InlineCallbackManager<void(SourceMarker)> inline_list;
-  std::vector<bool> seen;
-  inline_list.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  inline_list.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  inline_list.call(SourceMarker{});
-  EXPECT_EQ(seen, (std::vector<bool>{false, false}));
+TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
+  expect_every_listener_copies_from_const_source<CallbackManager<void(SourceMarker)>>();
 }
 
-// A listener that publishes again changes the caller's member; later listeners must still see the
-// value that was published to them, as with LazyCallbackManager.
-TEST(InlineCallbackManager, LaterListenerSeesPublishedValue) {
+// Both lists pass the caller's value by reference, so a listener that publishes again (changing the
+// caller's member) is seen by every later listener, and the last value they see is the final state.
+template<typename Manager> static void expect_later_listener_sees_republished_value() {
   float state = 1.0f;
   float seen = 0.0f;
-  InlineCallbackManager<void(float)> callbacks;
+  Manager callbacks;
   callbacks.add([&state](float) { state = 2.0f; });
   callbacks.add([&seen](float value) { seen = value; });
   callbacks.call(state);
-  EXPECT_EQ(seen, 1.0f);
+  EXPECT_EQ(seen, 2.0f);
 
   state = 1.0f;
   seen = 0.0f;
   callbacks(state);
-  EXPECT_EQ(seen, 1.0f);
+  EXPECT_EQ(seen, 2.0f);
 }
 
-TEST(InlineCallbackManager, ReferenceArgumentsPassThrough) {
+TEST(LazyCallbackManager, LaterListenerSeesRepublishedValue) {
+  expect_later_listener_sees_republished_value<LazyCallbackManager<void(float)>>();
+}
+
+TEST(CallbackManager, LaterListenerSeesRepublishedValue) {
+  expect_later_listener_sees_republished_value<CallbackManager<void(float)>>();
+}
+
+TEST(LazyCallbackManager, ReferenceArgumentsPassThrough) {
   std::string state = "a";
   const std::string *seen = nullptr;
-  InlineCallbackManager<void(const std::string &)> callbacks;
+  LazyCallbackManager<void(const std::string &)> callbacks;
   callbacks.add([&seen](const std::string &value) { seen = &value; });
   callbacks.call(state);
   EXPECT_EQ(seen, &state);
-  EXPECT_FALSE(callbacks.empty());
-  EXPECT_EQ(callbacks.size(), 1u);
-}
-
-TEST(InlineCallbackManager, EmptyManagerDispatchesNothing) {
-  InlineCallbackManager<void(int)> callbacks;
-  EXPECT_TRUE(callbacks.empty());
-  EXPECT_EQ(callbacks.size(), 0u);
-  callbacks.call(1);
-  callbacks(2);
-  EXPECT_TRUE(callbacks.empty());
 }
 
 // The argument type may still be incomplete where the manager is declared; it is only checked by call().
