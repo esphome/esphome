@@ -81,6 +81,14 @@ def _final_validate(config: ConfigType) -> ConfigType:
         i2c.final_validate_device_schema(
             DOMAIN, min_frequency="400kHz", max_frequency="400kHz"
         )(config)
+    else:
+        try:
+            i2c.final_validate_device_schema(DOMAIN, max_frequency="100kHz")(config)
+        except cv.Invalid as err:
+            raise cv.Invalid(
+                "The M5Stack PM1 runs at 100kHz; set 'fast_mode: true' to use a 400kHz bus",
+                path=[CONF_FAST_MODE],
+            ) from err
     return config
 
 

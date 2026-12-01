@@ -65,28 +65,30 @@ def _pin_usage(number: int, **options: object) -> ConfigType:
 
 
 @pytest.mark.parametrize(
-    ("fast_mode", "frequency", "error"),
+    ("fast_mode", "frequency", "message"),
     [
-        (True, 400000.0, False),
-        (True, 50000.0, True),
-        (True, 100000.0, True),
-        (True, 200000.0, True),
-        (False, 50000.0, False),
+        (True, 400000.0, None),
+        (True, 50000.0, "requires a frequency between 400kHz"),
+        (True, 100000.0, "requires a frequency between 400kHz"),
+        (True, 200000.0, "requires a frequency between 400kHz"),
+        (False, 50000.0, None),
+        (False, 100000.0, None),
+        (False, 400000.0, "fast_mode: true"),
     ],
 )
-def test_fast_mode_needs_a_400k_bus(
+def test_bus_frequency_matches_fast_mode(
     set_component_config: Callable[[str, Any], None],
     fast_mode: bool,
     frequency: float,
-    error: bool,
+    message: str | None,
 ) -> None:
     bus_id = ID(BUS_ID, is_declaration=True, type=i2c.IDFI2CBus)
     set_component_config("i2c", [{CONF_ID: bus_id, CONF_FREQUENCY: frequency}])
     final_validate.full_config.get().declare_ids.append((bus_id, ["i2c", 0, CONF_ID]))
     config = _hub_config(**{CONF_I2C_ID: ID(BUS_ID), CONF_FAST_MODE: fast_mode})
 
-    if error:
-        with pytest.raises(cv.Invalid, match="requires a frequency between 400kHz"):
+    if message is not None:
+        with pytest.raises(cv.Invalid, match=message):
             FINAL_VALIDATE_SCHEMA(config)
     else:
         FINAL_VALIDATE_SCHEMA(config)
