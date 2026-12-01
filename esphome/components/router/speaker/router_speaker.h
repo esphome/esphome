@@ -53,7 +53,7 @@ class Router final : public Component, public speaker::Speaker {
   }
 
  protected:
-  bool has_unplayed_audio_() const override { return !this->get_active_output()->is_idle(); }
+  bool has_unplayed_audio() const override { return !this->get_active_output()->is_idle(); }
 
   // Frames written to the active output but not yet played: incremented in play() and decremented
   // (clamped at zero) by the active output's audio_output_callback. Mirrors mixer_speaker's

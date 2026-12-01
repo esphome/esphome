@@ -110,7 +110,7 @@ void Router::loop() {
     this->state_ = speaker::STATE_STOPPED;
   } else if (this->is_running()) {
     // Can overwrite a concurrent stop() or finish(); fixed once the output stops
-    const speaker::State state = this->has_unplayed_audio_() ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
+    const speaker::State state = this->has_unplayed_audio() ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
     if (state != this->state_) {
       this->state_ = state;
     }
