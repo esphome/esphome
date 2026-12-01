@@ -49,9 +49,9 @@ class FrameworkRelease(NamedTuple):
 # Arduino core version -> its build in esphome-libs/arduino-esp8266
 FRAMEWORK_RELEASES: dict[Version, FrameworkRelease] = {
     Version(3, 1, 2): FrameworkRelease(
-        "3.1.2-esphome.4",
-        "d215e439e5592ca6ecac283825d08044b2bfce9cf592e03cf33dcbcec69365e2",
-        37192995,
+        "3.1.2-esphome.5",
+        "5fe2dc9630b062f2700f779b254582df949ac1527847feb9bb1509b13a62ada0",
+        37195339,
     ),
 }
 
