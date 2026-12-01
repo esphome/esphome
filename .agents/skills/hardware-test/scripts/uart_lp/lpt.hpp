@@ -3,6 +3,7 @@
 //   lpt::step(id(lp), id(hp));
 // The UART's loopback bit (conf0) is set after every settings load, so TX feeds RX inside the peripheral.
 #include <algorithm>
+#include <cmath>
 #include <cinttypes>
 #include <cstring>
 #include "esphome/core/application.h"
@@ -158,9 +159,11 @@ inline void timing(IDFUARTComponent *u, const char *label, size_t n) {
       bad++;
   double us = static_cast<double>(t1 - t0);
   double meas = n * 10.0 * 1e6 / us;
+  // intact data alone passes a wrong clock: loopback TX and RX share it
+  const bool rate_ok = std::fabs(meas - baud) <= baud * 0.02;
   ESP_LOGI(TAG, "TIME %s uart%d baud=%" PRIu32 " n=%u us=%.0f measured=%.1f err=%+.2f%% got=%u bad=%" PRIu32 " %s",
            label, (int) num(u), baud, (unsigned) n, us, meas, (meas - baud) * 100.0 / baud, (unsigned) got, bad,
-           (got == n && bad == 0) ? "PASS" : "FAIL");
+           (got == n && bad == 0 && rate_ok) ? "PASS" : "FAIL");
   esphome::App.feed_wdt();
 }
 

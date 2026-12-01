@@ -5,8 +5,8 @@ after every settings load `lpt::loopback()` sets `uart_ll_set_loop_back(UART_LL_
 and flushes (switching RX to the loop can clock in one glitch 0xFF byte). An `interval: 3s` lambda calls
 `lpt::step(id(lp), id(hp))` (or `lpt::sweep(id(lp))`, `lpt::retest(id(lp))`), one step per call; the results are
 `STATE`, `PAT`, `TIME`, `LTHR`, `RAW` and `DONE` lines on the logger. `TIME` measures the real bit rate from the first
-write to `uart_wait_tx_done()` with esp_timer (good to about 0.01 %). `run.sh NAME YAML SECONDS` builds, flashes and
-captures from a reset.
+write to `uart_wait_tx_done()` with esp_timer (good to about 0.01 %; PASS needs it within 2 %).
+`run.sh NAME YAML SECONDS` builds, flashes and captures from a reset.
 
 - Configs: `lpc6.yaml` (ESP32-C6 at 115200), `lpc6t.yaml` (19200 with an `rx_full_threshold` above the LP limit),
   `lpc6s.yaml` (baud sweep), `lpc6r.yaml` and `lpp4r.yaml` (retest), `lpp4.yaml` (ESP32-P4), `lps31.yaml`
