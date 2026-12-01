@@ -53,11 +53,19 @@ async def test_feedback_cover_loop_wake(
         time_cover = require_entity(entities, "time_cover", CoverInfo)
         max_cover = require_entity(entities, "max_duration_cover", CoverInfo)
         sensor_cover = require_entity(entities, "sensor_cover", CoverInfo)
+        endstop_cover = require_entity(entities, "endstop_cover", CoverInfo)
+        obstacle_cover = require_entity(entities, "obstacle_cover", CoverInfo)
         loop_idle = require_entity(entities, "time_cover_loop_idle", BinarySensorInfo)
+        endstop_loop_idle = require_entity(
+            entities, "endstop_cover_loop_idle", BinarySensorInfo
+        )
+        endstop_states: list[CoverState] = []
 
         def on_state(state: EntityState) -> None:
             if isinstance(state, CoverState) and state.key == sensor_cover.key:
                 sensor_states.append(state)
+            if isinstance(state, CoverState) and state.key == endstop_cover.key:
+                endstop_states.append(state)
 
         sub = await subscribe_after_initial_states(client, entities, on_state=on_state)
         waiter = sub.waiter
@@ -66,14 +74,16 @@ async def test_feedback_cover_loop_wake(
         start = sub.initial_states[time_cover.key].position
         target = 0.2 if start >= 0.5 else 0.8
 
-        def _expect_loop_idle(idle: bool) -> Awaitable[EntityState]:
+        def _expect_loop_idle(
+            idle: bool, sensor: BinarySensorInfo = loop_idle
+        ) -> Awaitable[EntityState]:
             return waiter.expect(
                 lambda s: (
                     isinstance(s, BinarySensorState)
-                    and s.key == loop_idle.key
+                    and s.key == sensor.key
                     and s.state == idle
                 ),
-                label=f"time cover loop idle={idle}",
+                label=f"{sensor.name} idle={idle}",
             )
 
         # A parked cover has its loop turned off (new with this change; fails on dev)
@@ -127,3 +137,51 @@ async def test_feedback_cover_loop_wake(
         }
         # One state from the sensor callback, the rest are loop() updates every 200ms
         assert len(moving) >= 4, sensor_states
+
+        # An endstop without movement sensors stops the cover once and idles its loop
+        endstop_start = sub.initial_states[endstop_cover.key].position
+        opening = endstop_start < 0.5
+        endstop_switch = require_entity(
+            entities,
+            "open_endstop" if opening else "close_endstop",
+            SwitchInfo,
+        )
+        busy = _expect_loop_idle(False, endstop_loop_idle)
+        if opening:
+            client.cover_command(key=endstop_cover.key, position=1.0)
+        else:
+            client.cover_command(key=endstop_cover.key, position=0.0)
+        await busy
+        await asyncio.sleep(0.5)
+        endstop_states.clear()
+        done = _expect_idle(waiter, endstop_cover)
+        parked = _expect_loop_idle(True, endstop_loop_idle)
+        client.switch_command(endstop_switch.key, True)
+        state = await done
+        assert state.position == (1.0 if opening else 0.0)
+        await parked
+        await asyncio.sleep(0.3)
+        assert [s.current_operation for s in endstop_states] == [CoverOperation.IDLE]
+        assert lines.count("endstop_cover stop") == 1
+        client.switch_command(endstop_switch.key, False)
+
+        # An obstacle stops the cover and rolls it back 20% in both directions
+        obstacle_pos = sub.initial_states[obstacle_cover.key].position
+        for opening in (obstacle_pos < 0.5, obstacle_pos >= 0.5):
+            obstacle_switch = require_entity(
+                entities,
+                "open_obstacle" if opening else "close_obstacle",
+                SwitchInfo,
+            )
+            client.cover_command(
+                key=obstacle_cover.key, position=1.0 if opening else 0.0
+            )
+            await asyncio.sleep(0.6)
+            stopped = _expect_idle(waiter, obstacle_cover)
+            client.switch_command(obstacle_switch.key, True)
+            hit = (await stopped).position
+            rolled_back = _expect_idle(waiter, obstacle_cover)
+            obstacle_pos = (await rolled_back).position
+            expected = hit - 0.2 if opening else hit + 0.2
+            assert obstacle_pos == pytest.approx(expected, abs=0.05)
+            client.switch_command(obstacle_switch.key, False)
