@@ -35,7 +35,14 @@ from esphome.const import (
     CONF_WEB_SERVER_ID,
     UNIT_CELSIUS,
 )
-from esphome.core import CORE, ID, CoroPriority, app_lists, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    app_lists,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.core.config import (
     DEVICE_CLASS_MAX_LENGTH,
     ICON_MAX_LENGTH,
@@ -72,9 +79,10 @@ class ObjectIdEntity:
     config: ConfigType
 
 
-def _get_object_id_registry() -> dict[tuple[str, str, str], list[ObjectIdEntity]]:
-    """(device_id, platform, sanitized object_id) -> entities resolving to it."""
-    return CORE.data.setdefault(_OBJECT_ID_DOMAIN, {})
+# (device_id, platform, sanitized object_id) -> entities resolving to it
+_get_object_id_registry = core_data_accessor(
+    _OBJECT_ID_DOMAIN, dict[tuple[str, str, str], list[ObjectIdEntity]]
+)
 
 
 def validate_no_object_id_conflicts(
@@ -174,11 +182,7 @@ class EntityStringPool:
     tables_registered: bool = False
 
 
-def _get_pool() -> EntityStringPool:
-    """Get or create the entity string pool from CORE.data."""
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = EntityStringPool()
-    return CORE.data[DOMAIN]
+_get_pool = core_data_accessor(DOMAIN, EntityStringPool)
 
 
 def _ensure_tables_registered() -> None:
