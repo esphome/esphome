@@ -280,15 +280,7 @@ class LightState : public EntityBase, public Component {
 
   /// Get effect index by name. Returns 0 if effect not found.
   uint32_t get_effect_index(const std::string &effect_name) const {
-    if (str_equals_case_insensitive(effect_name, "none")) {
-      return 0;
-    }
-    for (size_t i = 0; i < this->effects_.size(); i++) {
-      if (str_equals_case_insensitive(effect_name, this->effects_[i]->get_name())) {
-        return i + 1;  // Effects are 1-indexed in active_effect_index_
-      }
-    }
-    return 0;  // Effect not found
+    return this->get_effect_index(effect_name.data(), effect_name.size());
   }
 
   /// Get effect index by name (const char* overload, avoids std::string construction).

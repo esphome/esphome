@@ -42,6 +42,7 @@ from esphome.core import (
     CoroPriority,
     EsphomeError,
     HexInt,
+    core_data_accessor,
     coroutine_with_priority,
     entity_helpers,
 )
@@ -154,10 +155,7 @@ class LightData:
     effect_cycle_refs: list[EffectCycleRef] = field(default_factory=list)
 
 
-def _get_data() -> LightData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = LightData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, LightData)
 
 
 def generate_gamma_table(gamma_correct: float) -> list[HexInt]:
