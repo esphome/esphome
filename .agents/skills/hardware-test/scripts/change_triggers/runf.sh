@@ -12,8 +12,15 @@ R=(); [ "${RESET:-0}" = 1 ] && R=(--reset)
 $PY "$S/serial_capture.py" "$P" $((SOAK + 600)) "$N-cap.txt" "${R[@]}" > "$N-cap.err" 2>&1 &
 CAP=$!
 fail() { echo "$1"; kill $CAP 2>/dev/null; wait $CAP 2>/dev/null; exit 1; }
-boots() { grep -a -c BOOTDONE "$N-cap.txt" 2>/dev/null || echo 0; }
-waitboot() { for _ in $(seq 90); do [ "$(boots)" -ge "$1" ] && return 0; sleep 1; done; echo "no boot $1"; return 1; }
+boots() { n=$(grep -a -c BOOTDONE "$N-cap.txt" 2>/dev/null); echo "${n:-0}"; }
+waitboot() {
+  for _ in $(seq 90); do
+    [ "$(boots)" -ge "$1" ] && return 0
+    kill -0 $CAP 2>/dev/null || { echo "serial capture exited"; return 1; }
+    sleep 1
+  done
+  echo "no boot $1"; return 1
+}
 waitboot 1 || fail "no first boot"
 IP=$("$S/resolve.sh" "$N") || fail "no address"
 sleep 3

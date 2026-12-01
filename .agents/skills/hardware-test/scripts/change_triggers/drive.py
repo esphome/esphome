@@ -219,9 +219,13 @@ async def main() -> None:
             if s is not None and s.current_operation == 1 and 0.2 < s.position < 0.8:
                 break
             await S(0.02)
+        else:
+            raise SystemExit("TIMEOUT blind never seen mid travel")
         c.cover_command(k, stop=True)
         await S(0.5)
         await blind_idle(None)
+        if not 0.0 < (p := states[k].position) < 1.0:
+            raise SystemExit(f"blind stop ignored, idle at {p}")
         await blind_pos(0.7)
         await blind_pos(0.3)
         await do("republish3 fan+blind", press, "Republish3")
@@ -246,8 +250,9 @@ async def main() -> None:
         await step("soak start")
         r0 = await report()
         print("R0", r0, flush=True)
-        st = states.get(covers["blind"])
-        model["blind"][0] = st.position if st else 0.0
+        if (st := states.get(covers["blind"])) is None:
+            raise SystemExit("no blind state")
+        model["blind"][0] = st.position
         # Seed on/off from the restored states so a light restored on does not skew the counts
         for name, key in (
             ("fan", fan),
