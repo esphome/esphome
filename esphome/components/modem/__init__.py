@@ -14,6 +14,7 @@ from esphome.const import (
     CONF_MODEL,
     CONF_ON_CONNECT,
     CONF_ON_DISCONNECT,
+    CONF_PIN,
     CONF_REBOOT_TIMEOUT,
     CONF_RX_BUFFER_SIZE,
     CONF_RX_PIN,
@@ -42,6 +43,10 @@ CONF_INIT_AT = "init_at"
 CONF_ON_SYNC = "on_sync"
 CONF_DTE_BUFFER_SIZE = "dte_buffer_size"
 CONF_MODEM_ID = "modem_id"
+CONF_POWER_KEY = "power_key"
+CONF_SWITCH_ON_TIME = "switch_on_time"
+CONF_SWITCH_OFF_TIME = "switch_off_time"
+CONF_BOOT_TIME = "boot_time"
 
 esp_modem_ns = cg.global_ns.namespace("esp_modem")
 
@@ -56,6 +61,22 @@ MODEM_MODELS = {
     "SIM7670": esp_modem_ns.create_SIM7600_dce,
     "GENERIC": esp_modem_ns.create_generic_dce,
 }
+# How long the power key is held low to switch the modem on and off, and how long until its UART answers after
+# switching on, from each model's hardware design guide: BG96 V1.4 (on >= 500 ms, off >= 650 ms, UART >= 4.9 s),
+# SIM800 V1.10 (on >= 1.2 s, off >= 1.5 s), SIM7000 V1.04 (on >= 1 s, off >= 1.2 s, UART >= 4.5 s), SIM7080G V1.03
+# (on >= 1 s, off >= 1.2 s, UART >= 2.5 s; the SIM7070 takes the same) and SIM7600 V1.06 (on 500 ms typical,
+# off 2.5 s to 5 s, UART 11 to 12 s).
+# The off hold has a margin over the minimum, the boot wait at least 5 s, since a modem sent bytes while it still
+# boots (SIM7070G) stayed silent until switched off. Models missing here need all three times in the config.
+POWER_KEY_TIMINGS = {
+    "BG96": ("500ms", "1s", "5s"),
+    "SIM800": ("1200ms", "2s", "5s"),
+    "SIM7000": ("1s", "2s", "5s"),
+    "SIM7070": ("1s", "2s", "5s"),
+    "SIM7080": ("1s", "2s", "5s"),
+    "SIM7600": ("500ms", "3s", "15s"),
+}
+
 modem_ns = cg.esphome_ns.namespace("modem")
 ModemComponent = modem_ns.class_("ModemComponent", cg.Component)
 
@@ -97,6 +118,53 @@ _validate_pin_code = cv.All(
 # The IDF UART driver needs more than its 128 byte FIFO; the setters take uint16_t
 _UART_BUFFER_SIZE = cv.int_range(min=129, max=65535)
 
+# The setter takes uint16_t milliseconds
+_POWER_KEY_SCHEMA = cv.maybe_simple_value(
+    {
+        # Pin expanders are driven from the main loop only; the modem task holds this pin
+        cv.Required(CONF_PIN): pins.internal_gpio_output_pin_schema,
+        cv.Optional(CONF_SWITCH_ON_TIME): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(min=cv.TimePeriod(milliseconds=10), max=cv.TimePeriod(seconds=5)),
+        ),
+        cv.Optional(CONF_SWITCH_OFF_TIME): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(
+                min=cv.TimePeriod(milliseconds=100), max=cv.TimePeriod(seconds=10)
+            ),
+        ),
+        cv.Optional(CONF_BOOT_TIME): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(max=cv.TimePeriod(seconds=60)),
+        ),
+    },
+    key=CONF_PIN,
+)
+
+
+def _power_key_timings(config: ConfigType) -> ConfigType:
+    """Fill the power key times the config leaves out from the model's, and check the press stays below the hold."""
+    if (power_key := config.get(CONF_POWER_KEY)) is None:
+        return config
+    keys = (CONF_SWITCH_ON_TIME, CONF_SWITCH_OFF_TIME, CONF_BOOT_TIME)
+    defaults = POWER_KEY_TIMINGS.get(config[CONF_MODEL])
+    if defaults is None and any(key not in power_key for key in keys):
+        raise cv.Invalid(
+            f"The {config[CONF_MODEL]} model has no known power key timings; set "
+            f"{CONF_SWITCH_ON_TIME}, {CONF_SWITCH_OFF_TIME} and {CONF_BOOT_TIME} from its hardware design guide",
+            path=[CONF_POWER_KEY],
+        )
+    if defaults is not None:
+        for key, default in zip(keys, defaults, strict=True):
+            power_key.setdefault(key, cv.positive_time_period_milliseconds(default))
+    # A press that switches the modem on must not switch off a modem that is only slow to boot
+    if power_key[CONF_SWITCH_ON_TIME] >= power_key[CONF_SWITCH_OFF_TIME]:
+        raise cv.Invalid(
+            f"{CONF_SWITCH_ON_TIME} must be shorter than {CONF_SWITCH_OFF_TIME}",
+            path=[CONF_POWER_KEY, CONF_SWITCH_ON_TIME],
+        )
+    return config
+
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -106,6 +174,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_RX_PIN): pins.internal_gpio_input_pin_schema,
             cv.Optional(CONF_RTS_PIN): pins.internal_gpio_output_pin_schema,
             cv.Optional(CONF_CTS_PIN): pins.internal_gpio_input_pin_schema,
+            cv.Optional(CONF_POWER_KEY): _POWER_KEY_SCHEMA,
             cv.Optional(CONF_BAUD_RATE): cv.positive_int,
             cv.Required(CONF_MODEL): cv.one_of(*MODEM_MODELS, upper=True),
             cv.Required(CONF_APN): cv.string,
@@ -141,6 +210,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.has_none_or_all_keys(CONF_RTS_PIN, CONF_CTS_PIN),
+    _power_key_timings,
     _default_use_address,
     require_ipv4(DOMAIN),
 )
@@ -225,6 +295,18 @@ async def to_code(config: ConfigType) -> None:
             "modem_init_at", cg.const_char_ptr, cg.ArrayInitializer(*init_at)
         )
         cg.add(var.set_init_at_commands(arr, len(init_at)))
+
+    if (power_key := config.get(CONF_POWER_KEY)) is not None:
+        cg.add_define("USE_MODEM_POWER_KEY")
+        pin = await cg.gpio_pin_expression(power_key[CONF_PIN])
+        cg.add(
+            var.set_power_key(
+                pin,
+                power_key[CONF_SWITCH_ON_TIME],
+                power_key[CONF_SWITCH_OFF_TIME],
+                power_key[CONF_BOOT_TIME],
+            )
+        )
 
     await cg.add_pin(var.set_rts_pin, config.get(CONF_RTS_PIN))
     await cg.add_pin(var.set_cts_pin, config.get(CONF_CTS_PIN))
