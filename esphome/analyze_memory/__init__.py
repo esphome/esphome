@@ -1,13 +1,16 @@
 """Memory usage analyzer for ESPHome compiled binaries."""
 
+from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Container
+from collections.abc import Container, Mapping
 from dataclasses import dataclass, field
-from functools import cached_property
+import filecmp
+from functools import cache, cached_property
 import logging
 from pathlib import Path
 import re
 import subprocess
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from .const import (
@@ -36,12 +39,6 @@ _CPP_RUNTIME_PATTERNS = frozenset(["vtable", "typeinfo", "thunk"])
 # libc printf/scanf family base names (used to detect variants like _printf_r, vfprintf, etc.)
 _LIBC_PRINTF_SCANF_FAMILY = frozenset(["printf", "fprintf", "sprintf", "scanf"])
 
-# Regex pattern for parsing readelf section headers
-# Format: [ #] name type addr off size
-_READELF_SECTION_PATTERN = re.compile(
-    r"\s*\[\s*\d+\]\s+([\.\w]+)\s+\w+\s+[\da-fA-F]+\s+[\da-fA-F]+\s+([\da-fA-F]+)"
-)
-
 # Regex for extracting call targets from objdump disassembly
 # Matches direct call instructions across architectures:
 #   Xtensa: call0/call4/call8/call12/callx0/callx4/callx8/callx12 <addr> <symbol>
@@ -65,13 +62,20 @@ _PSTORAGE_SUFFIX = "__pstorage"
 
 def _split_patterns(
     table: dict[str, list[str]],
-) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...] | None], ...]:
-    """Split a pattern table into (category, substrings, prefixes or None), in table order."""
+) -> tuple[
+    tuple[str, tuple[str, ...], tuple[str, ...] | None, frozenset[str] | None], ...
+]:
+    """Split a pattern table into (category, substrings, prefixes, exact names), in table order.
+
+    Prefixes and exact names are None when a category has none.
+    """
     result = []
     for category, patterns in table.items():
-        prefixes = tuple(p[1:] for p in patterns if p.startswith("^"))
+        anchored = [p[1:] for p in patterns if p.startswith("^")]
+        exact = frozenset(p[:-1] for p in anchored if p.endswith("$"))
+        prefixes = tuple(p for p in anchored if not p.endswith("$"))
         substrings = tuple(p for p in patterns if not p.startswith("^"))
-        result.append((category, substrings, prefixes or None))
+        result.append((category, substrings, prefixes or None, exact or None))
     return tuple(result)
 
 
@@ -88,6 +92,9 @@ SymbolInfoType = tuple[str, int, str]
 
 # Only ESP8266 has this section; its .rodata is copied to RAM at boot like .data
 _ESP8266_FLASH_CODE_SECTION = ".irom0.text"
+
+# Objects per readelf call; Windows limits a command line to 32 KB
+_READELF_BATCH = 100
 
 # readelf -SW row: [Nr] Name Type Address Off Size ES Flg
 _OBJ_SECTION_PATTERN = re.compile(
@@ -226,6 +233,76 @@ class _RodataSection:
         return self.size - len(self._named)
 
 
+@dataclass
+class MapInputSection:
+    """An input section the linker placed, from its map file."""
+
+    output: str  # Output section, e.g. ".bss"
+    address: int
+    size: int
+    source: str  # Object file, or archive(member)
+
+
+def _parse_map_input_sections(map_text: str) -> list[MapInputSection]:
+    """List the input sections in a GNU ld map; a long name puts the rest on the next line."""
+    _, found, memory_map = map_text.partition("Linker script and memory map")
+    if not found:
+        return []
+    sections: list[MapInputSection] = []
+    output = ""
+    wrapped = False
+    for line in memory_map.splitlines():
+        if not (fields := line.split()):
+            continue
+        if not line[0].isspace():
+            output = fields[0]
+            wrapped = False
+            continue
+        if line[1] != " ":
+            # " .bss" or " COMMON"; " *fill*" and " *(.bss)" are padding and patterns
+            wrapped = len(fields) == 1 and not fields[0].startswith("*")
+            if len(fields) == 1 or fields[0].startswith("*"):
+                continue
+            fields = fields[1:]
+        elif not wrapped:
+            continue
+        wrapped = False
+        if (
+            len(fields) >= 3
+            and fields[0].startswith("0x")
+            and fields[1].startswith("0x")
+            and (size := int(fields[1], 16))
+        ):
+            sections.append(
+                MapInputSection(output, int(fields[0], 16), size, " ".join(fields[2:]))
+            )
+    return sections
+
+
+def _merge_spans(spans: list[tuple[int, int, str]]) -> list[tuple[int, int]]:
+    """Merge sorted (address, size, name) spans into disjoint (start, end) ranges."""
+    merged: list[tuple[int, int]] = []
+    for address, size, _ in spans:
+        if merged and address <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], address + size))
+        elif size:
+            merged.append((address, address + size))
+    return merged
+
+
+def _covered_bytes(
+    ranges: list[tuple[int, int]], starts: list[int], start: int, end: int
+) -> int:
+    """Bytes of [start, end) that the disjoint sorted ranges cover."""
+    covered = 0
+    for index in range(max(0, bisect_right(starts, start) - 1), len(ranges)):
+        range_start, range_end = ranges[index]
+        if range_start >= end:
+            break
+        covered += max(0, min(range_end, end) - max(range_start, start))
+    return covered
+
+
 def _parse_string_sections(output: str) -> dict[str, dict[str, tuple[str, str | None]]]:
     """Find string literal sections in ``readelf -SW`` output.
 
@@ -249,8 +326,8 @@ def _parse_string_sections(output: str) -> dict[str, dict[str, tuple[str, str | 
     return sections
 
 
-def _ram_string_size(text: bytes, rodata: bytes, literals: Container[bytes]) -> int:
-    """Bytes a literal takes in RAM: 0 if dropped or only the tail of another literal."""
+def _linked_string_size(text: bytes, rodata: bytes, literals: Container[bytes]) -> int:
+    """Bytes a literal takes in the linked .rodata: 0 if dropped or only the tail of another."""
     needle = text + b"\0"
     start = rodata.find(needle)
     while start != -1:
@@ -312,11 +389,43 @@ def _pointed_literal(
     referrer: bytes, offset: int, addend: int, strings: bytes
 ) -> bytes | None:
     """Read the string literal a relocated pointer refers to, or None if out of range."""
-    start = _pointer_target(referrer, offset, addend)
+    return _literal_at(strings, _pointer_target(referrer, offset, addend))
+
+
+def _literal_at(strings: bytes, start: int | None) -> bytes | None:
+    """The string literal starting at ``start``, or None if out of range."""
     if start is None or not 0 <= start < len(strings):
         return None
     end = strings.find(b"\0", start)
     return bytes(strings[start : end if end != -1 else len(strings)])
+
+
+def _parse_string_labels(
+    output: str, string_sections: dict[str, dict[str, tuple[str, str | None]]]
+) -> dict[str, dict[str, tuple[str, int]]]:
+    """Map local labels in string sections (RISC-V ".LC0") in ``readelf -sW`` output.
+
+    Returns:
+        Object path -> label -> (string section, offset in it)
+    """
+    labels: dict[str, dict[str, tuple[str, int]]] = defaultdict(dict)
+    sections: dict[str, tuple[str, str | None]] = {}
+    file_path = ""
+    for line in output.splitlines():
+        if line.startswith("File: "):
+            file_path = line[6:]
+            sections = string_sections.get(file_path, {})
+            continue
+        # Num: Value Size Type Bind Vis Ndx Name
+        fields = line.split()
+        if (
+            len(fields) == 8
+            and fields[3] == "NOTYPE"
+            and fields[7].startswith(".L")
+            and (section := sections.get(fields[6]))
+        ):
+            labels[file_path][fields[7]] = (section[0], int(fields[1], 16))
+    return labels
 
 
 def _section_user(section: str) -> str | None:
@@ -332,6 +441,8 @@ class _FunctionDefinitions:
     weak: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     strong: set[str] = field(default_factory=set)  # Global, non-weak
     count: Counter[str] = field(default_factory=Counter)  # Objects defining it
+    # Functions and data each object defines
+    defined: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
 
     def linked_copy_unknown(self, file_path: str, functions: list[str]) -> bool:
         """True if another object's copy of these functions may be the linked one."""
@@ -373,6 +484,8 @@ def _parse_unnamed_rodata(
             fields = line.split()
             if len(fields) < 8:
                 continue
+            if fields[3] in ("FUNC", "OBJECT") and fields[6] != "UND":
+                definitions.defined[file_path].add(fields[7])
             if fields[3] == "OBJECT" and (
                 section := sections[file_path].get(fields[6])
             ):
@@ -460,6 +573,8 @@ class MemoryAnalyzer:
         )
         # Track ELF symbol names for SDK cross-reference
         self._elf_symbol_names: set[str] = set()
+        # Alias -> the symbol at the same address whose size is counted
+        self._symbol_aliases: dict[str, str] = {}
         # SDK symbols not in ELF (static/local symbols from closed-source libs)
         self._sdk_symbols: list[SDKSymbol] = []
         # CSWTCH symbols: list of (name, size, source_file, component)
@@ -478,8 +593,17 @@ class MemoryAnalyzer:
         self._function_call_counts: Counter[str] = Counter()
         # True on ESP8266, where .rodata is RAM; it is then counted as .data
         self.rodata_in_ram = False
+        # ELF sections counted as .rodata (".flash.rodata" on ESP32)
+        self._rodata_section_names: list[str] = []
         self._unnamed_constants: list[UnnamedConstant] = []
         self._string_literals: list[StringLiteral] = []
+        # Named symbols as (address, size, name), and the component each belongs to
+        self._symbol_spans: list[tuple[int, int, str]] = []
+        self._symbol_components: dict[str, str] = {}
+        # RAM without a symbol, from the linker map: (object, section, component) -> bytes
+        self._unnamed_ram: Counter[tuple[str, str, str]] = Counter()
+        # Objects whose unnamed .rodata _analyze_object_rodata already charged
+        self._rodata_scanned_objects: set[Path] = set()
 
     def analyze(self) -> dict[str, ComponentMemory]:
         """Analyze the ELF file and return component memory usage."""
@@ -490,30 +614,37 @@ class MemoryAnalyzer:
         self._categorize_symbols()
         self._analyze_cswtch_symbols()
         self._analyze_object_rodata()
-        self._analyze_sdk_libraries()
+        if not self._attribute_unnamed_ram():
+            # Without a map, list the SDK's static symbols instead
+            self._analyze_sdk_libraries()
         self._analyze_function_calls()
         return dict(self.components)
 
     def _parse_sections(self) -> None:
         """Parse section headers from ELF file."""
         result = subprocess.run(
-            [self.readelf_path, "-S", str(self.elf_path)],
+            # -W: without it readelf cuts long names (".flash_copys[...]" on LN882H)
+            [self.readelf_path, "-SW", str(self.elf_path)],
             capture_output=True,
             text=True,
             check=True,
         )
 
+        # Only sections loaded into memory (A flag); Xtensa's .xt.prop.<function>
+        # metadata would otherwise match "text" or "bss" in the function's name
         raw_sections = [
-            (match.group(1), int(match.group(2), 16))
+            (match.group(2), int(match.group(4), 16))
             for line in result.stdout.splitlines()
-            if (match := _READELF_SECTION_PATTERN.match(line))
+            if (match := _OBJ_SECTION_PATTERN.match(line)) and "A" in match.group(5)
         ]
         self.rodata_in_ram = any(
             name == _ESP8266_FLASH_CODE_SECTION for name, _ in raw_sections
         )
 
         for section_name, size in raw_sections:
-            mapped_section = self._standard_section(map_section_name(section_name))
+            if (mapped := map_section_name(section_name)) == ".rodata":
+                self._rodata_section_names.append(section_name)
+            mapped_section = self._standard_section(mapped)
             if not mapped_section:
                 continue
 
@@ -536,8 +667,8 @@ class MemoryAnalyzer:
             check=True,
         )
 
-        # Track seen addresses to avoid duplicates
-        seen_addresses: set[str] = set()
+        # First symbol at each address; later ones are aliases (e.g. C1/C2 constructors)
+        seen_addresses: dict[str, str] = {}
 
         for line in result.stdout.splitlines():
             if not (symbol_info := parse_symbol_line(line)):
@@ -550,13 +681,14 @@ class MemoryAnalyzer:
                 continue
             # Every alias is in the ELF, even when its size is counted once
             self._elf_symbol_names.add(name)
-            # Skip duplicate symbols at the same address (e.g., C1/C2 constructors)
-            if address in seen_addresses:
+            if (primary := seen_addresses.get(address)) is not None:
+                self._symbol_aliases[name] = primary
                 continue
 
             self.sections[section].symbols.append((name, size, ""))
             self.sections[section].symbol_size += size
-            seen_addresses.add(address)
+            seen_addresses[address] = name
+            self._symbol_spans.append((int(address, 16), size, name))
 
     def _categorize_symbols(self) -> None:
         """Categorize symbols by component."""
@@ -574,6 +706,7 @@ class MemoryAnalyzer:
         for section_name, section in self.sections.items():
             for symbol_name, size, _ in section.symbols:
                 component = self._identify_component(symbol_name)
+                self._symbol_components[symbol_name] = component
 
                 if component not in self.components:
                     self.components[component] = ComponentMemory(component)
@@ -605,6 +738,11 @@ class MemoryAnalyzer:
                         self._ram_symbols[component].append(
                             (symbol_name, demangled, size, section_name)
                         )
+
+        # Aliases belong where their counted symbol went
+        for alias, primary in self._symbol_aliases.items():
+            if (component := self._symbol_components.get(primary)) is not None:
+                self._symbol_components[alias] = component
 
     def _identify_component(self, symbol_name: str) -> str:
         """Identify which component a symbol belongs to."""
@@ -658,19 +796,20 @@ class MemoryAnalyzer:
         if component := self._source_symbol_map.get(symbol_name):
             return component
 
-        # Check against symbol patterns
-        for component, substrings, prefixes in _SYMBOL_MATCHERS:
-            if (prefixes and symbol_name.startswith(prefixes)) or any(
-                pattern in symbol_name for pattern in substrings
-            ):
-                return self._heuristic_to_lib.get(component, component)
-
-        # Check against demangled patterns
-        for component, substrings, prefixes in _DEMANGLED_MATCHERS:
-            if (prefixes and demangled.startswith(prefixes)) or any(
-                pattern in demangled for pattern in substrings
-            ):
-                return self._heuristic_to_lib.get(component, component)
+        # C patterns would match pieces of a mangled name ("K" in every "PKc"),
+        # so C++ names try them last, demangled
+        if symbol_name.startswith("_Z"):
+            checks = ((_DEMANGLED_MATCHERS, demangled), (_SYMBOL_MATCHERS, demangled))
+        else:
+            checks = ((_SYMBOL_MATCHERS, symbol_name), (_DEMANGLED_MATCHERS, demangled))
+        for matchers, name in checks:
+            for component, substrings, prefixes, exact in matchers:
+                if (
+                    (exact and name in exact)
+                    or (prefixes and name.startswith(prefixes))
+                    or any(pattern in name for pattern in substrings)
+                ):
+                    return self._heuristic_to_lib.get(component, component)
 
         # Special cases that need more complex logic
 
@@ -940,6 +1079,36 @@ class MemoryAnalyzer:
 
         return mapping
 
+    @cached_property
+    def _map_text(self) -> str | None:
+        """The linker map next to the ELF, or None without a usable one."""
+        map_path = self.elf_path.with_suffix(".map")
+        if not map_path.exists():
+            # ESP-IDF names the map after the project; firmware.elf is a copy of its ELF
+            map_path = next(
+                (
+                    candidate
+                    for candidate in sorted(self.elf_path.parent.glob("*.map"))
+                    if (elf := candidate.with_suffix(".elf")).is_file()
+                    and filecmp.cmp(elf, self.elf_path, shallow=False)
+                ),
+                map_path,
+            )
+        if not map_path.exists() or map_path.stat().st_size < 10000:
+            return None
+        # ld writes the map during the link; one much older than its ELF is from an
+        # earlier build. Compare with the linked ELF, since every compile copies it.
+        linked_elf = map_path.with_suffix(".elf")
+        if map_path.stat().st_mtime < linked_elf.stat().st_mtime - 60:
+            _LOGGER.warning("Ignoring %s: it is older than the ELF", map_path.name)
+            return None
+        _LOGGER.info("Parsing linker map file: %s", map_path.name)
+        try:
+            return map_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as err:
+            _LOGGER.warning("Failed to read map file: %s", err)
+            return None
+
     def _parse_map_file(self) -> dict[str, str] | None:
         """Parse linker map file to build authoritative symbol-to-library mapping.
 
@@ -957,16 +1126,7 @@ class MemoryAnalyzer:
         Returns:
             Symbol-to-library dict, or ``None`` if no usable map file exists.
         """
-        map_path = self.elf_path.with_suffix(".map")
-        if not map_path.exists() or map_path.stat().st_size < 10000:
-            return None
-
-        _LOGGER.info("Parsing linker map file: %s", map_path.name)
-
-        try:
-            map_text = map_path.read_text(encoding="utf-8", errors="replace")
-        except OSError as err:
-            _LOGGER.warning("Failed to read map file: %s", err)
+        if (map_text := self._map_text) is None:
             return None
 
         symbol_map: dict[str, str] = {}
@@ -1348,8 +1508,12 @@ class MemoryAnalyzer:
                 if component_name in self.external_components:
                     return f"{_COMPONENT_PREFIX_EXTERNAL}{component_name}"
 
-        # ESPHome-generated entry point: src/main.cpp.o (contains setup()/loop())
-        if len(parts) >= 2 and parts[-2:] == ("src", "main.cpp.o"):
+        # ESPHome-generated entry point: src/main.cpp.o (contains setup()/loop()),
+        # src/CMakeFiles/__idf_src.dir/main.cpp.obj in a native ESP-IDF build
+        if len(parts) >= 2 and parts[-2:] in (
+            ("src", "main.cpp.o"),
+            ("__idf_src.dir", "main.cpp.obj"),
+        ):
             return _COMPONENT_CORE
 
         # ESPHome core: src/esphome/core/... or src/esphome/...
@@ -1471,30 +1635,46 @@ class MemoryAnalyzer:
         )
 
     def _analyze_object_rodata(self) -> None:
-        """Attribute .rodata without a symbol, which is RAM on ESP8266, to components."""
-        if not self.rodata_in_ram:
-            return
-        if (obj_dir := self._find_object_files_dir()) is None:
-            _LOGGER.warning(
-                "No object files next to the ELF, so constants in RAM are not listed"
+        """Attribute .rodata without a symbol: literals, and unnamed constants where it is RAM."""
+        skipped = (
+            "constants in RAM and string literals"
+            if self.rodata_in_ram
+            else "string literals"
+        )
+        if (found := self._rodata_objects()) is None:
+            # Only ESP8266 loses RAM detail; elsewhere the bytes stay in unattributed flash
+            (_LOGGER.warning if self.rodata_in_ram else _LOGGER.debug)(
+                "No object files next to the ELF, so %s are not listed", skipped
             )
             return
-        objects = [str(f) for f in sorted(obj_dir.rglob("*.o"))]
-        result = run_tool([self.readelf_path, "-SW", "-sW", *objects])
-        if result is None:
-            _LOGGER.warning("readelf failed, so constants in RAM are not listed")
-            return
-        if result.returncode != 0:
-            # readelf still prints every object it could read
-            _LOGGER.warning(
-                "readelf could not read every object: %s", result.stderr.strip()
+        obj_dir, objects = found
+        chunks = []
+        for start in range(0, len(objects), _READELF_BATCH):
+            batch = objects[start : start + _READELF_BATCH]
+            result = run_tool([self.readelf_path, "-SW", "-sW", *batch])
+            if result is None:
+                _LOGGER.warning("readelf failed, so %s are not listed", skipped)
+                return
+            if result.returncode != 0:
+                # readelf still prints every object it could read
+                _LOGGER.warning(
+                    "readelf could not read every object: %s", result.stderr.strip()
+                )
+            # readelf names each file only when given several
+            chunks.append(
+                f"File: {batch[0]}\n{result.stdout}"
+                if len(batch) == 1
+                else result.stdout
             )
-        output = result.stdout
-        # readelf names each file only when given several
-        if len(objects) == 1:
-            output = f"File: {objects[0]}\n{output}"
-        self._attribute_unnamed_constants(output, obj_dir)
+        output = "\n".join(chunks)
+        if self.rodata_in_ram:
+            self._attribute_unnamed_constants(output, obj_dir)
         self._attribute_string_literals(output, obj_dir)
+        self._rodata_scanned_objects = {
+            Path(line[len("File: ") :]).resolve()
+            for line in output.splitlines()
+            if line.startswith("File: ")
+        }
         names = {n for c in self._unnamed_constants for n in c.functions} | {
             n
             for literal in self._string_literals
@@ -1502,6 +1682,19 @@ class MemoryAnalyzer:
             for n in users
         }
         self._batch_demangle_symbols(sorted(names - self._demangle_cache.keys()))
+
+    def _rodata_objects(self) -> tuple[Path, list[str]] | None:
+        """The object directory and the objects in it, or None if there are none.
+
+        Only this pass reads native ESP-IDF objects; the nm scans still expect src/*.o.
+        """
+        if (obj_dir := self._find_object_files_dir()) is not None:
+            return obj_dir, [str(f) for f in sorted(obj_dir.rglob("*.o"))]
+        # Native ESP-IDF build: esp-idf/<component>/CMakeFiles/__idf_<component>.dir/
+        idf_dir = self.elf_path.parent / "esp-idf"
+        if objects := sorted(idf_dir.glob("*/CMakeFiles/*.dir/**/*.obj")):
+            return idf_dir, [str(f) for f in objects]
+        return None
 
     def _attribute_unnamed_constants(self, output: str, obj_dir: Path) -> None:
         """Attribute constants GCC copies into objects built from constant initializers."""
@@ -1524,45 +1717,67 @@ class MemoryAnalyzer:
                     if inline_copies.setdefault(key, file_path) != file_path:
                         continue
                 self._unnamed_constants.append(constant)
-                self._charge_ram(component, constant.size)
+                self._charge_unnamed(component, constant.size)
 
         self._unnamed_constants.sort(key=lambda c: c.size, reverse=True)
 
     def _attribute_string_literals(self, output: str, obj_dir: Path) -> None:
-        """Attribute string literals in RAM to the components whose code uses them.
+        """Attribute string literals to the components whose code uses them.
 
         The linker merges identical literals across objects, so each is counted
         once, from the bytes it really takes in the ELF's .rodata.
         """
-        result = run_tool([self.readelf_path, "-x", ".rodata", str(self.elf_path)])
-        rodata = _parse_hex_dumps(result.stdout).get(".rodata") if result else None
+        names = self._rodata_section_names
+        result = run_tool(
+            [self.readelf_path]
+            + [arg for name in names for arg in ("-x", name)]
+            + [str(self.elf_path)]
+        )
+        dumps = _parse_hex_dumps(result.stdout) if result else {}
+        if missing := [n for n in names if n not in dumps]:
+            _LOGGER.debug("No hex dump of %s in %s", ", ".join(missing), self.elf_path)
+        rodata = b"\0".join(bytes(dumps[n]) for n in names if n in dumps)
         if not rodata:
-            _LOGGER.warning(
+            # Some links keep no .rodata (LN882H puts constants in .flash_text)
+            (_LOGGER.warning if self.rodata_in_ram else _LOGGER.debug)(
                 "No .rodata dump of %s, so string literals are not listed",
                 self.elf_path,
             )
             return
-        rodata = bytes(rodata)
         _, definitions = _parse_unnamed_rodata(output)
         # Literal -> component -> functions or data using it
         users: dict[bytes, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-        for file_path, sections in _parse_string_sections(output).items():
-            component = self._source_file_to_component(
-                Path(file_path).relative_to(obj_dir).as_posix()
+        string_sections = _parse_string_sections(output)
+        string_labels = _parse_string_labels(output, string_sections)
+        for file_path, sections in string_sections.items():
+            # Nothing of an object the link dropped can use a literal
+            if definitions.defined[file_path].isdisjoint(self._elf_symbol_names):
+                continue
+            rel_path = Path(file_path).relative_to(obj_dir)
+            component = self._source_file_to_component(rel_path.as_posix())
+            # ESP-IDF framework code is in rows named by symbol; its strings join them
+            framework = len(rel_path.parts) > 1 and rel_path.parts[1] == "CMakeFiles"
+            owners = (
+                self._symbol_components
+                if framework
+                and not component.startswith(
+                    (_COMPONENT_PREFIX_ESPHOME, _COMPONENT_PREFIX_EXTERNAL)
+                )
+                else {}
             )
-            for text, found in self._scan_object_strings(file_path, sections).items():
-                kept = {
-                    user
-                    for user in found & self._elf_symbol_names
-                    if not definitions.linked_copy_unknown(file_path, [user])
-                }
-                if text and kept:
-                    users[text][component] |= kept
+            for text, found in self._scan_object_strings(
+                file_path, sections, string_labels.get(file_path, {})
+            ).items():
+                if not text:
+                    continue
+                for user in found & self._elf_symbol_names:
+                    if not definitions.linked_copy_unknown(file_path, [user]):
+                        users[text][owners.get(user, component)].add(user)
 
         literals = (
             StringLiteral(
                 text.decode("utf-8", "backslashreplace"),
-                _ram_string_size(text, rodata, users),
+                _linked_string_size(text, rodata, users),
                 by_component,
             )
             for text, by_component in users.items()
@@ -1570,19 +1785,24 @@ class MemoryAnalyzer:
         self._string_literals = sorted(
             (s for s in literals if s.size), key=lambda s: (-s.size, s.text)
         )
+        section = self._standard_section(".rodata")
         for literal in self._string_literals:
             # A literal used by several components is not charged to any of them
             if len(literal.users) == 1:
-                self._charge_ram(next(iter(literal.users)), literal.size)
+                self._charge_unnamed(next(iter(literal.users)), literal.size, section)
 
     def _scan_object_strings(
-        self, file_path: str, sections: dict[str, tuple[str, str | None]]
+        self,
+        file_path: str,
+        sections: dict[str, tuple[str, str | None]],
+        labels: Mapping[str, tuple[str, int]] = MappingProxyType({}),
     ) -> dict[bytes, set[str]]:
         """Map each string literal of one object to the functions or data using it.
 
         Args:
             file_path: Object file to read
             sections: String sections by index, with the function each is named after
+            labels: Local labels in those sections, as (section, offset)
         """
         result = run_tool(
             [self.readelf_path, "-rW"]
@@ -1617,14 +1837,23 @@ class MemoryAnalyzer:
                 and _CODE_SECTION_PATTERN.match(section)
             ):
                 table_users[target].add(function)
+
+        def users_of(section: str) -> set[str]:
+            return {u} if (u := _section_user(section)) else table_users[section]
+
+        # RISC-V reaches literals through local labels; their offset is in the symtab
+        for section, _, target, addend in relocations:
+            if not (label := labels.get(target)) or not (found := users_of(section)):
+                continue
+            name, value = label
+            if (text := _literal_at(contents[name], value + addend)) is not None:
+                users[text] |= found
         # Other users are found from the pointers they hold
         refs = [
             (section, found, offset, target, addend)
             for section, offset, target, addend in relocations
             if target in owners
-            and (
-                found := {u} if (u := _section_user(section)) else table_users[section]
-            )
+            and (found := users_of(section))
             and found != {owners[target]}
         ]
         unnamed = sum(
@@ -1802,11 +2031,106 @@ class MemoryAnalyzer:
                 resolved[name] = [t.decode("utf-8", "backslashreplace") for t in texts]
         return resolved
 
-    def _charge_ram(self, component: str, size: int) -> None:
-        """Charge RAM bytes that have no ELF symbol to a component."""
-        self._add_component_size(component, ".data", size)
-        if (data_section := self.sections.get(".data")) is not None:
-            data_section.symbol_size += size
+    def _attribute_unnamed_ram(self) -> bool:
+        """Charge RAM no symbol covers to its object's component, from the linker map.
+
+        Closed-source SDK archives keep most of their buffers without symbols; the
+        map still names the object, whose named symbols give the component.
+        Returns whether a map was used.
+        """
+        if self._map_text is None:
+            return False
+        if not (inputs := _parse_map_input_sections(self._map_text)):
+            _LOGGER.warning("No input sections in the linker map; is it from GNU ld?")
+            return False
+        build_dir = self.elf_path.parent.resolve()
+        scanned_names = {path.name for path in self._rodata_scanned_objects}
+
+        @cache
+        def rodata_charged(source: str) -> bool:
+            if not scanned_names:
+                return False
+            # Archive members are matched by name inside archives built here
+            archive, _, member = source.rstrip(")").partition("(")
+            path = (build_dir / archive).resolve()
+            if member:
+                return member in scanned_names and build_dir in path.parents
+            return path in self._rodata_scanned_objects
+
+        mapped = {
+            output: map_section_name(output) for output in {s.output for s in inputs}
+        }
+        # Where merged sections share an address, the bytes the .rodata pass
+        # charged are placed first, so they are not charged again
+        inputs.sort(
+            key=lambda s: (
+                s.address,
+                not (mapped[s.output] == ".rodata" and rodata_charged(s.source)),
+            )
+        )
+        starts = [s.address for s in inputs]
+        spans = sorted(self._symbol_spans)
+
+        # Weigh each object's components by the size of its named symbols
+        weights: dict[str, Counter[str]] = defaultdict(Counter)
+        for address, size, name in spans:
+            index = bisect_right(starts, address) - 1
+            if index >= 0 and address < inputs[index].address + inputs[index].size:
+                weights[inputs[index].source][self._symbol_components[name]] += max(
+                    size, 1
+                )
+
+        covered_spans = _merge_spans(spans)
+        span_starts = [start for start, _ in covered_spans]
+        # Merged string sections share an address; count their bytes once
+        placed_end = 0
+        for section in inputs:
+            ram_section = self._standard_section(mapped[section.output])
+            if ram_section not in RAM_SECTIONS:
+                continue
+            start = max(section.address, placed_end)
+            end = section.address + section.size
+            if end <= start:
+                continue
+            placed_end = end
+            if mapped[section.output] == ".rodata" and rodata_charged(section.source):
+                continue
+            unnamed = (
+                end - start - _covered_bytes(covered_spans, span_starts, start, end)
+            )
+            if unnamed <= 0:
+                continue
+            obj = Path(section.source).name
+            if obj_weights := weights.get(section.source):
+                # A named component wins over "other" (switch tables stay there)
+                component = max(
+                    obj_weights.items(), key=lambda item: (item[0] != "other", item[1])
+                )[0]
+            elif "(" in obj:
+                archive = obj.partition("(")[0].removesuffix(".a").removeprefix("lib")
+                component = f"{_COMPONENT_PREFIX_LIB}{archive}"
+            else:
+                component = self._source_file_to_component(section.source)
+            self._unnamed_ram[(obj, ram_section, component)] += unnamed
+
+        for (obj, ram_section, component), size in self._unnamed_ram.items():
+            self._charge_unnamed(component, size, ram_section)
+            entry = (obj, f"{obj} (no symbol)", size, ram_section)
+            self._component_symbols[component].append(entry)
+            self._ram_symbols[component].append(entry)
+        return True
+
+    def get_unnamed_ram(self) -> list[tuple[str, str, str, int]]:
+        """RAM charged from the linker map, as (object, section, component, bytes), largest first."""
+        return [(*key, size) for key, size in self._unnamed_ram.most_common()]
+
+    def _charge_unnamed(
+        self, component: str, size: int, section: str = ".data"
+    ) -> None:
+        """Charge bytes that have no ELF symbol to a component."""
+        self._add_component_size(component, section, size)
+        if (charged := self.sections.get(section)) is not None:
+            charged.symbol_size += size
 
     def _add_component_size(self, component: str, section: str, size: int) -> None:
         """Add size to a component, creating it under its own name."""
@@ -1858,20 +2182,23 @@ class MemoryAnalyzer:
             Tuple of (unattributed_bss, unattributed_data, total_unattributed)
             These are bytes in RAM sections that have no corresponding symbols.
         """
-        bss_section = self.sections.get(".bss")
-        data_section = self.sections.get(".data")
-
-        unattributed_bss = 0
-        unattributed_data = 0
-
-        if bss_section:
-            unattributed_bss = max(0, bss_section.total_size - bss_section.symbol_size)
-        if data_section:
-            unattributed_data = max(
-                0, data_section.total_size - data_section.symbol_size
-            )
-
+        unattributed_bss = self._unattributed_size(".bss")
+        unattributed_data = self._unattributed_size(".data")
         return unattributed_bss, unattributed_data, unattributed_bss + unattributed_data
+
+    def get_unattributed_flash(self) -> tuple[int, int]:
+        """Flash bytes no symbol covers, as (text, rodata).
+
+        String literals charged to a component count as covered. On ESP8266
+        .rodata is counted as .data (RAM), so it is not here.
+        """
+        return self._unattributed_size(".text"), self._unattributed_size(".rodata")
+
+    def _unattributed_size(self, name: str) -> int:
+        """Bytes of a section no symbol covers; 0 for a missing section."""
+        if (section := self.sections.get(name)) is None:
+            return 0
+        return max(0, section.total_size - section.symbol_size)
 
     def _find_sdk_library_dirs(self) -> list[Path]:
         """Find SDK library directories based on platform.
