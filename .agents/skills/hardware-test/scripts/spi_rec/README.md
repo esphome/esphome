@@ -6,7 +6,7 @@ of every chip select window. Protocols: `P_ADDR` (one address byte; decoders `de
 `dec_cc1101` (status registers at 0x80 and up)), `P_MCP23S` (opcode and register), `P_MCP2515` (READ, WRITE, BITMOD,
 READ STATUS, RX buffer, LOAD TX, RESET), `P_ST25R` (0xFB space-B prefix, FIFO, direct commands), `P_ADE` (16-bit
 register and R/W byte). Per-chip `setup_*()` and `*_hook()` give IDs and status bits so setup passes (bme280, bmp280,
-bmp3xx, bmp581, ens160, spa06, lis2dw12, icm20689, ina229, max31856, max31865, mcp2515 (plus `mcp2515_rx()` for a
+bmp3xx, bmp581, ens160, spa06, lis2dw12, icm20689, ina228, max31856, max31865, mcp2515 (plus `mcp2515_rx()` for a
 frame), mcp23s08/17, rc522, as3935, ade7953, cc1101, st25r, sx127x (plus `sx127x_rx()` and a fake `DioPin` for DIO0)).
 
 Modes:

@@ -108,6 +108,13 @@ struct Chip {
     if (autoinc && idx != fixed)
       idx++;
   }
+  // a data byte after the header: store it on a write, then auto-increment
+  void data_(uint8_t v) {
+    if (write)
+      regs[idx & 0xFF] = v;
+    if (autoinc && idx != fixed)
+      idx++;
+  }
   void byte(uint8_t v, uint8_t miso) {
     cur.mosi.push_back(v);
     cur.miso.push_back(miso);
@@ -119,10 +126,7 @@ struct Chip {
           idx = decode(v, write);
           return;
         }
-        if (write)
-          store_(v);
-        else if (autoinc && idx != fixed)
-          idx++;
+        data_(v);
         return;
       case P_MCP23S:
         if (p == 0) {
@@ -133,10 +137,7 @@ struct Chip {
           idx = v;
           return;
         }
-        if (write)
-          store_(v);
-        else
-          idx++;
+        data_(v);
         return;
       case P_ADE:
         if (p == 0) {
@@ -151,10 +152,7 @@ struct Chip {
           write = !(v & 0x80);
           return;
         }
-        if (write)
-          store_(v);
-        else
-          idx++;
+        data_(v);
         return;
       case P_ST25R:
         if (!hdr_done) {
@@ -178,10 +176,7 @@ struct Chip {
           }
           return;
         }
-        if (write)
-          store_(v);
-        else if (autoinc)
-          idx++;
+        data_(v);
         return;
       case P_MCP2515:
         if (p == 0) {
@@ -427,8 +422,8 @@ inline void slave_init(int mode) {  // mode | 4 = LSB first
   esp_rom_gpio_connect_in_signal(MOSI_PAD, spi_periph_signal[SPI3_HOST].spid_in, false);
   SLAVE_MODE = mode;
 }
-#endif
 static uint32_t WIRE_OK = 0, WIRE_BAD = 0, WIRE_LONG = 0, WIRE_FAIL = 0;
+#endif
 
 class Tee : public spi::SPIDelegate {
  public:
@@ -529,8 +524,8 @@ class Tee : public spi::SPIDelegate {
  protected:
   spi::SPIDelegate *hw_;
   int idx_, cs_pad_, mode_;
-  bool queued_{false};
 #ifdef SPIREC_SNIFF
+  bool queued_{false};
   spi_slave_transaction_t t_{};
 #endif
 };
@@ -549,13 +544,13 @@ inline void attach_hw(spi::SPIComponent *bus, spi::SPIClient *dev, int idx, uint
 }
 #endif
 
-inline size_t hex(char *line, size_t o, size_t cap, const std::vector<uint8_t> &v) {
-  for (auto b : v) {
-    if (o + 4 >= cap)
-      break;
-    o += snprintf(line + o, cap - o, " %02X", b);
-  }
+inline size_t hex(char *line, size_t o, size_t cap, const uint8_t *v, size_t n) {
+  for (size_t i = 0; i < n && o + 4 < cap; i++)
+    o += snprintf(line + o, cap - o, " %02X", v[i]);
   return o;
+}
+inline size_t hex(char *line, size_t o, size_t cap, const std::vector<uint8_t> &v) {
+  return hex(line, o, cap, v.data(), v.size());
 }
 
 inline void dump(const char *phase, bool last = false) {
@@ -587,9 +582,8 @@ inline void dump(const char *phase, bool last = false) {
       k += n;
       delay(3);
     }
-    size_t o = snprintf(line, sizeof(line), "REC REGS");
-    for (auto r : c.regs)
-      o += snprintf(line + o, sizeof(line) - o, " %02X", r);
+    const size_t o = snprintf(line, sizeof(line), "REC REGS");
+    hex(line, o, sizeof(line), c.regs, sizeof(c.regs));
     ESP_LOGI(TAG, "%s", line);
     ESP_LOGI(TAG, "REC END windows=%u bytes=%u", (unsigned) c.windows, (unsigned) c.bytes);
     c.log.clear();
@@ -601,7 +595,7 @@ inline void dump(const char *phase, bool last = false) {
     uint32_t bits;
     float v = s->state;
     memcpy(&bits, &v, 4);
-    ESP_LOGI(TAG, "REC S %s %08" PRIX32 " %.6g", s->get_name().c_str(), bits, v);
+    ESP_LOGI(TAG, "REC S %s %08" PRIX32 " %.6g", LOG_STR_ARG(s->get_log_name()), bits, v);
   }
 #endif
 #ifdef SPIREC_SNIFF
@@ -741,8 +735,7 @@ static uint8_t mcp2515_hook(Chip &c, int a, uint8_t v) {
   return v;
 }
 inline void setup_mcp2515(Chip &c) {
-  for (int i = 0; i < 128; i++)
-    c.regs[i] = 0;
+  memset(c.regs, 0, 128);
   c.regs[0x0F] = 0x87;
   c.regs[0x0E] = 0x80;
 }
@@ -753,8 +746,7 @@ inline void mcp2515_rx(Chip &c) {
   c.rx_pending = true;
 }
 inline void setup_mcp23s(Chip &c) {
-  for (int i = 0; i < 0x20; i++)
-    c.regs[i] = 0;
+  memset(c.regs, 0, 0x20);
   c.regs[0x00] = 0xFF;  // IODIR
   c.regs[0x01] = 0xFF;
   c.regs[0x09] = 0xA5;  // GPIO (08) / GPIOA... pattern
@@ -766,7 +758,7 @@ static uint8_t rc522_hook(Chip &, int a, uint8_t v) {
   if (a == 0x37)
     return 0x92;
   if (a == 0x01)
-    return v & 0x0F & ~0x0F;  // CommandReg: Idle, soft reset done
+    return 0;  // CommandReg: Idle, soft reset done
   if (a == 0x0A)
     return 0;  // FIFOLevel
   return v;
@@ -798,8 +790,7 @@ static uint8_t sx127x_hook(Chip &, int a, uint8_t v) {
   return v;
 }
 inline void setup_sx127x(Chip &c) {
-  for (int i = 0; i < 128; i++)
-    c.regs[i] = 0;
+  memset(c.regs, 0, 128);
   c.regs[0x01] = 0x01;
   c.fixed = 0;
 }
