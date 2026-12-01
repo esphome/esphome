@@ -83,6 +83,11 @@ async def main() -> None:
     def press(n: str) -> None:
         c.button_command(btns[n])
 
+    async def do(label: str, cmd, *a, wait: float = 1, **kw) -> None:
+        await step(label)
+        cmd(*a, **kw)
+        await S(wait)
+
     async def blind_idle(target: float | None, tmo: float = 15) -> None:
         k = covers["blind"]
         end = time.time() + tmo
@@ -115,138 +120,95 @@ async def main() -> None:
 
     await S(1.5)
     if MODE == "prime":
-        await step("prime fan off")
-        F(state=False)
-        await S(1)
-        await step("prime fan on speed1 fwd osc0")
-        F(state=True, speed_level=1, direction=FanDirection.FORWARD, oscillating=False)
-        await S(1)
-        await step("prime fan off")
-        F(state=False)
-        await S(1)
-        await step("prime mono off")
-        L("mono", state=False)
-        await S(1)
-        await step("prime blind closed")
-        press("JumpClosed")
-        await S(1)
-        await step("prime restart")
-        press("Restart")
-        await S(1)
+        await do("prime fan off", F, state=False)
+        await do(
+            "prime fan on speed1 fwd osc0",
+            F,
+            state=True,
+            speed_level=1,
+            direction=FanDirection.FORWARD,
+            oscillating=False,
+        )
+        await do("prime fan off", F, state=False)
+        await do("prime mono off", L, "mono", state=False)
+        await do("prime blind closed", press, "JumpClosed")
+        await do("prime restart", press, "Restart")
     elif MODE == "main":
         # fan
-        await step("fan on")
-        F(state=True)
-        await S(1)
-        await step("fan on again")
-        F(state=True)
-        await S(1)
-        await step("fan speed 2 (speedC chains speed 3)")
-        F(speed_level=2)
-        await S(1.5)
-        await step("fan speed 3 again")
-        F(speed_level=3)
-        await S(1)
-        await step("fan speed 4")
-        F(speed_level=4)
-        await S(1)
-        await step("fan reverse")
-        F(direction=FanDirection.REVERSE)
-        await S(1)
-        await step("fan reverse again")
-        F(direction=FanDirection.REVERSE)
-        await S(1)
-        await step("fan osc off")
-        F(oscillating=False)
-        await S(1)
-        await step("fan osc on")
-        F(oscillating=True)
-        await S(1)
-        await step("fan osc on again")
-        F(oscillating=True)
-        await S(1)
-        await step("fan preset eco")
-        F(preset_mode="eco")
-        await S(1)
-        await step("fan preset eco again")
-        F(preset_mode="eco")
-        await S(1)
-        await step("fan preset boost")
-        F(preset_mode="boost")
-        await S(1)
-        await step("fan speed 1 clears preset")
-        F(speed_level=1)
-        await S(1)
-        await step("republish3 fan+blind")
-        press("Republish3")
-        await S(1)
-        await step("fan off")
-        F(state=False)
-        await S(1)
-        await step("fan off again")
-        F(state=False)
-        await S(1)
-        await step("fan on speed5 osc0 preset eco")
-        F(state=True, speed_level=5, oscillating=False, preset_mode="eco")
-        await S(1)
-        await step("fan forward osc on")
-        F(direction=FanDirection.FORWARD, oscillating=True)
-        await S(1)
-        await step("fan speed 2 while preset")
-        F(speed_level=2)
-        await S(1.5)
-        await step("fan off")
-        F(state=False)
-        await S(1)
+        await do("fan on", F, state=True)
+        await do("fan on again", F, state=True)
+        await do("fan speed 2 (speedC chains speed 3)", F, speed_level=2, wait=1.5)
+        await do("fan speed 3 again", F, speed_level=3)
+        await do("fan speed 4", F, speed_level=4)
+        await do("fan reverse", F, direction=FanDirection.REVERSE)
+        await do("fan reverse again", F, direction=FanDirection.REVERSE)
+        await do("fan osc off", F, oscillating=False)
+        await do("fan osc on", F, oscillating=True)
+        await do("fan osc on again", F, oscillating=True)
+        await do("fan preset eco", F, preset_mode="eco")
+        await do("fan preset eco again", F, preset_mode="eco")
+        await do("fan preset boost", F, preset_mode="boost")
+        await do("fan speed 1 clears preset", F, speed_level=1)
+        await do("republish3 fan+blind", press, "Republish3")
+        await do("fan off", F, state=False)
+        await do("fan off again", F, state=False)
+        await do(
+            "fan on speed5 osc0 preset eco",
+            F,
+            state=True,
+            speed_level=5,
+            oscillating=False,
+            preset_mode="eco",
+        )
+        await do(
+            "fan forward osc on", F, direction=FanDirection.FORWARD, oscillating=True
+        )
+        await do("fan speed 2 while preset", F, speed_level=2, wait=1.5)
+        await do("fan off", F, state=False)
         # lights
-        await step("bin on")
-        L("bin", state=True)
-        await S(1)
-        await step("bin on again")
-        L("bin", state=True)
-        await S(1)
-        await step("bin off")
-        L("bin", state=False)
-        await S(1)
-        await step("mono on 0.5")
-        L("mono", state=True, brightness=0.5)
-        await S(1)
-        await step("mono on again 0.5")
-        L("mono", state=True, brightness=0.5)
-        await S(1)
-        await step("mono 0.8")
-        L("mono", state=True, brightness=0.8)
-        await S(1)
-        await step("mono 0.3 t1s")
-        L("mono", state=True, brightness=0.3, transition_length=1.0)
-        await S(2.5)
-        await step("mono off t2s")
-        L("mono", state=False, transition_length=2.0)
-        await S(4)
-        await step("mono on 1.0 t2s")
-        L("mono", state=True, brightness=1.0, transition_length=2.0)
-        await S(4)
-        await step("mono off t2s then on at 0.7s")
-        L("mono", state=False, transition_length=2.0)
-        await S(0.7)
+        await do("bin on", L, "bin", state=True)
+        await do("bin on again", L, "bin", state=True)
+        await do("bin off", L, "bin", state=False)
+        await do("mono on 0.5", L, "mono", state=True, brightness=0.5)
+        await do("mono on again 0.5", L, "mono", state=True, brightness=0.5)
+        await do("mono 0.8", L, "mono", state=True, brightness=0.8)
+        await do(
+            "mono 0.3 t1s",
+            L,
+            "mono",
+            state=True,
+            brightness=0.3,
+            transition_length=1.0,
+            wait=2.5,
+        )
+        await do("mono off t2s", L, "mono", state=False, transition_length=2.0, wait=4)
+        await do(
+            "mono on 1.0 t2s",
+            L,
+            "mono",
+            state=True,
+            brightness=1.0,
+            transition_length=2.0,
+            wait=4,
+        )
+        await do(
+            "mono off t2s then on at 0.7s",
+            L,
+            "mono",
+            state=False,
+            transition_length=2.0,
+            wait=0.7,
+        )
         L("mono", state=True, brightness=0.7)
         await S(3)
-        await step("mono flash 1s")
-        L("mono", state=True, flash_length=1.0)
-        await S(3)
-        await step("mono off")
-        L("mono", state=False)
-        await S(1.5)
-        await step("mono flash 1s from off")
-        L("mono", state=True, flash_length=1.0)
-        await S(3)
+        await do("mono flash 1s", L, "mono", state=True, flash_length=1.0, wait=3)
+        await do("mono off", L, "mono", state=False, wait=1.5)
+        await do(
+            "mono flash 1s from off", L, "mono", state=True, flash_length=1.0, wait=3
+        )
         # cover
-        await step("republish first publish")
-        press("RepublishFirst")
-        await S(1)
-        await step("blind jump closed (already closed)")
-        press("JumpClosed")
-        await S(1)
+        await do("republish first publish", press, "RepublishFirst")
+        await do("blind jump closed (already closed)", press, "JumpClosed")
         await blind_pos(1.0)
         await blind_pos(0.0)
         await step("blind open then stop mid")
@@ -263,20 +225,16 @@ async def main() -> None:
         await blind_idle(None)
         await blind_pos(0.7)
         await blind_pos(0.3)
-        await step("republish3 fan+blind")
-        press("Republish3")
-        await S(1)
+        await do("republish3 fan+blind", press, "Republish3")
         await blind_pos(1.0)
         await blind_pos(0.0)
         # end state and restore boot
-        await step("mono on 0.6 then restart")
-        L("mono", state=True, brightness=0.6)
-        await S(1.5)
+        await do(
+            "mono on 0.6 then restart", L, "mono", state=True, brightness=0.6, wait=1.5
+        )
         await step("report")
         print(await report(), flush=True)
-        await step("restart")
-        press("Restart")
-        await S(1)
+        await do("restart", press, "Restart")
     elif MODE == "soak":
         rnd = random.Random(23285)
         model = {
@@ -328,9 +286,14 @@ async def main() -> None:
             elif k in ("mono", "bin"):
                 if k == "mono" and model["mono"][0] and rnd.random() < 0.4:
                     b = rnd.choice([0.2, 0.4, 0.6, 0.8, 1.0])
-                    await step(f"soak mono b {b}")
-                    L("mono", state=True, brightness=b)
-                    await S(0.3)
+                    await do(
+                        f"soak mono b {b}",
+                        L,
+                        "mono",
+                        state=True,
+                        brightness=b,
+                        wait=0.3,
+                    )
                     continue
                 on = not model[k][0]
                 tr = rnd.choice([0.0, 0.0, 0.5]) if k == "mono" else 0.0
