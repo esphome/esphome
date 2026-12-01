@@ -11,7 +11,7 @@ real UI code; flashing works too (esptool-js through the fake, USB Serial/JTAG r
   needed on macOS, where a lone RTS change does not reset a USB Serial/JTAG chip) and `mark {text}`. The log has
   timestamps, Improv frame summaries (type, command and length, no payloads, so no credentials) and device lines that
   match `--watch`. Reopens the port if it vanishes. Accepts only pages served from 127.0.0.1 or localhost. Run it with
-  a checkout's venv python (pyserial and websockets).
+  a checkout's venv python (pyserial and websockets 15 or later).
 - `fake_web_serial.js`: injected before page load. `navigator.serial.requestPort()` and `getPorts()` return one fake
   port whose `open`, `close`, `readable`, `writable`, `setSignals`, `getSignals`, `getInfo` and `forget` behave like Web
   Serial (a cancelled readable is replaced on the next access while open). `getInfo()` reports 303a:1001 so esptool-js
@@ -33,7 +33,7 @@ real UI code; flashing works too (esptool-js through the fake, USB Serial/JTAG r
   `__B__` with the build directory in every flow.
 - `flows/flowB.js`: no cable: pick the network, type the password, hold 30 s while it polls, check both are kept,
   Connect, time the result.
-- `flows/flowC.js`: erase and install the manifest firmware through the dialog (erase checkbox, Confirm, flash), then
+- `flows/flowC.js`: erase and install the manifest firmware through the dialog (erase checkbox, Next, Install), then
   Next; logs where Next lands.
 - `flows/flowOld.js`: flowB against a device without network state (`manifest-c3`, `e788old`).
 - `flows/flow787.js`: fresh wrong, fresh right, Change Wi-Fi right and Change Wi-Fi wrong (watched for 130 s), timing

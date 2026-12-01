@@ -121,6 +121,8 @@ class Bridge:
                         self.ser.write(msg)
                     except (serial.SerialException, OSError, AttributeError) as e:
                         self.p(f"write failed {e!r}")
+                        await ws.close(1011, "serial write failed")
+                        break
                     continue
                 m = json.loads(msg)
                 op = m["op"]
