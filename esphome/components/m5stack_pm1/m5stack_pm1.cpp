@@ -46,10 +46,12 @@ void M5StackPM1Component::setup() {
       !this->setup_check(
           this->read_bytes(REG_GPIO_MODE, reinterpret_cast<uint8_t *>(&this->gpio_regs_), sizeof(this->gpio_regs_)),
           LOG_STR("Unable to read initial state")) ||
-      !this->setup_check(this->update_register(REG_PWR_CFG, M5STACK_PM1_POWER_CONFIG_LED, M5STACK_PM1_POWER_CONFIG_LED),
-                         LOG_STR("Unable to enable status LED")) ||
       !this->setup_check(this->write_byte(REG_GPIO_WAKE_EN, 0), LOG_STR("Unable to clear GPIO wake configuration"))) {
     return;
+  }
+  // The status LED is on by default. Write the bit back so it stays on, but never fail the hub over it.
+  if (!this->update_register(REG_PWR_CFG, M5STACK_PM1_POWER_CONFIG_LED, M5STACK_PM1_POWER_CONFIG_LED)) {
+    ESP_LOGW(TAG, "Unable to enable the status LED");
   }
   if (this->wake_enable_ != 0) {
     // Once every component has set up its pins: the edge first, then the enable

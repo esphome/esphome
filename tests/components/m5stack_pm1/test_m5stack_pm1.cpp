@@ -13,7 +13,7 @@ constexpr uint8_t ADDRESS = 0x6E;
 
 }  // namespace
 
-/// Register file of an M5Stack PM1, plus a way to fail the first transactions.
+/// Register file of an M5Stack PM1, plus ways to fail transactions.
 class FakeBus : public i2c::I2CBus {
  public:
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *write_buffer, size_t write_count, uint8_t *read_buffer,
@@ -29,6 +29,9 @@ class FakeBus : public i2c::I2CBus {
       return i2c::ERROR_OK;
     }
     uint8_t reg = write_buffer[0];
+    if (reg == this->fail_register) {
+      return i2c::ERROR_TIMEOUT;
+    }
     for (size_t i = 1; i < write_count; i++, reg++) {
       this->regs[reg] = write_buffer[i];
     }
@@ -41,6 +44,8 @@ class FakeBus : public i2c::I2CBus {
   uint8_t regs[0x100]{};
   // Positive: fail that many transactions; zero: never fail.
   int fail_transactions{0};
+  // Register whose transactions always fail, or -1.
+  int fail_register{-1};
 };
 
 class M5StackPM1Test : public ::testing::Test {
@@ -137,6 +142,19 @@ TEST_F(M5StackPM1Test, SetupConfiguresIrqOutput) {
   EXPECT_EQ(this->bus_.regs[REG_GPIO_DRV] & (1 << 4), 1 << 4);
   EXPECT_EQ(this->bus_.regs[REG_GPIO_FUNC_1] & 0b11,
             static_cast<uint8_t>(M5StackPM1PinFunction::M5STACK_PM1_PIN_FUNCTION_IRQ));
+}
+
+TEST_F(M5StackPM1Test, FailedStatusLedWriteDoesNotFailTheHub) {
+  this->load_device_info_();
+  this->bus_.fail_register = REG_PWR_CFG;
+
+  this->component_.setup();
+
+  EXPECT_FALSE(this->component_.is_failed());
+  // The pins stay usable.
+  this->component_.pin_mode(0, gpio::FLAG_INPUT | gpio::FLAG_PULLUP);
+  EXPECT_EQ(this->bus_.regs[REG_GPIO_PU_PD_0], 0x01);
+  EXPECT_FALSE(this->component_.status_has_warning());
 }
 
 TEST_F(M5StackPM1Test, FailedComponentDoesNotWriteOutputsOrPinMode) {
