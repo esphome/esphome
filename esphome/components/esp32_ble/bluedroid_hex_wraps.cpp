@@ -1,4 +1,5 @@
-// Linker wraps for the only two sscanf callers in Bluedroid, so newlib's scanf engine (~16 KB) is not linked.
+// Linker wraps for the only two sscanf callers in Bluedroid, so the C library's scanf engine is not linked
+// (~16 KB with newlib, ~4 KB with picolibc).
 // Same parsing as espressif/esp-idf#19235; drop once ESPHome uses an ESP-IDF release that contains it.
 
 #include "esphome/core/defines.h"
@@ -8,8 +9,7 @@
 #include "bluedroid_hex.h"
 
 // Set with Bluedroid's private include dirs for this file only (native ESP-IDF toolchain).
-// The headers only feed the drift checks below. On Windows the include dirs come through with backslashes,
-// which GCC reads as escapes in the Ninja response file, so the checks are skipped where they are unreachable.
+// The headers only feed the drift checks below, so they are skipped where the headers are unreachable.
 #if defined(USE_ESP32_BLE_BLUEDROID_HEADERS) && __has_include("btc/btc_config.h")
 #define ESPHOME_BLUEDROID_DRIFT_CHECKS
 #include <type_traits>
