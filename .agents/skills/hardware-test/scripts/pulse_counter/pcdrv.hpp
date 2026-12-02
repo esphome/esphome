@@ -133,7 +133,7 @@ inline uint32_t free_heap() {
 #endif
 }
 
-// Sequencer. totals: cumulative counters (pulse counter totals, hlw energy in pulses), rates: last published values.
+// Sequencer. totals: cumulative counters (pulse counter totals, hlw energy as CF pulses), rates: last published values.
 static constexpr uint32_t FREQS[] = {10, 100, 1000, 4000};
 static constexpr size_t NF = sizeof(FREQS) / sizeof(FREQS[0]);
 static constexpr uint32_t QUIET_MS = 5000;

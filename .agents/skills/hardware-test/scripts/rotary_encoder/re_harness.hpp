@@ -94,7 +94,7 @@ static void build_cases() {
       cases.push_back({r, FWDBACK, +1, k, 2000, INT32_MIN, INT32_MAX});
       cases.push_back({r, FWDBACK, -1, k, 2000, INT32_MIN, INT32_MAX});
     }
-    // partial: 1..3 steps forward only, then the rest of the cycle forward (split cycle)
+    // mid-cycle reversal: two steps one way, then back through a full cycle to rest
     cases.push_back({r, REVCONT, +1, 2, 2000, INT32_MIN, INT32_MAX});
     cases.push_back({r, REVCONT, -1, 2, 2000, INT32_MIN, INT32_MAX});
     cases.push_back({r, JITA, +1, 5, 2000, INT32_MIN, INT32_MAX});

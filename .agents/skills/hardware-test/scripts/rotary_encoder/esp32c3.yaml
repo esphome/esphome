@@ -11,10 +11,9 @@ esp32:
   framework:
     type: esp-idf
 esphome:
-  platformio_options:
-    build_flags:
-      - -DRE_DRV_A=3
-      - -DRE_DRV_B=10
+  build_flags:
+    - -DRE_DRV_A=3
+    - -DRE_DRV_B=10
 packages:
   common: !include common.yaml
 logger:

@@ -9,8 +9,8 @@ and their deltas. Two rounds, then `DONE`. The BOOT, START and DONE lines log fr
 `PulseCounterSensor` and `HLW8012Component`.
 
 - `common.yaml`: a_* with the `use_pcnt` default, b_* with `use_pcnt: false`; _r rising only, _b both edges; all with
-  `internal_filter: 13us` and a 2 s update interval; hlw8012 with `change_mode_every: 1` (energy delta x 3600 /
-  10.344 = CF pulses with the default multipliers).
+  `internal_filter: 13us` and a 2 s update interval; hlw8012 with `change_mode_every: 1`; its energy is logged
+  as `hlw_cf`, CF pulses (Wh x 3600 / 10.344 with the default multipliers).
 - `esp32.yaml` (classic ESP32): the counted pins are driven in place; `gpio_set_direction(INPUT_OUTPUT)` after setup
   keeps the PCNT input route and the GPIO interrupt, so no jumpers. `esp32c3.yaml`: no PCNT, so a_* fall back to the
   interrupt counter; same in-place drive, UART0 logger. `esp8266.yaml`: NodeMCU with jumpers GPIO12 -> GPIO14 and
@@ -19,7 +19,8 @@ and their deltas. Two rounds, then `DONE`. The BOOT, START and DONE lines log fr
 - `symcheck-hw.yaml`, `symcheck-basic.yaml`, `symcheck-hlw.yaml`: compile only, to check which backend gets linked:
   `nm -C` on the ELF (`.esphome/build/<name>/build/firmware.elf` for an ESP-IDF build) for the Basic/Hw storage
   vtables, `pcnt_new_unit` and `get_storage`.
-- `run.sh NAME` (env `TREE`, `PORT`) uploads, captures 300 s from a reset and writes `NAME-events.txt`.
+- `run.sh NAME` (env `TREE`, `PORT`, `YAML` to build another file as NAME) compiles, uploads, captures 300 s from a
+  reset and writes `NAME-events.txt`; exits 1 on a crash line or no `DONE`.
 
 Expected on a working build: burst deltas exactly n (rising) or 2n (both), rates exactly f x 60 or f x 120 per
 minute. 2 us glitches: PCNT counts 0; the ESP32 interrupt counter with the 13 us filter counts 1 per glitch in both
