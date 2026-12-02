@@ -199,8 +199,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `climate_ir_fuzz/` (climate IR decoder fuzz for the C++ unit tests)
 - `climate_ir_loop/` (climate IR loopback over the API: step driver, frame splitter and comparer, one-pin loopback board
   packages for the ESP32 and the D1 mini, whirlpool per-model runner)
-- `cover_triggers/` (cover trigger package generator with re-entry and benchmark covers, API driver, log
-  normaliser and cycle summary)
+- `cover_triggers/` (cover trigger package generator with re-entry and benchmark covers, API driver, log normaliser and
+  cycle summary)
 - `crash_report/` (crash buttons, report fetch over the API)
 - `crash_report/quiet_then_subscribe.py` (drains a crash record, then subscribes to logs only after N quiet reboots)
 - `crc32/` (vector header and package)
@@ -222,8 +222,10 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   helpers, Wi-Fi, install and dashboard flows, device configs)
 - `espnow_link/` and `tcp_link/` (packet_interface links over ESP-NOW, UDP and TCP with checked streams)
 - `ezo_fake_bus/` (fake EZO I2C bus and step config, runner)
-- `fan_triggers/` (fan trigger package generator with nested speed calls and benchmark fans, API driver, log
-  normaliser; `cover_triggers/bench.py` summarises its cycles)
+- `fan_triggers/` (fan trigger package generator with nested speed calls and benchmark fans, API driver, log normaliser;
+  `cover_triggers/bench.py` summarises its cycles)
+- `filesystem/` (removable RAM block device and heap-free fake filesystem components, on-boot suites with media change,
+  remount and allocation checks, shutdown phase, ESP32, ESP8266 and host configs)
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)
@@ -347,8 +349,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   click marker, media set writer, phase driver, runner, metrics and dropout summaries)
 - `speaker_media_player/` (API player driver, pipeline task case runner)
 - `speaker_tts_pause/` (streamed TTS with a pause)
-- `spi_rec/` (fake register chips for 20 SPI drivers with a chip select window recorder, hardware bus tee and SPI3
-  wire sniffer)
+- `spi_rec/` (fake register chips for 20 SPI drivers with a chip select window recorder, hardware bus tee and SPI3 wire
+  sniffer)
 - `spi_self/` (config generator for four boards, capture header, runner, checker and build diff)
 - `static_buffer/` (`cg.static_buffer` probe components and config)
 - `sun/` (longitude sweep package, runner and checker)
@@ -361,6 +363,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `tuya_sim/` (Tuya MCU simulator on a cross-wired UART, driver, runner and comparer)
 - `twai_self/` (TWAI self-reception header, on_frame config and counter runner)
 - `uart_button/` (UART0 loopback package, API driver with TX and RX counts, runner)
+- `uart_lp/` (LP and HP UART internal loopback harness with clock readback, baud sweep and retest steps, C6, P4 and
+  S31 configs, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
 - `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and per-node mode,
