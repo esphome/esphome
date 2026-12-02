@@ -39,6 +39,7 @@ states: dict[str, object] = {}
 raw: dict[str, str] = {}  # unquoted text and select values
 keys: dict[str, int] = {}
 names: dict[int, str] = {}
+timeouts: list[str] = []  # failed waits; any of them fails the run
 
 
 def arg(name: str, default: str) -> str:
@@ -94,7 +95,7 @@ def frames_since(t: float) -> list[str]:
     return out
 
 
-async def wait_for(pred, timeout: float) -> bool:
+async def wait_for(pred, timeout: float, label: str = "") -> bool:
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if pred():
@@ -102,7 +103,9 @@ async def wait_for(pred, timeout: float) -> bool:
         await asyncio.sleep(0.1)
     if pred():
         return True
-    R(f"WAIT TIMEOUT after {timeout}s")  # keeps a failed wait visible in -results.txt
+    if label:
+        timeouts.append(label)
+    R(f"WAIT TIMEOUT {label} after {timeout}s")  # visible in -results.txt
     return False
 
 
@@ -124,6 +127,8 @@ async def main() -> None:
         R("DUT reset through EN")
     hs = await asyncio.to_thread(sim.wait_event, "version", 0, 90)
     R(f"handshake seen: {hs is not None}")
+    if hs is None:
+        timeouts.append("handshake")
     cli = await connect(HOST, tries=90)
     ents, _ = await cli.list_entities_services()
     for e in ents:
@@ -138,7 +143,9 @@ async def main() -> None:
     cli.subscribe_states(on_state)
     cli.subscribe_logs(on_log, log_level=LogLevel.LOG_LEVEL_DEBUG)
     await wait_for(
-        lambda: "target=nan" not in str(states.get("Haier AC", "target=nan")), 60
+        lambda: "target=nan" not in str(states.get("Haier AC", "target=nan")),
+        60,
+        "first status",
     )
     await asyncio.sleep(3)
     ckey = keys["Haier AC"]
@@ -161,6 +168,8 @@ async def main() -> None:
             cli.climate_command(ckey, mode=ClimateMode.COOL, target_temperature=24)
             if await wait_for(lambda: sim.get_ctrl("power") == 1, 6):
                 break
+        else:
+            timeouts.append("power on")
         await asyncio.sleep(3)
         R(f"start: AC: {ac_bits()} | reported: {climate()}")
         order = [ClimatePreset.ECO, ClimatePreset.BOOST, ClimatePreset.SLEEP, ClimatePreset.ECO, ClimatePreset.NONE]
@@ -249,6 +258,7 @@ async def main() -> None:
                 await asyncio.sleep(0.5)
             else:
                 R(f"hvac_action {label}: WAIT TIMEOUT for a Big Data poll")
+                timeouts.append(f"Big Data poll {label}")
             await asyncio.sleep(1.5)
             R(f"hvac_action {label}: reported: {climate()}")
         # alarms, all unsolicited ALARM_STATUS frames like a real unit sends them
@@ -280,14 +290,14 @@ async def main() -> None:
                 sim.send_alarm_unsolicited("during handshake loss, just before the reset")
                 await asyncio.sleep(1)
                 R(f"alarm 7 during loss: text={raw.get('Active alarms')!r}")
-            ok = await wait_for(lambda: "target=nan" in climate(), 120)
+            ok = await wait_for(lambda: "target=nan" in climate(), 120, "protocol reset")
             await asyncio.sleep(1)
             R(f"protocol reset seen={ok} after {sim.now() - t:.1f}s: alarm_active={states.get('Alarm active')} "
               f"text={raw.get('Active alarms')!r} | {climate()}")
             if "--keep-alarms" not in sys.argv:
                 sim.set_alarm_codes([])
             sim.mute_all = False
-            await wait_for(lambda: "target=nan" not in climate(), 60)
+            await wait_for(lambda: "target=nan" not in climate(), 60, "reconnect")
             await asyncio.sleep(4)
             if "--repeat-same" in sys.argv:
                 for i in range(16):
@@ -323,8 +333,10 @@ async def main() -> None:
     await cli.disconnect()
     alive = sim.th.is_alive()
     sim.stop()
-    if not alive or "error" in sim.counts:
-        R(f"FAILED: simulator error or dead reader (alive={alive}), see -sim.log")
+    if not alive or "error" in sim.counts or timeouts:
+        R(
+            f"FAILED: simulator error or dead reader (alive={alive}) or timeouts {timeouts}, see -sim.log"
+        )
         raise SystemExit(1)
 
 

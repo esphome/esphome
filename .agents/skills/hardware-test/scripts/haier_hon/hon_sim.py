@@ -370,10 +370,14 @@ class HonSim:
             p = sub & 0xFF
             val = int.from_bytes(d[2:4], "big") if len(d) >= 4 else None
             pname = PARAMS.get(p, hex(p))
-            self.log(f"RX CONTROL {sub:04X} SINGLE {pname}={val}")
-            self.event("single", (pname, val))
             field = SINGLE_TO_FIELD.get(p)
-            if field is not None and val is not None:
+            if field is None or val is None:
+                # still answered, like a real unit, but flagged as ?NAME=val in the step line
+                self.log(f"WARN RX CONTROL {sub:04X} SINGLE {pname}={val} not applied")
+                self.event("unknown_control", f"{pname}={val}")
+            else:
+                self.log(f"RX CONTROL {sub:04X} SINGLE {pname}={val}")
+                self.event("single", (pname, val))
                 set_field(self.ctrl, CTRL[field], val)
             self.send(
                 0x02, self.status_payload(0x6D01), use_crc, describe_ctrl(self.ctrl)
