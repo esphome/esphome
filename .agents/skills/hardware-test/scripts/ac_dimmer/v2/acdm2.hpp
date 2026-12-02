@@ -704,6 +704,13 @@ static void tick(esphome::output::FloatOutput *out, int method) {
     return;
   }
 #endif
+#ifndef ACDM_PEEK
+  if (program == 11) {  // the raw values need the store access; without it every window would run at 99 %
+    if (secs == 1)
+      ESP_LOGE("acdm", "program 11 needs a build with -DACDM_PEEK");
+    return;
+  }
+#endif
   if (program == 10) {
     // +-250 us alternating jitter at 60 Hz: 75 % then 50 %, 4 restarts each (30 half cycle gap), 3 windows of 10 s
     // after each, then hold
@@ -1043,9 +1050,12 @@ static void tick(esphome::output::FloatOutput *out, int method) {
       }
       return;
     }
-    if (t >= 52 && (t - 52) % 20 == 0) {
+    // the first hold window starts after the last drop and its relock
+    if (t == 52) {
       phase_name = "gnhold";
       check_halves = true;
+      reset_stats();
+    } else if (t > 52 && (t - 52) % 20 == 0) {
       report("gn");
     }
     return;
@@ -1113,6 +1123,9 @@ static void tick(esphome::output::FloatOutput *out, int method) {
       reset_stats();
       return;
     }
+    // the frequency changes at 0 and 210 drop 30 half cycles; start those windows after the gap
+    if (t == 2 || t == 212)
+      reset_stats();
     if (t % 20 == 0 || t == 30 || t == 210 || t == 330 || t == 450)
       report("jl");
     if (t == 30) {

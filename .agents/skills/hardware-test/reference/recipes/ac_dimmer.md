@@ -91,7 +91,8 @@ Findings worth reusing:
 - 11 (ESP8266): near full brightness. `set_raw()` writes the dimmer's raw 16-bit value through the `ACDM_PEEK` store
   (65534, 65500, 65000), then 99 % and 100 %, 12 s each without and with gate noise, then a 65534 hold with noise.
   `exp_rise=0`, so the rise error is the gate-on time after the ideal crossing. The first hold window after 100 % shows
-  1 missed, 1 high and 1 past on every build (the gate was held on for 24 s); ignore it.
+  1 missed, 1 high and 1 past on every build (the gate was held on for 24 s); ignore it. A build without
+  `-DACDM_PEEK` logs an error and runs nothing.
 - 12 (ESP8266): zero cross served 0.5 / 1 / 1.5 ms late at 2 % then 50 %, then three 550 us early pulses x10
   (`ana.py early`). Takes about 140 s; capture 150 s.
 - 13 (ESP8266): random served-late edges. `rand_late_pct` (20) of crossings get GPIO interrupts masked for a uniform

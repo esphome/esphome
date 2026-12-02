@@ -127,6 +127,7 @@ def mode_sum(f: str) -> None:
             f"gate off past crossing {o['past']} (max {o['pastmax']} us) | gen_late {o['late']} | wins {o['wins']} "
             f"garbled {o['garbled']}"
         )
+    lost_err += lastwin is not None  # a WIN line left pending at the end of the capture
     if lost_err:
         print(f"  WIN lines whose ERR line was lost: {lost_err}")
     if not out and not full:
@@ -161,13 +162,14 @@ def mode_win(f: str) -> None:
     t = text(f)
     header(f, t)
     pll = win = b = None
-    rows = 0
+    rows = lost = 0
     for ln in t.splitlines():
         if "PLL " in ln:
             pll = dict(KV.findall(ln.split("PLL ", 1)[1]))
         elif "BWIN " in ln:
             b = dict(KV.findall(ln.split("BWIN ", 1)[1]))
         elif "WIN " in ln and "gen_late" in ln:
+            lost += win is not None  # the ERR line after the previous WIN line was lost
             win = dict(KV.findall(ln.split("WIN ", 1)[1]))
         elif m := re.search(
             r"phase=(\w+).*rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+) sd=([\d.]+).*"
@@ -191,6 +193,8 @@ def mode_win(f: str) -> None:
                     f"misses {b['misses']}"
                 )
             pll = win = b = None
+    if lost := lost + (win is not None):
+        print(f"  WIN lines whose ERR line was lost: {lost}")
     if not rows:
         empty.append(f)
 
@@ -239,8 +243,10 @@ def mode_rl(f: str) -> None:
 
 
 def mode_early(f: str) -> None:
+    txt = text(f)
+    header(f, txt)
     ev, cur = [], None
-    for ln in text(f).splitlines():
+    for ln in txt.splitlines():
         if "ACQ " not in ln:
             continue
         d = dict(INT_KV.findall(ln))
@@ -264,6 +270,8 @@ def mode_early(f: str) -> None:
             )
         )
     # fast() runs every 100 ms apart from the 1 s tick, so the first sample lands up to ~100 ms in
+    if dropped := len([e for e in ev if not (e[0][0] < 150 and len(e) > 20)]):
+        print(f"  {dropped} events left out (late first sample or cut short)")
     ev = [e for e in ev if e[0][0] < 150 and len(e) > 20][:10]
     if not ev:
         print(f, "no early pulse events")
@@ -307,6 +315,7 @@ def mode_early(f: str) -> None:
 
 def mode_j60(f: str) -> None:
     t = text(f)
+    header(f, t)
     rows = re.findall(
         r"ERR j60 phase=(j60l(\d+)e\d) level=\d+ rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+)",
         t,
