@@ -811,5 +811,8 @@ def test_rng_node_label(
 def test_rng_node_label_from_zephyr_entropy(
     board_edt: Callable[..., _FakeEdt], entropy: _FakeNode, expected: str
 ) -> None:
-    board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
+    edt = board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
+    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    # The chosen node is read once too
+    edt.chosen_nodes = {}
     assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected

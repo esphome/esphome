@@ -404,8 +404,12 @@ def _find_node_label_by_compat(board: str, compat: str) -> str | None:
 def get_rng_node_label(board: str, compat: str) -> str | None:
     """The label of the board's RNG: the node its ``zephyr,entropy`` chosen names,
     else the first ``compat`` node; SoC files may ship it disabled. None when neither
-    has a label."""
-    node = _get_edt(board).chosen_node("zephyr,entropy")
-    if node is not None and node.labels:
-        return node.labels[0]
-    return _find_node_label_by_compat(board, compat)
+    has a label. Read once per board and ``compat``."""
+
+    def build() -> str | None:
+        node = _get_edt(board).chosen_node("zephyr,entropy")
+        if node is not None and node.labels:
+            return node.labels[0]
+        return _find_node_label_by_compat(board, compat)
+
+    return _cached_for_board(board, ("rng", compat), build)
