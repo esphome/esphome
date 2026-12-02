@@ -96,5 +96,44 @@ TEST_F(WiFiRetryPhaseTest, NewNetworkIsNotRetriedWithResultsThatMatchedTheOldOne
   EXPECT_FALSE(host_hooks.last_connect.has_bssid());
 }
 
+TEST_F(WiFiRetryPhaseTest, ConnectAttemptsCountJoinsThatStart) {
+  const WiFiAP home = make_ap("home");
+  this->wifi_.set_sta(home);
+  EXPECT_EQ(this->wifi_.get_connect_attempts(), 0);
+
+  this->wifi_.start_connecting(home);
+  EXPECT_EQ(this->wifi_.get_connect_attempts(), 1);
+  // A join that fails to start is not counted
+  host_hooks.connect_ok = false;
+  this->wifi_.start_connecting(home);
+  EXPECT_EQ(this->wifi_.get_connect_attempts(), 1);
+  host_hooks.connect_ok = true;
+  this->wifi_.start_connecting(home);
+  EXPECT_EQ(this->wifi_.get_connect_attempts(), 2);
+
+  this->wifi_.set_sta(home);
+  EXPECT_EQ(this->wifi_.get_connect_attempts(), 0);
+}
+
+TEST_F(WiFiRetryPhaseTest, ConnectAttemptsStopAtTheMaximum) {
+  const WiFiAP home = make_ap("home");
+  this->wifi_.set_sta(home);
+  for (int i = 0; i < 300; i++)
+    this->wifi_.start_connecting(home);
+  EXPECT_EQ(this->wifi_.get_connect_attempts(), UINT8_MAX);
+}
+
+TEST_F(WiFiRetryPhaseTest, RetryWithoutAJoinIsNotCounted) {
+  WiFiAP ap = make_ap("home");
+  ap.set_bssid(BSSID_A);
+  this->wifi_.set_sta(ap);
+
+  // The pinned access point is missing, so the retry restarts the adapter without a join
+  this->scan_({make_result("home", BSSID_B)});
+
+  ASSERT_EQ(host_hooks.connects, 0);
+  EXPECT_EQ(this->wifi_.get_connect_attempts(), 0);
+}
+
 }  // namespace
 }  // namespace esphome::wifi::testing
