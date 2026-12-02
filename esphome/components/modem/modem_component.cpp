@@ -553,18 +553,23 @@ void ModemComponent::task_entry(void *arg) { static_cast<ModemComponent *>(arg)-
 
 void ModemComponent::run_task_() {
   while (true) {
-    // A modem that is restarting or booting gets nothing, not even send_at(), until the wait is over
+    // A modem that is restarting or booting gets nothing, not even send_at(), until the wait is over. disable() still
+    // goes ahead for a modem that has not answered (one booting after a power key press): its teardown sends nothing.
+    bool quiet = false;
     if (this->quiet_ms_ != 0) {
       const uint32_t since = millis() - this->quiet_started_ms_;
-      if (since < this->quiet_ms_) {
+      if (since >= this->quiet_ms_) {
+        this->quiet_ms_ = 0;
+      } else if (this->modem_synced_ || this->target_state_.load() != ModemState::MODEM_STATE_DISABLED) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(this->quiet_ms_ - since));
         continue;
+      } else {
+        quiet = true;
       }
-      this->quiet_ms_ = 0;
     }
 #ifdef USE_MODEM_SEND_AT
     // A command from send_at() goes out between state steps, never in the middle of a sequence
-    if (this->at_pending_.load(std::memory_order_acquire)) {
+    if (!quiet && this->at_pending_.load(std::memory_order_acquire)) {
       this->at_(this->at_command_, this->at_timeout_);
       this->at_pending_.store(0, std::memory_order_release);
     }
@@ -635,8 +640,9 @@ ModemState ModemComponent::compute_next_state_() {
       // A new attempt starts its SIM wait afresh, with the shortest wait
       this->reset_sim_wait_();
 #ifdef USE_MODEM_POWER_KEY
-      // and probes before it presses, in case the modem was switched on meanwhile
+      // and its presses afresh, probing before it presses in case the modem was switched on meanwhile
       this->power_key_press_due_ = false;
+      this->power_key_presses_ = 0;
 #endif
 #ifdef USE_MODEM_PIN_CODE
       // A new attempt may send the PIN again; a counted send that has not gone out yet still does
@@ -739,15 +745,8 @@ ModemState ModemComponent::handle_state_enabling_() {
           exited = true;
           break;
         }
-        bool off_expected = false;
-#ifdef USE_MODEM_POWER_KEY
-        // Before the first press, a silent modem is most likely switched off, which the press is for
-        off_expected = this->power_key_presses_ == 0;
-#endif
         // A UART that refused a rate set BAUD
-        if (!rejected && off_expected) {
-          ESP_LOGD(TAG, "Modem not responding at %d baud; it may be switched off", detected);
-        } else if (!rejected) {
+        if (!rejected) {
           this->not_responding_(detected);
         }
         const uint32_t delay_ms = this->next_probe_delay_();
@@ -1233,6 +1232,13 @@ int ModemComponent::read_registration_() {
 }
 
 void ModemComponent::not_responding_(int baud) {
+#ifdef USE_MODEM_POWER_KEY
+  // Before the first press, a silent modem is most likely switched off, which the press is for
+  if (this->power_key_presses_ == 0) {
+    ESP_LOGD(TAG, "Modem not responding at %d baud; it may be switched off", baud);
+    return;
+  }
+#endif
   if (this->answered_) {
     // It answered before, so the wiring is fine; a long command or a modem restart keeps it silent for minutes
     ESP_LOGW(TAG, "Modem not responding at %d baud; it may be busy or restarting", baud);
