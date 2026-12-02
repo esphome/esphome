@@ -4,6 +4,7 @@
 #ifdef USE_NETWORK
 #include "esphome/components/network/ip_address.h"
 #include "esphome/components/network/util.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
 #include "esphome/core/helpers.h"
@@ -17,7 +18,7 @@ namespace esphome::e131 {
 
 ESPHOME_LOG_TAG(TAG, "e131");
 
-static const uint8_t ACN_ID[12] = {0x41, 0x53, 0x43, 0x2d, 0x45, 0x31, 0x2e, 0x31, 0x37, 0x00, 0x00, 0x00};
+static constexpr uint8_t ACN_ID[12] PROGMEM = {0x41, 0x53, 0x43, 0x2d, 0x45, 0x31, 0x2e, 0x31, 0x37, 0x00, 0x00, 0x00};
 static const uint32_t VECTOR_ROOT = 4;
 static const uint32_t VECTOR_FRAME = 2;
 static const uint8_t VECTOR_DMP = 2;
@@ -149,7 +150,9 @@ bool E131Component::packet_(const uint8_t *data, size_t len, int &universe, E131
 
   auto *sbuff = reinterpret_cast<const E131RawPacket *>(data);
 
-  if (memcmp(sbuff->acn_id, ACN_ID, sizeof(sbuff->acn_id)) != 0)
+  uint8_t acn_id[sizeof(ACN_ID)];
+  progmem_memcpy(acn_id, ACN_ID, sizeof(acn_id));
+  if (memcmp(sbuff->acn_id, acn_id, sizeof(acn_id)) != 0)
     return false;
   if (htonl(sbuff->root_vector) != VECTOR_ROOT)
     return false;
