@@ -10,7 +10,7 @@ and their deltas. Two rounds, then `DONE`. The BOOT, START and DONE lines log fr
 
 - `common.yaml`: a_* with the `use_pcnt` default, b_* with `use_pcnt: false`; _r rising only, _b both edges; all with
   `internal_filter: 13us` and a 2 s update interval; hlw8012 with `change_mode_every: 1`; its energy is logged
-  as `hlw_cf`, CF pulses (Wh x 3600 / 10.344 with the default multipliers).
+  as `hlw_cf`, CF pulses (Wh x 3600 / 10.3436 with the default multipliers, rounded).
 - `esp32.yaml` (classic ESP32): the counted pins are driven in place; `gpio_set_direction(INPUT_OUTPUT)` after setup
   keeps the PCNT input route and the GPIO interrupt, so no jumpers. `esp32c3.yaml`: no PCNT, so a_* fall back to the
   interrupt counter; same in-place drive, UART0 logger. `esp8266.yaml`: NodeMCU with jumpers GPIO12 -> GPIO14 and

@@ -69,7 +69,9 @@ interval:
           static const char *const TN[] = {"a_r", "b_r", "a_b", "b_b", "hlw_cf"};
           static const char *const RN[] = {"a_r", "b_r", "a_b", "b_b", "hlw_p", "hlw_v", "hlw_i"};
           float t[] = {id(a_r_t).state, id(b_r_t).state, id(a_b_t).state, id(b_b_t).state,
-                       id(hlw_e).state * (3600.0f / 10.344f)};  // Wh to CF pulses, default multipliers
+                       // Wh to CF pulses with the default power multiplier from hlw8012.cpp
+                       roundf(id(hlw_e).state * 3600.0f /
+                              (2.43f * 2.43f * 2351.0f / 0.001f * 64.0f / 24.0f / 3579000.0f))};
           float r[] = {id(a_r).state, id(b_r).state, id(a_b).state, id(b_b).state, id(hlw_p).state,
                        id(hlw_v).state, id(hlw_i).state};
           pcdrv::step(TN, t, 5, RN, r, 7);
