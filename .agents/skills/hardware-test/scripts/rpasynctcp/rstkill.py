@@ -12,14 +12,17 @@ import time
 MODES = ("midreq", "midresp", "connect")
 
 
-def rst_once(host: str, path: str, mode: str) -> bool:
-    """Open one connection to port 80 and close it with a RST in MODE; False when it did not open."""
+def rst_once(host: str, path: str, mode: str) -> str:
+    """Open one connection to port 80 and close it with a RST in MODE.
+
+    Returns "done", "openfail", or "noanswer" when midresp got no reply (timeout, FIN or an I/O error)."""
     try:
         s = socket.create_connection((host, 80), timeout=3)
     except OSError as e:
         print(f"{mode} {path} connect failed: {e}", flush=True)
-        return False
+        return "openfail"
     s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    res = "done"
     try:
         if mode == "midreq":
             s.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Ag".encode())
@@ -28,28 +31,30 @@ def rst_once(host: str, path: str, mode: str) -> bool:
             s.sendall(
                 f"GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept-Encoding: gzip\r\n\r\n".encode()
             )
-            s.recv(256)
+            if not s.recv(256):
+                res = "noanswer"
     except OSError as e:
         print(f"{mode} {path} io error: {e}", flush=True)
+        res = "noanswer"
     s.close()
-    return True
+    return res
 
 
 def main() -> None:
     host, n = sys.argv[1], int(sys.argv[2])
     path = sys.argv[3] if len(sys.argv) > 3 else "/"
-    stats = {m: [0, 0] for m in MODES}  # done, open failures
+    stats = {m: {"done": 0, "noanswer": 0, "openfail": 0} for m in MODES}
     for i in range(n):
         m = MODES[i % len(MODES)]
-        if rst_once(host, path, m):
-            stats[m][0] += 1
-            time.sleep(0.2)
-        else:
-            stats[m][1] += 1
-            time.sleep(1)
+        res = rst_once(host, path, m)
+        stats[m][res] += 1
+        time.sleep(1 if res == "openfail" else 0.2)
     print(
         "RSTKILL",
-        " ".join(f"{m}={d} openfail={f}" for m, (d, f) in stats.items()),
+        " ".join(
+            f"{m}={c['done']} noanswer={c['noanswer']} openfail={c['openfail']}"
+            for m, c in stats.items()
+        ),
         flush=True,
     )
 

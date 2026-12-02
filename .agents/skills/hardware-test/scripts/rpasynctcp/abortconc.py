@@ -3,7 +3,6 @@
 aborted pcb is freed twice, so the next concurrent pcbs can share memory. Prints per-round result counts."""
 
 from concurrent.futures import ThreadPoolExecutor
-import contextlib
 import socket
 import sys
 import time
@@ -16,19 +15,29 @@ host, rounds = sys.argv[1], int(sys.argv[2])
 def get(path: str, hold: float) -> str:
     try:
         s = socket.create_connection((host, 80), timeout=3)
-        s.sendall(
-            f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()
-        )
-        end, got = time.time() + hold, b""
-        while time.time() < end:
-            d = s.recv(4096)
-            if not d:
-                break
-            got += d
-        s.close()
-        return "ok" if got.startswith(b"HTTP/1.1 200") else "bad"
     except OSError as e:
         return type(e).__name__
+    with s:
+        try:
+            s.sendall(
+                f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()
+            )
+            end, got = time.time() + hold, b""
+            # an idle /events stream sends nothing until its 10 s ping, so the hold deadline ends the read
+            while (left := end - time.time()) > 0:
+                s.settimeout(left if got else max(left, 3))
+                try:
+                    d = s.recv(4096)
+                except TimeoutError:
+                    break
+                if not d:
+                    break
+                got += d
+        except OSError as e:
+            return type(e).__name__
+    if not got:
+        return "noanswer"
+    return "ok" if got.startswith(b"HTTP/1.1 200") else "bad"
 
 
 tot = {}
@@ -36,12 +45,19 @@ with ThreadPoolExecutor(8) as ex:
     for r in range(rounds):
         try:
             s = socket.create_connection((host, 80), timeout=3)
-            s.sendall(TLS_HELLO)
-            with contextlib.suppress(OSError):
-                s.recv(64)
-            s.close()
         except OSError:
             tot["abortconnfail"] = tot.get("abortconnfail", 0) + 1
+        else:
+            # how the aborted connection ended: rst is the expected answer to the abort()
+            with s:
+                try:
+                    s.sendall(TLS_HELLO)
+                    k = "abort_data" if s.recv(64) else "abort_fin"
+                except ConnectionResetError:
+                    k = "abort_rst"
+                except OSError:
+                    k = "abort_noanswer"
+            tot[k] = tot.get(k, 0) + 1
         futs = [ex.submit(get, "/", 2.0) for _ in range(4)] + [
             ex.submit(get, "/events", 2.0) for _ in range(2)
         ]

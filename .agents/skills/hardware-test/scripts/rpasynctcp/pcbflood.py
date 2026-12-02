@@ -1,6 +1,6 @@
 """pcbflood.py HOST ROUNDS [CONC]: per round open CONC connections at once (more than lwIP's pcb pool) so the
 device must kill old pcbs (tcp_kill_*, which frees the pcb before the error callback runs). Odd sockets send a
-partial request, even ones hold /events; after 2 s half close with RST and half with FIN. Prints per-round counts."""
+partial request, even ones hold /events; after 2 s half of each kind close with RST and half with FIN. Prints per-round counts."""
 
 import contextlib
 import socket
@@ -22,12 +22,12 @@ for r in range(rounds):
                 else f"GET / HTTP/1.1\r\nHost: {host}\r\nX-Pa"
             )
             s.sendall(req.encode())
-            socks.append(s)
+            socks.append((i, s))
         except OSError:
             fail += 1
     time.sleep(2)
-    for i, s in enumerate(socks):
-        if i % 2 == 0:
+    for i, s in socks:
+        if (i // 2) % 2 == 0:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         with contextlib.suppress(OSError):
             s.close()
