@@ -20,8 +20,13 @@ api:
         data: int[]
       then:
         - lambda: |-
-            uint8_t buf[15];
-            size_t n = std::min<size_t>(data.size(), sizeof(buf));
+            // Larger than a CEC frame, so send() sees an oversize payload as sent; never truncated
+            uint8_t buf[32];
+            size_t n = data.size();
+            if (n > sizeof(buf)) {
+              ESP_LOGW("cectest", "send_frame %X->%X %u bytes rejected (test buffer is 32)", source, destination, (unsigned) n);
+              return;
+            }
             for (size_t i = 0; i < n; i++) buf[i] = data[i];
             bool ok = id(cec).send(source, destination, std::span<const uint8_t>(buf, n));
             ESP_LOGI("cectest", "send_frame %X->%X %u bytes queued=%d", source, destination, (unsigned) n, ok);
