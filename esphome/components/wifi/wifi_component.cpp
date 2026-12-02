@@ -1419,7 +1419,7 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   // This is the canonical location for clearing the flag since all connection
   // attempts go through start_connecting(). restart_adapter() also clears it, as it
   // enters COOLDOWN without calling start_connecting(), and ESP8266 clears it again
-  // after wifi_station_connect(), whose callbacks fire synchronously.
+  // after wifi_station_connect(), as the attempt it replaces reports its failure before then.
   this->error_from_callback_ = false;
   // Every attempt passes through here, so the credentials set_sta() flagged are tried now
   this->skip_cooldown_next_cycle_ = false;
