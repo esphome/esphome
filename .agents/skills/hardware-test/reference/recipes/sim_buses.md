@@ -173,7 +173,7 @@ SX1231 or RFM69 is needed.
   `set_payload_length(L)` plus `configure()` and fixed length L both ways for L 1..64, then back to variable length;
   on_packet checks bytes, length, RSSI (a half-dB value set per packet on the receiving model) and that SNR is NAN, and
   wrong-size fixed sends must be refused. `P6RESULT` sums it up. Capture one run per build with `serial_capture.py
-  --reset` and compare with `sx1231_spcmp.py DEV.txt PR.txt`: it compares the streams without the 0x27/0x28 polls,
+  --reset --baud 460800` and compare with `sx1231_spcmp.py DEV.txt PR.txt`: it compares the streams without the 0x27/0x28 polls,
   whose number follows loop timing, and exits 1 on a difference, a run without `P6DONE` or a failed `P6RESULT` counter.
 - On #23170 every size 1..64 went through byte for byte both ways, 65 was refused, and invalid length bytes 0 and 70
   were dropped with a warning.

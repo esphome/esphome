@@ -24,13 +24,14 @@ MUST_BE_ZERO = (
 REFUSED = 3  # wrong-size sends at fixed L=1, 32, 64
 
 
-def load(p):
-    d, sums, problems, done = defaultdict(list), {}, [], False
+def load(p: str) -> tuple[dict[tuple, list[tuple]], dict[tuple, tuple], list[str]]:
+    d, sums, problems, done, res = defaultdict(list), {}, [], False, False
     for line in (
         pathlib.Path(p).read_text(encoding="utf-8", errors="replace").splitlines()
     ):
         done = done or "P6DONE" in line
         if m := P6.search(line):
+            res = True
             for kv in m[1].split():
                 k, _, v = kv.partition("=")
                 if k in MUST_BE_ZERO and any(int(x) for x in v.split("/")):
@@ -43,6 +44,8 @@ def load(p):
             sums[(int(m[1]), m[2], m[3])] = tuple(int(x) for x in m.groups()[3:])
     if not done:
         problems.append(f"{p}: no P6DONE (truncated run)")
+    if not res:
+        problems.append(f"{p}: no P6RESULT")
     if not d or not set(d) <= set(sums):
         problems.append(f"{p}: SP streams and SPSUM lines do not match")
     for k, v in sums.items():
@@ -87,7 +90,7 @@ print(
 
 # Second pass: without the IRQ flag polls (0x27, 0x28 reads), whose number depends on loop timing; the repeat counts
 # of everything else are kept, summed where dropping a poll joins two equal entries.
-def strip(entries):
+def strip(entries: list[tuple[int, str, str, int]]) -> list[tuple[int, str, str, int]]:
     out = []
     for x in entries:
         if x[0] == 2 and x[1][:2] in ("27", "28"):
