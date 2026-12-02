@@ -109,7 +109,8 @@ DEBUG a log diff sees none of them, so `lm-common.yaml` logs at VERBOSE.
 - `run.sh max NAME YAML PORT ROUNDS` (env `TREE`, `SECRETS`) uploads `esp8266.yaml` or `c3.yaml` and loops rounds,
   erasing the saved network between rounds with esptool `erase-region` (ESP8266 4 MB preferences sector
   `0x3FB000 0x1000`; ESP32-C3 default IDF table nvs `0x390000 0x70000`; override with `ERASE_REGION`). `densechk.py`
-  checks SEQ gaps and that every dense burst arrived intact.
+  checks SEQ gaps and that every dense burst arrived intact; a capture that starts mid-burst and a burst cut by a reset
+  are skipped, not counted as broken.
 - `heapfree.h` logs the real console RX ring size (`Serial.getRxBufferSize()` on the ESP8266) and RX overruns.
 - A backup image whose app logs nowhere on USB Serial/JTAG prints only the ROM banner after a restore; compare it to an
   earlier backup (`cmp -l`: only NVS bytes differ) to show it is the same app.
