@@ -105,7 +105,7 @@ struct QFLAGValues {
 
 class Pipsolar final : public uart::UARTDevice, public PollingComponent {
  public:
-  explicit Pipsolar(Protocol protocol = PROTOCOL_PI30) : protocol_(protocol) {}
+  explicit Pipsolar(Protocol protocol) : protocol_(protocol) {}
 
   // QPIGS values
   PIPSOLAR_SENSOR(grid_voltage, QPIGS)
@@ -281,8 +281,8 @@ class Pipsolar final : public uart::UARTDevice, public PollingComponent {
   static const size_t COMMAND_TIMEOUT = 5000;
   // A PI17 answer arrives within about 300 ms. A BMS frame sent just before can still be leaving the UART
   // when the wait starts, which adds about 250 ms. Used for polls and commands.
-  static const size_t PI17_COMMAND_TIMEOUT = 1000;
-  static const size_t PI17_COMMAND_LENGTH_MAX = 63;  // the BMS frame is 56 characters
+  static constexpr uint32_t PI17_COMMAND_TIMEOUT = 1000;
+  static constexpr size_t PI17_COMMAND_LENGTH_MAX = 63;  // the BMS frame is 56 characters
   static const size_t POLLING_COMMANDS_MAX = 15;
   void add_polling_command_(const char *command, ENUMPollingCommand polling_command);
   uint8_t check_incoming_crc_();
@@ -328,8 +328,7 @@ class Pipsolar final : public uart::UARTDevice, public PollingComponent {
   std::string read_field_(const char *message, size_t *pos);
 
   void read_float_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor);
-  void read_int_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor);
-  void read_scaled_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor, float scale);
+  void read_int_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor, float scale = 1.0f);
 
   void publish_binary_sensor_(esphome::optional<bool> b, binary_sensor::BinarySensor *sensor);
 

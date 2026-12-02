@@ -813,12 +813,12 @@ void Pipsolar::handle_gs_(const char *message) {
   PUBLISH_STATE(this->last_gs_, message);
 
   size_t pos = 0;
-  this->read_scaled_sensor_(message, &pos, this->pv_voltage1_, 0.1f);
-  this->read_scaled_sensor_(message, &pos, this->pv_voltage2_, 0.1f);
-  this->read_scaled_sensor_(message, &pos, this->pv_current1_, 0.01f);
-  this->read_scaled_sensor_(message, &pos, this->pv_current2_, 0.01f);
+  this->read_int_sensor_(message, &pos, this->pv_voltage1_, 0.1f);
+  this->read_int_sensor_(message, &pos, this->pv_voltage2_, 0.1f);
+  this->read_int_sensor_(message, &pos, this->pv_current1_, 0.01f);
+  this->read_int_sensor_(message, &pos, this->pv_current2_, 0.01f);
   this->skip_fields_(message, &pos, 6);
-  this->read_scaled_sensor_(message, &pos, this->grid_frequency_, 0.01f);
+  this->read_int_sensor_(message, &pos, this->grid_frequency_, 0.01f);
   this->skip_fields_(message, &pos, 10);
   this->read_int_sensor_(message, &pos, this->inverter_heat_sink_temperature_);
   this->read_int_sensor_(message, &pos, this->component_max_temp_);
@@ -876,14 +876,6 @@ std::string Pipsolar::read_field_(const char *message, size_t *pos) {
   while (!this->is_field_end_(message[*pos])) {
     (*pos)++;
   }
-  if (*pos == begin) {
-    // an empty field still has its delimiter to skip, or every later field is read as this one
-    if (message[*pos] != '\0') {
-      (*pos)++;
-    }
-    return "";
-  }
-
   std::string field(message + begin, *pos - begin);
 
   if (message[*pos] != '\0') {
@@ -902,16 +894,7 @@ void Pipsolar::read_float_sensor_(const char *message, size_t *pos, sensor::Sens
     this->skip_field_(message, pos);
   }
 }
-void Pipsolar::read_int_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor) {
-  if (sensor != nullptr) {
-    std::string field = this->read_field_(message, pos);
-    sensor->publish_state(int_or_nan(parse_number<int32_t>(field)));
-  } else {
-    this->skip_field_(message, pos);
-  }
-}
-
-void Pipsolar::read_scaled_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor, float scale) {
+void Pipsolar::read_int_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor, float scale) {
   if (sensor != nullptr) {
     std::string field = this->read_field_(message, pos);
     sensor->publish_state(int_or_nan(parse_number<int32_t>(field)) * scale);
@@ -940,9 +923,9 @@ esphome::optional<bool> Pipsolar::get_bit_(std::string bits, uint8_t bit_pos) {
 void Pipsolar::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "Pipsolar:\n"
-                "  Protocol: %s",
+                "  Protocol: %s\n"
+                "  Enabled polling commands:",
                 this->is_pi17_() ? LOG_STR_LITERAL("PI17") : LOG_STR_LITERAL("PI30"));
-  ESP_LOGCONFIG(TAG, "Pipsolar enabled polling commands:");
   for (auto &enabled_polling_command : this->enabled_polling_commands_) {
     if (enabled_polling_command.length != 0) {
       ESP_LOGCONFIG(TAG, "%s", enabled_polling_command.command);
