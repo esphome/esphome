@@ -58,7 +58,8 @@ CHANNEL_ORDERS = {
 }
 INPUT_TYPES = {"uint8", "int8", "float32"}
 
-IMAGE_SCHEMA = cv.Schema(
+# The frame preprocessing every image-based kind shares; each kind adds its decoder.
+FRAME_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_INPUT_TYPE): cv.one_of(*INPUT_TYPES, lower=True),
         cv.Optional(CONF_INPUT_CHANNELS): cv.one_of(1, 3),
@@ -69,11 +70,16 @@ IMAGE_SCHEMA = cv.Schema(
         cv.Optional(CONF_FRAME_HEIGHT): cv.int_range(min=8, max=4096),
         cv.Optional(CONF_NORMALIZE): cv.boolean,
         cv.Optional(CONF_INVERT): cv.boolean,
+        cv.GenerateID(CONF_PIPELINE_ID): cv.declare_id(ImageInputPipeline),
+    }
+)
+
+IMAGE_SCHEMA = FRAME_SCHEMA.extend(
+    {
         cv.Optional(CONF_OUTPUT_PROCESSING, default="argmax"): cv.enum(
             OUTPUT_PROCESSING, lower=True
         ),
         cv.Optional(CONF_SCALE_FACTOR, default=1.0): cv.float_range(min=0.1, max=100.0),
-        cv.GenerateID(CONF_PIPELINE_ID): cv.declare_id(ImageInputPipeline),
         cv.GenerateID(CONF_DECODER_ID): cv.declare_id(ClassificationDecoder),
     }
 )

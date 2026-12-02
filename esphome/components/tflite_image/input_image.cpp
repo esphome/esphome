@@ -79,70 +79,41 @@ bool ImageInputPipeline::fill(TfLiteTensor *input, const uint8_t *src, size_t si
   const bool gray = this->channels_ == 1;
   const bool swap = this->channel_order_ == ChannelOrder::CHANNEL_ORDER_BGR;
 
-  if (input->type == kTfLiteFloat32) {
-    float *dst = input->data.f;
-    if (dst == nullptr) {
-      ESP_LOGE(TAG, "Input tensor has no data");
-      return false;
-    }
+  // One pass over the model's pixels, writing each value through `convert`, which
+  // takes the (inverted) 0-255 value and returns the tensor's element.
+  auto fill_with = [&](auto *dst, auto convert) {
     for (size_t pixel = 0; pixel < pixels; pixel++) {
       const uint8_t *rgb = src + source_pixel(pixel) * 3;
       if (gray) {
-        const float unit = unit_value(luminance(rgb), this->invert_);
-        dst[pixel] = this->normalize_ ? unit / 255.0f : unit;
-      } else {
-        for (int channel = 0; channel < 3; channel++) {
-          const int source = swap ? 2 - channel : channel;
-          const float unit = unit_value(rgb[source], this->invert_);
-          dst[pixel * 3 + channel] = this->normalize_ ? unit / 255.0f : unit;
-        }
+        dst[pixel] = convert(unit_value(luminance(rgb), this->invert_));
+        continue;
+      }
+      for (int channel = 0; channel < 3; channel++) {
+        const int source = swap ? 2 - channel : channel;
+        dst[pixel * 3 + channel] = convert(unit_value(rgb[source], this->invert_));
       }
     }
-    return true;
+  };
+  if (input->data.raw == nullptr) {
+    ESP_LOGE(TAG, "Input tensor has no data");
+    return false;
   }
-
-  if (input->type == kTfLiteUInt8) {
-    uint8_t *dst = input->data.uint8;
-    if (dst == nullptr) {
-      ESP_LOGE(TAG, "Input tensor has no data");
-      return false;
-    }
-    for (size_t pixel = 0; pixel < pixels; pixel++) {
-      const uint8_t *rgb = src + source_pixel(pixel) * 3;
-      if (gray) {
-        dst[pixel] = static_cast<uint8_t>(
-            quantized_value(input, unit_value(luminance(rgb), this->invert_), this->normalize_, 0, 255));
-      } else {
-        for (int channel = 0; channel < 3; channel++) {
-          const int source = swap ? 2 - channel : channel;
-          dst[pixel * 3 + channel] = static_cast<uint8_t>(
-              quantized_value(input, unit_value(rgb[source], this->invert_), this->normalize_, 0, 255));
-        }
-      }
-    }
-    return true;
-  }
-
-  if (input->type == kTfLiteInt8) {
-    int8_t *dst = input->data.int8;
-    if (dst == nullptr) {
-      ESP_LOGE(TAG, "Input tensor has no data");
-      return false;
-    }
-    for (size_t pixel = 0; pixel < pixels; pixel++) {
-      const uint8_t *rgb = src + source_pixel(pixel) * 3;
-      if (gray) {
-        dst[pixel] = static_cast<int8_t>(
-            quantized_value(input, unit_value(luminance(rgb), this->invert_), this->normalize_, INT8_MIN, INT8_MAX));
-      } else {
-        for (int channel = 0; channel < 3; channel++) {
-          const int source = swap ? 2 - channel : channel;
-          dst[pixel * 3 + channel] = static_cast<int8_t>(
-              quantized_value(input, unit_value(rgb[source], this->invert_), this->normalize_, INT8_MIN, INT8_MAX));
-        }
-      }
-    }
-    return true;
+  switch (input->type) {
+    case kTfLiteFloat32:
+      fill_with(input->data.f, [this](float unit) { return this->normalize_ ? unit / 255.0f : unit; });
+      return true;
+    case kTfLiteUInt8:
+      fill_with(input->data.uint8, [this, input](float unit) {
+        return static_cast<uint8_t>(quantized_value(input, unit, this->normalize_, 0, UINT8_MAX));
+      });
+      return true;
+    case kTfLiteInt8:
+      fill_with(input->data.int8, [this, input](float unit) {
+        return static_cast<int8_t>(quantized_value(input, unit, this->normalize_, INT8_MIN, INT8_MAX));
+      });
+      return true;
+    default:
+      break;
   }
 
   ESP_LOGE(TAG, "Unsupported input tensor type %d", input->type);

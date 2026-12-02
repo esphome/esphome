@@ -27,7 +27,7 @@ class ImageInputPipeline final : public tflite_micro_runtime::InputPipeline {
   }
   /// Size of the incoming frame when it differs from the model's input; the
   /// pipeline scales it with nearest-neighbour sampling.
-  void set_frame_geometry(int width, int height) {
+  void set_frame_geometry(int width, int height) override {
     this->frame_width_ = width;
     this->frame_height_ = height;
   }
