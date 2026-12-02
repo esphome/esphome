@@ -27,6 +27,35 @@ swap fails when a round never connects. An owner that never got the link also fa
   link is released in the same millisecond as the `replaces` warning. In case 4 the first request logs `Connection
   request ignored, state: DISCONNECTING` (connected=false at 0.2 s) and the retry connects at 0.5 to 0.7 s.
 
+### Home Assistant restart while a link is held (issue 18879)
+
+Start from the same rig for a restarted Home Assistant, where the old API session is still open when the new one
+subscribes. The rig already has the killed owner (case C in `cases.sh`), the frozen owner (`SIGSTOP`, cases H and
+N), a peripheral that advertises only while idle, and a subscribe-only watch (`ha.py HOST KEY observe 300`, no
+`connect`). Add these first:
+
+- `peripheral.yaml`: a value that notifies every second (it only has a static `"hello"` with `notify: true`).
+- `ha.py`: an uncached role that connects and calls `bluetooth_gatt_get_services`, and a cached role that connects
+  with the cache flag, skips discovery like Home Assistant with a stored GATT cache, and writes the CCCD of a known
+  handle (`connect_once` passes no cache flag today).
+
+Watch the adverts for 300 s, past the old session's keepalive drop (about 141 s), with the subscribe-only observer:
+a working connection also stops the adverts, so zero adverts after a connect proves nothing. Expected results per
+variant:
+
+- Killed (case C): the kernel closes the socket, so the proxy sees a clean close. This variant is the control, and
+  adverts return on every build.
+- Frozen (`SIGSTOP`) and still connected: before #22077 (2026.8.1) the link is held for good, with no adverts for
+  300 s; the keepalive drop of the frozen session does not release it. An uncached request logs `Connection request
+  ignored, state: ESTABLISHED`, gets a connected reply and then a services timeout; a cached request adopts the link
+  and its notifications flow.
+- With #22077 (2026.11.0) the link is released at the swap in both of those variants; the first request logs
+  `ignored, state: DISCONNECTING` once and the retry connects.
+- An S3 proxy on Wi-Fi pinged at 70 to 1200 ms with BLE active, so some API calls time out; repeat each variant.
+- Building an old release such as 2026.8.x needs its own ESP-IDF (5.5.5) install. A shared IDF Python environment can
+  fail its esptool pin after a newer constraints file lands, so point `ESPHOME_ESP_IDF_PREFIX` at a separate
+  directory. Keep it outside `/tmp`, because the `/tmp` to `/private/tmp` alias on macOS breaks cmake's `@cflags` files.
+
 ## Out-of-order GATT discovery responses (#22518)
 
 Some peripherals answer a characteristic discovery (Read By Type) with records out of handle order. ESP-IDF 5.5.6
