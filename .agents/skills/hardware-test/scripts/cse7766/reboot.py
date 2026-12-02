@@ -1,6 +1,6 @@
 """reboot.py IP COUNT OUTFILE: press the Restart button COUNT times; after each boot reconnect, subscribe to logs
 and keep the cse7766 frame counter lines (frames since boot, cse7766 WARN lines since boot, warn flag) for 45 s.
-API_KEY selects Noise."""
+Exits 1 when a boot gives no counter line or its uptime shows the device did not restart. API_KEY selects Noise."""
 
 import asyncio
 import contextlib
@@ -44,6 +44,7 @@ async def main() -> None:
     with pathlib.Path(OUT).open("w", encoding="utf-8") as out:
         for i in range(N):
             await press_restart()
+            pressed = time.monotonic()
             await asyncio.sleep(8)
             t0 = time.monotonic()
             c = await connect(IP, tries=120)
@@ -57,6 +58,10 @@ async def main() -> None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(c.disconnect(), 5)
             cnt = [x for x in lines if "frames parsed" in x]
+            if not cnt:
+                sys.exit(f"boot {i + 1}: no counter line in 45 s")
+            if int(re.search(r"up=(\d+)s", cnt[0])[1]) > time.monotonic() - pressed:
+                sys.exit(f"boot {i + 1}: device did not restart ({cnt[0]})")
             w = [x for x in lines if ("[W]" in x or "[E]" in x) and "cse7766" in x]
             out.write(
                 f"== boot {i + 1} reconnect after {time.monotonic() - t0 - 45:.1f} s, compiled {di.compilation_time}\n"

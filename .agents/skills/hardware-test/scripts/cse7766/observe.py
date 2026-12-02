@@ -4,7 +4,7 @@ usage: observe.py IP SECONDS OUTFILE [NAME_FILTER]
 
 Every float sensor state whose entity name contains NAME_FILTER (default: all) is appended to OUTFILE
 with a relative timestamp, log lines are appended with a LOG prefix, and a one-line summary per sensor
-(count, min, max, last) plus the warning and error count is printed at the end.
+(count, min, max, last) plus the warning and error count is printed at the end. API_KEY selects Noise.
 """
 
 import asyncio
@@ -13,7 +13,10 @@ import re
 import sys
 import time
 
-from aioesphomeapi import APIClient, LogLevel
+from aioesphomeapi import LogLevel
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from apiconn import connect  # noqa: E402
 
 IP, SECS, OUT = sys.argv[1], float(sys.argv[2]), sys.argv[3]
 FILTER = sys.argv[4] if len(sys.argv) > 4 else ""
@@ -23,8 +26,7 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 async def main() -> None:
-    c = APIClient(IP, 6053, None)
-    await c.connect(login=True)
+    c = await connect(IP)
     di = await c.device_info()
     ents, _ = await c.list_entities_services()
     names = {e.key: e.name for e in ents}

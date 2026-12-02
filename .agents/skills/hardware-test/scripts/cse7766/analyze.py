@@ -1,6 +1,6 @@
 """analyze.py OBS_FILE [SKIP_S]: per-entity summary of an observe.py capture (full entity names), the device-side
 frame counter, the warn flag from the counters.yaml line, and every cse7766 warning or error line. SKIP_S drops the first
-seconds (after a reboot)."""
+seconds (after a reboot). Exits 1 when the capture has no counter line or no sensor reading."""
 
 import contextlib
 import pathlib
@@ -18,17 +18,16 @@ for line in txt:
     if not m:
         continue
     t, rest = float(m.group(1)), m.group(2)
+    if t < skip:
+        continue
     if rest.startswith("LOG "):
         if c := re.search(
             r"frames parsed: (\d+) in 10 s \(total \d+\) warn=(\d)", rest
         ):
-            if t >= skip:
-                fr.append(int(c.group(1)))
+            fr.append(int(c.group(1)))
             warnflags.append((round(t), int(c.group(2))))
-        if "[W]" in rest or "[E]" in rest or "Invalid" in rest:
+        if "cse7766" in rest and ("[W]" in rest or "[E]" in rest or "Invalid" in rest):
             warn.append(f"{t:.1f} {rest[4:]}")
-        continue
-    if t < skip:
         continue
     n, _, v = rest.rpartition(": ")
     with contextlib.suppress(ValueError):
@@ -47,3 +46,7 @@ print(
 print(f"  warning/error lines: {len(warn)}")
 for w in warn[:8]:
     print("   ", w)
+if not fr or not vals:
+    sys.exit(
+        "no counter line or no sensor reading in the capture (counters.yaml missing, or the API link dropped?)"
+    )

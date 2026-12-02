@@ -19,7 +19,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve()
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[2])]
-from apiconn import connect, log_text  # noqa: E402
+from apiconn import connect, log_text, stop_event  # noqa: E402
 import csesim as c  # noqa: E402
 
 F = c.frame
@@ -179,7 +179,8 @@ async def main() -> None:
     a = ap.parse_args()
     s = c.open_port(a.port)
     dev = Dev()
-    cli = await connect(f"{a.name}.local", tries=90)
+    lost, on_stop = stop_event()
+    cli = await connect(f"{a.name}.local", tries=90, on_stop=on_stop)
     info = await cli.device_info()
     cli.subscribe_logs(dev.on_log, log_level=5)  # DEBUG
     await asyncio.sleep(3)
@@ -207,12 +208,34 @@ async def main() -> None:
             "lost": [t for t in expect if t not in got],
             "extra": [t for t in got if t not in expect],
             "warn_lines": r["warn"],
+            "warn_flags": r["warn_flags"],
         }
         print(json.dumps(res), flush=True)
         results.append(res)
+
+    def save() -> None:
+        with pathlib.Path(a.out).open("w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "name": a.name,
+                    "compiled": info.compilation_time,
+                    "link_lost": lost.is_set(),
+                    "results": results,
+                },
+                fh,
+                indent=1,
+            )
+        with pathlib.Path(a.out.replace(".json", "-logs.txt")).open(
+            "w", encoding="utf-8"
+        ) as fh:
+            fh.writelines(f"{t:.3f} {x}\n" for t, x in dev.logs)
+
+    save()  # the cases survive a failed stream
     # steady stream
     await asyncio.sleep(6)
-    cnt0 = [x for x in dev.logs if "CNT frames=" in x[1]][-1]
+    if not (cnts := [x for x in dev.logs if "CNT frames=" in x[1]]):
+        sys.exit("no CNT frames= line before the stream")
+    cnt0 = cnts[-1]
     t0 = time.monotonic()
     sent = 0
     while time.monotonic() - t0 < a.stream:
@@ -231,19 +254,15 @@ async def main() -> None:
         "device_counter_delta": n(cnt1) - n(cnt0),
         "warn_lines": len(r["warn"]),
         "warn_sample": r["warn"][:3],
+        "warn_flags": r["warn_flags"],
     }
     print(json.dumps(res), flush=True)
     results.append(res)
-    with pathlib.Path(a.out).open("w", encoding="utf-8") as fh:
-        json.dump(
-            {"name": a.name, "compiled": info.compilation_time, "results": results},
-            fh,
-            indent=1,
+    save()
+    if lost.is_set():
+        sys.exit(
+            "API connection lost during the run: missing frames may be a link failure (link_lost in OUT)"
         )
-    with pathlib.Path(a.out.replace(".json", "-logs.txt")).open(
-        "w", encoding="utf-8"
-    ) as fh:
-        fh.writelines(f"{t:.3f} {x}\n" for t, x in dev.logs)
     await cli.disconnect()
     s.close()
 

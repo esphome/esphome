@@ -1,5 +1,6 @@
 """recount.py OUT.json: recount each case's parsed tags from the whole log (OUT-logs.txt), so a FRAME line the API
-delivered after the case's 1.2 s window (lossy Wi-Fi) still counts. A case's tags lie in [min(expect) - 1, max(expect)].
+delivered after the case's 1.2 s window (lossy Wi-Fi) still counts. A case's tags lie in [min(expect) - 1, max(expect)];
+extras drive.py saw outside that range are kept, and tags below the stream's 1000 that fit no case are printed.
 """
 
 import json
@@ -13,6 +14,13 @@ log = out.with_name(out.name.replace(".json", "-logs.txt")).read_text(
     encoding="utf-8", errors="replace"
 )
 tags = [round(float(m.group(1))) for m in re.finditer(r"FRAME V=([0-9.]+)", log)]
+ranges = [
+    (min(r["expect"]) - 1, max(r["expect"])) for r in d["results"] if r.get("expect")
+]
+if loose := [
+    t for t in tags if t < 1000 and not any(lo <= t <= hi for lo, hi in ranges)
+]:
+    print(f"UNASSIGNED tags (false parses?): {loose}")
 for r in d["results"]:
     if "expect" not in r:
         continue
@@ -22,7 +30,8 @@ for r in d["results"]:
     r.update(
         got=got,
         lost=[t for t in r["expect"] if t not in got],
-        extra=[t for t in got if t not in r["expect"]],
+        extra=[t for t in got if t not in r["expect"]]
+        + [t for t in r["extra"] if not lo <= t <= hi],
         late=late,
     )
     print(
