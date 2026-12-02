@@ -36,6 +36,8 @@ climate_ir_loop/*-*.txt
 climate_ir_loop/*-frames.json
 climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
+cover_triggers/*.txt
+cover_triggers/*.yaml
 current_based_sim/*.log
 current_based_sim/*.out
 current_based_sim/api-*.txt
@@ -57,6 +59,8 @@ esp_web_tools/www/
 espnow_link/*.err
 espnow_link/*.log
 ezo_fake_bus/ezo?*.yaml
+fan_triggers/*.txt
+fan_triggers/*.yaml
 flac_stream_changes/*.err
 flac_stream_changes/*.txt
 flac_stream_changes/media/
@@ -189,6 +193,6 @@ xiaomi_ble/frames_all.hpp
 xiaomi_ble/run_*.yaml
 xiaomi_ble/xball_entities.yaml
 zigbee_coord/*.log
-zigbee_coord/int-*.json
 zigbee_coord/*.txt
 zigbee_coord/coord.fifo
+zigbee_coord/int-*.json
