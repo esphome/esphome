@@ -16,7 +16,7 @@
 #include <SoftwareSerial.h>
 #endif
 
-#if defined(USE_BK72XX) || defined(USE_LN882X) || defined(USE_LIBRETINY_VARIANT_RTL8710B)
+#if defined(USE_BK72XX) || defined(USE_LN882X)
 #include <sdk_private.h>
 #endif
 #ifdef USE_LN882X
@@ -91,6 +91,20 @@ uint16_t LibreTinyUARTComponent::get_config() {
 
   return config;
 }
+
+#ifdef USE_LIBRETINY_VARIANT_RTL8710B
+// The SDK's headers bring in CMSIS assembly clang cannot parse, so the line status register is read at its address:
+// UART0, UART1 and the log UART, in LibreTiny's port order (as in its port/printf.c).
+static constexpr uintptr_t RTL8710B_UART_BASES[] = {0x40040000, 0x40040400, 0x40003000};
+static constexpr uintptr_t RTL8710B_UART_LSR_OFFSET = 0x14;
+static constexpr uint32_t RTL8710B_UART_LSR_TEMT = 1u << 6;  // FIFO and shift register empty
+
+static bool rtl8710b_tx_empty(int8_t port) {
+  const uintptr_t lsr = RTL8710B_UART_BASES[port] + RTL8710B_UART_LSR_OFFSET;
+  // NOLINTNEXTLINE(performance-no-int-to-ptr,clang-analyzer-core.FixedAddressDereference) - MMIO register
+  return (*reinterpret_cast<volatile uint32_t *>(lsr) & RTL8710B_UART_LSR_TEMT) != 0;
+}
+#endif
 
 void LibreTinyUARTComponent::open_hardware_port_([[maybe_unused]] pin_size_t tx_pin,
                                                  [[maybe_unused]] pin_size_t rx_pin) {
@@ -205,9 +219,8 @@ void LibreTinyUARTComponent::load_settings(bool dump_config) {
 #elif defined(USE_LIBRETINY_VARIANT_RTL8710B)
   // flush() here gives up after about 1 ms: wait for the transmitter-empty bit (FIFO and shift register) instead,
   // for at most the 16-byte FIFO and the shift register; an idle port does not wait
-  const UART_TypeDef *uart = UART_DEV_TABLE[this->hardware_idx_].UARTx;
   const uint32_t start = micros();
-  while ((uart->LSR & RUART_LINE_STATUS_REG_TEMT) == 0) {
+  while (!rtl8710b_tx_empty(this->hardware_idx_)) {
     if (micros() - start > 17 * char_us) {
       ESP_LOGW(TAG, "TX did not finish; settings not changed");
       return;
