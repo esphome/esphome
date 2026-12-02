@@ -31,9 +31,9 @@ def text(f: str) -> str:
 
 
 def header(f: str, t: str) -> None:
-    stopped = len(
-        re.findall(r"WIN \w+ phase=\w+ level=\d+ halves=0 |arm_fail=[1-9]", t)
-    )
+    # windows with no crossing; arm_fail is cumulative on the device, so report its last value once
+    stopped = len(re.findall(r"WIN \w+ phase=\w+ level=\d+ halves=0 ", t))
+    arm = re.findall(r"arm_fail=(\d+)", t)
     print(
         "==",
         f,
@@ -43,6 +43,8 @@ def header(f: str, t: str) -> None:
         len(CRASH.findall(t)),
         "generator stopped windows",
         stopped,
+        "arm_fail",
+        arm[-1] if arm else 0,
     )
 
 

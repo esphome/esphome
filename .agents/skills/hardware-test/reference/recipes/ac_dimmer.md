@@ -50,8 +50,9 @@ Files in `scripts/ac_dimmer/v2/`. Say in every report that the mains zero cross 
   a gap, hold; 1 = low levels 4/2/1/0.5 % with `min_power: 0`; 2 = early detector pulses for 4 min with the period
   logged; 3 = long jitter (60 Hz alternating, 50 Hz random, 50 Hz alternating); 4 = acquisition: boot and 12 restarts
   with a wrong first interval W (first three edges at -2W, -W, 0), `ACQ` lines every 100 ms, plus MQTT load
-  (`mqtt.yaml`, a broker of your own; its `MQTTLOAD ok= fail=` line every 10 s must show fail=0 and ok rising
-  by about 100, else the run had no load); 6 = three detector pulses 550 us early then clean, 10 events; 7 = +-250 us
+  (`mqtt.yaml`, a broker of your own; its `MQTTLOAD ok= fail=` line every 10 s must show fail=0, counted from the
+  first successful publish so the first line can show a lower ok, and ok rising by about 100, else the run had no
+  load); 6 = three detector pulses 550 us early then clean, 10 events; 7 = +-250 us
   alternating jitter from the first edge at 2 %, 8 restarts at 50 Hz and 4 at 60 Hz (use `run.sh ... 6` for 6 hardware
   resets first); 8 = gate noise (the gate interrupt writes a 2 us zero cross pulse right after each gate-on) with late
   interrupts (ESP8266 only; the C3 skips them) and dropped crossings at 2 %; 9 = program 8 at 4 %. Programs 10 to 14
