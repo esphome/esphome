@@ -281,10 +281,10 @@ inline void tick(std::array<VU *, 5> us, VU *cn) {
     name[i] = 0;
     ESP_LOGI(TAG, "CASE %u %s", (unsigned) s.c, name);
   }
-  Bytes b(s.len);
-  esphome::progmem_memcpy(b.data(), frc::BLOB + s.off, s.len);
-  log_hex("INJ", b.data(), b.size());
-  u->inject(b.data(), b.size());
+  uint8_t head[48];  // log_hex prints at most 48 bytes
+  esphome::progmem_memcpy(head, frc::BLOB + s.off, s.len < sizeof(head) ? s.len : sizeof(head));
+  log_hex("INJ", head, s.len);
+  u->inject_progmem(frc::BLOB + s.off, s.len);
   next_ms = now + s.wait;
   si++;
 }

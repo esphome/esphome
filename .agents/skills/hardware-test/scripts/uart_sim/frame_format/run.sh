@@ -12,6 +12,8 @@ BAUD=115200; [ "$K" = esp8266 ] && BAUD=460800
 $PY "$H/gen.py" "$N" "$K" > "$D/$N.yaml" || exit 1
 "$S/pio_build.sh" compile "$N" "$D/$N.yaml" || exit 1
 "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 1
-$PY "$S/serial_capture.py" "$P" "$SECS" "$D/$N-cap.txt" --baud "$BAUD" --reset > /dev/null 2>&1
+rm -f "$D/$N-cap.txt"
+$PY "$S/serial_capture.py" "$P" "$SECS" "$D/$N-cap.txt" --baud "$BAUD" --reset > /dev/null 2>&1 || {
+  echo "FAIL: $N capture failed"; exit 1; }
 echo "$N capture lines $(wc -l < "$D/$N-cap.txt")"
 grep -a -q "ALL CASES DONE" "$D/$N-cap.txt" || { echo "FAIL: $N did not finish the cases"; exit 1; }

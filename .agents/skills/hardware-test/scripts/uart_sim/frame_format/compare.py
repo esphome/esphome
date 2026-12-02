@@ -102,7 +102,7 @@ def answers(cn):
 pa, da = answers(pr_cn), answers(dv_cn)
 k0 = max(min(pa, default=0), min(da, default=0))
 k1 = k0 + CN_MODES
-if not {k0, k1} <= pa.keys() or not {k0, k1} <= da.keys():
+if not set(range(k0, k1 + 1)) <= pa.keys() & da.keys():
     print(
         f"CN105 stream INCOMPLETE: answers #{k0}..#{k1} missing (pr {len(pa)}, dev {len(da)} answers)"
     )
