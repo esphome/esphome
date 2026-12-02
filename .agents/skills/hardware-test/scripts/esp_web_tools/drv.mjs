@@ -109,14 +109,17 @@ const h = {
     await b.asElement().click();
     return "opened";
   },
-  waitFor: async (fn, timeoutMs = 60000, everyMs = 200) => {
+  // Throws on timeout unless soft is set; a soft timeout returns {timeout: true} for the flow to log.
+  waitFor: async (fn, timeoutMs = 60000, everyMs = 200, soft = false) => {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       const s = await h.snap();
       if (fn(s)) return { ms: Date.now() - start, s };
       await new Promise((r) => setTimeout(r, everyMs));
     }
-    return { timeout: true, ms: Date.now() - start, s: await h.snap() };
+    const s = await h.snap();
+    if (!soft) throw new Error(`waitFor timed out after ${timeoutMs} ms in state ${s.state}`);
+    return { timeout: true, ms: Date.now() - start, s };
   },
   shot: async (name) => {
     const p = path.join(here, "shots", name + ".png");

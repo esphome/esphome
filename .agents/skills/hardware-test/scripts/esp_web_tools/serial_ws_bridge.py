@@ -6,7 +6,8 @@ The serial port is opened once (DTR and RTS low before open, so a native USB
 ESP chip is reset at most once) and kept open; the page's open()/close() only
 attach and detach. Text frames are JSON control messages, each answered with
 {"ack": op}: open {baud}, close, signals {dtr, rts, brk}, reset (RTS pulse,
-bridge-only helper), mark {text}. Binary frames are data in both directions.
+bridge-only helper), mark {text}; {"error": ...} when the port is missing or the op
+unknown. Binary frames are data in both directions.
 The log has timestamps and Improv frame summaries only (no payloads), so
 Wi-Fi credentials never land in it. --raw keeps every device byte (local only).
 """
@@ -106,8 +107,11 @@ class Bridge:
                 asyncio.run_coroutine_threadsafe(self._send(data), self.loop)
 
     async def _send(self, data: bytes) -> None:
-        with contextlib.suppress(websockets.ConnectionClosed):
-            await self.ws.send(data)
+        ws = self.ws
+        try:
+            await ws.send(data)
+        except (websockets.ConnectionClosed, AttributeError) as e:
+            self.p(f"dropped {len(data)} device bytes: {e!r}")
 
     async def handler(self, ws) -> None:
         self.ws = ws
@@ -126,12 +130,21 @@ class Bridge:
                     continue
                 m = json.loads(msg)
                 op = m["op"]
+                err = None
+                if op in ("open", "signals", "reset") and self.ser is None:
+                    err = "serial port not open"
+                elif op not in ("open", "close", "signals", "reset", "mark"):
+                    err = "unknown op"
+                if err:
+                    self.p(f"ctl error {err}: {json.dumps(m)}")
+                    await ws.send(json.dumps({"error": err, "op": op}))
+                    continue
                 if op == "open":
                     if m.get("baud"):
                         self.baud = m["baud"]
                         if self.ser:
                             self.ser.baudrate = self.baud
-                    self.ser and self.ser.reset_input_buffer()
+                    self.ser.reset_input_buffer()
                     self.attached = True
                 elif op == "close":
                     self.attached = False
@@ -151,8 +164,6 @@ class Bridge:
                     self.ser.rts = True
                     await asyncio.sleep(0.2)
                     self.ser.rts = False
-                elif op == "mark":
-                    pass
                 self.p(f"ctl {json.dumps(m)}")
                 await ws.send(json.dumps({"ack": op}))
         finally:

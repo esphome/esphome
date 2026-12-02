@@ -32,11 +32,17 @@
       ws.onmessage = (ev) => {
         if (typeof ev.data === "string") {
           const w = this._acks.shift();
-          if (w) w.res(JSON.parse(ev.data));
+          const r = JSON.parse(ev.data);
+          if (w && r.error) w.rej(new DOMException(r.error, "NetworkError"));
+          else if (w) w.res(r);
         } else if (this._ctrl) {
           try {
             this._ctrl.enqueue(new Uint8Array(ev.data));
-          } catch (e) {}
+          } catch (e) {
+            console.warn(`fake serial dropped ${ev.data.byteLength} bytes: ${e}`);
+          }
+        } else {
+          console.warn(`fake serial dropped ${ev.data.byteLength} bytes: no reader`);
         }
       };
       ws.onclose = () => {
@@ -77,7 +83,7 @@
         const self = this;
         this._writable = new WritableStream({
           write(chunk) {
-            if (!self._ws) throw new DOMException("closed", "NetworkError");
+            if (!self._ws || self._ws.readyState !== WebSocket.OPEN) throw new DOMException("closed", "NetworkError");
             self._ws.send(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk));
           },
           close() {

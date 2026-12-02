@@ -17,15 +17,16 @@ await click("Next");
 await waitFor((s) => s.buttons.includes("Install"), 10000);
 await click("Install");
 ev.push([T(), "install confirmed"]);
-let last = "";
+let last = "", ended = false;
 const deadline = Date.now() + 300000;
 while (Date.now() < deadline) {
   const s = await snap();
   const k = JSON.stringify([s.state, s.progress.map(p => p.replace(/\d+%/, "")), s.messages]);
   if (k !== last) { ev.push([T(), s.state, `prog=${s.progress.join("|").slice(0, 60)}`, `msg=${s.messages.join("|")}`]); last = k; }
-  if (s.messages.some((m) => /complete|failed/i.test(m)) || s.state === "ERROR") break;
+  if (s.messages.some((m) => /complete|failed/i.test(m)) || s.state === "ERROR") { ended = true; break; }
   await sleep(500);
 }
+if (!ended) ev.push([T(), "install TIMEOUT after 300 s"]);
 let s = await snap();
 ev.push([T(), "after install", s.state, `msg=${s.messages.join("|")}`, `buttons=${s.buttons.join("|")}`, `improv=${s.clientState}`, `online=${s.networkState && s.networkState.online}`]);
 await shot(`788-${B}-C-complete`);

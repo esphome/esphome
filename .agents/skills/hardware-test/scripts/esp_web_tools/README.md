@@ -22,9 +22,10 @@ real UI code; flashing works too (esptool-js through the fake, USB Serial/JTAG r
   page messages, progress, `p.error`, buttons, form, selected network, password length, Improv client state and network
   state). `curl --data-binary @file.js 127.0.0.1:PORT/eval` runs the file as an async function body with `page`,
   `snap`, `click(text)`, `openDialog`, `waitFor(fn, ms)`, `shot(name)`, `bridge(obj)` and `sleep`; `/quit` closes
-  Chrome. Only POSTs without an Origin header run, so browser pages cannot reach it. The browser console goes to
-  `logs/console-PORT.log`. Needs `npm i --no-save puppeteer-core` (with `PUPPETEER_SKIP_DOWNLOAD=1`) next to it.
-  One driver per board, each with its own profile directory.
+  Chrome. `waitFor` throws on timeout; a 4th argument `true` returns `{timeout: true}` instead. Only POSTs without
+  an Origin header run, so browser pages cannot reach it. The browser console goes to `logs/console-PORT.log`. Needs
+  `npm i --no-save puppeteer-core` (with `PUPPETEER_SKIP_DOWNLOAD=1`) next to it. One driver per board, each with its
+  own profile directory.
 - `wifi_helpers.js`: prepend to a flow. Reads `wifi_ssid` and `wifi_password` from `$EWT_SECRETS` (never printed);
   `pickSsid(name)` clicks the select and falls back to "Join other" plus typing when the scan is empty (always the case
   on a device that is already connected); `typePw(pw)` types real keystrokes.

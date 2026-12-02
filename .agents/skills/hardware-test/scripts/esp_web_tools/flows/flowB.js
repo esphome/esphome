@@ -25,8 +25,8 @@ ev.push([T(), "after30s", s.state, `selOk=${s.selected === SSID}`, `pwOk=${s.pwL
 await shot(`788-${B}-B-typed`);
 const tc = Date.now();
 await click("Connect");
-const w = await waitFor((x) => x.messages.some((m) => /connected/i.test(m)) || x.error.length > 0, 60000, 100);
-ev.push([T(), "result", `${((Date.now() - tc) / 1000).toFixed(1)}s`, w.s.state, `msg=${w.s.messages.join("|")}`, `err=${w.s.error.join("|")}`, `improv=${w.s.clientState}`]);
+const w = await waitFor((x) => x.messages.some((m) => /connected/i.test(m)) || x.error.length > 0, 60000, 100, true);
+ev.push([T(), w.timeout ? "result TIMEOUT" : "result", `${((Date.now() - tc) / 1000).toFixed(1)}s`, w.s.state, `msg=${w.s.messages.join("|")}`, `err=${w.s.error.join("|")}`, `improv=${w.s.clientState}`]);
 await sleep(1000);
 await shot(`788-${B}-B-result`);
 return ev;
