@@ -156,7 +156,8 @@ class DMXComponent : public Component {
 
   uint32_t last_rx_ms_{0};
 
-  // Timeout disabled by default.
+  // On timeout, sensors publish -1 to indicate loss of DMX signal.
+  // Valid DMX channel values are 0..255.
   uint32_t timeout_ms_{0};
   bool rx_timeout_triggered_{false};
 

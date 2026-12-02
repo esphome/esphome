@@ -201,6 +201,8 @@ void DMXComponent::publish_inputs_(size_t received_size) {
 #endif  // USE_SENSOR
 
 void DMXComponent::publish_timeout_() {
+// On timeout, sensors publish -1 to indicate loss of DMX signal.
+// Valid DMX channel values are 0..255.
 #ifdef USE_SENSOR
   for (auto &cs : this->static_sensors_) {
     cs.sensor->publish_state(-1);
@@ -296,6 +298,15 @@ void DMXComponent::dump_config() {
   }
 
   ESP_LOGCONFIG(TAG, "  TX interval: %u ms", static_cast<unsigned>(this->tx_interval_ms_));
+
+  if (this->timeout_ms_ > 0) {
+    ESP_LOGCONFIG(TAG, "  Timeout: %u ms", static_cast<unsigned>(this->timeout_ms_));
+  }
+
+  if (this->mode_ == DMXMode::DMX_MODE_TX) {
+    ESP_LOGCONFIG(TAG, "  TX interval: %u ms", static_cast<unsigned>(this->tx_interval_ms_));
+  }
+
 }
 
 }  // namespace esphome::dmx
