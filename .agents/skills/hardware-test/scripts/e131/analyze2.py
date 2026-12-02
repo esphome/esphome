@@ -49,7 +49,9 @@ if cur and cur["case"] != "end":
     print("send log truncated, last run has no end marker")
     cur["end"] = float("inf")
     runs.append(cur)
-invalid = 0
+invalid = int(bool(cur) and cur["case"] != "end")
+if not any(r["case"] != "end" for r in runs):
+    sys.exit("no CASE runs in the send log")
 name = {"R" * 10: "A", "G" * 10: "B", "B" * 10: "C", "Y" * 10: "D"}
 for r in runs:
     if r["case"] == "end":
@@ -59,7 +61,7 @@ for r in runs:
     seq = [(t, dt, name.get(s, s)) for t, dt, s in chg if r["start"] <= t < r["end"]]
     if not seq:
         print(r["case"], r["rep"], "no CHG")
-        invalid += r["case"] == "c1"  # B never took over; c1b may stay steady
+        invalid += r["case"] != "c1b"  # c1b may stay steady
         continue
     s = " ".join(f"{n}@{t - t0:+.2f}" for t, _, n in seq)
     extra = ""
@@ -102,4 +104,4 @@ for r in runs:
         f"{r['case']} {r['rep']:>5}: {s}  | {extra} | device terminated lines={nt}{note}"
     )
 if invalid:
-    print(f"{invalid} run(s) invalid, incomplete or without a handoff: check them")
+    sys.exit(f"{invalid} run(s) invalid, incomplete or without a handoff: check them")

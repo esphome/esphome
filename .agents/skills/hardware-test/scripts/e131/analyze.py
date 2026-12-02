@@ -43,6 +43,8 @@ def win(name, a, b, da=0.0, db=0.0):
     a, b = a + da, b + db
     s = [v for t, v in sums if a + 1.05 <= t <= b]
     tot = [sum(x) for x in zip(*s, strict=True)] if s else [0] * 9
+    if not s or tot[2]:
+        miss.append(f"{name} (no SUM lines)" if not s else f"{name} (supp={tot[2]})")
     c = [(t, g) for t, g in chgs if a <= t <= b]
     sigs = {}
     for _, g in c:

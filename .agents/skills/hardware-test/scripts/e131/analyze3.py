@@ -56,6 +56,8 @@ if cur and cur["case"] != "end":
     bad = 1
     cur["end"] = float("inf")
     runs.append(cur)
+if not any(r["case"] != "end" for r in runs):
+    sys.exit("no CASE runs in the send log")
 for r in runs:
     if r["case"] == "end":
         continue
