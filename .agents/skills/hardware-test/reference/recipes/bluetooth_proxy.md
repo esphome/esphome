@@ -34,7 +34,9 @@ peripheral that notifies every second and advertises only while idle, so the adv
 released. Run three variants of the swap: the old client killed (`SIGKILL`), frozen (`SIGSTOP`), or still connected
 and subscribed. Run the new client twice. Uncached, it connects and calls `bluetooth_gatt_get_services`. Cached, it
 connects with the cache flag and skips discovery, like Home Assistant with a stored GATT cache, and writes the CCCD of
-a known handle. Watch the adverts for 300 s, past the old session's keepalive drop (about 141 s).
+a known handle. Watch the adverts for 300 s, past the old session's keepalive drop (about 141 s), in a separate
+run where the new client only subscribes and never connects: a working connection also stops the adverts, so zero
+adverts after a connect proves nothing.
 
 - Before #22077 (2026.8.1), a subscriber swap while the old session is open holds the link for good: no adverts for
   300 s. An uncached request logs `Connection request ignored, state: ESTABLISHED`, gets a connected reply and then a
