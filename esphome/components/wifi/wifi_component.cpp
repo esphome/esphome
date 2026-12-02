@@ -1432,6 +1432,8 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
     return;
   }
   this->state_ = WIFI_COMPONENT_STATE_STA_CONNECTING;
+  // The previous connection is given up now; its disconnect event, which also does this, can come later
+  this->update_connected_state_();
   this->action_started_ = millis();
 }
 
