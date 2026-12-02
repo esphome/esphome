@@ -198,16 +198,18 @@ inline void beep_task(void *) {
            now_ms(), (unsigned) played_frames.load());
   if (write_tone(b, b.ms, b.freq)) {
     ESP_LOGI(TAG, "BEEP written frames=%u t=%.1f", (unsigned) written_frames.load(), now_ms());
+    double t = now_ms();  // before the call: the loop on the other core may act on it before it returns
     const char *what = end_call(b.spk, b.end_mode);
-    ESP_LOGI(TAG, "BEEP end %s t=%.1f", what, now_ms());
+    ESP_LOGI(TAG, "BEEP end %s t=%.1f", what, t);
     if (b.gap_ms >= 0) {
       if (b.gap_ms > 0)
         vTaskDelay(pdMS_TO_TICKS(b.gap_ms));
       ESP_LOGI(TAG, "BEEP2 begin t=%.1f state=%s", now_ms(), state_name(Peek::state(b.spk)));
       if (write_tone(b, b.ms2, b.freq2)) {
         ESP_LOGI(TAG, "BEEP2 written frames=%u t=%.1f", (unsigned) written_frames.load(), now_ms());
+        t = now_ms();
         what = end_call(b.spk, b.end2);
-        ESP_LOGI(TAG, "BEEP2 end %s t=%.1f", what, now_ms());
+        ESP_LOGI(TAG, "BEEP2 end %s t=%.1f", what, t);
       }
     }
   }

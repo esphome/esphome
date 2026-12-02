@@ -81,7 +81,9 @@ def summ(p: dict) -> dict:
         out["end_after_play_ms"] = round(ends[-1][3] - ends[-1][5], 1)
     calls = [b for b in p["beep"] if b[1] == "end" and b[2] != "none"]
     if ends and (calls := [c for c in calls if c[3] <= ends[-1][3]]):
-        out["call_to_end_ms"] = round(ends[-1][3] - calls[-1][3], 1)
+        # first end after the last call, so a stream restarted by the writer is not measured
+        end = next(e for e in ends if e[3] >= calls[-1][3])
+        out["call_to_end_ms"] = round(end[3] - calls[-1][3], 1)
     if b2 := [b for b in p["beep"] if b[0] == "BEEP2" and b[1] == "begin"]:
         out["beep2_state"] = b2[0][4]
     out["warn"] = len(p["warn"])

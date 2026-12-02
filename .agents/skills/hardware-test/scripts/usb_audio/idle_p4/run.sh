@@ -15,8 +15,8 @@ CAP=$D/cap-$N${CAPSUF:-}.txt
 "$PY" "$S/serial_capture.py" "$P" "$SECS" "$CAP" --baud 2000000 --reset > /dev/null 2>&1 &
 CP=$!
 trap 'kill $CP 2>/dev/null' EXIT
-for _ in $(seq 60); do grep -aq "Speaker interface" "$CAP" 2>/dev/null && break; sleep 1; done
-grep -aq "Speaker interface" "$CAP" || { echo "no 'Speaker interface' line: the USB speaker did not enumerate"; exit 1; }
+for _ in $(seq 60); do grep -aqE "Speaker interface [0-9]+ connected" "$CAP" 2>/dev/null && break; sleep 1; done
+grep -aqE "Speaker interface [0-9]+ connected" "$CAP" || { echo "no 'Speaker interface N connected' line: the USB speaker did not open"; exit 1; }
 sleep 4
 "$PY" "$D/drive.py" "$DEV" "$B" "$@" > "$D/drv-$N${CAPSUF:-}.txt" 2>&1
 RC=$?; echo "drive rc=$RC"
