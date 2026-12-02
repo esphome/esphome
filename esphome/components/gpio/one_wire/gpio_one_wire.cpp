@@ -28,6 +28,8 @@ void GPIOOneWireBus::dump_config() {
 // Lock only what must not stretch; the ESP8266 Wi-Fi interrupt handler asserts (hardware WDT) when held off ~1 ms.
 // A longer gap between slots is within spec.
 int HOT IRAM_ATTR GPIOOneWireBus::reset_int() {
+  if (this->is_failed())
+    return 0;
   // See reset here:
   // https://www.maximintegrated.com/en/design/technical-documents/app-notes/1/126.html
   // Wait for communication to clear (delay G)
