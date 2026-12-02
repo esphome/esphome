@@ -50,16 +50,19 @@ then a soak (`soak_s:`): a re-armed named timeout with a boxed capture, `SCHEDUL
 capture, and a worker task deferring 2000 boxed callbacks/s. `sum.py run-*.txt` prints one line per capture.
 Per-run files: `example-esp32.yaml`, `example-esp8266.yaml` and `example-host.yaml`; for RP2040, LibreTiny and
 nRF52 swap the platform block (nRF52 and a board without Wi-Fi also `!remove` `wifi`, `api`, `ota` and
-`web_server`). A board reached only over OTA and the API needs `start_ms: 45000`, so the cases run after a log client
-is connected; capture with `scripts/ble_conn_interval/apilogcap.py HOST SECONDS OUT`.
+`web_server`). Copy the whole kit directory (with `components/`), not only a per-run file; `secrets.yaml` needs
+`wifi_ssid` and `wifi_password` even for a run that removes `wifi` (any value). Serial captures use
+`serial_capture.py --baud 460800` to match `common.yaml`. A board reached only over OTA and the API needs
+`start_ms: 45000`, so the cases run after a log client is connected; capture with `scripts/ble_conn_interval/apilogcap.py HOST SECONDS OUT`.
 
 - The worker is a FreeRTOS task on ESP32 and LibreTiny (stack in bytes on ESP-IDF, in words on LibreTiny), a Zephyr
   `k_thread` on nRF52 and a `std::thread` on host; RP2 and ESP8266 have none. BK72xx (ARMv5) has no atomic
   read-modify-write, so the task counters are single-writer, not `std::atomic`. `operator new` counting (`call_allocs`,
   `live=` in the HEAP lines) is on for ESP32, host and Zephyr, off under ASan.
-- `debug_scheduler: true` plus a `logger: on_message:` that schedules (a script with a 20 ms delay) deadlocks the ESP32 loopTask at boot on dev too (task WDT, CPU1 idle): debug logs are written under the scheduler
-  mutex. ESP8266 runs it. With `debug_scheduler` the main loop cannot drain 2000 cross-task defers/s; the kit's task
-  sleeps 50 ms per round there.
+- Before #23433, `debug_scheduler: true` plus a `logger: on_message:` that schedules (a script with a 20 ms delay)
+  deadlocked the ESP32 loopTask at boot (task WDT, CPU1 idle): debug logs were written under the scheduler mutex.
+  With `debug_scheduler` the main loop cannot drain 2000 cross-task defers/s; the kit's task sleeps 50 ms per round
+  there.
 - ESP32 cycle counts for boxed callbacks depend on heap layout (3k to 9k for the same build on different boots):
   repeat runs, alternating builds.
 - Release builds: every 32-bit GCC (10.3, 12.2, 15.2, 16.1) gives the same inline/boxed split; host 64-bit has a
@@ -74,13 +77,14 @@ is connected; capture with `scripts/ble_conn_interval/apilogcap.py HOST SECONDS 
 `shared_ptr` captures whose destructor schedules a named 300 ms timeout: a, cancelled in the heap and popped at the top; b, cancelled while
 still in `to_add_`; c, eight cancelled in the heap (full cleanup); d, freed after the timeout ran; e, named defer; x, the
 destructor cancels another timeout and an interval; o, `SCHEDULER_DONT_RUN` whose destructor reschedules its own key.
-`RXSUM` every 5 cycles gives kept/expected and fails per case; `sum.py` prints the last one and flags a missing
-`RXDONE`. The `RX a` ... `RX o` buttons run one case, for builds
-that deadlock in the loop.
+`RXSTART` opens the run, `RXSUM` every 5 cycles gives kept/expected and fails per case; `sum.py` prints the last one,
+counts `RX case=` verdicts and flags a missing `RXSUM` or `RXDONE`. The `RX a` ... `RX o` buttons run one case, for
+builds that deadlock in the loop; they are rejected (logged) while a case runs or when `rx:` is set.
 
-- A capture whose destructor calls the scheduler is unsupported: ESP32 deadlocks on every such path; ESP8266 and RP2
-  (no-op lock) lose all `to_add_` cases and about 87 % of the bulk ones, leaking about 300 B per cycle. Cancelling while
-  in `to_add_` pushes into `to_add_` inside the range-for of `process_to_add_slow_path_`, then `clear()` drops it;
+- A capture whose destructor calls the scheduler is unsupported, except case o, which must pass: ESP32 deadlocks on
+  the other paths; ESP8266 and RP2 (no-op lock) lose all `to_add_` cases and about 87 % of the bulk ones, leaking
+  about 300 B per cycle. Cancelling while in `to_add_` pushes into `to_add_` inside the range-for of
+  `process_to_add_slow_path_`, then `clear()` drops it;
   in the heap, `full_cleanup_removed_items_` recycles items whose stale pointers are still in `items_` past the write
   index, so the nested `set_timeout`'s cancel scan finds a reused item.
 - A cancelled timer below the heap top is freed only when it reaches the top or 5 cancels accumulate, so its

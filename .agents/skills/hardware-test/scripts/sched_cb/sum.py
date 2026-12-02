@@ -7,12 +7,13 @@ import sys
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 CRASH = re.compile(
     r"rst cause|Guru|abort\(\)|Backtrace|panic|HardFault|FATAL|CHECK failed|Sanitizer|runtime error"
+    r"|Exception \(|Soft WDT|wdt reset|CRASH DETECTED"
 )
 CHECKS = [
-    ("inline8", r"CASEFIRE inline8 elapsed"),
-    ("inline4", r"CASEFIRE inline4 elapsed"),
+    ("inline8", r"CASEFIRE inline8 .*ok=1"),
+    ("inline4", r"CASEFIRE inline4 .*ok=1"),
     ("string", r"CASEFIRE string .*ok=1"),
-    ("shared_ptr", r"CASEFIRE shared_ptr elapsed=.*use_count=1"),
+    ("shared_ptr", r"CASEFIRE shared_ptr elapsed=.*use_count=1 ok=1"),
     ("sp_freed", r"CASEFIRE shared_ptr_freed_after_recycle expired=1"),
     ("fn_rvalue", r"CASEFIRE std_function_rvalue .*ok=1"),
     ("u64", r"CASEFIRE u64_align8 .*ok=1"),
@@ -49,7 +50,7 @@ def summary(path: str) -> str:
     # the lvalue case exists only with SchedulerCallback; the source must stay callable after the copy
     if "std_function_lvalue size" in txt:
         ok["fn_lvalue"] = (
-            "CASEFIRE std_function_lvalue elapsed" in txt
+            bool(re.search(r"CASEFIRE std_function_lvalue .*ok=1", txt))
             and "source_still_callable=1" in txt
         )
     bad = [k for k, v in ok.items() if not v]
@@ -81,11 +82,19 @@ def summary(path: str) -> str:
         out += f" live {num(start, 'live')}->{num(end, 'live')}"
     else:
         out += f" | soak lines {len(soak)} (no soak_end)"
-    if rxsum := [line for line in lines if "RXSUM" in line]:
+    # RX button runs log only "RX case=" verdicts; an rx: N run logs RXSTART, RXSUM every 5 cycles and RXDONE
+    rxsum = [line for line in lines if "RXSUM" in line]
+    rxcases = sum("RX case=" in line and " ok=" in line for line in lines)
+    if rxsum or rxcases or first(lines, "RXSTART"):
         rxfail = sum(bool(re.search(r"RX case=\S+ .*ok=0", line)) for line in lines)
-        done = any("RXDONE" in line for line in lines)
-        out += f" | {rxsum[-1].split('RXSUM ', 1)[1]} ok0lines={rxfail}"
-        out += "" if done else " NO RXDONE"
+        out += f" | {rxsum[-1].split('RXSUM ', 1)[1] if rxsum else 'NO RXSUM'} rxverdicts={rxcases} ok0lines={rxfail}"
+        if first(lines, "RXSTART") and not first(lines, "RXDONE"):
+            out += " NO RXDONE"
+    if lost := sum(
+        "APILOGCAP SESSION LOST" in line or "APILOGCAP CONNECT FAILED" in line
+        for line in lines
+    ):
+        out += f" | INCOMPLETE api capture breaks={lost}"
     if first(lines, "TASKFAIL"):
         out += " | TASKFAIL"
     setups = sum("SCHTEST setup" in line for line in lines)

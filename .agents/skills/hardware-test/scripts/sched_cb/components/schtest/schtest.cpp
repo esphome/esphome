@@ -7,8 +7,11 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <new>
+
+// NOLINTBEGIN: bench-only scheduler test kit with global counters and allocator hooks
 #if __has_include("esphome/core/scheduler_callback.h")
 #define HAS_SCB
 #include "esphome/core/scheduler_callback.h"
@@ -132,6 +135,7 @@ static uint32_t allocs() {
   return 0;
 #endif
 }
+static bool cap_ok(const SchTest *s, uint32_t t0) { return s == g_self && t0 == g_t0; }
 template<typename L> static int fits(const L &) {
 #ifdef HAS_SCB
   return SchedulerCallback::FITS_INLINE<L> ? 1 : 0;
@@ -154,6 +158,7 @@ template<typename L> static int fits(const L &) {
 
 void SchTest::setup() {
   g_self = this;
+  this->setup_ms_ = millis();
   this->dr_sp_ = std::make_shared<int>(7);
   ESP_LOGI(TAG, "SCHTEST setup scb=%d cpu_hz=%u soak_s=%u every=%u bench=%d",
 #ifdef HAS_SCB
@@ -181,18 +186,26 @@ void SchTest::cases_() {
   g_t0 = t0;
   {
     auto l = [this, t0]() {
-      ESP_LOGI(TAG, "CASEFIRE inline8 elapsed=%u expected=500 lag=%u", (unsigned) (millis() - g_ts[0]),
-               (unsigned) (g_ts[0] - t0));
+      bool ok = cap_ok(this, t0);
+      if (!ok)
+        g_self->case_bad_++;
+      ESP_LOGI(TAG, "CASEFIRE inline8 elapsed=%u expected=500 lag=%u ok=%d", (unsigned) (millis() - g_ts[0]),
+               (unsigned) (g_ts[0] - t0), ok);
     };
     MEAS("inline8_timeout", 0, l, this->set_timeout("c_inl", 500, std::move(l)));
   }
   {
-    auto l = [this]() { ESP_LOGI(TAG, "CASEFIRE inline4 elapsed=%u expected=550", (unsigned) (millis() - g_ts[1])); };
+    auto l = [this]() {
+      bool ok = this == g_self;
+      if (!ok)
+        g_self->case_bad_++;
+      ESP_LOGI(TAG, "CASEFIRE inline4 elapsed=%u expected=550 ok=%d", (unsigned) (millis() - g_ts[1]), ok);
+    };
     MEAS("inline4_timeout", 1, l, this->set_timeout("c_inl4", 550, std::move(l)));
   }
   {
     auto l = [this, t0, ls]() {
-      bool ok = ls == LONG;
+      bool ok = ls == LONG && cap_ok(this, t0);
       if (!ok)
         this->case_bad_++;
       ESP_LOGI(TAG, "CASEFIRE string elapsed=%u expected=700 ok=%d str=%s", (unsigned) (millis() - g_ts[2]), ok,
@@ -204,8 +217,11 @@ void SchTest::cases_() {
     auto sp = std::make_shared<int>(42);
     this->sp_weak_ = sp;
     auto l = [this, t0, sp]() {
-      ESP_LOGI(TAG, "CASEFIRE shared_ptr elapsed=%u expected=300 val=%d use_count=%ld", (unsigned) (millis() - g_ts[3]),
-               *sp, (long) sp.use_count());
+      bool ok = *sp == 42 && cap_ok(this, t0);
+      if (!ok)
+        g_self->case_bad_++;
+      ESP_LOGI(TAG, "CASEFIRE shared_ptr elapsed=%u expected=300 val=%d use_count=%ld ok=%d",
+               (unsigned) (millis() - g_ts[3]), *sp, (long) sp.use_count(), ok);
     };
     MEAS("shared_ptr_timeout", 3, l, this->set_timeout("c_sp", 300, std::move(l)));
     sp.reset();
@@ -219,7 +235,7 @@ void SchTest::cases_() {
   }
   {
     std::function<void()> f = [this, t0, ls]() {
-      bool ok = ls == LONG;
+      bool ok = ls == LONG && cap_ok(this, t0);
       if (!ok)
         this->case_bad_++;
       ESP_LOGI(TAG, "CASEFIRE std_function_rvalue elapsed=%u expected=400 ok=%d", (unsigned) (millis() - g_ts[4]), ok);
@@ -229,7 +245,10 @@ void SchTest::cases_() {
 #ifdef HAS_SCB
   {
     std::function<void()> g = [this, t0]() {
-      ESP_LOGI(TAG, "CASEFIRE std_function_lvalue elapsed=%u expected=450", (unsigned) (millis() - g_ts[5]));
+      bool ok = cap_ok(this, t0);
+      if (!ok)
+        g_self->case_bad_++;
+      ESP_LOGI(TAG, "CASEFIRE std_function_lvalue elapsed=%u expected=450 ok=%d", (unsigned) (millis() - g_ts[5]), ok);
     };
     MEAS("std_function_lvalue", 5, g, this->set_timeout("c_fnl", 450, g));
     ESP_LOGI(TAG, "CASE std_function_lvalue source_still_callable=%d", (bool) g);
@@ -350,6 +369,8 @@ void SchTest::bench_round_() {
         break;
       case 4:
         bench_one(this, [this]() { return [this]() { this->bench_cnt_++; }; }, r, 0);
+        break;
+      default:
         break;
     }
     if (r == BR - 1) {
@@ -526,19 +547,17 @@ void SchTest::rx_check_(int c) {
 }
 
 void SchTest::rx_single(char c) {
-  for (int i = 0; i < 7; i++) {
-    if (RX_NAMES[i] == c && !this->rx_busy_) {
-      this->rx_single_ = true;
-      this->rx_busy_ = true;
-      this->rx_case_ = i;
-      this->rx_t_ = millis();
-      this->rx_start_(i);
-      this->set_timeout("rxsingle", 1200, [this]() {
-        this->rx_check_(this->rx_case_);
-        this->rx_busy_ = false;
-      });
-    }
+  const char *const p = static_cast<const char *>(memchr(RX_NAMES, c, sizeof(RX_NAMES)));
+  // an rx: N run owns the rx state; loop() checks the verdict so it does not depend on the scheduler under test
+  if (p == nullptr || this->rx_busy_ || this->rx_n_ != 0) {
+    ESP_LOGW(TAG, "RX case=%c rejected (unknown, busy or rx: N configured)", c);
+    return;
   }
+  this->rx_single_ = true;
+  this->rx_busy_ = true;
+  this->rx_case_ = p - RX_NAMES;
+  this->rx_t_ = millis();
+  this->rx_start_(this->rx_case_);
 }
 
 void SchTest::rx_step_(uint32_t now) {
@@ -659,16 +678,22 @@ void SchTest::soak_step_() {
 void SchTest::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   this->loops_++;
+  if (this->rx_single_ && this->rx_busy_ && now - this->rx_t_ >= 1200) {
+    this->rx_check_(this->rx_case_);
+    this->rx_busy_ = false;
+  }
+  // host millis() counts from the machine's boot, so time from setup()
+  const uint32_t up = now - this->setup_ms_;
   switch (this->phase_) {
     case 0:
-      if (now >= this->start_ms_ - 3000) {
+      if (up + 3000 >= this->start_ms_) {
         for (int i = 0; i < 12; i++)
           App.scheduler.set_timeout(this, static_cast<const char *>(nullptr), 1, [this]() { this->bench_cnt_++; });
         this->phase_ = 1;
       }
       break;
     case 1:
-      if (now >= this->start_ms_) {
+      if (up >= this->start_ms_) {
         this->heap_log_("cases_start");
         this->cases_();
         this->phase_t_ = now;
@@ -679,6 +704,9 @@ void SchTest::loop() {
       if (now - this->phase_t_ >= 8000) {
         this->heap_log_("cases_end");
         this->phase_ = this->rx_n_ ? 20 : (this->bench_ ? 3 : 4);
+        if (this->rx_n_) {
+          ESP_LOGI(TAG, "RXSTART cycles=%u", (unsigned) this->rx_n_);
+        }
       }
       break;
     case 20:
@@ -741,3 +769,4 @@ void SchTest::loop() {
 }
 
 }  // namespace esphome::schtest
+// NOLINTEND

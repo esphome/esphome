@@ -3,6 +3,8 @@
 #include <memory>
 #include <string>
 
+// NOLINTBEGIN: bench-only scheduler test kit
+
 namespace esphome::schtest {
 
 // Single-writer counters; BK72xx (ARMv5) has no atomic read-modify-write
@@ -53,6 +55,7 @@ class SchTest final : public Component {
   Flag t_run_;
   std::weak_ptr<int> sp_weak_;
   std::shared_ptr<int> dr_sp_;
+  uint32_t setup_ms_{0};
   uint32_t start_ms_{15000};
   uint32_t soak_s_{600};
   uint32_t every_{1};
@@ -79,3 +82,4 @@ class SchTest final : public Component {
 };
 
 }  // namespace esphome::schtest
+// NOLINTEND
