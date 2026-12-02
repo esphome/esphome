@@ -2,8 +2,6 @@
 
 #ifdef USE_TFLITE_MICRO_HELPER
 
-#include <cmath>
-
 #include "esphome/core/log.h"
 
 namespace esphome::tflite_text {
@@ -40,24 +38,12 @@ bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
   }
   this->position_ = false;
   // The tensor holds logits, so the winning entry is not a probability: softmax it.
-  float best = -INFINITY;
-  for (int index = 0; index < classes; index++) {
-    float value;
-    if (!tflite_output_processor::read_tensor_value(tensor, index, &value))
-      return false;
-    if (value > best) {
-      best = value;
-      this->class_id_ = index;
-    }
-  }
-  float sum = 0.0f;
-  for (int index = 0; index < classes; index++) {
-    float value;
-    if (!tflite_output_processor::read_tensor_value(tensor, index, &value))
-      return false;
-    sum += expf(value - best);
-  }
-  this->confidence_ = sum > 0.0f ? 1.0f / sum : 0.0f;
+  const tflite_output_processor::ProcessedOutput result = tflite_output_processor::process_output(
+      tensor, tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_SOFTMAX, 1.0f, false);
+  if (!result.valid)
+    return false;
+  this->class_id_ = static_cast<int>(result.value);
+  this->confidence_ = result.confidence;
   return true;
 }
 

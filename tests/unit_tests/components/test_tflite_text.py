@@ -42,21 +42,37 @@ def test_a_bad_vocabulary_is_rejected(
         load(tmp_path, data)
 
 
-def validate_output(output_type: str) -> None:
+def validate_output(output_type: str, position_output: bool = False) -> None:
     model_io = ModelIo(
         inputs=(TensorSpec((1, 16), "int32"),),
         outputs=(TensorSpec((1, 2), output_type),),
     )
     with patch.object(tflite_text, "read_model_io", return_value=model_io):
-        tflite_text.validate_model_io(Path("text.tflite"))
+        tflite_text.validate_model_io(Path("text.tflite"), position_output)
 
 
-@pytest.mark.parametrize("output_type", ("float32", "uint8", "int8", "int32"))
-def test_a_readable_output_type_is_accepted(output_type: str) -> None:
-    validate_output(output_type)
+@pytest.mark.parametrize(
+    ("output_type", "position_output"),
+    (
+        ("float32", False),
+        ("uint8", False),
+        ("int8", False),
+        ("int32", True),
+        ("float32", True),
+    ),
+)
+def test_a_readable_output_type_is_accepted(
+    output_type: str, position_output: bool
+) -> None:
+    validate_output(output_type, position_output)
 
 
-@pytest.mark.parametrize("output_type", ("int64", "int16", "bool"))
-def test_an_unreadable_output_type_is_rejected(output_type: str) -> None:
+@pytest.mark.parametrize(
+    ("output_type", "position_output"),
+    (("int64", False), ("int16", True), ("bool", False), ("int32", False)),
+)
+def test_an_unreadable_output_type_is_rejected(
+    output_type: str, position_output: bool
+) -> None:
     with pytest.raises(cv.Invalid, match=f"declares a {output_type} output"):
-        validate_output(output_type)
+        validate_output(output_type, position_output)
