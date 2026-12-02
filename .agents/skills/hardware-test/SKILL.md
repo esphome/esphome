@@ -214,6 +214,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `esp8266_flash_prefs/` (Wi-Fi scan versus flash erase repro, interrupt load during the flash sync, reset and restore
   driver, API hold, crash, heap and pulse rate summaries)
 - `esp8266_lock_load/` (DS18B20 search and one-pin IR DUTs with a busy-wait control, UDP and HTTP load, runner)
+- `esp_web_tools/` (esp-web-tools dialog in a real Chrome with a fake Web Serial bridged to a board, in-page dialog
+  helpers, Wi-Fi, install and dashboard flows, device configs)
 - `espnow_link/` and `tcp_link/` (packet_interface links over ESP-NOW, UDP and TCP with checked streams)
 - `ezo_fake_bus/` (fake EZO I2C bus and step config, runner)
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
