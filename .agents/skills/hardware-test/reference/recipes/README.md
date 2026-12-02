@@ -32,7 +32,7 @@ One file per component, named after it:
 - [`openthread.md`](openthread.md): border router on the S3 host plus H2 RCP, reboot, backbone loss and init retry flows, child supervision checks, restart race package, Ethernet-only border router on the ESP32-S31 with a software link drop
 - [`ota.md`](ota.md): upload without a configuration and the refusal checks, overlap and lock, timeouts, deflate, upload timing A/B per build and board with deflate and raw, on-device inflate benchmark, OTA automations on two platforms, app rollback self-test without a bad build, ESP-IDF 6 TLS notes, RP2 preference write after an OTA, damaged web_server uploads, uploads through a serial relay across fallback AP retries and network drops
 - [`rtsp_server.md`](rtsp_server.md): camera streaming on the Waveshare ESP32-S3-ETH
-- [`scheduler.md`](scheduler.md): loop wake A/B, interval startup delay and control from lambdas, RP2 scheduler lock under IRQ and lwIP load
+- [`scheduler.md`](scheduler.md): loop wake A/B, interval startup delay and control from lambdas, RP2 scheduler lock under IRQ and lwIP load, inline and boxed scheduler callbacks across platforms, capture destructors that call the scheduler
 - [`udp.md`](udp.md): datagrams, multicast, sockets, `udp.write` payload shapes
 - [`usb_cdc_acm.md`](usb_cdc_acm.md): nRF52840 dongle host driver
 - [`wifi.md`](wifi.md): reboot_timeout with a fallback AP, DHCP lease cache, Easy Connect (DPP), WISP bridge with an ethernet upstream, reboots against a WPA2/WPA3 PMF access point, WISP and ALWAYS_ON AP switching, AP restarts with WPA3 mixed and LIGHT power save, soft AP clients with the BLE tracker scanning, ESP8266 power save after captive portal provisioning, promiscuous sniffer for where a device sends
@@ -72,7 +72,7 @@ One file per component, named after it:
 - [`value_range.md`](value_range.md): sensor and number on_value_range with a fixed sequence and a restart
 - [`ezo_fake_bus.md`](ezo_fake_bus.md): the ezo component against a fake I2C bus that answers like an EZO circuit
 - [`twai_self.md`](twai_self.md): esp32_can on_frame with the controller hearing its own transmit pad, no transceiver
-- [`canopen.md`](canopen.md): CANopen SDO client against a second node on a real bus, action paths, queue limits, server off and NMT stop, late responses, an MCP2515 third node, raw frame and node facts, OD handlers and the profile API with a 29-step driver, own PDO facts
+- [`canopen.md`](canopen.md): CANopen SDO client against a second node on a real bus, action paths, queue limits, server off and NMT stop, late responses, an MCP2515 third node, raw frame and node facts, OD handlers and the profile API with a 29-step driver, own PDO facts, SDO block transfer with a raw-frame client and fault plans, MCP2515 send order
 - [`buttons.md`](buttons.md): output button pad timing, homeassistant button through a raw API client with the wizard input, uart button on the UART0 loopback
 - [`rs485_frame.md`](rs485_frame.md): DLE/STX/ETX bus on an ESP32-C3 with a cross-wired simulated bus device (frame cases, gate timing)
 - [`hx711.md`](hx711.md): fake HX711 driven from the other core, every published value matched to the served conversion

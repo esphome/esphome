@@ -7,6 +7,7 @@ from pathlib import Path
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import i2c, network
+from esphome.components.const import CONF_JPEG_QUALITY
 from esphome.components.esp32 import (
     VARIANT_ESP32P4,
     add_extra_build_file,
@@ -50,7 +51,6 @@ ESPVideoCamera = esp_video_camera_ns.class_(
 )
 DeviceType = esp_video_camera_ns.enum("DeviceType", is_class=True)
 
-CONF_JPEG_QUALITY = "jpeg_quality"
 CONF_MAX_FRAMERATE = "max_framerate"
 CONF_SENSOR_MODEL = "sensor_model"
 CONF_XCLK_PIN = "xclk_pin"
