@@ -3,7 +3,8 @@
 single: request N single images, one at a time, save each JPEG.
 stream: keep a stream open (re-request every renew_s), count frames, log heap sensors and TRIG lines,
 save every 100th frame; after the run, stop renewing and wait 8 s for stream_stop. Exits 1 when no frame arrived,
-the stream stalled for more than 10 s, frames still arrived 6 to 8 s after the stop, or a frame lacks JPEG markers.
+the stream stalled for more than 10 s, frames still arrived 6 to 8 s after the stop, the API stopped answering
+after the stop, or a frame lacks JPEG markers.
 """
 
 import asyncio
@@ -109,6 +110,10 @@ async def main() -> None:
         n6 = len(frames)
         await asyncio.sleep(2)
         print(f"after stop: frames={len(frames)} (was {n})", flush=True)
+        try:  # a lost connection also stops the frames; prove the board still answers
+            await asyncio.wait_for(c.device_info(), 10)
+        except Exception as err:  # noqa: BLE001
+            sys.exit(f"API lost during the stream stop wait: {err!r}")
         if n == 0 or max(gaps) > 10 or len(frames) > n6:
             await c.disconnect()
             sys.exit(
