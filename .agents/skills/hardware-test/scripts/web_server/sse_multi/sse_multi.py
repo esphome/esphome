@@ -13,7 +13,8 @@ Entities whose value is a counter (sensors publishing n++, text sensors "n:...")
 - rate: bare states per second, and per window when a session is stalled;
 - silent tail: a session (other than a stalled one expected to close) where any counter entity's last bare state is
   more than --max-silence seconds (default 5) before its end fails, so a stream or entity that stopped does not pass.
-- every listed counter entity must get a bare state in each full session (late joiners excepted).
+- every listed counter entity must get a bare state in each full session (late joiners excepted), and all full
+  sessions must see the same counter entities.
 --stall IDX:FROM:TO stops reading session IDX between those offsets (seconds from start); give it a small --rcvbuf so
 the device's socket fills. --late-joins K opens K extra sessions one after another during the run, each for
 --late-len seconds, to check the listing-before-state order on a session joining mid-stream.
@@ -191,6 +192,7 @@ def analyse(ses):
     r["never_updated"] = sorted(
         listed - {eid for _t, eid, n, _d in bare if n is not None}
     )
+    r["counters"] = sorted(listed | {eid for _t, eid, n, _d in bare if n is not None})
     r["listing_first"] = detail > 0 and (
         first_bare_i is None or last_detail_i < first_bare_i
     )
@@ -371,8 +373,15 @@ bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
 bad += [r["idx"] for r in rs if not r["bare"] and r["idx"] != st]
 # late joiners read for only a few seconds, so only full sessions must see every entity update
 bad += [
-    r["idx"] for r in rs if r["never_updated"] and r["idx"] != st and r["idx"] < 100
+    r["idx"]
+    for r in rs
+    if r["never_updated"]
+    and (r["idx"] != st or args.stall_expect == "resume")
+    and r["idx"] < 100
 ]
+# an entity lost from one full session (listing and states) shows as a different inventory
+inv = {r["idx"]: tuple(r["counters"]) for r in rs if r["idx"] != st and r["idx"] < 100}
+bad += list(inv) if len(set(inv.values())) > 1 else []
 bad += [
     r["idx"]
     for r in rs
@@ -383,7 +392,10 @@ bad += [int(i) for i, w in summary.get("stall_window", {}).items() if not w["dur
 # resume: delivery after the stall; close: the device closed the stalled stream
 if args.stall_expect:
     end = sessions[st].end
-    closed = end.startswith(("closed", "error"))
+    # a close before the stall began did not exercise the stuck-stream timeout
+    closed = (
+        end.startswith(("closed", "error")) and (sessions[st].t_end or 0) >= stall[1]
+    )
     resumed = end == "deadline" and summary["stalled"]["after_resume"] > 0
     bad += [] if (resumed if args.stall_expect == "resume" else closed) else [st]
 cr = summary.get("cross", {})

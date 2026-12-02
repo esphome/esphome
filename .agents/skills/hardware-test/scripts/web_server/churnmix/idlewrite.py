@@ -163,7 +163,7 @@ for rep in range(args.reps):
                     "lat2": lat2[i],
                     "eof": None if st.eof is None else round(st.eof - t1, 2),
                     "err": st.err,
-                    "ok": all(x == 200 for x in stim)
+                    "ok": all(x == 200 for x in [*stim, s1, s2])
                     and st.head
                     and not rx_in_idle[i]
                     and open_after_idle[i]
@@ -178,7 +178,7 @@ for rep in range(args.reps):
             st.stop = True
         ok = sum(s["ok"] for s in r["streams"])
         print(
-            f"[{now():7.1f}] rep {rep} idle {idle}s: {ok}/{len(streams)} ok; "
+            f"[{now():7.1f}] rep {rep} idle {idle}s: {ok}/{len(streams)} ok; post={s1},{s2}; "
             + "; ".join(
                 f"s{i} head={s['head']} rxidle={s['rx_in_idle']} open={s['open_after_idle']} "
                 f"lat1={None if s['lat1'] is None else round(s['lat1'], 2)} "
