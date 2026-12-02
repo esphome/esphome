@@ -15,7 +15,7 @@ namespace esphome::gt911::testing {
 class GT911ButtonTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    this->bus_.registers[0x8048] = {0x40, 0x01, 0xF0, 0x00};
+    this->bus_.registers[0x8047] = {0x4F, 0x40, 0x01, 0xF0, 0x00};
     this->hub_.set_i2c_bus(&this->bus_);
     this->hub_.set_i2c_address(0x5D);
   }
@@ -89,6 +89,11 @@ TEST_F(GT911ButtonTest, SetupPublishesOffWhenTheHubFails) {
   binary_sensor::BinarySensor button;
   this->add_button_(button, 0);
   this->setup_();
+  const uint32_t start = millis();
+  while (millis() - start < 1500) {
+    App.scheduler.call(millis());
+    delay(5);
+  }
   EXPECT_TRUE(this->hub_.is_failed());
   ASSERT_TRUE(button.has_state());
   EXPECT_FALSE(button.state);

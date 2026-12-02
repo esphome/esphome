@@ -27,10 +27,11 @@ class RegisterBus final : public i2c::I2CBus {
   std::map<uint16_t, std::vector<uint8_t>> registers;
   uint16_t pointer{0};
   bool fail{false};
+  uint8_t only_address{0};
 
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
                              size_t out_size) override {
-    if (this->fail)
+    if (this->fail || (this->only_address != 0 && address != this->only_address))
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (size == 2)
       this->pointer = encode_uint16(data[0], data[1]);
