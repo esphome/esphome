@@ -326,7 +326,7 @@ static uint32_t run_step(int i) {
       check("S35 custom-context",
             mark_a.calls == 1 && mark_a.last == S::SDO_RESULT_SUCCESS && mark_a.value == 0xA1B2C3D4, mark_a.calls, 1);
       trigger(p, 9);
-      // in flight when step 15 cancels it (300 bytes, ~11 segments)
+      // in flight when step 15 cancels it (300 bytes, 43 segments)
       p->read_sdo_data(0x2105, 0, rbuf2, 512, on_reply);
       return 80;
     case 15: {
