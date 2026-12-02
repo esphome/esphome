@@ -167,7 +167,8 @@ RAS-25J2KVSG-ND) and an `on_boot` script that steps every mode and fan mode with
 and fan codes, the Islandaire alternative low fan, timer flag, unknown fan, rejected modes). No Wi-Fi or API: all of
 it is in the serial log. Build `esp32.yaml` or `esp8266.yaml` with `../../pio_build.sh compile NAME YAML` per tree, then
 `run.sh NAME YAML PORT BAUD [SECS]` and `ana.py A B TOL`, which joins split frames per MARK, drops gaps over 9 ms,
-compares timings within TOL and each climate's published states in order.
+compares timings within TOL and each climate's published states in order; it exits 1 when a run has no `MARK DONE`
+or no raw frames, or on a frame or sequence difference.
 
 - The receivers send through a second transmitter (`irtx2` on a spare pin): haier_tundra rejects two climates with
   the same transmitter.
@@ -199,7 +200,8 @@ frame is dumped raw on serial (460800) and decoded on the host.
   `run.sh RUN PORT pr|base [FILTER]` captures the serial log from a reset and runs `drive.py`, which waits for the
   receiver entity's state update after each step instead of a fixed sleep. `analyze.py RUN.jsonl [BASE.jsonl]`
   checks TX bytes against the reference, RX states against the reference decode (same model and cross model) and,
-  with a base run, the ARRAH2E frames and states step by step.
+  with a base run, the ARRAH2E frames and states step by step. The Fahrenheit flag frame is expected in Celsius at
+  0.5 steps (72 °F gives 22.0). A step whose A RX wait timed out makes the run invalid (exit 1).
 - Do not stream raw dumps over the API log on ESP8266: climate states arrive seconds late (`run.sh` sets `NOLOG=1`).
 - IRremote's ARREW4E encoder leaves byte 14 at 0x00 (it sets the 0x20 bit only for ARRAH2E and friends); the real
   ARREW4E handset sends 0x20, and ESPHome sends 0x20 for both models. The analysis compares with 0x20 and reports the

@@ -1,6 +1,7 @@
 """analyze.py RUN.jsonl [BASE.jsonl]: decode every looped-back frame, check TX frames against fujitsu_ref and RX
 entity states against the reference decode; with BASE, compare the ARRAH2E TX frames and A RX states step by step.
--v also prints cross-model RX mismatches."""
+-v also prints cross-model RX mismatches. Exits 1 when a step timed out waiting for A RX or an advertised receiver
+reported no state."""
 
 import json
 import pathlib
@@ -29,7 +30,7 @@ def frames_from(lines):
     """(HH:MM:SS or None, bytes) per raw dump, in order, from log lines (API messages or a serial capture)."""
     out, raw = [], None
     for line in lines:
-        if "remote.raw" not in line:
+        if "remote.raw" not in line or "[partial]" in line:
             continue
         line = ANSI.sub("", line).strip()
         ts = re.match(r"^\[(\d\d:\d\d:\d\d)", line)
@@ -42,6 +43,19 @@ def frames_from(lines):
     return [(r[0], raw_to_bytes(ints("".join(r[1:])))) for r in out]
 
 
+def unwrap(stamps) -> list[int]:
+    """HH:MM:SS in order to seconds, adding a day at each wrap past midnight."""
+    out, day = [], 0
+    for st in stamps:
+        h, m, sec = map(int, st.split(":")) if st else (0, 0, 0)
+        v = h * 3600 + m * 60 + sec + day
+        if out and v < out[-1] - 43200:
+            day += 86400
+            v += 86400
+        out.append(v)
+    return out
+
+
 def load(path, ser=None):
     """Steps of a drive.py run with their frames: by host second with a serial capture, else in order (one per step)."""
     steps, info, logs = [], {}, []
@@ -51,6 +65,8 @@ def load(path, ser=None):
             info[d["name"]] = d
         elif d["type"] == "step":
             steps.append({**d, "states": None})
+        elif d["type"] == "rxwait":
+            steps[d["i"]]["timeout"] = d["timeout"]
         elif d["type"] == "states":
             steps[d["i"]]["states"] = d["states"]
         elif d["type"] == "log":
@@ -65,10 +81,11 @@ def load(path, ser=None):
     if ser:
         # serial capture stamps whole host seconds; steps are 3 s apart, so a frame goes to the last step started
         # at or before its second
-        starts = [
+        starts = unwrap(
             time.strftime("%H:%M:%S", time.localtime(int(s["ts"]))) for s in steps
-        ]
-        for ts, f in frames:
+        )
+        stamps = unwrap(ts for ts, _ in frames)
+        for ts, (_, f) in zip(stamps, frames, strict=True):
             idx = max((i for i, st in enumerate(starts) if st <= ts), default=None)
             if idx is not None:
                 steps[idx]["rxb"].append(f)
@@ -87,9 +104,12 @@ def expect_rx(b, model):
         return None
     # the receiver decodes by the frame's own protocol byte, not the entity's model
     d = decode(b, "arrew4e" if b[7] == 0x31 else "arrah2e")
+    t = d["temp"]
+    if d["fahrenheit"] and b[7] == 0x31:
+        t = round((t - 32) * 5 / 9 * 2) / 2  # the entity is Celsius in 0.5 steps
     return {
         "mode": MODE[d["mode"]],
-        "t": d["temp"],
+        "t": t,
         "fan": FAN[d["fan"]],
         "swing": SWING[d["swing"]],
     }
@@ -112,6 +132,7 @@ def main():
     print("advertised step:", {n: i["step"] for n, i in info.items()})
     on = {}
     tally = {}
+    invalid = 0
     rxmodel = {"A RX": "arrah2e", "E RX": "arrew4e"}
     for s in steps:
         b = s["rxb"][0] if s["rxb"] else None
@@ -165,7 +186,15 @@ def main():
             if not ok:
                 print("INJECT MISMATCH", s["tag"], "got", hx(b), "sent", hx(s["bytes"]))
         air = b
+        if s.get("timeout"):
+            invalid += 1
+            print("RX TIMEOUT", s["tag"], "(states are from an earlier step)")
+            continue
         for ent, model in rxmodel.items():
+            if ent in info and (not s["states"] or ent not in s["states"]):
+                invalid += 1
+                print("RX NO STATE", ent, s["tag"])
+                continue
             if not s["states"] or ent not in s["states"] or air is None:
                 continue
             exp = expect_rx(air, model)
@@ -236,6 +265,9 @@ def main():
         print(
             f"vs base: A TX frames identical {same_tx}/{ntx}, A RX states identical {same_rx}/{nrx}"
         )
+    if invalid:
+        print(f"INVALID RUN: {invalid} steps without a fresh receiver state")
+        sys.exit(1)
 
 
 main()

@@ -1,5 +1,6 @@
 """ana.py A B [TOL]: compare two runs (NAME-ser.txt next to this file): raw frames per MARK (split frames joined, gaps
-over 9 ms dropped, timings within TOL us) and every climate state line per MARK, then each climate's state sequence."""
+over 9 ms dropped, timings within TOL us) and every climate state line per MARK, then each climate's state sequence.
+Exits 1 on a run without MARK DONE or raw frames, a frame mismatch or a differing sequence."""
 
 import pathlib
 import re
@@ -54,6 +55,12 @@ def parse(n):
 a, b = parse(sys.argv[1]), parse(sys.argv[2])
 tol = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 nf = ni = bad_f = bad_s = mx = 0
+incomplete = False
+for n, m in ((sys.argv[1], a), (sys.argv[2], b)):
+    # an interrupted run or a dead loopback must not compare as equal to another one
+    if m[max(m)]["text"] != "DONE" or not any(m[k]["frames"] for k in m if k):
+        print(f"{n}: incomplete run (no MARK DONE or no raw frames)")
+        incomplete = True
 for k in sorted(set(a) | set(b)):
     ma, mb = a.get(k), b.get(k)
     if not ma or not mb:
@@ -62,6 +69,7 @@ for k in sorted(set(a) | set(b)):
         continue
     if ma["text"] != mb["text"]:
         print("mark text differs", k)
+        bad_f += 1
     if k == 0:
         continue  # boot: restored state from the previous image, before the fixed-state prelude
     # a receiver splits a frame where a gap is close to its idle time; join and drop the gaps
@@ -100,12 +108,15 @@ def seqs(m):
 
 
 sa, sb = seqs(a), seqs(b)
+differ = False
 for name in sorted(set(sa) | set(sb)):
     p, q = sa.get(name, []), sb.get(name, [])
     same = p == q
+    differ |= not same
     print(f"seq {name}: {len(p)} vs {len(q)} {'identical' if same else 'DIFFER'}")
     if not same:
         for i, (u, v) in enumerate(zip(p, q, strict=False)):
             if u != v:
                 print("   first diff at", i, u, "|", v)
                 break
+sys.exit(1 if incomplete or bad_f or differ else 0)
