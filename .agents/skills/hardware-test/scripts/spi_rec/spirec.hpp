@@ -658,14 +658,15 @@ inline void dump(const char *phase, bool last = false) {
       ESP_LOGI(TAG, "%s", line);
 #endif
       k += n;
-      delay(3);
+      (esphome::delay)(3);
+      App.feed_wdt();
     }
     hex(snprintf(line, sizeof(line), "REC REGS"), c.regs, sizeof(c.regs));
     ESP_LOGI(TAG, "%s", line);
     ESP_LOGI(TAG, "REC END windows=%u bytes=%u dropped=%u", (unsigned) c.windows, (unsigned) c.bytes,
              (unsigned) c.dropped);
     c.log.clear();
-    delay(15);
+    (esphome::delay)(15);
     App.feed_wdt();
   }
 #ifdef USE_SENSOR
