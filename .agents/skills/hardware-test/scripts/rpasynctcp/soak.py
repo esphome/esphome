@@ -15,8 +15,9 @@ st |= {"rst": 0, "rstnoanswer": 0, "rstopenfail": 0}
 
 
 def sse() -> None:
+    # last moves only on data, so an outage over several reconnects is one gap
+    last = time.time()
     while time.time() < end:
-        last = time.time()
         try:
             # well above the device's 10 s ping, so a quiet healthy stream is not a drop
             with socket.create_connection((host, 80), timeout=25) as s:

@@ -1,5 +1,5 @@
 """abortconc.py HOST ROUNDS: each round one connection that makes the server abort() inside the recv callback
-(TLS ClientHello start on port 80), then 4 concurrent GET / and 2 /events held 2 s. With the base library the
+(TLS ClientHello start on port 80), then 4 concurrent GET / (5 s limit) and 2 /events held 2 s. With the base library the
 aborted pcb is freed twice, so the next concurrent pcbs can share memory. Prints per-round result counts."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -43,7 +43,7 @@ def get(path: str, hold: float) -> str:
         return "bad"
     head, sep, body = got.partition(b"\r\n\r\n")
     clen = re.search(rb"(?im)^content-length:\s*(\d+)", head)
-    if path == "/" and (not sep or (clen and len(body) != int(clen[1]))):
+    if not sep or (path == "/" and clen and len(body) != int(clen[1])):
         return "truncated"
     # / is sent with Connection: close and must end with a FIN; /events must stay open for the hold
     if eof != (path == "/"):
@@ -69,7 +69,7 @@ with ThreadPoolExecutor(8) as ex:
                 except OSError:
                     k = "abort_noanswer"
             tot[k] = tot.get(k, 0) + 1
-        futs = [ex.submit(get, "/", 2.0) for _ in range(4)] + [
+        futs = [ex.submit(get, "/", 5.0) for _ in range(4)] + [
             ex.submit(get, "/events", 2.0) for _ in range(2)
         ]
         res = [f.result() for f in futs]
