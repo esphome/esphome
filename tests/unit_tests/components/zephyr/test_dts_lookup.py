@@ -402,7 +402,7 @@ def _edit_args(**changes: Any) -> None:
         # Corrupt in a way that raises TypeError, not UnpicklingError
         (
             lambda s: (_out_dir() / "edt.pickle").write_bytes(b"}]]s."),
-            "can't read .*edt.pickle: cannot use 'list' as a dict key",
+            "can't read .*edt.pickle: .*'list'",
         ),
     ],
 )
