@@ -18,7 +18,7 @@ from esphome.const import (
     CONF_TYPE,
     CONF_URL,
 )
-from esphome.core import CORE, ID, HexInt
+from esphome.core import CORE, ID, HexInt, core_data_accessor
 from esphome.cpp_generator import MockObj, ProgmemAssignmentExpression
 from esphome.external_files import download_web_files_in_config
 from esphome.types import ConfigType
@@ -43,10 +43,7 @@ class AudioFileData:
     file_cache: dict[str, tuple[bytes, MockObj]] = field(default_factory=dict)
 
 
-def _get_data() -> AudioFileData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = AudioFileData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, AudioFileData)
 
 
 def get_audio_file_ids() -> dict[str, ID]:
