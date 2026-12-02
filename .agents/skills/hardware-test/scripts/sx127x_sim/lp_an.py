@@ -63,7 +63,7 @@ fail.extend(
     for t in ("LP BRMISMATCH", "LP NOHOOK", "LP CFGBAD", "LP TIMEOUT")
     if t in logged
 )
-if "soak" in cases and soak != ("0", "0"):
+if ("soak" in cases or any(n == "soak" for n, _ in rows)) and soak != ("0", "0"):
     fail.append(f"soak: allocs/frees={soak} (expected 0/0)")
 if wrong := [
     n

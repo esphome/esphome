@@ -314,8 +314,9 @@ inline void tick() {
       RADIO[c.r]->configure();
       ESP_LOGI(TAG, "LP CFG r=%s set_payload_length(%u) + configure() done, max_packet=%u", RN[c.r], (unsigned) c.len,
                (unsigned) RADIO[c.r]->get_max_packet_size());
-      if (RADIO[c.r]->is_failed())
-        ESP_LOGE(TAG, "LP CFGBAD r=%s marked failed by configure()", RN[c.r]);
+      // a runtime configure() failure only sets a warning and retries
+      if (RADIO[c.r]->is_failed() || RADIO[c.r]->status_has_warning())
+        ESP_LOGE(TAG, "LP CFGBAD r=%s configure() failed", RN[c.r]);
     }
     bool br_bad = false;
     if (c.br != 0) {
@@ -328,8 +329,8 @@ inline void tick() {
       }
       const int chk[2] = {c.r, R_LLAM};  // the soak also programs R_LLAM
       for (int j = 0; j < (c.kind == SOAK ? 2 : 1); j++) {
-        if (RADIO[chk[j]]->is_failed())
-          ESP_LOGE(TAG, "LP CFGBAD r=%s marked failed by configure()", RN[chk[j]]);
+        if (RADIO[chk[j]]->is_failed() || RADIO[chk[j]]->status_has_warning())
+          ESP_LOGE(TAG, "LP CFGBAD r=%s configure() failed", RN[chk[j]]);
         portENTER_CRITICAL(&sxair::MUX);
         const uint32_t got = 32000000u / std::max<uint32_t>(1, (M[chk[j]].fsk[2] << 8) | M[chk[j]].fsk[3]);
         portEXIT_CRITICAL(&sxair::MUX);
