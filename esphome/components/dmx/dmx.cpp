@@ -262,6 +262,15 @@ uint8_t DMXComponent::get_tx_channel(uint16_t channel) const {
 
 void DMXComponent::set_slot(uint16_t channel, uint8_t value) { this->set_slots(channel, &value, 1); }
 
+void DMXComponent::set_slot_level(uint16_t channel, float level) {
+  if (std::isnan(level) || level < 0.0f) {
+    level = 0.0f;
+  } else if (level > 1.0f) {
+    level = 1.0f;
+  }
+  this->set_slot(channel, static_cast<uint8_t>(std::lroundf(level * 255.0f)));
+}
+
 void DMXComponent::set_slots(uint16_t first_channel, const uint8_t *values, size_t count) {
   if (values == nullptr || count == 0 || first_channel < 1 || first_channel > 512) {
     return;

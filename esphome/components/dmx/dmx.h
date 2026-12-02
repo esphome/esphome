@@ -114,6 +114,8 @@ class DMXComponent : public Component {
   uint8_t get_tx_channel(uint16_t channel) const;
 
   void set_slot(uint16_t channel, uint8_t value);
+  // Sets a slot from a float level (0.0..1.0); out-of-range values are clamped, NaN is treated as 0.
+  void set_slot_level(uint16_t channel, float level);
   void set_slots(uint16_t first_channel, const uint8_t *values, size_t count);
 
   void set_timeout(uint32_t timeout) { this->timeout_ms_ = timeout; }
