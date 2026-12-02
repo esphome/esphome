@@ -9,6 +9,28 @@
 // When a hub processes received frames and retries the frames the controller refused.
 namespace esphome::canopen::testing {
 
+// CANopenNode keeps one received frame per RPDO: a node processes each frame of a canbus pass before the next one
+// overwrites it.
+TEST(CanopenProcessing, NodeAppliesEveryRpdoOfABurst) {
+  setup_test_preferences();
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  CountingObject command;
+  auto &od = hub.get_od();
+  od.add_var(0x2012, OD_READ_WRITE | OD_RPDO, &command.value, 4);
+  od.set_object(0x2012, &command);
+  hub.reserve_pdos(1, 0);
+  ASSERT_TRUE(hub.configure_rpdo(0, 0x1B2, {{0x2012, 0, 32}}));
+  hub.setup();
+  ASSERT_FALSE(hub.is_failed());
+  hub.loop();  // operational
+  bus.queue(0x1B2, {1, 0, 0, 0});
+  bus.queue(0x1B2, {2, 0, 0, 0});
+  bus.loop();
+  EXPECT_EQ(command.writes, 2);
+  EXPECT_EQ(command.value, 2u);
+}
+
 // A node processes received frames right away, but queued frames are retried only from loop(): on ESP32 each refused
 // send can block.
 TEST(CanopenProcessing, NodeRetriesQueuedFramesOnlyFromLoop) {
