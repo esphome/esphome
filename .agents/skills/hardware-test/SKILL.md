@@ -375,6 +375,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   S31 configs, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
+- `uart_sim/dsmr/` (DSMR and Luxembourg telegram builders and serial meter, config generator, case and soak driver over
+  the API)
 - `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and per-node mode,
   time remaining and flow level, with a config generator, select driver, checker and runner)
 - `uart_sim/frame_format/` (LengthFrameReader case generator for six components on virtual_uart buses, step player with
