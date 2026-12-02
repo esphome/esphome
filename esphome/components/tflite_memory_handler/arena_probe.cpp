@@ -6,7 +6,6 @@
 #include "esphome/core/log.h"
 #include <algorithm>
 #include <memory>
-#include <set>
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/schema/schema_generated.h"
 #include "tensorflow/lite/schema/schema_utils.h"
@@ -65,9 +64,10 @@ size_t probe_arena_size(const uint8_t *model_start, size_t model_size, size_t in
     ESP_LOGE(TAG, "probe_arena_size: model has no operator codes");
     return 0;
   }
-  std::set<tflite::BuiltinOperator> required_ops;
+  tflite_op_processor::RequiredOps required_ops;
+  required_ops.init(operator_codes->size());
   for (size_t i = 0; i < operator_codes->size(); ++i) {
-    required_ops.insert(tflite::GetBuiltinCode(operator_codes->Get(i)));
+    tflite_op_processor::add_required_op(required_ops, tflite::GetBuiltinCode(operator_codes->Get(i)));
   }
 
   // Build a local resolver for probing. Uses the same registration path as
