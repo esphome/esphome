@@ -303,6 +303,22 @@ def test_get_edt_reuses_a_board_without_revision_cmake(step: _Step) -> None:
     assert len(step.calls) == 1
 
 
+def test_get_edt_reruns_when_revision_cmake_is_added(
+    step: _Step, caplog: pytest.LogCaptureFixture
+) -> None:
+    step.revision.unlink()
+    _get_edt(BOARD)
+    # Written before the last run, so only the input list shows it
+    step.revision.write_text("")
+    touch(step.revision, -10)
+    with caplog.at_level(logging.INFO, logger=dts_lookup.__name__):
+        _second_build()
+    assert len(step.calls) == 2
+    assert re.search(
+        "input files added or gone: .*revision.cmake$", caplog.text, re.MULTILINE
+    )
+
+
 def _out_dir() -> Path:
     return CORE.relative_build_path(".zephyr_dts") / "zephyr"
 
@@ -340,6 +356,11 @@ def _edit_args(**changes: Any) -> None:
             re.escape(str(Path("extension") / BOARD / "board.yml")) + " changed",
         ),
         (lambda s: touch(s.revision, 10), "revision.cmake changed"),
+        # Zephyr then picks another revision; a gone file has no time to compare
+        (
+            lambda s: s.revision.unlink(),
+            "input files added or gone: .*revision.cmake$",
+        ),
         # A project was fetched
         (
             lambda s: touch(s.west_config, 10),
@@ -358,6 +379,14 @@ def _edit_args(**changes: Any) -> None:
         ),
         (
             lambda s: _args_file().write_text("[]"),
+            "esphome_dts_args.json has unexpected contents$",
+        ),
+        (
+            lambda s: _edit_args(inputs=5),
+            "esphome_dts_args.json has unexpected contents$",
+        ),
+        (
+            lambda s: _edit_args(inputs=[5]),
             "esphome_dts_args.json has unexpected contents$",
         ),
         (lambda s: _edit_args(cmd=[]), "the board or CMake arguments changed$"),
@@ -512,6 +541,23 @@ def test_get_edt_when_the_run_args_cant_be_saved(
     assert "disk full); the next build reads the devicetree again" in caplog.text
     _second_build()
     assert len(step.calls) == 2
+
+
+def test_get_edt_when_the_input_files_cant_be_listed(
+    step: _Step, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The devicetree is still returned; only the next build pays a rerun."""
+
+    def _fail(out_dir: Path) -> list[Path]:
+        raise ValueError("zephyr.dts.d lists no sources")
+
+    monkeypatch.setattr(dts_lookup, "_input_files", _fail)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert not _args_file().exists()
+    assert (
+        "Can't list the devicetree step's input files (zephyr.dts.d lists no "
+        "sources); the next build reads the devicetree again"
+    ) in caplog.text
 
 
 def test_get_edt_without_a_variant() -> None:

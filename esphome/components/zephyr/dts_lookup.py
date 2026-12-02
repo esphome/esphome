@@ -73,6 +73,8 @@ _ENV_PREFIXES_NOT_HASHED = ("SSH_", "VSCODE_", "WSL_", "EFC_")
 # The arguments of the last run that finished; written last, so its presence means
 # edt.pickle is complete
 _RUN_ARGS = "esphome_dts_args.json"
+# Its list of the run's input files
+_INPUTS = "inputs"
 
 
 class _DtsReadError(Exception):
@@ -163,7 +165,18 @@ def _reuse_or_build_edt(board: str) -> Any:
     _run_dts_step(cmd, env, framework_path)
     edt = _read_edt(edt_pickle)
     try:
-        write_file(args_file, json.dumps(run_args))
+        inputs = [str(path) for path in _input_files(out_dir)]
+    except (OSError, ValueError) as err:
+        # Only costs the next build a rerun
+        _LOGGER.warning(
+            "Can't list the devicetree step's input files (%s); the next build "
+            "reads the devicetree again",
+            err,
+        )
+        return edt
+    try:
+        # The input list too: a file that is gone has no time to compare
+        write_file(args_file, json.dumps({**run_args, _INPUTS: inputs}))
     except EsphomeError as err:
         # Only costs the next build a rerun
         _LOGGER.warning(
@@ -258,14 +271,20 @@ def _rerun_reason(
     out_dir: Path, args_file: Path, run_args: dict[str, Any], framework_path: Path
 ) -> str | None:
     """Why the last run's edt.pickle can't be reused: other arguments or
-    environment, or an input file newer than it. None when it can."""
+    environment, an input file added or gone, or one newer than it. None when it
+    can."""
     try:
         saved = json.loads(args_file.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return "no finished earlier run"
     except (OSError, ValueError) as err:
         return f"can't read {args_file}: {err}"
-    if not isinstance(saved, dict) or saved.keys() != run_args.keys():
+    if (
+        not isinstance(saved, dict)
+        or saved.keys() != {*run_args, _INPUTS}
+        or not isinstance(saved[_INPUTS], list)
+        or not all(isinstance(path, str) for path in saved[_INPUTS])
+    ):
         return f"{args_file} has unexpected contents"
     if saved["cmd"] != run_args["cmd"]:
         return "the board or CMake arguments changed"
@@ -276,6 +295,9 @@ def _rerun_reason(
         inputs = _input_files(out_dir)
     except (OSError, ValueError) as err:
         return f"the last run's output is incomplete: {err}"
+    # Such as a revision.cmake added or deleted
+    if changed := {str(path) for path in inputs}.symmetric_difference(saved[_INPUTS]):
+        return f"input files added or gone: {', '.join(sorted(changed))}"
     watched = (
         *inputs,
         framework_path / "zephyr" / _GEN_EDT,
