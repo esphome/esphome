@@ -100,6 +100,26 @@ pairings. Facts from that run:
   resets the reliability session a few times a minute (dev and PR alike). A D1 mini's API can deliver states 5 to 11 s
   late under that load.
 
+## API keepalive timing (#22705)
+
+`scripts/api/keepalive/kaclient.py HOST MODE SECONDS [TAG]` is a raw plaintext API client that times the device side
+of the keepalive without a client library: `idle` (Hello, answers every PingRequest, prints the gaps), `mute` (Hello,
+reads but never answers; prints when the device closes), `silent` (TCP only, handshake timeout) and `noisestall`
+(Noise client hello only). It decodes `HelloResponse` field 5 (`keepalive_interval`), so new wire fields show before
+aioesphomeapi has them. `runset.sh HOST PREFIX MUTE IDLE SILENT [noise]` starts one idle, one silent and three mute
+clients 2 to 7 s apart: an ESP8266 resets a connect that lands with two others in the same instant. Long runs
+overlap all five probes, so set `api: max_connections:` to at least 5 (6 with `noise`) plus any other client; the
+ESP8266 default is 4, and a local Home Assistant connects to any new device name it discovers.
+`libhold.py HOST SECONDS` holds an aioesphomeapi client (`API_KEY` for Noise); freeze it with `kill -STOP` to make a
+real client unresponsive without firewall rules, and set `DEBUG=1` to see the library's own ping times when it runs
+from a venv with a client PR installed. To make a device vanish without unplugging it, stop its capture and run
+`python -m esptool --port P --after no-reset chip-id`: it stays in the ROM bootloader until reset.
+
+- Measured on a D1 mini and an ESP32: default ping after 60.0 to 60.2 s and drop after 150.0 to 150.3 s; 10 s (before the
+  60 s minimum, now a build error) gave 10.0 to 10.3 / 25.0 to 25.4 s; 5 min gave 300.0 to 300.6 / 600.1 to 601.2 s. The handshake timeout was 60.0 to
+  60.8 s for plaintext and Noise stalls.
+- Default builds were symbol-identical to dev; the api_connection object differed only in `__LINE__` constants.
+
 ## Driver pitfalls
 
 - `aioesphomeapi`'s `execute_service` is a coroutine now: without `await` the action silently never runs.
