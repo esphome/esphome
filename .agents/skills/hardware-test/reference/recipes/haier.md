@@ -19,6 +19,8 @@ received frame is logged decoded, for example `RX CONTROL 5D1B SINGLE SLEEP_MODE
   `diag` (hvac_action, alarm_active, active_alarms_text), `filt` (filters on those), `alarmbin`, `hvac`, `nobig`.
 - `run.sh NAME PORT presets|diag|boot [options]` (env `TREE`, `PY`) builds `NAME.yaml`, erases the flash, flashes
   it and runs `drive.py`. Erase every time: saved quiet and airflow settings otherwise carry over from the previous build.
+  Exit 0 only means no timeout, simulator error or protocol anomaly: the preset, airflow, hvac_action and alarm
+  values are not compared, so read them in `rNAME-results.txt`.
 - `drive.py` scenarios: `presets` (ECO, BOOST, SLEEP, ECO, NONE in each method, COOL+ECO then OFF or FAN_ONLY with
   NONE, airflow buttons and select, then quiet, fast, sleep and swing flips from the air conditioner side with a 15 s
   watch for command loops), `diag` (13 hvac_action cases from Big Data bits, alarm frames, churn with `--churn-n=`

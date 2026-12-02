@@ -11,6 +11,8 @@ import pathlib
 import sys
 
 name, plat, *feat = sys.argv[1:]
+if bad := set(feat) - {"eco", "maxdown", "diag", "filt", "alarmbin", "hvac", "nobig"}:
+    raise SystemExit(f"unknown features: {' '.join(sorted(bad))}")
 presets = ["AWAY", "BOOST"] + (["ECO"] if "eco" in feat else []) + ["SLEEP"]
 P = {
     "esp32": "esp32:\n  board: esp32dev\n  framework:\n    type: esp-idf\n",

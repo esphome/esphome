@@ -31,6 +31,12 @@ from hon_sim import HonSim  # noqa: E402
 HOST, PORT, OUT, SCEN = sys.argv[1:5]
 if SCEN not in ("presets", "boot", "diag"):
     raise SystemExit(f"unknown scenario {SCEN}")
+FLAGS = {"first-alarm-unsolicited", "reset", "no-hvac", "exact", "skip-alarms"}
+FLAGS |= {"reset-case", "reset-bypass", "keep-alarms", "repeat-same"}
+OPTS = ("boot-alarms", "hold", "alarm-gap", "late", "churn-gap", "churn-n")
+opt = lambda a: "=" in a and a[2:].split("=", 1)[0] in OPTS  # noqa: E731
+if bad := [a for a in sys.argv[5:] if a[2:] not in FLAGS and not opt(a)]:
+    raise SystemExit(f"unknown options: {' '.join(bad)}")
 FIRST_UNSOLICITED = "--first-alarm-unsolicited" in sys.argv
 sim = HonSim(PORT, f"{OUT}-sim.log")
 apilog = pathlib.Path(f"{OUT}-api.log").open("a", encoding="utf-8", buffering=1)  # noqa: SIM115
