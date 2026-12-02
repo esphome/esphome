@@ -52,6 +52,7 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
   applied.payload_length = profile.payload_length;
   applied.modulation = profile.modulation;
   applied.rx_start = profile.rx_start;
+  applied.preamble_hold_ms = preamble_hold_ms(profile);
   this->receiving_ = false;
   encode_packet_params(profile, applied);
   uint8_t buf[8];
@@ -306,6 +307,29 @@ void SX126xCommands::standby(SX126xStandbyMode mode) {
 }
 
 uint32_t SX126xCommands::bandwidth_hz(SX126xBw bw) { return BW_HZ[bw]; }
+
+uint32_t SX126xCommands::preamble_hold_ms(const RadioProfile &profile) {
+  if (profile.modulation != PACKET_TYPE_LORA) {
+    const uint64_t bits = (profile.preamble_size + profile.sync_size + 1) * 8;
+    return bits * 1000 / profile.bitrate + 1;
+  }
+  const uint32_t sf = profile.spreading_factor;
+  const uint64_t symbol_us = (uint64_t{1} << sf) * 1000000 / BW_HZ[profile.bandwidth];
+  // In quarter symbols: the preamble, 4.25 symbols of sync word and frame start, and one to spare
+  uint64_t quarters = profile.preamble_size * 4 + 17 + 4;
+  if (profile.payload_length == 0) {
+    // The explicit header is in the first 8 symbols after the frame start
+    quarters += 8 * 4;
+  } else {
+    // The payload symbols of an implicit header packet, from the LoRa time on air formula
+    const int de = symbol_us > 16380 ? 2 : 0;
+    const int numerator = 8 * profile.payload_length - 4 * int(sf) + 8 + (profile.crc_enable ? 16 : 0);
+    const int denominator = 4 * (int(sf) - de);
+    const int blocks = numerator > 0 ? (numerator + denominator - 1) / denominator : 0;
+    quarters += (8 + blocks * (profile.coding_rate + 4)) * 4;
+  }
+  return symbol_us * quarters / 4 / 1000 + 1;
+}
 uint16_t SX126xCommands::ramp_us(uint8_t ramp) { return progmem_read_uint16(&RAMP[ramp]); }
 
 void SX126xCommands::clear_irqs(uint16_t mask) {

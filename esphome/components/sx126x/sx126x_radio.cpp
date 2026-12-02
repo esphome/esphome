@@ -247,7 +247,7 @@ bool SX126xRadio::is_receiving() {
   return !this->bus().ok() || (status & (IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID)) != 0;
 }
 
-float SX126xRadio::read_rssi_instant() {
+float SX126xRadio::read_rssi_instant(uint32_t now) {
   // Reading a radio that sleeps would wake it. DIO1 signals a received packet that loop() has not read yet.
   if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->commands_.receiving() ||
       this->pending_irq_ != 0 || this->dio1_pin_->digital_read()) {
@@ -257,13 +257,19 @@ float SX126xRadio::read_rssi_instant() {
   this->bus().begin();
   const uint16_t status = this->commands_.read_irq();
   float rssi = NAN;
-  if ((status & (IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID)) == 0) {
-    if (status & IRQ_PREAMBLE_DETECTED) {
-      // The flag stays set when no packet follows, so it is cleared here and only this sample is skipped
-      this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED);
-    } else {
-      rssi = this->commands_.read_rssi_instant();
-    }
+  if ((status & IRQ_PREAMBLE_DETECTED) == 0) {
+    this->preamble_seen_ = false;
+  } else if (!this->preamble_seen_) {
+    this->preamble_seen_ = true;
+    this->preamble_seen_ms_ = now;
+  } else if ((status & (IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID)) == 0 &&
+             now - this->preamble_seen_ms_ >= this->applied_.preamble_hold_ms) {
+    // The flag stays set when no packet follows: a lone preamble, or noise taken as one
+    this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED);
+    this->preamble_seen_ = false;
+  }
+  if ((status & (IRQ_PREAMBLE_DETECTED | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID)) == 0) {
+    rssi = this->commands_.read_rssi_instant();
   }
   this->busy_ = false;
   return this->bus().ok() ? rssi : NAN;

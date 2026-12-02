@@ -43,6 +43,9 @@ class SX126xCommands {
   // True if the last mode command put the chip in receive mode
   bool receiving() const { return this->receiving_; }
   static uint32_t bandwidth_hz(SX126xBw bw);
+  // The time from the start of a preamble until the header (LoRa) or sync word (FSK) is valid, with one symbol or byte
+  // to spare. With an implicit LoRa header no header is flagged, so it covers the whole packet.
+  static uint32_t preamble_hold_ms(const RadioProfile &profile);
   static uint16_t ramp_us(uint8_t ramp);
 
  private:

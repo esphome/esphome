@@ -41,13 +41,40 @@ TEST(SX127xRssi, NotAfterTheRadioIsPutToSleep) {
   EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
 }
 
-TEST(SX127xRssi, FskADetectedPreambleSkipsOneSample) {
+static float rssi_at(RadioHardware &hw, uint32_t now) {
+  LoopBlockingGuard clock{nullptr, nullptr, now};
+  return hw.radio.get_rssi_instant();
+}
+
+// 8 preamble bytes, 1 sync byte and 1 to spare at 4800 bps: 17 ms
+TEST(SX127xRssi, FskADetectedPreambleHoldsForThePreambleAndSyncWord) {
   RadioHardware hw;
   hw.configure(false, true);
   hw.regs[REG_RSSI_VALUE_FSK] = 221;
   hw.regs[REG_IRQ_FLAGS_1] = IRQ_FLAGS_1_PREAMBLE_DETECT;
-  EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
+  EXPECT_TRUE(std::isnan(rssi_at(hw, 1000)));
+  EXPECT_TRUE(std::isnan(rssi_at(hw, 1016)));
+  EXPECT_EQ(hw.regs[REG_IRQ_FLAGS_1], IRQ_FLAGS_1_PREAMBLE_DETECT);
+  EXPECT_TRUE(std::isnan(rssi_at(hw, 1017)));
   EXPECT_EQ(hw.regs[REG_IRQ_FLAGS_1], 0);
+  EXPECT_FLOAT_EQ(rssi_at(hw, 1018), -110.5f);
+}
+
+TEST(SX127xRssi, FskAPreambleFollowedByASyncWordIsNotCleared) {
+  RadioHardware hw;
+  hw.configure(false, true);
+  hw.regs[REG_IRQ_FLAGS_1] = IRQ_FLAGS_1_PREAMBLE_DETECT;
+  EXPECT_TRUE(std::isnan(rssi_at(hw, 1000)));
+  hw.regs[REG_IRQ_FLAGS_1] |= IRQ_FLAGS_1_SYNC_ADDRESS_MATCH;
+  EXPECT_TRUE(std::isnan(rssi_at(hw, 1100)));
+  EXPECT_NE(hw.regs[REG_IRQ_FLAGS_1] & IRQ_FLAGS_1_PREAMBLE_DETECT, 0);
+}
+
+TEST(SX127xRssi, FskReadsInFsRx) {
+  RadioHardware hw;
+  hw.configure(false, true);
+  hw.regs[REG_OP_MODE] = (hw.regs[REG_OP_MODE] & ~MODE_MASK) | MODE_RX_FS;
+  hw.regs[REG_RSSI_VALUE_FSK] = 221;
   EXPECT_FLOAT_EQ(hw.radio.get_rssi_instant(), -110.5f);
 }
 

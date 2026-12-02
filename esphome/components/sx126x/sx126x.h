@@ -115,7 +115,7 @@ class SX126x final : public Component {
   bool is_receiving() { return this->radio_.is_receiving(); }
   // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
   // NAN while it sends, sleeps or receives a packet
-  float get_rssi_instant() { return this->radio_.read_rssi_instant(); }
+  float get_rssi_instant();
   Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  private:

@@ -131,6 +131,7 @@ class RadioHardware {
   void configure(bool lora, bool rx, bool fixed = false) {
     this->radio.set_modulation(lora ? PACKET_TYPE_LORA : PACKET_TYPE_GFSK);
     this->radio.set_bandwidth(lora ? SX126X_BW_125000 : SX126X_BW_4800);
+    this->radio.set_spreading_factor(7);
     this->radio.set_bitrate(4800);
     this->radio.set_rx_start(rx);
     this->radio.set_payload_length(fixed ? 3 : 0);
