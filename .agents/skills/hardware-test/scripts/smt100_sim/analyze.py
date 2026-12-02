@@ -76,9 +76,9 @@ if restarts:
     fails.append(
         f"request counter restarted {restarts} time(s), only the last boot is summarized"
     )
-if last <= NCASES:
+if not soak:
     fails.append(
-        f"capture ends at request {last}, before the soak (cases end at {NCASES})"
+        f"no complete soak request: capture ends at request {last} (cases end at {NCASES})"
     )
 if bad:
     fails.append(f"{len(bad)} soak request(s) did not publish exactly their own answer")
