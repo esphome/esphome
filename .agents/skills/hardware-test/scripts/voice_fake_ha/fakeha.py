@@ -1,7 +1,8 @@
 """Stand in for Home Assistant's voice pipeline over the native API (no real pipeline).
 
 usage: fakeha.py HOST TTSBASE CASE [REPEAT]
-  env API_KEY (Noise key), RUN_END_DELAY, CHAIN_SCRIPT, RESTART_DELAY. TTSBASE like http://<host>:8766 (ttssrv.py).
+  env API_KEY (Noise key), RUN_END_DELAY, CHAIN_SCRIPT, RESTART_DELAY, TTS_LOG (ttssrv.py's log, default srv.log
+  next to this script). TTSBASE like http://<host>:8766 (ttssrv.py).
 CASE:
   nevermind   start, STT, intent, RUN_END without TTS (device: AWAITING_RESPONSE -> IDLE)
   full        start, streaming TTS (intent-progress, tts_start_streaming=1) served at once, TTS_END, RUN_END
@@ -9,8 +10,8 @@ CASE:
   chain       idle_restarts=2, start once, answer every start with the CHAIN_SCRIPT script (default nevermind)
   cut         idle_restarts=3, press va_start_cut (device shuts the API send side), then reconnect and read counts
   cont        start_continuous, answer 5 runs with the nevermind script, then stop
-  stopstream  streaming TTS URL held 30 s by the server, press va_stop 2 s after intent-progress, start again 1 s later
-  stopend     non-streaming TTS_END URL held 30 s, press va_stop 2 s after TTS_END, start again 1 s later
+  stopstream  streaming TTS URL held 30 s by the server, press va_stop 2 s after intent-progress, start again
+  stopend     non-streaming TTS_END URL held 30 s, press va_stop 2 s after TTS_END, start again
   late        streaming TTS URL held 3 s then served, press va_stop 1 s after intent-progress (late fetch check)
   stophdr     like stopstream, but the server sends the headers at once and holds the body; latehdr likewise for late
   stopearly   press va_stop 50 ms after the start request, before RUN_START
@@ -18,12 +19,14 @@ CASE:
   disc        start, then drop the connection 0.5 s after STT_START, reconnect
   contdisc    start_continuous, drop the connection after STT_END (mic stopped, awaiting the response), reconnect
   contdiscmic start_continuous, drop the connection 0.5 s after STT_START, reconnect
-RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap between a stop and the next start.
+RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap between a stop and the next start
+(default 4 s: a stop during a header fetch blocks the device loop 3 to 3.6 s, and a start pressed in that time is
+dropped; set 1 to probe that).
 Prints a wall clock timeline; device timings come from the serial capture. Exits 1 on an unknown case, a repeat
-without a start request (except cut), a cont or chain run short of its starts, a stop-and-restart case (stopstream,
-stopend, late, stophdr, latehdr) without its second start request, a cut that left the connection up or
-let a start request through, or a pipeline script that raised or was still running at the end (neither counted in
-cut, where the device closes the connection under it).
+without a start request (except cut), a full or fullend repeat whose TTS URL ttssrv.py never served, a cont or chain
+run short of its starts, a stop-and-restart case (stopstream, stopend, late, stophdr, latehdr) without its second
+start request, a cut that left the connection up or let a start request through, or a pipeline script that raised
+or was still running at the end (neither counted in cut, where the device closes the connection under it).
 """
 
 import asyncio
@@ -43,9 +46,28 @@ HOST, BASE, CASE = sys.argv[1], sys.argv[2], sys.argv[3]
 REPEAT = int(sys.argv[4]) if len(sys.argv) > 4 else 1
 T0 = time.time()
 RUN_END_DELAY = float(os.environ.get("RUN_END_DELAY", "0"))
-RESTART_DELAY = float(os.environ.get("RESTART_DELAY", "1.0"))
+RESTART_DELAY = float(os.environ.get("RESTART_DELAY", "4.0"))
+TTS_LOG = Path(os.environ.get("TTS_LOG", Path(__file__).resolve().parent / "srv.log"))
 CHAIN_SCRIPT = os.environ.get("CHAIN_SCRIPT", "nevermind")
 STREAMING = ("stopstream", "late", "full", "stophdr", "latehdr")
+
+
+def tts_log_size() -> int:
+    try:
+        return TTS_LOG.stat().st_size
+    except OSError:
+        return 0
+
+
+def tts_served(since: int, name: str) -> bool:
+    """True when ttssrv.py logged serving NAME after byte offset SINCE of its log."""
+    try:
+        with TTS_LOG.open("rb") as f:
+            f.seek(since)
+            text = f.read().decode(errors="replace")
+    except OSError:
+        return False
+    return any(" SENT " in x and f"/{name}" in x for x in text.splitlines())
 
 
 def mark(s: str) -> None:
@@ -252,6 +274,7 @@ async def main():
         C.tag = f"{CASE}{rep}"
         C.script = CASE
         n0 = C.run_n
+        log0 = tts_log_size()
         if CASE in (
             "nevermind",
             "full",
@@ -269,6 +292,7 @@ async def main():
             await asyncio.sleep(
                 (25 if CASE in ("stopstream", "stopend", "stophdr") else 10)
                 + RUN_END_DELAY
+                + (RESTART_DELAY if CASE in RESTART_CASES else 0)
             )
         elif CASE in ("disc", "contdisc", "contdiscmic"):
             btn = "va_start" if CASE == "disc" else "va_start_cont"
@@ -337,6 +361,12 @@ async def main():
             no_start += 1
         elif CASE in RESTART_CASES and C.run_n - n0 < 2:
             mark(f"no restart: {C.run_n - n0} start requests in rep {rep} (2 expected)")
+            short += 1
+        elif CASE in ("full", "fullend") and not tts_served(
+            log0, f"{C.tag}-r{n0 + 1}.flac"
+        ):
+            # the announce message alone does not show playback: the device's timeout sends it too
+            mark(f"TTS URL never served in rep {rep} (see {TTS_LOG})")
             short += 1
         await counts()
         await asyncio.sleep(1)

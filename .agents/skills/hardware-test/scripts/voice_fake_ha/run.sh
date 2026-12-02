@@ -28,14 +28,14 @@ pgrep -f "[t]tssrv.py 8766" > /dev/null || { ("$PY" ttssrv.py 8766 www srv.log >
 curl -sf -o /dev/null "http://$MYIP:8766/ok/probe.flac" || { echo "TTS server on 8766 does not answer, see srv-err.log"; exit 2; }
 echo "$N at $IP, tts base http://$MYIP:8766"
 sleep 5
-export API_KEY RESTART_DELAY=${RESTART_DELAY:-1.0}
+export API_KEY RESTART_DELAY=${RESTART_DELAY:-4.0} TTS_LOG=$D/srv.log
 RC=0
 for c in "$@"; do
   name=${c%%:*}; rep=${c#*:}; [ "$rep" = "$c" ] && rep=1
   echo "--- $N $name x$rep"
   timeout 600 "$PY" fakeha.py "$IP" "http://$MYIP:8766" "$name" "$rep" > "drv-$N$CAPSUF-$name.txt" 2>&1 ||
     { echo "driver failed for $name (exit $?), see $D/drv-$N$CAPSUF-$name.txt"; RC=1; }
-  grep -E "DONE|NO START|no restart|chain:|cont:|cut:|gaps|no stop|still up|PIPELINE TASK" "drv-$N$CAPSUF-$name.txt"
+  grep -E "DONE|NO START|no restart|chain:|cont:|cut:|gaps|no stop|still up|never served|PIPELINE TASK" "drv-$N$CAPSUF-$name.txt"
   sleep 3
 done
 sleep 2

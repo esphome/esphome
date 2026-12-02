@@ -25,8 +25,10 @@ still come from the device. Buttons `va_start`, `va_start_cont`, `va_stop`, `va_
 - `fakeha.py HOST TTSBASE CASE [N]` (env `API_KEY`) answers each start with API audio and sends the event script for
   the case (no TTS, streamed or TTS_END URL, chained starts, continuous mode, stop while the URL is held, a late or
   header-only response, disconnects at several points; the docstring lists them). It talks through a local TCP relay
-  so the `cut` case can hold the device's FIN back. `RUN_END_DELAY` is the gap between TTS_END and RUN_END and
-  `CHAIN_SCRIPT` the script for chained starts.
+  so the `cut` case can hold the device's FIN back. `RUN_END_DELAY` is the gap between TTS_END and RUN_END,
+  `CHAIN_SCRIPT` the script for chained starts and `RESTART_DELAY` (default 4 s, past the 3.0 to 3.6 s loop block
+  below; 1 s probes that block, and the second start is then dropped on both builds) the gap before the restart.
+  `full` and `fullend` fail a repeat whose TTS URL `ttssrv.py` never served (`TTS_LOG`, its log).
 - `ttssrv.py PORT www LOG`: `/ok/`, `/hold/N/` (no headers for N s), `/h404/N/`, `/hdr/N/` (chunked headers at once,
   body after N s); `run.sh` writes `www/tone.flac` with ffmpeg (1.5 s of 440 Hz, mono 16 kHz FLAC).
 - `run.sh NAME CASE[:N]...` (env `TREE`, `PORT`, `API_KEY`) flashes over USB, captures serial and runs the cases;
