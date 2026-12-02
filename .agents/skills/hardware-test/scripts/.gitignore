@@ -161,6 +161,9 @@ tuya_sim/*.json
 tuya_sim/*.txt
 twai_self/can?*.yaml
 uart_button/uartbtn*.yaml
+uart_lp/*-cap.txt
+uart_lp/*-events.txt
+uart_lp/*.log
 uart_parity/*.txt
 uart_sim/duco/*-drive.out
 uart_sim/duco/*-drive.txt
