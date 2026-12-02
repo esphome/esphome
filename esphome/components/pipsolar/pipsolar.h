@@ -280,6 +280,7 @@ class Pipsolar final : public uart::UARTDevice, public PollingComponent {
   bool send_next_command_();
   bool send_next_pi17_command_();
   void finish_command_();
+  void queue_latest_command_(const char *prefix, const char *command);
   bool check_pi17_header_();
   bool send_next_poll_();
 

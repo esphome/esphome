@@ -325,7 +325,7 @@ void Pipsolar::send_bms_info(float battery_voltage, float state_of_charge, float
            pi17_number(charging_voltage * 10.0f, 9999), pi17_number(float_voltage * 10.0f, 9999),
            pi17_number(max_charging_current * 10.0f, 9999), stop_discharging ? 1 : 0, stop_charging ? 1 : 0,
            pi17_number(cutoff_voltage * 10.0f, 9999), pi17_number(max_discharging_current * 10.0f, 9999));
-  this->queue_command(command);
+  this->queue_latest_command_("^D054BMS", command);
 }
 
 void Pipsolar::send_energy_meter_info(float power, float max_feed_in_power) {
@@ -342,12 +342,16 @@ void Pipsolar::send_energy_meter_info(float power, float max_feed_in_power) {
   char command[40];
   snprintf(command, sizeof(command), "^S026EMINFO00000,%05d,%d,%05d", pi17_number(max_feed_in_power, 99999),
            power > 0 ? 1 : 0, pi17_number(std::abs(power), 99999));
-  // Only the newest reading matters, so it takes the place of one that is still waiting.
-  // The entry at the head of the queue is left alone while its answer is awaited.
+  this->queue_latest_command_("^S026EMINFO", command);
+}
+
+// Queue a command of which only the newest matters: it takes the place of a waiting one with the same prefix.
+// The entry at the head of the queue is left alone while its answer is awaited.
+void Pipsolar::queue_latest_command_(const char *prefix, const char *command) {
   const bool head_in_flight = this->state_ == STATE_COMMAND || this->state_ == STATE_COMMAND_COMPLETE;
   for (uint8_t i = head_in_flight ? 1 : 0; i < COMMAND_QUEUE_LENGTH; i++) {
     std::string &queued = this->command_queue_[(this->command_queue_position_ + i) % COMMAND_QUEUE_LENGTH];
-    if (queued.starts_with("^S026EMINFO")) {
+    if (queued.starts_with(prefix)) {
       queued = command;
       return;
     }
