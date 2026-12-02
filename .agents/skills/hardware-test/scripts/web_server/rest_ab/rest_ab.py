@@ -154,6 +154,7 @@ class Sse(threading.Thread):
                 except TimeoutError:
                     continue
                 if not chunk:
+                    self.error = "" if self.stop else "stream closed early"
                     break
                 self.raw += chunk
             sk.close()
@@ -169,10 +170,7 @@ class Sse(threading.Thread):
             nl = rest.find(b"\r\n", pos)
             if nl < 0:
                 break
-            try:
-                n = int(rest[pos:nl].split(b";")[0], 16)
-            except ValueError:
-                break
+            n = int(rest[pos:nl].split(b";")[0], 16)  # a bad header raises
             if n == 0:
                 break
             out += rest[nl + 2 : nl + 2 + n]
@@ -482,9 +480,6 @@ def main() -> int:
     time.sleep(8)
     s2.stop = True
     s2.join(5)
-    if s2.error:
-        print(f"SSE listing failed: {s2.error}")
-        return 1
     listing = sorted(
         {
             json.loads(d).get("id", "?")
@@ -492,6 +487,9 @@ def main() -> int:
             if ev == "state" and d.startswith("{") and '"domain"' in d
         }
     )
+    if s2.error or not listing:
+        print(f"SSE listing failed: {s2.error or 'empty'}")
+        return 1
     R.write({"step": "events listing", "count": len(listing), "ids": listing})
     print(f"done fail={R.fail} listing={len(listing)}")
     return 0

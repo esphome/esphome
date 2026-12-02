@@ -7,7 +7,7 @@ N=${1:?name}; Y=${2:?yaml}; P=${3:?port}; shift 3
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}
 cd "$D" || exit 1
 TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$P" || exit 1
-$PY "$S/serial_capture.py" "$P" 30 "cap-$N-boot.txt" > /dev/null 2>&1
+$PY "$S/serial_capture.py" "$P" 30 "cap-$N-boot.txt" > /dev/null 2>&1 || echo "no boot capture: ignore the crash count"
 IP=$(grep -a -o 'IP Address: [0-9.]*' "cap-$N-boot.txt" | grep -v 0.0.0.0 | tail -1 | awk '{print $3}')
 [ -n "$IP" ] || IP=$("$S/resolve.sh" "$N" 10) || exit 1
 echo "$N at $IP, crash lines: $(grep -a -c -E 'Rebooting|Exception|abort|Guru|rst cause' "cap-$N-boot.txt")"
