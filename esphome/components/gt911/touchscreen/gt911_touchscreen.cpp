@@ -23,11 +23,13 @@ static const size_t MAX_BUTTONS = 4;  // max number of buttons scanned
     return;
 
 // Reset sequence (Goodix GT911 datasheet): INT held low while RST is released selects address 0x5D, then
-// T3 + T4 pass before INT is handed back to the chip as its interrupt output
+// T3 + T4 pass before INT is handed back to the chip as its interrupt output, and the chip needs 50 ms more
+// before it is addressed (GT911 Programming Guide 4.3)
 static constexpr uint32_t RESET_LOW_MS = 10;
 static constexpr uint32_t RESET_SETTLE_MS = 5 + 50 + 1;
 static constexpr uint32_t RESET_LOW_SLOW_MS = 200;
 static constexpr uint32_t RESET_SETTLE_SLOW_MS = 300;
+static constexpr uint32_t INTERRUPT_RELEASE_WAIT_MS = 50;
 static constexpr uint8_t MAX_SETUP_ATTEMPTS = 3;
 
 void GT911Touchscreen::setup() {
@@ -42,6 +44,9 @@ void GT911Touchscreen::setup() {
     this->start_reset_();
     return;
   }
+  // Expander pins must leave output mode too, or the chip cannot drive its interrupt line
+  if (this->interrupt_pin_ != nullptr)
+    this->interrupt_pin_->pin_mode(gpio::FLAG_INPUT);
   this->setup_internal_();
 }
 
@@ -54,16 +59,15 @@ void GT911Touchscreen::start_reset_() {
   this->reset_pin_->digital_write(false);
   this->set_timeout(slow ? RESET_LOW_SLOW_MS : RESET_LOW_MS, [this] {
     this->reset_pin_->digital_write(true);
-    this->set_timeout(this->attempt_ != 0 ? RESET_SETTLE_SLOW_MS : RESET_SETTLE_MS,
-                      [this] { this->setup_internal_(); });
+    this->set_timeout(this->attempt_ != 0 ? RESET_SETTLE_SLOW_MS : RESET_SETTLE_MS, [this] {
+      if (this->interrupt_pin_ != nullptr)
+        this->interrupt_pin_->pin_mode(gpio::FLAG_INPUT);
+      this->set_timeout(INTERRUPT_RELEASE_WAIT_MS, [this] { this->setup_internal_(); });
+    });
   });
 }
 
 void GT911Touchscreen::setup_internal_() {
-  // Expander pins must leave output mode too, or the chip cannot drive its interrupt line
-  if (this->interrupt_pin_ != nullptr)
-    this->interrupt_pin_->pin_mode(gpio::FLAG_INPUT);
-
   uint8_t data[5]{};
   i2c::ErrorCode err = this->write(GET_CONFIG, sizeof(GET_CONFIG));
   if (err != i2c::ERROR_OK) {
