@@ -198,7 +198,7 @@ button:
       - voice_assistant.start:
       - lambda: |-
           if (vacut::cut_api_send() == 0)
-            ESP_LOGE("vat", "CUT found no API socket");
+            ESP_LOGE("vat", "CUT shut down no API socket");
   - platform: template
     name: va_counts
     on_press:

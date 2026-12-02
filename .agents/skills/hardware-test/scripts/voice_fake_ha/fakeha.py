@@ -20,8 +20,9 @@ CASE:
   contdiscmic start_continuous, drop the connection 0.5 s after STT_START, reconnect
 RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap between a stop and the next start.
 Prints a wall clock timeline; device timings come from the serial capture. Exits 1 on an unknown case, a repeat
-without a start request (except cut) or a pipeline script that raised (not counted in cut, where the device closes
-the connection under it).
+without a start request (except cut), a cont or chain run short of its starts, a cut that left the connection up or
+let a start request through, or a pipeline script that raised or was still running at the end (neither counted in
+cut, where the device closes the connection under it).
 """
 
 import asyncio
@@ -242,7 +243,7 @@ async def counts():
 
 async def main():
     await connect()
-    no_start = short = 0
+    no_start = short = cutfail = 0
     for rep in range(REPEAT):
         C.tag = f"{CASE}{rep}"
         C.script = CASE
@@ -262,7 +263,8 @@ async def main():
             mark(f"=== {CASE} rep {rep}: PRESS va_start")
             C.cli.button_command(C.keys["va_start"])
             await asyncio.sleep(
-                25 if CASE in ("stopstream", "stopend", "stophdr") else 10
+                (25 if CASE in ("stopstream", "stopend", "stophdr") else 10)
+                + RUN_END_DELAY
             )
         elif CASE in ("disc", "contdisc", "contdiscmic"):
             btn = "va_start" if CASE == "disc" else "va_start_cont"
@@ -279,6 +281,7 @@ async def main():
             C.cli.button_command(C.keys["va_start"])
             await asyncio.sleep(15 + 3 * RUN_END_DELAY)
             mark(f"chain: {C.run_n - n0} start requests (3 expected)")
+            short += C.run_n - n0 != 3
             C.cli.number_command(C.keys["idle_restarts"], 0)
         elif CASE == "cont":
             C.script = "nevermind"
@@ -309,9 +312,11 @@ async def main():
                 await asyncio.wait_for(C.lost.wait(), 10)
             except TimeoutError:
                 mark("connection still up 10 s after the cut")
+                cutfail += 1
                 await C.cli.disconnect()
             await asyncio.sleep(4)
             mark(f"cut: {C.run_n - n0} start requests reached this client")
+            cutfail += C.run_n != n0
             C.hold_eof = False
             await connect(subscribe=False)
             await counts()
@@ -342,7 +347,7 @@ async def main():
     if running := sum(not t.done() for t in C.pipeline_tasks):
         mark(f"PIPELINE TASK STILL RUNNING x{running}")
     await C.cli.disconnect()
-    if no_start or short or (failed and CASE != "cut"):
+    if no_start or short or cutfail or ((failed or running) and CASE != "cut"):
         sys.exit(1)
 
 

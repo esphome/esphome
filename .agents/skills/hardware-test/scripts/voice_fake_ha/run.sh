@@ -5,6 +5,8 @@
 # env: TREE (checkout), PORT (serial port), API_KEY (the build's api_key_va), PY (default $TREE/venv/bin/python),
 #      NOFLASH=1 skips the upload, CAPSUF (capture file suffix), TTS_HOST (address the BOX reaches this computer on),
 #      RESTART_DELAY, RUN_END_DELAY, CHAIN_SCRIPT (passed to fakeha.py)
+# The TTS server (ttssrv.py on 8766) is started once and reused by later runs; after changing ttssrv.py or the
+# tone, stop it with: pkill -f "ttssrv.py 8766"
 D=$(cd "$(dirname "$0")" && pwd); N=${1:?name}; shift; S=$D/..
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; P=${PORT:?set PORT}; : "${API_KEY:?set API_KEY}"
 cd "$D" || exit 1

@@ -2,6 +2,7 @@
 // Test-only fault injection: shut down the send side of every accepted API socket (local port 6053),
 // so the next API write fails with ENOTCONN while the connection is still registered.
 #include <lwip/sockets.h>
+#include <cerrno>
 #include "esphome/core/log.h"
 
 namespace vacut {
@@ -20,8 +21,11 @@ inline int cut_api_send() {
     l = sizeof(peer);
     if (lwip_getpeername(fd, (struct sockaddr *) &peer, &l) != 0)
       continue;
-    int r = lwip_shutdown(fd, SHUT_WR);
-    ESP_LOGI("vat", "CUT fd=%d shutdown=%d t=%u", fd, r, (unsigned) esphome::millis());
+    if (lwip_shutdown(fd, SHUT_WR) != 0) {
+      ESP_LOGE("vat", "CUT fd=%d shutdown failed errno=%d", fd, errno);
+      continue;
+    }
+    ESP_LOGI("vat", "CUT fd=%d t=%u", fd, (unsigned) esphome::millis());
     n++;
   }
   return n;
