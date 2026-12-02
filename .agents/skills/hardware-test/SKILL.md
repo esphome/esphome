@@ -197,7 +197,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `bt_proxy_ab/` (proxy A/B packages with a heap logger, scenario driver, suite, flash chain and crossed runner,
   on-device self test, burst client and drop counters, reports)
 - `canopen/` (CANopen SDO client suite header, client, server with slow objects and MCP2515 node configs, action paths
-  package, bus check, two-board capture with a reset hold)
+  package, bus check, two-board capture with a reset hold; `od_handlers/` OD handler and profile API test components,
+  two-node configs and a driver that holds node B on each `PHASE hold-b`)
 - `cc1101_long/` (long packet and lambda length driver for two CC1101 radios, begin_tx in packet mode, async serial OOK
   package and driver)
 - `cc1101_sleep/` (register and PATABLE snapshot header, sleep and setter checks)
