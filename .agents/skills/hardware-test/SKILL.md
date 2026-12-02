@@ -180,6 +180,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   scenario driver and suite, device-side timing and side effect summaries)
 - `ble_event_inject/` (GAP and GATTC event injector header and proxy package)
 - `ble_notify/` (ble_client on_notify server and client)
+- `ble_relaxed_conn/` (nRF52840 dongle peripheral that refuses connections on command for a real 0x3e, proxy driver
+  for the two-strike fallback, attempt analyzer, HCI trace header and 2M PHY step driver)
 - `ble_scan_complete/` (Bluedroid scan timer instrumentation and Home Assistant stand-in)
 - `ble_scan_soft_ap/` (AP with bluetooth_proxy, portal client, runner)
 - `ble_server_security/` (secure GATT server and pairing client configs, driver, summary and runner)

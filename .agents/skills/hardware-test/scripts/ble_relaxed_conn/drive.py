@@ -1,0 +1,320 @@
+"""Driver for the bluetooth_proxy 0x3e fallback: aioesphomeapi against the proxy plus the blref dongle's command port.
+
+drive.py HOST OUT STEP [args]
+  normal NAME N        N cold connect/discover/disconnect cycles (V3 without cache, cache cleared each time)
+  fallback             dongle refuse -> connect, accept -> connect, refuse twice -> MEDIUM, accept -> FAST again
+  table                identities 1..5 refused in turn, then each accepted; then remove/add order check
+  drop                 refuse, accept with a drop during discovery, accept; then a client close during discovery
+  third N A,B,C        two held (cached) links plus a third cold connect, rotating over the three named peers
+Peers are found by their advertised name (the dongle is blref-<identity>). Env API_KEY, DONGLE_CMD (the dongle's
+command port), FB_START (first fallback phase), DROPMS. JSON lines to OUT, the device log (DEBUG) to OUT.log.
+"""
+
+import asyncio
+import json
+import os
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from aioesphomeapi import LogLevel  # noqa: E402
+from apiconn import connect, log_text  # noqa: E402
+import serial  # noqa: E402
+
+BUDGET = float(os.environ.get("BUDGET", "60"))
+# device log lines kept with each attempt
+MARK_KEYS = (
+    "IVLOG",
+    "reason=",
+    "elaxed",
+    "Remote closed",
+    "status=",
+    "conn params",
+    "discovery complete",
+)
+
+
+def adv_name(data: bytes) -> str | None:
+    i, short = 0, None
+    while i < len(data):
+        ln = data[i]
+        if ln == 0 or i + 1 + ln > len(data):
+            break
+        t = data[i + 1]
+        if t == 0x09:
+            return data[i + 2 : i + 1 + ln].decode(errors="replace")
+        if t == 0x08:
+            short = data[i + 2 : i + 1 + ln].decode(errors="replace")
+        i += 1 + ln
+    return short
+
+
+class Drv:
+    def __init__(self, cli, out: str) -> None:
+        self.cli = cli
+        self.out = pathlib.Path(out).open("a", encoding="utf-8")  # noqa: SIM115
+        self.log = pathlib.Path(out + ".log").open("a", encoding="utf-8")  # noqa: SIM115
+        self.peers: dict[str, tuple[int, int, float]] = {}
+        self.marks: list[str] = []
+        self.conns: dict[int, dict] = {}
+        self.hold = False
+        port = os.environ.get("DONGLE_CMD")
+        self.dongle = serial.Serial(port, 115200, timeout=0.2) if port else None
+
+    def rec(self, **kw) -> None:
+        kw["ts"] = round(time.time(), 3)
+        self.out.write(json.dumps(kw) + "\n")
+        self.out.flush()
+        print(json.dumps(kw), flush=True)
+
+    def cmd(self, *cmds: str) -> None:
+        for c in cmds:
+            self.dongle.write((c + "\n").encode())
+            self.log.write(f"{time.time():.3f} DONGLE {c}\n")
+        self.dongle.flush()
+
+    def on_log(self, msg) -> None:
+        t = log_text(msg)
+        self.log.write(f"{time.time():.3f} {t}\n")
+        self.log.flush()
+        self.marks.append(t)
+
+    async def start(self) -> None:
+        info = await self.cli.device_info()
+        self.flags = info.bluetooth_proxy_feature_flags_compat(self.cli.api_version)
+        self.cli.subscribe_logs(self.on_log, log_level=LogLevel.LOG_LEVEL_DEBUG)
+
+        def on_adv(m) -> None:
+            for a in m.advertisements:
+                n = adv_name(bytes(a.data))
+                if n:
+                    self.peers[n] = (a.address, a.address_type, time.monotonic())
+
+        self.unsub = self.cli.subscribe_bluetooth_le_raw_advertisements(on_adv)
+
+    async def wait_adv(
+        self, name: str, fresh: float = 3.0, timeout: float = 60
+    ) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            p = self.peers.get(name)
+            if p and time.monotonic() - p[2] < fresh:
+                return True
+            await asyncio.sleep(0.2)
+        return False
+
+    async def clear(self, name: str) -> None:
+        for _ in range(4):
+            try:
+                r = await self.cli.bluetooth_device_clear_cache(self.peers[name][0])
+                if r.success:
+                    return
+            except Exception as e:  # noqa: BLE001
+                print(f"clear cache error: {e}", flush=True)
+            await asyncio.sleep(2)
+
+    async def attempt(
+        self, name: str, cache: bool = False, discover: bool = True, timeout: float = 20
+    ) -> dict:
+        """One connect (+ services when not cached); disconnects at the end unless held."""
+        if not await self.wait_adv(name):
+            return {"name": name, "result": "no_advert"}
+        if not cache:
+            await self.clear(name)
+        addr, atype, _ = self.peers[name]
+        st = {"first": None, "lost": []}
+
+        def on_state(c: bool, mtu: int, err: int) -> None:
+            if st["first"] is None:
+                st["first"] = (c, mtu, err, time.monotonic())
+            elif not c:
+                st["lost"].append((err, time.monotonic()))
+
+        self.marks = []
+        t0 = time.monotonic()
+        res: dict = {"name": name}
+        try:
+            st["cancel"] = await self.cli.bluetooth_device_connect(
+                addr,
+                on_state,
+                timeout=timeout,
+                feature_flags=self.flags,
+                has_cache=cache,
+                address_type=atype,
+            )
+        except Exception as e:  # noqa: BLE001
+            res["exc"] = f"{type(e).__name__}: {e}"
+        if st["first"] is not None:
+            c, mtu, err, t1 = st["first"]
+            res.update(connected=c, err=err, t_conn=round(t1 - t0, 3))
+        else:
+            res["connected"] = False
+        if res["connected"] and discover and not cache:
+            try:
+                svcs = await asyncio.wait_for(
+                    self.cli.bluetooth_gatt_get_services(addr),
+                    max(BUDGET - (time.monotonic() - t0), 1),
+                )
+                res["t_svc"] = round(time.monotonic() - t0, 3)
+                res["n_svc"] = len(svcs.services)
+                res["n_chr"] = sum(len(s.characteristics) for s in svcs.services)
+            except Exception as e:  # noqa: BLE001
+                res["svc_exc"] = f"{type(e).__name__}: {e}"
+                res["t_fail"] = round(time.monotonic() - t0, 3)
+        await asyncio.sleep(0.3)
+        res["lost"] = [(e, round(t - t0, 3)) for e, t in st["lost"]]
+        res["marks"] = [m for m in self.marks if any(k in m for k in MARK_KEYS)][-12:]
+        if res["connected"]:
+            self.conns[addr] = st
+            if not self.hold:
+                await self.disconnect(name)
+        elif st.get("cancel"):
+            st["cancel"]()
+        return res
+
+    async def disconnect(self, name: str) -> None:
+        addr = self.peers[name][0]
+        st = self.conns.pop(addr, None)
+        try:
+            await asyncio.wait_for(self.cli.bluetooth_device_disconnect(addr), 15)
+        except Exception as e:  # noqa: BLE001
+            print(f"disconnect {name}: {e}", flush=True)
+        if st and st.get("cancel"):
+            st["cancel"]()
+        await asyncio.sleep(1.5)
+
+
+async def main() -> None:
+    host, out, step = sys.argv[1], sys.argv[2], sys.argv[3]
+    cli = await connect(host)
+    d = Drv(cli, out)
+    await d.start()
+    await asyncio.sleep(3)
+    if step == "normal":
+        name, n = sys.argv[4], int(sys.argv[5])
+        for i in range(n):
+            d.rec(step=step, i=i, **await d.attempt(name))
+            await asyncio.sleep(3)
+    elif step == "fallback":
+        dev = "blref-1"
+        d.cmd("D0", "I1", "A")
+        await asyncio.sleep(2)
+        fb_start = int(os.environ.get("FB_START", "0"))
+        if fb_start == 0:
+            d.rec(step=step, phase="0_accept_baseline", **await d.attempt(dev))
+        for phase, mode in (
+            ("1_refuse_strike", "R"),
+            ("2_accept_clears_strike", "A"),
+            ("3_refuse_strike", "R"),
+            ("4_refuse_second", "R"),
+            ("5_accept_medium", "A"),
+            ("6_accept_medium_again", "A"),
+            ("7_refuse_at_medium", "R"),
+            ("8_accept_fast_again", "A"),
+        )[max(fb_start - 1, 0) :]:
+            d.cmd(mode)
+            await asyncio.sleep(2)
+            d.rec(step=step, phase=phase, **await d.attempt(dev, discover=mode == "A"))
+            await asyncio.sleep(2)
+    elif step == "table":
+        d.cmd("D0")
+
+        async def relax(i: int, tag: str) -> None:
+            d.cmd(f"I{i}", "R")
+            await asyncio.sleep(2)
+            for k in (1, 2):
+                d.rec(
+                    step=step,
+                    phase=f"{tag}_refuse_{i}_{k}",
+                    **await d.attempt(f"blref-{i}", discover=False),
+                )
+                await asyncio.sleep(1)
+
+        async def check(i: int, tag: str) -> None:
+            d.cmd(f"I{i}", "A")
+            await asyncio.sleep(2)
+            d.rec(step=step, phase=f"{tag}_check_{i}", **await d.attempt(f"blref-{i}"))
+
+        for i in range(1, 6):
+            await relax(i, "fill")
+        for i in range(1, 6):
+            await check(i, "fill")
+        # order after a removal: table is [2,3,4,5]; peer drops 3 during discovery, then relax 1 and 0: 2 must go
+        d.cmd("I3", "D1200", "A")
+        await asyncio.sleep(2)
+        d.rec(step=step, phase="drop_3", **await d.attempt("blref-3"))
+        d.cmd("D0")
+        await relax(1, "order")
+        await relax(0, "order")
+        for i in (2, 3, 4, 5, 1, 0):
+            await check(i, "order")
+    elif step == "drop":
+        dev = "blref-2"
+        d.cmd("I2", "D0", "R")
+        await asyncio.sleep(2)
+        for k in (1, 2):
+            d.rec(
+                step=step, phase=f"1_refuse_{k}", **await d.attempt(dev, discover=False)
+            )
+        d.cmd(f"D{os.environ.get('DROPMS', '1200')}", "A")
+        await asyncio.sleep(2)
+        d.rec(step=step, phase="2_peer_drop_in_discovery", **await d.attempt(dev))
+        d.cmd("D0")
+        await asyncio.sleep(2)
+        d.rec(step=step, phase="3_accept", **await d.attempt(dev))
+        # client close during discovery: relax again, then disconnect as soon as the connect reports
+        d.cmd("R")
+        await asyncio.sleep(2)
+        for k in (1, 2):
+            d.rec(
+                step=step, phase=f"4_refuse_{k}", **await d.attempt(dev, discover=False)
+            )
+        d.cmd("A")
+        await asyncio.sleep(2)
+        d.rec(
+            step=step,
+            phase="5_client_close_in_discovery",
+            **await d.attempt(dev, discover=False),
+        )
+        await asyncio.sleep(2)
+        d.rec(step=step, phase="6_accept", **await d.attempt(dev))
+    elif step == "third":
+        n = int(sys.argv[4])
+        bench = sys.argv[5].split(",")
+        for i in range(n):
+            third = bench[i % 3]
+            held = [b for b in bench if b != third]
+            if third in d.peers and d.peers[third][0] in d.conns:
+                await d.disconnect(third)
+                await asyncio.sleep(3)
+            for h in held:
+                a = d.peers.get(h, (0,))[0]
+                if a in d.conns and not d.conns[a]["lost"]:
+                    continue
+                d.conns.pop(a, None)
+                d.hold = True
+                for _ in range(5):
+                    r = await d.attempt(h, cache=True)
+                    if r.get("connected"):
+                        break
+                    await asyncio.sleep(3)
+                d.hold = False
+            await asyncio.sleep(2)
+            r = await d.attempt(third)
+            r["held_ok"] = [
+                d.peers[h][0] in d.conns and not d.conns[d.peers[h][0]]["lost"]
+                for h in held
+            ]
+            d.rec(step=step, i=i, third=third, **r)
+            await asyncio.sleep(3)
+        for b in bench:
+            if b in d.peers and d.peers[b][0] in d.conns:
+                await d.disconnect(b)
+    else:
+        sys.exit(f"unknown step {step}")
+    await cli.disconnect()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

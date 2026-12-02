@@ -208,3 +208,30 @@ eve=MAC` (see `peers.py`); passive scans see no scan response, so `drive.py` als
   recovery image with `hardware_uart: UART0` that calls `esp32::crash_handler_clear()` broke the loop, so the burst
   server logs on UART0. Not reproduced on purpose; a replug would tell whether the host side was stuck.
 - A board that joins only at -73 to -76 dBm may just be badly oriented; check the RSSI before blaming a build.
+
+## Two-strike MEDIUM fallback after 0x3e (#23518)
+
+`scripts/ble_relaxed_conn/`: an nRF52840 dongle runs `peripheral.yaml` (external component `components/blref`), a
+Zephyr peripheral driven over its third USB CDC port: `R` refuse, `A` accept, `I<n>` identity 0 to 5 with its own
+random static address and the name `blref-<n>`, `D<ms>` drop the link N ms after connect, `X` disconnect, `S` stop,
+`?` status; `-s large true` gives a 29 x 4 table instead of 12 x 3. Refuse mode advertises with the accept list
+filter (`BT_LE_ADV_OPT_FILTER_CONN`, one dummy entry), so the proxy sends CONNECT_IND, gets no answer and reports a
+real 0x3e. The proxy is `../ble_conn_interval/proxy.yaml` (an ESP32-C3 with `ivlog.hpp`). `drive.py HOST OUT
+normal|fallback|table|drop|third` is the aioesphomeapi driver (env `API_KEY`, `DONGLE_CMD`); `analyze.py
+CAPTURE [FROM] [TO]` gives per attempt the interval, updates, link and discovery times from a `--ms` serial capture.
+- Bluedroid retries a 0x3e by itself (`CONFIG_BT_GATTC_CONNECT_RETRY_COUNT` 10 from esp32_ble): one ESPHome-level
+  0x3e is about 11 `hcif disc complete ... rsn 0x3e` lines in about 2 s. Single HCI 0x3e before a good link are
+  common with the dongle at 7.5 ms and never reach ESPHome.
+- Zephyr's `CONFIG_BT_AUTO_PHY_UPDATE` (default y) makes the dongle switch the link to 2M. After that link closes,
+  an ESP32-C3 proxy on ESP-IDF 6.1.1 with BLE 5.0 features answers every later `LE Extended Create Connection`
+  (0x2043) with `Cmd Disallowed` (`DISCONNECT_EVT reason=0x100`, open status 133) for every peer until reboot, on dev
+  too. `blref` turns it off (`BLREF_PHY=1` in the environment at build time turns it back on to reproduce).
+- Root cause, found with the `phytrace.hpp` HCI trace in `phy-c3.yaml`: it happens only with
+  `CONFIG_BT_BLE_50_FEATURES_SUPPORTED: y` (with 4.2). Bluedroid's `BTM_ExtBleCallbackTrigger` latches
+  `btm_ble_inter_set(true)` on any BLE 5 GAP event whose first byte is 0 (PHY update complete, `read_phy` and
+  `set_preferred_phy` completion, and on the C6 the CSA event of link handle 0x0000). From then on
+  `l2cble_init_direct_conn` sends 0x2043 instead of 0x200D, and the controller (in legacy mode) refuses it. Neither
+  Bluedroid nor controller disable and enable, nor `ble.disable` and `ble.enable`, clears it; `btm_ble_inter_set(false)`
+  from a lambda (the `inter_reset` action) does on the C3 and S3. The dev default (4.2 only) is immune. Drive it with
+  `phy.py HOST OUT STEP...`: `c:NAME` connect and discover, `h:NAME` hold, `d:NAME` disconnect, `k:CMD` dongle
+  command, `s:ACTION[:k=v]` API action, `w:SECS` wait, `a:SECS` advert counts.
