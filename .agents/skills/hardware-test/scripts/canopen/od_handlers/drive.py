@@ -33,12 +33,10 @@ def main() -> None:
     holds: list[float] = []
     done: list[bool] = []
     failed: list[str] = []
-    off = None
-    if args.off:
-        off = serial_capture.open_port(
-            argparse.Namespace(baud=115200, released=True, reset=False), args.off
-        )
-        off.rts = True
+    off = sa = sb = None
+    n_held = 0
+    stop = threading.Event()
+    threads: list[threading.Thread] = []
     with (
         pathlib.Path(args.out + "-a.txt").open("wb") as fa,
         pathlib.Path(args.out + "-b.txt").open("wb") as fb,
@@ -52,7 +50,7 @@ def main() -> None:
         def reader(s, f, watch: bool) -> None:
             buf = b""
             try:
-                while time.time() < end:
+                while time.time() < end and not stop.is_set():
                     *lines, buf = (buf + s.read(4096)).split(b"\n")
                     for raw in lines:
                         serial_capture.write_line(f, b"", raw.rstrip(b"\r"), True)
@@ -67,36 +65,48 @@ def main() -> None:
                 if buf:
                     serial_capture.write_line(f, b"[partial]", buf, True)
 
-        event("reset B")
-        sb = serial_capture.open_port(port_args, args.port_b)
-        threads = [threading.Thread(target=reader, args=(sb, fb, False))]
-        threads[0].start()
-        time.sleep(2.0)
-        event("reset A")
-        sa = serial_capture.open_port(port_args, args.port_a)
-        threads.append(threading.Thread(target=reader, args=(sa, fa, True)))
-        threads[1].start()
-        n_held = 0
-        while time.time() < end - HOLD_AFTER - HOLD_FOR:
-            if not holds:
-                time.sleep(0.05)
-                continue
-            holds.pop(0)
-            time.sleep(HOLD_AFTER)
-            event("hold B in reset (EN low)")
-            sb.dtr = False
-            sb.rts = True
-            time.sleep(HOLD_FOR)
-            sb.rts = False
-            event("release B")
-            n_held += 1
-        for t in threads:
-            t.join()
-        sa.close()
-        sb.close()
-        if off is not None:
-            off.rts = False
-            off.close()
+        # Release the resets and close the ports on every exit, an error or Ctrl-C included
+        try:
+            if args.off:
+                off = serial_capture.open_port(
+                    argparse.Namespace(baud=115200, released=True, reset=False),
+                    args.off,
+                )
+                off.rts = True
+            event("reset B")
+            sb = serial_capture.open_port(port_args, args.port_b)
+            threads.append(threading.Thread(target=reader, args=(sb, fb, False)))
+            threads[0].start()
+            time.sleep(2.0)
+            event("reset A")
+            sa = serial_capture.open_port(port_args, args.port_a)
+            threads.append(threading.Thread(target=reader, args=(sa, fa, True)))
+            threads[1].start()
+            while time.time() < end - HOLD_AFTER - HOLD_FOR:
+                if not holds:
+                    time.sleep(0.05)
+                    continue
+                holds.pop(0)
+                time.sleep(HOLD_AFTER)
+                event("hold B in reset (EN low)")
+                sb.dtr = False
+                sb.rts = True
+                time.sleep(HOLD_FOR)
+                sb.rts = False
+                event("release B")
+                n_held += 1
+            for t in threads:
+                t.join()
+        finally:
+            stop.set()
+            for t in threads:
+                t.join()
+            for p in (sb, off):
+                if p is not None:
+                    p.rts = False
+            for p in (sa, sb, off):
+                if p is not None:
+                    p.close()
         event(
             f"done, B held {n_held} times, PHASE done {'seen' if done else 'missing'}"
         )
