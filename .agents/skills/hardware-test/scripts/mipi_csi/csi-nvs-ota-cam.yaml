@@ -13,6 +13,7 @@ mipi_csi:
   resolution: 1280x960
   vertical_flip: true
   sccb_frequency: 400kHz
+  idle_framerate: 0 fps  # idle frames would count as stream frames in nvsdrv.py
   on_stream_start:
     - logger.log: {format: "TRIG stream_start", level: INFO}
   on_stream_stop:

@@ -129,7 +129,8 @@ async def main() -> None:
     )
     task.cancel()
     await c.disconnect()
-    if drops or stalls or bad_writes:
+    # no burst confirmed by its log line means the button or the log stream did nothing
+    if drops or stalls or bad_writes or not ok or unconfirmed == ok:
         sys.exit(1)
 
 

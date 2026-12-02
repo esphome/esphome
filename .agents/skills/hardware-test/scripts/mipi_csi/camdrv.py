@@ -2,8 +2,8 @@
 
 single: request N single images, one at a time, save each JPEG.
 stream: keep a stream open (re-request every renew_s), count frames, log heap sensors and TRIG lines,
-save every 100th frame; after the run, stop renewing and wait 8 s for stream_stop. Exits 1 when no frame arrived
-or the stream stalled for more than 10 s.
+save every 100th frame; after the run, stop renewing and wait 8 s for stream_stop. Exits 1 when no frame arrived,
+the stream stalled for more than 10 s, frames still arrived 6 to 8 s after the stop, or a frame lacks JPEG markers.
 """
 
 import asyncio
@@ -25,10 +25,12 @@ async def main() -> None:
     frames: list[tuple[float, int]] = []
     newest: list[bytes] = []
     got = asyncio.Event()
+    bad = [0]  # frames without the JPEG start and end markers
     t0 = time.monotonic()
 
     def on_state(s) -> None:
         if isinstance(s, CameraState) and s.key == cam.key:
+            bad[0] += s.data[:2] != b"\xff\xd8" or s.data[-2:] != b"\xff\xd9"
             frames.append((time.monotonic() - t0, len(s.data)))
             if len(frames) == 1:
                 print(f"{frames[0][0]:7.1f} FIRST frame", flush=True)
@@ -103,12 +105,22 @@ async def main() -> None:
             flush=True,
         )
         print("waiting for stream stop (no renew)", flush=True)
-        await asyncio.sleep(8)
+        await asyncio.sleep(6)
+        n6 = len(frames)
+        await asyncio.sleep(2)
         print(f"after stop: frames={len(frames)} (was {n})", flush=True)
-        if n == 0 or max(gaps) > 10:
+        if n == 0 or max(gaps) > 10 or len(frames) > n6:
             await c.disconnect()
-            sys.exit("no frames" if n == 0 else "stream stalled")
+            sys.exit(
+                "no frames"
+                if n == 0
+                else "stream stalled"
+                if max(gaps) > 10
+                else "stream did not stop"
+            )
     await c.disconnect()
+    if bad[0]:
+        sys.exit(f"{bad[0]} frames without JPEG start and end markers")
 
 
 asyncio.run(main())

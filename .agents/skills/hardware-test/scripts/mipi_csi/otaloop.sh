@@ -35,5 +35,5 @@ for k in $(seq $((CNT + 1))); do  # the extra pass checks the API and camera aft
   [ $((R1 - R0)) -gt 0 ] && grep -a "rst:" "$LOG" | tail -$((R1 - R0)) | sed 's/^/   /'
 done
 # the OTA reboot itself is a SW_CPU_RESET; a crash or watchdog reset anywhere in the run fails it
-tail -c +$((L0 + 1)) "$LOG" | grep -a -q -E "Guru|WDT" && FAIL=1
+tail -c +$((L0 + 1)) "$LOG" | grep -a -q -E "Guru|WDT|abort\(\)|assert failed|stack overflow|Brownout" && FAIL=1
 exit $FAIL

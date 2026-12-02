@@ -241,12 +241,16 @@ async def main():
         elif k == "save":
             await stream_expired()
             save_next[0] = v
+            n0 = len(frames)
             cli.request_single_image()
             t = time.monotonic()
             while save_next[0] and time.monotonic() - t < 10:
                 await asyncio.sleep(0.05)
-            if save_next[0]:
-                print(f"SAVE {v} FAILED: no frame in 10 s", flush=True)
+            f = frames[-1] if len(frames) > n0 else None
+            if save_next[0] or not f[2] or not f[3] or want[0] not in (None, f[2]):
+                print(
+                    f"SAVE {v} FAILED: no frame in 10 s or a bad one: {f}", flush=True
+                )
                 save_next[0] = None
                 fails += 1
         elif k in ("fscycle", "fssingle"):
@@ -266,7 +270,7 @@ async def main():
                         while len(frames) == n0 and time.monotonic() - t_set < 12:
                             await asyncio.sleep(0.02)
                         f = frames[n0] if len(frames) > n0 else None
-                        fails += f is None or f[2] != W[ix]
+                        fails += f is None or f[2] != W[ix] or not f[3]
                         r = {
                             "label": k,
                             "round": rnd,
