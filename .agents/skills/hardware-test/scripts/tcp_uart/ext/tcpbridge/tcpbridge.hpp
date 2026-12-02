@@ -216,7 +216,10 @@ class TcpBridge : public Component {
       while ((avail = this->dev_->available()) > 0) {
         size_t n = std::min<size_t>(avail, sizeof(buf));
         n = std::min<size_t>(n, this->expect_ - this->got_);
-        this->dev_->read_array(buf, n);
+        if (!this->dev_->read_array(buf, n)) {
+          this->rbad_++;
+          break;
+        }
         // The asker's session ended (it closed): its late reply must not reach the next client.
         if (turn_() != this->rq_turn_) {
           this->stale_ += n;

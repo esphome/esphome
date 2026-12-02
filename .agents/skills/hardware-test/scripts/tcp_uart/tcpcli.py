@@ -163,8 +163,10 @@ def summary(clis: list[Cli], label: str) -> dict:
 
 def reset(a: argparse.Namespace) -> None:
     c = Cli(a.host, a.port, 99)
-    c.request(2, kind="C")
+    r = c.request(2, kind="C")
     c.close()
+    if r != 2:
+        sys.exit(f"reset not acknowledged ({r})")
     time.sleep(0.3)
 
 
