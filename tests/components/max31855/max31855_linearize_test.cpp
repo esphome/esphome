@@ -1,4 +1,5 @@
 #include <cmath>
+#include <initializer_list>
 
 #include "gtest/gtest.h"
 #include "esphome/components/max31855/max31855_linearize.h"
@@ -65,9 +66,32 @@ TEST(MAX31855Linearize, BranchBoundaries) {
   EXPECT_NEAR(k_type_linearize(25.0f, 25.0f), 25.0f, 0.05f);
 }
 
+// The polynomial voltages at -200 and 1372 °C fall just outside the 1 uV
+// rounded range ends, and the chip rounds to 0.25 °C steps, so readings at the
+// ends must still be corrected (clamped to the end), not dropped.
+TEST(MAX31855Linearize, RangeEndsWithRounding) {
+  EXPECT_NEAR(k_type_celsius(k_type_mv(-200.0f)), -200.0f, 0.1f);
+  EXPECT_NEAR(k_type_celsius(k_type_mv(1372.0f)), 1372.0f, 0.1f);
+  // Example from review: probe -199.9 °C, cold junction 25 °C, chip reads -142.00 °C.
+  EXPECT_NEAR(k_type_linearize(-142.0f, 25.0f), -200.0f, 0.5f);
+  for (float t_cj : {0.0f, 25.0f, 40.0f}) {
+    const float e_cj = k_type_mv(t_cj);
+    for (float t : {-200.0f, -199.9f, -199.8f, -199.75f, 1371.8f, 1371.9f, 1372.0f}) {
+      // The chip's reading, rounded to its 0.25 °C steps.
+      const float t_chip = std::round(chip_reading(k_type_mv(t), t_cj, e_cj) * 4.0f) / 4.0f;
+      const float t_lin = k_type_linearize(t_chip, t_cj);
+      ASSERT_FALSE(std::isnan(t_lin)) << "T=" << t << " cj=" << t_cj;
+      // One chip step is about 0.6 °C at -200 °C, where the curve is flattest.
+      EXPECT_NEAR(t_lin, t, 0.7f) << "T=" << t << " cj=" << t_cj;
+    }
+  }
+}
+
 TEST(MAX31855Linearize, OutsideNistRangeIsNan) {
   EXPECT_FALSE(std::isnan(k_type_celsius(K_TYPE_MV_MIN)));
   EXPECT_FALSE(std::isnan(k_type_celsius(K_TYPE_MV_MAX)));
+  EXPECT_TRUE(std::isnan(k_type_celsius(K_TYPE_MV_MIN - 2.0f * K_TYPE_MV_TOLERANCE)));
+  EXPECT_TRUE(std::isnan(k_type_celsius(K_TYPE_MV_MAX + 2.0f * K_TYPE_MV_TOLERANCE)));
   EXPECT_TRUE(std::isnan(k_type_celsius(-6.0f)));
   EXPECT_TRUE(std::isnan(k_type_celsius(55.0f)));
   EXPECT_TRUE(std::isnan(k_type_celsius(NAN)));

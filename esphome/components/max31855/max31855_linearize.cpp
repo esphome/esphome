@@ -63,8 +63,13 @@ float k_type_mv(float t) {
 }
 
 float k_type_celsius(float mv) {
-  if (std::isnan(mv) || mv < K_TYPE_MV_MIN || mv > K_TYPE_MV_MAX)
+  if (std::isnan(mv) || mv < K_TYPE_MV_MIN - K_TYPE_MV_TOLERANCE || mv > K_TYPE_MV_MAX + K_TYPE_MV_TOLERANCE)
     return NAN;
+  // Readings at the very ends land just outside after rounding: clamp them.
+  if (mv < K_TYPE_MV_MIN)
+    mv = K_TYPE_MV_MIN;
+  if (mv > K_TYPE_MV_MAX)
+    mv = K_TYPE_MV_MAX;
   if (mv < 0.0f)
     return poly(K_T_NEG, mv);
   if (mv < 20.644f)
