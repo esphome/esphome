@@ -11,6 +11,7 @@ import esphome.config_validation as cv
 from esphome.const import CONF_TIMEOUT
 from esphome.core import CORE, ID
 from esphome.core.config import CONF_LOOP_INTERVAL, get_loop_interval
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -274,6 +275,20 @@ def final_validate_idle_timeout(config: ConfigType) -> ConfigType:
     return config
 
 
+def _has_fast_select(impl: str) -> bool:
+    # ESP32 and LibreTiny both have LwIP >= 2.1.3 with lwip_socket_dbg_get_socket()
+    # and FreeRTOS task notifications, so fast select bypasses lwip_select().
+    # lwip_tcp does not provide select() support.
+    return (CORE.is_esp32 or CORE.is_libretiny) and impl != IMPLEMENTATION_LWIP_TCP
+
+
+def fast_select_enabled() -> bool:
+    """Whether the build has the lwip_fast_select helpers; for final validation."""
+    if (socket_config := fv.full_config.get().get(DOMAIN)) is None:
+        return False
+    return _has_fast_select(socket_config[CONF_IMPLEMENTATION])
+
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.SplitDefault(
@@ -315,10 +330,7 @@ async def to_code(config: ConfigType) -> None:
             zephyr_add_prj_conf(
                 "NET_SOCKETS_POLL_MAX", zephyr_poll_max(get_socket_counts())
             )
-    # ESP32 and LibreTiny both have LwIP >= 2.1.3 with lwip_socket_dbg_get_socket()
-    # and FreeRTOS task notifications — enable fast select to bypass lwip_select().
-    # Only when not using lwip_tcp, which does not provide select() support.
-    if (CORE.is_esp32 or CORE.is_libretiny) and impl != IMPLEMENTATION_LWIP_TCP:
+    if _has_fast_select(impl):
         cg.add_build_flag("-DUSE_LWIP_FAST_SELECT")
 
 
