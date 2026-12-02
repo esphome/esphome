@@ -91,6 +91,8 @@ async def main() -> None:
                 flush=True,
             )
             task.cancel()
+            with contextlib.suppress(Exception):
+                await c.disconnect()
             if drops >= max_lost:
                 break
             await asyncio.sleep(3)

@@ -5,7 +5,7 @@
 D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 N=${1:?name}; Y=${2:?yaml}; LOG=${3:?serial log}; CNT=${4:-5}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; FAIL=0
-for k in $(seq "$CNT"); do
+for k in $(seq $((CNT + 1))); do  # the extra pass checks the API and camera after the last OTA
   IP=$(grep -a "IP Address" "$LOG" | tail -1 | awk '{print $NF}')
   [ -n "$IP" ] || { echo "no IP address in $LOG"; exit 1; }
   UP=0
@@ -20,6 +20,7 @@ for k in $(seq "$CNT"); do
   for _ in $(seq 30); do grep -a -q "FIRST frame" "$D/ota-$N-$k-cam.txt" && break; sleep 1; done
   grep -a -q "FIRST frame" "$D/ota-$N-$k-cam.txt" ||
     { echo "OTA $k: no camera frame before the upload"; kill $CP; exit 1; }
+  [ "$k" -gt "$CNT" ] && { kill $CP; break; }
   R0=$(grep -a -c "rst:" "$LOG"); S0=$(wc -c < "$LOG")
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$IP" > "$D/ota-$N-$k.log" 2>&1
   rc=$?; [ $rc = 0 ] || FAIL=1
