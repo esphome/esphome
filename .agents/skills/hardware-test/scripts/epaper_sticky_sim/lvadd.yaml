@@ -1,5 +1,6 @@
 # Package on top of common.yaml (add it under packages:). The runner stays idle and LVGL drives the updates;
-# with update_when_display_idle LVGL must never draw while the panel is busy (draws_while_busy stays 0).
+# with update_when_display_idle LVGL must never draw while the driver or the simulated chip is busy
+# (draws_while_busy stays 0).
 esphome:
   on_boot:
     - priority: 1000
@@ -25,8 +26,12 @@ lvgl:
   on_draw_start:
     - lambda: |-
         id(draws)++;
-        if (id(disp).is_updating() || !id(disp).is_idle()) id(draws_busy)++;
-        ESP_LOGI("lvt", "DRAW start n=%d updating=%d comp_idle=%d", id(draws), (int) id(disp).is_updating(), (int) id(disp).is_idle());
+        // The simulated chip's own busy state too, so a driver that goes idle early is caught
+        portENTER_CRITICAL(&stsim::MUX);
+        const bool chip_busy = stsim::busy_locked(esp_timer_get_time());
+        portEXIT_CRITICAL(&stsim::MUX);
+        if (chip_busy || id(disp).is_updating() || !id(disp).is_idle()) id(draws_busy)++;
+        ESP_LOGI("lvt", "DRAW start n=%d updating=%d comp_idle=%d chip_busy=%d", id(draws), (int) id(disp).is_updating(), (int) id(disp).is_idle(), (int) chip_busy);
   on_draw_end:
     - lambda: |-
         ESP_LOGI("lvt", "DRAW end n=%d", id(draws));

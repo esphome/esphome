@@ -39,9 +39,12 @@ a violation.
   Each case runs six updates (full, partial, partial, unchanged frame, requested full, partial) and ends with a
   `CASEDONE` line with the counters. A step gives up after 130 s, past the driver's 120 s busy timeout, so a stuck
   busy case takes minutes; `fails` counts both a step that gave up and one the driver abandoned at 120 s.
+- Expected: case 1 ends with `fails 0 viol 0` on any tree. The default model in `example.yaml` only speaks
+  v1 on dev, so there case 2 is the baseline failure (busy timeouts, nonzero `fails`); it passes only with a model that
+  detects the version. Use `modes: "1"` for a clean dev run.
 - `txcmp.py RUN_A CASE_A RUN_B CASE_B` compares one case's command groups between two captures, for example a
   model that detects the version against the explicit model on dev.
 - `lvadd.yaml` adds LVGL with `update_when_display_idle: true` and counts draws that start while the display is
-  updating (must stay 0).
+  updating or the simulated chip is busy (must stay 0).
 - `epaper_spi`'s `clear()` fills white (`COLOR_ON`), so the test lambda draws with `COLOR_OFF`; otherwise every
   frame hashes the same and partial updates are skipped as "Frame unchanged".
