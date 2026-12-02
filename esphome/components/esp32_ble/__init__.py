@@ -40,7 +40,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
 )
-from esphome.core import CORE, TimePeriod
+from esphome.core import CORE, TimePeriod, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -138,9 +138,9 @@ class BTLoggers(Enum):
 ESP32_BLE_REQUIRED_LOGGERS_KEY = "esp32_ble_required_loggers"
 
 
-def _get_required_loggers() -> set[BTLoggers]:
-    """Get the set of required Bluetooth loggers from CORE.data."""
-    return CORE.data.setdefault(ESP32_BLE_REQUIRED_LOGGERS_KEY, set())
+_get_required_loggers = core_data_accessor(
+    ESP32_BLE_REQUIRED_LOGGERS_KEY, set[BTLoggers]
+)
 
 
 # Handler slot counters sizing the StaticCallbackManager storage in ble.h;
