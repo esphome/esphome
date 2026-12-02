@@ -371,10 +371,15 @@ if stall:
             back += n < last.get(eid, n)
             last[eid] = n
     summary["stalled"]["backwards"] = back
-    # after resuming, its payloads must match the healthy sessions' for every shared (entity, counter)
+    # its payloads must match the healthy sessions' for every shared (entity, counter), and on resume
+    # at least one payload sent after the stall must be among them
     hb, sm = [bytemap(bares[i]) for i in healthy], bytemap(sb)
     shared = [k for k in sm if any(k in m for m in hb)]
     summary["stalled"]["bytes_compared"] = len(shared)
+    post = bytemap([x for x in sb if x[0] >= b])
+    summary["stalled"]["compared_after_resume"] = sum(
+        any(k in m for m in hb) for k in post
+    )
     summary["stalled"]["byte_mismatch"] = sum(
         len(sm[k].union(*(m.get(k, set()) for m in hb))) > 1 for k in shared
     )
@@ -412,7 +417,7 @@ if args.stall_expect:
     closed = (
         end.startswith(("closed", "error")) and (sessions[st].t_end or 0) >= stall[1]
     )
-    resumed = end == "deadline" and summary["stalled"]["after_resume"] > 0
+    resumed = end == "deadline" and summary["stalled"]["compared_after_resume"] > 0
     bad += [] if (resumed if args.stall_expect == "resume" else closed) else [st]
 bad += [st] if summary.get("stalled", {}).get("byte_mismatch") else []
 cr = summary.get("cross", {})
