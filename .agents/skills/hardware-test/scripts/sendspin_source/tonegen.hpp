@@ -125,12 +125,16 @@ inline void stats(const char *tag) {
   const size_t mi = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
   const size_t li = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   const size_t fp = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  static int64_t last_us = 0;
+  const int64_t now = esp_timer_get_time();
   const uint32_t mb = mic_bytes.exchange(0);
+  const uint32_t mic_bps = last_us && now > last_us ? (uint32_t) (mb * 1000000LL / (now - last_us)) : 0;
+  last_us = now;
   ESP_LOGI(
       "tg",
       "STAT %s heap_int=%u min_int=%u largest=%u psram=%u loops=%u avg_loop_us=%lld max_loop_gap_us=%lld mic_bps=%u",
       tag, (unsigned) fi, (unsigned) mi, (unsigned) li, (unsigned) fp, (unsigned) loops, loops ? sum_gap_us / loops : 0,
-      max_gap_us, (unsigned) mb);
+      max_gap_us, (unsigned) mic_bps);
   loops = 0;
   sum_gap_us = 0;
   max_gap_us = 0;
