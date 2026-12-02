@@ -248,8 +248,12 @@ filter (`BT_LE_ADV_OPT_FILTER_CONN`, one dummy entry), so the proxy sends CONNEC
 real 0x3e. The proxy is `../ble_conn_interval/proxy.yaml` (an ESP32-C3 with `ivlog.hpp`). `drive.py HOST OUT
 normal|fallback|table|drop|third` is the aioesphomeapi driver (env `API_KEY`, `DONGLE_CMD`); `analyze.py
 CAPTURE [FROM] [TO]` gives per attempt the interval, updates, link and discovery times from a `--ms` serial capture.
-A `drop` result with `closed_early: false` means the client close came after discovery and did not test that path;
-`result: clear_failed` means the cache was not cleared and no cold attempt was made.
+A `drop` result with `closed_early: false` means the client close came after discovery and did not test that path
+(`null`: the close request failed); `result: clear_failed` means the cache was not cleared and no cold attempt was made.
+Reboot the proxy before a fresh `fallback` or `table` run, which expect an empty fallback table. In `table`, after the
+order phase 3 and 4 connect at FAST and 5, 1, 0 and 2 at MEDIUM; 4 relaxed and 5 FAST means removal swapped entries.
+`analyze.py` times come from the capture's host stamps, taken per read (up to 0.2 s apart), so short link times are
+coarse.
 - Bluedroid retries a 0x3e by itself (`CONFIG_BT_GATTC_CONNECT_RETRY_COUNT` 10 from esp32_ble): one ESPHome-level
   0x3e is about 11 `hcif disc complete ... rsn 0x3e` lines in about 2 s. Single HCI 0x3e before a good link are
   common with the dongle at 7.5 ms and never reach ESPHome.

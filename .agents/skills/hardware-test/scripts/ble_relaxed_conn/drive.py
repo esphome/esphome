@@ -7,7 +7,9 @@ drive.py HOST OUT STEP [args]
   drop                 refuse, accept with a drop during discovery, accept; then a client close during discovery
   third N A,B,C        two held (cached) links plus a third cold connect, rotating over the three named peers
 Peers are found by their advertised name (the dongle is blref-<identity>). Env API_KEY, DONGLE_CMD (the dongle's
-command port), FB_START (first fallback phase), DROPMS. JSON lines to OUT, the device log (DEBUG) to OUT.log.
+command port), FB_START (first fallback phase), DROPMS, BUDGET (seconds for a cold connect plus discovery). JSON lines
+to OUT, the device log (DEBUG) to OUT.log. fallback and table expect an empty fallback table: reboot the proxy before a
+fresh run (an FB_START resume keeps it).
 """
 
 import asyncio
@@ -120,7 +122,7 @@ class Drv:
         name: str,
         cache: bool = False,
         discover: bool = True,
-        timeout: float = 20,
+        timeout: float | None = None,
         close_on_open: bool = False,
     ) -> dict:
         """One connect (+ services when not cached); disconnects at the end unless held.
@@ -131,6 +133,9 @@ class Drv:
         if not cache and not await self.clear(name):
             return {"name": name, "result": "clear_failed"}
         addr, atype, _ = self.peers[name]
+        # a V3 connect without cache answers only after discovery, so it gets the whole budget
+        if timeout is None:
+            timeout = 20 if cache else BUDGET
         st = {"first": None, "lost": []}
 
         def on_state(c: bool, mtu: int, err: int) -> None:
@@ -161,6 +166,8 @@ class Drv:
                 await asyncio.wait_for(self.cli.bluetooth_device_disconnect(addr), 15)
             except Exception as e:  # noqa: BLE001
                 res["close_exc"] = f"{type(e).__name__}: {e}"
+                # unknown: the close may not have reached the proxy
+                res["closed_early"] = None
         try:
             st["cancel"] = await task
         except Exception as e:  # noqa: BLE001
@@ -267,13 +274,20 @@ async def main() -> None:
             await relax(i, "fill")
         for i in range(1, 6):
             await check(i, "fill")
-        # order after a removal: table is [2,3,4,5]; peer drops 3 during discovery, then relax 1 and 0: 2 must go
+        # order after a removal: table is [2,3,4,5]; peer drops 3 during discovery, then relax 1, 0 and 2: 2 then 4
+        # must go, leaving [5,1,0,2]; a swap removal ([2,5,4]) would evict 5 instead
         d.cmd("I3", "D1200", "A")
         await asyncio.sleep(2)
-        d.rec(step=step, phase="drop_3", **await d.attempt("blref-3"))
+        r = await d.attempt("blref-3")
+        d.rec(step=step, phase="drop_3", **r)
+        if "n_svc" in r:
+            sys.exit(
+                "drop_3 finished discovery before the drop: lower D or use the large table"
+            )
         d.cmd("D0")
         await relax(1, "order")
         await relax(0, "order")
+        await relax(2, "order")
         for i in (2, 3, 4, 5, 1, 0):
             await check(i, "order")
     elif step == "drop":
@@ -320,7 +334,8 @@ async def main() -> None:
                 a = d.peers.get(h, (0,))[0]
                 if a in d.conns and not d.conns[a]["lost"]:
                     continue
-                d.conns.pop(a, None)
+                if (old := d.conns.pop(a, None)) and old.get("cancel"):
+                    old["cancel"]()
                 d.hold = True
                 for _ in range(5):
                     r = await d.attempt(h, cache=True)

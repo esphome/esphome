@@ -5,6 +5,10 @@ medium or large GATT table."""
 import os
 
 import esphome.codegen as cg
+from esphome.components.nrf52.framework import (
+    bluetooth_west_projects,
+    include_west_project,
+)
 from esphome.components.zephyr import zephyr_add_prj_conf
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
@@ -26,6 +30,8 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+    for project in bluetooth_west_projects():
+        include_west_project(project)
     if config[CONF_LARGE]:
         cg.add_define("BLREF_LARGE")
     for k, v in (

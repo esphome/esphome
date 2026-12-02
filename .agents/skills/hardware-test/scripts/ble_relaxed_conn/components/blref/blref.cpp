@@ -123,7 +123,7 @@ void BlRef::setup() {
   int err = bt_enable(nullptr);
   if (err) {
     ESP_LOGE(TAG, "bt_enable %d", err);
-    this->mark_failed();
+    this->mark_failed(LOG_STR("bt_enable failed"));
     return;
   }
   for (int i = 1; i < CONFIG_BT_ID_MAX; i++) {
