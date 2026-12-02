@@ -18,6 +18,11 @@ for off in range(0, len(data), 512):
     for i in range(size):
         mem[addr + i] = b[32 + i]
 end = max(a for a, v in mem.items() if a >= start and v != 0xFF) + 1
+if end > max(mem):
+    # CURRENT.UF2 stops at 0xE9000, short of the app area's end: an image that reaches it may be cut off
+    sys.exit(
+        f"app data runs to the end of the UF2 coverage ({end:#x}); the backup may be truncated"
+    )
 print(
     f"blocks cover {min(mem):#x}..{max(mem) + 1:#x}; app {start:#x}..{end:#x} ({end - start} B)"
 )

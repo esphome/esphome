@@ -70,7 +70,8 @@ to the scheduler, 5 debug scheduler timer log, 6 log from another thread, 7 emer
    drops into the bootloader, flashes the reader and prints the record.
 4. Restore the board's usual image with `tools/flash.sh app.zip` and check it logs.
 
-`tools/flash.sh` finds the board by its USB serial number (`NRF_SER`; the bootloader keeps the app's), touches the
+`tools/flash.sh` finds the board by its USB serial number (`NRF_SER`; the bootloader keeps the app's) and tells the
+bootloader by its VID (`NRF_BOOT_VID`, default `239A`), touches the
 app at 1200 baud if it runs, and runs adafruit-nrfutil serial DFU (`--singlebank`) on the bootloader port, with three
 tries; it never needed a retry in about 25 runs. The tools run under `NRF_PY` (default `python3`), which needs
 pyserial, intelhex and adafruit-nrfutil; ESPHome's sdk-nrf Python environment has them. `tools/cap.py SECS OUT [--until-boot]

@@ -1,6 +1,6 @@
 """cap.py SECONDS OUT [--noopen-until S] [--until-boot]: capture the board's app port (found by NRF_SER), reopening
 as needed, and log mode changes (app, boot, absent) with timestamps. --until-boot stops at the first return to the
-bootloader after the board left it, and exits 1 when SECONDS pass without one."""
+bootloader after the app ran (its port seen, or no USB for 5 s), and exits 1 when SECONDS pass without one."""
 
 import pathlib
 import re
@@ -27,18 +27,23 @@ with pathlib.Path(sys.argv[2]).open("w", encoding="utf-8", buffering=1) as out:
         out.write(f"[{time.strftime('%H:%M:%S')} +{time.time() - t0:6.1f}] {s}\n")
 
     last_mode = None
+    absent_t = None
     left_boot = reached_boot = False
     s = None
     buf = b""
     while time.time() - t0 < secs:
         dev, mode = find()
+        now = time.time()
         if mode != last_mode:
             log(f"[cap] mode {mode} {dev}")
             last_mode = mode
-            left_boot |= mode != "boot"
+            absent_t = now if mode == "absent" else None
             if mode == "boot" and until_boot and left_boot:
                 reached_boot = True
                 break
+        # a short absence is the bootloader re-enumerating after DFU; only the app or a long absence (an app that
+        # never enumerates) means the new image ran
+        left_boot |= mode == "app" or (absent_t is not None and now - absent_t >= 5)
         if mode != "app" or time.time() - t0 < noopen:
             if s:
                 s.close()
