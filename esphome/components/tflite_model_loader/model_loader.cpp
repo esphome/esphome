@@ -206,12 +206,7 @@ bool ModelLoader::load_with_arena_(const uint8_t *model_data, size_t model_size,
   }
 
   // Cache the output element count so process_output() does not recompute it per inference.
-  if (const TfLiteTensor *output = this->output_tensor(); output != nullptr) {
-    int size = 1;
-    for (int i = 0; i < output->dims->size; i++)
-      size *= output->dims->data[i];
-    this->output_size_ = size;
-  }
+  this->output_size_ = static_cast<int>(tflite_output_processor::tensor_element_count(this->output_tensor()));
 
   // Committed last, so a failed load never leaves a stale config behind.
   this->config_ = config;

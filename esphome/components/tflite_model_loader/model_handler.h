@@ -122,9 +122,6 @@ class ModelHandler final {
   void set_tensor_arena_size(size_t size) { this->loader_.set_tensor_arena_size(size); }
 
   // CRC32 verification
-  static uint32_t calculate_crc32(const uint8_t *data, size_t length) {
-    return tflite_model_loader::calculate_crc32(data, length);
-  }
   static bool verify_model_crc(const uint8_t *model_data, size_t length, uint32_t expected_crc = 0) {
     return tflite_model_loader::verify_model_crc(model_data, length, expected_crc);
   }
