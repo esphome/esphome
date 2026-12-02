@@ -1,0 +1,24 @@
+esphome:
+  name: ${name}
+  on_boot:
+    then:
+      - lambda: |-
+          id(rtc_ds)->write_time();
+          id(rtc_p63)->write_time();
+          id(rtc_p85)->write_time();
+          id(rtc_bm)->write_time();
+logger:
+i2c:
+  sda: ${sda}
+  scl: ${scl}
+time:
+  - platform: ds1307
+    id: rtc_ds
+  - platform: pcf8563
+    id: rtc_p63
+  - platform: pcf85063
+    id: rtc_p85
+    address: 0x52
+  - platform: bm8563
+    id: rtc_bm
+    address: 0x53
