@@ -94,7 +94,7 @@ async def main() -> None:
                 f.write(newest[0])
         with pathlib.Path(f"{out}/frames.txt").open("w", encoding="utf-8") as f:
             f.writelines(f"{t:.3f} {n}\n" for t, n in frames)
-        times = [t for t, _ in frames] + [time.monotonic() - t0]
+        times = [start - t0] + [t for t, _ in frames] + [time.monotonic() - t0]
         gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
         print(
             f"RESULT frames={n} secs={el:.1f} fps={n / el:.2f} "

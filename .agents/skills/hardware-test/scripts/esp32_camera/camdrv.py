@@ -95,7 +95,7 @@ async def main():
         ok = line is not None and "returned false" not in line
         if ok and name == "psram_hog_mb":
             ok = float(v) == 0 or " held," in line
-        if ok and name in ("brightness", "contrast"):
+        if ok and name in ("quality", "brightness", "contrast"):
             got = re.search(r"now (-?\d+)", line)
             ok = got is not None and int(got.group(1)) == int(float(v))
         if not ok:
@@ -112,6 +112,7 @@ async def main():
             cli.request_image_stream()
             await asyncio.sleep(1.0)
         fr = frames[start:]
+        times = [t0] + [f[0] for f in fr] + [time.monotonic()]
         sizes = [f[1] for f in fr]
         dims = sorted({f[2] for f in fr if f[2]})
         r = {
@@ -124,6 +125,9 @@ async def main():
             "bad": sum(1 for f in fr if not f[3] or not f[2]),
             "fps": len(fr) / sec,
             "uniq": len({f[4] for f in fr}),
+            "max_gap": round(
+                max(b - a for a, b in zip(times, times[1:], strict=False)), 2
+            ),
         }
         print(json.dumps(r), flush=True)
         append(res, json.dumps(r) + "\n")
@@ -197,7 +201,7 @@ async def main():
             await asyncio.sleep(0.3)
         elif k == "stream":
             r = await stream_for(float(v.split(":")[0]), v)
-            fails += r["n"] == 0 or r["bad"] > 0
+            fails += r["n"] == 0 or r["bad"] > 0 or r["max_gap"] > 10
         elif k == "single":
             n0 = len(frames)
             t = time.monotonic()
