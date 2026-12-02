@@ -30,22 +30,21 @@ swap fails when a round never connects. An owner that never got the link also fa
 ### Home Assistant restart while a link is held (issue 18879)
 
 Start from the same rig for a restarted Home Assistant, where the old API session is still open when the new one
-subscribes. The committed rig does not have every part yet; add these first:
+subscribes. The rig already has the killed owner (case C in `cases.sh`), the frozen owner (`SIGSTOP`, cases H and
+N), a peripheral that advertises only while idle, and a subscribe-only watch (`ha.py HOST KEY observe 300`, no
+`connect`). Add these first:
 
-- `peripheral.yaml`: a value that notifies every second (it only has a static `"hello"` with `notify: true`), and
-  advertising only while idle, so the adverts show whether the link was released.
+- `peripheral.yaml`: a value that notifies every second (it only has a static `"hello"` with `notify: true`).
 - `ha.py`: an uncached role that connects and calls `bluetooth_gatt_get_services`, and a cached role that connects
   with the cache flag, skips discovery like Home Assistant with a stored GATT cache, and writes the CCCD of a known
   handle (`connect_once` passes no cache flag today).
-- `cases.sh`: a variant where the old client is killed (`SIGKILL`) and one where it stays connected and subscribed
-  (`swap` only freezes it with `SIGSTOP`).
 
-Watch the adverts for 300 s, past the old session's keepalive drop (about 141 s), in a separate run where the new
-client only subscribes and never connects: a working connection also stops the adverts, so zero adverts after a
-connect proves nothing. Expected results per variant:
+Watch the adverts for 300 s, past the old session's keepalive drop (about 141 s), with the subscribe-only observer:
+a working connection also stops the adverts, so zero adverts after a connect proves nothing. Expected results per
+variant:
 
-- Killed (`SIGKILL`): the kernel closes the socket, so this is a clean close and the control. Adverts return on every
-  build.
+- Killed (case C): the kernel closes the socket, so the proxy sees a clean close. This variant is the control, and
+  adverts return on every build.
 - Frozen (`SIGSTOP`) and still connected: before #22077 (2026.8.1) the link is held for good, with no adverts for
   300 s; the keepalive drop of the frozen session does not release it. An uncached request logs `Connection request
   ignored, state: ESTABLISHED`, gets a connected reply and then a services timeout; a cached request adopts the link
