@@ -34,8 +34,10 @@ still come from the device. Buttons `va_start`, `va_start_cont`, `va_stop`, `va_
   with `run.sh`). `an.py CAP` prints one row per start command:
   on_idle, on_end and on_error counts, mic starts, stop to idle, restart after stop, media player states, loop blocks,
   and an `order=` string (R request, r RUN_START, e RUN_END, E on_end, I on_idle, S stop, X error, D disconnect).
-- `speaker_source` only reports ANNOUNCING once audio is decoded, so held headers keep the response in URL_SENT; with
-  headers sent the player announces at once. The `speaker` platform player announces as soon as the fetch starts.
+- `speaker_source` reports ANNOUNCING once its decoder starts, which needs the response headers (the file type), not
+  audio: `/hold/N/` keeps the response in URL_SENT (that stop path), `/hdr/N/` announces at once (the PLAYING stop
+  path). The `speaker` platform player announces as soon as the fetch starts, so both are PLAYING there. The
+  `MP state=` trace in `an.py` shows which path a run took.
 - Send failure on hardware: a plain disconnect never makes `send_message` fail (the loop sees the client gone first,
   and the host closes on the device's FIN within about 15 ms). `vacut.hpp` shuts down the send side of the accepted
   API socket (`lwip_shutdown(fd, SHUT_WR)`) right after the start command, and the relay holds the FIN 4 s: the start

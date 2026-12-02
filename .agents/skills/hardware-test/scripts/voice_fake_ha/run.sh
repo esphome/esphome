@@ -1,7 +1,8 @@
 #!/bin/bash
 # run.sh NAME CASE[:REPEAT]...: build NAME.yaml from TREE, upload it to the BOX on PORT, capture its serial log and run
 # fakeha.py cases against it; exits 2 when the build, upload, resolve or TTS server fails before any case runs, and 1
-# when a case's driver fails or the capture has no device lines. Writes cap-NAME$CAPSUF.txt and drv-NAME$CAPSUF-CASE.txt next to this script.
+# when a case's driver fails, the capture ends early or it has no device lines. Writes cap-NAME$CAPSUF.txt and
+# drv-NAME$CAPSUF-CASE.txt next to this script.
 # env: TREE (checkout), PORT (serial port), API_KEY (the build's api_key_va), PY (default $TREE/venv/bin/python),
 #      NOFLASH=1 skips the upload, CAPSUF (capture file suffix), TTS_HOST (address the BOX reaches this computer on),
 #      RESTART_DELAY, RUN_END_DELAY, CHAIN_SCRIPT (passed to fakeha.py)
