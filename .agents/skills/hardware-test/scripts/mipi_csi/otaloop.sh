@@ -22,12 +22,12 @@ for k in $(seq $((CNT + 1))); do  # the extra pass checks the API and camera aft
     { echo "OTA $k: no camera frame before the upload"; kill $CP; exit 1; }
   # past the 60 s safe mode write; camdrv fails a stream that stalls
   [ "$k" -gt "$CNT" ] && { wait $CP || { echo "camera stream after the last OTA failed"; FAIL=1; }; break; }
-  R0=$(grep -a -c "rst:" "$LOG"); S0=$(wc -c < "$LOG")
+  R0=$(grep -a -c "rst:" "$LOG")
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$IP" > "$D/ota-$N-$k.log" 2>&1
-  rc=$?; [ $rc = 0 ] || FAIL=1
+  rc=$?; [ $rc = 0 ] || FAIL=1; S0=$(wc -c < "$LOG")
   sleep 30
   R1=$(grep -a -c "rst:" "$LOG")
-  # the board logs after every OTA; a log that did not grow means the capture died and resets=0 is not a result
+  # the board boots and logs after every OTA; a log that did not grow since the upload means the capture died
   [ "$(wc -c < "$LOG")" -gt "$S0" ] || { echo "OTA $k: $LOG did not grow, is the serial capture running?"; FAIL=1; }
   kill $CP 2> /dev/null; wait $CP 2> /dev/null
   echo "OTA $k rc=$rc result=$(tail -1 "$D/ota-$N-$k.log" | cut -c1-120) resets=$((R1 - R0))" \
