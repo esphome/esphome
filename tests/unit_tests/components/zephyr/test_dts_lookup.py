@@ -384,6 +384,18 @@ def _edit_args(**changes: Any) -> None:
             "build_info.yml lists no board folder$",
         ),
         (
+            lambda s: _build_info().write_text("cmake:\n  board:\n    path: [1]\n"),
+            "build_info.yml lists no board folder$",
+        ),
+        (
+            lambda s: _build_info().write_text(""),
+            "build_info.yml lists no board folder: TypeError",
+        ),
+        (
+            lambda s: _build_info().write_text("[1"),
+            "build_info.yml lists no board folder: ParserError",
+        ),
+        (
             lambda s: (_out_dir() / "edt.pickle").write_bytes(b"not a pickle"),
             "can't read .*edt.pickle: ",
         ),
