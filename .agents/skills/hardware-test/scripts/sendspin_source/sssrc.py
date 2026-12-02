@@ -190,6 +190,8 @@ async def main() -> None:
             except TimeoutError:
                 continue
             except StopAsyncIteration:
+                left = t_end - time.monotonic()
+                print(f"WARN cycle={cyc} stream ended {left:.1f} s early", flush=True)
                 break
             w.writeframes(pcm)
             pcm_bytes += len(pcm)

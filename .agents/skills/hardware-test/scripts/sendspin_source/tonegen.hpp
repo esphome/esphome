@@ -87,8 +87,11 @@ inline void start(int rx_port) {
   ESP_ERROR_CHECK(i2s_channel_init_std_mode(tx, &sc));
   ESP_ERROR_CHECK(i2s_channel_enable(tx));
   lb_port = rx_port;
-  xTaskCreatePinnedToCore(gen_task, "tonegen", 4096, nullptr, 18, nullptr, 1);
-  xTaskCreatePinnedToCore(lb_task, "tglb", 2048, nullptr, 1, nullptr, 0);
+  if (xTaskCreatePinnedToCore(gen_task, "tonegen", 4096, nullptr, 18, nullptr, 1) != pdPASS ||
+      xTaskCreatePinnedToCore(lb_task, "tglb", 2048, nullptr, 1, nullptr, 0) != pdPASS) {
+    ESP_LOGE("tg", "TONEGEN FAILED: task creation");
+    return;
+  }
   ESP_LOGI("tg", "tone generator on, rx port %d", rx_port);
 }
 
@@ -138,7 +141,7 @@ inline void stats(const char *tag) {
   if (n && prev_total && dt) {
     char line[400];
     line[0] = 0;
-    int pos = 0;
+    int pos = 0, cut = 0;
     for (int i = 0; i < n; i++) {
       for (int j = 0; j < nprev; j++) {
         if (prev[j].xHandle != cur[i].xHandle)
@@ -146,12 +149,15 @@ inline void stats(const char *tag) {
         const uint32_t d = cur[i].ulRunTimeCounter - prev[j].ulRunTimeCounter;
         // per-core percent (total counts one core's time)
         const float pct = 100.0f * d / dt;
-        if (pct >= 0.2f && pos < (int) sizeof(line) - 40)
+        if (pct >= 0.2f && pos < (int) sizeof(line) - 40) {
           pos += snprintf(line + pos, sizeof(line) - pos, " %s=%.1f", cur[i].pcTaskName, pct);
+        } else if (pct >= 0.2f) {
+          cut++;
+        }
         break;
       }
     }
-    ESP_LOGI("tg", "CPU %s%s", tag, line);
+    ESP_LOGI("tg", "CPU %s%s truncated=%d", tag, line, cut);
   }
   memcpy(prev, cur, sizeof(TaskStatus_t) * n);
   nprev = n;

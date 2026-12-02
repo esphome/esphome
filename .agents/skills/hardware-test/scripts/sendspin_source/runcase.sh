@@ -12,8 +12,12 @@ sleep 2
 timeout $((S * CY + 100)) "$SSPY" "$D/sssrc.py" "ws://$IP:8928/sendspin" "$D/rec/$L" --codecs "$CODECS" --seconds "$S" \
   --cycles "$CY" --approve "$CID" > "$D/$L-srv.txt" 2>&1 || { echo "sssrc failed:"; tail -20 "$D/$L-srv.txt"; exit 1; }
 sleep 3; kill $CP 2>/dev/null; wait $CP 2>/dev/null
-grep -E "START|END|WARN|NO " "$D/$L-srv.txt" | grep -v "removed source@v1_support"
+grep -E "START|END|WARN|NO |ERROR|Traceback" "$D/$L-srv.txt" | grep -v "removed source@v1_support"
+RC=0
+[ -s "$D/$L-dev.txt" ] || { echo "serial capture $L-dev.txt is empty or missing"; RC=1; }
 for f in "$D/rec/$L"-*.wav; do
   [ -e "$f" ] || { echo "no recording"; exit 1; }
-  echo "$(basename "$f"): $("$SSPY" "$D/srccheck.py" "$f" ${PATTERN:+--pattern} | cut -c1-400)"
+  R=$("$SSPY" "$D/srccheck.py" "$f" ${PATTERN:+--pattern} 2>&1) || { RC=1; R="FAILED: $R"; }
+  echo "$(basename "$f"): $(echo "$R" | cut -c1-400)"
 done
+exit $RC

@@ -28,5 +28,6 @@ for f in sys.argv[1:]:
         f"{f.split('/')[-1]}: n={len(st)} heap_int={m('heap_int'):.0f} min_int={min(int(x['min_int']) for x in st)} "
         f"avg_loop_us={m('avg_loop_us'):.0f} max_loop_gap_ms={max(int(x['max_loop_gap_us']) for x in st) / 1000:.1f} "
         f"busy0={100 - c('IDLE0'):.1f}% busy1={100 - c('IDLE1'):.1f}% SsSrc={c('SsSrc'):.1f} httpd={c('httpd'):.1f} "
-        f"SsProto={c('SsProto'):.1f} wifi={c('wifi'):.1f} tcpip={c('tcpip'):.1f} loopTask={c('loopTask'):.1f}"
+        f"SsProto={c('SsProto'):.1f} wifi={c('wifi'):.1f} tcpip={c('tcpip'):.1f} loopTask={c('loopTask'):.1f} "
+        f"cpu_lines_truncated={sum(1 for x in cpu if x.get('truncated'))}"
     )
