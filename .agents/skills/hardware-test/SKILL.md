@@ -236,6 +236,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)
 - `gpio_hold/` (ISR pin hold self test with ESP32 and S3 configs)
+- `haier_hon/` (hOn air conditioner simulator on the USB bridge UART, config generator with run-time control method
+  buttons, preset, airflow, hvac_action and alarm scenario driver and runner)
 - `heap_alloc/` (operator new caller recorder, dump saver and decoder, cover cycle driver)
 - `homeassistant_button/` (raw plaintext API client for action calls and wizard inputs, package and runner)
 - `homeassistant_light/` (direct bulb driver, held-report case driver)
@@ -256,6 +258,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   config)
 - `i2c_sim/sht3x/` (two fake SHT3x with reset busy window, heater, disconnect and fault timeline plus a seeded soak)
 - `i2c_sim/sy6970/` (fake SY6970 and BQ25896 register files with a scripted status and ADC timeline)
+- `i2c_sim/touch_hubs/` (fake MPR121, CAP1188, SX1509 and TTP229-LSF register files with RDM6300 frames on a
+  virtual_uart and a checked step timeline, older D1 mini file with fake ttp229_bsf pins, generator and runner)
 - `i2c_slave/` (D1 mini slave and BK7238 master configs)
 - `i2c_wire_ab/` (I2C wire token streams from host stubs, GPIO sniffers and an in-firmware target, `mux/` simulated
   TCA9548A host harness, device sweep, target and comparers)
