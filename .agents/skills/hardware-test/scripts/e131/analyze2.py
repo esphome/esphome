@@ -101,6 +101,17 @@ for r in runs:
         if r["case"] != "c4" and "B" not in after:
             invalid += 1
             extra += "  B never shown after the terminate"
+    if r["case"] == "c5":
+        # equal priority: the lower CID Blow (B) displaces A, the higher CID Chigh (D) stays out
+        win = [
+            n
+            for t, _, n in seq
+            if ev.get("Blow START", 1e9) <= t <= ev.get("Blow LAST", 0)
+        ]
+        extra = f"during Blow: {win}"
+        if "B" not in win or any(n == "D" for *_, n in seq):
+            invalid += 1
+            extra += "  Blow never shown or Chigh shown"
     if r["case"] == "c1b":
         extra = (
             f"changes={len(seq)} B shown {sum(1 for *_, n in seq if n == 'B')} times"
@@ -108,7 +119,9 @@ for r in runs:
     nt = sum(1 for t in term if r["start"] <= t < r["end"])
     ns = sum(n for t, n in supp if r["start"] <= t < r["end"])
     note = (
-        " INVALID" if nt < {"c2": 1, "c3": 2, "c4": 1}.get(r["case"], 0) else ""
+        " INVALID"
+        if nt < {"c2": 1, "c3": 2, "c4": 1, "c5": 1}.get(r["case"], 0)
+        else ""
     ) + (f" INCOMPLETE supp={ns}" if ns else "")
     invalid += bool(note)
     print(

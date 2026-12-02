@@ -41,6 +41,7 @@ for line in read_lines(f"{tag}-send.txt"):
     w = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\] WEB (FAIL \d+ )?effect=([\w.]+)", line)
     if w and cur:
         cur["host"].append((hms(w[1]), f"[web {w[2] or ''}{w[3]}]"))
+        cur["webfail"] = cur.get("webfail", 0) + bool(w[2])
         continue
     m = re.match(
         r"\[(\d\d:\d\d:\d\d\.\d+)\] (\S+) (START|LAST|TERMINATED)( \S+)?", line
@@ -69,6 +70,8 @@ for r in runs:
         inc += f" INCOMPLETE: no device SUM for {g:.1f} s"
     if not any(not b.startswith("<") for a, b in ev if r["start"] <= a < r["end"]):
         inc += " INVALID: no device CHG (every case changes the colour)"
+    if r.get("webfail"):
+        inc += " INVALID: web_server call failed"
     bad += bool(inc)
     print(
         f"{r['case']} {r['rep']}: "
