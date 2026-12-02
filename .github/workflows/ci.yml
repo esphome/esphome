@@ -293,7 +293,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Run prek
-        uses: j178/prek-action@v3.1.1
+        uses: j178/prek-action@v3.1.2
         with:
           prek-version: ${{ steps.prek.outputs.version }}
           # This job only runs on pull requests, so nothing ever populates
@@ -1519,7 +1519,8 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP "ccache"
           New-Item -ItemType Directory -Force $dir | Out-Null
           $zip = Join-Path $dir "ccache.zip"
-          Invoke-WebRequest -Uri $env:CCACHE_URL -OutFile $zip
+          # GitHub's release download sometimes answers with a 5xx; retry instead of failing the job
+          Invoke-WebRequest -Uri $env:CCACHE_URL -OutFile $zip -MaximumRetryCount 5 -RetryIntervalSec 10
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           if ($hash -ne $env:CCACHE_SHA256) {
             Write-Host "::error::ccache archive sha256 $hash does not match $env:CCACHE_SHA256"
