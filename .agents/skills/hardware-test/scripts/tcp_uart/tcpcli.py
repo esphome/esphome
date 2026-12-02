@@ -236,10 +236,18 @@ def cmd_pool2(a: argparse.Namespace) -> None:
     for t in w:
         t.join()
     print("results", res)
-    print("c5 req ->", c5.request())
-    print("alive", [alive(c) for c in cl], "c5", alive(c5))
+    r5 = c5.request()
+    fa = [alive(c) for c in cl]
+    print("c5 req ->", r5, "alive", fa, "c5", alive(c5))
     for c in cl + [c5]:
         c.close()
+    # the full pool closes exactly one of the four; the others and c5 are answered
+    if (
+        r5 is None
+        or fa.count(False) != 1
+        or sum(v is None or isinstance(v, str) for v in res.values()) > 1
+    ):
+        sys.exit("the full pool did not close exactly one client, or a reply was lost")
 
 
 def cmd_allow(a: argparse.Namespace) -> None:
@@ -288,14 +296,18 @@ def cmd_timeout(a: argparse.Namespace) -> None:
     tw.join()
     print("holder (reply, t)", res.get("h"), "waiter (lat ms, t)", res.get("w"))
     time.sleep(9.5)
+    quiet = [alive(holder), alive(waiter)]
     print(
-        f"t={time.monotonic() - t0:.1f} s after 9.5 s quiet: "
-        f"holder alive {alive(holder)} waiter alive {alive(waiter)}"
+        f"t={time.monotonic() - t0:.1f} s after 9.5 s quiet: holder, waiter alive {quiet}"
     )
     for c in (idle, holder, waiter):
         c.close()
     if al != [False, True, True] or any(res.get(k, (None,))[0] is None for k in "hw"):
         sys.exit("idle client open, or the holder or waiter closed or unanswered")
+    if any(quiet):
+        sys.exit(
+            "the idle timeout did not close the holder or waiter after their turns"
+        )
 
 
 def cmd_stopread(a: argparse.Namespace) -> None:
@@ -312,6 +324,19 @@ def cmd_stopread(a: argparse.Namespace) -> None:
     time.sleep(6)
     print("stopread done; client alive", alive(c))
     c.close()
+    # the device must come back; the serial log tells a clean reboot from Exception 9/28/3
+    for _ in range(30):
+        with contextlib.suppress(OSError):
+            c = Cli(a.host, a.port, 7)
+            r = c.request()
+            c.close()
+            if r is not None:
+                print(
+                    "device answers after the reboot; check the serial log for an Exception"
+                )
+                return
+        time.sleep(1)
+    sys.exit("no answer in 30 tries after the reboot")
 
 
 def cmd_churn(a: argparse.Namespace) -> None:
