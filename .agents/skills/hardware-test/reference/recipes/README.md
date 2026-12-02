@@ -12,6 +12,7 @@ One file per component, named after it:
 - [`cover_triggers.md`](cover_triggers.md): cover state triggers in order over the API, restore boot, re-entry and publish cost
 - [`current_based.md`](current_based.md): current_based cover with simulated relays, position and current, learned durations, malfunction and flash write checks
 - [`cse7766.md`](cse7766.md): Sonoff S31 and Athom plug parser checks over the API
+- [`e131.md`](e131.md): sACN source arbitration, handoff cases with a runner-up, omitted slots, malformed packets
 - [`espnow.md`](espnow.md): ESP8266 broadcast receive, packet_interface compression over UDP and ESP-NOW
 - [`filesystem.md`](filesystem.md): filesystem base class with a removable RAM disk and a heap-free fake filesystem, media change, remount and shutdown checks
 - [`fan_triggers.md`](fan_triggers.md): fan change triggers with nested calls over the API, restore boot and publish cost
@@ -42,10 +43,11 @@ One file per component, named after it:
 - [`cc1101.md`](cc1101.md): sleep and wake checks read directly from the chip (CHIP_RDYn, PATABLE loss, registers per setter), begin_tx in packet mode, async serial OOK with remote_transmitter and remote_receiver on GDO0
 - [`globals.md`](globals.md): restoring globals with storage rtc and flash across every reset kind, ESP8266 flash preferences under Wi-Fi scan and interrupt load with a reset and restore driver
 - [`homeassistant.md`](homeassistant.md): light platform mirrored from a local Home Assistant, held reports versus later calls, wizard-linked entities on every platform, homeassistant switch on a script with a host build, on_client_synced ordering and shutdown flows on a real board
-- [`usb_audio.md`](usb_audio.md): USB audio speaker and microphone, the usb_host FIFO split, and Music Assistant playback through sendspin
+- [`usb_audio.md`](usb_audio.md): USB audio speaker and microphone, the usb_host FIFO split, and Music Assistant playback through sendspin, Sendspin source (microphone upload) with FLAC and PCM
 - [`dfrobot_sen0395.md`](dfrobot_sen0395.md): SEN0395 mmWave command flow, module quirks and overlong lines through its error reply
 - [`speaker.md`](speaker.md): media player pipeline tasks on the Connect AUX-2 with the `speaker` platform player, FLAC stream changes and announcements without a DAC, FLAC decode benchmark on the device with embedded clips, speaker IDLE stack timeline with an I2S loopback, rtttl sharing a speaker with speaker_source
 - [`web_server.md`](web_server.md): state SSE stress and the HTTPD task stack on web_server_idf, entity icon and device class readback, per-session `/events` listing, `/events` head, stall, Wi-Fi drop and churn checks, byte-level JSON output A/B, `/events` close pattern churn with observers, REST and the HTTPS 501 check, `/events` idle-then-write, multi-session state fan-out
+- [`web_server.md`](web_server.md): state SSE stress and the HTTPD task stack on web_server_idf, entity icon and device class readback, per-session `/events` listing, `/events` head, stall, Wi-Fi drop and churn checks, byte-level JSON output A/B, `/events` close pattern churn with observers, REST and the HTTPS 501 check, REST all-domain A/B
 - [`uart_lp.md`](uart_lp.md): LP UART and HP UART internal loopback on the ESP32-C6, P4 and S31 without wires, LP clock and divider limits
 - [`uart_sim.md`](uart_sim.md): UART sensors simulated on a classic ESP32 with loopback and cross-wired UARTs, a Duco ventilation box model on a second UART, RP2 UART pin choice with an in-chip loopback, LengthFrameReader injection for ld2410 and tuya, a PMS5003T fed from the host over the logger port and UART RX under power management, sds011 and mhz19 on virtual_uart buses with no UART at all, Duco node types and per-node mode, time remaining and flow level on virtual_uart, a LengthFrameReader FrameFormat A/B over six components on virtual_uart, LD2451 radar and SMT100 soil sensor simulators on virtual_uart, a DSMR / P1 meter fed from the host over the USB bridge
 - [`uart_parity.md`](uart_parity.md): 8N1 against 8E1 on the wire with a raw termios reader and an 8E1 receiver model, shelly_dimmer frames
@@ -97,7 +99,7 @@ One file per component, named after it:
 - [`heap_alloc.md`](heap_alloc.md): operator new counting, and a ring of allocation callers decoded with addr2line to tell the first run after boot from repeats
 - [`wled.md`](wled.md): WLED realtime sender on a board's own access point
 - [`combination.md`](combination.md): combination sensor NaN behaviour from the last source
-- [`improv.md`](improv.md): Improv serial with stray bytes, scan, bad and good passwords from a client that reads frames out of the log stream, Improv over BLE, per board notes, logger console echo per transport, USB Serial/JTAG RX ring heap check with a console write stress, esp-web-tools dialog in a real browser against a board
+- [`improv.md`](improv.md): Improv serial with stray bytes, scan, bad and good passwords from a client that reads frames out of the log stream, Improv over BLE, per board notes, logger console echo per transport, USB Serial/JTAG RX ring heap check with a console write stress, esp-web-tools dialog in a real browser against a board, max-size Improv frame into a small console ring (ESP8266, C3, RP2 UART0), back-to-back Improv frames
 - [`arduino_pico.md`](arduino_pico.md): arduino-pico framework bump A/B: W5100S Ethernet soak, Pico W fallback AP client count, Pico W bluetooth_proxy GATT hold, web_server SSE stalls, `/events` churn crashes and never completed connects, W5100S OTA without `interrupt_pin`, USB NCM Ethernet boot hang, safe mode and host alt 0 analysis with a proposed fix
 - [`bluedroid_gattc_queue.md`](bluedroid_gattc_queue.md): queued MTU request and execute write recursion that overflows BTU_TASK, ble_client central against an ESP32-S3 peer
 - [`tcp_link.md`](tcp_link.md): tcp packet_interface link, host to host pair on one computer, raw framing peer, entity_transport both ways

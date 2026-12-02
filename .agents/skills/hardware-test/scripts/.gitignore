@@ -48,6 +48,11 @@ current_based_sim/*.out
 current_based_sim/api-*.txt
 display_recorder/*.png
 display_recorder/*.txt
+e131/*-log.txt
+e131/*-send.txt
+e131/*-web.txt
+e131/*.err
+e131/*.log
 esp32_camera/*-dev.txt
 esp32_camera/*-res.jsonl
 esp8266_edges/*-cap.txt
@@ -91,6 +96,8 @@ i2c_wire_ab/mux/*-ser*.txt*
 i2c_wire_ab/mux/*.log
 improv/*-stress.bin
 improv/*.log
+improv_max/*.log
+improv_max/out-*/
 interval/ivl*.yaml
 ld2420_sim/ldenergy*.yaml
 ld2420_sim/ldsimple*.yaml
@@ -163,6 +170,10 @@ rp2_web_ble/*.txt
 scd30/*.log
 scd30/run-*.txt
 secrets.yaml
+sendspin_source/*-boot.txt
+sendspin_source/*-dev.txt
+sendspin_source/*-srv.txt
+sendspin_source/rec/
 sensor_filters/sf?*.yaml
 serial_proxy/*.log
 serial_proxy/*.txt
@@ -220,6 +231,10 @@ web_server/async_bump/img-*.bin
 web_server/churnmix/*.json
 web_server/churnmix/evbody.txt
 web_server/churnmix/ext/components/https_test/certs.h
+web_server/rest_ab/*.jsonl
+web_server/rest_ab/*.log
+web_server/rest_ab/cap-*.txt
+web_server/rest_ab/sse-*.txt
 web_server/sse_multi/*.err
 web_server/sse_multi/*.log
 web_server/sse_multi/cap-*.txt

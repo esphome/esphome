@@ -168,8 +168,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `api_outgoing/` (wake cycle and Wi-Fi drop timing readers)
 - `app_lists/` (17 type entity package with sub-devices and areas, API listing and command driver, `/events` and
   dump_config normalisers)
-- `atm90e32_sim/` (fake ATM90E32 with per register access counts, three-hub scenario runner with malloc counts,
-  ESP32-S3 and ESP8266 wrappers, size configs)
+- `atm90e32_sim/` (fake ATM90E32 with per register access counts, three-hub scenario runner with malloc counts, ESP32-S3
+  and ESP8266 wrappers, size configs)
 - `att_reorder/` (Read By Type reorder wrapper for the proxy, GATT servers, service reader, table, read and notify
   check, runner)
 - `automation_trace/` (automation marker trace driver and runner)
@@ -214,6 +214,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `dfrobot_sen0395/` (API driver and case runner)
 - `display_recorder/` (recording fake display component, test image writer, scene package, host checker)
 - `ds248x_sim/` (DS2482-800 simulator, configs, driver)
+- `e131/` (hand-built sACN sender with several sources, pixel change monitor, ESP32 and ESP8266 packages, scenario
+  scripts for arbitration, handoff and omitted slots, runner and summaries)
 - `entity_icons/` (icon and device class readback over the API, MQTT discovery, web_server and dump_config, with a
   comparer)
 - `entity_transport/trcheck.py` (remote entity values against the sender's)
@@ -266,6 +268,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `i2s_loopback/` (I2S microphone loopback with a DC generator)
 - `improv/` (Improv serial and BLE clients, serial scan reply dump, open AP config, package and runner, USB Serial/JTAG
   heap and log burst configs, console write stress, log burst checker)
+- `improv_max/` (max-size Improv frame and back-to-back request clients, dense log burst package with ESP8266, C3 and
+  RP2 configs, console ring size probe, burst checker, runners with a preferences erase between rounds)
 - `interval/` (plain and delayed interval package, timing summary and runner)
 - `ipv6_boot/` (milestone probe header with a netif fault injection wrap, base config with busy loop and injection
   add-ons, runner and analyzer)
@@ -347,6 +351,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `rtsp_server/` (protocol client, raw rate reader, measurement set, API image grab)
 - `rtttl_edge_tap/` (note onset and release tap)
 - `scd30/` (SCD30 package, clock stretch timer, SDA unstick, runner and counts)
+- `sendspin_source/` (Sendspin source server with codec choice and client approval, bit-exact S3 loopback tone
+  generator, frame checker, stats summary, runner and flasher)
 - `sensor_filters/` (every filter shape with a fixed input sequence, per-board packages and runner)
 - `serial_proxy/` (simulated serial device, raw API client, case suite)
 - `sigma_delta/` (sigma_delta pin density probe, sequence generator, analyzer, runner)
@@ -369,16 +375,16 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `sx127x_sim/` (fake SX1276, SX126x and SX1231, two radios on a simulated air, SPI byte stream recorder and comparer,
   SX1231 SPI record runner and comparer, long packet FIFO level model with a config generator, runner and summary)
 - `tca9548a_real/` (mux scan, Wire transaction trace, soft watchdog runner)
-- `tcp_uart/` (multi-client harness component with a request/reply responder on a UART wire or an in-memory pair,
-  ESP32 and ESP8266 wire configs, tagged Python clients for load, pool, allow list, idle timeout, churn and stopread)
+- `tcp_uart/` (multi-client harness component with a request/reply responder on a UART wire or an in-memory pair, ESP32
+  and ESP8266 wire configs, tagged Python clients for load, pool, allow list, idle timeout, churn and stopread)
 - `tcpbench/` (TCP and UDP throughput component, host bench, P4-WIFI6 builds, round runner, summary, C6 co-processor
   update)
 - `trf7962a_sim/` (fake TRF7962A behind the SPI bus with a scenario phase table)
 - `tuya_sim/` (Tuya MCU simulator on a cross-wired UART, driver, runner and comparer)
 - `twai_self/` (TWAI self-reception header, on_frame config and counter runner)
 - `uart_button/` (UART0 loopback package, API driver with TX and RX counts, runner)
-- `uart_lp/` (LP and HP UART internal loopback harness with clock readback, baud sweep and retest steps, C6, P4 and
-  S31 configs, runner)
+- `uart_lp/` (LP and HP UART internal loopback harness with clock readback, baud sweep and retest steps, C6, P4 and S31
+  configs, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
 - `uart_sim/dsmr/` (DSMR and Luxembourg telegram builders and serial meter, config generator, case and soak driver over
@@ -410,8 +416,10 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `web_server/churnmix/` (`/events` close pattern churn with observers and REST, quiet rate run, HTTPS 501 check with a
   bench HTTPS component, summary, idle-then-write stream check with its package)
 - `web_server/json_ab.py` (byte-level A/B of every web_server JSON document, with its entity package)
-- `web_server/sse_multi/` (multi-session `/events` reader with stalls and late joins, counter and probe packages with
-  an allocation counter, runner, phase and build comparers)
+- `web_server/rest_ab/` (one entity per REST domain with light readback sensors, all-domain REST driver with an
+  `/events` capture, two-build compare and runner)
+- `web_server/sse_multi/` (multi-session `/events` reader with stalls and late joins, counter and probe packages with an
+  allocation counter, runner, phase and build comparers)
 - `wifi_channel/` (channel switching with a bench AP)
 - `wifi_outage/` (test router and outage driver with a DHCP release hook)
 - `wifi_restart/` (WPA3 mixed WISP upstream, static IP DUTs with syslog, runner and summary)
