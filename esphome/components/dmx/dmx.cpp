@@ -6,6 +6,7 @@
 
 #ifdef USE_ESP32
 #include "driver/uart.h"
+#include "soc/soc_caps.h"
 #endif
 
 namespace esphome::dmx {
@@ -18,13 +19,13 @@ void DMXComponent::setup() {
   this->rx_data_[0] = 0;
   this->tx_data_[0] = 0;
 
-  if (this->uart_num_ < 0 || this->uart_num_ >= UART_NUM_MAX) {
-    ESP_LOGE(TAG, "Invalid UART number %d; available UARTs are 0-%d", this->uart_num_, UART_NUM_MAX - 1);
+#ifdef USE_ESP32
+  if (this->uart_num_ < 0 || this->uart_num_ >= SOC_UART_NUM) {
+    ESP_LOGE(TAG, "Invalid UART number %d; available UARTs are 0-%d", this->uart_num_, SOC_UART_NUM - 1);
     this->mark_failed();
     return;
   }
 
-#ifdef USE_ESP32
   if (uart_is_driver_installed(static_cast<uart_port_t>(this->uart_num_))) {
     ESP_LOGE(TAG, "UART%d is already in use. Check logger and UART configuration.", this->uart_num_);
     this->mark_failed();

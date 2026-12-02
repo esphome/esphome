@@ -1,3 +1,4 @@
+
 import logging
 
 from esphome import pins
@@ -25,6 +26,7 @@ CONF_DMX_ID = "dmx_id"
 CONF_TX_INTERVAL = "tx_interval"
 
 DEPENDENCIES = ["esp32"]
+AUTO_LOAD = ["uart"]
 MULTI_CONF = True
 DOMAIN = "dmx"
 _LOGGER = logging.getLogger(__name__)
@@ -89,25 +91,6 @@ def _logger_hardware_uart_num(full_config) -> int | None:
     return _LOGGER_HW_UART_TO_NUM.get(hw)
 
 
-def _uart_component_assigned_ports(full_config, logger_uart: int | None) -> set[int]:
-    used: set[int] = set()
-    next_num = 0
-    if logger_uart is not None and logger_uart == next_num:
-        next_num += 1
-
-    uart_conf = full_config.get("uart")
-    if not uart_conf:
-        return used
-
-    entries = uart_conf if isinstance(uart_conf, list) else [uart_conf]
-    for _ in entries:
-        if logger_uart is not None and next_num == logger_uart:
-            next_num += 1
-        used.add(next_num)
-        next_num += 1
-    return used
-
-
 def _final_validate(config) -> None:
     full_config = fv.full_config.get()
     uart_num = config[CONF_UART_NUM]
@@ -127,15 +110,6 @@ def _final_validate(config) -> None:
             f"uart_num: {uart_num} conflicts with the logger hardware UART. "
             f"Choose a different uart_num, or set logger baud_rate: 0 / "
             f"hardware_uart to a USB option.",
-            [CONF_UART_NUM],
-        )
-
-    uart_ports = _uart_component_assigned_ports(full_config, logger_uart)
-    if uart_num in uart_ports:
-        raise cv.Invalid(
-            f"uart_num: {uart_num} conflicts with an ESPHome uart: bus "
-            f"(ports assigned to uart: components: {sorted(uart_ports)}). "
-            f"Pick a free uart_num, or remove/reconfigure the conflicting uart: entry.",
             [CONF_UART_NUM],
         )
 

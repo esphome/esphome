@@ -8,6 +8,9 @@
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#ifdef USE_ESP32
+#include "esphome/components/uart/uart_component_esp_idf.h"
+#endif
 
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
@@ -105,7 +108,12 @@ class DMXComponent : public Component {
   void set_tx_pin(int pin) { this->tx_pin_ = pin; }
   void set_rx_pin(int pin) { this->rx_pin_ = pin; }
   void set_rts_pin(int pin) { this->rts_pin_ = pin; }
-  void set_uart_num(int num) { this->uart_num_ = num; }
+  void set_uart_num(uint8_t uart_num) {
+    this->uart_num_ = uart_num;
+  #ifdef USE_ESP32
+    uart::reserve_uart_num(uart_num);
+  #endif
+  }
   void set_mode(DMXMode mode) { this->mode_ = mode; }
   void set_tx_interval(uint32_t ms) { this->tx_interval_ms_ = ms; }
 
