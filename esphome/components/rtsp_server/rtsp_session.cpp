@@ -282,6 +282,7 @@ void RTSPSession::open(std::unique_ptr<socket::Socket> socket, uint32_t now) {
   this->filler_len_ = 0;
   this->cseq_ = 0;
   this->last_frame_ms_ = 0;
+  this->skipping_ = false;
   this->last_activity_ms_ = now;
   this->ssrc_ = random_uint32();
   this->sequence_number_ = static_cast<uint16_t>(random_uint32());
@@ -580,6 +581,11 @@ bool RTSPSession::on_new_frame(const std::shared_ptr<camera::CameraImage> &image
   if (pending && this->stalled_)
     return false;
 #endif
+  if (this->skipping_) {
+    if (static_cast<int32_t>(now - this->skip_until_ms_) < 0)
+      return false;
+    this->skipping_ = false;
+  }
   this->frame_ = image;
   this->jpeg_ = jpeg;
   this->frame_sent_ = 0;

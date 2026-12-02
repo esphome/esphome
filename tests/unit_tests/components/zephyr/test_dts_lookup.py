@@ -1,11 +1,15 @@
 """Tests for reading a board's devicetree with Zephyr's own devicetree step."""
 
 from collections.abc import Callable
+import json
 import logging
+import os
 from pathlib import Path
 import pickle
+import re
 import subprocess
 import sys
+import time
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
@@ -42,6 +46,33 @@ class _Step:
         self.edt: Any = {"nodes": 1}
         self.result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         self.raises: Exception | None = None
+        self.monkeypatch = monkeypatch
+        # The step's inputs, older than any run; a space in a path is escaped in
+        # zephyr.dts.d
+        self.empty_c = tmp_path / "misc" / "empty_file.c"
+        self.dts = tmp_path / "boards dir" / f"{BOARD}.dts"
+        self.dtsi = tmp_path / "soc.dtsi"
+        self.binding = tmp_path / "bindings" / "st,stm32-uart.yaml"
+        self.west_config = self.workspace / ".west" / "config"
+        self.gen_edt = self.workspace / "zephyr" / "scripts" / "dts" / "gen_edt.py"
+        # The board's main folder and a board extension's, in build_info.yml
+        self.board_dirs = [self.dts.parent, tmp_path / "extension" / BOARD]
+        self.board_ymls = [d / "board.yml" for d in self.board_dirs]
+        self.revision = self.dts.parent / "revision.cmake"
+        inputs = (
+            self.empty_c,
+            self.dts,
+            self.dtsi,
+            self.binding,
+            self.gen_edt,
+            self.west_config,
+            *self.board_ymls,
+            self.revision,
+        )
+        for path in inputs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+            touch(path, -1000)
         CORE.build_path = tmp_path / "build"
         CORE.config_path = tmp_path / "test.yaml"
         monkeypatch.setattr(
@@ -70,7 +101,23 @@ class _Step:
             out.mkdir(parents=True, exist_ok=True)
             data = self.edt if isinstance(self.edt, bytes) else pickle.dumps(self.edt)
             (out / "edt.pickle").write_bytes(data)
+            dts = str(self.dts).replace(" ", "\\ ")
+            (out / "zephyr.dts.d").write_text(
+                f"empty_file.o: {self.empty_c} \\\n {dts} \\\n {self.dtsi}\n"
+            )
+            (out / "dts_bindings_used.txt").write_text(f"{self.binding}\n")
+            # CMake-style paths, as Zephyr writes them
+            paths = "".join(f"\n     - '{d.as_posix()}'" for d in self.board_dirs)
+            (out.parent / "build_info.yml").write_text(
+                f"cmake:\n  board:\n    name: '{BOARD}'\n    path:{paths}\n"
+            )
         return self.result
+
+
+def touch(path: Path, offset: float) -> None:
+    """Set `path`'s time to now plus `offset` seconds."""
+    when = time.time() + offset
+    os.utime(path, (when, when))
 
 
 @pytest.fixture
@@ -131,7 +178,12 @@ def test_get_edt_logs_zephyrs_warnings_at_debug(
     step.result = subprocess.CompletedProcess([], 0, stdout="", stderr=stderr)
     with caplog.at_level(logging.DEBUG, logger=dts_lookup.__name__):
         _get_edt(BOARD)
-    messages = [r.getMessage() for r in caplog.records if r.name == dts_lookup.__name__]
+    messages = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == dts_lookup.__name__
+        and r.getMessage().startswith("Zephyr's devicetree step:")
+    ]
     assert messages == ([logged] if logged else [])
 
 
@@ -161,6 +213,18 @@ def _stdout_only_failure(step: _Step) -> None:
     step.result = subprocess.CompletedProcess([], 1, stdout=stdout, stderr=NOTICE)
 
 
+def _denied(method: str) -> Callable[[_Step], None]:
+    """A build folder the user can't write to: Path.`method` fails."""
+
+    def _setup(step: _Step) -> None:
+        def _raise(*args: Any, **kwargs: Any) -> None:
+            raise PermissionError("denied")
+
+        step.monkeypatch.setattr(Path, method, _raise)
+
+    return _setup
+
+
 def _no_pickle(step: _Step) -> None:
     step.edt = None
 
@@ -185,6 +249,15 @@ def _stale_pickle(step: _Step) -> None:
         (_cmake_error, "CMake Error: Invalid BOARD"),
         (_silent_failure, "CMake exit code 2"),
         (_stdout_only_failure, "line 3\nline 4\n(.|\n)*line 12$"),
+        pytest.param(
+            _denied("unlink"), "can't prepare the run: denied", id="unlink_denied"
+        ),
+        pytest.param(
+            _denied("mkdir"), "can't prepare the run: denied", id="mkdir_denied"
+        ),
+        pytest.param(
+            _denied("touch"), "can't prepare the run: denied", id="touch_denied"
+        ),
         (_no_pickle, "can't read .*edt.pickle: "),
         (_broken_pickle, "can't read .*edt.pickle: "),
         (_stale_pickle, "can't read .*edt.pickle: "),
@@ -199,6 +272,241 @@ def test_get_edt_failures(
     ):
         _get_edt(BOARD)
     assert BOARD not in CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE]
+
+
+def _second_build(board: str = BOARD) -> Any:
+    """`board`'s devicetree in a new build: the per-build cache is empty."""
+    CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE] = {}
+    return _get_edt(board)
+
+
+def test_get_edt_reuses_the_last_run(step: _Step) -> None:
+    """A new build with no input changed loads the last run's pickle without CMake."""
+    _get_edt(BOARD)
+    step.edt = {"nodes": "not read"}
+    assert _second_build() == {"nodes": 1}
+    assert len(step.calls) == 1
+    # Still loaded before unpickling
+    assert step.edtlib_bases == [step.workspace / "zephyr"] * 2
+
+
+def test_get_edt_reuses_a_board_without_revision_cmake(step: _Step) -> None:
+    """Most boards have none; Zephyr then doesn't read it."""
+    step.revision.unlink()
+    _get_edt(BOARD)
+    _second_build()
+    assert len(step.calls) == 1
+
+
+def _out_dir() -> Path:
+    return CORE.relative_build_path(".zephyr_dts") / "zephyr"
+
+
+def _build_info() -> Path:
+    return CORE.relative_build_path(".zephyr_dts") / "build_info.yml"
+
+
+def _args_file() -> Path:
+    return CORE.relative_build_path(".zephyr_dts") / "esphome_dts_args.json"
+
+
+def _edit_args(**changes: Any) -> None:
+    args = json.loads(_args_file().read_text())
+    _args_file().write_text(json.dumps(args | changes))
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (
+            lambda s: touch(s.dts, 10),
+            re.escape(str(Path("boards dir") / f"{BOARD}.dts")) + " changed",
+        ),
+        (lambda s: touch(s.dtsi, 10), "soc.dtsi changed"),
+        (lambda s: touch(s.binding, 10), "st,stm32-uart.yaml changed"),
+        (lambda s: touch(s.gen_edt, 10), "gen_edt.py changed"),
+        # The board's default revision, and so its overlay files
+        (
+            lambda s: touch(s.board_ymls[0], 10),
+            re.escape(str(Path("boards dir") / "board.yml")) + " changed",
+        ),
+        (
+            lambda s: touch(s.board_ymls[1], 10),
+            re.escape(str(Path("extension") / BOARD / "board.yml")) + " changed",
+        ),
+        (lambda s: touch(s.revision, 10), "revision.cmake changed"),
+        # A project was fetched
+        (
+            lambda s: touch(s.west_config, 10),
+            re.escape(str(Path(".west") / "config")) + " changed",
+        ),
+        (lambda s: s.dtsi.unlink(), "can't check .*soc.dtsi: "),
+        (lambda s: _args_file().unlink(), "no finished earlier run$"),
+        (
+            lambda s: _args_file().write_text("{"),
+            "can't read .*esphome_dts_args.json: Expecting",
+        ),
+        # Another version's fields
+        (
+            lambda s: _args_file().write_text('{"cmd": []}'),
+            "esphome_dts_args.json has unexpected contents$",
+        ),
+        (
+            lambda s: _args_file().write_text("[]"),
+            "esphome_dts_args.json has unexpected contents$",
+        ),
+        (lambda s: _edit_args(cmd=[]), "the board or CMake arguments changed$"),
+        (
+            lambda s: s.monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "b.overlay"),
+            "the environment changed$",
+        ),
+        (
+            lambda s: (_out_dir() / "edt.pickle").unlink(),
+            "the last run's output is incomplete: .*edt.pickle",
+        ),
+        (
+            lambda s: (_out_dir() / "zephyr.dts.d").unlink(),
+            "the last run's output is incomplete: .*zephyr.dts.d",
+        ),
+        (
+            lambda s: (_out_dir() / "zephyr.dts.d").write_text("garbage\n"),
+            "the last run's output is incomplete: zephyr.dts.d lists no sources$",
+        ),
+        (
+            lambda s: (_out_dir() / "dts_bindings_used.txt").unlink(),
+            "the last run's output is incomplete: .*dts_bindings_used.txt",
+        ),
+        (
+            lambda s: _build_info().unlink(),
+            "the last run's output is incomplete: .*build_info.yml",
+        ),
+        (
+            lambda s: _build_info().write_text("cmake: {}\n"),
+            "build_info.yml lists no board folder: KeyError",
+        ),
+        (
+            lambda s: _build_info().write_text("cmake:\n  board:\n    path: []\n"),
+            "build_info.yml lists no board folder$",
+        ),
+        (
+            lambda s: _build_info().write_text("cmake:\n  board:\n    path: [1]\n"),
+            "build_info.yml lists no board folder$",
+        ),
+        (
+            lambda s: _build_info().write_text(""),
+            "build_info.yml lists no board folder: TypeError",
+        ),
+        (
+            lambda s: _build_info().write_text("[1"),
+            "build_info.yml lists no board folder: ParserError",
+        ),
+        (
+            lambda s: (_out_dir() / "edt.pickle").write_bytes(b"not a pickle"),
+            "can't read .*edt.pickle: ",
+        ),
+        # Corrupt in a way that raises TypeError, not UnpicklingError
+        (
+            lambda s: (_out_dir() / "edt.pickle").write_bytes(b"}]]s."),
+            "can't read .*edt.pickle: cannot use 'list' as a dict key",
+        ),
+    ],
+)
+def test_get_edt_reruns_when_an_input_changed(
+    step: _Step,
+    caplog: pytest.LogCaptureFixture,
+    change: Callable[[_Step], None],
+    reason: str,
+) -> None:
+    _get_edt(BOARD)
+    change(step)
+    step.edt = {"nodes": 2}
+    with caplog.at_level(logging.INFO, logger=dts_lookup.__name__):
+        assert _second_build() == {"nodes": 2}
+    assert len(step.calls) == 2
+    assert any(
+        r.levelno == logging.INFO
+        and re.search(
+            f"^Reading the devicetree of board {BOARD}: .*{reason}", r.getMessage()
+        )
+        for r in caplog.records
+    )
+
+
+def test_get_edt_reruns_for_another_board(step: _Step) -> None:
+    """The rerun's arguments are saved, so the build after it reuses it."""
+    _get_edt(BOARD)
+    _second_build("nucleo_c562re")
+    _second_build("nucleo_c562re")
+    assert [cmd[1] for cmd, _ in step.calls] == [
+        f"-DBOARD={BOARD}",
+        "-DBOARD=nucleo_c562re",
+    ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PWD",
+        "OLDPWD",
+        "HOSTNAME",
+        "SHLVL",
+        "_",
+        "SSH_CONNECTION",
+        "VSCODE_IPC_HOOK_CLI",
+        "WSL_INTEROP",
+        "TERM_SESSION_ID",
+        "WT_SESSION",
+        "EFC_1404_1592913036",
+    ],
+)
+def test_get_edt_reuses_across_sessions(
+    step: _Step, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Session variables Zephyr doesn't read don't cause a rerun."""
+    monkeypatch.setenv(name, "first session")
+    _get_edt(BOARD)
+    monkeypatch.setenv(name, "second session")
+    _second_build()
+    assert len(step.calls) == 1
+
+
+def test_get_edt_saves_no_environment_values(
+    step: _Step, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a hash of the environment is written; it may hold secrets."""
+    monkeypatch.setenv("SOME_TOKEN", "secret-value")
+    _get_edt(BOARD)
+    assert "secret-value" not in _args_file().read_text()
+
+
+def test_get_edt_failed_run_leaves_nothing_to_reuse(step: _Step) -> None:
+    """A run that fails after Zephyr wrote edt.pickle; the next build runs again."""
+    _get_edt(BOARD)
+    touch(step.dts, 10)
+    _cmake_error(step)
+    with pytest.raises(EsphomeError, match="Invalid BOARD"):
+        _second_build()
+    assert not _args_file().exists()
+    assert (_out_dir() / "edt.pickle").exists()
+
+    step.result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+    _second_build()
+    assert len(step.calls) == 3
+
+
+def test_get_edt_when_the_run_args_cant_be_saved(
+    step: _Step, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The devicetree is still returned; only the next build pays a rerun."""
+
+    def _fail(path: Path, text: str) -> None:
+        raise EsphomeError(f"Could not write file at {path}") from OSError("disk full")
+
+    monkeypatch.setattr(dts_lookup, "write_file", _fail)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert "disk full); the next build reads the devicetree again" in caplog.text
+    _second_build()
+    assert len(step.calls) == 2
 
 
 def test_get_edt_without_a_variant() -> None:
