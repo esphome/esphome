@@ -2,6 +2,7 @@
 
 #include "gpio_arduino.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 // clang-tidy cannot parse the Realtek and LN882x SDK headers behind wiring_data.h.
@@ -103,6 +104,20 @@ void ArduinoInternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, 
 // BDK GPIO config register (REG_GPIO_0_CONFIG, GCFG_OUTPUT_BIT): 0 enables the output, bit 1 is the output level
 static constexpr uintptr_t BK_GPIO_CFG_BASE = 0x00802800;
 static constexpr uint32_t BK_GPIO_OUTPUT_BIT = 1 << 1;
+static constexpr uint32_t BK_GPIO_INPUT_BIT = 1;
+// BDK gpio_config() uses these values for GMODE_INPUT and GMODE_INPUT_PULLUP.
+static constexpr uint32_t BK_GPIO_INPUT_CFG = 0x0C;
+static constexpr uint32_t BK_GPIO_INPUT_PULLUP_CFG = 0x3C;
+
+static inline volatile uint32_t *ESPHOME_ALWAYS_INLINE bk_config_register(PinInfo *info) {
+#if (CFG_SOC_NAME == SOC_BK7221U) || (CFG_SOC_NAME == SOC_BK7231U) || \
+    (defined(SOC_BK7252N) && CFG_SOC_NAME == SOC_BK7252N)
+  if (info->gpio >= 32)
+    return reinterpret_cast<volatile uint32_t *>(BK_GPIO_CFG_BASE +
+                                                 (48 + info->gpio - 32) * 4);  // NOLINT(performance-no-int-to-ptr)
+#endif
+  return reinterpret_cast<volatile uint32_t *>(BK_GPIO_CFG_BASE + info->gpio * 4);  // NOLINT(performance-no-int-to-ptr)
+}
 
 // LibreTiny's switch to output always starts the pin LOW. Enable the output at its level in one store, then update
 // LibreTiny's pin state the way its own switch does (cores/beken-72xx/arduino/src/wiring_digital.c).
@@ -114,9 +129,7 @@ static bool bk_enter_output(uint8_t pin, bool level) {
   if (pinEnabled(info, PIN_GPIO) && data->gpioMode == OUTPUT)
     return false;
   pinRemoveMode(info, PIN_PWM);
-  auto *cfg =
-      reinterpret_cast<volatile uint32_t *>(BK_GPIO_CFG_BASE + info->gpio * 4);  // NOLINT(performance-no-int-to-ptr)
-  *cfg = level ? BK_GPIO_OUTPUT_BIT : 0;
+  *bk_config_register(info) = level ? BK_GPIO_OUTPUT_BIT : 0;
   pinEnable(info, PIN_GPIO);
   data->gpioMode = OUTPUT;
   return true;
@@ -148,6 +161,9 @@ bool ArduinoInternalGPIOPin::setup_open_drain(bool pullup) {
     this->flags_ = this->flags_ | gpio::FLAG_PULLUP;
   this->pin_mode(this->flags_);
   this->level_ = false;
+#ifdef USE_BK72XX
+  this->open_drain_info_ = info;
+#endif
 #if !defined(CLANG_TIDY) && (defined(USE_RTL87XX) || defined(USE_LN882X))
   if (info->data == nullptr || info->data->gpio == nullptr)
     return false;
@@ -272,11 +288,15 @@ void IRAM_ATTR ISRInternalGPIOPin::open_drain_pull_low() {
   *adapter.out0_port = adapter.bit_mask;
   rtl8720c_set_open_drain_direction(data, true);
   data->gpioMode = OUTPUT;
+#elif defined(USE_BK72XX)
+  auto *info = static_cast<PinInfo *>(pin->open_drain_info_);
+  *bk_config_register(info) = 0;
+  info->data->gpioMode = OUTPUT;
 #else
   pin->digital_write(pin->is_inverted());
   pin->pin_mode(gpio::FLAG_OUTPUT);
 #endif
-#if !defined(CLANG_TIDY) && (defined(USE_RTL87XX) || defined(USE_LN882X))
+#if defined(USE_BK72XX) || (!defined(CLANG_TIDY) && (defined(USE_RTL87XX) || defined(USE_LN882X)))
   pin->level_ = false;
   pin->output_ = true;
 #endif
@@ -294,10 +314,14 @@ void IRAM_ATTR ISRInternalGPIOPin::open_drain_release() {
 #elif defined(USE_LIBRETINY_VARIANT_RTL8720C) && !defined(CLANG_TIDY)
   auto *data = static_cast<PinData *>(pin->open_drain_data_);
   rtl8720c_set_open_drain_direction(data, false);
+#elif defined(USE_BK72XX)
+  auto *info = static_cast<PinInfo *>(pin->open_drain_info_);
+  *bk_config_register(info) = (pin->flags_ & gpio::FLAG_PULLUP) ? BK_GPIO_INPUT_PULLUP_CFG : BK_GPIO_INPUT_CFG;
+  auto *data = info->data;
 #else
   pin->pin_mode(pin->get_flags());
 #endif
-#if !defined(CLANG_TIDY) && (defined(USE_RTL87XX) || defined(USE_LN882X))
+#if defined(USE_BK72XX) || (!defined(CLANG_TIDY) && (defined(USE_RTL87XX) || defined(USE_LN882X)))
   data->gpioMode = (pin->flags_ & gpio::FLAG_PULLUP) ? INPUT_PULLUP : INPUT;
   pin->output_ = false;
 #endif
@@ -318,6 +342,9 @@ bool IRAM_ATTR ISRInternalGPIOPin::open_drain_read() {
   auto *data = static_cast<PinData *>(pin->open_drain_data_);
   const auto &adapter = data->gpio->adapter;
   return (*adapter.in_port & adapter.bit_mask) != 0;
+#elif defined(USE_BK72XX)
+  auto *info = static_cast<PinInfo *>(pin->open_drain_info_);
+  return (*bk_config_register(info) & BK_GPIO_INPUT_BIT) != 0;
 #else
   return pin->digital_read() != pin->is_inverted();
 #endif

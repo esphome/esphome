@@ -40,6 +40,9 @@ class ArduinoInternalGPIOPin final : public GPIOPin {
   bool output_ : 1 {};
   bool level_ : 1 {};
   gpio::Flags flags_{};
+#ifdef USE_BK72XX
+  void *open_drain_info_{nullptr};
+#endif
 #if !defined(CLANG_TIDY) && (defined(USE_RTL87XX) || defined(USE_LN882X))
   void *open_drain_data_{nullptr};
 #endif
