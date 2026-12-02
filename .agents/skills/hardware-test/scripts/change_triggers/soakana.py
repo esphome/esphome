@@ -37,6 +37,8 @@ def parse(r):
     return pairs, heap, up
 
 
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
 total_bad = 0
 for n in sys.argv[1:]:
     d = json.loads(pathlib.Path(f"{n}-soak.json").read_text(encoding="utf-8"))

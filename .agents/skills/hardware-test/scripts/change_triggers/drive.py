@@ -240,8 +240,16 @@ async def main() -> None:
             "mono on 0.6 then restart", L, "mono", state=True, brightness=0.6, wait=1.5
         )
         await step("report")
-        print(await report(), flush=True)
+        print(rep := await report(), flush=True)
         await do("restart", press, "Restart")
+        # pairs 4 and 5 (speedA/speedB) differ by design, see the recipe
+        pairs = rep.split(" | ")[0].split()
+        if odd := [
+            i
+            for i, x in enumerate(pairs)
+            if i not in (4, 5) and len(set(x.split("/"))) > 1
+        ]:
+            raise SystemExit(f"trigger and raw counts differ at pairs {odd}")
     elif MODE == "soak":
         rnd = random.Random(23285)
         model = {
