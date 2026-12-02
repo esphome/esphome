@@ -29,21 +29,29 @@ swap fails when a round never connects. An owner that never got the link also fa
 
 ### Home Assistant restart while a link is held (issue 18879)
 
-The same rig covers a restarted Home Assistant: the old API session is still open when the new one subscribes. Use a
-peripheral that notifies every second and advertises only while idle, so the adverts show whether the link was
-released. Run three variants of the swap: the old client killed (`SIGKILL`), frozen (`SIGSTOP`), or still connected
-and subscribed. Run the new client twice. Uncached, it connects and calls `bluetooth_gatt_get_services`. Cached, it
-connects with the cache flag and skips discovery, like Home Assistant with a stored GATT cache, and writes the CCCD of
-a known handle. Watch the adverts for 300 s, past the old session's keepalive drop (about 141 s), in a separate
-run where the new client only subscribes and never connects: a working connection also stops the adverts, so zero
-adverts after a connect proves nothing.
+Start from the same rig for a restarted Home Assistant, where the old API session is still open when the new one
+subscribes. The committed rig does not have every part yet; add these first:
 
-- Before #22077 (2026.8.1), a subscriber swap while the old session is open holds the link for good: no adverts for
-  300 s. An uncached request logs `Connection request ignored, state: ESTABLISHED`, gets a connected reply and then a
-  services timeout; a cached request adopts the link and its notifications flow.
-- With #22077 (2026.11.0) the link is released at the swap; the first request logs `ignored, state: DISCONNECTING`
-  once and the retry connects.
-- A clean socket close never reproduces it.
+- `peripheral.yaml`: a value that notifies every second (it only has a static `"hello"` with `notify: true`), and
+  advertising only while idle, so the adverts show whether the link was released.
+- `ha.py`: an uncached role that connects and calls `bluetooth_gatt_get_services`, and a cached role that connects
+  with the cache flag, skips discovery like Home Assistant with a stored GATT cache, and writes the CCCD of a known
+  handle (`connect_once` passes no cache flag today).
+- `cases.sh`: a variant where the old client is killed (`SIGKILL`) and one where it stays connected and subscribed
+  (`swap` only freezes it with `SIGSTOP`).
+
+Watch the adverts for 300 s, past the old session's keepalive drop (about 141 s), in a separate run where the new
+client only subscribes and never connects: a working connection also stops the adverts, so zero adverts after a
+connect proves nothing. Expected results per variant:
+
+- Killed (`SIGKILL`): the kernel closes the socket, so this is a clean close and the control. Adverts return on every
+  build.
+- Frozen (`SIGSTOP`) and still connected: before #22077 (2026.8.1) the link is held for good, with no adverts for
+  300 s; the keepalive drop of the frozen session does not release it. An uncached request logs `Connection request
+  ignored, state: ESTABLISHED`, gets a connected reply and then a services timeout; a cached request adopts the link
+  and its notifications flow.
+- With #22077 (2026.11.0) the link is released at the swap in both of those variants; the first request logs
+  `ignored, state: DISCONNECTING` once and the retry connects.
 - An S3 proxy on Wi-Fi pinged at 70 to 1200 ms with BLE active, so some API calls time out; repeat each variant.
 - Building an old release such as 2026.8.x needs its own ESP-IDF (5.5.5) install. A shared IDF Python environment can
   fail its esptool pin after a newer constraints file lands, so point `ESPHOME_ESP_IDF_PREFIX` at a separate
