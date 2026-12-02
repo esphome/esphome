@@ -52,7 +52,7 @@ class PCM1863InputSelectTest : public ::testing::Test {
 };
 
 TEST_F(PCM1863InputSelectTest, EveryOptionWritesItsMuxBitsToBothChannels) {
-  this->adc_.setup();
+  this->adc_.call();
   ASSERT_FALSE(this->adc_.is_failed());
   static constexpr std::array<uint8_t, 7> MUX = {0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20};
   for (size_t index = 0; index < MUX.size(); index++) {
@@ -66,7 +66,7 @@ TEST_F(PCM1863InputSelectTest, EveryOptionWritesItsMuxBitsToBothChannels) {
 }
 
 TEST_F(PCM1863InputSelectTest, FailedWriteLeavesTheSelectUnpublished) {
-  this->adc_.setup();
+  this->adc_.call();
   this->bus_.fail = true;
   this->choose_(2);
   EXPECT_EQ(this->publishes_, 0u);
@@ -74,7 +74,7 @@ TEST_F(PCM1863InputSelectTest, FailedWriteLeavesTheSelectUnpublished) {
 }
 
 TEST_F(PCM1863InputSelectTest, FailedWriteDoesNotLeakIntoTheNextRequest) {
-  this->adc_.setup();
+  this->adc_.call();
   this->bus_.fail = true;
   this->choose_(2);
   this->bus_.fail = false;
@@ -84,9 +84,29 @@ TEST_F(PCM1863InputSelectTest, FailedWriteDoesNotLeakIntoTheNextRequest) {
   EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_L], PCM1863_INPUT_SEL_RSV | 0x10);
 }
 
+TEST_F(PCM1863InputSelectTest, InputSetBeforeSetupIsWrittenBySetup) {
+  EXPECT_TRUE(this->adc_.set_input(PCM1863_INPUT_VIN3));
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_L], 0);
+  this->adc_.call();
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_L], PCM1863_INPUT_SEL_RSV | 0x04);
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_ADC1_INPUT_SEL_R], PCM1863_INPUT_SEL_RSV | 0x04);
+}
+
+TEST_F(PCM1863InputSelectTest, MicGainSetBeforeSetupIsWrittenBySetupThenApplied) {
+  // 0.5 dB steps: 6 dB is 12, 10 dB is 20
+  EXPECT_TRUE(this->adc_.set_mic_gain(6.0f));
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_L], 0);
+  this->adc_.call();
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_L], 12);
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_R], 12);
+  EXPECT_TRUE(this->adc_.set_mic_gain(10.0f));
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_L], 20);
+  EXPECT_EQ(this->bus_.registers[PCM1863_REG_PGA_VAL_CH1_R], 20);
+}
+
 TEST_F(PCM1863InputSelectTest, FailedSetupRejectsTheSelect) {
   this->bus_.fail = true;
-  this->adc_.setup();
+  this->adc_.call();
   ASSERT_TRUE(this->adc_.is_failed());
   this->bus_.fail = false;
   this->choose_(3);

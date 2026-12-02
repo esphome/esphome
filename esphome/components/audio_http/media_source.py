@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components import audio, esp32, media_source, psram
+from esphome.components import audio, esp32, media_source, psram, wifi
 from esphome.components.const import CONF_VERIFY_SSL
 import esphome.config_validation as cv
 from esphome.const import CONF_BUFFER_SIZE, CONF_ID, CONF_TASK_STACK_IN_PSRAM
@@ -26,6 +26,8 @@ AudioHTTPMediaSource = audio_http_ns.class_(
 
 def _request_micro_decoder(config: ConfigType) -> ConfigType:
     audio.request_micro_decoder_support()
+    # A Wi-Fi roam drops the open stream, so roaming scans pause while a source is streaming
+    wifi.enable_runtime_roaming_suppression()
     return config
 
 
