@@ -1,0 +1,65 @@
+# Package: timing of N log lines through the logger, UART off, no API log subscriber during the run.
+esphome:
+  name: ${name}
+  includes:
+    - lghelp.hpp
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: 'ESP_LOGI("obs", "BOOTDONE");'
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+
+globals:
+  - id: hits
+    type: uint32_t
+    initial_value: '0'
+  - id: results
+    type: std::string
+
+button:
+  - platform: template
+    name: Bench
+    on_press:
+      - lambda: |-
+          static constexpr int N = 10000;
+          static constexpr int RUNS = 7;
+          id(results).clear();
+          char buf[96];
+          for (int r = 0; r < RUNS; r++) {
+            // filtered: INFO lines, on_message (if any) is WARN
+            uint32_t h0 = id(hits);
+            uint32_t c0 = lg_cycles();
+            for (int i = 0; i < N; i++) ESP_LOGI("bench", "x");
+            uint32_t cf = lg_cycles() - c0;
+            uint32_t hf = id(hits) - h0;
+            App.feed_wdt();
+            // matched: WARN lines
+            h0 = id(hits);
+            c0 = lg_cycles();
+            for (int i = 0; i < N; i++) ESP_LOGW("bench", "x");
+            uint32_t cm = lg_cycles() - c0;
+            uint32_t hm = id(hits) - h0;
+            App.feed_wdt();
+            // empty loop reference
+            c0 = lg_cycles();
+            for (int i = 0; i < N; i++) { __asm__ volatile("" ::: "memory"); }
+            uint32_t ce = lg_cycles() - c0;
+            snprintf(buf, sizeof(buf), "r%d f=%u/%u m=%u/%u e=%u;", r, (unsigned) cf, (unsigned) hf, (unsigned) cm,
+                     (unsigned) hm, (unsigned) ce);
+            id(results) += buf;
+          }
+  - platform: template
+    name: Report
+    on_press:
+      - lambda: |-
+          ESP_LOGI("obs", "CPU %u MHz", (unsigned) lg_cpu_mhz());
+          const std::string &s = id(results);
+          for (size_t i = 0; i < s.size(); i += 120) ESP_LOGI("obs", "RES %s", s.substr(i, 120).c_str());
+          ESP_LOGI("obs", "RESEND");

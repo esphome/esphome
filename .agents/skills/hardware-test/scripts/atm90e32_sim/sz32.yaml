@@ -1,0 +1,6 @@
+substitutions: {name: sz32, clk: GPIO18, mosi: GPIO23, miso: GPIO19, cs: GPIO5}
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+<<: !include size-common.yaml
