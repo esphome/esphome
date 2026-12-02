@@ -302,7 +302,7 @@ void BlkCli::finish_(bool ok, uint32_t abort, const char *why) {
   uint32_t us = micros() - this->t_start_us_;
   bool pass;
   if (s->expect_abort != 0) {
-    pass = abort == s->expect_abort;
+    pass = abort == s->expect_abort && this->bad_ == 0;  // corrupt data before the abort still fails
   } else {
     pass = ok && abort == 0 && this->bad_ == 0;
   }

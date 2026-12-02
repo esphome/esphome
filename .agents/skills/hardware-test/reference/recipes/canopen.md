@@ -55,9 +55,9 @@ python-canopen against the server on C3 A.
   MCP2515). `run.sh SRV CLI PORT_A PORT_B SECS OUT` builds and uploads (`-` keeps the image; never for a Pico server,
   which is captured from the boot after its upload), captures both boards from a reset and runs `ana.py`, which pairs
   each download with the server's `SRVDL` line (size, CRC, pattern errors) and exits 1 on a failed step, a mismatch
-  or a plan that did not finish (also a server reboot or a lost server port, an unused `SRVDL` line or a stimulus
-  nobody received, including `clistim` against a server without the `STIM` line, such as `srv32` instead of
-  `srvstim`). A fault step fails when its fault was never injected.
+  or a plan that did not finish (also a server reboot or a lost server port, an unused `SRVDL` line, a stimulus with
+  more refused sends than sent frames or one nobody received, including `clistim` against a server without the
+  `STIM` line, such as `srv32` instead of `srvstim`). A fault step fails when its fault was never injected.
 - `runtime_stats:` gives the longest loop pass (`main_loop active_max`); a component pair timing the loop by setup
   priority does not work, because components do not loop in setup priority order.
 
