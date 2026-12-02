@@ -2,7 +2,13 @@
 
 from dataclasses import dataclass, field
 
-from esphome.core import CORE, CoroPriority, EsphomeError, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    CoroPriority,
+    EsphomeError,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.core.entity_types import DATETIME_SUBTYPES, ENTITY_PLATFORMS
 from esphome.cpp_generator import (
     MockObj,
@@ -36,10 +42,7 @@ class AppListsState:
     emitted: bool = False
 
 
-def _get_state() -> AppListsState:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = AppListsState()
-    return CORE.data[DOMAIN]
+_get_state = core_data_accessor(DOMAIN, AppListsState)
 
 
 def _check_not_emitted(what: str) -> AppListsState:
