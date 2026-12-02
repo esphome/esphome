@@ -37,7 +37,8 @@ a violation.
 - `modes` in `example.yaml` lists the boot cases, one digit each (v1, v2, busy stuck high or low, floating, a v1
   that stays busy 25 ms after reset); the case index sits in `RTC_NOINIT` memory and survives `esp_restart()`.
   Each case runs six updates (full, partial, partial, unchanged frame, requested full, partial) and ends with a
-  `CASEDONE` line with the counters.
+  `CASEDONE` line with the counters. A step gives up after 130 s, past the driver's 120 s busy timeout, so a stuck
+  busy case takes minutes.
 - `txcmp.py RUN_A CASE_A RUN_B CASE_B` compares one case's command groups between two captures, for example a
   model that detects the version against the explicit model on dev.
 - `lvadd.yaml` adds LVGL with `update_when_display_idle: true` and counts draws that start while the display is

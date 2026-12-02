@@ -56,4 +56,4 @@ interval:
     then:
       - lambda: |-
           ESP_LOGI("lvt", "LVSTAT t=%u moves=%d draws=%d draws_while_busy=%d viol=%u busy_periods=%u resets=%u", (unsigned) millis(), id(moves), id(draws), id(draws_busy), (unsigned) stsim::M.violations, (unsigned) stsim::M.busy_periods, (unsigned) stsim::M.resets);
-          if (millis() > 65000 && strlen(stsim::R.modes) > 1) stsim::next_case();
+          if (!stsim::R_ALL_DONE && millis() > 65000 && strlen(stsim::R.modes) > 1) stsim::next_case();

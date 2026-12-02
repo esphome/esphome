@@ -91,8 +91,12 @@ static void IRAM_ATTR tick(void *) {
   portENTER_CRITICAL(&MUX);
   const int lv = level_locked(now);
   portEXIT_CRITICAL(&MUX);
-  if (lv < 0)
+  if (lv < 0) {
+    // the busy pin's own setup clears the pull-up install() set, so mode 7 keeps restoring it
+    if (M.mode == M_PULLUP_FLOAT)
+      gpio_ll_pullup_en(&GPIO, M.gpio);
     return;
+  }
   gpio_ll_set_level(&GPIO, (gpio_num_t) M.gpio, lv);
   gpio_ll_output_enable(&GPIO, (gpio_num_t) M.gpio);
 }
@@ -328,7 +332,6 @@ struct Runner {
   int n_steps{6};
   bool disabled{false};
   uint32_t t0{0}, t_next{0};
-  uint32_t upd_ms[16];
   uint32_t fails{0};
   int counter{0};
   bool done{false};
@@ -360,18 +363,20 @@ inline void poll() {
     const bool chip_busy = busy_locked(esp_timer_get_time());
     portEXIT_CRITICAL(&MUX);
     if (R.updating() || chip_busy) {
-      if (now - R.t0 > 60000) {
+      // past the driver's own 120 s busy timeout, so a stuck step is not blamed on the next one
+      if (now - R.t0 > 130000) {
         ESP_LOGW(TAG, "STEP %d stuck", R.step);
+        flush_group();
         R.fails++;
         R.pending = false;
         R.step++;
+        R.t_next = now + 500;
       }
       return;
     }
-    R.upd_ms[R.step] = now - R.t0;
     ESP_LOGI(TAG, "STEP %d done in %u ms (comp idle=%d) windows=%u cmds=%u busy_periods=%u viol=%u", R.step,
-             (unsigned) R.upd_ms[R.step], R.idle_comp ? (int) R.idle_comp() : -1, (unsigned) M.windows,
-             (unsigned) M.cmds, (unsigned) M.busy_periods, (unsigned) M.violations);
+             (unsigned) (now - R.t0), R.idle_comp ? (int) R.idle_comp() : -1, (unsigned) M.windows, (unsigned) M.cmds,
+             (unsigned) M.busy_periods, (unsigned) M.violations);
     flush_group();
     R.pending = false;
     R.step++;

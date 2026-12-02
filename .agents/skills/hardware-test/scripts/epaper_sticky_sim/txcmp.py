@@ -8,11 +8,13 @@ import sys
 
 
 def case_tx(path: str, case: int) -> list[str]:
-    out, cur = [], None
+    out, cur, done = [], None, False
     with pathlib.Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             if m := re.search(r"CASE (\d+) mode", line):
                 cur = int(m.group(1))
+                if cur == case:
+                    out = []  # a rerun after a crash starts the case again
                 continue
             if cur != case:
                 continue
@@ -21,7 +23,10 @@ def case_tx(path: str, case: int) -> list[str]:
             if m := re.search(r"STEP (\d) start", line):
                 out.append(f"--- step {m.group(1)}")
             if "CASEDONE" in line:
+                done = True
                 break
+    if not done or not any(e.startswith("c=") for e in out):
+        sys.exit(f"{path}: case {case} has no TX groups or never reached CASEDONE")
     return out
 
 
