@@ -199,10 +199,14 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `climate_ir_fuzz/` (climate IR decoder fuzz for the C++ unit tests)
 - `climate_ir_loop/` (climate IR loopback over the API: step driver, frame splitter and comparer, one-pin loopback board
   packages for the ESP32 and the D1 mini, whirlpool per-model runner)
+- `cover_triggers/` (cover trigger package generator with re-entry and benchmark covers, API driver, log
+  normaliser and cycle summary)
 - `crash_report/` (crash buttons, report fetch over the API)
 - `crash_report/quiet_then_subscribe.py` (drains a crash record, then subscribes to logs only after N quiet reboots)
 - `crc32/` (vector header and package)
 - `cse7766/` (API observer with ping)
+- `current_based_sim/` (simulated relays, position and current sensors for current_based, cover packages with learning
+  hooks, step driver and runner)
 - `dfrobot_sen0395/` (API driver and case runner)
 - `display_recorder/` (recording fake display component, test image writer, scene package, host checker)
 - `ds248x_sim/` (DS2482-800 simulator, configs, driver)
@@ -214,8 +218,12 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `esp8266_flash_prefs/` (Wi-Fi scan versus flash erase repro, interrupt load during the flash sync, reset and restore
   driver, API hold, crash, heap and pulse rate summaries)
 - `esp8266_lock_load/` (DS18B20 search and one-pin IR DUTs with a busy-wait control, UDP and HTTP load, runner)
+- `esp_web_tools/` (esp-web-tools dialog in a real Chrome with a fake Web Serial bridged to a board, in-page dialog
+  helpers, Wi-Fi, install and dashboard flows, device configs)
 - `espnow_link/` and `tcp_link/` (packet_interface links over ESP-NOW, UDP and TCP with checked streams)
 - `ezo_fake_bus/` (fake EZO I2C bus and step config, runner)
+- `fan_triggers/` (fan trigger package generator with nested speed calls and benchmark fans, API driver, log
+  normaliser; `cover_triggers/bench.py` summarises its cycles)
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)
@@ -235,6 +243,11 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `i2c_isr_fault/` (software INA219 with seeded faults on the master's own pads, bus package, runner and summary)
 - `i2c_recovery/` (wedge planting package with VL53L1X and Qwiic PIR files, ESP-IDF and RP2 recovery probes, scenario
   table)
+- `i2c_sim/pcm1863/` (fake PCM1863 register file with a transaction journal and reboot scenarios, API driver and runner)
+- `i2c_sim/rtc/` (fake DS1307, PCF8563, PCF85063 and BM8563 register files with a scripted check timeline, size A/B
+  config)
+- `i2c_sim/sht3x/` (two fake SHT3x with reset busy window, heater, disconnect and fault timeline plus a seeded soak)
+- `i2c_sim/sy6970/` (fake SY6970 and BQ25896 register files with a scripted status and ADC timeline)
 - `i2c_slave/` (D1 mini slave and BK7238 master configs)
 - `i2c_wire_ab/` (I2C wire token streams from host stubs, GPIO sniffers and an in-firmware target, `mux/` simulated
   TCA9548A host harness, device sweep, target and comparers)
@@ -260,6 +273,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `log_macros/` (log text A/B package and normaliser)
 - `log_str_tables/` (fake I2C and UART devices, per-PR packages, voice_assistant driver, log normaliser, diffs and name
   coverage)
+- `logger_on_message/` (on_message trigger package with stack tag and delay cases, driver and runner, dispatch benchmark
+  package, per-boot runner and summary)
 - `lognorm.py` (strips colours, timestamps and source line numbers from logs before a diff)
 - `lt_platform.py` (newest LibreTiny platform for the flash wrappers)
 - `lvgl_snapshot/` (LVGL snapshot and chart series dump header, package, PNG rebuilder)
@@ -324,12 +339,17 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   Home Assistant and wizard drivers)
 - `smp_udp_ota/` (SMP reset fault injector, OTA runner, per mode result check, MCUboot swap limit, running image check
   and slot blanking UF2, Thread device config)
+- `speaker_idle/` (speaker IDLE stack timeline with an I2S loopback through the GPIO matrix on one S3, end of sound
+  click marker, media set writer, phase driver, runner, metrics and dropout summaries)
 - `speaker_media_player/` (API player driver, pipeline task case runner)
 - `speaker_tts_pause/` (streamed TTS with a pause)
+- `spi_rec/` (fake register chips for 20 SPI drivers with a chip select window recorder, hardware bus tee and SPI3
+  wire sniffer)
 - `spi_self/` (config generator for four boards, capture header, runner, checker and build diff)
 - `static_buffer/` (`cg.static_buffer` probe components and config)
 - `sun/` (longitude sweep package, runner and checker)
-- `sx127x_sim/` (fake SX1276 and SX126x, two radios on a simulated air, SPI byte stream recorder and comparer)
+- `sx127x_sim/` (fake SX1276, SX126x and SX1231, two radios on a simulated air, SPI byte stream recorder and comparer,
+  SX1231 SPI record runner and comparer)
 - `tca9548a_real/` (mux scan, Wire transaction trace, soft watchdog runner)
 - `tcpbench/` (TCP and UDP throughput component, host bench, P4-WIFI6 builds, round runner, summary, C6 co-processor
   update)
@@ -339,7 +359,10 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `uart_button/` (UART0 loopback package, API driver with TX and RX counts, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
-- `uart_sim/duco/` (Duco box model, config generator, runner)
+- `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and per-node mode,
+  time remaining and flow level, with a config generator, select driver, checker and runner)
+- `uart_sim/frame_format/` (LengthFrameReader case generator for six components on virtual_uart buses, step player with
+  Tuya and CN105 models, per case comparer, runner)
 - `uart_sim/pms_feed/` (PMS5003T feeder and capture on the logger port, power management variants)
 - `uart_sim/virtual_uart/` (sds011 and mhz19 models on virtual_uart buses with overflow and ring checks, per platform
   configs, API capture)
