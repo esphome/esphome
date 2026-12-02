@@ -167,7 +167,8 @@ class TcpBridge : public Component {
           this->pdrop_++;
           this->rq_len_ = 0;
         }
-        this->tcp_->read_byte(&b);
+        if (!this->tcp_->read_byte(&b))
+          break;
         if (this->rq_len_ == 0) {
           if (b != 'Q' && b != 'C') {
             this->junk_++;
@@ -318,7 +319,11 @@ class TcpBridge : public Component {
           res = 1;
           ESP_LOGI(BTAG, "ROGUE self-connect started fd=%d", fd);
         }
+      } else {
+        ESP_LOGW(BTAG, "ROGUE socket() failed errno=%d", errno);
       }
+    } else if (this->rq_[4] == 1) {
+      ESP_LOGW(BTAG, "ROGUE skipped: a probe is still open or there is no self port");
     }
 #endif
     uint8_t r[6] = {'c', this->rq_[1], this->rq_[2], this->rq_[3], res, 0};
@@ -352,7 +357,8 @@ class TcpBridge : public Component {
   void responder_(uint32_t now) {
     uint8_t b;
     while (this->resp_->available()) {
-      this->resp_->read_byte(&b);
+      if (!this->resp_->read_byte(&b))
+        break;
       if (this->rl_ > 0 && now - this->rt_ > 50)
         this->rl_ = 0;
       if (this->rl_ == 0) {

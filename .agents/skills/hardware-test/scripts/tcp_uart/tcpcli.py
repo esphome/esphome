@@ -199,7 +199,9 @@ def cmd_load(a: argparse.Namespace) -> None:
         t.join()
     for c in clis:
         c.close()
-    summary(clis, f"load n={a.n} dur={a.dur} flags={a.flags}")
+    out = summary(clis, f"load n={a.n} dur={a.dur} flags={a.flags}")
+    if not any(f & 0x10 for f in flags) and out["total"]["cross"]:
+        sys.exit(f"cross-talk with hold: {out['total']['cross']}")
     if failed:
         sys.exit(f"clients stopped early: {sorted(failed)}")
 
@@ -222,17 +224,20 @@ def cmd_pool2(a: argparse.Namespace) -> None:
     for c in cl:
         c.request()
     res = {}
-    th = threading.Thread(
-        target=lambda: res.setdefault("c1", cl[0].request(0x03 | 0x0C))
-    )
+
+    def req(c: Cli, f: int = 0) -> None:
+        try:
+            res[f"c{c.cid}"] = c.request(f)
+        except Exception as e:  # noqa: BLE001
+            res[f"c{c.cid}"] = repr(e)  # a client the full pool closed
+
+    th = threading.Thread(target=req, args=(cl[0], 0x03 | 0x0C))
     th.start()  # client 1 (oldest traffic) starts a 3 x 400 ms held transaction
     time.sleep(0.1)
     # clients 2..4 send now; their requests wait for the turn
     w = []
     for c in cl[1:]:
-        t = threading.Thread(
-            target=lambda c=c: res.setdefault(f"c{c.cid}", c.request())
-        )
+        t = threading.Thread(target=req, args=(c,))
         t.start()
         w.append(t)
     time.sleep(0.2)
@@ -253,7 +258,10 @@ def cmd_allow(a: argparse.Namespace) -> None:
     cl = [Cli(a.host, a.port, i + 1) for i in range(4)]
     for c in cl:
         c.request()
-    print("rogue cmd ->", cl[0].request(1, kind="C"))
+    r = cl[0].request(1, kind="C")
+    print("rogue cmd ->", r)
+    if r != 1:
+        sys.exit("the self-connect did not start (ESP32 only; see the device log)")
     time.sleep(3.5)
     print("alive after rogue", [alive(c) for c in cl])
     print("reqs", [c.request() for c in cl])
