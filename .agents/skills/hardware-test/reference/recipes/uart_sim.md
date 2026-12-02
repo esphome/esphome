@@ -164,7 +164,8 @@ and decodes the same frames on the host.
 
 - The sensors drop repeated values, so repeated idle frames publish nothing: count `Frame:` lines, not states.
 - A cut frame followed at once by more frames fails its footer (one warning) and the frames inside it are recovered;
-  a cut frame followed by a 400 ms gap is dropped by the idle flush without a warning.
+  a cut frame followed by a 400 ms gap is kept through the gap (the idle flush finds no frame in it and puts it back),
+  and the idle flush after the next good frame finds that frame inside and drops the cut bytes, without a warning.
 - Expected result: 20 of 20 cases, soak frames equal to frames sent, no warnings, on ESP8266 and ESP32-S3.
 
 ## SMT100 soil sensor simulated on virtual_uart (#23336)
