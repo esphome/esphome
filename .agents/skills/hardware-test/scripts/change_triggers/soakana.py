@@ -37,6 +37,7 @@ def parse(r):
     return pairs, heap, up
 
 
+total_bad = 0
 for n in sys.argv[1:]:
     d = json.loads(pathlib.Path(f"{n}-soak.json").read_text(encoding="utf-8"))
     p0, h0, u0 = parse(d["r0"])
@@ -70,3 +71,5 @@ for n in sys.argv[1:]:
         f"{n}: steps={d['steps']} fired={tot} bad={bad} uptime {u0}->{u1}s heap {h0}->{h1} min={min(heaps)} max={max(heaps)}"
     )
     print("  " + " ".join(out))
+    total_bad += bad
+sys.exit(1 if total_bad else 0)  # a mismatching soak fails the run
