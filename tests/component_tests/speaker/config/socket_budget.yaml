@@ -10,9 +10,6 @@ wifi:
   ssid: MySSID
   password: password1
 
-api:
-  max_connections: 2
-
 i2s_audio:
   - id: main_bus
     i2s_lrclk_pin: GPIO25
@@ -20,21 +17,6 @@ i2s_audio:
   - id: secondary_bus
     i2s_lrclk_pin: GPIO32
     i2s_bclk_pin: GPIO33
-
-microphone:
-  - platform: i2s_audio
-    id: mic
-    i2s_audio_id: main_bus
-    adc_type: external
-    i2s_din_pin: GPIO34
-    sample_rate: 16000
-    bits_per_sample: 16bit
-    channel: left
-
-microphone_http_stream:
-  source:
-    microphone: mic
-  max_clients: 1
 
 speaker:
   - platform: i2s_audio

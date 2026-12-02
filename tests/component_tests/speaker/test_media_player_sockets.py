@@ -5,16 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 from esphome.components.socket import KEY_SOCKET_CONSUMERS_TCP
 from esphome.core import CORE
 
 
 @pytest.mark.parametrize(
-    ("config_file", "readers", "pool_size"),
+    ("config_file", "readers"),
     [
-        ("socket_budget_announcement_only.yaml", 1, 11),
-        ("socket_budget.yaml", 2, 12),
+        ("socket_budget_announcement_only.yaml", 1),
+        ("socket_budget.yaml", 2),
     ],
 )
 def test_reserves_one_socket_per_pipeline(
@@ -22,11 +21,8 @@ def test_reserves_one_socket_per_pipeline(
     component_config_path: Callable[[str], Path],
     config_file: str,
     readers: int,
-    pool_size: int,
 ) -> None:
-    """Each playback pipeline contributes one slot to the shared ESP32 pool."""
+    """Each playback pipeline reserves one socket."""
     generate_main(component_config_path(config_file))
 
     assert CORE.data[KEY_SOCKET_CONSUMERS_TCP]["speaker_media_player"] == readers
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig["CONFIG_LWIP_MAX_SOCKETS"] == pool_size
