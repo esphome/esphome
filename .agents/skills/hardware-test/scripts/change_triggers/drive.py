@@ -110,11 +110,15 @@ async def main() -> None:
 
     async def report() -> str:
         rep_ev.clear()
+        n0 = len(reports)
         press("Report")
         try:
             await asyncio.wait_for(rep_ev.wait(), 15)
         except TimeoutError:
             raise SystemExit("no REPORT") from None
+        # a dropped counter line would pair a stale one with this mismatches line
+        if len(reports) - n0 != 2 or "mismatches" in reports[-2]:
+            raise SystemExit(f"REPORT lines lost: {reports[n0:]}")
         return reports[-2] + " | " + reports[-1]
 
     await S(1.5)
@@ -259,8 +263,9 @@ async def main() -> None:
             ("mono", lights["mono"]),
             ("bin", lights["bin"]),
         ):
-            if (st := states.get(key)) is not None:
-                model[name][0] = st.state
+            if (st := states.get(key)) is None:
+                raise SystemExit(f"no {name} state")
+            model[name][0] = st.state
         end = time.time() + SOAK_S
         nxt_rep = time.time() + 60
         n = 0
