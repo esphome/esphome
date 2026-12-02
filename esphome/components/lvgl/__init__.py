@@ -29,7 +29,6 @@ from esphome.components.image import (
     ImageRGB565,
     get_image_metadata,
 )
-from esphome.components.lvgl_ortho import DOMAIN as LVGL_ORTHO_DOMAIN
 from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
 from esphome.components.zephyr import zephyr_add_prj_conf_min
 import esphome.config_validation as cv
@@ -57,6 +56,7 @@ from esphome.types import ConfigType
 from esphome.writer import clean_build
 from esphome.yaml_util import load_yaml
 
+from ..lvgl_ortho import DOMAIN as LVGL_ORTHO_DOMAIN
 from . import defines as df, lv_validation as lvalid, widgets
 from .animation import ANIMATION_SCHEMA, add_animation_triggers, animations_to_code
 from .automation import layers_to_code, lvgl_update
