@@ -16,7 +16,7 @@
 #include <SoftwareSerial.h>
 #endif
 
-#if defined(USE_BK72XX) || defined(USE_LN882X)
+#if defined(USE_BK72XX) || defined(USE_LN882X) || defined(USE_LIBRETINY_VARIANT_RTL8710B)
 #include <sdk_private.h>
 #endif
 #ifdef USE_LN882X
@@ -182,10 +182,16 @@ void LibreTinyUARTComponent::load_settings(bool dump_config) {
     ESP_LOGW(TAG, "Only a started hardware UART can load new settings");
     return;
   }
+  // set_baud_rate() can be called with 0 from a lambda; the port keeps its last rate
+  if (this->baud_rate_ == 0) {
+    ESP_LOGW(TAG, "Baud rate 0 is not valid; settings not changed");
+    return;
+  }
   // Bytes still to be sent would otherwise go out at the new settings. flush() returns once the FIFO is empty, and
   // on BK72xx it waits for the other port too, so this waits for the FIFO of this port, then one more character.
-  // A character is a start bit, up to 8 data bits, parity and 2 stop bits.
-  const uint32_t char_us = 12 * 1000000 / this->port_baud_rate_ + 1;
+  // A character is a start bit, up to 8 data bits, parity and 2 stop bits. A port a TX break reopened at rate 0 has
+  // nothing to wait for.
+  const uint32_t char_us = this->port_baud_rate_ == 0 ? 0 : 12 * 1000000 / this->port_baud_rate_ + 1;
 #if defined(USE_BK72XX)
   // The FIFO holds fewer than 256 bytes (8-bit count): if it does not drain by then, the settings stay unchanged
   const uint32_t start = micros();
@@ -197,8 +203,16 @@ void LibreTinyUARTComponent::load_settings(bool dump_config) {
   }
   delay_microseconds_safe(char_us);
 #elif defined(USE_LIBRETINY_VARIANT_RTL8710B)
-  // flush() here gives up after about 1 ms: wait for the 16-byte FIFO and the shift register instead
-  delay_microseconds_safe(17 * char_us);
+  // flush() here gives up after about 1 ms: wait for the transmitter-empty bit (FIFO and shift register) instead,
+  // for at most the 16-byte FIFO and the shift register; an idle port does not wait
+  const UART_TypeDef *uart = UART_DEV_TABLE[this->hardware_idx_].UARTx;
+  const uint32_t start = micros();
+  while ((uart->LSR & RUART_LINE_STATUS_REG_TEMT) == 0) {
+    if (micros() - start > 17 * char_us) {
+      ESP_LOGW(TAG, "TX did not finish; settings not changed");
+      return;
+    }
+  }
 #elif defined(USE_LN882X)
   // flush() returns while two characters are still in the UART (holding and shift register)
   hardware->flush();
