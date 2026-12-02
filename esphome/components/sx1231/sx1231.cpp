@@ -33,12 +33,7 @@ PROGMEM_STRING_TABLE(ShapingStrings, "NONE", "GAUSSIAN_BT_1_0", "GAUSSIAN_BT_0_5
 
 uint8_t SX1231::read_register_(uint8_t reg) { return this->read_register(reg); }
 
-void SX1231::write_register_(uint8_t reg, uint8_t value) {
-  this->enable();
-  this->write_byte(reg | 0x80);
-  this->write_byte(value);
-  this->disable();
-}
+void SX1231::write_register_(uint8_t reg, uint8_t value) { this->write_register(reg | 0x80, value); }
 
 // Burst write: the radio moves to the next register after each byte
 void SX1231::write_registers_(uint8_t reg, const uint8_t *data, size_t len) {
@@ -71,10 +66,7 @@ void SX1231::setup() {
     return;
   }
   // After the radio is known to work: core keeps a loop request from a failed component pending for good
-  if (this->dio0_pin_ != nullptr) {
-    this->dio0_pin_->setup();
-    this->dio0_pin_->attach_interrupt(&SX1231::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-  }
+  setup_wake_interrupt(this->dio0_pin_, this, gpio::INTERRUPT_RISING_EDGE);
   this->state_ = RadioState::RADIO_STATE_IDLE;
   this->set_interval(RX_STALL_CHECK_INTERVAL_MS, [this]() { this->restart_stalled_rx_(); });
 }
@@ -271,7 +263,8 @@ SX1231Error SX1231::start_transmit_(const uint8_t *data, size_t len) {
   // Drop any part of a packet that was still arriving
   this->write_register_(REG_IRQ_FLAGS2, FIFO_OVERRUN);
   if (this->applied_.payload_length == 0) {
-    this->write_register_(REG_FIFO, len);
+    const uint8_t length = len;
+    this->write_fifo_(&length, 1);
   }
   this->write_fifo_(data, len);
   if (!this->set_mode_(MODE_TX)) {
@@ -321,7 +314,7 @@ void SX1231::call_listeners_(std::span<const uint8_t> packet, float rssi, float 
     listener->on_packet(packet, rssi, snr);
   }
 #endif
-  this->packet_trigger_.trigger(ByteView(packet.data(), packet.size()), rssi, snr);
+  this->packet_callback_.call(ByteView(packet.data(), packet.size()), rssi, snr);
 }
 
 void SX1231::loop() {
