@@ -74,7 +74,8 @@ media player with on-device WAVs (`mkwav.sh`). microWakeWord does not start by i
   passive `sound_level` sensors).
 - `mwwpeek.hpp` reads StreamingModel's protected stream state (stride step, pending score, loaded, warm-up) through
   member pointers formed in a StreamingModel subclass (WakeWordModel is final), logs the step sequence for 250 ms
-  after each enable and the state kept after an unload.
+  after each enable that reloads the model (an enable of a loaded model only logs `reload=0`) and the state kept after
+  an unload.
 - `drv.py HOST baseline|cycles|silent|warm|switch|startstop ...`, `runall.sh HOST OUT [soak]` and `an.py CAP DRV` (per
   phase counts, phases split by the driver's PHASE lines on the same clock; a failed phase is marked `FAILED`). The 1 ms poller misses step values when
   features arrive in a burst; such a sample is logged `INCONCLUSIVE`, not `EARLY`, so count partial strides from the
