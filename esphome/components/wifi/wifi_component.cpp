@@ -1242,6 +1242,10 @@ void WiFiComponent::clear_sta() {
     ap = WiFiAP{};
   this->sta_.clear();
   this->selected_sta_index_ = -1;
+  // Held scan results stay for listing, but none belongs to a configured network now
+  ScanResultsLock lock(this);
+  for (auto &res : this->scan_result_)
+    res.set_matches(false);
 }
 void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_sta();  // Also clears roaming state
@@ -2172,9 +2176,11 @@ bool WiFiComponent::transition_to_phase_(WiFiRetryPhase new_phase) {
         ESP_LOGI(TAG, "Fast connect exhausted, falling back to scan");
       }
 #endif
-      // Trigger scan if we don't have scan results OR if transitioning from phases that need fresh scan
-      if (this->scan_result_.empty() || old_phase == WiFiRetryPhase::EXPLICIT_HIDDEN ||
-          old_phase == WiFiRetryPhase::RETRY_HIDDEN || old_phase == WiFiRetryPhase::RESTARTING_ADAPTER) {
+      // Trigger scan if we have no scan result for a configured network OR if transitioning from phases that
+      // need fresh scan
+      if (this->scan_result_.empty() || !this->scan_result_[0].get_matches() ||
+          old_phase == WiFiRetryPhase::EXPLICIT_HIDDEN || old_phase == WiFiRetryPhase::RETRY_HIDDEN ||
+          old_phase == WiFiRetryPhase::RESTARTING_ADAPTER) {
         this->selected_sta_index_ = -1;  // Will be set after scan completes
         this->start_scanning();
         return true;  // Started scan, wait for completion
