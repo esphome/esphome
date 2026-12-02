@@ -202,7 +202,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   runner, log normaliser and soak summary)
 - `climate_ir_fuzz/` (climate IR decoder fuzz for the C++ unit tests)
 - `climate_ir_loop/` (climate IR loopback over the API: step driver, frame splitter and comparer, one-pin loopback board
-  packages for the ESP32 and the D1 mini, whirlpool per-model runner)
+  packages for the ESP32 and the D1 mini, whirlpool per-model runner; `tables/` serial-only code table A/B with
+  injected frames; `fujitsu/` Fujitsu reference encoder, step plan and analyzer)
 - `cover_triggers/` (cover trigger package generator with re-entry and benchmark covers, API driver, log normaliser and
   cycle summary)
 - `crash_report/` (crash buttons, report fetch over the API)
