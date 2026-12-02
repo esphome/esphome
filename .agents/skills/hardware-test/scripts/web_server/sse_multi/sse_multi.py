@@ -7,7 +7,7 @@ Each session is a raw TCP connection to /events (chunked or raw body). Events go
 ({"t", "event", "data"}). A `state` event with `domain` is a listing (detail_all) entry, one without is a bare state.
 Entities whose value is a counter (sensors publishing n++, text sensors "n:...") are checked for:
 - listing first: no bare state before the session's last listing entry;
-- per entity order: values strictly increasing; gaps (missing n) and repeats counted;
+- per entity order: no value goes backwards; gaps (missing n) and repeats (by design, see the recipe) are counted;
 - across sessions: over each entity's common value range, the same values, the same bytes per value, and the same
   interleaving of all entities (order_equal);
 - rate: bare states per second, and per window when a session is stalled;
