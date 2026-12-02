@@ -11,6 +11,7 @@
 #include "esphome/components/tflite_micro_runtime/tflite_micro_runtime.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/preferences.h"
+#include "esphome/core/string_ref.h"
 
 #include <atomic>
 
@@ -98,9 +99,9 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   // Written by one side and read by the other.
   std::atomic<State> state_{State::STATE_STOPPED};
   std::atomic<Error> error_{Error::ERROR_NONE};
-  std::atomic<bool> wanted_{false};
-  std::atomic<bool> enabled_{true};
-  std::atomic<bool> detected_{false};
+  std::atomic<uint8_t> wanted_{0};
+  std::atomic<uint8_t> enabled_{1};
+  std::atomic<uint8_t> detected_{0};
   std::atomic<uint8_t> detected_probability_{0};
 
   uint8_t probability_cutoff_{229};
