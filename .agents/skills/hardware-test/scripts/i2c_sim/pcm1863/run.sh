@@ -4,7 +4,7 @@
 D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$(dirname "$D")")
 W=${W:?set W to the directory holding the built yaml}; PORT=${PORT:?set PORT}; PY=${PY:-python3}
 cd "$W" || exit 1
-N=${1:?name}; F=$W/.esphome/build/$N/build/firmware.factory.bin
+N=${1:?name}; F=$PWD/.esphome/build/$N/build/firmware.factory.bin
 $PY -m esptool --chip esp32 -p "$PORT" -b 460800 write-flash 0x0 "$F" > "$N-upload.log" 2>&1 ||
   { echo upload failed; tail -3 "$N-upload.log"; exit 1; }
 $PY "$S/serial_capture.py" "$PORT" 300 "serial-$N.txt" --reset --baud 460800 > "$N-capture.err" 2>&1 &
