@@ -306,7 +306,6 @@ void DMXComponent::dump_config() {
   if (this->mode_ == DMXMode::DMX_MODE_TX) {
     ESP_LOGCONFIG(TAG, "  TX interval: %u ms", static_cast<unsigned>(this->tx_interval_ms_));
   }
-
 }
 
 }  // namespace esphome::dmx
