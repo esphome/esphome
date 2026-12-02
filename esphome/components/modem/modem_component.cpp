@@ -739,8 +739,15 @@ ModemState ModemComponent::handle_state_enabling_() {
           exited = true;
           break;
         }
+        bool off_expected = false;
+#ifdef USE_MODEM_POWER_KEY
+        // Before the first press, a silent modem is most likely switched off, which the press is for
+        off_expected = this->power_key_presses_ == 0;
+#endif
         // A UART that refused a rate set BAUD
-        if (!rejected) {
+        if (!rejected && off_expected) {
+          ESP_LOGD(TAG, "Modem not responding at %d baud; it may be switched off", detected);
+        } else if (!rejected) {
           this->not_responding_(detected);
         }
         const uint32_t delay_ms = this->next_probe_delay_();
