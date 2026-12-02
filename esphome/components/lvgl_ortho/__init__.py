@@ -2,11 +2,7 @@
 
 import esphome.codegen as cg
 from esphome.components import display
-from esphome.components.esp32 import (
-    VARIANT_ESP32P4,
-    add_idf_component,
-    only_on_variant,
-)
+from esphome.components.esp32 import VARIANT_ESP32P4, add_idf_component, only_on_variant
 import esphome.config_validation as cv
 from esphome.const import CONF_DISPLAY_ID, CONF_ID, CONF_ROTATION
 from esphome.core import CORE
