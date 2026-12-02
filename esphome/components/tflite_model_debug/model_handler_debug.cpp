@@ -29,6 +29,9 @@ int32_t quantize_normalized(const TfLiteTensor *input, float value) {
   return static_cast<int32_t>(std::round(value / scale)) + input->params.zero_point;
 }
 
+/// Channel order of a candidate, for the logs.
+const char *order_name(bool bgr) { return bgr ? "BGR" : "RGB"; }
+
 }  // namespace
 
 }  // namespace esphome::tflite_model_debug
@@ -36,17 +39,17 @@ int32_t quantize_normalized(const TfLiteTensor *input, float value) {
 namespace esphome::tflite_model_loader {
 
 using tflite_model_debug::debug_utils::tflite_type_to_string;
+using tflite_model_debug::order_name;
 using tflite_model_debug::quantize_normalized;
 
 ESPHOME_LOG_TAG(TAG, "tflite_model_debug");
 
-void ModelHandler::debug_input_quantization_analysis(const uint8_t *input_data, size_t input_size,
-                                                     const std::string &stage) {
+void ModelHandler::debug_input_quantization_analysis(const uint8_t *input_data, size_t input_size, const char *stage) {
   TfLiteTensor *input = this->input_tensor();
   if (!input || !input_data || input_size == 0)
     return;
 
-  ESP_LOGI(TAG, "=== INPUT QUANTIZATION ANALYSIS: %s ===", stage.c_str());
+  ESP_LOGI(TAG, "=== INPUT QUANTIZATION ANALYSIS: %s ===", stage);
   ESP_LOGI(TAG, "Input quantization: scale=%.6f, zp=%d", input->params.scale,
            static_cast<int>(input->params.zero_point));
   ESP_LOGI(TAG, "Input size: %zu bytes", input_size);
@@ -238,15 +241,14 @@ std::vector<ImageModelConfig> ModelHandler::generate_debug_configs() const {
       return {};
   }
 
-  const std::vector<std::string> input_orders = {"RGB", "BGR"};
   const std::vector<bool> normalize_options = {true, false};
 
   std::vector<ImageModelConfig> configs;
-  for (const auto &order : input_orders) {
+  for (bool bgr : {false, true}) {
     for (bool norm : normalize_options) {
       ImageModelConfig cfg;
-      cfg.input_order = order;
-      cfg.input_size.assign({width, height});
+      cfg.bgr = bgr;
+      cfg.input_size = {width, height};
       cfg.normalize = norm;
       cfg.input_type = input_type;
       cfg.input_channels = channels;
@@ -283,7 +285,7 @@ bool ModelHandler::invoke_model(const uint8_t *data, size_t len) {
   }
 
   const ImageModelConfig &config = this->image_config_;
-  const bool swap_red_blue = config.input_order == "BGR" && channels == 3;
+  const bool swap_red_blue = config.bgr && channels == 3;
   const float value_scale = config.normalize ? 1.0f / 255.0f : 1.0f;
 
   // Source channel for one output channel: RGB order, red/blue swapped for BGR,
@@ -335,8 +337,8 @@ bool ModelHandler::invoke_model(const uint8_t *data, size_t len) {
 void ModelHandler::test_configuration(const ImageModelConfig &config,
                                       const std::vector<std::vector<uint8_t>> &zone_data,
                                       std::vector<ConfigTestResult> &results) {
-  ESP_LOGI(TAG, "Testing Config: Order=%s Size=%dx%d Norm=%d Type=%s", config.input_order.c_str(), config.input_size[0],
-           config.input_size[1], config.normalize, config.input_type.c_str());
+  ESP_LOGI(TAG, "Testing Config: Order=%s Size=%dx%d Norm=%d Type=%s", order_name(config.bgr), config.input_size[0],
+           config.input_size[1], config.normalize, config.input_type);
 
   // Only test if input size matches model expectation
   if (this->get_input_width() != config.input_size[0] || this->get_input_height() != config.input_size[1]) {
@@ -375,7 +377,7 @@ void ModelHandler::test_configuration(const ImageModelConfig &config,
         // The dump pairs raw zone byte i with tensor entry i, which only holds when
         // invoke_model() reads three channels in RGB order: a grayscale model takes
         // the green byte of every pixel, so the two indices would drift apart.
-        if (config.input_order == "RGB" && this->get_input_channels() == 3)
+        if (!config.bgr && this->get_input_channels() == 3)
           this->debug_int8_conversion_details(input, zone.data(), zone.size());
       }
       this->debug_output_tensor_details(output);
@@ -452,8 +454,8 @@ void ModelHandler::debug_test_parameters(const std::vector<std::vector<uint8_t>>
   ESP_LOGI(TAG, "=== TOP CONFIGURATIONS ===");
   for (size_t j = 0; j < std::min(static_cast<size_t>(10), results.size()); j++) {
     const auto &r = results[j];
-    ESP_LOGI(TAG, "#%zu: Conf=%.4f [%s %dx%d %s]", j + 1, r.avg_confidence, r.config.input_order.c_str(),
-             r.config.input_size[0], r.config.input_size[1], r.config.input_type.c_str());
+    ESP_LOGI(TAG, "#%zu: Conf=%.4f [%s %dx%d %s]", j + 1, r.avg_confidence, order_name(r.config.bgr),
+             r.config.input_size[0], r.config.input_size[1], r.config.input_type);
   }
 }
 
@@ -484,8 +486,8 @@ void ModelHandler::log_input_stats() const {
     for (int i = 0; i < sample_size; i++) {
       ESP_LOGD(TAG, "  [%d]: %.4f", i, data[i]);
       if (log_channel_groups && i % this->image_config_.input_channels == 2) {
-        ESP_LOGD(TAG, "    -> %s: [%.3f, %.3f, %.3f]", this->image_config_.input_order.c_str(), data[i - 2],
-                 data[i - 1], data[i]);
+        ESP_LOGD(TAG, "    -> %s: [%.3f, %.3f, %.3f]", order_name(this->image_config_.bgr), data[i - 2], data[i - 1],
+                 data[i]);
       }
     }
   } else if (input->type == kTfLiteInt8) {
@@ -493,7 +495,7 @@ void ModelHandler::log_input_stats() const {
     for (int i = 0; i < sample_size; i++) {
       ESP_LOGD(TAG, "  [%d]: %d", i, data[i]);
       if (log_channel_groups && i % this->image_config_.input_channels == 2) {
-        ESP_LOGD(TAG, "    -> %s: [%d, %d, %d]", this->image_config_.input_order.c_str(), data[i - 2], data[i - 1],
+        ESP_LOGD(TAG, "    -> %s: [%d, %d, %d]", order_name(this->image_config_.bgr), data[i - 2], data[i - 1],
                  data[i]);
       }
     }
@@ -502,7 +504,7 @@ void ModelHandler::log_input_stats() const {
     for (int i = 0; i < sample_size; i++) {
       ESP_LOGD(TAG, "  [%d]: %u", i, data[i]);
       if (log_channel_groups && i % this->image_config_.input_channels == 2) {
-        ESP_LOGD(TAG, "    -> %s: [%u, %u, %u]", this->image_config_.input_order.c_str(), data[i - 2], data[i - 1],
+        ESP_LOGD(TAG, "    -> %s: [%u, %u, %u]", order_name(this->image_config_.bgr), data[i - 2], data[i - 1],
                  data[i]);
       }
     }
