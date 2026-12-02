@@ -144,6 +144,40 @@ config (no Wi-Fi; `sxpr.yaml` and `sxbase.yaml` are two-line wrappers setting `s
   raw TX mode (LoRa) or two empty ones (FSK), and was marked failed after a blocking send timed out because RX is
   refused while the chip is still in TX. The PR passed every case.
 
+## SX127x long packets: FIFO level model (#18547)
+
+`scripts/sx127x_sim/sxair.hpp` models FSK long packet receive: `sxair::stream(&model, data, len, cut)` puts one packet
+on air towards that receiver only and feeds it into the 64 byte FIFO byte by byte at the bitrate in its RegBitrate,
+after the preamble and sync word airtime (a 100 us `esp_timer`, started by `add_streamer(&model, dio1_gpio)`).
+RegIrqFlags2 has FifoFull, FifoEmpty, FifoLevel (count > RegFifoThresh & 0x3F) and FifoOverrun; a byte that lands on a
+full FIFO is lost and sets FifoOverrun (counter `overruns`), and writing FifoOverrun clears it and the FIFO, which
+otherwise survives RX re-entry in the unlimited length format. A fixed length FSK packet whose length differs from
+RegPayloadLength is dropped (`rx_too_long`). DIO1 follows RegDioMapping1 bits 5:4 (00 FifoLevel, 01 FifoEmpty,
+10 FifoFull) on a second real pad (`Radio::dio1_gpio`, switched by `late_pins()`). Leaving RX mid packet loses the
+rest (`stream_lost_sync`). `noise_after` keeps feeding
+random bytes after the packet (or the cut) while the receiver stays in RX, as an unlimited length receiver probably
+does on a real chip (not verified). RegRssiValue (0x11) returns the packet level while one is heard or held, else a
+-115 dBm floor. Register bursts auto-increment (the FIFO address stays fixed). `sxair::deliver()` hands a short packet
+over at once (PayloadReady or RxDone) for the short and LoRa cases. The air holds up to 8 radios.
+- Runner: `lprun.hpp` with `gen_lp.py NAME pr|q|dev [pico|s3box]`, run in this folder with a NAME starting with `lp`.
+  Six radios (FSK variable, FSK fixed 32, LoRa, fixed 200 long, one-byte length lambda, 0xA5 plus 16-bit length lambda
+  with -1 on 0xFF), each on its own software SPI bus with fake pins; `q` swaps in one 100 byte long radio (the shared
+  buffer must stay at 255), `dev` keeps only the three short radios. Cases: short regressions, bitrate sweep 4.8 k to
+  300 kbps, a loop blocked 5 to 20 ms every 20 ms, lambda lengths 10/100/256/300/1024/1100, marker drop, stalls (cut
+  mid air), runtime `set_payload_length(2000)`, and a 10 min soak with heap and loop task allocation counts
+  (`CONFIG_HEAP_USE_HOOKS`). `lp_run.sh NAME PORT SECS` flashes the factory image and captures from a reset;
+  then runs `lp_an.py run-NAME.txt`: one row per case with its driver warnings, exit 1 on a reboot, a case with no
+  result, no `LP ALLDONE`, a bitrate mismatch, `LP CFGBAD`, `LP TIMEOUT`, soak allocations or no `LP SOAK`,
+  `LP NOHOOK`, bad, missing, extra or stray packets, an underflow, or an overrun (block15/block20 may overrun and
+  miss packets). A PR run takes about 13 min.
+- Pads: on an ESP32-PICO-D4 the interrupt lines are GPIO4/22/21/19/23/18; on an ESP32-S3-BOX-3 the dock PMOD pins
+  GPIO9 to 14. Keep them clear of anything else wired to the board.
+- Limits: the fake SPI is bit banged at the speed of the model, so the drain rate is not a real SPI bus, and nothing
+  else runs (no Wi-Fi). The overrun edge in the block cases matches the arithmetic (64 bytes at 38.4 kbps = 13.3 ms).
+- On #18547 every byte arrived right from 4.8 k to 300 kbps (FIFO peak 34 of 64 at 300 k), an overrun happened only
+  when the loop was blocked 15 ms or more at 38.4 kbps and the radio recovered after it, and 6690 packets in 10 min
+  made no allocation with a flat heap.
+
 ## Two radios and a simulated air (#21110)
 
 `scripts/sx127x_sim/sxair.hpp` (models and air), `sxlink.hpp` (runner), `gen_pair.py OUTDIR` (writes `lpair` two SX127x
