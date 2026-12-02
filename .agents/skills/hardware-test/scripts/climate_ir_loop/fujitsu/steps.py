@@ -116,12 +116,12 @@ def rx_steps() -> list[dict]:
             "handset settings 24.5",
         )
     )
-    # Fahrenheit flag set: 72 F on an ARREW4E remote (field 28)
+    # Fahrenheit flag set: 86 F (field 42) gives 30.0; 29.0 means the flag was ignored
     s.append(
         inj(
             encode_state(
                 "arrew4e",
-                72,
+                86,
                 "cool",
                 "auto",
                 "off",
@@ -129,7 +129,7 @@ def rx_steps() -> list[dict]:
                 unknown_bit=True,
                 fahrenheit=True,
             ),
-            "arrew4e 72F fahrenheit flag",
+            "arrew4e 86F fahrenheit flag",
         )
     )
     # ARRAH2E quarter-degree field the IRremote encoder can produce (22.5 -> field 26)

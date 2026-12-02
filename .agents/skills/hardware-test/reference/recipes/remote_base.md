@@ -201,8 +201,9 @@ frame is dumped raw on serial (460800) and decoded on the host.
   receiver entity's state update after each step instead of a fixed sleep. `analyze.py RUN.jsonl [BASE.jsonl]`
   checks TX bytes against the reference, RX states against the reference decode (same model and cross model) and,
   with a base run, the ARRAH2E frames and states step by step. The Fahrenheit flag frame is expected in Celsius at
-  0.5 steps (72 °F gives 22.0). It exits 1 on a TX, inject or same-model RX mismatch, an A RX wait timeout in
-  either run or an unfinished or empty drive; cross-model RX and the base differences are informational.
+  0.5 steps (86 °F gives 30.0; 29.0 means the flag was ignored). It exits 1 on a TX, inject or same-model RX
+  mismatch, an A RX wait timeout in either run or an unfinished or empty drive; cross-model RX and the base
+  differences are informational.
 - Do not stream raw dumps over the API log on ESP8266: climate states arrive seconds late (`run.sh` sets `NOLOG=1`).
 - IRremote's ARREW4E encoder leaves byte 14 at 0x00 (it sets the 0x20 bit only for ARRAH2E and friends); the real
   ARREW4E handset sends 0x20, and ESPHome sends 0x20 for both models. The analysis compares with 0x20 and reports the

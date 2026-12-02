@@ -243,7 +243,7 @@ def main():
                 )
             if s["kind"] == "inject" and (
                 not same
-                or s["tag"].startswith(("handset", "arrew4e 72F", "arrah2e field"))
+                or s["tag"].startswith(("handset", "arrew4e 86F", "arrah2e field"))
             ):
                 print(f"  RX {ent} <- {s['tag']:28s} {hx(air)} -> {s['states'][ent]}")
     for k, (n, ok, strict) in sorted(tally.items()):
