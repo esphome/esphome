@@ -29,6 +29,12 @@ for r in range(rounds):
     for i, s in socks:
         if (i // 2) % 2 == 0:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        else:
+            # unread data makes Linux close with RST, so drain the FIN half first
+            s.setblocking(False)
+            with contextlib.suppress(OSError):
+                while s.recv(4096):
+                    pass
         with contextlib.suppress(OSError):
             s.close()
     tot_ok += len(socks)

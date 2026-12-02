@@ -99,7 +99,7 @@ Scripts: `scripts/rp2_usbncm/`. Results: https://github.com/esphome/esphome/pull
 ## RPAsyncTCP abort inside the recv callback (esphome-libs/RPAsyncTCP#1)
 
 Scripts: `scripts/rpasynctcp/` against a Pico 2 W running `web_server`. `curlloop.sh HOST PATH N` (curl with a 1 s
-limit, exit code histogram), `rstkill.py HOST N [PATH]` (RST closes mid-request, mid-response and right after the
+limit, histogram of HTTP status and exit code), `rstkill.py HOST N [PATH]` (RST closes mid-request, mid-response and right after the
 handshake), `run12.sh HOST CAPFILE TAG` (both of those, with the device's boot and crash counts from a serial capture
 before and after), `pcbflood.py HOST ROUNDS [CONC]` (more connections than the pcb pool), `soak.py HOST SECONDS` (one
 held `/events` client plus RST bursts every 60 s), `abortrecv.py HOST N` (first bytes that make the web server call

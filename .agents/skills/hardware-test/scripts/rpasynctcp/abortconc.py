@@ -22,7 +22,7 @@ def get(path: str, hold: float) -> str:
             s.sendall(
                 f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()
             )
-            end, got = time.time() + hold, b""
+            end, got, eof = time.time() + hold, b"", False
             # an idle /events stream sends nothing until its 10 s ping, so the hold deadline ends the read
             while (left := end - time.time()) > 0:
                 s.settimeout(left if got else max(left, 3))
@@ -31,13 +31,19 @@ def get(path: str, hold: float) -> str:
                 except TimeoutError:
                     break
                 if not d:
+                    eof = True
                     break
                 got += d
         except OSError as e:
             return type(e).__name__
     if not got:
         return "noanswer"
-    return "ok" if got.startswith(b"HTTP/1.1 200") else "bad"
+    if not got.startswith(b"HTTP/1.1 200"):
+        return "bad"
+    # / is sent with Connection: close and must end with a FIN; /events must stay open for the hold
+    if eof != (path == "/"):
+        return "stalled" if path == "/" else "closed"
+    return "ok"
 
 
 tot = {}

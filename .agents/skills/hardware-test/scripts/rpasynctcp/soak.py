@@ -16,13 +16,14 @@ st |= {"rst": 0, "rstnoanswer": 0, "rstopenfail": 0}
 
 def sse() -> None:
     while time.time() < end:
+        last = time.time()
         try:
             # well above the device's 10 s ping, so a quiet healthy stream is not a drop
             with socket.create_connection((host, 80), timeout=25) as s:
                 s.sendall(
                     f"GET /events HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\n\r\n".encode()
                 )
-                last, tail = time.time(), b""
+                tail = b""
                 while time.time() < end:
                     d = s.recv(4096)
                     if not d:
@@ -36,7 +37,9 @@ def sse() -> None:
                     st["events"] += buf.count(b"event: ") - tail.count(b"event: ")
                     tail = buf[-6:]
         except OSError as e:
-            if time.time() >= end:
+            # a stall in the last 25 s ends after the run; still count its gap and a timeout as a drop
+            st["maxgap"] = max(st["maxgap"], time.time() - last)
+            if time.time() >= end and not isinstance(e, TimeoutError):
                 break
             st["drops"] += 1
             print(f"{time.strftime('%T')} sse drop: {e}", flush=True)
