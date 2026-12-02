@@ -33,22 +33,11 @@ for line in txt:
     n, _, v = rest.rpartition(": ")
     with contextlib.suppress(ValueError):
         vals.setdefault(n, []).append(float(v))
-for n in (
-    "Voltage",
-    "Current",
-    "Power",
-    "Apparent Power",
-    "Reactive Power",
-    "Power Factor",
-    "Energy",
-    "Total Energy",
-    "Total Energy Since Boot",
-):
-    v = vals.get(n)
-    if v:
-        print(
-            f"  {n:24s} n={len(v):3d} mean={statistics.fmean(v):9.4f} min={min(v):9.4f} max={max(v):9.4f} first={v[0]:.4f} last={v[-1]:.4f}"
-        )
+for n in sorted(vals):
+    v = vals[n]
+    print(
+        f"  {n:24s} n={len(v):3d} mean={statistics.fmean(v):9.4f} min={min(v):9.4f} max={max(v):9.4f} first={v[0]:.4f} last={v[-1]:.4f}"
+    )
 print(
     f"  frames/10s: n={len(fr)} min={min(fr) if fr else None} max={max(fr) if fr else None} mean={statistics.fmean(fr) if fr else 0:.2f}"
 )
