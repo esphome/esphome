@@ -48,6 +48,8 @@ def norm(path):
         if tag == "frsim" and msg.startswith("CASE "):
             started = True
             cur = msg.split(" ", 2)[2]
+            if cur in cases:  # a reboot replays the cases and would hide the first run
+                sys.exit(f"{path}: case {cur} ran twice, did the board reboot?")
             cases[cur] = []
             continue
         if not started:
