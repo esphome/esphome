@@ -249,3 +249,5 @@ water_heater:
     name: "Boiler"
     optimistic: true
     supported_modes: ["OFF", ECO, PERFORMANCE]
+    away: "return {};"  # empty lambdas enable the away and on/off traits
+    is_on: "return {};"

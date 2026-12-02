@@ -180,7 +180,8 @@ class Sse(threading.Thread):
     def parse(self) -> list[tuple[str, str]]:
         text = self.body().decode("utf-8", "replace")
         out = []
-        for block in re.split(r"\r?\n\r?\n", text):
+        # the last element has no blank line after it: unfinished when the capture stopped
+        for block in re.split(r"\r?\n\r?\n", text)[:-1]:
             ev, data = "message", []
             for line in block.splitlines():
                 if line.startswith("event:"):
@@ -457,7 +458,7 @@ def main() -> int:
         time.sleep(1)
         sse.stop = True
         sse.join(5)
-        if sse.error or not (events := sse.parse()):
+        if sse.error or sse.is_alive() or not (events := sse.parse()):
             print(f"SSE capture failed: {sse.error or 'no events'}")
             pathlib.Path(a.sse_out).unlink(missing_ok=True)
             return 1
@@ -487,7 +488,7 @@ def main() -> int:
             if ev == "state" and d.startswith("{") and '"domain"' in d
         }
     )
-    if s2.error or not listing:
+    if s2.error or s2.is_alive() or not listing:
         print(f"SSE listing failed: {s2.error or 'empty'}")
         return 1
     R.write({"step": "events listing", "count": len(listing), "ids": listing})
