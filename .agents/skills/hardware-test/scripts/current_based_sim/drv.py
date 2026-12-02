@@ -24,6 +24,8 @@ T0 = time.monotonic()
 st: dict[str, object] = {}
 keys: dict[str, int] = {}
 names: dict[int, str] = {}
+# an unexpected API disconnect; a stale IDLE state must not pass a step
+lost: list[bool] = []
 
 
 def out(s: str) -> None:
@@ -32,8 +34,13 @@ def out(s: str) -> None:
     logf.write(f"#DRV {line}\n")
 
 
+async def on_stop(expected: bool) -> None:
+    if not expected:
+        lost.append(True)
+
+
 async def setup():
-    cli = await connect(HOST, tries=90)
+    cli = await connect(HOST, tries=90, on_stop=on_stop)
     ents, _ = await cli.list_entities_services()
     for e in ents:
         keys[e.object_id] = e.key
@@ -89,7 +96,11 @@ async def main():
     cli = await setup()
     k = keys["blind"]
     show("start")
-    for step in sys.argv[3:]:
+    for step in [*sys.argv[3:], None]:
+        if lost:
+            raise SystemExit("API connection lost, the last step is not a result")
+        if step is None:
+            break
         name, _, arg = step.partition(":")
         out(f"STEP {step}")
         if name in ("open", "close", "pos"):
@@ -126,6 +137,7 @@ async def main():
             await cli.disconnect()
             st.clear()
             await asyncio.sleep(5)
+            lost.clear()  # the reboot drops the connection
             cli = await setup()
             k = keys["blind"]
             show("after restart")
