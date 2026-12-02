@@ -368,11 +368,15 @@ def _scan_bus_node_labels(board: str, bus: str) -> list[str]:
 
 def _find_node_label_by_compat(board: str, compat: str) -> str | None:
     """The label of the first node whose ``compatible`` has ``compat``, enabled or
-    not, or None if the board has no labelled one."""
-    for node in _get_edt(board).nodes:
-        if compat in node.compats and node.labels:
-            return node.labels[0]
-    return None
+    not, or None if the board has no labelled one. Read once per board."""
+
+    def build() -> str | None:
+        for node in _get_edt(board).nodes:
+            if compat in node.compats and node.labels:
+                return node.labels[0]
+        return None
+
+    return _cached_for_board(board, ("compat", compat), build)
 
 
 def get_rng_node_label(board: str, compat: str) -> str | None:

@@ -743,5 +743,8 @@ def test_rng_node_label(
     compat: str,
     expected: str | None,
 ) -> None:
-    board_edt(nodes)
-    assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
+    edt = board_edt(nodes)
+    # Read once per board and compatible
+    for _ in range(2):
+        assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
+    assert edt.scans == 1
