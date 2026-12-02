@@ -30,42 +30,10 @@ bool suppresses(const Detection &kept, const Detection &candidate, float iou_thr
 
 namespace {
 ESPHOME_LOG_TAG(TAG, "tflite_detection");
-
-/// Number of entries a tensor can hold; 0 for a tensor without usable dimensions.
-size_t tensor_elements(const TfLiteTensor *tensor) {
-  if (tensor == nullptr || tensor->dims == nullptr)
-    return 0;
-  size_t count = 1;
-  for (int i = 0; i < tensor->dims->size; i++) {
-    if (tensor->dims->data[i] <= 0)
-      return 0;
-    count *= static_cast<size_t>(tensor->dims->data[i]);
-  }
-  return count;
-}
-
-/// One entry of any output tensor the runtime can hand over.
-bool tensor_value(const TfLiteTensor *tensor, size_t index, float *out) {
-  if (tensor == nullptr || tensor->data.raw == nullptr || index >= tensor_elements(tensor))
-    return false;
-  switch (tensor->type) {
-    case kTfLiteFloat32:
-      *out = tensor->data.f[index];
-      return true;
-    case kTfLiteUInt8:
-      *out = (static_cast<int>(tensor->data.uint8[index]) - tensor->params.zero_point) * tensor->params.scale;
-      return true;
-    case kTfLiteInt8:
-      *out = (static_cast<int>(tensor->data.int8[index]) - tensor->params.zero_point) * tensor->params.scale;
-      return true;
-    case kTfLiteInt32:
-      *out = static_cast<float>(tensor->data.i32[index]);
-      return true;
-    default:
-      return false;
-  }
-}
 }  // namespace
+
+using tflite_output_processor::read_tensor_value;
+using tflite_output_processor::tensor_element_count;
 
 bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
   this->detection_count_ = 0;
@@ -79,7 +47,7 @@ bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return false;
   }
   float total = 0.0f;
-  if (!tensor_value(outputs[3], 0, &total)) {
+  if (!read_tensor_value(outputs[3], 0, &total)) {
     ESP_LOGE(TAG, "The detection count tensor could not be read");
     return false;
   }
@@ -90,15 +58,15 @@ bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
   if (total > 0.0f)
     available = total >= static_cast<float>(candidates) ? candidates : static_cast<size_t>(total);
   // Each per-box tensor must hold at least as many entries as the boxes it describes.
-  available = std::min({available, tensor_elements(outputs[1]), tensor_elements(outputs[2])});
+  available = std::min({available, tensor_element_count(outputs[1]), tensor_element_count(outputs[2])});
   bool readable = true;
   auto get = [&](size_t index, Detection &detection) {
     float class_id = 0.0f;
-    if (!tensor_value(outputs[2], index, &detection.score) || !tensor_value(outputs[1], index, &class_id) ||
-        !tensor_value(boxes, index * 4 + 0, &detection.y_min) ||
-        !tensor_value(boxes, index * 4 + 1, &detection.x_min) ||
-        !tensor_value(boxes, index * 4 + 2, &detection.y_max) ||
-        !tensor_value(boxes, index * 4 + 3, &detection.x_max)) {
+    if (!read_tensor_value(outputs[2], index, &detection.score) || !read_tensor_value(outputs[1], index, &class_id) ||
+        !read_tensor_value(boxes, index * 4 + 0, &detection.y_min) ||
+        !read_tensor_value(boxes, index * 4 + 1, &detection.x_min) ||
+        !read_tensor_value(boxes, index * 4 + 2, &detection.y_max) ||
+        !read_tensor_value(boxes, index * 4 + 3, &detection.x_max)) {
       readable = false;
       return false;
     }

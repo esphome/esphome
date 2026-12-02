@@ -8,18 +8,14 @@ detection keys and the decoder.
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components.tflite_image import IMAGE_SCHEMA, build_pipeline
+from esphome.components.tflite_image import FRAME_SCHEMA, build_pipeline
 from esphome.components.tflite_micro_runtime import (
     PER_MODEL_SCHEMA,
     declare_model,
     final_validate,
 )
 from esphome.components.tflite_model_io.model_reader import read_model_io
-from esphome.components.tflite_output_processor import (
-    CONF_DECODER_ID,
-    CONF_OUTPUT_PROCESSING,
-    CONF_SCALE_FACTOR,
-)
+from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
 from esphome.types import ConfigType
 
@@ -35,21 +31,12 @@ CONF_SCORE_THRESHOLD = "score_threshold"
 CONF_MAX_DETECTIONS = "max_detections"
 CONF_IOU_THRESHOLD = "iou_threshold"
 
-# The image schema also carries the classification options. A detection decoder
-# does not read them, so they are removed here instead of being accepted and
-# silently ignored.
 
 tflite_detection_ns = cg.esphome_ns.namespace("tflite_detection")
 DetectionDecoder = tflite_detection_ns.class_("DetectionDecoder")
 Detection = tflite_detection_ns.struct("Detection")
 
-DETECTION_SCHEMA = cv.Schema(
-    {
-        key: value
-        for key, value in IMAGE_SCHEMA.schema.items()
-        if key not in (CONF_OUTPUT_PROCESSING, CONF_SCALE_FACTOR)
-    }
-).extend(
+DETECTION_SCHEMA = FRAME_SCHEMA.extend(
     {
         cv.Optional(CONF_SCORE_THRESHOLD, default=0.5): cv.percentage,
         cv.Optional(CONF_MAX_DETECTIONS, default=10): cv.int_range(min=1, max=64),
