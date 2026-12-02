@@ -81,6 +81,13 @@ def summary(path: str) -> str:
         out += f" live {num(start, 'live')}->{num(end, 'live')}"
     else:
         out += f" | soak lines {len(soak)} (no soak_end)"
+    if rxsum := [line for line in lines if "RXSUM" in line]:
+        rxfail = sum(bool(re.search(r"RX case=\S+ .*ok=0", line)) for line in lines)
+        done = any("RXDONE" in line for line in lines)
+        out += f" | {rxsum[-1].split('RXSUM ', 1)[1]} ok0lines={rxfail}"
+        out += "" if done else " NO RXDONE"
+    if first(lines, "TASKFAIL"):
+        out += " | TASKFAIL"
     setups = sum("SCHTEST setup" in line for line in lines)
     crashes = sum(bool(CRASH.search(line)) for line in lines)
     return out + f" | setups={setups} crashlines={crashes}"

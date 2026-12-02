@@ -70,11 +70,12 @@ is connected; capture with `scripts/ble_conn_interval/apilogcap.py HOST SECONDS 
 
 ## Capture destructors that call the scheduler (#23428, #23433, #23434)
 
-`rx: N` in `scripts/sched_cb/` runs seven cases per cycle instead of the soak, each with eight `shared_ptr` captures
-whose destructor schedules a named 300 ms timeout: a, cancelled in the heap and popped at the top; b, cancelled while
+`rx: N` in `scripts/sched_cb/` runs seven cases per cycle instead of the soak; a (four) and b to e (eight each) hold
+`shared_ptr` captures whose destructor schedules a named 300 ms timeout: a, cancelled in the heap and popped at the top; b, cancelled while
 still in `to_add_`; c, eight cancelled in the heap (full cleanup); d, freed after the timeout ran; e, named defer; x, the
 destructor cancels another timeout and an interval; o, `SCHEDULER_DONT_RUN` whose destructor reschedules its own key.
-`RXSUM` every 5 cycles gives kept/expected and fails per case. The `RX a` ... `RX o` buttons run one case, for builds
+`RXSUM` every 5 cycles gives kept/expected and fails per case; `sum.py` prints the last one and flags a missing
+`RXDONE`. The `RX a` ... `RX o` buttons run one case, for builds
 that deadlock in the loop.
 
 - A capture whose destructor calls the scheduler is unsupported: ESP32 deadlocks on every such path; ESP8266 and RP2

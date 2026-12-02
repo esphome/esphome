@@ -66,7 +66,7 @@ class SchTest final : public Component {
   uint32_t case_bad_{0};
   // destructor-reschedules cases (rx)
   uint32_t rx_n_{0}, rx_cycle_{0}, rx_case_{0}, rx_t_{0};
-  uint32_t rx_d0_{0}, rx_f0_{0}, rx_v0_{0}, rx_c0_{0}, rx_o0_{0}, rx_ob0_{0};
+  uint32_t rx_d0_{0}, rx_f0_{0}, rx_v0_{0}, rx_c0_{0}, rx_o0_{0}, rx_ob0_{0}, rx_cb0_{0};
   uint32_t rx_kept_[7]{}, rx_exp_[7]{}, rx_fail_[7]{};
   // soak
   uint32_t rearm_set_{0}, rearm_fired_{0}, rearm_cancel_{0}, rearm_bad_{0};

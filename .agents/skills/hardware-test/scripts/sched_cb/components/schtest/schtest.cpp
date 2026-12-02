@@ -1,6 +1,7 @@
 #include "schtest.hpp"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include <algorithm>
 #include <atomic>
@@ -430,6 +431,7 @@ void SchTest::rx_start_(int c) {
   this->rx_c0_ = g_canc_dtor;
   this->rx_o0_ = g_own_fired;
   this->rx_ob0_ = g_own_bad;
+  this->rx_cb0_ = this->case_bad_;
   ESP_LOGD(TAG, "RX start case=%c cycle=%u", RX_NAMES[c], (unsigned) this->rx_cycle_);
   auto mk = [this](int i) {
     auto sp = std::make_shared<Resched>();
@@ -491,7 +493,8 @@ void SchTest::rx_check_(int c) {
   bool ok;
   uint32_t kept;
   if (c <= 4) {
-    ok = d == RX_EXP[c] && f == RX_EXP[c];
+    // a cancelled timeout that still ran also frees its capture, so d and f alone would match
+    ok = d == RX_EXP[c] && f == RX_EXP[c] && this->case_bad_ == this->rx_cb0_;
     kept = f;
     this->rx_exp_[c] += RX_EXP[c];
   } else if (c == 5) {
@@ -516,8 +519,9 @@ void SchTest::rx_check_(int c) {
   if (!ok)
     this->rx_fail_[c]++;
   if (!ok || this->rx_single_) {
-    ESP_LOGI(TAG, "RX case=%c cycle=%u dtor=%u fired=%u ok=%d free=%u blk=%u", RX_NAMES[c], (unsigned) this->rx_cycle_,
-             (unsigned) d, (unsigned) f, ok, (unsigned) free_heap(), (unsigned) max_block());
+    ESP_LOGI(TAG, "RX case=%c cycle=%u dtor=%u fired=%u ran=%u ok=%d free=%u blk=%u", RX_NAMES[c],
+             (unsigned) this->rx_cycle_, (unsigned) d, (unsigned) f, (unsigned) (this->case_bad_ - this->rx_cb0_), ok,
+             (unsigned) free_heap(), (unsigned) max_block());
   }
 }
 
@@ -555,9 +559,10 @@ void SchTest::rx_step_(uint32_t now) {
   if (this->rx_cycle_ % 5 == 0 || this->rx_cycle_ >= this->rx_n_) {
     char buf[160];
     size_t pos = 0;
-    for (int i = 0; i < 7; i++)
-      pos += snprintf(buf + pos, sizeof(buf) - pos, " %c=%u/%u fail=%u", RX_NAMES[i], (unsigned) this->rx_kept_[i],
-                      (unsigned) this->rx_exp_[i], (unsigned) this->rx_fail_[i]);
+    for (int i = 0; i < 7; i++) {
+      pos = buf_append_printf(buf, sizeof(buf), pos, " %c=%u/%u fail=%u", RX_NAMES[i], (unsigned) this->rx_kept_[i],
+                              (unsigned) this->rx_exp_[i], (unsigned) this->rx_fail_[i]);
+    }
     ESP_LOGI(TAG, "RXSUM cycles=%u%s free=%u blk=%u min=%u", (unsigned) this->rx_cycle_, buf, (unsigned) free_heap(),
              (unsigned) max_block(), (unsigned) min_free());
   }
@@ -569,6 +574,11 @@ void SchTest::rx_step_(uint32_t now) {
 }
 
 #ifdef SCHT_TASK_FREERTOS
+#ifdef USE_ESP32
+static constexpr uint32_t TASK_STACK = 4096;  // bytes on ESP-IDF
+#else
+static constexpr uint32_t TASK_STACK = 1024;  // words on LibreTiny FreeRTOS
+#endif
 static void task_fn(void *arg) {
   static_cast<SchTest *>(arg)->task_body();
   vTaskDelete(nullptr);
@@ -686,11 +696,9 @@ void SchTest::loop() {
 #ifdef SCHT_HAS_TASK
       this->t_run_ = true;
 #if defined(SCHT_TASK_FREERTOS)
-#ifdef USE_ESP32
-      xTaskCreate(task_fn, "schtask", 4096, this, 1, nullptr);  // bytes on ESP-IDF
-#else
-      xTaskCreate(task_fn, "schtask", 1024, this, 1, nullptr);  // words on LibreTiny FreeRTOS
-#endif
+      if (xTaskCreate(task_fn, "schtask", TASK_STACK, this, 1, nullptr) != pdPASS) {
+        ESP_LOGE(TAG, "TASKFAIL worker task not created, the soak has no cross-task defers");
+      }
 #elif defined(SCHT_TASK_STD)
       std::thread([this]() { this->task_body(); }).detach();
 #elif defined(SCHT_TASK_ZEPHYR)
