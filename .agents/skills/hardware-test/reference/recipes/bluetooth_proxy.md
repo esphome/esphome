@@ -94,11 +94,12 @@ SECONDS [ha.py options]` (env PORT, API_KEY or else `apikey.txt`) runs a bounded
 ## Connection interval: third link refusals and discovery time (#22859)
 
 `scripts/ble_conn_interval/`: `proxy.yaml` is the reporter's ESP32-C3 proxy (scan interval = window, active, 5 slots;
-substitutions `flags` for `CONFIG_BT_BLE_50_FEATURES_SUPPORTED` and `window`) with `ivlog.hpp`, which wraps
-`esp_ble_gattc_register_callback` and `esp_ble_gap_register_callback` (`-Wl,--wrap`) and logs `IVLOG connect ...
+substitutions `flags` for `CONFIG_BT_BLE_50_FEATURES_SUPPORTED`, default `n`, and `window`) with `ivlog.hpp`, which
+wraps `esp_ble_gattc_register_callback` and `esp_ble_gap_register_callback` (`-Wl,--wrap`) and logs `IVLOG connect ...
 interval=N` for every new link and `IVLOG update ...` for every conn param update, so the interval each build really
-used is in the serial log. `proxy-e32.yaml` and `proxy-s3.yaml` are packages of it for a classic ESP32 and an S3, adding
-`coexlog.hpp`. `proxy-weak.yaml` lowers the BLE TX power on every power type (`txlvl`, `esp_power_level_t`)
+used is in the serial log. `flags=y` with this active proxy now fails validation (BLE 4.2 plus 5.0 with connections,
+#23548). `proxy-e32.yaml` and `proxy-s3.yaml` are packages of it for a classic ESP32 and an S3, adding `coexlog.hpp`.
+`proxy-weak.yaml` lowers the BLE TX power on every power type (`txlvl`, `esp_power_level_t`)
 to approximate a weaker link without moving boards. `gen_peri.py OUT NAME VARIANT BOARD SERVICES CHARS` writes an
 `esp32_ble_server` peripheral with a 2901 description per characteristic and one writable "first command"
 characteristic (raises `CONFIG_BT_GATT_MAX_SR_PROFILES` to 32 and the attributes to 500); build three of them, a

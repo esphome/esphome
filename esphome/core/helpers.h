@@ -144,6 +144,18 @@ template<> constexpr int64_t byteswap(int64_t n) { return __builtin_bswap64(n); 
 /// @name Container utilities
 ///@{
 
+/// Read-only view of bytes in a buffer owned elsewhere, valid only until that buffer is written again.
+/// Converts to std::vector, so lambdas written for a std::vector argument keep working.
+class ByteView : public std::span<const uint8_t> {
+ public:
+  using std::span<const uint8_t>::span;
+  operator std::vector<uint8_t>() const { return {this->begin(), this->end()}; }  // NOLINT(google-explicit-constructor)
+  // std::vector's own operator== is a template, so the conversion above is not tried for it
+  bool operator==(const std::vector<uint8_t> &rhs) const {
+    return std::equal(this->begin(), this->end(), rhs.begin(), rhs.end());
+  }
+};
+
 /// Lightweight read-only view over a const array stored in RODATA (will typically be in flash memory).
 /// Iterators are raw pointers like FixedVector. With Owning = true it can also hold a heap copy it
 /// owns (see the specialization below); the default view never frees and has no extra cost.
@@ -1872,6 +1884,12 @@ template<size_t N, size_t M> inline char *format_hex_to(char (&buffer)[N], const
   return format_hex_to(buffer, data.data(), data.size());
 }
 
+/// Format a ByteView as lowercase hex to buffer, without the copy its std::vector conversion makes.
+template<size_t N, typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+inline char *format_hex_to(char (&buffer)[N], const T &data) {
+  return format_hex_to(buffer, data.data(), data.size());
+}
+
 /// Calculate buffer size needed for format_hex_to: "XXXXXXXX...\0" = bytes * 2 + 1
 constexpr size_t format_hex_size(size_t byte_count) { return byte_count * 2 + 1; }
 
@@ -1930,6 +1948,12 @@ inline char *format_hex_pretty_to(char (&buffer)[N], const std::vector<uint8_t> 
 /// Format std::array<uint8_t, M> as uppercase hex with separator to buffer.
 template<size_t N, size_t M>
 inline char *format_hex_pretty_to(char (&buffer)[N], const std::array<uint8_t, M> &data, char separator = ':') {
+  return format_hex_pretty_to(buffer, data.data(), data.size(), separator);
+}
+
+/// Format a ByteView as uppercase hex with separator to buffer, without the copy its std::vector conversion makes.
+template<size_t N, typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+inline char *format_hex_pretty_to(char (&buffer)[N], const T &data, char separator = ':') {
   return format_hex_pretty_to(buffer, data.data(), data.size(), separator);
 }
 
@@ -2328,7 +2352,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
 
   /// Call all callbacks in this manager. No-op if no callbacks registered.
   /// The null check is always inline so an empty list costs no call.
-  inline void ESPHOME_ALWAYS_INLINE call(Ts... args) {
+  inline void ESPHOME_ALWAYS_INLINE call(const Ts &...args) {
     if (this->callbacks_ != nullptr)
       call_all(this->callbacks_, args...);
   }
@@ -2340,7 +2364,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   bool empty() const { return this->callbacks_ == nullptr; }
 
   /// Call all callbacks in this manager.
-  void operator()(Ts... args) { this->call(args...); }
+  void operator()(const Ts &...args) { this->call(args...); }
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
@@ -2355,13 +2379,12 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
 
  private:
   template<typename T> struct FitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
-  /// Small trivially copyable arguments by value: a reference makes every caller spill them to the stack.
-  /// Anything else borrows call()'s own copy so it is not copied once more, and references pass through.
+  /// Small trivially copyable arguments by value (a reference makes every caller spill them); others are borrowed.
   /// D defers the check to the first call, when Ts may be complete; the class itself accepts incomplete Ts.
   template<typename T, typename D> struct Arg {
     using type = std::conditional_t<
         std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>, FitsInRegisters<T>>, T,
-        T &>;
+        const T &>;
   };
 
   /// Left to GCC to inline: one call site inlines it, several share it out of line.
@@ -2370,8 +2393,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
     auto *it = cbs->data_;
     auto *end = it + cbs->size_;
     do {
-      // Each listener copies from a const source, as CallbackManager::call() does; references pass through.
-      it->call(static_cast<std::conditional_t<std::is_reference_v<Ts>, Ts, const Ts &>>(args)...);
+      it->call(args...);
     } while (++it != end);
   }
 };
