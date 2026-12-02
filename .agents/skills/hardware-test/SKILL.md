@@ -270,6 +270,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   heap and log burst configs, console write stress, log burst checker)
 - `improv_max/` (max-size Improv frame and back-to-back request clients, dense log burst package with ESP8266, C3 and
   RP2 configs, console ring size probe, burst checker, runners with a preferences erase between rounds)
+- `improv_wifi/` (Improv serial Wi-Fi failure and replace flow in one boot, connection state package, injected
+  first-attempt failure, per-step summaries)
 - `interval/` (plain and delayed interval package, timing summary and runner)
 - `ipv6_boot/` (milestone probe header with a netif fault injection wrap, base config with busy loop and injection
   add-ons, runner and analyzer)
