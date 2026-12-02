@@ -151,11 +151,17 @@ class Sse(threading.Thread):
                 f"GET /events HTTP/1.1\r\nHost: {self.host}\r\nAccept: text/event-stream\r\n\r\n".encode()
             )
             sk.settimeout(0.5)
+            last = time.monotonic()
             while not self.stop:
                 try:
                     chunk = sk.recv(4096)
                 except TimeoutError:
+                    # web_server pings every 10 s, so silence means a reboot or a dead stream
+                    if time.monotonic() - last > 35:
+                        self.error = "no data for 35 s"
+                        break
                     continue
+                last = time.monotonic()
                 if not chunk:
                     self.error = "" if self.stop else "stream closed early"
                     break
