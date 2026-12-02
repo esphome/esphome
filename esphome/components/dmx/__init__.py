@@ -47,6 +47,42 @@ register_dynamic_channel_sensor = cg.slot_list(
     DOMAIN,
 )
 
+# Platform domain -> function returning (channel, config_path) claims.
+_CHANNEL_CLAIM_EXTRACTORS = {}
+
+
+def register_channel_claims(domain, extractor):
+    """Register a function that extracts DMX channel claims from a platform config."""
+    _CHANNEL_CLAIM_EXTRACTORS[domain] = extractor
+
+
+def validate_unique_channels(config):
+    """Reject duplicate DMX channel claims across platforms on the same hub."""
+    hub_id = config[CONF_DMX_ID]
+    used_channels = {}
+
+    for domain, extractor in _CHANNEL_CLAIM_EXTRACTORS.items():
+        entries = fv.platform_entries(
+            domain=domain,
+            platform=DOMAIN,
+            match={CONF_DMX_ID: hub_id},
+        )
+
+        for entry in entries:
+            for channel, path in extractor(entry):
+                if channel in used_channels:
+                    previous_domain = used_channels[channel]
+                    raise cv.Invalid(
+                        f"DMX channel {channel} is claimed more than once "
+                        f"on this hub ({previous_domain} and {domain})",
+                        path,
+                    )
+
+                used_channels[channel] = domain
+
+    return config
+
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(DMXComponent),

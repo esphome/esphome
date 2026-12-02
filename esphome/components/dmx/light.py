@@ -5,7 +5,16 @@ import esphome.config_validation as cv
 from esphome.const import CONF_TYPE
 import esphome.final_validate as fv
 
-from . import CONF_DMX_ID, CONF_MODE, MODE_RX, MODE_TX, DMXComponent, dmx_ns
+from . import (
+    CONF_DMX_ID,
+    CONF_MODE,
+    MODE_RX,
+    MODE_TX,
+    DMXComponent,
+    dmx_ns,
+    register_channel_claims,
+    validate_unique_channels,
+)
 
 DEPENDENCIES = ["dmx"]
 
@@ -64,6 +73,21 @@ def _validate_channel_range(config):
         )
 
 
+def _light_channel_claims(config):
+    count = {
+        TYPE_DIMMER: 1,
+        TYPE_RGB: 3,
+        TYPE_RGBW: 4,
+    }[config[CONF_TYPE]]
+
+    first_channel = config[CONF_FIRST_CHANNEL]
+
+    return [(first_channel + offset, [CONF_FIRST_CHANNEL]) for offset in range(count)]
+
+
+register_channel_claims("light", _light_channel_claims)
+
+
 def _final_validate(config):
     _validate_channel_range(config)
 
@@ -75,7 +99,10 @@ def _final_validate(config):
     return config
 
 
-FINAL_VALIDATE_SCHEMA = _final_validate
+FINAL_VALIDATE_SCHEMA = cv.All(
+    _final_validate,
+    validate_unique_channels,
+)
 
 
 async def to_code(config):
