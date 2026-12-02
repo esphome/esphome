@@ -1,7 +1,7 @@
 """Multi-session /events reader: timestamps and stores every event of each session, then checks them against each other.
 
-usage: sse_multi.py HOST SECONDS --out PREFIX [--sessions N] [--start S0,S1,..] [--stall IDX:FROM:TO]
-                    [--rcvbuf IDX:BYTES] [--late-joins K --late-len S]
+usage: sse_multi.py HOST SECONDS --out PREFIX [--sessions N] [--start S0,S1,..] [--stall IDX:FROM:TO
+                    --stall-expect resume|close] [--rcvbuf IDX:BYTES] [--late-joins K --late-len S]
 
 Each session is a raw TCP connection to /events (chunked or raw body). Events go to PREFIX-sN.jsonl
 ({"t", "event", "data"}). A `state` event with `domain` is a listing (detail_all) entry, one without is a bare state.
@@ -13,6 +13,7 @@ Entities whose value is a counter (sensors publishing n++, text sensors "n:...")
 - rate: bare states per second, and per window when a session is stalled;
 - silent tail: a session (other than the stalled one) whose last bare state is more than --max-silence seconds
   (default 5) before its end fails, so a session the device stopped writing to does not pass.
+- every listed counter entity must get a bare state in each full session (late joiners excepted).
 --stall IDX:FROM:TO stops reading session IDX between those offsets (seconds from start); give it a small --rcvbuf so
 the device's socket fills. --late-joins K opens K extra sessions one after another during the run, each for
 --late-len seconds, to check the listing-before-state order on a session joining mid-stream.
@@ -40,6 +41,8 @@ ap.add_argument("--late-len", type=float, default=8.0)
 ap.add_argument("--stall-expect", choices=["resume", "close"])
 ap.add_argument("--max-silence", type=float, default=5.0)
 args = ap.parse_args()
+if args.stall and not args.stall_expect:
+    ap.error("--stall needs --stall-expect resume|close")
 
 REQ = b"GET /events HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
 T0 = time.monotonic()
@@ -164,6 +167,7 @@ def analyse(ses):
     }
     detail, bare, other, bad = 0, [], {}, 0
     last_detail_i, first_bare_i = -1, None
+    listed = set()
     for i, (t, ev, data) in enumerate(ses.events):
         if ev != "state":
             other[ev] = other.get(ev, 0) + 1
@@ -176,11 +180,17 @@ def analyse(ses):
         if "domain" in obj:
             detail += 1
             last_detail_i = i
+            if counter_of(obj) is not None:
+                listed.add(obj["id"])
         else:
             if first_bare_i is None:
                 first_bare_i = i
             bare.append((t, obj["id"], counter_of(obj), data))
     r.update(detail=detail, bare=len(bare), invalid_json=bad, other=other)
+    # a listed counter entity with no bare state at all (Mid or Big lost on the large JSON path, for example)
+    r["never_updated"] = sorted(
+        listed - {eid for _t, eid, n, _d in bare if n is not None}
+    )
     r["listing_first"] = detail > 0 and (
         first_bare_i is None or last_detail_i < first_bare_i
     )
@@ -357,6 +367,10 @@ bad = [r["idx"] for r in rs if r["backwards"] or r["invalid_json"]]
 bad += [r["idx"] for r in rs if not r["listing_first"]]
 bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
 bad += [r["idx"] for r in rs if not r["bare"] and r["idx"] != st]
+# late joiners read for only a few seconds, so only full sessions must see every entity update
+bad += [
+    r["idx"] for r in rs if r["never_updated"] and r["idx"] != st and r["idx"] < 100
+]
 bad += [
     r["idx"]
     for r in rs

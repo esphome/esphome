@@ -31,7 +31,13 @@ def load(lab):
     return out
 
 
-a, b = load(sys.argv[1]), load(sys.argv[2])
+la, lb = sys.argv[1], sys.argv[2]
+# runs/A-*-s*.jsonl would also match the runs of a label B that starts with "A-"
+if la.startswith(f"{lb}-") or lb.startswith(f"{la}-"):
+    sys.exit(
+        f"label {la} or {lb} starts with the other plus '-', so their runs mix; rename one"
+    )
+a, b = load(la), load(lb)
 bad = 0
 if not a or not b:
     sys.exit("a label matched no runs/LABEL-*-s*.jsonl events")
