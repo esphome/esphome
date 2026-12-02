@@ -23,6 +23,7 @@ RC2=$?
 grep -E "RESULT|after stop|stream_stop|\[E\]" "$D/$N-stream.txt" | sort -u | head
 echo "stream_start lines: $(grep -a -c stream_start "$L")"
 grep -a -E "Guru|abort|panic|Reset Reason|rst:" "$L" | head -5
+kill -0 $CAP 2> /dev/null || { echo "serial capture died early: see $D/$N-capture.err"; exit 1; }
 kill $CAP 2> /dev/null
 grep -a -q -E "Guru|abort\(|panic|WDT" "$L" && { echo "crash in $L"; exit 1; }
 [ $RC1 -eq 0 ] && [ $RC2 -eq 0 ] ||

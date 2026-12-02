@@ -23,7 +23,7 @@ async def main() -> None:
     nvs_logs: list[str] = []
     lost = asyncio.Event()
     t0 = time.monotonic()
-    ok = drops = stalls = 0
+    ok = drops = stalls = unconfirmed = bad_writes = 0
 
     async def on_stop(expected: bool) -> None:
         lost.set()
@@ -52,8 +52,13 @@ async def main() -> None:
                 c.request_image_stream()
                 await asyncio.sleep(2)
 
+        def renew_done(t: asyncio.Task) -> None:
+            if not t.cancelled() and t.exception():
+                print(f"renew task error: {t.exception()!r}", flush=True)
+                lost.set()
+
         task = asyncio.create_task(renew())
-        task.add_done_callback(lambda t: t.cancelled() or t.exception() and lost.set())
+        task.add_done_callback(renew_done)
         return c, btn, task
 
     c, btn, task = await session()
@@ -105,20 +110,26 @@ async def main() -> None:
                 f"{el:7.1f} BURST {i} STALL frames_before={before} frames_after={after}",
                 flush=True,
             )
+        elif logged and " failed=0" not in nvs_logs[-1]:
+            bad_writes += 1
+            print(f"{el:7.1f} BURST {i} WRITE FAILED {nvs_logs[-1]}", flush=True)
         else:
             ok += 1
+            # the API log line is sometimes lost; count it, the serial NVSBURST count is the reference
+            unconfirmed += not logged
             print(
                 f"{el:7.1f} BURST {i} OK frames_before={before} frames_after={after} logged={logged} "
                 f"{nvs_logs[-1] if logged else ''}",
                 flush=True,
             )
     print(
-        f"RESULT bursts={i} ok={ok} stalls={stalls} drops={drops} frames_total={frames[0]}",
+        f"RESULT bursts={i} ok={ok} unconfirmed={unconfirmed} stalls={stalls} drops={drops} "
+        f"bad_writes={bad_writes} frames_total={frames[0]}",
         flush=True,
     )
     task.cancel()
     await c.disconnect()
-    if drops or stalls:
+    if drops or stalls or bad_writes:
         sys.exit(1)
 
 

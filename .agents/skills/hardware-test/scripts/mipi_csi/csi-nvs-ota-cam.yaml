@@ -30,9 +30,10 @@ button:
           static auto pref = global_preferences->make_preference<uint32_t>(0x4970A001u);
           static uint32_t v = 0;
           uint32_t t0 = millis();
+          int failed = 0;
           for (int i = 0; i < 5; i++) {
             v++;
-            pref.save(&v);
-            global_preferences->sync();
+            failed += !pref.save(&v);
+            failed += !global_preferences->sync();
           }
-          ESP_LOGI("nvs", "NVSBURST done v=%u in %u ms", (unsigned) v, (unsigned) (millis() - t0));
+          ESP_LOGI("nvs", "NVSBURST done v=%u in %u ms failed=%d", (unsigned) v, (unsigned) (millis() - t0), failed);

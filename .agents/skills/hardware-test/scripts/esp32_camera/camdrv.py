@@ -205,7 +205,7 @@ async def main():
             while len(frames) == n0 and time.monotonic() - t < 10:
                 await asyncio.sleep(0.05)
             f = frames[-1] if len(frames) > n0 else None
-            fails += f is None
+            fails += f is None or not f[2] or not f[3]
             r = {
                 "label": "single",
                 "lat": (f[0] - t) if f else None,

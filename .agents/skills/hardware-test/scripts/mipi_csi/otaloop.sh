@@ -20,7 +20,8 @@ for k in $(seq $((CNT + 1))); do  # the extra pass checks the API and camera aft
   for _ in $(seq 30); do grep -a -q "FIRST frame" "$D/ota-$N-$k-cam.txt" && break; sleep 1; done
   grep -a -q "FIRST frame" "$D/ota-$N-$k-cam.txt" ||
     { echo "OTA $k: no camera frame before the upload"; kill $CP; exit 1; }
-  [ "$k" -gt "$CNT" ] && { sleep 70; kill $CP; break; }  # past the 60 s safe mode write
+  # past the 60 s safe mode write; camdrv fails a stream that stalls
+  [ "$k" -gt "$CNT" ] && { wait $CP || { echo "camera stream after the last OTA failed"; FAIL=1; }; break; }
   R0=$(grep -a -c "rst:" "$LOG"); S0=$(wc -c < "$LOG")
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$IP" > "$D/ota-$N-$k.log" 2>&1
   rc=$?; [ $rc = 0 ] || FAIL=1

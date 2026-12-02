@@ -2,7 +2,8 @@
 
 single: request N single images, one at a time, save each JPEG.
 stream: keep a stream open (re-request every renew_s), count frames, log heap sensors and TRIG lines,
-save every 100th frame; after the run, stop renewing and wait 8 s for stream_stop. Exits 1 when no frame arrived.
+save every 100th frame; after the run, stop renewing and wait 8 s for stream_stop. Exits 1 when no frame arrived
+or the stream stalled for more than 10 s.
 """
 
 import asyncio
@@ -93,7 +94,8 @@ async def main() -> None:
                 f.write(newest[0])
         with pathlib.Path(f"{out}/frames.txt").open("w", encoding="utf-8") as f:
             f.writelines(f"{t:.3f} {n}\n" for t, n in frames)
-        gaps = [b[0] - a[0] for a, b in zip(frames, frames[1:], strict=False)]
+        times = [t for t, _ in frames] + [time.monotonic() - t0]
+        gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
         print(
             f"RESULT frames={n} secs={el:.1f} fps={n / el:.2f} "
             f"size_min={min(sizes, default=0)} size_max={max(sizes, default=0)} "
@@ -103,9 +105,9 @@ async def main() -> None:
         print("waiting for stream stop (no renew)", flush=True)
         await asyncio.sleep(8)
         print(f"after stop: frames={len(frames)} (was {n})", flush=True)
-        if n == 0:
+        if n == 0 or max(gaps) > 10:
             await c.disconnect()
-            sys.exit("no frames")
+            sys.exit("no frames" if n == 0 else "stream stalled")
     await c.disconnect()
 
 
