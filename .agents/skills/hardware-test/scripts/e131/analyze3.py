@@ -50,8 +50,10 @@ for line in read_lines(f"{tag}-send.txt"):
             cur["t0"] = hms(m[1])
         if m[3] in ("LAST", "TERMINATED"):
             cur["host"].append((hms(m[1]), f"[{m[2]} {m[3]}]"))
+bad = 0
 if cur and cur["case"] != "end":
     print("send log truncated, last run has no end marker")
+    bad = 1
     cur["end"] = float("inf")
     runs.append(cur)
 for r in runs:
@@ -61,8 +63,10 @@ for r in runs:
     seq = sorted([(a, b) for a, b in ev if r["start"] <= a < r["end"]] + r["host"])
     ns = sum(n for t, n in supp if r["start"] <= t < r["end"])
     inc = f" INCOMPLETE: {ns} CHG lines suppressed" if ns else ""
+    bad += bool(ns)
     print(
         f"{r['case']} {r['rep']}: "
         + " ".join(f"{b}@{a - t0:.2f}" for a, b in seq)
         + inc
     )
+sys.exit(bad)

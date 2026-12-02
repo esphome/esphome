@@ -59,6 +59,7 @@ for r in runs:
     seq = [(t, dt, name.get(s, s)) for t, dt, s in chg if r["start"] <= t < r["end"]]
     if not seq:
         print(r["case"], r["rep"], "no CHG")
+        invalid += r["case"] == "c1"  # B never took over; c1b may stay steady
         continue
     s = " ".join(f"{n}@{t - t0:+.2f}" for t, _, n in seq)
     extra = ""
