@@ -43,6 +43,12 @@ change_triggers/*.out
 change_triggers/*.txt
 climate_ir_loop/*-*.txt
 climate_ir_loop/*-frames.json
+climate_ir_loop/fujitsu/*-ser.txt
+climate_ir_loop/fujitsu/*.jsonl
+climate_ir_loop/fujitsu/*.log
+climate_ir_loop/tables/*-ser.txt
+climate_ir_loop/tables/*.log
+climate_ir_loop/tables/cir-common.yaml
 climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
 cover_triggers/*.txt
