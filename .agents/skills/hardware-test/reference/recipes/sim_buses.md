@@ -140,8 +140,9 @@ over at once (PayloadReady or RxDone) for the short and LoRa cases. The air hold
   mid air), runtime `set_payload_length(2000)`, and a 10 min soak with heap and loop task allocation counts
   (`CONFIG_HEAP_USE_HOOKS`). `lp_run.sh NAME PORT SECS` flashes the factory image and captures from a reset;
   then runs `lp_an.py run-NAME.txt`: one row per case with its driver warnings, exit 1 on a reboot, a case with no
-  result, no `LP ALLDONE`, a bitrate mismatch, soak allocations or no `LP SOAK`, `LP NOHOOK`, or bad, missing, extra or
-  stray packets (block15/block20 may miss packets after a FIFO overrun). A PR run takes about 13 min.
+  result, no `LP ALLDONE`, a bitrate mismatch, `LP CFGBAD`, `LP TIMEOUT`, soak allocations or no `LP SOAK`,
+  `LP NOHOOK`, or bad, missing, extra or stray packets (block15/block20 may miss packets after a FIFO overrun). A PR
+  run takes about 13 min.
 - Pads: on an ESP32-PICO-D4 the interrupt lines are GPIO4/22/21/19/23/18; on an ESP32-S3-BOX-3 the dock PMOD pins
   GPIO9 to 14. Keep them clear of anything else wired to the board.
 - Limits: the fake SPI is bit banged at the speed of the model, so the drain rate is not a real SPI bus, and nothing

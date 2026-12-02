@@ -1,7 +1,7 @@
 """lp_an.py RUN.txt: one row per LP case with the driver warnings seen during it.
 
 Exits 1 when a case started twice (a reboot), a case has no LP RESULT, LP ALLDONE is missing, a bitrate
-mismatch is logged, the soak allocated or has no LP SOAK line, or a case has bad, extra, stray or missing
+mismatch, a failed configure() or a stream timeout is logged, the soak allocated or has no LP SOAK line, or a case has bad, extra, stray or missing
 packets (block15/block20 may miss packets after an overrun).
 """
 
@@ -55,7 +55,11 @@ if missing := sorted(set(cases) - {n for n, _ in rows}):
 if not done:
     fail.append("no LP ALLDONE")
 logged = " ".join(m for w in warn.values() for m in w)
-fail.extend(f"{t} logged" for t in ("LP BRMISMATCH", "LP NOHOOK") if t in logged)
+fail.extend(
+    f"{t} logged"
+    for t in ("LP BRMISMATCH", "LP NOHOOK", "LP CFGBAD", "LP TIMEOUT")
+    if t in logged
+)
 if "soak" in cases and soak != ("0", "0"):
     fail.append(f"soak: allocs/frees={soak} (expected 0/0)")
 if wrong := [

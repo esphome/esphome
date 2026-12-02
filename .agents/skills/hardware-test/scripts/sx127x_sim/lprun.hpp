@@ -314,6 +314,8 @@ inline void tick() {
       RADIO[c.r]->configure();
       ESP_LOGI(TAG, "LP CFG r=%s set_payload_length(%u) + configure() done, max_packet=%u", RN[c.r], (unsigned) c.len,
                (unsigned) RADIO[c.r]->get_max_packet_size());
+      if (RADIO[c.r]->is_failed())
+        ESP_LOGE(TAG, "LP CFGBAD r=%s marked failed by configure()", RN[c.r]);
     }
     bool br_bad = false;
     if (c.br != 0) {
@@ -409,8 +411,10 @@ inline void tick() {
       portENTER_CRITICAL(&sxair::MUX);
       const bool on_air = M[pr].streaming;
       const bool timeout = on_air && now - t_mark > AIR_TIMEOUT_MS;
-      if (timeout)
-        M[pr].streaming = false;
+      if (timeout) {
+        M[pr].streaming = M[pr].ssynced = false;  // no stale sync or RSSI for the next case
+        M[pr].signal = M[pr].jam;
+      }
       portEXIT_CRITICAL(&sxair::MUX);
       if (timeout)
         ESP_LOGW(TAG, "LP TIMEOUT case=%s k=%u r=%s", c.name, (unsigned) k, RN[pr]);
