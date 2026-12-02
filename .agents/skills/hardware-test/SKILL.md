@@ -168,6 +168,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `api_outgoing/` (wake cycle and Wi-Fi drop timing readers)
 - `app_lists/` (17 type entity package with sub-devices and areas, API listing and command driver, `/events` and
   dump_config normalisers)
+- `atm90e32_sim/` (fake ATM90E32 with per register access counts, three-hub scenario runner with malloc counts,
+  ESP32-S3 and ESP8266 wrappers, size configs)
 - `att_reorder/` (Read By Type reorder wrapper for the proxy, GATT servers, service reader, table, read and notify
   check, runner)
 - `automation_trace/` (automation marker trace driver and runner)
