@@ -43,8 +43,11 @@ inline void gen_task(void *) {
       if (++c == PERIOD)
         c = 0;
     }
-    size_t w;
-    i2s_channel_write(tx, buf, sizeof(buf), &w, portMAX_DELAY);
+    size_t w = 0;
+    if (i2s_channel_write(tx, buf, sizeof(buf), &w, portMAX_DELAY) != ESP_OK || w != sizeof(buf)) {
+      ESP_LOGE("tg", "TONEGEN FAILED: i2s write %u of %u bytes", (unsigned) w, (unsigned) sizeof(buf));
+      vTaskDelay(pdMS_TO_TICKS(1000));
+    }
   }
 }
 

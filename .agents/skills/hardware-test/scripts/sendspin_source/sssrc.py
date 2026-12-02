@@ -12,6 +12,7 @@ import asyncio
 import base64
 import logging
 import pathlib
+import sys
 import time
 import wave
 
@@ -144,6 +145,7 @@ async def main() -> None:
             print("EVENT source stream ended", flush=True)
 
     client.add_event_listener(on_client_event)
+    failed = 0
     for cyc in range(a.cycles):
         for _ in range(100):
             role = client.role("source@v1")
@@ -155,6 +157,7 @@ async def main() -> None:
                 f"NO SOURCE ROLE negotiated={client.negotiated_role_ids} active={[r.role_id for r in client.active_roles]}",
                 flush=True,
             )
+            failed += 1
             break
         st.update(
             raw=0, chunks=0, t0=None, maxgap=0.0, last=None, minlen=1 << 30, maxlen=0
@@ -168,6 +171,7 @@ async def main() -> None:
             ev = await asyncio.wait_for(started.get(), 20)
         except TimeoutError:
             print(f"CYCLE {cyc} NO STREAM", flush=True)
+            failed += 1
             role.request_stop()
             st["csv"].close()
             st["csv"] = None
@@ -192,6 +196,7 @@ async def main() -> None:
             except StopAsyncIteration:
                 left = t_end - time.monotonic()
                 print(f"WARN cycle={cyc} stream ended {left:.1f} s early", flush=True)
+                failed += 1
                 break
             w.writeframes(pcm)
             pcm_bytes += len(pcm)
@@ -219,6 +224,9 @@ async def main() -> None:
         )
         await asyncio.sleep(a.gap)
     await server.close()
+    return failed
 
 
-asyncio.run(main())
+if asyncio.run(main()):
+    print("FAILED: a cycle did not stream for the full time", flush=True)
+    sys.exit(1)
