@@ -8,6 +8,7 @@
 #ifdef USE_TFLITE_MICRO_HELPER
 
 #include "esphome/components/tflite_model_loader/model_handler.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 #ifdef USE_TFLITE_MODEL_DEBUG
@@ -17,7 +18,6 @@
 #include <cmath>
 #include <limits>
 #include <vector>
-#include "esp_task_wdt.h"
 
 namespace esphome::tflite_model_debug {
 
@@ -459,10 +459,8 @@ void ModelHandler::debug_test_parameters(const std::vector<std::vector<uint8_t>>
   }
 }
 
-void ModelHandler::feed_watchdog() {
-  esp_task_wdt_reset();
-  ESP_LOGV(TAG, "Watchdog fed");
-}
+// The sweep may run on the loop task or on a task of its own.
+void ModelHandler::feed_watchdog() { App.feed_wdt_if_watched(); }
 
 void ModelHandler::log_input_stats() const {
   const TfLiteTensor *input = this->input_tensor();

@@ -26,12 +26,15 @@ CONFIG_SCHEMA = cv.Schema({})
 def _model_debug_requested() -> bool:
     """Whether any configured model enables the diagnostics.
 
-    A model kind is its own entry, so the whole configuration is scanned rather
-    than this component's (empty) block.
+    A model kind is its own entry, so the entries of every ``tflite_*`` component
+    are scanned rather than this component's (empty) block. Other components'
+    ``debug`` options are left alone.
     """
     if CORE.config is None:
         return False
-    for value in CORE.config.values():
+    for domain, value in CORE.config.items():
+        if not domain.startswith("tflite_"):
+            continue
         entries = value if isinstance(value, list) else [value]
         for entry in entries:
             if (
