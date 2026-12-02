@@ -86,8 +86,9 @@ class SeeedSticky(EpaperModel):
 
     def validate_config(self, config: ConfigType) -> ConfigType:
         config = super().validate_config(config)
+        # The driver sets the busy pin's inversion, which only the ESP32's pin class allows
         if not CORE.is_esp32:
-            raise cv.Invalid(f"{self.name} is only on the ESP32-S3")
+            raise cv.Invalid(f"{self.name} is only on the ESP32")
         # The two versions need different sequences, so one given here can't be applied to both
         if CONF_INIT_SEQUENCE in config:
             raise cv.Invalid(
