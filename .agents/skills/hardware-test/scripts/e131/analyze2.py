@@ -3,7 +3,7 @@
 import re
 import sys
 
-from e131common import hms, read_lines
+from e131common import hms, read_lines, sum_gap
 
 tag = sys.argv[1]
 
@@ -59,9 +59,11 @@ for r in runs:
     ev = r["ev"]
     t0 = ev.get("A START", r["start"])
     seq = [(t, dt, name.get(s, s)) for t, dt, s in chg if r["start"] <= t < r["end"]]
-    if not any(t0 <= t < r["end"] for t, _ in supp):
+    if (g := sum_gap([t for t, _ in supp], t0, r["end"])) > 3.5:
         print(
-            r["case"], r["rep"], "no device SUM after START, capture lost, run invalid"
+            r["case"],
+            r["rep"],
+            f"no device SUM for {g:.1f} s, capture lost, run invalid",
         )
         invalid += 1
         continue

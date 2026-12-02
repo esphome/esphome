@@ -4,7 +4,7 @@ run's first source START (host clock)."""
 import re
 import sys
 
-from e131common import hms, read_lines
+from e131common import hms, read_lines, sum_gap
 
 tag = sys.argv[1]
 
@@ -65,8 +65,8 @@ for r in runs:
     seq = sorted([(a, b) for a, b in ev if r["start"] <= a < r["end"]] + r["host"])
     ns = sum(n for t, n in supp if r["start"] <= t < r["end"])
     inc = f" INCOMPLETE: {ns} CHG lines suppressed" if ns else ""
-    if not any(t0 <= t < r["end"] for t, _ in supp):
-        inc += " INCOMPLETE: no device SUM after START"
+    if (g := sum_gap([t for t, _ in supp], t0, r["end"])) > 3.5:
+        inc += f" INCOMPLETE: no device SUM for {g:.1f} s"
     bad += bool(inc)
     print(
         f"{r['case']} {r['rep']}: "

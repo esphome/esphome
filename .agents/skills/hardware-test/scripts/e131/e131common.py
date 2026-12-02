@@ -1,5 +1,6 @@
 """Helpers shared by the e131 analyzers."""
 
+import itertools
 import pathlib
 
 _first = []
@@ -15,3 +16,9 @@ def hms(s):
 
 def read_lines(path):
     return pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+
+
+def sum_gap(stamps, a, b):
+    """Longest stretch of [a, b) without a SUM line; the monitor logs one a second, so a long one is a lost capture."""
+    pts = [a, *(t for t in stamps if a <= t < b), *([b] if b != float("inf") else [])]
+    return max((y - x for x, y in itertools.pairwise(pts)), default=float("inf"))

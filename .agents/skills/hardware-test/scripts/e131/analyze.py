@@ -5,7 +5,7 @@ the event start, both to the event end."""
 import re
 import sys
 
-from e131common import hms, read_lines
+from e131common import hms, read_lines, sum_gap
 
 tag = sys.argv[1]
 
@@ -44,8 +44,10 @@ def win(name, a, b, da=0.0, db=0.0):
     a, b = a + da, b + db
     s = [v for t, v in sums if a + 1.05 <= t <= b]
     tot = [sum(x) for x in zip(*s, strict=True)] if s else [0] * 9
-    if not s or tot[2]:
-        miss.append(f"{name} (no SUM lines)" if not s else f"{name} (supp={tot[2]})")
+    if (g := sum_gap([t for t, _ in sums], a + 1.05, b)) > 3.5 or tot[2]:
+        miss.append(
+            f"{name} (supp={tot[2]})" if g <= 3.5 else f"{name} (no SUM for {g:.1f} s)"
+        )
     c = [(t, g) for t, g in chgs if a <= t <= b]
     sigs = {}
     for _, g in c:
