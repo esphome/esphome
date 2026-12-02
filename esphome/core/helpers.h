@@ -2352,7 +2352,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
 
   /// Call all callbacks in this manager. No-op if no callbacks registered.
   /// The null check is always inline so an empty list costs no call.
-  inline void ESPHOME_ALWAYS_INLINE call(Ts... args) {
+  inline void ESPHOME_ALWAYS_INLINE call(const Ts &...args) {
     if (this->callbacks_ != nullptr)
       call_all(this->callbacks_, args...);
   }
@@ -2364,7 +2364,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   bool empty() const { return this->callbacks_ == nullptr; }
 
   /// Call all callbacks in this manager.
-  void operator()(Ts... args) { this->call(args...); }
+  void operator()(const Ts &...args) { this->call(args...); }
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
@@ -2379,13 +2379,12 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
 
  private:
   template<typename T> struct FitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
-  /// Small trivially copyable arguments by value: a reference makes every caller spill them to the stack.
-  /// Anything else borrows call()'s own copy so it is not copied once more, and references pass through.
+  /// Small trivially copyable arguments by value (a reference makes every caller spill them); others are borrowed.
   /// D defers the check to the first call, when Ts may be complete; the class itself accepts incomplete Ts.
   template<typename T, typename D> struct Arg {
     using type = std::conditional_t<
         std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>, FitsInRegisters<T>>, T,
-        T &>;
+        const T &>;
   };
 
   /// Left to GCC to inline: one call site inlines it, several share it out of line.
@@ -2394,8 +2393,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
     auto *it = cbs->data_;
     auto *end = it + cbs->size_;
     do {
-      // Each listener copies from a const source, as CallbackManager::call() does; references pass through.
-      it->call(static_cast<std::conditional_t<std::is_reference_v<Ts>, Ts, const Ts &>>(args)...);
+      it->call(args...);
     } while (++it != end);
   }
 };
