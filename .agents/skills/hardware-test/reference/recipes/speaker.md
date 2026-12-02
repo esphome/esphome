@@ -78,7 +78,7 @@ media player with on-device WAVs (`mkwav.sh`). microWakeWord does not start by i
   an unload.
 - `drv.py HOST baseline|cycles|silent|warm|switch|startstop ...`, `runall.sh HOST OUT [soak]` and `an.py CAP DRV` (per
   phase counts, phases split by the driver's PHASE lines on the same clock; a failed phase is marked `FAILED`). The 1 ms poller misses step values when
-  features arrive in a burst; such a sample is logged `INCONCLUSIVE`, not `EARLY`, so count partial strides from the
+  features arrive in a burst or the model loaded before the first sample; such a sample is logged `INCONCLUSIVE`, not `EARLY`, so count partial strides from the
   step logged after the unload.
 - Results: https://github.com/esphome/esphome/pull/22781#issuecomment-7146284368
 

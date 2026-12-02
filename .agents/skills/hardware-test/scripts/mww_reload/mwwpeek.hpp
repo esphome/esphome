@@ -40,7 +40,8 @@ inline void monitor_task(void * /*arg*/) {
     bool was_loaded = Peek::loaded(m);
     n += snprintf(seq + n, sizeof(seq) - n, "%u", last);
     int features = 0;
-    bool skipped = false;  // the poller missed a step, so the feature count is a lower bound
+    // the poller missed a step (or started after the load), so the feature count is a lower bound
+    bool skipped = was_loaded;
     uint32_t load_ms = 0, pred_ms = 0;
     for (int i = 0; i < 250 && pred_ms == 0; i++) {
       vTaskDelay(1);
