@@ -52,6 +52,10 @@ external_components:
 logger:
   level: DEBUG
 
+# the phase reset after ALL DONE reaches flash before a quick reset or serial flash
+preferences:
+  flash_write_interval: 1s
+
 globals:
   - id: phase
     type: int
