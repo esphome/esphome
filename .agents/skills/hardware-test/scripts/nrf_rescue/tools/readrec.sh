@@ -4,7 +4,7 @@
 set -o pipefail
 D=$(cd "$(dirname "$0")/.." && pwd); P=${NRF_PY:-python3}
 Z=${READER_ZIP:-$D/.esphome/build/nrfreader/.pioenvs/nrfreader/firmware.zip}
-"$D/tools/flash.sh" "$Z" 2>&1 | grep FLASH: || exit 1
+"$D/tools/flash.sh" "$Z" | grep FLASH: || exit 1
 $P "$D/tools/cap.py" 24 "$1"
 if ! grep -q "RESCUE rec" "$1"; then
   grep -m1 -o "RESCUE no record.*" "$1" || echo "readrec: no RESCUE report in $1 (port not opened or capture too short)"

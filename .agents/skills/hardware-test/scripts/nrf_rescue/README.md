@@ -20,7 +20,10 @@ where `tools/flash.sh` can flash it again without a person. Never ship it in a r
 - Bootloader entry is GPREGRET `0x57` (DFU_MAGIC_UF2_RESET, Adafruit_nRF52_Bootloader src/main.c; `0x4e` is serial
   only). With USB mounted the bootloader cancels its 3 s timeout and waits, feeding the watchdog.
 
-Evidence: the failing boot keeps a `.noinit` record (fault, events, stack high-water marks of every thread and the
+Not covered: a hang before `POST_KERNEL` init, where RTC2 starts, on a cold start with no watchdog running yet. Keep a
+physical way to reach the bootloader when testing early init code.
+
+Evidence: the failing boot keeps a `.noinit` record (fault, events, stack high-water marks of up to 10 threads and the
 ISR stack sampled at 8 Hz and at the fault, the last 768 bytes of log output). It asks for a plain reset, the same
 image boots once more, copies the record to flash page `0xF1000` at `EARLY` init (direct NVMC writes) and then enters
 the bootloader. Any later image with this component prints the record every `report_every` (15 s), one line per
@@ -36,7 +39,7 @@ the bootloader. Any later image with this component prints the record every `rep
 nrf_rescue:
   deadline: 120s       # 0s: off
   max_boots: 5         # 0: off
-  flash_page: 0xF1000
+  flash_page: 0xF1000  # the reader must use the same page; READER_ZIP picks a reader built with another
   stack_info: true     # CONFIG_INIT_STACKS and the 8 Hz stack high-water sampling
   keep_record: false   # true (the reader): the deadline enters the bootloader without saving a record
   assert: false        # CONFIG_ASSERT

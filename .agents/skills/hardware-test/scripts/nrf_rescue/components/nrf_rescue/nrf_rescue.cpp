@@ -88,6 +88,7 @@ struct Ram {
   uint32_t ticks;
   uint32_t ev_count;
   uint32_t isr_stack_unused_min;
+  uint32_t stacks_full;  // a thread found no free slot in stacks[]
   Fatal fatal;
   Event ev[NUM_EVENTS];
   StackInfo stacks[NUM_STACKS];
@@ -151,8 +152,9 @@ static void persist(uint32_t why, uint32_t rr) {
   nvmc_wait();
   NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen;
   nvmc_wait();
-  flash_write(0, &hdr, sizeof(FlashHdr));
+  // header (with the magic) last, so an interrupted write leaves no valid record
   flash_write(sizeof(FlashHdr), &R, sizeof(Ram));
+  flash_write(0, &hdr, sizeof(FlashHdr));
   NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
   nvmc_wait();
 }
@@ -214,8 +216,10 @@ static void sample_thread(const struct k_thread *thread, void *) {
       break;
     }
   }
-  if (slot < 0)
+  if (slot < 0) {
+    R.stacks_full = 1;
     return;
+  }
   StackInfo &s = R.stacks[slot];
   if (s.tid == 0) {
     s.tid = reinterpret_cast<uint32_t>(thread);
@@ -422,6 +426,9 @@ bool NrfRescue::print_line_(int line) {
     if (s.tid != 0) {
       ESP_LOGI(TAG, "RESCUE stack %s tid=0x%x start=0x%x size=%u unused_min=%u", s.name, s.tid, s.start, s.size,
                s.unused_min);
+    }
+    if (n == NUM_STACKS - 1 && r.stacks_full) {
+      ESP_LOGI(TAG, "RESCUE stack slots full: threads beyond %d not sampled", NUM_STACKS);
     }
     return true;
   }

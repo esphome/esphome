@@ -4,6 +4,7 @@
 # env: NRF_SER (USB serial number), NRF_PY (python with pyserial and adafruit-nrfutil, such as ESPHome's sdk-nrf penv)
 D=$(cd "$(dirname "$0")" && pwd); P=${NRF_PY:-python3}; PKG=${1:?package}
 : "${NRF_SER:?set NRF_SER}"
+[ -f "$PKG" ] || { echo "FLASH: no package $PKG"; exit 2; }
 for try in 1 2 3; do
   for _ in $(seq 1 30); do
     read -r port mode < <($P "$D/itsyport.py" any)
