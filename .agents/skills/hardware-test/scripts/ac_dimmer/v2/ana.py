@@ -215,8 +215,8 @@ def mode_win(f: str) -> None:
                 f"  {ph:15} n={n:>5} rise {mn:>5}..{mx:>5} mean {float(mean):7.1f} sd {float(sd):5.1f} off100={off:>4}"
                 f" | missed {w.get('missed', '?')} dbl {w.get('dbl', '?')} hi {w.get('hi_at_zc', '?')} halves "
                 f"{w.get('halves', '?')} past {past} (max {pastmax}) after_zc {w.get('after_zc', '?')} (max "
-                f"{w.get('after_max', '?')}) late_inj {w.get('late_inj', '?')} | period {p.get('period', '?')} lock "
-                f"{p.get('lock', '?')} misses {p.get('misses', '?')}"
+                f"{w.get('after_max', '?')}) late_inj {w.get('late_inj', '?')} gen_late {w.get('gen_late', '?')} | "
+                f"period {p.get('period', '?')} lock {p.get('lock', '?')} misses {p.get('misses', '?')}"
             )
             if b:
                 b = (
@@ -243,7 +243,7 @@ def mode_rl(f: str) -> None:
     t = text(f)
     header(f, t)
     tot = dict.fromkeys(
-        ("n", "off", "az", "miss", "dbl", "past", "late", "hi", "wins"), 0
+        ("n", "off", "az", "miss", "dbl", "past", "late", "hi", "gen_late", "wins"), 0
     )
     mn, mx, wmax, garbled, dark = 10**9, -(10**9), 0, 0, 0
     keys = (
@@ -252,6 +252,7 @@ def mode_rl(f: str) -> None:
         ("dbl", "dbl"),
         ("late", "late_inj"),
         ("hi", "hi_at_zc"),
+        ("gen_late", "gen_late"),
     )
     for m in re.finditer(r"WIN rl phase=randlate[^\n]*", t):
         d = dict(INT_KV.findall(m[0]))
@@ -322,8 +323,14 @@ def mode_early(f: str) -> None:
         print(f, "no early pulse events")
         empty.append(f)
         return
-    mn = min(min((x[1] for x in e if x[3]), default=0) for e in ev)
-    mx = max(max((x[2] for x in e if x[3]), default=0) for e in ev)
+    # samples without a gate rise log placeholder extrema: leave them out, and count events with none apart
+    lit = [x for e in ev for x in e if x[3]]
+    err = (
+        f"{min(x[1] for x in lit)} .. {max(x[2] for x in lit)}"
+        if lit
+        else "none measured"
+    )
+    dark = sum(not any(x[3] for x in e) for e in ev)
 
     def settled(e: list[tuple[int, ...]]) -> int | None:
         """Time of the first good sample after the last bad one (no gate counts as bad); None if not observed."""
@@ -341,9 +348,9 @@ def mode_early(f: str) -> None:
         "events",
         len(ev),
         "err",
-        mn,
-        "..",
-        mx,
+        err,
+        "dark events",
+        dark,
         "settled by",
         settle,
         "ms",
