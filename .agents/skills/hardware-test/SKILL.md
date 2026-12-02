@@ -365,6 +365,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `sx127x_sim/` (fake SX1276, SX126x and SX1231, two radios on a simulated air, SPI byte stream recorder and comparer,
   SX1231 SPI record runner and comparer)
 - `tca9548a_real/` (mux scan, Wire transaction trace, soft watchdog runner)
+- `tcp_uart/` (multi-client harness component with a request/reply responder on a UART wire or an in-memory pair,
+  ESP32 and ESP8266 wire configs, tagged Python clients for load, pool, allow list, idle timeout, churn and stopread)
 - `tcpbench/` (TCP and UDP throughput component, host bench, P4-WIFI6 builds, round runner, summary, C6 co-processor
   update)
 - `trf7962a_sim/` (fake TRF7962A behind the SPI bus with a scenario phase table)
