@@ -1,9 +1,4 @@
 """Wake word detection with a streaming model, on top of tflite_micro_runtime.
-
-Each entry is one model. The models of one microphone share an engine, which captures
-the audio and turns it into spectrogram features once. The runtime and its
-sub-components load and run the models. A JSON manifest that names the model also
-supplies the tuning values the entry does not set.
 """
 
 from pathlib import Path
