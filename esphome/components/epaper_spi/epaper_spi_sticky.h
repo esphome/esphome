@@ -42,8 +42,9 @@ template<typename V1, typename V2> class EPaperSticky : public EPaperBase {
 
   DisplayType get_display_type() override { return this->v1_.get_display_type(); }
   void fill(Color color) override;
+  // The clipping is set on this display, so it is checked here: the driver's own is empty
   void draw_pixel_at(int x, int y, Color color) override {
-    if (this->active_ != nullptr)
+    if (this->active_ != nullptr && !this->is_point_clipped(x, y))
       this->active_->draw_pixel_at(x, y, color);
   }
   int get_width() override { return this->active_ != nullptr ? this->active_->get_width() : EPaperBase::get_width(); }
@@ -64,14 +65,23 @@ template<typename V1, typename V2> class EPaperSticky : public EPaperBase {
     if (this->active_ != nullptr)
       this->active_->request_full_update();
   }
+  void set_full_update_every(uint8_t full_update_every) {
+    EPaperBase::set_full_update_every(full_update_every);
+    if (this->active_ != nullptr)
+      this->active_->set_full_update_every(full_update_every);
+  }
   // True once setup() has found a version 2 panel
   bool is_version_2() const { return this->version_2_; }
 
  protected:
   void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, ColorBitness bitness,
                             bool big_endian, int x_offset, int y_offset, int x_pad) override {
-    if (this->active_ != nullptr)
+    // A clipped block goes pixel by pixel, through draw_pixel_at()
+    if (this->get_clipping().is_set()) {
+      EPaperBase::draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset, x_pad);
+    } else if (this->active_ != nullptr) {
       this->active_->draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset, x_pad);
+    }
   }
 
   // This display's own state machine never runs: the chosen driver's does

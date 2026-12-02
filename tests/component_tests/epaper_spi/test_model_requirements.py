@@ -17,6 +17,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32,
     VARIANT_ESP32S3,
 )
+import esphome.components.pca9554  # noqa: F401  # registers its pin schema, for the expander busy pin test
 from esphome.const import PlatformFramework
 from esphome.core import CORE
 from esphome.types import ConfigType
@@ -519,3 +520,51 @@ def test_sticky_busy_pin_is_read_uninverted(
     }
 
     assert CONFIG_SCHEMA(config)["busy_pin"]["inverted"] is False
+
+
+def test_sticky_v2_init_sequence_id_is_unique(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """A configured ID with the generated array's name doesn't collide with it."""
+    main_cpp = generate_main(component_config_path("sticky_id_collision.yaml"))
+
+    assert "epaper_display_v2_init_sequence_" in main_cpp
+
+
+def test_sticky_rejects_init_sequence(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """One sequence can't serve both panel versions."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    CORE.raw_config = {"psram": {}}
+
+    with pytest.raises(cv.Invalid, match="takes no init_sequence"):
+        CONFIG_SCHEMA(
+            {
+                "id": "test_display",
+                "model": "seeed-reterminal-sticky",
+                "init_sequence": [[0x00, 0x01]],
+            }
+        )
+
+
+def test_sticky_rejects_expander_busy_pin(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The busy pin is inverted at setup for version 2, which only the chip's own pins allow."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    model = MODELS["SEEED-RETERMINAL-STICKY"]
+    config = {
+        "full_update_every": 1,
+        "busy_pin": {"pca9554": "hub", "number": 0, "inverted": False},
+    }
+
+    with pytest.raises(cv.Invalid, match="busy pin on the ESP32 itself"):
+        model.validate_config(config)

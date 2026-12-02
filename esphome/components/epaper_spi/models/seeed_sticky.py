@@ -6,13 +6,20 @@ one build serves both versions.
 
 from typing import Any
 
+from esphome import pins
 import esphome.codegen as cg
 from esphome.components import sensor
 from esphome.components.const import CONF_TEMPERATURE_SENSOR
 from esphome.components.mipi import flatten_sequence
 import esphome.config_validation as cv
-from esphome.const import CONF_BUSY_PIN, CONF_DATA_RATE, CONF_ID, CONF_INVERTED
-from esphome.core import CORE, ID
+from esphome.const import (
+    CONF_BUSY_PIN,
+    CONF_DATA_RATE,
+    CONF_ID,
+    CONF_INIT_SEQUENCE,
+    CONF_INVERTED,
+)
+from esphome.core import CORE
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
@@ -81,8 +88,24 @@ class SeeedSticky(EpaperModel):
         config = super().validate_config(config)
         if not CORE.is_esp32:
             raise cv.Invalid(f"{self.name} is only on the ESP32-S3")
+        # The two versions need different sequences, so one given here can't be applied to both
+        if CONF_INIT_SEQUENCE in config:
+            raise cv.Invalid(
+                f"{self.name} finds its panel version at setup, so it takes no {CONF_INIT_SEQUENCE}",
+                path=[CONF_INIT_SEQUENCE],
+            )
+        busy_pin = config[CONF_BUSY_PIN]
+        # The driver inverts the pin for version 2, which only the chip's own pins allow
+        if any(
+            key in pins.PIN_SCHEMA_REGISTRY and key != CORE.target_platform
+            for key in busy_pin
+        ):
+            raise cv.Invalid(
+                f"{self.name} needs the busy pin on the ESP32 itself",
+                path=[CONF_BUSY_PIN],
+            )
         # Read active high to tell the versions apart; the driver inverts it for version 2
-        config[CONF_BUSY_PIN][CONF_INVERTED] = False
+        busy_pin[CONF_INVERTED] = False
         return config
 
     # The version 1 sequence goes to the constructor as the display's own, the version 2 sequence after it
@@ -92,11 +115,7 @@ class SeeedSticky(EpaperModel):
     def get_constructor_args(self, config: dict) -> tuple:
         sequence = flatten_sequence(SSD2677.get_init_sequence(self, config))
         array = cg.static_const_array(
-            ID(
-                f"{config[CONF_ID].id}_v2_init_sequence",
-                is_declaration=True,
-                type=cg.uint8,
-            ),
+            cg.unique_global_id(f"{config[CONF_ID].id}_v2_init_sequence", cg.uint8),
             sequence,
         )
         return array, len(sequence)

@@ -39,6 +39,11 @@ template<typename V1, typename V2> void EPaperSticky<V1, V2>::setup() {
   chosen->set_cs_pin(this->cs_);
   chosen->set_data_rate(this->data_rate_);
   chosen->set_mode(this->mode_);
+  chosen->set_release_device(this->release_device_);
+  chosen->set_write_only(this->write_only_);
+#ifdef USE_SPI_PSRAM_DMA
+  chosen->set_psram_dma(this->psram_dma_);
+#endif
   // The driver's update draws the pages or writer of this display, which pass the pixels back to it
   chosen->set_auto_clear(false);
   chosen->set_writer([this](Display &) { this->do_update_(); });
@@ -58,6 +63,13 @@ template<typename V1, typename V2> void EPaperSticky<V1, V2>::loop() {
     return;
   }
   this->active_->loop();
+  // The driver isn't registered, so its warning, such as a busy timeout, is shown as this display's
+  if (this->active_->status_has_warning()) {
+    if (!this->status_has_warning())
+      this->status_set_warning(LOG_STR("Panel driver warning"));
+  } else {
+    this->status_clear_warning();
+  }
   if (!this->active_->is_updating())
     this->disable_loop();
 }
