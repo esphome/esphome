@@ -2,19 +2,25 @@
 
 usage: sse_multi.py HOST SECONDS --out PREFIX [--sessions N] [--start S0,S1,..] [--stall IDX:FROM:TO
                     --stall-expect resume|close] [--rcvbuf IDX:BYTES] [--late-joins K --late-len S]
+                    [--max-silence S] [--min-during-ratio R] [--expect-counters N]
 
 Each session is a raw TCP connection to /events (chunked or raw body). Events go to PREFIX-sN.jsonl
 ({"t", "event", "data"}). A `state` event with `domain` is a listing (detail_all) entry, one without is a bare state.
 Entities whose value is a counter (sensors publishing n++, text sensors "n:...") are checked for:
 - listing first: no bare state before the session's last listing entry;
 - per entity order: no value goes backwards; gaps (missing n) and repeats (by design, see the recipe) are counted;
+- a bare state of a counter entity whose value is not a counter (a corrupted value) fails the session;
 - across sessions: over each entity's common value range, the same values, the same bytes per value, and the same
-  interleaving of all entities (order_equal);
-- rate: bare states per second, and per window when a session is stalled;
+  interleaving of all entities (order_equal). Byte compares are counted per entity; an entity with none fails when
+  its value ranges in the healthy sessions do not overlap at all and each saw at least 3 values (coalescing cannot
+  do that), and only prints a WARN otherwise (coalescing can drop every shared value of a slow entity);
+- rate: bare states per second, and per window when a session is stalled; a healthy session whose rate during the
+  stall falls below --min-during-ratio (default 0.25) of its rate before it fails, unless the rate before is under
+  1 event/s (too low to judge, a WARN says so);
 - silent tail: a session (other than a stalled one expected to close) where any counter entity's last bare state is
   more than --max-silence seconds (default 5) before its end fails, so a stream or entity that stopped does not pass.
 - every listed counter entity must get a bare state in each full session (late joiners excepted), and all full
-  sessions must see the same counter entities.
+  sessions must see the same counter entities; with --expect-counters N each full session must see at least N.
 --stall IDX:FROM:TO stops reading session IDX between those offsets (seconds from start); give it a small --rcvbuf so
 the device's socket fills. --late-joins K opens K extra sessions one after another during the run, each for
 --late-len seconds, to check the listing-before-state order on a session joining mid-stream.
@@ -41,6 +47,8 @@ ap.add_argument("--late-joins", type=int, default=0)
 ap.add_argument("--late-len", type=float, default=8.0)
 ap.add_argument("--stall-expect", choices=["resume", "close"])
 ap.add_argument("--max-silence", type=float, default=5.0)
+ap.add_argument("--min-during-ratio", type=float, default=0.25)
+ap.add_argument("--expect-counters", type=int, default=0)
 args = ap.parse_args()
 if args.stall and not args.stall_expect:
     ap.error("--stall needs --stall-expect resume|close")
@@ -193,6 +201,10 @@ def analyse(ses):
         listed - {eid for _t, eid, n, _d in bare if n is not None}
     )
     r["counters"] = sorted(listed | {eid for _t, eid, n, _d in bare if n is not None})
+    # a counter entity's state that no longer parses as a counter is a corrupted value
+    r["corrupt_counter"] = sum(
+        1 for _t, eid, n, _d in bare if n is None and eid in r["counters"]
+    )
     r["listing_first"] = detail > 0 and (
         first_bare_i is None or last_detail_i < first_bare_i
     )
@@ -248,14 +260,16 @@ def bytemap(bare):
 
 def cross(bares):
     """Compare healthy sessions over each entity's common value range."""
-    ranges = {}
+    ranges, per_ses = {}, []
     for bare in bares:
-        seen = {}
+        seen, nvals = {}, {}
         for _t, eid, n, _d in bare:
             if n is None:
                 continue
             lo, hi = seen.get(eid, (n, n))
             seen[eid] = (min(lo, n), max(hi, n))
+            nvals.setdefault(eid, set()).add(n)
+        per_ses.append(nvals)
         for eid, (lo, hi) in seen.items():
             if eid in ranges:
                 ranges[eid] = (max(ranges[eid][0], lo), min(ranges[eid][1], hi))
@@ -273,13 +287,20 @@ def cross(bares):
         want = sum(hi - lo + 1 for lo, hi in ranges.values() if hi >= lo)
         missing.append(want - len(set(seq)))
     byte_mismatch = 0
-    compared = 0
+    per_entity = dict.fromkeys(ranges, 0)
     for k in bytemaps[0]:
         vals = [m.get(k) for m in bytemaps]
         if all(v is not None for v in vals):
-            compared += 1
+            per_entity[k[0]] += 1
             if len(set().union(*vals)) > 1:
                 byte_mismatch += 1
+    uncompared = sorted(e for e, c in per_entity.items() if not c)
+    # disjoint ranges with a few values in every session cannot come from coalescing
+    disjoint = [
+        e
+        for e in uncompared
+        if ranges[e][1] < ranges[e][0] and all(len(v.get(e, ())) >= 3 for v in per_ses)
+    ]
     big = {
         eid: max(len(d) for t, e2, n, d in bares[0] if e2 == eid)
         for eid in {e for _, e, _, _ in bares[0]}
@@ -288,7 +309,10 @@ def cross(bares):
         "common_events": len(seqs[0]),
         "missing_in_common_range": missing,
         "order_equal": all(s == seqs[0] for s in seqs),
-        "bytes_compared": compared,
+        "bytes_compared": sum(per_entity.values()),
+        "bytes_compared_per_entity": per_entity,
+        "uncompared": uncompared,
+        "uncompared_disjoint": disjoint,
         "byte_mismatch": byte_mismatch,
         "max_json_len": big,
     }
@@ -357,6 +381,13 @@ if stall:
         }
         for i in healthy
     }
+    for w in summary["stall_window"].values():
+        # below 1 event/s before the stall the ratio says nothing, so it is not checked
+        w["slow"] = (
+            None
+            if (w["before"] or 0) < 1
+            else (w["during"] or 0) < args.min_during_ratio * w["before"]
+        )
     st_s = sessions[stall[0]]
     sb = bares[stall[0]]
     summary["stalled"] = {
@@ -389,6 +420,7 @@ print(json.dumps(summary, indent=1))
 # order and missing values differ where the queue coalesces; bytes and backwards steps must not
 rs, st = summary["sessions"] + summary["late"], stall[0] if stall else -1
 bad = [r["idx"] for r in rs if r["backwards"] or r["invalid_json"]]
+bad += [r["idx"] for r in rs if r["corrupt_counter"]]
 bad += [r["idx"] for r in rs if not r["listing_first"]]
 bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
 bad += [r["idx"] for r in rs if not r["bare"] and r["idx"] != st]
@@ -403,13 +435,19 @@ bad += [
 # an entity lost from one full session (listing and states) shows as a different inventory
 inv = {r["idx"]: tuple(r["counters"]) for r in rs if r["idx"] != st and r["idx"] < 100}
 bad += list(inv) if len(set(inv.values())) > 1 else []
+# an entity missing from every session (or the only one) is caught by the expected count
+bad += [i for i, c in inv.items() if len(c) < args.expect_counters]
 bad += [
     r["idx"]
     for r in rs
     if (r["idx"] != st or args.stall_expect == "resume")
     and (r.get("silent_tail") or 0) > args.max_silence
 ]
-bad += [int(i) for i, w in summary.get("stall_window", {}).items() if not w["during"]]
+bad += [
+    int(i)
+    for i, w in summary.get("stall_window", {}).items()
+    if not w["during"] or w["slow"]
+]
 # resume: delivery after the stall; close: the device closed the stalled stream
 if args.stall_expect:
     end = sessions[st].end
@@ -421,5 +459,20 @@ if args.stall_expect:
     bad += [] if (resumed if args.stall_expect == "resume" else closed) else [st]
 bad += [st] if summary.get("stalled", {}).get("byte_mismatch") else []
 cr = summary.get("cross", {})
-if bad or cr.get("byte_mismatch") or (cr and not cr["bytes_compared"]):
+for e in cr.get("uncompared", []):
+    if e not in cr["uncompared_disjoint"]:
+        print(f"WARN {args.out}: no byte compare for {e}", file=sys.stderr)
+for i, w in summary.get("stall_window", {}).items():
+    if w["slow"] is None:
+        print(
+            f"WARN {args.out}: session {i} rate before the stall {w['before']}/s is too low "
+            "to check the rate during it",
+            file=sys.stderr,
+        )
+if (
+    bad
+    or cr.get("byte_mismatch")
+    or (cr and not cr["bytes_compared"])
+    or cr.get("uncompared_disjoint")
+):
     sys.exit(f"FAIL {args.out}: sessions {bad}, see the summary")

@@ -4,7 +4,8 @@
 cd "$(dirname "$0")" || exit 1
 L=${1:?label}; H=${2:?host}; mkdir -p runs; R=runs/$L; P=$R-phases.txt; : > "$P"
 mark() { echo "$(date +%H:%M:%S) $*" >> "$P"; }
-M="python3 -I sse_multi.py $H"; F=0
+# sse-common.yaml creates 8 counter entities (six sensors, Mid and Big); env COUNTERS overrides it for another config
+M="python3 -I sse_multi.py $H --expect-counters ${COUNTERS:-8}"; F=0
 mark idle-start; sleep 30; mark idle-end
 mark one-start; $M 60 --sessions 1 --out "$R-one" > /dev/null || F=1; mark one-end
 mark three-start; $M 300 --out "$R-five" > /dev/null || F=1; mark three-end
