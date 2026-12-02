@@ -79,6 +79,13 @@ def main() -> int:
                 "" if n == 0 else (f"{n} same" if bad == 0 else f"**{bad}/{n} differ**")
             )
         print(f"| {d} | " + " | ".join(cells) + " |")
+    both = [
+        x for x, y in zip(ra, rb, strict=False) if x.get("code") == -1 == y.get("code")
+    ]
+    if both:  # equal rows, but nothing was compared
+        print(f"\n{len(both)} rows got no response in both runs:")
+        for x in both:
+            print(f"- {x.get('step')} {x.get('method', '')} {x.get('url', '')}")
     print(f"\n{len(diffs)} differing rows")
     for x, y in diffs:
         print(f"- {x.get('step')} {x.get('method', '')} {x.get('url', '')}")

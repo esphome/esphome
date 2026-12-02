@@ -15,7 +15,8 @@ for i in 1 2; do
     echo "SSE same ($(echo "$XA" | wc -l) lines)"
   else
     echo SSE-DIFF
-    diff <(echo "$XA") <(echo "$XB") | head -10
+    D=$(diff <(echo "$XA") <(echo "$XB")); echo "$D" | head -10
+    [ "$(echo "$D" | wc -l)" -gt 10 ] && echo "... $(($(echo "$D" | wc -l) - 10)) more diff lines"
   fi
 done
 exit 0

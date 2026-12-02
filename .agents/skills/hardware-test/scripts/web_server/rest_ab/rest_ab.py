@@ -70,6 +70,7 @@ class Rec:
         self.path = pathlib.Path(out)
         self.path.write_text("", encoding="utf-8")
         self.fail = 0
+        self.retries = 0  # attempts that failed but were retried; not compared, the ESP8266 drops ~1 in 400
 
     def write(self, row: dict) -> None:
         with self.path.open("a", encoding="utf-8") as f:
@@ -92,6 +93,7 @@ class Rec:
                 if method == "POST" or attempt == retry:
                     self.fail += 1
                     return -1, repr(e).encode()
+                self.retries += 1
                 time.sleep(1)
         return -1, b""
 
@@ -515,7 +517,7 @@ def main() -> int:
     R.write({"step": "events listing", "count": len(listing), "ids": listing})
     # a row that differs when the two runs dropped different numbers of requests
     R.write({"step": "summary", "fail": R.fail})
-    print(f"done fail={R.fail} listing={len(listing)}")
+    print(f"done fail={R.fail} retries={R.retries} listing={len(listing)}")
     return 0
 
 
