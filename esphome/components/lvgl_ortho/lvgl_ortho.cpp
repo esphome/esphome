@@ -18,6 +18,8 @@ ESPHOME_LOG_TAG(TAG, "lvgl_ortho");
 static constexpr size_t LINE = 128;
 LvglOrtho *LvglOrtho::instance_ = nullptr;
 
+// ESPHome's clockwise display rotation maps to the inverse LVGL native-area
+// rotation (lv_display_rotate_area), matching the stock LVGL flush path.
 static lv_display_rotation_t lv_rotation(int degrees) {
   switch (degrees) {
     case 90:
@@ -34,7 +36,11 @@ static lv_display_rotation_t lv_rotation(int degrees) {
 void LvglOrtho::setup() {
   // The stock LVGL setup owns the original buffer and callbacks until all
   // allocations and matrix support have been verified.
-  if (this->parent_->is_failed() || this->display_->is_failed() || instance_ != nullptr) {
+  if (instance_ != nullptr) {
+    this->mark_failed(LOG_STR("Only one lvgl_ortho instance is supported"));
+    return;
+  }
+  if (this->parent_->is_failed() || this->display_->is_failed()) {
     this->mark_failed(LOG_STR("LVGL or display unavailable"));
     return;
   }
@@ -127,8 +133,9 @@ void LvglOrtho::copy_native_(const lv_area_t &in) {
   const int32_t h = a.y2 - a.y1 + 1;
   // The display copies by DMA, which reads PSRAM, not the CPU's cache: what
   // LVGL has just drawn must be written back first.
+  // Both widths are in pixels. At least half the panel width: copy whole
+  // rows in one block rather than repacking. Keep the exact odd-width cutoff.
   if (w * 2 >= this->width_) {
-    // Wide enough: the whole rows, one block, no repacking.
     uint8_t *rows = this->buf_ + (size_t) a.y1 * this->stride_;
     const size_t len = (size_t) h * this->stride_;
     esp_cache_msync(rows, len, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);

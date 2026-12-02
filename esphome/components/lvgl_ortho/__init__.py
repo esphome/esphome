@@ -37,19 +37,26 @@ CONFIG_SCHEMA = cv.All(
 def _final_validate(config):
     full = fv.full_config.get()
     blocks = full.get("lvgl") or []
-    if len(blocks) != 1 or len(blocks[0]["displays"]) != 1:
+    if len(blocks) != 1:
         raise cv.Invalid("lvgl_ortho requires exactly one LVGL instance and display")
     block = blocks[0]
-    panel = block["displays"][0]
+    displays = block.get("displays") or []
+    if len(displays) != 1:
+        raise cv.Invalid("lvgl_ortho requires exactly one LVGL instance and display")
+    panel = displays[0]
     if CONF_DISPLAY_ID in config and config[CONF_DISPLAY_ID] != panel:
         raise cv.Invalid("lvgl_ortho display_id must match the LVGL display")
     if CONF_ROTATION in block:
         raise cv.Invalid("Specify rotation only in lvgl_ortho, not lvgl")
-    if block["byte_order"] != "little_endian":
-        raise cv.Invalid("lvgl_ortho requires little_endian RGB565")
     panel_config = full.get_config_for_path(full.get_path_for_id(panel)[:-1])
     if panel_config.get("platform") != "mipi_dsi":
         raise cv.Invalid("lvgl_ortho initially supports only MIPI DSI displays")
+    # LVGL may resolve the byte order from the display during final validation.
+    byte_order = block.get("byte_order")
+    if byte_order is None:
+        byte_order = display.get_display_metadata(panel).byte_order
+    if byte_order != "little_endian":
+        raise cv.Invalid("lvgl_ortho requires little_endian RGB565")
     if panel_config.get(CONF_ROTATION, 0) != 0:
         raise cv.Invalid("Specify rotation only in lvgl_ortho, not display")
     return config

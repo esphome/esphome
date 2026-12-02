@@ -39,6 +39,10 @@ class LvglOrtho : public Component {
   bool cores_on_{false};
   int32_t width_{0}, height_{0};
   uint32_t stride_{0};
+  // Boot-lifetime buffers: LVGL retains buf_ and the flush callback uses
+  // instance_. Releasing these requires detaching LVGL and quiescing rendering
+  // and DMA first. The pinned renderer has no complete deinitialization API.
+  // Setup failure frees an unregistered buf_; scratch_ is reused or grown.
   uint8_t *buf_{nullptr};
   uint8_t *scratch_{nullptr};
   size_t scratch_len_{0};
