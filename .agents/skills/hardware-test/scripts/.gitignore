@@ -140,6 +140,9 @@ tuya_sim/*.txt
 twai_self/can?*.yaml
 uart_button/uartbtn*.yaml
 uart_parity/*.txt
+uart_sim/duco/*-drive.out
+uart_sim/duco/*-drive.txt
+uart_sim/duco/*-ser.txt
 uart_sim/frame_format/*.txt
 uart_sim/frame_format/frcases.h
 uart_sim/pms_feed/*.log
@@ -170,6 +173,6 @@ xiaomi_ble/frames_all.hpp
 xiaomi_ble/run_*.yaml
 xiaomi_ble/xball_entities.yaml
 zigbee_coord/*.log
-zigbee_coord/int-*.json
 zigbee_coord/*.txt
 zigbee_coord/coord.fifo
+zigbee_coord/int-*.json
