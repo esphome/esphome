@@ -107,7 +107,7 @@ bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return detection.score >= this->score_threshold_;
   };
   const size_t selected =
-      select_detections(this->detections_.get(), this->max_detections_, this->iou_threshold_, available, get);
+      select_detections(this->detections_, this->max_detections_, this->iou_threshold_, available, get);
   if (!readable) {
     ESP_LOGE(TAG, "A detection could not be read from the output tensors");
     return false;

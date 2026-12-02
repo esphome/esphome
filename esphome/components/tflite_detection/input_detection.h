@@ -6,8 +6,6 @@
 #include <cstdint>
 
 #ifdef USE_TFLITE_MICRO_HELPER
-#include <memory>
-
 #include "esphome/components/tflite_output_processor/output_processor.h"
 #endif
 
@@ -75,22 +73,23 @@ size_t select_detections(Detection *selected, size_t max_detections, float iou_t
 /// @brief Decodes a detection model's four outputs: boxes, classes, scores and count.
 class DetectionDecoder final : public tflite_output_processor::OutputDecoder {
  public:
-  DetectionDecoder(float score_threshold, size_t max_detections, float iou_threshold)
+  /// @param detections  Storage for @p max_detections boxes, from code generation.
+  DetectionDecoder(float score_threshold, Detection *detections, size_t max_detections, float iou_threshold)
       : score_threshold_(score_threshold),
         max_detections_(max_detections),
         iou_threshold_(iou_threshold),
-        detections_(std::make_unique<Detection[]>(max_detections)) {}
+        detections_(detections) {}
 
   bool decode(TfLiteTensor *const *outputs, size_t count) override;
 
-  const Detection *detections() const { return this->detections_.get(); }
+  const Detection *detections() const { return this->detections_; }
   size_t detection_count() const { return this->detection_count_; }
 
  protected:
   float score_threshold_;
   size_t max_detections_;
   float iou_threshold_;
-  std::unique_ptr<Detection[]> detections_;
+  Detection *detections_;
   size_t detection_count_{0};
 };
 #endif
