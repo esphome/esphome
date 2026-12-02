@@ -139,6 +139,10 @@ nrf54_xiao/*-events.txt
 nrf54_xiao/*.log
 nrf_pwm_probe/*-cap.txt
 nrf_pwm_probe/*-dfu.log
+nrf_rescue/*.hex
+nrf_rescue/*.uf2
+nrf_rescue/*.zip
+nrf_rescue/run-*.txt
 openthread_race/*.txt
 ota_automations/otaauto*.yaml
 ota_relay/*.log
