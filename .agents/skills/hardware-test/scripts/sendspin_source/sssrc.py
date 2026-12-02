@@ -224,6 +224,12 @@ async def main() -> None:
         )
         got = 100 * pcm_bytes // fb / (a.seconds * fmt.sample_rate)
         print(f"FRAMES cycle={cyc} got={got:.1f}% of {a.seconds:g} s", flush=True)
+        # below 80 % fails below; judge partial loss by hand, the recipe lists 5-23 % on PCM
+        if 80 <= got < 99:
+            print(
+                f"WARN cycle={cyc} partial loss: {100 - got:.1f}% of the frames missing",
+                flush=True,
+            )
         tail = t_end - st["last"] if st["last"] else a.seconds
         if got < 80 or tail > 2:
             print(
