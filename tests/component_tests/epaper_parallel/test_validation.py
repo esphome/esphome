@@ -57,7 +57,12 @@ def test_metadata_offers_hardware_rotation() -> None:
 @pytest.mark.usefixtures("esp32s3")
 @pytest.mark.parametrize(
     "overrides",
-    [{CONF_HEIGHT: 1005}, {CONF_CLEAR_FRAMES: 0}, {CONF_CKV_HIGH_CLOCKS: 62}],
+    [
+        {CONF_WIDTH: 16},
+        {CONF_HEIGHT: 1005},
+        {CONF_CLEAR_FRAMES: 0},
+        {CONF_CKV_HIGH_CLOCKS: 62},
+    ],
 )
 def test_schema_rejects(overrides: dict[str, Any]) -> None:
     with pytest.raises(cv.Invalid):
@@ -77,7 +82,7 @@ def test_sizes_accepted(width: int, ckv: int) -> None:
     [
         (968, 60, "multiple of 16"),
         (960, 240, "at most 236"),
-        (16, 4, "at most 0"),
+        (32, 5, "at most 4"),
     ],
 )
 def test_sizes_rejected(width: int, ckv: int, message: str) -> None:

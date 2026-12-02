@@ -111,7 +111,7 @@ def _model_schema(defaults: dict[str, Any]) -> cv.Schema:
             cv.GenerateID(): cv.declare_id(EPaperParallel),
             cv.GenerateID(CONF_TPS65185_ID): cv.use_id(TPS65185),
             cv.Optional(CONF_WIDTH, default=defaults[CONF_WIDTH]): cv.int_range(
-                min=16, max=2048
+                min=32, max=2048
             ),
             cv.Optional(CONF_HEIGHT, default=defaults[CONF_HEIGHT]): cv.int_range(
                 min=8, max=MAX_HEIGHT
