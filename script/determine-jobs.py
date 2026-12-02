@@ -476,8 +476,7 @@ def should_run_import_time(branch: str | None = None) -> bool:
     return False
 
 
-# The board list checks clone the platform repositories from GitHub, so they run
-# only when the platform that pins the version, the generator or the list changes.
+# Inputs of the generated ESP32 and RP2 board lists
 BOARD_LIST_TRIGGER_FILES = frozenset(
     {
         "script/generate-esp32-boards.py",
@@ -1621,19 +1620,12 @@ def main() -> None:
     # Determine what should run
     # core_ci gates the unconditional jobs in ci.yml (ci-custom, pytest,
     # lint-format). Non-pull_request events (push to dev/beta/release
-    # and merge_group) always run them so behavior like venv-cache saves on
-    # push to dev is preserved.
+    # and merge_group) always run them and the board list checks so behavior
+    # like venv-cache saves on push to dev is preserved.
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    run_core_ci = (
-        True
-        if args.force_all or event_name != "pull_request"
-        else should_run_core_ci(args.branch)
-    )
-    run_board_lists = (
-        True
-        if args.force_all or event_name != "pull_request"
-        else should_run_board_lists(args.branch)
-    )
+    run_all_ci = args.force_all or event_name != "pull_request"
+    run_core_ci = run_all_ci or should_run_core_ci(args.branch)
+    run_board_lists = run_all_ci or should_run_board_lists(args.branch)
     if args.force_all:
         integration_run_all, integration_test_files = True, []
         run_clang_tidy = True
