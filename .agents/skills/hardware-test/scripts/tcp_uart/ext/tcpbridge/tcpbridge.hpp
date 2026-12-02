@@ -182,6 +182,11 @@ class TcpBridge : public Component {
         if (this->rq_len_ < 6)
           continue;
         this->rq_len_ = 0;
+        // A frame put together after a partial drop must not reset the stats or reboot
+        if (xor_bytes(this->rq_, 5) != this->rq_[5]) {
+          this->junk_++;
+          continue;
+        }
         if (this->last_release_ != 0) {
           uint32_t gap = this->rq_start_ - this->last_release_;
           if (this->rq_turn_ != this->last_turn_) {
@@ -346,8 +351,9 @@ class TcpBridge : public Component {
     int r = lwip_recv(this->rogue_fd_, b, sizeof(b), 0);
     const int e = r < 0 ? errno : 0;
     if (r == 0 || (r < 0 && e != EWOULDBLOCK && e != EAGAIN && e != EINPROGRESS)) {
-      // only a FIN or RST from the listener is a rejection; a refused or failed connect never reached it
-      const bool closed = r == 0 || e == ECONNRESET;
+      // only a FIN is a rejection: the listener closes a rejected connection cleanly, and lwIP reports a refused
+      // connect as ECONNRESET
+      const bool closed = r == 0;
       this->rogue_result_ = closed ? 1 : 2;
       ESP_LOGI(BTAG, "ROGUE %s after %ums (r=%d errno=%d)",
                closed ? LOG_STR_LITERAL("closed by server") : LOG_STR_LITERAL("connect failed"),

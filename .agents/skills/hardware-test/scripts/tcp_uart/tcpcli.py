@@ -160,6 +160,12 @@ def cmd_reset(a: argparse.Namespace) -> None:
     reset(a)
 
 
+def warm(clis: list[Cli]) -> None:
+    """One request per client before the test; a lost reply here is already a failure."""
+    if None in [c.request() for c in clis]:
+        sys.exit("a warm-up request got no reply")
+
+
 def cmd_load(a: argparse.Namespace) -> None:
     if a.reset:
         reset(a)
@@ -189,6 +195,11 @@ def cmd_load(a: argparse.Namespace) -> None:
     for c in clis:
         c.close()
     out = summary(clis, f"load n={a.n} dur={a.dur} flags={a.flags}")
+    if not out["total"]["sent"]:
+        sys.exit("no requests sent")
+    # with turns, cross-talk is a fault even without hold (--cross-ok for turns: false builds)
+    if out["total"]["cross"] and not a.cross_ok:
+        sys.exit(f"cross-talk: {out['total']['cross']} replies reached another client")
     # with hold, a late reply is a duplicate or follows a lost one
     bad = {k: out["total"][k] for k in ("cross", "lost", "dup", "bad", "late")}
     if not any(f & 0x10 for f in flags) and any(bad.values()):
@@ -212,10 +223,9 @@ def alive(c: Cli) -> bool:
 
 
 def cmd_pool2(a: argparse.Namespace) -> None:
-    """Holder is the quietest-by-last-io candidate: 4 open, 2 holds a long turn and is otherwise idle longest."""
+    """Holder is the quietest-by-last-io candidate: 4 open, 1 holds a long turn and is otherwise idle longest."""
     cl = [Cli(a.host, a.port, i + 1) for i in range(4)]
-    for c in cl:
-        c.request()
+    warm(cl)
     res = {}
 
     def req(c: Cli, f: int = 0) -> None:
@@ -260,8 +270,7 @@ def cmd_pool2(a: argparse.Namespace) -> None:
 
 def cmd_allow(a: argparse.Namespace) -> None:
     cl = [Cli(a.host, a.port, i + 1) for i in range(4)]
-    for c in cl:
-        c.request()
+    warm(cl)
     r = cl[0].request(1, kind="C")
     print("rogue cmd ->", r)
     if r != 1:
@@ -284,11 +293,9 @@ def cmd_allow(a: argparse.Namespace) -> None:
 def cmd_timeout(a: argparse.Namespace) -> None:
     """timeout 8 s: an idle client closes; a holder silent for 10 s and a client whose request waits stay open."""
     idle = Cli(a.host, a.port, 1)
-    idle.request()
     holder = Cli(a.host, a.port, 2, timeout=15)
     waiter = Cli(a.host, a.port, 3, timeout=15)
-    holder.request()
-    waiter.request()
+    warm([idle, holder, waiter])
     res = {}
     t0 = time.monotonic()
 
@@ -327,14 +334,18 @@ def cmd_timeout(a: argparse.Namespace) -> None:
 def cmd_stopread(a: argparse.Namespace) -> None:
     """Bridge stops reading and reboots in 3 s; meanwhile this client sends 2.5 KB that stay partly unread."""
     c = Cli(a.host, a.port, 7)
-    c.request()
+    warm([c])
     c.s.sendall(frame("C", 7, 1, 4))
     time.sleep(0.3)
     c.s.settimeout(2)
     try:
         c.s.sendall(b"z" * 2500)
+    except TimeoutError:
+        print("send timed out: the receive window is full")
     except OSError as e:
-        print("send", repr(e))
+        sys.exit(
+            f"the unread bytes were not sent, the connection was already gone: {e!r}"
+        )
     time.sleep(6)
     up = alive(c)
     print("stopread done; client alive", up)
@@ -388,8 +399,8 @@ def cmd_churn(a: argparse.Namespace) -> None:
             }
         )
     )
-    if fail:
-        sys.exit(f"{fail} churn connects or requests failed")
+    if fail or not ok:
+        sys.exit(f"{fail} churn connects or requests failed, {ok} answered")
 
 
 def main() -> None:
@@ -405,6 +416,7 @@ def main() -> None:
     ld.add_argument("--think-max", type=float, default=30)
     ld.add_argument("--reply-timeout", type=float, default=3)
     ld.add_argument("--reset", action="store_true")
+    ld.add_argument("--cross-ok", action="store_true")
     sub.add_parser("reset")
     sub.add_parser("pool2")
     sub.add_parser("allow")
