@@ -269,6 +269,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   and runner)
 - `ld2450/` (zone number driver, loopback harness driver with number and binary sensor states and TX frame summarizer,
   frame stream harness with presence hold and link loss drivers, BT MAC driver)
+- `ld2451_sim/` (LD2451 frame builder and simulator on a virtual_uart with per case checks and an idle soak, config
+  generator, host frame printer)
 - `led_driver_sniff/` (SPI slave capture header with selftest, config generator, window comparer and runner)
 - `length_frame_reader/` (ld2410 and tuya frame injection on a UART loopback, bare reader package, Run driver, real
   sensor soak)
@@ -347,6 +349,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   Home Assistant and wizard drivers)
 - `smp_udp_ota/` (SMP reset fault injector, OTA runner, per mode result check, MCUboot swap limit, running image check
   and slot blanking UF2, Thread device config)
+- `smt100_sim/` (SMT100 model on a virtual_uart with late, cut and malformed answers, loop state sampling, capture
+  analyzer)
 - `speaker_idle/` (speaker IDLE stack timeline with an I2S loopback through the GPIO matrix on one S3, end of sound
   click marker, media set writer, phase driver, runner, metrics and dropout summaries)
 - `speaker_media_player/` (API player driver, pipeline task case runner)
