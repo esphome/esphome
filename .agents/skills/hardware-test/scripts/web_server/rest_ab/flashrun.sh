@@ -4,6 +4,7 @@
 # env: TREE, PY, PIO_CORE
 D=$(cd "$(dirname "$0")" && pwd); S=$(cd "$D/../.." && pwd)
 N=${1:?name}; Y=${2:?yaml}; P=${3:?port}; shift 3
+[[ $Y = /* ]] || Y=$PWD/$Y
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}
 cd "$D" || exit 1
 TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$P" || exit 1

@@ -225,6 +225,16 @@ climate:
       min_temperature: 16.0
       max_temperature: 30.0
       temperature_step: 0.5
+  - platform: template
+    name: "Thermo2"
+    optimistic: true
+    restore_mode: NO_RESTORE
+    supports_two_point_target_temperature: true
+    initial_state:
+      mode: HEAT_COOL
+      target_temperature_low: 19.0
+      target_temperature_high: 24.0
+    supported_modes: ["OFF", HEAT_COOL]
 lock:
   - platform: template
     name: "Front Lock"

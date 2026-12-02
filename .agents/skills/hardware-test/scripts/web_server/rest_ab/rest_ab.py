@@ -41,7 +41,7 @@ E = {
     "date": ["Day"],
     "time": ["Clock"],
     "datetime": ["Moment"],
-    "climate": ["Thermo"],
+    "climate": ["Thermo", "Thermo2"],
     "lock": ["Front Lock"],
     "alarm_control_panel": ["Alarm"],
     "event": ["Doorbell"],
@@ -234,6 +234,12 @@ def main() -> int:
             "set",
             "mode=HEAT&target_temperature=21&fan_mode=LOW&swing_mode=OFF&preset=NONE",
         ),
+        (
+            "climate",
+            "Thermo2",
+            "set",
+            "mode=HEAT_COOL&target_temperature_low=19&target_temperature_high=24",
+        ),
         ("alarm_control_panel", "Alarm", "disarm", "code=1234"),
         (
             "water_heater",
@@ -425,11 +431,17 @@ def main() -> int:
     for ac, q in steps(
         """
         set:mode=COOL set:target_temperature=23.5 set:fan_mode=HIGH set:swing_mode=VERTICAL set:preset=ECO
-        set:mode=HEAT_COOL&target_temperature_low=18&target_temperature_high=25 set:mode=BOGUS
-        set:target_temperature=abc set:mode=OFF set
+        set:mode=BOGUS set:target_temperature=abc set:mode=OFF set
         """
     ):
         R.act("climate", "Thermo", ac, q)
+    for ac, q in steps(
+        """
+        set:target_temperature_low=18&target_temperature_high=25 set:target_temperature_low=abc
+        set:mode=OFF set:mode=HEAT_COOL&target_temperature_high=26
+        """
+    ):
+        R.act("climate", "Thermo2", ac, q)
     # alarm
     for ac, q in steps(
         """
