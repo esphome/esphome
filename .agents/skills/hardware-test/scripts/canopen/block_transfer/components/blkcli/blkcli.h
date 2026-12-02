@@ -73,6 +73,7 @@ class BlkCli : public Component {
   void send_sdl_seg_();
   void ul_ack_(const char *why);
   void ul_accept_(const uint8_t *d, bool last);
+  void server_abort_(const uint8_t *d);
 
   canbus::Canbus *bus_;
   uint8_t server_;
@@ -108,6 +109,7 @@ class BlkCli : public Component {
   int32_t first_bad_{-1};
   uint8_t toggle_{0};
   bool aborted_by_us_{false};
+  bool fault_hit_{false};  // the step's fault was injected
   uint32_t ack_wait_ms_{0}, ack_wait_max_{0};
   char seqlog_[120]{};
   size_t seqlog_n_{0};

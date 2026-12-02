@@ -4,7 +4,8 @@ srv<blk>   C3 server node 0x20 with sdo_block_size <blk> (srvnb: no block transf
 srv<blk>q  the same with esp32_can's default queues
 h2<blk>    srv<blk> plus a second local node 0x22 (heap per node)
 srvstim    server plus node 0x21 that monitors a 0x30 heartbeat and counts the client's stimulus frames
-cli<plan>  C3 raw-frame client running one plan of blkcli (clistim adds stimulus frames, cliloop repeats 50 times)
+cli<plan>  C3 raw-frame client running one plan of blkcli (clistim: main32 plus stimulus frames for srvstim,
+           cliloop repeats 50 times)
 psrv<blk>  Pico 2 W + MCP2515 server (wiring as ../pico.yaml)
 """
 
@@ -141,7 +142,7 @@ for plan in (
         + f"blkcli:\n  canbus_id: can_bus\n  plan: {plan}\n"
     )
 out["clistim"] = (
-    out["climain"].replace("name: climain", "name: clistim") + "  stim: true\n"
+    out["climain32"].replace("name: climain32", "name: clistim") + "  stim: true\n"
 )
 out["cliloop"] += "  repeat: 50\n"
 for blk in (127, 32, 8, 4, 3, 2, 1):

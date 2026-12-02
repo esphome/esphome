@@ -165,7 +165,8 @@ void BlkCli::setup() {
   this->n_steps_ = PLANS[this->plan_].n;
   this->bus_->add_frame_callback([this](const canbus::CanFrame &f) { this->on_frame_(f); });
   this->settle_until_ = millis() + this->start_delay_;
-  ESP_LOGI(TAG, "CLIREADY plan=%d steps=%u server=0x%02x", this->plan_, (unsigned) this->n_steps_, this->server_);
+  ESP_LOGI(TAG, "CLIREADY plan=%d steps=%u server=0x%02x repeat=%u", this->plan_, (unsigned) this->n_steps_,
+           this->server_, (unsigned) this->repeat_);
 }
 
 void BlkCli::send_(const uint8_t *d) {
@@ -244,6 +245,7 @@ void BlkCli::start_step_() {
   this->first_bad_ = -1;
   this->toggle_ = 0;
   this->aborted_by_us_ = false;
+  this->fault_hit_ = false;
   this->ack_wait_max_ = 0;
   this->seqlog_n_ = 0;
   this->seqlog_[0] = 0;
@@ -305,6 +307,10 @@ void BlkCli::finish_(bool ok, uint32_t abort, const char *why) {
   } else {
     pass = ok && abort == 0 && this->bad_ == 0;
   }
+  if (pass && s->fault != F_NONE && !this->fault_hit_) {
+    pass = false;
+    why = "fault-not-injected";
+  }
   if (pass) {
     this->pass_++;
   } else {
@@ -313,13 +319,13 @@ void BlkCli::finish_(bool ok, uint32_t abort, const char *why) {
   uint32_t bps = us > 0 ? (uint32_t) ((uint64_t) s->size * 1000000ULL / us) : 0;
   ESP_LOGI(TAG,
            "RES %s %s why=%s size=%u us=%u Bps=%u blk=%u/%u/%u blocks=%u short=%u resent=%u tmo=%u ooo=%u bad=%u "
-           "first_bad=%d crc=%04x srvcrc=%d abort=%08x sendfail=%u ackwait_max=%u frames_tx=%u round=%u",
+           "first_bad=%d crc=%04x srvcrc=%d abort=%08x sendfail=%u ackwait_max=%u frames_tx=%u round=%u pos=%u",
            pass ? LOG_STR_LITERAL("PASS") : LOG_STR_LITERAL("FAIL"), s->name, why, (unsigned) s->size, (unsigned) us,
            (unsigned) bps, this->blk_first_, this->blk_min_ == 255 ? 0 : this->blk_min_, this->blk_max_,
            (unsigned) this->blocks_, (unsigned) this->short_acks_, (unsigned) this->resent_, (unsigned) this->timeouts_,
            (unsigned) this->ooo_, (unsigned) this->bad_, (int) this->first_bad_, this->crc_, this->srv_crc_ ? 1 : 0,
            (unsigned) abort, (unsigned) this->send_fail_, (unsigned) this->ack_wait_max_, (unsigned) this->frames_tx_,
-           (unsigned) this->round_);
+           (unsigned) this->round_, (unsigned) this->pos_);
   if (this->seqlog_n_ > 0 && (this->ooo_ > 0 || this->short_acks_ > 0 || this->timeouts_ > 0)) {
     ESP_LOGI(TAG, "SEQ %s %s", s->name, this->seqlog_);
   }
@@ -337,6 +343,7 @@ void BlkCli::send_dl_block_(uint8_t from_seq) {
   for (uint8_t seq = from_seq; seq <= this->blksize_ && this->pos_ < s->size; seq++) {
     if (s->fault == F_PAUSE && this->block_no_ == s->fa && seq == s->fb + 1 && from_seq == 1) {
       this->resume_seq_ = seq;
+      this->fault_hit_ = true;
       this->state_ = BDL_PAUSE;
       this->settle_until_ = millis() + s->pause_ms;
       this->ack_wait_ms_ = millis();
@@ -350,13 +357,13 @@ void BlkCli::send_dl_block_(uint8_t from_seq) {
       d[1 + i] = dl_pat(this->pos_ + i);
     this->pos_ += n;
     this->sent_in_block_ = seq;
-    bool skip = false;
-    if (s->fault == F_DROP && this->block_no_ == s->fa && seq == s->fb)
-      skip = true;
-    if (s->fault == F_WITHHOLD && this->block_no_ == s->fa && (seq == this->blksize_ || last))
-      skip = true;
-    if (!skip)
+    bool skip = (s->fault == F_DROP && this->block_no_ == s->fa && seq == s->fb) ||
+                (s->fault == F_WITHHOLD && this->block_no_ == s->fa && (seq == this->blksize_ || last));
+    if (skip) {
+      this->fault_hit_ = true;
+    } else {
       this->send_(d);
+    }
   }
   if (from_seq == 1)
     this->ack_wait_ms_ = millis();
@@ -431,9 +438,23 @@ void BlkCli::ul_ack_(const char *why) {
   if (s->fault == F_ABORT && this->block_no_ - 1 == s->fa) {
     this->send8_(0x80, UL_INDEX & 0xFF, UL_INDEX >> 8, 0, 0x00, 0x00, 0x00, 0x08);
     this->aborted_by_us_ = true;
+    this->fault_hit_ = true;
     this->state_ = ABORT_SETTLE;
     this->settle_until_ = millis() + 300;
   }
+}
+
+// an expected abort counts only for the transfer's own object, after the upload size was written
+void BlkCli::server_abort_(const uint8_t *d) {
+  const uint32_t code = encode_value_le<uint32_t>(d + 4);
+  const uint16_t index = d[1] | (d[2] << 8);
+  const uint16_t want = (this->st_->kind == BUL || this->st_->kind == SUL) ? UL_INDEX : DL_INDEX;
+  if (this->state_ == SIZE_WAIT || index != want) {
+    ESP_LOGW(TAG, "abort %08x for 0x%04x in state %u", (unsigned) code, index, this->state_);
+    this->finish_(false, 0, "abort-wrong-phase");
+    return;
+  }
+  this->finish_(false, code, "server-abort");
 }
 
 void BlkCli::on_frame_(const canbus::CanFrame &f) {
@@ -446,8 +467,7 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
   const Step *s = this->st_;
   // an abort from the server ends any transfer (in BUL_RECV a segment can start with 0x80 = last + seq 0: invalid)
   if (d[0] == 0x80 && this->state_ != BUL_RECV) {
-    uint32_t code = d[4] | (d[5] << 8) | (d[6] << 16) | (uint32_t(d[7]) << 24);
-    this->finish_(false, code, "server-abort");
+    this->server_abort_(d);
     return;
   }
   switch (this->state_) {
@@ -489,9 +509,10 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       if (ackseq < this->sent_in_block_) {
         this->short_acks_++;
         this->resent_ += this->sent_in_block_ - ackseq;
-        if (this->seqlog_n_ + 12 < sizeof(this->seqlog_))
+        if (this->seqlog_n_ + 12 < sizeof(this->seqlog_)) {
           this->seqlog_n_ += snprintf(this->seqlog_ + this->seqlog_n_, sizeof(this->seqlog_) - this->seqlog_n_,
                                       "b%d:%u/%u ", this->block_no_, ackseq, this->sent_in_block_);
+        }
       }
       this->pos_ = std::min<uint32_t>(this->block_start_ + ackseq * 7u, s->size);
       this->block_no_++;
@@ -505,17 +526,22 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       if (s->fault == F_ABORT && this->block_no_ - 1 == s->fa) {
         this->send8_(0x80, DL_INDEX & 0xFF, DL_INDEX >> 8, 0, 0x00, 0x00, 0x00, 0x08);
         this->aborted_by_us_ = true;
+        this->fault_hit_ = true;
         this->state_ = ABORT_SETTLE;
         this->settle_until_ = millis() + 300;
         return;
       }
       if (this->pos_ >= s->size) {
         this->state_ = BDL_END;
-        if (s->fault == F_NOEND)
+        if (s->fault == F_NOEND) {
+          this->fault_hit_ = true;
           return;  // wait for the server's timeout abort
+        }
         uint16_t crc = this->crc_;
-        if (s->fault == F_BADCRC)
+        if (s->fault == F_BADCRC) {
           crc ^= 0x5A5A;
+          this->fault_hit_ = true;
+        }
         this->send8_(0xC1 | ((7 - this->last_len_) << 2), crc & 0xFF, crc >> 8);
         return;
       }
@@ -532,8 +558,7 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
     case BUL_INIT: {
       if ((d[0] & 0xE1) != 0xC0) {
         if (d[0] == 0x80) {
-          uint32_t code = d[4] | (d[5] << 8) | (d[6] << 16) | (uint32_t(d[7]) << 24);
-          this->finish_(false, code, "server-abort");
+          this->server_abort_(d);
         } else {
           this->finish_(false, 0, "bul-init-resp");
         }
@@ -551,21 +576,24 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       uint8_t seq = d[0] & 0x7F;
       bool last = (d[0] & 0x80) != 0;
       if (seq == 0) {  // abort (0x80); seqno 0 is not a segment
-        uint32_t code = d[4] | (d[5] << 8) | (d[6] << 16) | (uint32_t(d[7]) << 24);
-        this->finish_(false, code, "server-abort");
+        this->server_abort_(d);
         return;
       }
-      if (this->seqlog_n_ + 5 < sizeof(this->seqlog_))
+      if (this->seqlog_n_ + 5 < sizeof(this->seqlog_)) {
         this->seqlog_n_ += snprintf(this->seqlog_ + this->seqlog_n_, sizeof(this->seqlog_) - this->seqlog_n_, "%u%s,",
                                     seq, last ? "L" : "");
+      }
       bool ignore = s->fault == F_IGNORE && this->block_no_ == s->fa && seq == s->fb && !this->toggle_;
-      if (ignore)
+      if (ignore) {
         this->toggle_ = 1;
+        this->fault_hit_ = true;
+      }
       if (seq == this->ul_got_ + 1 && !ignore) {
         this->ul_accept_(d, last);
         this->ul_got_ = seq;
         if (seq == s->blk || last) {
           if (s->fault == F_PAUSE && this->block_no_ == s->fa && !last) {
+            this->fault_hit_ = true;
             this->state_ = BUL_PAUSE;
             this->settle_until_ = millis() + s->pause_ms;
             return;
@@ -581,8 +609,7 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       if ((d[0] & 0xE3) != 0xC1) {
         // a late segment of the last block: ignore
         if (d[0] == 0x80) {
-          uint32_t code = d[4] | (d[5] << 8) | (d[6] << 16) | (uint32_t(d[7]) << 24);
-          this->finish_(false, code, "server-abort");
+          this->server_abort_(d);
         }
         return;
       }
@@ -599,8 +626,8 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       uint16_t srv = d[1] | (d[2] << 8);
       this->send8_(0xA1);
       bool ok = this->pos_ == s->size && (this->ul_size_ == 0 || this->ul_size_ == s->size);
-      if (this->srv_crc_ && s->crc && srv != this->crc_) {
-        ESP_LOGW(TAG, "CRC mismatch: server %04x client %04x", srv, this->crc_);
+      if (s->crc && (!this->srv_crc_ || srv != this->crc_)) {
+        ESP_LOGW(TAG, "CRC: negotiated %d server %04x client %04x", this->srv_crc_ ? 1 : 0, srv, this->crc_);
         ok = false;
       }
       this->finish_(ok, 0, ok ? "ok" : "size-or-crc");
