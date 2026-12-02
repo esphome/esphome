@@ -100,7 +100,7 @@ class TcpBridge : public Component {
   }
 
   void loop() override {
-    const uint32_t now = millis();
+    const uint32_t now = App.get_loop_component_start_time();
     if (this->reboot_at_ != 0 && (int32_t) (now - this->reboot_at_) >= 0) {
       this->reboot_at_ = 0;
       ESP_LOGI(BTAG, "REBOOT now, tcp available=%u", (unsigned) this->tcp_->available());
@@ -153,7 +153,8 @@ class TcpBridge : public Component {
   }
   void release_() {
 #ifdef TCPB_TURNS
-    this->tcp_->release_turn();
+    // Name the bytes missing from a next request already started in the buffer, or the turn ends inside it
+    this->tcp_->release_turn((6 - this->tcp_->available() % 6) % 6);
 #endif
   }
 
@@ -263,7 +264,8 @@ class TcpBridge : public Component {
   }
 
   void finish_(uint32_t now) {
-    if (!(this->flags_ & 0x10))
+    // the asker may have closed and another client taken the turn: do not end that one
+    if (!(this->flags_ & 0x10) && turn_() == this->rq_turn_)
       release_();
     this->last_release_ = now;
     this->last_turn_ = this->rq_turn_;
@@ -339,9 +341,12 @@ class TcpBridge : public Component {
       return;
     char b[8];
     int r = lwip_recv(this->rogue_fd_, b, sizeof(b), 0);
-    if (r == 0 || (r < 0 && errno != EWOULDBLOCK && errno != EAGAIN && errno != EINPROGRESS)) {
-      ESP_LOGI(BTAG, "ROGUE closed by server after %ums (r=%d errno=%d)", (unsigned) (now - this->rogue_t0_), r,
-               r < 0 ? errno : 0);
+    const int e = r < 0 ? errno : 0;
+    if (r == 0 || (r < 0 && e != EWOULDBLOCK && e != EAGAIN && e != EINPROGRESS)) {
+      // a refused connect never reached the listener: it is not an allow list rejection
+      ESP_LOGI(BTAG, "ROGUE %s after %ums (r=%d errno=%d)",
+               e == ECONNREFUSED ? LOG_STR_LITERAL("connect refused") : LOG_STR_LITERAL("closed by server"),
+               (unsigned) (now - this->rogue_t0_), r, e);
       lwip_close(this->rogue_fd_);
       this->rogue_fd_ = -1;
       return;

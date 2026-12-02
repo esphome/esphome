@@ -37,4 +37,5 @@ Findings worth checking again:
   full pool that closes a waiting client hits it every time (`pool2`).
 - ESP32: churn with an RST before the accept gave `Accept failed: 128` (ENOTCONN); the listener was rebuilt after the
   5 s reconnect interval and connects were refused meanwhile.
-- No hold (flag 0x10) with reply gaps above `turn_timeout` gives cross-talk by design; with hold, `cross` stays 0.
+- No hold (flag 0x10) with reply gaps above `turn_timeout` loses replies by design: `stale` and `lost` rise (`cross`
+  only with `turns: false`); with hold, `cross`, `lost` and `stale` stay 0.

@@ -84,6 +84,9 @@ class Cli:
                 x ^= c
             if x != fr[5] or fr[0] != want:
                 self.st["bad"] += 1
+                # a byte lost on the wire: resync one byte on
+                if x != fr[5] or fr[0] not in b"Ac":
+                    self.buf = fr[1:] + self.buf
                 continue
             rid, rseq, k = fr[1], (fr[2] << 8) | fr[3], fr[4]
             if rid != self.cid:
@@ -183,7 +186,8 @@ def cmd_load(a: argparse.Namespace) -> None:
     for c in clis:
         c.close()
     out = summary(clis, f"load n={a.n} dur={a.dur} flags={a.flags}")
-    bad = {k: out["total"][k] for k in ("cross", "lost", "dup", "bad")}
+    # with hold, a late reply is a duplicate or follows a lost one
+    bad = {k: out["total"][k] for k in ("cross", "lost", "dup", "bad", "late")}
     if not any(f & 0x10 for f in flags) and any(bad.values()):
         sys.exit(f"cross-talk or lost, duplicated or bad replies with hold: {bad}")
     if failed:
