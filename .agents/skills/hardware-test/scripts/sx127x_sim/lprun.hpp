@@ -256,15 +256,24 @@ inline void case_result(const Case &c) {
     snprintf(snr_buf, sizeof(snr_buf), "nan");
   else
     snprintf(snr_buf, sizeof(snr_buf), "%.2f", c_snr);
+  // the soak alternates R_L200 and R_LLAM, so its model counters cover both radios
+  uint32_t ov = 0, ovb = 0, ls = 0, uf = 0, fmax = 0;
+  for (int i : {r, (int) R_LLAM}) {
+    ov += M[i].overruns - ov0[i];
+    ovb += M[i].overrun_bytes - ovb0[i];
+    ls += M[i].stream_lost_sync - ls0[i];
+    uf += M[i].fifo_under - uf0[i];
+    fmax = std::max<uint32_t>(fmax, M[i].fifo_max);
+    if (c.kind != SOAK)
+      break;
+  }
   ESP_LOGI(TAG,
            "LP RESULT case=%s r=%s br=%u n=%u delivered=%u ok=%u bad=%u missing=%u extra=%u rssi=%.1f..%.1f snr=%s "
            "model_overruns=%u overrun_bytes=%u lost_sync=%u underflow=%u fifo_max=%u stray=%u secs=%u",
            c.name, RN[r], (unsigned) (c.br ? c.br : 0), (unsigned) c.n, (unsigned) c_delivered, (unsigned) c_ok,
            (unsigned) c_bad, (unsigned) c_missing, (unsigned) c_extra, c_delivered ? c_rssi_min : 0.0f,
-           c_delivered ? c_rssi_max : 0.0f, snr_buf, (unsigned) (M[r].overruns - ov0[r]),
-           (unsigned) (M[r].overrun_bytes - ovb0[r]), (unsigned) (M[r].stream_lost_sync - ls0[r]),
-           (unsigned) (M[r].fifo_under - uf0[r]), (unsigned) M[r].fifo_max, (unsigned) stray,
-           (unsigned) ((millis() - t_case) / 1000));
+           c_delivered ? c_rssi_max : 0.0f, snr_buf, (unsigned) ov, (unsigned) ovb, (unsigned) ls, (unsigned) uf,
+           (unsigned) fmax, (unsigned) stray, (unsigned) ((millis() - t_case) / 1000));
 }
 
 inline void begin() {
@@ -315,12 +324,16 @@ inline void tick() {
         RADIO[R_LLAM]->set_bitrate(c.br);
         RADIO[R_LLAM]->configure();
       }
-      portENTER_CRITICAL(&sxair::MUX);
-      const uint32_t got = 32000000u / std::max<uint32_t>(1, (M[c.r].fsk[2] << 8) | M[c.r].fsk[3]);
-      portEXIT_CRITICAL(&sxair::MUX);
-      br_bad = got + c.br / 50 < c.br || got > c.br + c.br / 50;
-      if (br_bad)
-        ESP_LOGE(TAG, "LP BRMISMATCH r=%s want=%u programmed=%u", RN[c.r], (unsigned) c.br, (unsigned) got);
+      const int chk[2] = {c.r, R_LLAM};  // the soak also programs R_LLAM
+      for (int k = 0; k < (c.kind == SOAK ? 2 : 1); k++) {
+        portENTER_CRITICAL(&sxair::MUX);
+        const uint32_t got = 32000000u / std::max<uint32_t>(1, (M[chk[k]].fsk[2] << 8) | M[chk[k]].fsk[3]);
+        portEXIT_CRITICAL(&sxair::MUX);
+        if (got + c.br / 50 < c.br || got > c.br + c.br / 50) {
+          br_bad = true;
+          ESP_LOGE(TAG, "LP BRMISMATCH r=%s want=%u programmed=%u", RN[chk[k]], (unsigned) c.br, (unsigned) got);
+        }
+      }
     }
     for (int i = 0; i < NR; i++) {
       ov0[i] = M[i].overruns;

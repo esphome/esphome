@@ -18,6 +18,7 @@
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <cmath>
+#include <cstdlib>
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -872,7 +873,7 @@ inline void start_air() {
 inline void add_radio(Radio *r, const char *name, int dio_gpio) {
   if (AIR.n >= (int) (sizeof(AIR.r) / sizeof(AIR.r[0]))) {
     ESP_LOGE(TAG, "too many radios");
-    return;
+    abort();  // a half-installed radio would only show up as misses
   }
   r->name = name;
   r->dio_gpio = dio_gpio;
@@ -936,8 +937,8 @@ inline void stream_tick(void *) {
 }
 inline void add_streamer(Sx127x *m, int dio1_gpio) {
   if (NSTREAM >= 8) {
-    ESP_LOGE(TAG, "too many streamers, %s skipped", m->name);
-    return;
+    ESP_LOGE(TAG, "too many streamers, %s", m->name);
+    abort();
   }
   portENTER_CRITICAL(&MUX);
   m->dio1_gpio = dio1_gpio;
