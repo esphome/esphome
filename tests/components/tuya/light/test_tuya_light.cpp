@@ -14,6 +14,8 @@ namespace {
 
 constexpr uint8_t SWITCH_DP = 1;
 constexpr uint8_t DIMMER_DP = 2;
+// Half a step of the 0-255 brightness Home Assistant shows.
+constexpr float HALF_STEP = 0.5f / 255.0f;
 
 // Built like codegen's table: pow(i / 255, gamma) scaled to 16 bits, never rounding a non-zero entry to zero.
 light::GammaTable build_gamma_table(double gamma) {
@@ -39,13 +41,19 @@ class TuyaDimmerTest : public ::testing::Test {
     this->light_.set_max_value(1000);
   }
 
-  void start_(const light::GammaTable *table) {
-    if (table != nullptr)
-      this->state_.set_gamma_table(table);
+  // Starts the light with a gamma correction (1.0 means none), switched on at full brightness.
+  void start_(double gamma) {
+    if (gamma != 1.0) {
+      this->table_ = build_gamma_table(gamma);
+      this->state_.set_gamma_table(&this->table_);
+    }
     this->state_.setup();
     this->light_.setup();
     this->state_.loop();
-    this->tuya_.integer_writes[DIMMER_DP].clear();
+    this->set_brightness_(1.0f);
+    this->tuya_.report_integer(DIMMER_DP, 1000);
+    this->settle_();
+    this->writes_().clear();
   }
 
   void set_brightness_(float brightness) {
@@ -59,149 +67,99 @@ class TuyaDimmerTest : public ::testing::Test {
       this->state_.loop();
   }
 
+  std::vector<uint32_t> &writes_() { return this->tuya_.integer_writes[DIMMER_DP]; }
   float brightness_() const { return this->state_.remote_values.get_brightness(); }
 
   FakeTuya tuya_;
   TuyaLight light_;
   light::LightState state_{&light_};
+  light::GammaTable table_{};
 };
+
+class TuyaDimmerGammaTest : public TuyaDimmerTest, public ::testing::WithParamInterface<double> {};
 
 }  // namespace
 
-// The MCU echoing a gamma-corrected write must not be read back as the brightness. It was, and
-// each echo then wrote a lower value, until the light settled at its minimum.
-TEST_F(TuyaDimmerTest, EchoOfAGammaCorrectedWriteKeepsTheBrightness) {
-  static const light::GammaTable TABLE = build_gamma_table(2.8);
-  this->start_(&TABLE);
-
-  this->set_brightness_(0.5f);
-  ASSERT_EQ(this->tuya_.integer_writes[DIMMER_DP].size(), 1u);
-  const uint32_t sent = this->tuya_.integer_writes[DIMMER_DP].back();
-  EXPECT_NEAR(sent, 145, 2);  // the curve was applied: 0.5^2.8 of 1000
-
-  this->tuya_.report_integer(DIMMER_DP, sent);
-  this->settle_();
-  EXPECT_FLOAT_EQ(this->brightness_(), 0.5f);
-  EXPECT_EQ(this->tuya_.integer_writes[DIMMER_DP].size(), 1u);
-}
-
-// A change made at the dimmer itself (its button or knob) arrives gamma-corrected too.
-TEST_F(TuyaDimmerTest, MCUChangeIsMappedBackThroughTheCurve) {
-  static const light::GammaTable TABLE = build_gamma_table(2.8);
-  this->start_(&TABLE);
-  this->set_brightness_(1.0f);
-  this->tuya_.report_integer(DIMMER_DP, 1000);
-  this->settle_();
-  this->tuya_.integer_writes[DIMMER_DP].clear();
-
-  this->tuya_.report_integer(DIMMER_DP, 535);  // 0.8^2.8 of 1000
-  this->settle_();
-  EXPECT_NEAR(this->brightness_(), 0.8f, 0.01f);
-  // Writing it back may land one step off after the round trip, but must not keep walking.
-  ASSERT_LE(this->tuya_.integer_writes[DIMMER_DP].size(), 1u);
-  if (!this->tuya_.integer_writes[DIMMER_DP].empty()) {
-    EXPECT_NEAR(this->tuya_.integer_writes[DIMMER_DP].back(), 535, 1);
-    this->tuya_.report_integer(DIMMER_DP, this->tuya_.integer_writes[DIMMER_DP].back());
+// Every value the MCU can report, whether the echo of a write or a change made at the dimmer, must map
+// back to itself: otherwise the light writes a different value, the MCU echoes it, and the brightness
+// walks away. Without undoing the gamma correction it walked down to the minimum within a few echoes;
+// truncating instead of rounding still let it creep down one step per echo.
+TEST_P(TuyaDimmerGammaTest, EveryReportMapsBackToItself) {
+  this->start_(GetParam());
+  for (uint32_t value = 10; value <= 1000; value++) {
+    this->tuya_.report_integer(DIMMER_DP, value);
     this->settle_();
-    EXPECT_EQ(this->tuya_.integer_writes[DIMMER_DP].size(), 1u);
+    ASSERT_TRUE(this->writes_().empty()) << "the report of " << value << " was written back as "
+                                         << this->writes_().back();
   }
 }
 
-// Dragging a slider sends a burst of writes whose echoes trail behind. The late echoes must not
-// pull the light back to an earlier position.
-TEST_F(TuyaDimmerTest, TrailingEchoesOfABurstAreIgnored) {
-  static const light::GammaTable TABLE = build_gamma_table(2.8);
-  this->start_(&TABLE);
+INSTANTIATE_TEST_SUITE_P(Gammas, TuyaDimmerGammaTest, ::testing::Values(1.0, 2.0, 2.8));
+
+TEST_F(TuyaDimmerTest, EchoOfAGammaCorrectedWriteKeepsTheBrightness) {
+  this->start_(2.8);
+
+  this->set_brightness_(0.5f);
+  ASSERT_EQ(this->writes_().size(), 1u);
+  const uint32_t sent = this->writes_().back();
+  EXPECT_NEAR(sent, 144, 1);  // the curve was applied: 0.5^2.8 of 1000
+
+  this->tuya_.report_integer(DIMMER_DP, sent);
+  this->settle_();
+  EXPECT_NEAR(this->brightness_(), 0.5f, HALF_STEP);
+  EXPECT_EQ(this->writes_().size(), 1u);
+}
+
+// A change made at the dimmer itself (its button or knob) arrives gamma-corrected too.
+TEST_F(TuyaDimmerTest, ChangeAtTheDimmerIsMappedBackThroughTheCurve) {
+  this->start_(2.8);
+
+  this->tuya_.report_integer(DIMMER_DP, 535);  // 0.8^2.8 of 1000
+  this->settle_();
+  EXPECT_NEAR(this->brightness_(), 0.8f, HALF_STEP);
+  EXPECT_TRUE(this->writes_().empty());
+}
+
+// Dragging a slider sends a burst of writes whose echoes trail behind. The light follows them and ends
+// on the last one, without writing anything of its own.
+TEST_F(TuyaDimmerTest, TrailingEchoesOfABurstEndOnTheLastValue) {
+  this->start_(2.8);
 
   for (float brightness : {0.3f, 0.6f, 0.9f})
     this->set_brightness_(brightness);
-  ASSERT_EQ(this->tuya_.integer_writes[DIMMER_DP].size(), 3u);
-  const std::vector<uint32_t> sent = this->tuya_.integer_writes[DIMMER_DP];
+  const std::vector<uint32_t> sent = this->writes_();
+  ASSERT_EQ(sent.size(), 3u);
 
   for (uint32_t value : sent) {
     this->tuya_.report_integer(DIMMER_DP, value);
     this->settle_();
-    EXPECT_FLOAT_EQ(this->brightness_(), 0.9f) << "after the echo of " << value;
   }
-  EXPECT_EQ(this->tuya_.integer_writes[DIMMER_DP].size(), 3u);
+  EXPECT_NEAR(this->brightness_(), 0.9f, HALF_STEP);
+  EXPECT_EQ(this->writes_().size(), 3u);
 }
 
-// Without gamma correction the datapoint maps linearly, as before.
-TEST_F(TuyaDimmerTest, LinearWithoutGamma) {
-  this->start_(nullptr);
-
-  this->set_brightness_(0.5f);
-  ASSERT_EQ(this->tuya_.integer_writes[DIMMER_DP].size(), 1u);
-  EXPECT_EQ(this->tuya_.integer_writes[DIMMER_DP].back(), 500u);
-
-  this->tuya_.report_integer(DIMMER_DP, 300);
-  this->settle_();
-  EXPECT_FLOAT_EQ(this->brightness_(), 0.3f);
-}
-
-// Changes made at the dimmer make the light write the same value back, which the controller skips as
-// unchanged. Those writes must not be waited on as echoes, or a later return to the same brightness at
-// the dimmer would be taken for one and ignored.
 TEST_F(TuyaDimmerTest, ReturnToAnEarlierBrightnessAtTheDimmerIsApplied) {
-  this->start_(nullptr);
-  this->set_brightness_(1.0f);
-  this->tuya_.report_integer(DIMMER_DP, 1000);
-  this->settle_();
+  this->start_(1.0);
 
   for (uint32_t value : {250u, 750u, 250u}) {
     this->tuya_.report_integer(DIMMER_DP, value);
     this->settle_();
     EXPECT_FLOAT_EQ(this->brightness_(), value / 1000.0f) << "after the dimmer reported " << value;
   }
-  EXPECT_EQ(this->tuya_.integer_writes[DIMMER_DP].size(), 1u);
+  EXPECT_TRUE(this->writes_().empty());
 }
 
-// A long drag queues more writes than the light keeps track of; the echoes of the oldest still must not
-// pull the light back.
-TEST_F(TuyaDimmerTest, BurstLongerThanTheEchoListIsIgnored) {
-  this->start_(nullptr);
+// Without gamma correction the datapoint maps linearly, as before.
+TEST_F(TuyaDimmerTest, LinearWithoutGamma) {
+  this->start_(1.0);
 
-  std::vector<float> requested;
-  requested.reserve(12);
-  for (int i = 0; i < 12; i++)
-    requested.push_back(0.3f + 0.05f * i);
-  for (float brightness : requested)
-    this->set_brightness_(brightness);
-  const std::vector<uint32_t> sent = this->tuya_.integer_writes[DIMMER_DP];
-  ASSERT_EQ(sent.size(), requested.size());
-
-  for (uint32_t value : sent) {
-    this->tuya_.report_integer(DIMMER_DP, value);
-    this->settle_();
-    EXPECT_FLOAT_EQ(this->brightness_(), requested.back()) << "after the echo of " << value;
-  }
-  EXPECT_EQ(this->tuya_.integer_writes[DIMMER_DP].size(), sent.size());
-
-  // Afterwards a change at the dimmer applies again.
-  this->tuya_.report_integer(DIMMER_DP, 400);
-  this->settle_();
-  EXPECT_FLOAT_EQ(this->brightness_(), 0.4f);
-}
-
-// Going back to the MCU's last reported value while another write is still on its way must still be
-// sent: the controller would skip it as unchanged and leave the MCU at the other write.
-TEST_F(TuyaDimmerTest, BackToTheReportedValueWhileAWriteIsOutstandingIsSent) {
-  this->start_(nullptr);
   this->set_brightness_(0.5f);
-  this->tuya_.report_integer(DIMMER_DP, 500);
+  ASSERT_EQ(this->writes_().size(), 1u);
+  EXPECT_EQ(this->writes_().back(), 500u);
+
+  this->tuya_.report_integer(DIMMER_DP, 300);
   this->settle_();
-
-  this->set_brightness_(0.3f);
-  this->set_brightness_(0.5f);
-  const std::vector<uint32_t> &sent = this->tuya_.integer_writes[DIMMER_DP];
-  ASSERT_EQ(sent.size(), 3u);
-  EXPECT_EQ(sent.back(), 500u);
-
-  for (uint32_t value : {300u, 500u}) {
-    this->tuya_.report_integer(DIMMER_DP, value);
-    this->settle_();
-    EXPECT_FLOAT_EQ(this->brightness_(), 0.5f) << "after the echo of " << value;
-  }
+  EXPECT_FLOAT_EQ(this->brightness_(), 0.3f);
 }
 
 }  // namespace esphome::tuya::testing

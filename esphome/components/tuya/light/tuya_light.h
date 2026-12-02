@@ -1,7 +1,5 @@
 #pragma once
 
-#include <array>
-
 #include "esphome/core/component.h"
 #include "esphome/components/tuya/tuya.h"
 #include "esphome/components/light/light_output.h"
@@ -46,9 +44,6 @@ class TuyaLight final : public Component, public light::LightOutput {
 
  protected:
   void update_dimmer_(uint32_t value);
-  /// Whether a dimmer report is the MCU echoing one of our writes; consumes it if so.
-  bool is_dimmer_echo_(uint32_t value);
-  void write_dimmer_(uint8_t datapoint_id, uint32_t value);
   void update_switch_(uint32_t value);
 
   Tuya *parent_;
@@ -58,15 +53,6 @@ class TuyaLight final : public Component, public light::LightOutput {
   optional<uint8_t> color_id_{};
   optional<TuyaColorType> color_type_{};
   optional<uint8_t> color_temperature_id_{};
-  // Dimmer values sent to the MCU whose echo has not arrived yet, oldest first. A slider drag sends a
-  // burst of writes whose echoes trail behind.
-  static constexpr uint8_t DIMMER_WRITES_SIZE = 8;
-  std::array<uint32_t, DIMMER_WRITES_SIZE> dimmer_writes_{};
-  uint8_t dimmer_writes_count_{0};
-  // Outstanding writes that no longer fit in dimmer_writes_.
-  uint16_t dimmer_writes_dropped_{0};
-  // The MCU's last dimmer report, which the controller compares writes against.
-  optional<uint32_t> dimmer_reported_{};
   uint32_t min_value_ = 0;
   uint32_t max_value_ = 255;
   uint32_t color_temperature_max_value_ = 255;

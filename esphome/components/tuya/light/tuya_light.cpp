@@ -1,5 +1,3 @@
-#include <algorithm>
-
 #include "esphome/core/log.h"
 #include "tuya_light.h"
 #include "esphome/core/helpers.h"
@@ -29,21 +27,12 @@ void TuyaLight::setup() {
   }
   if (this->dimmer_id_.has_value()) {
     this->parent_->register_listener(*this->dimmer_id_, [this](const TuyaDatapoint &datapoint) {
-      // Mirrors the value the controller compares writes against (see write_dimmer_()).
-      this->dimmer_reported_ = datapoint.value_uint;
       if (this->state_->is_transitioning()) {
         ESP_LOGD(TAG, "Light is transitioning, datapoint change ignored");
         return;
       }
 
-      // Ignore the MCU echoing a value we wrote: our state already accounts for it, and mapping it back
-      // through the truncating conversion below could otherwise nudge the brightness down one step.
-      if (this->is_dimmer_echo_(datapoint.value_uint))
-        return;
-
-      // The datapoint holds the gamma-corrected output value (see write_state()), so undo the
-      // correction to get back to the light's brightness. Without this, any gamma_correct other than
-      // 1.0 turns each echo into a lower brightness and the light fades down to its minimum.
+      // The datapoint holds the gamma-corrected value write_state() sent, so undo the correction.
       auto call = this->state_->make_call();
       call.set_brightness(this->state_->gamma_uncorrect_lut(float(datapoint.value_uint) / this->max_value_));
       call.perform();
@@ -159,49 +148,6 @@ light::LightTraits TuyaLight::get_traits() {
 
 void TuyaLight::setup_state(light::LightState *state) { state_ = state; }
 
-// The MCU echoes each dimmer write, in write order. A matched echo also drops the writes queued before it:
-// they were echoed already. Writes pushed out of the list are only counted, and their echoes, the oldest
-// outstanding, are the next unmatched reports. A change made at the dimmer that arrives meanwhile is
-// skipped too, but the writes still queued behind it would override it at the MCU anyway.
-bool TuyaLight::is_dimmer_echo_(uint32_t value) {
-  for (uint8_t i = 0; i < this->dimmer_writes_count_; i++) {
-    if (this->dimmer_writes_[i] == value) {
-      std::copy(this->dimmer_writes_.begin() + i + 1, this->dimmer_writes_.begin() + this->dimmer_writes_count_,
-                this->dimmer_writes_.begin());
-      this->dimmer_writes_count_ -= i + 1;
-      this->dimmer_writes_dropped_ = 0;
-      return true;
-    }
-  }
-  if (this->dimmer_writes_dropped_ > 0) {
-    this->dimmer_writes_dropped_--;
-    return true;
-  }
-  return false;
-}
-
-void TuyaLight::write_dimmer_(uint8_t datapoint_id, uint32_t value) {
-  const bool outstanding = this->dimmer_writes_count_ > 0 || this->dimmer_writes_dropped_ > 0;
-  if (!outstanding) {
-    // The controller skips a value equal to the MCU's last report, so no echo will come.
-    if (this->dimmer_reported_.has_value() && *this->dimmer_reported_ == value)
-      return;
-    this->parent_->set_integer_datapoint_value(datapoint_id, value);
-  } else {
-    // The MCU has not caught up with our earlier writes, so its last report is stale: a value equal to it
-    // still has to be sent, or the MCU would stay at the earlier write.
-    this->parent_->force_set_integer_datapoint_value(datapoint_id, value);
-  }
-
-  if (this->dimmer_writes_count_ == DIMMER_WRITES_SIZE) {
-    std::copy(this->dimmer_writes_.begin() + 1, this->dimmer_writes_.end(), this->dimmer_writes_.begin());
-    this->dimmer_writes_count_--;
-    if (this->dimmer_writes_dropped_ < UINT16_MAX)
-      this->dimmer_writes_dropped_++;
-  }
-  this->dimmer_writes_[this->dimmer_writes_count_++] = value;
-}
-
 void TuyaLight::write_state(light::LightState *state) {
   float red = 0.0f, green = 0.0f, blue = 0.0f;
   float color_temperature = 0.0f, brightness = 0.0f;
@@ -235,10 +181,11 @@ void TuyaLight::write_state(light::LightState *state) {
     }
 
     if (this->dimmer_id_.has_value()) {
-      auto brightness_int = static_cast<uint32_t>(brightness * this->max_value_);
+      // Rounded, so that a value the MCU reports maps back to itself through the gamma correction.
+      auto brightness_int = static_cast<uint32_t>(roundf(brightness * this->max_value_));
       brightness_int = std::max(brightness_int, this->min_value_);
 
-      this->write_dimmer_(*this->dimmer_id_, brightness_int);
+      this->parent_->set_integer_datapoint_value(*this->dimmer_id_, brightness_int);
     }
   }
 
