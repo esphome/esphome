@@ -20,7 +20,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from aioesphomeapi import LogLevel  # noqa: E402
-from apiconn import connect, log_text  # noqa: E402
+from apiconn import adv_name, connect, log_text  # noqa: E402
 import serial  # noqa: E402
 
 OPEN = re.compile(r"Connection open(?! error| failed)")
@@ -45,21 +45,6 @@ async def api_lost(expected: bool) -> None:
             "API session to the proxy ended unexpectedly", file=sys.stderr, flush=True
         )
         os._exit(1)
-
-
-def adv_name(data: bytes) -> str | None:
-    i, short = 0, None
-    while i < len(data):
-        ln = data[i]
-        if ln == 0 or i + 1 + ln > len(data):
-            break
-        t = data[i + 1]
-        if t == 0x09:
-            return data[i + 2 : i + 1 + ln].decode(errors="replace")
-        if t == 0x08:
-            short = data[i + 2 : i + 1 + ln].decode(errors="replace")
-        i += 1 + ln
-    return short
 
 
 class Drv:

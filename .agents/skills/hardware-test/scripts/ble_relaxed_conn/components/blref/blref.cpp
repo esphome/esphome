@@ -26,9 +26,9 @@ static k_work_delayable drop_work;
 static uint32_t conn_t0 = 0;
 
 static void do_adv() {
-  bt_le_adv_stop();
+  const int stop_rc = bt_le_adv_stop();
   if (stopped) {
-    ESP_LOGI(TAG, "ADV stopped");
+    ESP_LOGI(TAG, "ADV stopped rc=%d", stop_rc);
     return;
   }
   bt_le_adv_param p{};
