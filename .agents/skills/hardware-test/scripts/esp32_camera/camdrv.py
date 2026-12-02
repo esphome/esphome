@@ -157,10 +157,11 @@ async def main():
         elif k == "wait":
             await asyncio.sleep(float(v))
         elif k == "pwr":
-            cli.switch_command(swkey, v == "off")
+            cli.switch_command(swkey, {"off": True, "on": False}[v])
             await asyncio.sleep(0.3)
         elif k == "stream":
-            fails += (await stream_for(float(v.split(":")[0]), v))["n"] == 0
+            r = await stream_for(float(v.split(":")[0]), v)
+            fails += r["n"] == 0 or r["bad"] > 0
         elif k == "single":
             n0 = len(frames)
             t = time.monotonic()
@@ -204,7 +205,7 @@ async def main():
                         while len(frames) == n0 and time.monotonic() - t_set < 12:
                             await asyncio.sleep(0.02)
                         f = frames[n0] if len(frames) > n0 else None
-                        fails += f is None
+                        fails += f is None or f[2] != W[ix]
                         r = {
                             "label": k,
                             "round": rnd,
@@ -236,6 +237,8 @@ async def main():
                         print("STUCK", flush=True)
                         fails += 1
                     await asyncio.sleep(0.3)
+        else:
+            sys.exit(f"unknown step {st!r}")
     await asyncio.sleep(1)
     await cli.disconnect()
     if fails:

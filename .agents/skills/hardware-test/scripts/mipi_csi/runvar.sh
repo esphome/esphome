@@ -24,6 +24,6 @@ grep -E "RESULT|after stop|stream_stop|\[E\]" "$D/$N-stream.txt" | sort -u | hea
 echo "stream_start lines: $(grep -a -c stream_start "$L")"
 grep -a -E "Guru|abort|panic|Reset Reason|rst:" "$L" | head -5
 kill $CAP 2> /dev/null
-grep -a -q -E "Guru|abort\(|panic" "$L" && { echo "crash in $L"; exit 1; }
+grep -a -q -E "Guru|abort\(|panic|WDT" "$L" && { echo "crash in $L"; exit 1; }
 [ $RC1 -eq 0 ] && [ $RC2 -eq 0 ] ||
   { echo "camera driver failed (single rc=$RC1, stream rc=$RC2): see $D/$N-single.txt and $D/$N-stream.txt"; exit 1; }

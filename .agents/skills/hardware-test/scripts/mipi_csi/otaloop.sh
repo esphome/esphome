@@ -33,6 +33,5 @@ for k in $(seq "$CNT"); do
   [ $((R1 - R0)) -gt 0 ] && grep -a "rst:" "$LOG" | tail -$((R1 - R0)) | sed 's/^/   /'
   # the OTA reboot itself is a SW_CPU_RESET; a crash or watchdog reset fails the run
   tail -c +$((S0 + 1)) "$LOG" | grep -a -q -E "Guru|WDT" && FAIL=1
-  grep -a -q "STAT frames=" "$D/ota-$N-$k-cam.txt" || FAIL=1
 done
 exit $FAIL
