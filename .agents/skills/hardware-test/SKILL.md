@@ -240,6 +240,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `gpio_hold/` (ISR pin hold self test with ESP32 and S3 configs)
 - `haier_hon/` (hOn air conditioner simulator on the USB bridge UART, config generator with run-time control method
   buttons, preset, airflow, hvac_action and alarm scenario driver and runner)
+- `hdmi_cec_slwf08/` (SLWF-08 base with a send_frame action, address poll and soak, TV-safe send cases, received
+  frame injection header, frame summary, UART transmit stream checker)
 - `heap_alloc/` (operator new caller recorder, dump saver and decoder, cover cycle driver)
 - `homeassistant_button/` (raw plaintext API client for action calls and wizard inputs, package and runner)
 - `homeassistant_light/` (direct bulb driver, held-report case driver)
