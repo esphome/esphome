@@ -13,6 +13,7 @@ the action phase; its state and log events go to --sse-out (timestamps masked).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import http.client
 import json
@@ -77,14 +78,16 @@ class Rec:
     def req(self, method: str, url: str, retry: int = 2) -> tuple[int, bytes]:
         for attempt in range(retry + 1):
             try:
-                c = http.client.HTTPConnection(self.host, 80, timeout=8)
-                c.request(
-                    method, url, headers={"Connection": "close", "Content-Length": "0"}
-                )
-                r = c.getresponse()
-                body = r.read()
-                c.close()
-                return r.status, body
+                with contextlib.closing(
+                    http.client.HTTPConnection(self.host, 80, timeout=8)
+                ) as c:
+                    c.request(
+                        method,
+                        url,
+                        headers={"Connection": "close", "Content-Length": "0"},
+                    )
+                    r = c.getresponse()
+                    return r.status, r.read()
             except (OSError, http.client.HTTPException) as e:
                 if method == "POST" or attempt == retry:
                     self.fail += 1
@@ -492,6 +495,8 @@ def main() -> int:
         print(f"SSE listing failed: {s2.error or 'empty'}")
         return 1
     R.write({"step": "events listing", "count": len(listing), "ids": listing})
+    # a row that differs when the two runs dropped different numbers of requests
+    R.write({"step": "summary", "fail": R.fail})
     print(f"done fail={R.fail} listing={len(listing)}")
     return 0
 

@@ -16,7 +16,7 @@ def load(p: str, name: str | None) -> list[dict]:
     rows = []
     for line in pathlib.Path(p).read_text(encoding="utf-8").splitlines(keepends=True):
         if name:
-            line = line.replace(name, "DEVNAME")
+            line = re.sub(rf"(?<![a-z]){re.escape(name)}(?![a-z])", "DEVNAME", line)
         rows.append(json.loads(line))
     return rows
 
