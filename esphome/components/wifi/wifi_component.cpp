@@ -1251,6 +1251,7 @@ void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_sta();  // Also clears roaming state
   this->add_sta(ap);
   this->selected_sta_index_ = 0;
+  this->connect_attempts_ = 0;
   // New credentials end the next cooldown early; start_connecting() clears this once they are tried
   this->skip_cooldown_next_cycle_ = true;
 #ifdef USE_WIFI_LEASE_CACHE
@@ -1435,6 +1436,9 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   // The previous connection is given up now; its disconnect event, which also does this, can come later
   this->update_connected_state_();
   this->action_started_ = millis();
+  // Not counted when the join fails to start: a connected Realtek device refuses the first one at once
+  if (this->connect_attempts_ != UINT8_MAX)
+    this->connect_attempts_++;
 }
 
 void WiFiComponent::start_cooldown_() {
