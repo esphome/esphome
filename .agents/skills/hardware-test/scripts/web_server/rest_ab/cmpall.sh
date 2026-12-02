@@ -7,7 +7,7 @@ f() { ./ssenorm.sh "$1" "$2" | grep -v -e 'Temp Sensor' -e preferences -e 'took 
 for i in 1 2; do
   echo "== $1 vs $2 run $i"
   OUT=$(python3 -I rest_cmp.py "r-$1-$i.jsonl" "r-$2-$i.jsonl" "$1" "$2") || { echo "$OUT"; exit 1; }
-  echo "$OUT" | sed -n '/no response in both runs\|differing/,$p' | grep -E '^- |no response|differing|: A=|  B='
+  echo "$OUT" | sed -E -n '/no response in both runs|differing/,$p' | grep -E '^- |no response|differing|: A=|  B='
   [ -s "sse-$1-$i.txt" ] && [ -s "sse-$2-$i.txt" ] || { echo "missing SSE capture for run $i"; exit 1; }
   XA=$(f "sse-$1-$i.txt" "$1") && XB=$(f "sse-$2-$i.txt" "$2") && [ -n "$XA" ] && [ -n "$XB" ] ||
     { echo "SSE extract failed or empty for run $i"; exit 1; }
