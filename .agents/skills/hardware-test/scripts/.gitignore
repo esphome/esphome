@@ -235,6 +235,10 @@ web_server/rest_ab/*.jsonl
 web_server/rest_ab/*.log
 web_server/rest_ab/cap-*.txt
 web_server/rest_ab/sse-*.txt
+web_server/sse_multi/*.err
+web_server/sse_multi/*.log
+web_server/sse_multi/cap-*.txt
+web_server/sse_multi/runs/
 wifi_outage/*.txt
 wifi_sniff/*.txt
 wpa3_sniff/*.txt
