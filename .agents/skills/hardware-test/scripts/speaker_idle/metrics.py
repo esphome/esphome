@@ -144,15 +144,16 @@ for cap, lines in CAPS.items():
         print(f"               router_states={rt}")
         # router IDLE after the active output's IDLE (the mixer input it feeds)
         lag = []
-        for _a, _b, c in st(ev, "router", "IDLE"):
-            outs = [
-                x[2]
-                for n in ("mx_a", "mx_b")
-                for x in st(ev, n, "IDLE")
-                if x[2] <= c + 1
-            ]
+        ridle = [c for _a, _b, c in st(ev, "router", "IDLE")]
+        oidle = sorted(x[2] for n in ("mx_a", "mx_b") for x in st(ev, n, "IDLE"))
+        for i, c in enumerate(ridle):
+            # Only output IDLEs of this router cycle; an early router IDLE gives a negative lag.
+            lo = ridle[i - 1] if i else float("-inf")
+            hi = ridle[i + 1] if i + 1 < len(ridle) else float("inf")
+            outs = [t for t in oidle if lo < t < hi]
+            before = [t for t in outs if t <= c + 1]
             if outs:
-                lag.append(round(c - max(outs), 1))
+                lag.append(round(c - (max(before) if before else outs[0]), 1))
         print(f"               router_idle_after_output_idle_ms={lag}")
     if "stop" in d:
         ev = d["stop"]["ev"]
