@@ -23,7 +23,8 @@ Entities whose value is a counter (sensors publishing n++, text sensors "n:...")
   sessions must see the same counter entities; with --expect-counters N each full session must see at least N.
 --stall IDX:FROM:TO stops reading session IDX between those offsets (seconds from start); give it a small --rcvbuf so
 the device's socket fills. --late-joins K opens K extra sessions one after another during the run, each for
---late-len seconds, to check the listing-before-state order on a session joining mid-stream.
+--late-len seconds, to check the listing-before-state order on a session joining mid-stream; each payload a late
+joiner shares with a healthy session must match it byte for byte.
 Prints a JSON summary and writes it to PREFIX-summary.json.
 """
 
@@ -381,6 +382,15 @@ for s in sessions + late:
 healthy = [s.idx for s in sessions if not (stall and stall[0] == s.idx)]
 if len(healthy) >= 2:
     summary["cross"] = cross([bares[i] for i in healthy])
+# a late joiner reads only a few seconds, but every payload it shares with a healthy session must match
+healthy_maps = [bytemap(bares[i]) for i in healthy]
+for r in summary["late"]:
+    lm = bytemap(bares[r["idx"]])
+    shared = [k for k in lm if any(k in m for m in healthy_maps)]
+    r["bytes_compared"] = len(shared)
+    r["byte_mismatch"] = sum(
+        len(lm[k].union(*(m.get(k, set()) for m in healthy_maps))) > 1 for k in shared
+    )
 if stall:
     a, b = stall[1], stall[2]
     summary["stall_window"] = {
@@ -432,6 +442,7 @@ bad = [r["idx"] for r in rs if r["backwards"] or r["invalid_json"]]
 bad += [r["idx"] for r in rs if r["corrupt_counter"]]
 bad += [r["idx"] for r in rs if not r["listing_first"]]
 bad += [r["idx"] for r in rs if r["unlisted"]]
+bad += [r["idx"] for r in summary["late"] if r.get("byte_mismatch")]
 bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
 bad += [r["idx"] for r in rs if not r["bare"] and r["idx"] != st]
 # late joiners read for only a few seconds, so only full sessions must see every entity update
