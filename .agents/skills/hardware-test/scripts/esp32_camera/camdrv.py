@@ -146,11 +146,11 @@ async def main():
         return r
 
     async def wait_dims(want, t_set, timeout=15):
-        # first frame with the wanted width x height after t_set
+        # first complete frame with the wanted width x height after t_set
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
             for f in frames:
-                if f[0] > t_set and f[2] == want:
+                if f[0] > t_set and f[2] == want and f[3]:
                     return f[0] - t_set
             req_stream()
             frame_evt.clear()
