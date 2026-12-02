@@ -1,13 +1,29 @@
 binary_sensor:
   - platform: bmi270
     bmi270_id: bmi270_motion
+    type: any_motion
     name: "BMI270 Any motion"
   - platform: bmi270
     bmi270_id: bmi270_motion
+    type: no_motion
     name: "BMI270 No motion"
   - platform: bmi270
     bmi270_id: bmi270_motion
+    type: significant_motion
     name: "BMI270 Significant motion"
+  # Legacy-only
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: single_tap
+    name: "BMI270 Single tap"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: single_tap
+    name: "BMI270 Double tap"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: single_tap
+    name: "BMI270 Triple tap"
 
 sensor:
   - platform: bmi270
@@ -98,7 +114,7 @@ motion:
 
     power_save_enabled: false
     fifo_self_wakeup: true
-    use_legacy_config: false
+    use_legacy_config: true
 
     # Advanced features
     # Any motion
@@ -115,9 +131,10 @@ motion:
     # Legacy config only advanced features
     # Single/double/triple tap
     tap_threshold: 9 # 0-65535, Recommended: 0-15, 1 unit = 78.125 milligravity
-    max_delay_between_taps: 650
-    min_delay_between_taps: 400
+    max_delay_between_taps: 650ms
+    min_delay_between_taps: 400ms
     multi_tap_debounce: False
+    tap_axis: 'Z'
 
     # The interrupt pins for advanced features.
     # A dictionary where the key is the advanced feature and the value is a list of pins
@@ -129,11 +146,9 @@ motion:
     interrupts:
       any_motion: pin1
       no_motion: pin2
-      significant_motion: [pin1, pin2] # list, short-form
-      single_tap: # list, long-form
+      significant_motion: [pin1, pin2]
+      tap:
         - pin1
-        - pin2
-      double_tap:
         - pin2
 
     pin1_level: active_low
