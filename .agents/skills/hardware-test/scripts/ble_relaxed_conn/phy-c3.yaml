@@ -1,5 +1,6 @@
 # ESP32-C3 proxy with the phytrace.hpp HCI trace and recovery actions for phy.py.
-# -s name NAME; -s flags y|n sets CONFIG_BT_BLE_50_FEATURES_SUPPORTED.
+# -s name NAME; -s flags y|n sets CONFIG_BT_BLE_50_FEATURES_SUPPORTED. flags=y with this proxy fails validation
+# since #23548 (4.2 plus 5.0 with connections): build the reproducer from a checkout before #23548.
 substitutions:
   name: phyc3
   flags: "y"

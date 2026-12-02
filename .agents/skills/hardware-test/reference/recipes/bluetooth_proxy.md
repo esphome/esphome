@@ -228,7 +228,8 @@ A `drop` result with `closed_early: false` means the client close came after dis
   an ESP32-C3 proxy on ESP-IDF 6.1.1 with BLE 5.0 features answers every later `LE Extended Create Connection`
   (0x2043) with `Cmd Disallowed` (`DISCONNECT_EVT reason=0x100`, open status 133) for every peer until reboot, on dev
   too. `blref` turns it off (`BLREF_PHY=1` in the environment at build time turns it back on to reproduce).
-- Root cause, found with the `phytrace.hpp` HCI trace in `phy-c3.yaml`: it happens only with
+- Root cause, found with the `phytrace.hpp` HCI trace in `phy-c3.yaml` (its default `flags=y` needs a checkout
+  before #23548, which rejects that config): it happens only with
   `CONFIG_BT_BLE_50_FEATURES_SUPPORTED: y` (with 4.2). Bluedroid's `BTM_ExtBleCallbackTrigger` latches
   `btm_ble_inter_set(true)` on any BLE 5 GAP event whose first byte is 0 (PHY update complete, `read_phy` and
   `set_preferred_phy` completion, and on the C6 the CSA event of link handle 0x0000). From then on
