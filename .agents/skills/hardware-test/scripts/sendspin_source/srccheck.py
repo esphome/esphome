@@ -27,6 +27,8 @@ w = wave.open(sys.argv[1])  # noqa: SIM115
 ch = w.getnchannels()
 sr = w.getframerate()
 sw = w.getsampwidth()
+if sw not in (2, 4):
+    sys.exit(f"FAIL: unsupported sample width {sw} bytes")
 raw = w.readframes(w.getnframes())
 a = (
     np.frombuffer(raw, dtype="<i2" if sw == 2 else "<i4")
@@ -65,6 +67,8 @@ if "--pattern" in sys.argv:
     out.append(
         f"pattern_L_mismatch={badL} breaks={len(gaps)} forward_jumps={int(np.sum(~back & ~dup))} missing_frames={missing} backward_jumps={int(np.sum(back))} repeated_frames~={replayed}"
     )
+    if np.any(back):
+        out.append("note=a_backward_jump_may_be_a_loss_over_0.68s")
     if len(gaps):
         out.append(
             "first_breaks="
