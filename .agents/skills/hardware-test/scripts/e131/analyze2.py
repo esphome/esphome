@@ -96,15 +96,18 @@ for r in runs:
         after = [n for t, _, n in seq if t > kt]
         mx = max([g for t, g in gaps if kt - 3 <= t <= kt + 1.5] or [0])
         extra = f"after term: {after}  forbidden {bad} shown: {after.count(bad)}  max stream gap near term={mx} ms"
+        if r["case"] != "c4" and "B" not in after:
+            invalid += 1
+            extra += "  B never shown after the terminate"
     if r["case"] == "c1b":
         extra = (
             f"changes={len(seq)} B shown {sum(1 for *_, n in seq if n == 'B')} times"
         )
     nt = sum(1 for t in term if r["start"] <= t < r["end"])
     ns = sum(n for t, n in supp if r["start"] <= t < r["end"])
-    note = (" INVALID" if r["case"] in ("c2", "c3", "c4") and not nt else "") + (
-        f" INCOMPLETE supp={ns}" if ns else ""
-    )
+    note = (
+        " INVALID" if nt < {"c2": 1, "c3": 2, "c4": 1}.get(r["case"], 0) else ""
+    ) + (f" INCOMPLETE supp={ns}" if ns else "")
     invalid += bool(note)
     print(
         f"{r['case']} {r['rep']:>5}: {s}  | {extra} | device terminated lines={nt}{note}"

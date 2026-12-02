@@ -162,7 +162,7 @@ def run_source(sock, host, s, t0, log, stats, done):
                 nm + "_oos",
             )
         nxt += period
-        d = nxt - time.monotonic()
+        d = min(nxt, t0 + s["stop"]) - time.monotonic()
         if d > 0:
             time.sleep(d)
         else:

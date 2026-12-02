@@ -1,5 +1,6 @@
 """analyze.py TAG: per scenario window, the SUM loop counts by pixel class and the CHG lines (from TAG-log.txt and
-TAG-send.txt). Windows: [event start + 0.6 s, event end] on host time."""
+TAG-send.txt). On host time, SUM lines from event start + 1.05 s (each covers the second before it), CHG lines from
+the event start, both to the event end."""
 
 import re
 import sys
@@ -73,7 +74,8 @@ if E("S1", "B", "START"):
     win("B active (no term)", E("S1", "B", "START"), E("S1", "B", "LAST"))
     win("after B stops (to +2.4 s)", E("S1", "B", "LAST"), E("S1", "B", "LAST"), db=2.4)
     print(
-        f"   return to R after B LAST: {first_after(E('S1', 'B', 'LAST'), lambda g: g == 'R' * 10)} s"
+        f"   return to R after B LAST: "
+        f"{first_after(E('S1', 'B', 'LAST'), lambda g: g == 'R' * 10, E('S1', 'B2', 'START'))} s"
     )
     win("B2 active (then term)", E("S1", "B2", "START"), E("S1", "B2", "LAST"))
     print(
