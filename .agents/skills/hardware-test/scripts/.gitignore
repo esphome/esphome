@@ -18,6 +18,8 @@ ble_conn_interval/*.jsonl
 ble_conn_interval/*.log
 ble_conn_interval/cap-*.txt
 ble_conn_interval/ping-*.txt
+ble_relaxed_conn/*.jsonl
+ble_relaxed_conn/*.log
 ble_scan_complete/*.err
 ble_scan_complete/*.txt
 ble_server_stack/*.log
