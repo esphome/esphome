@@ -1,7 +1,7 @@
 """TFLite ``BuiltinOperator`` codes, for naming the operators a model declares.
 
 A ``.tflite`` model names its operators by number, so the reader needs this number-to-name table. The enum is
-append-only, so a code keeps its number across schema versions; a sync test compares the names with
+append-only, so a code keeps its number across schema versions; tflite_op_processor's tests compare the names with
 ``tflm_operators.h``. Values verified against esp-tflite-micro 1.4.1 ``schema_generated.h``; do not edit by hand.
 """
 

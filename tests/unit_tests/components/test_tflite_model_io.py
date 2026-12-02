@@ -1,4 +1,6 @@
-"""Tests for the model_io arena estimate rules that do not need a model file."""
+"""Tests for the model_io flatbuffer reads and arena estimate rules."""
+
+from pathlib import Path
 
 import pytest
 
@@ -135,3 +137,46 @@ def test_the_tensors_are_counted_without_reading_them(
     )
 
     assert model_reader.read_model_tensor_counts("model.tflite") == (2, 1)
+
+
+# A table at offset 8 whose only field (id 0) points at a two-byte string, invalid UTF-8.
+# vtable: size 6, table size 8, field 0 at +4; table: soffset 8, then the string offset.
+_ONE_FIELD_TABLE = bytes(
+    [6, 0, 8, 0, 4, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 0xFF, 0xFE]
+)
+
+
+def test_an_unreadable_file_is_a_model_error(tmp_path: Path) -> None:
+    with pytest.raises(ModelReadError, match="missing.tflite"):
+        model_reader.read_model_operators(tmp_path / "missing.tflite")
+
+
+def test_a_file_without_the_tfl3_identifier_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "model.tflite"
+    path.write_bytes(b"\x10\x00\x00\x00NOPE" + bytes(8))
+    with pytest.raises(ModelReadError, match="TFL3 identifier"):
+        model_reader.read_model_io(path)
+
+
+def test_a_read_past_the_end_is_reported_as_truncated() -> None:
+    buffer = model_reader._FlatBuffer(bytes(4), Path("model.tflite"))
+    with pytest.raises(ModelReadError, match="truncated or corrupt"):
+        buffer.u32(2)
+
+
+def test_a_vector_longer_than_the_file_is_reported_as_truncated() -> None:
+    buffer = model_reader._FlatBuffer(_ONE_FIELD_TABLE, Path("model.tflite"))
+    # The field's target holds the count 2, but only two bytes follow it.
+    with pytest.raises(ModelReadError, match="truncated or corrupt"):
+        buffer.i32_vector(8, 0)
+
+
+def test_a_string_that_is_not_utf8_is_rejected() -> None:
+    buffer = model_reader._FlatBuffer(_ONE_FIELD_TABLE, Path("model.tflite"))
+    with pytest.raises(ModelReadError, match="not valid UTF-8"):
+        buffer.string_field(8, 0)
+
+
+def test_a_field_past_the_vtable_is_absent() -> None:
+    buffer = model_reader._FlatBuffer(_ONE_FIELD_TABLE, Path("model.tflite"))
+    assert buffer.string_field(8, 1) is None
