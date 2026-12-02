@@ -1,7 +1,8 @@
 """analyze.py RUN.jsonl [BASE.jsonl]: decode every looped-back frame, check TX frames against fujitsu_ref and RX
 entity states against the reference decode; with BASE, compare the ARRAH2E TX frames and A RX states step by step.
--v also prints cross-model RX mismatches. Exits 1 when a step timed out waiting for A RX or an advertised receiver
-reported no state."""
+-v also prints cross-model RX mismatches. Exits 1 on a TX, inject or same-model RX mismatch, when a step timed out
+waiting for A RX or an advertised receiver reported no state, or when drive.py did not finish its plan. Cross-model
+RX and the base comparison are informational."""
 
 import json
 import pathlib
@@ -58,7 +59,7 @@ def unwrap(stamps) -> list[int]:
 
 def load(path, ser=None):
     """Steps of a drive.py run with their frames: by host second with a serial capture, else in order (one per step)."""
-    steps, info, logs = [], {}, []
+    steps, info, logs, done = [], {}, [], None
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         d = json.loads(line)
         if d["type"] == "info":
@@ -71,6 +72,13 @@ def load(path, ser=None):
             steps[d["i"]]["states"] = d["states"]
         elif d["type"] == "log":
             logs.append(d["msg"])
+        elif d["type"] == "done":
+            done = d["n"]
+    if done != len(steps):
+        print(
+            f"INCOMPLETE {path}: {len(steps)} steps recorded, plan {done} (drive.py interrupted?)"
+        )
+        sys.exit(1)
     frames = frames_from(
         pathlib.Path(ser).read_text(encoding="utf-8", errors="replace").splitlines()
         if ser
@@ -132,7 +140,7 @@ def main():
     print("advertised step:", {n: i["step"] for n, i in info.items()})
     on = {}
     tally = {}
-    invalid = 0
+    invalid = fail = 0
     rxmodel = {"A RX": "arrah2e", "E RX": "arrew4e"}
     for s in steps:
         b = s["rxb"][0] if s["rxb"] else None
@@ -164,6 +172,7 @@ def main():
             t[2] += b == strict
             s["exp"] = exp
             if not ok or len(s["rxb"]) != 1:
+                fail += 1
                 print(
                     "TX MISMATCH",
                     ent,
@@ -183,8 +192,18 @@ def main():
             t = tally.setdefault(("inject", "frame on the air == injected"), [0, 0, 0])
             t[0] += 1
             t[1] += ok
-            if not ok:
-                print("INJECT MISMATCH", s["tag"], "got", hx(b), "sent", hx(s["bytes"]))
+            if not ok or len(s["rxb"]) != 1:
+                fail += 1
+                print(
+                    "INJECT MISMATCH",
+                    s["tag"],
+                    "got",
+                    hx(b),
+                    "sent",
+                    hx(s["bytes"]),
+                    "nframes",
+                    len(s["rxb"]),
+                )
         air = b
         if s.get("timeout"):
             invalid += 1
@@ -208,6 +227,7 @@ def main():
             t = tally.setdefault(key, [0, 0, 0])
             t[0] += 1
             t[1] += ok
+            fail += not ok and same
             if not ok and (same or "-v" in sys.argv):
                 print(
                     "RX MISMATCH",
@@ -267,6 +287,9 @@ def main():
         )
     if invalid:
         print(f"INVALID RUN: {invalid} steps without a fresh receiver state")
+    if fail:
+        print(f"FAIL: {fail} TX, inject or same-model RX mismatches")
+    if invalid or fail:
         sys.exit(1)
 
 

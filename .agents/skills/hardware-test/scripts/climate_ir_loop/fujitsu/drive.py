@@ -109,6 +109,7 @@ async def main() -> None:
             for n, s in st.items()
         }
         w({"type": "states", "i": i, "states": states})
+    w({"type": "done", "n": len(plan)})
     await c.disconnect()
 
 
