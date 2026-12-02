@@ -1,8 +1,9 @@
-"""ana.py CLIENT_LOG [SERVER_LOG]: one line per blkcli RES step; each successful download is paired, in order, with
+"""ana.py CLIENT_LOG [SERVER_LOG]: one line per blkcli RES step; each completed download is paired, in order, with
 the server's SRVDL line (byte count, CRC and pattern errors), then the client's DONE and SEQ lines and the server's
-SDO server and last STAT lines. A download that timed out after sending every byte takes its own SRVDL line when the
-server logged one (its answer was lost), so it cannot shift the pairs; a server abort means no SRVDL line. Exit 1 on a FAIL step, a download without a
-matching SRVDL line, or fewer DONE lines than the plan's repeat count."""
+SDO server and last STAT lines. A download that timed out after its last data takes the next SRVDL line of its size
+when there is one (its answer was lost), but that pairing is a guess, so later pairs are marked uncertain; a server
+abort means no SRVDL line. Exit 1 on a FAIL step, a download without a matching SRVDL line, a DONE line with fail
+over 0, or fewer RES or DONE lines than the plan's steps and repeat count."""
 
 import pathlib
 import re
@@ -32,8 +33,14 @@ DL_STEPS = (
     "f-withhold",
     "f-pause",
 )
+COMPLETED = (
+    "ok",
+    "fault-not-injected",
+    "crc-not-negotiated",
+)  # the server saw the whole transfer
 di = 0
 bad = 0
+unsure = False
 for x in cli:
     if not (m := re.search(r"RES (\w+) (\S+) (.*)", x)):
         continue
@@ -44,16 +51,15 @@ for x in cli:
     if (
         name.startswith(DL_STEPS)
         and kv["why"] == "timeout"
-        and int(kv["pos"])
-        >= int(kv["size"])  # every byte sent, only the final answer missing
+        # all data sent (a segmented step's pos lags its last segment), only the final answer missing
+        and int(kv["pos"]) + (7 if name.startswith("sdl") else 0) >= int(kv["size"])
         and di < len(dls)
         and int(dls[di]["n"]) == int(kv["size"])
     ):
-        extra = (
-            f"srv: SRVDL {di + 1} taken by this timed-out step (its answer was lost)"
-        )
+        extra = f"srv: SRVDL {di + 1} taken by this timed-out step (a guess; later pairs are uncertain)"
         di += 1
-    elif name.startswith(DL_STEPS) and kv["why"] == "ok":
+        unsure = True
+    elif name.startswith(DL_STEPS) and kv["why"] in COMPLETED:
         if di < len(dls):
             d = dls[di]
             di += 1
@@ -63,6 +69,7 @@ for x in cli:
                 and (name.startswith("sdl") or d["crc"] == kv["crc"])
             )
             extra = f"srv n={d['n']} crc={d['crc']} bad={d['bad']} chunks={d['chunks']} -> {'MATCH' if ok else 'MISMATCH'}"
+            extra += " (uncertain)" if unsure else ""
             bad += not ok
         else:
             extra = "srv: no SRVDL line"
@@ -73,11 +80,27 @@ for x in cli:
         f"ooo={kv['ooo']:>4} bad={kv['bad']} abort={kv['abort']} ackwait={kv['ackwait_max']} {extra}"
     )
 print("SRVDL lines:", len(dls), "used:", di, "SRVUL lines:", n_ul)
-rep = [int(m[1]) for x in cli if (m := re.search(r"CLIREADY .*repeat=(\d+)", x))]
+rep = [
+    (int(m[1]), int(m[2]))
+    for x in cli
+    if (m := re.search(r"CLIREADY .*steps=(\d+) .*repeat=(\d+)", x))
+]
 done = sum("DONE round=" in x for x in cli)
-if not rep or done < rep[-1]:
-    want = rep[-1] if rep else "? (no CLIREADY line)"
-    print(f"INCOMPLETE: {done} DONE lines, want {want}")
+nres = sum(bool(re.search(r"RES \w+ \S+ ", x)) for x in cli)
+if not rep or done < rep[-1][1] or nres < rep[-1][0] * rep[-1][1]:
+    want = (
+        f"{rep[-1][0] * rep[-1][1]} RES, {rep[-1][1]} DONE"
+        if rep
+        else "? (no CLIREADY line)"
+    )
+    print(f"INCOMPLETE: {nres} RES and {done} DONE lines, want {want}")
+    bad += 1
+if dfail := [
+    x
+    for x in cli
+    if (m := re.search(r"DONE round=\d+ pass=\d+ fail=(\d+)", x)) and m[1] != "0"
+]:
+    print(f"DONE with failures: {dfail[-1][-120:]}")
     bad += 1
 for x in cli:
     if "DONE" in x or " SEQ " in x:

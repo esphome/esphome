@@ -8,7 +8,7 @@ namespace esphome::blkcli {
 inline uint8_t dl_pat(uint32_t i) { return static_cast<uint8_t>((i * 13u) ^ (i >> 8) ^ 0x5Au); }
 inline uint8_t ul_pat(uint32_t i) { return static_cast<uint8_t>((i * 7u + 3u) ^ (i >> 8)); }
 
-enum Kind : uint8_t { BDL, BUL, SDL, SUL, PAUSE };
+enum Kind : uint8_t { BDL, BUL, SDL, SUL };
 enum Fault : uint8_t {
   F_NONE,
   F_DROP,      // download: skip segment (fa block, fb seq)
@@ -61,11 +61,11 @@ class BlkCli : public Component {
   void start_step_();
   void begin_transfer_();
   void finish_(bool ok, uint32_t abort, const char *why);
-  void send_(const uint8_t *d);
-  void send8_(uint8_t b0, uint8_t b1 = 0, uint8_t b2 = 0, uint8_t b3 = 0, uint8_t b4 = 0, uint8_t b5 = 0,
+  bool send_(const uint8_t *d);
+  bool send8_(uint8_t b0, uint8_t b1 = 0, uint8_t b2 = 0, uint8_t b3 = 0, uint8_t b4 = 0, uint8_t b5 = 0,
               uint8_t b6 = 0, uint8_t b7 = 0) {
     uint8_t d[8] = {b0, b1, b2, b3, b4, b5, b6, b7};
-    this->send_(d);
+    return this->send_(d);
   }
   void send_dl_block_(uint8_t from_seq = 1);
   void stim_tick_();
@@ -108,7 +108,6 @@ class BlkCli : public Component {
   uint32_t bad_{0};
   int32_t first_bad_{-1};
   uint8_t toggle_{0};
-  bool aborted_by_us_{false};
   bool fault_hit_{false};  // the step's fault was injected
   uint32_t ack_wait_ms_{0}, ack_wait_max_{0};
   char seqlog_[120]{};

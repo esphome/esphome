@@ -169,15 +169,17 @@ void BlkCli::setup() {
            this->server_, (unsigned) this->repeat_);
 }
 
-void BlkCli::send_(const uint8_t *d) {
+bool BlkCli::send_(const uint8_t *d) {
   this->frames_tx_++;
-  if (this->bus_->send_data(0x600 + this->server_, false, false, d, 8) != canbus::ERROR_OK)
-    this->send_fail_++;
+  if (this->bus_->send_data(0x600 + this->server_, false, false, d, 8) == canbus::ERROR_OK)
+    return true;
+  this->send_fail_++;
+  return false;
 }
 
 void BlkCli::loop() {
   const uint32_t now = millis();
-  if (this->stim_ && this->started_)
+  if (this->stim_ && this->started_ && this->round_ < this->repeat_)
     this->stim_tick_();
   if (this->state_ == BDL_PAUSE) {
     if ((int32_t) (now - this->settle_until_) >= 0) {
@@ -244,7 +246,6 @@ void BlkCli::start_step_() {
   this->bad_ = 0;
   this->first_bad_ = -1;
   this->toggle_ = 0;
-  this->aborted_by_us_ = false;
   this->fault_hit_ = false;
   this->ack_wait_max_ = 0;
   this->seqlog_n_ = 0;
@@ -292,8 +293,6 @@ void BlkCli::begin_transfer_() {
     case SUL:
       this->state_ = SUL_INIT;
       this->send8_(0x40, UL_INDEX & 0xFF, UL_INDEX >> 8, 0);
-      break;
-    default:
       break;
   }
 }
@@ -436,9 +435,8 @@ void BlkCli::ul_ack_(const char *why) {
     return;
   }
   if (s->fault == F_ABORT && this->block_no_ - 1 == s->fa) {
-    this->send8_(0x80, UL_INDEX & 0xFF, UL_INDEX >> 8, 0, 0x00, 0x00, 0x00, 0x08);
-    this->aborted_by_us_ = true;
-    this->fault_hit_ = true;
+    // an abort frame the bus refused leaves fault_hit_ false, so the step fails
+    this->fault_hit_ = this->send8_(0x80, UL_INDEX & 0xFF, UL_INDEX >> 8, 0, 0x00, 0x00, 0x00, 0x08);
     this->state_ = ABORT_SETTLE;
     this->settle_until_ = millis() + 300;
   }
@@ -524,9 +522,7 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       this->blk_min_ = std::min(this->blk_min_, nb);
       this->blk_max_ = std::max(this->blk_max_, nb);
       if (s->fault == F_ABORT && this->block_no_ - 1 == s->fa) {
-        this->send8_(0x80, DL_INDEX & 0xFF, DL_INDEX >> 8, 0, 0x00, 0x00, 0x00, 0x08);
-        this->aborted_by_us_ = true;
-        this->fault_hit_ = true;
+        this->fault_hit_ = this->send8_(0x80, DL_INDEX & 0xFF, DL_INDEX >> 8, 0, 0x00, 0x00, 0x00, 0x08);
         this->state_ = ABORT_SETTLE;
         this->settle_until_ = millis() + 300;
         return;
@@ -553,15 +549,15 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
         this->finish_(false, 0, "bdl-end-resp");
         return;
       }
+      if (s->crc && !this->srv_crc_) {
+        this->finish_(false, 0, "crc-not-negotiated");
+        return;
+      }
       this->finish_(true, 0, "ok");
       return;
     case BUL_INIT: {
       if ((d[0] & 0xE1) != 0xC0) {
-        if (d[0] == 0x80) {
-          this->server_abort_(d);
-        } else {
-          this->finish_(false, 0, "bul-init-resp");
-        }
+        this->finish_(false, 0, "bul-init-resp");
         return;
       }
       this->srv_crc_ = (d[0] & 0x04) != 0;
@@ -606,13 +602,8 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       return;
     }
     case BUL_END: {
-      if ((d[0] & 0xE3) != 0xC1) {
-        // a late segment of the last block: ignore
-        if (d[0] == 0x80) {
-          this->server_abort_(d);
-        }
-        return;
-      }
+      if ((d[0] & 0xE3) != 0xC1)
+        return;  // a late segment of the last block
       uint8_t n = 7 - ((d[0] >> 2) & 7);
       for (uint8_t i = 0; i < n; i++) {
         if (this->ul_last_[i] != ul_pat(this->pos_ + i)) {
