@@ -159,11 +159,11 @@ static void IRAM_ATTR prepare_next() {
     acq_left = 3;
   }
   if (acq_left > 0 && !cur_dropped) {
-    acq_left--;
+    acq_left = acq_left - 1;
     j_cur = -(int32_t) acq_left * acq_w;
   }
   if (early3_left > 0 && !cur_dropped) {
-    early3_left--;
+    early3_left = early3_left - 1;
     j_cur = -550;
   }
   if (noise_mode == NOISE_EARLY) {
@@ -208,16 +208,16 @@ static void IRAM_ATTR on_cross(uint32_t now) {
   if (!cur_dropped) {
     if (first_cross == 0)
       first_cross = now;
-    crosses++;
+    crosses = crosses + 1;
   }
   // close the half cycle that just ended
   if (check_halves) {
     if (rises_this_half == 0) {
       st.missed++;
-      miss_total++;
+      miss_total = miss_total + 1;
     } else if (rises_this_half > 1) {
       st.dbl++;
-      dbl_total++;
+      dbl_total = dbl_total + 1;
     }
   }
   if (half_dropped && rises_this_half > 0)
@@ -234,7 +234,7 @@ static void IRAM_ATTR on_cross(uint32_t now) {
     relock_wait = true;
     halves_since_restore = 0;
   }
-  halves_since_restore++;
+  halves_since_restore = halves_since_restore + 1;
   was_dropping = cur_dropped;
 }
 
@@ -285,14 +285,14 @@ static void IRAM_ATTR gate_isr() {
       GPOS = 1 << ZC_PIN;
       ACDM_NOISE_DELAY();
       GPOC = 1 << ZC_PIN;
-      gnoise_n++;
+      gnoise_n = gnoise_n + 1;
     }
     st.rises++;
     int32_t since = (int32_t) (now - ref_us);
     if (exp_rise >= (int32_t) period_us / 2 && since < (int32_t) period_us / 2) {
       // a gate due late in the half cycle that went on after the crossing (or was stamped after it)
       st.after_zc++;
-      az_total++;
+      az_total = az_total + 1;
       if ((uint32_t) since > st.after_max)
         st.after_max = since;
       last_rise = now;
@@ -300,10 +300,10 @@ static void IRAM_ATTR gate_isr() {
       return;
     }
     if (exp_rise >= 0 && exp_rise < (int32_t) period_us / 2 && since > (int32_t) period_us - 400) {
-      pending_next++;
+      pending_next = pending_next + 1;
       rise_ref = ref_us + period_us;
     } else {
-      rises_this_half++;
+      rises_this_half = rises_this_half + 1;
       rise_ref = ref_us;
     }
     last_rise = now;
@@ -337,7 +337,7 @@ static void IRAM_ATTR gate_isr() {
       st.w_max = w;
     int32_t past = (int32_t) (now - rise_ref) - (int32_t) period_us;
     if (past > 0) {
-      past_total++;
+      past_total = past_total + 1;
       st.fall_past++;
       if ((uint32_t) past > st.fall_past_max)
         st.fall_past_max = past;
@@ -545,7 +545,7 @@ static void IRAM_ATTR gate_b_isr(void *) {
       gpio_ll_set_level(&GPIO, (gpio_num_t) ZC_PIN, 1);
       ACDM_NOISE_DELAY();
       gpio_ll_set_level(&GPIO, (gpio_num_t) ZC_PIN, 0);
-      gnoise_n++;
+      gnoise_n = gnoise_n + 1;
     }
     sb.rises++;
     uint32_t ref = ref_us;
