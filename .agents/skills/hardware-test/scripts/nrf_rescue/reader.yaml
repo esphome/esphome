@@ -15,6 +15,7 @@ logger:
   level: DEBUG
 nrf_rescue:
   deadline: 60s
+  keep_record: true  # the deadline leaves the failed build's record in flash for a later read
 interval:
   - interval: 5s
     then:

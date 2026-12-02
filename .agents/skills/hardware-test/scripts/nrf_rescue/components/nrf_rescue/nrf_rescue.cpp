@@ -19,7 +19,12 @@
 #include <zephyr/init.h>
 #include <zephyr/irq.h>
 #include <zephyr/kernel.h>
+#include <zephyr/version.h>
 #include <nrfx.h>
+
+#if !defined(USE_BOOTLOADER_ADAFRUIT) || !defined(NRF52840_XXAA)
+#error "nrf_rescue needs an nRF52840 with the Adafruit UF2 bootloader (its DFU magic and flash layout)"
+#endif
 
 #include <cstddef>
 #include <cstring>
@@ -240,8 +245,13 @@ static void rtc2_isr(const void *) {
 #endif
 #if NRF_RESCUE_DEADLINE_S > 0
   if (R.ticks >= NRF_RESCUE_DEADLINE_S * RTC_HZ) {
+#ifdef NRF_RESCUE_KEEP_RECORD
+    R.magic = 0;
+    enter_bootloader();
+#else
     R.pending = WHY_DEADLINE;
     NVIC_SystemReset();
+#endif
   }
 #endif
 }
@@ -284,7 +294,11 @@ extern "C" void nrf_rescue_fatal(unsigned int reason, const void *esf_v) {
   f.valid = 1;
   f.reason = reason;
   f.t_ms = k_uptime_get_32();
+#if KERNEL_VERSION_NUMBER >= 0x030700  // Zephyr 3.7 renamed z_arch_esf_t to struct arch_esf
   const auto *esf = static_cast<const struct arch_esf *>(esf_v);
+#else
+  const auto *esf = static_cast<const z_arch_esf_t *>(esf_v);
+#endif
   if (esf != nullptr) {
     f.r0 = esf->basic.a1;
     f.r1 = esf->basic.a2;
@@ -319,7 +333,9 @@ namespace esphome::nrf_rescue {
 ESPHOME_LOG_TAG(TAG, "rescue");
 
 #ifdef NRF_RESCUE_LOG_TAIL
-static void log_tail_cb(void *, uint8_t, const char *, const char *msg, size_t len) {
+static void log_tail_cb(void *, uint8_t, const char *tag, const char *msg, size_t len) {
+  if (tag != nullptr && strcmp(tag, "rescue") == 0)  // its own reports would crowd out the new run's lines
+    return;
   for (size_t i = 0; i < len; i++) {
     char c = msg[i];
     if (c == '\033') {  // drop color codes: skip to the 'm'

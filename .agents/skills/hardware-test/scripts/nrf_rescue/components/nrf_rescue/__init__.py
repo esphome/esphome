@@ -8,7 +8,7 @@ from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
 DOMAIN = "nrf_rescue"
-DEPENDENCIES = ["nrf52"]
+DEPENDENCIES = ["nrf52", "logger"]
 
 CONF_DEADLINE = "deadline"
 CONF_FLASH_PAGE = "flash_page"
@@ -19,6 +19,18 @@ CONF_REPORT_EVERY = "report_every"
 CONF_SELF_TEST = "self_test"
 CONF_PRJ_CONF = "prj_conf"
 CONF_MAX_BOOTS = "max_boots"
+CONF_KEEP_RECORD = "keep_record"
+
+
+def validate_flash_page(value: int) -> int:
+    # nRF52840 Adafruit layouts: app from 0x26000/0x27000, settings at 0xF2000, bootloader at 0xF4000
+    value = cv.hex_uint32_t(value)
+    if value % 0x1000 or not 0x27000 <= value < 0xF2000:
+        raise cv.Invalid(
+            "flash_page must be a 4 KB aligned page from 0x27000 up to 0xF1000"
+        )
+    return value
+
 
 nrf_rescue_ns = cg.esphome_ns.namespace("nrf_rescue")
 NrfRescue = nrf_rescue_ns.class_("NrfRescue", cg.Component)
@@ -31,7 +43,9 @@ CONFIG_SCHEMA = cv.Schema(
         # Boots in a row without a power cycle before the next one enters the bootloader (0: off)
         cv.Optional(CONF_MAX_BOOTS, default=5): cv.int_range(min=0, max=1000),
         # A 4 KB page outside the app image, the settings partition and the bootloader
-        cv.Optional(CONF_FLASH_PAGE, default=0xF1000): cv.hex_uint32_t,
+        cv.Optional(CONF_FLASH_PAGE, default=0xF1000): validate_flash_page,
+        # The deadline enters the bootloader without saving a record, so a reader keeps the failed build's one
+        cv.Optional(CONF_KEEP_RECORD, default=False): cv.boolean,
         cv.Optional(CONF_STACK_INFO, default=True): cv.boolean,
         cv.Optional(CONF_ASSERT, default=False): cv.boolean,
         cv.Optional(CONF_LOG_TAIL, default=True): cv.boolean,
@@ -61,10 +75,13 @@ async def to_code(config: ConfigType) -> None:
         zephyr_add_prj_conf(key, value)
     zephyr_add_prj_conf("THREAD_NAME", True)
     zephyr_add_prj_conf("THREAD_MONITOR", True)
+    # the event and fatal hooks read k_thread::stack_info either way
+    zephyr_add_prj_conf("THREAD_STACK_INFO", True)
     if config[CONF_STACK_INFO]:
         cg.add_define("NRF_RESCUE_STACK_INFO")
-        zephyr_add_prj_conf("THREAD_STACK_INFO", True)
         zephyr_add_prj_conf("INIT_STACKS", True)
+    if config[CONF_KEEP_RECORD]:
+        cg.add_define("NRF_RESCUE_KEEP_RECORD")
     if config[CONF_ASSERT]:
         zephyr_add_prj_conf("ASSERT", True)
     if config[CONF_LOG_TAIL]:

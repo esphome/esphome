@@ -1,7 +1,7 @@
 # nrf_rescue: no-touch recovery for risky nRF52 flashes
 
 Test-only ESPHome external component for nRF52840 boards with the Adafruit UF2 bootloader (ItsyBitsy,
-bootloader 0.9.0 with S140 6.1.1 when tested). Add it to a test build that might lose its USB port. Whatever goes
+bootloader 0.9.0 with S140 6.1.1 when tested; the build fails on any other chip or bootloader). Add it to a test build that might lose its USB port. Whatever goes
 wrong, the board ends up in the bootloader's serial DFU mode (`239a:0051`, same USB serial number as the app),
 where `tools/flash.sh` can flash it again without a person. Never ship it in a restored build.
 
@@ -37,7 +37,8 @@ nrf_rescue:
   deadline: 120s       # 0s: off
   max_boots: 5         # 0: off
   flash_page: 0xF1000
-  stack_info: true     # CONFIG_THREAD_STACK_INFO + CONFIG_INIT_STACKS
+  stack_info: true     # CONFIG_INIT_STACKS and the 8 Hz stack high-water sampling
+  keep_record: false   # true (the reader): the deadline enters the bootloader without saving a record
   assert: false        # CONFIG_ASSERT
   log_tail: true       # registers a log callback (USE_LOG_LISTENERS)
   report_every: 15s
@@ -59,6 +60,9 @@ to the scheduler, 5 debug scheduler timer log, 6 log from another thread, 7 emer
    `cp /Volumes/ITSY840BOOT/CURRENT.UF2 backup.uf2` (reading the volume works even where writing it is blocked),
    `tools/uf2tohex.py backup.uf2 app.hex` (0x26000 up to the last non-FF byte) and
    `python -m nordicsemi.__main__ dfu genpkg --dev-type 0x0052 --sd-req 0x00B6 --application app.hex app.zip`.
+   The backup addresses, `--sd-req` and the bundled reader are for S140 v6. A board with S140 v7 (XIAO) has its app
+   at 0x27000 (`uf2tohex.py backup.uf2 app.hex 0x27000`) and needs its own `--sd-req`, and the reader's `board` and
+   `bootloader` changed to match.
 2. Prove the rescue on the reader at least twice: `tools/flash.sh <reader firmware.zip>`, then
    `tools/cap.py 100 out.txt --until-boot` must end in `mode boot` at about 60 s, and the next flash must work.
    Prove the fault and hang paths once with `self_test: fault` and `self_test: hang` (watchdog, about 40 s).

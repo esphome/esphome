@@ -1,5 +1,6 @@
 """cap.py SECONDS OUT [--noopen-until S] [--until-boot]: capture the board's app port (found by NRF_SER), reopening
-as needed, and log mode changes (app, boot, absent) with timestamps."""
+as needed, and log mode changes (app, boot, absent) with timestamps. --until-boot stops at the first return to the
+bootloader after the board left it, and exits 1 when SECONDS pass without one."""
 
 import pathlib
 import re
@@ -26,6 +27,7 @@ with pathlib.Path(sys.argv[2]).open("w", encoding="utf-8", buffering=1) as out:
         out.write(f"[{time.strftime('%H:%M:%S')} +{time.time() - t0:6.1f}] {s}\n")
 
     last_mode = None
+    left_boot = reached_boot = False
     s = None
     buf = b""
     while time.time() - t0 < secs:
@@ -33,7 +35,9 @@ with pathlib.Path(sys.argv[2]).open("w", encoding="utf-8", buffering=1) as out:
         if mode != last_mode:
             log(f"[cap] mode {mode} {dev}")
             last_mode = mode
-            if mode == "boot" and until_boot:
+            left_boot |= mode != "boot"
+            if mode == "boot" and until_boot and left_boot:
+                reached_boot = True
                 break
         if mode != "app" or time.time() - t0 < noopen:
             if s:
@@ -62,3 +66,6 @@ with pathlib.Path(sys.argv[2]).open("w", encoding="utf-8", buffering=1) as out:
     if s:
         s.close()
     log("[cap] end")
+if until_boot and not reached_boot:
+    print(f"cap.py: no return to the bootloader within {secs:.0f} s", file=sys.stderr)
+    sys.exit(1)
