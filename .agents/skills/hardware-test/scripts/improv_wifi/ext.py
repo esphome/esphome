@@ -7,7 +7,7 @@ import sys
 
 raw = pathlib.Path(sys.argv[1]).open("rb").read().decode("utf-8", "replace")  # noqa: SIM115
 raw = re.sub(r"\x1b\[[0-9;]*m", "", raw)
-raw = re.sub(r"(Password: |password=)'?[^ ,\n']*'?", r"\1<pw>", raw)
+raw = re.sub(r"(Password: |password=).*", r"\1<pw>", raw)  # the password ends the line
 raw = re.sub(r"\[V\]\[improv_serial:\d+\]: Byte: 0x..\n", "", raw)
 pat = re.compile(sys.argv[4]) if len(sys.argv) > 4 else None
 on = False

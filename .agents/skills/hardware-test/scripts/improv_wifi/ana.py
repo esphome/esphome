@@ -1,5 +1,6 @@
 """ana.py NAME: per step from out/NAME.raw.ts: whether the first attempt failed at once (ended in under 0.5 s with
-no Disconnected reason), the CONNSTATE 0 delay after the first 'Connecting to', and the Improv outcome.
+no Disconnected reason), the CONNSTATE 0 delay after the first 'Connecting to', and the Improv outcome (timed at the
+reply marker).
 ana.py NAME --replace: for steps with a replace, the replacing attempt instead (instant failure, Auth Leave,
 expected-leave lines, extra attempts until the outcome)."""
 
@@ -11,7 +12,11 @@ from logts import read_ts
 n = sys.argv[1]
 replace_mode = "--replace" in sys.argv[2:]
 lines = read_ts(str(pathlib.Path(__file__).resolve().parent / "out" / f"{n}.raw.ts"))
-NEXT = ("Retry phase", "Connected", "Connecting to")
+NEXT = ("Retry phase", "Connected", "Connecting to '")
+
+
+def attempt(s: str) -> bool:
+    return "Connecting to '" in s  # not "Connecting to network failed"
 
 
 def instant_fail(ev: list[tuple[float, str]], i0: int, disc_ends: bool) -> bool:
@@ -34,6 +39,9 @@ for t, s in lines:
             cur = [lbl, []]
             steps.append(cur)
             continue
+        if kind == "reply" and cur is not None:
+            cur[1].append((t, "REPLY " + words[-1]))
+            continue
         if kind in ("send", "end") and cur is not None:
             if kind == "end":
                 cur[1].append((t, "END " + words[-1]))
@@ -52,7 +60,7 @@ if replace_mode:
         "exp_ap": 0,
     }
     for _, ev in steps:
-        c = [i for i, (_, s) in enumerate(ev) if "Connecting to" in s]
+        c = [i for i, (_, s) in enumerate(ev) if attempt(s)]
         if not c:
             continue
         cnt["steps"] += 1
@@ -66,13 +74,13 @@ if replace_mode:
 
 total = instant = 0
 for lbl, ev in steps:
-    i0 = next((i for i, (_, s) in enumerate(ev) if "Connecting to" in s), None)
+    i0 = next((i for i, (_, s) in enumerate(ev) if attempt(s)), None)
     if i0 is None:
         continue
     c0 = ev[i0][0]
     inst = instant_fail(ev, i0, disc_ends=False)
     cs0 = next((t for t, s in ev[i0:] if "CONNSTATE 0" in s), None)
-    end = next(((t, s) for t, s in ev if s.startswith("END")), None)
+    end = next(((t, s) for t, s in ev if s.startswith("REPLY")), None)
     total += 1
     instant += inst
     print(

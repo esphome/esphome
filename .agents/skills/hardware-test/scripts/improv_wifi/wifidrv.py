@@ -102,6 +102,8 @@ class Drv:
             t0 = time.time() - self.d.t0
             self.send(WIFI_SETTINGS, payload(rssid, rpw))
         res, te = self.outcome(start, timeout)
+        # ana.py times the outcome from this marker, not from the end marker
+        self.mark(f"STEP {label} reply {res}")
         dt = None if te is None else te - t0
         ret = None
         if connected and res == "error":
