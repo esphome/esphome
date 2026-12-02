@@ -18,7 +18,7 @@ of `PulseCounterSensor` and `HLW8012Component`.
   interrupt type bits.
 - `symcheck-hw.yaml`, `symcheck-basic.yaml`, `symcheck-hlw.yaml`: compile only, to check which backend gets linked:
   `nm -C` on the ELF (`.esphome/build/<name>/build/firmware.elf` for an ESP-IDF build) for the Basic/Hw storage
-  vtables, `pcnt_new_unit` and `get_storage`.
+  vtables, `pcnt_new_unit` and `make_storage_`.
 - `run.sh NAME` (env `TREE`, `PORT`, `YAML` to build another file as NAME) compiles, uploads, captures 300 s from a
   reset and writes `NAME-events.txt`; exits 1 on a crash line or no `DONE`.
 
