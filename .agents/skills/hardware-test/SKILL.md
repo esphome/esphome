@@ -160,7 +160,8 @@ ESP-IDF OTA image: `.esphome/build/<name>/build/firmware.ota.bin`. LibreTiny OTA
 Per-topic scripts, each described in the matching `reference/recipes/<component>.md`:
 
 - `ac_dimmer/` (ESP8266 zero cross and gate timing loop harness with noise injection, per window and per phase
-  summaries, runner with a web_server load)
+  summaries, runner with a web_server load; `v2/` timer-driven generator with jitter, drops, noise and served-late
+  edges on the ESP8266 and the ESP32-C3, scripted programs and summaries)
 - `api/` (raw plaintext native API client for user defined actions, store_yaml recovery client over Noise or plaintext,
   `overflow/` API overflow buffer counters with a sensor config generator)
 - `api_client_synced/` (on_client_synced config generator, API client and reboot timing drivers, late fire, shutdown and

@@ -2,6 +2,10 @@
 .esphome/
 __pycache__/
 ac_dimmer/*.txt
+ac_dimmer/v2/*.log
+ac_dimmer/v2/*.txt
+ac_dimmer/v2/acdm32.hpp
+ac_dimmer/v2/run-*.yaml
 api/overflow/putbe-sensors.yaml
 api_client_synced/*.txt
 api_client_synced/client-synced-*.yaml

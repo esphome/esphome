@@ -1,0 +1,14 @@
+# MQTT load for program 4 and the control: a publish every 100 ms to a broker of your own (never a shared one).
+mqtt:
+  broker: !secret mqtt_broker
+  port: 1883
+  discovery: false
+  reboot_timeout: 0s
+  topic_prefix: ${name}
+
+interval:
+  - interval: 100ms
+    then:
+      - mqtt.publish:
+          topic: ${name}/load
+          payload: "x"
