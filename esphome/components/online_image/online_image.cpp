@@ -50,7 +50,7 @@ void OnlineImage::update() {
   if (this->is_decoding() || this->requesting_) {
     // A new URL is fetched once the image on its way is done, so the image shown ends up the one asked for last.
     // Dropping that image instead would show nothing at all while the URL changes faster than one fetch takes.
-    this->update_pending_ = this->url_ != this->request_url_;
+    this->update_pending_ = this->url_changed_;
     if (this->update_pending_) {
       ESP_LOGD(TAG, "URL changed during an update; fetching it next");
     } else {
@@ -107,7 +107,7 @@ void OnlineImage::update() {
     this->download_error_callback_.call();
     return;
   }
-  this->request_url_ = this->url_;
+  this->url_changed_ = false;
   this->requesting_ = true;
   this->enable_loop();
   // A platform without a non-blocking client already has the response: handle it now, as before.
@@ -457,7 +457,7 @@ void OnlineImage::finish_download_() {
 
   // Only cache an image the decoder confirmed as complete; otherwise a cut-off image would be kept by 304 responses.
   // Nor one whose URL changed while it was on its way: the new URL's request must not get a 304 for this image.
-  if (decoder_finished && this->request_url_ == this->url_) {
+  if (decoder_finished && !this->url_changed_) {
     this->etag_ = this->downloader_->get_response_header(ETAG_HEADER_NAME);
     this->last_modified_ = this->downloader_->get_response_header(LAST_MODIFIED_HEADER_NAME);
   } else {
