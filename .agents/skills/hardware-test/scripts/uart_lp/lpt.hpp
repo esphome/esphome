@@ -234,15 +234,21 @@ inline void raw_thr(IDFUARTComponent *u, uint32_t thr, size_t len, int reps) {
 inline void lambda_thr(IDFUARTComponent *u, size_t v, size_t len, int reps, const char *label) {
   if (u->is_failed())
     return;
+  // the component caps the threshold 6 bytes below the FIFO; start from another value so an ignored set fails
+  const size_t fifo = is_lp(u) ? SOC_LP_UART_FIFO_LEN : SOC_UART_FIFO_LEN;
+  const size_t want = std::min(v, fifo - 6);
+  u->set_rx_full_threshold(want == 1 ? 2 : 1);
   u->set_rx_full_threshold(v);
   Tot t;
   for (int r = 0; r < reps; r++)
     frame(u, u->get_baud_rate(), len, static_cast<uint8_t>(r + 3), t);
+  const bool thr_ok = u->get_rx_full_threshold() == want && hw_thr(u) == want;
   ESP_LOGI(TAG,
            "LTHR %s uart%d baud=%" PRIu32 " set_rx_full_threshold(%u) member=%u thr_reg=%" PRIu32
-           " len=%u frames=%" PRIu32 " ok=%" PRIu32 " lost=%" PRIu32 " bad=%" PRIu32 " %s",
+           " len=%u frames=%" PRIu32 " ok=%" PRIu32 " lost=%" PRIu32 " bad=%" PRIu32 " want=%u %s",
            label, (int) num(u), u->get_baud_rate(), (unsigned) v, (unsigned) u->get_rx_full_threshold(), hw_thr(u),
-           (unsigned) len, t.frames, t.ok, t.lost, t.bad, t.ok == t.frames ? "PASS" : "FAIL");
+           (unsigned) len, t.frames, t.ok, t.lost, t.bad, (unsigned) want,
+           t.ok == t.frames && thr_ok ? "PASS" : "FAIL");
 }
 
 static int STEP = 0;
