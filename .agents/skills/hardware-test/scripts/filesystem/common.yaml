@@ -1,6 +1,6 @@
 # Shared harness for the filesystem bench test. Per-board files set name, the platform and fake_size.
-# Phase 0 runs the suites, writes /shut.txt without a sync and calls App.safe_reboot(); phase 1 prints what
-# on_powerdown saw on the media. The phase survives the reboot in a restore_value global.
+# Phase 0 runs the suites, writes /shut.txt without a sync and calls App.safe_reboot(); on_powerdown logs the
+# shutdown verdict (SUMMARY shutdown) just before the reboot. The phase survives in a restore_value global.
 esphome:
   name: ${name}
   includes:
@@ -25,12 +25,12 @@ esphome:
               fstest::cycles(id(ffake), id(dfake), "fake", 300);
               fstest::mount_fail(id(ffake), id(dfake), "fake");
               fstest::heap(id(ffake), "fake", 1000);
-              fstest::summary("phase0");
               fstest::prep_shutdown(id(ffake), "fake", id(ffake), id(dfake));
+              fstest::summary("phase0");
               id(phase) = 1;
               ESP_LOGI("fstest", "REBOOT via App.safe_reboot()");
             } else if (id(phase) == 1) {
-              fstest::summary("phase1");
+              ESP_LOGI("fstest", "phase 1: no SUMMARY shutdown line before this boot means on_powerdown never ran");
               id(phase) = 2;
             } else {
               ESP_LOGI("fstest", "ALL DONE (phase %d)", id(phase));

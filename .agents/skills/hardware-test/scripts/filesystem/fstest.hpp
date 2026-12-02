@@ -12,10 +12,20 @@
 #ifdef USE_ESP8266
 #include <Esp.h>
 static volatile uint32_t g_fst_allocs = 0;
-extern "C" void *__real_malloc(size_t n);
-extern "C" void *IRAM_ATTR __wrap_malloc(size_t n) {  // in flash it crash-loops
+extern "C" void *__real_malloc(size_t n);             // NOLINT
+extern "C" void *__real_calloc(size_t n, size_t s);   // NOLINT
+extern "C" void *__real_realloc(void *p, size_t n);   // NOLINT
+extern "C" void *IRAM_ATTR __wrap_malloc(size_t n) {  // NOLINT; in flash it crash-loops
   g_fst_allocs = g_fst_allocs + 1;
   return __real_malloc(n);
+}
+extern "C" void *IRAM_ATTR __wrap_calloc(size_t n, size_t s) {  // NOLINT
+  g_fst_allocs = g_fst_allocs + 1;
+  return __real_calloc(n, s);
+}
+extern "C" void *IRAM_ATTR __wrap_realloc(void *p, size_t n) {  // NOLINT
+  g_fst_allocs = g_fst_allocs + 1;
+  return __real_realloc(p, n);
 }
 static uint32_t fst_allocs() { return g_fst_allocs; }
 static uint32_t fst_free() { return ESP.getFreeHeap(); }
@@ -246,7 +256,7 @@ void media(FakeFs *fs, SwapDisk *disk, const char *t) {
 // old handle would look valid again.
 void wrap(Filesystem *fs, SwapDisk *disk, const char *t) {
   File f = fs->open("/w.txt", OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE);
-  f.sync();
+  FSCHECK(f.is_open() && f.sync() == FsError::FS_ERROR_NONE, "%s wrap setup", t);
   const uint16_t g0 = disk->get_media_generation();
   for (int i = 0; i < 128; i++) {
     disk->eject();
@@ -258,6 +268,7 @@ void wrap(Filesystem *fs, SwapDisk *disk, const char *t) {
   ESP_LOGI(TAG, "== wrap %s gen %u -> %u (delta %u) old handle is_open=%d write=%d (%s)", t, (unsigned) g0,
            (unsigned) g1, (unsigned) (uint16_t) (g1 - g0), open, (int) w, en32(w));
   FSCHECK(!open && w == static_cast<int32_t>(FsError::FS_ERROR_CLOSED), "%s handle survived 128 media changes", t);
+  FSCHECK(static_cast<uint16_t>(g1 - g0) == 256, "%s generation moved by %u, not 256", t, (unsigned) (g1 - g0));
   File h = fs->open("/w.txt", OPEN_READ);
   FSCHECK(h.is_open(), "%s remount after wrap: %s", t, en(fs->last_error()));
 }
@@ -386,6 +397,7 @@ void prep_shutdown(Filesystem *fs, const char *t, FakeFs *fake, SwapDisk *disk) 
   g_keep = fs->open("/shut.txt", OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE);
   fill(9, 300);
   int32_t w = g_keep.write(g_buf, 300);
+  FSCHECK(g_keep.is_open() && w == 300, "%s shutdown setup: open %d write %d", t, g_keep.is_open(), (int) w);
   if (fake != nullptr) {
     g_shut_fake = fake;
     disk->powerdown_cb = powerdown_check;

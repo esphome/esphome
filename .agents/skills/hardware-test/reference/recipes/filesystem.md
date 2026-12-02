@@ -18,7 +18,8 @@ inserted, and a small filesystem that keeps everything on that device. Copy the 
   valid again), 300 remount cycles, a failed mount that is not retried until `mount()`, and 1000 open/close cycles
   with an allocation counter and one `malloc` as the positive control. It then writes `/shut.txt` without a sync and
   calls `App.safe_reboot()`; the `POWERDOWN` line gives the size on the media (300 means the file was closed on the way
-  down). `SUMMARY phaseN pass=.. fail=..` lines carry the result.
+  down). `SUMMARY phase0` and `SUMMARY shutdown` (logged from `on_powerdown`) carry the result; no `SUMMARY shutdown`
+  line before the reboot means the shutdown check never ran.
 - `fs32.yaml`, `fs66.yaml`, `fshost.yaml`: ESP32 (IDF), ESP8266 and host.
 
 Notes:
@@ -30,9 +31,10 @@ Notes:
   runs; a `global_preferences->sync()` right after the assignment would save nothing.
 - ESP8266: `strcmp` on a `fs_error_to_string()` result or a log tag crashes (LoadStoreError in the ROM `strcmp`), as
   both live in flash; compare with `strcmp_P(ram, flash)`.
-- Allocation counting: `-Wl,--wrap=malloc` on the ESP8266, `CONFIG_HEAP_USE_HOOKS` with `esp_heap_trace_alloc_hook`
-  filtered to the loop task on the ESP32. On the RP2040 `mallinfo().uordblks` works, and the `on_powerdown` line never
-  reaches the USB CDC log, so keep it in `__uninitialized_ram` and print it on the next boot.
+- Allocation counting: `-Wl,--wrap=` of malloc, calloc and realloc on the ESP8266, `CONFIG_HEAP_USE_HOOKS` with
+  `esp_heap_trace_alloc_hook` filtered to the loop task on the ESP32. On the RP2040 `mallinfo().uordblks` works, and
+  the `on_powerdown` line never reaches the USB CDC log, so keep it in `__uninitialized_ram` and print it on the next
+  boot.
 - Negative control for the 16-bit generation: change it in `block_device.h` back to `uint8_t` in a throwaway tree and
   run `fshost.yaml`: the old handle is still open after the 128 cycles and its write lands on the new media.
 - Config errors (bad paths, too many handles requested) need `esphome config`, and `esphome compile --only-generate`

@@ -62,10 +62,10 @@ class FakeFs : public filesystem::Filesystem {
   FsError flush_() {
     if (!this->dirty_)
       return FsError::FS_ERROR_NONE;
+    if (this->device_->program(0, 0, &this->hdr_, sizeof(this->hdr_)) != storage::StorageError::STORAGE_ERROR_NONE)
+      return FsError::FS_ERROR_IO;
     this->dirty_ = false;
-    return this->device_->program(0, 0, &this->hdr_, sizeof(this->hdr_)) == storage::StorageError::STORAGE_ERROR_NONE
-               ? FsError::FS_ERROR_NONE
-               : FsError::FS_ERROR_IO;
+    return FsError::FS_ERROR_NONE;
   }
   uint32_t data_addr_(int entry, uint32_t pos, uint32_t *block, uint32_t *off) const {
     const uint32_t bs = this->device_->get_geometry().block_size;

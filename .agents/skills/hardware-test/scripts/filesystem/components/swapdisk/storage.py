@@ -13,8 +13,10 @@ CONF_NOINIT = "noinit"
 def _validate(config: ConfigType) -> ConfigType:
     if config[CONF_NOINIT] and not CORE.is_esp32:
         raise cv.Invalid("noinit is ESP32 only")
-    if config[CONF_SIZE] % 512:
-        raise cv.Invalid("size must be a multiple of 512")
+    if config[CONF_SIZE] % 512 or config[CONF_SIZE] < 9 * 512:
+        raise cv.Invalid(
+            "size must be a multiple of 512, at least 4608 (fakefs needs 9 blocks)"
+        )
     return config
 
 
