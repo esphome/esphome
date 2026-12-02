@@ -12,7 +12,7 @@ import sys
 
 case = None
 cases = []
-done = False
+done = None
 soak = None
 warn = collections.defaultdict(collections.Counter)
 rows = []
@@ -24,7 +24,8 @@ for line in (
         case = m.group(1)
         cases.append(case)
         continue
-    done = done or "LP ALLDONE" in line
+    if m := re.search(r"LP ALLDONE cases=(\d+)", line):
+        done = int(m.group(1))
     if (
         "[sx127x" in line
         or "[sxair" in line
@@ -52,8 +53,10 @@ if dup := sorted(n for n, k in collections.Counter(cases).items() if k > 1):
     fail.append(f"cases started twice (reboot?): {' '.join(dup)}")
 if missing := sorted(set(cases) - {n for n, _ in rows}):
     fail.append(f"cases without LP RESULT: {' '.join(missing)}")
-if not done:
+if done is None:
     fail.append("no LP ALLDONE")
+elif len(rows) != done:
+    fail.append(f"{len(rows)} LP RESULT rows, firmware ran {done} cases")
 logged = " ".join(m for w in warn.values() for m in w)
 fail.extend(
     f"{t} logged"

@@ -285,7 +285,7 @@ struct Sx127x : Radio, AirChip {
   uint32_t overruns{0}, overrun_bytes{0};
   uint8_t sdata[1200];
   uint16_t slen{0}, spos{0}, scut{0};
-  bool streaming{false}, ssynced{false}, noise_after{false};
+  bool streaming{false}, ssynced{false}, sheard{false}, noise_after{false};
   uint32_t st0_us{0}, spre_us{0}, sbr{0}, snoise_bytes{0};
   uint32_t streams{0}, streams_heard{0}, stream_bytes{0}, stream_lost_sync{0}, stream_bad_cfg{0};
   uint8_t fifo_max{0};
@@ -363,7 +363,7 @@ struct Sx127x : Radio, AirChip {
     spre_us = (uint32_t) ((uint64_t) pre * 8 * 1000000 / sbr);
     st0_us = now_us();
     streaming = true;
-    ssynced = false;
+    ssynced = sheard = false;
     snoise_bytes = 0;
     streams++;
   }
@@ -373,7 +373,7 @@ struct Sx127x : Radio, AirChip {
     const int32_t el = (int32_t) (t - st0_us - spre_us);
     if (el < 0)
       return;
-    if (spos == 0 && !ssynced) {
+    if (spos == 0 && !sheard) {
       if (!listening() || is_lora_mode()) {
         streaming = false;  // nobody heard the sync word
         return;
@@ -384,13 +384,14 @@ struct Sx127x : Radio, AirChip {
         stream_bad_cfg++;
         return;
       }
-      ssynced = true;
+      ssynced = sheard = true;
       signal = true;
       streams_heard++;
     }
     if (ssynced && !listening()) {
       ssynced = false;
       stream_lost_sync++;
+      refresh_signal_locked();
     }
     const uint32_t due = (uint32_t) ((uint64_t) el * sbr / 8000000);
     bool changed = false;
@@ -529,6 +530,7 @@ struct Sx127x : Radio, AirChip {
       if (ssynced) {
         ssynced = false;
         stream_lost_sync++;
+        refresh_signal_locked();
       }
     }
     if (prev == 3 && nm != 3) {

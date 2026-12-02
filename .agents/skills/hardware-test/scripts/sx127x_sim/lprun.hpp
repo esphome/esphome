@@ -302,7 +302,7 @@ inline void tick() {
                    RN[i], (unsigned) M[i].streams, (unsigned) M[i].streams_heard, (unsigned) M[i].stream_bad_cfg,
                    (unsigned) M[i].stream_bytes, (unsigned) M[i].overruns, (unsigned) M[i].stream_lost_sync,
                    (unsigned) M[i].fifo_under, (unsigned) M[i].fifo_max);
-      ESP_LOGI(TAG, "LP ALLDONE");
+      ESP_LOGI(TAG, "LP ALLDONE cases=%u", (unsigned) NCASES);
       done = true;
       return;
     }
