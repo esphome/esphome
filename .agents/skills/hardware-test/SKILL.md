@@ -348,6 +348,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   arduino-pico alt 0 patch)
 - `rp2_web_ble/` (RP2040/RP2350 web_server, API and BLE proxy A/B: role configs, soak, SSE stall and churn runners,
   churn and never completed connect heap flows, pcap summary, GATT hold, fallback AP flow)
+- `rpasynctcp/` (RPAsyncTCP web server abuse: RST closes, pcb pool flood, abort inside the recv callback alone and
+  with concurrent clients, `/events` soak with RST bursts)
 - `rs485_frame/` (simulated DLE/STX/ETX bus device, frame and gate cases, runner)
 - `rtsp_server/` (protocol client, raw rate reader, measurement set, API image grab)
 - `rtttl_edge_tap/` (note onset and release tap)
