@@ -1,6 +1,6 @@
 #!/bin/bash
 # run.sh NAME CASE[:REPEAT]...: build NAME.yaml from TREE, upload it to the BOX on PORT, capture its serial log and run
-# fakeha.py cases against it. Writes cap-NAME$CAPSUF.txt and drv-NAME$CAPSUF-CASE.txt next to this script.
+# fakeha.py cases against it; exits 1 when a case's driver fails. Writes cap-NAME$CAPSUF.txt and drv-NAME$CAPSUF-CASE.txt next to this script.
 # env: TREE (checkout), PORT (serial port), API_KEY (the build's api_key_va), PY (default $TREE/venv/bin/python),
 #      NOFLASH=1 skips the upload, CAPSUF (capture file suffix), TTS_HOST (address the BOX reaches this computer on),
 #      RESTART_DELAY, RUN_END_DELAY, CHAIN_SCRIPT (passed to fakeha.py)
@@ -8,6 +8,7 @@ D=$(cd "$(dirname "$0")" && pwd); N=${1:?name}; shift; S=$D/..
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; P=${PORT:?set PORT}; : "${API_KEY:?set API_KEY}"
 cd "$D" || exit 1
 if [ -z "$NOFLASH" ]; then
+  TREE=$T PY=$PY "$S/pio_build.sh" compile "$N" "$D/$N.yaml" || exit 1
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 1
 fi
 [ -f www/tone.flac ] || { mkdir -p www && ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=1.5 \
@@ -22,11 +23,14 @@ pgrep -f "[t]tssrv.py 8766" > /dev/null || { ("$PY" ttssrv.py 8766 www srv.log >
 echo "$N at $IP, tts base http://$MYIP:8766"
 sleep 5
 export API_KEY RESTART_DELAY=${RESTART_DELAY:-1.0}
+RC=0
 for c in "$@"; do
   name=${c%%:*}; rep=${c#*:}; [ "$rep" = "$c" ] && rep=1
   echo "--- $N $name x$rep"
-  timeout 600 "$PY" fakeha.py "$IP" "http://$MYIP:8766" "$name" "$rep" > "drv-$N$CAPSUF-$name.txt" 2>&1
+  timeout 600 "$PY" fakeha.py "$IP" "http://$MYIP:8766" "$name" "$rep" > "drv-$N$CAPSUF-$name.txt" 2>&1 ||
+    { echo "driver failed for $name (exit $?), see $D/drv-$N$CAPSUF-$name.txt"; RC=1; }
   grep -E "DONE|chain:|cut:|gaps|no stop|still up" "drv-$N$CAPSUF-$name.txt"
   sleep 3
 done
 sleep 2
+exit $RC
