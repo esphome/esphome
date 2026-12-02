@@ -1,8 +1,8 @@
 """analyze.py RUN.jsonl [BASE.jsonl]: decode every looped-back frame, check TX frames against fujitsu_ref and RX
 entity states against the reference decode; with BASE, compare the ARRAH2E TX frames and A RX states step by step.
--v also prints cross-model RX mismatches. Exits 1 on a TX, inject or same-model RX mismatch, when a step timed out
-waiting for A RX or an advertised receiver reported no state, or when drive.py did not finish its plan. Cross-model
-RX and the base comparison are informational."""
+-v also prints cross-model RX mismatches. Exits 1 on a TX, inject or same-model RX mismatch, when a step of either
+run timed out waiting for A RX or an advertised receiver reported no state, or when drive.py did not finish its plan
+or ran no steps. Cross-model RX and the base differences are informational."""
 
 import json
 import pathlib
@@ -74,7 +74,7 @@ def load(path, ser=None):
             logs.append(d["msg"])
         elif d["type"] == "done":
             done = d["n"]
-    if done != len(steps):
+    if not steps or done != len(steps):
         print(
             f"INCOMPLETE {path}: {len(steps)} steps recorded, plan {done} (drive.py interrupted?)"
         )
@@ -87,8 +87,8 @@ def load(path, ser=None):
     for s in steps:
         s["rxb"] = []
     if ser:
-        # serial capture stamps whole host seconds; steps are 3 s apart, so a frame goes to the last step started
-        # at or before its second
+        # serial capture stamps whole host seconds; steps are over STEP_S (1.2 s) apart and the frame comes early in
+        # its step, so a frame goes to the last step started at or before its second
         starts = unwrap(
             time.strftime("%H:%M:%S", time.localtime(int(s["ts"]))) for s in steps
         )
@@ -112,13 +112,15 @@ def expect_rx(b, model):
         return None
     # the receiver decodes by the frame's own protocol byte, not the entity's model
     d = decode(b, "arrew4e" if b[7] == 0x31 else "arrah2e")
+    if not d["valid"]:
+        return None  # a bad checksum is dropped by the receiver
     t = d["temp"]
     if d["fahrenheit"] and b[7] == 0x31:
         t = round((t - 32) * 5 / 9 * 2) / 2  # the entity is Celsius in 0.5 steps
     return {
-        "mode": MODE[d["mode"]],
+        "mode": MODE.get(d["mode"], "?"),
         "t": t,
-        "fan": FAN[d["fan"]],
+        "fan": FAN.get(d["fan"], "?"),
         "swing": SWING[d["swing"]],
     }
 
@@ -253,7 +255,7 @@ def main():
             else "",
         )
     if len(args) > 1:
-        base, _ = load(args[1], ser(args[1]))
+        base, base_info = load(args[1], ser(args[1]))
         a = [s for s in steps if s["kind"] == "inject" or s["ent"] == "A TX"]
         assert len(a) == len(base), (len(a), len(base))
         same_tx = same_rx = ntx = nrx = 0
@@ -270,6 +272,15 @@ def main():
                         [hx(f) for f in x["rxb"]],
                         [hx(f) for f in y["rxb"]],
                     )
+            # a timed-out step holds an earlier step's state; this run's are already counted as invalid
+            if y.get("timeout") or (
+                "A RX" in base_info and "A RX" not in (y["states"] or {})
+            ):
+                invalid += 1
+                print("BASE RX TIMEOUT or NO STATE", y["tag"])
+                continue
+            if x.get("timeout"):
+                continue
             nrx += 1
             sx, sy = (x["states"] or {}).get("A RX"), (y["states"] or {}).get("A RX")
             same_rx += sx == sy
