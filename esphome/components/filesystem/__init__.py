@@ -49,6 +49,7 @@ class _Pools:
 class FilesystemData:
     pools: dict[str, _Pools] = field(default_factory=dict)
     requests: dict[str, list[int]] = field(default_factory=dict)
+    devices: dict[str, str] = field(default_factory=dict)
     job_added: bool = False
 
 
@@ -116,12 +117,18 @@ async def new_filesystem(config: ConfigType, *args: SafeExpType) -> MockObj:
 
     The platform registers it with cg.register_component(), which names the component after the module that calls it.
     """
+    data = _get_data()
+    fs_id = str(config[CONF_ID])
+    device_id = str(config[CONF_STORAGE_ID])
+    if (other := data.devices.setdefault(device_id, fs_id)) != fs_id:
+        raise EsphomeError(
+            f"Filesystems '{other}' and '{fs_id}' both use storage device '{device_id}'"
+        )
     device = await cg.get_variable(config[CONF_STORAGE_ID])
     var = cg.new_Pvariable(config[CONF_ID], device, *args)
     if config[CONF_FORMAT_IF_MOUNT_FAILED]:
         cg.add(var.set_format_if_mount_failed(True))
-    data = _get_data()
-    data.pools[str(config[CONF_ID])] = _Pools(
+    data.pools[fs_id] = _Pools(
         var, config[CONF_MAX_OPEN_FILES], config[CONF_MAX_OPEN_DIRS]
     )
     if not data.job_added:

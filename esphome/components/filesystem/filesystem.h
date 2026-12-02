@@ -27,7 +27,7 @@ enum class FsError : int8_t {
   FS_ERROR_READ_ONLY = -11,
   FS_ERROR_DENIED = -12,
   FS_ERROR_CLOSED = -13,  // The handle is not open, or the media it was opened on is gone
-  FS_ERROR_BUSY = -14,    // Called from a log callback while the filesystem mounts or formats, or after shutdown
+  FS_ERROR_BUSY = -14,    // Called during another call on the same filesystem (from a log callback), or after shutdown
 };
 
 const LogString *fs_error_to_string(FsError error);
@@ -135,7 +135,8 @@ class Dir {
  * media changes. Handles opened on earlier media fail with FS_ERROR_CLOSED as soon as the media changes. A mount
  * that fails is not tried again on the same media until mount() or format() is called. File and directory handles come
  * from fixed pools sized at build time; open() fails with FS_ERROR_TOO_MANY_OPEN when the pool is empty.
- * Calls before setup(), or after setup() failed, return FS_ERROR_INVALID.
+ * Calls before setup(), or after setup() failed, return FS_ERROR_INVALID. A call made during another call on the
+ * filesystem, from a log callback, returns FS_ERROR_BUSY, as do calls after on_shutdown().
  *
  * Paths are absolute, with '/' between names. Calls block until done: on an SD card one can take hundreds of
  * milliseconds, and format() or space() several seconds on a large card.
@@ -208,8 +209,33 @@ class Filesystem : public Component {
   virtual FsError fs_mkdir(const char *path) = 0;
   virtual FsError fs_space(uint64_t &total, uint64_t &free) = 0;
 
-  /// Mount if needed, unmounting first when the media changed. Returns the error to report, or NONE.
-  FsError ready_();
+  /// Holds the mutex for one public call and marks the filesystem busy, so a call made inside it from a log callback
+  /// is refused.
+  class Call {
+   public:
+    explicit Call(Filesystem *fs) : fs_(fs), lock_(fs->mutex_), entered_(!fs->busy_) { fs->busy_ = true; }
+    ~Call() {
+      if (this->entered_)
+        this->fs_->busy_ = false;
+    }
+    Call(const Call &) = delete;
+    Call &operator=(const Call &) = delete;
+    /// False for a call made during another call, during setup() or after on_shutdown()
+    bool entered() const { return this->entered_; }
+
+   protected:
+    Filesystem *fs_;
+    std::scoped_lock<FsMutex> lock_;
+    bool entered_;
+  };
+
+  /// FS_ERROR_INVALID before setup() or after it failed, FS_ERROR_BUSY when the call is not entered, else NONE.
+  FsError check_call_(const Call &call) const;
+  /// FS_ERROR_CLOSED when the handle is stale, FS_ERROR_BUSY when the call is not entered, else NONE.
+  FsError check_handle_(const Call &call, uint16_t mount) const;
+  /// Check the call, then mount if needed, unmounting first when the media changed. Returns the error to report.
+  FsError ready_(const Call &call);
+  FsError unmount_();
   FsError mount_media_();
   FsError mount_failed_(FsError error, const LogString *step);
   bool media_current_() const { return this->media_generation_ == this->device_->get_media_generation(); }
@@ -235,7 +261,7 @@ class Filesystem : public Component {
   FsError mount_error_{FsError::FS_ERROR_NONE};  // Why mounting the current media failed, so it is not retried
   bool mounted_{false};
   bool format_if_mount_failed_{false};
-  bool changing_{false};  // Mounting, formatting or shut down; calls from log callbacks get FS_ERROR_BUSY
+  bool busy_{true};  // In a call, before setup() is done, or shut down; other calls then get FS_ERROR_BUSY
 };
 
 }  // namespace esphome::filesystem
