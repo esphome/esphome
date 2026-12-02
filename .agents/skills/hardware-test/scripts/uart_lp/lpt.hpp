@@ -189,16 +189,18 @@ inline void timing(IDFUARTComponent *u, const char *label, size_t n) {
   esphome::App.feed_wdt();
 }
 
-// Change the baud with load_settings() (or apply_settings_live()), as a user lambda would
-inline void rebaud(IDFUARTComponent *u, uint32_t baud, bool live, const char *label) {
+// Change the baud with load_settings() (or apply_settings_live()), as a user lambda would.
+// Returns false when the change did not take, so the caller does not test the old rate under the new label.
+inline bool rebaud(IDFUARTComponent *u, uint32_t baud, bool live, const char *label) {
   if (u->is_failed()) {
     ESP_LOGI(TAG, "REBAUD %s skipped, component failed", label);
-    return;
+    return false;
   }
+  esp_err_t e = ESP_OK;
   u->set_baud_rate(baud);
   u->set_rx_full_threshold_ms(10);
   if (live) {
-    esp_err_t e = u->apply_settings_live();
+    e = u->apply_settings_live();
     ESP_LOGI(TAG, "LIVE %s -> %" PRIu32 ": %s", label, baud, esp_err_to_name(e));
   } else {
     u->load_settings(false);
@@ -206,6 +208,10 @@ inline void rebaud(IDFUARTComponent *u, uint32_t baud, bool live, const char *la
   if (!u->is_failed())
     loopback(u);
   state(u, label);
+  if (e == ESP_OK && !u->is_failed() && u->get_baud_rate() == baud)
+    return true;
+  ESP_LOGW(TAG, "REBAUD %s FAIL: now %" PRIu32 " baud, tests skipped", label, u->get_baud_rate());
+  return false;
 }
 
 // Bypass the component's threshold cap: program a raw threshold through ESP-IDF, then send a burst
@@ -283,7 +289,8 @@ inline bool step(IDFUARTComponent *lp, IDFUARTComponent *hp) {
   if (i < NSEQ) {
     char label[24];
     snprintf(label, sizeof(label), "lp-%s%" PRIu32, SEQ[i].live ? "live" : "load", SEQ[i].baud);
-    rebaud(lp, SEQ[i].baud, SEQ[i].live, label);
+    if (!rebaud(lp, SEQ[i].baud, SEQ[i].live, label))
+      return true;
     patterns(lp, label);
     if (SEQ[i].baud <= 19200 || SEQ[i].baud >= 921600)
       timing(lp, label, SEQ[i].baud < 9000 ? 512 : 1024);
@@ -296,16 +303,18 @@ inline bool step(IDFUARTComponent *lp, IDFUARTComponent *hp) {
       timing(hp, "boot-hp", 1024);
       return true;
     case 1:
-      rebaud(hp, 921600, false, "hp-load921600");
-      patterns(hp, "hp-load921600");
+      if (rebaud(hp, 921600, false, "hp-load921600"))
+        patterns(hp, "hp-load921600");
       return true;
     case 2:
-      rebaud(hp, 9600, false, "hp-load9600");
-      patterns(hp, "hp-load9600");
-      timing(hp, "hp-load9600", 512);
+      if (rebaud(hp, 9600, false, "hp-load9600")) {
+        patterns(hp, "hp-load9600");
+        timing(hp, "hp-load9600", 512);
+      }
       return true;
     case 3:
-      rebaud(hp, 115200, false, "hp-load115200");
+      if (!rebaud(hp, 115200, false, "hp-load115200"))
+        return true;
       lambda_thr(hp, 200, 256, 5, "hp-lambda200");
       lambda_thr(hp, 120, 256, 5, "hp-lambda120");
       return true;

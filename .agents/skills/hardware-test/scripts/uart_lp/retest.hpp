@@ -17,7 +17,8 @@ inline bool retest(IDFUARTComponent *u) {
   auto s = RT[next++];
   char label[24];
   snprintf(label, sizeof(label), "rt%d-%s%" PRIu32, next, s.live ? "live" : "load", s.baud);
-  rebaud(u, s.baud, s.live, label);
+  if (!rebaud(u, s.baud, s.live, label))
+    return true;
   ESP_LOGI(TAG, "DIV %s int=%" PRIu32 " frag=%" PRIu32, label, (uint32_t) (hw(u)->clkdiv_sync.val & 0xFFF),
            (uint32_t) ((hw(u)->clkdiv_sync.val >> 20) & 0xF));
   patterns(u, label);

@@ -13,7 +13,8 @@ inline bool sweep(IDFUARTComponent *u) {
   uint32_t b = SWEEP[next++];
   char label[16];
   snprintf(label, sizeof(label), "sw%" PRIu32, b);
-  rebaud(u, b, false, label);
+  if (!rebaud(u, b, false, label))
+    return true;
   // raw register bits: the integer field is clkdiv_int on the C6 and clkdiv on the P4
   uint32_t ci = hw(u)->clkdiv_sync.val & 0xFFF;
   uint32_t cf = (hw(u)->clkdiv_sync.val >> 20) & 0xF;
