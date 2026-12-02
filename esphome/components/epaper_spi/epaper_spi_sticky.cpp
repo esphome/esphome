@@ -72,7 +72,7 @@ template<typename V1, typename V2> void EPaperSticky<V1, V2>::update() {
 template<typename V1, typename V2> void EPaperSticky<V1, V2>::fill(Color color) {
   // A clipped fill goes pixel by pixel, through this display's clipping
   if (this->get_clipping().is_set()) {
-    Display::fill(color);
+    EPaperBase::fill(color);
     return;
   }
   if (this->active_ != nullptr)
