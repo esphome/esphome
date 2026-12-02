@@ -234,7 +234,7 @@ inline void raw_thr(IDFUARTComponent *u, uint32_t thr, size_t len, int reps) {
 inline void lambda_thr(IDFUARTComponent *u, size_t v, size_t len, int reps, const char *label) {
   if (u->is_failed())
     return;
-  // the component caps the threshold 6 bytes below the FIFO; start from another value so an ignored set fails
+  // cap is RX_FIFO_HEADROOM (6) in uart_component_esp_idf.cpp; start elsewhere so an ignored set fails
   const size_t fifo = is_lp(u) ? SOC_LP_UART_FIFO_LEN : SOC_UART_FIFO_LEN;
   const size_t want = std::min(v, fifo - 6);
   u->set_rx_full_threshold(want == 1 ? 2 : 1);
