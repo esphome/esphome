@@ -1,9 +1,12 @@
+#ifdef USE_HOST
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <cstdint>
 #include <numbers>
 #include <string>
+
+#include "rtttl_with_speaker.h"
 
 #include "esphome/components/rtttl/rtttl.h"
 
@@ -151,3 +154,4 @@ TEST(RtttlParser, RejectsASongWithoutAName) {
 }
 
 }  // namespace esphome::rtttl::testing
+#endif  // USE_HOST

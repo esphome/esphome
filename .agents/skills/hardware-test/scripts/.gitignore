@@ -142,6 +142,9 @@ uart_button/uartbtn*.yaml
 uart_lp/*-cap.txt
 uart_lp/*-events.txt
 uart_parity/*.txt
+uart_sim/duco/*-drive.out
+uart_sim/duco/*-drive.txt
+uart_sim/duco/*-ser.txt
 uart_sim/pms_feed/*.log
 uart_sim/pms_feed/*.txt
 uart_sim/virtual_uart/*.log
