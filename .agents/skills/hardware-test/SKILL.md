@@ -162,7 +162,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `ac_dimmer/` (ESP8266 zero cross and gate timing loop harness with noise injection, per window and per phase
   summaries, runner with a web_server load)
 - `api/` (raw plaintext native API client for user defined actions, store_yaml recovery client over Noise or plaintext,
-  `overflow/` API overflow buffer counters with a sensor config generator)
+  `overflow/` API overflow buffer counters with a sensor config generator, `keepalive/` raw keepalive timing client,
+  staggered client set and a held library client)
 - `api_client_synced/` (on_client_synced config generator, API client and reboot timing drivers, late fire, shutdown and
   argument summaries, Home Assistant token renewal)
 - `api_outgoing/` (wake cycle and Wi-Fi drop timing readers)
