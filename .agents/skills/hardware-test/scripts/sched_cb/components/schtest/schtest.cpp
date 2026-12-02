@@ -545,9 +545,9 @@ void SchTest::rx_check_(int c) {
   if (!ok)
     this->rx_fail_[c]++;
   if (!ok || this->rx_single_) {
-    ESP_LOGI(TAG, "RX case=%c cycle=%u dtor=%u fired=%u ran=%u ok=%d free=%u blk=%u", RX_NAMES[c],
-             (unsigned) this->rx_cycle_, (unsigned) d, (unsigned) f, (unsigned) (this->case_bad_ - this->rx_cb0_), ok,
-             (unsigned) free_heap(), (unsigned) max_block());
+    ESP_LOGI(TAG, "RX case=%c cycle=%u dtor=%u fired=%u ran=%u cancelled_ran=%u ok=%d free=%u blk=%u", RX_NAMES[c],
+             (unsigned) this->rx_cycle_, (unsigned) d, (unsigned) f, (unsigned) (g_rx_ran - g_rx_ran0),
+             (unsigned) (this->case_bad_ - this->rx_cb0_), ok, (unsigned) free_heap(), (unsigned) max_block());
   }
 }
 
