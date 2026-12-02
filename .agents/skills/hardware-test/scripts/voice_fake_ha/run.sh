@@ -31,7 +31,7 @@ for c in "$@"; do
   echo "--- $N $name x$rep"
   timeout 600 "$PY" fakeha.py "$IP" "http://$MYIP:8766" "$name" "$rep" > "drv-$N$CAPSUF-$name.txt" 2>&1 ||
     { echo "driver failed for $name (exit $?), see $D/drv-$N$CAPSUF-$name.txt"; RC=1; }
-  grep -E "DONE|chain:|cut:|gaps|no stop|still up" "drv-$N$CAPSUF-$name.txt"
+  grep -E "DONE|NO START|chain:|cut:|gaps|no stop|still up" "drv-$N$CAPSUF-$name.txt"
   sleep 3
 done
 sleep 2

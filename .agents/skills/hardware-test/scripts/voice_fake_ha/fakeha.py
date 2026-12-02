@@ -19,8 +19,9 @@ CASE:
   contdisc    start_continuous, drop the connection after STT_END (mic stopped, awaiting the response), reconnect
   contdiscmic start_continuous, drop the connection 0.5 s after STT_START, reconnect
 RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap between a stop and the next start.
-Prints a wall clock timeline; device timings come from the serial capture. Exits 1 when a pipeline script raised
-(not counted in cut, where the device closes the connection under it).
+Prints a wall clock timeline; device timings come from the serial capture. Exits 1 on an unknown case, a repeat
+without a start request (except cut) or a pipeline script that raised (not counted in cut, where the device closes
+the connection under it).
 """
 
 import asyncio
@@ -241,6 +242,7 @@ async def counts():
 
 async def main():
     await connect()
+    no_start = 0
     for rep in range(REPEAT):
         C.tag = f"{CASE}{rep}"
         C.script = CASE
@@ -318,6 +320,11 @@ async def main():
             await C.cli.disconnect()
             await asyncio.sleep(2)
             await connect()
+        else:
+            sys.exit(f"unknown case {CASE}\n{__doc__}")
+        if CASE != "cut" and C.run_n == n0:
+            mark(f"NO START request in rep {rep}")
+            no_start += 1
         await counts()
         await asyncio.sleep(1)
     mark(
@@ -331,7 +338,7 @@ async def main():
     for e in failed:
         mark(f"PIPELINE TASK FAILED {e!r}")
     await C.cli.disconnect()
-    if failed and CASE != "cut":
+    if no_start or (failed and CASE != "cut"):
         sys.exit(1)
 
 
