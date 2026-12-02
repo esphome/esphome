@@ -688,17 +688,17 @@ Ports are not listed on purpose: they follow the USB hub port and change on ever
 - Heltec WiFi LoRa 32 V4: ESP32-S3, 16 MB, 2 MB PSRAM, native USB (`logger: hardware_uart: USB_SERIAL_JTAG`). SX1262
   on SPI SCK 9, MOSI 10, MISO 11, NSS 8, RST 12, BUSY 13, DIO1 14, `tcxo_voltage: 1_8V`, `rf_switch: true`; its
   version string reads "SX1261 V2D 2D02", which is normal. RF front end (the Meshtastic `heltec_v4` variant): GPIO7
-  powers the front end LDO and GPIO2 is the CSD chip enable, so drive both high for receive tests. Keep GPIO46 (the
-  CPS PA select) low on every revision: never the full PA without an antenna. Before V4.3, DIO2 drives CTX. V4.3
-  boards use a KCT8103L with CTX on GPIO5 and DIO2 driving CPS: keep GPIO5 low for receive (high selects the RX
+  powers the front end LDO and GPIO2 is the CSD chip enable, so drive both high for receive tests. Before V4.3, DIO2
+  drives CTX and GPIO46 is the CPS PA select: keep it low, never the full PA without an antenna. V4.3 boards use a
+  KCT8103L with CTX on GPIO5 and DIO2 driving CPS instead of GPIO46: keep GPIO5 low for receive (high selects the RX
   bypass and reads about 20 dB lower) and drive it high only around a send. Readings from a V4.3 board: with the
   front end off the noise floor reads -109 dBm, with it on -74 to -83 dBm (LNA gain).
 - An SX1276 in FSK with `preamble_detect` above 0 reads RegOpMode 0x04 (FS-RX) almost all the time, IrqFlags1 0x18 (no
   ModeReady or RxReady), on dev and a PR alike; with `preamble_detect: 0` (RSSI trigger) it reads 0x05 (RX), IrqFlags1
   0xD8. The driver's `set_mode_()` accepts FS-RX for an RX request.
 - Register reads from a lambda for diagnostics (`sx127x` only): build with `platformio_options: build_flags:
-  -Dprotected=public` and call `id(radio)->read_register_(reg)`. `sx126x` has no `read_register_()` and keeps its
-  internals `private`.
+  -Dprotected=public` and call `id(radio)->read_register_(reg)`. On `sx126x` this does not work: its
+  `read_register_()` is a `private` member of `SX126xCommands`, not of the component class.
 - A home bench at 915 MHz can be noisy: medians of -82 to -86 dBm (SX1276, LoRa 250 kHz) and -74 to -83 dBm (SX1262
   behind the LNA), drifting by several dB over an hour, with short bursts up to about -35 dBm. Compare noise floor
   readings between builds back to back, not against a fixed number.
