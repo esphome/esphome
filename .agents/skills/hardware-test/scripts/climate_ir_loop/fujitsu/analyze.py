@@ -96,6 +96,9 @@ def load(path, ser=None):
             time.strftime("%H:%M:%S", time.localtime(int(s["ts"]))) for s in steps
         )
         stamps = unwrap(ts for ts, _ in frames)
+        # the first frame may already be past midnight
+        if stamps and stamps[0] < starts[0] - 43200:
+            stamps = [v + 86400 for v in stamps]
         for ts, (_, f) in zip(stamps, frames, strict=True):
             idx = max((i for i, st in enumerate(starts) if st <= ts), default=None)
             if idx is not None:
