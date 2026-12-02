@@ -107,8 +107,9 @@ of the keepalive without a client library: `idle` (Hello, answers every PingRequ
 reads but never answers; prints when the device closes), `silent` (TCP only, handshake timeout) and `noisestall`
 (Noise client hello only). It decodes `HelloResponse` field 5 (`keepalive_interval`), so new wire fields show before
 aioesphomeapi has them. `runset.sh HOST PREFIX MUTE IDLE SILENT [noise]` starts one idle, one silent and three mute
-clients 2 to 7 s apart: an ESP8266 resets a connect that lands with two others in the same instant, and
-`max_connections` also counts a local Home Assistant, which connects to any new device name it discovers.
+clients 2 to 7 s apart: an ESP8266 resets a connect that lands with two others in the same instant. Long runs
+overlap all five probes, so set `api: max_connections:` to at least 5 (6 with `noise`) plus any other client; the
+ESP8266 default is 4, and a local Home Assistant connects to any new device name it discovers.
 `libhold.py HOST SECONDS` holds an aioesphomeapi client (`API_KEY` for Noise); freeze it with `kill -STOP` to make a
 real client unresponsive without firewall rules, and set `DEBUG=1` to see the library's own ping times when it runs
 from a venv with a client PR installed. To make a device vanish without unplugging it, stop its capture and run
