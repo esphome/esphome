@@ -150,9 +150,11 @@ config (no Wi-Fi; `sxpr.yaml` and `sxbase.yaml` are two-line wrappers setting `s
 on air towards that receiver only and feeds it into the 64 byte FIFO byte by byte at the bitrate in its RegBitrate,
 after the preamble and sync word airtime (a 100 us `esp_timer`, started by `add_streamer(&model, dio1_gpio)`).
 RegIrqFlags2 has FifoFull, FifoEmpty, FifoLevel (count > RegFifoThresh & 0x3F) and FifoOverrun; a byte that lands on a
-full FIFO is lost and sets FifoOverrun (counter `overruns`), and writing FifoOverrun clears it and the FIFO. DIO1
-follows RegDioMapping1 bits 5:4 (00 FifoLevel, 01 FifoEmpty, 10 FifoFull) on a second real pad (`Radio::dio1_gpio`,
-switched by `late_pins()`). Leaving RX mid packet loses the rest (`stream_lost_sync`). `noise_after` keeps feeding
+full FIFO is lost and sets FifoOverrun (counter `overruns`), and writing FifoOverrun clears it and the FIFO, which
+otherwise survives RX re-entry in the unlimited length format. A fixed length FSK packet whose length differs from
+RegPayloadLength is dropped (`rx_too_long`). DIO1 follows RegDioMapping1 bits 5:4 (00 FifoLevel, 01 FifoEmpty,
+10 FifoFull) on a second real pad (`Radio::dio1_gpio`, switched by `late_pins()`). Leaving RX mid packet loses the
+rest (`stream_lost_sync`). `noise_after` keeps feeding
 random bytes after the packet (or the cut) while the receiver stays in RX, as an unlimited length receiver probably
 does on a real chip (not verified). RegRssiValue (0x11) returns the packet level while one is heard or held, else a
 -115 dBm floor. Register bursts auto-increment (the FIFO address stays fixed). `sxair::deliver()` hands a short packet

@@ -278,8 +278,9 @@ struct Sx127x : Radio, AirChip {
   // Long packets (#18547): a packet streamed into the FSK FIFO byte by byte at the bitrate in RegBitrate, after the
   // preamble and sync word airtime. FifoLevel/FifoEmpty/FifoFull/FifoOverrun in RegIrqFlags2, DIO1 per RegDioMapping1
   // bits 5:4 (00 FifoLevel, 01 FifoEmpty, 10 FifoFull). A byte that lands on a full FIFO is lost and sets FifoOverrun;
-  // writing FifoOverrun clears the flag and the FIFO. Leaving RX mid packet loses the rest of it. noise_after: once the
-  // packet ends (or is cut), keep feeding random bytes while the receiver stays in RX, as an unlimited length receiver
+  // writing FifoOverrun clears the flag and the FIFO; with the unlimited length format the FIFO survives RX re-entry,
+  // so only that write or sleep empties it. Leaving RX mid packet loses the rest of it. noise_after: once the packet
+  // ends (or is cut), keep feeding random bytes while the receiver stays in RX, as an unlimited length receiver
   // probably does on a real chip.
   bool overrun{false};
   uint32_t overruns{0}, overrun_bytes{0};
@@ -290,6 +291,9 @@ struct Sx127x : Radio, AirChip {
   uint32_t streams{0}, streams_heard{0}, stream_bytes{0}, stream_lost_sync{0}, stream_bad_cfg{0};
   uint8_t fifo_max{0};
   uint8_t fifo_thresh() const { return fsk[0x35] & 0x3F; }
+  uint16_t fsk_payload_len() const { return ((fsk[0x31] & 7) << 8) | fsk[0x32]; }
+  // packet mode with the unlimited length format (fixed, PayloadLength 0), as a long packet needs
+  bool unlimited_fmt() const { return !(fsk[0x30] & 0x80) && (fsk[0x31] & 0x40) && fsk_payload_len() == 0; }
 
   bool is_lora_mode() const { return (opmode & 0x80) != 0; }
   uint8_t mode() const { return opmode & 7; }
@@ -378,8 +382,7 @@ struct Sx127x : Radio, AirChip {
         streaming = false;  // nobody heard the sync word
         return;
       }
-      // a long packet needs packet mode with the unlimited length format (fixed, PayloadLength 0)
-      if ((fsk[0x30] & 0x80) || !(fsk[0x31] & 0x40) || (fsk[0x31] & 7) || fsk[0x32]) {
+      if (!unlimited_fmt()) {
         streaming = false;
         stream_bad_cfg++;
         return;
@@ -458,8 +461,8 @@ struct Sx127x : Radio, AirChip {
       if (crc_error && crc_on()) {
         rx_crc++;  // the chip drops it and restarts RX
         sync_hold = false;
-      } else if (variable && len > fsk[0x32]) {
-        rx_too_long++;
+      } else if (variable ? len > fsk[0x32] : (fsk_payload_len() != 0 && len != fsk_payload_len())) {
+        rx_too_long++;  // fixed length: the chip does not hand over a packet of another length as sent
         sync_hold = false;
       } else {
         ffifo_clear();
@@ -542,7 +545,7 @@ struct Sx127x : Radio, AirChip {
       }
       packet_sent = false;
     }
-    if (nm == 0 || (nm == 5 && prev != 5 && !is_lora_mode()))
+    if (nm == 0 || (nm == 5 && prev != 5 && !is_lora_mode() && !unlimited_fmt()))
       ffifo_clear();
     if (nm == 3 && prev != 3)
       start_tx_locked_();
