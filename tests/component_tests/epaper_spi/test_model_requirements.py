@@ -568,3 +568,16 @@ def test_sticky_rejects_expander_busy_pin(
 
     with pytest.raises(cv.Invalid, match="busy pin on the ESP32 itself"):
         model.validate_config(config)
+
+
+def test_sticky_only_on_esp32_s3(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The reTerminal Sticky is an ESP32-S3: its models name that variant, and refuse any other."""
+    _setup_esp32(set_core_config, set_component_config)
+    CORE.raw_config = {"psram": {}}
+
+    for model in ("seeed-reterminal-sticky", "seeed-reterminal-sticky-gray4"):
+        with pytest.raises(cv.Invalid, match="only on the ESP32-S3"):
+            CONFIG_SCHEMA({"id": "test_display", "model": model})

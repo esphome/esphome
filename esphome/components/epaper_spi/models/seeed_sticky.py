@@ -10,6 +10,7 @@ from esphome import pins
 import esphome.codegen as cg
 from esphome.components import sensor
 from esphome.components.const import CONF_TEMPERATURE_SENSOR
+from esphome.components.esp32 import VARIANT_ESP32S3
 from esphome.components.mipi import flatten_sequence
 import esphome.config_validation as cv
 from esphome.const import (
@@ -38,6 +39,8 @@ SEEED_STICKY: dict[str, Any] = {
     "reset_pin": 17,
     "busy_pin": 18,
     "requires": {"psram"},
+    # The board's chip; the driver also needs it to be an ESP32, to set the busy pin's inversion
+    "variants": {VARIANT_ESP32S3},
     # The SSD2677 needs the longer reset
     "reset_duration": "20ms",
     # Each byte of the SSD2677's stream, and each SSD1677 gray4 plane byte, is built from whole buffer bytes
@@ -86,9 +89,6 @@ class SeeedSticky(EpaperModel):
 
     def validate_config(self, config: ConfigType) -> ConfigType:
         config = super().validate_config(config)
-        # The driver sets the busy pin's inversion, which only the ESP32's pin class allows
-        if not CORE.is_esp32:
-            raise cv.Invalid(f"{self.name} is only on the ESP32")
         # The two versions need different sequences, so one given here can't be applied to both
         if CONF_INIT_SEQUENCE in config:
             raise cv.Invalid(
