@@ -15,8 +15,9 @@ for p in sys.argv[1:]:
     segs = pathlib.Path(p).read_bytes().split(b"Running through setup()")
     n_seq = gaps = bursts = good = other_burst = 0
     first = last = "-"
-    for seg in segs[1:] or segs:  # each boot is checked on its own
-        lines = seg.split(b"\n")[1:-1]
+    # each boot is checked on its own; only a boot's first line is the marker's tail
+    for seg in segs[1:] or segs:
+        lines = seg.split(b"\n")[1 if len(segs) > 1 else 0 : -1]
         seqs = [
             int(m.group(1))
             for ln in lines

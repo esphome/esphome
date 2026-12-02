@@ -2,10 +2,12 @@
 # run.sh max|b2b NAME YAML PORT [ROUNDS]: build and upload YAML as NAME from TREE, then per round erase the saved
 # network and run improvmax.py (max) or b2b.py once plus two improvmax.py rounds (b2b). Even max rounds use
 # --sync-burst. Exits 1 when any run failed.
-# env: TREE, PY (default $TREE/venv/bin/python), SECRETS (wifi_ssid/wifi_password, default ./secrets.yaml),
+# env: TREE, PY (default $TREE/venv/bin/python), SECRETS (wifi_ssid/wifi_password,
+#      default secrets.yaml next to this script),
 #      ERASE_REGION "OFFSET SIZE" of the preferences (default: ESP8266 4 MB 0x3FB000 0x1000, ESP32 nvs 0x390000 0x70000)
 W=$(cd "$(dirname "$0")" && pwd); M=$1; N=$2; Y=$3; P=$4; R=${5:-5}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; SEC=${SECRETS:-$W/secrets.yaml}; [[ $SEC = /* ]] || SEC=$PWD/$SEC
+[ -r "$SEC" ] || { echo "cannot read secrets file $SEC" >&2; exit 2; }
 if grep -q '^esp8266:' "$Y"; then REG=${ERASE_REGION:-0x3FB000 0x1000}; EB=230400
 else REG=${ERASE_REGION:-0x390000 0x70000}; EB=460800; fi
 O=$W/out-$N; mkdir -p "$O"

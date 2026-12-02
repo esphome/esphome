@@ -5,6 +5,7 @@
 # env: TREE, PY (default $TREE/venv/bin/python), PIO_CORE (as pio_build.sh), CDC (Pico USB port), UART (UART0 adapter port), PICOTOOL, SECRETS
 W=$(cd "$(dirname "$0")" && pwd); N=$1; R=${2:-5}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; SEC=${SECRETS:-$W/secrets.yaml}; [[ $SEC = /* ]] || SEC=$PWD/$SEC
+[ -r "$SEC" ] || { echo "cannot read secrets file $SEC" >&2; exit 2; }
 C=${CDC:?set CDC}; U=${UART:?set UART}
 # pio_build.sh installs picotool in the same private PlatformIO core as the build
 PT=${PICOTOOL:-${PIO_CORE:-$W/pio}/packages/tool-picotool-rp2040-earlephilhower/picotool}
