@@ -1,5 +1,5 @@
 """analyze3.py TAG: per CASE run, the device CHG signatures, take-over and leave lines and web calls, timed from the
-run's first source START (host clock)."""
+run's first source START (host clock). Exit 0 only means every capture is complete; judge the sequences by hand."""
 
 import re
 import sys
