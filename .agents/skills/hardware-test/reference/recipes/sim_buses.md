@@ -99,7 +99,8 @@ uses: an `interface: software` bus whose CLK, MOSI and MISO, and one fake `CsPin
   only, hub2 with phase_status a/b/c and frequency_status, all `update_interval: never`). Per scenario it loads
   EMMState0/1 and IRMS B, calls one hub's `update()`, and on the next 100 ms tick logs `COUNT` (transactions, EMMState
   reads, an `addr:reads/writes` list), `MALLOC` (malloc calls in that cycle through `-Wl,--wrap=malloc`), `TS` and
-  `TSHEX` (text sensor states and their bytes) and `SN` (every sensor). `ALLDONE` ends the run.
+  `TSHEX` (text sensor states and their bytes, after hub2's cycles) and `SN` (every sensor, in scenarios 0, 7 and
+  the last). `ALLDONE` ends the run.
 - `atm-common.yaml` is the package; `atm32.yaml` (ESP32-S3, log on USB Serial/JTAG) and `atm66.yaml` (ESP8266) set
   the platform and pads. One 45 s `serial_capture.py --reset` capture per build covers it. Compare PR and dev with
   the line numbers stripped (`sed 's/\[atm90e32:[0-9]*\]/[atm90e32]/'`). `sz32.yaml` and `sz66.yaml` with
