@@ -30,6 +30,7 @@ $PY drive.py "$IP" "$N-main" main > "$N-main.out" 2>&1 || fail "main failed"
 waitboot 3 || fail "no restart after main"; sleep 8; B3=$(boots)
 $PY drive.py "$IP" "$N-soak" soak "$SOAK" > "$N-soak.out" 2>&1 || fail "soak failed"
 sleep 3
+kill -0 $CAP 2>/dev/null || fail "serial capture exited before the soak ended"
 [ "$(boots)" = "$B3" ] || fail "the board rebooted during the soak"
 kill $CAP 2>/dev/null; wait $CAP 2>/dev/null
 echo "done $N"

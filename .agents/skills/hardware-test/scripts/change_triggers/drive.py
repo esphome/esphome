@@ -242,7 +242,7 @@ async def main() -> None:
         await step("report")
         print(rep := await report(), flush=True)
         await do("restart", press, "Restart")
-        # pairs 4 and 5 (speedA/speedB) differ by design, see the recipe
+        # pairs 4 and 5 (speedA/speedB) run above the raw count by design, see the recipe
         pairs = rep.split(" | ")[0].split()
         if odd := [
             i
@@ -250,6 +250,9 @@ async def main() -> None:
             if i not in (4, 5) and len(set(x.split("/"))) > 1
         ]:
             raise SystemExit(f"trigger and raw counts differ at pairs {odd}")
+        cnt, raw = map(int, pairs[4].split("/"))
+        if pairs[4] != pairs[5] or cnt <= raw:
+            raise SystemExit(f"speedA/speedB counts wrong: {pairs[4]} {pairs[5]}")
     elif MODE == "soak":
         rnd = random.Random(23285)
         model = {
