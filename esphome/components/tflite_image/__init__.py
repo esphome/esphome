@@ -178,7 +178,7 @@ async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> No
     cg.add(var.set_input_pipeline(build_pipeline(config, model_path)))
     # The runtime processes the output itself in run_inference(), so it needs the
     # same settings as the decoder.
-    cg.add(var.set_output_processing(str(config[CONF_OUTPUT_PROCESSING])))
+    cg.add(var.set_output_processing(config[CONF_OUTPUT_PROCESSING]))
     cg.add(var.set_scale_factor(config[CONF_SCALE_FACTOR]))
     decoder = cg.new_Pvariable(
         config[CONF_DECODER_ID],
