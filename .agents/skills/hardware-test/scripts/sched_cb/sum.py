@@ -94,7 +94,7 @@ def summary(path: str) -> str:
     rxcases = sum("RX case=" in line and " ok=" in line for line in lines)
     if rxsum or rxcases or first(lines, "RXSTART"):
         rxfail = sum(bool(re.search(r"RX case=\S+ .*ok=0", line)) for line in lines)
-        out += f" | {rxsum[-1].split('RXSUM ', 1)[1] if rxsum else 'NO RXSUM'} rxverdicts={rxcases} ok0lines={rxfail}"
+        out += f" | {rxsum[-1].partition('RXSUM')[2].strip() if rxsum else 'NO RXSUM'} rxverdicts={rxcases} ok0lines={rxfail}"
         if first(lines, "RXSTART") and not first(lines, "RXDONE"):
             out += " NO RXDONE"
     # a button case that hangs the loop before its verdict leaves only its start line
