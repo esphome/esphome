@@ -217,7 +217,7 @@ def ask(
 ) -> bool:
     """Send one request and require a reply matching pred; any other nonzero ERROR frame fails it."""
     print(f"== {label}")
-    # IMPROV_GAP: pause first, the device drops a frame that starts within 100 ms of the previous one
+    # IMPROV_GAP: pause first; builds before #23408 drop a frame that starts within 100 ms of the previous one
     if (gap := float(os.environ.get("IMPROV_GAP", "0"))) > 0:
         d.pump(gap)
     start = len(d.events)  # before sending, so an immediate reply counts

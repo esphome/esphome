@@ -1,5 +1,6 @@
 """densechk.py RAW...: per capture, SEQ gaps and whether every BURSTSTART is followed by lines 0..39 then BURSTEND.
-Exit 1 when any capture has a gap or a damaged burst."""
+Exit 1 when any capture has a gap, a damaged burst, or no SEQ lines or bursts at all; a burst cut off by
+the end of the capture is skipped."""
 
 import pathlib
 import re
@@ -24,12 +25,12 @@ for p in sys.argv[1:]:
     i = 0
     while i < len(lines):
         if b"BURSTSTART" in lines[i]:
-            bursts += 1
             got = [ln.rstrip(b"\r") for ln in lines[i + 1 : i + 42]]
-            if len(got) == 41 and all(
-                g.endswith(w) for g, w in zip(got, WANT, strict=True)
-            ):
-                good += 1
+            intact = all(g.endswith(w) for g, w in zip(got, WANT, strict=False))
+            if len(got) < 41 and intact:  # the capture ended inside this burst
+                break
+            bursts += 1
+            good += len(got) == 41 and intact
             i += 42
             continue
         if b"[burst" in lines[i] and not re.search(
@@ -41,6 +42,6 @@ for p in sys.argv[1:]:
         f"{p}: SEQ {seqs[0] if seqs else '-'}..{seqs[-1] if seqs else '-'} n={len(seqs)} gaps={gaps} "
         f"dense bursts {good}/{bursts} intact, other broken burst lines {other_burst}"
     )
-    if gaps or good != bursts or other_burst:
+    if gaps or good != bursts or other_burst or not seqs or not bursts:
         rc = 1
 sys.exit(rc)
