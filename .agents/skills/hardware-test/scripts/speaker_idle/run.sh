@@ -11,6 +11,7 @@ if [ -z "$NOFLASH" ]; then
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" | tail -1 || exit 1
 fi
 CAP=$D/cap-$N${CAPSUF:-}.txt
+: > "$CAP"  # the readiness and PHASE end checks must not match a previous run
 # --reset: after an upload the S3 USB console can stay silent to a plain open
 "$PY" "$S/serial_capture.py" "$P" "$SECS" "$CAP" --reset > /dev/null 2>&1 &
 CP=$!

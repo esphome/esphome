@@ -13,6 +13,8 @@ def read_lines(cap):
 def parse(lines):
     ph, out = None, {}
     for line in lines:
+        if ph and "source error" in line:
+            out[ph]["ev"].append("source error")
         m = re.search(r"\[si:\d+\](?:\[\w+\])?: (.*)", line)
         if not m:
             continue

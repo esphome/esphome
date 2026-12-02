@@ -127,7 +127,7 @@ output only, so the input enable has to be set again). `example.yaml` is the per
   ann_in_tail, mixer_concurrent, router, stop, gaps, plus mixer_conc_none, router_idle, beep44_none and beep44_drain.
 - `run.sh NAME [PHASE...]` (env `TREE`, `PORT`, `DEVICE`, `BASE`) uploads, captures and drives. `metrics.py CAP...`
   prints the IDLE and STOPPED margins after the click, track gaps, announcement volume and router lag, and
-  `quality.py CAP...` source errors and mid-track dropouts (rerun any capture that has them).
+  `quality.py CAP...` source errors, mid-track dropouts and media phases with missing or split audio (exits 1; rerun that capture).
 - Volume 0.5 is about -24.5 dB of software gain. IDLE came 11 to 23 ms after the last click sample on the i2s speaker
   (one DMA buffer plus a loop), the mixer input 2 to 16 ms after that, the resampler 1 to 3 ms after its input and the
   router 1 to 3 ms after its output. Gaps between tracks are mostly the HTTP fetch (200 to 400 ms); pool nine or more
