@@ -49,18 +49,21 @@ async def main() -> None:
             t0 = time.monotonic()
             c = await connect(IP, tries=120)
             di = await c.device_info()
-            lines: list[str] = []
+            got: list[tuple[float, str]] = []
             c.subscribe_logs(
-                lambda m, lines=lines: lines.append(log_text(m)),
+                lambda m, got=got: got.append((time.monotonic(), log_text(m))),
                 log_level=LogLevel.LOG_LEVEL_VERBOSE,
             )
             await asyncio.sleep(45)
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(c.disconnect(), 5)
+            lines = [x for _, x in got]
             cnt = [x for x in lines if "frames parsed" in x]
             if not cnt:
                 sys.exit(f"boot {i + 1}: no counter line in 45 s")
-            if int(re.search(r"up=(\d+)s", cnt[0])[1]) > time.monotonic() - pressed:
+            # uptime at the first counter line, against the time since the press when it arrived (+1 s rounding)
+            seen = next(t for t, x in got if "frames parsed" in x)
+            if int(re.search(r"up=(\d+)s", cnt[0])[1]) > seen - pressed + 1:
                 sys.exit(f"boot {i + 1}: device did not restart ({cnt[0]})")
             w = [x for x in lines if ("[W]" in x or "[E]" in x) and "cse7766" in x]
             out.write(

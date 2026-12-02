@@ -1,6 +1,6 @@
 """recount.py OUT.json: recount each case's parsed tags from the whole log (OUT-logs.txt), so a FRAME line the API
 delivered after the case's 1.2 s window (lossy Wi-Fi) still counts. A case's tags lie in [min(expect) - 1, max(expect)];
-extras drive.py saw outside that range are kept, and tags below the stream's 1000 that fit no case are printed.
+extras drive.py saw outside every case's range are kept, and tags below the stream's 1000 that fit no case are printed.
 """
 
 import json
@@ -31,7 +31,8 @@ for r in d["results"]:
         got=got,
         lost=[t for t in r["expect"] if t not in got],
         extra=[t for t in got if t not in r["expect"]]
-        + [t for t in r["extra"] if not lo <= t <= hi],
+        # extras drive.py saw that belong to no case; a late tag of another case is counted there
+        + [t for t in r["extra"] if not any(a <= t <= b for a, b in ranges)],
         late=late,
     )
     print(
