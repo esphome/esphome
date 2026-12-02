@@ -13,8 +13,7 @@ KEY_KCONFIG: Final = "kconfig"
 KEY_PRJ_CONF: Final = "prj_conf"
 KEY_ZEPHYR = "zephyr"
 KEY_SYSBUILD: Final = "sysbuild"
-KEY_FRAMEWORK_TYPE: Final = "framework_type"
-KEY_FAMILY: Final = "family"
+KEY_VARIANT_RESOLVED: Final = "variant_resolved"
 
 # `framework: version: recommended`, the same as leaving `version:` out
 VERSION_RECOMMENDED: Final = "recommended"
