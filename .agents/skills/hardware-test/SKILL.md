@@ -198,6 +198,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `cc1101_long/` (long packet and lambda length driver for two CC1101 radios, begin_tx in packet mode, async serial OOK
   package and driver)
 - `cc1101_sleep/` (register and PATABLE snapshot header, sleep and setter checks)
+- `change_triggers/` (fan, light and cover trigger package with raw callback counters, scripted and seeded soak driver,
+  runner, log normaliser and soak summary)
 - `climate_ir_fuzz/` (climate IR decoder fuzz for the C++ unit tests)
 - `climate_ir_loop/` (climate IR loopback over the API: step driver, frame splitter and comparer, one-pin loopback board
   packages for the ESP32 and the D1 mini, whirlpool per-model runner)
