@@ -3,7 +3,7 @@
 import re
 import sys
 
-from e131common import hms, read_lines, sum_gap
+from e131common import hms, read_lines, reboots, sum_gap
 
 tag = sys.argv[1]
 
@@ -114,5 +114,8 @@ for r in runs:
     print(
         f"{r['case']} {r['rep']:>5}: {s}  | {extra} | device terminated lines={nt}{note}"
     )
+for t in reboots(read_lines(f"{tag}-log.txt")):
+    print(f"device rebooted at {t}")
+    invalid += 1
 if invalid:
     sys.exit(f"{invalid} run(s) invalid, incomplete or without a handoff: check them")

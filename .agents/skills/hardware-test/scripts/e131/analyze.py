@@ -5,7 +5,7 @@ the event start, both to the event end."""
 import re
 import sys
 
-from e131common import hms, read_lines, sum_gap
+from e131common import hms, read_lines, reboots, sum_gap
 
 tag = sys.argv[1]
 
@@ -44,10 +44,13 @@ def win(name, a, b, da=0.0, db=0.0):
     a, b = a + da, b + db
     s = [v for t, v in sums if a + 1.05 <= t <= b]
     tot = [sum(x) for x in zip(*s, strict=True)] if s else [0] * 9
-    if (g := sum_gap([t for t, _ in sums], a + 1.05, b)) > 3.5 or tot[2]:
+    # a window shorter than the gap limit still needs one SUM line (one a second)
+    if not s or (g := sum_gap([t for t, _ in sums], a + 1.05, b)) > 3.5:
         miss.append(
-            f"{name} (supp={tot[2]})" if g <= 3.5 else f"{name} (no SUM for {g:.1f} s)"
+            f"{name} (no SUM lines)" if not s else f"{name} (no SUM for {g:.1f} s)"
         )
+    elif tot[2]:
+        miss.append(f"{name} (supp={tot[2]})")
     c = [(t, g) for t, g in chgs if a <= t <= b]
     sigs = {}
     for _, g in c:
@@ -113,5 +116,6 @@ if E("S5", "Mover", "START"):
     win("A + count too large", E("S5", "Mover", "START"), E("S5", "Mover", "LAST"))
     win("A + count 0", E("S5", "M0", "START"), E("S5", "M0", "LAST"))
 guards = (("S1", "B"), ("S2", "Blow"), ("S3", "P"), ("S4", "B4"), ("S5", "Mover"))
+miss += [f"device rebooted at {t}" for t in reboots(log)]
 if miss := [s for s, n in guards if not E(s, n, "START")] + miss:
     sys.exit(f"missing: {', '.join(miss)}")

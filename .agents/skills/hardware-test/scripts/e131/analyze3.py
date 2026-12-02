@@ -4,7 +4,7 @@ run's first source START (host clock)."""
 import re
 import sys
 
-from e131common import hms, read_lines, sum_gap
+from e131common import hms, read_lines, reboots, sum_gap
 
 tag = sys.argv[1]
 
@@ -67,10 +67,15 @@ for r in runs:
     inc = f" INCOMPLETE: {ns} CHG lines suppressed" if ns else ""
     if (g := sum_gap([t for t, _ in supp], t0, r["end"])) > 3.5:
         inc += f" INCOMPLETE: no device SUM for {g:.1f} s"
+    if not any(not b.startswith("<") for a, b in ev if r["start"] <= a < r["end"]):
+        inc += " INVALID: no device CHG (every case changes the colour)"
     bad += bool(inc)
     print(
         f"{r['case']} {r['rep']}: "
         + " ".join(f"{b}@{a - t0:.2f}" for a, b in seq)
         + inc
     )
+for t in reboots(read_lines(f"{tag}-log.txt")):
+    print(f"device rebooted at {t}")
+    bad += 1
 sys.exit(bad)
