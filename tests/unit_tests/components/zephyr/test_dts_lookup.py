@@ -1,6 +1,6 @@
 """Tests for reading a board's devicetree with Zephyr's own devicetree step."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 import json
 import logging
 import os
@@ -16,13 +16,18 @@ from typing import Any
 import pytest
 
 from esphome.components.zephyr import dts_lookup
-from esphome.components.zephyr.const import KEY_BOARD_EDT_CACHE, KEY_ZEPHYR
+from esphome.components.zephyr.const import (
+    KEY_BOARD_EDT_CACHE,
+    KEY_BOARD_LOOKUP_CACHE,
+    KEY_ZEPHYR,
+)
 from esphome.components.zephyr.dts_lookup import (
+    _bus_node_labels,
+    _cached_for_board,
     _DtsReadError,
     _get_edt,
     _load_edtlib,
     get_console_uart_label,
-    get_uart_controller_labels,
     resolve_uart_node_label,
 )
 from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
@@ -409,7 +414,7 @@ def _edit_args(**changes: Any) -> None:
         # Corrupt in a way that raises TypeError, not UnpicklingError
         (
             lambda s: (_out_dir() / "edt.pickle").write_bytes(b"}]]s."),
-            "can't read .*edt.pickle: cannot use 'list' as a dict key",
+            "can't read .*edt.pickle: .*'list'",
         ),
     ],
 )
@@ -560,43 +565,94 @@ def test_load_edtlib_without_the_workspace_copy(tmp_path: Path) -> None:
         _load_edtlib(tmp_path)
 
 
+def test_cached_for_board_builds_once_per_board_and_name() -> None:
+    CORE.data[KEY_ZEPHYR] = {}
+    built: list[tuple[str, Hashable]] = []
+
+    def lookup(board: str, name: Hashable, value: object) -> object:
+        def build() -> object:
+            built.append((board, name))
+            return value
+
+        return _cached_for_board(board, name, build)
+
+    for _ in range(2):
+        assert lookup(BOARD, "a", [1]) == [1]
+        # A different name or board is a different lookup
+        assert lookup(BOARD, ("b", "x"), [2]) == [2]
+        assert lookup("other_board", "a", [3]) == [3]
+        # None is a result too
+        assert lookup(BOARD, "none", None) is None
+    assert built == [
+        (BOARD, "a"),
+        (BOARD, ("b", "x")),
+        ("other_board", "a"),
+        (BOARD, "none"),
+    ]
+
+
+def test_cached_for_board_keeps_nothing_when_build_raises() -> None:
+    CORE.data[KEY_ZEPHYR] = {}
+
+    def build() -> object:
+        raise EsphomeError("no devicetree")
+
+    with pytest.raises(EsphomeError, match="no devicetree"):
+        _cached_for_board(BOARD, "a", build)
+    assert CORE.data[KEY_ZEPHYR][KEY_BOARD_LOOKUP_CACHE] == {}
+
+
 class _FakeNode:
     def __init__(
         self,
         labels: list[str],
-        buses: list[str] | None = None,
+        buses: list[str],
         status: str = "okay",
+        path: str = "/soc/serial@40004400",
     ) -> None:
         self.labels = labels
-        self.buses = buses or []
+        self.buses = buses
         self.status = status
+        self.path = path
 
 
 class _FakeEdt:
-    def __init__(self, nodes: list[_FakeNode], console: _FakeNode | None) -> None:
-        self.nodes = nodes
-        self._console = console
+    def __init__(
+        self, nodes: list[_FakeNode], chosen_nodes: dict[str, _FakeNode]
+    ) -> None:
+        self._nodes = nodes
+        self.chosen_nodes = chosen_nodes
+        self.scans = 0
+
+    @property
+    def nodes(self) -> list[_FakeNode]:
+        self.scans += 1
+        return self._nodes
 
     def chosen_node(self, name: str) -> _FakeNode | None:
-        return self._console if name == "zephyr,console" else None
+        return self.chosen_nodes.get(name)
+
+
+@pytest.fixture
+def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _FakeEdt]:
+    """Give every board the devicetree passed in."""
+
+    def _set(
+        nodes: list[_FakeNode], chosen_nodes: dict[str, _FakeNode] | None = None
+    ) -> _FakeEdt:
+        CORE.data[KEY_ZEPHYR] = {}
+        edt = _FakeEdt(nodes, chosen_nodes or {})
+        monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+        return edt
+
+    return _set
 
 
 def _uart(label: str, status: str = "okay") -> _FakeNode:
     return _FakeNode([label], ["uart"], status)
 
 
-@pytest.fixture
-def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Give every board the devicetree passed in, with ``console`` as zephyr,console."""
-
-    def _set(nodes: list[_FakeNode], console: _FakeNode | None = None) -> None:
-        edt = _FakeEdt(nodes, console)
-        monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
-
-    return _set
-
-
-def test_uart_controller_labels_enabled_first(board_edt: Callable[..., None]) -> None:
+def test_bus_node_labels_enabled_first(board_edt: Callable[..., _FakeEdt]) -> None:
     board_edt(
         [
             _uart("usart3", "disabled"),
@@ -605,29 +661,73 @@ def test_uart_controller_labels_enabled_first(board_edt: Callable[..., None]) ->
             _uart("lpuart1"),
             _uart("usart10", "disabled"),
             _uart("usart1", "disabled"),
-            # Not a UART, and a UART node without a label
+            # Another bus
             _FakeNode(["i2c1"], ["i2c"]),
-            _FakeNode([], ["uart"]),
         ]
     )
     # Numbers compare as numbers: usart2 before usart10
-    assert get_uart_controller_labels("nucleo_c5a3zg") == [
+    assert _bus_node_labels(BOARD, "uart") == [
         "lpuart1",
         "usart2",
         "usart10",
         "usart1",
         "usart3",
     ]
+    assert _bus_node_labels(BOARD, "i2c") == ["i2c1"]
+
+
+@pytest.mark.parametrize(
+    ("chosen_as", "listed"),
+    [
+        ((), "/soc/serial@40004800"),
+        (("zephyr,console",), "/soc/serial@40004800 (zephyr,console)"),
+        # Every name a node is chosen as
+        (
+            ("zephyr,console", "zephyr,shell-uart"),
+            "/soc/serial@40004800 (zephyr,console, zephyr,shell-uart)",
+        ),
+    ],
+)
+def test_bus_nodes_without_a_label_warn_once(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    chosen_as: tuple[str, ...],
+    listed: str,
+) -> None:
+    chosen = _FakeNode([], ["uart"], path="/soc/serial@40004800")
+    edt = board_edt(
+        [
+            _uart("usart1"),
+            _FakeNode([], ["uart"]),
+            chosen,
+            # Another bus: not listed
+            _FakeNode([], ["i2c"], path="/soc/i2c@40005400"),
+        ],
+        dict.fromkeys(chosen_as, chosen),
+    )
+    for _ in range(2):
+        assert _bus_node_labels(BOARD, "uart") == ["usart1"]
+    message = "ESPHome can't use these uart nodes, which have no label"
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        f"Board '{BOARD}': {message}: /soc/serial@40004400, {listed}"
+    ]
+    assert edt.scans == 1
+
+
+def _console(node: _FakeNode | None) -> dict[str, _FakeNode]:
+    return {} if node is None else {"zephyr,console": node}
 
 
 @pytest.mark.parametrize(
     ("console", "expected"),
-    [(_uart("usart2"), "usart2"), (_FakeNode([]), None), (None, None)],
+    [(_uart("usart2"), "usart2"), (_FakeNode([], []), None), (None, None)],
 )
 def test_console_uart_label(
-    board_edt: Callable[..., None], console: _FakeNode | None, expected: str | None
+    board_edt: Callable[..., _FakeEdt],
+    console: _FakeNode | None,
+    expected: str | None,
 ) -> None:
-    board_edt([], console)
+    board_edt([], _console(console))
     assert get_console_uart_label("nucleo_c5a3zg") == expected
 
 
@@ -638,24 +738,27 @@ def test_console_uart_label(
         (_uart("usart2"), ["usart2", "lpuart1", "usart1"]),
         # No console, or one without a label: every UART from UART0
         (None, ["lpuart1", "usart2", "usart1"]),
-        (_FakeNode([]), ["lpuart1", "usart2", "usart1"]),
+        (_FakeNode([], []), ["lpuart1", "usart2", "usart1"]),
     ],
 )
 def test_resolve_uart_node_label(
-    board_edt: Callable[..., None], console: _FakeNode | None, labels: list[str]
+    board_edt: Callable[..., _FakeEdt], console: _FakeNode | None, labels: list[str]
 ) -> None:
     """After the console, the UARTs by label, enabled ones first."""
-    board_edt([_uart("usart1", "disabled"), _uart("usart2"), _uart("lpuart1")], console)
+    board_edt(
+        [_uart("usart1", "disabled"), _uart("usart2"), _uart("lpuart1")],
+        _console(console),
+    )
     assert [
         resolve_uart_node_label("nucleo_c5a3zg", f"UART{i}") for i in range(3)
     ] == labels
 
 
 def test_resolve_uart_node_label_rejects_a_missing_uart(
-    board_edt: Callable[..., None],
+    board_edt: Callable[..., _FakeEdt],
 ) -> None:
     console = _uart("usart2")
-    board_edt([console, _uart("lpuart1")], console)
+    board_edt([console, _uart("lpuart1")], _console(console))
     with pytest.raises(
         EsphomeError,
         match=r"no 'UART2': its devicetree has 2 UART\(s\): UART0=usart2, UART1=lpuart1$",
@@ -664,7 +767,7 @@ def test_resolve_uart_node_label_rejects_a_missing_uart(
 
 
 def test_resolve_uart_node_label_on_a_board_without_uarts(
-    board_edt: Callable[..., None],
+    board_edt: Callable[..., _FakeEdt],
 ) -> None:
     board_edt([])
     with pytest.raises(EsphomeError, match=r"0 UART\(s\): none$"):
