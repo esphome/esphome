@@ -23,6 +23,7 @@ for line in log:
     if m:
         chgs.append((hms(m[1]), m[2]))
 ev = {}
+miss = []
 scen = None
 for line in send:
     m = re.match(r"\[(\d\d:\d\d:\d\d)\] (S\d|ENDALL)", line)
@@ -37,6 +38,7 @@ for line in send:
 def win(name, a, b, da=0.0, db=0.0):
     if a is None or b is None:
         print(f"  {name:34s} missing")
+        miss.append(name)
         return
     a, b = a + da, b + db
     s = [v for t, v in sums if a + 1.05 <= t <= b]
@@ -52,11 +54,10 @@ def win(name, a, b, da=0.0, db=0.0):
 
 
 def first_after(t0, pred, t1=float("inf")):
-    if t0 is None or t1 is None:
-        return None
     for t, g in chgs:
-        if t0 < t < t1 and pred(g):
+        if t0 is not None and t1 is not None and t0 < t < t1 and pred(g):
             return t - t0
+    miss.append("return to R")
     return None
 
 
@@ -106,5 +107,5 @@ if E("S5", "Mover", "START"):
     win("A + count too large", E("S5", "Mover", "START"), E("S5", "Mover", "LAST"))
     win("A + count 0", E("S5", "M0", "START"), E("S5", "M0", "LAST"))
 guards = (("S1", "B"), ("S2", "Blow"), ("S3", "P"), ("S4", "B4"), ("S5", "Mover"))
-if miss := [s for s, n in guards if not E(s, n, "START")]:
-    sys.exit(f"missing from the send log: {' '.join(miss)}")
+if miss := [s for s, n in guards if not E(s, n, "START")] + miss:
+    sys.exit(f"missing: {', '.join(miss)}")

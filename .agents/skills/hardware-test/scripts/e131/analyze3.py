@@ -10,7 +10,12 @@ tag = sys.argv[1]
 
 
 ev = []
+supp = []
 for line in read_lines(f"{tag}-log.txt"):
+    if m := re.match(
+        r"\[(\d\d:\d\d:\d\d\.\d+)\].*SUM t=\d+ loops=\d+ chg=\d+ supp=(\d+)", line
+    ):
+        supp.append((hms(m[1]), int(m[2])))
     m = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\].*CHG t=\d+ sig=(\S+)", line)
     if m:
         ev.append((hms(m[1]), m[2]))
@@ -33,7 +38,7 @@ for line in read_lines(f"{tag}-send.txt"):
             runs.append(cur)
         cur = {"case": m[2], "rep": m[3], "start": hms(m[1]), "t0": None, "host": []}
         continue
-    w = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\] WEB (FAIL \d+ )?effect=(\w+)", line)
+    w = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\] WEB (FAIL \d+ )?effect=([\w.]+)", line)
     if w and cur:
         cur["host"].append((hms(w[1]), f"[web {w[2] or ''}{w[3]}]"))
         continue
@@ -54,4 +59,10 @@ for r in runs:
         continue
     t0 = r["t0"] or r["start"]
     seq = sorted([(a, b) for a, b in ev if r["start"] <= a < r["end"]] + r["host"])
-    print(f"{r['case']} {r['rep']}: " + " ".join(f"{b}@{a - t0:.2f}" for a, b in seq))
+    ns = sum(n for t, n in supp if r["start"] <= t < r["end"])
+    inc = f" INCOMPLETE: {ns} CHG lines suppressed" if ns else ""
+    print(
+        f"{r['case']} {r['rep']}: "
+        + " ".join(f"{b}@{a - t0:.2f}" for a, b in seq)
+        + inc
+    )

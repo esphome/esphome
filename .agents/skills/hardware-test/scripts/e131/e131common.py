@@ -2,11 +2,15 @@
 
 import pathlib
 
+_first = []
+
 
 def hms(s):
-    """Seconds since midnight of an HH:MM:SS[.fff] stamp."""
+    """Seconds of an HH:MM:SS[.fff] stamp; a stamp an hour before the first one seen is taken as after midnight."""
     h, m, sec = s.split(":")
-    return int(h) * 3600 + int(m) * 60 + float(sec)
+    t = int(h) * 3600 + int(m) * 60 + float(sec)
+    _first[:] = _first or [t]
+    return t + 86400 if t < _first[0] - 3600 else t
 
 
 def read_lines(path):

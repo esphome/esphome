@@ -52,6 +52,8 @@ def build(cid, name, prio, seq, options, uni, slots, count=None):
 def parse(spec, duration):
     d = dict(kv.split("=", 1) for kv in spec.split(","))
     c = d.get("cid", "01")
+    if len(c) not in (2, 32):
+        sys.exit(f"cid must be 2 or 32 hex digits: {spec}")
     cid = bytes.fromhex(c) * 16 if len(c) == 2 else bytes.fromhex(c)
     r = {
         "name": d.get("name", "S"),

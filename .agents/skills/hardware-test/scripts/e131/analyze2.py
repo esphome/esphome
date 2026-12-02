@@ -11,7 +11,12 @@ tag = sys.argv[1]
 chg = []
 term = []
 gaps = []
+supp = []
 for line in read_lines(f"{tag}-log.txt"):
+    if m := re.match(
+        r"\[(\d\d:\d\d:\d\d\.\d+)\].*SUM t=\d+ loops=\d+ chg=\d+ supp=(\d+)", line
+    ):
+        supp.append((hms(m[1]), int(m[2])))
     mt = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\].*terminated its stream", line)
     mg = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\].*GAP t=\d+ g=(\d+)", line)
     if mg:
@@ -44,6 +49,7 @@ if cur and cur["case"] != "end":
     print("send log truncated, last run has no end marker")
     cur["end"] = float("inf")
     runs.append(cur)
+invalid = 0
 name = {"R" * 10: "A", "G" * 10: "B", "B" * 10: "C", "Y" * 10: "D"}
 for r in runs:
     if r["case"] == "end":
@@ -56,12 +62,19 @@ for r in runs:
         continue
     s = " ".join(f"{n}@{t - t0:+.2f}" for t, _, n in seq)
     extra = ""
-    if r["case"] == "c1" and "A LAST" in ev:
-        g = [(t, dt) for t, dt, n in seq if n == "B" and t > ev["A LAST"]]
+    if r["case"] == "c1":
+        g = [(t, dt) for t, dt, n in seq if n == "B" and t > ev.get("A LAST", 1e9)]
         # device clock: A's last packet ~ device time of first A CHG + (A LAST - A START)
         if g:
             extra = (
                 f"gap host={g[0][0] - ev['A LAST']:.3f}s device frame age={g[0][1]} ms"
+            )
+        else:
+            invalid += 1
+            extra = (
+                "B never shown after A LAST"
+                if "A LAST" in ev
+                else "missing A LAST, run invalid"
             )
     if r["case"] in ("c2", "c3", "c4"):
         bad = {"c2": "C", "c3": "C", "c4": "A"}[r["case"]]
@@ -69,6 +82,7 @@ for r in runs:
         kt = ev.get("A LAST") if r["case"] != "c4" else ev.get("C LAST")
         if kt is None:
             print(r["case"], r["rep"], "missing LAST event, run invalid")
+            invalid += 1
             continue
         after = [n for t, _, n in seq if t > kt]
         mx = max([g for t, g in gaps if kt - 3 <= t <= kt + 1.5] or [0])
@@ -78,4 +92,13 @@ for r in runs:
             f"changes={len(seq)} B shown {sum(1 for *_, n in seq if n == 'B')} times"
         )
     nt = sum(1 for t in term if r["start"] <= t < r["end"])
-    print(f"{r['case']} {r['rep']:>5}: {s}  | {extra} | device terminated lines={nt}")
+    ns = sum(n for t, n in supp if r["start"] <= t < r["end"])
+    note = (" INVALID" if r["case"] in ("c2", "c3", "c4") and not nt else "") + (
+        f" INCOMPLETE supp={ns}" if ns else ""
+    )
+    invalid += bool(note)
+    print(
+        f"{r['case']} {r['rep']:>5}: {s}  | {extra} | device terminated lines={nt}{note}"
+    )
+if invalid:
+    print(f"{invalid} run(s) invalid, incomplete or without a handoff: check them")
