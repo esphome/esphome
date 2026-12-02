@@ -676,6 +676,9 @@ class _FakeEdt:
         self.scans += 1
         return self._nodes
 
+    def chosen_node(self, name: str) -> _FakeNode | None:
+        return self.chosen_nodes.get(name)
+
 
 @pytest.fixture
 def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _FakeEdt]:
@@ -794,3 +797,19 @@ def test_rng_node_label(
     for _ in range(2):
         assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
     assert edt.scans == 1
+
+
+@pytest.mark.parametrize(
+    ("entropy", "expected"),
+    [
+        # Zephyr's own choice, whatever its compatible
+        (_FakeNode(["trng"], [], compats=["nxp,els-trng"]), "trng"),
+        # One without a label can't be referenced: the compatible's node
+        (_FakeNode([], [], compats=["st,stm32-rng"]), "rng"),
+    ],
+)
+def test_rng_node_label_from_zephyr_entropy(
+    board_edt: Callable[..., _FakeEdt], entropy: _FakeNode, expected: str
+) -> None:
+    board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
+    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected

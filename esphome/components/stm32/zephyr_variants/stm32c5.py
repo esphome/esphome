@@ -50,16 +50,16 @@ def to_code(config: ConfigType) -> None:
     zephyr_setup_preferences()
     zephyr_add_prj_conf("REBOOT", True)
 
-    # random_bytes() needs an entropy source: the SoC's RNG when the devicetree has
-    # one, otherwise Zephyr's test generator
+    # random_bytes() needs an entropy source: Zephyr's zephyr,entropy choice, else the
+    # SoC's RNG, else Zephyr's test generator
     board = config[CONF_BOARD]
     if (rng_label := get_rng_node_label(board, _RNG_COMPAT)) is not None:
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
         zephyr_add_overlay(f'&{rng_label} {{ status = "okay"; }};')
     else:
         _LOGGER.warning(
-            "Board '%s' has no labelled %s node, so random numbers come from "
-            "Zephyr's test generator and are not cryptographically secure",
+            "Board '%s' has no labelled zephyr,entropy or %s node, so random numbers "
+            "come from Zephyr's test generator and are not cryptographically secure",
             board,
             _RNG_COMPAT,
         )

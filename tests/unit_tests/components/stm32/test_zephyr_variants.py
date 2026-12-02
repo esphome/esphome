@@ -91,7 +91,8 @@ def test_to_code(rng_label: Callable[[str | None], None]) -> None:
 
 
 _NO_RNG_WARNING = (
-    "Board 'nucleo_c5a3zg' has no labelled st,stm32-rng node, so random numbers "
+    "Board 'nucleo_c5a3zg' has no labelled zephyr,entropy or st,stm32-rng node, "
+    "so random numbers "
     "come from Zephyr's test generator and are not cryptographically secure"
 )
 
