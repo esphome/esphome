@@ -1,0 +1,49 @@
+esphome:
+  name: ${name}
+  includes:
+    - rtcfake.hpp
+  on_boot:
+    priority: 700
+    then:
+      - lambda: |-
+          id(rtc_ds)->set_i2c_bus(&rtcfake::bus);
+          id(rtc_p63)->set_i2c_bus(&rtcfake::bus);
+          id(rtc_p85)->set_i2c_bus(&rtcfake::bus);
+          id(rtc_bm)->set_i2c_bus(&rtcfake::bus);
+          rtcfake::bind(0, []() { id(rtc_ds)->read_time(); }, []() { id(rtc_ds)->write_time(); });
+          rtcfake::bind(1, []() { id(rtc_p63)->read_time(); }, []() { id(rtc_p63)->write_time(); });
+          rtcfake::bind(2, []() { id(rtc_p85)->read_time(); }, []() { id(rtc_p85)->write_time(); });
+          rtcfake::bind(3, []() { id(rtc_bm)->read_time(); }, []() { id(rtc_bm)->write_time(); });
+          rtcfake::clear_clock();
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+i2c:
+  sda: GPIO8
+  scl: GPIO9
+  scan: false
+interval:
+  - interval: 200ms
+    then:
+      - lambda: rtcfake::tick(millis());
+time:
+  - platform: ds1307
+    id: rtc_ds
+    address: 0x68
+    update_interval: never
+  - platform: pcf8563
+    id: rtc_p63
+    address: 0x51
+    update_interval: never
+  - platform: pcf85063
+    id: rtc_p85
+    address: 0x52
+    update_interval: never
+  - platform: bm8563
+    id: rtc_bm
+    address: 0x53
+    update_interval: never
