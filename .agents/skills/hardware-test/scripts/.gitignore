@@ -85,6 +85,8 @@ improv/*.log
 interval/ivl*.yaml
 ld2420_sim/ldenergy*.yaml
 ld2420_sim/ldsimple*.yaml
+ld2451_sim/*.log
+ld2451_sim/*.txt
 led_driver_sniff/led*.yaml
 length_frame_reader/*.json
 length_frame_reader/*.log
@@ -153,6 +155,8 @@ sendspin_source/rec/
 sensor_filters/sf?*.yaml
 serial_proxy/*.log
 serial_proxy/*.txt
+smt100_sim/*.log
+smt100_sim/*.txt
 speaker_idle/*.flac
 speaker_idle/*.log
 speaker_idle/*.wav
