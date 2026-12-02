@@ -6,7 +6,8 @@ r() {
   echo "=== $(date +%T) PHASE $*" | tee -a "$O"
   $PY "$D/drv.py" "$H" "$@" >> "$O" 2>&1 || { echo "=== $(date +%T) FAILED $*" | tee -a "$O"; exit 1; }
 }
-r press peek
+# enabled states persist in flash, so set the starting state first (this phase's REENABLE verdict is not a result)
+r press disable_jarvis enable_nabu peek
 if [ "$3" = soak ]; then
   r silent 60 0
   r press peek

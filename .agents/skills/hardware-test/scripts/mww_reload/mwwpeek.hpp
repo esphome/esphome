@@ -74,7 +74,7 @@ inline void monitor_task(void * /*arg*/) {
 // Logs the state the model kept after its unload; call once it is disabled and unloaded.
 inline void after_unload(WakeWordModel *m, const char *label) {
   bool pend = Peek::unproc(m);
-  if (pend)
+  if (pend && !Peek::loaded(m))  // a timed-out unload still holds its warm-up scores
     g_stale_pending++;
   ESP_LOGI(TAG, "UNLOADED %s loaded=%d step=%u pending_score=%d ignore=%d stale_pending_total=%d", label,
            Peek::loaded(m), Peek::step(m), pend, Peek::ignore(m), g_stale_pending);

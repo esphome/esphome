@@ -12,9 +12,9 @@ def lines(path: str) -> list[str]:
 
 
 phases = [
-    (m.group(1), m.group(3) or "DONE")
+    (m.group(1), m.group(3) or m.group(2), m.group(3) is None)
     for line in lines(sys.argv[2])
-    if (m := re.match(r"=== (\d\d:\d\d:\d\d) (PHASE (.*)|DONE)", line))
+    if (m := re.match(r"=== (\d\d:\d\d:\d\d) (PHASE (.*)|DONE|FAILED .*)", line))
 ]
 ev = [
     (m.group(1), m.group(2))
@@ -25,7 +25,11 @@ crash = [
     t for _, t in ev if re.search(r"Guru|abort\(|Backtrace|panic|rst:0x|Rebooting", t)
 ]
 print(f"boots={sum('BOOTMARK' in t for _, t in ev)} crash_lines={len(crash)}")
-for (t0, name), (t1, _) in itertools.pairwise(phases):
+for (t0, name, closing), (t1, end, _) in itertools.pairwise(phases):
+    if closing:  # DONE or FAILED to the next appended run's first PHASE is not a phase
+        continue
+    if end.startswith("FAILED"):
+        name += " (FAILED, run stopped)"
     says, dets = [], []  # (device ms, word)
     c = Counter()
     for _, x in (e for e in ev if t0 <= e[0] < t1):
