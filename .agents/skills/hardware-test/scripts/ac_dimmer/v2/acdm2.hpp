@@ -527,7 +527,7 @@ static void set_raw(uint16_t v) {
   auto *d = static_cast<acdm_peek::AcDimmer *>(dim_out);
   (d->*get(acdm_peek::StoreTag())).value = v;
 #else
-  ESP_LOGW("acdm", "raw %u skipped: build without -DACDM_PEEK, the output keeps its level", v);
+  (void) v;  // not reached: tick() refuses program 11, the only caller, without -DACDM_PEEK
 #endif
 }
 

@@ -97,7 +97,7 @@ Findings worth reusing:
   (`ana.py early`). Takes about 140 s; capture 150 s.
 - 13 (ESP8266): random served-late edges. `rand_late_pct` (20) of crossings get GPIO interrupts masked for a uniform
   800 to 1500 us (`late_inj` counts them), 2 % with `min_power: 0`, 15 windows of 20 s. It counts `after_zc` (gate due
-  late in the half cycle that went on after the ideal crossing) and prints `RLEV` once per second with any late gate,
+  late in the half cycle that went on after the ideal crossing, or after an early edge that came before it) and prints `RLEV` once per second with any late gate,
   dark or doubled half cycle. `-DACDM_SEED=N` picks the random sequence; run PR and control with the same seeds.
   `ana.py rl` totals a capture. Capture 350 s.
 - 14 (C3, `dual.yaml`, `-DACDM_DUAL`): two ac_dimmer outputs on one zero cross pin (`allow_other_uses`), A on GPIO7
