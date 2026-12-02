@@ -7,6 +7,7 @@ N=${1:?name}; Y=${2:?yaml}; LOG=${3:?serial log}; CNT=${4:-5}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; FAIL=0
 for k in $(seq "$CNT"); do
   IP=$(grep -a "IP Address" "$LOG" | tail -1 | awk '{print $NF}')
+  [ -n "$IP" ] || { echo "no IP address in $LOG"; exit 1; }
   UP=0
   for _ in $(seq 90); do
     $PY -c "import socket; socket.create_connection(('$IP', 6053), 2)" 2> /dev/null && { UP=1; break; }
@@ -30,5 +31,8 @@ for k in $(seq "$CNT"); do
   echo "OTA $k rc=$rc result=$(tail -1 "$D/ota-$N-$k.log" | cut -c1-120) resets=$((R1 - R0))" \
     "frames=$(grep -a -o 'STAT frames=[0-9]*' "$D/ota-$N-$k-cam.txt" | tail -1)"
   [ $((R1 - R0)) -gt 0 ] && grep -a "rst:" "$LOG" | tail -$((R1 - R0)) | sed 's/^/   /'
+  # the OTA reboot itself is a SW_CPU_RESET; a crash or watchdog reset fails the run
+  tail -c +$((S0 + 1)) "$LOG" | grep -a -q -E "Guru|WDT" && FAIL=1
+  grep -a -q "STAT frames=" "$D/ota-$N-$k-cam.txt" || FAIL=1
 done
 exit $FAIL

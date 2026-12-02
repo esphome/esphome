@@ -53,6 +53,7 @@ async def main() -> None:
                 await asyncio.sleep(2)
 
         task = asyncio.create_task(renew())
+        task.add_done_callback(lambda t: t.cancelled() or t.exception() and lost.set())
         return c, btn, task
 
     c, btn, task = await session()
@@ -65,7 +66,8 @@ async def main() -> None:
         n_logs = len(nvs_logs)
         try:
             c.button_command(btn.key)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            print(f"button_command: {e!r}", flush=True)
             lost.set()
         f1 = frames[0]
         for _ in range(int(gap * 10)):
@@ -114,6 +116,8 @@ async def main() -> None:
     )
     task.cancel()
     await c.disconnect()
+    if drops or stalls:
+        sys.exit(1)
 
 
 asyncio.run(main())

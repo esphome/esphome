@@ -145,6 +145,7 @@ async def main():
         "readdr": ("readdress", 0.5),
         "dump": ("sensor_dump", 0.5),
     }
+    fails = 0
     for st in steps:
         k, _, v = st.partition("=")
         if k in numbers:
@@ -159,7 +160,7 @@ async def main():
             cli.switch_command(swkey, v == "off")
             await asyncio.sleep(0.3)
         elif k == "stream":
-            await stream_for(float(v.split(":")[0]), v)
+            fails += (await stream_for(float(v.split(":")[0]), v))["n"] == 0
         elif k == "single":
             n0 = len(frames)
             t = time.monotonic()
@@ -167,6 +168,7 @@ async def main():
             while len(frames) == n0 and time.monotonic() - t < 10:
                 await asyncio.sleep(0.05)
             f = frames[-1] if len(frames) > n0 else None
+            fails += f is None
             r = {
                 "label": "single",
                 "lat": (f[0] - t) if f else None,
@@ -184,6 +186,7 @@ async def main():
             if save_next[0]:
                 print(f"SAVE {v} FAILED: no frame in 10 s", flush=True)
                 save_next[0] = None
+                fails += 1
         elif k in ("fscycle", "fssingle"):
             rounds, _, idxs = v.partition(":")
             idxs = [int(x) for x in idxs.split(",")]
@@ -201,6 +204,7 @@ async def main():
                         while len(frames) == n0 and time.monotonic() - t_set < 12:
                             await asyncio.sleep(0.02)
                         f = frames[n0] if len(frames) > n0 else None
+                        fails += f is None
                         r = {
                             "label": k,
                             "round": rnd,
@@ -230,9 +234,12 @@ async def main():
                     append(res, json.dumps(r) + "\n")
                     if lat is None:
                         print("STUCK", flush=True)
+                        fails += 1
                     await asyncio.sleep(0.3)
     await asyncio.sleep(1)
     await cli.disconnect()
+    if fails:
+        sys.exit(f"{fails} failed steps")
 
 
 asyncio.run(main())

@@ -44,8 +44,8 @@ static inline void cam_readdress(esphome::i2c::I2CBus *bus) {
   esphome::delay(20);
   uint8_t w[3] = {0x31, 0x00, 0x78};
   auto e = bus->write_readv(0x30, w, 3, nullptr, 0);
-  ESP_LOGI("camtest", "SCCB 0x30 -> 0x3C: err %d, 0x3C chip id %02x%02x", (int) e, diag_reg16(bus, 0x3C, 0x300A),
-           diag_reg16(bus, 0x3C, 0x300B));
+  ESP_LOGI("camtest", "SCCB 0x30 -> 0x3C: err %d, 0x3C chip id %d %d (negative: read error)", (int) e,
+           diag_reg16(bus, 0x3C, 0x300A), diag_reg16(bus, 0x3C, 0x300B));
 }
 
 // Count level changes on the DVP control pins over about 50 ms of polling
