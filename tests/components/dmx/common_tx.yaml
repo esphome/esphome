@@ -27,13 +27,3 @@ light:
     dmx_id: dmx_bus
     first_channel: 60
     type: rgbw
-- platform: monochromatic
-    name: "DMX Mono Light"
-    output: dmx_out_plain
-
-  - platform: cwww
-    name: "DMX CWWW Light"
-    cold_white: dmx_out_cold
-    warm_white: dmx_out_warm
-    cold_white_color_temperature: 153 mireds
-    warm_white_color_temperature: 500 mireds
