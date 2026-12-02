@@ -18,6 +18,7 @@ class LibreTinyPreferenceBackend final {
  public:
   bool save(const uint8_t *data, size_t len);
   bool load(uint8_t *data, size_t len);
+  bool sync();
 
   uint32_t key;
   struct fdb_kvdb *db;
