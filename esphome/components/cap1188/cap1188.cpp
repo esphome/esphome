@@ -16,8 +16,7 @@ void CAP1188Component::setup() {
   }
 
   // reset pin configured so reset before finishing setup
-  this->reset_pin_->setup();
-  this->reset_pin_->digital_write(false);
+  setup_output_pin(this->reset_pin_, false);
   // delay after reset pin write
   this->set_timeout(100, [this]() {
     this->reset_pin_->digital_write(true);
@@ -43,7 +42,7 @@ void CAP1188Component::finish_setup_() {
 
   // Set sensitivity
   // The threshold replaces the upper nibble and is ORed into the lower one, as before
-  this->update_register(CAP1188_SENSITVITY, 0xF0 | this->touch_threshold_, this->touch_threshold_);
+  this->update_register(CAP1188_SENSITIVITY, 0xF0 | this->touch_threshold_, this->touch_threshold_);
 
   // Allow multiple touches
   this->write_byte(CAP1188_MULTI_TOUCH, this->allow_multiple_touches_);
@@ -79,9 +78,10 @@ void CAP1188Component::loop() {
   if (touched)
     this->update_register(CAP1188_MAIN, CAP1188_MAIN_INT, 0);
 
-  for (auto *channel : this->channels_) {
-    channel->process(touched);
-  }
+#ifdef USE_CAP1188_CHANNELS_PUBLISHER
+  if (this->channels_publisher_ != nullptr)
+    this->channels_publisher_(touched);
+#endif
 }
 
 }  // namespace esphome::cap1188

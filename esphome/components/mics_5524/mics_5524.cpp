@@ -46,11 +46,8 @@ void MiCS5524Component::setup() {
         this->preference_key_ ^ (REFERENCE_PREFERENCE_VERSION + this->conversion_), true);
   }
 
-  if (this->enable_pin_ != nullptr) {
-    // EN of the breakout is active low; `inverted: true` makes this write switch the module on.
-    this->enable_pin_->setup();
-    this->enable_pin_->digital_write(true);
-  }
+  // EN of the breakout is active low; `inverted: true` makes this write switch the module on.
+  setup_output_pin(this->enable_pin_, true);
 
   if (this->has_reference_()) {
     ESP_LOGI(TAG, "using the %s from the configuration (%.4f) - the sensor is not calibrated at boot",
@@ -333,7 +330,7 @@ bool MiCS5524Component::save_reference_() {
     return false;
   }
   // Once per calibration, so write it out now rather than at the next preferences sync
-  global_preferences->sync();
+  this->reference_pref_.sync();
   ESP_LOGD(TAG, "%s %.4f saved", LOG_STR_ARG(model_strings(this->conversion_).reference), this->reference_);
   return true;
 }

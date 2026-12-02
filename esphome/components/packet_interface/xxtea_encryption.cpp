@@ -62,12 +62,16 @@ void XxteaEncryption::dump_config() {
 void XxteaEncryption::next_boot_() {
   this->boot_++;
   this->counter_ = 0;
-  if (!this->pref_.save(&this->boot_) || !global_preferences->sync()) {
+  if (!this->pref_.save(&this->boot_) || !this->pref_.sync()) {
     ESP_LOGW(TAG, "%s: Could not save the boot number, so a restart could reuse it", this->name_);
   }
 }
 
 bool XxteaEncryption::send_to_interface(const PacketBuffer &data, const PacketMetaData &meta_data) {
+  return this->send_exclusive_([&] { return this->send_(data, meta_data); });
+}
+
+bool XxteaEncryption::send_(const PacketBuffer &data, const PacketMetaData &meta_data) {
   if (this->tx_buffer_ == nullptr)
     return false;
   size_t size = data.size();
