@@ -13,7 +13,6 @@ from esphome.components.http_request import validate_url
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_FILE,
-    CONF_FRAMEWORK,
     CONF_ID,
     CONF_INTERNAL,
     CONF_MICROPHONE,
@@ -27,12 +26,10 @@ from esphome.const import (
     CONF_TYPE,
     CONF_URL,
     CONF_USERNAME,
-    PLATFORM_ESP32,
     TYPE_GIT,
     TYPE_LOCAL,
 )
 from esphome.core import CORE, HexInt
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -426,10 +423,7 @@ def _validate_task_core(config: ConfigType) -> ConfigType:
         ],
         msg_prefix="micro_wake_word task_core: 1",
     )(config)
-    sdkconfig = fv.full_config.get()[PLATFORM_ESP32][CONF_FRAMEWORK][
-        esp32.CONF_SDKCONFIG_OPTIONS
-    ]
-    if sdkconfig.get("CONFIG_FREERTOS_UNICORE") == "y":
+    if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
         raise cv.Invalid("task_core: 1 requires FreeRTOS dual-core mode")
     return config
 

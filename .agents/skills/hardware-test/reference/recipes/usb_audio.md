@@ -50,3 +50,19 @@ reads W5500 chip ID 0x00 and fails the codec's I2C writes). Point its local `ext
 `aux-2-preprod-usb-audio-dut.yaml` (the USB speaker as the mixer output via `!extend mixing_speaker`). The console is
 the CH343 (1a86:55d3); first flash over it, OTA after. Forcing the Wi-Fi flag off with `restore_value: no` boot-loops
 when Ethernet fails, so let the package switch itself.
+
+## Sendspin source (microphone upload) and its codec (#23649)
+
+`scripts/sendspin_source/` (README): `sssrc.py` receives the source stream with aiosendspin 12.0.0 (11.0.0 also has
+the source role; 12 renamed `trust_unpaired` to `approve_unpaired(client_id, approved_roles={"source"})`, and without
+the `source` family the role never activates). Music Assistant connects to every sendspin build within seconds; dial
+with `for_playback=True` and pre-approve the client id (`--approve`), or admission keeps Music Assistant ("reject
+incoming (keep admitted)"). `--codecs pcm` drops FLAC from server/hello to test the client's fallback. The S3 loopback
+signal (`tonegen.hpp`) makes every frame checkable bit-exactly.
+
+- Over Wi-Fi, FLAC used 78 kB/s (counter and tone) or 60 kB/s (quiet room on the BOX-3) with no lost frames. 48 kHz
+  stereo PCM (192 kB/s) overflowed the device's 500 ms capture buffer and lost 5 to 23 % of the audio on the PR and on
+  dev alike.
+- FLAC encoding costs about 7.5 % of one core (the SsSrc task at 9.6 to 10.2 % against 2.0 to 2.4 % for PCM).
+- aiosendspin 12 logs "client/hello sent the removed source@v1_support" for sendspin-cpp 0.10.0 (tolerated) and twice
+  dropped one FLAC chunk at stream start as "more than 1.0 s ahead of real time".

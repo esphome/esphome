@@ -266,10 +266,13 @@ void SendspinHub::dump_config() {
 #ifdef USE_SENDSPIN_SOURCE
   ESP_LOGCONFIG(TAG,
                 "  Source:\n"
+                "    Preferred codec: %s\n"
                 "    Sample rate: %" PRIu32 " Hz\n"
                 "    Channels: %u\n"
                 "    Bits per sample: %u\n"
                 "    Task stack in PSRAM: %s",
+                this->source_config_.codec == sendspin::SendspinCodecFormat::FLAC ? LOG_STR_LITERAL("FLAC")
+                                                                                  : LOG_STR_LITERAL("PCM"),
                 this->source_config_.sample_rate, this->source_config_.channels, this->source_config_.bit_depth,
                 YESNO(this->source_config_.psram_stack));
 #endif
