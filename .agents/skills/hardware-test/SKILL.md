@@ -359,6 +359,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `tuya_sim/` (Tuya MCU simulator on a cross-wired UART, driver, runner and comparer)
 - `twai_self/` (TWAI self-reception header, on_frame config and counter runner)
 - `uart_button/` (UART0 loopback package, API driver with TX and RX counts, runner)
+- `uart_lp/` (LP and HP UART internal loopback harness with clock readback, baud sweep and retest steps, C6, P4 and
+  S31 configs, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
 - `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and per-node mode,
