@@ -159,8 +159,10 @@ on a connected device, the seconds until it logged `CONNSTATE 1` again (`before`
 `stayed` if it never went offline); a replace step adds `early=` with any reply to the first send that came before the
 replace (on the ESP8266 baseline, `early=provisioned`). Each connected-device step first provisions the device again when its last
 `CONNSTATE` is 0, and the run stops if that fails. The driver exits 1 (with `PROBLEM` lines) when a step got no reply,
-a provisioning that must connect did not, an Improv error other than `unable_to_connect` came back
-(`error-CODE`), or the board rebooted; it does not judge the timing outcomes. `--sweep 1.5,2.0,2.5,3.0 --reps 3` runs
+a provisioning that must connect did not, a step whose last credentials were right (a replace, `conn-same`)
+got `unable_to_connect` (so the ESP32 dev baseline below exits 1), an Improv error other than `unable_to_connect`
+came back (`error-CODE`), an `--inject` round logged no `INJECT` line, or the board rebooted; it does not judge the
+timing outcomes. `--sweep 1.5,2.0,2.5,3.0 --reps 3` runs
 wrong-then-right rounds on a connected device; `--inject N` runs N correct provisions.
 
 - `common.yaml` logs `CONNSTATE` on every `is_connected()` change; `example.yaml` is the per-run file.

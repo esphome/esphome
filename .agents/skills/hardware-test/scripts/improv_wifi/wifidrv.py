@@ -1,13 +1,14 @@
 """wifidrv.py PORT OUT --secrets FILE [--rounds N | --sweep a,b,c --reps N | --inject N]: Improv serial Wi-Fi
 failure timing flow in one boot of a freshly erased board.
 
-Prints one RESULT line per step: label, outcome (error, error-CODE for other Improv errors, provisioned, none), seconds from WIFI_SETTINGS to the reply,
-and for failures on a connected device the seconds until the device logged CONNSTATE 1 again (`before` when it was
-back before the reply, `stayed` when it never went offline), and for a replace any reply to the first send that
-came in before the replace (`early=`). Before each connected-device step the device is
-provisioned again if its last CONNSTATE is 0, and the run stops if that fails. Exits 1 when a step got no reply, a
-step that must connect did not, a step got another Improv error, or the board rebooted. The raw stream (with credentials) goes to OUT, and OUT.ts gets
-each log line with its host time and passwords masked."""
+Prints one RESULT line per step: label, outcome (error, error-CODE for other Improv errors, provisioned, none),
+seconds from WIFI_SETTINGS to the reply, and for failures on a connected device the seconds until the device logged
+CONNSTATE 1 again (`before` when it was back before the reply, `stayed` when it never went offline), and for a
+replace any reply to the first send that came in before the replace (`early=`). Before each connected-device step the
+device is provisioned again if its last CONNSTATE is 0, and the run stops if that fails. Exits 1 when a step got no
+reply, a step that must connect did not, a step whose last credentials were right got `error`, an --inject round
+logged no fault, a step got another Improv error, or the board rebooted. The raw stream (with credentials) goes to
+OUT, and OUT.ts gets each log line with its host time and passwords masked."""
 
 import argparse
 import pathlib
@@ -55,9 +56,9 @@ class Drv:
         d.log.write = w
 
     def mark(self, text: str) -> None:
-        # Let a password line finish first, or its tail lands after the marker without the prefix PW_RE masks
+        # Let a log line finish first, or a password tail lands after the marker without the prefix PW_RE masks
         end = time.time() + 0.5
-        while PW_RE.search(self.part) and time.time() < end:
+        while self.part and time.time() < end:
             self.d.pump(0.05)
         line = f"\n### HOST {time.time() - self.d.t0:8.2f} {text}\n"
         print(line.strip(), flush=True)
@@ -109,10 +110,11 @@ class Drv:
         replace: tuple | None = None,
         connected: bool = False,
         back: float = 75,
+        expect_ok: bool = False,
     ):
         self.d.pump(0.3)
-        start = len(self.d.events)
         self.mark(f"STEP {label} send")
+        start = len(self.d.events)
         pos = len(self.raw)
         t0 = time.time() - self.d.t0
         self.send(WIFI_SETTINGS, payload(ssid, pw))
@@ -120,9 +122,9 @@ class Drv:
         if replace:
             delay, rssid, rpw = replace
             self.d.pump(delay)
+            self.mark(f"STEP {label} replace after {delay}s")
             early = [c for e in self.d.events[start:] if (c := self.classify(e))]
             start = len(self.d.events)
-            self.mark(f"STEP {label} replace after {delay}s")
             t0 = time.time() - self.d.t0
             self.send(WIFI_SETTINGS, payload(rssid, rpw))
         res, te = self.outcome(start, timeout)
@@ -145,6 +147,8 @@ class Drv:
             self.problems.append(f"{label}: no reply")
         elif res.startswith("error-"):
             self.problems.append(f"{label}: Improv {res}")
+        elif expect_ok and res == "error":
+            self.problems.append(f"{label}: right credentials failed")
         print(
             f"RESULT {label} outcome={res} t={'-' if dt is None else f'{dt:.1f}'} "
             f"back={back_s}{' early=' + ','.join(early) if early else ''}",
@@ -221,8 +225,13 @@ def main() -> int:
 def run(x: Drv, args: argparse.Namespace, ssid: str, pw: str, bad: str) -> None:
     if args.inject:
         for r in range(args.inject):
+            pos = len(x.raw)
             x.must_connect(f"inject-{r}", ssid, pw)
             x.d.pump(3)
+            if b"INJECT first attempt disconnected" not in x.raw[pos:]:
+                x.problems.append(
+                    f"inject-{r}: no fault injected (inject.yaml missing?)"
+                )
         return
     if args.sweep:
         if not x.must_connect("sweep-initial", ssid, pw):
@@ -237,6 +246,7 @@ def run(x: Drv, args: argparse.Namespace, ssid: str, pw: str, bad: str) -> None:
                     bad,
                     replace=(delay, ssid, pw),
                     timeout=60,
+                    expect_ok=True,
                 )
                 x.d.pump(3)
         return
@@ -245,7 +255,7 @@ def run(x: Drv, args: argparse.Namespace, ssid: str, pw: str, bad: str) -> None:
         x.provision(f"fresh-badpw-{i}", ssid, bad)
     for i in range(R):
         x.provision(f"fresh-nossid-{i}", BOGUS, pw)
-    x.provision("fresh-replace-1.0", ssid, bad, replace=(1.0, ssid, pw))
+    x.provision("fresh-replace-1.0", ssid, bad, replace=(1.0, ssid, pw), expect_ok=True)
     x.state("after-fresh")
     steps = [(f"conn-badpw-{i}", ssid, bad, True, None) for i in range(R)]
     steps += [(f"conn-nossid-{i}", BOGUS, pw, True, None) for i in range(R)]
@@ -256,7 +266,14 @@ def run(x: Drv, args: argparse.Namespace, ssid: str, pw: str, bad: str) -> None:
     for lbl, s, p, conn, rep in steps:
         if not x.ensure_connected(lbl, ssid, pw):
             return
-        x.provision(lbl, s, p, connected=conn, replace=rep)
+        x.provision(
+            lbl,
+            s,
+            p,
+            connected=conn,
+            replace=rep,
+            expect_ok=(s, p) == (ssid, pw) or rep is not None,
+        )
 
 
 if __name__ == "__main__":
