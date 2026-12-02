@@ -384,6 +384,7 @@ void BMI270Component::set_significant_motion_duration(uint32_t d) {
   }
   this->significant_motion_duration_ = static_cast<uint16_t>(d / 20);
 }
+#ifdef USE_BMI270_LEGACY_CONFIG
 void BMI270Component::set_tap_threshold(uint16_t t) {
   const uint16_t max_value = UINT16_MAX;
   const uint8_t recommended_min_value = 0;
@@ -423,6 +424,7 @@ void BMI270Component::set_min_delay_between_taps(uint32_t d) {
   }
   this->min_delay_between_taps_ = static_cast<uint16_t>(d / 5);
 }
+#endif
 void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_ints, std::array<BMI270Interrupts, 11> pin2_ints) {
   std::array<BMI270Interrupts, 11> pins_ints[2] = {pin1_ints, pin2_ints};
   this->pins_interrupts_[0] = 0x00; // Reset
