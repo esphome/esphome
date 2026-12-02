@@ -1,7 +1,8 @@
 """lp_an.py RUN.txt: one row per LP case with the driver warnings seen during it.
 
 Exits 1 when a case started twice (a reboot), a case has no LP RESULT, LP ALLDONE is missing, a bitrate
-mismatch is logged, or a case other than block15/block20 (expected overruns) has bad, missing, extra or stray packets.
+mismatch is logged, the soak allocated or has no LP SOAK line, or a case has bad, extra, stray or missing
+packets (block15/block20 may miss packets after an overrun).
 """
 
 import collections
@@ -12,6 +13,7 @@ import sys
 case = None
 cases = []
 done = False
+soak = None
 warn = collections.defaultdict(collections.Counter)
 rows = []
 for line in (
@@ -30,6 +32,8 @@ for line in (
     ) and ("[W]" in line or "[E]" in line):
         msg = re.sub(r"\d+", "#", line.split("]: ", 1)[-1].strip())[:70]
         warn[case][msg] += 1
+    if m := re.search(r"LP SOAK .*allocs=(\d+) frees=(\d+)", line):
+        soak = m.groups()
     m = re.search(r"LP RESULT (.*)", line)
     if m:
         kv = dict(x.split("=", 1) for x in m.group(1).split() if "=" in x)
@@ -50,13 +54,18 @@ if missing := sorted(set(cases) - {n for n, _ in rows}):
     fail.append(f"cases without LP RESULT: {' '.join(missing)}")
 if not done:
     fail.append("no LP ALLDONE")
-if any("LP BRMISMATCH" in m for w in warn.values() for m in w):
-    fail.append("LP BRMISMATCH logged")
+logged = " ".join(m for w in warn.values() for m in w)
+fail.extend(f"{t} logged" for t in ("LP BRMISMATCH", "LP NOHOOK") if t in logged)
+if "soak" in cases and soak != ("0", "0"):
+    fail.append(f"soak: allocs/frees={soak} (expected 0/0)")
 if wrong := [
     n
     for n, kv in rows
-    if not re.match(r"block(15|20)_", n)
-    and any(kv[x] != "0" for x in ("bad", "missing", "extra", "stray"))
+    if any(kv[x] != "0" for x in ("bad", "extra", "stray"))
+    or (
+        kv["missing"] != "0"
+        and not (re.match(r"block(15|20)_", n) and kv["model_overruns"] != "0")
+    )
 ]:
     fail.append(f"cases with bad, missing, extra or stray packets: {' '.join(wrong)}")
 for f in fail:

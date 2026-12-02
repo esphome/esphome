@@ -366,9 +366,14 @@ inline void tick() {
         return;
       if (c.kind == SOAK) {
         if (k == 20) {
+          counting = true;
+          // The hooks must count this probe, or allocs=0 below proves nothing.
+          void *volatile probe = heap_caps_malloc(16, MALLOC_CAP_8BIT);
+          heap_caps_free(probe);
+          if (allocs == 0)
+            ESP_LOGE(TAG, "LP NOHOOK: heap hooks are not compiled in");
           allocs = alloc_bytes = frees = 0;
           soak_free0 = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-          counting = true;
           soak_last_heap = now;
           heap_line("soak_start");
         }
