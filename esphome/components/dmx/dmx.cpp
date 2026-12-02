@@ -69,12 +69,7 @@ void DMXComponent::loop() {
 
     const size_t received_size = dmx_receive_num(this->dmx_port_, &packet, DMX_PACKET_SIZE, 1);
 
-    if (received_size > 0) {
-      // Handle valid RDM packets immediately.
-      if (packet.is_rdm) {
-        return;
-      }
-
+    if (received_size > 0 && !packet.is_rdm) {
       // Handle normal DMX packets, including shorter-than-expected frames.
       if ((packet.err == DMX_OK || packet.err == DMX_ERR_NOT_ENOUGH_SLOTS) && !packet.is_rdm && packet.sc == 0x00) {
         const size_t packet_size = packet.size;
