@@ -2,6 +2,7 @@
 
 API_KEY selects Noise. Freeze it with `kill -STOP <pid>` to make a real client unresponsive. DEBUG=1 prints the
 library's debug log (its own PingRequest times); run it with the Python of a venv that has a client PR installed.
+After a freeze, `held` is when this client noticed the drop; the device log has when the device closed it.
 """
 
 import asyncio
@@ -43,6 +44,8 @@ async def main() -> None:
     print(f"{stamp()} connected to {info.name}", flush=True)
     c.subscribe_states(lambda s: None)
     await asyncio.sleep(secs)
+    # a thaw after SECONDS leaves the close queued behind the due timer; let it run first
+    await asyncio.sleep(1)
     # every stop before our own disconnect; held is up to the first one
     held = stops[0][0] if stops else secs
     print(f"RESULT libhold host={info.name} held={held}s stops={stops}", flush=True)
