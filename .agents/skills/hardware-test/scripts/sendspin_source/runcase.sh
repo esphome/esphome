@@ -4,7 +4,7 @@
 #      PATTERN=1 checks the S3 loopback counter/tone pattern (not for BOX-3 microphone recordings)
 D=$(cd "$(dirname "$0")" && pwd); L=$1; P=$2; IP=$3; CID=$4; CODECS=$5; S=$6; CY=${7:-1}
 PY=${PY:-python3}; SSPY=${SSPY:-python3}
-mkdir -p "$D/rec"; rm -f "$D/rec/$L"-*
+mkdir -p "$D/rec"; rm -f "$D/rec/$L"-* "$D/$L-dev.txt" "$D/$L-srv.txt"
 # budget: 60 s to connect, then per cycle the recording plus up to 20 s start wait, 1 s stop and the 3 s gap
 B=$((60 + CY * (S + 25)))
 timeout $((B + 60)) "$PY" "$D/../serial_capture.py" "$P" $((B + 30)) "$D/$L-dev.txt" > /dev/null 2>&1 &
