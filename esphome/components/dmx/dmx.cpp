@@ -379,6 +379,8 @@ void DMXComponent::sync_numbers_to_rdm_() {
     }
   }
 }
+#endif  // USE_SENSOR && USE_NUMBER
+}
 #endif  // ESPHOME_DMX_HAS_RDM
 
 void DMXComponent::setup() {
