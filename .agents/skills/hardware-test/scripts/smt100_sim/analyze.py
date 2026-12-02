@@ -54,7 +54,8 @@ for n in sorted(reqs):
         + " ; ".join(r["ev"])
     )
 
-soak = [n for n in reqs if n > NCASES and n < last]
+# the last request may still be waiting for its answer; check it only once it published
+soak = [n for n in reqs if n > NCASES and (n < last or reqs[n]["pubs"])]
 bad = [n for n in soak if [p[1] for p in reqs[n]["pubs"]] != [str(10000 + n)]]
 good = len(soak) - len(bad)
 warns = sum(len(reqs[n]["warn"]) for n in soak)
