@@ -224,6 +224,10 @@ web_server/async_bump/img-*.bin
 web_server/churnmix/*.json
 web_server/churnmix/evbody.txt
 web_server/churnmix/ext/components/https_test/certs.h
+web_server/rest_ab/*.jsonl
+web_server/rest_ab/*.log
+web_server/rest_ab/cap-*.txt
+web_server/rest_ab/sse-*.txt
 wifi_outage/*.txt
 wifi_sniff/*.txt
 wpa3_sniff/*.txt
