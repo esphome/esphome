@@ -14,7 +14,7 @@ timeout $((S * CY + 100)) "$SSPY" "$D/sssrc.py" "ws://$IP:8928/sendspin" "$D/rec
 sleep 3; kill $CP 2>/dev/null; wait $CP 2>/dev/null
 grep -E "START|END|WARN|NO |ERROR|Traceback" "$D/$L-srv.txt" | grep -v "removed source@v1_support"
 RC=0
-[ -s "$D/$L-dev.txt" ] || { echo "serial capture $L-dev.txt is empty or missing"; RC=1; }
+grep -aq "SRC streaming started" "$D/$L-dev.txt" || { echo "serial capture $L-dev.txt has no device log"; RC=1; }
 for f in "$D/rec/$L"-*.wav; do
   [ -e "$f" ] || { echo "no recording"; exit 1; }
   R=$("$SSPY" "$D/srccheck.py" "$f" ${PATTERN:+--pattern} 2>&1) || { RC=1; R="FAILED: $R"; }

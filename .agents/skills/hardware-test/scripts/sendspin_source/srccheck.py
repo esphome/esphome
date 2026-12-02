@@ -74,3 +74,6 @@ if "--pattern" in sys.argv:
             )
         )
 print(" ".join(out))
+if "--pattern" in sys.argv and (n == 0 or badL or len(gaps)):
+    print("PATTERN FAIL: empty recording, L mismatches or counter breaks")
+    sys.exit(1)
