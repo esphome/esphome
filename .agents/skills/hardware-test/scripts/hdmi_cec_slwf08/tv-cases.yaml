@@ -9,6 +9,7 @@ hdmi_cec:
   promiscuous_mode: true
   on_message:
     - opcode: 0x8F
+      destination: ${cec_addr}
       then:
         - hdmi_cec.send:
             destination: !lambda return source;

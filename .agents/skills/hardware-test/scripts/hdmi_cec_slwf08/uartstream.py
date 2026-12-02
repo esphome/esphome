@@ -19,13 +19,21 @@ for path in sys.argv[1:]:
             stream += m.group(1).split(":")
     s = ":".join(stream)
     pos = parsed = writes = 0
+    # Frames differing only in source encode alike, so count a run of them together;
+    # a run is parsed when it has at least one write per frame (extra writes are retries)
+    runs = []
     for f in frames:
         e = enc_hex(f)
+        if runs and runs[-1][0] == e:
+            runs[-1][1] += 1
+        else:
+            runs.append([e, 1])
+    for e, count in runs:
         n = 0
         while s.startswith(e, pos):
             pos += len(e) + 1
             n += 1
-        parsed += n > 0
+        parsed += min(n, count)
         writes += n
     left = len(s[pos:].split(":")) if pos < len(s) else 0
     print(

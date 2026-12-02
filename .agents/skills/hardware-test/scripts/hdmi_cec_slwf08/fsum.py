@@ -38,7 +38,7 @@ if lat := sorted(int(v) for k, v in ev if k == "LAT"):
         f"latency n={len(lat)} min={lat[0]} median={lat[len(lat) // 2]} max={lat[-1]} us;"
         f" >20ms: {sum(x > 20000 for x in lat)}"
     )
-aborts = Counter(v for k, v in ev if k == "TX" and re.match(r"[0-9A-F]0:00:", v))
+aborts = Counter(v for k, v in ev if k == "TX" and re.match(r"[0-9A-F]{2}:00:", v))
 print("feature aborts we sent:", dict(aborts))
 crashes = len(
     re.findall(r"Exception \(|LoadStore|rst cause|Guru|panic|abort\(\)|Backtrace", text)
