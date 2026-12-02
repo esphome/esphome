@@ -352,7 +352,8 @@ rs, st = summary["sessions"] + summary["late"], stall[0] if stall else -1
 bad = [r["idx"] for r in rs if r["backwards"] or r["invalid_json"]]
 bad += [r["idx"] for r in rs if not r["listing_first"]]
 bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
-bad += [r["idx"] for r in summary["sessions"] if not r["bare"] and r["idx"] != st]
+bad += [r["idx"] for r in rs if not r["bare"] and r["idx"] != st]
+bad += [int(i) for i, w in summary.get("stall_window", {}).items() if not w["during"]]
 # resume: delivery after the stall; close: the device closed the stalled stream
 if args.stall_expect:
     end = sessions[st].end
