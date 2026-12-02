@@ -108,13 +108,25 @@ static volatile bool relock_wait = false;
 static volatile uint32_t t_restore = 0, relock_us = 0, halves_since_restore = 0, relock_halves = 0;
 static volatile uint32_t drop_n = 0;
 
-static void reset_stats() {
-  noInterrupts();
+// callers hold interrupts off
+static void clear_stats() {
   memset(&st, 0, sizeof(st));
   st.rise_min = st.fall_min = INT32_MAX;
   st.rise_max = st.fall_max = INT32_MIN;
   st.w_min = UINT32_MAX;
+}
+static void reset_stats() {
+  noInterrupts();
+  clear_stats();
   interrupts();
+}
+// snapshot and reset in one critical section, so no event falls between the two windows
+static Stats take_stats() {
+  noInterrupts();
+  Stats s = st;
+  clear_stats();
+  interrupts();
+  return s;
 }
 
 static void IRAM_ATTR arm(uint32_t target) {
@@ -293,7 +305,7 @@ static void IRAM_ATTR gate_isr() {
       // a gate due late in the half cycle that went on after the crossing (or was stamped after it)
       st.after_zc++;
       az_total = az_total + 1;
-      if ((uint32_t) since > st.after_max)
+      if (since > 0 && (uint32_t) since > st.after_max)
         st.after_max = since;
       last_rise = now;
       rise_ref = ref_us - period_us;
@@ -433,27 +445,26 @@ static void fast() {
   uint32_t dt = millis() - acq_t0;
   if ((int32_t) dt < 0)
     return;
-  if (dt > 6000) {
+  if (dt > (program == 7 ? 5500u : 6000u)) {
     acq_t0 = 0;
-    if (lock_logged && (program == 4 || program == 7))
+    if (lock_logged && (program == 4 || program == 7)) {
       ESP_LOGI("acdm", "LOCK restart w=%d relock=%s relock_us=%u relock_halves=%u", (int) acq_w,
                relock_wait ? "never" : "yes", (unsigned) relock_us, (unsigned) relock_halves);
+    }
     return;
   }
   if (dt >= 1000 && !lock_logged) {
     lock_logged = true;
-    if (first_rise != 0)
+    if (first_rise != 0) {
       ESP_LOGI("acdm", "LOCK boot first_edge_to_first_gate_us=%u edges=%u", (unsigned) (first_rise - first_cross),
                (unsigned) first_rise_cross);
-    else
+    } else {
       ESP_LOGI("acdm", "LOCK boot no gate in the first second");
+    }
   }
   if (dt > 3000 && (dt / 100) % 5 != 0)
     return;
-  noInterrupts();
-  Stats s = st;
-  interrupts();
-  reset_stats();
+  Stats s = take_stats();
   int per = -1, lk = -1;
 #ifdef ACDM_PEEK
   if (dim_out != nullptr) {
@@ -484,12 +495,8 @@ static void boot(esphome::output::FloatOutput *out, int method) {
     set_expected(0.04f, method);
   }
 }
-static void report(const char *tag) {
+static void log_report(const char *tag, const Stats &s) {
   report_pll(tag);
-  noInterrupts();
-  Stats s = st;
-  interrupts();
-  reset_stats();
   auto sd = [](int64_t sum, uint64_t sq, uint32_t n) -> float {
     if (n == 0)
       return 0;
@@ -512,10 +519,14 @@ static void report(const char *tag) {
            s.fall_past_max, (unsigned) ESP.getFreeHeap());
 }
 
+static void report(const char *tag) { log_report(tag, take_stats()); }
+
 static void set_raw(uint16_t v) {
 #ifdef ACDM_PEEK
   auto *d = static_cast<acdm_peek::AcDimmer *>(dim_out);
   (d->*get(acdm_peek::StoreTag())).value = v;
+#else
+  ESP_LOGW("acdm", "raw %u skipped: build without -DACDM_PEEK, the output keeps its level", v);
 #endif
 }
 
@@ -531,11 +542,15 @@ static StatsB sb;
 static volatile uint32_t b_ref = 0, b_rise_ref = 0;
 static volatile int32_t exp_rise_b = -1;
 static esphome::output::FloatOutput *dim_b = nullptr;
-static void reset_b() {
-  noInterrupts();
+// callers hold interrupts off
+static void clear_b() {
   memset(&sb, 0, sizeof(sb));
   sb.mn = INT32_MAX;
   sb.mx = INT32_MIN;
+}
+static void reset_b() {
+  noInterrupts();
+  clear_b();
   interrupts();
 }
 static void IRAM_ATTR gate_b_isr(void *) {
@@ -597,12 +612,15 @@ static void set_expected_b(float level, int method) {
   exp_fall = f;
   check_halves = c;
 }
-static void report_b() {
+// B and A windows end at the same instant, so B's half cycle count matches its rises
+static void report_dual() {
   noInterrupts();
   StatsB s = sb;
-  uint32_t halves = st.halves;
+  Stats a = st;
+  clear_b();
+  clear_stats();
   interrupts();
-  reset_b();
+  const uint32_t halves = a.halves;
   int per = -1, lk = -1, mi = -1;
 #ifdef ACDM_PEEK
   auto *d = static_cast<acdm_peek::AcDimmer *>(dim_b);
@@ -616,6 +634,7 @@ static void report_b() {
            "exp=%d period=%d lock=%d misses=%d",
            phase_name, halves, s.rises, s.with, (int) halves - (int) s.with, s.dbl, s.past, s.n, s.n ? s.mn : 0,
            s.n ? s.mx : 0, s.n ? (double) s.sum / s.n : 0.0, (int) exp_rise_b, per, lk, mi);
+  log_report("dual", a);
 }
 #endif
 
@@ -639,13 +658,11 @@ struct Phase {
   uint8_t noise;
 };
 static const Phase SWEEPS[] = {
-    {"clean", 10000 * MHZ, 10000, 0, NOISE_NONE},      {"midnoise", 10000 * MHZ, 10000, 0, NOISE_MID},
-    {"prenoise", 10000 * MHZ, 10000, 0, NOISE_PRE},    {"jitter", 10000 * MHZ, 10000, 250, NOISE_NONE},
-    {"clean60", 666667, 8333, 0, NOISE_NONE},          {"jitter60", 666667, 8333, 250, NOISE_NONE},
-    {"early", 10000 * MHZ, 10000, 0, NOISE_EARLY},     {"jit300", 10000 * MHZ, 10000, 300, NOISE_NONE},
-    {"rand250", 10000 * MHZ, 10000, -250, NOISE_NONE},
+    {"clean", 10000 * MHZ, 10000, 0, NOISE_NONE},   {"midnoise", 10000 * MHZ, 10000, 0, NOISE_MID},
+    {"prenoise", 10000 * MHZ, 10000, 0, NOISE_PRE}, {"jitter", 10000 * MHZ, 10000, 250, NOISE_NONE},
+    {"clean60", 666667, 8333, 0, NOISE_NONE},       {"jitter60", 666667, 8333, 250, NOISE_NONE},
+    {"early", 10000 * MHZ, 10000, 0, NOISE_EARLY},  {"rand250", 10000 * MHZ, 10000, -250, NOISE_NONE},
 };
-static constexpr int NSWEEP = 6;
 static const float LEVELS[] = {0.10f, 0.25f, 0.50f, 0.75f, 1.0f};
 static const float LOW_LEVELS[] = {0.04f, 0.02f, 0.01f, 0.005f};
 static const uint16_t DROPS[] = {1, 1, 1, 1, 1, 2, 3, 7, 8, 8, 9, 12, 30, 100};
@@ -730,6 +747,7 @@ static void tick(esphome::output::FloatOutput *out, int method) {
     if (k >= 10) {
       if (k == 10 && in == 0) {
         gate_noise = true;
+        cur_level = 0.99f;
         out->set_level(0.99f);
         set_raw(65534);
         phase_name = "nfhold65534gn";
@@ -879,10 +897,6 @@ static void tick(esphome::output::FloatOutput *out, int method) {
     if (secs < 15)
       return;
     uint32_t t = secs - 15;
-    auto rep = [&]() {
-      report_b();
-      report("dual");
-    };
     auto restart = [&]() {
       reset_stats();
       reset_b();
@@ -890,42 +904,42 @@ static void tick(esphome::output::FloatOutput *out, int method) {
     if (t == 0 || t == 42 || t == 74 || t == 96 || t == 118 || t == 140) {
       restart();
     } else if (t == 10) {
-      rep();
+      report_dual();
       gate_noise = true;
       phase_name = "dualgn";
     } else if (t == 20 || t == 30 || t == 52 || t == 62 || t == 84 || t == 106 || t == 128 || t == 150) {
-      rep();
+      report_dual();
     } else if (t == 40) {
-      rep();
+      report_dual();
       apply_phase(SWEEPS[3]);
       phase_name = "dualgnjit";
     } else if (t == 72) {
-      rep();
+      report_dual();
       apply_phase(SWEEPS[0]);
       drop_req = 30;
       phase_name = "dualgnrestart";
     } else if (t == 94) {
-      rep();
+      report_dual();
       drop_req = 30;
     } else if (t == 116) {
-      rep();
+      report_dual();
       apply_phase(SWEEPS[4]);
       set_expected(0.5f, method);
       set_expected_b(ACDM_B_LEVEL, method);
       phase_name = "dualgn60";
     } else if (t == 138) {
-      rep();
+      report_dual();
       apply_phase(SWEEPS[5]);
       phase_name = "dualgnjit60";
     } else if (t == 160) {
-      rep();
+      report_dual();
       apply_phase(SWEEPS[0]);
       set_expected(0.5f, method);
       set_expected_b(ACDM_B_LEVEL, method);
       phase_name = "dualhold";
       restart();
     } else if (t > 160 && (t - 160) % 20 == 0) {
-      rep();
+      report_dual();
     }
     return;
   }
@@ -1094,7 +1108,7 @@ static void tick(esphome::output::FloatOutput *out, int method) {
     if (t == 30) {
       apply_phase(SWEEPS[5]);
     } else if (t == 210) {
-      apply_phase(SWEEPS[8]);
+      apply_phase(SWEEPS[7]);
       set_expected(0.5f, method);
     } else if (t == 330) {
       apply_phase(SWEEPS[3]);

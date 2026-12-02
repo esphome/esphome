@@ -2,6 +2,12 @@
 packages:
   harness: !include esp32c3.yaml
 output:
+  # GPIO4 is shared only here, so both users set allow_other_uses
+  - id: !extend dim
+    zero_cross_pin:
+      number: GPIO4
+      mode: INPUT
+      allow_other_uses: true
   - platform: ac_dimmer
     id: dimb
     gate_pin: GPIO10

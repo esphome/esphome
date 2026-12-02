@@ -241,7 +241,8 @@ def mode_early(f: str) -> None:
                 )
             )
         )
-    ev = [e for e in ev if e[0][0] < 50 and len(e) > 20][:10]
+    # fast() runs every 100 ms apart from the 1 s tick, so the first sample lands up to ~100 ms in
+    ev = [e for e in ev if e[0][0] < 150 and len(e) > 20][:10]
     if not ev:
         print(f, "no early pulse events")
         return

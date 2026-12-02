@@ -1,7 +1,7 @@
 # ac_dimmer harness v2 on an ESP32-C3: no jumper. GPIO4 is the generator output and the dimmer's zero cross input,
 # GPIO7 the gate with an input interrupt. acdm32.hpp is generated from acdm2.hpp by port32.py (rerun after every edit).
-# Substitutions: name, method, method_name, method_idx, program, peek_flag, dual_flag (-DACDM_DUAL for program 14 with
-# dual.yaml, else any other define) and boot_b (`acdm::start_b(id(dimb));` with dual.yaml, else empty).
+# Substitutions: name, method, method_name, method_idx, min_power, min_pm, program, peek_flag, dual_flag (-DACDM_DUAL
+# for program 14 with dual.yaml, else any other define) and boot_b (`acdm::start_b(id(dimb));` with dual.yaml, else empty).
 esphome:
   name: ${name}
   includes:
@@ -15,7 +15,7 @@ esphome:
     then:
       - lambda: |-
           ESP_LOGI("acdm", "BOOT method=${method_name}");
-          acdm::start(0, ${program}, 100);
+          acdm::start(0, ${program}, ${min_pm});
           ${boot_b}
           acdm::boot(id(dim), ${method_idx});
 
@@ -42,8 +42,8 @@ output:
     zero_cross_pin:
       number: GPIO4
       mode: INPUT
-      allow_other_uses: true
     method: ${method}
+    min_power: ${min_power}
 
 interval:
   - interval: 100ms
