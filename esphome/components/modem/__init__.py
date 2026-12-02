@@ -66,15 +66,17 @@ MODEM_MODELS = {
 # SIM800 V1.10 (on >= 1.2 s, off >= 1.5 s), SIM7000 V1.04 (on >= 1 s, off >= 1.2 s, UART >= 4.5 s), SIM7070
 # V1.03 (on >= 1 s, off >= 1.2 s, UART >= 1.8 s), SIM7080G V1.03 (on >= 1 s, off >= 1.2 s, UART >= 2.5 s) and SIM7600
 # V1.06 (on 500 ms typical, off 2.5 s to 5 s, UART 11 to 12 s).
-# The off hold has a margin over the minimum, the boot wait at least 5 s, since a modem sent bytes while it still
-# boots (SIM7070G) stayed silent until switched off. Models missing here need all three times in the config.
+# The default off hold has a margin over the minimum, and each model's default boot wait is at least 5 s, since a
+# modem sent bytes while it still booted (SIM7070G) stayed silent until switched off; a config may set its own. Models
+# missing here need all three times in the config. The last value is the guide's switch-off minimum, which a press
+# must stay below whatever the config sets.
 POWER_KEY_TIMINGS = {
-    "BG96": ("500ms", "1s", "5s"),
-    "SIM800": ("1200ms", "2s", "5s"),
-    "SIM7000": ("1s", "2s", "5s"),
-    "SIM7070": ("1s", "2s", "5s"),
-    "SIM7080": ("1s", "2s", "5s"),
-    "SIM7600": ("500ms", "3s", "15s"),
+    "BG96": ("500ms", "1s", "5s", "650ms"),
+    "SIM800": ("1200ms", "2s", "5s", "1500ms"),
+    "SIM7000": ("1s", "2s", "5s", "1200ms"),
+    "SIM7070": ("1s", "2s", "5s", "1200ms"),
+    "SIM7080": ("1s", "2s", "5s", "1200ms"),
+    "SIM7600": ("500ms", "3s", "15s", "2500ms"),
 }
 
 modem_ns = cg.esphome_ns.namespace("modem")
@@ -154,10 +156,19 @@ def _power_key_timings(config: ConfigType) -> ConfigType:
             f"{CONF_SWITCH_ON_TIME}, {CONF_SWITCH_OFF_TIME} and {CONF_BOOT_TIME} from its hardware design guide",
             path=[CONF_POWER_KEY],
         )
-    if defaults is not None:
-        for key, default in zip(keys, defaults, strict=True):
-            power_key.setdefault(key, cv.positive_time_period_milliseconds(default))
     # A press that switches the modem on must not switch off a modem that is only slow to boot
+    if defaults is not None:
+        *model_times, switch_off_minimum = defaults
+        for key, default in zip(keys, model_times, strict=True):
+            power_key.setdefault(key, cv.positive_time_period_milliseconds(default))
+        if power_key[CONF_SWITCH_ON_TIME] >= cv.positive_time_period_milliseconds(
+            switch_off_minimum
+        ):
+            raise cv.Invalid(
+                f"{CONF_SWITCH_ON_TIME} must be shorter than {switch_off_minimum}, the "
+                f"{config[CONF_MODEL]}'s shortest hold that switches it off",
+                path=[CONF_POWER_KEY, CONF_SWITCH_ON_TIME],
+            )
     if power_key[CONF_SWITCH_ON_TIME] >= power_key[CONF_SWITCH_OFF_TIME]:
         raise cv.Invalid(
             f"{CONF_SWITCH_ON_TIME} must be shorter than {CONF_SWITCH_OFF_TIME}",

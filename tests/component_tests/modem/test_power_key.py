@@ -83,11 +83,16 @@ def test_model_without_timings_needs_all_three(model: str) -> None:
 
 def test_press_must_be_shorter_than_the_hold() -> None:
     config = {
-        CONF_MODEL: "SIM7080",
-        CONF_POWER_KEY: {CONF_PIN: 32, CONF_SWITCH_ON_TIME: _ms("2s")},
+        CONF_MODEL: "GENERIC",
+        CONF_POWER_KEY: {
+            CONF_PIN: 32,
+            CONF_SWITCH_ON_TIME: _ms("3s"),
+            CONF_SWITCH_OFF_TIME: _ms("2s"),
+            CONF_BOOT_TIME: _ms("5s"),
+        },
     }
 
-    with pytest.raises(Invalid, match="must be shorter than"):
+    with pytest.raises(Invalid, match="must be shorter than switch_off_time"):
         _power_key_timings(config)
 
 
@@ -97,10 +102,34 @@ def test_no_power_key_is_left_alone() -> None:
     assert _power_key_timings(config) == {CONF_MODEL: "GENERIC"}
 
 
+def test_press_must_stay_below_the_models_switch_off_minimum() -> None:
+    """The SIM7070 switches off after 1.2 s, even with a longer configured hold."""
+    config = {
+        CONF_MODEL: "SIM7070",
+        CONF_POWER_KEY: {CONF_PIN: 32, CONF_SWITCH_ON_TIME: _ms("1500ms")},
+    }
+
+    with pytest.raises(Invalid, match="SIM7070's shortest hold that switches it off"):
+        _power_key_timings(config)
+
+
+def test_a_shorter_press_than_the_default_is_accepted() -> None:
+    config = {
+        CONF_MODEL: "SIM7070",
+        CONF_POWER_KEY: {CONF_PIN: 32, CONF_SWITCH_ON_TIME: _ms("200ms")},
+    }
+
+    assert _power_key_timings(config)[CONF_POWER_KEY][CONF_SWITCH_ON_TIME] == _ms(
+        "200ms"
+    )
+
+
 @pytest.mark.parametrize("model", sorted(POWER_KEY_TIMINGS))
 def test_model_timings_are_valid(model: str) -> None:
     """Each model's press switches it on without switching it off, within the schema's ranges."""
     assert model in MODEM_MODELS
-    switch_on, switch_off, boot = (_ms(value) for value in POWER_KEY_TIMINGS[model])
-    assert _ms("10ms") <= switch_on < switch_off <= _ms("10s")
+    switch_on, switch_off, boot, switch_off_minimum = (
+        _ms(value) for value in POWER_KEY_TIMINGS[model]
+    )
+    assert _ms("10ms") <= switch_on < switch_off_minimum <= switch_off <= _ms("10s")
     assert boot <= _ms("60s")

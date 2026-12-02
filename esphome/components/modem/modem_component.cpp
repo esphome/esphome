@@ -553,23 +553,19 @@ void ModemComponent::task_entry(void *arg) { static_cast<ModemComponent *>(arg)-
 
 void ModemComponent::run_task_() {
   while (true) {
-    // A modem that is restarting or booting gets nothing, not even send_at(), until the wait is over. disable() still
-    // goes ahead for a modem that has not answered (one booting after a power key press): its teardown sends nothing.
-    bool quiet = false;
+    // A modem that is restarting or booting gets nothing, not even send_at(), until the wait is over; disable() too,
+    // since a modem the power key has just switched on still has its radio turned off once it answers
     if (this->quiet_ms_ != 0) {
       const uint32_t since = millis() - this->quiet_started_ms_;
-      if (since >= this->quiet_ms_) {
-        this->quiet_ms_ = 0;
-      } else if (this->modem_synced_ || this->target_state_.load() != ModemState::MODEM_STATE_DISABLED) {
+      if (since < this->quiet_ms_) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(this->quiet_ms_ - since));
         continue;
-      } else {
-        quiet = true;
       }
+      this->quiet_ms_ = 0;
     }
 #ifdef USE_MODEM_SEND_AT
     // A command from send_at() goes out between state steps, never in the middle of a sequence
-    if (!quiet && this->at_pending_.load(std::memory_order_acquire)) {
+    if (this->at_pending_.load(std::memory_order_acquire)) {
       this->at_(this->at_command_, this->at_timeout_);
       this->at_pending_.store(0, std::memory_order_release);
     }
@@ -678,8 +674,14 @@ ModemState ModemComponent::handle_state_enabling_() {
   // The last probe pass got no answer; run_task_() keeps quiet while the modem boots, then this state probes again
   if (this->power_key_press_due_) {
     this->power_key_press_due_ = false;
-    this->press_power_key_();
-    return ModemState::MODEM_STATE_ENABLING;
+    // A later press waited out the probe backoff, during which a slow modem may have finished booting (or a send_at()
+    // got an answer): one that answers now is not pressed, since the third press would switch it off
+    if (this->power_key_presses_ != 0 && this->at_reply_("AT", PROBE_TIMEOUT_MS) != command_result::TIMEOUT) {
+      this->power_key_presses_ = 0;
+    } else {
+      this->press_power_key_();
+      return ModemState::MODEM_STATE_ENABLING;
+    }
   }
 #endif
   // With echo on (SIM7670G after power-up), the modem sends esp_modem's PPP probe back and the detection takes it for
@@ -1082,7 +1084,15 @@ ModemState ModemComponent::handle_state_wait_ip_() {
 ModemState ModemComponent::handle_state_disconnecting_() {
   // Each teardown command holds the task for up to 20 s, so a modem that never answered is skipped
   if (!this->modem_synced_) {
+#ifdef USE_MODEM_POWER_KEY
+    // unless a press may have switched it on since: one that answers now has its radio turned off like any other
+    if (this->power_key_presses_ == 0 || this->dce_->sync() != command_result::OK) {
+      return ModemState::MODEM_STATE_DISABLED;
+    }
+    this->power_key_presses_ = 0;
+#else
     return ModemState::MODEM_STATE_DISABLED;
+#endif
   }
   this->modem_synced_ = false;
   // COMMAND_MODE stops PPP and leaves CMUX; the manual exit only applies to a warm reboot
@@ -1279,7 +1289,7 @@ ModemState ModemComponent::restart_for_sim_(uint32_t now) {
 #ifdef USE_MODEM_POWER_KEY
 void ModemComponent::hold_power_key_(uint32_t ms) {
   this->power_key_pin_->digital_write(true);
-  vTaskDelay(pdMS_TO_TICKS(ms));
+  delay(ms);  // NOLINT: at least ms, on the modem task
   this->power_key_pin_->digital_write(false);
 }
 
@@ -1290,7 +1300,7 @@ void ModemComponent::press_power_key_() {
   if (this->power_key_presses_ == POWER_KEY_OFF_EVERY) {
     ESP_LOGW(TAG, "Modem still not responding; holding the power key %u ms to switch it off", this->power_key_off_ms_);
     this->hold_power_key_(this->power_key_off_ms_);
-    vTaskDelay(pdMS_TO_TICKS(POWER_KEY_OFF_WAIT_MS));
+    delay(POWER_KEY_OFF_WAIT_MS);  // NOLINT
   }
   ESP_LOGI(TAG, "Pressing the power key (%u ms); waiting %u ms for the modem to boot", this->power_key_on_ms_,
            this->power_key_boot_ms_);
