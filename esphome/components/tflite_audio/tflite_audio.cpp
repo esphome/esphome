@@ -77,7 +77,7 @@ void TFLiteAudio::loop() {
     if (this->stop_after_detection_)
       this->stop();
     // After stop(), so an automation can call start() again.
-    this->wake_word_detected_trigger_.trigger(this->wake_word_);
+    this->wake_word_detected_trigger_.trigger(StringRef(this->wake_word_));
   }
 
   // An engine that failed after start() runs no task for anyone.
@@ -185,6 +185,7 @@ void TFLiteAudio::unload_streaming_model_() {
   if (this->is_model_loaded() && !this->unload_model())
     return;
   this->set_resource_variables(nullptr);
+  this->detected_ = false;  // a detection of this session must not stop the next one
   if (this->variable_arena_ != nullptr) {
     RAMAllocator<uint8_t> allocator;
     allocator.deallocate(this->variable_arena_, VARIABLE_ARENA_SIZE);

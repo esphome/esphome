@@ -19,6 +19,7 @@ from esphome.components.tflite_micro_runtime import (
     declare_model,
     final_validate,
 )
+from esphome.components.tflite_micro_runtime.schema import TENSOR_ARENA_SIZE_SCHEMA
 from esphome.components.tflite_model_io.model_reader import read_model_io
 from esphome.components.tflite_model_source import (
     resolve_model_manifest,
@@ -70,13 +71,12 @@ V1_MANIFEST_VALUES = {CONF_FEATURES_STEP_SIZE: 20, CONF_TENSOR_ARENA_SIZE: 45672
 
 SLIDING_WINDOW_RANGE = cv.int_range(min=1, max=255)
 FEATURES_STEP_RANGE = cv.int_range(min=1, max=30)
-
 MANIFEST_KEYS = {
     "probability_cutoff": (CONF_PROBABILITY_CUTOFF, cv.float_range(min=0, max=1)),
     "sliding_window_size": (CONF_SLIDING_WINDOW_SIZE, SLIDING_WINDOW_RANGE),
     "sliding_window_average_size": (CONF_SLIDING_WINDOW_SIZE, SLIDING_WINDOW_RANGE),
     "feature_step_size": (CONF_FEATURES_STEP_SIZE, FEATURES_STEP_RANGE),
-    "tensor_arena_size": (CONF_TENSOR_ARENA_SIZE, cv.int_range(min=1)),
+    "tensor_arena_size": (CONF_TENSOR_ARENA_SIZE, TENSOR_ARENA_SIZE_SCHEMA),
 }
 MANIFEST_MICRO_SCHEMA = cv.Schema(
     {cv.Optional(name): validator for name, (_, validator) in MANIFEST_KEYS.items()}
@@ -262,7 +262,7 @@ async def to_code(config: ConfigType) -> None:
     if on_detected := config.get(CONF_ON_DETECTION):
         await automation.build_automation(
             var.get_wake_word_detected_trigger(),
-            [(cg.std_string, "wake_word")],
+            [(cg.StringRef, "wake_word")],
             on_detected,
         )
 

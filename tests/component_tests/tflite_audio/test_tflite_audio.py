@@ -93,6 +93,8 @@ def test_manifest_of_another_kind_supplies_nothing() -> None:
         {"probability_cutoff": 1.5},
         {"sliding_window_size": 0},
         {"feature_step_size": 40},
+        {"tensor_arena_size": 1},
+        {"tensor_arena_size": 5000000},
         {"minimum_esphome_version": "2999.1.0"},
         "not a mapping",
     ],

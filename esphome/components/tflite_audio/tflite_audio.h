@@ -13,7 +13,6 @@
 #include "esphome/core/preferences.h"
 
 #include <atomic>
-#include <string>
 
 namespace esphome::tflite_audio {
 
@@ -48,7 +47,7 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void set_sliding_window_size(size_t size) { this->sliding_window_size_ = size; }
   void set_stop_after_detection(bool stop) { this->stop_after_detection_ = stop; }
   void set_preference_key(uint32_t key);
-  Trigger<std::string> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
+  Trigger<StringRef> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
 
   // For the engine.
 
@@ -88,7 +87,7 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
 
   AudioEngine *engine_{nullptr};
   const char *wake_word_{""};
-  Trigger<std::string> wake_word_detected_trigger_;
+  Trigger<StringRef> wake_word_detected_trigger_;
   DetectionWindow window_;
   uint8_t *variable_arena_{nullptr};
   size_t sliding_window_size_{5};
