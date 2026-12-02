@@ -3,9 +3,10 @@ the server's SRVDL line (byte count, CRC and pattern errors), then the client's 
 SDO server and last STAT lines. A download that timed out after its last data takes the next SRVDL line of its size
 when there is one (its answer was lost), but that pairing is a guess, so later pairs are marked uncertain; a server
 abort means no SRVDL line. Exit 1 on a FAIL step, a download without a matching SRVDL line, a DONE line with fail
-over 0, fewer RES or DONE lines than the plan's steps and repeat count, or a client reboot. SRVDL lines stamped
-before the client's CLIREADY are skipped (run.sh captures both with --ms)."""
+over 0, fewer RES or DONE lines than the plan's steps and repeat count, or a client reboot. The leading SRVDL lines
+stamped before the client's CLIREADY are skipped (run.sh captures both with --ms)."""
 
+import itertools
 import pathlib
 import re
 import sys
@@ -24,10 +25,12 @@ srv = lines(sys.argv[2]) if len(sys.argv) > 2 else []
 ready = [x for x in cli if "CLIREADY" in x]
 # a Pico server is captured from its own boot, so a download the client finished before its reset is dropped
 t_ready = stamp(ready[0]) if ready else ""
+# skip only the leading lines, so a run that crosses midnight keeps its later ones
 dls = [
     dict(re.findall(r"(\w+)=(-?[0-9a-f]+)", x.split("SRVDL", 1)[1]))
-    for x in srv
-    if "SRVDL" in x and stamp(x) >= t_ready
+    for x in itertools.dropwhile(
+        lambda x: stamp(x) < t_ready, (x for x in srv if "SRVDL" in x)
+    )
 ]
 n_ul = sum("SRVUL" in x for x in srv)
 DL_STEPS = (

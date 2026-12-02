@@ -443,12 +443,14 @@ void BlkCli::ul_ack_(const char *why) {
 }
 
 // an expected abort counts only for the transfer's own object, after the upload size was written; the rejection
-// steps must be refused at initiation, not after the server started sending
+// steps (no fault) must be refused at initiation, not after the server started; fault steps abort later
 void BlkCli::server_abort_(const uint8_t *d) {
   const uint32_t code = encode_value_le<uint32_t>(d + 4);
   const uint16_t index = d[1] | (d[2] << 8);
   const uint16_t want = (this->st_->kind == BUL || this->st_->kind == SUL) ? UL_INDEX : DL_INDEX;
-  if (this->state_ == SIZE_WAIT || index != want || (this->st_->expect_abort != 0 && this->state_ != BUL_INIT)) {
+  const bool reject = this->st_->expect_abort != 0 && this->st_->fault == F_NONE;
+  const State init = this->st_->kind == BDL ? BDL_INIT : BUL_INIT;
+  if (this->state_ == SIZE_WAIT || index != want || (reject && this->state_ != init)) {
     ESP_LOGW(TAG, "abort %08x for 0x%04x in state %u", (unsigned) code, index, this->state_);
     this->finish_(false, 0, "abort-wrong-phase");
     return;
