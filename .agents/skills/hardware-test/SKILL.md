@@ -214,9 +214,13 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `dfrobot_sen0395/` (API driver and case runner)
 - `display_recorder/` (recording fake display component, test image writer, scene package, host checker)
 - `ds248x_sim/` (DS2482-800 simulator, configs, driver)
+- `e131/` (hand-built sACN sender with several sources, pixel change monitor, ESP32 and ESP8266 packages, scenario
+  scripts for arbitration, handoff and omitted slots, runner and summaries)
 - `entity_icons/` (icon and device class readback over the API, MQTT discovery, web_server and dump_config, with a
   comparer)
 - `entity_transport/trcheck.py` (remote entity values against the sender's)
+- `esp32_camera/` (ESP32-S3-ETH OV5640 package with control numbers and heap logging, SCCB and pin diagnostics, API
+  driver for quality, frame size and stream timing)
 - `esp8266_edges/` (GPIO edge logger and 8N1 decoder, `jsn_sr04t` probe and counters, I2C bus sniffer and decoder, SDA
   unstick, VL53L1X register logger)
 - `esp8266_flash_prefs/` (Wi-Fi scan versus flash erase repro, interrupt load during the flash sync, reset and restore
@@ -264,6 +268,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `i2s_loopback/` (I2S microphone loopback with a DC generator)
 - `improv/` (Improv serial and BLE clients, serial scan reply dump, open AP config, package and runner, USB Serial/JTAG
   heap and log burst configs, console write stress, log burst checker)
+- `improv_max/` (max-size Improv frame and back-to-back request clients, dense log burst package with ESP8266, C3 and
+  RP2 configs, console ring size probe, burst checker, runners with a preferences erase between rounds)
 - `interval/` (plain and delayed interval package, timing summary and runner)
 - `ipv6_boot/` (milestone probe header with a netif fault injection wrap, base config with busy loop and injection
   add-ons, runner and analyzer)
@@ -297,6 +303,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `mcp251xfd/` (CAN FD loopback stream, queue, TX object, forced mode, chip reset and CS counter harness, package with
   loopback, CLASSIC window and bus-off configs, runner)
 - `mdns/` (unicast mDNS dump, hammer and latency)
+- `mipi_csi/` (ESP32-P4 camera base and trigger packages, NVS burst package, variant runner, single image and stream
+  driver, NVS burst driver, OTA loop while streaming)
 - `modem/` (button and sensor driver over the plaintext API, also used for the BLE MIDI boards, AT commands for the UART
   passthrough; SIM7670G and SIM7080G CFUN fallback configs with a PPP traffic button, flash, reboot and disable flow,
   OTA flow, AT line filter, USB AT port client)
@@ -344,6 +352,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `rtttl_edge_tap/` (note onset and release tap)
 - `scd30/` (SCD30 package, clock stretch timer, SDA unstick, runner and counts)
 - `sensor_filters/` (every filter shape with a fixed input sequence, per-board packages and runner)
+- `sendspin_source/` (Sendspin source server with codec choice and client approval, bit-exact S3 loopback tone generator,
+  frame checker, stats summary, runner and flasher)
 - `serial_proxy/` (simulated serial device, raw API client, case suite)
 - `sigma_delta/` (sigma_delta pin density probe, sequence generator, analyzer, runner)
 - `signed_ota/` (C3 config with `verification_keys`, signing and CRC corruption script, OTA sequence runner)
@@ -363,8 +373,10 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `static_buffer/` (`cg.static_buffer` probe components and config)
 - `sun/` (longitude sweep package, runner and checker)
 - `sx127x_sim/` (fake SX1276, SX126x and SX1231, two radios on a simulated air, SPI byte stream recorder and comparer,
-  SX1231 SPI record runner and comparer)
+  SX1231 SPI record runner and comparer, long packet FIFO level model with a config generator, runner and summary)
 - `tca9548a_real/` (mux scan, Wire transaction trace, soft watchdog runner)
+- `tcp_uart/` (multi-client harness component with a request/reply responder on a UART wire or an in-memory pair,
+  ESP32 and ESP8266 wire configs, tagged Python clients for load, pool, allow list, idle timeout, churn and stopread)
 - `tcpbench/` (TCP and UDP throughput component, host bench, P4-WIFI6 builds, round runner, summary, C6 co-processor
   update)
 - `trf7962a_sim/` (fake TRF7962A behind the SPI bus with a scenario phase table)
@@ -375,6 +387,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   S31 configs, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
+- `uart_sim/dsmr/` (DSMR and Luxembourg telegram builders and serial meter, config generator, case and soak driver over
+  the API)
 - `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and per-node mode,
   time remaining and flow level, with a config generator, select driver, checker and runner)
 - `uart_sim/frame_format/` (LengthFrameReader case generator for six components on virtual_uart buses, step player with
@@ -400,8 +414,12 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   config, `/events` head, multi-client, stall, Wi-Fi drop and churn modes with their config, head comparer and runner,
   `async_bump/` ESPAsyncWebServer bump flows and ESP8266 web OTA cases)
 - `web_server/churnmix/` (`/events` close pattern churn with observers and REST, quiet rate run, HTTPS 501 check with a
-  bench HTTPS component, summary)
+  bench HTTPS component, summary, idle-then-write stream check with its package)
 - `web_server/json_ab.py` (byte-level A/B of every web_server JSON document, with its entity package)
+- `web_server/rest_ab/` (one entity per REST domain with light readback sensors, all-domain REST driver with an
+  `/events` capture, two-build compare and runner)
+- `web_server/sse_multi/` (multi-session `/events` reader with stalls and late joins, counter and probe packages with an
+  allocation counter, runner, phase and build comparers)
 - `wifi_channel/` (channel switching with a bench AP)
 - `wifi_outage/` (test router and outage driver with a DHCP release hook)
 - `wifi_restart/` (WPA3 mixed WISP upstream, static IP DUTs with syslog, runner and summary)
