@@ -167,8 +167,9 @@ class Bridge:
                 self.p(f"ctl {json.dumps(m)}")
                 await ws.send(json.dumps({"ack": op}))
         finally:
-            self.attached = False
-            self.ws = None
+            if self.ws is ws:
+                self.attached = False
+                self.ws = None
             self.p("ws closed")
 
 
