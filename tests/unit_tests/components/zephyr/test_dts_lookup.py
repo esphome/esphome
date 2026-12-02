@@ -1,6 +1,6 @@
 """Tests for reading a board's devicetree with Zephyr's own devicetree step."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 import json
 import logging
 import os
@@ -16,8 +16,14 @@ from typing import Any
 import pytest
 
 from esphome.components.zephyr import dts_lookup
-from esphome.components.zephyr.const import KEY_BOARD_EDT_CACHE, KEY_ZEPHYR
+from esphome.components.zephyr.const import (
+    KEY_BOARD_EDT_CACHE,
+    KEY_BOARD_LOOKUP_CACHE,
+    KEY_ZEPHYR,
+)
 from esphome.components.zephyr.dts_lookup import (
+    _bus_node_labels,
+    _cached_for_board,
     _DtsReadError,
     _get_edt,
     _load_edtlib,
@@ -407,7 +413,7 @@ def _edit_args(**changes: Any) -> None:
         # Corrupt in a way that raises TypeError, not UnpicklingError
         (
             lambda s: (_out_dir() / "edt.pickle").write_bytes(b"}]]s."),
-            "can't read .*edt.pickle: cannot use 'list' as a dict key",
+            "can't read .*edt.pickle: .*'list'",
         ),
     ],
 )
@@ -558,31 +564,154 @@ def test_load_edtlib_without_the_workspace_copy(tmp_path: Path) -> None:
         _load_edtlib(tmp_path)
 
 
+def test_cached_for_board_builds_once_per_board_and_name() -> None:
+    CORE.data[KEY_ZEPHYR] = {}
+    built: list[tuple[str, Hashable]] = []
+
+    def lookup(board: str, name: Hashable, value: object) -> object:
+        def build() -> object:
+            built.append((board, name))
+            return value
+
+        return _cached_for_board(board, name, build)
+
+    for _ in range(2):
+        assert lookup(BOARD, "a", [1]) == [1]
+        # A different name or board is a different lookup
+        assert lookup(BOARD, ("b", "x"), [2]) == [2]
+        assert lookup("other_board", "a", [3]) == [3]
+        # None is a result too
+        assert lookup(BOARD, "none", None) is None
+    assert built == [
+        (BOARD, "a"),
+        (BOARD, ("b", "x")),
+        ("other_board", "a"),
+        (BOARD, "none"),
+    ]
+
+
+def test_cached_for_board_keeps_nothing_when_build_raises() -> None:
+    CORE.data[KEY_ZEPHYR] = {}
+
+    def build() -> object:
+        raise EsphomeError("no devicetree")
+
+    with pytest.raises(EsphomeError, match="no devicetree"):
+        _cached_for_board(BOARD, "a", build)
+    assert CORE.data[KEY_ZEPHYR][KEY_BOARD_LOOKUP_CACHE] == {}
+
+
 class _FakeNode:
     def __init__(
         self,
         labels: list[str],
+        buses: list[str],
         status: str = "okay",
+        path: str = "/soc/serial@40004400",
         aliases: list[str] | None = None,
         binding_path: str | None = None,
-        path: str = "/soc/node",
     ) -> None:
         self.labels = labels
+        self.buses = buses
         self.status = status
+        self.path = path
         self.aliases = aliases or []
         self.binding_path = binding_path
-        self.path = path
+
+
+class _FakeEdt:
+    def __init__(
+        self, nodes: list[_FakeNode], chosen_nodes: dict[str, _FakeNode]
+    ) -> None:
+        self._nodes = nodes
+        self.chosen_nodes = chosen_nodes
+        self.scans = 0
+
+    @property
+    def nodes(self) -> list[_FakeNode]:
+        self.scans += 1
+        return self._nodes
 
 
 @pytest.fixture
-def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[[list[_FakeNode]], None]:
+def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _FakeEdt]:
     """Give every board the devicetree passed in."""
 
-    def _set(nodes: list[_FakeNode]) -> None:
-        edt = SimpleNamespace(nodes=nodes)
+    def _set(
+        nodes: list[_FakeNode], chosen_nodes: dict[str, _FakeNode] | None = None
+    ) -> _FakeEdt:
+        CORE.data[KEY_ZEPHYR] = {}
+        edt = _FakeEdt(nodes, chosen_nodes or {})
         monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+        return edt
 
     return _set
+
+
+def _uart(label: str, status: str = "okay") -> _FakeNode:
+    return _FakeNode([label], ["uart"], status)
+
+
+def test_bus_node_labels_enabled_first(board_edt: Callable[..., _FakeEdt]) -> None:
+    board_edt(
+        [
+            _uart("usart3", "disabled"),
+            _uart("usart10"),
+            _uart("usart2"),
+            _uart("lpuart1"),
+            _uart("usart10", "disabled"),
+            _uart("usart1", "disabled"),
+            # Another bus
+            _FakeNode(["i2c1"], ["i2c"]),
+        ]
+    )
+    # Numbers compare as numbers: usart2 before usart10
+    assert _bus_node_labels(BOARD, "uart") == [
+        "lpuart1",
+        "usart2",
+        "usart10",
+        "usart1",
+        "usart3",
+    ]
+    assert _bus_node_labels(BOARD, "i2c") == ["i2c1"]
+
+
+@pytest.mark.parametrize(
+    ("chosen_as", "listed"),
+    [
+        ((), "/soc/serial@40004800"),
+        (("zephyr,console",), "/soc/serial@40004800 (zephyr,console)"),
+        # Every name a node is chosen as
+        (
+            ("zephyr,console", "zephyr,shell-uart"),
+            "/soc/serial@40004800 (zephyr,console, zephyr,shell-uart)",
+        ),
+    ],
+)
+def test_bus_nodes_without_a_label_warn_once(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    chosen_as: tuple[str, ...],
+    listed: str,
+) -> None:
+    chosen = _FakeNode([], ["uart"], path="/soc/serial@40004800")
+    edt = board_edt(
+        [
+            _uart("usart1"),
+            _FakeNode([], ["uart"]),
+            chosen,
+            # Another bus: not listed
+            _FakeNode([], ["i2c"], path="/soc/i2c@40005400"),
+        ],
+        dict.fromkeys(chosen_as, chosen),
+    )
+    for _ in range(2):
+        assert _bus_node_labels(BOARD, "uart") == ["usart1"]
+    message = "ESPHome can't use these uart nodes, which have no label"
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        f"Board '{BOARD}': {message}: /soc/serial@40004400, {listed}"
+    ]
+    assert edt.scans == 1
 
 
 _WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml"
@@ -592,15 +721,17 @@ _WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml
     ("nodes", "expected"),
     [
         # The board already aliases watchdog0 to an enabled node
-        ([_FakeNode(["wdt0"], aliases=["watchdog0"])], ("wdt0", True)),
-        ([_FakeNode([], aliases=["watchdog0"])], (None, True)),
+        ([_FakeNode(["wdt0"], [], aliases=["watchdog0"])], ("wdt0", True)),
+        ([_FakeNode([], [], aliases=["watchdog0"])], (None, True)),
         # STM32 shape: a watchdog node exists, found by its binding, but nothing
         # aliases it
         (
             [
-                _FakeNode(["uart0"], binding_path="/zephyr/dts/bindings/serial/x.yaml"),
-                _FakeNode([], binding_path=_WDT_BINDING),
-                _FakeNode(["wwdg"], status="disabled", binding_path=_WDT_BINDING),
+                _FakeNode(
+                    ["uart0"], [], binding_path="/zephyr/dts/bindings/serial/x.yaml"
+                ),
+                _FakeNode([], [], binding_path=_WDT_BINDING),
+                _FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
             ],
             ("wwdg", False),
         ),
@@ -609,6 +740,7 @@ _WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml
             [
                 _FakeNode(
                     ["wwdg"],
+                    [],
                     status="disabled",
                     aliases=["watchdog0"],
                     binding_path=_WDT_BINDING,
@@ -619,9 +751,10 @@ _WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml
         # The board's alias wins over a guess even when its node is disabled
         (
             [
-                _FakeNode(["wdt30"], status="disabled", binding_path=_WDT_BINDING),
+                _FakeNode(["wdt30"], [], status="disabled", binding_path=_WDT_BINDING),
                 _FakeNode(
                     ["wdt31"],
+                    [],
                     status="disabled",
                     aliases=["watchdog0"],
                     binding_path=_WDT_BINDING,
@@ -632,16 +765,16 @@ _WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml
         # Without an alias, an enabled watchdog before a disabled one listed first
         (
             [
-                _FakeNode(["wwdg"], status="disabled", binding_path=_WDT_BINDING),
-                _FakeNode(["iwdg"], binding_path=_WDT_BINDING),
+                _FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
+                _FakeNode(["iwdg"], [], binding_path=_WDT_BINDING),
             ],
             ("iwdg", False),
         ),
-        ([_FakeNode(["uart0"])], (None, False)),
+        ([_FakeNode(["uart0"], [])], (None, False)),
     ],
 )
 def test_watchdog_node_label(
-    board_edt: Callable[[list[_FakeNode]], None],
+    board_edt: Callable[..., _FakeEdt],
     nodes: list[_FakeNode],
     expected: tuple[str | None, bool],
 ) -> None:
@@ -652,12 +785,12 @@ def test_watchdog_node_label(
 @pytest.mark.parametrize(
     ("others", "expected", "instead"),
     [
-        ([_FakeNode(["iwdg"], binding_path=_WDT_BINDING)], "iwdg", "iwdg"),
+        ([_FakeNode(["iwdg"], [], binding_path=_WDT_BINDING)], "iwdg", "iwdg"),
         ([], None, "no watchdog"),
     ],
 )
 def test_watchdog_node_label_unlabeled_alias(
-    board_edt: Callable[[list[_FakeNode]], None],
+    board_edt: Callable[..., _FakeEdt],
     caplog: pytest.LogCaptureFixture,
     others: list[_FakeNode],
     expected: str | None,
@@ -665,6 +798,7 @@ def test_watchdog_node_label_unlabeled_alias(
 ) -> None:
     """A disabled aliased node without a label can't be enabled: the guess, with a warning."""
     aliased = _FakeNode(
+        [],
         [],
         status="disabled",
         aliases=["watchdog0"],
