@@ -8,6 +8,8 @@ ESPHOME_LOG_TAG(TAG, "sx127x_transport");
 
 void SX127xTransport::setup() {
   PacketTransport::setup();
+  if (this->is_failed())
+    return;
   this->parent_->register_listener(this);
 }
 
