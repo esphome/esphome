@@ -3,7 +3,8 @@ Steps: q=N (quality), fs=N (frame size index), br=N, ct=N, hog=MB (PSRAM hog), p
 stream=S (stream for S seconds, collect frames), single (single image request), dump, pins, readdr, save=NAME (save
 next frame), fscycle=N:IDX,IDX,... (N rounds while streaming), fssingle=N:IDX,... (each change during a pending
 single image request). A number step fails when its camtest log line is missing or shows the value did not
-take."""
+take; stream and single fail when the frame size differs from the last fs= step. single and save first wait for an
+earlier stream to expire."""
 
 import asyncio
 import contextlib
@@ -47,6 +48,8 @@ async def main():
     frames = []  # (t, len, dims, valid_eoi)
     logf = pathlib.Path(out + "-dev.txt")
     save_next = [None]
+    want = [None]  # dims of the last fs= step
+    last_stream = [0.0]
     frame_evt = asyncio.Event()
 
     def on_state(s):
@@ -83,6 +86,14 @@ async def main():
     def num(name, v):
         cli.number_command(keys[name], float(v))
 
+    def req_stream():
+        last_stream[0] = time.monotonic()
+        cli.request_image_stream()
+
+    async def stream_expired():
+        # the API stops a stream 5 s after the last request; stream frames must not pass a single request
+        await asyncio.sleep(max(0.0, last_stream[0] + 6 - time.monotonic()))
+
     async def num_checked(name, v):
         # the set_action logs one camtest line; fail when it is missing or shows the value did not take
         n0 = len(camlog)
@@ -109,7 +120,7 @@ async def main():
         start = len(frames)
         t0 = time.monotonic()
         while time.monotonic() - t0 < sec:
-            cli.request_image_stream()
+            req_stream()
             await asyncio.sleep(1.0)
         fr = frames[start:]
         times = [t0] + [f[0] for f in fr] + [time.monotonic()]
@@ -125,6 +136,7 @@ async def main():
             "bad": sum(1 for f in fr if not f[3] or not f[2]),
             "fps": len(fr) / sec,
             "uniq": len({f[4] for f in fr}),
+            "last_dims_ok": want[0] is None or (bool(fr) and fr[-1][2] == want[0]),
             "max_gap": round(
                 max(b - a for a, b in zip(times, times[1:], strict=False)), 2
             ),
@@ -140,7 +152,7 @@ async def main():
             for f in frames:
                 if f[0] > t_set and f[2] == want:
                     return f[0] - t_set
-            cli.request_image_stream()
+            req_stream()
             frame_evt.clear()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(frame_evt.wait(), 0.5)
@@ -190,6 +202,8 @@ async def main():
         k, _, v = st.partition("=")
         if k in numbers:
             fails += not await num_checked(numbers[k], v)
+            if k == "fs":
+                want[0] = W.get(int(float(v)))
             await asyncio.sleep(0.5)
         elif k in buttons:
             cli.button_command(keys[buttons[k][0]])
@@ -201,15 +215,21 @@ async def main():
             await asyncio.sleep(0.3)
         elif k == "stream":
             r = await stream_for(float(v.split(":")[0]), v)
-            fails += r["n"] == 0 or r["bad"] > 0 or r["max_gap"] > 10
+            fails += (
+                r["n"] == 0
+                or r["bad"] > 0
+                or r["max_gap"] > 10
+                or not r["last_dims_ok"]
+            )
         elif k == "single":
+            await stream_expired()
             n0 = len(frames)
             t = time.monotonic()
             cli.request_single_image()
             while len(frames) == n0 and time.monotonic() - t < 10:
                 await asyncio.sleep(0.05)
             f = frames[-1] if len(frames) > n0 else None
-            fails += f is None or not f[2] or not f[3]
+            fails += f is None or not f[2] or not f[3] or want[0] not in (None, f[2])
             r = {
                 "label": "single",
                 "lat": (f[0] - t) if f else None,
@@ -219,6 +239,7 @@ async def main():
             print(json.dumps(r), flush=True)
             append(res, json.dumps(r) + "\n")
         elif k == "save":
+            await stream_expired()
             save_next[0] = v
             cli.request_single_image()
             t = time.monotonic()
@@ -232,11 +253,11 @@ async def main():
             rounds, _, idxs = v.partition(":")
             idxs = [int(x) for x in idxs.split(",")]
             if k == "fssingle":
-                # let an earlier stream expire (5 s) so only single requests run
-                await asyncio.sleep(6)
+                await stream_expired()
             for rnd in range(int(rounds)):
                 for ix in idxs:
                     t_set = time.monotonic()
+                    want[0] = W[ix]
                     if k == "fssingle":
                         # size change first, then a single image request that waits through the restart
                         n0 = len(frames)
@@ -260,7 +281,7 @@ async def main():
                         append(res, json.dumps(r) + "\n")
                         await asyncio.sleep(1.0)
                         continue
-                    cli.request_image_stream()
+                    req_stream()
                     num("frame_size", ix)
                     lat = await wait_dims(W[ix], t_set)
                     r = {

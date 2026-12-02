@@ -13,6 +13,7 @@ mipi_csi:
   name: OV5647 Camera
   sensor: OV5647
   sccb_frequency: 400kHz
+  idle_framerate: 0 fps  # an idle frame would pass a single request that did nothing
   on_stream_start:
     - logger.log: {format: "TRIG stream_start", level: INFO}
   on_stream_stop:

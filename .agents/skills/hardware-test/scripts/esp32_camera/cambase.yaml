@@ -74,7 +74,7 @@ esp32_camera:
   frame_buffer_count: 2
   frame_buffer_location: PSRAM
   max_framerate: 15 fps
-  idle_framerate: 0.1 fps
+  idle_framerate: 0 fps  # an idle frame would pass a single request that did nothing
 
 esp32_camera_web_server:
   - port: 8080

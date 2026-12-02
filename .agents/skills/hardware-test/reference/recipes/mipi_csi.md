@@ -24,7 +24,7 @@ esp32_hosted, PSRAM, debug heap and PSRAM sensors), `csi-cam.yaml` (camera with 
 - 800x800: about 27 KB at quality 40, 6.6 to 7 fps against 10 configured; 1280x960 about 92 KB at 6.5 fps; 1920x1080
   about 132 KB at 3.7 fps; 800x640 about 22 KB at 6.7 fps; 800x1280 about 23 KB at 3.1 fps.
 - `on_stream_start` fires on every API stream renewal (the same as esp32_camera); `on_image` also fires on the 10 s
-  idle refresh.
+  idle refresh (off in `csi-cam.yaml`, so an idle frame cannot answer a single request).
 - A 10 minute soak gave 4,204 frames with a flat heap (about 454 KB internal and 28.4 MB PSRAM free).
 - The camera adds about 240 KB of flash and 6.3 KB of static RAM.
 
