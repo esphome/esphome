@@ -298,6 +298,8 @@ extern "C" void nrf_rescue_event(uint16_t code, uint32_t arg) {
 }
 
 extern "C" void nrf_rescue_fatal(unsigned int reason, const void *esf_v) {
+  if (R.pending == WHY_FATAL)
+    return;  // a fault while sampling below: keep the first record
   Fatal &f = R.fatal;
   f.valid = 1;
   f.reason = reason;
@@ -329,11 +331,11 @@ extern "C" void nrf_rescue_fatal(unsigned int reason, const void *esf_v) {
   f.stack_size = t->stack_info.size;
   const char *name = k_thread_name_get(t);
   strncpy(f.thread, name ? name : "?", sizeof(f.thread) - 1);
+  R.pending = WHY_FATAL;
 #ifdef NRF_RESCUE_STACK_INFO
   k_thread_foreach_unlocked(sample_thread, nullptr);
   sample_isr_stack();
 #endif
-  R.pending = WHY_FATAL;
 }
 
 namespace esphome::nrf_rescue {
