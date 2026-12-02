@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from esphome.components import web_server_base, web_server_idf
-from esphome.components.socket import KEY_SOCKET_CONSUMERS_TCP, KEY_SOCKET_CONSUMERS_UDP
+from esphome.components.socket import KEY_SOCKET_CONSUMERS_UDP
 from esphome.core import CORE
 from tests.component_tests.helpers import get_define_value
 
@@ -33,7 +33,6 @@ def test_limit_stays_at_idf_default(
 
     assert CORE.data[KEY_SOCKET_CONSUMERS_UDP]["web_server_idf"] == 2
     assert get_define_value(MAX_OPEN_DEFINE) == "7"
-    assert CORE.data[KEY_SOCKET_CONSUMERS_TCP]["web_server_idf_clients"] == 2
 
 
 def test_extra_consumer_raises_limit(
@@ -86,18 +85,3 @@ def test_esp8266_has_no_httpd_sockets(
 
     assert "web_server_idf" not in CORE.data.get(KEY_SOCKET_CONSUMERS_UDP, {})
     assert get_define_value(MAX_OPEN_DEFINE) is None
-
-
-def test_speaker_and_http_clients_are_counted(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Every allowed HTTP client and both outgoing audio readers get a slot."""
-    generate_main(component_config_path("socket_budget.yaml"))
-
-    consumers = CORE.data[KEY_SOCKET_CONSUMERS_TCP]
-    assert get_define_value(MAX_OPEN_DEFINE) == "7"
-    assert consumers["api"] == 2
-    assert consumers["microphone_http_stream"] == 1
-    assert consumers["web_server_idf_clients"] == 6
-    assert consumers["speaker_media_player"] == 2

@@ -73,19 +73,15 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _requested_httpd_clients() -> int:
+def _httpd_max_open_sockets() -> int:
+    """Client limit for the httpd server: the registered clients, at least the ESP-IDF
+    default, and no more than a user-set CONFIG_LWIP_MAX_SOCKETS allows."""
     max_open = max(
         DEFAULT_HTTPD_MAX_OPEN_SOCKETS, web_server_base.get_httpd_client_count()
     )
     # Each TLS session takes memory, so HTTPS keeps ESP-IDF's HTTPS connection limit.
     if _get_data().ssl:
-        return min(max_open, HTTPS_MAX_CONNECTIONS)
-    return max_open
-
-
-def _httpd_max_open_sockets() -> int:
-    """Cap the HTTP server's client count when the user explicitly sets a lwIP limit."""
-    max_open = _requested_httpd_clients()
+        max_open = min(max_open, HTTPS_MAX_CONNECTIONS)
     # Without a user override esp32 sizes CONFIG_LWIP_MAX_SOCKETS from the socket
     # registry, which already holds the clients and the internal sockets.
     if (user_max := get_user_lwip_max_sockets()) is None:
@@ -106,14 +102,6 @@ def _httpd_max_open_sockets() -> int:
 
 def _final_validate(config: ConfigType) -> None:
     # Runs after every CONFIG_SCHEMA, so all require_plain_http() calls are in.
-    # The registered stream clients are already counted by web_server_base.
-    # Also reserve the connections the server accepts beyond those clients.
-    extra_clients = (
-        _requested_httpd_clients() - web_server_base.get_httpd_client_count()
-    )
-    if extra_clients > 0:
-        socket.consume_sockets(extra_clients, "web_server_idf_clients")(config)
-
     data = _get_data()
     if not data.ssl:
         return

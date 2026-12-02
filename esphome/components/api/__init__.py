@@ -368,7 +368,7 @@ def _consume_api_sockets(config: ConfigType) -> ConfigType:
 
     # API needs 1 listening socket + typically 3 concurrent client connections
     # (not max_connections, which is the upper limit rarely reached)
-    socket.consume_sockets(min(3, config[CONF_MAX_CONNECTIONS]), "api")(config)
+    socket.consume_sockets(3, "api")(config)
     socket.consume_sockets(1, "api", socket.SocketType.TCP_LISTEN)(config)
     if CONF_OUTGOING_CONNECTION in config:
         socket.consume_sockets(1, "api_outgoing_connection")(config)
