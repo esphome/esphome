@@ -2,7 +2,6 @@
 
 #ifdef USE_TFLITE_MICRO_HELPER
 #include <cinttypes>
-#include <set>
 #include "esphome/core/log.h"
 #include "flatbuffers/verifier.h"
 #include "tensorflow/lite/schema/schema_utils.h"
@@ -154,14 +153,15 @@ bool ModelLoader::load_with_arena_(const uint8_t *model_data, size_t model_size,
   // Collect the operators once: the same set drives registration and the failure diagnostics.
   // GetBuiltinCode() is used because builtin_code() still reports PLACEHOLDER for models
   // converted with the newer schema.
-  std::set<tflite::BuiltinOperator> required_ops;
+  tflite_op_processor::RequiredOps required_ops;
+  required_ops.init(operator_codes->size());
   bool has_delegate = false;
   for (uint32_t i = 0; i < operator_codes->size(); i++) {
     const auto *op_code = operator_codes->Get(i);
     if (op_code == nullptr)
       continue;
     const tflite::BuiltinOperator builtin_code = tflite::GetBuiltinCode(op_code);
-    required_ops.insert(builtin_code);
+    tflite_op_processor::add_required_op(required_ops, builtin_code);
     has_delegate = has_delegate || builtin_code == tflite::BuiltinOperator_DELEGATE;
     if (this->debug_) {
       ESP_LOGD(TAG, "  Op code [%" PRIu32 "]: %d (%s)", i, static_cast<int>(builtin_code),
