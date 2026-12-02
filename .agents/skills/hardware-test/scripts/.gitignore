@@ -31,6 +31,8 @@ bt_proxy_ab/handles.json
 canopen/*-a.txt
 canopen/*-b.txt
 canopen/*-events.txt
+canopen/block_transfer/*.txt
+canopen/block_transfer/*.yaml
 cc1101_long/*.log
 change_triggers/*.err
 change_triggers/*.json
