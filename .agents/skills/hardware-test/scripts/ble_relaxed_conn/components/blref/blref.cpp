@@ -53,8 +53,9 @@ static void do_adv() {
 
 static void drop_fn(k_work *) {
   if (cur != nullptr) {
-    ESP_LOGI(TAG, "DROP %u ms after connect", (unsigned) (k_uptime_get_32() - conn_t0));
-    bt_conn_disconnect(cur, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    const uint32_t after = k_uptime_get_32() - conn_t0;
+    const int rc = bt_conn_disconnect(cur, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    ESP_LOGI(TAG, "DROP %u ms after connect rc=%d", (unsigned) after, rc);
   }
 }
 
@@ -178,8 +179,10 @@ void BlRef::command(const char *line) {
       return;
     }
     case 'X':
-      if (cur != nullptr)
-        bt_conn_disconnect(cur, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+      if (cur != nullptr) {
+        const int rc = bt_conn_disconnect(cur, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+        ESP_LOGI(TAG, "DISCONNECT rc=%d", rc);
+      }
       return;
     case '?': {
       bt_addr_le_t addrs[CONFIG_BT_ID_MAX];

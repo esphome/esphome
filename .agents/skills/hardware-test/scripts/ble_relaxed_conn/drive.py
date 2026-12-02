@@ -193,22 +193,26 @@ class Drv:
         res["marks"] = [m for m in self.marks if any(k in m for k in MARK_KEYS)][-12:]
         if res["connected"] and not close_on_open:
             self.conns[addr] = st
-            if not self.hold:
-                await self.disconnect(name)
+            if not self.hold and (err := await self.disconnect(name)):
+                res["disc_exc"] = err
         elif st.get("cancel"):
             st["cancel"]()
         return res
 
-    async def disconnect(self, name: str) -> None:
+    async def disconnect(self, name: str) -> str | None:
+        """Returns the error of a failed disconnect, so the record shows the link may still be up."""
         addr = self.peers[name][0]
         st = self.conns.pop(addr, None)
+        err = None
         try:
             await asyncio.wait_for(self.cli.bluetooth_device_disconnect(addr), 15)
         except Exception as e:  # noqa: BLE001
-            print(f"disconnect {name}: {e}", flush=True)
+            err = f"{type(e).__name__}: {e}"
+            print(f"disconnect {name}: {err}", flush=True)
         if st and st.get("cancel"):
             st["cancel"]()
         await asyncio.sleep(1.5)
+        return err
 
 
 async def main() -> None:
@@ -324,6 +328,7 @@ async def main() -> None:
                     r = await d.attempt(h, cache=True)
                     if r.get("connected"):
                         break
+                    d.rec(step=step, i=i, held_failed=h, **r)
                     await asyncio.sleep(3)
                 d.hold = False
             await asyncio.sleep(2)

@@ -45,8 +45,7 @@ async def main() -> None:
             d.rec(step=st, **await d.attempt(arg))
             d.hold = False
         elif kind == "d":
-            await d.disconnect(arg)
-            d.rec(step=st)
+            d.rec(step=st, disc_exc=await d.disconnect(arg))
         elif kind == "k":
             d.cmd(arg)
             d.rec(step=st)

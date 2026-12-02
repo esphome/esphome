@@ -1,4 +1,4 @@
-"""analyze.py CAPTURE [FROM_HHMMSS] [TO_HHMMSS]: per proxy attempt in a serial capture with ms stamps (proxy built
+"""analyze.py CAPTURE [FROM_HH:MM:SS] [TO_HH:MM:SS]: per proxy attempt in a serial capture with ms stamps (proxy built
 with ble_conn_interval/ivlog.hpp): link time, interval at connect, interval updates, discovery time (link up to
 'Service discovery complete') and disconnect reasons. No addresses."""
 
