@@ -38,6 +38,15 @@ MARK_KEYS = (
 )
 
 
+async def api_lost(expected: bool) -> None:
+    """on_stop for connect(): a dropped API session ends the run, so later attempts are not recorded as no_advert."""
+    if not expected:
+        print(
+            "API session to the proxy ended unexpectedly", file=sys.stderr, flush=True
+        )
+        os._exit(1)
+
+
 def adv_name(data: bytes) -> str | None:
     i, short = 0, None
     while i < len(data):
@@ -220,7 +229,7 @@ class Drv:
 
 async def main() -> None:
     host, out, step = sys.argv[1], sys.argv[2], sys.argv[3]
-    cli = await connect(host)
+    cli = await connect(host, on_stop=api_lost)
     d = Drv(cli, out)
     await d.start()
     await asyncio.sleep(3)

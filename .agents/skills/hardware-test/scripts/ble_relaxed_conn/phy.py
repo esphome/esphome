@@ -12,7 +12,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from apiconn import connect  # noqa: E402
-from drive import Drv, adv_name  # noqa: E402
+from drive import Drv, adv_name, api_lost  # noqa: E402
 
 
 def mac(a: int) -> str:
@@ -21,7 +21,7 @@ def mac(a: int) -> str:
 
 async def main() -> None:
     host, out = sys.argv[1], sys.argv[2]
-    cli = await connect(host)
+    cli = await connect(host, on_stop=api_lost)
     d = Drv(cli, out)
     await d.start()
     svcs = {s.name: s for s in (await cli.list_entities_services())[1]}

@@ -68,10 +68,10 @@ for line in (
             + ("" if m[1] == "0" else f"(st{m[1]})")
         )
     elif m := re.search(
-        r"DISCONNECT_EVT reason=(0x\w+)|Connect failed, status=(0x\w+)|IVLOG disc reason=(0x\w+)",
+        r"DISCONNECT_EVT reason=(0x\w+)|Connect failed, status=(0x\w+)",
         line,
     ):
-        c.setdefault("rs", []).append(m[1] or m[2] or ("d" + m[3]))
+        c.setdefault("rs", []).append(m[1] or m[2])
     elif "Remote closed during discovery" in line:
         c.setdefault("rs", []).append("remote-closed-in-discovery")
     elif "Link not established" in line:
@@ -92,3 +92,5 @@ if not stamped:
     sys.exit(
         "no lines with millisecond time stamps in range (capture with serial_capture.py --ms)"
     )
+if last is None:
+    sys.exit("no 'Connecting' lines in range (wrong capture, or log level above INFO)")
