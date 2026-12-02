@@ -314,6 +314,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   `shutdown/` shutdown message runner and matcher, `disconnect_latency/` LibreTiny on_disconnect delay hook)
 - `mqtt/dns_boot/` (broker lookup at boot by hostname, IP, unresolvable name and no DNS server, broker restart and Wi-Fi
   drop runners, analyzers)
+- `mww_reload/` (S3-BOX-3 microWakeWord reload bench with on-device wake word WAVs, stream state peek header, driver,
+  runner and per phase summary)
 - `npm1300/` (nPM1300 probe, every-entity and register dump configs, flash and capture runner)
 - `nrf52_tcp_probe/` (TCP and UDP socket probe config, build and log check, API check over Thread)
 - `nrf54_xiao/` (nRF54L preferences across a soft and a probe reset, debug entities, watchdog reset config)
