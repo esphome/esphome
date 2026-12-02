@@ -5,7 +5,7 @@
 # env: TREE, PY (default $TREE/venv/bin/python), SECRETS (wifi_ssid/wifi_password, default ./secrets.yaml),
 #      ERASE_REGION "OFFSET SIZE" of the preferences (default: ESP8266 4 MB 0x3FB000 0x1000, ESP32 nvs 0x390000 0x70000)
 W=$(cd "$(dirname "$0")" && pwd); M=$1; N=$2; Y=$3; P=$4; R=${5:-5}
-T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; SEC=${SECRETS:-$W/secrets.yaml}
+T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; SEC=${SECRETS:-$W/secrets.yaml}; [[ $SEC = /* ]] || SEC=$PWD/$SEC
 if grep -q '^esp8266:' "$Y"; then REG=${ERASE_REGION:-0x3FB000 0x1000}; EB=230400
 else REG=${ERASE_REGION:-0x390000 0x70000}; EB=460800; fi
 O=$W/out-$N; mkdir -p "$O"
