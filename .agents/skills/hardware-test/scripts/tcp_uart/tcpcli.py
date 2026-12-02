@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 
+KEYS = ("sent", "ok", "lost", "cross", "late", "dup", "bad", "closed")
+
 
 def frame(t: str, cid: int, seq: int, f: int) -> bytes:
     b = bytes([ord(t), cid & 0xFF, (seq >> 8) & 0xFF, seq & 0xFF, f & 0xFF])
@@ -28,17 +30,7 @@ class Cli:
         self.buf = b""
         self.seq = 0
         self.timeout = timeout
-        self.st = {
-            "sent": 0,
-            "ok": 0,
-            "lost": 0,
-            "cross": 0,
-            "late": 0,
-            "dup": 0,
-            "bad": 0,
-            "closed": 0,
-            "lat": [],
-        }
+        self.st = dict.fromkeys(KEYS, 0) | {"lat": []}
 
     def close(self, rst: bool = False) -> None:
         if rst:
@@ -123,16 +115,7 @@ def pct(v: list[float], p: float) -> float:
 
 
 def summary(clis: list[Cli], label: str) -> dict:
-    tot = {
-        "sent": 0,
-        "ok": 0,
-        "lost": 0,
-        "cross": 0,
-        "late": 0,
-        "dup": 0,
-        "bad": 0,
-        "closed": 0,
-    }
+    tot = dict.fromkeys(KEYS, 0)
     lat = []
     rows = []
     for c in clis:
@@ -279,14 +262,17 @@ def cmd_timeout(a: argparse.Namespace) -> None:
     waiter.request()
     res = {}
     t0 = time.monotonic()
-    th = threading.Thread(
-        target=lambda: res.setdefault("h", holder.request(3, kind="C"))
-    )
+
+    def go(k: str, c: Cli, f: int = 0, kind: str = "Q") -> None:
+        try:
+            res[k] = (c.request(f, kind=kind), round(time.monotonic() - t0, 2))
+        except Exception as e:  # noqa: BLE001
+            res[k] = (None, repr(e))  # the idle timeout closed a client it must keep
+
+    th = threading.Thread(target=go, args=("h", holder, 3, "C"))
     th.start()
     time.sleep(0.5)
-    tw = threading.Thread(
-        target=lambda: res.setdefault("w", (waiter.request(), time.monotonic() - t0))
-    )
+    tw = threading.Thread(target=go, args=("w", waiter))
     tw.start()
     time.sleep(9.0)
     print(
@@ -295,7 +281,7 @@ def cmd_timeout(a: argparse.Namespace) -> None:
     )
     th.join()
     tw.join()
-    print("holder reply", res.get("h"), "waiter (lat ms, t)", res.get("w"))
+    print("holder (reply, t)", res.get("h"), "waiter (lat ms, t)", res.get("w"))
     time.sleep(9.5)
     print(
         f"t={time.monotonic() - t0:.1f} s after 9.5 s quiet: "
@@ -303,6 +289,8 @@ def cmd_timeout(a: argparse.Namespace) -> None:
     )
     for c in (idle, holder, waiter):
         c.close()
+    if any(res.get(k, (None,))[0] is None for k in "hw"):
+        sys.exit("the holder or the waiter got no reply")
 
 
 def cmd_stopread(a: argparse.Namespace) -> None:
@@ -351,6 +339,8 @@ def cmd_churn(a: argparse.Namespace) -> None:
             }
         )
     )
+    if fail:
+        sys.exit(f"{fail} churn connects or requests failed")
 
 
 def main() -> None:
