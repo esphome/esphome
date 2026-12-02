@@ -163,3 +163,32 @@ buffer then RST, read 1 to 3 s), a settle phase, the final relay state against e
 - Findings: #22695 on the Pico 2 W closed about 40 % of the waiting churn clients with no response (the head was not
   queued in `StreamHandoffResponse::_respond`). Dev locks the BK7238 main loop after about 150 s of churn and takes the
   free heap of an ESP8266 down to 6 kB.
+
+## REST all-domain A/B (esphome#23538, #23540, #23535)
+
+`scripts/web_server/rest_ab/`: `ents.yaml` is a package with one template entity per REST domain (sensor,
+binary_sensor, text_sensor, switch, three buttons, fan, RGBWW and RGBW lights with effects, cover with tilt, valve,
+number, select, text, date, time, datetime, climate, lock with open, alarm panel with a code, an event fired by two
+buttons, water_heater) plus two `... dbg` text sensors that publish each light's `remote_values` as `%.6f` floats, so
+the 0-255 parsing reads back exactly. `example-esp8266.yaml` (web_server v2) and `example-esp32-idf.yaml` (v3, adds
+an `update` with an unreachable source) include it, one `name:` per build.
+
+- `rest_ab.py HOST OUT.jsonl [--no-update] [--sse-out SSE.txt]`: a reset phase, the root page hash, GET, `?detail=all`
+  and `?detail=state` for every entity, about 35 error cases (unknown domain or entity, POST to GET-only domains, bad
+  actions, PUT and DELETE), GET with an action segment, about 150 POST actions each followed by a state GET (lights
+  also read the dbg sensors), event GET before and after firing, then the `/events` listing count. An `/events` stream
+  stays open during the actions (raw socket: http.client's `read1` breaks after a socket timeout) and its state and log
+  events go to SSE.txt. About 2 minutes on ESP-IDF and 6 on the ESP8266.
+- `flashrun.sh NAME YAML PORT [rest_ab args]`: upload, read the address from the boot capture, run rest_ab twice.
+  `rest_cmp.py A.jsonl B.jsonl [NAME_A NAME_B]` prints a domain by category table and every differing row;
+  `cmpall.sh A B` compares both runs plus the sorted SSE extract (`ssenorm.sh`).
+- Compare run 1 with run 1 (fresh boot after flashing) and run 2 with run 2: the lights keep colour and white values
+  that the reset phase does not touch, so run 1 and run 2 of the same build differ in the dbg rows.
+- ESP-IDF closes an unknown URL without a response (`code -1` rows), on dev too. On dev, GET `/event/<name>` is 404,
+  GET `/switch/<name>/toggle` (an action on GET) is 404 and does nothing, and `oscillation=true` on a fan is 404.
+- The SSE compare drops the periodic sensor, preferences, slow component and Wi-Fi lines and removes duplicates: the
+  Strobe effect logs one "out of range" line per step, so that count follows request latency, not the build.
+- The ESP8266 (AsyncTCP) drops about one request in 400 and once sent only 5 of 25 listing entries in 8 s; a dropped
+  POST shows up as a chain of differing state rows, so rerun that build before calling it.
+- Results: #23538 and #23540 answered every request byte for byte like dev on an ESP8266 and an ESP32-S3 on ESP-IDF,
+  except GET `/event/<name>`, which returns the same JSON as the `/events` state on both PRs; #23535 matched dev.

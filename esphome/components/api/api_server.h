@@ -159,12 +159,17 @@ class APIServer final : public Component
   void on_water_heater_update(water_heater::WaterHeater *obj) { this->on_state_<WaterHeaterStateResponse>(obj); }
 #endif
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-  void send_homeassistant_action(const HomeassistantActionRequest &call);
+  /// Returns false when no subscribed client took the request, so it was dropped.
+  bool send_homeassistant_action(const HomeassistantActionRequest &call);
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   // Action response handling
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
-  void register_action_response_callback(uint32_t call_id, ActionResponseCallback callback);
+  /// Call ids shared by every action that waits for a response, starting at 1.
+  uint32_t next_action_response_call_id() { return ++this->action_response_call_id_; }
+  /// Keeps the callback until the response comes, or fails it with "Not sent" on the next loop pass when `sent` is
+  /// false.
+  void register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,
                               size_t response_data_len);
@@ -474,9 +479,14 @@ class APIServer final : public Component
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   struct PendingActionResponse {
     uint32_t call_id;
+    bool sent;  // false: failed with "Not sent" by loop()
     ActionResponseCallback callback;
   };
+  void fail_action_response_(uint32_t call_id, StringRef error_message);
+  /// Fails the pending calls whose `sent` matches, in the order they were made.
+  void fail_pending_action_responses_(bool sent, StringRef error_message);
   std::vector<PendingActionResponse> action_response_callbacks_;
+  uint32_t action_response_call_id_{0};
 #endif
 
   // Group smaller types together
@@ -484,6 +494,9 @@ class APIServer final : public Component
   uint16_t batch_delay_{100};  // Keep in sync with DEFAULT_BATCH_DELAY in __init__.py
   uint8_t listen_backlog_{4};  // Keep in sync with DEFAULT_LISTEN_BACKLOG in __init__.py
   bool shutting_down_ = false;
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  bool action_response_unsent_{false};  // a pending call waits for its "Not sent"
+#endif
   uint8_t api_connection_count_{0};
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target
