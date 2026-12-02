@@ -1424,6 +1424,9 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   this->error_from_callback_ = false;
   // Every attempt passes through here, so the credentials set_sta() flagged are tried now
   this->skip_cooldown_next_cycle_ = false;
+  // Counted before the join: on Realtek WiFi.begin() runs the whole join and a failed one returns false here
+  if (this->connect_attempts_ != UINT8_MAX)
+    this->connect_attempts_++;
 
   if (!this->wifi_sta_connect_(ap)) {
     ESP_LOGE(TAG, "wifi_sta_connect_ failed");
@@ -1436,8 +1439,6 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   // The previous connection is given up now; its disconnect event, which also does this, can come later
   this->update_connected_state_();
   this->action_started_ = millis();
-  if (this->connect_attempts_ != UINT8_MAX)
-    this->connect_attempts_++;
 }
 
 void WiFiComponent::start_cooldown_() {
