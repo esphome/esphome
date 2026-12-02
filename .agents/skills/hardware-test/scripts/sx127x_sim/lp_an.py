@@ -2,7 +2,7 @@
 
 Exits 1 when a case started twice (a reboot), a case has no LP RESULT, LP ALLDONE is missing, a bitrate
 mismatch, a failed configure() or a stream timeout is logged, the soak allocated or has no LP SOAK line, or a case has bad, extra, stray or missing
-packets (block15/block20 may miss packets after an overrun).
+packets, an underflow, or an overrun (block15/block20 may overrun and miss packets).
 """
 
 import collections
@@ -68,13 +68,16 @@ if "soak" in cases and soak != ("0", "0"):
 if wrong := [
     n
     for n, kv in rows
-    if any(kv[x] != "0" for x in ("bad", "extra", "stray"))
+    if any(kv[x] != "0" for x in ("bad", "extra", "stray", "underflow"))
+    or (kv["model_overruns"] != "0" and not re.match(r"block(15|20)_", n))
     or (
         kv["missing"] != "0"
         and not (re.match(r"block(15|20)_", n) and kv["model_overruns"] != "0")
     )
 ]:
-    fail.append(f"cases with bad, missing, extra or stray packets: {' '.join(wrong)}")
+    fail.append(
+        f"cases with bad, missing, extra or stray packets, underflow or overruns: {' '.join(wrong)}"
+    )
 for f in fail:
     print("FAIL:", f)
 sys.exit(1 if fail else 0)

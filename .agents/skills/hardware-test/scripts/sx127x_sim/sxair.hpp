@@ -499,6 +499,7 @@ struct Sx127x : Radio, AirChip {
     fhead = fcount = 0;
     payload_ready = packet_sent = tx_active = sync_hold = false;
     overrun = streaming = ssynced = false;
+    update_dio_locked();
   }
 
   void start_tx_locked_() {
@@ -615,6 +616,7 @@ struct Sx127x : Radio, AirChip {
       if (v & 0x10) {  // clears FifoOverrun and the FIFO
         overrun = false;
         fhead = fcount = 0;
+        update_dio_locked();
       }
       return;
     }

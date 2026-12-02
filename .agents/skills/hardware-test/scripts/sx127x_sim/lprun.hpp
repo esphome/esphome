@@ -328,6 +328,8 @@ inline void tick() {
       }
       const int chk[2] = {c.r, R_LLAM};  // the soak also programs R_LLAM
       for (int j = 0; j < (c.kind == SOAK ? 2 : 1); j++) {
+        if (RADIO[chk[j]]->is_failed())
+          ESP_LOGE(TAG, "LP CFGBAD r=%s marked failed by configure()", RN[chk[j]]);
         portENTER_CRITICAL(&sxair::MUX);
         const uint32_t got = 32000000u / std::max<uint32_t>(1, (M[chk[j]].fsk[2] << 8) | M[chk[j]].fsk[3]);
         portEXIT_CRITICAL(&sxair::MUX);
