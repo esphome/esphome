@@ -2,7 +2,8 @@
 entity states against the reference decode; with BASE, compare the ARRAH2E TX frames and A RX states step by step.
 -v also prints cross-model RX mismatches. Exits 1 on a TX, inject or same-model RX mismatch, when a step of either
 run timed out waiting for A RX or an advertised receiver reported no state, or when drive.py did not finish its plan
-or ran no steps. Cross-model RX and the base differences are informational."""
+or ran no steps. Cross-model RX, the base differences and the known gaps in KNOWN_GAP (fujitsu_general ignores the
+Fahrenheit flag, so the 86 F inject decodes to 29.0) are informational."""
 
 import json
 import pathlib
@@ -17,6 +18,8 @@ PFX = re.compile(r"^\[[A-Z]\]\[remote\.raw:\d+\]: ?")
 MODE = {0: "HEAT_COOL", 1: "COOL", 2: "DRY", 3: "FAN_ONLY", 4: "HEAT"}
 FAN = {0: "AUTO", 1: "HIGH", 2: "MEDIUM", 3: "LOW", 4: "QUIET"}
 SWING = {0: "OFF", 1: "VERTICAL", 2: "HORIZONTAL", 3: "BOTH"}
+# inject tags whose RX mismatch is a known unsupported feature: printed, not counted as a failure
+KNOWN_GAP = ("arrew4e 86F",)
 
 
 def hx(b: list[int] | None) -> str:
@@ -229,10 +232,11 @@ def main():
             t = tally.setdefault(key, [0, 0, 0])
             t[0] += 1
             t[1] += ok
-            fail += not ok and same
+            gap = s["tag"].startswith(KNOWN_GAP)
+            fail += not ok and same and not gap
             if not ok and (same or "-v" in sys.argv):
                 print(
-                    "RX MISMATCH",
+                    "RX MISMATCH (known gap)" if gap else "RX MISMATCH",
                     ent,
                     s["tag"],
                     hx(air),

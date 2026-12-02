@@ -116,7 +116,7 @@ def rx_steps() -> list[dict]:
             "handset settings 24.5",
         )
     )
-    # Fahrenheit flag set: 86 F (field 42) gives 30.0; 29.0 means the flag was ignored
+    # Fahrenheit flag set: 86 F (field 42) gives 30.0; 29.0 means the flag was ignored (a known gap in analyze.py)
     s.append(
         inj(
             encode_state(
