@@ -1,5 +1,6 @@
 #!/bin/bash
-# cmpall.sh A B: compare run 1 and run 2 of two builds (REST rows and the sorted SSE extract)
+# cmpall.sh A B: compare run 1 and run 2 of two builds (REST rows and the sorted SSE extract); exits 1 only when a
+# capture is missing or invalid, differences are printed for reading
 cd "$(dirname "$0")" || exit 1
 set -o pipefail
 f() { ./ssenorm.sh "$1" "$2" | grep -v -e 'Temp Sensor' -e preferences -e 'took a long time' -e 'wifi:N' | sort -u; }
@@ -17,3 +18,4 @@ for i in 1 2; do
     diff <(echo "$XA") <(echo "$XB") | head -10
   fi
 done
+exit 0
