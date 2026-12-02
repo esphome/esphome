@@ -7,9 +7,11 @@ N=${1:?name}; P=${2:?port}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}
 cd "$D" || exit 1
 TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 1
+rm -f "$N-cap.txt"
 $PY "$S/serial_capture.py" "$P" "${CAPS:-150}" "$N-cap.txt" --reset > /dev/null 2>&1 &
 CAP=$!
 for _ in $(seq 60); do grep -a -q BOOTDONE "$N-cap.txt" 2>/dev/null && break; sleep 1; done
+grep -a -q BOOTDONE "$N-cap.txt" 2>/dev/null || { echo "no BOOTDONE on serial"; kill $CAP; exit 1; }
 IP=$("$S/resolve.sh" "$N") || { echo "no address"; kill $CAP; exit 1; }
 sleep 3
 $PY drive.py "$IP" "$N" > "$N-drive.out" 2>&1; RC=$?

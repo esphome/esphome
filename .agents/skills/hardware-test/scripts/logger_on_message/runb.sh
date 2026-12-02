@@ -10,7 +10,10 @@ cd "$D" || exit 1
 RC=0
 TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 1
 for b in $(seq 1 "$B"); do
+  rm -f "$N-rst.txt"
   $PY "$S/serial_capture.py" "$P" 3 "$N-rst.txt" --reset > /dev/null 2>&1
+  # the reset pulse only happens on a successful first open; no serial output is fine (UART logging off)
+  if [ ! -f "$N-rst.txt" ] || head -1 "$N-rst.txt" | grep -q "open failed"; then echo "no reset before boot $b"; exit 1; fi
   sleep 10
   IP=$("$S/resolve.sh" "$N" 40) || { echo "no address"; exit 1; }
   sleep 5
