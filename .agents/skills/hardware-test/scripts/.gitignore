@@ -53,6 +53,7 @@ e131/*-send.txt
 e131/*-web.txt
 e131/*.err
 e131/*.log
+epaper_sticky_sim/*.txt
 esp32_camera/*-dev.txt
 esp32_camera/*-res.jsonl
 esp8266_edges/*-cap.txt

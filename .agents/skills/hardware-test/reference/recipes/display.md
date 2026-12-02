@@ -19,3 +19,28 @@ logs min, median and max in microseconds.
 - The ESP8266 logger at 460800 with `tx_buffer_size: 1024` keeps up with the row dumps; at 115200 lines are lost.
 - On a `host:` build the RGB565 scene shows channel values one count off the `get_pixel()` rows in about a quarter
   of the pixels (the bulk path rounds differently); PLATFORM `host` allows that, the other scenes match exactly.
+
+## e-paper controller simulator on fake SPI pins (#23693)
+
+No panel needed: `scripts/epaper_sticky_sim/stsim.hpp` plays a reTerminal Sticky controller (SSD1677 as v1, SSD2677
+as v2) inside one ESP32-S3. `common.yaml` puts `epaper_spi` on a software SPI bus; an `on_boot` priority 1001 lambda
+(before the bus at 1000 and the display at 400) swaps the bus clock, MOSI and MISO pins and the display's CS, DC and
+reset pins for fake pins. The bit-bang delegate reads MISO once per bit, so the fake MISO pin clocks each MOSI bit
+into the model. Every command group (DC low byte plus its data, across chip-select windows) is logged as a `TX` line
+with its length, an FNV-1a hash and the first 8 bytes, and a command sent while the simulated chip is busy counts as
+a violation.
+
+- The busy line is a real pad (GPIO11) that the model drives, so the driver reads it through its own GPIO pin and
+  any inversion it sets applies. Drive the pad at once on each chip-select release and reset edge, not only from the
+  200 µs timer: with the timer alone the driver can read "idle" right after a command and the run shows false
+  violations.
+- `modes` in `example.yaml` lists the boot cases, one digit each (v1, v2, busy stuck high or low, floating, a v1
+  that stays busy 25 ms after reset); the case index sits in `RTC_NOINIT` memory and survives `esp_restart()`.
+  Each case runs six updates (full, partial, partial, unchanged frame, requested full, partial) and ends with a
+  `CASEDONE` line with the counters.
+- `txcmp.py RUN_A CASE_A RUN_B CASE_B` compares one case's command groups between two captures, for example a
+  model that detects the version against the explicit model on dev.
+- `lvadd.yaml` adds LVGL with `update_when_display_idle: true` and counts draws that start while the display is
+  updating (must stay 0).
+- `epaper_spi`'s `clear()` fills white (`COLOR_ON`), so the test lambda draws with `COLOR_OFF`; otherwise every
+  frame hashes the same and partial updates are skipped as "Frame unchanged".
