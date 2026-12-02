@@ -11,7 +11,7 @@ One file per component, named after it:
 - [`change_triggers.md`](change_triggers.md): fan, light and cover change triggers in one config against raw callback counts, scripted steps, restore boot and a seeded soak
 - [`cover_triggers.md`](cover_triggers.md): cover state triggers in order over the API, restore boot, re-entry and publish cost
 - [`current_based.md`](current_based.md): current_based cover with simulated relays, position and current, learned durations, malfunction and flash write checks
-- [`cse7766.md`](cse7766.md): Sonoff S31 and Athom plug parser checks over the API
+- [`cse7766.md`](cse7766.md): Sonoff S31 and Athom plug parser checks over the API, plug counters and reboots, simulated chip with tagged frame cases and a parser model
 - [`e131.md`](e131.md): sACN source arbitration, handoff cases with a runner-up, omitted slots, malformed packets
 - [`espnow.md`](espnow.md): ESP8266 broadcast receive, packet_interface compression over UDP and ESP-NOW
 - [`filesystem.md`](filesystem.md): filesystem base class with a removable RAM disk and a heap-free fake filesystem, media change, remount and shutdown checks

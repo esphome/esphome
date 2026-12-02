@@ -1,0 +1,31 @@
+"""recount.py OUT.json: recount each case's parsed tags from the whole log (OUT-logs.txt), so a FRAME line the API
+delivered after the case's 1.2 s window (lossy Wi-Fi) still counts. A case's tags lie in [min(expect) - 1, max(expect)].
+"""
+
+import json
+import pathlib
+import re
+import sys
+
+out = pathlib.Path(sys.argv[1])
+d = json.loads(out.read_text(encoding="utf-8"))
+log = out.with_name(out.name.replace(".json", "-logs.txt")).read_text(
+    encoding="utf-8", errors="replace"
+)
+tags = [round(float(m.group(1))) for m in re.finditer(r"FRAME V=([0-9.]+)", log)]
+for r in d["results"]:
+    if "expect" not in r:
+        continue
+    lo, hi = min(r["expect"]) - 1, max(r["expect"])
+    got = [t for t in tags if lo <= t <= hi]
+    late = [t for t in got if t not in r["got"]]
+    r.update(
+        got=got,
+        lost=[t for t in r["expect"] if t not in got],
+        extra=[t for t in got if t not in r["expect"]],
+        late=late,
+    )
+    print(
+        f"{r['case']:52s} got={got} lost={r['lost']} extra={r['extra']}{' late=' + str(late) if late else ''}"
+    )
+out.write_text(json.dumps(d, indent=1), encoding="utf-8")

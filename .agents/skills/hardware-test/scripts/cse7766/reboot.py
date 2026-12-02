@@ -1,0 +1,75 @@
+"""reboot.py IP COUNT OUTFILE: press the Restart button COUNT times; after each boot reconnect, subscribe to logs
+and keep the cse7766 frame counter lines (frames since boot, cse7766 WARN lines since boot, warn flag) for 45 s.
+API_KEY selects Noise."""
+
+import asyncio
+import contextlib
+import pathlib
+import re
+import sys
+import time
+
+from aioesphomeapi import ButtonInfo, LogLevel
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from apiconn import connect, log_text  # noqa: E402
+
+IP, N, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+
+
+async def press_restart() -> None:
+    # a lossy Wi-Fi link can time out the entity listing; retry it
+    for _ in range(10):
+        c = await connect(IP, tries=120)
+        try:
+            ents, _ = await c.list_entities_services()
+            c.button_command(
+                next(
+                    e.key
+                    for e in ents
+                    if isinstance(e, ButtonInfo) and e.name == "Restart"
+                )
+            )
+            await asyncio.sleep(1)
+            return
+        except Exception as e:  # noqa: BLE001
+            print(f"press failed, retrying: {type(e).__name__}", flush=True)
+        finally:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(c.disconnect(), 5)
+    sys.exit("could not press Restart")
+
+
+async def main() -> None:
+    with pathlib.Path(OUT).open("w", encoding="utf-8") as out:
+        for i in range(N):
+            await press_restart()
+            await asyncio.sleep(8)
+            t0 = time.monotonic()
+            c = await connect(IP, tries=120)
+            di = await c.device_info()
+            lines: list[str] = []
+            c.subscribe_logs(
+                lambda m, lines=lines: lines.append(log_text(m)),
+                log_level=LogLevel.LOG_LEVEL_VERBOSE,
+            )
+            await asyncio.sleep(45)
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(c.disconnect(), 5)
+            cnt = [x for x in lines if "frames parsed" in x]
+            w = [x for x in lines if ("[W]" in x or "[E]" in x) and "cse7766" in x]
+            out.write(
+                f"== boot {i + 1} reconnect after {time.monotonic() - t0 - 45:.1f} s, compiled {di.compilation_time}\n"
+            )
+            out.writelines(x + "\n" for x in cnt + w)
+            out.flush()
+            print(
+                f"boot {i + 1}:",
+                *(re.sub(r".*frames parsed: ", "", x) for x in cnt),
+                f"cse7766 W/E after connect {len(w)}",
+                sep="\n  ",
+                flush=True,
+            )
+
+
+asyncio.run(main())

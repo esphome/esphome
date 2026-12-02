@@ -1,0 +1,50 @@
+"""wait_load.py IP MAX_S [WATTS]: exit 0 once the Power sensor reads over WATTS (default 20, a load that switches
+itself on, such as a compressor), 1 after MAX_S. API_KEY selects Noise."""
+
+import asyncio
+import contextlib
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from apiconn import connect  # noqa: E402
+
+IP, MAX = sys.argv[1], float(sys.argv[2])
+WATTS = float(sys.argv[3]) if len(sys.argv) > 3 else 20
+
+
+async def wait_once(left: float) -> None:
+    """One connection: wait up to LEFT s for Power > WATTS; raises TimeoutError (or a link error) otherwise."""
+    c = await connect(IP, tries=5, timeout=15)
+    try:
+        ents, _ = await asyncio.wait_for(c.list_entities_services(), 60)
+        key = next(e.key for e in ents if e.name == "Power")
+        hit = asyncio.Event()
+        c.subscribe_states(
+            lambda s: (
+                hit.set() if s.key == key and getattr(s, "state", 0) > WATTS else None
+            )
+        )
+        await asyncio.wait_for(hit.wait(), left)
+    finally:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(c.disconnect(), 5)
+
+
+async def main() -> int:
+    t0 = time.monotonic()
+    while (left := MAX - (time.monotonic() - t0)) > 0:
+        try:
+            # reconnect every 5 min: a silently dead connection would otherwise hide the load
+            await wait_once(min(300, max(1, left)))
+        except (Exception, SystemExit) as e:  # noqa: BLE001  timeouts and dropped links: reconnect
+            print(f"{time.monotonic() - t0:.0f} s: {type(e).__name__}", flush=True)
+            await asyncio.sleep(5)
+        else:
+            print(f"load on after {time.monotonic() - t0:.0f} s")
+            return 0
+    return 1
+
+
+sys.exit(asyncio.run(main()))

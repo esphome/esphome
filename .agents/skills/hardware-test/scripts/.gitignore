@@ -43,6 +43,12 @@ climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
 cover_triggers/*.txt
 cover_triggers/*.yaml
+cse7766/*.sum
+cse7766/obs-*.txt
+cse7766/ping-*.txt
+cse7766/reboot-*.txt
+cse7766/sim/*-logs.txt
+cse7766/sim/*.json
 current_based_sim/*.log
 current_based_sim/*.out
 current_based_sim/api-*.txt
