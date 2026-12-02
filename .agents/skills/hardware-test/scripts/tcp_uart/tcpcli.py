@@ -160,6 +160,13 @@ def cmd_reset(a: argparse.Namespace) -> None:
     reset(a)
 
 
+def strays(clis: list[Cli]) -> None:
+    """Fail when a reply frame reached the wrong client, repeated, came late or was corrupt."""
+    tot = {k: sum(c.st[k] for c in clis) for k in ("cross", "dup", "late", "bad")}
+    if any(tot.values()):
+        sys.exit(f"stray reply frames: {tot}")
+
+
 def warm(clis: list[Cli]) -> None:
     """One request per client before the test; a lost reply here is already a failure."""
     if None in [c.request() for c in clis]:
@@ -256,6 +263,7 @@ def cmd_pool2(a: argparse.Namespace) -> None:
     print("c5 req ->", r5, "alive", fa, "c5", alive(c5))
     for c in cl + [c5]:
         c.close()
+    strays(cl + [c5])
     # the full pool closes exactly one waiting client, never the holder; every survivor and c5 are answered
     unanswered = [
         c.cid
@@ -282,6 +290,7 @@ def cmd_allow(a: argparse.Namespace) -> None:
     print("alive after rogue", al, "reqs", reqs, "probe", probe)
     for c in cl:
         c.close()
+    strays(cl[1:])  # the rogue command and probe run on cl[0]
     if not all(al) or None in reqs:
         sys.exit("client dropped or reply lost")
     if probe != 1:
@@ -323,6 +332,7 @@ def cmd_timeout(a: argparse.Namespace) -> None:
     )
     for c in (idle, holder, waiter):
         c.close()
+    strays([idle, holder, waiter])
     if al != [False, True, True] or any(res.get(k, (None,))[0] is None for k in "hw"):
         sys.exit("idle client open, or the holder or waiter closed or unanswered")
     if any(quiet):
@@ -373,10 +383,12 @@ def cmd_stopread(a: argparse.Namespace) -> None:
 def cmd_churn(a: argparse.Namespace) -> None:
     ok = fail = 0
     t0 = time.monotonic()
+    seen = []
     for i in range(a.count):
         c = None
         try:
             c = Cli(a.host, a.port, (i % 200) + 1, timeout=2)
+            seen.append(c)
             if i % 3 != 2:
                 r = c.request()
                 ok += r is not None
@@ -400,6 +412,7 @@ def cmd_churn(a: argparse.Namespace) -> None:
             }
         )
     )
+    strays(seen)
     if fail or not ok:
         sys.exit(f"{fail} churn connects or requests failed, {ok} answered")
 
