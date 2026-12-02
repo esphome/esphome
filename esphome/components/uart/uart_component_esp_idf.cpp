@@ -27,11 +27,14 @@ namespace esphome::uart {
 
 ESPHOME_LOG_TAG(TAG, "uart");
 
-static bool reserved_uart_nums[SOC_UART_NUM] = {};
+static const bool *get_reserved_uart_nums() {
+  static bool reserved_uart_nums[SOC_UART_NUM] = {};
+  return reserved_uart_nums;
+}
 
 void reserve_uart_num(uint8_t uart_num) {
   if (uart_num < SOC_UART_NUM) {
-    reserved_uart_nums[uart_num] = true;
+    get_reserved_uart_nums()[uart_num] = true;
   }
 }
 
@@ -168,7 +171,7 @@ void IDFUARTComponent::setup() {
 
   // Skip UARTs reserved by other components and the logger UART.
   while (next_uart_num < SOC_UART_NUM) {
-    bool uart_reserved = reserved_uart_nums[next_uart_num];
+    bool uart_reserved = get_reserved_uart_nums()[next_uart_num];
 
 #ifdef USE_LOGGER
     if (logger_uart_in_use && logger_uart_num == next_uart_num) {
