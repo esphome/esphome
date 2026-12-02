@@ -162,6 +162,7 @@ TEST_F(TuyaDimmerTest, BurstLongerThanTheEchoListIsIgnored) {
   this->start_(nullptr);
 
   std::vector<float> requested;
+  requested.reserve(12);
   for (int i = 0; i < 12; i++)
     requested.push_back(0.3f + 0.05f * i);
   for (float brightness : requested)

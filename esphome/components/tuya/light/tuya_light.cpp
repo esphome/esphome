@@ -180,17 +180,17 @@ bool TuyaLight::is_dimmer_echo_(uint32_t value) {
   return false;
 }
 
-void TuyaLight::write_dimmer_(uint32_t value) {
+void TuyaLight::write_dimmer_(uint8_t datapoint_id, uint32_t value) {
   const bool outstanding = this->dimmer_writes_count_ > 0 || this->dimmer_writes_dropped_ > 0;
   if (!outstanding) {
     // The controller skips a value equal to the MCU's last report, so no echo will come.
     if (this->dimmer_reported_.has_value() && *this->dimmer_reported_ == value)
       return;
-    this->parent_->set_integer_datapoint_value(*this->dimmer_id_, value);
+    this->parent_->set_integer_datapoint_value(datapoint_id, value);
   } else {
     // The MCU has not caught up with our earlier writes, so its last report is stale: a value equal to it
     // still has to be sent, or the MCU would stay at the earlier write.
-    this->parent_->force_set_integer_datapoint_value(*this->dimmer_id_, value);
+    this->parent_->force_set_integer_datapoint_value(datapoint_id, value);
   }
 
   if (this->dimmer_writes_count_ == DIMMER_WRITES_SIZE) {
@@ -238,7 +238,7 @@ void TuyaLight::write_state(light::LightState *state) {
       auto brightness_int = static_cast<uint32_t>(brightness * this->max_value_);
       brightness_int = std::max(brightness_int, this->min_value_);
 
-      this->write_dimmer_(brightness_int);
+      this->write_dimmer_(*this->dimmer_id_, brightness_int);
     }
   }
 

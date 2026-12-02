@@ -48,7 +48,7 @@ class TuyaLight final : public Component, public light::LightOutput {
   void update_dimmer_(uint32_t value);
   /// Whether a dimmer report is the MCU echoing one of our writes; consumes it if so.
   bool is_dimmer_echo_(uint32_t value);
-  void write_dimmer_(uint32_t value);
+  void write_dimmer_(uint8_t datapoint_id, uint32_t value);
   void update_switch_(uint32_t value);
 
   Tuya *parent_;
