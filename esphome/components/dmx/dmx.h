@@ -1,5 +1,7 @@
-
 #pragma once
+#include <array>
+#include <atomic>
+#include <cmath>
 
 #include <bitset>
 #include <cstddef>
@@ -23,6 +25,15 @@
 #if __has_include(<esp_dmx.h>)
 #include <esp_dmx.h>
 #include "driver/uart.h"
+
+#if __has_include(<rdm/responder.h>)
+#include <rdm/responder.h>
+#include "rdm/responder/include/utils.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#define ESPHOME_DMX_HAS_RDM
+#endif
 
 #else
 #ifndef CLANG_TIDY
@@ -99,6 +110,29 @@ struct DynamicChannelSensor {
 };
 #endif
 
+#ifdef ESPHOME_DMX_HAS_RDM
+enum class RdmChannelType : uint8_t {
+  RDM_CHANNEL_TYPE_FIXED,
+  RDM_CHANNEL_TYPE_DYNAMIC,
+};
+
+struct RdmChannel {
+  RdmChannelType type{RdmChannelType::RDM_CHANNEL_TYPE_FIXED};
+  uint16_t dmx_address{1};
+#if defined(USE_SENSOR) && defined(USE_NUMBER)
+  number::Number *number_entity{nullptr};
+  uint16_t last_number_address{0};
+  uint16_t pending_rdm_address{0};
+  bool number_state_initialized{false};
+  bool rdm_confirmation_pending{false};
+  uint32_t rdm_confirmation_started{0};
+#endif
+#ifdef USE_SENSOR
+  sensor::Sensor *sensor_entity{nullptr};
+#endif
+};
+#endif
+
 class DMXComponent : public Component {
  public:
   void setup() override;
@@ -117,6 +151,8 @@ class DMXComponent : public Component {
   void set_mode(DMXMode mode) { this->mode_ = mode; }
   void set_tx_interval(uint32_t ms) { this->tx_interval_ms_ = ms; }
 
+  void set_rdm_enabled(bool enabled) { this->rdm_enabled_ = enabled; }
+
   // Received and transmitted universes are deliberately kept separate.
   uint8_t get_rx_channel(uint16_t channel) const;
   uint8_t get_tx_channel(uint16_t channel) const;
@@ -132,6 +168,13 @@ class DMXComponent : public Component {
   SLOT_LIST_REQUIRES(DMX_STATIC_SENSOR_COUNT)
   void register_channel_sensor(uint16_t channel, sensor::Sensor *sens) {
     this->static_sensors_.push_back({channel, sens});
+#ifdef ESPHOME_DMX_HAS_RDM
+    RdmChannel binding{};
+    binding.type = RdmChannelType::RDM_CHANNEL_TYPE_FIXED;
+    binding.dmx_address = channel;
+    binding.sensor_entity = sens;
+    this->rdm_channels_.push_back(binding);
+#endif
   }
 #endif
 
@@ -139,6 +182,22 @@ class DMXComponent : public Component {
   SLOT_LIST_REQUIRES(DMX_DYNAMIC_SENSOR_COUNT)
   void register_dynamic_channel_sensor(number::Number *channel_number, sensor::Sensor *sens) {
     this->dynamic_sensors_.push_back({channel_number, sens});
+
+#ifdef ESPHOME_DMX_HAS_RDM
+    RdmChannel binding{};
+    binding.type = RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC;
+    binding.number_entity = channel_number;
+    binding.sensor_entity = sens;
+
+    if (channel_number != nullptr && channel_number->has_state()) {
+      const float state = channel_number->state;
+      if (std::isfinite(state) && state >= 1.0f && state <= 512.0f && std::floor(state) == state) {
+        binding.dmx_address = static_cast<uint16_t>(state);
+      }
+    }
+
+    this->rdm_channels_.push_back(binding);
+#endif
   }
 #endif
 
@@ -146,6 +205,20 @@ class DMXComponent : public Component {
 #ifdef USE_SENSOR
   void publish_inputs_(size_t received_size);
 #endif
+
+#ifdef ESPHOME_DMX_HAS_RDM
+  void setup_rdm_();
+  void sync_rdm_to_numbers_();
+  void sync_numbers_to_rdm_();
+
+  struct RxPacket {
+    size_t size;
+    uint8_t data[DMX_PACKET_SIZE];
+  };
+
+  static void rx_task_(void *arg);
+#endif
+
   void publish_timeout_();
   void send_universe_();
 
@@ -156,8 +229,7 @@ class DMXComponent : public Component {
 
   uint32_t last_rx_ms_{0};
 
-  // On timeout, sensors publish -1 to indicate loss of DMX signal.
-  // Valid DMX channel values are 0..255.
+  // Timeout disabled by default.
   uint32_t timeout_ms_{0};
   bool rx_timeout_triggered_{false};
 
@@ -179,6 +251,23 @@ class DMXComponent : public Component {
 #ifdef USE_NUMBER
   [[no_unique_address]] SlotList<DynamicChannelSensor, DMX_DYNAMIC_SENSOR_COUNT> dynamic_sensors_;
 #endif
+#endif
+
+  bool rdm_enabled_{true};
+
+#ifdef ESPHOME_DMX_HAS_RDM
+  [[no_unique_address]] SlotList<RdmChannel, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT> rdm_channels_{};
+
+  [[no_unique_address]] SlotList<std::array<char, 33>, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT>
+      rdm_descriptions_{};
+
+  [[no_unique_address]] SlotList<rdm_parameter_definition_t, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT>
+      rdm_definitions_{};
+
+  QueueHandle_t rx_queue_{nullptr};
+  TaskHandle_t rx_task_handle_{nullptr};
+
+  std::atomic_bool rdm_update_pending_{false};
 #endif
 
  private:
