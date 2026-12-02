@@ -14,7 +14,7 @@ name, plat, *feat = sys.argv[1:]
 presets = ["AWAY", "BOOST"] + (["ECO"] if "eco" in feat else []) + ["SLEEP"]
 P = {
     "esp32": "esp32:\n  board: esp32dev\n  framework:\n    type: esp-idf\n",
-    "esp8266": "esp8266:\n  board: nodemcuv2\n",
+    "esp8266": "esp8266:\n  board: nodemcuv2\n  restore_from_flash: true\n",  # RTC preferences survive an erase
     "esp32c3": "esp32:\n  board: esp32-c3-devkitm-1\n  framework:\n    type: esp-idf\n",
 }[plat]
 TX, RX = ("GPIO21", "GPIO20") if plat == "esp32c3" else ("GPIO1", "GPIO3")
