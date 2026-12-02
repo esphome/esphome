@@ -52,8 +52,12 @@ ProcessedOutput process_output(const float *output_data, int num_classes, Output
 /// float overload. Returns {0.0f, 0.0f, valid=false} on error.
 ProcessedOutput process_output(TfLiteTensor *output_tensor, OutputProcessing mode, float scale_factor, bool debug);
 
+/// @brief Number of elements in a tensor, at most INT_MAX.
+/// @return 0 when the tensor has no usable dimensions or holds more than INT_MAX elements.
+size_t tensor_element_count(const TfLiteTensor *tensor);
+
 /// @brief Read one entry of an output tensor as a float, dequantizing int8/uint8.
-/// @return false when the tensor or its type cannot be read.
+/// @return false when the tensor or its type cannot be read, or @p index is past its end.
 bool read_tensor_value(const TfLiteTensor *tensor, size_t index, float *out);
 
 /// @brief Turns a model's output tensors into a result.

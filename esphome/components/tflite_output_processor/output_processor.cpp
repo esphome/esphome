@@ -133,11 +133,8 @@ ProcessedOutput process_output(const float *output_data, int num_classes, Output
 
 #ifdef USE_TFLITE_MICRO_HELPER
 
-namespace {
-
-/// Product of the tensor dimensions; 0 when the tensor has no usable dimensions.
-int tensor_element_count(const TfLiteTensor *tensor) {
-  if (tensor->dims == nullptr || tensor->dims->size <= 0)
+size_t tensor_element_count(const TfLiteTensor *tensor) {
+  if (tensor == nullptr || tensor->dims == nullptr || tensor->dims->size <= 0)
     return 0;
   size_t count = 1;
   for (int i = 0; i < tensor->dims->size; i++) {
@@ -147,10 +144,8 @@ int tensor_element_count(const TfLiteTensor *tensor) {
     if (count > INT_MAX)
       return 0;
   }
-  return static_cast<int>(count);
+  return count;
 }
-
-}  // namespace
 
 ProcessedOutput process_output(TfLiteTensor *output_tensor, OutputProcessing mode, float scale_factor, bool debug) {
   if (output_tensor == nullptr) {
@@ -158,7 +153,7 @@ ProcessedOutput process_output(TfLiteTensor *output_tensor, OutputProcessing mod
     return invalid_result();
   }
 
-  const int count = tensor_element_count(output_tensor);
+  const int count = static_cast<int>(tensor_element_count(output_tensor));
   if (count <= 0) {
     ESP_LOGE(TAG, "Output tensor has no usable dimensions");
     return invalid_result();
@@ -204,7 +199,7 @@ ProcessedOutput process_output(TfLiteTensor *output_tensor, OutputProcessing mod
 }
 
 bool read_tensor_value(const TfLiteTensor *tensor, size_t index, float *out) {
-  if (tensor == nullptr || tensor->data.raw == nullptr)
+  if (tensor == nullptr || tensor->data.raw == nullptr || index >= tensor_element_count(tensor))
     return false;
   switch (tensor->type) {
     case kTfLiteFloat32:
