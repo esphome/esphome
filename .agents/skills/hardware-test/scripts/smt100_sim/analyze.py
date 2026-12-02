@@ -70,7 +70,7 @@ if soak:
         f"SOAK requests {soak[0]}..{soak[-1]} ({len(soak)}): exact one publish of own answer {good}, "
         f"warn events {warns}, bad {bad[:10]}, dt {min(dts)}..{max(dts)} ms, publish latency "
         f"{min(lat) if lat else '-'}..{max(lat) if lat else '-'} ms, loop enables per cycle {set(en)}, "
-        f"loop on share {min(on):.3f}..{max(on):.3f}"
+        f"loop on share {f'{min(on):.3f}..{max(on):.3f}' if on else '-'}"
     )
 fails = []
 if restarts:
