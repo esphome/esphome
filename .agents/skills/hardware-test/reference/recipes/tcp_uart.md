@@ -19,10 +19,10 @@ simulated request/reply device behind the server and checks that every reply rea
   `App.safe_reboot()` in 3 s (a link with unread bytes is closed in `on_shutdown`), 6 report the last self-connect
   (1 closed by the server with a FIN, 2 reset, refused, failed or left open).
 - `base.yaml` (package) with `esp32-wire.yaml` (two UARTs crossed through the GPIO matrix, no jumper) and
-  `esp8266-wire.yaml` (two jumpers, software serial at 9600); any other board includes `base.yaml` alone. Copy or
-  symlink `ext/` next to the top-level config: local external component paths resolve from there. The wire files set
-  `max_connections: 4` (`pool2` needs 4; `turn_timeout`, default 100 ms, only above 1) under `- id: !extend tcpu`;
-  drop it for a pre-multiclient baseline. `timeout` needs `timeout: 8s`, and `allow` an `allowed_ips:`
+  `esp8266-wire.yaml` (two jumpers, software serial at 9600); any other board includes `base.yaml` and the same
+  `max_connections` extend. Copy or symlink `ext/` next to the top-level config: local external component paths
+  resolve from there. The wire files set `max_connections: 4` (`pool2` and `load --n 4` need 4; `turn_timeout`,
+  default 100 ms, only above 1) under `- id: !extend tcpu`; drop it for a pre-multiclient baseline. `timeout` needs `timeout: 8s`, and `allow` an `allowed_ips:`
   list that admits the test host but not 127.0.0.1.
 - `tcpcli.py HOST [--port P] CMD`:
   - `load --n 4 --dur 300 --flags 1,2,3,5,6 --reply-timeout 10 --reset`: JSON with per client sent, ok, lost, `cross`

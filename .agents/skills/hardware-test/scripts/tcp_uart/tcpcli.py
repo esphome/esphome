@@ -290,7 +290,7 @@ def cmd_allow(a: argparse.Namespace) -> None:
     print("alive after rogue", al, "reqs", reqs, "probe", probe)
     for c in cl:
         c.close()
-    strays(cl[1:])  # the rogue command and probe run on cl[0]
+    strays(cl)
     if not all(al) or None in reqs:
         sys.exit("client dropped or reply lost")
     if probe != 1:
