@@ -325,6 +325,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `smp_udp_ota/` (SMP reset fault injector, OTA runner, per mode result check, MCUboot swap limit, running image check
   and slot blanking UF2, Thread device config)
 - `speaker_media_player/` (API player driver, pipeline task case runner)
+- `speaker_idle/` (speaker IDLE stack timeline with an I2S loopback through the GPIO matrix on one S3, end of sound click
+  marker, media set writer, phase driver, runner, metrics and dropout summaries)
 - `speaker_tts_pause/` (streamed TTS with a pause)
 - `spi_self/` (config generator for four boards, capture header, runner, checker and build diff)
 - `static_buffer/` (`cg.static_buffer` probe components and config)
