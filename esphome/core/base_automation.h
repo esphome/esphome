@@ -219,14 +219,12 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
     // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
     // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
     auto f = [this, x...]() mutable { this->play_next_(x...); };
-    App.scheduler.set_timer_common_(
-        /* component= */ nullptr, Scheduler::SchedulerItem::TIMEOUT, Scheduler::NameType::SELF_POINTER,
-        /* static_name= */ reinterpret_cast<const char *>(this), /* hash_or_id= */ 0, this->delay_.value(x...),
-        std::move(f),
-        /* skip_cancel= */ this->num_running_ > 1,
-        // Record the owning script (if any) so the blocking warning can name it; propagates across
-        // chained delays via the scheduler.
-        /* source= */ App.get_current_source());
+    // The owner is the running script (if any), so the blocking warning can name it; it propagates across
+    // chained delays. Read after the delay is evaluated, so it is not held across that call.
+    const uint32_t delay = this->delay_.value(x...);
+    App.scheduler.set_timer_common_(/* owner= */ App.get_current_source(), Scheduler::SchedulerItem::TIMEOUT,
+                                    Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::name_key(this), delay,
+                                    std::move(f), /* skip_cancel= */ this->num_running_ > 1);
   }
 
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
