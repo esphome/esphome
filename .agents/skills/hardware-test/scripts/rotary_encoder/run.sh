@@ -1,7 +1,7 @@
 #!/bin/bash
 # run.sh NAME [SECONDS]: build YAML (default NAME.yaml) as NAME from TREE, upload it to PORT and capture one harness
-# run from a reset (default 80 s) to NAME-cap.txt; prints the case count and fails on a crash line, a missing case
-# or a value the reboot changed. Compare `grep "RE case="` of a PR and a dev capture.
+# run from a reset (default 80 s) to NAME-cap.txt; prints the case count and fails on a crash line, a missing case,
+# a failed ESP8266 jumper check or a value the reboot changed. Compare `grep "RE case="` of a PR and a dev capture.
 # env: TREE (checkout), PORT (serial port), YAML, PY (default $TREE/venv/bin/python)
 D=$(cd "$(dirname "$0")" && pwd); N=${1:?name}; S=$D/..; Y=${YAML:-$D/$N.yaml}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; P=${PORT:?set PORT}
@@ -11,6 +11,9 @@ sleep 1
 "$PY" "$S/serial_capture.py" "$P" "${2:-80}" "$D/$N-cap.txt" --reset > /dev/null 2>&1 || { echo "$N: no capture"; exit 1; }
 C=$D/$N-cap.txt; NC=$(grep -a -c "RE case=" "$C"); echo "$NC cases"
 grep -aq "RE cases done n=$NC\b" "$C" || { echo "$N: no 'RE cases done n=$NC' (crash or short capture?)"; exit 1; }
+# ESP8266 jumper check: a missing jumper leaves the encoder unexercised and both trees print the same flat values
+J=$(grep -a -o "RE jumper check [^ ]* [^ ]* [^ ]*" "$C" | tail -1)
+[ -z "$J" ] || [ "$J" = "RE jumper check A1B0->10 A0B1->01 A0B0->00" ] || { echo "$N: bad jumpers: $J"; exit 1; }
 K=$(grep -a -c -E "Guru|panic|abort|Exception \(|Soft WDT|wdt reset|CRASH DETECTED" "$C")
 [ "$K" = 0 ] || { echo "$N: $K crash lines"; exit 1; }
 B=$(grep -a -o "RE prereboot value=-*[0-9]*" "$C" | tail -1); B=${B##*=}
