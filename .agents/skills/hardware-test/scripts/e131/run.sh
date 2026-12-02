@@ -7,6 +7,7 @@
 D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 N=${1:?name}; Y=${2:?yaml}; P=${3:?port}; SECS=${4:?seconds}; SC=${5:?script}; shift 5
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; TAG=${TAG:-$N}
+case $Y in /*) ;; *) Y=$PWD/$Y ;; esac  # resolve before the cd
 cd "$D" || exit 1
 [ "$NOFLASH" = 1 ] || TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$P" || exit 1
 rm -f "$D/$TAG-send.txt" "$D/$TAG-web.txt" "$D/$TAG-log.txt" "$D/$TAG-scen.log"
