@@ -17,8 +17,11 @@ const pickSsid = async (name) => {
     await sleep(400);
     return "picked";
   }
-  // A connected device returns an empty scan: use "Join other" and type the name.
-  await page.keyboard.press("Escape");
+  // Empty scan (connected device) or hidden network: pick "Join other" so the name field appears, then type it.
+  const other = (await page.evaluateHandle(() => [...document.querySelector("ewt-install-dialog").shadowRoot.querySelectorAll("ew-select-option")]
+    .find((o) => /^Join other/.test((o.querySelector("[slot=headline]")?.textContent || "").trim())))).asElement();
+  if (other) await other.click();
+  else await page.keyboard.press("Escape");
   await sleep(300);
   const nameField = (await page.evaluateHandle(() => document.querySelector("ewt-install-dialog").shadowRoot.querySelector("ew-filled-text-field[name=ssid]"))).asElement();
   if (!nameField) throw new Error("ssid not in list and no name field");

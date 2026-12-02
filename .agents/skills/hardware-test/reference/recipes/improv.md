@@ -106,7 +106,7 @@ real: dashboard, Improv provisioning, erase and install through esptool-js (the 
 fake), and Next.
 
 - The bridge's `reset` needs a DTR edge before the RTS pulse on macOS; a lone RTS change does not reset a C3 or S3.
-- A connected ESPHome device answers the scan with an empty list, so "Change Wi-Fi" shows "Join other"; type the name.
+- A connected ESPHome device answers the scan with an empty list, so "Change Wi-Fi" shows "Join other"; pick it and type the name (the same for a hidden network).
 - Change Wi-Fi with a wrong password on dev: the device tries every access point of a mesh network and reports
   `unable_to_connect` after 90 s; a fresh connect reports after 30 s. Network state (RPC 7) first shipped in ESPHome
   2026.9.0; 2026.8.2 is the "no network state" control (it needs its own ESP-IDF install, see the README).

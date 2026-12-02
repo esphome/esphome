@@ -48,6 +48,7 @@ window.__ewt = (() => {
     const head = sr.querySelector('ew-dialog > div[slot="headline"]');
     const pw = sr.querySelector('ew-filled-text-field[name=password]');
     const sel = sr.querySelector('ew-filled-select');
+    const name = sr.querySelector('ew-filled-text-field[name=ssid]');  // "Join other" field
     return {
       state: d.getAttribute("state"),
       title: head ? txt(head) : null,
@@ -57,7 +58,7 @@ window.__ewt = (() => {
       error: q("p.error").map(txt),
       buttons: q("ew-text-button").map(txt),
       hasForm: !!sel || !!pw,
-      selected: sel ? sel.value : undefined,
+      selected: name ? name.value : sel ? sel.value : undefined,
       pwLen: pw ? pw.value.length : undefined,
       clientState: d._client ? d._client.state : d._client,
       networkState: d._client ? d._client.networkState : undefined,
