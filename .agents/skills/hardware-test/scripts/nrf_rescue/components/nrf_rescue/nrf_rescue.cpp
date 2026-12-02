@@ -487,6 +487,7 @@ void NrfRescue::loop() {
     return;
   this->last_line_ = now;
   if (!this->print_line_(this->report_line_)) {
+    ESP_LOGI(TAG, "RESCUE end");
     this->report_line_ = -1;
     return;
   }

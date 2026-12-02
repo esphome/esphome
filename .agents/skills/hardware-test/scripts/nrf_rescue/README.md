@@ -82,6 +82,8 @@ pyserial, intelhex and adafruit-nrfutil; ESPHome's sdk-nrf Python environment ha
 
 ## Reading a record
 
+- `seq` goes up by one per saved record and `hash` is the failed build's config hash; a `seq` that did not change
+  since the last read means the record is from an earlier run, not this one.
 - `why`: deadline, fatal, watchdog, lockup, max_boots. `rr` is RESETREAS of the boot that saved it (0x4 SREQ,
   0x2 DOG). `up` and `ticks` (8 Hz) tell how long the failed boot ran.
 - Fatal `reason` 16 and up are the ARM reasons in `zephyr/arch/arm/arch.h` (25 precise bus, 26 imprecise bus,
