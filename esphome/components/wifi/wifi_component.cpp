@@ -1436,6 +1436,7 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   // The previous connection is given up now; its disconnect event, which also does this, can come later
   this->update_connected_state_();
   this->action_started_ = millis();
+  // Not counted when the join fails to start: a connected Realtek device refuses the first one at once
   if (this->connect_attempts_ != UINT8_MAX)
     this->connect_attempts_++;
 }
