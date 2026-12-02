@@ -7,22 +7,24 @@ import re
 import sys
 
 
-def hms(s):
+def hms(s, first=[]):  # noqa: B006 - an hour before the first stamp is after midnight
     h, m, sec = s.split(":")
-    return int(h) * 3600 + int(m) * 60 + int(sec)
+    t = int(h) * 3600 + int(m) * 60 + int(sec)
+    first[:] = first or [t]
+    return t + 86400 if t < first[0] - 3600 else t
 
 
 cap, phases = sys.argv[1], sys.argv[2]
 P = re.compile(
     r"\[(\d\d:\d\d:\d\d)\].*probe.*free=(\d+) min=(\d+) sysmin=(\d+) blk=(\d+) stack=(\d+) allocs=(\d+)"
 )
-rows, miss = [], []
+rows, miss, rises = [], [], 0  # rises: min_tracked went up, only after a reset
 text = pathlib.Path(cap).read_text(encoding="utf-8", errors="replace").splitlines()
 for line in text:
     m = P.search(line)
     if m:
-        t = hms(m.group(1))
-        rows.append((t, *map(int, m.groups()[1:])))
+        rows.append((hms(m.group(1)), *map(int, m.groups()[1:])))
+        rises += len(rows) > 1 and rows[-1][2] > rows[-2][2]  # a reset
 marks = {}
 for line in (
     pathlib.Path(phases).read_text(encoding="utf-8", errors="replace").splitlines()
@@ -56,5 +58,5 @@ if rows:
     print(
         f"last   free {r[1]} min_tracked {r[2]} sysmin {r[3]} blk {r[4]} stack_min {r[5]}"
     )
-if miss or boots > 1:
-    sys.exit(f"probe rows missing for {miss}; {boots} boots (1 expected)")
+if miss or boots > 1 or rises:
+    sys.exit(f"probe rows missing for {miss}; {boots} boots, {rises} resets")
