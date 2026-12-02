@@ -91,9 +91,12 @@ def mode_sum(f: str) -> None:
                 continue
         w, lastwin = lastwin or {}, None
         if lv == 100:
-            f2 = full.setdefault(ph, [0, 0])
-            f2[0] += int(w.get("hi_at_zc", 0))
-            f2[1] += int(w.get("halves", 0))
+            f2 = full.setdefault(ph, [0, 0, 0])
+            if "halves" in w:
+                f2[0] += int(w.get("hi_at_zc", 0))
+                f2[1] += int(w["halves"])
+            else:
+                f2[2] += 1  # the WIN line before this ERR line was lost
             continue
         o = out.setdefault(ph, new_phase())
         n, mean, sd = int(g[3]), float(g[7]), float(g[8])
@@ -132,8 +135,8 @@ def mode_sum(f: str) -> None:
         print(f"  WIN lines whose ERR line was lost: {lost_err}")
     if not out and not full:
         empty.append(f)
-    for ph, (h, n) in full.items():
-        print(f"  100% {ph}: gate high at {h}/{n} crossings")
+    for ph, (h, n, bad) in full.items():
+        print(f"  100% {ph}: gate high at {h}/{n} crossings, garbled {bad}")
     for d in drops:
         print(
             "  DROP "
@@ -205,16 +208,20 @@ def mode_rl(f: str) -> None:
     tot = dict.fromkeys(
         ("n", "off", "az", "miss", "dbl", "past", "late", "hi", "wins"), 0
     )
-    mn, mx, wmax = 10**9, -(10**9), 0
+    mn, mx, wmax, garbled = 10**9, -(10**9), 0, 0
+    keys = (
+        ("az", "after_zc"),
+        ("miss", "missed"),
+        ("dbl", "dbl"),
+        ("late", "late_inj"),
+        ("hi", "hi_at_zc"),
+    )
     for m in re.finditer(r"WIN rl phase=randlate[^\n]*", t):
         d = dict(INT_KV.findall(m[0]))
-        for k, src in (
-            ("az", "after_zc"),
-            ("miss", "missed"),
-            ("dbl", "dbl"),
-            ("late", "late_inj"),
-            ("hi", "hi_at_zc"),
-        ):
+        if any(src not in d for _, src in keys):
+            garbled += 1  # a truncated line
+            continue
+        for k, src in keys:
             tot[k] += int(d[src])
         tot["wins"] += 1
     errs = 0
@@ -234,7 +241,9 @@ def mode_rl(f: str) -> None:
         for e in re.findall(r"RLEV s=(\d+)[^\n]*after_zc=\+(\d+) missed=\+(\d+)", t)
     ]
     print(f, tot, "rise", mn, "..", mx, "wmax", wmax, "events(s,az,miss)", ev)
-    if errs != tot["wins"]:
+    if garbled:
+        print(f"  {garbled} truncated WIN randlate lines left out")
+    if errs != tot["wins"] + garbled:
         print(
             f"  {tot['wins']} WIN and {errs} ERR randlate lines: some lines were lost"
         )
@@ -245,30 +254,22 @@ def mode_rl(f: str) -> None:
 def mode_early(f: str) -> None:
     txt = text(f)
     header(f, txt)
-    ev, cur = [], None
+    ev, cur, garbled = [], None, 0
+    fields = ("t", "rmin", "rmax", "rises", "missed", "period", "past", "hi")
     for ln in txt.splitlines():
         if "ACQ " not in ln:
             continue
         d = dict(INT_KV.findall(ln))
+        if any(k not in d for k in fields):
+            garbled += 1  # a truncated line
+            continue
         t = int(d["t"])
         if cur is None or t < cur[-1][0]:
             cur = []
             ev.append(cur)
-        cur.append(
-            tuple(
-                int(d[k])
-                for k in (
-                    "t",
-                    "rmin",
-                    "rmax",
-                    "rises",
-                    "missed",
-                    "period",
-                    "past",
-                    "hi",
-                )
-            )
-        )
+        cur.append(tuple(int(d[k]) for k in fields))
+    if garbled:
+        print(f"  {garbled} truncated ACQ lines left out")
     # fast() runs every 100 ms apart from the 1 s tick, so the first sample lands up to ~100 ms in
     if dropped := len([e for e in ev if not (e[0][0] < 150 and len(e) > 20)]):
         print(f"  {dropped} events left out (late first sample or cut short)")
