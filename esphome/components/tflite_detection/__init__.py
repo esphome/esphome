@@ -9,18 +9,14 @@ detection keys and the decoder.
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components.tflite_image import IMAGE_SCHEMA, build_pipeline
+from esphome.components.tflite_image import FRAME_SCHEMA, build_pipeline
 from esphome.components.tflite_micro_runtime import (
     PER_MODEL_SCHEMA,
     declare_model,
     final_validate,
 )
 from esphome.components.tflite_model_io.model_reader import ModelIo, read_model_io
-from esphome.components.tflite_output_processor import (
-    CONF_DECODER_ID,
-    CONF_OUTPUT_PROCESSING,
-    CONF_SCALE_FACTOR,
-)
+from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
 from esphome.types import ConfigType
 
@@ -37,9 +33,9 @@ CONF_MAX_DETECTIONS = "max_detections"
 CONF_IOU_THRESHOLD = "iou_threshold"
 CONF_OUTPUT_FORMAT = "output_format"
 
-# The image schema also carries the classification options. A detection decoder
-# does not read them, so they are removed here instead of being accepted and
-# silently ignored.
+# YOLO candidates kept for suppression, per detection the decoder reports.
+YOLO_POOL_FACTOR = 4
+
 
 tflite_detection_ns = cg.esphome_ns.namespace("tflite_detection")
 DetectionDecoder = tflite_detection_ns.class_("DetectionDecoder")
@@ -51,13 +47,7 @@ OUTPUT_FORMATS = {
     "yolov8": DetectionFormat.DETECTION_FORMAT_YOLOV8,
 }
 
-DETECTION_SCHEMA = cv.Schema(
-    {
-        key: value
-        for key, value in IMAGE_SCHEMA.schema.items()
-        if key not in (CONF_OUTPUT_PROCESSING, CONF_SCALE_FACTOR)
-    }
-).extend(
+DETECTION_SCHEMA = FRAME_SCHEMA.extend(
     {
         cv.Optional(CONF_SCORE_THRESHOLD, default=0.5): cv.percentage,
         cv.Optional(CONF_MAX_DETECTIONS, default=10): cv.int_range(min=1, max=64),
@@ -127,17 +117,25 @@ async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> No
     """Create the frame pipeline and the detection decoder for one model."""
     validate_model_io(model_path, config[CONF_OUTPUT_FORMAT])
     cg.add(var.set_input_pipeline(build_pipeline(config, model_path)))
-    # Sized now, so decoding never allocates.
+    max_detections = config[CONF_MAX_DETECTIONS]
+    # A YOLO decoder scores every candidate once into a pool of the best ones,
+    # then suppresses within the pool; SSD needs none.
+    pool = (
+        0 if config[CONF_OUTPUT_FORMAT] == "ssd" else max_detections * YOLO_POOL_FACTOR
+    )
+    # Sized now, so decoding never allocates: the kept boxes, then the pool.
     detections = cg.static_buffer(
-        config[CONF_DECODER_ID], Detection, config[CONF_MAX_DETECTIONS]
+        config[CONF_DECODER_ID], Detection, max_detections + pool
     )
     decoder = cg.new_Pvariable(
         config[CONF_DECODER_ID],
         config[CONF_SCORE_THRESHOLD],
         detections,
-        config[CONF_MAX_DETECTIONS],
+        max_detections,
         config[CONF_IOU_THRESHOLD],
         config[CONF_OUTPUT_FORMAT],
+        cg.RawExpression(f"{detections} + {max_detections}") if pool else cg.nullptr,
+        pool,
     )
     cg.add(var.set_output_decoder(decoder))
 

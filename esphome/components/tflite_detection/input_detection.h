@@ -66,6 +66,29 @@ bool yolo_candidate(Value &&value, size_t classes, bool has_objectness, float sc
   return true;
 }
 
+/// @brief Adds @p candidate to @p pool, which holds the best @p count candidates in descending score order.
+///
+/// A full pool drops its worst entry, or the candidate when it is no better.
+/// @return the new number of candidates in the pool, at most @p capacity.
+inline size_t keep_best(Detection *pool, size_t count, size_t capacity, const Detection &candidate) {
+  if (capacity == 0)
+    return 0;
+  size_t slot;
+  if (count < capacity) {
+    slot = count++;
+  } else if (candidate.score > pool[count - 1].score) {
+    slot = count - 1;
+  } else {
+    return count;
+  }
+  while (slot > 0 && pool[slot - 1].score < candidate.score) {
+    pool[slot] = pool[slot - 1];
+    slot--;
+  }
+  pool[slot] = candidate;
+  return count;
+}
+
 /// Whether a kept box of the same class overlaps `candidate` by more than `iou_threshold`.
 bool suppresses(const Detection &kept, const Detection &candidate, float iou_threshold);
 
@@ -116,22 +139,30 @@ size_t select_detections(Detection *selected, size_t max_detections, float iou_t
 
 /// @brief Decodes the single output of a YOLO model, in either layout, into @p selected.
 ///
-/// yolov5 stores one candidate per row, yolov8 one per column.
+/// yolov5 stores one candidate per row, yolov8 one per column. Every candidate is scored once, and
+/// the best @p pool_capacity of them are kept in @p pool; suppression then runs over that pool only,
+/// so its cost does not grow with the thousands of candidates a YOLO output holds.
 ///
+/// @param pool   Scratch storage for @p pool_capacity candidates, a few times `max_detections`.
 /// @param value  `value(index)` returns the dequantized tensor element at @p index.
 /// @return the number of boxes written, at most `max_detections`.
 template<typename Value>
-size_t decode_yolo(Detection *selected, size_t max_detections, float score_threshold, float iou_threshold,
-                   DetectionFormat format, size_t fields, size_t candidates, Value &&value) {
+size_t decode_yolo(Detection *selected, size_t max_detections, Detection *pool, size_t pool_capacity,
+                   float score_threshold, float iou_threshold, DetectionFormat format, size_t fields, size_t candidates,
+                   Value &&value) {
   const bool v5 = format == DetectionFormat::DETECTION_FORMAT_YOLOV5;
   const size_t classes = fields - (v5 ? 5 : 4);
-  return select_detections(selected, max_detections, iou_threshold, candidates,
-                           [&](size_t index, Detection &detection) {
-                             auto field_value = [&](size_t field) {
-                               return value(v5 ? index * fields + field : field * candidates + index);
-                             };
-                             return yolo_candidate(field_value, classes, v5, score_threshold, detection);
-                           });
+  size_t pooled = 0;
+  for (size_t index = 0; index < candidates; index++) {
+    auto field_value = [&](size_t field) { return value(v5 ? index * fields + field : field * candidates + index); };
+    Detection detection;
+    if (yolo_candidate(field_value, classes, v5, score_threshold, detection))
+      pooled = keep_best(pool, pooled, pool_capacity, detection);
+  }
+  return select_detections(selected, max_detections, iou_threshold, pooled, [pool](size_t index, Detection &detection) {
+    detection = pool[index];
+    return true;
+  });
 }
 
 // The readers below are templates over the tensor type, so host tests can run them on a double.
@@ -157,11 +188,9 @@ template<typename Tensor> size_t tensor_elements(const Tensor *tensor) {
   return count;
 }
 
-/// One dequantized entry of an output tensor; false past its end or for another element type.
+/// One dequantized entry of a tensor whose bounds the caller checked; false for another element type.
 template<typename Tensor>
-bool read_element(const Tensor *tensor, size_t index, float *out, const TensorTypeCodes &types) {
-  if (tensor == nullptr || tensor->data.raw == nullptr || index >= tensor_elements(tensor))
-    return false;
+bool dequantize_element(const Tensor *tensor, size_t index, float *out, const TensorTypeCodes &types) {
   const int type = static_cast<int>(tensor->type);
   if (type == types.float32) {
     *out = tensor->data.f[index];
@@ -177,6 +206,14 @@ bool read_element(const Tensor *tensor, size_t index, float *out, const TensorTy
   return true;
 }
 
+/// One dequantized entry of an output tensor; false past its end or for another element type.
+template<typename Tensor>
+bool read_element(const Tensor *tensor, size_t index, float *out, const TensorTypeCodes &types) {
+  if (tensor == nullptr || tensor->data.raw == nullptr || index >= tensor_elements(tensor))
+    return false;
+  return dequantize_element(tensor, index, out, types);
+}
+
 /// @brief decode_yolo() on the model's output tensor.
 ///
 /// @param count  Receives the number of boxes written to @p selected.
@@ -184,7 +221,7 @@ bool read_element(const Tensor *tensor, size_t index, float *out, const TensorTy
 template<typename Tensor>
 bool decode_yolo_tensor(const Tensor *tensor, const TensorTypeCodes &types, DetectionFormat format,
                         float score_threshold, float iou_threshold, Detection *selected, size_t max_detections,
-                        size_t &count) {
+                        Detection *pool, size_t pool_capacity, size_t &count) {
   count = 0;
   if (tensor == nullptr || tensor->dims == nullptr || tensor->dims->size != 3 || tensor->dims->data[0] != 1 ||
       tensor->dims->data[1] <= 0 || tensor->dims->data[2] <= 0)
@@ -195,11 +232,11 @@ bool decode_yolo_tensor(const Tensor *tensor, const TensorTypeCodes &types, Dete
   float probe = 0.0f;
   if (fields <= (v5 ? 5u : 4u) || !read_element(tensor, 0, &probe, types))
     return false;
-  count = decode_yolo(selected, max_detections, score_threshold, iou_threshold, format, fields, candidates,
-                      [tensor, &types](size_t index) {
-                        // The shape and type were checked above, so the read cannot fail.
+  count = decode_yolo(selected, max_detections, pool, pool_capacity, score_threshold, iou_threshold, format, fields,
+                      candidates, [tensor, &types](size_t index) {
+                        // The shape, so every index, and the type were checked above.
                         float out = 0.0f;
-                        read_element(tensor, index, &out, types);
+                        dequantize_element(tensor, index, &out, types);
                         return out;
                       });
   return true;
@@ -210,12 +247,16 @@ bool decode_yolo_tensor(const Tensor *tensor, const TensorTypeCodes &types, Dete
 class DetectionDecoder final : public tflite_output_processor::OutputDecoder {
  public:
   /// @param detections  Storage for @p max_detections boxes, from code generation.
+  /// @param pool  Storage for @p pool_capacity YOLO candidates, from code generation; unused for SSD.
   DetectionDecoder(float score_threshold, Detection *detections, size_t max_detections, float iou_threshold,
-                   DetectionFormat format = DetectionFormat::DETECTION_FORMAT_SSD)
+                   DetectionFormat format = DetectionFormat::DETECTION_FORMAT_SSD, Detection *pool = nullptr,
+                   size_t pool_capacity = 0)
       : score_threshold_(score_threshold),
         max_detections_(max_detections),
         iou_threshold_(iou_threshold),
         detections_(detections),
+        pool_(pool),
+        pool_capacity_(pool_capacity),
         format_(format) {}
 
   bool decode(TfLiteTensor *const *outputs, size_t count) override;
@@ -230,6 +271,8 @@ class DetectionDecoder final : public tflite_output_processor::OutputDecoder {
   size_t max_detections_;
   float iou_threshold_;
   Detection *detections_;
+  Detection *pool_;
+  size_t pool_capacity_;
   size_t detection_count_{0};
   DetectionFormat format_;
 };

@@ -160,8 +160,10 @@ std::vector<Detection> decode_quantized(DetectionFormat format, int type, int ze
   FakeTensor::Dims dims{3, {1, v5 ? rows : fields, v5 ? fields : rows}};
   FakeTensor tensor{type, &dims, {values.data()}, {0.25f, zero_point}};
   std::vector<Detection> kept(4);
+  std::vector<Detection> pool(16);
   size_t count = 0;
-  EXPECT_TRUE(decode_yolo_tensor(&tensor, TYPES, format, 0.5f, 0.5f, kept.data(), kept.size(), count));
+  EXPECT_TRUE(decode_yolo_tensor(&tensor, TYPES, format, 0.5f, 0.5f, kept.data(), kept.size(), pool.data(), pool.size(),
+                                 count));
   kept.resize(count);
   return kept;
 }
@@ -200,9 +202,10 @@ TEST(YoloTensorTest, AnUnusableTensorIsRejected) {
   FakeTensor::Dims dims{3, {1, 2, 6}};
   FakeTensor tensor{TYPES.float32, &dims, {values}, {1.0f, 0}};
   Detection kept[1];
+  Detection pool[4];
   size_t count = 1;
   const auto decode = [&](DetectionFormat format) {
-    return decode_yolo_tensor(&tensor, TYPES, format, 0.5f, 0.5f, kept, 1, count);
+    return decode_yolo_tensor(&tensor, TYPES, format, 0.5f, 0.5f, kept, 1, pool, 4, count);
   };
   EXPECT_TRUE(decode(DetectionFormat::DETECTION_FORMAT_YOLOV5));
   EXPECT_EQ(count, 0u);
@@ -213,6 +216,21 @@ TEST(YoloTensorTest, AnUnusableTensorIsRejected) {
   tensor.type = TYPES.float32;
   dims.data[0] = 2;
   EXPECT_FALSE(decode(DetectionFormat::DETECTION_FORMAT_YOLOV5));
+}
+
+// The pool keeps the best candidates in descending order and drops the worst when full.
+TEST(YoloPoolTest, KeepsTheBestCandidates) {
+  Detection pool[3];
+  size_t count = 0;
+  for (float score : {0.6f, 0.9f, 0.7f, 0.5f, 0.8f}) {
+    Detection candidate;
+    candidate.score = score;
+    count = keep_best(pool, count, 3, candidate);
+  }
+  ASSERT_EQ(count, 3u);
+  EXPECT_FLOAT_EQ(pool[0].score, 0.9f);
+  EXPECT_FLOAT_EQ(pool[1].score, 0.8f);
+  EXPECT_FLOAT_EQ(pool[2].score, 0.7f);
 }
 
 }  // namespace esphome::tflite_detection::testing
