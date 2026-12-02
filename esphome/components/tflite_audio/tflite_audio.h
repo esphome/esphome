@@ -77,7 +77,6 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   };
 
   bool load_streaming_model_();
-  /// Create the resource variables and load the model with an arena of this size.
   bool load_with_arena_(size_t arena_size);
   void unload_streaming_model_();
   /// Add one feature slice to the model input and invoke once the input holds a full stride.

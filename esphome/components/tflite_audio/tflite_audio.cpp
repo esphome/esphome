@@ -133,6 +133,8 @@ void TFLiteAudio::fail_(Error error) {
 }
 
 bool TFLiteAudio::load_with_arena_(size_t arena_size) {
+  if (this->variable_arena_ != nullptr)
+    return false;  // a refused unload left it in use
   RAMAllocator<uint8_t> allocator;
   this->variable_arena_ = allocator.allocate(VARIABLE_ARENA_SIZE);
   if (this->variable_arena_ == nullptr)

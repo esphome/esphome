@@ -71,7 +71,6 @@ V1_MANIFEST_VALUES = {CONF_FEATURES_STEP_SIZE: 20, CONF_TENSOR_ARENA_SIZE: 45672
 SLIDING_WINDOW_RANGE = cv.int_range(min=1, max=255)
 FEATURES_STEP_RANGE = cv.int_range(min=1, max=30)
 
-# The "micro" section of a manifest: for each name, the option it supplies and its validator.
 MANIFEST_KEYS = {
     "probability_cutoff": (CONF_PROBABILITY_CUTOFF, cv.float_range(min=0, max=1)),
     "sliding_window_size": (CONF_SLIDING_WINDOW_SIZE, SLIDING_WINDOW_RANGE),
