@@ -29,6 +29,7 @@ Prints a JSON summary and writes it to PREFIX-summary.json.
 
 import argparse
 import json
+import math
 import pathlib
 import socket
 import sys
@@ -157,8 +158,12 @@ def counter_of(obj):
     v = obj.get("value")
     if isinstance(v, bool) or v is None:
         return None
-    if isinstance(v, (int, float)):
-        return int(v)
+    if isinstance(v, int):
+        return v
+    if isinstance(
+        v, float
+    ):  # the fixture publishes whole numbers; anything else is a corrupted value
+        return int(v) if math.isfinite(v) and v.is_integer() else None
     if isinstance(v, str) and ":" in v:
         try:
             return int(v.split(":", 1)[0])
@@ -201,6 +206,8 @@ def analyse(ses):
         listed - {eid for _t, eid, n, _d in bare if n is not None}
     )
     r["counters"] = sorted(listed | {eid for _t, eid, n, _d in bare if n is not None})
+    # every counter entity is in the listing sent at connect; live updates must not stand in for it
+    r["unlisted"] = sorted(set(r["counters"]) - listed)
     # a counter entity's state that no longer parses as a counter is a corrupted value
     r["corrupt_counter"] = sum(
         1 for _t, eid, n, _d in bare if n is None and eid in r["counters"]
@@ -424,6 +431,7 @@ rs, st = summary["sessions"] + summary["late"], stall[0] if stall else -1
 bad = [r["idx"] for r in rs if r["backwards"] or r["invalid_json"]]
 bad += [r["idx"] for r in rs if r["corrupt_counter"]]
 bad += [r["idx"] for r in rs if not r["listing_first"]]
+bad += [r["idx"] for r in rs if r["unlisted"]]
 bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
 bad += [r["idx"] for r in rs if not r["bare"] and r["idx"] != st]
 # late joiners read for only a few seconds, so only full sessions must see every entity update
