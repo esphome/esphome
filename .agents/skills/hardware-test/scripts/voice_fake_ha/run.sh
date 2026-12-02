@@ -1,7 +1,8 @@
 #!/bin/bash
 # run.sh NAME CASE[:REPEAT]...: build NAME.yaml from TREE, upload it to the BOX on PORT, capture its serial log and run
 # fakeha.py cases against it; exits 2 when the build, upload, resolve or TTS server fails before any case runs, and 1
-# when a case's driver fails, the capture ends early or it has no device lines. Writes cap-NAME$CAPSUF.txt and
+# when a case's driver fails, the capture ends early, has no device lines, shows a panic or a reboot after the
+# first start, or a cut repeat lacks its CUT line and failed write. Writes cap-NAME$CAPSUF.txt and
 # drv-NAME$CAPSUF-CASE.txt next to this script.
 # env: TREE (checkout), PORT (serial port), API_KEY (the build's api_key_va), PY (default $TREE/venv/bin/python),
 #      NOFLASH=1 skips the upload, CAPSUF (capture file suffix), TTS_HOST (address the BOX reaches this computer on),
@@ -39,10 +40,17 @@ for c in "$@"; do
   echo "--- $N $name x$rep"
   timeout 600 "$PY" fakeha.py "$IP" "http://$MYIP:8766" "$name" "$rep" > "drv-$N$CAPSUF-$name.txt" 2>&1 ||
     { echo "driver failed for $name (exit $?), see $D/drv-$N$CAPSUF-$name.txt"; RC=1; }
-  grep -E "DONE|NO START|no restart|chain:|cont:|cut:|gaps|no stop|still up|never served|PIPELINE TASK" "drv-$N$CAPSUF-$name.txt"
+  grep -E "DONE|NO START|no restart|chain:|cont:|cut:|gaps|no stop|still up|never served|never requested|PIPELINE TASK" "drv-$N$CAPSUF-$name.txt"
   sleep 3
 done
 sleep 2
 kill -0 $CAP 2>/dev/null || { echo "capture ended before the last case, see cap-$N$CAPSUF.log"; RC=1; }
 grep -aq "vat" "cap-$N$CAPSUF.txt" || { echo "no device lines in cap-$N$CAPSUF.txt, see cap-$N$CAPSUF.log"; RC=1; }
+# a panic anywhere, or a reboot after the first start command (the flash reset comes before it), fails the run
+awk '/Guru Meditation|abort\(\)|Backtrace/ || (go && /BOOTMARK|rst:/) { print "crash or reboot: " $0; bad = 1 }
+  /vat.*CMD / { go = 1 } END { exit bad }' "cap-$N$CAPSUF.txt" || RC=1
+# each cut repeat must show the injected send failure: a CUT line, then the failed write
+CUTS=0; for c in "$@"; do [ "${c%%:*}" = cut ] && { r=${c#*:}; [ "$r" = "$c" ] && r=1; CUTS=$((CUTS + r)); }; done
+GOT=$(awk '/CUT fd=[0-9]+ t=/ { p = 1 } p && /Packet write failed/ { n++; p = 0 } END { print n + 0 }' "cap-$N$CAPSUF.txt")
+[ "$GOT" -ge "$CUTS" ] || { echo "cut: $GOT of $CUTS repeats show CUT fd= then Packet write failed"; RC=1; }
 exit $RC

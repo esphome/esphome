@@ -27,7 +27,7 @@ without a start request (except cut), a full, fullend or stoptts repeat (or a ch
 fullend and RUN_END_DELAY under the device's 2 s fallback) whose TTS URL ttssrv.py never served, a cont or chain run
 short of its starts, a cont that sent start requests after its stop, a stopearly without a stop request, a
 stop-and-restart case (stopstream, stopend, late, stophdr, latehdr) without its second start request or (streaming
-ones) without the device's stop signal within 3 s, a cut that left the connection up or let a start request through,
+ones) without the device's stop signal within 5 s or without a request for the held URL, a cut that left the connection up or let a start request through,
 or a pipeline script that raised or was still running at the end (neither counted in cut, where the device closes the
 connection under it).
 """
@@ -62,15 +62,15 @@ def tts_log_size() -> int:
         return 0
 
 
-def tts_served(since: int, name: str) -> bool:
-    """True when ttssrv.py logged serving NAME after byte offset SINCE of its log."""
+def tts_served(since: int, name: str, word: str = "SENT") -> bool:
+    """True when ttssrv.py logged WORD (SENT: served, REQ: requested) for NAME after byte offset SINCE of its log."""
     try:
         with TTS_LOG.open("rb") as f:
             f.seek(since)
             text = f.read().decode(errors="replace")
     except OSError:
         return False
-    return any(" SENT " in x and f"/{name}" in x for x in text.splitlines())
+    return any(f" {word} " in x and f"/{name}" in x for x in text.splitlines())
 
 
 def mark(s: str) -> None:
@@ -148,11 +148,12 @@ async def pipeline(n: int, script: str) -> None:
             mark("PRESS va_stop")
             pressed = time.monotonic()
             C.cli.button_command(C.keys["va_stop"])
+            # the stop signal goes out after the media player stop, which can block the loop 3.0 to 3.6 s
             try:
-                await asyncio.wait_for(C.stop_seen.wait(), 3)
+                await asyncio.wait_for(C.stop_seen.wait(), 5)
                 mark("device signalled stop; ending the run like HA")
             except TimeoutError:
-                mark("no stop signal from device within 3 s")
+                mark("no stop signal from device within 5 s")
                 C.no_stop += 1
             ev(E.VOICE_ASSISTANT_RUN_END)
             # the restart gap is timed from the stop press, not from the wait for the stop signal
@@ -393,6 +394,11 @@ async def main():
         ]:
             # the announce message alone does not show playback: the device's timeout sends it too
             mark(f"TTS URL never served in rep {rep} runs {missing} (see {TTS_LOG})")
+            short += 1
+        elif CASE in RESTART_CASES and not tts_served(
+            log0, f"{C.tag}-r{n0 + 1}.flac", "REQ"
+        ):
+            mark(f"TTS URL never requested in rep {rep} (see {TTS_LOG})")
             short += 1
         await counts()
         await asyncio.sleep(1)

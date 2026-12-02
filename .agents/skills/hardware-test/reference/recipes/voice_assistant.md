@@ -30,8 +30,10 @@ still come from the device. Buttons `va_start`, `va_start_cont`, `va_stop`, `va_
   below; 1 s probes that block, and the second start is then dropped on both builds) the gap before the restart.
   The restart is timed from the stop press. `full`, `fullend`, `stoptts` and `chain` with `CHAIN_SCRIPT` `full` or
   `fullend` (`RUN_END_DELAY` under 2 s) fail a run whose TTS URL `ttssrv.py` never served (`TTS_LOG`, its log);
-  `stopearly` fails without a stop request, `cont` on start requests after its stop, and the streaming stop cases
-  without the device's stop signal within 3 s.
+  `stopearly` fails without a stop request, `cont` on start requests after its stop, the stop and restart cases
+  without a `REQ` for the held URL, and the streaming stop cases without the device's stop signal within 5 s (it
+  follows the loop block below). `run.sh` also fails on a panic, a reboot after the first start, or a `cut` repeat
+  without its `CUT fd=` line followed by `Packet write failed`.
 - `ttssrv.py PORT www LOG`: `/ok/`, `/hold/N/` (no headers for N s), `/h404/N/`, `/hdr/N/` (chunked headers at once,
   body after N s); `run.sh` writes `www/tone.flac` with ffmpeg (1.5 s of 440 Hz, mono 16 kHz FLAC).
 - `run.sh NAME CASE[:N]...` (env `TREE`, `PORT`, `API_KEY`) flashes over USB, captures serial and runs the cases;
