@@ -161,6 +161,7 @@ def mode_win(f: str) -> None:
     t = text(f)
     header(f, t)
     pll = win = b = None
+    rows = 0
     for ln in t.splitlines():
         if "PLL " in ln:
             pll = dict(KV.findall(ln.split("PLL ", 1)[1]))
@@ -174,6 +175,7 @@ def mode_win(f: str) -> None:
             ln,
         ):
             ph, n, off, mn, mx, mean, sd, past, pastmax = m.groups()
+            rows += 1
             w, p = win or {}, pll or {}
             print(
                 f"  {ph:15} n={n:>5} rise {mn:>5}..{mx:>5} mean {float(mean):7.1f} sd {float(sd):5.1f} off100={off:>4}"
@@ -189,6 +191,8 @@ def mode_win(f: str) -> None:
                     f"misses {b['misses']}"
                 )
             pll = win = b = None
+    if not rows:
+        empty.append(f)
 
 
 def mode_rl(f: str) -> None:
