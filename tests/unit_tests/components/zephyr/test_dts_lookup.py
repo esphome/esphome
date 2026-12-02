@@ -778,8 +778,12 @@ def test_watchdog_node_label(
     nodes: list[_FakeNode],
     expected: tuple[str | None, bool],
 ) -> None:
-    board_edt(nodes)
+    edt = board_edt(nodes)
     assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    scans = edt.scans
+    # Read once per board
+    assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    assert edt.scans == scans
 
 
 @pytest.mark.parametrize(
@@ -807,7 +811,9 @@ def test_watchdog_node_label_unlabeled_alias(
     )
     board_edt([aliased, *others])
     with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
-        assert get_watchdog_node_label("nucleo_c5a3zg") == (expected, False)
+        # Warns once however often it is asked
+        for _ in range(2):
+            assert get_watchdog_node_label("nucleo_c5a3zg") == (expected, False)
     message = (
         "Board 'nucleo_c5a3zg': its watchdog0 alias names /soc/watchdog@40003000, "
         f"which is disabled and has no label to enable it by; using {instead} instead"
