@@ -229,6 +229,8 @@ FILTER_IDF_LINES: list[str] = [
     r"-- git rev-parse returned ",
     r"fatal: not a git repository",
     r"Stopping at filesystem boundary",
+    # IDF's own Kconfig defaults trip esp-idf-kconfig's hex prefix deprecation note.
+    r"NOTE: .*Deprecation notice: hex literal ",
 ]
 
 # click's boolean spellings, which idf.py applies to IDF_CCACHE_ENABLE.
