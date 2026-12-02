@@ -4,6 +4,7 @@ import asyncio
 import pathlib
 import sys
 import time
+from typing import Any
 
 from aioesphomeapi import APIClient, ButtonInfo, FanDirection, FanInfo, LogLevel
 
@@ -12,11 +13,11 @@ MODE = sys.argv[3] if len(sys.argv) > 3 else ""
 T0 = time.time()
 
 
-def st():
+def st() -> float:
     return time.time() - T0
 
 
-async def main():
+async def main() -> None:
     c = APIClient(HOST, 6053, None)
     await c.connect(login=True)
     info = await c.device_info()
@@ -26,7 +27,7 @@ async def main():
     ev = pathlib.Path(OUT + "-events.txt").open("w", encoding="utf-8")  # noqa: SIM115
     ev.write(f"# {info.name} {info.esphome_version} {info.compilation_time}\n")
 
-    def on_log(m):
+    def on_log(m: Any) -> None:
         if ev.closed:
             return
         t = m.message.decode(errors="replace")
@@ -35,19 +36,19 @@ async def main():
 
     c.subscribe_logs(on_log, log_level=LogLevel.LOG_LEVEL_INFO)
 
-    def mark(s):
+    def mark(s: str) -> None:
         ev.write(f"{st():8.3f} MARK {s}\n")
         ev.flush()
         print(f"{st():6.1f} {s}", flush=True)
 
     S = asyncio.sleep
 
-    async def cmd(desc, **kw):
+    async def cmd(desc: str, **kw: Any) -> None:
         mark(desc)
         c.fan_command(fan, **kw)
         await S(1.5)
 
-    def press(n):
+    def press(n: str) -> None:
         mark(f"press {n}")
         c.button_command(btns[n].key)
 

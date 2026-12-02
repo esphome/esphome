@@ -3,7 +3,7 @@
 import pathlib
 
 
-def L(msg, args=""):
+def L(msg: str, args: str = "") -> str:
     a = f", {args}" if args else ""
     return f'ESP_LOGI("ftrig", "{msg} t=%u"{a}, (unsigned) millis());'
 

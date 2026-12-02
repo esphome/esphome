@@ -5,7 +5,9 @@ import pathlib
 TRIGS = ["on_opened", "on_closed", "on_opening", "on_closing", "on_idle"]
 
 
-def trig_block(cover, extra=None, indent="    "):
+def trig_block(
+    cover: str, extra: dict[str, list[str]] | None = None, indent: str = "    "
+) -> str:
     out = []
     for t in TRIGS:
         short = t[3:]

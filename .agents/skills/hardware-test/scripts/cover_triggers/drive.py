@@ -1,9 +1,11 @@
 """drive.py HOST OUT [prime|bench|reenter]: cover trigger sequence over the API; writes OUT-events.txt."""
 
 import asyncio
+from collections.abc import Callable
 import pathlib
 import sys
 import time
+from typing import Any
 
 from aioesphomeapi import (
     APIClient,
@@ -20,11 +22,11 @@ REENTER = MODE == "reenter"
 T0 = time.time()
 
 
-def st():
+def st() -> float:
     return time.time() - T0
 
 
-async def main():
+async def main() -> None:
     c = APIClient(HOST, 6053, None)
     await c.connect(login=True)
     info = await c.device_info()
@@ -37,13 +39,13 @@ async def main():
     ev.write(f"# {info.name} {info.esphome_version} {info.compilation_time}\n")
     state = {}
 
-    def on_state(s):
+    def on_state(s: Any) -> None:
         if isinstance(s, CoverState):
             state[s.key] = s
 
     c.subscribe_states(on_state)
 
-    def on_log(m):
+    def on_log(m: Any) -> None:
         t = m.message.decode(errors="replace")
         if ev.closed:
             return
@@ -59,14 +61,16 @@ async def main():
 
     c.subscribe_logs(on_log, log_level=LogLevel.LOG_LEVEL_INFO)
 
-    def mark(s):
+    def mark(s: str) -> None:
         ev.write(f"{st():8.3f} MARK {s}\n")
         ev.flush()
         print(f"{st():6.1f} {s}", flush=True)
 
     S = asyncio.sleep
 
-    async def until(pred, what, tmo=12.0):
+    async def until(
+        pred: Callable[[CoverState], bool], what: str, tmo: float = 12.0
+    ) -> None:
         end = time.time() + tmo
         while time.time() < end:
             s = state.get(A)
@@ -78,7 +82,7 @@ async def main():
 
     target = [None]
 
-    async def idle():
+    async def idle() -> None:
         t = target[0]
         await until(
             lambda s: (
@@ -88,12 +92,12 @@ async def main():
         )
         await S(0.5)
 
-    def pos(p):
+    def pos(p: float) -> None:
         target[0] = p
         mark(f"A position {p}")
         c.cover_command(A, position=p)
 
-    def press(n):
+    def press(n: str) -> None:
         mark(f"press {n}")
         c.button_command(btns[n].key)
 
