@@ -2,6 +2,7 @@
 .esphome/
 __pycache__/
 ac_dimmer/*.txt
+api/keepalive/*.txt
 api/overflow/putbe-sensors.yaml
 api_client_synced/*.txt
 api_client_synced/client-synced-*.yaml
@@ -50,6 +51,7 @@ current_based_sim/*.out
 current_based_sim/api-*.txt
 display_recorder/*.png
 display_recorder/*.txt
+e131/*-ip.txt
 e131/*-log.txt
 e131/*-send.txt
 e131/*-web.txt
@@ -141,6 +143,10 @@ nrf54_xiao/*-events.txt
 nrf54_xiao/*.log
 nrf_pwm_probe/*-cap.txt
 nrf_pwm_probe/*-dfu.log
+nrf_rescue/*.hex
+nrf_rescue/*.uf2
+nrf_rescue/*.zip
+nrf_rescue/run-*.txt
 openthread_race/*.txt
 ota_automations/otaauto*.yaml
 ota_relay/*.log
