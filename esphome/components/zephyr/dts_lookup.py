@@ -383,10 +383,14 @@ def _discover_uart_node_labels(board: str) -> dict[str, str]:
     """UART0, UART1, ... mapped to the board's labels: the console first, if it has
     one, then the others by label, enabled ones first. These are not the hardware
     numbers and can shift when a board file enables another UART."""
-    labels = get_uart_controller_labels(board)
-    if (console := get_console_uart_label(board)) is not None:
-        labels = [console] + [label for label in labels if label != console]
-    return {f"UART{i}": label for i, label in enumerate(labels)}
+
+    def build() -> dict[str, str]:
+        labels = get_uart_controller_labels(board)
+        if (console := get_console_uart_label(board)) is not None:
+            labels = [console] + [label for label in labels if label != console]
+        return {f"UART{i}": label for i, label in enumerate(labels)}
+
+    return _cached_for_board(board, "uart_map", build)
 
 
 def resolve_uart_node_label(board: str, hw_uart: str) -> str:

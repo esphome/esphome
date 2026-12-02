@@ -745,13 +745,16 @@ def test_resolve_uart_node_label(
     board_edt: Callable[..., _FakeEdt], console: _FakeNode | None, labels: list[str]
 ) -> None:
     """After the console, the UARTs by label, enabled ones first."""
-    board_edt(
+    edt = board_edt(
         [_uart("usart1", "disabled"), _uart("usart2"), _uart("lpuart1")],
         _console(console),
     )
-    assert [
-        resolve_uart_node_label("nucleo_c5a3zg", f"UART{i}") for i in range(3)
-    ] == labels
+    for _ in range(2):
+        assert [
+            resolve_uart_node_label("nucleo_c5a3zg", f"UART{i}") for i in range(3)
+        ] == labels
+    # The UART map is worked out once
+    assert edt.scans == 1
 
 
 def test_resolve_uart_node_label_rejects_a_missing_uart(
