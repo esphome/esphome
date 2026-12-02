@@ -51,7 +51,7 @@ TFLiteMicroHelper::LockGuard::LockGuard(const TFLiteMicroHelper *helper) : helpe
   if (this->helper_->lock_owner_.load(std::memory_order_relaxed) == current) {
     // A log emitted under the lock can run logger.on_message automations that call
     // back into the helper; blocking here would deadlock the main task.
-    if (!this->helper_->reentry_reported_.exchange(true, std::memory_order_relaxed)) {
+    if (!this->helper_->reentry_reported_.exchange(1, std::memory_order_relaxed)) {
       ESP_LOGE(TAG, "A log callback re-entered the runtime; rejecting the nested call");
     }
     return;
@@ -64,7 +64,7 @@ TFLiteMicroHelper::LockGuard::LockGuard(const TFLiteMicroHelper *helper) : helpe
 void TFLiteMicroHelper::LockGuard::unlock() {
   if (!this->locked_)
     return;
-  this->helper_->reentry_reported_.store(false, std::memory_order_relaxed);
+  this->helper_->reentry_reported_.store(0, std::memory_order_relaxed);
   this->helper_->lock_owner_.store(nullptr, std::memory_order_relaxed);
   this->helper_->mutex_.unlock();
   this->locked_ = false;
@@ -159,7 +159,7 @@ bool TFLiteMicroHelper::allocate_tensor_arena_() {
 ModelConfig TFLiteMicroHelper::build_config_() {
   ModelConfig config;
   config.description = this->input_pipeline_ != nullptr ? this->input_pipeline_->name() : "raw";
-  config.output_processing = this->output_processing_.str();
+  config.output_processing = this->output_processing_;
   config.scale_factor = this->scale_factor_;
   return config;
 }
@@ -370,7 +370,7 @@ void TFLiteMicroHelper::reset_config() {
   this->arena_heap_ = ArenaHeap::ARENA_HEAP_UNKNOWN;
   this->expected_crc32_ = 0;
   this->crc32_expected_ = false;
-  this->output_processing_ = StringRef("argmax");
+  this->output_processing_ = tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_ARGMAX;
   this->scale_factor_ = 1.0f;
 }
 
