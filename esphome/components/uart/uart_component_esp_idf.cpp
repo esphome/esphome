@@ -27,7 +27,7 @@ namespace esphome::uart {
 
 ESPHOME_LOG_TAG(TAG, "uart");
 
-static const bool *get_reserved_uart_nums() {
+static bool *get_reserved_uart_nums() {
   static bool reserved_uart_nums[SOC_UART_NUM] = {};
   return reserved_uart_nums;
 }
