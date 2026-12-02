@@ -15,7 +15,7 @@ FAILS=0
 erase() {
   # shellcheck disable=SC2086
   "$PY" -m esptool --port "$P" --baud $EB erase-region $REG > "$O/erase$1.log" 2>&1 ||
-    { echo "erase $1 failed"; tail -3 "$O/erase$1.log"; }
+    { echo "erase $1 failed"; tail -3 "$O/erase$1.log"; FAILS=$((FAILS + 1)); }
   sleep 2
 }
 max() {
