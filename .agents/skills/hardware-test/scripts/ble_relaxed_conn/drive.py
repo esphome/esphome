@@ -284,6 +284,11 @@ async def main() -> None:
             sys.exit(
                 "drop_3 finished discovery before the drop: lower D or use the large table"
             )
+        # the order check below only means something if the proxy really removed entry 3
+        if not any("MEDIUM attempt did not finish" in m for m in r.get("marks", [])):
+            sys.exit(
+                "drop_3 did not remove the entry: lower D, use the large table, or check the drop_3 record"
+            )
         d.cmd("D0")
         await relax(1, "order")
         await relax(0, "order")
