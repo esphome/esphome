@@ -1,7 +1,7 @@
 #pragma once
 
-// Every rtttl test includes this before rtttl.h or rtttl.cpp, so Rtttl has the same layout in each of them. Speaker
-// gets the USE_ESP32 layout the speaker tests build it with, since they share the test binary.
+// Core headers every rtttl test includes before it defines USE_ESP32 and USE_SPEAKER. No defines here: the
+// test build includes every .h into one main.cpp, where they would leak into later headers.
 #include "esphome/components/audio/audio.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
@@ -9,7 +9,3 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
-
-#define USE_ESP32
-#define USE_SPEAKER
-#include "esphome/components/speaker/speaker.h"
