@@ -1,4 +1,7 @@
 # Run artifacts the runners write next to their scripts; none of these patterns match a tracked file.
+!improv_wifi/common.yaml
+!improv_wifi/example.yaml
+!improv_wifi/inject.yaml
 .esphome/
 __pycache__/
 ac_dimmer/*.txt
@@ -18,6 +21,8 @@ ble_conn_interval/*.jsonl
 ble_conn_interval/*.log
 ble_conn_interval/cap-*.txt
 ble_conn_interval/ping-*.txt
+ble_relaxed_conn/*.jsonl
+ble_relaxed_conn/*.log
 ble_scan_complete/*.err
 ble_scan_complete/*.txt
 ble_server_stack/*.log
@@ -35,6 +40,7 @@ canopen/*-events.txt
 canopen/block_transfer/*.log
 canopen/block_transfer/*.txt
 canopen/block_transfer/*.yaml
+canopen/od_handlers/*.txt
 cc1101_long/*.log
 change_triggers/*.err
 change_triggers/*.json
@@ -43,10 +49,22 @@ change_triggers/*.out
 change_triggers/*.txt
 climate_ir_loop/*-*.txt
 climate_ir_loop/*-frames.json
+climate_ir_loop/fujitsu/*-ser.txt
+climate_ir_loop/fujitsu/*.jsonl
+climate_ir_loop/fujitsu/*.log
+climate_ir_loop/tables/*-ser.txt
+climate_ir_loop/tables/*.log
+climate_ir_loop/tables/cir-common.yaml
 climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
 cover_triggers/*.txt
 cover_triggers/*.yaml
+cse7766/*.sum
+cse7766/obs-*.txt
+cse7766/ping-*.txt
+cse7766/reboot-*.txt
+cse7766/sim/*-logs.txt
+cse7766/sim/*.json
 current_based_sim/*.log
 current_based_sim/*.out
 current_based_sim/api-*.txt
@@ -103,6 +121,9 @@ improv/*-stress.bin
 improv/*.log
 improv_max/*.log
 improv_max/out-*/
+improv_wifi/*.log
+improv_wifi/*.yaml
+improv_wifi/out/
 interval/ivl*.yaml
 ld2420_sim/ldenergy*.yaml
 ld2420_sim/ldsimple*.yaml
@@ -135,6 +156,7 @@ modem/*.txt
 mqtt/dns_boot/*.err
 mqtt/dns_boot/*.log
 mqtt/dns_boot/*.txt
+mww_reload/*.wav
 npm1300/*-cap.err
 npm1300/*-cap.txt
 npm1300/*-run.log
@@ -158,6 +180,9 @@ out-*.*
 out-*/
 output_button/outbtn*.yaml
 pio/
+pulse_counter/*-cap.txt
+pulse_counter/*-events.txt
+pulse_counter/*.log
 remote_base/dumpall/db.txt
 remote_base/dumpall/dp.txt
 remote_base/dumpall/dumpers.h
@@ -166,6 +191,8 @@ remote_base/dumpall/vp.txt
 remote_base/pronto/*.txt
 remote_base/pronto/gen-common.yaml
 remote_base/rb*.yaml
+rotary_encoder/*-cap.txt
+rotary_encoder/*.log
 rp2_sched_lock/*.log
 rp2_sched_lock/*.txt
 rp2_uart_loop/*-cap.err
@@ -225,8 +252,8 @@ uart_sim/pms_feed/*.log
 uart_sim/pms_feed/*.txt
 uart_sim/virtual_uart/*.log
 uart_sim/virtual_uart/*.states
-usb_audio/idle_p4/cap-*.txt
 usb_audio/idle_p4/*.log
+usb_audio/idle_p4/cap-*.txt
 usb_audio/idle_p4/drv-*.txt
 usb_audio/idle_p4/uaidle*.yaml
 value_range/rng*.yaml
