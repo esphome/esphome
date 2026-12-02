@@ -1,7 +1,8 @@
 """Drive a dm<board><kind><tree> DSMR test build: the host is the meter on the board's USB serial bridge.
 
 drive.py NAME PORT KIND OUT_JSON [--soak SECONDS] [--host ADDRESS]
-KIND a, b or c (see gen.py). The port is opened with DTR/RTS low (no reset) and kept open: writes are the meter,
+KIND a, b or c (see gen.py). The port is opened with DTR/RTS low and one RTS reset pulse (a plain open can leave
+an ESP8266 devkit in download mode), and kept open: writes are the meter,
 reads are the P1 out copy from the telegram on_value lambda. States and logs come over the API (plaintext).
 Each case records the telegram states published in its window, the P1 out bytes and the sensor states.
 """
