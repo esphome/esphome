@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import json
 import pathlib
 import sys
@@ -30,10 +31,6 @@ HEAP = ("heap_free", "heap_min", "heap_block", "loop_stack_free")
 class Port:
     def __init__(self, port: str, baud: int, seven: bool) -> None:
         self.s = d.open_port(port, baud, seven)
-        # a clean run-mode reset: opening the port can leave an ESP8266 devkit in download mode
-        self.s.rts = True
-        time.sleep(0.1)
-        self.s.rts = False
         self.rx = bytearray()
         self.lock = threading.Lock()
         self.run = True
@@ -398,6 +395,9 @@ async def soak_run(dev: Dev, port: Port, seconds: int, gen, plain=None) -> dict:
         "heap": {
             k: [min(v), max(v), v[0], v[-1]] if v else None for k, v in heap.items()
         },
+        "sensor_updates": collections.Counter(
+            n for t, n, _ in dev.states if t >= t0 and n not in HEAP
+        ),
     }
     print(json.dumps(r), flush=True)
     return r

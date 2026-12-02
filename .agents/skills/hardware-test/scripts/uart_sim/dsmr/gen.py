@@ -45,7 +45,6 @@ BOARDS = {
         "req": "GPIO5",
         "stack": "return ESP.getFreeContStack();",
         "heap": "return ESP.getFreeHeap();",
-        "minheap": "return ESP.getFreeHeap();",
         "block": "return ESP.getMaxFreeBlockSize();",
     },
 }
@@ -91,6 +90,12 @@ def config(board: str, kind: str, tree: str) -> str:
         f"    {x}:\n      name: {x}\n      accuracy_decimals: 3" for x in sensors
     )
     t = "\n".join(f"    {x}:\n      name: {x}" for x in texts)
+    # ESP8266 has no heap low-water mark, so heap_min is left out there
+    minheap = (
+        f"  - platform: template\n    name: heap_min\n    update_interval: 10s\n    lambda: {b['minheap']}\n"
+        if "minheap" in b
+        else ""
+    )
     return f"""esphome:
   name: {name}
 {b["platform"]}wifi:
@@ -135,11 +140,7 @@ logger:
     name: heap_free
     update_interval: 10s
     lambda: {b["heap"]}
-  - platform: template
-    name: heap_min
-    update_interval: 10s
-    lambda: {b["minheap"]}
-  - platform: template
+{minheap}  - platform: template
     name: heap_block
     update_interval: 10s
     lambda: {b["block"]}

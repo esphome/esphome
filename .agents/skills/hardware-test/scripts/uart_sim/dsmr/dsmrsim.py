@@ -214,6 +214,10 @@ def open_port(port: str, baud: int, seven_e1: bool):
     s.dtr = False  # no reset through the devkit auto-reset circuit
     s.rts = False
     s.open()
+    # a clean run-mode reset: opening the port can leave an ESP8266 devkit in download mode
+    s.rts = True
+    time.sleep(0.1)
+    s.rts = False
     return s
 
 
@@ -230,6 +234,7 @@ def main() -> None:
     ap.add_argument("--count", type=int, default=0)
     a = ap.parse_args()
     s = open_port(a.port, a.baud, a.seven)
+    time.sleep(2)  # firmware startup after the reset
     gen = {"dsmr5": dsmr5, "dsmr4": dsmr4, "dsmr22": dsmr22, "lux": lux}[a.kind]
     seq = 0
     while a.count == 0 or seq < a.count:
