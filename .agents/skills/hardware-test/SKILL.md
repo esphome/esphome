@@ -369,7 +369,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `static_buffer/` (`cg.static_buffer` probe components and config)
 - `sun/` (longitude sweep package, runner and checker)
 - `sx127x_sim/` (fake SX1276, SX126x and SX1231, two radios on a simulated air, SPI byte stream recorder and comparer,
-  SX1231 SPI record runner and comparer)
+  SX1231 SPI record runner and comparer, long packet FIFO level model with a config generator, runner and summary)
 - `tca9548a_real/` (mux scan, Wire transaction trace, soft watchdog runner)
 - `tcp_uart/` (multi-client harness component with a request/reply responder on a UART wire or an in-memory pair,
   ESP32 and ESP8266 wire configs, tagged Python clients for load, pool, allow list, idle timeout, churn and stopread)

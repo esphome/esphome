@@ -180,7 +180,10 @@ speaker_idle/cap-*.txt
 speaker_idle/drv-*.txt
 speaker_idle/spkidle*.yaml
 sun/sunesp*.yaml
+sx127x_sim/*-flash.log
 sx127x_sim/*pair/
+sx127x_sim/lp*.yaml
+sx127x_sim/run-*.txt
 tca9548a_real/*-cap.txt
 tca9548a_real/*.log
 tcp_link/*.txt
