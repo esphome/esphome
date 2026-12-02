@@ -22,8 +22,9 @@ trap 'kill $CAP 2>/dev/null' EXIT
 IP=$("$S/resolve.sh" "$N" 40) || exit 2
 MYIP=${TTS_HOST:-$(python3 -c 'import socket, sys; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.connect((sys.argv[1], 9)); print(s.getsockname()[0])' "$IP")}
+[ -n "$MYIP" ] || { echo "no local address toward $IP; set TTS_HOST"; exit 2; }
 pgrep -f "[t]tssrv.py 8766" > /dev/null || { ("$PY" ttssrv.py 8766 www srv.log > srv-err.log 2>&1 &); sleep 1; }
-curl -sf -o /dev/null http://127.0.0.1:8766/ok/probe.flac || { echo "TTS server on 8766 does not answer, see srv-err.log"; exit 2; }
+curl -sf -o /dev/null "http://$MYIP:8766/ok/probe.flac" || { echo "TTS server on 8766 does not answer, see srv-err.log"; exit 2; }
 echo "$N at $IP, tts base http://$MYIP:8766"
 sleep 5
 export API_KEY RESTART_DELAY=${RESTART_DELAY:-1.0}
@@ -33,9 +34,10 @@ for c in "$@"; do
   echo "--- $N $name x$rep"
   timeout 600 "$PY" fakeha.py "$IP" "http://$MYIP:8766" "$name" "$rep" > "drv-$N$CAPSUF-$name.txt" 2>&1 ||
     { echo "driver failed for $name (exit $?), see $D/drv-$N$CAPSUF-$name.txt"; RC=1; }
-  grep -E "DONE|NO START|chain:|cont:|cut:|gaps|no stop|still up|PIPELINE TASK" "drv-$N$CAPSUF-$name.txt"
+  grep -E "DONE|NO START|no restart|chain:|cont:|cut:|gaps|no stop|still up|PIPELINE TASK" "drv-$N$CAPSUF-$name.txt"
   sleep 3
 done
 sleep 2
+kill -0 $CAP 2>/dev/null || { echo "capture ended before the last case, see cap-$N$CAPSUF.log"; RC=1; }
 grep -aq "vat" "cap-$N$CAPSUF.txt" || { echo "no device lines in cap-$N$CAPSUF.txt, see cap-$N$CAPSUF.log"; RC=1; }
 exit $RC

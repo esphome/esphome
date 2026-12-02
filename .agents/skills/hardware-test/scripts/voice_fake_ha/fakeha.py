@@ -20,7 +20,8 @@ CASE:
   contdiscmic start_continuous, drop the connection 0.5 s after STT_START, reconnect
 RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap between a stop and the next start.
 Prints a wall clock timeline; device timings come from the serial capture. Exits 1 on an unknown case, a repeat
-without a start request (except cut), a cont or chain run short of its starts, a cut that left the connection up or
+without a start request (except cut), a cont or chain run short of its starts, a stop-and-restart case (stopstream,
+stopend, late, stophdr, latehdr) without its second start request, a cut that left the connection up or
 let a start request through, or a pipeline script that raised or was still running at the end (neither counted in
 cut, where the device closes the connection under it).
 """
@@ -241,6 +242,9 @@ async def counts():
     await asyncio.sleep(0.5)
 
 
+RESTART_CASES = ("stopstream", "stopend", "late", "stophdr", "latehdr")
+
+
 async def main():
     await connect()
     no_start = short = cutfail = 0
@@ -331,6 +335,9 @@ async def main():
         if CASE != "cut" and C.run_n == n0:
             mark(f"NO START request in rep {rep}")
             no_start += 1
+        elif CASE in RESTART_CASES and C.run_n - n0 < 2:
+            mark(f"no restart: {C.run_n - n0} start requests in rep {rep} (2 expected)")
+            short += 1
         await counts()
         await asyncio.sleep(1)
     mark(
