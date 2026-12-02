@@ -170,16 +170,16 @@ class FakeFs : public filesystem::Filesystem {
   }
   int32_t fs_seek(uint8_t slot, int32_t offset, Whence whence) override {
     auto &f = this->open_[slot];
-    int32_t base = 0;
+    int64_t base = 0;
     if (whence == Whence::WHENCE_CURRENT)
-      base = static_cast<int32_t>(f.pos);
+      base = f.pos;
     if (whence == Whence::WHENCE_END)
-      base = static_cast<int32_t>(this->hdr_.e[f.entry].size);
-    const int32_t pos = base + offset;
-    if (pos < 0 || static_cast<uint32_t>(pos) > this->max_size_())
+      base = this->hdr_.e[f.entry].size;
+    const int64_t pos = base + offset;
+    if (pos < 0 || pos > this->max_size_())
       return static_cast<int32_t>(FsError::FS_ERROR_INVALID);
-    f.pos = pos;
-    return pos;
+    f.pos = static_cast<uint32_t>(pos);
+    return static_cast<int32_t>(pos);
   }
   int32_t fs_tell(uint8_t slot) override { return static_cast<int32_t>(this->open_[slot].pos); }
   int32_t fs_size(uint8_t slot) override { return static_cast<int32_t>(this->hdr_.e[this->open_[slot].entry].size); }

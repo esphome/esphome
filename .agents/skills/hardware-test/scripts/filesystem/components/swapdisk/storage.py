@@ -31,7 +31,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     size = config[CONF_SIZE]
     noinit = config[CONF_NOINIT]
     if noinit:
