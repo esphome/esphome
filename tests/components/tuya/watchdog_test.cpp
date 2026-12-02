@@ -148,7 +148,7 @@ class TuyaWatchdogTest : public ::testing::Test {
   }
 
   // The whole initialization against an MCU that answers every step
-  void run_init_(bool heartbeat) {
+  void run_init_(bool heartbeat, bool datapoint_query = true) {
     this->allow_send_();
     this->sut_.setup();
     if (heartbeat) {
@@ -163,7 +163,9 @@ class TuyaWatchdogTest : public ::testing::Test {
     this->allow_send_();
     this->sut_.send_wifi_status_();
     this->answer_(WIFI_STATE, {});
-    this->answer_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
+    // without the query the reply to the WiFi status was the last step
+    if (datapoint_query)
+      this->answer_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
   }
 
   // The product query step, after the first heartbeat reply
@@ -179,6 +181,9 @@ class TuyaWatchdogTest : public ::testing::Test {
   // the last unanswered datapoint query was ms ago
   void age_query_miss_(uint32_t ms) { this->sut_.datapoint_query_miss_time_ = millis() - ms; }
   bool waits_for_reply_() const { return this->sut_.expected_response_.has_value(); }
+
+  // The step before the last: the reply to the WiFi status is waited for
+  void wifi_status_step_() { this->sut_.init_state_ = TuyaInitState::INIT_WIFI; }
 
   // The reply wait of the command sent last is over
   void expire_reply_() {
@@ -510,24 +515,40 @@ TEST_F(TuyaWatchdogTest, AnsweredFollowUpQueryEndsTheRowOfMisses) {
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 6U);
 }
 
-// heartbeat and datapoint_ack in every combination
-class TuyaOptionsTest : public TuyaWatchdogTest, public ::testing::WithParamInterface<std::tuple<bool, bool>> {};
+// Without the datapoint query a write without a report is dropped and nothing is queried
+TEST_F(TuyaWatchdogTest, WithoutDatapointQueryAWriteWithoutAReportIsNotFollowedByAQuery) {
+  this->sut_.set_datapoint_query(false);
+  this->initialized_();
+  this->write_bool_(1, true);
+
+  this->expire_reply_();
+  this->allow_send_();
+  this->loop_();
+
+  EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 0U);
+  EXPECT_EQ(this->queued_(), 0U);
+}
+
+// heartbeat, datapoint_ack and datapoint_query in every combination
+class TuyaOptionsTest : public TuyaWatchdogTest, public ::testing::WithParamInterface<std::tuple<bool, bool, bool>> {};
 
 // The initialization ends, a write without a report goes out once, a report is acknowledged only with datapoint_ack
 TEST_P(TuyaOptionsTest, InitializationEndsAndAWriteIsSentOnce) {
   const bool heartbeat = std::get<0>(GetParam());
   const bool ack = std::get<1>(GetParam());
+  const bool query = std::get<2>(GetParam());
   this->sut_.set_heartbeat(heartbeat);
   this->sut_.set_datapoint_ack(ack);
+  this->sut_.set_datapoint_query(query);
 
-  this->run_init_(heartbeat);
+  this->run_init_(heartbeat, query);
 
   ASSERT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DONE);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(HEARTBEAT, {}, MODULE_VERSION)), heartbeat ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(CONF_QUERY, {}, MODULE_VERSION)), heartbeat ? 1U : 0U);
-  EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 1U);
+  EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), query ? 1U : 0U);
   // the report that answered the query
-  EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_REPORT, {0x01, 0x00}, MODULE_VERSION)), ack ? 1U : 0U);
+  EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_REPORT, {0x01, 0x00}, MODULE_VERSION)), ack && query ? 1U : 0U);
 
   this->uart_.tx.clear();
   this->write_bool_(2, true);
@@ -535,7 +556,7 @@ TEST_P(TuyaOptionsTest, InitializationEndsAndAWriteIsSentOnce) {
   this->loop_();
 
   // dropped, the datapoint query waits
-  EXPECT_EQ(this->queued_(), 1U);
+  EXPECT_EQ(this->queued_(), query ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_DELIVER, {0x02, 0x01, 0x00, 0x01, 0x01}, MODULE_VERSION)), 1U);
 
   this->uart_.tx.clear();
@@ -546,7 +567,8 @@ TEST_P(TuyaOptionsTest, InitializationEndsAndAWriteIsSentOnce) {
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_REPORT, {0x02, 0x00}, MODULE_VERSION)), ack ? 1U : 0U);
 }
 
-INSTANTIATE_TEST_SUITE_P(Options, TuyaOptionsTest, ::testing::Combine(::testing::Bool(), ::testing::Bool()));
+INSTANTIATE_TEST_SUITE_P(Options, TuyaOptionsTest,
+                         ::testing::Combine(::testing::Bool(), ::testing::Bool(), ::testing::Bool()));
 
 // A slow MCU gets the last value of a datapoint, the writes that wait do not pile up
 TEST_F(TuyaWatchdogTest, WaitingWriteIsReplacedByANewerOneOfItsDatapoint) {
@@ -792,6 +814,29 @@ TEST_F(TuyaWatchdogTest, UnansweredDatapointQueryDoesNotRestartTheInitialization
 
   this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x01});
   EXPECT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DONE);
+}
+
+// datapoint_query: false: the reply to the WiFi status ends the initialization, the query is not written
+TEST_F(TuyaWatchdogTest, WithoutDatapointQueryTheWifiStatusReplyEndsTheInitialization) {
+  this->sut_.set_datapoint_query(false);
+  this->wifi_status_step_();
+
+  this->mcu_(WIFI_STATE, {});
+  delay(COMMAND_DELAY_MS + 5);
+  this->loop_();
+
+  EXPECT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DONE);
+  EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 0U);
+}
+
+TEST_F(TuyaWatchdogTest, WifiStatusReplyStartsTheDatapointQuery) {
+  this->wifi_status_step_();
+  this->allow_send_();
+
+  this->mcu_(WIFI_STATE, {});
+
+  EXPECT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DATAPOINT);
+  EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 1U);
 }
 
 // heartbeat: false: no heartbeat is written, the initialization starts at the product query
