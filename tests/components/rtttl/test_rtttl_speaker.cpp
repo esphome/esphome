@@ -2,6 +2,9 @@
 #include <gtest/gtest.h>
 
 #include "rtttl_with_speaker.h"
+// Same Speaker layout as the speaker tests, which share the test binary
+#define USE_ESP32
+#define USE_SPEAKER
 // The tests' only build of rtttl.cpp, from the component folder, with speaker support
 // NOLINTNEXTLINE(bugprone-suspicious-include)
 #include "rtttl.cpp"

@@ -7,6 +7,9 @@
 #include <string>
 
 #include "rtttl_with_speaker.h"
+// Same Speaker layout as the speaker tests, which share the test binary
+#define USE_ESP32
+#define USE_SPEAKER
 
 #include "esphome/components/rtttl/rtttl.h"
 
