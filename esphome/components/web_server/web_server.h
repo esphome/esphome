@@ -12,12 +12,13 @@
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
 #include "esphome/core/progmem.h"
+#include "esphome/core/string_ref.h"
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
 #endif
 
+#include <array>
 #include <functional>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,15 +89,22 @@ struct UrlMatch {
 };
 
 #ifdef USE_WEBSERVER_SORTING
-struct SortingComponents {
+/// A sorting group from the config
+struct SortingGroup {
+  ProgmemStringRef name;
   float weight;
-  uint64_t group_id;
 };
 
-struct SortingGroup {
-  std::string name;
+/// The sorting of one entity; group is nullptr when the entity has no group
+struct SortingEntity {
+  const EntityBase *entity;
+  const SortingGroup *group;
   float weight;
 };
+
+// Flash tables emitted by codegen; every field is a 32-bit word or made of them, so ESP8266 reads them directly
+extern const std::array<SortingGroup, WEBSERVER_SORTING_GROUP_COUNT> SORTING_GROUPS;
+extern const std::array<SortingEntity, WEBSERVER_SORTING_ENTITY_COUNT> SORTING_ENTITIES;
 #endif
 
 enum JsonDetail { DETAIL_ALL, DETAIL_STATE };
@@ -426,14 +434,6 @@ class WebServer final : public Component, public AsyncWebHandler {
   void handleRequest(AsyncWebServerRequest *request) override;
   /// This web handle is not trivial.
   bool isRequestHandlerTrivial() const override;  // NOLINT(readability-identifier-naming)
-
-#ifdef USE_WEBSERVER_SORTING
-  void add_entity_config(EntityBase *entity, float weight, uint64_t group);
-  void add_sorting_group(uint64_t group_id, const std::string &group_name, float weight);
-
-  std::map<EntityBase *, SortingComponents> sorting_entities_;
-  std::map<uint64_t, SortingGroup> sorting_groups_;
-#endif
 
   bool include_internal_{false};
 

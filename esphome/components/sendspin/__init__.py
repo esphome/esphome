@@ -35,7 +35,7 @@ from esphome.const import (
     CONF_VERSION,
     CONF_WIDTH,
 )
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -60,6 +60,7 @@ DEVICE_INFO_STRING = cv.All(cv.string_strict, cv.Length(min=1), cv.ByteLength(ma
 CONF_INITIAL_STATIC_DELAY = "initial_static_delay"
 CONF_FIXED_DELAY = "fixed_delay"
 CONF_DECODE_MEMORY = "decode_memory"
+CONF_CODEC = "codec"
 CONF_CODECS = "codecs"
 
 CONF_STATIC_PAIRING_CODE = "static_pairing_code"
@@ -122,6 +123,10 @@ OPUS_SAMPLE_RATE = 48000
 
 # The source role's limits, matching SourceRoleConfig in sendspin-cpp.
 SOURCE_BITS_PER_SAMPLE = (16, 24, 32)
+SOURCE_CODECS = {
+    CODEC_FLAC: CODEC_FORMAT_FLAC,
+    CODEC_PCM: CODEC_FORMAT_PCM,
+}
 
 SendspinImageFormat = sendspin_library_ns.enum("SendspinImageFormat", is_class=True)
 IMAGE_FORMAT_JPEG = SendspinImageFormat.enum("JPEG")
@@ -211,10 +216,7 @@ class SendspinConfiguration:
     player_config: ConfigType | None = None
 
 
-def _get_data() -> SendspinConfiguration:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = SendspinConfiguration()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, SendspinConfiguration)
 
 
 def request_artwork_support() -> None:
@@ -343,6 +345,7 @@ SOURCE_SCHEMA = cv.All(
                 min_channels=1,
                 max_channels=2,
             ),
+            cv.Optional(CONF_CODEC): cv.enum(SOURCE_CODECS, lower=True),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
             cv.Optional(CONF_ON_STREAMING_STARTED): automation.validate_automation({}),
             cv.Optional(CONF_ON_STREAMING_STOPPED): automation.validate_automation({}),
@@ -698,6 +701,7 @@ async def to_code(config: ConfigType) -> None:
                 cg.StructInitializer(
                     SourceRoleConfig,
                     ("sample_rate", data.source_sample_rate),
+                    ("codec", source.get(CONF_CODEC)),
                     ("channels", len(source[CONF_MICROPHONE][CONF_CHANNELS])),
                     ("bit_depth", source[CONF_MICROPHONE][CONF_BITS_PER_SAMPLE]),
                     ("psram_stack", source_psram_stack),
