@@ -126,6 +126,7 @@ CONF_EXECUTE_FROM_PSRAM = "execute_from_psram"
 CONF_NVS_CACHE_IN_PSRAM = "nvs_cache_in_psram"
 CONF_FLASH_CHIP = "flash_chip"
 CONF_KEY_ID = "key_id"
+CONF_MIGRATE_PLAINTEXT = "migrate_plaintext"
 CONF_MINIMUM_CHIP_REVISION = "minimum_chip_revision"
 CONF_NVS_ENCRYPTION = "nvs_encryption"
 CONF_RELEASE = "release"
@@ -2118,13 +2119,25 @@ def final_validate(config) -> None:
     if (nvs_enc := advanced.get(CONF_NVS_ENCRYPTION)) is not None:
         variant = config[CONF_VARIANT]
         if variant in NVS_ENCRYPTION_HMAC_VARIANTS:
+            if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
+                data_note = (
+                    "Data saved before encryption was enabled is moved into the "
+                    "encrypted storage on that first boot. Disabling encryption "
+                    "later wipes the saved preferences once."
+                )
+            else:
+                data_note = (
+                    "Enabling (or later disabling) encryption also wipes any "
+                    "previously saved preferences once, because the older data can "
+                    "no longer be read. Set 'migrate_plaintext: true' to keep the "
+                    "data when enabling encryption."
+                )
             _LOGGER.warning(
                 "NVS encryption will burn an HMAC key into eFuse key block %d on the "
                 "first boot of each device. This is PERMANENT and IRREVERSIBLE: "
-                "the block cannot be erased or reused afterwards. Enabling (or "
-                "later disabling) encryption also wipes any previously saved "
-                "preferences once, because the older data can no longer be read.",
+                "the block cannot be erased or reused afterwards. %s",
                 nvs_enc[CONF_KEY_ID],
+                data_note,
             )
         else:
             supported = ", ".join(
@@ -2478,6 +2491,9 @@ FRAMEWORK_SCHEMA = cv.Schema(
                         # written on first boot if empty -- an irreversible
                         # operation -- so it must be chosen explicitly.
                         cv.Required(CONF_KEY_ID): cv.int_range(min=0, max=5),
+                        # Move data saved before encryption was enabled into the
+                        # encrypted storage on the first boot, instead of wiping it.
+                        cv.Optional(CONF_MIGRATE_PLAINTEXT, default=False): cv.boolean,
                     }
                 ),
                 cv.Optional(
@@ -3911,6 +3927,8 @@ async def to_code(config):
         add_idf_sdkconfig_option(
             "CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID", nvs_enc[CONF_KEY_ID]
         )
+        if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
+            cg.add_define("USE_ESP32_NVS_PLAINTEXT_MIGRATION")
 
     cg.add_define("ESPHOME_LOOP_TASK_STACK_SIZE", advanced[CONF_LOOP_TASK_STACK_SIZE])
 
