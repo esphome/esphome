@@ -7,18 +7,14 @@ The frame preprocessing is the image pipeline from tflite_image.
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components.tflite_image import IMAGE_SCHEMA, build_pipeline
+from esphome.components.tflite_image import FRAME_SCHEMA, build_pipeline
 from esphome.components.tflite_micro_runtime import (
     PER_MODEL_SCHEMA,
     declare_model,
     final_validate,
 )
 from esphome.components.tflite_model_io.model_reader import read_model_io
-from esphome.components.tflite_output_processor import (
-    CONF_DECODER_ID,
-    CONF_OUTPUT_PROCESSING,
-    CONF_SCALE_FACTOR,
-)
+from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
 from esphome.types import ConfigType
 
@@ -35,15 +31,9 @@ PoseDecoder = tflite_pose_ns.class_("PoseDecoder")
 Keypoint = tflite_pose_ns.struct("Keypoint")
 
 
-# The image schema also carries the classification options. This decoder does
-# not read them, so they are removed instead of being accepted and ignored.
-POSE_SCHEMA = cv.Schema(
-    {
-        key: value
-        for key, value in IMAGE_SCHEMA.schema.items()
-        if key not in (CONF_OUTPUT_PROCESSING, CONF_SCALE_FACTOR)
-    }
-).extend({cv.GenerateID(CONF_DECODER_ID): cv.declare_id(PoseDecoder)})
+POSE_SCHEMA = FRAME_SCHEMA.extend(
+    {cv.GenerateID(CONF_DECODER_ID): cv.declare_id(PoseDecoder)}
+)
 
 CONFIG_SCHEMA = cv.All(
     PER_MODEL_SCHEMA.extend(POSE_SCHEMA).extend(cv.COMPONENT_SCHEMA),
