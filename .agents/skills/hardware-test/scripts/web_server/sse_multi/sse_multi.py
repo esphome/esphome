@@ -288,10 +288,11 @@ def cross(bares):
         missing.append(want - len(set(seq)))
     byte_mismatch = 0
     per_entity = dict.fromkeys(ranges, 0)
-    for k in bytemaps[0]:
-        vals = [m.get(k) for m in bytemaps]
-        if all(v is not None for v in vals):
-            per_entity[k[0]] += 1
+    # a value coalesced away in one session is allowed; compare it across the sessions that got it
+    for k in set().union(*bytemaps):
+        vals = [v for m in bytemaps if (v := m.get(k)) is not None]
+        if len(vals) >= 2:
+            per_entity[k[0]] = per_entity.get(k[0], 0) + 1
             if len(set().union(*vals)) > 1:
                 byte_mismatch += 1
     uncompared = sorted(e for e, c in per_entity.items() if not c)
