@@ -82,6 +82,7 @@ struct Fatal {
 struct Ram {
   uint32_t magic;
   uint32_t boot_count;
+  uint32_t config_hash;  // boot_count only carries over within the image that counted it
   uint32_t pending;
   uint32_t boot_rr;
   uint32_t uptime_ms;
@@ -177,10 +178,12 @@ static int rescue_early() {
     why = WHY_LOCKUP;
   }
   const bool ram_ok = R.magic == RAM_MAGIC && rr != 0;  // RESETREAS 0: power-on, RAM is random
+  const uint32_t hash = esphome::App.get_config_hash();
+  const bool same_image = ram_ok && R.config_hash == hash;
   if (ram_ok && R.pending != WHY_NONE)
     why = R.pending;
 #if NRF_RESCUE_MAX_BOOTS > 0
-  if (why == WHY_NONE && ram_ok && R.boot_count >= NRF_RESCUE_MAX_BOOTS)
+  if (why == WHY_NONE && same_image && R.boot_count >= NRF_RESCUE_MAX_BOOTS)
     why = WHY_BOOTS;
 #endif
   if (why != WHY_NONE) {
@@ -190,9 +193,10 @@ static int rescue_early() {
     R.magic = 0;
     enter_bootloader();
   }
-  const uint32_t boots = ram_ok ? R.boot_count : 0;
+  const uint32_t boots = same_image ? R.boot_count : 0;
   memset(&R, 0, sizeof(R));
   R.magic = RAM_MAGIC;
+  R.config_hash = hash;
   R.boot_count = boots + 1;
   R.boot_rr = rr;
   R.isr_stack_unused_min = UINT32_MAX;

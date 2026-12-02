@@ -15,8 +15,8 @@ where `tools/flash.sh` can flash it again without a person. Never ship it in a r
 - Fatal error: needs `logger-hook.patch` (one weak hook call at the top of the logger's
   `k_sys_fatal_error_handler`). It records the reason, PC/LR/xPSR, r0-r3/r12, CFSR/HFSR, PSP/MSP and the thread.
   The logger's own `crash_buf` is a local symbol and cannot be read from outside.
-- `max_boots` (default 5): that many resets in a row without a power cycle enter the bootloader. Covers a crash loop
-  in a tree without the hook (each crash reboots through `arch_restart`).
+- `max_boots` (default 5): that many resets in a row of the same image (config hash) without a power cycle enter the
+  bootloader. Covers a crash loop in a tree without the hook (each crash reboots through `arch_restart`).
 - Bootloader entry is GPREGRET `0x57` (DFU_MAGIC_UF2_RESET, Adafruit_nRF52_Bootloader src/main.c; `0x4e` is serial
   only). With USB mounted the bootloader cancels its 3 s timeout and waits, feeding the watchdog.
 
