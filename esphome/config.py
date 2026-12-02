@@ -1798,15 +1798,15 @@ def _collect_sensitive_values(
     conf: Any,
     key: Any,
     pairs: set[tuple[Any, str]],
-    long_values: set[str],
+    values: set[str],
     parent: Any = None,
 ) -> None:
     if isinstance(conf, dict):
         for k, v in conf.items():
-            _collect_sensitive_values(v, k, pairs, long_values, key)
+            _collect_sensitive_values(v, k, pairs, values, key)
     elif isinstance(conf, list):
         for v in conf:
-            _collect_sensitive_values(v, key, pairs, long_values, parent)
+            _collect_sensitive_values(v, key, pairs, values, parent)
     elif isinstance(conf, (yaml_util.SensitiveStr, yaml_util.SensitiveInt)) and (
         form := _sensitive_form(conf)
     ):
@@ -1814,23 +1814,25 @@ def _collect_sensitive_values(
         # A shorthand (cv.maybe_simple_value) such as `encryption: <key>` is
         # written under the parent key of the validated `encryption: {key: ...}`
         pairs.add((_key_form(parent), form))
-        if len(form) >= 8:
-            long_values.add(form)
+        values.add(form)
 
 
 def _mark_sensitive(
-    conf: Any, key: Any, pairs: set[tuple[Any, str]], long_values: set[str]
+    conf: Any, key: Any, pairs: set[tuple[Any, str]], values: set[str]
 ) -> Any:
     if isinstance(conf, dict):
         for k, v in conf.items():
-            conf[k] = _mark_sensitive(v, k, pairs, long_values)
+            conf[k] = _mark_sensitive(v, k, pairs, values)
     elif isinstance(conf, list):
-        conf[:] = [_mark_sensitive(v, key, pairs, long_values) for v in conf]
+        conf[:] = [_mark_sensitive(v, key, pairs, values) for v in conf]
     elif (
         isinstance(conf, (str, int, float))
         and not isinstance(conf, (yaml_util.Sensitive, bool))
         and any(
-            (_key_form(key), f) in pairs or f in long_values for f in _user_forms(conf)
+            (_key_form(key), f) in pairs
+            # Length of the value as written: "0x00123456" is 1193046 once validated
+            or (len(str(conf)) >= 8 and f in values)
+            for f in _user_forms(conf)
         )
     ):
         if isinstance(conf, str):
@@ -1850,13 +1852,13 @@ def mark_sensitive_user_values(user_config: ConfigType, validated: ConfigType) -
     by value alone; shorter ones (a 4-digit PIN) only by name.
     """
     pairs: set[tuple[Any, str]] = set()
-    long_values: set[str] = set()
-    _collect_sensitive_values(validated, None, pairs, long_values)
+    values: set[str] = set()
+    _collect_sensitive_values(validated, None, pairs, values)
     if not pairs:
         return
     for k, v in user_config.items():
         user_config[k] = _mark_sensitive(
-            v, k, pairs, long_values if k == CONF_SUBSTITUTIONS else set()
+            v, k, pairs, values if k == CONF_SUBSTITUTIONS else set()
         )
 
 

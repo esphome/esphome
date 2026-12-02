@@ -627,6 +627,12 @@ def _marked(user_config: dict[str, Any], validated: dict[str, Any]) -> list[str]
             id="long_int_substitution_matched_by_value",
         ),
         pytest.param(
+            {"fp": {"password": SensitiveInt(0x00123456)}},
+            {"substitutions": {"fp_code": "0x00123456", "n": 1193046}},
+            ["substitutions.fp_code"],
+            id="length_cutoff_applies_to_value_as_written",
+        ),
+        pytest.param(
             {
                 "wifi": {
                     "networks": [
