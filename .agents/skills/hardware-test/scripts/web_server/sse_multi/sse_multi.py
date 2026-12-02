@@ -372,7 +372,7 @@ if stall:
             last[eid] = n
     summary["stalled"]["backwards"] = back
     # its payloads must match the healthy sessions' for every shared (entity, counter), and on resume
-    # at least one payload sent after the stall must be among them
+    # at least one payload read after the stall must be among them (it may include data buffered during the stall)
     hb, sm = [bytemap(bares[i]) for i in healthy], bytemap(sb)
     shared = [k for k in sm if any(k in m for m in hb)]
     summary["stalled"]["bytes_compared"] = len(shared)

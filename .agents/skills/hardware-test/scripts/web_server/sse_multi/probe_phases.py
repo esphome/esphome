@@ -31,8 +31,9 @@ for line in (
 ):
     t, name = line.split()
     marks[name] = hms(t)
-# one reset banner line per boot; the capture's own --reset is the first
-boots = sum("rst cause" in line or "rst:0x" in line for line in text)
+# the capture's own --reset is the first boot; the ESP8266 ROM banner is unreadable at 115200, so also count setup
+banners = sum("rst cause" in line or "rst:0x" in line for line in text)
+boots = max(banners, sum("Running through setup()" in line for line in text))
 print(f"probe rows {len(rows)}, boot banners {boots}")
 for ph in ("idle", "one", "three"):
     a, b = marks.get(f"{ph}-start"), marks.get(f"{ph}-end")
