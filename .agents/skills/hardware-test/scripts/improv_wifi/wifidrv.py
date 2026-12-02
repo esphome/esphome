@@ -245,7 +245,6 @@ def run(x: Drv, args: argparse.Namespace, ssid: str, pw: str, bad: str) -> None:
                     ssid,
                     bad,
                     replace=(delay, ssid, pw),
-                    timeout=60,
                     expect_ok=True,
                 )
                 x.d.pump(3)
