@@ -442,12 +442,13 @@ void BlkCli::ul_ack_(const char *why) {
   }
 }
 
-// an expected abort counts only for the transfer's own object, after the upload size was written
+// an expected abort counts only for the transfer's own object, after the upload size was written; the rejection
+// steps must be refused at initiation, not after the server started sending
 void BlkCli::server_abort_(const uint8_t *d) {
   const uint32_t code = encode_value_le<uint32_t>(d + 4);
   const uint16_t index = d[1] | (d[2] << 8);
   const uint16_t want = (this->st_->kind == BUL || this->st_->kind == SUL) ? UL_INDEX : DL_INDEX;
-  if (this->state_ == SIZE_WAIT || index != want) {
+  if (this->state_ == SIZE_WAIT || index != want || (this->st_->expect_abort != 0 && this->state_ != BUL_INIT)) {
     ESP_LOGW(TAG, "abort %08x for 0x%04x in state %u", (unsigned) code, index, this->state_);
     this->finish_(false, 0, "abort-wrong-phase");
     return;
@@ -615,13 +616,13 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       this->crc_ = crc16be(this->ul_last_, n, this->crc_);
       this->pos_ += n;
       uint16_t srv = d[1] | (d[2] << 8);
-      this->send8_(0xA1);
-      bool ok = this->pos_ == s->size && (this->ul_size_ == 0 || this->ul_size_ == s->size);
+      const bool sent = this->send8_(0xA1);  // the server waits for this end confirmation
+      bool ok = sent && this->pos_ == s->size && (this->ul_size_ == 0 || this->ul_size_ == s->size);
       if (s->crc && (!this->srv_crc_ || srv != this->crc_)) {
         ESP_LOGW(TAG, "CRC: negotiated %d server %04x client %04x", this->srv_crc_ ? 1 : 0, srv, this->crc_);
         ok = false;
       }
-      this->finish_(ok, 0, ok ? "ok" : "size-or-crc");
+      this->finish_(ok, 0, ok ? "ok" : (sent ? "size-or-crc" : "end-confirm-tx"));
       return;
     }
     case SDL_INIT:
@@ -674,7 +675,7 @@ void BlkCli::on_frame_(const canbus::CanFrame &f) {
       this->pos_ += n;
       this->toggle_ ^= 1;
       if (d[0] & 0x01) {
-        bool ok = this->pos_ == s->size;
+        bool ok = this->pos_ == s->size && (this->ul_size_ == 0 || this->ul_size_ == s->size);
         this->finish_(ok, 0, ok ? "ok" : "size");
         return;
       }

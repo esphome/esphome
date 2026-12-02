@@ -3,7 +3,8 @@ the server's SRVDL line (byte count, CRC and pattern errors), then the client's 
 SDO server and last STAT lines. A download that timed out after its last data takes the next SRVDL line of its size
 when there is one (its answer was lost), but that pairing is a guess, so later pairs are marked uncertain; a server
 abort means no SRVDL line. Exit 1 on a FAIL step, a download without a matching SRVDL line, a DONE line with fail
-over 0, or fewer RES or DONE lines than the plan's steps and repeat count."""
+over 0, fewer RES or DONE lines than the plan's steps and repeat count, or a client reboot. SRVDL lines stamped
+before the client's CLIREADY are skipped (run.sh captures both with --ms)."""
 
 import pathlib
 import re
@@ -14,12 +15,19 @@ def lines(path: str) -> list[str]:
     return pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
 
 
+def stamp(x: str) -> str:
+    return m[1] if (m := re.match(r"\[([\d:.]+)\]", x)) else ""
+
+
 cli = lines(sys.argv[1])
 srv = lines(sys.argv[2]) if len(sys.argv) > 2 else []
+ready = [x for x in cli if "CLIREADY" in x]
+# a Pico server is captured from its own boot, so a download the client finished before its reset is dropped
+t_ready = stamp(ready[0]) if ready else ""
 dls = [
     dict(re.findall(r"(\w+)=(-?[0-9a-f]+)", x.split("SRVDL", 1)[1]))
     for x in srv
-    if "SRVDL" in x
+    if "SRVDL" in x and stamp(x) >= t_ready
 ]
 n_ul = sum("SRVUL" in x for x in srv)
 DL_STEPS = (
@@ -73,7 +81,7 @@ for x in cli:
             bad += not ok
         else:
             extra = "srv: no SRVDL line"
-            bad += bool(srv)
+            bad += len(sys.argv) > 2
     print(
         f"{st:4} {name:14} {kv['why']:12} size={kv['size']:>6} Bps={kv['Bps']:>6} blk={kv['blk']:9} "
         f"blocks={kv['blocks']:>4} short={kv['short']:>3} resent={kv['resent']:>4} tmo={kv['tmo']:>3} "
@@ -94,6 +102,9 @@ if not rep or done < rep[-1][1] or nres < rep[-1][0] * rep[-1][1]:
         else "? (no CLIREADY line)"
     )
     print(f"INCOMPLETE: {nres} RES and {done} DONE lines, want {want}")
+    bad += 1
+if len(ready) > 1:  # the counts would span boots
+    print(f"client rebooted: {len(ready)} CLIREADY lines")
     bad += 1
 if dfail := [
     x

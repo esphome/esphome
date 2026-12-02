@@ -23,9 +23,10 @@ done
 if [ -n "${SN:-}" ]; then
   A=$($PY "$S/ports.py" --wait 2e8a --serial "$SN" --timeout 30) || { echo "$SN did not come back"; exit 1; }
 fi
-$PY "$S/serial_capture.py" "$A" "$SECS" "$OUT-a.txt" --baud 460800 $RA &
+# --ms on both: ana.py drops server lines stamped before the client's CLIREADY
+$PY "$S/serial_capture.py" "$A" "$SECS" "$OUT-a.txt" --baud 460800 --ms $RA &
 CA=$!
-$PY "$S/serial_capture.py" "$B" "$SECS" "$OUT-b.txt" --baud 460800 --reset; EB=$?
+$PY "$S/serial_capture.py" "$B" "$SECS" "$OUT-b.txt" --baud 460800 --ms --reset; EB=$?
 wait $CA; EA=$?
 [ $EA = 0 ] && [ $EB = 0 ] || { echo "capture failed: server $EA client $EB"; exit 1; }
 $PY "$D/ana.py" "$OUT-b.txt" "$OUT-a.txt"
