@@ -6,7 +6,7 @@ import esphome.codegen as cg
 from esphome.components import uart
 import esphome.config_validation as cv
 from esphome.const import CONF_BATTERY_VOLTAGE, CONF_ID, CONF_POWER, CONF_PROTOCOL
-from esphome.core import core_data_accessor
+from esphome.core import ID, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -42,8 +42,8 @@ PROTOCOLS = {
 
 @dataclass
 class PipsolarData:
-    # hub id -> name of a PI17-only action that targets it
-    pi17_actions: dict[str, str] = field(default_factory=dict)
+    # The hub id and name of each PI17-only action; an omitted id is resolved in place by the ID pass
+    pi17_actions: list[tuple[ID, str]] = field(default_factory=list)
 
 
 _get_data = core_data_accessor(DOMAIN, PipsolarData)
@@ -53,21 +53,21 @@ def _pi17_action(name: str) -> Callable[[ConfigType], ConfigType]:
     """Record the hub a PI17-only action targets, checked against its protocol in final validation."""
 
     def validator(config: ConfigType) -> ConfigType:
-        _get_data().pi17_actions[config[CONF_ID].id] = name
+        _get_data().pi17_actions.append((config[CONF_ID], name))
         return config
 
     return validator
 
 
 def _final_validate(config: ConfigType | list[ConfigType]) -> None:
-    pi17_actions = _get_data().pi17_actions
-    for hub in config if isinstance(config, list) else [config]:
-        if hub[CONF_PROTOCOL] != PROTOCOL_PI17 and (
-            action := pi17_actions.get(hub[CONF_ID].id)
-        ):
-            raise cv.Invalid(
-                f"'{action}' needs the PI17 protocol", path=[CONF_PROTOCOL]
-            )
+    pi30_hubs = {
+        hub[CONF_ID].id
+        for hub in (config if isinstance(config, list) else [config])
+        if hub[CONF_PROTOCOL] != PROTOCOL_PI17
+    }
+    for hub_id, action in _get_data().pi17_actions:
+        if hub_id.id in pi30_hubs:
+            raise cv.Invalid(f"'{action}' needs the PI17 protocol")
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
