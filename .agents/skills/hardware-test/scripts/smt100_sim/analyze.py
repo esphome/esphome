@@ -71,8 +71,17 @@ if soak:
         f"{min(lat) if lat else '-'}..{max(lat) if lat else '-'} ms, loop enables per cycle {set(en)}, "
         f"loop on share {min(on):.3f}..{max(on):.3f}"
     )
+fails = []
 if restarts:
-    print(
-        f"FAIL: request counter restarted {restarts} time(s); only the last boot is summarized"
+    fails.append(
+        f"request counter restarted {restarts} time(s), only the last boot is summarized"
     )
-    sys.exit(1)
+if last <= NCASES:
+    fails.append(
+        f"capture ends at request {last}, before the soak (cases end at {NCASES})"
+    )
+if bad:
+    fails.append(f"{len(bad)} soak request(s) did not publish exactly their own answer")
+for f in fails:
+    print(f"FAIL: {f}")
+sys.exit(1 if fails else 0)

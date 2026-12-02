@@ -175,7 +175,8 @@ field, 4 or 6 fields, a cut line, only the tail, idle noise, late into the next 
 Answer n carries 10000 + n as its counts value, so each publish names the answer it came from. The 5 ms poll injects
 the bytes that are due and samples `is_in_loop_state()` and `status_has_warning()` (share of samples with the loop
 on, off to on switches, warning on and off). An `on_boot` priority 800 `update()` checks a request made before
-setup. `analyze.py CAP` prints one line per case and a soak summary. A board file only needs `substitutions: name:`
+setup. `analyze.py CAP` prints one line per case and a soak summary, and exits 1 when a soak request misses its
+own answer, the capture ends before the soak or the device rebooted. A board file only needs `substitutions: name:`
 and the platform block (on an ESP32-C3 also `logger: hardware_uart: UART0`).
 
 - Compare the case lines of a PR build and a dev build: they should differ only where the PR changes the parser,
