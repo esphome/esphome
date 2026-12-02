@@ -203,7 +203,7 @@ async def to_code(config: ConfigType) -> None:
     if on_detected := config.get(CONF_ON_DETECTION):
         await automation.build_automation(
             var.get_wake_word_detected_trigger(),
-            [(cg.std_string, "wake_word")],
+            [(cg.StringRef, "wake_word")],
             on_detected,
         )
 

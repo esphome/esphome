@@ -63,7 +63,7 @@ void TFLiteAudio::loop() {
     if (this->stop_after_detection_)
       this->stop();
     // After stop(), so an automation can call start() again.
-    this->wake_word_detected_trigger_.trigger(this->wake_word_);
+    this->wake_word_detected_trigger_.trigger(StringRef(this->wake_word_));
   }
 
   // An engine that failed after start() runs no task for anyone.
