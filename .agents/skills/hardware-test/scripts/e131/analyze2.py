@@ -98,6 +98,7 @@ for r in runs:
         after = [n for t, _, n in seq if t > kt]
         mx = max([g for t, g in gaps if kt - 3 <= t <= kt + 1.5] or [0])
         extra = f"after term: {after}  forbidden {bad} shown: {after.count(bad)}  max stream gap near term={mx} ms"
+        invalid += bad in after
         if r["case"] != "c4" and "B" not in after:
             invalid += 1
             extra += "  B never shown after the terminate"
