@@ -132,6 +132,7 @@ modem/*.txt
 mqtt/dns_boot/*.err
 mqtt/dns_boot/*.log
 mqtt/dns_boot/*.txt
+mww_reload/*.wav
 npm1300/*-cap.err
 npm1300/*-cap.txt
 npm1300/*-run.log
