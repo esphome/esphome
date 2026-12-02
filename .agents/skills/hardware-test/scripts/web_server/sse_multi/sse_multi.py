@@ -296,10 +296,11 @@ def cross(bares):
             if len(set().union(*vals)) > 1:
                 byte_mismatch += 1
     uncompared = sorted(e for e, c in per_entity.items() if not c)
-    # disjoint ranges with a few values in every session cannot come from coalescing
+    # disjoint ranges with a few values in every session cannot come from coalescing; checked for every
+    # entity, since two agreeing sessions can mark an entity compared while a third diverges
     disjoint = [
         e
-        for e in uncompared
+        for e in ranges
         if ranges[e][1] < ranges[e][0] and all(len(v.get(e, ())) >= 3 for v in per_ses)
     ]
     big = {
