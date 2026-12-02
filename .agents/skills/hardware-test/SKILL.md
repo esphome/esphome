@@ -273,8 +273,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `log_macros/` (log text A/B package and normaliser)
 - `log_str_tables/` (fake I2C and UART devices, per-PR packages, voice_assistant driver, log normaliser, diffs and name
   coverage)
-- `logger_on_message/` (on_message trigger package with stack tag and delay cases, driver and runner, dispatch
-  benchmark package, per-boot runner and summary)
+- `logger_on_message/` (on_message trigger package with stack tag and delay cases, driver and runner, dispatch benchmark
+  package, per-boot runner and summary)
 - `lognorm.py` (strips colours, timestamps and source line numbers from logs before a diff)
 - `lt_platform.py` (newest LibreTiny platform for the flash wrappers)
 - `lvgl_snapshot/` (LVGL snapshot and chart series dump header, package, PNG rebuilder)
@@ -361,6 +361,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
 - `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and per-node mode,
   time remaining and flow level, with a config generator, select driver, checker and runner)
+- `uart_sim/frame_format/` (LengthFrameReader case generator for six components on virtual_uart buses, step player with
+  Tuya and CN105 models, per case comparer, runner)
 - `uart_sim/pms_feed/` (PMS5003T feeder and capture on the logger port, power management variants)
 - `uart_sim/virtual_uart/` (sds011 and mhz19 models on virtual_uart buses with overflow and ring checks, per platform
   configs, API capture)

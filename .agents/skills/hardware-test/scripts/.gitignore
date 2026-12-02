@@ -165,6 +165,8 @@ uart_parity/*.txt
 uart_sim/duco/*-drive.out
 uart_sim/duco/*-drive.txt
 uart_sim/duco/*-ser.txt
+uart_sim/frame_format/*.txt
+uart_sim/frame_format/frcases.h
 uart_sim/pms_feed/*.log
 uart_sim/pms_feed/*.txt
 uart_sim/virtual_uart/*.log
