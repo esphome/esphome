@@ -29,6 +29,7 @@ from esphome.components.image import (
     ImageRGB565,
     get_image_metadata,
 )
+from esphome.components.lvgl_ortho import DOMAIN as LVGL_ORTHO_DOMAIN
 from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
 from esphome.components.zephyr import zephyr_add_prj_conf_min
 import esphome.config_validation as cv
@@ -351,7 +352,7 @@ async def to_code(configs):
         if get_esp32_variant() == VARIANT_ESP32P4:
             add_idf_sdkconfig_option("CONFIG_LV_DRAW_BUF_ALIGN", 64)
             # The LVGL PPA driver uses cache functions added in ESP-IDF 6.0
-            if "lvgl_ortho" not in CORE.config and idf_version() >= cv.Version(6, 0, 0):
+            if LVGL_ORTHO_DOMAIN not in CORE.config and idf_version() >= cv.Version(6, 0, 0):
                 df.add_define("LV_USE_PPA", "1")
             else:
                 df.add_define("LV_USE_PPA", "0")
@@ -457,7 +458,7 @@ async def to_code(configs):
             await cg.get_variable(display) for display in config[df.CONF_DISPLAYS]
         ]
         rotation_type = RotationType.ROTATION_UNUSED
-        if "lvgl_ortho" in CORE.config and df.get_options().get(CONF_ROTATION) is True:
+        if LVGL_ORTHO_DOMAIN in CORE.config and df.get_options().get(CONF_ROTATION) is True:
             raise cv.Invalid("lvgl_ortho does not support runtime LVGL rotation")
         # options will have CONF_ROTATION true if rotation is changed in an automation.
         if CONF_ROTATION in config or df.get_options().get(CONF_ROTATION) is True:
@@ -570,11 +571,11 @@ async def to_code(configs):
     for fmt in lv_image_formats:
         df.add_define(f"LV_DRAW_SW_SUPPORT_{fmt}", "1")
 
-    if "lvgl_ortho" in CORE.config:
+    if LVGL_ORTHO_DOMAIN in CORE.config:
         df.add_define("LV_USE_FLOAT", "1")
         df.add_define("LV_USE_MATRIX", "1")
         df.add_define("LV_DRAW_TRANSFORM_USE_MATRIX", "1")
-        if CORE.config["lvgl_ortho"]["cores"] == 2:
+        if CORE.config[LVGL_ORTHO_DOMAIN]["cores"] == 2:
             df.add_define("LV_USE_OS", "LV_OS_FREERTOS")
 
     lv_conf_h_file = CORE.relative_src_path(LV_CONF_FILENAME)
