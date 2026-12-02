@@ -13,6 +13,8 @@ import sys
 from types import ModuleType
 from typing import Any
 
+import yaml
+
 from esphome.core import CORE, EsphomeError
 from esphome.helpers import write_file
 
@@ -38,6 +40,9 @@ _LOADING_NOTICE = "Loading Zephyr module(s)"
 # they include, and the bindings used
 _DTS_DEPS = "zephyr.dts.d"
 _BINDINGS_USED = "dts_bindings_used.txt"
+# Zephyr's record of the run, with the board's folders: their board.yml and the
+# revision.cmake pick the revision, and so the board's overlay files
+_BUILD_INFO = "build_info.yml"
 # Writes edt.pickle; Zephyr's build reruns the step when it changes too
 _GEN_EDT = Path("scripts") / "dts" / "gen_edt.py"
 # Variables that change between sessions, folders or ways of starting ESPHome, and
@@ -205,14 +210,8 @@ def _read_edt(edt_pickle: Path) -> Any:
         with edt_pickle.open("rb") as f:
             # Written by Zephyr's own gen_edt.py
             return pickle.load(f)  # noqa: S301
-    except (
-        OSError,
-        EOFError,
-        pickle.UnpicklingError,
-        AttributeError,
-        ImportError,
-        ValueError,
-    ) as exc:
+    except Exception as exc:  # noqa: BLE001
+        # Any failure means the file can't be used; pickle raises many types
         raise _DtsReadError(f"can't read {edt_pickle}: {exc}") from exc
 
 
@@ -225,9 +224,33 @@ def _input_files(out_dir: Path) -> list[Path]:
     if not target.endswith(":") or not sources:
         raise ValueError(f"{_DTS_DEPS} lists no sources")
     bindings = (out_dir / _BINDINGS_USED).read_text(encoding="utf-8").splitlines()
-    return [Path(s.replace("\\ ", " ")) for s in sources] + [
-        Path(b) for b in bindings if b
+    board_dirs = _board_dirs(out_dir.parent / _BUILD_INFO)
+    # Zephyr only reads the main folder's, and only when it exists
+    revision = board_dirs[0] / "revision.cmake"
+    return [
+        *(Path(s.replace("\\ ", " ")) for s in sources),
+        *(Path(b) for b in bindings if b),
+        *(d / "board.yml" for d in board_dirs),
+        *([revision] if revision.is_file() else []),
     ]
+
+
+def _board_dirs(build_info: Path) -> list[Path]:
+    """The board's folders, main one first, from Zephyr's build_info.yml. Raises
+    OSError or ValueError."""
+    try:
+        dirs = yaml.safe_load(build_info.read_text(encoding="utf-8"))["cmake"]["board"][
+            "path"
+        ]
+    except (yaml.YAMLError, TypeError, KeyError) as err:
+        raise ValueError(f"{_BUILD_INFO} lists no board folder: {err!r}") from err
+    if (
+        not isinstance(dirs, list)
+        or not dirs
+        or not all(isinstance(d, str) for d in dirs)
+    ):
+        raise ValueError(f"{_BUILD_INFO} lists no board folder")
+    return [Path(d) for d in dirs]
 
 
 def _rerun_reason(

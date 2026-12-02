@@ -50,6 +50,10 @@ class _Step:
         self.binding = tmp_path / "bindings" / "st,stm32-uart.yaml"
         self.west_config = self.workspace / ".west" / "config"
         self.gen_edt = self.workspace / "zephyr" / "scripts" / "dts" / "gen_edt.py"
+        # The board's main folder and a board extension's, in build_info.yml
+        self.board_dirs = [self.dts.parent, tmp_path / "extension" / BOARD]
+        self.board_ymls = [d / "board.yml" for d in self.board_dirs]
+        self.revision = self.dts.parent / "revision.cmake"
         inputs = (
             self.empty_c,
             self.dts,
@@ -57,6 +61,8 @@ class _Step:
             self.binding,
             self.gen_edt,
             self.west_config,
+            *self.board_ymls,
+            self.revision,
         )
         for path in inputs:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +101,11 @@ class _Step:
                 f"empty_file.o: {self.empty_c} \\\n {dts} \\\n {self.dtsi}\n"
             )
             (out / "dts_bindings_used.txt").write_text(f"{self.binding}\n")
+            # CMake-style paths, as Zephyr writes them
+            paths = "".join(f"\n     - '{d.as_posix()}'" for d in self.board_dirs)
+            (out.parent / "build_info.yml").write_text(
+                f"cmake:\n  board:\n    name: '{BOARD}'\n    path:{paths}\n"
+            )
         return self.result
 
 
@@ -274,8 +285,20 @@ def test_get_edt_reuses_the_last_run(step: _Step) -> None:
     assert step.edtlib_bases == [step.workspace / "zephyr"] * 2
 
 
+def test_get_edt_reuses_a_board_without_revision_cmake(step: _Step) -> None:
+    """Most boards have none; Zephyr then doesn't read it."""
+    step.revision.unlink()
+    _get_edt(BOARD)
+    _second_build()
+    assert len(step.calls) == 1
+
+
 def _out_dir() -> Path:
     return CORE.relative_build_path(".zephyr_dts") / "zephyr"
+
+
+def _build_info() -> Path:
+    return CORE.relative_build_path(".zephyr_dts") / "build_info.yml"
 
 
 def _args_file() -> Path:
@@ -297,6 +320,16 @@ def _edit_args(**changes: Any) -> None:
         (lambda s: touch(s.dtsi, 10), "soc.dtsi changed"),
         (lambda s: touch(s.binding, 10), "st,stm32-uart.yaml changed"),
         (lambda s: touch(s.gen_edt, 10), "gen_edt.py changed"),
+        # The board's default revision, and so its overlay files
+        (
+            lambda s: touch(s.board_ymls[0], 10),
+            re.escape(str(Path("boards dir") / "board.yml")) + " changed",
+        ),
+        (
+            lambda s: touch(s.board_ymls[1], 10),
+            re.escape(str(Path("extension") / BOARD / "board.yml")) + " changed",
+        ),
+        (lambda s: touch(s.revision, 10), "revision.cmake changed"),
         # A project was fetched
         (
             lambda s: touch(s.west_config, 10),
@@ -339,8 +372,25 @@ def _edit_args(**changes: Any) -> None:
             "the last run's output is incomplete: .*dts_bindings_used.txt",
         ),
         (
+            lambda s: _build_info().unlink(),
+            "the last run's output is incomplete: .*build_info.yml",
+        ),
+        (
+            lambda s: _build_info().write_text("cmake: {}\n"),
+            "build_info.yml lists no board folder: KeyError",
+        ),
+        (
+            lambda s: _build_info().write_text("cmake:\n  board:\n    path: []\n"),
+            "build_info.yml lists no board folder$",
+        ),
+        (
             lambda s: (_out_dir() / "edt.pickle").write_bytes(b"not a pickle"),
             "can't read .*edt.pickle: ",
+        ),
+        # Corrupt in a way that raises TypeError, not UnpicklingError
+        (
+            lambda s: (_out_dir() / "edt.pickle").write_bytes(b"}]]s."),
+            "can't read .*edt.pickle: cannot use 'list' as a dict key",
         ),
     ],
 )
