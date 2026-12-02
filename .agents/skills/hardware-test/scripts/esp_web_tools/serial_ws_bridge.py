@@ -66,8 +66,10 @@ class Bridge:
         line = f"{time.strftime('%H:%M:%S')} +{time.monotonic() - self.t0:8.3f} {msg}"
         print(line, flush=True)
         if self.log:
-            self.log.write(line + "\n")
-            self.log.flush()
+            # A full disk must not kill the reader thread.
+            with contextlib.suppress(OSError):
+                self.log.write(line + "\n")
+                self.log.flush()
 
     def open_serial(self) -> None:
         s = serial.Serial()
@@ -102,6 +104,8 @@ class Bridge:
                 self.p(f"reader error {e!r}")
 
     def forward(self, data: bytes) -> None:
+        if self.attached and self.ws and self.loop:
+            asyncio.run_coroutine_threadsafe(self._send(data), self.loop)
         if self.raw:
             self.raw.write(data)
             self.raw.flush()
@@ -114,8 +118,6 @@ class Bridge:
             t = ANSI.sub(b"", line).decode(errors="replace").strip()
             if self.watch and self.watch.search(t):
                 self.p(f"log| {t[:160]}")
-        if self.attached and self.ws and self.loop:
-            asyncio.run_coroutine_threadsafe(self._send(data), self.loop)
 
     async def _send(self, data: bytes) -> None:
         ws = self.ws
@@ -125,9 +127,11 @@ class Bridge:
             self.p(f"dropped {len(data)} device bytes: {e!r}")
 
     async def handler(self, ws) -> None:
-        if self.ws is not None:
-            self.p("ws connected, replacing an open connection")
-        self.ws = ws
+        old, self.ws = self.ws, ws
+        if old is not None:
+            self.p("ws connected, closing the connection it replaces")
+            self.attached = False
+            await old.close(1008, "replaced")
         self.p("ws connected")
         try:
             async for msg in ws:
@@ -157,31 +161,12 @@ class Bridge:
                     self.p(f"ctl error {err}: {json.dumps(m)}")
                     await ws.send(json.dumps({"error": err, "op": op}))
                     continue
-                if op == "open":
-                    if m.get("baud"):
-                        self.baud = m["baud"]
-                        if self.ser:
-                            self.ser.baudrate = self.baud
-                    self.ser.reset_input_buffer()
-                    self.attached = True
-                elif op == "close":
-                    self.attached = False
-                elif op == "signals":
-                    if "dtr" in m:
-                        self.ser.dtr = m["dtr"]
-                    if "rts" in m:
-                        self.ser.rts = m["rts"]
-                    if m.get("brk") is not None:
-                        self.ser.break_condition = m["brk"]
-                elif op == "reset":
-                    # The DTR edge makes macOS send the line state with RTS set.
-                    self.ser.dtr = True
-                    self.ser.rts = False
-                    await asyncio.sleep(0.1)
-                    self.ser.dtr = False
-                    self.ser.rts = True
-                    await asyncio.sleep(0.2)
-                    self.ser.rts = False
+                try:
+                    await self.control(op, m)
+                except (serial.SerialException, OSError, AttributeError) as e:
+                    self.p(f"ctl failed {e!r}: {json.dumps(m)}")
+                    await ws.send(json.dumps({"error": str(e), "op": op}))
+                    continue
                 self.p(f"ctl {json.dumps(m)}")
                 await ws.send(json.dumps({"ack": op}))
         finally:
@@ -189,6 +174,33 @@ class Bridge:
                 self.attached = False
                 self.ws = None
             self.p("ws closed")
+
+    async def control(self, op: str, m: dict) -> None:
+        ser = self.ser  # the reader thread may swap it while an op runs
+        if op == "open":
+            if m.get("baud"):
+                self.baud = m["baud"]
+                ser.baudrate = self.baud
+            ser.reset_input_buffer()
+            self.attached = True
+        elif op == "close":
+            self.attached = False
+        elif op == "signals":
+            if "dtr" in m:
+                ser.dtr = m["dtr"]
+            if "rts" in m:
+                ser.rts = m["rts"]
+            if m.get("brk") is not None:
+                ser.break_condition = m["brk"]
+        elif op == "reset":
+            # The DTR edge makes macOS send the line state with RTS set.
+            ser.dtr = True
+            ser.rts = False
+            await asyncio.sleep(0.1)
+            ser.dtr = False
+            ser.rts = True
+            await asyncio.sleep(0.2)
+            ser.rts = False
 
 
 async def main() -> None:

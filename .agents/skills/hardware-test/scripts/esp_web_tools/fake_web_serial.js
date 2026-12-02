@@ -21,8 +21,13 @@
     getInfo() {
       return { usbVendorId: cfg.usbVendorId, usbProductId: cfg.usbProductId };
     }
-    async _connect() {
-      if (this._ws && this._ws.readyState === WebSocket.OPEN) return;
+    _connect() {
+      if (this._ws && this._ws.readyState === WebSocket.OPEN) return Promise.resolve();
+      // One connect at a time, so two calls never race for this._ws.
+      this._connecting ??= this._openWs().finally(() => (this._connecting = null));
+      return this._connecting;
+    }
+    async _openWs() {
       const ws = new WebSocket(cfg.url);
       ws.binaryType = "arraybuffer";
       await new Promise((res, rej) => {
@@ -30,6 +35,7 @@
         ws.onerror = () => rej(new DOMException("bridge unreachable", "NetworkError"));
       });
       ws.onmessage = (ev) => {
+        if (this._ws !== ws) return;
         if (typeof ev.data === "string") {
           const w = this._acks.shift();
           const r = JSON.parse(ev.data);
@@ -46,11 +52,13 @@
         }
       };
       ws.onclose = () => {
+        if (this._ws !== ws) return; // a superseded socket must not tear down the live one
         this._ws = null;
         for (const w of this._acks.splice(0)) w.rej(new DOMException("bridge disconnected", "NetworkError"));
         this._teardown(new DOMException("bridge disconnected", "NetworkError"));
         this.dispatchEvent(new Event("disconnect"));
       };
+      if (this._ws && this._ws !== ws) this._ws.close();
       this._ws = ws;
     }
     _cmd(obj) {
