@@ -66,8 +66,10 @@ void *operator new(size_t n) {
 }
 void *operator new(size_t n, const std::nothrow_t &) noexcept {
   g_allocs.fetch_add(1, std::memory_order_relaxed);
-  g_live.fetch_add(1, std::memory_order_relaxed);
-  return malloc(n ? n : 1);
+  void *p = malloc(n ? n : 1);
+  if (p != nullptr)
+    g_live.fetch_add(1, std::memory_order_relaxed);
+  return p;
 }
 void operator delete(void *p) noexcept {
   if (p != nullptr)

@@ -47,7 +47,9 @@ after the item is recycled, `std::function` passed as rvalue and lvalue, `uint64
 byte intervals, a mutable interval), each logged with its size, `fits_inline` and the heap and `operator new` calls of
 the set call. Then a cycle bench of `set_timeout` plus execution through direct `App.scheduler.call()` (`bench:`),
 then a soak (`soak_s:`): a re-armed named timeout with a boxed capture, `SCHEDULER_DONT_RUN` with a `shared_ptr`
-capture, and a worker task deferring 2000 boxed callbacks/s. `sum.py run-*.txt` prints one line per capture.
+capture, and a worker task deferring 2000 boxed callbacks/s. `sum.py run-*.txt` prints one line per capture; its
+`timing` check fails when a case timeout fires early, an interval period is over 50 ms short, or any is over 500 ms
+late.
 Per-run files: `example-esp32.yaml`, `example-esp8266.yaml` and `example-host.yaml`; for RP2040, LibreTiny and
 nRF52 swap the platform block (nRF52 and a board without Wi-Fi also `!remove` `wifi`, `api`, `ota` and
 `web_server`). Copy the whole kit directory (with `components/`), not only a per-run file; `secrets.yaml` needs

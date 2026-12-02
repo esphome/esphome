@@ -20,6 +20,9 @@ CHECKS = [
     ("double", r"CASEFIRE double .*ok=1"),
 ]
 DELAYS = ("interval_delay", "script_string", "script_int", "script_none")
+# CASEFIRE timing: a timeout must not fire early, an interval period may jitter by a loop or two; any is bad
+# past CASE_LATE_MS late
+CASE_LATE_MS = 500
 
 
 def num(line: str | None, key: str) -> int | None:
@@ -57,6 +60,17 @@ def summary(path: str) -> str:
             bool(re.search(r"CASEFIRE std_function_lvalue .*ok=1", txt))
             and "source_still_callable=1" in txt
         )
+    # the first interval run logs period=0
+    timing = [
+        (m[1], int(m[2]) - int(m[3]))
+        for m in re.finditer(
+            r"CASEFIRE \S+ .*?(elapsed|period)=(\d+) expected=(\d+)", txt
+        )
+        if not (m[1] == "period" and m[2] == "0")
+    ]
+    ok["timing"] = bool(timing) and all(
+        (-50 if kind == "period" else 0) <= d <= CASE_LATE_MS for kind, d in timing
+    )
     bad = [k for k, v in ok.items() if not v]
     delays = {k: [] for k in DELAYS}
     for line in lines:
@@ -69,6 +83,10 @@ def summary(path: str) -> str:
     dbad = sum(o == "0" for v in delays.values() for _, o in v)
     out = f"{path}: cases {sum(ok.values())}/{len(ok)}" + (
         f" FAIL {bad}" if bad else ""
+    )
+    caselate = [d for _, d in timing]
+    out += (
+        f" | caselate {min(caselate, default=None)}..{max(caselate, default=None)} ms"
     )
     out += " | delays " + ",".join(f"{k}={len(v)}" for k, v in delays.items())
     out += f" bad={dbad} late {min(late, default=None)}..{max(late, default=None)} ms"
