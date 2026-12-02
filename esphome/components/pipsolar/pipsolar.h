@@ -61,6 +61,7 @@ struct QFLAGValues {
     this->add_polling_command_(#polling_command, POLLING_##polling_command); \
   }
 
+#ifdef USE_PIPSOLAR_PI17
 // A PI17 query is "^P", the three digit length of what follows (command and CR), then the command
 #define PIPSOLAR_PI17_ENTITY_(type, name, polling_command) \
  protected: \
@@ -90,6 +91,12 @@ struct QFLAGValues {
 #define PIPSOLAR_PI17_SENSOR(name, polling_command) PIPSOLAR_PI17_ENTITY_(sensor::Sensor, name, polling_command)
 #define PIPSOLAR_PI17_TEXT_SENSOR(name, polling_command) \
   PIPSOLAR_PI17_ENTITY_(text_sensor::TextSensor, name, polling_command)
+#else
+// Only PI30 hubs in this build: the PI17 entities and polls are left out
+#define PIPSOLAR_SHARED_SENSOR(name, pi30_command, pi17_command) PIPSOLAR_ENTITY_(sensor::Sensor, name, pi30_command)
+#define PIPSOLAR_PI17_SENSOR(name, polling_command)
+#define PIPSOLAR_PI17_TEXT_SENSOR(name, polling_command)
+#endif
 #define PIPSOLAR_SENSOR(name, polling_command) PIPSOLAR_ENTITY_(sensor::Sensor, name, polling_command)
 #define PIPSOLAR_SWITCH(name, polling_command) PIPSOLAR_ENTITY_(switch_::Switch, name, polling_command)
 #define PIPSOLAR_BINARY_SENSOR(name, polling_command) \
@@ -255,12 +262,14 @@ class Pipsolar final : public uart::UARTDevice, public PollingComponent {
   void queue_command(const std::string &command) { this->queue_command(command.c_str()); }
   // A switch write; off is nullptr when the inverter has no off command
   void write_switch(bool state, const char *on, const char *off);
+#ifdef USE_PIPSOLAR_PI17
   // PI17 only: hand the inverter the state and limits of an external BMS. Voltages in V, currents in A.
   void send_bms_info(float battery_voltage, float state_of_charge, float charging_voltage, float float_voltage,
                      float cutoff_voltage, float max_charging_current, float max_discharging_current,
                      bool stop_charging, bool stop_discharging, bool force_charging);
   // PI17 only: hand the inverter an external energy meter reading in W
   void send_energy_meter_info(float power, float max_feed_in_power);
+#endif
   void setup() override;
   void loop() override;
   void dump_config() override;
@@ -280,11 +289,20 @@ class Pipsolar final : public uart::UARTDevice, public PollingComponent {
   uint8_t check_incoming_length_(uint8_t length);
   uint16_t pipsolar_crc_(const uint8_t *msg, uint8_t len);
   bool send_next_command_();
-  bool send_next_pi17_command_();
   void finish_command_();
+  bool send_next_poll_();
+  bool is_pi17_() const {
+#ifdef USE_PIPSOLAR_PI17
+    return this->protocol_ == PROTOCOL_PI17;
+#else
+    return false;
+#endif
+  }
+#ifdef USE_PIPSOLAR_PI17
+  bool send_next_pi17_command_();
   void queue_latest_command_(const char *prefix, const char *command);
   bool check_pi17_header_();
-  bool send_next_poll_();
+#endif
 
   void handle_poll_response_(ENUMPollingCommand polling_command, const char *message);
   void handle_poll_error_(ENUMPollingCommand polling_command);
@@ -297,14 +315,16 @@ class Pipsolar final : public uart::UARTDevice, public PollingComponent {
   void handle_qt_(const char *message);
   void handle_qmn_(const char *message);
   void handle_single_int_(const char *message, text_sensor::TextSensor *raw, sensor::Sensor *value);
+#ifdef USE_PIPSOLAR_PI17
   void handle_gs_(const char *message);
   void handle_ps_(const char *message);
   void handle_et_(const char *message);
+  void skip_fields_(const char *message, size_t *pos, uint8_t count);
+#endif
 
   void skip_start_(const char *message, size_t *pos);
   void skip_field_(const char *message, size_t *pos);
-  void skip_fields_(const char *message, size_t *pos, uint8_t count);
-  bool is_field_end_(char c) const { return c == '\0' || c == (this->protocol_ == PROTOCOL_PI17 ? ',' : ' '); }
+  bool is_field_end_(char c) const { return c == '\0' || c == (this->is_pi17_() ? ',' : ' '); }
   std::string read_field_(const char *message, size_t *pos);
 
   void read_float_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor);

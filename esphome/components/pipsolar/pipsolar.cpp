@@ -16,20 +16,24 @@ static float int_or_nan(optional<int32_t> value) { return value.has_value() ? st
 // PI17 replies start with "^D" and a three digit length
 static constexpr size_t PI17_HEADER_LENGTH = 5;
 
+#ifdef USE_PIPSOLAR_PI17
 // A value as a zero padded number of fixed width, so it must stay in 0..max
 static int pi17_number(float value, int max) {
   return static_cast<int>(std::clamp(std::round(value), 0.0f, static_cast<float>(max)));
 }
+#endif
 
 void Pipsolar::setup() {
   this->state_ = STATE_IDLE;
   this->command_start_millis_ = 0;
-  if (this->protocol_ == PROTOCOL_PI17) {
+#ifdef USE_PIPSOLAR_PI17
+  if (this->is_pi17_()) {
     // PI17 commands are sent about once a second; reserve their space once so queueing them never allocates
     for (auto &command : this->command_queue_) {
       command.reserve(PI17_COMMAND_LENGTH_MAX);
     }
   }
+#endif
 }
 
 void Pipsolar::loop() {
@@ -50,7 +54,7 @@ void Pipsolar::loop() {
     return;
   }
   if (this->state_ == STATE_COMMAND_COMPLETE) {
-    const bool pi17 = this->protocol_ == PROTOCOL_PI17;
+    const bool pi17 = this->is_pi17_();
     // PI30 answers "(ACK" or "(NAK", PI17 "^1" or "^0"
     if (this->check_incoming_length_(pi17 ? 2 : 4)) {
       // no log message necessary on a failed crc, check_incoming_crc_() logs
@@ -74,7 +78,7 @@ void Pipsolar::loop() {
   if (this->state_ == STATE_POLL_CHECKED) {
     ESP_LOGD(TAG, "poll %s decode", this->enabled_polling_commands_[this->last_polling_command_].command);
     const char *message = (const char *) this->read_buffer_;
-    if (this->protocol_ == PROTOCOL_PI17)
+    if (this->is_pi17_())
       message += PI17_HEADER_LENGTH;
     this->handle_poll_response_(this->enabled_polling_commands_[this->last_polling_command_].identifier, message);
     this->state_ = STATE_IDLE;
@@ -83,7 +87,7 @@ void Pipsolar::loop() {
 
   if (this->state_ == STATE_POLL_COMPLETE) {
     if (this->check_incoming_crc_()) {
-      const bool pi17 = this->protocol_ == PROTOCOL_PI17;
+      const bool pi17 = this->is_pi17_();
       const bool nak = pi17 ? this->read_buffer_[0] == '^' && this->read_buffer_[1] == '0'
                             : this->read_buffer_[0] == '(' && this->read_buffer_[1] == 'N' &&
                                   this->read_buffer_[2] == 'A' && this->read_buffer_[3] == 'K';
@@ -96,6 +100,7 @@ void Pipsolar::loop() {
         this->state_ = STATE_IDLE;
         return;
       }
+#ifdef USE_PIPSOLAR_PI17
       if (pi17 && !this->check_pi17_header_()) {
         ESP_LOGD(TAG, "poll %s answer malformed: %s with length %zu",
                  this->enabled_polling_commands_[this->last_polling_command_].command,
@@ -104,6 +109,7 @@ void Pipsolar::loop() {
         this->state_ = STATE_IDLE;
         return;
       }
+#endif
       // crc ok
       this->enabled_polling_commands_[this->last_polling_command_].needs_update = false;
       this->state_ = STATE_POLL_CHECKED;
@@ -143,7 +149,7 @@ void Pipsolar::loop() {
       return true;
     });
   }
-  const uint32_t timeout = this->protocol_ == PROTOCOL_PI17 ? PI17_COMMAND_TIMEOUT : COMMAND_TIMEOUT;
+  const uint32_t timeout = this->is_pi17_() ? PI17_COMMAND_TIMEOUT : COMMAND_TIMEOUT;
   if (this->state_ == STATE_COMMAND) {
     if (App.get_loop_component_start_time() - this->command_start_millis_ > timeout) {
       // command timeout
@@ -188,6 +194,7 @@ uint8_t Pipsolar::check_incoming_crc_() {
   return 0;
 }
 
+#ifdef USE_PIPSOLAR_PI17
 // "^D", a three digit count of the bytes that follow (data, CRC and CR), then the data.
 // Call after check_incoming_crc_(), which leaves read_pos_ at the full frame length.
 bool Pipsolar::check_pi17_header_() {
@@ -202,12 +209,16 @@ bool Pipsolar::check_pi17_header_() {
   return length == this->read_pos_ - PI17_HEADER_LENGTH;
 }
 
+#endif
+
 // drop the command at the head of the queue
 void Pipsolar::finish_command_() {
   this->command_queue_[this->command_queue_position_].clear();
   this->command_queue_position_ = (this->command_queue_position_ + 1) % COMMAND_QUEUE_LENGTH;
   this->state_ = STATE_IDLE;
 }
+
+#ifdef USE_PIPSOLAR_PI17
 
 // PI17 takes "^S" settings without a CRC and answers them with "^1" or "^0".
 // A "^D" data frame carries a CRC and gets no answer.
@@ -234,11 +245,14 @@ bool Pipsolar::send_next_pi17_command_() {
   }
   return true;
 }
+#endif
 
 // send next command from queue
 bool Pipsolar::send_next_command_() {
-  if (this->protocol_ == PROTOCOL_PI17)
+#ifdef USE_PIPSOLAR_PI17
+  if (this->is_pi17_())
     return this->send_next_pi17_command_();
+#endif
   uint16_t crc16;
   if (!this->command_queue_[this->command_queue_position_].empty()) {
     const char *command = this->command_queue_[this->command_queue_position_].c_str();
@@ -289,7 +303,7 @@ bool Pipsolar::send_next_poll_() {
     const auto *command = reinterpret_cast<const uint8_t *>(poll.command);
     this->write_array(command, poll.length);
     // PI17 takes its queries without a checksum
-    if (this->protocol_ != PROTOCOL_PI17) {
+    if (!this->is_pi17_()) {
       crc16 = this->pipsolar_crc_(command, poll.length);
       this->write(((uint8_t) ((crc16) >> 8)));    // highbyte
       this->write(((uint8_t) ((crc16) & 0xff)));  // lowbyte
@@ -308,6 +322,7 @@ void Pipsolar::write_switch(bool state, const char *on, const char *off) {
     this->queue_command(command);
 }
 
+#ifdef USE_PIPSOLAR_PI17
 void Pipsolar::send_bms_info(float battery_voltage, float state_of_charge, float charging_voltage, float float_voltage,
                              float cutoff_voltage, float max_charging_current, float max_discharging_current,
                              bool stop_charging, bool stop_discharging, bool force_charging) {
@@ -357,6 +372,7 @@ void Pipsolar::queue_latest_command_(const char *prefix, const char *command) {
   }
   this->queue_command(command);
 }
+#endif
 
 void Pipsolar::queue_command(const char *command) {
   uint8_t next_position = command_queue_position_;
@@ -400,6 +416,7 @@ void Pipsolar::handle_poll_response_(ENUMPollingCommand polling_command, const c
     case POLLING_QLT:
       handle_single_int_(message, this->last_qlt_, this->total_output_load_energy_);
       break;
+#ifdef USE_PIPSOLAR_PI17
     case POLLING_GS:
       handle_gs_(message);
       break;
@@ -409,6 +426,7 @@ void Pipsolar::handle_poll_response_(ENUMPollingCommand polling_command, const c
     case POLLING_ET:
       handle_et_(message);
       break;
+#endif
     default:
       break;
   }
@@ -790,6 +808,7 @@ void Pipsolar::handle_single_int_(const char *message, text_sensor::TextSensor *
   this->read_int_sensor_(message, &pos, value);
 }
 
+#ifdef USE_PIPSOLAR_PI17
 void Pipsolar::handle_gs_(const char *message) {
   PUBLISH_STATE(this->last_gs_, message);
 
@@ -830,14 +849,16 @@ void Pipsolar::handle_et_(const char *message) {
   this->total_pv_generated_energy_->publish_state(int_or_nan(energy) * 1000.0f);
 }
 
+void Pipsolar::skip_fields_(const char *message, size_t *pos, uint8_t count) {
+  for (uint8_t i = 0; i < count; i++)
+    this->skip_field_(message, pos);
+}
+#endif
+
 void Pipsolar::skip_start_(const char *message, size_t *pos) {
   if (message[*pos] == '(') {
     (*pos)++;
   }
-}
-void Pipsolar::skip_fields_(const char *message, size_t *pos, uint8_t count) {
-  for (uint8_t i = 0; i < count; i++)
-    this->skip_field_(message, pos);
 }
 void Pipsolar::skip_field_(const char *message, size_t *pos) {
   // find delimiter or end of string
@@ -920,7 +941,7 @@ void Pipsolar::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "Pipsolar:\n"
                 "  Protocol: %s",
-                this->protocol_ == PROTOCOL_PI17 ? LOG_STR_LITERAL("PI17") : LOG_STR_LITERAL("PI30"));
+                this->is_pi17_() ? LOG_STR_LITERAL("PI17") : LOG_STR_LITERAL("PI30"));
   ESP_LOGCONFIG(TAG, "Pipsolar enabled polling commands:");
   for (auto &enabled_polling_command : this->enabled_polling_commands_) {
     if (enabled_polling_command.length != 0) {

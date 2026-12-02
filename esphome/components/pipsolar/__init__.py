@@ -123,6 +123,8 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     await uart.new_uart_component(config, config[CONF_PROTOCOL])
+    if config[CONF_PROTOCOL] == PROTOCOL_PI17:
+        cg.add_define("USE_PIPSOLAR_PI17")
 
 
 automation.register_apply_action(
