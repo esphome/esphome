@@ -4,9 +4,9 @@
 
 #ifdef USE_TFLITE_MICRO_HELPER
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <vector>
 #include "tensorflow/lite/c/common.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
@@ -22,10 +22,10 @@ using tflite_output_processor::ProcessedOutput;
 
 // Image-specific model config (replaces old combined ModelConfig)
 struct ImageModelConfig {
-  std::string input_type{"uint8"};
+  const char *input_type{"uint8"};  // string literal, as the configuration schema names it
   int input_channels{3};
-  std::string input_order{"RGB"};
-  std::vector<int> input_size;  // [width, height]
+  bool bgr{false};                  // channel order: BGR instead of RGB
+  std::array<int, 2> input_size{};  // [width, height]
   bool normalize{false};
   bool invert{false};
 };
@@ -153,7 +153,7 @@ class ModelHandler final {
 
   // Advanced Debugging
   // Note: debug methods that need tensor access are non-const to avoid const_cast
-  void debug_input_quantization_analysis(const uint8_t *input_data, size_t input_size, const std::string &stage);
+  void debug_input_quantization_analysis(const uint8_t *input_data, size_t input_size, const char *stage);
   void debug_input_tensor_details();
   void debug_tensor_types();
   void debug_input_data_stats(const uint8_t *input_data, size_t input_size) const;

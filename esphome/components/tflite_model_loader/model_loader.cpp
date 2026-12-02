@@ -17,10 +17,7 @@ void ModelLoader::release_model_() {
   this->model_length_ = 0;
   this->tensor_arena_ = nullptr;
   this->tensor_arena_size_ = 0;
-  // Reset directly instead of parsing an empty mode name: nothing is loaded, so
-  // there is no mode to resolve and no name to warn about.
   this->config_ = ModelConfig{};
-  this->output_processing_ = tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_ARGMAX;
   this->output_size_ = 0;
 }
 
@@ -30,16 +27,6 @@ void ModelLoader::unload() {
   this->tensor_arena_allocation_.reset();
   if (was_loaded) {
     ESP_LOGI(TAG, "Model unloaded and memory freed");
-  }
-}
-
-void ModelLoader::set_config_(const ModelConfig &config) {
-  this->config_ = config;
-  if (!tflite_output_processor::parse_output_processing(config.output_processing, this->output_processing_)) {
-    // Assign the fallback here instead of relying on the parser writing it, so a
-    // rejected name can never leave the previous model's mode in place.
-    this->output_processing_ = tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_ARGMAX;
-    ESP_LOGW(TAG, "Unknown output processing mode '%s', using argmax", config.output_processing.c_str());
   }
 }
 
@@ -93,8 +80,8 @@ bool ModelLoader::load_with_arena_(const uint8_t *model_data, size_t model_size,
 
   if (this->debug_) {
     ESP_LOGD(TAG, "Loading model with config:");
-    ESP_LOGD(TAG, "  Description: %s", config.description.c_str());
-    ESP_LOGD(TAG, "  Output processing: %s", config.output_processing.c_str());
+    ESP_LOGD(TAG, "  Description: %s", config.description);
+    ESP_LOGD(TAG, "  Output processing: %u", static_cast<unsigned>(config.output_processing));
     ESP_LOGD(TAG, "  Model data pointer: %p (%zu bytes)", model_data, model_size);
     ESP_LOGD(TAG, "  Tensor arena: %p (%zu bytes)", tensor_arena, tensor_arena_size);
   }
@@ -226,9 +213,8 @@ bool ModelLoader::load_with_arena_(const uint8_t *model_data, size_t model_size,
     this->output_size_ = size;
   }
 
-  // Committed last, so a failed load never leaves a stale config behind. This also
-  // parses the output processing mode once, for the whole life of the model.
-  this->set_config_(config);
+  // Committed last, so a failed load never leaves a stale config behind.
+  this->config_ = config;
 
   ESP_LOGI(TAG, "Model loaded successfully");
   return true;
