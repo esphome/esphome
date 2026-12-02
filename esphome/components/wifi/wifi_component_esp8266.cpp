@@ -270,6 +270,9 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     return false;
 
   this->wifi_disconnect_();
+  // The SDK queues a disconnect event for the attempt or connection that ended. Take it now, before the reset
+  // below, or it arrives after the new attempt starts and fails it.
+  yield();
 
   struct station_config conf{};
   memset(&conf, 0, sizeof(conf));
