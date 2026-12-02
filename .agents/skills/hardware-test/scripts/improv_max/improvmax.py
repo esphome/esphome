@@ -113,6 +113,8 @@ def main() -> None:
         d.pump(float(gap_env or 0))
         end = time.time() + 10
         synced = False
+        # a 50 ms read could swallow a whole fast burst, BURSTEND included
+        d.ser.timeout = 0
         while not synced and time.time() < end:
             b0 = len(raw)
             while b"BURSTSTART" not in raw[b0:] and time.time() < end:
@@ -120,6 +122,7 @@ def main() -> None:
             s0 = raw.find(b"BURSTSTART", b0)
             # a burst whose end was read in the same chunk is already over; wait for the next
             synced = s0 >= 0 and b"BURSTEND" not in raw[s0:]
+        d.ser.timeout = 0.05
         print(f"burst sync: {'BURSTSTART seen, sending now' if synced else 'NOT seen'}")
         ok &= synced  # without the burst the busy-console check did not run
     m = len(d.events)
