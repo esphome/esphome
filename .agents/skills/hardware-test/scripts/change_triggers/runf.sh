@@ -7,6 +7,7 @@ D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 N=${1:?name}; P=${2:?port}; SOAK=${3:-900}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}
 cd "$D" || exit 1
+rm -f "$N-cap.txt" "$N-soak.json"
 TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 1
 R=(); [ "${RESET:-0}" = 1 ] && R=(--reset)
 $PY "$S/serial_capture.py" "$P" $((SOAK + 600)) "$N-cap.txt" "${R[@]}" > "$N-cap.err" 2>&1 &

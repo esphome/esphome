@@ -34,6 +34,7 @@ canopen/*-events.txt
 cc1101_long/*.log
 change_triggers/*.err
 change_triggers/*.json
+change_triggers/*.log
 change_triggers/*.out
 change_triggers/*.txt
 climate_ir_loop/*-*.txt
