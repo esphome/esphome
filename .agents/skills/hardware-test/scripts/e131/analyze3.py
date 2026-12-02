@@ -65,7 +65,9 @@ for r in runs:
     seq = sorted([(a, b) for a, b in ev if r["start"] <= a < r["end"]] + r["host"])
     ns = sum(n for t, n in supp if r["start"] <= t < r["end"])
     inc = f" INCOMPLETE: {ns} CHG lines suppressed" if ns else ""
-    bad += bool(ns)
+    if not any(t0 <= t < r["end"] for t, _ in supp):
+        inc += " INCOMPLETE: no device SUM after START"
+    bad += bool(inc)
     print(
         f"{r['case']} {r['rep']}: "
         + " ".join(f"{b}@{a - t0:.2f}" for a, b in seq)

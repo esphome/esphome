@@ -59,6 +59,12 @@ for r in runs:
     ev = r["ev"]
     t0 = ev.get("A START", r["start"])
     seq = [(t, dt, name.get(s, s)) for t, dt, s in chg if r["start"] <= t < r["end"]]
+    if not any(t0 <= t < r["end"] for t, _ in supp):
+        print(
+            r["case"], r["rep"], "no device SUM after START, capture lost, run invalid"
+        )
+        invalid += 1
+        continue
     if not seq:
         print(r["case"], r["rep"], "no CHG")
         invalid += r["case"] != "c1b"  # c1b may stay steady
