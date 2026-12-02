@@ -148,9 +148,7 @@ def test_border_waveform_in_generated_init_sequence(
 # --- full_update_every / supports_partial_update ------------------------------
 
 
-@pytest.mark.parametrize(
-    "model", ["seeed-reterminal-sticky-gray4", "seeed-reterminal-sticky-v2-gray4"]
-)
+@pytest.mark.parametrize("model", ["seeed-reterminal-sticky-gray4"])
 def test_full_update_every_rejected_for_gray4(
     model: str,
     set_core_config: SetCoreConfigCallable,
@@ -173,9 +171,7 @@ def test_full_update_every_rejected_for_gray4(
         )
 
 
-@pytest.mark.parametrize(
-    "model", ["seeed-reterminal-sticky-gray4", "seeed-reterminal-sticky-v2-gray4"]
-)
+@pytest.mark.parametrize("model", ["seeed-reterminal-sticky-gray4"])
 def test_full_update_every_accepted_for_gray4_with_monochrome_partials(
     model: str,
     set_core_config: SetCoreConfigCallable,
@@ -412,18 +408,20 @@ def test_gray4_code_generation(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """seeed-reterminal-sticky-gray4 generates the EPaperSSD1677Gray4 driver, not EPaperMono."""
+    """seeed-reterminal-sticky-gray4 generates the driver that chooses between the two gray4 drivers, with both init
+    sequences."""
     main_cpp = generate_main(component_config_path("ssd1677_gray4_test.yaml"))
 
-    assert "epaper_spi::EPaperSSD1677Gray4" in main_cpp
+    assert "epaper_spi::EPaperStickyGray4" in main_cpp
     assert "epaper_spi::EPaperMono" not in main_cpp
+    assert "_v2_init_sequence" in main_cpp
 
 
-def test_temperature_sensor_only_offered_for_ssd2677(
+def test_temperature_sensor_only_offered_with_ssd2677(
     set_core_config: SetCoreConfigCallable,
     set_component_config: Callable[[str, Any], None],
 ) -> None:
-    """Only the SSD2677 driver chooses its waveform from a temperature."""
+    """Only the SSD2677 driver chooses its waveform from a temperature: the Sticky, which may have one, takes it."""
     _setup_esp32(
         set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
     )
@@ -433,19 +431,16 @@ def test_temperature_sensor_only_offered_for_ssd2677(
         CONFIG_SCHEMA(
             {
                 "id": "test_display",
-                "model": "seeed-reterminal-sticky",
+                "model": "seeed-ee04-mono-4.26",
                 "temperature_sensor": "room",
             }
         )
 
-    result = CONFIG_SCHEMA(
-        {
-            "id": "test_display",
-            "model": "seeed-reterminal-sticky-v2",
-            "temperature_sensor": "room",
-        }
-    )
-    assert result["temperature_sensor"].id == "room"
+    for model in ("seeed-reterminal-sticky", "seeed-reterminal-sticky-gray4"):
+        result = CONFIG_SCHEMA(
+            {"id": "test_display", "model": model, "temperature_sensor": "room"}
+        )
+        assert result["temperature_sensor"].id == "room"
 
 
 @pytest.mark.parametrize(
@@ -484,9 +479,7 @@ def test_ssd2677_rejects_unusable_settings(
         CONFIG_SCHEMA(config)
 
 
-@pytest.mark.parametrize("model", ["ssd2677", "seeed-reterminal-sticky-v2"])
 def test_ssd2677_busy_pin_is_active_low(
-    model: str,
     set_core_config: SetCoreConfigCallable,
     set_component_config: Callable[[str, Any], None],
 ) -> None:
@@ -494,14 +487,35 @@ def test_ssd2677_busy_pin_is_active_low(
     _setup_esp32(
         set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
     )
-    CORE.raw_config = {"psram": {}}
-    config = {"id": "test_display", "model": model}
-    if model == "ssd2677":
-        config |= {
-            "dc_pin": 16,
-            "busy_pin": 18,
-            "reset_pin": 17,
-            "dimensions": {"width": 800, "height": 480},
-        }
+    config = {
+        "id": "test_display",
+        "model": "ssd2677",
+        "dc_pin": 16,
+        "busy_pin": 18,
+        "reset_pin": 17,
+        "dimensions": {"width": 800, "height": 480},
+    }
 
     assert CONFIG_SCHEMA(config)["busy_pin"]["inverted"] is True
+
+
+@pytest.mark.parametrize(
+    "model", ["seeed-reterminal-sticky", "seeed-reterminal-sticky-gray4"]
+)
+def test_sticky_busy_pin_is_read_uninverted(
+    model: str,
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The Sticky's version is read from the busy line's level, so the pin starts uninverted whatever is given."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    CORE.raw_config = {"psram": {}}
+    config = {
+        "id": "test_display",
+        "model": model,
+        "busy_pin": {"number": 18, "inverted": True},
+    }
+
+    assert CONFIG_SCHEMA(config)["busy_pin"]["inverted"] is False
