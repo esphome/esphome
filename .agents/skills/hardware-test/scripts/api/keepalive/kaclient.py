@@ -111,6 +111,10 @@ def main() -> None:
             break
         if MODE == "noisestall":
             pr.log(f"noise bytes {data[:24].hex()}")
+            if not buf and data[0] != 1:  # a plaintext device rejects with indicator 0
+                pr.log("PROTOCOL_MISMATCH: first reply is not a Noise frame")
+                bad = True
+            buf = buf or data[:1]
             continue
         buf += data
         while len(buf) >= 3:
