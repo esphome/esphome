@@ -14,8 +14,7 @@ from esphome.const import (
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
-from . import MONOCHROME, EpaperModel, ultrachip_resolution
-from .ssd1677 import SEEED_STICKY
+from . import EpaperModel, ultrachip_resolution
 
 # The gate count Seeed's sample code sets for this 480 row panel
 GATES = 680
@@ -91,17 +90,3 @@ class SSD2677(EpaperModel):
 
 
 ssd2677 = SSD2677("ssd2677")
-
-# Sticky version 2 - monochrome
-seeed_sticky_v2 = ssd2677.extend(
-    "seeed-reterminal-sticky-v2",
-    **SEEED_STICKY,
-    reset_duration="20ms",
-)
-
-# Sticky version 2 - 4 level grayscale; partial updates only in black and white, on request
-seeed_sticky_v2.extend(
-    "seeed-reterminal-sticky-v2-gray4",
-    class_name="EPaperSSD2677Gray4",
-    partial_update=MONOCHROME,
-)
