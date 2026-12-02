@@ -45,6 +45,12 @@ esp8266_flash_prefs/*-cap.err
 esp8266_flash_prefs/*-ping.txt
 esp8266_flash_prefs/*-results.txt
 esp8266_flash_prefs/*.log
+esp_web_tools/chrome-profile*/
+esp_web_tools/logs/
+esp_web_tools/node_modules/
+esp_web_tools/package*.json
+esp_web_tools/shots/
+esp_web_tools/www/
 espnow_link/*.err
 espnow_link/*.log
 ezo_fake_bus/ezo?*.yaml
@@ -132,6 +138,12 @@ serial_proxy/*.log
 serial_proxy/*.txt
 smt100_sim/*.log
 smt100_sim/*.txt
+speaker_idle/*.flac
+speaker_idle/*.log
+speaker_idle/*.wav
+speaker_idle/cap-*.txt
+speaker_idle/drv-*.txt
+speaker_idle/spkidle*.yaml
 sun/sunesp*.yaml
 sx127x_sim/*pair/
 tca9548a_real/*-cap.txt
@@ -175,6 +187,6 @@ xiaomi_ble/frames_all.hpp
 xiaomi_ble/run_*.yaml
 xiaomi_ble/xball_entities.yaml
 zigbee_coord/*.log
-zigbee_coord/int-*.json
 zigbee_coord/*.txt
 zigbee_coord/coord.fifo
+zigbee_coord/int-*.json
