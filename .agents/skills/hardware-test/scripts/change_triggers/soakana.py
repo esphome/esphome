@@ -68,6 +68,7 @@ for n in sys.argv[1:]:
         ok = dc == de and (mm is None or mm == dc)
         bad += not ok
         out.append(f"{lbl}={dc}" + ("" if ok else f"(exp {de} model {mm})"))
+    bad += u1 <= u0  # a reboot resets the counters, so equal deltas prove nothing
     heaps = [int(x) for x in re.findall(r"heap=(\d+)", " ".join(d["reports"]))]
     print(
         f"{n}: steps={d['steps']} fired={tot} bad={bad} uptime {u0}->{u1}s heap {h0}->{h1} min={min(heaps)} max={max(heaps)}"

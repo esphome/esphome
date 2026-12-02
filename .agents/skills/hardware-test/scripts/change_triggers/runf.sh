@@ -27,8 +27,9 @@ sleep 3
 $PY drive.py "$IP" "$N-prime" prime > "$N-prime.out" 2>&1 || fail "prime failed"
 waitboot 2 || fail "no restart after prime"; sleep 6
 $PY drive.py "$IP" "$N-main" main > "$N-main.out" 2>&1 || fail "main failed"
-waitboot 3 || fail "no restart after main"; sleep 8
+waitboot 3 || fail "no restart after main"; sleep 8; B3=$(boots)
 $PY drive.py "$IP" "$N-soak" soak "$SOAK" > "$N-soak.out" 2>&1 || fail "soak failed"
 sleep 3
+[ "$(boots)" = "$B3" ] || fail "the board rebooted during the soak"
 kill $CAP 2>/dev/null; wait $CAP 2>/dev/null
 echo "done $N"
