@@ -135,11 +135,11 @@ void TFLiteAudio::fail_(Error error) {
 bool TFLiteAudio::load_with_arena_(size_t arena_size) {
   if (this->variable_arena_ != nullptr)
     return false;  // a refused unload left it in use
-  RAMAllocator<uint8_t> allocator;
-  this->variable_arena_ = allocator.allocate(VARIABLE_ARENA_SIZE);
+  this->variable_arena_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(VARIABLE_ARENA_SIZE);
   if (this->variable_arena_ == nullptr)
     return false;
-  tflite::MicroAllocator *micro_allocator = tflite::MicroAllocator::Create(this->variable_arena_, VARIABLE_ARENA_SIZE);
+  tflite::MicroAllocator *micro_allocator =
+      tflite::MicroAllocator::Create(this->variable_arena_.get(), VARIABLE_ARENA_SIZE);
   if (micro_allocator == nullptr)
     return false;
   this->set_resource_variables(tflite::MicroResourceVariables::Create(micro_allocator, MAX_RESOURCE_VARIABLES));
@@ -186,11 +186,7 @@ void TFLiteAudio::unload_streaming_model_() {
     return;
   this->set_resource_variables(nullptr);
   this->detected_ = false;  // a detection of this session must not stop the next one
-  if (this->variable_arena_ != nullptr) {
-    RAMAllocator<uint8_t> allocator;
-    allocator.deallocate(this->variable_arena_, VARIABLE_ARENA_SIZE);
-    this->variable_arena_ = nullptr;
-  }
+  this->variable_arena_.reset();
 }
 
 bool TFLiteAudio::invoke_on_(const int8_t *features) {

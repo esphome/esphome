@@ -10,6 +10,7 @@
 
 #include "esphome/components/tflite_micro_runtime/tflite_micro_runtime.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/string_ref.h"
 
@@ -90,7 +91,7 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   const char *wake_word_{""};
   Trigger<StringRef> wake_word_detected_trigger_;
   DetectionWindow window_;
-  uint8_t *variable_arena_{nullptr};
+  RAMUniquePtr<uint8_t[]> variable_arena_;
   size_t sliding_window_size_{5};
   size_t stride_{1};  // feature slices per inference, from the model input
   size_t stride_step_{0};
