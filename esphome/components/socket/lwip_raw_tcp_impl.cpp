@@ -49,37 +49,47 @@ static inline void yield_to_sys() {}
 #endif
 
 // Append received data to a socket's unread chain. Without MEMP_MEM_MALLOC (RP2) the receive pool is a hard limit
-// and every pbuf takes a whole slot, so small segments are copied into the tail's free space; past
-// MAX_UNREAD_PBUFS the data is refused, and lwIP holds it and offers it again every 250 ms.
-static err_t queue_rx(pbuf *&head, pbuf *pb) {
+// and every pbuf takes a whole slot, so each pbuf that fits is copied into the tail's free space. With the window
+// bounding unread bytes, a socket then holds at most about two pool pbufs per MSS of window.
+static void queue_rx(pbuf *&head, pbuf *pb) {
+#if MEMP_MEM_MALLOC
   if (head == nullptr) {
     head = pb;
-    return ERR_OK;
+  } else {
+    pbuf_cat(head, pb);
   }
-#if !MEMP_MEM_MALLOC
-  static constexpr u16_t MAX_UNREAD_PBUFS = TCP_WND / TCP_MSS;
+#else
   pbuf *tail = head;
-  while (tail->next != nullptr)
+  while (tail != nullptr && tail->next != nullptr)
     tail = tail->next;
-  if (pbuf_get_allocsrc(tail) == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF_POOL && tail->ref == 1) {
-    // A pool pbuf's buffer follows its struct (SIZEOF_STRUCT_PBUF and PBUF_POOL_BUFSIZE_ALIGNED in pbuf.c)
-    auto *buf_end =
-        reinterpret_cast<uint8_t *>(tail) + LWIP_MEM_ALIGN_SIZE(sizeof(pbuf)) + LWIP_MEM_ALIGN_SIZE(PBUF_POOL_BUFSIZE);
-    auto *data_end = static_cast<uint8_t *>(tail->payload) + tail->len;
-    if (pb->tot_len <= buf_end - data_end) {
-      pbuf_copy_partial(pb, data_end, pb->tot_len, 0);
-      tail->len += pb->tot_len;
-      for (pbuf *p = head; p != nullptr; p = p->next)
-        p->tot_len += pb->tot_len;
-      pbuf_free(pb);
-      return ERR_OK;
+  // pb is a chain when lwIP releases out-of-order segments; take its pbufs one at a time
+  while (pb != nullptr) {
+    pbuf *q = pb;
+    pb = pb->next;
+    q->next = nullptr;
+    q->tot_len = q->len;
+    if (tail == nullptr) {
+      head = tail = q;
+      continue;
     }
+    if (pbuf_get_allocsrc(tail) == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF_POOL && tail->ref == 1) {
+      // A pool pbuf's buffer follows its struct (SIZEOF_STRUCT_PBUF and PBUF_POOL_BUFSIZE_ALIGNED in pbuf.c)
+      auto *buf_end = reinterpret_cast<uint8_t *>(tail) + LWIP_MEM_ALIGN_SIZE(sizeof(pbuf)) +
+                      LWIP_MEM_ALIGN_SIZE(PBUF_POOL_BUFSIZE);
+      auto *data_end = static_cast<uint8_t *>(tail->payload) + tail->len;
+      if (q->len <= buf_end - data_end) {
+        memcpy(data_end, q->payload, q->len);
+        tail->len += q->len;
+        for (pbuf *p = head; p != nullptr; p = p->next)
+          p->tot_len += q->len;
+        pbuf_free(q);
+        continue;
+      }
+    }
+    pbuf_cat(head, q);
+    tail = q;
   }
-  if (pbuf_clen(head) >= MAX_UNREAD_PBUFS)
-    return ERR_MEM;
 #endif
-  pbuf_cat(head, pb);
-  return ERR_OK;
 }
 
 // Clear arg, recv, and err callbacks, then abort a connected PCB.
@@ -480,8 +490,7 @@ err_t LWIPRawImpl::recv_fn(struct pbuf *pb, err_t err) {
     return ERR_OK;
   }
   // rx_buf_offset_ is already 0 whenever rx_buf_ is empty
-  if (queue_rx(this->rx_buf_, pb) != ERR_OK)
-    return ERR_MEM;
+  queue_rx(this->rx_buf_, pb);
   // Wake the main loop immediately so it can process the received data.
   esphome::wake_loop_any_context();
   return ERR_OK;
@@ -776,7 +785,8 @@ err_t LWIPRawListenImpl::s_queued_recv_fn(void *arg, struct tcp_pcb *pcb, struct
     return ERR_OK;
   }
   // Buffered until accept(); tcp_recved() is deferred to read() once the socket exists
-  return queue_rx(entry->rx_buf, pb);
+  queue_rx(entry->rx_buf, pb);
+  return ERR_OK;
 }
 
 err_t LWIPRawListenImpl::s_accept_fn(void *arg, struct tcp_pcb *newpcb, err_t err) {
