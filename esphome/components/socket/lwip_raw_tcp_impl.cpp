@@ -48,9 +48,8 @@ static inline void yield_to_sys() {}
 #define LWIP_LOG(msg, ...)
 #endif
 
-// Append received data to a socket's unread chain. Without MEMP_MEM_MALLOC (RP2) the receive pool is a hard limit
-// and every pbuf takes a whole slot, so each pbuf that fits is copied into the tail's free space. With the window
-// bounding unread bytes, a socket then holds at most about two pool pbufs per MSS of window.
+// Append pb to an unread chain. Without MEMP_MEM_MALLOC (RP2) every pbuf holds a fixed pool slot, so each one that
+// fits is copied into the tail's free space, keeping slot use bounded by the window.
 static void queue_rx(pbuf *&head, pbuf *pb) {
 #if MEMP_MEM_MALLOC
   if (head == nullptr) {
@@ -59,20 +58,17 @@ static void queue_rx(pbuf *&head, pbuf *pb) {
     pbuf_cat(head, pb);
   }
 #else
-  pbuf *tail = head;
-  while (tail != nullptr && tail->next != nullptr)
-    tail = tail->next;
-  // pb is a chain when lwIP releases out-of-order segments; take its pbufs one at a time
+  pbuf *tail = nullptr;
+  for (pbuf *p = head; p != nullptr; p = p->next) {
+    p->tot_len += pb->tot_len;
+    tail = p;
+  }
+  // pb is a chain when lwIP releases out-of-order segments; each pbuf's tot_len already counts the ones after it
   while (pb != nullptr) {
     pbuf *q = pb;
     pb = pb->next;
     q->next = nullptr;
-    q->tot_len = q->len;
-    if (tail == nullptr) {
-      head = tail = q;
-      continue;
-    }
-    if (pbuf_get_allocsrc(tail) == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF_POOL && tail->ref == 1) {
+    if (tail != nullptr && pbuf_get_allocsrc(tail) == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF_POOL && tail->ref == 1) {
       // A pool pbuf's buffer follows its struct (SIZEOF_STRUCT_PBUF and PBUF_POOL_BUFSIZE_ALIGNED in pbuf.c)
       auto *buf_end = reinterpret_cast<uint8_t *>(tail) + LWIP_MEM_ALIGN_SIZE(sizeof(pbuf)) +
                       LWIP_MEM_ALIGN_SIZE(PBUF_POOL_BUFSIZE);
@@ -80,13 +76,11 @@ static void queue_rx(pbuf *&head, pbuf *pb) {
       if (q->len <= buf_end - data_end) {
         memcpy(data_end, q->payload, q->len);
         tail->len += q->len;
-        for (pbuf *p = head; p != nullptr; p = p->next)
-          p->tot_len += q->len;
         pbuf_free(q);
         continue;
       }
     }
-    pbuf_cat(head, q);
+    (tail == nullptr ? head : tail->next) = q;
     tail = q;
   }
 #endif
@@ -489,7 +483,6 @@ err_t LWIPRawImpl::recv_fn(struct pbuf *pb, err_t err) {
     this->rx_closed_ = true;
     return ERR_OK;
   }
-  // rx_buf_offset_ is already 0 whenever rx_buf_ is empty
   queue_rx(this->rx_buf_, pb);
   // Wake the main loop immediately so it can process the received data.
   esphome::wake_loop_any_context();
