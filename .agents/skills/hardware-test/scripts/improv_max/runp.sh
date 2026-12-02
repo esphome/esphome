@@ -2,11 +2,12 @@
 # runp.sh NAME ROUNDS: build and upload rp2.yaml as NAME over the USB CDC port, then per round reboot the Pico
 # (1200 baud touch, picotool reboot) while improvmax.py listens on the UART0 adapter. rp2.yaml wipes the preferences
 # on every boot. Exits 1 when any round failed.
-# env: TREE, PY (default $TREE/venv/bin/python), CDC (Pico USB port), UART (UART0 adapter port), PICOTOOL, SECRETS
+# env: TREE, PY (default $TREE/venv/bin/python), PIO_CORE (as pio_build.sh), CDC (Pico USB port), UART (UART0 adapter port), PICOTOOL, SECRETS
 W=$(cd "$(dirname "$0")" && pwd); N=$1; R=${2:-5}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; SEC=${SECRETS:-$W/secrets.yaml}
 C=${CDC:?set CDC}; U=${UART:?set UART}
-PT=${PICOTOOL:-$HOME/.platformio/packages/tool-picotool-rp2040-earlephilhower/picotool}
+# pio_build.sh installs picotool in the same private PlatformIO core as the build
+PT=${PICOTOOL:-${PIO_CORE:-$W/pio}/packages/tool-picotool-rp2040-earlephilhower/picotool}
 O=$W/out-$N${TAG:-}; mkdir -p "$O"
 TREE=$T PY=$PY "$W/../pio_build.sh" compile "$N" "$W/rp2.yaml" || exit 2
 TREE=$T PY=$PY "$W/../pio_build.sh" upload "$N" "$W/rp2.yaml" "$C" || exit 2

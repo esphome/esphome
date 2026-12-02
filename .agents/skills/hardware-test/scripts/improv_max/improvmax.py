@@ -8,6 +8,7 @@ provisioned. Erase the saved network before the next round (a provisioned board 
 Credentials are never printed; the raw stream (which holds them) overwrites OUT. Exit 0 PASS, 1 FAIL, 2 setup."""
 
 import argparse
+import os
 import pathlib
 import random
 import string
@@ -106,12 +107,19 @@ def main() -> None:
         f"max frame: ssid {len(bogus_ssid)} B, passphrase {len(bogus_pw)} B, frame {len(frame(1, payload))} B, "
         f"ssid {bogus_ssid.decode()}"
     )
+    gap_env = os.environ.pop("IMPROV_GAP", None) if o.sync_burst else None
     if o.sync_burst:
-        b0 = len(raw)
+        # IMPROV_GAP goes before the sync, so the frame still lands inside the burst
+        d.pump(float(gap_env or 0))
         end = time.time() + 10
-        while b"BURSTSTART" not in raw[b0:] and time.time() < end:
-            d.pump(0.005)
-        synced = b"BURSTSTART" in raw[b0:]
+        synced = False
+        while not synced and time.time() < end:
+            b0 = len(raw)
+            while b"BURSTSTART" not in raw[b0:] and time.time() < end:
+                d.pump(0.005)
+            s0 = raw.find(b"BURSTSTART", b0)
+            # a burst whose end was read in the same chunk is already over; wait for the next
+            synced = s0 >= 0 and b"BURSTEND" not in raw[s0:]
         print(f"burst sync: {'BURSTSTART seen, sending now' if synced else 'NOT seen'}")
         ok &= synced  # without the burst the busy-console check did not run
     m = len(d.events)
@@ -125,6 +133,8 @@ def main() -> None:
         timeout=60,
         payload=payload,
     )
+    if gap_env is not None:
+        os.environ["IMPROV_GAP"] = gap_env
     provisioning = any(state(e) and e[2][0] == 3 for e in d.events[m:])
     echoed = b"Received settings: SSID=" + bogus_ssid + b"," in raw[raw_mark:]
     errs = [
