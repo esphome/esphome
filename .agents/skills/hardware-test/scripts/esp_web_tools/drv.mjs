@@ -142,6 +142,7 @@ http
         res.end("forbidden\n");
         return;
       }
+      const ev = [];
       try {
         if (req.url === "/quit") {
           res.end("bye\n");
@@ -152,12 +153,11 @@ http
           "h",
           `const {page, snap, click, openDialog, waitFor, shot, bridge, sleep, ev} = h; return (async () => { ${body} })();`,
         );
-        h.ev = [];
-        const r = await fn(h);
+        const r = await fn({ ...h, ev });
         res.end(JSON.stringify(r, null, 1) + "\n");
       } catch (e) {
         res.statusCode = 500;
-        res.end(`ERR ${e.stack || e}\nev so far: ${JSON.stringify(h.ev)}\n`);
+        res.end(`ERR ${e.stack || e}\nev so far: ${JSON.stringify(ev)}\n`);
       }
     });
   })

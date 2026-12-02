@@ -96,26 +96,32 @@ class Bridge:
                 continue
             if not data:
                 continue
-            if self.raw:
-                self.raw.write(data)
-                self.raw.flush()
-            frames, self.itail = improv_frames(self.itail + data)
-            for f in frames:
-                self.p(f"dev> {f}")
-            self.tail = (self.tail + data)[-4096:]
-            while b"\n" in self.tail:
-                line, self.tail = self.tail.split(b"\n", 1)
-                t = ANSI.sub(b"", line).decode(errors="replace").strip()
-                if self.watch and self.watch.search(t):
-                    self.p(f"log| {t[:160]}")
-            if self.attached and self.ws and self.loop:
-                asyncio.run_coroutine_threadsafe(self._send(data), self.loop)
+            try:
+                self.forward(data)
+            except Exception as e:  # noqa: BLE001 -- keep the reader thread alive
+                self.p(f"reader error {e!r}")
+
+    def forward(self, data: bytes) -> None:
+        if self.raw:
+            self.raw.write(data)
+            self.raw.flush()
+        frames, self.itail = improv_frames(self.itail + data)
+        for f in frames:
+            self.p(f"dev> {f}")
+        self.tail = (self.tail + data)[-4096:]
+        while b"\n" in self.tail:
+            line, self.tail = self.tail.split(b"\n", 1)
+            t = ANSI.sub(b"", line).decode(errors="replace").strip()
+            if self.watch and self.watch.search(t):
+                self.p(f"log| {t[:160]}")
+        if self.attached and self.ws and self.loop:
+            asyncio.run_coroutine_threadsafe(self._send(data), self.loop)
 
     async def _send(self, data: bytes) -> None:
         ws = self.ws
         try:
             await ws.send(data)
-        except (websockets.ConnectionClosed, AttributeError) as e:
+        except Exception as e:  # noqa: BLE001 -- the future is never awaited
             self.p(f"dropped {len(data)} device bytes: {e!r}")
 
     async def handler(self, ws) -> None:
@@ -135,8 +141,13 @@ class Bridge:
                         await ws.close(1011, "serial write failed")
                         break
                     continue
-                m = json.loads(msg)
-                op = m["op"]
+                try:
+                    m = json.loads(msg)
+                    op = m["op"]
+                except (ValueError, KeyError, TypeError) as e:
+                    self.p(f"bad ctl frame {msg[:80]!r}: {e!r}")
+                    await ws.send(json.dumps({"error": "bad frame"}))
+                    continue
                 err = None
                 if op in ("open", "signals", "reset") and self.ser is None:
                     err = "serial port not open"
