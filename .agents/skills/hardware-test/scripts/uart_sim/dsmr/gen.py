@@ -55,7 +55,7 @@ def uart(board: str, k: dict) -> tuple[str, str]:
     if board == "32":
         u = (
             f"uart:\n  - id: p1_in\n    baud_rate: {k['baud']}\n    rx_pin: GPIO3\n    rx_buffer_size: 1700\n{k['fmt']}"
-            f"  - id: p1_out\n    baud_rate: {k['baud']}\n    tx_pin: GPIO1\n{k['fmt']}"
+            f"  - id: p1_out\n    baud_rate: {k['baud']}\n    tx_pin: GPIO1\n    tx_buffer_size: 1700\n{k['fmt']}"
         )
         return u, "p1_out"
     u = (

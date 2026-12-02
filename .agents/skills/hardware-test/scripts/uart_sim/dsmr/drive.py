@@ -205,9 +205,8 @@ async def run_a(dev: Dev, port: Port, soak: int) -> list[dict]:
     R.append(await case(dev, port, "bad_crc_x2", [(1.2, bad), (1.2, bad)], 2.0, []))
     for i in range(3):
         a, b = d.dsmr5(200 + 2 * i), d.dsmr5(201 + 2 * i)
-        R.append(
-            await case(dev, port, f"back_to_back_{i}", [(1.2, a + b)], 2.0, [a, b])
-        )
+        # only the first is published (README, known behaviour)
+        R.append(await case(dev, port, f"back_to_back_{i}", [(1.2, a + b)], 2.0, [a]))
     t = d.dsmr5(300)
     R.append(
         await case(
@@ -382,6 +381,7 @@ async def soak_run(dev: Dev, port: Port, seconds: int, gen, plain=None) -> dict:
     sset = exact | {x[:-2] for x in sent}
     index = {x[:-2]: i for i, x in enumerate(sent)} | {x: i for i, x in enumerate(sent)}
     order = [index[p] for p in pieces if p in index]
+    unmatched = len(pieces) - len(order)
     heap = {k: [v for t, n, v in dev.states if n == k and t >= t0] for k in HEAP}
     r = {
         "case": f"soak_{seconds}s_1_per_s",
@@ -391,8 +391,10 @@ async def soak_run(dev: Dev, port: Port, seconds: int, gen, plain=None) -> dict:
         "pieces_sent_without_crlf": sum(p in sset and p not in exact for p in pieces),
         "p1out_matches_lens": len(out) == sum(lens),
         "p1out_len": len(out),
-        "duplicates": len(order) - len(set(order)),
-        "in_send_order": order == sorted(order),
+        "pieces_unmatched": unmatched,
+        # None (unknown) when a publication matches no sent telegram
+        "duplicates": None if unmatched else len(order) - len(set(order)),
+        "in_send_order": None if unmatched else order == sorted(order),
         "heap": {
             k: [min(v), max(v), v[0], v[-1]] if v else None for k, v in heap.items()
         },
