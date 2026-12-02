@@ -372,6 +372,16 @@ def test_uart_debug_lists_its_options(language_schema_dir: Path) -> None:
     assert {"direction", "after", "sequence"} <= set(config_vars)
 
 
+def test_toolchain_lists_its_options(language_schema_dir: Path) -> None:
+    esp32_schema = json.loads((language_schema_dir / "esp32.json").read_text())
+    toolchain = esp32_schema["esp32"]["schemas"]["CONFIG_SCHEMA"]["schema"][
+        "config_vars"
+    ]["toolchain"]
+
+    assert toolchain["type"] == "enum"
+    assert toolchain["values"] == {"platformio": None, "esp-idf": None}
+
+
 def test_automation_with_one_extra_key_keeps_it(language_schema_dir: Path) -> None:
     """A trigger whose only extra key is not trigger_id still lists that key."""
     modbus_schema = json.loads((language_schema_dir / "modbus_client.json").read_text())
