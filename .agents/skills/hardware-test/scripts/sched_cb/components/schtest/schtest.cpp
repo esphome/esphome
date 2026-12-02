@@ -363,7 +363,8 @@ void SchTest::bench_round_() {
         bench_one(
             this,
             [this]() {
-              return [this, a = uint32_t{1}, b = uint32_t{2}, c = uint32_t{3}]() { this->bench_cnt_ += a + b + c; };
+              // pointer-sized captures, so it is boxed on 64-bit host (24-byte slot) as on 32-bit (12-byte slot)
+              return [this, a = uintptr_t{1}, b = uintptr_t{2}, c = uintptr_t{3}]() { this->bench_cnt_ += a + b + c; };
             },
             r);
         break;
@@ -506,7 +507,8 @@ void SchTest::rx_start_(int c) {
       break;
     }
     case 6: {  // o: SCHEDULER_DONT_RUN capture whose destructor reschedules its own key
-      this->set_timeout("own", 5000, []() { g_own_bad++; });
+      // shorter than the 1200 ms verdict, so an original that survives the replace is counted
+      this->set_timeout("own", 600, []() { g_own_bad++; });
       auto sp = std::make_shared<OwnResched>();
       sp->comp = this;
       this->set_timeout("own", SCHEDULER_DONT_RUN, [this, sp = std::move(sp)]() { g_own_bad++; });
@@ -611,7 +613,7 @@ static void task_fn(void *arg) {
 }
 static void task_sleep() {
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  vTaskDelay(50);
+  vTaskDelay(pdMS_TO_TICKS(50));
 #else
   vTaskDelay(1);
 #endif

@@ -47,7 +47,7 @@ after the item is recycled, `std::function` passed as rvalue and lvalue, `uint64
 byte intervals, a mutable interval), each logged with its size, `fits_inline` and the heap and `operator new` calls of
 the set call. Then a cycle bench of `set_timeout` plus execution through direct `App.scheduler.call()` (`bench:`),
 then a soak (`soak_s:`): a re-armed named timeout with a boxed capture, `SCHEDULER_DONT_RUN` with a `shared_ptr`
-capture, and a worker task deferring 2000 boxed callbacks/s. `sum.py run-*.txt` prints one line per capture; its
+capture, and a worker task deferring 2000 boxed callbacks/s (about 1000/s on BK72xx, whose tick is 2 ms). `sum.py run-*.txt` prints one line per capture; its
 `timing` check fails when a case timeout fires early, an interval period is over 50 ms short, or any is over 500 ms
 late.
 Per-run files: `example-esp32.yaml`, `example-esp8266.yaml` and `example-host.yaml`; for RP2040, LibreTiny and
@@ -83,7 +83,8 @@ destructor cancels another timeout and an interval; o, `SCHEDULER_DONT_RUN` whos
 counts `RX case=` verdicts and flags a missing `RXSUM` or `RXDONE`, or a button case with no verdict (`NO VERDICT`). The `RX a` ... `RX o` buttons run one case, for
 builds that deadlock in the loop; they are rejected (logged) while a case runs or when `rx:` is set.
 
-- A capture whose destructor calls the scheduler is unsupported, except case o, which must pass: ESP32 deadlocks on
+- Without #23428 (which moves the capture destruction outside the lock; with it all seven cases should pass), a
+  capture whose destructor calls the scheduler is unsupported, except case o, which must pass: ESP32 deadlocks on
   the other paths; ESP8266 and RP2 (no-op lock) lose all `to_add_` cases and about 87 % of the bulk ones, leaking
   about 300 B per cycle. Cancelling while in `to_add_` pushes into `to_add_` inside the range-for of
   `process_to_add_slow_path_`, then `clear()` drops it;

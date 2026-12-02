@@ -103,7 +103,10 @@ def summary(path: str) -> str:
         out += f" | rearm {rs[1]}/{rs[2]}/{rs[3]} bad={rs[4]}"
         out += f" | dontrun {dr[1]} oldfired={dr[2]} ran={dr[3]} spbad={dr[4]}"
         out += f" | task {tk[1]}/{tk[2]} bad={tk[3]} | casebad={num(end, 'casebad')}"
-        out += f" | free {num(start, 'free')}->{num(end, 'free')} (soak samples {min(free)}..{max(free)})"
+        if max(free):
+            out += f" | free {num(start, 'free')}->{num(end, 'free')} (soak samples {min(free)}..{max(free)})"
+        else:
+            out += " | free n/a (no heap stats on this platform)"
         out += f" live {num(start, 'live')}->{num(end, 'live')}"
     else:
         out += f" | soak lines {len(soak)} (no soak_end)"
@@ -114,7 +117,11 @@ def summary(path: str) -> str:
     rxrun = bool(rxsum or first(lines, "RXSTART"))
     if rxrun or rxcases:
         rxfail = sum(bool(re.search(r"RX case=\S+ .*ok=0", line)) for line in lines)
-        out += f" | {rxsum[-1].partition('RXSUM')[2].strip() if rxsum else 'NO RXSUM'} rxverdicts={rxcases} ok0lines={rxfail}"
+        if rxsum:
+            out += f" | {rxsum[-1].partition('RXSUM')[2].strip()}"
+        elif rxrun:
+            out += " | NO RXSUM"
+        out += f" | rxverdicts={rxcases} ok0lines={rxfail}"
         if rxrun and not first(lines, "RXDONE"):
             out += " NO RXDONE"
     # a button case that hangs the loop before its verdict leaves only its start line
