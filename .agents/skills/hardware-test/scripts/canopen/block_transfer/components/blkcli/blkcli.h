@@ -1,5 +1,6 @@
 #pragma once
-// Test-only raw-frame SDO client (block, segmented, expedited) for the esphome#23502 bench test.
+// Test-only raw-frame SDO client (block and segmented; expedited only for the upload size write) for the esphome#23502
+// bench test.
 #include "esphome/core/component.h"
 #include "esphome/components/canbus/canbus.h"
 

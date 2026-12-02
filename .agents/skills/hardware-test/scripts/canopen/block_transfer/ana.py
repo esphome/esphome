@@ -3,8 +3,9 @@ the server's SRVDL line (byte count, CRC and pattern errors), then the client's 
 SDO server and last STAT lines. A download that timed out after its last data takes the next SRVDL line of its size
 when there is one (its answer was lost), but that pairing is a guess, so later pairs are marked uncertain; a server
 abort means no SRVDL line. Exit 1 on a FAIL step, a download without a matching SRVDL line, a DONE line with fail
-over 0, fewer RES or DONE lines than the plan's steps and repeat count, or a client reboot. The leading SRVDL lines
-stamped before the client's CLIREADY are skipped (run.sh captures both with --ms)."""
+over 0, fewer RES or DONE lines than the plan's steps and repeat count, a client or server reboot, a SRVDL line no
+step took, or a stimulus run that sent or received no frames. The leading SRVDL lines stamped before the client's
+CLIREADY are skipped (run.sh captures both with --ms)."""
 
 import itertools
 import pathlib
@@ -91,6 +92,15 @@ for x in cli:
         f"ooo={kv['ooo']:>4} bad={kv['bad']} abort={kv['abort']} ackwait={kv['ackwait_max']} {extra}"
     )
 print("SRVDL lines:", len(dls), "used:", di, "SRVUL lines:", n_ul)
+if srv and di < len(dls):  # the server finished a download no step accounted for
+    print(f"UNUSED SRVDL lines: {len(dls) - di}")
+    bad += 1
+xfer = itertools.dropwhile(
+    lambda x: stamp(x) < t_ready or ("SRVDL" not in x and "SRVUL" not in x), srv
+)
+if any("SRVREADY" in x for x in xfer):
+    print("server rebooted after its first transfer")
+    bad += 1
 rep = [
     (int(m[1]), int(m[2]))
     for x in cli
@@ -124,4 +134,14 @@ for x in srv:
         print(x)
 if stats := [x for x in srv if "STAT" in x]:
     print(stats[-1])
+stim = [x for x in srv if "STIM pdo_rx=" in x]
+if stim:
+    print(stim[-1])
+if (
+    sd := [m for x in cli if (m := re.search(r"stim_sent=(\d+) stim_fail=(\d+)", x))]
+) and (sd[-1][1] != "0" or sd[-1][2] != "0"):
+    rx = re.search(r"pdo_rx=(\d+)", stim[-1]) if stim else None
+    if sd[-1][1] == "0" or (rx is not None and rx[1] == "0"):
+        print("STIMULUS NOT DELIVERED: client sent none or the server counted none")
+        bad += 1
 sys.exit(1 if bad else 0)

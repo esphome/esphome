@@ -1,4 +1,4 @@
-"""Test-only raw-frame SDO client (block, segmented, expedited) for the esphome#23502 bench test.
+"""Test-only raw-frame SDO client (block and segmented; expedited only for the upload size write) for the esphome#23502 bench test.
 
 It talks CiA 301 frames through canbus send_data / add_frame_callback, as python-canopen would, and runs one
 test plan (`plan`) once per boot after `start_delay`.

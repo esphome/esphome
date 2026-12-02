@@ -41,7 +41,8 @@ python-canopen against the server on C3 A.
 - `components/blksrv`: server objects on node 0x20: 0x3000 download sink domain that checks the byte pattern and a
   CRC16 and logs one `SRVDL` line per transfer, 0x3001 u32 upload size, 0x3100 upload source domain.
   `listen_canopen_id` counts the client's stimulus frames (0x1B0 counter) and 0x30 heartbeats on a second local node.
-- `components/blkcli`: block, segmented and expedited client built on canbus `send_data` and `add_frame_callback`,
+- `components/blkcli`: block and segmented client (expedited only for the 0x3001 size write; no expedited read or
+  write steps) built on canbus `send_data` and `add_frame_callback`,
   one `RES` line per step and `SEQ` lines on losses. Plans: `main` (sizes 1000 to 65536 both ways, then faults: a
   dropped or withheld segment, bad CRC, client abort, no end frame, pauses shorter and longer than the block timeout,
   an ignored upload segment), `main32` (the same with upload blocks of 32, then 33 and 127 must be refused with
@@ -53,7 +54,8 @@ python-canopen against the server on C3 A.
   MCP2515). `run.sh SRV CLI PORT_A PORT_B SECS OUT` builds and uploads (`-` keeps the image; never for a Pico server,
   which is captured from the boot after its upload), captures both boards from a reset and runs `ana.py`, which pairs
   each download with the server's `SRVDL` line (size, CRC, pattern errors) and exits 1 on a failed step, a mismatch
-  or a plan that did not finish. A fault step fails when its fault was never injected.
+  or a plan that did not finish (also a server reboot, an unused `SRVDL` line or a stimulus nobody received). A fault
+  step fails when its fault was never injected.
 - `runtime_stats:` gives the longest loop pass (`main_loop active_max`); a component pair timing the loop by setup
   priority does not work, because components do not loop in setup priority order.
 
