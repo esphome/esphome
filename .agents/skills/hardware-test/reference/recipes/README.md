@@ -9,14 +9,20 @@ One file per component, named after it:
 - [`api.md`](api.md): noise handshake and OTA encryption on the ESP8266, outgoing connection wake timing on deep sleep and after a Wi-Fi drop, user defined action listing and execution with a raw plaintext client, store_yaml recovery over Noise or plaintext, rapid connect/disconnect stress (`connstress.py`)
 - [`ble_midi.md`](ble_midi.md): BLE MIDI client against a fake ESP32 instrument, every packet shape and the send actions
 - [`captive_portal.md`](captive_portal.md): fallback AP and /wifisave hammer
+- [`change_triggers.md`](change_triggers.md): fan, light and cover change triggers in one config against raw callback counts, scripted steps, restore boot and a seeded soak
+- [`cover_triggers.md`](cover_triggers.md): cover state triggers in order over the API, restore boot, re-entry and publish cost
+- [`current_based.md`](current_based.md): current_based cover with simulated relays, position and current, learned durations, malfunction and flash write checks
 - [`cse7766.md`](cse7766.md): Sonoff S31 and Athom plug parser checks over the API
 - [`espnow.md`](espnow.md): ESP8266 broadcast receive, packet_interface compression over UDP and ESP-NOW
+- [`filesystem.md`](filesystem.md): filesystem base class with a removable RAM disk and a heap-free fake filesystem, media change, remount and shutdown checks
+- [`fan_triggers.md`](fan_triggers.md): fan change triggers with nested calls over the API, restore boot and publish cost
 - [`hdmi_cec.md`](hdmi_cec.md): two-board wire
 - [`http_request.md`](http_request.md): update manifest URL changed at run time, every setter shape, a swap under a running check, non-blocking request actions with loop gap, queue, cancel and reboot checks, OTA request cases with basic auth and MD5 sources, LibreTiny http_request, update and OTA on the RTL8720C
 - [`ld2420.md`](ld2420.md): hub setup and sensor states with a simulated module on a UART0 loopback (energy and simple mode)
 - [`ld2450.md`](ld2450.md): polygon zones, zone number round trip through the radar's readback, ESP8266 loopback harness without a radar, presence hold and link loss on a frame stream, BT MAC readback
 - [`ld2412.md`](ld2412.md): output pin level through the basic configuration command, held back writes
 - [`libretiny.md`](libretiny.md): rtc preference emulation, BK72xx and RTL8720C crash report on the next boot with a ROM dump matcher, BK7238 BLE bond store safety with a full flash backup and per partition diff, BK7238 OTA versus the board layout and bootloader, pulse counting, RTL8710B edge interrupts and millis timing
+- [`logger_on_message.md`](logger_on_message.md): logger on_message triggers with stack tags and delays, per-line dispatch cost in cycles
 - [`modem.md`](modem.md): PPPoS modem component boot check with no modem attached, loop blocking and disable timing, SIM7080G behaviour with no SIM and with no data plan through a raw UART passthrough, SIM7670G CMUX recovery and the retest flow for the modem fixes
 - [`nrf52.md`](nrf52.md): dongle board support, zephyr_ble_server connection slot under reordered callbacks, SMP over UDP OTA over Thread with reset faults, MCUboot swap limit and stuck slot recovery, TCP stack probe, sdk-nrf 3.4.1 build and USB notes, ItsyBitsy serial DFU and Thread MTD child table, Zigbee endpoints without a coordinator, Zigbee end devices (nRF and ESP32) against an ESP32-H2 console coordinator
 - [`modem.md`](modem.md): PPPoS modem component boot check with no modem attached, loop blocking and disable timing, SIM7080G behaviour with no SIM and with no data plan through a raw UART passthrough
@@ -53,9 +59,10 @@ One file per component, named after it:
 - [`homeassistant.md`](homeassistant.md): light platform mirrored from a local Home Assistant, held reports versus later calls, wizard-linked entities on every platform, homeassistant switch on a script with a host build
 - [`usb_audio.md`](usb_audio.md): USB audio speaker and microphone, the usb_host FIFO split, and Music Assistant playback through sendspin
 - [`dfrobot_sen0395.md`](dfrobot_sen0395.md): SEN0395 mmWave command flow, module quirks and overlong lines through its error reply
-- [`speaker.md`](speaker.md): media player pipeline tasks on the Connect AUX-2 with the `speaker` platform player, FLAC stream changes and announcements without a DAC, FLAC decode benchmark on the device with embedded clips
+- [`speaker.md`](speaker.md): media player pipeline tasks on the Connect AUX-2 with the `speaker` platform player, FLAC stream changes and announcements without a DAC, FLAC decode benchmark on the device with embedded clips, speaker IDLE stack timeline with an I2S loopback, rtttl sharing a speaker with speaker_source
 - [`web_server.md`](web_server.md): state SSE stress and the HTTPD task stack on web_server_idf, entity icon and device class readback, per-session `/events` listing, `/events` head, stall, Wi-Fi drop and churn checks
-- [`uart_sim.md`](uart_sim.md): UART sensors simulated on a classic ESP32 with loopback and cross-wired UARTs, a Duco ventilation box model on a second UART, RP2 UART pin choice with an in-chip loopback, LengthFrameReader injection for ld2410 and tuya, a PMS5003T fed from the host over the logger port and UART RX under power management, sds011 and mhz19 on virtual_uart buses with no UART at all
+- [`uart_lp.md`](uart_lp.md): LP UART and HP UART internal loopback on the ESP32-C6, P4 and S31 without wires, LP clock and divider limits
+- [`uart_sim.md`](uart_sim.md): UART sensors simulated on a classic ESP32 with loopback and cross-wired UARTs, a Duco ventilation box model on a second UART, RP2 UART pin choice with an in-chip loopback, LengthFrameReader injection for ld2410 and tuya, a PMS5003T fed from the host over the logger port and UART RX under power management, sds011 and mhz19 on virtual_uart buses with no UART at all, Duco node types and per-node mode, time remaining and flow level on virtual_uart, a LengthFrameReader FrameFormat A/B over six components on virtual_uart
 - [`web_server.md`](web_server.md): state SSE stress and the HTTPD task stack on web_server_idf, entity icon and device class readback, per-session `/events` listing, `/events` head, stall, Wi-Fi drop and churn checks, byte-level JSON output A/B, `/events` close pattern churn with observers, REST and the HTTPS 501 check
 - [`uart_sim.md`](uart_sim.md): UART sensors simulated on a classic ESP32 with loopback and cross-wired UARTs, a Duco ventilation box model on a second UART, RP2 UART pin choice with an in-chip loopback, LengthFrameReader injection for ld2410 and tuya, a PMS5003T fed from the host over the logger port and UART RX under power management
 - [`uart_parity.md`](uart_parity.md): 8N1 against 8E1 on the wire with a raw termios reader and an 8E1 receiver model, shelly_dimmer frames
@@ -90,7 +97,7 @@ One file per component, named after it:
 - [`crash_report.md`](crash_report.md): crash buttons, fetching the previous boot's crash report over the API, per-chip abort facts
 - [`https_idf.md`](https_idf.md): web_server_idf HTTPS test component, listener switch, stalled TLS clients, bad key
 - [`mdns.md`](mdns.md): legacy unicast mDNS dump, hammer and latency straight to the device
-- [`sim_buses.md`](sim_buses.md): PCF8574/HD44780, MAX7219, SPI spy, packet_interface and SN74HC165 simulators, status LED probe, fake Home Assistant, cg.static_buffer probes, a TRF7962A NFC reader chip behind a fake SPI bus
+- [`sim_buses.md`](sim_buses.md): PCF8574/HD44780, MAX7219, SPI spy, packet_interface and SN74HC165 simulators, status LED probe, fake Home Assistant, cg.static_buffer probes, a TRF7962A NFC reader chip behind a fake SPI bus, a recorder with fake register chips for 20 SPI drivers, an SX1231 fake chip with an SPI record A/B
 - [`sigma_delta.md`](sigma_delta.md): pulse density of the sigma_delta speaker pin read inside the ESP32-P4, rtttl note onset and release
 - [`microphone_http_stream.md`](microphone_http_stream.md): raw PCM over HTTP with a counter fake mic or a USB mic, multi-reader client
 - [`i2s_audio.md`](i2s_audio.md): I2S microphone fed by an I2S TX channel on the same S3 through three jumpers
@@ -106,7 +113,7 @@ One file per component, named after it:
 - [`heap_alloc.md`](heap_alloc.md): operator new counting, and a ring of allocation callers decoded with addr2line to tell the first run after boot from repeats
 - [`wled.md`](wled.md): WLED realtime sender on a board's own access point
 - [`combination.md`](combination.md): combination sensor NaN behaviour from the last source
-- [`improv.md`](improv.md): Improv serial with stray bytes, scan, bad and good passwords from a client that reads frames out of the log stream, Improv over BLE, per board notes, logger console echo per transport, USB Serial/JTAG RX ring heap check with a console write stress
+- [`improv.md`](improv.md): Improv serial with stray bytes, scan, bad and good passwords from a client that reads frames out of the log stream, Improv over BLE, per board notes, logger console echo per transport, USB Serial/JTAG RX ring heap check with a console write stress, esp-web-tools dialog in a real browser against a board
 - [`arduino_pico.md`](arduino_pico.md): arduino-pico framework bump A/B: W5100S Ethernet soak, Pico W fallback AP client count, Pico W bluetooth_proxy GATT hold, web_server SSE stalls, `/events` churn crashes and never completed connects, W5100S OTA without `interrupt_pin`
 - [`improv.md`](improv.md): Improv serial with stray bytes, scan, bad and good passwords from a client that reads frames out of the log stream, Improv over BLE, per board notes, logger console echo per transport
 - [`arduino_pico.md`](arduino_pico.md): arduino-pico framework bump A/B: W5100S Ethernet soak, Pico W fallback AP client count, Pico W bluetooth_proxy GATT hold, web_server SSE stalls, `/events` churn crashes and never completed connects, W5100S OTA without `interrupt_pin`, USB NCM Ethernet boot hang, safe mode and host alt 0 analysis with a proposed fix
@@ -128,3 +135,7 @@ One file per component, named after it:
 - [`tca9548a.md`](tca9548a.md): real PCA9548A with a BMI270 behind it, Wire transaction trace, soft watchdog during the config upload
 - [`esp32_ble_server.md`](esp32_ble_server.md): YAML server, Improv over BLE and runtime service create, stop, start and remove checked directly and through a proxy, a service created inside `on_write`
 - [`esp32_hosted.md`](esp32_hosted.md): Wi-Fi throughput A/B on the ESP32-P4-WIFI6 with a socket bench component, C6 co-processor firmware update from the P4
+- [`ds1307.md`](ds1307.md): DS1307, PCF8563, PCF85063 and BM8563 register-file RTCs on a fake I2C bus: write and read-back, weekday, 12-hour mode, halt flags and stale registers
+- [`sht3xd.md`](sht3xd.md): two SHT3x on a fake I2C bus: soft reset busy window, heater, disconnects and a seeded soak; real chip timing after a reset
+- [`pcm1863.md`](pcm1863.md): PCM1863 audio ADC on a fake I2C bus, setup writes, select and mic gain with NACK and reboot scenarios
+- [`sy6970.md`](sy6970.md): SY6970 and BQ25896 chargers on a fake I2C bus, status and ADC decode through a scripted timeline
