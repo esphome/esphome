@@ -31,7 +31,19 @@ def text(f: str) -> str:
 
 
 def header(f: str, t: str) -> None:
-    print("==", f, "boots", t.count("BOOT "), "exc", len(CRASH.findall(t)))
+    stopped = len(
+        re.findall(r"WIN \w+ phase=\w+ level=\d+ halves=0 |arm_fail=[1-9]", t)
+    )
+    print(
+        "==",
+        f,
+        "boots",
+        t.count("BOOT "),
+        "exc",
+        len(CRASH.findall(t)),
+        "generator stopped windows",
+        stopped,
+    )
 
 
 def new_phase() -> dict:
@@ -344,12 +356,17 @@ def mode_j60(f: str) -> None:
         r"ERR j60 phase=(j60l(\d+)e\d) level=\d+ rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+)",
         t,
     )
+    # a window with no gate rise logs zero min/max/mean: count it apart, never as a measured window
+    unmeasured = sum(x[2] == "0" for x in rows)
+    rows = [x for x in rows if x[2] != "0"]
+    if unmeasured:
+        print(f, "windows with no gate rise", unmeasured)
     if not rows:
         empty.append(f)
     for lv in ("75", "50"):
         r = [x for x in rows if x[1] == lv]
         if not r:
-            print(f, lv, "%", "no windows")
+            print(f, lv, "%", "no measured windows")
             continue
         means = [float(x[6]) for x in r]
         print(

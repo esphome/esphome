@@ -46,10 +46,12 @@ rep = [
   if (d < 2)
     d = 2;
   uint64_t c = 0;
-  gptimer_get_raw_count(gtimer, &c);
   gptimer_alarm_config_t a = {};
+  if (gptimer_get_raw_count(gtimer, &c) != ESP_OK)
+    arm_fail = arm_fail + 1;
   a.alarm_count = c + d;
-  gptimer_set_alarm_action(gtimer, &a);""",
+  if (gptimer_set_alarm_action(gtimer, &a) != ESP_OK)
+    arm_fail = arm_fail + 1;""",
     ),
     ("(GPI >> GATE_IN) & 1", "gpio_ll_get_level(&GPIO, (gpio_num_t) GATE_IN)"),
     ("GPOS = 1 << ZC_PIN;", "gpio_ll_set_level(&GPIO, (gpio_num_t) ZC_PIN, 1);"),

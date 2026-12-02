@@ -80,6 +80,7 @@ static volatile uint16_t drop_req = 0;
 static volatile bool check_halves = false;  // count missed/doubled half cycles
 static volatile int32_t exp_rise = -1, exp_fall = -1;
 static int gen_timer = 0;
+static volatile uint32_t arm_fail = 0;      // ESP32-C3: gptimer re-arms that returned an error
 static volatile uint32_t zc_delay_us = 0;   // GPIO interrupts masked this long from each crossing
 static volatile uint8_t rand_late_pct = 0;  // this share of crossings masked for a random 800..1500 us
 static uint32_t cur_delay = 0;
@@ -107,6 +108,16 @@ static volatile uint32_t last_rise = 0, rise_ref = 0;
 static volatile bool relock_wait = false;
 static volatile uint32_t t_restore = 0, relock_us = 0, halves_since_restore = 0, relock_halves = 0;
 static volatile uint32_t drop_n = 0;
+#ifdef ACDM_DUAL
+// dimmer B: rises in the open half cycle and early ones for the next, closed at each crossing like A's
+struct StatsB {
+  uint32_t rises, falls, with, dbl, past, n;
+  int32_t mn, mx;
+  int64_t sum;
+};
+static StatsB sb;
+static volatile uint32_t b_this_half = 0, b_pending = 0;
+#endif
 
 // callers hold interrupts off
 static void clear_stats() {
@@ -237,6 +248,14 @@ static void IRAM_ATTR on_cross(uint32_t now) {
   if ((GPI >> GATE_IN) & 1)
     st.high_at_zc++;
   st.halves++;
+#ifdef ACDM_DUAL
+  if (b_this_half > 0)
+    sb.with++;
+  if (b_this_half > 1)
+    sb.dbl++;
+  b_this_half = b_pending;
+  b_pending = 0;
+#endif
   rises_this_half = pending_next;
   pending_next = 0;
   ref_us = now - j_cur;
@@ -507,9 +526,12 @@ static void log_report(const char *tag, const Stats &s) {
   };
   ESP_LOGI("acdm",
            "WIN %s phase=%s level=%.0f halves=%u rises=%u falls=%u missed=%u dbl=%u hi_at_zc=%u gen_late=%u "
-           "exp_rise=%d exp_fall=%d after_zc=%u after_max=%u late_inj=%u gnoise=%u",
+           "exp_rise=%d exp_fall=%d after_zc=%u after_max=%u late_inj=%u gnoise=%u arm_fail=%u",
            tag, phase_name, cur_level * 100, s.halves, s.rises, s.falls, s.missed, s.dbl, s.high_at_zc, s.gen_late,
-           (int) exp_rise, (int) exp_fall, s.after_zc, s.after_max, s.late_inj, (unsigned) gnoise_n);
+           (int) exp_rise, (int) exp_fall, s.after_zc, s.after_max, s.late_inj, (unsigned) gnoise_n,
+           (unsigned) arm_fail);
+  if (s.halves == 0)
+    ESP_LOGE("acdm", "WIN %s: no crossing in the window, the generator stopped", tag);
   ESP_LOGI("acdm",
            "ERR %s phase=%s level=%.0f rise n=%u off=%u min=%d max=%d mean=%.1f sd=%.1f | fall n=%u off=%u min=%d "
            "max=%d mean=%.1f sd=%.1f | width min=%u max=%u past=%u pastmax=%u heap=%u",
@@ -534,13 +556,7 @@ static void set_raw(uint16_t v) {
 #ifdef ACDM_DUAL
 // second dimmer on the same zero-cross input (ESP32-C3 only), gate on GPIO10 with input enabled
 static constexpr uint8_t GATE_B = 10;
-struct StatsB {
-  uint32_t rises, falls, with, dbl, past, n;
-  int32_t mn, mx;
-  int64_t sum;
-};
-static StatsB sb;
-static volatile uint32_t b_ref = 0, b_rise_ref = 0;
+static volatile uint32_t b_rise_ref = 0;
 static volatile int32_t exp_rise_b = -1;
 static esphome::output::FloatOutput *dim_b = nullptr;
 // callers hold interrupts off
@@ -565,11 +581,12 @@ static void IRAM_ATTR gate_b_isr(void *) {
     }
     sb.rises++;
     uint32_t ref = ref_us;
-    if (ref != b_ref) {
-      b_ref = ref;
-      sb.with++;
+    if (exp_rise_b >= 0 && exp_rise_b < (int32_t) period_us / 2 && (int32_t) (now - ref) > (int32_t) period_us - 400) {
+      // due just after a crossing the detector has not delivered yet (a late jittered edge), as in gate_isr()
+      ref += period_us;
+      b_pending = b_pending + 1;
     } else {
-      sb.dbl++;
+      b_this_half = b_this_half + 1;
     }
     b_rise_ref = ref;
     if (exp_rise_b >= 0) {
@@ -613,7 +630,7 @@ static void set_expected_b(float level, int method) {
   exp_fall = f;
   check_halves = c;
 }
-// B and A windows end at the same instant, so B's half cycle count matches its rises
+// B and A windows end at the same instant and B's with/dbl close at each crossing, so missed = halves - with
 static void report_dual() {
   noInterrupts();
   StatsB s = sb;

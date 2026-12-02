@@ -50,7 +50,8 @@ Files in `scripts/ac_dimmer/v2/`. Say in every report that the mains zero cross 
   a gap, hold; 1 = low levels 4/2/1/0.5 % with `min_power: 0`; 2 = early detector pulses for 4 min with the period
   logged; 3 = long jitter (60 Hz alternating, 50 Hz random, 50 Hz alternating); 4 = acquisition: boot and 12 restarts
   with a wrong first interval W (first three edges at -2W, -W, 0), `ACQ` lines every 100 ms, plus MQTT load
-  (`mqtt.yaml`, a broker of your own); 6 = three detector pulses 550 us early then clean, 10 events; 7 = +-250 us
+  (`mqtt.yaml`, a broker of your own; its `MQTTLOAD ok= fail=` line every 10 s must show fail=0 and ok rising
+  by about 100, else the run had no load); 6 = three detector pulses 550 us early then clean, 10 events; 7 = +-250 us
   alternating jitter from the first edge at 2 %, 8 restarts at 50 Hz and 4 at 60 Hz (use `run.sh ... 6` for 6 hardware
   resets first); 8 = gate noise (the gate interrupt writes a 2 us zero cross pulse right after each gate-on) with late
   interrupts (ESP8266 only; the C3 skips them) and dropped crossings at 2 %; 9 = program 8 at 4 %. Programs 10 to 14
@@ -102,7 +103,8 @@ Findings worth reusing:
   `ana.py rl` totals a capture. Capture 350 s.
 - 14 (C3, `dual.yaml`, `-DACDM_DUAL`): two ac_dimmer outputs on one zero cross pin (`allow_other_uses`), A on GPIO7
   at 50 %, B on GPIO10 (`ACDM_B_LEVEL`, `ACDM_B_MINPM`, `b_min_power`) with its own interrupt; gate noise from both
-  gates, jitter, restarts, 60 Hz. `BWIN` lines are B's stats; `ana.py win` prints them under each window. The first
+  gates, jitter, restarts, 60 Hz. `BWIN` lines are B's stats (missed and dbl: half cycles with no or more than one B
+  rise); `ana.py win` prints them under each window. The first
   `dualhold` window (60 to 50 Hz with a gap) shows about 27 missed half cycles on every build; ignore it. B at 4 % does
   not separate builds (gate 1.28 ms before the crossing); use 1 %.
 - Firmware identity across heads: compare `objdump -d -r` of the ac_dimmer objects (`.pioenvs/<n>/obj/src/esphome/
