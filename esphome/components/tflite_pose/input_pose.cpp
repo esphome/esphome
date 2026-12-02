@@ -24,15 +24,10 @@ bool PoseDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     ESP_LOGE(TAG, "The keypoint tensor has no keypoints");
     return false;
   }
-  if (this->count_ != keypoints) {
-    this->keypoints_ = RAMAllocator<Keypoint>().make_unique_array_for_overwrite(keypoints);
-    if (!this->keypoints_) {
-      // The old buffer is gone, so a later tensor of the old size has to allocate again.
-      this->count_ = 0;
-      ESP_LOGE(TAG, "Could not allocate the %zu keypoints", keypoints);
-      return false;
-    }
-    this->count_ = keypoints;
+  this->count_ = 0;
+  if (keypoints > this->capacity_) {
+    ESP_LOGE(TAG, "The tensor has %zu keypoints, the buffer holds %zu", keypoints, this->capacity_);
+    return false;
   }
   for (size_t index = 0; index < keypoints; index++) {
     float y;
@@ -46,6 +41,7 @@ bool PoseDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     }
     this->keypoints_[index] = Keypoint{y, x, score};
   }
+  this->count_ = keypoints;
   return true;
 }
 

@@ -8,7 +8,6 @@
 #include <cstdint>
 
 #include "esphome/components/tflite_output_processor/output_processor.h"
-#include "esphome/core/helpers.h"
 
 namespace esphome::tflite_pose {
 
@@ -22,13 +21,17 @@ struct Keypoint {
 /// @brief Decodes a [1, 1, K, 3] keypoint tensor of (y, x, score) triplets.
 class PoseDecoder final : public tflite_output_processor::OutputDecoder {
  public:
+  /// @param keypoints  Storage for @p capacity keypoints, from code generation.
+  PoseDecoder(Keypoint *keypoints, size_t capacity) : keypoints_(keypoints), capacity_(capacity) {}
+
   bool decode(TfLiteTensor *const *outputs, size_t count) override;
 
-  const Keypoint *keypoints() const { return this->keypoints_.get(); }
+  const Keypoint *keypoints() const { return this->keypoints_; }
   size_t keypoint_count() const { return this->count_; }
 
  protected:
-  RAMUniquePtr<Keypoint[]> keypoints_;
+  Keypoint *keypoints_;
+  size_t capacity_;
   size_t count_{0};
 };
 

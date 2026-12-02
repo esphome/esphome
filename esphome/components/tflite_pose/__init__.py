@@ -32,6 +32,7 @@ FINAL_VALIDATE_SCHEMA = final_validate
 
 tflite_pose_ns = cg.esphome_ns.namespace("tflite_pose")
 PoseDecoder = tflite_pose_ns.class_("PoseDecoder")
+Keypoint = tflite_pose_ns.struct("Keypoint")
 
 
 # The image schema also carries the classification options. This decoder does
@@ -50,8 +51,8 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def validate_model_io(model_path: Path) -> None:
-    """Reject a model whose keypoints the decoder cannot read."""
+def validate_model_io(model_path: Path) -> int:
+    """Reject a model whose keypoints the decoder cannot read; return the keypoint count."""
     try:
         model_io = read_model_io(model_path)
     except ValueError as err:
@@ -74,13 +75,16 @@ def validate_model_io(model_path: Path) -> None:
             f"Model '{name}' declares the keypoint tensor {list(shape)}; the "
             f"decoder needs [1, 1, K, 3]"
         )
+    return shape[2]
 
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
     """Create the frame pipeline and the keypoint decoder for one model."""
-    validate_model_io(model_path)
+    keypoints = validate_model_io(model_path)
     cg.add(var.set_input_pipeline(build_pipeline(config, model_path)))
-    decoder = cg.new_Pvariable(config[CONF_DECODER_ID])
+    # Sized now, so decoding never allocates.
+    storage = cg.static_buffer(config[CONF_DECODER_ID], Keypoint, keypoints)
+    decoder = cg.new_Pvariable(config[CONF_DECODER_ID], storage, keypoints)
     cg.add(var.set_output_decoder(decoder))
 
 
