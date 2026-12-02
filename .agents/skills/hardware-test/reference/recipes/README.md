@@ -47,7 +47,7 @@ One file per component, named after it:
 - [`speaker.md`](speaker.md): media player pipeline tasks on the Connect AUX-2 with the `speaker` platform player, FLAC stream changes and announcements without a DAC, FLAC decode benchmark on the device with embedded clips, speaker IDLE stack timeline with an I2S loopback, rtttl sharing a speaker with speaker_source
 - [`web_server.md`](web_server.md): state SSE stress and the HTTPD task stack on web_server_idf, entity icon and device class readback, per-session `/events` listing, `/events` head, stall, Wi-Fi drop and churn checks, byte-level JSON output A/B, `/events` close pattern churn with observers, REST and the HTTPS 501 check
 - [`uart_lp.md`](uart_lp.md): LP UART and HP UART internal loopback on the ESP32-C6, P4 and S31 without wires, LP clock and divider limits
-- [`uart_sim.md`](uart_sim.md): UART sensors simulated on a classic ESP32 with loopback and cross-wired UARTs, a Duco ventilation box model on a second UART, RP2 UART pin choice with an in-chip loopback, LengthFrameReader injection for ld2410 and tuya, a PMS5003T fed from the host over the logger port and UART RX under power management, sds011 and mhz19 on virtual_uart buses with no UART at all, Duco node types and per-node mode, time remaining and flow level on virtual_uart, a LengthFrameReader FrameFormat A/B over six components on virtual_uart, LD2451 radar and SMT100 soil sensor simulators on virtual_uart
+- [`uart_sim.md`](uart_sim.md): UART sensors simulated on a classic ESP32 with loopback and cross-wired UARTs, a Duco ventilation box model on a second UART, RP2 UART pin choice with an in-chip loopback, LengthFrameReader injection for ld2410 and tuya, a PMS5003T fed from the host over the logger port and UART RX under power management, sds011 and mhz19 on virtual_uart buses with no UART at all, Duco node types and per-node mode, time remaining and flow level on virtual_uart, a LengthFrameReader FrameFormat A/B over six components on virtual_uart, LD2451 radar and SMT100 soil sensor simulators on virtual_uart, a DSMR / P1 meter fed from the host over the USB bridge
 - [`uart_parity.md`](uart_parity.md): 8N1 against 8E1 on the wire with a raw termios reader and an 8E1 receiver model, shelly_dimmer frames
 - [`uart_tx_break.md`](uart_tx_break.md): TX break levels on ESP32-S3 and ESP8266 pads, LibreTiny break bench with a loopback wire, RTL8720C pin mux ownership
 - [`gpio_expander.md`](gpio_expander.md): interrupt driven expander inputs, loop idle checks, testing a device out of reach
@@ -82,6 +82,7 @@ One file per component, named after it:
 - [`mdns.md`](mdns.md): legacy unicast mDNS dump, hammer and latency straight to the device
 - [`sim_buses.md`](sim_buses.md): PCF8574/HD44780, MAX7219, SPI spy, packet_interface and SN74HC165 simulators, status LED probe, fake Home Assistant, cg.static_buffer probes, a TRF7962A NFC reader chip behind a fake SPI bus, an ATM90E32 energy meter fake with register access counts, an SX1231 fake chip with an SPI record A/B, a recorder with fake register chips for 20 SPI drivers, SX127x long packet receive with a FIFO level model
 - [`sigma_delta.md`](sigma_delta.md): pulse density of the sigma_delta speaker pin read inside the ESP32-P4, rtttl note onset and release
+- [`mipi_csi.md`](mipi_csi.md): ESP32-P4 MIPI-CSI camera detection, per-resolution builds, flip, soak, flash writes and OTA while the camera runs
 - [`microphone_http_stream.md`](microphone_http_stream.md): raw PCM over HTTP with a counter fake mic or a USB mic, multi-reader client
 - [`i2s_audio.md`](i2s_audio.md): I2S microphone fed by an I2S TX channel on the same S3 through three jumpers
 - [`voice_assistant.md`](voice_assistant.md): late TTS start on the Voice PE with a slow announcement URL
@@ -100,6 +101,7 @@ One file per component, named after it:
 - [`arduino_pico.md`](arduino_pico.md): arduino-pico framework bump A/B: W5100S Ethernet soak, Pico W fallback AP client count, Pico W bluetooth_proxy GATT hold, web_server SSE stalls, `/events` churn crashes and never completed connects, W5100S OTA without `interrupt_pin`, USB NCM Ethernet boot hang, safe mode and host alt 0 analysis with a proposed fix
 - [`bluedroid_gattc_queue.md`](bluedroid_gattc_queue.md): queued MTU request and execute write recursion that overflows BTU_TASK, ble_client central against an ESP32-S3 peer
 - [`tcp_link.md`](tcp_link.md): tcp packet_interface link, host to host pair on one computer, raw framing peer, entity_transport both ways
+- [`tcp_uart.md`](tcp_uart.md): several clients sharing one serial device in turns, a simulated request/reply device, cross-talk, pool, allow list, idle timeout, churn and close with unread bytes
 - [`serial_proxy.md`](serial_proxy.md): simulated serial device on a cross-wired UART, byte-exact client with read pauses, ASH tap ACK timing
 - [`network_dns.md`](network_dns.md): network.priority Ethernet plus Wi-Fi losing lwIP DNS servers (#19805)
 - [`tuya.md`](tuya.md): Tuya MCU simulator on a cross-wired second UART (handshake, every datapoint type, command frames logged), hub vs entity order, dump A/B
@@ -114,6 +116,7 @@ One file per component, named after it:
 - [`vl6180x.md`](vl6180x.md): VL6180X probe, config variants, XSHUT reset and injected range, overflow and read failures
 - [`bmi270.md`](bmi270.md): real BMI270 breakout, setup mallocs and timing, register dumps, axis map and calibration
 - [`tca9548a.md`](tca9548a.md): real PCA9548A with a BMI270 behind it, Wire transaction trace, soft watchdog during the config upload
+- [`esp32_camera.md`](esp32_camera.md): ESP32-S3-ETH with an OV5640: camera power, SCCB readdress, control steps and stream timing over the API
 - [`esp32_ble_server.md`](esp32_ble_server.md): YAML server, Improv over BLE and runtime service create, stop, start and remove checked directly and through a proxy, a service created inside `on_write`
 - [`esp32_hosted.md`](esp32_hosted.md): Wi-Fi throughput A/B on the ESP32-P4-WIFI6 with a socket bench component, C6 co-processor firmware update from the P4
 - [`ds1307.md`](ds1307.md): DS1307, PCF8563, PCF85063 and BM8563 register-file RTCs on a fake I2C bus: write and read-back, weekday, 12-hour mode, halt flags and stale registers
