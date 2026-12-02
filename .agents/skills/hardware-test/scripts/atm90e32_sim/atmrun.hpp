@@ -7,6 +7,7 @@
 #include "atmsim.hpp"
 #include "esphome/components/atm90e32/atm90e32.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 
 // Counts malloc calls while atmrun::counting is set (link with -Wl,--wrap=malloc)
 namespace atmrun {
@@ -15,7 +16,6 @@ namespace atmrun {
 volatile bool counting{false};
 volatile uint32_t mallocs{0};
 inline uint32_t malloc_count() { return mallocs; }
-inline void count_malloc() { mallocs = mallocs + 1; }
 #else
 std::atomic<bool> counting{false};
 std::atomic<uint32_t> mallocs{0};
@@ -24,11 +24,20 @@ inline void count_malloc() { mallocs.fetch_add(1, std::memory_order_relaxed); }
 #endif
 }  // namespace atmrun
 extern "C" void *__real_malloc(size_t size);
+#ifdef USE_ESP8266
+// In flash this wrapper crash-loops with IllegalInst; it and the counter update stay in IRAM.
+extern "C" void *IRAM_ATTR __wrap_malloc(size_t size) {
+  if (atmrun::counting)
+    atmrun::mallocs = atmrun::mallocs + 1;
+  return __real_malloc(size);
+}
+#else
 extern "C" void *__wrap_malloc(size_t size) {
   if (atmrun::counting)
     atmrun::count_malloc();
   return __real_malloc(size);
 }
+#endif
 
 namespace atmrun {
 using namespace esphome;
