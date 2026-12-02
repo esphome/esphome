@@ -91,6 +91,8 @@ async def main():
             preset_mode="eco",
         )
         await cmd("forward osc off", direction=FanDirection.FORWARD, oscillating=False)
+        # the combined call above drops the preset, so set it alone
+        await cmd("preset eco alone", preset_mode="eco")
         await cmd("speed 2 while preset", speed_level=2)
         await cmd("preset boost on", preset_mode="boost")
     await S(3)
