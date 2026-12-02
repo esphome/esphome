@@ -15,6 +15,7 @@ static constexpr uint32_t PREF_HASH = fnv1a_hash("packet_interface.xxtea");
 // Different for each mode, so devices set up differently drop each other's packets
 static constexpr uint8_t CHECK_BYTES[3] PROGMEM = {0x58, 0x54, 0x45};
 static constexpr uint8_t ROLLING_CHECK_BYTES[3] PROGMEM = {0x58, 0x54, 0x52};
+static_assert(sizeof(CHECK_BYTES) == sizeof(ROLLING_CHECK_BYTES), "the receive check reads either table");
 // XXTEA needs at least two words
 static constexpr size_t MIN_LENGTH = 8;
 static constexpr size_t MAX_PADDING = 4;
