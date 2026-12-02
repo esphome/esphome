@@ -112,6 +112,9 @@ class SX126xRadio {
 
   // Requires can_configure(). Resets the chip and applies the requested profile.
   RadioEffects configure(const RadioProfile &requested, std::span<char, 16> version);
+  // Requires can_change_mode(). Moves to another frequency in the band the image was calibrated for, without a reset,
+  // then receives or sleeps as the applied profile says.
+  RadioEffects retune(uint32_t frequency);
   // Requires can_change_mode(). Cold sleep and failed commands need configuration afterwards.
   RadioEffects change_mode(ModeCommand command, uint8_t arg);
   // Result SX126X_ERROR_NONE starts a send that finishes exactly once, through poll_transmit() or
@@ -137,6 +140,8 @@ class SX126xRadio {
   static RadioEffects comm_report(bool ok);
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
   bool restore_();
+  // A received packet that passed its CRC is in the FIFO
+  bool packet_waiting_();
   RadioEffects finish_transmit_(SX126xError result);
   RadioEffects receive_(bool holding, uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet);
   SX126xCommands commands_;
