@@ -19,6 +19,7 @@ hi = sys.argv[3] if len(sys.argv) > 3 else "99:99:99"
 cur: dict = {}
 keys: dict = {}  # IVLOG address bytes -> slot, bound at the first IVLOG connect after a Connecting line
 last = None
+stamped = 0
 
 
 def flush(c: dict, why: str) -> None:
@@ -38,6 +39,7 @@ for line in (
     t = ts(line)
     if t is None:
         continue
+    stamped += 1
     if m := re.search(r"\]: \[(\d)\] 0x\w+ Connecting", line):
         if m[1] in cur:
             flush(cur.pop(m[1]), "next")
@@ -74,6 +76,8 @@ for line in (
         c.setdefault("rs", []).append("remote-closed-in-discovery")
     elif "Link not established" in line:
         c.setdefault("notes", []).append("LISTED")
+    elif "MEDIUM attempt did not finish" in line:
+        c.setdefault("notes", []).append("UNLISTED")
     elif m := re.search(r"Connection open failed, status=(\d+)", line):
         c.setdefault("notes", []).append(f"open_failed={m[1]}")
     elif "Rejected" in line:
@@ -84,3 +88,7 @@ for line in (
         c["td"] = t
 for c in cur.values():
     flush(c, "eof")
+if not stamped:
+    sys.exit(
+        "no lines with millisecond time stamps in range (capture with serial_capture.py --ms)"
+    )

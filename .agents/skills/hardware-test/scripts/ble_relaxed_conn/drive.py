@@ -23,7 +23,7 @@ from aioesphomeapi import LogLevel  # noqa: E402
 from apiconn import connect, log_text  # noqa: E402
 import serial  # noqa: E402
 
-OPEN = re.compile(r"Connection open(?! error)")
+OPEN = re.compile(r"Connection open(?! error| failed)")
 BUDGET = float(os.environ.get("BUDGET", "60"))
 # device log lines kept with each attempt
 MARK_KEYS = (
@@ -171,6 +171,9 @@ class Drv:
             st["cancel"] = await task
         except Exception as e:  # noqa: BLE001
             res["exc"] = f"{type(e).__name__}: {e}"
+        # a connected response means discovery finished before the close landed
+        if res.get("closed_early") and st["first"] is not None and st["first"][0]:
+            res["closed_early"] = False
         if st["first"] is not None:
             c, mtu, err, t1 = st["first"]
             res.update(connected=c, err=err, t_conn=round(t1 - t0, 3))
@@ -316,7 +319,8 @@ async def main() -> None:
             third = bench[i % 3]
             held = [b for b in bench if b != third]
             if third in d.peers and d.peers[third][0] in d.conns:
-                await d.disconnect(third)
+                if err := await d.disconnect(third):
+                    d.rec(step=step, i=i, disc_failed=third, disc_exc=err)
                 await asyncio.sleep(3)
             for h in held:
                 a = d.peers.get(h, (0,))[0]
@@ -340,8 +344,12 @@ async def main() -> None:
             d.rec(step=step, i=i, third=third, **r)
             await asyncio.sleep(3)
         for b in bench:
-            if b in d.peers and d.peers[b][0] in d.conns:
-                await d.disconnect(b)
+            if (
+                b in d.peers
+                and d.peers[b][0] in d.conns
+                and (err := await d.disconnect(b))
+            ):
+                d.rec(step=step, disc_failed=b, disc_exc=err)
     else:
         sys.exit(f"unknown step {step}")
     await cli.disconnect()
