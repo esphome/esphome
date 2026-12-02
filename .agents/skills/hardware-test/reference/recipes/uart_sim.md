@@ -159,6 +159,21 @@ DSMR 2.2 style (CRC off, 7E1, request pin) and Luxembourg encrypted configs for 
 the telegram cases (good, bad CRC, exact maximum length, LF only line ends, wrong key, back to back telegrams) over
 the API and writes JSON for a PR and dev comparison.
 
+## LengthFrameReader FrameFormat options A/B (#23337)
+
+`scripts/uart_sim/frame_format/`: `gen.py NAME esp8266|esp32s3 > NAME.yaml` writes `frcases.h` (byte steps in flash,
+219 cases), `expect.txt` and a config without Wi-Fi that puts seeed_mr60bha2, seeed_mr60fda2, ld2451, pmsx003, tuya
+and mitsubishi_cn105 each on a `virtual_uart`. `frsim.hpp` plays the steps (a step is injected only once the
+component has read the previous one, so the chunking is the same on every build), runs a Tuya MCU (handshake answers
+held during the tuya cases) and a CN105 heat pump whose status answers cycle through 15 mangling modes. Each
+component gets good, split, garbage, failed check, over-long, short, bad checksum, doubled, idle flush and cut frames.
+
+- `run.sh NAME esp8266|esp32s3 SECONDS` generates, builds, flashes and captures; `compare.py PR_CAP DEV_CAP
+  expect.txt` diffs each case (timestamps and line numbers removed) and the CN105 stream, and checks that each case's
+  marker value was published.
+- Expected result: every case and the CN105 stream identical between the PR and dev on ESP8266 and ESP32-S3.
+- Do not prefix `millis()` with `esphome::` in an included header: the generated code defines `millis()` as a macro.
+
 ## Duco node types without any UART (#23315)
 
 `scripts/uart_sim/duco/ducovu.hpp` and `duco-common.yaml` put the duco hub on a `virtual_uart`: `on_tx` feeds the box

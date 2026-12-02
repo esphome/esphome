@@ -199,6 +199,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `climate_ir_fuzz/` (climate IR decoder fuzz for the C++ unit tests)
 - `climate_ir_loop/` (climate IR loopback over the API: step driver, frame splitter and comparer, one-pin loopback board
   packages for the ESP32 and the D1 mini, whirlpool per-model runner)
+- `cover_triggers/` (cover trigger package generator with re-entry and benchmark covers, API driver, log
+  normaliser and cycle summary)
 - `crash_report/` (crash buttons, report fetch over the API)
 - `crash_report/quiet_then_subscribe.py` (drains a crash record, then subscribes to logs only after N quiet reboots)
 - `crc32/` (vector header and package)
@@ -220,6 +222,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   helpers, Wi-Fi, install and dashboard flows, device configs)
 - `espnow_link/` and `tcp_link/` (packet_interface links over ESP-NOW, UDP and TCP with checked streams)
 - `ezo_fake_bus/` (fake EZO I2C bus and step config, runner)
+- `fan_triggers/` (fan trigger package generator with nested speed calls and benchmark fans, API driver, log
+  normaliser; `cover_triggers/bench.py` summarises its cycles)
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)
@@ -359,6 +363,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   the API)
 - `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and per-node mode,
   time remaining and flow level, with a config generator, select driver, checker and runner)
+- `uart_sim/frame_format/` (LengthFrameReader case generator for six components on virtual_uart buses, step player with
+  Tuya and CN105 models, per case comparer, runner)
 - `uart_sim/pms_feed/` (PMS5003T feeder and capture on the logger port, power management variants)
 - `uart_sim/virtual_uart/` (sds011 and mhz19 models on virtual_uart buses with overflow and ring checks, per platform
   configs, API capture)
