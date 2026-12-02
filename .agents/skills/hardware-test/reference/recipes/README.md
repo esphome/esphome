@@ -9,6 +9,7 @@ One file per component, named after it:
 - [`api.md`](api.md): noise handshake and OTA encryption on the ESP8266, outgoing connection wake timing on deep sleep and after a Wi-Fi drop, user defined action listing and execution with a raw plaintext client, store_yaml recovery over Noise or plaintext, rapid connect/disconnect stress (`connstress.py`)
 - [`ble_midi.md`](ble_midi.md): BLE MIDI client against a fake ESP32 instrument, every packet shape and the send actions
 - [`captive_portal.md`](captive_portal.md): fallback AP and /wifisave hammer
+- [`change_triggers.md`](change_triggers.md): fan, light and cover change triggers in one config against raw callback counts, scripted steps, restore boot and a seeded soak
 - [`cover_triggers.md`](cover_triggers.md): cover state triggers in order over the API, restore boot, re-entry and publish cost
 - [`current_based.md`](current_based.md): current_based cover with simulated relays, position and current, learned durations, malfunction and flash write checks
 - [`cse7766.md`](cse7766.md): Sonoff S31 and Athom plug parser checks over the API
