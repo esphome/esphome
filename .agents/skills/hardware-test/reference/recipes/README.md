@@ -8,6 +8,7 @@ One file per component, named after it:
 - [`ac_dimmer.md`](ac_dimmer.md): ESP8266 zero cross and gate timing loop harness with noise injection
 - [`ble_midi.md`](ble_midi.md): BLE MIDI client against a fake ESP32 instrument, every packet shape and the send actions
 - [`captive_portal.md`](captive_portal.md): fallback AP and /wifisave hammer
+- [`current_based.md`](current_based.md): current_based cover with simulated relays, position and current, learned durations, malfunction and flash write checks
 - [`cse7766.md`](cse7766.md): Sonoff S31 and Athom plug parser checks over the API
 - [`espnow.md`](espnow.md): ESP8266 broadcast receive, packet_interface compression over UDP and ESP-NOW
 - [`hdmi_cec.md`](hdmi_cec.md): two-board wire
@@ -16,6 +17,10 @@ One file per component, named after it:
 - [`ld2450.md`](ld2450.md): polygon zones, zone number round trip through the radar's readback, ESP8266 loopback harness without a radar, presence hold and link loss on a frame stream, BT MAC readback
 - [`ld2412.md`](ld2412.md): output pin level through the basic configuration command, held back writes
 - [`libretiny.md`](libretiny.md): rtc preference emulation, BK72xx and RTL8720C crash report on the next boot with a ROM dump matcher, BK7238 BLE bond store safety with a full flash backup and per partition diff, BK7238 OTA versus the board layout and bootloader, pulse counting, RTL8710B edge interrupts and millis timing
+- [`logger_on_message.md`](logger_on_message.md): logger on_message triggers with stack tags and delays, per-line dispatch cost in cycles
+- [`modem.md`](modem.md): PPPoS modem component boot check with no modem attached, loop blocking and disable timing, SIM7080G behaviour with no SIM and with no data plan through a raw UART passthrough, SIM7670G CMUX recovery and the retest flow for the modem fixes
+- [`nrf52.md`](nrf52.md): dongle board support, zephyr_ble_server connection slot under reordered callbacks, SMP over UDP OTA over Thread with reset faults, MCUboot swap limit and stuck slot recovery, TCP stack probe, sdk-nrf 3.4.1 build and USB notes, ItsyBitsy serial DFU and Thread MTD child table, Zigbee endpoints without a coordinator, Zigbee end devices (nRF and ESP32) against an ESP32-H2 console coordinator
+- [`modem.md`](modem.md): PPPoS modem component boot check with no modem attached, loop blocking and disable timing, SIM7080G behaviour with no SIM and with no data plan through a raw UART passthrough
 - [`modem.md`](modem.md): PPPoS modem component boot check with no modem attached, loop blocking and disable timing, SIM7080G behaviour with no SIM and with no data plan through a raw UART passthrough, SIM7670G CMUX recovery and the retest flow for the modem fixes, SIM restart and CFUN=4 fallback, APN refused at CFUN=0 with a CFUN=1 fallback, PPP traffic check
 - [`nrf52.md`](nrf52.md): dongle board support, zephyr_ble_server connection slot under reordered callbacks, SMP over UDP OTA over Thread with reset faults, MCUboot swap limit and stuck slot recovery, TCP stack probe, sdk-nrf 3.4.1 build and USB notes, ItsyBitsy serial DFU and Thread MTD child table, Zigbee endpoints without a coordinator, Zigbee end devices (nRF and ESP32) against an ESP32-H2 console coordinator
 - [`mqtt.md`](mqtt.md): broker bench, QoS, reconnect, crash log over MQTT, WebSocket transports with a local and a public broker, TLS trust sources (own CA, client certificate, certificate bundle, no verification) with the CLI check, MAC suffix topics and will messages on two boards, shutdown message delivery on restart, disable and deep sleep, broker lookup at boot without DNS, broker restart and Wi-Fi drop, disconnect to automation latency on LibreTiny
@@ -108,5 +113,7 @@ One file per component, named after it:
 - [`tca9548a.md`](tca9548a.md): real PCA9548A with a BMI270 behind it, Wire transaction trace, soft watchdog during the config upload
 - [`esp32_ble_server.md`](esp32_ble_server.md): YAML server, Improv over BLE and runtime service create, stop, start and remove checked directly and through a proxy, a service created inside `on_write`
 - [`esp32_hosted.md`](esp32_hosted.md): Wi-Fi throughput A/B on the ESP32-P4-WIFI6 with a socket bench component, C6 co-processor firmware update from the P4
+- [`ds1307.md`](ds1307.md): DS1307, PCF8563, PCF85063 and BM8563 register-file RTCs on a fake I2C bus: write and read-back, weekday, 12-hour mode, halt flags and stale registers
+- [`sht3xd.md`](sht3xd.md): two SHT3x on a fake I2C bus: soft reset busy window, heater, disconnects and a seeded soak; real chip timing after a reset
 - [`pcm1863.md`](pcm1863.md): PCM1863 audio ADC on a fake I2C bus, setup writes, select and mic gain with NACK and reboot scenarios
 - [`sy6970.md`](sy6970.md): SY6970 and BQ25896 chargers on a fake I2C bus, status and ADC decode through a scripted timeline
