@@ -1,6 +1,7 @@
 """lp_an.py RUN.txt: one row per LP case with the driver warnings seen during it.
 
-Exits 1 when a case started twice (a reboot), a case has no LP RESULT, or LP ALLDONE is missing.
+Exits 1 when a case started twice (a reboot), a case has no LP RESULT, LP ALLDONE is missing, a bitrate
+mismatch is logged, or a case other than block15/block20 (expected overruns) has bad, missing, extra or stray packets.
 """
 
 import collections
@@ -49,6 +50,15 @@ if missing := sorted(set(cases) - {n for n, _ in rows}):
     fail.append(f"cases without LP RESULT: {' '.join(missing)}")
 if not done:
     fail.append("no LP ALLDONE")
+if any("LP BRMISMATCH" in m for w in warn.values() for m in w):
+    fail.append("LP BRMISMATCH logged")
+if wrong := [
+    n
+    for n, kv in rows
+    if not re.match(r"block(15|20)_", n)
+    and any(kv[x] != "0" for x in ("bad", "missing", "extra", "stray"))
+]:
+    fail.append(f"cases with bad, missing, extra or stray packets: {' '.join(wrong)}")
 for f in fail:
     print("FAIL:", f)
 sys.exit(1 if fail else 0)

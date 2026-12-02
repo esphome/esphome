@@ -325,13 +325,13 @@ inline void tick() {
         RADIO[R_LLAM]->configure();
       }
       const int chk[2] = {c.r, R_LLAM};  // the soak also programs R_LLAM
-      for (int k = 0; k < (c.kind == SOAK ? 2 : 1); k++) {
+      for (int j = 0; j < (c.kind == SOAK ? 2 : 1); j++) {
         portENTER_CRITICAL(&sxair::MUX);
-        const uint32_t got = 32000000u / std::max<uint32_t>(1, (M[chk[k]].fsk[2] << 8) | M[chk[k]].fsk[3]);
+        const uint32_t got = 32000000u / std::max<uint32_t>(1, (M[chk[j]].fsk[2] << 8) | M[chk[j]].fsk[3]);
         portEXIT_CRITICAL(&sxair::MUX);
         if (got + c.br / 50 < c.br || got > c.br + c.br / 50) {
           br_bad = true;
-          ESP_LOGE(TAG, "LP BRMISMATCH r=%s want=%u programmed=%u", RN[chk[k]], (unsigned) c.br, (unsigned) got);
+          ESP_LOGE(TAG, "LP BRMISMATCH r=%s want=%u programmed=%u", RN[chk[j]], (unsigned) c.br, (unsigned) got);
         }
       }
     }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # lp_run.sh NAME PORT SECS [BAUD]: flash NAME's factory image (built from NAME.yaml in this folder) with esptool, then
-# capture from a reset for SECS into run-NAME.txt and summarise it with lp_an.py (exit 1 on a reboot,
-# a case without a result or no LP ALLDONE). env: PY (default python3)
+# capture from a reset for SECS into run-NAME.txt and summarise it with lp_an.py (exit 1 on any failure it
+# reports). env: PY (default python3)
 D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 N=${1:?name}; P=${2:?port}; SECS=${3:?seconds}; U=${4:-460800}
 PY=${PY:-python3}
