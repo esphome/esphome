@@ -36,6 +36,9 @@ climate_ir_loop/*-*.txt
 climate_ir_loop/*-frames.json
 climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
+current_based_sim/*.log
+current_based_sim/*.out
+current_based_sim/api-*.txt
 display_recorder/*.png
 display_recorder/*.txt
 esp8266_edges/*-cap.txt
@@ -85,6 +88,9 @@ log_str_tables/*-cap.txt
 log_str_tables/*.log
 log_str_tables/*.norm
 log_str_tables/l[0-9][pbq]*.yaml
+logger_on_message/*.log
+logger_on_message/*.out
+logger_on_message/*.txt
 lvgl_snapshot/*.png
 lvgl_snapshot/*.txt
 lzss_link/*.err
