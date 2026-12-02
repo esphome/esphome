@@ -37,6 +37,8 @@ async def main() -> None:
 
     t0 = time.monotonic()
     c = await connect(host, on_stop=on_stop)
+    t0 = time.monotonic()  # time the connection, not the connect retries
+    stops.clear()
     info = await c.device_info()
     print(f"{stamp()} connected to {info.name}", flush=True)
     c.subscribe_states(lambda s: None)
