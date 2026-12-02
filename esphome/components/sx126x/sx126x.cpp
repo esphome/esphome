@@ -35,10 +35,7 @@ void SX126x::setup() {
   GPIOPin *dio1 = this->radio_.get_dio1_pin();
   this->radio_.bus().get_busy_pin()->setup();
   this->radio_.get_rst_pin()->setup();
-  dio1->setup();
-  if (dio1->is_internal()) {
-    static_cast<InternalGPIOPin *>(dio1)->attach_interrupt(&SX126x::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-  }
+  setup_wake_interrupt(dio1, this, gpio::INTERRUPT_RISING_EDGE);
 
   // start spi
   this->radio_.bus().setup();
@@ -118,6 +115,24 @@ void SX126x::set_mode_sleep(bool cold) {
   this->change_mode_(cold ? ModeCommand::MODE_COMMAND_COLD_SLEEP : ModeCommand::MODE_COMMAND_SLEEP);
 }
 void SX126x::run_image_cal() { this->change_mode_(ModeCommand::MODE_COMMAND_IMAGE_CAL); }
+
+void SX126x::retune(uint32_t frequency) {
+  if (frequency < MIN_FREQUENCY || frequency > MAX_FREQUENCY) {
+    ESP_LOGW(TAG, "Frequency %" PRIu32 " Hz out of range, ignored", frequency);
+    return;
+  }
+  const bool configured = this->radio_.state() != RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
+  if (configured && !this->radio_.can_change_mode()) {
+    ESP_LOGW(TAG, "Radio unavailable, frequency change ignored");
+    return;
+  }
+  // Kept for the next configuration, which is all an unconfigured or cold-sleeping radio gets
+  this->requested_profile_.frequency = frequency;
+  if (!configured) {
+    return;
+  }
+  this->apply_(this->radio_.retune(frequency));
+}
 
 void SX126x::change_mode_(ModeCommand command, uint8_t arg) {
   const bool sleep = command == ModeCommand::MODE_COMMAND_SLEEP || command == ModeCommand::MODE_COMMAND_COLD_SLEEP;
