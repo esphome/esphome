@@ -186,8 +186,9 @@ def cmd_load(a: argparse.Namespace) -> None:
         try:
             while time.monotonic() < end:
                 f = rnd.choice(flags)
-                # no-hold requests may lose replies, held ones must not
-                if c.request(f) is None and not f & 0x10:
+                dup0 = c.st["dup"]
+                # no-hold requests may lose or skip replies, held ones must not
+                if (c.request(f) is None or c.st["dup"] > dup0) and not f & 0x10:
                     held_lost.append(c.cid)
                 time.sleep(rnd.uniform(a.think_min, a.think_max) / 1000)
         except Exception as e:  # noqa: BLE001
@@ -212,7 +213,9 @@ def cmd_load(a: argparse.Namespace) -> None:
     if not a.cross_ok and not any(f & 0x10 for f in flags) and any(bad.values()):
         sys.exit(f"lost, duplicated or bad replies with hold: {bad}")
     if held_lost and not a.cross_ok:
-        sys.exit(f"held requests lost replies on clients {sorted(set(held_lost))}")
+        sys.exit(
+            f"held requests lost or repeated replies on clients {sorted(set(held_lost))}"
+        )
     if failed:
         sys.exit(f"clients stopped early: {sorted(failed)}")
 
