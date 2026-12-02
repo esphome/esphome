@@ -4,7 +4,14 @@ import esphome.codegen as cg
 from esphome.components.storage import CONF_STORAGE_ID, BlockDevice
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
-from esphome.core import CORE, ID, CoroPriority, EsphomeError, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    EsphomeError,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.cpp_generator import MockObj, MockObjClass
 from esphome.types import ConfigType, SafeExpType
 
@@ -45,10 +52,7 @@ class FilesystemData:
     job_added: bool = False
 
 
-def _get_data() -> FilesystemData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = FilesystemData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, FilesystemData)
 
 
 def _check_path(value: str) -> str:
