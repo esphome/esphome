@@ -183,8 +183,9 @@ def cmd_load(a: argparse.Namespace) -> None:
     for c in clis:
         c.close()
     out = summary(clis, f"load n={a.n} dur={a.dur} flags={a.flags}")
-    if not any(f & 0x10 for f in flags) and out["total"]["cross"]:
-        sys.exit(f"cross-talk with hold: {out['total']['cross']}")
+    bad = {k: out["total"][k] for k in ("cross", "lost", "dup", "bad")}
+    if not any(f & 0x10 for f in flags) and any(bad.values()):
+        sys.exit(f"cross-talk or lost, duplicated or bad replies with hold: {bad}")
     if failed:
         sys.exit(f"clients stopped early: {sorted(failed)}")
 
@@ -246,10 +247,12 @@ def cmd_allow(a: argparse.Namespace) -> None:
     if r != 1:
         sys.exit("the self-connect did not start (ESP32 only; see the device log)")
     time.sleep(3.5)
-    print("alive after rogue", [alive(c) for c in cl])
-    print("reqs", [c.request() for c in cl])
+    al, reqs = [alive(c) for c in cl], [c.request() for c in cl]
+    print("alive after rogue", al, "reqs", reqs)
     for c in cl:
         c.close()
+    if not all(al) or None in reqs:
+        sys.exit("client dropped or reply lost; the device log must show ROGUE closed")
 
 
 def cmd_timeout(a: argparse.Namespace) -> None:
@@ -275,10 +278,8 @@ def cmd_timeout(a: argparse.Namespace) -> None:
     tw = threading.Thread(target=go, args=("w", waiter))
     tw.start()
     time.sleep(9.0)
-    print(
-        f"t={time.monotonic() - t0:.1f} s: idle alive {alive(idle)} "
-        f"holder alive {alive(holder)} waiter alive {alive(waiter)}"
-    )
+    al = [alive(c) for c in (idle, holder, waiter)]
+    print(f"t={time.monotonic() - t0:.1f} s: idle, holder, waiter alive {al}")
     th.join()
     tw.join()
     print("holder (reply, t)", res.get("h"), "waiter (lat ms, t)", res.get("w"))
@@ -289,8 +290,8 @@ def cmd_timeout(a: argparse.Namespace) -> None:
     )
     for c in (idle, holder, waiter):
         c.close()
-    if any(res.get(k, (None,))[0] is None for k in "hw"):
-        sys.exit("the holder or the waiter got no reply")
+    if al != [False, True, True] or any(res.get(k, (None,))[0] is None for k in "hw"):
+        sys.exit("idle client open, or the holder or waiter closed or unanswered")
 
 
 def cmd_stopread(a: argparse.Namespace) -> None:
