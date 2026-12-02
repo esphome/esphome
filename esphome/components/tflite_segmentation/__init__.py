@@ -51,8 +51,8 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def validate_model_io(model_path: Path) -> None:
-    """Reject a model whose mask the decoder cannot read."""
+def validate_model_io(model_path: Path) -> int:
+    """Reject a model whose mask the decoder cannot read; return its pixel count."""
     try:
         model_io = read_model_io(model_path)
     except ValueError as err:
@@ -75,13 +75,16 @@ def validate_model_io(model_path: Path) -> None:
             f"Model '{name}' declares the mask tensor {list(shape)}; the decoder "
             f"needs [1, height, width, classes] with up to 256 classes"
         )
+    return shape[1] * shape[2]
 
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
     """Create the frame pipeline and the mask decoder for one model."""
-    validate_model_io(model_path)
+    pixels = validate_model_io(model_path)
     cg.add(var.set_input_pipeline(build_pipeline(config, model_path)))
-    decoder = cg.new_Pvariable(config[CONF_DECODER_ID])
+    # Sized now, so decoding never allocates; a large mask goes to PSRAM when there is some.
+    labels = cg.static_buffer(config[CONF_DECODER_ID], cg.uint8, pixels, psram=True)
+    decoder = cg.new_Pvariable(config[CONF_DECODER_ID], labels, pixels)
     cg.add(var.set_output_decoder(decoder))
 
 

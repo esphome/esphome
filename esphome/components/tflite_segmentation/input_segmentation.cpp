@@ -28,19 +28,17 @@ bool SegmentationDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return false;
   }
   const size_t pixels = width * height;
-  // Allocated once, when the shape is first seen; a decoder is reused per model.
-  if (this->width_ != width || this->height_ != height || this->classes_ != classes) {
-    this->labels_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(pixels);
-    if (!this->labels_) {
-      // The old buffer is gone, so a later mask of the old shape has to allocate again.
-      this->width_ = this->height_ = this->classes_ = 0;
-      ESP_LOGE(TAG, "Could not allocate the %zu-byte label image", pixels);
-      return false;
-    }
-    this->width_ = width;
-    this->height_ = height;
-    this->classes_ = classes;
+  if (this->labels_ == nullptr) {
+    ESP_LOGE(TAG, "The %zu-byte label image could not be allocated at boot", this->capacity_);
+    return false;
   }
+  if (pixels > this->capacity_) {
+    ESP_LOGE(TAG, "The mask has %zu pixels, the label image holds %zu", pixels, this->capacity_);
+    return false;
+  }
+  this->width_ = width;
+  this->height_ = height;
+  this->classes_ = classes;
   for (size_t pixel = 0; pixel < pixels; pixel++) {
     float best = -INFINITY;
     size_t best_class = 0;
