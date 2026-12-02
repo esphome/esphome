@@ -29,6 +29,8 @@ from apiconn import connect, log_text  # noqa: E402
 from hon_sim import HonSim  # noqa: E402
 
 HOST, PORT, OUT, SCEN = sys.argv[1:5]
+if SCEN not in ("presets", "boot", "diag"):
+    raise SystemExit(f"unknown scenario {SCEN}")
 FIRST_UNSOLICITED = "--first-alarm-unsolicited" in sys.argv
 sim = HonSim(PORT, f"{OUT}-sim.log")
 apilog = pathlib.Path(f"{OUT}-api.log").open("a", encoding="utf-8", buffering=1)  # noqa: SIM115
@@ -319,7 +321,11 @@ async def main() -> None:
     if "Active alarms" in states:
         R(f"final text len={len(raw.get('Active alarms', ''))}")
     await cli.disconnect()
+    alive = sim.th.is_alive()
     sim.stop()
+    if not alive or "error" in sim.counts:
+        R(f"FAILED: simulator error or dead reader (alive={alive}), see -sim.log")
+        raise SystemExit(1)
 
 
 asyncio.run(main())

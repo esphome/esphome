@@ -148,6 +148,7 @@ class Parser:
             return None
         size = b[2]
         if size < 8:
+            self.log(f"WARN size byte {size} below 8: {b[:12].hex(' ')}")
             return 2, None
         pos = 2
         raw = bytearray()
@@ -174,6 +175,9 @@ class Parser:
             if c == SEP:
                 if pos + 1 >= len(b):
                     return None
+                if b[pos + 1] != POST:
+                    self.log("WARN frame cut by a new separator")
+                    return pos, None
                 pos += 1
             tail.append(c)
             pos += 1
@@ -198,7 +202,7 @@ class HonSim:
         self.logf = pathlib.Path(log_path).open("a", encoding="utf-8", buffering=1)  # noqa: SIM115
         self.t0 = time.monotonic()
         self.lock = threading.RLock()
-        self.parser = Parser(self.log)
+        self.parser = Parser(self._parse_warn)
         self.ctrl = bytearray(10)
         set_field(self.ctrl, CTRL["set_point"], 25 - 16)
         set_field(self.ctrl, CTRL["vswing"], 0x0C)
@@ -229,6 +233,10 @@ class HonSim:
     def log(self, text: str) -> None:
         self.logf.write(f"{self.now():9.3f} {text}\n")
 
+    def _parse_warn(self, text: str) -> None:
+        self.log(text)
+        self.event("bad_frame")
+
     def event(self, kind: str, info: object = None) -> None:
         with self.lock:
             self.events.append((self.now(), kind, info))
@@ -248,13 +256,19 @@ class HonSim:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            data = self.ser.read(256)
+            try:
+                data = self.ser.read(256)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"ERROR reading serial, simulator stopped: {e!r}")
+                self.event("error", repr(e))
+                return
             if data:
                 for ftype, payload, use_crc in self.parser.feed(data):
                     try:
                         self._handle(ftype, payload, use_crc)
                     except Exception as e:  # noqa: BLE001
                         self.log(f"ERROR handling frame: {e!r}")
+                        self.event("error", repr(e))
 
     def send(
         self, ftype: int, data: bytes = b"", use_crc: bool = True, note: str = ""
@@ -309,9 +323,11 @@ class HonSim:
                 self.event("stop_alarm")
                 self.send(0x05, b"", use_crc)
             elif ftype == 0xF7:
+                self.log(f"RX {name} {d.hex(' ')}")
                 self.event("network_status", d.hex())
                 self.send(0x05, b"", use_crc)
             elif ftype == 0xFC:
+                self.log(f"RX {name} {d.hex(' ')}")
                 self.event("management")
                 self.send(0xFD, bytes(6), use_crc)
             else:
@@ -340,6 +356,7 @@ class HonSim:
             if len(c) != 10:
                 # a wrong size would resize the state model; keep it and leave the DUT unanswered
                 self.log(f"WARN group size {len(c)}, ignored: {c.hex(' ')}")
+                self.event("unknown_control", f"group size {len(c)}")
                 return
             self.log(f"RX CONTROL 6001 GROUP {c.hex(' ')} :: {describe_ctrl(c)}")
             self.event("group", describe_ctrl(c))
