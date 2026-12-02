@@ -17,6 +17,7 @@ def ts(line: str) -> float | None:
 lo = sys.argv[2] if len(sys.argv) > 2 else "00:00:00"
 hi = sys.argv[3] if len(sys.argv) > 3 else "99:99:99"
 cur: dict = {}
+keys: dict = {}  # IVLOG address bytes -> slot, bound at the first IVLOG connect after a Connecting line
 last = None
 
 
@@ -38,12 +39,21 @@ for line in (
     if t is None:
         continue
     if m := re.search(r"\]: \[(\d)\] 0x\w+ Connecting", line):
-        if last is not None and last in cur:
-            flush(cur.pop(last), "next")
+        if m[1] in cur:
+            flush(cur.pop(m[1]), "next")
         cur[m[1]] = {"t0": t, "slot": m[1], "ts": line[1:13]}
         last = m[1]
         continue
-    c = cur.get(last) if last else None
+    # route by the slot or peer the line names, so a held link's events stay with it
+    slot = last
+    if m := re.search(r"\]: \[(\d)\] ", line):
+        slot = m[1]
+    elif m := re.search(r"IVLOG (connect|update) ([0-9A-F]{2}:[0-9A-F]{2}) ", line):
+        if m[1] == "connect" and last in cur and "key" not in cur[last]:
+            keys[m[2]] = last
+            cur[last]["key"] = m[2]
+        slot = keys.get(m[2], last)
+    c = cur.get(slot) if slot else None
     if c is None:
         continue
     if m := re.search(r"IVLOG connect \S+ if=\d+ interval=(\d+)", line):

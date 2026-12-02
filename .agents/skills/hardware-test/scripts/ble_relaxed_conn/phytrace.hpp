@@ -105,14 +105,21 @@ inline void set_phy(const std::string &addr, int mode) {
 inline void read_phy(const std::string &addr) {
 #if CONFIG_BT_BLE_50_FEATURES_SUPPORTED
   esp_bd_addr_t a;
-  if (parse_mac(addr, a))
+  if (parse_mac(addr, a)) {
     ESP_LOGI("phytrace", "esp_ble_gap_read_phy = %d", esp_ble_gap_read_phy(a));
+  } else {
+    ESP_LOGW("phytrace", "read_phy: bad address %s", addr.c_str());
+  }
+#else
+  ESP_LOGW("phytrace", "read_phy needs BLE 5.0 features");
 #endif
 }
 inline void default_phy(int mode) {
 #if CONFIG_BT_BLE_50_FEATURES_SUPPORTED
   ESP_LOGI("phytrace", "esp_ble_gap_set_preferred_default_phy(%d) = %d", mode,
            esp_ble_gap_set_preferred_default_phy(mode, mode));
+#else
+  ESP_LOGW("phytrace", "default_phy needs BLE 5.0 features");
 #endif
 }
 inline void host_cycle() {

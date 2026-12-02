@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import pathlib
+import re
 import sys
 import time
 
@@ -22,6 +23,7 @@ from aioesphomeapi import LogLevel  # noqa: E402
 from apiconn import connect, log_text  # noqa: E402
 import serial  # noqa: E402
 
+OPEN = re.compile(r"Connection open(?! error)")
 BUDGET = float(os.environ.get("BUDGET", "60"))
 # device log lines kept with each attempt
 MARK_KEYS = (
@@ -32,6 +34,7 @@ MARK_KEYS = (
     "status=",
     "conn params",
     "discovery complete",
+    "next attempt uses",
 )
 
 
@@ -69,6 +72,8 @@ class Drv:
         print(json.dumps(kw), flush=True)
 
     def cmd(self, *cmds: str) -> None:
+        if self.dongle is None:
+            sys.exit("DONGLE_CMD is not set")
         for c in cmds:
             self.dongle.write((c + "\n").encode())
             self.log.write(f"{time.time():.3f} DONGLE {c}\n")
@@ -104,24 +109,33 @@ class Drv:
             await asyncio.sleep(0.2)
         return False
 
-    async def clear(self, name: str) -> None:
+    async def clear(self, name: str) -> bool:
         for _ in range(4):
             try:
                 r = await self.cli.bluetooth_device_clear_cache(self.peers[name][0])
                 if r.success:
-                    return
+                    return True
+                print(f"clear cache failed: error={r.error}", flush=True)
             except Exception as e:  # noqa: BLE001
                 print(f"clear cache error: {e}", flush=True)
             await asyncio.sleep(2)
+        return False
 
     async def attempt(
-        self, name: str, cache: bool = False, discover: bool = True, timeout: float = 20
+        self,
+        name: str,
+        cache: bool = False,
+        discover: bool = True,
+        timeout: float = 20,
+        close_on_open: bool = False,
     ) -> dict:
-        """One connect (+ services when not cached); disconnects at the end unless held."""
+        """One connect (+ services when not cached); disconnects at the end unless held.
+
+        close_on_open disconnects as soon as the proxy logs the link up, before discovery finishes."""
         if not await self.wait_adv(name):
             return {"name": name, "result": "no_advert"}
-        if not cache:
-            await self.clear(name)
+        if not cache and not await self.clear(name):
+            return {"name": name, "result": "clear_failed"}
         addr, atype, _ = self.peers[name]
         st = {"first": None, "lost": []}
 
@@ -134,8 +148,8 @@ class Drv:
         self.marks = []
         t0 = time.monotonic()
         res: dict = {"name": name}
-        try:
-            st["cancel"] = await self.cli.bluetooth_device_connect(
+        task = asyncio.ensure_future(
+            self.cli.bluetooth_device_connect(
                 addr,
                 on_state,
                 timeout=timeout,
@@ -143,6 +157,18 @@ class Drv:
                 has_cache=cache,
                 address_type=atype,
             )
+        )
+        if close_on_open:
+            while not task.done() and not any(OPEN.search(m) for m in self.marks):
+                await asyncio.sleep(0.02)
+            res["closed_early"] = not task.done() and st["first"] is None
+            res["t_close"] = round(time.monotonic() - t0, 3)
+            try:
+                await asyncio.wait_for(self.cli.bluetooth_device_disconnect(addr), 15)
+            except Exception as e:  # noqa: BLE001
+                res["close_exc"] = f"{type(e).__name__}: {e}"
+        try:
+            st["cancel"] = await task
         except Exception as e:  # noqa: BLE001
             res["exc"] = f"{type(e).__name__}: {e}"
         if st["first"] is not None:
@@ -165,7 +191,7 @@ class Drv:
         await asyncio.sleep(0.3)
         res["lost"] = [(e, round(t - t0, 3)) for e, t in st["lost"]]
         res["marks"] = [m for m in self.marks if any(k in m for k in MARK_KEYS)][-12:]
-        if res["connected"]:
+        if res["connected"] and not close_on_open:
             self.conns[addr] = st
             if not self.hold:
                 await self.disconnect(name)
@@ -263,7 +289,7 @@ async def main() -> None:
         d.cmd("D0")
         await asyncio.sleep(2)
         d.rec(step=step, phase="3_accept", **await d.attempt(dev))
-        # client close during discovery: relax again, then disconnect as soon as the connect reports
+        # client close during discovery: relax again, then disconnect as soon as the link is up
         d.cmd("R")
         await asyncio.sleep(2)
         for k in (1, 2):
@@ -275,7 +301,7 @@ async def main() -> None:
         d.rec(
             step=step,
             phase="5_client_close_in_discovery",
-            **await d.attempt(dev, discover=False),
+            **await d.attempt(dev, close_on_open=True),
         )
         await asyncio.sleep(2)
         d.rec(step=step, phase="6_accept", **await d.attempt(dev))
@@ -303,7 +329,7 @@ async def main() -> None:
             await asyncio.sleep(2)
             r = await d.attempt(third)
             r["held_ok"] = [
-                d.peers[h][0] in d.conns and not d.conns[d.peers[h][0]]["lost"]
+                (a := d.peers.get(h, (0,))[0]) in d.conns and not d.conns[a]["lost"]
                 for h in held
             ]
             d.rec(step=step, i=i, third=third, **r)

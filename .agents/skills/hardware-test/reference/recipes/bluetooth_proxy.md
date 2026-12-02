@@ -214,11 +214,13 @@ eve=MAC` (see `peers.py`); passive scans see no scan response, so `drive.py` als
 `scripts/ble_relaxed_conn/`: an nRF52840 dongle runs `peripheral.yaml` (external component `components/blref`), a
 Zephyr peripheral driven over its third USB CDC port: `R` refuse, `A` accept, `I<n>` identity 0 to 5 with its own
 random static address and the name `blref-<n>`, `D<ms>` drop the link N ms after connect, `X` disconnect, `S` stop,
-`?` status; `-s large true` gives a 29 x 4 table instead of 12 x 3. Refuse mode advertises with the accept list
+`P1`/`P2` request a 1M/2M PHY on the link, `?` status; `-s large true` gives a 29 x 4 table instead of 12 x 3. Refuse mode advertises with the accept list
 filter (`BT_LE_ADV_OPT_FILTER_CONN`, one dummy entry), so the proxy sends CONNECT_IND, gets no answer and reports a
 real 0x3e. The proxy is `../ble_conn_interval/proxy.yaml` (an ESP32-C3 with `ivlog.hpp`). `drive.py HOST OUT
 normal|fallback|table|drop|third` is the aioesphomeapi driver (env `API_KEY`, `DONGLE_CMD`); `analyze.py
 CAPTURE [FROM] [TO]` gives per attempt the interval, updates, link and discovery times from a `--ms` serial capture.
+A `drop` result with `closed_early: false` means the client close came after discovery and did not test that path;
+`result: clear_failed` means the cache was not cleared and no cold attempt was made.
 - Bluedroid retries a 0x3e by itself (`CONFIG_BT_GATTC_CONNECT_RETRY_COUNT` 10 from esp32_ble): one ESPHome-level
   0x3e is about 11 `hcif disc complete ... rsn 0x3e` lines in about 2 s. Single HCI 0x3e before a good link are
   common with the dongle at 7.5 ms and never reach ESPHome.

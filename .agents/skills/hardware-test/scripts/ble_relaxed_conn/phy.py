@@ -1,6 +1,6 @@
 """2M PHY step driver for phy-c3.yaml: phy.py HOST OUT STEP...  (env API_KEY, DONGLE_CMD)
 
-Steps: c:NAME connect+discover+disconnect, h:NAME connect and hold (no cache clear on cached=1), d:NAME disconnect,
+Steps: c:NAME connect+discover+disconnect, h:NAME connect and hold, d:NAME disconnect,
 k:CMD dongle command, s:SERVICE[:k=v,...] API action (v '@NAME' becomes the peer MAC), w:SECS sleep,
 a:SECS count raw adverts per advertised name for SECS, m:TEXT mark in the log.
 """
@@ -76,6 +76,8 @@ async def main() -> None:
             )
         elif kind == "m":
             d.rec(step=st)
+        else:
+            sys.exit(f"unknown step {st}")
     await cli.disconnect()
 
 

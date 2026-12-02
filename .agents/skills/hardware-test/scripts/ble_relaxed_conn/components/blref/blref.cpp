@@ -40,7 +40,11 @@ static void do_adv() {
       BT_DATA(BT_DATA_NAME_COMPLETE, name, static_cast<uint8_t>(strlen(name))),
   };
   int rc = bt_le_adv_start(&p, ad, ARRAY_SIZE(ad), nullptr, 0);
-  ESP_LOGI(TAG, "ADV start id=%u refuse=%d rc=%d", (unsigned) ident, refuse ? 1 : 0, rc);
+  if (rc != 0) {
+    ESP_LOGE(TAG, "ADV start id=%u refuse=%d failed rc=%d", (unsigned) ident, refuse ? 1 : 0, rc);
+  } else {
+    ESP_LOGI(TAG, "ADV start id=%u refuse=%d", (unsigned) ident, refuse ? 1 : 0);
+  }
 }
 
 static void drop_fn(k_work *) {
