@@ -913,9 +913,9 @@ inline void install_sx126x(spi::SPIComponent *bus, R *radio, Sx126x *m, PinSet *
 inline void late_pins() {
   for (int i = 0; i < AIR.n; i++) {
     if (AIR.r[i]->dio_gpio >= 0)
-      gpio_set_direction((gpio_num_t) AIR.r[i]->dio_gpio, GPIO_MODE_INPUT_OUTPUT);
+      ESP_ERROR_CHECK(gpio_set_direction((gpio_num_t) AIR.r[i]->dio_gpio, GPIO_MODE_INPUT_OUTPUT));
     if (AIR.r[i]->dio1_gpio >= 0)
-      gpio_set_direction((gpio_num_t) AIR.r[i]->dio1_gpio, GPIO_MODE_INPUT_OUTPUT);
+      ESP_ERROR_CHECK(gpio_set_direction((gpio_num_t) AIR.r[i]->dio1_gpio, GPIO_MODE_INPUT_OUTPUT));
     portENTER_CRITICAL(&MUX);
     AIR.r[i]->drive = AIR.r[i]->dio_gpio >= 0;
     AIR.r[i]->dio1_drive = AIR.r[i]->dio1_gpio >= 0;
@@ -955,6 +955,10 @@ inline void add_streamer(Sx127x *m, int dio1_gpio) {
 }
 // One packet on air towards this receiver only; cut > 0 stops the sender after that many bytes
 inline void stream(Sx127x *m, const uint8_t *d, uint16_t len, uint16_t cut = 0) {
+  if (len > sizeof(m->sdata)) {
+    ESP_LOGE(TAG, "stream of %u bytes is longer than the model buffer, %s", (unsigned) len, m->name);
+    abort();  // a cut packet would look like a driver bug
+  }
   portENTER_CRITICAL(&MUX);
   m->stream_start_locked(d, len, cut);
   portEXIT_CRITICAL(&MUX);
