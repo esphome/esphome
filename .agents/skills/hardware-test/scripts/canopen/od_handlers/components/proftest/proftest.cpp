@@ -6,6 +6,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
+// NOLINTBEGIN: bench-only CANopen test node, the step table shares file-scope state
 namespace esphome::proftest {
 
 static const char *const TAG = "prof";
@@ -484,3 +485,4 @@ void ProfNode::loop() {
 }
 
 }  // namespace esphome::proftest
+// NOLINTEND
