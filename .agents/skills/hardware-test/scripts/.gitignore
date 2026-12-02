@@ -48,6 +48,7 @@ current_based_sim/*.out
 current_based_sim/api-*.txt
 display_recorder/*.png
 display_recorder/*.txt
+e131/*-ip.txt
 e131/*-log.txt
 e131/*-send.txt
 e131/*-web.txt
