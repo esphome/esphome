@@ -60,9 +60,9 @@ def clicks(ss):
     return [s for s in ss if s[2] < 15 and s[5] > 1500]
 
 
-def first_after(lst, t):
-    x = [v[2] for v in lst if v[2] >= t - 50]
-    return x[0] if x else None
+def last_t(lst):
+    # Last transition of this beep phase, so an early one keeps its negative margin.
+    return lst[-1][2] if lst else None
 
 
 def fmt(v):
@@ -82,8 +82,8 @@ for cap, lines in CAPS.items():
         ce = ck[-1][1] if ck else None
         row = [f"{ph:12s} click_end={'-' if ce is None else round(ce - d[ph]['t0'])}"]
         for n in ("i2s", "mx_ann", "rs_ann"):
-            idle = first_after(st(ev, n, "IDLE"), ce or 0) if ce else None
-            stop = first_after(st(ev, n, "STOPPED"), ce or 0) if ce else None
+            idle = last_t(st(ev, n, "IDLE")) if ce else None
+            stop = last_t(st(ev, n, "STOPPED")) if ce else None
             row.append(
                 f"{n}: idle{fmt(None if idle is None else idle - ce)} stopped{fmt(None if stop is None else stop - ce)}"
             )
