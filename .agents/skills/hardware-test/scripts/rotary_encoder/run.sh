@@ -18,4 +18,5 @@ K=$(grep -a -c -E "Guru|panic|abort|Exception \(|Soft WDT|wdt reset|CRASH DETECT
 [ "$K" = 0 ] || { echo "$N: $K crash lines"; exit 1; }
 B=$(grep -a -o "RE prereboot value=-*[0-9]*" "$C" | tail -1); B=${B##*=}
 R=$(grep -a -o "RE restored value=-*[0-9]*" "$C" | tail -1); R=${R##*=}
-[ -n "$B" ] && [ "$R" = "$B" ] || { echo "$N: restore check failed: prereboot '$B' restored '$R'"; exit 1; }
+# the harness drives 37 cycles at resolution 1 before the reboot; 0 and 0 would mean a dead encoder
+[ "$B" = 37 ] && [ "$R" = "$B" ] || { echo "$N: restore check failed: prereboot '$B' (want 37) restored '$R'"; exit 1; }
