@@ -86,7 +86,7 @@ bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return detection.score >= this->score_threshold_;
   };
   const size_t selected =
-      select_detections(this->detections_.get(), this->max_detections_, this->iou_threshold_, available, get);
+      select_detections(this->detections_, this->max_detections_, this->iou_threshold_, available, get);
   if (!readable) {
     ESP_LOGE(TAG, "A detection could not be read from the output tensors");
     return false;
@@ -97,7 +97,7 @@ bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
 
 bool DetectionDecoder::decode_yolo_(const TfLiteTensor *tensor) {
   if (!decode_yolo_tensor(tensor, TENSOR_TYPES, this->format_, this->score_threshold_, this->iou_threshold_,
-                          this->detections_.get(), this->max_detections_, this->detection_count_)) {
+                          this->detections_, this->max_detections_, this->detection_count_)) {
     ESP_LOGE(TAG, "The candidate tensor is not [1, N, M] with class scores of a supported type");
     return false;
   }

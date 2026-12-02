@@ -43,6 +43,7 @@ CONF_OUTPUT_FORMAT = "output_format"
 
 tflite_detection_ns = cg.esphome_ns.namespace("tflite_detection")
 DetectionDecoder = tflite_detection_ns.class_("DetectionDecoder")
+Detection = tflite_detection_ns.struct("Detection")
 DetectionFormat = tflite_detection_ns.enum("DetectionFormat", is_class=True)
 OUTPUT_FORMATS = {
     "ssd": DetectionFormat.DETECTION_FORMAT_SSD,
@@ -126,9 +127,14 @@ async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> No
     """Create the frame pipeline and the detection decoder for one model."""
     validate_model_io(model_path, config[CONF_OUTPUT_FORMAT])
     cg.add(var.set_input_pipeline(build_pipeline(config, model_path)))
+    # Sized now, so decoding never allocates.
+    detections = cg.static_buffer(
+        config[CONF_DECODER_ID], Detection, config[CONF_MAX_DETECTIONS]
+    )
     decoder = cg.new_Pvariable(
         config[CONF_DECODER_ID],
         config[CONF_SCORE_THRESHOLD],
+        detections,
         config[CONF_MAX_DETECTIONS],
         config[CONF_IOU_THRESHOLD],
         config[CONF_OUTPUT_FORMAT],
