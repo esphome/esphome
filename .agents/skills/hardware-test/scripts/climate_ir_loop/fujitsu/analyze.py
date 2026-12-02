@@ -21,6 +21,10 @@ def hx(b: list[int] | None) -> str:
     return " ".join(f"{x:02X}" for x in b) if b else "-"
 
 
+def ints(text: str) -> list[int]:
+    return [int(x) for x in text.replace(" ", "").strip(",").split(",") if x]
+
+
 def frames_from(lines):
     """(HH:MM:SS or None, bytes) per raw dump, in order, from log lines (API messages or a serial capture)."""
     out, raw = [], None
@@ -35,23 +39,11 @@ def frames_from(lines):
             out.append(raw)
         elif raw is not None:
             raw.append(m)
-    return [
-        (
-            r[0],
-            raw_to_bytes(
-                [
-                    int(x)
-                    for x in "".join(r[1:]).replace(" ", "").strip(",").split(",")
-                    if x
-                ]
-            ),
-        )
-        for r in out
-    ]
+    return [(r[0], raw_to_bytes(ints("".join(r[1:])))) for r in out]
 
 
 def load(path, ser=None):
-    """Steps of a drive.py run. Each step sends exactly one frame, so frames are matched to steps in order."""
+    """Steps of a drive.py run with their frames: by host second with a serial capture, else in order (one per step)."""
     steps, info, logs = [], {}, []
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         d = json.loads(line)
