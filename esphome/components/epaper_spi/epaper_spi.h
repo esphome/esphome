@@ -36,10 +36,15 @@ static constexpr size_t MAX_TRANSFER_SIZE = 128;
 static constexpr uint32_t FAST_BUSY_POLL_MS = 50;
 static constexpr uint8_t DELAY_FLAG = 0xFF;
 
+template<typename V1, typename V2> class EPaperSticky;
+
 class EPaperBase : public Display,
                    public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW, spi::CLOCK_PHASE_LEADING,
                                          spi::DATA_RATE_2MHZ> {
  public:
+  // Passes the drawing calls on to the driver it chooses
+  template<typename V1, typename V2> friend class EPaperSticky;
+
   EPaperBase(const char *name, uint16_t width, uint16_t height, const uint8_t *init_sequence = nullptr,
              size_t init_sequence_length = 0, DisplayType display_type = DISPLAY_TYPE_BINARY,
              uint8_t bits_per_pixel = 1, uint8_t planes = 1)
