@@ -11,8 +11,8 @@ Entities whose value is a counter (sensors publishing n++, text sensors "n:...")
 - across sessions: over each entity's common value range, the same values, the same bytes per value, and the same
   interleaving of all entities (order_equal);
 - rate: bare states per second, and per window when a session is stalled;
-- silent tail: a session (other than the stalled one) whose last bare state is more than --max-silence seconds
-  (default 5) before its end fails, so a session the device stopped writing to does not pass.
+- silent tail: a session (other than a stalled one expected to close) where any counter entity's last bare state is
+  more than --max-silence seconds (default 5) before its end fails, so a stream or entity that stopped does not pass.
 - every listed counter entity must get a bare state in each full session (late joiners excepted).
 --stall IDX:FROM:TO stops reading session IDX between those offsets (seconds from start); give it a small --rcvbuf so
 the device's socket fills. --late-joins K opens K extra sessions one after another during the run, each for
@@ -221,7 +221,9 @@ def analyse(ses):
     if bare:
         span = bare[-1][0] - bare[0][0]
         r["rate"] = round(len(bare) / span, 2) if span > 0 else None
-        r["silent_tail"] = round(ses.t_end - bare[-1][0], 1) if ses.t_end else None
+        last = {eid: t for t, eid, n, _d in bare if n is not None}
+        stalest = min(last.values(), default=bare[-1][0])
+        r["silent_tail"] = round(ses.t_end - stalest, 1) if ses.t_end else None
     if ses.stall:
         a, b = ses.stall
         r["after_resume"] = sum(1 for x in bare if x[0] >= b)
@@ -374,7 +376,8 @@ bad += [
 bad += [
     r["idx"]
     for r in rs
-    if r["idx"] != st and (r.get("silent_tail") or 0) > args.max_silence
+    if (r["idx"] != st or args.stall_expect == "resume")
+    and (r.get("silent_tail") or 0) > args.max_silence
 ]
 bad += [int(i) for i, w in summary.get("stall_window", {}).items() if not w["during"]]
 # resume: delivery after the stall; close: the device closed the stalled stream

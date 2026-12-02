@@ -181,8 +181,8 @@ same order per entity, and the listing first.
 - `sse_multi.py HOST SECONDS --out PREFIX [--sessions N] [--stall IDX:FROM:TO --stall-expect resume|close --rcvbuf
   IDX:2048] [--late-joins K]`: raw TCP readers, every event timestamped into PREFIX-sN.jsonl plus the raw body. The
   summary has per-session counts, gaps, repeats and backwards steps per counter entity, `listing_first`, a cross-session
-  byte compare over the common value range, the stall window rates and how the stalled session ended. A session whose
-  last state is more than `--max-silence` (5) s before its end fails. `cmp_builds.py A B` byte-compares the same
+  byte compare over the common value range, the stall window rates and how the stalled session ended. A session (a resumed
+  stalled one too) where any counter entity's last state is more than `--max-silence` (5) s before its end fails. `cmp_builds.py A B` byte-compares the same
   (entity, counter) between two builds' runs. Every listed counter entity must get a state in each full session.
 - `sse-common.yaml`: 6 counter sensors at 200 to 500 ms, a `Mid` 646 B JSON (over the 512 B ESP8266 stack buffer) and
   a `Big` 1446 B one (over 1024 B elsewhere), and a heap, loop stack and allocation probe every 2 s (`alloc_hook.cpp`).
