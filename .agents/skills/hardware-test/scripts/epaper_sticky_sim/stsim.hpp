@@ -90,15 +90,16 @@ static void IRAM_ATTR tick(void *) {
   const int64_t now = esp_timer_get_time();
   portENTER_CRITICAL(&MUX);
   const int lv = level_locked(now);
-  portEXIT_CRITICAL(&MUX);
+  // write the pad under the lock, so a stale idle level from the timer cannot land after a fresh set_busy()
   if (lv < 0) {
     // the busy pin's own setup clears the pull-up install() set, so mode 7 keeps restoring it
     if (M.mode == M_PULLUP_FLOAT)
       gpio_ll_pullup_en(&GPIO, M.gpio);
-    return;
+  } else {
+    gpio_ll_set_level(&GPIO, (gpio_num_t) M.gpio, lv);
+    gpio_ll_output_enable(&GPIO, (gpio_num_t) M.gpio);
   }
-  gpio_ll_set_level(&GPIO, (gpio_num_t) M.gpio, lv);
-  gpio_ll_output_enable(&GPIO, (gpio_num_t) M.gpio);
+  portEXIT_CRITICAL(&MUX);
 }
 
 inline void drive_now() { tick(nullptr); }
@@ -377,6 +378,9 @@ inline void poll() {
     ESP_LOGI(TAG, "STEP %d done in %u ms (comp idle=%d) windows=%u cmds=%u busy_periods=%u viol=%u", R.step,
              (unsigned) (now - R.t0), R.idle_comp ? (int) R.idle_comp() : -1, (unsigned) M.windows, (unsigned) M.cmds,
              (unsigned) M.busy_periods, (unsigned) M.violations);
+    // the driver abandons an update after 120 s busy and goes idle, so count that step as failed too
+    if (now - R.t0 >= 120000)
+      R.fails++;
     flush_group();
     R.pending = false;
     R.step++;
