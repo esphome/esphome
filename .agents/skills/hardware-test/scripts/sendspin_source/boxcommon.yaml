@@ -2,6 +2,8 @@ esphome:
   name: ${name}
   includes:
     - tonegen.hpp
+  on_loop:
+    - lambda: tg::loop_tick();
   on_boot:
     priority: -100
     then:
@@ -79,9 +81,6 @@ sendspin:
         - logger.log: "SRC streaming stopped"
 
 interval:
-  - interval: 0ms
-    then:
-      - lambda: tg::loop_tick();
   - interval: 5s
     then:
       - lambda: |-

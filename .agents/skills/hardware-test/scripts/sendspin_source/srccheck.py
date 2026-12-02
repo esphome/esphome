@@ -51,8 +51,8 @@ if n > sr:
     sp = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
     sp[:5] = 0
     out.append(f"ch0_peak_hz={np.argmax(sp) * sr / len(seg):.1f}")
-if "--pattern" in sys.argv and (ch != 2 or sw != 2):
-    print(" ".join(out), f"pattern=SKIPPED(ch={ch},bits={sw * 8})")
+if "--pattern" in sys.argv and (ch != 2 or sw != 2 or sr != 48000):
+    print(" ".join(out), f"pattern=SKIPPED(ch={ch},bits={sw * 8},rate={sr})")
     sys.exit(1)
 if "--pattern" in sys.argv:
     sine = np.array(
