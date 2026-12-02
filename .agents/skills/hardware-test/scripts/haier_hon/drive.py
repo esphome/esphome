@@ -37,6 +37,16 @@ OPTS = ("boot-alarms", "hold", "alarm-gap", "late", "churn-gap", "churn-n")
 opt = lambda a: "=" in a and a[2:].split("=", 1)[0] in OPTS  # noqa: E731
 if bad := [a for a in sys.argv[5:] if a[2:] not in FLAGS and not opt(a)]:
     raise SystemExit(f"unknown options: {' '.join(bad)}")
+RESET_SUB = ("--reset-bypass", "--keep-alarms", "--repeat-same", "--late=")
+if (
+    any(a.startswith(RESET_SUB) for a in sys.argv[5:])
+    and "--reset-case" not in sys.argv
+):
+    raise SystemExit(
+        "--reset-bypass, --keep-alarms, --repeat-same and --late= need --reset-case"
+    )
+if "--reset-case" in sys.argv and SCEN != "diag":
+    raise SystemExit("--reset-case only runs in the diag scenario")
 FIRST_UNSOLICITED = "--first-alarm-unsolicited" in sys.argv
 sim = HonSim(PORT, f"{OUT}-sim.log")
 apilog = pathlib.Path(f"{OUT}-api.log").open("a", encoding="utf-8", buffering=1)  # noqa: SIM115
