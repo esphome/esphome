@@ -1,8 +1,8 @@
-"""model.py: Python models of the dev cse7766 parser and three FrameReader versions from esphome#23506, run over
+"""model.py: Python models of the cse7766 parser from before esphome#23506 and three FrameReader versions from esphome#23506, run over
 drive.py's cases, to predict which tagged frames each should report. A 1 s idle precedes each case and a float step
 is an idle gap; a gap of 500 ms or more resets the parser on the next byte.
 
-Models: `dev` (byte state machine), `fr` (FrameReader<23, 0x5A>, the byte before 0x5A is the first header byte),
+Models: `old` (the byte state machine dev had before esphome#23506; dev now matches `fr_final`), `fr` (FrameReader<23, 0x5A>, the byte before 0x5A is the first header byte),
 `fr_hdr` (also refuses a 0x5A whose previous byte is no valid first header byte, and forgets it at a gap),
 `fr_final` (also forgets the previous byte after a good frame, so its checksum never stands in for a lost header).
 """
@@ -22,7 +22,7 @@ def volt(d: list[int], off: int) -> int:
     )
 
 
-class Dev:
+class Old:
     def __init__(self) -> None:
         self.buf, self.i, self.out, self.warn = [0] * 24, 0, [], 0
 
@@ -103,7 +103,7 @@ class Fr:
 
 
 MODELS = {
-    "dev": Dev,
+    "old": Old,
     "fr": lambda: Fr(False, False),
     "fr_hdr": lambda: Fr(True, False),
     "fr_final": lambda: Fr(True, True),

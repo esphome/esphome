@@ -1,7 +1,7 @@
 """reboot.py IP COUNT OUTFILE: press the Restart button COUNT times; after each boot reconnect, subscribe to logs
 and keep the cse7766 frame counter lines (frames since boot, cse7766 WARN lines since boot, warn flag) for 45 s.
-Exits 1 when a boot gives no counter line, the link drops during the 45 s or the uptime shows the device did not
-restart. API_KEY selects Noise."""
+Exits 1 when a boot gives no counter line or parses no frame, the link drops during the 45 s or the uptime shows
+the device did not restart. API_KEY selects Noise."""
 
 import asyncio
 import contextlib
@@ -47,15 +47,28 @@ async def press_restart() -> float:
     sys.exit("could not press Restart")
 
 
+async def reconnect():
+    """Connect and read the device info, retrying the pair as press_restart() does."""
+    for _ in range(5):
+        lost, on_stop = stop_event()
+        c = await connect(IP, tries=120, on_stop=on_stop)
+        try:
+            return c, lost, await c.device_info()
+        except Exception as e:  # noqa: BLE001
+            print(f"device_info failed, retrying: {type(e).__name__}", flush=True)
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(c.disconnect(), 5)
+    sys.exit("could not read the device info after the restart")
+
+
 async def main() -> None:
     with pathlib.Path(OUT).open("w", encoding="utf-8") as out:
         for i in range(N):
             pressed = await press_restart()
             await asyncio.sleep(8)
             t0 = time.monotonic()
-            lost, on_stop = stop_event()
-            c = await connect(IP, tries=120, on_stop=on_stop)
-            di = await c.device_info()
+            c, lost, di = await reconnect()
+            back = time.monotonic() - t0
             got: list[tuple[float, str]] = []
             c.subscribe_logs(
                 lambda m, got=got: got.append((time.monotonic(), log_text(m))),
@@ -71,7 +84,7 @@ async def main() -> None:
             w = [x for x in lines if ("[W]" in x or "[E]" in x) and "cse7766" in x]
             # write the boot's lines before the checks below can exit
             out.write(
-                f"== boot {i + 1} reconnect after {time.monotonic() - t0 - 45:.1f} s, compiled {di.compilation_time}\n"
+                f"== boot {i + 1} reconnect after {back:.1f} s, compiled {di.compilation_time}\n"
             )
             out.writelines(x + "\n" for x in cnt + w)
             if dropped:
@@ -81,6 +94,8 @@ async def main() -> None:
                 sys.exit(f"boot {i + 1}: API link lost during the 45 s capture")
             if not cnt:
                 sys.exit(f"boot {i + 1}: no counter line in 45 s")
+            if not any(int(re.search(r"frames parsed: (\d+)", x)[1]) for x in cnt):
+                sys.exit(f"boot {i + 1}: no frame parsed in 45 s")
             # uptime at the first counter line, against the time since the press when it arrived (+1 s rounding)
             seen = next(t for t, x in got if "frames parsed" in x)
             if int(re.search(r"up=(\d+)s", cnt[0])[1]) > seen - pressed + 1:

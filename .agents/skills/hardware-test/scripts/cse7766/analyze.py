@@ -1,6 +1,6 @@
 """analyze.py OBS_FILE [SKIP_S]: per-entity summary of an observe.py capture (full entity names), the device-side
 frame counter, the warn flag from the counters.yaml line, and every cse7766 warning or error line. SKIP_S drops the first
-seconds (after a reboot). Exits 1 when the capture has no counter line or no sensor reading."""
+seconds (after a reboot). Exits 1 when the capture has no counter line, no parsed frame or no sensor reading."""
 
 import contextlib
 import math
@@ -56,3 +56,5 @@ if not fr or not vals:
     sys.exit(
         "no counter line or no sensor reading in the capture (counters.yaml missing, or the API link dropped?)"
     )
+if not any(fr):
+    sys.exit("the counter lines show no parsed frame")

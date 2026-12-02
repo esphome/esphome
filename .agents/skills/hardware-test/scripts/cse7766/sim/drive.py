@@ -173,6 +173,11 @@ def summarize(lines: list[str]) -> dict:
     return {"tags": tags, "warn": warn, "warn_flags": flags}
 
 
+def dups(got: list[int], expect: list[int]) -> list[int]:
+    """Expected tags reported more often than expected: a frame parsed twice."""
+    return sorted(t for t in set(got) if t in expect and got.count(t) > expect.count(t))
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
@@ -212,11 +217,14 @@ async def main() -> None:
             "got": got,
             "lost": [t for t in expect if t not in got],
             "extra": [t for t in got if t not in expect] + odd,
+            "dup": dups(got, expect),
             "warn_lines": r["warn"],
             "warn_flags": r["warn_flags"],
         }
         print(json.dumps(res), flush=True)
         results.append(res)
+
+    stream_t0 = None
 
     def save() -> None:
         with pathlib.Path(a.out).open("w", encoding="utf-8") as fh:
@@ -225,6 +233,7 @@ async def main() -> None:
                     "name": a.name,
                     "compiled": info.compilation_time,
                     "link_lost": lost.is_set(),
+                    "stream_t0": stream_t0,
                     "results": results,
                 },
                 fh,
@@ -243,7 +252,7 @@ async def main() -> None:
     if not (cnts := [x for x in dev.logs if "CNT frames=" in x[1]]):
         sys.exit("no CNT frames= line before the stream")
     cnt0 = cnts[-1]
-    t0 = time.monotonic()
+    t0 = stream_t0 = time.monotonic()
     sent = 0
     while time.monotonic() - t0 < a.stream:
         await asyncio.to_thread(write, F(1000 + sent % 8000))

@@ -11,7 +11,7 @@ import time
 from aioesphomeapi import SensorInfo
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from apiconn import connect  # noqa: E402
+from apiconn import ConnectFailed, connect  # noqa: E402
 
 IP, MAX = sys.argv[1], float(sys.argv[2])
 WATTS = float(sys.argv[3]) if len(sys.argv) > 3 else 20
@@ -60,9 +60,7 @@ async def main() -> int:
             await asyncio.wait_for(wait_once(min(300, left)), left)
         except (Exception, SystemExit) as e:  # noqa: BLE001  timeouts and dropped links: reconnect
             # no power sensor, or a fatal connect error such as a wrong key: retrying cannot help
-            if isinstance(e, SystemExit) and (
-                e.code == 2 or " tries:" not in str(e.code)
-            ):
+            if isinstance(e, SystemExit) and not isinstance(e, ConnectFailed):
                 if e.code != 2:
                     print(e.code)
                 sys.exit(2)
