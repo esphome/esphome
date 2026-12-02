@@ -2,24 +2,26 @@
 in each of two captures."""
 
 import difflib
+import itertools
 import pathlib
 import re
 import sys
 
 
 def case_tx(path: str, case: int) -> list[str]:
-    out, cur, done = [], None, False
+    out, cur, done, seqs = [], None, False, []
     with pathlib.Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             if m := re.search(r"CASE (\d+) mode", line):
                 cur = int(m.group(1))
                 if cur == case:
-                    out = []  # a rerun after a crash starts the case again
+                    out, seqs = [], []  # a rerun after a crash starts the case again
                 continue
             if cur != case:
                 continue
-            if m := re.search(r"TX \d+ (c=\S+ n=\d+ h=\S+ d=\S*)", line):
-                out.append(m.group(1))
+            if m := re.search(r"TX (\d+) (c=\S+ n=\d+ h=\S+ d=\S*)", line):
+                seqs.append(int(m.group(1)))
+                out.append(m.group(2))
             if m := re.search(r"STEP (\d) start", line):
                 out.append(f"--- step {m.group(1)}")
             if "CASEDONE" in line:
@@ -27,6 +29,8 @@ def case_tx(path: str, case: int) -> list[str]:
                 break
     if not done or not any(e.startswith("c=") for e in out):
         sys.exit(f"{path}: case {case} has no TX groups or never reached CASEDONE")
+    if gaps := [b for a, b in itertools.pairwise(seqs) if b != a + 1]:
+        sys.exit(f"{path}: case {case} lost TX lines (sequence jumps to {gaps[:5]})")
     return out
 
 

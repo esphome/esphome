@@ -37,13 +37,15 @@ a violation.
 - `modes` in `example.yaml` lists the boot cases, one digit each (v1, v2, busy stuck high or low, floating, a v1
   that stays busy 25 ms after reset); the case index sits in `RTC_NOINIT` memory and survives `esp_restart()`.
   Each case runs six updates (full, partial, partial, unchanged frame, requested full, partial) and ends with a
-  `CASEDONE` line with the counters. A step gives up after 130 s, past the driver's 120 s busy timeout, so a stuck
-  busy case takes minutes; `fails` counts both a step that gave up and one the driver abandoned at 120 s.
-- Expected: case 1 ends with `fails 0 viol 0` on any tree. The default model in `example.yaml` only speaks
-  v1 on dev, so there case 2 is the baseline failure (busy timeouts, nonzero `fails`); it passes only with a model that
-  detects the version. Use `modes: "1"` for a clean dev run.
-- `txcmp.py RUN_A CASE_A RUN_B CASE_B` compares one case's command groups between two captures, for example a
-  model that detects the version against the explicit model on dev.
+  `CASEDONE` line with the counters. A step gives up after 130 s, past the driver's 120 s busy timeout;
+  `fails` counts a step that gave up, one the driver abandoned at 120 s, and one (other than the unchanged frame)
+  that sent no commands, as after a failed display setup.
+- Expected with #23693: cases 1 and 2 both end with `fails 0 viol 0` and `PICKED version` 1 and 2. Stuck high reads
+  as v2 and stuck low as v1, so cases 3 and 4 should not reach the busy timeout either. On an older tree the model
+  only speaks v1 (set `version_expr: "-1"`), and case 2 fails with busy timeouts.
+- `txcmp.py RUN_A CASE_A RUN_B CASE_B` compares one case's command groups between two captures, for example the
+  detecting model against the separate v1 or v2 model on a tree from before #23693. It exits with an error when a
+  case never reached `CASEDONE` or its `TX` sequence numbers have a gap (lost log lines).
 - `lvadd.yaml` adds LVGL with `update_when_display_idle: true` and counts draws that start while the display is
   updating or the simulated chip is busy (must stay 0).
 - `epaper_spi`'s `clear()` fills white (`COLOR_ON`), so the test lambda draws with `COLOR_OFF`; otherwise every

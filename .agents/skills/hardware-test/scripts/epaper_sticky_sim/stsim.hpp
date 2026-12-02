@@ -334,6 +334,7 @@ struct Runner {
   bool disabled{false};
   uint32_t t0{0}, t_next{0};
   uint32_t fails{0};
+  uint32_t cmds0{0};
   int counter{0};
   bool done{false};
   bool pending{false};
@@ -381,6 +382,11 @@ inline void poll() {
     // the driver abandons an update after 120 s busy and goes idle, so count that step as failed too
     if (now - R.t0 >= 120000)
       R.fails++;
+    // a failed setup leaves the display a no-op; only step 3 (unchanged frame) may send nothing
+    if (R.step != 3 && M.cmds == R.cmds0) {
+      ESP_LOGW(TAG, "STEP %d sent no commands", R.step);
+      R.fails++;
+    }
     flush_group();
     R.pending = false;
     R.step++;
@@ -407,6 +413,7 @@ inline void poll() {
     R.full();
   ESP_LOGI(TAG, "STEP %d start (counter %d)", R.step, R.counter);
   R.t0 = now;
+  R.cmds0 = M.cmds;
   R.pending = true;
   R.update();
 }
