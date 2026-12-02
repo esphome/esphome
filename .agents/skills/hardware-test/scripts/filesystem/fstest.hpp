@@ -169,51 +169,58 @@ void basic(Filesystem *fs, const char *t) {
   ESP_LOGI(TAG, "== basic %s done pass=%u fail=%u", t, (unsigned) g_pass, (unsigned) g_fail);
 }
 
+// Every handle opens the same file, so the pool and not the 8-entry FakeFs directory is the limit
+static File g_files[34];
+static Dir g_dirs[10];
+static int open_all_files(Filesystem *fs) {
+  int n = 0;
+  for (; n < 34; n++) {
+    g_files[n] = fs->open("/pool", OPEN_READ);
+    if (!g_files[n].is_open())
+      break;
+  }
+  return n;
+}
+static int open_all_dirs(Filesystem *fs) {
+  int m = 0;
+  for (; m < 10; m++) {
+    g_dirs[m] = fs->open_dir("/");
+    if (!g_dirs[m].is_open())
+      break;
+  }
+  return m;
+}
+
 void pools(FakeFs *fs, const char *t, int want_files, int want_dirs) {
   const int pf = fs->pool_files(), pd = fs->pool_dirs();
   ESP_LOGI(TAG, "== pools %s: built with files=%d dirs=%d (want %d/%d)", t, pf, pd, want_files, want_dirs);
   FSCHECK(pf == want_files && pd == want_dirs, "%s pool sizes %d/%d", t, pf, pd);
-  static File files[34];
-  char path[16];
-  int n = 0;
-  for (; n < 34; n++) {
-    snprintf(path, sizeof(path), "/p%d", n);
-    files[n] = fs->open(path, OPEN_WRITE | OPEN_CREATE);
-    if (!files[n].is_open())
-      break;
+  {
+    File c = fs->open("/pool", OPEN_WRITE | OPEN_CREATE);
   }
+  const int n = open_all_files(fs);
   ESP_LOGI(TAG, "  %s opened %d files, then: %s", t, n, en(fs->last_error()));
   FSCHECK(n == want_files && fs->last_error() == FsError::FS_ERROR_TOO_MANY_OPEN, "%s file pool %d %s", t, n,
           en(fs->last_error()));
   if (n > 1) {
-    files[1].close();
-    files[1] = fs->open("/p1", OPEN_READ);
-    FSCHECK(files[1].is_open(), "%s freed file slot reused: %s", t, en(fs->last_error()));
-    File extra = fs->open("/p1", OPEN_READ);
+    g_files[1].close();
+    g_files[1] = fs->open("/pool", OPEN_READ);
+    FSCHECK(g_files[1].is_open(), "%s freed file slot reused: %s", t, en(fs->last_error()));
+    File extra = fs->open("/pool", OPEN_READ);
     FSCHECK(!extra.is_open() && fs->last_error() == FsError::FS_ERROR_TOO_MANY_OPEN, "%s full again", t);
   }
-  for (auto &f : files)
+  for (auto &f : g_files)
     f.close();
-  static Dir dirs[10];
-  int m = 0;
-  for (; m < 10; m++) {
-    dirs[m] = fs->open_dir("/");
-    if (!dirs[m].is_open())
-      break;
-  }
+  const int m = open_all_dirs(fs);
   ESP_LOGI(TAG, "  %s opened %d dirs, then: %s", t, m, en(fs->last_error()));
   FSCHECK(m == want_dirs && fs->last_error() == FsError::FS_ERROR_TOO_MANY_OPEN, "%s dir pool %d", t, m);
   if (m > 0) {
-    dirs[0].close();
-    dirs[0] = fs->open_dir("/");
-    FSCHECK(dirs[0].is_open(), "%s freed dir slot reused", t);
+    g_dirs[0].close();
+    g_dirs[0] = fs->open_dir("/");
+    FSCHECK(g_dirs[0].is_open(), "%s freed dir slot reused", t);
   }
-  for (auto &d : dirs)
+  for (auto &d : g_dirs)
     d.close();
-  for (int i = 0; i < n; i++) {
-    snprintf(path, sizeof(path), "/p%d", i);
-    fs->remove(path);
-  }
 }
 
 void media(FakeFs *fs, SwapDisk *disk, const char *t) {
@@ -246,8 +253,16 @@ void media(FakeFs *fs, SwapDisk *disk, const char *t) {
   FSCHECK(f.write("y", 1) == static_cast<int32_t>(FsError::FS_ERROR_CLOSED), "%s stale write on new mount", t);
   FSCHECK(f.close() == FsError::FS_ERROR_CLOSED, "%s stale close: %s", t, en(f.close()));
   FSCHECK(d.close() == FsError::FS_ERROR_CLOSED, "%s stale dir close", t);
-  // All slots are free again: the stale handles' slots were released by the unmount
   h.close();
+  // The unmount released the stale handles' slots: both pools fill up again
+  const int nf = open_all_files(fs), nd = open_all_dirs(fs);
+  FSCHECK(nf == fs->pool_files() && nd == fs->pool_dirs(), "%s slots free after media change: files %d dirs %d", t, nf,
+          nd);
+  for (auto &x : g_files)
+    x.close();
+  for (auto &x : g_dirs)
+    x.close();
+  fs->remove("/pool");
   ESP_LOGI(TAG, "== media %s done gen=%u pass=%u fail=%u", t, (unsigned) disk->get_media_generation(),
            (unsigned) g_pass, (unsigned) g_fail);
 }
@@ -401,8 +416,10 @@ void prep_shutdown(Filesystem *fs, const char *t, FakeFs *fake, SwapDisk *disk) 
   if (fake != nullptr) {
     g_shut_fake = fake;
     disk->powerdown_cb = powerdown_check;
-    ESP_LOGI(TAG, "PRE-SHUTDOWN %s wrote %d unsynced, media size of /shut.txt = %d", t, (int) w,
-             (int) fake->raw_size("/shut.txt"));
+    const int32_t sz = fake->raw_size("/shut.txt");
+    ESP_LOGI(TAG, "PRE-SHUTDOWN %s wrote %d unsynced, media size of /shut.txt = %d", t, (int) w, (int) sz);
+    // Otherwise the size 300 after shutdown would not show that the close ran
+    FSCHECK(sz != 300, "%s unsynced write already on the media before shutdown", t);
   } else {
     ESP_LOGI(TAG, "PRE-SHUTDOWN %s wrote %d unsynced", t, (int) w);
   }

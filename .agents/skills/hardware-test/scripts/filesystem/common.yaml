@@ -1,6 +1,7 @@
 # Shared harness for the filesystem bench test. Per-board files set name, the platform and fake_size.
 # Phase 0 runs the suites, writes /shut.txt without a sync and calls App.safe_reboot(); on_powerdown logs the
-# shutdown verdict (SUMMARY shutdown) just before the reboot. The phase survives in a restore_value global.
+# shutdown verdict (SUMMARY shutdown) just before the reboot. The phase survives in a restore_value global and
+# goes back to 0 after that boot, so any later boot runs again.
 esphome:
   name: ${name}
   includes:
@@ -17,6 +18,11 @@ esphome:
               id(phase) = 0;
             }
             ESP_LOGI("fstest", "BOOT phase=%d key=%u", id(phase), (unsigned) key);
+            if (id(dfake)->is_failed()) {
+              ESP_LOGE("fstest", "swapdisk setup failed, suites skipped");
+              id(phase) = 0;
+              return;
+            }
             if (id(phase) == 0) {
               fstest::basic(id(ffake), "fake");
               fstest::pools(id(ffake), "fake", 5, 2);
@@ -29,11 +35,9 @@ esphome:
               fstest::summary("phase0");
               id(phase) = 1;
               ESP_LOGI("fstest", "REBOOT via App.safe_reboot()");
-            } else if (id(phase) == 1) {
-              ESP_LOGI("fstest", "phase 1: no SUMMARY shutdown line before this boot means on_powerdown never ran");
-              id(phase) = 2;
             } else {
-              ESP_LOGI("fstest", "ALL DONE (phase %d)", id(phase));
+              ESP_LOGI("fstest", "ALL DONE: no SUMMARY shutdown line before this boot means on_powerdown never ran");
+              id(phase) = 0;  // the next boot, e.g. after flashing a component change, runs again
             }
         - delay: 1s
         - lambda: |-

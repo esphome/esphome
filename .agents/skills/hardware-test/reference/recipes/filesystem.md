@@ -3,8 +3,9 @@
 [#23430](https://github.com/esphome/esphome/pull/23430) adds a `filesystem` base class on top of the `storage` block
 devices: handle pools sized at codegen time, a mount on first use, and handles that go stale when the media changes.
 The kit in `scripts/filesystem/` tests it with no SD card or flash chip: a RAM block device that can be ejected and
-inserted, and a small filesystem that keeps everything on that device. Copy the folder and build from there:
-`components/` is a local `external_components` source and `fstest.hpp` is an `esphome: includes:` header.
+inserted, and a small filesystem that keeps everything on that device. Copy the folder and build from there with
+ESPHome run from a checkout that has #23430 (or dev once it is merged): `components/` is a local
+`external_components` source and `fstest.hpp` is an `esphome: includes:` header.
 
 - `components/swapdisk/`: test-only `storage:` platform. RAM media with `eject()` and `insert(wipe)` (each one moves
   the media generation), read, program and sync counters, a `powerdown_cb` called from `on_powerdown()`, and
@@ -24,11 +25,11 @@ inserted, and a small filesystem that keeps everything on that device. Copy the 
 
 Notes:
 
-- The phase is a `restore_value` global with a run key from `fnv1_hash(__DATE__ " " __TIME__)`, so every rebuild
-  of `main.cpp` starts at phase 0 (`App.get_build_time()` only changes with the config hash); to rerun without a code
-  change, change the content of `fstest.hpp` (a comment will do) or clean the build: a touch alone is not copied
-  into the build tree. The globals component saves the phase in `on_shutdown()`, which `App.safe_reboot()`
-  runs; a `global_preferences->sync()` right after the assignment would save nothing.
+- The phase is a `restore_value` global. The boot after the shutdown reboot sets it back to 0, so the next boot
+  (a reset, or a flash of a component change that leaves `main.cpp` alone) runs again; a run key from
+  `fnv1_hash(__DATE__ " " __TIME__)` also restarts at phase 0 when a rebuilt `main.cpp` is flashed in the middle of
+  a run. The globals component saves the phase in `on_shutdown()`, which `App.safe_reboot()` runs; a
+  `global_preferences->sync()` right after the assignment would save nothing.
 - ESP8266: `strcmp` on a `fs_error_to_string()` result or a log tag crashes (LoadStoreError in the ROM `strcmp`), as
   both live in flash; compare with `strcmp_P(ram, flash)`.
 - Allocation counting: `-Wl,--wrap=` of malloc, calloc and realloc on the ESP8266, `CONFIG_HEAP_USE_HOOKS` with
