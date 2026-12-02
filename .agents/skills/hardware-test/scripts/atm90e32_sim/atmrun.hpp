@@ -15,16 +15,18 @@ namespace atmrun {
 volatile bool counting{false};
 volatile uint32_t mallocs{0};
 inline uint32_t malloc_count() { return mallocs; }
+inline void count_malloc() { mallocs = mallocs + 1; }
 #else
 std::atomic<bool> counting{false};
 std::atomic<uint32_t> mallocs{0};
 inline uint32_t malloc_count() { return mallocs.load(); }
+inline void count_malloc() { mallocs.fetch_add(1, std::memory_order_relaxed); }
 #endif
 }  // namespace atmrun
 extern "C" void *__real_malloc(size_t size);
 extern "C" void *__wrap_malloc(size_t size) {
   if (atmrun::counting)
-    atmrun::mallocs = atmrun::mallocs + 1;
+    atmrun::count_malloc();
   return __real_malloc(size);
 }
 
@@ -121,7 +123,7 @@ inline void dump_sensors(int s) {
 static int k = -1, pending = -1;
 static bool done = false;
 inline void tick(atm90e32::ATM90E32Component *const hubs[3]) {
-  if (done || esphome::millis() < 8000)
+  if (done || (esphome::millis) () < 8000)
     return;
   if (k < 0) {
     atmsim::log_counts("setup");
