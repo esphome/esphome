@@ -21,6 +21,7 @@
 #endif
 #ifdef USE_RP2040
 #include <Arduino.h>
+#include <malloc.h>
 #endif
 #ifdef USE_ESP32
 #include <esp_heap_caps.h>
@@ -104,6 +105,26 @@ static uint32_t free_heap() {
   return 0;
 #endif
 }
+#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_RP2040) || defined(USE_LIBRETINY)
+static constexpr bool HAVE_FREE_HEAP = true;
+#else
+static constexpr bool HAVE_FREE_HEAP = false;
+#endif
+// RP2: getFreeHeap() misses blocks reused inside the arena, so also log mallinfo(); -1 elsewhere
+static int32_t arena_used() {
+#ifdef USE_RP2040
+  return (int32_t) mallinfo().uordblks;
+#else
+  return -1;
+#endif
+}
+static int32_t arena_size() {
+#ifdef USE_RP2040
+  return (int32_t) mallinfo().arena;
+#else
+  return -1;
+#endif
+}
 static int32_t live_allocs() {
 #ifdef SCHT_COUNT_NEW
   return g_live.load();
@@ -138,6 +159,11 @@ static uint32_t allocs() {
   return 0;
 #endif
 }
+#ifdef SCHT_COUNT_NEW
+static constexpr bool HAVE_ALLOCS = true;
+#else
+static constexpr bool HAVE_ALLOCS = false;
+#endif
 static bool cap_ok(const SchTest *s, uint32_t t0) { return s == g_self && t0 == g_t0; }
 template<typename L> static int fits(const L &) {
 #ifdef HAS_SCB
@@ -155,8 +181,9 @@ template<typename L> static int fits(const L &) {
     g_ts[idx] = millis(); \
     expr; \
     uint32_t f1_ = free_heap(), a1_ = allocs(); \
-    ESP_LOGI(TAG, "CASE %s size=%u fits_inline=%d call_heap=%d call_allocs=%u", label, sz_, fit_, (int) (f0_ - f1_), \
-             (unsigned) (a1_ - a0_)); \
+    /* -1: not measurable on this build */ \
+    ESP_LOGI(TAG, "CASE %s size=%u fits_inline=%d call_heap=%d call_allocs=%d", label, sz_, fit_, \
+             HAVE_FREE_HEAP ? (int) (f0_ - f1_) : -1, HAVE_ALLOCS ? (int) (a1_ - a0_) : -1); \
   } while (0)
 
 void SchTest::setup() {
@@ -175,12 +202,13 @@ void SchTest::setup() {
 void SchTest::heap_log_(const char *tag) {
   ESP_LOGI(TAG,
            "HEAP %s up=%u free=%u blk=%u min=%u rearm set=%u fired=%u cancel=%u bad=%u dr iter=%u fired=%u bad=%u "
-           "spbad=%u task sent=%u ran=%u bad=%u casebad=%u live=%d",
+           "spbad=%u task sent=%u ran=%u bad=%u casebad=%u live=%d used=%d arena=%d",
            tag, (unsigned) (millis() / 1000), (unsigned) free_heap(), (unsigned) max_block(), (unsigned) min_free(),
            (unsigned) this->rearm_set_, (unsigned) this->rearm_fired_, (unsigned) this->rearm_cancel_,
            (unsigned) this->rearm_bad_, (unsigned) this->dr_iter_, (unsigned) this->dr_fired_, (unsigned) this->dr_bad_,
            (unsigned) this->dr_sp_bad_, (unsigned) this->t_sent_.load(), (unsigned) this->t_ran_.load(),
-           (unsigned) this->t_bad_.load(), (unsigned) this->case_bad_, (int) live_allocs());
+           (unsigned) this->t_bad_.load(), (unsigned) this->case_bad_, (int) live_allocs(), (int) arena_used(),
+           (int) arena_size());
 }
 
 void SchTest::cases_() {
@@ -591,8 +619,9 @@ void SchTest::rx_step_(uint32_t now) {
       pos = buf_append_printf(buf, sizeof(buf), pos, " %c=%u/%u fail=%u", RX_NAMES[i], (unsigned) this->rx_kept_[i],
                               (unsigned) this->rx_exp_[i], (unsigned) this->rx_fail_[i]);
     }
-    ESP_LOGI(TAG, "RXSUM cycles=%u%s free=%u blk=%u min=%u", (unsigned) this->rx_cycle_, buf, (unsigned) free_heap(),
-             (unsigned) max_block(), (unsigned) min_free());
+    ESP_LOGI(TAG, "RXSUM cycles=%u%s free=%u blk=%u min=%u used=%d arena=%d", (unsigned) this->rx_cycle_, buf,
+             (unsigned) free_heap(), (unsigned) max_block(), (unsigned) min_free(), (int) arena_used(),
+             (int) arena_size());
   }
   if (this->rx_cycle_ >= this->rx_n_) {
     ESP_LOGI(TAG, "RXDONE");

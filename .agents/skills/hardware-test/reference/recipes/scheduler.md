@@ -55,12 +55,14 @@ nRF52 swap the platform block (nRF52 and a board without Wi-Fi also `!remove` `w
 `web_server`). Copy the whole kit directory (with `components/`), not only a per-run file; `secrets.yaml` needs
 `wifi_ssid` and `wifi_password` even for a run that removes `wifi` (any value). Serial captures use
 `serial_capture.py --baud 460800` to match `common.yaml`. A board reached only over OTA and the API needs
-`start_ms: 45000`, so the cases run after a log client is connected; capture with `scripts/ble_conn_interval/apilogcap.py HOST SECONDS OUT`.
+`start_ms: 45000`, so the cases run after a log client is connected; capture with `scripts/ble_conn_interval/apilogcap.py HOST SECONDS OUT` into a new `OUT` file per run (it
+appends, so a reused file keeps the last run's `RXDONE` and `soak_end`).
 
 - The worker is a FreeRTOS task on ESP32 and LibreTiny (stack in bytes on ESP-IDF, in words on LibreTiny), a Zephyr
   `k_thread` on nRF52 and a `std::thread` on host; RP2 and ESP8266 have none. BK72xx (ARMv5) has no atomic
   read-modify-write, so the task counters are single-writer, not `std::atomic`. `operator new` counting (`call_allocs`,
-  `live=` in the HEAP lines) is on for ESP32, host and Zephyr, off under ASan.
+  `live=` in the HEAP lines) is on for ESP32, host and Zephyr, off under ASan; `-1` means not measured. RP2 adds
+  `mallinfo()` `used=` and `arena=` to the HEAP and `RXSUM` lines, since its free heap barely moves.
 - Before #23433, `debug_scheduler: true` plus a `logger: on_message:` that schedules (a script with a 20 ms delay)
   deadlocked the ESP32 loopTask at boot (task WDT, CPU1 idle): debug logs were written under the scheduler mutex.
   With `debug_scheduler` the main loop cannot drain 2000 cross-task defers/s; the kit's task sleeps 50 ms per round

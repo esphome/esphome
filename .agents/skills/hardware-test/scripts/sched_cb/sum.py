@@ -60,13 +60,13 @@ def summary(path: str) -> str:
             bool(re.search(r"CASEFIRE std_function_lvalue .*ok=1", txt))
             and "source_still_callable=1" in txt
         )
-    # the first interval run logs period=0
+    # only the first interval run (n=0) logs period=0
     timing = [
-        (m[1], int(m[2]) - int(m[3]))
+        (m[2], int(m[3]) - int(m[4]))
         for m in re.finditer(
-            r"CASEFIRE \S+ .*?(elapsed|period)=(\d+) expected=(\d+)", txt
+            r"CASEFIRE \S+ (n=\d+ )?.*?(elapsed|period)=(\d+) expected=(\d+)", txt
         )
-        if not (m[1] == "period" and m[2] == "0")
+        if not (m[1] == "n=0 " and m[2] == "period" and m[3] == "0")
     ]
     ok["timing"] = bool(timing) and all(
         (-50 if kind == "period" else 0) <= d <= CASE_LATE_MS for kind, d in timing
@@ -108,6 +108,8 @@ def summary(path: str) -> str:
         else:
             out += " | free n/a (no heap stats on this platform)"
         out += f" live {num(start, 'live')}->{num(end, 'live')}"
+        if (used := num(end, "used")) is not None and used >= 0:
+            out += f" used {num(start, 'used')}->{used}"
     else:
         out += f" | soak lines {len(soak)} (no soak_end)"
     # RX button runs log only "RX case=" verdicts; an rx: N run logs RXSTART, RXSUM every 5 cycles and RXDONE
