@@ -1,11 +1,12 @@
 """wifidrv.py PORT OUT --secrets FILE [--rounds N | --sweep a,b,c --reps N | --inject N]: Improv serial Wi-Fi
 failure timing flow in one boot of a freshly erased board.
 
-Prints one RESULT line per step: label, outcome (error/provisioned/none), seconds from WIFI_SETTINGS to the reply,
+Prints one RESULT line per step: label, outcome (error, error-CODE for other Improv errors, provisioned, none), seconds from WIFI_SETTINGS to the reply,
 and for failures on a connected device the seconds until the device logged CONNSTATE 1 again (`before` when it was
-back before the reply, `stayed` when it never went offline). Before each connected-device step the device is
+back before the reply, `stayed` when it never went offline), and for a replace any reply to the first send that
+came in before the replace (`early=`). Before each connected-device step the device is
 provisioned again if its last CONNSTATE is 0, and the run stops if that fails. Exits 1 when a step got no reply, a
-step that must connect did not, or the board rebooted. The raw stream (with credentials) goes to OUT, and OUT.ts gets
+step that must connect did not, a step got another Improv error, or the board rebooted. The raw stream (with credentials) goes to OUT, and OUT.ts gets
 each log line with its host time and passwords masked."""
 
 import argparse
@@ -54,6 +55,10 @@ class Drv:
         d.log.write = w
 
     def mark(self, text: str) -> None:
+        # Let a password line finish first, or its tail lands after the marker without the prefix PW_RE masks
+        end = time.time() + 0.5
+        while PW_RE.search(self.part) and time.time() < end:
+            self.d.pump(0.05)
         line = f"\n### HOST {time.time() - self.d.t0:8.2f} {text}\n"
         print(line.strip(), flush=True)
         self.d.log.write(line.encode())
@@ -63,15 +68,22 @@ class Drv:
         self.d.ser.write(frame(cmd, data))
         self.d.ser.flush()
 
+    @staticmethod
+    def classify(e) -> str | None:
+        """Outcome of a valid Improv error or WIFI_SETTINGS reply frame, else None."""
+        if e[1] == 2 and e[3] and e[2][0]:
+            return "error" if e[2][0] == 3 else f"error-{e[2][0]}"
+        if e[1] == 4 and e[3] and e[2][0] == WIFI_SETTINGS:
+            return "provisioned"
+        return None
+
     def outcome(self, start: int, timeout: float):
         end = time.time() + timeout
         while time.time() < end:
             self.d.pump(0.1)
             for e in self.d.events[start:]:
-                if e[1] == 2 and e[3] and e[2][0] == 3:
-                    return "error", e[0]
-                if e[1] == 4 and e[3] and e[2][0] == WIFI_SETTINGS:
-                    return "provisioned", e[0]
+                if res := self.classify(e):
+                    return res, e[0]
         return "none", None
 
     def conn_state(self, since: int = 0) -> int:
@@ -108,9 +120,7 @@ class Drv:
         if replace:
             delay, rssid, rpw = replace
             self.d.pump(delay)
-            early = [
-                e for e in self.d.events[start:] if e[1] == 2 and e[3] and e[2][0] == 3
-            ]
+            early = [c for e in self.d.events[start:] if (c := self.classify(e))]
             start = len(self.d.events)
             self.mark(f"STEP {label} replace after {delay}s")
             t0 = time.time() - self.d.t0
@@ -133,9 +143,11 @@ class Drv:
                 back_s = "never" if ret is None else f"{ret:.1f}"
         if res == "none":
             self.problems.append(f"{label}: no reply")
+        elif res.startswith("error-"):
+            self.problems.append(f"{label}: Improv {res}")
         print(
             f"RESULT {label} outcome={res} t={'-' if dt is None else f'{dt:.1f}'} "
-            f"back={back_s}{' early_error' if early else ''}",
+            f"back={back_s}{' early=' + ','.join(early) if early else ''}",
             flush=True,
         )
         self.mark(f"STEP {label} end {res}")

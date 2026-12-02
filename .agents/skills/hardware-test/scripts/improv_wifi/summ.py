@@ -28,8 +28,8 @@ steps = re.split(r"\n### HOST +[\d.]+ STEP (\S+) send\n", raw)
 print(f"{n}:")
 for lbl, body in zip(steps[1::2], steps[2::2], strict=False):
     body = body.split(f"STEP {lbl} end")[0]
-    want = re.findall(r"Received settings: SSID=([^,]+),", body)
-    conns = re.findall(r"Connecting to '([^']*)'", body)
+    want = re.findall(r"Received settings: SSID=(.*), password=", body)
+    conns = re.findall(r"Connecting to '(.*)' \(.*\(priority", body)
     other = sum(1 for c in conns if c not in want)
     counts = " ".join(f"{k}={len(re.findall(p, body))}" for k, p in COUNTS.items())
     print(

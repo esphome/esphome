@@ -156,16 +156,19 @@ then right 1.0 s apart, then on the connected device a wrong password twice and 
 provisioned again when the failure leaves it offline), a replace 0.3 s and 2.5 s after the first send, and the same
 credentials again. Each step prints a `RESULT` line: the outcome, the seconds to the Improv reply and, after a failure
 on a connected device, the seconds until it logged `CONNSTATE 1` again (`before` if it was back before the reply,
-`stayed` if it never went offline). Each connected-device step first provisions the device again when its last
+`stayed` if it never went offline); a replace step adds `early=` with any reply to the first send that came before the
+replace (on the ESP8266 baseline, `early=provisioned`). Each connected-device step first provisions the device again when its last
 `CONNSTATE` is 0, and the run stops if that fails. The driver exits 1 (with `PROBLEM` lines) when a step got no reply,
-a provisioning that must connect did not, or the board rebooted; it does not judge the timing outcomes. `--sweep 1.5,2.0,2.5,3.0 --reps 3` runs
+a provisioning that must connect did not, an Improv error other than `unable_to_connect` came back
+(`error-CODE`), or the board rebooted; it does not judge the timing outcomes. `--sweep 1.5,2.0,2.5,3.0 --reps 3` runs
 wrong-then-right rounds on a connected device; `--inject N` runs N correct provisions.
 
 - `common.yaml` logs `CONNSTATE` on every `is_connected()` change; `example.yaml` is the per-run file.
   `run.sh NAME [args]` erases, flashes and runs it (output in `out/`, `OUTN` renames it).
 - `summ.py NAME`: per step the connect attempts, attempts at another network than the one sent, `Auth Leave` and
   expected-leave lines, failures, saves. `ana.py NAME` flags a first attempt that failed within 0.5 s with no reason
-  line and times `CONNSTATE 0`; `ana.py NAME --replace` looks at the replacing attempt instead. `ext.py RAW FROM TO
+  line and times `CONNSTATE 0`; `ana.py NAME --replace` looks at the replacing attempt instead, where reason lines of
+the replaced attempt do not count. `ext.py RAW FROM TO
   [REGEX]` prints the log between two step markers with passwords masked.
 - `inject.yaml` (test only, needs `WiFiComponent::get_connect_attempts()` from #23702) fails the first attempt of each
   provisioning by disconnecting the driver once `get_connect_attempts()` has been 1 for `WTEST_INJECT_MS` (300 ms). On

@@ -2,7 +2,8 @@
 no Disconnected reason), the CONNSTATE 0 delay after the first 'Connecting to', and the Improv outcome (timed at the
 reply marker).
 ana.py NAME --replace: for steps with a replace, the replacing attempt instead (instant failure, Auth Leave,
-expected-leave lines, extra attempts until the outcome)."""
+expected-leave lines, extra attempts until the outcome); there the replaced attempt's Disconnected reason lines may
+come between the replacing attempt and its retry and do not count against an instant failure."""
 
 import pathlib
 import sys
@@ -19,14 +20,16 @@ def attempt(s: str) -> bool:
     return "Connecting to '" in s  # not "Connecting to network failed"
 
 
-def instant_fail(ev: list[tuple[float, str]], i0: int, disc_ends: bool) -> bool:
-    """The attempt at ev[i0] moved to the retry phase within 0.5 s without a Disconnected reason line."""
+def instant_fail(ev: list[tuple[float, str]], i0: int, allow_reason: bool) -> bool:
+    """The attempt at ev[i0] moved to the retry phase within 0.5 s, without a Disconnected reason line unless
+    allow_reason."""
     t0 = ev[i0][0]
-    keys = NEXT + ("Disconnected",) if disc_ends else NEXT
-    nxt = next(((t, s) for t, s in ev[i0 + 1 :] if any(k in s for k in keys)), None)
+    nxt = next(((t, s) for t, s in ev[i0 + 1 :] if any(k in s for k in NEXT)), None)
     if nxt is None or "Retry phase" not in nxt[1] or nxt[0] - t0 >= 0.5:
         return False
-    return disc_ends or not any("Disconnected" in s for t, s in ev[i0:] if t <= nxt[0])
+    return allow_reason or not any(
+        "Disconnected" in s for t, s in ev[i0:] if t <= nxt[0]
+    )
 
 
 # split into steps; in replace mode a step starts at its replace marker
@@ -64,7 +67,7 @@ if replace_mode:
         if not c:
             continue
         cnt["steps"] += 1
-        cnt["instant"] += instant_fail(ev, c[0], disc_ends=True)
+        cnt["instant"] += instant_fail(ev, c[0], allow_reason=True)
         cnt["authleave"] += sum("Auth Leave" in s for _, s in ev)
         cnt["exp_attempt"] += sum("previous attempt" in s for _, s in ev)
         cnt["exp_ap"] += sum("previous AP" in s for _, s in ev)
@@ -78,7 +81,7 @@ for lbl, ev in steps:
     if i0 is None:
         continue
     c0 = ev[i0][0]
-    inst = instant_fail(ev, i0, disc_ends=False)
+    inst = instant_fail(ev, i0, allow_reason=False)
     cs0 = next((t for t, s in ev[i0:] if "CONNSTATE 0" in s), None)
     end = next(((t, s) for t, s in ev if s.startswith("REPLY")), None)
     total += 1
