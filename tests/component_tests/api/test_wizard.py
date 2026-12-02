@@ -17,12 +17,7 @@ from esphome.components.homeassistant.switch import SUPPORTED_DOMAINS as SWITCH_
 from esphome.config import load_config
 from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObjClass
-from esphome.helpers import (
-    fnv1_hash,
-    fnv1_hash_object_id,
-    fnv1a_32bit_hash,
-    zstd_module,
-)
+from esphome.helpers import fnv1_hash, fnv1_hash_name, fnv1a_32bit_hash, zstd_module
 from tests.component_tests.helpers import get_define_value
 
 ESP32_HEADER = """
@@ -651,6 +646,18 @@ def _buffer(main_cpp: str, input_id: str) -> str:
     return re.search(rf"\{{{fnv1_hash(input_id)}u, (\w+)", main_cpp)[1]
 
 
+def _button_press_call(button_id: str, main_cpp: str) -> str:
+    """The one statement of the generated press function of an ApplyButton."""
+    fn = re.search(rf"new\({button_id}\) button::ApplyButton<(\w+)>\(\);", main_cpp)
+    assert fn is not None
+    body = re.search(
+        rf"static void {fn.group(1)}\(button::Button \* entity\) \{{\n  (.*?)\n\}}",
+        main_cpp,
+    )
+    assert body is not None
+    return body.group(1)
+
+
 def test_text_select_and_button_default_to_their_domains(
     tmp_path: Path, generate_main: Callable[[str | Path], str]
 ) -> None:
@@ -669,8 +676,11 @@ def test_text_select_and_button_default_to_their_domains(
     # A number takes number and input_number entities, and the other sensors take anything
     assert filters[fnv1_hash("ha_number")] == [{"domain": ["input_number", "number"]}]
     assert filters[fnv1_hash("ha_binary")] is None
-    for entity in ("ha_txt", "ha_select", "ha_button"):
+    for entity in ("ha_txt", "ha_select"):
         assert f"{entity}->set_entity_id({_buffer(main_cpp, entity)});" in main_cpp
+    assert _button_press_call("ha_button", main_cpp) == (
+        f"homeassistant::press_button_entity(entity, {_buffer(main_cpp, 'ha_button')});"
+    )
 
 
 @pytest.mark.parametrize(
@@ -762,7 +772,7 @@ def blob_in(main_cpp: str) -> bytes:
 def entity_hash(main_cpp: str, variable: str) -> int:
     """The key the generated code passes to configure_entity_, which ListEntities then sends."""
     match = re.search(
-        rf'App\.register_switch\({variable}, ESPHOME_PSTR\("[^"]*"\), (\d+)UL, \d+\)',
+        rf'esphome::Application::configure_switch\({variable}, ESPHOME_PSTR\("[^"]*"\), (\d+)(?:UL)?, \d+\)',
         main_cpp,
     )
     assert match is not None, variable
@@ -885,7 +895,13 @@ def test_inputs_have_buffers_hashes_and_a_table(
     assert len(set(buffers.values())) == len(entities)
     assert get_define_value("API_WIZARD_INPUT_COUNT") == str(len(entities))
     for entity in entities[:-2]:
+        if entity == "ha_button":
+            continue
         assert f"{entity}->set_entity_id({buffers[entity]});" in main_cpp
+    # The button's generated press function reads the buffer, which is declared before it
+    call = f"homeassistant::press_button_entity(entity, {buffers['ha_button']});"
+    assert _button_press_call("ha_button", main_cpp) == call
+    assert main_cpp.index(f"static char {buffers['ha_button']}[") < main_cpp.index(call)
     # The standalone inputs are objects that read the same buffer
     assert f"WizardInput({buffers['weather_input']})" in main_cpp
     assert f"WizardInput({buffers['unset_input']})" in main_cpp
@@ -1121,7 +1137,7 @@ def test_entities_sharing_a_name_are_told_apart_by_platform(
     )
 
     # The key is the same, so the platform is what says which entity is meant
-    key = fnv1_hash_object_id("Power")
+    key = fnv1_hash_name("Power")
     assert wizard_entities(main_cpp) == [
         {"key": key, "platform": "sensor"},
         {"key": key, "platform": "switch"},
@@ -1161,9 +1177,9 @@ def test_a_datetime_entity_has_the_platform_of_its_type(
     )
 
     assert wizard_entities(main_cpp) == [
-        {"key": fnv1_hash_object_id("Day"), "platform": "date"},
-        {"key": fnv1_hash_object_id("Hour"), "platform": "time"},
-        {"key": fnv1_hash_object_id("Moment"), "platform": "datetime"},
+        {"key": fnv1_hash_name("Day"), "platform": "date"},
+        {"key": fnv1_hash_name("Hour"), "platform": "time"},
+        {"key": fnv1_hash_name("Moment"), "platform": "datetime"},
     ]
 
 
@@ -1190,7 +1206,7 @@ def test_an_entity_declared_in_its_component_has_the_platform_of_its_class(
     )
 
     assert wizard_entities(main_cpp) == [
-        {"key": fnv1_hash_object_id("Latitude"), "platform": "sensor"}
+        {"key": fnv1_hash_name("Latitude"), "platform": "sensor"}
     ]
 
 
@@ -1297,8 +1313,9 @@ def test_two_entities_with_the_same_role_are_rejected(tmp_path: Path) -> None:
 
     assert config_errors(path) == [
         (
-            "Wizard entities 'sw' and 'sw2' both have the role 'example.enable', "
-            "so only one of them can be in the wizard"
+            "Wizard entities 'sw' and 'sw2' both have the role 'example.enable'. "
+            "Keep only one of them in the wizard, or change the role of one "
+            "if its configuration sets it"
         )
     ]
 

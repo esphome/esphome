@@ -8,7 +8,7 @@ import re
 import string
 from unittest.mock import patch
 
-from hypothesis import example, given, settings
+from hypothesis import example, given
 from hypothesis.strategies import builds, integers, ip_addresses, one_of, text
 import pytest
 import voluptuous as vol
@@ -453,10 +453,6 @@ def test_boolean__invalid(value):
         cv.boolean(value)
 
 
-# deadline disabled: the validator is trivially fast, but Hypothesis's per-example
-# deadline can spuriously trip on slow/loaded CI runners (e.g. one example hitting
-# a GC pause), making this a flaky failure. Matches test_helpers.py.
-@settings(deadline=None)
 @given(value=ip_addresses(v=4).map(str))
 def test_ipv4__valid(value):
     cv.ipv4address(value)
@@ -468,7 +464,6 @@ def test_ipv4__invalid(value):
         cv.ipv4address(value)
 
 
-@settings(deadline=None)
 @given(value=ip_addresses(v=6).map(str))
 def test_ipv6__valid(value):
     cv.ipaddress(value)
@@ -1614,6 +1609,12 @@ def test_validate_id_name_vscode_no_substitution() -> None:
 def test_validate_id_name_reserved() -> None:
     with pytest.raises(Invalid, match="reserved internally"):
         cv.validate_id_name("alarm")
+
+
+@pytest.mark.parametrize("name", ["App", "app_lists", "AppList"])
+def test_validate_id_name_reserved_core_names(name: str) -> None:
+    with pytest.raises(Invalid, match="reserved internally"):
+        cv.validate_id_name(name)
 
 
 def test_validate_id_name_integration_conflict() -> None:
@@ -2802,6 +2803,45 @@ def test_enum_valid_with_hyphen() -> None:
     assert result.enum_value == 1
 
 
+@pytest.mark.parametrize(
+    ("unit", "value", "expected"),
+    [
+        ("ms", "100ms", 100),
+        ("ms", "0.2s", 200),
+        ("ms", {"milliseconds": 200}, 200),
+        ("us", "1100 us", 1100),
+        ("us", "1.1ms", 1100),
+    ],
+)
+def test_time_period_enum_valid(unit: str, value: object, expected: int) -> None:
+    mapping = {100: "A", 200: "B", 1100: "C"}
+    result = cv.time_period_enum(mapping, unit=unit)(value)
+    reference = cv.enum(mapping, int=True)(expected)
+    assert result == reference
+    assert type(result) is type(reference)
+    assert result.enum_value == reference.enum_value
+
+
+@pytest.mark.parametrize(
+    ("unit", "value", "match"),
+    [
+        ("ms", "150ms", "Unknown value '150ms', valid options are 100ms, 200ms"),
+        ("ms", "1100us", "Maximum precision is milliseconds"),
+        ("ms", "-100ms", "value must be at least"),
+        ("ms", 100, "has no time"),
+        ("us", "100ns", "Maximum precision is microseconds"),
+    ],
+)
+def test_time_period_enum_invalid(unit: str, value: object, match: str) -> None:
+    with pytest.raises(Invalid, match=match):
+        cv.time_period_enum({100: "A", 200: "B"}, unit=unit)(value)
+
+
+def test_time_period_enum_schema_extract() -> None:
+    extracted = cv.time_period_enum({100: "A", 200: "B"})(SCHEMA_EXTRACT)
+    assert list(extracted) == ["100ms", "200ms"]
+
+
 # ---------------------------------------------------------------------------
 # lambda_ / returning_lambda
 # ---------------------------------------------------------------------------
@@ -3730,3 +3770,12 @@ def test_every_platformio_only_platform_rejects_arduino_toolchain(
     CORE.toolchain = Toolchain.ARDUINO
     with pytest.raises(Invalid, match="Unsupported toolchain 'arduino'"):
         module.CONFIG_SCHEMA(dict(minimal_config))
+
+
+def test_git_schema_password_is_sensitive() -> None:
+    """A git source password is tagged for redaction and keeps its value."""
+    config = cv.GIT_SCHEMA(
+        {"url": "https://example.com/repo.git", "password": "hunter2"}
+    )
+    assert isinstance(config["password"], Sensitive)
+    assert config["password"] == "hunter2"

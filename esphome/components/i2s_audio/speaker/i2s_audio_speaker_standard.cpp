@@ -294,7 +294,9 @@ void I2SAudioSpeaker::run_speaker_task() {
       uint32_t real_frames_total = 0;
       bool partial_write_failure = false;
 
-      if (!this->pause_state_) {
+      const bool idle = this->leave_idle_if_needed_(event_group_bits, *audio_source);
+
+      if (!this->pause_state_ && !idle) {
         while (bytes_written_total < dma_buffer_bytes) {
           size_t bytes_read = audio_source->fill(pdMS_TO_TICKS(DMA_BUFFER_DURATION_MS) / 2);
           if (bytes_read > 0) {
@@ -402,9 +404,15 @@ void I2SAudioSpeaker::run_speaker_task() {
       if (real_frames_total > 0) {
         pending_real_buffers++;
       }
+
+      // A finishing speaker stops instead of going idle
+      if (!idle && !stop_gracefully) {
+        this->enter_idle_if_drained_(pending_real_buffers, *audio_source);
+      }
     }
   }
 
+  xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 
   audio_source.reset();
