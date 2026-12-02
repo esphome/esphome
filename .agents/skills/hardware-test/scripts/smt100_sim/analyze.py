@@ -19,7 +19,11 @@ restarts = 0
 for line in (
     pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
 ):
-    if m := REQ.search(line):
+    if "HWT PRE-SETUP" in line and cur:  # a reboot, even with no request after it
+        restarts += 1
+        reqs.clear()
+        cur = 0
+    elif m := REQ.search(line):
         n = int(m[1])
         if n <= cur:  # counter restarted: the device rebooted, keep only the last boot
             restarts += 1
