@@ -86,8 +86,9 @@ static const Case CASES[] = {
     {"block5_38k4", R_L200, STREAM, 200, 0, H_NONE, SAME, 38400, 20, 30, 5, false},
     {"block10_38k4", R_L200, STREAM, 200, 0, H_NONE, SAME, 38400, 20, 30, 10, false},
     {"block15_38k4", R_L200, STREAM, 200, 0, H_NONE, SAME, 38400, 20, 60, 15, false},
-    {"block20_38k4", R_L200, STREAM, 200, 0, H_NONE, SAME, 38400, 20, 60, 20, false},
-    {"after_block_38k4", R_L200, STREAM, 200, 0, H_NONE, SAME, 38400, 10, 30, 0, false},
+    // br 0 keeps 38.4 kbps without configure(), which would repair a receiver that overrun recovery left out of RX
+    {"block20_38k4", R_L200, STREAM, 200, 0, H_NONE, SAME, 0, 20, 60, 20, false},
+    {"after_block_38k4", R_L200, STREAM, 200, 0, H_NONE, SAME, 0, 10, 30, 0, false},
     // lambda: first byte is the length
     {"lam_len10", R_LLAM, STREAM, 10, 0, H_LEN1, SAME, 0, 20, 30, 0, false},
     {"lam_len100", R_LLAM, STREAM, 100, 0, H_LEN1, SAME, 0, 20, 30, 0, false},
@@ -178,7 +179,7 @@ inline void install(int i, spi::SPIComponent *bus, sx127x::SX127x *radio, int di
 
 // state
 static int ci = -1;
-static uint32_t k = 0, st = 0, t_mark = 0, t_case = 0, n0 = 0, heard0 = 0;
+static uint32_t k = 0, st = 0, t_mark = 0, t_case = 0, n0 = 0, n_judged = 0, heard0 = 0;
 static uint8_t pk[1200];
 static uint16_t plen = 0;
 static int pr = 0;
@@ -358,6 +359,7 @@ inline void tick() {
     k = 0;
     st = 0;
     t_case = now;
+    n_judged = got_n;
     if (c.kind == SOAK) {
       soak_ok[0] = soak_ok[1] = soak_bad[0] = soak_bad[1] = soak_missing[0] = soak_missing[1] = 0;
     }
@@ -369,6 +371,11 @@ inline void tick() {
     case 0: {  // settle, then send
       if (now - t_mark < c.gap_ms)
         return;
+      if (got_n != n_judged) {  // a late or duplicate delivery after the packet was judged
+        ESP_LOGW(TAG, "LP LATE case=%s k=%u deliveries=%u", c.name, (unsigned) k, (unsigned) (got_n - n_judged));
+        c_extra += got_n - n_judged;
+        n_judged = got_n;
+      }
       if (c.kind == SOAK) {
         if (k == 20) {
           counting = true;
@@ -471,6 +478,7 @@ inline void tick() {
                  (unsigned) k, RN[pr], (unsigned) plen, (unsigned) pelen, (unsigned) d, (unsigned) got_len,
                  got_first_diff);
       k++;
+      n_judged = got_n;
       t_mark = now;
       st = 0;
       return;
