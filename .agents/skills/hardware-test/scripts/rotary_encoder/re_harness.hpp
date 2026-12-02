@@ -4,6 +4,7 @@
 #include "esphome/components/rotary_encoder/rotary_encoder.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #ifdef USE_ESP8266
 #include <Arduino.h>
@@ -49,8 +50,8 @@ static uint8_t pos = 0;
 static uint32_t cw = 0, ccw = 0;  // the direction callbacks run on the main loop
 static std::vector<Case> cases;
 static int idx = -1;
-static int32_t restore_target = 37;
-static uint8_t phase = 0;  // 0 run cases, 1 restore set, 2 rebooting, 3 done
+static int32_t restore_target = 0;  // picked per run, so a value saved by an earlier run cannot pass
+static uint8_t phase = 0;           // 0 run cases, 1 restore set, 2 rebooting, 3 done
 static bool soft_boot = false;
 static bool inited = false;
 
@@ -253,7 +254,7 @@ static void tick(RotaryEncoderSensor *enc) {
     ESP_LOGI(TAG, "RE boot soft=%d value=%d has_state=%d", soft_boot, (int) enc->state, enc->has_state());
     if (soft_boot) {
       phase = 3;
-      ESP_LOGI(TAG, "RE restored value=%d (prereboot %d)", (int) enc->state, restore_target);
+      ESP_LOGI(TAG, "RE restored value=%d", (int) enc->state);
       return;
     }
     build_cases();
@@ -276,11 +277,12 @@ static void tick(RotaryEncoderSensor *enc) {
     enc->set_min_value(INT32_MIN);
     enc->set_max_value(INT32_MAX);
     enc->set_value(0);
+    restore_target = 30 + (int32_t) (random_uint32() % 40);
     for (int i = 0; i < restore_target * 4; i++)
       step(+1, 1000);
     phase = 1;
   } else if (phase == 1) {
-    ESP_LOGI(TAG, "RE prereboot value=%d", (int) enc->state);
+    ESP_LOGI(TAG, "RE prereboot value=%d target=%d", (int) enc->state, (int) restore_target);
     phase = 2;
   } else if (phase == 2) {
     phase = 3;

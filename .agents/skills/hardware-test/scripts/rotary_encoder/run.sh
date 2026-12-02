@@ -16,7 +16,8 @@ J=$(grep -a -o "RE jumper check [^ ]* [^ ]* [^ ]*" "$C" | tail -1)
 [ -z "$J" ] || [ "$J" = "RE jumper check A1B0->10 A0B1->01 A0B0->00" ] || { echo "$N: bad jumpers: $J"; exit 1; }
 K=$(grep -a -c -E "Guru|panic|abort|Exception \(|Soft WDT|wdt reset|CRASH DETECTED" "$C")
 [ "$K" = 0 ] || { echo "$N: $K crash lines"; exit 1; }
-B=$(grep -a -o "RE prereboot value=-*[0-9]*" "$C" | tail -1); B=${B##*=}
+L=$(grep -a -o "RE prereboot value=-*[0-9]* target=[0-9]*" "$C" | tail -1); G=${L##*=}; B=${L#*value=}; B=${B%% *}
 R=$(grep -a -o "RE restored value=-*[0-9]*" "$C" | tail -1); R=${R##*=}
-# the harness drives 37 cycles at resolution 1 before the reboot; 0 and 0 would mean a dead encoder
-[ "$B" = 37 ] && [ "$R" = "$B" ] || { echo "$N: restore check failed: prereboot '$B' (want 37) restored '$R'"; exit 1; }
+# the harness drives a random 30..69 cycles at resolution 1 before the reboot, so a stale saved value cannot match
+[ -n "$G" ] && [ "$B" = "$G" ] && [ "$R" = "$B" ] || {
+  echo "$N: restore check failed: prereboot '$B' (want '$G') restored '$R'"; exit 1; }
