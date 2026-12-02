@@ -352,7 +352,9 @@ async def to_code(configs):
         if get_esp32_variant() == VARIANT_ESP32P4:
             add_idf_sdkconfig_option("CONFIG_LV_DRAW_BUF_ALIGN", 64)
             # The LVGL PPA driver uses cache functions added in ESP-IDF 6.0
-            if LVGL_ORTHO_DOMAIN not in CORE.config and idf_version() >= cv.Version(6, 0, 0):
+            if LVGL_ORTHO_DOMAIN not in CORE.config and idf_version() >= cv.Version(
+                6, 0, 0
+            ):
                 df.add_define("LV_USE_PPA", "1")
             else:
                 df.add_define("LV_USE_PPA", "0")
@@ -458,7 +460,10 @@ async def to_code(configs):
             await cg.get_variable(display) for display in config[df.CONF_DISPLAYS]
         ]
         rotation_type = RotationType.ROTATION_UNUSED
-        if LVGL_ORTHO_DOMAIN in CORE.config and df.get_options().get(CONF_ROTATION) is True:
+        if (
+            LVGL_ORTHO_DOMAIN in CORE.config
+            and df.get_options().get(CONF_ROTATION) is True
+        ):
             raise cv.Invalid("lvgl_ortho does not support runtime LVGL rotation")
         # options will have CONF_ROTATION true if rotation is changed in an automation.
         if CONF_ROTATION in config or df.get_options().get(CONF_ROTATION) is True:
