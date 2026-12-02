@@ -209,7 +209,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `crash_report/` (crash buttons, report fetch over the API)
 - `crash_report/quiet_then_subscribe.py` (drains a crash record, then subscribes to logs only after N quiet reboots)
 - `crc32/` (vector header and package)
-- `cse7766/` (API observer with ping)
+- `cse7766/` (API observer with ping, plug counter package, OTA/observe/reboot phase runner, per-entity summary,
+  load wait, simulated chip with tagged cases, parser model and late-line recount)
 - `current_based_sim/` (simulated relays, position and current sensors for current_based, cover packages with learning
   hooks, step driver and runner)
 - `dfrobot_sen0395/` (API driver and case runner)
