@@ -3,7 +3,7 @@ entity states against the reference decode; with BASE, compare the ARRAH2E TX fr
 -v also prints cross-model RX mismatches. Exits 1 on a TX, inject or same-model RX mismatch, when a step of either
 run timed out waiting for A RX or an advertised receiver reported no state, or when drive.py did not finish its plan
 or ran no steps. Cross-model RX, the base differences and the known gaps in KNOWN_GAP (fujitsu_general ignores the
-Fahrenheit flag, so the 86 F inject decodes to 29.0) are informational."""
+Fahrenheit flag, so the 86 F inject decodes to 29.0; any other state still fails) are informational."""
 
 import json
 import pathlib
@@ -18,8 +18,8 @@ PFX = re.compile(r"^\[[A-Z]\]\[remote\.raw:\d+\]: ?")
 MODE = {0: "HEAT_COOL", 1: "COOL", 2: "DRY", 3: "FAN_ONLY", 4: "HEAT"}
 FAN = {0: "AUTO", 1: "HIGH", 2: "MEDIUM", 3: "LOW", 4: "QUIET"}
 SWING = {0: "OFF", 1: "VERTICAL", 2: "HORIZONTAL", 3: "BOTH"}
-# inject tags whose RX mismatch is a known unsupported feature: printed, not counted as a failure
-KNOWN_GAP = ("arrew4e 86F",)
+# inject tag prefix -> the temperature a known unsupported feature decodes to; only that exact state is exempt
+KNOWN_GAP = {"arrew4e 86F": 29.0}
 
 
 def hx(b: list[int] | None) -> str:
@@ -232,7 +232,14 @@ def main():
             t = tally.setdefault(key, [0, 0, 0])
             t[0] += 1
             t[1] += ok
-            gap = s["tag"].startswith(KNOWN_GAP)
+            gap_t = next(
+                (v for k, v in KNOWN_GAP.items() if s["tag"].startswith(k)), None
+            )
+            gap = (
+                gap_t is not None
+                and exp is not None
+                and rx_ok(s["states"][ent], {**exp, "t": gap_t})
+            )
             fail += not ok and same and not gap
             if not ok and (same or "-v" in sys.argv):
                 print(

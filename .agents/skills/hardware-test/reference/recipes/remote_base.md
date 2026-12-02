@@ -202,7 +202,7 @@ frame is dumped raw on serial (460800) and decoded on the host.
   checks TX bytes against the reference, RX states against the reference decode (same model and cross model) and,
   with a base run, the ARRAH2E frames and states step by step. The Fahrenheit flag frame is expected in Celsius at
   0.5 steps (86 °F gives 30.0; 29.0 means the flag was ignored, which `fujitsu_general` does today, so `analyze.py`
-  prints it as a known gap and does not fail on it). It exits 1 on a TX, inject or same-model RX
+  prints that exact state as a known gap and does not fail on it). It exits 1 on a TX, inject or same-model RX
   mismatch, an A RX wait timeout in either run or an unfinished or empty drive; cross-model RX and the base
   differences are informational.
 - Do not stream raw dumps over the API log on ESP8266: climate states arrive seconds late (`run.sh` sets `NOLOG=1`).
