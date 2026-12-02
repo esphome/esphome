@@ -1,11 +1,12 @@
-"""ana.py CLIENT_LOG [SERVER_LOG]: one line per blkcli RES step; each completed download is paired, in order, with
-the server's SRVDL line (byte count, CRC and pattern errors), then the client's DONE and SEQ lines and the server's
-SDO server and last STAT lines. A download that timed out after its last data takes the next SRVDL line of its size
-when there is one (its answer was lost), but that pairing is a guess, so later pairs are marked uncertain; a server
-abort means no SRVDL line. Exit 1 on a FAIL step, a download without a matching SRVDL line, a DONE line with fail
-over 0, fewer RES or DONE lines than the plan's steps and repeat count, a client or server reboot, a SRVDL line no
-step took, or a stimulus run that sent or received no frames. The leading SRVDL lines stamped before the client's
-CLIREADY are skipped (run.sh captures both with --ms)."""
+"""ana.py CLIENT_LOG [SERVER_LOG]: one line per blkcli RES step; each completed download is paired, in order, with the
+server's SRVDL line (byte count, CRC and pattern errors), then the client's DONE and SEQ lines and the server's SDO
+server and last STAT lines. A download that timed out after its last data takes the next SRVDL line of its size when
+there is one (its answer was lost), but that pairing is a guess, so later pairs are marked uncertain; a server abort
+means no SRVDL line. Exit 1 on a FAIL step, a download without a matching SRVDL line, a DONE line with fail over 0,
+fewer RES or DONE lines than the plan's steps and repeat count, a client or server reboot (also a lost server port
+after CLIREADY), a SRVDL line no step took, or a stimulus run that sent no frames or whose server logged no STIM
+line or counted none. The leading SRVDL lines stamped before the client's CLIREADY are skipped (run.sh captures both
+with --ms)."""
 
 import itertools
 import pathlib
@@ -101,6 +102,10 @@ xfer = itertools.dropwhile(
 if any("SRVREADY" in x for x in xfer):
     print("server rebooted after its first transfer")
     bad += 1
+# a Pico server's reboot drops its USB port, and the one-shot SRVREADY can fall in the reopen gap
+if any("[capture] port lost" in x and stamp(x) >= t_ready for x in srv):
+    print("server capture interrupted after CLIREADY (reboot?)")
+    bad += 1
 rep = [
     (int(m[1]), int(m[2]))
     for x in cli
@@ -141,7 +146,7 @@ if (
     sd := [m for x in cli if (m := re.search(r"stim_sent=(\d+) stim_fail=(\d+)", x))]
 ) and (sd[-1][1] != "0" or sd[-1][2] != "0"):
     rx = re.search(r"pdo_rx=(\d+)", stim[-1]) if stim else None
-    if sd[-1][1] == "0" or (rx is not None and rx[1] == "0"):
+    if sd[-1][1] == "0" or (srv and (rx is None or rx[1] == "0")):
         print("STIMULUS NOT DELIVERED: client sent none or the server counted none")
         bad += 1
 sys.exit(1 if bad else 0)

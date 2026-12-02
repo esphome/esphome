@@ -46,16 +46,18 @@ python-canopen against the server on C3 A.
   one `RES` line per step and `SEQ` lines on losses. Plans: `main` (sizes 1000 to 65536 both ways, then faults: a
   dropped or withheld segment, bad CRC, client abort, no end frame, pauses shorter and longer than the block timeout,
   an ignored upload segment), `main32` (the same with upload blocks of 32, then 33 and 127 must be refused with
-  0x05040002), `pico` and `pico2` (an MCP2515 server; block size 2), `base` (a server without block transfer must
-  refuse with 0x05040001), `quick`, `loop` (`repeat: 50`), `picoul`, `picodl`. `stim: true` adds two counter frames
-  per loop pass and a node 0x30 heartbeat every 100 ms.
+  0x05040002), `pico` (an MCP2515 server, uploads in blocks of 127: `psrv127`), `pico2` (block size 2: `psrv2`),
+  `base` (a server without block transfer must refuse with 0x05040001), `quick`, `loop` (`repeat: 50`), `picoul`,
+  `picodl`. `main`, `quick`, `loop` and `picoul` upload in blocks of 127 and need a 127-segment server (`srv127`,
+  `psrv127`). `stim: true` adds two counter frames per loop pass and a node 0x30 heartbeat every 100 ms.
 - `gen.py` writes the configs (`srv<blk>`, `srv<blk>q` with the default TWAI queues, `h2<blk>` with a second local
   node for the heap per node, `srvstim`, `cli<plan>`, `clistim`, `cliloop`, `psrv<blk>` on a Pico 2 W with an
   MCP2515). `run.sh SRV CLI PORT_A PORT_B SECS OUT` builds and uploads (`-` keeps the image; never for a Pico server,
   which is captured from the boot after its upload), captures both boards from a reset and runs `ana.py`, which pairs
   each download with the server's `SRVDL` line (size, CRC, pattern errors) and exits 1 on a failed step, a mismatch
-  or a plan that did not finish (also a server reboot, an unused `SRVDL` line or a stimulus nobody received). A fault
-  step fails when its fault was never injected.
+  or a plan that did not finish (also a server reboot or a lost server port, an unused `SRVDL` line or a stimulus
+  nobody received, including `clistim` against a server without the `STIM` line, such as `srv32` instead of
+  `srvstim`). A fault step fails when its fault was never injected.
 - `runtime_stats:` gives the longest loop pass (`main_loop active_max`); a component pair timing the loop by setup
   priority does not work, because components do not loop in setup priority order.
 
