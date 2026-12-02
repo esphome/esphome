@@ -162,6 +162,9 @@ out-*.*
 out-*/
 output_button/outbtn*.yaml
 pio/
+pulse_counter/*-cap.txt
+pulse_counter/*-events.txt
+pulse_counter/*.log
 remote_base/dumpall/db.txt
 remote_base/dumpall/dp.txt
 remote_base/dumpall/dumpers.h
@@ -170,6 +173,8 @@ remote_base/dumpall/vp.txt
 remote_base/pronto/*.txt
 remote_base/pronto/gen-common.yaml
 remote_base/rb*.yaml
+rotary_encoder/*-cap.txt
+rotary_encoder/*.log
 rp2_sched_lock/*.log
 rp2_sched_lock/*.txt
 rp2_uart_loop/*-cap.err

@@ -341,12 +341,15 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `pico_i2c_target/` (Pico 2 W BME280/BMP280 I2C target and DUT configs, runner)
 - `pio_probe/` (Pico 2 W PIO self-sampling probe, `color_correct/` colour correction cases, model and analyzer)
 - `prometheus/` (datetime metrics configs and driver)
+- `pulse_counter/` (timer-driven burst, rate and glitch sequencer for pulse_counter and hlw8012 on ESP32, C3 and ESP8266,
+  backend symbol check configs, runner)
 - `pwm_capture/` (RMT and PCNT period capture header, C6 config, API client with light transitions, runner and window
   totals)
 - `remote_base/` (loopback runner and API log decoder per sent frame)
 - `remote_base/pronto/`, `remote_base/hostharness/` and `remote_base/dumpall/` with `remote_base/ext/` and
   `remote_base/press.py` (Pronto dump A/B, host decode harness, every dumper over a saved corpus)
 - `rmt_budget/` (RMT channel and memory budget case generator, runner, verdict)
+- `rotary_encoder/` (quadrature driver harness with 90 cases, ESP8266 ISR cycle bench and restore check, runner)
 - `rp2_sched_lock/` (IRQ context scheduler stress component, removed item race package, REST churn, loop timing and flow
   runner)
 - `rp2_uart_loop/` (RP2 UART pin owner and in-chip loopback check, config generator, runner)

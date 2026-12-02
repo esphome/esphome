@@ -93,6 +93,8 @@ One file per component, named after it:
 - [`bmp390.md`](bmp390.md): BMP390/BMP388 register readback, INT data ready rate, start write faults by software NACK or held SDA, and the IDF I2C hang after a held SDA
 - [`ipv6.md`](ipv6.md): IPv6 link-local and SLAAC boot and reconnect timing on ESP32 Wi-Fi, with an injected esp-netif delay that forces the race
 - [`mcp23017.md`](mcp23017.md): MCP23017 IOCON aliasing and INT line behavior (open drain, push-pull, polling) on an ESP8266 with PA to PB jumpers
+- [`pulse_counter.md`](pulse_counter.md): pulse_counter and hlw8012 against exact timer bursts, rates and 2 us glitches on the ESP32, C3 and ESP8266, linked backend symbol check
+- [`rotary_encoder.md`](rotary_encoder.md): rotary_encoder ISR fed quadrature from output pins, 90 deterministic cases, ESP8266 ISR cycle cost, restore across a reboot
 - [`pwm_capture.md`](pwm_capture.md): every LEDC PWM period captured on the same ESP32-C6 through RMT receive and PCNT, with and without power save
 - [`spi.md`](spi.md): SPI bus capture on the same board with no chips (ESP32 SPI3 slave, edge interrupt snapshots on C3, ESP8266 and Pico 2 W), checked and diffed between builds
 - [`heap_alloc.md`](heap_alloc.md): operator new counting, and a ring of allocation callers decoded with addr2line to tell the first run after boot from repeats
