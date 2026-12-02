@@ -134,3 +134,16 @@ DEBUG a log diff sees none of them, so `lm-common.yaml` logs at VERBOSE.
   `improvmax.py` rounds.
 - Dev before #23408: bare back-to-back frames lose exactly half (50 of 100 on the ESP8266 and the C3); with `\n` all
   are answered.
+
+## esp-web-tools dialog in a real browser (esp-web-tools #787, #788, #789)
+
+`scripts/esp_web_tools/` (README) runs an installed Chrome through puppeteer-core with an isolated profile and
+`navigator.serial` replaced by a fake that talks to the board through `serial_ws_bridge.py`. The whole dialog runs for
+real: dashboard, Improv provisioning, erase and install through esptool-js (the USB Serial/JTAG reset works through the
+fake), and Next.
+
+- The bridge's `reset` needs a DTR edge before the RTS pulse on macOS; a lone RTS change does not reset a C3 or S3.
+- A connected ESPHome device answers the scan with an empty list, so "Change Wi-Fi" shows "Join other"; pick it and type the name (the same for a hidden network).
+- Change Wi-Fi with a wrong password on dev: the device tries every access point of a mesh network and reports
+  `unable_to_connect` after 90 s; a fresh connect reports after 30 s. Network state (RPC 7) first shipped in ESPHome
+  2026.9.0; 2026.8.2 is the "no network state" control (it needs its own ESP-IDF install, see the README).
