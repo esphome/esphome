@@ -46,7 +46,7 @@ CTRL = {
 SINGLE_TO_FIELD = {
     0x01: "power", 0x02: "set_point", 0x03: "vswing", 0x04: "ac_mode", 0x05: "fan_mode", 0x09: "display",
     0x0A: "ten_degree", 0x0B: "health", 0x0C: "hswing", 0x17: "lock_remote", 0x19: "quiet", 0x1A: "fast",
-    0x1B: "sleep",
+    0x1B: "sleep", 0x16: "beeper_off",
 }
 # HaierPacketBigData: name -> (byte, shift, width)
 BIG = {
@@ -371,14 +371,14 @@ class HonSim:
             val = int.from_bytes(d[2:4], "big") if len(d) >= 4 else None
             pname = PARAMS.get(p, hex(p))
             field = SINGLE_TO_FIELD.get(p)
-            if field is None or val is None:
+            if field is None or val is None or val >> CTRL[field][2]:
                 # still answered, like a real unit, but flagged as ?NAME=val in the step line
                 self.log(f"WARN RX CONTROL {sub:04X} SINGLE {pname}={val} not applied")
                 self.event("unknown_control", f"{pname}={val}")
             else:
                 self.log(f"RX CONTROL {sub:04X} SINGLE {pname}={val}")
                 self.event("single", (pname, val))
-                set_field(self.ctrl, CTRL[field], val)
+                set_field(self.ctrl, CTRL[field], 0 if p == 0x16 else val)
             self.send(
                 0x02, self.status_payload(0x6D01), use_crc, describe_ctrl(self.ctrl)
             )

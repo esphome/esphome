@@ -339,6 +339,8 @@ async def main() -> None:
         if k in ("bad_frame", "unknown", "unknown_control")
     }:
         R(f"WARN protocol anomalies from the DUT: {bad}, see -sim.log")
+        if bad.keys() - {"bad_frame"}:  # boot ROM noise can make a bad frame
+            timeouts.append(f"protocol anomalies {bad}")
     await cli.disconnect()
     alive = sim.th.is_alive()
     sim.stop()
