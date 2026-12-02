@@ -4,7 +4,7 @@
 # env: TREE, PY, PIO_CORE
 D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 N=${1:?name}; Y=${2:?yaml}; LOG=${3:?serial log}; CNT=${4:-5}
-T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; FAIL=0
+T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; FAIL=0; L0=$(wc -c < "$LOG")
 for k in $(seq $((CNT + 1))); do  # the extra pass checks the API and camera after the last OTA
   IP=$(grep -a "IP Address" "$LOG" | tail -1 | awk '{print $NF}')
   [ -n "$IP" ] || { echo "no IP address in $LOG"; exit 1; }
@@ -20,7 +20,7 @@ for k in $(seq $((CNT + 1))); do  # the extra pass checks the API and camera aft
   for _ in $(seq 30); do grep -a -q "FIRST frame" "$D/ota-$N-$k-cam.txt" && break; sleep 1; done
   grep -a -q "FIRST frame" "$D/ota-$N-$k-cam.txt" ||
     { echo "OTA $k: no camera frame before the upload"; kill $CP; exit 1; }
-  [ "$k" -gt "$CNT" ] && { kill $CP; break; }
+  [ "$k" -gt "$CNT" ] && { sleep 70; kill $CP; break; }  # past the 60 s safe mode write
   R0=$(grep -a -c "rst:" "$LOG"); S0=$(wc -c < "$LOG")
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$IP" > "$D/ota-$N-$k.log" 2>&1
   rc=$?; [ $rc = 0 ] || FAIL=1
@@ -32,7 +32,7 @@ for k in $(seq $((CNT + 1))); do  # the extra pass checks the API and camera aft
   echo "OTA $k rc=$rc result=$(tail -1 "$D/ota-$N-$k.log" | cut -c1-120) resets=$((R1 - R0))" \
     "frames=$(grep -a -o 'STAT frames=[0-9]*' "$D/ota-$N-$k-cam.txt" | tail -1)"
   [ $((R1 - R0)) -gt 0 ] && grep -a "rst:" "$LOG" | tail -$((R1 - R0)) | sed 's/^/   /'
-  # the OTA reboot itself is a SW_CPU_RESET; a crash or watchdog reset fails the run
-  tail -c +$((S0 + 1)) "$LOG" | grep -a -q -E "Guru|WDT" && FAIL=1
 done
+# the OTA reboot itself is a SW_CPU_RESET; a crash or watchdog reset anywhere in the run fails it
+tail -c +$((L0 + 1)) "$LOG" | grep -a -q -E "Guru|WDT" && FAIL=1
 exit $FAIL
