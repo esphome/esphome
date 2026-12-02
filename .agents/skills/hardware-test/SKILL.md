@@ -404,6 +404,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `vl53l1x/` (speed sensor timeline package, range-to-speed checker)
 - `vl6180x/` (probe, config generator with register, XSHUT and injection extras, runner and analyzers)
 - `voice_announce/` (slow announce on the Voice PE)
+- `voice_fake_ha/` (S3-BOX-3 voice config with trigger timing, fake Home Assistant pipeline client with a TCP relay,
+  held-response TTS server, API socket send cut header, runner, phased suite and per start summary)
 - `voice_wake_word_audio/` (wake word audio capture and stale audio checks)
 - `web_auth/` (Basic auth fuzz and per-request isolation for the async web servers, configs and runner, heap under paced
   connection churn with a TIME_WAIT runner, main task stack high-water mark under web_server load with `arena/` configs

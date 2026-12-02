@@ -1,0 +1,324 @@
+"""Stand in for Home Assistant's voice pipeline over the native API (no real pipeline).
+
+usage: fakeha.py HOST TTSBASE CASE [REPEAT]
+  env API_KEY (Noise key), RUN_END_DELAY, CHAIN_SCRIPT, RESTART_DELAY. TTSBASE like http://<host>:8766 (ttssrv.py).
+CASE:
+  nevermind   start, STT, intent, RUN_END without TTS (device: AWAITING_RESPONSE -> IDLE)
+  full        start, streaming TTS (intent-progress, tts_start_streaming=1) served at once, TTS_END, RUN_END
+  fullend     start, non-streaming TTS (TTS_END url) served at once, RUN_END
+  chain       idle_restarts=2, start once, answer every start with the CHAIN_SCRIPT script (default nevermind)
+  cut         idle_restarts=3, press va_start_cut (device shuts the API send side), then reconnect and read counts
+  cont        start_continuous, answer 5 runs with the nevermind script, then stop
+  stopstream  streaming TTS URL held 30 s by the server, press va_stop 2 s after intent-progress, start again 1 s later
+  stopend     non-streaming TTS_END URL held 30 s, press va_stop 2 s after TTS_END, start again 1 s later
+  late        streaming TTS URL held 3 s then served, press va_stop 1 s after intent-progress (late fetch check)
+  stophdr     like stopstream, but the server sends the headers at once and holds the body; latehdr likewise for late
+  stopearly   press va_stop 50 ms after the start request, before RUN_START
+  stoptts     fullend with va_stop 0.7 s after TTS_END
+  disc        start, then drop the connection 0.5 s after STT_START, reconnect
+  contdisc    start_continuous, drop the connection after STT_END (mic stopped, awaiting the response), reconnect
+  contdiscmic start_continuous, drop the connection 0.5 s after STT_START, reconnect
+RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap between a stop and the next start.
+Prints a wall clock timeline; device timings come from the serial capture.
+"""
+
+import asyncio
+import contextlib
+import itertools
+import os
+from pathlib import Path
+import sys
+import time
+
+from aioesphomeapi import VoiceAssistantEventType as E
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import apiconn  # noqa: E402
+
+HOST, BASE, CASE = sys.argv[1], sys.argv[2], sys.argv[3]
+REPEAT = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+T0 = time.time()
+RUN_END_DELAY = float(os.environ.get("RUN_END_DELAY", "0"))
+CHAIN_SCRIPT = os.environ.get("CHAIN_SCRIPT", "nevermind")
+STREAMING = ("stopstream", "late", "full", "stophdr", "latehdr")
+
+
+def mark(s: str) -> None:
+    print(f"{time.time():.3f} +{time.time() - T0:7.3f} {s}", flush=True)
+
+
+class Ctx:
+    cli = None
+    relay_port = 0
+    hold_eof = False
+    keys: dict = {}
+    starts: list = []
+    stops: list = []
+    ann_finished: list = []
+    audio_bytes = 0
+    script = "nevermind"
+    tag = ""
+    run_n = 0
+    pipeline_tasks: list = []
+    stop_seen = None
+    lost = None
+
+
+C = Ctx()
+
+
+def ev(t, data=None):
+    C.cli.send_voice_assistant_event(t, data)
+    mark(f"sent {t.name.replace('VOICE_ASSISTANT_', '')} {data or ''}")
+
+
+async def pipeline(n: int, script: str) -> None:
+    url = None
+    if script in STREAMING:
+        hold = {
+            "stopstream": "hold/30",
+            "late": "hold/3",
+            "full": "ok",
+            "stophdr": "hdr/30",
+            "latehdr": "hdr/3",
+        }[script]
+        url = f"{BASE}/{hold}/{C.tag}-r{n}.flac"
+    elif script in ("stopend", "fullend"):
+        url = f"{BASE}/{'hold/30' if script == 'stopend' else 'ok'}/{C.tag}-r{n}.flac"
+    if script == "stopearly":
+        await asyncio.sleep(0.05)
+        mark("PRESS va_stop (before RUN_START)")
+        C.cli.button_command(C.keys["va_stop"])
+        return
+    if script == "stoptts":
+        url = f"{BASE}/ok/{C.tag}-r{n}.flac"
+    await asyncio.sleep(0.2)
+    ev(E.VOICE_ASSISTANT_RUN_START, {"url": url} if script in STREAMING else None)
+    ev(E.VOICE_ASSISTANT_STT_START)
+    if script in ("disc", "contdiscmic"):
+        await asyncio.sleep(0.5)
+        mark("DISCONNECT mid-run")
+        await C.cli.disconnect(force=True)
+        return
+    await asyncio.sleep(1.0)
+    ev(E.VOICE_ASSISTANT_STT_END, {"text": "test command"})
+    ev(E.VOICE_ASSISTANT_INTENT_START)
+    if script == "contdisc":
+        await asyncio.sleep(0.5)
+        mark("DISCONNECT after STT_END (mic stopped, awaiting response)")
+        await C.cli.disconnect(force=True)
+        return
+    if script in STREAMING:
+        await asyncio.sleep(0.2)
+        ev(E.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+        if script in ("stopstream", "late", "stophdr", "latehdr"):
+            await asyncio.sleep(1.0 if script.startswith("late") else 2.0)
+            C.stop_seen = asyncio.Event()
+            mark("PRESS va_stop")
+            C.cli.button_command(C.keys["va_stop"])
+            try:
+                await asyncio.wait_for(C.stop_seen.wait(), 3)
+                mark("device signalled stop; ending the run like HA")
+            except TimeoutError:
+                mark("no stop signal from device within 3 s")
+            ev(E.VOICE_ASSISTANT_RUN_END)
+            await asyncio.sleep(float(os.environ.get("RESTART_DELAY", "1.0")))
+            mark("PRESS va_start (start right after the stop)")
+            C.script = "nevermind"
+            C.cli.button_command(C.keys["va_start"])
+            return
+        await asyncio.sleep(0.3)
+    ev(
+        E.VOICE_ASSISTANT_INTENT_END,
+        {"conversation_id": "c1", "continue_conversation": "0"},
+    )
+    if script == "nevermind":
+        ev(E.VOICE_ASSISTANT_RUN_END)
+        return
+    ev(E.VOICE_ASSISTANT_TTS_START, {"text": "okay"})
+    ev(E.VOICE_ASSISTANT_TTS_END, {"url": url})
+    if script == "stoptts":
+
+        async def stopper():
+            await asyncio.sleep(0.7)
+            mark("PRESS va_stop (during TTS)")
+            C.cli.button_command(C.keys["va_stop"])
+
+        asyncio.get_running_loop().create_task(stopper())
+    if RUN_END_DELAY:
+        await asyncio.sleep(RUN_END_DELAY)
+    ev(E.VOICE_ASSISTANT_RUN_END)
+    if script == "stopend":
+        await asyncio.sleep(2.0)
+        mark("PRESS va_stop")
+        C.cli.button_command(C.keys["va_stop"])
+        await asyncio.sleep(1.0)
+        mark("PRESS va_start (start right after the stop)")
+        C.script = "nevermind"
+        C.cli.button_command(C.keys["va_start"])
+
+
+async def handle_start(conv_id, flags, audio_settings, phrase):
+    C.run_n += 1
+    C.starts.append(time.time())
+    mark(f"START run {C.run_n} flags={flags} script={C.script}")
+    t = asyncio.get_running_loop().create_task(pipeline(C.run_n, C.script))
+    C.pipeline_tasks.append(t)
+    return 0
+
+
+async def handle_stop(abort):
+    C.stops.append(time.time())
+    mark(f"STOP abort={abort} audio={C.audio_bytes}")
+    if C.stop_seen is not None:
+        C.stop_seen.set()
+
+
+async def handle_audio(d1, d2=None):
+    C.audio_bytes += len(d1)
+
+
+async def handle_ann(msg):
+    C.ann_finished.append(time.time())
+    mark(f"ANNOUNCE_FINISHED {getattr(msg, 'success', msg)}")
+
+
+async def relay_conn(cr, cw):
+    """Forward one client connection to the device. With hold_eof set, the device's EOF is held back for 4 s,
+    so the client is not told the device shut its send side."""
+    dr, dw = await asyncio.open_connection(HOST, 6053)
+
+    async def pump(r, w, name):
+        while True:
+            try:
+                b = await r.read(65536)
+            except Exception as e:  # noqa: BLE001
+                mark(f"relay {name} read error {e!r}")
+                b = b""
+            if not b:
+                break
+            w.write(b)
+        if name == "device->client" and C.hold_eof:
+            mark("relay: device sent EOF, holding it back 4 s")
+            await asyncio.sleep(4)
+        mark(f"relay: {name} closed")
+        with contextlib.suppress(Exception):
+            w.close()
+
+    await asyncio.gather(pump(cr, dw, "client->device"), pump(dr, cw, "device->client"))
+
+
+async def connect(subscribe: bool = True):
+    C.lost = asyncio.Event()
+
+    async def on_stop(expected: bool) -> None:
+        mark(f"API connection ended expected={expected}")
+        C.lost.set()
+
+    if not C.relay_port:
+        srv = await asyncio.start_server(relay_conn, "127.0.0.1", 0)
+        C.relay_port = srv.sockets[0].getsockname()[1]
+    C.cli = await apiconn.connect("127.0.0.1", port=C.relay_port, on_stop=on_stop)
+    ents, _ = await C.cli.list_entities_services()
+    C.keys = {e.object_id: e.key for e in ents}
+    if subscribe:
+        C.cli.subscribe_voice_assistant(
+            handle_start=handle_start,
+            handle_stop=handle_stop,
+            handle_audio=handle_audio,
+            handle_announcement_finished=handle_ann,
+        )
+    mark(f"connected, subscribed={subscribe}")
+    await asyncio.sleep(1.0)
+
+
+async def counts():
+    C.cli.button_command(C.keys["va_counts"])
+    await asyncio.sleep(0.5)
+
+
+async def main():
+    await connect()
+    for rep in range(REPEAT):
+        C.tag = f"{CASE}{rep}"
+        C.script = CASE
+        n0 = C.run_n
+        if CASE in (
+            "nevermind",
+            "full",
+            "fullend",
+            "stopstream",
+            "stopend",
+            "late",
+            "stophdr",
+            "latehdr",
+            "stopearly",
+            "stoptts",
+        ):
+            mark(f"=== {CASE} rep {rep}: PRESS va_start")
+            C.cli.button_command(C.keys["va_start"])
+            await asyncio.sleep(
+                25 if CASE in ("stopstream", "stopend", "stophdr") else 10
+            )
+        elif CASE in ("disc", "contdisc", "contdiscmic"):
+            btn = "va_start" if CASE == "disc" else "va_start_cont"
+            mark(f"=== {CASE} rep {rep}: PRESS {btn}")
+            C.cli.button_command(C.keys[btn])
+            await asyncio.wait_for(C.lost.wait(), 15)
+            await asyncio.sleep(3)
+            await connect()
+        elif CASE == "chain":
+            C.script = CHAIN_SCRIPT
+            C.cli.number_command(C.keys["idle_restarts"], 2)
+            await asyncio.sleep(1.0)
+            mark(f"=== chain rep {rep}: idle_restarts=2, PRESS va_start")
+            C.cli.button_command(C.keys["va_start"])
+            await asyncio.sleep(15 + 3 * RUN_END_DELAY)
+            mark(f"chain: {C.run_n - n0} start requests")
+            C.cli.number_command(C.keys["idle_restarts"], 0)
+        elif CASE == "cont":
+            C.script = "nevermind"
+            mark(f"=== cont rep {rep}: PRESS va_start_cont")
+            C.cli.button_command(C.keys["va_start_cont"])
+            while C.run_n - n0 < 5:
+                await asyncio.sleep(0.2)
+            await asyncio.sleep(2.5)
+            mark("PRESS va_stop")
+            C.cli.button_command(C.keys["va_stop"])
+            await asyncio.sleep(3)
+            s = C.starts[n0:]
+            mark(
+                "cont start gaps s: "
+                + " ".join(f"{b - a:.3f}" for a, b in itertools.pairwise(s))
+            )
+        elif CASE == "cut":
+            C.cli.number_command(C.keys["idle_restarts"], 3)
+            await asyncio.sleep(1.5)
+            C.hold_eof = True
+            mark(f"=== cut rep {rep}: PRESS va_start_cut")
+            C.cli.button_command(C.keys["va_start_cut"])
+            try:
+                await asyncio.wait_for(C.lost.wait(), 10)
+            except TimeoutError:
+                mark("connection still up 10 s after the cut")
+                await C.cli.disconnect()
+            await asyncio.sleep(4)
+            mark(f"cut: {C.run_n - n0} start requests reached this client")
+            C.hold_eof = False
+            await connect(subscribe=False)
+            await counts()
+            C.cli.number_command(C.keys["idle_restarts"], 0)
+            await asyncio.sleep(0.5)
+            await counts()
+            await C.cli.disconnect()
+            await asyncio.sleep(2)
+            await connect()
+        await counts()
+        await asyncio.sleep(1)
+    mark(
+        f"DONE starts={C.run_n} stops={len(C.stops)} ann_finished={len(C.ann_finished)}"
+    )
+    await C.cli.disconnect()
+
+
+asyncio.run(main())
