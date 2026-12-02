@@ -162,7 +162,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `ac_dimmer/` (ESP8266 zero cross and gate timing loop harness with noise injection, per window and per phase
   summaries, runner with a web_server load)
 - `api/` (raw plaintext native API client for user defined actions, store_yaml recovery client over Noise or plaintext,
-  `overflow/` API overflow buffer counters with a sensor config generator)
+  `overflow/` API overflow buffer counters with a sensor config generator, `keepalive/` raw keepalive timing client,
+  staggered client set and a held library client)
 - `api_client_synced/` (on_client_synced config generator, API client and reboot timing drivers, late fire, shutdown and
   argument summaries, Home Assistant token renewal)
 - `api_outgoing/` (wake cycle and Wi-Fi drop timing readers)
@@ -241,6 +242,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `gpio_hold/` (ISR pin hold self test with ESP32 and S3 configs)
 - `haier_hon/` (hOn air conditioner simulator on the USB bridge UART, config generator with run-time control method
   buttons, preset, airflow, hvac_action and alarm scenario driver and runner)
+- `hdmi_cec_slwf08/` (SLWF-08 base with a send_frame action, address poll and soak, TV-safe send cases, received
+  frame injection header, frame summary, UART transmit stream checker)
 - `heap_alloc/` (operator new caller recorder, dump saver and decoder, cover cycle driver)
 - `homeassistant_button/` (raw plaintext API client for action calls and wizard inputs, package and runner)
 - `homeassistant_light/` (direct bulb driver, held-report case driver)
@@ -320,6 +323,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `nrf54_xiao/` (nRF54L preferences across a soft and a probe reset, debug entities, watchdog reset config)
 - `nrf_pwm_probe/` (self-sampling zephyr_pwm duty and frequency probe, XIAO nRF54LM20A and ItsyBitsy sweeps, serial DFU
   runner)
+- `nrf_rescue/` (test-only external component that sends a failed nRF52 build back to the Adafruit bootloader and
+  keeps a fault, stack and log record in flash, reader build, logger fatal hook patch, serial DFU and capture tools)
 - `online_image/` (server with prefixed misbehaviour cases, PNG, JPEG, BMP and QOI generators, API drivers, first pass
   timer)
 - `openthread_race/` (border router restart race and Wi-Fi drop packages, ESP32-S31 Ethernet border router, PHY power
