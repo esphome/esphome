@@ -10,7 +10,9 @@ Entities whose value is a counter (sensors publishing n++, text sensors "n:...")
 - per entity order: values strictly increasing; gaps (missing n) and repeats counted;
 - across sessions: over each entity's common value range, the same values, the same bytes per value, and the same
   interleaving of all entities (order_equal);
-- rate: bare states per second, and per window when a session is stalled.
+- rate: bare states per second, and per window when a session is stalled;
+- silent tail: a session (other than the stalled one) whose last bare state is more than --max-silence seconds
+  (default 5) before its end fails, so a session the device stopped writing to does not pass.
 --stall IDX:FROM:TO stops reading session IDX between those offsets (seconds from start); give it a small --rcvbuf so
 the device's socket fills. --late-joins K opens K extra sessions one after another during the run, each for
 --late-len seconds, to check the listing-before-state order on a session joining mid-stream.
@@ -36,6 +38,7 @@ ap.add_argument("--rcvbuf", action="append", default=[])
 ap.add_argument("--late-joins", type=int, default=0)
 ap.add_argument("--late-len", type=float, default=8.0)
 ap.add_argument("--stall-expect", choices=["resume", "close"])
+ap.add_argument("--max-silence", type=float, default=5.0)
 args = ap.parse_args()
 
 REQ = b"GET /events HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
@@ -208,6 +211,7 @@ def analyse(ses):
     if bare:
         span = bare[-1][0] - bare[0][0]
         r["rate"] = round(len(bare) / span, 2) if span > 0 else None
+        r["silent_tail"] = round(ses.t_end - bare[-1][0], 1) if ses.t_end else None
     if ses.stall:
         a, b = ses.stall
         r["after_resume"] = sum(1 for x in bare if x[0] >= b)
@@ -353,6 +357,11 @@ bad = [r["idx"] for r in rs if r["backwards"] or r["invalid_json"]]
 bad += [r["idx"] for r in rs if not r["listing_first"]]
 bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
 bad += [r["idx"] for r in rs if not r["bare"] and r["idx"] != st]
+bad += [
+    r["idx"]
+    for r in rs
+    if r["idx"] != st and (r.get("silent_tail") or 0) > args.max_silence
+]
 bad += [int(i) for i, w in summary.get("stall_window", {}).items() if not w["during"]]
 # resume: delivery after the stall; close: the device closed the stalled stream
 if args.stall_expect:
