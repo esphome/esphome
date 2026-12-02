@@ -249,6 +249,8 @@ inline void build_packet(const Case &c) {
 
 inline void case_result(const Case &c) {
   const int r = c.r;
+  c_extra += got_n - n_judged;  // a delivery after the last packet was judged
+  n_judged = got_n;
   c_bad += stray;  // a packet on the wrong radio is a routing bug
   char snr_buf[16];
   if (!c_snr_set)

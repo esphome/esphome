@@ -1,6 +1,6 @@
 """lp_an.py RUN.txt: one row per LP case with the driver warnings seen during it.
 
-Exits 1 when a case started twice (a reboot), a case has no LP RESULT, LP ALLDONE is missing, a bitrate
+Exits 1 on a crash or more than one boot, when a case started twice (a reboot), a case has no LP RESULT, LP ALLDONE is missing, a bitrate
 mismatch, a failed configure() or a stream timeout is logged, the soak allocated or has no LP SOAK line, or a case has bad, extra, stray or missing
 packets, an underflow, or an overrun (block15/block20 may overrun and miss packets).
 """
@@ -16,9 +16,13 @@ done = None
 soak = None
 warn = collections.defaultdict(collections.Counter)
 rows = []
+boots = resets = crashes = 0
 for line in (
     pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
 ):
+    boots += "Running through setup()" in line
+    resets += "rst:0x" in line
+    crashes += bool(re.search(r"Guru Meditation|abort\(\) was called|Backtrace:", line))
     m = re.search(r"LP CASE (\S+)", line)
     if m:
         case = m.group(1)
@@ -49,6 +53,10 @@ for name, kv in rows:
         f"fifo_max={kv['fifo_max']} uf={kv['underflow']} | {w}"
     )
 fail = []
+if boots > 1 or resets > 1 or crashes:  # the capture starts from one reset
+    fail.append(
+        f"reboot or crash: {boots} boots, {resets} resets, {crashes} crash lines"
+    )
 if dup := sorted(n for n, k in collections.Counter(cases).items() if k > 1):
     fail.append(f"cases started twice (reboot?): {' '.join(dup)}")
 if missing := sorted(set(cases) - {n for n, _ in rows}):
