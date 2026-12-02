@@ -105,3 +105,6 @@ if E("S5", "Mover", "START"):
     print("S5 malformed")
     win("A + count too large", E("S5", "Mover", "START"), E("S5", "Mover", "LAST"))
     win("A + count 0", E("S5", "M0", "START"), E("S5", "M0", "LAST"))
+guards = (("S1", "B"), ("S2", "Blow"), ("S3", "P"), ("S4", "B4"), ("S5", "Mover"))
+if miss := [s for s, n in guards if not E(s, n, "START")]:
+    sys.exit(f"missing from the send log: {' '.join(miss)}")

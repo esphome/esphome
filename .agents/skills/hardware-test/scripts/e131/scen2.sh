@@ -15,6 +15,7 @@ c2g) for r in 1 2 3 4 5 6; do mark c2 g$r; S 12 --src name=A,cid=02,prio=200,col
 c2f) for r in 1 2 3 4 5 6; do mark c2 f$r; S 11 --src name=A,cid=02,prio=200,color=255:0:0,vary=1,start=0.5,stop=8.1,term=1,termgap=0.02 --src name=B,cid=05,prio=100,color=0:255:0,fps=2,start=0.05 --src name=C,cid=06,prio=50,color=0:0:255; sleep 3; done ;;
 c3f) for r in 1 2 3 4 5 6; do mark c3 f$r; S 14 --src name=A,cid=02,prio=200,color=255:0:0,vary=1,start=0.5,stop=8.1,term=1,termgap=0.02 --src name=D,cid=03,prio=150,color=255:255:0,vary=1,start=8.17,stop=8.27,term=1,termgap=0.02 --src name=B,cid=05,prio=100,color=0:255:0,fps=2,start=0.05 --src name=C,cid=06,prio=50,color=0:0:255; sleep 3; done ;;
 c4f) for r in 1 2 3 4 5 6; do mark c4 f$r; S 14 --src name=B,cid=05,prio=100,color=0:255:0,fps=2,start=0.05 --src name=A,cid=02,prio=200,prio2=50,swap=7.15,color=255:0:0,vary=1,start=1,stop=13 --src name=C,cid=06,prio=75,color=0:0:255,vary=1,start=8.2,stop=8.3,term=1,termgap=0.02; sleep 3; done ;;
+*) echo "unknown case $c"; F=1 ;;
 esac; done
 echo "[$(date +%T)] CASE end 0" >> $TAG-send.txt
 exit ${F:-0}

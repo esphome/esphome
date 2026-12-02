@@ -9,7 +9,7 @@ N=${1:?name}; Y=${2:?yaml}; P=${3:?port}; SECS=${4:?seconds}; SC=${5:?script}; s
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; TAG=${TAG:-$N}
 cd "$D" || exit 1
 [ "$NOFLASH" = 1 ] || TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$Y" "$P" || exit 1
-rm -f "$D/$TAG-send.txt" "$D/$TAG-web.txt"
+rm -f "$D/$TAG-send.txt" "$D/$TAG-web.txt" "$D/$TAG-log.txt" "$D/$TAG-scen.log"
 # The capture starts before the address and SUM waits, so give it their 130 s on top of SECS
 $PY "$S/serial_capture.py" "$P" $((SECS + 130)) "$D/$TAG-log.txt" --ms > "$D/$TAG-capture.err" 2>&1 &
 CAP=$!

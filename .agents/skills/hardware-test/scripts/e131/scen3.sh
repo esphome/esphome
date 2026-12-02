@@ -20,6 +20,7 @@ t1) for r in 1 2 3 4 5 6; do mark t1 $r; S 11.5 --src name=A,cid=02,prio=100,col
 t2) for r in 1 2 3; do mark t2 $r; S 14 --src name=A,cid=05,prio=100,color=255:0:0 --src name=B,cid=02,prio=100,color=0:255:0,start=2,stop=5 --src name=B2,cid=02,prio=100,color=0:255:0,start=9,stop=11,term=1; sleep 3; done ;;
 # T3: A goes away while B (equal, lower CID) wins; B terminates; C 50 takes over at once (A's record expired); A comes back
 t3) for r in 1 2 3; do mark t3 $r; S 11 --src name=A,cid=05,prio=100,color=255:0:0,stop=3 --src name=B,cid=02,prio=100,color=0:255:0,start=2,stop=6,term=1 --src name=C,cid=06,prio=50,color=0:0:255 --src name=A2,cid=05,prio=100,color=255:0:0,start=8,stop=11; sleep 3; done ;;
+*) echo "unknown case $c"; F=1 ;;
 esac; done
 echo "[$(date +%T)] CASE end 0" >> $TAG-send.txt
 exit ${F:-0}
