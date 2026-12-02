@@ -1,6 +1,10 @@
 #include "pipsolar.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace esphome::pipsolar {
 
@@ -8,6 +12,14 @@ ESPHOME_LOG_TAG(TAG, "pipsolar");
 
 // value_or(NAN) on an integer optional converts NaN to int, which is undefined
 static float int_or_nan(optional<int32_t> value) { return value.has_value() ? static_cast<float>(*value) : NAN; }
+
+// PI17 replies start with "^D" and a three digit length
+static constexpr size_t PI17_HEADER_LENGTH = 5;
+
+// A value as a zero padded number of fixed width, so it must stay in 0..max
+static int pi17_number(float value, int max) {
+  return static_cast<int>(std::clamp(std::round(value), 0.0f, static_cast<float>(max)));
+}
 
 void Pipsolar::setup() {
   this->state_ = STATE_IDLE;
@@ -32,46 +44,56 @@ void Pipsolar::loop() {
     return;
   }
   if (this->state_ == STATE_COMMAND_COMPLETE) {
-    if (this->check_incoming_length_(4)) {
+    const bool pi17 = this->protocol_ == PROTOCOL_PI17;
+    // PI30 answers "(ACK" or "(NAK", PI17 "^1" or "^0"
+    if (this->check_incoming_length_(pi17 ? 2 : 4)) {
+      // no log message necessary on a failed crc, check_incoming_crc_() logs
       if (this->check_incoming_crc_()) {
-        // crc ok
-        if (this->read_buffer_[1] == 'A' && this->read_buffer_[2] == 'C' && this->read_buffer_[3] == 'K') {
+        const bool ack =
+            pi17 ? this->read_buffer_[0] == '^' && this->read_buffer_[1] == '1'
+                 : this->read_buffer_[1] == 'A' && this->read_buffer_[2] == 'C' && this->read_buffer_[3] == 'K';
+        if (ack) {
           ESP_LOGD(TAG, "command successful");
         } else {
           ESP_LOGD(TAG, "command not successful");
         }
-        this->command_queue_[this->command_queue_position_] = std::string("");
-        this->command_queue_position_ = (command_queue_position_ + 1) % COMMAND_QUEUE_LENGTH;
-        this->state_ = STATE_IDLE;
-      } else {
-        // crc failed
-        // no log message necessary, check_incoming_crc_() logs
-        this->command_queue_[this->command_queue_position_] = std::string("");
-        this->command_queue_position_ = (command_queue_position_ + 1) % COMMAND_QUEUE_LENGTH;
-        this->state_ = STATE_IDLE;
       }
     } else {
       ESP_LOGD(TAG, "command %s response length not OK: with length %zu",
                this->command_queue_[this->command_queue_position_].c_str(), this->read_pos_);
-      this->command_queue_[this->command_queue_position_] = std::string("");
-      this->command_queue_position_ = (command_queue_position_ + 1) % COMMAND_QUEUE_LENGTH;
-      this->state_ = STATE_IDLE;
     }
+    this->finish_command_();
   }
 
   if (this->state_ == STATE_POLL_CHECKED) {
     ESP_LOGD(TAG, "poll %s decode", this->enabled_polling_commands_[this->last_polling_command_].command);
-    this->handle_poll_response_(this->enabled_polling_commands_[this->last_polling_command_].identifier,
-                                (const char *) this->read_buffer_);
+    const char *message = (const char *) this->read_buffer_;
+    if (this->protocol_ == PROTOCOL_PI17)
+      message += PI17_HEADER_LENGTH;
+    this->handle_poll_response_(this->enabled_polling_commands_[this->last_polling_command_].identifier, message);
     this->state_ = STATE_IDLE;
     return;
   }
 
   if (this->state_ == STATE_POLL_COMPLETE) {
     if (this->check_incoming_crc_()) {
-      if (this->read_buffer_[0] == '(' && this->read_buffer_[1] == 'N' && this->read_buffer_[2] == 'A' &&
-          this->read_buffer_[3] == 'K') {
+      const bool pi17 = this->protocol_ == PROTOCOL_PI17;
+      const bool nak = pi17 ? this->read_buffer_[0] == '^' && this->read_buffer_[1] == '0'
+                            : this->read_buffer_[0] == '(' && this->read_buffer_[1] == 'N' &&
+                                  this->read_buffer_[2] == 'A' && this->read_buffer_[3] == 'K';
+      if (nak) {
         ESP_LOGD(TAG, "poll %s NACK", this->enabled_polling_commands_[this->last_polling_command_].command);
+        // A PI17 inverter refuses some queries while it sleeps; ask again on the next update, not at once
+        if (pi17)
+          this->enabled_polling_commands_[this->last_polling_command_].needs_update = false;
+        this->handle_poll_error_(this->enabled_polling_commands_[this->last_polling_command_].identifier);
+        this->state_ = STATE_IDLE;
+        return;
+      }
+      if (pi17 && !this->check_pi17_header_()) {
+        ESP_LOGD(TAG, "poll %s answer malformed: %s with length %zu",
+                 this->enabled_polling_commands_[this->last_polling_command_].command,
+                 (const char *) this->read_buffer_, this->read_pos_);
         this->handle_poll_error_(this->enabled_polling_commands_[this->last_polling_command_].identifier);
         this->state_ = STATE_IDLE;
         return;
@@ -116,14 +138,12 @@ void Pipsolar::loop() {
     });
   }
   if (this->state_ == STATE_COMMAND) {
-    if (millis() - this->command_start_millis_ > esphome::pipsolar::Pipsolar::COMMAND_TIMEOUT) {
+    const uint32_t timeout = this->protocol_ == PROTOCOL_PI17 ? PI17_COMMAND_TIMEOUT : COMMAND_TIMEOUT;
+    if (App.get_loop_component_start_time() - this->command_start_millis_ > timeout) {
       // command timeout
       const char *command = this->command_queue_[this->command_queue_position_].c_str();
-      this->command_start_millis_ = millis();
       ESP_LOGD(TAG, "command %s timeout", command);
-      this->command_queue_[this->command_queue_position_] = std::string("");
-      this->command_queue_position_ = (command_queue_position_ + 1) % COMMAND_QUEUE_LENGTH;
-      this->state_ = STATE_IDLE;
+      this->finish_command_();
       return;
     }
   }
@@ -162,8 +182,57 @@ uint8_t Pipsolar::check_incoming_crc_() {
   return 0;
 }
 
+// "^D", a three digit count of the bytes that follow (data, CRC and CR), then the data.
+// Call after check_incoming_crc_(), which leaves read_pos_ at the full frame length.
+bool Pipsolar::check_pi17_header_() {
+  if (this->read_pos_ <= PI17_HEADER_LENGTH || this->read_buffer_[0] != '^' || this->read_buffer_[1] != 'D')
+    return false;
+  size_t length = 0;
+  for (size_t i = 2; i < PI17_HEADER_LENGTH; i++) {
+    if (this->read_buffer_[i] < '0' || this->read_buffer_[i] > '9')
+      return false;
+    length = length * 10 + (this->read_buffer_[i] - '0');
+  }
+  return length == this->read_pos_ - PI17_HEADER_LENGTH;
+}
+
+// drop the command at the head of the queue
+void Pipsolar::finish_command_() {
+  this->command_queue_[this->command_queue_position_].clear();
+  this->command_queue_position_ = (this->command_queue_position_ + 1) % COMMAND_QUEUE_LENGTH;
+  this->state_ = STATE_IDLE;
+}
+
+// PI17 takes "^S" settings without a CRC and answers them with "^1" or "^0".
+// A "^D" data frame carries a CRC and gets no answer.
+bool Pipsolar::send_next_pi17_command_() {
+  const std::string &command = this->command_queue_[this->command_queue_position_];
+  if (command.empty())
+    return false;
+  const bool data_frame = command.starts_with("^D");
+  this->discard_available();
+  this->read_pos_ = 0;
+  this->write_str(command.c_str());
+  if (data_frame) {
+    uint16_t crc16 = crc16be(reinterpret_cast<const uint8_t *>(command.data()), command.length());
+    this->write(((uint8_t) ((crc16) >> 8)));    // highbyte
+    this->write(((uint8_t) ((crc16) & 0xff)));  // lowbyte
+  }
+  this->write(0x0D);
+  ESP_LOGD(TAG, "Sending command from queue: %s with length %zu", command.c_str(), command.length());
+  if (data_frame) {
+    this->finish_command_();
+  } else {
+    this->state_ = STATE_COMMAND;
+    this->command_start_millis_ = App.get_loop_component_start_time();
+  }
+  return true;
+}
+
 // send next command from queue
 bool Pipsolar::send_next_command_() {
+  if (this->protocol_ == PROTOCOL_PI17)
+    return this->send_next_pi17_command_();
   uint16_t crc16;
   if (!this->command_queue_[this->command_queue_position_].empty()) {
     const char *command = this->command_queue_[this->command_queue_position_].c_str();
@@ -178,7 +247,7 @@ bool Pipsolar::send_next_command_() {
       byte_command[i] = (uint8_t) this->command_queue_[this->command_queue_position_].at(i);
     }
     this->state_ = STATE_COMMAND;
-    this->command_start_millis_ = millis();
+    this->command_start_millis_ = App.get_loop_component_start_time();
     this->discard_available();
     this->read_pos_ = 0;
     crc16 = this->pipsolar_crc_(byte_command, length);
@@ -212,11 +281,13 @@ bool Pipsolar::send_next_poll_() {
     this->read_pos_ = 0;
     const auto &poll = this->enabled_polling_commands_[this->last_polling_command_];
     const auto *command = reinterpret_cast<const uint8_t *>(poll.command);
-    crc16 = this->pipsolar_crc_(command, poll.length);
     this->write_array(command, poll.length);
-    // checksum
-    this->write(((uint8_t) ((crc16) >> 8)));    // highbyte
-    this->write(((uint8_t) ((crc16) & 0xff)));  // lowbyte
+    // PI17 takes its queries without a checksum
+    if (this->protocol_ != PROTOCOL_PI17) {
+      crc16 = this->pipsolar_crc_(command, poll.length);
+      this->write(((uint8_t) ((crc16) >> 8)));    // highbyte
+      this->write(((uint8_t) ((crc16) & 0xff)));  // lowbyte
+    }
     // end Byte
     this->write(0x0D);
     ESP_LOGD(TAG, "Sending polling command: %s with length %d", poll.command, poll.length);
@@ -229,6 +300,59 @@ void Pipsolar::write_switch(bool state, const char *on, const char *off) {
   const char *command = state ? on : off;
   if (command != nullptr)
     this->queue_command(command);
+}
+
+void Pipsolar::send_bms_info(float battery_voltage, float state_of_charge, float charging_voltage, float float_voltage,
+                             float cutoff_voltage, float max_charging_current, float max_discharging_current,
+                             bool stop_charging, bool stop_discharging, bool force_charging) {
+  if (this->protocol_ != PROTOCOL_PI17) {
+    ESP_LOGW(TAG, "BMS info needs the PI17 protocol");
+    return;
+  }
+  if (std::isnan(battery_voltage) || std::isnan(state_of_charge) || std::isnan(charging_voltage) ||
+      std::isnan(float_voltage) || std::isnan(cutoff_voltage) || std::isnan(max_charging_current) ||
+      std::isnan(max_discharging_current)) {
+    ESP_LOGW(TAG, "BMS info has an unknown value, not sent");
+    return;
+  }
+  // Fields: battery voltage, state of charge, charge/discharge status, current, warning, force charge,
+  // charging voltage, float voltage, max charging current, stop discharge, stop charge, cut-off voltage,
+  // max discharging current. Voltages and currents in tenths. Status, current and warning are not reported.
+  // 054 counts what follows the header: 51 characters, CRC and CR.
+  char command[64];
+  snprintf(command, sizeof(command), "^D054BMS%04d,%03d,0,0000,0,%d,%04d,%04d,%04d,%d,%d,%04d,%04d",
+           pi17_number(battery_voltage * 10.0f, 9999), pi17_number(state_of_charge, 100), force_charging ? 1 : 0,
+           pi17_number(charging_voltage * 10.0f, 9999), pi17_number(float_voltage * 10.0f, 9999),
+           pi17_number(max_charging_current * 10.0f, 9999), stop_discharging ? 1 : 0, stop_charging ? 1 : 0,
+           pi17_number(cutoff_voltage * 10.0f, 9999), pi17_number(max_discharging_current * 10.0f, 9999));
+  this->queue_command(command);
+}
+
+void Pipsolar::send_energy_meter_info(float power, float max_feed_in_power) {
+  if (this->protocol_ != PROTOCOL_PI17) {
+    ESP_LOGW(TAG, "Energy meter info needs the PI17 protocol");
+    return;
+  }
+  if (std::isnan(power) || std::isnan(max_feed_in_power)) {
+    ESP_LOGW(TAG, "Energy meter info has an unknown value, not sent");
+    return;
+  }
+  // Fields: reserved, max feed-in power, direction (1 for a positive reading), power.
+  // 026 counts what follows the header: 25 characters and CR.
+  char command[40];
+  snprintf(command, sizeof(command), "^S026EMINFO00000,%05d,%d,%05d", pi17_number(max_feed_in_power, 99999),
+           power > 0 ? 1 : 0, pi17_number(std::abs(power), 99999));
+  // Only the newest reading matters, so it takes the place of one that is still waiting.
+  // The entry at the head of the queue is left alone while its answer is awaited.
+  const bool head_in_flight = this->state_ == STATE_COMMAND || this->state_ == STATE_COMMAND_COMPLETE;
+  for (uint8_t i = head_in_flight ? 1 : 0; i < COMMAND_QUEUE_LENGTH; i++) {
+    std::string &queued = this->command_queue_[(this->command_queue_position_ + i) % COMMAND_QUEUE_LENGTH];
+    if (queued.starts_with("^S026EMINFO")) {
+      queued = command;
+      return;
+    }
+  }
+  this->queue_command(command);
 }
 
 void Pipsolar::queue_command(const char *command) {
@@ -272,6 +396,15 @@ void Pipsolar::handle_poll_response_(ENUMPollingCommand polling_command, const c
       break;
     case POLLING_QLT:
       handle_single_int_(message, this->last_qlt_, this->total_output_load_energy_);
+      break;
+    case POLLING_GS:
+      handle_gs_(message);
+      break;
+    case POLLING_PS:
+      handle_ps_(message);
+      break;
+    case POLLING_ET:
+      handle_et_(message);
       break;
     default:
       break;
@@ -654,14 +787,58 @@ void Pipsolar::handle_single_int_(const char *message, text_sensor::TextSensor *
   this->read_int_sensor_(message, &pos, value);
 }
 
+void Pipsolar::handle_gs_(const char *message) {
+  PUBLISH_STATE(this->last_gs_, message);
+
+  size_t pos = 0;
+  this->read_scaled_sensor_(message, &pos, this->pv_voltage1_, 0.1f);
+  this->read_scaled_sensor_(message, &pos, this->pv_voltage2_, 0.1f);
+  this->read_scaled_sensor_(message, &pos, this->pv_current1_, 0.01f);
+  this->read_scaled_sensor_(message, &pos, this->pv_current2_, 0.01f);
+  this->skip_fields_(message, &pos, 6);
+  this->read_scaled_sensor_(message, &pos, this->grid_frequency_, 0.01f);
+  this->skip_fields_(message, &pos, 10);
+  this->read_int_sensor_(message, &pos, this->inverter_heat_sink_temperature_);
+  this->read_int_sensor_(message, &pos, this->component_max_temp_);
+}
+
+void Pipsolar::handle_ps_(const char *message) {
+  PUBLISH_STATE(this->last_ps_, message);
+
+  size_t pos = 0;
+  this->read_int_sensor_(message, &pos, this->pv_power1_);
+  this->read_int_sensor_(message, &pos, this->pv_power2_);
+  // the third field is reserved and empty, the next three are the power of each phase
+  this->skip_fields_(message, &pos, 4);
+  this->read_int_sensor_(message, &pos, this->ac_input_total_active_power_);
+}
+
+void Pipsolar::handle_et_(const char *message) {
+  PUBLISH_STATE(this->last_et_, message);
+
+  if (this->total_pv_generated_energy_ == nullptr)
+    return;
+  size_t pos = 0;
+  optional<int32_t> energy = parse_number<int32_t>(this->read_field_(message, &pos));
+  // A sleeping inverter answers 0, which a total must not drop to
+  if (energy.has_value() && *energy == 0)
+    return;
+  // the inverter counts kWh
+  this->total_pv_generated_energy_->publish_state(int_or_nan(energy) * 1000.0f);
+}
+
 void Pipsolar::skip_start_(const char *message, size_t *pos) {
   if (message[*pos] == '(') {
     (*pos)++;
   }
 }
+void Pipsolar::skip_fields_(const char *message, size_t *pos, uint8_t count) {
+  for (uint8_t i = 0; i < count; i++)
+    this->skip_field_(message, pos);
+}
 void Pipsolar::skip_field_(const char *message, size_t *pos) {
   // find delimiter or end of string
-  while (message[*pos] != '\0' && message[*pos] != ' ') {
+  while (!this->is_field_end_(message[*pos])) {
     (*pos)++;
   }
   if (message[*pos] != '\0') {
@@ -672,10 +849,14 @@ void Pipsolar::skip_field_(const char *message, size_t *pos) {
 std::string Pipsolar::read_field_(const char *message, size_t *pos) {
   size_t begin = *pos;
   // find delimiter or end of string
-  while (message[*pos] != '\0' && message[*pos] != ' ') {
+  while (!this->is_field_end_(message[*pos])) {
     (*pos)++;
   }
   if (*pos == begin) {
+    // an empty field still has its delimiter to skip, or every later field is read as this one
+    if (message[*pos] != '\0') {
+      (*pos)++;
+    }
     return "";
   }
 
@@ -706,6 +887,15 @@ void Pipsolar::read_int_sensor_(const char *message, size_t *pos, sensor::Sensor
   }
 }
 
+void Pipsolar::read_scaled_sensor_(const char *message, size_t *pos, sensor::Sensor *sensor, float scale) {
+  if (sensor != nullptr) {
+    std::string field = this->read_field_(message, pos);
+    sensor->publish_state(int_or_nan(parse_number<int32_t>(field)) * scale);
+  } else {
+    this->skip_field_(message, pos);
+  }
+}
+
 void Pipsolar::publish_binary_sensor_(esphome::optional<bool> b, binary_sensor::BinarySensor *sensor) {
   if (sensor) {
     if (b.has_value()) {
@@ -724,6 +914,10 @@ esphome::optional<bool> Pipsolar::get_bit_(std::string bits, uint8_t bit_pos) {
 }
 
 void Pipsolar::dump_config() {
+  ESP_LOGCONFIG(TAG,
+                "Pipsolar:\n"
+                "  Protocol: %s",
+                this->protocol_ == PROTOCOL_PI17 ? LOG_STR_LITERAL("PI17") : LOG_STR_LITERAL("PI30"));
   ESP_LOGCONFIG(TAG, "Pipsolar enabled polling commands:");
   for (auto &enabled_polling_command : this->enabled_polling_commands_) {
     if (enabled_polling_command.length != 0) {
