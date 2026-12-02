@@ -4,16 +4,20 @@ extras drive.py saw outside every case's range are kept, and tags below the stre
 """
 
 import json
+import math
 import pathlib
 import re
 import sys
 
 out = pathlib.Path(sys.argv[1])
 d = json.loads(out.read_text(encoding="utf-8"))
-log = out.with_name(out.name.replace(".json", "-logs.txt")).read_text(
+log = out.with_name(out.stem + "-logs.txt").read_text(
     encoding="utf-8", errors="replace"
 )
-tags = [round(float(m.group(1))) for m in re.finditer(r"FRAME V=([0-9.]+)", log)]
+vals = [float(m.group(1)) for m in re.finditer(r"FRAME V=(-?[0-9.]+|-?inf|nan)", log)]
+tags = [round(v) for v in vals if math.isfinite(v)]
+if odd := [str(v) for v in vals if not math.isfinite(v)]:
+    print(f"non-finite FRAME values (false parses): {odd}")
 ranges = [
     (min(r["expect"]) - 1, max(r["expect"])) for r in d["results"] if r.get("expect")
 ]
@@ -32,10 +36,18 @@ for r in d["results"]:
         lost=[t for t in r["expect"] if t not in got],
         extra=[t for t in got if t not in r["expect"]]
         # extras drive.py saw that belong to no case; a late tag of another case is counted there
-        + [t for t in r["extra"] if not any(a <= t <= b for a, b in ranges)],
+        + [
+            t
+            for t in r["extra"]
+            if isinstance(t, str) or not any(a <= t <= b for a, b in ranges)
+        ],
         late=late,
     )
     print(
         f"{r['case']:52s} got={got} lost={r['lost']} extra={r['extra']}{' late=' + str(late) if late else ''}"
     )
 out.write_text(json.dumps(d, indent=1), encoding="utf-8")
+if d.get("link_lost"):
+    sys.exit(
+        "API link lost during the run: lost frames may be a link failure, not the parser"
+    )

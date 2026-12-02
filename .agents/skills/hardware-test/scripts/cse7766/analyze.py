@@ -3,6 +3,7 @@ frame counter, the warn flag from the counters.yaml line, and every cse7766 warn
 seconds (after a reboot). Exits 1 when the capture has no counter line or no sensor reading."""
 
 import contextlib
+import math
 import pathlib
 import re
 import statistics
@@ -33,9 +34,14 @@ for line in txt:
     with contextlib.suppress(ValueError):
         vals.setdefault(n, []).append(float(v))
 for n in sorted(vals):
-    v = vals[n]
+    # NaN (power factor below the chip's minimum current) is counted, not averaged
+    nan = sum(math.isnan(x) for x in vals[n])
+    if not (v := [x for x in vals[n] if math.isfinite(x)]):
+        print(f"  {n:24s} n={len(vals[n]):3d} no finite value")
+        continue
     print(
         f"  {n:24s} n={len(v):3d} mean={statistics.fmean(v):9.4f} min={min(v):9.4f} max={max(v):9.4f} first={v[0]:.4f} last={v[-1]:.4f}"
+        + (f" nan={nan}" if nan else "")
     )
 print(
     f"  frames/10s: n={len(fr)} min={min(fr) if fr else None} max={max(fr) if fr else None} mean={statistics.fmean(fr) if fr else 0:.2f}"

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import pathlib
 import random
 import re
@@ -155,7 +156,9 @@ class Dev:
 
 def summarize(lines: list[str]) -> dict:
     tags = [
-        float(m.group(1)) for x in lines if (m := re.search(r"FRAME V=([0-9.]+)", x))
+        float(m.group(1))
+        for x in lines
+        if (m := re.search(r"FRAME V=(-?[0-9.]+|-?inf|nan)", x))
     ]
     warn = [
         x.split("]: ", 1)[-1] if "]: " in x else x
@@ -200,13 +203,15 @@ async def main() -> None:
                 await asyncio.to_thread(write, st)
         await asyncio.sleep(1.2)
         r = summarize(dev.since(t0))
-        got = [int(round(v)) for v in r["tags"]]
+        # a misaligned frame can log V=inf or nan; keep it as an extra
+        got = [int(round(v)) for v in r["tags"] if math.isfinite(v)]
+        odd = [str(v) for v in r["tags"] if not math.isfinite(v)]
         res = {
             "case": name,
             "expect": expect,
             "got": got,
             "lost": [t for t in expect if t not in got],
-            "extra": [t for t in got if t not in expect],
+            "extra": [t for t in got if t not in expect] + odd,
             "warn_lines": r["warn"],
             "warn_flags": r["warn_flags"],
         }
@@ -225,9 +230,11 @@ async def main() -> None:
                 fh,
                 indent=1,
             )
-        with pathlib.Path(a.out.replace(".json", "-logs.txt")).open(
-            "w", encoding="utf-8"
-        ) as fh:
+        with (
+            pathlib.Path(a.out)
+            .with_name(pathlib.Path(a.out).stem + "-logs.txt")
+            .open("w", encoding="utf-8") as fh
+        ):
             fh.writelines(f"{t:.3f} {x}\n" for t, x in dev.logs)
 
     save()  # the cases survive a failed stream
