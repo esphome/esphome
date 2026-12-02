@@ -29,7 +29,7 @@ from esphome.const import (
     CONF_SAMPLE_RATE,
     CONF_SPEAKER,
 )
-from esphome.core import CORE, ID
+from esphome.core import ID, core_data_accessor
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -237,12 +237,11 @@ class I2SAudioData:
 
     port_map: dict[str, int] = field(default_factory=dict)
     full_duplex_buses: set[str] = field(default_factory=set)
+    # Buses a speaker must release for another user
+    shared_buses: set[str] = field(default_factory=set)
 
 
-def _get_data() -> I2SAudioData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = I2SAudioData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, I2SAudioData)
 
 
 def _assign_ports() -> None:
@@ -324,6 +323,11 @@ def _validate_full_duplex(bus_id: ID) -> None:
                 )
 
 
+def bus_is_shared(bus_id: ID) -> bool:
+    """Whether a speaker on this bus must release it for another user."""
+    return str(bus_id) in _get_data().shared_buses
+
+
 def _final_validate(_: ConfigType) -> None:
     full_config = fv.full_config.get()
     i2s_audio_configs = full_config[DOMAIN]
@@ -338,10 +342,23 @@ def _final_validate(_: ConfigType) -> None:
 
     data = _get_data()
     for config in i2s_audio_configs:
+        bus_id = config[CONF_ID]
         if config[CONF_FULL_DUPLEX]:
-            bus_id = config[CONF_ID]
             _validate_full_duplex(bus_id)
             data.full_duplex_buses.add(str(bus_id))
+        on_bus = {CONF_I2S_AUDIO_ID: bus_id}
+        users = len(
+            fv.platform_entries(domain=CONF_SPEAKER, platform=DOMAIN, match=on_bus)
+        )
+        if not config[CONF_FULL_DUPLEX]:
+            # A full duplex microphone does not take turns with the speakers
+            users += len(
+                fv.platform_entries(
+                    domain=MICROPHONE_DOMAIN, platform=DOMAIN, match=on_bus
+                )
+            )
+        if users > 1:
+            data.shared_buses.add(str(bus_id))
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

@@ -1,0 +1,10 @@
+# Per-run file for a real CEC TV on the HDMI port: queries only, plus received frames injected on the node itself.
+# For the UART transmit path add `uart_tx: !include uart-tx.yaml` under packages (needs a wired UART TX).
+substitutions:
+  name: cec-slwf08-tv
+  cec_pin: GPIO14
+  cec_addr: "0x4"
+packages:
+  common: !include common.yaml
+  cases: !include tv-cases.yaml
+  inject: !include inject-cases.yaml

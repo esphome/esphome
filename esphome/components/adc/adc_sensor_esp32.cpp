@@ -65,9 +65,7 @@ void ADCSensor::setup() {
 
 #if defined(ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED)
     adc_cali_curve_fitting_config_t cali_config = {};  // Zero initialize first
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
     cali_config.chan = this->channel_;
-#endif  // ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
     cali_config.unit_id = this->adc_unit_;
     cali_config.atten = this->attenuation_;
     cali_config.bitwidth = ADC_BITWIDTH_DEFAULT;
@@ -129,10 +127,8 @@ void ADCSensor::dump_config() {
                 "    Calibration:  %s\n"
                 "    Overall Init: %s",
                 this->channel_, LOG_STR_ARG(adc_unit_to_str(this->adc_unit_)),
-                this->autorange_ ? "Auto"
-                                 : LOG_STR_ARG(AttenuationStrings::get_log_str(static_cast<uint8_t>(this->attenuation_),
-                                                                               AttenuationStrings::LAST_INDEX)),
-                this->sample_count_, LOG_STR_ARG(sampling_mode_to_str(this->sampling_mode_)),
+                this->autorange_ ? "Auto" : LOG_STR_ARG(AttenuationStrings::get_log_str(this->attenuation_)),
+                this->sample_count_, LOG_STR_ARG(SamplingModeStrings::get_log_str(this->sampling_mode_)),
                 this->setup_flags_.handle_init_complete ? "OK" : "FAILED",
                 this->setup_flags_.config_complete ? "OK" : "FAILED", calibration_status,
                 this->setup_flags_.init_complete ? "OK" : "FAILED");
@@ -227,9 +223,7 @@ float ADCSensor::sample_autorange_() {
 
 #if defined(ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED)
     adc_cali_curve_fitting_config_t cali_config = {};
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
     cali_config.chan = this->channel_;
-#endif
     cali_config.unit_id = this->adc_unit_;
     cali_config.atten = atten;
     cali_config.bitwidth = ADC_BITWIDTH_DEFAULT;

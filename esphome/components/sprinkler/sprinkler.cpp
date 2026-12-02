@@ -317,9 +317,7 @@ SprinklerValveOperator *SprinklerValveRunRequest::valve_operator() { return this
 
 // The `name` is stored for dump_config logging; the scheduler keys each timer by its SprinklerTimerIndex
 Sprinkler::Sprinkler(const char *name, std::span<SprinklerValve> valves)
-    : name_(name),
-      timer_{{{false, 0, 0, [this]() { this->sm_timer_callback_(); }},
-              {false, 0, 0, [this]() { this->valve_selection_callback_(); }}}} {
+    : name_(name), timer_{{{false, 0, 0}, {false, 0, 0}}} {
   this->valve_.init(valves);
 }
 
@@ -376,8 +374,6 @@ void Sprinkler::add_valve(SprinklerControllerSwitch *valve_sw, SprinklerControll
     new_valve->enable_switch = enable_sw;
   }
 }
-
-void Sprinkler::add_controller(Sprinkler *other_controller) { this->other_controllers_.push_back(other_controller); }
 
 void Sprinkler::set_controller_main_switch(SprinklerControllerSwitch *controller_switch) {
   this->controller_sw_ = controller_switch;
@@ -1501,21 +1497,23 @@ void Sprinkler::log_multiplier_zero_warning_(const LogString *method_name) {
 PROGMEM_STRING_TABLE(SprinklerRequestOriginStrings, "USER", "CYCLE", "QUEUE", "UNKNOWN");
 
 const LogString *Sprinkler::req_as_str_(SprinklerValveRunRequestOrigin origin) {
-  return SprinklerRequestOriginStrings::get_log_str(static_cast<uint8_t>(origin),
-                                                    SprinklerRequestOriginStrings::LAST_INDEX);
+  return SprinklerRequestOriginStrings::get_log_str(origin);
 }
 
 // Sprinkler state strings indexed by SprinklerState enum (0-4): IDLE, STARTING, ACTIVE, STOPPING, BYPASS
 PROGMEM_STRING_TABLE(SprinklerStateStrings, "IDLE", "STARTING", "ACTIVE", "STOPPING", "BYPASS", "UNKNOWN");
 
-const LogString *Sprinkler::state_as_str_(SprinklerState state) {
-  return SprinklerStateStrings::get_log_str(static_cast<uint8_t>(state), SprinklerStateStrings::LAST_INDEX);
-}
+const LogString *Sprinkler::state_as_str_(SprinklerState state) { return SprinklerStateStrings::get_log_str(state); }
 
 void Sprinkler::start_timer_(const SprinklerTimerIndex timer_index) {
   if (this->timer_duration_(timer_index) > 0) {
-    this->set_timeout(static_cast<uint32_t>(timer_index), this->timer_duration_(timer_index),
-                      this->timer_cbf_(timer_index));
+    this->set_timeout(static_cast<uint32_t>(timer_index), this->timer_duration_(timer_index), [this, timer_index]() {
+      if (timer_index == TIMER_SM) {
+        this->sm_timer_callback_();
+      } else {
+        this->valve_selection_callback_();
+      }
+    });
     this->timer_[timer_index].start_time = millis();
     this->timer_[timer_index].active = true;
   }
@@ -1535,10 +1533,6 @@ void Sprinkler::set_timer_duration_(const SprinklerTimerIndex timer_index, const
 }
 
 uint32_t Sprinkler::timer_duration_(const SprinklerTimerIndex timer_index) { return this->timer_[timer_index].time; }
-
-std::function<void()> Sprinkler::timer_cbf_(const SprinklerTimerIndex timer_index) {
-  return this->timer_[timer_index].func;
-}
 
 void Sprinkler::valve_selection_callback_() {
   this->timer_[sprinkler::TIMER_VALVE_SELECTION].active = false;

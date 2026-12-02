@@ -81,24 +81,15 @@ void MQTTFanComponent::setup() {
   if (this->state_->get_traits().supports_oscillation()) {
     this->subscribe(this->get_oscillation_command_topic_source(),
                     [this](const std::string &topic, const std::string &payload) {
-                      auto val = parse_on_off(payload.c_str(), "oscillate_on", "oscillate_off");
-                      switch (val) {
-                        case PARSE_ON:
-                          ESP_LOGD(TAG, "'%s': Setting oscillating ON", LOG_STR_ARG(this->log_name_()));
-                          this->state_->make_call().set_oscillating(true).perform();
-                          break;
-                        case PARSE_OFF:
-                          ESP_LOGD(TAG, "'%s': Setting oscillating OFF", LOG_STR_ARG(this->log_name_()));
-                          this->state_->make_call().set_oscillating(false).perform();
-                          break;
-                        case PARSE_TOGGLE:
-                          this->state_->make_call().set_oscillating(!this->state_->oscillating).perform();
-                          break;
-                        case PARSE_NONE:
-                          ESP_LOGW(TAG, "Unknown Oscillation Payload %s", payload.c_str());
-                          this->status_momentary_warning(5000);
-                          break;
+                      auto call = this->state_->make_call();
+                      if (!call.parse_oscillating(payload.c_str(), "oscillate_on", "oscillate_off")) {
+                        ESP_LOGW(TAG, "Unknown Oscillation Payload %s", payload.c_str());
+                        this->status_momentary_warning(5000);
+                        return;
                       }
+                      ESP_LOGD(TAG, "'%s': Setting oscillating %s", LOG_STR_ARG(this->log_name_()),
+                               *call.get_oscillating() ? LOG_STR_LITERAL("ON") : LOG_STR_LITERAL("OFF"));
+                      call.perform();
                     });
   }
 
