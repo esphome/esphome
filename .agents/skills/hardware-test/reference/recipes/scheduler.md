@@ -78,7 +78,7 @@ nRF52 swap the platform block (nRF52 and a board without Wi-Fi also `!remove` `w
 still in `to_add_`; c, eight cancelled in the heap (full cleanup); d, freed after the timeout ran; e, named defer; x, the
 destructor cancels another timeout and an interval; o, `SCHEDULER_DONT_RUN` whose destructor reschedules its own key.
 `RXSTART` opens the run, `RXSUM` every 5 cycles gives kept/expected and fails per case; `sum.py` prints the last one,
-counts `RX case=` verdicts and flags a missing `RXSUM` or `RXDONE`. The `RX a` ... `RX o` buttons run one case, for
+counts `RX case=` verdicts and flags a missing `RXSUM` or `RXDONE`, or a button case with no verdict (`NO VERDICT`). The `RX a` ... `RX o` buttons run one case, for
 builds that deadlock in the loop; they are rejected (logged) while a case runs or when `rx:` is set.
 
 - A capture whose destructor calls the scheduler is unsupported, except case o, which must pass: ESP32 deadlocks on

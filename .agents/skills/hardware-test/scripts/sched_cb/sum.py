@@ -48,7 +48,11 @@ def summary(path: str) -> str:
         "3",
     ]
     # the lvalue case exists only with SchedulerCallback; the source must stay callable after the copy
-    if "std_function_lvalue size" in txt:
+    if (
+        "scb=1" in txt
+        or re.search(r"fits_inline=[01] ", txt)
+        or "std_function_lvalue" in txt
+    ):
         ok["fn_lvalue"] = (
             bool(re.search(r"CASEFIRE std_function_lvalue .*ok=1", txt))
             and "source_still_callable=1" in txt
@@ -69,12 +73,15 @@ def summary(path: str) -> str:
     out += " | delays " + ",".join(f"{k}={len(v)}" for k, v in delays.items())
     out += f" bad={dbad} late {min(late, default=None)}..{max(late, default=None)} ms"
     soak = [line for line in lines if "HEAP soak" in line]
-    if end := first(lines, "HEAP soak_end"):
+    end = first(lines, "HEAP soak_end")
+    rs = re.search(r"rearm set=(\d+) fired=(\d+) cancel=(\d+) bad=(\d+)", end or "")
+    dr = re.search(r"dr iter=(\d+) fired=(\d+) bad=(\d+) spbad=(\d+)", end or "")
+    tk = re.search(r"task sent=(\d+) ran=(\d+) bad=(\d+)", end or "")
+    free = [f for line in soak if (f := num(line, "free")) is not None]
+    if end and not (rs and dr and tk and free):
+        out += " | INCOMPLETE soak_end line"
+    elif end:
         start = first(lines, "HEAP soak_start")
-        rs = re.search(r"rearm set=(\d+) fired=(\d+) cancel=(\d+) bad=(\d+)", end)
-        dr = re.search(r"dr iter=(\d+) fired=(\d+) bad=(\d+) spbad=(\d+)", end)
-        tk = re.search(r"task sent=(\d+) ran=(\d+) bad=(\d+)", end)
-        free = [num(line, "free") for line in soak]
         out += f" | rearm {rs[1]}/{rs[2]}/{rs[3]} bad={rs[4]}"
         out += f" | dontrun {dr[1]} oldfired={dr[2]} ran={dr[3]} spbad={dr[4]}"
         out += f" | task {tk[1]}/{tk[2]} bad={tk[3]} | casebad={num(end, 'casebad')}"
@@ -90,6 +97,11 @@ def summary(path: str) -> str:
         out += f" | {rxsum[-1].split('RXSUM ', 1)[1] if rxsum else 'NO RXSUM'} rxverdicts={rxcases} ok0lines={rxfail}"
         if first(lines, "RXSTART") and not first(lines, "RXDONE"):
             out += " NO RXDONE"
+    # a button case that hangs the loop before its verdict leaves only its start line
+    if not first(lines, "RXSTART"):
+        starts = sum("RX start case=" in line for line in lines)
+        if starts > rxcases:
+            out += f" | NO VERDICT {starts - rxcases}"
     if lost := sum(
         "APILOGCAP SESSION LOST" in line or "APILOGCAP CONNECT FAILED" in line
         for line in lines

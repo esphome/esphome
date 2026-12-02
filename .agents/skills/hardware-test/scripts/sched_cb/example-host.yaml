@@ -11,6 +11,5 @@ wifi: !remove
 ota: !remove
 web_server: !remove
 api:
-  port: 16420
 schtest:
   id: sch

@@ -51,7 +51,8 @@
 #ifdef __SANITIZE_ADDRESS__
 #define SCHT_ASAN
 #endif
-#if (defined(USE_ESP32) || defined(USE_HOST) || defined(USE_ZEPHYR)) && !defined(SCHT_ASAN)
+#if (defined(USE_ESP32) || defined(USE_HOST) || defined(USE_ZEPHYR)) && !defined(SCHT_ASAN) && \
+    !defined(ESPHOME_THREAD_MULTI_NO_ATOMICS)
 #define SCHT_COUNT_NEW
 static std::atomic<uint32_t> g_allocs{0};
 static std::atomic<int32_t> g_live{0};
@@ -435,6 +436,8 @@ struct OwnResched {
 static const char RX_NAMES[7] = {'a', 'b', 'c', 'd', 'e', 'x', 'o'};
 static const uint32_t RX_EXP[7] = {4, 8, 8, 8, 8, 0, 0};
 static uint32_t g_victim = 0, g_victimi = 0, g_canc_dtor = 0, g_victimi_at_dtor = 0;
+// original callbacks of cases d and e that ran, so a dropped callback that only freed its capture fails
+static uint32_t g_rx_ran = 0, g_rx_ran0 = 0;
 struct Canceller {
   Component *comp;
   ~Canceller() {
@@ -453,6 +456,7 @@ void SchTest::rx_start_(int c) {
   this->rx_o0_ = g_own_fired;
   this->rx_ob0_ = g_own_bad;
   this->rx_cb0_ = this->case_bad_;
+  g_rx_ran0 = g_rx_ran;
   ESP_LOGD(TAG, "RX start case=%c cycle=%u", RX_NAMES[c], (unsigned) this->rx_cycle_);
   auto mk = [this](int i) {
     auto sp = std::make_shared<Resched>();
@@ -485,11 +489,11 @@ void SchTest::rx_start_(int c) {
       break;
     case 3:  // d: freed after the timeout runs
       for (int i = 0; i < 8; i++)
-        this->set_timeout(BK_NAMES[i], 100 + i, [this, sp = mk(i)]() {});
+        this->set_timeout(BK_NAMES[i], 100 + i, [sp = mk(i)]() { g_rx_ran++; });
       break;
     case 4:  // e: named defer (defer queue on ESP32)
       for (int i = 0; i < 8; i++)
-        App.scheduler.set_timeout(this, BK_NAMES[i], 0, [this, sp = mk(i)]() {});
+        App.scheduler.set_timeout(this, BK_NAMES[i], 0, [sp = mk(i)]() { g_rx_ran++; });
       break;
     case 5: {  // x: destructor cancels another pending timeout and an interval
       this->set_timeout("victim", 600, []() { g_victim++; });
@@ -515,7 +519,8 @@ void SchTest::rx_check_(int c) {
   uint32_t kept;
   if (c <= 4) {
     // a cancelled timeout that still ran also frees its capture, so d and f alone would match
-    ok = d == RX_EXP[c] && f == RX_EXP[c] && this->case_bad_ == this->rx_cb0_;
+    ok = d == RX_EXP[c] && f == RX_EXP[c] && this->case_bad_ == this->rx_cb0_ &&
+         (c < 3 || g_rx_ran - g_rx_ran0 == RX_EXP[c]);
     kept = f;
     this->rx_exp_[c] += RX_EXP[c];
   } else if (c == 5) {
@@ -651,10 +656,11 @@ void SchTest::task_body() {
 
 void SchTest::soak_step_() {
   static const std::string rearm_str(LONG);
-  uint32_t m = this->loops_ % 100;
-  if (m >= 95) {
+  // by soak step, not loop count, so every: N still mixes sets and cancels
+  const uint32_t n = this->dr_iter_ / 2;
+  if (n % 100 >= 95) {
     // gap so the timer fires now and then
-  } else if (this->loops_ % 37 == 0) {
+  } else if (n % 37 == 0) {
     this->cancel_timeout("rearm");
     this->rearm_cancel_++;
   } else {
