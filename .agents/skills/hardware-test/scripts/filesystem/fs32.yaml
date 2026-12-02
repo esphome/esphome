@@ -1,0 +1,12 @@
+substitutions:
+  name: fs32
+  fake_size: 32KB
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    # The heap() allocation counter hooks the loop task's allocations
+    sdkconfig_options:
+      CONFIG_HEAP_USE_HOOKS: y
+packages:
+  c: !include common.yaml
