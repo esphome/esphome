@@ -1164,7 +1164,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       return;
     }
     const ExpectedLeave expected = s_expected_disconnect.consume_disconnect(
-        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING);
+        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING ||
+                      it.reason == WIFI_REASON_AUTH_LEAVE);
     const bool expected_disconnect = expected != ExpectedLeave::EXPECTED_LEAVE_NONE;
     if (expected_disconnect) {
       ESP_LOGD(TAG, "Expected leave of the previous %s",
