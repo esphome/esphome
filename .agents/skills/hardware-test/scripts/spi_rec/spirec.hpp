@@ -524,12 +524,15 @@ class Tee : public spi::SPIDelegate {
   void transfer(const uint8_t *txbuf, uint8_t *rxbuf, size_t length) override {
     Chip &c = CHIPS[this->idx_];
     c.cur.kinds += 'x' + std::to_string(length);
+    // txbuf and rxbuf may be the same buffer
+    const std::vector<uint8_t> tx =
+        txbuf != nullptr ? std::vector<uint8_t>(txbuf, txbuf + length) : std::vector<uint8_t>(length);
     this->hw_->transfer(txbuf, rxbuf, length);
     for (size_t i = 0; i < length; i++) {
       const uint8_t r = (c.passthru && rxbuf != nullptr) ? rxbuf[i] : c.reply();
       if (rxbuf != nullptr)
         rxbuf[i] = r;
-      c.byte(txbuf != nullptr ? txbuf[i] : 0, r);
+      c.byte(tx[i], r);
     }
   }
   void write_array(const uint8_t *ptr, size_t length) override {
