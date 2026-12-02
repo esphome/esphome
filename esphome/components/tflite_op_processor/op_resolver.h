@@ -5,9 +5,9 @@
 #ifdef USE_TFLITE_MICRO_HELPER
 
 #include <cstdint>
-#include <set>
 #include <type_traits>
 #include <utility>
+#include "esphome/core/helpers.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/schema/schema_generated.h"
 
@@ -18,6 +18,17 @@ namespace esphome::tflite_op_processor {
 #ifndef TFLITE_MICRO_MAX_OPERATORS
 #define TFLITE_MICRO_MAX_OPERATORS 30  // NOLINT
 #endif
+
+/// The operators a model needs, each once. One allocation, sized to the model's operator codes.
+using RequiredOps = FixedVector<tflite::BuiltinOperator>;
+
+inline void add_required_op(RequiredOps &ops, tflite::BuiltinOperator op) {
+  for (const tflite::BuiltinOperator existing : ops) {
+    if (existing == op)
+      return;
+  }
+  ops.push_back(op);
+}
 
 // Non-template logging helpers, defined in op_resolver.cpp to keep the macros out of this header.
 void log_op_registering(const char *tag, const char *op_name);
@@ -89,9 +100,9 @@ enum : uint8_t {
 #endif
 class OpResolverManager {
  public:
-  template<size_t tOpCount>
+  template<size_t tOpCount, typename Ops>
   static bool register_ops(tflite::MicroMutableOpResolver<tOpCount> &resolver,
-                           const std::set<tflite::BuiltinOperator> &required_ops, const char *tag) {
+                           const Ops &required_ops, const char *tag) {
     using Resolver = tflite::MicroMutableOpResolver<tOpCount>;
 
     for (auto op : required_ops) {
