@@ -33,6 +33,9 @@ uint32_t probe_min_stack() { return ESP.getFreeContStack(); }  // NOLINT(readabi
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#ifndef CONFIG_HEAP_USE_HOOKS
+#error "set CONFIG_HEAP_USE_HOOKS (see ssec2.yaml) or allocs reads 0"
+#endif
 extern "C" {
 volatile uint32_t g_alloc_count = 0;
 void IRAM_ATTR esp_heap_trace_alloc_hook(void *ptr, size_t size, uint32_t caps) { g_alloc_count = g_alloc_count + 1; }

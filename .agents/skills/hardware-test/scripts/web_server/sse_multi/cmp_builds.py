@@ -10,7 +10,7 @@ import sys
 
 def load(lab):
     out = {}
-    for f in map(str, pathlib.Path().glob(f"runs/{lab}-*-s*.jsonl")):
+    for f in map(str, pathlib.Path(__file__).parent.glob(f"runs/{lab}-*-s*.jsonl")):
         for line in (
             pathlib.Path(f).read_text(encoding="utf-8", errors="replace").splitlines()
         ):
@@ -32,6 +32,8 @@ def load(lab):
 
 
 a, b = load(sys.argv[1]), load(sys.argv[2])
+if not a or not b:
+    sys.exit("a label matched no runs/LABEL-*-s*.jsonl events")
 ids = sorted({k[0] for k in a} | {k[0] for k in b})
 for i in ids:
     common = [k for k in a if k[0] == i and k in b]

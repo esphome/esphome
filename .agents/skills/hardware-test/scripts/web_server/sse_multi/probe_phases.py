@@ -41,9 +41,11 @@ print(f"probe rows {len(rows)}, boot banners {boots}")
 for ph in ("idle", "one", "three"):
     a, b = marks.get(f"{ph}-start"), marks.get(f"{ph}-end")
     if a is None or b is None:
+        print(f"{ph:6s} no phase marks")
         continue
     rs = [r for r in rows if a <= r[0] <= b]
     if len(rs) < 2:
+        print(f"{ph:6s} only {len(rs)} probe rows")
         continue
     dt = rs[-1][0] - rs[0][0]
     rate = (rs[-1][6] - rs[0][6]) / dt if dt else 0

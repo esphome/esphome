@@ -21,6 +21,7 @@ import argparse
 import json
 import pathlib
 import socket
+import sys
 import threading
 import time
 
@@ -355,3 +356,10 @@ if stall:
 with pathlib.Path(f"{args.out}-summary.json").open("w", encoding="utf-8") as f:
     json.dump(summary, f, indent=1)
 print(json.dumps(summary, indent=1))
+# order and missing values differ where the queue coalesces; bytes and backwards steps must not
+rs, st = summary["sessions"] + summary["late"], stall[0] if stall else -1
+bad = [r["idx"] for r in rs if r["backwards"] or r["invalid_json"]]
+bad += [r["idx"] for r in rs if not r["listing_first"]]
+bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
+if bad or summary.get("cross", {}).get("byte_mismatch"):
+    sys.exit(f"FAIL {args.out}: sessions {bad}, see the summary")

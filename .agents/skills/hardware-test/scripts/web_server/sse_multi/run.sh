@@ -13,7 +13,9 @@ sleep 3; H=$("$S/resolve.sh" "$N" 20) || { kill $CAP; exit 1; }
 sleep 10
 ./runall.sh "$L" "$H"
 RC=$?
+kill -0 $CAP 2> /dev/null && [ -s "cap-$L.txt" ] || { echo "serial capture died, see cap-$L.err"; RC=1; }
 kill $CAP 2> /dev/null
 python3 probe_phases.py "cap-$L.txt" "runs/$L-phases.txt"
 LC_ALL=C grep -a -E "Closing stuck|rst cause|Guru|panic|Exception" "cap-$L.txt" | tail -3
+LC_ALL=C grep -a -q -E "Guru|panic|Exception \(" "cap-$L.txt" && RC=1
 exit $RC

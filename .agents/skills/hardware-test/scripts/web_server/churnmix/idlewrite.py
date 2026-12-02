@@ -11,6 +11,7 @@ import http.client
 import json
 import pathlib
 import socket
+import sys
 import threading
 import time
 
@@ -198,3 +199,5 @@ print(
 if args.json:
     with pathlib.Path(args.json).open("w", encoding="utf-8") as f:
         json.dump(results, f, indent=1)
+if ok < tot or noisy:
+    sys.exit(1)
