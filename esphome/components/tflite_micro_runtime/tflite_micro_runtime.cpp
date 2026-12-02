@@ -135,7 +135,6 @@ bool TFLiteMicroHelper::set_model(const uint8_t *model_data, size_t model_size, 
   this->model_data_ = model_data;
   this->model_length_ = model_size;
   this->expected_crc32_ = expected_crc32;
-  this->crc32_expected_ = true;
   // A different model needs its own probe.
   this->arena_size_probed_ = 0;
   return true;
@@ -236,10 +235,6 @@ TfLiteStatus TFLiteMicroHelper::invoke_locked_() {
 const LogString *TFLiteMicroHelper::check_model_integrity_() {
   if (this->model_data_ == nullptr || this->model_length_ == 0)
     return LOG_STR("Model data is NULL or empty");
-  if (!this->crc32_expected_) {
-    ESP_LOGW(TAG, "No expected CRC32 configured -- skipping the integrity check");
-    return nullptr;
-  }
   if (!this->model_handler_.verify_model_crc(this->model_data_, this->model_length_, this->expected_crc32_))
     return LOG_STR("Model CRC32 verification failed");
   return nullptr;
@@ -369,7 +364,6 @@ void TFLiteMicroHelper::reset_config() {
   this->arena_size_probed_ = 0;
   this->arena_heap_ = ArenaHeap::ARENA_HEAP_UNKNOWN;
   this->expected_crc32_ = 0;
-  this->crc32_expected_ = false;
   this->output_processing_ = tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_ARGMAX;
   this->scale_factor_ = 1.0f;
 }
@@ -498,7 +492,7 @@ TfLiteTensor *TFLiteMicroHelper::input_tensor() {
 }
 
 const TfLiteTensor *TFLiteMicroHelper::input_tensor() const {
-  LockGuard guard(const_cast<TFLiteMicroHelper *>(this));
+  LockGuard guard(this);
   return guard.locked() && this->is_model_loaded() ? this->model_handler_.input_tensor() : nullptr;
 }
 
