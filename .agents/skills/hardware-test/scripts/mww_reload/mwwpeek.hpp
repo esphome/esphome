@@ -50,7 +50,7 @@ inline void monitor_task(void * /*arg*/) {
       was_loaded = l;
       uint8_t s = Peek::step(m);
       if (s != last && l) {
-        if (s != last + 1)
+        if (s != last % 3 + 1)
           skipped = true;
         features++;
         last = s;
@@ -64,7 +64,7 @@ inline void monitor_task(void * /*arg*/) {
     g_cycles++;
     if (early)
       g_early++;
-    const char *verdict = early ? "EARLY" : (pred_ms == 0 ? "none" : (features < 3 ? "INCONCLUSIVE" : "full"));
+    const char *verdict = pred_ms == 0 ? "none" : (skipped ? "INCONCLUSIVE" : (features < 3 ? "EARLY" : "full"));
     ESP_LOGI(TAG, "REENABLE %s seq=%s features_to_first_prediction=%d %s load+%ums pred+%ums cycles=%d early=%d",
              g_label, seq, features, verdict, load_ms ? load_ms - g_enable_ms : 0, pred_ms ? pred_ms - g_enable_ms : 0,
              g_cycles, g_early);
@@ -90,10 +90,13 @@ inline void enable(WakeWordModel *m, const char *label) {
   start_task();
   g_model = m;
   g_label = label;
-  ESP_LOGI(TAG, "ENABLE %s step_before=%u pending_before=%d", label, Peek::step(m), Peek::unproc(m));
+  // only a real reload is sampled: an already loaded model is mid-stride and would give a false EARLY
+  const bool reload = !Peek::loaded(m);
+  ESP_LOGI(TAG, "ENABLE %s step_before=%u pending_before=%d reload=%d", label, Peek::step(m), Peek::unproc(m), reload);
   g_enable_ms = esphome::millis();
   m->enable();
-  xTaskNotifyGive(g_task);
+  if (reload)
+    xTaskNotifyGive(g_task);
 }
 
 inline void state(WakeWordModel *m, const char *label) {
