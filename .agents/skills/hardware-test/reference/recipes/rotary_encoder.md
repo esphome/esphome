@@ -13,4 +13,5 @@ cycle-count ISR bench (`RE isrbench`), then a restore check across `App.safe_reb
 - `run.sh NAME [SECONDS]` (env `TREE`, `PORT`, `YAML` to build another file as NAME) compiles, uploads and captures
   one run from a reset; compare `grep "RE case="` of a PR and a dev capture line for line. The results are
   deterministic: dev, PR, ESP8266 and C3 matched byte for byte.
-- Resolution 4 gives 4N-1 per run of N cycles on dev too: one edge per case is not counted.
+- Resolution 4 gives 4N-1 for a run whose direction differs from the previous run, on dev too: the decoder state
+  carries over between cases, so keep the case order when diffing.

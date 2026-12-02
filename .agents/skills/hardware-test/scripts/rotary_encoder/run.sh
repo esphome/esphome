@@ -1,7 +1,8 @@
 #!/bin/bash
 # run.sh NAME [SECONDS]: build YAML (default NAME.yaml) as NAME from TREE, upload it to PORT and capture one harness
-# run from a reset (default 80 s) to NAME-cap.txt; prints the case count and fails unless every case ran and the
-# value survived the reboot. Compare `grep "RE case="` of a PR and a dev capture. env: TREE (checkout), PORT (serial port), YAML, PY (default $TREE/venv/bin/python)
+# run from a reset (default 80 s) to NAME-cap.txt; prints the case count and fails on a crash line, a missing case
+# or a value the reboot changed. Compare `grep "RE case="` of a PR and a dev capture.
+# env: TREE (checkout), PORT (serial port), YAML, PY (default $TREE/venv/bin/python)
 D=$(cd "$(dirname "$0")" && pwd); N=${1:?name}; S=$D/..; Y=${YAML:-$D/$N.yaml}
 T=${TREE:?set TREE}; PY=${PY:-$T/venv/bin/python}; P=${PORT:?set PORT}
 TREE=$T PY=$PY "$S/pio_build.sh" compile "$N" "$Y" || exit 1
@@ -10,6 +11,8 @@ sleep 1
 "$PY" "$S/serial_capture.py" "$P" "${2:-80}" "$D/$N-cap.txt" --reset > /dev/null 2>&1 || { echo "$N: no capture"; exit 1; }
 C=$D/$N-cap.txt; NC=$(grep -a -c "RE case=" "$C"); echo "$NC cases"
 grep -aq "RE cases done n=$NC\b" "$C" || { echo "$N: no 'RE cases done n=$NC' (crash or short capture?)"; exit 1; }
-R=$(grep -a -o "RE restored value=-*[0-9]* (prereboot -*[0-9]*)" "$C" | tail -1)
-[[ $R =~ value=(-?[0-9]+)\ \(prereboot\ (-?[0-9]+)\) ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] ||
-  { echo "$N: restore check failed: ${R:-no RE restored line}"; exit 1; }
+K=$(grep -a -c -E "Guru|panic|abort|Exception \(|Soft WDT|wdt reset|CRASH DETECTED" "$C")
+[ "$K" = 0 ] || { echo "$N: $K crash lines"; exit 1; }
+B=$(grep -a -o "RE prereboot value=-*[0-9]*" "$C" | tail -1); B=${B##*=}
+R=$(grep -a -o "RE restored value=-*[0-9]*" "$C" | tail -1); R=${R##*=}
+[ -n "$B" ] && [ "$R" = "$B" ] || { echo "$N: restore check failed: prereboot '$B' restored '$R'"; exit 1; }
