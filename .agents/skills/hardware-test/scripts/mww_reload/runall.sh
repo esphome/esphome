@@ -1,9 +1,11 @@
 #!/bin/bash
 # runall.sh HOST OUT [soak]: the full flow against one build, or with "soak" 60 quick disable/enable cycles with no
-# sound between two heap peeks; driver output appended to OUT
-cd "$(dirname "$0")" || exit 1
-H=$1; O=$2; PY=${PY:-python3}
-r() { echo "=== $(date +%T) PHASE $*" | tee -a "$O"; $PY drv.py "$H" "$@" >> "$O" 2>&1; }
+# sound between two heap peeks; driver output appended to OUT. Stops with exit 1 at the first failed phase.
+D=$(dirname "$0"); H=$1; O=$2; PY=${PY:-python3}
+r() {
+  echo "=== $(date +%T) PHASE $*" | tee -a "$O"
+  $PY "$D/drv.py" "$H" "$@" >> "$O" 2>&1 || { echo "=== $(date +%T) FAILED $*" | tee -a "$O"; exit 1; }
+}
 r press peek
 if [ "$3" = soak ]; then
   r silent 60 0

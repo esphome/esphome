@@ -72,12 +72,13 @@ media player with on-device WAVs (`mkwav.sh`). microWakeWord does not start by i
 - Stimulus: the BOX plays the WAV on its own speaker (no echo cancellation, so the mic hears it): `okay_nabu` 10/10 at
   about 1.1 s latency at volume 0.6. Sound from the host computer's speakers never reached the mic (flat -52 dBFS on
   passive `sound_level` sensors).
-- `mwwpeek.hpp` reads StreamingModel's protected stream state (stride step, pending score, loaded, warm-up) by a cast
-  through a StreamingModel subclass (WakeWordModel is final), logs the step sequence for 250 ms after each enable and
-  the state kept after an unload.
+- `mwwpeek.hpp` reads StreamingModel's protected stream state (stride step, pending score, loaded, warm-up) through
+  member pointers formed in a StreamingModel subclass (WakeWordModel is final), logs the step sequence for 250 ms
+  after each enable and the state kept after an unload.
 - `drv.py HOST baseline|cycles|silent|warm|switch|startstop ...`, `runall.sh HOST OUT [soak]` and `an.py CAP DRV` (per
   phase counts, phases split by the driver's PHASE lines on the same clock). The 1 ms poller misses step values when
-  features arrive in a burst; count partial strides from the step logged after the unload.
+  features arrive in a burst; such a sample is logged `INCONCLUSIVE`, not `EARLY`, so count partial strides from the
+  step logged after the unload.
 - Results: https://github.com/esphome/esphome/pull/22781#issuecomment-7146284368
 
 ## FLAC stream changes without a DAC (#22878)

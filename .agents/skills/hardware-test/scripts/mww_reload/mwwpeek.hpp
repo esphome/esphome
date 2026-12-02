@@ -1,6 +1,6 @@
 #pragma once
-// Test-only observer: reads StreamingModel's protected stream state through a subclass cast (WakeWordModel is final),
-// so no change to the component, and records the stride step sequence after enable().
+// Test-only observer: reads StreamingModel's protected stream state through member pointers formed in a subclass
+// (WakeWordModel is final), so no change to the component, and records the stride step sequence after enable().
 #include "esphome/components/micro_wake_word/micro_wake_word.h"
 #include "esphome/components/micro_wake_word/streaming_model.h"
 #include "esphome/core/hal.h"
@@ -15,11 +15,11 @@ using esphome::micro_wake_word::StreamingModel;
 using esphome::micro_wake_word::WakeWordModel;
 
 struct Peek : StreamingModel {
-  static Peek *of(WakeWordModel *m) { return static_cast<Peek *>(static_cast<StreamingModel *>(m)); }
-  static uint8_t step(WakeWordModel *m) { return of(m)->current_stride_step_; }
-  static bool unproc(WakeWordModel *m) { return of(m)->unprocessed_probability_status_; }
-  static bool loaded(WakeWordModel *m) { return of(m)->loaded_; }
-  static int ignore(WakeWordModel *m) { return of(m)->ignore_windows_; }
+  static uint8_t step(WakeWordModel *m) { return base(m)->*&Peek::current_stride_step_; }
+  static bool unproc(WakeWordModel *m) { return base(m)->*&Peek::unprocessed_probability_status_; }
+  static bool loaded(WakeWordModel *m) { return base(m)->*&Peek::loaded_; }
+  static int ignore(WakeWordModel *m) { return base(m)->*&Peek::ignore_windows_; }
+  static StreamingModel *base(WakeWordModel *m) { return m; }
 };
 
 static constexpr const char *TAG = "mwwpeek";
@@ -40,6 +40,7 @@ inline void monitor_task(void * /*arg*/) {
     bool was_loaded = Peek::loaded(m);
     n += snprintf(seq + n, sizeof(seq) - n, "%u", last);
     int features = 0;
+    bool skipped = false;  // the poller missed a step, so the feature count is a lower bound
     uint32_t load_ms = 0, pred_ms = 0;
     for (int i = 0; i < 250 && pred_ms == 0; i++) {
       vTaskDelay(1);
@@ -49,6 +50,8 @@ inline void monitor_task(void * /*arg*/) {
       was_loaded = l;
       uint8_t s = Peek::step(m);
       if (s != last && l) {
+        if (s != last + 1)
+          skipped = true;
         features++;
         last = s;
         if (n < (int) sizeof(seq) - 4)
@@ -57,13 +60,14 @@ inline void monitor_task(void * /*arg*/) {
           pred_ms = esphome::millis();
       }
     }
-    bool early = pred_ms != 0 && features < 3;
+    bool early = pred_ms != 0 && features < 3 && !skipped;
     g_cycles++;
     if (early)
       g_early++;
+    const char *verdict = early ? "EARLY" : (pred_ms == 0 ? "none" : (features < 3 ? "INCONCLUSIVE" : "full"));
     ESP_LOGI(TAG, "REENABLE %s seq=%s features_to_first_prediction=%d %s load+%ums pred+%ums cycles=%d early=%d",
-             g_label, seq, features, early ? "EARLY" : (pred_ms ? "full" : "none"), load_ms ? load_ms - g_enable_ms : 0,
-             pred_ms ? pred_ms - g_enable_ms : 0, g_cycles, g_early);
+             g_label, seq, features, verdict, load_ms ? load_ms - g_enable_ms : 0, pred_ms ? pred_ms - g_enable_ms : 0,
+             g_cycles, g_early);
   }
 }
 
@@ -76,9 +80,14 @@ inline void after_unload(WakeWordModel *m, const char *label) {
            Peek::loaded(m), Peek::step(m), pend, Peek::ignore(m), g_stale_pending);
 }
 
-inline void enable(WakeWordModel *m, const char *label) {
+// The monitor task is never freed, so heap() creates it too: the first heap line is then a fair baseline.
+inline void start_task() {
   if (g_task == nullptr)
     xTaskCreatePinnedToCore(monitor_task, "mwwpeek", 4096, nullptr, 20, &g_task, 0);
+}
+
+inline void enable(WakeWordModel *m, const char *label) {
+  start_task();
   g_model = m;
   g_label = label;
   ESP_LOGI(TAG, "ENABLE %s step_before=%u pending_before=%d", label, Peek::step(m), Peek::unproc(m));
@@ -93,6 +102,7 @@ inline void state(WakeWordModel *m, const char *label) {
 }
 
 inline void heap() {
+  start_task();
   ESP_LOGI(TAG, "HEAP internal_free=%u internal_min=%u internal_largest=%u psram_free=%u psram_largest=%u",
            (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
