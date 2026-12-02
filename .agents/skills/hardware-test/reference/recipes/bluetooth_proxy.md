@@ -27,6 +27,26 @@ swap fails when a round never connects. An owner that never got the link also fa
   link is released in the same millisecond as the `replaces` warning. In case 4 the first request logs `Connection
   request ignored, state: DISCONNECTING` (connected=false at 0.2 s) and the retry connects at 0.5 to 0.7 s.
 
+### Home Assistant restart while a link is held (issue 18879)
+
+The same rig covers a restarted Home Assistant: the old API session is still open when the new one subscribes. Use a
+peripheral that notifies every second and advertises only while idle, so the adverts show whether the link was
+released. Run three variants of the swap: the old client killed (`SIGKILL`), frozen (`SIGSTOP`), or still connected
+and subscribed. Run the new client twice. Uncached, it connects and calls `bluetooth_gatt_get_services`. Cached, it
+connects with the cache flag and skips discovery, like Home Assistant with a stored GATT cache, and writes the CCCD of
+a known handle. Watch the adverts for 300 s, past the old session's keepalive drop (about 141 s).
+
+- Before #22077 (2026.8.1), a subscriber swap while the old session is open holds the link for good: no adverts for
+  300 s. An uncached request logs `Connection request ignored, state: ESTABLISHED`, gets a connected reply and then a
+  services timeout; a cached request adopts the link and its notifications flow.
+- With #22077 (2026.11.0) the link is released at the swap; the first request logs `ignored, state: DISCONNECTING`
+  once and the retry connects.
+- A clean socket close never reproduces it.
+- An S3 proxy on Wi-Fi pinged at 70 to 1200 ms with BLE active, so some API calls time out; repeat each variant.
+- Building an old release such as 2026.8.x needs its own ESP-IDF (5.5.5) install. A shared IDF Python environment can
+  fail its esptool pin after a newer constraints file lands, so point `ESPHOME_ESP_IDF_PREFIX` at a separate
+  directory. Keep it outside `/tmp`, because the `/tmp` to `/private/tmp` alias on macOS breaks cmake's `@cflags` files.
+
 ## Out-of-order GATT discovery responses (#22518)
 
 Some peripherals answer a characteristic discovery (Read By Type) with records out of handle order. ESP-IDF 5.5.6
