@@ -1,5 +1,7 @@
 """Tests for the tflite_memory_handler configuration checks."""
 
+from unittest.mock import patch
+
 import pytest
 
 from esphome.components import tflite_memory_handler
@@ -27,25 +29,34 @@ def test_other_arena_locations_need_no_psram(arena_location: str) -> None:
     _validate(arena_location, None)
 
 
-def test_psram_arena_without_the_component_is_rejected() -> None:
-    with pytest.raises(cv.Invalid, match="requires a psram: component"):
-        _validate("psram", None)
-
-
-def test_psram_arena_with_a_disabled_component_is_rejected() -> None:
-    with pytest.raises(cv.Invalid, match="component is disabled"):
-        _validate("psram", {CONF_DISABLED: True})
+@pytest.mark.parametrize("psram_config", [None, {CONF_DISABLED: True}])
+def test_psram_arena_without_enabled_psram_is_rejected(
+    psram_config: dict | None,
+) -> None:
+    with pytest.raises(cv.Invalid, match="requires an enabled psram: component"):
+        _validate("psram", psram_config)
 
 
 def test_psram_arena_with_the_component_is_accepted() -> None:
     _validate("psram", {CONF_DISABLED: False})
 
 
-def test_psram_arena_warns_when_psram_may_be_missing(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize(
+    ("guaranteed", "warned"), [(False, True), (True, False)], ids=["maybe", "sure"]
+)
+def test_psram_arena_warns_unless_psram_is_guaranteed(
+    caplog: pytest.LogCaptureFixture, guaranteed: bool, warned: bool
 ) -> None:
     """ignore_not_found keeps a board without PSRAM failing only at boot."""
-    with caplog.at_level("WARNING", logger=tflite_memory_handler.__name__):
-        _validate("psram", {CONF_DISABLED: False, "ignore_not_found": True})
+    with (
+        patch.object(
+            tflite_memory_handler.psram, "is_guaranteed", return_value=guaranteed
+        ),
+        caplog.at_level("WARNING", logger=tflite_memory_handler.__name__),
+    ):
+        tflite_memory_handler.warn_unguaranteed_psram({CONF_ARENA_LOCATION: "psram"})
 
-    assert any("ignore_not_found" in record.getMessage() for record in caplog.records)
+    assert (
+        any("ignore_not_found" in record.getMessage() for record in caplog.records)
+        is warned
+    )

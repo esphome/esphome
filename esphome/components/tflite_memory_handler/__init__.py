@@ -11,11 +11,8 @@ arena is taken from is configurable::
 import logging
 
 import esphome.codegen as cg
-from esphome.components import esp32
-from esphome.components.const import CONF_IGNORE_NOT_FOUND
+from esphome.components import esp32, psram
 import esphome.config_validation as cv
-from esphome.const import CONF_DISABLED
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,8 +28,8 @@ CONF_ARENA_LOCATION = "arena_location"
 # small internal heap exhausts it and crashes somewhere unrelated later.
 ARENA_LOCATIONS = {
     "auto": None,
-    "internal": "TFLITE_ARENA_INTERNAL",
-    "psram": "TFLITE_ARENA_PSRAM",
+    "internal": "USE_TFLITE_ARENA_INTERNAL",
+    "psram": "USE_TFLITE_ARENA_PSRAM",
 }
 
 # Library-only component otherwise: the empty mapping keeps the component loadable
@@ -54,29 +51,23 @@ def validate_psram_arena(config: ConfigType) -> ConfigType:
     the component every allocation fails at boot with a message about PSRAM
     fragmentation. Catching it here points at the real cause instead.
     """
-    if config[CONF_ARENA_LOCATION] != "psram":
-        return config
-
-    from esphome.components import psram
-
-    psram_config = fv.full_config.get().get(psram.DOMAIN)
-    if psram_config is None:
+    if config[CONF_ARENA_LOCATION] == "psram" and not psram.is_enabled():
         raise cv.Invalid(
-            "arena_location: psram requires a psram: component; without one the "
-            "arena allocation fails at boot. Add psram: or use "
+            "arena_location: psram requires an enabled psram: component; without "
+            "one the arena allocation fails at boot. Add psram: or use "
             "arena_location: auto"
         )
-    if psram_config[CONF_DISABLED]:
-        raise cv.Invalid(
-            "arena_location: psram requires PSRAM, but the psram: component is disabled"
-        )
-    if psram_config.get(CONF_IGNORE_NOT_FOUND, True):
+    return config
+
+
+def warn_unguaranteed_psram(config: ConfigType) -> None:
+    """Warn when a PSRAM-only arena runs on a board that may boot without PSRAM."""
+    if config[CONF_ARENA_LOCATION] == "psram" and not psram.is_guaranteed():
         _LOGGER.warning(
             "arena_location: psram is set but psram: keeps its default "
             "ignore_not_found: true, so a board without PSRAM only reports the "
             "failed arena allocation at boot"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = validate_psram_arena
@@ -86,6 +77,7 @@ async def to_code(config: ConfigType) -> None:
     # Emit the build flags this component's sources need, so it also works when
     # it is loaded directly instead of through tflite_micro_runtime.
     cg.add_define("USE_TFLITE_MICRO_HELPER")
+    warn_unguaranteed_psram(config)
     if (define := ARENA_LOCATIONS[config[CONF_ARENA_LOCATION]]) is not None:
         cg.add_define(define)
     esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.1")

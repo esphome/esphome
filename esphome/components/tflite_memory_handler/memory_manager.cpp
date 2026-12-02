@@ -12,7 +12,7 @@ ESPHOME_LOG_TAG(TAG, "tflite_memory_handler");
 // arena_location in __init__.py picks exactly one of these, so they cannot both
 // be set by code generation. A raw -D build flag could still set both, and then
 // neither the source nor the reported location would be trustworthy.
-#if defined(TFLITE_ARENA_INTERNAL) && defined(TFLITE_ARENA_PSRAM)
+#if defined(USE_TFLITE_ARENA_INTERNAL) && defined(USE_TFLITE_ARENA_PSRAM)
 #error "tflite_memory_handler: arena_location cannot be both internal and psram"
 #endif
 
@@ -20,9 +20,9 @@ namespace {
 
 /// Heap flags for the arena, from the validated arena_location option.
 uint8_t arena_allocator_flags() {
-#if defined(TFLITE_ARENA_INTERNAL)
+#if defined(USE_TFLITE_ARENA_INTERNAL)
   return RAMAllocator<uint8_t>::ALLOC_INTERNAL;
-#elif defined(TFLITE_ARENA_PSRAM)
+#elif defined(USE_TFLITE_ARENA_PSRAM)
   return RAMAllocator<uint8_t>::ALLOC_EXTERNAL;
 #else
   // Automatic. PSRAM when the board has it, internal RAM otherwise, and never a
@@ -71,33 +71,19 @@ MemoryManager::AllocationResult MemoryManager::allocate_tensor_arena(size_t requ
 
 void MemoryManager::report_memory_status(size_t requested_size, size_t allocated_size, size_t peak_usage,
                                          size_t model_size) {
-  size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  size_t total_psram = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
-  size_t free_psram = 0;
-
-  if (total_psram > 0) {
-    free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    ESP_LOGI(TAG, "PSRAM: %zuB free of %zuB total (%.1fKB / %.1fKB)", free_psram, total_psram, free_psram / 1024.0f,
-             total_psram / 1024.0f);
-  }
-
-  // Calculate total memory usage
-  size_t total_memory_usage = model_size + peak_usage;
-
-  ESP_LOGI(TAG, "Memory Status (Complete Picture):");
-  ESP_LOGI(TAG, "  Model Size: %zuB (%.1fKB)", model_size, model_size / 1024.0f);
-  ESP_LOGI(TAG, "  Tensor Arena (Requested): %zuB (%.1fKB)", requested_size, requested_size / 1024.0f);
-  ESP_LOGI(TAG, "  Tensor Arena (Allocated): %zuB (%.1fKB)", allocated_size, allocated_size / 1024.0f);
-  ESP_LOGI(TAG, "  Arena Peak Usage: %zuB (%.1fKB)", peak_usage, peak_usage / 1024.0f);
-  ESP_LOGI(TAG, "  TOTAL Memory Usage: %zuB (%.1fKB)", total_memory_usage, total_memory_usage / 1024.0f);
-  ESP_LOGI(TAG, "  Free Internal Heap: %zuB (%.1fKB)", free_internal, free_internal / 1024.0f);
-
-  if (model_size > 0) {
-    float arena_model_ratio = static_cast<float>(allocated_size) / model_size;
-    float total_model_ratio = static_cast<float>(total_memory_usage) / model_size;
-    ESP_LOGI(TAG, "  Arena/Model Ratio: %.1fx", arena_model_ratio);
-    ESP_LOGI(TAG, "  Total/Model Ratio: %.1fx", total_model_ratio);
-  }
+  const size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  const size_t total_psram = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+  const size_t free_psram = total_psram > 0 ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
+  const size_t total_memory_usage = model_size + peak_usage;
+  ESP_LOGI(TAG,
+           "Memory status:\n"
+           "  Model size: %zu B\n"
+           "  Tensor arena: %zu B requested, %zu B allocated, %zu B peak usage\n"
+           "  Total (model + peak): %zu B\n"
+           "  Free internal heap: %zu B\n"
+           "  PSRAM: %zu B free of %zu B",
+           model_size, requested_size, allocated_size, peak_usage, total_memory_usage, free_internal, free_psram,
+           total_psram);
 }
 
 }  // namespace esphome::tflite_memory_handler
