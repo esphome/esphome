@@ -29,6 +29,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, EsphomeError
 from esphome.espidf import toolchain
+from esphome.util import RedirectText
 
 
 def test_get_framework_source_override_no_config():
@@ -1875,3 +1876,24 @@ def test_run_compile_cleans_foreign_target_tree_first(setup_core: Path) -> None:
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
 
     assert calls == ["clean", "check"]
+
+
+@pytest.mark.parametrize(
+    ("line", "filtered"),
+    [
+        (
+            (
+                "NOTE: /root/.cache/esphome/idf/frameworks/6.1.1/components/bootloader/"
+                "Kconfig.projbuild:383: Deprecation notice: hex literal '0' without '0x' "
+                "prefix detected. In the next major version, hex literals will be required "
+                "to have a '0x' prefix."
+            ),
+            True,
+        ),
+        ("NOTE: something else from the build", False),
+    ],
+)
+def test_filter_idf_lines_kconfig_hex_notice(line: str, filtered: bool) -> None:
+    """IDF's Kconfig hex prefix deprecation notes are hidden, other notes are not."""
+    redirect = RedirectText(MagicMock(), filter_lines=toolchain.FILTER_IDF_LINES)
+    assert redirect._is_filtered(line) is filtered
