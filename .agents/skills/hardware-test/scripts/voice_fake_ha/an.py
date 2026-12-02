@@ -100,6 +100,8 @@ for line in (
         and cur.get("stop_edge") is None
     ):
         cur["stop_edge"] = t
+if not rows:
+    sys.exit("no start commands in the capture")
 for i, r in enumerate(rows):
     s2i = (
         (r["stop_edge"] - r["stop"])
