@@ -143,8 +143,8 @@ void Pipsolar::loop() {
       return true;
     });
   }
+  const uint32_t timeout = this->protocol_ == PROTOCOL_PI17 ? PI17_COMMAND_TIMEOUT : COMMAND_TIMEOUT;
   if (this->state_ == STATE_COMMAND) {
-    const uint32_t timeout = this->protocol_ == PROTOCOL_PI17 ? PI17_COMMAND_TIMEOUT : COMMAND_TIMEOUT;
     if (App.get_loop_component_start_time() - this->command_start_millis_ > timeout) {
       // command timeout
       const char *command = this->command_queue_[this->command_queue_position_].c_str();
@@ -154,7 +154,7 @@ void Pipsolar::loop() {
     }
   }
   if (this->state_ == STATE_POLL) {
-    if (millis() - this->command_start_millis_ > esphome::pipsolar::Pipsolar::COMMAND_TIMEOUT) {
+    if (App.get_loop_component_start_time() - this->command_start_millis_ > timeout) {
       // command timeout
       ESP_LOGD(TAG, "poll %s timeout", this->enabled_polling_commands_[this->last_polling_command_].command);
       this->handle_poll_error_(this->enabled_polling_commands_[this->last_polling_command_].identifier);
@@ -223,7 +223,7 @@ bool Pipsolar::send_next_pi17_command_() {
   this->read_pos_ = 0;
   this->write_str(command.c_str());
   if (data_frame) {
-    uint16_t crc16 = crc16be(reinterpret_cast<const uint8_t *>(command.data()), command.length());
+    uint16_t crc16 = this->pipsolar_crc_(reinterpret_cast<const uint8_t *>(command.data()), command.length());
     this->write(((uint8_t) ((crc16) >> 8)));    // highbyte
     this->write(((uint8_t) ((crc16) & 0xff)));  // lowbyte
   }
@@ -282,7 +282,7 @@ bool Pipsolar::send_next_poll_() {
       continue;
     }
     this->state_ = STATE_POLL;
-    this->command_start_millis_ = millis();
+    this->command_start_millis_ = App.get_loop_component_start_time();
     this->discard_available();
     this->read_pos_ = 0;
     const auto &poll = this->enabled_polling_commands_[this->last_polling_command_];

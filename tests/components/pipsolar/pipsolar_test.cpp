@@ -329,16 +329,23 @@ TEST_F(PipsolarPi17Test, BmsInfoIsSentWithCrcAndNeedsNoAnswer) {
   this->sut_.loop();
   std::string command = "^D054BMS0522,078,0,0000,0,0,0560,0540,0420,1,0,0450,1000";
   ASSERT_EQ(command.size() + 3, 5u + 54u);
-  std::vector<uint8_t> expected = bytes(command);
-  uint16_t crc = crc16be(expected.data(), expected.size());
-  expected.insert(expected.end(), {static_cast<uint8_t>(crc >> 8), static_cast<uint8_t>(crc & 0xFF), 0x0D});
-  EXPECT_EQ(this->uart_.tx, expected);
+  EXPECT_EQ(this->uart_.tx, frame(command));
 
   // no answer is awaited, so the next command goes out on the next loop
   this->uart_.tx.clear();
   this->sut_.send_energy_meter_info(250.0f, 10000.0f);
   this->sut_.loop();
   EXPECT_EQ(this->uart_.tx, bytes("^S026EMINFO00000,10000,1,00250\r"));
+}
+
+// The raw CRC of this frame is 65 0D: the CR inside it would end the frame early
+TEST_F(PipsolarPi17Test, BmsInfoCrcSkipsReservedBytes) {
+  this->sut_.setup();
+  this->sut_.send_bms_info(52.2f, 18.0f, 56.0f, 54.0f, 45.0f, 42.0f, 100.0f, false, false, false);
+  this->sut_.loop();
+  std::string command = "^D054BMS0522,018,0,0000,0,0,0560,0540,0420,0,0,0450,1000";
+  ASSERT_EQ(crc16be(bytes(command).data(), command.size()), 0x650D);
+  EXPECT_EQ(this->uart_.tx, frame(command));
 }
 
 TEST_F(PipsolarPi17Test, EnergyMeterInfoWaitsForAck) {
@@ -402,6 +409,21 @@ TEST_F(PipsolarPi17Test, MissingAckTimesOutQuickly) {
     this->sut_.loop();  // sends the next one
   }
   EXPECT_EQ(this->uart_.tx, bytes("^S026EMINFO00000,10000,1,00200\r"));
+}
+
+TEST_F(PipsolarPi17GsTest, MissingAnswerTimesOutQuickly) {
+  this->sut_.setup();
+  this->sut_.update();
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 1000};
+    this->sut_.loop();  // sends the poll
+  }
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 2100};
+    this->sut_.loop();  // gives up on it
+  }
+  EXPECT_TRUE(this->pv_voltage1_.has_state());
+  EXPECT_THAT(this->pv_voltage1_.state, ::testing::IsNan());
 }
 
 TEST_F(PipsolarPi17Test, InvalidValuesAreNotSent) {
