@@ -1,6 +1,7 @@
 """reboot.py IP COUNT OUTFILE: press the Restart button COUNT times; after each boot reconnect, subscribe to logs
 and keep the cse7766 frame counter lines (frames since boot, cse7766 WARN lines since boot, warn flag) for 45 s.
-Exits 1 when a boot gives no counter line or its uptime shows the device did not restart. API_KEY selects Noise."""
+Exits 1 when a boot gives no counter line, the link drops during the 45 s or the uptime shows the device did not
+restart. API_KEY selects Noise."""
 
 import asyncio
 import contextlib
@@ -12,7 +13,7 @@ import time
 from aioesphomeapi import ButtonInfo, LogLevel
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from apiconn import connect, log_text  # noqa: E402
+from apiconn import connect, log_text, stop_event  # noqa: E402
 
 IP, N, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 
@@ -52,14 +53,17 @@ async def main() -> None:
             pressed = await press_restart()
             await asyncio.sleep(8)
             t0 = time.monotonic()
-            c = await connect(IP, tries=120)
+            lost, on_stop = stop_event()
+            c = await connect(IP, tries=120, on_stop=on_stop)
             di = await c.device_info()
             got: list[tuple[float, str]] = []
             c.subscribe_logs(
                 lambda m, got=got: got.append((time.monotonic(), log_text(m))),
                 log_level=LogLevel.LOG_LEVEL_VERBOSE,
             )
-            await asyncio.sleep(45)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(lost.wait(), 45)
+            dropped = lost.is_set()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(c.disconnect(), 5)
             lines = [x for _, x in got]
@@ -70,7 +74,11 @@ async def main() -> None:
                 f"== boot {i + 1} reconnect after {time.monotonic() - t0 - 45:.1f} s, compiled {di.compilation_time}\n"
             )
             out.writelines(x + "\n" for x in cnt + w)
+            if dropped:
+                out.write("API link lost before the 45 s ended\n")
             out.flush()
+            if dropped:
+                sys.exit(f"boot {i + 1}: API link lost during the 45 s capture")
             if not cnt:
                 sys.exit(f"boot {i + 1}: no counter line in 45 s")
             # uptime at the first counter line, against the time since the press when it arrived (+1 s rounding)
