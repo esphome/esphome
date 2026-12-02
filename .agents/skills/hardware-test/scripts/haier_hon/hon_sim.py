@@ -452,5 +452,8 @@ if __name__ == "__main__":
     sim = HonSim(sys.argv[1], sys.argv[3])
     sim.start()
     time.sleep(float(sys.argv[2]))
+    alive = sim.th.is_alive()
     sim.stop()
     print(sim.counts)
+    if not alive or "error" in sim.counts:
+        raise SystemExit(1)

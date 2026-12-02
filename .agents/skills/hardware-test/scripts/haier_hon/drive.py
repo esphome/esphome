@@ -129,6 +129,7 @@ async def main() -> None:
     R(f"handshake seen: {hs is not None}")
     if hs is None:
         timeouts.append("handshake")
+    hs_t = hs[0] if hs else 0.0
     lost, on_stop = stop_event()
     cli = await connect(HOST, tries=90, on_stop=on_stop)
     ents, _ = await cli.list_entities_services()
@@ -325,8 +326,11 @@ async def main() -> None:
         sim.set_alarm_codes([])
         sim.send_alarm_unsolicited("final clear")
         await asyncio.sleep(12)
-        R(f"alarm churn {n} x {gap}s, handshakes during churn={sim.counts.get('version', 0) - resets_before}: alarm_active={states.get('Alarm active')} text={states.get('Active alarms')} "
+        churn_resets = sim.counts.get("version", 0) - resets_before
+        R(f"alarm churn {n} x {gap}s, handshakes during churn={churn_resets}: alarm_active={states.get('Alarm active')} text={states.get('Active alarms')} "
           f"(heap lines start at api.log line {heap_lines_before})")
+        if churn_resets:
+            timeouts.append("protocol reset during churn")
     R(f"sim counts: {sim.counts}")
     # fmt: on
     if "Active alarms" in states:
@@ -339,7 +343,8 @@ async def main() -> None:
         if k in ("bad_frame", "unknown", "unknown_control")
     }:
         R(f"WARN protocol anomalies from the DUT: {bad}, see -sim.log")
-        if bad.keys() - {"bad_frame"}:  # boot ROM noise can make a bad frame
+        # boot ROM noise can make a bad frame before the handshake, never after it
+        if bad.keys() - {"bad_frame"} or sim.events_since(hs_t, ("bad_frame",)):
             timeouts.append(f"protocol anomalies {bad}")
     await cli.disconnect()
     alive = sim.th.is_alive()
