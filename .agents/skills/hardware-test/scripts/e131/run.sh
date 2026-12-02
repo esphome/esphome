@@ -18,8 +18,10 @@ CAP=$!
 trap 'kill $SCP $CAP 2>/dev/null' EXIT
 trap 'exit 130' INT TERM
 IP=$("$S/resolve.sh" "$N" 40) || exit 1
-timeout 90 bash -c "until grep -a -q 'SUM t=' '$D/$TAG-log.txt'; do sleep 1; done" ||
-  { echo "no SUM line"; exit 1; }
+# In the background with wait, so an interrupt is handled at once
+timeout 90 bash -c "until grep -a -q 'SUM t=' '$D/$TAG-log.txt'; do sleep 1; done" &
+SCP=$!
+wait $SCP || { echo "no SUM line"; exit 1; }
 timeout "$SECS" "./$SC" "$IP" "$TAG" "$@" > "$D/$TAG-scen.log" 2>&1 &
 SCP=$!
 wait $SCP; RC=$?
