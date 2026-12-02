@@ -52,7 +52,8 @@ Findings:
 ## CANopen node: NMT, heartbeat, SDO server, local nodes (esphome#23299, esphome#23327)
 
 - Heartbeat period is the interval plus one loop pass (1008, 5008, 304 ms); the first heartbeat comes about 500 ms
-  after the boot-up message. Reset node reboots the whole device about 250 ms later, reset communication only logs. A
+  after the boot-up message. Reset node reboots the whole device 60 ms after its queued frames are out, at most
+  140 ms after the command (`RESET_TX_GRACE_MS` plus `RESET_FLUSH_EXTRA_MS`); reset communication only logs. A
   STOPPED node's SDO server is silent (client TIMEOUT 0x05040000) and its own client rejects requests;
   `get_nmt_state()` is `unknown` in `on_boot` at priority -100.
 - A write reply echoes the written value: a check that expects 0 from a write fails on the script, not the node.
