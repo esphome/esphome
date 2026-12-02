@@ -20,5 +20,3 @@ lvgl_ortho:
   rotation: 90
   ppa: false
   cores: 1
-  image_cache: 0
-  camera_ram: 0

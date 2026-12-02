@@ -457,6 +457,8 @@ async def to_code(configs):
             await cg.get_variable(display) for display in config[df.CONF_DISPLAYS]
         ]
         rotation_type = RotationType.ROTATION_UNUSED
+        if "lvgl_ortho" in CORE.config and df.get_options().get(CONF_ROTATION) is True:
+            raise cv.Invalid("lvgl_ortho does not support runtime LVGL rotation")
         # options will have CONF_ROTATION true if rotation is changed in an automation.
         if CONF_ROTATION in config or df.get_options().get(CONF_ROTATION) is True:
             if all(
@@ -572,7 +574,6 @@ async def to_code(configs):
         df.add_define("LV_USE_FLOAT", "1")
         df.add_define("LV_USE_MATRIX", "1")
         df.add_define("LV_DRAW_TRANSFORM_USE_MATRIX", "1")
-        # Two-core rendering requires real LVGL cache and text mutexes.
         if CORE.config["lvgl_ortho"]["cores"] == 2:
             df.add_define("LV_USE_OS", "LV_OS_FREERTOS")
 
