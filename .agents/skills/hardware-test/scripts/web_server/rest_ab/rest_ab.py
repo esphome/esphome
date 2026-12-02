@@ -451,8 +451,8 @@ def main() -> int:
     # alarm
     for ac, q in steps(
         """
-        arm_away:code=1234 disarm:code=0000 disarm:code=1234 arm_home:code=1234 arm_night:code=1234 disarm
-        disarm:code=1234 arm_vacation:code=1234 disarm:code=1234
+        arm_away:code=1234 disarm:code=0000 disarm:code=1234 arm_home:code=1234 disarm:code=1234 arm_night:code=1234
+        disarm disarm:code=1234 arm_vacation:code=1234 disarm:code=1234
         """
     ):
         R.act("alarm_control_panel", "Alarm", ac, q)

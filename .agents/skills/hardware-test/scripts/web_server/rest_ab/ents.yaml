@@ -249,6 +249,7 @@ alarm_control_panel:
     restore_mode: ALWAYS_DISARMED
     arming_away_time: 0s
     arming_home_time: 0s
+    arming_night_time: 0s
 event:
   - platform: template
     id: evt
