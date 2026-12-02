@@ -11,7 +11,7 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["uart"]
-CODEOWNERS = ["@andreashergert1984"]
+CODEOWNERS = ["@andreashergert1984", "@rene-dev"]
 AUTO_LOAD = ["binary_sensor", "text_sensor", "sensor", "switch", "output"]
 DOMAIN = "pipsolar"
 MULTI_CONF = True
