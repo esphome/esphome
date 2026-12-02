@@ -237,6 +237,15 @@ def window_rate(bare, a, b):
     return round(n / (b - a), 2) if b > a else None
 
 
+def bytemap(bare):
+    """(entity, counter) to every payload seen for it, so a matching repeat cannot hide a mismatch."""
+    m = {}
+    for _t, eid, n, d in bare:
+        if n is not None:
+            m.setdefault((eid, n), set()).add(d)
+    return m
+
+
 def cross(bares):
     """Compare healthy sessions over each entity's common value range."""
     ranges = {}
@@ -260,7 +269,7 @@ def cross(bares):
             if n is not None and eid in ranges and ranges[eid][0] <= n <= ranges[eid][1]
         ]
         seqs.append(seq)
-        bytemaps.append({(eid, n): d for t, eid, n, d in bare if n is not None})
+        bytemaps.append(bytemap(bare))
         want = sum(hi - lo + 1 for lo, hi in ranges.values() if hi >= lo)
         missing.append(want - len(set(seq)))
     byte_mismatch = 0
@@ -269,7 +278,7 @@ def cross(bares):
         vals = [m.get(k) for m in bytemaps]
         if all(v is not None for v in vals):
             compared += 1
-            if any(v != vals[0] for v in vals):
+            if len(set().union(*vals)) > 1:
                 byte_mismatch += 1
     big = {
         eid: max(len(d) for t, e2, n, d in bares[0] if e2 == eid)
@@ -362,6 +371,13 @@ if stall:
             back += n < last.get(eid, n)
             last[eid] = n
     summary["stalled"]["backwards"] = back
+    # after resuming, its payloads must match the healthy sessions' for every shared (entity, counter)
+    hb, sm = [bytemap(bares[i]) for i in healthy], bytemap(sb)
+    shared = [k for k in sm if any(k in m for m in hb)]
+    summary["stalled"]["bytes_compared"] = len(shared)
+    summary["stalled"]["byte_mismatch"] = sum(
+        len(sm[k].union(*(m.get(k, set()) for m in hb))) > 1 for k in shared
+    )
 with pathlib.Path(f"{args.out}-summary.json").open("w", encoding="utf-8") as f:
     json.dump(summary, f, indent=1)
 print(json.dumps(summary, indent=1))
@@ -398,6 +414,7 @@ if args.stall_expect:
     )
     resumed = end == "deadline" and summary["stalled"]["after_resume"] > 0
     bad += [] if (resumed if args.stall_expect == "resume" else closed) else [st]
+bad += [st] if summary.get("stalled", {}).get("byte_mismatch") else []
 cr = summary.get("cross", {})
 if bad or cr.get("byte_mismatch") or (cr and not cr["bytes_compared"]):
     sys.exit(f"FAIL {args.out}: sessions {bad}, see the summary")

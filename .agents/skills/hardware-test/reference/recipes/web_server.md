@@ -168,11 +168,12 @@ buffer then RST, read 1 to 3 s), a settle phase, the final relay state against e
 
 `scripts/web_server/churnmix/idlewrite.py HOST --idles 30,60,120 --reps 3 [--streams 6] [--busy 3]`: K raw streams, a
 burst (relay toggles, or `--busy S` turns on a `Busy` switch that gates a 20 ms sensor), an idle, a toggle and a second
-toggle 5 s later; a trial passes when the stream stays open and gets both events. It needs a quiet stream: the stock
-10 s ping keeps it under the 20 s ACK timeout, so the builds patch `set_interval(10000` in web_server.cpp to a
-`WS_TEST_PING_MS` define (`idle2-common.yaml` sets it to 600000 and adds the busy sensor) with
-`web_server: log: false`. On a LibreTiny board the race before the fix closed 1 stream in 183 trials
-(`Closing stuck stream after 32064 ms without an ACK`), only with the busy burst; the fix closed none in 147.
+toggle 5 s later; a trial passes when the stream stays open and gets both events. It needs a quiet stream: the stock 10
+s ping keeps it under the 20 s ACK timeout, so the builds patch `set_interval(10000` in web_server.cpp to a
+`WS_TEST_PING_MS` define (`idle2-common.yaml` sets it to 4294967295UL, SCHEDULER_DONT_RUN, so no ping lands in an idle
+window, and adds the busy sensor) with `web_server: log: false`. On a LibreTiny board the race before the fix closed 1
+stream in 183 trials (`Closing stuck stream after 32064 ms without an ACK`), only with the busy burst; the fix closed
+none in 147.
 
 ## Multi-session state fan-out (esphome#23533)
 
