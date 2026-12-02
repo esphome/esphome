@@ -9,6 +9,7 @@ logger:
   level: VERBOSE
   logs:
     component: DEBUG
+    improv_serial: DEBUG
     scheduler: DEBUG
     api: DEBUG
     api.service: DEBUG

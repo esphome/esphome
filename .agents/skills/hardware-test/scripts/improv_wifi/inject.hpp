@@ -1,6 +1,7 @@
 #pragma once
 // Test-only fault: once the first attempt of a provisioning has run for WTEST_INJECT_MS, disconnect the driver
-// directly so the attempt fails. Re-arms when the device connects or the attempts reset. Needs
+// directly so the attempt fails. Re-arms when the device connects, the attempts reset or a failed provisioning
+// cleared the network. Needs
 // WiFiComponent::get_connect_attempts() (esphome#23702).
 #include "esphome/components/wifi/wifi_component.h"
 #include "esphome/core/hal.h"
@@ -20,7 +21,7 @@ inline void wtest_inject_tick() {
   static uint32_t first_seen = 0;
   auto *w = ::esphome::wifi::global_wifi_component;
   uint8_t a = w->get_connect_attempts();
-  if (w->is_connected() || a == 0) {
+  if (w->is_connected() || a == 0 || !w->has_sta()) {
     armed = true;
     first_seen = 0;
     return;

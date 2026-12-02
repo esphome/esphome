@@ -98,6 +98,11 @@ improv/*-stress.bin
 improv/*.log
 improv_max/*.log
 improv_max/out-*/
+improv_wifi/*.log
+improv_wifi/*.yaml
+!improv_wifi/common.yaml
+!improv_wifi/example.yaml
+!improv_wifi/inject.yaml
 improv_wifi/out/
 interval/ivl*.yaml
 ld2420_sim/ldenergy*.yaml

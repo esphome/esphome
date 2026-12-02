@@ -2,11 +2,15 @@
 failure timing flow in one boot of a freshly erased board.
 
 Prints one RESULT line per step: label, outcome (error/provisioned/none), seconds from WIFI_SETTINGS to the reply,
-and for failures on a connected device the seconds until the device logged CONNSTATE 1 again. The raw stream (with
-credentials) goes to OUT, and OUT.ts gets each log line with its host time."""
+and for failures on a connected device the seconds until the device logged CONNSTATE 1 again (`before` when it was
+back before the reply, `stayed` when it never went offline). Before each connected-device step the device is
+provisioned again if its last CONNSTATE is 0, and the run stops if that fails. Exits 1 when a step got no reply, a
+step that must connect did not, or the board rebooted. The raw stream (with credentials) goes to OUT, and OUT.ts gets
+each log line with its host time and passwords masked."""
 
 import argparse
 import pathlib
+import re
 import sys
 import time
 
@@ -15,6 +19,7 @@ from improvcli import Dev, frame, load_wifi_secrets  # noqa: E402
 
 WIFI_SETTINGS, GET_STATE, GET_NETS = 1, 2, 4
 BOGUS = "improv-no-such-network"
+PW_RE = re.compile(rb"(Password: |password=).*")
 
 
 def payload(ssid: str, pw: str) -> bytes:
@@ -30,6 +35,7 @@ class Drv:
         ts_path = pathlib.Path(d.log.name + ".ts")
         self.ts = ts_path.open("w", encoding="utf-8", errors="replace")  # noqa: SIM115
         self.part = b""
+        self.problems: list[str] = []
 
         def w(b: bytes) -> int:
             self.raw.extend(b)
@@ -40,9 +46,8 @@ class Drv:
             for ln in lines:
                 if b"IMPROV" in ln or b"Byte: 0x" in ln:
                     continue
-                self.ts.write(
-                    f"{now:8.2f} " + ln.decode("utf-8", "replace").rstrip("\r") + "\n"
-                )
+                ln = PW_RE.sub(rb"\1<pw>", ln.rstrip(b"\r"))
+                self.ts.write(f"{now:8.2f} " + ln.decode("utf-8", "replace") + "\n")
             self.ts.flush()
             return orig(b)
 
@@ -69,6 +74,12 @@ class Drv:
                     return "provisioned", e[0]
         return "none", None
 
+    def conn_state(self, since: int = 0) -> int:
+        """Last CONNSTATE value logged after raw offset `since`, -1 if none."""
+        i0 = self.raw.rfind(b"CONNSTATE 0", since)
+        i1 = self.raw.rfind(b"CONNSTATE 1", since)
+        return -1 if i0 == i1 else int(i1 > i0)
+
     def wait_raw(self, needle: bytes, since: int, timeout: float) -> float | None:
         end = time.time() + timeout
         while time.time() < end:
@@ -90,13 +101,16 @@ class Drv:
         self.d.pump(0.3)
         start = len(self.d.events)
         self.mark(f"STEP {label} send")
+        pos = len(self.raw)
         t0 = time.time() - self.d.t0
         self.send(WIFI_SETTINGS, payload(ssid, pw))
         early = None
         if replace:
             delay, rssid, rpw = replace
             self.d.pump(delay)
-            early = [e for e in self.d.events[start:] if e[1] == 2 and e[2][0] == 3]
+            early = [
+                e for e in self.d.events[start:] if e[1] == 2 and e[3] and e[2][0] == 3
+            ]
             start = len(self.d.events)
             self.mark(f"STEP {label} replace after {delay}s")
             t0 = time.time() - self.d.t0
@@ -105,29 +119,50 @@ class Drv:
         # ana.py times the outcome from this marker, not from the end marker
         self.mark(f"STEP {label} reply {res}")
         dt = None if te is None else te - t0
-        ret = None
+        ret, back_s = None, "-"
         if connected and res == "error":
-            pos = len(self.raw)
-            r = self.wait_raw(b"CONNSTATE 1", pos, back)
-            ret = None if r is None else r - te
+            seg = self.raw[pos:]
+            i0 = seg.rfind(b"CONNSTATE 0")
+            if i0 < 0:
+                ret, back_s = 0.0, "stayed"
+            elif seg.rfind(b"CONNSTATE 1") > i0:
+                ret, back_s = 0.0, "before"
+            else:
+                r = self.wait_raw(b"CONNSTATE 1", pos + i0, back)
+                ret = None if r is None else r - te
+                back_s = "never" if ret is None else f"{ret:.1f}"
+        if res == "none":
+            self.problems.append(f"{label}: no reply")
         print(
             f"RESULT {label} outcome={res} t={'-' if dt is None else f'{dt:.1f}'} "
-            f"back={'-' if not connected or res != 'error' else ('never' if ret is None else f'{ret:.1f}')}"
-            f"{' early_error' if early else ''}",
+            f"back={back_s}{' early_error' if early else ''}",
             flush=True,
         )
         self.mark(f"STEP {label} end {res}")
         return res, ret
 
+    def must_connect(self, label: str, ssid: str, pw: str) -> bool:
+        """Provision with the right credentials and check the device logs CONNSTATE 1."""
+        res, _ = self.provision(label, ssid, pw)
+        self.d.pump(1)
+        if res == "provisioned" and self.conn_state() == 1:
+            return True
+        self.problems.append(f"{label}: not connected ({res})")
+        return False
+
+    def ensure_connected(self, label: str, ssid: str, pw: str) -> bool:
+        self.d.pump(0.5)
+        return self.conn_state() == 1 or self.must_connect(f"{label}-reprov", ssid, pw)
+
     def state(self, label: str) -> None:
         start = len(self.d.events)
         self.send(GET_STATE)
         self.d.pump(1.5)
-        st = [e for e in self.d.events[start:] if e[1] == 1]
+        st = [e for e in self.d.events[start:] if e[1] == 1 and e[3]]
         print(f"STATE {label} {[e[2][0] for e in st]}", flush=True)
 
 
-def main() -> None:
+def main() -> int:
     a = argparse.ArgumentParser()
     a.add_argument("port")
     a.add_argument("out")
@@ -143,6 +178,7 @@ def main() -> None:
     d = Dev(args.port, 115200, args.out, False, ssid)
     x = Drv(d)
     d.pump(args.settle)
+    boots0, reopens0 = d.boots, d.reopens
     x.state("start")
     start = len(d.events)
     x.mark("STEP scan")
@@ -151,27 +187,38 @@ def main() -> None:
     while time.time() < end:
         d.pump(0.2)
         if any(
-            e[1] == 4 and e[2][0] == GET_NETS and e[2][1] == 0 for e in d.events[start:]
+            e[1] == 4 and e[3] and e[2][0] == GET_NETS and e[2][1] == 0
+            for e in d.events[start:]
         ):
             break
-    n = sum(1 for e in d.events[start:] if e[1] == 4 and e[2][0] == GET_NETS)
+    n = sum(1 for e in d.events[start:] if e[1] == 4 and e[3] and e[2][0] == GET_NETS)
     print(f"SCAN frames {n}", flush=True)
+    run(x, args, ssid, pw, bad)
+    x.state("end")
+    d.pump(3)
+    print(f"BOOTS {d.boots}", flush=True)
+    if d.boots > boots0 or d.reopens > reopens0:
+        x.problems.append(
+            f"board reset: boots {d.boots - boots0}, reopens {d.reopens - reopens0}"
+        )
+    for p in x.problems:
+        print(f"PROBLEM {p}", flush=True)
+    return 1 if x.problems else 0
 
-    def reprovision_if_needed(lbl: str, res, back) -> None:
-        if res == "error" and back is None:
-            x.provision(f"{lbl}-reprov", ssid, pw, connected=False)
 
+def run(x: Drv, args: argparse.Namespace, ssid: str, pw: str, bad: str) -> None:
     if args.inject:
         for r in range(args.inject):
-            x.provision(f"inject-{r}", ssid, pw, timeout=100)
+            x.must_connect(f"inject-{r}", ssid, pw)
             x.d.pump(3)
-        x.state("end")
-        print(f"BOOTS {d.boots}", flush=True)
         return
     if args.sweep:
-        x.provision("sweep-initial", ssid, pw)
+        if not x.must_connect("sweep-initial", ssid, pw):
+            return
         for r in range(args.reps):
             for delay in [float(v) for v in args.sweep.split(",")]:
+                if not x.ensure_connected(f"sweep-{r}-{delay}", ssid, pw):
+                    return
                 x.provision(
                     f"sweep-{r}-{delay}",
                     ssid,
@@ -180,8 +227,6 @@ def main() -> None:
                     timeout=60,
                 )
                 x.d.pump(3)
-        x.state("end")
-        print(f"BOOTS {d.boots}", flush=True)
         return
     R = args.rounds
     for i in range(R):
@@ -190,19 +235,17 @@ def main() -> None:
         x.provision(f"fresh-nossid-{i}", BOGUS, pw)
     x.provision("fresh-replace-1.0", ssid, bad, replace=(1.0, ssid, pw))
     x.state("after-fresh")
-    for i in range(R):
-        res, back = x.provision(f"conn-badpw-{i}", ssid, bad, connected=True)
-        reprovision_if_needed(f"conn-badpw-{i}", res, back)
-    for i in range(R):
-        res, back = x.provision(f"conn-nossid-{i}", BOGUS, pw, connected=True)
-        reprovision_if_needed(f"conn-nossid-{i}", res, back)
-    for delay in (0.3, 2.5):
-        x.provision(f"conn-replace-{delay}", ssid, bad, replace=(delay, ssid, pw))
-    x.provision("conn-same", ssid, pw)
-    x.state("end")
-    d.pump(3)
-    print(f"BOOTS {d.boots}", flush=True)
+    steps = [(f"conn-badpw-{i}", ssid, bad, True, None) for i in range(R)]
+    steps += [(f"conn-nossid-{i}", BOGUS, pw, True, None) for i in range(R)]
+    steps += [
+        (f"conn-replace-{t}", ssid, bad, False, (t, ssid, pw)) for t in (0.3, 2.5)
+    ]
+    steps.append(("conn-same", ssid, pw, False, None))
+    for lbl, s, p, conn, rep in steps:
+        if not x.ensure_connected(lbl, ssid, pw):
+            return
+        x.provision(lbl, s, p, connected=conn, replace=rep)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

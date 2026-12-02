@@ -155,7 +155,10 @@ boot of an erased board: state, scan, a wrong password twice and a missing netwo
 then right 1.0 s apart, then on the connected device a wrong password twice and a missing network twice (each
 provisioned again when the failure leaves it offline), a replace 0.3 s and 2.5 s after the first send, and the same
 credentials again. Each step prints a `RESULT` line: the outcome, the seconds to the Improv reply and, after a failure
-on a connected device, the seconds until it logged `CONNSTATE 1` again. `--sweep 1.5,2.0,2.5,3.0 --reps 3` runs
+on a connected device, the seconds until it logged `CONNSTATE 1` again (`before` if it was back before the reply,
+`stayed` if it never went offline). Each connected-device step first provisions the device again when its last
+`CONNSTATE` is 0, and the run stops if that fails. The driver exits 1 (with `PROBLEM` lines) when a step got no reply,
+a provisioning that must connect did not, or the board rebooted; it does not judge the timing outcomes. `--sweep 1.5,2.0,2.5,3.0 --reps 3` runs
 wrong-then-right rounds on a connected device; `--inject N` runs N correct provisions.
 
 - `common.yaml` logs `CONNSTATE` on every `is_connected()` change; `example.yaml` is the per-run file.
@@ -178,4 +181,5 @@ wrong-then-right rounds on a connected device; `--inject N` runs N correct provi
   network, and the ESP8266 SDK keeps retrying the rejected credentials about every 5.5 s.
 - On a connected RTL8720C (BW15) every new `WiFi.begin()` fails at once (`Connection failed; ret=-1`, reason 4), the
   scan right after returns no networks and the hidden-network retry joins; dev does the same.
-- The provisioned reply logs the password at DEBUG and the Wi-Fi VERBOSE dump prints it: keep raw captures local.
+- The provisioned reply logs the password at DEBUG and the Wi-Fi VERBOSE dump prints it: keep the `.raw` capture
+  local (`.raw.ts` and `ext.py` mask it).
