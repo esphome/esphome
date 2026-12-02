@@ -214,6 +214,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `esp8266_flash_prefs/` (Wi-Fi scan versus flash erase repro, interrupt load during the flash sync, reset and restore
   driver, API hold, crash, heap and pulse rate summaries)
 - `esp8266_lock_load/` (DS18B20 search and one-pin IR DUTs with a busy-wait control, UDP and HTTP load, runner)
+- `esp_web_tools/` (esp-web-tools dialog in a real Chrome with a fake Web Serial bridged to a board, in-page dialog
+  helpers, Wi-Fi, install and dashboard flows, device configs)
 - `espnow_link/` and `tcp_link/` (packet_interface links over ESP-NOW, UDP and TCP with checked streams)
 - `ezo_fake_bus/` (fake EZO I2C bus and step config, runner)
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
@@ -237,6 +239,9 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `i2c_isr_fault/` (software INA219 with seeded faults on the master's own pads, bus package, runner and summary)
 - `i2c_recovery/` (wedge planting package with VL53L1X and Qwiic PIR files, ESP-IDF and RP2 recovery probes, scenario
   table)
+- `i2c_sim/pcm1863/` (fake PCM1863 register file with a transaction journal and reboot scenarios, API driver and
+  runner)
+- `i2c_sim/sy6970/` (fake SY6970 and BQ25896 register files with a scripted status and ADC timeline)
 - `i2c_slave/` (D1 mini slave and BK7238 master configs)
 - `i2c_wire_ab/` (I2C wire token streams from host stubs, GPIO sniffers and an in-firmware target, `mux/` simulated
   TCA9548A host harness, device sweep, target and comparers)
@@ -327,11 +332,14 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `smp_udp_ota/` (SMP reset fault injector, OTA runner, per mode result check, MCUboot swap limit, running image check
   and slot blanking UF2, Thread device config)
 - `speaker_media_player/` (API player driver, pipeline task case runner)
+- `speaker_idle/` (speaker IDLE stack timeline with an I2S loopback through the GPIO matrix on one S3, end of sound click
+  marker, media set writer, phase driver, runner, metrics and dropout summaries)
 - `speaker_tts_pause/` (streamed TTS with a pause)
 - `spi_self/` (config generator for four boards, capture header, runner, checker and build diff)
 - `static_buffer/` (`cg.static_buffer` probe components and config)
 - `sun/` (longitude sweep package, runner and checker)
-- `sx127x_sim/` (fake SX1276 and SX126x, two radios on a simulated air, SPI byte stream recorder and comparer)
+- `sx127x_sim/` (fake SX1276, SX126x and SX1231, two radios on a simulated air, SPI byte stream recorder and comparer,
+  SX1231 SPI record runner and comparer)
 - `tca9548a_real/` (mux scan, Wire transaction trace, soft watchdog runner)
 - `tcpbench/` (TCP and UDP throughput component, host bench, P4-WIFI6 builds, round runner, summary, C6 co-processor
   update)
@@ -341,7 +349,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `uart_button/` (UART0 loopback package, API driver with TX and RX counts, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
-- `uart_sim/duco/` (Duco box model, config generator, runner)
+- `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and
+  per-node mode, time remaining and flow level, with a config generator, select driver, checker and runner)
 - `uart_sim/pms_feed/` (PMS5003T feeder and capture on the logger port, power management variants)
 - `uart_sim/virtual_uart/` (sds011 and mhz19 models on virtual_uart buses with overflow and ring checks, per platform
   configs, API capture)
