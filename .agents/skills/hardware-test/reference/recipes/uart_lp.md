@@ -4,7 +4,8 @@
 after every settings load `lpt::loopback()` sets `uart_ll_set_loop_back(UART_LL_GET_HW(port), true)`, waits 5 ms
 and flushes (switching RX to the loop can clock in one glitch 0xFF byte). An `interval: 3s` lambda calls
 `lpt::step(id(lp), id(hp))` (or `lpt::sweep(id(lp))`, `lpt::retest(id(lp))`), one step per call; the results are
-`STATE`, `PAT`, `TIME`, `LTHR`, `RAW` and `DONE` lines on the logger. `TIME` measures the real bit rate from the first
+`STATE`, `PAT`, `TIME`, `LTHR`, `RAW`, `LIVE`, `REBAUD` and `DONE` lines on the logger (the sweep logs `SW` and
+`SWEEP DONE`, the retest `RETEST DONE`, both `DIV`). `TIME` measures the real bit rate from the first
 write to `uart_wait_tx_done()` with esp_timer (good to about 0.01 %; PASS needs it within 2 %).
 `run.sh NAME YAML SECONDS` builds, flashes and captures from a reset.
 
