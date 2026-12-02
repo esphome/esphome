@@ -16,16 +16,19 @@ simulated request/reply device behind the server and checks that every reply rea
   number of replies (0 means 1), bits 2-3 the reply gap 5/50/250/400 ms, bit 4 no hold, bit 5 hold 300 ms longer.
   Commands `C id seq_hi seq_lo cmd xor`: 1 self-connect from 127.0.0.1 (ESP32, the allow list must reject it),
   2 reset the stats, 3 hold the turn 10 s with no traffic then answer (idle timeout check), 4 stop reading and
-  `App.safe_reboot()` in 3 s (a link with unread bytes is closed in `on_shutdown`).
+  `App.safe_reboot()` in 3 s (a link with unread bytes is closed in `on_shutdown`), 6 report the last self-connect
+  (1 closed by the server, 2 refused, failed or left open).
 - `base.yaml` (package) with `esp32-wire.yaml` (two UARTs crossed through the GPIO matrix, no jumper) and
   `esp8266-wire.yaml` (two jumpers, software serial at 9600); any other board includes `base.yaml` alone. Copy or
-  symlink `ext/` next to the top-level config: local external component paths resolve from there. Set
-  `max_connections` per run (`turn_timeout`, default 100 ms, only above 1), `timeout:` for the idle check and
-  `allowed_ips:` for the allow list check.
+  symlink `ext/` next to the top-level config: local external component paths resolve from there. The wire files set
+  `max_connections: 4` (`pool2` needs 4; `turn_timeout`, default 100 ms, only above 1) under `- id: !extend tcpu`;
+  drop it for a pre-multiclient baseline. `timeout` needs `timeout: 8s`, and `allow` an `allowed_ips:`
+  list that admits the test host but not 127.0.0.1.
 - `tcpcli.py HOST [--port P] CMD`:
   - `load --n 4 --dur 300 --flags 1,2,3,5,6 --reply-timeout 10 --reset`: JSON with per client sent, ok, lost, `cross`
     (a reply carrying another client's id), late and dup counts and latency percentiles.
-  - `pool2`: a holder plus three waiting clients, then a fifth connects (which client the full pool closes).
+  - `pool2`: a holder plus three waiting clients, then a fifth connects; the full pool must close one waiting
+    client, never the holder.
   - `allow`, `timeout`, `stopread` (reboot with unread bytes), `churn --count 300` (connects closed half with RST),
     `reset`.
 

@@ -166,13 +166,16 @@ def cmd_load(a: argparse.Namespace) -> None:
     clis = [Cli(a.host, a.port, i + 1, a.reply_timeout) for i in range(a.n)]
     end = time.monotonic() + a.dur
     flags = [int(x, 0) for x in a.flags.split(",")]
-    failed = []
+    failed, held_lost = [], []
 
     def run(c: Cli) -> None:
         rnd = random.Random(c.cid)
         try:
             while time.monotonic() < end:
-                c.request(rnd.choice(flags))
+                f = rnd.choice(flags)
+                # no-hold requests may lose replies, held ones must not
+                if c.request(f) is None and not f & 0x10:
+                    held_lost.append(c.cid)
                 time.sleep(rnd.uniform(a.think_min, a.think_max) / 1000)
         except Exception as e:  # noqa: BLE001
             failed.append(c.cid)
@@ -190,6 +193,8 @@ def cmd_load(a: argparse.Namespace) -> None:
     bad = {k: out["total"][k] for k in ("cross", "lost", "dup", "bad", "late")}
     if not any(f & 0x10 for f in flags) and any(bad.values()):
         sys.exit(f"cross-talk or lost, duplicated or bad replies with hold: {bad}")
+    if held_lost:
+        sys.exit(f"held requests lost replies on clients {sorted(set(held_lost))}")
     if failed:
         sys.exit(f"clients stopped early: {sorted(failed)}")
 
@@ -241,13 +246,16 @@ def cmd_pool2(a: argparse.Namespace) -> None:
     print("c5 req ->", r5, "alive", fa, "c5", alive(c5))
     for c in cl + [c5]:
         c.close()
-    # the full pool closes exactly one of the four; the others and c5 are answered
-    if (
-        r5 is None
-        or fa.count(False) != 1
-        or sum(v is None or isinstance(v, str) for v in res.values()) > 1
-    ):
-        sys.exit("the full pool did not close exactly one client, or a reply was lost")
+    # the full pool closes exactly one waiting client, never the holder; every survivor and c5 are answered
+    unanswered = [
+        c.cid
+        for c, up in zip(cl, fa, strict=True)
+        if up and not isinstance(res.get(f"c{c.cid}"), float)
+    ]
+    if r5 is None or not fa[0] or fa.count(False) != 1 or unanswered:
+        sys.exit(
+            f"the full pool closed the holder or not exactly one client, or lost a reply ({unanswered})"
+        )
 
 
 def cmd_allow(a: argparse.Namespace) -> None:
@@ -260,11 +268,17 @@ def cmd_allow(a: argparse.Namespace) -> None:
         sys.exit("the self-connect did not start (ESP32 only; see the device log)")
     time.sleep(3.5)
     al, reqs = [alive(c) for c in cl], [c.request() for c in cl]
-    print("alive after rogue", al, "reqs", reqs)
+    # 1: the server closed the probe, 2: refused, failed or left open
+    probe = cl[0].request(6, kind="C")
+    print("alive after rogue", al, "reqs", reqs, "probe", probe)
     for c in cl:
         c.close()
     if not all(al) or None in reqs:
-        sys.exit("client dropped or reply lost; the device log must show ROGUE closed")
+        sys.exit("client dropped or reply lost")
+    if probe != 1:
+        sys.exit(
+            f"the allow list did not reject the self-connect (probe result {probe})"
+        )
 
 
 def cmd_timeout(a: argparse.Namespace) -> None:
@@ -322,8 +336,13 @@ def cmd_stopread(a: argparse.Namespace) -> None:
     except OSError as e:
         print("send", repr(e))
     time.sleep(6)
-    print("stopread done; client alive", alive(c))
+    up = alive(c)
+    print("stopread done; client alive", up)
     c.close()
+    if up:
+        sys.exit(
+            "the first connection is still open: STOPREAD did not reboot the device"
+        )
     # the device must come back; the serial log tells a clean reboot from Exception 9/28/3
     for _ in range(30):
         with contextlib.suppress(OSError):

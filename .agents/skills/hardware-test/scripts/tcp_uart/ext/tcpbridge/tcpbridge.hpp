@@ -318,6 +318,7 @@ class TcpBridge : public Component {
         } else {
           this->rogue_fd_ = fd;
           this->rogue_t0_ = now;
+          this->rogue_result_ = 0;
           res = 1;
           ESP_LOGI(BTAG, "ROGUE self-connect started fd=%d", fd);
         }
@@ -327,6 +328,8 @@ class TcpBridge : public Component {
     } else if (this->rq_[4] == 1) {
       ESP_LOGW(BTAG, "ROGUE skipped: a probe is still open or there is no self port");
     }
+    if (this->rq_[4] == 6)
+      res = this->rogue_result_;
 #endif
     uint8_t r[6] = {'c', this->rq_[1], this->rq_[2], this->rq_[3], res, 0};
     r[5] = xor_bytes(r, 5);
@@ -343,9 +346,11 @@ class TcpBridge : public Component {
     int r = lwip_recv(this->rogue_fd_, b, sizeof(b), 0);
     const int e = r < 0 ? errno : 0;
     if (r == 0 || (r < 0 && e != EWOULDBLOCK && e != EAGAIN && e != EINPROGRESS)) {
-      // a refused connect never reached the listener: it is not an allow list rejection
+      // only a FIN or RST from the listener is a rejection; a refused or failed connect never reached it
+      const bool closed = r == 0 || e == ECONNRESET;
+      this->rogue_result_ = closed ? 1 : 2;
       ESP_LOGI(BTAG, "ROGUE %s after %ums (r=%d errno=%d)",
-               e == ECONNREFUSED ? LOG_STR_LITERAL("connect refused") : LOG_STR_LITERAL("closed by server"),
+               closed ? LOG_STR_LITERAL("closed by server") : LOG_STR_LITERAL("connect failed"),
                (unsigned) (now - this->rogue_t0_), r, e);
       lwip_close(this->rogue_fd_);
       this->rogue_fd_ = -1;
@@ -353,6 +358,7 @@ class TcpBridge : public Component {
     }
     if (now - this->rogue_t0_ > 3000) {
       ESP_LOGI(BTAG, "ROGUE still open after 3 s, closing it");
+      this->rogue_result_ = 2;
       lwip_close(this->rogue_fd_);
       this->rogue_fd_ = -1;
     }
@@ -440,6 +446,7 @@ class TcpBridge : public Component {
 #ifdef USE_ESP32
   int rogue_fd_{-1};
   uint32_t rogue_t0_{0};
+  uint8_t rogue_result_{0};
 #endif
 };
 

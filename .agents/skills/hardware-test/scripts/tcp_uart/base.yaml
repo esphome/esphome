@@ -1,4 +1,5 @@
-# tcp_uart server, tcpbridge harness and sensors. Per board: name, turns, max_connections, platform, optional wire.
+# tcp_uart server, tcpbridge harness and sensors. Per board: name, turns, platform, optional wire, and max_connections
+# on a multi-client build (a pre-multiclient baseline does not accept it).
 esphome:
   name: ${name}
 wifi:
@@ -20,7 +21,6 @@ tcp_uart:
   - id: tcpu
     role: server
     port: 8899
-    max_connections: ${max_connections}
 tcpbridge:
   tcp_id: tcpu
   turns: ${turns}
