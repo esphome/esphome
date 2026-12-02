@@ -224,6 +224,17 @@ using namespace libretiny;
 static constexpr uint8_t LN_GPIO_DDR = 0x18 / 4;
 static constexpr uint8_t LN_GPIO_IDR = 0x1C / 4;
 static constexpr uint8_t LN_GPIO_BSRR = 0x24 / 4;
+
+static inline void IRAM_ATTR ESPHOME_ALWAYS_INLINE ln882x_set_open_drain_direction(volatile uint32_t *regs,
+                                                                                   uint32_t mask, bool output) {
+  const uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  if (output)
+    regs[LN_GPIO_DDR] |= mask;
+  else
+    regs[LN_GPIO_DDR] &= ~mask;
+  __set_PRIMASK(primask);
+}
 #endif
 
 bool IRAM_ATTR ISRInternalGPIOPin::digital_read() {
@@ -275,7 +286,7 @@ void IRAM_ATTR ISRInternalGPIOPin::open_drain_pull_low() {
   auto *regs = reinterpret_cast<volatile uint32_t *>(data->gpio_base);  // NOLINT(performance-no-int-to-ptr)
   const uint32_t mask = data->gpio->pin;
   regs[LN_GPIO_BSRR] = mask << 16;
-  regs[LN_GPIO_DDR] |= mask;
+  ln882x_set_open_drain_direction(regs, mask, true);
   data->gpioMode = OUTPUT;
 #elif defined(USE_LIBRETINY_VARIANT_RTL8710B) && !defined(CLANG_TIDY)
   auto *data = static_cast<PinData *>(pin->open_drain_data_);
@@ -307,7 +318,7 @@ void IRAM_ATTR ISRInternalGPIOPin::open_drain_release() {
 #if defined(USE_LN882X) && !defined(CLANG_TIDY)
   auto *data = static_cast<PinData *>(pin->open_drain_data_);
   auto *regs = reinterpret_cast<volatile uint32_t *>(data->gpio_base);  // NOLINT(performance-no-int-to-ptr)
-  regs[LN_GPIO_DDR] &= ~static_cast<uint32_t>(data->gpio->pin);
+  ln882x_set_open_drain_direction(regs, data->gpio->pin, false);
 #elif defined(USE_LIBRETINY_VARIANT_RTL8710B) && !defined(CLANG_TIDY)
   auto *data = static_cast<PinData *>(pin->open_drain_data_);
   GPIO_Direction(data->gpio->pin, GPIO_Mode_IN);
