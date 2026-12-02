@@ -1015,6 +1015,44 @@ def test_should_run_import_time_with_branch() -> None:
 
 
 @pytest.mark.parametrize(
+    ("changed_files", "expected_result"),
+    [
+        # The platforms that pin the board package versions trigger
+        (["esphome/components/esp32/__init__.py"], True),
+        (["esphome/components/esp32/boards.py"], True),
+        (["esphome/components/rp2/__init__.py"], True),
+        (["esphome/components/rp2/generate_boards.py"], True),
+        # The generators trigger
+        (["script/generate-esp32-boards.py"], True),
+        (["script/generate-rp2-boards.py"], True),
+        # Mixed: any triggering file is enough
+        (["README.md", "esphome/components/rp2/boards.py"], True),
+        # Other components, similarly named ones and unrelated files don't trigger
+        (["esphome/components/esp32_ble/__init__.py"], False),
+        (["esphome/components/rp2040_pwm/output.py"], False),
+        (["tests/components/rp2/test.rp2040-ard.yaml"], False),
+        (["esphome/core/config.py"], False),
+        ([".agents/skills/hardware-test/SKILL.md"], False),
+        ([], False),
+    ],
+)
+def test_should_run_board_lists(
+    changed_files: list[str], expected_result: bool
+) -> None:
+    """Test should_run_board_lists function."""
+    with patch.object(determine_jobs, "changed_files", return_value=changed_files):
+        assert determine_jobs.should_run_board_lists() == expected_result
+
+
+def test_should_run_board_lists_with_branch() -> None:
+    """Test should_run_board_lists with branch argument."""
+    with patch.object(determine_jobs, "changed_files") as mock_changed:
+        mock_changed.return_value = []
+        determine_jobs.should_run_board_lists("release")
+        mock_changed.assert_called_once_with("release")
+
+
+@pytest.mark.parametrize(
     ("path", "expected_result"),
     [
         # Exact-file matches in the CI-irrelevant set.

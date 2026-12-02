@@ -6,6 +6,7 @@ what files have changed. It outputs JSON with the following structure:
 
 {
   "core_ci": true/false,
+  "board_lists": true/false,
   "integration_tests": true/false,
   "integration_test_buckets": [{"name": "1/3", "tests": ["tests/integration/test_foo.py", ...]}, ...],
   "clang_tidy": true/false,
@@ -473,6 +474,34 @@ def should_run_import_time(branch: str | None = None) -> bool:
         if file in IMPORT_TIME_TRIGGER_FILES:
             return True
     return False
+
+
+# The board list checks clone the platform repositories from GitHub, so they run
+# only when the platform that pins the version, the generator or the list changes.
+BOARD_LIST_TRIGGER_FILES = frozenset(
+    {
+        "script/generate-esp32-boards.py",
+        "script/generate-rp2-boards.py",
+    }
+)
+BOARD_LIST_TRIGGER_PREFIXES = (
+    "esphome/components/esp32/",
+    "esphome/components/rp2/",
+)
+
+
+def should_run_board_lists(branch: str | None = None) -> bool:
+    """Determine if the generated ESP32 and RP2 board lists should be checked.
+
+    Args:
+        branch: Branch to compare against. If None, uses default.
+
+    Returns:
+        True if the board list checks should run, False otherwise.
+    """
+    return _path_or_file_trigger(
+        changed_files(branch), BOARD_LIST_TRIGGER_FILES, BOARD_LIST_TRIGGER_PREFIXES
+    )
 
 
 # Files outside esphome/**/*.py whose changes can affect the downstream
@@ -1600,6 +1629,11 @@ def main() -> None:
         if args.force_all or event_name != "pull_request"
         else should_run_core_ci(args.branch)
     )
+    run_board_lists = (
+        True
+        if args.force_all or event_name != "pull_request"
+        else should_run_board_lists(args.branch)
+    )
     if args.force_all:
         integration_run_all, integration_test_files = True, []
         run_clang_tidy = True
@@ -1830,6 +1864,7 @@ def main() -> None:
 
     output: dict[str, Any] = {
         "core_ci": run_core_ci,
+        "board_lists": run_board_lists,
         "integration_tests": run_integration,
         "integration_run_all": integration_run_all,
         "integration_test_buckets": integration_test_buckets,
