@@ -38,11 +38,14 @@ else:
     a = np.frombuffer(raw, dtype=f"<i{sw}").reshape(-1, ch).astype(np.int64)
 n = len(a)
 out = [f"frames={n} dur_s={n / sr:.2f} rate={sr} ch={ch} bits={sw * 8}"]
+dead = []
 for k in range(ch):
     x = a[:, k].astype(float)
     full = 2.0 ** (sw * 8 - 1)
     rms = math.sqrt(np.mean((x - x.mean()) ** 2)) if n else 0
     out.append(f"ch{k}_rms_dbfs={20 * math.log10(rms / full + 1e-12):.1f}")
+    if n and rms == 0:
+        dead.append(k)
 if n > sr:
     seg = a[n // 2 - sr // 2 : n // 2 + sr // 2, 0].astype(float)
     sp = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
@@ -84,6 +87,8 @@ if "--pattern" in sys.argv:
 print(" ".join(out))
 if n == 0:
     sys.exit("FAIL: empty recording")
+if dead:
+    sys.exit(f"FAIL: constant (silent) channel {dead}: no captured audio")
 if "--pattern" in sys.argv and (n == 0 or badL or badR or len(gaps)):
     print(
         "PATTERN FAIL: empty recording, L mismatches, R out of range or counter breaks"
