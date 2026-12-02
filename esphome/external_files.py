@@ -14,7 +14,7 @@ import time
 
 import esphome.config_validation as cv
 from esphome.const import CONF_FILE, CONF_TYPE, CONF_URL, __version__
-from esphome.core import CORE, EsphomeError, TimePeriodSeconds
+from esphome.core import CORE, EsphomeError, TimePeriodSeconds, core_data_accessor
 from esphome.helpers import write_file
 from esphome.net_retry import fetch_with_retry, http_request
 from esphome.types import ConfigType
@@ -63,11 +63,7 @@ class ExternalFilesRunData:
     failed_paths: dict[Path, FailedDownload] = field(default_factory=dict)
 
 
-def _run_data() -> ExternalFilesRunData:
-    if (data := CORE.data.get(DOMAIN)) is not None:
-        return data
-    # setdefault: first touch may race on download_content_many's workers.
-    return CORE.data.setdefault(DOMAIN, ExternalFilesRunData())
+_run_data = core_data_accessor(DOMAIN, ExternalFilesRunData)
 
 
 IF_MODIFIED_SINCE = "If-Modified-Since"
