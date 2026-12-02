@@ -1,0 +1,21 @@
+# Known-good reader with the rescue: prints the record a failed build left in flash, every 15 s, and enters the
+# bootloader itself after 60 s. Build it first (esphome compile reader.yaml) and prove the rescue with it twice.
+esphome:
+  name: nrfreader
+nrf52:
+  board: adafruit_itsybitsy_nrf52840
+  bootloader: adafruit_nrf52_sd140_v6
+  dfu: true
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [nrf_rescue]
+logger:
+  level: DEBUG
+nrf_rescue:
+  deadline: 60s
+interval:
+  - interval: 5s
+    then:
+      - logger.log: "reader alive"

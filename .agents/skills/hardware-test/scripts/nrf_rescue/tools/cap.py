@@ -1,0 +1,64 @@
+"""cap.py SECONDS OUT [--noopen-until S] [--until-boot]: capture the board's app port (found by NRF_SER), reopening
+as needed, and log mode changes (app, boot, absent) with timestamps."""
+
+import pathlib
+import re
+import sys
+import time
+
+import serial
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from itsyport import find  # noqa: E402
+
+secs = float(sys.argv[1])
+until_boot = "--until-boot" in sys.argv
+noopen = (
+    float(sys.argv[sys.argv.index("--noopen-until") + 1])
+    if "--noopen-until" in sys.argv
+    else 0.0
+)
+ansi = re.compile(r"\x1b\[[0-9;]*m")
+t0 = time.time()
+with pathlib.Path(sys.argv[2]).open("w", encoding="utf-8", buffering=1) as out:
+
+    def log(s: str) -> None:
+        out.write(f"[{time.strftime('%H:%M:%S')} +{time.time() - t0:6.1f}] {s}\n")
+
+    last_mode = None
+    s = None
+    buf = b""
+    while time.time() - t0 < secs:
+        dev, mode = find()
+        if mode != last_mode:
+            log(f"[cap] mode {mode} {dev}")
+            last_mode = mode
+            if mode == "boot" and until_boot:
+                break
+        if mode != "app" or time.time() - t0 < noopen:
+            if s:
+                s.close()
+                s = None
+            time.sleep(0.2)
+            continue
+        if s is None:
+            try:
+                s = serial.Serial(dev, 115200, timeout=0.2)
+                log("[cap] opened")
+            except serial.SerialException as e:
+                log(f"[cap] open failed: {e}")
+                time.sleep(0.5)
+                continue
+        try:
+            buf += s.read(4096)
+        except serial.SerialException as e:
+            log(f"[cap] read failed: {e}")
+            s = None
+            time.sleep(0.2)
+            continue
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            log(ansi.sub("", line.decode(errors="replace").rstrip("\r")))
+    if s:
+        s.close()
+    log("[cap] end")

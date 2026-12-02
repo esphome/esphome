@@ -319,6 +319,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `nrf54_xiao/` (nRF54L preferences across a soft and a probe reset, debug entities, watchdog reset config)
 - `nrf_pwm_probe/` (self-sampling zephyr_pwm duty and frequency probe, XIAO nRF54LM20A and ItsyBitsy sweeps, serial DFU
   runner)
+- `nrf_rescue/` (test-only external component that sends a failed nRF52 build back to the Adafruit bootloader and
+  keeps a fault, stack and log record in flash, reader build, logger fatal hook patch, serial DFU and capture tools)
 - `online_image/` (server with prefixed misbehaviour cases, PNG, JPEG, BMP and QOI generators, API drivers, first pass
   timer)
 - `openthread_race/` (border router restart race and Wi-Fi drop packages, ESP32-S31 Ethernet border router, PHY power
