@@ -18,10 +18,8 @@
 #include "esphome/core/log.h"
 #include "esphome/core/main_task.h"
 #include "esphome/core/optional.h"
-#include "esphome/core/string_ref.h"
 
 #include <atomic>
-#include <string>
 #include <utility>
 #include <vector>
 #include "tensorflow/lite/c/common.h"
@@ -142,8 +140,7 @@ class TFLiteMicroHelper : public Component {
   /// outlive the component.
   bool set_model_file(const char *path, size_t model_size, uint32_t expected_crc32);
 #endif
-  /// The name must outlive the component; code generation passes a string literal.
-  void set_output_processing(const char *p) { this->output_processing_ = StringRef(p); }
+  void set_output_processing(tflite_output_processor::OutputProcessing mode) { this->output_processing_ = mode; }
   void set_scale_factor(float f) { this->scale_factor_ = f; }
   void set_debug(bool d) {
     this->debug_ = d;
@@ -269,7 +266,8 @@ class TFLiteMicroHelper : public Component {
   size_t arena_size_probed_{0};            // last proven probe; 0 = probe again
   uint32_t expected_crc32_{0};             // set from __init__.py; zero is a valid checksum
   bool crc32_expected_{false};             // false = no checksum was configured, skip verification
-  StringRef output_processing_{"argmax"};  // passed by name; ModelConfig parses it
+  tflite_output_processor::OutputProcessing output_processing_{
+      tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_ARGMAX};
   float scale_factor_{1.0f};
   LoadStats last_load_stats_{};
   ArenaHeap arena_heap_{ArenaHeap::ARENA_HEAP_UNKNOWN};  // cached for reports after an unload
@@ -318,11 +316,11 @@ class TFLiteMicroHelper : public Component {
   mutable esphome::Mutex mutex_;
   /// True while the main loop is inside the callback. A run started there is
   /// refused, so the callbacks for the current result all read that result.
-  std::atomic<bool> dispatching_{false};
+  std::atomic<uint8_t> dispatching_{0};
   /// Mirrors is_failed() for other tasks, which must not read the component state the main loop changes.
-  std::atomic<bool> setup_failed_{false};
+  std::atomic<uint8_t> setup_failed_{0};
   /// Set once per re-entry so the nested error log cannot recurse forever.
-  mutable std::atomic<bool> reentry_reported_{false};
+  mutable std::atomic<uint8_t> reentry_reported_{0};
   /// True from the start of a run until its callback is delivered, so another
   /// task cannot overwrite the decoder before the callbacks read it.
   bool result_reserved_{false};

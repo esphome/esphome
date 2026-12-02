@@ -59,7 +59,7 @@ TFLiteMicroHelper::LockGuard::LockGuard(const TFLiteMicroHelper *helper, bool wa
   if (this->helper_->lock_owner_.load(std::memory_order_relaxed) == current) {
     // A log emitted under the lock can run logger.on_message automations that call
     // back into the helper; blocking here would deadlock the main task.
-    if (!this->helper_->reentry_reported_.exchange(true, std::memory_order_relaxed)) {
+    if (!this->helper_->reentry_reported_.exchange(1, std::memory_order_relaxed)) {
       ESP_LOGE(TAG, "A log callback re-entered the runtime; rejecting the nested call");
     }
     return;
@@ -79,7 +79,7 @@ TFLiteMicroHelper::LockGuard::LockGuard(const TFLiteMicroHelper *helper, bool wa
 void TFLiteMicroHelper::LockGuard::unlock() {
   if (!this->locked_)
     return;
-  this->helper_->reentry_reported_.store(false, std::memory_order_relaxed);
+  this->helper_->reentry_reported_.store(0, std::memory_order_relaxed);
   this->helper_->lock_owner_.store(nullptr, std::memory_order_relaxed);
   this->helper_->mutex_.unlock();
   this->locked_ = false;
@@ -99,7 +99,7 @@ void TFLiteMicroHelper::setup() {
         this->release_model_copy_();
     }
     if (reason != nullptr) {
-      this->setup_failed_.store(true, std::memory_order_release);
+      this->setup_failed_.store(1, std::memory_order_release);
       this->mark_failed(reason);
       return;
     }
@@ -108,7 +108,7 @@ void TFLiteMicroHelper::setup() {
   }
   // Usable without a consumer: load here so the model is verified and reported at boot.
   if (!this->load_model()) {
-    this->setup_failed_.store(true, std::memory_order_release);
+    this->setup_failed_.store(1, std::memory_order_release);
     this->mark_failed(LOG_STR("Model load failed"));
   }
 }
@@ -278,7 +278,7 @@ bool TFLiteMicroHelper::allocate_tensor_arena_() {
 ModelConfig TFLiteMicroHelper::build_config_() {
   ModelConfig config;
   config.description = this->input_pipeline_ != nullptr ? this->input_pipeline_->name() : "raw";
-  config.output_processing = this->output_processing_.str();
+  config.output_processing = this->output_processing_;
   config.scale_factor = this->scale_factor_;
   return config;
 }
@@ -348,9 +348,9 @@ void TFLiteMicroHelper::dispatch_result_() {
     if (epoch == this->dispatched_epoch_.load(std::memory_order_acquire))
       return;
   }
-  this->dispatching_.store(true, std::memory_order_release);
+  this->dispatching_.store(1, std::memory_order_release);
   this->result_callback_.call();
-  this->dispatching_.store(false, std::memory_order_release);
+  this->dispatching_.store(0, std::memory_order_release);
   LockGuard guard(this);
   if (!guard.locked())
     return;
@@ -776,7 +776,7 @@ void TFLiteMicroHelper::reset_config() {
   this->arena_heap_ = ArenaHeap::ARENA_HEAP_UNKNOWN;
   this->expected_crc32_ = 0;
   this->crc32_expected_ = false;
-  this->output_processing_ = StringRef("argmax");
+  this->output_processing_ = tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_ARGMAX;
   this->scale_factor_ = 1.0f;
 }
 

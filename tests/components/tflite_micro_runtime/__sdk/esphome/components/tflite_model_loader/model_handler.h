@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <vector>
 #include "esphome/components/tflite_model_loader/engine.h"
 #include "esphome/components/tflite_output_processor/output_processor.h"
@@ -15,8 +14,9 @@ class MicroResourceVariables;
 namespace esphome::tflite_model_loader {
 
 struct ModelConfig {
-  std::string description;
-  std::string output_processing;
+  const char *description{"raw"};
+  tflite_output_processor::OutputProcessing output_processing{
+      tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_ARGMAX};
   float scale_factor{1.0f};
 };
 struct ImageModelConfig {};
