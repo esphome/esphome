@@ -17,9 +17,9 @@ import sys
 KV = re.compile(r"(\w+)=(-?[\d.]+|\w+)")
 INT_KV = re.compile(r"(\w+)=(-?\d+)")
 ERR = re.compile(
-    r"ERR (\w+) phase=(\w+) level=(\d+) rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+) "
+    r"ERR (\w+) phase=(\w+) level=([\d.]+) rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+) "
     r"sd=([\d.]+) \| fall n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+) sd=([\d.]+) \| "
-    r"width min=(\d+) max=(\d+)"
+    r"width min=(\d+) max=(\d+) past=(\d+) pastmax=(\d+)"
 )
 CRASH = re.compile(r"Exception \(|rst cause:|Soft WDT|wdt reset|Guru|abort\(")
 empty: list[str] = []  # captures without the lines their mode reads
@@ -32,7 +32,7 @@ def text(f: str) -> str:
 
 def header(f: str, t: str) -> None:
     # windows with no crossing; arm_fail is cumulative on the device, so report its last value once
-    stopped = len(re.findall(r"WIN \w+ phase=\w+ level=\d+ halves=0 ", t))
+    stopped = len(re.findall(r"WIN \w+ phase=\w+ level=[\d.]+ halves=0 ", t))
     arm = re.findall(r"arm_fail=(\d+)", t)
     print(
         "==",
@@ -93,7 +93,7 @@ def mode_sum(f: str) -> None:
         if not (m := ERR.search(ln)):
             continue
         g = m.groups()
-        tag, ph, lv = g[0], g[1], int(g[2])
+        tag, ph, lv = g[0], g[1], float(g[2])
         if tag == "drop":
             lastwin = None
             continue
@@ -124,9 +124,8 @@ def mode_sum(f: str) -> None:
         o["sq"] += (sd * sd + mean * mean) * n
         o["wmax"] = max(o["wmax"], int(g[16]))
         o["wins"] += 1
-        if pm := re.search(r"past=(\d+) pastmax=(\d+)", ln):
-            o["past"] += int(pm[1])
-            o["pastmax"] = max(o["pastmax"], int(pm[2]))
+        o["past"] += int(g[17])
+        o["pastmax"] = max(o["pastmax"], int(g[18]))
         if "missed" in w:
             o["missed"] += int(w["missed"])
             o["dbl"] += int(w["dbl"])
@@ -180,6 +179,7 @@ BKEYS = (
     "missed",
     "dbl",
     "past",
+    "late",
     "min",
     "max",
     "mean",
@@ -223,8 +223,8 @@ def mode_win(f: str) -> None:
                     dict.fromkeys(BKEYS, "?") | b
                 )  # a truncated BWIN line shows its missing fields as ?
                 print(
-                    f"    B: rises {b['rises']} missed {b['missed']} dbl {b['dbl']} past {b['past']} err "
-                    f"{b['min']}..{b['max']} mean {b['mean']} exp {b['exp']} period {b['period']} lock {b['lock']} "
+                    f"    B: rises {b['rises']} missed {b['missed']} dbl {b['dbl']} past {b['past']} late {b['late']} "
+                    f"err {b['min']}..{b['max']} mean {b['mean']} exp {b['exp']} period {b['period']} lock {b['lock']} "
                     f"misses {b['misses']}"
                 )
             elif ph.startswith("dual"):
@@ -245,7 +245,7 @@ def mode_rl(f: str) -> None:
     tot = dict.fromkeys(
         ("n", "off", "az", "miss", "dbl", "past", "late", "hi", "wins"), 0
     )
-    mn, mx, wmax, garbled = 10**9, -(10**9), 0, 0
+    mn, mx, wmax, garbled, dark = 10**9, -(10**9), 0, 0, 0
     keys = (
         ("az", "after_zc"),
         ("miss", "missed"),
@@ -263,7 +263,7 @@ def mode_rl(f: str) -> None:
         tot["wins"] += 1
     errs = 0
     for m in re.finditer(
-        r"ERR rl phase=randlate level=\d+ rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+)[^\n]*"
+        r"ERR rl phase=randlate level=[\d.]+ rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+)[^\n]*"
         r"width min=\d+ max=(\d+) past=(\d+)",
         t,
     ):
@@ -272,12 +272,19 @@ def mode_rl(f: str) -> None:
         tot["n"] += n
         tot["off"] += off
         tot["past"] += p
-        mn, mx, wmax = min(mn, a), max(mx, b), max(wmax, w)
+        wmax = max(wmax, w)
+        if n:
+            mn, mx = min(mn, a), max(mx, b)
+        else:
+            dark += 1  # no gate rise: its min/max are placeholders, not a 0 us error
     ev = [
         tuple(map(int, e))
         for e in re.findall(r"RLEV s=(\d+)[^\n]*after_zc=\+(\d+) missed=\+(\d+)", t)
     ]
-    print(f, tot, "rise", mn, "..", mx, "wmax", wmax, "events(s,az,miss)", ev)
+    rise = f"{mn} .. {mx}" if mn <= mx else "none measured"
+    print(f, tot, "rise", rise, "wmax", wmax, "events(s,az,miss)", ev)
+    if dark:
+        print(f"  {dark} randlate windows with no gate rise")
     if garbled:
         print(f"  {garbled} truncated WIN randlate lines left out")
     if errs != tot["wins"] + garbled:
@@ -355,7 +362,7 @@ def mode_j60(f: str) -> None:
     t = text(f)
     header(f, t)
     rows = re.findall(
-        r"ERR j60 phase=(j60l(\d+)e\d) level=\d+ rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+)",
+        r"ERR j60 phase=(j60l(\d+)e\d) level=[\d.]+ rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+)",
         t,
     )
     # a window with no gate rise logs zero min/max/mean: count it apart, never as a measured window

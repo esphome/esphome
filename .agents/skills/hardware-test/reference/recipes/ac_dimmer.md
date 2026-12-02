@@ -105,7 +105,7 @@ Findings worth reusing:
 - 14 (C3, `dual.yaml`, `-DACDM_DUAL`): two ac_dimmer outputs on one zero cross pin (`allow_other_uses`), A on GPIO7
   at 50 %, B on GPIO10 (`ACDM_B_LEVEL`, `ACDM_B_MINPM`, `b_min_power`) with its own interrupt; gate noise from both
   gates, jitter, restarts, 60 Hz. `BWIN` lines are B's stats (missed and dbl: half cycles with no or more than one B
-  rise); `ana.py win` prints them under each window. The first
+  rise; late: a B gate due late in a half cycle that went on after its crossing, counted to that half); `ana.py win` prints them under each window. The first
   `dualhold` window (60 to 50 Hz with a gap) shows about 27 missed half cycles on every build; ignore it. B at 4 % does
   not separate builds (gate 1.28 ms before the crossing); use 1 %.
 - Firmware identity across heads: compare `objdump -d -r` of the ac_dimmer objects (`.pioenvs/<n>/obj/src/esphome/

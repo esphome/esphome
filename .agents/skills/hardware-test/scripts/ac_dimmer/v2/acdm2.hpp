@@ -7,6 +7,7 @@
 // owns timer1 (dev: waveform generator), timer1 (gen_timer 1) when it owns CCOMPARE0 (the PR).
 #include <Arduino.h>
 #include <cmath>
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/components/output/float_output.h"
 #ifdef ACDM_PEEK
@@ -28,6 +29,10 @@ template struct Rob<StoreTag, &AcDimmer::store_>;
 #endif
 
 namespace acdm {
+// main.cpp has `using namespace esphome`, so name the wrappers over the global Arduino functions
+using esphome::delayMicroseconds;
+using esphome::micros;
+using esphome::millis;
 static constexpr uint8_t ZC_PIN = 12;
 static constexpr uint8_t GATE_IN = 4;
 static constexpr uint32_t MHZ = 80;
@@ -111,7 +116,7 @@ static volatile uint32_t drop_n = 0;
 #ifdef ACDM_DUAL
 // dimmer B: rises in the open half cycle and early ones for the next, closed at each crossing like A's
 struct StatsB {
-  uint32_t rises, falls, with, dbl, past, n;
+  uint32_t rises, falls, with, dbl, past, late, n;
   int32_t mn, mx;
   int64_t sum;
 };
@@ -525,19 +530,20 @@ static void log_report(const char *tag, const Stats &s) {
     return v > 0 ? sqrt(v) : 0;
   };
   ESP_LOGI("acdm",
-           "WIN %s phase=%s level=%.0f halves=%u rises=%u falls=%u missed=%u dbl=%u hi_at_zc=%u gen_late=%u "
+           "WIN %s phase=%s level=%g halves=%u rises=%u falls=%u missed=%u dbl=%u hi_at_zc=%u gen_late=%u "
            "exp_rise=%d exp_fall=%d after_zc=%u after_max=%u late_inj=%u gnoise=%u arm_fail=%u",
-           tag, phase_name, cur_level * 100, s.halves, s.rises, s.falls, s.missed, s.dbl, s.high_at_zc, s.gen_late,
-           (int) exp_rise, (int) exp_fall, s.after_zc, s.after_max, s.late_inj, (unsigned) gnoise_n,
+           tag, phase_name, (double) (cur_level * 100), s.halves, s.rises, s.falls, s.missed, s.dbl, s.high_at_zc,
+           s.gen_late, (int) exp_rise, (int) exp_fall, s.after_zc, s.after_max, s.late_inj, (unsigned) gnoise_n,
            (unsigned) arm_fail);
   if (s.halves == 0)
     ESP_LOGE("acdm", "WIN %s: no crossing in the window, the generator stopped", tag);
   ESP_LOGI("acdm",
-           "ERR %s phase=%s level=%.0f rise n=%u off=%u min=%d max=%d mean=%.1f sd=%.1f | fall n=%u off=%u min=%d "
+           "ERR %s phase=%s level=%g rise n=%u off=%u min=%d max=%d mean=%.1f sd=%.1f | fall n=%u off=%u min=%d "
            "max=%d mean=%.1f sd=%.1f | width min=%u max=%u past=%u pastmax=%u heap=%u",
-           tag, phase_name, cur_level * 100, s.rise_n, s.rise_off, s.rise_n ? s.rise_min : 0, s.rise_n ? s.rise_max : 0,
-           s.rise_n ? (double) s.rise_sum / s.rise_n : 0.0, sd(s.rise_sum, s.rise_sq, s.rise_n), s.fall_n, s.fall_off,
-           s.fall_n ? s.fall_min : 0, s.fall_n ? s.fall_max : 0, s.fall_n ? (double) s.fall_sum / s.fall_n : 0.0,
+           tag, phase_name, (double) (cur_level * 100), s.rise_n, s.rise_off, s.rise_n ? s.rise_min : 0,
+           s.rise_n ? s.rise_max : 0, s.rise_n ? (double) s.rise_sum / s.rise_n : 0.0,
+           sd(s.rise_sum, s.rise_sq, s.rise_n), s.fall_n, s.fall_off, s.fall_n ? s.fall_min : 0,
+           s.fall_n ? s.fall_max : 0, s.fall_n ? (double) s.fall_sum / s.fall_n : 0.0,
            sd(s.fall_sum, s.fall_sq, s.fall_n), s.falls ? s.w_min : 0, s.falls ? s.w_max : 0, s.fall_past,
            s.fall_past_max, (unsigned) ESP.getFreeHeap());
 }
@@ -581,7 +587,12 @@ static void IRAM_ATTR gate_b_isr(void *) {
     }
     sb.rises++;
     uint32_t ref = ref_us;
-    if (exp_rise_b >= 0 && exp_rise_b < (int32_t) period_us / 2 && (int32_t) (now - ref) > (int32_t) period_us - 400) {
+    if (exp_rise_b >= (int32_t) period_us / 2 && (int32_t) (now - ref) < (int32_t) period_us / 2) {
+      // due late in the half cycle that just ended but on after its crossing: that half's, as in gate_isr()
+      ref -= period_us;
+      sb.late++;
+    } else if (exp_rise_b >= 0 && exp_rise_b < (int32_t) period_us / 2 &&
+               (int32_t) (now - ref) > (int32_t) period_us - 400) {
       // due just after a crossing the detector has not delivered yet (a late jittered edge), as in gate_isr()
       ref += period_us;
       b_pending = b_pending + 1;
@@ -648,9 +659,9 @@ static void report_dual() {
   mi = st2.misses;
 #endif
   ESP_LOGI("acdm",
-           "BWIN phase=%s halves=%u rises=%u with=%u missed=%d dbl=%u past=%u err n=%u min=%d max=%d mean=%.1f "
-           "exp=%d period=%d lock=%d misses=%d",
-           phase_name, halves, s.rises, s.with, (int) halves - (int) s.with, s.dbl, s.past, s.n, s.n ? s.mn : 0,
+           "BWIN phase=%s halves=%u rises=%u with=%u missed=%d dbl=%u past=%u late=%u err n=%u min=%d max=%d "
+           "mean=%.1f exp=%d period=%d lock=%d misses=%d",
+           phase_name, halves, s.rises, s.with, (int) halves - (int) s.with, s.dbl, s.past, s.late, s.n, s.n ? s.mn : 0,
            s.n ? s.mx : 0, s.n ? (double) s.sum / s.n : 0.0, (int) exp_rise_b, per, lk, mi);
   log_report("dual", a);
 }

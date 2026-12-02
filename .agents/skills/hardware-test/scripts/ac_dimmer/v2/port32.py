@@ -114,7 +114,7 @@ rep = [
     ("ESP.getFreeHeap()", "esp_get_free_heap_size()"),
     (
         "static int gen_timer = 0;",
-        "static int gen_timer = 0;\nstatic gptimer_handle_t gtimer = nullptr;\nusing esphome::millis;\nstatic inline void noInterrupts() { portDISABLE_INTERRUPTS(); }\nstatic inline void interrupts() { portENABLE_INTERRUPTS(); }",
+        "static int gen_timer = 0;\nstatic gptimer_handle_t gtimer = nullptr;\nstatic inline void noInterrupts() { portDISABLE_INTERRUPTS(); }\nstatic inline void interrupts() { portENABLE_INTERRUPTS(); }",
     ),
     ('{"clean60", 666667, 8333', '{"clean60", 8333, 8333'),
     ('{"jitter60", 666667, 8333', '{"jitter60", 8333, 8333'),
