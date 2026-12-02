@@ -242,7 +242,7 @@ async def counts():
 
 async def main():
     await connect()
-    no_start = 0
+    no_start = short = 0
     for rep in range(REPEAT):
         C.tag = f"{CASE}{rep}"
         C.script = CASE
@@ -278,7 +278,7 @@ async def main():
             mark(f"=== chain rep {rep}: idle_restarts=2, PRESS va_start")
             C.cli.button_command(C.keys["va_start"])
             await asyncio.sleep(15 + 3 * RUN_END_DELAY)
-            mark(f"chain: {C.run_n - n0} start requests")
+            mark(f"chain: {C.run_n - n0} start requests (3 expected)")
             C.cli.number_command(C.keys["idle_restarts"], 0)
         elif CASE == "cont":
             C.script = "nevermind"
@@ -289,6 +289,7 @@ async def main():
                 await asyncio.sleep(0.2)
             if C.run_n - n0 < 5:
                 mark(f"cont: only {C.run_n - n0} starts in 60 s")
+                short += 1
             await asyncio.sleep(2.5)
             mark("PRESS va_stop")
             C.cli.button_command(C.keys["va_stop"])
@@ -337,8 +338,11 @@ async def main():
     ]
     for e in failed:
         mark(f"PIPELINE TASK FAILED {e!r}")
+    # a script still sleeping at the end never sent its last messages (a delay longer than the case's wait)
+    if running := sum(not t.done() for t in C.pipeline_tasks):
+        mark(f"PIPELINE TASK STILL RUNNING x{running}")
     await C.cli.disconnect()
-    if no_start or (failed and CASE != "cut"):
+    if no_start or short or (failed and CASE != "cut"):
         sys.exit(1)
 
 

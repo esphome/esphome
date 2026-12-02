@@ -3,6 +3,7 @@ idle/end/err = on_idle/on_end/on_error count in the segment, mic = 'Starting Mic
 idle->on_end = the first running=0 edge to the first on_end, stop->idle = CMD stop to running=0,
 mp = media player states (raw numbers), stop_before = "Response stopped before playback" lines,
 order = R request, r RUN_START, e RUN_END, E on_end, I on_idle, S stop, X error, D disconnect.
+block = the longest "took a long time" loop block in ms.
 A plain `CMD start` within 6 s of a stop is that row's restart, not a row of its own."""
 
 from pathlib import Path
@@ -92,8 +93,8 @@ for line in (
         and cur.get("restart_run") is None
     ):
         cur["restart_run"] = t
-    if "took a long time" in line:
-        cur["block"] = line.split("for an operation (")[1].split(")")[0]
+    if m := re.search(r"took a long time for an operation \((\d+) ms", line):
+        cur["block"] = max(cur.get("block", 0), int(m[1]))
     if (
         "EDGE running=0" in line
         and cur["stop"] is not None

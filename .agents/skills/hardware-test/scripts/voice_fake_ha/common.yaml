@@ -196,7 +196,9 @@ button:
     on_press:
       - lambda: ESP_LOGI("vat", "CMD start_cut t=%u", (unsigned) millis());
       - voice_assistant.start:
-      - lambda: vacut::cut_api_send();
+      - lambda: |-
+          if (vacut::cut_api_send() == 0)
+            ESP_LOGE("vat", "CUT found no API socket");
   - platform: template
     name: va_counts
     on_press:
