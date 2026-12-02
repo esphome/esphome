@@ -15,8 +15,8 @@ if [ -z "$NOFLASH" ]; then
   TREE=$T PY=$PY "$S/pio_build.sh" compile "$N" "$D/$N.yaml" || exit 2
   TREE=$T PY=$PY "$S/pio_build.sh" upload "$N" "$D/$N.yaml" "$P" || exit 2
 fi
-[ -f www/tone.flac ] || { mkdir -p www && ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=1.5 \
-  -af volume=-20dB -ac 1 -ar 16000 -c:a flac www/tone.flac; } || exit 2
+[ -s www/tone.flac ] || { mkdir -p www && ffmpeg -y -loglevel error -f lavfi -i sine=frequency=440:duration=1.5 \
+  -af volume=-20dB -ac 1 -ar 16000 -c:a flac www/tone.tmp.flac && mv www/tone.tmp.flac www/tone.flac; } || exit 2
 "$PY" "$S/serial_capture.py" "$P" 1500 "cap-$N$CAPSUF.txt" > "cap-$N$CAPSUF.log" 2>&1 &
 CAP=$!
 trap 'kill $CAP 2>/dev/null' EXIT
@@ -25,7 +25,11 @@ MYIP=${TTS_HOST:-$(python3 -c 'import socket, sys; s = socket.socket(socket.AF_I
 s.connect((sys.argv[1], 9)); print(s.getsockname()[0])' "$IP")}
 [ -n "$MYIP" ] || { echo "no local address toward $IP; set TTS_HOST"; exit 2; }
 pgrep -f "[t]tssrv.py 8766" > /dev/null || { ("$PY" ttssrv.py 8766 www srv.log > srv-err.log 2>&1 &); sleep 1; }
-curl -sf -o /dev/null "http://$MYIP:8766/ok/probe.flac" || { echo "TTS server on 8766 does not answer, see srv-err.log"; exit 2; }
+curl -sf -o /dev/null "http://$MYIP:8766/ok/probe-$$.flac" ||
+  { echo "TTS server on 8766 does not answer, see srv-err.log"; exit 2; }
+# a server left running from another checkout logs elsewhere, and the TTS checks would then read the wrong log
+grep -q "/ok/probe-$$.flac" srv.log 2>/dev/null ||
+  { echo "TTS server on 8766 does not log to $D/srv.log; stop it with: pkill -f \"ttssrv.py 8766\""; exit 2; }
 echo "$N at $IP, tts base http://$MYIP:8766"
 sleep 5
 export API_KEY RESTART_DELAY=${RESTART_DELAY:-4.0} TTS_LOG=$D/srv.log

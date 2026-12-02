@@ -23,10 +23,13 @@ RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap betw
 (default 4 s: a stop during a header fetch blocks the device loop 3 to 3.6 s, and a start pressed in that time is
 dropped; set 1 to probe that).
 Prints a wall clock timeline; device timings come from the serial capture. Exits 1 on an unknown case, a repeat
-without a start request (except cut), a full or fullend repeat whose TTS URL ttssrv.py never served, a cont or chain
-run short of its starts, a stop-and-restart case (stopstream, stopend, late, stophdr, latehdr) without its second
-start request, a cut that left the connection up or let a start request through, or a pipeline script that raised
-or was still running at the end (neither counted in cut, where the device closes the connection under it).
+without a start request (except cut), a full, fullend or stoptts repeat (or a chain run with CHAIN_SCRIPT full or
+fullend and RUN_END_DELAY under the device's 2 s fallback) whose TTS URL ttssrv.py never served, a cont or chain run
+short of its starts, a cont that sent start requests after its stop, a stopearly without a stop request, a
+stop-and-restart case (stopstream, stopend, late, stophdr, latehdr) without its second start request or (streaming
+ones) without the device's stop signal within 3 s, a cut that left the connection up or let a start request through,
+or a pipeline script that raised or was still running at the end (neither counted in cut, where the device closes the
+connection under it).
 """
 
 import asyncio
@@ -89,6 +92,7 @@ class Ctx:
     pipeline_tasks: list = []
     stop_seen = None
     lost = None
+    no_stop = 0
 
 
 C = Ctx()
@@ -142,14 +146,17 @@ async def pipeline(n: int, script: str) -> None:
             await asyncio.sleep(1.0 if script.startswith("late") else 2.0)
             C.stop_seen = asyncio.Event()
             mark("PRESS va_stop")
+            pressed = time.monotonic()
             C.cli.button_command(C.keys["va_stop"])
             try:
                 await asyncio.wait_for(C.stop_seen.wait(), 3)
                 mark("device signalled stop; ending the run like HA")
             except TimeoutError:
                 mark("no stop signal from device within 3 s")
+                C.no_stop += 1
             ev(E.VOICE_ASSISTANT_RUN_END)
-            await asyncio.sleep(RESTART_DELAY)
+            # the restart gap is timed from the stop press, not from the wait for the stop signal
+            await asyncio.sleep(max(0.0, RESTART_DELAY - (time.monotonic() - pressed)))
             mark("PRESS va_start (start right after the stop)")
             C.script = "nevermind"
             C.cli.button_command(C.keys["va_start"])
@@ -267,6 +274,16 @@ async def counts():
 RESTART_CASES = ("stopstream", "stopend", "late", "stophdr", "latehdr")
 
 
+def served_runs(n0: int) -> range:
+    """Runs of this repeat whose TTS URL the device must fetch."""
+    if CASE in ("full", "fullend", "stoptts"):
+        return range(n0 + 1, n0 + 2)
+    # a RUN_END past the device's 2 s fallback lands on the next chained run and may stop it before its TTS
+    if CASE == "chain" and CHAIN_SCRIPT in ("full", "fullend") and RUN_END_DELAY < 2:
+        return range(n0 + 1, C.run_n + 1)
+    return range(0)
+
+
 async def main():
     await connect()
     no_start = short = cutfail = 0
@@ -274,6 +291,7 @@ async def main():
         C.tag = f"{CASE}{rep}"
         C.script = CASE
         n0 = C.run_n
+        stops0 = len(C.stops)
         log0 = tts_log_size()
         if CASE in (
             "nevermind",
@@ -323,9 +341,14 @@ async def main():
                 short += 1
             await asyncio.sleep(2.5)
             mark("PRESS va_stop")
+            pressed = time.time()
             C.cli.button_command(C.keys["va_stop"])
             await asyncio.sleep(3)
             s = C.starts[n0:]
+            # 0.5 s of slack for a start request already on the wire when the press was handled
+            if after := sum(t > pressed + 0.5 for t in s):
+                mark(f"cont: {after} start requests after va_stop")
+                short += 1
             mark(
                 "cont start gaps s: "
                 + " ".join(f"{b - a:.3f}" for a, b in itertools.pairwise(s))
@@ -362,11 +385,14 @@ async def main():
         elif CASE in RESTART_CASES and C.run_n - n0 < 2:
             mark(f"no restart: {C.run_n - n0} start requests in rep {rep} (2 expected)")
             short += 1
-        elif CASE in ("full", "fullend") and not tts_served(
-            log0, f"{C.tag}-r{n0 + 1}.flac"
-        ):
+        elif CASE == "stopearly" and len(C.stops) == stops0:
+            mark(f"no stop request after va_stop in rep {rep}")
+            short += 1
+        elif missing := [
+            n for n in served_runs(n0) if not tts_served(log0, f"{C.tag}-r{n}.flac")
+        ]:
             # the announce message alone does not show playback: the device's timeout sends it too
-            mark(f"TTS URL never served in rep {rep} (see {TTS_LOG})")
+            mark(f"TTS URL never served in rep {rep} runs {missing} (see {TTS_LOG})")
             short += 1
         await counts()
         await asyncio.sleep(1)
@@ -384,7 +410,15 @@ async def main():
     if running := sum(not t.done() for t in C.pipeline_tasks):
         mark(f"PIPELINE TASK STILL RUNNING x{running}")
     await C.cli.disconnect()
-    if no_start or short or cutfail or ((failed or running) and CASE != "cut"):
+    if C.no_stop:
+        mark(f"no stop signal x{C.no_stop}")
+    if (
+        no_start
+        or short
+        or cutfail
+        or C.no_stop
+        or ((failed or running) and CASE != "cut")
+    ):
         sys.exit(1)
 
 
