@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 
 #ifdef USE_TFLITE_MICRO_HELPER
 #include "tensorflow/lite/c/common.h"
@@ -31,21 +30,6 @@ struct ProcessedOutput {
   float confidence;  // winning probability, or the winning tensor entry for argmax
   bool valid{true};  // false when the tensor could not be read; the figures above are placeholders
 };
-
-/// @brief Map a configured mode name to its enum value.
-///
-/// The YAML configuration and the model report both carry the mode as a name, so
-/// the component that holds the model configuration calls this once when the
-/// model is loaded and passes the enum to process_output() from then on.
-///
-/// @param name  One of "argmax", "softmax", "qat_quantized" or "auto_detect".
-///              An empty name means the report did not specify one and selects
-///              OUTPUT_PROCESSING_ARGMAX without being an error.
-/// @param mode  Receives the matching mode, or OUTPUT_PROCESSING_ARGMAX when the
-///              name is empty or unknown.
-/// @return false only for a non-empty name this component does not know, so the
-///         caller can log it; processing still uses OUTPUT_PROCESSING_ARGMAX.
-bool parse_output_processing(const std::string &name, OutputProcessing &mode);
 
 /// @brief Process a raw float32 output buffer.
 ///
