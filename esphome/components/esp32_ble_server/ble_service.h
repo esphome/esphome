@@ -33,8 +33,8 @@ class BLEService final {
   BLECharacteristic *create_characteristic(ESPBTUUID uuid, esp_gatt_char_prop_t properties,
                                            esp_gatt_perm_t permissions = ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE);
 
-  ESPBTUUID get_uuid() { return this->uuid_; }
-  uint8_t get_inst_id() { return this->inst_id_; }
+  const ESPBTUUID &get_uuid() const { return this->uuid_; }
+  uint8_t get_inst_id() const { return this->inst_id_; }
   BLECharacteristic *get_last_created_characteristic() { return this->last_created_characteristic_; }
   uint16_t get_handle() { return this->handle_; }
 
