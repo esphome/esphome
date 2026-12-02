@@ -19,7 +19,8 @@ CASE:
   contdisc    start_continuous, drop the connection after STT_END (mic stopped, awaiting the response), reconnect
   contdiscmic start_continuous, drop the connection 0.5 s after STT_START, reconnect
 RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap between a stop and the next start.
-Prints a wall clock timeline; device timings come from the serial capture.
+Prints a wall clock timeline; device timings come from the serial capture. Exits 1 when a pipeline script raised
+(not counted in cut, where the device closes the connection under it).
 """
 
 import asyncio
@@ -39,6 +40,7 @@ HOST, BASE, CASE = sys.argv[1], sys.argv[2], sys.argv[3]
 REPEAT = int(sys.argv[4]) if len(sys.argv) > 4 else 1
 T0 = time.time()
 RUN_END_DELAY = float(os.environ.get("RUN_END_DELAY", "0"))
+RESTART_DELAY = float(os.environ.get("RESTART_DELAY", "1.0"))
 CHAIN_SCRIPT = os.environ.get("CHAIN_SCRIPT", "nevermind")
 STREAMING = ("stopstream", "late", "full", "stophdr", "latehdr")
 
@@ -122,7 +124,7 @@ async def pipeline(n: int, script: str) -> None:
             except TimeoutError:
                 mark("no stop signal from device within 3 s")
             ev(E.VOICE_ASSISTANT_RUN_END)
-            await asyncio.sleep(float(os.environ.get("RESTART_DELAY", "1.0")))
+            await asyncio.sleep(RESTART_DELAY)
             mark("PRESS va_start (start right after the stop)")
             C.script = "nevermind"
             C.cli.button_command(C.keys["va_start"])
@@ -144,7 +146,7 @@ async def pipeline(n: int, script: str) -> None:
             mark("PRESS va_stop (during TTS)")
             C.cli.button_command(C.keys["va_stop"])
 
-        asyncio.get_running_loop().create_task(stopper())
+        C.pipeline_tasks.append(asyncio.get_running_loop().create_task(stopper()))
     if RUN_END_DELAY:
         await asyncio.sleep(RUN_END_DELAY)
     ev(E.VOICE_ASSISTANT_RUN_END)
@@ -152,7 +154,7 @@ async def pipeline(n: int, script: str) -> None:
         await asyncio.sleep(2.0)
         mark("PRESS va_stop")
         C.cli.button_command(C.keys["va_stop"])
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(RESTART_DELAY)
         mark("PRESS va_start (start right after the stop)")
         C.script = "nevermind"
         C.cli.button_command(C.keys["va_start"])
@@ -280,8 +282,11 @@ async def main():
             C.script = "nevermind"
             mark(f"=== cont rep {rep}: PRESS va_start_cont")
             C.cli.button_command(C.keys["va_start_cont"])
-            while C.run_n - n0 < 5:
+            deadline = time.monotonic() + 60
+            while C.run_n - n0 < 5 and time.monotonic() < deadline:
                 await asyncio.sleep(0.2)
+            if C.run_n - n0 < 5:
+                mark(f"cont: only {C.run_n - n0} starts in 60 s")
             await asyncio.sleep(2.5)
             mark("PRESS va_stop")
             C.cli.button_command(C.keys["va_stop"])
@@ -318,7 +323,16 @@ async def main():
     mark(
         f"DONE starts={C.run_n} stops={len(C.stops)} ann_finished={len(C.ann_finished)}"
     )
+    failed = [
+        t.exception()
+        for t in C.pipeline_tasks
+        if t.done() and not t.cancelled() and t.exception() is not None
+    ]
+    for e in failed:
+        mark(f"PIPELINE TASK FAILED {e!r}")
     await C.cli.disconnect()
+    if failed and CASE != "cut":
+        sys.exit(1)
 
 
 asyncio.run(main())

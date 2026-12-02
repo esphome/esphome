@@ -1,6 +1,7 @@
 #!/bin/bash
 # run.sh NAME CASE[:REPEAT]...: build NAME.yaml from TREE, upload it to the BOX on PORT, capture its serial log and run
-# fakeha.py cases against it; exits 1 when a case's driver fails. Writes cap-NAME$CAPSUF.txt and drv-NAME$CAPSUF-CASE.txt next to this script.
+# fakeha.py cases against it; exits 1 when a case's driver fails, the TTS server does not answer or the capture has no
+# device lines. Writes cap-NAME$CAPSUF.txt and drv-NAME$CAPSUF-CASE.txt next to this script.
 # env: TREE (checkout), PORT (serial port), API_KEY (the build's api_key_va), PY (default $TREE/venv/bin/python),
 #      NOFLASH=1 skips the upload, CAPSUF (capture file suffix), TTS_HOST (address the BOX reaches this computer on),
 #      RESTART_DELAY, RUN_END_DELAY, CHAIN_SCRIPT (passed to fakeha.py)
@@ -13,13 +14,14 @@ if [ -z "$NOFLASH" ]; then
 fi
 [ -f www/tone.flac ] || { mkdir -p www && ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=1.5 \
   -af volume=-20dB -ac 1 -ar 16000 -c:a flac www/tone.flac; } || exit 1
-"$PY" "$S/serial_capture.py" "$P" 1500 "cap-$N$CAPSUF.txt" > /dev/null 2>&1 &
+"$PY" "$S/serial_capture.py" "$P" 1500 "cap-$N$CAPSUF.txt" > "cap-$N$CAPSUF.log" 2>&1 &
 CAP=$!
 trap 'kill $CAP 2>/dev/null' EXIT
 IP=$("$S/resolve.sh" "$N" 40) || exit 1
 MYIP=${TTS_HOST:-$(python3 -c 'import socket, sys; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.connect((sys.argv[1], 9)); print(s.getsockname()[0])' "$IP")}
-pgrep -f "[t]tssrv.py 8766" > /dev/null || { ("$PY" ttssrv.py 8766 www srv.log > /dev/null 2>&1 &); sleep 1; }
+pgrep -f "[t]tssrv.py 8766" > /dev/null || { ("$PY" ttssrv.py 8766 www srv.log > srv-err.log 2>&1 &); sleep 1; }
+curl -sf -o /dev/null http://127.0.0.1:8766/ok/probe.flac || { echo "TTS server on 8766 does not answer, see srv-err.log"; exit 1; }
 echo "$N at $IP, tts base http://$MYIP:8766"
 sleep 5
 export API_KEY RESTART_DELAY=${RESTART_DELAY:-1.0}
@@ -33,4 +35,5 @@ for c in "$@"; do
   sleep 3
 done
 sleep 2
+grep -aq "vat" "cap-$N$CAPSUF.txt" || { echo "no device lines in cap-$N$CAPSUF.txt, see cap-$N$CAPSUF.log"; RC=1; }
 exit $RC

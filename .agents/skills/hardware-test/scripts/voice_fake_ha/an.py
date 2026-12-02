@@ -1,8 +1,9 @@
 """an.py CAP: one row per device start command (CMD start/start_cont/start_cut) with device-clock timings.
 idle/end/err = on_idle/on_end/on_error count in the segment, mic = 'Starting Microphone' count,
-run_end->idle = 'Assist Pipeline ended' to the running=0 edge, idle->on_end, stop->idle = CMD stop to running=0,
+idle->on_end = the first running=0 edge to the first on_end, stop->idle = CMD stop to running=0,
 mp = media player states (raw numbers), stop_before = "Response stopped before playback" lines,
-order = R request, r RUN_START, e RUN_END, E on_end, I on_idle, S stop, X error, D disconnect."""
+order = R request, r RUN_START, e RUN_END, E on_end, I on_idle, S stop, X error, D disconnect.
+A plain `CMD start` within 6 s of a stop is that row's restart, not a row of its own."""
 
 from pathlib import Path
 import re
@@ -13,10 +14,10 @@ cur = None
 for line in (
     Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
 ):
-    m = re.search(r"t=(\d+)", line)
+    m = re.search(r"\bt=(\d+)", line)
     t = int(m.group(1)) if m and "vat" in line else None
     if (
-        "CMD start" in line
+        "CMD start " in line
         and cur is not None
         and cur["stop"] is not None
         and t - cur["stop"] < 6000
@@ -34,7 +35,6 @@ for line in (
             "mic": 0,
             "edge0": None,
             "stop": None,
-            "runend_ms": None,
             "end_t": None,
             "stop_before": 0,
             "mp": [],
@@ -64,7 +64,8 @@ for line in (
         cur["idle"] += 1
     if "EV on_end" in line:
         cur["end"] += 1
-        cur["end_t"] = t
+        if cur["end_t"] is None:
+            cur["end_t"] = t
     if "EV on_error" in line:
         cur["err"] += 1
     if "Starting Microphone" in line:

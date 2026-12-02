@@ -30,7 +30,8 @@ still come from the device. Buttons `va_start`, `va_start_cont`, `va_stop`, `va_
 - `ttssrv.py PORT www LOG`: `/ok/`, `/hold/N/` (no headers for N s), `/h404/N/`, `/hdr/N/` (chunked headers at once,
   body after N s); `run.sh` writes `www/tone.flac` with ffmpeg (1.5 s of 440 Hz, mono 16 kHz FLAC).
 - `run.sh NAME CASE[:N]...` (env `TREE`, `PORT`, `API_KEY`) flashes over USB, captures serial and runs the cases;
-  `suite.sh NAME` runs the whole set in phases with one capture each. `an.py CAP` prints one row per start command:
+  `suite.sh NAME` runs the non-streaming cases in phases with one capture each (run the streaming and held-TTS cases
+  with `run.sh`). `an.py CAP` prints one row per start command:
   on_idle, on_end and on_error counts, mic starts, stop to idle, restart after stop, media player states, loop blocks,
   and an `order=` string (R request, r RUN_START, e RUN_END, E on_end, I on_idle, S stop, X error, D disconnect).
 - `speaker_source` only reports ANNOUNCING once audio is decoded, so held headers keep the response in URL_SENT; with
