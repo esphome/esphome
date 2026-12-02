@@ -48,6 +48,19 @@ static inline void yield_to_sys() {}
 #define LWIP_LOG(msg, ...)
 #endif
 
+#ifdef USE_RP2
+// Every received segment holds one entry of lwIP's fixed receive pool, however small it is. A socket the main loop
+// is not reading (a blocking OTA download) would take the whole pool and starve every connection, so past this many
+// unread segments lwIP keeps one in refused_data, drops the rest unacknowledged and offers it again every 250 ms.
+// A full window of full-size segments still fits, so only a backlog of small segments is ever refused.
+static constexpr u16_t MAX_UNREAD_SEGMENTS = TCP_WND / TCP_MSS;
+static inline bool rx_backlog_full(struct pbuf *rx_buf) {
+  return rx_buf != nullptr && pbuf_clen(rx_buf) >= MAX_UNREAD_SEGMENTS;
+}
+#else
+static inline bool rx_backlog_full(struct pbuf * /*rx_buf*/) { return false; }
+#endif
+
 // Clear arg, recv, and err callbacks, then abort a connected PCB.
 // Only valid for full tcp_pcb (not tcp_pcb_listen).
 // Must be called before destroying the object that tcp_arg points to —
@@ -445,6 +458,8 @@ err_t LWIPRawImpl::recv_fn(struct pbuf *pb, err_t err) {
     this->rx_closed_ = true;
     return ERR_OK;
   }
+  if (rx_backlog_full(this->rx_buf_))
+    return ERR_MEM;
   if (this->rx_buf_ == nullptr) {
     // no need to copy because lwIP gave control of it to us
     this->rx_buf_ = pb;
@@ -745,6 +760,8 @@ err_t LWIPRawListenImpl::s_queued_recv_fn(void *arg, struct tcp_pcb *pcb, struct
     entry->rx_closed = true;
     return ERR_OK;
   }
+  if (rx_backlog_full(entry->rx_buf))
+    return ERR_MEM;
   // Buffer the data — tcp_recved() is deferred to read() after accept() creates the socket.
   if (entry->rx_buf == nullptr) {
     entry->rx_buf = pb;
