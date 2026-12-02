@@ -1,5 +1,6 @@
 """Read a board's devicetree with Zephyr's own devicetree step."""
 
+from collections.abc import Callable, Hashable
 import contextlib
 import hashlib
 import importlib
@@ -19,7 +20,7 @@ from esphome.core import CORE, EsphomeError
 from esphome.helpers import write_file
 
 from . import zephyr_variant
-from .const import KEY_BOARD_EDT_CACHE, KEY_ZEPHYR
+from .const import KEY_BOARD_EDT_CACHE, KEY_BOARD_LOOKUP_CACHE, KEY_ZEPHYR
 from .framework import (
     build_workspace,
     get_build_env,
@@ -305,6 +306,64 @@ def _get_edt(board: str) -> Any:
                 f"Can't read the devicetree of board {board!r}: {err}"
             ) from err
     return cache[board]
+
+
+def _cached_for_board[T](board: str, name: Hashable, build: Callable[[], T]) -> T:
+    """`build()`'s result for `board`, worked out once per board and build; nothing
+    is kept when it raises. `name` tells the lookups apart, with their arguments."""
+    cache = CORE.data[KEY_ZEPHYR].setdefault(KEY_BOARD_LOOKUP_CACHE, {})
+    if (key := (board, name)) not in cache:
+        cache[key] = build()
+    return cache[key]
+
+
+def _natural_key(label: str) -> tuple[list[str | int], str]:
+    """Numbers compare as numbers, so usart2 comes before usart10."""
+    parts = [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", label)]
+    return parts, label
+
+
+def _bus_node_labels(board: str, bus: str) -> list[str]:
+    """Labels of the nodes whose binding says ``bus: <bus>``, enabled ones first;
+    vendors name these nodes too differently for a label pattern. Read once per
+    board, with one warning for the nodes ESPHome can't name."""
+    return _cached_for_board(
+        board, ("bus", bus), lambda: _scan_bus_node_labels(board, bus)
+    )
+
+
+def _scan_bus_node_labels(board: str, bus: str) -> list[str]:
+    edt = _get_edt(board)
+    enabled: list[str] = []
+    disabled: list[str] = []
+    unlabeled: list[str] = []
+    for node in edt.nodes:
+        if bus not in node.buses:
+            continue
+        if not node.labels:
+            unlabeled.append(node.path)
+            continue
+        (enabled if node.status == "okay" else disabled).append(node.labels[0])
+    if unlabeled:
+        # Such as a zephyr,console set by path; Zephyr's own boards use labels
+        chosen: dict[str, list[str]] = {}
+        for name, node in edt.chosen_nodes.items():
+            chosen.setdefault(node.path, []).append(name)
+        _LOGGER.warning(
+            "Board '%s': ESPHome can't use these %s nodes, which have no label: %s",
+            board,
+            bus,
+            ", ".join(
+                f"{path} ({', '.join(chosen[path])})" if path in chosen else path
+                for path in unlabeled
+            ),
+        )
+
+    result = sorted(set(enabled), key=_natural_key) + sorted(
+        set(disabled) - set(enabled), key=_natural_key
+    )
+    _LOGGER.debug("Nodes with bus '%s' on board '%s': %s", bus, board, result)
+    return result
 
 
 def _find_node_label_by_compat(board: str, compat: str) -> str | None:
