@@ -1,4 +1,7 @@
 # Run artifacts the runners write next to their scripts; none of these patterns match a tracked file.
+!improv_wifi/common.yaml
+!improv_wifi/example.yaml
+!improv_wifi/inject.yaml
 .esphome/
 __pycache__/
 ac_dimmer/*.txt
@@ -34,6 +37,9 @@ bt_proxy_ab/handles.json
 canopen/*-a.txt
 canopen/*-b.txt
 canopen/*-events.txt
+canopen/block_transfer/*.log
+canopen/block_transfer/*.txt
+canopen/block_transfer/*.yaml
 canopen/od_handlers/*.txt
 cc1101_long/*.log
 change_triggers/*.err
@@ -117,9 +123,6 @@ improv_max/*.log
 improv_max/out-*/
 improv_wifi/*.log
 improv_wifi/*.yaml
-!improv_wifi/common.yaml
-!improv_wifi/example.yaml
-!improv_wifi/inject.yaml
 improv_wifi/out/
 interval/ivl*.yaml
 ld2420_sim/ldenergy*.yaml
@@ -250,8 +253,8 @@ uart_sim/pms_feed/*.log
 uart_sim/pms_feed/*.txt
 uart_sim/virtual_uart/*.log
 uart_sim/virtual_uart/*.states
-usb_audio/idle_p4/cap-*.txt
 usb_audio/idle_p4/*.log
+usb_audio/idle_p4/cap-*.txt
 usb_audio/idle_p4/drv-*.txt
 usb_audio/idle_p4/uaidle*.yaml
 value_range/rng*.yaml
