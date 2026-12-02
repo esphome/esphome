@@ -222,7 +222,9 @@ async def main() -> None:
             f"max_arrival_gap_ms={st['maxgap'] * 1000:.0f}",
             flush=True,
         )
-        if pcm_bytes // fb < 0.8 * a.seconds * fmt.sample_rate:
+        got = 100 * pcm_bytes // fb / (a.seconds * fmt.sample_rate)
+        print(f"FRAMES cycle={cyc} got={got:.1f}% of {a.seconds:g} s", flush=True)
+        if got < 80:
             print(f"WARN cycle={cyc} short recording: stream stalled", flush=True)
             failed += 1
         await asyncio.sleep(a.gap)

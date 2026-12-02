@@ -10,11 +10,11 @@ B=$((60 + CY * (S + 25)))
 timeout $((B + 60)) "$PY" "$D/../serial_capture.py" "$P" $((B + 30)) "$D/$L-dev.txt" > /dev/null 2>&1 &
 CP=$!; trap 'kill $CP 2>/dev/null; wait $CP 2>/dev/null' EXIT
 sleep 2
-timeout "$B" "$SSPY" "$D/sssrc.py" "ws://$IP:8928/sendspin" "$D/rec/$L" --codecs "$CODECS" --seconds "$S" \
-  --cycles "$CY" --approve "$CID" > "$D/$L-srv.txt" 2>&1 || { echo "sssrc failed:"; tail -20 "$D/$L-srv.txt"; exit 1; }
-sleep 3; kill $CP 2>/dev/null; wait $CP 2>/dev/null
-grep -E "START|END|WARN|NO |ERROR|Traceback" "$D/$L-srv.txt" | grep -v "removed source@v1_support"
 RC=0
+timeout "$B" "$SSPY" "$D/sssrc.py" "ws://$IP:8928/sendspin" "$D/rec/$L" --codecs "$CODECS" --seconds "$S" \
+  --cycles "$CY" --approve "$CID" > "$D/$L-srv.txt" 2>&1 || { echo "sssrc failed:"; tail -20 "$D/$L-srv.txt"; RC=1; }
+sleep 3; kill $CP 2>/dev/null; wait $CP 2>/dev/null
+grep -E "START|END|FRAMES|WARN|NO |ERROR|Traceback" "$D/$L-srv.txt" | grep -v "removed source@v1_support"
 grep -aq "SRC streaming started" "$D/$L-dev.txt" || { echo "serial capture $L-dev.txt has no device log"; RC=1; }
 grep -aq "TONEGEN FAILED" "$D/$L-dev.txt" && { echo "tone generator failed during $L; counter breaks are not stream losses"; RC=1; }
 for f in "$D/rec/$L"-*.wav; do
