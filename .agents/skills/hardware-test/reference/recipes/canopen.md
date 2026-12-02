@@ -59,14 +59,14 @@ Findings:
 - A local own-id SDO read finishes in one loop pass, so `cancel_sdo()` only reaches it while queued; a local
   `write_sdo_data` moves one 7-byte segment per pass, so cancel a 4000-byte own-id write 300 ms in to hit the
   in-flight path.
-- Node monitoring: OFFLINE comes at the heartbeat timeout plus about 10 ms. CANopenNode clears the consumer silently
-  while the own node is STOPPED (getters false or UNKNOWN, ONLINE again on start), and each RESET is followed by an
-  NMT_CHANGED boot-up while `get_node_state()` is UNKNOWN.
+- Node monitoring: OFFLINE comes at the heartbeat timeout plus about 10 ms. Monitoring continues while the own node is
+  STOPPED (getters keep their values, OFFLINE still fires, no new ONLINE on start). A boot-up message gives only
+  RESET; `get_node_state()` is UNKNOWN until the next heartbeat.
 - With a deep TWAI queue (`tx_queue_len: 32`) the reboot after an NMT reset_node comes about 90 ms after the command,
   so queued frames behind it (7 at 10 kbit/s, 13 at 20 kbit/s) and an NMT to all nodes are lost; with the default
   queue of 5 all frames get out at 10 to 500 kbit/s.
-- To clear a counter kept in NVS between boots, erase the nvs partition: ESPHome's IDF partition table puts it at
-  0x390000 (size 0x70000), not at 0x9000 (otadata).
+- To clear a counter kept in NVS between boots, erase the nvs partition, not 0x9000 (otadata). On a 4 MB IDF build
+  without custom partitions it is at 0x390000 (size 0x70000); otherwise take it from the boot log's partition table.
 - `id: off` in YAML is the boolean false; give globals other names.
 - Check a config round trip: run `esphome config` on a file, strip the INFO and WARNING lines, and run `esphome config`
   on the output again.
@@ -80,9 +80,9 @@ Kit in `scripts/canopen/od_handlers/` for two C3 boards (`c3-node.yaml` adds dee
   every call with index, sub, offset, size and count. Objects: 0x2100 logged u32, 0x2101 120-byte buffer, 0x2102
   returns error results by written value, 0x2103 read only, 0x2104 and 0x2108 plain OdObject, 0x2105 domain without
   storage (reads generate 300 bytes, writes are summed), 0x2106 write only, 0x2107 record, 0x2109 handler set before
-  its entry. 27 local `write_od`/`read_od` checks run 1 s after boot (`CHK` lines). Trigger frames on 0x7E3: 1 sends
-  EMCY from 0xA0/0xA1/0xB0, 2 and 3 a raw boot-up 0x720/0x721, 9 a handler and storage summary. `bad: missing|dup`
-  and `overflow: N` are the negative cases.
+  its entry. 28 local `write_od`/`read_od` checks (`CHK` lines, 3 before the hub's setup, 25 one second after boot).
+  Trigger frames on 0x7E3: 1 sends EMCY from 0xA0/0xA1/0xB0, 2 and 3 a raw boot-up 0x720/0x721, 9 a handler and
+  storage summary. `bad: missing|dup` and `overflow: N` are the negative cases.
 - `components/proftest`: a `Component, CANopenNode` subclass (the CANopenNode subobject is not at offset 0, so
   `from_context()` is exercised). The instance with `driver: true` runs a 29-step timeline: SDO expedited, segmented
   and domain, handler error results to abort codes, access rights, routing to a second local node, TIMEOUT to an
@@ -92,8 +92,8 @@ Kit in `scripts/canopen/od_handlers/` for two C3 boards (`c3-node.yaml` adds dee
   1500 and 2500 ms, so the shorter one wins both ways), `node-b.yaml` (two local nodes 0x20 and 0x21, so per-node
   filtering needs no third board; `-s bad missing|dup`, `-s overflow 8`), `pico-third.yaml` (an MCP2515 node 0x30 with
   a heartbeat and a raw EMCY every 7 s: the per-node EMCY hooks of 0x20/0x21 must stay at one each).
-- `drive.py PORT_A PORT_B OUT SECONDS [--off PORT]` resets B then A, captures both at 460800 and holds B in reset 4 s
-  after each `PHASE hold-b` line; `--off` keeps a third devkit in reset, off the bus, for the whole run.
+- `drive.py PORT_A PORT_B OUT SECONDS [--off PORT]` (SECONDS 60 or more) resets B then A, captures both at 460800
+  and holds B in reset 4 s after each `PHASE hold-b` line; `--off` keeps a third devkit in reset, off the bus, for the whole run.
 
 Findings worth reusing:
 
@@ -101,8 +101,9 @@ Findings worth reusing:
   28/28/28/28/8 with PARTIAL, an upload reads 32/28/28/28/4; a domain (`add_var` with length 0 and nullptr) shows size
   0 until the last chunk, then the total.
 - Handlers attach in `finalize()`: a handler for a missing entry or a second handler fails the hub with
-  `invalid object dictionary`, `set_object()` before `add_var()` works, and `write_od()`/`read_od()` still work on a
-  hub that failed that way. Before the hub's setup both return DEVICE_STATE.
+  `invalid object dictionary` and `set_object()` before `add_var()` works. `write_od()`/`read_od()` return DEVICE_STATE
+  before the hub's setup and on a hub that failed that way, so most local `CHK` lines FAIL in the `bad` and `overflow`
+  runs by design.
 - `esphome compile --only-generate` is enough to check codegen-only warnings such as on_node_event without
   monitoring.
 
@@ -115,5 +116,4 @@ Findings worth reusing:
   table; on the first save, the defaults. RP2 preference records carry an 8-bit CRC over the key, so a marker saved
   under other defaults fails to load.
 - OD entries a YAML lambda adds need a `canopen.request_od()` declaration from a component's `to_code`: an entry past
-  the declared count fails the hub with `no room in the table`.
-- One PDO table plus array mappings costs 84 bytes of heap per PDO on the C3.
+  the declared count logs `OD table full` and fails the hub with `invalid object dictionary`.

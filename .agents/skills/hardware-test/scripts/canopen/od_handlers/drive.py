@@ -3,7 +3,8 @@
 Usage: python drive.py PORT_A PORT_B OUTPREFIX SECONDS [--off PORT] [--baud 460800]
 Writes OUTPREFIX-a.txt, OUTPREFIX-b.txt and OUTPREFIX-events.txt. --off holds another devkit in reset for the whole
 run, so it stays off the bus (only its port is opened). On a USB-UART devkit RTS drives EN, so RTS on with DTR off
-holds the board in reset. Exits 1 when a port failed or no hold happened; the results are the CHK and PHASE lines.
+holds the board in reset. A full run takes about 45 s; give SECONDS 60 or more. Exits 1 when a port failed, no hold
+happened or A never logged `PHASE done`; the results are the CHK and PHASE lines.
 """
 
 import argparse
@@ -30,6 +31,7 @@ def main() -> None:
     port_args = argparse.Namespace(baud=args.baud, released=True, reset=True)
     end = time.time() + args.seconds
     holds: list[float] = []
+    done: list[bool] = []
     failed: list[str] = []
     off = None
     if args.off:
@@ -56,9 +58,14 @@ def main() -> None:
                         serial_capture.write_line(f, b"", raw.rstrip(b"\r"), True)
                         if watch and b"PHASE hold-b" in raw:
                             holds.append(time.time())
+                        if watch and b"PHASE done" in raw:
+                            done.append(True)
             except OSError as e:  # serial.SerialException included
                 failed.append(s.port)
                 event(f"reader on {s.port} failed: {e}")
+            finally:
+                if buf:
+                    serial_capture.write_line(f, b"[partial]", buf, True)
 
         event("reset B")
         sb = serial_capture.open_port(port_args, args.port_b)
@@ -90,8 +97,10 @@ def main() -> None:
         if off is not None:
             off.rts = False
             off.close()
-        event(f"done, B held {n_held} times")
-    sys.exit(0 if n_held and not failed else 1)
+        event(
+            f"done, B held {n_held} times, PHASE done {'seen' if done else 'missing'}"
+        )
+    sys.exit(0 if n_held and done and not failed else 1)
 
 
 if __name__ == "__main__":

@@ -112,6 +112,7 @@ void ProfNode::drop_pending(const char *why) {
 }
 
 void ProfNode::complete(void *ctx, const SDOReply &rep) {
+  this->n_replies++;
   ESP_LOGI(TAG, "REPLY node=0x%02x ctx=%p self=%p raw_cast=%p result=%s abort=0x%08x value=0x%x size=%u len=%u t=%u",
            this->node_id_, ctx, (void *) this, ctx, LOG_STR_ARG(canopen::sdo_result_to_string(rep.result)),
            (unsigned) rep.abort_code, (unsigned) rep.value, rep.size, (unsigned) rep.len, (unsigned) millis());
@@ -183,6 +184,7 @@ struct Snap {
 };
 static Snap snap(ProfNode *p) { return {p->n_online, p->n_offline, p->n_nmt, p->n_reset, p->n_emcy}; }
 static Snap s20, s21, s22;
+static uint32_t replies_at_cancel;
 static void take() {
   s20 = snap(find(0x20));
   s21 = snap(find(0x21));
@@ -210,6 +212,7 @@ static void phase(const char *name) {
 // returns ms to wait before the next step, 0 = done
 static uint32_t run_step(int i) {
   ProfNode *p = find(0x20), *q = find(0x21), *z = find(0x22);
+  bool sent = false;
   switch (i) {
     case 0:
       phase("sdo");
@@ -327,6 +330,7 @@ static uint32_t run_step(int i) {
       return 80;
     case 15: {
       phase("cancel");
+      replies_at_cancel = p->n_replies;
       p->cancel_sdo();
       ESP_LOGI(TAG, "cancelled in-flight domain read t=%u", (unsigned) millis());
       // default-context requests of p (one segmented, in flight first) are dropped; q's and the marker's are not
@@ -340,7 +344,7 @@ static uint32_t run_step(int i) {
       return 2000;
     }
     case 16:
-      check("C2 p20-default-dropped", p->pending() == 0, 0, 0);
+      check("C2 p20-default-dropped", p->n_replies == replies_at_cancel, p->n_replies - replies_at_cancel, 0);
       check("C3 marker-survives", mark_x.calls == 1 && mark_x.last == S::SDO_RESULT_SUCCESS, mark_x.calls, 1);
       p->read_sdo<uint32_t>(0x2100, 0, on_marker, &mark_y);
       p->read_sdo<uint32_t>(0x2101, 0, on_marker, &mark_y);
@@ -352,7 +356,8 @@ static uint32_t run_step(int i) {
       check("C5 markY-dropped", mark_y.calls == 0, mark_y.calls, 0);
       phase("nmt");
       take();
-      check("N0 send_nmt-stop", p->send_nmt(NMTCommand::NMT_COMMAND_STOP), 0, 1);
+      sent = p->send_nmt(NMTCommand::NMT_COMMAND_STOP);
+      check("N0 send_nmt-stop", sent, sent, 1);
       return 1500;
     case 18:
       check("N1 p20-nmt-stopped",
@@ -420,7 +425,8 @@ static uint32_t run_step(int i) {
       check("H1 p22-none", z->n_offline == 0 && z->n_online == 0 && z->n_reset == 0, z->n_online, 0);
       phase("reset-node");
       take();
-      check("R0 send_nmt-reset", p->send_nmt(NMTCommand::NMT_COMMAND_RESET_NODE), 0, 1);
+      sent = p->send_nmt(NMTCommand::NMT_COMMAND_RESET_NODE);
+      check("R0 send_nmt-reset", sent, sent, 1);
       return 5000;
     }
     case 27:

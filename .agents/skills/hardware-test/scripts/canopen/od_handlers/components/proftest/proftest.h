@@ -33,7 +33,7 @@ class ProfNode : public Component, public canopen::CANopenNode {
   size_t pending() const { return this->n_fifo_; }
   void drop_pending(const char *why);
 
-  uint32_t n_online{0}, n_offline{0}, n_nmt{0}, n_reset{0}, n_emcy{0};
+  uint32_t n_online{0}, n_offline{0}, n_nmt{0}, n_reset{0}, n_emcy{0}, n_replies{0};
   NMTState last_nmt{NMTState::NMT_STATE_UNKNOWN};
   uint16_t last_emcy_code{0};
   uint8_t last_emcy_reg{0};
