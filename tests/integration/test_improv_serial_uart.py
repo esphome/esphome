@@ -9,7 +9,9 @@ Covered:
   1. Get Current State reports AUTHORIZED
   2. Get Device Info returns the firmware/device info RPC response
   3. Get Wi-Fi Networks returns deduplicated scan results and a terminator
-  4. Wi-Fi Settings provisions: saves credentials and reports PROVISIONED
+  4. Wi-Fi Settings for a network that cannot be joined reports an error
+     once the attempts have failed, without waiting for the timer
+  5. Wi-Fi Settings provisions: saves credentials and reports PROVISIONED
 
 Between 1 and 2, a 255 byte payload, malformed input, two frames back to back
 without a newline and a frame cut off past the timeout must each leave the
@@ -42,6 +44,7 @@ CMD_WIFI_SETTINGS = 0x01
 
 # improv::Error values
 ERROR_INVALID_RPC = 0x01
+ERROR_UNABLE_TO_CONNECT = 0x03
 
 
 def build_rpc_frame(command: int, data: bytes = b"") -> list[int]:
@@ -168,7 +171,26 @@ async def test_improv_serial_uart(
             f"Duplicate scan entry not deduplicated: {testnet_count} TestNet responses"
         )
 
-        # 4. Wi-Fi Settings: stub connects immediately; expect the credentials
+        # 4. Wi-Fi Settings for a network the stub fails to join: expect the
+        # error frame and the credentials dropped, well before the 30 s timer
+        error = waiter.expect(
+            f"TX 12 bytes: {state_frame_hex(ERROR_UNABLE_TO_CONNECT, TYPE_ERROR_STATE)}"
+        )
+        dropped = waiter.expect("clear_sta")
+        reply = waiter.expect(authorized)
+        await client.execute_service(
+            inject,
+            {
+                "payload": build_rpc_frame(
+                    CMD_WIFI_SETTINGS, wifi_settings_data("BadNet", "secret123")
+                )
+            },
+        )
+        await waiter.wait(error, msg="no error frame after the attempts failed")
+        await waiter.wait(dropped, msg="failed credentials were not dropped")
+        await waiter.wait(reply, msg="not back to AUTHORIZED after the failure")
+
+        # 5. Wi-Fi Settings: stub connects immediately; expect the credentials
         # saved, the PROVISIONED state frame (0x04), and the settings response
         await client.execute_service(
             inject,

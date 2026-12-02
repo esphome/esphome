@@ -25,10 +25,17 @@ void WiFiComponent::start_scanning() {
   ESP_LOGI(TAG, "Scan complete with %zu results", this->scan_result_.size());
 }
 
-void WiFiComponent::set_sta(const WiFiAP &ap) { ESP_LOGI(TAG, "set_sta ssid=%s", ap.get_ssid().c_str()); }
+void WiFiComponent::set_sta(const WiFiAP &ap) {
+  ESP_LOGI(TAG, "set_sta ssid=%s", ap.get_ssid().c_str());
+  this->connect_attempts_ = 0;
+}
 
 void WiFiComponent::start_connecting(const WiFiAP &ap) {
   ESP_LOGI(TAG, "start_connecting ssid=%s", ap.get_ssid().c_str());
+  if (ap.get_ssid() == "BadNet") {
+    this->connect_attempts_ = UINT8_MAX;
+    return;
+  }
   // Connecting succeeds immediately, so the requested network is the connected one
   this->connected_ssid_ = ap.get_ssid().c_str();
 }

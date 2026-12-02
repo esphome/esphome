@@ -68,6 +68,8 @@ class WiFiComponent : public Component {
     snprintf(buffer.data(), buffer.size(), "%s", this->connected_ssid_.c_str());
     return buffer.data();
   }
+  // Attempts started since set_sta(); start_connecting() fails every attempt at the network "BadNet"
+  uint8_t get_connect_attempts() const { return this->connect_attempts_; }
   void start_scanning();
   const std::vector<WiFiScanResult> &get_scan_result() const { return this->scan_result_; }
   void set_sta(const WiFiAP &ap);
@@ -81,6 +83,7 @@ class WiFiComponent : public Component {
  protected:
   std::vector<WiFiScanResult> scan_result_;
   std::string connected_ssid_;
+  uint8_t connect_attempts_{0};
 };
 
 extern WiFiComponent *global_wifi_component;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
