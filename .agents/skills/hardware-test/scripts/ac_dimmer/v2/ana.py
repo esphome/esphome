@@ -6,6 +6,7 @@ win    one row per window (programs 10 to 14): PLL, WIN and ERR lines, plus dimm
 rl     program 13 totals (random served-late edges) and the RLEV events
 early  programs 6 and 12: ACQ lines per early pulse event, settle time and missed half cycles
 j60    program 10: mean gate offset per window at 75 % and 50 %, early windows counted
+Exits 1 when a capture has none of the lines its mode reads.
 """
 
 import math
@@ -21,6 +22,7 @@ ERR = re.compile(
     r"width min=(\d+) max=(\d+)"
 )
 CRASH = re.compile(r"Exception \(|rst cause:|Soft WDT|wdt reset|Guru|abort\(")
+empty: list[str] = []  # captures without the lines their mode reads
 
 
 def text(f: str) -> str:
@@ -57,9 +59,12 @@ def mode_sum(f: str) -> None:
     t = text(f)
     header(f, t)
     out, drops, full, pll = {}, [], {}, {}
-    lastwin, holdn = None, 0
+    lastwin, holdn, lost_err = None, 0, 0
     for ln in t.splitlines():
         if "gen_late=" in ln:
+            lost_err += (
+                lastwin is not None
+            )  # the ERR line after the previous WIN line was lost
             lastwin = dict(INT_KV.findall(ln))
             continue
         if m := re.search(
@@ -122,6 +127,10 @@ def mode_sum(f: str) -> None:
             f"gate off past crossing {o['past']} (max {o['pastmax']} us) | gen_late {o['late']} | wins {o['wins']} "
             f"garbled {o['garbled']}"
         )
+    if lost_err:
+        print(f"  WIN lines whose ERR line was lost: {lost_err}")
+    if not out and not full:
+        empty.append(f)
     for ph, (h, n) in full.items():
         print(f"  100% {ph}: gate high at {h}/{n} crossings")
     for d in drops:
@@ -184,6 +193,7 @@ def mode_win(f: str) -> None:
 
 def mode_rl(f: str) -> None:
     t = text(f)
+    header(f, t)
     tot = dict.fromkeys(
         ("n", "off", "az", "miss", "dbl", "past", "late", "hi", "wins"), 0
     )
@@ -199,12 +209,14 @@ def mode_rl(f: str) -> None:
         ):
             tot[k] += int(d[src])
         tot["wins"] += 1
+    errs = 0
     for m in re.finditer(
         r"ERR rl phase=randlate level=\d+ rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+)[^\n]*"
         r"width min=\d+ max=(\d+) past=(\d+)",
         t,
     ):
         n, off, a, b, w, p = map(int, m.groups())
+        errs += 1
         tot["n"] += n
         tot["off"] += off
         tot["past"] += p
@@ -214,6 +226,12 @@ def mode_rl(f: str) -> None:
         for e in re.findall(r"RLEV s=(\d+)[^\n]*after_zc=\+(\d+) missed=\+(\d+)", t)
     ]
     print(f, tot, "rise", mn, "..", mx, "wmax", wmax, "events(s,az,miss)", ev)
+    if errs != tot["wins"]:
+        print(
+            f"  {tot['wins']} WIN and {errs} ERR randlate lines: some lines were lost"
+        )
+    if not tot["wins"]:
+        empty.append(f)
 
 
 def mode_early(f: str) -> None:
@@ -234,7 +252,7 @@ def mode_early(f: str) -> None:
                     "rmin",
                     "rmax",
                     "rises",
-                    "halves",
+                    "missed",
                     "period",
                     "past",
                     "hi",
@@ -245,14 +263,20 @@ def mode_early(f: str) -> None:
     ev = [e for e in ev if e[0][0] < 150 and len(e) > 20][:10]
     if not ev:
         print(f, "no early pulse events")
+        empty.append(f)
         return
     mn = min(min((x[1] for x in e if x[3]), default=0) for e in ev)
     mx = max(max((x[2] for x in e if x[3]), default=0) for e in ev)
-    settle = max(
-        max([x[0] for x in e if x[3] and (x[1] < 0 or x[2] > 60)] + [0]) + 100
-        for e in ev
-    )
-    miss = sum(x[4] - x[3] for e in ev for x in e)
+
+    def settled(e: list[tuple[int, ...]]) -> int | None:
+        """Time of the first good sample after the last bad one (no gate counts as bad); None if not observed."""
+        bad = [i for i, x in enumerate(e) if not x[3] or x[1] < 0 or x[2] > 60]
+        nxt = (bad[-1] + 1) if bad else 0
+        return e[nxt][0] if nxt < len(e) else None
+
+    st = [settled(e) for e in ev]
+    settle = "not observed" if None in st else max(st)
+    miss = sum(x[4] for e in ev for x in e)
     past = sum(x[6] for e in ev for x in e)
     per = [x[5] for e in ev for x in e]
     print(
@@ -283,9 +307,12 @@ def mode_j60(f: str) -> None:
         r"ERR j60 phase=(j60l(\d+)e\d) level=\d+ rise n=(\d+) off=(\d+) min=(-?\d+) max=(-?\d+) mean=(-?[\d.]+)",
         t,
     )
+    if not rows:
+        empty.append(f)
     for lv in ("75", "50"):
         r = [x for x in rows if x[1] == lv]
         if not r:
+            print(f, lv, "%", "no windows")
             continue
         means = [float(x[6]) for x in r]
         print(
@@ -326,3 +353,5 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     for cap in sys.argv[2:]:
         MODES[sys.argv[1]](cap)
+    if empty:
+        sys.exit(f"no {sys.argv[1]} data in: {' '.join(empty)}")

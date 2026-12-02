@@ -79,12 +79,12 @@ rep = [
   pinMode(GATE_IN, INPUT);
   attachInterrupt(GATE_IN, gate_isr, CHANGE);
   noInterrupts();""",
-        """  gpio_set_direction((gpio_num_t) ZC_PIN, GPIO_MODE_INPUT_OUTPUT);
-  gpio_set_level((gpio_num_t) ZC_PIN, 0);
-  gpio_set_direction((gpio_num_t) GATE_IN, GPIO_MODE_INPUT_OUTPUT);
-  gpio_set_intr_type((gpio_num_t) GATE_IN, GPIO_INTR_ANYEDGE);
-  gpio_isr_handler_add((gpio_num_t) GATE_IN, gate_isr, nullptr);
-  gpio_intr_enable((gpio_num_t) GATE_IN);
+        """  ESP_ERROR_CHECK(gpio_set_direction((gpio_num_t) ZC_PIN, GPIO_MODE_INPUT_OUTPUT));
+  ESP_ERROR_CHECK(gpio_set_level((gpio_num_t) ZC_PIN, 0));
+  ESP_ERROR_CHECK(gpio_set_direction((gpio_num_t) GATE_IN, GPIO_MODE_INPUT_OUTPUT));
+  ESP_ERROR_CHECK(gpio_set_intr_type((gpio_num_t) GATE_IN, GPIO_INTR_ANYEDGE));
+  ESP_ERROR_CHECK(gpio_isr_handler_add((gpio_num_t) GATE_IN, gate_isr, nullptr));
+  ESP_ERROR_CHECK(gpio_intr_enable((gpio_num_t) GATE_IN));
   gptimer_config_t tc = {};
   tc.clk_src = GPTIMER_CLK_SRC_DEFAULT;
   tc.direction = GPTIMER_COUNT_UP;

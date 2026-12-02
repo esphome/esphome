@@ -53,7 +53,8 @@ Files in `scripts/ac_dimmer/v2/`. Say in every report that the mains zero cross 
   (`mqtt.yaml`, a broker of your own); 6 = three detector pulses 550 us early then clean, 10 events; 7 = +-250 us
   alternating jitter from the first edge at 2 %, 8 restarts at 50 Hz and 4 at 60 Hz (use `run.sh ... 6` for 6 hardware
   resets first); 8 = gate noise (the gate interrupt writes a 2 us zero cross pulse right after each gate-on) with late
-  interrupts and dropped crossings at 2 %; 9 = program 8 at 4 %. Programs 10 to 14 are below.
+  interrupts (ESP8266 only; the C3 skips them) and dropped crossings at 2 %; 9 = program 8 at 4 %. Programs 10 to 14
+  are below. A program the build does not have logs an error and runs nothing.
 - A frequency change gets a 30 half cycle gap (a real supply never steps without one), except the explicit step test.
 - `example.yaml` is the per-run file (copy it to `run-<name>.yaml`), `run.sh NAME YAML SECS [RESETS]` builds from
   `TREE`, flashes and captures at 460800, `ana.py sum CAPTURE...` prints the per-phase summary. `control.yaml` is the
@@ -65,7 +66,8 @@ Gotchas:
   the dimmer's GPIO14 interrupt runs, and a gate edge inside the masked window is stamped late (the trailing rise and
   leading fall during the served-late test are artifacts; use the other edge).
 - About one serial line per boot loses its first 64 bytes to 0xFF on UART0; `ana.py` keeps the rest of the line.
-- `GPI` and `GPOS` are ESP8266 only: keep every use inside `#ifdef USE_ESP8266`, or the ESP32 port fails to build.
+- `GPI`, `GPOS` and `GPOC` are ESP8266 only: `port32.py` rewrites the uses it knows (gate read, noise pulse); keep any
+  other use inside `#ifdef USE_ESP8266`, or the ESP32 port fails to build.
 - A Wi-Fi scan, join or roam on the ESP8266 can stall the main loop for 1.3 s and the maskable generator with it:
   discard windows around `wifi:` scan and connect lines.
 - A step from 50 to 60 Hz without a gap is not a mains event; a lock that stays at the old period is not a fault.

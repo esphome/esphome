@@ -447,7 +447,7 @@ static void fast() {
     return;
   if (dt > (program == 7 ? 5500u : 6000u)) {
     acq_t0 = 0;
-    if (lock_logged && (program == 4 || program == 7)) {
+    if (lock_logged && t_restore != 0 && (program == 4 || program == 7)) {  // not the boot window
       ESP_LOGI("acdm", "LOCK restart w=%d relock=%s relock_us=%u relock_halves=%u", (int) acq_w,
                relock_wait ? "never" : "yes", (unsigned) relock_us, (unsigned) relock_halves);
     }
@@ -474,9 +474,10 @@ static void fast() {
     lk = st2.phase;
   }
 #endif
-  ESP_LOGI("acdm", "ACQ w=%d t=%u period=%d lock=%d halves=%u rises=%u rmin=%d rmax=%d past=%u pastmax=%u hi=%u",
-           (int) acq_w, (unsigned) dt, per, lk, s.halves, s.rises, s.rise_n ? s.rise_min : 0, s.rise_n ? s.rise_max : 0,
-           s.fall_past, s.fall_past_max, s.high_at_zc);
+  ESP_LOGI("acdm",
+           "ACQ w=%d t=%u period=%d lock=%d halves=%u rises=%u missed=%u rmin=%d rmax=%d past=%u pastmax=%u hi=%u",
+           (int) acq_w, (unsigned) dt, per, lk, s.halves, s.rises, s.missed, s.rise_n ? s.rise_min : 0,
+           s.rise_n ? s.rise_max : 0, s.fall_past, s.fall_past_max, s.high_at_zc);
 }
 static void boot(esphome::output::FloatOutput *out, int method) {
   dim_out = out;
@@ -589,10 +590,10 @@ static void IRAM_ATTR gate_b_isr(void *) {
 static void start_b(esphome::output::FloatOutput *b) {
   dim_b = b;
   reset_b();
-  gpio_set_direction((gpio_num_t) GATE_B, GPIO_MODE_INPUT_OUTPUT);
-  gpio_set_intr_type((gpio_num_t) GATE_B, GPIO_INTR_ANYEDGE);
-  gpio_isr_handler_add((gpio_num_t) GATE_B, gate_b_isr, nullptr);
-  gpio_intr_enable((gpio_num_t) GATE_B);
+  ESP_ERROR_CHECK(gpio_set_direction((gpio_num_t) GATE_B, GPIO_MODE_INPUT_OUTPUT));
+  ESP_ERROR_CHECK(gpio_set_intr_type((gpio_num_t) GATE_B, GPIO_INTR_ANYEDGE));
+  ESP_ERROR_CHECK(gpio_isr_handler_add((gpio_num_t) GATE_B, gate_b_isr, nullptr));
+  ESP_ERROR_CHECK(gpio_intr_enable((gpio_num_t) GATE_B));
 }
 #ifndef ACDM_B_LEVEL
 #define ACDM_B_LEVEL 0.04f
@@ -696,6 +697,13 @@ static void tick(esphome::output::FloatOutput *out, int method) {
   dim_out = out;
   secs++;
   static char pnm[20];
+#ifndef USE_ESP8266
+  if (program == 12 || program == 13) {  // served-late edges need the ESP8266's GPIO interrupt mask
+    if (secs == 1)
+      ESP_LOGE("acdm", "program %d is ESP8266 only", program);
+    return;
+  }
+#endif
   if (program == 10) {
     // +-250 us alternating jitter at 60 Hz: 75 % then 50 %, 4 restarts each (30 half cycle gap), 3 windows of 10 s
     // after each, then hold
@@ -836,7 +844,7 @@ static void tick(esphome::output::FloatOutput *out, int method) {
     return;
   }
   if (program == 13) {
-    // served-late zero-cross edges at random: 20 % of crossings masked for 800..1500 us, 2 %, 120 s
+    // served-late zero-cross edges at random: 20 % of crossings masked for 800..1500 us, 2 %, 300 s
     if (secs == 2) {
       cur_level = 0.02f;
       out->set_level(cur_level);
@@ -1002,6 +1010,7 @@ static void tick(esphome::output::FloatOutput *out, int method) {
     } else if (t == 10 - 1 || t == 20 - 1) {
       report("gn");
     }
+#ifdef USE_ESP8266  // served-late edges need the GPIO interrupt mask
     if (t >= 20 && t < 38) {
       uint32_t d = (t - 20) / 6, in = (t - 20) % 6;
       static const uint16_t Z[] = {500, 1000, 1500};
@@ -1017,6 +1026,7 @@ static void tick(esphome::output::FloatOutput *out, int method) {
       }
       return;
     }
+#endif
     if (t == 38) {
       zc_delay_us = 0;
       phase_name = "gndrop";
@@ -1143,6 +1153,11 @@ static void tick(esphome::output::FloatOutput *out, int method) {
     } else if (t % 20 == 0) {
       report("early");
     }
+    return;
+  }
+  if (program > 1) {
+    if (secs == 1)
+      ESP_LOGE("acdm", "program %d is not in this build", program);
     return;
   }
   if (secs < 15)
