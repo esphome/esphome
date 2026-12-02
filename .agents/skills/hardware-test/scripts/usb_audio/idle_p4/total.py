@@ -1,5 +1,6 @@
 """total.py CAP: frames written by the beep writer (both writes) plus the media frames expected, against the last
-played count the USB speaker reported. diff=0 means every frame reached the speaker."""
+played count the USB speaker reported (the PHASE end marker carries the final count). diff=0 means every frame was
+reported as played; audio dropped by a suspend is reported too, so it does not prove the frames were heard."""
 
 import pathlib
 import re
@@ -12,6 +13,9 @@ MEDIA = {
     "gaps": 587520,
     "rate_change": None,
     "mp_stop": None,
+    "ann_after_media": None,
+    "mixer_concurrent": None,
+    "router": None,
 }
 written = media = last = pend = 0
 unknown = set()

@@ -217,6 +217,7 @@ uart_sim/pms_feed/*.txt
 uart_sim/virtual_uart/*.log
 uart_sim/virtual_uart/*.states
 usb_audio/idle_p4/cap-*.txt
+usb_audio/idle_p4/*.log
 usb_audio/idle_p4/drv-*.txt
 usb_audio/idle_p4/uaidle*.yaml
 value_range/rng*.yaml

@@ -23,11 +23,15 @@ api:
     - action: mark
       variables: {label: string}
       then:
-        - lambda: ESP_LOGI("ua", "PHASE %s t=%.1f", label.c_str(), ua::now_ms());
+        - lambda: ESP_LOGI("ua", "PHASE %s t=%.1f played=%u", label.c_str(), ua::now_ms(), (unsigned) ua::played_frames.load());
     - action: beep
       variables: {target: int, ms: int, freq: float, endmode: int, gap: int, ms2: int, freq2: float, end2: int}
       then:
         - lambda: |-
+            if (target == 2) {
+              ESP_LOGW("ua", "BEEP target 2 (USB speaker direct) needs rcommon.yaml");
+              return;
+            }
             speaker::Speaker *s = target == 0 ? (speaker::Speaker *) id(rs_ann) : (speaker::Speaker *) id(rs_media);
             ua::beep(s, false, ms, freq, endmode, gap, ms2, freq2, end2);
     - action: usbcall

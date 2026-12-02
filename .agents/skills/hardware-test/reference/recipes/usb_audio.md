@@ -81,12 +81,14 @@ frames).
   `mcommon.yaml`: the speaker_idle chain (resampler -> router -> mixer inputs -> mixer -> USB speaker). API actions:
   `beep` (target 2 writes 24-bit audio straight into the USB speaker; end none, drain, finish or stop; optional second
   write N ms after the end call), `usbcall` (finish or stop on the USB speaker), `route`, `mark`.
-- `run.sh NAME PHASE[*N]...` uploads, captures with `--reset` at 2 Mbaud and runs `drive.py`. Media: the
+- `run.sh NAME PHASE[*N]...` compiles, uploads, captures with `--reset` at 2 Mbaud and runs `drive.py`; it fails when
+  the USB speaker does not enumerate. Media: the
   `speaker_idle/mkmedia.py` set converted to FLAC and served over HTTP (`BASE`).
 - `an.py CAP...` prints per phase the USB speaker's state path, the UAC ops, frames written vs played and the end
   state's time after the last played audio; `total.py` checks written plus media frames against the played total
   (exact on both builds), `padan.py` splits padding writes around the end call and the second write, `pgan.py`
-  lists played-batch gaps, `gapan.py CAP PHASE` the track-to-track gaps.
+  lists played-batch gaps, `gapan.py CAP PHASE [MIN_MS]` the track-to-track gaps (batch silences of at least
+  MIN_MS, default 50).
 - The resampler stops and starts the USB speaker on a 44.1 to 48 kHz input change, on dev and the PR alike.
 - `uac_host_device_set_volume ... device not ready or active` at the first volume command while stopped happens on
   dev too.

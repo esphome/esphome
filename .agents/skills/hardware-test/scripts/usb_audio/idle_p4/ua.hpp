@@ -113,7 +113,7 @@ inline void start_monitor() { xTaskCreatePinnedToCore(mon_task, "uamon", 4096, n
 
 // ---- beep writer ----
 // tone ms at freq, 50 ms silence, 10 ms click; end mode 0 none, 1 drain, 2 finish, 3 stop. If gap_ms >= 0, after the
-// end call wait gap_ms and write a second tone of ms2 at freq2 (no click) and end with end2.
+// end call wait gap_ms and write a second tone of ms2 at freq2 (with the same silence and click) and end with end2.
 struct Beep {
   Speaker *spk;
   bool b24;
@@ -128,9 +128,9 @@ struct Beep {
 inline Beep req;
 inline std::atomic<bool> busy{false};
 
-inline bool write_tone(const Beep &b, uint32_t tone_ms, float freq, bool click) {
+inline bool write_tone(const Beep &b, uint32_t tone_ms, float freq) {
   const uint32_t sr = 48000;
-  const uint32_t tone = sr * tone_ms / 1000, gap = click ? sr / 20 : 0, clk = click ? sr / 100 : 0;
+  const uint32_t tone = sr * tone_ms / 1000, gap = sr / 20, clk = sr / 100;
   const uint32_t total = tone + gap + clk;
   static uint8_t buf[480 * 6];
   const int amp = 6000;
@@ -196,7 +196,7 @@ inline void beep_task(void *) {
   written_frames = 0;
   ESP_LOGI(TAG, "BEEP begin %u ms f=%.0f end=%d gap=%d t=%.1f played=%u", (unsigned) b.ms, b.freq, b.end_mode, b.gap_ms,
            now_ms(), (unsigned) played_frames.load());
-  if (write_tone(b, b.ms, b.freq, true)) {
+  if (write_tone(b, b.ms, b.freq)) {
     ESP_LOGI(TAG, "BEEP written frames=%u t=%.1f", (unsigned) written_frames.load(), now_ms());
     const char *what = end_call(b.spk, b.end_mode);
     ESP_LOGI(TAG, "BEEP end %s t=%.1f", what, now_ms());
@@ -204,7 +204,7 @@ inline void beep_task(void *) {
       if (b.gap_ms > 0)
         vTaskDelay(pdMS_TO_TICKS(b.gap_ms));
       ESP_LOGI(TAG, "BEEP2 begin t=%.1f state=%s", now_ms(), state_name(Peek::state(b.spk)));
-      if (write_tone(b, b.ms2, b.freq2, true)) {
+      if (write_tone(b, b.ms2, b.freq2)) {
         ESP_LOGI(TAG, "BEEP2 written frames=%u t=%.1f", (unsigned) written_frames.load(), now_ms());
         what = end_call(b.spk, b.end2);
         ESP_LOGI(TAG, "BEEP2 end %s t=%.1f", what, now_ms());

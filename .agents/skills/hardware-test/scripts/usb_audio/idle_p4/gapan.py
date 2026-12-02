@@ -1,5 +1,6 @@
-"""gapan.py CAP PHASE: track-to-track gaps on the USB speaker inside PHASE, from a track's last played frame (its
-IDLE/STOPPED line) to the first transfer of the next track (the first state line whose played count grew)."""
+"""gapan.py CAP PHASE [MIN_MS]: track-to-track gaps on the USB speaker inside PHASE, from the silences between played
+batches (PGAP and PRESUME lines: the time from one batch's last frame to the next batch's first). Silences shorter
+than MIN_MS (default 50) are batch jitter, not track gaps."""
 
 import pathlib
 import re
@@ -7,24 +8,18 @@ import statistics
 import sys
 
 ph = sys.argv[2]
-inph, gaps, end = False, [], None
+min_ms = float(sys.argv[3]) if len(sys.argv) > 3 else 50.0
+inph, gaps = False, []
 with pathlib.Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as f:
     for line in f:
         if m := re.search(r"PHASE (\S+) t=", line):
-            inph, end = m[1] == ph, None
-            continue
-        if not inph:
-            continue
-        m = re.search(
-            r"ST usb (\S+)->(\S+) t=([\d.]+) played=(\d+) last_play=([\d.]+)", line
-        )
-        if not m:
-            continue
-        if m[2] in ("IDLE", "STOPPED") and int(m[4]) > 0:
-            end = (int(m[4]), float(m[5]))
-        elif end and int(m[4]) > end[0]:
-            gaps.append(float(m[5]) - end[1])
-            end = None
+            inph = m[1] == ph
+        elif (
+            inph
+            and (m := re.search(r"(?:PGAP|PRESUME after) ([\d.]+) ms", line))
+            and float(m[1]) >= min_ms
+        ):
+            gaps.append(float(m[1]))
 if gaps:
     print(
         f"{sys.argv[1]} {ph}: n={len(gaps)} median={statistics.median(gaps):.0f} ms "

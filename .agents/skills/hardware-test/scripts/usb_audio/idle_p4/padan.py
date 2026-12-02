@@ -1,5 +1,5 @@
 """padan.py CAP: per phase, the silence padding writes (PADW) before the drain/finish call, between that call and the
-second write (mid-stream, with bytes) and after it."""
+second write (mid-stream, with bytes) and after it. Writes the driver refused (rc != 0) are not counted."""
 
 from collections import defaultdict
 import pathlib
@@ -38,7 +38,7 @@ with pathlib.Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as f:
             ev.append(("end", float(m[1])))
         elif m := re.search(r"BEEP2 begin t=([\d.]+)", line):
             ev.append(("b2", float(m[1])))
-        elif m := re.search(r"PADW (\d+) B .* t=([\d.]+)", line):
+        elif m := re.search(r"PADW (\d+) B rc=0 .* t=([\d.]+)", line):
             ev.append(("pad", float(m[2]), int(m[1])))
 flush(cur, ev)
 for k, v in res.items():

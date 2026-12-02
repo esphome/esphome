@@ -1,18 +1,20 @@
 """an.py CAP...: per-phase summary of a capture.
 
 Per phase: USB speaker state path (S stopped, T starting, R running, I idle, X stopping), UAC ops, the other speakers'
-paths, frames written by the beep writer vs played by the USB speaker, the end state and its time after the last played
-audio, the time from the drain/finish call to that end, the state at the second write, and warning/error lines.
+paths, frames written by the beep writer vs played by the USB speaker (from the PHASE markers' played counts), the end
+state and its time after the last played audio, the time from the last drain/finish/stop call (beep or usbcall) to that
+end, the state at the second write, and warning/error lines.
 """
 
 import pathlib
 import re
 import sys
 
-R_PH = re.compile(r"PHASE (\S+) t=([\d.]+)")
+R_PH = re.compile(r"PHASE (\S+) t=([\d.]+) played=(\d+)")
 R_ST = re.compile(r"ST (\S+) (\S+)->(\S+) t=([\d.]+) played=(\d+) last_play=([\d.]+)")
 R_UAC = re.compile(r"UAC (\w+) rc=(-?\d+) t=([\d.]+)")
-R_BEEP = re.compile(r"(BEEP2?) (begin|written|end) ?(.*?) t=([\d.]+)")
+R_BEEP = re.compile(r"(BEEP2?) (begin|written|end) ?(.*?) t=([\d.]+)(?: state=(\w+))?")
+R_CALL = re.compile(r"CALL (finish|stop) t=([\d.]+)")
 R_HEAP = re.compile(r"HEAP int free (\d+) min (\d+) largest (\d+) psram free (\d+)")
 R_WARN = re.compile(r"\]\[[WE]\]\[|took a long time")
 LETTER = {"STOPPED": "S", "STARTING": "T", "RUNNING": "R", "IDLE": "I", "STOPPING": "X"}
@@ -23,7 +25,16 @@ def parse(path: str) -> tuple[list[dict], list[tuple]]:
     with pathlib.Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             if m := R_PH.search(line):
-                cur = {"name": m[1], "st": [], "uac": [], "beep": [], "warn": []}
+                if cur:
+                    cur["played_end"] = int(m[3])
+                cur = {
+                    "name": m[1],
+                    "played0": int(m[3]),
+                    "st": [],
+                    "uac": [],
+                    "beep": [],
+                    "warn": [],
+                }
                 phases.append(cur)
                 continue
             if m := R_HEAP.search(line):
@@ -37,8 +48,10 @@ def parse(path: str) -> tuple[list[dict], list[tuple]]:
             elif m := R_UAC.search(line):
                 cur["uac"].append(m[1])
             elif m := R_BEEP.search(line):
-                cur["beep"].append((m[1], m[2], m[3], float(m[4])))
-            if R_WARN.search(line) and "[ua" not in line:
+                cur["beep"].append((m[1], m[2], m[3], float(m[4]), m[5]))
+            elif m := R_CALL.search(line):
+                cur["beep"].append(("CALL", "end", m[1], float(m[2]), None))
+            if R_WARN.search(line):
                 cur["warn"].append(line.strip()[:160])
     return phases, heap
 
@@ -55,8 +68,8 @@ def summ(p: dict) -> dict:
             others[s[0]] = others.get(s[0], "") + LETTER.get(s[2], "?")
     if others:
         out["chain"] = "/".join(f"{k}:{v}" for k, v in others.items())
-    if usb:
-        out["played"] = usb[-1][4] - p["st"][0][4]
+    if "played_end" in p:
+        out["played"] = p["played_end"] - p["played0"]
     written = 0
     for b in p["beep"]:
         if b[1] == "written" and (m := re.search(r"frames=(\d+)", b[2])):
@@ -67,10 +80,10 @@ def summ(p: dict) -> dict:
         out["end"] = ends[-1][2]
         out["end_after_play_ms"] = round(ends[-1][3] - ends[-1][5], 1)
     calls = [b for b in p["beep"] if b[1] == "end" and b[2] != "none"]
-    if calls and ends:
+    if ends and (calls := [c for c in calls if c[3] <= ends[-1][3]]):
         out["call_to_end_ms"] = round(ends[-1][3] - calls[-1][3], 1)
     if b2 := [b for b in p["beep"] if b[0] == "BEEP2" and b[1] == "begin"]:
-        out["beep2_state"] = b2[0][2]
+        out["beep2_state"] = b2[0][4]
     out["warn"] = len(p["warn"])
     return out
 
