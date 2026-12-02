@@ -75,7 +75,8 @@ the UART0 bridge (2 Mbaud), unlike the S3 in host mode. `base.yaml` (P4, IP101 E
 (`UAC suspend t=`), silence written by anything but the bench writers (`PADW`, the speaker's tail or finish padding),
 a 1 ms state monitor per speaker (`ST`, and `PO` for `is_played_out()` when the build has it), the frames the USB
 speaker reports as played, and `PGAP` (silence between played batches, from each report's finish time minus its
-frames).
+frames). A report's finish time includes the tail or finish padding in its transfer, so the last batch of a stream
+shows a `PGAP` and a `last_play` up to one transfer (3 ms by default) late; ignore gaps under one transfer there.
 
 - `rcommon.yaml`: speaker_source -> resampler (16 to 24 bit) -> USB speaker, so `drain()` reaches the USB speaker.
   `mcommon.yaml`: the speaker_idle chain (resampler -> router -> mixer inputs -> mixer -> USB speaker). API actions:
