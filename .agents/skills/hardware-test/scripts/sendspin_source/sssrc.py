@@ -224,8 +224,12 @@ async def main() -> None:
         )
         got = 100 * pcm_bytes // fb / (a.seconds * fmt.sample_rate)
         print(f"FRAMES cycle={cyc} got={got:.1f}% of {a.seconds:g} s", flush=True)
-        if got < 80:
-            print(f"WARN cycle={cyc} short recording: stream stalled", flush=True)
+        tail = t_end - st["last"] if st["last"] else a.seconds
+        if got < 80 or tail > 2:
+            print(
+                f"WARN cycle={cyc} stream stalled (last chunk {tail:.1f} s before the end)",
+                flush=True,
+            )
             failed += 1
         await asyncio.sleep(a.gap)
     await server.close()
