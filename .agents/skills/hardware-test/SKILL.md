@@ -254,6 +254,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   config)
 - `i2c_sim/sht3x/` (two fake SHT3x with reset busy window, heater, disconnect and fault timeline plus a seeded soak)
 - `i2c_sim/sy6970/` (fake SY6970 and BQ25896 register files with a scripted status and ADC timeline)
+- `i2c_sim/touch_hubs/` (fake MPR121, CAP1188, SX1509 and TTP229-LSF register files with RDM6300 frames on a
+  virtual_uart and a checked step timeline, older D1 mini file with fake ttp229_bsf pins, generator and runner)
 - `i2c_slave/` (D1 mini slave and BK7238 master configs)
 - `i2c_wire_ab/` (I2C wire token streams from host stubs, GPIO sniffers and an in-firmware target, `mux/` simulated
   TCA9548A host harness, device sweep, target and comparers)
