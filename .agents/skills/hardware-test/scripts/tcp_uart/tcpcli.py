@@ -195,16 +195,16 @@ def cmd_load(a: argparse.Namespace) -> None:
     for c in clis:
         c.close()
     out = summary(clis, f"load n={a.n} dur={a.dur} flags={a.flags}")
-    if not out["total"]["sent"]:
-        sys.exit("no requests sent")
-    # with turns, cross-talk is a fault even without hold (--cross-ok for turns: false builds)
+    if not out["total"]["sent"] or not out["total"]["ok"]:
+        sys.exit("no requests sent or none answered")
+    # with turns, cross-talk is a fault even without hold; --cross-ok (turns: false) also skips the hold checks
     if out["total"]["cross"] and not a.cross_ok:
         sys.exit(f"cross-talk: {out['total']['cross']} replies reached another client")
     # with hold, a late reply is a duplicate or follows a lost one
-    bad = {k: out["total"][k] for k in ("cross", "lost", "dup", "bad", "late")}
-    if not any(f & 0x10 for f in flags) and any(bad.values()):
-        sys.exit(f"cross-talk or lost, duplicated or bad replies with hold: {bad}")
-    if held_lost:
+    bad = {k: out["total"][k] for k in ("lost", "dup", "bad", "late")}
+    if not a.cross_ok and not any(f & 0x10 for f in flags) and any(bad.values()):
+        sys.exit(f"lost, duplicated or bad replies with hold: {bad}")
+    if held_lost and not a.cross_ok:
         sys.exit(f"held requests lost replies on clients {sorted(set(held_lost))}")
     if failed:
         sys.exit(f"clients stopped early: {sorted(failed)}")
@@ -352,7 +352,8 @@ def cmd_stopread(a: argparse.Namespace) -> None:
     c.close()
     if up:
         sys.exit(
-            "the first connection is still open: STOPREAD did not reboot the device"
+            "no FIN or RST on the first connection: STOPREAD did not reboot the device, or it crashed "
+            "before closing; check the serial log"
         )
     # the device must come back; the serial log tells a clean reboot from Exception 9/28/3
     for _ in range(30):

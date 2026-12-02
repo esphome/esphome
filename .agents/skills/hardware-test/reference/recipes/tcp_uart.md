@@ -27,7 +27,7 @@ simulated request/reply device behind the server and checks that every reply rea
 - `tcpcli.py HOST [--port P] CMD`:
   - `load --n 4 --dur 300 --flags 1,2,3,5,6 --reply-timeout 10 --reset`: JSON with per client sent, ok, lost, `cross`
     (a reply carrying another client's id), late and dup counts and latency percentiles. `cross` fails the run
-    whatever the flags; pass `--cross-ok` on `turns: false` builds.
+    whatever the flags; pass `--cross-ok` on `turns: false` builds, which also skips the hold checks.
   - `pool2`: a holder plus three waiting clients, then a fifth connects; the full pool must close one waiting
     client, never the holder.
   - `allow`, `timeout`, `stopread` (reboot with unread bytes), `churn --count 300` (connects closed half with RST),
