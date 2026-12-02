@@ -110,9 +110,9 @@ class DMXComponent : public Component {
   void set_rts_pin(int pin) { this->rts_pin_ = pin; }
   void set_uart_num(uint8_t uart_num) {
     this->uart_num_ = uart_num;
-  #ifdef USE_ESP32
+#ifdef USE_ESP32
     uart::reserve_uart_num(uart_num);
-  #endif
+#endif
   }
   void set_mode(DMXMode mode) { this->mode_ = mode; }
   void set_tx_interval(uint32_t ms) { this->tx_interval_ms_ = ms; }

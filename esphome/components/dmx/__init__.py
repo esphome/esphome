@@ -1,4 +1,3 @@
-
 import logging
 
 from esphome import pins

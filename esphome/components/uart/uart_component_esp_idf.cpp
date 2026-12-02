@@ -162,8 +162,7 @@ void IDFUARTComponent::setup() {
   }
 #endif  // USE_LOGGER_USB_SERIAL_JTAG
 
-  const bool logger_uart_in_use =
-      logger_uses_hardware_uart && logger::global_logger->get_baud_rate() > 0;
+  const bool logger_uart_in_use = logger_uses_hardware_uart && logger::global_logger->get_baud_rate() > 0;
   const uint8_t logger_uart_num = logger::global_logger->get_uart_num();
 #endif  // USE_LOGGER
 
@@ -206,7 +205,6 @@ void IDFUARTComponent::setup() {
 
   this->load_settings(false);
 }
-
 
 void IDFUARTComponent::load_settings(bool dump_config) {
   esp_err_t err;
