@@ -169,6 +169,7 @@ rp2_web_ble/*.pcap
 rp2_web_ble/*.txt
 scd30/*.log
 scd30/run-*.txt
+sched_cb/*.txt
 secrets.yaml
 sendspin_source/*-boot.txt
 sendspin_source/*-dev.txt

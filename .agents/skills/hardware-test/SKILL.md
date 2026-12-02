@@ -351,6 +351,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `rtsp_server/` (protocol client, raw rate reader, measurement set, API image grab)
 - `rtttl_edge_tap/` (note onset and release tap)
 - `scd30/` (SCD30 package, clock stretch timer, SDA unstick, runner and counts)
+- `sched_cb/` (scheduler callback test component: inline and boxed capture cases, cycle bench, soak with a worker
+  task, destructor-reschedules cases, per-platform configs and a summary)
 - `sensor_filters/` (every filter shape with a fixed input sequence, per-board packages and runner)
 - `sendspin_source/` (Sendspin source server with codec choice and client approval, bit-exact S3 loopback tone generator,
   frame checker, stats summary, runner and flasher)
