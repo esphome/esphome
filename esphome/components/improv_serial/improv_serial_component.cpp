@@ -4,6 +4,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include "esphome/core/version.h"
 
 #include "esphome/components/logger/logger.h"
@@ -13,6 +14,7 @@
 #endif
 
 #include <array>
+#include <cstring>
 
 namespace esphome::improv_serial {
 
@@ -56,8 +58,8 @@ void ImprovSerialComponent::setup() {
 
 void ImprovSerialComponent::loop() {
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->last_read_byte_ && (now - this->last_read_byte_ > IMPROV_SERIAL_TIMEOUT)) {
-    this->last_read_byte_ = 0;
+  // The timeout only covers a frame still arriving
+  if (this->rx_len_ != 0 && now - this->last_read_byte_ > IMPROV_SERIAL_TIMEOUT) {
     this->reset_rx_buffer_();
     ESP_LOGV(TAG, "Timeout");
   }
@@ -67,7 +69,6 @@ void ImprovSerialComponent::loop() {
     if (this->parse_improv_serial_byte_(byte)) {
       this->last_read_byte_ = now;
     } else {
-      this->last_read_byte_ = 0;
       this->reset_rx_buffer_();
     }
   }
@@ -203,20 +204,21 @@ bool ImprovSerialComponent::parse_improv_serial_byte_(uint8_t byte) {
       ESP_LOGW(TAG, "No memory for a frame");
       return false;
     }
-  } else if (at > FRAME_HEADER_SIZE && at > FRAME_HEADER_SIZE + this->rx_buffer_[FRAME_HEADER_SIZE - 1]) {
-    // Past the checksum, where the parser rejects the byte without reading it
-    return false;
   }
   this->rx_buffer_[at] = byte;
   this->rx_len_ = at + 1;
 
-  return improv::parse_improv_serial_byte(
+  const bool ok = improv::parse_improv_serial_byte(
       at, byte, this->rx_buffer_.get(),
       [this](improv::ImprovCommand command) -> bool { return this->parse_improv_payload_(command); },
       [this](improv::Error error) -> void {
         ESP_LOGW(TAG, "Error decoding payload");
         this->send_state_byte_(improv::TYPE_ERROR_STATE, error);
       });
+  // Frame complete, valid or not: free it so the next 'I' starts a new one without waiting for the timeout
+  if (at >= FRAME_HEADER_SIZE && at == FRAME_HEADER_SIZE + this->rx_buffer_[FRAME_HEADER_SIZE - 1])
+    this->reset_rx_buffer_();
+  return ok;
 }
 
 bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command) {
@@ -304,7 +306,10 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
         const auto &ssid = scan.get_ssid();
         builder.add_string(ssid.c_str(), ssid.size());
         builder.add_string(rssi_buf, rssi_end - rssi_buf);
-        builder.add_string(YESNO(with_auth));
+        // YESNO points to flash on ESP8266
+        char auth[4];
+        ESPHOME_strncpy_P(auth, YESNO(with_auth), sizeof(auth));
+        builder.add_string(auth, strlen(auth));
         this->send_response_(builder.finish(false));
       }
 #endif  // USE_WIFI
