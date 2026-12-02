@@ -3,6 +3,7 @@
 aborted pcb is freed twice, so the next concurrent pcbs can share memory. Prints per-round result counts."""
 
 from concurrent.futures import ThreadPoolExecutor
+import re
 import socket
 import sys
 import time
@@ -40,6 +41,10 @@ def get(path: str, hold: float) -> str:
         return "noanswer"
     if not got.startswith(b"HTTP/1.1 200"):
         return "bad"
+    head, sep, body = got.partition(b"\r\n\r\n")
+    clen = re.search(rb"(?im)^content-length:\s*(\d+)", head)
+    if path == "/" and (not sep or (clen and len(body) != int(clen[1]))):
+        return "truncated"
     # / is sent with Connection: close and must end with a FIN; /events must stay open for the hold
     if eof != (path == "/"):
         return "stalled" if path == "/" else "closed"
