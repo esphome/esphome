@@ -2,13 +2,15 @@
 Steps: q=N (quality), fs=N (frame size index), br=N, ct=N, hog=MB (PSRAM hog), pwr=on|off (camera rail), wait=S,
 stream=S (stream for S seconds, collect frames), single (single image request), dump, pins, readdr, save=NAME (save
 next frame), fscycle=N:IDX,IDX,... (N rounds while streaming), fssingle=N:IDX,... (each change during a pending
-single image request)."""
+single image request). A number step fails when its camtest log line is missing or shows the value did not
+take."""
 
 import asyncio
 import contextlib
 import hashlib
 import json
 import pathlib
+import re
 import struct
 import sys
 import time
@@ -66,8 +68,13 @@ async def main():
     swkey = next(e.key for e in ents if isinstance(e, SwitchInfo))
     print("entities", sorted(keys), flush=True)
 
+    camlog = []
+
     def on_log(m):
-        append(logf, f"{time.strftime('%H:%M:%S')} {log_text(m)}\n")
+        txt = log_text(m)
+        append(logf, f"{time.strftime('%H:%M:%S')} {txt}\n")
+        if "camtest" in txt:
+            camlog.append(txt)
 
     cli.subscribe_logs(on_log, log_level=5)
     cli.subscribe_states(on_state)
@@ -75,6 +82,28 @@ async def main():
 
     def num(name, v):
         cli.number_command(keys[name], float(v))
+
+    async def num_checked(name, v):
+        # the set_action logs one camtest line; fail when it is missing or shows the value did not take
+        n0 = len(camlog)
+        num(name, v)
+        line = None
+        t = time.monotonic()
+        while line is None and time.monotonic() - t < 3:
+            await asyncio.sleep(0.05)
+            line = next((s for s in camlog[n0:] if NUM_LOG[name] in s), None)
+        ok = line is not None and "returned false" not in line
+        if ok and name == "psram_hog_mb":
+            ok = float(v) == 0 or " held," in line
+        if ok and name in ("brightness", "contrast"):
+            got = re.search(r"now (-?\d+)", line)
+            ok = got is not None and int(got.group(1)) == int(float(v))
+        if not ok:
+            print(
+                f"NUMBER {name}={v} FAILED: {line or 'no camtest log line in 3 s'}",
+                flush=True,
+            )
+        return ok
 
     async def stream_for(sec, label):
         start = len(frames)
@@ -140,6 +169,13 @@ async def main():
         "ct": "contrast",
         "hog": "psram_hog_mb",
     }
+    NUM_LOG = {
+        "quality": "set quality",
+        "frame_size": "set frame size",
+        "brightness": "set brightness",
+        "contrast": "set contrast",
+        "psram_hog_mb": "PSRAM hog",
+    }
     buttons = {
         "pins": ("pins", 3),
         "readdr": ("readdress", 0.5),
@@ -149,7 +185,7 @@ async def main():
     for st in steps:
         k, _, v = st.partition("=")
         if k in numbers:
-            num(numbers[k], v)
+            fails += not await num_checked(numbers[k], v)
             await asyncio.sleep(0.5)
         elif k in buttons:
             cli.button_command(keys[buttons[k][0]])
