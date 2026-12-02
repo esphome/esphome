@@ -4,7 +4,6 @@ await page.goto(`http://127.0.0.1:8790/${B}/?m=manifest-s3.json`, { waitUntil: "
 await bridge({ op: "mark", text: `flowC ${B} start` });
 const t0 = Date.now();
 const T = () => ((Date.now() - t0) / 1000).toFixed(1);
-const ev = [];
 await openDialog();
 await waitFor((s) => s.state === "DASHBOARD" && s.items.includes("Install"), 20000);
 await click("Install");
@@ -30,6 +29,7 @@ if (!ended) ev.push([T(), "install TIMEOUT after 300 s"]);
 let s = await snap();
 ev.push([T(), "after install", s.state, `msg=${s.messages.join("|")}`, `buttons=${s.buttons.join("|")}`, `improv=${s.clientState}`, `online=${s.networkState && s.networkState.online}`]);
 await shot(`788-${B}-C-complete`);
+if (!ended || s.state === "ERROR" || s.messages.some((m) => /failed/i.test(m))) return ev;
 await click("Next");
 const tn = Date.now();
 let lastK = "";

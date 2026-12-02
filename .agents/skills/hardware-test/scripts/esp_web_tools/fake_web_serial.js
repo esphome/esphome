@@ -48,7 +48,7 @@
       ws.onclose = () => {
         this._ws = null;
         for (const w of this._acks.splice(0)) w.rej(new DOMException("bridge disconnected", "NetworkError"));
-        this._teardown();
+        this._teardown(new DOMException("bridge disconnected", "NetworkError"));
         this.dispatchEvent(new Event("disconnect"));
       };
       this._ws = ws;
@@ -102,11 +102,12 @@
       await this._cmd({ op: "open", baud: opts.baudRate });
       this._open = true;
     }
-    _teardown() {
+    _teardown(err) {
       this._open = false;
       if (this._ctrl) {
         try {
-          this._ctrl.close();
+          if (err) this._ctrl.error(err);
+          else this._ctrl.close();
         } catch (e) {}
       }
       this._ctrl = null;

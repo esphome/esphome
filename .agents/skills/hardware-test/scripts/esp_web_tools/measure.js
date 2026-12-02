@@ -2,7 +2,7 @@ const m = await page.evaluate(() => {
   const d = document.querySelector("ewt-install-dialog"); const sr = d.shadowRoot;
   const rows = [...sr.querySelectorAll("ew-list-item")].map((it) => {
     const r = it.getBoundingClientRect();
-    const head = it.querySelector('[slot=headline]');
+    const head = it.querySelector('[slot=headline]') || it;
     const icon = it.querySelector('[slot=start]') || it.querySelector('svg');
     const hr = head.getBoundingClientRect();
     // Rendered text box: range over the text nodes, ignoring the empty first line.

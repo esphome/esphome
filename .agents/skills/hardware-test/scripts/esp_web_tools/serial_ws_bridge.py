@@ -28,10 +28,13 @@ ANSI = re.compile(rb"\x1b\[[0-9;]*m")
 IMPROV_TYPES = {1: "STATE", 2: "ERROR", 3: "RPC", 4: "RPC_RESULT"}
 
 
-def improv_frames(buf: bytes) -> list[str]:
+def improv_frames(buf: bytes) -> tuple[list[str], bytes]:
+    """Return the complete frames and the bytes to carry into the next read."""
     out = []
     i = buf.find(b"IMPROV")
-    while i >= 0 and i + 9 <= len(buf):
+    while i >= 0:
+        if i + 9 > len(buf) or i + 9 + buf[i + 8] > len(buf):
+            return out, buf[i:]
         typ, ln = buf[i + 7], buf[i + 8]
         data = buf[i + 9 : i + 9 + ln]
         desc = IMPROV_TYPES.get(typ, str(typ))
@@ -41,7 +44,7 @@ def improv_frames(buf: bytes) -> list[str]:
             desc += f" cmd={data[0]} len={ln}"
         out.append(desc)
         i = buf.find(b"IMPROV", i + 9)
-    return out
+    return out, buf[-5:]
 
 
 class Bridge:
@@ -56,6 +59,7 @@ class Bridge:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.t0 = time.monotonic()
         self.tail = b""
+        self.itail = b""
         self.watch = None
 
     def p(self, msg: str) -> None:
@@ -95,7 +99,8 @@ class Bridge:
             if self.raw:
                 self.raw.write(data)
                 self.raw.flush()
-            for f in improv_frames(data):
+            frames, self.itail = improv_frames(self.itail + data)
+            for f in frames:
                 self.p(f"dev> {f}")
             self.tail = (self.tail + data)[-4096:]
             while b"\n" in self.tail:
@@ -114,12 +119,14 @@ class Bridge:
             self.p(f"dropped {len(data)} device bytes: {e!r}")
 
     async def handler(self, ws) -> None:
+        if self.ws is not None:
+            self.p("ws connected, replacing an open connection")
         self.ws = ws
         self.p("ws connected")
         try:
             async for msg in ws:
                 if isinstance(msg, bytes):
-                    for f in improv_frames(msg):
+                    for f in improv_frames(msg)[0]:
                         self.p(f"host> {f}")
                     try:
                         self.ser.write(msg)

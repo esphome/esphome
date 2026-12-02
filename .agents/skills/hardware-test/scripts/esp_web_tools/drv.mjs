@@ -5,7 +5,7 @@
 //   curl -s --data-binary 'return await snap()' 127.0.0.1:8799/eval
 // Requests with an Origin header (any browser page) or a non-local Host are refused.
 // The posted text is the body of an async function(page, h) where h has the
-// helpers below; snap(), click(text), etc. are also in scope.
+// helpers below; snap(), click(text), etc. are also in scope. A flow pushes to ev, which an error reply includes.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -150,13 +150,14 @@ http
         }
         const fn = new Function(
           "h",
-          `const {page, snap, click, openDialog, waitFor, shot, bridge, sleep} = h; return (async () => { ${body} })();`,
+          `const {page, snap, click, openDialog, waitFor, shot, bridge, sleep, ev} = h; return (async () => { ${body} })();`,
         );
+        h.ev = [];
         const r = await fn(h);
         res.end(JSON.stringify(r, null, 1) + "\n");
       } catch (e) {
         res.statusCode = 500;
-        res.end(`ERR ${e.stack || e}\n`);
+        res.end(`ERR ${e.stack || e}\nev so far: ${JSON.stringify(h.ev)}\n`);
       }
     });
   })

@@ -6,7 +6,6 @@ await bridge({ op: "mark", text: `flow787 ${B} start` });
 await bridge({ op: "reset" });
 const t0 = Date.now();
 const T = () => ((Date.now() - t0) / 1000).toFixed(1);
-const ev = [];
 await sleep(6000);
 await openDialog();
 const toForm = async (label) => {

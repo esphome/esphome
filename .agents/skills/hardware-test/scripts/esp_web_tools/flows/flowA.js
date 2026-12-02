@@ -5,7 +5,6 @@ await bridge({ op: "mark", text: `flowA ${B} start` });
 await bridge({ op: "reset" });
 const t0 = Date.now();
 const T = () => ((Date.now() - t0) / 1000).toFixed(1);
-const ev = [];
 await sleep(5000);
 await openDialog();
 let w = await waitFor((s) => s.state === "DASHBOARD" && s.items.includes("Connect to Wi-Fi"), 20000);
