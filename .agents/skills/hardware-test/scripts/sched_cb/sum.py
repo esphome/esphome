@@ -92,13 +92,15 @@ def summary(path: str) -> str:
     # RX button runs log only "RX case=" verdicts; an rx: N run logs RXSTART, RXSUM every 5 cycles and RXDONE
     rxsum = [line for line in lines if "RXSUM" in line]
     rxcases = sum("RX case=" in line and " ok=" in line for line in lines)
-    if rxsum or rxcases or first(lines, "RXSTART"):
+    # RXSUM marks an rx: N run too, when the late RXSTART line was not captured
+    rxrun = bool(rxsum or first(lines, "RXSTART"))
+    if rxrun or rxcases:
         rxfail = sum(bool(re.search(r"RX case=\S+ .*ok=0", line)) for line in lines)
         out += f" | {rxsum[-1].partition('RXSUM')[2].strip() if rxsum else 'NO RXSUM'} rxverdicts={rxcases} ok0lines={rxfail}"
-        if first(lines, "RXSTART") and not first(lines, "RXDONE"):
+        if rxrun and not first(lines, "RXDONE"):
             out += " NO RXDONE"
     # a button case that hangs the loop before its verdict leaves only its start line
-    if not first(lines, "RXSTART"):
+    if not rxrun:
         starts = sum("RX start case=" in line for line in lines)
         if starts > rxcases:
             out += f" | NO VERDICT {starts - rxcases}"
