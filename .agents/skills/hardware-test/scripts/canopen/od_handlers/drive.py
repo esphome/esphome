@@ -8,6 +8,7 @@ happened or A never logged `PHASE done`; the results are the CHK and PHASE lines
 """
 
 import argparse
+import contextlib
 import pathlib
 import sys
 import threading
@@ -101,12 +102,15 @@ def main() -> None:
             stop.set()
             for t in threads:
                 t.join()
+            # one port that fails to release must not leave the others held or open
             for p in (sb, off):
                 if p is not None:
-                    p.rts = False
+                    with contextlib.suppress(OSError):
+                        p.rts = False
             for p in (sa, sb, off):
                 if p is not None:
-                    p.close()
+                    with contextlib.suppress(OSError):
+                        p.close()
         event(
             f"done, B held {n_held} times, PHASE done {'seen' if done else 'missing'}"
         )
