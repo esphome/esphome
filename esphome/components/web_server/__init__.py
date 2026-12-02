@@ -54,7 +54,14 @@ from esphome.const import (  # noqa: F401
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
-from esphome.core import CORE, ID, CoroPriority, EsphomeError, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    EsphomeError,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.core.entity_helpers import WEBSERVER_SORTING_SCHEMA  # noqa: F401
 from esphome.cpp_generator import MockObj, UnaryOpExpression
 import esphome.final_validate as fv
@@ -110,10 +117,7 @@ class WebServerData:
     emitted: bool = False
 
 
-def _get_data() -> WebServerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = WebServerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, WebServerData)
 
 
 # (css_url, js_url) filled in for each version when the config leaves them out.
