@@ -161,11 +161,26 @@ def mode_sum(f: str) -> None:
         )
 
 
+BKEYS = (
+    "rises",
+    "missed",
+    "dbl",
+    "past",
+    "min",
+    "max",
+    "mean",
+    "exp",
+    "period",
+    "lock",
+    "misses",
+)
+
+
 def mode_win(f: str) -> None:
     t = text(f)
     header(f, t)
     pll = win = b = None
-    rows = lost = 0
+    rows = lost = blost = 0
     for ln in t.splitlines():
         if "PLL " in ln:
             pll = dict(KV.findall(ln.split("PLL ", 1)[1]))
@@ -190,14 +205,22 @@ def mode_win(f: str) -> None:
                 f"{p.get('lock', '?')} misses {p.get('misses', '?')}"
             )
             if b:
+                b = (
+                    dict.fromkeys(BKEYS, "?") | b
+                )  # a truncated BWIN line shows its missing fields as ?
                 print(
                     f"    B: rises {b['rises']} missed {b['missed']} dbl {b['dbl']} past {b['past']} err "
                     f"{b['min']}..{b['max']} mean {b['mean']} exp {b['exp']} period {b['period']} lock {b['lock']} "
                     f"misses {b['misses']}"
                 )
+            elif ph.startswith("dual"):
+                blost += 1
+                print("    B: line lost")
             pll = win = b = None
     if lost := lost + (win is not None):
         print(f"  WIN lines whose ERR line was lost: {lost}")
+    if blost:
+        print(f"  dual windows whose BWIN line was lost: {blost}")
     if not rows:
         empty.append(f)
 
