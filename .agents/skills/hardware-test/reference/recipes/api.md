@@ -115,8 +115,8 @@ real client unresponsive without firewall rules, and set `DEBUG=1` to see the li
 from a venv with a client PR installed. To make a device vanish without unplugging it, stop its capture and run
 `python -m esptool --port P --after no-reset chip-id`: it stays in the ROM bootloader until reset.
 
-- Measured on a D1 mini and an ESP32: default ping after 60.0 to 60.2 s and drop after 150.0 to 150.3 s; 10 s gave
-  10.0 to 10.3 / 25.0 to 25.4 s; 5 min gave 300.0 to 300.6 / 600.1 to 601.2 s. The handshake timeout was 60.0 to
+- Measured on a D1 mini and an ESP32: default ping after 60.0 to 60.2 s and drop after 150.0 to 150.3 s; 10 s (before the
+  60 s minimum, now a build error) gave 10.0 to 10.3 / 25.0 to 25.4 s; 5 min gave 300.0 to 300.6 / 600.1 to 601.2 s. The handshake timeout was 60.0 to
   60.8 s for plaintext and Noise stalls.
 - Default builds were symbol-identical to dev; the api_connection object differed only in `__LINE__` constants.
 

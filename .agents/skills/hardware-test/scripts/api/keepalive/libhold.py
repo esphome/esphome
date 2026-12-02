@@ -41,10 +41,9 @@ async def main() -> None:
     print(f"{stamp()} connected to {info.name}", flush=True)
     c.subscribe_states(lambda s: None)
     await asyncio.sleep(secs)
-    print(
-        f"RESULT libhold host={info.name} held={secs}s unexpected_stops={[s for s in stops if not s[1]]}",
-        flush=True,
-    )
+    # every stop before our own disconnect; held is up to the first one
+    held = stops[0][0] if stops else secs
+    print(f"RESULT libhold host={info.name} held={held}s stops={stops}", flush=True)
     await c.disconnect()
 
 

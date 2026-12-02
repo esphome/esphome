@@ -14,5 +14,5 @@ RC=0
 for i in "${!PIDS[@]}"; do
   wait "${PIDS[$i]}" || { echo "FAILED ${TAGS[$i]}:"; tail -5 "$O-${TAGS[$i]}.txt"; RC=1; }
 done
-cat "$O"-*.txt | grep -a -E "RESULT|HelloResponse|CLOSED"
+for t in "${TAGS[@]}"; do grep -a -E "RESULT|HelloResponse|CLOSED" "$O-$t.txt"; done
 exit $RC

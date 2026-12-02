@@ -15,6 +15,8 @@ import time
 
 HOST, MODE, SECS = sys.argv[1], sys.argv[2], float(sys.argv[3])
 TAG = sys.argv[4] if len(sys.argv) > 4 else MODE
+if MODE not in ("idle", "mute", "silent", "noisestall"):
+    sys.exit(__doc__)
 
 
 def varint(v: int) -> bytes:
@@ -91,8 +93,9 @@ def main() -> None:
     buf = b""
     pings = []
     closed_at = None
+    bad = False
     end = pr.t0 + SECS
-    while time.monotonic() < end:
+    while closed_at is None and not bad and time.monotonic() < end:
         r, _, _ = select.select([pr.sock], [], [], 0.5)
         if not r:
             continue
@@ -113,7 +116,7 @@ def main() -> None:
         while len(buf) >= 3:
             if buf[0] != 0:
                 pr.log(f"unexpected indicator {buf[0]}")
-                buf = b""
+                bad = True
                 break
             try:
                 ln, p = dvarint(buf, 1)
@@ -132,19 +135,29 @@ def main() -> None:
                 pings.append(time.monotonic())
                 pr.log(f"PingRequest #{len(pings)}")
                 if MODE == "idle":
-                    pr.send(frame(8))
+                    try:
+                        pr.send(frame(8))
+                    except OSError as e:
+                        closed_at = time.monotonic()
+                        pr.log(
+                            f"CLOSED by device ({e.__class__.__name__} on ping reply)"
+                        )
+                        break
             elif mt == 5:
                 pr.log("DisconnectRequest")
             else:
                 pr.log(f"msg type {mt} len {ln}")
-    if closed_at is None:
+    if closed_at is None and not bad:
         pr.log("still open at deadline")
     deltas = [round(b - a, 1) for a, b in zip([pr.t0, *pings], pings, strict=False)]
     closed = f"{closed_at - pr.t0:.1f}" if closed_at else "no"
     print(
-        f"RESULT tag={TAG} mode={MODE} pings={len(pings)} ping_gaps={deltas} closed={closed}",
+        f"RESULT tag={TAG} mode={MODE} pings={len(pings)} ping_gaps={deltas} closed={closed}"
+        + (" FRAMING_ERROR" if bad else ""),
         flush=True,
     )
+    if bad:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
