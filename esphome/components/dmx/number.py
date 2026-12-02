@@ -1,7 +1,10 @@
+from dataclasses import replace
+
 import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
 from esphome.const import CONF_CHANNEL, CONF_CHANNELS, ICON_BRIGHTNESS_5, UNIT_EMPTY
+from esphome.core.entity_helpers import SubEntities
 import esphome.final_validate as fv
 
 from . import (
@@ -15,6 +18,11 @@ from . import (
 )
 
 DEPENDENCIES = ["dmx"]
+
+DMX_APPLY_ENTITY = replace(
+    number.APPLY_ENTITY,
+    publish="entity->publish_state(roundf(value));",
+)
 
 CHANNEL_SCHEMA = number.number_schema(
     number.ApplyNumber,
@@ -67,7 +75,12 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 async def to_code(config):
     parent = await cg.get_variable(config[CONF_DMX_ID])
-    numbers = number.sub_numbers(config, parent=parent)
+    numbers = SubEntities(
+        number.new_number,
+        config,
+        parent,
+        DMX_APPLY_ENTITY,
+    )
 
     for channel_config in config[CONF_CHANNELS]:
         channel = channel_config[CONF_CHANNEL]
@@ -75,7 +88,7 @@ async def to_code(config):
         await numbers.create(
             channel_config,
             None,
-            apply=f"set_slot({channel}, value)",
+            apply=f"set_slot({channel}, roundf(value))",
             publish="after",
             min_value=0,
             max_value=255,
