@@ -40,12 +40,17 @@ a violation.
   `CASEDONE` line with the counters. A step gives up after 130 s, past the driver's 120 s busy timeout;
   `fails` counts a step that gave up, one the driver abandoned at 120 s, and one (other than the unchanged frame)
   that sent no commands, as after a failed display setup.
-- Expected with #23693: cases 1 and 2 both end with `fails 0 viol 0` and `PICKED version` 1 and 2. Stuck high reads
-  as v2 and stuck low as v1, so cases 3 and 4 should not reach the busy timeout either. On an older tree the model
-  only speaks v1 (set `version_expr: "-1"`), and case 2 fails with busy timeouts.
+- Expected with #23693: case 1 ends with `fails 0 viol 2` and `PICKED version 1`, case 2 with `fails 0 viol 0` and
+  `PICKED version 2`. The two v1 violations are the SSD1677 software reset (0x12) the driver sends right after
+  releasing reset, inside the model's assumed 1 ms of busy; dev counts the same two, so compare against dev, not 0.
+  Cases 3 to 7 count no violations (only modes 1, 2 and 6 do). Stuck high (3) and floating with pull-up (7) read as
+  v2, whose inverted busy then reads idle, so no waits; stuck low (4) and floating (5) read as v1; all four end
+  `fails 0`. Case 6 is still busy at the 20 ms detection read, is taken for v2 and fails with 120 s busy timeouts.
+  On an older tree the model only speaks v1 (set `version_expr: "-1"`), and case 2 fails with busy timeouts.
 - `txcmp.py RUN_A CASE_A RUN_B CASE_B` compares one case's command groups between two captures, for example the
   detecting model against the separate v1 or v2 model on a tree from before #23693. It exits with an error when a
-  case never reached `CASEDONE` or its `TX` sequence numbers have a gap (lost log lines).
+  case never reached `CASEDONE` or its `TX` sequence numbers do not run from 0 to the `tx` count in `CASEDONE`
+  (lost log lines).
 - `lvadd.yaml` adds LVGL with `update_when_display_idle: true` and counts draws that start while the display is
   updating or the simulated chip is busy (must stay 0).
 - `epaper_spi`'s `clear()` fills white (`COLOR_ON`), so the test lambda draws with `COLOR_OFF`; otherwise every

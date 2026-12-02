@@ -2,14 +2,13 @@
 in each of two captures."""
 
 import difflib
-import itertools
 import pathlib
 import re
 import sys
 
 
 def case_tx(path: str, case: int) -> list[str]:
-    out, cur, done, seqs = [], None, False, []
+    out, cur, total, seqs = [], None, None, []
     with pathlib.Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             if m := re.search(r"CASE (\d+) mode", line):
@@ -25,12 +24,19 @@ def case_tx(path: str, case: int) -> list[str]:
             if m := re.search(r"STEP (\d) start", line):
                 out.append(f"--- step {m.group(1)}")
             if "CASEDONE" in line:
-                done = True
+                total = (
+                    int(m.group(1))
+                    if (m := re.search(r" tx (\d+)", line))
+                    else len(seqs)
+                )
                 break
-    if not done or not any(e.startswith("c=") for e in out):
+    if total is None or not any(e.startswith("c=") for e in out):
         sys.exit(f"{path}: case {case} has no TX groups or never reached CASEDONE")
-    if gaps := [b for a, b in itertools.pairwise(seqs) if b != a + 1]:
-        sys.exit(f"{path}: case {case} lost TX lines (sequence jumps to {gaps[:5]})")
+    # the sequence restarts at 0 on every boot, and CASEDONE gives the count, so lost lines anywhere show
+    if seqs != list(range(total)):
+        sys.exit(
+            f"{path}: case {case} lost TX lines ({len(seqs)} of {total}, sequence not 0..{total - 1})"
+        )
     return out
 
 

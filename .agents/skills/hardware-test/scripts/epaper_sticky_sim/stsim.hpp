@@ -396,9 +396,9 @@ inline void poll() {
   if (now < R.t_next)
     return;
   if (R.step >= R.n_steps) {
-    ESP_LOGI(TAG, "CASEDONE mode %u %s steps %d fails %u viol %u resets %u busy_periods %u busy_ms %u bytes %u", M.mode,
-             mode_name(M.mode), R.n_steps, (unsigned) R.fails, (unsigned) M.violations, (unsigned) M.resets,
-             (unsigned) M.busy_periods, (unsigned) (M.busy_total_us / 1000), (unsigned) M.bytes);
+    ESP_LOGI(TAG, "CASEDONE mode %u %s steps %d fails %u viol %u resets %u busy_periods %u busy_ms %u bytes %u tx %u",
+             M.mode, mode_name(M.mode), R.n_steps, (unsigned) R.fails, (unsigned) M.violations, (unsigned) M.resets,
+             (unsigned) M.busy_periods, (unsigned) (M.busy_total_us / 1000), (unsigned) M.bytes, (unsigned) M.seq);
     R.done = true;
     if (strlen(R.modes) > 1) {
       esphome::delay(300);
