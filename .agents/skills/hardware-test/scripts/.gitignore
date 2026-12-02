@@ -48,6 +48,8 @@ current_based_sim/*.out
 current_based_sim/api-*.txt
 display_recorder/*.png
 display_recorder/*.txt
+esp32_camera/*-dev.txt
+esp32_camera/*-res.jsonl
 esp8266_edges/*-cap.txt
 esp8266_edges/*.log
 esp8266_flash_prefs/*-api.txt
@@ -110,6 +112,12 @@ lvgl_snapshot/*.txt
 lzss_link/*.err
 lzss_link/*.log
 lzss_link/lz*.yaml
+mipi_csi/*.err
+mipi_csi/*.log
+mipi_csi/*.txt
+mipi_csi/img-*/
+mipi_csi/ota-*/
+mipi_csi/str-*/
 modem/*.log
 modem/*.txt
 mqtt/dns_boot/*.err
