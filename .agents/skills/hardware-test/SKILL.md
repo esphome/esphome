@@ -168,8 +168,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `api_outgoing/` (wake cycle and Wi-Fi drop timing readers)
 - `app_lists/` (17 type entity package with sub-devices and areas, API listing and command driver, `/events` and
   dump_config normalisers)
-- `atm90e32_sim/` (fake ATM90E32 with per register access counts, three-hub scenario runner with malloc counts, ESP32-S3
-  and ESP8266 wrappers, size configs)
+- `atm90e32_sim/` (fake ATM90E32 with per register access counts, three-hub scenario runner with malloc counts,
+  ESP32-S3 and ESP8266 wrappers, size configs)
 - `att_reorder/` (Read By Type reorder wrapper for the proxy, GATT servers, service reader, table, read and notify
   check, runner)
 - `automation_trace/` (automation marker trace driver and runner)
@@ -351,9 +351,9 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `rtsp_server/` (protocol client, raw rate reader, measurement set, API image grab)
 - `rtttl_edge_tap/` (note onset and release tap)
 - `scd30/` (SCD30 package, clock stretch timer, SDA unstick, runner and counts)
-- `sendspin_source/` (Sendspin source server with codec choice and client approval, bit-exact S3 loopback tone
-  generator, frame checker, stats summary, runner and flasher)
 - `sensor_filters/` (every filter shape with a fixed input sequence, per-board packages and runner)
+- `sendspin_source/` (Sendspin source server with codec choice and client approval, bit-exact S3 loopback tone generator,
+  frame checker, stats summary, runner and flasher)
 - `serial_proxy/` (simulated serial device, raw API client, case suite)
 - `sigma_delta/` (sigma_delta pin density probe, sequence generator, analyzer, runner)
 - `signed_ota/` (C3 config with `verification_keys`, signing and CRC corruption script, OTA sequence runner)
@@ -375,16 +375,16 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `sx127x_sim/` (fake SX1276, SX126x and SX1231, two radios on a simulated air, SPI byte stream recorder and comparer,
   SX1231 SPI record runner and comparer, long packet FIFO level model with a config generator, runner and summary)
 - `tca9548a_real/` (mux scan, Wire transaction trace, soft watchdog runner)
-- `tcp_uart/` (multi-client harness component with a request/reply responder on a UART wire or an in-memory pair, ESP32
-  and ESP8266 wire configs, tagged Python clients for load, pool, allow list, idle timeout, churn and stopread)
+- `tcp_uart/` (multi-client harness component with a request/reply responder on a UART wire or an in-memory pair,
+  ESP32 and ESP8266 wire configs, tagged Python clients for load, pool, allow list, idle timeout, churn and stopread)
 - `tcpbench/` (TCP and UDP throughput component, host bench, P4-WIFI6 builds, round runner, summary, C6 co-processor
   update)
 - `trf7962a_sim/` (fake TRF7962A behind the SPI bus with a scenario phase table)
 - `tuya_sim/` (Tuya MCU simulator on a cross-wired UART, driver, runner and comparer)
 - `twai_self/` (TWAI self-reception header, on_frame config and counter runner)
 - `uart_button/` (UART0 loopback package, API driver with TX and RX counts, runner)
-- `uart_lp/` (LP and HP UART internal loopback harness with clock readback, baud sweep and retest steps, C6, P4 and S31
-  configs, runner)
+- `uart_lp/` (LP and HP UART internal loopback harness with clock readback, baud sweep and retest steps, C6, P4 and
+  S31 configs, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
 - `uart_sim/dsmr/` (DSMR and Luxembourg telegram builders and serial meter, config generator, case and soak driver over

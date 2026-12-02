@@ -483,6 +483,14 @@ cr = summary.get("cross", {})
 for e in cr.get("uncompared", []):
     if e not in cr["uncompared_disjoint"]:
         print(f"WARN {args.out}: no byte compare for {e}", file=sys.stderr)
+for r in summary["late"]:
+    if not r.get(
+        "bytes_compared"
+    ):  # a short session can lose every shared value to coalescing
+        print(
+            f"WARN {args.out}: late session {r['idx']} shared no payload with a healthy session",
+            file=sys.stderr,
+        )
 for i, w in summary.get("stall_window", {}).items():
     if w["slow"] is None:
         print(
