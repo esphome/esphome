@@ -33,9 +33,9 @@ for line in read_lines(f"{tag}-send.txt"):
             runs.append(cur)
         cur = {"case": m[2], "rep": m[3], "start": hms(m[1]), "t0": None, "host": []}
         continue
-    w = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\] WEB effect=(\w+)", line)
+    w = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\] WEB (FAIL \d+ )?effect=(\w+)", line)
     if w and cur:
-        cur["host"].append((hms(w[1]), f"[web {w[2]}]"))
+        cur["host"].append((hms(w[1]), f"[web {w[2] or ''}{w[3]}]"))
         continue
     m = re.match(
         r"\[(\d\d:\d\d:\d\d\.\d+)\] (\S+) (START|LAST|TERMINATED)( \S+)?", line
@@ -45,6 +45,10 @@ for line in read_lines(f"{tag}-send.txt"):
             cur["t0"] = hms(m[1])
         if m[3] in ("LAST", "TERMINATED"):
             cur["host"].append((hms(m[1]), f"[{m[2]} {m[3]}]"))
+if cur and cur["case"] != "end":
+    print("send log truncated, last run has no end marker")
+    cur["end"] = float("inf")
+    runs.append(cur)
 for r in runs:
     if r["case"] == "end":
         continue

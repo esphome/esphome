@@ -53,7 +53,7 @@ def parse(spec, duration):
     d = dict(kv.split("=", 1) for kv in spec.split(","))
     c = d.get("cid", "01")
     cid = bytes.fromhex(c) * 16 if len(c) == 2 else bytes.fromhex(c)
-    return {
+    r = {
         "name": d.get("name", "S"),
         "cid": cid,
         "prio": int(d.get("prio", 100)),
@@ -74,6 +74,9 @@ def parse(spec, duration):
         "vary": d.get("vary", "0") == "1",
         "termgap": float(d.get("termgap", 0.005)),
     }
+    if d.keys() - r.keys() or r["bad"] not in (None, "count0", "over"):
+        sys.exit(f"bad SPEC {spec}")
+    return r
 
 
 def now_ms():
@@ -95,7 +98,7 @@ class Log:
                     f.write(line + "\n")
 
 
-def run_source(sock, host, s, t0, log, stats):
+def run_source(sock, host, s, t0, log, stats, done):
     nm, seq = s["name"], s["seq"]
     slots = list(s["color"]) * s["px"]
     blue = [0, 0, 255] * s["px"]
@@ -172,6 +175,7 @@ def run_source(sock, host, s, t0, log, stats):
             seq = (seq + 1) & 0xFF
             time.sleep(s["termgap"])
         log(f"{nm} TERMINATED")
+    done.append(nm)
 
 
 def main():
@@ -186,12 +190,12 @@ def main():
     log = Log(a.log)
     srcs = [parse(x, a.duration) for x in a.src]
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    stats = {}
+    stats, done = {}, []
     t0 = time.monotonic() + 0.2
     log(f"RUN duration={a.duration} sources={len(srcs)}")
     th = [
         threading.Thread(
-            target=run_source, args=(sock, a.host, s, t0, log, stats), daemon=True
+            target=run_source, args=(sock, a.host, s, t0, log, stats, done), daemon=True
         )
         for s in srcs
     ]
@@ -202,6 +206,8 @@ def main():
     log(f"DONE stats={stats}")
     if any(k.endswith("_err") for k in stats):
         sys.exit("send errors, see stats")
+    if len(done) != len(srcs):
+        sys.exit(f"only {done} of {len(srcs)} sources finished")
 
 
 if __name__ == "__main__":

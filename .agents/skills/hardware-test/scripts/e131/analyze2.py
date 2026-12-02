@@ -40,6 +40,10 @@ for line in read_lines(f"{tag}-send.txt"):
             f"{m[2]} {m[3]}",
             hms(m[1]),
         )
+if cur and cur["case"] != "end":
+    print("send log truncated, last run has no end marker")
+    cur["end"] = float("inf")
+    runs.append(cur)
 name = {"R" * 10: "A", "G" * 10: "B", "B" * 10: "C", "Y" * 10: "D"}
 for r in runs:
     if r["case"] == "end":
@@ -63,8 +67,11 @@ for r in runs:
         bad = {"c2": "C", "c3": "C", "c4": "A"}[r["case"]]
         # from the terminating source's LAST packet, just before its termination burst
         kt = ev.get("A LAST") if r["case"] != "c4" else ev.get("C LAST")
-        after = [n for t, _, n in seq if kt and t > kt]
-        mx = max([g for t, g in gaps if kt and kt - 3 <= t <= kt + 1.5] or [0])
+        if kt is None:
+            print(r["case"], r["rep"], "missing LAST event, run invalid")
+            continue
+        after = [n for t, _, n in seq if t > kt]
+        mx = max([g for t, g in gaps if kt - 3 <= t <= kt + 1.5] or [0])
         extra = f"after term: {after}  forbidden {bad} shown: {after.count(bad)}  max stream gap near term={mx} ms"
     if r["case"] == "c1b":
         extra = (
