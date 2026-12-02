@@ -87,6 +87,31 @@ ESP32 SPI slave cannot fake.
 The header targets the SPI API of the #22188 branch (`SPIBus` and `SPIComponent::spi_bus_`); dev has since dropped
 `SPIBus`, so on a newer tree the bus hook has to move to the new delegate creation before it builds.
 
+## ATM90E32 fake chip (#23472)
+
+`scripts/atm90e32_sim/`: `atmsim.hpp` is a fake ATM90E32 (1024 x 16-bit registers; mode 3 frames of a 16-bit address
+word with bit 15 = read, then 16 data bits; LastSPIData 0x78 follows every other read and every write) with per
+register read and write counts, a transaction count and a bad frame length count. The hook is the one the SX127x kit
+uses: an `interface: software` bus whose CLK, MOSI and MISO, and one fake `CsPin` per hub, are swapped in at on_boot
+**1001**, before the bus sets up at 1000, so the real pads are never driven (`atm66.yaml` also sets
+`early_pin_init: false`).
+- `atmrun.hpp` runs three hubs on the shared model (hub0 without status text sensors, hub1 with frequency_status
+  only, hub2 with phase_status a/b/c and frequency_status, all `update_interval: never`). Per scenario it loads
+  EMMState0/1 and IRMS B, calls one hub's `update()`, and on the next 100 ms tick logs `COUNT` (transactions, EMMState
+  reads, an `addr:reads/writes` list), `MALLOC` (malloc calls in that cycle through `-Wl,--wrap=malloc`), `TS` and
+  `TSHEX` (text sensor states and their bytes, after hub2's cycles) and `SN` (every sensor, in scenarios 0, 7 and
+  the last). `ALLDONE` ends the run.
+- `atm-common.yaml` is the package; `atm32.yaml` (ESP32-S3, log on USB Serial/JTAG) and `atm66.yaml` (ESP8266) set
+  the platform and pads. One 45 s `serial_capture.py --reset` capture per build covers it. Compare PR and dev with
+  the line numbers stripped (`sed 's/\[atm90e32:[0-9]*\]/[atm90e32]/'`). `sz32.yaml` and `sz66.yaml` with
+  `size-common.yaml` are plain configs for flash and RAM deltas.
+- ESP8266: lx106 has no `__atomic_fetch_add_4`, so `atmrun.hpp` uses volatile counters there, and the logger needs
+  `tx_buffer_size: 1024` so the hub2 COUNT line is not cut. ESP8266 MALLOC counts are noise (1 to 3 per cycle even on
+  hub0, and they differ between two runs of one image); ESP32 MALLOC counts are stable.
+- On #23472 the PR read EMMState0/1 0/0 times per update with no status sensors, 0/1 with frequency status only and
+  1/1 with phase and frequency status (dev 1/2 always); text sensor states, warnings and every sensor value matched
+  dev.
+
 ## SX127x fake chip (#22733)
 
 `scripts/sx127x_sim/`: `sxsim.hpp` is a fake SX1276, `sxrun.hpp` the scenario runner, `sxsim.yaml` the ESP32-PICO-D4
@@ -151,6 +176,33 @@ lines GPIO4 (A) and GPIO22 (B), switched to input/output at on_boot 300. Shared 
   raw packets with a bad pattern or that did not arrive exactly once at their size. `AIR` lines also count FSK FIFO
   writes dropped when full and reads when empty (`fifo_over`, `fifo_under`).
 
+## SX1231 / RFM69 fake chip (#23170, #23623)
+
+`scripts/sx127x_sim/sxair.hpp` also has `Sx1231` (register model on the same air) and `Sx1231Rst` (the SX1231 reset is
+active high); `install_sx1231()` swaps the fake pins in at on_boot 1100 like the SX127x and SX126x helpers. No real
+SX1231 or RFM69 is needed.
+- Model: a 66 byte FIFO shared by TX and RX (length byte first in variable length mode), mode bits 4:2 of RegOpMode with
+  ModeReady at once, DIO0 per RegDioMapping1 bits 7:6 (TX 00 PacketSent; RX 01 PayloadReady, 00 CrcOk), IrqFlags1
+  SyncAddressMatch while a packet is on air and until the FIFO is read (only in RX), IrqFlags2 FifoNotEmpty,
+  PacketSent, PayloadReady and CrcOk, RegRssiValue = -2 x dBm at 0x24, version 0x24, writing FifoOverrun empties the
+  FIFO, RestartRx clears the timeout flag. The chip drops a CRC error itself (no PayloadReady), a variable length
+  packet longer than RegPayloadLength, and a packet whose length differs from a fixed payload length when CRC is on.
+  Register bursts auto-increment (the FIFO address stays fixed).
+- Knobs: `force_len_next` (the next delivered packet carries a length byte of 0 or 70, to reach the driver's invalid
+  length drop), `timeout_flag` (RX timeout without sync; the driver's stall check writes RestartRx),
+  `phantom_send()` (the model sends without the driver, so the other radio's listen before talk sees a busy channel).
+  `log_sx1231()` prints the model counters.
+- SPI record A/B: `sx1231_p623.yaml` (ESP32-PICO-D4, two simulated SX1231 on GPIO4 and GPIO22, logger at 460800,
+  about 50 s per build) with `sx1231_sprec.hpp` (records MOSI and MISO per chip select window, folding repeats) and
+  `sx1231_p623.hpp` (the runner). It records setup (from on_boot 1100), variable length 1..64 both ways,
+  `set_payload_length(L)` plus `configure()` and fixed length L both ways for L 1..64, then back to variable length;
+  on_packet checks bytes, length, RSSI (a half-dB value set per packet on the receiving model) and that SNR is NAN, and
+  wrong-size fixed sends must be refused. `P6RESULT` sums it up. Capture one run per build with `serial_capture.py
+  --reset --baud 460800` and compare with `sx1231_spcmp.py DEV.txt PR.txt`: it compares the streams without the 0x27/0x28 polls,
+  whose number follows loop timing, and exits 1 on a difference, a run without `P6DONE` or a failed `P6RESULT` counter.
+- On #23170 every size 1..64 went through byte for byte both ways, 65 was refused, and invalid length bytes 0 and 70
+  were dropped with a warning.
+
 ## SX127x SPI byte stream A/B (#22776)
 
 - Host: copy `scripts/sx127x_sim/sx127x_spi_record_test.cpp.example` as a `.cpp` into `tests/components/sx127x/` of
@@ -168,3 +220,12 @@ lines GPIO4 (A) and GPIO22 (B), switched to input/output at on_boot 300. Shared 
   "REC ..." lines; compare_spi.py reads the two device logs directly (it cuts each line at "REC " and joins the
   "REC +" continuation lines) and fails a log whose WIRE line counts differing or uncaptured windows. The host
   harness keeps its own register file and pins, so the copy step stays one file.
+
+## Generic SPI register chips (#23539)
+
+`scripts/spi_rec/spirec.hpp` (README there) fakes the register chips of 20 SPI drivers on one bus and records every
+chip select window, so a change to the SPI device helpers can be compared byte for byte between a PR and dev without
+any of the chips. On a software bus the fake pins feed the models; with `-DSPIREC_HW` a tee delegate in front of the
+real ESP-IDF hardware delegate feeds them and SPI3 as a slave sniffer records what really went over the wire (a tee
+only on ESP-IDF targets without SPI3, ESP8266 and RP2040). On #23539 this showed that an ESP-IDF `read_array` clocks stale bytes out on MOSI where
+a per-byte `transfer(0)` sends zeros.
