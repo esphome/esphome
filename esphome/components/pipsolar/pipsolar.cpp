@@ -24,6 +24,12 @@ static int pi17_number(float value, int max) {
 void Pipsolar::setup() {
   this->state_ = STATE_IDLE;
   this->command_start_millis_ = 0;
+  if (this->protocol_ == PROTOCOL_PI17) {
+    // PI17 commands are sent about once a second; reserve their space once so queueing them never allocates
+    for (auto &command : this->command_queue_) {
+      command.reserve(PI17_COMMAND_LENGTH_MAX);
+    }
+  }
 }
 
 void Pipsolar::loop() {
@@ -210,6 +216,9 @@ bool Pipsolar::send_next_pi17_command_() {
   if (command.empty())
     return false;
   const bool data_frame = command.starts_with("^D");
+  // mark the head as in flight first: a log or UART callback below may queue a newer command
+  this->state_ = STATE_COMMAND;
+  this->command_start_millis_ = App.get_loop_component_start_time();
   this->discard_available();
   this->read_pos_ = 0;
   this->write_str(command.c_str());
@@ -222,9 +231,6 @@ bool Pipsolar::send_next_pi17_command_() {
   ESP_LOGD(TAG, "Sending command from queue: %s with length %zu", command.c_str(), command.length());
   if (data_frame) {
     this->finish_command_();
-  } else {
-    this->state_ = STATE_COMMAND;
-    this->command_start_millis_ = App.get_loop_component_start_time();
   }
   return true;
 }
@@ -309,11 +315,12 @@ void Pipsolar::send_bms_info(float battery_voltage, float state_of_charge, float
     ESP_LOGW(TAG, "BMS info needs the PI17 protocol");
     return;
   }
-  if (std::isnan(battery_voltage) || std::isnan(state_of_charge) || std::isnan(charging_voltage) ||
-      std::isnan(float_voltage) || std::isnan(cutoff_voltage) || std::isnan(max_charging_current) ||
-      std::isnan(max_discharging_current)) {
-    ESP_LOGW(TAG, "BMS info has an unknown value, not sent");
-    return;
+  for (float value : {battery_voltage, state_of_charge, charging_voltage, float_voltage, cutoff_voltage,
+                      max_charging_current, max_discharging_current}) {
+    if (!std::isfinite(value) || value < 0.0f) {
+      ESP_LOGW(TAG, "BMS info has an unknown or invalid value, not sent");
+      return;
+    }
   }
   // Fields: battery voltage, state of charge, charge/discharge status, current, warning, force charge,
   // charging voltage, float voltage, max charging current, stop discharge, stop charge, cut-off voltage,
@@ -333,8 +340,8 @@ void Pipsolar::send_energy_meter_info(float power, float max_feed_in_power) {
     ESP_LOGW(TAG, "Energy meter info needs the PI17 protocol");
     return;
   }
-  if (std::isnan(power) || std::isnan(max_feed_in_power)) {
-    ESP_LOGW(TAG, "Energy meter info has an unknown value, not sent");
+  if (!std::isfinite(power) || !std::isfinite(max_feed_in_power) || max_feed_in_power < 0.0f) {
+    ESP_LOGW(TAG, "Energy meter info has an unknown or invalid value, not sent");
     return;
   }
   // Fields: reserved, max feed-in power, direction (1 for a positive reading), power.
@@ -864,7 +871,7 @@ std::string Pipsolar::read_field_(const char *message, size_t *pos) {
     return "";
   }
 
-  std::string field(message, begin, *pos - begin);
+  std::string field(message + begin, *pos - begin);
 
   if (message[*pos] != '\0') {
     // skip delimiter after this field if there is one

@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -391,16 +392,27 @@ TEST_F(PipsolarPi17Test, MissingAckTimesOutQuickly) {
   this->sut_.send_energy_meter_info(200.0f, 10000.0f);
   this->uart_.tx.clear();
   {
-    LoopBlockingGuard clock{nullptr, nullptr, 1400};
+    LoopBlockingGuard clock{nullptr, nullptr, 1900};
     this->sut_.loop();
   }
   EXPECT_TRUE(this->uart_.tx.empty());
   {
-    LoopBlockingGuard clock{nullptr, nullptr, 1600};
+    LoopBlockingGuard clock{nullptr, nullptr, 2100};
     this->sut_.loop();  // gives up on the first command
     this->sut_.loop();  // sends the next one
   }
   EXPECT_EQ(this->uart_.tx, bytes("^S026EMINFO00000,10000,1,00200\r"));
+}
+
+TEST_F(PipsolarPi17Test, InvalidValuesAreNotSent) {
+  this->sut_.setup();
+  this->sut_.send_bms_info(52.2f, 78.0f, 56.0f, 54.0f, 45.0f, INFINITY, 100.0f, false, false, false);
+  this->sut_.send_bms_info(52.2f, 78.0f, 56.0f, 54.0f, -45.0f, 42.0f, 100.0f, false, false, false);
+  this->sut_.send_bms_info(NAN, 78.0f, 56.0f, 54.0f, 45.0f, 42.0f, 100.0f, false, false, false);
+  this->sut_.send_energy_meter_info(INFINITY, 10000.0f);
+  this->sut_.send_energy_meter_info(100.0f, -1.0f);
+  this->sut_.loop();
+  EXPECT_TRUE(this->uart_.tx.empty());
 }
 
 TEST_F(PipsolarTest, Pi17CommandsAreIgnoredOnPi30) {

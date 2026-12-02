@@ -270,8 +270,10 @@ class Pipsolar final : public uart::UARTDevice, public PollingComponent {
   static const size_t PIPSOLAR_READ_BUFFER_LENGTH = 128;  // maximum supported answer length
   static const size_t COMMAND_QUEUE_LENGTH = 10;
   static const size_t COMMAND_TIMEOUT = 5000;
-  // a PI17 answer to a command is 5 bytes and arrives within about 100 ms
-  static const size_t PI17_COMMAND_TIMEOUT = 500;
+  // A PI17 answer arrives within about 300 ms. A BMS frame sent just before can still be leaving the UART
+  // when the wait starts, which adds about 250 ms.
+  static const size_t PI17_COMMAND_TIMEOUT = 1000;
+  static const size_t PI17_COMMAND_LENGTH_MAX = 63;  // the BMS frame is 56 characters
   static const size_t POLLING_COMMANDS_MAX = 15;
   void add_polling_command_(const char *command, ENUMPollingCommand polling_command);
   uint8_t check_incoming_crc_();
