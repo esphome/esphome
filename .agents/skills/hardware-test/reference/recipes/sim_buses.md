@@ -175,5 +175,5 @@ lines GPIO4 (A) and GPIO22 (B), switched to input/output at on_boot 300. Shared 
 chip select window, so a change to the SPI device helpers can be compared byte for byte between a PR and dev without
 any of the chips. On a software bus the fake pins feed the models; with `-DSPIREC_HW` a tee delegate in front of the
 real ESP-IDF hardware delegate feeds them and SPI3 as a slave sniffer records what really went over the wire (a tee
-only on ESP8266 and RP2040). On #23539 this showed that an ESP-IDF `read_array` clocks stale bytes out on MOSI where
+only on ESP-IDF targets without SPI3, ESP8266 and RP2040). On #23539 this showed that an ESP-IDF `read_array` clocks stale bytes out on MOSI where
 a per-byte `transfer(0)` sends zeros.
