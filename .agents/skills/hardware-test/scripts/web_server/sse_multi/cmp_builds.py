@@ -32,12 +32,14 @@ def load(lab):
 
 
 a, b = load(sys.argv[1]), load(sys.argv[2])
+bad = 0
 if not a or not b:
     sys.exit("a label matched no runs/LABEL-*-s*.jsonl events")
 ids = sorted({k[0] for k in a} | {k[0] for k in b})
 for i in ids:
     common = [k for k in a if k[0] == i and k in b]
     diff = sum(1 for k in common if a[k] != b[k])
+    bad += diff + (not common)
     multi = sum(1 for k in a if k[0] == i and len(a[k]) > 1) + sum(
         1 for k in b if k[0] == i and len(b[k]) > 1
     )
@@ -45,3 +47,4 @@ for i in ids:
     print(
         f"{i:20s} common={len(common):5d} differ={diff} variants_within_build={multi} json_len={ln}"
     )
+sys.exit("bytes differ between the builds" if bad else 0)

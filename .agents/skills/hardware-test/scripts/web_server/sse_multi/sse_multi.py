@@ -35,6 +35,7 @@ ap.add_argument("--stall", default="")
 ap.add_argument("--rcvbuf", action="append", default=[])
 ap.add_argument("--late-joins", type=int, default=0)
 ap.add_argument("--late-len", type=float, default=8.0)
+ap.add_argument("--stall-expect", choices=["resume", "close"])
 args = ap.parse_args()
 
 REQ = b"GET /events HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
@@ -48,13 +49,8 @@ def now():
 class Session(threading.Thread):
     def __init__(self, idx, start, length, rcvbuf=0, stall=None):
         super().__init__(daemon=True)
-        self.idx, self.start_at, self.length, self.rcvbuf, self.stall = (
-            idx,
-            start,
-            length,
-            rcvbuf,
-            stall,
-        )
+        self.idx, self.start_at, self.length = idx, start, length
+        self.rcvbuf, self.stall = rcvbuf, stall
         self.events = []
         self.end = "?"
         self.t_connect = None
@@ -127,13 +123,8 @@ class Session(threading.Thread):
                 line = line.rstrip(b"\r")
                 if line == b"":
                     if cur_event is not None or cur_data:
-                        self.events.append(
-                            (
-                                now(),
-                                (cur_event or b"message").decode(),
-                                b"\n".join(cur_data),
-                            )
-                        )
+                        ev = (cur_event or b"message").decode()
+                        self.events.append((now(), ev, b"\n".join(cur_data)))
                     cur_event, cur_data = None, []
                 elif line.startswith(b"event:"):
                     cur_event = line[6:].strip()
@@ -361,5 +352,13 @@ rs, st = summary["sessions"] + summary["late"], stall[0] if stall else -1
 bad = [r["idx"] for r in rs if r["backwards"] or r["invalid_json"]]
 bad += [r["idx"] for r in rs if not r["listing_first"]]
 bad += [r["idx"] for r in rs if r["end"] != "deadline" and r["idx"] != st]
-if bad or summary.get("cross", {}).get("byte_mismatch"):
+bad += [r["idx"] for r in summary["sessions"] if not r["bare"] and r["idx"] != st]
+# resume: delivery after the stall; close: the device closed the stalled stream
+if args.stall_expect:
+    end = sessions[st].end
+    closed = end.startswith(("closed", "error"))
+    resumed = end == "deadline" and summary["stalled"]["after_resume"] > 0
+    bad += [] if (resumed if args.stall_expect == "resume" else closed) else [st]
+cr = summary.get("cross", {})
+if bad or cr.get("byte_mismatch") or (cr and not cr["bytes_compared"]):
     sys.exit(f"FAIL {args.out}: sessions {bad}, see the summary")

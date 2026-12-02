@@ -15,7 +15,7 @@ sleep 10
 RC=$?
 kill -0 $CAP 2> /dev/null && [ -s "cap-$L.txt" ] || { echo "serial capture died, see cap-$L.err"; RC=1; }
 kill $CAP 2> /dev/null
-python3 probe_phases.py "cap-$L.txt" "runs/$L-phases.txt"
+python3 probe_phases.py "cap-$L.txt" "runs/$L-phases.txt" || RC=1
 LC_ALL=C grep -a -E "Closing stuck|rst cause|Guru|panic|Exception" "cap-$L.txt" | tail -3
-LC_ALL=C grep -a -q -E "Guru|panic|Exception \(" "cap-$L.txt" && RC=1
+LC_ALL=C grep -a -q -E "Guru|panic|Exception \(|WDT|wdt reset|BROWNOUT" "cap-$L.txt" && RC=1
 exit $RC
