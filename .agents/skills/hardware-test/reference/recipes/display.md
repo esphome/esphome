@@ -44,9 +44,11 @@ a violation.
   `fails 0 viol 0` and `PICKED version 2`. The two v1 violations are the SSD1677 software reset (0x12) the driver
   sends right after releasing reset, inside the model's assumed 1 ms of busy; dev counts the same two, so compare
   against dev, not 0.
-  Modes 3 to 7 count no violations (only modes 1, 2 and 6 do). Stuck high (3) and floating with pull-up (7) read as
-  v2, whose inverted busy then reads idle, so no waits; stuck low (4) and floating (5) read as v1; all four end
-  `fails 0`. Mode 6 is still busy at the 20 ms detection read, is taken for v2 and fails with 120 s busy timeouts.
+  Modes 3, 4, 5 and 7 count no violations (only modes 1, 2 and 6 do). Stuck high (3) and floating with pull-up (7)
+  read as v2, whose inverted busy then reads idle, so no waits; stuck low (4) and floating (5) read as v1; all four
+  end `fails 0`. Mode 6 is still busy at the 20 ms detection read, is taken for v2 and fails with 120 s busy
+  timeouts; it also counts violations (`viol` above 0 is expected), since the inverted busy reads idle while the
+  model is still in its reset busy time.
   On an older tree the model only speaks v1 (set `version_expr: "-1"`), and mode 2 fails with busy timeouts.
 - `txcmp.py RUN_A CASE_A RUN_B CASE_B` compares one case's command groups between two captures, for example the
   detecting model against the separate v1 or v2 model on a tree from before #23693. `CASE_A` and `CASE_B` are the
