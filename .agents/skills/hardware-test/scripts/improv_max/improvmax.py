@@ -80,6 +80,7 @@ def main() -> None:
         f"boot marker {'seen' if seen_boot else 'NOT seen'} after {time.time() - t:.1f}s"
     )
     boots_at_marker = d.boots
+    reopens_at_marker = d.reopens
     d.pump(o.settle)
     ok = seen_boot
     j = len(d.events)
@@ -185,7 +186,7 @@ def main() -> None:
         f"frames={len(d.events)} badframes={bad} reopens={d.reopens} extra_setup_lines={reboots} "
         f"loglines={d.loglines}"
     )
-    ok = ok and not bad and reboots <= 0
+    ok = ok and not bad and reboots <= 0 and d.reopens == reopens_at_marker
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

@@ -122,9 +122,8 @@ DEBUG a log diff sees none of them, so `lm-common.yaml` logs at VERBOSE.
   unprovisioned; `heapfree.h` logs the queue size and `Serial1.overflow()` as `RX OVERRUN`.
 - Result: dev's 32 B arduino-pico queue lost the 109 B frame 6 of 6 times (and the 34 B real network frame 5 of 6);
   the PR's 128 B queue passed 12 of 12.
-- improv_serial drops a request whose first byte arrives within 100 ms of the previous frame (the buffer is kept until
-  the timeout after a valid frame; the old code did the same). Set `IMPROV_GAP=0.25` to make `improvcli.py`'s `ask()`
-  pause before every request.
+- Before #23408, improv_serial dropped a request whose first byte arrived within 100 ms of the previous frame. On such
+  a build set `IMPROV_GAP=0.25` to make `improvcli.py`'s `ask()` pause before every request.
 
 ## Back-to-back frames (#23408)
 

@@ -39,6 +39,7 @@ def main() -> None:
     d.log.write = tee  # type: ignore[method-assign]
     d.pump(o.settle)
     d.boots = 0  # the boot during the settle is expected
+    reopens = d.reopens
 
     def is_state(e):
         return e[1] == 1 and e[3]
@@ -49,17 +50,18 @@ def main() -> None:
     def is_scan_end(e):
         return e[1] == 4 and e[3] and e[2][0] == 4 and e[2][1] == 0
 
-    def is_err(e):
-        return e[1] == 2 and e[3]
+    def is_err(e, code):
+        return e[1] == 2 and e[3] and e[2][0] == code
 
     reqs = [(2, is_state), (3, is_info), (4, is_scan_end), (2, is_state)]
     bad = bytearray(frame(3))
     bad[-1] ^= 0x5A  # wrong checksum
     # checksum good but the RPC inside does not parse (length byte too big)
     body = b"IMPROV" + bytes([1, 3, 2, 3, 5])
+    # expected error codes: 1 invalid_rpc, 2 unknown_rpc
     malformed = [
-        ("badgood", bytes(bad)),
-        ("unparsed-good", body + bytes([sum(body) & 0xFF])),
+        ("badgood", bytes(bad), 1),
+        ("unparsed-good", body + bytes([sum(body) & 0xFF]), 2),
     ]
     tot: dict[str, list[int]] = {}
     sent = 0
@@ -98,7 +100,7 @@ def main() -> None:
                 t[1] += 1
             d.pump(0.3)
             # a malformed frame, then a good frame at once
-            for name, first in malformed:
+            for name, first, code in malformed:
                 j = len(d.events)
                 d.ser.write(first + tail + frame(3) + tail)
                 sent += 2
@@ -107,21 +109,24 @@ def main() -> None:
                 t = tot.setdefault(f"{name}-{key}", [0, 0, 0])
                 t[0] += any(map(is_info, ev))
                 t[1] += 1
-                t[2] += any(map(is_err, ev))
+                t[2] += any(is_err(e, code) for e in ev)
                 d.pump(0.3)
     d.pump(11)
     for k, v in tot.items():
-        extra = f" (error frames seen {v[2]})" if len(v) == 3 else ""
+        extra = f" (expected error frames seen {v[2]})" if len(v) == 3 else ""
         print(f"{k}: answered {v[0]}/{v[1]}{extra}")
     heap = re.findall(rb"HEAP(?:0|1| t=\d+) free=\d+", bytes(raw))
     print(f"requests sent {sent}; heap lines: {[h.decode() for h in heap]}")
     bad = sum(1 for e in d.events if not e[3])
-    print(f"frames={len(d.events)} badframes={bad} setup_lines={d.boots}")
+    print(
+        f"frames={len(d.events)} badframes={bad} setup_lines={d.boots} reopens={d.reopens - reopens}"
+    )
     # the malformed-frame cases must also get an error frame back each time
     ok = (
         all(v[0] == v[1] and v[-1] == v[1] for v in tot.values())
         and not bad
         and not d.boots
+        and d.reopens == reopens
     )
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
