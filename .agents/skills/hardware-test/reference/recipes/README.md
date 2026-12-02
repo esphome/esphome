@@ -16,7 +16,7 @@ One file per component, named after it:
 - [`espnow.md`](espnow.md): ESP8266 broadcast receive, packet_interface compression over UDP and ESP-NOW
 - [`filesystem.md`](filesystem.md): filesystem base class with a removable RAM disk and a heap-free fake filesystem, media change, remount and shutdown checks
 - [`fan_triggers.md`](fan_triggers.md): fan change triggers with nested calls over the API, restore boot and publish cost
-- [`hdmi_cec.md`](hdmi_cec.md): two-board wire
+- [`hdmi_cec.md`](hdmi_cec.md): two-board wire, SLWF-08 single node against a monitor and a real CEC TV (send_as, injected receive, UART transmit stream)
 - [`haier.md`](haier.md): hOn climate against a simulated air conditioner on the USB bridge UART: presets in both control methods, airflow, hvac_action from Big Data, alarm entities, protocol reset and throttle
 - [`http_request.md`](http_request.md): update manifest URL changed at run time, every setter shape, a swap under a running check, non-blocking request actions with loop gap, queue, cancel and reboot checks, OTA request cases with basic auth and MD5 sources, LibreTiny http_request, update and OTA on the RTL8720C
 - [`ld2420.md`](ld2420.md): hub setup and sensor states with a simulated module on a UART0 loopback (energy and simple mode)
