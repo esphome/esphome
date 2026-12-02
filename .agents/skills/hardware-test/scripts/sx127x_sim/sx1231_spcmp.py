@@ -25,15 +25,15 @@ REFUSED = 3  # wrong-size sends at fixed L=1, 32, 64
 
 
 def load(p: str) -> tuple[dict[tuple, list[tuple]], dict[tuple, tuple], list[str]]:
-    d, sums, problems, done, res = defaultdict(list), {}, [], False, False
+    d, sums, problems, done, res = defaultdict(list), {}, [], False, set()
     for line in (
         pathlib.Path(p).read_text(encoding="utf-8", errors="replace").splitlines()
     ):
         done = done or "P6DONE" in line
         if m := P6.search(line):
-            res = True
             for kv in m[1].split():
                 k, _, v = kv.partition("=")
+                res.add(k)
                 if k in MUST_BE_ZERO and any(int(x) for x in v.split("/")):
                     problems.append(f"{p}: P6RESULT {kv}")
                 if k == "refused" and int(v) != REFUSED:
@@ -44,8 +44,8 @@ def load(p: str) -> tuple[dict[tuple, list[tuple]], dict[tuple, tuple], list[str
             sums[(int(m[1]), m[2], m[3])] = tuple(int(x) for x in m.groups()[3:])
     if not done:
         problems.append(f"{p}: no P6DONE (truncated run)")
-    if not res:
-        problems.append(f"{p}: no P6RESULT")
+    if missing := {*MUST_BE_ZERO, "refused"} - res:
+        problems.append(f"{p}: no P6RESULT or it lacks {sorted(missing)}")
     if not d or not set(d) <= set(sums):
         problems.append(f"{p}: SP streams and SPSUM lines do not match")
     for k, v in sums.items():

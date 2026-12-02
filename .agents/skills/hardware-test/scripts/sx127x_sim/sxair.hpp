@@ -391,6 +391,7 @@ struct Sx127x : Radio, AirChip {
 
   void reset_locked() {
     AIR.abort_tx_locked(this);
+    AIR.left_rx_locked(this);  // a reset mid-packet loses the packet
     memset(fsk, 0, sizeof(fsk));
     memset(lr, 0, sizeof(lr));
     opmode = 0x09;
@@ -614,6 +615,7 @@ struct Sx126x : Radio, AirChip {
   }
   void reset_locked() {
     AIR.abort_tx_locked(this);
+    AIR.left_rx_locked(this);  // a reset mid-packet loses the packet
     mode = 1;
     irq = irq_mask = dio1_mask = 0;
     pkt_type = 0;
@@ -869,6 +871,7 @@ struct Sx1231 : Radio, AirChip {
   }
   void reset_locked() {
     AIR.abort_tx_locked(this);
+    AIR.left_rx_locked(this);  // a reset mid-packet loses the packet
     reset_regs();
     fifo_clear();
     packet_sent = tx_active = false;
