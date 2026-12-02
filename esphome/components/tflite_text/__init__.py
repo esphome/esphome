@@ -28,6 +28,10 @@ FINAL_VALIDATE_SCHEMA = final_validate
 
 CONF_POSITION_OUTPUT = "position_output"
 
+# Logits go through process_output(); start and end positions are read one by one.
+LOGIT_TYPES = ("float32", "uint8", "int8")
+POSITION_TYPES = (*LOGIT_TYPES, "int32")
+
 tflite_text_ns = cg.esphome_ns.namespace("tflite_text")
 TextInputPipeline = tflite_text_ns.class_("TextInputPipeline")
 TextDecoder = tflite_text_ns.class_("TextDecoder")
@@ -77,6 +81,12 @@ def validate_model_io(model_path: Path, position_output: bool = False) -> None:
             f"text model needs one"
         )
     output = model_io.outputs[0]
+    allowed = POSITION_TYPES if position_output else LOGIT_TYPES
+    if output.type not in allowed:
+        raise cv.Invalid(
+            f"Model '{name}' declares a {output.type} output; the decoder reads "
+            f"{', '.join(allowed)}"
+        )
     if len(output.shape) != 2 or output.shape[0] != 1 or output.shape[1] <= 0:
         raise cv.Invalid(
             f"Model '{name}' declares the output {list(output.shape)}; the "

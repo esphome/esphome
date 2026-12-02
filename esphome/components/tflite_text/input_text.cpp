@@ -27,11 +27,20 @@ bool TextInputPipeline::fill_all(TfLiteTensor *const *inputs, size_t count, cons
     ESP_LOGE(TAG, "%zu bytes of tokens do not fit the %zu-byte input", size, static_cast<size_t>(inputs[0]->bytes));
     return false;
   }
+  if (size % sizeof(int32_t) != 0) {
+    ESP_LOGE(TAG, "%zu bytes are not a whole number of int32 token ids", size);
+    return false;
+  }
   // Clear first, so a shorter request cannot reuse the previous call's tail.
   memset(inputs[0]->data.i32, 0, inputs[0]->bytes);
   memcpy(inputs[0]->data.i32, src, size);
-  if (count > 1)
-    std::fill_n(inputs[1]->data.i32, inputs[1]->bytes / 4, 1);
+  if (count > 1) {
+    // The model must not attend to the padding.
+    const size_t mask_length = inputs[1]->bytes / sizeof(int32_t);
+    const size_t attended = std::min(size / sizeof(int32_t), mask_length);
+    std::fill_n(inputs[1]->data.i32, attended, 1);
+    std::fill_n(inputs[1]->data.i32 + attended, mask_length - attended, 0);
+  }
   if (count > 2)
     std::fill_n(inputs[2]->data.i32, inputs[2]->bytes / 4, 0);
   return true;
