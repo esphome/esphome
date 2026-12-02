@@ -25,7 +25,7 @@ from aioesphomeapi import (  # noqa: E402
     SelectState,
     TextSensorState,
 )
-from apiconn import connect, log_text  # noqa: E402
+from apiconn import connect, log_text, stop_event  # noqa: E402
 from hon_sim import HonSim  # noqa: E402
 
 HOST, PORT, OUT, SCEN = sys.argv[1:5]
@@ -129,7 +129,8 @@ async def main() -> None:
     R(f"handshake seen: {hs is not None}")
     if hs is None:
         timeouts.append("handshake")
-    cli = await connect(HOST, tries=90)
+    lost, on_stop = stop_event()
+    cli = await connect(HOST, tries=90, on_stop=on_stop)
     ents, _ = await cli.list_entities_services()
     for e in ents:
         keys[e.name] = e.key
@@ -330,6 +331,14 @@ async def main() -> None:
     # fmt: on
     if "Active alarms" in states:
         R(f"final text len={len(raw.get('Active alarms', ''))}")
+    if lost.is_set():
+        timeouts.append("API connection lost (DUT rebooted?)")
+    if bad := {
+        k: v
+        for k, v in sim.counts.items()
+        if k in ("bad_frame", "unknown", "unknown_control")
+    }:
+        R(f"WARN protocol anomalies from the DUT: {bad}, see -sim.log")
     await cli.disconnect()
     alive = sim.th.is_alive()
     sim.stop()
