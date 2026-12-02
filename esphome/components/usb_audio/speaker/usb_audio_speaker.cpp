@@ -119,8 +119,11 @@ void USBAudioSpeaker::loop() {
       this->state_ = next;
     }
   }
-  // While running, the loop watches for the last transfer to finish playing so the speaker can go idle.
-  if (!this->finishing_ && !this->flush_tail_() && !settling && this->state_ != speaker::STATE_RUNNING) {
+  // Once the caller's audio has left the ring, the loop watches the last transfers play so the speaker can go idle.
+  // Before that, the take that empties the ring queues a report, which wakes it.
+  const bool playing_out = this->state_ == speaker::STATE_RUNNING && this->writes_in_flight_ == 0 &&
+                           this->ring_bytes_ <= this->ring_padding_;
+  if (!this->finishing_ && !this->flush_tail_() && !settling && !playing_out) {
     this->disable_loop();
   }
 }
@@ -202,18 +205,31 @@ bool USBAudioSpeaker::settle_stale_count_() {
 // reported; a caller that stops mid-transfer (the mixer at the end of a stream) would otherwise wait for them forever.
 // Returns true while a tail is still pending, so loop() keeps running.
 bool USBAudioSpeaker::flush_tail_() {
+  // After a drain no more audio is coming, so the tail is padded behind the transfers in flight, without a gap.
+  const auto tail_waits = [this]() { return this->within_in_flight_(this->last_taken_us_) && !this->drain_requested_; };
+  // Padding behind transfers in flight waits for the driver to take it. Writes stay held until then, so the padding
+  // stays at the end of the ring; with no take for the in-flight time, nothing will take it.
+  const auto padding_waits = [this]() {
+    return this->ring_padding_ != 0 && this->within_in_flight_(this->last_taken_us_);
+  };
+  if (this->flushing_ && this->pad_remaining_ == 0) {
+    if (padding_waits()) {
+      return true;
+    }
+    this->flushing_ = false;
+  }
   if (this->audio_tail_bytes_() == 0) {
     return false;
-  }
-  // After a drain no more audio is coming, so the tail is padded behind the transfers in flight, without a gap.
-  if (this->within_in_flight_(this->last_taken_us_) && !this->drain_requested_) {
-    return true;
   }
   // Padding must sit at the end of the ring, so no caller write may interleave with it: the flag is raised before the
   // in-flight count is read and play_internal_() reads it after raising the count, so one side always sees the other.
   if (!this->flushing_) {
+    if (tail_waits()) {
+      return true;
+    }
     this->flushing_ = true;
-    if (this->writes_in_flight_ > 0) {
+    // Checked again with writes held: a write that finished meanwhile cancelled the drain.
+    if (this->writes_in_flight_ > 0 || tail_waits()) {
       this->flushing_ = false;
       return true;
     }
@@ -221,10 +237,10 @@ bool USBAudioSpeaker::flush_tail_() {
   }
   // A busy driver can cut the padding short; the hold stays until the rest is written on a later pass.
   this->pad_with_silence_();
-  if (this->pad_remaining_ > 0) {
+  if (this->pad_remaining_ > 0 || padding_waits()) {
     return true;
   }
-  // The ring now holds exactly the next transfer (or nothing, if the driver took it meanwhile): no tail is left.
+  // The driver took the padded transfer: no tail is left.
   this->flushing_ = false;
   return false;
 }
@@ -356,6 +372,9 @@ size_t USBAudioSpeaker::play_internal_(const uint8_t *data, size_t length, uint3
 
   // Counted before the hub's handle is read, so the hub never closes the device under this call.
   this->writes_in_flight_.fetch_add(1);
+  // This audio cancels an earlier drain, so its tail waits for the bus to run dry again. Cleared after the in-flight
+  // count rises, so a drain loop() already saw is checked again; a drain() during this write comes after this audio.
+  this->drain_requested_ = false;
 
   // Runs on the caller's task, so the cached loop time does not apply.
   const uint32_t start_ms = millis();
@@ -394,11 +413,6 @@ size_t USBAudioSpeaker::play_internal_(const uint8_t *data, size_t length, uint3
       // A full driver buffer is back-pressure; the caller retries.
       break;
     }
-  }
-  if (written != 0) {
-    // More audio after a drain, so a tail waits for the bus to run dry again. Cleared before the in-flight count
-    // drops, so loop() cannot pad this write as a drained tail.
-    this->drain_requested_ = false;
   }
   this->writes_in_flight_.fetch_sub(1);
   // For settle_stale_count_(), the tail flush and leaving idle; a write that stored nothing changed none of them.
