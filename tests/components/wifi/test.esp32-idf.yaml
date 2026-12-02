@@ -14,6 +14,8 @@ esphome:
             esphome::wifi::global_wifi_component->release_high_performance();
             esphome::wifi::global_wifi_component->request_roaming_suppression();
             esphome::wifi::global_wifi_component->release_roaming_suppression();
+            esphome::wifi::global_wifi_component->set_roaming_suppressed(true);
+            esphome::wifi::global_wifi_component->set_roaming_suppressed(false);
 
 wifi:
   use_psram: true
