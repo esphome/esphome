@@ -20,6 +20,8 @@ void HostGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gpio::Inter
 void HostGPIOPin::pin_mode(gpio::Flags flags) { ESP_LOGD(TAG, "Setting pin %d mode to %02X", pin_, (uint32_t) flags); }
 
 bool HostGPIOPin::setup_open_drain(bool pullup) {
+  if (this->is_inverted())
+    return false;
   this->flags_ = gpio::FLAG_INPUT;
   if (pullup)
     this->flags_ = this->flags_ | gpio::FLAG_PULLUP;

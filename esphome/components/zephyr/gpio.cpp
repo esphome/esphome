@@ -102,6 +102,8 @@ void ZephyrGPIOPin::setup() {
 }
 
 bool ZephyrGPIOPin::setup_open_drain(bool pullup) {
+  if (this->is_inverted())
+    return false;
   if (!device_is_ready(this->gpio_)) {
     ESP_LOGE(TAG, "gpio %u is not ready.", this->pin_);
     return false;

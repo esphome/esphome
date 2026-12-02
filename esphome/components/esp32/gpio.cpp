@@ -174,6 +174,8 @@ bool ESP32InternalGPIOPin::setup_gpio_() {
 void ESP32InternalGPIOPin::setup() { this->setup_gpio_(); }
 
 bool ESP32InternalGPIOPin::setup_open_drain(bool pullup) {
+  if (this->is_inverted())
+    return false;
   const gpio_num_t num = this->get_pin_num();
   if (gpio_set_direction(num, GPIO_MODE_INPUT) != ESP_OK || gpio_set_level(num, 1) != ESP_OK)
     return false;

@@ -150,6 +150,8 @@ static void rtl_preset_level(uint8_t pin, bool level) {
 #endif
 
 bool ArduinoInternalGPIOPin::setup_open_drain(bool pullup) {
+  if (this->is_inverted())
+    return false;
   // LibreTiny's pin read switches outputs to input, so keep the input/output fallback here.
 #ifdef LT_HAS_WIRING_DATA
   PinInfo *info = pinInfo(this->pin_);

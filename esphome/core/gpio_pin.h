@@ -165,6 +165,7 @@ class ISRInternalGPIOPin {
 // GPIOPin. setup_open_drain(pullup) replaces setup() for an exclusive bus pin: it must start released,
 // enable physical input reads and return false when the requested configuration cannot be provided.
 // A failed attempt must not drive the pin, so the caller can retry without the optional pull-up.
+// Inverted pins are rejected before changing the hardware; these operations always use physical levels.
 // Do not reconfigure the pin with setup() or pin_mode() after open-drain setup;
 // get_flags() is backend-specific and does not track the current bus level.
 // The class must be final so calls to the GPIOPin virtuals through the alias are direct.

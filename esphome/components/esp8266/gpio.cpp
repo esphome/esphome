@@ -70,7 +70,7 @@ void ESP8266GPIOPin::pin_mode(gpio::Flags flags) {
 }
 
 bool ESP8266GPIOPin::setup_open_drain(bool pullup) {
-  if (this->pin_ > 16)
+  if (this->pin_ > 16 || this->is_inverted())
     return false;
   if (this->pin_ == 16) {
     if (pullup)

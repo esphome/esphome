@@ -9,7 +9,8 @@ ESPHOME_LOG_TAG(TAG, "gpio.one_wire");
 void GPIOOneWireBus::setup() {
   if (!this->t_pin_->setup_open_drain(true)) {
     if (!this->t_pin_->setup_open_drain(false)) {
-      this->mark_failed(LOG_STR("Cannot configure open-drain pin"));
+      this->mark_failed(this->t_pin_->is_inverted() ? LOG_STR("Inverted open drain is not supported on this pin")
+                                                    : LOG_STR("Cannot configure open-drain pin"));
       return;
     }
     ESP_LOGW(TAG, "Pin has no internal pull-up; an external pull-up is required");
