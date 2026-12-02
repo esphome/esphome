@@ -47,6 +47,10 @@ def main() -> int:
     na = sys.argv[3] if len(sys.argv) > 3 else None
     nb = sys.argv[4] if len(sys.argv) > 4 else None
     ra, rb = load(a, na), load(b, nb)
+    for f, r in ((a, ra), (b, rb)):
+        if not r or r[-1].get("step") != "summary":
+            print(f"{f} is incomplete: no summary row")
+            return 2
     if len(ra) != len(rb):
         print(f"row count differs: {len(ra)} vs {len(rb)}")
         return 2

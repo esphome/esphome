@@ -261,3 +261,4 @@ water_heater:
     supported_modes: ["OFF", ECO, PERFORMANCE]
     away: "return {};"  # empty lambdas enable the away and on/off traits
     is_on: "return {};"
+    visual: {min_temperature: 30, max_temperature: 80}  # the 0 to 0 default clamps every target to 0
