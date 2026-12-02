@@ -437,11 +437,4 @@ TEST_F(PipsolarPi17Test, InvalidValuesAreNotSent) {
   EXPECT_TRUE(this->uart_.tx.empty());
 }
 
-TEST_F(PipsolarTest, Pi17CommandsAreIgnoredOnPi30) {
-  this->sut_.setup();
-  this->sut_.send_energy_meter_info(250.0f, 10000.0f);
-  this->sut_.loop();
-  EXPECT_TRUE(this->uart_.tx.empty());
-}
-
 }  // namespace esphome::pipsolar::testing

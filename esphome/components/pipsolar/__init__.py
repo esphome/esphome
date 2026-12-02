@@ -1,10 +1,12 @@
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import uart
 import esphome.config_validation as cv
-from esphome.const import CONF_BATTERY_VOLTAGE, CONF_POWER, CONF_PROTOCOL
+from esphome.const import CONF_BATTERY_VOLTAGE, CONF_ID, CONF_POWER, CONF_PROTOCOL
+from esphome.core import core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -36,6 +38,39 @@ PROTOCOLS = {
     PROTOCOL_PI30: pipsolar_ns.PROTOCOL_PI30,
     PROTOCOL_PI17: pipsolar_ns.PROTOCOL_PI17,
 }
+
+
+@dataclass
+class PipsolarData:
+    # hub id -> name of a PI17-only action that targets it
+    pi17_actions: dict[str, str] = field(default_factory=dict)
+
+
+_get_data = core_data_accessor(DOMAIN, PipsolarData)
+
+
+def _pi17_action(name: str) -> Callable[[ConfigType], ConfigType]:
+    """Record the hub a PI17-only action targets, checked against its protocol in final validation."""
+
+    def validator(config: ConfigType) -> ConfigType:
+        _get_data().pi17_actions[config[CONF_ID].id] = name
+        return config
+
+    return validator
+
+
+def _final_validate(config: ConfigType | list[ConfigType]) -> None:
+    pi17_actions = _get_data().pi17_actions
+    for hub in config if isinstance(config, list) else [config]:
+        if hub[CONF_PROTOCOL] != PROTOCOL_PI17 and (
+            action := pi17_actions.get(hub[CONF_ID].id)
+        ):
+            raise cv.Invalid(
+                f"'{action}' needs the PI17 protocol", path=[CONF_PROTOCOL]
+            )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 PIPSOLAR_COMPONENT_SCHEMA = cv.Schema(
     {
@@ -92,24 +127,31 @@ async def to_code(config: ConfigType) -> None:
 
 automation.register_apply_action(
     "pipsolar.set_bms_info",
-    cv.Schema(
-        {
-            cv.GenerateID(): cv.use_id(PipsolarComponent),
-            cv.Required(CONF_BATTERY_VOLTAGE): cv.templatable(cv.voltage),
-            cv.Required(CONF_STATE_OF_CHARGE): cv.templatable(
-                cv.float_range(min=0, max=100)
-            ),
-            cv.Required(CONF_CHARGING_VOLTAGE): cv.templatable(cv.voltage),
-            cv.Required(CONF_FLOAT_VOLTAGE): cv.templatable(cv.voltage),
-            cv.Required(CONF_CUTOFF_VOLTAGE): cv.templatable(cv.voltage),
-            cv.Required(CONF_MAX_CHARGING_CURRENT): cv.templatable(cv.current),
-            cv.Required(CONF_MAX_DISCHARGING_CURRENT): cv.templatable(cv.current),
-            cv.Optional(CONF_STOP_CHARGING, default=False): cv.templatable(cv.boolean),
-            cv.Optional(CONF_STOP_DISCHARGING, default=False): cv.templatable(
-                cv.boolean
-            ),
-            cv.Optional(CONF_FORCE_CHARGING, default=False): cv.templatable(cv.boolean),
-        }
+    cv.All(
+        cv.Schema(
+            {
+                cv.GenerateID(): cv.use_id(PipsolarComponent),
+                cv.Required(CONF_BATTERY_VOLTAGE): cv.templatable(cv.voltage),
+                cv.Required(CONF_STATE_OF_CHARGE): cv.templatable(
+                    cv.float_range(min=0, max=100)
+                ),
+                cv.Required(CONF_CHARGING_VOLTAGE): cv.templatable(cv.voltage),
+                cv.Required(CONF_FLOAT_VOLTAGE): cv.templatable(cv.voltage),
+                cv.Required(CONF_CUTOFF_VOLTAGE): cv.templatable(cv.voltage),
+                cv.Required(CONF_MAX_CHARGING_CURRENT): cv.templatable(cv.current),
+                cv.Required(CONF_MAX_DISCHARGING_CURRENT): cv.templatable(cv.current),
+                cv.Optional(CONF_STOP_CHARGING, default=False): cv.templatable(
+                    cv.boolean
+                ),
+                cv.Optional(CONF_STOP_DISCHARGING, default=False): cv.templatable(
+                    cv.boolean
+                ),
+                cv.Optional(CONF_FORCE_CHARGING, default=False): cv.templatable(
+                    cv.boolean
+                ),
+            }
+        ),
+        _pi17_action("pipsolar.set_bms_info"),
     ),
     automation.ApplyCall(
         "send_bms_info({}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
@@ -130,12 +172,15 @@ automation.register_apply_action(
 
 automation.register_apply_action(
     "pipsolar.set_energy_meter_info",
-    cv.Schema(
-        {
-            cv.GenerateID(): cv.use_id(PipsolarComponent),
-            cv.Required(CONF_POWER): cv.templatable(cv.float_),
-            cv.Required(CONF_MAX_FEED_IN_POWER): cv.templatable(cv.positive_float),
-        }
+    cv.All(
+        cv.Schema(
+            {
+                cv.GenerateID(): cv.use_id(PipsolarComponent),
+                cv.Required(CONF_POWER): cv.templatable(cv.float_),
+                cv.Required(CONF_MAX_FEED_IN_POWER): cv.templatable(cv.positive_float),
+            }
+        ),
+        _pi17_action("pipsolar.set_energy_meter_info"),
     ),
     automation.ApplyCall(
         "send_energy_meter_info({}, {})",

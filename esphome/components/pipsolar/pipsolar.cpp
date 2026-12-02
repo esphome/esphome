@@ -311,10 +311,6 @@ void Pipsolar::write_switch(bool state, const char *on, const char *off) {
 void Pipsolar::send_bms_info(float battery_voltage, float state_of_charge, float charging_voltage, float float_voltage,
                              float cutoff_voltage, float max_charging_current, float max_discharging_current,
                              bool stop_charging, bool stop_discharging, bool force_charging) {
-  if (this->protocol_ != PROTOCOL_PI17) {
-    ESP_LOGW(TAG, "BMS info needs the PI17 protocol");
-    return;
-  }
   for (float value : {battery_voltage, state_of_charge, charging_voltage, float_voltage, cutoff_voltage,
                       max_charging_current, max_discharging_current}) {
     if (!std::isfinite(value) || value < 0.0f) {
@@ -336,10 +332,6 @@ void Pipsolar::send_bms_info(float battery_voltage, float state_of_charge, float
 }
 
 void Pipsolar::send_energy_meter_info(float power, float max_feed_in_power) {
-  if (this->protocol_ != PROTOCOL_PI17) {
-    ESP_LOGW(TAG, "Energy meter info needs the PI17 protocol");
-    return;
-  }
   if (!std::isfinite(power) || !std::isfinite(max_feed_in_power) || max_feed_in_power < 0.0f) {
     ESP_LOGW(TAG, "Energy meter info has an unknown or invalid value, not sent");
     return;
