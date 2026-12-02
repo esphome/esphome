@@ -22,8 +22,8 @@ and their deltas. Two rounds, then `DONE`. The BOOT, START and DONE lines log fr
 - `run.sh NAME` (env `TREE`, `PORT`, `YAML` to build another file as NAME) compiles, uploads, captures 300 s from a
   reset and writes `NAME-events.txt`; exits 1 on a crash line or no `DONE`.
 
-Expected on a working build: burst deltas exactly n (rising) or 2n (both), rates exactly f x 60 or f x 120 per
-minute. 2 us glitches: PCNT counts 0; the ESP32 interrupt counter with the 13 us filter counts 1 per glitch in both
+Expected on a working build: burst deltas exactly n (rising) or 2n (both); rates f x 60 or f x 120 per minute within
+about 30/min, as each 2 s update window can catch one pulse more or less. 2 us glitches: PCNT counts 0; the ESP32 interrupt counter with the 13 us filter counts 1 per glitch in both
 modes; on the C3 the interrupt counter counts every edge (300 rising, 600 both), on dev too. In a lambda or an
 `includes:` header call `(esphome::millis)()` and friends: the generated main.cpp defines function-like macros for
 millis, delay and yield.
