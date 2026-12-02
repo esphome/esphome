@@ -181,3 +181,33 @@ and the platform block (on an ESP32-C3 also `logger: hardware_uart: UART0`).
 
 - Compare the case lines of a PR build and a dev build: they should differ only where the PR changes the parser,
   and every soak request should publish exactly its own answer.
+
+## Duco node types without any UART (#23315)
+
+`scripts/uart_sim/duco/ducovu.hpp` and `duco-common.yaml` put the duco hub on a `virtual_uart`: `on_tx` feeds the box
+model and a 5 ms interval injects the ack and the node info answer (address N reports type N for 1 to 49, then edge
+cases). After discovery (about 130 s) the config calls the discovery `dump_config()` and sweeps
+`duco::node_type_name()` over 0 to 255 (`SWEEP` lines; the names come from flash through `strncpy_P` on ESP8266).
+The model also answers box parameter reads and writes (function 24) for the comfort temperatures 0x12, 0x13
+and 0x14 in group 0A, logged as `BOX REQ` and `BOX WR` lines, for a comfort temperature check (#22847). It works on
+any platform; a board file only needs `substitutions: name:` plus the platform block.
+
+## Duco per-node mode, time remaining and flow level (#23397, #23399)
+
+`scripts/uart_sim/duco/ducond.hpp` is a box with nodes 1 BOX, 2 UCRH, 3 VLVCO2 and 4 UC (all take a mode), 5 a CO2
+sensor (status mode byte FF, mode writes answered with {00} and ignored), and any other address absent (ack only).
+The status answer (0C 02 node) carries the mode, the flow (byte 2), the request level (byte 5, steps every 30 s) and
+the time remaining (bytes 12 and 13, counts down each second; a timed manual mode returns to AUTO at 0). Mode writes
+(0C 04 node code) change only that node and its timer (MANx 900 s, x2 1800 s, x3 2700 s). Every answer logs
+`BOX ANS node N ...`, every write `BOX MODEWR node N ...` and every request `BOX REQ`.
+
+- `gen_nd.py NAME 66|32 n1|m397|m399|combo` writes the board config; n1 is node 1 only, in the shape every release
+  accepts, so it is the frame-identical A/B against dev.
+- `drive_nd.py HOST n1|m397|none OUT` sets the mode selects over the API at fixed times.
+- `check_nd.py CAPTURE` compares each `STATE` line with the last answer for its node and counts requests per minute,
+  per node and per request shape (message id and CRC masked).
+- `run_nd.sh NAME 66|32 VARIANT PLAN SECONDS` generates, builds, flashes, captures, drives and checks.
+- An absent node keeps the hub warning on and logs one `No answer to request` per poll; a node that answers mode FF
+  leaves its select without a state. Both are expected.
+- In an `includes:` header use `esphome::App.get_loop_component_start_time()`, not `esphome::millis()`: on ESP8266
+  the generated main.cpp defines `millis()` as a macro and `esphome::millis()` does not compile.

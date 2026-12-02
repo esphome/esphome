@@ -343,7 +343,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `uart_button/` (UART0 loopback package, API driver with TX and RX counts, runner)
 - `uart_parity/` (raw 8N1/8E1 termios reader, 8E1 receiver model, frame classifier, shelly_dimmer packages)
 - `uart_sim/` (API driver and flash, capture and drive runner for the simulated UART sensors)
-- `uart_sim/duco/` (Duco box model, config generator, runner)
+- `uart_sim/duco/` (Duco box model, config generator, runner; virtual_uart box models for node types and
+  per-node mode, time remaining and flow level, with a config generator, select driver, checker and runner)
 - `uart_sim/pms_feed/` (PMS5003T feeder and capture on the logger port, power management variants)
 - `uart_sim/virtual_uart/` (sds011 and mhz19 models on virtual_uart buses with overflow and ring checks, per platform
   configs, API capture)
