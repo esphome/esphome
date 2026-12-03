@@ -88,6 +88,7 @@ from .const import (
     KEY_REPO,
     KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
+    KEY_TASK_WDT_TIMEOUT_MS,
     KEY_VARIANT,
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -576,6 +577,10 @@ FULL_CPU_FREQUENCIES = set(itertools.chain.from_iterable(CPU_FREQUENCIES.values(
 
 
 _SDKCONFIG_CPU_FREQUENCY_OPTION = "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ"
+_SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
+# ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
+_TASK_WDT_MIN_S = 5
+_TASK_WDT_MAX_S = 60
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -729,6 +734,9 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
     CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
+    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
+        config
+    )
 
     return config
 
@@ -889,6 +897,40 @@ def task_wdt_timeout_ms() -> int:
     For final validation only, as it reads the full config.
     """
     return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
+
+
+def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
+    """Return the task watchdog timeout the firmware gets, in ms; 0 when disabled.
+
+    A CONFIG_ESP_TASK_WDT_TIMEOUT_S in sdkconfig_options wins over watchdog_timeout, as to_code writes
+    the user's options last.
+    """
+    wdt_ms = config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    raw = config[CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS].get(
+        _SDKCONFIG_TASK_WDT_TIMEOUT
+    )
+    if wdt_ms and raw is not None:
+        try:
+            return int(raw) * 1000
+        except ValueError as err:
+            raise cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be a whole number of seconds",
+                path=[
+                    CONF_FRAMEWORK,
+                    CONF_SDKCONFIG_OPTIONS,
+                    _SDKCONFIG_TASK_WDT_TIMEOUT,
+                ],
+            ) from err
+    return wdt_ms
+
+
+def effective_task_wdt_timeout_ms() -> int:
+    """Return the task watchdog timeout the firmware is built with, sdkconfig override included; 0 when disabled.
+
+    Unlike task_wdt_timeout_ms(), which returns the watchdog_timeout option and needs the full
+    config, this is recorded while the esp32 config is validated, so code generation can use it too.
+    """
+    return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
 
 
 def execute_from_psram() -> bool:
@@ -1866,6 +1908,17 @@ def final_validate(config) -> None:
                     f"Please specify {CONF_FLASH_SIZE} within esp32 configuration only"
                 )
             )
+    if config[CONF_WATCHDOG_TIMEOUT].total_milliseconds and not (
+        _TASK_WDT_MIN_S * 1000
+        <= effective_task_wdt_timeout_ms()
+        <= _TASK_WDT_MAX_S * 1000
+    ):
+        errs.append(
+            cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be between {_TASK_WDT_MIN_S} and {_TASK_WDT_MAX_S} seconds",
+                path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
+            )
+        )
     if config[CONF_VARIANT] != VARIANT_ESP32 and advanced[CONF_IGNORE_EFUSE_MAC_CRC]:
         errs.append(
             cv.Invalid(
@@ -2640,9 +2693,10 @@ CONFIG_SCHEMA = cv.All(
                 cv.Any(
                     cv.Range(max=cv.TimePeriod(seconds=0)),
                     cv.Range(
-                        min=cv.TimePeriod(seconds=5), max=cv.TimePeriod(seconds=60)
+                        min=cv.TimePeriod(seconds=_TASK_WDT_MIN_S),
+                        max=cv.TimePeriod(seconds=_TASK_WDT_MAX_S),
                     ),
-                    msg="must be 0s (disabled) or between 5s and 60s",
+                    msg=f"must be 0s (disabled) or between {_TASK_WDT_MIN_S}s and {_TASK_WDT_MAX_S}s",
                 ),
             ),
         }
@@ -3668,7 +3722,7 @@ async def to_code(config):
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_PANIC", True)
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0", False)
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1", False)
-        add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_TIMEOUT_S", wdt)
+        add_idf_sdkconfig_option(_SDKCONFIG_TASK_WDT_TIMEOUT, wdt)
 
     # Disable dynamic log level control to save memory
     add_idf_sdkconfig_option("CONFIG_LOG_DYNAMIC_LEVEL_CONTROL", False)
