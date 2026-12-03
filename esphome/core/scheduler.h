@@ -245,10 +245,7 @@ class Scheduler {
       // This is correct because millis_major_ that creates these values is also 16 bits.
       next_execution_high_ = static_cast<uint16_t>(value >> 32);
     }
-    static const LogString *type_str(Type item_type) {
-      return (item_type == TIMEOUT) ? LOG_STR("timeout") : LOG_STR("interval");
-    }
-    const LogString *get_type_str() const { return type_str(this->type); }
+    const LogString *get_type_str() const { return (type == TIMEOUT) ? LOG_STR("timeout") : LOG_STR("interval"); }
     // The owning component, or nullptr for SELF_POINTER items (whose slot holds source_name instead).
     // All component access goes through this so SELF_POINTER items read as component-less.
     Component *get_component() const { return name_type_ == NameType::SELF_POINTER ? nullptr : component; }
@@ -377,15 +374,20 @@ class Scheduler {
   // IMPORTANT: Must not be inlined - called only for intervals, keeping it out of the hot path saves flash.
   uint32_t __attribute__((noinline)) calculate_interval_offset_(uint32_t delay);
 
+  // Logs recycles after the lock is released (defined in scheduler.cpp)
+  struct RecycleLog;
+
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  // What set_timer_common_ records under the lock and logs after releasing it (RP2's lock masks interrupts)
+  // What set_timer_common_ records under the lock and logs once it is released (RP2's lock masks interrupts)
   struct DebugTimerLog {
-    const LogString *source{nullptr};  // nullptr for a defer() queue item, which gets no set_ line
-    size_t pool_size{0};               // before taking the item; 0 means a new one was allocated
-    char name[48];                     // copy of a non-null STATIC_STRING name, truncated; set only for those
+    const LogString *source;    // nullptr for a defer() queue item, which gets no set_ line
+    const LogString *type_str;  // "timeout" or "interval"
+    uintptr_t static_name;      // the name's address for a STATIC_STRING name, else 0
+    size_t pool_size;           // before taking the item; 0 means a new one was allocated
+    bool interval;
+    char name[48];  // formatted under the lock: a name only has to outlive the item, which may be recycled by then
   };
-  void debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type type, NameType name_type, uintptr_t key,
-                        uint32_t delay, uint32_t offset);
+  void debug_log_timer_(const DebugTimerLog &log, uint32_t delay, uint32_t offset);
   // Logs the recycles recorded under the lock; call only after releasing it
   void debug_log_recycled_();
 #else

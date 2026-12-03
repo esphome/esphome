@@ -15,6 +15,7 @@ ENTRY_RE = re.compile(r"next_execution in -?\d+ms at (\d+)")
 
 
 @pytest.mark.asyncio
+@pytest.mark.shared_yaml("scheduler_debug")
 async def test_scheduler_debug_dump_cancel(
     yaml_config: str,
     run_compiled: RunCompiledFunction,
@@ -45,9 +46,9 @@ async def test_scheduler_debug_dump_cancel(
         run_compiled(yaml_config, line_callback=on_log_line),
         api_client_connected() as client,
     ):
-        await assert_device_name(client, "sched-debug-dump-cancel")
+        await assert_device_name(client, "sched-debug")
         _, services = await client.list_entities_services()
-        service = require_service(services, "run_test")
+        service = require_service(services, "run_dump_cancel")
         running = True
         await client.execute_service(service, {})
         attempts, cancel_failed, executed = await wait_or_fail(

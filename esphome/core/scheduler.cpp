@@ -9,9 +9,6 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
-#ifdef ESPHOME_DEBUG_SCHEDULER
-#include <ranges>
-#endif
 #if defined(USE_RP2) && (defined(USE_WIFI) || defined(USE_ETHERNET))
 #include <hardware/sync.h>
 #endif
@@ -87,14 +84,14 @@ struct SchedulerNameLog {
 // #define ESPHOME_DEBUG_SCHEDULER
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
-// Helper to validate that a pointer looks like it's in static memory; `text` is a copy of the name for the log
-static void validate_static_string(const char *name, const char *text) {
-  if (name == nullptr)
+// Helper to validate that a name's address looks like it's in static memory; `text` is a copy of the name
+static void validate_static_string(uintptr_t addr, const char *text) {
+  if (addr == 0)
     return;
 
   // This is a heuristic check - stack and heap pointers are typically
   // much higher in memory than static data
-  uintptr_t addr = reinterpret_cast<uintptr_t>(name);
+  const void *name = reinterpret_cast<const void *>(addr);  // NOLINT(performance-no-int-to-ptr)
 
   // Create a stack variable to compare against
   int stack_var;
@@ -165,7 +162,7 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
 
   uint32_t offset = 0;
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  DebugTimerLog debug_log;
+  DebugTimerLog debug_log{};
 #endif
   // Take lock early to protect scheduler_item_pool_head_ access
   {
@@ -213,12 +210,10 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
       debug_log.source = item->get_source();
-      // Copied now: a name only has to outlive the item, which the main loop can recycle once the lock is released
-      if (name_type == NameType::STATIC_STRING && key != 0) {
-        strncpy(debug_log.name, reinterpret_cast<const char *>(key),  // NOLINT(performance-no-int-to-ptr)
-                sizeof(debug_log.name) - 1);
-        debug_log.name[sizeof(debug_log.name) - 1] = '\0';
-      }
+      debug_log.type_str = item->get_type_str();
+      debug_log.static_name = name_type == NameType::STATIC_STRING ? key : 0;
+      debug_log.interval = type == SchedulerItem::INTERVAL;
+      strncpy(debug_log.name, SchedulerNameLog{}.format(name_type, key), sizeof(debug_log.name) - 1);
 #endif /* ESPHOME_DEBUG_SCHEDULER */
     }
 
@@ -238,7 +233,7 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
 #endif
   }
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  this->debug_log_timer_(debug_log, type, name_type, key, delay, offset);
+  this->debug_log_timer_(debug_log, delay, offset);
 #endif
 #ifdef ESPHOME_LOG_HAS_VERBOSE
   // Logged after releasing the lock: a logger on_message automation can call back into the scheduler.
@@ -335,33 +330,39 @@ optional<uint32_t> HOT Scheduler::next_schedule_in(uint32_t now) {
   return next_exec - now_64;
 }
 
+// Declared before the lock guard in code that recycles items, so it logs the recycles once the lock is released
+struct Scheduler::RecycleLog {
+  Scheduler *scheduler;
+#ifdef ESPHOME_DEBUG_SCHEDULER
+  ~RecycleLog() { this->scheduler->debug_log_recycled_(); }
+#endif
+};
+
 void Scheduler::full_cleanup_removed_items_() {
   // We hold the lock for the entire cleanup operation because:
   // 1. We're rebuilding the entire items_ list, so we need exclusive access throughout
   // 2. Other threads must see either the old state or the new state, not intermediate states
   // 3. The operation is already expensive (O(n)), so lock overhead is negligible
   // 4. No operations inside can block or take other locks, so no deadlock risk
-  {
-    SchedulerLockGuard guard{this->lock_};
+  RecycleLog recycle_log{this};
+  SchedulerLockGuard guard{this->lock_};
 
-    // Compact in-place: move valid items forward, recycle removed ones
-    size_t write = 0;
-    for (size_t read = 0; read < this->items_.size(); ++read) {
-      if (!is_item_removed_locked_(this->items_[read])) {
-        if (write != read) {
-          this->items_[write] = this->items_[read];
-        }
-        ++write;
-      } else {
-        this->recycle_item_main_loop_(this->items_[read]);
+  // Compact in-place: move valid items forward, recycle removed ones
+  size_t write = 0;
+  for (size_t read = 0; read < this->items_.size(); ++read) {
+    if (!is_item_removed_locked_(this->items_[read])) {
+      if (write != read) {
+        this->items_[write] = this->items_[read];
       }
+      ++write;
+    } else {
+      this->recycle_item_main_loop_(this->items_[read]);
     }
-    this->items_.erase(this->items_.begin() + write, this->items_.end());
-    // Rebuild the heap structure since items are no longer in heap order
-    std::make_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
-    this->to_remove_clear_locked_();
   }
-  this->debug_log_recycled_();
+  this->items_.erase(this->items_.begin() + write, this->items_.end());
+  // Rebuild the heap structure since items are no longer in heap order
+  std::make_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
+  this->to_remove_clear_locked_();
 }
 
 #ifndef ESPHOME_THREAD_SINGLE
@@ -442,9 +443,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
              now_64);
     // Cleanup before debug output
     this->cleanup_();
-    // Snapshot every logged field under the lock and log only the snapshot: the items stay in items_ so
-    // other threads can still cancel them. Only the main loop (here) recycles heap items, so a cancel
-    // during logging just marks them. Sorting happens after the lock (RP2's guard masks interrupts).
+    // Snapshot under the lock and log after it; the items stay in items_, so other threads can still cancel them
     // Reused across dumps; only the main loop resizes items_, so the reservation holds under the lock
     auto &entries = this->debug_dump_entries_;
     entries.clear();
@@ -456,13 +455,11 @@ uint32_t HOT Scheduler::call(uint32_t now) {
                            item->interval, item->get_name_type(), this->is_item_removed_locked_(item)});
       }
     }
-    // entries holds items_'s heap layout; replay its pops with SchedulerItem::Cmp's ordering so equal deadlines
-    // come out in the same order as popping items_ itself. Popped entries collect at the back, last first.
-    for (auto end = entries.end(); end != entries.begin(); --end) {
-      std::pop_heap(entries.begin(), end,
-                    [](const DumpEntry &a, const DumpEntry &b) { return a.next_execution > b.next_execution; });
-    }
-    for (const DumpEntry &entry : std::ranges::reverse_view(entries)) {
+    // Same order as popping items_: sort_heap repeats pop_heap, leaving the first to fire at the back
+    std::sort_heap(entries.begin(), entries.end(),
+                   [](const DumpEntry &a, const DumpEntry &b) { return a.next_execution > b.next_execution; });
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+      const DumpEntry &entry = *it;
       SchedulerNameLog name_log;
       ESP_LOGD(TAG, "  %s '%s/%s' interval=%" PRIu32 " next_execution in %" PRId64 "ms at %" PRIu64 "%s",
                LOG_STR_ARG(entry.type_str), LOG_STR_ARG(entry.source), name_log.format(entry.name_type, entry.name_key),
@@ -495,7 +492,6 @@ uint32_t HOT Scheduler::call(uint32_t now) {
       // Not reached timeout yet, done for this call
       break;
     }
-    this->debug_log_recycled_();
     // Check if item is marked for removal
     // This handles two cases:
     // 1. Item was marked for removal after cleanup_() but before we got here
@@ -503,6 +499,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 #ifdef ESPHOME_THREAD_MULTI_NO_ATOMICS
     // Multi-threaded platforms without atomics: must take lock to safely read remove flag
     {
+      RecycleLog recycle_log{this};
       SchedulerLockGuard guard{this->lock_};
       if (is_item_removed_locked_(item)) {
         this->recycle_item_main_loop_(this->pop_raw_locked_());
@@ -513,6 +510,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 #else
     // Single-threaded or multi-threaded with atomics: can check without lock
     if (is_item_removed_(item)) {
+      RecycleLog recycle_log{this};
       SchedulerLockGuard guard{this->lock_};
       this->recycle_item_main_loop_(this->pop_raw_locked_());
       this->to_remove_decrement_locked_();
@@ -522,6 +520,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 
     // Don't run on failed components (is_item_failed_ exempts SELF_POINTER delays).
     if (this->is_item_failed_(item)) {
+      RecycleLog recycle_log{this};
       SchedulerLockGuard guard{this->lock_};
       this->recycle_item_main_loop_(this->pop_raw_locked_());
       continue;
@@ -542,6 +541,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
     //  - timeouts/intervals get cancelled
     now = this->execute_item_(item, now);
 
+    RecycleLog recycle_log{this};
     SchedulerLockGuard guard{this->lock_};
 
     // Only pop after function call, this ensures we were reachable
@@ -577,9 +577,6 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 
     has_added_items |= !this->to_add_.empty();
   }
-#ifdef ESPHOME_DEBUG_SCHEDULER
-  this->debug_log_recycled_();
-#endif
 
   if (has_added_items) {
     this->process_to_add();
@@ -604,22 +601,20 @@ uint32_t HOT Scheduler::call(uint32_t now) {
   return now;
 }
 void HOT Scheduler::process_to_add_slow_path_() {
-  {
-    SchedulerLockGuard guard{this->lock_};
-    for (auto *it : this->to_add_) {
-      if (is_item_removed_locked_(it)) {
-        // Recycle cancelled items
-        this->recycle_item_main_loop_(it);
-        continue;
-      }
-
-      this->items_.push_back(it);
-      std::push_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
+  RecycleLog recycle_log{this};
+  SchedulerLockGuard guard{this->lock_};
+  for (auto *it : this->to_add_) {
+    if (is_item_removed_locked_(it)) {
+      // Recycle cancelled items
+      this->recycle_item_main_loop_(it);
+      continue;
     }
-    this->to_add_.clear();
-    this->to_add_count_clear_locked_();
+
+    this->items_.push_back(it);
+    std::push_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
   }
-  this->debug_log_recycled_();
+  this->to_add_.clear();
+  this->to_add_count_clear_locked_();
 }
 bool HOT Scheduler::cleanup_slow_path_() {
   // We must hold the lock for the entire cleanup operation because:
@@ -630,20 +625,16 @@ bool HOT Scheduler::cleanup_slow_path_() {
   // 4. We need a consistent view of items_ and to_remove_ throughout the operation
   // Without the lock, we could access items_ while another thread is reading it,
   // leading to race conditions
-  bool has_items;
-  {
-    SchedulerLockGuard guard{this->lock_};
-    while (!this->items_.empty()) {
-      SchedulerItem *item = this->items_[0];
-      if (!this->is_item_removed_locked_(item))
-        break;
-      this->to_remove_decrement_locked_();
-      this->recycle_item_main_loop_(this->pop_raw_locked_());
-    }
-    has_items = !this->items_.empty();
+  RecycleLog recycle_log{this};
+  SchedulerLockGuard guard{this->lock_};
+  while (!this->items_.empty()) {
+    SchedulerItem *item = this->items_[0];
+    if (!this->is_item_removed_locked_(item))
+      break;
+    this->to_remove_decrement_locked_();
+    this->recycle_item_main_loop_(this->pop_raw_locked_());
   }
-  this->debug_log_recycled_();
-  return has_items;
+  return !this->items_.empty();
 }
 Scheduler::SchedulerItem *HOT Scheduler::pop_raw_locked_() {
   std::pop_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
@@ -815,8 +806,7 @@ void Scheduler::trim_freelist() {
 }
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
-void Scheduler::debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type type, NameType name_type, uintptr_t key,
-                                 uint32_t delay, uint32_t offset) {
+void Scheduler::debug_log_timer_(const DebugTimerLog &log, uint32_t delay, uint32_t offset) {
   if (log.pool_size > 0) {
     ESP_LOGD(TAG, "Reused item from pool (pool size now: %zu)", log.pool_size - 1);
   } else {
@@ -825,19 +815,13 @@ void Scheduler::debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type t
   if (log.source == nullptr)
     return;
 
-  // Validate static strings in debug mode
-  if (name_type == NameType::STATIC_STRING && key != 0) {
-    validate_static_string(reinterpret_cast<const char *>(key), log.name);  // NOLINT(performance-no-int-to-ptr)
-  }
-
-  SchedulerNameLog name_log;
-  const char *name = (name_type == NameType::STATIC_STRING && key != 0) ? log.name : name_log.format(name_type, key);
-  const char *type_name = LOG_STR_ARG(SchedulerItem::type_str(type));
-  if (type == SchedulerItem::TIMEOUT) {
-    ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ")", type_name, LOG_STR_ARG(log.source), name, type_name, delay);
+  validate_static_string(log.static_name, log.name);
+  const char *type_str = LOG_STR_ARG(log.type_str);
+  if (!log.interval) {
+    ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ")", type_str, LOG_STR_ARG(log.source), log.name, type_str, delay);
   } else {
-    ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ", offset=%" PRIu32 ")", type_name, LOG_STR_ARG(log.source), name,
-             type_name, delay, offset);
+    ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ", offset=%" PRIu32 ")", type_str, LOG_STR_ARG(log.source),
+             log.name, type_str, delay, offset);
   }
 }
 

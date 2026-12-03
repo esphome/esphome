@@ -6,16 +6,16 @@ from esphome.types import ConfigType
 
 DEPENDENCIES = ["logger"]
 
-scheduler_log_reentry_component_ns = cg.esphome_ns.namespace(
-    "scheduler_log_reentry_component"
+scheduler_debug_test_component_ns = cg.esphome_ns.namespace(
+    "scheduler_debug_test_component"
 )
-SchedulerLogReentryComponent = scheduler_log_reentry_component_ns.class_(
-    "SchedulerLogReentryComponent", cg.Component
+SchedulerDebugTestComponent = scheduler_debug_test_component_ns.class_(
+    "SchedulerDebugTestComponent", cg.Component
 )
 
 CONFIG_SCHEMA = cv.Schema(
     {
-        cv.GenerateID(): cv.declare_id(SchedulerLogReentryComponent),
+        cv.GenerateID(): cv.declare_id(SchedulerDebugTestComponent),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
