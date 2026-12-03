@@ -43,8 +43,8 @@ static const char *frame_size_to_str(framesize_t size) {
       return "1280x1024 (SXGA)";
     case FRAMESIZE_UXGA:
       return "1600x1200 (UXGA)";
-    case FRAMESIZE_HD:     
-      return "1280x720 (HD)"; 
+    case FRAMESIZE_HD:
+      return "1280x720 (HD)";
     case FRAMESIZE_FHD:
       return "1920x1080 (FHD)";
     case FRAMESIZE_P_HD:
@@ -61,8 +61,8 @@ static const char *frame_size_to_str(framesize_t size) {
       return "1080x1920 (P_FHD)";
     case FRAMESIZE_QSXGA:
       return "2560x1920 (QSXGA)";
-    case FRAMESIZE_5MP:     
-      return "2592x1944 (5MP)"; 
+    case FRAMESIZE_5MP:
+      return "2592x1944 (5MP)";
     default:
       return "UNKNOWN";
   }
