@@ -147,11 +147,7 @@ concept OTABackendContract = requires(T backend, size_t image_size, uint8_t *dat
   typename std::bool_constant<T::supports_compression()>;
 };
 
-/** Listener interface for OTA state changes.
- *
- * Components can implement this interface to receive OTA state updates
- * without the overhead of std::function callbacks.
- */
+/// Deprecated, use OTAGlobalStateListener. Removed in 2027.7.0.
 class OTAStateListener {
  public:
   virtual void on_ota_state(OTAState state, float progress, uint8_t error) = 0;
@@ -164,11 +160,15 @@ class OTAComponent : public Component {
 #ifdef USE_OTA_STATE_LISTENER
  public:
 #ifdef USE_OTA_COMPONENT_STATE_LISTENER
+  ESPDEPRECATED("Call ota.request_ota_global_state_listener() in to_code and use "
+                "get_global_ota_callback()->add_global_state_listener() instead, checking the component. "
+                "Removed in 2027.7.0",
+                "2027.1.0")
   void add_state_listener(OTAStateListener *listener) { this->state_listeners_.push_back(listener); }
 #endif
 #ifdef OTA_STATE_CALLBACK_COUNT
-  /// For the generated on_* automations: codegen sizes the list, so other code should use add_state_listener()
-  /// (request_ota_state_listeners()).
+  /// For the generated on_* automations: codegen sizes the list, so other code should use
+  /// add_global_state_listener() (request_ota_global_state_listener()).
   /// One list serves every OTA component and runs before the listeners; each callback checks component and
   /// is_failed() itself.
   template<typename F> static void add_state_callback(F &&callback) { state_callbacks.add(std::forward<F>(callback)); }

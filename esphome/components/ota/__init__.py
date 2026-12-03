@@ -116,8 +116,9 @@ GLOBAL_LISTENER_COUNT_DEFINE = "ESPHOME_OTA_GLOBAL_LISTENER_COUNT"
 _request_global_listener_slot = cg.slot_counter(GLOBAL_LISTENER_COUNT_DEFINE)
 
 
+# Remove in 2027.7.0, with OTAData.component_listener and its define in final_step()
 def request_ota_component_state_listeners() -> None:
-    """Compile in OTAComponent::add_state_listener() without a global listener slot."""
+    """Compile in the deprecated OTAComponent::add_state_listener(), removed in 2027.7.0."""
     _get_data().component_listener = True
 
 
@@ -127,7 +128,10 @@ def request_ota_global_state_listener() -> None:
 
 
 def request_ota_state_listeners() -> None:
-    """Compile in OTAComponent::add_state_listener() and reserve one global listener slot per call."""
+    """Kept for older external components; new code calls request_ota_global_state_listener().
+
+    Reserves one global listener slot per call and compiles in the deprecated add_state_listener().
+    """
     request_ota_component_state_listeners()
     _request_global_listener_slot()
 
