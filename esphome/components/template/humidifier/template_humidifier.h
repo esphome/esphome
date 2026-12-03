@@ -138,7 +138,7 @@ class TemplateHumidifier final : public Component, public humidifier::Humidifier
     this->model_.set_active(active_ != nullptr && active_->has_state() && active_->state);
 #endif
     // Validate attributes independently so one invalid source cannot hide another.
-    auto target = std::move(snapshot.target_humidity);
+    auto target = snapshot.target_humidity;
     auto mode = std::move(snapshot.mode);
     snapshot.target_humidity.reset();
     snapshot.mode.reset();
@@ -152,7 +152,7 @@ class TemplateHumidifier final : public Component, public humidifier::Humidifier
     }
     if (mode) {
       humidifier::HumidifierCommand update;
-      update.mode = mode;
+      update.mode = std::move(mode);
       this->model_.apply(update);
     }
     // A linked source may itself be optimistic; its state is not proof of hardware feedback.

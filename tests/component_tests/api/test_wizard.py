@@ -1277,6 +1277,8 @@ WIZARD_UNSUPPORTED_PLATFORMS: set[str] = {
     "media_player",
     # No ESPHome component provides one
     "siren",
+    # aioesphomeapi has no HumidifierInfo model yet; the companion API PR adds it
+    "humidifier",
 }
 
 

@@ -33,7 +33,7 @@ class HumidifierModel {
   const std::vector<std::string> &modes() const { return modes_; }
 
   bool validate(const HumidifierCommand &command) const {
-    if (command.target_humidity && !valid_target(*command.target_humidity)) {
+    if (command.target_humidity && !valid_target_(*command.target_humidity)) {
       return false;
     }
     if (command.mode && std::find(modes_.begin(), modes_.end(), *command.mode) == modes_.end()) {
@@ -78,7 +78,7 @@ class HumidifierModel {
 
  private:
   static bool valid_humidity(float value) { return std::isfinite(value) && value >= 0 && value <= 100; }
-  bool valid_target(float value) const {
+  bool valid_target_(float value) const {
     if (!valid_humidity(value) || value < min_ || value > max_) {
       return false;
     }
