@@ -425,17 +425,8 @@ uint32_t HOT Scheduler::call(uint32_t now) {
     // Snapshot every logged field under the lock and log only the snapshot: the items stay in items_ so
     // other threads can still cancel them. Only the main loop (here) recycles heap items, so a cancel
     // during logging just marks them. Sorting happens after the lock (RP2's guard masks interrupts).
-    struct DumpEntry {
-      uint64_t next_execution;
-      uintptr_t name_key;
-      const LogString *type_str;
-      const LogString *source;
-      uint32_t interval;
-      NameType name_type;
-      bool cancelled;
-    };
     // Reused across dumps; only the main loop resizes items_, so the reservation holds under the lock
-    static std::vector<DumpEntry> entries;
+    auto &entries = this->debug_dump_entries_;
     entries.clear();
     entries.reserve(this->items_.size());
     {
