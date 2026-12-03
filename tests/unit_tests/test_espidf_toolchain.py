@@ -295,26 +295,22 @@ def test_get_idf_env_pops_inherited_idf_target(setup_core: Path) -> None:
     assert "IDF_TARGET" not in env
 
 
-def test_get_idf_env_sets_kconfig_report_verbosity(setup_core: Path) -> None:
-    """The Kconfig report verbosity is set, so cmake does not note that it is unset."""
+@pytest.mark.parametrize(
+    ("inherited", "expected"),
+    [(None, "default"), ("verbose", "verbose")],
+)
+def test_get_idf_env_kconfig_report_verbosity(
+    setup_core: Path, inherited: str | None, expected: str
+) -> None:
+    """The Kconfig report verbosity defaults to IDF's fallback; an inherited value wins."""
     toolchain._cache().env.clear()
     with patch.dict(os.environ, {"IDF_PATH": str(setup_core)}):
-        os.environ.pop("KCONFIG_REPORT_VERBOSITY", None)
+        if inherited is None:
+            os.environ.pop("KCONFIG_REPORT_VERBOSITY", None)
+        else:
+            os.environ["KCONFIG_REPORT_VERBOSITY"] = inherited
         env = toolchain._get_idf_env(version="5.5.4")
-    assert env["KCONFIG_REPORT_VERBOSITY"] == "default"
-
-
-def test_get_idf_env_keeps_inherited_kconfig_report_verbosity(
-    setup_core: Path,
-) -> None:
-    """A Kconfig report verbosity from the parent environment wins."""
-    toolchain._cache().env.clear()
-    with patch.dict(
-        os.environ,
-        {"IDF_PATH": str(setup_core), "KCONFIG_REPORT_VERBOSITY": "verbose"},
-    ):
-        env = toolchain._get_idf_env(version="5.5.4")
-    assert env["KCONFIG_REPORT_VERBOSITY"] == "verbose"
+    assert env["KCONFIG_REPORT_VERBOSITY"] == expected
 
 
 def test_get_cmake_output_without_build_dir(setup_core: Path) -> None:
