@@ -276,7 +276,7 @@ leave alone.
   component's own log or debug lines by calling back into it: a raw logger callback, an API log subscriber, or a
   `logger` `on_message` automation (including a `logger.log` action in it) that schedules or cancels timers, changes
   the entity whose update is being logged, or logs again. `on_message` skips the scheduler's own tag, debug output
-  such as `debug_scheduler` is a diagnostic aid, and nobody writes such a listener.
+  such as `debug_scheduler` is a diagnostic aid, and real configurations do not use one.
 
 ## Python conventions
 
