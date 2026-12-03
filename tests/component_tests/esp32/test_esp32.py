@@ -426,12 +426,13 @@ def test_effective_task_wdt_timeout_ms(
 
 
 @pytest.mark.parametrize(
-    ("watchdog_timeout", "override"), [("5s", "5"), ("5s", "30"), ("0s", "3")]
+    ("watchdog_timeout", "override"),
+    [("5s", "5"), ("5s", "30"), ("5s", "60"), ("0s", "3")],
 )
 def test_task_wdt_sdkconfig_override_accepted(
     set_core_config: SetCoreConfigCallable, watchdog_timeout: str, override: str
 ) -> None:
-    """A 5 s or longer override passes, and a disabled watchdog ignores the option."""
+    """An override from 5 to 60 s passes, and a disabled watchdog ignores the option."""
     set_core_config(PlatformFramework.ESP32_IDF, full_config={CONF_ESPHOME: {}})
     from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
 
@@ -669,8 +670,19 @@ def test_esp32_rejects_unsupported_cli_toolchain(
                     "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "3"},
                 },
             },
-            r"The task watchdog timeout must be at least 5 seconds; raise 'CONFIG_ESP_TASK_WDT_TIMEOUT_S' to 5 or more @ data\['framework'\]\['sdkconfig_options'\]",
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be between 5 and 60 seconds @ data\['framework'\]\['sdkconfig_options'\]",
             id="task_wdt_sdkconfig_override_below_5s",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "120"},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be between 5 and 60 seconds @ data\['framework'\]\['sdkconfig_options'\]",
+            id="task_wdt_sdkconfig_override_above_60s",
         ),
         pytest.param(
             {

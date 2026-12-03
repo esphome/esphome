@@ -578,6 +578,9 @@ FULL_CPU_FREQUENCIES = set(itertools.chain.from_iterable(CPU_FREQUENCIES.values(
 
 _SDKCONFIG_CPU_FREQUENCY_OPTION = "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ"
 _SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
+# ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
+_TASK_WDT_MIN_S = 5
+_TASK_WDT_MAX_S = 60
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -1905,15 +1908,14 @@ def final_validate(config) -> None:
                     f"Please specify {CONF_FLASH_SIZE} within esp32 configuration only"
                 )
             )
-    # The main loop feeds the task watchdog every 1/5 of its timeout
-    if (
-        config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
-        and effective_task_wdt_timeout_ms() < 5000
+    if config[CONF_WATCHDOG_TIMEOUT].total_milliseconds and not (
+        _TASK_WDT_MIN_S * 1000
+        <= effective_task_wdt_timeout_ms()
+        <= _TASK_WDT_MAX_S * 1000
     ):
         errs.append(
             cv.Invalid(
-                "The task watchdog timeout must be at least 5 seconds; "
-                f"raise '{_SDKCONFIG_TASK_WDT_TIMEOUT}' to 5 or more",
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be between {_TASK_WDT_MIN_S} and {_TASK_WDT_MAX_S} seconds",
                 path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
             )
         )
@@ -2691,9 +2693,10 @@ CONFIG_SCHEMA = cv.All(
                 cv.Any(
                     cv.Range(max=cv.TimePeriod(seconds=0)),
                     cv.Range(
-                        min=cv.TimePeriod(seconds=5), max=cv.TimePeriod(seconds=60)
+                        min=cv.TimePeriod(seconds=_TASK_WDT_MIN_S),
+                        max=cv.TimePeriod(seconds=_TASK_WDT_MAX_S),
                     ),
-                    msg="must be 0s (disabled) or between 5s and 60s",
+                    msg=f"must be 0s (disabled) or between {_TASK_WDT_MIN_S}s and {_TASK_WDT_MAX_S}s",
                 ),
             ),
         }
