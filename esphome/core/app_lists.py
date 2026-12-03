@@ -114,7 +114,11 @@ async def _emit_entity_lists() -> None:
             "entities cannot be added at run time",
         )
     for upper, count_define, reason in _FIXED_LISTS:
-        if (objs := state.lists.get(upper)) is not None:
+        objs = state.lists.get(upper)
+        # A USE_* defined directly (test harnesses) still needs the table it references
+        if objs is None and f"USE_{upper}" in defined:
+            objs = []
+        if objs is not None:
             _emit_list(upper, objs, count_define, reason)
 
 

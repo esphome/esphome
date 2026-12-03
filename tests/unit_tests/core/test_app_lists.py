@@ -185,3 +185,15 @@ def test_fixed_list_count_override_is_rejected(upper: str, count_define: str) ->
         match=f"{count_define} is defined as 4 elsewhere.*come from the YAML",
     ):
         CORE.flush_tasks()
+
+
+def test_directly_defined_serial_proxy_gets_an_empty_list() -> None:
+    # Test harnesses define USE_SERIAL_PROXY without adding a proxy; the getter still needs the table
+    cg.add_define("USE_SERIAL_PROXY")
+    app_lists.schedule_emit()
+    CORE.flush_tasks()
+    assert get_define_value("SERIAL_PROXY_COUNT") == "0"
+    assert (
+        "esphome::app_lists::APP_SERIAL_PROXY_LIST PROGMEM = {nullptr};"
+        in CORE.cpp_global_section
+    )
