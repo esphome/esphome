@@ -11,6 +11,7 @@ from esphome.components.tflite_model_io.model_reader import (
     _peak_activation_bytes,
     _subgraphs,
     _Tensor,
+    _tensor_spec,
 )
 
 
@@ -180,3 +181,36 @@ def test_a_string_that_is_not_utf8_is_rejected() -> None:
 def test_a_field_past_the_vtable_is_absent() -> None:
     buffer = model_reader._FlatBuffer(_ONE_FIELD_TABLE, Path("model.tflite"))
     assert buffer.string_field(8, 1) is None
+
+
+def test_a_variable_tensor_is_live_for_the_whole_run() -> None:
+    """State kept between invocations is not free between its first and last use."""
+    tensors = [_Tensor(10, True), _Tensor(20, True, variable=True), _Tensor(5, True)]
+    operators = [([], [0]), ([0], [2])]
+
+    assert _peak_activation_bytes(tensors, operators, [], [2]) == 35
+
+
+class _Untyped:
+    """A flatbuffer whose only tensor is an int8 one without quantization."""
+
+    path = "model.tflite"
+
+    def i8_field(self, table: int, field_id: int) -> int | None:
+        return 9
+
+    def field(self, table: int, field_id: int) -> None:
+        return None
+
+    def i32_vector(self, table: int, field_id: int) -> list[int]:
+        return [1]
+
+
+def test_a_quantized_type_without_quantization_is_reported(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Scale 1 and zero point 0 are assumed, and the model author should hear of it."""
+    spec = _tensor_spec(_Untyped(), 0)
+
+    assert (spec.type, spec.scale, spec.zero_point) == ("int8", 1.0, 0)
+    assert "no quantization parameters" in caplog.text

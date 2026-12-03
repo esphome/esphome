@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from pathlib import Path
 import struct
 
 from .builtin_codes import BUILTIN_OPERATOR_NAMES
+
+_LOGGER = logging.getLogger(__name__)
 
 _TFL3_IDENTIFIER = b"TFL3"
 
@@ -31,6 +34,7 @@ _TENSOR_SHAPE = 0
 _TENSOR_TYPE = 1
 _TENSOR_BUFFER = 2
 _TENSOR_QUANTIZATION = 4
+_TENSOR_IS_VARIABLE = 5
 
 # Fields of the QuantizationParameters table, one entry per tensor.
 _QUANT_SCALE = 2
@@ -80,6 +84,9 @@ TENSOR_TYPE_NAMES: dict[int, str] = {
     18: "bfloat16",
 }
 
+# Integer types whose values mean nothing without a scale and a zero point.
+_QUANTIZED_TYPES = frozenset({"uint8", "int8", "int16"})
+
 # Calibrated against TFLM's arena_used_bytes() on quantized models: TFLM needed 1.8x to 2.1x the live peak.
 _ARENA_SAFETY_FACTOR_TENTHS = 22
 _ARENA_HEAD_OVERHEAD = 64
@@ -122,6 +129,9 @@ class ModelIo:
 class _Tensor:
     size: int  # bytes, 0 for a type with no known element size
     in_arena: bool  # allocated in the arena rather than read from the model
+    variable: bool = (
+        False  # state kept across invocations, so it is live for the whole run
+    )
 
 
 class _FlatBuffer:
@@ -302,6 +312,7 @@ def _tensor_spec(buffer: _FlatBuffer, table: int) -> TensorSpec:
             f"{buffer.path}: tensor type {code} is not one of the known types"
         )
     scale, zero_point = 1.0, 0
+    quantized = False
     if (position := buffer.field(table, _TENSOR_QUANTIZATION)) is not None:
         quantization = buffer.indirect(position)
         scales = buffer.f32_vector(quantization, _QUANT_SCALE)
@@ -313,6 +324,13 @@ def _tensor_spec(buffer: _FlatBuffer, table: int) -> TensorSpec:
             )
         scale = scales[0] if scales else 1.0
         zero_point = zero_points[0] if zero_points else 0
+        quantized = bool(scales)
+    if not quantized and type_name in _QUANTIZED_TYPES:
+        _LOGGER.warning(
+            "%s: a %s tensor has no quantization parameters, so a scale of 1 and a zero point of 0 are assumed",
+            buffer.path,
+            type_name,
+        )
     return TensorSpec(
         shape=tuple(buffer.i32_vector(table, _TENSOR_SHAPE)),
         type=type_name,
@@ -413,7 +431,8 @@ def _read_tensors(
                     f"{buffer.path}: tensor dimension {dimension} is negative"
                 )
             elements *= dimension
-        tensors.append(_Tensor((element_size or 0) * elements, in_arena))
+        variable = bool(buffer.i8_field(table, _TENSOR_IS_VARIABLE))
+        tensors.append(_Tensor((element_size or 0) * elements, in_arena, variable))
     return tensors
 
 
@@ -474,6 +493,11 @@ def _peak_activation_bytes(
                 )
             first_use.setdefault(tensor, index)
             last_use[tensor] = max(index, last_use.get(tensor, index))
+    # A variable tensor holds state between invocations, so it is not free between its first and last use.
+    for index, tensor in enumerate(tensors):
+        if tensor.variable and tensor.in_arena:
+            first_use[index] = 0
+            last_use[index] = last_operator
     arena_tensors = [
         (index, tensor.size)
         for index, tensor in enumerate(tensors)
