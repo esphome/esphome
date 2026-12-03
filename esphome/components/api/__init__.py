@@ -611,8 +611,7 @@ def _add_action_strings(index: int, strings: list[str | None]) -> MockObj:
 
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     CORE.register_controller(var)
 

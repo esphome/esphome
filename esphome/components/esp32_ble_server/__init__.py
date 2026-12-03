@@ -787,9 +787,7 @@ async def to_code(config):
     esp32_ble.register_bt_logger(BTLoggers.GATT, BTLoggers.SMP)
     cg.add_define("USE_ESP32_BLE_UUID")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     parent = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
     esp32_ble.register_gatts_event_handler(parent, var)

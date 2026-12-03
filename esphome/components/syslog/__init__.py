@@ -4,7 +4,7 @@ from esphome.components.logger import LOG_LEVELS, is_log_level, request_log_list
 from esphome.components.time import RealTimeClock
 from esphome.components.udp import CONF_UDP_ID
 import esphome.config_validation as cv
-from esphome.const import CONF_FORMAT, CONF_ID, CONF_LEVEL, CONF_PORT, CONF_TIME_ID
+from esphome.const import CONF_FORMAT, CONF_LEVEL, CONF_PORT, CONF_TIME_ID
 from esphome.cpp_types import Component, Parented
 from esphome.types import ConfigType
 
@@ -42,8 +42,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(parent.set_broadcast_port(config[CONF_PORT]))
     cg.add(parent.set_should_broadcast())
     level = LOG_LEVELS[config[CONF_LEVEL]]
-    var = cg.new_Pvariable(config[CONF_ID], level, time)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, level, time)
     request_log_listener()  # Request a log listener slot for syslog
     await cg.register_parented(var, parent)
     cg.add(var.set_strip(config[CONF_STRIP]))

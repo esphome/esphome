@@ -5,7 +5,6 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CODE,
-    CONF_ID,
     CONF_INVERTED,
     CONF_NAME,
     CONF_PULSE_LENGTH,
@@ -84,8 +83,7 @@ async def to_code(config: ConfigType) -> None:
         from esphome.components.esp8266.const import use_timer1
 
         use_timer1(DOMAIN)
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     pin_read = await gpio_pin_expression(config[CONF_READ_PIN])
     pin_write = await gpio_pin_expression(config[CONF_WRITE_PIN])

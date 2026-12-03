@@ -3,7 +3,7 @@ from esphome.components import network, socket
 from esphome.components.light.effects import register_addressable_effect
 from esphome.components.light.types import AddressableLightEffect
 import esphome.config_validation as cv
-from esphome.const import CONF_CHANNELS, CONF_ID, CONF_METHOD, CONF_NAME
+from esphome.const import CONF_CHANNELS, CONF_METHOD, CONF_NAME
 from esphome.core import ID
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
@@ -45,8 +45,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     cg.add(var.set_method(METHODS[config[CONF_METHOD]]))
     if config[CONF_ARBITRATE_SOURCES]:
         cg.add_define("USE_E131_ARBITRATION")

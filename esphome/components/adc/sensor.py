@@ -18,7 +18,6 @@ from esphome.config_helpers import filter_source_files_from_platform
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ATTENUATION,
-    CONF_ID,
     CONF_NUMBER,
     CONF_PIN,
     CONF_RAW,
@@ -145,8 +144,7 @@ def _overlay_io_channels() -> str:
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await sensor.register_sensor(var, config)
 
     if config[CONF_PIN] == "VCC":

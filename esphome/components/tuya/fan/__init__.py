@@ -1,12 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import fan
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_ID,
-    CONF_OPTIMISTIC,
-    CONF_SPEED_COUNT,
-    CONF_SWITCH_DATAPOINT,
-)
+from esphome.const import CONF_OPTIMISTIC, CONF_SPEED_COUNT, CONF_SWITCH_DATAPOINT
 
 from .. import CONF_TUYA_ID, Tuya, tuya_ns
 
@@ -39,8 +34,7 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config):
     parent = await cg.get_variable(config[CONF_TUYA_ID])
 
-    var = cg.new_Pvariable(config[CONF_ID], parent, config[CONF_SPEED_COUNT])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, parent, config[CONF_SPEED_COUNT])
     await fan.register_fan(var, config)
 
     cg.add_optional(var.set_speed_id, config.get(CONF_SPEED_DATAPOINT))
