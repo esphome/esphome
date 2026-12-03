@@ -71,6 +71,9 @@ extern Device *const APP_DEVICE_LIST[];
 #ifdef USE_AREAS
 extern Area *const APP_AREA_LIST[];
 #endif
+#ifdef USE_SERIAL_PROXY
+extern serial_proxy::SerialProxy *const APP_SERIAL_PROXY_LIST[];
+#endif
 // NOLINTBEGIN(bugprone-macro-parentheses)
 #define ENTITY_TYPE_(type, singular, plural, count, upper) extern type *const APP_##upper##_LIST[];
 #define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
@@ -159,13 +162,6 @@ class Application {
 #undef ENTITY_TYPE_
 #undef ENTITY_CONTROLLER_TYPE_
   // NOLINTEND(bugprone-macro-parentheses)
-
-#ifdef USE_SERIAL_PROXY
-  void register_serial_proxy(serial_proxy::SerialProxy *proxy) {
-    proxy->set_instance_index(this->serial_proxies_.size());
-    this->serial_proxies_.push_back(proxy);
-  }
-#endif
 
   /// Reserve space for components to avoid memory fragmentation
 
@@ -413,7 +409,10 @@ class Application {
   // NOLINTEND(bugprone-macro-parentheses)
 
 #ifdef USE_SERIAL_PROXY
-  auto &get_serial_proxies() const { return this->serial_proxies_; }
+  /// Index i is the proxy whose instance index is i.
+  AppList<serial_proxy::SerialProxy, SERIAL_PROXY_COUNT> get_serial_proxies() const {
+    return AppList<serial_proxy::SerialProxy, SERIAL_PROXY_COUNT>(app_lists::APP_SERIAL_PROXY_LIST);
+  }
 #endif
 
   Scheduler scheduler;
@@ -599,10 +598,6 @@ class Application {
 
   // StaticVectors (largest members - contain actual array data inline)
   StaticVector<Component *, ESPHOME_COMPONENT_COUNT> components_{};
-
-#ifdef USE_SERIAL_PROXY
-  StaticVector<serial_proxy::SerialProxy *, SERIAL_PROXY_COUNT> serial_proxies_{};
-#endif
 };
 
 /// Global storage of Application pointer - only one Application can exist.

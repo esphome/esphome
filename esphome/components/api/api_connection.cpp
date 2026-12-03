@@ -1674,7 +1674,7 @@ static void send_serial_proxy_ack(APIConnection *conn, uint32_t instance, enums:
 }
 
 void APIConnection::on_serial_proxy_configure_request(const SerialProxyConfigureRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
+  auto proxies = App.get_serial_proxies();
   if (msg.instance >= proxies.size()) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range (max %" PRIu32 ")", msg.instance,
              static_cast<uint32_t>(proxies.size()));
@@ -1689,7 +1689,7 @@ void APIConnection::on_serial_proxy_configure_request(const SerialProxyConfigure
 }
 
 void APIConnection::on_serial_proxy_write_request(const SerialProxyWriteRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
+  auto proxies = App.get_serial_proxies();
   if (msg.instance >= proxies.size()) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     return;
@@ -1698,7 +1698,7 @@ void APIConnection::on_serial_proxy_write_request(const SerialProxyWriteRequest 
 }
 
 void APIConnection::on_serial_proxy_set_modem_pins_request(const SerialProxySetModemPinsRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
+  auto proxies = App.get_serial_proxies();
   if (msg.instance >= proxies.size()) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODEM_PINS,
@@ -1711,7 +1711,7 @@ void APIConnection::on_serial_proxy_set_modem_pins_request(const SerialProxySetM
 }
 
 void APIConnection::on_serial_proxy_get_modem_pins_request(const SerialProxyGetModemPinsRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
+  auto proxies = App.get_serial_proxies();
   SerialProxyGetModemPinsResponse resp{};
   resp.instance = msg.instance;
   if (msg.instance >= proxies.size()) {
@@ -1747,7 +1747,7 @@ void APIConnection::send_serial_proxy_identity(const SerialProxyIdentity &msg) {
 }
 
 void APIConnection::on_serial_proxy_request(const SerialProxyRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
+  auto proxies = App.get_serial_proxies();
   if (msg.instance >= proxies.size()) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     send_serial_proxy_ack(this, msg.instance, msg.type, enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
@@ -1779,7 +1779,7 @@ void APIConnection::on_serial_proxy_request(const SerialProxyRequest &msg) {
 }
 
 void APIConnection::on_serial_proxy_set_mode_request(const SerialProxySetModeRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
+  auto proxies = App.get_serial_proxies();
   if (msg.instance >= proxies.size()) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODE,

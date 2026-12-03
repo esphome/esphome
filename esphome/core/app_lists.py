@@ -36,6 +36,19 @@ def use_define(platform: str) -> str:
     return f"USE_{_upper(platform)}"
 
 
+_DEVICES_AND_AREAS = "devices and areas come from the YAML devices: and areas: lists"
+# Lists that are not entity types: (list name, count define, reason the count is fixed)
+_FIXED_LISTS: tuple[tuple[str, str, str], ...] = (
+    ("DEVICE", "ESPHOME_DEVICE_COUNT", _DEVICES_AND_AREAS),
+    ("AREA", "ESPHOME_AREA_COUNT", _DEVICES_AND_AREAS),
+    (
+        "SERIAL_PROXY",
+        "SERIAL_PROXY_COUNT",
+        "serial proxies come from the YAML serial_proxy: list",
+    ),
+)
+
+
 @dataclass
 class AppListsState:
     lists: dict[str, list[str]] = field(default_factory=dict)
@@ -53,13 +66,16 @@ def _check_not_emitted(what: str) -> AppListsState:
     return state
 
 
-def add_to_list(upper: str, var: MockObj) -> None:
+def add_to_list(upper: str, var: MockObj) -> int:
+    """Add ``var`` to the ``upper`` list and return its index there."""
     state = _check_not_emitted(f"{var} was added to the {upper} list")
     address = require_static_address(
         var,
         f"to be added to the {upper} list; entities cannot be added at run time",
     )
-    state.lists.setdefault(upper, []).append(address)
+    items = state.lists.setdefault(upper, [])
+    items.append(address)
+    return len(items) - 1
 
 
 def add_entity(platform: str, var: MockObj) -> None:
@@ -97,14 +113,9 @@ async def _emit_entity_lists() -> None:
             f"ESPHOME_ENTITY_{platform.upper()}_COUNT",
             "entities cannot be added at run time",
         )
-    for upper in ("DEVICE", "AREA"):
+    for upper, count_define, reason in _FIXED_LISTS:
         if (objs := state.lists.get(upper)) is not None:
-            _emit_list(
-                upper,
-                objs,
-                f"ESPHOME_{upper}_COUNT",
-                "devices and areas come from the YAML devices: and areas: lists",
-            )
+            _emit_list(upper, objs, count_define, reason)
 
 
 def schedule_emit() -> None:
