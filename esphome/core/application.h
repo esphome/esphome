@@ -204,9 +204,8 @@ class Application {
     return std::string(buffer);
   }
 
-  // Non-static so callers keep App.is_name_add_mac_suffix_enabled() (clang-tidy rejects statics via an instance);
-  // not constexpr, or clang flags the folded branch at each caller as unreachable. GCC still folds it inline.
-  bool is_name_add_mac_suffix_enabled() const {
+  // Call as Application::is_name_add_mac_suffix_enabled(): through App, clang flags the folded branch as unreachable
+  static constexpr bool is_name_add_mac_suffix_enabled() {
 #ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
     return true;
 #else
