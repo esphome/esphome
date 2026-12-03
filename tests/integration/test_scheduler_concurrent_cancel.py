@@ -46,8 +46,11 @@ async def test_scheduler_concurrent_cancel(
         if ERROR_RE.search(line):
             stats["errors"].append(line)
         if any(s in line.lower() for s in ("segfault", "abort", "assertion")):
-            if not done.done():
-                done.set_exception(Exception(f"Crash detected: {line}"))
+            # Fail whichever phase is still waiting
+            if pending := next(
+                (f for f in (done, dec_done, defer_done) if not f.done()), None
+            ):
+                pending.set_exception(Exception(f"Crash detected: {line}"))
             return
         if match := RESULTS_RE.search(line):
             stats["results"] = tuple(int(g) for g in match.groups())
