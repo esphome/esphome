@@ -1,8 +1,11 @@
+import math
+
 import esphome.codegen as cg
-from esphome.components import esp32, network
+from esphome.components import esp32, logger, network, psram
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.esp32.const import VARIANT_ESP32P4
 import esphome.config_validation as cv
+import esphome.final_validate as fv
 from esphome.const import CONF_ID, CONF_RESOLUTION, Framework
 from esphome.core.entity_helpers import setup_entity
 from esphome.types import ConfigType
@@ -45,6 +48,25 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _final_validate(config: ConfigType) -> ConfigType:
+    if not psram.is_enabled():
+        raise cv.Invalid("USB UVC requires enabled PSRAM")
+    # On ESP32-P4 map 0 defaults to high speed, map 2 selects full speed.
+    if config[CONF_USB_PERIPHERAL_MAP] == 2 and (
+        "tinyusb" in fv.full_config.get()
+        or logger.configured_hardware_uart() == logger.USB_CDC
+    ):
+        raise cv.Invalid(
+            "USB UVC full-speed host conflicts with TinyUSB or USB_CDC logger; "
+            "use the high-speed controller or disable the USB device component",
+            path=[CONF_USB_PERIPHERAL_MAP],
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
     width, height = config.get(CONF_RESOLUTION, (0, 0))
@@ -52,14 +74,14 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_ID],
         width,
         height,
-        int(1000 / config[CONF_MAX_FRAMERATE]),
+        math.ceil(1000 / config[CONF_MAX_FRAMERATE]),
         config[CONF_USB_PERIPHERAL_MAP],
     )
     await setup_entity(var, config, "camera")
     await cg.register_component(var, config)
 
     add_idf_component(name="espressif/esp_video", ref="2.6.0")
-    add_idf_component(name="espressif/usb_host_uvc", ref="2.6.*")
+    add_idf_component(name="espressif/usb_host_uvc", ref="2.6.1")
     for option, value in {
         "CONFIG_ESP_VIDEO_ENABLE_USB_UVC_VIDEO_DEVICE": True,
         "CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE": False,

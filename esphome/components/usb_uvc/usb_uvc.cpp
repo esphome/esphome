@@ -6,6 +6,7 @@
 
 #if CONFIG_ESP_VIDEO_ENABLE_USB_UVC_VIDEO_DEVICE
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -31,6 +32,8 @@ ESPHOME_LOG_TAG(TAG, "usb_uvc");
 static constexpr uint32_t RETRY_MS = 5000;
 static constexpr uint32_t IDLE_UPDATE_MS = 10000;
 static constexpr uint32_t FRAME_TIMEOUT_MS = 5000;
+static constexpr uint32_t ALLOC_RETRY_MS = 1000;
+static constexpr uint32_t CONSUMER_POLL_MS = 20;
 static constexpr size_t FRAME_ALLOC_GRANULARITY = 4096;
 
 namespace {
@@ -51,7 +54,6 @@ void usb_event_task(void *param) {
 
 class Capture {
  public:
-  ~Capture() { this->close_(); }
   bool start(uint16_t width, uint16_t height) {
     this->fd_ = open("/dev/video40", O_RDWR);
     if (this->fd_ < 0)
@@ -71,6 +73,13 @@ class Capture {
     if (width != 0) {
       format.fmt.pix.width = width;
       format.fmt.pix.height = height;
+    } else {
+      v4l2_frmsizeenum size{};
+      size.pixel_format = V4L2_PIX_FMT_JPEG;
+      if (ioctl(this->fd_, VIDIOC_ENUM_FRAMESIZES, &size) < 0 || size.type != V4L2_FRMSIZE_TYPE_DISCRETE)
+        return false;
+      format.fmt.pix.width = size.discrete.width;
+      format.fmt.pix.height = size.discrete.height;
     }
     if (ioctl(this->fd_, VIDIOC_S_FMT, &format) < 0 || ioctl(this->fd_, VIDIOC_G_FMT, &format) < 0)
       return false;
@@ -129,18 +138,32 @@ class Capture {
     return data[0] == 0xFF && data[1] == 0xD8 && data[length - 2] == 0xFF && data[length - 1] == 0xD9 ? data : nullptr;
   }
 
- protected:
-  void close_() {
+  // esp_video 2.6.0 retains the started state when STREAMOFF fails after unplug.
+  // Keep the original descriptor and retry cleanup instead of opening another reference.
+  bool cleanup() {
     if (this->fd_ < 0)
-      return;
+      return true;
     if (this->streaming_) {
       int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-      ioctl(this->fd_, VIDIOC_STREAMOFF, &type);
+      while (ioctl(this->fd_, VIDIOC_STREAMOFF, &type) < 0) {
+        ESP_LOGW(TAG, "USB camera STREAMOFF failed (%s); retrying cleanup", strerror(errno));
+        vTaskDelay(pdMS_TO_TICKS(RETRY_MS));
+      }
+      this->streaming_ = false;
     }
     for (unsigned i = 0; i < this->count_; i++)
       munmap(this->buffers_[i].data, this->buffers_[i].length);
-    close(this->fd_);
+    if (close(this->fd_) < 0) {
+      // The VFS descriptor may already be released even though esp_video retained its reference.
+      // Never reopen an unknown driver state or retry close on a potentially recycled descriptor.
+      ESP_LOGE(TAG, "USB camera close failed (%s); reboot required to recover driver", strerror(errno));
+      return false;
+    }
+    this->fd_ = -1;
+    return true;
   }
+
+ protected:
   static constexpr unsigned MAX_BUFFERS = 3;
   struct Buffer {
     uint8_t *data;
@@ -217,14 +240,15 @@ void UsbUvcCamera::run_capture_() {
           if (capture.dequeue(buffer)) {
             const uint8_t *data = capture.jpeg(buffer);
             size_t length = 0;
+            const bool requested = data != nullptr && this->frame_wanted_.load();
             if (data != nullptr) {
               last_valid = millis();
-              if (this->frame_wanted_.load() && this->copy_frame_(data, buffer.bytesused))
+              if (requested && this->copy_frame_(data, buffer.bytesused))
                 length = buffer.bytesused;
             }
             // The mapped driver buffer is returned before an image is published.
             const bool requeued = capture.requeue(buffer);
-            if (length != 0) {
+            if (requested) {
               xQueueSend(this->result_queue_, &length, portMAX_DELAY);
               this->frame_wanted_.store(false);
               App.wake_loop_threadsafe();
@@ -241,6 +265,11 @@ void UsbUvcCamera::run_capture_() {
         }
         ESP_LOGW(TAG, "USB camera stream stalled or disconnected; reopening");
       }
+      // Never reopen if the driver's old reference could not be released.
+      if (!capture.cleanup()) {
+        vTaskDelete(nullptr);
+        return;
+      }
     }  // All driver buffers are released on this task, never on loop().
     vTaskDelay(pdMS_TO_TICKS(RETRY_MS));
   }
@@ -250,10 +279,14 @@ bool UsbUvcCamera::copy_frame_(const uint8_t *data, size_t length) {
   // Retain a reusable PSRAM buffer instead of allocating every JPEG.
   if (length > this->frame_capacity_) {
     const size_t capacity = (length + FRAME_ALLOC_GRANULARITY - 1) & ~(FRAME_ALLOC_GRANULARITY - 1);
-    auto next = RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_EXTERNAL).make_unique_array_for_overwrite(capacity);
-    if (!next)
+    // The main loop only requests a frame once all consumers have released it.
+    this->frame_.reset();
+    this->frame_capacity_ = 0;
+    this->frame_ = RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_EXTERNAL).make_unique_array_for_overwrite(capacity);
+    if (!this->frame_) {
+      ESP_LOGW(TAG, "Failed to allocate %zu bytes for USB camera frame", capacity);
       return false;
-    this->frame_ = std::move(next);
+    }
     this->frame_capacity_ = capacity;
   }
   memcpy(this->frame_.get(), data, length);
@@ -267,23 +300,43 @@ void UsbUvcCamera::loop() {
 
   size_t length;
   if (!this->current_image_ && xQueueReceive(this->result_queue_, &length, 0) == pdTRUE) {
-    this->reusable_image_->set_frame(this->frame_.get(), length, this->pending_requesters_);
-    this->current_image_ = this->reusable_image_;
+    this->last_result_ = millis();
+    this->retry_delay_ = length == 0 ? ALLOC_RETRY_MS : 0;
+    if (length == 0) {
+      // Restore only the one-shot requests, including those also requesting a stream.
+      this->single_requesters_ |= this->pending_single_requesters_;
+    } else {
+      this->reusable_image_->set_frame(this->frame_.get(), length, this->pending_requesters_);
+      this->current_image_ = this->reusable_image_;
+      for (uint16_t i = 0; i < this->listener_count_; i++)
+        this->listeners_[i]->on_camera_image(this->current_image_);
+    }
     this->pending_requesters_ = 0;
-    for (uint16_t i = 0; i < this->listener_count_; i++)
-      this->listeners_[i]->on_camera_image(this->current_image_);
-    return;
+    this->pending_single_requesters_ = 0;
   }
 
   if (!this->has_requested_image_() && now - this->last_idle_request_ >= IDLE_UPDATE_MS) {
     this->last_idle_request_ = now;
     this->request_image(camera::IDLE);
   }
-  if (this->current_image_ || this->frame_wanted_.load() || uxQueueMessagesWaiting(this->result_queue_) != 0 ||
-      !this->has_requested_image_() || now - this->last_request_ < this->interval_ms_)
+  if (!this->has_requested_image_())
     return;
-  this->pending_requesters_ = this->single_requesters_.exchange(0) | this->stream_requesters_.load();
-  this->last_request_ = now;
+
+  // A scheduler-only wake does not run components with a raised loop_interval.
+  // Request a component-phase wake without spinning the main loop.
+  if (this->current_image_ || this->frame_wanted_.load() || uxQueueMessagesWaiting(this->result_queue_) != 0) {
+    this->set_timeout("capture", CONSUMER_POLL_MS, []() { App.wake_loop_threadsafe(); });
+    return;
+  }
+  const uint32_t elapsed = millis() - this->last_result_;
+  const uint32_t delay = std::max(this->interval_ms_, this->retry_delay_);
+  if (elapsed < delay) {
+    this->set_timeout("capture", delay - elapsed, []() { App.wake_loop_threadsafe(); });
+    return;
+  }
+  this->cancel_timeout("capture");
+  this->pending_single_requesters_ = this->single_requesters_.exchange(0);
+  this->pending_requesters_ = this->pending_single_requesters_ | this->stream_requesters_.load();
   this->frame_wanted_.store(true);
 }
 

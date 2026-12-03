@@ -85,7 +85,9 @@ class UsbUvcCamera final : public camera::Camera {
   std::atomic<uint8_t> single_requesters_{0};
   std::atomic<uint8_t> stream_requesters_{0};
   uint8_t pending_requesters_{0};
-  uint32_t last_request_{0};
+  uint8_t pending_single_requesters_{0};
+  uint32_t last_result_{0};
+  uint32_t retry_delay_{0};
   uint32_t last_idle_request_{0};
   std::shared_ptr<UsbUvcImage> reusable_image_;
   std::shared_ptr<UsbUvcImage> current_image_;
