@@ -17,15 +17,24 @@
 
 namespace esphome {
 
-template<size_t N, typename... Ts> class AndCondition : public Condition<Ts...> {
+/// Holds the N conditions of an and, or or xor group; the subclass decides how they combine.
+template<size_t N, typename... Ts> class MultiCondition : public Condition<Ts...> {
  public:
-  explicit AndCondition(std::initializer_list<Condition<Ts...> *> conditions) {
+  explicit MultiCondition(std::initializer_list<Condition<Ts...> *> conditions) {
     init_array_from(this->conditions_, conditions);
   }
   // Codegen passes each condition as its own argument; a list literal would sit in .rodata (RAM on ESP8266).
   template<typename... Cs>
     requires(sizeof...(Cs) == N)
-  explicit AndCondition(Cs *...conditions) : conditions_{conditions...} {}
+  explicit MultiCondition(Cs *...conditions) : conditions_{conditions...} {}
+
+ protected:
+  std::array<Condition<Ts...> *, N> conditions_{};
+};
+
+template<size_t N, typename... Ts> class AndCondition : public MultiCondition<N, Ts...> {
+ public:
+  using MultiCondition<N, Ts...>::MultiCondition;
   bool check(const Ts &...x) override {
     for (auto *condition : this->conditions_) {
       if (!condition->check(x...))
@@ -34,20 +43,11 @@ template<size_t N, typename... Ts> class AndCondition : public Condition<Ts...> 
 
     return true;
   }
-
- protected:
-  std::array<Condition<Ts...> *, N> conditions_{};
 };
 
-template<size_t N, typename... Ts> class OrCondition : public Condition<Ts...> {
+template<size_t N, typename... Ts> class OrCondition : public MultiCondition<N, Ts...> {
  public:
-  explicit OrCondition(std::initializer_list<Condition<Ts...> *> conditions) {
-    init_array_from(this->conditions_, conditions);
-  }
-  // Codegen passes each condition as its own argument; a list literal would sit in .rodata (RAM on ESP8266).
-  template<typename... Cs>
-    requires(sizeof...(Cs) == N)
-  explicit OrCondition(Cs *...conditions) : conditions_{conditions...} {}
+  using MultiCondition<N, Ts...>::MultiCondition;
   bool check(const Ts &...x) override {
     for (auto *condition : this->conditions_) {
       if (condition->check(x...))
@@ -56,9 +56,6 @@ template<size_t N, typename... Ts> class OrCondition : public Condition<Ts...> {
 
     return false;
   }
-
- protected:
-  std::array<Condition<Ts...> *, N> conditions_{};
 };
 
 template<typename... Ts> class NotCondition : public Condition<Ts...> {
@@ -70,15 +67,9 @@ template<typename... Ts> class NotCondition : public Condition<Ts...> {
   Condition<Ts...> *condition_;
 };
 
-template<size_t N, typename... Ts> class XorCondition : public Condition<Ts...> {
+template<size_t N, typename... Ts> class XorCondition : public MultiCondition<N, Ts...> {
  public:
-  explicit XorCondition(std::initializer_list<Condition<Ts...> *> conditions) {
-    init_array_from(this->conditions_, conditions);
-  }
-  // Codegen passes each condition as its own argument; a list literal would sit in .rodata (RAM on ESP8266).
-  template<typename... Cs>
-    requires(sizeof...(Cs) == N)
-  explicit XorCondition(Cs *...conditions) : conditions_{conditions...} {}
+  using MultiCondition<N, Ts...>::MultiCondition;
   bool check(const Ts &...x) override {
     size_t result = 0;
     for (auto *condition : this->conditions_) {
@@ -87,9 +78,6 @@ template<size_t N, typename... Ts> class XorCondition : public Condition<Ts...> 
 
     return result == 1;
   }
-
- protected:
-  std::array<Condition<Ts...> *, N> conditions_{};
 };
 
 template<typename... Ts> class LambdaCondition : public Condition<Ts...> {
