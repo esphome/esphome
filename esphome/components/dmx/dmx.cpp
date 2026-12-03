@@ -72,7 +72,7 @@ void DMXComponent::loop() {
 
     if (received_size > 0 && !packet.is_rdm) {
       // Handle normal DMX packets, including shorter-than-expected frames.
-      if ((packet.err == DMX_OK || packet.err == DMX_ERR_NOT_ENOUGH_SLOTS) && !packet.is_rdm && packet.sc == 0x00) {
+      if ((packet.err == DMX_OK || packet.err == DMX_ERR_NOT_ENOUGH_SLOTS) && packet.sc == 0x00) {
         const size_t packet_size = packet.size;
 
         if (packet_size == 0 || packet_size > DMX_PACKET_SIZE) {
