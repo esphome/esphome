@@ -6,12 +6,12 @@ from pathlib import Path
 import sys
 from types import ModuleType
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
-from esphome.core import CoroPriority, coroutine_with_priority
+from esphome.core import CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import MockObj
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
@@ -25,16 +25,24 @@ async def test_gpio_pin_expression__conf_is_none(monkeypatch):
     assert actual is None
 
 
+def _fake_static_address(var: Any, what: str) -> str:
+    return f"&{var.base}_storage"
+
+
+@pytest.fixture
+def static_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give every mocked component a fake static address."""
+    monkeypatch.setattr(ch, "require_static_address", _fake_static_address)
+
+
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("static_addresses")
 async def test_register_component(monkeypatch):
     base_mock = Mock()
     base_mock.__str__ = lambda self: "foo.bar"
     base_mock.type = Mock()
     base_mock.type.__str__ = lambda self: "foo::Bar"
     var = Mock(base=base_mock)
-
-    app_mock = Mock(register_component_=Mock(return_value=var))
-    monkeypatch.setattr(ch, "App", app_mock)
 
     core_mock = Mock(component_ids=["foo.bar"])
     monkeypatch.setattr(ch, "CORE", core_mock)
@@ -45,9 +53,11 @@ async def test_register_component(monkeypatch):
     actual = await ch.register_component(var, {})
 
     assert actual is var
-    assert add_mock.call_count == 1
-    app_mock.register_component_.assert_called_once()
-    assert app_mock.register_component_.call_args.args[0] is var
+    # Registration is a table entry, not a statement per component
+    add_mock.assert_not_called()
+    (registration,) = ch._get_registered_components().components
+    assert registration.cpp_type == "foo::Bar"
+    assert registration.address == "&foo.bar_storage"
     assert core_mock.component_ids == []
 
 
@@ -63,15 +73,13 @@ async def test_register_component__no_component_id(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("static_addresses")
 async def test_register_component__with_setup_priority(monkeypatch):
     base_mock = Mock()
     base_mock.__str__ = lambda self: "foo.bar"
     base_mock.type = Mock()
     base_mock.type.__str__ = lambda self: "foo::Bar"
     var = Mock(base=base_mock)
-
-    app_mock = Mock(register_component_=Mock(return_value=var))
-    monkeypatch.setattr(ch, "App", app_mock)
 
     core_mock = Mock(component_ids=["foo.bar"])
     monkeypatch.setattr(ch, "CORE", core_mock)
@@ -88,10 +96,7 @@ async def test_register_component__with_setup_priority(monkeypatch):
     )
 
     assert actual is var
-    add_mock.assert_called()
-    assert add_mock.call_count == 3
-    app_mock.register_component_.assert_called_once()
-    assert app_mock.register_component_.call_args.args[0] is var
+    assert add_mock.call_count == 2
     assert core_mock.component_ids == []
 
 
@@ -262,7 +267,9 @@ def _looping_count_statement() -> str:
 
 
 @pytest.fixture
-def stub_component_codegen(monkeypatch: pytest.MonkeyPatch) -> None:
+def stub_component_codegen(
+    monkeypatch: pytest.MonkeyPatch, static_addresses: None
+) -> None:
     """Keep the real CORE (jobs, defines) but skip emitting C++ statements."""
     monkeypatch.setattr(ch, "add", Mock())
     monkeypatch.setattr(ch, "App", Mock())
@@ -290,6 +297,76 @@ def test_component_count_skips_unregistered_ids(
     ch.CORE.add_job(registrar)
     ch.CORE.flush_tasks()
     assert get_define_value("ESPHOME_COMPONENT_COUNT") == expected
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_component_list_in_registration_order() -> None:
+    """APP_COMPONENT_LIST holds each registered component's static address in call order."""
+    ch.CORE.component_ids.update({"comp_b", "comp_a", "declared_only"})
+
+    async def registrar() -> None:
+        await ch.register_component(_component_var("comp_b"), {})
+        await ch.register_component(_component_var("comp_a"), {})
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    globals_ = [str(s) for s in ch.CORE.global_statements]
+    assert (
+        "decltype(esphome::app_lists::APP_COMPONENT_LIST) esphome::app_lists::APP_COMPONENT_LIST "
+        "PROGMEM = {&comp_b_storage, &comp_a_storage};"
+    ) in globals_
+    (registrations,) = (
+        g for g in globals_ if "APP_COMPONENT_REGISTRATIONS PROGMEM" in g
+    )
+    assert registrations.count("component_registration<foo::Bar>(") == 2
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_register_components_so_far_counts_registrations() -> None:
+    """The safe_mode check gets the count registered before it; the end of setup() the rest."""
+    ch.CORE.component_ids.update({"early_a", "early_b", "late"})
+
+    async def registrar() -> None:
+        await ch.register_component(_component_var("early_a"), {})
+        await ch.register_component(_component_var("early_b"), {})
+        ch.register_components_so_far()
+        # Nothing new registered, so no second call
+        ch.register_components_so_far()
+        await ch.register_component(_component_var("late"), {})
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    assert ch.App.register_components_.call_args_list == [call(2), call(3)]
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_register_components_so_far_skips_final_call_when_all_applied() -> None:
+    ch.CORE.component_ids.add("only")
+
+    async def registrar() -> None:
+        await ch.register_component(_component_var("only"), {})
+        ch.register_components_so_far()
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    assert ch.App.register_components_.call_args_list == [call(1)]
+
+
+@pytest.mark.asyncio
+async def test_register_component__not_static_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A component without a compile time address cannot be put in the flash table."""
+    core_mock = Mock(component_ids=["foo.bar"], data={})
+    monkeypatch.setattr(ch, "CORE", core_mock)
+    with pytest.raises(
+        EsphomeError, match="components cannot be registered at run time"
+    ):
+        await ch.register_component(_component_var("foo.bar"), {})
+    assert core_mock.component_ids == ["foo.bar"]
 
 
 @pytest.mark.usefixtures("stub_component_codegen")
@@ -369,6 +446,7 @@ def _load_module(
     ],
 )
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("static_addresses")
 async def test_new_bus_component_source_is_the_caller(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, wrapper: str, expected: str
 ) -> None:
@@ -461,44 +539,44 @@ def test_add_optional_skips_none(monkeypatch: pytest.MonkeyPatch) -> None:
     add_mock.assert_not_called()
 
 
-def _register_component_mocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mock]:
+def _register_component_mocks(monkeypatch: pytest.MonkeyPatch) -> Mock:
     base = Mock()
     base.__str__ = lambda self: "foo.bar"
     base.type = Mock()
     base.type.__str__ = lambda self: "foo::Bar"
     var = Mock(base=base)
-    app_mock = Mock(register_component_=Mock(return_value=var))
-    monkeypatch.setattr(ch, "App", app_mock)
     monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"]))
     monkeypatch.setattr(ch, "add", Mock())
-    return var, app_mock
+    return var
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("static_addresses")
 async def test_register_component_stack_error_warns_and_skips_source(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    var, app_mock = _register_component_mocks(monkeypatch)
+    var = _register_component_mocks(monkeypatch)
     monkeypatch.setattr(inspect, "stack", Mock(side_effect=IndexError("no stack")))
 
     with caplog.at_level(logging.WARNING):
         assert await ch.register_component(var, {}) is var
 
     assert "Error while finding name of component" in caplog.text
-    app_mock.register_component_.assert_called_once_with(var)
+    assert ch._get_registered_components().components[0].source == 0
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("static_addresses")
 async def test_register_component_without_module_has_no_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    var, app_mock = _register_component_mocks(monkeypatch)
+    var = _register_component_mocks(monkeypatch)
     monkeypatch.setattr(inspect, "stack", Mock(return_value=[(None,), (None,)]))
     monkeypatch.setattr(inspect, "getmodule", lambda _: None)
 
     assert await ch.register_component(var, {}) is var
 
-    app_mock.register_component_.assert_called_once_with(var)
+    assert ch._get_registered_components().components[0].source == 0
 
 
 @pytest.fixture(autouse=True)

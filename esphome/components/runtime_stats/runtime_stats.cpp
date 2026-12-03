@@ -15,7 +15,7 @@ RuntimeStatsCollector::RuntimeStatsCollector() : log_interval_(60000), next_log_
 }
 
 void RuntimeStatsCollector::log_stats_() {
-  auto &components = App.components_;
+  std::span<Component *const> components(app_lists::APP_COMPONENT_LIST, App.component_count_);
 
   // Single pass: collect active components into stack buffer
   SmallBufferWithHeapFallback<256, Component *> buffer(components.size());

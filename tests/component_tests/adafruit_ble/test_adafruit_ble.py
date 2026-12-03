@@ -29,6 +29,7 @@ from esphome.const import (
 )
 from esphome.core import CORE
 import esphome.final_validate as fv
+from tests.component_tests.helpers import registered_before_safe_mode
 
 NRF52_CONFIG = {
     KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_SD140_V6,
@@ -168,10 +169,8 @@ def test_safe_mode_keeps_the_ble_trigger(
     """Bluetooth and the trigger come up in safe mode; user automations do not."""
     main_cpp = generate_main(component_config_path("adafruit_ble_safe_mode.yaml"))
     guard = main_cpp.index("->should_enter_safe_mode(")
-    for registration in (
-        "App.register_component_(zephyr_ble_server_bleserver_id",
-        "App.register_component_(adafruit_ble_otacomponent_id",
-    ):
-        assert main_cpp.index(registration) < guard
+    early = registered_before_safe_mode(main_cpp)
+    assert "zephyr_ble_server_bleserver_id" in early
+    assert "adafruit_ble_otacomponent_id" in early
     for automation in ("->add_passkey_callback(", "OTAComponent::add_state_callback("):
         assert main_cpp.index(automation) > guard
