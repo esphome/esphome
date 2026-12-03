@@ -1,4 +1,5 @@
 from collections.abc import Callable, Hashable
+import logging
 from pathlib import Path
 import textwrap
 from types import ModuleType
@@ -25,6 +26,7 @@ from esphome.types import ConfigType
 from esphome.writer import clean_cmake_cache
 
 from .const import (
+    KEY_BOARD,
     KEY_BOOTLOADER,
     KEY_EXTRA_BUILD_FILES,
     KEY_KCONFIG,
@@ -43,6 +45,8 @@ if TYPE_CHECKING:
 
 CODEOWNERS = ["@tomaszduda23"]
 DOMAIN = "zephyr"
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class HexValue:
@@ -296,6 +300,29 @@ def zephyr_add_overlay(content: str, image: str = "") -> None:
     if image not in data[KEY_OVERLAY]:
         data[KEY_OVERLAY][image] = ""
     data[KEY_OVERLAY][image] += textwrap.dedent(content)
+
+
+def zephyr_entropy_to_code(rng_compat: str | None, advice: str = "") -> None:
+    """Give random_bytes() an entropy source: the board's zephyr,entropy choice, else
+    the SoC's first `rng_compat` node, enabled; else Zephyr's insecure test generator.
+    `rng_compat` None: the chip has no hardware source to use. `advice` ends the
+    warning the test generator gets."""
+    # deferred: dts_lookup imports this module
+    from .dts_lookup import get_rng_node_label
+
+    board = zephyr_data()[KEY_BOARD]
+    if rng_compat is not None and (label := get_rng_node_label(board, rng_compat)):
+        zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
+        zephyr_add_overlay(f'&{label} {{ status = "okay"; }};')
+        return
+    zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
+    _LOGGER.warning(
+        "Board '%s' has no hardware random number source ESPHome can use, so an "
+        "insecure software one is used (CONFIG_TEST_RANDOM_GENERATOR). WPA2 and "
+        "TLS keys are not secure.%s",
+        board,
+        f" {advice}" if advice else "",
+    )
 
 
 def zephyr_add_overlay_builder(func: Callable[[], str]) -> None:

@@ -5,12 +5,14 @@ import logging
 
 import pytest
 
+from esphome.components import zephyr
 from esphome.components.stm32.zephyr_variants import (
     VARIANT_MODULES,
     stm32_family,
     stm32c5,
 )
 from esphome.components.zephyr import (
+    dts_lookup,
     zephyr_additional_framework_projects,
     zephyr_data,
     zephyr_framework_type,
@@ -68,7 +70,7 @@ def rng_label(monkeypatch: pytest.MonkeyPatch) -> Callable[[str | None], None]:
 
     def _set(label: str | None) -> None:
         monkeypatch.setattr(
-            stm32c5,
+            dts_lookup,
             "get_rng_node_label",
             lambda board, compat: label if compat == "st,stm32-rng" else None,
         )
@@ -91,9 +93,9 @@ def test_to_code(rng_label: Callable[[str | None], None]) -> None:
 
 
 _NO_RNG_WARNING = (
-    "Board 'nucleo_c5a3zg' has no labelled zephyr,entropy or st,stm32-rng node, "
-    "so random numbers "
-    "come from Zephyr's test generator and are not cryptographically secure"
+    "Board 'nucleo_c5a3zg' has no hardware random number source ESPHome can use, "
+    "so an insecure software one is used (CONFIG_TEST_RANDOM_GENERATOR). WPA2 and "
+    "TLS keys are not secure."
 )
 
 
@@ -121,14 +123,14 @@ def test_to_code_picks_the_entropy_source(
     rng_label(label)
     stm32c5.config_schema({CONF_FRAMEWORK: {}})
 
-    with caplog.at_level(logging.WARNING, logger=stm32c5.__name__):
+    with caplog.at_level(logging.WARNING, logger=zephyr.__name__):
         stm32c5.to_code({CONF_BOARD: "nucleo_c5a3zg"})
 
     other = ({"ENTROPY_GENERATOR", "TEST_RANDOM_GENERATOR"} - {prj_conf}).pop()
     assert _prj_conf()[prj_conf] is True
     assert other not in _prj_conf()
     assert zephyr_data()[KEY_OVERLAY].get("", "").strip() == overlay
-    assert [r.getMessage() for r in caplog.records if r.name == stm32c5.__name__] == (
+    assert [r.getMessage() for r in caplog.records if r.name == zephyr.__name__] == (
         warnings
     )
 
