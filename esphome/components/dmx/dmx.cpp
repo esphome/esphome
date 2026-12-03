@@ -378,7 +378,6 @@ void DMXComponent::sync_numbers_to_rdm_() {
       channel.dmx_address = address;
     }
   }
-}
 #endif  // USE_SENSOR && USE_NUMBER
 }
 #endif  // ESPHOME_DMX_HAS_RDM
