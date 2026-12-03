@@ -442,9 +442,14 @@ uint32_t HOT Scheduler::call(uint32_t now) {
                            item->interval, item->get_name_type(), this->is_item_removed_locked_(item)});
       }
     }
-    std::sort(entries.begin(), entries.end(),
-              [](const DumpEntry &a, const DumpEntry &b) { return a.next_execution < b.next_execution; });
-    for (const auto &entry : entries) {
+    // entries holds items_'s heap layout; replay its pops with SchedulerItem::Cmp's ordering so equal deadlines
+    // come out in the same order as popping items_ itself. Popped entries collect at the back, last first.
+    for (auto end = entries.end(); end != entries.begin(); --end) {
+      std::pop_heap(entries.begin(), end,
+                    [](const DumpEntry &a, const DumpEntry &b) { return a.next_execution > b.next_execution; });
+    }
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+      const DumpEntry &entry = *it;
       SchedulerNameLog name_log;
       ESP_LOGD(TAG, "  %s '%s/%s' interval=%" PRIu32 " next_execution in %" PRId64 "ms at %" PRIu64 "%s",
                LOG_STR_ARG(entry.type_str), LOG_STR_ARG(entry.source), name_log.format(entry.name_type, entry.name_key),
