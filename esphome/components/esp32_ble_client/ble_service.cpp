@@ -17,7 +17,7 @@ BLECharacteristic *BLEService::get_characteristic(espbt::ESPBTUUID uuid) {
     if (chr->uuid == uuid)
       return chr;
   }
-  // Discovery files dropped characteristics under the last kept one; parsing its descriptors logs the warning
+  // A dropped characteristic hides under the last one; parsing it logs the warning
   if (!this->characteristics.empty() && !this->characteristics.back()->parsed)
     this->characteristics.back()->parse_descriptors();
   return nullptr;
