@@ -59,7 +59,8 @@ using FsMutex = storage::NullMutex;
 /// A handle to an open file. It closes the file when destroyed; it can be moved but not copied.
 /// Positions and sizes are int32_t, so a file holds at most 2 GiB - 1 bytes.
 /// After writing, call close() and check its result: the last data is written then, and the destructor only logs a
-/// failure.
+/// failure. Destroying or reassigning a handle during another call on its filesystem closes the file when that call
+/// returns.
 class File {
  public:
   File() = default;
@@ -67,7 +68,7 @@ class File {
   File &operator=(File &&other) noexcept;
   File(const File &) = delete;
   File &operator=(const File &) = delete;
-  ~File() { this->close_or_log_(); }
+  ~File() { this->drop_(); }
 
   /// Read up to len bytes. Returns the number read (0 at the end of the file), or a negative FsError.
   int32_t read(void *buf, uint32_t len);
@@ -90,7 +91,7 @@ class File {
   friend class Filesystem;
   File(Filesystem *fs, uint8_t slot, uint16_t mount) : fs_(fs), slot_(slot), mount_(mount) {}
   void take_(File &other);
-  void close_or_log_();
+  void drop_();
 
   Filesystem *fs_{nullptr};
   uint8_t slot_{0};
@@ -105,7 +106,7 @@ class Dir {
   Dir &operator=(Dir &&other) noexcept;
   Dir(const Dir &) = delete;
   Dir &operator=(const Dir &) = delete;
-  ~Dir() { this->close(); }
+  ~Dir() { this->drop_(); }
 
   /** Read the next entry, skipping "." and "..".
    *
@@ -123,6 +124,7 @@ class Dir {
   friend class Filesystem;
   Dir(Filesystem *fs, uint8_t slot, uint16_t mount) : fs_(fs), slot_(slot), mount_(mount) {}
   void take_(Dir &other);
+  void drop_();
 
   Filesystem *fs_{nullptr};
   uint8_t slot_{0};
@@ -215,8 +217,11 @@ class Filesystem : public Component {
    public:
     explicit Call(Filesystem *fs) : fs_(fs), lock_(fs->mutex_), entered_(!fs->busy_) { fs->busy_ = true; }
     ~Call() {
-      if (this->entered_)
-        this->fs_->busy_ = false;
+      if (!this->entered_)
+        return;
+      if ((this->fs_->files_to_close_ | this->fs_->dirs_to_close_) != 0)
+        this->fs_->close_deferred_();
+      this->fs_->busy_ = false;
     }
     Call(const Call &) = delete;
     Call &operator=(const Call &) = delete;
@@ -242,8 +247,10 @@ class Filesystem : public Component {
   bool file_valid_(uint16_t mount) const {
     return this->mounted_ && mount == this->mount_count_ && this->media_current_();
   }
-  FsError release_file_(uint8_t slot, uint16_t mount);
-  FsError release_dir_(uint8_t slot, uint16_t mount);
+  /// With defer, a close refused as busy is done when the outer call returns, and FS_ERROR_NONE is returned.
+  FsError release_file_(uint8_t slot, uint16_t mount, bool defer);
+  FsError release_dir_(uint8_t slot, uint16_t mount, bool defer);
+  void close_deferred_();
   FsError fail_(FsError error) {
     this->last_error_ = error;
     return error;
@@ -252,9 +259,11 @@ class Filesystem : public Component {
   storage::BlockDevice *device_;
   FsMutex mutex_;
   uint32_t files_in_use_{0};      // One bit per slot
+  uint32_t files_to_close_{0};    // Slots whose handle was dropped during another call
   uint16_t mount_count_{0};       // Bumped on each mount, so handles from an earlier mount are refused
   uint16_t media_generation_{0};  // The device generation that was mounted
   uint8_t dirs_in_use_{0};
+  uint8_t dirs_to_close_{0};
   uint8_t max_files_{2};
   uint8_t max_dirs_{1};
   FsError last_error_{FsError::FS_ERROR_NONE};

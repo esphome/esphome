@@ -458,6 +458,53 @@ TEST_F(FilesystemTest, BusyCloseKeepsTheHandle) {
   EXPECT_FALSE(f);
 }
 
+TEST_F(FilesystemTest, FileDroppedDuringACallClosesAfterIt) {
+  this->fs_.call();
+  File f = this->fs_.open("/a", OPEN_WRITE | OPEN_CREATE);
+  File g = this->fs_.open("/b", OPEN_WRITE | OPEN_CREATE);
+  int closes_in_hook = -1;
+  this->fs_.in_hook = [this, &f, &closes_in_hook](const char *hook) {
+    if (strcmp(hook, "write") == 0) {
+      f = this->fs_.open("/c", OPEN_WRITE | OPEN_CREATE);
+      closes_in_hook = this->fs_.closes;
+    }
+  };
+  EXPECT_EQ(g.write("x", 1), 1);
+  this->fs_.in_hook = nullptr;
+  EXPECT_EQ(closes_in_hook, 0);
+  EXPECT_EQ(this->fs_.closes, 1);
+  EXPECT_FALSE(f);
+  EXPECT_TRUE(this->fs_.open("/c", OPEN_WRITE | OPEN_CREATE));
+}
+
+TEST_F(FilesystemTest, DirDroppedDuringACallClosesAfterIt) {
+  this->fs_.call();
+  Dir d = this->fs_.open_dir("/");
+  File g = this->fs_.open("/b", OPEN_WRITE | OPEN_CREATE);
+  this->fs_.in_hook = [&d](const char *hook) {
+    if (strcmp(hook, "write") == 0)
+      d = Dir();
+  };
+  EXPECT_EQ(g.write("x", 1), 1);
+  this->fs_.in_hook = nullptr;
+  EXPECT_FALSE(d);
+  EXPECT_TRUE(this->fs_.open_dir("/"));
+}
+
+TEST_F(FilesystemTest, FileDroppedDuringUnmountClosesOnce) {
+  this->fs_.call();
+  File f = this->fs_.open("/a", OPEN_WRITE | OPEN_CREATE);
+  File g = this->fs_.open("/b", OPEN_WRITE | OPEN_CREATE);
+  this->fs_.in_hook = [&g](const char *hook) {
+    if (strcmp(hook, "close") == 0)
+      g = File();
+  };
+  EXPECT_EQ(this->fs_.unmount(), FsError::FS_ERROR_NONE);
+  this->fs_.in_hook = nullptr;
+  EXPECT_EQ(this->fs_.closes, 2);
+  EXPECT_FALSE(g);
+}
+
 TEST_F(FilesystemTest, BusyMountKeepsTheMountError) {
   this->fs_.has_filesystem = false;
   FsError inner = FsError::FS_ERROR_NONE;

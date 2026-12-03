@@ -19,14 +19,17 @@ const LogString *fs_error_to_string(FsError error) { return FsErrorStrings::get_
 
 File &File::operator=(File &&other) noexcept {
   if (this != &other) {
-    this->close_or_log_();
+    this->drop_();
     this->take_(other);
   }
   return *this;
 }
 
-void File::close_or_log_() {
-  FsError err = this->close();
+void File::drop_() {
+  if (this->fs_ == nullptr)
+    return;
+  FsError err = this->fs_->release_file_(this->slot_, this->mount_, true);
+  this->fs_ = nullptr;
   if (err != FsError::FS_ERROR_NONE && err != FsError::FS_ERROR_CLOSED) {
     ESP_LOGW(TAG, "Closing a file failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
   }
@@ -106,7 +109,7 @@ bool File::is_open() const { return this->fs_ != nullptr && this->fs_->file_vali
 FsError File::close() {
   if (this->fs_ == nullptr)
     return FsError::FS_ERROR_NONE;
-  FsError err = this->fs_->release_file_(this->slot_, this->mount_);
+  FsError err = this->fs_->release_file_(this->slot_, this->mount_, false);
   // A close refused as busy keeps the handle, so it can be closed again
   if (err != FsError::FS_ERROR_BUSY)
     this->fs_ = nullptr;
@@ -117,10 +120,20 @@ FsError File::close() {
 
 Dir &Dir::operator=(Dir &&other) noexcept {
   if (this != &other) {
-    this->close();
+    this->drop_();
     this->take_(other);
   }
   return *this;
+}
+
+void Dir::drop_() {
+  if (this->fs_ == nullptr)
+    return;
+  FsError err = this->fs_->release_dir_(this->slot_, this->mount_, true);
+  this->fs_ = nullptr;
+  if (err != FsError::FS_ERROR_NONE && err != FsError::FS_ERROR_CLOSED) {
+    ESP_LOGW(TAG, "Closing a directory failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
+  }
 }
 
 void Dir::take_(Dir &other) {
@@ -145,7 +158,7 @@ bool Dir::is_open() const { return this->fs_ != nullptr && this->fs_->file_valid
 FsError Dir::close() {
   if (this->fs_ == nullptr)
     return FsError::FS_ERROR_NONE;
-  FsError err = this->fs_->release_dir_(this->slot_, this->mount_);
+  FsError err = this->fs_->release_dir_(this->slot_, this->mount_, false);
   // A close refused as busy keeps the handle, so it can be closed again
   if (err != FsError::FS_ERROR_BUSY)
     this->fs_ = nullptr;
@@ -232,6 +245,8 @@ FsError Filesystem::unmount_() {
   }
   this->files_in_use_ = 0;
   this->dirs_in_use_ = 0;
+  this->files_to_close_ = 0;
+  this->dirs_to_close_ = 0;
   this->fs_unmount();
   this->mounted_ = false;
   if (dropped != 0) {
@@ -348,10 +363,15 @@ Dir Filesystem::open_dir(const char *path) {
   return {};
 }
 
-FsError Filesystem::release_file_(uint8_t slot, uint16_t mount) {
+FsError Filesystem::release_file_(uint8_t slot, uint16_t mount, bool defer) {
   const Call call{this};
   // A handle from an earlier mount has no driver state left; unmount() freed its slot
   FsError err = this->check_handle_(call, mount);
+  // A valid handle refused as busy means an outer call on this thread is running; its Call closes the slot
+  if (err == FsError::FS_ERROR_BUSY && defer) {
+    this->files_to_close_ |= 1UL << slot;
+    return FsError::FS_ERROR_NONE;
+  }
   if (err != FsError::FS_ERROR_NONE)
     return err;
   err = this->fs_close(slot);
@@ -359,15 +379,42 @@ FsError Filesystem::release_file_(uint8_t slot, uint16_t mount) {
   return err;
 }
 
-FsError Filesystem::release_dir_(uint8_t slot, uint16_t mount) {
+FsError Filesystem::release_dir_(uint8_t slot, uint16_t mount, bool defer) {
   const Call call{this};
   // A handle from an earlier mount has no driver state left; unmount() freed its slot
   FsError err = this->check_handle_(call, mount);
+  if (err == FsError::FS_ERROR_BUSY && defer) {
+    this->dirs_to_close_ |= 1U << slot;
+    return FsError::FS_ERROR_NONE;
+  }
   if (err != FsError::FS_ERROR_NONE)
     return err;
   err = this->fs_close_dir(slot);
   this->dirs_in_use_ &= ~(1U << slot);
   return err;
+}
+
+void Filesystem::close_deferred_() {
+  // A close hook can drop another handle from a log callback, which adds to the masks
+  while ((this->files_to_close_ | this->dirs_to_close_) != 0) {
+    if (this->files_to_close_ != 0) {
+      const uint8_t slot = __builtin_ctz(this->files_to_close_);
+      this->files_to_close_ &= ~(1UL << slot);
+      FsError err = this->fs_close(slot);
+      this->files_in_use_ &= ~(1UL << slot);
+      if (err != FsError::FS_ERROR_NONE) {
+        ESP_LOGW(TAG, "Closing a file failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
+      }
+    } else {
+      const uint8_t slot = __builtin_ctz(this->dirs_to_close_);
+      this->dirs_to_close_ &= ~(1U << slot);
+      FsError err = this->fs_close_dir(slot);
+      this->dirs_in_use_ &= ~(1U << slot);
+      if (err != FsError::FS_ERROR_NONE) {
+        ESP_LOGW(TAG, "Closing a directory failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
+      }
+    }
+  }
 }
 
 FsError Filesystem::remove(const char *path) {

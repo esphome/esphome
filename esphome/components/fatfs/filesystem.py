@@ -9,6 +9,7 @@ fatfs_ns = cg.esphome_ns.namespace("fatfs")
 FatFs = fatfs_ns.class_("FatFs", filesystem.Filesystem)
 
 CONFIG_SCHEMA = cv.All(filesystem.filesystem_schema(FatFs), cv.only_on_esp32)
+FINAL_VALIDATE_SCHEMA = filesystem.final_validate_filesystem
 
 
 async def to_code(config: ConfigType) -> None:
