@@ -182,6 +182,7 @@ TEST(DateTimeCallTest, ValidPartialCallApplies) {
   EXPECT_EQ(datetime.day, 3);
   EXPECT_EQ(datetime.hour, 8);
   EXPECT_EQ(datetime.minute, 34);
+  EXPECT_EQ(datetime.got, (Fields{{}, {}, {}, 8, {}, {}}));
 }
 
 TEST(DateTimeCallTest, ValidStringApplies) {
@@ -194,16 +195,10 @@ TEST(DateTimeCallTest, ValidStringApplies) {
   EXPECT_EQ(datetime.second, 59);
 }
 
-TEST(DateTimeCall, SetFieldsReachControl) {
+TEST(DateTimeCallTest, SetFieldsReachControl) {
   TestDateTime entity;
   entity.make_call().set_datetime(2026, 11, 28, 0, 0, 59).perform();
   EXPECT_EQ(entity.got, (Fields{2026, 11, 28, 0, 0, 59}));  // 0 is a value, not "unset"
-}
-
-TEST(DateTimeCall, UnsetFieldsStayUnset) {
-  TestDateTime entity;
-  entity.make_call().set_hour(7).perform();
-  EXPECT_EQ(entity.got, (Fields{{}, {}, {}, 7, {}, {}}));
 }
 
 struct SingleSetter {
@@ -211,10 +206,10 @@ struct SingleSetter {
   Fields want;
 };
 
-class DateTimeCallSingleSetter : public ::testing::TestWithParam<SingleSetter> {};
+class DateTimeSingleSetterTest : public ::testing::TestWithParam<SingleSetter> {};
 
 // Each setter marks only its own field, for zero and for the type's maximum (checked before validation)
-TEST_P(DateTimeCallSingleSetter, SetsOnlyItsField) {
+TEST_P(DateTimeSingleSetterTest, SetsOnlyItsField) {
   TestDateTime entity;
   auto call = entity.make_call();
   GetParam().set(call);
@@ -222,7 +217,7 @@ TEST_P(DateTimeCallSingleSetter, SetsOnlyItsField) {
 }
 
 INSTANTIATE_TEST_SUITE_P(
-    Cases, DateTimeCallSingleSetter,
+    Cases, DateTimeSingleSetterTest,
     ::testing::Values(SingleSetter{[](DateTimeCall &c) { c.set_year(0); }, {0, {}, {}, {}, {}, {}}},
                       SingleSetter{[](DateTimeCall &c) { c.set_year(65535); }, {65535, {}, {}, {}, {}, {}}},
                       SingleSetter{[](DateTimeCall &c) { c.set_month(0); }, {{}, 0, {}, {}, {}, {}}},
@@ -237,7 +232,7 @@ INSTANTIATE_TEST_SUITE_P(
                       SingleSetter{[](DateTimeCall &c) { c.set_second(255); }, {{}, {}, {}, {}, {}, 255}}));
 
 // 255 and 65535 are ordinary values: set, then rejected by validation like any other out-of-range value
-TEST(DateTimeCall, MaxValuesAreSet) {
+TEST(DateTimeCallTest, MaxValuesAreSet) {
   TestDateTime entity;
   auto call = entity.make_call();
   call.set_datetime(65535, 255, 255, 255, 255, 255);
@@ -249,21 +244,21 @@ struct Rejection {
   uint8_t month, day, hour, minute, second;
 };
 
-class DateTimeCallRejection : public ::testing::TestWithParam<Rejection> {};
+class DateTimeOutOfRangeTest : public ::testing::TestWithParam<Rejection> {};
 
-TEST_P(DateTimeCallRejection, RejectsTheWholeCall) {
+TEST_P(DateTimeOutOfRangeTest, RejectsTheWholeCall) {
   const auto &p = GetParam();
-  TestDateTime entity;
+  TestDateTime entity(2026, 1, 3, 12, 34, 56);
   entity.make_call().set_datetime(p.year, p.month, p.day, p.hour, p.minute, p.second).perform();
   EXPECT_EQ(entity.controls, 0);
 }
 
-INSTANTIATE_TEST_SUITE_P(Cases, DateTimeCallRejection,
+// Only what the string cases above cannot express. With a date already set, a 255 or 65535 read as unset would fall
+// back to the entity's value and the call would be accepted.
+INSTANTIATE_TEST_SUITE_P(Cases, DateTimeOutOfRangeTest,
                          ::testing::Values(Rejection{1969, 11, 28, 1, 2, 3}, Rejection{65535, 11, 28, 1, 2, 3},
                                            Rejection{2026, 13, 1, 1, 2, 3}, Rejection{2026, 255, 28, 1, 2, 3},
-                                           Rejection{2026, 2, 30, 1, 2, 3}, Rejection{2026, 2, 0, 1, 2, 3},
-                                           Rejection{2026, 2, 1, 24, 0, 0}, Rejection{2026, 2, 1, 0, 60, 0},
-                                           Rejection{2026, 2, 1, 0, 0, 60}));
+                                           Rejection{2026, 2, 1, 0, 60, 0}));
 
 struct PartialDate {
   uint16_t parent_year;
@@ -274,11 +269,11 @@ struct PartialDate {
   optional<uint8_t> want_day;
 };
 
-class DateTimeCallPartialDate : public ::testing::TestWithParam<PartialDate> {};
+class DateTimePartialDateTest : public ::testing::TestWithParam<PartialDate> {};
 
 // A day without its year or month is checked against the entity's current date, and the call is rejected when that
 // is unset (0)
-TEST_P(DateTimeCallPartialDate, ValidatesDayAgainstTheCurrentDate) {
+TEST_P(DateTimePartialDateTest, ValidatesDayAgainstTheCurrentDate) {
   const auto &p = GetParam();
   TestDateTime entity(p.parent_year, p.parent_month);
   auto call = entity.make_call();
@@ -291,7 +286,7 @@ TEST_P(DateTimeCallPartialDate, ValidatesDayAgainstTheCurrentDate) {
   EXPECT_EQ(entity.got.day, p.want_day);
 }
 
-INSTANTIATE_TEST_SUITE_P(Cases, DateTimeCallPartialDate,
+INSTANTIATE_TEST_SUITE_P(Cases, DateTimePartialDateTest,
                          ::testing::Values(
                              // No month anywhere, or no year anywhere: the call is rejected
                              PartialDate{0, 0, {}, {}, 15, {}}, PartialDate{2026, 0, {}, {}, 15, {}},
