@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
 #include <cmath>
 #include <cstdarg>
 #include <cstddef>
@@ -1655,9 +1656,16 @@ size_t truncate_name_to(char *buffer, size_t buffer_size, const char *name, size
 /// Parse an unsigned decimal number from a null-terminated string.
 template<typename T, enable_if_t<(std::is_integral<T>::value && std::is_unsigned<T>::value), int> = 0>
 optional<T> parse_number(const char *str) {
+  // strtoul negates a leading '-' instead of rejecting it
+  if (std::strchr(str, '-') != nullptr)
+    return {};
   char *end = nullptr;
+  // A narrower T already rejects the clamped ULONG_MAX through its own range check
+  constexpr bool check_errno = sizeof(T) >= sizeof(unsigned long);  // NOLINT(google-runtime-int)
+  if constexpr (check_errno)
+    errno = 0;
   unsigned long value = ::strtoul(str, &end, 10);  // NOLINT(google-runtime-int)
-  if (end == str || *end != '\0' || value > std::numeric_limits<T>::max())
+  if (end == str || *end != '\0' || (check_errno && errno == ERANGE) || value > std::numeric_limits<T>::max())
     return {};
   return value;
 }
@@ -1670,8 +1678,12 @@ optional<T> parse_number(const std::string &str) {
 template<typename T, enable_if_t<(std::is_integral<T>::value && std::is_signed<T>::value), int> = 0>
 optional<T> parse_number(const char *str) {
   char *end = nullptr;
+  constexpr bool check_errno = sizeof(T) >= sizeof(signed long);  // NOLINT(google-runtime-int)
+  if constexpr (check_errno)
+    errno = 0;
   signed long value = ::strtol(str, &end, 10);  // NOLINT(google-runtime-int)
-  if (end == str || *end != '\0' || value < std::numeric_limits<T>::min() || value > std::numeric_limits<T>::max())
+  if (end == str || *end != '\0' || (check_errno && errno == ERANGE) || value < std::numeric_limits<T>::min() ||
+      value > std::numeric_limits<T>::max())
     return {};
   return value;
 }
