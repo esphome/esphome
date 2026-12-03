@@ -43,7 +43,9 @@ async def test_scheduler_debug(
             reentry.set_result(tuple(int(v) for v in match.groups()))
         if dump_cancel_running and not result.done():
             if match := HEADER_RE.search(line):
-                dumps.append((int(match.group(1)), []))
+                # An idle dump can run before the service has scheduled its timeouts
+                if count := int(match.group(1)):
+                    dumps.append((count, []))
             elif dumps and (match := ENTRY_RE.search(line)):
                 dumps[-1][1].append(int(match.group(1)))
         if (match := RESULT_RE.search(line)) and not result.done():
