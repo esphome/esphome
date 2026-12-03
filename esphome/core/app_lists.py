@@ -37,12 +37,15 @@ def use_define(platform: str) -> str:
 
 
 _DEVICES_AND_AREAS = "devices and areas come from the YAML devices: and areas: lists"
-# Lists that are not entity types: (list name, count define, reason the count is fixed)
-_FIXED_LISTS: tuple[tuple[str, str, str], ...] = (
-    ("DEVICE", "ESPHOME_DEVICE_COUNT", _DEVICES_AND_AREAS),
-    ("AREA", "ESPHOME_AREA_COUNT", _DEVICES_AND_AREAS),
+# Lists that are not entity types: (list name, USE_* that test harnesses define directly and that
+# then still needs an empty table, count define, reason the count is fixed). USE_DEVICES and USE_AREAS
+# are only ever added together with their entries, and USE_AREAS promises at least one area.
+_FIXED_LISTS: tuple[tuple[str, str | None, str, str], ...] = (
+    ("DEVICE", None, "ESPHOME_DEVICE_COUNT", _DEVICES_AND_AREAS),
+    ("AREA", None, "ESPHOME_AREA_COUNT", _DEVICES_AND_AREAS),
     (
         "SERIAL_PROXY",
+        "USE_SERIAL_PROXY",
         "SERIAL_PROXY_COUNT",
         "serial proxies come from the YAML serial_proxy: list",
     ),
@@ -113,10 +116,10 @@ async def _emit_entity_lists() -> None:
             f"ESPHOME_ENTITY_{platform.upper()}_COUNT",
             "entities cannot be added at run time",
         )
-    for upper, count_define, reason in _FIXED_LISTS:
+    for upper, direct_define, count_define, reason in _FIXED_LISTS:
         objs = state.lists.get(upper)
         # A USE_* defined directly (test harnesses) still needs the table it references
-        if objs is None and f"USE_{upper}" in defined:
+        if objs is None and direct_define in defined:
             objs = []
         if objs is not None:
             _emit_list(upper, objs, count_define, reason)

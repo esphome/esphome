@@ -197,3 +197,21 @@ def test_directly_defined_serial_proxy_gets_an_empty_list() -> None:
         "esphome::app_lists::APP_SERIAL_PROXY_LIST PROGMEM = {nullptr};"
         in CORE.cpp_global_section
     )
+
+
+@pytest.mark.parametrize(
+    ("define", "upper", "count_define"),
+    [
+        ("USE_DEVICES", "DEVICE", "ESPHOME_DEVICE_COUNT"),
+        ("USE_AREAS", "AREA", "ESPHOME_AREA_COUNT"),
+    ],
+)
+def test_directly_defined_device_or_area_gets_no_empty_list(
+    define: str, upper: str, count_define: str
+) -> None:
+    # USE_AREAS promises at least one area, so a direct define must not get an empty table
+    cg.add_define(define)
+    app_lists.schedule_emit()
+    CORE.flush_tasks()
+    assert get_define_value(count_define) is None
+    assert f"APP_{upper}_LIST" not in CORE.cpp_global_section
