@@ -44,6 +44,7 @@ void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
   this->reclaimed_.store(0);
   this->cancel_failed_.store(0);
   this->handshake_timeouts_.store(0);
+  this->drain_ran_.store(0);
   this->state_ = 1;
   this->threads_.reserve(NUM_THREADS);
   for (int t = 0; t < NUM_THREADS; t++) {
@@ -81,17 +82,33 @@ void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
 }
 
 void SchedulerConcurrentCancelComponent::loop() {
-  this->loop_count_.fetch_add(1);
+  const uint32_t loop_count = this->loop_count_.fetch_add(1) + 1;
   const uint32_t now = millis();
   if (this->state_ == 1 && this->threads_done_.load() == NUM_THREADS) {
     for (auto &th : this->threads_)
       th.join();
     this->threads_.clear();
     ESP_LOGI(TAG, "All producer threads finished");
-    this->check_deadline_ = now + RECLAIM_WAIT_MS;
+    // Up to MAX_LOGICALLY_DELETED_ITEMS - 1 cancelled targets can be left in the heap, reclaimed only
+    // once they reach the top, which another due item (the app's freelist trim) can block. Cancelling
+    // DRAIN more items from the heap pushes the removed count over the threshold, so the next
+    // scheduler call runs a full cleanup whatever else is in the heap.
+    for (uint32_t id = TOTAL; id < TOTAL + DRAIN; id++)
+      this->set_timeout(id, CANCEL_TARGET_MS, [this]() { this->drain_ran_.fetch_add(1); });
+    this->drain_loop_count_ = loop_count;
     this->state_ = 2;
+    return;
   }
-  if (this->state_ != 2)
+  // Two loop() passes: a whole scheduler call has moved the drain items into the heap
+  if (this->state_ == 2 && loop_count - this->drain_loop_count_ >= 2) {
+    for (uint32_t id = TOTAL; id < TOTAL + DRAIN; id++) {
+      if (!this->cancel_timeout(id))
+        this->cancel_failed_.fetch_add(1);
+    }
+    this->check_deadline_ = now + RECLAIM_WAIT_MS;
+    this->state_ = 3;
+  }
+  if (this->state_ != 3)
     return;
   int kept_done = 0;
   for (int id = 1; id < TOTAL; id += 2)
@@ -119,9 +136,9 @@ void SchedulerConcurrentCancelComponent::report_results_() {
   }
   ESP_LOGI(TAG,
            "Results: kept_ok=%d kept_missing=%d duplicate=%d cancelled_ran=%d cancel_failed=%d reclaimed=%d "
-           "handshake_timeouts=%d",
+           "handshake_timeouts=%d drain_ran=%d",
            kept_ok, kept_missing, duplicate, cancelled_ran, this->cancel_failed_.load(), this->reclaimed_.load(),
-           this->handshake_timeouts_.load());
+           this->handshake_timeouts_.load(), this->drain_ran_.load());
   ESP_LOGI(TAG, "Concurrent cancel test finished");
 }
 
