@@ -103,7 +103,6 @@ class Application {
   /// Pre-setup with MAC suffix: overwrites placeholder in mutable static buffers with actual MAC.
   void pre_setup(char *name, size_t name_len, char *friendly_name, size_t friendly_name_len) {
     arch_init();
-    this->name_add_mac_suffix_ = true;
     // MAC address suffix length (last 6 characters of 12-char MAC address string)
     constexpr size_t mac_address_suffix_len = 6;
     char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
@@ -123,7 +122,6 @@ class Application {
   /// Pre-setup without MAC suffix: StringRef points directly at const string literals in flash.
   void pre_setup(const char *name, size_t name_len, const char *friendly_name, size_t friendly_name_len) {
     arch_init();
-    this->name_add_mac_suffix_ = false;
     this->name_ = StringRef(name, name_len);
     this->friendly_name_ = StringRef(friendly_name, friendly_name_len);
   }
@@ -206,7 +204,14 @@ class Application {
     return std::string(buffer);
   }
 
-  bool is_name_add_mac_suffix_enabled() const { return this->name_add_mac_suffix_; }
+  // Call as Application::is_name_add_mac_suffix_enabled(): through App, clang flags the folded branch as unreachable
+  static constexpr bool is_name_add_mac_suffix_enabled() {
+#ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
+    return true;
+#else
+    return false;
+#endif
+  }
 
   /// Size of buffer required for build time string (including null terminator)
   static constexpr size_t BUILD_TIME_STR_SIZE = 26;
@@ -593,7 +598,6 @@ class Application {
 
   // 1-byte members (grouped together to minimize padding)
   uint8_t app_state_{0};
-  bool name_add_mac_suffix_{false};
   bool in_loop_{false};
   volatile bool has_pending_enable_loop_requests_{false};
 

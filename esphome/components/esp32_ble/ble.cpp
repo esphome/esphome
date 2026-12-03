@@ -292,7 +292,7 @@ void ESP32BLE::advertising_init_() {
 
 const char *ESP32BLE::device_name(char *buffer) const {
   if (this->name_ != nullptr) {
-    if (!App.is_name_add_mac_suffix_enabled())
+    if (!Application::is_name_add_mac_suffix_enabled())
       return this->name_;
     // Last 6 characters of the 12 character MAC address string
     constexpr size_t mac_address_suffix_len = 6;
@@ -304,7 +304,7 @@ const char *ESP32BLE::device_name(char *buffer) const {
   }
   const auto &app_name = App.get_name();
   truncate_name_to(buffer, DEVICE_NAME_BUFFER_SIZE, app_name.c_str(), app_name.length(),
-                   App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                   Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
   return buffer;
 }
 
