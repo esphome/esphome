@@ -1,3 +1,9 @@
+sensor:
+  - platform: template
+    id: room_temperature
+    lambda: return 21.0;
+    update_interval: 60s
+
 climate:
   - platform: gree
     name: GREE
@@ -19,6 +25,21 @@ climate:
     model: YB1FA
     transmitter_id: xmitr
     receiver_id: rcvr
+
+  - platform: gree
+    name: GREE YAA1FB8
+    id: my_gree_yaa1fb8
+    model: yaa1fb8
+    sensor: room_temperature
+    ifeel: true
+    ifeel_interval: 3min
+    transmitter_id: xmitr
+    receiver_id: rcvr
+  # A second climate without iFeel keeps the per-instance check covered
+  - platform: gree
+    name: GREE YAA1FB8 no iFeel
+    model: yaa1fb8
+    transmitter_id: xmitr
 
 switch:
   - platform: gree
@@ -45,3 +66,14 @@ switch:
     gree_id: my_gree_ac_fahrenheit
     light:
       name: "YX1FF AC Lights"
+
+  - platform: gree
+    gree_id: my_gree_yaa1fb8
+    light:
+      name: "YAA1FB8 Lights"
+    turbo:
+      name: "YAA1FB8 Turbo"
+    health:
+      name: "YAA1FB8 Health"
+    xfan:
+      name: "YAA1FB8 X-Fan"

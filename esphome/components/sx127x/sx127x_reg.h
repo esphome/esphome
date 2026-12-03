@@ -23,6 +23,7 @@ enum SX127xReg : uint8_t {
   // FSK/OOK registers
   REG_RX_CONFIG = 0x0D,
   REG_RSSI_THRESH = 0x10,
+  REG_RSSI_VALUE_FSK = 0x11,
   REG_RX_BW = 0x12,
   REG_AFC_BW = 0x13,
   REG_OOK_PEAK = 0x14,
@@ -134,6 +135,7 @@ enum SX127xDioMapping1 : uint8_t {
   DIO0_MAPPING_01 = 0x40,
   DIO0_MAPPING_10 = 0x80,
   DIO0_MAPPING_11 = 0xC0,
+  DIO1_MAPPING_FIFO_EMPTY = 0x10,
 };
 
 enum SX127xRxConfig : uint8_t {
@@ -236,6 +238,7 @@ enum SX127xPacketConfig2 : uint8_t {
 enum SX127xFifoThresh : uint8_t {
   TX_START_FIFO_EMPTY = 0x80,
   TX_START_FIFO_LEVEL = 0x00,
+  FIFO_THRESHOLD_HALF = 0x20,
 };
 
 enum SX127xImageCal : uint8_t {
@@ -274,6 +277,9 @@ enum SX127xModemStat : uint8_t {
 };
 
 enum SX127xIrqFlags2 : uint8_t {
+  FIFO_EMPTY = 0x40,
+  FIFO_LEVEL = 0x20,
+  FIFO_OVERRUN = 0x10,
   PACKET_SENT = 0x08,
   PAYLOAD_READY = 0x04,
 };
