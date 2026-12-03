@@ -126,8 +126,7 @@ class Capture {
       return nullptr;
     const auto *data = mapped.data;
     // Reject incomplete or corrupt JPEG payloads before notifying clients.
-    return data[0] == 0xFF && data[1] == 0xD8 && data[length - 2] == 0xFF && data[length - 1] == 0xD9 ? data
-                                                                                                     : nullptr;
+    return data[0] == 0xFF && data[1] == 0xD8 && data[length - 2] == 0xFF && data[length - 1] == 0xD9 ? data : nullptr;
   }
 
  protected:
