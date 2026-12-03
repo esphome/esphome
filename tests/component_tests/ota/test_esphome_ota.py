@@ -464,12 +464,16 @@ def test_password_is_deprecated(
         with caplog.at_level(logging.WARNING):
             ota_esphome_final_validate({})
         messages = [r.message for r in caplog.records]
-        assert len(messages) == 1
         assert "removed in ESPHome 2027.7.0" in messages[0]
         if hint is not None:
             assert hint in messages[0]
         else:
             assert "(" not in messages[0]
+        # A runtime provisioned key also keeps the security advice
+        runtime_key = CONF_ENCRYPTION in api_conf and not api_conf[CONF_ENCRYPTION]
+        assert len(messages) == (2 if runtime_key else 1)
+        if runtime_key:
+            assert "add a 'provisioning:' block" in messages[1]
     finally:
         fv.full_config.reset(token)
 

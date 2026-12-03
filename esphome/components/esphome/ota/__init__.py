@@ -164,7 +164,9 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
         elif CONF_ENCRYPTION in api_conf:
             hint = (
                 f" with its own '{CONF_KEY}:' (the '{CONF_API}' key is provisioned "
-                "at runtime and cannot be reused)"
+                f"at runtime and cannot be reused; for the first upload to a device "
+                f"that runs a provisioned key, set that key as '{CONF_OLD_KEY}' or "
+                "flash over serial)"
             )
         else:
             hint = ""
@@ -179,6 +181,18 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
             CONF_ENCRYPTION,
             hint,
         )
+        if CONF_ENCRYPTION in api_conf and not api_conf[CONF_ENCRYPTION].get(CONF_KEY):
+            # Holds until the password is replaced by an ota key
+            _LOGGER.warning(
+                "Whoever provisions the '%s' %s %s can upload firmware without the "
+                "'%s' %s; add a 'provisioning:' block to limit when a key can be "
+                "provisioned",
+                CONF_API,
+                CONF_ENCRYPTION,
+                CONF_KEY,
+                CONF_OTA,
+                CONF_PASSWORD,
+            )
     # web_server and prometheus keep the shared listener up; the captive
     # portal's copy only exists on the fallback AP and is the recovery path.
     # web_server `ota: false` gates /update behind the captive portal on
