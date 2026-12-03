@@ -126,7 +126,7 @@ class DateTimeCall {
     return this->has_(bit) ? optional<T>{value} : optional<T>{};
   }
 
-  void validate_();
+  bool validate_();
 
   DateTimeEntity *parent_;
 

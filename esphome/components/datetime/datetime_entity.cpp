@@ -68,64 +68,18 @@ ESPTime DateTimeEntity::state_as_esptime() const {
   return obj;
 }
 
-void DateTimeCall::validate_() {
-  // Work on a copy: each clear of the member would be a load and store around the log calls
-  uint8_t set = this->set_;
-  auto has = [&set](uint8_t bit) { return (set & bit) != 0; };
-  if (has(YEAR_SET) && (this->year_ < 1970 || this->year_ > 3000)) {
-    ESP_LOGE(TAG, "Year must be between 1970 and 3000");
-    set &= ~(YEAR_SET | MONTH_SET | DAY_SET);
-  }
-  if (has(MONTH_SET) && (this->month_ < 1 || this->month_ > 12)) {
-    ESP_LOGE(TAG, "Month must be between 1 and 12");
-    set &= ~(MONTH_SET | DAY_SET);
-  }
-  if (has(DAY_SET)) {
-    uint16_t year = 0;
-    uint8_t month = 0;
-    if (has(MONTH_SET)) {
-      month = this->month_;
-    } else {
-      if (this->parent_->month != 0) {
-        month = this->parent_->month;
-      } else {
-        ESP_LOGE(TAG, "Month must be set to validate day");
-        set &= ~DAY_SET;
-      }
-    }
-    if (has(YEAR_SET)) {
-      year = this->year_;
-    } else {
-      if (this->parent_->year != 0) {
-        year = this->parent_->year;
-      } else {
-        ESP_LOGE(TAG, "Year must be set to validate day");
-        set &= ~DAY_SET;
-      }
-    }
-    if (has(DAY_SET) && this->day_ > days_in_month(month, year)) {
-      ESP_LOGE(TAG, "Day must be between 1 and %d for month %d", days_in_month(month, year), month);
-      set &= ~DAY_SET;
-    }
-  }
-
-  if (has(HOUR_SET) && this->hour_ > 23) {
-    ESP_LOGE(TAG, "Hour must be between 0 and 23");
-    set &= ~HOUR_SET;
-  }
-  if (has(MINUTE_SET) && this->minute_ > 59) {
-    ESP_LOGE(TAG, "Minute must be between 0 and 59");
-    set &= ~MINUTE_SET;
-  }
-  if (has(SECOND_SET) && this->second_ > 59) {
-    ESP_LOGE(TAG, "Second must be between 0 and 59");
-    set &= ~SECOND_SET;
-  }
-  this->set_ = set;
+bool DateTimeCall::validate_() {
+  // Nothing set, for example a string that did not parse
+  if (this->set_ == 0)
+    return false;
+  return validate_date(this->get_year(), this->get_month(), this->get_day(), this->parent_->year,
+                       this->parent_->month) &&
+         validate_time(this->get_hour(), this->get_minute(), this->get_second());
 }
 
 void DateTimeCall::perform() {
-  this->validate_();
+  if (!this->validate_())
+    return;
   ESP_LOGV(TAG, "'%s' - Setting", LOG_STR_ARG(this->parent_->get_log_name()));
 
   if (this->has_(YEAR_SET)) {
