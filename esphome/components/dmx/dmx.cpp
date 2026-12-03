@@ -135,7 +135,9 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     }
 
     const float value = static_cast<float>(this->rx_data_[cs.channel]);
-    cs.sensor->publish_state(value);
+    if (!cs.sensor->has_state() || cs.sensor->state != value) {
+      cs.sensor->publish_state(value);
+    }
   }
 
 #ifdef USE_NUMBER
@@ -183,7 +185,9 @@ void DMXComponent::publish_inputs_(size_t received_size) {
       // Use its last value from the RX buffer, even if it is
       // not present in the current short DMX frame.
       const float value = static_cast<float>(this->rx_data_[channel]);
-      ds.sensor->publish_state(value);
+      if (!ds.sensor->has_state() || ds.sensor->state != value) {
+        ds.sensor->publish_state(value);
+      }
       continue;
     }
 
@@ -194,7 +198,9 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     }
 
     const float value = static_cast<float>(this->rx_data_[channel]);
-    ds.sensor->publish_state(value);
+    if (!ds.sensor->has_state() || ds.sensor->state != value) {
+      ds.sensor->publish_state(value);
+    }
   }
 #endif  // USE_NUMBER
 }
@@ -296,8 +302,6 @@ void DMXComponent::dump_config() {
   if (this->rts_pin_ >= 0) {
     ESP_LOGCONFIG(TAG, "  RTS Pin: GPIO%d", this->rts_pin_);
   }
-
-  ESP_LOGCONFIG(TAG, "  TX interval: %u ms", static_cast<unsigned>(this->tx_interval_ms_));
 
   if (this->timeout_ms_ > 0) {
     ESP_LOGCONFIG(TAG, "  Timeout: %u ms", static_cast<unsigned>(this->timeout_ms_));
