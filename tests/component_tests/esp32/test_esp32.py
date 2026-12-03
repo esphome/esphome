@@ -425,6 +425,30 @@ def test_effective_task_wdt_timeout_ms(
     assert effective_task_wdt_timeout_ms() == expected_ms
 
 
+@pytest.mark.parametrize(
+    ("watchdog_timeout", "override"), [("5s", "5"), ("5s", "30"), ("0s", "3")]
+)
+def test_task_wdt_sdkconfig_override_accepted(
+    set_core_config: SetCoreConfigCallable, watchdog_timeout: str, override: str
+) -> None:
+    """A 5 s or longer override passes, and a disabled watchdog ignores the option."""
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={CONF_ESPHOME: {}})
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    FINAL_VALIDATE_SCHEMA(
+        CONFIG_SCHEMA(
+            {
+                "variant": VARIANT_ESP32,
+                "watchdog_timeout": watchdog_timeout,
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": override},
+                },
+            }
+        )
+    )
+
+
 @pytest.mark.parametrize("watchdog_timeout", ["1s", "4s", "61s"])
 def test_esp32_watchdog_timeout_invalid(
     set_core_config: SetCoreConfigCallable, watchdog_timeout: str
@@ -636,6 +660,17 @@ def test_esp32_rejects_unsupported_cli_toolchain(
             },
             r"'flash_chip: mxic_opi' requires 'flash_mode: opi' @ data\['framework'\]\['advanced'\]\['flash_chip'\]",
             id="flash_chip_mxic_opi_requires_opi_mode",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "3"},
+                },
+            },
+            r"The task watchdog timeout must be at least 5 seconds; raise 'CONFIG_ESP_TASK_WDT_TIMEOUT_S' to 5 or more @ data\['framework'\]\['sdkconfig_options'\]",
+            id="task_wdt_sdkconfig_override_below_5s",
         ),
         pytest.param(
             {

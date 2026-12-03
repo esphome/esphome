@@ -1897,6 +1897,18 @@ def final_validate(config) -> None:
                     f"Please specify {CONF_FLASH_SIZE} within esp32 configuration only"
                 )
             )
+    # The main loop feeds the task watchdog every 1/5 of its timeout
+    if (
+        config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
+        and effective_task_wdt_timeout_ms() < 5000
+    ):
+        errs.append(
+            cv.Invalid(
+                "The task watchdog timeout must be at least 5 seconds; "
+                "raise 'CONFIG_ESP_TASK_WDT_TIMEOUT_S' to 5 or more",
+                path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
+            )
+        )
     if config[CONF_VARIANT] != VARIANT_ESP32 and advanced[CONF_IGNORE_EFUSE_MAC_CRC]:
         errs.append(
             cv.Invalid(
