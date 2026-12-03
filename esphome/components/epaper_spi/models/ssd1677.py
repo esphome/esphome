@@ -3,22 +3,9 @@ from typing import Any
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA_RATE
 
-from . import MONOCHROME, EpaperModel
+from . import EpaperModel
 
 CONF_BORDER_WAVEFORM = "border_waveform"
-
-# The hardware both versions of the Seeed reTerminal Sticky have in common
-SEEED_STICKY: dict[str, Any] = {
-    "width": 800,
-    "height": 480,
-    "mirror_x": True,
-    "enable_pin": 47,
-    "cs_pin": 15,
-    "dc_pin": 16,
-    "reset_pin": 17,
-    "busy_pin": 18,
-    "requires": {"psram"},
-}
 
 
 class SSD1677(EpaperModel):
@@ -90,26 +77,4 @@ ssd1677.extend(
     width=800,
     height=480,
     mirror_x=True,
-)
-
-# Sticky - monochrome version
-seeed_sticky = ssd1677.extend(
-    "seeed-reterminal-sticky",
-    **SEEED_STICKY,
-    data_rate="10MHz",
-)
-
-# Sticky - 4 level grayscale; partial updates only in black and white, on request
-seeed_sticky.extend(
-    "seeed-reterminal-sticky-gray4",
-    class_name="EPaperSSD1677Gray4",
-    source_files=(
-        "epaper_spi_mono.cpp",
-        "epaper_spi_ssd1677.cpp",
-        "epaper_spi_ssd1677_gray4.cpp",
-    ),
-    border_waveform=0x00,
-    partial_update=MONOCHROME,
-    # each plane byte is built from two whole buffer bytes
-    width_multiple=8,
 )

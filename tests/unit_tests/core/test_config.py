@@ -10,6 +10,7 @@ import pytest
 
 from esphome import config_validation as cv, core
 import esphome.codegen as cg
+from esphome.components.esp32.const import KEY_TASK_WDT_TIMEOUT_MS
 from esphome.components.safe_mode import to_code as safe_mode_to_code
 from esphome.const import (
     CONF_AREA,
@@ -24,6 +25,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
     KEY_CORE,
+    KEY_ESP32,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
     Toolchain,
@@ -36,11 +38,13 @@ from esphome.core.config import (
     CONF_SUSPEND_LOOP,
     DEFAULT_LOOP_INTERVAL,
     DEVICE_RELATIONS,
+    NO_LIMIT_MS,
     SBOM_SCHEMA,
     SHARED_DEVICE_RELATION_DEFINES,
     Area,
     debug_scheduler_enabled,
     get_loop_interval,
+    loop_wdt_limits_ms,
     make_app_name_cpp,
     preload_core_config,
     valid_include,
@@ -403,6 +407,36 @@ def test_loop_interval_warn(
     )
 
 
+@pytest.mark.parametrize(
+    ("platform", "watchdog_timeout", "expected"),
+    [
+        ("esp8266", None, (100, 0x68D7A3)),
+        ("esp32", "5s", (1000, 2000)),
+        ("esp32", "12s", (2400, 4800)),
+        ("esp32", "0s", (NO_LIMIT_MS, NO_LIMIT_MS)),
+        ("bk72xx", None, (2000, 4000)),
+        ("host", None, (300, NO_LIMIT_MS)),
+        ("rp2040", None, (300, 600)),
+        ("nrf52", None, (300, 600)),
+    ],
+)
+def test_loop_wdt_limits_ms(
+    platform: str,
+    watchdog_timeout: str | None,
+    expected: tuple[int, int],
+) -> None:
+    """Each platform's watchdog feed interval and loop sleep cap."""
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
+    if watchdog_timeout is not None:
+        # Recorded by esp32's set_core_data during validation
+        CORE.data[KEY_ESP32] = {
+            KEY_TASK_WDT_TIMEOUT_MS: cv.positive_time_period_seconds(
+                watchdog_timeout
+            ).total_milliseconds
+        }
+    assert loop_wdt_limits_ms() == expected
+
+
 @pytest.mark.asyncio
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 async def test_suspend_loop_and_loop_interval(
@@ -428,6 +462,8 @@ async def test_suspend_loop_and_loop_interval(
 
     mock_cg.add_define.assert_any_call("ESPHOME_SUSPEND_LOOP")
     mock_cg.add_define.assert_any_call("ESPHOME_DEBUG_SCHEDULER")
+    mock_cg.add_define.assert_any_call("ESPHOME_WDT_FEED_INTERVAL_MS", 1200)
+    mock_cg.add_define.assert_any_call("ESPHOME_LOOP_MAX_SLEEP_MS", 2400)
     mock_cg.App.set_loop_interval.assert_called_once_with(
         cv.TimePeriodMilliseconds(milliseconds=50)
     )
