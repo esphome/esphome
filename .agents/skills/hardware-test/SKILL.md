@@ -228,6 +228,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `entity_icons/` (icon and device class readback over the API, MQTT discovery, web_server and dump_config, with a
   comparer)
 - `entity_transport/trcheck.py` (remote entity values against the sender's)
+- `epaper_sticky_sim/` (simulated SSD1677 and SSD2677 e-paper controllers on fake SPI, DC and reset pins with a real
+  busy pad, boot case runner, LVGL idle package, command stream comparer)
 - `esp32_camera/` (ESP32-S3-ETH OV5640 package with control numbers and heap logging, SCCB and pin diagnostics, API
   driver for quality, frame size and stream timing)
 - `esp8266_edges/` (GPIO edge logger and 8N1 decoder, `jsn_sr04t` probe and counters, I2C bus sniffer and decoder, SDA
