@@ -698,6 +698,18 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         pytest.param(
             {
                 "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    # Written to sdkconfig as is, where Kconfig ignores a quoted number
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": '"30"'},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be a whole number of seconds @ data\['framework'\]\['sdkconfig_options'\]\['CONFIG_ESP_TASK_WDT_TIMEOUT_S'\]",
+            id="task_wdt_sdkconfig_override_quoted",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
                 "board": "esp32dev",
                 "flash_mode": "opi",
                 "framework": {"type": "esp-idf"},

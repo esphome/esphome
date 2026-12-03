@@ -911,7 +911,7 @@ def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
     )
     if wdt_ms and raw is not None:
         try:
-            return int(raw.strip('"')) * 1000
+            return int(raw) * 1000
         except ValueError as err:
             raise cv.Invalid(
                 f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be a whole number of seconds",
