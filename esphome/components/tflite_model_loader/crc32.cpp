@@ -10,10 +10,6 @@ namespace esphome::tflite_model_loader {
 ESPHOME_LOG_TAG(TAG, "tflite_model_loader");
 
 bool verify_model_crc(const uint8_t *model_data, size_t length, uint32_t expected_crc) {
-  if (expected_crc == 0) {
-    ESP_LOGD(TAG, "No expected CRC32 provided, skipping verification");
-    return true;
-  }
   if (model_data == nullptr) {
     ESP_LOGE(TAG, "Model data pointer is NULL, cannot verify CRC32");
     return false;
