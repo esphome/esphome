@@ -148,7 +148,7 @@ TEST(LazyCallbackManager, GrowingKeepsEveryCallbackInOrder) {
   std::vector<int> seen;
   for (int i = 0; i < 6; i++)
     manager.add([&seen, i](int x) { seen.push_back(x * 10 + i); });
-  // A capture larger than a pointer is boxed; growing the list must keep it callable
+  // A capture too large to store inline lives on the heap; growing the list must keep it callable
   std::string tag = "ninechars";
   manager.add([&seen, tag](int x) { seen.push_back(x * 10 + static_cast<int>(tag.size())); });
   EXPECT_EQ(manager.size(), 7u);
