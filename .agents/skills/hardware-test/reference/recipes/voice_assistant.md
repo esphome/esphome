@@ -27,7 +27,8 @@ still come from the device. Buttons `va_start`, `va_start_cont`, `va_stop`, `va_
   header-only response, disconnects at several points; the docstring lists them). It talks through a local TCP relay
   so the `cut` case can hold the device's FIN back. `RUN_END_DELAY` is the gap between TTS_END and RUN_END,
   `CHAIN_SCRIPT` the script for chained starts and `RESTART_DELAY` (default 4 s, past the 3.0 to 3.6 s loop block
-  below; 1 s probes that block, and the second start is then dropped on both builds) the gap before the restart.
+  below) the gap before the restart. `RESTART_DELAY=1 EXPECT_DROP=1` probes that block: the restart is pressed
+  without waiting for the stop signal and reported as dropped (seen on both builds) or honoured instead of failing.
   The restart is timed from the stop press. `full`, `fullend`, `stoptts` and `chain` with `CHAIN_SCRIPT` `full` or
   `fullend` (`RUN_END_DELAY` under 2 s) fail a run whose TTS URL `ttssrv.py` never served (`TTS_LOG`, its log);
   `stopearly` fails without a stop request, `cont` on start requests after its stop, the stop and restart cases

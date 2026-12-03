@@ -1,8 +1,8 @@
 """Stand in for Home Assistant's voice pipeline over the native API (no real pipeline).
 
 usage: fakeha.py HOST TTSBASE CASE [REPEAT]
-  env API_KEY (Noise key), RUN_END_DELAY, CHAIN_SCRIPT, RESTART_DELAY, TTS_LOG (ttssrv.py's log, default srv.log
-  next to this script). TTSBASE like http://<host>:8766 (ttssrv.py).
+  env API_KEY (Noise key), RUN_END_DELAY, CHAIN_SCRIPT, RESTART_DELAY, EXPECT_DROP, TTS_LOG (ttssrv.py's log, default
+  srv.log next to this script). TTSBASE like http://<host>:8766 (ttssrv.py).
 CASE:
   nevermind   start, STT, intent, RUN_END without TTS (device: AWAITING_RESPONSE -> IDLE)
   full        start, streaming TTS (intent-progress, tts_start_streaming=1) served at once, TTS_END, RUN_END
@@ -21,15 +21,16 @@ CASE:
   contdiscmic start_continuous, drop the connection 0.5 s after STT_START, reconnect
 RUN_END_DELAY is the gap between TTS_END and RUN_END, RESTART_DELAY the gap between a stop and the next start
 (default 4 s: a stop during a header fetch blocks the device loop 3 to 3.6 s, and a start pressed in that time is
-dropped; set 1 to probe that).
+dropped; set 1 with EXPECT_DROP=1 to probe that: the restart is then pressed on time without waiting for the
+stop signal, and a dropped or honoured restart is reported, not failed).
 Prints a wall clock timeline; device timings come from the serial capture. Exits 1 on an unknown case, a repeat
 without a start request (except cut), a full, fullend or stoptts repeat (or a chain run with CHAIN_SCRIPT full or
 fullend and RUN_END_DELAY under the device's 2 s fallback) whose TTS URL ttssrv.py never served, a cont or chain run
 short of its starts, a cont that sent start requests after its stop, a stopearly without a stop request, a
-stop-and-restart case (stopstream, stopend, late, stophdr, latehdr) without its second start request or (streaming
-ones) without the device's stop signal within 5 s or without a request for the held URL, a cut that left the connection up or let a start request through,
-or a pipeline script that raised or was still running at the end (neither counted in cut, where the device closes the
-connection under it).
+stop-and-restart case (stopstream, stopend, late, stophdr, latehdr) without a request for its held URL, without its
+second start request (unless EXPECT_DROP) or (streaming ones) without the device's stop signal within 5 s, a cut that
+left the connection up or let a start request through, or a pipeline script that raised or was still running at the
+end (neither counted in cut, where the device closes the connection under it).
 """
 
 import asyncio
@@ -52,6 +53,7 @@ RUN_END_DELAY = float(os.environ.get("RUN_END_DELAY", "0"))
 RESTART_DELAY = float(os.environ.get("RESTART_DELAY", "4.0"))
 TTS_LOG = Path(os.environ.get("TTS_LOG", Path(__file__).resolve().parent / "srv.log"))
 CHAIN_SCRIPT = os.environ.get("CHAIN_SCRIPT", "nevermind")
+EXPECT_DROP = os.environ.get("EXPECT_DROP") == "1"
 STREAMING = ("stopstream", "late", "full", "stophdr", "latehdr")
 
 
@@ -148,6 +150,20 @@ async def pipeline(n: int, script: str) -> None:
             mark("PRESS va_stop")
             pressed = time.monotonic()
             C.cli.button_command(C.keys["va_stop"])
+
+            async def restart() -> None:
+                # the restart gap is timed from the stop press, not from the wait for the stop signal
+                await asyncio.sleep(
+                    max(0.0, RESTART_DELAY - (time.monotonic() - pressed))
+                )
+                mark("PRESS va_start (start right after the stop)")
+                C.script = "nevermind"
+                C.cli.button_command(C.keys["va_start"])
+
+            if EXPECT_DROP:
+                C.pipeline_tasks.append(
+                    asyncio.get_running_loop().create_task(restart())
+                )
             # the stop signal goes out after the media player stop, which can block the loop 3.0 to 3.6 s
             try:
                 await asyncio.wait_for(C.stop_seen.wait(), 5)
@@ -156,11 +172,8 @@ async def pipeline(n: int, script: str) -> None:
                 mark("no stop signal from device within 5 s")
                 C.no_stop += 1
             ev(E.VOICE_ASSISTANT_RUN_END)
-            # the restart gap is timed from the stop press, not from the wait for the stop signal
-            await asyncio.sleep(max(0.0, RESTART_DELAY - (time.monotonic() - pressed)))
-            mark("PRESS va_start (start right after the stop)")
-            C.script = "nevermind"
-            C.cli.button_command(C.keys["va_start"])
+            if not EXPECT_DROP:
+                await restart()
             return
         await asyncio.sleep(0.3)
     ev(
@@ -383,7 +396,7 @@ async def main():
         if CASE != "cut" and C.run_n == n0:
             mark(f"NO START request in rep {rep}")
             no_start += 1
-        elif CASE in RESTART_CASES and C.run_n - n0 < 2:
+        elif CASE in RESTART_CASES and C.run_n - n0 < 2 and not EXPECT_DROP:
             mark(f"no restart: {C.run_n - n0} start requests in rep {rep} (2 expected)")
             short += 1
         elif CASE == "stopearly" and len(C.stops) == stops0:
@@ -400,6 +413,10 @@ async def main():
         ):
             mark(f"TTS URL never requested in rep {rep} (see {TTS_LOG})")
             short += 1
+        if EXPECT_DROP and CASE in RESTART_CASES:
+            mark(
+                f"EXPECT_DROP: restart {'dropped' if C.run_n - n0 < 2 else 'honoured'} in rep {rep}"
+            )
         await counts()
         await asyncio.sleep(1)
     mark(

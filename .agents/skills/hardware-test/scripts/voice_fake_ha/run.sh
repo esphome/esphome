@@ -6,7 +6,7 @@
 # drv-NAME$CAPSUF-CASE.txt next to this script.
 # env: TREE (checkout), PORT (serial port), API_KEY (the build's api_key_va), PY (default $TREE/venv/bin/python),
 #      NOFLASH=1 skips the upload, CAPSUF (capture file suffix), TTS_HOST (address the BOX reaches this computer on),
-#      RESTART_DELAY, RUN_END_DELAY, CHAIN_SCRIPT (passed to fakeha.py)
+#      RESTART_DELAY, RUN_END_DELAY, CHAIN_SCRIPT, EXPECT_DROP (passed to fakeha.py)
 # The TTS server (ttssrv.py on 8766) is started once and reused by later runs; after changing ttssrv.py or the
 # tone, stop it with: pkill -f "ttssrv.py 8766"
 D=$(cd "$(dirname "$0")" && pwd); N=${1:?name}; shift; S=$D/..
@@ -40,7 +40,7 @@ for c in "$@"; do
   echo "--- $N $name x$rep"
   timeout 600 "$PY" fakeha.py "$IP" "http://$MYIP:8766" "$name" "$rep" > "drv-$N$CAPSUF-$name.txt" 2>&1 ||
     { echo "driver failed for $name (exit $?), see $D/drv-$N$CAPSUF-$name.txt"; RC=1; }
-  grep -E "DONE|NO START|no restart|chain:|cont:|cut:|gaps|no stop|still up|never served|never requested|PIPELINE TASK" "drv-$N$CAPSUF-$name.txt"
+  grep -E "DONE|NO START|no restart|chain:|cont:|cut:|gaps|no stop|still up|never served|never requested|EXPECT_DROP|PIPELINE TASK" "drv-$N$CAPSUF-$name.txt"
   sleep 3
 done
 sleep 2
