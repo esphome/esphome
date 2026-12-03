@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#ifdef ESPHOME_DEBUG_SCHEDULER
+#include <ranges>
+#endif
 #if defined(USE_RP2) && (defined(USE_WIFI) || defined(USE_ETHERNET))
 #include <hardware/sync.h>
 #endif
@@ -435,36 +438,38 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 
   if (now_64 - last_print > 2000) {
     last_print = now_64;
-    std::vector<SchedulerItem *> old_items;
     ESP_LOGD(TAG, "Items: count=%zu, pool=%zu, now=%" PRIu64, this->items_.size(), this->scheduler_item_pool_size_,
              now_64);
     // Cleanup before debug output
     this->cleanup_();
-    while (!this->items_.empty()) {
-      SchedulerItem *item;
-      {
-        SchedulerLockGuard guard{this->lock_};
-        item = this->pop_raw_locked_();
-      }
-
-      SchedulerNameLog name_log;
-      bool is_cancelled = is_item_removed_(item);
-      ESP_LOGD(TAG, "  %s '%s/%s' interval=%" PRIu32 " next_execution in %" PRId64 "ms at %" PRIu64 "%s",
-               LOG_STR_ARG(item->get_type_str()), LOG_STR_ARG(item->get_source()),
-               name_log.format(item->get_name_type(), item->name_key_), item->interval,
-               (int64_t) (item->get_next_execution() - now_64), item->get_next_execution(),
-               is_cancelled ? LOG_STR_LITERAL(" [CANCELLED]") : LOG_STR_LITERAL(""));
-
-      old_items.push_back(item);
-    }
-    ESP_LOGD(TAG, "\n");
-
+    // Snapshot every logged field under the lock and log only the snapshot: the items stay in items_ so
+    // other threads can still cancel them. Only the main loop (here) recycles heap items, so a cancel
+    // during logging just marks them. Sorting happens after the lock (RP2's guard masks interrupts).
+    // Reused across dumps; only the main loop resizes items_, so the reservation holds under the lock
+    auto &entries = this->debug_dump_entries_;
+    entries.clear();
+    entries.reserve(this->items_.size());
     {
       SchedulerLockGuard guard{this->lock_};
-      this->items_ = std::move(old_items);
-      // Rebuild heap after moving items back
-      std::make_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
+      for (SchedulerItem *item : this->items_) {
+        entries.push_back({item->get_next_execution(), item->name_key_, item->get_type_str(), item->get_source(),
+                           item->interval, item->get_name_type(), this->is_item_removed_locked_(item)});
+      }
     }
+    // entries holds items_'s heap layout; replay its pops with SchedulerItem::Cmp's ordering so equal deadlines
+    // come out in the same order as popping items_ itself. Popped entries collect at the back, last first.
+    for (auto end = entries.end(); end != entries.begin(); --end) {
+      std::pop_heap(entries.begin(), end,
+                    [](const DumpEntry &a, const DumpEntry &b) { return a.next_execution > b.next_execution; });
+    }
+    for (const DumpEntry &entry : std::ranges::reverse_view(entries)) {
+      SchedulerNameLog name_log;
+      ESP_LOGD(TAG, "  %s '%s/%s' interval=%" PRIu32 " next_execution in %" PRId64 "ms at %" PRIu64 "%s",
+               LOG_STR_ARG(entry.type_str), LOG_STR_ARG(entry.source), name_log.format(entry.name_type, entry.name_key),
+               entry.interval, (int64_t) (entry.next_execution - now_64), entry.next_execution,
+               entry.cancelled ? LOG_STR_LITERAL(" [CANCELLED]") : LOG_STR_LITERAL(""));
+    }
+    ESP_LOGD(TAG, "\n");
   }
 #endif /* ESPHOME_DEBUG_SCHEDULER */
 

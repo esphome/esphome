@@ -678,6 +678,18 @@ class Scheduler {
   // Verified periodically in call() to catch leaks early.
   size_t debug_live_items_{0};
 
+  // Snapshot of items_ taken under the lock by the periodic dump in call(), logged after the lock is released
+  struct DumpEntry {
+    uint64_t next_execution;
+    uintptr_t name_key;
+    const LogString *type_str;
+    const LogString *source;
+    uint32_t interval;
+    NameType name_type;
+    bool cancelled;
+  };
+  std::vector<DumpEntry> debug_dump_entries_;
+
   // Verify the scheduler memory invariant: all allocated items are accounted for.
   // Returns true if no leak detected. Logs an error and asserts on failure.
   bool debug_verify_no_leak_() const;
