@@ -252,17 +252,21 @@ void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrat
       uart::UART_CONFIG_PARITY_EVEN,
       uart::UART_CONFIG_PARITY_ODD,
   };
-  if (uart_comp->get_baud_rate() == baudrate && uart_comp->get_stop_bits() == stop_bits &&
-      uart_comp->get_data_bits() == data_size && uart_comp->get_parity() == PARITY_MAP[parity] &&
-      uart_comp->get_flow_control() == uart_flow_control) {
-    ESP_LOGV(TAG, "Settings unchanged, skipping reconfigure [%" PRIu32 "]", this->instance_index_);
+  bool unchanged = uart_comp->get_baud_rate() == baudrate && uart_comp->get_stop_bits() == stop_bits &&
+                   uart_comp->get_data_bits() == data_size && uart_comp->get_parity() == PARITY_MAP[parity] &&
+                   uart_comp->get_flow_control() == uart_flow_control;
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
-    // The same settings may still be on their way to the device
-    if (this->configure_acks_pending_ > 0) {
-      this->configure_acks_pending_++;
-      return;
-    }
+  // The same settings may still be on their way to the device
+  if (unchanged && this->configure_acks_pending_ > 0) {
+    this->configure_acks_pending_++;
+    return;
+  }
+  // The stored settings may not have reached the device yet, or a run that sent them failed
+  if (this->usb_channel_ != nullptr && !this->usb_channel_->settings_applied())
+    unchanged = false;
 #endif
+  if (unchanged) {
+    ESP_LOGV(TAG, "Settings unchanged, skipping reconfigure [%" PRIu32 "]", this->instance_index_);
     this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_OK);
     return;
   }

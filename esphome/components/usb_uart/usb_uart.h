@@ -180,6 +180,10 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
     this->settings_applied_callback_.add(std::forward<F>(callback));
   }
 
+  /// Whether the device has the current line settings: false from load_settings() until the
+  /// run that sends them succeeds, and after a run that failed
+  bool settings_applied() const { return this->settings_applied_; }
+
   /// USB interface number a host driver binds to for this channel: the communication
   /// interface of a CDC ACM function, otherwise the data interface.
   uint8_t get_interface_number() const {
@@ -242,6 +246,7 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   // Line settings or DTR/RTS changed while the config machine was busy; sent once it is idle
   bool reload_pending_{false};
   bool modem_pending_{false};
+  bool settings_applied_{false};
 };
 
 // Concrete channel type for CDC-style USB serial devices (2 bulk endpoints per
