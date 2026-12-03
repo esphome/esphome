@@ -458,7 +458,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
     // Same order as popping items_: sort_heap repeats pop_heap, leaving the first to fire at the back
     std::sort_heap(entries.begin(), entries.end(),
                    [](const DumpEntry &a, const DumpEntry &b) { return a.next_execution > b.next_execution; });
-    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {  // NOLINT(modernize-loop-convert)
       const DumpEntry &entry = *it;
       SchedulerNameLog name_log;
       ESP_LOGD(TAG, "  %s '%s/%s' interval=%" PRIu32 " next_execution in %" PRId64 "ms at %" PRIu64 "%s",
