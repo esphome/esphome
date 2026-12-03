@@ -26,6 +26,7 @@ DOMAIN = "ota"
 
 @dataclass
 class OTAData:
+    # Remove before 2027.7.0 with add_state_listener() and request_ota_component_state_listeners()
     component_listener: bool = False
 
 
@@ -116,14 +117,13 @@ GLOBAL_LISTENER_COUNT_DEFINE = "ESPHOME_OTA_GLOBAL_LISTENER_COUNT"
 _request_global_listener_slot = cg.slot_counter(GLOBAL_LISTENER_COUNT_DEFINE)
 
 
-# Remove in 2027.7.0, with OTAData.component_listener and its define in final_step()
 def request_ota_component_state_listeners() -> None:
     """Compile in the deprecated OTAComponent::add_state_listener(), removed in 2027.7.0."""
     _get_data().component_listener = True
 
 
 def request_ota_global_state_listener() -> None:
-    """Reserve one add_global_state_listener() slot per call, without OTAComponent::add_state_listener()."""
+    """Reserve one add_global_state_listener() slot; call once per instance that registers."""
     _request_global_listener_slot()
 
 
@@ -133,7 +133,7 @@ def request_ota_state_listeners() -> None:
     Reserves one global listener slot per call and compiles in the deprecated add_state_listener().
     """
     request_ota_component_state_listeners()
-    _request_global_listener_slot()
+    request_ota_global_state_listener()
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
@@ -149,7 +149,7 @@ async def final_step() -> None:
         or cg.get_slot_count(STATE_CALLBACK_COUNT_DEFINE)
     ):
         cg.add_define("USE_OTA_STATE_LISTENER")
-        # Not a hub, so cg.slot_list would not emit the zero count
+        # Listeners register from C++, not through cg.slot_list, so the zero count is emitted here
         if global_slots == 0:
             cg.add_define(GLOBAL_LISTENER_COUNT_DEFINE, 0)
 

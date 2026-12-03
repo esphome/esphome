@@ -2,7 +2,6 @@
 
 #include <string>
 
-#include "esphome/components/http_request/ota/ota_http_request.h"
 #include "esphome/components/http_request/update/http_request_update.h"
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -49,7 +48,7 @@ class HttpRequestUpdateTest : public ::testing::Test {
 // Every OTA component's events reach the global listener; only the configured parent may move the entity
 TEST(HttpRequestUpdateOta, OnlyTheParentOtaChangesTheEntity) {
   OtaHttpRequestComponent parent;
-  OtaHttpRequestComponent other;
+  ota::OTAComponent other;
   HttpRequestUpdate update;
   update.set_ota_parent(&parent);
 
