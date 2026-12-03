@@ -88,6 +88,7 @@ from .const import (
     KEY_REPO,
     KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
+    KEY_TASK_WDT_TIMEOUT_MS,
     KEY_VARIANT,
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -729,6 +730,9 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
     CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
+    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = config[
+        CONF_WATCHDOG_TIMEOUT
+    ].total_milliseconds
 
     return config
 
@@ -886,11 +890,17 @@ async def _reconcile_unused_idf_features() -> None:
 def task_wdt_timeout_ms() -> int:
     """Return the configured task watchdog timeout; 0 when it is disabled.
 
-    Reads the full config in final validation and the validated config in code generation.
+    For final validation only, as it reads the full config.
     """
-    if (config := fv.full_config.get(None)) is None:
-        config = CORE.config
-    return config[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
+
+
+def recorded_task_wdt_timeout_ms() -> int:
+    """Return the task watchdog timeout recorded when the esp32 config was validated; 0 when disabled.
+
+    Usable in final validation and code generation.
+    """
+    return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
 
 
 def execute_from_psram() -> bool:

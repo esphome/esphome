@@ -10,6 +10,7 @@ import pytest
 
 from esphome import config_validation as cv, core
 import esphome.codegen as cg
+from esphome.components.esp32.const import KEY_TASK_WDT_TIMEOUT_MS
 from esphome.components.safe_mode import to_code as safe_mode_to_code
 from esphome.const import (
     CONF_AREA,
@@ -23,8 +24,8 @@ from esphome.const import (
     CONF_INCLUDES_C,
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
-    CONF_WATCHDOG_TIMEOUT,
     KEY_CORE,
+    KEY_ESP32,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
     Toolchain,
@@ -419,29 +420,21 @@ def test_loop_interval_warn(
         ("nrf52", None, (300, 600)),
     ],
 )
-@pytest.mark.parametrize("final_validation", [False, True])
 def test_loop_wdt_limits_ms(
     platform: str,
     watchdog_timeout: str | None,
     expected: tuple[int, int],
-    final_validation: bool,
 ) -> None:
-    """Each platform's watchdog feed interval and loop sleep cap, in validation and in codegen."""
+    """Each platform's watchdog feed interval and loop sleep cap."""
     CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
-    full_config = {}
     if watchdog_timeout is not None:
-        full_config[platform] = {
-            CONF_WATCHDOG_TIMEOUT: cv.positive_time_period_seconds(watchdog_timeout)
+        # Recorded by esp32's set_core_data during validation
+        CORE.data[KEY_ESP32] = {
+            KEY_TASK_WDT_TIMEOUT_MS: cv.positive_time_period_seconds(
+                watchdog_timeout
+            ).total_milliseconds
         }
-    if not final_validation:
-        CORE.config = full_config
-        assert loop_wdt_limits_ms() == expected
-        return
-    token = fv.full_config.set(full_config)
-    try:
-        assert loop_wdt_limits_ms() == expected
-    finally:
-        fv.full_config.reset(token)
+    assert loop_wdt_limits_ms() == expected
 
 
 @pytest.mark.asyncio
@@ -457,8 +450,6 @@ async def test_suspend_loop_and_loop_interval(
 
     esphome_config = result["esphome"]
     assert esphome_config.get(CONF_SUSPEND_LOOP)
-    # Code generation reads the validated config, as after a real validation
-    CORE.config = result
 
     with patch("esphome.core.config.cg") as mock_cg:
         # Call through so the setter assertion below checks what is emitted.
