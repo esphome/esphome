@@ -325,6 +325,21 @@ bool ESPTime::strptime(const char *time_to_parse, size_t len, ESPTime &esp_time)
   return false;
 }
 
+// Moves the calendar fields to the next day; the caller has already updated the timestamp
+static void advance_day(ESPTime &t) {
+  increment_time_value(t.day_of_week, 1, 8);
+
+  if (increment_time_value(t.day_of_month, 1, days_in_month(t.month, t.year) + 1)) {
+    // day of month roll-over, increment month
+    increment_time_value(t.month, 1, 13);
+  }
+
+  if (increment_time_value(t.day_of_year, 1, days_in_year(t.year) + 1)) {
+    // day of year roll-over, increment year
+    t.year++;
+  }
+}
+
 void ESPTime::increment_second() {
   this->timestamp++;
   if (!increment_time_value(this->second, 0, 60))
@@ -339,34 +354,12 @@ void ESPTime::increment_second() {
     return;
 
   // hour roll-over, increment day
-  increment_time_value(this->day_of_week, 1, 8);
-
-  if (increment_time_value(this->day_of_month, 1, days_in_month(this->month, this->year) + 1)) {
-    // day of month roll-over, increment month
-    increment_time_value(this->month, 1, 13);
-  }
-
-  if (increment_time_value(this->day_of_year, 1, days_in_year(this->year) + 1)) {
-    // day of year roll-over, increment year
-    this->year++;
-  }
+  advance_day(*this);
 }
 
 void ESPTime::increment_day() {
   this->timestamp += 86400;
-
-  // increment day
-  increment_time_value(this->day_of_week, 1, 8);
-
-  if (increment_time_value(this->day_of_month, 1, days_in_month(this->month, this->year) + 1)) {
-    // day of month roll-over, increment month
-    increment_time_value(this->month, 1, 13);
-  }
-
-  if (increment_time_value(this->day_of_year, 1, days_in_year(this->year) + 1)) {
-    // day of year roll-over, increment year
-    this->year++;
-  }
+  advance_day(*this);
 }
 
 void ESPTime::recalc_timestamp_utc(bool use_day_of_year) { this->recalc_timestamp_utc_(use_day_of_year); }
