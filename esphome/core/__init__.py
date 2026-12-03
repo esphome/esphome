@@ -673,6 +673,8 @@ class EsphomeCore:
         self.task_counter = 0
         # The variable cache, for each ID this holds a MockObj of the variable obj
         self.variables: dict[str, MockObj] = {}
+        # Registered ID keyed by its name, so the full ID is found without scanning variables
+        self.variable_ids: dict[str, ID] = {}
         # A list of statements that go in the main setup() block
         self.main_statements: list[Statement] = []
         # A list of statements to insert in the global block (includes and global variables)
@@ -747,6 +749,7 @@ class EsphomeCore:
         self.event_loop = _FakeEventLoop()
         self.task_counter = 0
         self.variables = {}
+        self.variable_ids = {}
         self.main_statements = []
         self.global_statements = []
         self.global_statements_after_includes = []
@@ -1252,10 +1255,8 @@ class EsphomeCore:
 
     def _get_variable_with_full_id_generator(self, id):
         while True:
-            if id in self.variables:
-                for k, v in self.variables.items():
-                    if k == id:
-                        return (k, v)
+            if (full_id := self.variable_ids.get(id.id)) is not None:
+                return (full_id, self.variables[full_id])
             _LOGGER.debug("Waiting for variable %s", id)
             yield
 
@@ -1269,6 +1270,7 @@ class EsphomeCore:
             raise EsphomeError(f"ID {id} is already registered")
         _LOGGER.debug("Registered variable %s of type %s", id.id, id.type)
         self.variables[id] = obj
+        self.variable_ids[id.id] = id
 
     def has_id(self, id):
         return id in self.variables
