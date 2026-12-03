@@ -1,12 +1,18 @@
 import difflib
+import json
 import logging
+from pathlib import Path
 
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import esp32, i2c, logger, network
 from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT
 from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    add_extra_build_file,
+    add_idf_component,
+    add_idf_sdkconfig_option,
+)
 from esphome.components.esp32.const import VARIANT_ESP32P4
 from esphome.components.esp_ldo import DOMAIN as ESP_LDO_DOMAIN
 import esphome.config_validation as cv
@@ -32,6 +38,7 @@ from .const import (
     CONF_FRAMERATE,
     CONF_HORIZONTAL_FLIP,
     CONF_IDLE_FRAMERATE,
+    CONF_IPA_CONFIGURATION_FILE,
     CONF_ON_IMAGE,
     CONF_ON_STREAM_START,
     CONF_ON_STREAM_STOP,
@@ -109,6 +116,40 @@ def _validate_resolution(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_ipa_configuration(config: ConfigType) -> ConfigType:
+    if (source := config.get(CONF_IPA_CONFIGURATION_FILE)) is None:
+        return config
+    # Only enable this for sensors whose custom IPA Kconfig interface is verified.
+    if config[CONF_SENSOR] != "SC202CS":
+        raise cv.Invalid(
+            "Custom IPA configuration is currently supported for SC202CS",
+            path=[CONF_IPA_CONFIGURATION_FILE],
+        )
+    try:
+        path = (
+            Path(__file__).parent / "cfg" / "sc202cs.json"
+            if source == "sc202cs_calibrated"
+            else cv.file_(source)
+        )
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, cv.Invalid) as err:
+        raise cv.Invalid(
+            f"Cannot read IPA configuration: {err}",
+            path=[CONF_IPA_CONFIGURATION_FILE],
+        ) from err
+    if (
+        not isinstance(data, dict)
+        or data.get("version") != 1
+        or not isinstance(data.get(config[CONF_SENSOR]), dict)
+    ):
+        raise cv.Invalid(
+            "Expected a version 1 IPA JSON with a SC202CS configuration object",
+            path=[CONF_IPA_CONFIGURATION_FILE],
+        )
+    config[CONF_IPA_CONFIGURATION_FILE] = path
+    return config
+
+
 def _whole_framerate(value: float) -> float:
     """The capture rate is a whole number of frames per second."""
     if value != int(value):
@@ -128,6 +169,7 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(MipiCsiCamera),
             cv.Required(CONF_SENSOR): validate_sensor,
             cv.Optional(CONF_RESOLUTION): cv.dimensions,
+            cv.Optional(CONF_IPA_CONFIGURATION_FILE): cv.string_strict,
             cv.Optional(CONF_PIXEL_FORMAT, default="RGB565"): cv.one_of(
                 *PIXEL_FORMATS, upper=True
             ),
@@ -161,6 +203,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_resolution,
+    _validate_ipa_configuration,
     _request_high_performance_networking,
     cv.only_with_framework(Framework.ESP_IDF),
     esp32.only_on_variant(supported=[VARIANT_ESP32P4]),
@@ -288,6 +331,19 @@ def _add_idf_config(config: ConfigType) -> None:
         add_idf_sdkconfig_option(f"CONFIG_CAMERA_{sensor}", True)
         for fmt in sensor_formats(sensor, config.get(CONF_RESOLUTION)):
             add_idf_sdkconfig_option(f"CONFIG_CAMERA_{sensor}_MIPI_{fmt}", True)
+
+    if (path := config.get(CONF_IPA_CONFIGURATION_FILE)) is not None:
+        filename = f"mipi_csi/{sensor.lower()}_ipa.json"
+        add_extra_build_file(filename, path)
+        prefix = f"CONFIG_CAMERA_{sensor}"
+        add_idf_sdkconfig_option(f"{prefix}_DEFAULT_IPA_JSON_CONFIGURATION_FILE", False)
+        add_idf_sdkconfig_option(
+            f"{prefix}_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE", True
+        )
+        add_idf_sdkconfig_option(
+            f"{prefix}_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE_PATH",
+            str(CORE.relative_build_path(filename)),
+        )
 
     for option, value in {
         "CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE": True,
