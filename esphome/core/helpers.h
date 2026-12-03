@@ -2464,7 +2464,12 @@ class Mutex {
   void unlock() {}
 #elif defined(USE_ESP32) || defined(USE_LIBRETINY)
   // FreeRTOS platforms: inline to avoid out-of-line call overhead.
+#if configSUPPORT_STATIC_ALLOCATION == 1
+  // Control block lives in the object, not on the heap
+  Mutex() { handle_ = xSemaphoreCreateMutexStatic(&this->storage_); }
+#else
   Mutex() { handle_ = xSemaphoreCreateMutex(); }
+#endif
   ~Mutex() = default;
   void lock() { xSemaphoreTake(this->handle_, portMAX_DELAY); }
   bool try_lock() { return xSemaphoreTake(this->handle_, 0) == pdTRUE; }
@@ -2472,6 +2477,9 @@ class Mutex {
 
  private:
   SemaphoreHandle_t handle_;
+#if configSUPPORT_STATIC_ALLOCATION == 1
+  StaticSemaphore_t storage_;
+#endif
 #else
   Mutex();
   ~Mutex();
