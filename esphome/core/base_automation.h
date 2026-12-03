@@ -491,7 +491,7 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
 
     // Store for later processing
     auto now = millis();
-    auto timeout = this->timeout_value_.optional_value(x...);
+    auto timeout = this->timeout_value_.value_or(x..., NO_TIMEOUT);
     this->var_queue_.emplace_back(now, timeout, x...);
 
     // Do immediate check with fresh timestamp - don't call loop() synchronously!
@@ -521,11 +521,13 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
  protected:
+  // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
+  static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
+
   struct QueueItem {
-    QueueItem(uint32_t start, optional<uint32_t> timeout, const Ts &...x)
-        : start(start), timeout(timeout), args(x...) {}
+    QueueItem(uint32_t start, uint32_t timeout, const Ts &...x) : start(start), timeout(timeout), args(x...) {}
     uint32_t start;
-    optional<uint32_t> timeout;
+    uint32_t timeout;
     std::tuple<stored_trigger_arg_t<Ts>...> args;
   };
 
@@ -545,7 +547,7 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
       auto timeout = it->timeout;
 
       // Check if timeout has expired
-      auto expired = timeout && (now - start) >= *timeout;
+      auto expired = timeout != NO_TIMEOUT && (now - start) >= timeout;
 
       // Keep waiting if not expired and condition not met
       if (!expired && !std::apply([this](auto &...args) { return this->condition_->check(args...); }, it->args)) {
