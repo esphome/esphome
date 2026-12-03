@@ -61,7 +61,9 @@ void LvglOrtho::setup() {
     this->mark_failed(LOG_STR("No PSRAM for Ortho framebuffer"));
     return;
   }
-  if (!lv_draw_ortho_init()) {
+  // Bound the optional renderer to one allocation block and two pipeline tiles.
+  // The actual allocation and tile size depend on hardware availability.
+  if (!lv_draw_ortho_configure(1, 2, 32768, 4096) || !lv_draw_ortho_init()) {
     heap_caps_free(this->buf_);
     this->buf_ = nullptr;
     this->mark_failed(LOG_STR("Ortho allocation failed; keeping stock LVGL"));
@@ -102,6 +104,11 @@ void LvglOrtho::dump_config() {
   ESP_LOGCONFIG(TAG, "  Rotation: %d degrees", this->degrees_);
   ESP_LOGCONFIG(TAG, "  PPA: %s", YESNO(this->ppa_on_));
   ESP_LOGCONFIG(TAG, "  Cores: %d", this->cores_on_ ? 2 : 1);
+  if (!this->is_failed()) {
+    const auto *stats = lv_draw_ortho_get_stats();
+    ESP_LOGCONFIG(TAG, "  Tile pool: %u bytes (%u blocks), tile: %u bytes", (unsigned) stats->tile_pool_bytes,
+                  (unsigned) stats->tile_pool_blocks, (unsigned) stats->tile_bytes);
+  }
 }
 
 void LvglOrtho::flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t * /*px_map*/) {
