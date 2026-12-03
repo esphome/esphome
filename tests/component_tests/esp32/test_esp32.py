@@ -393,6 +393,63 @@ def test_esp32_watchdog_timeout_valid(
     CONFIG_SCHEMA({"variant": VARIANT_ESP32, "watchdog_timeout": watchdog_timeout})
 
 
+@pytest.mark.parametrize(
+    ("watchdog_timeout", "sdkconfig_options", "expected_ms"),
+    [
+        ("5s", {}, 5000),
+        ("12s", {}, 12000),
+        ("0s", {}, 0),
+        # The user's sdkconfig option is written last, so the firmware gets that timeout
+        ("5s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "30"}, 30000),
+        # watchdog_timeout: 0s turns the task watchdog off, a timeout option does not turn it on
+        ("0s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "30"}, 0),
+    ],
+)
+def test_effective_task_wdt_timeout_ms(
+    set_core_config: SetCoreConfigCallable,
+    watchdog_timeout: str,
+    sdkconfig_options: dict[str, str],
+    expected_ms: int,
+) -> None:
+    """The recorded timeout is the one the firmware is built with."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, effective_task_wdt_timeout_ms
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "watchdog_timeout": watchdog_timeout,
+            "framework": {"type": "esp-idf", "sdkconfig_options": sdkconfig_options},
+        }
+    )
+    assert effective_task_wdt_timeout_ms() == expected_ms
+
+
+@pytest.mark.parametrize(
+    ("watchdog_timeout", "override"),
+    [("5s", "5"), ("5s", "30"), ("5s", "60"), ("0s", "3")],
+)
+def test_task_wdt_sdkconfig_override_accepted(
+    set_core_config: SetCoreConfigCallable, watchdog_timeout: str, override: str
+) -> None:
+    """An override from 5 to 60 s passes, and a disabled watchdog ignores the option."""
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={CONF_ESPHOME: {}})
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    FINAL_VALIDATE_SCHEMA(
+        CONFIG_SCHEMA(
+            {
+                "variant": VARIANT_ESP32,
+                "watchdog_timeout": watchdog_timeout,
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": override},
+                },
+            }
+        )
+    )
+
+
 @pytest.mark.parametrize("watchdog_timeout", ["1s", "4s", "61s"])
 def test_esp32_watchdog_timeout_invalid(
     set_core_config: SetCoreConfigCallable, watchdog_timeout: str
@@ -604,6 +661,51 @@ def test_esp32_rejects_unsupported_cli_toolchain(
             },
             r"'flash_chip: mxic_opi' requires 'flash_mode: opi' @ data\['framework'\]\['advanced'\]\['flash_chip'\]",
             id="flash_chip_mxic_opi_requires_opi_mode",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "3"},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be between 5 and 60 seconds @ data\['framework'\]\['sdkconfig_options'\]",
+            id="task_wdt_sdkconfig_override_below_5s",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "120"},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be between 5 and 60 seconds @ data\['framework'\]\['sdkconfig_options'\]",
+            id="task_wdt_sdkconfig_override_above_60s",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "10s"},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be a whole number of seconds @ data\['framework'\]\['sdkconfig_options'\]\['CONFIG_ESP_TASK_WDT_TIMEOUT_S'\]",
+            id="task_wdt_sdkconfig_override_not_a_number",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    # Written to sdkconfig as is, where Kconfig ignores a quoted number
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": '"30"'},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be a whole number of seconds @ data\['framework'\]\['sdkconfig_options'\]\['CONFIG_ESP_TASK_WDT_TIMEOUT_S'\]",
+            id="task_wdt_sdkconfig_override_quoted",
         ),
         pytest.param(
             {
