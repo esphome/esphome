@@ -22,11 +22,7 @@ static constexpr const char *INPUTS[] = {
 
 template<typename T> static void expect_same_as_string(const char *input) {
   const std::string str(input);
-  const auto expected = parse_number<T>(str);
-  const auto actual = parse_number<T>(StringRef(str));
-  ASSERT_EQ(actual.has_value(), expected.has_value()) << input;
-  if (expected.has_value())
-    EXPECT_EQ(*actual, *expected) << input;
+  EXPECT_EQ(parse_number<T>(StringRef(str)), parse_number<T>(str)) << input;
 }
 
 TEST(ParseNumberStringRef, MatchesStdStringOverload) {
