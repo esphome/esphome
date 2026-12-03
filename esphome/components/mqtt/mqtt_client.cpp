@@ -144,7 +144,12 @@ void MQTTClientComponent::setup() {
     // State first, so an automation that loop() runs for this reason is not overwritten
     if (this->state_ != MQTT_CLIENT_DISABLED)
       this->state_ = MQTT_CLIENT_DISCONNECTED;
-    this->disconnect_reason_ = static_cast<int8_t>(reason);
+    {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+      LockGuard guard{this->network_lock_};  // ESP32 reports it from the backend's loop(), so needs none
+#endif
+      this->disconnect_reason_ = static_cast<int8_t>(reason);
+    }
 #ifdef USE_ESP8266
     // A message cut off by the disconnect; this runs in the sys context that fills it. LibreTiny can call this from
     // the main loop while async_tcp fills it, so there the next message's first chunk frees it instead
@@ -534,8 +539,10 @@ void MQTTClientComponent::loop() {
   if (this->disconnect_reason_ != NO_DISCONNECT) {
     int8_t raw;
     {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
       // Read and clear in one step; the backend may report another disconnect from its network task
-      InterruptLock lock;
+      LockGuard guard{this->network_lock_};
+#endif
       raw = this->disconnect_reason_;
       this->disconnect_reason_ = NO_DISCONNECT;
     }
@@ -940,7 +947,7 @@ MQTTPendingMessage *MQTTClientComponent::new_pending_message_(StringRef topic, s
   bool reserved;
   {
     // Reserved under the lock, so a partial receive and a main-loop on_message() cannot both take the last slot
-    LockGuard guard{this->pending_lock_};
+    LockGuard guard{this->network_lock_};
     reserved = this->pending_.reserve();
   }
   MQTTPendingMessage *message = reserved ? MQTTPendingMessage::create(topic, payload_len) : nullptr;
@@ -953,7 +960,7 @@ MQTTPendingMessage *MQTTClientComponent::new_pending_message_(StringRef topic, s
 }
 
 void MQTTClientComponent::release_slot_() {
-  LockGuard guard{this->pending_lock_};
+  LockGuard guard{this->network_lock_};
   this->pending_.release(1);
 }
 
@@ -968,7 +975,7 @@ void MQTTClientComponent::abandon_receiving_() {
 void MQTTClientComponent::count_drop_() {
   // Counted, not logged: this runs in the network context; loop() reports the count
   {
-    LockGuard guard{this->pending_lock_};
+    LockGuard guard{this->network_lock_};
     this->pending_.count_drop();
   }
   App.wake_loop_threadsafe();
@@ -997,7 +1004,7 @@ void MQTTClientComponent::queue_message_(MQTTPendingMessage *message) {
   // in simple tests but will cause crashes with complex automations.
   bool was_empty;
   {
-    LockGuard guard{this->pending_lock_};  // the network context appends, the main loop takes the list
+    LockGuard guard{this->network_lock_};  // the network context appends, the main loop takes the list
     was_empty = this->pending_.push(message);
   }
   if (was_empty)
@@ -1008,7 +1015,7 @@ void MQTTClientComponent::dispatch_pending_messages_() {
   MQTTPendingMessage *message;
   uint16_t dropped;
   {
-    LockGuard guard{this->pending_lock_};
+    LockGuard guard{this->network_lock_};
     message = this->pending_.take();
     dropped = this->pending_.take_drops();
   }

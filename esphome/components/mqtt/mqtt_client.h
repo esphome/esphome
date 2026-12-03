@@ -472,9 +472,11 @@ class MQTTClientComponent final : public Component {
   std::string topic_prefix_{};
   MQTTMessage log_message_;
 #ifdef MQTT_CLIENT_QUEUES_MESSAGES
-  MQTTPendingMessage *receiving_{nullptr};    // filled by the network context as chunks arrive
-  MQTTMessageQueue pending_;                  // complete messages for loop(), and the drop count
-  [[no_unique_address]] Mutex pending_lock_;  // a no-op on ESP8266, where both sides run on one thread
+  MQTTPendingMessage *receiving_{nullptr};  // filled by the network context as chunks arrive
+  MQTTMessageQueue pending_;                // complete messages for loop(), and the drop count
+  // Guards what the backend's network context hands to loop(): the message list, the drop count and
+  // disconnect_reason_. A no-op on ESP8266, where lwIP callbacks and loop() never interleave
+  [[no_unique_address]] Mutex network_lock_;
 #else
   std::string payload_buffer_;
 #endif
@@ -503,7 +505,8 @@ class MQTTClientComponent final : public Component {
   uint32_t reboot_timeout_{300000};
   uint32_t connect_begin_;
   uint32_t last_connected_{0};
-  // Reason for loop() to report, or NO_DISCONNECT; written from the backend's network context
+  // Reason for loop() to report, or NO_DISCONNECT. On ESP8266/LibreTiny the backend writes it under network_lock_
+  // (from its network context, or the main loop for a forced disconnect); on ESP32 only the main loop writes it
   static constexpr int8_t NO_DISCONNECT = -1;
   std::atomic<int8_t> disconnect_reason_{NO_DISCONNECT};
   bool session_present_{false};
