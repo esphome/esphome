@@ -12,6 +12,8 @@ static const char *const TAG = "scheduler_concurrent_cancel";
 static constexpr uint32_t KEPT_MS = 30;
 static constexpr uint32_t CANCEL_TARGET_MS = 8000;
 static constexpr uint32_t RECLAIM_WAIT_MS = 3000;
+// Due before any cancel target but after the reclaim check, which ends well within this
+static constexpr uint32_t BLOCKER_MS = CANCEL_TARGET_MS - 1000;
 static constexpr auto HANDSHAKE_LIMIT = std::chrono::seconds(2);
 
 // Counts its own destruction once (moved-from copies don't count): a cancelled timeout's boxed
@@ -45,6 +47,10 @@ void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
   this->cancel_failed_.store(0);
   this->handshake_timeouts_.store(0);
   this->drain_ran_.store(0);
+  this->blocker_ran_.store(0);
+  // Stays at the heap top while the targets are cancelled, so the scheduler can't pop them off the
+  // top as they come due: only full_cleanup_removed_items_() (which clears to_remove_) reclaims them
+  this->set_timeout(BLOCKER_ID, BLOCKER_MS, [this]() { this->blocker_ran_.fetch_add(1); });
   this->state_ = 1;
   this->threads_.reserve(NUM_THREADS);
   for (int t = 0; t < NUM_THREADS; t++) {
@@ -120,6 +126,7 @@ void SchedulerConcurrentCancelComponent::loop() {
 
 void SchedulerConcurrentCancelComponent::report_results_() {
   this->state_ = 0;
+  this->cancel_timeout(BLOCKER_ID);
   int kept_ok = 0, kept_missing = 0, duplicate = 0, cancelled_ran = 0;
   for (int id = 0; id < TOTAL; id++) {
     const uint8_t runs = this->executions_[id].load();
@@ -136,9 +143,9 @@ void SchedulerConcurrentCancelComponent::report_results_() {
   }
   ESP_LOGI(TAG,
            "Results: kept_ok=%d kept_missing=%d duplicate=%d cancelled_ran=%d cancel_failed=%d reclaimed=%d "
-           "handshake_timeouts=%d drain_ran=%d",
+           "handshake_timeouts=%d drain_ran=%d blocker_ran=%d",
            kept_ok, kept_missing, duplicate, cancelled_ran, this->cancel_failed_.load(), this->reclaimed_.load(),
-           this->handshake_timeouts_.load(), this->drain_ran_.load());
+           this->handshake_timeouts_.load(), this->drain_ran_.load(), this->blocker_ran_.load());
   ESP_LOGI(TAG, "Concurrent cancel test finished");
 }
 

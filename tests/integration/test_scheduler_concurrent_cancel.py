@@ -11,7 +11,8 @@ from .wait_utils import wait_or_fail
 
 RESULTS_RE = re.compile(
     r"Results: kept_ok=(\d+) kept_missing=(\d+) duplicate=(\d+) cancelled_ran=(\d+) "
-    r"cancel_failed=(\d+) reclaimed=(\d+) handshake_timeouts=(\d+) drain_ran=(\d+)"
+    r"cancel_failed=(\d+) reclaimed=(\d+) handshake_timeouts=(\d+) drain_ran=(\d+) "
+    r"blocker_ran=(\d+)"
 )
 ERROR_RE = re.compile(r"\[E\]\[")
 
@@ -54,6 +55,6 @@ async def test_scheduler_concurrent_cancel(
 
     assert stats["errors"] == [], f"Errors detected: {stats['errors']}"
     # 4 threads x 200 timeouts, every other one cancelled; all 400 cancel targets reclaimed
-    assert stats["results"] == (400, 0, 0, 0, 0, 400, 0, 0), (
+    assert stats["results"] == (400, 0, 0, 0, 0, 400, 0, 0, 0), (
         f"Unexpected results: {stats['results']}"
     )

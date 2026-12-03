@@ -17,6 +17,8 @@ class SchedulerConcurrentCancelComponent : public Component {
   static constexpr int TOTAL_CANCELLED = TOTAL / 2;
   // At least the scheduler's MAX_LOGICALLY_DELETED_ITEMS, so cancelling them forces a full cleanup
   static constexpr int DRAIN = 5;
+  // Live timeout due before every cancel target, so they can only be reclaimed by a full cleanup
+  static constexpr uint32_t BLOCKER_ID = TOTAL + DRAIN;
 
   void setup() override;
   void loop() override;
@@ -35,6 +37,7 @@ class SchedulerConcurrentCancelComponent : public Component {
   std::atomic<int> cancel_failed_{0};
   std::atomic<int> handshake_timeouts_{0};
   std::atomic<int> drain_ran_{0};
+  std::atomic<int> blocker_ran_{0};
   uint32_t check_deadline_{0};
   uint32_t drain_loop_count_{0};
   uint8_t state_{0};  // 0 idle, 1 producers running, 2 drain scheduled, 3 waiting for reclaim
