@@ -46,6 +46,8 @@ async def test_scheduler_concurrent_cancel(
         if ERROR_RE.search(line):
             stats["errors"].append(line)
         if any(s in line.lower() for s in ("segfault", "abort", "assertion")):
+            # Recorded for the final check too, in case every phase has already finished
+            stats["errors"].append(line)
             # Fail whichever phase is still waiting
             if pending := next(
                 (f for f in (done, dec_done, defer_done) if not f.done()), None
