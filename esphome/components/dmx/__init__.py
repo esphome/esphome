@@ -7,7 +7,14 @@ from esphome.components.const import CONF_RTS_PIN
 from esphome.components.esp32 import add_idf_component
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_NAME, CONF_MODE, CONF_RX_PIN, CONF_TIMEOUT, CONF_TX_PIN
+from esphome.const import (
+    CONF_ID,
+    CONF_MODE,
+    CONF_NAME,
+    CONF_RX_PIN,
+    CONF_TIMEOUT,
+    CONF_TX_PIN,
+)
 import esphome.final_validate as fv
 
 CODEOWNERS = ["@KoenBreeman"]
