@@ -305,8 +305,9 @@ class USBUartComponent : public usb_host::USBClient {
 
   // Per-subclass per-channel settings sequence. For the given zero-based step, issue the
   // next control transfer via config_transfer_() and return true, or return false when the
-  // channel has no more steps. reload=true ⇒ apply only baud/parity/stop/data (skip
-  // enable/reset/DTR-RTS). ok/response carry the previous step's result and IN data.
+  // channel has no more steps; set cfg_ok_ to false first to reject the settings. reload=true ⇒
+  // apply only baud/parity/stop/data (skip enable/reset/DTR-RTS). ok/response carry the
+  // previous step's result and IN data.
   virtual bool config_step(USBUartChannelBase *channel, uint8_t step, bool reload, bool ok,
                            const uint8_t *response) = 0;
   // Optional one-time device-level setup run before the per-channel phase on init only
