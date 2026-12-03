@@ -124,8 +124,6 @@ template<typename... Ts> class ForCondition : public Condition<Ts...>, public Co
     this->check_internal_(App.get_loop_component_start_time());
   }
 
-  float get_setup_priority() const override { return setup_priority::DATA; }
-
   bool check(const Ts &...x) override {
     auto now = millis();
     if (!this->check_internal_(now))
@@ -519,8 +517,6 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
     this->stop_generation_++;
     this->disable_loop();
   }
-
-  float get_setup_priority() const override { return setup_priority::DATA; }
 
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
