@@ -382,6 +382,7 @@ class Scheduler {
   struct DebugTimerLog {
     const LogString *source{nullptr};  // nullptr for a defer() queue item, which gets no set_ line
     size_t pool_size{0};               // before taking the item; 0 means a new one was allocated
+    char name[48];                     // copy of a non-null STATIC_STRING name, truncated; set only for those
   };
   void debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type type, NameType name_type, uintptr_t key,
                         uint32_t delay, uint32_t offset);

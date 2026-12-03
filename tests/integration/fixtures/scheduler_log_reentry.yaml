@@ -1,0 +1,29 @@
+esphome:
+  name: sched-log-reentry
+  debug_scheduler: true
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+    components: [scheduler_log_reentry_component]
+
+host:
+
+logger:
+  level: DEBUG
+
+scheduler_log_reentry_component:
+  id: reentry
+
+api:
+  actions:
+    - action: run_create
+      then:
+        - lambda: id(reentry)->run_create();
+    - action: run_recycle
+      then:
+        - lambda: id(reentry)->run_recycle();
+    - action: run_trim
+      then:
+        - lambda: id(reentry)->run_trim();

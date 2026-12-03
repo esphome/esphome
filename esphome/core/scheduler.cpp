@@ -84,8 +84,8 @@ struct SchedulerNameLog {
 // #define ESPHOME_DEBUG_SCHEDULER
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
-// Helper to validate that a pointer looks like it's in static memory
-static void validate_static_string(const char *name) {
+// Helper to validate that a pointer looks like it's in static memory; `text` is a copy of the name for the log
+static void validate_static_string(const char *name, const char *text) {
   if (name == nullptr)
     return;
 
@@ -103,7 +103,7 @@ static void validate_static_string(const char *name) {
     ESP_LOGW(TAG,
              "WARNING: Scheduler name '%s' at %p appears to be on the stack - this is unsafe!\n"
              "         Stack reference at %p",
-             name, name, &stack_var);
+             text, name, &stack_var);
   }
 
   // Also check if it might be on the heap by seeing if it's in a very different range
@@ -113,7 +113,7 @@ static void validate_static_string(const char *name) {
 
   // If the address is very far from known static memory, it might be heap
   if (addr > static_addr + 0x100000 || (static_addr > 0x100000 && addr < static_addr - 0x100000)) {
-    ESP_LOGW(TAG, "WARNING: Scheduler name '%s' at %p might be on heap (static ref at %p)", name, name, static_str);
+    ESP_LOGW(TAG, "WARNING: Scheduler name '%s' at %p might be on heap (static ref at %p)", text, name, static_str);
   }
 }
 #endif /* ESPHOME_DEBUG_SCHEDULER */
@@ -210,6 +210,12 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
       debug_log.source = item->get_source();
+      // Copied now: a name only has to outlive the item, which the main loop can recycle once the lock is released
+      if (name_type == NameType::STATIC_STRING && key != 0) {
+        strncpy(debug_log.name, reinterpret_cast<const char *>(key),  // NOLINT(performance-no-int-to-ptr)
+                sizeof(debug_log.name) - 1);
+        debug_log.name[sizeof(debug_log.name) - 1] = '\0';
+      }
 #endif /* ESPHOME_DEBUG_SCHEDULER */
     }
 
@@ -816,18 +822,17 @@ void Scheduler::debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type t
 
   // Validate static strings in debug mode
   if (name_type == NameType::STATIC_STRING && key != 0) {
-    validate_static_string(reinterpret_cast<const char *>(key));  // NOLINT(performance-no-int-to-ptr)
+    validate_static_string(reinterpret_cast<const char *>(key), log.name);  // NOLINT(performance-no-int-to-ptr)
   }
 
-  // Debug logging
   SchedulerNameLog name_log;
+  const char *name = (name_type == NameType::STATIC_STRING && key != 0) ? log.name : name_log.format(name_type, key);
   const char *type_name = LOG_STR_ARG(SchedulerItem::type_str(type));
   if (type == SchedulerItem::TIMEOUT) {
-    ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ")", type_name, LOG_STR_ARG(log.source),
-             name_log.format(name_type, key), type_name, delay);
+    ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ")", type_name, LOG_STR_ARG(log.source), name, type_name, delay);
   } else {
-    ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ", offset=%" PRIu32 ")", type_name, LOG_STR_ARG(log.source),
-             name_log.format(name_type, key), type_name, delay, offset);
+    ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ", offset=%" PRIu32 ")", type_name, LOG_STR_ARG(log.source), name,
+             type_name, delay, offset);
   }
 }
 
