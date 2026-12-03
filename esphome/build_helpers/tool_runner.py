@@ -107,6 +107,7 @@ class ToolOutput(RedirectText):
         out: TextIO,
         filter_lines: list[str] | None,
         progress: bool,
+        *,
         filter_blocks: list[str] | None = None,
     ) -> None:
         super().__init__(out, filter_lines=filter_lines)
@@ -127,13 +128,13 @@ class ToolOutput(RedirectText):
     def _emit_line(self, line: str) -> None:
         if self._block_pattern is not None:
             text = ANSI_ESCAPE.sub("", line).rstrip()
-            if self._block_pattern.match(text) or (
-                self._in_block and _BLOCK_BODY.match(text)
-            ):
-                self._in_block = True
+            self._in_block = bool(
+                self._block_pattern.match(text)
+                or (self._in_block and _BLOCK_BODY.match(text))
+            )
+            if self._in_block:
                 self._drop_line(line)
                 return
-            self._in_block = False
         if self._progress and _PROGRESS.match(line):
             if self._is_filtered(line):
                 self._drop_line(line)
@@ -176,7 +177,7 @@ def run_build_tool(
     """
     _LOGGER.debug("Running: %s", " ".join(shlex_quote(arg) for arg in cmd))
     _LOGGER.debug("  in directory: %s", cwd)
-    output = ToolOutput(sys.stdout, filter_lines, progress, filter_blocks)
+    output = ToolOutput(sys.stdout, filter_lines, progress, filter_blocks=filter_blocks)
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     if log_path is not None:
         log_path.parent.mkdir(parents=True, exist_ok=True)

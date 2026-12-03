@@ -20,6 +20,7 @@ from esphome.build_helpers.tool_runner import (
     run_build_tool,
 )
 from esphome.core import CORE
+from esphome.espidf.toolchain import FILTER_IDF_BLOCKS
 
 FILTER = [r"-- Component paths:", r"\s*$"]
 
@@ -369,12 +370,10 @@ CMake Warning at /project/CMakeLists.txt:12 (message):
 """
 
 
-def test_tool_output_drops_matching_blocks_only() -> None:
-    """A matching cmake warning goes with its body; the next line ends it."""
+def test_tool_output_drops_idf_component_validation_blocks() -> None:
+    """IDF's validation warnings go with their body; other warnings stay."""
     out = io.StringIO()
-    output = ToolOutput(
-        out, None, False, [r"CMake Warning at .*/component_validation\.cmake:"]
-    )
+    output = ToolOutput(out, None, False, filter_blocks=FILTER_IDF_BLOCKS)
     output.write(_CMAKE_WARNINGS)
     assert out.getvalue() == (
         "-- Component idf::esp_trace will be linked with -Wl,--whole-archive\n"
@@ -387,6 +386,6 @@ def test_tool_output_drops_matching_blocks_only() -> None:
 def test_tool_output_keeps_the_color_codes_of_a_dropped_block() -> None:
     """CMake colors a warning and resets on a line of its own; the reset stays."""
     out = io.StringIO()
-    output = ToolOutput(out, None, False, [r"CMake Warning at "])
+    output = ToolOutput(out, None, False, filter_blocks=[r"CMake Warning at "])
     output.write("\x1b[33mCMake Warning at a.cmake:1 (message):\n  x\n\x1b[0m\nok\n")
     assert out.getvalue() == "\x1b[33m\x1b[0mok\n"
