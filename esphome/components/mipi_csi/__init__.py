@@ -46,7 +46,7 @@ from .const import (
     CONF_SENSOR_DRIVER,
     CONF_VERTICAL_FLIP,
 )
-from .sensors import SENSORS, SENSOR_FORMATS, format_resolution, sensor_formats
+from .sensors import SENSOR_FORMATS, SENSORS, format_resolution, sensor_formats
 
 DOMAIN = "mipi_csi"
 CODEOWNERS = ["@Horstexplorer"]
