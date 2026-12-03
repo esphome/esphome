@@ -1,4 +1,4 @@
-"""Background threads cancel timeouts while the main loop runs and removes items."""
+"""Background threads cancel timeouts and defer callbacks while the main loop runs them."""
 
 import asyncio
 import re
@@ -18,6 +18,9 @@ RESULTS_RE = re.compile(
     r"cancel_failed=(\d+) reclaimed=(\d+) handshake_timeouts=(\d+) drain_ran=(\d+) "
     r"blocker_ran=(\d+) self_cancelled=(\d+) pre_drain_reclaimed=(\d+)"
 )
+DEFER_RE = re.compile(
+    r"Defer results: executed=(\d+) missing=(\d+) handshake_timeouts=(\d+)"
+)
 ERROR_RE = re.compile(r"\[E\]\[")
 
 
@@ -31,7 +34,13 @@ async def test_scheduler_concurrent_cancel(
     loop = asyncio.get_running_loop()
     done: asyncio.Future[None] = loop.create_future()
     dec_done: asyncio.Future[None] = loop.create_future()
-    stats: dict[str, object] = {"errors": [], "results": None, "decrement": None}
+    defer_done: asyncio.Future[None] = loop.create_future()
+    stats: dict[str, object] = {
+        "errors": [],
+        "results": None,
+        "decrement": None,
+        "defer": None,
+    }
 
     def on_log_line(line: str) -> None:
         if ERROR_RE.search(line):
@@ -48,6 +57,10 @@ async def test_scheduler_concurrent_cancel(
             stats["decrement"] = tuple(int(g) for g in match.groups())
         if "Decrement test finished" in line and not dec_done.done():
             dec_done.set_result(None)
+        if match := DEFER_RE.search(line):
+            stats["defer"] = tuple(int(g) for g in match.groups())
+        if "Defer test finished" in line and not defer_done.done():
+            defer_done.set_result(None)
 
     async with (
         run_compiled(yaml_config, line_callback=on_log_line),
@@ -65,6 +78,8 @@ async def test_scheduler_concurrent_cancel(
             require_service(services, "run_decrement_test"), {}
         )
         await wait_or_fail(dec_done, 10.0, "Decrement test timed out", test_stats=stats)
+        await client.execute_service(require_service(services, "run_defer_test"), {})
+        await wait_or_fail(defer_done, 10.0, "Defer test timed out", test_stats=stats)
 
     assert stats["errors"] == [], f"Errors detected: {stats['errors']}"
     results = stats["results"]
@@ -80,4 +95,9 @@ async def test_scheduler_concurrent_cancel(
     # full-cleanup threshold, so none was reclaimed until the fifth was cancelled
     assert stats["decrement"] == (1, 0, 5, 5, 0), (
         f"Self-cancel decrement lost: {stats['decrement']}"
+    )
+    # 4 threads x 500 defers, the last of each thread added while the queue was draining with
+    # nothing after it: all ran, and none twice
+    assert stats["defer"] == (2000, 0, 0), (
+        f"Deferred callbacks lost or repeated: {stats['defer']}"
     )

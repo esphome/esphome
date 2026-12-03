@@ -1,5 +1,5 @@
 #include "concurrent_cancel_component.h"
-#include "esphome/core/hal.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include <chrono>
 
@@ -19,6 +19,8 @@ static constexpr auto HANDSHAKE_LIMIT = std::chrono::seconds(2);
 static constexpr uint32_t DEC_SELF_MS = 10;
 static constexpr uint32_t DEC_BLOCKER_MS = CANCEL_TARGET_MS - 1000;
 static constexpr uint32_t DEC_STEP_LIMIT_MS = 2000;
+// Bounds the wait for missing callbacks once the producers have finished
+static constexpr uint32_t DEFER_WAIT_MS = 6000;
 
 // Counts its own destruction once (moved-from copies don't count): a cancelled timeout's boxed
 // callback is destroyed only when the scheduler reclaims the item.
@@ -36,6 +38,24 @@ struct ReclaimSentinel {
 };
 
 void SchedulerConcurrentCancelComponent::setup() { ESP_LOGCONFIG(TAG, "SchedulerConcurrentCancelComponent setup"); }
+
+// Bounded wait from either side of a handshake between a producer thread and a callback
+template<typename T> void SchedulerConcurrentCancelComponent::wait_for_(const std::atomic<T> &value, int target) {
+  const auto limit = std::chrono::steady_clock::now() + HANDSHAKE_LIMIT;
+  while (value.load() < target) {
+    if (std::chrono::steady_clock::now() > limit) {
+      this->handshake_timeouts_.fetch_add(1);
+      return;
+    }
+    std::this_thread::yield();
+  }
+}
+
+void SchedulerConcurrentCancelComponent::join_threads_() {
+  for (auto &th : this->threads_)
+    th.join();
+  this->threads_.clear();
+}
 
 // Producer threads schedule a batch of short kept timeouts, long cancel targets and one timeout that
 // cancels itself while running, wait until that one has started, then cancel the targets from the
@@ -85,14 +105,7 @@ void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
         });
         // The batch's timeouts were added together, so once the self-cancelling one runs the whole
         // batch is in the heap; cancelling right away interleaves with its recycling on the main loop
-        const auto limit = std::chrono::steady_clock::now() + HANDSHAKE_LIMIT;
-        while (this->self_started_[self_index].load() == 0) {
-          if (std::chrono::steady_clock::now() > limit) {
-            this->handshake_timeouts_.fetch_add(1);
-            break;
-          }
-          std::this_thread::yield();
-        }
+        this->wait_for_(this->self_started_[self_index], 1);
         for (uint32_t id = base + start; id < base + start + BATCH; id += 2) {
           if (!this->cancel_timeout(id))
             this->cancel_failed_.fetch_add(1);
@@ -105,15 +118,17 @@ void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
 
 void SchedulerConcurrentCancelComponent::loop() {
   const uint32_t loop_count = this->loop_count_.fetch_add(1) + 1;
-  const uint32_t now = millis();
+  const uint32_t now = App.get_loop_component_start_time();
+  if (this->defer_running_) {
+    this->defer_step_(now);
+    return;
+  }
   if (this->dec_state_ != 0) {
     this->decrement_step_(loop_count, now);
     return;
   }
   if (this->state_ == 1 && this->threads_done_.load() == NUM_THREADS) {
-    for (auto &th : this->threads_)
-      th.join();
-    this->threads_.clear();
+    this->join_threads_();
     ESP_LOGI(TAG, "All producer threads finished");
     this->drain_loop_count_ = loop_count;
     this->state_ = 2;
@@ -244,6 +259,71 @@ void SchedulerConcurrentCancelComponent::decrement_step_(uint32_t loop_count, ui
              this->dec_reset_reclaimed_.load(), this->dec_cancel_failed_);
     ESP_LOGI(TAG, "Decrement test finished");
   }
+}
+
+// Background threads defer() while the main loop drains the defer queue: every deferred callback
+// must run exactly once, including each thread's last one, which is added during a drain with
+// nothing after it.
+void SchedulerConcurrentCancelComponent::run_defer_test() {
+  ESP_LOGI(TAG, "Starting defer test");
+  for (auto &e : this->defer_runs_)
+    e.store(0);
+  for (auto &e : this->defer_pushed_)
+    e.store(0);
+  this->defer_threads_done_.store(0);
+  this->handshake_timeouts_.store(0);
+  this->defer_deadline_ = App.get_loop_component_start_time() + DEFER_WAIT_MS;
+  this->defer_running_ = true;
+  this->threads_.reserve(DEFER_THREADS);
+  for (int t = 0; t < DEFER_THREADS; t++)
+    this->threads_.emplace_back([this, t]() { this->defer_producer_(t); });
+}
+
+// Defers item idx as a callback that holds the drain running it until thread t has deferred
+// `until` items, then waits for it to run.
+void SchedulerConcurrentCancelComponent::hold_drain_(int t, int idx, int until) {
+  this->defer([this, t, idx, until]() {
+    this->defer_runs_[idx].fetch_add(1);
+    this->wait_for_(this->defer_pushed_[t], until);
+  });
+  this->defer_pushed_[t].fetch_add(1);
+  this->wait_for_(this->defer_runs_[idx], 1);
+}
+
+void SchedulerConcurrentCancelComponent::defer_producer_(int t) {
+  const int base = t * DEFERS_PER_THREAD;
+  const int last = base + DEFERS_PER_THREAD - 1;
+  const auto push = [this, t](int idx) {
+    this->defer([this, idx]() { this->defer_runs_[idx].fetch_add(1); });
+    this->defer_pushed_[t].fetch_add(1);
+  };
+  for (int idx = base; idx < last - 1; idx++) {
+    push(idx);
+    // Spread over several loop passes so the drains overlap the producers
+    if (idx % 10 == 0)
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+  }
+  this->hold_drain_(t, last - 1, DEFERS_PER_THREAD);
+  push(last);
+  this->defer_threads_done_.fetch_add(1);
+}
+
+void SchedulerConcurrentCancelComponent::defer_step_(uint32_t now) {
+  if (this->defer_threads_done_.load() != DEFER_THREADS)
+    return;
+  int executed = 0, missing = 0;
+  for (const auto &e : this->defer_runs_) {
+    const uint8_t runs = e.load();
+    executed += runs;
+    missing += runs == 0;
+  }
+  if (missing != 0 && static_cast<int32_t>(now - this->defer_deadline_) < 0)
+    return;
+  this->join_threads_();
+  this->defer_running_ = false;
+  ESP_LOGI(TAG, "Defer results: executed=%d missing=%d handshake_timeouts=%d", executed, missing,
+           this->handshake_timeouts_.load());
+  ESP_LOGI(TAG, "Defer test finished");
 }
 
 }  // namespace esphome::scheduler_concurrent_cancel_component

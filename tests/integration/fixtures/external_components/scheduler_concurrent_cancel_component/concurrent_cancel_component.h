@@ -8,7 +8,7 @@
 
 namespace esphome::scheduler_concurrent_cancel_component {
 
-class SchedulerConcurrentCancelComponent : public Component {
+class SchedulerConcurrentCancelComponent final : public Component {
  public:
   static constexpr int NUM_THREADS = 4;
   static constexpr int TIMEOUTS_PER_THREAD = 200;
@@ -31,6 +31,11 @@ class SchedulerConcurrentCancelComponent : public Component {
   static constexpr uint32_t DEC_SELF_ID = DEC_BASE + 1;
   static constexpr uint32_t DEC_RESET_BASE = DEC_BASE + 2;
   static constexpr uint32_t DEC_TARGET_BASE = DEC_RESET_BASE + DEC_TARGETS;
+  // Defer test: each thread's second-to-last item holds the drain until the thread has deferred its
+  // last one, so the last defer() lands while the main loop is draining the queue
+  static constexpr int DEFER_THREADS = 4;
+  static constexpr int DEFERS_PER_THREAD = 500;
+  static constexpr int DEFER_TOTAL = DEFER_THREADS * DEFERS_PER_THREAD;
 
   void setup() override;
   void loop() override;
@@ -38,12 +43,18 @@ class SchedulerConcurrentCancelComponent : public Component {
 
   void run_concurrent_cancel_test();
   void run_decrement_test();
+  void run_defer_test();
 
  private:
   void report_results_();
   void decrement_step_(uint32_t loop_count, uint32_t now);
   void schedule_dec_targets_(uint32_t base, std::atomic<int> *reclaimed);
   void cancel_dec_targets_(uint32_t first, uint32_t last);
+  void join_threads_();
+  void defer_producer_(int t);
+  void hold_drain_(int t, int idx, int until);
+  void defer_step_(uint32_t now);
+  template<typename T> void wait_for_(const std::atomic<T> &value, int target);
 
   std::vector<std::thread> threads_;
   std::array<std::atomic<uint8_t>, TOTAL> executions_{};
@@ -71,6 +82,12 @@ class SchedulerConcurrentCancelComponent : public Component {
   // 0 idle, 1 reset items scheduled, 2 waiting for reset cleanup, 3 self-cancel and targets scheduled,
   // 4 four targets cancelled, 5 fifth target cancelled
   uint8_t dec_state_{0};
+
+  std::array<std::atomic<uint8_t>, DEFER_TOTAL> defer_runs_{};
+  std::array<std::atomic<int>, DEFER_THREADS> defer_pushed_{};
+  std::atomic<int> defer_threads_done_{0};
+  uint32_t defer_deadline_{0};
+  bool defer_running_{false};
 };
 
 }  // namespace esphome::scheduler_concurrent_cancel_component
