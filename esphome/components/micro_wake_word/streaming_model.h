@@ -151,6 +151,19 @@ class WakeWordModel final : public StreamingModel {
   /// @return True if wake word is detected, false otherwise
   DetectionEvent determine_detected() override;
 
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  void restart_playback_stream() {
+    this->unload_model();
+    this->current_stride_step_ = 0;
+    this->unprocessed_probability_status_ = false;
+  }
+  bool playback_detected() {
+    // A reference hit never fires an automation, so it needs no microphone cooldown.
+    this->ignore_windows_ = 0;
+    return this->determine_detected().detected;
+  }
+#endif
+
   const std::string &get_id() const { return this->id_; }
   const std::string &get_wake_word() const { return this->wake_word_; }
 

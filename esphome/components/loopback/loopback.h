@@ -1,0 +1,85 @@
+#pragma once
+
+#include "esphome/components/microphone/microphone.h"
+#include "esphome/components/speaker/speaker.h"
+#include "esphome/core/component.h"
+#include <freertos/queue.h>
+
+namespace esphome::loopback {
+
+class LoopbackMicrophone : public microphone::Microphone {
+ public:
+  explicit LoopbackMicrophone(uint32_t rate) { this->audio_stream_info_ = audio::AudioStreamInfo(16, 1, rate); }
+  void start() override {
+    ++this->listeners_;
+    this->state_ = microphone::STATE_RUNNING;
+  }
+  void stop() override {
+    if (this->listeners_ && --this->listeners_ == 0)
+      this->state_ = microphone::STATE_STOPPED;
+  }
+  void publish(int16_t *data, size_t frames, int64_t time) {
+    if (this->listeners_)
+      this->publish_audio_({reinterpret_cast<uint8_t *>(data), frames * 2}, this->audio_stream_info_, time);
+  }
+
+ protected:
+  std::atomic<unsigned> listeners_{};
+};
+
+class LoopbackSpeaker : public Component, public speaker::Speaker {
+ public:
+  LoopbackSpeaker(speaker::Speaker *output, LoopbackMicrophone *mic, uint32_t rate)
+      : output_(output), mic_(mic), rate_(rate) {}
+  void setup() override;
+  void loop() override;
+  size_t play(const uint8_t *data, size_t length) override { return this->play(data, length, 0); }
+  size_t play(const uint8_t *data, size_t length, TickType_t wait) override;
+  void start() override;
+  void stop() override { this->output_->stop(); }
+  void drain() override { this->output_->drain(); }
+  void finish() override { this->output_->finish(); }
+  void set_pause_state(bool paused) override { this->output_->set_pause_state(paused); }
+  bool get_pause_state() const override { return this->output_->get_pause_state(); }
+  bool has_buffered_data() const override { return this->output_->has_buffered_data(); }
+  void set_volume(float volume) override { this->output_->set_volume(volume); }
+  float get_volume() override { return this->output_->get_volume(); }
+  void set_mute_state(bool mute) override { this->output_->set_mute_state(mute); }
+  bool get_mute_state() override { return this->output_->get_mute_state(); }
+
+ protected:
+  bool has_unplayed_audio() const override { return !this->output_->is_played_out() && !this->output_->is_stopped(); }
+  struct Played {
+    int64_t end_us;
+    uint32_t offset;
+    uint32_t frames;
+    uint8_t width;
+    uint8_t channels;
+  };
+  static void microphone_task_(void *arg);
+  void render_(int16_t *mono, int64_t start_us);
+  void on_played_(uint32_t frames, int64_t end_us);
+  void sync_stream_();
+  static constexpr uint32_t RING_SIZE = 131072;
+  speaker::Speaker *output_;
+  LoopbackMicrophone *mic_;
+  const uint32_t rate_;
+  RAMUniquePtr<uint8_t[]> ring_;
+  Mutex mutex_;
+  QueueHandle_t played_queue_{};
+  uint32_t committed_{};
+  uint32_t played_{};
+  bool stream_started_{};
+  uint8_t width_{};
+  uint8_t channels_{};
+  bool rate_matches_{};
+  std::atomic<bool> audible_{true};
+  std::atomic<uint32_t> lost_{};
+  uint32_t partial_writes_{};
+  uint32_t zero_writes_{};
+  uint32_t last_write_ms_{};
+  bool report_pending_{};
+  uint32_t max_lead_{};
+};
+
+}  // namespace esphome::loopback
