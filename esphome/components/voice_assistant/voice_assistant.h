@@ -184,7 +184,11 @@ class VoiceAssistant final : public Component {
   }
 
   void request_start(bool continuous, bool silence_detection);
+  /// Stop listening. Home Assistant answers what it has heard so far, as if its own silence detection had ended
+  /// the command. Once the response is playing, stops the response.
   void request_stop();
+  /// Stop the run and discard the voice command.
+  void request_cancel();
 
   void on_event(const api::VoiceAssistantEventResponse &msg);
   void on_audio(const api::VoiceAssistantAudio &msg);
@@ -286,6 +290,7 @@ class VoiceAssistant final : public Component {
   void cancel_response_();
   bool start_udp_socket_();
   void signal_stop_();
+  bool signal_audio_end_();
   void start_playback_timeout_(uint32_t timeout_ms);
 
   // Drains the exposed microphone audio and sends it to Home Assistant over the API in one loop() pass.
@@ -406,7 +411,7 @@ class VoiceAssistant final : public Component {
   bool end_pending_{false};
   // Set on RUN_START; cleared by RUN_END, the next start or an unsubscribe
   bool run_active_{false};
-  bool silence_detection_;
+  bool silence_detection_{true};
   bool continue_conversation_{false};
   bool udp_socket_running_{false};
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
