@@ -44,6 +44,15 @@ class BLEAdvertising {
   static constexpr size_t MAX_DATA_LEN = 29;
 
   esp_err_t services_advertisement_();
+  /// Whether the standard advertisement has anything to offer (services, data, name in the packet).
+  /// When it has not, raw advertisements (e.g. an iBeacon) get the air to themselves instead of
+  /// alternating with an empty one every advertising_cycle_time.
+  bool has_services_() const {
+    return !this->advertising_uuids_.empty() || this->service_data_len_ > 0 || this->manufacturer_data_len_ > 0 ||
+           this->include_name_in_adv_;
+  }
+  /// Slots taking turns on air: the standard advertisement (if it has anything) and each raw one.
+  size_t slot_count_() const { return this->raw_advertisements_callbacks_.size() + (this->has_services_() ? 1 : 0); }
 
   esp_ble_adv_params_t advertising_params_;
   std::vector<ESPBTUUID> advertising_uuids_;
