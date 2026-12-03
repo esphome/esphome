@@ -7,7 +7,7 @@ from esphome.components.const import CONF_RTS_PIN
 from esphome.components.esp32 import add_idf_component
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_MODE, CONF_RX_PIN, CONF_TIMEOUT, CONF_TX_PIN
+from esphome.const import CONF_ID, CONF_NAME, CONF_MODE, CONF_RX_PIN, CONF_TIMEOUT, CONF_TX_PIN
 import esphome.final_validate as fv
 
 CODEOWNERS = ["@KoenBreeman"]
@@ -56,10 +56,18 @@ def register_channel_claims(domain, extractor):
     _CHANNEL_CLAIM_EXTRACTORS[domain] = extractor
 
 
+def _claim_label(domain, entry, path):
+    """Describe the entry that owns a claim, e.g. light 'B'."""
+    owner = entry
+    for key in path[:-1]:
+        owner = owner[key]
+    return f"{domain} '{owner.get(CONF_NAME) or owner.get(CONF_ID)}'"
+
+
 def validate_unique_channels(config):
-    """Reject duplicate DMX channel claims across platforms on the same hub."""
+    """Reject DMX channels claimed more than once on the hub of this entry."""
     hub_id = config[CONF_DMX_ID]
-    used_channels = {}
+    claims = {}
 
     for domain, extractor in _CHANNEL_CLAIM_EXTRACTORS.items():
         entries = fv.platform_entries(
@@ -70,15 +78,16 @@ def validate_unique_channels(config):
 
         for entry in entries:
             for channel, path in extractor(entry):
-                if channel in used_channels:
-                    previous_domain = used_channels[channel]
-                    raise cv.Invalid(
-                        f"DMX channel {channel} is claimed more than once "
-                        f"on this hub ({previous_domain} and {domain})",
-                        path,
-                    )
+                claims.setdefault(channel, []).append((domain, entry, path))
 
-                used_channels[channel] = domain
+    for channel, claimants in claims.items():
+        own = [claim for claim in claimants if claim[1] is config]
+        if len(claimants) > 1 and own:
+            names = " and ".join(_claim_label(*claim) for claim in claimants)
+            raise cv.Invalid(
+                f"DMX channel {channel} is used more than once on this hub: {names}",
+                own[-1][2],
+            )
 
     return config
 
