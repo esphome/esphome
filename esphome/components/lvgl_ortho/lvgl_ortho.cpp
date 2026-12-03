@@ -192,10 +192,11 @@ void LvglOrtho::report_native_() {
     return;
   const auto *stats = lv_draw_ortho_get_stats();
   const uint64_t sync_bytes = stats->sync_bytes_copied - this->last_sync_bytes_;
-  ESP_LOGI(TAG, "native DSI present: %.2f screens/s, %.3f ms/frame, %u successful presents, 0 panel rows copied; sync=%u KiB",
-           this->presents_ * 1000.0f / elapsed,
-           this->presents_ ? this->present_us_ / (1000.0f * this->presents_) : 0.0f,
-           (unsigned) this->presents_, (unsigned) (sync_bytes / 1024));
+  ESP_LOGI(
+      TAG,
+      "native DSI present: %.2f screens/s, %.3f ms/frame, %u successful presents, 0 panel rows copied; sync=%u KiB",
+      this->presents_ * 1000.0f / elapsed, this->presents_ ? this->present_us_ / (1000.0f * this->presents_) : 0.0f,
+      (unsigned) this->presents_, (unsigned) (sync_bytes / 1024));
   this->report_at_ = now;
   this->last_sync_bytes_ = stats->sync_bytes_copied;
   this->present_us_ = this->presents_ = 0;
