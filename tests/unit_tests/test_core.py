@@ -580,6 +580,41 @@ class TestEsphomeCore:
 
         assert t == other
 
+    def test_get_variable_with_full_id__registered(
+        self, target: core.EsphomeCore
+    ) -> None:
+        """The registered ID (with its type) comes back for a bare searching ID."""
+        full_id = core.ID("foo", is_declaration=True, type="FooType")
+        target.register_variable(full_id, "obj")
+
+        lookup = target._get_variable_with_full_id_generator(core.ID("foo"))
+        with pytest.raises(StopIteration) as result:
+            next(lookup)
+        found_id, obj = result.value.value
+        assert found_id is full_id
+        assert found_id.type == "FooType"
+        assert obj == "obj"
+
+    def test_get_variable_with_full_id__registered_later(
+        self, target: core.EsphomeCore
+    ) -> None:
+        """A lookup started before registration waits, then returns the registered ID."""
+        lookup = target._get_variable_with_full_id_generator(core.ID("bar"))
+        assert next(lookup) is None
+
+        full_id = core.ID("bar", is_declaration=True, type="BarType")
+        target.register_variable(full_id, "late")
+        with pytest.raises(StopIteration) as result:
+            next(lookup)
+        assert result.value.value == (full_id, "late")
+        assert result.value.value[0] is full_id
+
+    def test_reset_clears_variable_ids(self, target: core.EsphomeCore) -> None:
+        target.register_variable(core.ID("baz", is_declaration=True), "obj")
+        target.reset()
+        lookup = target._get_variable_with_full_id_generator(core.ID("baz"))
+        assert next(lookup) is None
+
     def test_framework_version(self, target: core.EsphomeCore) -> None:
         version = core.Version(1, 12, 0)
         target.data[const.KEY_CORE] = {const.KEY_FRAMEWORK_VERSION: version}
