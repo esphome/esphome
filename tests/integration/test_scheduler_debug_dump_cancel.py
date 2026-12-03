@@ -54,4 +54,6 @@ async def test_scheduler_debug_dump_cancel(
     assert cancel_failed == 0, (
         f"{cancel_failed} of {attempts} cancels missed a pending timeout"
     )
+    # Sanity check only: the 60 s timeouts are never due during the ~7 s run, so this does not catch
+    # the regression; cancel_failed above does.
     assert executed == 0, f"{executed} timeouts ran that were never due"

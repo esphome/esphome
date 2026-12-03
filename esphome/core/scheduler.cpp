@@ -419,25 +419,36 @@ uint32_t HOT Scheduler::call(uint32_t now) {
              now_64);
     // Cleanup before debug output
     this->cleanup_();
-    // Log a copy in firing order; the items stay in items_ so other threads can still cancel them.
-    // Only the main loop frees items, so the copied pointers stay valid while we log.
-    std::vector<SchedulerItem *> items;
+    // Snapshot every logged field under the lock, in firing order, and log only the snapshot: the items
+    // stay in items_ so other threads can still cancel them, and a log callback may recycle them.
+    struct DumpEntry {
+      uint64_t next_execution;
+      uintptr_t name_key;
+      const LogString *type_str;
+      const LogString *source;
+      uint32_t interval;
+      NameType name_type;
+      bool cancelled;
+    };
+    std::vector<DumpEntry> entries;
     {
       SchedulerLockGuard guard{this->lock_};
-      items = this->items_;
+      std::vector<SchedulerItem *> items = this->items_;
+      entries.reserve(items.size());
+      while (!items.empty()) {
+        std::pop_heap(items.begin(), items.end(), SchedulerItem::Cmp{});
+        SchedulerItem *item = items.back();
+        items.pop_back();
+        entries.push_back({item->get_next_execution(), item->name_key_, item->get_type_str(), item->get_source(),
+                           item->interval, item->get_name_type(), this->is_item_removed_locked_(item)});
+      }
     }
-    while (!items.empty()) {
-      std::pop_heap(items.begin(), items.end(), SchedulerItem::Cmp{});
-      SchedulerItem *item = items.back();
-      items.pop_back();
-
+    for (const auto &entry : entries) {
       SchedulerNameLog name_log;
-      bool is_cancelled = is_item_removed_(item);
       ESP_LOGD(TAG, "  %s '%s/%s' interval=%" PRIu32 " next_execution in %" PRId64 "ms at %" PRIu64 "%s",
-               LOG_STR_ARG(item->get_type_str()), LOG_STR_ARG(item->get_source()),
-               name_log.format(item->get_name_type(), item->name_key_), item->interval,
-               (int64_t) (item->get_next_execution() - now_64), item->get_next_execution(),
-               is_cancelled ? LOG_STR_LITERAL(" [CANCELLED]") : LOG_STR_LITERAL(""));
+               LOG_STR_ARG(entry.type_str), LOG_STR_ARG(entry.source), name_log.format(entry.name_type, entry.name_key),
+               entry.interval, (int64_t) (entry.next_execution - now_64), entry.next_execution,
+               entry.cancelled ? LOG_STR_LITERAL(" [CANCELLED]") : LOG_STR_LITERAL(""));
     }
     ESP_LOGD(TAG, "\n");
   }
