@@ -231,6 +231,8 @@ FILTER_IDF_LINES: list[str] = [
     r"Stopping at filesystem boundary",
     # IDF's own Kconfig defaults trip esp-idf-kconfig's hex prefix deprecation note.
     r"NOTE: .*Deprecation notice: hex literal ",
+    # IDF's bluedroid Kconfig puts warnings on choice symbols, which esp-idf-kconfig notes.
+    r"NOTE: .*: Choice symbol \S+ \(member of \S+ choice\) is defined with a warning",
 ]
 
 # Multi-line cmake warnings dropped with their body unless ``-v`` is given.
