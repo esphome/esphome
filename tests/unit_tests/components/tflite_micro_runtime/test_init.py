@@ -39,6 +39,7 @@ def _run_to_code(
     model_bytes: bytes = MODEL_BYTES,
     estimate: object | None = None,
     estimate_error: Exception | None = None,
+    device_path: str | None = None,
 ) -> tuple[MagicMock, MagicMock, MagicMock]:
     """Run to_code() with the model and every emitter patched.
 
@@ -54,7 +55,9 @@ def _run_to_code(
         stack.enter_context(
             patch.object(tflm, "emit_model_buffer", return_value=MagicMock())
         )
-        stack.enter_context(patch.object(tflm, "device_model_path", return_value=None))
+        stack.enter_context(
+            patch.object(tflm, "device_model_path", return_value=device_path)
+        )
         stack.enter_context(patch.object(tflm, "_add_build_defines"))
         stack.enter_context(patch.object(tflm, "add_model_operator_defines"))
         stack.enter_context(patch.object(tflm, "esp32"))
@@ -210,3 +213,31 @@ def test_an_uncompressed_model_builds_without_the_decompressor(
 
     var.set_compressed_model.assert_not_called()
     codegen.add_define.assert_not_called()
+
+
+def test_to_code_stores_only_the_path_of_a_model_on_a_filesystem(
+    setup_core: Path,
+) -> None:
+    """No buffer is embedded: the path, size and checksum identify the file."""
+    model = bytes(1000)
+    codegen, var, _ = _run_to_code(
+        {tflm.CONF_ID: _model_id()},
+        model_bytes=model,
+        device_path="/sd/model.tflite",
+    )
+
+    var.set_model_file.assert_called_once_with(
+        "/sd/model.tflite", len(model), zlib.crc32(model) & 0xFFFFFFFF
+    )
+    var.set_model.assert_not_called()
+    var.set_compressed_model.assert_not_called()
+    codegen.add_define.assert_called_once_with("USE_TFLITE_MODEL_FILESYSTEM")
+
+
+def test_a_filesystem_model_cannot_be_compressed(setup_core: Path) -> None:
+    config = {tflm.CONF_ID: _model_id(), tflm.CONF_COMPRESSED: True}
+    with (
+        patch.object(tflm, "device_model_path", return_value="/sd/model.tflite"),
+        pytest.raises(cv.Invalid, match="filesystem"),
+    ):
+        tflm.final_validate(config)

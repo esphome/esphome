@@ -26,6 +26,9 @@
 #ifndef USE_TFLITE_MODEL_COMPRESSION
 #define USE_TFLITE_MODEL_COMPRESSION
 #endif
+#ifndef USE_TFLITE_MODEL_FILESYSTEM
+#define USE_TFLITE_MODEL_FILESYSTEM
+#endif
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise the ESP-only runtime with the host doubles.
 #include "esphome/components/tflite_micro_runtime/tflite_micro_runtime.cpp"
 
@@ -322,6 +325,62 @@ TEST_F(ResultLifecycleTest, ADeferredSetupChecksACompressedModelAndFreesIt) {
   broken.setup();
   EXPECT_TRUE(broken.is_failed());
   EXPECT_EQ(engine.inflated_copies, 0u);
+}
+
+TEST_F(ResultLifecycleTest, AModelFileIsHeldOnlyWhileItIsLoaded) {
+  TFLiteMicroHelper stored;
+  ASSERT_TRUE(stored.set_model_file("/sd/model.tflite", 8, 1));
+  EXPECT_EQ(engine.file_copies, 0u);
+  for (int round = 0; round < 2; round++) {
+    ASSERT_TRUE(stored.load_model());
+    EXPECT_EQ(engine.file_copies, 1u);
+    EXPECT_TRUE(stored.run(this->input, sizeof(this->input)));
+    EXPECT_FALSE(stored.set_model_file("/sd/other.tflite", 8, 1));  // loaded
+    ASSERT_TRUE(stored.unload_model());
+    EXPECT_EQ(engine.file_copies, 0u);
+  }
+  EXPECT_EQ(stored.get_model_size_bytes(), 8u);
+}
+
+TEST_F(ResultLifecycleTest, EveryFailedLoadFreesTheModelFile) {
+  TFLiteMicroHelper stored;
+  ASSERT_TRUE(stored.set_model_file("/sd/model.tflite", 8, 1));
+  for (bool *step :
+       {&engine.file_read_succeeds, &engine.crc_succeeds, &engine.allocation_succeeds, &engine.load_succeeds}) {
+    *step = false;
+    EXPECT_FALSE(stored.load_model());
+    EXPECT_EQ(engine.file_copies, 0u);
+    *step = true;
+  }
+  EXPECT_TRUE(stored.load_model());
+  EXPECT_EQ(engine.file_copies, 1u);
+}
+
+TEST_F(ResultLifecycleTest, ADeferredSetupChecksAModelFileAndFreesIt) {
+  TFLiteMicroHelper stored;
+  ASSERT_TRUE(stored.set_model_file("/sd/model.tflite", 8, 1));
+  EXPECT_LT(stored.get_setup_priority(), TFLiteMicroHelper().get_setup_priority());  // after the mounts
+  stored.set_defer_load(true);
+  stored.setup();
+  EXPECT_FALSE(stored.is_failed());
+  EXPECT_FALSE(stored.is_model_loaded());
+  EXPECT_EQ(engine.file_copies, 0u);
+
+  TFLiteMicroHelper missing;
+  ASSERT_TRUE(missing.set_model_file("/sd/missing.tflite", 8, 1));
+  missing.set_defer_load(true);
+  engine.file_read_succeeds = false;
+  missing.setup();
+  EXPECT_TRUE(missing.is_failed());
+  EXPECT_EQ(engine.file_copies, 0u);
+}
+
+TEST_F(ResultLifecycleTest, ASourceReplacesTheModelFile) {
+  TFLiteMicroHelper stored;
+  ASSERT_TRUE(stored.set_model_file("/sd/model.tflite", 8, 1));
+  ASSERT_TRUE(stored.set_model(MODEL_DATA, sizeof(MODEL_DATA), 0));
+  ASSERT_TRUE(stored.load_model());
+  EXPECT_EQ(engine.file_copies, 0u);  // the flash model is used, nothing is read
 }
 
 TEST_F(ResultLifecycleTest, AnUnloadWaitsForAnInferenceSession) {
