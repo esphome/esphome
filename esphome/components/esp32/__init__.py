@@ -886,9 +886,11 @@ async def _reconcile_unused_idf_features() -> None:
 def task_wdt_timeout_ms() -> int:
     """Return the configured task watchdog timeout; 0 when it is disabled.
 
-    For final validation only, as it reads the full config.
+    Reads the full config in final validation and the validated config in code generation.
     """
-    return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    if (config := fv.full_config.get(None)) is None:
+        config = CORE.config
+    return config[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
 
 
 def execute_from_psram() -> bool:

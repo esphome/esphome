@@ -23,6 +23,7 @@ from esphome.const import (
     CONF_INCLUDES_C,
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
+    CONF_WATCHDOG_TIMEOUT,
     KEY_CORE,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
@@ -36,11 +37,13 @@ from esphome.core.config import (
     CONF_SUSPEND_LOOP,
     DEFAULT_LOOP_INTERVAL,
     DEVICE_RELATIONS,
+    NO_LIMIT_MS,
     SBOM_SCHEMA,
     SHARED_DEVICE_RELATION_DEFINES,
     Area,
     debug_scheduler_enabled,
     get_loop_interval,
+    loop_wdt_limits_ms,
     make_app_name_cpp,
     preload_core_config,
     valid_include,
@@ -403,6 +406,44 @@ def test_loop_interval_warn(
     )
 
 
+@pytest.mark.parametrize(
+    ("platform", "watchdog_timeout", "expected"),
+    [
+        ("esp8266", None, (100, 0x68D7A3)),
+        ("esp32", "5s", (1000, 2000)),
+        ("esp32", "12s", (2400, 4800)),
+        ("esp32", "0s", (NO_LIMIT_MS, NO_LIMIT_MS)),
+        ("bk72xx", None, (2000, 4000)),
+        ("host", None, (300, NO_LIMIT_MS)),
+        ("rp2040", None, (300, 600)),
+        ("nrf52", None, (300, 600)),
+    ],
+)
+@pytest.mark.parametrize("final_validation", [False, True])
+def test_loop_wdt_limits_ms(
+    platform: str,
+    watchdog_timeout: str | None,
+    expected: tuple[int, int],
+    final_validation: bool,
+) -> None:
+    """Each platform's watchdog feed interval and loop sleep cap, in validation and in codegen."""
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
+    full_config = {}
+    if watchdog_timeout is not None:
+        full_config[platform] = {
+            CONF_WATCHDOG_TIMEOUT: cv.positive_time_period_seconds(watchdog_timeout)
+        }
+    if not final_validation:
+        CORE.config = full_config
+        assert loop_wdt_limits_ms() == expected
+        return
+    token = fv.full_config.set(full_config)
+    try:
+        assert loop_wdt_limits_ms() == expected
+    finally:
+        fv.full_config.reset(token)
+
+
 @pytest.mark.asyncio
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 async def test_suspend_loop_and_loop_interval(
@@ -416,6 +457,8 @@ async def test_suspend_loop_and_loop_interval(
 
     esphome_config = result["esphome"]
     assert esphome_config.get(CONF_SUSPEND_LOOP)
+    # Code generation reads the validated config, as after a real validation
+    CORE.config = result
 
     with patch("esphome.core.config.cg") as mock_cg:
         # Call through so the setter assertion below checks what is emitted.
@@ -428,6 +471,8 @@ async def test_suspend_loop_and_loop_interval(
 
     mock_cg.add_define.assert_any_call("ESPHOME_SUSPEND_LOOP")
     mock_cg.add_define.assert_any_call("ESPHOME_DEBUG_SCHEDULER")
+    mock_cg.add_define.assert_any_call("ESPHOME_WDT_FEED_INTERVAL_MS", 1200)
+    mock_cg.add_define.assert_any_call("ESPHOME_LOOP_MAX_SLEEP_MS", 2400)
     mock_cg.App.set_loop_interval.assert_called_once_with(
         cv.TimePeriodMilliseconds(milliseconds=50)
     )
