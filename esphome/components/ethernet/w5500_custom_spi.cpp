@@ -120,9 +120,22 @@ namespace {
 // PHYCFGR lives in the common register block; a VDM read of that block has a zero control byte.
 constexpr uint16_t W5500_PHYCFGR_ADDR = 0x002E;
 constexpr uint8_t W5500_PHYCFGR_LNK = 0x01;
+constexpr uint16_t W5500_VERSIONR_ADDR = 0x0039;
+constexpr uint8_t W5500_VERSIONR_VALUE = 0x04;
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) - intentional mutable state
 spi_device_handle_t w5500_link_probe_handle{nullptr};
+
+bool w5500_link_probe_read_register(uint16_t addr, uint8_t &value) {
+  spi_transaction_t trans = {};
+  trans.flags = SPI_TRANS_USE_RXDATA;
+  trans.cmd = addr;
+  trans.length = 8;
+  if (spi_device_polling_transmit(w5500_link_probe_handle, &trans) != ESP_OK)
+    return false;
+  value = trans.rx_data[0];
+  return true;
+}
 
 }  // namespace
 
@@ -153,13 +166,17 @@ void w5500_link_probe_stop() {
 bool w5500_link_probe_read(bool &link_up) {
   if (w5500_link_probe_handle == nullptr)
     return false;
-  spi_transaction_t trans = {};
-  trans.flags = SPI_TRANS_USE_RXDATA;
-  trans.cmd = W5500_PHYCFGR_ADDR;
-  trans.length = 8;
-  if (spi_device_polling_transmit(w5500_link_probe_handle, &trans) != ESP_OK)
+  uint8_t phycfgr;
+  if (!w5500_link_probe_read_register(W5500_PHYCFGR_ADDR, phycfgr))
     return false;
-  link_up = (trans.rx_data[0] & W5500_PHYCFGR_LNK) != 0;
+  link_up = (phycfgr & W5500_PHYCFGR_LNK) != 0;
+  if (link_up) {
+    // An absent or unpowered chip leaves MISO floating, which can read as link up
+    uint8_t version;
+    if (!w5500_link_probe_read_register(W5500_VERSIONR_ADDR, version))
+      return false;
+    link_up = version == W5500_VERSIONR_VALUE;
+  }
   return true;
 }
 #endif  // USE_ETHERNET_LINK_DETECT_TRIGGER

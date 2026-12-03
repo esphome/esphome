@@ -400,6 +400,8 @@ class EthernetComponent final : public Component {
   bool link_was_up_{false};
 #ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
   bool link_detected_{false};
+  // Limits the read-failure warning to once per run of failures.
+  bool link_detect_read_failed_{false};
 #endif
 #endif
 #if LWIP_IPV6

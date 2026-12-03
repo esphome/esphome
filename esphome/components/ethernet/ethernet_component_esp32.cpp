@@ -312,10 +312,13 @@ void EthernetComponent::start_link_detect_() {
   this->link_detected_ = false;
   this->set_interval(LINK_DETECT_INTERVAL_ID, LINK_DETECT_INTERVAL_MS, [this]() {
     bool link_up;
-    if (!w5500_link_probe_read(link_up)) {
+    const bool read_ok = w5500_link_probe_read(link_up);
+    if (!read_ok && !this->link_detect_read_failed_) {
       ESP_LOGW(TAG, "Link detection read failed");
-      return;
     }
+    this->link_detect_read_failed_ = !read_ok;
+    if (!read_ok)
+      return;
     const bool rising = link_up && !this->link_detected_;
     this->link_detected_ = link_up;
     if (rising) {
