@@ -10,8 +10,10 @@ from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
 RESULTS_RE = re.compile(
-    r"Results: kept_ok=(\d+) kept_missing=(\d+) duplicate=(\d+) cancelled_ran=(\d+)"
+    r"Results: kept_ok=(\d+) kept_missing=(\d+) duplicate=(\d+) cancelled_ran=(\d+) "
+    r"cancel_failed=(\d+) reclaimed=(\d+) handshake_timeouts=(\d+)"
 )
+ERROR_RE = re.compile(r"\[E\]\[")
 
 
 @pytest.mark.asyncio
@@ -20,13 +22,13 @@ async def test_scheduler_concurrent_cancel(
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
-    """Cancelled timeouts never run and every kept timeout runs exactly once."""
+    """Every kept timeout runs once; cancelled ones are reclaimed long before they are due."""
     loop = asyncio.get_running_loop()
     done: asyncio.Future[None] = loop.create_future()
     stats: dict[str, object] = {"errors": [], "results": None}
 
     def on_log_line(line: str) -> None:
-        if "ERROR" in line:
+        if ERROR_RE.search(line):
             stats["errors"].append(line)
         if any(s in line.lower() for s in ("segfault", "abort", "assertion")):
             if not done.done():
@@ -51,5 +53,7 @@ async def test_scheduler_concurrent_cancel(
         await wait_or_fail(done, 15.0, "Test timed out", test_stats=stats)
 
     assert stats["errors"] == [], f"Errors detected: {stats['errors']}"
-    # 4 threads x 200 timeouts, every other one cancelled
-    assert stats["results"] == (400, 0, 0, 0), f"Unexpected results: {stats['results']}"
+    # 4 threads x 200 timeouts, every other one cancelled; all 400 cancel targets reclaimed
+    assert stats["results"] == (400, 0, 0, 0, 0, 400, 0), (
+        f"Unexpected results: {stats['results']}"
+    )

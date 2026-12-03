@@ -1,5 +1,6 @@
 esphome:
-  debug_scheduler: true  # Enable scheduler leak detection
+  # No debug_scheduler: its periodic dump pops items out of the heap without holding the lock
+  # throughout, so a cancel from another thread could miss them
   name: sched-concurrent-cancel
 
 external_components:
