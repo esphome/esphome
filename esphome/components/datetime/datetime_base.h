@@ -3,7 +3,6 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
-#include "esphome/core/optional.h"
 #include "esphome/core/time.h"
 #ifdef USE_TIME
 #include "esphome/components/time/real_time_clock.h"
@@ -32,14 +31,23 @@ class DateTimeBase : public EntityBase {
 #endif
 };
 
-// Range checks shared by the set calls. A call with any invalid field is rejected as a whole, so a bad value
-// never applies only the valid fields.
+// Bits of the fields a set call sets, passed to validate_date() and validate_time()
+static constexpr uint8_t YEAR_SET = 1 << 0;
+static constexpr uint8_t MONTH_SET = 1 << 1;
+static constexpr uint8_t DAY_SET = 1 << 2;
+static constexpr uint8_t HOUR_SET = 1 << 3;
+static constexpr uint8_t MINUTE_SET = 1 << 4;
+static constexpr uint8_t SECOND_SET = 1 << 5;
+
+// Range checks shared by the set calls, on the fields whose bit is in `set`. A call with any invalid field is
+// rejected as a whole, so a bad value never applies only the valid fields. cur_year and cur_month are read only
+// when the call leaves that field out.
 #if defined(USE_DATETIME_DATE) || defined(USE_DATETIME_DATETIME)
-bool validate_date(optional<uint16_t> year, optional<uint8_t> month, optional<uint8_t> day, uint16_t cur_year,
-                   uint8_t cur_month);
+bool validate_date(uint8_t set, uint16_t year, uint8_t month, uint8_t day, const uint16_t &cur_year,
+                   const uint8_t &cur_month);
 #endif
 #if defined(USE_DATETIME_TIME) || defined(USE_DATETIME_DATETIME)
-bool validate_time(optional<uint8_t> hour, optional<uint8_t> minute, optional<uint8_t> second);
+bool validate_time(uint8_t set, uint8_t hour, uint8_t minute, uint8_t second);
 #endif
 
 }  // namespace esphome::datetime

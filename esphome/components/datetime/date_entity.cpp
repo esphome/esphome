@@ -39,9 +39,12 @@ void DateEntity::publish_state() {
 
 bool DateCall::validate_() {
   // Nothing set, for example a string that did not parse
-  if (!this->year_.has_value() && !this->month_.has_value() && !this->day_.has_value())
+  const uint8_t set = (this->year_.has_value() ? YEAR_SET : 0) | (this->month_.has_value() ? MONTH_SET : 0) |
+                      (this->day_.has_value() ? DAY_SET : 0);
+  if (set == 0)
     return false;
-  return validate_date(this->year_, this->month_, this->day_, this->parent_->year, this->parent_->month);
+  return validate_date(set, this->year_.value_or(0), this->month_.value_or(0), this->day_.value_or(0),
+                       this->parent_->year, this->parent_->month);
 }
 
 void DateCall::perform() {

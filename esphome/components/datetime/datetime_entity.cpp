@@ -72,9 +72,8 @@ bool DateTimeCall::validate_() {
   // Nothing set, for example a string that did not parse
   if (this->set_ == 0)
     return false;
-  return validate_date(this->get_year(), this->get_month(), this->get_day(), this->parent_->year,
-                       this->parent_->month) &&
-         validate_time(this->get_hour(), this->get_minute(), this->get_second());
+  return validate_date(this->set_, this->year_, this->month_, this->day_, this->parent_->year, this->parent_->month) &&
+         validate_time(this->set_, this->hour_, this->minute_, this->second_);
 }
 
 void DateTimeCall::perform() {

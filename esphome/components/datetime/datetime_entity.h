@@ -114,13 +114,8 @@ class DateTimeCall {
   optional<uint8_t> get_second() const { return this->field_(SECOND_SET, this->second_); }
 
  protected:
-  // One bit per field in set_ instead of an optional<> each, so the call fits the scheduler's 12-byte inline slot
-  static constexpr uint8_t YEAR_SET = 1 << 0;
-  static constexpr uint8_t MONTH_SET = 1 << 1;
-  static constexpr uint8_t DAY_SET = 1 << 2;
-  static constexpr uint8_t HOUR_SET = 1 << 3;
-  static constexpr uint8_t MINUTE_SET = 1 << 4;
-  static constexpr uint8_t SECOND_SET = 1 << 5;
+  // One bit per field in set_ (YEAR_SET, ...) instead of an optional<> each, so the call fits the scheduler's
+  // 12-byte inline slot
   bool has_(uint8_t bit) const { return (this->set_ & bit) != 0; }
   template<typename T> optional<T> field_(uint8_t bit, T value) const {
     return this->has_(bit) ? optional<T>{value} : optional<T>{};

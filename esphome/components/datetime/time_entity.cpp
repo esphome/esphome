@@ -35,9 +35,11 @@ void TimeEntity::publish_state() {
 
 bool TimeCall::validate_() {
   // Nothing set, for example a string that did not parse
-  if (!this->hour_.has_value() && !this->minute_.has_value() && !this->second_.has_value())
+  const uint8_t set = (this->hour_.has_value() ? HOUR_SET : 0) | (this->minute_.has_value() ? MINUTE_SET : 0) |
+                      (this->second_.has_value() ? SECOND_SET : 0);
+  if (set == 0)
     return false;
-  return validate_time(this->hour_, this->minute_, this->second_);
+  return validate_time(set, this->hour_.value_or(0), this->minute_.value_or(0), this->second_.value_or(0));
 }
 
 void TimeCall::perform() {
