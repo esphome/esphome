@@ -28,8 +28,9 @@ inline uint16_t row_bytes(uint16_t pixels, bool grayscale) {
 // A load starts and ends on this pixel boundary: 4 in grayscale, 16 for the 8bpp-packed monochrome load.
 inline uint16_t load_alignment(bool grayscale) { return grayscale ? 4 : 16; }
 
+// The panel's 16 levels sit at 0, 17, ..., 255: the multiply and shift is round(value / 17) without a division
 inline uint8_t quantize_8bit_to_nibble(uint8_t value) {
-  return std::min<uint8_t>(static_cast<uint8_t>((value + 8u) >> 4), 0x0F);
+  return static_cast<uint8_t>((static_cast<uint32_t>(value) * 241u + 2048u) >> 12);
 }
 
 inline uint8_t color_to_nibble(const Color &color) {
@@ -52,8 +53,8 @@ inline uint8_t rgb565_to_nibble(uint16_t value) {
   const uint32_t r = (value >> 11) & 0x1F;
   const uint32_t g = (value >> 5) & 0x3F;
   const uint32_t b = value & 0x1F;
-  const uint32_t luma = 634u * r + 607u * g + 239u * b;  // 0..65304
-  return std::min<uint8_t>(static_cast<uint8_t>((luma + 2048u) >> 12), 0x0F);
+  const uint32_t luma = 634u * r + 607u * g + 239u * b;  // 0..65304, 256 times the 8-bit luma
+  return static_cast<uint8_t>((luma * 241u + (2048u << 8)) >> 20);
 }
 
 inline uint8_t gray_nibble(uint8_t nibble, bool invert) {

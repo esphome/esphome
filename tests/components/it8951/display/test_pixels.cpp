@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <random>
 #include <utility>
 #include <vector>
@@ -21,6 +22,20 @@ void transform_pixel(uint8_t transform, int &x, int &y) {
     x = PANEL_W - x - 1;
   if (transform & TRANSFORM_MIRROR_Y)
     y = PANEL_H - y - 1;
+}
+
+/// An 8-bit grey goes to the nearest of the 16 panel levels, which sit at multiples of 17, and a 5/6/5 grey to the
+/// same level as its 8-bit value or a neighbour.
+TEST(IT8951Pixels, GreyGoesToTheNearestPanelLevel) {
+  for (int value = 0; value < 256; value++) {
+    const int nearest = (value + 8) / 17;
+    EXPECT_EQ(quantize_8bit_to_nibble(static_cast<uint8_t>(value)), nearest) << value;
+    const auto r5 = static_cast<uint16_t>(value >> 3), g6 = static_cast<uint16_t>(value >> 2);
+    const int level = rgb565_to_nibble(static_cast<uint16_t>((r5 << 11) | (g6 << 5) | r5));
+    EXPECT_LE(std::abs(level - nearest), 1) << value;
+  }
+  EXPECT_EQ(rgb565_to_nibble(0x0000), 0);
+  EXPECT_EQ(rgb565_to_nibble(0xFFFF), 15);
 }
 
 /// For each native pixel of the clipped rectangle, the planned walk reads the source pixel that the per-pixel
