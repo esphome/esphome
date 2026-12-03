@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#ifdef ESPHOME_DEBUG_SCHEDULER
+#include <ranges>
+#endif
 #if defined(USE_RP2) && (defined(USE_WIFI) || defined(USE_ETHERNET))
 #include <hardware/sync.h>
 #endif
@@ -448,8 +451,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
       std::pop_heap(entries.begin(), end,
                     [](const DumpEntry &a, const DumpEntry &b) { return a.next_execution > b.next_execution; });
     }
-    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
-      const DumpEntry &entry = *it;
+    for (const DumpEntry &entry : std::ranges::reverse_view(entries)) {
       SchedulerNameLog name_log;
       ESP_LOGD(TAG, "  %s '%s/%s' interval=%" PRIu32 " next_execution in %" PRId64 "ms at %" PRIu64 "%s",
                LOG_STR_ARG(entry.type_str), LOG_STR_ARG(entry.source), name_log.format(entry.name_type, entry.name_key),
