@@ -1,0 +1,24 @@
+esphome:
+  debug_scheduler: true  # Enable scheduler leak detection
+  name: sched-concurrent-cancel
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+    components: [scheduler_concurrent_cancel_component]
+
+host:
+
+logger:
+  level: VERBOSE
+
+scheduler_concurrent_cancel_component:
+  id: concurrent_cancel
+
+api:
+  services:
+    - service: run_concurrent_cancel_test
+      then:
+        - lambda: |-
+            id(concurrent_cancel)->run_concurrent_cancel_test();
