@@ -30,7 +30,7 @@ void log_boot_hints() {
   esp_chip_info(&chip_info);
   ESP_LOGI(TAG, "ESP32 Chip: %s rev%d.%d, %d core(s)", ESPHOME_VARIANT, chip_info.revision / 100,
            chip_info.revision % 100, chip_info.cores);
-  [[maybe_unused]] static const char *const ESP32_ADVANCED_PATH = "under esp32 > framework > advanced";
+  [[maybe_unused]] static constexpr const char *ESP32_ADVANCED_PATH = "under esp32 > framework > advanced";
 #if ESPHOME_FLASH_VENDOR_DRIVERS > 0
   {
     // Only the driver in use earns its IRAM; with several linked at least one is idle
