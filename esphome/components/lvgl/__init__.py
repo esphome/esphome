@@ -284,10 +284,10 @@ def final_validation(config_list):
             raise cv.Invalid(
                 "use of 'rotation' in the display config is not compatible with LVGL, please set rotation in the LVGL config instead"
             )
-        # A multiple of every display's rounding (0 is none) and the configured
-        # one, so each display's alignment holds even when they are not powers of two
+        # A multiple of every display's rounding and the configured one (0 is
+        # none), so each display's alignment holds even when they are not powers of two
         config[CONF_DRAW_ROUNDING] = math.lcm(
-            config[CONF_DRAW_ROUNDING],
+            config[CONF_DRAW_ROUNDING] or 1,
             *(m.draw_rounding for m in metas if m.draw_rounding),
         )
         display_byte_orders = {

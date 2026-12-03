@@ -193,6 +193,8 @@ class TestDrawRoundingMerge:
             pytest.param(1, 4, 4, id="display_lower"),
             pytest.param(0, 2, 2, id="display_without_rounding"),
             pytest.param(16, 20, 80, id="neither_a_multiple_of_the_other"),
+            pytest.param(4, 0, 4, id="configured_without_rounding"),
+            pytest.param(0, 0, 1, id="no_rounding_at_all"),
         ],
     )
     def test_merged_rounding_is_a_common_multiple(

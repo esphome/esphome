@@ -849,8 +849,9 @@ void IT8951DirectDisplay::on_initialised() {
 }
 
 bool IT8951DirectDisplay::begin_write_() {
-  // From the start of an update until its waveform has finished, the state machine owns the bus and image memory
-  if (!this->initialised_ || this->step_ != Step::STEP_IDLE)
+  // From the start of an update until its waveform has finished, the state machine owns the bus and image memory. A
+  // deferred fill would erase anything drawn before on_idle() runs it, so that waits too.
+  if (!this->initialised_ || this->step_ != Step::STEP_IDLE || this->fill_pending_)
     return false;
   if (this->asleep_) {
     if (!this->command_(TCON_SYS_RUN)) {

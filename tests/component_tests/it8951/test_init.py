@@ -236,15 +236,19 @@ def test_direct_draw_rejected(
     assert error in re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
 
 
-def test_lambda_gets_an_update_interval(
-    tmp_path: Path, generate_main: Callable[[str | Path], str]
+@pytest.mark.parametrize(
+    "extra",
+    [
+        pytest.param("lambda: it.fill(Color::WHITE);\n", id="lambda"),
+        pytest.param("", id="test_card"),
+    ],
+)
+def test_drawn_display_gets_an_update_interval(
+    tmp_path: Path, generate_main: Callable[[str | Path], str], extra: str
 ) -> None:
-    """A lambda display without an update_interval is redrawn every minute, as with epaper_spi."""
+    """A lambda or test card display without an update_interval is drawn every minute, as with epaper_spi."""
     main_cpp = generate_main(
-        _config(
-            tmp_path,
-            "model: seeed-reterminal-e1003\nlambda: it.fill(Color::WHITE);\n",
-        )
+        _config(tmp_path, f"model: seeed-reterminal-e1003\n{extra}")
     )
 
     assert "epaper->set_update_interval(60000);" in main_cpp

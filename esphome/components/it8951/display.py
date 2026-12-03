@@ -379,18 +379,19 @@ def _final_validate(config: ConfigType) -> None:
                 [CONF_DIRECT_DRAW],
             )
 
-    if CONF_LAMBDA not in config and CONF_PAGES not in config:
-        if display.has_external_writer(config[CONF_ID]):
-            if CONF_UPDATE_INTERVAL not in config:
-                config[CONF_UPDATE_INTERVAL] = update_interval("never")
-        else:
+    drawn_by_writer = CONF_LAMBDA in config or CONF_PAGES in config
+    if not drawn_by_writer and display.has_external_writer(config[CONF_ID]):
+        if CONF_UPDATE_INTERVAL not in config:
+            config[CONF_UPDATE_INTERVAL] = update_interval("never")
+    else:
+        if not drawn_by_writer:
             config[CONF_SHOW_TEST_CARD] = True
-    elif CONF_UPDATE_INTERVAL not in config:
-        # The schema leaves this undefined so that a panel driven by LVGL is not
-        # polled at the core default of one second. A lambda still needs a clock
-        # of its own, though — without one it paints once at boot and never
-        # again, which reads as a dead display. Same default as epaper_spi.
-        config[CONF_UPDATE_INTERVAL] = update_interval("1min")
+        if CONF_UPDATE_INTERVAL not in config:
+            # The schema leaves this undefined so that a panel driven by LVGL is
+            # not polled at the core default of one second. A lambda or the test
+            # card still needs a clock of its own, though: without one nothing
+            # is ever drawn. Same default as epaper_spi.
+            config[CONF_UPDATE_INTERVAL] = update_interval("1min")
 
     # Everything below applies only to the direct-draw variant.
     if not config[CONF_DIRECT_DRAW]:
