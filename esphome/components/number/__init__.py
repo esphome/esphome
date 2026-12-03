@@ -91,10 +91,12 @@ from esphome.core.entity_helpers import (
     setup_entity,
     setup_unit_of_measurement,
 )
-from esphome.cpp_generator import MockObj, MockObjClass
-from esphome.types import ConfigType
+from esphome.cpp_generator import FloatLiteral, IntLiteral, MockObj, MockObjClass
+from esphome.types import ConfigType, SafeExpType
 
 CODEOWNERS = ["@esphome/core"]
+DOMAIN = "number"
+
 DEVICE_CLASSES = [
     DEVICE_CLASS_ABSOLUTE_HUMIDITY,
     DEVICE_CLASS_APPARENT_POWER,
@@ -162,12 +164,11 @@ IS_PLATFORM_COMPONENT = True
 number_ns = cg.esphome_ns.namespace("number")
 Number = number_ns.class_("Number", cg.EntityBase)
 NumberPtr = Number.operator("ptr")
+NumberRange = number_ns.struct("NumberRange")
 ApplyNumber = number_ns.class_("ApplyNumber", Number)
 
-# Triggers
-ValueRangeTrigger = number_ns.class_(
-    "ValueRangeTrigger", automation.Trigger.template(cg.float_), cg.Component
-)
+# Automations
+ValueRangeBase = number_ns.class_("ValueRangeBase", automation.FiringComponent)
 
 NumberMode = number_ns.enum("NumberMode")
 
@@ -202,7 +203,7 @@ _NUMBER_SCHEMA = (
             cv.Optional(CONF_ON_VALUE): automation.validate_automation({}),
             cv.Optional(CONF_ON_VALUE_RANGE): automation.validate_automation(
                 {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ValueRangeTrigger),
+                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ValueRangeBase),
                     cv.Optional(CONF_ABOVE): cv.templatable(cv.float_),
                     cv.Optional(CONF_BELOW): cv.templatable(cv.float_),
                 },
@@ -259,20 +260,48 @@ _CALLBACK_AUTOMATIONS = (
 async def _build_number_automations(var, config):
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
     for conf in config.get(CONF_ON_VALUE_RANGE, []):
-        trigger = await automation.new_value_range_trigger(
-            conf[CONF_TRIGGER_ID], var, conf
-        )
-        await cg.register_component(trigger, conf)
-        await automation.build_automation(trigger, [(float, "x")], conf)
+        await automation.build_value_range_automation(conf, ValueRangeBase, var)
+
+
+def _literal(value: SafeExpType) -> SafeExpType:
+    # lvgl passes constant bounds as literal expressions
+    if isinstance(value, (IntLiteral, FloatLiteral)):
+        return value.i if isinstance(value, IntLiteral) else value.f
+    return value
+
+
+def _add_range(
+    var: MockObj,
+    min_value: SafeExpType,
+    max_value: SafeExpType,
+    step: SafeExpType,
+) -> None:
+    bounds = [_literal(v) for v in (min_value, max_value, step)]
+    # Lambda bounds (e.g. lvgl arc/bar) are runtime expressions and can't go in a table.
+    if not all(isinstance(v, (int, float)) for v in bounds):
+        cg.add(var.traits.set_min_value(min_value))
+        cg.add(var.traits.set_max_value(max_value))
+        cg.add(var.traits.set_step(step))
+        return
+    table = cg.shared_progmem_array(
+        "number_range", NumberRange, [tuple(float(v) for v in bounds)]
+    )
+    cg.add(var.set_range(table))
 
 
 @setup_entity("number")
 async def setup_number_core_(
-    var, config, *, min_value: float, max_value: float, step: float
+    var,
+    config,
+    *,
+    min_value: float,
+    max_value: float,
+    step: float,
+    range_in_flash: bool = True,
 ):
-    cg.add(var.traits.set_min_value(min_value))
-    cg.add(var.traits.set_max_value(max_value))
-    cg.add(var.traits.set_step(step))
+    # range_in_flash=False: the number points its traits at RAM of its own (bounds that arrive after setup)
+    if range_in_flash:
+        _add_range(var, min_value, max_value, step)
 
     # Skip the setter when the config matches the C++ initializer (DEFAULT_MODE).
     # The validated value is the enum key string, not the C++ enum expression.
@@ -292,21 +321,44 @@ async def setup_number_core_(
 
 
 async def register_number(
-    var, config, *, min_value: float, max_value: float, step: float
+    var,
+    config,
+    *,
+    min_value: float,
+    max_value: float,
+    step: float,
+    range_in_flash: bool = True,
 ):
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("number", config)
     CORE.register_platform_component("number", var)
     await setup_number_core_(
-        var, config, min_value=min_value, max_value=max_value, step=step
+        var,
+        config,
+        min_value=min_value,
+        max_value=max_value,
+        step=step,
+        range_in_flash=range_in_flash,
     )
 
 
-async def new_number(config, *args, min_value: float, max_value: float, step: float):
+async def new_number(
+    config,
+    *args,
+    min_value: float,
+    max_value: float,
+    step: float,
+    range_in_flash: bool = True,
+):
     var = cg.new_Pvariable(config[CONF_ID], *args)
     await register_number(
-        var, config, min_value=min_value, max_value=max_value, step=step
+        var,
+        config,
+        min_value=min_value,
+        max_value=max_value,
+        step=step,
+        range_in_flash=range_in_flash,
     )
     return var
 
