@@ -15,10 +15,15 @@ class SchedulerConcurrentCancelComponent : public Component {
   static constexpr int BATCH = 20;
   static constexpr int TOTAL = NUM_THREADS * TIMEOUTS_PER_THREAD;
   static constexpr int TOTAL_CANCELLED = TOTAL / 2;
+  static constexpr int BATCHES_PER_THREAD = TIMEOUTS_PER_THREAD / BATCH;
+  // One timeout per batch cancels itself while running, so the scheduler's decrement for a removed
+  // running item interleaves with the producers' cancels
+  static constexpr int SELF_CANCEL = NUM_THREADS * BATCHES_PER_THREAD;
   // At least the scheduler's MAX_LOGICALLY_DELETED_ITEMS, so cancelling them forces a full cleanup
   static constexpr int DRAIN = 5;
   // Live timeout due before every cancel target, so they can only be reclaimed by a full cleanup
   static constexpr uint32_t BLOCKER_ID = TOTAL + DRAIN;
+  static constexpr uint32_t SELF_CANCEL_BASE = BLOCKER_ID + 1;
 
   void setup() override;
   void loop() override;
@@ -31,6 +36,7 @@ class SchedulerConcurrentCancelComponent : public Component {
 
   std::vector<std::thread> threads_;
   std::array<std::atomic<uint8_t>, TOTAL> executions_{};
+  std::array<std::atomic<uint8_t>, SELF_CANCEL> self_started_{};
   std::atomic<uint32_t> loop_count_{0};
   std::atomic<int> threads_done_{0};
   std::atomic<int> reclaimed_{0};
@@ -38,9 +44,11 @@ class SchedulerConcurrentCancelComponent : public Component {
   std::atomic<int> handshake_timeouts_{0};
   std::atomic<int> drain_ran_{0};
   std::atomic<int> blocker_ran_{0};
+  std::atomic<int> self_cancelled_{0};
+  int pre_drain_reclaimed_{0};
   uint32_t check_deadline_{0};
   uint32_t drain_loop_count_{0};
-  uint8_t state_{0};  // 0 idle, 1 producers running, 2 drain scheduled, 3 waiting for reclaim
+  uint8_t state_{0};  // 0 idle, 1 producers running, 2 settling, 3 drain scheduled, 4 waiting for reclaim
 };
 
 }  // namespace esphome::scheduler_concurrent_cancel_component

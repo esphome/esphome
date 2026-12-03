@@ -12,7 +12,7 @@ from .wait_utils import wait_or_fail
 RESULTS_RE = re.compile(
     r"Results: kept_ok=(\d+) kept_missing=(\d+) duplicate=(\d+) cancelled_ran=(\d+) "
     r"cancel_failed=(\d+) reclaimed=(\d+) handshake_timeouts=(\d+) drain_ran=(\d+) "
-    r"blocker_ran=(\d+)"
+    r"blocker_ran=(\d+) self_cancelled=(\d+) pre_drain_reclaimed=(\d+)"
 )
 ERROR_RE = re.compile(r"\[E\]\[")
 
@@ -54,7 +54,12 @@ async def test_scheduler_concurrent_cancel(
         await wait_or_fail(done, 15.0, "Test timed out", test_stats=stats)
 
     assert stats["errors"] == [], f"Errors detected: {stats['errors']}"
-    # 4 threads x 200 timeouts, every other one cancelled; all 400 cancel targets reclaimed
-    assert stats["results"] == (400, 0, 0, 0, 0, 400, 0, 0, 0), (
-        f"Unexpected results: {stats['results']}"
+    results = stats["results"]
+    assert results is not None, "No results line"
+    # 4 threads x 200 timeouts, every other one cancelled; all 400 cancel targets reclaimed; each of
+    # the 40 batches had one timeout that cancelled itself while running
+    assert results[:10] == (400, 0, 0, 0, 0, 400, 0, 0, 0, 40), (
+        f"Unexpected results: {results}"
     )
+    # Before the drain, an exact removed count leaves at most MAX_LOGICALLY_DELETED_ITEMS - 1 behind
+    assert results[10] >= 400 - 4, f"Removed count lost increments: {results}"

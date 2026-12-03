@@ -33,15 +33,19 @@ struct ReclaimSentinel {
 
 void SchedulerConcurrentCancelComponent::setup() { ESP_LOGCONFIG(TAG, "SchedulerConcurrentCancelComponent setup"); }
 
-// Producer threads schedule a batch of short kept timeouts and long cancel targets, wait until the
-// main loop has moved the batch into the heap, then cancel the targets from the background. The
-// cancellations race with the main loop running kept callbacks, its cleanup of removed items and
-// its to_add_ processing. The threads are not joined here: the main loop stays live until loop()
-// sees them finish.
+// Producer threads schedule a batch of short kept timeouts, long cancel targets and one timeout that
+// cancels itself while running, wait until that one has started, then cancel the targets from the
+// background. The cancellations race with the main loop running callbacks, recycling the
+// self-cancelled item, its cleanup of removed items and its to_add_ processing. The threads are not
+// joined here: the main loop stays live until loop() sees them finish.
 void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
   ESP_LOGI(TAG, "Starting concurrent cancel test");
   for (auto &e : this->executions_)
     e.store(0);
+  for (auto &e : this->self_started_)
+    e.store(0);
+  this->self_cancelled_.store(0);
+  this->pre_drain_reclaimed_ = 0;
   this->threads_done_.store(0);
   this->reclaimed_.store(0);
   this->cancel_failed_.store(0);
@@ -66,16 +70,24 @@ void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
             this->set_timeout(id, KEPT_MS, [this, id]() { this->executions_[id].fetch_add(1); });
           }
         }
-        // Two loop() passes mean a whole scheduler call ran in between, and each call moves to_add_
-        // into the heap first, so the cancels below find the batch there
-        const uint32_t seen = this->loop_count_.load();
+        const int self_index = t * BATCHES_PER_THREAD + start / BATCH;
+        const uint32_t self_id = SELF_CANCEL_BASE + self_index;
+        this->set_timeout(self_id, KEPT_MS, [this, self_id, self_index]() {
+          this->self_started_[self_index].store(1);
+          // The item stays in the heap until this callback returns, so this marks it removed and the
+          // main loop then recycles it and decrements the removed count
+          if (this->cancel_timeout(self_id))
+            this->self_cancelled_.fetch_add(1);
+        });
+        // The batch's timeouts were added together, so once the self-cancelling one runs the whole
+        // batch is in the heap; cancelling right away interleaves with its recycling on the main loop
         const auto limit = std::chrono::steady_clock::now() + HANDSHAKE_LIMIT;
-        while (this->loop_count_.load() - seen < 2) {
+        while (this->self_started_[self_index].load() == 0) {
           if (std::chrono::steady_clock::now() > limit) {
             this->handshake_timeouts_.fetch_add(1);
             break;
           }
-          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          std::this_thread::yield();
         }
         for (uint32_t id = base + start; id < base + start + BATCH; id += 2) {
           if (!this->cancel_timeout(id))
@@ -95,26 +107,33 @@ void SchedulerConcurrentCancelComponent::loop() {
       th.join();
     this->threads_.clear();
     ESP_LOGI(TAG, "All producer threads finished");
-    // Up to MAX_LOGICALLY_DELETED_ITEMS - 1 cancelled targets can be left in the heap, reclaimed only
-    // once they reach the top, which another due item (the app's freelist trim) can block. Cancelling
-    // DRAIN more items from the heap pushes the removed count over the threshold, so the next
-    // scheduler call runs a full cleanup whatever else is in the heap.
-    for (uint32_t id = TOTAL; id < TOTAL + DRAIN; id++)
-      this->set_timeout(id, CANCEL_TARGET_MS, [this]() { this->drain_ran_.fetch_add(1); });
     this->drain_loop_count_ = loop_count;
     this->state_ = 2;
     return;
   }
-  // Two loop() passes: a whole scheduler call has moved the drain items into the heap
+  // Two loop() passes: a whole scheduler call ran after the last cancel. With an exact removed count,
+  // it has done a full cleanup unless fewer than MAX_LOGICALLY_DELETED_ITEMS targets remain; a lost
+  // producer increment leaves more behind, which the drain below would otherwise hide.
   if (this->state_ == 2 && loop_count - this->drain_loop_count_ >= 2) {
+    this->pre_drain_reclaimed_ = this->reclaimed_.load();
+    // Cancelling DRAIN more items from the heap pushes the removed count over the threshold, so the
+    // remaining targets are reclaimed by a full cleanup even though the blocker holds the heap top
+    for (uint32_t id = TOTAL; id < TOTAL + DRAIN; id++)
+      this->set_timeout(id, CANCEL_TARGET_MS, [this]() { this->drain_ran_.fetch_add(1); });
+    this->drain_loop_count_ = loop_count;
+    this->state_ = 3;
+    return;
+  }
+  // Two loop() passes: a whole scheduler call has moved the drain items into the heap
+  if (this->state_ == 3 && loop_count - this->drain_loop_count_ >= 2) {
     for (uint32_t id = TOTAL; id < TOTAL + DRAIN; id++) {
       if (!this->cancel_timeout(id))
         this->cancel_failed_.fetch_add(1);
     }
     this->check_deadline_ = now + RECLAIM_WAIT_MS;
-    this->state_ = 3;
+    this->state_ = 4;
   }
-  if (this->state_ != 3)
+  if (this->state_ != 4)
     return;
   int kept_done = 0;
   for (int id = 1; id < TOTAL; id += 2)
@@ -143,9 +162,10 @@ void SchedulerConcurrentCancelComponent::report_results_() {
   }
   ESP_LOGI(TAG,
            "Results: kept_ok=%d kept_missing=%d duplicate=%d cancelled_ran=%d cancel_failed=%d reclaimed=%d "
-           "handshake_timeouts=%d drain_ran=%d blocker_ran=%d",
+           "handshake_timeouts=%d drain_ran=%d blocker_ran=%d self_cancelled=%d pre_drain_reclaimed=%d",
            kept_ok, kept_missing, duplicate, cancelled_ran, this->cancel_failed_.load(), this->reclaimed_.load(),
-           this->handshake_timeouts_.load(), this->drain_ran_.load(), this->blocker_ran_.load());
+           this->handshake_timeouts_.load(), this->drain_ran_.load(), this->blocker_ran_.load(),
+           this->self_cancelled_.load(), this->pre_drain_reclaimed_);
   ESP_LOGI(TAG, "Concurrent cancel test finished");
 }
 
