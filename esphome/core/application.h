@@ -114,12 +114,13 @@ class Application {
     constexpr size_t mac_address_suffix_len = 6;  // last 6 chars of the 12-char MAC string
     char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
     get_mac_address_into_buffer(mac_addr);
+    const char *suffix = mac_addr + mac_address_suffix_len;
+    memcpy(const_cast<char *>(APP_NAME.c_str()) + APP_NAME.size() - mac_address_suffix_len, suffix,
+           mac_address_suffix_len);
     // An empty friendly name has no suffix to patch
-    for (const StringRef *ref : {&APP_NAME, &APP_FRIENDLY_NAME}) {
-      if (!ref->empty()) {
-        memcpy(const_cast<char *>(ref->c_str()) + ref->size() - mac_address_suffix_len,
-               mac_addr + mac_address_suffix_len, mac_address_suffix_len);
-      }
+    if (!APP_FRIENDLY_NAME.empty()) {
+      memcpy(const_cast<char *>(APP_FRIENDLY_NAME.c_str()) + APP_FRIENDLY_NAME.size() - mac_address_suffix_len, suffix,
+             mac_address_suffix_len);
     }
 #endif
   }
