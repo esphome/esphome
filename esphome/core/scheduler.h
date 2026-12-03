@@ -245,7 +245,10 @@ class Scheduler {
       // This is correct because millis_major_ that creates these values is also 16 bits.
       next_execution_high_ = static_cast<uint16_t>(value >> 32);
     }
-    const LogString *get_type_str() const { return (type == TIMEOUT) ? LOG_STR("timeout") : LOG_STR("interval"); }
+    static const LogString *type_str(Type item_type) {
+      return (item_type == TIMEOUT) ? LOG_STR("timeout") : LOG_STR("interval");
+    }
+    const LogString *get_type_str() const { return type_str(this->type); }
     // The owning component, or nullptr for SELF_POINTER items (whose slot holds source_name instead).
     // All component access goes through this so SELF_POINTER items read as component-less.
     Component *get_component() const { return name_type_ == NameType::SELF_POINTER ? nullptr : component; }
@@ -375,8 +378,17 @@ class Scheduler {
   uint32_t __attribute__((noinline)) calculate_interval_offset_(uint32_t delay);
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  // Helper for debug logging in set_timer_common_ - extracted to reduce code size
-  void debug_log_timer_(const SchedulerItem *item, uint32_t delay, uint64_t now);
+  // What set_timer_common_ records under the lock and logs after releasing it (RP2's lock masks interrupts)
+  struct DebugTimerLog {
+    const LogString *source{nullptr};  // nullptr for a defer() queue item, which gets no set_ line
+    size_t pool_size{0};               // before taking the item; 0 means a new one was allocated
+  };
+  void debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type type, NameType name_type, uintptr_t key,
+                        uint32_t delay, uint32_t offset);
+  // Logs the recycles recorded under the lock; call only after releasing it
+  void debug_log_recycled_();
+#else
+  void debug_log_recycled_() {}
 #endif /* ESPHOME_DEBUG_SCHEDULER */
 
 #ifndef ESPHOME_THREAD_SINGLE
@@ -656,6 +668,10 @@ class Scheduler {
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
   size_t scheduler_item_pool_size_{0};
+  // Recycles not yet logged and the pool size after the last one. Only the main loop recycles, and it logs them
+  // after each locked region, so the pool grew by exactly the pending count.
+  size_t debug_recycled_pool_size_{0};
+  size_t debug_recycled_pending_{0};
   // Leak detection: tracks total live SchedulerItem allocations.
   // Invariant: debug_live_items_ == items_.size() + to_add_.size() + defer_queue_.size() + scheduler_item_pool_size_
   // Verified periodically in call() to catch leaks early.
