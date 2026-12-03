@@ -287,9 +287,7 @@ mipi_csi:
     local_file = tmp_path / "custom.json"
     if custom:
         # Structural codegen fixture, not a sensor calibration or firmware.
-        local_file.write_text(
-            json.dumps({"version": 1, sensor: {}}), encoding="utf-8"
-        )
+        local_file.write_text(json.dumps({"version": 1, sensor: {}}), encoding="utf-8")
         yaml_text += "  ipa_configuration_file: custom.json\n"
     yaml_path.write_text(yaml_text, encoding="utf-8")
     main = generate_main(yaml_path)
@@ -317,7 +315,16 @@ mipi_csi:
 
 @pytest.mark.parametrize(
     "sensor",
-    ["GC2145", "LT6911", "OV5640", "OV5645", "SC121AT", "STI2250", "TC358743", "SC2356"],
+    [
+        "GC2145",
+        "LT6911",
+        "OV5640",
+        "OV5645",
+        "SC121AT",
+        "STI2250",
+        "TC358743",
+        "SC2356",
+    ],
 )
 def test_unregistered_ipa_rejected(sensor: str) -> None:
     """Do not generate unsupported Kconfig symbols, even for an external driver."""
