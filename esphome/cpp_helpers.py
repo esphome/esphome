@@ -600,9 +600,11 @@ async def register_component(var, config):
     return var
 
 
-async def new_component(config: ConfigType, *args: SafeExpType) -> MockObj:
-    """Create the component declared by ``config[CONF_ID]`` and register it; extra args go to the constructor."""
-    var = new_Pvariable(config[CONF_ID], *args)
+async def new_component(
+    config: ConfigType, *args: SafeExpType, id_key: str = CONF_ID
+) -> MockObj:
+    """Create the component declared by ``config[id_key]`` and register it; extra args go to the constructor."""
+    var = new_Pvariable(config[id_key], *args)
     await register_component(var, config)
     return var
 

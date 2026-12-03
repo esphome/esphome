@@ -406,6 +406,26 @@ async def test_new_component_source_is_the_caller(
     source.assert_called_once_with(expected)
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "used_key"),
+    [({}, const.CONF_ID), ({"id_key": const.CONF_OUTPUT_ID}, const.CONF_OUTPUT_ID)],
+)
+@pytest.mark.asyncio
+async def test_new_component_id_key(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, str], used_key: str
+) -> None:
+    config = {const.CONF_ID: "light.state", const.CONF_OUTPUT_ID: "light.output"}
+    var = _component_var(config[used_key])
+    new_pvariable = Mock(return_value=var)
+    monkeypatch.setattr(ch, "new_Pvariable", new_pvariable)
+    register = AsyncMock(return_value=var)
+    monkeypatch.setattr(ch, "register_component", register)
+    result = await ch.new_component(config, 1, 2, **kwargs)
+    assert result is var
+    new_pvariable.assert_called_once_with(config[used_key], 1, 2)
+    register.assert_awaited_once_with(var, config)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("helper", [ch.add_pin, ch.add_variable])
 async def test_add_helpers_skip_none(
