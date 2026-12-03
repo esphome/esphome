@@ -71,6 +71,9 @@ extern Device *const APP_DEVICE_LIST[];
 #ifdef USE_AREAS
 extern Area *const APP_AREA_LIST[];
 #endif
+#ifdef USE_SERIAL_PROXY
+extern serial_proxy::SerialProxy *const APP_SERIAL_PROXY_LIST[];
+#endif
 // NOLINTBEGIN(bugprone-macro-parentheses)
 #define ENTITY_TYPE_(type, singular, plural, count, upper) extern type *const APP_##upper##_LIST[];
 #define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
@@ -103,7 +106,6 @@ class Application {
   /// Pre-setup with MAC suffix: overwrites placeholder in mutable static buffers with actual MAC.
   void pre_setup(char *name, size_t name_len, char *friendly_name, size_t friendly_name_len) {
     arch_init();
-    this->name_add_mac_suffix_ = true;
     // MAC address suffix length (last 6 characters of 12-char MAC address string)
     constexpr size_t mac_address_suffix_len = 6;
     char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
@@ -123,7 +125,6 @@ class Application {
   /// Pre-setup without MAC suffix: StringRef points directly at const string literals in flash.
   void pre_setup(const char *name, size_t name_len, const char *friendly_name, size_t friendly_name_len) {
     arch_init();
-    this->name_add_mac_suffix_ = false;
     this->name_ = StringRef(name, name_len);
     this->friendly_name_ = StringRef(friendly_name, friendly_name_len);
   }
@@ -159,13 +160,6 @@ class Application {
 #undef ENTITY_TYPE_
 #undef ENTITY_CONTROLLER_TYPE_
   // NOLINTEND(bugprone-macro-parentheses)
-
-#ifdef USE_SERIAL_PROXY
-  void register_serial_proxy(serial_proxy::SerialProxy *proxy) {
-    proxy->set_instance_index(this->serial_proxies_.size());
-    this->serial_proxies_.push_back(proxy);
-  }
-#endif
 
   /// Reserve space for components to avoid memory fragmentation
 
@@ -206,7 +200,14 @@ class Application {
     return std::string(buffer);
   }
 
-  bool is_name_add_mac_suffix_enabled() const { return this->name_add_mac_suffix_; }
+  // Call as Application::is_name_add_mac_suffix_enabled(): through App, clang flags the folded branch as unreachable
+  static constexpr bool is_name_add_mac_suffix_enabled() {
+#ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
+    return true;
+#else
+    return false;
+#endif
+  }
 
   /// Size of buffer required for build time string (including null terminator)
   static constexpr size_t BUILD_TIME_STR_SIZE = 26;
@@ -413,7 +414,10 @@ class Application {
   // NOLINTEND(bugprone-macro-parentheses)
 
 #ifdef USE_SERIAL_PROXY
-  auto &get_serial_proxies() const { return this->serial_proxies_; }
+  /// Index i is the proxy whose instance index is i.
+  AppList<serial_proxy::SerialProxy, SERIAL_PROXY_COUNT> get_serial_proxies() const {
+    return AppList<serial_proxy::SerialProxy, SERIAL_PROXY_COUNT>(app_lists::APP_SERIAL_PROXY_LIST);
+  }
 #endif
 
   Scheduler scheduler;
@@ -593,16 +597,11 @@ class Application {
 
   // 1-byte members (grouped together to minimize padding)
   uint8_t app_state_{0};
-  bool name_add_mac_suffix_{false};
   bool in_loop_{false};
   volatile bool has_pending_enable_loop_requests_{false};
 
   // StaticVectors (largest members - contain actual array data inline)
   StaticVector<Component *, ESPHOME_COMPONENT_COUNT> components_{};
-
-#ifdef USE_SERIAL_PROXY
-  StaticVector<serial_proxy::SerialProxy *, SERIAL_PROXY_COUNT> serial_proxies_{};
-#endif
 };
 
 /// Global storage of Application pointer - only one Application can exist.
@@ -720,10 +719,7 @@ class UnavoidableBlockingScope {
 // unchanged if none ran), so the caller's WDT feed stays monotonic with the
 // per-item feeds inside scheduler.call() without an extra millis().
 inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now) {
-#ifdef USE_HOST
-  // Drain wake notifications first to clear socket for next wake.
-  wake_drain_notifications();
-#endif
+  wake_before_tick();
   return this->scheduler.call(now);
 }
 

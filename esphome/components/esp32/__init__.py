@@ -1162,9 +1162,9 @@ def get_excluded_builtin_components() -> list[str]:
 def _enable_arduino_library(name: str) -> None:
     """Enable an Arduino library that is disabled by default.
 
-    This is called automatically by CORE.add_library() when a component adds
-    an Arduino library via cg.add_library(). Components should not call this
-    directly - just use cg.add_library("LibName", None).
+    _enable_added_arduino_libraries() calls this for each library added with
+    cg.add_library(). Components should not call this directly - just use
+    cg.add_library("LibName", None).
 
     Args:
         name: The library name (e.g., "Wire", "SPI", "WiFi")
@@ -2782,11 +2782,24 @@ async def _write_arduino_libs_stub(stubs_dir: Path, idf_ver: cv.Version) -> None
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
+async def _enable_added_arduino_libraries() -> None:
+    """Enable the disabled-by-default Arduino libraries that cg.add_library() added.
+
+    Queued first among the esp32 FINAL jobs, so it runs after every to_code and
+    before the jobs that read the enabled set (sdkconfig, excluded IDF
+    components, certificate bundle).
+    """
+    for name in CORE.platformio_libraries:
+        if name in ARDUINO_DISABLED_LIBRARIES:
+            _enable_arduino_library(name)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
 async def _write_arduino_libraries_sdkconfig() -> None:
     """Write Arduino selective compilation sdkconfig after all components have added libraries.
 
-    This must run at FINAL priority so that all components have had a chance to call
-    cg.add_library() which auto-enables Arduino libraries via _enable_arduino_library().
+    This must run at FINAL priority, after _enable_added_arduino_libraries() has
+    enabled the libraries components added with cg.add_library().
     """
     if KEY_ESP32 not in CORE.data:
         return
@@ -3370,6 +3383,9 @@ async def _finalize_arduino_aware_flags():
 async def to_code(config):
     framework_ver = CORE.framework_version
     conf = config[CONF_FRAMEWORK]
+    if conf[CONF_TYPE] == FRAMEWORK_ARDUINO:
+        # Queued before the other esp32 FINAL jobs, which read the enabled set
+        CORE.add_job(_enable_added_arduino_libraries)
 
     # Check if using ESP-IDF toolchain
     use_platformio = not CORE.using_toolchain_esp_idf
