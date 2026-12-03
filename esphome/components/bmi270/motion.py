@@ -291,9 +291,9 @@ async def to_code(config: ConfigType) -> None:
 
     if legacy:
         cg.add_define("USE_BMI270_LEGACY_CONFIG")
-
         INTERRUPTS |= INTERRUPTS_LEGACY
     else:
+        cg.add_define("USE_BMI270_NON_LEGACY_CONFIG")
         INTERRUPTS |= INTERRUPTS_NON_LEGACY
 
     # The C++ members already hold the schema defaults
@@ -303,6 +303,7 @@ async def to_code(config: ConfigType) -> None:
         (CONF_ACCELEROMETER_ODR, DEFAULT_ACCELEROMETER_ODR, var.set_accel_odr, "any"),
         (CONF_GYROSCOPE_RANGE, DEFAULT_GYROSCOPE_RANGE, var.set_gyro_range, "any"),
         (CONF_GYROSCOPE_ODR, DEFAULT_GYROSCOPE_ODR, var.set_gyro_odr, "any"),
+        (CONF_USE_LEGACY_CONFIG, DEFAULT_USE_LEGACY_CONFIG, var.set_use_legacy_config, "any"),
         (CONF_POWER_SAVE_ENABLED, DEFAULT_POWER_SAVE_ENABLED, var.set_power_save_enabled, "any"),
         (CONF_FIFO_SELF_WAKEUP, DEFAULT_FIFO_SELF_WAKEUP, var.set_fifo_self_wakeup, "any"),
         (CONF_ANY_MOTION_DURATION, DEFAULT_ANY_MOTION_DURATION, var.set_any_motion_duration, "any"),

@@ -12,6 +12,10 @@ namespace esphome::bmi270 {
 using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device definitions
 #endif
 
+#if !defined(USE_BMI270_LEGACY_CONFIG) && !defined(USE_BMI270_NON_LEGACY_CONFIG)
+# error "BMI270 requires USE_BMI270_LEGACY_CONFIG or USE_BMI270_NON_LEGACY_CONFIG, or both"
+#endif
+
 ESPHOME_LOG_TAG(TAG, "bmi270");
 
 PROGMEM_STRING_TABLE(AccelRangeStrings, "±2g", "±4g", "±8g", "±16g");
@@ -31,7 +35,24 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  constexpr size_t cfg_len = sizeof(BMI270_CONFIG_FILE);
+  uint8_t *BMI270_CONFIG_FILE = nullptr;
+  size_t cfg_len = 0;
+  if (this->use_legacy_config_) {
+#ifdef USE_BMI270_LEGACY_CONFIG
+    BMI270_CONFIG_FILE = BMI270_LEGACY_CONFIG_FILE;
+    cfg_len = sizeof(BMI270_LEGACY_CONFIG_FILE);
+#endif
+  } else {
+#ifdef USE_BMI270_LEGACY_CONFIG
+    BMI270_CONFIG_FILE = BMI270_NON_LEGACY_CONFIG_FILE;
+    cfg_len = sizeof(BMI270_NON_LEGACY_CONFIG_FILE);
+#endif
+  }
+  if (!BMI270_CONFIG_FILE) {
+    ESP_LOGE(TAG, "No BMI270 config file selected");
+    return false;
+  }
+
   // The register byte goes first, so each burst is copied once and sent with write()
   uint8_t buf[1 + MAX_I2C_BUFFER_SIZE];
   buf[0] = BMI270_REG_INIT_DATA;
@@ -121,6 +142,23 @@ void BMI270Component::setup() {
   // The accelerometer needs to be enabled before this,
   // if not, the advanced features won't enable properly.
   if (!this->any_motion_callback_.empty()) {
+    uint8_t BMI270_PAGE_ANYMO;
+    uint8_t BMI270_REG_ANYMO_1;
+    uint8_t BMI270_REG_ANYMO_2;
+    if (this->use_legacy_config_) {
+#ifdef USE_BMI270_LEGACY_CONFIG
+      BMI270_PAGE_ANYMO = BMI270_LEGACY_PAGE_ANYMO;
+      BMI270_REG_ANYMO_1 = BMI270_LEGACY_REG_ANYMO_1;
+      BMI270_REG_ANYMO_2 = BMI270_LEGACY_REG_ANYMO_2;
+#endif
+    } else {
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+      BMI270_PAGE_ANYMO = BMI270_NON_LEGACY_PAGE_ANYMO;
+      BMI270_REG_ANYMO_1 = BMI270_NON_LEGACY_REG_ANYMO_1;
+      BMI270_REG_ANYMO_2 = BMI270_NON_LEGACY_REG_ANYMO_2;
+#endif
+    }
+
     if (!this->setup_check(set_features_page(BMI270_PAGE_ANYMO)))
       return;
 
@@ -136,6 +174,23 @@ void BMI270Component::setup() {
   }
 
   if (!this->no_motion_callback_.empty()) {
+    uint8_t BMI270_PAGE_NOMO;
+    uint8_t BMI270_REG_NOMO_1;
+    uint8_t BMI270_REG_NOMO_2;
+    if (this->use_legacy_config_) {
+#ifdef USE_BMI270_LEGACY_CONFIG
+      BMI270_PAGE_NOMO = BMI270_LEGACY_PAGE_NOMO;
+      BMI270_REG_NOMO_1 = BMI270_LEGACY_REG_NOMO_1;
+      BMI270_REG_NOMO_2 = BMI270_LEGACY_REG_NOMO_2;
+#endif
+    } else {
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+      BMI270_PAGE_NOMO = BMI270_NON_LEGACY_PAGE_NOMO;
+      BMI270_REG_NOMO_1 = BMI270_NON_LEGACY_REG_NOMO_1;
+      BMI270_REG_NOMO_2 = BMI270_NON_LEGACY_REG_NOMO_2;
+#endif
+    }
+
     if (!this->setup_check(set_features_page(BMI270_PAGE_NOMO)))
       return;
 
@@ -149,6 +204,23 @@ void BMI270Component::setup() {
       return;
   }
   if (!this->significant_motion_callback_.empty()) {
+    uint8_t BMI270_PAGE_SIGMO;
+    uint8_t BMI270_REG_SIGMO_1;
+    uint8_t BMI270_REG_SIGMO_2;
+    if (this->use_legacy_config_) {
+#ifdef USE_BMI270_LEGACY_CONFIG
+      BMI270_PAGE_SIGMO = BMI270_LEGACY_PAGE_SIGMO;
+      BMI270_REG_SIGMO_1 = BMI270_LEGACY_REG_SIGMO_1;
+      BMI270_REG_SIGMO_2 = BMI270_LEGACY_REG_SIGMO_2;
+#endif
+    } else {
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+      BMI270_PAGE_SIGMO = BMI270_NON_LEGACY_PAGE_SIGMO;
+      BMI270_REG_SIGMO_1 = BMI270_NON_LEGACY_REG_SIGMO_1;
+      BMI270_REG_SIGMO_2 = BMI270_NON_LEGACY_REG_SIGMO_2;
+#endif
+    }
+
     if (!this->setup_check(set_features_page(BMI270_PAGE_SIGMO)))
       return;
 
@@ -461,7 +533,8 @@ void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_
         case BMI270_INTERRUPT_ORIENTATION:
           bit = 8;
           break;
-#else
+#endif
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
         case BMI270_INTERRUPT_STEP_ACTIVITY:
           bit = 2;
           break;
@@ -584,7 +657,8 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   // if (!this->orientation_callback_.empty()) {
   //   this->orientation_callback_.call(bool(int_status_0 & (1 << 7)));
   // }
-#else
+#endif
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
   // if (!this->activity_callback_.empty()) {
   //   this->activity_callback_.call(bool(int_status_0 & (1 << 2)));
   // }

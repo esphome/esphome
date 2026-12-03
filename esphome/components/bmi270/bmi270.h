@@ -22,7 +22,8 @@ static constexpr uint8_t BMI270_REG_SC_OUT_0 = 0x1E;
 static constexpr uint8_t BMI270_REG_SC_OUT_1 = 0x1F;
 #ifdef USE_BMI270_LEGACY_CONFIG
 static constexpr uint8_t BMI270_REG_ORIENT_ACT = 0x20;
-#else
+#endif
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
 static constexpr uint8_t BMI270_REG_WR_GEST_ACT = 0x20;
 #endif
 static constexpr uint8_t BMI270_REG_INTERNAL_STATUS = 0x21;
@@ -65,16 +66,16 @@ static constexpr uint8_t BMI270_REG_FEATURES = 0x30;
 
 #ifdef USE_BMI270_LEGACY_CONFIG
 // Page 1
-static constexpr uint8_t BMI270_PAGE_ANYMO = 0x01;
-static constexpr uint8_t BMI270_REG_ANYMO_1 = 0x36;
-static constexpr uint8_t BMI270_REG_ANYMO_2 = 0x38;
-static constexpr uint8_t BMI270_PAGE_NOMO = 0x01;
-static constexpr uint8_t BMI270_REG_NOMO_1 = 0x3A;
-static constexpr uint8_t BMI270_REG_NOMO_2 = 0x3C;
+static constexpr uint8_t BMI270_LEGACY_PAGE_ANYMO = 0x01;
+static constexpr uint8_t BMI270_LEGACY_REG_ANYMO_1 = 0x36;
+static constexpr uint8_t BMI270_LEGACY_REG_ANYMO_2 = 0x38;
+static constexpr uint8_t BMI270_LEGACY_PAGE_NOMO = 0x01;
+static constexpr uint8_t BMI270_LEGACY_REG_NOMO_1 = 0x3A;
+static constexpr uint8_t BMI270_LEGACY_REG_NOMO_2 = 0x3C;
 // Page 3
-static constexpr uint8_t BMI270_PAGE_SIGMO = 0x03;
-static constexpr uint8_t BMI270_REG_SIGMO_1 = 0x34;
-static constexpr uint8_t BMI270_REG_SIGMO_2 = 0x3E;
+static constexpr uint8_t BMI270_LEGACY_PAGE_SIGMO = 0x03;
+static constexpr uint8_t BMI270_LEGACY_REG_SIGMO_1 = 0x34;
+static constexpr uint8_t BMI270_LEGACY_REG_SIGMO_2 = 0x3E;
 // Page 5
 static constexpr uint8_t BMI270_PAGE_TAP_1_4 = 0x05;
 static constexpr uint8_t BMI270_REG_TAP_1 = 0x30;
@@ -85,18 +86,19 @@ static constexpr uint8_t BMI270_REG_TAP_4 = 0x3E;
 static constexpr uint8_t BMI270_PAGE_TAP_5_6 = 0x06;
 static constexpr uint8_t BMI270_REG_TAP_5 = 0x30;
 static constexpr uint8_t BMI270_REG_TAP_6 = 0x34;
-#else
+#endif
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
 // Page 1
-static constexpr uint8_t BMI270_PAGE_ANYMO = 0x01;
-static constexpr uint8_t BMI270_REG_ANYMO_1 = 0x3C;
-static constexpr uint8_t BMI270_REG_ANYMO_2 = 0x3E;
+static constexpr uint8_t BMI270_NON_LEGACY_PAGE_ANYMO = 0x01;
+static constexpr uint8_t BMI270_NON_LEGACY_REG_ANYMO_1 = 0x3C;
+static constexpr uint8_t BMI270_NON_LEGACY_REG_ANYMO_2 = 0x3E;
 // Page 2
-static constexpr uint8_t BMI270_PAGE_NOMO = 0x02;
-static constexpr uint8_t BMI270_REG_NOMO_1 = 0x30;
-static constexpr uint8_t BMI270_REG_NOMO_2 = 0x32;
-static constexpr uint8_t BMI270_PAGE_SIGMO = 0x02;
-static constexpr uint8_t BMI270_REG_SIGMO_1 = 0x34;
-static constexpr uint8_t BMI270_REG_SIGMO_2 = 0x3E;
+static constexpr uint8_t BMI270_NON_LEGACY_PAGE_NOMO = 0x02;
+static constexpr uint8_t BMI270_NON_LEGACY_REG_NOMO_1 = 0x30;
+static constexpr uint8_t BMI270_NON_LEGACY_REG_NOMO_2 = 0x32;
+static constexpr uint8_t BMI270_NON_LEGACY_PAGE_SIGMO = 0x02;
+static constexpr uint8_t BMI270_NON_LEGACY_REG_SIGMO_1 = 0x34;
+static constexpr uint8_t BMI270_NON_LEGACY_REG_SIGMO_2 = 0x3E;
 #endif
 
 // Register values and bitfields
@@ -221,7 +223,8 @@ enum BMI270Interrupts : uint8_t {
   BMI270_INTERRUPT_TAP,
   BMI270_INTERRUPT_FLAT,
   BMI270_INTERRUPT_ORIENTATION,
-#else
+#endif
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
   BMI270_INTERRUPT_STEP_ACTIVITY,
   BMI270_INTERRUPT_WRIST_WEAR,
   BMI270_INTERRUPT_WRIST_GESTURE,
@@ -246,6 +249,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_accel_odr(BMI270AccelODR o) { this->accel_odr_ = o; }
   void set_gyro_range(BMI270GyroRange r) { this->gyro_range_ = r; }
   void set_gyro_odr(BMI270GyroODR o) { this->gyro_odr_ = o; }
+  void set_use_legacy_config(bool l) { this->use_legacy_config_ = l; };
   void set_power_save_enabled(bool p) { this->power_save_enabled_ = p; };
   void set_fifo_self_wakeup(bool w) { this->fifo_self_wakeup_ = w; };
   void set_any_motion_duration(uint32_t d);
@@ -303,6 +307,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   BMI270AccelODR accel_odr_{BMI270_ACCEL_ODR_100};
   BMI270GyroRange gyro_range_{BMI270_GYRO_RANGE_2000};
   BMI270GyroODR gyro_odr_{BMI270_GYRO_ODR_200};
+  bool use_legacy_config_{false};
   bool power_save_enabled_{false};
   bool fifo_self_wakeup_{true};
   uint16_t any_motion_duration_{5};
