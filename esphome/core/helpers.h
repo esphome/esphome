@@ -2466,19 +2466,23 @@ class Mutex {
   // FreeRTOS platforms: inline to avoid out-of-line call overhead.
 #if configSUPPORT_STATIC_ALLOCATION == 1
   // Control block lives in the object, not on the heap, so an owner must not be placed in PSRAM
-  Mutex() { handle_ = xSemaphoreCreateMutexStatic(&this->storage_); }
+  Mutex() { xSemaphoreCreateMutexStatic(&this->storage_); }
 #else
-  Mutex() { handle_ = xSemaphoreCreateMutex(); }
+  Mutex() { this->handle_ = xSemaphoreCreateMutex(); }
 #endif
   ~Mutex() = default;
-  void lock() { xSemaphoreTake(this->handle_, portMAX_DELAY); }
-  bool try_lock() { return xSemaphoreTake(this->handle_, 0) == pdTRUE; }
-  void unlock() { xSemaphoreGive(this->handle_); }
+  void lock() { xSemaphoreTake(this->get_handle_(), portMAX_DELAY); }
+  bool try_lock() { return xSemaphoreTake(this->get_handle_(), 0) == pdTRUE; }
+  void unlock() { xSemaphoreGive(this->get_handle_()); }
 
  private:
-  SemaphoreHandle_t handle_;
 #if configSUPPORT_STATIC_ALLOCATION == 1
+  // xSemaphoreCreateMutexStatic() returns the static buffer itself as the handle (as FreeRTOSQueue relies on)
+  SemaphoreHandle_t get_handle_() { return reinterpret_cast<SemaphoreHandle_t>(&this->storage_); }
   StaticSemaphore_t storage_;
+#else
+  SemaphoreHandle_t get_handle_() { return this->handle_; }
+  SemaphoreHandle_t handle_;
 #endif
 #else
   Mutex();
