@@ -106,13 +106,14 @@ static bool rtl8710b_tx_empty(int8_t port) {
 }
 #endif
 
-void LibreTinyUARTComponent::open_hardware_port_([[maybe_unused]] pin_size_t tx_pin,
+bool LibreTinyUARTComponent::open_hardware_port_([[maybe_unused]] pin_size_t tx_pin,
                                                  [[maybe_unused]] pin_size_t rx_pin) {
   SerialClass *hardware = hardware_serial(this->hardware_idx_);
   if (hardware == nullptr)
-    return;
+    return false;
   // LN882x: the port needs its SDK handle, at boot and after an end()
-  libretiny::ensure_serial_handle(this->hardware_idx_);
+  if (!libretiny::ensure_serial_handle(this->hardware_idx_))
+    return false;
   this->port_baud_rate_ = this->baud_rate_;
 #ifdef USE_UART_LIBRETINY_PIN_ROUTING
   // Routes a port with pin choices to the configured pins (LibreTiny 1.12+, checked in codegen). setPins()
@@ -121,6 +122,9 @@ void LibreTinyUARTComponent::open_hardware_port_([[maybe_unused]] pin_size_t tx_
 #else
   hardware->begin(this->baud_rate_, this->get_config());
 #endif
+  // begin() returns nothing: pins it rejects leave the port without its buffer, which operator bool
+  // reports (LibreTiny cores/common/arduino/libraries/api/Serial/Serial.h)
+  return static_cast<bool>(*hardware);
 }
 
 void LibreTinyUARTComponent::setup() {
@@ -151,7 +155,8 @@ void LibreTinyUARTComponent::setup() {
   SerialClass *hardware = should_fallback_to_software_serial() ? nullptr : hardware_serial(this->hardware_idx_);
   if (hardware != nullptr) {
     this->serial_ = hardware;
-    this->open_hardware_port_(tx_pin, rx_pin);
+    if (!this->open_hardware_port_(tx_pin, rx_pin))
+      this->mark_failed(LOG_STR("Hardware UART could not be opened"));
     return;
   }
   this->hardware_idx_ = -1;
@@ -289,7 +294,10 @@ void LibreTinyUARTComponent::dump_config() {
   this->check_logger_conflict();
 }
 
+// A closed port has no buffer, nothing goes to it
 void LibreTinyUARTComponent::write_array(const uint8_t *data, size_t len) {
+  if (this->port_closed_())
+    return;
   this->serial_->write(data, len);
 #ifdef USE_UART_DEBUGGER
   for (size_t i = 0; i < len; i++) {
@@ -299,14 +307,14 @@ void LibreTinyUARTComponent::write_array(const uint8_t *data, size_t len) {
 }
 
 bool LibreTinyUARTComponent::peek_byte(uint8_t *data) {
-  if (!this->check_read_timeout_())
+  if (this->port_closed_() || !this->check_read_timeout_())
     return false;
   *data = this->serial_->peek();
   return true;
 }
 
 bool LibreTinyUARTComponent::read_array(uint8_t *data, size_t len) {
-  if (!this->check_read_timeout_(len))
+  if (this->port_closed_() || !this->check_read_timeout_(len))
     return false;
   this->serial_->readBytes(data, len);
 #ifdef USE_UART_DEBUGGER
@@ -317,8 +325,10 @@ bool LibreTinyUARTComponent::read_array(uint8_t *data, size_t len) {
   return true;
 }
 
-size_t LibreTinyUARTComponent::available() { return this->serial_->available(); }
+size_t LibreTinyUARTComponent::available() { return this->port_closed_() ? 0 : this->serial_->available(); }
 UARTFlushResult LibreTinyUARTComponent::flush() {
+  if (this->port_closed_())
+    return UARTFlushResult::UART_FLUSH_RESULT_FAILED;
   ESP_LOGVV(TAG, "    Flushing");
   this->serial_->flush();
   return UARTFlushResult::UART_FLUSH_RESULT_ASSUMED_SUCCESS;
@@ -353,16 +363,18 @@ bool LibreTinyUARTComponent::set_tx_break(bool enable) {
   if (logger::global_logger->get_baud_rate() != 0 && this->serial_ == logger::global_logger->get_hw_serial())
     return false;
 #endif
-  if (enable == this->tx_break_)
-    return true;
-  this->tx_break_ = enable;
   if (enable) {
-    // the Arduino API has no break: the port is closed and the pin driven as a GPIO
-    hardware->end();
+    // the Arduino API has no break: the port is closed and the pin driven as a GPIO,
+    // also after a failed reopen, whose begin() may have taken the pin
+    if (!this->tx_break_)
+      hardware->end();
+    this->tx_break_ = true;
     this->tx_pin_->setup();
     this->tx_pin_->digital_write(false);
     return true;
   }
+  if (!this->tx_break_)
+    return true;
 #ifndef USE_BK72XX
   // BK72xx: giving the pin back pulls it down, so it stays low until the port drives it: one edge
   this->tx_pin_->digital_write(true);
@@ -371,7 +383,10 @@ bool LibreTinyUARTComponent::set_tx_break(bool enable) {
   // and LibreTiny would skip the setup of the next break for a pin on record as an output
   const pin_size_t tx_pin = this->tx_pin_->get_pin();
   pinModeRemove(tx_pin, PIN_GPIO);
-  this->open_hardware_port_(tx_pin, this->rx_pin_ == nullptr ? PIN_INVALID : this->rx_pin_->get_pin());
+  // the break stays on record until the port is open: a retry opens it again
+  if (!this->open_hardware_port_(tx_pin, this->rx_pin_ == nullptr ? PIN_INVALID : this->rx_pin_->get_pin()))
+    return false;
+  this->tx_break_ = false;
   return true;
 }
 #endif
