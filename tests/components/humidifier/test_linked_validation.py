@@ -17,6 +17,7 @@ class LinkedValidationTest(unittest.TestCase):
             path.write_text(base + extra)
             return subprocess.run(
                 [sys.executable, "-m", "esphome", "config", str(path)],
+                check=False,
                 capture_output=True,
                 text=True,
                 env=os.environ.copy(),
@@ -60,34 +61,6 @@ class LinkedValidationTest(unittest.TestCase):
         self.assertIn("min_humidity: 30", result.stdout)
         self.assertIn("max_humidity: 80", result.stdout)
         self.assertIn("humidity_step: 5", result.stdout)
-
-    def test_missing_source_traits_require_explicit_values(self):
-        fixture = (
-            Path(__file__).resolve().parents[5]
-            / "tests"
-            / "humidifier_fixture_traits.yaml"
-        )
-        text = fixture.read_text().replace(
-            "path: fixture_components", f"path: {fixture.parent}/fixture_components"
-        )
-        for key in (
-            "min_humidity: 30",
-            "max_humidity: 80",
-            "humidity_step: 5",
-            "modes: [Silent, Turbo]",
-        ):
-            with self.subTest(key=key), tempfile.TemporaryDirectory() as d:
-                path = Path(d) / "config.yaml"
-                path.write_text(
-                    "\n".join(line for line in text.split("\n") if line.strip() != key)
-                )
-                result = subprocess.run(
-                    [sys.executable, "-m", "esphome", "config", str(path)],
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("must be explicit", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

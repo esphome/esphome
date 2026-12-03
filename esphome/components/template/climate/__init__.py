@@ -4,6 +4,7 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components import climate, sensor
 from esphome.components.climate import climate_ns
+from esphome.components.const import CONF_TARGET_HUMIDITY
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ACTION,
@@ -46,7 +47,6 @@ from .. import template_ns
 _LOGGER = logging.getLogger(__name__)
 
 CONF_CURRENT_HUMIDITY = "current_humidity"
-CONF_TARGET_HUMIDITY = "target_humidity"
 CONF_SUPPORTS_ACTION = "supports_action"
 CONF_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE = "supports_two_point_target_temperature"
 CONF_SUPPORTS_TARGET_HUMIDITY = "supports_target_humidity"

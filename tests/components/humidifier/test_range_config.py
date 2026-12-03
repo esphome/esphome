@@ -47,6 +47,7 @@ humidifier:
             "config",
             str(config),
         ],
+        check=False,
         capture_output=True,
         text=True,
     )

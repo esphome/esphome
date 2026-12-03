@@ -299,6 +299,7 @@ WIZARD_ENTITY_PLATFORMS: dict[str, str] = {
     "datetime::TimeEntity": "time",
     "event::Event": "event",
     "fan::Fan": "fan",
+    "humidifier::Humidifier": "humidifier",
     "infrared::Infrared": "infrared",
     "light::LightState": "light",
     "lock::Lock": "lock",

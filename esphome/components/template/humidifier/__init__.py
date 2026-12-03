@@ -1,6 +1,8 @@
 import esphome.codegen as cg
 from esphome.components import binary_sensor, humidifier, number, select, sensor, switch
+from esphome.components.const import CONF_TARGET_HUMIDITY
 import esphome.config_validation as cv
+from esphome.const import CONF_ACTIVE, CONF_MODE, CONF_POWER
 import esphome.final_validate as fv
 
 from .. import template_ns
@@ -9,11 +11,7 @@ TemplateHumidifier = template_ns.class_(
     "TemplateHumidifier", cg.Component, humidifier.Humidifier
 )
 CONF_MODES = "modes"
-CONF_POWER = "power"
 CONF_CURRENT_HUMIDITY = "current_humidity"
-CONF_TARGET_HUMIDITY = "target_humidity"
-CONF_MODE = "mode"
-CONF_ACTIVE = "active"
 
 
 def validate_modes(value):
@@ -56,7 +54,7 @@ def final_validate(config):
         return config
     source = fv.get_declaring_config(config[CONF_TARGET_HUMIDITY])
     source_keys = ("min_value", "max_value", "step")
-    for key, source_key in zip(_RANGE_KEYS, source_keys):
+    for key, source_key in zip(_RANGE_KEYS, source_keys, strict=False):
         if source_key not in source:
             if key not in explicit:
                 raise cv.Invalid(
