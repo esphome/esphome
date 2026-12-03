@@ -266,6 +266,10 @@ value_range/rng*.yaml
 vl6180x/*.log
 vl6180x/ext/
 vl6180x/run-*.txt
+voice_fake_ha/*.log
+voice_fake_ha/cap-*.txt
+voice_fake_ha/drv-*.txt
+voice_fake_ha/www/
 web_auth/configs/*.json
 web_auth/configs/*.log
 web_auth/configs/*.txt
