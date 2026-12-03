@@ -295,6 +295,28 @@ def test_get_idf_env_pops_inherited_idf_target(setup_core: Path) -> None:
     assert "IDF_TARGET" not in env
 
 
+def test_get_idf_env_sets_kconfig_report_verbosity(setup_core: Path) -> None:
+    """The Kconfig report verbosity is set, so cmake does not note that it is unset."""
+    toolchain._cache().env.clear()
+    with patch.dict(os.environ, {"IDF_PATH": str(setup_core)}):
+        os.environ.pop("KCONFIG_REPORT_VERBOSITY", None)
+        env = toolchain._get_idf_env(version="5.5.4")
+    assert env["KCONFIG_REPORT_VERBOSITY"] == "default"
+
+
+def test_get_idf_env_keeps_inherited_kconfig_report_verbosity(
+    setup_core: Path,
+) -> None:
+    """A Kconfig report verbosity from the parent environment wins."""
+    toolchain._cache().env.clear()
+    with patch.dict(
+        os.environ,
+        {"IDF_PATH": str(setup_core), "KCONFIG_REPORT_VERBOSITY": "verbose"},
+    ):
+        env = toolchain._get_idf_env(version="5.5.4")
+    assert env["KCONFIG_REPORT_VERBOSITY"] == "verbose"
+
+
 def test_get_cmake_output_without_build_dir(setup_core: Path) -> None:
     """A build dir that was never created raises EsphomeError.
 
@@ -1895,5 +1917,52 @@ def test_run_compile_cleans_foreign_target_tree_first(setup_core: Path) -> None:
 )
 def test_filter_idf_lines_kconfig_hex_notice(line: str, filtered: bool) -> None:
     """IDF's Kconfig hex prefix deprecation notes are hidden, other notes are not."""
+    redirect = RedirectText(MagicMock(), filter_lines=toolchain.FILTER_IDF_LINES)
+    assert redirect._is_filtered(line) is filtered
+
+
+@pytest.mark.parametrize(
+    ("line", "filtered"),
+    [
+        (
+            (
+                "NOTE: /data/cache/idf/frameworks/6.1.1/components/lwip/Kconfig:522: "
+                "LWIP_IPV6_AUTOCONFIG has user-set value n from "
+                "/data/build/test/sdkconfig.test but is not visible (disabled dependency)"
+            ),
+            True,
+        ),
+        (
+            (
+                "NOTE: /data/cache/idf/frameworks/6.1.1/components/esp_stdio/Kconfig:35: "
+                "ESP_CONSOLE_SECONDARY has user-set value ESP_CONSOLE_SECONDARY_NONE from "
+                "/data/build/test/sdkconfig.test but is not visible"
+            ),
+            True,
+        ),
+        ("NOTE: Status: Finished with notifications", True),
+        (
+            (
+                "NOTE: /data/cache/idf/frameworks/6.1.1/components/bt/host/bluedroid/"
+                "Kconfig.in:75: Choice symbol BT_ENC_KEY_SIZE_CTRL_STD (member of "
+                "BT_ENC_KEY_SIZE_CTRL_ENABLED choice) is defined with a warning, which "
+                "has no effect for choice symbols."
+            ),
+            True,
+        ),
+        ("NOTE: Status: Finished successfully", False),
+        ("NOTE: Processing 4 dependencies:", False),
+        ("WARNING: Status: Finished with warnings", False),
+        (
+            (
+                "WARNING: /data/build/test/sdkconfig.test:12: 'maybe' is not a valid "
+                "value for the bool symbol LWIP_IPV6. Assignment ignored."
+            ),
+            False,
+        ),
+    ],
+)
+def test_filter_idf_lines_kconfig_report_notes(line: str, filtered: bool) -> None:
+    """Kconfig notes about ignored options are hidden, warnings are not."""
     redirect = RedirectText(MagicMock(), filter_lines=toolchain.FILTER_IDF_LINES)
     assert redirect._is_filtered(line) is filtered
