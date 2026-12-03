@@ -23,7 +23,7 @@ from esphome.const import (
     KEY_IDF_VERSION,
     KEY_VARIANT,
 )
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, EsphomeError, core_data_accessor
 from esphome.espidf import variant_to_idf_target
 from esphome.espidf.component_mirror import component_mirror_env, sync_component_mirror
 from esphome.espidf.framework import check_esp_idf_install, get_framework_env
@@ -48,10 +48,7 @@ class _CacheData:
     mirror_sync_failed: bool = False
 
 
-def _cache() -> _CacheData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _CacheData()
-    return CORE.data[DOMAIN]
+_cache = core_data_accessor(DOMAIN, _CacheData)
 
 
 def _get_core_framework_version():
@@ -147,6 +144,9 @@ def _get_idf_env(version: str | None = None) -> dict[str, str]:
         # `git describe` for the app version can't error out on an
         # uninitialized or corrupt git repo in a parent directory.
         add_git_ceiling_directory(env_cache[version], CORE.config_dir)
+
+        # IDF's cmake prints a status line on every configure when this is unset.
+        env_cache[version].setdefault("KCONFIG_REPORT_VERBOSITY", "default")
     return env_cache[version]
 
 
@@ -215,6 +215,13 @@ def _get_idf_tool(name: str) -> str:
     return executable
 
 
+# Multi-line cmake warnings dropped with their body unless ``-v`` is given.
+FILTER_IDF_BLOCKS: list[str] = [
+    # Hides every component validation warning; IDF 6.1.1 prints five about its own
+    # esp_wifi and wpa_supplicant (fixed on release/v6.1 by cf480bd48b4).
+    r"CMake Warning at .*/component_validation\.cmake:\d+ \(message\):",
+]
+
 # Lines dropped from cmake and ninja output unless ``-v`` is given; matched
 # with ``re.match`` against the line without ANSI codes or trailing space.
 FILTER_IDF_LINES: list[str] = [
@@ -232,6 +239,13 @@ FILTER_IDF_LINES: list[str] = [
     r"-- git rev-parse returned ",
     r"fatal: not a git repository",
     r"Stopping at filesystem boundary",
+    # IDF's own Kconfig defaults trip esp-idf-kconfig's hex prefix deprecation note.
+    r"NOTE: .*Deprecation notice: hex literal ",
+    # Options ESPHome sets whose dependency is off; Kconfig ignores the value.
+    r"NOTE: .* has user-set value .* but is not visible",
+    r"NOTE: Status: Finished with notifications",
+    # IDF 6.1.1's Bluedroid Kconfig puts a warning on choice members.
+    r"NOTE: .*Choice symbol .* is defined with a warning",
 ]
 
 # click's boolean spellings, which idf.py applies to IDF_CCACHE_ENABLE.
@@ -452,6 +466,7 @@ def run_reconfigure(
         cwd=build_dir,
         env={**_tool_env(), **(extra_env or {})},
         filter_lines=None if verbose else FILTER_IDF_LINES,
+        filter_blocks=None if verbose else FILTER_IDF_BLOCKS,
         log_path=log_path,
     )
     if rc != 0:
@@ -509,6 +524,7 @@ def _run_ninja(
         cwd=_build_dir(),
         env={**_tool_env(), **(extra_env or {})},
         filter_lines=None if verbose else FILTER_IDF_LINES,
+        filter_blocks=None if verbose else FILTER_IDF_BLOCKS,
         progress=progress and not verbose,
         log_path=log_path,
     )
@@ -799,6 +815,7 @@ def _patch_memory_segments():
 
 
 _LDGEN_FRAGMENTS_RE = re.compile(r'--fragments-list\s+"([^"]+)"')
+_LDGEN_FRAGMENTS_FILE_RE = re.compile(r'--fragments-list-file\s+(?:"([^"]+)"|(\S+))')
 _LDGEN_ARCHIVE_RE = re.compile(r"^\s*archive:\s*(\S+)", re.MULTILINE)
 
 
@@ -835,11 +852,19 @@ def _warn_if_app_archive_mapped() -> None:
     except OSError as e:
         _ldgen_check_skip(f"could not read {build_ninja}: {e}", strict)
         return
-    match = _LDGEN_FRAGMENTS_RE.search(ninja_text)
-    if match is None:
+    if match := _LDGEN_FRAGMENTS_RE.search(ninja_text):
+        fragments = match.group(1).split(";")
+    elif match := _LDGEN_FRAGMENTS_FILE_RE.search(ninja_text):
+        fragments_file = Path(match.group(1) or match.group(2))
+        try:
+            fragments = fragments_file.read_text(encoding="utf-8").split("\n")
+        except OSError as e:
+            _ldgen_check_skip(f"could not read {fragments_file}: {e}", strict)
+            return
+    else:
         _ldgen_check_skip(f"no --fragments-list in {build_ninja}", strict)
         return
-    for fragment in match.group(1).split(";"):
+    for fragment in filter(None, fragments):
         try:
             text = Path(fragment).read_text(encoding="utf-8", errors="replace")
         except OSError as e:
