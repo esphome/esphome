@@ -730,9 +730,9 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
     CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
-    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = config[
-        CONF_WATCHDOG_TIMEOUT
-    ].total_milliseconds
+    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
+        config
+    )
 
     return config
 
@@ -895,10 +895,29 @@ def task_wdt_timeout_ms() -> int:
     return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
 
 
-def recorded_task_wdt_timeout_ms() -> int:
-    """Return the task watchdog timeout recorded when the esp32 config was validated; 0 when disabled.
+def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
+    """Return the task watchdog timeout the firmware gets, in ms; 0 when disabled.
 
-    Usable in final validation and code generation.
+    A CONFIG_ESP_TASK_WDT_TIMEOUT_S in sdkconfig_options wins over watchdog_timeout, as to_code writes
+    the user's options last.
+    """
+    wdt_ms = config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    raw = config[CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS].get(
+        "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
+    )
+    if wdt_ms and raw is not None:
+        try:
+            return int(str(raw).strip().strip('"')) * 1000
+        except ValueError:
+            pass
+    return wdt_ms
+
+
+def effective_task_wdt_timeout_ms() -> int:
+    """Return the task watchdog timeout the firmware is built with, sdkconfig override included; 0 when disabled.
+
+    Unlike task_wdt_timeout_ms(), which returns the watchdog_timeout option and needs the full
+    config, this is recorded while the esp32 config is validated, so code generation can use it too.
     """
     return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
 

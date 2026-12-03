@@ -253,13 +253,13 @@ def loop_wdt_limits_ms() -> tuple[int, int]:
         # 0x68D7A3 ms without system_timer_reinit().
         return 100, 0x68D7A3
     if CORE.is_esp32:
-        from esphome.components.esp32 import recorded_task_wdt_timeout_ms
+        from esphome.components.esp32 import effective_task_wdt_timeout_ms
 
-        if (wdt_ms := recorded_task_wdt_timeout_ms()) == 0:
+        if (wdt_ms := effective_task_wdt_timeout_ms()) == 0:
             # watchdog_timeout: 0s, nothing to feed and nothing caps the sleep
             return NO_LIMIT_MS, NO_LIMIT_MS
-        # 1/5 of the task WDT (validated to 5-60 s); esp_task_wdt_reset() takes a spinlock and walks the
-        # task list, so a longer interval saves loop time
+        # 1/5 of the task WDT the firmware gets, sdkconfig override included; esp_task_wdt_reset() takes a
+        # spinlock and walks the task list, so a longer interval saves loop time
         feed_ms = wdt_ms // 5
     elif CORE.is_bk72xx:
         # LibreTiny sets the HW WDT to 10 s and the BDK busy-waits 200 us per reload, see WCMD_RELOAD_PERIOD:

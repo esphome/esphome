@@ -393,6 +393,38 @@ def test_esp32_watchdog_timeout_valid(
     CONFIG_SCHEMA({"variant": VARIANT_ESP32, "watchdog_timeout": watchdog_timeout})
 
 
+@pytest.mark.parametrize(
+    ("watchdog_timeout", "sdkconfig_options", "expected_ms"),
+    [
+        ("5s", {}, 5000),
+        ("12s", {}, 12000),
+        ("0s", {}, 0),
+        # The user's sdkconfig option is written last, so the firmware gets that timeout
+        ("5s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "30"}, 30000),
+        # watchdog_timeout: 0s turns the task watchdog off, a timeout option does not turn it on
+        ("0s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "30"}, 0),
+    ],
+)
+def test_effective_task_wdt_timeout_ms(
+    set_core_config: SetCoreConfigCallable,
+    watchdog_timeout: str,
+    sdkconfig_options: dict[str, str],
+    expected_ms: int,
+) -> None:
+    """The recorded timeout is the one the firmware is built with."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, effective_task_wdt_timeout_ms
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "watchdog_timeout": watchdog_timeout,
+            "framework": {"type": "esp-idf", "sdkconfig_options": sdkconfig_options},
+        }
+    )
+    assert effective_task_wdt_timeout_ms() == expected_ms
+
+
 @pytest.mark.parametrize("watchdog_timeout", ["1s", "4s", "61s"])
 def test_esp32_watchdog_timeout_invalid(
     set_core_config: SetCoreConfigCallable, watchdog_timeout: str

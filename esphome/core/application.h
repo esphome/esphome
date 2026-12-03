@@ -256,7 +256,7 @@ class Application {
   static constexpr uint32_t WDT_FEED_INTERVAL_MS = ESPHOME_WDT_FEED_INTERVAL_MS;
 #ifdef USE_ESP32_TASK_WDT
   static_assert(WDT_FEED_INTERVAL_MS <= CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000U / 5U,
-                "CONFIG_ESP_TASK_WDT_TIMEOUT_S is below esp32.watchdog_timeout; set esp32.watchdog_timeout instead");
+                "WDT_FEED_INTERVAL_MS must be at most a fifth of CONFIG_ESP_TASK_WDT_TIMEOUT_S");
 #endif
 
   /// Feed the task watchdog. Cold entry — callers without a millis()
