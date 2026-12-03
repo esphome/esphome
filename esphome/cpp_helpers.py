@@ -38,7 +38,13 @@ from esphome.cpp_generator import (
 )
 from esphome.cpp_types import App
 from esphome.helpers import cpp_string_escape
-from esphome.types import ConfigFragmentType, ConfigType, Expression, TemplateArgsType
+from esphome.types import (
+    ConfigFragmentType,
+    ConfigType,
+    Expression,
+    SafeExpType,
+    TemplateArgsType,
+)
 from esphome.util import Registry, RegistryEntry
 
 if TYPE_CHECKING:
@@ -594,18 +600,24 @@ async def register_component(var, config):
     return var
 
 
+async def new_component(config: ConfigType, *args: SafeExpType) -> MockObj:
+    """Create the component declared by ``config[CONF_ID]`` and register it; extra args go to the constructor."""
+    var = new_Pvariable(config[CONF_ID], *args)
+    await register_component(var, config)
+    return var
+
+
 async def new_bus_component(
     register_device: Callable[[MockObj, ConfigType], Awaitable[None]],
     config: ConfigType,
-    *args: Any,
+    *args: SafeExpType,
 ) -> MockObj:
     """Create a component, register it and attach it to its bus.
 
     Extra args go to the constructor. Bus wrappers must be plain functions
     returning this coroutine, so the component source stays their caller.
     """
-    var = new_Pvariable(config[CONF_ID], *args)
-    await register_component(var, config)
+    var = await new_component(config, *args)
     await register_device(var, config)
     return var
 
