@@ -304,8 +304,10 @@ void SerialProxy::send_configure_result_(api::APIConnection *api_connection, Ser
 void SerialProxy::on_usb_settings_applied_(bool ok) {
   const SerialProxyResult result =
       ok ? SerialProxyResult::SERIAL_PROXY_RESULT_OK : SerialProxyResult::SERIAL_PROXY_RESULT_ERROR;
-  for (; this->configure_acks_pending_ > 0; this->configure_acks_pending_--)
+  while (this->configure_acks_pending_ > 0) {
+    this->configure_acks_pending_--;
     this->send_configure_result_(this->api_connection_, result);
+  }
 }
 #endif
 
