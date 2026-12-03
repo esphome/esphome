@@ -233,6 +233,12 @@ FILTER_IDF_LINES: list[str] = [
     r"NOTE: .*Deprecation notice: hex literal ",
 ]
 
+# Multi-line cmake warnings dropped with their body unless ``-v`` is given.
+FILTER_IDF_BLOCKS: list[str] = [
+    # IDF 6.1 flags its own esp_wifi and wpa_supplicant sharing private headers.
+    r"CMake Warning at .*/component_validation\.cmake:\d+ \(message\):",
+]
+
 # click's boolean spellings, which idf.py applies to IDF_CCACHE_ENABLE.
 _CLICK_TRUE = frozenset({"1", "true", "t", "yes", "y", "on"})
 _CMAKECACHE_LINE = re.compile(r"^([^#/:=]+):([^:=]+)=(.*)$")
@@ -451,6 +457,7 @@ def run_reconfigure(
         cwd=build_dir,
         env={**_tool_env(), **(extra_env or {})},
         filter_lines=None if verbose else FILTER_IDF_LINES,
+        filter_blocks=None if verbose else FILTER_IDF_BLOCKS,
         log_path=log_path,
     )
     if rc != 0:
@@ -508,6 +515,7 @@ def _run_ninja(
         cwd=_build_dir(),
         env={**_tool_env(), **(extra_env or {})},
         filter_lines=None if verbose else FILTER_IDF_LINES,
+        filter_blocks=None if verbose else FILTER_IDF_BLOCKS,
         progress=progress and not verbose,
         log_path=log_path,
     )
