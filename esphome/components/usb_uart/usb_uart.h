@@ -172,6 +172,14 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   /// they arrive, eliminating one full main-loop-wakeup cycle of latency.
   void set_rx_callback(std::function<void()> cb) { this->rx_callback_ = std::move(cb); }
 
+  /// Register a callback for the end of each run that sends this channel's line settings:
+  /// a load_settings() call, or the setup of a newly connected device. The argument is false
+  /// when the settings did not reach the device. A load_settings() call made while a run is
+  /// already busy is reported once, by the run that follows it. Called from the main loop.
+  template<typename F> void add_on_settings_applied_callback(F &&callback) {
+    this->settings_applied_callback_.add(std::forward<F>(callback));
+  }
+
   /// USB interface number a host driver binds to for this channel: the communication
   /// interface of a CDC ACM function, otherwise the data interface.
   uint8_t get_interface_number() const {
@@ -216,6 +224,7 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   // before push() can fail, preventing a pool slot leak.
   EventPool<UsbOutputChunk, USB_OUTPUT_CHUNK_COUNT - 1> output_pool_;
   std::function<void()> rx_callback_{};
+  LazyCallbackManager<void(bool)> settings_applied_callback_;
   CdcEps cdc_dev_{};
   StringRef debug_prefix_{};
   // 4-byte fields

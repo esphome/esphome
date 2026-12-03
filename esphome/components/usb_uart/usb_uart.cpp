@@ -715,6 +715,9 @@ bool USBUartComponent::run_config_machine_() {
     channel->output_started_.store(false);
     this->start_input(channel);
   }
+  // A pending reload sends the line settings again, so it reports instead
+  if (channel != nullptr && this->cfg_mode_ != ConfigMode::CONFIG_MODE_MODEM && !channel->reload_pending_)
+    channel->settings_applied_callback_.call(channel->initialised_.load() && this->cfg_ok_);
 
   // Advance to the next channel (or finish).
   this->cfg_step_ = 0;

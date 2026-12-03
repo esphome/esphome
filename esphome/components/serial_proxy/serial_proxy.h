@@ -147,8 +147,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// @param parity Parity setting (0=none, 1=even, 2=odd)
   /// @param stop_bits Number of stop bits (1 or 2)
   /// @param data_size Number of data bits (5-8)
-  SerialProxyResult configure(api::APIConnection *api_connection, uint32_t baudrate, bool flow_control, uint8_t parity,
-                              uint8_t stop_bits, uint8_t data_size);
+  void configure(api::APIConnection *api_connection, uint32_t baudrate, bool flow_control, uint8_t parity,
+                 uint8_t stop_bits, uint8_t data_size);
 
   /// Get the currently subscribed API connection (nullptr if none)
   api::APIConnection *get_api_connection() { return this->api_connection_; }
@@ -268,6 +268,12 @@ class SerialProxy final : public uart::UARTDevice, public Component {
     return false;
   }
 
+  /// Send the answer to a configure request
+  void send_configure_result_(api::APIConnection *api_connection, SerialProxyResult result);
+
+  /// Forget the subscriber and everything that belongs to its session
+  void end_session_();
+
   /// Time the wire needs for the given number of bytes at the current framing
   uint32_t wire_time_ms_(size_t bytes) const;
 
@@ -300,6 +306,10 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// The USB device behind this port was attached or removed; report the port's new
   /// identity to every subscribed API client
   void on_usb_connection_changed_(bool connected);
+
+  /// The USB UART finished sending line settings to the device; answer the configure
+  /// requests waiting for it
+  void on_usb_settings_applied_(bool ok);
 #endif
 
   /// Instance index for identifying this proxy in API messages
@@ -340,6 +350,11 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
   /// Set while writes are being trimmed, so a client streaming into a slow port warns once
   bool trim_warned_{false};
+
+#ifdef USE_SERIAL_PROXY_USB_IDENTITY
+  /// Configure requests from the subscriber still waiting for the USB UART to send the settings
+  uint8_t configure_acks_pending_{0};
+#endif
 
 #ifdef USE_SERIAL_PROXY_TAP
   SerialProxyTap *tap_{nullptr};
