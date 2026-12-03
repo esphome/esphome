@@ -1142,6 +1142,7 @@ def test_run_reconfigure_cmake_argv_matches_idf_py(setup_core: Path) -> None:
     assert kwargs["cwd"].is_dir()
     assert kwargs["env"]["CLICOLOR_FORCE"] == "1"
     assert kwargs["filter_lines"] is toolchain.FILTER_IDF_LINES
+    assert kwargs["filter_blocks"] is toolchain.FILTER_IDF_BLOCKS
 
 
 @pytest.mark.parametrize(("ccache", "expected"), [("1", "True"), ("0", "False")])
@@ -1184,6 +1185,7 @@ def test_run_reconfigure_without_sdkconfig_or_filter(setup_core: Path) -> None:
     assert cmd[-3] == "-DCCACHE_ENABLE=0"
     assert cmd[-2] == "-DESPHOME_SKIP_BOOTLOADER=0"
     assert mock_run.call_args.kwargs["filter_lines"] is None
+    assert mock_run.call_args.kwargs["filter_blocks"] is None
 
 
 def test_run_reconfigure_failure_removes_cmakecache(
@@ -1310,6 +1312,7 @@ def test_run_ninja_matches_idf_py_run_target(setup_core: Path) -> None:
     assert kwargs["env"]["A"] == "b"
     # -v shows every line as it comes, as idf.py does
     assert kwargs["filter_lines"] is None
+    assert kwargs["filter_blocks"] is None
     assert kwargs["progress"] is False
 
 
@@ -1331,6 +1334,7 @@ def test_run_ninja_filters_and_reports_failure(
     mock_hints.assert_called_once_with(log_path)
     assert mock_run.call_args.args[0] == ["/tools/ninja", "all", "size"]
     assert mock_run.call_args.kwargs["filter_lines"] is toolchain.FILTER_IDF_LINES
+    assert mock_run.call_args.kwargs["filter_blocks"] is toolchain.FILTER_IDF_BLOCKS
     assert mock_run.call_args.kwargs["progress"] is True
     assert "ninja all size failed with exit code 1" in caplog.text
 
