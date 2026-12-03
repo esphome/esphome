@@ -272,10 +272,11 @@ leave alone.
   on purpose (espnow), so a device that never uses the feature spends no RAM. Check which the component chose.
 - Asking to replace a `set_interval` poll with a `set_timeout` that re-arms itself: the re-armed timeout rebuilds
   its callback and holds an extra scheduler item each time, to save almost no CPU.
-- Asking to handle a log listener (a raw logger callback or an API log subscriber) that reacts to a component's
-  own log or debug lines by calling back into it: scheduling or cancelling timers from the scheduler's
-  `debug_scheduler` lines, changing the entity whose update is being logged, and similar. `on_message` skips the
-  scheduler's own tag, debug output is a diagnostic aid, and nobody writes such a listener.
+- Asking to handle a log listener that reacts to a component's own log or debug lines by calling back into it: a
+  raw logger callback, an API log subscriber, or a `logger` `on_message` automation (including a `logger.log`
+  action in it) that schedules or cancels timers, changes the entity whose update is being logged, or logs again.
+  `on_message` skips the scheduler's own tag, debug output such as `debug_scheduler` is a diagnostic aid, and
+  nobody writes such a listener.
 
 ## Python conventions
 
