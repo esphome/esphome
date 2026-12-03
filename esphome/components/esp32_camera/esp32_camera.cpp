@@ -428,7 +428,7 @@ void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
     case ESP32_CAMERA_SIZE_2560X1920:
       this->config_.frame_size = FRAMESIZE_QSXGA;
       break;
-    case ESP32_CAMERA_SIZE_25692X1944:
+    case ESP32_CAMERA_SIZE_2592X1944:
       this->config_.frame_size = FRAMESIZE_5MP;
       break;
   }
