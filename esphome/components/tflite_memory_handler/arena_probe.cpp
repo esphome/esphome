@@ -107,8 +107,7 @@ size_t probe_arena_size(const uint8_t *model_start, size_t model_size, size_t in
     }
     uint8_t *probe_arena = probe_allocation.data.get();
 
-    auto probe_interpreter =
-        make_probe_interpreter(model, *local_resolver, probe_arena, probe_allocation.actual_size);
+    auto probe_interpreter = make_probe_interpreter(model, *local_resolver, probe_arena, probe_allocation.actual_size);
     if (probe_interpreter->AllocateTensors() != kTfLiteOk) {
       // Not necessarily a size problem: a bad model or an unsupported tensor
       // type fails at every size, so each attempt is logged on its own.
