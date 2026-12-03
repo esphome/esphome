@@ -53,6 +53,7 @@ class SdSpi : public storage::BlockDevice,
   void start_init_();
   void init_step_();
   void finish_init_();
+  void init_failed_(const LogString *reason);
   void drop_card_();
   void set_fast_(bool fast);
 
@@ -73,7 +74,6 @@ class SdSpi : public storage::BlockDevice,
   int find_cached_(uint32_t sector) const;
   void uncache_(uint32_t sector, uint32_t count);
   storage::StorageError flush_run_(uint32_t max_sectors);
-  storage::StorageError flush_all_();
   uint32_t read_block_count_();
   uint8_t xfer_() { return this->transfer_byte(0xFF); }
   void receive_(uint8_t *buf, uint32_t len);
@@ -91,7 +91,12 @@ class SdSpi : public storage::BlockDevice,
   uint16_t cache_used_{0};
   CardState state_{CardState::CARD_STATE_NONE};
   CardType type_{CardType::CARD_TYPE_UNKNOWN};
+  // Why cached data was lost since the last sync(), which reports it
+  storage::StorageError write_error_{storage::StorageError::STORAGE_ERROR_NONE};
   bool fast_{false};
+  bool init_warned_{false};      // This card already failed to start, so retries log at verbose level
+  bool warning_pending_{false};  // warning_ was set off the main loop, for loop() to apply
+  bool warning_{false};
 };
 
 }  // namespace esphome::sd_spi

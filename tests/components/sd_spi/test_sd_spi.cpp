@@ -32,6 +32,7 @@ class TestSdSpi : public SdSpi {
   void spi_teardown() override {}
 
   void check() { this->check_card_(); }
+  bool init_warned() const { return this->init_warned_; }
 
   // One main loop pass, with the loop clock following millis() as it does on a device
   void tick(uint32_t ahead_ms = 0) {
@@ -199,6 +200,21 @@ TEST(SdSpi, GivesUpWhenCardStaysIdle) {
   EXPECT_FALSE(sd.has_media());
 }
 
+TEST(SdSpi, CardThatFailsToStartWarnsOnceUntilRemoved) {
+  FakeCard card({.idle_polls = 255});
+  TestSdSpi sd(&card);
+  sd.setup();
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, millis() + 5000};
+    sd.loop();
+  }
+  ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_NONE);
+  EXPECT_TRUE(sd.init_warned());
+  card.present = false;
+  sd.check();
+  EXPECT_FALSE(sd.init_warned());
+}
+
 // A cache of 4 sectors keeps writes of up to 2 sectors
 static constexpr uint16_t CACHE_SECTORS = 4;
 static constexpr uint32_t PAST_FLUSH_DELAY_MS = 100;
@@ -228,6 +244,22 @@ TEST(SdSpi, CachedWriteReachesCardFromLoop) {
   sd.tick(PAST_FLUSH_DELAY_MS);
   EXPECT_EQ(card.commands, commands + 1);
   EXPECT_EQ(card_sector(card, 5), out);
+}
+
+TEST(SdSpi, SyncReportsCachedWriteLostInLoop) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_write_cache(CACHE_SECTORS);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 9);
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  card.failing_writes = 3;
+  sd.tick(PAST_FLUSH_DELAY_MS);
+  EXPECT_EQ(card.failing_writes, 0U);
+  EXPECT_TRUE(sd.has_media());
+  EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_IO);
+  EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_NONE);
 }
 
 TEST(SdSpi, SyncWritesCacheJoiningSectors) {
@@ -378,6 +410,23 @@ TEST(SdSpi, ReadFailsAfterThreeAttempts) {
   EXPECT_TRUE(sd.has_media());
   EXPECT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
 }
+
+#ifdef USE_HOST
+TEST(SdSpi, WarningFromAnotherTaskIsSetByLoop) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.start();
+  std::vector<uint8_t> in(SECTOR);
+  card.failing_reads = 3;
+  // main_loop_thread() is unset here, so this read runs as if on another task
+  EXPECT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_IO);
+  EXPECT_FALSE(sd.status_has_warning());
+  main_loop_thread() = pthread_self();
+  sd.tick();
+  EXPECT_TRUE(sd.status_has_warning());
+  main_loop_thread() = pthread_t{};
+}
+#endif
 
 TEST(SdSpi, WriteIsRetriedAfterAnError) {
   FakeCard card({});

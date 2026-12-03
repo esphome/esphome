@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#include <utility>
 
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
@@ -135,6 +136,7 @@ void SdSpi::check_card_() {
       ESP_LOGI(TAG, "Card removed");
       this->drop_card_();
     }
+    this->init_warned_ = false;
     return;
   }
   if (this->state_ == CardState::CARD_STATE_NONE)
@@ -158,6 +160,7 @@ void SdSpi::start_init_() {
   if (r1 != R1_IDLE) {
     this->deselect_();
     ESP_LOGV(TAG, "No card found");
+    this->init_warned_ = false;
     return;
   }
   r1 = this->command_(CMD_SEND_IF_COND, IF_COND_CHECK);
@@ -168,7 +171,7 @@ void SdSpi::start_init_() {
     this->receive_(r7, sizeof(r7));
     if ((r7[2] & 0x0F) != 0x01 || r7[3] != 0xAA) {
       this->deselect_();
-      ESP_LOGW(TAG, "Card does not support 3.3 V");
+      this->init_failed_(LOG_STR("no 3.3 V support"));
       return;
     }
     this->type_ = CardType::CARD_TYPE_SD2;
@@ -185,6 +188,10 @@ void SdSpi::loop() {
   const std::unique_lock lock{this->mutex_, std::try_to_lock};
   if (!lock.owns_lock())
     return;
+  if (this->warning_pending_) {
+    this->warning_pending_ = false;
+    this->set_warning_(this->warning_);
+  }
   if (this->state_ == CardState::CARD_STATE_INITIALIZING) {
     this->init_step_();
     return;
@@ -212,9 +219,9 @@ void SdSpi::init_step_() {
     return;
   }
   if (r1 != R1_IDLE || App.get_loop_component_start_time() - this->init_start_ > INIT_TIMEOUT_MS) {
-    ESP_LOGW(TAG, "Card did not start (response 0x%02X)", r1);
+    ESP_LOGV(TAG, "Start response 0x%02X", r1);
     this->disable_loop();
-    this->state_ = CardState::CARD_STATE_NONE;
+    this->init_failed_(LOG_STR("did not leave the idle state"));
   }
 }
 
@@ -235,16 +242,28 @@ void SdSpi::finish_init_() {
   const uint32_t block_count = ok ? this->read_block_count_() : 0;
   this->deselect_();
   if (block_count == 0) {
-    ESP_LOGW(TAG, "Card set up failed");
-    this->state_ = CardState::CARD_STATE_NONE;
+    this->init_failed_(LOG_STR("reading the size failed"));
     return;
   }
+  this->init_warned_ = false;
+  this->write_error_ = StorageError::STORAGE_ERROR_NONE;
   this->set_fast_(true);
   this->geometry_.block_count = block_count;
   this->state_ = CardState::CARD_STATE_READY;
   this->media_changed_();
   ESP_LOGI(TAG, "%s card ready, %" PRIu32 " MiB", LOG_STR_ARG(card_type_to_string(this->type_)),
            static_cast<uint32_t>(this->get_capacity() >> 20));
+}
+
+// The card is tried again on each check; only its first failure is a warning.
+void SdSpi::init_failed_(const LogString *reason) {
+  this->state_ = CardState::CARD_STATE_NONE;
+  if (this->init_warned_) {
+    ESP_LOGV(TAG, "Card set up failed: %s", LOG_STR_ARG(reason));
+    return;
+  }
+  this->init_warned_ = true;
+  ESP_LOGW(TAG, "Card set up failed: %s", LOG_STR_ARG(reason));
 }
 
 // May run on another task, so it leaves loop() to turn itself off.
@@ -422,8 +441,12 @@ void SdSpi::send_(const uint8_t *buf, uint32_t len) {
 
 void SdSpi::set_warning_(bool warning) {
   // The status flags share a field with the loop state, which only the main loop may change
-  if (!is_main_loop_thread())
+  if (!is_main_loop_thread()) {
+    this->warning_ = warning;
+    this->warning_pending_ = true;
+    this->enable_loop_soon_any_context();
     return;
+  }
   if (warning) {
     this->status_set_warning();
   } else {
@@ -585,26 +608,19 @@ StorageError SdSpi::flush_run_(uint32_t max_sectors) {
   const StorageError err = this->write_sectors_(first, count, [this, first](uint32_t i) {
     return this->cache_data_ + this->find_cached_(first + i) * SECTOR_SIZE;
   });
-  // Data that the card refused is dropped rather than retried for ever
+  // Data that the card refused is dropped rather than retried for ever; the next sync() reports it
   if (err != StorageError::STORAGE_ERROR_NONE) {
     ESP_LOGE(TAG, "Writing %" PRIu32 " cached sectors at %" PRIu32 " failed", count, first);
+    this->write_error_ = err;
   }
   this->uncache_(first, count);
   return err;
 }
 
-StorageError SdSpi::flush_all_() {
-  StorageError result = StorageError::STORAGE_ERROR_NONE;
-  while (this->cache_used_ != 0 && this->state_ == CardState::CARD_STATE_READY) {
-    const StorageError err = this->flush_run_(this->cache_capacity_);
-    if (err != StorageError::STORAGE_ERROR_NONE)
-      result = err;
-  }
-  return result;
-}
-
 StorageError SdSpi::device_sync() {
-  const StorageError err = this->flush_all_();
+  while (this->cache_used_ != 0 && this->state_ == CardState::CARD_STATE_READY)
+    this->flush_run_(this->cache_capacity_);
+  const StorageError err = std::exchange(this->write_error_, StorageError::STORAGE_ERROR_NONE);
   if (err != StorageError::STORAGE_ERROR_NONE)
     return err;
   this->select_();
