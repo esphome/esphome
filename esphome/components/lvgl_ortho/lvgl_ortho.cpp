@@ -109,8 +109,6 @@ void LvglOrtho::setup() {
     const size_t native_size = static_cast<size_t>(this->stride_) * this->height_;
     lv_display_set_buffers_with_stride(this->disp_, this->panel_fbs_[1], this->panel_fbs_[2], native_size,
                                        this->stride_, LV_DISPLAY_RENDER_MODE_DIRECT);
-    lv_draw_buf_init(&this->third_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_,
-                     this->panel_fbs_[0], native_size);
     lv_display_set_3rd_draw_buffer(this->disp_, &this->third_);
     // Mandatory: default LVGL triple-buffer synchronization may write to
     // the other off-screen buffer while the deferred DMA fence is pending.
@@ -164,7 +162,10 @@ bool LvglOrtho::prepare_native_() {
     }
     this->panel_fbs_[i] = fb;
   }
-  return true;
+  const size_t size = static_cast<size_t>(this->stride_) * this->height_;
+  // Validate the third descriptor before replacing LVGL's stock buffers.
+  return lv_draw_buf_init(&this->third_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_,
+                          this->panel_fbs_[0], size) == LV_RESULT_OK;
 }
 
 void LvglOrtho::present_native_(uint8_t *px_map) {
