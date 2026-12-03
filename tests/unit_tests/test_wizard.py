@@ -101,16 +101,18 @@ def test_config_file_should_include_ota(default_config: dict[str, Any]):
     assert "ota:" in config
 
 
+@pytest.mark.parametrize("extra", [{}, {"ota_password": "foo"}])
 def test_config_file_should_use_encryption_when_api_key_set(
-    default_config: dict[str, Any],
-):
+    default_config: dict[str, Any], extra: dict[str, str]
+) -> None:
     """
-    With an API encryption key and no OTA password the OTA block reuses the key
+    With an API encryption key the OTA block reuses the key, even when an OTA password is passed
     """
     # Given
     default_config["api_encryption_key"] = (
         "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
     )
+    default_config.update(extra)
 
     # When
     config = wz.wizard_file(**default_config)
@@ -135,22 +137,6 @@ def test_config_file_should_include_ota_when_password_set(
     # Then
     assert "ota:" in config
     assert 'password: "foo"' in config
-
-
-def test_config_file_prefers_api_key_over_ota_password(
-    default_config: dict[str, Any],
-) -> None:
-    """With an api key the OTA block inherits it instead of the deprecated password."""
-    default_config["ota_password"] = "foo"
-    default_config["api_encryption_key"] = (
-        "bOFFzzvfpg5DB94DuBGLXD/hMnhpDKgP9UQyBulwWVU="
-    )
-
-    config = wz.wizard_file(**default_config)
-
-    ota_block = config.split("ota:")[1].split("wifi:")[0]
-    assert "encryption:" in ota_block
-    assert "password" not in ota_block
 
 
 def test_config_file_should_include_api_encryption_key(

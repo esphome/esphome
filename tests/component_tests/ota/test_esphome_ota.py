@@ -437,15 +437,19 @@ def test_encryption_with_web_server_ota_disabled_does_not_warn(
 
 
 @pytest.mark.parametrize(
-    ("api_conf", "reuse_hint", "provisioning_warning"),
+    ("password", "api_conf", "reuse_hint", "provisioning_warning"),
     [
-        ({}, False, False),
-        ({CONF_ENCRYPTION: {CONF_KEY: API_KEY}}, True, False),
-        ({CONF_ENCRYPTION: {}}, False, True),
+        ("pw", {}, False, False),
+        ("pw", {CONF_ENCRYPTION: {CONF_KEY: API_KEY}}, True, False),
+        ("pw", {CONF_ENCRYPTION: {}}, False, True),
+        # An empty password still compiles the check for set_auth_password()
+        ("", {}, False, False),
     ],
+    ids=["no_api_key", "static_api_key", "runtime_api_key", "empty_password"],
 )
 def test_password_is_deprecated(
     caplog: pytest.LogCaptureFixture,
+    password: str,
     api_conf: dict[str, Any],
     reuse_hint: bool,
     provisioning_warning: bool,
@@ -455,7 +459,7 @@ def test_password_is_deprecated(
     keeps its own warning."""
     full_conf = {
         CONF_API: api_conf,
-        CONF_OTA: [_make_ota_config(port=3232, **{CONF_PASSWORD: "pw"})],
+        CONF_OTA: [_make_ota_config(port=3232, **{CONF_PASSWORD: password})],
     }
     token = fv.full_config.set(full_conf)
     try:
@@ -469,21 +473,6 @@ def test_password_is_deprecated(
             any("provisioned at runtime also authenticates" in m for m in messages)
             is provisioning_warning
         )
-    finally:
-        fv.full_config.reset(token)
-
-
-def test_empty_password_is_deprecated(caplog: pytest.LogCaptureFixture) -> None:
-    """An empty password still compiles the check for set_auth_password(), so it warns too."""
-    full_conf = {
-        CONF_API: {},
-        CONF_OTA: [_make_ota_config(port=3232, **{CONF_PASSWORD: ""})],
-    }
-    token = fv.full_config.set(full_conf)
-    try:
-        with caplog.at_level(logging.WARNING):
-            ota_esphome_final_validate({})
-        assert any("removed in ESPHome 2027.7.0" in r.message for r in caplog.records)
     finally:
         fv.full_config.reset(token)
 

@@ -158,6 +158,7 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
         # An empty password still compiles the check, for set_auth_password() in a lambda
         if CONF_PASSWORD not in ota_conf:
             continue
+        # Remove before 2027.7.0: the password becomes an error, except next to allow_plaintext_upload
         reuse_hint = (
             f" (a bare '{CONF_ENCRYPTION}:' block reuses the '{CONF_API}' key)"
             if static_encryption_key(api_conf) is not None
@@ -165,8 +166,9 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
         )
         _LOGGER.warning(
             "'%s' %s is deprecated and will be removed in ESPHome 2027.7.0. "
-            "It only checks who is uploading; the firmware image, which holds the "
-            "device's secrets, is still sent unencrypted. Use '%s' instead%s - "
+            "It authenticates the uploader but does not encrypt the upload, so "
+            "the firmware image and the secrets in it can cross the network in "
+            "plaintext. Use '%s' instead%s - "
             "see https://esphome.io/components/ota/esphome/#configuration-variables",
             CONF_OTA,
             CONF_PASSWORD,
