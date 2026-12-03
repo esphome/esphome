@@ -724,11 +724,9 @@ async def to_code(config: ConfigType) -> None:
 
     # Bluedroid drops characteristics past this many services plus characteristics
     # of one service (IDF default 40); the list is only allocated during discovery.
-    if CONF_MAX_DISCOVERED_CHARACTERISTICS in config:
-        add_idf_sdkconfig_option(
-            "CONFIG_BT_GATTC_MAX_CACHE_CHAR",
-            config[CONF_MAX_DISCOVERED_CHARACTERISTICS],
-        )
+    add_idf_sdkconfig_option(
+        "CONFIG_BT_GATTC_MAX_CACHE_CHAR", config[CONF_MAX_DISCOVERED_CHARACTERISTICS]
+    )
 
     cg.add_define("USE_ESP32_BLE")
 
