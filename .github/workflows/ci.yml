@@ -49,7 +49,7 @@ jobs:
         # detects the activated venv via ``VIRTUAL_ENV`` so downstream jobs
         # that ``. venv/bin/activate`` see an identical layout.
         if: steps.cache-venv.outputs.cache-hit != 'true'
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           # Pull request saves land in per-PR scopes nothing else can
@@ -92,6 +92,7 @@ jobs:
       - common
     outputs:
       core-ci: ${{ steps.determine.outputs.core-ci }}
+      board-lists: ${{ steps.determine.outputs.board-lists }}
       integration-tests: ${{ steps.determine.outputs.integration-tests }}
       integration-run-all: ${{ steps.determine.outputs.integration-run-all }}
       integration-test-buckets: ${{ steps.determine.outputs.integration-test-buckets }}
@@ -156,6 +157,7 @@ jobs:
 
           # Extract individual fields
           echo "core-ci=$(echo "$output" | jq -r '.core_ci')" >> $GITHUB_OUTPUT
+          echo "board-lists=$(echo "$output" | jq -r '.board_lists')" >> $GITHUB_OUTPUT
           echo "integration-tests=$(echo "$output" | jq -r '.integration_tests')" >> $GITHUB_OUTPUT
           # A missing key must fail here, not silently disable the junit upload
           run_all=$(echo "$output" | jq -r 'if has("integration_run_all") then .integration_run_all else error("integration_run_all missing") end')
@@ -227,6 +229,10 @@ jobs:
     steps:
       - name: Check out code from GitHub
         uses: actions/checkout@v7.0.1
+        with:
+          # The parent of the pull request merge commit is the target branch, which
+          # ci-custom compares against to find constants new in this pull request.
+          fetch-depth: 2
       - name: Restore Python
         uses: $/.github/actions/restore-python
         with:
@@ -241,10 +247,16 @@ jobs:
           script/build_codeowners.py --check
           script/build_alias_registry.py --check
           script/build_language_schema.py --check
-          script/generate-esp32-boards.py --check
-          script/generate-rp2-boards.py --check
           script/ci_check_duplicate_test_ids.py
           script/ci_check_test_fixture_list_form.py
+      # These clone the platform repositories from GitHub, so they run only
+      # when their inputs change and a GitHub outage cannot fail unrelated PRs.
+      - name: Check the generated board lists
+        if: needs.determine-jobs.outputs.board-lists == 'true'
+        run: |
+          . venv/bin/activate
+          script/generate-esp32-boards.py --check
+          script/generate-rp2-boards.py --check
 
   pylint:
     name: Check pylint
@@ -289,7 +301,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Run prek
-        uses: j178/prek-action@v3.1.0
+        uses: j178/prek-action@v3.1.2
         with:
           prek-version: ${{ steps.prek.outputs.version }}
           # This job only runs on pull requests, so nothing ever populates
@@ -493,7 +505,7 @@ jobs:
       - name: Set up uv
         # Only needed on cache miss to populate the venv.
         if: steps.cache-venv.outputs.cache-hit != 'true'
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           # Pull request saves land in per-PR scopes nothing else can
@@ -753,7 +765,7 @@ jobs:
             apt-get install -y libc6-dbg
 
       - name: Run CodSpeed benchmarks
-        uses: CodSpeedHQ/action@v5.6.1
+        uses: CodSpeedHQ/action@v5.8.0
         with:
           run: |
             . venv/bin/activate
@@ -771,6 +783,11 @@ jobs:
     steps:
       - name: Check out code from GitHub
         uses: actions/checkout@v7.0.1
+
+      - name: Install apt packages (cached)
+        # libmbedtls-dev is needed by the dsmr and dlms_meter tests.
+        timeout-minutes: 10
+        uses: $/.github/actions/apt-packages
 
       - name: Restore Python
         uses: $/.github/actions/restore-python
@@ -1510,7 +1527,8 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP "ccache"
           New-Item -ItemType Directory -Force $dir | Out-Null
           $zip = Join-Path $dir "ccache.zip"
-          Invoke-WebRequest -Uri $env:CCACHE_URL -OutFile $zip
+          # GitHub's release download sometimes answers with a 5xx; retry instead of failing the job
+          Invoke-WebRequest -Uri $env:CCACHE_URL -OutFile $zip -MaximumRetryCount 5 -RetryIntervalSec 10
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           if ($hash -ne $env:CCACHE_SHA256) {
             Write-Host "::error::ccache archive sha256 $hash does not match $env:CCACHE_SHA256"
@@ -1641,7 +1659,7 @@ jobs:
         # install step (order-of-magnitude faster on cold boots,
         # with its own wheel cache). actions/setup-python still
         # provides the interpreter.
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           # Pull request saves land in per-PR scopes nothing else can

@@ -11,17 +11,26 @@ namespace esphome::core::testing {
 struct MinimalBackend {
   bool save(const uint8_t *, size_t) { return true; }
   bool load(uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
 };
 static_assert(PreferenceBackendContract<MinimalBackend>);
 
 struct BackendMissingLoad {
   bool save(const uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
 };
 static_assert(!PreferenceBackendContract<BackendMissingLoad>);
+
+struct BackendMissingSync {
+  bool save(const uint8_t *, size_t) { return true; }
+  bool load(uint8_t *, size_t) { return true; }
+};
+static_assert(!PreferenceBackendContract<BackendMissingSync>);
 
 struct BackendWrongReturn {
   void save(const uint8_t *, size_t) {}
   bool load(uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
 };
 static_assert(!PreferenceBackendContract<BackendWrongReturn>);
 
@@ -78,14 +87,15 @@ static_assert(PreferencesKeyLookupContract<MinimalKeyLookup>);
 struct KeyLookupMissingMethod {};
 static_assert(!PreferencesKeyLookupContract<KeyLookupMissingMethod>);
 
-TEST(PreferenceContract, NullBackendRefusesBothOperations) {
+TEST(PreferenceContract, NullBackendRefusesEveryOperation) {
   // ESPPreferenceObject forwards to whichever backend the platform binds; a
-  // default-constructed object has no backend and must refuse both operations
+  // default-constructed object has no backend and must refuse every operation
   // instead of crashing.
   ESPPreferenceObject without_backend;
   uint32_t value = 42;
   EXPECT_FALSE(without_backend.save(&value));
   EXPECT_FALSE(without_backend.load(&value));
+  EXPECT_FALSE(without_backend.sync());
 }
 
 }  // namespace esphome::core::testing
