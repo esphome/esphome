@@ -441,7 +441,11 @@ def test_encryption_with_web_server_ota_disabled_does_not_warn(
     [
         ("pw", {}, None),
         ("pw", {CONF_ENCRYPTION: {CONF_KEY: API_KEY}}, "reuses the 'api' key"),
-        ("pw", {CONF_ENCRYPTION: {}}, "provisioned at runtime and cannot be reused"),
+        (
+            "pw",
+            {CONF_ENCRYPTION: {}},
+            "set that key as 'old_key' or flash over serial",
+        ),
         # An empty password still compiles the check for set_auth_password()
         ("", {}, None),
     ],
