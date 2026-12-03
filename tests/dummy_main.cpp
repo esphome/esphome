@@ -15,17 +15,17 @@ void setup() {
   static char name[] = "livingroom";
   static char friendly_name[] = "LivingRoom";
   App.pre_setup(name, sizeof(name) - 1, friendly_name, sizeof(friendly_name) - 1);
-  auto *log = new logger::Logger(115200);  // NOLINT
-  log->pre_setup();
+  static logger::Logger log(115200);
+  log.pre_setup();
 
-  auto *wifi = new wifi::WiFiComponent();  // NOLINT
+  static wifi::WiFiComponent wifi_component;
   wifi::WiFiAP ap;
   ap.set_ssid("Test SSID");
   ap.set_password("password1");
-  wifi->add_sta(ap);
+  wifi_component.add_sta(ap);
 
-  auto *ota = new esphome::ESPHomeOTAComponent();  // NOLINT
-  ota->set_port(8266);
+  static esphome::ESPHomeOTAComponent ota;
+  ota.set_port(8266);
 
   App.setup();
 }

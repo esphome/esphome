@@ -86,9 +86,19 @@ extern serial_proxy::SerialProxy *const APP_SERIAL_PROXY_LIST[];
 /// Index into app_lists::APP_COMPONENT_LIST, one byte unless there are more than 255 components.
 using ComponentIndex = std::conditional_t<(ESPHOME_COMPONENT_COUNT <= 255), uint8_t, uint16_t>;
 
+/// True when Component is not a virtual base of T. A member pointer only converts to a derived
+/// class through non-virtual bases, which are also the only ones a T * converts through at compile time.
+template<typename T>
+struct HasNonVirtualComponentBase : std::bool_constant<std::is_convertible_v<int Component::*, int T::*>> {};
+
 /// Registration data of a component of type T: its source index in the low byte and the
 /// component_state_ bits to set in the high byte.
 template<typename T> constexpr uint16_t component_registration(uint8_t source_index) {
+  // Through a virtual base, the APP_COMPONENT_LIST entry would be computed at startup from the
+  // vtable of an object that is not constructed yet
+  static_assert(HasNonVirtualComponentBase<T>::value,
+                "A registered component must inherit Component publicly, once, and not through a virtual base "
+                "(remove 'virtual' from the base class)");
   return source_index | (HasLoopOverride<T>::value ? COMPONENT_HAS_LOOP << 8 : 0);
 }
 
