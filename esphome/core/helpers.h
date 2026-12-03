@@ -2465,7 +2465,7 @@ class Mutex {
 #elif defined(USE_ESP32) || defined(USE_LIBRETINY)
   // FreeRTOS platforms: inline to avoid out-of-line call overhead.
 #if configSUPPORT_STATIC_ALLOCATION == 1
-  // Control block lives in the object, not on the heap
+  // Control block lives in the object, not on the heap, so an owner must not be placed in PSRAM
   Mutex() { handle_ = xSemaphoreCreateMutexStatic(&this->storage_); }
 #else
   Mutex() { handle_ = xSemaphoreCreateMutex(); }
