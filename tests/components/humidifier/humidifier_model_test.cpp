@@ -1,0 +1,98 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+
+#include "esphome/components/humidifier/humidifier_model.h"
+
+namespace esphome::humidifier::testing {
+
+TEST(HumidifierModel, AppliesValidCommandsAtomically) {
+  HumidifierModel model({"Silent", "Turbo"});
+  EXPECT_FALSE(model.is_on());
+  EXPECT_FALSE(model.is_active());
+
+  HumidifierCommand command;
+  command.on = true;
+  ASSERT_TRUE(model.apply(command));
+  EXPECT_TRUE(model.is_on());
+  EXPECT_FALSE(model.is_active());
+
+  model.set_active(true);
+  command = {};
+  command.target_humidity = 0;
+  ASSERT_TRUE(model.apply(command));
+  EXPECT_EQ(model.target_humidity(), 0);
+  EXPECT_TRUE(model.is_on());
+  EXPECT_TRUE(model.is_active());
+
+  command = {};
+  command.target_humidity = 100;
+  command.mode = "Silent";
+  ASSERT_TRUE(model.apply(command));
+  EXPECT_EQ(model.target_humidity(), 100);
+  EXPECT_EQ(model.mode(), "Silent");
+
+  command = {};
+  command.on = false;
+  command.mode = "invalid";
+  EXPECT_FALSE(model.apply(command));
+  EXPECT_TRUE(model.is_on());
+  EXPECT_EQ(model.mode(), "Silent");
+}
+
+TEST(HumidifierModel, RejectsInvalidHumidityAndModes) {
+  HumidifierModel model({"Silent", "Turbo"});
+  HumidifierCommand command;
+
+  command.target_humidity = 101;
+  EXPECT_FALSE(model.apply(command));
+  command.target_humidity = -1;
+  EXPECT_FALSE(model.apply(command));
+  command.target_humidity = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_FALSE(model.apply(command));
+  command.target_humidity = std::numeric_limits<float>::infinity();
+  EXPECT_FALSE(model.apply(command));
+
+  command = {};
+  command.mode = "invalid";
+  EXPECT_FALSE(model.apply(command));
+}
+
+TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
+  HumidifierModel model({"Silent"});
+  EXPECT_FALSE(model.set_current_humidity(101));
+  EXPECT_TRUE(std::isnan(model.current_humidity()));
+  EXPECT_TRUE(model.set_current_humidity(45));
+  EXPECT_EQ(model.current_humidity(), 45);
+  EXPECT_FALSE(model.set_current_humidity(std::numeric_limits<float>::quiet_NaN()));
+  EXPECT_TRUE(std::isnan(model.current_humidity()));
+  EXPECT_TRUE(model.set_current_humidity(45));
+  EXPECT_FALSE(model.set_current_humidity(101));
+  EXPECT_TRUE(std::isnan(model.current_humidity()));
+}
+
+TEST(HumidifierModel, ValidatesTargetAgainstConfiguredRange) {
+  HumidifierModel model({"Silent"});
+  model.set_humidity_range(30, 70, 2.5f);
+  EXPECT_EQ(model.min_humidity(), 30);
+  EXPECT_EQ(model.max_humidity(), 70);
+  EXPECT_EQ(model.humidity_step(), 2.5f);
+
+  HumidifierCommand command;
+  command.target_humidity = 32.5f;
+  ASSERT_TRUE(model.apply(command));
+
+  command.on = true;
+  command.target_humidity = 33;
+  EXPECT_FALSE(model.apply(command));
+  EXPECT_FALSE(model.is_on());
+  EXPECT_EQ(model.target_humidity(), 32.5f);
+
+  command.target_humidity = 29;
+  EXPECT_FALSE(model.apply(command));
+  command.target_humidity = 71;
+  EXPECT_FALSE(model.apply(command));
+}
+
+}  // namespace esphome::humidifier::testing

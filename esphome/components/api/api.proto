@@ -2681,7 +2681,7 @@ message ListEntitiesHumidifierResponse {
   string device_class = 8 [(max_data_length) = 47, (progmem) = true];
   float min_humidity = 9;
   float max_humidity = 10;
-  repeated string supported_modes = 11;
+  repeated string supported_modes = 11 [(container_pointer) = "std::vector"];
   uint32 device_id = 12 [(field_ifdef) = "USE_DEVICES"];
   float humidity_step = 13;
 }
@@ -2698,6 +2698,7 @@ message HumidifierStateResponse {
   string mode = 5;
   bool active = 6;
   uint32 device_id = 7 [(field_ifdef) = "USE_DEVICES"];
+  bool missing_state = 8;
 }
 message HumidifierCommandRequest {
   option (id) = 167;

@@ -55,6 +55,19 @@ class LinkedValidationTest(unittest.TestCase):
         result = self.config("    target_humidity: tar\n    mode: sel\n    modes: []\n")
         self.assertNotEqual(result.returncode, 0, result.stdout)
 
+    def test_explicit_matching_step_only_accepted(self):
+        result = self.config("    target_humidity: tar\n    humidity_step: 5\n")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("humidity_step: 5", result.stdout)
+
+    def test_explicit_matching_step_with_divisible_range_accepted(self):
+        base = BASE.replace("max_value: 80", "max_value: 81").replace(
+            "step: 5", "step: 3"
+        )
+        result = self.config("    target_humidity: tar\n    humidity_step: 3\n", base)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("humidity_step: 3", result.stdout)
+
     def test_derived_range_and_modes(self):
         result = self.config("    target_humidity: tar\n    mode: sel\n")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)

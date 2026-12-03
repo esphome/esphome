@@ -3618,7 +3618,7 @@ class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
   ProgmemStringRef device_class{};
   float min_humidity{0.0f};
   float max_humidity{0.0f};
-  std::vector<std::string> supported_modes{};
+  const std::vector<std::string> *supported_modes{};
   float humidity_step{0.0f};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
@@ -3635,7 +3635,7 @@ class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
 class HumidifierStateResponse final : public StateResponseProtoMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 166;
-  static constexpr uint8_t ESTIMATED_SIZE = 32;
+  static constexpr uint8_t ESTIMATED_SIZE = 34;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("humidifier_state_response"); }
 #endif
@@ -3644,6 +3644,7 @@ class HumidifierStateResponse final : public StateResponseProtoMessage {
   float target_humidity{0.0f};
   StringRef mode{nullptr, 0};  // null until set, encode only
   bool active{false};
+  bool missing_state{false};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);

@@ -3757,7 +3757,7 @@ uint8_t *ListEntitiesHumidifierResponse::encode_msg(const void *self,
   if (uint32_t raw = float_to_raw(msg.max_humidity); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 85, raw);
   }
-  for (auto &it : msg.supported_modes) {
+  for (const auto &it : *msg.supported_modes) {
     pos = ProtoEncode::encode_string_force(pos PROTO_ENCODE_DEBUG_ARG, 11, it);
   }
 #ifdef USE_DEVICES
@@ -3781,8 +3781,8 @@ uint32_t ListEntitiesHumidifierResponse::calc_size_msg(const void *self) {
   size += !msg.device_class.empty() ? 2 + msg.device_class.size() : 0;
   size += ProtoSize::calc_float(1, msg.min_humidity);
   size += ProtoSize::calc_float(1, msg.max_humidity);
-  if (!msg.supported_modes.empty()) {
-    for (const auto &it : msg.supported_modes) {
+  if (!msg.supported_modes->empty()) {
+    for (const auto &it : *msg.supported_modes) {
       size += ProtoSize::calc_length_force(1, it.size());
     }
   }
@@ -3807,6 +3807,7 @@ uint8_t *HumidifierStateResponse::encode_msg(const void *self, uint8_t *__restri
 #ifdef USE_DEVICES
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 7, msg.device_id);
 #endif
+  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 8, msg.missing_state);
   return pos;
 }
 uint32_t HumidifierStateResponse::calc_size_msg(const void *self) {
@@ -3821,6 +3822,7 @@ uint32_t HumidifierStateResponse::calc_size_msg(const void *self) {
 #ifdef USE_DEVICES
   size += ProtoSize::calc_uint32(1, msg.device_id);
 #endif
+  size += ProtoSize::calc_bool(1, msg.missing_state);
   return size;
 }
 void HumidifierCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,

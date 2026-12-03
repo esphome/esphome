@@ -2740,7 +2740,7 @@ const char *ListEntitiesHumidifierResponse::dump_to(DumpBuffer &out) const {
   dump_progmem_string_field(out, ESPHOME_PSTR("device_class"), this->device_class);
   dump_field(out, ESPHOME_PSTR("min_humidity"), this->min_humidity);
   dump_field(out, ESPHOME_PSTR("max_humidity"), this->max_humidity);
-  for (const auto &it : this->supported_modes) {
+  for (const auto &it : *this->supported_modes) {
     dump_field(out, ESPHOME_PSTR("supported_modes"), it, 4);
   }
 #ifdef USE_DEVICES
@@ -2760,6 +2760,7 @@ const char *HumidifierStateResponse::dump_to(DumpBuffer &out) const {
 #ifdef USE_DEVICES
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
+  dump_field(out, ESPHOME_PSTR("missing_state"), this->missing_state);
   return out.c_str();
 }
 const char *HumidifierCommandRequest::dump_to(DumpBuffer &out) const {

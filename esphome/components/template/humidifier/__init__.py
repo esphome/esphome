@@ -15,7 +15,6 @@ CONF_CURRENT_HUMIDITY = "current_humidity"
 
 
 def validate_modes(value):
-    value = cv.ensure_list(cv.string_strict)(value)
     if any(not mode for mode in value) or len(value) != len(set(value)):
         raise cv.Invalid("modes must be non-empty and unique")
     return value
@@ -50,20 +49,19 @@ def remember_explicit(config):
 
 def final_validate(config):
     explicit = config.pop(_EXPLICIT, [])
-    if CONF_POWER not in config:
-        return config
-    source = fv.get_declaring_config(config[CONF_TARGET_HUMIDITY])
-    source_keys = ("min_value", "max_value", "step")
-    for key, source_key in zip(_RANGE_KEYS, source_keys, strict=False):
-        if source_key not in source:
-            if key not in explicit:
-                raise cv.Invalid(
-                    f"{key} must be explicit when linked number {source_key} is not declared in YAML"
-                )
-        else:
-            if key in explicit and config[key] != source[source_key]:
-                raise cv.Invalid(f"{key} conflicts with linked number {source_key}")
-            config[key] = source[source_key]
+    if CONF_POWER in config:
+        source = fv.get_declaring_config(config[CONF_TARGET_HUMIDITY])
+        source_keys = ("min_value", "max_value", "step")
+        for key, source_key in zip(_RANGE_KEYS, source_keys, strict=False):
+            if source_key not in source:
+                if key not in explicit:
+                    raise cv.Invalid(
+                        f"{key} must be explicit when linked number {source_key} is not declared in YAML"
+                    )
+            else:
+                if key in explicit and config[key] != source[source_key]:
+                    raise cv.Invalid(f"{key} conflicts with linked number {source_key}")
+                config[key] = source[source_key]
     humidifier.validate_range(config)
     if CONF_MODE in config:
         options = fv.get_declaring_config(config[CONF_MODE]).get("options")
@@ -73,6 +71,9 @@ def final_validate(config):
                     "modes must be explicit when linked select options are not declared in YAML"
                 )
         else:
+            if isinstance(options, dict):
+                options = list(options.values())
+            options = cv.ensure_list(cv.string_strict)(options)
             validate_modes(options)
             if CONF_MODES in explicit and config[CONF_MODES] != options:
                 raise cv.Invalid("modes conflict with linked select options")
@@ -89,7 +90,9 @@ CONFIG_SCHEMA = cv.All(
     .extend(
         {
             cv.Optional(_EXPLICIT): cv.ensure_list(cv.string),
-            cv.Optional(CONF_MODES, default=[]): validate_modes,
+            cv.Optional(CONF_MODES, default=[]): cv.All(
+                cv.ensure_list(cv.string_strict), validate_modes
+            ),
             cv.Optional(CONF_POWER): cv.use_id(switch.Switch),
             cv.Optional(CONF_CURRENT_HUMIDITY): cv.use_id(sensor.Sensor),
             cv.Optional(CONF_TARGET_HUMIDITY): cv.use_id(number.Number),
@@ -115,4 +118,8 @@ async def to_code(config):
     ):
         if key in config:
             entity = await cg.get_variable(config[key])
-            cg.add(getattr(var, f"set_{key}")(entity))
+            setter = {
+                CONF_CURRENT_HUMIDITY: "set_current_humidity_sensor",
+                CONF_ACTIVE: "set_active_binary_sensor",
+            }.get(key, f"set_{key}")
+            cg.add(getattr(var, setter)(entity))

@@ -1051,6 +1051,7 @@ void APIConnection::on_lock_command_request(const LockCommandRequest &msg) {
 uint16_t APIConnection::try_send_humidifier_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
   auto *h = static_cast<humidifier::Humidifier *>(entity);
   HumidifierStateResponse msg;
+  msg.missing_state = !h->has_state();
   msg.on = h->is_on();
   msg.active = h->is_active();
   msg.current_humidity = h->current_humidity();
@@ -1064,7 +1065,7 @@ uint16_t APIConnection::try_send_humidifier_info(EntityBase *entity, APIConnecti
   msg.min_humidity = h->min_humidity();
   msg.max_humidity = h->max_humidity();
   msg.humidity_step = h->humidity_step();
-  msg.supported_modes = h->modes();
+  msg.supported_modes = &h->modes();
   return fill_and_encode_entity_info_with_device_class(h, msg, msg.device_class, conn, remaining_size);
 }
 void APIConnection::on_humidifier_command_request(const HumidifierCommandRequest &msg) {

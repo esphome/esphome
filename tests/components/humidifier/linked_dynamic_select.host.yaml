@@ -18,6 +18,9 @@ esphome:
           assert(!id(hum).is_on());
           id(sel).publish_state("Silent");
           assert(id(hum).mode() == "Silent");
+          id(sel).set_has_state(false);
+          id(pwr).publish_state(true);
+          assert(id(hum).mode().empty());
           ESP_LOGI("test", "DYNAMIC_SELECT_PASS");
           exit(0);
 host:

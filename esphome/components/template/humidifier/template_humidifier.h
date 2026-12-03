@@ -26,7 +26,7 @@ class TemplateHumidifier final : public Component, public humidifier::Humidifier
   void set_power(switch_::Switch *v) { power_ = v; }
 #endif
 #ifdef USE_SENSOR
-  void set_current_humidity(sensor::Sensor *v) { current_ = v; }
+  void set_current_humidity_sensor(sensor::Sensor *v) { current_ = v; }
 #endif
 #ifdef USE_NUMBER
   void set_target_humidity(number::Number *v) { target_ = v; }
@@ -35,7 +35,7 @@ class TemplateHumidifier final : public Component, public humidifier::Humidifier
   void set_mode(select::Select *v) { mode_select_ = v; }
 #endif
 #ifdef USE_BINARY_SENSOR
-  void set_active(binary_sensor::BinarySensor *v) { active_ = v; }
+  void set_active_binary_sensor(binary_sensor::BinarySensor *v) { active_ = v; }
 #endif
   void setup() override {
 #ifdef USE_SELECT
@@ -67,8 +67,19 @@ class TemplateHumidifier final : public Component, public humidifier::Humidifier
   }
   void loop() override {
     const bool ready = this->check_traits_();
-    if (ready && !traits_ready_) {
-      this->sync_();
+    if (!ready) {
+      if (!traits_warning_) {
+        this->status_set_warning("linked entity traits do not match the humidifier configuration");
+        traits_warning_ = true;
+      }
+    } else {
+      if (traits_warning_) {
+        this->status_clear_warning();
+        traits_warning_ = false;
+      }
+      if (!traits_ready_) {
+        this->sync_();
+      }
     }
     traits_ready_ = ready;
   }
@@ -120,7 +131,7 @@ class TemplateHumidifier final : public Component, public humidifier::Humidifier
     }
 #endif
 #ifdef USE_SELECT
-    if (mode_select_ && mode_select_->has_state()) {
+    if (mode_select_) {
       const auto index = mode_select_->active_index();
       if (index && mode_select_->has_index(*index)) {
         snapshot.mode = mode_select_->option_at(*index);
@@ -185,6 +196,7 @@ class TemplateHumidifier final : public Component, public humidifier::Humidifier
     this->publish_confirmed_state(command);
   }
   bool traits_ready_{false};
+  bool traits_warning_{false};
 #ifdef USE_SWITCH
   switch_::Switch *power_{nullptr};
 #endif

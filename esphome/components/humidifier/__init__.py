@@ -2,8 +2,9 @@ import math
 import struct
 
 import esphome.codegen as cg
+from esphome.components.const import CONF_TARGET_HUMIDITY
 import esphome.config_validation as cv
-from esphome.const import CONF_DEVICE_CLASS, CONF_ID, CONF_MQTT_ID
+from esphome.const import CONF_DEVICE_CLASS, CONF_ID
 from esphome.core import CORE, entity_helpers
 from esphome.core.entity_helpers import (
     entity_duplicate_validator,
@@ -47,11 +48,8 @@ def validate_range(config):
     return config
 
 
-_SCHEMA = cv.ENTITY_BASE_SCHEMA.extend(cv.MQTT_COMMAND_COMPONENT_SCHEMA).extend(
+_SCHEMA = cv.ENTITY_BASE_SCHEMA.extend(
     {
-        cv.OnlyWith(CONF_MQTT_ID, "mqtt"): cv.declare_id(
-            entity_helpers.mqtt_component_class("MQTTHumidifierComponent")
-        ),
         cv.Optional(CONF_DEVICE_CLASS): cv.one_of(
             "humidifier", "dehumidifier", lower=True
         ),
@@ -61,7 +59,17 @@ _SCHEMA = cv.ENTITY_BASE_SCHEMA.extend(cv.MQTT_COMMAND_COMPONENT_SCHEMA).extend(
     }
 )
 _SCHEMA.add_extra(entity_duplicate_validator(DOMAIN))
-_SCHEMA.add_extra(validate_range)
+
+
+def validate_standalone_range(config):
+    # A linked target inherits its number's range in final validation, so checking
+    # the temporary defaults here would reject a valid step-only configuration.
+    if CONF_TARGET_HUMIDITY in config:
+        return config
+    return validate_range(config)
+
+
+_SCHEMA.add_extra(validate_standalone_range)
 
 
 def humidifier_schema(class_):

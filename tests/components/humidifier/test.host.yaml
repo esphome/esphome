@@ -55,6 +55,7 @@ esphome:
           assert(id(test_humidifier).current_humidity() == 40);
           assert(updates == 3);
           ESP_LOGI("humidifier.test", "HOST_ASSERTIONS_PASSED");
+          exit(0);
 host:
 logger:
 humidifier:

@@ -43,7 +43,7 @@ logger:
 external_components:
   - source:
       type: local
-      path: fixture_components
+      path: ../../fixtures/humidifier/fixture_components
 globals:
   - id: states
     type: int
