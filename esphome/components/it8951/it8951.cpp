@@ -34,6 +34,8 @@ static constexpr uint32_t WAVEFORM_START_POLL_MS = 5;
 static constexpr uint8_t WAVEFORM_START_POLLS = 20;
 // LUTAFSR also reads 0 for a moment before a waveform starts, so finished means this many zero reads in a row
 static constexpr uint8_t WAVEFORM_IDLE_READS = 4;
+// A waveform wait longer than this means the display engine is stuck, even if the controller still answers
+static constexpr uint32_t WAVEFORM_TIMEOUT_MS = 15000;
 // Grey levels of the two 1bpp values for monochrome: white and black
 static constexpr uint16_t BGVR_MONOCHROME = 0xFF00;
 
@@ -71,7 +73,7 @@ bool IT8951Display::teardown() {
   if (this->step_ == Step::STEP_IDLE && (!this->request_.pending || (this->paused_ && !this->request_.committed))) {
     if (this->asleep_)
       return true;
-    this->wait_for_(WaveformWait::WAVEFORM_WAIT_FINISHED);
+    this->wait_for_(WaveformWait::WAVEFORM_WAIT_FINISHED, millis());
     this->step_ = Step::STEP_SHUTDOWN_SLEEP;
   }
   this->run_(millis());
@@ -124,8 +126,9 @@ bool IT8951Display::controller_ready_(uint32_t now) {
   return false;
 }
 
-void IT8951Display::wait_for_(WaveformWait wait) {
+void IT8951Display::wait_for_(WaveformWait wait, uint32_t now) {
   this->wait_ = wait;
+  this->wait_started_at_ = now;
   this->wait_count_ = wait == WaveformWait::WAVEFORM_WAIT_STARTED ? WAVEFORM_START_POLLS : WAVEFORM_IDLE_READS;
 }
 
@@ -133,6 +136,12 @@ bool IT8951Display::poll_waveform_(uint32_t now) {
   uint16_t status;
   if (!this->read_reg_(LUTAFSR, status)) {
     ESP_LOGW(TAG, "Controller stopped responding while waiting for the waveform");
+    this->recover_(now);
+    return false;
+  }
+  if (status != 0 && now - this->wait_started_at_ > WAVEFORM_TIMEOUT_MS) {
+    // The controller still answers, but its display engine does not finish
+    ESP_LOGW(TAG, "Waveform still running after %" PRIu32 " ms", now - this->wait_started_at_);
     this->recover_(now);
     return false;
   }
@@ -149,7 +158,7 @@ bool IT8951Display::poll_waveform_(uint32_t now) {
         return false;
       }
       // Running, or too short to catch: either way it is over after enough zero reads
-      this->wait_for_(WaveformWait::WAVEFORM_WAIT_FINISHED);
+      this->wait_for_(WaveformWait::WAVEFORM_WAIT_FINISHED, now);
       this->delay_(now, WAVEFORM_POLL_MS);
       return false;
     case WaveformWait::WAVEFORM_WAIT_FINISHED:
@@ -176,8 +185,8 @@ bool IT8951Display::run_step_(uint32_t now) {
     case Step::STEP_IDLE:
       if (!this->on_idle())
         return false;
-      // on_idle() may have reset the controller
-      if (this->step_ == Step::STEP_IDLE && !this->start_present_(now))
+      // on_idle() may have reset the controller, or given up on it; disable_loop() would overwrite the failed state
+      if (this->step_ == Step::STEP_IDLE && !this->is_failed() && !this->start_present_(now))
         this->disable_loop();
       return true;
     case Step::STEP_RESET_RELEASE:
@@ -208,18 +217,18 @@ bool IT8951Display::run_step_(uint32_t now) {
       // Sleep only stops the clocks: registers and image memory are kept
       this->asleep_ = false;
       this->delay_(now, SYS_RUN_SETTLE_MS);
-      this->to_first_present_step_();
+      this->to_first_present_step_(now);
       return this->command_(TCON_SYS_RUN);
     case Step::STEP_TRANSFER:
-      return this->step_transfer_();
+      return this->step_transfer_(now);
     case Step::STEP_CLEAN:
-      return this->step_clean_();
+      return this->step_clean_(now);
     case Step::STEP_CLEAN_RESTORE:
       // The clean waveform has finished, so the display command can follow at once
       this->step_ = Step::STEP_DISPLAY;
       return this->write_reg_(UP1SR + 2, this->clean_saved_up1sr_) && this->write_reg_(BGVR, this->clean_saved_bgvr_);
     case Step::STEP_DISPLAY:
-      return this->step_display_();
+      return this->step_display_(now);
     case Step::STEP_SLEEP:
       this->asleep_ = true;
       this->step_ = Step::STEP_FINISH;
@@ -227,6 +236,10 @@ bool IT8951Display::run_step_(uint32_t now) {
     case Step::STEP_FINISH:
       ESP_LOGV(TAG, "Update took %" PRIu32 " ms (mode %u, %ux%u at %u,%u)", now - this->present_started_at_,
                static_cast<unsigned>(this->active_mode_), this->area_w_, this->area_h_, this->area_x_, this->area_y_);
+      // A reset has worked only once an update runs after it: counting it as done after the handshake would reset a
+      // controller that fails at the configured speed, or whose display engine sticks, forever
+      this->recovery_attempts_ = 0;
+      this->status_clear_warning();
       this->step_ = Step::STEP_IDLE;
       return true;
     case Step::STEP_SHUTDOWN_SLEEP:
@@ -284,8 +297,6 @@ void IT8951Display::step_ready_() {
     this->spi_setup();
   }
   this->initialised_ = true;
-  this->recovery_attempts_ = 0;
-  this->status_clear_warning();
   ESP_LOGD(TAG, "Controller ready");
   this->step_ = Step::STEP_IDLE;
   this->on_initialised();
@@ -415,7 +426,7 @@ bool IT8951Display::start_present_(uint32_t now) {
   if (this->asleep_) {
     this->step_ = Step::STEP_WAKE;
   } else {
-    this->to_first_present_step_();
+    this->to_first_present_step_(now);
   }
   return true;
 }
@@ -465,21 +476,21 @@ bool IT8951Display::prepare_present_(const PresentRequest &request) {
   return true;
 }
 
-void IT8951Display::to_first_present_step_() {
+void IT8951Display::to_first_present_step_(uint32_t now) {
   if (this->needs_transfer()) {
     this->transfer_row_ = 0;
     this->step_ = Step::STEP_TRANSFER;
   } else {
-    this->to_waveform_steps_();
+    this->to_waveform_steps_(now);
   }
 }
 
-void IT8951Display::to_waveform_steps_() {
-  this->wait_for_(WaveformWait::WAVEFORM_WAIT_IDLE);
+void IT8951Display::to_waveform_steps_(uint32_t now) {
+  this->wait_for_(WaveformWait::WAVEFORM_WAIT_IDLE, now);
   this->step_ = this->active_clean_ ? Step::STEP_CLEAN : Step::STEP_DISPLAY;
 }
 
-bool IT8951Display::step_transfer_() {
+bool IT8951Display::step_transfer_(uint32_t now) {
   // One load for the whole area: rows stream into it a slice at a time across loop passes, then one LD_IMG_END
   if (this->transfer_row_ == 0 && !this->load_begin_(this->area_x_, this->area_y_, this->area_w_, this->area_h_))
     return false;
@@ -493,11 +504,11 @@ bool IT8951Display::step_transfer_() {
   this->disable();
   if (this->transfer_row_ < this->area_h_)
     return true;
-  this->to_waveform_steps_();
+  this->to_waveform_steps_(now);
   return this->command_(TCON_LD_IMG_END);
 }
 
-bool IT8951Display::step_clean_() {
+bool IT8951Display::step_clean_(uint32_t now) {
   // In 1bpp display mode each pixel shows one of the two grey levels in BGVR. With both at the background level, a
   // full-screen GC16 drives every pixel there whatever image memory holds, and image memory is left as it is.
   const uint16_t level = this->invert_colors_ ? 0x0000 : 0xFFFF;
@@ -506,12 +517,12 @@ bool IT8951Display::step_clean_() {
       !this->write_reg_(BGVR, level) || !this->display_area_(0, 0, this->width_, this->height_, UPDATE_MODE_GC16))
     return false;
   // The registers have to stay as they are until the waveform has really run
-  this->wait_for_(WaveformWait::WAVEFORM_WAIT_STARTED);
+  this->wait_for_(WaveformWait::WAVEFORM_WAIT_STARTED, now);
   this->step_ = Step::STEP_CLEAN_RESTORE;
   return true;
 }
 
-bool IT8951Display::step_display_() {
+bool IT8951Display::step_display_(uint32_t now) {
   if (!this->grayscale_) {
     // Monochrome presents in 1bpp mode; the mode stays on between updates
     uint16_t up1sr;
@@ -524,7 +535,7 @@ bool IT8951Display::step_display_() {
   if (this->waits_for_waveform() || this->sleep_when_done_) {
     // Direct draw: LVGL draws into image memory once this is idle, so stay busy until the waveform has read it.
     // Sleep: the panel supply may be cut once the controller sleeps, so let the waveform end first.
-    this->wait_for_(WaveformWait::WAVEFORM_WAIT_STARTED);
+    this->wait_for_(WaveformWait::WAVEFORM_WAIT_STARTED, now);
     this->step_ = this->sleep_when_done_ ? Step::STEP_SLEEP : Step::STEP_FINISH;
   } else {
     // The next update waits for an idle display engine before its display command, which keeps this waveform off

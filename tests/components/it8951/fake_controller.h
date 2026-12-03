@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -35,7 +36,7 @@ class FakeBusyPin : public GPIOPin {
   bool stuck{false};
 };
 
-/// Reset pin that counts how often it was driven low.
+/// Reset pin that counts how often it was driven low, and resets the controller then.
 class FakeResetPin : public GPIOPin {
  public:
   void setup() override {}
@@ -43,12 +44,16 @@ class FakeResetPin : public GPIOPin {
   gpio::Flags get_flags() const override { return gpio::Flags::FLAG_NONE; }
   bool digital_read() override { return this->level; }
   void digital_write(bool value) override {
-    if (!value && this->level)
+    if (!value && this->level) {
       this->resets++;
+      if (this->on_reset)
+        this->on_reset();
+    }
     this->level = value;
   }
   size_t dump_summary(char *buffer, size_t len) const override { return snprintf(buffer, len, "reset"); }
 
+  std::function<void()> on_reset;
   int resets{0};
   bool level{true};
 };
@@ -111,6 +116,12 @@ class FakeController : public spi::SPIDelegate {
   bool asleep{false};
 
   bool waveform_running() const { return this->zero_left_ > 0 || this->busy_left_ > 0; }
+  // What a hardware reset does: the waveform in progress stops and the controller runs
+  void hardware_reset() {
+    this->zero_left_ = 0;
+    this->busy_left_ = 0;
+    this->asleep = false;
+  }
 
  protected:
   void prepare_read_(std::initializer_list<uint16_t> words) {
@@ -219,6 +230,41 @@ class FakeController : public spi::SPIDelegate {
   bool loading_{false};
 };
 
+/// Reaches the state machine of any IT8951 display class, the final ones included (a friend of IT8951Display).
+class IT8951Access {
+ public:
+  static void install(IT8951Display &display, FakeController *controller, FakeBusyPin *busy, FakeResetPin *reset) {
+    display.delegate_ = controller;
+    display.set_busy_pin(busy);
+    display.set_reset_pin(reset);
+    display.set_full_update_every(30);
+    reset->on_reset = [controller] { controller->hardware_reset(); };
+  }
+  // setup() without the SPI bus
+  static void start(IT8951Display &display, uint32_t now) {
+    display.reset_dirty_region_();
+    display.begin_reset_(now);
+  }
+  // Runs the state machine on a simulated clock, 1 ms a pass, until it goes idle; false if it never does. Like the
+  // core, it stops calling a failed component.
+  static bool run_until_idle(IT8951Display &display, uint32_t &now, uint32_t limit_ms) {
+    const uint32_t end = now + limit_ms;
+    while (now < end && !display.is_failed()) {
+      display.run_(now);
+      if (display.step_ == Step::STEP_IDLE && display.is_idle())
+        return true;
+      now++;
+    }
+    return false;
+  }
+  static void run_for(IT8951Display &display, uint32_t &now, uint32_t ms) {
+    for (const uint32_t end = now + ms; now < end && !display.is_failed(); now++)
+      display.run_(now);
+  }
+  static Step step(const IT8951Display &display) { return display.step_; }
+  static bool initialised(const IT8951Display &display) { return display.initialised_; }
+};
+
 /// The shared controller state machine with a minimal leaf: `direct` behaves as the direct-draw class (nothing to
 /// stream, waits for each waveform), otherwise as the buffered class (streams a blank row per line).
 class TestDisplay : public IT8951Display {
@@ -227,32 +273,11 @@ class TestDisplay : public IT8951Display {
       : IT8951Display("test", width, height), direct_(direct), row_(width, 0) {}
 
   void install(FakeController *controller, FakeBusyPin *busy, FakeResetPin *reset) {
-    this->delegate_ = controller;
-    this->set_busy_pin(busy);
-    this->set_reset_pin(reset);
-    this->set_full_update_every(30);
+    IT8951Access::install(*this, controller, busy, reset);
   }
-  // setup() without the SPI bus
-  void start() {
-    this->reset_dirty_region_();
-    this->begin_reset_(this->now);
-  }
-  // Runs the state machine on a simulated clock, 1 ms a pass, until it goes idle; false if it never does. Like the
-  // core, it stops calling a failed component.
-  bool run_until_idle(uint32_t limit_ms = 30000) {
-    const uint32_t end = this->now + limit_ms;
-    while (this->now < end && !this->is_failed()) {
-      this->run_(this->now);
-      if (this->step_ == Step::STEP_IDLE && this->is_idle())
-        return true;
-      this->now++;
-    }
-    return false;
-  }
-  void run_for(uint32_t ms) {
-    for (const uint32_t end = this->now + ms; this->now < end && !this->is_failed(); this->now++)
-      this->run_(this->now);
-  }
+  void start() { IT8951Access::start(*this, this->now); }
+  bool run_until_idle(uint32_t limit_ms = 30000) { return IT8951Access::run_until_idle(*this, this->now, limit_ms); }
+  void run_for(uint32_t ms) { IT8951Access::run_for(*this, this->now, ms); }
   void draw(uint16_t x, uint16_t y, uint16_t w, uint16_t h) { this->expand_dirty_region_(x, y, x + w, y + h); }
   // Loads a rectangle from on_idle(), as the direct-draw class does with a fill asked for during an update
   void load_when_idle() {
@@ -263,18 +288,29 @@ class TestDisplay : public IT8951Display {
     return this->load_rows_(x, y, w, h, [this](uint16_t /*row*/) { return this->row_.data(); });
   }
   void draw_pixel_at(int /*x*/, int /*y*/, Color /*color*/) override {}
-  Step step() const { return this->step_; }
   bool initialised() const { return this->initialised_; }
 
   int initialised_calls{0};
   uint32_t now{1000};
+  // on_initialised() finds the controller not answering, as the direct-draw class does when its fill fails
+  bool fail_after_initialised{false};
+  // on_idle() finds the controller not answering and resets it, as the direct-draw class does when waking it fails
+  bool fail_when_idle{false};
 
  protected:
   bool needs_transfer() const override { return !this->direct_; }
   const uint8_t *transfer_row_data(uint16_t /*row*/) const override { return this->row_.data(); }
   bool waits_for_waveform() const override { return this->direct_; }
-  void on_initialised() override { this->initialised_calls++; }
+  void on_initialised() override {
+    this->initialised_calls++;
+    if (this->fail_after_initialised)
+      this->recover_(this->now);
+  }
   bool on_idle() override {
+    if (this->fail_when_idle) {
+      this->recover_(this->now);
+      return true;
+    }
     if (!this->idle_load_)
       return true;
     this->idle_load_ = false;

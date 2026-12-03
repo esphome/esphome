@@ -17,6 +17,12 @@ namespace esphome::it8951 {
 
 using namespace display;
 
+#ifdef USE_HOST
+namespace testing {
+class IT8951Access;
+}
+#endif
+
 // Steps of the controller state machine. A step does all of its SPI work at once: every transaction waits for HW_RDY
 // itself and takes microseconds. Only the long waits span loop passes: the reset and boot delays, a busy controller,
 // the buffered transfer and the waveform.
@@ -139,6 +145,9 @@ class IT8951Display : public Display,
   bool pixel_axes_swapped() const override { return this->effective_transform_ & TRANSFORM_SWAP_XY; }
 
  protected:
+#ifdef USE_HOST
+  friend class testing::IT8951Access;
+#endif
   int get_height_internal() override { return this->height_; }
   int get_width_internal() override { return this->width_; }
 
@@ -162,7 +171,7 @@ class IT8951Display : public Display,
   bool controller_ready_(uint32_t now);
   bool poll_waveform_(uint32_t now);
   bool run_step_(uint32_t now);
-  void wait_for_(WaveformWait wait);
+  void wait_for_(WaveformWait wait, uint32_t now);
   void delay_(uint32_t now, uint32_t ms) { this->delay_until_ = now + ms; }
   void begin_reset_(uint32_t now);
   void recover_(uint32_t now);
@@ -170,13 +179,13 @@ class IT8951Display : public Display,
   void request_present_(UpdateMode mode, bool render, bool full, bool clean);
   bool start_present_(uint32_t now);
   bool prepare_present_(const PresentRequest &request);
-  void to_first_present_step_();
-  void to_waveform_steps_();
+  void to_first_present_step_(uint32_t now);
+  void to_waveform_steps_(uint32_t now);
   bool step_dev_info_(uint32_t now);
   void step_ready_();
-  bool step_transfer_();
-  bool step_clean_();
-  bool step_display_();
+  bool step_transfer_(uint32_t now);
+  bool step_clean_(uint32_t now);
+  bool step_display_(uint32_t now);
 
   // --- Controller I/O ---
   // Every transaction waits for HW_RDY before it starts and again after its preamble, with a time limit; false means
@@ -232,6 +241,7 @@ class IT8951Display : public Display,
   GPIOPin *busy_pin_{nullptr};
   uint32_t delay_until_{0};
   uint32_t busy_since_{0};
+  uint32_t wait_started_at_{0};
   uint32_t present_started_at_{0};
   uint32_t partial_update_count_{0};
   uint32_t reset_duration_{10};

@@ -276,7 +276,7 @@ TEST(IT8951Controller, BufferedTransfersThenDisplays) {
 }
 
 /// A controller that keeps HW_RDY low is reset; the handshake runs again, on_initialised() is called again, and the
-/// warning clears once it answers.
+/// warning clears once an update has run.
 TEST(IT8951Controller, StuckControllerIsReset) {
   Rig rig(true);
   rig.boot();
@@ -293,7 +293,58 @@ TEST(IT8951Controller, StuckControllerIsReset) {
   ASSERT_TRUE(rig.display.run_until_idle());
   EXPECT_TRUE(rig.display.initialised());
   EXPECT_EQ(rig.display.initialised_calls, 2);
+
+  rig.display.draw(0, 0, 16, 8);
+  rig.display.update();
+  ASSERT_TRUE(rig.display.run_until_idle());
   EXPECT_FALSE(rig.display.status_has_warning());
+}
+
+/// A display engine that never finishes, while the controller still answers, is reset too.
+TEST(IT8951Controller, WaveformThatNeverEndsIsReset) {
+  Rig rig(true);
+  rig.boot();
+
+  rig.controller.waveform_reads = 60000;
+  rig.display.draw(0, 0, 16, 8);
+  rig.display.update();
+  rig.display.run_for(16000);
+  EXPECT_EQ(rig.reset.resets, 2);
+  EXPECT_TRUE(rig.display.status_has_warning());
+
+  rig.controller.waveform_reads = 3;
+  ASSERT_TRUE(rig.display.run_until_idle());
+  rig.display.draw(0, 0, 16, 8);
+  rig.display.update();
+  ASSERT_TRUE(rig.display.run_until_idle());
+  EXPECT_FALSE(rig.display.status_has_warning());
+}
+
+/// A display engine that sticks on every waveform uses up the resets, even though each reset frees it for a while.
+TEST(IT8951Controller, WaveformThatAlwaysSticksUsesUpTheResets) {
+  Rig rig(true);
+  rig.boot();
+
+  rig.controller.waveform_reads = 60000;
+  for (int i = 0; i < 4 && !rig.display.is_failed(); i++) {
+    rig.display.draw(0, 0, 16, 8);
+    rig.display.update();
+    rig.display.run_for(20000);
+  }
+  EXPECT_TRUE(rig.display.is_failed());
+  EXPECT_EQ(rig.reset.resets, 4) << "the boot reset and three recoveries";
+}
+
+/// A controller that completes the handshake but fails right after it (at the configured speed, say) still uses up
+/// the resets, rather than being reset forever.
+TEST(IT8951Controller, FailureAfterTheHandshakeUsesUpTheResets) {
+  Rig rig(true);
+  rig.display.fail_after_initialised = true;
+  rig.display.start();
+  rig.display.run_for(30000);
+
+  EXPECT_TRUE(rig.display.is_failed());
+  EXPECT_EQ(rig.reset.resets, 4) << "the boot reset and three recoveries";
 }
 
 /// Once the resets are used up the component is failed for good: it stays failed, even though the driver stops its
@@ -316,6 +367,19 @@ TEST(IT8951Controller, GivesUpAfterThreeResets) {
   EXPECT_TRUE(rig.display.is_failed());
   EXPECT_FALSE(rig.display.is_idle()) << "the failed state was overwritten";
   EXPECT_EQ(rig.controller.commands.size(), commands);
+}
+
+/// Giving up from the idle hook leaves the component failed, rather than taken out of the loop as idle.
+TEST(IT8951Controller, GivingUpWhileIdleStaysFailed) {
+  Rig rig(true);
+  rig.boot();
+
+  rig.display.fail_when_idle = true;
+  rig.display.update();
+  rig.display.run_for(10000);
+  EXPECT_TRUE(rig.display.is_failed());
+  EXPECT_EQ(rig.reset.resets, 4) << "the boot reset and three recoveries";
+  EXPECT_FALSE(rig.display.is_idle()) << "the failed state was overwritten";
 }
 
 /// A mode number from a lambda that is not a waveform is replaced by the driver's choice.

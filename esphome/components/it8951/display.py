@@ -13,6 +13,7 @@ from esphome.components.display import (
     requires_buffer,
     validate_rotation,
 )
+from esphome.components.mipi import model_schema_extractor
 import esphome.config_validation as cv
 from esphome.config_validation import update_interval
 from esphome.const import (
@@ -307,6 +308,7 @@ def _model_schema(config: ConfigType) -> cv.Schema:
     return schema.extend(pin_extra)
 
 
+@model_schema_extractor(IT8951Model.models, _model_schema)
 def _customise_schema(config: ConfigType) -> ConfigType:
     config = cv.Schema(
         {
@@ -393,21 +395,20 @@ def _final_validate(config: ConfigType) -> None:
             # is ever drawn. Same default as epaper_spi.
             config[CONF_UPDATE_INTERVAL] = update_interval("1min")
 
-    # Everything below applies only to the direct-draw variant.
-    if not config[CONF_DIRECT_DRAW]:
-        return
-
-    # Rotation and mirroring map a rectangle to width - x - w, and clipping at the
-    # right edge ends it at width, so the panel width has to be a multiple of the
-    # load alignment for LVGL's 16-aligned rectangles to stay aligned. Every model
-    # preset satisfies this; a generic model with hand-entered dimensions need not,
-    # and would otherwise drop flushes along the edge at runtime.
+    # A load into image memory starts and ends on a 4-pixel boundary in grayscale,
+    # 16 for the 8bpp-packed monochrome load. The buffered class loads whole rows,
+    # so the width itself must be aligned; with direct draw, rotation and mirroring
+    # map a rectangle to width - x - w, so LVGL's aligned rectangles stay aligned
+    # only on an aligned width. Every model preset satisfies this; a generic model
+    # with hand-entered dimensions need not.
     model = IT8951Model.models[config[CONF_MODEL]]
     width, _ = model.get_dimensions(config)
     align = 4 if config[CONF_GRAYSCALE] else 16
     if width % align:
+        pixel_format = "grayscale" if config[CONF_GRAYSCALE] else "monochrome"
         raise cv.Invalid(
-            f"Width {width} must be a multiple of {align} to use '{CONF_DIRECT_DRAW}'.",
+            f"Width {width} must be a multiple of {align} in {pixel_format}: "
+            f"the IT8951 loads image data in blocks of {align} pixels.",
             [CONF_DIMENSIONS],
         )
 

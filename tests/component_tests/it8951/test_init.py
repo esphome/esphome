@@ -205,22 +205,6 @@ vnc:
             "'direct_draw' cannot be used with vnc",
             id="vnc",
         ),
-        pytest.param(
-            """\
-model: it8951
-dimensions:
-  width: 1880
-  height: 1404
-cs_pin: 10
-reset_pin: 12
-busy_pin: 13
-grayscale: false
-direct_draw: true
-""",
-            _LVGL,
-            "Width 1880 must be a multiple of 16 to use 'direct_draw'",
-            id="monochrome_width_not_aligned",
-        ),
     ],
 )
 def test_direct_draw_rejected(
@@ -234,6 +218,41 @@ def test_direct_draw_rejected(
     CORE.config_path = _config(tmp_path, display, extra)
     assert read_config({}) is None
     assert error in re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
+
+
+@pytest.mark.parametrize(
+    ("grayscale", "width", "align", "direct_draw"),
+    [
+        pytest.param(False, 1880, 16, True, id="monochrome_direct"),
+        pytest.param(False, 1880, 16, False, id="monochrome_buffered"),
+        pytest.param(True, 1874, 4, False, id="grayscale_buffered"),
+    ],
+)
+def test_unaligned_width_rejected(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    grayscale: bool,
+    width: int,
+    align: int,
+    direct_draw: bool,
+) -> None:
+    """A width that is not a whole number of load blocks is rejected, with or without a framebuffer."""
+    display = f"""\
+model: it8951
+dimensions:
+  width: {width}
+  height: 1404
+cs_pin: 10
+reset_pin: 12
+busy_pin: 13
+grayscale: {str(grayscale).lower()}
+direct_draw: {str(direct_draw).lower()}
+"""
+    CORE.config_path = _config(tmp_path, display, _LVGL if direct_draw else "")
+    assert read_config({}) is None
+    assert f"Width {width} must be a multiple of {align}" in re.sub(
+        r"\x1b\[[0-9;]*m", "", capsys.readouterr().out
+    )
 
 
 @pytest.mark.parametrize(
