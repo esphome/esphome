@@ -1,0 +1,13 @@
+esphome:
+  name: humidifier-range-test
+host:
+logger:
+api:
+  port: 16054
+humidifier:
+  - platform: template
+    name: Range Humidifier
+    modes: [Silent, Turbo]
+    min_humidity: 30
+    max_humidity: 70
+    humidity_step: 5

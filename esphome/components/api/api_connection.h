@@ -150,6 +150,9 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_LOCK
   void on_lock_command_request(const LockCommandRequest &msg);
 #endif
+#ifdef USE_HUMIDIFIER
+  void on_humidifier_command_request(const HumidifierCommandRequest &msg);
+#endif
 #ifdef USE_VALVE
   void on_valve_command_request(const ValveCommandRequest &msg);
 #endif
@@ -551,6 +554,10 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_LOCK
   static uint16_t try_send_lock_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
   static uint16_t try_send_lock_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
+#endif
+#ifdef USE_HUMIDIFIER
+  static uint16_t try_send_humidifier_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
+  static uint16_t try_send_humidifier_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
 #endif
 #ifdef USE_VALVE
   static uint16_t try_send_valve_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);

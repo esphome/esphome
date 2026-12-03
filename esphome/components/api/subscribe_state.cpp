@@ -52,6 +52,9 @@ INITIAL_STATE_HANDLER(select, select::Select, SelectStateResponse)
 #ifdef USE_LOCK
 INITIAL_STATE_HANDLER(lock, lock::Lock, LockStateResponse)
 #endif
+#ifdef USE_HUMIDIFIER
+INITIAL_STATE_HANDLER(humidifier, humidifier::Humidifier, HumidifierStateResponse)
+#endif
 #ifdef USE_VALVE
 INITIAL_STATE_HANDLER(valve, valve::Valve, ValveStateResponse)
 #endif

@@ -1,0 +1,37 @@
+esphome:
+  name: linked-active
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          id(pwr).publish_state(true);
+          id(act).publish_state(true);
+          assert(id(hum).is_active());
+          id(act).publish_state(false);
+          assert(!id(hum).is_active());
+          ESP_LOGI("test", "LINKED_ACTIVE_PASS");
+          exit(0);
+host:
+logger:
+switch:
+  - platform: template
+    id: pwr
+    optimistic: true
+binary_sensor:
+  - platform: template
+    id: act
+    lambda: return false;
+number:
+  - platform: template
+    id: tar
+    min_value: 30
+    max_value: 80
+    step: 1
+    optimistic: true
+humidifier:
+  - platform: template
+    id: hum
+    name: Linked active
+    power: pwr
+    target_humidity: tar
+    active: act

@@ -1,0 +1,47 @@
+esphome:
+  name: linked-dynamic-select
+  build_flags:
+    - -fsanitize=address,undefined
+    - -fno-omit-frame-pointer
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          id(pwr).publish_state(true);
+          id(sel).publish_state("Turbo");
+          assert(id(hum).mode() == "Turbo");
+          id(sel).traits.set_options({"Silent", "Turbo", "Extra"});
+          id(sel).publish_state("Extra");
+          id(sel).traits.set_options({"Silent", "Turbo"});
+          id(pwr).publish_state(false);
+          assert(id(hum).mode().empty());
+          assert(!id(hum).is_on());
+          id(sel).publish_state("Silent");
+          assert(id(hum).mode() == "Silent");
+          ESP_LOGI("test", "DYNAMIC_SELECT_PASS");
+          exit(0);
+host:
+logger:
+switch:
+  - platform: template
+    id: pwr
+    optimistic: true
+number:
+  - platform: template
+    id: tar
+    min_value: 30
+    max_value: 80
+    step: 5
+    optimistic: true
+select:
+  - platform: template
+    id: sel
+    options: [Silent, Turbo]
+    optimistic: true
+humidifier:
+  - platform: template
+    id: hum
+    name: Linked dynamic select
+    power: pwr
+    target_humidity: tar
+    mode: sel

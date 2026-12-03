@@ -39,6 +39,9 @@ LIST_ENTITIES_HANDLER(text_sensor, text_sensor::TextSensor, ListEntitiesTextSens
 #ifdef USE_LOCK
 LIST_ENTITIES_HANDLER(lock, lock::Lock, ListEntitiesLockResponse)
 #endif
+#ifdef USE_HUMIDIFIER
+LIST_ENTITIES_HANDLER(humidifier, humidifier::Humidifier, ListEntitiesHumidifierResponse)
+#endif
 #ifdef USE_VALVE
 LIST_ENTITIES_HANDLER(valve, valve::Valve, ListEntitiesValveResponse)
 #endif

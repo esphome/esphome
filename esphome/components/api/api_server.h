@@ -149,6 +149,9 @@ class APIServer final : public Component
 #ifdef USE_LOCK
   void on_lock_update(lock::Lock *obj) { this->on_state_<LockStateResponse>(obj); }
 #endif
+#ifdef USE_HUMIDIFIER
+  void on_humidifier_update(humidifier::Humidifier *obj) { this->on_state_<HumidifierStateResponse>(obj); }
+#endif
 #ifdef USE_VALVE
   void on_valve_update(valve::Valve *obj) { this->on_state_<ValveStateResponse>(obj); }
 #endif

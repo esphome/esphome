@@ -1047,6 +1047,41 @@ void APIConnection::on_lock_command_request(const LockCommandRequest &msg) {
 }
 #endif
 
+#ifdef USE_HUMIDIFIER
+uint16_t APIConnection::try_send_humidifier_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
+  auto *h = static_cast<humidifier::Humidifier *>(entity);
+  HumidifierStateResponse msg;
+  msg.on = h->is_on();
+  msg.active = h->is_active();
+  msg.current_humidity = h->current_humidity();
+  msg.target_humidity = h->target_humidity();
+  msg.mode = StringRef(h->mode().c_str(), h->mode().size());
+  return fill_and_encode_entity_state(h, msg, conn, remaining_size);
+}
+uint16_t APIConnection::try_send_humidifier_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
+  auto *h = static_cast<humidifier::Humidifier *>(entity);
+  ListEntitiesHumidifierResponse msg;
+  msg.min_humidity = h->min_humidity();
+  msg.max_humidity = h->max_humidity();
+  msg.humidity_step = h->humidity_step();
+  msg.supported_modes = h->modes();
+  return fill_and_encode_entity_info_with_device_class(h, msg, msg.device_class, conn, remaining_size);
+}
+void APIConnection::on_humidifier_command_request(const HumidifierCommandRequest &msg) {
+  ENTITY_COMMAND_GET(humidifier::Humidifier, h, humidifier)
+  humidifier::HumidifierCommand command;
+  if (msg.has_on)
+    command.on = msg.on;
+  if (msg.has_target_humidity)
+    command.target_humidity = msg.target_humidity;
+  if (msg.has_mode)
+    command.mode = msg.mode;
+  if (!h->apply(command)) {
+    ESP_LOGW(TAG, "Rejected invalid humidifier command for key %" PRIu32, msg.key);
+  }
+}
+#endif
+
 #ifdef USE_VALVE
 uint16_t APIConnection::try_send_valve_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
   auto *valve = static_cast<valve::Valve *>(entity);
@@ -2718,6 +2753,9 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
 #endif
 #ifdef USE_LOCK
     CASE_STATE_INFO(lock, LockStateResponse, ListEntitiesLockResponse)
+#endif
+#ifdef USE_HUMIDIFIER
+    CASE_STATE_INFO(humidifier, HumidifierStateResponse, ListEntitiesHumidifierResponse)
 #endif
 #ifdef USE_VALVE
     CASE_STATE_INFO(valve, ValveStateResponse, ListEntitiesValveResponse)

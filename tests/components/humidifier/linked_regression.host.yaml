@@ -1,0 +1,48 @@
+esphome:
+  name: linked-regression
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          id(pwr).publish_state(true);
+          id(tar).publish_state(60);
+          assert(id(hum).target_humidity() == 60);
+          id(tar).publish_state(NAN);
+          assert(std::isnan(id(hum).target_humidity()));
+          id(tar).publish_state(55.5f);
+          assert(std::isnan(id(hum).target_humidity()));
+          id(tar).publish_state(65);
+          assert(id(hum).target_humidity() == 65);
+          assert(id(hum).min_humidity() == 30);
+          assert(id(hum).max_humidity() == 80);
+          assert(id(hum).humidity_step() == 5);
+          assert(id(hum).modes().size() == 2);
+          id(sel).publish_state("Turbo");
+          assert(id(hum).mode() == "Turbo");
+          ESP_LOGI("test", "LINKED_REGRESSION_PASS");
+          exit(0);
+host:
+logger:
+switch:
+  - platform: template
+    id: pwr
+    optimistic: true
+number:
+  - platform: template
+    id: tar
+    min_value: 30
+    max_value: 80
+    step: 5
+    optimistic: true
+select:
+  - platform: template
+    id: sel
+    options: [Silent, Turbo]
+    optimistic: true
+humidifier:
+  - platform: template
+    id: hum
+    name: Linked regression
+    power: pwr
+    target_humidity: tar
+    mode: sel
