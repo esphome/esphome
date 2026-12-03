@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
-from esphome.core import CoroPriority, EsphomeError, coroutine_with_priority
+from esphome.core import ID, CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import MockObj, StaticPointer
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
 from tests.testing_helpers import get_define_value
 
@@ -25,14 +25,14 @@ async def test_gpio_pin_expression__conf_is_none(monkeypatch):
     assert actual is None
 
 
-def _fake_static_address(var: Any, what: str) -> str:
-    return f"&{var.base}_storage"
+def _fake_static_pointer(var: Any, what: str) -> StaticPointer:
+    return StaticPointer(f"&{var.base}_storage", str(var.base.type))
 
 
 @pytest.fixture
 def static_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give every mocked component a fake static address."""
-    monkeypatch.setattr(ch, "require_static_address", _fake_static_address)
+    """Give every mocked component a fake static address, of its own type."""
+    monkeypatch.setattr(ch, "require_static_pointer", _fake_static_pointer)
 
 
 @pytest.mark.asyncio
@@ -353,6 +353,35 @@ def test_register_components_so_far_skips_final_call_when_all_applied() -> None:
     ch.CORE.add_job(registrar)
     ch.CORE.flush_tasks()
     assert ch.App.register_components_.call_args_list == [call(1)]
+
+
+def test_registered_alias_uses_the_storage_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An alias is listed by the storage's address, so its registration (and the virtual base
+    check in component_registration) uses the storage's type, not the alias's."""
+    monkeypatch.setattr(ch, "add", Mock())
+    monkeypatch.setattr(ch, "App", Mock())
+    ch.CORE.config = {}
+    vcomp = ct.esphome_ns.namespace("foo").class_("VComp", ct.Component)
+    storage = cg.new_Pvariable(ID("vcomp", is_declaration=True, type=vcomp))
+    alias = cg.Pvariable(
+        ID("vcomp_alias", is_declaration=True, type=ct.Component), storage
+    )
+    ch.CORE.component_ids.add("vcomp_alias")
+
+    async def registrar() -> None:
+        await ch.register_component(alias, {})
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    globals_ = [str(s) for s in ch.CORE.global_statements]
+    (registrations,) = (
+        g for g in globals_ if "APP_COMPONENT_REGISTRATIONS PROGMEM" in g
+    )
+    assert "component_registration<foo::VComp>(" in registrations
+    assert "HasLoopOverride<foo::VComp>" in _looping_count_statement()
 
 
 @pytest.mark.asyncio

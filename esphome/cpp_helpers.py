@@ -37,7 +37,7 @@ from esphome.cpp_generator import (
     extern_progmem_table,
     get_variable,
     new_Pvariable,
-    require_static_address,
+    require_static_pointer,
     statement,
     static_function,
 )
@@ -603,7 +603,7 @@ async def register_component(var, config):
         raise ValueError(
             f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
         )
-    address = require_static_address(
+    pointer = require_static_pointer(
         var, "to be registered; components cannot be registered at run time"
     )
     CORE.component_ids.remove(id_)
@@ -636,8 +636,8 @@ async def register_component(var, config):
         )
     registered.components.append(
         _Registration(
-            str(var.base.type),
-            address,
+            pointer.cpp_type,
+            pointer.address,
             register_component_source(name) if name is not None else 0,
         )
     )

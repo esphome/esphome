@@ -10,9 +10,9 @@ class LoopComponent : public Component {
  public:
   void loop() override {}
 };
-class VirtualComponent : public virtual Component {};
+class VirtualComponent : public virtual Component {};  // NOLINT(fuchsia-virtual-inheritance)
 class ViaVirtualComponent : public VirtualComponent {};
-class ViaVirtualPollingComponent : public virtual PollingComponent {};
+class ViaVirtualPollingComponent : public virtual PollingComponent {};  // NOLINT(fuchsia-virtual-inheritance)
 
 // APP_COMPONENT_LIST converts each component's address to Component * at compile time,
 // which only works without a virtual base on the way
