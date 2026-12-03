@@ -577,6 +577,7 @@ FULL_CPU_FREQUENCIES = set(itertools.chain.from_iterable(CPU_FREQUENCIES.values(
 
 
 _SDKCONFIG_CPU_FREQUENCY_OPTION = "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ"
+_SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -903,13 +904,20 @@ def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
     """
     wdt_ms = config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
     raw = config[CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS].get(
-        "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
+        _SDKCONFIG_TASK_WDT_TIMEOUT
     )
     if wdt_ms and raw is not None:
         try:
-            return int(str(raw).strip().strip('"')) * 1000
-        except ValueError:
-            pass
+            return int(raw.strip('"')) * 1000
+        except ValueError as err:
+            raise cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be a whole number of seconds",
+                path=[
+                    CONF_FRAMEWORK,
+                    CONF_SDKCONFIG_OPTIONS,
+                    _SDKCONFIG_TASK_WDT_TIMEOUT,
+                ],
+            ) from err
     return wdt_ms
 
 
@@ -1905,7 +1913,7 @@ def final_validate(config) -> None:
         errs.append(
             cv.Invalid(
                 "The task watchdog timeout must be at least 5 seconds; "
-                "raise 'CONFIG_ESP_TASK_WDT_TIMEOUT_S' to 5 or more",
+                f"raise '{_SDKCONFIG_TASK_WDT_TIMEOUT}' to 5 or more",
                 path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
             )
         )
@@ -3711,7 +3719,7 @@ async def to_code(config):
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_PANIC", True)
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0", False)
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1", False)
-        add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_TIMEOUT_S", wdt)
+        add_idf_sdkconfig_option(_SDKCONFIG_TASK_WDT_TIMEOUT, wdt)
 
     # Disable dynamic log level control to save memory
     add_idf_sdkconfig_option("CONFIG_LOG_DYNAMIC_LEVEL_CONTROL", False)
