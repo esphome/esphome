@@ -23,3 +23,7 @@ api:
       then:
         - lambda: |-
             id(concurrent_cancel)->run_concurrent_cancel_test();
+    - service: run_decrement_test
+      then:
+        - lambda: |-
+            id(concurrent_cancel)->run_decrement_test();

@@ -9,6 +9,10 @@ from .state_utils import assert_device_name, require_service
 from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
+DECREMENT_RE = re.compile(
+    r"Decrement results: self_cancelled=(\d+) early_reclaimed=(-?\d+) reclaimed=(\d+) "
+    r"reset_reclaimed=(\d+) cancel_failed=(\d+)"
+)
 RESULTS_RE = re.compile(
     r"Results: kept_ok=(\d+) kept_missing=(\d+) duplicate=(\d+) cancelled_ran=(\d+) "
     r"cancel_failed=(\d+) reclaimed=(\d+) handshake_timeouts=(\d+) drain_ran=(\d+) "
@@ -26,7 +30,8 @@ async def test_scheduler_concurrent_cancel(
     """Every kept timeout runs once; cancelled ones are reclaimed long before they are due."""
     loop = asyncio.get_running_loop()
     done: asyncio.Future[None] = loop.create_future()
-    stats: dict[str, object] = {"errors": [], "results": None}
+    dec_done: asyncio.Future[None] = loop.create_future()
+    stats: dict[str, object] = {"errors": [], "results": None, "decrement": None}
 
     def on_log_line(line: str) -> None:
         if ERROR_RE.search(line):
@@ -39,6 +44,10 @@ async def test_scheduler_concurrent_cancel(
             stats["results"] = tuple(int(g) for g in match.groups())
         if "Concurrent cancel test finished" in line and not done.done():
             done.set_result(None)
+        if match := DECREMENT_RE.search(line):
+            stats["decrement"] = tuple(int(g) for g in match.groups())
+        if "Decrement test finished" in line and not dec_done.done():
+            dec_done.set_result(None)
 
     async with (
         run_compiled(yaml_config, line_callback=on_log_line),
@@ -52,6 +61,10 @@ async def test_scheduler_concurrent_cancel(
             require_service(services, "run_concurrent_cancel_test"), {}
         )
         await wait_or_fail(done, 15.0, "Test timed out", test_stats=stats)
+        await client.execute_service(
+            require_service(services, "run_decrement_test"), {}
+        )
+        await wait_or_fail(dec_done, 10.0, "Decrement test timed out", test_stats=stats)
 
     assert stats["errors"] == [], f"Errors detected: {stats['errors']}"
     results = stats["results"]
@@ -63,3 +76,8 @@ async def test_scheduler_concurrent_cancel(
     )
     # Before the drain, an exact removed count leaves at most MAX_LOGICALLY_DELETED_ITEMS - 1 behind
     assert results[10] >= 400 - 4, f"Removed count lost increments: {results}"
+    # One timeout cancelled itself while running; its decrement kept four cancelled targets below the
+    # full-cleanup threshold, so none was reclaimed until the fifth was cancelled
+    assert stats["decrement"] == (1, 0, 5, 5, 0), (
+        f"Self-cancel decrement lost: {stats['decrement']}"
+    )

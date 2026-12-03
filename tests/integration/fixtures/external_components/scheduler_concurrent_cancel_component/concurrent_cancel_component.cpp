@@ -15,6 +15,10 @@ static constexpr uint32_t RECLAIM_WAIT_MS = 3000;
 // Due before any cancel target but after the reclaim check, which ends well within this
 static constexpr uint32_t BLOCKER_MS = CANCEL_TARGET_MS - 1000;
 static constexpr auto HANDSHAKE_LIMIT = std::chrono::seconds(2);
+// Decrement check: its targets sit behind a live blocker, so only a full cleanup can reclaim them
+static constexpr uint32_t DEC_SELF_MS = 10;
+static constexpr uint32_t DEC_BLOCKER_MS = CANCEL_TARGET_MS - 1000;
+static constexpr uint32_t DEC_STEP_LIMIT_MS = 2000;
 
 // Counts its own destruction once (moved-from copies don't count): a cancelled timeout's boxed
 // callback is destroyed only when the scheduler reclaims the item.
@@ -102,6 +106,10 @@ void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
 void SchedulerConcurrentCancelComponent::loop() {
   const uint32_t loop_count = this->loop_count_.fetch_add(1) + 1;
   const uint32_t now = millis();
+  if (this->dec_state_ != 0) {
+    this->decrement_step_(loop_count, now);
+    return;
+  }
   if (this->state_ == 1 && this->threads_done_.load() == NUM_THREADS) {
     for (auto &th : this->threads_)
       th.join();
@@ -167,6 +175,75 @@ void SchedulerConcurrentCancelComponent::report_results_() {
            this->handshake_timeouts_.load(), this->drain_ran_.load(), this->blocker_ran_.load(),
            this->self_cancelled_.load(), this->pre_drain_reclaimed_);
   ESP_LOGI(TAG, "Concurrent cancel test finished");
+}
+
+void SchedulerConcurrentCancelComponent::schedule_dec_targets_(uint32_t base, std::atomic<int> *reclaimed) {
+  for (uint32_t id = base; id < base + DEC_TARGETS; id++)
+    this->set_timeout(id, CANCEL_TARGET_MS, [s = ReclaimSentinel(reclaimed)]() {});
+}
+
+void SchedulerConcurrentCancelComponent::cancel_dec_targets_(uint32_t first, uint32_t last) {
+  for (uint32_t id = first; id < last; id++) {
+    if (!this->cancel_timeout(id))
+      this->dec_cancel_failed_++;
+  }
+}
+
+// Main-loop only check that the decrement for a self-cancelled running item is not lost: with the
+// removed count exact, four cancelled targets stay below the full-cleanup threshold and are not
+// reclaimed until a fifth is cancelled. A missed decrement would push the count over it one early.
+void SchedulerConcurrentCancelComponent::run_decrement_test() {
+  ESP_LOGI(TAG, "Starting decrement test");
+  this->dec_reset_reclaimed_.store(0);
+  this->dec_reclaimed_.store(0);
+  this->dec_self_cancelled_ = 0;
+  this->dec_early_reclaimed_ = -1;
+  this->dec_cancel_failed_ = 0;
+  this->set_timeout(DEC_BLOCKER_ID, DEC_BLOCKER_MS, []() {});
+  // Cancelling these forces a full cleanup, which leaves the removed count at exactly zero
+  this->schedule_dec_targets_(DEC_RESET_BASE, &this->dec_reset_reclaimed_);
+  this->dec_loop_count_ = this->loop_count_.load();
+  this->dec_state_ = 1;
+}
+
+void SchedulerConcurrentCancelComponent::decrement_step_(uint32_t loop_count, uint32_t now) {
+  // Two loop() passes: a whole scheduler call ran since the last step
+  const bool settled = loop_count - this->dec_loop_count_ >= 2;
+  const bool expired = this->dec_state_ >= 2 && static_cast<int32_t>(now - this->dec_deadline_) >= 0;
+  if (this->dec_state_ == 1 && settled) {
+    this->cancel_dec_targets_(DEC_RESET_BASE, DEC_RESET_BASE + DEC_TARGETS);
+    this->dec_deadline_ = now + DEC_STEP_LIMIT_MS;
+    this->dec_state_ = 2;
+  } else if (this->dec_state_ == 2 && (this->dec_reset_reclaimed_.load() == DEC_TARGETS || expired)) {
+    this->set_timeout(DEC_SELF_ID, DEC_SELF_MS, [this]() {
+      // Still in the heap while running: marked removed now, recycled with a decrement after returning
+      if (this->cancel_timeout(DEC_SELF_ID))
+        this->dec_self_cancelled_++;
+    });
+    this->schedule_dec_targets_(DEC_TARGET_BASE, &this->dec_reclaimed_);
+    this->dec_loop_count_ = loop_count;
+    this->dec_deadline_ = now + DEC_STEP_LIMIT_MS;
+    this->dec_state_ = 3;
+  } else if (this->dec_state_ == 3 && ((this->dec_self_cancelled_ != 0 && settled) || expired)) {
+    // The scheduler call that ran the self-cancelling timeout has already recycled it
+    this->cancel_dec_targets_(DEC_TARGET_BASE, DEC_TARGET_BASE + DEC_TARGETS - 1);
+    this->dec_loop_count_ = loop_count;
+    this->dec_state_ = 4;
+  } else if (this->dec_state_ == 4 && loop_count - this->dec_loop_count_ >= 3) {
+    // At least two scheduler calls ran with four removed items behind the blocker
+    this->dec_early_reclaimed_ = this->dec_reclaimed_.load();
+    this->cancel_dec_targets_(DEC_TARGET_BASE + DEC_TARGETS - 1, DEC_TARGET_BASE + DEC_TARGETS);
+    this->dec_deadline_ = now + DEC_STEP_LIMIT_MS;
+    this->dec_state_ = 5;
+  } else if (this->dec_state_ == 5 && (this->dec_reclaimed_.load() == DEC_TARGETS || expired)) {
+    this->dec_state_ = 0;
+    this->cancel_timeout(DEC_BLOCKER_ID);
+    ESP_LOGI(TAG,
+             "Decrement results: self_cancelled=%d early_reclaimed=%d reclaimed=%d reset_reclaimed=%d cancel_failed=%d",
+             this->dec_self_cancelled_, this->dec_early_reclaimed_, this->dec_reclaimed_.load(),
+             this->dec_reset_reclaimed_.load(), this->dec_cancel_failed_);
+    ESP_LOGI(TAG, "Decrement test finished");
+  }
 }
 
 }  // namespace esphome::scheduler_concurrent_cancel_component
