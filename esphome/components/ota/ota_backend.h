@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#ifdef USE_OTA_STATE_LISTENER
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
 #include <vector>
 #endif
 
@@ -147,6 +147,7 @@ concept OTABackendContract = requires(T backend, size_t image_size, uint8_t *dat
   typename std::bool_constant<T::supports_compression()>;
 };
 
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
 /// Deprecated, use OTAGlobalStateListener. Removed in 2027.7.0.
 class OTAStateListener {
  public:
@@ -155,6 +156,7 @@ class OTAStateListener {
  protected:
   ~OTAStateListener() = default;
 };
+#endif
 
 class OTAComponent : public Component {
 #ifdef USE_OTA_STATE_LISTENER
