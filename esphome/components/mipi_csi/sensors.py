@@ -33,12 +33,15 @@ class SensorDefinition:
 
 # Keys are canonical Espressif driver identifiers, not module names.
 # Keep the existing format table and add capabilities alongside each driver.
+# IPA metadata verified against esp_cam_sensor 2.7.0 (f9414be3aad7):
+# project_include.cmake, the driver Kconfig and its version-1 JSON files.
 SENSORS: dict[str, SensorDefinition] = {
     "GC2053": SensorDefinition(
         (
             "RAW10_1920X1080_30FPS",
             "RAW8_1920X1080_25FPS",
-        )
+        ),
+        ipa=IpaConfiguration("GC2053", "CONFIG_CAMERA_GC2053"),
     ),
     "GC2145": SensorDefinition(
         (
@@ -47,20 +50,30 @@ SENSORS: dict[str, SensorDefinition] = {
             "RGB565_1600X1200_7FPS",
         )
     ),
-    "GC2607": SensorDefinition(("RAW10_1920X1080_25FPS",)),
-    "GC4053": SensorDefinition(("RAW10_1440X1440_25FPS",)),
+    "GC2607": SensorDefinition(
+        ("RAW10_1920X1080_25FPS",),
+        ipa=IpaConfiguration("GC2607", "CONFIG_CAMERA_GC2607"),
+    ),
+    "GC4053": SensorDefinition(
+        ("RAW10_1440X1440_25FPS",),
+        ipa=IpaConfiguration("GC4053", "CONFIG_CAMERA_GC4053"),
+    ),
     "LT6911": SensorDefinition(
         (
             "YUV422_1280X720_60FPS",
             "YUV422_1920X1080_48FPS",
         )
     ),
-    "MIRA220": SensorDefinition(("RAW8_1024X600_15FPS",)),
+    "MIRA220": SensorDefinition(
+        ("RAW8_1024X600_15FPS",),
+        ipa=IpaConfiguration("MIRA220", "CONFIG_CAMERA_MIRA220"),
+    ),
     "MIT245": SensorDefinition(
         (
             "RAW8_1920X1080_30FPS",
             "RAW10_1920X1080_30FPS",
-        )
+        ),
+        ipa=IpaConfiguration("MIT245", "CONFIG_CAMERA_MIT245"),
     ),
     "OS02N10": SensorDefinition(
         (
@@ -69,20 +82,23 @@ SENSORS: dict[str, SensorDefinition] = {
             "RAW8_1920X1080_25FPS",
             "RAW10_1280X720_50FPS",
             "RAW10_1920X1080_25FPS",
-        )
+        ),
+        ipa=IpaConfiguration("OS02N10", "CONFIG_CAMERA_OS02N10"),
     ),
     "OS04C10": SensorDefinition(
         (
             "RAW10_810X1080_30FPS",
             "RAW10_960X1280_30FPS",
             "RAW10_1280X720_25FPS",
-        )
+        ),
+        ipa=IpaConfiguration("OS04C10", "CONFIG_CAMERA_OS04C10"),
     ),
     "OV2710": SensorDefinition(
         (
             "RAW10_1280X720_25FPS",
             "RAW10_1920X1080_25FPS",
-        )
+        ),
+        ipa=IpaConfiguration("OV2710", "CONFIG_CAMERA_OV2710"),
     ),
     "OV5640": SensorDefinition(("RGB565_1280X720_14FPS",)),
     "OV5645": SensorDefinition(
@@ -102,13 +118,15 @@ SENSORS: dict[str, SensorDefinition] = {
             "RAW8_800X1280_50FPS",
             "RAW10_1920X1080_30FPS",
             "RAW10_1280X960_BINNING_45FPS",
-        )
+        ),
+        ipa=IpaConfiguration("OV5647", "CONFIG_CAMERA_OV5647"),
     ),
     "OV9281": SensorDefinition(
         (
             "RAW8_640X400_100FPS",
             "RAW8_1280X720_50FPS",
-        )
+        ),
+        ipa=IpaConfiguration("OV9281", "CONFIG_CAMERA_OV9281"),
     ),
     "SC035HGS": SensorDefinition(
         (
@@ -116,7 +134,8 @@ SENSORS: dict[str, SensorDefinition] = {
             "RAW8_640X480_100FPS",
             "RAW10_640X480_48FPS",
             "RAW10_640X480_120FPS",
-        )
+        ),
+        ipa=IpaConfiguration("SC035HGS", "CONFIG_CAMERA_SC035HGS"),
     ),
     "SC121AT": SensorDefinition(
         (
@@ -128,14 +147,16 @@ SENSORS: dict[str, SensorDefinition] = {
         (
             "RAW10_544X640_60FPS",
             "RAW10_1080X1280_60FPS",
-        )
+        ),
+        ipa=IpaConfiguration("SC132GS", "CONFIG_CAMERA_SC132GS"),
     ),
     "SC1346": SensorDefinition(
         (
             "RAW10_1280X720_25FPS",
             "RAW10_1280X720_30FPS",
             "RAW8_1280X720_30FPS",
-        )
+        ),
+        ipa=IpaConfiguration("SC1346", "CONFIG_CAMERA_SC1346"),
     ),
     "SC202CS": SensorDefinition(
         formats=(
@@ -159,7 +180,8 @@ SENSORS: dict[str, SensorDefinition] = {
             "RAW8_1920X1080_25FPS",
             "RAW10_1920X1080_25FPS",
             "RAW8_1920X1080_30FPS",
-        )
+        ),
+        ipa=IpaConfiguration("SC2331", "CONFIG_CAMERA_SC2331"),
     ),
     "SC2336": SensorDefinition(
         (
@@ -175,15 +197,18 @@ SENSORS: dict[str, SensorDefinition] = {
             "RAW10_1920X1080_25FPS_1_LANE",
             "RAW10_1920X1080_25FPS_2_LANE",
             "RAW10_1920X1080_30FPS",
-        )
+        ),
+        ipa=IpaConfiguration("SC2336", "CONFIG_CAMERA_SC2336"),
     ),
     "SC2337P": SensorDefinition(
         (
             "RAW10_1088X1080_30FPS",
             "RAW10_1920X1080_30FPS",
             "RAW8_1920X1080_30FPS",
-        )
+        ),
+        ipa=IpaConfiguration("SC2337P", "CONFIG_CAMERA_SC2337P"),
     ),
+    # 2.7.0 selects a custom IPA file but does not define its Kconfig path.
     "STI2250": SensorDefinition(("RAW8_800X600_50FPS",)),
     "TC358743": SensorDefinition(
         (

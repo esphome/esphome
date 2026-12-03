@@ -14,6 +14,7 @@ from esphome.components.mipi_csi.const import (
     CONF_IPA_CONFIGURATION_FILE,
     CONF_SENSOR_DRIVER,
 )
+from esphome.components.mipi_csi.sensors import SENSORS
 import esphome.config_validation as cv
 from esphome.const import CONF_SENSOR, KEY_ESP32
 from esphome.core import CORE
@@ -112,7 +113,7 @@ mipi_csi:
     ("sensor", "contents", "match"),
     [
         pytest.param(
-            "OV5647",
+            "OV5645",
             None,
             "Custom IPA configuration is not registered",
             id="wrong_sensor",
@@ -219,3 +220,121 @@ mipi_csi:
         key.startswith(("CONFIG_CAMERA_SC2356", "CONFIG_CAMERA_SC202CS"))
         for key in sdkconfig
     )
+
+
+# Expected support in the pinned esp_cam_sensor 2.7.0 release, checked against
+# project_include.cmake, the sensor Kconfig and vendor JSON headers. Keep this
+# independent of SENSORS so an accidentally omitted or extra capability fails.
+IPA_SENSORS = (
+    "GC2053",
+    "GC2607",
+    "GC4053",
+    "MIRA220",
+    "MIT245",
+    "OS02N10",
+    "OS04C10",
+    "OV2710",
+    "OV5647",
+    "OV9281",
+    "SC035HGS",
+    "SC132GS",
+    "SC1346",
+    "SC202CS",
+    "SC2331",
+    "SC2336",
+    "SC2337P",
+)
+
+
+def test_registered_ipa_capabilities() -> None:
+    """Only drivers with all required upstream IPA options may opt in."""
+    assert {name for name, sensor in SENSORS.items() if sensor.ipa is not None} == set(
+        IPA_SENSORS
+    )
+
+
+@pytest.mark.parametrize("sensor", IPA_SENSORS)
+@pytest.mark.parametrize("custom", [False, True], ids=["vendor_default", "local_file"])
+def test_sensor_ipa_codegen(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    sensor: str,
+    custom: bool,
+) -> None:
+    """Check all verified drivers' build settings and unmodified defaults."""
+    yaml_path = tmp_path / "camera.yaml"
+    yaml_text = f"""\
+esphome:
+  name: p4-ipa-sensor
+
+esp32:
+  board: esp32-p4-evboard
+  framework:
+    type: esp-idf
+
+psram:
+  speed: 100MHz
+
+i2c:
+  scl: GPIO8
+  sda: GPIO7
+
+mipi_csi:
+  name: Camera
+  sensor: {sensor}
+  sccb_frequency: 100kHz
+"""
+    local_file = tmp_path / "custom.json"
+    if custom:
+        # Structural codegen fixture, not a sensor calibration or firmware.
+        local_file.write_text(
+            json.dumps({"version": 1, sensor: {}}), encoding="utf-8"
+        )
+        yaml_text += "  ipa_configuration_file: custom.json\n"
+    yaml_path.write_text(yaml_text, encoding="utf-8")
+    main = generate_main(yaml_path)
+    assert f'"{sensor}"' in main
+
+    data = CORE.data[KEY_ESP32]
+    options = data[KEY_SDKCONFIG_OPTIONS]
+    files = data[KEY_EXTRA_BUILD_FILES]
+    prefix = f"CONFIG_CAMERA_{sensor}"
+    default = f"{prefix}_DEFAULT_IPA_JSON_CONFIGURATION_FILE"
+    customized = f"{prefix}_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE"
+    filename = f"mipi_csi/{sensor.lower()}_ipa.json"
+    assert options[prefix] is True
+    if custom:
+        assert options[default] is False
+        assert options[customized] is True
+        assert options[f"{customized}_PATH"] == str(CORE.relative_build_path(filename))
+        assert files[filename]["path"] == local_file
+    else:
+        assert default not in options
+        assert customized not in options
+        assert f"{customized}_PATH" not in options
+        assert filename not in files
+
+
+@pytest.mark.parametrize(
+    "sensor",
+    ["GC2145", "LT6911", "OV5640", "OV5645", "SC121AT", "STI2250", "TC358743", "SC2356"],
+)
+def test_unregistered_ipa_rejected(sensor: str) -> None:
+    """Do not generate unsupported Kconfig symbols, even for an external driver."""
+    with pytest.raises(cv.Invalid, match="Custom IPA configuration is not registered"):
+        _validate_ipa_configuration(
+            {CONF_SENSOR: sensor, CONF_IPA_CONFIGURATION_FILE: "custom.json"}
+        )
+
+
+@pytest.mark.parametrize("sensor", ["OV5647", "SC2336"])
+def test_other_sensor_calibration_rejected(tmp_path: Path, sensor: str) -> None:
+    """Do not apply SC202CS's JSON to an unrelated driver."""
+    CORE.config_path = tmp_path / "camera.yaml"
+    (tmp_path / "custom.json").write_text(
+        json.dumps({"version": 1, "SC202CS": {}}), encoding="utf-8"
+    )
+    with pytest.raises(cv.Invalid, match=f"with a {sensor} configuration object"):
+        _validate_ipa_configuration(
+            {CONF_SENSOR: sensor, CONF_IPA_CONFIGURATION_FILE: "custom.json"}
+        )
