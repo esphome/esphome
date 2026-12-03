@@ -415,17 +415,21 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 
   if (now_64 - last_print > 2000) {
     last_print = now_64;
-    std::vector<SchedulerItem *> old_items;
     ESP_LOGD(TAG, "Items: count=%zu, pool=%zu, now=%" PRIu64, this->items_.size(), this->scheduler_item_pool_size_,
              now_64);
     // Cleanup before debug output
     this->cleanup_();
-    while (!this->items_.empty()) {
-      SchedulerItem *item;
-      {
-        SchedulerLockGuard guard{this->lock_};
-        item = this->pop_raw_locked_();
-      }
+    // Log a copy in firing order; the items stay in items_ so other threads can still cancel them.
+    // Only the main loop frees items, so the copied pointers stay valid while we log.
+    std::vector<SchedulerItem *> items;
+    {
+      SchedulerLockGuard guard{this->lock_};
+      items = this->items_;
+    }
+    while (!items.empty()) {
+      std::pop_heap(items.begin(), items.end(), SchedulerItem::Cmp{});
+      SchedulerItem *item = items.back();
+      items.pop_back();
 
       SchedulerNameLog name_log;
       bool is_cancelled = is_item_removed_(item);
@@ -434,17 +438,8 @@ uint32_t HOT Scheduler::call(uint32_t now) {
                name_log.format(item->get_name_type(), item->name_key_), item->interval,
                (int64_t) (item->get_next_execution() - now_64), item->get_next_execution(),
                is_cancelled ? LOG_STR_LITERAL(" [CANCELLED]") : LOG_STR_LITERAL(""));
-
-      old_items.push_back(item);
     }
     ESP_LOGD(TAG, "\n");
-
-    {
-      SchedulerLockGuard guard{this->lock_};
-      this->items_ = std::move(old_items);
-      // Rebuild heap after moving items back
-      std::make_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
-    }
   }
 #endif /* ESPHOME_DEBUG_SCHEDULER */
 
