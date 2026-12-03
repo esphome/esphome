@@ -419,8 +419,9 @@ uint32_t HOT Scheduler::call(uint32_t now) {
              now_64);
     // Cleanup before debug output
     this->cleanup_();
-    // Snapshot every logged field under the lock, in firing order, and log only the snapshot: the items
-    // stay in items_ so other threads can still cancel them, and a log callback may recycle them.
+    // Snapshot every logged field under the lock and log only the snapshot: the items stay in items_ so
+    // other threads can still cancel them. Only the main loop (here) recycles heap items, so a cancel
+    // during logging just marks them. Sorting happens after the lock (RP2's guard masks interrupts).
     struct DumpEntry {
       uint64_t next_execution;
       uintptr_t name_key;
@@ -430,19 +431,19 @@ uint32_t HOT Scheduler::call(uint32_t now) {
       NameType name_type;
       bool cancelled;
     };
-    std::vector<DumpEntry> entries;
+    // Reused across dumps; only the main loop resizes items_, so the reservation holds under the lock
+    static std::vector<DumpEntry> entries;
+    entries.clear();
+    entries.reserve(this->items_.size());
     {
       SchedulerLockGuard guard{this->lock_};
-      std::vector<SchedulerItem *> items = this->items_;
-      entries.reserve(items.size());
-      while (!items.empty()) {
-        std::pop_heap(items.begin(), items.end(), SchedulerItem::Cmp{});
-        SchedulerItem *item = items.back();
-        items.pop_back();
+      for (SchedulerItem *item : this->items_) {
         entries.push_back({item->get_next_execution(), item->name_key_, item->get_type_str(), item->get_source(),
                            item->interval, item->get_name_type(), this->is_item_removed_locked_(item)});
       }
     }
+    std::sort(entries.begin(), entries.end(),
+              [](const DumpEntry &a, const DumpEntry &b) { return a.next_execution < b.next_execution; });
     for (const auto &entry : entries) {
       SchedulerNameLog name_log;
       ESP_LOGD(TAG, "  %s '%s/%s' interval=%" PRIu32 " next_execution in %" PRId64 "ms at %" PRIu64 "%s",
