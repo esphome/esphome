@@ -98,6 +98,21 @@ TEST_F(RailTest, WithoutAReferenceOnlyTheWiringDiagnosticsArePublished) {
   EXPECT_TRUE(std::isnan(this->ratio_.state));
 }
 
+TEST_F(RailTest, AFaultAboveTheToleranceIsReportedWithoutAReferenceToo) {
+  const float above = std::nextafter(RAIL_LIMIT, 2 * VCC);
+
+  this->read_(above);
+  EXPECT_TRUE(std::isnan(this->sensor_.state));
+  EXPECT_FLOAT_EQ(above, this->voltage_.state);
+  EXPECT_TRUE(this->sensor_.status_has_warning());
+  EXPECT_EQ(1u, this->count_("above the configured vcc"));
+
+  // The fault clears when the reading is back in range, even with no R0 yet.
+  this->read_(VCC);
+  EXPECT_FALSE(this->sensor_.status_has_warning());
+  EXPECT_FLOAT_EQ(VCC, this->voltage_.state);
+}
+
 TEST_F(RailTest, ACurveWithoutAValueAtTheRailIsReportedOncePerEpisode) {
   this->sensor_.set_r0(10.0f);
   this->sensor_.set_b(0.688f);  // falls to zero as the ratio does
