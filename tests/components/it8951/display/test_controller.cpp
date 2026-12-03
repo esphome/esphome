@@ -335,6 +335,37 @@ TEST(IT8951Controller, WaveformThatAlwaysSticksUsesUpTheResets) {
   EXPECT_EQ(rig.reset.resets, 4) << "the boot reset and three recoveries";
 }
 
+/// The buffered class does not wait for its waveforms, except after a reset, so an engine that sticks after every
+/// reset uses up the resets there too.
+TEST(IT8951Controller, BufferedWaveformThatAlwaysSticksUsesUpTheResets) {
+  Rig rig(false);
+  rig.boot();
+
+  rig.controller.waveform_reads = 60000;
+  for (int i = 0; i < 6 && !rig.display.is_failed(); i++) {
+    rig.display.draw(0, 0, 16, 8);
+    rig.display.update();
+    rig.display.run_for(20000);
+  }
+  EXPECT_TRUE(rig.display.is_failed());
+  EXPECT_EQ(rig.reset.resets, 4) << "the boot reset and three recoveries";
+}
+
+/// Idle, the loop can be off for longer than 2^31 ms; an old deadline then must not hold the next update back.
+TEST(IT8951Controller, UpdateAfterAVeryLongIdle) {
+  Rig rig(true);
+  rig.boot();
+  rig.display.draw(0, 0, 16, 8);
+  rig.display.update();
+  ASSERT_TRUE(rig.display.run_until_idle());
+
+  rig.display.now += 0x80000000u + 10;
+  rig.display.draw(0, 0, 16, 8);
+  rig.display.update();
+  ASSERT_TRUE(rig.display.run_until_idle(1000));
+  EXPECT_EQ(rig.controller.displays.size(), 2u);
+}
+
 /// A controller that completes the handshake but fails right after it (at the configured speed, say) still uses up
 /// the resets, rather than being reset forever.
 TEST(IT8951Controller, FailureAfterTheHandshakeUsesUpTheResets) {

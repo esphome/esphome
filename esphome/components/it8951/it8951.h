@@ -17,11 +17,9 @@ namespace esphome::it8951 {
 
 using namespace display;
 
-#ifdef USE_HOST
 namespace testing {
 class IT8951Access;
-}
-#endif
+}  // namespace testing
 
 // Steps of the controller state machine. A step does all of its SPI work at once: every transaction waits for HW_RDY
 // itself and takes microseconds. Only the long waits span loop passes: the reset and boot delays, a busy controller,
@@ -145,9 +143,8 @@ class IT8951Display : public Display,
   bool pixel_axes_swapped() const override { return this->effective_transform_ & TRANSFORM_SWAP_XY; }
 
  protected:
-#ifdef USE_HOST
+  // clang-tidy compiles the host tests without USE_HOST, so the friend is unconditional
   friend class testing::IT8951Access;
-#endif
   int get_height_internal() override { return this->height_; }
   int get_width_internal() override { return this->width_; }
 

@@ -83,13 +83,14 @@ bool IT8951Display::teardown() {
 // --- State machine -----------------------------------------------------------
 
 void IT8951Display::run_(uint32_t now) {
+  // Delays belong to the steps of an update or a reset; idle, the loop can be off for longer than 2^31 ms, after which
+  // an old deadline would look like a future one
   const auto remaining = static_cast<int32_t>(this->delay_until_ - now);
-  if (remaining > 0) {
+  if (remaining > 0 && this->step_ != Step::STEP_IDLE) {
     // Running the loop continuously only shortens a delay shorter than one loop interval
     this->high_freq_.set(static_cast<uint32_t>(remaining) <= App.get_loop_interval());
     return;
   }
-  // A deadline left behind would look like a future one once the clock is 2^31 ms past it
   this->delay_until_ = now;
 
   const bool uses_spi = this->wait_ != WaveformWait::WAVEFORM_WAIT_NONE ||
@@ -532,9 +533,10 @@ bool IT8951Display::step_display_(uint32_t now) {
   }
   if (!this->display_area_(this->area_x_, this->area_y_, this->area_w_, this->area_h_, this->active_mode_))
     return false;
-  if (this->waits_for_waveform() || this->sleep_when_done_) {
+  if (this->waits_for_waveform() || this->sleep_when_done_ || this->recovery_attempts_ != 0) {
     // Direct draw: LVGL draws into image memory once this is idle, so stay busy until the waveform has read it.
     // Sleep: the panel supply may be cut once the controller sleeps, so let the waveform end first.
+    // After a reset: it has worked only once a waveform finishes (see STEP_FINISH).
     this->wait_for_(WaveformWait::WAVEFORM_WAIT_STARTED, now);
     this->step_ = this->sleep_when_done_ ? Step::STEP_SLEEP : Step::STEP_FINISH;
   } else {
@@ -862,7 +864,7 @@ void IT8951DirectDisplay::on_initialised() {
 bool IT8951DirectDisplay::begin_write_() {
   // From the start of an update until its waveform has finished, the state machine owns the bus and image memory. A
   // deferred fill would erase anything drawn before on_idle() runs it, so that waits too.
-  if (!this->initialised_ || this->step_ != Step::STEP_IDLE || this->fill_pending_)
+  if (this->is_failed() || !this->initialised_ || this->step_ != Step::STEP_IDLE || this->fill_pending_)
     return false;
   if (this->asleep_) {
     if (!this->command_(TCON_SYS_RUN)) {

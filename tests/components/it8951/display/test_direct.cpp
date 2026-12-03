@@ -137,5 +137,22 @@ TEST(IT8951Direct, ResetClearsImageMemoryAndAsksForARedraw) {
   EXPECT_TRUE(rig.display.take_redraw_request());
 }
 
+/// Once the component has given up, a block LVGL flushes is not sent to the controller.
+TEST(IT8951Direct, NothingIsWrittenOnceFailed) {
+  DirectRig rig;
+  rig.boot();
+  rig.controller.waveform_reads = 60000;
+  for (int i = 0; i < 4 && !rig.display.is_failed(); i++) {
+    rig.flush(0, 0, 16, 8);
+    rig.display.update();
+    rig.run_for(20000);
+  }
+  ASSERT_TRUE(rig.display.is_failed());
+
+  const size_t loads = rig.controller.loads.size();
+  rig.flush(0, 0, 16, 8);
+  EXPECT_EQ(rig.controller.loads.size(), loads);
+}
+
 }  // namespace
 }  // namespace esphome::it8951::testing

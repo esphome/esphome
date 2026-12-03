@@ -220,6 +220,20 @@ def test_direct_draw_rejected(
     assert error in re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
 
 
+def test_direct_draw_rejects_swap_xy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """LVGL lays out the native panel size, so direct draw cannot swap the axes."""
+    display = (
+        _DIRECT + "transform:\n  mirror_x: false\n  mirror_y: false\n  swap_xy: true\n"
+    )
+    CORE.config_path = _config(tmp_path, display, _LVGL)
+    assert read_config({}) is None
+    assert "'swap_xy' cannot be used with 'direct_draw'" in re.sub(
+        r"\x1b\[[0-9;]*m", "", capsys.readouterr().out
+    )
+
+
 @pytest.mark.parametrize(
     ("grayscale", "width", "align", "direct_draw"),
     [

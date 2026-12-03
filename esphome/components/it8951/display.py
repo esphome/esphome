@@ -308,7 +308,12 @@ def _model_schema(config: ConfigType) -> cv.Schema:
     return schema.extend(pin_extra)
 
 
-@model_schema_extractor(IT8951Model.models, _model_schema)
+# The generic model would make dimensions and pins look required and leave out
+# force_temperature; a board preset shows every key, all optional.
+@model_schema_extractor(
+    IT8951Model.models,
+    lambda _: _model_schema({CONF_MODEL: "SEEED-RETERMINAL-E1003"}),
+)
 def _customise_schema(config: ConfigType) -> ConfigType:
     config = cv.Schema(
         {
@@ -372,6 +377,13 @@ def _final_validate(config: ConfigType) -> None:
             raise cv.Invalid(
                 f"'{CONF_DIRECT_DRAW}' requires an LVGL instance that draws on this display.",
                 [CONF_DIRECT_DRAW],
+            )
+        # LVGL lays out the native panel size, which a swap would not match
+        if config.get(CONF_TRANSFORM, {}).get(CONF_SWAP_XY):
+            raise cv.Invalid(
+                f"'{CONF_SWAP_XY}' cannot be used with '{CONF_DIRECT_DRAW}': "
+                "set 'rotation' in the LVGL config instead.",
+                [CONF_TRANSFORM, CONF_SWAP_XY],
             )
         # They draw at any position, and not only while the panel is idle
         if writers := display.get_external_writers(config[CONF_ID]):
