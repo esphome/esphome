@@ -50,6 +50,13 @@ void BLECharacteristic::parse_descriptors() {
     desc->handle = result.handle;
     desc->characteristic = this;
     this->descriptors.push_back(desc);
+    // Bluedroid files characteristics past CONFIG_BT_GATTC_MAX_CACHE_CHAR as descriptors of the last one kept
+    if (result.uuid.len == ESP_UUID_LEN_16 && result.uuid.uuid.uuid16 == ESP_GATT_UUID_CHAR_DECLARE) {
+      ESP_LOGW(TAG,
+               "[%d] [%s] Characteristic declared at handle 0x%x was dropped during discovery; raise esp32_ble "
+               "max_discovered_characteristics",
+               this->service->client->get_connection_index(), this->service->client->address_str(), result.handle);
+    }
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
     char uuid_buf[espbt::UUID_STR_LEN];
     desc->uuid.to_str(uuid_buf);
