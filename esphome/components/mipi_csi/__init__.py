@@ -97,9 +97,7 @@ def _resolve_sensor(config: ConfigType) -> ConfigType:
     value = config[CONF_SENSOR]
     if (driver := config.get(CONF_SENSOR_DRIVER)) is not None:
         definition = SENSORS.get(driver)
-        if definition is None or (
-            value != driver and value not in definition.aliases
-        ):
+        if definition is None or (value != driver and value not in definition.aliases):
             raise cv.Invalid(
                 f"Sensor '{value}' is not a registered alias of driver '{driver}'",
                 path=[CONF_SENSOR_DRIVER],
@@ -108,7 +106,7 @@ def _resolve_sensor(config: ConfigType) -> ConfigType:
         return config
 
     if value not in SENSORS:
-        # Warn only: real sensors such as SC2356 are one digit from a built-in name
+        # Warn only: existing external driver configurations must remain valid.
         close = difflib.get_close_matches(value, SENSOR_FORMATS, n=1, cutoff=0.8)
         _LOGGER.warning(
             "Sensor '%s' is not built into esp_cam_sensor%s. Its driver must come from another "
@@ -351,7 +349,9 @@ def _add_idf_config(config: ConfigType) -> None:
     if (path := config.get(CONF_IPA_CONFIGURATION_FILE)) is not None:
         filename = f"mipi_csi/{sensor.lower()}_ipa.json"
         add_extra_build_file(filename, path)
-        prefix = SENSORS[sensor].ipa.kconfig_prefix
+        ipa = SENSORS[sensor].ipa
+        assert ipa is not None  # Verified by the configuration validator.
+        prefix = ipa.kconfig_prefix
         add_idf_sdkconfig_option(f"{prefix}_DEFAULT_IPA_JSON_CONFIGURATION_FILE", False)
         add_idf_sdkconfig_option(
             f"{prefix}_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE", True

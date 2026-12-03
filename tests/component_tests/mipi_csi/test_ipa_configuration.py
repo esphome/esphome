@@ -112,7 +112,10 @@ mipi_csi:
     ("sensor", "contents", "match"),
     [
         pytest.param(
-            "OV5647", None, "Custom IPA configuration is not registered", id="wrong_sensor"
+            "OV5647",
+            None,
+            "Custom IPA configuration is not registered",
+            id="wrong_sensor",
         ),
         pytest.param("SC202CS", None, "Cannot read IPA configuration", id="missing"),
         pytest.param(
