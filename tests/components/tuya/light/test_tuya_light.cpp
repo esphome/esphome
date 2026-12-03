@@ -17,7 +17,8 @@ constexpr uint8_t DIMMER_DP = 2;
 // Half a step of the 0-255 brightness Home Assistant shows.
 constexpr float HALF_STEP = 0.5f / 255.0f;
 
-// Built like codegen's table: pow(i / 255, gamma) scaled to 16 bits, never rounding a non-zero entry to zero.
+// Built like generate_gamma_table() in esphome/components/light/__init__.py: pow(i / 255, gamma) scaled to
+// 16 bits, never rounding a non-zero entry to zero.
 light::GammaTable build_gamma_table(double gamma) {
   light::GammaTable table{};
   for (int i = 1; i < 256; i++) {
@@ -41,12 +42,11 @@ class TuyaDimmerTest : public ::testing::Test {
     this->light_.set_max_value(1000);
   }
 
-  // Starts the light with a gamma correction (1.0 means none), switched on at full brightness.
+  // Starts the light switched on at full brightness. Codegen always sets a gamma table, also for the tuya
+  // light's default gamma_correct of 1.0, so the tests do too.
   void start_(double gamma) {
-    if (gamma != 1.0) {
-      this->table_ = build_gamma_table(gamma);
-      this->state_.set_gamma_table(&this->table_);
-    }
+    this->table_ = build_gamma_table(gamma);
+    this->state_.set_gamma_table(&this->table_);
     this->state_.setup();
     this->light_.setup();
     this->state_.loop();
@@ -61,7 +61,8 @@ class TuyaDimmerTest : public ::testing::Test {
     this->state_.loop();
   }
 
-  // Lets the light write whatever a report made it want to write.
+  // Lets the light write whatever a report made it want to write. A loop() runs the pending write; the
+  // extra ones show that nothing follows it.
   void settle_() {
     for (int i = 0; i < 4; i++)
       this->state_.loop();
@@ -144,12 +145,12 @@ TEST_F(TuyaDimmerTest, ReturnToAnEarlierBrightnessAtTheDimmerIsApplied) {
   for (uint32_t value : {250u, 750u, 250u}) {
     this->tuya_.report_integer(DIMMER_DP, value);
     this->settle_();
-    EXPECT_FLOAT_EQ(this->brightness_(), value / 1000.0f) << "after the dimmer reported " << value;
+    EXPECT_NEAR(this->brightness_(), value / 1000.0f, HALF_STEP) << "after the dimmer reported " << value;
   }
   EXPECT_TRUE(this->writes_().empty());
 }
 
-// Without gamma correction the datapoint maps linearly, as before.
+// With gamma_correct 1.0 the datapoint maps linearly, as before.
 TEST_F(TuyaDimmerTest, LinearWithoutGamma) {
   this->start_(1.0);
 
@@ -159,7 +160,22 @@ TEST_F(TuyaDimmerTest, LinearWithoutGamma) {
 
   this->tuya_.report_integer(DIMMER_DP, 300);
   this->settle_();
-  EXPECT_FLOAT_EQ(this->brightness_(), 0.3f);
+  EXPECT_NEAR(this->brightness_(), 0.3f, HALF_STEP);
+}
+
+// Below about 19% at gamma 2.8 the value is clamped to min_value. Its echo maps to the brightness of
+// min_value, which the light takes on without writing anything back.
+TEST_F(TuyaDimmerTest, EchoOfAWriteClampedToTheMinimumIsNotWrittenBack) {
+  this->start_(2.8);
+
+  this->set_brightness_(0.1f);
+  ASSERT_EQ(this->writes_().size(), 1u);
+  EXPECT_EQ(this->writes_().back(), 10u);
+
+  this->tuya_.report_integer(DIMMER_DP, 10);
+  this->settle_();
+  EXPECT_NEAR(this->brightness_(), std::pow(0.01f, 1.0f / 2.8f), 2 * HALF_STEP);
+  EXPECT_EQ(this->writes_().size(), 1u);
 }
 
 }  // namespace esphome::tuya::testing
