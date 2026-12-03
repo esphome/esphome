@@ -4,6 +4,7 @@
 
 #include "esphome/core/log.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #include "esp_cache.h"
@@ -56,10 +57,20 @@ void LvglOrtho::setup() {
   }
   this->stride_ = static_cast<uint32_t>(this->width_) * 2;
   const size_t size = (static_cast<size_t>(this->stride_) * this->height_ + LINE - 1) & ~(LINE - 1);
-  this->buf_ = static_cast<uint8_t *>(heap_caps_aligned_alloc(LINE, size, MALLOC_CAP_SPIRAM));
-  if (this->buf_ == nullptr) {
-    this->mark_failed(LOG_STR("No PSRAM for Ortho framebuffer"));
-    return;
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+  if (this->native_dsi_ != nullptr) {
+    if (!this->prepare_native_()) {
+      this->mark_failed(LOG_STR("Native DSI requires three compatible panel buffers"));
+      return;
+    }
+  } else
+#endif
+  {
+    this->buf_ = static_cast<uint8_t *>(heap_caps_aligned_alloc(LINE, size, MALLOC_CAP_SPIRAM));
+    if (this->buf_ == nullptr) {
+      this->mark_failed(LOG_STR("No PSRAM for Ortho framebuffer"));
+      return;
+    }
   }
   // Bound the optional renderer to one allocation block and two pipeline tiles.
   // The actual allocation and tile size depend on hardware availability.
@@ -91,9 +102,33 @@ void LvglOrtho::setup() {
       ESP_LOGW(TAG, "Second core unavailable, using one core");
     }
   }
-  memset(this->buf_, 0, size);
-  lv_display_set_buffers_with_stride(this->disp_, this->buf_, nullptr, size, this->stride_,
-                                     LV_DISPLAY_RENDER_MODE_DIRECT);
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+  if (this->native_dsi_ != nullptr) {
+    // FB0 is initially scanned out. LVGL rotates strictly 1 -> 2 -> 0.
+    // The DSI driver fences the previous submission before each swap.
+    const size_t native_size = static_cast<size_t>(this->stride_) * this->height_;
+    lv_display_set_buffers_with_stride(this->disp_, this->panel_fbs_[1], this->panel_fbs_[2], native_size,
+                                       this->stride_, LV_DISPLAY_RENDER_MODE_DIRECT);
+    lv_draw_buf_init(&this->third_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_,
+                     this->panel_fbs_[0], native_size);
+    lv_display_set_3rd_draw_buffer(this->disp_, &this->third_);
+    // Mandatory: default LVGL triple-buffer synchronization may write to
+    // the other off-screen buffer while the deferred DMA fence is pending.
+    if (!lv_draw_ortho_take_sync(this->disp_)) {
+      ESP_LOGE(TAG, "Cannot take native buffer synchronization; refusing unsafe rendering");
+      std::abort();
+    }
+    this->report_at_ = millis();
+    this->last_sync_bytes_ = lv_draw_ortho_get_stats()->sync_bytes_copied;
+    this->set_interval("native_stats", 10000, [this]() { this->report_native_(); });
+    ESP_LOGI(TAG, "Native DSI framebuffer API (PR #23332), three buffers, deferred fence");
+  } else
+#endif
+  {
+    memset(this->buf_, 0, size);
+    lv_display_set_buffers_with_stride(this->disp_, this->buf_, nullptr, size, this->stride_,
+                                       LV_DISPLAY_RENDER_MODE_DIRECT);
+  }
   instance_ = this;
   lv_display_set_flush_cb(this->disp_, flush_cb);
   lv_obj_invalidate(lv_display_get_screen_active(this->disp_));
@@ -104,6 +139,9 @@ void LvglOrtho::dump_config() {
   ESP_LOGCONFIG(TAG, "  Rotation: %d degrees", this->degrees_);
   ESP_LOGCONFIG(TAG, "  PPA: %s", YESNO(this->ppa_on_));
   ESP_LOGCONFIG(TAG, "  Cores: %d", this->cores_on_ ? 2 : 1);
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+  ESP_LOGCONFIG(TAG, "  Native DSI: %s", YESNO(this->native_dsi_ != nullptr && !this->is_failed()));
+#endif
   if (!this->is_failed()) {
     const auto *stats = lv_draw_ortho_get_stats();
     ESP_LOGCONFIG(TAG, "  Tile pool: %u bytes (%u blocks), tile: %u bytes", (unsigned) stats->tile_pool_bytes,
@@ -111,7 +149,69 @@ void LvglOrtho::dump_config() {
   }
 }
 
-void LvglOrtho::flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t * /*px_map*/) {
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+bool LvglOrtho::prepare_native_() {
+  auto *panel = this->native_dsi_;
+  if (panel->is_failed() || !panel->supports_native_presentation(true) || panel->get_num_framebuffers() != 3)
+    return false;
+  for (uint8_t i = 0; i < 3; i++) {
+    void *fb = panel->get_framebuffer(i);
+    if (fb == nullptr || fb != lv_draw_buf_align(fb, LV_COLOR_FORMAT_RGB565))
+      return false;
+    for (uint8_t j = 0; j < i; j++) {
+      if (fb == this->panel_fbs_[j])
+        return false;
+    }
+    this->panel_fbs_[i] = fb;
+  }
+  return true;
+}
+
+void LvglOrtho::present_native_(uint8_t *px_map) {
+  // Never continue after a failed swap: LVGL would rotate to a buffer
+  // whose DMA ownership may be unknown. Fail-stop before flush_ready.
+  if (px_map != this->panel_fbs_[this->next_fb_]) {
+    ESP_LOGE(TAG, "Unexpected native framebuffer rotation; stopping before unsafe reuse");
+    std::abort();
+  }
+  const uint32_t start = micros();
+  if (!this->native_dsi_->present_framebuffer(px_map, true)) {
+    ESP_LOGE(TAG, "Native DSI presentation failed; stopping before unsafe reuse");
+    std::abort();
+  }
+  this->next_fb_ = (this->next_fb_ + 1) % 3;
+  this->present_us_ += micros() - start;
+  this->presents_++;
+}
+
+void LvglOrtho::report_native_() {
+  const uint32_t now = millis();
+  const uint32_t elapsed = now - this->report_at_;
+  if (elapsed == 0)
+    return;
+  const auto *stats = lv_draw_ortho_get_stats();
+  const uint64_t sync_bytes = stats->sync_bytes_copied - this->last_sync_bytes_;
+  ESP_LOGI(TAG, "native DSI present: %.2f screens/s, %.3f ms/frame, %u successful presents, 0 panel rows copied; sync=%u KiB",
+           this->presents_ * 1000.0f / elapsed,
+           this->presents_ ? this->present_us_ / (1000.0f * this->presents_) : 0.0f,
+           (unsigned) this->presents_, (unsigned) (sync_bytes / 1024));
+  this->report_at_ = now;
+  this->last_sync_bytes_ = stats->sync_bytes_copied;
+  this->present_us_ = this->presents_ = 0;
+}
+#endif
+
+void LvglOrtho::flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+  if (instance_ != nullptr && instance_->native_dsi_ != nullptr) {
+    // Even if paused mid-refresh, complete the buffer rotation.
+    if (lv_display_flush_is_last(disp))
+      instance_->present_native_(px_map);
+    lv_display_flush_ready(disp);
+    return;
+  }
+#endif
+  (void) px_map;
   if (instance_ != nullptr && !instance_->parent_->is_paused()) {
     lv_area_t native;
     lv_draw_ortho_native_area(disp, area, &native);

@@ -28,6 +28,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_ROTATION): cv.one_of(90, 180, 270, int=True),
             cv.Optional("ppa", default=True): cv.boolean,
             cv.Optional("cores", default=1): cv.int_range(min=1, max=2),
+            cv.Optional("native_dsi", default=False): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     only_on_variant(supported=[VARIANT_ESP32P4]),
@@ -59,6 +60,14 @@ def _final_validate(config):
         raise cv.Invalid("lvgl_ortho requires little_endian RGB565")
     if panel_config.get(CONF_ROTATION, 0) != 0:
         raise cv.Invalid("Specify rotation only in lvgl_ortho, not display")
+    if config["native_dsi"]:
+        if panel_config.get("framebuffers") != 3:
+            raise cv.Invalid("native_dsi requires PR #23332 and framebuffers: 3")
+        for key in ("pixel_mode", "color_depth"):
+            if str(panel_config.get(key, "")).removesuffix("bit") != "16":
+                raise cv.Invalid("native_dsi requires a native RGB565 panel")
+        if "lambda" in panel_config or "pages" in panel_config:
+            raise cv.Invalid("native_dsi requires exclusive LVGL display ownership")
     return config
 
 
@@ -84,3 +93,6 @@ async def to_code(config):
     cg.add(var.set_ppa(config["ppa"]))
     cg.add(var.set_cores(config["cores"]))
     cg.add_define("USE_LVGL_ORTHO")
+    if config["native_dsi"]:
+        cg.add_define("USE_LVGL_ORTHO_NATIVE_DSI")
+        cg.add(var.set_native_dsi(panel))

@@ -10,6 +10,10 @@
 
 #include <lvgl.h>
 
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+#include "esphome/components/mipi_dsi/mipi_dsi.h"
+#endif
+
 namespace esphome::lvgl_ortho {
 
 class LvglOrtho : public Component {
@@ -20,6 +24,10 @@ class LvglOrtho : public Component {
   void set_ppa(bool ppa) { this->ppa_ = ppa; }
   void set_cores(int cores) { this->cores_ = cores; }
 
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+  void set_native_dsi(mipi_dsi::MipiDsi *panel) { this->native_dsi_ = panel; }
+#endif
+
   void setup() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::LATE; }
@@ -28,6 +36,18 @@ class LvglOrtho : public Component {
   static LvglOrtho *instance_;
   static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
   void copy_native_(const lv_area_t &in);
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+  bool prepare_native_();
+  void present_native_(uint8_t *px_map);
+  void report_native_();
+  mipi_dsi::MipiDsi *native_dsi_{nullptr};
+  void *panel_fbs_[3]{};
+  lv_draw_buf_t third_{};
+  uint8_t next_fb_{1};
+  uint32_t presents_{0}, present_us_{0};
+  uint64_t last_sync_bytes_{0};
+  uint32_t report_at_{0};
+#endif
 
   lvgl::LvglComponent *parent_{nullptr};
   display::Display *display_{nullptr};
