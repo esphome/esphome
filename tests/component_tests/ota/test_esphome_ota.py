@@ -437,13 +437,13 @@ def test_encryption_with_web_server_ota_disabled_does_not_warn(
 
 
 @pytest.mark.parametrize(
-    ("password", "api_conf", "reuse_hint", "provisioning_warning"),
+    ("password", "api_conf", "hint"),
     [
-        ("pw", {}, False, False),
-        ("pw", {CONF_ENCRYPTION: {CONF_KEY: API_KEY}}, True, False),
-        ("pw", {CONF_ENCRYPTION: {}}, False, True),
+        ("pw", {}, None),
+        ("pw", {CONF_ENCRYPTION: {CONF_KEY: API_KEY}}, "reuses the 'api' key"),
+        ("pw", {CONF_ENCRYPTION: {}}, "provisioned at runtime and cannot be reused"),
         # An empty password still compiles the check for set_auth_password()
-        ("", {}, False, False),
+        ("", {}, None),
     ],
     ids=["no_api_key", "static_api_key", "runtime_api_key", "empty_password"],
 )
@@ -451,12 +451,10 @@ def test_password_is_deprecated(
     caplog: pytest.LogCaptureFixture,
     password: str,
     api_conf: dict[str, Any],
-    reuse_hint: bool,
-    provisioning_warning: bool,
+    hint: str | None,
 ) -> None:
-    """Every password warns that it is going away; a static api key adds the
-    hint that a bare encryption block reuses it, and a runtime provisioned key
-    keeps its own warning."""
+    """Every password warns once that it is going away, with the next step for
+    a static api key (reuse it) or a runtime provisioned one (own key)."""
     full_conf = {
         CONF_API: api_conf,
         CONF_OTA: [_make_ota_config(port=3232, **{CONF_PASSWORD: password})],
@@ -466,13 +464,12 @@ def test_password_is_deprecated(
         with caplog.at_level(logging.WARNING):
             ota_esphome_final_validate({})
         messages = [r.message for r in caplog.records]
-        deprecations = [m for m in messages if "removed in ESPHome 2027.7.0" in m]
-        assert len(deprecations) == 1
-        assert ("reuses the 'api' key" in deprecations[0]) is reuse_hint
-        assert (
-            any("provisioned at runtime also authenticates" in m for m in messages)
-            is provisioning_warning
-        )
+        assert len(messages) == 1
+        assert "removed in ESPHome 2027.7.0" in messages[0]
+        if hint is not None:
+            assert hint in messages[0]
+        else:
+            assert "(" not in messages[0]
     finally:
         fv.full_config.reset(token)
 

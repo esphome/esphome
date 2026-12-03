@@ -159,11 +159,15 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
         if CONF_PASSWORD not in ota_conf:
             continue
         # Remove before 2027.7.0: the password becomes an error, except next to allow_plaintext_upload
-        reuse_hint = (
-            f" (a bare '{CONF_ENCRYPTION}:' block reuses the '{CONF_API}' key)"
-            if static_encryption_key(api_conf) is not None
-            else ""
-        )
+        if static_encryption_key(api_conf) is not None:
+            hint = f" (a bare '{CONF_ENCRYPTION}:' block reuses the '{CONF_API}' key)"
+        elif CONF_ENCRYPTION in api_conf:
+            hint = (
+                f" with its own '{CONF_KEY}:' (the '{CONF_API}' key is provisioned "
+                "at runtime and cannot be reused)"
+            )
+        else:
+            hint = ""
         _LOGGER.warning(
             "'%s' %s is deprecated and will be removed in ESPHome 2027.7.0. "
             "It authenticates the uploader but does not encrypt the upload, so "
@@ -173,22 +177,8 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
             CONF_OTA,
             CONF_PASSWORD,
             CONF_ENCRYPTION,
-            reuse_hint,
+            hint,
         )
-        if CONF_ENCRYPTION in api_conf and not api_conf[CONF_ENCRYPTION].get(CONF_KEY):
-            # The CLI still needs the password; whoever provisions the key skips it
-            _LOGGER.warning(
-                "The '%s' %s %s provisioned at runtime also authenticates OTA "
-                "uploads once provisioned; '%s' %s then only guards plaintext "
-                "uploads. Whoever provisions the key can upload firmware "
-                "without the password, so add a 'provisioning:' block to limit "
-                "when that is possible",
-                CONF_API,
-                CONF_ENCRYPTION,
-                CONF_KEY,
-                CONF_OTA,
-                CONF_PASSWORD,
-            )
     # web_server and prometheus keep the shared listener up; the captive
     # portal's copy only exists on the fallback AP and is the recovery path.
     # web_server `ota: false` gates /update behind the captive portal on
