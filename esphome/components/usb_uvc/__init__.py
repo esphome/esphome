@@ -5,9 +5,9 @@ from esphome.components import esp32, logger, network, psram
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.esp32.const import VARIANT_ESP32P4
 import esphome.config_validation as cv
-import esphome.final_validate as fv
 from esphome.const import CONF_ID, CONF_RESOLUTION, Framework
 from esphome.core.entity_helpers import setup_entity
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 DOMAIN = "usb_uvc"

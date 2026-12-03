@@ -282,7 +282,8 @@ bool UsbUvcCamera::copy_frame_(const uint8_t *data, size_t length) {
     // The main loop only requests a frame once all consumers have released it.
     this->frame_.reset();
     this->frame_capacity_ = 0;
-    this->frame_ = RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_EXTERNAL).make_unique_array_for_overwrite(capacity);
+    this->frame_ =
+        RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::ALLOC_EXTERNAL).make_unique_array_for_overwrite(capacity);
     if (!this->frame_) {
       ESP_LOGW(TAG, "Failed to allocate %zu bytes for USB camera frame", capacity);
       return false;
