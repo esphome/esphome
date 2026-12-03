@@ -160,10 +160,10 @@ def wizard_file(**kwargs: Unpack[WizardFileKwargs]) -> str:
     # The api key also secures OTA; a password only serves older uploaders
     config += "\nota:\n"
     config += "  - platform: esphome\n"
-    if "ota_password" in kwargs:
-        config += f'    password: "{kwargs["ota_password"]}"'
-    elif "api_encryption_key" in kwargs:
+    if "api_encryption_key" in kwargs:
         config += "    encryption:"
+    elif "ota_password" in kwargs:
+        config += f'    password: "{kwargs["ota_password"]}"'
 
     # Configuring wifi
     config += "\n\nwifi:\n"

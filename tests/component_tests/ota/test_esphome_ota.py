@@ -436,29 +436,25 @@ def test_encryption_with_web_server_ota_disabled_does_not_warn(
         fv.full_config.reset(token)
 
 
-def test_password_with_api_key_warns(caplog: pytest.LogCaptureFixture) -> None:
-    """A static api key makes the device offer encryption and the CLI take
-    it, so the password is dead weight; the config validates with a warning."""
-    full_conf = {
-        CONF_API: {CONF_ENCRYPTION: {CONF_KEY: API_KEY}},
-        CONF_OTA: [_make_ota_config(port=3232, **{CONF_PASSWORD: "pw"})],
-    }
-    token = fv.full_config.set(full_conf)
-    try:
-        with caplog.at_level(logging.WARNING):
-            ota_esphome_final_validate({})
-        assert any("wastes significant flash" in r.message for r in caplog.records)
-    finally:
-        fv.full_config.reset(token)
-
-
-def test_password_with_runtime_api_key_warns_differently(
+@pytest.mark.parametrize(
+    ("api_conf", "reuse_hint", "provisioning_warning"),
+    [
+        ({}, False, False),
+        ({CONF_ENCRYPTION: {CONF_KEY: API_KEY}}, True, False),
+        ({CONF_ENCRYPTION: {}}, False, True),
+    ],
+)
+def test_password_is_deprecated(
     caplog: pytest.LogCaptureFixture,
+    api_conf: dict[str, Any],
+    reuse_hint: bool,
+    provisioning_warning: bool,
 ) -> None:
-    """The CLI still needs the password, but the provisioned key also
-    authenticates uploads; the warning says so without the flash advice."""
+    """Every password warns that it is going away; a static api key adds the
+    hint that a bare encryption block reuses it, and a runtime provisioned key
+    keeps its own warning."""
     full_conf = {
-        CONF_API: {CONF_ENCRYPTION: {}},
+        CONF_API: api_conf,
         CONF_OTA: [_make_ota_config(port=3232, **{CONF_PASSWORD: "pw"})],
     }
     token = fv.full_config.set(full_conf)
@@ -466,25 +462,53 @@ def test_password_with_runtime_api_key_warns_differently(
         with caplog.at_level(logging.WARNING):
             ota_esphome_final_validate({})
         messages = [r.message for r in caplog.records]
-        assert any("provisioned at runtime also authenticates" in m for m in messages)
-        assert not any("wastes significant flash" in m for m in messages)
+        deprecations = [m for m in messages if "removed in ESPHome 2027.7.0" in m]
+        assert len(deprecations) == 1
+        assert ("reuses the 'api' key" in deprecations[0]) is reuse_hint
+        assert (
+            any("provisioned at runtime also authenticates" in m for m in messages)
+            is provisioning_warning
+        )
     finally:
         fv.full_config.reset(token)
 
 
-def test_password_without_api_key_no_warning(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Without an api key there is no offer, so nothing to warn about."""
+def test_empty_password_is_deprecated(caplog: pytest.LogCaptureFixture) -> None:
+    """An empty password still compiles the check for set_auth_password(), so it warns too."""
     full_conf = {
         CONF_API: {},
-        CONF_OTA: [_make_ota_config(port=3232, **{CONF_PASSWORD: "pw"})],
+        CONF_OTA: [_make_ota_config(port=3232, **{CONF_PASSWORD: ""})],
     }
     token = fv.full_config.set(full_conf)
     try:
         with caplog.at_level(logging.WARNING):
             ota_esphome_final_validate({})
-        assert not any("authenticates" in r.message for r in caplog.records)
+        assert any("removed in ESPHome 2027.7.0" in r.message for r in caplog.records)
+    finally:
+        fv.full_config.reset(token)
+
+
+@pytest.mark.parametrize(
+    "ota_extra",
+    [
+        {},
+        {
+            CONF_PASSWORD: "pw",
+            CONF_ENCRYPTION: {CONF_KEY: OTHER_KEY, CONF_ALLOW_PLAINTEXT_UPLOAD: True},
+        },
+    ],
+    ids=["no_password", "migration_install"],
+)
+def test_no_deprecation(
+    caplog: pytest.LogCaptureFixture, ota_extra: dict[str, Any]
+) -> None:
+    """No password, or the password a migration install only answers on the uploader side."""
+    full_conf = {CONF_API: {}, CONF_OTA: [_make_ota_config(port=3232, **ota_extra)]}
+    token = fv.full_config.set(full_conf)
+    try:
+        with caplog.at_level(logging.WARNING):
+            ota_esphome_final_validate({})
+        assert not any("deprecated" in r.message for r in caplog.records)
     finally:
         fv.full_config.reset(token)
 

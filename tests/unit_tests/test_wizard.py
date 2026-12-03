@@ -137,6 +137,22 @@ def test_config_file_should_include_ota_when_password_set(
     assert 'password: "foo"' in config
 
 
+def test_config_file_prefers_api_key_over_ota_password(
+    default_config: dict[str, Any],
+) -> None:
+    """With an api key the OTA block inherits it instead of the deprecated password."""
+    default_config["ota_password"] = "foo"
+    default_config["api_encryption_key"] = (
+        "bOFFzzvfpg5DB94DuBGLXD/hMnhpDKgP9UQyBulwWVU="
+    )
+
+    config = wz.wizard_file(**default_config)
+
+    ota_block = config.split("ota:")[1].split("wifi:")[0]
+    assert "encryption:" in ota_block
+    assert "password" not in ota_block
+
+
 def test_config_file_should_include_api_encryption_key(
     default_config: dict[str, Any],
 ):
