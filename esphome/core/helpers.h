@@ -1691,6 +1691,17 @@ template<typename T, enable_if_t<(std::is_same<T, float>::value), int> = 0>
 optional<T> parse_number(const std::string &str) {
   return parse_number<T>(str.c_str());
 }
+/// Parse a number from a StringRef without building a std::string; input of 32 characters or more falls back to one.
+/// S is a template parameter so this compiles while StringRef is only forward-declared here.
+template<typename T, typename S>
+  requires std::same_as<S, StringRef> && (std::is_integral_v<T> || std::is_same_v<T, float>)
+optional<T> parse_number(const S &str) {
+  char buf[32];
+  if (str.size() >= sizeof(buf))
+    return parse_number<T>(str.str());
+  buf[str.copy(buf, sizeof(buf) - 1)] = '\0';
+  return parse_number<T>(buf);
+}
 
 /** Parse bytes from a hex-encoded string into a byte array.
  *
