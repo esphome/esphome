@@ -412,7 +412,7 @@ optional<float> parse_float(const char *str) {
   // Exponents, hex, inf, nan, leading whitespace and longer inputs take the libc path.
   char *end = nullptr;
   const float value = ::strtof(str, &end);
-  if (end == str || *end != '\0' || std::isinf(value))
+  if (end == str || *end != '\0' || value == HUGE_VALF)
     return {};
   return value;
 }
