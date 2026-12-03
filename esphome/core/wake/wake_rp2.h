@@ -27,7 +27,7 @@ inline void wake_loop_threadsafe() { wake_loop_any_context(); }
 
 /// Nothing to set up or drain on this platform (see Application::setup() and scheduler_tick_()).
 inline void wake_setup() {}
-inline void ESPHOME_ALWAYS_INLINE wake_before_tick() {}
+__attribute__((always_inline)) inline void wake_before_tick() {}
 
 /// RP2040 wakeable delay uses file-scope state (alarm callback + flag) — defined in wake_rp2.cpp.
 namespace internal {
