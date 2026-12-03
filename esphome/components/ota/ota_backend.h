@@ -215,7 +215,7 @@ class OTAGlobalStateListener {
  */
 class OTAGlobalCallback {
  public:
-  // One slot per ota.request_ota_state_listeners() call
+  // One slot per ota.request_ota_global_state_listener() or request_ota_state_listeners() call
   SLOT_LIST(OTAGlobalStateListener, global_listeners_, add_global_state_listener, ESPHOME_OTA_GLOBAL_LISTENER_COUNT)
 
   void notify_ota_state(OTAState state, float progress, uint8_t error, OTAComponent *component) {
