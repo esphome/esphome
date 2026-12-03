@@ -140,7 +140,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// Handle a mode change requested by an API client
   SerialProxyResult set_mode_from_client(api::APIConnection *api_connection, api::enums::SerialProxyMode mode);
 
-  /// Configure UART parameters and apply them
+  /// Configure UART parameters and apply them. Answers once the device has them, possibly
+  /// after this returns, so a client must wait for each answer before configuring again.
   /// @param api_connection The API connection requesting the change
   /// @param baudrate Baud rate in bits per second
   /// @param flow_control True to enable hardware flow control
