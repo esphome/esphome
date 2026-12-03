@@ -6,6 +6,7 @@ import hashlib
 import importlib
 import json
 import logging
+import os
 from pathlib import Path
 import pickle
 import re
@@ -16,6 +17,7 @@ from typing import Any
 
 import yaml
 
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
 from esphome.helpers import write_file
 
@@ -41,9 +43,13 @@ _LOADING_NOTICE = "Loading Zephyr module(s)"
 # they include, and the bindings used
 _DTS_DEPS = "zephyr.dts.d"
 _BINDINGS_USED = "dts_bindings_used.txt"
+# A path's escapes in zephyr.dts.d: "\ ", "\#" and "$$"
+_MAKE_ESCAPE = re.compile(r"\\([ #])|\$\$")
 # Zephyr's record of the run, with the board's folders: their board.yml and the
 # revision.cmake pick the revision, and so the board's overlay files
 _BUILD_INFO = "build_info.yml"
+# CMake files of the board's main folder that Zephyr includes before its dts module
+_BOARD_CMAKE = ("revision.cmake", "pre_dt_board.cmake")
 # Writes edt.pickle; Zephyr's build reruns the step when it changes too
 _GEN_EDT = Path("scripts") / "dts" / "gen_edt.py"
 # Variables that change between sessions, folders or ways of starting ESPHome, and
@@ -111,10 +117,12 @@ def _reuse_or_build_edt(board: str) -> Any:
     # build_workspace raises without a variant
     python, framework_path = get_build_paths(*build_workspace())
     zephyr_base = framework_path / "zephyr"
-    # Installed when code generation started; this finds its folder
+    # Code generation installs the workspace and toolchain before any lookup;
+    # this finds the SDK's folder
     sdk_path = install_toolchain(framework_path, zephyr_variant().toolchain)
 
-    build_dir = CORE.relative_build_path(".zephyr_dts")
+    # CMake runs in the workspace, so a relative path would point there
+    build_dir = CORE.relative_build_path(".zephyr_dts").absolute()
     # The app folder Zephyr takes an app.overlay from; the components' one is
     # written later, from what this devicetree says
     app_dir = build_dir / "app"
@@ -130,6 +138,9 @@ def _reuse_or_build_edt(board: str) -> Any:
         "-P",
         str(zephyr_base / _PACKAGE_HELPER),
     ]
+    # Core sets these in os.environ only after the lookups; set them now, so ESPHome's
+    # own build variables go on top of them as in the build
+    os.environ.update(CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES])
     env = get_build_env(python, framework_path, sdk_path, None)
     # Zephyr reads many of its settings from the environment; a hash, since it
     # may hold secrets
@@ -232,20 +243,23 @@ def _read_edt(edt_pickle: Path) -> Any:
 def _input_files(out_dir: Path) -> list[Path]:
     """The step's input files, from the lists Zephyr wrote. Raises OSError or
     ValueError."""
-    # Make syntax: "target: dep dep \<newline> dep", a space in a path is "\ "
+    # Make syntax: "target: dep dep \<newline> dep"; in a path a space is "\ ", "#" is
+    # "\#" and "$" is "$$"
     deps = (out_dir / _DTS_DEPS).read_text(encoding="utf-8")
     target, *sources = re.split(r"(?<!\\)\s+", deps.replace("\\\n", " ").strip())
     if not target.endswith(":") or not sources:
         raise ValueError(f"{_DTS_DEPS} lists no sources")
     bindings = (out_dir / _BINDINGS_USED).read_text(encoding="utf-8").splitlines()
     board_dirs = _board_dirs(out_dir.parent / _BUILD_INFO)
-    # Zephyr only reads the main folder's, and only when it exists
-    revision = board_dirs[0] / "revision.cmake"
+    # Zephyr only reads the main folder's, and only when they exist
+    board_cmake = [
+        path for name in _BOARD_CMAKE if (path := board_dirs[0] / name).is_file()
+    ]
     return [
-        *(Path(s.replace("\\ ", " ")) for s in sources),
+        *(Path(_MAKE_ESCAPE.sub(lambda m: m[1] or "$", s)) for s in sources),
         *(Path(b) for b in bindings if b),
         *(d / "board.yml" for d in board_dirs),
-        *([revision] if revision.is_file() else []),
+        *board_cmake,
     ]
 
 
