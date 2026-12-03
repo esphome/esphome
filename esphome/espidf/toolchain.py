@@ -212,6 +212,13 @@ def _get_idf_tool(name: str) -> str:
     return executable
 
 
+# Multi-line cmake warnings dropped with their body unless ``-v`` is given.
+FILTER_IDF_BLOCKS: list[str] = [
+    # Hides every component validation warning; IDF 6.1.1 prints five about its own
+    # esp_wifi and wpa_supplicant (fixed on release/v6.1 by cf480bd48b4).
+    r"CMake Warning at .*/component_validation\.cmake:\d+ \(message\):",
+]
+
 # Lines dropped from cmake and ninja output unless ``-v`` is given; matched
 # with ``re.match`` against the line without ANSI codes or trailing space.
 FILTER_IDF_LINES: list[str] = [
@@ -231,15 +238,6 @@ FILTER_IDF_LINES: list[str] = [
     r"Stopping at filesystem boundary",
     # IDF's own Kconfig defaults trip esp-idf-kconfig's hex prefix deprecation note.
     r"NOTE: .*Deprecation notice: hex literal ",
-    # IDF 6.1.1's bluedroid Kconfig warns on choice symbols (fixed by 79cfc934d50).
-    r"NOTE: .*: Choice symbol \S+ \(member of \S+ choice\) is defined with a warning",
-]
-
-# Multi-line cmake warnings dropped with their body unless ``-v`` is given.
-FILTER_IDF_BLOCKS: list[str] = [
-    # Hides every component validation warning; IDF 6.1.1 prints five about its own
-    # esp_wifi and wpa_supplicant (fixed on release/v6.1 by cf480bd48b4).
-    r"CMake Warning at .*/component_validation\.cmake:\d+ \(message\):",
 ]
 
 # click's boolean spellings, which idf.py applies to IDF_CCACHE_ENABLE.

@@ -1894,19 +1894,10 @@ def test_run_compile_cleans_foreign_target_tree_first(setup_core: Path) -> None:
             ),
             True,
         ),
-        (
-            (
-                "NOTE: /root/.cache/esphome/idf/frameworks/6.1.1/components/bt/host/"
-                "bluedroid/Kconfig.in:75: Choice symbol BT_ENC_KEY_SIZE_CTRL_STD (member "
-                "of BT_ENC_KEY_SIZE_CTRL_ENABLED choice) is defined with a warning, which "
-                "has no effect for choice symbols."
-            ),
-            True,
-        ),
         ("NOTE: something else from the build", False),
     ],
 )
-def test_filter_idf_lines_kconfig_notes(line: str, filtered: bool) -> None:
-    """IDF's own Kconfig notes are hidden, other notes are not."""
+def test_filter_idf_lines_kconfig_hex_notice(line: str, filtered: bool) -> None:
+    """IDF's Kconfig hex prefix deprecation notes are hidden, other notes are not."""
     redirect = RedirectText(MagicMock(), filter_lines=toolchain.FILTER_IDF_LINES)
     assert redirect._is_filtered(line) is filtered
