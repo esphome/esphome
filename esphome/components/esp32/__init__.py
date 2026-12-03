@@ -891,14 +891,6 @@ async def _reconcile_unused_idf_features() -> None:
     # bthome_mithermometer).
 
 
-def task_wdt_timeout_ms() -> int:
-    """Return the configured task watchdog timeout; 0 when it is disabled.
-
-    For final validation only, as it reads the full config.
-    """
-    return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
-
-
 def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
     """Return the task watchdog timeout the firmware gets, in ms; 0 when disabled.
 
@@ -927,8 +919,7 @@ def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
 def effective_task_wdt_timeout_ms() -> int:
     """Return the task watchdog timeout the firmware is built with, sdkconfig override included; 0 when disabled.
 
-    Unlike task_wdt_timeout_ms(), which returns the watchdog_timeout option and needs the full
-    config, this is recorded while the esp32 config is validated, so code generation can use it too.
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
     return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
 
@@ -955,7 +946,7 @@ def user_sdkconfig_bool(name: str) -> bool | None:
 
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
     """Final-validate that ``key`` is not set while the task watchdog is disabled."""
-    if key in config and task_wdt_timeout_ms() == 0:
+    if key in config and effective_task_wdt_timeout_ms() == 0:
         raise cv.Invalid(
             f"Cannot be set when {DOMAIN}.{CONF_WATCHDOG_TIMEOUT} is 0s", path=[key]
         )
