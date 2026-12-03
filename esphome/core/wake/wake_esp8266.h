@@ -35,6 +35,10 @@ void wake_loop_any_context();
 
 /// Non-ISR: always inline.
 inline void wake_loop_threadsafe() { wake_loop_impl(); }
+
+/// Nothing to set up or drain on this platform (see Application::setup() and scheduler_tick_()).
+inline void wake_setup() {}
+inline void ESPHOME_ALWAYS_INLINE wake_before_tick() {}
 inline void wake_scheduler_threadsafe() { wake_scheduler_impl(); }
 
 /// ISR-safe: no task_woken arg because ESP8266 has no FreeRTOS. Caller must be IRAM_ATTR.

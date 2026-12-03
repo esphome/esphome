@@ -720,10 +720,7 @@ class UnavoidableBlockingScope {
 // unchanged if none ran), so the caller's WDT feed stays monotonic with the
 // per-item feeds inside scheduler.call() without an extra millis().
 inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now) {
-#ifdef USE_HOST
-  // Drain wake notifications first to clear socket for next wake.
-  wake_drain_notifications();
-#endif
+  wake_before_tick();
   return this->scheduler.call(now);
 }
 
