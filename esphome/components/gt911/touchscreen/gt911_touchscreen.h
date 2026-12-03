@@ -18,7 +18,6 @@ class GT911Touchscreen final : public touchscreen::Touchscreen, public i2c::I2CD
   /// rest of the setup runs from timeouts. Without one setup_internal_() runs at once.
   void setup() override;
   void dump_config() override;
-  bool can_proceed() override { return this->setup_done_; }
 
   /// Set a interrupt pin (supports hardware interrupts or expander connected).
   void set_interrupt_pin(GPIOPin *pin) { this->interrupt_pin_ = pin; }
@@ -37,9 +36,10 @@ class GT911Touchscreen final : public touchscreen::Touchscreen, public i2c::I2CD
   void start_reset_();
   /// Reads the configuration, retrying up to MAX_SETUP_ATTEMPTS times if the chip is silent or its configuration
   /// is empty. Then sets up the interrupt and the maximum X and Y values if not already set.
-  /// On success sets @ref setup_done_, on failure calls @ref mark_failed().
+  /// A silent chip on the last attempt marks the component failed; an empty configuration only logs a warning.
+  /// Otherwise sets @ref setup_done_.
   void setup_internal_();
-  /// @brief True if the touchscreen setup has completed successfully.
+  /// @brief True once the touchscreen setup has completed.
   bool setup_done_{false};
   uint8_t attempt_{0};
 #ifdef GT911_BUTTON_COUNT

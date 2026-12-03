@@ -22,15 +22,6 @@ class GT911TouchscreenTest : public ::testing::Test {
     new (&App) Application();
   }
 
-  // Runs the scheduler for ms milliseconds of real time, as the main loop would
-  static void run_scheduler(uint32_t ms) {
-    const uint32_t start = millis();
-    while (millis() - start < ms) {
-      App.scheduler.call(millis());
-      delay(5);
-    }
-  }
-
   RegisterBus bus_;
   FakePin reset_;
   GT911Touchscreen hub_;
@@ -39,7 +30,7 @@ class GT911TouchscreenTest : public ::testing::Test {
 TEST_F(GT911TouchscreenTest, SetupCompletes) {
   this->bus_.registers[0x8047] = VALID_CONFIG;
   this->hub_.setup();
-  EXPECT_TRUE(this->hub_.can_proceed());
+  EXPECT_EQ(this->bus_.reads[0x804D], 1u);
   EXPECT_FALSE(this->hub_.is_failed());
 }
 
@@ -47,7 +38,7 @@ TEST_F(GT911TouchscreenTest, SetupFallsBackToTheSecondaryAddress) {
   this->bus_.registers[0x8047] = VALID_CONFIG;
   this->bus_.only_address = 0x14;
   this->hub_.setup();
-  EXPECT_TRUE(this->hub_.can_proceed());
+  EXPECT_EQ(this->bus_.reads[0x804D], 1u);
   EXPECT_EQ(this->hub_.get_i2c_address(), 0x14);
 }
 
@@ -65,30 +56,32 @@ INSTANTIATE_TEST_SUITE_P(ResetPin, GT911SetupRetryTest, ::testing::Bool());
 TEST_P(GT911SetupRetryTest, FailsWithoutTheChip) {
   this->bus_.fail = true;
   this->hub_.setup();
-  run_scheduler(1500);
-  EXPECT_FALSE(this->hub_.can_proceed());
+  run_until_idle(2500);
   EXPECT_TRUE(this->hub_.is_failed());
+  EXPECT_EQ(this->reset_.rising_edges, GetParam() ? 3u : 0u);
 }
 
-TEST_P(GT911SetupRetryTest, FailsWithAnEmptyConfiguration) {
+TEST_P(GT911SetupRetryTest, EmptyConfigurationStillCompletesAfterThreeAttempts) {
   this->bus_.registers[0x8047] = EMPTY_CONFIG;
   this->hub_.setup();
-  run_scheduler(1500);
-  EXPECT_FALSE(this->hub_.can_proceed());
-  EXPECT_TRUE(this->hub_.is_failed());
-}
-
-TEST_P(GT911SetupRetryTest, CompletesOnceTheConfigurationIsLoaded) {
-  this->bus_.registers[0x8047] = EMPTY_CONFIG;
-  this->hub_.setup();
-  run_scheduler(100);
-  EXPECT_FALSE(this->hub_.can_proceed());
-  this->bus_.registers[0x8047] = VALID_CONFIG;
-  run_scheduler(1000);
-  EXPECT_TRUE(this->hub_.can_proceed());
+  run_until_idle(2500);
   EXPECT_FALSE(this->hub_.is_failed());
-  if (GetParam())
-    EXPECT_TRUE(this->reset_.level);
+  EXPECT_EQ(this->bus_.reads[0x8047], 3u);
+  EXPECT_EQ(this->bus_.reads[0x804D], 1u);
+  EXPECT_EQ(this->reset_.rising_edges, GetParam() ? 3u : 0u);
+}
+
+TEST_P(GT911SetupRetryTest, CompletesAfterOneRetryOnceTheConfigurationIsLoaded) {
+  this->bus_.registers[0x8047] = EMPTY_CONFIG;
+  this->hub_.setup();
+  run_until([this] { return this->bus_.reads[0x8047] == 1; }, 1500);
+  ASSERT_EQ(this->bus_.reads[0x8047], 1u);
+  this->bus_.registers[0x8047] = VALID_CONFIG;
+  run_until_idle(1500);
+  EXPECT_FALSE(this->hub_.is_failed());
+  EXPECT_EQ(this->bus_.reads[0x8047], 2u);
+  EXPECT_EQ(this->bus_.reads[0x804D], 1u);
+  EXPECT_EQ(this->reset_.rising_edges, GetParam() ? 2u : 0u);
 }
 
 }  // namespace esphome::gt911::testing

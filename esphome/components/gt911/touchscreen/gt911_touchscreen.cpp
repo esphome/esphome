@@ -25,11 +25,10 @@ static const size_t MAX_BUTTONS = 4;  // max number of buttons scanned
 // Reset sequence (Goodix GT911 datasheet): INT held low while RST is released selects address 0x5D, then
 // T3 + T4 pass before INT is handed back to the chip as its interrupt output, and the chip needs 50 ms more
 // before it is addressed (GT911 Programming Guide 4.3)
-static constexpr uint32_t RESET_LOW_MS = 10;
-static constexpr uint32_t RESET_SETTLE_MS = 5 + 50 + 1;
-static constexpr uint32_t RESET_LOW_SLOW_MS = 200;
-static constexpr uint32_t RESET_SETTLE_SLOW_MS = 300;
+static constexpr uint32_t RESET_LOW_MS = 200;
+static constexpr uint32_t RESET_SETTLE_MS = 300;
 static constexpr uint32_t INTERRUPT_RELEASE_WAIT_MS = 50;
+static constexpr uint32_t RETRY_WAIT_MS = RESET_LOW_MS + RESET_SETTLE_MS + INTERRUPT_RELEASE_WAIT_MS;
 static constexpr uint8_t MAX_SETUP_ATTEMPTS = 3;
 
 void GT911Touchscreen::setup() {
@@ -51,15 +50,14 @@ void GT911Touchscreen::setup() {
 }
 
 void GT911Touchscreen::start_reset_() {
-  const bool slow = this->attempt_ != 0;
+  this->reset_pin_->digital_write(false);
   if (this->interrupt_pin_ != nullptr) {
     this->interrupt_pin_->pin_mode(gpio::FLAG_OUTPUT);
     this->interrupt_pin_->digital_write(false);
   }
-  this->reset_pin_->digital_write(false);
-  this->set_timeout(slow ? RESET_LOW_SLOW_MS : RESET_LOW_MS, [this] {
+  this->set_timeout(RESET_LOW_MS, [this] {
     this->reset_pin_->digital_write(true);
-    this->set_timeout(this->attempt_ != 0 ? RESET_SETTLE_SLOW_MS : RESET_SETTLE_MS, [this] {
+    this->set_timeout(RESET_SETTLE_MS, [this] {
       if (this->interrupt_pin_ != nullptr)
         this->interrupt_pin_->pin_mode(gpio::FLAG_INPUT);
       this->set_timeout(INTERRUPT_RELEASE_WAIT_MS, [this] { this->setup_internal_(); });
@@ -81,21 +79,22 @@ void GT911Touchscreen::setup_internal_() {
 
   if (err != i2c::ERROR_OK || x_res == 0 || y_res == 0) {
     if (++this->attempt_ < MAX_SETUP_ATTEMPTS) {
-      ESP_LOGW(TAG, "Chip not ready at 0x%02X, retrying (%u/%u)", this->address_, this->attempt_ + 1,
-               MAX_SETUP_ATTEMPTS);
+      if (err != i2c::ERROR_OK) {
+        ESP_LOGW(TAG, "No response, retrying (%u/%u)", this->attempt_ + 1, MAX_SETUP_ATTEMPTS);
+      } else {
+        ESP_LOGW(TAG, "Empty configuration at 0x%02X, retrying (%u/%u)", this->address_, this->attempt_ + 1,
+                 MAX_SETUP_ATTEMPTS);
+      }
       if (this->reset_pin_ != nullptr) {
         this->start_reset_();
       } else {
-        this->set_timeout(RESET_SETTLE_SLOW_MS, [this] { this->setup_internal_(); });
+        this->set_timeout(RETRY_WAIT_MS, [this] { this->setup_internal_(); });
       }
       return;
     }
-    if (err != i2c::ERROR_OK) {
-      this->setup_check(false);
-    } else {
-      this->mark_failed(LOG_STR("Empty configuration"));
-    }
-    return;
+    if (!this->setup_check(err == i2c::ERROR_OK))
+      return;
+    ESP_LOGW(TAG, "Empty configuration at 0x%02X, touch may not work", this->address_);
   }
   ESP_LOGV(TAG, "Config version: 0x%02X, resolution: %ux%u", data[0], x_res, y_res);
 
