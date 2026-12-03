@@ -14,7 +14,8 @@ static constexpr uint32_t CHECK_ID = 1000000;
 void SchedulerConcurrentCancelComponent::setup() { ESP_LOGCONFIG(TAG, "SchedulerConcurrentCancelComponent setup"); }
 
 // Producer threads schedule timeouts, then cancel every other one from the background while the
-// main loop keeps running call() and cleanup, so cancellations race with removal of fired items.
+// main loop keeps running call(), so cancellations race with its cleanup of removed items and its
+// to_add_ processing. All cancels finish before the first timeout fires.
 // The threads are not joined here: the main loop stays live until loop() sees them finish.
 void SchedulerConcurrentCancelComponent::run_concurrent_cancel_test() {
   ESP_LOGI(TAG, "Starting concurrent cancel test");
