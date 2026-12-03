@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "esphome/components/http_request/ota/ota_http_request.h"
 #include "esphome/components/http_request/update/http_request_update.h"
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -44,6 +45,28 @@ class HttpRequestUpdateTest : public ::testing::Test {
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
 };
+
+// Every OTA component's events reach the global listener; only the configured parent may move the entity
+TEST(HttpRequestUpdateOta, OnlyTheParentOtaChangesTheEntity) {
+  OtaHttpRequestComponent parent;
+  OtaHttpRequestComponent other;
+  HttpRequestUpdate update;
+  update.set_ota_parent(&parent);
+
+  update.on_ota_global_state(ota::OTA_IN_PROGRESS, 30.0f, 0, &other);
+  EXPECT_EQ(update.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_FALSE(update.update_info.has_progress);
+
+  update.on_ota_global_state(ota::OTA_IN_PROGRESS, 40.0f, 0, &parent);
+  EXPECT_EQ(update.state, update::UPDATE_STATE_INSTALLING);
+  EXPECT_FLOAT_EQ(update.update_info.progress, 40.0f);
+
+  update.on_ota_global_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &other);
+  EXPECT_EQ(update.state, update::UPDATE_STATE_INSTALLING);
+
+  update.on_ota_global_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &parent);
+  EXPECT_EQ(update.state, update::UPDATE_STATE_AVAILABLE);
+}
 
 TEST(HttpRequestUpdateSourceUrl, ConfigLiteralIsKeptByPointer) {
   HttpRequestUpdate update;
