@@ -30,9 +30,8 @@ void SchedulerDebugTestComponent::setup() {
 
 void SchedulerDebugTestComponent::run_dump_cancel() {
   for (uint32_t id = 0; id < NUM_ITEMS; id++)
-    this->set_timeout(id, TIMEOUT_MS, [this]() { this->executed_.fetch_add(1); });
+    this->set_timeout(id, TIMEOUT_MS, []() {});
 
-  this->dump_cancel_running_ = true;
   // Cancel and re-add each id from another thread; a pending timeout is always in the heap or
   // to_add_, so a failed cancel means the item was hidden from the search
   this->worker_ = std::thread([this]() {
@@ -42,28 +41,20 @@ void SchedulerDebugTestComponent::run_dump_cancel() {
       this->attempts_.fetch_add(1);
       if (!this->cancel_timeout(id))
         this->cancel_failed_.fetch_add(1);
-      this->set_timeout(id, TIMEOUT_MS, [this]() { this->executed_.fetch_add(1); });
+      this->set_timeout(id, TIMEOUT_MS, []() {});
       id = (id + 1) % NUM_ITEMS;
       // Slow enough that the next target was re-added long ago and sits in the heap, not in to_add_
       std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
-    this->worker_done_ = true;
+    // defer() is thread-safe: finish on the main loop
+    this->defer([this]() {
+      this->worker_.join();
+      for (uint32_t id = 0; id < NUM_ITEMS; id++)
+        this->cancel_timeout(id);
+      ESP_LOGI(TAG, "Result: attempts=%" PRIu32 " cancel_failed=%" PRIu32, this->attempts_.load(),
+               this->cancel_failed_.load());
+    });
   });
-}
-
-void SchedulerDebugTestComponent::loop() {
-  if (!this->dump_cancel_running_ || !this->worker_done_)
-    return;
-  this->finish_dump_cancel_();
-}
-
-void SchedulerDebugTestComponent::finish_dump_cancel_() {
-  this->worker_.join();
-  this->dump_cancel_running_ = false;
-  for (uint32_t id = 0; id < NUM_ITEMS; id++)
-    this->cancel_timeout(id);
-  ESP_LOGI(TAG, "Result: attempts=%" PRIu32 " cancel_failed=%" PRIu32 " executed=%" PRIu32, this->attempts_.load(),
-           this->cancel_failed_.load(), this->executed_.load());
 }
 
 void SchedulerDebugTestComponent::on_log_(const char *tag, const char *message) {
@@ -94,14 +85,12 @@ void SchedulerDebugTestComponent::run_log_reentry() {
     App.scheduler.trim_freelist();
     // The pool is empty now: an "Allocated new item" line
     this->set_timeout(1, []() {});
-    this->set_timeout(REENTRY_STEP_MS, [this]() { this->report_log_reentry_(); });
+    this->set_timeout(REENTRY_STEP_MS, [this]() {
+      this->reentry_armed_ = false;
+      ESP_LOGI(TAG, "Reentry: create=%" PRIu32 " recycle=%" PRIu32 " trim=%" PRIu32 " fired=%" PRIu32,
+               this->create_reactions_, this->recycle_reactions_, this->trim_reactions_, this->reentry_fired_);
+    });
   });
-}
-
-void SchedulerDebugTestComponent::report_log_reentry_() {
-  this->reentry_armed_ = false;
-  ESP_LOGI(TAG, "Reentry: create=%" PRIu32 " recycle=%" PRIu32 " trim=%" PRIu32 " fired=%" PRIu32,
-           this->create_reactions_, this->recycle_reactions_, this->trim_reactions_, this->reentry_fired_);
 }
 
 }  // namespace esphome::scheduler_debug_test_component

@@ -210,9 +210,7 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
       debug_log.source = item->get_source();
-      debug_log.type_str = item->get_type_str();
       debug_log.static_name = name_type == NameType::STATIC_STRING ? key : 0;
-      debug_log.interval = type == SchedulerItem::INTERVAL;
       strncpy(debug_log.name, SchedulerNameLog{}.format(name_type, key), sizeof(debug_log.name) - 1);
 #endif /* ESPHOME_DEBUG_SCHEDULER */
     }
@@ -233,7 +231,7 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
 #endif
   }
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  this->debug_log_timer_(debug_log, delay, offset);
+  this->debug_log_timer_(debug_log, type, delay, offset);
 #endif
 #ifdef ESPHOME_LOG_HAS_VERBOSE
   // Logged after releasing the lock: a logger on_message automation can call back into the scheduler.
@@ -806,7 +804,7 @@ void Scheduler::trim_freelist() {
 }
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
-void Scheduler::debug_log_timer_(const DebugTimerLog &log, uint32_t delay, uint32_t offset) {
+void Scheduler::debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type type, uint32_t delay, uint32_t offset) {
   if (log.pool_size > 0) {
     ESP_LOGD(TAG, "Reused item from pool (pool size now: %zu)", log.pool_size - 1);
   } else {
@@ -816,8 +814,8 @@ void Scheduler::debug_log_timer_(const DebugTimerLog &log, uint32_t delay, uint3
     return;
 
   validate_static_string(log.static_name, log.name);
-  const char *type_str = LOG_STR_ARG(log.type_str);
-  if (!log.interval) {
+  const char *type_str = type == SchedulerItem::INTERVAL ? LOG_STR_LITERAL("interval") : LOG_STR_LITERAL("timeout");
+  if (type != SchedulerItem::INTERVAL) {
     ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ")", type_str, LOG_STR_ARG(log.source), log.name, type_str, delay);
   } else {
     ESP_LOGD(TAG, "set_%s(name='%s/%s', %s=%" PRIu32 ", offset=%" PRIu32 ")", type_str, LOG_STR_ARG(log.source),

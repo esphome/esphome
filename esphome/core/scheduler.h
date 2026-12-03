@@ -380,14 +380,12 @@ class Scheduler {
 #ifdef ESPHOME_DEBUG_SCHEDULER
   // What set_timer_common_ records under the lock and logs once it is released (RP2's lock masks interrupts)
   struct DebugTimerLog {
-    const LogString *source;    // nullptr for a defer() queue item, which gets no set_ line
-    const LogString *type_str;  // "timeout" or "interval"
-    uintptr_t static_name;      // the name's address for a STATIC_STRING name, else 0
-    size_t pool_size;           // before taking the item; 0 means a new one was allocated
-    bool interval;
+    const LogString *source;  // nullptr for a defer() queue item, which gets no set_ line
+    uintptr_t static_name;    // the name's address for a STATIC_STRING name, else 0
+    size_t pool_size;         // before taking the item; 0 means a new one was allocated
     char name[48];  // formatted under the lock: a name only has to outlive the item, which may be recycled by then
   };
-  void debug_log_timer_(const DebugTimerLog &log, uint32_t delay, uint32_t offset);
+  void debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type type, uint32_t delay, uint32_t offset);
   // Logs the recycles recorded under the lock; call only after releasing it
   void debug_log_recycled_();
 #else
