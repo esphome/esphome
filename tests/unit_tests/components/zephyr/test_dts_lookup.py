@@ -67,6 +67,8 @@ class _Step:
         self.board_ymls = [d / "board.yml" for d in self.board_dirs]
         self.revision = self.dts.parent / "revision.cmake"
         self.pre_dt_board = self.dts.parent / "pre_dt_board.cmake"
+        # Sources named relative to the app folder in zephyr.dts.d
+        self.relative_sources: list[str] = []
         inputs = (
             self.empty_c,
             self.dts,
@@ -112,8 +114,9 @@ class _Step:
             data = self.edt if isinstance(self.edt, bytes) else pickle.dumps(self.edt)
             (out / "edt.pickle").write_bytes(data)
             dts, dtsi = (make_escape(p) for p in (self.dts, self.dtsi))
+            relative = "".join(f" \\\n {s}" for s in self.relative_sources)
             (out / "zephyr.dts.d").write_text(
-                f"empty_file.o: {self.empty_c} \\\n {dts} \\\n {dtsi}\n"
+                f"empty_file.o: {self.empty_c} \\\n {dts} \\\n {dtsi}{relative}\n"
             )
             (out / "dts_bindings_used.txt").write_text(f"{self.binding}\n")
             # CMake-style paths, as Zephyr writes them
@@ -371,6 +374,54 @@ def test_get_edt_reruns_when_the_cmake_file_is_added(
     )
 
 
+def _relative_source(step: _Step) -> Path:
+    """Zephyr's preprocessor runs in the app folder, so a relative path in
+    zephyr.dts.d is relative to it."""
+    overlay = CORE.relative_build_path(".zephyr_dts") / "app" / "my.overlay"
+    step.relative_sources = [overlay.name]
+    return overlay
+
+
+def _board_aliases(relative: bool) -> Callable[[_Step], Path]:
+    """Zephyr includes the ZEPHYR_BOARD_ALIASES file to pick the board; a relative
+    one from the workspace, where CMake runs."""
+
+    def _setup(step: _Step) -> Path:
+        aliases = step.workspace / "aliases.cmake"
+        step.monkeypatch.setenv(
+            "ZEPHYR_BOARD_ALIASES", aliases.name if relative else str(aliases)
+        )
+        return aliases
+
+    return _setup
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [_relative_source, _board_aliases(False), _board_aliases(True)],
+    ids=["relative_source", "board_aliases", "relative_board_aliases"],
+)
+def test_get_edt_watches_each_input_from_its_folder(
+    step: _Step,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    setup: Callable[[_Step], Path],
+) -> None:
+    """The file is found from the right folder, not ESPHome's working folder: the
+    next build reuses the run, and one after a change to the file reruns it."""
+    path = setup(step)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    touch(path, -1000)
+    monkeypatch.chdir(tmp_path)
+    _get_edt(BOARD)
+    _second_build()
+    assert len(step.calls) == 1
+    touch(path, 10)
+    _second_build()
+    assert len(step.calls) == 2
+
+
 def _out_dir() -> Path:
     return CORE.relative_build_path(".zephyr_dts") / "zephyr"
 
@@ -614,7 +665,7 @@ def test_get_edt_when_the_input_files_cant_be_listed(
 ) -> None:
     """The devicetree is still returned; only the next build pays a rerun."""
 
-    def _fail(out_dir: Path) -> list[Path]:
+    def _fail(out_dir: Path, app_dir: Path) -> list[Path]:
         raise ValueError("zephyr.dts.d lists no sources")
 
     monkeypatch.setattr(dts_lookup, "_input_files", _fail)

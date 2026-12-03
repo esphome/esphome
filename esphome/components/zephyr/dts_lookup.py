@@ -157,7 +157,17 @@ def _reuse_or_build_edt(board: str) -> Any:
     # Before unpickling: edt.pickle's classes come from the workspace's edtlib
     _load_edtlib(zephyr_base)
 
-    if (reason := _rerun_reason(out_dir, args_file, run_args, framework_path)) is None:
+    watched = [
+        framework_path / "zephyr" / _GEN_EDT,
+        # The project filter: an added project can add a devicetree root
+        framework_path / ".west" / "config",
+    ]
+    if aliases := env.get("ZEPHYR_BOARD_ALIASES"):
+        # Zephyr's boards.cmake includes it; CMake runs in the workspace
+        watched.append(framework_path / aliases)
+    if (
+        reason := _rerun_reason(out_dir, app_dir, args_file, run_args, watched)
+    ) is None:
         try:
             return _read_edt(edt_pickle)
         except _DtsReadError as err:
@@ -176,7 +186,7 @@ def _reuse_or_build_edt(board: str) -> Any:
     _run_dts_step(cmd, env, framework_path)
     edt = _read_edt(edt_pickle)
     try:
-        inputs = [str(path) for path in _input_files(out_dir)]
+        inputs = [str(path) for path in _input_files(out_dir, app_dir)]
     except (OSError, ValueError) as err:
         # Only costs the next build a rerun
         _LOGGER.warning(
@@ -240,8 +250,9 @@ def _read_edt(edt_pickle: Path) -> Any:
         raise _DtsReadError(f"can't read {edt_pickle}: {exc}") from exc
 
 
-def _input_files(out_dir: Path) -> list[Path]:
-    """The step's input files, from the lists Zephyr wrote. Raises OSError or
+def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
+    """The step's input files, from the lists Zephyr wrote; a relative source is
+    relative to `app_dir`, where the preprocessor runs. Raises OSError or
     ValueError."""
     # Make syntax: "target: dep dep \<newline> dep"; in a path a space is "\ ", "#" is
     # "\#" and "$" is "$$"
@@ -256,7 +267,7 @@ def _input_files(out_dir: Path) -> list[Path]:
         path for name in _BOARD_CMAKE if (path := board_dirs[0] / name).is_file()
     ]
     return [
-        *(Path(_MAKE_ESCAPE.sub(lambda m: m[1] or "$", s)) for s in sources),
+        *(app_dir / _MAKE_ESCAPE.sub(lambda m: m[1] or "$", s) for s in sources),
         *(Path(b) for b in bindings if b),
         *(d / "board.yml" for d in board_dirs),
         *board_cmake,
@@ -282,11 +293,15 @@ def _board_dirs(build_info: Path) -> list[Path]:
 
 
 def _rerun_reason(
-    out_dir: Path, args_file: Path, run_args: dict[str, Any], framework_path: Path
+    out_dir: Path,
+    app_dir: Path,
+    args_file: Path,
+    run_args: dict[str, Any],
+    watched: list[Path],
 ) -> str | None:
     """Why the last run's edt.pickle can't be reused: other arguments or
-    environment, an input file added or gone, or one newer than it. None when it
-    can."""
+    environment, an input file added or gone, or one of them or `watched` newer
+    than it. None when it can."""
     try:
         saved = json.loads(args_file.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -306,19 +321,13 @@ def _rerun_reason(
         return "the environment changed"
     try:
         built = (out_dir / "edt.pickle").stat().st_mtime_ns
-        inputs = _input_files(out_dir)
+        inputs = _input_files(out_dir, app_dir)
     except (OSError, ValueError) as err:
         return f"the last run's output is incomplete: {err}"
     # Such as a revision.cmake added or deleted
     if changed := {str(path) for path in inputs}.symmetric_difference(saved[_INPUTS]):
         return f"input files added or gone: {', '.join(sorted(changed))}"
-    watched = (
-        *inputs,
-        framework_path / "zephyr" / _GEN_EDT,
-        # The project filter: an added project can add a devicetree root
-        framework_path / ".west" / "config",
-    )
-    for path in watched:
+    for path in (*inputs, *watched):
         try:
             # Equal counts as changed: a coarse clock can't order them
             if path.stat().st_mtime_ns >= built:
