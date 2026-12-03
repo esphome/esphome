@@ -1,7 +1,6 @@
 import difflib
 import json
 import logging
-from pathlib import Path
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -44,9 +43,10 @@ from .const import (
     CONF_ON_STREAM_STOP,
     CONF_POWER_PIN,
     CONF_SCCB_FREQUENCY,
+    CONF_SENSOR_DRIVER,
     CONF_VERTICAL_FLIP,
 )
-from .sensors import SENSOR_FORMATS, format_resolution, sensor_formats
+from .sensors import SENSORS, SENSOR_FORMATS, format_resolution, sensor_formats
 
 DOMAIN = "mipi_csi"
 CODEOWNERS = ["@Horstexplorer"]
@@ -89,8 +89,25 @@ FLIP_FLAGS = {CONF_HORIZONTAL_FLIP: 0, CONF_VERTICAL_FLIP: 2}
 
 def validate_sensor(value: str) -> str:
     """A built-in sensor, or one whose driver comes from another IDF component."""
-    value = cv.string_strict(value).strip().upper()
-    if value not in SENSOR_FORMATS:
+    return cv.string_strict(value).strip().upper()
+
+
+def _resolve_sensor(config: ConfigType) -> ConfigType:
+    """Resolve an explicitly selected built-in driver; preserve external names."""
+    value = config[CONF_SENSOR]
+    if (driver := config.get(CONF_SENSOR_DRIVER)) is not None:
+        definition = SENSORS.get(driver)
+        if definition is None or (
+            value != driver and value not in definition.aliases
+        ):
+            raise cv.Invalid(
+                f"Sensor '{value}' is not a registered alias of driver '{driver}'",
+                path=[CONF_SENSOR_DRIVER],
+            )
+        config[CONF_SENSOR] = driver
+        return config
+
+    if value not in SENSORS:
         # Warn only: real sensors such as SC2356 are one digit from a built-in name
         close = difflib.get_close_matches(value, SENSOR_FORMATS, n=1, cutoff=0.8)
         _LOGGER.warning(
@@ -99,7 +116,7 @@ def validate_sensor(value: str) -> str:
             value,
             f" (did you mean '{close[0]}'?)" if close else "",
         )
-    return value
+    return config
 
 
 def _validate_resolution(config: ConfigType) -> ConfigType:
@@ -119,18 +136,15 @@ def _validate_resolution(config: ConfigType) -> ConfigType:
 def _validate_ipa_configuration(config: ConfigType) -> ConfigType:
     if (source := config.get(CONF_IPA_CONFIGURATION_FILE)) is None:
         return config
-    # Only enable this for sensors whose custom IPA Kconfig interface is verified.
-    if config[CONF_SENSOR] != "SC202CS":
+    sensor = config[CONF_SENSOR]
+    definition = SENSORS.get(sensor)
+    if definition is None or (ipa := definition.ipa) is None:
         raise cv.Invalid(
-            "Custom IPA configuration is currently supported for SC202CS",
+            f"Custom IPA configuration is not registered for sensor '{sensor}'",
             path=[CONF_IPA_CONFIGURATION_FILE],
         )
     try:
-        path = (
-            Path(__file__).parent / "cfg" / "sc202cs.json"
-            if source == "sc202cs_calibrated"
-            else cv.file_(source)
-        )
+        path = ipa.preset_path(source) or cv.file_(source)
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, cv.Invalid) as err:
         raise cv.Invalid(
@@ -140,10 +154,10 @@ def _validate_ipa_configuration(config: ConfigType) -> ConfigType:
     if (
         not isinstance(data, dict)
         or data.get("version") != 1
-        or not isinstance(data.get(config[CONF_SENSOR]), dict)
+        or not isinstance(data.get(ipa.json_key), dict)
     ):
         raise cv.Invalid(
-            "Expected a version 1 IPA JSON with a SC202CS configuration object",
+            f"Expected a version 1 IPA JSON with a {ipa.json_key} configuration object",
             path=[CONF_IPA_CONFIGURATION_FILE],
         )
     config[CONF_IPA_CONFIGURATION_FILE] = path
@@ -168,6 +182,7 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(MipiCsiCamera),
             cv.Required(CONF_SENSOR): validate_sensor,
+            cv.Optional(CONF_SENSOR_DRIVER): cv.one_of(*SENSORS, upper=True),
             cv.Optional(CONF_RESOLUTION): cv.dimensions,
             cv.Optional(CONF_IPA_CONFIGURATION_FILE): cv.string_strict,
             cv.Optional(CONF_PIXEL_FORMAT, default="RGB565"): cv.one_of(
@@ -202,6 +217,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_IMAGE): automation.validate_automation({}),
         }
     ).extend(cv.COMPONENT_SCHEMA),
+    _resolve_sensor,
     _validate_resolution,
     _validate_ipa_configuration,
     _request_high_performance_networking,
@@ -335,7 +351,7 @@ def _add_idf_config(config: ConfigType) -> None:
     if (path := config.get(CONF_IPA_CONFIGURATION_FILE)) is not None:
         filename = f"mipi_csi/{sensor.lower()}_ipa.json"
         add_extra_build_file(filename, path)
-        prefix = f"CONFIG_CAMERA_{sensor}"
+        prefix = SENSORS[sensor].ipa.kconfig_prefix
         add_idf_sdkconfig_option(f"{prefix}_DEFAULT_IPA_JSON_CONFIGURATION_FILE", False)
         add_idf_sdkconfig_option(
             f"{prefix}_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE", True

@@ -6,7 +6,8 @@ psram:
 
 mipi_csi:
   name: SC202CS calibrated camera
-  sensor: SC202CS
+  sensor: SC2356
+  sensor_driver: SC202CS
   resolution: 1280x720
   sccb_frequency: 100kHz
   ipa_configuration_file: sc202cs_calibrated
