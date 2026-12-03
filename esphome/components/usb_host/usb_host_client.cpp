@@ -168,14 +168,16 @@ bool copy_descriptor_string(const usb_str_desc_t *desc, std::span<char> buffer) 
   return true;
 }
 
-// Folds UTF-16 to Latin-1 for logging, dropping anything that does not fit
-template<typename T>
-static const char *utf16_to_latin1(const T *data, size_t count, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
+// Folds UTF-16 to Latin-1 for logging, dropping anything that does not fit. Takes an accessor so
+// the packed descriptor's wData is indexed in place, never through an unaligned pointer.
+template<typename F>
+static const char *utf16_to_latin1(F unit_at, size_t count, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
   char *p = buffer.data();
   char *end = p + buffer.size() - 1;
   for (size_t i = 0; i != count && p < end; i++) {
-    if (data[i] < 0x100)
-      *p++ = static_cast<char>(data[i]);
+    const auto c = unit_at(i);
+    if (c < 0x100)
+      *p++ = static_cast<char>(c);
   }
   *p = '\0';
   return buffer.data();
@@ -184,11 +186,11 @@ static const char *utf16_to_latin1(const T *data, size_t count, std::span<char, 
 static const char *get_descriptor_string(const usb_str_desc_t *desc, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
   if (desc == nullptr || desc->bLength < 2)
     return "(unspecified)";
-  return utf16_to_latin1(desc->wData, (desc->bLength - 2) / 2, buffer);
+  return utf16_to_latin1([desc](size_t i) { return desc->wData[i]; }, (desc->bLength - 2) / 2, buffer);
 }
 
 static const char *filter_string(const char16_t *filter, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
-  return utf16_to_latin1(filter, std::char_traits<char16_t>::length(filter), buffer);
+  return utf16_to_latin1([filter](size_t i) { return filter[i]; }, std::char_traits<char16_t>::length(filter), buffer);
 }
 
 // Both sides are UTF-16: the descriptor by specification, the filter because code
