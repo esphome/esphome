@@ -621,13 +621,34 @@ class Library:
 
 # pylint: disable=too-many-public-methods
 class EsphomeCore:
+    # Set by _reset_build_state(); declared here because other methods assign them too
+    current_component: str | None
+    _config_hash: int | None
+
     def __init__(self):
-        # True if command is run from dashboard
-        self.dashboard = False
         # True if command is run from vscode api
         self.vscode = False
         # True if running in testing mode (disables validation checks for grouped testing)
         self.testing_mode = False
+        # Whether ESPHome was started in verbose mode
+        self.verbose = False
+        # Whether ESPHome was started in quiet mode
+        self.quiet = False
+        # A list of all known ID classes
+        self.id_classes = {}
+        # Not reset(): esphome.pins imports this module, so it can't load while CORE is built
+        self._reset_build_state()
+
+    def reset(self):
+        from esphome.pins import PIN_SCHEMA_REGISTRY
+
+        self._reset_build_state()
+        PIN_SCHEMA_REGISTRY.reset()
+
+    def _reset_build_state(self) -> None:
+        """Set every per-build field to its starting value; called by __init__ and reset()."""
+        # True if command is run from dashboard
+        self.dashboard = False
         # True if this build skips the bootloader and factory image (OTA only)
         self.skip_bootloader = False
         # The name of the node
@@ -710,20 +731,14 @@ class EsphomeCore:
         # Track entity unique IDs to handle duplicates
         # Dict mapping (device_id, platform, name_hash) -> entity metadata
         self.unique_ids: dict[tuple[str, str, int], EntityMetadata] = {}
-        # Whether ESPHome was started in verbose mode
-        self.verbose = False
-        # Whether ESPHome was started in quiet mode
-        self.quiet = False
         # How configuration errors are printed
         self.error_format: ErrorFormat = ErrorFormat.YAML
-        # A list of all known ID classes
-        self.id_classes = {}
         # The current component being processed during validation
-        self.current_component: str | None = None
+        self.current_component = None
         # Address cache for DNS and mDNS lookups from command line arguments
         self.address_cache: AddressCache | None = None
         # Cached config hash (computed lazily)
-        self._config_hash: int | None = None
+        self._config_hash = None
         # When True, skip network freshness checks for cached external files
         # (e.g. for `esphome logs`, where remote downloads aren't needed)
         self.skip_external_update: bool = False
@@ -731,48 +746,6 @@ class EsphomeCore:
         # by CLI (--toolchain) or by `esphome.toolchain:` in YAML during
         # preload_core_config; defaults to PLATFORMIO if neither sets it.
         self.toolchain: Toolchain | None = None
-
-    def reset(self):
-        from esphome.pins import PIN_SCHEMA_REGISTRY
-
-        self.dashboard = False
-        self.skip_bootloader = False
-        self.name = None
-        self.friendly_name = None
-        self.area = None
-        self.data = {}
-        self.config_path = None
-        self.build_path = None
-        self.config = None
-        self.raw_config = None
-        self.frontmatter = {}
-        self.event_loop = _FakeEventLoop()
-        self.task_counter = 0
-        self.variables = {}
-        self.variable_ids = {}
-        self.main_statements = []
-        self.global_statements = []
-        self.global_statements_after_includes = []
-        self.platformio_libraries = {}
-        self.build_flags = set()
-        self.cmake_args = {}
-        self.cxx_build_flags = set()
-        self.build_unflags = set()
-        self.cpp_standard = None
-        self.defines = set()
-        self.platformio_options = {}
-        self.loaded_integrations = set()
-        self.loaded_platforms = set()
-        self.component_ids = set()
-        self.platform_counts = defaultdict(int)
-        self.unique_ids = {}
-        self.current_component = None
-        self.address_cache = None
-        self._config_hash = None
-        self.skip_external_update = False
-        self.toolchain = None
-        self.error_format = ErrorFormat.YAML
-        PIN_SCHEMA_REGISTRY.reset()
 
     @contextmanager
     def component_context(self, component: str):

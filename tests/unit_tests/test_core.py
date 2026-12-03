@@ -580,6 +580,26 @@ class TestEsphomeCore:
 
         assert t == other
 
+    def test_reset_clears_build_state_keeps_session_flags(self) -> None:
+        """reset() restores every build field and keeps the session flags."""
+        session = {"vscode", "testing_mode", "verbose", "quiet", "id_classes"}
+        fresh = core.EsphomeCore().__dict__
+        target = core.EsphomeCore()
+        sentinels = {name: object() for name in target.__dict__}
+        for name, value in sentinels.items():
+            setattr(target, name, value)
+
+        target.reset()
+
+        after = target.__dict__
+        assert after.keys() == fresh.keys()
+        for name in session:
+            assert after[name] is sentinels[name], name
+        # No __eq__ on the loop; a sentinel left in place would fail this
+        assert isinstance(after["event_loop"], core._FakeEventLoop)
+        for name in fresh.keys() - session - {"event_loop"}:
+            assert after[name] == fresh[name], name
+
     def test_get_variable_with_full_id__registered(
         self, target: core.EsphomeCore
     ) -> None:
