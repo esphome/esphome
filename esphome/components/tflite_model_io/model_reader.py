@@ -416,7 +416,9 @@ def _read_tensors(
                 f"{buffer.path}: tensor names buffer {index}, but the model has "
                 f"{len(constant_buffers)}"
             )
-        in_arena = not constant_buffers[index]
+        # TFLM gives every variable tensor its own arena allocation, even when its buffer holds initial values.
+        variable = bool(buffer.i8_field(table, _TENSOR_IS_VARIABLE))
+        in_arena = variable or not constant_buffers[index]
         type_code = buffer.i8_field(table, _TENSOR_TYPE) or 0
         element_size = TENSOR_TYPE_SIZES.get(type_code)
         if element_size is None and in_arena:
@@ -431,7 +433,6 @@ def _read_tensors(
                     f"{buffer.path}: tensor dimension {dimension} is negative"
                 )
             elements *= dimension
-        variable = bool(buffer.i8_field(table, _TENSOR_IS_VARIABLE))
         tensors.append(_Tensor((element_size or 0) * elements, in_arena, variable))
     return tensors
 

@@ -191,6 +191,31 @@ def test_a_variable_tensor_is_live_for_the_whole_run() -> None:
     assert _peak_activation_bytes(tensors, operators, [], [2]) == 35
 
 
+class _OneTensor:
+    """A flatbuffer whose only tensor is a variable float32 one in buffer 0."""
+
+    path = "model.tflite"
+
+    def table_vector(self, subgraph: int, field_id: int) -> list[int]:
+        return [0]
+
+    def u32_field(self, table: int, field_id: int) -> int:
+        return 0
+
+    def i8_field(self, table: int, field_id: int) -> int:
+        return 1 if field_id == model_reader._TENSOR_IS_VARIABLE else 0
+
+    def i32_vector(self, table: int, field_id: int) -> list[int]:
+        return [5]
+
+
+def test_a_variable_tensor_with_initial_values_still_takes_arena_space() -> None:
+    """Its buffer holds data, but TFLM allocates it in the arena all the same."""
+    (tensor,) = model_reader._read_tensors(_OneTensor(), 0, [True])
+
+    assert (tensor.in_arena, tensor.variable, tensor.size) == (True, True, 20)
+
+
 class _Untyped:
     """A flatbuffer whose only tensor is an int8 one without quantization."""
 
