@@ -140,14 +140,7 @@ void Application::setup() {
   clear_setup_priority_overrides();
 #endif
 
-#if defined(USE_ESP32) || defined(USE_LIBRETINY)
-  // Save main loop task handle for wake_loop_*() / fast select FreeRTOS notifications.
-  esphome_main_task_handle = xTaskGetCurrentTaskHandle();
-#endif
-#ifdef USE_HOST
-  // Set up wake socket for waking main loop from tasks (host platform select() loop).
   wake_setup();
-#endif
 
   // Ensure all active looping components are in LOOP state.
   // Components after the last blocking component only got one call() during setup
