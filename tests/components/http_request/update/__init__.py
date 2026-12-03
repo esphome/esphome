@@ -7,6 +7,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     # requests through ota.request_ota_component_state_listeners().
     async def to_code_testing(config):
         cg.add_define("USE_OTA_STATE_LISTENER")
+        cg.add_define("USE_OTA_COMPONENT_STATE_LISTENER")
         # Emitted by ota's final step, which the host build does not run
         cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 0)
 

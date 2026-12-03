@@ -350,7 +350,7 @@ async def to_code(config: ConfigType) -> None:
     # Note: CONFIG_BT_ACL_CONNECTIONS and CONFIG_BTDM_CTRL_BLE_MAX_CONN are now
     # configured in esp32_ble component based on max_connections setting
 
-    ota.request_ota_state_listeners()  # To be notified when an OTA update starts
+    ota.request_ota_global_state_listener()  # To be notified when an OTA update starts
     cg.add_define("USE_ESP32_BLE_CLIENT")
 
     CORE.add_job(_add_ble_features)

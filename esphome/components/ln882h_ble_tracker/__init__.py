@@ -85,7 +85,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(ln882h_ble.register_scan_listener(parent, var))
 
     # Get notified when an OTA update starts, to pause scanning (esp32_ble_tracker parity)
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
 
     scan = config[CONF_SCAN_PARAMETERS]
     cg.add(var.set_scan_interval(ble_device_base.to_ble_units(scan[CONF_INTERVAL])))

@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components.const import CONF_ON_STATE_CHANGE
@@ -13,15 +15,21 @@ from esphome.const import (
     CONF_PLATFORM,
     PlatformFramework,
 )
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType, TemplateArgsType
 
-OTA_STATE_LISTENER_KEY = "ota_state_listener"
-
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "ota"
+
+
+@dataclass
+class OTAData:
+    component_listener: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, OTAData)
 
 
 def AUTO_LOAD() -> list[str]:
@@ -45,7 +53,8 @@ ota_ns = cg.esphome_ns.namespace("ota")
 OTAComponent = ota_ns.class_("OTAComponent", cg.Component)
 OTAState = ota_ns.enum("OTAState")
 
-_request_state_callback_slot = cg.slot_counter("OTA_STATE_CALLBACK_COUNT")
+STATE_CALLBACK_COUNT_DEFINE = "OTA_STATE_CALLBACK_COUNT"
+_request_state_callback_slot = cg.slot_counter(STATE_CALLBACK_COUNT_DEFINE)
 
 # Callback parameters, shared by every key and every OTA component
 _STATE_CALLBACK_PARAMS: TemplateArgsType = [
@@ -90,7 +99,6 @@ async def to_code(config: ConfigType) -> None:
 
 async def ota_to_code(var: MockObj, config: ConfigType) -> None:
     await cg.past_safe_mode()
-    use_state_callback = False
     for key, (args, forward, state) in _STATE_AUTOMATIONS.items():
         # Checked per callback, as each trigger did, so one that marks it failed stops the rest
         when = "component == {parent} && !component->is_failed()"
@@ -102,9 +110,6 @@ async def ota_to_code(var: MockObj, config: ConfigType) -> None:
                 args, conf, _STATE_CALLBACK_PARAMS, forward, when, var
             )
             cg.add(MockObj(f"{OTAComponent}::add_state_callback")(callback))
-            use_state_callback = True
-    if use_state_callback:
-        request_ota_component_state_listeners()
 
 
 GLOBAL_LISTENER_COUNT_DEFINE = "ESPHOME_OTA_GLOBAL_LISTENER_COUNT"
@@ -113,29 +118,35 @@ _request_global_listener_slot = cg.slot_counter(GLOBAL_LISTENER_COUNT_DEFINE)
 
 def request_ota_component_state_listeners() -> None:
     """Compile in OTAComponent::add_state_listener() without a global listener slot."""
-    CORE.data[OTA_STATE_LISTENER_KEY] = True
+    _get_data().component_listener = True
+
+
+def request_ota_global_state_listener() -> None:
+    """Reserve one add_global_state_listener() slot per call, without OTAComponent::add_state_listener()."""
+    _request_global_listener_slot()
 
 
 def request_ota_state_listeners() -> None:
-    """Request that OTA state listeners be compiled in.
-
-    Components that need to be notified about OTA state changes (start, progress,
-    complete, error) should call this function during their code generation.
-    This enables the add_state_listener() API on OTAComponent.
-    Each call also reserves one add_global_state_listener() slot, so call it once
-    per instance that registers.
-    """
-    CORE.data[OTA_STATE_LISTENER_KEY] = True
+    """Compile in OTAComponent::add_state_listener() and reserve one global listener slot per call."""
+    request_ota_component_state_listeners()
     _request_global_listener_slot()
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
 async def final_step() -> None:
     """Final code generation step to configure optional OTA features."""
-    if CORE.data.get(OTA_STATE_LISTENER_KEY, False):
+    component_listener = _get_data().component_listener
+    global_slots = cg.get_slot_count(GLOBAL_LISTENER_COUNT_DEFINE)
+    if component_listener:
+        cg.add_define("USE_OTA_COMPONENT_STATE_LISTENER")
+    if (
+        component_listener
+        or global_slots
+        or cg.get_slot_count(STATE_CALLBACK_COUNT_DEFINE)
+    ):
         cg.add_define("USE_OTA_STATE_LISTENER")
         # Not a hub, so cg.slot_list would not emit the zero count
-        if cg.get_slot_count(GLOBAL_LISTENER_COUNT_DEFINE) == 0:
+        if global_slots == 0:
             cg.add_define(GLOBAL_LISTENER_COUNT_DEFINE, 0)
 
 

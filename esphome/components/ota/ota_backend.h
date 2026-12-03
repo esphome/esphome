@@ -163,9 +163,12 @@ class OTAStateListener {
 class OTAComponent : public Component {
 #ifdef USE_OTA_STATE_LISTENER
  public:
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
   void add_state_listener(OTAStateListener *listener) { this->state_listeners_.push_back(listener); }
+#endif
 #ifdef OTA_STATE_CALLBACK_COUNT
-  /// For the generated on_* automations: codegen sizes the list, so other code should use add_state_listener().
+  /// For the generated on_* automations: codegen sizes the list, so other code should use add_state_listener()
+  /// (request_ota_state_listeners()).
   /// One list serves every OTA component and runs before the listeners; each callback checks component and
   /// is_failed() itself.
   template<typename F> static void add_state_callback(F &&callback) { state_callbacks.add(std::forward<F>(callback)); }
@@ -181,7 +184,9 @@ class OTAComponent : public Component {
    */
   void notify_state_deferred_(OTAState state, float progress, uint8_t error);
 
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
   std::vector<OTAStateListener *> state_listeners_;
+#endif
 #ifdef OTA_STATE_CALLBACK_COUNT
   static StaticCallbackManager<OTA_STATE_CALLBACK_COUNT, void(OTAState, float, uint8_t, OTAComponent *)>
       state_callbacks;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

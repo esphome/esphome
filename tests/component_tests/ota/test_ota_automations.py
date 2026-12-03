@@ -43,7 +43,8 @@ def test_ota_automations_generated(generate_main: Callable[[str], str]) -> None:
     ):
         assert message in main_cpp
     assert "USE_OTA_STATE_LISTENER" in _defines()
-    # The triggers listen on their own OTA component, so no global listener slot
+    # The triggers are callbacks, so no add_state_listener() list and no global listener slot
+    assert "USE_OTA_COMPONENT_STATE_LISTENER" not in _defines()
     assert str(_define_value("ESPHOME_OTA_GLOBAL_LISTENER_COUNT")) == "0"
 
 
@@ -69,4 +70,11 @@ def test_ota_without_automations_skips_state_listener(
 ) -> None:
     """Without automations or listeners the state notifications compile out."""
     generate_main(PLAIN_YAML)
-    assert not {"USE_OTA_STATE_LISTENER", "OTA_STATE_CALLBACK_COUNT"} & _defines()
+    assert (
+        not {
+            "USE_OTA_STATE_LISTENER",
+            "USE_OTA_COMPONENT_STATE_LISTENER",
+            "OTA_STATE_CALLBACK_COUNT",
+        }
+        & _defines()
+    )
