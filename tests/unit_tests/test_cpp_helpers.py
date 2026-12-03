@@ -415,8 +415,9 @@ def test_component_counts_include_final_and_waiting_registrations() -> None:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_component_codegen")
 async def test_component_count_register_after_emit_raises() -> None:
-    """A registration after the counts were emitted would be dropped from
-    App.components_ at run time, so it fails loudly and leaves the id alone."""
+    """A registration after the counts were emitted would be missing from APP_COMPONENT_LIST
+    and break the ESPHOME_COMPONENT_COUNT static_assert, so it fails loudly and leaves the
+    id alone."""
     ch.CORE.component_ids.add("too_late")
     ch.CORE.add_job(ch.add_component_counts)
     ch.CORE.flush_tasks()

@@ -5,6 +5,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include <algorithm>
+#include <span>
 
 namespace esphome {
 

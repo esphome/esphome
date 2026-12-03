@@ -1,0 +1,30 @@
+esphome:
+  name: component-order
+host:
+logger:
+  level: DEBUG
+api:
+  # Reboot once the test has connected, so that it sees the shutdown hooks
+  on_client_connected:
+    - delay: 100ms
+    - lambda: App.safe_reboot();
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+# The recorder's default setup priority is DATA (600); f sets 600 in YAML, tying with a and c
+reboot_hook_recorder:
+  - name: a
+  - name: b
+    setup_priority: 800
+  - name: c
+  - name: d
+    setup_priority: -100
+  - name: e
+    setup_priority: 800
+  - name: f
+    setup_priority: 600
+  - name: g
+    setup_priority: 250
