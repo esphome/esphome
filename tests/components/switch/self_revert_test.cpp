@@ -4,10 +4,6 @@
 
 #include "esphome/components/switch/switch.h"
 
-// These tests drive the deprecated runtime listeners
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-
 namespace esphome::switch_::testing {
 
 class PlainSwitch : public Switch {
@@ -80,5 +76,3 @@ TEST(SwitchSelfRevert, LaterListenerSeesEachPublishedValue) {
 }
 
 }  // namespace esphome::switch_::testing
-
-#pragma GCC diagnostic pop

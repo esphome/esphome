@@ -94,15 +94,12 @@ class Switch : public EntityBase {
    */
   void set_inverted(bool inverted) { this->inverted_ = inverted; }
 
-  /** Set callback for state changes.
+  /** Add a callback for state changes. A component can add its listener from to_code with
+   * switch.register_state_listener() instead, which needs no RAM.
    *
    * @param callback The void(bool) callback.
    */
-  template<typename F>
-  ESPDEPRECATED("Add the listener from to_code with switch.register_state_listener() instead, which needs no RAM. "
-                "Removed in 2027.7.0",
-                "2027.1.0")
-  void add_on_state_callback(F &&callback) {
+  template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
 
@@ -151,7 +148,7 @@ class Switch : public EntityBase {
   // Pointer first (4 bytes)
   ESPPreferenceObject rtc_;
 
-  // Only for the deprecated add_on_state_callback(): a null pointer unless one is added
+  // Only for add_on_state_callback(): a null pointer unless one is added
   LazyCallbackManager<void(bool)> state_callback_{};
 
   // Small types grouped together
