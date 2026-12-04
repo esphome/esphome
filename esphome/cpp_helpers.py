@@ -457,22 +457,11 @@ class HubFunction:
 _ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
 
-@dataclass(frozen=True, slots=True)
-class _BlockKind:
-    """What a block needs from its EntityListeners: the member (resolved at emit), the entity type and the
-    callback signature."""
-
-    member: Callable[[], str]
-    entity_type: MockObjClass
-    signature: str
-
-
 @dataclass
 class _EntityListenersData:
-    """Every listener entry of one run as ``(block kind, entity, entry)`` in the order added, and whether they
-    were emitted."""
+    """Every listener entry of one run as ``(listeners, entity, entry)``, and whether they were emitted."""
 
-    entries: list[tuple[_BlockKind, MockObj, ArrayInitializer]] = field(
+    entries: list[tuple["EntityListeners", MockObj, ArrayInitializer]] = field(
         default_factory=list
     )
     emitted: bool = False
@@ -491,8 +480,8 @@ class EntityListeners:
     """The compile-time listeners of one ``LazyCallbackManager`` member of an entity type, emitted as one
     constant block in flash per entity and installed after every automation is built.
 
-    A block runs its entries in the order code generation adds them. ``member_without`` names
-    ``(define, member)``: without ``define`` the listeners go to ``member`` instead.
+    ``member_without`` names ``(define, member)``: without ``define`` the listeners go to ``member``
+    instead.
     """
 
     def __init__(
@@ -508,7 +497,7 @@ class EntityListeners:
         self._member_without = member_without
         self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
         types = ", ".join(str(safe_exp(type_)) for type_, _ in parameters)
-        self._kind = _BlockKind(self._resolved_member, entity_type, f"void({types})")
+        self._signature = f"void({types})"
 
     def __repr__(self) -> str:
         return f"EntityListeners '{self._entity_type}::{self._member}'"
@@ -519,7 +508,7 @@ class EntityListeners:
         return self._parameters
 
     def param(self, name: str) -> MockObj:
-        """The parameter ``name``, for use in a call passed to ``add``."""
+        """The parameter ``name``, for use in a call passed to ``register``."""
         arg = _arg(name)
         if arg not in (param for _, param in self._parameters):
             raise ValueError(f"{self!r} has no parameter '{name}'")
@@ -532,23 +521,20 @@ class EntityListeners:
         *,
         method: tuple[MockObj, MockObjClass, str] | None = None,
     ) -> None:
-        """``add(entity, call)``, or ``add_method(entity, *method)`` for ``method=(obj, Class, "name")``."""
+        """Run ``call`` (built with ``parent_ref`` and ``param()``) for ``entity`` from a shared static
+        function, or call ``Class::name`` of ``obj`` with the parameters for ``method=(obj, Class, "name")``."""
         if (call is None) == (method is None):
             raise ValueError(f"{self!r}: give one of call and method")
         if method is None:
-            self.add(entity, call)
+            self._add_function(entity, call)
         else:
-            self.add_method(entity, *method)
-
-    def add(self, entity: MockObj, call: Expression | Statement) -> None:
-        """Run ``call`` (built with ``parent_ref`` and ``param()``) for ``entity``, from a shared static function."""
-        self._add_function(entity, call)
+            self._add_method(entity, *method)
 
     def add_callback(self, entity: MockObj, function: Expression) -> None:
         """Call the static ``function``, which takes the parameters as ``_apply_params`` does, for ``entity``."""
         self._add_entry(entity, self._function_entry(function))
 
-    def add_method(
+    def _add_method(
         self,
         entity: MockObj,
         obj: MockObj,
@@ -569,12 +555,7 @@ class EntityListeners:
         thunk = MockObj("esphome::callback_method_thunk").template(
             class_, member, *self._types
         )
-        ctx = RawExpression(address)
-        if (declared := CORE.variable_ids.get(str(obj.base))) is None or str(
-            declared.type
-        ) != str(class_):
-            # The thunk casts ctx back to class_, so it must hold a class_ address
-            ctx = StaticCastExpression(class_.operator("ptr"), ctx)
+        ctx = StaticCastExpression(class_.operator("ptr"), RawExpression(address))
         self._add_entry(entity, ArrayInitializer(UnaryOpExpression("&", thunk), ctx))
 
     @property
@@ -613,29 +594,30 @@ class EntityListeners:
             )
         if not data.entries:
             CORE.add_job(EntityListeners._emit)
-        data.entries.append((self._kind, entity, entry))
+        data.entries.append((self, entity, entry))
 
     @staticmethod
     @coroutine_with_priority(_AFTER_ALL_JOBS)
     async def _emit() -> None:
         """Emit each entity's constant listener blocks and install them once every automation is built."""
+        # pylint: disable=protected-access
         from esphome.automation import parent_ref
 
         data = _entity_listeners_data()
         data.emitted = True
-        blocks: dict[tuple[str, str], tuple[_BlockKind, MockObj, str, list]] = {}
-        for kind, entity, entry in data.entries:
-            member = kind.member()
+        blocks: dict[tuple[str, str], tuple[EntityListeners, MockObj, str, list]] = {}
+        for listeners, entity, entry in data.entries:
+            member = listeners._resolved_member()
             # A cg.Pvariable alias shares the static address of the object it names
             key = (static_pointer_address(entity) or str(entity), member)
-            blocks.setdefault(key, (kind, entity, member, []))[3].append(entry)
+            blocks.setdefault(key, (listeners, entity, member, []))[3].append(entry)
         static: list[tuple[MockObj, ArrayInitializer]] = []
         runtime: list[tuple[MockObj, ArrayInitializer]] = []
-        for kind, entity, member, entries in blocks.values():
+        for listeners, entity, member, entries in blocks.values():
             count = len(entries)
             address = static_pointer_address(entity)
             owner = StaticCastExpression(
-                kind.entity_type.operator("ptr"),
+                listeners._entity_type.operator("ptr"),
                 parent_ref(entity) if address is None else RawExpression(address),
             )
             record = ArrayInitializer(
@@ -643,7 +625,7 @@ class EntityListeners:
                 ArrayInitializer(BinOpExpression(_FLASH_BLOCK, "|", count)),
                 ArrayInitializer(*entries),
             )
-            type_ = _CONSTANT_BLOCK.template(RawExpression(kind.signature), count)
+            type_ = _CONSTANT_BLOCK.template(RawExpression(listeners._signature), count)
             (static if address is not None else runtime).append((type_, record))
         # Local to setup(), which the entity types let name their callback managers
         for records, name, storage, progmem in (

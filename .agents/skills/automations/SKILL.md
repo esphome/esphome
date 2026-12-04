@@ -85,22 +85,14 @@ automation.CallbackAutomation(
 )
 ```
 
-When the callbacks live in a `LazyCallbackManager` member, give the entry `listeners=cg.EntityListeners(...)`
-instead of a callback method. Code generation puts each entity's listeners in one constant block in flash and
-points the member at it after every automation is built, so they cost no RAM. The entity calls the manager as
-before; a runtime `add_on_*_callback()` copies the block to the heap once. The entity class declares
-`friend void ::setup();` and `friend void ::original_setup();` so generated `setup()` can name the member.
+A `LazyCallbackManager` member takes `listeners=cg.EntityListeners(...)`: each entity's listeners become one
+flash block (a runtime add copies it once), and the entity class declares `friend void ::setup();` and
+`friend void ::original_setup();`. Every listener generated code adds to it goes through `register(entity, call)` or
+`register(entity, method=(obj, Class, "name"))`; blocks run from boot, so a former `setup()` listener checks `is_ready()`.
 ```python
 PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
-_CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),
-)
+CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),)
 ```
-Install expects empty managers, so every listener that generated code registers on such an entity goes through
-`EntityListeners` too: `add(entity, call)` with a call built from `parent_ref` and `param()`, or
-`add_method(entity, obj, Class, "method")` for a method that takes the parameters. A block runs its entries in
-the order code generation adds them. It runs from boot, so a listener that used to be added in a `setup()` returns
-early until `is_ready()`.
 The entity component wraps this in a `register_*_listener()` function for other components (see
 `button.register_press_listener()`). Existing entity types keep `add_on_*_callback()` for backwards
 compatibility; a **new** entity type has no callers yet, so it gets only the member and the wrapper.
