@@ -23,6 +23,7 @@ class DucoParameterSelect final : public DucoDevice, public select::Select {
 
  protected:
   void control(size_t index) override;
+  void read_();
   const uint8_t *const codes_;
   const uint8_t parameter_;
   const uint8_t code_count_;

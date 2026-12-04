@@ -50,6 +50,7 @@ static constexpr uint8_t BYPASS_PARAMETER = 0x10;
 static constexpr uint8_t BYPASS_CODES[] PROGMEM = {0x00, 0x02, 0x01};
 static constexpr uint8_t ADAPTIVE_BYPASS_CODES[] PROGMEM = {0x01, 0x00};
 static constexpr uint32_t BYPASS_READBACK_DELAY_MS = 1500;
+static constexpr uint32_t BYPASS_WRITE_TIMEOUT_MS = 3000;
 static constexpr uint32_t BYPASS_READBACK_TIMEOUT_ID = 0;
 
 DucoParameterSelect::DucoParameterSelect(uint8_t parameter)
@@ -58,6 +59,11 @@ DucoParameterSelect::DucoParameterSelect(uint8_t parameter)
       code_count_(parameter == BYPASS_PARAMETER ? sizeof(BYPASS_CODES) : sizeof(ADAPTIVE_BYPASS_CODES)) {}
 
 void DucoParameterSelect::update() {
+  if (!this->write_pending_)
+    this->read_();
+}
+
+void DucoParameterSelect::read_() {
   this->write_pending_ = false;
   this->parent_->send(this, FUNCTION_PARAMETER, {0x00, this->parameter_, BYPASS_GROUP});
 }
@@ -65,7 +71,7 @@ void DucoParameterSelect::update() {
 void DucoParameterSelect::receive_response(const DucoMessage &message) {
   if (this->write_pending_) {
     ESP_LOGV(TAG, "Parameter %02X write response id %u, scheduling readback", this->parameter_, message.id);
-    this->set_timeout(BYPASS_READBACK_TIMEOUT_ID, BYPASS_READBACK_DELAY_MS, [this]() { this->update(); });
+    this->set_timeout(BYPASS_READBACK_TIMEOUT_ID, BYPASS_READBACK_DELAY_MS, [this]() { this->read_(); });
     return;
   }
   ESP_LOGV(TAG, "Parameter %02X read response id %u, length %u", this->parameter_, message.id, message.size);
@@ -80,8 +86,12 @@ void DucoParameterSelect::receive_response(const DucoMessage &message) {
 }
 
 void DucoParameterSelect::control(size_t index) {
-  this->cancel_timeout(BYPASS_READBACK_TIMEOUT_ID);
   this->write_pending_ = true;
+  // Recover if the write response never arrives.
+  this->set_timeout(BYPASS_READBACK_TIMEOUT_ID, BYPASS_WRITE_TIMEOUT_MS, [this]() {
+    ESP_LOGV(TAG, "Parameter %02X write response timed out, reading back", this->parameter_);
+    this->read_();
+  });
   this->parent_->send(
       this, FUNCTION_PARAMETER,
       {BYPASS_ADDRESS, this->parameter_, BYPASS_GROUP, progmem_read_byte(&this->codes_[index]), 0, 0, 0});
