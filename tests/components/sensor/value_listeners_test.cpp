@@ -5,6 +5,7 @@
 
 #include "esphome/components/sensor/filter.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::sensor::testing {
 

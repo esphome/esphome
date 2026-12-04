@@ -1287,7 +1287,7 @@ async def setup_sensor_core_(var, config):
             var,
             method=(mqtt_, mqtt.MQTTSensorComponent, "on_sensor_state"),
             setup_of=mqtt_,
-            setup_priority=mqtt.SETUP_PRIORITY,
+            setup_priority=mqtt.COMPANION_SETUP_PRIORITY,
         )
         if (
             expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED)

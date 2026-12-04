@@ -13,10 +13,11 @@ def _record(blocks: str, sensor: str) -> str:
     return listener_record(blocks, sensor, "callback_")
 
 
-def test_value_and_raw_automations_are_flash_blocks_in_dev_order(
+def test_value_listener_blocks(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
+    """Automations and followers in the order built, then setup-time listeners (MQTT) in setup order."""
     main_cpp = generate_main(component_config_path("value_listeners.yaml"))
     blocks = listener_blocks(main_cpp)
     # No filters, so on_raw_value shares the value callbacks: the automations and the copy, then MQTT,
@@ -39,26 +40,7 @@ def test_value_and_raw_automations_are_flash_blocks_in_dev_order(
     assert "add_on_state_callback" not in main_cpp
     assert "add_on_raw_state_callback" not in main_cpp
 
-
-def test_follow_sensor_number_source_uses_the_callback() -> None:
-    """A number source is not a sensor, so it keeps registering through add_on_state_callback()."""
-    src = cg.new_Pvariable(ID("src", is_declaration=True, type=number.Number))
-    dst = cg.new_Pvariable(ID("dst", is_declaration=True, type=sensor.Sensor))
-    sensor.follow_sensor(dst, src)
-    CORE.flush_tasks()
-    text = " ".join(CORE.cpp_main_section.split())
-    assert "src->add_on_state_callback(" in text
-    assert "callback_blocks_install" not in text
-
-
-def test_source_sensor_block_holds_its_followers(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """The derivative and the analog threshold listen in their own source's block, and nowhere else."""
-    blocks = listener_blocks(
-        generate_main(component_config_path("value_listeners.yaml"))
-    )
+    # The derivative and the analog threshold listen in their own source's block, and nowhere else
     deriv = _record(blocks, "src_deriv")
     assert "(&derivative::DerivativeSensor<1000>::on_source_state), float>" in deriv
     assert "derivative__deriv__pstorage" in deriv
@@ -72,3 +54,14 @@ def test_source_sensor_block_holds_its_followers(
     assert blocks.count("on_source_state") == blocks.count(on_threshold) == 1
     # src_other only feeds its MQTT companion
     assert "FLASH | 1)" in _record(blocks, "src_other")
+
+
+def test_follow_sensor_number_source_uses_the_callback() -> None:
+    """A number source is not a sensor, so it keeps registering through add_on_state_callback()."""
+    src = cg.new_Pvariable(ID("src", is_declaration=True, type=number.Number))
+    dst = cg.new_Pvariable(ID("dst", is_declaration=True, type=sensor.Sensor))
+    sensor.follow_sensor(dst, src)
+    CORE.flush_tasks()
+    text = " ".join(CORE.cpp_main_section.split())
+    assert "src->add_on_state_callback(" in text
+    assert "callback_blocks_install" not in text

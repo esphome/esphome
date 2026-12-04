@@ -548,20 +548,25 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
 async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import sensor
 
-    state = sensor.VALUE_LISTENERS.param("state")
     for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
-        zb_attr = automation.parent_ref(await cg.get_variable(attr[CONF_ID]))
+        zb_attr = await cg.get_variable(attr[CONF_ID])
         value_type = get_c_type(attr[CONF_TYPE])
-        if (lambda_conf := attr.get(CONF_LAMBDA)) is not None:
-            lambda_ = await cg.process_lambda(
-                lambda_conf, [(cg.float_, "x")], return_type=value_type
+        if (lambda_conf := attr.get(CONF_LAMBDA)) is None:
+            sensor.register_value_listener(
+                entity,
+                method=(zb_attr, ZigbeeAttribute, f"set_sensor_state<{value_type}>"),
             )
-            call = zb_attr.set_attr(
+            continue
+        lambda_ = await cg.process_lambda(
+            lambda_conf, [(cg.float_, "x")], return_type=value_type
+        )
+        state = sensor.VALUE_LISTENERS.param("state")
+        sensor.register_value_listener(
+            entity,
+            automation.parent_ref(zb_attr).set_attr(
                 cg.TemplateArguments(value_type), CallExpression(lambda_, state)
-            )
-        else:
-            call = zb_attr.set_sensor_state(cg.TemplateArguments(value_type), state)
-        sensor.register_value_listener(entity, call)
+            ),
+        )
 
 
 async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
