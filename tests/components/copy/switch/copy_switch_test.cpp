@@ -16,14 +16,21 @@ TEST(CopySwitch, FollowsTheSourceOnlyOnceSetUp) {
 
   // The source's boot restore runs before the copy's setup and must not reach it
   source.publish_state(true);
-  copy.on_source_state(true);
+  copy.on_source_state();
   EXPECT_FALSE(copy.has_state());
 
   // setup() copies the source's state, later changes follow it
   copy.call();
   EXPECT_TRUE(copy.state);
-  copy.on_source_state(false);
+  source.publish_state(false);
+  copy.on_source_state();
   EXPECT_FALSE(copy.state);
+
+  // The source's state at the call wins over the one being dispatched: a listener that turned the source back
+  // on during the dispatch of OFF must not leave the copy off
+  source.publish_state(true);
+  copy.on_source_state();
+  EXPECT_TRUE(copy.state);
 }
 
 }  // namespace esphome::copy::testing

@@ -19,15 +19,20 @@ def test_state_listeners_are_dispatch_blocks(
         "void esphome::switch_::switch_state_dispatch(switch_::Switch * esphome__entity, bool esphome__arg_state) {"
         in text
     )
-    # The source switch runs its YAML automations, the copy and its MQTT companion
-    assert "if (esphome__entity == ::sw_a) {" in text
-    assert "::sw_copy->on_source_state(esphome__arg_state);" in text
-    assert "->on_switch_state(esphome__arg_state);" in text
-    assert "if (esphome__entity == ::sw_plain) {" in text
     assert extract_packed_value(main_cpp, "sw_a") & DISPATCH_BIT
-    # on_state, on_turn_on and on_turn_off all run from sw_a's block, each with its own filter
+    # sw_a's block runs its MQTT companion, the copy that follows it and its YAML automations
     block = text[text.index("if (esphome__entity == ::sw_a) {") :]
     block = block[: block.index("return;")]
+    assert "::mqtt_mqttswitchcomponent_id->on_switch_state();" in block
+    assert "::sw_copy->on_source_state();" in block
+    # The copy and sw_plain only run their own MQTT companions
+    for switch in ("sw_copy", "sw_plain"):
+        start = f"if (esphome__entity == ::{switch}) {{ "
+        other = text[text.index(start) + len(start) :]
+        assert (
+            other[: other.index("return;")] == f"::{switch}_mqtt->on_switch_state(); "
+        )
+    # on_state, on_turn_on and on_turn_off each keep their own filter
     assert "esphome__lambdaaction_id__fn(esphome__arg_state);" in block
     assert "esphome__automation_id_2__fn(esphome__arg_state);" in block
     assert "esphome__automation_id_3__fn(esphome__arg_state);" in block

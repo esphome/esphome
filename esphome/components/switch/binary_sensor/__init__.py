@@ -5,7 +5,7 @@ import esphome.config_validation as cv
 from esphome.const import CONF_SOURCE_ID
 from esphome.types import ConfigType
 
-from .. import STATE, Switch, register_state_listener
+from .. import Switch, register_state_listener
 
 CODEOWNERS = ["@ssieb"]
 
@@ -19,4 +19,7 @@ CONFIG_SCHEMA = binary_sensor.binary_sensor_schema(binary_sensor.BinarySensor).e
 async def to_code(config: ConfigType) -> None:
     var = await binary_sensor.new_binary_sensor(config)
     source = await cg.get_variable(config[CONF_SOURCE_ID])
-    register_state_listener(source, parent_ref(var).publish_state(STATE))
+    # The source's current state, so a change another listener makes during the call is not undone
+    register_state_listener(
+        source, parent_ref(var).publish_state(parent_ref(source).state)
+    )

@@ -83,7 +83,8 @@ void Switch::publish_state(bool state) {
     this->rtc_.save(&this->state);
 
   ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()), ONOFF(new_state));
-  // A copy, not the member: a listener that publishes again must not change what later listeners see.
+  // Automations and runtime callbacks get a copy, not the member: one that publishes again must not change
+  // what the later ones see. Codegen listeners that mirror the switch read the member on purpose.
 #ifdef USE_SWITCH_STATE_DISPATCH
   if (this->has_dispatch_calls_())
     switch_state_dispatch(this, new_state);

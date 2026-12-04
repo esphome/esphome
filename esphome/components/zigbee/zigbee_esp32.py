@@ -564,7 +564,9 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
     for zb_attr, template_arg in await add_component(entity, config):
         switch.register_state_listener(
             entity,
-            automation.parent_ref(zb_attr).set_switch_state(template_arg, switch.STATE),
+            automation.parent_ref(zb_attr).set_switch_state(
+                template_arg, automation.parent_ref(entity).state
+            ),
         )
 
 

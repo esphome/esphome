@@ -68,6 +68,9 @@ void switch_state_dispatch(Switch *s, bool state) {
     testing::seen.push_back({true, state});
     if (state)
       testing::reverting.turn_off();
+    return;
   }
+  // Only reached if publish_state() skipped the flag check
+  testing::seen.push_back({true, state});
 }
 }  // namespace esphome::switch_

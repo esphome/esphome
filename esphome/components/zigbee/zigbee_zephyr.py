@@ -425,9 +425,7 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
     # switch is loaded already: only its setup calls this
     from esphome.components import switch
 
-    switch.register_state_listener(
-        entity, automation.parent_ref(var).on_switch_state(switch.STATE)
-    )
+    switch.register_state_listener(entity, automation.parent_ref(var).on_switch_state())
 
 
 async def _add_number(

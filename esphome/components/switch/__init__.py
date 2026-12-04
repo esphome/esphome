@@ -253,15 +253,14 @@ STATE_DISPATCH = cg.EntityDispatch(
     [(cg.bool_, "state")],
     define="USE_SWITCH_STATE_DISPATCH",
 )
-# The published state, for the call given to register_state_listener()
-STATE = STATE_DISPATCH.param("state")
 
 
 def register_state_listener(switch: MockObj, call: Expression) -> None:
     """Run ``call`` on each state change of ``switch``, from the generated dispatch function, so
-    the switch keeps no callback list. Call it from ``to_code``; pass the new state as ``STATE``
-    and name variables with ``automation.parent_ref`` (``parent_ref(parent).on_state(STATE)``).
-    Calls run in the order code generation adds them, so do not rely on their order.
+    the switch keeps no callback list. Call it from ``to_code`` and name variables with
+    ``automation.parent_ref``. A call that mirrors the switch reads its current state
+    (``parent_ref(var).publish_state(parent_ref(switch).state)``), so a change another call makes
+    meanwhile is not undone. Calls run in the order code generation adds them.
     """
     STATE_DISPATCH.add(switch, call)
 
@@ -297,7 +296,7 @@ async def setup_switch_core_(var, config):
     if (
         mqtt_ := await entity_helpers.setup_entity_integrations(var, config)
     ) is not None:
-        register_state_listener(var, parent_ref(mqtt_).on_switch_state(STATE))
+        register_state_listener(var, parent_ref(mqtt_).on_switch_state())
 
     setup_device_class(config)
 

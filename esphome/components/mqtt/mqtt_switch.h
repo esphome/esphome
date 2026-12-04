@@ -24,12 +24,12 @@ class MQTTSwitchComponent final : public mqtt::MQTTComponent {
   bool send_initial_state() override;
 
   bool publish_state(bool state);
-  /// Called from the generated switch state dispatch; like the listener setup() used to add, it skips
-  /// changes before setup and internal companions, whose setup is skipped.
-  void on_switch_state(bool state) {
+  /// Called from the generated switch state dispatch, also before setup(); sends the switch's state when the
+  /// deferred call runs. Internal companions never send.
+  void on_switch_state() {
     if (!this->is_ready() || this->is_internal())
       return;
-    this->defer(SEND_DEFER_ID, [this, state]() { this->publish_state(state); });
+    this->defer(SEND_DEFER_ID, [this]() { this->publish_state(this->switch_->state); });
   }
 
  protected:

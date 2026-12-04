@@ -28,6 +28,7 @@ switch:
     id: sw_copy
     name: Copy of A
     source_id: sw_a
+    mqtt_id: sw_copy_mqtt
   - platform: template
     id: sw_plain
     name: Plain
