@@ -46,6 +46,12 @@ void MitsubishiCN105Component::loop() {
 }
 
 #ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+void MitsubishiCN105Component::query_installer_settings() {
+  if (!this->hp_.request_installer_settings()) {
+    ESP_LOGW(TAG, "Installer query refused: operation or climate restoration pending, or status not initialized");
+  }
+}
+
 void MitsubishiCN105Component::update_installer_numbers_() {
   if (this->installer_publisher_ == nullptr)
     return;
