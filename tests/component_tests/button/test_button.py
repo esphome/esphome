@@ -7,7 +7,11 @@ from esphome.automation import parent_ref
 from esphome.components import button
 from esphome.core import CORE
 from esphome.cpp_generator import MockObj
-from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from tests.component_tests.helpers import (
+    DISPATCH_BIT,
+    INTERNAL_BIT,
+    extract_packed_value,
+)
 from tests.testing_helpers import get_define_value
 
 
@@ -70,7 +74,10 @@ def test_button_on_press_is_one_dispatch_block_per_button(
     )
     assert "if (esphome__entity == ::btn_a) {" in main_cpp
     assert "if (esphome__entity == ::btn_b) {" in main_cpp
-    assert "::btn_c" not in main_cpp
+    assert "if (esphome__entity == ::btn_c)" not in main_cpp
+    # Only buttons with a block call the function
+    assert extract_packed_value(main_cpp, "btn_a") & DISPATCH_BIT
+    assert not extract_packed_value(main_cpp, "btn_c") & DISPATCH_BIT
     assert "add_on_press_callback" not in main_cpp
     assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is not None
 
