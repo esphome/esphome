@@ -1,8 +1,6 @@
 import math
-import struct
 
 import esphome.codegen as cg
-from esphome.components.const import CONF_TARGET_HUMIDITY
 import esphome.config_validation as cv
 from esphome.const import CONF_DEVICE_CLASS, CONF_ID
 from esphome.core import CORE, entity_helpers
@@ -41,8 +39,6 @@ def validate_range(config):
             "min_humidity, max_humidity and humidity_step must be integers for Home Assistant compatibility"
         )
     steps = (high - low) / step
-    if not math.isfinite(steps) or struct.unpack("f", struct.pack("f", step))[0] == 0:
-        raise cv.Invalid("humidity_step is too small")
     if not math.isclose(steps, round(steps), rel_tol=0, abs_tol=1e-5):
         raise cv.Invalid("humidity range must be divisible by humidity_step")
     return config
@@ -61,15 +57,7 @@ _SCHEMA = cv.ENTITY_BASE_SCHEMA.extend(
 _SCHEMA.add_extra(entity_duplicate_validator(DOMAIN))
 
 
-def validate_standalone_range(config):
-    # A linked target inherits its number's range in final validation, so checking
-    # the temporary defaults here would reject a valid step-only configuration.
-    if CONF_TARGET_HUMIDITY in config:
-        return config
-    return validate_range(config)
-
-
-_SCHEMA.add_extra(validate_standalone_range)
+_SCHEMA.add_extra(validate_range)
 
 
 def humidifier_schema(class_):
