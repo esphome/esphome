@@ -12,6 +12,7 @@ from esphome.components.bk72xx.boards import BK72XX_BOARD_PINS
 from esphome.components.esp32.boards import ESP32_BOARD_PINS
 from esphome.components.esp8266.boards import ESP8266_BOARD_PINS
 from esphome.components.ln882x.boards import LN882X_BOARD_PINS
+from esphome.components.noise import validate_encryption_key
 from esphome.components.rp2.boards import RP2_BOARD_PINS
 from esphome.components.rtl87xx.boards import RTL87XX_BOARD_PINS
 from esphome.core import CORE
@@ -122,21 +123,18 @@ def test_config_file_should_use_encryption_when_api_key_set(
     assert "password" not in config.split("ota:")[1].split("wifi:")[0]
 
 
-def test_config_file_should_include_ota_when_password_set(
+def test_config_file_gives_ota_its_own_key_instead_of_a_password(
     default_config: dict[str, Any],
-):
-    """
-    The Over-The-Air update should be enabled when an OTA password is set
-    """
-    # Given
+) -> None:
+    """Without an api key, a passed OTA password becomes an OTA encryption key of its own"""
     default_config["ota_password"] = "foo"
 
-    # When
     config = wz.wizard_file(**default_config)
 
-    # Then
-    assert "ota:" in config
-    assert 'password: "foo"' in config
+    ota_block = config.split("ota:")[1].split("wifi:")[0]
+    assert "password" not in ota_block
+    key = ota_block.split('key: "')[1].split('"')[0]
+    assert validate_encryption_key(key) == key
 
 
 def test_config_file_should_include_api_encryption_key(
