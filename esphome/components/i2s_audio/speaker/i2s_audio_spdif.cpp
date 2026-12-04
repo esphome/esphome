@@ -138,6 +138,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
   // Reset lockstep records queue so it starts paired with the (also-reset) i2s_event_queue_.
   xQueueReset(this->write_records_queue_);
+  this->clear_lockstep_errors_();
 
   // The DMA buffers may have more bits per sample, so calculate buffer sizes based on the input audio stream info
   const size_t bytes_per_frame = this->current_stream_info_.frames_to_bytes(1);
@@ -255,8 +256,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         break;
       }
 
-      if (event_group_bits & SpeakerEventGroupBits::ERR_DROPPED_EVENT) {
-        ESP_LOGE(TAG, "ISR event queue overflow, resyncing DMA lockstep");
+      if (this->take_lockstep_error_()) {
         resync_needed = true;
       }
       if (resync_needed) {
@@ -283,7 +283,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       // Drain ISR completion events, popping a matching record for each.
       int64_t write_timestamp;
       bool lockstep_broken = false;
-      while (xQueueReceive(this->i2s_event_queue_, &write_timestamp, 0)) {
+      // Records leave before their events, so the ISR's depth check can only err towards a false alarm
+      while (xQueuePeek(this->i2s_event_queue_, &write_timestamp, 0)) {
         // Lockstep: pop the matching record (real audio frames packed into this DMA block).
         // Records are pushed by the task right after each successful block commit, so the FIFO
         // order matches DMA completion order. Empty records queue here means lockstep broke.
@@ -293,6 +294,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
           lockstep_broken = true;
           break;
         }
+        xQueueReceive(this->i2s_event_queue_, &write_timestamp, 0);
         if (real_frames > 0) {
           pending_real_blocks--;
         }

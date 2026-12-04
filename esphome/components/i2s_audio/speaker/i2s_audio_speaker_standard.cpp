@@ -82,6 +82,7 @@ void I2SAudioSpeaker::run_speaker_task() {
   // Stale records from the previous run would pair with the wrong DMA events
   xQueueReset(this->i2s_event_queue_);
   xQueueReset(this->write_records_queue_);
+  this->clear_lockstep_errors_();
 
   const uint32_t dma_buffers_duration_ms = DMA_BUFFER_DURATION_MS * DMA_BUFFERS_COUNT;
   // Ensure ring buffer duration is at least the duration of all DMA buffers
@@ -230,8 +231,7 @@ void I2SAudioSpeaker::run_speaker_task() {
         break;
       }
 
-      if (event_group_bits & SpeakerEventGroupBits::ERR_DROPPED_EVENT) {
-        ESP_LOGE(TAG, "ISR event queue overflow, resyncing DMA lockstep");
+      if (this->take_lockstep_error_()) {
         resync_needed = true;
       }
       if (resync_needed) {
@@ -251,7 +251,8 @@ void I2SAudioSpeaker::run_speaker_task() {
       // iteration alongside exactly one DMA-buffer-sized write).
       int64_t write_timestamp;
       bool lockstep_broken = false;
-      while (xQueueReceive(this->i2s_event_queue_, &write_timestamp, 0)) {
+      // Records leave before their events, so the ISR's depth check can only err towards a false alarm
+      while (xQueuePeek(this->i2s_event_queue_, &write_timestamp, 0)) {
         uint32_t real_frames = 0;
         if (xQueueReceive(this->write_records_queue_, &real_frames, 0) != pdTRUE) {
           // Should never happen: would indicate the lockstep invariant is broken.
@@ -259,6 +260,7 @@ void I2SAudioSpeaker::run_speaker_task() {
           lockstep_broken = true;
           break;
         }
+        xQueueReceive(this->i2s_event_queue_, &write_timestamp, 0);
         if (real_frames > 0) {
           pending_real_buffers--;
           // Real audio is packed at the start of each DMA buffer with any silence padding on the
