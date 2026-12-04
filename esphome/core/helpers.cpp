@@ -60,19 +60,21 @@ __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *
   ESPHOME_DEBUG_ASSERT(size < UINT16_MAX);
   auto *grown =
       static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + 1) * elem_size));
-  // Word copies: the old block or the entry can be a constant block in ESP8266 flash
-  auto *dst = reinterpret_cast<uint32_t *>(grown + 1);
-  const size_t words = elem_size / sizeof(uint32_t);
+  auto *entries = reinterpret_cast<uint8_t *>(grown + 1);
   if (block) {
+#ifdef USE_ESP8266
+    // Word copies: the old block can be a constant block in flash, which ESP8266 reads only in words
+    auto *dst = reinterpret_cast<uint32_t *>(entries);
     const auto *src = reinterpret_cast<const uint32_t *>(block + 1);
-    for (size_t i = 0; i < size * words; i++)
-      *dst++ = src[i];
+    for (size_t i = 0; i < size * elem_size / sizeof(uint32_t); i++)
+      dst[i] = src[i];
+#else
+    __builtin_memcpy(entries, block + 1, size * elem_size);
+#endif
     if (!block->is_flash())
       ::operator delete(block);
   }
-  const auto *src = static_cast<const uint32_t *>(entry);
-  for (size_t i = 0; i < words; i++)
-    dst[i] = src[i];
+  __builtin_memcpy(entries + size * elem_size, entry, elem_size);
   grown->word = size + 1;
   block = grown;
 }
