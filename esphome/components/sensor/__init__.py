@@ -158,6 +158,7 @@ from esphome.core import (
 )
 from esphome.core.config import UNIT_OF_MEASUREMENT_MAX_LENGTH
 from esphome.core.entity_helpers import (
+    FollowEntity,
     SubEntities,
     entity_duplicate_validator,
     lazy_load_setup,
@@ -1342,9 +1343,17 @@ def sub_sensors(
     return SubEntities(new_sensor, config, parent)
 
 
+_FOLLOW_STATE = FollowEntity("add_on_state_callback", ((cg.float_, "x"),), "x")
+
+
 def follow_sensor(entity: MockObj, source: MockObj) -> None:
-    """Make the plain sensor ``entity`` publish every value of the sensor ``source``."""
-    register_value_listener(source, method=(entity, Sensor, "publish_state"))
+    """Make the plain sensor ``entity`` publish every value of ``source``."""
+    source_id = CORE.variable_ids.get(str(source.base))
+    if source_id is not None and source_id.type.inherits_from(Sensor):
+        register_value_listener(source, method=(entity, Sensor, "publish_state"))
+    else:
+        # Any other float source (a number, for example) keeps its callback: this is public API
+        _FOLLOW_STATE(entity, source)
 
 
 SENSOR_IN_RANGE_CONDITION_SCHEMA = cv.All(

@@ -65,7 +65,7 @@ def test_follow_sensor_uses_the_block_for_a_sensor_source() -> None:
 def test_number_sensor_follows_through_the_number_callback(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    """A number source is not a sensor, so its follower still registers through add_on_state_callback()."""
+    """A number source is not a sensor, so follow_sensor() still registers through add_on_state_callback()."""
     text = " ".join(
         generate_main(
             Path(__file__).parent / "config" / "value_listeners_number.yaml"
@@ -73,6 +73,18 @@ def test_number_sensor_follows_through_the_number_callback(
     )
     assert (
         "n_source->add_on_state_callback([](float x) -> void { ::s_from_number->publish_state(x); });"
+        in text
+    )
+    assert "callback_blocks_install" not in text
+
+
+def test_follow_sensor_unknown_source_uses_the_callback() -> None:
+    """A source whose type is not known keeps dev's add_on_state_callback() path."""
+    sensor.follow_sensor(MockObj("dst", "->"), MockObj("src", "->"))
+    CORE.flush_tasks()
+    text = " ".join(CORE.cpp_main_section.split())
+    assert (
+        "src->add_on_state_callback([](float x) -> void { ::dst->publish_state(x); });"
         in text
     )
     assert "callback_blocks_install" not in text
