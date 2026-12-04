@@ -59,7 +59,7 @@ TEST(SwitchStateListeners, FlashListenersRunBeforeRuntimeListenersWithThePublish
   EXPECT_TRUE(seen[2].state);
 }
 
-// As on dev, every listener gets the value it was called for, even after a nested publish
+// Every listener gets the value it was called for, even when an earlier one publishes again
 TEST(SwitchStateListeners, NestedPublishKeepsEachListenersValue) {
   auto block = make_reverting_block();
   reverting.install_listeners(block);
