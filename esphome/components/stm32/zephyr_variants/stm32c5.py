@@ -1,7 +1,11 @@
 """STM32C5 chips."""
 
 import esphome.codegen as cg
-from esphome.components.zephyr import zephyr_add_prj_conf, zephyr_setup_preferences
+from esphome.components.zephyr import (
+    zephyr_add_prj_conf,
+    zephyr_entropy_to_code,
+    zephyr_setup_preferences,
+)
 from esphome.components.zephyr.variants import (
     ZEPHYR_MAINLINE,
     ZephyrVariant,
@@ -38,3 +42,4 @@ def to_code(config: ConfigType) -> None:
     cg.add_define(ThreadModel.MULTI_ATOMICS)
     zephyr_setup_preferences()
     zephyr_add_prj_conf("REBOOT", True)
+    zephyr_entropy_to_code("st,stm32-rng")
