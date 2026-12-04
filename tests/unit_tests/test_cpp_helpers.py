@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
-from esphome.core import CoroPriority, coroutine_with_priority
+from esphome.core import ID, CoroPriority, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import MockObj
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
@@ -941,3 +941,18 @@ async def test_publish_children_publishes_only_configured_children() -> None:
             "  ::bs_a->publish_state(esphome__arg_status[0]);\n}"
         )
     ]
+
+
+def test_entity_dispatch_alias_shares_the_entity_block() -> None:
+    """An alias made with cg.Pvariable names the same entity: one block, found by either name."""
+    ch.CORE.config = {}
+    key = cg.new_Pvariable(ID("key_a", is_declaration=True, type=_KEY))
+    alias = cg.Pvariable(ID("key_alias", is_declaration=True, type=_KEY), key)
+    dispatch = _key_dispatch()
+    dispatch.add(key, cg.MockObj("on_a")())
+    dispatch.add(alias, cg.MockObj("on_b")())
+    assert ch.has_entity_dispatch(alias)
+    ch.CORE.flush_tasks()
+    text = "\n".join(_after_includes())
+    assert text.count("if (esphome__entity ==") == 1
+    assert "on_a();\n    on_b();" in text

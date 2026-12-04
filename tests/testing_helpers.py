@@ -109,7 +109,8 @@ def add_define_with_own_sources(
     compiled: in the component's own C++ tests or benchmarks, not when it is only a dependency.
 
     For a test source that stands in for a function code generation writes, such as the
-    function of a ``cg.EntityDispatch``, whose header declaration is under ``define``.
+    function of a ``cg.EntityDispatch``, whose header declaration is under ``define``. Call it
+    after ``manifest.enable_codegen()``: it wraps the ``to_code`` in place at the call.
     """
     from esphome import codegen as cg
     from esphome.const import CONF_ESPHOME, CONF_INCLUDES

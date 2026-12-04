@@ -39,6 +39,7 @@ from esphome.cpp_generator import (
     new_Pvariable,
     statement,
     static_function,
+    static_pointer_address,
 )
 from esphome.cpp_types import App, void
 from esphome.helpers import cpp_string_escape
@@ -346,6 +347,11 @@ class _GroupedCallsData:
 _grouped_calls_data = core_data_accessor(_GROUPED_CALLS_DOMAIN, _GroupedCallsData)
 
 
+def _group_key(group: MockObj) -> str:
+    # An alias made with cg.Pvariable names the same object; its static address is shared
+    return static_pointer_address(group) or str(group)
+
+
 def _arg(name: str) -> str:
     # Prefixed, so a parameter cannot hide an entity id the calls name
     return f"esphome__arg_{name}"
@@ -401,7 +407,7 @@ class _GroupedCalls(ABC):
             )
         if not state.groups:
             CORE.add_job(self._emit_job)
-        state.groups.setdefault(str(group), (group, []))[1].append(item)
+        state.groups.setdefault(_group_key(group), (group, []))[1].append(item)
 
     def _state(self) -> _GroupedCallsState:
         # Keyed by the instance, which lives for the process; CORE.data clears between runs
@@ -523,7 +529,7 @@ class EntityDispatch(_GroupedCalls):
 def has_entity_dispatch(entity: MockObj) -> bool:
     """Whether ``entity`` has a block in an ``EntityDispatch`` function; final only once all
     ``to_code`` ran, so read it when the code is rendered."""
-    key = str(entity)
+    key = _group_key(entity)
     return any(
         isinstance(dispatch, EntityDispatch) and key in state.groups
         for dispatch, state in _grouped_calls_data().states.items()
