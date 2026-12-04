@@ -920,6 +920,8 @@ void VoiceAssistant::request_stop() {
       }
       // Home Assistant ends the audio stream and answers what it heard, as it does on STT_VAD_END
       this->continuous_ = false;
+      // Set by the previous turn; the response to this command sets it again
+      this->continue_conversation_ = false;
       this->set_state_(State::STOP_MICROPHONE, State::AWAITING_RESPONSE);
       return;
     case State::STOP_MICROPHONE:
