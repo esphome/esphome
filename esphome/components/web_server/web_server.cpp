@@ -1056,7 +1056,21 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
                                       datetime_all_json_generator, ESPHOME_F("set"));
   if (obj == nullptr)
     return;
-  this->set_text_value_(request, obj->make_call(), &datetime::DateTimeCall::set_datetime);
+  const auto &value = request->arg(ESPHOME_F("value"));
+  // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
+  if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
+    request->send(409);
+    return;
+  }
+  ESPTime t{};
+  if (ESPTime::strptime(value.c_str(), value.length(), t)) {
+    // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
+    datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
+    this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
+  } else {
+    ESP_LOGE(TAG, "Could not convert the time string to an ESPTime object");
+  }
+  request->send(200);
 }
 void WebServer::datetime_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   web_server->datetime_json_((datetime::DateTimeEntity *) (source), DETAIL_STATE, builder);
