@@ -169,7 +169,13 @@ from esphome.core.entity_helpers import (
     setup_entity,
     setup_unit_of_measurement,
 )
-from esphome.cpp_generator import MockObj, MockObjClass, SafeExpType, call_lambda
+from esphome.cpp_generator import (
+    Expression,
+    MockObj,
+    MockObjClass,
+    SafeExpType,
+    call_lambda,
+)
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 from esphome.util import Registry
@@ -1228,12 +1234,34 @@ async def _build_chain_filters(config: list[ConfigType]) -> list:
     )
 
 
+VALUE_DISPATCH = cg.EntityDispatch(
+    "esphome::sensor::sensor_value_dispatch",
+    Sensor,
+    [(cg.float_, "state")],
+    define="USE_SENSOR_VALUE_DISPATCH",
+)
+RAW_DISPATCH = cg.EntityDispatch(
+    "esphome::sensor::sensor_raw_dispatch",
+    Sensor,
+    [(cg.float_, "state")],
+    define="USE_SENSOR_RAW_DISPATCH",
+)
+
+
+def register_value_listener(sensor: MockObj, call: Expression) -> None:
+    """Run ``call`` (built with ``parent_ref``) on each filtered value of ``sensor``, from the generated
+    dispatch, before ``add_on_state_callback()`` listeners. Needs no RAM. A call that mirrors the sensor
+    reads ``parent_ref(sensor).state``.
+    """
+    VALUE_DISPATCH.add(sensor, call)
+
+
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
-        CONF_ON_VALUE, "add_on_state_callback", [(float, "x")]
+        CONF_ON_VALUE, args=[(float, "x")], dispatch=VALUE_DISPATCH
     ),
     automation.CallbackAutomation(
-        CONF_ON_RAW_VALUE, "add_on_raw_state_callback", [(float, "x")]
+        CONF_ON_RAW_VALUE, args=[(float, "x")], dispatch=RAW_DISPATCH
     ),
 )
 
@@ -1263,6 +1291,11 @@ async def setup_sensor_core_(var, config):
     CORE.add_job(_build_sensor_automations, var, config)
 
     mqtt_ = await entity_helpers.setup_entity_integrations(var, config)
+    if mqtt_ is not None:
+        from esphome.components import mqtt
+
+        if not mqtt.never_publishes(config):
+            register_value_listener(var, automation.parent_ref(mqtt_).on_sensor_state())
     if mqtt_ is not None and (
         (expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED))
         is not cv.UNDEFINED

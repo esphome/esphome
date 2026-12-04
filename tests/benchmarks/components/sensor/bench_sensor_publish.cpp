@@ -12,7 +12,7 @@ static constexpr int kInnerIterations = 2000;
 // Test subclass to access protected configure_entity_() for benchmark setup.
 class TestSensor : public sensor::Sensor {
  public:
-  void configure(const char *name) { this->configure_entity_(name, 0x12345678, 0); }
+  void configure(const char *name, uint32_t fields = 0) { this->configure_entity_(name, 0x12345678, fields); }
 };
 
 // --- Sensor::publish_state() with no callbacks registered ---
@@ -53,6 +53,26 @@ static void SensorPublish_WithCallback(benchmark::State &state) {
 }
 BENCHMARK(SensorPublish_WithCallback);
 
+// --- Sensor::publish_state() with an on_value listener ---
+// Measures the call into the generated dispatch function.
+
+static float listener_value = 0.0f;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static TestSensor listened_sensor;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void SensorPublish_WithListener(benchmark::State &state) {
+  // Flagged as codegen does for a sensor with a block
+  listened_sensor.configure("test_sensor", 1U << ENTITY_FIELD_DISPATCH_SHIFT);
+
+  for (auto _ : state) {
+    for (int i = 0; i < kInnerIterations; i++) {
+      listened_sensor.publish_state(static_cast<float>(i));
+    }
+    benchmark::DoNotOptimize(listener_value);
+  }
+  state.SetItemsProcessed(state.iterations() * kInnerIterations);
+}
+BENCHMARK(SensorPublish_WithListener);
+
 // --- Sensor::publish_state() with the same value every time ---
 // Steady-state pattern: sensor reports an unchanged reading.
 // Sensor doesn't dedup today, so this exercises the same code path
@@ -77,3 +97,12 @@ static void SensorPublish_SameValue(benchmark::State &state) {
 BENCHMARK(SensorPublish_SameValue);
 
 }  // namespace esphome::benchmarks
+
+namespace esphome::sensor {
+// Stand in for the functions codegen writes
+void sensor_value_dispatch(Sensor *s, float state) {
+  if (s == &benchmarks::listened_sensor)
+    benchmarks::listener_value = state;
+}
+void sensor_raw_dispatch(Sensor * /*s*/, float /*state*/) {}
+}  // namespace esphome::sensor

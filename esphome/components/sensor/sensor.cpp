@@ -62,9 +62,34 @@ StateClass Sensor::get_state_class() {
   return StateClass::STATE_CLASS_NONE;
 }
 
+// Inlined into publish_state(), the hot path; the filter chain calls internal_send_state_to_frontend()
+__attribute__((always_inline)) inline void Sensor::send_state_(float state) {
+  this->set_has_state(true);
+  this->state = state;
+  ESP_LOGV(TAG, "'%s' >> %.*f %s", LOG_STR_ARG(this->get_log_name()), std::max(0, (int) this->get_accuracy_decimals()),
+           state, this->get_unit_of_measurement_ref().c_str());
+  if (this->has_dispatch_calls_()) {
+#ifdef USE_SENSOR_VALUE_DISPATCH
+    sensor_value_dispatch(this, state);
+#endif
+#if defined(USE_SENSOR_RAW_DISPATCH) && !defined(USE_SENSOR_FILTER)
+    // Without filters the raw value is this one, as add_on_raw_state_callback() does
+    sensor_raw_dispatch(this, state);
+#endif
+  }
+  this->callback_.call(state);
+#if defined(USE_SENSOR) && defined(USE_CONTROLLER_REGISTRY)
+  ControllerRegistry::notify_sensor_update(this);
+#endif
+}
+
 void Sensor::publish_state(float state) {
 #ifdef USE_SENSOR_FILTER
   this->raw_state_ = state;
+#ifdef USE_SENSOR_RAW_DISPATCH
+  if (this->has_dispatch_calls_())
+    sensor_raw_dispatch(this, state);
+#endif
   this->raw_callback_.call(state);
 #endif
 
@@ -73,7 +98,7 @@ void Sensor::publish_state(float state) {
 #ifdef USE_SENSOR_FILTER
   if (this->filter_list_ == nullptr) {
 #endif
-    this->internal_send_state_to_frontend(state);
+    this->send_state_(state);
 #ifdef USE_SENSOR_FILTER
   } else {
     this->filter_list_->input(state);
@@ -109,15 +134,6 @@ void Sensor::clear_filters() {
 }
 #endif  // USE_SENSOR_FILTER
 
-void Sensor::internal_send_state_to_frontend(float state) {
-  this->set_has_state(true);
-  this->state = state;
-  ESP_LOGV(TAG, "'%s' >> %.*f %s", LOG_STR_ARG(this->get_log_name()), std::max(0, (int) this->get_accuracy_decimals()),
-           state, this->get_unit_of_measurement_ref().c_str());
-  this->callback_.call(state);
-#if defined(USE_SENSOR) && defined(USE_CONTROLLER_REGISTRY)
-  ControllerRegistry::notify_sensor_update(this);
-#endif
-}
+void Sensor::internal_send_state_to_frontend(float state) { this->send_state_(state); }
 
 }  // namespace esphome::sensor

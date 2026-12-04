@@ -30,10 +30,13 @@ class MQTTSensorComponent final : public mqtt::MQTTComponent {
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
-  /// Override setup.
-  void setup() override;
-
   void dump_config() override;
+
+  /// From the sensor's value dispatch, which also runs before setup(); internal companions never send.
+  void on_sensor_state() {
+    if (this->is_ready() && !this->is_internal())
+      this->publish_state(this->sensor_->state);
+  }
 
   /// Get the expire_after in milliseconds used for Home Assistant discovery, first checks override.
   uint32_t get_expire_after() const;
