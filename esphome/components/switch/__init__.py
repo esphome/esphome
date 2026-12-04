@@ -261,6 +261,7 @@ def register_state_listener(switch: MockObj, call: Expression) -> None:
     """Run ``call`` on each state change of ``switch``, from the generated dispatch function, so
     the switch keeps no callback list. Call it from ``to_code``; pass the new state as ``STATE``
     and name variables with ``automation.parent_ref`` (``parent_ref(parent).on_state(STATE)``).
+    Calls run in the order code generation adds them, so do not rely on their order.
     """
     STATE_DISPATCH.add(switch, call)
 

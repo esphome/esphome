@@ -536,11 +536,15 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     return var
 
 
-async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
-    attrs = config.get(KEY_ZIGBEE_ATTRIBUTES, [])
-    for attr in attrs:
+async def add_component(
+    entity: cg.MockObj, config: ConfigType
+) -> list[tuple[cg.MockObj, cg.TemplateArguments]]:
+    """Connect the entity's attributes; return each attribute with its value type."""
+    connected = []
+    for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
         zb_attr = await cg.get_variable(attr[CONF_ID])
         template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
+        connected.append((zb_attr, template_arg))
         if attr.get(CONF_LAMBDA) is not None:
             lambda_ = await cg.process_lambda(
                 attr[CONF_LAMBDA],
@@ -550,16 +554,14 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
             cg.add(zb_attr.connect(template_arg, entity, lambda_))
         else:
             cg.add(zb_attr.connect(template_arg, entity))
+    return connected
 
 
 async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
-    await add_component(entity, config)
     # switch is loaded already: only its setup calls this
     from esphome.components import switch
 
-    for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
-        zb_attr = await cg.get_variable(attr[CONF_ID])
-        template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
+    for zb_attr, template_arg in await add_component(entity, config):
         switch.register_state_listener(
             entity,
             automation.parent_ref(zb_attr).set_switch_state(template_arg, switch.STATE),

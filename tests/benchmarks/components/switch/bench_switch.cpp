@@ -76,6 +76,27 @@ static void SwitchPublish_WithCallback(benchmark::State &state) {
 }
 BENCHMARK(SwitchPublish_WithCallback);
 
+// --- Switch::publish_state() with a listener added in codegen ---
+// Measures the generated dispatch function that runs the YAML automations and codegen listeners.
+
+static uint64_t listener_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static BenchSwitch listened_switch;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void SwitchPublish_WithListener(benchmark::State &state) {
+  listened_switch.configure("test_switch");
+  listened_switch.set_restore_mode(switch_::SWITCH_ALWAYS_OFF);
+  listened_switch.publish_state(false);
+
+  for (auto _ : state) {
+    for (int i = 0; i < kInnerIterations; i++) {
+      listened_switch.publish_state(i % 2 == 0);
+    }
+    benchmark::DoNotOptimize(listener_count);
+  }
+  state.SetItemsProcessed(state.iterations() * kInnerIterations);
+}
+BENCHMARK(SwitchPublish_WithListener);
+
 // --- Switch::turn_on() / turn_off() ---
 // The front-end call path: turn_on → write_state → publish_state.
 
@@ -135,3 +156,11 @@ static void SwitchPublish_Inverted(benchmark::State &state) {
 BENCHMARK(SwitchPublish_Inverted);
 
 }  // namespace esphome::benchmarks
+
+namespace esphome::switch_ {
+// Stands in for the function codegen writes from the YAML automations and codegen listeners
+void switch_state_dispatch(Switch *s, bool /*state*/) {
+  if (s == &benchmarks::listened_switch)
+    benchmarks::listener_count++;
+}
+}  // namespace esphome::switch_
