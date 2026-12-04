@@ -53,7 +53,10 @@ async def test_source_entity_follow(
         number = require_entity(entities, "source_number", NumberInfo)
         text = require_entity(entities, "source_text", TextInfo)
 
-        sub = await subscribe_after_initial_states(client, entities)
+        latest: dict[int, EntityState] = {}
+        sub = await subscribe_after_initial_states(
+            client, entities, lambda s: latest.__setitem__(s.key, s)
+        )
         for name, (cls, state) in INITIAL.items():
             key = keys[name]
             expected = (
@@ -72,3 +75,21 @@ async def test_source_entity_follow(
         for name, got in zip(names, await asyncio.gather(*waits), strict=True):
             cls, state = UPDATED[name]
             assert got == cls(key=keys[name], state=state), name
+
+        # The copy turns its source back off from inside the source's listeners: the binary sensor must
+        # still end on the source's final state, as each follower's listener ran in dev's order
+        bounce = [
+            require_entity(entities, name, exact=True)
+            for name in ("bounce_source", "bounce_copy", "bounce_state")
+        ]
+        assert all(sub.initial_states[e.key].state is False for e in bounce)
+        ended_off = [
+            sub.waiter.expect(
+                lambda s, key=e.key: s.key == key and s.state is False,
+                label=e.object_id,
+            )
+            for e in bounce
+        ]
+        client.switch_command(bounce[0].key, True)
+        await asyncio.gather(*ended_off)
+        assert all(latest[e.key].state is False for e in bounce), latest

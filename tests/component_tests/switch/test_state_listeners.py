@@ -10,28 +10,39 @@ def _record(blocks: str, switch: str) -> str:
     return listener_record(blocks, switch, "state_callback_")
 
 
-def test_state_listeners_are_one_block_per_switch(
+def test_state_listeners_in_dev_order(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """sw_a's block holds its three automations, its copy and its MQTT companion."""
+    """Automations and the binary sensor in the order built, then setup-time listeners in setup order: the
+    copy, MQTT, then the copy whose setup_priority puts it after MQTT."""
     main_cpp = generate_main(component_config_path("state_listeners.yaml"))
     blocks = listener_blocks(main_cpp)
 
     record = _record(blocks, "sw_a")
-    assert "FLASH | 5)" in record
-    for entry in (
-        "&esphome__lambdaaction_id__fn)",
-        "&esphome__automation_id_2__fn)",
-        "&esphome__automation_id_3__fn)",
-    ):
-        assert entry in record
-    assert (
-        "copy::CopySwitch::on_source_state), bool>), "
-        "static_cast<copy::CopySwitch *>(reinterpret_cast<copy::CopySwitch *>("
-        "copy__sw_copy__pstorage))" in record
+    assert "FLASH | 7)" in record
+    main_time = [
+        record.index(entry)
+        for entry in (
+            "&esphome__lambdaaction_id__fn)",
+            "&esphome__automation_id_2__fn)",
+            "&esphome__automation_id_3__fn)",
+        )
+    ]
+    assert main_time == sorted(main_time)
+    main_time.append(
+        record.index("&binary_sensor::BinarySensor::publish_state), bool>")
     )
-    assert "&mqtt::MQTTSwitchComponent::on_switch_state), bool>" in record
+    setup_time = [
+        record.index(entry)
+        for entry in (
+            "copy__sw_copy__pstorage)",
+            "&mqtt::MQTTSwitchComponent::on_switch_state), bool>",
+            "copy__sw_late_copy__pstorage)",
+        )
+    ]
+    assert max(main_time) < min(setup_time)
+    assert setup_time == sorted(setup_time)
     # The copy and sw_plain only run their own MQTT companions
     for name in ("sw_copy", "sw_plain"):
         assert "FLASH | 1)" in _record(blocks, name)

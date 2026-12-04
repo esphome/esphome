@@ -292,6 +292,8 @@ async def setup_switch_core_(var, config):
         register_state_listener(
             var,
             method=(mqtt_, mqtt.MQTTSwitchComponent, "on_switch_state"),
+            setup_of=mqtt_,
+            setup_priority=mqtt.SETUP_PRIORITY,
         )
 
     setup_device_class(config)
