@@ -1,6 +1,7 @@
 #include "pid_autotuner.h"
 #include "esphome/core/log.h"
 #include <cinttypes>
+#include <cmath>
 #include <numbers>
 
 namespace esphome::pid {
@@ -109,13 +110,13 @@ PIDAutotuner::PIDAutotuneResult PIDAutotuner::update(float setpoint, float proce
 
     if (this->enough_data_phase_ == 0) {
       this->enough_data_phase_ = phase;
-    } else if (phase - this->enough_data_phase_ <= 6) {
+    }
+    if (phase - this->enough_data_phase_ <= 6) {
       // keep trying for at least 6 more phases
       return res;
-    } else {
-      // proceed to calculating PID parameters
-      // warning will be shown in "Checks" section
     }
+    // proceed to calculating PID parameters
+    // warning will be shown in "Checks" section
   }
 
   ESP_LOGI(TAG, "%s: PID Autotune finished!", LOG_STR_ARG(this->id_));
@@ -351,17 +352,21 @@ float PIDAutotuner::OscillationAmplitudeDetector::get_mean_oscillation_amplitude
 bool PIDAutotuner::OscillationAmplitudeDetector::is_amplitude_convergent() const {
   // Check if oscillation amplitude is convergent
   // We implement this by checking global extrema against average amplitude
-  if (this->phase_mins.empty() || this->phase_maxs.empty())
+  if (!this->has_enough_data())
     return false;
 
-  float global_max = phase_maxs[0], global_min = phase_mins[0];
-  for (auto v : this->phase_mins)
-    global_min = std::min(global_min, v);
-  for (auto v : this->phase_maxs)
-    global_max = std::max(global_max, v);
+  // Discard first phase (initial heat-up/cool-down), matching get_mean_oscillation_amplitude()
+  float global_max = this->phase_maxs[1];
+  float global_min = this->phase_mins[1];
+  for (size_t i = 2; i < this->phase_mins.size(); i++)
+    global_min = std::min(global_min, this->phase_mins[i]);
+  for (size_t i = 2; i < this->phase_maxs.size(); i++)
+    global_max = std::max(global_max, this->phase_maxs[i]);
   float global_amplitude = (global_max - global_min) / 2.0f;
+  if (global_amplitude <= 0.0f)
+    return false;
   float mean_amplitude = this->get_mean_oscillation_amplitude();
-  return (mean_amplitude - global_amplitude) / (global_amplitude) < 0.05f;
+  return std::abs(global_amplitude - mean_amplitude) / global_amplitude < 0.05f;
 }
 
 }  // namespace esphome::pid
