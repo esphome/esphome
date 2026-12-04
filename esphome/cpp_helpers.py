@@ -89,6 +89,8 @@ _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
 # Below every finite priority, so the job runs only once every other job,
 # including FINAL ones and to_code tasks pushed down by waiting, is done.
 _AFTER_ALL_JOBS = float("-inf")
+# setup_priority::DATA, the Component default
+_DATA_PRIORITY = 600.0
 
 
 @dataclass
@@ -495,12 +497,10 @@ class EntityListeners:
 
     A block runs the listeners registered without ``setup_of`` in the order added, then those with it as
     their ``setup()`` calls would run: by falling setup priority, then in component registration order.
+    This orders entries inside the block only; callbacks a ``setup()`` still adds at run time run after it.
     ``member_without`` names ``(define, member)``: without ``define`` the listeners go to ``member``
     instead.
     """
-
-    # setup_priority::DATA, the Component default
-    DATA_PRIORITY = 600.0
 
     def __init__(
         self,
@@ -539,16 +539,25 @@ class EntityListeners:
         *,
         method: tuple[MockObj, MockObjClass, str] | None = None,
         setup_of: MockObj | None = None,
-        setup_priority: float = DATA_PRIORITY,
+        setup_priority: float | None = None,
     ) -> None:
         """Run ``call`` (built with ``parent_ref`` and ``param()``) for ``entity`` from a shared static
         function, or call ``Class::name`` of ``obj`` with the parameters for ``method=(obj, Class, "name")``.
 
         ``setup_of`` is the component whose ``setup()`` added this listener before it moved to the block, and
-        ``setup_priority`` that component's ``get_setup_priority()``; a YAML ``setup_priority`` wins."""
+        ``setup_priority`` that component's ``get_setup_priority()`` (default ``DATA``); a YAML
+        ``setup_priority`` wins."""
         if (call is None) == (method is None):
             raise ValueError(f"{self!r}: give one of call and method")
-        setup = None if setup_of is None else (str(setup_of.base), setup_priority)
+        if setup_of is None:
+            if setup_priority is not None:
+                raise ValueError(f"{self!r}: setup_priority needs setup_of")
+            setup = None
+        else:
+            setup = (
+                str(setup_of.base),
+                _DATA_PRIORITY if setup_priority is None else setup_priority,
+            )
         if method is None:
             self._add_function(entity, call, setup)
         else:
@@ -658,13 +667,13 @@ async def _emit_entity_listeners() -> None:
     positions = {name: i for i, name in enumerate(overrides)}
 
     def setup_order(setup: tuple[str, float] | None) -> tuple[int, float, int]:
-        # Main-time first; then as setup() ran, an unregistered component last in its priority
+        # Main-time first, then as setup() ran
         if setup is None:
             return (0, 0.0, 0)
         name, priority = setup
         if (override := overrides.get(name)) is not None:
             priority = override
-        return (1, -priority, positions.get(name, len(positions)))
+        return (1, -priority, positions[name])
 
     # Stable, so equal keys keep the order added
     for entity_type, signature, resolve_member, entity, entry, _ in sorted(
