@@ -197,9 +197,13 @@ SIGNED_OTA_V1_ECDSA_VARIANTS = {
     VARIANT_ESP32,
 }
 
-# Variants that support execution from PSRAM
+# Variants that support execution from PSRAM, based on SOC_SPIRAM_XIP_SUPPORTED in soc_caps.h
 PSRAM_XIP_VARIANTS = {
+    VARIANT_ESP32S2,
     VARIANT_ESP32S3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C61,
+    VARIANT_ESP32H4,
     VARIANT_ESP32P4,
     VARIANT_ESP32S31,
 }
@@ -1975,6 +1979,16 @@ def final_validate(config) -> None:
             errs.append(
                 cv.Invalid(
                     f"'{CONF_EXECUTE_FROM_PSRAM}' is not available on this esp32 variant",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        # ESP-IDF 5.5 has no PSRAM support on the ESP32-H4, so XIP would silently stay off
+        elif config[CONF_VARIANT] == VARIANT_ESP32H4 and idf_version() < cv.Version(
+            6, 0, 0
+        ):
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' on {VARIANT_ESP32H4} requires ESP-IDF 6.0.0 or newer",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
