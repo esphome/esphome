@@ -180,8 +180,8 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
     this->settings_applied_callback_.add(std::forward<F>(callback));
   }
 
-  /// Whether the device has the current line settings: false from load_settings() until the
-  /// run that sends them succeeds, and after a run that failed
+  /// Whether the device has the current line settings. Set when a run sends them, and cleared
+  /// by load_settings(), a failed run, or a disconnect.
   bool settings_applied() const { return this->settings_applied_; }
 
   /// USB interface number a host driver binds to for this channel: the communication

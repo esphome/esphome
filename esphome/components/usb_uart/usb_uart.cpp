@@ -448,6 +448,7 @@ void USBUartTypeCdcAcm::on_disconnected() {
   this->string_channel_ = 0;
   for (auto *channel : this->channels_) {
     channel->interface_description_[0] = '\0';
+    channel->settings_applied_ = false;
     // Not set up for this device: it was rejected before on_connected() ran, or it has
     // fewer ports than there are channels. Nothing was claimed for it.
     if (channel->cdc_dev_.in_ep == nullptr)
