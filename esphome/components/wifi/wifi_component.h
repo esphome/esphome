@@ -539,6 +539,8 @@ class WiFiComponent final : public Component {
   void check_connecting_finished(uint32_t now);
 
   void retry_connect();
+  /// Connection attempts started since set_sta() last replaced the networks
+  uint8_t get_connect_attempts() const { return this->connect_attempts_; }
 
   void set_reboot_timeout(uint32_t reboot_timeout) { this->reboot_timeout_ = reboot_timeout; }
 
@@ -1122,6 +1124,7 @@ class WiFiComponent final : public Component {
   WifiMinAuthMode min_auth_mode_{WIFI_MIN_AUTH_MODE_WPA2};
   WiFiRetryPhase retry_phase_{WiFiRetryPhase::INITIAL_CONNECT};
   uint8_t num_retried_{0};
+  uint8_t connect_attempts_{0};
   // Index into sta_ array for the currently selected AP configuration (-1 = none selected)
   // Used to access password, manual_ip, priority, EAP settings, and hidden flag
   // int8_t limits to 127 APs (enforced in __init__.py via MAX_WIFI_NETWORKS)

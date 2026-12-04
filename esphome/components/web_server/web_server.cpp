@@ -1130,17 +1130,20 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
       return;
     }
 
-    auto call = obj->make_call();
-
     const auto &value = request->arg(ESPHOME_F("value"));
     // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
     if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
       request->send(409);
       return;
     }
-    call.set_datetime(value.c_str(), value.length());
-
-    DEFER_ACTION(call, call.perform());
+    ESPTime t{};
+    if (ESPTime::strptime(value.c_str(), value.length(), t)) {
+      // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
+      datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
+      this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
+    } else {
+      ESP_LOGE(TAG, "Could not convert the time string to an ESPTime object");
+    }
     request->send(200);
     return;
   }
