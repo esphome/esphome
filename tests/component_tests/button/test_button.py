@@ -105,4 +105,6 @@ def test_register_press_listener_adds_to_the_block() -> None:
     CORE.flush_tasks()
     text = " ".join((CORE.cpp_global_section + CORE.cpp_main_section).split())
     assert "::comp->on_press();" in text
-    assert "(btn)->press_callback_), {(esphome::CallbackBlockHeader::FLASH | 1)}" in text
+    assert (
+        "(btn)->press_callback_), {(esphome::CallbackBlockHeader::FLASH | 1)}" in text
+    )
