@@ -359,6 +359,8 @@ class MQTTComponent : public Component {
   std::string get_command_topic_() const;
 
   bool is_connected_() const;
+  /// For a state listener, which also runs before setup(): set up and not internal.
+  bool can_publish_state_() const { return this->is_ready() && !this->is_internal(); }
 
   /// Internal method to start sending discovery info, this will call send_discovery().
   bool send_discovery_();

@@ -259,12 +259,7 @@ def register_state_listener(
     """Run ``call`` (built with ``parent_ref`` and ``STATE_LISTENERS.param("state")``, the published state), or
     ``method=(obj, Class, "name")`` with the state, on each state change of ``switch``, from its listener
     block in flash. Needs no RAM."""
-    if (call is None) == (method is None):
-        raise ValueError("register_state_listener() takes one of call and method")
-    if method is None:
-        STATE_LISTENERS.add(switch, call)
-    else:
-        STATE_LISTENERS.add_method(switch, *method)
+    STATE_LISTENERS.register(switch, call, method=method)
 
 
 _CALLBACK_AUTOMATIONS = (
