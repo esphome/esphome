@@ -374,6 +374,31 @@ TEST(TAS58xxRawBiquads, VolumeChangeBetweenCallsGoesToTheControlBook) {
   EXPECT_FALSE(amp.amp.eq_pending());
 }
 
+TEST(TAS58xxRawBiquads, DeactivateAndActivateBetweenCallsGoToTheControlBook) {
+  Amp amp(&TAS5805M_MODEL);
+  for (uint8_t bq = 0; bq < 3; bq++)
+    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.loop();
+  amp.loop();
+  EXPECT_NE(amp.bus.book, 0);  // the EQ book stays selected between calls
+  amp.bus.writes.clear();
+  amp.amp.deactivate();
+  amp.amp.activate();
+  ASSERT_FALSE(amp.bus.writes.empty());
+  for (const auto &write : amp.bus.writes) {
+    EXPECT_EQ(write.book, 0) << int(write.reg);
+    EXPECT_EQ(write.page, 0) << int(write.reg);
+  }
+  EXPECT_TRUE(amp.bus.chip_muted());  // still forced until the EQ is written
+
+  amp.bus.writes.clear();
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);  // the biquads still to write
+  EXPECT_FALSE(amp.amp.eq_force_mute());
+}
+
 TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
   Amp amp(&TAS5805M_MODEL);
   for (uint8_t bq = 0; bq < 3; bq++)

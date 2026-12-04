@@ -323,9 +323,8 @@ void TAS58xx::write_dsp_() {
   }
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
   // The EQ follows the mixer, written by loop() one item per call at the fast loop rate
-  const bool pending = this->eq_pending_();
-  if (this->mixer_written_ && (pending || this->eq_force_mute_)) {
-    this->high_freq_.set(pending);
+  if (this->mixer_written_ && this->eq_force_mute_) {
+    this->high_freq_.set(this->eq_pending_());
     this->enable_loop();
   }
 #endif
@@ -428,9 +427,8 @@ void TAS58xx::eq_write_failed_(const LogString *message) {
 
 // EQ biquads are written each loop cycle
 void TAS58xx::loop() {
-  // When no EQ to write or no mute to release, or mixer is not written yet: stop loop(); write_dsp_() re-enables loop()
-  const bool pending = this->eq_pending_();
-  if ((!pending && !this->eq_force_mute_) || !this->mixer_written_) {
+  // No forced mute to release (EQ written), or mixer not written yet: stop loop(); write_dsp_() re-enables loop()
+  if (!this->eq_force_mute_ || !this->mixer_written_) {
     this->stop_eq_loop_();
     return;
   }
@@ -445,7 +443,7 @@ void TAS58xx::loop() {
     this->eq_write_running_ = true;
   }
   // A failed write keeps the output muted
-  if (pending) {
+  if (this->eq_pending_()) {
     if (!this->write_next_eq_item_()) {
       this->return_to_book0_page0_();  // Result unused: a failed select leaves the book and page unknown
       this->eq_write_failed_();
@@ -470,15 +468,13 @@ void TAS58xx::loop() {
     ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
              this->raw_biquads_right_);
   }
-  if (this->eq_force_mute_) {
-    if (!this->release_eq_force_mute_()) {
-      this->eq_write_failed_(LOG_STR("EQ written, forced mute release failed: output muted, retried each update"));
-      return;
-    }
-    if (this->eq_failed_) {
-      this->eq_failed_ = false;
-      this->status_clear_warning();
-    }
+  if (!this->release_eq_force_mute_()) {
+    this->eq_write_failed_(LOG_STR("EQ written, forced mute release failed: output muted, retried each update"));
+    return;
+  }
+  if (this->eq_failed_) {
+    this->eq_failed_ = false;
+    this->status_clear_warning();
   }
   this->stop_eq_loop_();
 }
