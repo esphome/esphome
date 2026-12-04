@@ -305,14 +305,21 @@ void EthernetComponent::start_link_detect_() {
     gpio_config(&io_conf);
     gpio_set_level(static_cast<gpio_num_t>(this->reset_pin_), 1);
   }
-  if (!w5500_link_probe_start(this->spi_parent_->get_interface(), this->cs_pin_, this->clock_speed_)) {
+  bool started = false;
+#if defined(USE_ETHERNET_W5500)
+  started = w5500_link_probe_start(this->spi_parent_->get_interface(), this->cs_pin_, this->clock_speed_);
+#endif
+  if (!started) {
     ESP_LOGW(TAG, "Link detection unavailable: could not add SPI device");
     return;
   }
   this->link_detected_ = false;
   this->set_interval(LINK_DETECT_INTERVAL_ID, LINK_DETECT_INTERVAL_MS, [this]() {
-    bool link_up;
-    const bool read_ok = w5500_link_probe_read(link_up);
+    bool link_up = false;
+    bool read_ok = false;
+#if defined(USE_ETHERNET_W5500)
+    read_ok = w5500_link_probe_read(link_up);
+#endif
     if (!read_ok && !this->link_detect_read_failed_) {
       ESP_LOGW(TAG, "Link detection read failed");
     }
@@ -330,7 +337,9 @@ void EthernetComponent::start_link_detect_() {
 
 void EthernetComponent::stop_link_detect_() {
   this->cancel_interval(LINK_DETECT_INTERVAL_ID);
+#if defined(USE_ETHERNET_W5500)
   w5500_link_probe_stop();
+#endif
 }
 #endif  // USE_ETHERNET_LINK_DETECT_TRIGGER
 
