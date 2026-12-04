@@ -213,12 +213,11 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
       this->cancel_item_locked_(owner, name_type, key, type, /* find_first= */ true);
     }
     target->push_back(item);
-    if (target == &this->to_add_) {
-      this->to_add_count_increment_locked_();
-    }
 #ifndef ESPHOME_THREAD_SINGLE
-    else {
-      this->defer_count_increment_locked_();
+    if (target == &this->to_add_) {
+      this->to_add_count_.add_locked(1);
+    } else {
+      this->defer_count_.add_locked(1);
     }
 #endif
   }
@@ -295,7 +294,7 @@ optional<uint32_t> HOT Scheduler::next_schedule_in(uint32_t now) {
   // defer() items live in a separate queue that is drained at the top of every
   // loop tick via process_defer_queue_(). If any are pending, the next loop
   // iteration has work to do right now -- don't let the caller sleep.
-  if (!this->defer_empty_())
+  if (!this->defer_count_.empty())
     return 0;
 #else
   // On single-threaded builds, defer() routes through set_timeout(..., 0) which
@@ -340,7 +339,7 @@ void Scheduler::full_cleanup_removed_items_() {
   this->items_.erase(this->items_.begin() + write, this->items_.end());
   // Rebuild the heap structure since items are no longer in heap order
   std::make_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
-  this->to_remove_clear_locked_();
+  this->to_remove_.clear_locked();
 }
 
 #ifndef ESPHOME_THREAD_SINGLE
@@ -369,7 +368,7 @@ void HOT Scheduler::process_defer_queue_slow_path_(uint32_t &now) {
 
   this->lock_.lock();
   // Reset counter and snapshot queue end under lock
-  this->defer_count_clear_locked_();
+  this->defer_count_.clear_locked();
   const size_t defer_queue_end = this->defer_queue_.size();
   size_t front = 0;
   while (front < defer_queue_end) {
@@ -454,7 +453,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 
   // If we still have too many cancelled items, do a full cleanup
   // This only happens if cancelled items are stuck in the middle/bottom of the heap
-  if (this->to_remove_count_() >= MAX_LOGICALLY_DELETED_ITEMS) {
+  if (this->to_remove_.load() >= MAX_LOGICALLY_DELETED_ITEMS) {
     this->full_cleanup_removed_items_();
   }
   // IMPORTANT: This loop uses index-based access (items_[0]), NOT iterators.
@@ -480,7 +479,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
       SchedulerLockGuard guard{this->lock_};
       if (is_item_removed_locked_(item)) {
         this->recycle_item_main_loop_(this->pop_raw_locked_());
-        this->to_remove_decrement_locked_();
+        this->to_remove_.sub_locked(1);
         continue;
       }
     }
@@ -489,7 +488,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
     if (is_item_removed_(item)) {
       SchedulerLockGuard guard{this->lock_};
       this->recycle_item_main_loop_(this->pop_raw_locked_());
-      this->to_remove_decrement_locked_();
+      this->to_remove_.sub_locked(1);
       continue;
     }
 #endif
@@ -524,7 +523,7 @@ uint32_t HOT Scheduler::call(uint32_t now) {
 
     if (this->is_item_removed_locked_(executed_item)) {
       // We were removed/cancelled in the function call, recycle and continue
-      this->to_remove_decrement_locked_();
+      this->to_remove_.sub_locked(1);
       this->recycle_item_main_loop_(executed_item);
       has_added_items |= !this->to_add_.empty();
       continue;
@@ -587,7 +586,9 @@ void HOT Scheduler::process_to_add_slow_path_() {
     std::push_heap(this->items_.begin(), this->items_.end(), SchedulerItem::Cmp{});
   }
   this->to_add_.clear();
-  this->to_add_count_clear_locked_();
+#ifndef ESPHOME_THREAD_SINGLE
+  this->to_add_count_.clear_locked();
+#endif
 }
 bool HOT Scheduler::cleanup_slow_path_() {
   // We must hold the lock for the entire cleanup operation because:
@@ -603,7 +604,7 @@ bool HOT Scheduler::cleanup_slow_path_() {
     SchedulerItem *item = this->items_[0];
     if (!this->is_item_removed_locked_(item))
       break;
-    this->to_remove_decrement_locked_();
+    this->to_remove_.sub_locked(1);
     this->recycle_item_main_loop_(this->pop_raw_locked_());
   }
   return !this->items_.empty();
@@ -699,7 +700,7 @@ bool HOT Scheduler::cancel_item_locked_(const void *owner, NameType name_type, u
     size_t heap_cancelled =
         this->mark_matching_items_removed_locked_(this->items_, owner, name_type, key, type, find_first);
     total_cancelled += heap_cancelled;
-    this->to_remove_add_locked_(heap_cancelled);
+    this->to_remove_.add_locked(heap_cancelled);
     if (find_first && total_cancelled > 0)
       return true;
   }

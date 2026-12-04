@@ -24,6 +24,8 @@ blocking. Do not ask for drive-by cleanup of pre-existing code the PR did not to
 For error paths that fail without telling the user (early returns, swallowed
 errors, ignored results), the `silent-failure-review` skill has its own checklist.
 
+For `mipi_spi`, `mipi_rgb` or `mipi_dsi` driver PRs, also load the `mipi-display-review` skill.
+
 ## Scope: shared code does not ride a component PR
 
 Check the file list first. A PR titled for one component (`[ld2450] ...`) must
@@ -270,6 +272,11 @@ leave alone.
   on purpose (espnow), so a device that never uses the feature spends no RAM. Check which the component chose.
 - Asking to replace a `set_interval` poll with a `set_timeout` that re-arms itself: the re-armed timeout rebuilds
   its callback and holds an extra scheduler item each time, to save almost no CPU.
+- Asking to handle a hypothetical log listener, one the code under review does not register, that reacts to a
+  component's own log or debug lines by calling back into it: a raw logger callback, an API log subscriber, or a
+  `logger` `on_message` automation (including a `logger.log` action in it) that schedules or cancels timers, changes
+  the entity whose update is being logged, or logs again. `on_message` skips the scheduler's own tag, debug output
+  such as `debug_scheduler` is a diagnostic aid, and real configurations do not use one.
 
 ## Python conventions
 

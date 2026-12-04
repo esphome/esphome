@@ -41,7 +41,7 @@ void LightJSONSchema::dump_json(LightState &state, JsonObject root) {
   }
 
   if (color_mode & ColorCapability::ON_OFF)
-    root[ESPHOME_F("state")] = (values.get_state() != 0.0f) ? "ON" : "OFF";
+    root[ESPHOME_F("state")] = (values.get_state() != 0.0f) ? ESPHOME_F("ON") : ESPHOME_F("OFF");
   if (color_mode & ColorCapability::BRIGHTNESS)
     root[ESPHOME_F("brightness")] = to_uint8_scale(values.get_brightness());
 
