@@ -4061,34 +4061,34 @@ async def test_callback_automations_dispatch_calls_inline_function() -> None:
     await build_callback_automations(CALLBACK_PARENT, {"on_press": [conf]}, entries)
 
     assert "add_" not in CORE.cpp_main_section
-    text = _dispatch_text()
-    assert (
-        "void esphome::keys::key_dispatch(keys::Key * esphome__entity) {\n"
-        "  if (esphome__entity == ::parent) {\n"
-        "    esphome__act_a__fn();\n"
-        "    return;\n"
-        "  }\n"
-        "}"
-    ) in text
+    text = _squash(_dispatch_text())
+    assert "if (esphome__entity == ::parent) { esphome__act_a__fn(); return; }" in text
     assert "::comp->do_a();" in text
     assert get_define_value("USE_KEY_DISPATCH") is not None
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
-async def test_callback_automation_dispatch_keeps_filter_and_params() -> None:
+@pytest.mark.parametrize(
+    "filter_kwargs",
+    [
+        {"params": [(cg.bool_, "state")], "forward": [], "when": "state"},
+        # TriggerOnTrueForwarder becomes the same filter, so it can be dispatched
+        {"forwarder": TriggerOnTrueForwarder},
+    ],
+    ids=["params", "core_forwarder"],
+)
+async def test_callback_automation_dispatch_keeps_filter(
+    filter_kwargs: dict[str, object],
+) -> None:
     """The dispatch parameters are passed to the callback, which applies the entry's filter."""
-    dispatch = _dispatch([(cg.bool_, "state")])
-
     await build_callback_automation(
         CALLBACK_PARENT,
         None,
         [],
         _automation_conf(_action("my.a", "act_a")),
-        params=[(cg.bool_, "state")],
-        forward=[],
-        when="state",
-        dispatch=dispatch,
+        dispatch=_dispatch([(cg.bool_, "state")]),
+        **filter_kwargs,
     )
 
     text = _dispatch_text()
@@ -4115,22 +4115,6 @@ async def test_callback_automation_dispatch_triggers_automation_objects() -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("apply_actions")
-async def test_callback_automation_dispatch_converts_core_forwarder() -> None:
-    """TriggerOnTrueForwarder becomes its filter, so it can be dispatched."""
-    await build_callback_automation(
-        CALLBACK_PARENT,
-        None,
-        [],
-        _automation_conf(_action("my.a", "act_a")),
-        forwarder=TriggerOnTrueForwarder,
-        dispatch=_dispatch([(cg.bool_, "state")]),
-    )
-
-    assert "esphome__auto__fn(esphome__arg_state);" in _dispatch_text()
-
-
-@pytest.mark.asyncio
 async def test_callback_automation_dispatch_rejects_custom_forwarder() -> None:
     """A forwarder alone says nothing about its filter, so it cannot become a dispatch call."""
     with pytest.raises(ValueError, match="cannot be dispatched"):
@@ -4140,19 +4124,6 @@ async def test_callback_automation_dispatch_rejects_custom_forwarder() -> None:
             [],
             _automation_conf(),
             forwarder=cg.esphome_ns.struct("MyForwarder"),
-            dispatch=_dispatch(),
-        )
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("apply_actions")
-async def test_callback_automation_dispatch_rejects_argument_count_mismatch() -> None:
-    with pytest.raises(ValueError, match="passes 0 arguments to a callback taking 1"):
-        await build_callback_automation(
-            CALLBACK_PARENT,
-            None,
-            [(cg.bool_, "x")],
-            _automation_conf(_action("my.a", "act_a")),
             dispatch=_dispatch(),
         )
 

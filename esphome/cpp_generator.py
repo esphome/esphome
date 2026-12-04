@@ -1031,6 +1031,12 @@ def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
     return Pvariable(id_, rhs)
 
 
+def _signature(
+    return_type: SafeExpType, name: str, parameters: TemplateArgsType
+) -> str:
+    return f"{safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+
+
 def declare_static_function(
     name: str,
     return_type: SafeExpType,
@@ -1040,9 +1046,7 @@ def declare_static_function(
 
     The body goes after the user includes, where every id is in scope.
     """
-    signature = (
-        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
-    )
+    signature = f"static {_signature(return_type, name, parameters)}"
     add_global(RawStatement(f"{signature};"))
 
     def define(body: list[str | Statement]) -> RawExpression:
@@ -1052,7 +1056,7 @@ def declare_static_function(
     return define
 
 
-def extern_function(
+def define_function(
     qualified_name: str,
     return_type: SafeExpType,
     parameters: TemplateArgsType,
@@ -1061,7 +1065,7 @@ def extern_function(
     """Define ``<return_type> <qualified_name>(parameters) { body }``, a function a component declares
     in its header, after the user includes, where every id is in scope.
     """
-    signature = f"{safe_exp(return_type)} {qualified_name}({ParameterListExpression(*parameters)})"
+    signature = _signature(return_type, qualified_name, parameters)
     add_global_after_includes(RawStatement(f"{signature} {_block(body)}"))
     return RawExpression(qualified_name)
 

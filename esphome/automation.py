@@ -2357,22 +2357,6 @@ def _same_types(params: TemplateArgsType, args: TemplateArgsType) -> bool:
     ]
 
 
-def _check_dispatch(
-    dispatch: cg.EntityDispatch,
-    forwarder: MockObj | MockObjClass | None,
-    custom: bool,
-    params: TemplateArgsType,
-) -> None:
-    if not custom and forwarder is not None:
-        raise ValueError(
-            f"{forwarder} cannot be dispatched; describe its filter with params, forward and when"
-        )
-    if len(dispatch.args) != len(params):
-        raise ValueError(
-            f"Dispatch passes {len(dispatch.args)} arguments to a callback taking {len(params)}"
-        )
-
-
 async def build_callback_automation(
     parent: MockObj,
     callback_method: str | None,
@@ -2418,8 +2402,11 @@ async def build_callback_automation(
             raise ValueError(f"{forwarder} triggers an automation with no arguments")
         params, forward, custom = [(cg.bool_, "state")], [], True
         when = "state" if forwarder is TriggerOnTrueForwarder else "!state"
-    if dispatch is not None:
-        _check_dispatch(dispatch, forwarder, custom, args if params is None else params)
+    if dispatch is not None and not custom and forwarder is not None:
+        raise ValueError(
+            f"{forwarder} cannot be dispatched; describe its filter with params, forward and when"
+        )
+    params = args if params is None else params
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     # A forwarder alone says nothing about what it filters, so it cannot be replaced
@@ -2427,7 +2414,6 @@ async def build_callback_automation(
         (custom or forwarder is None) and _is_direct(plan, config)
     )
     if dispatch is not None or replaceable:
-        params = args if params is None else params
         callback = await _trigger_callback(
             plan, args, config, params, forward, call, parent
         )
