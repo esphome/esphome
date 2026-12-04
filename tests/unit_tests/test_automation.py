@@ -4172,3 +4172,43 @@ async def test_callback_automation_dispatch_rejects_other_parameters(
             _automation_conf(),
             dispatch=_dispatch(dispatch_params),
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("forwarder", "check"),
+    [(TriggerOnTrueForwarder, "if (!(x))"), (TriggerOnFalseForwarder, "if (!(!x))")],
+)
+async def test_core_forwarder_keeps_its_filter_with_params(
+    forwarder: cg.MockObjClass, check: str
+) -> None:
+    """Given params and forward but no when, the forwarder still filters, on the param it is given."""
+    await build_callback_automation(
+        CALLBACK_PARENT,
+        None,
+        [],
+        _automation_conf(_action("my.a", "act_a")),
+        forwarder=forwarder,
+        params=[(cg.bool_, "x")],
+        forward=[],
+        dispatch=_dispatch([(cg.bool_, "state")]),
+    )
+    assert check in _squash(_dispatch_text())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("params", [[], [(cg.float_, "x")]])
+async def test_core_forwarder_needs_a_bool_first_param(
+    params: TemplateArgsType,
+) -> None:
+    with pytest.raises(ValueError, match="filters a first parameter of type bool"):
+        await build_callback_automation(
+            CALLBACK_PARENT,
+            None,
+            [],
+            _automation_conf(),
+            forwarder=TriggerOnTrueForwarder,
+            params=params,
+            dispatch=_dispatch([(cg.bool_, "state")]),
+        )
