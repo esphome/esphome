@@ -88,7 +88,14 @@ automation.CallbackAutomation(
 When the entity runs its automations itself and they are known at build time, give the entry
 `dispatch=cg.EntityDispatch(...)` instead of a callback method: code generation writes one function with an
 `if (entity == ::id) { calls; return; }` block per entity, so no entity holds a callback list for its YAML
-automations. Declare the function in the header under the dispatch's define and call it from the entity:
+automations. Declare the function in the header under the dispatch's define and call it from the entity, only
+for entities code generation flagged as having a block:
+```cpp
+#ifdef USE_BUTTON_PRESS_DISPATCH
+  if (this->has_dispatch_calls_())
+    button_press_dispatch(this);
+#endif
+```
 ```python
 PRESS_DISPATCH = cg.EntityDispatch(
     "esphome::button::button_press_dispatch",
@@ -110,11 +117,13 @@ void button_press_dispatch(Button *b);  // in the header; add the define to esph
 #endif
 ```
 The `register_*_listener()` wrapper lets other components add their listener in `to_code`, with no RAM: pass the
-call built with `parent_ref` and the dispatch's parameters (`STATE = STATE_DISPATCH.param("state")`). They run
-in the order code generation adds them, mixed with the YAML automations. Existing entity types keep their `add_on_*_callback()` for backwards compatibility, on
-a `LazyCallbackManager` (a null pointer unless used). A **new** entity type has no existing callers, so it gets only
-the dispatch and `register_*_listener()`, no callback method or member. C++ tests and benchmarks define the
-function themselves as a stand-in and add the define (`tests/components/button/`).
+call built with `parent_ref` and the dispatch's parameters (`STATE = STATE_DISPATCH.param("state")`). They run in
+the order code generation adds them, mixed with the YAML automations. Existing entity types keep their
+`add_on_*_callback()` for backwards compatibility, on a `LazyCallbackManager` (a null pointer unless used). A **new**
+entity type has no existing callers, so it gets only the dispatch and `register_*_listener()`, no callback method or
+member. C++ tests and benchmarks define the function themselves as a stand-in, configure their entities with
+`ENTITY_FIELD_DISPATCH_SHIFT` set, and add the define with `add_define_with_own_sources()` from
+`tests/testing_helpers.py` (see `tests/components/button/`).
 
 **C++: no trigger class needed.** The callback registration method must be templatized to accept both
 `std::function` and lightweight forwarder structs (which avoid heap allocation):
