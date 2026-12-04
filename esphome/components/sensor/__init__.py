@@ -1286,6 +1286,8 @@ async def setup_sensor_core_(var, config):
         register_value_listener(
             var,
             method=(mqtt_, mqtt.MQTTSensorComponent, "on_sensor_state"),
+            setup_of=mqtt_,
+            setup_priority=mqtt.SETUP_PRIORITY,
         )
         if (
             expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED)

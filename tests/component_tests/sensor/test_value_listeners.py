@@ -13,19 +13,26 @@ def _record(blocks: str, sensor: str) -> str:
     return listener_record(blocks, sensor, "callback_")
 
 
-def test_value_and_raw_automations_are_flash_blocks(
+def test_value_and_raw_automations_are_flash_blocks_in_dev_order(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("value_listeners.yaml"))
     blocks = listener_blocks(main_cpp)
-    # No filters, so on_raw_value shares the value callbacks with on_value, the copy and MQTT
+    # No filters, so on_raw_value shares the value callbacks: the automations and the copy, then MQTT,
+    # which registered in its setup()
     record = _record(blocks, "s_auto")
     assert "{(esphome::CallbackBlockHeader::FLASH | 4)}" in record
-    assert record.count("callback_function_thunk<float>") == 2
+    entries = record.split("{(&esphome::callback_")[1:]
+    assert [entry.split("<")[0] for entry in entries] == [
+        "function_thunk",
+        "function_thunk",
+        "method_thunk",
+        "method_thunk",
+    ]
     # The copy publishes the value it is given, through the shared method thunk
-    assert "(&sensor::Sensor::publish_state), float>" in record
-    assert "(&mqtt::MQTTSensorComponent::on_sensor_state), float>" in record
+    assert "(&sensor::Sensor::publish_state), float>" in entries[2]
+    assert "(&mqtt::MQTTSensorComponent::on_sensor_state), float>" in entries[3]
     assert "on_sensor_state" in _record(blocks, "s_copy")
     # internal: true can be undone before MQTT's setup(), so the companion still listens
     assert "on_sensor_state" in _record(blocks, "s_plain")
