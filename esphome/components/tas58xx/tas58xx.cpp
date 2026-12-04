@@ -116,6 +116,8 @@ bool TAS58xx::select_book_page_(uint8_t book, uint8_t page) {
 }
 
 bool TAS58xx::write_dsp_bytes_(uint8_t book, uint8_t page, uint8_t reg, const uint8_t *data, uint8_t length) {
+  if (reg < TAS58XX_DSP_FIRST_REGISTER || reg >= TAS58XX_DSP_PAGE_END)
+    return false;
   while (length > 0) {
     if (book != this->selected_book_) {
       if (!this->select_book_page_(book, page))
@@ -437,7 +439,8 @@ void TAS58xx::loop() {
     this->stop_eq_loop_();
     return;
   }
-  // The DSP must be in Play; read once per run of calls. A call leaves its book and page selected for the next.
+  // The DSP must be in Play; read state once per set of EQ write loop calls
+  // Book and page remain selected for the next loop call
   uint8_t power_state;
   if (!this->eq_write_running_) {
     if (!this->read_power_state_(power_state) || !dsp_writable(power_state)) {
@@ -454,22 +457,25 @@ void TAS58xx::loop() {
       return;
     }
     if (this->eq_pending_())
-      return;  // The next call goes on
+      return;  // Next loop call writes the next item
 
-    // All written; if the DSP left Play meanwhile, write everything again once it is back
+    // EQ writes complete, check for failures
     if (!this->read_power_state_(power_state)) {
       this->eq_write_failed_();
       return;
     }
+    // DSP left Play mode during EQ writes, so prepare to write everything again
     if (!dsp_writable(power_state)) {
       ESP_LOGD(TAG, "[0x%02X] DSP left Play: EQ written again when it returns", this->address_);
       this->mark_eq_pending_();
       this->stop_eq_loop_();
       return;
     }
+    // EQ writes OK
     ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
              this->raw_biquads_right_);
   }
+  // Release force mute
   if (this->eq_force_mute_) {
     if (!this->release_eq_force_mute_()) {
       this->eq_write_failed_(LOG_STR("EQ written, forced mute release failed: output muted, retried each update"));
@@ -480,6 +486,7 @@ void TAS58xx::loop() {
       this->status_clear_warning();
     }
   }
+  // Loop can now be stopped
   this->stop_eq_loop_();
 }
 
@@ -490,7 +497,7 @@ void TAS58xx::update() {
   const bool read_ok = this->read_faults_() && this->read_power_state_(power_state);
   bool eq_failed = false;
 #ifdef TAS58XX_RAW_BIQUAD_COUNT
-  eq_failed = this->eq_failed_;  // After a failed EQ write, only the EQ release clears the warning
+  eq_failed = this->eq_failed_;  // After a failed EQ write, only the forced mute release clears the warning
 #endif
   if (!(eq_failed ? this->status_comm_check(read_ok)
                   : this->status_comm_result(read_ok, LOG_STR("Failed to read status"))))
