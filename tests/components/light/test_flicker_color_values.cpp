@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include "esphome/components/light/color_mode.h"
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"
@@ -29,8 +32,9 @@ class FlickerOutput : public LightOutput {
   ColorMode mode_;
 };
 
-// Runs a few steps of the effect on a light that is on in the given mode.
-void flicker(LightState &state, ColorMode mode) {
+// Runs a few steps of the effect on a light that is on in the given mode and returns the largest brightness change
+// seen. Any single step can land back on the starting brightness, so the check looks at every step.
+float flicker(LightState &state, ColorMode mode) {
   state.current_values.set_color_mode(mode);
   state.current_values.set_state(true);
   state.current_values.set_brightness(0.5f);
@@ -40,8 +44,12 @@ void flicker(LightState &state, ColorMode mode) {
   effect.set_intensity(0.015f);
   effect.init_internal(&state);
   effect.start();
-  for (int i = 0; i < 5; i++)
+  float largest_change = 0.0f;
+  for (int i = 0; i < 5; i++) {
     effect.apply();
+    largest_change = std::max(largest_change, std::fabs(state.current_values.get_brightness() - 0.5f));
+  }
+  return largest_change;
 }
 
 class FlickerColorTemperature : public ::testing::TestWithParam<ColorMode> {};
@@ -78,11 +86,11 @@ TEST(FlickerColorBrightness, StillFlickersTheBrightness) {
   FlickerOutput output(ColorMode::BRIGHTNESS);
   LightState state(&output);
 
-  flicker(state, ColorMode::BRIGHTNESS);
+  const float largest_change = flicker(state, ColorMode::BRIGHTNESS);
 
   EXPECT_TRUE(state.current_values.is_on());
-  EXPECT_NE(state.current_values.get_brightness(), 0.5f);
-  EXPECT_NEAR(state.current_values.get_brightness(), 0.5f, 0.1f);
+  EXPECT_GT(largest_change, 0.0f);
+  EXPECT_LT(largest_change, 0.1f);
 }
 
 }  // namespace esphome::light::testing
