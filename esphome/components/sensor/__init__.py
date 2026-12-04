@@ -1249,20 +1249,16 @@ def register_value_listener(
     call: Expression | None = None,
     *,
     method: tuple[MockObj, MockObjClass, str] | None = None,
-    stage: int = VALUE_LISTENERS.MAIN,
-    setup_priority: float = VALUE_LISTENERS.DATA_PRIORITY,
 ) -> None:
     """Run ``call`` (built with ``parent_ref`` and ``VALUE_LISTENERS.param("state")``, the filtered value), or
     ``method=(obj, Class, "name")`` with the value, on each value of ``sensor``, from its listener block in
-    flash. Needs no RAM. ``stage`` and ``setup_priority`` are those of ``cg.EntityListeners``."""
+    flash. Needs no RAM."""
     if (call is None) == (method is None):
         raise ValueError("register_value_listener() takes one of call and method")
     if method is None:
-        VALUE_LISTENERS.add(sensor, call, stage=stage, setup_priority=setup_priority)
+        VALUE_LISTENERS.add(sensor, call)
     else:
-        VALUE_LISTENERS.add_method(
-            sensor, *method, stage=stage, setup_priority=setup_priority
-        )
+        VALUE_LISTENERS.add_method(sensor, *method)
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -1308,8 +1304,6 @@ async def setup_sensor_core_(var, config):
         register_value_listener(
             var,
             method=(mqtt_, mqtt.MQTTSensorComponent, "on_sensor_state"),
-            stage=VALUE_LISTENERS.SETUP,
-            setup_priority=mqtt.SETUP_PRIORITY,
         )
         if (
             expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED)
