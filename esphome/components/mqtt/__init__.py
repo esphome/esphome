@@ -132,6 +132,8 @@ TOPIC_PREFIX_MAX_LEN = 64  # Default is device name, typically short
 DISCOVERY_PREFIX_MAX_LEN = 64  # Default is "homeassistant" (13 chars)
 # Size of the stack buffer topics are built into (static_assert in mqtt_client.cpp)
 MQTT_DEFAULT_TOPIC_MAX_LEN = 248
+# setup_priority::AFTER_CONNECTION, from MQTTComponent::get_setup_priority()
+SETUP_PRIORITY = 100.0
 
 
 def validate_message_just_topic(value):
@@ -563,10 +565,6 @@ def _entity_topic(
         # A lambda topic is only known at runtime
         return custom if isinstance(custom, str) else None
     return f"{default_topic}/{suffix}" if default_topic else None
-
-
-# setup_priority::AFTER_CONNECTION, from MQTTComponent::get_setup_priority()
-SETUP_PRIORITY = 100.0
 
 
 def _entity_subscriptions(
