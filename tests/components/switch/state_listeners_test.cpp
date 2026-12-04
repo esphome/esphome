@@ -26,6 +26,16 @@ class ListenerSwitch : public Switch {
   void write_state(bool state) override { this->publish_state(state); }
 };
 
+static void first(const bool &state);
+static void turn_back_off(const bool &state);
+
+// Declared before the switch so it outlives it, as a block in flash does
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static ConstantCallbackBlock<void(bool), 2> reverting_block{
+    nullptr,
+    {CallbackBlockHeader::FLASH | 2u},
+    {{&callback_function_thunk<bool>, reinterpret_cast<void *>(&first)},
+     {&callback_function_thunk<bool>, reinterpret_cast<void *>(&turn_back_off)}}};
 static ListenerSwitch reverting;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void first(const bool &state) { seen.push_back({1, state}); }
@@ -36,17 +46,9 @@ static void turn_back_off(const bool &state) {
     reverting.turn_off();
 }
 
-static ConstantCallbackBlock<void(bool), 2> make_reverting_block() {
-  return {nullptr,
-          {CallbackBlockHeader::FLASH | 2u},
-          {{&callback_function_thunk<bool>, reinterpret_cast<void *>(&first)},
-           {&callback_function_thunk<bool>, reinterpret_cast<void *>(&turn_back_off)}}};
-}
-
 // Every listener gets the value it was called for, even when an earlier one publishes again
 TEST(SwitchStateListeners, NestedPublishKeepsEachListenersValue) {
-  auto block = make_reverting_block();
-  reverting.install_listeners(block);
+  reverting.install_listeners(reverting_block);
   reverting.add_on_state_callback([](bool state) { seen.push_back({3, state}); });
   seen.clear();
   reverting.publish_state(true);
