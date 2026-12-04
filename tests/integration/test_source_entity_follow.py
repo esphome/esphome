@@ -1,4 +1,4 @@
-"""Integration test for the switch binary sensor, number sensor and text text sensor platforms."""
+"""Integration test for the copy switch, switch binary sensor, number sensor and text text sensor platforms."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from aioesphomeapi import (
     NumberInfo,
     SensorState,
     SwitchInfo,
+    SwitchState,
     TextInfo,
     TextSensorState,
 )
@@ -19,6 +20,7 @@ from .state_utils import require_entity, subscribe_after_initial_states
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
 INITIAL: dict[str, tuple[type[EntityState], float | bool | str | None]] = {
+    "switch_copy": (SwitchState, True),
     "switch_state": (BinarySensorState, True),
     # A switch that has not published leaves its binary sensor unknown
     "quiet_switch_state": (BinarySensorState, None),
@@ -26,6 +28,7 @@ INITIAL: dict[str, tuple[type[EntityState], float | bool | str | None]] = {
     "text_value": (TextSensorState, "hello"),
 }
 UPDATED: dict[str, tuple[type[EntityState], float | bool | str | None]] = {
+    "switch_copy": (SwitchState, False),
     "switch_state": (BinarySensorState, False),
     "quiet_switch_state": (BinarySensorState, True),
     "number_value": (SensorState, 6.5),

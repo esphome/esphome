@@ -18,6 +18,9 @@ switch:
     name: Quiet Switch
     optimistic: true
     restore_mode: DISABLED
+  - platform: copy
+    source_id: source_switch
+    name: Switch Copy
 
 number:
   - platform: template
