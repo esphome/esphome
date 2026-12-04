@@ -149,9 +149,8 @@ class SpeakerLevel final : public Component, public speaker::Speaker {
   uint32_t state_start_ms_{0};
 
   std::atomic<uint8_t> commands_{0};
-  std::atomic<uint8_t> accepting_{0};  // Running or idle: play() forwards and measures only then
-  bool measuring_stream_{false};       // The current stream has a sample size the meter can read
-  bool inactive_published_{true};      // The sensors show NAN, as nothing is playing
+  bool measuring_stream_{false};   // The current stream has a sample size the meter can read
+  bool inactive_published_{true};  // The sensors show NAN, as nothing is playing
 };
 
 }  // namespace esphome::speaker_level

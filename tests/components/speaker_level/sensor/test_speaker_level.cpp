@@ -363,7 +363,7 @@ TEST_F(SpeakerLevelTest, DrainIsPassedOnAndIdleFollowsTheOutput) {
   EXPECT_EQ(this->output_.drains, 2);
 }
 
-TEST_F(SpeakerLevelTest, PausePublishesNanOnceAndKeepsQueuedWindows) {
+TEST_F(SpeakerLevelTest, PausePublishesNanOnceAndHoldsWindowsUntilTheResume) {
   this->level_.set_rms_sensor(&this->rms_);
   this->level_.setup();
   this->start_running_();
@@ -374,14 +374,15 @@ TEST_F(SpeakerLevelTest, PausePublishesNanOnceAndKeepsQueuedWindows) {
   this->loop_at_(32);
   ASSERT_EQ(this->rms_values_.size(), 1u);
 
+  // Frames still in the output when it paused are reported, but the window waits for the resume
   this->level_.set_pause_state(true);
+  this->output_.report_played(20);
   this->loop_at_(48);
   this->loop_at_(64);
   ASSERT_EQ(this->rms_values_.size(), 2u);
   EXPECT_TRUE(std::isnan(this->rms_values_[1]));
 
   this->level_.set_pause_state(false);
-  this->output_.report_played(20);
   this->loop_at_(80);
   ASSERT_EQ(this->rms_values_.size(), 3u);
   EXPECT_NEAR(this->rms_values_[2], HALF_SCALE_RMS_DB, 0.001f);

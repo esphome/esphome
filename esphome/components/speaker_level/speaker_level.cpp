@@ -9,6 +9,10 @@
 #include <cinttypes>
 #include <cmath>
 
+#ifdef USE_ESP32
+#include <freertos/task.h>
+#endif
+
 namespace esphome::speaker_level {
 
 ESPHOME_LOG_TAG(TAG, "speaker_level");
@@ -156,7 +160,6 @@ void SpeakerLevel::loop() {
     case speaker::STATE_STARTING:
       if (this->output_speaker_->is_running()) {
         this->state_ = speaker::STATE_RUNNING;
-        this->accepting_.store(1, std::memory_order_release);
       } else if (now - this->state_start_ms_ > STATE_TRANSITION_TIMEOUT_MS) {
         ESP_LOGW(TAG, "Output speaker didn't start");
         this->enter_stopping_();
@@ -164,7 +167,9 @@ void SpeakerLevel::loop() {
       break;
     case speaker::STATE_RUNNING:
     case speaker::STATE_IDLE:
-      this->publish_played_();
+      // While paused, played windows wait for playback to resume
+      if (!this->output_speaker_->get_pause_state())
+        this->publish_played_();
       if (this->output_speaker_->is_stopped()) {
         this->enter_stopped_();
         break;
@@ -222,7 +227,7 @@ size_t SpeakerLevel::play(const uint8_t *data, size_t length) {
 uint32_t SpeakerLevel::accepting_generation_() {
   if (this->is_stopped())
     this->start();
-  if (!this->accepting_.load(std::memory_order_acquire))
+  if (!this->is_running())
     return 0;
   if (this->audio_stream_info_ != this->started_stream_info_) {
     // set_audio_stream_info() is not virtual, so a new format is passed on by stopping here; the next play() starts
@@ -234,8 +239,9 @@ uint32_t SpeakerLevel::accepting_generation_() {
 }
 
 size_t SpeakerLevel::measure_(const uint8_t *data, size_t written, uint32_t generation) {
-  // The output speaker may have blocked while this speaker stopped and started again
-  if (written == 0 || !this->measuring_stream_ || generation != this->generation_.load(std::memory_order_acquire))
+  // The output speaker may have blocked while this speaker stopped and started again. The stream fields are only
+  // replaced after a stop has been seen through several loop passes, so they are stable once the stream matches.
+  if (written == 0 || generation != this->generation_.load(std::memory_order_acquire) || !this->measuring_stream_)
     return written;
   if (this->meter_.get_generation() != generation) {
     this->meter_.reset(generation, this->started_stream_info_.samples_to_bytes(1),
@@ -290,14 +296,13 @@ void SpeakerLevel::start_output_() {
 }
 
 void SpeakerLevel::enter_stopping_() {
-  this->accepting_.store(0, std::memory_order_release);
-  this->output_speaker_->stop();
+  // Set first, so play() stops forwarding before the output speaker stops
   this->state_ = speaker::STATE_STOPPING;
+  this->output_speaker_->stop();
   this->state_start_ms_ = App.get_loop_component_start_time();
 }
 
 void SpeakerLevel::enter_stopped_() {
-  this->accepting_.store(0, std::memory_order_release);
   this->state_ = speaker::STATE_STOPPED;
   if (!this->measuring_stream_)
     return;
