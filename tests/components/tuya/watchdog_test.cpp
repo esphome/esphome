@@ -178,6 +178,8 @@ class TuyaWatchdogTest : public ::testing::Test {
   void orphan_reply_wait_() { this->sut_.expected_response_ = TuyaCommandType::HEARTBEAT; }
   // the last unanswered datapoint query was ms ago
   void age_query_miss_(uint32_t ms) { this->sut_.datapoint_query_miss_time_ = millis() - ms; }
+  // the reply to the query after a dropped write came ms ago
+  void age_query_answer_(uint32_t ms) { this->sut_.queried_datapoint_answer_time_ = millis() - ms; }
   bool waits_for_reply_() const { return this->sut_.expected_response_.has_value(); }
 
   // The reply wait of the command sent last is over
@@ -499,9 +501,32 @@ TEST_F(TuyaWatchdogTest, FollowUpQueryAnsweredWithoutTheDatapointRepublishesTheL
   this->allow_send_();
   this->loop_();
   this->mcu_(DATAPOINT_REPORT, {0x02, 0x01, 0x00, 0x01, 0x01});
-  App.scheduler.call(millis());
+  // not before the other frames of the reply had their time
+  EXPECT_TRUE(published.empty());
+  this->age_query_answer_(REPLY_TIMEOUT_MS);
+  this->loop_();
 
   EXPECT_EQ(published, std::vector<bool>{false});
+}
+
+// An MCU that answers the query with one frame per datapoint: the written datapoint comes in a later frame
+TEST_F(TuyaWatchdogTest, FollowUpQueryAnsweredInSeveralFramesKeepsTheReportedValue) {
+  this->initialized_();
+  this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
+  std::vector<bool> published;
+  this->sut_.register_listener(1, [&published](const TuyaDatapoint &dp) { published.push_back(dp.value_bool); });
+  published.clear();
+
+  this->write_bool_(1, true);
+  this->expire_reply_();
+  this->allow_send_();
+  this->loop_();
+  this->mcu_(DATAPOINT_REPORT, {0x02, 0x01, 0x00, 0x01, 0x01});
+  this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x01});
+  this->age_query_answer_(REPLY_TIMEOUT_MS);
+  this->loop_();
+
+  EXPECT_EQ(published, std::vector<bool>{true});
 }
 
 // After three misses a write without a report is followed by one query in 10 min
