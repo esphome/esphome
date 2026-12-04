@@ -142,6 +142,7 @@ def listener_blocks(main_cpp: str) -> str:
 def listener_record(blocks: str, entity: str, member: str) -> str:
     """The entries of ``entity``'s ``member`` record in ``blocks`` from ``listener_blocks``."""
     marker = f"__{entity}__pstorage))->{member}"
+    assert marker in blocks, f"no {member} record for {entity}"
     start = blocks.index(marker)
-    end = blocks.find(f"->{member}", start + len(marker))
-    return blocks[start : len(blocks) if end < 0 else end]
+    # A record ends its last entry, its entry list and itself together
+    return blocks[start : blocks.index("}}}", start) + 3]
