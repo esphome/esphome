@@ -108,6 +108,8 @@ void DeltaSolCSPlusBSensor::dump_child_config() {
 }
 
 void DeltaSolCSPlusBSensor::handle_message(std::vector<uint8_t> &message) {
+  if (message.size() <= 20)
+    return;
   PUBLISH_STATE(this->s1_error_binary_sensor_, message[20] & 1);
   PUBLISH_STATE(this->s2_error_binary_sensor_, message[20] & 2);
   PUBLISH_STATE(this->s3_error_binary_sensor_, message[20] & 4);
