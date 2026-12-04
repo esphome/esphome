@@ -193,7 +193,7 @@ async def test_uart_mock_duco(
             )
 
         read_count = waiter.count("Bypass read parameter 10")
-        scheduled = waiter.expect("Bypass write response id")
+        scheduled = waiter.expect("Parameter 10 write response id")
         client.select_command(bypass_control.key, "OPEN")
         await waiter.wait(scheduled)
         client.select_command(bypass_control.key, "CLOSED")

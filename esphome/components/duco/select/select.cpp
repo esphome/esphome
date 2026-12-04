@@ -47,68 +47,43 @@ void DucoSelect::control(size_t index) {
 static constexpr uint8_t BYPASS_ADDRESS = 0x01;
 static constexpr uint8_t BYPASS_GROUP = 0x0a;
 static constexpr uint8_t BYPASS_PARAMETER = 0x10;
-static constexpr uint8_t ADAPTIVE_BYPASS_PARAMETER = 0x11;
 static constexpr uint8_t BYPASS_CODES[] = {0x00, 0x02, 0x01};
 static constexpr uint8_t ADAPTIVE_BYPASS_CODES[] = {0x01, 0x00};
 static constexpr uint32_t BYPASS_READBACK_DELAY_MS = 1500;
 static constexpr uint32_t BYPASS_READBACK_TIMEOUT_ID = 0;
 
-void DucoBypassControl::update() {
+DucoParameterSelect::DucoParameterSelect(uint8_t parameter)
+    : codes_(parameter == BYPASS_PARAMETER ? BYPASS_CODES : ADAPTIVE_BYPASS_CODES),
+      parameter_(parameter),
+      code_count_(parameter == BYPASS_PARAMETER ? sizeof(BYPASS_CODES) : sizeof(ADAPTIVE_BYPASS_CODES)) {}
+
+void DucoParameterSelect::update() {
   this->write_pending_ = false;
-  this->parent_->send(this, FUNCTION_PARAMETER, {0x00, BYPASS_PARAMETER, BYPASS_GROUP});
+  this->parent_->send(this, FUNCTION_PARAMETER, {0x00, this->parameter_, BYPASS_GROUP});
 }
 
-void DucoBypassControl::receive_response(const DucoMessage &message) {
+void DucoParameterSelect::receive_response(const DucoMessage &message) {
   if (this->write_pending_) {
-    ESP_LOGV(TAG, "Bypass write response id %u, scheduling readback", message.id);
+    ESP_LOGV(TAG, "Parameter %02X write response id %u, scheduling readback", this->parameter_, message.id);
     this->set_timeout(BYPASS_READBACK_TIMEOUT_ID, BYPASS_READBACK_DELAY_MS, [this]() { this->update(); });
     return;
   }
-  ESP_LOGV(TAG, "Bypass read response id %u, length %u", message.id, message.size);
+  ESP_LOGV(TAG, "Parameter %02X read response id %u, length %u", this->parameter_, message.id, message.size);
   if (message.size < 4)
     return;
-  for (size_t i = 0; i < sizeof(BYPASS_CODES); i++) {
-    if (message.data[3] == BYPASS_CODES[i]) {
+  for (size_t i = 0; i < this->code_count_; i++) {
+    if (message.data[3] == this->codes_[i]) {
       this->publish_state(i);
       return;
     }
   }
 }
 
-void DucoBypassControl::control(size_t index) {
+void DucoParameterSelect::control(size_t index) {
   this->cancel_timeout(BYPASS_READBACK_TIMEOUT_ID);
   this->write_pending_ = true;
   this->parent_->send(this, FUNCTION_PARAMETER,
-                      {BYPASS_ADDRESS, BYPASS_PARAMETER, BYPASS_GROUP, BYPASS_CODES[index], 0, 0, 0});
-}
-
-void DucoAdaptiveBypassControl::update() {
-  this->write_pending_ = false;
-  this->parent_->send(this, FUNCTION_PARAMETER, {0x00, ADAPTIVE_BYPASS_PARAMETER, BYPASS_GROUP});
-}
-
-void DucoAdaptiveBypassControl::receive_response(const DucoMessage &message) {
-  if (this->write_pending_) {
-    ESP_LOGV(TAG, "Adaptive bypass write response id %u, scheduling readback", message.id);
-    this->set_timeout(BYPASS_READBACK_TIMEOUT_ID, BYPASS_READBACK_DELAY_MS, [this]() { this->update(); });
-    return;
-  }
-  ESP_LOGV(TAG, "Adaptive bypass read response id %u, length %u", message.id, message.size);
-  if (message.size < 4)
-    return;
-  for (size_t i = 0; i < sizeof(ADAPTIVE_BYPASS_CODES); i++) {
-    if (message.data[3] == ADAPTIVE_BYPASS_CODES[i]) {
-      this->publish_state(i);
-      return;
-    }
-  }
-}
-
-void DucoAdaptiveBypassControl::control(size_t index) {
-  this->cancel_timeout(BYPASS_READBACK_TIMEOUT_ID);
-  this->write_pending_ = true;
-  this->parent_->send(this, FUNCTION_PARAMETER,
-                      {BYPASS_ADDRESS, ADAPTIVE_BYPASS_PARAMETER, BYPASS_GROUP, ADAPTIVE_BYPASS_CODES[index], 0, 0, 0});
+                      {BYPASS_ADDRESS, this->parameter_, BYPASS_GROUP, this->codes_[index], 0, 0, 0});
 }
 
 }  // namespace esphome::duco
