@@ -377,3 +377,21 @@ def test_workspace_is_installed_before_the_variants_toolchain(
         ("workspace", ZEPHYR_MAINLINE, VERSION, HALS),
         ("toolchain", workspace, TOOLCHAIN),
     ]
+
+
+def test_build_paths_and_env(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """West runs from the workspace with the venv first on PATH and the SDK named."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.delenv("CCACHE_DISABLE", raising=False)
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+    assert framework_path == workspace
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    assert env["PATH"].split(os.pathsep) == [str(python.parent), "/usr/bin"]
+    assert env["ZEPHYR_BASE"] == str(workspace / "zephyr")
+    assert env["ZEPHYR_SDK_INSTALL_DIR"] == str(Path("/sdk"))
+    assert env["ZEPHYR_TOOLCHAIN_VARIANT"] == "zephyr"
+    assert env["CCACHE_DISABLE"] == "1"
