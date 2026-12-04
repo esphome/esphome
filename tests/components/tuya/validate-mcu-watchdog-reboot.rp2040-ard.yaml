@@ -1,4 +1,4 @@
-# Default action: reboot after 6 unanswered heartbeats
+# Reboot after 6 unanswered heartbeats
 packages:
   uart: !include ../../test_build_components/common/uart/rp2040-ard.yaml
 
