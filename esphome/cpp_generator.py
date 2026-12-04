@@ -1062,9 +1062,7 @@ def define_function(
     parameters: TemplateArgsType,
     body: list[str | Statement],
 ) -> RawExpression:
-    """Define ``<return_type> <qualified_name>(parameters) { body }``, a function a component declares
-    in its header, after the user includes, where every id is in scope.
-    """
+    """Define a function its component declares in a header, after the user includes."""
     signature = _signature(return_type, qualified_name, parameters)
     add_global_after_includes(RawStatement(f"{signature} {_block(body)}"))
     return RawExpression(qualified_name)
