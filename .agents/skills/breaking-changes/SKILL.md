@@ -9,12 +9,19 @@ Full policy: https://developers.esphome.io/contributing/code/#public-api-and-bre
 
 ## What is public
 
-- **C++ in components:** only features documented at [esphome.io](https://esphome.io) are public API.
+"Documented" means documented on esphome.io or developers.esphome.io; a comment or docstring in the code does not
+count.
+
+- **C++ in components:** only documented features are public API.
   Undocumented `public` members are internal.
 - **C++ core and base classes** (`esphome/core/`, `Component`, `Sensor`, etc.): all `public` members are
   public API.
-- **Components with global accessors** (`global_api_server`, etc.): all `public` members are public API
-  (except config setters).
+- **Platform components** (`esp32`, `esp8266`, `rp2`, `libretiny` with `bk72xx`/`rtl87xx`/`ln882x`, `nrf52`,
+  `zephyr`, `host`) count as core: their `public` C++ members and the Python helpers other components call are
+  public API.
+- **Components with global accessors** (`global_wifi_component`, etc.): their documented
+  members, such as `global_wifi_component->is_connected()`, are public API, and changing one is a breaking change.
+  Their other `public` members are undocumented API: a change ticks "Undocumented C++ API change" in the PR template.
 - **Python:** all documented configuration options are public API. Python code in `esphome/core/` that
   existing core components use is stable API. Other Python code is internal unless explicitly documented
   for external component use.
@@ -26,13 +33,17 @@ Full policy: https://developers.esphome.io/contributing/code/#public-api-and-bre
 - Clean breaks are allowed for signature changes, deep refactorings and resource constraints.
 - The migration path goes in the PR description (it generates the release notes).
 - A blog post is required for core/base class changes or significant architectural changes.
+- Tick "Developer breaking change" for a change to public API, and "Undocumented C++ API change" for a change to an
+  undocumented `public` member meant to be called at run time. Code that has not been in a release yet, and a member
+  only code generation calls (a configuration setter), need neither.
 
 Checklist:
 - [ ] Clear justification (RAM/flash savings, architectural improvement)
 - [ ] Explored non-breaking alternatives
 - [ ] Added deprecation warnings if possible (`ESPDEPRECATED` for C++)
 - [ ] Documented migration path in the PR description with before/after examples
-- [ ] Updated all internal usage and esphome.io
+- [ ] Updated all internal usage, and the esphome.io or developers.esphome.io pages that show the changed member, in
+  the same release
 - [ ] Tested backward compatibility during the deprecation period
 
 ## Deprecating C++
