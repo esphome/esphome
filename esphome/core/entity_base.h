@@ -349,6 +349,9 @@ template<typename E, typename V> inline void publish_optional(E *entity, const o
  * @tparam T The type of the state value
  */
 template<typename T> class StatefulEntityBase : public EntityBase {
+  // set_new_state() copies T on every change, which is only free for a trivially copyable T
+  static_assert(std::is_trivially_copyable_v<T>, "StatefulEntityBase requires a trivially copyable T");
+
  public:
   /// Return the current state value. Only valid when has_state() is true.
   virtual const T &get_state() const = 0;
@@ -388,8 +391,7 @@ template<typename T> class StatefulEntityBase : public EntityBase {
     // Capture old_state before set_state_value — current pointer aliases subclass storage
     bool has_full_cbs = !this->full_state_callbacks_.empty();
     // Built engaged then reset: copying an optional built empty trips GCC 10 -Wmaybe-uninitialized.
-    // With no current state, new_state holds a value (early returns above). T is copied on every
-    // change, which compiles away for bool, the only T in the tree; revisit for a costly T.
+    // With no current state, new_state holds a value (early returns above).
     // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     optional<T> old_state(std::in_place, current != nullptr ? *current : *new_state);
     if (!has_full_cbs || current == nullptr)
