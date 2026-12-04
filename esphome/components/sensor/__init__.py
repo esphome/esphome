@@ -158,6 +158,7 @@ from esphome.core import (
 )
 from esphome.core.config import UNIT_OF_MEASUREMENT_MAX_LENGTH
 from esphome.core.entity_helpers import (
+    FollowEntity,
     SubEntities,
     entity_duplicate_validator,
     lazy_load_setup,
@@ -1298,13 +1299,13 @@ async def setup_sensor_core_(var, config):
     ) is not None:
         from esphome.components import mqtt
 
-        if not mqtt.never_publishes(config):
-            register_value_listener(
-                var,
-                method=(mqtt_, mqtt.MQTTSensorComponent, "on_sensor_state"),
-                stage=VALUE_LISTENERS.SETUP,
-                setup_priority=mqtt.SETUP_PRIORITY,
-            )
+        # Its topics and internal flag can change before its setup(), so on_sensor_state() checks them
+        register_value_listener(
+            var,
+            method=(mqtt_, mqtt.MQTTSensorComponent, "on_sensor_state"),
+            stage=VALUE_LISTENERS.SETUP,
+            setup_priority=mqtt.SETUP_PRIORITY,
+        )
         if (
             expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED)
         ) is not cv.UNDEFINED:
@@ -1337,9 +1338,17 @@ def sub_sensors(
     return SubEntities(new_sensor, config, parent)
 
 
+_FOLLOW_STATE = FollowEntity("add_on_state_callback", ((cg.float_, "x"),), "x")
+
+
 def follow_sensor(entity: MockObj, source: MockObj) -> None:
-    """Make the plain sensor ``entity`` publish every value of the sensor ``source``."""
-    register_value_listener(source, method=(entity, Sensor, "publish_state"))
+    """Make the plain sensor ``entity`` publish every value of ``source``: a sensor from its listener block, any
+    other source with a float ``add_on_state_callback()`` (a number) through that."""
+    source_id = CORE.variable_ids.get(str(source.base))
+    if source_id is not None and source_id.type.inherits_from(Sensor):
+        register_value_listener(source, method=(entity, Sensor, "publish_state"))
+    else:
+        _FOLLOW_STATE(entity, source)
 
 
 SENSOR_IN_RANGE_CONDITION_SCHEMA = cv.All(

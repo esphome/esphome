@@ -3,9 +3,9 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from esphome.components import sensor
-from esphome.core import CORE
-from esphome.cpp_generator import MockObj
+import esphome.codegen as cg
+from esphome.components import number, sensor
+from esphome.core import CORE, ID
 
 CONFIG = Path(__file__).parent / "config" / "value_listeners.yaml"
 
@@ -40,14 +40,34 @@ def test_value_and_raw_automations_are_flash_blocks_in_dev_order(
     assert "(&sensor::Sensor::publish_state), float>" in entries[2]
     assert "(&mqtt::MQTTSensorComponent::on_sensor_state), float>" in entries[3]
     assert "on_sensor_state" in _record(blocks, "s_copy")
+    # internal: true can be undone before MQTT's setup(), so the companion still listens
+    assert "on_sensor_state" in _record(blocks, "s_plain")
     assert "add_on_state_callback" not in main_cpp
     assert "add_on_raw_state_callback" not in main_cpp
 
 
-def test_follow_sensor_publishes_each_value() -> None:
-    """A follower of an object outside static storage gets a generated function with the value."""
-    sensor.follow_sensor(MockObj("dst", "->"), MockObj("src", "->"))
+def test_follow_sensor_uses_the_block_for_a_sensor_source() -> None:
+    """A sensor source gets the follower in its listener block, through the shared method thunk."""
+    CORE.config = {}
+    src = cg.new_Pvariable(ID("src", is_declaration=True, type=sensor.Sensor))
+    dst = cg.new_Pvariable(ID("dst", is_declaration=True, type=sensor.Sensor))
+    sensor.follow_sensor(dst, src)
     CORE.flush_tasks()
-    text = " ".join((CORE.cpp_global_section + CORE.cpp_main_section).split())
-    assert "::dst->publish_state(esphome__arg_state);" in text
-    assert "(&static_cast<sensor::Sensor *>(src)->callback_)" in text
+    text = " ".join(CORE.cpp_main_section.split())
+    assert "callback_method_thunk<(&sensor::Sensor::publish_state), float>" in text
+    assert "add_on_state_callback" not in text
+
+
+def test_follow_sensor_keeps_the_callback_for_other_sources() -> None:
+    """Any other float source, such as a number, still registers through add_on_state_callback()."""
+    CORE.config = {}
+    src = cg.new_Pvariable(ID("src", is_declaration=True, type=number.Number))
+    dst = cg.new_Pvariable(ID("dst", is_declaration=True, type=sensor.Sensor))
+    sensor.follow_sensor(dst, src)
+    CORE.flush_tasks()
+    text = " ".join(CORE.cpp_main_section.split())
+    assert (
+        "add_on_state_callback([](float x) -> void { ::dst->publish_state(x); });"
+        in text
+    )
+    assert "callback_blocks_install" not in text
