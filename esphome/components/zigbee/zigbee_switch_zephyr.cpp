@@ -23,6 +23,9 @@ void ZigbeeSwitch::dump_config() {
 }
 
 void ZigbeeSwitch::on_switch_state(bool state) {
+  // Like the listener setup() used to add: nothing before the endpoint is set up
+  if (!this->is_ready())
+    return;
   this->cluster_attributes_->present_value = state ? ZB_TRUE : ZB_FALSE;
   ESP_LOGD(TAG, "Set attribute endpoint: %d, present_value %d", this->endpoint_,
            this->cluster_attributes_->present_value);

@@ -21,9 +21,50 @@ def test_state_listeners_are_dispatch_blocks(
     )
     # The source switch runs its YAML automations, the copy and its MQTT companion
     assert "if (esphome__entity == ::sw_a) {" in text
-    assert "::sw_copy->publish_state(esphome__arg_state);" in text
+    assert "::sw_copy->on_source_state(esphome__arg_state);" in text
     assert "->on_switch_state(esphome__arg_state);" in text
     assert "if (esphome__entity == ::sw_plain) {" in text
     assert extract_packed_value(main_cpp, "sw_a") & DISPATCH_BIT
+    # on_state, on_turn_on and on_turn_off all run from sw_a's block, each with its own filter
+    block = text[text.index("if (esphome__entity == ::sw_a) {") :]
+    block = block[: block.index("return;")]
+    assert "esphome__lambdaaction_id__fn(esphome__arg_state);" in block
+    assert "esphome__automation_id_2__fn(esphome__arg_state);" in block
+    assert "esphome__automation_id_3__fn(esphome__arg_state);" in block
+    on_fn = text[
+        text.index(
+            "esphome__automation_id_2__fn(const std::remove_cvref_t<bool> & state) {"
+        ) :
+    ]
+    off_fn = text[
+        text.index(
+            "esphome__automation_id_3__fn(const std::remove_cvref_t<bool> & state) {"
+        ) :
+    ]
+    assert on_fn.split("}")[0].count("if (!(state)) return;") == 1
+    assert off_fn.split("}")[0].count("if (!(!state)) return;") == 1
     assert "add_on_state_callback" not in main_cpp
     assert get_define_value("USE_SWITCH_STATE_DISPATCH") is not None
+
+
+def test_only_switches_with_a_block_are_flagged(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    main_cpp = generate_main(
+        Path(__file__).parent / "config" / "state_dispatch_no_mqtt.yaml"
+    )
+
+    assert extract_packed_value(main_cpp, "sw_auto") & DISPATCH_BIT
+    assert not extract_packed_value(main_cpp, "sw_none") & DISPATCH_BIT
+    assert "if (esphome__entity == ::sw_none)" not in main_cpp
+
+
+def test_plain_switches_have_no_dispatch(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    main_cpp = generate_main(
+        Path(__file__).parent / "config" / "restore_state_absent_esp32.yaml"
+    )
+
+    assert "switch_state_dispatch" not in main_cpp
+    assert get_define_value("USE_SWITCH_STATE_DISPATCH") is None

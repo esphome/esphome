@@ -38,4 +38,4 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
 
     source = await cg.add_variable(var.set_source_switch, config[CONF_SOURCE_ID])
-    switch.register_state_listener(source, parent_ref(var).publish_state(switch.STATE))
+    switch.register_state_listener(source, parent_ref(var).on_source_state(switch.STATE))
