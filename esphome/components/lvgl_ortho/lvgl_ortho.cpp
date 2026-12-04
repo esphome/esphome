@@ -195,13 +195,12 @@ void LvglOrtho::report_native_() {
   const auto *stats = lv_draw_ortho_get_stats();
   const uint64_t sync_bytes = stats->sync_bytes_copied - this->last_sync_bytes_;
   // Cumulative counters; window deltas can be calculated from successive lines.
-  ESP_LOGI(
-      TAG,
-      "ortho detail total: tiles=%u compact_jobs=%u gradient_hits=%u gradient_builds=%u "
-      "ppa_wait_ms=%llu turned_KiB=%llu ppa_KiB=%llu",
-      (unsigned) stats->tiles, (unsigned) stats->compact_job_used, (unsigned) stats->compact_grad_hits,
-      (unsigned) stats->compact_grad_builds, (unsigned long long) (stats->wait_us / 1000),
-      (unsigned long long) (stats->bytes_turned / 1024), (unsigned long long) (stats->bytes_handed / 1024));
+  ESP_LOGI(TAG,
+           "ortho detail total: tiles=%u compact_jobs=%u gradient_hits=%u gradient_builds=%u "
+           "ppa_wait_ms=%llu turned_KiB=%llu ppa_KiB=%llu",
+           (unsigned) stats->tiles, (unsigned) stats->compact_job_used, (unsigned) stats->compact_grad_hits,
+           (unsigned) stats->compact_grad_builds, (unsigned long long) (stats->wait_us / 1000),
+           (unsigned long long) (stats->bytes_turned / 1024), (unsigned long long) (stats->bytes_handed / 1024));
   ESP_LOGI(
       TAG,
       "native DSI present: %.2f screens/s, %.3f ms/frame, %u successful presents, 0 panel rows copied; sync=%u KiB",
