@@ -76,7 +76,6 @@ static constexpr uint8_t ENTITY_FIELD_ICON_SHIFT = 16;
 static constexpr uint8_t ENTITY_FIELD_INTERNAL_SHIFT = 24;
 static constexpr uint8_t ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT = 25;
 static constexpr uint8_t ENTITY_FIELD_ENTITY_CATEGORY_SHIFT = 26;
-static constexpr uint8_t ENTITY_FIELD_DISPATCH_SHIFT = 28;
 
 // The generic Entity base class that provides an interface common to all Entities.
 class EntityBase {
@@ -229,8 +228,9 @@ class EntityBase {
   /// Combined entity setup from codegen: set name, entity key, entity string indices, and flags.
   /// Bit layout of entity_fields is defined by the ENTITY_FIELD_*_SHIFT constants above.
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
-  // Set by codegen when the entity has a block in a cg.EntityDispatch function
+  // Set by codegen, once the automations exist, when the entity has a block in a cg.EntityDispatch function
   bool has_dispatch_calls_() const { return this->flags_.dispatch; }
+  void set_dispatch_calls_() { this->flags_.dispatch = true; }
 
 #ifdef USE_DEVICES
   // Codegen-only setter — only accessible from setup() via friend declaration.

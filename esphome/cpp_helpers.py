@@ -337,10 +337,12 @@ class _GroupedCallsState:
 
 @dataclass
 class _GroupedCallsData:
-    """One run's state of every HubFunction and EntityDispatch, plus the HubFunction names."""
+    """One run's state of every HubFunction and EntityDispatch, the HubFunction names and the
+    entities flagged for an EntityDispatch."""
 
     states: dict["_GroupedCalls", _GroupedCallsState] = field(default_factory=dict)
     names: set[str] = field(default_factory=set)
+    flagged: set[str] = field(default_factory=set)
 
 
 _grouped_calls_data = core_data_accessor(_GROUPED_CALLS_DOMAIN, _GroupedCallsData)
@@ -509,6 +511,13 @@ class EntityDispatch(_GroupedCalls):
     ) -> None:
         from esphome.automation import parent_ref
 
+        groups = list(groups)
+        flagged = _grouped_calls_data().flagged
+        for entity, _ in groups:
+            if (key := _group_key(entity)) not in flagged:
+                flagged.add(key)
+                # After the automations are built, where their callbacks used to be added
+                add(parent_ref(entity).set_dispatch_calls_())
         body = [
             IfStatement(
                 BinOpExpression(self._ENTITY, "==", parent_ref(entity)),
@@ -521,15 +530,6 @@ class EntityDispatch(_GroupedCalls):
             *self._parameters,
         ]
         define_function(self._name, void, parameters, body)
-
-
-def has_entity_dispatch(entity: MockObj) -> bool:
-    """Whether ``entity`` has a block in an ``EntityDispatch``; final only when the code is rendered."""
-    key = _group_key(entity)
-    return any(
-        isinstance(dispatch, EntityDispatch) and key in state.groups
-        for dispatch, state in _grouped_calls_data().states.items()
-    )
 
 
 @dataclass(frozen=True, kw_only=True)
