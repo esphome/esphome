@@ -1,5 +1,12 @@
 esphome:
   name: test-sensor-raw-state-no-filter
+  on_boot:
+    then:
+      - lambda: |-
+          id(no_filter_sensor).add_on_raw_state_callback(
+              [](float x) { ESP_LOGI("test", "RUNTIME RAW x=%.1f", x); });
+          id(no_filter_sensor).add_on_state_callback(
+              [](float x) { ESP_LOGI("test", "RUNTIME VALUE x=%.1f", x); });
 
 host:
 api:

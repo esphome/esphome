@@ -93,7 +93,12 @@ async def test_sensor_raw_state_no_filter(
         )
         assert state == 21.5
         assert raw_state == 21.5
-        # on_raw_value runs once the state is set; on_value runs too
+        # Automations and runtime callbacks share one list; each runs once, raw after the state is set
         lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in waiter.lines]
-        assert any("ORDER RAW x=21.5 state=21.5" in line for line in lines)
-        assert any("ORDER VALUE x=21.5" in line for line in lines)
+        for expected in (
+            "ORDER RAW x=21.5 state=21.5",
+            "ORDER VALUE x=21.5",
+            "RUNTIME RAW x=21.5",
+            "RUNTIME VALUE x=21.5",
+        ):
+            assert sum(expected in line for line in lines) == 1, expected
