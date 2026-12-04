@@ -24,6 +24,11 @@ inline bool update_turned_on(bool &last, bool now) {
   return turned_on;
 }
 
+#ifdef USE_LIGHT_MOVE
+/// light.move on brightness, at a speed that crosses 0-100% in full_range_ms. See the light.move docs for behaviour.
+void move_brightness(LightState *state, bool up, int32_t full_range_ms, float min_brightness, float max_brightness);
+#endif
+
 template<typename... Ts> class AddressableSet final : public Action<Ts...> {
  public:
   explicit AddressableSet(LightState *parent) : parent_(parent) {}
