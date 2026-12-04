@@ -1,6 +1,7 @@
 #include "mitsubishi_cn105_number.h"
 
 #ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+#include "mitsubishi_cn105.h"
 #include "esphome/core/log.h"
 #include <cmath>
 
@@ -23,7 +24,8 @@ void InstallerNumber::publish_installer_setting() {
 
 void InstallerNumber::control(float value) {
   const auto current = this->parent_->installer_setting(this->code_);
-  if (!std::isfinite(value) || value < 1 || value > 3 || std::floor(value) != value || !current.has_value()) {
+  if (!std::isfinite(value) || value < MIN_INSTALLER_SETTING || value > MAX_INSTALLER_SETTING ||
+      std::floor(value) != value || !current.has_value()) {
     ESP_LOGW(TAG, "Function %u: invalid or unavailable setting", this->code_);
     return;
   }
