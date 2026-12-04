@@ -2391,14 +2391,12 @@ async def build_callback_automation(
     :param forwarder: Optional forwarder type to use instead of the default
         TriggerForwarder<Ts...>. Pass any struct type whose aggregate init takes
         a single Automation pointer (e.g., TriggerOnTrueForwarder).
-    :param dispatch: Add the callback, called with the function's parameters, to this
-        ``cg.EntityDispatch`` for ``parent`` instead of registering it with ``callback_method``.
-        Its parameter types must match ``params``; a ``forwarder`` is not used there, so the
-        filter must be given with ``params``, ``forward`` and ``when``.
+    :param dispatch: Add the callback to this ``cg.EntityDispatch`` instead of registering it;
+        a ``forwarder``'s filter must also be given as ``params``, ``forward`` and ``when``.
     """
     if (callback_method is None) == (dispatch is None):
         raise ValueError("give one of callback_method and dispatch")
-    # These core forwarders bring their own filter, also when params or forward are given
+    # These forwarders bring their own filter
     if when is None and (
         forwarder is TriggerOnTrueForwarder or forwarder is TriggerOnFalseForwarder
     ):
@@ -2503,11 +2501,7 @@ async def build_automation_lists(
 
 @dataclass(frozen=True, slots=True)
 class CallbackAutomation:
-    """A single callback automation entry for build_callback_automations.
-
-    With ``dispatch`` the callback is added to that generated function instead of registered
-    with ``callback_method``; give one of them.
-    """
+    """A callback automation entry for build_callback_automations; give ``callback_method`` or ``dispatch``."""
 
     conf_key: str
     callback_method: str | None = None

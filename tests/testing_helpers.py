@@ -105,12 +105,9 @@ def add_defines_to_code(
 def add_define_with_own_sources(
     manifest: ComponentManifestOverride, tests_dir: Path, define: str
 ) -> None:
-    """Add ``define`` after the component's ``to_code`` (if any) when ``tests_dir``'s sources are
-    compiled: in the component's own C++ tests or benchmarks, not when it is only a dependency.
+    """Add ``define`` when ``tests_dir``'s sources, which stand in for a generated function, are built.
 
-    For a test source that stands in for a function code generation writes, such as the
-    function of a ``cg.EntityDispatch``, whose header declaration is under ``define``. Call it
-    after ``manifest.enable_codegen()``: it wraps the ``to_code`` in place at the call.
+    Call it after ``manifest.enable_codegen()``.
     """
     from esphome import codegen as cg
     from esphome.const import CONF_ESPHOME, CONF_INCLUDES

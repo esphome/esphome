@@ -327,7 +327,7 @@ _GROUPED_CALLS_DOMAIN = "grouped_calls"
 
 @dataclass
 class _GroupedCallsState:
-    """One run's calls per group (a hub or an entity, keyed by ``str(group)``) for one instance."""
+    """One run's calls of one instance, per hub or entity."""
 
     groups: dict[str, tuple[MockObj, list[Expression | Statement]]] = field(
         default_factory=dict
@@ -337,8 +337,7 @@ class _GroupedCallsState:
 
 @dataclass
 class _GroupedCallsData:
-    """One run's state for every HubFunction and EntityDispatch, keyed by the instance, plus the
-    HubFunction names emitted."""
+    """One run's state of every HubFunction and EntityDispatch, plus the HubFunction names."""
 
     states: dict["_GroupedCalls", _GroupedCallsState] = field(default_factory=dict)
     names: set[str] = field(default_factory=set)
@@ -348,7 +347,7 @@ _grouped_calls_data = core_data_accessor(_GROUPED_CALLS_DOMAIN, _GroupedCallsDat
 
 
 def _group_key(group: MockObj) -> str:
-    # An alias made with cg.Pvariable names the same object; its static address is shared
+    # A cg.Pvariable alias shares the static address of the object it names
     return static_pointer_address(group) or str(group)
 
 
@@ -358,7 +357,7 @@ def _arg(name: str) -> str:
 
 
 class _GroupedCalls(ABC):
-    """Calls collected per group in ``to_code`` and emitted as generated code once all ran."""
+    """Calls collected per group in ``to_code``, emitted once all ran."""
 
     def __init__(
         self, name: str, parameters: TemplateArgsType, define: str | None
@@ -487,11 +486,9 @@ class HubFunction(_GroupedCalls):
 
 
 class EntityDispatch(_GroupedCalls):
-    """One generated function, ``void <name>(<entity_type> *esphome__entity, params...)``, that runs the
-    calls added for the entity it is passed, so entities need no callback list for them.
+    """One generated ``void <name>(<entity_type> *, params...)`` with a block per entity that got calls.
 
-    ``name`` is the qualified name the component declares in its header under ``#ifdef <define>``;
-    ``define`` is added only when some entity got a call. ``param()`` and ``args`` leave out the entity.
+    The component declares ``name`` under ``#ifdef <define>``; ``param()`` and ``args`` leave out the entity.
     """
 
     _ENTITY = MockObj("esphome__entity")
@@ -527,8 +524,7 @@ class EntityDispatch(_GroupedCalls):
 
 
 def has_entity_dispatch(entity: MockObj) -> bool:
-    """Whether ``entity`` has a block in an ``EntityDispatch`` function; final only once all
-    ``to_code`` ran, so read it when the code is rendered."""
+    """Whether ``entity`` has a block in an ``EntityDispatch``; final only when the code is rendered."""
     key = _group_key(entity)
     return any(
         isinstance(dispatch, EntityDispatch) and key in state.groups

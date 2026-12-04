@@ -30,8 +30,7 @@ class Button : public EntityBase {
    */
   void press();
 
-  /** Add a callback for presses. A component can add its listener from to_code with
-   * button.register_press_listener() instead, which needs no RAM.
+  /** Add a callback for presses; button.register_press_listener() in to_code needs no RAM.
    *
    * @param callback The void() callback.
    */
@@ -49,7 +48,7 @@ class Button : public EntityBase {
 };
 
 #ifdef USE_BUTTON_PRESS_DISPATCH
-/// Generated from the YAML on_press automations and the listeners added in codegen: runs those of b.
+/// Generated: runs the on_press automations and codegen listeners of b.
 void button_press_dispatch(Button *b);
 #endif
 
