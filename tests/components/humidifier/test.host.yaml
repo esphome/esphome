@@ -3,11 +3,12 @@ esphome:
   on_boot:
     then:
       - lambda: |-
+          #define CHECK(cond) do { if (!(cond)) { ESP_LOGE("humidifier.test", "CHECK failed: %s", #cond); exit(1); } } while (0)
           class DeferredHumidifier : public esphome::humidifier::Humidifier {
            public:
             esphome::humidifier::HumidifierCommand pending;
             int requests = 0;
-            void confirm() { assert(publish_confirmed_state(pending)); }
+            void confirm() { CHECK(publish_confirmed_state(pending)); }
            protected:
             void control(const esphome::humidifier::HumidifierCommand &command) override {
               pending = command;
@@ -23,38 +24,38 @@ esphome:
           request.on = true;
           request.target_humidity = 55;
           request.mode = 0;
-          assert(base->apply(request));
-          assert(physical.requests == 1 && !physical.is_on());
-          assert(std::isnan(physical.target_humidity()) && strlen(physical.mode()) == 0);
-          assert(physical_updates == 0 && !physical.has_state());
+          CHECK(base->apply(request));
+          CHECK(physical.requests == 1 && !physical.is_on());
+          CHECK(std::isnan(physical.target_humidity()) && strlen(physical.mode()) == 0);
+          CHECK(physical_updates == 0 && !physical.has_state());
           request.mode = 1;
-          assert(!base->apply(request));
-          assert(physical.requests == 1 && physical_updates == 0);
+          CHECK(!base->apply(request));
+          CHECK(physical.requests == 1 && physical_updates == 0);
           physical.confirm();
-          assert(physical.is_on() && physical.target_humidity() == 55 && strcmp(physical.mode(), "Silent") == 0);
-          assert(physical_updates == 1 && physical.has_state());
-          assert(App.get_humidifiers().size() == 1);
-          assert(App.get_humidifiers()[0] == id(test_humidifier));
+          CHECK(physical.is_on() && physical.target_humidity() == 55 && strcmp(physical.mode(), "Silent") == 0);
+          CHECK(physical_updates == 1 && physical.has_state());
+          CHECK(App.get_humidifiers().size() == 1);
+          CHECK(App.get_humidifiers()[0] == id(test_humidifier));
           static int updates = 0;
           id(test_humidifier).add_on_state_callback([]() { updates++; });
           esphome::humidifier::HumidifierCommand cmd;
           cmd.on = true;
           cmd.target_humidity = 55;
           cmd.mode = 0;
-          assert(id(test_humidifier).apply(cmd));
-          assert(id(test_humidifier).is_on());
-          assert(id(test_humidifier).target_humidity() == 55);
-          assert(strcmp(id(test_humidifier).mode(), "Silent") == 0);
+          CHECK(id(test_humidifier).apply(cmd));
+          CHECK(id(test_humidifier).is_on());
+          CHECK(id(test_humidifier).target_humidity() == 55);
+          CHECK(strcmp(id(test_humidifier).mode(), "Silent") == 0);
           cmd.on = false;
           cmd.mode = 2;
-          assert(!id(test_humidifier).apply(cmd));
-          assert(id(test_humidifier).is_on());
-          assert(updates == 1);
-          assert(id(test_humidifier).set_current_humidity(40));
+          CHECK(!id(test_humidifier).apply(cmd));
+          CHECK(id(test_humidifier).is_on());
+          CHECK(updates == 1);
+          CHECK(id(test_humidifier).set_current_humidity(40));
           id(test_humidifier).set_active(true);
-          assert(id(test_humidifier).is_active());
-          assert(id(test_humidifier).current_humidity() == 40);
-          assert(updates == 3);
+          CHECK(id(test_humidifier).is_active());
+          CHECK(id(test_humidifier).current_humidity() == 40);
+          CHECK(updates == 3);
           ESP_LOGI("humidifier.test", "HOST_ASSERTIONS_PASSED");
           exit(0);
 external_components:

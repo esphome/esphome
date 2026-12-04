@@ -1083,9 +1083,8 @@ void APIConnection::on_humidifier_command_request(const HumidifierCommandRequest
     }
     command.mode = mode;
   }
-  if (!h->apply(command)) {
-    ESP_LOGW(TAG, "Rejected invalid humidifier command for key %" PRIu32, msg.key);
-  }
+  // Humidifier::apply() logs the precise rejection reason.
+  h->apply(command);
 }
 #endif
 

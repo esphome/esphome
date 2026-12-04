@@ -80,9 +80,6 @@ class HumidifierModel {
     this->current_humidity_ = value;
     return true;
   }
-  // Source state can become invalid independently of command validation.
-  void clear_target_humidity() { this->target_humidity_ = std::numeric_limits<float>::quiet_NaN(); }
-  void clear_mode() { this->mode_index_ = NO_MODE; }
   void set_active(bool active) { this->active_ = active; }
   bool is_on() const { return this->on_; }
   bool is_active() const { return this->active_; }

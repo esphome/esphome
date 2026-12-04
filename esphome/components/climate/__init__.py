@@ -3,7 +3,6 @@ from typing import Any
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components.const import CONF_TARGET_HUMIDITY
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ACTION_STATE_TOPIC,
@@ -145,6 +144,7 @@ validate_climate_action = cv.enum(CLIMATE_ACTIONS, upper=True)
 
 CONF_MIN_HUMIDITY = "min_humidity"
 CONF_MAX_HUMIDITY = "max_humidity"
+CONF_TARGET_HUMIDITY = "target_humidity"
 
 VISUAL_TEMPERATURE_STEP_SCHEMA = cv.Schema(
     {
