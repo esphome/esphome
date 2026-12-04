@@ -472,22 +472,24 @@ TEST(TAS58xxRawBiquads, FailedBookSelectStopsAndReturnsToControlPort) {
   EXPECT_EQ(biquad_at(amp.bus, 0x24, 0x18), BYTES_A);
 }
 
-TEST(TAS58xxRawBiquads, FailedFinalPowerStateReadKeepsTheHold) {
+TEST(TAS58xxRawBiquads, FailedFinalPowerStateReadKeepsTheHoldAndWritesEverythingAgain) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
   amp.bus.reads_left = 1;  // the read at the start of the run works, the one after the last item fails
   amp.loop_until_idle();
-  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_TRUE(amp.amp.eq_pending());
   EXPECT_TRUE(amp.amp.eq_force_mute());
   EXPECT_TRUE(amp.amp.status_has_warning());
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_TRUE(amp.amp.is_idle());
 
   amp.bus.reads_left = -1;
+  amp.bus.writes.clear();
   amp.amp.update();
   amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
   EXPECT_FALSE(amp.amp.eq_force_mute());
   EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.bus.chip_muted());

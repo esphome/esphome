@@ -200,8 +200,7 @@ void TAS58xx::activate() {
   if (this->is_failed())
     return;
   ESP_LOGD(TAG, "[0x%02X] Activating", this->address_);
-  // A failed mixer write can leave the device in another book
-  if (!this->select_book_page_(TAS58XX_BOOK_CONTROL, TAS58XX_PAGE_0)) {
+  if (!this->return_to_book0_page0_()) {
     ESP_LOGE(TAG, "Failed to select the control port");
     return;
   }
@@ -225,10 +224,6 @@ void TAS58xx::deactivate() {
   if (this->is_failed())
     return;
   ESP_LOGD(TAG, "[0x%02X] Deactivating", this->address_);
-  if (!this->select_book_page_(TAS58XX_BOOK_CONTROL, TAS58XX_PAGE_0)) {
-    ESP_LOGE(TAG, "Failed to select the control port");
-    return;
-  }
   // The DSP, and with it the mixer, stays active in deep sleep
   if (this->write_ctrl_state_(TAS58XX_CTRL_STATE_DEEP_SLEEP, this->is_muted_))
     this->publish_active_(false);
@@ -459,8 +454,9 @@ void TAS58xx::loop() {
     if (this->eq_pending_())
       return;  // Next loop call writes the next item
 
-    // EQ writes complete, check for failures
+    // EQ written: check the DSP is still in Play
     if (!this->read_power_state_(power_state)) {
+      this->mark_eq_pending_();  // Unknown whether the DSP kept the writes
       this->eq_write_failed_();
       return;
     }
@@ -471,11 +467,9 @@ void TAS58xx::loop() {
       this->stop_eq_loop_();
       return;
     }
-    // EQ writes OK
     ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
              this->raw_biquads_right_);
   }
-  // Release force mute
   if (this->eq_force_mute_) {
     if (!this->release_eq_force_mute_()) {
       this->eq_write_failed_(LOG_STR("EQ written, forced mute release failed: output muted, retried each update"));
@@ -486,7 +480,6 @@ void TAS58xx::loop() {
       this->status_clear_warning();
     }
   }
-  // Loop can now be stopped
   this->stop_eq_loop_();
 }
 
