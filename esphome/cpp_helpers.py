@@ -371,13 +371,14 @@ class _GroupedCalls(ABC):
 
         self._emit_job = emit_job
 
+    def __repr__(self) -> str:
+        return f"{type(self).__name__} '{self._name}'"
+
     def param(self, name: str) -> MockObj:
         """The parameter ``name``, for use in the calls."""
         arg = _arg(name)
         if arg not in (param for _, param in self._parameters):
-            raise ValueError(
-                f"{type(self).__name__} '{self._name}' has no parameter '{name}'"
-            )
+            raise ValueError(f"{self!r} has no parameter '{name}'")
         return MockObj(arg)
 
     @property
@@ -395,7 +396,7 @@ class _GroupedCalls(ABC):
         state = self._state()
         if state.emitted:
             raise ValueError(
-                f"{type(self).__name__} '{self._name}': item for {group} added after the "
+                f"{self!r}: item for {group} added after the "
                 f"functions were emitted; add items from to_code"
             )
         if not state.groups:
@@ -438,7 +439,7 @@ class HubFunction(_GroupedCalls):
         """Append ``item`` to the function of the hub ``group``, a plain variable such as
         ``cg.get_variable``'s."""
         if self._returns_bool and isinstance(item, Statement):
-            raise ValueError(f"HubFunction '{self._name}' takes bool expressions")
+            raise ValueError(f"{self!r} takes bool expressions")
         super().add(group, item)
 
     def _body(self, items: list[Expression | Statement]) -> list[Statement]:
