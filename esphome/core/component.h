@@ -13,10 +13,6 @@
 #include "esphome/core/optional.h"
 #include "esphome/core/scheduler_callback.h"
 
-// Forward declarations for friend access from codegen-generated setup()
-void setup();           // NOLINT(readability-redundant-declaration) - may be declared in Arduino.h
-void original_setup();  // NOLINT(readability-redundant-declaration)
-
 namespace esphome {
 
 // Forward declaration for LogString
@@ -359,8 +355,7 @@ class Component {
 
  protected:
   friend class Application;
-  friend void ::setup();
-  friend void ::original_setup();
+  ESPHOME_FRIEND_GENERATED_SETUP;
 
   /** Set where this component was loaded from for some debug messages.
    *
