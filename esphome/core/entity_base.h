@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include "defines.h"
 #include "string_ref.h"
 #include "helpers.h"
