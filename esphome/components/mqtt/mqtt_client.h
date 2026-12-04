@@ -311,6 +311,10 @@ class MQTTClientComponent final : public Component {
 
   /// Publish directly without creating MQTTMessage (avoids heap allocation for topic)
   bool publish(const char *topic, const char *payload, size_t payload_length, uint8_t qos = 0, bool retain = false);
+  /// Like publish(), but returns SENT, BUSY (skipped because sending would block; try again later) or FAILED,
+  /// where publish() returns false for both BUSY and FAILED.
+  MQTTPublishResult publish_result(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
+                                   bool retain);
 
   /** Construct and send a JSON MQTT message.
    *
@@ -366,6 +370,8 @@ class MQTTClientComponent final : public Component {
   void register_mqtt_component(MQTTComponent *component);
 
   bool is_connected();
+  /// Whether a publish can go out now without blocking the main loop.
+  bool can_publish() const { return this->mqtt_backend_.can_publish(); }
   void set_enable_on_boot(bool enable_on_boot) { this->enable_on_boot_ = enable_on_boot; }
   void enable();
   void disable();
@@ -500,6 +506,7 @@ class MQTTClientComponent final : public Component {
   bool enable_on_boot_{true};
 #ifdef USE_MQTT_CRASH_LOG
   bool crash_log_offered_{false};
+  bool crash_log_retry_{false};
 #endif
   std::vector<MQTTComponent *> children_;
   uint32_t reboot_timeout_{300000};
