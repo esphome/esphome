@@ -389,6 +389,7 @@ template<typename T> class StatefulEntityBase : public EntityBase {
     bool has_full_cbs = !this->full_state_callbacks_.empty();
     // Built engaged then reset: copying an optional built empty trips GCC 10 -Wmaybe-uninitialized.
     // With no current state, new_state holds a value (early returns above).
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     optional<T> old_state(std::in_place, current != nullptr ? *current : *new_state);
     if (!has_full_cbs || current == nullptr)
       old_state.reset();
