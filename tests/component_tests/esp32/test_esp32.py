@@ -562,18 +562,6 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         ),
         pytest.param(
             {
-                "variant": "esp32h4",
-                "framework": {
-                    "type": "esp-idf",
-                    "version": "5.5.4",
-                    "advanced": {"execute_from_psram": True},
-                },
-            },
-            r"'execute_from_psram' on ESP32H4 requires ESP-IDF 6.0.0 or newer @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
-            id="execute_from_psram_h4_requires_idf_6_config",
-        ),
-        pytest.param(
-            {
                 "variant": "esp32s3",
                 "framework": {
                     "type": "esp-idf",

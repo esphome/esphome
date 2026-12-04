@@ -1994,16 +1994,6 @@ def final_validate(config) -> None:
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
-        # ESP-IDF 5.5 has no PSRAM support on the ESP32-H4, so XIP would silently stay off
-        elif config[CONF_VARIANT] == VARIANT_ESP32H4 and idf_version() < cv.Version(
-            6, 0, 0
-        ):
-            errs.append(
-                cv.Invalid(
-                    f"'{CONF_EXECUTE_FROM_PSRAM}' on {VARIANT_ESP32H4} requires ESP-IDF 6.0.0 or newer",
-                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
-                )
-            )
         # Without CONFIG_SPIRAM (no psram block, or a disabled one) XIP stays off
         if PSRAM_DOMAIN not in full_config:
             errs.append(
