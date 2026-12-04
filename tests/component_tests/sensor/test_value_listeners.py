@@ -3,6 +3,10 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from esphome.components import sensor
+from esphome.core import CORE
+from esphome.cpp_generator import MockObj
+
 CONFIG = Path(__file__).parent / "config" / "value_listeners.yaml"
 
 
@@ -24,17 +28,26 @@ def test_value_and_raw_automations_are_flash_blocks_in_dev_order(
     blocks = blocks[: blocks.index("esphome::callback_blocks_install(")]
     # No filters, so on_raw_value shares the value callbacks: on_value, on_raw_value, the copy, then MQTT
     record = _record(blocks, "s_auto")
-    assert "{esphome::CallbackBlockHeader::FLASH | 4u}" in record
-    entries = record.split("{&esphome::callback_")[1:]
+    assert "{(esphome::CallbackBlockHeader::FLASH | 4)}" in record
+    entries = record.split("{(&esphome::callback_")[1:]
     assert [entry.split("<")[0] for entry in entries] == [
         "function_thunk",
         "function_thunk",
-        "function_thunk",
+        "method_thunk",
         "method_thunk",
     ]
-    assert "&mqtt::MQTTSensorComponent::on_sensor_state, float>" in entries[3]
-    # The copy publishes the value it is given
-    assert "::s_copy->publish_state(esphome__arg_state);" in text
+    # The copy publishes the value it is given, through the shared method thunk
+    assert "(&sensor::Sensor::publish_state), float>" in entries[2]
+    assert "(&mqtt::MQTTSensorComponent::on_sensor_state), float>" in entries[3]
     assert "on_sensor_state" in _record(blocks, "s_copy")
     assert "add_on_state_callback" not in main_cpp
     assert "add_on_raw_state_callback" not in main_cpp
+
+
+def test_follow_sensor_publishes_each_value() -> None:
+    """A follower of an object outside static storage gets a generated function with the value."""
+    sensor.follow_sensor(MockObj("dst", "->"), MockObj("src", "->"))
+    CORE.flush_tasks()
+    text = " ".join((CORE.cpp_global_section + CORE.cpp_main_section).split())
+    assert "::dst->publish_state(esphome__arg_state);" in text
+    assert "(&static_cast<sensor::Sensor *>(src)->callback_)" in text

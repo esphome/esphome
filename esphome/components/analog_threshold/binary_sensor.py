@@ -38,8 +38,8 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
 
     source = await cg.add_variable(var.set_sensor, config[CONF_SENSOR_ID])
-    sensor.VALUE_LISTENERS.add_method(
-        source, var, AnalogThresholdBinarySensor, "on_sensor_state"
+    sensor.register_value_listener(
+        source, method=(var, AnalogThresholdBinarySensor, "on_sensor_state")
     )
 
     if isinstance(config[CONF_THRESHOLD], dict):

@@ -1,4 +1,3 @@
-from esphome import automation
 import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
@@ -84,15 +83,11 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     source = await cg.get_variable(config[CONF_SENSOR])
-    var = cg.new_Pvariable(
-        config[CONF_ID],
-        cg.TemplateArguments(DERIVATIVE_TIME_UNITS[config[CONF_TIME_UNIT]]),
-    )
+    time_unit = cg.TemplateArguments(DERIVATIVE_TIME_UNITS[config[CONF_TIME_UNIT]])
+    var = cg.new_Pvariable(config[CONF_ID], time_unit)
     sensor.register_value_listener(
         source,
-        automation.parent_ref(var).on_source_state(
-            sensor.VALUE_LISTENERS.param("state")
-        ),
+        method=(var, DerivativeSensor.template(time_unit), "on_source_state"),
     )
     await cg.register_component(var, config)
     await sensor.register_sensor(var, config)

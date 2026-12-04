@@ -1244,11 +1244,19 @@ RAW_LISTENERS = cg.EntityListeners(
 
 
 def register_value_listener(
-    sensor: MockObj, call: Expression, *, stage: int = VALUE_LISTENERS.MAIN
+    sensor: MockObj,
+    call: Expression | None = None,
+    *,
+    method: tuple[MockObj, MockObjClass, str] | None = None,
+    **kwargs: Any,
 ) -> None:
-    """Run ``call`` (built with ``parent_ref`` and ``VALUE_LISTENERS.param("state")``, the filtered value) on
-    each value of ``sensor``, from its listener block in flash. Needs no RAM."""
-    VALUE_LISTENERS.add(sensor, call, stage=stage)
+    """Run ``call`` (built with ``parent_ref`` and ``VALUE_LISTENERS.param("state")``, the filtered value), or
+    ``method=(obj, Class, "name")`` with the value, on each value of ``sensor``, from its listener block in
+    flash. Needs no RAM. ``kwargs`` are ``stage`` and ``setup_priority`` of ``cg.EntityListeners``."""
+    if method is None:
+        VALUE_LISTENERS.add(sensor, call, **kwargs)
+    else:
+        VALUE_LISTENERS.add_method(sensor, *method, **kwargs)
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -1291,11 +1299,9 @@ async def setup_sensor_core_(var, config):
         from esphome.components import mqtt
 
         if not mqtt.never_publishes(config):
-            VALUE_LISTENERS.add_method(
+            register_value_listener(
                 var,
-                mqtt_,
-                mqtt.MQTTSensorComponent,
-                "on_sensor_state",
+                method=(mqtt_, mqtt.MQTTSensorComponent, "on_sensor_state"),
                 stage=VALUE_LISTENERS.SETUP,
                 setup_priority=mqtt.SETUP_PRIORITY,
             )
@@ -1333,10 +1339,7 @@ def sub_sensors(
 
 def follow_sensor(entity: MockObj, source: MockObj) -> None:
     """Make the plain sensor ``entity`` publish every value of the sensor ``source``."""
-    register_value_listener(
-        source,
-        automation.parent_ref(entity).publish_state(VALUE_LISTENERS.param("state")),
-    )
+    register_value_listener(source, method=(entity, Sensor, "publish_state"))
 
 
 SENSOR_IN_RANGE_CONDITION_SCHEMA = cv.All(
