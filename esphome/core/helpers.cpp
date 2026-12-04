@@ -72,11 +72,14 @@ __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *
   block = grown;
 }
 
-__attribute__((cold)) void callback_blocks_install(const void *records, size_t count) {
+__attribute__((cold)) void callback_blocks_install(const void *records, size_t count, void *const *managers) {
   static constexpr size_t ELEM_SIZE = 2 * sizeof(void *);
   const auto *record = static_cast<const CallbackBlockRecord *>(records);
   for (; count != 0; count--) {
-    auto *&block = *static_cast<CallbackBlockHeader **>(record->manager);
+    void *manager = record->manager;
+    if (manager == nullptr)
+      manager = *managers++;
+    auto *&block = *static_cast<CallbackBlockHeader **>(manager);
     const uint32_t size = record->header.size();
     if (block == nullptr) {
       block = const_cast<CallbackBlockHeader *>(&record->header);
