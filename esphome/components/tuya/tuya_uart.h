@@ -63,6 +63,7 @@ enum class TuyaInitState : uint8_t {
 struct TuyaCommand {
   TuyaCommandType cmd;
   std::vector<uint8_t> payload;
+  bool forced{false};  // a datapoint write that no newer write replaces
 };
 
 #ifdef USE_TUYA_MCU_WATCHDOG
