@@ -109,7 +109,8 @@ void EPaperUC8179Gray4::select_stored_waveforms_() {
 bool EPaperUC8179Gray4::initialise(bool partial) {
   // full_update_every can be raised after setup
   this->init_previous_frame_();
-  this->mono_push_ = partial && this->sent_valid_;
+  // full_update_every can also be set back to 1 while the count of updates still calls this one partial
+  this->mono_push_ = partial && this->sent_valid_ && this->is_using_partial_update_();
   // With the panel's own waveforms the init sequence is the black-and-white model's, which is what
   // a black-and-white update needs as well
   if (!this->mono_push_ || !this->driver_waveforms_)

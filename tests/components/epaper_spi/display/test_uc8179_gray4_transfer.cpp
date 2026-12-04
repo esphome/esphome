@@ -347,6 +347,20 @@ TEST(EPaperUC8179Gray4, BlackAndWhiteUpdateTakesItsSettingsFromTheInitSequenceWh
   }
 }
 
+/// full_update_every can be set back to 1 after setup. The count of updates may still call the
+/// next one partial, but with partial updates off it has to be a four-level one.
+TEST(EPaperUC8179Gray4, UpdatesAreFourLevelOncePartialUpdatesAreTurnedOff) {
+  TestableUC8179Gray4 display(8, 1);
+  RecordingDelegate bus(&display.dc);
+  display.install_with_partials(&bus);
+
+  display.run_push();
+  display.set_full_update_every(1);
+  bus.clear();
+  display.run_push(true);
+  EXPECT_EQ(bus.data[LUT_WW].size(), 42u) << "update was not four-level";
+}
+
 /// The partial updates do not depend on where the four-level waveforms come from: with the
 /// panel's own, the update in between is the same.
 TEST(EPaperUC8179Gray4, PartialUpdateIsTheSameWithThePanelsOwnWaveforms) {
