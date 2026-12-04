@@ -502,7 +502,7 @@ class EntityListeners:
     MAIN = 0
     SETUP = 1
     # setup_priority::DATA, the Component default
-    _DATA_PRIORITY = 600.0
+    DATA_PRIORITY = 600.0
 
     def __init__(
         self,
@@ -548,7 +548,7 @@ class EntityListeners:
         call: Expression | Statement,
         *,
         stage: int = MAIN,
-        setup_priority: float = _DATA_PRIORITY,
+        setup_priority: float = DATA_PRIORITY,
     ) -> None:
         """Run ``call`` (built with ``parent_ref`` and ``param()``) for ``entity``, from a shared static function."""
         self._add_function(entity, call, stage, setup_priority, None)
@@ -565,7 +565,7 @@ class EntityListeners:
         method: str,
         *,
         stage: int = MAIN,
-        setup_priority: float = _DATA_PRIORITY,
+        setup_priority: float = DATA_PRIORITY,
     ) -> None:
         """Call ``class_::method`` of ``obj`` with the parameters for ``entity``; one shared function serves
         every static ``obj``. For ``SETUP``, ``obj`` is the component whose setup() used to register it."""
