@@ -2392,7 +2392,7 @@ async def build_callback_automation(
         TriggerForwarder<Ts...>. Pass any struct type whose aggregate init takes
         a single Automation pointer (e.g., TriggerOnTrueForwarder).
     :param listeners: Add the callback to this ``cg.EntityListeners`` instead of registering it;
-        only the on-true and on-false forwarders are allowed, others are given as ``params``, ``forward`` and ``when``.
+        only the on-true and on-false forwarders; give other filters as ``params``, ``forward`` and ``when``.
     """
     custom = params is not None or forward is not None or when is not None
     if not custom and (
@@ -2405,7 +2405,7 @@ async def build_callback_automation(
     elif listeners is not None and forwarder is not None:
         # Its filter lives in C++, so a listener would drop it
         raise ValueError(
-            f"{forwarder} cannot be a listener; describe its filter with params, forward and when instead"
+            f"{forwarder} cannot be a listener; describe its filter with params, forward and when"
         )
     params = args if params is None else params
     if listeners is not None and not _same_types(params, listeners.parameters):
