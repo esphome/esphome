@@ -23,11 +23,14 @@ class TestablePacketTransport : public PacketTransport {
  public:
   using PacketTransport::add_key_;
   using PacketTransport::data_;
+  using PacketTransport::decrypt_buffer_;
+  using PacketTransport::decrypt_words_;
   using PacketTransport::encryption_key_;
   using PacketTransport::flush_;
   using PacketTransport::header_;
   using PacketTransport::increment_code_;
   using PacketTransport::init_data_;
+  using PacketTransport::init_decrypt_buffer_;
   using PacketTransport::is_encrypted_;
   using PacketTransport::is_provider_;
   using PacketTransport::name_;
@@ -56,10 +59,14 @@ class TestablePacketTransport : public PacketTransport {
   // consider using StaticVector or FixedVector from esphome/core/helpers.h instead.
   mutable std::vector<std::vector<uint8_t>> sent_packets;
   size_t max_packet_size{512};
+  size_t max_receive_size{0};  // 0: same as max_packet_size
   bool send_enabled{true};
 
   void send_packet(const std::vector<uint8_t> &buf) const override { this->sent_packets.push_back(buf); }
   size_t get_max_packet_size() override { return this->max_packet_size; }
+  size_t get_max_receive_size() override {
+    return this->max_receive_size != 0 ? this->max_receive_size : this->max_packet_size;
+  }
   bool should_send() override { return this->send_enabled; }
 
   // Stand-in for the storage the generated code declares; count must not exceed STORAGE_COUNT
