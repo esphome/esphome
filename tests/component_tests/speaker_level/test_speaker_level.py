@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from esphome.components.audio import CONF_MAX_SAMPLE_RATE, CONF_MIN_SAMPLE_RATE
 from esphome.config import read_config
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
@@ -38,7 +39,21 @@ def test_codegen_passes_the_output_speaker_and_sets_the_sensors(
     assert "plain_meter->set_peak_sensor(" not in main_cpp
 
 
-def test_stream_settings_are_inherited_through_a_chain(
+def test_window_storage_is_static_and_only_for_speakers_with_sensors(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("speaker_level.yaml"))
+
+    # 2 s of 50 ms windows, plus 2
+    assert "[sizeof(speaker_level::LevelWindow) * (42)];" in main_cpp
+    assert (
+        "meter->set_window_storage(std::span<speaker_level::LevelWindow>(" in main_cpp
+    )
+    assert "plain_meter->set_window_storage(" not in main_cpp
+
+
+def test_stream_settings_and_limits_come_from_the_output_through_a_chain(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
@@ -49,15 +64,63 @@ def test_stream_settings_are_inherited_through_a_chain(
         assert conf[CONF_SAMPLE_RATE] == 16000
         assert conf[CONF_BITS_PER_SAMPLE] == 16
         assert conf[CONF_NUM_CHANNELS] == 1
+        assert conf[CONF_MIN_SAMPLE_RATE] == 16000
+        assert conf[CONF_MAX_SAMPLE_RATE] == 48000
+
+
+def test_a_speaker_validated_before_the_meter_inherits_through_it(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("resampler_first.yaml"))
+
+    conf = _speaker_config("source_resampler")
+    assert conf[CONF_SAMPLE_RATE] == 16000
+    assert conf[CONF_NUM_CHANNELS] == 1
+
+
+def test_a_passthrough_bit_depth_is_not_inherited(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("passthrough_output.yaml"))
+
+    conf = _speaker_config("meter")
+    assert conf.get(CONF_BITS_PER_SAMPLE) is None
+    assert conf[CONF_SAMPLE_RATE] == 16000
+
+
+def test_eight_bit_audio_passes_through(
+    component_config_path: Callable[[str], Path],
+) -> None:
+    CORE.config_path = component_config_path("eight_bit_source.yaml")
+    assert read_config({}) is not None
 
 
 @pytest.mark.parametrize(
     ("file_name", "message"),
     [
-        ("no_sensor_keys.yaml", "peak"),
-        ("short_window.yaml", "value must be at least"),
-        ("unsupported_sample_rate.yaml", "speaker_level"),
-        ("eight_bit_source.yaml", "bits_per_sample"),
+        ("no_sensor_keys.yaml", "Must contain at least one of peak, rms."),
+        ("short_window.yaml", "value must be at least 20ms."),
+        (
+            "unsupported_sample_rate.yaml",
+            (
+                "Invalid configuration for the speaker_level component. "
+                "The sample_rate value must be at least 16000."
+            ),
+        ),
+        (
+            "limits_passed_on.yaml",
+            (
+                "Invalid configuration for the source_speaker component. "
+                "The sample_rate value must be at least 16000."
+            ),
+        ),
+        (
+            "meter_loop.yaml",
+            "The output_speaker of the speaker_level speakers form a loop.",
+        ),
+        ("audio_dac.yaml", "Set audio_dac on the output speaker instead."),
     ],
 )
 def test_invalid_configs_are_rejected(

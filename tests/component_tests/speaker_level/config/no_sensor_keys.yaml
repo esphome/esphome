@@ -1,4 +1,5 @@
-<<: !include base.yaml
+packages:
+  base: !include base.yaml
 
 sensor:
   - platform: speaker_level

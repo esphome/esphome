@@ -16,7 +16,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <span>
 
 namespace esphome::speaker_level {
 
@@ -25,37 +25,41 @@ struct LevelWindow {
   uint64_t sum_squared;
   uint32_t end_frame;
   uint32_t peak_squared;
+  uint32_t samples;
+  uint32_t generation;  // The stream the window belongs to
 };
 
 /// Measures fixed-length windows of 16, 24 or 32-bit PCM and queues the results until they are played.
 /// Only the top 16 bits of each sample are used, which is plenty for a level in dB.
-/// ``add`` is the single producer and ``pop_played`` the single consumer; they may run on different threads.
+/// ``reset`` and ``add`` are the single producer, ``pop_played`` and ``clear`` the single consumer; the two sides
+/// may run on different threads.
 class LevelMeter {
  public:
-  /// Allocates room for ``capacity`` queued windows. Call once, before any other method.
-  void init(size_t capacity);
+  /// Gives the queue its storage. Call once, before any other method.
+  void init(std::span<LevelWindow> windows) { this->windows_ = windows; }
 
-  /// Prepares for a new stream and empties the queue. Call only while neither ``add`` nor ``pop_played`` can run.
-  void reset(uint8_t bytes_per_sample, uint8_t channels, uint32_t window_frames);
+  /// Producer: starts measuring stream ``generation``. The consumer drops windows of any other stream.
+  void reset(uint32_t generation, uint8_t bytes_per_sample, uint8_t channels, uint32_t window_frames);
 
-  /// Measures ``length`` bytes of interleaved audio. A sample split across two calls is joined.
+  /// Producer: measures ``length`` bytes of interleaved audio. A sample split across two calls is joined.
   void add(const uint8_t *data, size_t length);
 
-  /// Merges every queued window that ends at or before ``played_frames`` into ``merged``.
+  /// Consumer: merges every queued window of stream ``generation`` that ends at or before ``played_frames`` into
+  /// ``merged``, and drops queued windows of other streams.
   /// @return The number of windows merged; ``merged`` is only written when this is not 0.
-  uint32_t pop_played(uint32_t played_frames, LevelWindow &merged);
+  uint32_t pop_played(uint32_t generation, uint32_t played_frames, LevelWindow &merged);
 
-  /// Drops every queued window. Consumer side only.
+  /// Consumer: drops every queued window.
   void clear() { this->tail_.store(this->head_.load(std::memory_order_acquire), std::memory_order_release); }
 
-  uint32_t get_samples_per_window() const { return this->samples_per_window_; }
+  /// Producer side: the stream being measured, 0 before the first reset.
+  uint32_t get_generation() const { return this->generation_; }
   uint32_t get_dropped_windows() const { return this->dropped_windows_.load(std::memory_order_relaxed); }
 
  protected:
   void add_sample_(const uint8_t *top_bytes);
 
-  std::unique_ptr<LevelWindow[]> windows_;
-  size_t capacity_{0};
+  std::span<LevelWindow> windows_;
   std::atomic<size_t> head_{0};  // Total windows written; only the producer changes it
   std::atomic<size_t> tail_{0};  // Total windows read; only the consumer changes it
   std::atomic<uint32_t> dropped_windows_{0};
@@ -66,6 +70,7 @@ class LevelMeter {
   uint32_t samples_per_window_{0};
   uint32_t window_frames_{0};
   uint32_t end_frame_{0};
+  uint32_t generation_{0};
 
   uint8_t bytes_per_sample_{2};
   uint8_t partial_[4]{};  // Bytes of a sample split across two add() calls
@@ -90,6 +95,7 @@ class SpeakerLevel final : public Component, public speaker::Speaker {
   void start() override;
   void stop() override;
   void finish() override;
+  void drain() override;
 
   void set_pause_state(bool pause_state) override { this->output_speaker_->set_pause_state(pause_state); }
   bool get_pause_state() const override { return this->output_speaker_->get_pause_state(); }
@@ -105,44 +111,47 @@ class SpeakerLevel final : public Component, public speaker::Speaker {
   void set_measurement_duration(uint32_t measurement_duration_ms) {
     this->measurement_duration_ms_ = measurement_duration_ms;
   }
+  /// Codegen only: storage for the windows waiting to be played, given only when a sensor is configured.
+  void set_window_storage(std::span<LevelWindow> windows) { this->meter_.init(windows); }
 
 #ifdef USE_SENSOR
-  void set_peak_sensor(sensor::Sensor *peak_sensor) { this->peak_sensor_ = peak_sensor; }
-  void set_rms_sensor(sensor::Sensor *rms_sensor) { this->rms_sensor_ = rms_sensor; }
+  SUB_SENSOR(peak)
+  SUB_SENSOR(rms)
 #endif
 
  protected:
-  /// Starts the speaker if it is stopped. Returns true when audio can be forwarded.
-  bool accepting_audio_();
-  /// Measures the bytes the output speaker accepted and returns their count.
-  size_t measure_(const uint8_t *data, size_t written);
+  bool has_unplayed_audio() const override { return !this->output_speaker_->is_played_out(); }
+
+  /// Starts the speaker if it is stopped. Returns the stream to forward audio for, or 0 if it can't take audio yet.
+  uint32_t accepting_generation_();
+  /// Measures the bytes the output speaker accepted for stream ``generation`` and returns their count.
+  size_t measure_(const uint8_t *data, size_t written, uint32_t generation);
 
   void send_command_(uint8_t command);
   void clear_command_(uint8_t commands);
+  void forward_when_running_(uint8_t commands, uint8_t command);
   void start_output_();
   void enter_stopping_();
   void enter_stopped_();
   void publish_played_();
+  void publish_inactive_();
   bool has_sensors_() const;
 
   speaker::Speaker *output_speaker_;
 
   LevelMeter meter_;
 
-#ifdef USE_SENSOR
-  sensor::Sensor *peak_sensor_{nullptr};
-  sensor::Sensor *rms_sensor_{nullptr};
-#endif
-
   audio::AudioStreamInfo started_stream_info_;  // The format the output speaker was started with
 
   std::atomic<uint32_t> played_frames_{0};
+  std::atomic<uint32_t> generation_{0};  // Counts output starts, so audio from an earlier start is not measured
   uint32_t measurement_duration_ms_{1000};
   uint32_t state_start_ms_{0};
 
   std::atomic<uint8_t> commands_{0};
-  std::atomic<bool> accepting_{false};  // True while running; play() forwards and measures only then
-  bool measuring_stream_{false};        // The current stream has a sample size the meter can read
+  std::atomic<uint8_t> accepting_{0};  // Running or idle: play() forwards and measures only then
+  bool measuring_stream_{false};       // The current stream has a sample size the meter can read
+  bool inactive_published_{true};      // The sensors show NAN, as nothing is playing
 };
 
 }  // namespace esphome::speaker_level

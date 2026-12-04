@@ -55,6 +55,7 @@ class FakeSpeaker final : public speaker::Speaker {
   void start() override { ++this->starts; }
   void stop() override { ++this->stops; }
   void finish() override { ++this->finishes; }
+  void drain() override { ++this->drains; }
   bool has_buffered_data() const override { return this->buffered; }
   void set_pause_state(bool pause_state) override { this->paused = pause_state; }
   bool get_pause_state() const override { return this->paused; }
@@ -68,6 +69,7 @@ class FakeSpeaker final : public speaker::Speaker {
   int starts{0};
   int stops{0};
   int finishes{0};
+  int drains{0};
   bool buffered{false};
   bool paused{false};
 };

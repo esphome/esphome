@@ -1,0 +1,16 @@
+packages:
+  base: !include base.yaml
+
+audio_dac:
+  - platform: es8311
+    id: dac
+
+i2c:
+  sda: GPIO18
+  scl: GPIO23
+
+speaker:
+  - platform: speaker_level
+    id: dac_meter
+    output_speaker: i2s_out
+    audio_dac: dac
