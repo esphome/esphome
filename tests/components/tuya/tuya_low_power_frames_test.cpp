@@ -256,6 +256,32 @@ TEST_F(TuyaLowPowerFrames, VersionThreeWriteWithoutReportNeedsNoResync) {
   EXPECT_EQ(this->ready_count_, 1);
 }
 
+TEST_F(TuyaLowPowerFrames, VersionThreeSlowStatusAfterUnreportedWriteKeepsPolling) {
+  this->handshake_(3);
+  this->uart_.sent();
+  this->receive_(200, {0x03, 0x02, {}});
+  this->receive_(300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(800);
+  this->uart_.sent();
+
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  this->step_(1400 + 1500);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+  // The answer to that CMD08 comes more than 3 s after the write: still a reply, not a report of the MCU's own
+  this->receive_(4500, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(5000);
+  this->uart_.sent();
+  // So the module keeps asking for the status every 60 s
+  this->step_(2900 + 60000);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+}
+
 TEST_F(TuyaLowPowerFrames, VersionThreeStatusInSeveralFramesIsCompleteWhenQuiet) {
   this->handshake_(3);
   this->uart_.sent();

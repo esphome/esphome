@@ -179,8 +179,8 @@ void TuyaUART::send_low_power_raw_command_(const TuyaCommand &command) {
   if ((cmd == 0x02 && command.payload.size() == 1 && command.payload[0] == 0x04 && !this->lp_v3_) ||
       (cmd == 0x08 && !this->lp_session_.synchronized()))
     this->lp_session_.begin_full_status(now);
-  if (cmd == 0x06 && this->lp_v3_)
-    this->lp_v3_last_poll_ms_ = now;  // Its CMD07 echo is a reply, not a report of its own.
+  if ((cmd == 0x06 || cmd == 0x08) && this->lp_v3_)
+    this->lp_v3_last_poll_ms_ = now;  // The CMD07 it causes is a reply, not a report of its own.
   if (cmd == 0x09)
     this->lp_session_.begin_write(now);
   ESP_LOGV(LP_TAG, "Sending MCU CMD=0x%02X len=%u", cmd, static_cast<unsigned>(command.payload.size()));
