@@ -2393,7 +2393,11 @@ async def build_callback_automation(
         a single Automation pointer (e.g., TriggerOnTrueForwarder).
     :param dispatch: Add the callback, called with the function's parameters, to this
         ``cg.EntityDispatch`` for ``parent`` instead of registering it with ``callback_method``.
+        Its parameter types must match ``params``; a ``forwarder`` is not used there, so the
+        filter must be given with ``params``, ``forward`` and ``when``.
     """
+    if (callback_method is None) == (dispatch is None):
+        raise ValueError("give one of callback_method and dispatch")
     custom = params is not None or forward is not None or when is not None
     if not custom and (
         forwarder is TriggerOnTrueForwarder or forwarder is TriggerOnFalseForwarder
@@ -2407,6 +2411,11 @@ async def build_callback_automation(
             f"{forwarder} cannot be dispatched; describe its filter with params, forward and when"
         )
     params = args if params is None else params
+    if dispatch is not None and not _same_types(params, dispatch.parameters):
+        raise ValueError(
+            f"{dispatch} passes ({', '.join(str(t) for t, _ in dispatch.parameters)}); "
+            f"the callback takes ({', '.join(str(t) for t, _ in params)})"
+        )
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     # A forwarder alone says nothing about what it filters, so it cannot be replaced
