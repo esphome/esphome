@@ -335,15 +335,24 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
 #endif
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
     // only an answer in time with its status byte: a stalled MCU answers late
-    if (command_type == TuyaCommandType::HEARTBEAT && in_time && len != 0 &&
+    if (command_type == TuyaCommandType::HEARTBEAT && in_time &&
         (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)) {
-      // without a reset before it, the answer ends a run of skipped resets
-      if (this->tx_break_unconfirmed_) {
-        ESP_LOGI(TAG, "MCU answers heartbeats again after the reset");
+      if (len == 0) {
+        // the resets still add up to the reboot: say why, once
+        if (!this->empty_heartbeat_logged_) {
+          ESP_LOGW(TAG, "MCU heartbeat reply without a status byte does not confirm the reset");
+          this->empty_heartbeat_logged_ = true;
+        }
+      } else {
+        // without a reset before it, the answer ends a run of skipped resets
+        if (this->tx_break_unconfirmed_) {
+          ESP_LOGI(TAG, "MCU answers heartbeats again after the reset");
+        }
+        this->tx_break_unconfirmed_ = false;
+        this->tx_break_failures_ = 0;
+        this->empty_heartbeat_logged_ = false;
+        this->status_clear_warning();
       }
-      this->tx_break_unconfirmed_ = false;
-      this->tx_break_failures_ = 0;
-      this->status_clear_warning();
     }
 #endif
     this->resent_ = false;

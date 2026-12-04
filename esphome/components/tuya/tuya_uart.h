@@ -146,8 +146,9 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   uint32_t tx_break_start_{0};
   uint32_t mcu_resets_{0};
   bool tx_break_active_{false};
-  bool tx_break_unconfirmed_{false};  // no heartbeat answered in time since the last reset
-  uint8_t tx_break_failures_{0};      // resets in a row, skipped ones included, without such an answer
+  bool tx_break_unconfirmed_{false};    // no heartbeat answered in time since the last reset
+  bool empty_heartbeat_logged_{false};  // a reply without a status byte left the reset unconfirmed
+  uint8_t tx_break_failures_{0};        // resets in a row, skipped ones included, without such an answer
 #endif
 #ifdef USE_TIME
   void register_local_time_sync_callback_();
