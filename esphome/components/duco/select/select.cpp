@@ -82,8 +82,9 @@ void DucoParameterSelect::receive_response(const DucoMessage &message) {
 void DucoParameterSelect::control(size_t index) {
   this->cancel_timeout(BYPASS_READBACK_TIMEOUT_ID);
   this->write_pending_ = true;
-  this->parent_->send(this, FUNCTION_PARAMETER,
-                      {BYPASS_ADDRESS, this->parameter_, BYPASS_GROUP, progmem_read_byte(&this->codes_[index]), 0, 0, 0});
+  this->parent_->send(
+      this, FUNCTION_PARAMETER,
+      {BYPASS_ADDRESS, this->parameter_, BYPASS_GROUP, progmem_read_byte(&this->codes_[index]), 0, 0, 0});
 }
 
 }  // namespace esphome::duco
