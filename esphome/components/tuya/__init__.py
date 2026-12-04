@@ -265,7 +265,7 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
         cg.add(var.set_weather_update_interval(0 if never else interval))
         sources = weather_values(weather)
         sensors = sum(1 for label, _, _ in sources if weather_takes_sensor(label))
-        days = max([int(k[-1]) + 1 for _, k, _ in sources if k[-2] == "."], default=0)
+        days = max((int(k[-1]) + 1 for _, k, _ in sources if k[-2] == "."), default=0)
         cg.add(var.init_weather_sources(sensors, len(sources) - sensors, days))
         for _, key, source_id in sources:
             cg.add(var.add_weather_source(key, await cg.get_variable(source_id)))
