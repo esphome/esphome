@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "esphome/components/sensor/filter.h"
@@ -51,7 +52,13 @@ TEST(SensorValueListeners, RawBeforeFiltersValueAfter) {
 
   seen.clear();
   sensor.publish_state(1.5f);
+  // Raw runs first, before the filters; each source runs once
   ASSERT_EQ(seen.size(), 3u);
+  EXPECT_EQ(seen[0].source, 1);
+  for (int source : {1, 2, 3}) {
+    EXPECT_EQ(std::count_if(seen.begin(), seen.end(), [source](const Seen &s) { return s.source == source; }), 1)
+        << source;
+  }
   for (const auto &s : seen)
     EXPECT_EQ(s.value, s.source == 1 ? 1.5f : 3.0f) << s.source;
 }
