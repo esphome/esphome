@@ -13,6 +13,7 @@ from esphome.core import (
     coroutine_with_priority,
 )
 from esphome.cpp_generator import MockObj, MockObjClass
+import esphome.final_validate as fv
 from esphome.types import ConfigType, SafeExpType
 
 CODEOWNERS = ["@clydebarrow"]
@@ -79,7 +80,10 @@ def request_open_handles(filesystem_id: ID, files: int = 1, dirs: int = 0) -> No
 
 
 def filesystem_schema(class_: MockObjClass) -> cv.Schema:
-    """The base schema for a filesystem platform; `extend` it with the platform's own options."""
+    """The base schema for a filesystem platform; `extend` it with the platform's own options.
+
+    The platform also sets FINAL_VALIDATE_SCHEMA to final_validate_filesystem.
+    """
     return cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(class_),
@@ -93,6 +97,22 @@ def filesystem_schema(class_: MockObjClass) -> cv.Schema:
             cv.Optional(CONF_FORMAT_IF_MOUNT_FAILED, default=False): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA)
+
+
+def final_validate_filesystem(config: ConfigType) -> ConfigType:
+    """Refuse a second filesystem on the same storage device; a platform sets it as its FINAL_VALIDATE_SCHEMA."""
+    device = str(config[CONF_STORAGE_ID])
+    users = [
+        str(entry[CONF_ID])
+        for entry in fv.full_config.get().get(DOMAIN, [])
+        if str(entry.get(CONF_STORAGE_ID)) == device
+    ]
+    if len(users) > 1:
+        raise cv.Invalid(
+            f"Storage device '{device}' has more than one filesystem: {', '.join(users)}",
+            path=[CONF_STORAGE_ID],
+        )
+    return config
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
@@ -116,11 +136,11 @@ async def new_filesystem(config: ConfigType, *args: SafeExpType) -> MockObj:
 
     The platform registers it with cg.register_component(), which names the component after the module that calls it.
     """
+    data = _get_data()
     device = await cg.get_variable(config[CONF_STORAGE_ID])
     var = cg.new_Pvariable(config[CONF_ID], device, *args)
     if config[CONF_FORMAT_IF_MOUNT_FAILED]:
         cg.add(var.set_format_if_mount_failed(True))
-    data = _get_data()
     data.pools[str(config[CONF_ID])] = _Pools(
         var, config[CONF_MAX_OPEN_FILES], config[CONF_MAX_OPEN_DIRS]
     )
