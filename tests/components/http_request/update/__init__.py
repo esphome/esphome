@@ -8,6 +8,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config):
         cg.add_define("USE_OTA_STATE_LISTENER")
         # Emitted by ota's final step, which the host build does not run
-        cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 1)
+        # The ota and http_request unit tests each register one global listener
+        cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 2)
 
     manifest.to_code = to_code_testing

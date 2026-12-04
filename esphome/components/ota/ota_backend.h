@@ -162,6 +162,7 @@ class OTAComponent : public Component {
 #ifdef USE_OTA_STATE_LISTENER
  public:
 #ifdef USE_OTA_COMPONENT_STATE_LISTENER
+  // Remove before 2027.7.0
   ESPDEPRECATED("Use get_global_ota_callback()->add_global_state_listener() (ota.request_ota_global_state_listener()) "
                 "instead. Removed in 2027.7.0",
                 "2027.1.0")
