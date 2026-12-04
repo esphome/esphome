@@ -976,3 +976,18 @@ def test_entity_listeners_emit_again_in_the_next_run() -> None:
     ch.CORE.flush_tasks()
     assert "key_b" in _blocks()
     assert "key_a" not in _blocks()
+
+
+def test_entity_listeners_setup_stage_by_falling_priority() -> None:
+    """Setup-time listeners run in the order their setup() calls did: higher setup priority first."""
+    entity = cg.MockObj("key_a", "->")
+    listeners = _key_listeners()
+    listeners.add_callback(
+        entity, cg.RawExpression("late"), stage=listeners.SETUP, setup_priority=100.0
+    )
+    listeners.add_callback(entity, cg.RawExpression("data_1"), stage=listeners.SETUP)
+    listeners.add_callback(entity, cg.RawExpression("data_2"), stage=listeners.SETUP)
+    ch.CORE.flush_tasks()
+    text = _blocks()
+    order = [text.index(f"&{name})") for name in ("data_1", "data_2", "late")]
+    assert order == sorted(order)

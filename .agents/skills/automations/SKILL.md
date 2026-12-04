@@ -98,8 +98,9 @@ _CALLBACK_AUTOMATIONS = (
 ```
 Install expects empty managers, so every listener that generated code registers on such an entity goes through
 `EntityListeners` too: `add(entity, call)` with a call built from `parent_ref` and `param()`, or
-`add_method(entity, obj, Class, "method")` for a method that takes the parameters. Pass `stage=SETUP` for a
-listener that used to be added in a `setup()`; it runs from boot, so it returns early until `is_ready()`.
+`add_method(entity, obj, Class, "method")` for a method that takes the parameters. Pass `stage=SETUP` (and the
+component's `setup_priority` when it is not `DATA`) for a listener that used to be added in a `setup()`; it runs
+from boot, so it returns early until `is_ready()`.
 The entity component wraps this in a `register_*_listener()` function for other components (see
 `button.register_press_listener()`). Existing entity types keep `add_on_*_callback()` for backwards
 compatibility; a **new** entity type has no callers yet, so it gets only the member and the wrapper.
