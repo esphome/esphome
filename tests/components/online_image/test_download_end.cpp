@@ -38,7 +38,16 @@ class FakeContainer : public http_request::HttpContainer {
     this->bytes_read_ += len;
     return static_cast<int>(len);
   }
-  void end() override {}
+  void end() override { this->ended = true; }
+
+  http_request::HttpRequestProgress poll() override {
+    if (this->pending_polls_ > 0) {
+      this->pending_polls_--;
+      return http_request::HttpRequestProgress::HTTP_REQUEST_PROGRESS_PENDING;
+    }
+    return this->poll_fails_ ? http_request::HttpRequestProgress::HTTP_REQUEST_PROGRESS_FAILED
+                             : http_request::HttpRequestProgress::HTTP_REQUEST_PROGRESS_DONE;
+  }
 
   // Like ESP-IDF: a chunked response is complete once its last chunk has been read
   bool is_read_complete() const override {
@@ -48,6 +57,10 @@ class FakeContainer : public http_request::HttpContainer {
   }
 
   void set_content_length(size_t length) { this->content_length = length; }
+  /// Keep the response headers back for the next n polls, like a server still preparing the image
+  void set_pending_polls(int n) { this->pending_polls_ = n; }
+  /// Make the request fail once it is no longer pending, like a connection that gets no response
+  void fail_poll() { this->poll_fails_ = true; }
   /// Make every read from now on fail, like a dropped connection
   void fail_reads() { this->read_error_ = true; }
   /// Let len more bytes of the body arrive
@@ -58,17 +71,23 @@ class FakeContainer : public http_request::HttpContainer {
 
   /// The most bytes any one read() asked for
   size_t largest_read{0};
+  /// end() was called, so a real client would have closed the connection
+  bool ended{false};
 
  protected:
   std::vector<uint8_t> body_;
   size_t available_;
   bool read_error_{false};
+  int pending_polls_{0};
+  bool poll_fails_{false};
 };
 
 class FakeHttpRequest : public http_request::HttpRequestComponent {
  public:
   std::shared_ptr<http_request::HttpContainer> next;
   std::vector<http_request::Header> sent_headers;
+  /// Every URL asked for, in order
+  std::vector<std::string> requested_urls;
 
   bool sent_header(const std::string &name) const {
     return std::any_of(this->sent_headers.begin(), this->sent_headers.end(),
@@ -81,6 +100,7 @@ class FakeHttpRequest : public http_request::HttpRequestComponent {
                                                        const std::vector<std::string> &collect_headers,
                                                        uint32_t timeout) override {
     this->sent_headers = request_headers;
+    this->requested_urls.emplace_back(url);
     return std::move(this->next);
   }
 };
@@ -535,11 +555,14 @@ static const uint8_t JPEG_48X40[] = {
 
 static void set_loop_time(uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_STR("test"), now); }
 
+static const std::string FIRST_URL = "http://example.com/image";
+static const std::string OTHER_URL = "http://example.com/other";
+
 class OnlineImageDownloadEnd : public ::testing::Test {
  protected:
   std::unique_ptr<OnlineImage> make_image_(runtime_image::ImageFormat format, uint32_t buffer_size = 256) {
-    auto img = std::make_unique<OnlineImage>("http://example.com/image", 0, 0, format, image::IMAGE_TYPE_RGB,
-                                             image::TRANSPARENCY_OPAQUE, nullptr, buffer_size);
+    auto img = std::make_unique<OnlineImage>(FIRST_URL, 0, 0, format, image::IMAGE_TYPE_RGB, image::TRANSPARENCY_OPAQUE,
+                                             nullptr, buffer_size);
     img->set_parent(&this->http_);
     return img;
   }
@@ -1036,6 +1059,263 @@ TEST(DownloadBufferGrow, KeepsTheUnreadData) {
   // Growing to a smaller size changes nothing
   EXPECT_TRUE(buffer.grow(8));
   EXPECT_EQ(buffer.size(), 64u);
+}
+
+// update() does not wait for the response headers: while they are on their way it returns and loop() polls the
+// request, so the main loop keeps running. Once they are in, the download goes on as usual.
+TEST_F(OnlineImageDownloadEnd, PendingRequestIsPolledFromLoop) {
+  auto bmp = make_bmp();
+  auto container = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  container->set_pending_polls(3);
+  auto image = this->make_image_(runtime_image::BMP);
+  image->disable_loop();  // as after an earlier download
+  this->start_(*image, container);
+  EXPECT_EQ(container->get_bytes_read(), 0u);
+  EXPECT_TRUE(image->is_in_loop_state());  // on a device, only loop() can complete the request
+
+  image->loop();
+  image->loop();
+  EXPECT_EQ(container->get_bytes_read(), 0u);
+  EXPECT_EQ(this->finished_ + this->errors_, 0);
+
+  for (int i = 0; i < 8 && this->finished_ + this->errors_ == 0; i++)
+    image->loop();
+  EXPECT_EQ(container->get_bytes_read(), bmp.size());
+  EXPECT_EQ(this->finished_, 1);
+  EXPECT_EQ(this->errors_, 0);
+}
+
+// A request that fails before its response arrives (on ESP-IDF, a failed connection or TLS handshake) reports an error
+TEST_F(OnlineImageDownloadEnd, FailedRequestReportsError) {
+  auto container = std::make_shared<FakeContainer>(make_bmp(), 0, false);
+  container->set_pending_polls(1);
+  container->fail_poll();
+  auto image = this->make_image_(runtime_image::BMP);
+  this->start_(*image, container);
+  EXPECT_EQ(this->errors_, 0);
+
+  image->loop();
+  EXPECT_EQ(this->errors_, 1);
+  EXPECT_EQ(this->finished_, 0);
+}
+
+// update() with the same URL while a request is pending changes nothing. A new URL waits for the pending request
+// to complete and is fetched next, so the image shown ends up the one asked for last.
+TEST_F(OnlineImageDownloadEnd, NewUrlDuringRequestIsFetchedNext) {
+  auto bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  first->set_pending_polls(3);
+  auto image = this->make_image_(runtime_image::BMP);
+  image->disable_loop();  // as after an earlier download
+  this->start_(*image, first);
+
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  this->http_.next = second;
+  image->update();
+  EXPECT_EQ(this->http_.next, second);  // the same URL: no new request
+
+  image->set_url(OTHER_URL);
+  image->update();
+  EXPECT_EQ(this->http_.next, second);  // not yet: the first request is still on its way
+
+  for (int i = 0; i < 8 && this->finished_ == 0; i++)
+    image->loop();
+  EXPECT_EQ(this->finished_, 1);
+  EXPECT_EQ(first->get_bytes_read(), bmp.size());
+  EXPECT_TRUE(first->ended);
+  EXPECT_TRUE(image->is_in_loop_state());  // loop() goes on to fetch the new URL
+
+  for (int i = 0; i < 8 && this->finished_ < 2; i++)
+    image->loop();
+  EXPECT_EQ(this->http_.next, nullptr);
+  EXPECT_EQ(this->finished_, 2);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(second->get_bytes_read(), bmp.size());
+  EXPECT_TRUE(second->ended);
+  EXPECT_TRUE(image->is_idle());
+  EXPECT_EQ(this->http_.requested_urls, (std::vector<std::string>{FIRST_URL, OTHER_URL}));
+}
+
+// A new URL while an image is downloading and decoding lets that image complete, then fetches the new one
+TEST_F(OnlineImageDownloadEnd, NewUrlDuringDecodeIsFetchedNext) {
+  auto bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, BMP_HEADER_SIZE, false);
+  auto image = this->make_image_(runtime_image::BMP);
+  this->start_(*image, first);
+  image->loop();
+  ASSERT_TRUE(image->is_decoding());
+
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  this->http_.next = second;
+  image->set_url(OTHER_URL);
+  image->update();
+  EXPECT_EQ(this->http_.next, second);
+  EXPECT_TRUE(image->is_decoding());
+
+  first->deliver(bmp.size());
+  for (int i = 0; i < 8 && this->finished_ < 2; i++)
+    image->loop();
+  EXPECT_EQ(this->finished_, 2);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(first->get_bytes_read(), bmp.size());
+  EXPECT_EQ(second->get_bytes_read(), bmp.size());
+  EXPECT_TRUE(first->ended);
+  EXPECT_TRUE(second->ended);
+  EXPECT_EQ(this->http_.requested_urls, (std::vector<std::string>{FIRST_URL, OTHER_URL}));
+}
+
+// An image that completes after the URL changed is not cached: otherwise the new URL's request would carry its
+// validators, and a 304 would leave the old image shown
+TEST_F(OnlineImageDownloadEnd, NewUrlIsNotSentTheOldImageValidators) {
+  auto bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, BMP_HEADER_SIZE, false);
+  first->add_response_header("etag", "\"abc\"");
+  first->add_response_header("last-modified", "Mon, 12 Oct 2026 10:00:00 GMT");
+  auto image = this->make_image_(runtime_image::BMP);
+  this->start_(*image, first);
+  image->loop();
+  ASSERT_TRUE(image->is_decoding());
+
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  this->http_.next = second;
+  image->set_url(OTHER_URL);
+  image->update();
+
+  first->deliver(bmp.size());
+  for (int i = 0; i < 8 && this->http_.next != nullptr; i++)
+    image->loop();
+  ASSERT_EQ(this->http_.next, nullptr);  // the new URL was requested
+  EXPECT_EQ(this->finished_, 1);
+  EXPECT_FALSE(this->http_.sent_header("if-none-match"));
+  EXPECT_FALSE(this->http_.sent_header("if-modified-since"));
+  EXPECT_EQ(this->http_.requested_urls, (std::vector<std::string>{FIRST_URL, OTHER_URL}));
+}
+
+// When the download on its way fails, the new URL is still fetched
+TEST_F(OnlineImageDownloadEnd, NewUrlIsFetchedAfterAFailedDownload) {
+  auto bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, BMP_HEADER_SIZE, false);
+  auto image = this->make_image_(runtime_image::BMP);
+  this->start_(*image, first);
+  image->loop();
+
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  this->http_.next = second;
+  image->set_url(OTHER_URL);
+  image->update();
+
+  first->fail_reads();
+  for (int i = 0; i < 8 && this->finished_ == 0; i++)
+    image->loop();
+  EXPECT_EQ(this->errors_, 1);
+  EXPECT_EQ(this->finished_, 1);
+  EXPECT_EQ(second->get_bytes_read(), bmp.size());
+  EXPECT_EQ(this->http_.requested_urls, (std::vector<std::string>{FIRST_URL, OTHER_URL}));
+}
+
+// A URL set from the image's own callbacks waits for the download that called them, which carries on
+// unchanged: no request is started or dropped underneath it.
+TEST_F(OnlineImageDownloadEnd, NewUrlFromStartedCallbackIsFetchedNext) {
+  auto bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  auto image = this->make_image_(runtime_image::BMP);
+  OnlineImage *img = image.get();
+  int started = 0;
+  image->add_on_download_started_callback([this, img, &second, &started]() {
+    if (started++ == 0) {
+      this->http_.next = second;
+      img->set_url(OTHER_URL);
+      img->update();
+    }
+  });
+  this->start_(*image, first);
+  EXPECT_EQ(this->http_.next, second);
+
+  for (int i = 0; i < 8 && this->finished_ < 2; i++)
+    image->loop();
+  EXPECT_EQ(started, 2);
+  EXPECT_EQ(this->finished_, 2);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(first->get_bytes_read(), bmp.size());
+  EXPECT_EQ(second->get_bytes_read(), bmp.size());
+  EXPECT_EQ(this->http_.requested_urls, (std::vector<std::string>{FIRST_URL, OTHER_URL}));
+}
+
+// The last progress report comes from loop(), with the decode still to run after it
+TEST_F(OnlineImageDownloadEnd, NewUrlFromProgressCallbackIsFetchedNext) {
+  auto bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  auto image = this->make_image_(runtime_image::BMP);
+  OnlineImage *img = image.get();
+  bool switched = false;
+  image->add_on_progress_callback([this, img, &second, &switched](float, size_t bytes) {
+    if (bytes > 0 && !switched) {
+      switched = true;
+      this->http_.next = second;
+      img->set_url(OTHER_URL);
+      img->update();
+    }
+  });
+  this->start_(*image, first);
+  for (int i = 0; i < 8 && this->finished_ < 2; i++)
+    image->loop();
+  EXPECT_TRUE(switched);
+  EXPECT_EQ(this->finished_, 2);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(first->get_bytes_read(), bmp.size());
+  EXPECT_EQ(second->get_bytes_read(), bmp.size());
+  EXPECT_EQ(this->http_.requested_urls, (std::vector<std::string>{FIRST_URL, OTHER_URL}));
+}
+
+// Several URLs set while a request is on its way end with one more request, for the URL set last
+TEST_F(OnlineImageDownloadEnd, LastOfSeveralUrlsIsFetched) {
+  auto bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  first->set_pending_polls(3);
+  auto image = this->make_image_(runtime_image::BMP);
+  this->start_(*image, first);
+
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  this->http_.next = second;
+  image->set_url(OTHER_URL);
+  image->update();
+  image->set_url("http://example.com/last");
+  image->update();
+
+  for (int i = 0; i < 16 && this->finished_ < 2; i++)
+    image->loop();
+  EXPECT_EQ(this->finished_, 2);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(this->http_.requested_urls, (std::vector<std::string>{FIRST_URL, "http://example.com/last"}));
+}
+
+// release() ends the request on its way and forgets the URL waiting for it: nothing is fetched or reported after
+TEST_F(OnlineImageDownloadEnd, ReleaseCancelsPendingAndQueuedRequests) {
+  auto bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  first->set_pending_polls(3);
+  auto image = this->make_image_(runtime_image::BMP);
+  this->start_(*image, first);
+
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  this->http_.next = second;
+  image->set_url(OTHER_URL);
+  image->update();
+
+  image->release();
+  EXPECT_TRUE(first->ended);
+  EXPECT_FALSE(image->is_in_loop_state());
+
+  for (int i = 0; i < 8; i++)
+    image->loop();
+  EXPECT_EQ(this->http_.next, second);  // the queued URL was not requested
+  EXPECT_EQ(this->http_.requested_urls, (std::vector<std::string>{FIRST_URL}));
+  EXPECT_EQ(first->get_bytes_read(), 0u);
+  EXPECT_EQ(this->finished_, 0);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_TRUE(image->is_idle());
 }
 
 }  // namespace esphome::online_image::testing
