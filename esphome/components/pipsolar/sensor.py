@@ -9,7 +9,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA
+from . import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA, validate_protocol
 
 DEPENDENCIES = ["uart"]
 
@@ -65,6 +65,31 @@ CONF_PV_CHARGING_POWER = "pv_charging_power"
 # QET / QLT sensors
 CONF_TOTAL_PV_GENERATED_ENERGY = "total_pv_generated_energy"
 CONF_TOTAL_OUTPUT_LOAD_ENERGY = "total_output_load_energy"
+
+# PI17 GS / PS sensors
+CONF_PV_VOLTAGE1 = "pv_voltage1"
+CONF_PV_VOLTAGE2 = "pv_voltage2"
+CONF_PV_CURRENT1 = "pv_current1"
+CONF_PV_CURRENT2 = "pv_current2"
+CONF_COMPONENT_MAX_TEMP = "component_max_temp"
+CONF_PV_POWER1 = "pv_power1"
+CONF_PV_POWER2 = "pv_power2"
+CONF_AC_INPUT_TOTAL_ACTIVE_POWER = "ac_input_total_active_power"
+
+PI17_TYPES = {
+    CONF_PV_VOLTAGE1: sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=1),
+    CONF_PV_VOLTAGE2: sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=1),
+    CONF_PV_CURRENT1: sensor.sensor_schema(kind=sensor.CURRENT, accuracy_decimals=2),
+    CONF_PV_CURRENT2: sensor.sensor_schema(kind=sensor.CURRENT, accuracy_decimals=2),
+    CONF_COMPONENT_MAX_TEMP: sensor.sensor_schema(
+        kind=sensor.TEMPERATURE, accuracy_decimals=0
+    ),
+    CONF_PV_POWER1: sensor.sensor_schema(kind=sensor.POWER, accuracy_decimals=0),
+    CONF_PV_POWER2: sensor.sensor_schema(kind=sensor.POWER, accuracy_decimals=0),
+    CONF_AC_INPUT_TOTAL_ACTIVE_POWER: sensor.sensor_schema(
+        kind=sensor.POWER, accuracy_decimals=0
+    ),
+}
 
 TYPES = {
     CONF_GRID_RATING_VOLTAGE: sensor.sensor_schema(
@@ -199,10 +224,21 @@ TYPES = {
     CONF_TOTAL_OUTPUT_LOAD_ENERGY: sensor.sensor_schema(
         kind=sensor.ENERGY_WH, accuracy_decimals=0
     ),
+    **PI17_TYPES,
 }
 
 CONFIG_SCHEMA = PIPSOLAR_COMPONENT_SCHEMA.extend(
     {cv.Optional(type): schema for type, schema in TYPES.items()}
+)
+
+FINAL_VALIDATE_SCHEMA = validate_protocol(
+    TYPES,
+    pi17=PI17_TYPES,
+    shared=(
+        CONF_GRID_FREQUENCY,
+        CONF_INVERTER_HEAT_SINK_TEMPERATURE,
+        CONF_TOTAL_PV_GENERATED_ENERGY,
+    ),
 )
 
 
