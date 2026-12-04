@@ -39,6 +39,7 @@ from esphome.cpp_generator import (
     define_function,
     get_variable,
     new_Pvariable,
+    shared_progmem_array,
     statement,
     static_function,
     static_pointer_address,
@@ -546,13 +547,14 @@ async def _flag_dispatched_entities() -> None:
             addresses.append(RawExpression(address))
     if not addresses:
         return
-    table = "esphome__dispatched_entities"
-    add_global(
-        RawStatement(
-            f"static {EntityBase} *const {table}[] PROGMEM = {ArrayInitializer(*addresses)};"
-        )
+    table = shared_progmem_array(
+        "dispatched_entities",
+        EntityBase.operator("ptr"),
+        ArrayInitializer(*addresses),
+        share=False,
+        constexpr=False,
     )
-    add(MockObj(f"{EntityBase}::set_dispatch_calls_")(MockObj(table), len(addresses)))
+    add(MockObj(f"{EntityBase}::flag_dispatch_calls")(table, len(addresses)))
 
 
 @dataclass(frozen=True, kw_only=True)

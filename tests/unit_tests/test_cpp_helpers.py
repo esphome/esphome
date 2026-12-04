@@ -956,7 +956,7 @@ def test_entity_dispatch_alias_shares_the_entity_block() -> None:
     dispatch.add(key, cg.MockObj("on_a")())
     dispatch.add(alias, cg.MockObj("on_b")())
     ch.CORE.flush_tasks()
-    assert sum("set_dispatch_calls_" in st for st in _main()) == 1
+    assert _main()[-1] == "EntityBase::flag_dispatch_calls(dispatched_entities, 1);"
     text = "\n".join(_after_includes())
     assert text.count("if (esphome__entity ==") == 1
     assert "on_a();\n    on_b();" in text
@@ -985,12 +985,9 @@ def test_static_entities_are_flagged_from_one_table() -> None:
     ch.CORE.flush_tasks()
     table = [
         str(st)
-        for st in ch.CORE.global_statements
-        if "esphome__dispatched_entities" in str(st)
+        for st in ch.CORE.global_statements_after_includes
+        if "dispatched_entities" in str(st)
     ]
     assert len(table) == 1
-    assert "static EntityBase *const esphome__dispatched_entities[] PROGMEM" in table[0]
-    assert (
-        _main()[-1]
-        == "EntityBase::set_dispatch_calls_(esphome__dispatched_entities, 2);"
-    )
+    assert "static EntityBase * const dispatched_entities[] PROGMEM" in table[0]
+    assert _main()[-1] == "EntityBase::flag_dispatch_calls(dispatched_entities, 2);"

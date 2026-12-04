@@ -9,7 +9,7 @@ class DispatchFlagEntity : public EntityBase {
   void configure(uint32_t fields) { this->configure_entity_("entity", 0x1234, fields); }
   bool has_dispatch_calls() const { return this->has_dispatch_calls_(); }
   void set_dispatch_calls() { this->set_dispatch_calls_(); }
-  static void set_dispatch_calls(EntityBase *const *entities, size_t count) { set_dispatch_calls_(entities, count); }
+  static void flag(EntityBase *const *entities, size_t count) { flag_dispatch_calls(entities, count); }
 };
 
 static constexpr uint32_t OTHER_FLAGS = (1U << ENTITY_FIELD_INTERNAL_SHIFT) |
@@ -31,7 +31,7 @@ TEST(EntityDispatchFlag, OnlyTheSetterSetsIt) {
 TEST(EntityDispatchFlag, TableSetsEachEntity) {
   DispatchFlagEntity a, b, c;
   EntityBase *const table[] = {&a, &b};
-  DispatchFlagEntity::set_dispatch_calls(table, 2);
+  DispatchFlagEntity::flag(table, 2);
   EXPECT_TRUE(a.has_dispatch_calls());
   EXPECT_TRUE(b.has_dispatch_calls());
   EXPECT_FALSE(c.has_dispatch_calls());
