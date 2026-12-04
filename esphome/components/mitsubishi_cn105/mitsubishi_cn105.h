@@ -20,6 +20,13 @@ static constexpr uint8_t PREAMBLE = 0xFC;
 static constexpr uint8_t HEADER_BYTE_1 = 0x01;
 static constexpr uint8_t HEADER_BYTE_2 = 0x30;
 
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+static constexpr uint8_t MIN_INSTALLER_FUNCTION = 101;
+static constexpr uint8_t MAX_INSTALLER_FUNCTION = 163;
+static constexpr uint8_t MIN_INSTALLER_SETTING = 1;
+static constexpr uint8_t MAX_INSTALLER_SETTING = 3;
+#endif
+
 // The type byte sits between PREAMBLE and the fixed header bytes, so FrameHeader cannot check them
 inline bool frame_header_valid(const uint8_t *frame) { return frame[2] == HEADER_BYTE_1 && frame[3] == HEADER_BYTE_2; }
 // One checksum byte follows the payload
@@ -124,7 +131,8 @@ class MitsubishiCN105 {
   bool request_installer_setting(int code, int value) {
     // M & P Series function table (pp. 2-5) documents settings 1-3 for writes; current values may include 0.
     // https://www.mitsubishitechinfo.ca/sites/default/files/Function%20Settings%20List.pdf#page=2
-    if (code < 101 || code > 163 || value < 1 || value > 3 || !this->request_installer_operation_())
+    if (code < MIN_INSTALLER_FUNCTION || code > MAX_INSTALLER_FUNCTION || value < MIN_INSTALLER_SETTING ||
+        value > MAX_INSTALLER_SETTING || !this->request_installer_operation_())
       return false;
     this->installer_function_ = static_cast<uint8_t>(code);
     this->installer_new_value_ = static_cast<uint8_t>(value);

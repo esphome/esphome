@@ -20,6 +20,8 @@ DEPENDENCIES = [DOMAIN]
 CONF_INSTALLER_SETTINGS = "installer_settings"
 MIN_FUNCTION = 101
 MAX_FUNCTION = 163
+MIN_SETTING = 1
+MAX_SETTING = 3
 
 InstallerNumber = mitsubishi_ns.class_("InstallerNumber", number.Number)
 INSTALLER_PUBLISHER = cg.HubFunction(
@@ -77,7 +79,12 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MITSUBISHI_CN105_ID])
     for entry in config[CONF_INSTALLER_SETTINGS]:
         var = await number.new_number(
-            entry, hub, entry[CONF_CODE], min_value=1, max_value=3, step=1
+            entry,
+            hub,
+            entry[CONF_CODE],
+            min_value=MIN_SETTING,
+            max_value=MAX_SETTING,
+            step=1,
         )
         INSTALLER_PUBLISHER.add(hub, var.publish_installer_setting())
         DUMP_PUBLISHER.add(hub, var.dump_config(DUMP_PUBLISHER.param("tag")))
