@@ -996,26 +996,39 @@ def test_entity_listeners_emit_again_in_the_next_run() -> None:
     assert "key_a" not in _blocks()
 
 
-def test_entity_listeners_setup_stage_in_setup_order() -> None:
+@pytest.mark.asyncio
+async def test_entity_listeners_setup_stage_in_setup_order() -> None:
     """Setup-time listeners run as their setup() calls did: by falling priority, the YAML override
-    included, then in component registration order."""
+    included, then in component registration order; one never registered goes last in its priority."""
     ch.CORE.config = {}
     entity = cg.MockObj("key_a", "->")
-    late, data_b, data_a, overridden = _observers(
-        "late", "data_b", "data_a", "overridden"
+    late, data_b, data_a, overridden, unregistered = _observers(
+        "late", "data_b", "data_a", "overridden", "unregistered"
     )
-    registered = ch._get_registered_components()
-    for name in ("data_a", "data_b", "late", "overridden"):
-        registered.order[name] = len(registered.order)
-    registered.priorities["overridden"] = 50.0
+    for obj, config in (
+        (data_a, {}),
+        (data_b, {}),
+        (late, {}),
+        (overridden, {const.CONF_SETUP_PRIORITY: 50.0}),
+    ):
+        ch.CORE.component_ids.add(str(obj.base))
+        await ch.register_component(obj, config)
+    assert ch._get_registered_components().setup == {
+        "data_a": None,
+        "data_b": None,
+        "late": None,
+        "overridden": 50.0,
+    }
     listeners = _key_listeners()
     listeners.add_method(
         entity, late, _OBSERVER, "on", stage=listeners.SETUP, setup_priority=100.0
     )
-    for obj in (overridden, data_b, data_a):
+    for obj in (overridden, unregistered, data_b, data_a):
         listeners.add_method(entity, obj, _OBSERVER, "on", stage=listeners.SETUP)
     ch.CORE.flush_tasks()
-    order = _positions(_blocks(), "data_a", "data_b", "late", "overridden")
+    order = _positions(
+        _blocks(), "data_a", "data_b", "unregistered", "late", "overridden"
+    )
     assert order == sorted(order)
 
 
@@ -1026,9 +1039,13 @@ def test_entity_listeners_method_converts_to_the_declaring_class() -> None:
     key = _static_key("key_a")
     (obs,) = _observers("obs")
     base = cg.esphome_ns.class_("Base")
+    (own,) = _observers("own")
     _key_listeners().add_method(key, obs, base, "on")
+    _key_listeners().add_method(key, own, _OBSERVER, "on")
     ch.CORE.flush_tasks()
     assert "static_cast<Base *>(reinterpret_cast<Observer *>(" in _blocks()
+    # The object's own class needs no conversion
+    assert "static_cast<Observer *>" not in _blocks()
 
 
 def test_entity_listeners_runtime_entity_is_qualified() -> None:

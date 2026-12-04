@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from typing import Any
 
 from esphome import automation, preferences
 from esphome.automation import maybe_simple_id
@@ -256,15 +255,20 @@ def register_state_listener(
     call: Expression | None = None,
     *,
     method: tuple[MockObj, MockObjClass, str] | None = None,
-    **kwargs: Any,
+    stage: int = STATE_LISTENERS.MAIN,
+    setup_priority: float = STATE_LISTENERS.DATA_PRIORITY,
 ) -> None:
     """Run ``call`` (built with ``parent_ref`` and ``STATE_LISTENERS.param("state")``, the published state), or
     ``method=(obj, Class, "name")`` with the state, on each state change of ``switch``, from its listener
-    block in flash. Needs no RAM. ``kwargs`` are ``stage`` and ``setup_priority`` of ``cg.EntityListeners``."""
+    block in flash. Needs no RAM. ``stage`` and ``setup_priority`` are those of ``cg.EntityListeners``."""
+    if (call is None) == (method is None):
+        raise ValueError("register_state_listener() takes one of call and method")
     if method is None:
-        STATE_LISTENERS.add(switch, call, **kwargs)
+        STATE_LISTENERS.add(switch, call, stage=stage, setup_priority=setup_priority)
     else:
-        STATE_LISTENERS.add_method(switch, *method, **kwargs)
+        STATE_LISTENERS.add_method(
+            switch, *method, stage=stage, setup_priority=setup_priority
+        )
 
 
 _CALLBACK_AUTOMATIONS = (

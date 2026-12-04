@@ -2,6 +2,12 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+import pytest
+
+from esphome.components import switch
+from esphome.cpp_generator import MockObj
 
 CONFIG_DIR = Path(__file__).parent / "config"
 
@@ -38,16 +44,16 @@ def test_state_listeners_in_dev_order(
             "&esphome__lambdaaction_id__fn)",
             "&esphome__automation_id_2__fn)",
             "&esphome__automation_id_3__fn)",
-            "copy::CopySwitch::on_source_state), bool>), static_cast<copy::CopySwitch *>"
-            "(reinterpret_cast<copy::CopySwitch *>(copy__sw_copy__pstorage))",
+            "copy::CopySwitch::on_source_state), bool>), "
+            "reinterpret_cast<copy::CopySwitch *>(copy__sw_copy__pstorage)",
             "&mqtt::MQTTSwitchComponent::on_switch_state), bool>",
             "(copy__sw_late_copy__pstorage)",
         )
     ]
     assert order == sorted(order)
     # The copy and sw_plain only run their own MQTT companions
-    for switch in ("sw_copy", "sw_plain"):
-        assert "FLASH | 1)" in _record(blocks, switch)
+    for name in ("sw_copy", "sw_plain"):
+        assert "FLASH | 1)" in _record(blocks, name)
     # internal: true can be undone before MQTT's setup(), so the companion still listens
     assert "on_switch_state" in _record(blocks, "sw_internal")
     assert "add_on_state_callback" not in main_cpp
@@ -90,3 +96,12 @@ def test_plain_switches_have_no_blocks(
     main_cpp = generate_main(CONFIG_DIR / "restore_state_absent_esp32.yaml")
 
     assert "callback_blocks_install" not in main_cpp
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{}, {"call": MockObj("x")(), "method": (MockObj("o"), MockObj("C"), "m")}],
+)
+def test_register_state_listener_needs_call_or_method(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="takes one of call and method"):
+        switch.register_state_listener(MockObj("sw"), **kwargs)
