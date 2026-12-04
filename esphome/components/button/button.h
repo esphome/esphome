@@ -43,7 +43,6 @@ class Button : public EntityBase {
    */
   virtual void press_action() = 0;
 
-  // Generated setup() points it at the on_press listeners in flash
   ESPHOME_FRIEND_GENERATED_SETUP;
 
   LazyCallbackManager<void()> press_callback_{};
