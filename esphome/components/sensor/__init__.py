@@ -158,7 +158,6 @@ from esphome.core import (
 )
 from esphome.core.config import UNIT_OF_MEASUREMENT_MAX_LENGTH
 from esphome.core.entity_helpers import (
-    FollowEntity,
     SubEntities,
     entity_duplicate_validator,
     lazy_load_setup,
@@ -1249,15 +1248,20 @@ def register_value_listener(
     call: Expression | None = None,
     *,
     method: tuple[MockObj, MockObjClass, str] | None = None,
-    **kwargs: Any,
+    stage: int = VALUE_LISTENERS.MAIN,
+    setup_priority: float = VALUE_LISTENERS.DATA_PRIORITY,
 ) -> None:
     """Run ``call`` (built with ``parent_ref`` and ``VALUE_LISTENERS.param("state")``, the filtered value), or
     ``method=(obj, Class, "name")`` with the value, on each value of ``sensor``, from its listener block in
-    flash. Needs no RAM. ``kwargs`` are ``stage`` and ``setup_priority`` of ``cg.EntityListeners``."""
+    flash. Needs no RAM. ``stage`` and ``setup_priority`` are those of ``cg.EntityListeners``."""
+    if (call is None) == (method is None):
+        raise ValueError("register_value_listener() takes one of call and method")
     if method is None:
-        VALUE_LISTENERS.add(sensor, call, **kwargs)
+        VALUE_LISTENERS.add(sensor, call, stage=stage, setup_priority=setup_priority)
     else:
-        VALUE_LISTENERS.add_method(sensor, *method, **kwargs)
+        VALUE_LISTENERS.add_method(
+            sensor, *method, stage=stage, setup_priority=setup_priority
+        )
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -1338,17 +1342,9 @@ def sub_sensors(
     return SubEntities(new_sensor, config, parent)
 
 
-_FOLLOW_STATE = FollowEntity("add_on_state_callback", ((cg.float_, "x"),), "x")
-
-
 def follow_sensor(entity: MockObj, source: MockObj) -> None:
-    """Make the plain sensor ``entity`` publish every value of ``source``: a sensor from its listener block, any
-    other source with a float ``add_on_state_callback()`` (a number) through that."""
-    source_id = CORE.variable_ids.get(str(source.base))
-    if source_id is not None and source_id.type.inherits_from(Sensor):
-        register_value_listener(source, method=(entity, Sensor, "publish_state"))
-    else:
-        _FOLLOW_STATE(entity, source)
+    """Make the plain sensor ``entity`` publish every value of the sensor ``source``."""
+    register_value_listener(source, method=(entity, Sensor, "publish_state"))
 
 
 SENSOR_IN_RANGE_CONDITION_SCHEMA = cv.All(

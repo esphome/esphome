@@ -2,10 +2,14 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 import esphome.codegen as cg
-from esphome.components import number, sensor
+from esphome.components import sensor
 from esphome.core import CORE, ID
+from esphome.cpp_generator import MockObj
 
 CONFIG = Path(__file__).parent / "config" / "value_listeners.yaml"
 
@@ -58,16 +62,26 @@ def test_follow_sensor_uses_the_block_for_a_sensor_source() -> None:
     assert "add_on_state_callback" not in text
 
 
-def test_follow_sensor_keeps_the_callback_for_other_sources() -> None:
-    """Any other float source, such as a number, still registers through add_on_state_callback()."""
-    CORE.config = {}
-    src = cg.new_Pvariable(ID("src", is_declaration=True, type=number.Number))
-    dst = cg.new_Pvariable(ID("dst", is_declaration=True, type=sensor.Sensor))
-    sensor.follow_sensor(dst, src)
-    CORE.flush_tasks()
-    text = " ".join(CORE.cpp_main_section.split())
+def test_number_sensor_follows_through_the_number_callback(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """A number source is not a sensor, so its follower still registers through add_on_state_callback()."""
+    text = " ".join(
+        generate_main(
+            Path(__file__).parent / "config" / "value_listeners_number.yaml"
+        ).split()
+    )
     assert (
-        "add_on_state_callback([](float x) -> void { ::dst->publish_state(x); });"
+        "n_source->add_on_state_callback([](float x) -> void { ::s_from_number->publish_state(x); });"
         in text
     )
     assert "callback_blocks_install" not in text
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{}, {"call": MockObj("x")(), "method": (MockObj("o"), MockObj("C"), "m")}],
+)
+def test_register_value_listener_needs_call_or_method(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="takes one of call and method"):
+        sensor.register_value_listener(MockObj("s"), **kwargs)

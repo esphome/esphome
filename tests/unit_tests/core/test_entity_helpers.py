@@ -14,16 +14,7 @@ import pytest
 
 from esphome import cpp_generator, final_validate as fv
 import esphome.codegen as cg
-from esphome.components import (
-    button,
-    number,
-    output,
-    select,
-    sensor,
-    switch,
-    text,
-    text_sensor,
-)
+from esphome.components import button, number, output, select, switch, text, text_sensor
 from esphome.config import Config
 import esphome.config_validation as cv
 from esphome.config_validation import Invalid
@@ -2079,15 +2070,6 @@ async def test_sub_entities_create_from_whole_config(
 @pytest.mark.parametrize(
     ("follow", "expected"),
     [
-        (
-            sensor.follow_sensor,
-            [
-                (
-                    "src->add_on_state_callback([](float x) -> void {\n"
-                    "    ::dst->publish_state(x);\n})"
-                )
-            ],
-        ),
         (
             text_sensor.follow_text_sensor,
             [
