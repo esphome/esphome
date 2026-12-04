@@ -48,12 +48,17 @@ TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
   EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 2u);
 }
 
-// Generated code never adds before install; live only because script/cpp_unit_test.py builds with -DESPHOME_DEBUG
-TEST(CallbackBlocksDeathTest, AddBeforeInstallAsserts) {
+// An external component's generated code can add before install; both keep running
+TEST_F(CallbackBlocksTest, InstallKeepsCallbacksAddedBefore) {
   TestManager manager;
-  manager.add([](int x) { calls.push_back(x); });
+  manager.add([](int x) { calls.push_back(1000 + x); });
   Block block = make_block(&manager);
-  EXPECT_DEATH(callback_blocks_install(&block, 1), "");
+  callback_blocks_install(&block, 1);
+  EXPECT_FALSE(manager.block()->is_flash());
+  EXPECT_EQ(manager.size(), 3u);
+  manager.call(4);
+  EXPECT_EQ(calls, (std::vector<int>{1004, 104, 204}));
+  EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 2u);
 }
 
 TEST_F(CallbackBlocksTest, InstallsConsecutiveRecords) {

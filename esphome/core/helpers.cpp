@@ -54,21 +54,21 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entry,
-                                                           size_t elem_size) {
+__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entries,
+                                                           size_t count, size_t elem_size) {
   const uint32_t size = block ? block->size() : 0;
-  ESPHOME_DEBUG_ASSERT(size + 1 < CallbackBlockHeader::FLASH);
+  ESPHOME_DEBUG_ASSERT(size + count < CallbackBlockHeader::FLASH);
   auto *grown =
-      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + 1) * elem_size));
-  auto *entries = reinterpret_cast<uint8_t *>(grown + 1);
+      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + count) * elem_size));
+  auto *dest = reinterpret_cast<uint8_t *>(grown + 1);
   if (block) {
     // The old block can be a constant block in flash
-    progmem_memcpy(entries, block + 1, size * elem_size);
+    progmem_memcpy(dest, block + 1, size * elem_size);
     if (!block->is_flash())
       ::operator delete(block);
   }
-  __builtin_memcpy(entries + size * elem_size, entry, elem_size);
-  grown->word = size + 1;
+  progmem_memcpy(dest + size * elem_size, entries, count * elem_size);
+  grown->word = size + count;
   block = grown;
 }
 
@@ -77,11 +77,15 @@ __attribute__((cold)) void callback_blocks_install(const void *records, size_t c
   const auto *record = static_cast<const CallbackBlockRecord *>(records);
   for (; count != 0; count--) {
     auto *&block = *static_cast<CallbackBlockHeader **>(record->manager);
-    // Generated code adds no callbacks to these managers before this; runtime adds come later, in setup()
-    ESPHOME_DEBUG_ASSERT(block == nullptr);
-    block = const_cast<CallbackBlockHeader *>(&record->header);
-    record = reinterpret_cast<const CallbackBlockRecord *>(reinterpret_cast<const uint8_t *>(record + 1) +
-                                                           record->header.size() * ELEM_SIZE);
+    const uint32_t size = record->header.size();
+    if (block == nullptr) {
+      block = const_cast<CallbackBlockHeader *>(&record->header);
+    } else {
+      // Generated code already added callbacks (an external component's to_code or a setter it calls)
+      callback_block_append(block, &record->header + 1, size, ELEM_SIZE);
+    }
+    record =
+        reinterpret_cast<const CallbackBlockRecord *>(reinterpret_cast<const uint8_t *>(record + 1) + size * ELEM_SIZE);
   }
 }
 
