@@ -49,12 +49,12 @@ from esphome.core.config import (
     UNIT_OF_MEASUREMENT_MAX_LENGTH,
 )
 from esphome.cpp_generator import (
+    ExpressionStatement,
     LambdaExpression,
     MockObj,
     MockObjClass,
     RawExpression,
     RawStatement,
-    Statement,
     add,
     get_variable,
 )
@@ -393,17 +393,17 @@ class _EntityFields(Expression):
         return str(self.fields | (has_entity_dispatch(self.var) << _DISPATCH_SHIFT))
 
 
-class _CommentedStatement(Statement):
-    """``expression;  // comment``, with the expression rendered late like ``_EntityFields``."""
+class _CommentedStatement(ExpressionStatement):
+    """``expression;  // comment``, rendered late like ``_EntityFields``."""
 
-    __slots__ = ("expression", "comment")
+    __slots__ = ("comment",)
 
     def __init__(self, expression: Expression, comment: str) -> None:
-        self.expression = expression
+        super().__init__(expression)
         self.comment = comment
 
     def __str__(self) -> str:
-        return f"{self.expression};  // {self.comment}"
+        return f"{super().__str__()}  // {self.comment}"
 
 
 def queue_entity_register(method_name: str, config: ConfigType) -> None:

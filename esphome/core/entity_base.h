@@ -229,8 +229,8 @@ class EntityBase {
   /// Combined entity setup from codegen: set name, entity key, entity string indices, and flags.
   /// Bit layout of entity_fields is defined by the ENTITY_FIELD_*_SHIFT constants above.
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
-  // Whether code generation gave this entity a block in its type's generated dispatch function
-  // (cg.EntityDispatch), so entities without one skip the call
+  // Whether code generation gave this entity a block in a generated dispatch function
+  // (cg.EntityDispatch), so entities without one skip the call; one bit for all of a type's functions
   bool has_dispatch_calls_() const { return this->flags_.dispatch; }
 
 #ifdef USE_DEVICES

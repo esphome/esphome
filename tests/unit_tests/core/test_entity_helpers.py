@@ -1047,15 +1047,25 @@ async def test_finalize_no_flags(setup_test_environment: list[str]) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("dispatched", "packed"), [(False, 0), (True, 1 << 28)])
+@pytest.mark.parametrize(
+    ("dispatched", "category", "packed"),
+    [
+        (False, None, 0),
+        (True, None, 1 << 28),
+        # The category is bits 26-27, just below
+        (True, "diagnostic", 2 << 26 | 1 << 28),
+    ],
+)
 @pytest.mark.usefixtures("setup_test_environment")
 async def test_finalize_dispatch_bit_follows_later_dispatch_calls(
-    dispatched: bool, packed: int
+    dispatched: bool, category: str | None, packed: int
 ) -> None:
     """The dispatch bit is read when the code is rendered, so a call added to an EntityDispatch
     after the entity was configured still sets it."""
     var = MockObj("sensor1")
     config = {CONF_NAME: "Test", CONF_DISABLED_BY_DEFAULT: False}
+    if category is not None:
+        config[CONF_ENTITY_CATEGORY] = category
     await _setup_entity_impl(var, config, "sensor")
     finalize_entity_strings(var, config)
     if dispatched:
