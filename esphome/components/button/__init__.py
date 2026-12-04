@@ -29,7 +29,7 @@ from esphome.core.entity_helpers import (
     setup_device_class,
     setup_entity,
 )
-from esphome.cpp_generator import Expression, MockObj, MockObjClass
+from esphome.cpp_generator import MockObj, MockObjClass
 from esphome.types import ConfigType, SafeExpType
 
 CODEOWNERS = ["@esphome/core"]
@@ -128,16 +128,8 @@ def query_button_schema(class_: MockObjClass) -> cv.Schema:
 PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 
 
-def register_press_listener(
-    button: MockObj,
-    call: Expression | None = None,
-    *,
-    method: tuple[MockObj, MockObjClass, str] | None = None,
-) -> None:
-    """Run ``call`` (built with ``parent_ref``), or ``method=(obj, Class, "name")``, on each press of
-    ``button``, from its listener block in flash: after ``press_action()``, before ``add_on_press_callback()``
-    listeners. Needs no RAM."""
-    PRESS_LISTENERS.register(button, call, method=method)
+# Run a call (built with parent_ref) or method=(obj, Class, "name") on each press, from flash
+register_press_listener = PRESS_LISTENERS.register
 
 
 _CALLBACK_AUTOMATIONS = (

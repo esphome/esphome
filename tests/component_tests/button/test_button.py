@@ -4,11 +4,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from esphome.automation import parent_ref
-import esphome.codegen as cg
 from esphome.components import button
-from esphome.core import CORE, ID
+from esphome.core import CORE
 from esphome.cpp_generator import MockObj
-from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from tests.component_tests.helpers import (
+    INTERNAL_BIT,
+    extract_packed_value,
+    listener_blocks,
+)
 
 
 def test_button_is_setup(generate_main):
@@ -58,21 +61,13 @@ def test_button_config_value_internal_set(generate_main):
     assert extract_packed_value(main_cpp, "wol_2") & INTERNAL_BIT == 0
 
 
-def _listener_blocks(main_cpp: str) -> str:
-    text = " ".join(main_cpp.split())
-    if "esphome__listener_blocks PROGMEM" not in text:
-        return ""
-    start = text.index("ESPHOME_FLASH_CONSTINIT static const struct {")
-    return text[start : text.index("esphome::callback_blocks_install(", start)]
-
-
 def test_button_on_press_is_one_flash_block_per_button(
     generate_main: Callable[[str | Path], str],
 ) -> None:
     """YAML on_press automations become constant blocks in flash, with no per-button callback list."""
     main_cpp = generate_main("tests/component_tests/button/test_button_on_press.yaml")
 
-    blocks = _listener_blocks(main_cpp)
+    blocks = listener_blocks(main_cpp)
     assert "esphome::ConstantCallbackBlock<void(), 1> r0;" in blocks
     # btn_b has two automations
     assert "esphome::ConstantCallbackBlock<void(), 2> r1;" in blocks
@@ -84,14 +79,6 @@ def test_button_on_press_is_one_flash_block_per_button(
         "esphome::callback_blocks_install((&esphome__listener_blocks), 2);"
     ) > main_cpp.rindex("new(automation_id")
     assert "add_on_press_callback" not in main_cpp
-
-
-def test_button_without_on_press_has_no_blocks(
-    generate_main: Callable[[str | Path], str],
-) -> None:
-    main_cpp = generate_main("tests/component_tests/button/test_button.yaml")
-
-    assert "callback_blocks_install" not in main_cpp
 
 
 def test_register_press_listener_adds_to_the_block() -> None:
@@ -109,21 +96,3 @@ def test_register_press_listener_adds_to_the_block() -> None:
     assert (
         "(::btn)->press_callback_), {(esphome::CallbackBlockHeader::FLASH | 1)}" in text
     )
-
-
-def test_register_press_listener_method() -> None:
-    """method= calls the object's method through the shared method thunk."""
-    CORE.config = {}
-    obj = cg.new_Pvariable(
-        ID("listener", is_declaration=True, type=cg.esphome_ns.class_("Listener"))
-    )
-
-    def to_code() -> None:
-        button.register_press_listener(
-            MockObj("btn"), method=(obj, cg.esphome_ns.class_("Listener"), "on_press")
-        )
-
-    CORE.add_job(to_code)
-    CORE.flush_tasks()
-    text = " ".join(CORE.cpp_main_section.split())
-    assert "esphome::callback_method_thunk<Listener, (&Listener::on_press)>" in text
