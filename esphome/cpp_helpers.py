@@ -449,9 +449,9 @@ _ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
 @dataclass
 class _EntityListenersData:
-    """Every listener entry of one run as ``(listeners, entity, stage, entry)``, and whether they were emitted."""
+    """Every listener entry of one run as ``(listeners, entity, order, entry)``, and whether they were emitted."""
 
-    entries: list[tuple["EntityListeners", MockObj, int, str]] = field(
+    entries: list[tuple["EntityListeners", MockObj, tuple[int, float], str]] = field(
         default_factory=list
     )
     emitted: bool = False
@@ -472,13 +472,16 @@ class EntityListeners:
     constant block in flash per entity and installed after every automation is built.
 
     Each block runs its ``AUTOMATION`` entries, then ``MAIN`` (listeners other components register in
-    ``to_code``), then ``SETUP`` (listeners that used to register in a ``setup()``), each in the order added.
+    ``to_code``), then ``SETUP`` (listeners that used to register in a ``setup()``, by falling
+    ``setup_priority`` as those calls ran), each in the order added.
     ``member_without`` names ``(define, member)``: without ``define`` the listeners go to ``member`` instead.
     """
 
     AUTOMATION = 0
     MAIN = 1
     SETUP = 2
+    # setup_priority::DATA, the Component default
+    _DATA_PRIORITY = 600.0
 
     def __init__(
         self,
@@ -515,7 +518,12 @@ class EntityListeners:
         return MockObj(arg)
 
     def add(
-        self, entity: MockObj, call: Expression | Statement, *, stage: int = MAIN
+        self,
+        entity: MockObj,
+        call: Expression | Statement,
+        *,
+        stage: int = MAIN,
+        setup_priority: float = _DATA_PRIORITY,
     ) -> None:
         """Run ``call`` (built with ``parent_ref`` and ``param()``) for ``entity``, from a shared static function."""
         from esphome.automation import _apply_params
@@ -526,14 +534,24 @@ class EntityListeners:
             _apply_params(self._parameters),
             [statement(call)],
         )
-        self.add_callback(entity, function, stage=stage)
+        self.add_callback(entity, function, stage=stage, setup_priority=setup_priority)
 
     def add_callback(
-        self, entity: MockObj, function: Expression, *, stage: int = MAIN
+        self,
+        entity: MockObj,
+        function: Expression,
+        *,
+        stage: int = MAIN,
+        setup_priority: float = _DATA_PRIORITY,
     ) -> None:
         """Call the static ``function``, which takes the parameters by ``const &``, for ``entity``."""
         thunk = f"&esphome::callback_function_thunk<{self._types}>"
-        self._add(entity, stage, f"{{{thunk}, reinterpret_cast<void *>(&{function})}}")
+        self._add(
+            entity,
+            f"{{{thunk}, reinterpret_cast<void *>(&{function})}}",
+            stage,
+            setup_priority,
+        )
 
     def add_method(
         self,
@@ -543,19 +561,27 @@ class EntityListeners:
         method: str,
         *,
         stage: int = MAIN,
+        setup_priority: float = _DATA_PRIORITY,
     ) -> None:
         """Call ``class_::method`` of ``obj`` with the parameters for ``entity``; one shared function serves
         every static ``obj``."""
         if (address := static_pointer_address(obj)) is None:
             from esphome.automation import parent_ref
 
-            self.add(entity, getattr(parent_ref(obj), method)(*self.args), stage=stage)
+            self.add(
+                entity,
+                getattr(parent_ref(obj), method)(*self.args),
+                stage=stage,
+                setup_priority=setup_priority,
+            )
             return
         types = f", {self._types}" if self._types else ""
         thunk = f"&esphome::callback_method_thunk<&{class_}::{method}{types}>"
-        self._add(entity, stage, f"{{{thunk}, {address}}}")
+        self._add(entity, f"{{{thunk}, {address}}}", stage, setup_priority)
 
-    def _add(self, entity: MockObj, stage: int, entry: str) -> None:
+    def _add(
+        self, entity: MockObj, entry: str, stage: int, setup_priority: float
+    ) -> None:
         data = _entity_listeners_data()
         if data.emitted:
             raise ValueError(
@@ -563,7 +589,8 @@ class EntityListeners:
             )
         if not data.entries:
             CORE.add_job(_emit_entity_listeners)
-        data.entries.append((self, entity, stage, entry))
+        order = (stage, -setup_priority if stage == self.SETUP else 0.0)
+        data.entries.append((self, entity, order, entry))
 
     def _resolved_member(self) -> str:
         if self._member_without is None:
@@ -578,7 +605,7 @@ async def _emit_entity_listeners() -> None:
     data = _entity_listeners_data()
     data.emitted = True
     blocks: dict[tuple[str, str], tuple[EntityListeners, MockObj, str, list]] = {}
-    # Stable sort: by stage, then in the order added
+    # Stable sort: by stage and setup priority, then in the order added
     for listeners, entity, _, entry in sorted(data.entries, key=lambda e: e[2]):
         member = listeners._resolved_member()
         key = (_group_key(entity), member)
