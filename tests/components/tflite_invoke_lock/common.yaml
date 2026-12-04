@@ -1,0 +1,12 @@
+esphome:
+  on_boot:
+    then:
+      # Uses the guard, so the target build compiles and links the mutex and the thread-local flag.
+      - lambda: |-
+          using esphome::tflite_invoke_lock::InvokeLock;
+          InvokeLock outer;
+          InvokeLock nested;
+          ESP_LOGD("invoke_lock_test", "outer %d, nested %d, held %d", outer.acquired(), nested.acquired(),
+                   InvokeLock::held_by_current_task());
+
+tflite_invoke_lock:
