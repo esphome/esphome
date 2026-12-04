@@ -25,18 +25,21 @@ from esphome.cpp_generator import (
     AssignmentExpression,
     BinOpExpression,
     HexIntLiteral,
+    IfStatement,
     MockObj,
+    MockObjClass,
     RawStatement,
     Statement,
     add,
     add_define,
     add_global,
+    extern_function,
     get_variable,
     new_Pvariable,
     statement,
     static_function,
 )
-from esphome.cpp_types import App
+from esphome.cpp_types import App, void
 from esphome.helpers import cpp_string_escape
 from esphome.types import ConfigFragmentType, ConfigType, Expression, TemplateArgsType
 from esphome.util import Registry, RegistryEntry
@@ -438,6 +441,93 @@ class HubFunction:
         for key, state in states.items():
             if (var := await sub_entities(key, None)) is not None:
                 self.add(hub, parent_ref(var).publish_state(state))
+
+
+_ENTITY_DISPATCH_DOMAIN = "entity_dispatch"
+
+
+@dataclass
+class _EntityDispatchState:
+    """One run's calls per entity (keyed by ``str(entity)``) for one EntityDispatch."""
+
+    entities: dict[str, tuple[MockObj, list[Expression | Statement]]] = field(
+        default_factory=dict
+    )
+    emitted: bool = False
+
+
+@dataclass
+class _EntityDispatchData:
+    states: dict["EntityDispatch", _EntityDispatchState] = field(default_factory=dict)
+
+
+_entity_dispatch_data = core_data_accessor(_ENTITY_DISPATCH_DOMAIN, _EntityDispatchData)
+
+
+class EntityDispatch:
+    """One generated function, ``void <name>(<entity_type> *esphome__entity, params...)``, that runs the
+    calls added for the entity it is passed, so entities need no callback list for them.
+
+    ``name`` is the qualified name the component declares in its header under ``#ifdef <define>``;
+    ``define`` is added only when some entity got a call.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        entity_type: MockObjClass,
+        parameters: TemplateArgsType,
+        *,
+        define: str,
+    ) -> None:
+        self._name = name
+        self._entity = MockObj("esphome__entity")
+        self._parameters = [
+            (entity_type.operator("ptr"), str(self._entity)),
+            *((type_, _arg(arg)) for type_, arg in parameters),
+        ]
+        self._define = define
+
+        @coroutine_with_priority(CoroPriority.FINAL)
+        async def emit_job() -> None:
+            self._emit()
+
+        self._emit_job = emit_job
+
+    @property
+    def args(self) -> list[MockObj]:
+        """The parameters after the entity, in order, to pass on to a callback."""
+        return [MockObj(arg) for _, arg in self._parameters[1:]]
+
+    def add(self, entity: MockObj, call: Expression | Statement) -> None:
+        """Run ``call`` when the function is passed ``entity``, a plain variable such as ``cg.get_variable``'s."""
+        state = self._state()
+        if state.emitted:
+            raise ValueError(
+                f"EntityDispatch '{self._name}': call for {entity} added after the "
+                f"function was emitted; add calls from to_code"
+            )
+        if not state.entities:
+            CORE.add_job(self._emit_job)
+        state.entities.setdefault(str(entity), (entity, []))[1].append(call)
+
+    def _state(self) -> _EntityDispatchState:
+        return _entity_dispatch_data().states.setdefault(self, _EntityDispatchState())
+
+    def _emit(self) -> None:
+        from esphome.automation import parent_ref
+
+        state = self._state()
+        state.emitted = True
+        add_define(self._define)
+        body = [
+            IfStatement(
+                BinOpExpression(self._entity, "==", parent_ref(entity)),
+                [*map(statement, calls), RawStatement("return;")],
+            )
+            for entity, calls in state.entities.values()
+        ]
+        extern_function(self._name, void, self._parameters, body)
 
 
 @dataclass(frozen=True, kw_only=True)

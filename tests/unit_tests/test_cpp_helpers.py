@@ -728,6 +728,97 @@ def test_hub_functions_with_one_name_on_one_hub_raise() -> None:
         ch.CORE.flush_tasks()
 
 
+_KEY = cg.esphome_ns.namespace("keys").class_("Key")
+
+
+def _key_dispatch(params: list | None = None) -> ch.EntityDispatch:
+    return ch.EntityDispatch(
+        "esphome::keys::key_dispatch",
+        _KEY,
+        params or [],
+        define="USE_KEY_DISPATCH",
+    )
+
+
+def test_entity_dispatch_one_block_per_entity_in_add_order() -> None:
+    """Each entity gets one if block holding its calls in the order added, then returns."""
+    dispatch = _key_dispatch()
+    key_a, key_b = cg.MockObj("key_a", "->"), cg.MockObj("key_b", "->")
+    dispatch.add(key_a, cg.MockObj("on_a_1")())
+    dispatch.add(key_b, cg.MockObj("on_b")())
+    dispatch.add(key_a, cg.statement(cg.MockObj("on_a_2")()))
+    ch.CORE.flush_tasks()
+    assert _after_includes() == [
+        (
+            "void esphome::keys::key_dispatch(keys::Key * esphome__entity) {\n"
+            "  if (esphome__entity == ::key_a) {\n"
+            "    on_a_1();\n"
+            "    on_a_2();\n"
+            "    return;\n"
+            "  }\n"
+            "  if (esphome__entity == ::key_b) {\n"
+            "    on_b();\n"
+            "    return;\n"
+            "  }\n"
+            "}"
+        )
+    ]
+    assert _main() == []
+    assert [d.name for d in ch.CORE.defines].count("USE_KEY_DISPATCH") == 1
+
+
+def test_entity_dispatch_passes_its_parameters_on() -> None:
+    """Parameters after the entity are prefixed, and args names them for the calls."""
+    dispatch = _key_dispatch([(ct.uint8, "count"), (ct.bool_, "held")])
+    assert [str(arg) for arg in dispatch.args] == [
+        "esphome__arg_count",
+        "esphome__arg_held",
+    ]
+    dispatch.add(cg.MockObj("key_a", "->"), cg.MockObj("on_a")(*dispatch.args))
+    ch.CORE.flush_tasks()
+    assert _after_includes() == [
+        (
+            "void esphome::keys::key_dispatch(keys::Key * esphome__entity, "
+            "uint8_t esphome__arg_count, bool esphome__arg_held) {\n"
+            "  if (esphome__entity == ::key_a) {\n"
+            "    on_a(esphome__arg_count, esphome__arg_held);\n"
+            "    return;\n"
+            "  }\n"
+            "}"
+        )
+    ]
+
+
+def test_entity_dispatch_without_calls_emits_nothing() -> None:
+    """The component declares the function only under the define, so no define means no function."""
+    _key_dispatch()
+    ch.CORE.flush_tasks()
+    assert _after_includes() == []
+    assert get_define_value("USE_KEY_DISPATCH") is None
+
+
+def test_entity_dispatch_add_after_emit_raises() -> None:
+    dispatch = _key_dispatch()
+    key = cg.MockObj("key_a", "->")
+    dispatch.add(key, cg.MockObj("on_a")())
+    ch.CORE.flush_tasks()
+    with pytest.raises(ValueError, match="after the function was emitted"):
+        dispatch.add(key, cg.MockObj("on_a")())
+
+
+def test_entity_dispatch_emits_again_in_the_next_run() -> None:
+    """A module-level instance starts empty in every run."""
+    dispatch = _key_dispatch()
+    dispatch.add(cg.MockObj("key_a", "->"), cg.MockObj("on_a")())
+    ch.CORE.flush_tasks()
+    ch.CORE.reset()
+    dispatch.add(cg.MockObj("key_b", "->"), cg.MockObj("on_b")())
+    ch.CORE.flush_tasks()
+    assert len(_after_includes()) == 1
+    assert "::key_b" in _after_includes()[0]
+    assert "::key_a" not in _after_includes()[0]
+
+
 @pytest.mark.parametrize(
     ("mask", "on"),
     [(0x01, (1,)), (0x01, (0,)), (0x03, (1,)), (0x07, (1, 2, 3, 4, 5, 6))],

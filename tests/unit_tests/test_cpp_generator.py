@@ -1293,6 +1293,33 @@ def test_static_function_accepts_statements() -> None:
     ]
 
 
+def test_extern_function_defines_after_includes_without_static() -> None:
+    """The component's header declares it, so only the definition is emitted."""
+    fn = cg.extern_function(
+        "esphome::keys::dispatch", ct.void, [(ct.int32, "x")], ["return;"]
+    )
+    assert str(fn) == "esphome::keys::dispatch"
+    assert CORE.global_statements == []
+    assert [str(st) for st in CORE.global_statements_after_includes] == [
+        "void esphome::keys::dispatch(int32_t x) {\n  return;\n}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("condition", "expected"),
+    [
+        (cg.BinOpExpression(cg.MockObj("a"), "==", cg.MockObj("b")), "if (a == b) {"),
+        (cg.UnaryOpExpression("!", cg.MockObj("a")), "if (!a) {"),
+        (cg.MockObj("a").ready(), "if (a.ready()) {"),
+    ],
+)
+def test_if_statement_parenthesizes_condition_once(
+    condition: cg.Expression, expected: str
+) -> None:
+    text = str(cg.IfStatement(condition, [cg.statement(cg.MockObj("f")())]))
+    assert text == f"{expected}\n  f();\n}}"
+
+
 def test_const_ref_renders_const_reference() -> None:
     regs = cg.MockObj("hub", "::").class_("Regs")
     assert str(regs.const_ref()) == "const hub::Regs &"

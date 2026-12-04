@@ -462,6 +462,28 @@ class LineComment(Statement):
         return "\n".join(parts)
 
 
+def _block(body: list[str | Statement]) -> str:
+    lines = indent("\n".join(map(str, body)))
+    return f"{{\n{lines}\n}}"
+
+
+class IfStatement(Statement):
+    """``if (condition) { body }``."""
+
+    __slots__ = ("condition", "body")
+
+    def __init__(self, condition: SafeExpType, body: list[Statement]) -> None:
+        self.condition = safe_exp(condition)
+        self.body = body
+
+    def __str__(self) -> str:
+        condition = str(self.condition)
+        # Operator expressions already print their own parentheses
+        if not isinstance(self.condition, BinOpExpression | UnaryOpExpression):
+            condition = f"({condition})"
+        return f"if {condition} {_block(self.body)}"
+
+
 class ProgmemAssignmentExpression(AssignmentExpression):
     __slots__ = ("constexpr", "align")
 
@@ -1024,11 +1046,24 @@ def declare_static_function(
     add_global(RawStatement(f"{signature};"))
 
     def define(body: list[str | Statement]) -> RawExpression:
-        lines = indent("\n".join(map(str, body)))
-        add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+        add_global_after_includes(RawStatement(f"{signature} {_block(body)}"))
         return RawExpression(name)
 
     return define
+
+
+def extern_function(
+    qualified_name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+    body: list[str | Statement],
+) -> RawExpression:
+    """Define ``<return_type> <qualified_name>(parameters) { body }``, a function a component declares
+    in its header, after the user includes, where every id is in scope.
+    """
+    signature = f"{safe_exp(return_type)} {qualified_name}({ParameterListExpression(*parameters)})"
+    add_global_after_includes(RawStatement(f"{signature} {_block(body)}"))
+    return RawExpression(qualified_name)
 
 
 def static_function(

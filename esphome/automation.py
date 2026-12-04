@@ -2357,15 +2357,32 @@ def _same_types(params: TemplateArgsType, args: TemplateArgsType) -> bool:
     ]
 
 
+def _check_dispatch(
+    dispatch: cg.EntityDispatch,
+    forwarder: MockObj | MockObjClass | None,
+    custom: bool,
+    params: TemplateArgsType,
+) -> None:
+    if not custom and forwarder is not None:
+        raise ValueError(
+            f"{forwarder} cannot be dispatched; describe its filter with params, forward and when"
+        )
+    if len(dispatch.args) != len(params):
+        raise ValueError(
+            f"Dispatch passes {len(dispatch.args)} arguments to a callback taking {len(params)}"
+        )
+
+
 async def build_callback_automation(
     parent: MockObj,
-    callback_method: str,
+    callback_method: str | None,
     args: TemplateArgsType,
     config: ConfigType,
     forwarder: MockObj | MockObjClass | None = None,
     params: TemplateArgsType | None = None,
     forward: Sequence[str | Expression] | None = None,
     when: str | ApplyCall | None = None,
+    dispatch: cg.EntityDispatch | None = None,
 ) -> None:
     """Build an Automation and register it as a callback on the parent.
 
@@ -2390,6 +2407,8 @@ async def build_callback_automation(
     :param forwarder: Optional forwarder type to use instead of the default
         TriggerForwarder<Ts...>. Pass any struct type whose aggregate init takes
         a single Automation pointer (e.g., TriggerOnTrueForwarder).
+    :param dispatch: Add the callback, called with the function's parameters, to this
+        ``cg.EntityDispatch`` for ``parent`` instead of registering it with ``callback_method``.
     """
     custom = params is not None or forward is not None or when is not None
     if not custom and (
@@ -2399,22 +2418,23 @@ async def build_callback_automation(
             raise ValueError(f"{forwarder} triggers an automation with no arguments")
         params, forward, custom = [(cg.bool_, "state")], [], True
         when = "state" if forwarder is TriggerOnTrueForwarder else "!state"
+    if dispatch is not None:
+        _check_dispatch(dispatch, forwarder, custom, args if params is None else params)
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     # A forwarder alone says nothing about what it filters, so it cannot be replaced
-    if (custom and forwarder is None) or (
+    replaceable = (custom and forwarder is None) or (
         (custom or forwarder is None) and _is_direct(plan, config)
-    ):
+    )
+    if dispatch is not None or replaceable:
+        params = args if params is None else params
         callback = await _trigger_callback(
-            plan,
-            args,
-            config,
-            args if params is None else params,
-            forward,
-            call,
-            parent,
+            plan, args, config, params, forward, call, parent
         )
-        cg.add(getattr(parent, callback_method)(callback))
+        if dispatch is None:
+            cg.add(getattr(parent, callback_method)(callback))
+        else:
+            dispatch.add(parent, CallExpression(callback, *dispatch.args))
         return
     obj = _automation_from_plan(plan, args, config)
     # Use template forwarder structs for deduplication. The compiler generates
@@ -2483,15 +2503,26 @@ async def build_automation_lists(
 
 @dataclass(frozen=True, slots=True)
 class CallbackAutomation:
-    """A single callback automation entry for build_callback_automations."""
+    """A single callback automation entry for build_callback_automations.
+
+    With ``dispatch`` the callback is added to that generated function instead of registered
+    with ``callback_method``; give one of them.
+    """
 
     conf_key: str
-    callback_method: str
+    callback_method: str | None = None
     args: TemplateArgsType = field(default_factory=list)
     forwarder: MockObj | MockObjClass | None = None
     params: TemplateArgsType | None = None
     forward: Sequence[str | Expression] | None = None
     when: str | ApplyCall | None = None
+    dispatch: cg.EntityDispatch | None = None
+
+    def __post_init__(self) -> None:
+        if (self.callback_method is None) == (self.dispatch is None):
+            raise ValueError(
+                f"{self.conf_key}: give one of callback_method and dispatch"
+            )
 
 
 async def build_callback_automations(
@@ -2516,4 +2547,5 @@ async def build_callback_automations(
                 params=entry.params,
                 forward=entry.forward,
                 when=entry.when,
+                dispatch=entry.dispatch,
             )
