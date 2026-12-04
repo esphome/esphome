@@ -99,7 +99,22 @@ PRESS_DISPATCH = cg.EntityDispatch(
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(CONF_ON_PRESS, dispatch=PRESS_DISPATCH),
 )
+
+
+def register_press_listener(button: MockObj, call: Expression) -> None:
+    PRESS_DISPATCH.add(button, call)
 ```
+```cpp
+#ifdef USE_BUTTON_PRESS_DISPATCH
+void button_press_dispatch(Button *b);  // in the header; add the define to esphome/core/defines.h
+#endif
+```
+The `register_*_listener()` wrapper lets other components add their listener in `to_code`, with no RAM: pass the
+call built with `parent_ref` and the dispatch's parameters (`STATE = STATE_DISPATCH.param("state")`). These run
+before the YAML automations. Existing entity types keep their `add_on_*_callback()` for backwards compatibility, on
+a `LazyCallbackManager` (a null pointer unless used). A **new** entity type has no existing callers, so it gets only
+the dispatch and `register_*_listener()`, no callback method or member. C++ tests and benchmarks define the
+function themselves as a stand-in and add the define (`tests/components/button/`).
 
 **C++: no trigger class needed.** The callback registration method must be templatized to accept both
 `std::function` and lightweight forwarder structs (which avoid heap allocation):
