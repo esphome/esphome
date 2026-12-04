@@ -1,12 +1,12 @@
 #pragma once
 
-#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
-#include <string>
-#include <utility>
-#include <vector>
+
+#include "esphome/core/helpers.h"
 
 namespace esphome::humidifier {
 
@@ -14,14 +14,15 @@ namespace esphome::humidifier {
 struct HumidifierCommand {
   std::optional<bool> on;
   std::optional<float> target_humidity;
-  std::optional<std::string> mode;
+  std::optional<uint16_t> mode;
 };
 
 // Experimental protocol-independent model. This does not control hardware.
 class HumidifierModel {
  public:
-  explicit HumidifierModel(std::vector<std::string> modes) : modes_(std::move(modes)) {}
-  void set_modes(std::vector<std::string> modes) { modes_ = std::move(modes); }
+  HumidifierModel() = default;
+  // Points at a codegen table that outlives the model; no heap allocation.
+  void set_modes(const char *const *modes, size_t count) { modes_.assign_static(modes, count); }
   void set_humidity_range(float min, float max, float step) {
     min_ = min;
     max_ = max;
@@ -30,13 +31,27 @@ class HumidifierModel {
   float min_humidity() const { return min_; }
   float max_humidity() const { return max_; }
   float humidity_step() const { return step_; }
-  const std::vector<std::string> &modes() const { return modes_; }
+  const ConstVector<const char *, true> &modes() const { return modes_; }
+  size_t mode_count() const { return modes_.size(); }
+
+  std::optional<uint16_t> find_mode(const char *mode, size_t len) const {
+    if (mode == nullptr || len == 0) {
+      return std::nullopt;
+    }
+    for (uint16_t i = 0; i < modes_.size(); i++) {
+      const char *candidate = modes_[i];
+      if (candidate != nullptr && std::strlen(candidate) == len && std::memcmp(candidate, mode, len) == 0) {
+        return i;
+      }
+    }
+    return std::nullopt;
+  }
 
   bool validate(const HumidifierCommand &command) const {
     if (command.target_humidity && !valid_target_(*command.target_humidity)) {
       return false;
     }
-    if (command.mode && std::find(modes_.begin(), modes_.end(), *command.mode) == modes_.end()) {
+    if (command.mode && *command.mode >= modes_.size()) {
       return false;
     }
     return true;
@@ -53,7 +68,7 @@ class HumidifierModel {
       target_humidity_ = *command.target_humidity;
     }
     if (command.mode) {
-      mode_ = *command.mode;
+      mode_index_ = *command.mode;
     }
     return true;
   }
@@ -68,15 +83,16 @@ class HumidifierModel {
   }
   // Source state can become invalid independently of command validation.
   void clear_target_humidity() { target_humidity_ = std::numeric_limits<float>::quiet_NaN(); }
-  void clear_mode() { mode_.clear(); }
+  void clear_mode() { mode_index_ = NO_MODE; }
   void set_active(bool active) { active_ = active; }
   bool is_on() const { return on_; }
   bool is_active() const { return active_; }
   float current_humidity() const { return current_humidity_; }
   float target_humidity() const { return target_humidity_; }
-  const std::string &mode() const { return mode_; }
+  const char *mode() const { return mode_index_ < modes_.size() ? modes_[mode_index_] : ""; }
 
  private:
+  static constexpr uint16_t NO_MODE = 0xFFFF;
   static bool valid_humidity(float value) { return std::isfinite(value) && value >= 0 && value <= 100; }
   bool valid_target_(float value) const {
     if (!valid_humidity(value) || value < min_ || value > max_) {
@@ -86,8 +102,8 @@ class HumidifierModel {
     return std::fabs(steps - std::round(steps)) <= 1e-4f;
   }
   float min_{0}, max_{100}, step_{1};
-  std::vector<std::string> modes_;
-  std::string mode_;
+  ConstVector<const char *, true> modes_;
+  uint16_t mode_index_{NO_MODE};
   float current_humidity_{std::numeric_limits<float>::quiet_NaN()};
   float target_humidity_{std::numeric_limits<float>::quiet_NaN()};
   bool on_{false};

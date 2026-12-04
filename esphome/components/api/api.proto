@@ -2681,7 +2681,7 @@ message ListEntitiesHumidifierResponse {
   string device_class = 8 [(max_data_length) = 47, (progmem) = true];
   float min_humidity = 9;
   float max_humidity = 10;
-  repeated string supported_modes = 11 [(container_pointer) = "std::vector"];
+  repeated string supported_modes = 11 [(container_pointer_no_template) = "ConstVector<const char *, true>"];
   uint32 device_id = 12 [(field_ifdef) = "USE_DEVICES"];
   float humidity_step = 13;
 }

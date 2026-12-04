@@ -7,8 +7,11 @@
 
 namespace esphome::humidifier::testing {
 
+static const char *const MODES[] = {"Silent", "Turbo"};
+
 TEST(HumidifierModel, AppliesValidCommandsAtomically) {
-  HumidifierModel model({"Silent", "Turbo"});
+  HumidifierModel model;
+  model.set_modes(MODES, 2);
   EXPECT_FALSE(model.is_on());
   EXPECT_FALSE(model.is_active());
 
@@ -28,21 +31,22 @@ TEST(HumidifierModel, AppliesValidCommandsAtomically) {
 
   command = {};
   command.target_humidity = 100;
-  command.mode = "Silent";
+  command.mode = 0;
   ASSERT_TRUE(model.apply(command));
   EXPECT_EQ(model.target_humidity(), 100);
-  EXPECT_EQ(model.mode(), "Silent");
+  EXPECT_STREQ(model.mode(), "Silent");
 
   command = {};
   command.on = false;
-  command.mode = "invalid";
+  command.mode = 2;
   EXPECT_FALSE(model.apply(command));
   EXPECT_TRUE(model.is_on());
-  EXPECT_EQ(model.mode(), "Silent");
+  EXPECT_STREQ(model.mode(), "Silent");
 }
 
 TEST(HumidifierModel, RejectsInvalidHumidityAndModes) {
-  HumidifierModel model({"Silent", "Turbo"});
+  HumidifierModel model;
+  model.set_modes(MODES, 2);
   HumidifierCommand command;
 
   command.target_humidity = 101;
@@ -55,12 +59,13 @@ TEST(HumidifierModel, RejectsInvalidHumidityAndModes) {
   EXPECT_FALSE(model.apply(command));
 
   command = {};
-  command.mode = "invalid";
+  command.mode = 2;
   EXPECT_FALSE(model.apply(command));
 }
 
 TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
-  HumidifierModel model({"Silent"});
+  HumidifierModel model;
+  model.set_modes(MODES, 2);
   EXPECT_FALSE(model.set_current_humidity(101));
   EXPECT_TRUE(std::isnan(model.current_humidity()));
   EXPECT_TRUE(model.set_current_humidity(45));
@@ -73,7 +78,8 @@ TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
 }
 
 TEST(HumidifierModel, ValidatesTargetAgainstConfiguredRange) {
-  HumidifierModel model({"Silent"});
+  HumidifierModel model;
+  model.set_modes(MODES, 2);
   model.set_humidity_range(30, 70, 2.5f);
   EXPECT_EQ(model.min_humidity(), 30);
   EXPECT_EQ(model.max_humidity(), 70);

@@ -3618,7 +3618,7 @@ class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
   ProgmemStringRef device_class{};
   float min_humidity{0.0f};
   float max_humidity{0.0f};
-  const std::vector<std::string> *supported_modes{};
+  const ConstVector<const char *, true> *supported_modes{};
   float humidity_step{0.0f};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {

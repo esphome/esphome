@@ -1056,7 +1056,7 @@ uint16_t APIConnection::try_send_humidifier_state(EntityBase *entity, APIConnect
   msg.active = h->is_active();
   msg.current_humidity = h->current_humidity();
   msg.target_humidity = h->target_humidity();
-  msg.mode = StringRef(h->mode().c_str(), h->mode().size());
+  msg.mode = StringRef(h->mode());
   return fill_and_encode_entity_state(h, msg, conn, remaining_size);
 }
 uint16_t APIConnection::try_send_humidifier_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
@@ -1075,8 +1075,14 @@ void APIConnection::on_humidifier_command_request(const HumidifierCommandRequest
     command.on = msg.on;
   if (msg.has_target_humidity)
     command.target_humidity = msg.target_humidity;
-  if (msg.has_mode)
-    command.mode = msg.mode;
+  if (msg.has_mode) {
+    auto mode = h->find_mode(msg.mode.c_str(), msg.mode.size());
+    if (!mode) {
+      ESP_LOGW(TAG, "Rejected unknown humidifier mode for key %" PRIu32, msg.key);
+      return;
+    }
+    command.mode = *mode;
+  }
   if (!h->apply(command)) {
     ESP_LOGW(TAG, "Rejected invalid humidifier command for key %" PRIu32, msg.key);
   }

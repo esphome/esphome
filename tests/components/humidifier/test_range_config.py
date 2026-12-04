@@ -1,54 +1,46 @@
-"""Validate complete host YAML, including rejected ranges."""
+"""Validate humidifier ranges without depending on a platform."""
 
-import os
-import subprocess
-import sys
+import math
 
 import pytest
+
+from esphome.components.humidifier import (
+    CONF_HUMIDITY_STEP,
+    CONF_MAX_HUMIDITY,
+    CONF_MIN_HUMIDITY,
+    validate_range,
+)
+import esphome.config_validation as cv
 
 
 @pytest.mark.parametrize(
     ("minimum", "maximum", "step", "valid"),
     [
-        ("0", "100", "1", True),
-        ("30", "70", "2.5", False),
-        ("30.5", "70.5", "1", False),
-        ("30", "70.5", "1", False),
-        ("30", "70", "5", True),
-        ("-1", "70", "1", False),
-        ("30", "101", "1", False),
-        ("70", "30", "1", False),
-        ("30", "30", "1", False),
-        ("30", "70", "0", False),
-        ("30", "70", "-1", False),
-        ("30", "70", "41", False),
-        ("30", "70", "3", False),
-        (".nan", "70", "1", False),
-        ("30", "70", ".inf", False),
+        (0, 100, 1, True),
+        (30, 70, 2.5, False),
+        (30.5, 70.5, 1, False),
+        (30, 70.5, 1, False),
+        (30, 70, 5, True),
+        (-1, 70, 1, False),
+        (30, 101, 1, False),
+        (70, 30, 1, False),
+        (30, 30, 1, False),
+        (30, 70, 0, False),
+        (30, 70, -1, False),
+        (30, 70, 41, False),
+        (30, 70, 3, False),
+        (math.nan, 70, 1, False),
+        (30, 70, math.inf, False),
     ],
 )
-def test_config_range(tmp_path, minimum, maximum, step, valid):
-    config = tmp_path / "test.yaml"
-    config.write_text(f"""esphome:
-  name: humidifier-validation
-host:
-humidifier:
-  - platform: template
-    name: Test
-    min_humidity: {minimum}
-    max_humidity: {maximum}
-    humidity_step: {step}
-""")
-    result = subprocess.run(
-        [
-            os.environ.get("ESPHOME_PYTHON", sys.executable),
-            "-m",
-            "esphome",
-            "config",
-            str(config),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert (result.returncode == 0) == valid, result.stdout + result.stderr
+def test_validate_range(minimum, maximum, step, valid):
+    config = {
+        CONF_MIN_HUMIDITY: minimum,
+        CONF_MAX_HUMIDITY: maximum,
+        CONF_HUMIDITY_STEP: step,
+    }
+    if valid:
+        assert validate_range(config) is config
+    else:
+        with pytest.raises(cv.Invalid):
+            validate_range(config)

@@ -14,23 +14,24 @@ esphome:
               requests++;
             }
           } physical;
-          physical.set_modes({"Silent"});
+          static const char *const PHYSICAL_MODES[] = {"Silent"};
+          physical.set_modes(PHYSICAL_MODES, 1);
           int physical_updates = 0;
           physical.add_on_state_callback([&]() { physical_updates++; });
           esphome::humidifier::Humidifier *base = &physical;
           esphome::humidifier::HumidifierCommand request;
           request.on = true;
           request.target_humidity = 55;
-          request.mode = "Silent";
+          request.mode = 0;
           assert(base->apply(request));
           assert(physical.requests == 1 && !physical.is_on());
-          assert(std::isnan(physical.target_humidity()) && physical.mode().empty());
+          assert(std::isnan(physical.target_humidity()) && strlen(physical.mode()) == 0);
           assert(physical_updates == 0 && !physical.has_state());
-          request.mode = "invalid";
+          request.mode = 1;
           assert(!base->apply(request));
           assert(physical.requests == 1 && physical_updates == 0);
           physical.confirm();
-          assert(physical.is_on() && physical.target_humidity() == 55 && physical.mode() == "Silent");
+          assert(physical.is_on() && physical.target_humidity() == 55 && strcmp(physical.mode(), "Silent") == 0);
           assert(physical_updates == 1 && physical.has_state());
           assert(App.get_humidifiers().size() == 1);
           assert(App.get_humidifiers()[0] == id(test_humidifier));
@@ -39,13 +40,13 @@ esphome:
           esphome::humidifier::HumidifierCommand cmd;
           cmd.on = true;
           cmd.target_humidity = 55;
-          cmd.mode = "Silent";
+          cmd.mode = 0;
           assert(id(test_humidifier).apply(cmd));
           assert(id(test_humidifier).is_on());
           assert(id(test_humidifier).target_humidity() == 55);
-          assert(id(test_humidifier).mode() == "Silent");
+          assert(strcmp(id(test_humidifier).mode(), "Silent") == 0);
           cmd.on = false;
-          cmd.mode = "invalid";
+          cmd.mode = 2;
           assert(!id(test_humidifier).apply(cmd));
           assert(id(test_humidifier).is_on());
           assert(updates == 1);
@@ -56,10 +57,13 @@ esphome:
           assert(updates == 3);
           ESP_LOGI("humidifier.test", "HOST_ASSERTIONS_PASSED");
           exit(0);
+external_components:
+  - source:
+      type: local
+      path: ../../fixtures/humidifier/fixture_components
 host:
 logger:
 humidifier:
-  - platform: template
+  - platform: fixture_humidifier
     id: test_humidifier
     name: Test Humidifier
-    modes: [Silent, Turbo]

@@ -1,5 +1,0 @@
-# Linked template: traits tardíos
-
-`linked_late_traits.host.yaml` usa un number y un select de prueba que publican sus traits 300 ms después de `setup()`. Compilar y ejecutar con ESPHome local en plataforma host. Comprueba bloqueo inicial, recuperación sin nueva publicación de fuente, rechazo durante incompatibilidad y recuperación posterior.
-
-Los traits no ofrecen notificaciones de cambio: el adaptador los comprueba en cada ciclo y antes de cada comando o sincronización. No distingue una configuración incorrecta permanente de una inicialización todavía pendiente y no tiene timeout. Mientras haya incompatibilidad no emite nuevos estados ni permite comandos. Si ya había publicado uno, el último estado puede permanecer visible en el cliente: esta implementación no dispone de señal de indisponibilidad ni puede retirar ese snapshot. Los traits anunciados por la API son los configurados estáticamente, no se renegocian dinámicamente. Si los traits coinciden por defecto antes de que la fuente los inicialice no existe un indicador genérico que permita saber que aún no son definitivos. Una fuente optimista tampoco confirma el estado físico.

@@ -3757,8 +3757,8 @@ uint8_t *ListEntitiesHumidifierResponse::encode_msg(const void *self,
   if (uint32_t raw = float_to_raw(msg.max_humidity); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 85, raw);
   }
-  for (const auto &it : *msg.supported_modes) {
-    pos = ProtoEncode::encode_string_force(pos PROTO_ENCODE_DEBUG_ARG, 11, it);
+  for (const char *it : *msg.supported_modes) {
+    pos = ProtoEncode::encode_string_force(pos PROTO_ENCODE_DEBUG_ARG, 11, it, strlen(it));
   }
 #ifdef USE_DEVICES
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 12, msg.device_id);
@@ -3782,8 +3782,8 @@ uint32_t ListEntitiesHumidifierResponse::calc_size_msg(const void *self) {
   size += ProtoSize::calc_float(1, msg.min_humidity);
   size += ProtoSize::calc_float(1, msg.max_humidity);
   if (!msg.supported_modes->empty()) {
-    for (const auto &it : *msg.supported_modes) {
-      size += ProtoSize::calc_length_force(1, it.size());
+    for (const char *it : *msg.supported_modes) {
+      size += ProtoSize::calc_length_force(1, strlen(it));
     }
   }
 #ifdef USE_DEVICES
