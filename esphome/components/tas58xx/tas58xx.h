@@ -243,6 +243,8 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
 #ifdef USE_TAS58XX_RAW_BIQUADS
   /// Mark EQ control and every raw biquad pending, after a reset
   void mark_eq_pending_();
+  /// Audio restart or deep sleep during EQ write: write all EQ again once loop() sees Play
+  void restart_eq_write_();
   bool eq_pending_() const;
   /// Write next pending EQ item (the EQ control, or one raw biquad on one channel); false if the write failed
   bool write_next_eq_item_();

@@ -220,11 +220,7 @@ void TAS58xx::activate() {
     return;
   this->publish_active_(true);
 #ifdef USE_TAS58XX_RAW_BIQUADS
-  // Deep sleep during EQ write: write all EQ again once loop() sees Play
-  if (this->eq_write_running_) {
-    this->mark_eq_pending_();
-    this->eq_write_running_ = false;
-  }
+  this->restart_eq_write_();
 #endif
 }
 
@@ -316,11 +312,7 @@ void TAS58xx::on_audio_started() {
   if (this->is_failed())
     return;
 #ifdef USE_TAS58XX_RAW_BIQUADS
-  // Audio restarted during EQ write: write all EQ again once loop() sees Play
-  if (this->eq_write_running_) {
-    this->mark_eq_pending_();
-    this->eq_write_running_ = false;
-  }
+  this->restart_eq_write_();
 #endif
   this->write_dsp_();
 }
@@ -368,6 +360,13 @@ void TAS58xx::mark_eq_pending_() {
         biquad.channels_to_write |= 1 << channel;
     }
   }
+}
+
+void TAS58xx::restart_eq_write_() {
+  if (!this->eq_write_running_)
+    return;
+  this->mark_eq_pending_();
+  this->eq_write_running_ = false;
 }
 
 bool TAS58xx::eq_pending_() const {
