@@ -85,7 +85,8 @@ void Switch::publish_state(bool state) {
   ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()), ONOFF(new_state));
   // A copy, not the member: a listener that publishes again must not change what later listeners see.
 #ifdef USE_SWITCH_STATE_DISPATCH
-  switch_state_dispatch(this, new_state);
+  if (this->has_dispatch_calls_())
+    switch_state_dispatch(this, new_state);
 #endif
   this->state_callback_.call(new_state);
 #if defined(USE_SWITCH) && defined(USE_CONTROLLER_REGISTRY)

@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from tests.component_tests.helpers import DISPATCH_BIT, extract_packed_value
 from tests.testing_helpers import get_define_value
 
 CONFIG = Path(__file__).parent / "config" / "state_dispatch.yaml"
@@ -23,5 +24,6 @@ def test_state_listeners_are_dispatch_blocks(
     assert "::sw_copy->publish_state(esphome__arg_state);" in text
     assert "->on_switch_state(esphome__arg_state);" in text
     assert "if (esphome__entity == ::sw_plain) {" in text
+    assert extract_packed_value(main_cpp, "sw_a") & DISPATCH_BIT
     assert "add_on_state_callback" not in main_cpp
     assert get_define_value("USE_SWITCH_STATE_DISPATCH") is not None

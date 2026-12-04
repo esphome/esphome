@@ -7,6 +7,12 @@
 namespace esphome::switch_::testing {
 
 class DispatchSwitch : public Switch {
+ public:
+  // As codegen configures it: only a switch with a block in the dispatch function has the flag
+  explicit DispatchSwitch(bool dispatched) {
+    this->configure_entity_("switch", 0, dispatched ? 1U << ENTITY_FIELD_DISPATCH_SHIFT : 0);
+  }
+
  protected:
   void write_state(bool state) override { this->publish_state(state); }
 };
@@ -16,9 +22,17 @@ struct Seen {
   bool state;
 };
 
-static std::vector<Seen> seen;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static DispatchSwitch listened;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static DispatchSwitch reverting;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static std::vector<Seen> seen;          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static DispatchSwitch listened{true};   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static DispatchSwitch reverting{true};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static DispatchSwitch not_dispatched{false};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+TEST(SwitchStateDispatch, SwitchWithoutDispatchBlockSkipsTheCall) {
+  seen.clear();
+  not_dispatched.publish_state(true);
+  EXPECT_TRUE(seen.empty());
+}
 
 TEST(SwitchStateDispatch, RunsBeforeRuntimeListeners) {
   listened.add_on_state_callback([](bool state) { seen.push_back({false, state}); });
