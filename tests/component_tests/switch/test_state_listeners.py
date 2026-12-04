@@ -5,8 +5,6 @@ from pathlib import Path
 
 from tests.component_tests.helpers import listener_blocks, listener_record
 
-CONFIG_DIR = Path(__file__).parent / "config"
-
 
 def _record(blocks: str, switch: str) -> str:
     return listener_record(blocks, switch, "state_callback_")
@@ -14,9 +12,10 @@ def _record(blocks: str, switch: str) -> str:
 
 def test_state_listeners_are_one_block_per_switch(
     generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
 ) -> None:
     """sw_a's block holds its three automations, its copy and its MQTT companion."""
-    main_cpp = generate_main(CONFIG_DIR / "state_listeners.yaml")
+    main_cpp = generate_main(component_config_path("state_listeners.yaml"))
     blocks = listener_blocks(main_cpp)
 
     record = _record(blocks, "sw_a")
@@ -43,8 +42,11 @@ def test_state_listeners_are_one_block_per_switch(
 
 def test_only_switches_with_listeners_get_a_block(
     generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
 ) -> None:
-    blocks = listener_blocks(generate_main(CONFIG_DIR / "state_listeners_no_mqtt.yaml"))
+    blocks = listener_blocks(
+        generate_main(component_config_path("state_listeners_no_mqtt.yaml"))
+    )
 
     assert "__sw_none__pstorage" not in blocks
     # The on_turn_on automation and the binary sensor follower through the shared method thunk
