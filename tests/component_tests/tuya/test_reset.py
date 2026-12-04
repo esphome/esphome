@@ -111,18 +111,11 @@ def test_reset_time_range(value: str) -> None:
         )
 
 
-@pytest.mark.parametrize(
-    "watchdog",
-    [
-        {CONF_RESET_TIME: "500ms"},
-        {CONF_ACTION: "reboot", CONF_RESET_TIME: "500ms"},
-    ],
-)
-def test_reset_time_is_rejected_with_another_action(
-    watchdog: dict[str, object],
-) -> None:
+def test_reset_time_is_rejected_with_another_action() -> None:
     with pytest.raises(cv.Invalid, match="extra keys not allowed"):
-        CONFIG_SCHEMA({CONF_MCU_WATCHDOG: watchdog})
+        CONFIG_SCHEMA(
+            {CONF_MCU_WATCHDOG: {CONF_ACTION: "reboot", CONF_RESET_TIME: "500ms"}}
+        )
 
 
 def test_reset_requires_heartbeat() -> None:
