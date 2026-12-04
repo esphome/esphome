@@ -12,8 +12,6 @@ namespace esphome::zigbee {
 
 ESPHOME_LOG_TAG(TAG, "zigbee.sensor");
 
-ZigbeeSensor::ZigbeeSensor(sensor::Sensor *sensor) : sensor_(sensor) {}
-
 void ZigbeeSensor::on_sensor_state(float state) {
   // The listener block also runs before setup()
   if (!this->is_ready())

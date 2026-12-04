@@ -1,0 +1,24 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+logger:
+
+sensor:
+  - platform: template
+    id: src_deriv
+  - platform: template
+    id: src_thresh
+  - platform: template
+    id: src_other
+  - platform: derivative
+    id: deriv
+    sensor: src_deriv
+
+binary_sensor:
+  - platform: analog_threshold
+    id: thresh
+    sensor_id: src_thresh
+    threshold: 5

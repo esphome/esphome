@@ -19,14 +19,19 @@ def _record(blocks: str, sensor: str) -> str:
     return blocks[start : len(blocks) if end < 0 else end]
 
 
+def _blocks(text: str) -> str:
+    """The generated listener blocks of ``text``."""
+    blocks = text[text.index("ESPHOME_FLASH_CONSTINIT static const struct {") :]
+    return blocks[: blocks.index("esphome::callback_blocks_install(")]
+
+
 def test_value_and_raw_automations_are_flash_blocks(
     generate_main: Callable[[str | Path], str],
 ) -> None:
     main_cpp = generate_main(CONFIG)
     text = " ".join(main_cpp.split())
 
-    blocks = text[text.index("ESPHOME_FLASH_CONSTINIT static const struct {") :]
-    blocks = blocks[: blocks.index("esphome::callback_blocks_install(")]
+    blocks = _blocks(text)
     # No filters, so on_raw_value shares the value callbacks with on_value, the copy and MQTT
     record = _record(blocks, "s_auto")
     assert "{(esphome::CallbackBlockHeader::FLASH | 4)}" in record
@@ -49,7 +54,10 @@ def test_follow_sensor_uses_the_block_for_a_sensor_source() -> None:
     sensor.follow_sensor(dst, src)
     CORE.flush_tasks()
     text = " ".join(CORE.cpp_main_section.split())
-    assert "callback_method_thunk<(&sensor::Sensor::publish_state), float>" in text
+    assert (
+        "callback_method_thunk<sensor::Sensor, (&sensor::Sensor::publish_state), float>"
+        in text
+    )
     assert "add_on_state_callback" not in text
 
 
@@ -79,3 +87,26 @@ def test_follow_sensor_unknown_source_uses_the_callback() -> None:
         in text
     )
     assert "callback_blocks_install" not in text
+
+
+def test_source_sensor_block_holds_its_followers(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """The derivative and the analog threshold listen in their own source's block, and nowhere else."""
+    text = " ".join(
+        generate_main(
+            Path(__file__).parent / "config" / "source_listeners.yaml"
+        ).split()
+    )
+    blocks = _blocks(text)
+    deriv = _record(blocks, "src_deriv")
+    assert "(&derivative::DerivativeSensor<1000>::on_source_state), float>" in deriv
+    assert "derivative__deriv__pstorage" in deriv
+    thresh = _record(blocks, "src_thresh")
+    assert (
+        "(&analog_threshold::AnalogThresholdBinarySensor::on_sensor_state), float>"
+        in thresh
+    )
+    assert "analog_threshold__thresh__pstorage" in thresh
+    assert blocks.count("on_source_state") == blocks.count("on_sensor_state") == 1
+    assert "__src_other__" not in blocks
