@@ -182,6 +182,10 @@ async def test_uart_mock_duco(
             await wait_for(
                 lambda expected=option: state_of(bypass_control) == expected, option
             )
+            # Both injected polls must be suppressed; only the delayed readback is sent.
+            assert waiter.count("Bypass read parameter 10") == read_count + 1
+            if option == "AUTO":
+                await waiter.wait_for("Parameter 10 write response timed out")
 
         for option, code in (("OFF", "00"), ("ON", "01")):
             read_count = waiter.count("Bypass read parameter 11")

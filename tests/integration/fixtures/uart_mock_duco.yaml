@@ -189,8 +189,26 @@ uart_mock:
                 reply(0x26, {0x01, d[1], d[2], uint8_t(value & 0xFF), uint8_t((value >> 8) & 0xFF), 0, 0});
               } else if (function == 0x24 && d[0] == 0x01) {
                 if (d[2] == 0x0a && d[1] == 0x10) {
-                  bypass_mode = d[3];
-                  ESP_LOGI("sim", "Bypass set to %02X", bypass_mode);
+                  const uint8_t value = d[3];
+                  ESP_LOGI("sim", "Bypass set to %02X", value);
+                  // Poll before the write answer and again during the settling delay.
+                  App.scheduler.set_timeout(nullptr, "duco_test_poll_pending", 50, []() {
+                    id(bypass_control).update();
+                  });
+                  App.scheduler.set_timeout(nullptr, "duco_test_poll_settling", 500, []() {
+                    id(bypass_control).update();
+                  });
+                  App.scheduler.set_timeout(nullptr, "duco_test_apply", 1000, [value]() {
+                    bypass_mode = value;
+                  });
+                  // AUTO deliberately receives no answer (the ACK was already sent).
+                  App.scheduler.cancel_timeout(nullptr, "duco_test_reply");
+                  if (value != 0x00) {
+                    App.scheduler.set_timeout(nullptr, "duco_test_reply", 200, [reply, value]() {
+                      reply(0x26, {0x01, 0x10, 0x0a, value, 0, 0, 0});
+                    });
+                  }
+                  continue;
                 } else if (d[2] == 0x0a && d[1] == 0x11) {
                   adaptive_bypass = d[3];
                   ESP_LOGI("sim", "Adaptive bypass set to %02X", adaptive_bypass);
