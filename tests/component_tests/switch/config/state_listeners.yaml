@@ -39,3 +39,9 @@ switch:
     name: Internal
     optimistic: true
     internal: true
+  # Set up after MQTT, so its listener runs after MQTT's
+  - platform: copy
+    id: sw_late_copy
+    name: Late copy of A
+    source_id: sw_a
+    setup_priority: 50

@@ -25,20 +25,23 @@ def _record(blocks: str, switch: str) -> str:
 def test_state_listeners_in_dev_order(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    """Automations first, then setup-time listeners by falling setup priority: the copy, then MQTT."""
+    """Automations in the order built, then setup-time listeners in setup order: the copy, MQTT, then the
+    copy whose setup_priority puts it after MQTT."""
     main_cpp = generate_main(CONFIG_DIR / "state_listeners.yaml")
     blocks = _blocks(main_cpp)
 
     record = _record(blocks, "sw_a")
-    assert "FLASH | 5)" in record
+    assert "FLASH | 6)" in record
     order = [
         record.index(entry)
         for entry in (
             "&esphome__lambdaaction_id__fn)",
             "&esphome__automation_id_2__fn)",
             "&esphome__automation_id_3__fn)",
-            "&esphome::callback_method_thunk<(&copy::CopySwitch::on_source_state), bool>",
-            "&esphome::callback_method_thunk<(&mqtt::MQTTSwitchComponent::on_switch_state), bool>",
+            "copy::CopySwitch::on_source_state), bool>), static_cast<copy::CopySwitch *>"
+            "(reinterpret_cast<copy::CopySwitch *>(copy__sw_copy__pstorage))",
+            "&mqtt::MQTTSwitchComponent::on_switch_state), bool>",
+            "(copy__sw_late_copy__pstorage)",
         )
     ]
     assert order == sorted(order)
