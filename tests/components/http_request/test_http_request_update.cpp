@@ -45,7 +45,6 @@ class HttpRequestUpdateTest : public ::testing::Test {
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
 };
 
-// Every OTA component's events reach the global listener; only the configured parent may move the entity
 // setup() registers on the global OTA list, which keeps the pointer, so these live for the whole run
 static OtaHttpRequestComponent ota_parent;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static ota::OTAComponent other_ota;          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
