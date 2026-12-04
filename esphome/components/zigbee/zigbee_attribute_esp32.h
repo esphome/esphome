@@ -13,9 +13,6 @@
 #include "esp_zigbee.h"
 #include "zigbee_esp32.h"
 
-#ifdef USE_SENSOR
-#include "esphome/components/sensor/sensor.h"
-#endif
 #ifdef USE_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
