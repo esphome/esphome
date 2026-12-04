@@ -1037,3 +1037,31 @@ def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function()
     assert "callback_method_thunk" not in _blocks()
     assert "&esphome::callback_function_thunk<bool>" in _blocks()
     assert "::mqtt_a->on_state(esphome__arg_state);" in "\n".join(_after_includes())
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {
+            "call": cg.MockObj("on")(),
+            "method": (cg.MockObj("o"), cg.MockObj("C"), "m"),
+        },
+    ],
+)
+def test_entity_listeners_register_needs_call_or_method(
+    kwargs: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="give one of call and method"):
+        _key_listeners().register(cg.MockObj("key_a", "->"), **kwargs)
+
+
+def test_entity_listeners_register_forwards_call_or_method() -> None:
+    ch.CORE.config = {}
+    (obs,) = _observers("obs")
+    listeners = _key_listeners()
+    listeners.register(cg.MockObj("key_a", "->"), cg.MockObj("on_a")())
+    listeners.register(cg.MockObj("key_a", "->"), method=(obs, _OBSERVER, "on"))
+    ch.CORE.flush_tasks()
+    assert "callback_method_thunk<(&Observer::on)>" in _blocks()
+    assert "on_a();" in "\n".join(_after_includes())

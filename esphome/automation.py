@@ -2394,8 +2394,6 @@ async def build_callback_automation(
     :param listeners: Add the callback to this ``cg.EntityListeners`` instead of registering it;
         a ``forwarder``'s filter must also be given as ``params``, ``forward`` and ``when``.
     """
-    if (callback_method is None) == (listeners is None):
-        raise ValueError("give one of callback_method and listeners")
     custom = params is not None or forward is not None or when is not None
     if not custom and (
         forwarder is TriggerOnTrueForwarder or forwarder is TriggerOnFalseForwarder
