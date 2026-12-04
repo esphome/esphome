@@ -125,8 +125,15 @@ def query_button_schema(class_: MockObjClass) -> cv.Schema:
     )
 
 
+PRESS_DISPATCH = cg.EntityDispatch(
+    "esphome::button::button_press_dispatch",
+    Button,
+    [],
+    define="USE_BUTTON_PRESS_DISPATCH",
+)
+
 _CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(CONF_ON_PRESS, "add_on_press_callback"),
+    automation.CallbackAutomation(CONF_ON_PRESS, dispatch=PRESS_DISPATCH),
 )
 
 

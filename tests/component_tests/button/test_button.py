@@ -1,6 +1,7 @@
 """Tests for the button component"""
 
 from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from tests.testing_helpers import get_define_value
 
 
 def test_button_is_setup(generate_main):
@@ -48,3 +49,32 @@ def test_button_config_value_internal_set(generate_main):
     # Then: wol_1 has internal: true, wol_2 has internal: false
     assert extract_packed_value(main_cpp, "wol_1") & INTERNAL_BIT != 0
     assert extract_packed_value(main_cpp, "wol_2") & INTERNAL_BIT == 0
+
+
+def test_button_on_press_is_one_dispatch_block_per_button(generate_main):
+    """YAML on_press automations become one dispatch function, with no per-button callback list."""
+    main_cpp = generate_main("tests/component_tests/button/test_button_on_press.yaml")
+
+    assert (
+        "void esphome::button::button_press_dispatch(button::Button * esphome__entity) {\n"
+        "  if (esphome__entity == ::btn_a) {\n"
+        "    esphome__automation_id__fn();\n"
+        "    return;\n"
+        "  }\n"
+        "  if (esphome__entity == ::btn_b) {\n"
+        "    esphome__lambdaaction_id_3__fn();\n"
+        "    esphome__lambdaaction_id_4__fn();\n"
+        "    return;\n"
+        "  }\n"
+        "}"
+    ) in main_cpp
+    assert "::btn_c" not in main_cpp
+    assert "add_on_press_callback" not in main_cpp
+    assert get_define_value("USE_BUTTON_PRESS_DISPATCH") == "None"
+
+
+def test_button_without_on_press_has_no_dispatch(generate_main):
+    main_cpp = generate_main("tests/component_tests/button/test_button.yaml")
+
+    assert "button_press_dispatch" not in main_cpp
+    assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is None

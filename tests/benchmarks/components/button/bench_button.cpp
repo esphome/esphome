@@ -35,12 +35,21 @@ BENCHMARK(ButtonPress);
 // --- Button::press() with callback ---
 // Measures callback dispatch overhead.
 
-static void ButtonPress_WithCallback(benchmark::State &state) {
-  BenchButton button;
-  button.configure("test_button");
+static uint64_t callback_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-  uint64_t callback_count = 0;
-  button.add_on_press_callback([&callback_count]() { callback_count++; });
+// Runtime listeners are never removed, so register one once, on a button that outlives every run.
+static BenchButton &callback_button() {
+  static BenchButton *button = [] {
+    auto *b = new BenchButton();  // NOLINT(cppcoreguidelines-owning-memory)
+    b->configure("test_button");
+    b->add_on_press_callback([]() { callback_count++; });
+    return b;
+  }();
+  return *button;
+}
+
+static void ButtonPress_WithCallback(benchmark::State &state) {
+  BenchButton &button = callback_button();
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {

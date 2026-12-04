@@ -35,7 +35,7 @@ class Button : public EntityBase {
    * @param callback The void() callback.
    */
   template<typename F> void add_on_press_callback(F &&callback) {
-    this->press_callback_.add(std::forward<F>(callback));
+    add_press_listener(this, Callback<void()>::create(std::forward<F>(callback)));
   }
 
  protected:
@@ -43,8 +43,14 @@ class Button : public EntityBase {
    */
   virtual void press_action() = 0;
 
-  LazyCallbackManager<void()> press_callback_{};
+  /// Add to the one list of runtime press listeners of every button, allocated on the first add.
+  static void add_press_listener(Button *button, Callback<void()> callback);
 };
+
+#ifdef USE_BUTTON_PRESS_DISPATCH
+/// Generated from the YAML on_press automations: runs those of b.
+void button_press_dispatch(Button *b);
+#endif
 
 /// Calls the codegen-generated Fn(this) on a press; the hub and any publish are baked into Fn.
 template<auto Fn> class ApplyButton final : public Button {
