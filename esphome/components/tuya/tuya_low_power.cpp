@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <utility>
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -278,9 +277,10 @@ void TuyaUART::poll_low_power_product_recovery_() {
     this->lp_product_retry_at_ = now + LP_PRODUCT_RETRY_MS;
   } else {
     // The MCU may sleep without a wake line, or be gone: keep asking, more slowly, and keep listening.
-    if (!this->status_has_warning())
+    if (!this->status_has_warning()) {
       ESP_LOGW(LP_TAG, "MCU does not answer the product query; asking every %u s",
                static_cast<unsigned>(LP_PRODUCT_SLOW_RETRY_MS / 1000));
+    }
     this->status_set_warning(LOG_STR("MCU does not answer"));
     this->lp_product_retry_at_ = now + LP_PRODUCT_SLOW_RETRY_MS;
   }
@@ -419,10 +419,11 @@ void TuyaUART::send_low_power_time_(uint8_t command) {
     }
   }
 #endif
-  if (payload[0] == 0)
+  if (payload[0] == 0) {
     ESP_LOGW(LP_TAG, "MCU asked for the time before it was known");
-  else
+  } else {
     ESP_LOGD(LP_TAG, "Sending local time to the MCU (CMD%02X)", command);
+  }
   this->send_low_power_direct_(command, payload.data(), payload.size());
 }
 
