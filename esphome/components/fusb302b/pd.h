@@ -88,6 +88,32 @@ struct PackedContract {
   float current() const { return (this->value & 0xFFFF) * 0.01f; }
 };
 
+struct VbusVoltageSearch {
+  static constexpr uint16_t STEP_MV = 420;
+  static constexpr uint8_t NUM_CODES = 64;
+
+  uint8_t next_code() const { return this->low_ + (this->high_ - this->low_) / 2; }
+  void advance(bool above) {
+    const uint8_t code = this->next_code();
+    if (above)
+      this->low_ = code + 1;
+    else
+      this->high_ = code;
+  }
+  bool done() const { return this->low_ == this->high_; }
+  uint16_t result_mv() const {
+    // Above the highest threshold there is no bounded step to report.
+    if (this->low_ == NUM_CODES)
+      return UINT16_MAX;
+    return this->low_ == 0 ? 0 : this->low_ * STEP_MV + STEP_MV / 2;
+  }
+
+ protected:
+  // Bounds on the number of thresholds VBUS exceeds.
+  uint8_t low_{0};
+  uint8_t high_{NUM_CODES};
+};
+
 struct PdMsg {
   uint8_t type{0};
   PdSpecRevision spec_rev{PD_SPEC_REV_2};
