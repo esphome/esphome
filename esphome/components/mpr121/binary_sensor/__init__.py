@@ -23,8 +23,8 @@ CONFIG_SCHEMA = binary_sensor.binary_sensor_schema().extend(
     {
         cv.GenerateID(CONF_MPR121_ID): cv.use_id(MPR121Component),
         cv.Required(CONF_CHANNEL): cv.int_range(min=0, max=11),
-        cv.Optional(CONF_TOUCH_THRESHOLD): cv.int_range(min=0x05, max=0x30),
-        cv.Optional(CONF_RELEASE_THRESHOLD): cv.int_range(min=0x05, max=0x30),
+        cv.Optional(CONF_TOUCH_THRESHOLD): cv.uint8_t,
+        cv.Optional(CONF_RELEASE_THRESHOLD): cv.uint8_t,
     }
 )
 

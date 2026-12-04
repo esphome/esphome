@@ -40,8 +40,7 @@ workflows:
         - 'codspeedhq/action@v5.8.0'
         - 'j178/prek-action@v3.1.2'
         - 'pre-commit-ci/lite-action@v1.2.0'
-    '.github/workflows/close-pr-from-fork-default-branch.yml':
-        - 'actions/github-script@v9.0.0'
+    '.github/workflows/close-pr-from-fork-default-branch.yml': []
     '.github/workflows/codeowner-approved-label-update.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/github-script@v9.0.0'
