@@ -901,22 +901,21 @@ def _positions(text: str, *names: str) -> list[int]:
     return [text.index(f"__{name}__pstorage") for name in names]
 
 
-def test_entity_listeners_main_in_order_added_then_setup() -> None:
-    """Main-time listeners, automations included, run in the order added; setup-time ones after them."""
+def test_entity_listeners_run_in_the_order_added() -> None:
+    """Functions and methods share one block per entity, in the order code generation adds them."""
     ch.CORE.config = {}
     entity = cg.MockObj("key_a", "->")
-    setup_1, main_1, main_2 = _observers("setup_1", "main_1", "main_2")
+    first, last = _observers("first", "last")
     listeners = _key_listeners()
-    listeners.add_method(entity, setup_1, _OBSERVER, "on", stage=listeners.SETUP)
-    listeners.add_method(entity, main_1, _OBSERVER, "on")
+    listeners.add_method(entity, first, _OBSERVER, "on")
     listeners.add_callback(entity, cg.RawExpression("automation"))
-    listeners.add_method(entity, main_2, _OBSERVER, "on")
+    listeners.add_method(entity, last, _OBSERVER, "on")
     ch.CORE.flush_tasks()
     text = _blocks()
-    assert _positions(text, "main_1")[0] < text.index("&automation)")
-    assert text.index("&automation)") < _positions(text, "main_2")[0]
-    assert _positions(text, "main_2", "setup_1") == sorted(
-        _positions(text, "main_2", "setup_1")
+    assert (
+        _positions(text, "first")[0]
+        < text.index("&automation)")
+        < _positions(text, "last")[0]
     )
     # Not in static storage: a plain static const, still one install call
     assert "static const struct {" in text
@@ -994,42 +993,6 @@ def test_entity_listeners_emit_again_in_the_next_run() -> None:
     ch.CORE.flush_tasks()
     assert "key_b" in _blocks()
     assert "key_a" not in _blocks()
-
-
-@pytest.mark.asyncio
-async def test_entity_listeners_setup_stage_in_setup_order() -> None:
-    """Setup-time listeners run as their setup() calls did: by falling priority, the YAML override
-    included, then in component registration order; one never registered goes last in its priority."""
-    ch.CORE.config = {}
-    entity = cg.MockObj("key_a", "->")
-    late, data_b, data_a, overridden, unregistered = _observers(
-        "late", "data_b", "data_a", "overridden", "unregistered"
-    )
-    for obj, config in (
-        (data_a, {}),
-        (data_b, {}),
-        (late, {}),
-        (overridden, {const.CONF_SETUP_PRIORITY: 50.0}),
-    ):
-        ch.CORE.component_ids.add(str(obj.base))
-        await ch.register_component(obj, config)
-    assert ch._get_registered_components().setup == {
-        "data_a": None,
-        "data_b": None,
-        "late": None,
-        "overridden": 50.0,
-    }
-    listeners = _key_listeners()
-    listeners.add_method(
-        entity, late, _OBSERVER, "on", stage=listeners.SETUP, setup_priority=100.0
-    )
-    for obj in (overridden, unregistered, data_b, data_a):
-        listeners.add_method(entity, obj, _OBSERVER, "on", stage=listeners.SETUP)
-    ch.CORE.flush_tasks()
-    order = _positions(
-        _blocks(), "data_a", "data_b", "unregistered", "late", "overridden"
-    )
-    assert order == sorted(order)
 
 
 def test_entity_listeners_method_converts_to_the_declaring_class() -> None:

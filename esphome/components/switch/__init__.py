@@ -255,20 +255,16 @@ def register_state_listener(
     call: Expression | None = None,
     *,
     method: tuple[MockObj, MockObjClass, str] | None = None,
-    stage: int = STATE_LISTENERS.MAIN,
-    setup_priority: float = STATE_LISTENERS.DATA_PRIORITY,
 ) -> None:
     """Run ``call`` (built with ``parent_ref`` and ``STATE_LISTENERS.param("state")``, the published state), or
     ``method=(obj, Class, "name")`` with the state, on each state change of ``switch``, from its listener
-    block in flash. Needs no RAM. ``stage`` and ``setup_priority`` are those of ``cg.EntityListeners``."""
+    block in flash. Needs no RAM."""
     if (call is None) == (method is None):
         raise ValueError("register_state_listener() takes one of call and method")
     if method is None:
-        STATE_LISTENERS.add(switch, call, stage=stage, setup_priority=setup_priority)
+        STATE_LISTENERS.add(switch, call)
     else:
-        STATE_LISTENERS.add_method(
-            switch, *method, stage=stage, setup_priority=setup_priority
-        )
+        STATE_LISTENERS.add_method(switch, *method)
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -308,8 +304,6 @@ async def setup_switch_core_(var, config):
         register_state_listener(
             var,
             method=(mqtt_, mqtt.MQTTSwitchComponent, "on_switch_state"),
-            stage=STATE_LISTENERS.SETUP,
-            setup_priority=mqtt.SETUP_PRIORITY,
         )
 
     setup_device_class(config)
