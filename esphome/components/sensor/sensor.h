@@ -143,7 +143,6 @@ class Sensor : public EntityBase {
   void internal_send_state_to_frontend(float state);
 
  protected:
-  // Generated setup() points the callback managers at their listener blocks in flash
   ESPHOME_FRIEND_GENERATED_SETUP;
 
 #ifdef USE_SENSOR_FILTER
