@@ -106,8 +106,9 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   bool can_measure_vbus_();
   void measure_vbus_();
 
-  static constexpr uint16_t VBUS_VOLTAGE_NONE = UINT16_MAX;
-  static constexpr uint16_t VBUS_VOLTAGE_ERROR = UINT16_MAX - 1;
+  static constexpr uint16_t VBUS_VOLTAGE_NONE = UINT16_MAX - 1;
+  // The search returns UINT16_MAX above its range.
+  static constexpr uint16_t VBUS_VOLTAGE_ERROR = UINT16_MAX;
   uint32_t vbus_voltage_update_interval_{60000};
   std::atomic<uint16_t> vbus_voltage_mv_{VBUS_VOLTAGE_NONE};
   // PHY task only
