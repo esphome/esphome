@@ -866,6 +866,16 @@ def _blocks() -> str:
     return "\n".join(s for s in _main() if "listener_blocks" in s)
 
 
+def test_entity_listeners_blocks_avoid_config_ids() -> None:
+    """A config id that takes the block's name, such as a raw_data_id, pushes the block to another name."""
+    ch.CORE.config = {"raw": [{"id": ID("esphome__listener_blocks")}]}
+    _key_listeners().add_callback(_static_key("key_a"), cg.RawExpression("on_a"))
+    ch.CORE.flush_tasks()
+    text = "\n".join(_main())
+    assert "} esphome__listener_blocks PROGMEM" not in text
+    assert "callback_blocks_install((&esphome__listener_blocks_2), 1);" in text
+
+
 def test_entity_listeners_one_flash_block_per_entity() -> None:
     """Static entities get one record each in one PROGMEM struct, installed with one call."""
     ch.CORE.config = {}
