@@ -47,8 +47,8 @@ def test_page_show_lambda_page(main_cpp: str) -> None:
 def test_page_show_callback_automation_is_direct(main_cpp: str) -> None:
     """A button press calls the generated function from its listener block, with no Automation object."""
     assert (
-        "{&esphome::callback_function_thunk<>, "
-        "reinterpret_cast<void *>(&esphome__applyaction_id__fn)}"
+        "{(&esphome::callback_function_thunk<>), "
+        "reinterpret_cast<void *>((&esphome__applyaction_id__fn))}"
     ) in main_cpp
     assert "Automation<>" not in main_cpp
 

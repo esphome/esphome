@@ -80,7 +80,7 @@ def test_button_on_press_is_one_flash_block_per_button(
     assert "__btn_c__pstorage" not in blocks
     # Installed after the automations are built, so an early press runs none of them
     assert main_cpp.index(
-        "esphome::callback_blocks_install(&esphome__listener_blocks, 2);"
+        "esphome::callback_blocks_install((&esphome__listener_blocks), 2);"
     ) > main_cpp.rindex("new(automation_id")
     assert "add_on_press_callback" not in main_cpp
 
@@ -105,4 +105,4 @@ def test_register_press_listener_adds_to_the_block() -> None:
     CORE.flush_tasks()
     text = " ".join((CORE.cpp_global_section + CORE.cpp_main_section).split())
     assert "::comp->on_press();" in text
-    assert "(btn)->press_callback_, {esphome::CallbackBlockHeader::FLASH | 1u}" in text
+    assert "(btn)->press_callback_), {(esphome::CallbackBlockHeader::FLASH | 1)}" in text

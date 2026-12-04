@@ -871,9 +871,9 @@ def test_entity_listeners_one_flash_block_per_entity() -> None:
     ch.CORE.config = {}
     key_a, key_b = _static_key("key_a"), _static_key("key_b")
     listeners = _key_listeners()
-    listeners.add_callback(key_a, cg.RawExpression("on_a"))
-    listeners.add_callback(key_b, cg.RawExpression("on_b"))
-    listeners.add_callback(key_a, cg.RawExpression("on_a2"))
+    listeners._add_callback(key_a, cg.RawExpression("on_a"))
+    listeners._add_callback(key_b, cg.RawExpression("on_b"))
+    listeners._add_callback(key_a, cg.RawExpression("on_a2"))
     ch.CORE.flush_tasks()
     text = _blocks()
     assert "ESPHOME_FLASH_CONSTINIT static const struct {" in text
@@ -881,9 +881,9 @@ def test_entity_listeners_one_flash_block_per_entity() -> None:
     assert "esphome::ConstantCallbackBlock<void(), 1> r1;" in text
     assert "} esphome__listener_blocks PROGMEM = {" in text
     assert text.index("&on_a)") < text.index("&on_a2)") < text.index("&on_b)")
-    assert text.count("esphome::CallbackBlockHeader::FLASH | 2u") == 1
+    assert text.count("(esphome::CallbackBlockHeader::FLASH | 2)") == 1
     assert _main()[-1] == (
-        "esphome::callback_blocks_install(&esphome__listener_blocks, 2);"
+        "esphome::callback_blocks_install((&esphome__listener_blocks), 2);"
     )
 
 
@@ -891,12 +891,12 @@ def test_entity_listeners_order_by_stage_then_added() -> None:
     """Automations run first, then main-time listeners, then setup-time ones, as they registered on dev."""
     entity = cg.MockObj("key_a", "->")
     listeners = _key_listeners()
-    listeners.add_callback(entity, cg.RawExpression("setup_1"), stage=listeners.SETUP)
-    listeners.add_callback(entity, cg.RawExpression("main_1"))
-    listeners.add_callback(
+    listeners._add_callback(entity, cg.RawExpression("setup_1"), stage=listeners.SETUP)
+    listeners._add_callback(entity, cg.RawExpression("main_1"))
+    listeners._add_callback(
         entity, cg.RawExpression("auto_1"), stage=listeners.AUTOMATION
     )
-    listeners.add_callback(entity, cg.RawExpression("main_2"))
+    listeners._add_callback(entity, cg.RawExpression("main_2"))
     ch.CORE.flush_tasks()
     text = _blocks()
     order = [
@@ -906,7 +906,8 @@ def test_entity_listeners_order_by_stage_then_added() -> None:
     # Not in static storage: a plain static const, still one install call
     assert "static const struct {" in text
     assert (
-        "esphome::callback_blocks_install(&esphome__listener_blocks_rt, 1);" in _main()
+        "esphome::callback_blocks_install((&esphome__listener_blocks_rt), 1);"
+        in _main()
     )
 
 
@@ -923,7 +924,7 @@ def test_entity_listeners_method_thunk_and_parameters() -> None:
     listeners.add(key, cg.MockObj("other")(listeners.param("state")))
     ch.CORE.flush_tasks()
     text = _blocks()
-    assert "{&esphome::callback_method_thunk<&Mqtt::on_state, bool>, " in text
+    assert "{(&esphome::callback_method_thunk<(&Mqtt::on_state), bool>), " in text
     assert "&esphome::callback_function_thunk<bool>" in text
     assert "other(esphome__arg_state);" in "\n".join(_after_includes())
 
@@ -934,11 +935,13 @@ def test_entity_listeners_alias_shares_the_entity_block() -> None:
     key = _static_key("key_a")
     alias = cg.Pvariable(ID("key_alias", is_declaration=True, type=_KEY), key)
     listeners = _key_listeners()
-    listeners.add_callback(key, cg.RawExpression("on_a"))
-    listeners.add_callback(alias, cg.RawExpression("on_b"))
+    listeners._add_callback(key, cg.RawExpression("on_a"))
+    listeners._add_callback(alias, cg.RawExpression("on_b"))
     ch.CORE.flush_tasks()
     assert "esphome::ConstantCallbackBlock<void(), 2> r0;" in _blocks()
-    assert "esphome::callback_blocks_install(&esphome__listener_blocks, 1);" in _main()
+    assert (
+        "esphome::callback_blocks_install((&esphome__listener_blocks), 1);" in _main()
+    )
 
 
 def test_entity_listeners_member_without_define() -> None:
@@ -946,9 +949,9 @@ def test_entity_listeners_member_without_define() -> None:
     listeners = ch.EntityListeners(
         _KEY, "raw_callback_", [], member_without=("USE_KEY_RAW", "callback_")
     )
-    listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
+    listeners._add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
-    assert "(key_a)->callback_," in _blocks()
+    assert "(key_a)->callback_)" in _blocks()
 
 
 def test_entity_listeners_without_entries_emit_nothing() -> None:
@@ -960,19 +963,19 @@ def test_entity_listeners_without_entries_emit_nothing() -> None:
 def test_entity_listeners_add_after_emit_raises() -> None:
     listeners = _key_listeners()
     key = cg.MockObj("key_a", "->")
-    listeners.add_callback(key, cg.RawExpression("on_a"))
+    listeners._add_callback(key, cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
     with pytest.raises(ValueError, match="after the blocks were emitted"):
-        listeners.add_callback(key, cg.RawExpression("on_a"))
+        listeners._add_callback(key, cg.RawExpression("on_a"))
 
 
 def test_entity_listeners_emit_again_in_the_next_run() -> None:
     """A module-level instance starts empty in every run."""
     listeners = _key_listeners()
-    listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
+    listeners._add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
     ch.CORE.reset()
-    listeners.add_callback(cg.MockObj("key_b", "->"), cg.RawExpression("on_b"))
+    listeners._add_callback(cg.MockObj("key_b", "->"), cg.RawExpression("on_b"))
     ch.CORE.flush_tasks()
     assert "key_b" in _blocks()
     assert "key_a" not in _blocks()
@@ -982,12 +985,29 @@ def test_entity_listeners_setup_stage_by_falling_priority() -> None:
     """Setup-time listeners run in the order their setup() calls did: higher setup priority first."""
     entity = cg.MockObj("key_a", "->")
     listeners = _key_listeners()
-    listeners.add_callback(
+    listeners._add_callback(
         entity, cg.RawExpression("late"), stage=listeners.SETUP, setup_priority=100.0
     )
-    listeners.add_callback(entity, cg.RawExpression("data_1"), stage=listeners.SETUP)
-    listeners.add_callback(entity, cg.RawExpression("data_2"), stage=listeners.SETUP)
+    listeners._add_callback(entity, cg.RawExpression("data_1"), stage=listeners.SETUP)
+    listeners._add_callback(entity, cg.RawExpression("data_2"), stage=listeners.SETUP)
     ch.CORE.flush_tasks()
     text = _blocks()
     order = [text.index(f"&{name})") for name in ("data_1", "data_2", "late")]
     assert order == sorted(order)
+
+
+def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function() -> (
+    None
+):
+    """Without a static address the method is called, with the parameters, from a generated function."""
+    listeners = _key_listeners([(ct.bool_, "state")])
+    listeners.add_method(
+        cg.MockObj("key_a", "->"),
+        cg.MockObj("mqtt_a", "->"),
+        cg.esphome_ns.class_("Mqtt"),
+        "on_state",
+    )
+    ch.CORE.flush_tasks()
+    assert "callback_method_thunk" not in _blocks()
+    assert "&esphome::callback_function_thunk<bool>" in _blocks()
+    assert "::mqtt_a->on_state(esphome__arg_state);" in "\n".join(_after_includes())

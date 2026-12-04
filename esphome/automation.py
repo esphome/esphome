@@ -2396,19 +2396,14 @@ async def build_callback_automation(
     """
     if (callback_method is None) == (listeners is None):
         raise ValueError("give one of callback_method and listeners")
-    # These forwarders bring their own filter
-    if when is None and (
+    custom = params is not None or forward is not None or when is not None
+    if not custom and (
         forwarder is TriggerOnTrueForwarder or forwarder is TriggerOnFalseForwarder
     ):
         if args:
             raise ValueError(f"{forwarder} triggers an automation with no arguments")
-        params = [(cg.bool_, "state")] if params is None else params
-        forward = [] if forward is None else forward
-        if not params or str(cg.safe_exp(params[0][0])) != "bool":
-            raise ValueError(f"{forwarder} filters a first parameter of type bool")
-        state = params[0][1]
-        when = state if forwarder is TriggerOnTrueForwarder else f"!{state}"
-    custom = params is not None or forward is not None or when is not None
+        params, forward, custom = [(cg.bool_, "state")], [], True
+        when = "state" if forwarder is TriggerOnTrueForwarder else "!state"
     if listeners is not None and not custom and forwarder is not None:
         raise ValueError(
             f"{forwarder} cannot be a listener; describe its filter with params, forward and when"
@@ -2432,7 +2427,7 @@ async def build_callback_automation(
         if listeners is None:
             cg.add(getattr(parent, callback_method)(callback))
         else:
-            listeners.add_callback(parent, callback, stage=listeners.AUTOMATION)
+            listeners._add_callback(parent, callback, stage=listeners.AUTOMATION)
         return
     obj = _automation_from_plan(plan, args, config)
     # Use template forwarder structs for deduplication. The compiler generates
