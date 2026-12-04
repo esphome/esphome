@@ -18,6 +18,9 @@
 #error "API_STATE_ENTITY_TYPE_(type, name, info, state, callback) must be defined before including api_entity_types.h"
 #endif
 
+// The .cpp files that include this expand handler definitions from these lines
+// NOLINTBEGIN(misc-definitions-in-headers)
+
 #ifdef USE_BINARY_SENSOR
 API_STATE_ENTITY_TYPE_(binary_sensor::BinarySensor, binary_sensor, ListEntitiesBinarySensorResponse,
                        BinarySensorStateResponse, binary_sensor_update)
@@ -101,3 +104,4 @@ API_ENTITY_TYPE_(event::Event, event, ListEntitiesEventResponse)
 #ifdef USE_UPDATE
 API_STATE_ENTITY_TYPE_(update::UpdateEntity, update, ListEntitiesUpdateResponse, UpdateStateResponse, update)
 #endif
+// NOLINTEND(misc-definitions-in-headers)
