@@ -247,10 +247,10 @@ class FlickerLightEffect : public LightEffect {
     const float alpha = this->alpha_;
     const float beta = 1.0f - alpha;
     out.set_state(true);
-    // Carry these over without noise: at their defaults the call would apply full color brightness and a color
+    // Copy these without noise: at their defaults the call would apply full color brightness and a color
     // temperature of 0 mireds, which is clamped to the coldest the light supports (with a warning on every step)
-    out.set_color_brightness(remote.get_color_brightness() * beta + current.get_color_brightness() * alpha);
-    out.set_color_temperature(remote.get_color_temperature() * beta + current.get_color_temperature() * alpha);
+    out.set_color_brightness(remote.get_color_brightness());
+    out.set_color_temperature(remote.get_color_temperature());
     out.set_brightness(remote.get_brightness() * beta + current.get_brightness() * alpha +
                        (random_cubic_float() * this->intensity_));
     out.set_red(remote.get_red() * beta + current.get_red() * alpha + (random_cubic_float() * this->intensity_));
