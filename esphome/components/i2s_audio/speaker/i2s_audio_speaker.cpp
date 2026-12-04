@@ -422,8 +422,11 @@ bool IRAM_ATTR I2SAudioSpeakerBase::i2s_on_sent_cb(i2s_chan_handle_t handle, i2s
 
   // The buffer the DMA starts now must already have a write record waiting. If it does not, the DMA plays it unwritten,
   // so this event takes the next buffer's record and every later timestamp is one buffer early.
-  if (uxQueueMessagesWaitingFromISR(this_speaker->write_records_queue_) <=
-      uxQueueMessagesWaitingFromISR(this_speaker->i2s_event_queue_)) {
+  // Events are read before records on purpose: if the task pops a pair between the reads on the other core, the check
+  // can only raise a false alarm instead of missing an underrun.
+  const UBaseType_t events_waiting = uxQueueMessagesWaitingFromISR(this_speaker->i2s_event_queue_);
+  const UBaseType_t records_waiting = uxQueueMessagesWaitingFromISR(this_speaker->write_records_queue_);
+  if (records_waiting <= events_waiting) {
     this_speaker->late_buffer_.store(1, std::memory_order_relaxed);
   }
 
