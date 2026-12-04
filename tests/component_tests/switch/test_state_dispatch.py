@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from tests.component_tests.helpers import dispatched_entities
 from tests.testing_helpers import get_define_value
 
 CONFIG = Path(__file__).parent / "config" / "state_dispatch.yaml"
@@ -18,10 +19,11 @@ def test_state_listeners_are_dispatch_blocks(
         "void esphome::switch_::switch_state_dispatch(switch_::Switch * esphome__entity, bool esphome__arg_state) {"
         in text
     )
-    assert "::sw_a->set_dispatch_calls_();" in main_cpp
+    table = dispatched_entities(main_cpp)
+    assert "__sw_a__pstorage" in table
     # An internal switch's MQTT companion never sends, so it gets no block
     assert "if (esphome__entity == ::sw_internal)" not in text
-    assert "sw_internal->set_dispatch_calls_" not in main_cpp
+    assert "__sw_internal__pstorage" not in table
     # sw_a's block: its MQTT companion, the copy and its automations
     block = text[text.index("if (esphome__entity == ::sw_a) {") :]
     block = block[: block.index("return;")]
@@ -61,8 +63,9 @@ def test_only_switches_with_a_block_are_flagged(
         Path(__file__).parent / "config" / "state_dispatch_no_mqtt.yaml"
     )
 
-    assert "::sw_auto->set_dispatch_calls_();" in main_cpp
-    assert "sw_none->set_dispatch_calls_" not in main_cpp
+    table = dispatched_entities(main_cpp)
+    assert "__sw_auto__pstorage" in table
+    assert "__sw_none__pstorage" not in table
     assert "if (esphome__entity == ::sw_none)" not in main_cpp
 
 
