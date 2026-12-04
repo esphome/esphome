@@ -39,7 +39,7 @@ from esphome.core.entity_helpers import (
     setup_device_class,
     setup_entity,
 )
-from esphome.cpp_generator import Expression, MockObj, MockObjClass
+from esphome.cpp_generator import MockObj, MockObjClass
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@esphome/core"]
@@ -250,16 +250,9 @@ def switch_schema(
 STATE_LISTENERS = cg.EntityListeners(Switch, "state_callback_", [(cg.bool_, "state")])
 
 
-def register_state_listener(
-    switch: MockObj,
-    call: Expression | None = None,
-    *,
-    method: tuple[MockObj, MockObjClass, str] | None = None,
-) -> None:
-    """Run ``call`` (built with ``parent_ref`` and ``STATE_LISTENERS.param("state")``, the published state), or
-    ``method=(obj, Class, "name")`` with the state, on each state change of ``switch``, from its listener
-    block in flash. Needs no RAM."""
-    STATE_LISTENERS.register(switch, call, method=method)
+# Run a call (built with parent_ref and STATE_LISTENERS.param("state")) or method=(obj, Class, "name")
+# with the state on each state change, from flash
+register_state_listener = STATE_LISTENERS.register
 
 
 _CALLBACK_AUTOMATIONS = (

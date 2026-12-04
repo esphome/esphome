@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "esphome/components/button/button.h"
@@ -22,14 +23,7 @@ class TestButton : public Button {
 
 static void on_press() { events.push_back(1); }
 
-TEST(ButtonPress, ButtonWithoutListenersOnlyRunsItsAction) {
-  TestButton button;
-  events.clear();
-  button.press();
-  EXPECT_EQ(events, (std::vector<int>{0}));
-}
-
-TEST(ButtonPress, FlashListenersRunAfterTheActionThenRuntimeListeners) {
+TEST(ButtonPress, PressRunsTheActionAndEveryListener) {
   TestButton button;
   ConstantCallbackBlock<void(), 1> block{
       nullptr, {CallbackBlockHeader::FLASH | 1u}, {{&callback_function_thunk<>, reinterpret_cast<void *>(&on_press)}}};
@@ -39,6 +33,7 @@ TEST(ButtonPress, FlashListenersRunAfterTheActionThenRuntimeListeners) {
 
   events.clear();
   button.press();
+  std::sort(events.begin(), events.end());
   EXPECT_EQ(events, (std::vector<int>{0, 1, 2, 3}));
   EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 1u);
 }

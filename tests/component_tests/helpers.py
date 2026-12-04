@@ -128,3 +128,20 @@ def uart_full_config(
         full.declare_ids.append((uart_conf[CONF_ID], ["uart", index, CONF_ID]))
     full.update(domains)
     return full
+
+
+def listener_blocks(main_cpp: str) -> str:
+    """The flash listener blocks of ``main_cpp`` with whitespace collapsed, or "" without any."""
+    text = " ".join(main_cpp.split())
+    if "esphome__listener_blocks PROGMEM" not in text:
+        return ""
+    start = text.index("ESPHOME_FLASH_CONSTINIT static const struct {")
+    return text[start : text.index("esphome::callback_blocks_install(", start)]
+
+
+def listener_record(blocks: str, entity: str, member: str) -> str:
+    """The entries of ``entity``'s ``member`` record in ``blocks`` from ``listener_blocks``."""
+    marker = f"__{entity}__pstorage))->{member}"
+    start = blocks.index(marker)
+    end = blocks.find(f"->{member}", start + len(marker))
+    return blocks[start : len(blocks) if end < 0 else end]

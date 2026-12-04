@@ -429,7 +429,6 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
         "ZB_HA_CUSTOM_ATTR_DEVICE_ID",
     )
     await add_zcl_device_handler(config, var, ep_id)
-    # switch is loaded already: only its setup calls this
     from esphome.components import switch
 
     switch.register_state_listener(
