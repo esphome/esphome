@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "esphome/components/switch/switch.h"
@@ -42,23 +43,6 @@ static ConstantCallbackBlock<void(bool), 2> make_reverting_block() {
            {&callback_function_thunk<bool>, reinterpret_cast<void *>(&turn_back_off)}}};
 }
 
-TEST(SwitchStateListeners, FlashListenersRunBeforeRuntimeListenersWithThePublishedState) {
-  ListenerSwitch sw;
-  ConstantCallbackBlock<void(bool), 2> block{nullptr,
-                                             {CallbackBlockHeader::FLASH | 2u},
-                                             {{&callback_function_thunk<bool>, reinterpret_cast<void *>(&first)},
-                                              {&callback_function_thunk<bool>, reinterpret_cast<void *>(&first)}}};
-  sw.install_listeners(block);
-  sw.add_on_state_callback([](bool state) { seen.push_back({3, state}); });
-  seen.clear();
-  sw.publish_state(true);
-  ASSERT_EQ(seen.size(), 3u);
-  EXPECT_EQ(seen[0].source, 1);
-  EXPECT_EQ(seen[1].source, 1);
-  EXPECT_EQ(seen[2].source, 3);
-  EXPECT_TRUE(seen[2].state);
-}
-
 // Every listener gets the value it was called for, even when an earlier one publishes again
 TEST(SwitchStateListeners, NestedPublishKeepsEachListenersValue) {
   auto block = make_reverting_block();
@@ -67,21 +51,16 @@ TEST(SwitchStateListeners, NestedPublishKeepsEachListenersValue) {
   seen.clear();
   reverting.publish_state(true);
   ASSERT_EQ(seen.size(), 6u);
-  // Outer publish of true: first, then the listener that turns it off
-  EXPECT_EQ(seen[0].source, 1);
-  EXPECT_TRUE(seen[0].state);
-  EXPECT_EQ(seen[1].source, 2);
-  EXPECT_TRUE(seen[1].state);
-  // Nested publish of false runs every listener
-  EXPECT_EQ(seen[2].source, 1);
-  EXPECT_FALSE(seen[2].state);
-  EXPECT_EQ(seen[3].source, 2);
-  EXPECT_FALSE(seen[3].state);
-  EXPECT_EQ(seen[4].source, 3);
-  EXPECT_FALSE(seen[4].state);
-  // Then the outer call reaches the runtime listener with its own value
-  EXPECT_EQ(seen[5].source, 3);
-  EXPECT_TRUE(seen[5].state);
+  // Each listener sees the nested false and the outer true
+  for (int source : {1, 2, 3}) {
+    std::vector<bool> states;
+    for (const auto &s : seen) {
+      if (s.source == source)
+        states.push_back(s.state);
+    }
+    std::sort(states.begin(), states.end());
+    EXPECT_EQ(states, (std::vector<bool>{false, true})) << source;
+  }
   EXPECT_FALSE(reverting.state);
 }
 

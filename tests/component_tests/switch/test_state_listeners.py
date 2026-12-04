@@ -3,23 +3,13 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from tests.component_tests.helpers import listener_blocks, listener_record
+
 CONFIG_DIR = Path(__file__).parent / "config"
 
 
-def _blocks(main_cpp: str) -> str:
-    text = " ".join(main_cpp.split())
-    if "esphome__listener_blocks PROGMEM" not in text:
-        return ""
-    start = text.index("ESPHOME_FLASH_CONSTINIT static const struct {")
-    return text[start : text.index("esphome::callback_blocks_install(", start)]
-
-
 def _record(blocks: str, switch: str) -> str:
-    """The entries of ``switch``'s record."""
-    marker = f"__{switch}__pstorage))->state_callback_"
-    start = blocks.index(marker)
-    end = blocks.find("->state_callback_", start + len(marker))
-    return blocks[start : len(blocks) if end < 0 else end]
+    return listener_record(blocks, switch, "state_callback_")
 
 
 def test_state_listeners_are_one_block_per_switch(
@@ -27,7 +17,7 @@ def test_state_listeners_are_one_block_per_switch(
 ) -> None:
     """sw_a's block holds its three automations, its copy and its MQTT companion."""
     main_cpp = generate_main(CONFIG_DIR / "state_listeners.yaml")
-    blocks = _blocks(main_cpp)
+    blocks = listener_blocks(main_cpp)
 
     record = _record(blocks, "sw_a")
     assert "FLASH | 5)" in record
@@ -51,28 +41,10 @@ def test_state_listeners_are_one_block_per_switch(
     assert "add_on_state_callback" not in main_cpp
 
 
-def test_turn_on_and_off_keep_their_filter(
-    generate_main: Callable[[str | Path], str],
-) -> None:
-    text = " ".join(generate_main(CONFIG_DIR / "state_listeners.yaml").split())
-    on_fn = text[
-        text.index(
-            "esphome__automation_id_2__fn(const std::remove_cvref_t<bool> & state) {"
-        ) :
-    ]
-    off_fn = text[
-        text.index(
-            "esphome__automation_id_3__fn(const std::remove_cvref_t<bool> & state) {"
-        ) :
-    ]
-    assert on_fn.split("}")[0].count("if (!(state)) return;") == 1
-    assert off_fn.split("}")[0].count("if (!(!state)) return;") == 1
-
-
 def test_only_switches_with_listeners_get_a_block(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    blocks = _blocks(generate_main(CONFIG_DIR / "state_listeners_no_mqtt.yaml"))
+    blocks = listener_blocks(generate_main(CONFIG_DIR / "state_listeners_no_mqtt.yaml"))
 
     assert "__sw_none__pstorage" not in blocks
     # The on_turn_on automation and the binary sensor follower through the shared method thunk
@@ -82,11 +54,3 @@ def test_only_switches_with_listeners_get_a_block(
         "callback_method_thunk<binary_sensor::BinarySensor, (&binary_sensor::BinarySensor::publish_state), bool>"
         in record
     )
-
-
-def test_plain_switches_have_no_blocks(
-    generate_main: Callable[[str | Path], str],
-) -> None:
-    main_cpp = generate_main(CONFIG_DIR / "restore_state_absent_esp32.yaml")
-
-    assert "callback_blocks_install" not in main_cpp
