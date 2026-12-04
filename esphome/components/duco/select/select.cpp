@@ -47,8 +47,8 @@ void DucoSelect::control(size_t index) {
 static constexpr uint8_t BYPASS_ADDRESS = 0x01;
 static constexpr uint8_t BYPASS_GROUP = 0x0a;
 static constexpr uint8_t BYPASS_PARAMETER = 0x10;
-static constexpr uint8_t BYPASS_CODES[] = {0x00, 0x02, 0x01};
-static constexpr uint8_t ADAPTIVE_BYPASS_CODES[] = {0x01, 0x00};
+static constexpr uint8_t BYPASS_CODES[] PROGMEM = {0x00, 0x02, 0x01};
+static constexpr uint8_t ADAPTIVE_BYPASS_CODES[] PROGMEM = {0x01, 0x00};
 static constexpr uint32_t BYPASS_READBACK_DELAY_MS = 1500;
 static constexpr uint32_t BYPASS_READBACK_TIMEOUT_ID = 0;
 
@@ -72,7 +72,7 @@ void DucoParameterSelect::receive_response(const DucoMessage &message) {
   if (message.size < 4)
     return;
   for (size_t i = 0; i < this->code_count_; i++) {
-    if (message.data[3] == this->codes_[i]) {
+    if (message.data[3] == progmem_read_byte(&this->codes_[i])) {
       this->publish_state(i);
       return;
     }
@@ -83,7 +83,7 @@ void DucoParameterSelect::control(size_t index) {
   this->cancel_timeout(BYPASS_READBACK_TIMEOUT_ID);
   this->write_pending_ = true;
   this->parent_->send(this, FUNCTION_PARAMETER,
-                      {BYPASS_ADDRESS, this->parameter_, BYPASS_GROUP, this->codes_[index], 0, 0, 0});
+                      {BYPASS_ADDRESS, this->parameter_, BYPASS_GROUP, progmem_read_byte(&this->codes_[index]), 0, 0, 0});
 }
 
 }  // namespace esphome::duco
