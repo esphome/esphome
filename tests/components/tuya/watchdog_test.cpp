@@ -452,6 +452,8 @@ TEST_F(TuyaWatchdogTest, WriteDroppedWithoutAQueryRepublishesTheLastReport) {
     this->loop_();
     this->expire_reply_();
   }
+  // the three unanswered queries have republished it
+  App.scheduler.call(millis());
   std::vector<bool> published;
   this->sut_.register_listener(1, [&published](const TuyaDatapoint &dp) { published.push_back(dp.value_bool); });
   published.clear();
@@ -461,6 +463,26 @@ TEST_F(TuyaWatchdogTest, WriteDroppedWithoutAQueryRepublishesTheLastReport) {
   App.scheduler.call(millis());
 
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 3U);
+  EXPECT_EQ(published, std::vector<bool>{false});
+}
+
+// A write without a report whose query also gets no reply gives the entities the last value from the MCU again
+TEST_F(TuyaWatchdogTest, UnansweredFollowUpQueryRepublishesTheLastReport) {
+  this->initialized_();
+  this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
+  std::vector<bool> published;
+  this->sut_.register_listener(1, [&published](const TuyaDatapoint &dp) { published.push_back(dp.value_bool); });
+  published.clear();
+
+  this->write_bool_(1, true);
+  this->expire_reply_();
+  this->allow_send_();
+  this->loop_();
+  App.scheduler.call(millis());
+  EXPECT_TRUE(published.empty());
+  this->expire_reply_();
+  App.scheduler.call(millis());
+
   EXPECT_EQ(published, std::vector<bool>{false});
 }
 
