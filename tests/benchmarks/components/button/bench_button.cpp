@@ -16,7 +16,7 @@ class BenchButton : public Button {
 };
 
 // --- Button::press() ---
-// Measures: press_action() for a button without listeners, which skips the dispatch call.
+// Measures: press() of a button without listeners, which skips the dispatch call.
 
 static void ButtonPress(benchmark::State &state) {
   BenchButton button;
@@ -33,13 +33,13 @@ static void ButtonPress(benchmark::State &state) {
 BENCHMARK(ButtonPress);
 
 // --- Button::press() with an on_press listener ---
-// Measures the generated dispatch function that runs the listeners added in codegen.
+// Measures the call into the generated dispatch function.
 
 static uint64_t callback_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static BenchButton callback_button;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void ButtonPress_WithCallback(benchmark::State &state) {
-  // As codegen configures a button that has a block in the dispatch function
+  // Flagged as codegen does for a button with a block
   callback_button.configure("test_button", 1U << ENTITY_FIELD_DISPATCH_SHIFT);
 
   for (auto _ : state) {

@@ -24,7 +24,7 @@ static void record(Source source, Button *button, int listener) {
 
 class TestButton : public Button {
  public:
-  // As codegen configures it: only a button with a block in the dispatch function has the flag
+  // Flagged as codegen does for a button with a block
   explicit TestButton(bool dispatched) {
     this->configure_entity_("button", 0, dispatched ? 1U << ENTITY_FIELD_DISPATCH_SHIFT : 0);
   }

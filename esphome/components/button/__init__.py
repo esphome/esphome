@@ -134,10 +134,8 @@ PRESS_DISPATCH = cg.EntityDispatch(
 
 
 def register_press_listener(button: MockObj, call: Expression) -> None:
-    """Run ``call`` on each press of ``button``, from the generated dispatch function, so the
-    button keeps no callback list. Call it from ``to_code``; name variables in ``call`` with
-    ``automation.parent_ref`` (``parent_ref(parent).on_press()``). Calls run after
-    ``press_action()`` and before listeners added with ``add_on_press_callback()``.
+    """Run ``call`` (built with ``parent_ref``) on each press of ``button``, from the generated
+    dispatch: after ``press_action()``, before ``add_on_press_callback()`` listeners. Needs no RAM.
     """
     PRESS_DISPATCH.add(button, call)
 
