@@ -388,7 +388,8 @@ template<typename T> class StatefulEntityBase : public EntityBase {
     // Capture old_state before set_state_value — current pointer aliases subclass storage
     bool has_full_cbs = !this->full_state_callbacks_.empty();
     // Built engaged then reset: copying an optional built empty trips GCC 10 -Wmaybe-uninitialized.
-    // With no current state, new_state holds a value (early returns above).
+    // With no current state, new_state holds a value (early returns above). T is copied on every
+    // change, which compiles away for bool, the only T in the tree; revisit for a costly T.
     // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     optional<T> old_state(std::in_place, current != nullptr ? *current : *new_state);
     if (!has_full_cbs || current == nullptr)
