@@ -452,6 +452,8 @@ TEST_F(TuyaWatchdogTest, WriteDroppedWithoutAQueryRepublishesTheLastReport) {
     this->loop_();
     this->expire_reply_();
   }
+  // the three unanswered queries have republished it
+  App.scheduler.call(millis());
   std::vector<bool> published;
   this->sut_.register_listener(1, [&published](const TuyaDatapoint &dp) { published.push_back(dp.value_bool); });
   published.clear();
