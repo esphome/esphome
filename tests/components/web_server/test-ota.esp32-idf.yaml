@@ -1,5 +1,6 @@
 packages:
   device_base: !include common.yaml
+  all_entities: !include common_all_entities.yaml
 
 # Enable OTA for multipart upload testing
 ota:
