@@ -2665,7 +2665,6 @@ message EventResponse {
   uint32 device_id = 3 [(field_ifdef) = "USE_DEVICES"];
 }
 
-// Experimental IDs 165-167; not compatible with upstream allocations.
 message ListEntitiesHumidifierResponse {
   option (id) = 165;
   option (base_class) = "InfoResponseProtoMessage";
