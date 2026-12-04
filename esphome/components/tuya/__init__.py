@@ -1,4 +1,4 @@
-import re
+from collections.abc import Callable
 
 from esphome import automation, pins
 from esphome.automation import parent_ref
@@ -8,6 +8,7 @@ from esphome.components.sensor import Sensor
 from esphome.components.text_sensor import TextSensor
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_DAY,
     CONF_ID,
     CONF_ON_ERROR,
     CONF_SENSOR_DATAPOINT,
@@ -38,7 +39,6 @@ CONF_STATUS_PIN = "status_pin"
 CONF_FORCE_TIME_SYNC = "force_time_sync"
 CONF_WEATHER = "weather"
 CONF_ON_WEATHER_REQUEST = "on_weather_request"
-WEATHER_OPTIONS = (CONF_UPDATE_INTERVAL, CONF_ON_WEATHER_REQUEST)
 
 tuya_ns = cg.esphome_ns.namespace("tuya")
 TuyaDatapointType = tuya_ns.enum("TuyaDatapointType", is_class=True)
@@ -71,37 +71,57 @@ DATAPOINT_TYPES = {
 TuyaSendWeatherAction = tuya_ns.class_("TuyaSendWeatherAction", automation.Action)
 
 # fmt: off
-WEATHER_INT_KEYS = {
-    "w.temp", "w.humidity", "w.pressure", "w.realFeel", "w.uvi", "w.windLevel",
-    "w.aqi", "w.qualityLevel", "w.pm10", "w.pm25", "w.o3", "w.no2", "w.co", "w.so2",
-    "w.thigh", "w.tlow",
+# YAML label: Tuya key, for the values sent as integers and as strings
+WEATHER_INT_LABELS = {
+    "temperature": "w.temp", "temperature_high": "w.thigh", "temperature_low": "w.tlow",
+    "feels_like": "w.realFeel", "humidity": "w.humidity", "pressure": "w.pressure",
+    "uv_index": "w.uvi", "aqi": "w.aqi", "air_quality_level": "w.qualityLevel",
+    "wind_level": "w.windLevel", "pm10": "w.pm10", "pm2_5": "w.pm25", "o3": "w.o3",
+    "no2": "w.no2", "co": "w.co", "so2": "w.so2",
 }
-WEATHER_STRING_KEYS = {
-    "w.conditionNum", "w.condition", "w.tips", "w.windSpeed", "w.windDir", "w.sunrise",
-    "w.sunset", "w.sunRise", "w.sunSet", "w.currdate", "w.rank", "w.quality", "c.area",
-    "c.city", "c.province",
+WEATHER_STRING_LABELS = {
+    "condition_code": "w.conditionNum", "condition": "w.condition", "tips": "w.tips",
+    "wind_speed": "w.windSpeed", "wind_direction": "w.windDir", "sunrise": "w.sunrise",
+    "sunset": "w.sunset", "date": "w.currdate", "rank": "w.rank", "air_quality": "w.quality",
+    "area": "c.area", "city": "c.city", "province": "c.province",
 }
 # fmt: on
-WEATHER_KEYS = WEATHER_INT_KEYS | WEATHER_STRING_KEYS
-WEATHER_FORECAST_RE = re.compile(r"^(w\.[A-Za-z0-9]+)\.([0-6])$")
-_FORECAST = [f"{k}.{d}" for k in sorted(WEATHER_KEYS) if k[0] == "w" for d in range(7)]
-WEATHER_CONFIG_KEYS = sorted(WEATHER_KEYS) + _FORECAST
+WEATHER_LABELS = WEATHER_INT_LABELS | WEATHER_STRING_LABELS
 WEATHER_INT_RANGE = cv.int_range(min=-(2**31), max=2**31 - 1)
+CONF_FORECAST = "forecast"
 
 
-def weather_base_key(key: str) -> str | None:
-    m = WEATHER_FORECAST_RE.match(key)
-    base = m.group(1) if m else key
-    return base if base in WEATHER_KEYS else None
+def weather_takes_sensor(label: str) -> bool:
+    return label == "wind_speed" or label in WEATHER_INT_LABELS
 
 
-def weather_key_is_string(key: str) -> bool:
-    return weather_base_key(key) in WEATHER_STRING_KEYS
+def weather_schema(value: Callable[[str], object], options: dict) -> cv.Schema:
+    """The weather labels with ``value(label)`` as validator; the forecast days 1 to 6 are a list."""
+
+    def labels(prefix: str) -> dict:
+        return {
+            cv.Optional(label): value(label)
+            for label, key in WEATHER_LABELS.items()
+            if key.startswith(prefix)
+        }
+
+    day = {cv.Required(CONF_DAY): cv.int_range(min=1, max=6), **labels("w.")}
+    forecast = cv.ensure_list(cv.Schema(day))
+    return cv.Schema({**options, **labels(""), cv.Optional(CONF_FORECAST): forecast})
 
 
-def weather_key_takes_sensor(key: str) -> bool:
-    base = weather_base_key(key)
-    return base == "w.windSpeed" or base in WEATHER_INT_KEYS
+def weather_values(config: ConfigType) -> list[tuple[str, str, object]]:
+    """(label, Tuya key, value) of each label set; a forecast day is the key suffix .<day>."""
+    forecast = config.get(CONF_FORECAST, [])
+    if len({day[CONF_DAY] for day in forecast}) != len(forecast):
+        raise cv.Invalid("a forecast day is given twice", [CONF_FORECAST])
+    days = [("", config)] + [(f".{day[CONF_DAY]}", day) for day in forecast]
+    return [
+        (label, WEATHER_LABELS[label] + suffix, conf[label])
+        for suffix, conf in days
+        for label in conf
+        if label in WEATHER_LABELS
+    ]
 
 
 CONF_TUYA_ID = "tuya_id"
@@ -130,27 +150,6 @@ def _validate_time_options(config: ConfigType) -> ConfigType:
     return config
 
 
-def weather_key(value: str) -> str:
-    value = cv.string_strict(value)
-    if weather_base_key(value) is None:
-        raise cv.Invalid(
-            f"'{value}' is not a Tuya weather key; known keys: "
-            f"{', '.join(sorted(WEATHER_KEYS))}, with an optional forecast day 0-6 (w.temp.1 = tomorrow)"
-        )
-    return value
-
-
-def _weather_sources(config: ConfigType, options: tuple[str, ...]) -> list[str]:
-    keys = [key for key in config if key not in options]
-    for key in keys:
-        try:
-            weather_key(key)
-        except cv.Invalid as err:
-            err.prepend([key])
-            raise
-    return keys
-
-
 def _runs_script(node: object) -> bool:
     if isinstance(node, dict):
         return "script.execute" in node or any(_runs_script(v) for v in node.values())
@@ -158,11 +157,9 @@ def _runs_script(node: object) -> bool:
 
 
 def validate_weather_sources(config: ConfigType) -> ConfigType:
-    if not (
-        _weather_sources(config, WEATHER_OPTIONS) or CONF_ON_WEATHER_REQUEST in config
-    ):
+    if not weather_values(config) and CONF_ON_WEATHER_REQUEST not in config:
         raise cv.Invalid(
-            "weather needs at least one Tuya key with an entity id, or on_weather_request"
+            "weather needs at least one value with an entity id, or on_weather_request"
         )
     if _runs_script(config.get(CONF_ON_WEATHER_REQUEST)):
         raise cv.Invalid(
@@ -199,7 +196,10 @@ UART_SCHEMA = cv.All(
             cv.Optional(CONF_FORCE_TIME_SYNC, default=False): cv.boolean,
             cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
             cv.Optional(CONF_WEATHER): cv.All(
-                cv.Schema(
+                weather_schema(
+                    lambda label: cv.use_id(
+                        Sensor if weather_takes_sensor(label) else TextSensor
+                    ),
                     {
                         cv.Optional(
                             CONF_UPDATE_INTERVAL, default="30min"
@@ -209,14 +209,7 @@ UART_SCHEMA = cv.All(
                         ): automation.validate_synchronous_automation(
                             CONF_ON_WEATHER_REQUEST, "the answer to the MCU"
                         ),
-                        **{
-                            cv.Optional(key): cv.use_id(
-                                Sensor if weather_key_takes_sensor(key) else TextSensor
-                            )
-                            for key in WEATHER_CONFIG_KEYS
-                        },
                     },
-                    extra=cv.ALLOW_EXTRA,
                 ),
                 validate_weather_sources,
             ),
@@ -270,12 +263,11 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
         interval = weather[CONF_UPDATE_INTERVAL].total_milliseconds
         never = interval == cv.SCHEDULER_DONT_RUN
         cg.add(var.set_weather_update_interval(0 if never else interval))
-        sources = [key for key in weather if key not in WEATHER_OPTIONS]
-        sensors = sum(1 for key in sources if weather_key_takes_sensor(key))
+        sources = weather_values(weather)
+        sensors = sum(1 for label, _, _ in sources if weather_takes_sensor(label))
         cg.add(var.init_weather_sources(sensors, len(sources) - sensors))
-        for key in sources:
-            source = await cg.get_variable(weather[key])
-            cg.add(var.add_weather_source(key, source))
+        for _, key, source_id in sources:
+            cg.add(var.add_weather_source(key, await cg.get_variable(source_id)))
         keys = cg.std_vector.template(cg.std_string).operator("const").operator("ref")
         for conf in weather.get(CONF_ON_WEATHER_REQUEST, []):
             await automation.build_callback_automation(
@@ -291,24 +283,20 @@ def FILTER_SOURCE_FILES() -> list[str]:
 
 
 def validate_send_weather(config: ConfigType) -> ConfigType:
-    if not _weather_sources(config, (CONF_ID, CONF_ON_ERROR)):
-        raise cv.Invalid("tuya.send_weather needs at least one Tuya key")
+    if not weather_values(config):
+        raise cv.Invalid("tuya.send_weather needs at least one value")
     return config
 
 
 SEND_WEATHER_SCHEMA = cv.All(
-    cv.Schema(
+    weather_schema(
+        lambda label: cv.templatable(
+            cv.string if label in WEATHER_STRING_LABELS else WEATHER_INT_RANGE
+        ),
         {
             cv.GenerateID(): cv.use_id(TuyaUART),
             cv.Optional(CONF_ON_ERROR): automation.validate_automation(single=True),
-            **{
-                cv.Optional(key): cv.templatable(
-                    cv.string if weather_key_is_string(key) else WEATHER_INT_RANGE
-                )
-                for key in WEATHER_CONFIG_KEYS
-            },
         },
-        extra=cv.ALLOW_EXTRA,
     ),
     validate_send_weather,
 )
@@ -325,11 +313,10 @@ async def tuya_send_weather_to_code(
 ) -> MockObj:
     cg.add_define("USE_TUYA_WEATHER")
     parent = await cg.get_variable(config[CONF_ID])
-    sources = _weather_sources(config, (CONF_ID, CONF_ON_ERROR))
+    sources = weather_values(config)
     var = cg.new_Pvariable(action_id, template_arg, parent, len(sources))
-    for key in sources:
-        value = config[key]
-        string = weather_key_is_string(key)
+    for label, key, value in sources:
+        string = label in WEATHER_STRING_LABELS
         if not string or cg.is_template(value):
             type_ = cg.std_string if string else cg.int32
             value = await cg.templatable(value, args, type_)

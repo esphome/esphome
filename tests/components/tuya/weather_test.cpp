@@ -200,6 +200,7 @@ class TuyaWeatherTest : public ::testing::Test {
   void before_init_done_() { this->sut_.init_state_ = TuyaInitState::INIT_DATAPOINT; }
   bool update_empty_() const { return this->sut_.weather_update_empty_; }
   uint8_t unrequested_() const { return this->sut_.weather_unrequested_; }
+  bool empty_warned_() const { return this->sut_.weather_empty_warned_; }
 
   // The frame that waits for its ack gets none and is dropped
   void lose_frame_() {
@@ -280,10 +281,33 @@ TEST_F(TuyaWeatherTest, ForecastKeyWithoutForecastRequestIsNotSent) {
 
 TEST_F(TuyaWeatherTest, StringLimitIs99Bytes) {
   this->enable_({"w.conditionNum", "w.windDir"});
-  EXPECT_TRUE(this->sut_.send_weather(
+  // the value that fits is sent, the call reports the one left out
+  EXPECT_FALSE(this->sut_.send_weather(
       {string_value("w.conditionNum", std::string(100, 'a')), string_value("w.windDir", std::string(99, 'b'))}));
   Bytes expected{0x01};
   put_entry(expected, "w.windDir", 0x01, Bytes(99, 'b'));
+  EXPECT_EQ(this->weather_frame_(), expected);
+}
+
+// A value too long for the frame is reported by the call inside a request too
+TEST_F(TuyaWeatherTest, TooLongStringInARequestIsReported) {
+  bool long_sent = true, short_sent = false;
+  this->sut_.add_on_weather_request_callback([&](const std::vector<std::string> &) {
+    long_sent = this->sut_.send_weather({string_value("w.conditionNum", std::string(100, 'a'))});
+    short_sent = this->sut_.send_weather({int_value("w.temp", 21)});
+  });
+  EXPECT_EQ(this->request_(), 0x00);
+  EXPECT_FALSE(long_sent);
+  EXPECT_TRUE(short_sent);
+}
+
+// The MCU asks for w.sunRise or for w.sunrise: the key goes out as it spelled it, a forecast day too
+TEST_F(TuyaWeatherTest, KeyIsSentInTheSpellingOfTheMcu) {
+  this->enable_({"w.sunRise", "w.date.2"});
+  EXPECT_TRUE(this->sut_.send_weather({string_value("w.sunrise", "06:10"), string_value("w.sunrise.1", "06:12")}));
+  Bytes expected{0x01};
+  put_entry(expected, "w.sunRise.0", 0x01, {'0', '6', ':', '1', '0'});
+  put_entry(expected, "w.sunRise.1", 0x01, {'0', '6', ':', '1', '2'});
   EXPECT_EQ(this->weather_frame_(), expected);
 }
 
@@ -702,11 +726,19 @@ TEST_F(TuyaWeatherTest, SourceWithoutAStateIsLeftOut) {
   temp.publish_state(21.0f);
   Bytes expected{0x01};
   put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  EXPECT_FALSE(this->empty_warned_());
   EXPECT_EQ(this->request_(), 0x00);
   EXPECT_EQ(this->weather_frame_(), expected);
+  // named in a warning once, until an answer has every source
+  EXPECT_TRUE(this->empty_warned_());
   this->advance_(PAST_DEBOUNCE_MS);
   EXPECT_EQ(this->request_(), 0x00);
   EXPECT_EQ(this->weather_frame_(), expected);
+  humidity.publish_state(50.0f);
+  dir.publish_state("NE");
+  this->advance_(PAST_DEBOUNCE_MS);
+  EXPECT_EQ(this->request_(), 0x00);
+  EXPECT_FALSE(this->empty_warned_());
 }
 
 TEST_F(TuyaWeatherTest, NoSourceWithAStateGetsFailureResult) {

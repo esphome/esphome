@@ -207,8 +207,11 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool build_weather_payload_(std::span<const TuyaWeatherValue> values, std::vector<uint8_t> &payload, bool &dropped);
   void queue_weather_frame_(std::vector<uint8_t> &&payload, TuyaWeatherFrame kind);
   bool weather_answer_queued_() const;
+  /// The key or its forecast base as the MCU spelled it, nullptr when the MCU did not ask for it
+  const std::string *requested_weather_key_(StringRef key) const;
   bool weather_key_requested_(StringRef key) const;
   bool weather_source_skipped_(const char *key);
+  void note_weather_source_empty_(const char *key, const LogString *name);
   uint8_t configured_weather_days_() const;
   TuyaWeatherFrame weather_answer_kind_() const;
   void add_pending_weather_(StringRef key, bool is_string, int32_t value_int, StringRef value_string);
@@ -224,6 +227,8 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool collecting_weather_ = false;       // inside collect_weather_: send_weather() collects into pending_weather_
   bool weather_incomplete_ = false;       // last answer left out a value (no state, out of range, too long)
   bool weather_overflow_ = false;         // last answer had more than WEATHER_MAX_VALUES values
+  bool weather_source_empty_ = false;     // a source of this answer has no value
+  bool weather_empty_warned_ = false;     // so had the answer before, its sources were named in a warning
   std::vector<std::string> weather_keys_;
   uint8_t weather_forecast_days_ = 0;  // w.date.N in the enable list: values w.<key>.<day> for day < N
   std::vector<TuyaWeatherValue> pending_weather_;

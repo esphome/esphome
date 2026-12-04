@@ -14,16 +14,20 @@ text_sensor:
 tuya:
   weather:
     update_interval: 30min
-    w.temp: weather_temperature
-    w.thigh.1: weather_temperature
-    w.windSpeed: weather_wind_speed
-    w.conditionNum: weather_condition
+    temperature: weather_temperature
+    wind_speed: weather_wind_speed
+    condition_code: weather_condition
+    forecast:
+      - day: 1
+        temperature_high: weather_temperature
     on_weather_request:
       - then:
           - tuya.send_weather:
-              w.humidity: 55
-              w.windDir: "NE"
-              w.tlow.1: !lambda "return 3;"
+              humidity: 55
+              wind_direction: "NE"
+              forecast:
+                - day: 1
+                  temperature_low: !lambda "return 3;"
               on_error:
                 - logger.log: "weather values refused"
           - logger.log:

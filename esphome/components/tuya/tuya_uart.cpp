@@ -582,6 +582,7 @@ void TuyaUART::process_command_queue_() {
     this->reader_.drop_kept();
     this->handling_frame_ = true;
     TuyaCommand &head = this->command_queue_.front();
+    // a weather frame is not sent again: its payload moves to the paced writer, any other command stays for a resend
     this->send_raw_command_(head.cmd == TuyaCommandType::WEATHER_DATA ? std::move(head) : head);
     this->handling_frame_ = false;
     if (!this->expected_response_.has_value())

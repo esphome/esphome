@@ -28,12 +28,6 @@ template<typename... Ts> class TuyaSendWeatherAction final : public Action<Ts...
     this->entries_.push_back(Entry{key, true, {}, {}, constant});
   }
   Trigger<Ts...> *get_error_trigger() { return &this->error_trigger_; }
-  void play_complex(const Ts &...x) override {
-    if (this->send_(x...)) {
-      this->num_running_++;
-      this->play_next_(x...);
-    }
-  }
   void play(const Ts &...x) override { this->send_(x...); }
 
  protected:

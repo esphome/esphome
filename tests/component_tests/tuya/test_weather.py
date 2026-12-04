@@ -9,48 +9,44 @@ from esphome.components.tuya import (
     CONF_WEATHER,
     CONFIG_SCHEMA,
     SEND_WEATHER_SCHEMA,
-    weather_base_key,
-    weather_key_is_string,
-    weather_key_takes_sensor,
+    WEATHER_LABELS,
+    weather_takes_sensor,
+    weather_values,
 )
 from esphome.const import CONF_UPDATE_INTERVAL
 
 
-def test_weather_base_key() -> None:
-    assert weather_base_key("w.temp") == "w.temp"
-    assert weather_base_key("w.temp.1") == "w.temp"
-    assert weather_base_key("w.pm25.0") == "w.pm25"
-    assert weather_base_key("w.sunRise") == "w.sunRise"
-    assert weather_base_key("c.city") == "c.city"
-    assert weather_base_key("w.temp.7") is None
-    assert weather_base_key("w.unknown") is None
-    assert weather_base_key("c.city.1") is None
+def test_weather_labels_map_to_distinct_tuya_keys() -> None:
+    assert WEATHER_LABELS["temperature"] == "w.temp"
+    assert WEATHER_LABELS["pm2_5"] == "w.pm25"
+    assert WEATHER_LABELS["city"] == "c.city"
+    assert len(set(WEATHER_LABELS.values())) == len(WEATHER_LABELS)
 
 
-def test_weather_key_types() -> None:
-    assert weather_key_takes_sensor("w.humidity")
-    assert weather_key_takes_sensor("w.windSpeed")
-    assert weather_key_takes_sensor("w.windSpeed.2")
-    assert not weather_key_takes_sensor("w.conditionNum")
-    assert weather_key_is_string("w.windSpeed")
-    assert weather_key_is_string("w.conditionNum.1")
-    assert not weather_key_is_string("w.temp")
+def test_weather_label_types() -> None:
+    assert weather_takes_sensor("humidity")
+    assert weather_takes_sensor("wind_speed")
+    assert not weather_takes_sensor("condition_code")
 
 
 def test_weather_sources() -> None:
     config = CONFIG_SCHEMA(
-        {CONF_WEATHER: {"w.temp": "temp_id", "w.conditionNum": "condition_id"}}
+        {CONF_WEATHER: {"temperature": "temp_id", "condition_code": "condition_id"}}
     )
 
     weather = config[CONF_WEATHER]
-    assert weather["w.temp"].id == "temp_id"
-    assert weather["w.conditionNum"].id == "condition_id"
+    assert weather["temperature"].id == "temp_id"
+    assert weather["condition_code"].id == "condition_id"
     assert weather[CONF_UPDATE_INTERVAL].total_milliseconds == 30 * 60 * 1000
+    assert [(label, key) for label, key, _ in weather_values(weather)] == [
+        ("temperature", "w.temp"),
+        ("condition_code", "w.conditionNum"),
+    ]
 
 
 def test_weather_update_interval_never() -> None:
     config = CONFIG_SCHEMA(
-        {CONF_WEATHER: {"w.temp": "temp_id", CONF_UPDATE_INTERVAL: "never"}}
+        {CONF_WEATHER: {"temperature": "temp_id", CONF_UPDATE_INTERVAL: "never"}}
     )
 
     interval = config[CONF_WEATHER][CONF_UPDATE_INTERVAL].total_milliseconds
@@ -58,12 +54,17 @@ def test_weather_update_interval_never() -> None:
 
 
 def test_weather_unknown_key() -> None:
-    with pytest.raises(cv.Invalid, match="is not a Tuya weather key"):
-        CONFIG_SCHEMA({CONF_WEATHER: {"w.rain": "rain_id"}})
+    with pytest.raises(cv.Invalid, match="extra keys not allowed"):
+        CONFIG_SCHEMA({CONF_WEATHER: {"rain": "rain_id"}})
+
+
+def test_weather_tuya_key_is_not_a_label() -> None:
+    with pytest.raises(cv.Invalid, match="extra keys not allowed"):
+        CONFIG_SCHEMA({CONF_WEATHER: {"w.temp": "temp_id"}})
 
 
 def test_weather_needs_a_source() -> None:
-    with pytest.raises(cv.Invalid, match="needs at least one Tuya key"):
+    with pytest.raises(cv.Invalid, match="needs at least one value"):
         CONFIG_SCHEMA({CONF_WEATHER: {CONF_UPDATE_INTERVAL: "30min"}})
 
 
@@ -76,30 +77,43 @@ def test_weather_request_automation_alone() -> None:
 def test_weather_update_interval_minimum() -> None:
     with pytest.raises(cv.Invalid, match="at least 1min"):
         CONFIG_SCHEMA(
-            {CONF_WEATHER: {"w.temp": "temp_id", CONF_UPDATE_INTERVAL: "30s"}}
+            {CONF_WEATHER: {"temperature": "temp_id", CONF_UPDATE_INTERVAL: "30s"}}
         )
 
 
 def test_send_weather() -> None:
-    config = SEND_WEATHER_SCHEMA({"w.temp": 21, "w.windDir": "NE"})
+    config = SEND_WEATHER_SCHEMA({"temperature": 21, "wind_direction": "NE"})
 
-    assert config["w.temp"] == 21
-    assert config["w.windDir"] == "NE"
+    assert weather_values(config) == [
+        ("temperature", "w.temp", 21),
+        ("wind_direction", "w.windDir", "NE"),
+    ]
+
+
+def test_send_weather_forecast() -> None:
+    config = SEND_WEATHER_SCHEMA(
+        {"forecast": [{"day": 1, "temperature_low": 3}, {"day": 2, "sunrise": "6:10"}]}
+    )
+
+    assert weather_values(config) == [
+        ("temperature_low", "w.tlow.1", 3),
+        ("sunrise", "w.sunrise.2", "6:10"),
+    ]
 
 
 def test_send_weather_on_error() -> None:
-    config = SEND_WEATHER_SCHEMA({"w.temp": 21, "on_error": [{"delay": "1s"}]})
+    config = SEND_WEATHER_SCHEMA({"temperature": 21, "on_error": [{"delay": "1s"}]})
 
     assert "on_error" in config
 
 
 def test_send_weather_string_for_int_key() -> None:
     with pytest.raises(cv.Invalid):
-        SEND_WEATHER_SCHEMA({"w.temp": "warm"})
+        SEND_WEATHER_SCHEMA({"temperature": "warm"})
 
 
 def test_send_weather_needs_a_key() -> None:
-    with pytest.raises(cv.Invalid, match="needs at least one Tuya key"):
+    with pytest.raises(cv.Invalid, match="needs at least one value"):
         SEND_WEATHER_SCHEMA({})
 
 
@@ -111,9 +125,26 @@ def test_weather_request_rejects_deferring_actions() -> None:
 
 
 def test_weather_forecast_source() -> None:
-    config = CONFIG_SCHEMA({CONF_WEATHER: {"w.thigh.1": "high_id"}})
+    forecast = [{"day": 1, "temperature_high": "high_id"}]
+    config = CONFIG_SCHEMA({CONF_WEATHER: {"forecast": forecast}})
 
-    assert config[CONF_WEATHER]["w.thigh.1"].id == "high_id"
+    ((label, key, source),) = weather_values(config[CONF_WEATHER])
+    assert (label, key, source.id) == ("temperature_high", "w.thigh.1", "high_id")
+
+
+@pytest.mark.parametrize(
+    ("forecast", "error"),
+    [
+        ([{"day": 0, "temperature": "id"}], "value must be at least 1"),
+        ([{"day": 7, "temperature": "id"}], "value must be at most 6"),
+        ([{"temperature": "id"}], "required key not provided"),
+        ([{"day": 1, "city": "id"}], "extra keys not allowed"),
+        ([{"day": 1, "humidity": "a"}, {"day": 1, "pm10": "b"}], "given twice"),
+    ],
+)
+def test_weather_forecast_is_validated(forecast: list[dict], error: str) -> None:
+    with pytest.raises(cv.Invalid, match=error):
+        CONFIG_SCHEMA({CONF_WEATHER: {"forecast": forecast}})
 
 
 def test_weather_request_rejects_script_execute() -> None:
