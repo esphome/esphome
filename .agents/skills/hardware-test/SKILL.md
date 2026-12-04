@@ -160,7 +160,8 @@ ESP-IDF OTA image: `.esphome/build/<name>/build/firmware.ota.bin`. LibreTiny OTA
 Per-topic scripts, each described in the matching `reference/recipes/<component>.md`:
 
 - `ac_dimmer/` (ESP8266 zero cross and gate timing loop harness with noise injection, per window and per phase
-  summaries, runner with a web_server load)
+  summaries, runner with a web_server load; `v2/` timer-driven generator with jitter, drops, noise and served-late
+  edges on the ESP8266 and the ESP32-C3, scripted programs and summaries)
 - `api/` (raw plaintext native API client for user defined actions, store_yaml recovery client over Noise or plaintext,
   `overflow/` API overflow buffer counters with a sensor config generator, `keepalive/` raw keepalive timing client,
   staggered client set and a held library client)
@@ -227,6 +228,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `entity_icons/` (icon and device class readback over the API, MQTT discovery, web_server and dump_config, with a
   comparer)
 - `entity_transport/trcheck.py` (remote entity values against the sender's)
+- `epaper_sticky_sim/` (simulated SSD1677 and SSD2677 e-paper controllers on fake SPI, DC and reset pins with a real
+  busy pad, boot case runner, LVGL idle package, command stream comparer)
 - `esp32_camera/` (ESP32-S3-ETH OV5640 package with control numbers and heap logging, SCCB and pin diagnostics, API
   driver for quality, frame size and stream timing)
 - `esp8266_edges/` (GPIO edge logger and 8N1 decoder, `jsn_sr04t` probe and counters, I2C bus sniffer and decoder, SDA
@@ -428,6 +431,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `vl53l1x/` (speed sensor timeline package, range-to-speed checker)
 - `vl6180x/` (probe, config generator with register, XSHUT and injection extras, runner and analyzers)
 - `voice_announce/` (slow announce on the Voice PE)
+- `voice_fake_ha/` (S3-BOX-3 voice config with trigger timing, fake Home Assistant pipeline client with a TCP relay,
+  held-response TTS server, API socket send cut header, runner, phased suite and per start summary)
 - `voice_wake_word_audio/` (wake word audio capture and stale audio checks)
 - `web_auth/` (Basic auth fuzz and per-request isolation for the async web servers, configs and runner, heap under paced
   connection churn with a TIME_WAIT runner, main task stack high-water mark under web_server load with `arena/` configs

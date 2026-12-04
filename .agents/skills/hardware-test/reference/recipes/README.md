@@ -5,7 +5,7 @@ Each flow names the pull requests it was used on, so their result tables show wh
 One file per component, named after it:
 
 - [`api.md`](api.md): noise handshake and OTA encryption on the ESP8266, outgoing connection wake timing on deep sleep and after a Wi-Fi drop, user defined action listing and execution with a raw plaintext client, store_yaml recovery over Noise or plaintext, rapid connect/disconnect stress (`connstress.py`), keepalive ping and drop timing with a raw client, entity, device and area listing A/B with every command type
-- [`ac_dimmer.md`](ac_dimmer.md): ESP8266 zero cross and gate timing loop harness with noise injection
+- [`ac_dimmer.md`](ac_dimmer.md): ESP8266 zero cross and gate timing loop harness with noise injection, timer-driven zero cross generator with jitter, drops and served-late edges on the ESP8266 and ESP32-C3
 - [`ble_midi.md`](ble_midi.md): BLE MIDI client against a fake ESP32 instrument, every packet shape and the send actions
 - [`captive_portal.md`](captive_portal.md): fallback AP and /wifisave hammer
 - [`change_triggers.md`](change_triggers.md): fan, light and cover change triggers in one config against raw callback counts, scripted steps, restore boot and a seeded soak
@@ -86,7 +86,7 @@ One file per component, named after it:
 - [`mipi_csi.md`](mipi_csi.md): ESP32-P4 MIPI-CSI camera detection, per-resolution builds, flip, soak, flash writes and OTA while the camera runs
 - [`microphone_http_stream.md`](microphone_http_stream.md): raw PCM over HTTP with a counter fake mic or a USB mic, multi-reader client
 - [`i2s_audio.md`](i2s_audio.md): I2S microphone fed by an I2S TX channel on the same S3 through three jumpers
-- [`voice_assistant.md`](voice_assistant.md): late TTS start on the Voice PE with a slow announcement URL
+- [`voice_assistant.md`](voice_assistant.md): late TTS start on the Voice PE with a slow announcement URL, a fake Home Assistant voice pipeline on the S3-BOX-3 (stop, chain, continuous, disconnect and send failure cases)
 - [`mcp251xfd.md`](mcp251xfd.md): MCP2518FD CAN FD over SPI in loopback, forced modes, chip reset and bus-off recovery, TX objects read back from chip RAM, idle SPI cost from a PCNT on CS
 - [`crc32.md`](crc32.md): crc32 vectors on every platform path and the signed OTA signature block CRC on an ESP32-C3
 - [`i2c_isr_fault.md`](i2c_isr_fault.md): software INA219 on the master's own pads with seeded bus faults, interrupt storm and stuck bus
@@ -112,7 +112,7 @@ One file per component, named after it:
 - [`jsn_sr04t.md`](jsn_sr04t.md): SR04M-2 / AJ-SR04M modes by R19 value on an ESP8266, edge capture and 8N1 decode, frame counters
 - [`vl53l1x.md`](vl53l1x.md): modules whose own microcontroller masters the I2C bus, bus sniffer, SDA unstick, register readback, speed sensor timeline with a range-to-speed checker
 - [`vl53l4cx.md`](vl53l4cx.md): ESP8266 bring-up, XSHUT without a pull-up, start-up frames, I2C transfer size limits, holding XSHUT low
-- [`display.md`](display.md): recording fake display that checks image and alpha drawing pixel by pixel and fill levels against a host model
+- [`display.md`](display.md): recording fake display that checks image and alpha drawing pixel by pixel and fill levels against a host model, e-paper controller simulator on fake SPI pins with a real busy pad
 - [`lvgl.md`](lvgl.md): LVGL screen snapshot over the serial log turned back into PNGs, chart series readback
 - [`i2c_bus_recovery.md`](i2c_bus_recovery.md): bus recovery against a VL53L1X or Qwiic PIR wedged on purpose at every bit of a write and a read, RP2040 recovery probe
 - [`scd30.md`](scd30.md): SCD30 clock stretch timing, bus timeouts and a stuck SDA freed at boot
