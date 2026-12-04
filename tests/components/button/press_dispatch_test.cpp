@@ -4,10 +4,6 @@
 
 #include "esphome/components/button/button.h"
 
-// The runtime listeners under test are deprecated
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-
 namespace esphome::button::testing {
 
 enum class Source : uint8_t { SOURCE_YAML, SOURCE_LISTENER };
@@ -56,8 +52,6 @@ TEST(ButtonPress, RuntimeListenersRunAfterYamlForTheirOwnButtonOnly) {
 }
 
 }  // namespace esphome::button::testing
-
-#pragma GCC diagnostic pop
 
 namespace esphome::button {
 // Stands in for the function codegen writes from the YAML on_press automations
