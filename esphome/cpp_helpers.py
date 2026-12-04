@@ -2,7 +2,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from esphome.const import (
     CONF_ID,
@@ -46,7 +46,7 @@ from esphome.cpp_generator import (
     static_pointer_address,
     unique_global_id,
 )
-from esphome.cpp_types import App, void
+from esphome.cpp_types import App, nullptr, void
 from esphome.helpers import cpp_string_escape
 from esphome.types import (
     ConfigFragmentType,
@@ -463,22 +463,24 @@ class HubFunction:
 _ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
 
+class _ListenerEntry(NamedTuple):
+    listeners: "EntityListeners"
+    entity: MockObj
+    entry: ArrayInitializer
+    # (component id, default priority) of a setup-time listener
+    setup: tuple[str, float] | None
+
+
+class _ListenerBlock(NamedTuple):
+    listeners: "EntityListeners"
+    entity: MockObj
+    member: str
+    entries: list[ArrayInitializer]
+
+
 @dataclass
 class _EntityListenersData:
-    """Every listener entry of one run as ``(entity_type, signature, resolve_member, entity, entry, setup)``,
-    ``setup`` being ``(component id, default priority)`` for a setup-time listener, and whether they were
-    emitted."""
-
-    entries: list[
-        tuple[
-            MockObjClass,
-            str,
-            Callable[[], str],
-            MockObj,
-            ArrayInitializer,
-            tuple[str, float] | None,
-        ]
-    ] = field(default_factory=list)
+    entries: list[_ListenerEntry] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -492,14 +494,9 @@ _CONSTANT_BLOCK = MockObj("esphome::ConstantCallbackBlock")
 
 
 class EntityListeners:
-    """The compile-time listeners of one ``LazyCallbackManager`` member of an entity type, emitted as one
-    constant block in flash per entity and installed after every automation is built.
+    """The compile-time listeners of one ``LazyCallbackManager`` member, one flash block per entity.
 
-    A block runs the listeners registered without ``setup_of`` in the order added, then those with it as
-    their ``setup()`` calls would run: by falling setup priority, then in component registration order.
-    This orders entries inside the block only; callbacks a ``setup()`` still adds at run time run after it.
-    ``member_without`` names ``(define, member)``: without ``define`` the listeners go to ``member``
-    instead.
+    With ``member_without=(define, member)`` they go to ``member`` when ``define`` is not set.
     """
 
     def __init__(
@@ -521,9 +518,25 @@ class EntityListeners:
         return f"EntityListeners '{self._entity_type}::{self._member}'"
 
     @property
+    def entity_type(self) -> MockObjClass:
+        return self._entity_type
+
+    @property
+    def signature(self) -> str:
+        """The callback signature, such as ``void(bool)``."""
+        return self._signature
+
+    @property
     def parameters(self) -> TemplateArgsType:
         """Every parameter in order as ``(type, name)``."""
         return self._parameters
+
+    def resolve_member(self) -> str:
+        """The member the listeners go to with the defines set so far."""
+        if self._member_without is None:
+            return self._member
+        define, member = self._member_without
+        return self._member if define in defined_values() else member
 
     def param(self, name: str) -> MockObj:
         """The parameter ``name``, for use in a call passed to ``register``."""
@@ -541,12 +554,8 @@ class EntityListeners:
         setup_of: MockObj | None = None,
         setup_priority: float | None = None,
     ) -> None:
-        """Run ``call`` (built with ``parent_ref`` and ``param()``) for ``entity`` from a shared static
-        function, or call ``Class::name`` of ``obj`` with the parameters for ``method=(obj, Class, "name")``.
-
-        ``setup_of`` is the component whose ``setup()`` added this listener before it moved to the block, and
-        ``setup_priority`` that component's ``get_setup_priority()`` (default ``DATA``); a YAML
-        ``setup_priority`` wins."""
+        """Run ``call`` (built with ``parent_ref`` and ``param()``) or ``Class::name`` of ``obj`` for
+        ``method=(obj, Class, "name")``; ``setup_of`` marks a listener its ``setup()`` used to add."""
         if (call is None) == (method is None):
             raise ValueError(f"{self!r}: give one of call and method")
         if setup_of is None:
@@ -600,12 +609,6 @@ class EntityListeners:
     def _types(self) -> list[SafeExpType]:
         return [type_ for type_, _ in self._parameters]
 
-    def _resolved_member(self) -> str:
-        if self._member_without is None:
-            return self._member
-        define, member = self._member_without
-        return self._member if define in defined_values() else member
-
     def _function_entry(self, function: Expression) -> ArrayInitializer:
         thunk = MockObj("esphome::callback_function_thunk").template(*self._types)
         typed = MockObj("static_cast").template(
@@ -643,16 +646,7 @@ class EntityListeners:
             )
         if not data.entries:
             CORE.add_job(_emit_entity_listeners)
-        data.entries.append(
-            (
-                self._entity_type,
-                self._signature,
-                self._resolved_member,
-                entity,
-                entry,
-                setup,
-            )
-        )
+        data.entries.append(_ListenerEntry(self, entity, entry, setup))
 
 
 @coroutine_with_priority(_AFTER_ALL_JOBS)
@@ -662,71 +656,74 @@ async def _emit_entity_listeners() -> None:
 
     data = _entity_listeners_data()
     data.emitted = True
-    blocks: dict[tuple[str, str], tuple[MockObjClass, str, MockObj, str, list]] = {}
+    blocks: dict[tuple[str, str], _ListenerBlock] = {}
     overrides = _get_registered_components().setup
     positions = {name: i for i, name in enumerate(overrides)}
 
-    def setup_order(setup: tuple[str, float] | None) -> tuple[int, float, int]:
+    def setup_order(entry: _ListenerEntry) -> tuple[int, float, int]:
         # Main-time first, then as setup() ran
-        if setup is None:
+        if entry.setup is None:
             return (0, 0.0, 0)
-        name, priority = setup
-        if (override := overrides.get(name)) is not None:
+        name, priority = entry.setup
+        if name not in positions:
+            raise ValueError(
+                f"{entry.listeners!r}: setup_of must be a registered component"
+            )
+        if (override := overrides[name]) is not None:
             priority = override
         return (1, -priority, positions[name])
 
     # Stable, so equal keys keep the order added
-    for entity_type, signature, resolve_member, entity, entry, _ in sorted(
-        data.entries, key=lambda e: setup_order(e[5])
-    ):
-        member = resolve_member()
+    for entry in sorted(data.entries, key=setup_order):
+        member = entry.listeners.resolve_member()
         # A cg.Pvariable alias shares the static address of the object it names
-        key = (static_pointer_address(entity) or str(entity), member)
-        blocks.setdefault(key, (entity_type, signature, entity, member, []))[4].append(
-            entry
-        )
-    static: list[tuple[MockObj, ArrayInitializer]] = []
-    runtime: list[tuple[MockObj, ArrayInitializer]] = []
-    for entity_type, signature, entity, member, entries in blocks.values():
-        count = len(entries)
-        address = static_pointer_address(entity)
+        key = (static_pointer_address(entry.entity) or str(entry.entity), member)
+        blocks.setdefault(
+            key, _ListenerBlock(entry.listeners, entry.entity, member, [])
+        ).entries.append(entry.entry)
+    records: list[tuple[MockObj, ArrayInitializer]] = []
+    # Entities without a constant address get a null manager in flash and theirs at install
+    managers: list[UnaryOpExpression] = []
+    for block in blocks.values():
+        count = len(block.entries)
+        address = static_pointer_address(block.entity)
         owner = StaticCastExpression(
-            entity_type.operator("ptr"),
-            parent_ref(entity) if address is None else RawExpression(address),
+            block.listeners.entity_type.operator("ptr"),
+            parent_ref(block.entity) if address is None else RawExpression(address),
         )
+        manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), block.member))
+        if address is None:
+            managers.append(manager)
+            manager = nullptr
         record = ArrayInitializer(
-            UnaryOpExpression("&", getattr(MockObj(owner, "->"), member)),
+            manager,
             ArrayInitializer(BinOpExpression(_FLASH_BLOCK, "|", count)),
-            ArrayInitializer(*entries),
+            ArrayInitializer(*block.entries),
         )
-        type_ = _CONSTANT_BLOCK.template(RawExpression(signature), count)
-        (static if address is not None else runtime).append((type_, record))
-    # Local to setup(), which the entity types let name their callback managers
-    for records, name, storage, progmem in (
-        (
-            static,
-            "esphome__listener_blocks",
-            "ESPHOME_FLASH_CONSTINIT static const",
-            " PROGMEM",
-        ),
-        (runtime, "esphome__listener_blocks_rt", "static const", ""),
-    ):
-        if not records:
-            continue
-        # A config id such as a raw_data_id can take the plain name; emitted last, so nothing claims it later
-        name = unique_global_id(name, None).id
-        members = " ".join(f"{t} r{i};" for i, (t, _) in enumerate(records))
-        initializer = ArrayInitializer(*(r for _, r in records))
+        type_ = _CONSTANT_BLOCK.template(
+            RawExpression(block.listeners.signature), count
+        )
+        records.append((type_, record))
+    # Local to setup(), which the entity types let name their callback managers. A config id such as a
+    # raw_data_id can take the plain name; emitted last, so nothing claims it later
+    name = unique_global_id("esphome__listener_blocks", None).id
+    members = " ".join(f"{t} r{i};" for i, (t, _) in enumerate(records))
+    initializer = ArrayInitializer(*(r for _, r in records))
+    add(
+        RawStatement(
+            f"ESPHOME_FLASH_CONSTINIT static const struct {{ {members} }} {name} PROGMEM = {initializer};"
+        )
+    )
+    args: list[SafeExpType] = [UnaryOpExpression("&", MockObj(name)), len(records)]
+    if managers:
+        managers_name = unique_global_id("esphome__listener_managers", None).id
         add(
             RawStatement(
-                f"{storage} struct {{ {members} }} {name}{progmem} = {initializer};"
+                f"void *const {managers_name}[] = {ArrayInitializer(*managers)};"
             )
         )
-        add(
-            MockObj("esphome::callback_blocks_install")(
-                UnaryOpExpression("&", MockObj(name)), len(records)
-            )
-        )
+        args.append(MockObj(managers_name))
+    add(MockObj("esphome::callback_blocks_install")(*args))
 
 
 @dataclass(frozen=True, kw_only=True)

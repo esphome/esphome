@@ -118,7 +118,7 @@ from esphome.cpp_generator import LambdaExpression, MockObj, RawExpression
 from esphome.schema_extractors import SCHEMA_EXTRACT
 from esphome.types import ConfigType, TemplateArgsType
 from esphome.util import Registry, RegistryEntry
-from tests.component_tests.helpers import get_define_value
+from tests.component_tests.helpers import get_define_value, key_listeners
 
 
 def _make_registry(non_synchronous_actions: set[str]) -> dict[str, RegistryEntry]:
@@ -4033,13 +4033,6 @@ def test_float_bits(value: float, bits: int) -> None:
     assert _float_bits(value) == bits
 
 
-_LISTENER_ENTITY = cg.esphome_ns.namespace("keys").class_("Key")
-
-
-def _listeners(params: TemplateArgsType | None = None) -> cg.EntityListeners:
-    return cg.EntityListeners(_LISTENER_ENTITY, "press_callback_", params or [])
-
-
 def _blocks_text() -> str:
     CORE.flush_tasks()
     return _squash(CORE.cpp_global_section + CORE.cpp_main_section)
@@ -4049,7 +4042,7 @@ def _blocks_text() -> str:
 @pytest.mark.usefixtures("apply_actions")
 async def test_callback_automations_listener_is_flash_block_entry() -> None:
     """An all-inline automation is one entry in the entity's constant block, with nothing registered."""
-    entries = (CallbackAutomation("on_press", listeners=_listeners()),)
+    entries = (CallbackAutomation("on_press", listeners=key_listeners()),)
     conf = _automation_conf(_action("my.a", "act_a"))
 
     await build_callback_automations(CALLBACK_PARENT, {"on_press": [conf]}, entries)
@@ -4057,14 +4050,15 @@ async def test_callback_automations_listener_is_flash_block_entry() -> None:
     text = _blocks_text()
     assert "add_on_press_callback" not in text
     assert (
-        "{(&static_cast<keys::Key *>(::parent)->press_callback_), "
+        "{nullptr, "
         "{(esphome::CallbackBlockHeader::FLASH | 1)}, "
         "{{(&esphome::callback_function_thunk<>), "
         "reinterpret_cast<void *>(static_cast<esphome::callback_function_t<>>((&esphome__act_a__fn)))}}}"
         in text
     )
     assert (
-        "esphome::callback_blocks_install((&esphome__listener_blocks_rt), 1);" in text
+        "void *const esphome__listener_managers[] = "
+        "{(&static_cast<keys::Key *>(::parent)->press_callback_)};" in text
     )
     assert "::comp->do_a();" in text
 
@@ -4089,7 +4083,7 @@ async def test_callback_automation_listener_keeps_filter(
         None,
         [],
         _automation_conf(_action("my.a", "act_a")),
-        listeners=_listeners([(cg.bool_, "state")]),
+        listeners=key_listeners([(cg.bool_, "state")]),
         **filter_kwargs,
     )
 
@@ -4107,7 +4101,7 @@ async def test_callback_automation_listener_triggers_automation_objects() -> Non
         None,
         [],
         _automation_conf(_delay("delay_1")),
-        listeners=_listeners(),
+        listeners=key_listeners(),
     )
 
     text = _blocks_text()
@@ -4134,14 +4128,14 @@ async def test_callback_automation_listener_rejects_forwarder(
             None,
             [],
             _automation_conf(),
-            listeners=_listeners(),
+            listeners=key_listeners(),
             **kwargs,
         )
 
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{}, {"callback_method": "add_on_press_callback", "listeners": _listeners()}],
+    [{}, {"callback_method": "add_on_press_callback", "listeners": key_listeners()}],
 )
 def test_callback_automation_needs_one_target(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="give one of callback_method and listeners"):
@@ -4160,7 +4154,7 @@ async def test_build_callback_automation_needs_one_target(
             callback_method,
             [],
             _automation_conf(),
-            listeners=None if callback_method is None else _listeners(),
+            listeners=None if callback_method is None else key_listeners(),
         )
 
 
@@ -4183,5 +4177,5 @@ async def test_callback_automation_listener_rejects_other_parameters(
             None,
             args,
             _automation_conf(),
-            listeners=_listeners(listener_params),
+            listeners=key_listeners(listener_params),
         )
