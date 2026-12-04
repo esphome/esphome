@@ -57,7 +57,7 @@ static constexpr uint8_t FUNCTION_SETTINGS_PART2 = 0x22;
 
 // Zero is a sentinel: the command bytes at offsets 0 and 16 are never settings.
 static uint8_t find_installer_setting(const std::array<std::array<uint8_t, 16>, 2> &pages, uint8_t code) {
-  if (code < 101 || code > 163)
+  if (code < MIN_INSTALLER_FUNCTION || code > MAX_INSTALLER_FUNCTION)
     return 0;
   uint8_t found = 0;
   for (size_t page = 0; page < pages.size(); page++) {
