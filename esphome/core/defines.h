@@ -20,6 +20,9 @@
 #define ESPHOME_NAME_ADD_MAC_SUFFIX
 #define ESPHOME_DEBUG_SCHEDULER
 #define ESPHOME_DEBUG_API
+// Values for the default 5 s ESP32 task watchdog; codegen emits them per platform
+#define ESPHOME_WDT_FEED_INTERVAL_MS 1000
+#define ESPHOME_LOOP_MAX_SLEEP_MS 2000
 
 // Threading model for static analysis. Match what the real codegen picks per
 // platform (see esphome/components/<platform>/__init__.py ThreadModel.*):

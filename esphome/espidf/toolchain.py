@@ -215,6 +215,13 @@ def _get_idf_tool(name: str) -> str:
     return executable
 
 
+# Multi-line cmake warnings dropped with their body unless ``-v`` is given.
+FILTER_IDF_BLOCKS: list[str] = [
+    # Hides every component validation warning; IDF 6.1.1 prints five about its own
+    # esp_wifi and wpa_supplicant (fixed on release/v6.1 by cf480bd48b4).
+    r"CMake Warning at .*/component_validation\.cmake:\d+ \(message\):",
+]
+
 # Lines dropped from cmake and ninja output unless ``-v`` is given; matched
 # with ``re.match`` against the line without ANSI codes or trailing space.
 FILTER_IDF_LINES: list[str] = [
@@ -459,6 +466,7 @@ def run_reconfigure(
         cwd=build_dir,
         env={**_tool_env(), **(extra_env or {})},
         filter_lines=None if verbose else FILTER_IDF_LINES,
+        filter_blocks=None if verbose else FILTER_IDF_BLOCKS,
         log_path=log_path,
     )
     if rc != 0:
@@ -516,6 +524,7 @@ def _run_ninja(
         cwd=_build_dir(),
         env={**_tool_env(), **(extra_env or {})},
         filter_lines=None if verbose else FILTER_IDF_LINES,
+        filter_blocks=None if verbose else FILTER_IDF_BLOCKS,
         progress=progress and not verbose,
         log_path=log_path,
     )
