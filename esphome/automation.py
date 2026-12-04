@@ -2385,14 +2385,15 @@ async def build_callback_automation(
     same filter. A ``forwarder`` alone keeps its objects.
 
     :param parent: The component object (e.g., button, sensor).
-    :param callback_method: Name of the callback method (e.g., "add_on_press_callback").
+    :param callback_method: Name of the callback method (e.g., "add_on_press_callback"); None with ``listeners``.
     :param args: Automation template args as list of (type, name) tuples.
     :param config: The automation config dict.
     :param forwarder: Optional forwarder type to use instead of the default
         TriggerForwarder<Ts...>. Pass any struct type whose aggregate init takes
         a single Automation pointer (e.g., TriggerOnTrueForwarder).
-    :param listeners: Add the callback to this ``cg.EntityListeners`` instead of registering it;
-        only the on-true and on-false forwarders; give other filters as ``params``, ``forward`` and ``when``.
+    :param listeners: Add the callback to this ``cg.EntityListeners`` instead of registering it. Its
+        ``forwarder`` can only be ``TriggerOnTrueForwarder`` or ``TriggerOnFalseForwarder``; give any other
+        filter as ``params``, ``forward`` and ``when``, without ``forwarder``.
     """
     custom = params is not None or forward is not None or when is not None
     if not custom and (
