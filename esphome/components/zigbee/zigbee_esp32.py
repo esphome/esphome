@@ -536,17 +536,13 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     return var
 
 
-async def add_component(
-    entity: cg.MockObj, config: ConfigType
-) -> list[tuple[cg.MockObj, cg.TemplateArguments]]:
-    """Connect the entity's attributes; return each attribute with its value type."""
-    connected = []
-    for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
+async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
+    attrs = config.get(KEY_ZIGBEE_ATTRIBUTES, [])
+    for attr in attrs:
         zb_attr = await cg.get_variable(attr[CONF_ID])
         template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
-        connected.append((zb_attr, template_arg))
+        # Sensor attributes, the only ones with a lambda, go through add_sensor()
         cg.add(zb_attr.connect(template_arg, entity))
-    return connected
 
 
 async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
@@ -573,7 +569,10 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
     # switch is loaded already: only its setup calls this
     from esphome.components import switch
 
-    for zb_attr, template_arg in await add_component(entity, config):
+    for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
+        zb_attr = await cg.get_variable(attr[CONF_ID])
+        template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
+        cg.add(zb_attr.connect(template_arg, entity))
         switch.register_state_listener(
             entity,
             automation.parent_ref(zb_attr).set_switch_state(

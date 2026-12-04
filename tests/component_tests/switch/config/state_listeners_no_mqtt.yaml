@@ -17,3 +17,9 @@ switch:
     optimistic: true
 
 logger:
+
+binary_sensor:
+  - platform: switch
+    id: bs_follow
+    name: Follows sw_auto
+    source_id: sw_auto

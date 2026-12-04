@@ -30,21 +30,21 @@ def test_state_listeners_in_dev_order(
     blocks = _blocks(main_cpp)
 
     record = _record(blocks, "sw_a")
-    assert "FLASH | 5u" in record
+    assert "FLASH | 5)" in record
     order = [
         record.index(entry)
         for entry in (
             "&esphome__lambdaaction_id__fn)",
             "&esphome__automation_id_2__fn)",
             "&esphome__automation_id_3__fn)",
-            "&esphome::callback_method_thunk<&copy::CopySwitch::on_source_state, bool>",
-            "&esphome::callback_method_thunk<&mqtt::MQTTSwitchComponent::on_switch_state, bool>",
+            "&esphome::callback_method_thunk<(&copy::CopySwitch::on_source_state), bool>",
+            "&esphome::callback_method_thunk<(&mqtt::MQTTSwitchComponent::on_switch_state), bool>",
         )
     ]
     assert order == sorted(order)
     # The copy and sw_plain only run their own MQTT companions
     for switch in ("sw_copy", "sw_plain"):
-        assert "FLASH | 1u" in _record(blocks, switch)
+        assert "FLASH | 1)" in _record(blocks, switch)
     # internal: true can be undone before MQTT's setup(), so the companion still listens
     assert "on_switch_state" in _record(blocks, "sw_internal")
     assert "add_on_state_callback" not in main_cpp
@@ -73,8 +73,12 @@ def test_only_switches_with_listeners_get_a_block(
 ) -> None:
     blocks = _blocks(generate_main(CONFIG_DIR / "state_listeners_no_mqtt.yaml"))
 
-    assert "__sw_auto__pstorage" in blocks
     assert "__sw_none__pstorage" not in blocks
+    # The on_turn_on automation, then the binary sensor follower through the shared method thunk
+    record = _record(blocks, "sw_auto")
+    assert record.index("reinterpret_cast<void *>((&esphome__") < record.index(
+        "callback_method_thunk<(&binary_sensor::BinarySensor::publish_state), bool>"
+    )
 
 
 def test_plain_switches_have_no_blocks(

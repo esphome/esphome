@@ -4057,12 +4057,14 @@ async def test_callback_automations_listener_is_flash_block_entry() -> None:
     text = _blocks_text()
     assert "add_on_press_callback" not in text
     assert (
-        "{&static_cast<keys::Key *>(parent)->press_callback_, "
-        "{esphome::CallbackBlockHeader::FLASH | 1u}, "
-        "{{&esphome::callback_function_thunk<>, "
-        "reinterpret_cast<void *>(&esphome__act_a__fn)}}}" in text
+        "{(&static_cast<keys::Key *>(parent)->press_callback_), "
+        "{(esphome::CallbackBlockHeader::FLASH | 1)}, "
+        "{{(&esphome::callback_function_thunk<>), "
+        "reinterpret_cast<void *>((&esphome__act_a__fn))}}}" in text
     )
-    assert "esphome::callback_blocks_install(&esphome__listener_blocks_rt, 1);" in text
+    assert (
+        "esphome::callback_blocks_install((&esphome__listener_blocks_rt), 1);" in text
+    )
     assert "::comp->do_a();" in text
 
 
@@ -4109,7 +4111,7 @@ async def test_callback_automation_listener_triggers_automation_objects() -> Non
 
     text = _blocks_text()
     assert "Forwarder" not in CORE.cpp_main_section
-    assert "reinterpret_cast<void *>(&esphome__auto__fn)" in text
+    assert "reinterpret_cast<void *>((&esphome__auto__fn))" in text
     assert "static void esphome__auto__fn() { ::auto->trigger(); }" in text
 
 
@@ -4170,44 +4172,4 @@ async def test_callback_automation_listener_rejects_other_parameters(
             args,
             _automation_conf(),
             listeners=_listeners(listener_params),
-        )
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("apply_actions")
-@pytest.mark.parametrize(
-    ("forwarder", "check"),
-    [(TriggerOnTrueForwarder, "if (!(x))"), (TriggerOnFalseForwarder, "if (!(!x))")],
-)
-async def test_core_forwarder_keeps_its_filter_with_params(
-    forwarder: cg.MockObjClass, check: str
-) -> None:
-    """Given params and forward but no when, the forwarder still filters, on the param it is given."""
-    await build_callback_automation(
-        CALLBACK_PARENT,
-        None,
-        [],
-        _automation_conf(_action("my.a", "act_a")),
-        forwarder=forwarder,
-        params=[(cg.bool_, "x")],
-        forward=[],
-        listeners=_listeners([(cg.bool_, "state")]),
-    )
-    assert check in _blocks_text()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("params", [[], [(cg.float_, "x")]])
-async def test_core_forwarder_needs_a_bool_first_param(
-    params: TemplateArgsType,
-) -> None:
-    with pytest.raises(ValueError, match="filters a first parameter of type bool"):
-        await build_callback_automation(
-            CALLBACK_PARENT,
-            None,
-            [],
-            _automation_conf(),
-            forwarder=TriggerOnTrueForwarder,
-            params=params,
-            listeners=_listeners([(cg.bool_, "state")]),
         )

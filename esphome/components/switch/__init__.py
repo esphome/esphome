@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Any
 
 from esphome import automation, preferences
 from esphome.automation import maybe_simple_id
@@ -251,11 +252,19 @@ STATE_LISTENERS = cg.EntityListeners(Switch, "state_callback_", [(cg.bool_, "sta
 
 
 def register_state_listener(
-    switch: MockObj, call: Expression, *, stage: int = STATE_LISTENERS.MAIN
+    switch: MockObj,
+    call: Expression | None = None,
+    *,
+    method: tuple[MockObj, MockObjClass, str] | None = None,
+    **kwargs: Any,
 ) -> None:
-    """Run ``call`` (built with ``parent_ref`` and ``STATE_LISTENERS.param("state")``, the published state) on
-    each state change of ``switch``, from its listener block in flash. Needs no RAM."""
-    STATE_LISTENERS.add(switch, call, stage=stage)
+    """Run ``call`` (built with ``parent_ref`` and ``STATE_LISTENERS.param("state")``, the published state), or
+    ``method=(obj, Class, "name")`` with the state, on each state change of ``switch``, from its listener
+    block in flash. Needs no RAM. ``kwargs`` are ``stage`` and ``setup_priority`` of ``cg.EntityListeners``."""
+    if method is None:
+        STATE_LISTENERS.add(switch, call, **kwargs)
+    else:
+        STATE_LISTENERS.add_method(switch, *method, **kwargs)
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -292,11 +301,9 @@ async def setup_switch_core_(var, config):
         from esphome.components import mqtt
 
         if not mqtt.never_publishes(config):
-            STATE_LISTENERS.add_method(
+            register_state_listener(
                 var,
-                mqtt_,
-                mqtt.MQTTSwitchComponent,
-                "on_switch_state",
+                method=(mqtt_, mqtt.MQTTSwitchComponent, "on_switch_state"),
                 stage=STATE_LISTENERS.SETUP,
                 setup_priority=mqtt.SETUP_PRIORITY,
             )
