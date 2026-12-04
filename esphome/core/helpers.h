@@ -2256,9 +2256,11 @@ void callback_blocks_install(const void *records, size_t count);
 /// A generated listener function's parameter: a reference as it is, a value by const reference.
 template<typename T>
 using callback_function_param_t = std::conditional_t<std::is_reference_v<T>, T, const std::remove_cvref_t<T> &>;
+/// A generated listener function; codegen casts to it first so a wrong signature fails to compile.
+template<typename... Ts> using callback_function_t = void (*)(callback_function_param_t<Ts>...);
 /// Shared Callback function for a constant block entry whose ctx is a generated static function.
 template<typename... Ts> void callback_function_thunk(void *ctx, Ts... args) {
-  reinterpret_cast<void (*)(callback_function_param_t<Ts>...)>(ctx)(std::forward<Ts>(args)...);
+  reinterpret_cast<callback_function_t<Ts...>>(ctx)(std::forward<Ts>(args)...);
 }
 /// Shared Callback function for a constant block entry whose ctx is a C object; M may be a method of a base of C.
 template<typename C, auto M, typename... Ts> void callback_method_thunk(void *ctx, Ts... args) {

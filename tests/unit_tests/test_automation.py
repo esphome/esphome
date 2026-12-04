@@ -4060,7 +4060,8 @@ async def test_callback_automations_listener_is_flash_block_entry() -> None:
         "{(&static_cast<keys::Key *>(::parent)->press_callback_), "
         "{(esphome::CallbackBlockHeader::FLASH | 1)}, "
         "{{(&esphome::callback_function_thunk<>), "
-        "reinterpret_cast<void *>((&esphome__act_a__fn))}}}" in text
+        "reinterpret_cast<void *>(static_cast<esphome::callback_function_t<>>((&esphome__act_a__fn)))}}}"
+        in text
     )
     assert (
         "esphome::callback_blocks_install((&esphome__listener_blocks_rt), 1);" in text
@@ -4111,7 +4112,7 @@ async def test_callback_automation_listener_triggers_automation_objects() -> Non
 
     text = _blocks_text()
     assert "Forwarder" not in CORE.cpp_main_section
-    assert "reinterpret_cast<void *>((&esphome__auto__fn))" in text
+    assert "static_cast<esphome::callback_function_t<>>((&esphome__auto__fn))" in text
     assert "static void esphome__auto__fn() { ::auto->trigger(); }" in text
 
 
