@@ -153,7 +153,9 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   TuyaInitState init_failure_state_{TuyaInitState::INIT_HEARTBEAT};  // step of the last logged failure
   uint8_t wifi_status_retries_{0};                                   // WiFi status sends without a reply
   uint8_t queried_datapoint_id_{0};                                  // datapoint of the dropped write a query follows
-  bool queried_datapoint_pending_{false};                            // that query is not answered yet
+  bool queried_datapoint_pending_{false};                            // no report of that datapoint since the write
+  bool queried_datapoint_answered_{false};                           // that query got a reply
+  uint32_t queried_datapoint_answer_time_{0};                        // time of that reply
   uint8_t protocol_version_ = -1;
   InternalGPIOPin *status_pin_{nullptr};
   int status_pin_reported_ = -1;
