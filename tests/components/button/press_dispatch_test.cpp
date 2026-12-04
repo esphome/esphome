@@ -22,10 +22,26 @@ static void record(Source source, Button *button, int listener) {
   events[event_count++] = {source, button, listener};
 }
 
-static void no_action(Button * /*entity*/) {}
+class TestButton : public Button {
+ public:
+  // As codegen configures it: only a button with a block in the dispatch function has the flag
+  explicit TestButton(bool dispatched) {
+    this->configure_entity_("button", 0, dispatched ? 1U << ENTITY_FIELD_DISPATCH_SHIFT : 0);
+  }
 
-static ApplyButton<no_action> button_a;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static ApplyButton<no_action> button_b;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+ protected:
+  void press_action() override {}
+};
+
+static TestButton button_a{true};         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static TestButton button_b{true};         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static TestButton not_dispatched{false};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+TEST(ButtonPress, ButtonWithoutDispatchBlockSkipsTheCall) {
+  event_count = 0;
+  not_dispatched.press();
+  EXPECT_EQ(event_count, 0u);
+}
 
 TEST(ButtonPress, RuntimeListenersRunAfterYamlForTheirOwnButtonOnly) {
   button_a.add_on_press_callback([]() { record(Source::SOURCE_LISTENER, &button_a, 1); });
