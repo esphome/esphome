@@ -2427,7 +2427,7 @@ async def build_callback_automation(
         if listeners is None:
             cg.add(getattr(parent, callback_method)(callback))
         else:
-            listeners._add_callback(parent, callback, stage=listeners.AUTOMATION)
+            listeners.add_callback(parent, callback)
         return
     obj = _automation_from_plan(plan, args, config)
     # Use template forwarder structs for deduplication. The compiler generates
