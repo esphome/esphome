@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "esphome/components/switch/switch.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::switch_::testing {
 

@@ -10,7 +10,7 @@ def _record(blocks: str, switch: str) -> str:
     return listener_record(blocks, switch, "state_callback_")
 
 
-def test_state_listeners_in_dev_order(
+def test_state_listeners_main_time_first_then_setup_order(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:

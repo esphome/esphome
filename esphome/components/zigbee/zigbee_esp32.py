@@ -565,18 +565,15 @@ async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
 
 
 async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
-    # switch is loaded already: only its setup calls this
     from esphome.components import switch
 
-    await add_component(entity, config)
     for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
-        zb_attr = automation.parent_ref(await cg.get_variable(attr[CONF_ID]))
+        zb_attr = await cg.get_variable(attr[CONF_ID])
+        value_type = get_c_type(attr[CONF_TYPE])
+        cg.add(zb_attr.connect(cg.TemplateArguments(value_type), entity))
         switch.register_state_listener(
             entity,
-            zb_attr.set_switch_state(
-                cg.TemplateArguments(get_c_type(attr[CONF_TYPE])),
-                switch.STATE_LISTENERS.param("state"),
-            ),
+            method=(zb_attr, ZigbeeAttribute, f"set_switch_state<{value_type}>"),
         )
 
 

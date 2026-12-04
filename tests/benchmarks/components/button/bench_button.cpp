@@ -1,6 +1,7 @@
 #include <benchmark/benchmark.h>
 
 #include "esphome/components/button/button.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::button::benchmarks {
 

@@ -2250,8 +2250,9 @@ template<typename... Ts, size_t N> struct ConstantCallbackBlock<void(Ts...), N> 
   Callback<void(Ts...)> entries[N];
 };
 /// Point each manager of `count` consecutive records at its flash block, or copy the entries onto callbacks it has.
+/// A record with a null manager takes the next of `managers`, for entities without a constant address.
 /// Defined in helpers.cpp.
-void callback_blocks_install(const void *records, size_t count);
+void callback_blocks_install(const void *records, size_t count, void *const *managers = nullptr);
 
 /// A generated listener function's parameter: a reference as it is, a value by const reference.
 template<typename T>
@@ -2264,7 +2265,7 @@ template<typename... Ts> void callback_function_thunk(void *ctx, Ts... args) {
 }
 /// Shared Callback function for a constant block entry whose ctx is a C object; M may be a method of a base of C.
 template<typename C, auto M, typename... Ts> void callback_method_thunk(void *ctx, Ts... args) {
-  (static_cast<C *>(ctx)->*M)(args...);
+  (static_cast<C *>(ctx)->*M)(std::forward<Ts>(args)...);
 }
 
 template<typename... X> class CallbackManager;
