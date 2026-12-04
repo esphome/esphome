@@ -17,43 +17,21 @@ class Humidifier : public EntityBase {
   float max_humidity() const { return this->model_.max_humidity(); }
   float humidity_step() const { return this->model_.humidity_step(); }
   const ConstVector<const char *, true> &modes() const { return this->model_.modes(); }
-  size_t mode_count() const { return this->model_.modes().size(); }
   std::optional<uint16_t> find_mode(const char *mode, size_t len) const { return this->model_.find_mode(mode, len); }
   bool is_on() const { return this->model_.is_on(); }
   bool is_active() const { return this->model_.is_active(); }
   float current_humidity() const { return this->model_.current_humidity(); }
   float target_humidity() const { return this->model_.target_humidity(); }
   const char *mode() const { return this->model_.mode(); }
-  bool set_current_humidity(float value) {
-    bool valid = this->model_.set_current_humidity(value);
-    this->publish_state();
-    return valid;
-  }
+  bool set_current_humidity(float value);
   void set_active(bool value) {
     this->model_.set_active(value);
     this->publish_state();
   }
   // True means the command was valid and dispatched, not that hardware accepted it.
-  bool apply(const HumidifierCommand &command) {
-    if (!this->model_.validate(command) || !this->can_control()) {
-      return false;
-    }
-    this->control(command);
-    return true;
-  }
+  bool apply(const HumidifierCommand &command);
   // Publish only state observed from the device, or explicitly assumed by an optimistic platform.
-  bool publish_confirmed_state(const HumidifierCommand &state) {
-    if (!this->model_.apply(state)) {
-      return false;
-    }
-    // Only a confirmed on/off value makes the power state known; humidity-only updates must not
-    // report an unknown humidifier as off to API clients.
-    if (state.on) {
-      this->set_has_state(true);
-    }
-    this->publish_state();
-    return true;
-  }
+  bool publish_confirmed_state(const HumidifierCommand &state);
   void publish_state();
   template<typename F> void add_on_state_callback(F &&callback) { this->callbacks_.add(std::forward<F>(callback)); }
 

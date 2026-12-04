@@ -80,20 +80,20 @@ TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
 TEST(HumidifierModel, ValidatesTargetAgainstConfiguredRange) {
   HumidifierModel model;
   model.set_modes(MODES, 2);
-  model.set_humidity_range(30, 70, 2.5f);
+  model.set_humidity_range(30, 70, 5.0f);
   EXPECT_EQ(model.min_humidity(), 30);
   EXPECT_EQ(model.max_humidity(), 70);
-  EXPECT_EQ(model.humidity_step(), 2.5f);
+  EXPECT_EQ(model.humidity_step(), 5.0f);
 
   HumidifierCommand command;
-  command.target_humidity = 32.5f;
+  command.target_humidity = 35.0f;
   ASSERT_TRUE(model.apply(command));
 
   command.on = true;
   command.target_humidity = 33;
   EXPECT_FALSE(model.apply(command));
   EXPECT_FALSE(model.is_on());
-  EXPECT_EQ(model.target_humidity(), 32.5f);
+  EXPECT_EQ(model.target_humidity(), 35.0f);
 
   command.target_humidity = 29;
   EXPECT_FALSE(model.apply(command));
