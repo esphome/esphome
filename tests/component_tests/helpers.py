@@ -131,10 +131,9 @@ def uart_full_config(
 
 
 def listener_blocks(main_cpp: str) -> str:
-    """The flash listener blocks of ``main_cpp`` with whitespace collapsed, or "" without any."""
+    """The flash listener blocks of ``main_cpp`` with whitespace collapsed; they must exist."""
     text = " ".join(main_cpp.split())
-    if "esphome__listener_blocks PROGMEM" not in text:
-        return ""
+    assert "esphome__listener_blocks PROGMEM" in text, "no flash listener blocks"
     start = text.index("ESPHOME_FLASH_CONSTINIT static const struct {")
     return text[start : text.index("esphome::callback_blocks_install(", start)]
 

@@ -2395,6 +2395,8 @@ async def build_callback_automation(
         ``forwarder`` can only be ``TriggerOnTrueForwarder`` or ``TriggerOnFalseForwarder``; give any other
         filter as ``params``, ``forward`` and ``when``, without ``forwarder``.
     """
+    if (callback_method is None) == (listeners is None):
+        raise ValueError("give one of callback_method and listeners")
     custom = params is not None or forward is not None or when is not None
     if not custom and (
         forwarder is TriggerOnTrueForwarder or forwarder is TriggerOnFalseForwarder
