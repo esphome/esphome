@@ -126,4 +126,4 @@ def test_register_press_listener_method() -> None:
     CORE.add_job(to_code)
     CORE.flush_tasks()
     text = " ".join(CORE.cpp_main_section.split())
-    assert "esphome::callback_method_thunk<(&Listener::on_press)>" in text
+    assert "esphome::callback_method_thunk<Listener, (&Listener::on_press)>" in text
