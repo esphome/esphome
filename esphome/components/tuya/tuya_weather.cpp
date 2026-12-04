@@ -322,13 +322,12 @@ void TuyaUART::handle_weather_ack_() {
   this->weather_frames_.erase(this->weather_frames_.begin());
   if (kind == TuyaWeatherFrame::VALUES)
     return;
-  uint32_t now = App.get_loop_component_start_time();
   this->weather_retries_ = 0;
-  this->last_weather_sent_ = now;
+  this->last_weather_sent_ = App.get_loop_component_start_time();
   this->weather_last_complete_ = kind != TuyaWeatherFrame::ANSWER;
   this->weather_demand_pending_ = false;
   if (kind == TuyaWeatherFrame::DEMAND)
-    this->last_weather_demand_ = now;
+    this->last_weather_demand_ = this->last_weather_sent_;
 }
 
 void TuyaUART::handle_weather_lost_() {
@@ -431,6 +430,7 @@ bool TuyaUART::send_weather(const std::vector<TuyaWeatherValue> &values) {
         ESP_LOGW(TAG, "Weather key %s not requested by the MCU, skipped", v.key.c_str());
       } else if (weather_has_key(this->pending_weather_values_(), StringRef(v.key))) {
         ESP_LOGW(TAG, "Weather %s given twice, the first value is sent", v.key.c_str());
+        fits = false;
       } else if (v.value_string.size() > WEATHER_MAX_STRING) {
         ESP_LOGW(TAG, "Weather %s: value too long, not sent", v.key.c_str());
         fits = false;  // not kept: a later value or a configured source of the key is sent

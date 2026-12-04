@@ -904,8 +904,9 @@ TEST_F(TuyaWeatherTest, SourcesTheMcuDidNotAskForAreCounted) {
 // A key given twice in one request keeps its first value
 TEST_F(TuyaWeatherTest, KeyGivenTwiceInARequestKeepsTheFirstValue) {
   this->sut_.add_on_weather_request_callback([this](const std::vector<std::string> &) {
-    this->sut_.send_weather({int_value("w.temp", 5)});
-    this->sut_.send_weather({int_value("w.temp", 9)});
+    EXPECT_TRUE(this->sut_.send_weather({int_value("w.temp", 5)}));
+    // not taken: on_error runs
+    EXPECT_FALSE(this->sut_.send_weather({int_value("w.temp", 9)}));
   });
   EXPECT_EQ(this->request_(), 0x00);
   Bytes expected{0x01};

@@ -134,7 +134,7 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
 
 #ifdef USE_TUYA_WEATHER
   if (this->weather_tx_active_ && command_type == TuyaCommandType::WEATHER_DATA && !this->finish_weather_tx_()) {
-    ESP_LOGD(TAG, "Weather ack before the end of the frame by the baud estimate, dropped");
+    ESP_LOGW(TAG, "Weather ack before the end of the frame by the baud estimate, dropped");
     return;
   }
 #endif
