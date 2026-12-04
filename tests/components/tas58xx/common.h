@@ -122,6 +122,9 @@ class TestTAS58xx final : public TAS58xx {
   explicit TestTAS58xx(const ModelInfo *model) : TAS58xx(model) {}
   bool eq_force_mute() const { return this->eq_force_mute_; }
   bool eq_pending() const { return this->eq_pending_(); }
+  bool write_dsp_bytes(uint8_t book, uint8_t page, uint8_t reg, const uint8_t *data, uint8_t length) {
+    return this->write_dsp_bytes_(book, page, reg, data, length);
+  }
 };
 
 // An amplifier on a DspBus, set up and with its clocks running

@@ -86,6 +86,34 @@ TEST(TAS58xxRawBiquads, PageCrossingWriteIsTwoWrites) {
   EXPECT_EQ(amp.bus.page, 0);
 }
 
+TEST(TAS58xxRawBiquads, WriteSpanningThreePagesStartsEachLaterPageAtTheFirstDataRegister) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.setup();
+  std::array<uint8_t, 130> data{};
+  ASSERT_TRUE(amp.amp.write_dsp_bytes(EQ_BOOK, 0x24, 0x7C, data.data(), data.size()));
+  ASSERT_EQ(amp.bus.writes.size(), 3u);
+  EXPECT_EQ(amp.bus.writes[0].page, 0x24);
+  EXPECT_EQ(amp.bus.writes[0].reg, 0x7C);
+  EXPECT_EQ(amp.bus.writes[0].bytes.size(), 4u);
+  EXPECT_EQ(amp.bus.writes[1].page, 0x25);
+  EXPECT_EQ(amp.bus.writes[1].reg, 0x08);
+  EXPECT_EQ(amp.bus.writes[1].bytes.size(), 120u);
+  EXPECT_EQ(amp.bus.writes[2].page, 0x26);
+  EXPECT_EQ(amp.bus.writes[2].reg, 0x08);
+  EXPECT_EQ(amp.bus.writes[2].bytes.size(), 6u);
+}
+
+TEST(TAS58xxRawBiquads, WriteOutsideTheDataRegistersIsRefused) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.setup();
+  const uint8_t data[4]{};
+  for (const uint8_t reg : {0x00, 0x07, 0x80, 0xFF})
+    EXPECT_FALSE(amp.amp.write_dsp_bytes(EQ_BOOK, 0x24, reg, data, sizeof(data))) << int(reg);
+  EXPECT_TRUE(amp.bus.writes.empty());
+  EXPECT_EQ(amp.bus.book, 0);
+  EXPECT_EQ(amp.bus.page, 0);
+}
+
 TEST(TAS58xxRawBiquads, MixerFirstThenEqControlThenBiquads) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
