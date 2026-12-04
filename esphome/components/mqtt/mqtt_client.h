@@ -23,7 +23,11 @@
 #elif defined(USE_LIBRETINY)
 #include "mqtt_backend_libretiny.h"
 #endif
-#if defined(USE_MQTT_SESSION_PERSISTENCE) && !defined(USE_ESP32)
+#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+// AsyncMqttClient calls back outside the main loop, so the client queues messages and paces SUBSCRIBEs itself;
+// the ESP32 backend does both on its own
+#define MQTT_CLIENT_QUEUES_MESSAGES
+#include "mqtt_message_queue.h"
 #include "mqtt_subscription_fingerprint.h"
 #endif
 #include "lwip/ip_addr.h"
@@ -55,8 +59,9 @@ static constexpr size_t MQTT_TOPIC_PREFIX_MAX_LEN = 64;  // Validated in Python:
 static constexpr size_t MQTT_DEFAULT_TOPIC_MAX_LEN =
     MQTT_TOPIC_PREFIX_MAX_LEN + 1 + MQTT_COMPONENT_TYPE_MAX_LEN + 1 + OBJECT_ID_MAX_LEN + 1 + MQTT_SUFFIX_MAX_LEN + 1;
 
-/// Stored callback of an MQTT subscription: the topic, then the payload.
-using mqtt_subscription_callback_t = Callback<void(const std::string &, const std::string &)>;
+/// Stored callback of an MQTT subscription: the topic, then the payload. Both views end in '\0' and are valid
+/// only during the call.
+using mqtt_subscription_callback_t = Callback<void(StringRef, StringRef)>;
 
 // Remove before 2027.6.0
 using mqtt_on_connect_callback_t ESPDEPRECATED(
@@ -270,14 +275,11 @@ class MQTTClientComponent final : public Component {
    * @param qos The QoS of this subscription.
    */
   template<typename T, typename F> void subscribe_json(T &&topic, F &&callback, uint8_t qos = 0) {
-    static_assert(std::is_invocable_v<const std::decay_t<F> &, const std::string &, JsonObject>,
+    static_assert(std::is_invocable_v<const std::decay_t<F> &, StringRef, JsonObject>,
                   "subscribe_json() needs a callback that does not mutate its captures");
     this->subscribe(
         std::forward<T>(topic),
-        [cb = std::forward<F>(callback)](const std::string &topic, const std::string &payload) {
-          call_json(cb, topic, payload);
-        },
-        qos);
+        [cb = std::forward<F>(callback)](StringRef topic, StringRef payload) { call_json(cb, topic, payload); }, qos);
   }
 
   /** Unsubscribe from an MQTT topic.
@@ -347,7 +349,13 @@ class MQTTClientComponent final : public Component {
   void on_log(uint8_t level, const char *tag, const char *message, size_t message_len);
 #endif
 
-  void on_message(const std::string &topic, const std::string &payload);
+  /// Both views must end in '\0' at size(), as the backends' buffers do
+  void on_message(StringRef topic, StringRef payload);
+  // Remove before 2027.6.0
+  ESPDEPRECATED("on_message() takes StringRef; wrap the arguments in StringRef(). Removed in 2027.6.0", "2026.12.0")
+  void on_message(const std::string &topic, const std::string &payload) {
+    this->on_message(StringRef(topic), StringRef(payload));
+  }
 
   bool can_proceed() override;
 
@@ -407,17 +415,27 @@ class MQTTClientComponent final : public Component {
 
   bool subscribe_(const char *topic, uint8_t qos);
   bool subscribe_topic_(const MQTTTopicSource &topic, uint8_t qos);
+  bool can_subscribe_() const;
   void resubscribe_subscription_(MQTTSubscription *sub);
-  template<typename F> static void call_json(const F &callback, const std::string &topic, const std::string &payload) {
-    JsonDocument doc = json::parse_json(payload);
+  template<typename F> static void call_json(const F &callback, StringRef topic, StringRef payload) {
+    JsonDocument doc = json::parse_json(payload.byte(), payload.size());
     if (doc.overflowed() || doc.isNull())
       return;
     callback(topic, doc.as<JsonObject>());
   }
+  void dispatch_message_(StringRef topic, StringRef payload);
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  MQTTPendingMessage *new_pending_message_(StringRef topic, size_t payload_len);
+  void release_slot_();
+  void abandon_receiving_();
+  void count_drop_();
+  void queue_message_(MQTTPendingMessage *message);
+  void dispatch_pending_messages_();
+#endif
   void erase_removed_subscriptions_();
 #ifdef USE_MQTT_CRASH_LOG
   void subscribe_crash_log_();
-  void handle_crash_log_request_(const std::string &topic, const std::string &payload);
+  void handle_crash_log_request_(StringRef topic, StringRef payload);
 #endif
   void add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, bool boxed, uint8_t qos);
   /// Returns true when every subscription is subscribed
@@ -453,7 +471,15 @@ class MQTTClientComponent final : public Component {
   };
   std::string topic_prefix_{};
   MQTTMessage log_message_;
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  MQTTPendingMessage *receiving_{nullptr};  // filled by the network context as chunks arrive
+  MQTTMessageQueue pending_;                // complete messages for loop(), and the drop count
+  // Guards what the backend's network context hands to loop(): the message list, the drop count and
+  // disconnect_reason_. A no-op on ESP8266, where lwIP callbacks and loop() never interleave
+  [[no_unique_address]] Mutex network_lock_;
+#else
   std::string payload_buffer_;
+#endif
   int log_level_{ESPHOME_LOG_LEVEL};
 
   std::vector<MQTTSubscription> subscriptions_;
@@ -479,7 +505,8 @@ class MQTTClientComponent final : public Component {
   uint32_t reboot_timeout_{300000};
   uint32_t connect_begin_;
   uint32_t last_connected_{0};
-  // Reason for loop() to report, or NO_DISCONNECT; written from the backend's network context
+  // Reason for loop() to report, or NO_DISCONNECT. On ESP8266/LibreTiny the backend writes it under network_lock_
+  // (from its network context, or the main loop for a forced disconnect); on ESP32 only the main loop writes it
   static constexpr int8_t NO_DISCONNECT = -1;
   std::atomic<int8_t> disconnect_reason_{NO_DISCONNECT};
   bool session_present_{false};
@@ -490,14 +517,17 @@ class MQTTClientComponent final : public Component {
   bool wait_for_connection_{false};
   bool dispatching_{false};
   bool removed_while_dispatching_{false};
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(MQTT_CLIENT_QUEUES_MESSAGES)
+  /// SUBSCRIBEs sent on this connection, for the session fingerprint tally and subscribe pacing
+  uint16_t subscribes_sent_{0};
+#endif
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  SubackCounter subacks_;  // for subscribe pacing and the session fingerprint
+#endif
 #ifdef USE_MQTT_SESSION_PERSISTENCE
   /// Set once every SUBACK of this connection is in (or the session was resumed without subscribing)
   bool subacks_settled_{false};
-  /// SUBSCRIBEs sent on this connection for the subscriptions the fingerprint covers
-  uint16_t subscribes_sent_{0};
-#ifndef USE_ESP32
-  SubackCounter subacks_;
-#endif
+
   /// Fingerprint of the set the broker session is known to hold in full; 0 while a rebuild is in progress
   uint32_t session_fingerprint_{0};
 #endif

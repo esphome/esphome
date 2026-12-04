@@ -5,6 +5,10 @@
 .esphome/
 __pycache__/
 ac_dimmer/*.txt
+ac_dimmer/v2/*.log
+ac_dimmer/v2/*.txt
+ac_dimmer/v2/acdm32.hpp
+ac_dimmer/v2/run-*.yaml
 api/keepalive/*.txt
 api/overflow/putbe-sensors.yaml
 api_client_synced/*.txt
@@ -76,6 +80,7 @@ e131/*-send.txt
 e131/*-web.txt
 e131/*.err
 e131/*.log
+epaper_sticky_sim/*.txt
 esp32_camera/*-dev.txt
 esp32_camera/*-res.jsonl
 esp8266_edges/*-cap.txt
@@ -261,6 +266,10 @@ value_range/rng*.yaml
 vl6180x/*.log
 vl6180x/ext/
 vl6180x/run-*.txt
+voice_fake_ha/*.log
+voice_fake_ha/cap-*.txt
+voice_fake_ha/drv-*.txt
+voice_fake_ha/www/
 web_auth/configs/*.json
 web_auth/configs/*.log
 web_auth/configs/*.txt
