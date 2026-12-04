@@ -256,11 +256,9 @@ STATE_DISPATCH = cg.EntityDispatch(
 
 
 def register_state_listener(switch: MockObj, call: Expression) -> None:
-    """Run ``call`` on each state change of ``switch``, from the generated dispatch function, so
-    the switch keeps no callback list. Call it from ``to_code`` and name variables with
-    ``automation.parent_ref``. A call that mirrors the switch reads its current state
-    (``parent_ref(var).publish_state(parent_ref(switch).state)``), so a change another call makes
-    meanwhile is not undone. Calls run before listeners added with ``add_on_state_callback()``.
+    """Run ``call`` (built with ``parent_ref``) on each state change of ``switch``, from the generated
+    dispatch, before ``add_on_state_callback()`` listeners. Needs no RAM. A call that mirrors the switch
+    reads ``parent_ref(switch).state``, so a change made meanwhile is kept.
     """
     STATE_DISPATCH.add(switch, call)
 

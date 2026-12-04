@@ -20,7 +20,7 @@ def test_state_listeners_are_dispatch_blocks(
         in text
     )
     assert extract_packed_value(main_cpp, "sw_a") & DISPATCH_BIT
-    # sw_a's block runs its MQTT companion, the copy that follows it and its YAML automations
+    # sw_a's block: its MQTT companion, the copy and its automations
     block = text[text.index("if (esphome__entity == ::sw_a) {") :]
     block = block[: block.index("return;")]
     assert "::mqtt_mqttswitchcomponent_id->on_switch_state();" in block

@@ -8,7 +8,7 @@ namespace esphome::switch_::testing {
 
 class DispatchSwitch : public Switch {
  public:
-  // As codegen configures it: only a switch with a block in the dispatch function has the flag
+  // Flagged as codegen does for a switch with a block
   explicit DispatchSwitch(bool dispatched) {
     this->configure_entity_("switch", 0, dispatched ? 1U << ENTITY_FIELD_DISPATCH_SHIFT : 0);
   }

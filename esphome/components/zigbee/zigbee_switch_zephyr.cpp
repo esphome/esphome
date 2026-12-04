@@ -23,7 +23,7 @@ void ZigbeeSwitch::dump_config() {
 }
 
 void ZigbeeSwitch::on_switch_state() {
-  // The generated dispatch also runs before setup(), when the endpoint is not set up yet
+  // The state dispatch also runs before setup()
   if (!this->is_ready())
     return;
   this->cluster_attributes_->present_value = this->switch_->state ? ZB_TRUE : ZB_FALSE;

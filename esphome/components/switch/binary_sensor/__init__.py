@@ -19,7 +19,7 @@ CONFIG_SCHEMA = binary_sensor.binary_sensor_schema(binary_sensor.BinarySensor).e
 async def to_code(config: ConfigType) -> None:
     var = await binary_sensor.new_binary_sensor(config)
     source = await cg.get_variable(config[CONF_SOURCE_ID])
-    # The source's current state, so a change another listener makes during the call is not undone
+    # The current state, so a change made meanwhile is kept
     register_state_listener(
         source, parent_ref(var).publish_state(parent_ref(source).state)
     )

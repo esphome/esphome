@@ -158,7 +158,7 @@ class Switch : public EntityBase {
 };
 
 #ifdef USE_SWITCH_STATE_DISPATCH
-/// Generated from the YAML state automations and the listeners added in codegen: runs those of s.
+/// Generated: runs the state automations and codegen listeners of s.
 void switch_state_dispatch(Switch *s, bool state);
 #endif
 

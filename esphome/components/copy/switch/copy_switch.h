@@ -11,8 +11,7 @@ class CopySwitch final : public switch_::Switch, public Component {
  public:
   void setup() override;
   void dump_config() override;
-  /// Called from the source's generated state dispatch, also before setup(), which copies the state first;
-  /// copies the source's current state.
+  /// From the source's state dispatch, which also runs before setup().
   void on_source_state() {
     if (this->is_ready())
       this->publish_state(this->source_switch_->state);

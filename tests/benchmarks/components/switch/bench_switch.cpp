@@ -77,13 +77,13 @@ static void SwitchPublish_WithCallback(benchmark::State &state) {
 BENCHMARK(SwitchPublish_WithCallback);
 
 // --- Switch::publish_state() with a listener added in codegen ---
-// Measures the generated dispatch function that runs the YAML automations and codegen listeners.
+// Measures the call into the generated dispatch function.
 
 static uint64_t listener_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static BenchSwitch listened_switch;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void SwitchPublish_WithListener(benchmark::State &state) {
-  // As codegen configures a switch that has a block in the dispatch function
+  // Flagged as codegen does for a switch with a block
   listened_switch.configure("test_switch", 1U << ENTITY_FIELD_DISPATCH_SHIFT);
   listened_switch.set_restore_mode(switch_::SWITCH_ALWAYS_OFF);
   listened_switch.publish_state(false);

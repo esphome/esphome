@@ -26,8 +26,7 @@ TEST(CopySwitch, FollowsTheSourceOnlyOnceSetUp) {
   copy.on_source_state();
   EXPECT_FALSE(copy.state);
 
-  // The source's state at the call wins over the one being dispatched: a listener that turned the source back
-  // on during the dispatch of OFF must not leave the copy off
+  // The source's state at the call wins, as when a listener turned it back on during the dispatch
   source.publish_state(true);
   copy.on_source_state();
   EXPECT_TRUE(copy.state);
