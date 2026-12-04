@@ -566,12 +566,14 @@ class EntityListeners:
             self._add_function(entity, call)
             return
         member = UnaryOpExpression("&", getattr(MockObj(class_, "::"), method))
-        thunk = MockObj("esphome::callback_method_thunk").template(member, *self._types)
+        thunk = MockObj("esphome::callback_method_thunk").template(
+            class_, member, *self._types
+        )
         ctx = RawExpression(address)
         if (declared := CORE.variable_ids.get(str(obj.base))) is None or str(
             declared.type
         ) != str(class_):
-            # Through the declaring class, so a method of a base that is not the first one gets its own address
+            # The thunk casts ctx back to class_, so it must hold a class_ address
             ctx = StaticCastExpression(class_.operator("ptr"), ctx)
         self._add_entry(entity, ArrayInitializer(UnaryOpExpression("&", thunk), ctx))
 
