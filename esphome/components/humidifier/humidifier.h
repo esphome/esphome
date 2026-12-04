@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 #include "humidifier_model.h"
@@ -44,11 +46,16 @@ class Humidifier : public EntityBase {
     if (!this->model_.apply(state)) {
       return false;
     }
+    // Only a confirmed on/off value makes the power state known; humidity-only updates must not
+    // report an unknown humidifier as off to API clients.
+    if (state.on) {
+      this->set_has_state(true);
+    }
     this->publish_state();
     return true;
   }
   void publish_state();
-  void add_on_state_callback(std::function<void()> callback) { this->callbacks_.add(std::move(callback)); }
+  template<typename F> void add_on_state_callback(F &&callback) { this->callbacks_.add(std::forward<F>(callback)); }
 
  protected:
   // Implementations dispatch commands; they publish later when state is known.

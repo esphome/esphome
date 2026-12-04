@@ -101,10 +101,10 @@ class HumidifierModel {
     return std::fabs(steps - std::round(steps)) <= 1e-4f;
   }
   float min_{0}, max_{100}, step_{1};
-  ConstVector<const char *, true> modes_;
-  uint16_t mode_index_{NO_MODE};
   float current_humidity_{std::numeric_limits<float>::quiet_NaN()};
   float target_humidity_{std::numeric_limits<float>::quiet_NaN()};
+  ConstVector<const char *, true> modes_;
+  uint16_t mode_index_{NO_MODE};
   bool on_{false};
   bool active_{false};
 };

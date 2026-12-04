@@ -57,7 +57,17 @@ _SCHEMA = cv.ENTITY_BASE_SCHEMA.extend(
 _SCHEMA.add_extra(entity_duplicate_validator(DOMAIN))
 
 
-_SCHEMA.add_extra(validate_range)
+# Validate the completed range after linked platforms inherit their source traits.
+def final_validate(config):
+    if isinstance(config, dict):
+        validate_range(config)
+        return config
+    for entry in config:
+        validate_range(entry)
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = final_validate
 
 
 def humidifier_schema(class_):
