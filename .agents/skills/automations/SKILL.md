@@ -118,7 +118,8 @@ void button_press_dispatch(Button *b);  // in the header; add the define to esph
 ```
 The `register_*_listener()` wrapper lets other components add their listener in `to_code`, with no RAM: pass the
 call built with `parent_ref` and the dispatch's parameters (`STATE = STATE_DISPATCH.param("state")`). They run in
-the order code generation adds them, mixed with the YAML automations. Existing entity types keep their
+the order code generation adds them, mixed with the YAML automations. They run from boot, so a listener that used
+to be added in the component's `setup()` returns early until `this->is_ready()`. Existing entity types keep their
 `add_on_*_callback()` for backwards compatibility, on a `LazyCallbackManager` (a null pointer unless used). A **new**
 entity type has no existing callers, so it gets only the dispatch and `register_*_listener()`, no callback method or
 member. C++ tests and benchmarks define the function themselves as a stand-in, configure their entities with
