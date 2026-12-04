@@ -2413,7 +2413,7 @@ async def build_callback_automation(
     params = args if params is None else params
     if dispatch is not None and not _same_types(params, dispatch.parameters):
         raise ValueError(
-            f"{dispatch} passes ({', '.join(str(t) for t, _ in dispatch.parameters)}); "
+            f"{dispatch!r} passes ({', '.join(str(t) for t, _ in dispatch.parameters)}); "
             f"the callback takes ({', '.join(str(t) for t, _ in params)})"
         )
     call = _when_call(when, parent)

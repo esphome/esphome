@@ -4161,7 +4161,10 @@ async def test_callback_automation_dispatch_rejects_other_parameters(
     args: TemplateArgsType, dispatch_params: TemplateArgsType
 ) -> None:
     """A callback whose parameters differ from the dispatch's fails in codegen, not in the C++ compile."""
-    with pytest.raises(ValueError, match="the callback takes"):
+    with pytest.raises(
+        ValueError,
+        match="EntityDispatch 'esphome::keys::key_dispatch' passes .*the callback takes",
+    ):
         await build_callback_automation(
             CALLBACK_PARENT,
             None,
