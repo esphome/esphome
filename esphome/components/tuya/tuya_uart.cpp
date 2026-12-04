@@ -311,8 +311,10 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
       ESP_LOGW(TAG, "Reply arrived without a queued command");
     } else {
       // an answered query ends a row of unanswered ones
-      if (this->command_queue_.front().cmd == TuyaCommandType::DATAPOINT_QUERY)
+      if (this->command_queue_.front().cmd == TuyaCommandType::DATAPOINT_QUERY) {
         this->datapoint_query_misses_ = 0;
+        this->queried_datapoint_pending_ = false;
+      }
       this->command_queue_.erase(command_queue_.begin());
     }
 #ifdef USE_TUYA_MCU_WATCHDOG
@@ -767,6 +769,8 @@ void TuyaUART::process_command_queue_() {
                          [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::DATAPOINT_QUERY; })) {
           ESP_LOGW(TAG, "Datapoint command got no report from the MCU, dropped, datapoints queried");
           this->command_queue_.push_back(TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_QUERY, .payload = {}});
+          this->queried_datapoint_pending_ = has_datapoint_id;
+          this->queried_datapoint_id_ = dropped_datapoint_id;
         } else {
           ESP_LOGW(TAG, "Datapoint command got no report from the MCU, dropped");
           // no query follows: the entities go back to the last value from the MCU, as for a full queue
@@ -778,6 +782,11 @@ void TuyaUART::process_command_queue_() {
         if (this->datapoint_query_misses_ < MAX_DATAPOINT_QUERY_MISSES)
           this->datapoint_query_misses_++;
         this->datapoint_query_miss_time_ = millis();
+        // the query that followed a dropped write: its entities go back to the last value from the MCU
+        if (this->queried_datapoint_pending_) {
+          this->queried_datapoint_pending_ = false;
+          this->defer([this, id = this->queried_datapoint_id_]() { this->republish_datapoint_(id); });
+        }
         if (counted_out) {
           ESP_LOGW(TAG,
                    "MCU left %u datapoint queries unanswered, a write without a report is followed by one query "
