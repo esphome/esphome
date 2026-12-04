@@ -125,23 +125,19 @@ def query_button_schema(class_: MockObjClass) -> cv.Schema:
     )
 
 
-PRESS_DISPATCH = cg.EntityDispatch(
-    "esphome::button::button_press_dispatch",
-    Button,
-    [],
-    define="USE_BUTTON_PRESS_DISPATCH",
-)
+PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 
 
-def register_press_listener(button: MockObj, call: Expression) -> None:
-    """Run ``call`` (built with ``parent_ref``) on each press of ``button``, from the generated
-    dispatch: after ``press_action()``, before ``add_on_press_callback()`` listeners. Needs no RAM.
-    """
-    PRESS_DISPATCH.add(button, call)
+def register_press_listener(
+    button: MockObj, call: Expression, *, stage: int = PRESS_LISTENERS.MAIN
+) -> None:
+    """Run ``call`` (built with ``parent_ref``) on each press of ``button``, from its listener block in flash:
+    after ``press_action()``, before ``add_on_press_callback()`` listeners. Needs no RAM."""
+    PRESS_LISTENERS.add(button, call, stage=stage)
 
 
 _CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(CONF_ON_PRESS, dispatch=PRESS_DISPATCH),
+    automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),
 )
 
 

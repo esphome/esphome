@@ -1,4 +1,4 @@
-"""mqtt.never_publishes() mirrors MQTTComponent::compute_is_internal_() for any topic prefix."""
+"""mqtt.never_publishes() is true only for an empty custom state or command topic."""
 
 import pytest
 
@@ -11,7 +11,8 @@ from esphome.types import ConfigType
     ("config", "expected"),
     [
         ({}, False),
-        ({CONF_INTERNAL: True}, True),
+        # The internal flag can change before the MQTT component sets up
+        ({CONF_INTERNAL: True}, False),
         ({CONF_INTERNAL: True, CONF_STATE_TOPIC: "a/b"}, False),
         ({CONF_STATE_TOPIC: ""}, True),
         ({CONF_COMMAND_TOPIC: ""}, True),

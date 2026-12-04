@@ -148,7 +148,11 @@ class Switch : public EntityBase {
   // Pointer first (4 bytes)
   ESPPreferenceObject rtc_;
 
-  // Only for add_on_state_callback(): a null pointer unless one is added
+  // Generated setup() points it at the state listeners in flash
+  friend void ::setup();
+  friend void ::original_setup();
+
+  // A null pointer until listeners are installed or added
   LazyCallbackManager<void(bool)> state_callback_{};
 
   // Small types grouped together
@@ -156,11 +160,6 @@ class Switch : public EntityBase {
   bool inverted_{false};              // 1 byte
   // Total: 4 bytes, no padding
 };
-
-#ifdef USE_SWITCH_STATE_DISPATCH
-/// Generated: runs the state automations and codegen listeners of s.
-void switch_state_dispatch(Switch *s, bool state);
-#endif
 
 #define LOG_SWITCH(prefix, type, obj) log_switch((TAG), (prefix), LOG_STR_LITERAL(type), (obj))
 void log_switch(const char *tag, const char *prefix, const char *type, Switch *obj);

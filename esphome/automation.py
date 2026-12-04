@@ -2366,7 +2366,7 @@ async def build_callback_automation(
     params: TemplateArgsType | None = None,
     forward: Sequence[str | Expression] | None = None,
     when: str | ApplyCall | None = None,
-    dispatch: cg.EntityDispatch | None = None,
+    listeners: cg.EntityListeners | None = None,
 ) -> None:
     """Build an Automation and register it as a callback on the parent.
 
@@ -2391,11 +2391,11 @@ async def build_callback_automation(
     :param forwarder: Optional forwarder type to use instead of the default
         TriggerForwarder<Ts...>. Pass any struct type whose aggregate init takes
         a single Automation pointer (e.g., TriggerOnTrueForwarder).
-    :param dispatch: Add the callback to this ``cg.EntityDispatch`` instead of registering it;
+    :param listeners: Add the callback to this ``cg.EntityListeners`` instead of registering it;
         a ``forwarder``'s filter must also be given as ``params``, ``forward`` and ``when``.
     """
-    if (callback_method is None) == (dispatch is None):
-        raise ValueError("give one of callback_method and dispatch")
+    if (callback_method is None) == (listeners is None):
+        raise ValueError("give one of callback_method and listeners")
     # These forwarders bring their own filter
     if when is None and (
         forwarder is TriggerOnTrueForwarder or forwarder is TriggerOnFalseForwarder
@@ -2409,14 +2409,14 @@ async def build_callback_automation(
         state = params[0][1]
         when = state if forwarder is TriggerOnTrueForwarder else f"!{state}"
     custom = params is not None or forward is not None or when is not None
-    if dispatch is not None and not custom and forwarder is not None:
+    if listeners is not None and not custom and forwarder is not None:
         raise ValueError(
-            f"{forwarder} cannot be dispatched; describe its filter with params, forward and when"
+            f"{forwarder} cannot be a listener; describe its filter with params, forward and when"
         )
     params = args if params is None else params
-    if dispatch is not None and not _same_types(params, dispatch.parameters):
+    if listeners is not None and not _same_types(params, listeners.parameters):
         raise ValueError(
-            f"{dispatch!r} passes ({', '.join(str(t) for t, _ in dispatch.parameters)}); "
+            f"{listeners!r} passes ({', '.join(str(t) for t, _ in listeners.parameters)}); "
             f"the callback takes ({', '.join(str(t) for t, _ in params)})"
         )
     call = _when_call(when, parent)
@@ -2425,14 +2425,14 @@ async def build_callback_automation(
     replaceable = (custom and forwarder is None) or (
         (custom or forwarder is None) and _is_direct(plan, config)
     )
-    if dispatch is not None or replaceable:
+    if listeners is not None or replaceable:
         callback = await _trigger_callback(
             plan, args, config, params, forward, call, parent
         )
-        if dispatch is None:
+        if listeners is None:
             cg.add(getattr(parent, callback_method)(callback))
         else:
-            dispatch.add(parent, CallExpression(callback, *dispatch.args))
+            listeners.add_callback(parent, callback, stage=listeners.AUTOMATION)
         return
     obj = _automation_from_plan(plan, args, config)
     # Use template forwarder structs for deduplication. The compiler generates
@@ -2501,7 +2501,7 @@ async def build_automation_lists(
 
 @dataclass(frozen=True, slots=True)
 class CallbackAutomation:
-    """A callback automation entry for build_callback_automations; give ``callback_method`` or ``dispatch``."""
+    """A callback automation entry for build_callback_automations; give ``callback_method`` or ``listeners``."""
 
     conf_key: str
     callback_method: str | None = None
@@ -2510,12 +2510,12 @@ class CallbackAutomation:
     params: TemplateArgsType | None = None
     forward: Sequence[str | Expression] | None = None
     when: str | ApplyCall | None = None
-    dispatch: cg.EntityDispatch | None = None
+    listeners: cg.EntityListeners | None = None
 
     def __post_init__(self) -> None:
-        if (self.callback_method is None) == (self.dispatch is None):
+        if (self.callback_method is None) == (self.listeners is None):
             raise ValueError(
-                f"{self.conf_key}: give one of callback_method and dispatch"
+                f"{self.conf_key}: give one of callback_method and listeners"
             )
 
 
@@ -2541,5 +2541,5 @@ async def build_callback_automations(
                 params=entry.params,
                 forward=entry.forward,
                 when=entry.when,
-                dispatch=entry.dispatch,
+                listeners=entry.listeners,
             )

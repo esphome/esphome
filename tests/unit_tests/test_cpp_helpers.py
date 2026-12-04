@@ -728,102 +728,6 @@ def test_hub_functions_with_one_name_on_one_hub_raise() -> None:
         ch.CORE.flush_tasks()
 
 
-_KEY = cg.esphome_ns.namespace("keys").class_("Key")
-
-
-def _key_dispatch(params: list | None = None) -> ch.EntityDispatch:
-    return ch.EntityDispatch(
-        "esphome::keys::key_dispatch",
-        _KEY,
-        params or [],
-        define="USE_KEY_DISPATCH",
-    )
-
-
-def test_entity_dispatch_one_block_per_entity_in_add_order() -> None:
-    """Each entity gets one if block holding its calls in the order added, then returns."""
-    dispatch = _key_dispatch()
-    key_a, key_b = cg.MockObj("key_a", "->"), cg.MockObj("key_b", "->")
-    dispatch.add(key_a, cg.MockObj("on_a_1")())
-    dispatch.add(key_b, cg.MockObj("on_b")())
-    dispatch.add(key_a, cg.statement(cg.MockObj("on_a_2")()))
-    ch.CORE.flush_tasks()
-    assert _after_includes() == [
-        (
-            "void esphome::keys::key_dispatch(keys::Key * esphome__entity) {\n"
-            "  if (esphome__entity == ::key_a) {\n"
-            "    on_a_1();\n"
-            "    on_a_2();\n"
-            "    return;\n"
-            "  }\n"
-            "  if (esphome__entity == ::key_b) {\n"
-            "    on_b();\n"
-            "    return;\n"
-            "  }\n"
-            "}"
-        )
-    ]
-    # Each entity with a block is flagged once, after the automations are built
-    assert _main() == [
-        "::key_a->set_dispatch_calls_();",
-        "::key_b->set_dispatch_calls_();",
-    ]
-    assert [d.name for d in ch.CORE.defines].count("USE_KEY_DISPATCH") == 1
-
-
-def test_entity_dispatch_passes_its_parameters_on() -> None:
-    """Parameters after the entity are prefixed; args and param() name them for the calls."""
-    dispatch = _key_dispatch([(ct.uint8, "count"), (ct.bool_, "held")])
-    assert [str(arg) for arg in dispatch.args] == [
-        "esphome__arg_count",
-        "esphome__arg_held",
-    ]
-    assert str(dispatch.param("held")) == "esphome__arg_held"
-    dispatch.add(cg.MockObj("key_a", "->"), cg.MockObj("on_a")(*dispatch.args))
-    ch.CORE.flush_tasks()
-    assert _after_includes() == [
-        (
-            "void esphome::keys::key_dispatch(keys::Key * esphome__entity, "
-            "uint8_t esphome__arg_count, bool esphome__arg_held) {\n"
-            "  if (esphome__entity == ::key_a) {\n"
-            "    on_a(esphome__arg_count, esphome__arg_held);\n"
-            "    return;\n"
-            "  }\n"
-            "}"
-        )
-    ]
-
-
-def test_entity_dispatch_without_calls_emits_nothing() -> None:
-    """The component declares the function only under the define, so no define means no function."""
-    _key_dispatch()
-    ch.CORE.flush_tasks()
-    assert _after_includes() == []
-    assert get_define_value("USE_KEY_DISPATCH") is None
-
-
-def test_entity_dispatch_add_after_emit_raises() -> None:
-    dispatch = _key_dispatch()
-    key = cg.MockObj("key_a", "->")
-    dispatch.add(key, cg.MockObj("on_a")())
-    ch.CORE.flush_tasks()
-    with pytest.raises(ValueError, match="after the functions were emitted"):
-        dispatch.add(key, cg.MockObj("on_a")())
-
-
-def test_entity_dispatch_emits_again_in_the_next_run() -> None:
-    """A module-level instance starts empty in every run."""
-    dispatch = _key_dispatch()
-    dispatch.add(cg.MockObj("key_a", "->"), cg.MockObj("on_a")())
-    ch.CORE.flush_tasks()
-    ch.CORE.reset()
-    dispatch.add(cg.MockObj("key_b", "->"), cg.MockObj("on_b")())
-    ch.CORE.flush_tasks()
-    assert len(_after_includes()) == 1
-    assert "::key_b" in _after_includes()[0]
-    assert "::key_a" not in _after_includes()[0]
-
-
 @pytest.mark.parametrize(
     ("mask", "on"),
     [(0x01, (1,)), (0x01, (0,)), (0x03, (1,)), (0x07, (1, 2, 3, 4, 5, 6))],
@@ -947,47 +851,143 @@ async def test_publish_children_publishes_only_configured_children() -> None:
     ]
 
 
-def test_entity_dispatch_alias_shares_the_entity_block() -> None:
-    """An alias made with cg.Pvariable names the same entity: one block, found by either name."""
+_KEY = cg.esphome_ns.namespace("keys").class_("Key")
+
+
+def _key_listeners(params: list | None = None) -> ch.EntityListeners:
+    return ch.EntityListeners(_KEY, "press_callback_", params or [])
+
+
+def _static_key(name: str) -> cg.MockObj:
+    return cg.new_Pvariable(ID(name, is_declaration=True, type=_KEY))
+
+
+def _blocks() -> str:
+    return "\n".join(s for s in _main() if "listener_blocks" in s)
+
+
+def test_entity_listeners_one_flash_block_per_entity() -> None:
+    """Static entities get one record each in one PROGMEM struct, installed with one call."""
     ch.CORE.config = {}
-    key = cg.new_Pvariable(ID("key_a", is_declaration=True, type=_KEY))
-    alias = cg.Pvariable(ID("key_alias", is_declaration=True, type=_KEY), key)
-    dispatch = _key_dispatch()
-    dispatch.add(key, cg.MockObj("on_a")())
-    dispatch.add(alias, cg.MockObj("on_b")())
+    key_a, key_b = _static_key("key_a"), _static_key("key_b")
+    listeners = _key_listeners()
+    listeners.add_callback(key_a, cg.RawExpression("on_a"))
+    listeners.add_callback(key_b, cg.RawExpression("on_b"))
+    listeners.add_callback(key_a, cg.RawExpression("on_a2"))
     ch.CORE.flush_tasks()
-    assert _main()[-1] == "EntityBase::flag_dispatch_calls(dispatched_entities, 1);"
-    text = "\n".join(_after_includes())
-    assert text.count("if (esphome__entity ==") == 1
-    assert "on_a();\n    on_b();" in text
+    text = _blocks()
+    assert "ESPHOME_FLASH_CONSTINIT static const struct {" in text
+    assert "esphome::ConstantCallbackBlock<void(), 2> r0;" in text
+    assert "esphome::ConstantCallbackBlock<void(), 1> r1;" in text
+    assert "} esphome__listener_blocks PROGMEM = {" in text
+    assert text.index("&on_a)") < text.index("&on_a2)") < text.index("&on_b)")
+    assert text.count("esphome::CallbackBlockHeader::FLASH | 2u") == 1
+    assert _main()[-1] == (
+        "esphome::callback_blocks_install(&esphome__listener_blocks, 2);"
+    )
 
 
-def test_entity_with_blocks_in_two_dispatches_is_flagged_once() -> None:
+def test_entity_listeners_order_by_stage_then_added() -> None:
+    """Automations run first, then main-time listeners, then setup-time ones, as they registered on dev."""
     entity = cg.MockObj("key_a", "->")
-    for name in ("esphome::keys::a_dispatch", "esphome::keys::b_dispatch"):
-        ch.EntityDispatch(name, _KEY, [], define="USE_KEY_DISPATCH").add(
-            entity, cg.MockObj("on")()
-        )
+    listeners = _key_listeners()
+    listeners.add_callback(entity, cg.RawExpression("setup_1"), stage=listeners.SETUP)
+    listeners.add_callback(entity, cg.RawExpression("main_1"))
+    listeners.add_callback(
+        entity, cg.RawExpression("auto_1"), stage=listeners.AUTOMATION
+    )
+    listeners.add_callback(entity, cg.RawExpression("main_2"))
     ch.CORE.flush_tasks()
-    assert _main().count("::key_a->set_dispatch_calls_();") == 1
+    text = _blocks()
+    order = [
+        text.index(f"&{name})") for name in ("auto_1", "main_1", "main_2", "setup_1")
+    ]
+    assert order == sorted(order)
+    # Not in static storage: a plain static const, still one install call
+    assert "static const struct {" in text
+    assert (
+        "esphome::callback_blocks_install(&esphome__listener_blocks_rt, 1);" in _main()
+    )
 
 
-def test_static_entities_are_flagged_from_one_table() -> None:
-    """Entities placed in static storage are flagged by one table and one call, after all jobs."""
+def test_entity_listeners_method_thunk_and_parameters() -> None:
+    """A static object's method needs no generated function; parameters reach both thunk kinds."""
     ch.CORE.config = {}
-    keys = [
-        cg.new_Pvariable(ID(name, is_declaration=True, type=_KEY))
-        for name in ("k1", "k2")
-    ]
-    dispatch = _key_dispatch()
-    for key in keys:
-        dispatch.add(key, cg.MockObj("on")())
+    key = _static_key("key_a")
+    mqtt = cg.new_Pvariable(
+        ID("mqtt_a", is_declaration=True, type=cg.esphome_ns.class_("Mqtt"))
+    )
+    listeners = _key_listeners([(ct.bool_, "state")])
+    assert str(listeners.param("state")) == "esphome__arg_state"
+    listeners.add_method(key, mqtt, cg.esphome_ns.class_("Mqtt"), "on_state")
+    listeners.add(key, cg.MockObj("other")(listeners.param("state")))
     ch.CORE.flush_tasks()
-    table = [
-        str(st)
-        for st in ch.CORE.global_statements_after_includes
-        if "dispatched_entities" in str(st)
-    ]
-    assert len(table) == 1
-    assert "static EntityBase * const dispatched_entities[] PROGMEM" in table[0]
-    assert _main()[-1] == "EntityBase::flag_dispatch_calls(dispatched_entities, 2);"
+    text = _blocks()
+    assert "{&esphome::callback_method_thunk<&Mqtt::on_state, bool>, " in text
+    assert "&esphome::callback_function_thunk<bool>" in text
+    assert "other(esphome__arg_state);" in "\n".join(_after_includes())
+
+
+def test_entity_listeners_alias_shares_the_entity_block() -> None:
+    """An alias made with cg.Pvariable names the same entity: one block holds both entries."""
+    ch.CORE.config = {}
+    key = _static_key("key_a")
+    alias = cg.Pvariable(ID("key_alias", is_declaration=True, type=_KEY), key)
+    listeners = _key_listeners()
+    listeners.add_callback(key, cg.RawExpression("on_a"))
+    listeners.add_callback(alias, cg.RawExpression("on_b"))
+    ch.CORE.flush_tasks()
+    assert "esphome::ConstantCallbackBlock<void(), 2> r0;" in _blocks()
+    assert "esphome::callback_blocks_install(&esphome__listener_blocks, 1);" in _main()
+
+
+def test_entity_listeners_member_without_define() -> None:
+    """Without the define the listeners go to the other member."""
+    listeners = ch.EntityListeners(
+        _KEY, "raw_callback_", [], member_without=("USE_KEY_RAW", "callback_")
+    )
+    listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
+    ch.CORE.flush_tasks()
+    assert "(key_a)->callback_," in _blocks()
+
+
+def test_entity_listeners_without_entries_emit_nothing() -> None:
+    _key_listeners()
+    ch.CORE.flush_tasks()
+    assert _blocks() == ""
+
+
+def test_entity_listeners_add_after_emit_raises() -> None:
+    listeners = _key_listeners()
+    key = cg.MockObj("key_a", "->")
+    listeners.add_callback(key, cg.RawExpression("on_a"))
+    ch.CORE.flush_tasks()
+    with pytest.raises(ValueError, match="after the blocks were emitted"):
+        listeners.add_callback(key, cg.RawExpression("on_a"))
+
+
+def test_entity_listeners_emit_again_in_the_next_run() -> None:
+    """A module-level instance starts empty in every run."""
+    listeners = _key_listeners()
+    listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
+    ch.CORE.flush_tasks()
+    ch.CORE.reset()
+    listeners.add_callback(cg.MockObj("key_b", "->"), cg.RawExpression("on_b"))
+    ch.CORE.flush_tasks()
+    assert "key_b" in _blocks()
+    assert "key_a" not in _blocks()
+
+
+def test_entity_listeners_setup_stage_by_falling_priority() -> None:
+    """Setup-time listeners run in the order their setup() calls did: higher setup priority first."""
+    entity = cg.MockObj("key_a", "->")
+    listeners = _key_listeners()
+    listeners.add_callback(
+        entity, cg.RawExpression("late"), stage=listeners.SETUP, setup_priority=100.0
+    )
+    listeners.add_callback(entity, cg.RawExpression("data_1"), stage=listeners.SETUP)
+    listeners.add_callback(entity, cg.RawExpression("data_2"), stage=listeners.SETUP)
+    ch.CORE.flush_tasks()
+    text = _blocks()
+    order = [text.index(f"&{name})") for name in ("data_1", "data_2", "late")]
+    assert order == sorted(order)

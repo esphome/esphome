@@ -1,6 +1,5 @@
-from abc import ABC, abstractmethod
 from collections import Counter
-from collections.abc import Awaitable, Callable, Hashable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 import logging
 from typing import TYPE_CHECKING, Any
@@ -23,28 +22,25 @@ from esphome.core import (
 )
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
-    ArrayInitializer,
     AssignmentExpression,
     BinOpExpression,
     HexIntLiteral,
-    IfStatement,
     MockObj,
     MockObjClass,
-    RawExpression,
     RawStatement,
     Statement,
     add,
     add_define,
     add_global,
-    define_function,
     get_variable,
     new_Pvariable,
-    shared_progmem_array,
+    safe_exp,
+    shared_static_function,
     statement,
     static_function,
     static_pointer_address,
 )
-from esphome.cpp_types import App, EntityBase, void
+from esphome.cpp_types import App, void
 from esphome.helpers import cpp_string_escape
 from esphome.types import ConfigFragmentType, ConfigType, Expression, TemplateArgsType
 from esphome.util import Registry, RegistryEntry
@@ -325,106 +321,36 @@ async def emit_empty_slot_lists() -> None:
             add_define(define, 0)
 
 
-_GROUPED_CALLS_DOMAIN = "grouped_calls"
+_HUB_FUNCTION_DOMAIN = "hub_function"
 
 
 @dataclass
-class _GroupedCallsState:
-    """One run's calls of one instance, per hub or entity."""
+class _HubFunctionState:
+    """One run's items per hub (keyed by ``str(hub)``) for one HubFunction."""
 
-    groups: dict[str, tuple[MockObj, list[Expression | Statement]]] = field(
+    hubs: dict[str, tuple[MockObj, list[Expression | Statement]]] = field(
         default_factory=dict
     )
     emitted: bool = False
 
 
 @dataclass
-class _GroupedCallsData:
-    """One run's state of every HubFunction and EntityDispatch, the HubFunction names and the
-    entities flagged for an EntityDispatch."""
+class _HubFunctionData:
+    """One run's state for every HubFunction, keyed by the instance, plus the names emitted."""
 
-    states: dict["_GroupedCalls", _GroupedCallsState] = field(default_factory=dict)
+    states: dict["HubFunction", _HubFunctionState] = field(default_factory=dict)
     names: set[str] = field(default_factory=set)
-    flagged: dict[str, MockObj] = field(default_factory=dict)
 
 
-_grouped_calls_data = core_data_accessor(_GROUPED_CALLS_DOMAIN, _GroupedCallsData)
-
-
-def _group_key(group: MockObj) -> str:
-    # A cg.Pvariable alias shares the static address of the object it names
-    return static_pointer_address(group) or str(group)
+_hub_function_data = core_data_accessor(_HUB_FUNCTION_DOMAIN, _HubFunctionData)
 
 
 def _arg(name: str) -> str:
-    # Prefixed, so a parameter cannot hide an entity id the calls name
+    # Prefixed, so a parameter cannot hide an entity id the items name
     return f"esphome__arg_{name}"
 
 
-class _GroupedCalls(ABC):
-    """Calls collected per group in ``to_code``, emitted once all ran."""
-
-    def __init__(
-        self, name: str, parameters: TemplateArgsType, define: str | None
-    ) -> None:
-        self._name = name
-        self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
-        self._define = define
-
-        @coroutine_with_priority(CoroPriority.FINAL)
-        async def emit_job() -> None:
-            state = self._state()
-            state.emitted = True
-            if self._define is not None:
-                add_define(self._define)
-            self._emit(state.groups.values())
-
-        self._emit_job = emit_job
-
-    def __repr__(self) -> str:
-        return f"{type(self).__name__} '{self._name}'"
-
-    def param(self, name: str) -> MockObj:
-        """The parameter ``name``, for use in the calls."""
-        arg = _arg(name)
-        if arg not in (param for _, param in self._parameters):
-            raise ValueError(f"{self!r} has no parameter '{name}'")
-        return MockObj(arg)
-
-    @property
-    def parameters(self) -> TemplateArgsType:
-        """Every parameter in order as ``(type, name)``."""
-        return self._parameters
-
-    @property
-    def args(self) -> list[MockObj]:
-        """Every parameter in order, to pass on to a callback."""
-        return [MockObj(arg) for _, arg in self._parameters]
-
-    def add(self, group: MockObj, item: Expression | Statement) -> None:
-        """Add ``item`` for ``group``, a plain variable such as ``cg.get_variable``'s."""
-        state = self._state()
-        if state.emitted:
-            raise ValueError(
-                f"{self!r}: item for {group} added after the "
-                f"functions were emitted; add items from to_code"
-            )
-        if not state.groups:
-            CORE.add_job(self._emit_job)
-        state.groups.setdefault(_group_key(group), (group, []))[1].append(item)
-
-    def _state(self) -> _GroupedCallsState:
-        # Keyed by the instance, which lives for the process; CORE.data clears between runs
-        return _grouped_calls_data().states.setdefault(self, _GroupedCallsState())
-
-    @abstractmethod
-    def _emit(
-        self, groups: Iterable[tuple[MockObj, list[Expression | Statement]]]
-    ) -> None:
-        """Add the generated code for ``groups``."""
-
-
-class HubFunction(_GroupedCalls):
+class HubFunction:
     """One generated function per hub, ``esphome__<hub>__<name>_fn``, built from the items its children
     ``add`` in ``to_code`` and passed to the ``set_<name>_publisher()`` that ``HUB_PUBLISHER`` declares.
     A hub without items keeps ``nullptr``. ``void`` items are statements or expressions; ``bool`` items
@@ -441,16 +367,42 @@ class HubFunction(_GroupedCalls):
     ) -> None:
         if str(return_type) not in ("void", "bool"):
             raise ValueError(f"HubFunction '{name}' returns void or bool")
-        super().__init__(name, parameters, define)
+        self._name = name
         self._return_type = return_type
         self._returns_bool = str(return_type) == "bool"
+        self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
+        self._define = define
 
-    def add(self, group: MockObj, item: Expression | Statement) -> None:
-        """Append ``item`` to the function of the hub ``group``, a plain variable such as
-        ``cg.get_variable``'s."""
+        @coroutine_with_priority(CoroPriority.FINAL)
+        async def emit_job() -> None:
+            self._emit()
+
+        self._emit_job = emit_job
+
+    def param(self, name: str) -> MockObj:
+        """The parameter ``name``, for use in the items."""
+        arg = _arg(name)
+        if arg not in (param for _, param in self._parameters):
+            raise ValueError(f"HubFunction '{self._name}' has no parameter '{name}'")
+        return MockObj(arg)
+
+    def add(self, hub: MockObj, item: Expression | Statement) -> None:
+        """Append ``item`` to the function of ``hub``, a plain variable such as ``cg.get_variable``'s."""
         if self._returns_bool and isinstance(item, Statement):
-            raise ValueError(f"{self!r} takes bool expressions")
-        super().add(group, item)
+            raise ValueError(f"HubFunction '{self._name}' takes bool expressions")
+        state = self._state()
+        if state.emitted:
+            raise ValueError(
+                f"HubFunction '{self._name}': item for {hub} added after the "
+                f"functions were emitted; add items from to_code"
+            )
+        if not state.hubs:
+            CORE.add_job(self._emit_job)
+        state.hubs.setdefault(str(hub), (hub, []))[1].append(item)
+
+    def _state(self) -> _HubFunctionState:
+        # Keyed by the instance, which lives for the process; CORE.data clears between runs
+        return _hub_function_data().states.setdefault(self, _HubFunctionState())
 
     def _body(self, items: list[Expression | Statement]) -> list[Statement]:
         if not self._returns_bool:
@@ -462,11 +414,13 @@ class HubFunction(_GroupedCalls):
             RawStatement(f"return {any_};"),
         ]
 
-    def _emit(
-        self, groups: Iterable[tuple[MockObj, list[Expression | Statement]]]
-    ) -> None:
-        names = _grouped_calls_data().names
-        for hub, items in groups:
+    def _emit(self) -> None:
+        state = self._state()
+        state.emitted = True
+        if self._define is not None:
+            add_define(self._define)
+        names = _hub_function_data().names
+        for hub, items in state.hubs.values():
             name = f"esphome__{hub}__{self._name}_fn"
             if name in names:
                 raise ValueError(f"HubFunction: two functions named {name}")
@@ -490,71 +444,203 @@ class HubFunction(_GroupedCalls):
                 self.add(hub, parent_ref(var).publish_state(state))
 
 
-class EntityDispatch(_GroupedCalls):
-    """One generated ``void <name>(<entity_type> *, params...)`` with a block per entity that got calls.
+_ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
-    The component declares ``name`` under ``#ifdef <define>``; ``param()`` and ``args`` leave out the entity.
+
+@dataclass
+class _EntityListenersData:
+    """Every listener entry of one run as ``(listeners, entity, order, entry)``, and whether they were emitted."""
+
+    entries: list[tuple["EntityListeners", MockObj, tuple[int, float], str]] = field(
+        default_factory=list
+    )
+    emitted: bool = False
+
+
+_entity_listeners_data = core_data_accessor(
+    _ENTITY_LISTENERS_DOMAIN, _EntityListenersData
+)
+
+
+def _group_key(entity: MockObj) -> str:
+    # A cg.Pvariable alias shares the static address of the object it names
+    return static_pointer_address(entity) or str(entity)
+
+
+class EntityListeners:
+    """The compile-time listeners of one ``LazyCallbackManager`` member of an entity type, emitted as one
+    constant block in flash per entity and installed after every automation is built.
+
+    Each block runs its ``AUTOMATION`` entries, then ``MAIN`` (listeners other components register in
+    ``to_code``), then ``SETUP`` (listeners that used to register in a ``setup()``, by falling
+    ``setup_priority`` as those calls ran), each in the order added.
+    ``member_without`` names ``(define, member)``: without ``define`` the listeners go to ``member`` instead.
     """
 
-    _ENTITY = MockObj("esphome__entity")
+    AUTOMATION = 0
+    MAIN = 1
+    SETUP = 2
+    # setup_priority::DATA, the Component default
+    _DATA_PRIORITY = 600.0
 
     def __init__(
         self,
-        name: str,
         entity_type: MockObjClass,
+        member: str,
         parameters: TemplateArgsType,
         *,
-        define: str,
+        member_without: tuple[str, str] | None = None,
     ) -> None:
-        super().__init__(name, parameters, define)
         self._entity_type = entity_type
+        self._member = member
+        self._member_without = member_without
+        self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
+        self._types = ", ".join(str(safe_exp(type_)) for type_, _ in parameters)
 
-    def _emit(
-        self, groups: Iterable[tuple[MockObj, list[Expression | Statement]]]
+    def __repr__(self) -> str:
+        return f"EntityListeners '{self._entity_type}::{self._member}'"
+
+    @property
+    def parameters(self) -> TemplateArgsType:
+        """Every parameter in order as ``(type, name)``."""
+        return self._parameters
+
+    @property
+    def args(self) -> list[MockObj]:
+        """Every parameter in order."""
+        return [MockObj(arg) for _, arg in self._parameters]
+
+    def param(self, name: str) -> MockObj:
+        """The parameter ``name``, for use in a call passed to ``add``."""
+        arg = _arg(name)
+        if arg not in (param for _, param in self._parameters):
+            raise ValueError(f"{self!r} has no parameter '{name}'")
+        return MockObj(arg)
+
+    def add(
+        self,
+        entity: MockObj,
+        call: Expression | Statement,
+        *,
+        stage: int = MAIN,
+        setup_priority: float = _DATA_PRIORITY,
     ) -> None:
-        from esphome.automation import parent_ref
+        """Run ``call`` (built with ``parent_ref`` and ``param()``) for ``entity``, from a shared static function."""
+        from esphome.automation import _apply_params
 
-        groups = list(groups)
-        data = _grouped_calls_data()
-        if not data.flagged:
-            CORE.add_job(_flag_dispatched_entities)
-        for entity, _ in groups:
-            data.flagged.setdefault(_group_key(entity), entity)
-        body = [
-            IfStatement(
-                BinOpExpression(self._ENTITY, "==", parent_ref(entity)),
-                [*map(statement, calls), RawStatement("return;")],
+        function = shared_static_function(
+            f"esphome__{entity}__listener",
+            void,
+            _apply_params(self._parameters),
+            [statement(call)],
+        )
+        self.add_callback(entity, function, stage=stage, setup_priority=setup_priority)
+
+    def add_callback(
+        self,
+        entity: MockObj,
+        function: Expression,
+        *,
+        stage: int = MAIN,
+        setup_priority: float = _DATA_PRIORITY,
+    ) -> None:
+        """Call the static ``function``, which takes the parameters by ``const &``, for ``entity``."""
+        thunk = f"&esphome::callback_function_thunk<{self._types}>"
+        self._add(
+            entity,
+            f"{{{thunk}, reinterpret_cast<void *>(&{function})}}",
+            stage,
+            setup_priority,
+        )
+
+    def add_method(
+        self,
+        entity: MockObj,
+        obj: MockObj,
+        class_: MockObjClass,
+        method: str,
+        *,
+        stage: int = MAIN,
+        setup_priority: float = _DATA_PRIORITY,
+    ) -> None:
+        """Call ``class_::method`` of ``obj`` with the parameters for ``entity``; one shared function serves
+        every static ``obj``."""
+        if (address := static_pointer_address(obj)) is None:
+            from esphome.automation import parent_ref
+
+            self.add(
+                entity,
+                getattr(parent_ref(obj), method)(*self.args),
+                stage=stage,
+                setup_priority=setup_priority,
             )
-            for entity, calls in groups
-        ]
-        parameters = [
-            (self._entity_type.operator("ptr"), str(self._ENTITY)),
-            *self._parameters,
-        ]
-        define_function(self._name, void, parameters, body)
+            return
+        types = f", {self._types}" if self._types else ""
+        thunk = f"&esphome::callback_method_thunk<&{class_}::{method}{types}>"
+        self._add(entity, f"{{{thunk}, {address}}}", stage, setup_priority)
+
+    def _add(
+        self, entity: MockObj, entry: str, stage: int, setup_priority: float
+    ) -> None:
+        data = _entity_listeners_data()
+        if data.emitted:
+            raise ValueError(
+                f"{self!r}: listener for {entity} added after the blocks were emitted; add it from to_code"
+            )
+        if not data.entries:
+            CORE.add_job(_emit_entity_listeners)
+        order = (stage, -setup_priority if stage == self.SETUP else 0.0)
+        data.entries.append((self, entity, order, entry))
+
+    def _resolved_member(self) -> str:
+        if self._member_without is None:
+            return self._member
+        define, member = self._member_without
+        return self._member if any(d.name == define for d in CORE.defines) else member
 
 
 @coroutine_with_priority(_AFTER_ALL_JOBS)
-async def _flag_dispatched_entities() -> None:
-    """Flag each entity with an EntityDispatch block once every automation is built."""
-    from esphome.automation import parent_ref
-
-    addresses = []
-    for entity in _grouped_calls_data().flagged.values():
-        if (address := static_pointer_address(entity)) is None:
-            add(parent_ref(entity).set_dispatch_calls_())
-        else:
-            addresses.append(RawExpression(address))
-    if not addresses:
-        return
-    table = shared_progmem_array(
-        "dispatched_entities",
-        EntityBase.operator("ptr"),
-        ArrayInitializer(*addresses),
-        share=False,
-        constexpr=False,
-    )
-    add(MockObj(f"{EntityBase}::flag_dispatch_calls")(table, len(addresses)))
+async def _emit_entity_listeners() -> None:
+    """Emit each entity's constant listener blocks and install them once every automation is built."""
+    data = _entity_listeners_data()
+    data.emitted = True
+    blocks: dict[tuple[str, str], tuple[EntityListeners, MockObj, str, list]] = {}
+    # Stable sort: by stage and setup priority, then in the order added
+    for listeners, entity, _, entry in sorted(data.entries, key=lambda e: e[2]):
+        member = listeners._resolved_member()
+        key = (_group_key(entity), member)
+        blocks.setdefault(key, (listeners, entity, member, []))[3].append(entry)
+    static: list[tuple[str, str]] = []
+    runtime: list[tuple[str, str]] = []
+    for listeners, entity, member, entries in blocks.values():
+        count = len(entries)
+        address = static_pointer_address(entity)
+        manager = (
+            f"&static_cast<{listeners._entity_type} *>({address or entity})->{member}"
+        )
+        record = f"{{{manager}, {{esphome::CallbackBlockHeader::FLASH | {count}u}}, {{{', '.join(entries)}}}}}"
+        type_ = f"esphome::ConstantCallbackBlock<void({listeners._types}), {count}>"
+        (static if address is not None else runtime).append((type_, record))
+    # Local to setup(), which the entity types let name their callback managers
+    for records, name, storage, progmem in (
+        (
+            static,
+            "esphome__listener_blocks",
+            "ESPHOME_FLASH_CONSTINIT static const",
+            " PROGMEM",
+        ),
+        (runtime, "esphome__listener_blocks_rt", "static const", ""),
+    ):
+        if not records:
+            continue
+        members = " ".join(f"{t} r{i};" for i, (t, _) in enumerate(records))
+        add(
+            RawStatement(
+                f"{storage} struct {{ {members} }} {name}{progmem} = "
+                f"{{{', '.join(r for _, r in records)}}};"
+            )
+        )
+        add(RawStatement(f"esphome::callback_blocks_install(&{name}, {len(records)});"))
 
 
 @dataclass(frozen=True, kw_only=True)

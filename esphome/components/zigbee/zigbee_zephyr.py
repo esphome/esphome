@@ -1,7 +1,6 @@
 import datetime as dt
 import random
 
-from esphome import automation
 import esphome.codegen as cg
 from esphome.components.const import CONF_MANUFACTURER
 from esphome.components.zephyr import zephyr_add_prj_conf
@@ -41,6 +40,7 @@ from .const import (
     AnalogAttrs,
     AnalogAttrsOutput,
     BinaryAttrs,
+    ZigbeeSwitch,
 )
 from .const_zephyr import (
     CONF_IEEE802154_VENDOR_OUI,
@@ -425,7 +425,13 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
     # switch is loaded already: only its setup calls this
     from esphome.components import switch
 
-    switch.register_state_listener(entity, automation.parent_ref(var).on_switch_state())
+    switch.STATE_LISTENERS.add_method(
+        entity,
+        var,
+        ZigbeeSwitch,
+        "on_switch_state",
+        stage=switch.STATE_LISTENERS.SETUP,
+    )
 
 
 async def _add_number(

@@ -83,12 +83,7 @@ void Switch::publish_state(bool state) {
     this->rtc_.save(&this->state);
 
   ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()), ONOFF(new_state));
-  // A copy, not the member, so a listener that publishes again does not change what later ones see
-  // (followers that mirror the switch read the member).
-#ifdef USE_SWITCH_STATE_DISPATCH
-  if (this->has_dispatch_calls_())
-    switch_state_dispatch(this, new_state);
-#endif
+  // A copy, not the member: a listener that publishes again must not change what later listeners see.
   this->state_callback_.call(new_state);
 #if defined(USE_SWITCH) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_switch_update(this);

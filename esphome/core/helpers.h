@@ -2215,12 +2215,46 @@ template<typename... Ts> struct Callback<void(Ts...)> {
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
 
-/// Header of a LazyCallbackManager block; the callbacks follow it in the same allocation.
+/// Header of a LazyCallbackManager block; the callbacks follow it. Read as one 32-bit word, which ESP8266 can
+/// load from flash: the entry count is in the low bits, and FLASH marks a generated block that is never written or
+/// freed.
 struct alignas(void *) CallbackBlockHeader {
-  uint16_t size;
+  static constexpr uint32_t FLASH = 1u << 31;
+  uint32_t word;
+  // Masked rather than narrowed, so the compiler cannot read it with a 16-bit load
+  uint32_t size() const { return this->word & ~FLASH; }
+  bool is_flash() const { return this->word & FLASH; }
 };
 /// Append one entry to a LazyCallbackManager block (null for none), reallocating it. Defined in helpers.cpp.
 void callback_block_append(CallbackBlockHeader *&block, const void *entry, size_t elem_size);
+
+/// A generated LazyCallbackManager and the block in flash it starts with, in the layout of a heap block.
+struct CallbackBlockRecord {
+  void *manager;
+  CallbackBlockHeader header;
+};
+template<typename Sig, size_t N> struct ConstantCallbackBlock;
+template<typename... Ts, size_t N> struct ConstantCallbackBlock<void(Ts...), N> {
+  void *manager;
+  CallbackBlockHeader header;
+  Callback<void(Ts...)> entries[N];
+};
+/// Point each manager of `count` consecutive records, which must have no callbacks yet, at its flash block.
+/// Defined in helpers.cpp.
+void callback_blocks_install(const void *records, size_t count);
+
+/// Shared Callback function for a constant block entry whose ctx is a generated static function.
+template<typename... Ts> void callback_function_thunk(void *ctx, Ts... args) {
+  reinterpret_cast<void (*)(const std::remove_cvref_t<Ts> &...)>(ctx)(args...);
+}
+template<typename M> struct MemberFunctionClass;
+template<typename C, typename R, typename... As> struct MemberFunctionClass<R (C::*)(As...)> {
+  using type = C;
+};
+/// Shared Callback function for a constant block entry whose ctx is the object of method M.
+template<auto M, typename... Ts> void callback_method_thunk(void *ctx, Ts... args) {
+  (static_cast<typename MemberFunctionClass<decltype(M)>::type *>(ctx)->*M)(args...);
+}
 
 template<typename... X> class CallbackManager;
 
@@ -2344,11 +2378,15 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   using CbType = Callback<void(Ts...)>;
   static_assert(std::is_trivially_copyable_v<CbType>, "Callback must be trivially copyable");
   static_assert(alignof(CbType) <= alignof(CallbackBlockHeader), "callbacks must fit the block alignment");
+  static_assert(sizeof(CbType) == 2 * sizeof(void *), "callback_blocks_install() steps two pointers per entry");
 
  public:
   LazyCallbackManager() = default;
   /// In practice this never runs (entities live for device lifetime) but included for correctness.
-  ~LazyCallbackManager() { ::operator delete(this->block_); }
+  ~LazyCallbackManager() {
+    if (this->block_ != nullptr && !this->block_->is_flash())
+      ::operator delete(this->block_);
+  }
 
   // Non-copyable and non-movable (entities are never copied or moved)
   LazyCallbackManager(const LazyCallbackManager &) = delete;
@@ -2367,7 +2405,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   }
 
   /// Return the number of registered callbacks.
-  size_t size() const { return this->block_ ? this->block_->size : 0; }
+  size_t size() const { return this->block_ ? this->block_->size() : 0; }
 
   /// Check if any callbacks are registered.
   bool empty() const { return this->block_ == nullptr; }
@@ -2396,12 +2434,17 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   /// Left to GCC to inline: one call site inlines it, several share it out of line.
   template<typename D = void> static void call_all(CallbackBlockHeader *block, typename Arg<Ts, D>::type... args) {
     auto *it = entries(block);
-    auto *end = it + block->size;
+    auto *end = it + block->size();
     do {
       it->call(args...);
     } while (++it != end);
   }
 };
+
+// callback_blocks_install() writes a manager's block pointer through the manager's address
+static_assert(std::is_standard_layout_v<LazyCallbackManager<void()>> &&
+                  sizeof(LazyCallbackManager<void()>) == sizeof(CallbackBlockHeader *),
+              "a LazyCallbackManager is only its block pointer");
 
 /// Helper class to deduplicate items in a series of values.
 template<typename T> class Deduplicator {

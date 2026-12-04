@@ -611,7 +611,7 @@ async def test_build_callback_automations_single_entry(
         params=None,
         forward=None,
         when=None,
-        dispatch=None,
+        listeners=None,
     )
 
 
@@ -639,7 +639,7 @@ async def test_build_callback_automations_multiple_configs(
         params=None,
         forward=None,
         when=None,
-        dispatch=None,
+        listeners=None,
     )
     mock_build_callback.assert_any_call(
         parent,
@@ -650,7 +650,7 @@ async def test_build_callback_automations_multiple_configs(
         params=None,
         forward=None,
         when=None,
-        dispatch=None,
+        listeners=None,
     )
 
 
@@ -687,7 +687,7 @@ async def test_build_callback_automations_multiple_entries(
             params=None,
             forward=None,
             when=None,
-            dispatch=None,
+            listeners=None,
         ),
         call(
             parent,
@@ -698,7 +698,7 @@ async def test_build_callback_automations_multiple_entries(
             params=None,
             forward=None,
             when=None,
-            dispatch=None,
+            listeners=None,
         ),
     ]
 
@@ -729,7 +729,7 @@ async def test_build_callback_automations_with_forwarder(
         params=None,
         forward=None,
         when=None,
-        dispatch=None,
+        listeners=None,
     )
 
 
@@ -771,7 +771,7 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
-            dispatch=None,
+            listeners=None,
         ),
         call(
             parent,
@@ -782,7 +782,7 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
-            dispatch=None,
+            listeners=None,
         ),
         call(
             parent,
@@ -793,7 +793,7 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
-            dispatch=None,
+            listeners=None,
         ),
     ]
 
@@ -827,7 +827,7 @@ async def test_build_callback_automations_skips_missing_keys(
         params=None,
         forward=None,
         when=None,
-        dispatch=None,
+        listeners=None,
     )
 
 
@@ -853,7 +853,7 @@ async def test_build_callback_automations_defaults(
         params=None,
         forward=None,
         when=None,
-        dispatch=None,
+        listeners=None,
     )
 
 
@@ -4033,38 +4033,37 @@ def test_float_bits(value: float, bits: int) -> None:
     assert _float_bits(value) == bits
 
 
-_DISPATCH_ENTITY = cg.esphome_ns.namespace("keys").class_("Key")
+_LISTENER_ENTITY = cg.esphome_ns.namespace("keys").class_("Key")
 
 
-def _dispatch(params: TemplateArgsType | None = None) -> cg.EntityDispatch:
-    return cg.EntityDispatch(
-        "esphome::keys::key_dispatch",
-        _DISPATCH_ENTITY,
-        params or [],
-        define="USE_KEY_DISPATCH",
-    )
+def _listeners(params: TemplateArgsType | None = None) -> cg.EntityListeners:
+    return cg.EntityListeners(_LISTENER_ENTITY, "press_callback_", params or [])
 
 
-def _dispatch_text() -> str:
+def _blocks_text() -> str:
     CORE.flush_tasks()
-    return CORE.cpp_global_section
+    return _squash(CORE.cpp_global_section + CORE.cpp_main_section)
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
-async def test_callback_automations_dispatch_calls_inline_function() -> None:
-    """A dispatched all-inline automation is one call in the entity's block, with nothing registered."""
-    dispatch = _dispatch()
-    entries = (CallbackAutomation("on_press", dispatch=dispatch),)
+async def test_callback_automations_listener_is_flash_block_entry() -> None:
+    """An all-inline automation is one entry in the entity's constant block, with nothing registered."""
+    entries = (CallbackAutomation("on_press", listeners=_listeners()),)
     conf = _automation_conf(_action("my.a", "act_a"))
 
     await build_callback_automations(CALLBACK_PARENT, {"on_press": [conf]}, entries)
 
-    assert "add_" not in CORE.cpp_main_section
-    text = _squash(_dispatch_text())
-    assert "if (esphome__entity == ::parent) { esphome__act_a__fn(); return; }" in text
+    text = _blocks_text()
+    assert "add_on_press_callback" not in text
+    assert (
+        "{&static_cast<keys::Key *>(parent)->press_callback_, "
+        "{esphome::CallbackBlockHeader::FLASH | 1u}, "
+        "{{&esphome::callback_function_thunk<>, "
+        "reinterpret_cast<void *>(&esphome__act_a__fn)}}}" in text
+    )
+    assert "esphome::callback_blocks_install(&esphome__listener_blocks_rt, 1);" in text
     assert "::comp->do_a();" in text
-    assert get_define_value("USE_KEY_DISPATCH") is not None
 
 
 @pytest.mark.asyncio
@@ -4073,104 +4072,104 @@ async def test_callback_automations_dispatch_calls_inline_function() -> None:
     "filter_kwargs",
     [
         {"params": [(cg.bool_, "state")], "forward": [], "when": "state"},
-        # TriggerOnTrueForwarder becomes the same filter, so it can be dispatched
+        # TriggerOnTrueForwarder becomes the same filter, so it can be a listener
         {"forwarder": TriggerOnTrueForwarder},
     ],
     ids=["params", "core_forwarder"],
 )
-async def test_callback_automation_dispatch_keeps_filter(
+async def test_callback_automation_listener_keeps_filter(
     filter_kwargs: dict[str, object],
 ) -> None:
-    """The dispatch parameters are passed to the callback, which applies the entry's filter."""
+    """The listener parameters are passed to the callback, which applies the entry's filter."""
     await build_callback_automation(
         CALLBACK_PARENT,
         None,
         [],
         _automation_conf(_action("my.a", "act_a")),
-        dispatch=_dispatch([(cg.bool_, "state")]),
+        listeners=_listeners([(cg.bool_, "state")]),
         **filter_kwargs,
     )
 
-    text = _dispatch_text()
-    assert "esphome__auto__fn(esphome__arg_state);" in text
-    assert "if (!(state))" in _squash(text)
+    text = _blocks_text()
+    assert "&esphome::callback_function_thunk<bool>" in text
+    assert "if (!(state))" in text
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
-async def test_callback_automation_dispatch_triggers_automation_objects() -> None:
-    """An automation that needs objects is triggered from the dispatch, not through a forwarder."""
+async def test_callback_automation_listener_triggers_automation_objects() -> None:
+    """An automation that needs objects is triggered from the block entry, not through a forwarder."""
     await build_callback_automation(
         CALLBACK_PARENT,
         None,
         [],
         _automation_conf(_delay("delay_1")),
-        dispatch=_dispatch(),
+        listeners=_listeners(),
     )
 
-    text = _squash(_dispatch_text())
+    text = _blocks_text()
     assert "Forwarder" not in CORE.cpp_main_section
-    assert "if (esphome__entity == ::parent) { esphome__auto__fn(); return; }" in text
+    assert "reinterpret_cast<void *>(&esphome__auto__fn)" in text
     assert "static void esphome__auto__fn() { ::auto->trigger(); }" in text
 
 
 @pytest.mark.asyncio
-async def test_callback_automation_dispatch_rejects_custom_forwarder() -> None:
-    """A forwarder alone says nothing about its filter, so it cannot become a dispatch call."""
-    with pytest.raises(ValueError, match="cannot be dispatched"):
+async def test_callback_automation_listener_rejects_custom_forwarder() -> None:
+    """A forwarder alone says nothing about its filter, so it cannot become a listener."""
+    with pytest.raises(ValueError, match="cannot be a listener"):
         await build_callback_automation(
             CALLBACK_PARENT,
             None,
             [],
             _automation_conf(),
             forwarder=cg.esphome_ns.struct("MyForwarder"),
-            dispatch=_dispatch(),
+            listeners=_listeners(),
         )
 
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{}, {"callback_method": "add_on_press_callback", "dispatch": _dispatch()}],
+    [{}, {"callback_method": "add_on_press_callback", "listeners": _listeners()}],
 )
 def test_callback_automation_needs_one_target(kwargs: dict[str, object]) -> None:
-    with pytest.raises(ValueError, match="give one of callback_method and dispatch"):
+    with pytest.raises(ValueError, match="give one of callback_method and listeners"):
         CallbackAutomation("on_press", **kwargs)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("callback_method", "dispatch"),
-    [(None, None), ("add_on_press_callback", _dispatch())],
+    ("callback_method", "listeners"),
+    [(None, None), ("add_on_press_callback", _listeners())],
 )
 async def test_build_callback_automation_needs_one_target(
-    callback_method: str | None, dispatch: cg.EntityDispatch | None
+    callback_method: str | None, listeners: cg.EntityListeners | None
 ) -> None:
-    with pytest.raises(ValueError, match="give one of callback_method and dispatch"):
+    with pytest.raises(ValueError, match="give one of callback_method and listeners"):
         await build_callback_automation(
-            CALLBACK_PARENT, callback_method, [], {}, dispatch=dispatch
+            CALLBACK_PARENT, callback_method, [], {}, listeners=listeners
         )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("args", "dispatch_params"),
+    ("args", "listener_params"),
     [([], [(cg.bool_, "state")]), ([(cg.float_, "x")], [(cg.bool_, "state")])],
     ids=["arity", "type"],
 )
-async def test_callback_automation_dispatch_rejects_other_parameters(
-    args: TemplateArgsType, dispatch_params: TemplateArgsType
+async def test_callback_automation_listener_rejects_other_parameters(
+    args: TemplateArgsType, listener_params: TemplateArgsType
 ) -> None:
-    """A callback whose parameters differ from the dispatch's fails in codegen, not in the C++ compile."""
+    """A callback whose parameters differ from the listeners' fails in codegen, not in the C++ compile."""
     with pytest.raises(
         ValueError,
-        match="EntityDispatch 'esphome::keys::key_dispatch' passes .*the callback takes",
+        match="EntityListeners 'keys::Key::press_callback_' passes .*the callback takes",
     ):
         await build_callback_automation(
             CALLBACK_PARENT,
             None,
             args,
             _automation_conf(),
-            dispatch=_dispatch(dispatch_params),
+            listeners=_listeners(listener_params),
         )
 
 
@@ -4192,9 +4191,9 @@ async def test_core_forwarder_keeps_its_filter_with_params(
         forwarder=forwarder,
         params=[(cg.bool_, "x")],
         forward=[],
-        dispatch=_dispatch([(cg.bool_, "state")]),
+        listeners=_listeners([(cg.bool_, "state")]),
     )
-    assert check in _squash(_dispatch_text())
+    assert check in _blocks_text()
 
 
 @pytest.mark.asyncio
@@ -4210,5 +4209,5 @@ async def test_core_forwarder_needs_a_bool_first_param(
             _automation_conf(),
             forwarder=TriggerOnTrueForwarder,
             params=params,
-            dispatch=_dispatch([(cg.bool_, "state")]),
+            listeners=_listeners([(cg.bool_, "state")]),
         )
