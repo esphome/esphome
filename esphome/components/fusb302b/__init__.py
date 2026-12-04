@@ -33,7 +33,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(FUSB302B),
-            cv.Required(CONF_INTERRUPT_PIN): pins.internal_gpio_input_pullup_pin_schema,
+            cv.Optional(CONF_INTERRUPT_PIN): pins.internal_gpio_input_pullup_pin_schema,
             cv.Required(CONF_REQUEST_VOLTAGE): validate_voltage,
             cv.Optional(CONF_ON_CONNECT): automation.validate_automation({}),
             cv.Optional(CONF_ON_DISCONNECT): automation.validate_automation({}),
@@ -92,7 +92,9 @@ _CALLBACK_AUTOMATIONS = (
 
 
 async def to_code(config: ConfigType) -> None:
-    interrupt_pin = await cg.gpio_pin_expression(config[CONF_INTERRUPT_PIN])
+    interrupt_pin = await cg.gpio_pin_expression(config.get(CONF_INTERRUPT_PIN))
+    if interrupt_pin is None:
+        interrupt_pin = cg.nullptr
     var = await i2c.new_i2c_component(config, interrupt_pin)
     cg.add(var.set_request_voltage(config[CONF_REQUEST_VOLTAGE]))
 

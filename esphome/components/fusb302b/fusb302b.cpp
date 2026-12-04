@@ -3,6 +3,7 @@
 #ifdef USE_ESP32
 
 #include <algorithm>
+#include <cinttypes>
 #include <cstdio>
 
 #include "esphome/core/application.h"
@@ -26,6 +27,8 @@ static constexpr UBaseType_t TASK_PRIORITY = 18;
 static constexpr uint32_t STARTUP_DELAY_MS = 2000;
 static constexpr uint32_t CC_SETTLE_MS = 5;
 static constexpr uint32_t CC_POLL_INTERVAL_MS = 500;
+// Leave time to send Request within tSenderResponse (24-30 ms), even in an established contract
+static constexpr uint32_t ATTACHED_POLL_INTERVAL_MS = 5;
 static constexpr uint32_t PD_POLL_INTERVAL_MS = 100;
 // Safety net in case an interrupt edge is missed while attached and idle
 static constexpr uint32_t IDLE_POLL_INTERVAL_MS = 1000;
@@ -64,13 +67,15 @@ void FUSB302B::setup() {
   if (!this->setup_check(this->init_chip_(), LOG_STR("Initialization failed")))
     return;
 
-  this->interrupt_pin_->setup();
+  if (this->interrupt_pin_ != nullptr)
+    this->interrupt_pin_->setup();
   // The task must exist before the interrupt is attached, since the ISR notifies it
   if (!this->setup_check(
           this->task_.create(FUSB302B::task_func, "fusb302b", TASK_STACK_SIZE, this, TASK_PRIORITY, false),
           LOG_STR("Failed to create task")))
     return;
-  this->interrupt_pin_->attach_interrupt(&FUSB302B::gpio_intr, this, gpio::INTERRUPT_FALLING_EDGE);
+  if (this->interrupt_pin_ != nullptr)
+    this->interrupt_pin_->attach_interrupt(&FUSB302B::gpio_intr, this, gpio::INTERRUPT_FALLING_EDGE);
 }
 
 void FUSB302B::queue_event_(uint8_t event) {
@@ -169,6 +174,9 @@ void FUSB302B::dump_config() {
                 this->get_request_voltage());
   LOG_I2C_DEVICE(this);
   LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
+  if (this->interrupt_pin_ == nullptr) {
+    ESP_LOGCONFIG(TAG, "  Polling: %" PRIu32 " ms while attached", ATTACHED_POLL_INTERVAL_MS);
+  }
 #ifdef USE_SENSOR
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("  ", "Current", this->current_sensor_);
@@ -179,7 +187,8 @@ void FUSB302B::dump_config() {
 }
 
 void FUSB302B::on_shutdown() {
-  this->interrupt_pin_->detach_interrupt();
+  if (this->interrupt_pin_ != nullptr)
+    this->interrupt_pin_->detach_interrupt();
   // The task parks itself instead of being deleted, so it can never be stopped in the middle of an I2C transfer
   if (this->task_.is_created())
     xTaskNotify(this->task_.get_handle(), NOTIFY_STOP, eSetBits);
@@ -209,9 +218,14 @@ void FUSB302B::run_task_() {
   while (true) {
     uint32_t wait_ms = CC_POLL_INTERVAL_MS;
     if (this->attached_) {
-      const bool busy = this->waiting_for_source_caps_ || this->request_pending_ || this->retry_request_pending_ ||
-                        this->check_ams_();
-      wait_ms = busy ? PD_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
+      if (this->interrupt_pin_ == nullptr) {
+        this->check_ams_();
+        wait_ms = ATTACHED_POLL_INTERVAL_MS;
+      } else {
+        const bool busy = this->waiting_for_source_caps_ || this->request_pending_ || this->retry_request_pending_ ||
+                          this->check_ams_();
+        wait_ms = busy ? PD_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
+      }
     }
     uint32_t bits = 0;
     xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(wait_ms));
@@ -225,12 +239,16 @@ void FUSB302B::run_task_() {
       this->request_pending_ = this->attached_;
     }
 
-    // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
-    // already low has no falling edge: keep servicing while the pin stays asserted.
-    if (bits & NOTIFY_IRQ)
+    if (this->interrupt_pin_ != nullptr) {
+      // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
+      // already low has no falling edge: keep servicing while the pin stays asserted.
+      if (bits & NOTIFY_IRQ)
+        this->handle_interrupt_();
+      for (uint8_t i = 0; i < MAX_IRQ_ROUNDS && !this->interrupt_pin_->digital_read(); i++)
+        this->handle_interrupt_();
+    } else {
       this->handle_interrupt_();
-    for (uint8_t i = 0; i < MAX_IRQ_ROUNDS && !this->interrupt_pin_->digital_read(); i++)
-      this->handle_interrupt_();
+    }
 
     if (!this->attached_) {
       this->try_attach_();
