@@ -174,6 +174,11 @@ void TuyaUART::set_heartbeat_interval_(uint32_t interval) {
 
 // Ahead of the commands that wait: a backlog does not delay the check of the MCU
 void TuyaUART::send_heartbeat_() {
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+  // nothing is written while TX is held low: the heartbeats of the timer would add up in the queue
+  if (this->tx_break_active_)
+    return;
+#endif
   const size_t first = std::min<size_t>(this->head_on_wire_() ? 1 : 0, this->command_queue_.size());
   this->command_queue_.insert(this->command_queue_.begin() + first,
                               TuyaCommand{.cmd = TuyaCommandType::HEARTBEAT, .payload = std::vector<uint8_t>{}});
@@ -340,6 +345,19 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
   if (answered && command_type == TuyaCommandType::HEARTBEAT && this->resent_ &&
       millis() - this->last_command_timestamp_ > RESPONSE_TIMEOUT)
     answered = false;
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+  // after a reset a reply without its status byte is no answer: the heartbeat counts as missed and the resets
+  // add up to the reboot
+  if (answered && command_type == TuyaCommandType::HEARTBEAT && len == 0 &&
+      (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)) {
+    answered = false;
+    // say why, once
+    if (!this->empty_heartbeat_logged_) {
+      ESP_LOGW(TAG, "MCU heartbeat reply without a status byte does not confirm the reset");
+      this->empty_heartbeat_logged_ = true;
+    }
+  }
+#endif
   if (answered) {
     this->expected_response_.reset();
     if (this->command_queue_.empty()) {
@@ -375,22 +393,14 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
     // only an answer in time with its status byte: a stalled MCU answers late
     if (command_type == TuyaCommandType::HEARTBEAT && in_time &&
         (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)) {
-      if (len == 0) {
-        // the resets still add up to the reboot: say why, once
-        if (!this->empty_heartbeat_logged_) {
-          ESP_LOGW(TAG, "MCU heartbeat reply without a status byte does not confirm the reset");
-          this->empty_heartbeat_logged_ = true;
-        }
-      } else {
-        // without a reset before it, the answer ends a run of skipped resets
-        if (this->tx_break_unconfirmed_) {
-          ESP_LOGI(TAG, "MCU answers heartbeats again after the reset");
-        }
-        this->tx_break_unconfirmed_ = false;
-        this->tx_break_failures_ = 0;
-        this->empty_heartbeat_logged_ = false;
-        this->status_clear_warning();
+      // without a reset before it, the answer ends a run of skipped resets
+      if (this->tx_break_unconfirmed_) {
+        ESP_LOGI(TAG, "MCU answers heartbeats again after the reset");
       }
+      this->tx_break_unconfirmed_ = false;
+      this->tx_break_failures_ = 0;
+      this->empty_heartbeat_logged_ = false;
+      this->status_clear_warning();
     }
 #endif
     this->resent_ = false;
@@ -1015,7 +1025,10 @@ void TuyaUART::end_tx_break_() {
   // nor does the MCU wait for the acknowledgement of a report from before it
   this->pending_acks_.clear();
   this->ack_drop_logged_ = false;
-  this->send_empty_command_(TuyaCommandType::DATAPOINT_QUERY);
+  // ahead of the commands that waited through the stall: the entities get the state of the MCU first
+  this->command_queue_.insert(this->command_queue_.begin() + (this->head_on_wire_() ? 1 : 0),
+                              TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_QUERY, .payload = std::vector<uint8_t>{}});
+  this->process_command_queue_();
 }
 #endif  // USE_TUYA_MCU_WATCHDOG_RESET
 #endif  // USE_TUYA_MCU_WATCHDOG

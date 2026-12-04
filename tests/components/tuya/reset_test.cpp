@@ -187,6 +187,9 @@ class TuyaResetTest : public ::testing::Test {
   uint8_t misses_() const { return this->sut_.heartbeat_misses_; }
   bool working_mode_received_() const { return this->sut_.working_mode_received_; }
   void queue_heartbeat_() { this->sut_.send_empty_command_(TuyaCommandType::HEARTBEAT); }
+  // The tick of the heartbeat timer
+  void heartbeat_timer_() { this->sut_.send_heartbeat_(); }
+  size_t queued_() const { return this->sut_.command_queue_.size(); }
 
   // Runs the scenario in a child process. A reboot there exits with 0 and would end a test binary without a
   // failure; the child exits with NO_REBOOT_EXIT only at the end of the scenario and without a failed check
@@ -321,6 +324,46 @@ TEST_F(TuyaResetTest, HeartbeatReplyWithoutDataDoesNotConfirmTheReset) {
   EXPECT_TRUE(this->unconfirmed_());
 }
 
+// Such a reply is no answer: the heartbeat goes on waiting and is missed without a reply with its status byte
+TEST_F(TuyaResetTest, HeartbeatReplyWithoutDataAfterAResetLeavesTheHeartbeatWaiting) {
+  this->initialized_();
+  this->start_reset_();
+  this->finish_reset_();
+  this->expire_reply_();
+  this->expire_reply_();
+  const size_t queued = this->queued_();
+
+  this->send_heartbeat_();
+  this->mcu_(HEARTBEAT, {});
+  EXPECT_EQ(this->queued_(), queued + 1);
+
+  this->mcu_(HEARTBEAT, {0x01});
+  EXPECT_EQ(this->queued_(), queued);
+  EXPECT_FALSE(this->unconfirmed_());
+}
+
+// The timer runs on while TX is held low: its heartbeats do not add up in the queue
+TEST_F(TuyaResetTest, HeartbeatTimerQueuesNothingWhileTxIsLow) {
+  this->start_reset_();
+  const size_t queued = this->queued_();
+
+  for (int i = 0; i < 3; i++)
+    this->heartbeat_timer_();
+
+  EXPECT_EQ(this->queued_(), queued);
+}
+
+// The datapoint query of the release goes ahead of the commands that waited through the stall
+TEST_F(TuyaResetTest, DatapointQueryOfTheReleaseGoesAheadOfWaitingCommands) {
+  this->start_reset_();
+  this->queue_heartbeat_();
+  this->uart_.tx.clear();
+
+  this->finish_reset_();
+
+  EXPECT_EQ(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION));
+}
+
 TEST_F(TuyaResetTest, HeartbeatReplyToTheSecondSendDoesNotConfirmTheReset) {
   this->start_reset_();
   this->finish_reset_();
@@ -366,24 +409,6 @@ TEST_F(TuyaResetTest, ResetIsSkippedWhileTheBusStillSends) {
   this->miss_heartbeats_(MISSED_HEARTBEATS);
 
   EXPECT_EQ(this->uart_.breaks, std::vector<bool>{true});
-}
-
-TEST_F(TuyaResetTest, SkippedResetSetsTheWarningAndAnAnsweredHeartbeatClearsIt) {
-  this->initialized_();
-  this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
-  this->miss_heartbeats_(MISSED_HEARTBEATS);
-  this->miss_heartbeats_(MISSED_HEARTBEATS);
-  ASSERT_TRUE(this->sut_.status_has_warning());
-
-  this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS;
-  this->heartbeat_with_reply_();
-
-  EXPECT_FALSE(this->sut_.status_has_warning());
-  // the count of skipped resets starts again: two more runs do not reboot
-  this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
-  this->miss_heartbeats_(MISSED_HEARTBEATS);
-  this->miss_heartbeats_(MISSED_HEARTBEATS);
-  EXPECT_TRUE(this->uart_.breaks.empty());
 }
 
 TEST_F(TuyaResetTest, TxStaysLowWhenTheLoopTimeIsBehindTheBreakStart) {
@@ -433,6 +458,28 @@ TEST_F(TuyaResetTest, UnansweredHeartbeatsAtTheHeartbeatStepStartTheReset) {
 
 // The host restart ends the process with exit code 0
 using TuyaResetDeathTest = TuyaResetTest;
+
+// In a child process: a count that the answered heartbeat does not clear would end in a reboot at the third run
+TEST_F(TuyaResetDeathTest, SkippedResetSetsTheWarningAndAnAnsweredHeartbeatClearsIt) {
+  this->initialized_();
+
+  this->expect_no_reboot_([this] {
+    this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+    EXPECT_TRUE(this->sut_.status_has_warning());
+
+    this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS;
+    this->heartbeat_with_reply_();
+
+    EXPECT_FALSE(this->sut_.status_has_warning());
+    // the count of skipped resets starts again: two more runs do not reboot
+    this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+    EXPECT_TRUE(this->uart_.breaks.empty());
+  });
+}
 
 TEST_F(TuyaResetDeathTest, ResetsWithoutAnAnswerGoOnBeforeTheWorkingModeReply) {
   ASSERT_FALSE(this->working_mode_received_());
