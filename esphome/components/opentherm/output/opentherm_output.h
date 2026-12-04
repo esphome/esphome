@@ -6,7 +6,7 @@
 
 namespace esphome::opentherm {
 
-class OpenthermOutput final : public output::FloatOutput, public Component, public OpenthermInput {
+class OpenthermOutput final : public output::FloatOutput, public OpenthermInput {
  protected:
   bool has_state_ = false;
   const char *id_ = nullptr;
@@ -22,8 +22,8 @@ class OpenthermOutput final : public output::FloatOutput, public Component, publ
 
   bool has_state() { return this->has_state_; };
 
-  void set_min_value(float min_value) override { this->min_value_ = min_value; }
-  void set_max_value(float max_value) override { this->max_value_ = max_value; }
+  void set_min_value(float min_value) { this->min_value_ = min_value; }
+  void set_max_value(float max_value) { this->max_value_ = max_value; }
   float get_min_value() { return this->min_value_; }
   float get_max_value() { return this->max_value_; }
 };

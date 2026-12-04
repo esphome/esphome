@@ -40,7 +40,7 @@ from esphome.const import (
     CONF_VALUE,
     __version__ as ESPHOME_VERSION,
 )
-from esphome.core import CORE, ID, MACAddress
+from esphome.core import CORE, ID, MACAddress, core_data_accessor
 from esphome.cpp_generator import MockObj, StaticCastExpression
 import esphome.final_validate as fv
 from esphome.schema_extractors import SCHEMA_EXTRACT
@@ -76,7 +76,7 @@ CONF_WRITE_NO_RESPONSE = "write_no_response"
 # Internal configuration keys
 CONF_CHAR_VALUE_ACTION_ID_ = "char_value_action_id_"
 
-# BLE reserverd UUIDs
+# BLE reserved UUIDs
 CCCD_DESCRIPTOR_UUID = 0x2902
 CUD_DESCRIPTOR_UUID = 0x2901
 DEVICE_INFORMATION_SERVICE_UUID = 0x180A
@@ -113,10 +113,7 @@ class _BLEServerData:
     security_action_used: bool = False
 
 
-def _get_data() -> _BLEServerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _BLEServerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, _BLEServerData)
 
 
 esp32_ble_server_ns = cg.esphome_ns.namespace("esp32_ble_server")

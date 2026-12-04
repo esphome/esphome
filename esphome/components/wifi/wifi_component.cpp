@@ -6,11 +6,7 @@
 #include <type_traits>
 
 #ifdef USE_ESP32
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
 #include <esp_eap_client.h>
-#else
-#include <esp_wpa2.h>
-#endif
 #endif
 
 #if defined(USE_ESP32)
@@ -77,6 +73,15 @@ CompactString::CompactString(const char *str, size_t len) {
     this->set_heap_ptr_(heap_data);
   }
 }
+
+#ifdef USE_ESP8266
+CompactString CompactString::from_progmem(ProgmemStr str) {
+  char buf[MAX_LENGTH + 1];
+  ESPHOME_strncpy_P(buf, reinterpret_cast<const char *>(str), MAX_LENGTH);
+  buf[MAX_LENGTH] = '\0';
+  return CompactString(buf, strlen(buf));
+}
+#endif
 
 CompactString::CompactString(const CompactString &other) : CompactString(other.data(), other.size()) {}
 
@@ -707,6 +712,15 @@ void WiFiComponent::setup() {
   }
 }
 
+void WiFiComponent::apply_radio_settings_() {
+  if (!std::isnan(this->output_power_) && !this->wifi_apply_output_power_(this->output_power_)) {
+    ESP_LOGV(TAG, "Setting Output Power Option failed");
+  }
+  if (!this->wifi_apply_power_save_()) {
+    ESP_LOGV(TAG, "Setting Power Save Option failed");
+  }
+}
+
 void WiFiComponent::start() {
   ESP_LOGCONFIG(TAG, "Starting");
   // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
@@ -750,10 +764,6 @@ void WiFiComponent::start() {
 
   if (this->has_sta()) {
     this->wifi_sta_pre_setup_();
-    if (!std::isnan(this->output_power_) && !this->wifi_apply_output_power_(this->output_power_)) {
-      ESP_LOGV(TAG, "Setting Output Power Option failed");
-    }
-
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_POWER_SAVE)
     // Synchronize power_save_ with semaphore state before applying
     if (this->high_performance_semaphore_ != nullptr) {
@@ -767,9 +777,7 @@ void WiFiComponent::start() {
       }
     }
 #endif
-    if (!this->wifi_apply_power_save_()) {
-      ESP_LOGV(TAG, "Setting Power Save Option failed");
-    }
+    this->apply_radio_settings_();
 
     this->transition_to_phase_(WiFiRetryPhase::INITIAL_CONNECT);
 #ifdef USE_WIFI_FAST_CONNECT
@@ -806,6 +814,11 @@ void WiFiComponent::start() {
   if (!this->has_sta() && this->is_dpp_active_() && this->wifi_mode_(true, {}))
     this->start_dpp_listen_(millis());
 #endif
+#ifdef USE_RTL87XX
+  // Realtek starts lwIP on the first mode change; web_server's listener blocks forever until then
+  if (!this->has_sta() && !this->has_ap())
+    this->wifi_mode_(true, {});
+#endif
 #ifdef USE_IMPROV_BLE
   if (!this->has_sta() && improv_ble::global_improv_component != nullptr) {
     if (this->wifi_mode_(true, {}))
@@ -838,6 +851,22 @@ void WiFiComponent::loop() {
     this->update_connected_state_();
   }
 
+#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER)
+  // ap_setup_ is set only once the AP is fully up; firing from loop() keeps actions from
+  // re-entering setup_ap_config_()
+  if (const bool ap_up = this->ap_setup_; ap_up != this->handled_ap_state_) {
+    this->handled_ap_state_ = ap_up;
+#ifdef USE_WIFI_AP_START_TRIGGER
+    if (ap_up)
+      this->on_ap_start_();
+#endif
+#ifdef USE_WIFI_AP_STOP_TRIGGER
+    if (!ap_up)
+      this->on_ap_stop_();
+#endif
+  }
+#endif  // USE_WIFI_AP_START_TRIGGER || USE_WIFI_AP_STOP_TRIGGER
+
   if (this->has_sta()) {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
     if (this->is_connected() != this->handled_connected_state_) {
@@ -858,6 +887,11 @@ void WiFiComponent::loop() {
     switch (this->state_) {
       case WIFI_COMPONENT_STATE_COOLDOWN: {
         this->status_set_warning(LOG_STR("waiting to reconnect"));
+        // Freeze the cooldown while an upload runs over the AP
+        if (this->ota_hold_()) {
+          this->action_started_ = now;
+          break;
+        }
         // Credentials not tried yet: retry whatever the driver reports. The flag outlives an adapter restart,
         // which only lands back here, and start_connecting() clears it once they are tried
         if (this->skip_cooldown_next_cycle_) {
@@ -917,7 +951,8 @@ void WiFiComponent::loop() {
             // else: scan in progress, wait
           } else if (this->post_connect_roaming_ && this->roaming_state_ == RoamingState::IDLE &&
                      this->roaming_attempts_ < ROAMING_MAX_ATTEMPTS &&
-                     now - this->roaming_last_check_ >= ROAMING_CHECK_INTERVAL && !this->roaming_suppressed_()) {
+                     now - this->roaming_last_check_ >= ROAMING_CHECK_INTERVAL && !this->roaming_suppressed_() &&
+                     !this->ota_hold_()) {
             this->check_roaming_(now);
           }
         }
@@ -971,8 +1006,9 @@ void WiFiComponent::loop() {
     }
 #endif  // USE_WIFI_AP && !USE_WIFI_AP_PERSISTENT
 #ifdef WIFI_AP_PORTAL_FOLLOWS_STA
+    // The portal's DNS change drops the AP clients, so not during an upload
     if (this->ap_setup_ && !this->is_connected() && now - this->last_connected_ > WIFI_PORTAL_REOPEN_DELAY_MS &&
-        !this->is_provisioning_closed_() && !this->is_ap_portal_active_()) {
+        !this->is_provisioning_closed_() && !this->is_ap_portal_active_() && !this->ota_hold_()) {
       this->start_ap_portal_();
     }
 #endif
@@ -1112,18 +1148,17 @@ void WiFiComponent::setup_ap_config_() {
     } else {
       char ssid_buf[AP_SSID_MAX_LEN + 1];
       truncate_name_to(ssid_buf, sizeof(ssid_buf), app_name.c_str(), app_name.length(),
-                       App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                       Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
       this->ap_.set_ssid(ssid_buf);
     }
   }
   // Reset before the AP exists: afterwards only the platform's event path writes the counter
   this->ap_clients_ = 0;
   this->ap_setup_ = this->wifi_start_ap_(this->ap_);
-  // The station path applied it in start(); without a station the radio only exists from here
-  if (this->ap_setup_ && !this->has_sta() && !std::isnan(this->output_power_) &&
-      !this->wifi_apply_output_power_(this->output_power_)) {
-    ESP_LOGV(TAG, "Setting Output Power Option failed");
-  }
+  // The station path applied these in start(); without a station the radio only exists from here,
+  // and credentials saved through the portal connect without another start()
+  if (this->ap_setup_ && !this->has_sta())
+    this->apply_radio_settings_();
 #if defined(USE_WIFI_AP_EXCLUSIVE) || defined(USE_WIFI_AP_PERSISTENT)
   // A failed start must not leave the radio in AP mode: on an exclusive radio it would refuse
   // the STA attempts until the next try, and an AP that stays up would take clients it cannot serve.
@@ -1207,11 +1242,16 @@ void WiFiComponent::clear_sta() {
     ap = WiFiAP{};
   this->sta_.clear();
   this->selected_sta_index_ = -1;
+  // Held scan results stay for listing, but none belongs to a configured network now
+  ScanResultsLock lock(this);
+  for (auto &res : this->scan_result_)
+    res.set_matches(false);
 }
 void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_sta();  // Also clears roaming state
   this->add_sta(ap);
   this->selected_sta_index_ = 0;
+  this->connect_attempts_ = 0;
   // New credentials end the next cooldown early; start_connecting() clears this once they are tried
   this->skip_cooldown_next_cycle_ = true;
 #ifdef USE_WIFI_LEASE_CACHE
@@ -1274,9 +1314,9 @@ void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
   SavedWifiSettings save{};  // zero-initialized - all bytes set to \0, guaranteeing null termination
   strncpy(save.ssid, ssid, sizeof(save.ssid) - 1);              // max 32 chars, byte 32 remains \0
   strncpy(save.password, password, sizeof(save.password) - 1);  // max 64 chars, byte 64 remains \0
-  this->pref_.save(&save);
   // ensure it's written immediately
-  global_preferences->sync();
+  if (this->pref_.save(&save))
+    this->pref_.sync();
 
   WiFiAP sta{};
   sta.set_ssid(ssid);
@@ -1380,7 +1420,7 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   // This is the canonical location for clearing the flag since all connection
   // attempts go through start_connecting(). restart_adapter() also clears it, as it
   // enters COOLDOWN without calling start_connecting(), and ESP8266 clears it again
-  // after wifi_station_connect(), whose callbacks fire synchronously.
+  // after wifi_station_connect(), as the attempt it replaces reports its failure before then.
   this->error_from_callback_ = false;
   // Every attempt passes through here, so the credentials set_sta() flagged are tried now
   this->skip_cooldown_next_cycle_ = false;
@@ -1393,7 +1433,12 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
     return;
   }
   this->state_ = WIFI_COMPONENT_STATE_STA_CONNECTING;
+  // The previous connection is given up now; its disconnect event, which also does this, can come later
+  this->update_connected_state_();
   this->action_started_ = millis();
+  // Not counted when the join fails to start: a connected Realtek device refuses the first one at once
+  if (this->connect_attempts_ != UINT8_MAX)
+    this->connect_attempts_++;
 }
 
 void WiFiComponent::start_cooldown_() {
@@ -1684,6 +1729,9 @@ void WiFiComponent::check_scanning_finished() {
     }
     return;
   }
+  // Keep the results until the upload ends
+  if (this->ota_hold_())
+    return;
   this->scan_done_ = false;
   // A driver filtered scan saw one SSID; a portal that started during it still needs a full scan
   this->has_completed_scan_after_captive_portal_start_ = !this->is_scan_driver_filtered_();
@@ -2134,9 +2182,11 @@ bool WiFiComponent::transition_to_phase_(WiFiRetryPhase new_phase) {
         ESP_LOGI(TAG, "Fast connect exhausted, falling back to scan");
       }
 #endif
-      // Trigger scan if we don't have scan results OR if transitioning from phases that need fresh scan
-      if (this->scan_result_.empty() || old_phase == WiFiRetryPhase::EXPLICIT_HIDDEN ||
-          old_phase == WiFiRetryPhase::RETRY_HIDDEN || old_phase == WiFiRetryPhase::RESTARTING_ADAPTER) {
+      // Trigger scan if we have no scan result for a configured network OR if transitioning from phases that
+      // need fresh scan
+      if (this->scan_result_.empty() || !this->scan_result_[0].get_matches() ||
+          old_phase == WiFiRetryPhase::EXPLICIT_HIDDEN || old_phase == WiFiRetryPhase::RETRY_HIDDEN ||
+          old_phase == WiFiRetryPhase::RESTARTING_ADAPTER) {
         this->selected_sta_index_ = -1;  // Will be set after scan completes
         this->start_scanning();
         return true;  // Started scan, wait for completion
@@ -2173,6 +2223,10 @@ bool WiFiComponent::transition_to_phase_(WiFiRetryPhase new_phase) {
         // Even when skipping full restart, disconnect to clear driver state
         // Without this, platforms like LibreTiny may think we're still connecting
         this->wifi_disconnect_();
+        // And clear the error flag, as restart_adapter() does: COOLDOWN leads to
+        // check_connecting_finished() without start_connecting(), so a stale
+        // error would fail a connection the driver completes meanwhile.
+        this->error_from_callback_ = false;
       }
       // Clear scan flag - we're starting a new retry cycle
       // This is critical for DPP/captive portal/improv flow: when determine_next_phase_()
@@ -2361,6 +2415,12 @@ void WiFiComponent::advance_to_next_target_or_increment_retry_() {
 }
 
 void WiFiComponent::retry_connect() {
+  // Retrying moves the channel and drops an OTA client on the AP. Not start_cooldown_(): DPP hops too
+  if (this->ota_hold_()) {
+    this->state_ = WIFI_COMPONENT_STATE_COOLDOWN;
+    this->action_started_ = millis();
+    return;
+  }
   // Handle roaming state transitions - preserve attempts counter to prevent ping-pong
   // to unreachable APs after ROAMING_MAX_ATTEMPTS failures
   if (this->roaming_state_ == RoamingState::CONNECTING) {
@@ -2823,8 +2883,9 @@ void WiFiComponent::process_roaming_scan_() {
 
   // Get current connection info
   int8_t current_rssi = this->wifi_rssi();
-  // Guard: must still be connected (RSSI may have become invalid during scan)
-  if (current_rssi == WIFI_RSSI_DISCONNECTED) {
+  // Guard: must still be connected (RSSI may have become invalid during scan), and a scan that ends during an
+  // upload over the AP must not move the channel
+  if (current_rssi == WIFI_RSSI_DISCONNECTED || this->ota_hold_()) {
     this->release_scan_results_();
     return;
   }

@@ -6,6 +6,7 @@ what files have changed. It outputs JSON with the following structure:
 
 {
   "core_ci": true/false,
+  "board_lists": true/false,
   "integration_tests": true/false,
   "integration_test_buckets": [{"name": "1/3", "tests": ["tests/integration/test_foo.py", ...]}, ...],
   "clang_tidy": true/false,
@@ -296,7 +297,10 @@ def determine_integration_tests(branch: str | None = None) -> tuple[bool, list[s
 
     for f in files:
         if f.startswith(f"{INTEGRATION_TESTS_PATH}test_") and f.endswith(".py"):
-            test_files.add(f)
+            # A deleted test file is in the diff too; pytest given a missing path
+            # collects nothing at all, so it must not reach a bucket
+            if (Path(root_path) / f).is_file():
+                test_files.add(f)
         elif f.startswith(f"{INTEGRATION_TESTS_PATH}fixtures/"):
             if f.endswith(".yaml"):
                 # Fixture YAML changed - add corresponding test file(s)
@@ -470,6 +474,33 @@ def should_run_import_time(branch: str | None = None) -> bool:
         if file in IMPORT_TIME_TRIGGER_FILES:
             return True
     return False
+
+
+# Inputs of the generated ESP32 and RP2 board lists
+BOARD_LIST_TRIGGER_FILES = frozenset(
+    {
+        "script/generate-esp32-boards.py",
+        "script/generate-rp2-boards.py",
+    }
+)
+BOARD_LIST_TRIGGER_PREFIXES = (
+    "esphome/components/esp32/",
+    "esphome/components/rp2/",
+)
+
+
+def should_run_board_lists(branch: str | None = None) -> bool:
+    """Determine if the generated ESP32 and RP2 board lists should be checked.
+
+    Args:
+        branch: Branch to compare against. If None, uses default.
+
+    Returns:
+        True if the board list checks should run, False otherwise.
+    """
+    return _path_or_file_trigger(
+        changed_files(branch), BOARD_LIST_TRIGGER_FILES, BOARD_LIST_TRIGGER_PREFIXES
+    )
 
 
 # Files outside esphome/**/*.py whose changes can affect the downstream
@@ -1047,9 +1078,10 @@ def should_run_benchmarks(branch: str | None = None) -> bool:
        the Python benchmarks exercise config loading (config.py,
        yaml_util.py, ...), so a slowdown there is invisible unless the
        benchmarks job runs
-    3. The host platform changed (esphome/components/host/*) — benchmarks
-       are built and run on the host platform, so its implementations of
-       ``millis()``/``micros()``/etc. affect every benchmark
+    3. The host platform or logger changed (esphome/components/host/*,
+       esphome/components/logger/*) — benchmarks are built and run on the host
+       platform, so its ``millis()``/``micros()``/etc. affect every benchmark,
+       and the core logger benchmarks run through logger
     4. A directly changed component has benchmark files (no dependency expansion)
     5. Benchmark infrastructure changed (tests/benchmarks/*, script/cpp_benchmark.py,
        script/build_helpers.py, script/setup_codspeed_lib.py)
@@ -1075,8 +1107,12 @@ def should_run_benchmarks(branch: str | None = None) -> bool:
     if base_python_changed(files):
         return True
 
-    # Host platform supplies the runtime that benchmarks execute on
-    if any(f.startswith("esphome/components/host/") for f in files):
+    # Host platform supplies the runtime that benchmarks execute on, and the core
+    # logger benchmarks (tests/benchmarks/core/bench_logger.cpp) run through logger
+    if any(
+        f.startswith(("esphome/components/host/", "esphome/components/logger/"))
+        for f in files
+    ):
         return True
 
     # Check if benchmark infrastructure changed
@@ -1584,14 +1620,12 @@ def main() -> None:
     # Determine what should run
     # core_ci gates the unconditional jobs in ci.yml (ci-custom, pytest,
     # lint-format). Non-pull_request events (push to dev/beta/release
-    # and merge_group) always run them so behavior like venv-cache saves on
-    # push to dev is preserved.
+    # and merge_group) always run them and the board list checks so behavior
+    # like venv-cache saves on push to dev is preserved.
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    run_core_ci = (
-        True
-        if args.force_all or event_name != "pull_request"
-        else should_run_core_ci(args.branch)
-    )
+    run_all_ci = args.force_all or event_name != "pull_request"
+    run_core_ci = run_all_ci or should_run_core_ci(args.branch)
+    run_board_lists = run_all_ci or should_run_board_lists(args.branch)
     if args.force_all:
         integration_run_all, integration_test_files = True, []
         run_clang_tidy = True
@@ -1822,6 +1856,7 @@ def main() -> None:
 
     output: dict[str, Any] = {
         "core_ci": run_core_ci,
+        "board_lists": run_board_lists,
         "integration_tests": run_integration,
         "integration_run_all": integration_run_all,
         "integration_test_buckets": integration_test_buckets,

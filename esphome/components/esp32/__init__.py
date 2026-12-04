@@ -9,7 +9,7 @@ import re
 import subprocess
 from typing import Any
 
-from esphome import yaml_util
+from esphome import espidf, yaml_util
 import esphome.codegen as cg
 from esphome.components.const import (
     CONF_ENABLE_OTA_DOWNGRADE_PROTECTION,
@@ -56,10 +56,14 @@ from esphome.const import (
 from esphome.core import CORE, EsphomeError, HexInt
 from esphome.core.config import BOARD_MAX_LENGTH
 from esphome.coroutine import CoroPriority, coroutine_with_priority
-from esphome.espidf import sbom
 from esphome.espidf.component import IDFComponent, generate_idf_components
 import esphome.final_validate as fv
-from esphome.helpers import copy_file_if_changed, rmtree, write_file_if_changed
+from esphome.helpers import (
+    copy_file_if_changed,
+    path_define_flag,
+    rmtree,
+    write_file_if_changed,
+)
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 from esphome.writer import clean_build, clean_cmake_cache
@@ -84,6 +88,7 @@ from .const import (
     KEY_REPO,
     KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
+    KEY_TASK_WDT_TIMEOUT_MS,
     KEY_VARIANT,
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -100,6 +105,7 @@ from .const import (
     VARIANT_ESP32S31,
     VARIANT_FRIENDLY,
     VARIANTS,
+    variant_has_wifi,
 )
 
 # force import gpio to register pin schema
@@ -224,6 +230,24 @@ NVS_ENCRYPTION_HMAC_VARIANTS = {
     VARIANT_ESP32P4,
 }
 
+# Variants with an AES driver, based on SOC_AES_SUPPORTED in soc_caps.h. ESP-IDF
+# 6.1 adds the ESP32-H4 and ESP32-S31. A chip not listed keeps mbedTLS XTS.
+HARDWARE_AES_VARIANTS_IDF60 = {
+    VARIANT_ESP32,
+    VARIANT_ESP32S2,
+    VARIANT_ESP32S3,
+    VARIANT_ESP32C3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C6,
+    VARIANT_ESP32H2,
+    VARIANT_ESP32H21,
+    VARIANT_ESP32P4,
+}
+HARDWARE_AES_VARIANTS = HARDWARE_AES_VARIANTS_IDF60 | {
+    VARIANT_ESP32H4,
+    VARIANT_ESP32S31,
+}
+
 COMPILER_OPTIMIZATIONS = {
     "DEBUG": "CONFIG_COMPILER_OPTIMIZATION_DEBUG",
     "NONE": "CONFIG_COMPILER_OPTIMIZATION_NONE",
@@ -331,32 +355,25 @@ ARDUINO_EXCLUDED_IDF_COMPONENTS = (
     "joltwallet__littlefs",  # LittleFS - ESPHome doesn't use filesystem
 )
 
-# Entries arduino-esp32 only declares below the given IDF version; stubbing one past
-# it clashes with ESPHome's own managed component of the same short name.
-ARDUINO_EXCLUDED_IDF_COMPONENTS_MAX_IDF: dict[str, cv.Version] = {
-    "espressif__libsodium": cv.Version(6, 0, 0),
+# arduino-esp32 dependencies that ESPHome replaces with its own component when a
+# build uses it, through the manifest "overrides" field. IDF cannot hold two
+# components of the same short name, so a stub would clash with the replacement.
+ARDUINO_OVERRIDDEN_IDF_COMPONENTS: dict[str, str] = {
+    "espressif/libsodium": "esphome/libsodium",
 }
 
 
+def manifest_overrides_supported() -> bool:
+    """Whether the IDF component manager reads the manifest "overrides" field.
+
+    pioarduino pins idf-component-manager 2.4 for ESP-IDF 5, which predates it.
+    """
+    return CORE.using_toolchain_esp_idf or idf_version() >= cv.Version(6, 0, 0)
+
+
 def arduino_bundles_libsodium() -> bool:
-    """arduino-esp32 ships its own libsodium below IDF 6.0."""
-    return (
-        CORE.using_arduino
-        and idf_version()
-        < ARDUINO_EXCLUDED_IDF_COMPONENTS_MAX_IDF["espressif__libsodium"]
-    )
-
-
-def arduino_excluded_idf_components() -> set[str]:
-    """The arduino-bundled components to stub for this build's IDF version."""
-    version = idf_version()
-    return {
-        component
-        for component in ARDUINO_EXCLUDED_IDF_COMPONENTS
-        if (max_version := ARDUINO_EXCLUDED_IDF_COMPONENTS_MAX_IDF.get(component))
-        is None
-        or version < max_version
-    }
+    """arduino-esp32's own libsodium is in the build and cannot be replaced."""
+    return CORE.using_arduino and not manifest_overrides_supported()
 
 
 # Mapping of Arduino libraries to IDF managed components they require
@@ -560,6 +577,10 @@ FULL_CPU_FREQUENCIES = set(itertools.chain.from_iterable(CPU_FREQUENCIES.values(
 
 
 _SDKCONFIG_CPU_FREQUENCY_OPTION = "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ"
+_SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
+# ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
+_TASK_WDT_MIN_S = 5
+_TASK_WDT_MAX_S = 60
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -713,6 +734,9 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
     CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
+    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
+        config
+    )
 
     return config
 
@@ -843,6 +867,91 @@ def is_idf_sdkconfig_option_enabled(name: str) -> bool:
     return value is not None and _format_sdkconfig_val(value) == "y"
 
 
+def _is_idf_sdkconfig_option_not_disabled(name: str) -> bool:
+    """Return True unless sdkconfig_options set the bool option to ``n``; an
+    unset option keeps its Kconfig default, which is on for the callers."""
+    value = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS].get(name)
+    return value is None or _format_sdkconfig_val(value) == "y"
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _reconcile_unused_idf_features() -> None:
+    """Default off ESP-IDF features nothing in ESPHome uses; user
+    sdkconfig_options win. Runs at FINAL priority, after every component's
+    requests. Arduino's libraries are prebuilt, so it is skipped."""
+    if CORE.using_arduino:
+        return
+    # ESPHome's access point is open or WPA2, never WPA3 SAE.
+    set_idf_sdkconfig_default("CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT", False)
+    # Nothing provisions keys for the digital signature peripheral, yet esp-tls
+    # links its PSA driver whenever this is on.
+    set_idf_sdkconfig_default("CONFIG_ESP_TLS_USE_DS_PERIPHERAL", False)
+    # CONFIG_MBEDTLS_GCM_SUPPORT_NON_AES_CIPHER stays on: with hardware AES its
+    # software fallback is also the only path PSA AES-CCM has (xiaomi_ble,
+    # bthome_mithermometer).
+
+
+def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
+    """Return the task watchdog timeout the firmware gets, in ms; 0 when disabled.
+
+    A CONFIG_ESP_TASK_WDT_TIMEOUT_S in sdkconfig_options wins over watchdog_timeout, as to_code writes
+    the user's options last.
+    """
+    wdt_ms = config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    raw = config[CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS].get(
+        _SDKCONFIG_TASK_WDT_TIMEOUT
+    )
+    if wdt_ms and raw is not None:
+        try:
+            return int(raw) * 1000
+        except ValueError as err:
+            raise cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be a whole number of seconds",
+                path=[
+                    CONF_FRAMEWORK,
+                    CONF_SDKCONFIG_OPTIONS,
+                    _SDKCONFIG_TASK_WDT_TIMEOUT,
+                ],
+            ) from err
+    return wdt_ms
+
+
+def effective_task_wdt_timeout_ms() -> int:
+    """Return the task watchdog timeout the firmware is built with, sdkconfig override included; 0 when disabled.
+
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
+
+
+def execute_from_psram() -> bool:
+    """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
+
+    For final validation only, as it reads the full config.
+    """
+    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
+
+
+def user_sdkconfig_bool(name: str) -> bool | None:
+    """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, in any case.
+
+    None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
+    For final validation only, as it reads the full config.
+    """
+    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return {"y": True, "n": False}.get(options.get(name, "").lower())
+
+
+def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
+    """Final-validate that ``key`` is not set while the task watchdog is disabled."""
+    if key in config and effective_task_wdt_timeout_ms() == 0:
+        raise cv.Invalid(
+            f"Cannot be set when {DOMAIN}.{CONF_WATCHDOG_TIMEOUT} is 0s", path=[key]
+        )
+
+
 def set_idf_sdkconfig_default(name: str, value: SdkconfigValueType) -> None:
     """Set an sdkconfig option unless it is already set.
 
@@ -893,7 +1002,7 @@ def request_wifi(ap: bool = False) -> None:
     if ap:
         net.wifi_ap = True
     include_builtin_idf_component("esp_wifi")
-    # wifi_component.cpp includes esp_eap_client.h/esp_wpa2.h
+    # wifi_component.cpp includes esp_eap_client.h
     include_builtin_idf_component("wpa_supplicant")
 
 
@@ -931,6 +1040,7 @@ class MbedtlsSdkconfigData:
     tls_server_required: bool = False  # server-side TLS/DTLS handshake
     tls_extras_required: set[str] = field(default_factory=set)  # kept TLS extras
     peer_cert_required: bool = False  # keep the peer certificate after the handshake
+    tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
     # esp32 advanced disable_mbedtls_* options
@@ -995,7 +1105,11 @@ def request_tls() -> None:
     """Request the mbedTLS TLS stack and the esp-tls wrapper.
 
     Without a request TLS and its ECP/PEM-write/CRL/CSR crypto compile out;
-    hashes, AES and RSA stay available.
+    AES, SHA-256 and the other hashes stay available. On ESP-IDF 6 builds
+    without Wi-Fi, Bluetooth, a websocket server or PPP, SHA-1 also goes; on
+    native ESP-IDF 6 builds SHA-224 goes, and RSA unless updates are
+    RSA-signed. Set CONFIG_MBEDTLS_SHA1_C or CONFIG_MBEDTLS_RSA_C to keep
+    those.
     """
     require_mbedtls_tls()
     include_builtin_idf_component("esp-tls")
@@ -1081,9 +1195,9 @@ def get_excluded_builtin_components() -> list[str]:
 def _enable_arduino_library(name: str) -> None:
     """Enable an Arduino library that is disabled by default.
 
-    This is called automatically by CORE.add_library() when a component adds
-    an Arduino library via cg.add_library(). Components should not call this
-    directly - just use cg.add_library("LibName", None).
+    _enable_added_arduino_libraries() calls this for each library added with
+    cg.add_library(). Components should not call this directly - just use
+    cg.add_library("LibName", None).
 
     Args:
         name: The library name (e.g., "Wire", "SPI", "WiFi")
@@ -1127,6 +1241,36 @@ def add_src_cmake(block: str) -> None:
     ``idf_component_register`` so the block never runs in script mode.
     """
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE].append(block)
+
+
+def idf_private_headers_supported() -> bool:
+    """Whether a source can be given an ESP-IDF component's private include dirs (native toolchain only)."""
+    return CORE.using_toolchain_esp_idf
+
+
+def idf_private_headers_cmake(idf_component: str, source: str, define: str) -> str:
+    """CMake for ``add_src_cmake`` that builds one source with an ESP-IDF component's include dirs.
+
+    ``source`` is ``<component>/<file>`` under esphome/components, and ``define`` is set for that
+    source only, so it can tell when the private headers are there. The source is built in its own
+    object library: include dirs set on a single source keep Windows backslashes, which GCC reads as
+    escapes in the response file of a long command line.
+    """
+    name = "esphome_" + re.sub(r"\W", "_", source)
+    # Literal dots in the CMake regex below (\\. in a quoted CMake string is the regex \.)
+    source_regex = source.replace(".", "\\\\.")
+    return f"""\
+idf_component_get_property(esphome_idf_lib {idf_component} COMPONENT_LIB)
+add_library({name} OBJECT "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/{source}")
+target_include_directories({name} PRIVATE
+    "$<TARGET_PROPERTY:${{COMPONENT_LIB}},INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:${{esphome_idf_lib}},INCLUDE_DIRECTORIES>")
+target_compile_options({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_OPTIONS>")
+target_compile_definitions({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_DEFINITIONS>" {define})
+get_target_property(esphome_srcs ${{COMPONENT_LIB}} SOURCES)
+list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/{source_regex}$")
+set_property(TARGET ${{COMPONENT_LIB}} PROPERTY SOURCES ${{esphome_srcs}} $<TARGET_OBJECTS:{name}>)
+"""
 
 
 def add_extra_build_file(filename: str, path: Path) -> bool:
@@ -1189,14 +1333,12 @@ def _is_framework_url(source: str) -> bool:
 # The default/recommended arduino framework version
 #  - https://github.com/espressif/arduino-esp32/releases
 ARDUINO_FRAMEWORK_VERSION_LOOKUP = {
-    "recommended": cv.Version(3, 3, 12),
-    "latest": cv.Version(3, 3, 12),
-    "dev": cv.Version(3, 3, 12),
+    "recommended": cv.Version(4, 0, 0),
+    "latest": cv.Version(4, 0, 0),
+    "dev": cv.Version(4, 0, 0),
 }
 ARDUINO_PLATFORM_VERSION_LOOKUP = {
-    cv.Version(
-        4, 0, 0, "alpha1"
-    ): "https://github.com/pioarduino/platform-espressif32.git#prep_IDF6",
+    cv.Version(4, 0, 0): cv.Version(61, 4, 0),
     cv.Version(3, 3, 12): cv.Version(55, 3, 312),
     cv.Version(3, 3, 11): cv.Version(55, 3, 311),
     cv.Version(3, 3, 10): cv.Version(55, 3, 39),
@@ -1210,18 +1352,12 @@ ARDUINO_PLATFORM_VERSION_LOOKUP = {
     cv.Version(3, 3, 2): cv.Version(55, 3, 31, "2"),
     cv.Version(3, 3, 1): cv.Version(55, 3, 31, "2"),
     cv.Version(3, 3, 0): cv.Version(55, 3, 30, "2"),
-    cv.Version(3, 2, 1): cv.Version(54, 3, 21, "2"),
-    cv.Version(3, 2, 0): cv.Version(54, 3, 20),
-    cv.Version(3, 1, 3): cv.Version(53, 3, 13),
-    cv.Version(3, 1, 2): cv.Version(53, 3, 12),
-    cv.Version(3, 1, 1): cv.Version(53, 3, 11),
-    cv.Version(3, 1, 0): cv.Version(53, 3, 10),
 }
 # Maps Arduino framework versions to a compatible ESP-IDF version
 # These versions correspond to pioarduino/esp-idf releases
 # See: https://github.com/pioarduino/esp-idf/releases
 ARDUINO_IDF_VERSION_LOOKUP = {
-    cv.Version(4, 0, 0, "alpha1"): cv.Version(6, 0, 1),
+    cv.Version(4, 0, 0): cv.Version(6, 1, 1),
     cv.Version(3, 3, 12): cv.Version(5, 5, 6),
     cv.Version(3, 3, 11): cv.Version(5, 5, 5),
     cv.Version(3, 3, 10): cv.Version(5, 5, 5),
@@ -1235,29 +1371,19 @@ ARDUINO_IDF_VERSION_LOOKUP = {
     cv.Version(3, 3, 2): cv.Version(5, 5, 1),
     cv.Version(3, 3, 1): cv.Version(5, 5, 1),
     cv.Version(3, 3, 0): cv.Version(5, 5, 0),
-    cv.Version(3, 2, 1): cv.Version(5, 4, 2),
-    cv.Version(3, 2, 0): cv.Version(5, 4, 2),
-    cv.Version(3, 1, 3): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 2): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 1): cv.Version(5, 3, 1),
-    cv.Version(3, 1, 0): cv.Version(5, 3, 0),
 }
 
 # The default/recommended esp-idf framework version
 #  - https://github.com/espressif/esp-idf/releases
 ESP_IDF_FRAMEWORK_VERSION_LOOKUP = {
-    "recommended": cv.Version(5, 5, 6),
-    "latest": cv.Version(5, 5, 6),
-    "dev": cv.Version(5, 5, 6),
+    "recommended": cv.Version(6, 1, 1),
+    "latest": cv.Version(6, 1, 1),
+    "dev": cv.Version(6, 1, 1),
 }
 
 ESP_IDF_PLATFORM_VERSION_LOOKUP = {
-    cv.Version(
-        6, 0, 1
-    ): "https://github.com/pioarduino/platform-espressif32.git#prep_IDF6",
-    cv.Version(
-        6, 0, 0
-    ): "https://github.com/pioarduino/platform-espressif32.git#prep_IDF6",
+    cv.Version(6, 1, 1): cv.Version(61, 4, 0),
+    cv.Version(6, 1, 0): cv.Version(61, 4, 0),
     cv.Version(5, 5, 6): cv.Version(55, 3, 312),
     cv.Version(5, 5, 5): cv.Version(55, 3, 312),
     cv.Version(5, 5, 4): cv.Version(55, 3, 39),
@@ -1267,21 +1393,13 @@ ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(5, 5, 1): cv.Version(55, 3, 31, "2"),
     cv.Version(5, 5, 0): cv.Version(55, 3, 31, "2"),
     cv.Version(5, 4, 3): cv.Version(55, 3, 32),
-    cv.Version(5, 4, 2): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 4, 1): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 4, 0): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 3, 2): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 1): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 0): cv.Version(53, 3, 13),
-    cv.Version(5, 1, 6): cv.Version(51, 3, 7),
-    cv.Version(5, 1, 5): cv.Version(51, 3, 7),
 }
 
 # The platform-espressif32 version
 #  - https://github.com/pioarduino/platform-espressif32/releases
 PLATFORM_VERSION_LOOKUP = {
-    "recommended": cv.Version(55, 3, 312),
-    "latest": cv.Version(55, 3, 312),
+    "recommended": cv.Version(61, 4, 0),
+    "latest": cv.Version(61, 4, 0),
     "dev": "https://github.com/pioarduino/platform-espressif32.git#develop",
 }
 
@@ -1305,12 +1423,12 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     value[CONF_VERSION] = str(version)
 
     if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
-        if version < cv.Version(3, 0, 0):
-            raise cv.Invalid("Only Arduino 3.0+ is supported.")
+        if version < cv.Version(3, 3, 0):
+            raise cv.Invalid("Only Arduino 3.3+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 1, 0):
-            raise cv.Invalid("Only ESP-IDF 5.1+ is supported.")
+        if version < cv.Version(5, 4, 3):
+            raise cv.Invalid("Only ESP-IDF 5.4.3+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:
@@ -1748,7 +1866,10 @@ def _validate_signed_ota_keys(config: ConfigType) -> ConfigType:
 
 def final_validate(config) -> None:
     # Imported locally to avoid circular import issues
-    from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
+    from esphome.components.psram import (
+        DOMAIN as PSRAM_DOMAIN,
+        is_enabled as psram_is_enabled,
+    )
 
     from .gpio import final_validate_pins
 
@@ -1778,6 +1899,17 @@ def final_validate(config) -> None:
                     f"Please specify {CONF_FLASH_SIZE} within esp32 configuration only"
                 )
             )
+    if config[CONF_WATCHDOG_TIMEOUT].total_milliseconds and not (
+        _TASK_WDT_MIN_S * 1000
+        <= effective_task_wdt_timeout_ms()
+        <= _TASK_WDT_MAX_S * 1000
+    ):
+        errs.append(
+            cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be between {_TASK_WDT_MIN_S} and {_TASK_WDT_MAX_S} seconds",
+                path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
+            )
+        )
     if config[CONF_VARIANT] != VARIANT_ESP32 and advanced[CONF_IGNORE_EFUSE_MAC_CRC]:
         errs.append(
             cv.Invalid(
@@ -1846,10 +1978,29 @@ def final_validate(config) -> None:
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
+        # Without CONFIG_SPIRAM (no psram block, or a disabled one) XIP stays off
         if PSRAM_DOMAIN not in full_config:
             errs.append(
                 cv.Invalid(
-                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured",
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured; "
+                    "add a 'psram:' block or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        elif not psram_is_enabled():
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be enabled; "
+                    "remove 'disabled: true' from 'psram' or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        # The raw option is applied after the generated one, so it would silently win
+        if conf_fw[CONF_SDKCONFIG_OPTIONS].get("CONFIG_SPIRAM_XIP_FROM_PSRAM") == "n":
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' cannot be used with the sdkconfig option "
+                    "'CONFIG_SPIRAM_XIP_FROM_PSRAM: n'; remove one of them",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
@@ -2067,6 +2218,7 @@ CONF_DISABLE_MBEDTLS_TLS = "disable_mbedtls_tls"
 CONF_DISABLE_MBEDTLS_PKCS7 = "disable_mbedtls_pkcs7"
 CONF_DISABLE_MBEDTLS_TLS_SERVER = "disable_mbedtls_tls_server"
 CONF_DISABLE_MBEDTLS_TLS_EXTRAS = "disable_mbedtls_tls_extras"
+CONF_ENABLE_MBEDTLS_TLS13 = "enable_mbedtls_tls13"
 CONF_DISABLE_REGI2C_IN_IRAM = "disable_regi2c_in_iram"
 CONF_DISABLE_FATFS = "disable_fatfs"
 CONF_ADC_ONESHOT_IN_IRAM = "adc_oneshot_in_iram"
@@ -2175,6 +2327,14 @@ def require_mbedtls_peer_cert() -> None:
     _mbedtls_sdkconfig().peer_cert_required = True
 
 
+def require_mbedtls_tls13() -> None:
+    """Offer TLS 1.3 next to TLS 1.2 (CONFIG_MBEDTLS_SSL_PROTO_TLS1_3).
+
+    Only affects builds where TLS is compiled in. A user sdkconfig_options value takes precedence.
+    """
+    _mbedtls_sdkconfig().tls13_required = True
+
+
 def require_mbedtls_pkcs7() -> None:
     """Keep mbedTLS PKCS#7 support (CONFIG_MBEDTLS_PKCS7_C). A user sdkconfig_options value takes precedence."""
     _mbedtls_sdkconfig().pkcs7_required = True
@@ -2239,9 +2399,11 @@ def require_fatfs() -> None:
     """Mark that FATFS support is required by a component.
 
     Call this from components that use FATFS (e.g., SD card, storage components).
-    This prevents FATFS from being disabled when disable_fatfs is set.
+    This prevents FATFS from being disabled when disable_fatfs is set, and builds the
+    IDF fatfs component with the components it requires.
     """
     CORE.data[KEY_ESP32][KEY_FATFS_REQUIRED] = True
+    include_builtin_idf_component("fatfs")
 
 
 def require_adc_oneshot_iram() -> None:
@@ -2380,6 +2542,7 @@ FRAMEWORK_SCHEMA = cv.Schema(
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS, default=True): cv.boolean,
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS_SERVER, default=True): cv.boolean,
                 cv.Optional(CONF_DISABLE_MBEDTLS_TLS_EXTRAS, default=True): cv.boolean,
+                cv.Optional(CONF_ENABLE_MBEDTLS_TLS13, default=False): cv.boolean,
                 cv.Optional(CONF_DISABLE_REGI2C_IN_IRAM, default=True): cv.boolean,
                 cv.Optional(CONF_ADC_ONESHOT_IN_IRAM, default=False): cv.boolean,
                 cv.Optional(CONF_DISABLE_FATFS, default=True): cv.boolean,
@@ -2518,7 +2681,14 @@ CONFIG_SCHEMA = cv.All(
             ): _validate_toolchain,
             cv.Optional(CONF_WATCHDOG_TIMEOUT, default="5s"): cv.All(
                 cv.positive_time_period_seconds,
-                cv.Range(min=cv.TimePeriod(seconds=5), max=cv.TimePeriod(seconds=60)),
+                cv.Any(
+                    cv.Range(max=cv.TimePeriod(seconds=0)),
+                    cv.Range(
+                        min=cv.TimePeriod(seconds=_TASK_WDT_MIN_S),
+                        max=cv.TimePeriod(seconds=_TASK_WDT_MAX_S),
+                    ),
+                    msg=f"must be 0s (disabled) or between {_TASK_WDT_MIN_S}s and {_TASK_WDT_MAX_S}s",
+                ),
             ),
         }
     ),
@@ -2533,6 +2703,20 @@ CONFIG_SCHEMA = cv.All(
 
 
 FINAL_VALIDATE_SCHEMA = cv.Schema(final_validate)
+
+
+def ble_feature_sets(local_controller: bool = True) -> tuple[bool, bool]:
+    """Whether BLE 4.2 and BLE 5.0 features are on, from the user's sdkconfig_options.
+
+    For final validation. BLE 4.2 is on and 5.0 off unless sdkconfig_options say otherwise. The
+    original ESP32's own controller has no BLE 5.0, so ESP-IDF ignores a request for it there;
+    with a hosted controller (``local_controller=False``) the option applies on every variant.
+    """
+    return (
+        user_sdkconfig_bool("CONFIG_BT_BLE_42_FEATURES_SUPPORTED") is not False,
+        user_sdkconfig_bool("CONFIG_BT_BLE_50_FEATURES_SUPPORTED") is True
+        and (not local_controller or get_esp32_variant() != VARIANT_ESP32),
+    )
 
 
 def get_user_lwip_max_sockets() -> int | None:
@@ -2643,11 +2827,24 @@ async def _write_arduino_libs_stub(stubs_dir: Path, idf_ver: cv.Version) -> None
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
+async def _enable_added_arduino_libraries() -> None:
+    """Enable the disabled-by-default Arduino libraries that cg.add_library() added.
+
+    Queued first among the esp32 FINAL jobs, so it runs after every to_code and
+    before the jobs that read the enabled set (sdkconfig, excluded IDF
+    components, certificate bundle).
+    """
+    for name in CORE.platformio_libraries:
+        if name in ARDUINO_DISABLED_LIBRARIES:
+            _enable_arduino_library(name)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
 async def _write_arduino_libraries_sdkconfig() -> None:
     """Write Arduino selective compilation sdkconfig after all components have added libraries.
 
-    This must run at FINAL priority so that all components have had a chance to call
-    cg.add_library() which auto-enables Arduino libraries via _enable_arduino_library().
+    This must run at FINAL priority, after _enable_added_arduino_libraries() has
+    enabled the libraries components added with cg.add_library().
     """
     if KEY_ESP32 not in CORE.data:
         return
@@ -2746,6 +2943,160 @@ MBEDTLS_TLS_EXTRA_OPTIONS = (
     "CONFIG_MBEDTLS_ECDSA_DETERMINISTIC",
 )
 
+# Wi-Fi Enterprise options: native esp_wifi and, on IDF 6.1, esp_wifi_remote.
+# Each one selects TLS back on.
+_WIFI_ENTERPRISE_OPTIONS = (
+    "CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT",
+    "CONFIG_WIFI_RMT_ENTERPRISE_SUPPORT",
+)
+
+# Curves public CAs never sign with and few TLS servers use (most use RSA,
+# P-256, P-384, P-521 and X25519); a private server or client certificate on
+# one of them needs it re-enabled in sdkconfig_options. TLS builds link them on IDF 6.
+# Wi-Fi Enterprise keeps them: private RADIUS PKIs do use Brainpool.
+MBEDTLS_RARE_TLS_CURVE_OPTIONS = (
+    "CONFIG_MBEDTLS_ECP_DP_SECP256K1_ENABLED",
+    "CONFIG_MBEDTLS_ECP_DP_BP256R1_ENABLED",
+    "CONFIG_MBEDTLS_ECP_DP_BP384R1_ENABLED",
+    "CONFIG_MBEDTLS_ECP_DP_BP512R1_ENABLED",
+)
+
+# Wi-Fi (SAE, OWE, DPP), Bluetooth and OpenThread only use P-256, and their
+# Kconfig selects it. Without TLS nothing needs another curve, yet IDF 6's PSA
+# crypto links every enabled one.
+MBEDTLS_NON_P256_CURVE_OPTIONS = (
+    *MBEDTLS_RARE_TLS_CURVE_OPTIONS,
+    "CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED",
+    "CONFIG_MBEDTLS_ECP_DP_SECP521R1_ENABLED",
+    "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED",
+)
+
+# AES modes that no TLS cipher suite and no component uses; IDF 6's PSA crypto
+# links them whenever they are enabled.
+MBEDTLS_UNUSED_CIPHER_MODE_OPTIONS = (
+    "CONFIG_MBEDTLS_CIPHER_MODE_XTS",
+    "CONFIG_MBEDTLS_CIPHER_MODE_CFB",
+    "CONFIG_MBEDTLS_CIPHER_MODE_OFB",
+)
+
+# RSA and the padding and certificate options that need it. Without TLS only
+# signed updates verify RSA signatures.
+MBEDTLS_RSA_OPTIONS = (
+    "CONFIG_MBEDTLS_RSA_C",
+    "CONFIG_MBEDTLS_PKCS1_V15",
+    "CONFIG_MBEDTLS_PKCS1_V21",
+    "CONFIG_MBEDTLS_X509_RSASSA_PSS_SUPPORT",
+)
+
+# Secure Boot and signed app options; any of them verifies updates, with RSA
+# unless an ECDSA scheme is chosen.
+_SECURE_SIGNING_OPTIONS = (
+    "CONFIG_SECURE_BOOT",
+    "CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT",
+    "CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT",
+)
+
+# Appended to esp_config.h through MBEDTLS_USER_CONFIG_FILE. TF-PSA-Crypto's own
+# defaults turn these on and sdkconfig cannot reach them: finite-field
+# Diffie-Hellman, which only TLS 1.2 DHE suites and TLS 1.3 FFDHE groups use,
+# and RSA-PSS, which fails the prerequisite check once CONFIG_MBEDTLS_RSA_C is off.
+# The flag reaches every ESP-IDF file's compile line, so the header is copied
+# next to the machine-wide ESP-IDF install: a path in the build directory or the
+# esphome checkout would differ per device or worktree and miss the shared
+# ccache (CCACHE_BASEDIR only rewrites path arguments, not -D values).
+PSA_USER_CONFIG_SOURCE = Path(espidf.__file__).parent / "psa_user_config.h"
+
+
+def _psa_user_config_header() -> Path:
+    """The installed copy of PSA_USER_CONFIG_SOURCE, named by its content so
+    ESPHome versions sharing the tools cache never overwrite each other's."""
+    import hashlib
+
+    from esphome.espidf.framework import get_idf_tools_path
+
+    digest = hashlib.sha256(PSA_USER_CONFIG_SOURCE.read_bytes()).hexdigest()[:8]
+    source = PSA_USER_CONFIG_SOURCE
+    return get_idf_tools_path() / "esphome" / f"{source.stem}.{digest}{source.suffix}"
+
+
+def _rsa_signing_enabled() -> bool:
+    """Whether updates are verified with RSA, the Kconfig default scheme."""
+    if is_idf_sdkconfig_option_enabled(SIGNING_SCHEMES[SIGNING_SCHEME_RSA3072]):
+        return True
+    return any(
+        is_idf_sdkconfig_option_enabled(option) for option in _SECURE_SIGNING_OPTIONS
+    ) and not any(
+        is_idf_sdkconfig_option_enabled(SIGNING_SCHEMES[scheme])
+        for scheme in (SIGNING_SCHEME_ECDSA256, SIGNING_SCHEME_ECDSA_V1)
+    )
+
+
+def _ecp_stays_on() -> bool:
+    """Whether ECP survives the TLS-off trim: X.509 parsing needs the PK layer,
+    which needs RSA or ECP. Native Wi-Fi's mbedTLS crypto selects ECP; hosted
+    Wi-Fi has no such option."""
+    if _mbedtls_sdkconfig().ecp_required or is_idf_sdkconfig_option_enabled(
+        "CONFIG_MBEDTLS_ECP_C"
+    ):
+        return True
+    return (
+        _network_sdkconfig().wifi
+        and variant_has_wifi(get_esp32_variant())
+        and _is_idf_sdkconfig_option_not_disabled("CONFIG_ESP_WIFI_MBEDTLS_CRYPTO")
+    )
+
+
+def _psa_user_config_applies() -> bool:
+    """The user config header reaches every component only on the native ESP-IDF
+    toolchain, and Arduino's libraries call mbedTLS directly."""
+    return (
+        idf_version() >= cv.Version(6, 0, 0)
+        and CORE.using_toolchain_esp_idf
+        and not CORE.using_arduino
+    )
+
+
+# Trimmed options that stay on when any of these user sdkconfig options is set:
+# a P-384 app signing key verifies updates with P-384, and nothing selects it.
+_MBEDTLS_TRIM_KEPT_BY = {
+    "CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED": (
+        "CONFIG_SECURE_BOOT_ECDSA_KEY_LEN_384_BITS",
+    ),
+    **dict.fromkeys(MBEDTLS_RARE_TLS_CURVE_OPTIONS, _WIFI_ENTERPRISE_OPTIONS),
+}
+
+
+def _uses_hardware_aes() -> bool:
+    """Whether mbedTLS runs AES on the hardware (CONFIG_MBEDTLS_HARDWARE_AES).
+
+    Kconfig turns it off on chips without AES and under the PSRAM DUPLDST
+    workaround; NVS always builds its encrypted partition code, which then
+    needs mbedTLS XTS.
+    """
+    aes_variants = (
+        HARDWARE_AES_VARIANTS
+        if idf_version() >= cv.Version(6, 1, 0)
+        else HARDWARE_AES_VARIANTS_IDF60
+    )
+    return (
+        get_esp32_variant() in aes_variants
+        and _is_idf_sdkconfig_option_not_disabled("CONFIG_MBEDTLS_HARDWARE_AES")
+        and not is_idf_sdkconfig_option_enabled(
+            "CONFIG_SPIRAM_CACHE_WORKAROUND_STRATEGY_DUPLDST"
+        )
+    )
+
+
+def _trim_mbedtls_options(options: Iterable[str]) -> None:
+    """Default each option off unless an option in _MBEDTLS_TRIM_KEPT_BY keeps it."""
+    for option in options:
+        if not any(
+            is_idf_sdkconfig_option_enabled(name)
+            for name in _MBEDTLS_TRIM_KEPT_BY.get(option, ())
+        ):
+            set_idf_sdkconfig_default(option, False)
+
+
 # Members of the mbedTLS "TLS Protocol Role" Kconfig choice. Setting one
 # member is only valid when the user has not already chosen another.
 MBEDTLS_TLS_ROLE_OPTIONS = (
@@ -2770,7 +3121,7 @@ _MBEDTLS_TLS_ON_OPTIONS = (
     # Border router defaults the border agent (and its DTLS) on.
     "CONFIG_OPENTHREAD_BORDER_ROUTER",
     # Enterprise WiFi selects TLS back on (see the TLS-off block).
-    "CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT",
+    *_WIFI_ENTERPRISE_OPTIONS,
 )
 # Any user option under these prefixes only makes sense with TLS compiled in.
 _TLS_OPTION_PREFIXES = ("CONFIG_ESP_TLS_", "CONFIG_MBEDTLS_SSL_", "CONFIG_ESP_HTTPS_")
@@ -2797,7 +3148,8 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
     win; a user-chosen TLS role leaves the whole choice alone.
     """
     data = _mbedtls_sdkconfig()
-    idf6 = idf_version() >= cv.Version(6, 0, 0)
+    version = idf_version()
+    idf6 = version >= cv.Version(6, 0, 0)
     opts = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
 
     if _mbedtls_tls_compiled_out():
@@ -2810,6 +3162,10 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         # Enterprise WiFi selects TLS back on; wifi writes this itself, but
         # esp_wifi can also be in the build without a wifi: block (openthread).
         set_idf_sdkconfig_default("CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT", False)
+        # IDF 6.1 always reads esp_wifi_remote's Kconfig, whose own enterprise
+        # option selects TLS back on, even on chips with native Wi-Fi.
+        if version >= cv.Version(6, 1, 0):
+            set_idf_sdkconfig_default("CONFIG_WIFI_RMT_ENTERPRISE_SUPPORT", False)
         # WiFi (ESP_WIFI_MBEDTLS_CRYPTO) and Bluetooth deliberately stay on
         # the select-wins path: an unconditional request from request_wifi()
         # would defeat the ECP trim for users who disable that select.
@@ -2818,6 +3174,33 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         set_idf_sdkconfig_default("CONFIG_MBEDTLS_PEM_WRITE_C", False)
         set_idf_sdkconfig_default("CONFIG_MBEDTLS_X509_CRL_PARSE_C", False)
         set_idf_sdkconfig_default("CONFIG_MBEDTLS_X509_CSR_PARSE_C", False)
+        if idf6:
+            # Only certificates (TLS, EAP) are parsed from PEM, and only RSA keys
+            # larger than the hardware supports need the software MPI.
+            set_idf_sdkconfig_default("CONFIG_MBEDTLS_PEM_PARSE_C", False)
+            set_idf_sdkconfig_default("CONFIG_MBEDTLS_LARGE_KEY_SOFTWARE_MPI", False)
+            _trim_mbedtls_options(MBEDTLS_NON_P256_CURVE_OPTIONS)
+            # Without TLS only Wi-Fi (WPA), websocket handshakes and PPP use
+            # SHA-1, yet the hardware SHA driver links it whenever it is on.
+            # Any build that links esp_wifi keeps it: wifi, espnow, esp32_hosted
+            # and external components re-include it, and Bluetooth pulls it in.
+            if (
+                "esp_wifi" in CORE.data[KEY_ESP32][KEY_EXCLUDE_COMPONENTS]
+                and not _network_sdkconfig().bluetooth
+                and not is_idf_sdkconfig_option_enabled("CONFIG_HTTPD_WS_SUPPORT")
+                and not is_idf_sdkconfig_option_enabled("CONFIG_LWIP_PPP_SUPPORT")
+            ):
+                set_idf_sdkconfig_default("CONFIG_MBEDTLS_SHA1_C", False)
+        if (
+            _psa_user_config_applies()
+            and _ecp_stays_on()
+            and not _rsa_signing_enabled()
+            # The padding and certificate options need RSA, so a user choice
+            # for any of them leaves the whole group alone.
+            and not any(option in opts for option in MBEDTLS_RSA_OPTIONS)
+        ):
+            for option in MBEDTLS_RSA_OPTIONS:
+                set_idf_sdkconfig_default(option, False)
     elif (
         # TLS stays in: trim it to the client role unless a component accepts
         # TLS connections or the user already chose a role.
@@ -2834,6 +3217,9 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         for option in MBEDTLS_TLS_EXTRA_OPTIONS:
             if option not in data.tls_extras_required:
                 set_idf_sdkconfig_default(option, False)
+
+    if data.tls13_required and not _mbedtls_tls_compiled_out():
+        set_idf_sdkconfig_default("CONFIG_MBEDTLS_SSL_PROTO_TLS1_3", True)
 
     # Keeping the peer certificate costs ~4KB heap per connection. TLS 1.3
     # depends on it in Kconfig, which silently drops TLS 1.3 without it.
@@ -2862,9 +3248,28 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
     # SHA-384 shares the SHA-512 compression function, so both go together.
     # Only IDF 6.0's PSA engine links a ~3KB software fallback for them; on
     # IDF 5 they are a single hardware-only option with no code size cost.
-    if idf6 and not data.sha512_required:
+    # TLS keeps them: many certificate chains are signed with SHA-384, and
+    # without it HTTPS to those servers fails the certificate check.
+    if idf6 and not data.sha512_required and _mbedtls_tls_compiled_out():
         set_idf_sdkconfig_default("CONFIG_MBEDTLS_SHA384_C", False)
         set_idf_sdkconfig_default("CONFIG_MBEDTLS_SHA512_C", False)
+
+    if _psa_user_config_applies():
+        header = _psa_user_config_header()
+        # Shared by every project on the machine, so publish it atomically.
+        write_file_if_changed(header, PSA_USER_CONFIG_SOURCE.read_text())
+        cg.add_build_flag(path_define_flag("MBEDTLS_USER_CONFIG_FILE", header))
+
+    # Arduino's libraries call mbedTLS directly, so its builds keep every mode.
+    if idf6 and not CORE.using_arduino:
+        if not _mbedtls_tls_compiled_out():
+            _trim_mbedtls_options(MBEDTLS_RARE_TLS_CURVE_OPTIONS)
+        hardware_aes = _uses_hardware_aes()
+        _trim_mbedtls_options(
+            option
+            for option in MBEDTLS_UNUSED_CIPHER_MODE_OPTIONS
+            if hardware_aes or option != "CONFIG_MBEDTLS_CIPHER_MODE_XTS"
+        )
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
@@ -2970,10 +3375,22 @@ async def _reconcile_vfs_fatfs_sdkconfig(
     user_picked_lfn = any(k in opts for k in lfn_keys)
     if CORE.data[KEY_ESP32].get(KEY_FATFS_REQUIRED, False):
         if not user_picked_lfn:
+            # On the stack, so a long name costs no heap allocation per call
             set_idf_sdkconfig_default("CONFIG_FATFS_LFN_NONE", False)
-            set_idf_sdkconfig_default("CONFIG_FATFS_LFN_HEAP", True)
+            set_idf_sdkconfig_default("CONFIG_FATFS_LFN_STACK", True)
             set_idf_sdkconfig_default("CONFIG_FATFS_MAX_LFN", 255)
         set_idf_sdkconfig_default("CONFIG_FATFS_VOLUME_COUNT", 4)
+        # One sector buffer per volume shared by its open files, and 512 byte sectors only, instead of
+        # a 4 KiB buffer per file sized for wear levelling
+        set_idf_sdkconfig_default("CONFIG_FATFS_PER_FILE_CACHE", False)
+        if not any(
+            k in opts
+            for k in ("CONFIG_WL_SECTOR_SIZE_512", "CONFIG_WL_SECTOR_SIZE_4096")
+        ):
+            set_idf_sdkconfig_default("CONFIG_WL_SECTOR_SIZE_4096", False)
+            set_idf_sdkconfig_default("CONFIG_WL_SECTOR_SIZE_512", True)
+        if "CONFIG_FATFS_API_ENCODING_ANSI_OEM" not in opts:
+            set_idf_sdkconfig_default("CONFIG_FATFS_API_ENCODING_UTF_8", True)
     elif disable_fatfs:
         if not user_picked_lfn:
             set_idf_sdkconfig_default("CONFIG_FATFS_LFN_NONE", True)
@@ -3009,8 +3426,11 @@ async def _finalize_arduino_aware_flags():
 
 
 async def to_code(config):
-    framework_ver: cv.Version = CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
+    framework_ver = CORE.framework_version
     conf = config[CONF_FRAMEWORK]
+    if conf[CONF_TYPE] == FRAMEWORK_ARDUINO:
+        # Queued before the other esp32 FINAL jobs, which read the enabled set
+        CORE.add_job(_enable_added_arduino_libraries)
 
     # Check if using ESP-IDF toolchain
     use_platformio = not CORE.using_toolchain_esp_idf
@@ -3107,6 +3527,13 @@ async def to_code(config):
     # --undefined: libsrc.a is scanned before the IDF libraries that also register them.
     cg.add_build_flag("-Wl,--wrap=__cxa_atexit")
     cg.add_build_flag("-Wl,--undefined=__wrap___cxa_atexit")
+
+    # strftime() and mktime() reload TZ, and picolibc's parser links the scanf engine.
+    # ESPHome never sets TZ, so the reload is skipped. See tzset_stubs.cpp.
+    # --undefined: libsrc.a is scanned before the C library that calls it.
+    if idf_version() >= cv.Version(6, 0, 0):
+        cg.add_build_flag("-Wl,--wrap=_tzset_unlocked")
+        cg.add_build_flag("-Wl,--undefined=__wrap__tzset_unlocked")
 
     if conf[CONF_TYPE] == FRAMEWORK_ESP_IDF:
         cg.add_build_flag("-DUSE_ESP_IDF")
@@ -3295,14 +3722,14 @@ async def to_code(config):
         add_idf_sdkconfig_option("CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH", True)
 
     # Setup watchdog
-    add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_INIT", True)
-    add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_PANIC", True)
-    add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0", False)
-    add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1", False)
-    add_idf_sdkconfig_option(
-        "CONFIG_ESP_TASK_WDT_TIMEOUT_S",
-        config[CONF_WATCHDOG_TIMEOUT].total_seconds,
-    )
+    wdt = config[CONF_WATCHDOG_TIMEOUT].total_seconds
+    add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_INIT", wdt != 0)
+    if wdt:
+        cg.add_define("USE_ESP32_TASK_WDT")
+        add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_PANIC", True)
+        add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0", False)
+        add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1", False)
+        add_idf_sdkconfig_option(_SDKCONFIG_TASK_WDT_TIMEOUT, wdt)
 
     # Disable dynamic log level control to save memory
     add_idf_sdkconfig_option("CONFIG_LOG_DYNAMIC_LEVEL_CONTROL", False)
@@ -3596,7 +4023,10 @@ async def to_code(config):
     mbedtls.disable_tls_extras = advanced[CONF_DISABLE_MBEDTLS_TLS_EXTRAS]
     mbedtls.disable_peer_cert = advanced[CONF_DISABLE_MBEDTLS_PEER_CERT]
     mbedtls.disable_pkcs7 = advanced[CONF_DISABLE_MBEDTLS_PKCS7]
+    if advanced[CONF_ENABLE_MBEDTLS_TLS13]:
+        require_mbedtls_tls13()
     CORE.add_job(_reconcile_mbedtls_sdkconfig)
+    CORE.add_job(_reconcile_unused_idf_features)
 
     # FINAL: require_*() calls can come from to_code at or below this priority, so an
     # inline read would be iteration-order-dependent; reconcile once after every job ran.
@@ -3846,9 +4276,8 @@ def _write_sdkconfig():
     # version switch that happens to leave the option set unchanged still
     # bumps this file's content -- which is what has_outdated_files()
     # uses to decide whether to reconfigure.
-    framework_version = CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
     contents = (
-        f"# ESPHOME_IDF_VERSION={framework_version}\n"
+        f"# ESPHOME_IDF_VERSION={CORE.framework_version}\n"
         + "\n".join(
             f"{name}={_format_sdkconfig_val(value)}"
             for name, value in sorted(want_opts.items())
@@ -3914,6 +4343,15 @@ def _write_idf_component_yml():
     # on path order. Such a stub points at the converted library instead.
     converted_by_name = {component.path.name: component for component in converted}
 
+    overridden: dict[str, str] = {}
+    if CORE.using_arduino and manifest_overrides_supported():
+        managed_components = CORE.data[KEY_ESP32].get(KEY_COMPONENTS, {})
+        overridden = {
+            target: replacement
+            for target, replacement in ARDUINO_OVERRIDDEN_IDF_COMPONENTS.items()
+            if replacement in managed_components
+        }
+
     # For Arduino builds, override unused managed components from the Arduino framework
     # by pointing them to empty stub directories using override_path
     # This prevents the IDF component manager from downloading the real components
@@ -3927,7 +4365,9 @@ def _write_idf_component_yml():
         }
 
         # Only stub components that are not required by any enabled Arduino library
-        components_to_stub = arduino_excluded_idf_components() - required_idf_components
+        components_to_stub = (
+            set(ARDUINO_EXCLUDED_IDF_COMPONENTS) - required_idf_components
+        )
 
         stubs_dir = CORE.relative_build_path("component_stubs")
         stubs_dir.mkdir(exist_ok=True)
@@ -3939,6 +4379,8 @@ def _write_idf_component_yml():
         for component_name in sorted(components_to_stub):
             stub_name = _idf_component_stub_name(component_name)
             stub_path = stubs_dir / stub_name
+            if _idf_component_dep_name(component_name) in overridden:
+                continue
             if (component := converted_by_name.get(stub_name)) is not None:
                 if stub_path.exists():
                     rmtree(stub_path)
@@ -3986,7 +4428,7 @@ def _write_idf_component_yml():
         if CORE.using_toolchain_esp_idf:
             add_idf_component(
                 name=ARDUINO_ESP32_COMPONENT_NAME,
-                ref=str(CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]),
+                ref=str(CORE.framework_version),
             )
 
     for component in converted:
@@ -4006,7 +4448,13 @@ def _write_idf_component_yml():
                 dependency["path"] = component[KEY_PATH]
             dependencies[name] = dependency
 
-    contents = yaml_util.dump({"dependencies": dependencies}) if dependencies else ""
+    manifest: dict[str, Any] = {"dependencies": dependencies}
+    if overridden:
+        manifest["overrides"] = [
+            {target: {"with": {replacement: dependencies[replacement]}}}
+            for target, replacement in overridden.items()
+        ]
+    contents = yaml_util.dump(manifest) if dependencies else ""
     if write_file_if_changed(yml_path, contents):
         dependencies_lock = CORE.relative_build_path("dependencies.lock")
         if dependencies_lock.is_file():
@@ -4033,6 +4481,9 @@ def copy_files():
         CORE.relative_build_path("version.txt"),
         __version__,
     )
+    # Imported here: sbom loads git and urllib helpers that config validation does not need
+    from esphome.espidf import sbom
+
     sbom.write_manifests()
 
     # Remote extra build files are fetched into the shared download cache in
