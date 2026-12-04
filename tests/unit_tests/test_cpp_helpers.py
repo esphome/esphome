@@ -940,7 +940,7 @@ def test_entity_listeners_method_thunk_and_parameters() -> None:
     listeners.add(key, cg.MockObj("other")(listeners.param("state")))
     ch.CORE.flush_tasks()
     text = _blocks()
-    assert "{(&esphome::callback_method_thunk<(&Mqtt::on_state), bool>), " in text
+    assert "{(&esphome::callback_method_thunk<Mqtt, (&Mqtt::on_state), bool>), " in text
     assert "&esphome::callback_function_thunk<bool>" in text
     assert "other(esphome__arg_state);" in "\n".join(_after_includes())
 
@@ -1063,5 +1063,5 @@ def test_entity_listeners_register_forwards_call_or_method() -> None:
     listeners.register(cg.MockObj("key_a", "->"), cg.MockObj("on_a")())
     listeners.register(cg.MockObj("key_a", "->"), method=(obs, _OBSERVER, "on"))
     ch.CORE.flush_tasks()
-    assert "callback_method_thunk<(&Observer::on)>" in _blocks()
+    assert "callback_method_thunk<Observer, (&Observer::on)>" in _blocks()
     assert "on_a();" in "\n".join(_after_includes())

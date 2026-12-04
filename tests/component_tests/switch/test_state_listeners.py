@@ -81,7 +81,7 @@ def test_only_switches_with_listeners_get_a_block(
     record = _record(blocks, "sw_auto")
     assert "reinterpret_cast<void *>((&esphome__" in record
     assert (
-        "callback_method_thunk<(&binary_sensor::BinarySensor::publish_state), bool>"
+        "callback_method_thunk<binary_sensor::BinarySensor, (&binary_sensor::BinarySensor::publish_state), bool>"
         in record
     )
 

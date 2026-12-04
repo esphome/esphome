@@ -109,8 +109,9 @@ struct Listener {
 TEST_F(CallbackBlocksTest, MethodThunkPassesTheValue) {
   TestManager manager;
   Listener listener{300};
-  ConstantCallbackBlock<void(int), 1> block{
-      &manager, {CallbackBlockHeader::FLASH | 1u}, {{&callback_method_thunk<&Listener::on_value, int>, &listener}}};
+  ConstantCallbackBlock<void(int), 1> block{&manager,
+                                            {CallbackBlockHeader::FLASH | 1u},
+                                            {{&callback_method_thunk<Listener, &Listener::on_value, int>, &listener}}};
   callback_blocks_install(&block, 1);
   manager.call(7);
   EXPECT_EQ(calls, (std::vector<int>{307}));
@@ -123,17 +124,33 @@ struct Derived : Padding, Listener {
   explicit Derived(int offset) : Listener{offset} {}
 };
 
-// Codegen converts the object to the method's class before erasing its type, as here
+// A method inherited from a base that is not the first one is called on that base's subobject
 TEST_F(CallbackBlocksTest, MethodThunkOnABaseThatIsNotFirst) {
   TestManager manager;
   Derived derived{400};
-  ConstantCallbackBlock<void(int), 1> block{
-      &manager,
-      {CallbackBlockHeader::FLASH | 1u},
-      {{&callback_method_thunk<&Listener::on_value, int>, static_cast<Listener *>(&derived)}}};
+  ConstantCallbackBlock<void(int), 1> block{&manager,
+                                            {CallbackBlockHeader::FLASH | 1u},
+                                            {{&callback_method_thunk<Derived, &Derived::on_value, int>, &derived}}};
   callback_blocks_install(&block, 1);
   manager.call(8);
   EXPECT_EQ(calls, (std::vector<int>{408}));
+}
+
+struct ConstListener {
+  int offset;
+  void on_value(int x) const noexcept { calls.push_back(this->offset + x); }
+};
+
+TEST_F(CallbackBlocksTest, MethodThunkCallsConstNoexceptMethod) {
+  TestManager manager;
+  ConstListener listener{500};
+  ConstantCallbackBlock<void(int), 1> block{
+      &manager,
+      {CallbackBlockHeader::FLASH | 1u},
+      {{&callback_method_thunk<ConstListener, &ConstListener::on_value, int>, &listener}}};
+  callback_blocks_install(&block, 1);
+  manager.call(9);
+  EXPECT_EQ(calls, (std::vector<int>{509}));
 }
 
 static void on_ref(int &x) { x += 10; }

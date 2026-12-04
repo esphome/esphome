@@ -2251,13 +2251,9 @@ using callback_function_param_t = std::conditional_t<std::is_reference_v<T>, T, 
 template<typename... Ts> void callback_function_thunk(void *ctx, Ts... args) {
   reinterpret_cast<void (*)(callback_function_param_t<Ts>...)>(ctx)(std::forward<Ts>(args)...);
 }
-template<typename M> struct MemberFunctionClass;
-template<typename C, typename R, typename... As> struct MemberFunctionClass<R (C::*)(As...)> {
-  using type = C;
-};
-/// Shared Callback function for a constant block entry whose ctx is the object of method M.
-template<auto M, typename... Ts> void callback_method_thunk(void *ctx, Ts... args) {
-  (static_cast<typename MemberFunctionClass<decltype(M)>::type *>(ctx)->*M)(args...);
+/// Shared Callback function for a constant block entry whose ctx is a C object; M may be a method of a base of C.
+template<typename C, auto M, typename... Ts> void callback_method_thunk(void *ctx, Ts... args) {
+  (static_cast<C *>(ctx)->*M)(args...);
 }
 
 template<typename... X> class CallbackManager;
