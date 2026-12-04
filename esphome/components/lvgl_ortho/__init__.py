@@ -59,9 +59,12 @@ def _validate_lvgl_options(value, in_lvgl=False):
     if isinstance(value, dict):
         in_lvgl = in_lvgl or value.get("platform") == "lvgl"
         for key, child in value.items():
-            if key == "lvgl.pause" and isinstance(child, dict):
-                if child.get("show_snow", False) is not False:
-                    raise cv.Invalid("lvgl_ortho does not support show_snow")
+            if (
+                key == "lvgl.pause"
+                and isinstance(child, dict)
+                and child.get("show_snow", False) is not False
+            ):
+                raise cv.Invalid("lvgl_ortho does not support show_snow")
             if in_lvgl and key in _UNSUPPORTED_TRANSFORMS:
                 raise cv.Invalid(f"lvgl_ortho does not support widget {key}")
             _validate_lvgl_options(
