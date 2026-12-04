@@ -36,6 +36,7 @@ from esphome.cpp_generator import (
     add,
     add_define,
     add_global,
+    defined_values,
     get_variable,
     new_Pvariable,
     safe_exp,
@@ -567,7 +568,7 @@ class EntityListeners:
         if self._member_without is None:
             return self._member
         define, member = self._member_without
-        return self._member if any(d.name == define for d in CORE.defines) else member
+        return self._member if define in defined_values() else member
 
     def _function_entry(self, function: Expression) -> ArrayInitializer:
         thunk = MockObj("esphome::callback_function_thunk").template(*self._types)

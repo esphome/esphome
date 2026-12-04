@@ -937,14 +937,28 @@ def test_entity_listeners_alias_shares_the_entity_block() -> None:
     )
 
 
-def test_entity_listeners_member_without_define() -> None:
-    """Without the define the listeners go to the other member."""
+@pytest.mark.parametrize(
+    ("define", "member"),
+    [
+        (None, "callback_"),
+        ("add_define", "raw_callback_"),
+        ("build_flag", "raw_callback_"),
+    ],
+)
+def test_entity_listeners_member_without_define(
+    define: str | None, member: str
+) -> None:
+    """The listeners go to the member the define selects, whether it comes from add_define or a -D flag."""
+    if define == "add_define":
+        cg.add_define("USE_KEY_RAW")
+    elif define == "build_flag":
+        cg.add_build_flag("-DUSE_KEY_RAW")
     listeners = ch.EntityListeners(
         _KEY, "raw_callback_", [], member_without=("USE_KEY_RAW", "callback_")
     )
     listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
-    assert "(::key_a)->callback_)" in _blocks()
+    assert f"(::key_a)->{member})" in _blocks()
 
 
 def test_entity_listeners_add_after_emit_raises() -> None:
