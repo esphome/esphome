@@ -80,7 +80,7 @@ def test_button_on_press_is_one_dispatch_block_per_button(
     assert "__btn_a__pstorage" in table
     assert "__btn_c__pstorage" not in table
     # Flagged after the automations are built, so an early publish runs none of them
-    assert main_cpp.index("EntityBase::set_dispatch_calls_(") > main_cpp.rindex(
+    assert main_cpp.index("EntityBase::flag_dispatch_calls(") > main_cpp.rindex(
         "new(automation_id"
     )
     assert "add_on_press_callback" not in main_cpp

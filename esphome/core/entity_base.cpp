@@ -96,7 +96,7 @@ void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32
   this->flags_.entity_category = (entity_fields >> ENTITY_FIELD_ENTITY_CATEGORY_SHIFT) & 0x3;
 }
 
-void EntityBase::set_dispatch_calls_(EntityBase *const *entities, size_t count) {
+void EntityBase::flag_dispatch_calls(EntityBase *const *entities, size_t count) {
   for (size_t i = 0; i < count; i++)
     entities[i]->set_dispatch_calls_();
 }

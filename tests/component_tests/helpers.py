@@ -136,6 +136,6 @@ def dispatched_entities(main_cpp: str) -> str:
     An entity is in it when ``f"__{id}__pstorage"`` is.
     """
     for line in main_cpp.splitlines():
-        if "esphome__dispatched_entities[] PROGMEM" in line:
+        if "dispatched_entities[] PROGMEM" in line:
             return line
     return ""

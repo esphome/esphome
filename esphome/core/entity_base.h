@@ -231,7 +231,7 @@ class EntityBase {
   // Set by codegen, once the automations exist, when the entity has a block in a cg.EntityDispatch function
   bool has_dispatch_calls_() const { return this->flags_.dispatch; }
   void set_dispatch_calls_() { this->flags_.dispatch = true; }
-  static void set_dispatch_calls_(EntityBase *const *entities, size_t count);
+  static void flag_dispatch_calls(EntityBase *const *entities, size_t count);
 
 #ifdef USE_DEVICES
   // Codegen-only setter — only accessible from setup() via friend declaration.
