@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from tests.component_tests.helpers import DISPATCH_BIT, extract_packed_value
 from tests.testing_helpers import get_define_value
 
 CONFIG = Path(__file__).parent / "config" / "state_dispatch.yaml"
@@ -19,10 +18,10 @@ def test_state_listeners_are_dispatch_blocks(
         "void esphome::switch_::switch_state_dispatch(switch_::Switch * esphome__entity, bool esphome__arg_state) {"
         in text
     )
-    assert extract_packed_value(main_cpp, "sw_a") & DISPATCH_BIT
+    assert "::sw_a->set_dispatch_calls_();" in main_cpp
     # An internal switch's MQTT companion never sends, so it gets no block
     assert "if (esphome__entity == ::sw_internal)" not in text
-    assert not extract_packed_value(main_cpp, "sw_internal") & DISPATCH_BIT
+    assert "sw_internal->set_dispatch_calls_" not in main_cpp
     # sw_a's block: its MQTT companion, the copy and its automations
     block = text[text.index("if (esphome__entity == ::sw_a) {") :]
     block = block[: block.index("return;")]
@@ -62,8 +61,8 @@ def test_only_switches_with_a_block_are_flagged(
         Path(__file__).parent / "config" / "state_dispatch_no_mqtt.yaml"
     )
 
-    assert extract_packed_value(main_cpp, "sw_auto") & DISPATCH_BIT
-    assert not extract_packed_value(main_cpp, "sw_none") & DISPATCH_BIT
+    assert "::sw_auto->set_dispatch_calls_();" in main_cpp
+    assert "sw_none->set_dispatch_calls_" not in main_cpp
     assert "if (esphome__entity == ::sw_none)" not in main_cpp
 
 

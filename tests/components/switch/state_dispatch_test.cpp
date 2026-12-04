@@ -10,7 +10,8 @@ class DispatchSwitch : public Switch {
  public:
   // Flagged as codegen does for a switch with a block
   explicit DispatchSwitch(bool dispatched) {
-    this->configure_entity_("switch", 0, dispatched ? 1U << ENTITY_FIELD_DISPATCH_SHIFT : 0);
+    if (dispatched)
+      this->set_dispatch_calls_();
   }
 
  protected:
