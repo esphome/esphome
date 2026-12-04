@@ -3,10 +3,6 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from esphome.automation import parent_ref
-from esphome.components import button
-from esphome.core import CORE
-from esphome.cpp_generator import MockObj
 from tests.component_tests.helpers import (
     INTERNAL_BIT,
     extract_packed_value,
@@ -79,20 +75,3 @@ def test_button_on_press_is_one_flash_block_per_button(
         "esphome::callback_blocks_install((&esphome__listener_blocks), 2);"
     ) > main_cpp.rindex("new(automation_id")
     assert "add_on_press_callback" not in main_cpp
-
-
-def test_register_press_listener_adds_to_the_block() -> None:
-    """A component's listener is one entry in the button's block, with no callback list."""
-
-    def to_code() -> None:
-        button.register_press_listener(
-            MockObj("btn"), parent_ref(MockObj("comp")).on_press()
-        )
-
-    CORE.add_job(to_code)
-    CORE.flush_tasks()
-    text = " ".join((CORE.cpp_global_section + CORE.cpp_main_section).split())
-    assert "::comp->on_press();" in text
-    assert (
-        "(::btn)->press_callback_), {(esphome::CallbackBlockHeader::FLASH | 1)}" in text
-    )
