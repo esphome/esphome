@@ -148,7 +148,6 @@ class Switch : public EntityBase {
   // Pointer first (4 bytes)
   ESPPreferenceObject rtc_;
 
-  // Generated setup() points it at the state listeners in flash
   ESPHOME_FRIEND_GENERATED_SETUP;
 
   // A null pointer until listeners are installed or added
