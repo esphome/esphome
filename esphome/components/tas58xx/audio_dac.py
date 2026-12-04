@@ -37,6 +37,7 @@ DAC_TAS5825M = "tas5825m"
 
 tas58xx_ns = cg.esphome_ns.namespace("tas58xx")
 TAS58xx = tas58xx_ns.class_("TAS58xx", AudioDac, cg.PollingComponent, i2c.I2CDevice)
+RawBiquad = tas58xx_ns.struct("RawBiquad")
 
 DacMode = tas58xx_ns.enum("DacMode")
 DAC_MODES = DacMode.options("btl", "pbtl", prefix="DAC_MODE_")
@@ -66,8 +67,6 @@ WORD_MAX = 0xFFFFFFFF
 DESIGN_SAMPLE_RATE = 96000.0
 BOOST_LIMIT_DB = 0.1
 BOOST_CHECK_MIN_HZ = 5.0  # the boost check covers 5 Hz to Nyquist
-
-_request_raw_biquad_slot = cg.slot_counter("TAS58XX_RAW_BIQUAD_COUNT")
 
 
 @dataclass(frozen=True)
@@ -304,7 +303,9 @@ def _model_schema(model: Model) -> cv.Schema:
                 cv.Optional(
                     CONF_VOLUME_MAX_DB, default=model.volume_max_db
                 ): volume_validator,
-                cv.Optional(CONF_RAW_BIQUADS): cv.ensure_list(RAW_BIQUAD_SCHEMA),
+                cv.Optional(CONF_RAW_BIQUADS): cv.All(
+                    cv.only_on_esp32, cv.ensure_list(RAW_BIQUAD_SCHEMA)
+                ),
             }
         )
         .extend(cv.polling_component_schema("1s"))
@@ -377,14 +378,16 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_volume_max_db(config[CONF_VOLUME_MAX_DB]))
     await cg.add_pin(var.set_enable_pin, config.get(CONF_ENABLE_PIN))
 
-    biquads = config.get(CONF_RAW_BIQUADS, [])
+    if not (biquads := config.get(CONF_RAW_BIQUADS)):
+        return
+    cg.add_define("USE_TAS58XX_RAW_BIQUADS")
+    storage = cg.static_storage(config[CONF_ID], RawBiquad, len(biquads))
+    cg.add(var.set_raw_biquad_storage(storage))
     bqs = raw_biquad_bqs(biquads, config[CONF_DAC_MODE] == "pbtl")
     for entry, (left_bq, right_bq) in zip(biquads, bqs, strict=True):
-        _request_raw_biquad_slot(str(var))
         words = cg.ArrayInitializer(
             *(cg.RawExpression(f"0x{word:08X}") for word in raw_biquad_words(entry))
         )
         cg.add(var.add_raw_biquad(left_bq, right_bq, words))
-    if biquads:
-        # DSP biquads used per channel, for the logs
-        cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs)))
+    # DSP biquads used per channel, for the logs
+    cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs)))

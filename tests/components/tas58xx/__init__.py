@@ -10,6 +10,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_TAS58XX_TAS5805M")
         cg.add_define("USE_TAS58XX_TAS5825M")
-        cg.add_define("TAS58XX_RAW_BIQUAD_COUNT", 8)
+        cg.add_define("USE_TAS58XX_RAW_BIQUADS")
 
     manifest.to_code = to_code

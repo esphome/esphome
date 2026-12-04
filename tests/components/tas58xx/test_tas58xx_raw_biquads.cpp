@@ -395,8 +395,73 @@ TEST(TAS58xxRawBiquads, DeactivateAndActivateBetweenCallsGoToTheControlBook) {
 
   amp.bus.writes.clear();
   amp.loop_until_idle();
-  EXPECT_EQ(amp.bus.eq_writes(), 2u);  // the biquads still to write
+  EXPECT_EQ(amp.bus.eq_writes(), 3u);  // the DSP may have slept: every biquad again
   EXPECT_FALSE(amp.amp.eq_force_mute());
+}
+
+TEST(TAS58xxRawBiquads, AudioRestartDuringTheRunWritesEverythingAgain) {
+  Amp amp(&TAS5805M_MODEL);
+  for (uint8_t bq = 0; bq < 3; bq++)
+    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.loop();  // the EQ control
+  amp.loop();
+  amp.loop();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
+
+  start_audio(amp);  // clocks stopped and started again: the DSP may have lost the writes
+  amp.bus.writes.clear();
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 3u);
+  bool eq_control_written = false;
+  for (const auto &write : amp.bus.writes)
+    eq_control_written |= write.book == 0 && write.page == 0 && write.reg == 0x66;
+  EXPECT_TRUE(eq_control_written);
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+TEST(TAS58xxRawBiquads, AudioStartAfterTheEqIsWrittenWritesNothingAgain) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.loop_until_idle();
+  amp.bus.writes.clear();
+  start_audio(amp);
+  amp.loop_until_idle();
+  EXPECT_TRUE(amp.bus.writes.empty());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+TEST(TAS58xxRawBiquads, MixerFailureWarnsUntilTheEqIsWritten) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  amp.bus.fail_mixer = true;
+  start_audio(amp);
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.amp.is_idle());
+  EXPECT_EQ(amp.bus.eq_writes(), 0u);
+  EXPECT_TRUE(amp.bus.chip_muted());
+
+  amp.bus.fail_mixer = false;
+  amp.amp.update();  // the status read works and the mixer is written; the EQ is still to write
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  amp.loop_until_idle();
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+TEST(TAS58xxRawBiquads, MixerFailureWithoutRawBiquadsOnlyLogs) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.setup();
+  amp.bus.fail_mixer = true;
+  start_audio(amp);
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.amp.is_idle());
 }
 
 TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
@@ -472,11 +537,15 @@ TEST(TAS58xxRawBiquads, PowerStateReadFailureWritesNothing) {
   EXPECT_EQ(amp.bus.eq_writes(), 0u);
   EXPECT_TRUE(amp.amp.eq_pending());
   EXPECT_TRUE(amp.amp.is_idle());
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.bus.chip_muted());
 
   amp.bus.fail_reads = false;
   amp.amp.update();
+  EXPECT_TRUE(amp.amp.status_has_warning());  // kept until the EQ is written
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.amp.status_has_warning());
 }
 
 TEST(TAS58xxRawBiquads, FailedBookSelectStopsAndReturnsToControlPort) {

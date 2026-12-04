@@ -120,7 +120,7 @@ const ModelInfo TAS5825M_MODEL = {
         },
     .fault_output_pins = 3,  // GPIO0, GPIO1, GPIO2 (ADR is an analog input only on TAS5825M)
     .fault_output_name = fault_output_name,
-#ifdef TAS58XX_RAW_BIQUAD_COUNT
+#ifdef USE_TAS58XX_RAW_BIQUADS
     .biquad_page = 0x01,
     .biquad_register = 0x30,
     .eq_control_book = 0x8C,

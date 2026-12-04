@@ -11,7 +11,9 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components.tas58xx import audio_dac
+from esphome.const import PlatformFramework
 from esphome.core import CORE
+from tests.component_tests.types import SetCoreConfigCallable
 
 FLAT = [1.0, 0.0, 0.0, 0.0, 0.0]
 CUT = [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]  # 63 Hz -4 dB Q 5
@@ -96,7 +98,10 @@ def test_placement_and_generated_calls(
     assert "amp_btl->set_raw_biquad_counts(3, 3);" in main_cpp
     assert "amp_pbtl->set_raw_biquad_counts(1, 0);" in main_cpp
     assert "amp_none->set_raw_biquad_counts(" not in main_cpp
-    assert "TAS58XX_RAW_BIQUAD_COUNT" in {define.name for define in CORE.defines}
+    assert "USE_TAS58XX_RAW_BIQUADS" in {define.name for define in CORE.defines}
+    # Static storage sized to the entries; none without entries
+    assert "amp_btl->set_raw_biquad_storage(" in main_cpp
+    assert "amp_none->set_raw_biquad_storage(" not in main_cpp
 
 
 def test_no_raw_biquad_code_without_entries(
@@ -108,7 +113,8 @@ def test_no_raw_biquad_code_without_entries(
     )
     assert "set_raw_biquad_counts" not in main_cpp
     assert "add_raw_biquad" not in main_cpp
-    assert "TAS58XX_RAW_BIQUAD_COUNT" not in {define.name for define in CORE.defines}
+    assert "set_raw_biquad_storage" not in main_cpp
+    assert "USE_TAS58XX_RAW_BIQUADS" not in {define.name for define in CORE.defines}
 
 
 def test_cut_without_channel_is_both() -> None:
@@ -242,3 +248,17 @@ def test_fifteen_per_channel() -> None:
         _error(_config(*[{"coefficients": FLAT, "channel": "left"}] * 16))
         == "left channel has 16 raw biquads; the maximum is 15"
     )
+
+
+@pytest.mark.parametrize(
+    "platform", [PlatformFramework.ESP8266_ARDUINO, PlatformFramework.RP2040_ARDUINO]
+)
+def test_raw_biquads_rejected_without_esp32(
+    set_core_config: SetCoreConfigCallable, platform: PlatformFramework
+) -> None:
+    """raw_biquads is ESP32 only."""
+    set_core_config(platform)
+    with pytest.raises(cv.Invalid, match="only available on"):
+        audio_dac.CONFIG_SCHEMA(
+            {"model": "tas5805m", "raw_biquads": [{"coefficients": CUT}]}
+        )

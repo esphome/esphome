@@ -94,6 +94,7 @@ class DspBus final : public i2c::I2CBus {
   int eq_writes_left{-1};  // Data writes in the EQ book that succeed before the rest fail; -1 for all
   bool fail_eq_control{false};
   bool fail_device_ctrl_2{false};
+  bool fail_mixer{false};
   uint8_t fail_eq_page_select{0};   // Page in the EQ book whose next select fails once; 0 for none
   bool fail_eq_book_select{false};  // The next select of the EQ book fails once
   bool fail_control_select{false};  // The next select of the control book fails once
@@ -113,7 +114,8 @@ class DspBus final : public i2c::I2CBus {
     const bool control = (this->book == 0 && this->page == 0 && reg == 0x66) ||
                          (this->book == 0x8C && this->page == 0x0B && reg == 0x28);
     const bool ctrl_2 = this->book == 0 && this->page == 0 && reg == DEVICE_CTRL_2;
-    return (control && this->fail_eq_control) || (ctrl_2 && this->fail_device_ctrl_2);
+    const bool mixer = this->book == 0x8C && this->page == 0x29 && reg == 0x18;
+    return (control && this->fail_eq_control) || (ctrl_2 && this->fail_device_ctrl_2) || (mixer && this->fail_mixer);
   }
 };
 
@@ -132,6 +134,7 @@ struct Amp {
   explicit Amp(const ModelInfo *model) : amp(model) {
     this->amp.set_i2c_bus(&this->bus);
     this->amp.set_i2c_address(0x2D);
+    this->amp.set_raw_biquad_storage(this->biquad_storage);
   }
   // setup() as the application runs it
   void setup() {
@@ -155,6 +158,7 @@ struct Amp {
   }
 
   DspBus bus;
+  std::array<RawBiquad, 2 * TAS58XX_BIQUADS_PER_CHANNEL> biquad_storage{};
   TestTAS58xx amp;
 };
 

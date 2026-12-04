@@ -89,7 +89,7 @@ const ModelInfo TAS5805M_MODEL = {
         },
     .fault_output_pins = 1,  // ADR
     .fault_output_name = fault_output_name,
-#ifdef TAS58XX_RAW_BIQUAD_COUNT
+#ifdef USE_TAS58XX_RAW_BIQUADS
     .biquad_page = 0x24,
     .biquad_register = 0x18,
     .eq_control_book = 0x00,

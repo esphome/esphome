@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <span>
 
 #include "esphome/components/audio_dac/audio_dac.h"
 #include "esphome/components/i2c/i2c.h"
@@ -107,7 +108,7 @@ struct ModelInfo {
   uint8_t fault_output_pins;
   /// Name of FAULTZ pin n, for dump_config
   const LogString *(*fault_output_name)(uint8_t pin);
-#ifdef TAS58XX_RAW_BIQUAD_COUNT
+#ifdef USE_TAS58XX_RAW_BIQUADS
   /// First EQ biquad (BQ1 left) in book 0xAA; 15 left then 15 right follow, 20 bytes each
   uint8_t biquad_page;
   uint8_t biquad_register;
@@ -121,7 +122,7 @@ struct ModelInfo {
 #endif
 };
 
-#ifdef TAS58XX_RAW_BIQUAD_COUNT
+#ifdef USE_TAS58XX_RAW_BIQUADS
 /// Biquads per channel in the EQ; same as BIQUADS_PER_CHANNEL in audio_dac.py
 static constexpr uint8_t TAS58XX_BIQUADS_PER_CHANNEL = 15;
 /// Raw biquad BQ number for a channel the biquad does not apply to; same as NO_BQ in audio_dac.py
@@ -129,6 +130,12 @@ static constexpr uint8_t NO_BQ = 0xFF;
 /// EQ channels: left biquads come first in DSP memory, then right
 static constexpr uint8_t TAS58XX_CHANNEL_LEFT = 0;
 static constexpr uint8_t TAS58XX_CHANNEL_RIGHT = 1;
+
+struct RawBiquad {
+  std::array<uint32_t, 5> words;
+  std::array<uint8_t, 2> bq;  // BQ number per channel, NO_BQ where it does not apply
+  uint8_t channels_to_write;  // Bit per channel: 1 << TAS58XX_CHANNEL_LEFT or _RIGHT
+};
 #endif
 
 #ifdef USE_TAS58XX_TAS5805M
@@ -146,9 +153,11 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::IO; }
   void update() override;
-#ifdef TAS58XX_RAW_BIQUAD_COUNT
+#ifdef USE_TAS58XX_RAW_BIQUADS
   /// Writes pending EQ items in Play, one per call; disabled while nothing is pending
   void loop() override;
+  /// Codegen only: storage for every raw biquad, before add_raw_biquad
+  void set_raw_biquad_storage(std::span<RawBiquad> storage) { this->raw_biquads_.init(storage); }
   /// Codegen only: add a raw biquad; left_bq / right_bq 0-14 (BQ1-BQ15), or NO_BQ for a channel it does not apply to
   void add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words);
   /// Codegen only: DSP biquads used on each channel, for the logs
@@ -231,12 +240,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   /// Show current mixer mode on mixer mode select
   void publish_mixer_mode_();
 #endif
-#ifdef TAS58XX_RAW_BIQUAD_COUNT
-  struct RawBiquad {
-    std::array<uint32_t, 5> words;
-    std::array<uint8_t, 2> bq;  // BQ number per channel, NO_BQ where it does not apply
-    uint8_t channels_to_write;  // Bit per channel: 1 << TAS58XX_CHANNEL_LEFT or _RIGHT
-  };
+#ifdef USE_TAS58XX_RAW_BIQUADS
   /// Mark EQ control and every raw biquad pending, after a reset
   void mark_eq_pending_();
   bool eq_pending_() const;
@@ -251,7 +255,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void eq_write_failed_(const LogString *message = nullptr);
   void stop_eq_loop_();
 
-  StaticVector<RawBiquad, TAS58XX_RAW_BIQUAD_COUNT> raw_biquads_;
+  StaticFixedVector<RawBiquad> raw_biquads_;
 #endif
 
   const ModelInfo *model_;
@@ -273,7 +277,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   uint8_t selected_book_{0};   // Book and page last selected; 0xFF when unknown after a failed write
   uint8_t selected_page_{0};
   bool mixer_written_{false};  // False while mixer write is pending
-#ifdef TAS58XX_RAW_BIQUAD_COUNT
+#ifdef USE_TAS58XX_RAW_BIQUADS
   HighFrequencyLoopRequester high_freq_;  // Fast loop while EQ items are pending
   uint8_t raw_biquads_left_{0};           // DSP biquads used per channel, from codegen
   uint8_t raw_biquads_right_{0};
