@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "esphome/components/button/button.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::button::testing {
 
@@ -28,6 +29,11 @@ TEST(ButtonPress, PressRunsTheActionAndEveryListener) {
       nullptr, {CallbackBlockHeader::FLASH | 1u}, {{&callback_function_thunk<>, reinterpret_cast<void *>(&on_press)}}};
   TestButton button;
   button.install_listeners(block);
+  events.clear();
+  button.press();
+  std::sort(events.begin(), events.end());
+  EXPECT_EQ(events, (std::vector<int>{0, 1}));
+
   button.add_on_press_callback([]() { events.push_back(2); });
   button.add_on_press_callback([]() { events.push_back(3); });
 

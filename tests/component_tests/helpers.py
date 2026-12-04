@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 
+from esphome import codegen as cg
 from esphome.config import Config
 from esphome.const import CONF_ID
 from esphome.core import ID
-from esphome.types import ConfigType
+from esphome.types import ConfigType, TemplateArgsType
 from tests.testing_helpers import get_define_value  # noqa: F401  # re-exported for the component tests
 
 INTERNAL_BIT = 1 << 24
@@ -145,3 +146,11 @@ def listener_record(blocks: str, entity: str, member: str) -> str:
     start = blocks.index(marker)
     # A record ends its last entry, its entry list and itself together
     return blocks[start : blocks.index("}}}", start) + 3]
+
+
+KEY_ENTITY = cg.esphome_ns.namespace("keys").class_("Key")
+
+
+def key_listeners(params: TemplateArgsType | None = None) -> cg.EntityListeners:
+    """Listeners on the ``press_callback_`` of a test entity type."""
+    return cg.EntityListeners(KEY_ENTITY, "press_callback_", params or [])
