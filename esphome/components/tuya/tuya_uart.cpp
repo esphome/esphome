@@ -291,6 +291,9 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
       // an answered query ends a row of unanswered ones
       if (this->command_queue_.front().cmd == TuyaCommandType::DATAPOINT_QUERY) {
         this->datapoint_query_misses_ = 0;
+        // a reply without the datapoint of the dropped write: its entities go back to the last value from the MCU
+        if (this->queried_datapoint_pending_ && !report_has_datapoint(buffer, len, this->queried_datapoint_id_))
+          this->defer([this, id = this->queried_datapoint_id_]() { this->republish_datapoint_(id); });
         this->queried_datapoint_pending_ = false;
       }
       this->command_queue_.erase(command_queue_.begin());

@@ -486,6 +486,24 @@ TEST_F(TuyaWatchdogTest, UnansweredFollowUpQueryRepublishesTheLastReport) {
   EXPECT_EQ(published, std::vector<bool>{false});
 }
 
+// A query answered by a report without the datapoint of the dropped write restores that datapoint too
+TEST_F(TuyaWatchdogTest, FollowUpQueryAnsweredWithoutTheDatapointRepublishesTheLastReport) {
+  this->initialized_();
+  this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
+  std::vector<bool> published;
+  this->sut_.register_listener(1, [&published](const TuyaDatapoint &dp) { published.push_back(dp.value_bool); });
+  published.clear();
+
+  this->write_bool_(1, true);
+  this->expire_reply_();
+  this->allow_send_();
+  this->loop_();
+  this->mcu_(DATAPOINT_REPORT, {0x02, 0x01, 0x00, 0x01, 0x01});
+  App.scheduler.call(millis());
+
+  EXPECT_EQ(published, std::vector<bool>{false});
+}
+
 // After three misses a write without a report is followed by one query in 10 min
 TEST_F(TuyaWatchdogTest, FollowUpQueryIsTriedAgainTenMinutesAfterThreeMisses) {
   this->initialized_();
