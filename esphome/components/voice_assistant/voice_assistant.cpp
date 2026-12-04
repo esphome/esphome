@@ -915,6 +915,12 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
 void VoiceAssistant::request_stop() {
   switch (this->state_) {
     case State::STREAMING_MICROPHONE:
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+      // Until Home Assistant accepts the wake word there is no command to answer
+      if (this->cancel_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID)) {
+        break;
+      }
+#endif
       if (!this->signal_audio_end_()) {
         break;
       }
