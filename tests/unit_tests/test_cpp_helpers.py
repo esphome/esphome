@@ -871,9 +871,9 @@ def test_entity_listeners_one_flash_block_per_entity() -> None:
     ch.CORE.config = {}
     key_a, key_b = _static_key("key_a"), _static_key("key_b")
     listeners = _key_listeners()
-    listeners._add_callback(key_a, cg.RawExpression("on_a"))
-    listeners._add_callback(key_b, cg.RawExpression("on_b"))
-    listeners._add_callback(key_a, cg.RawExpression("on_a2"))
+    listeners.add_callback(key_a, cg.RawExpression("on_a"))
+    listeners.add_callback(key_b, cg.RawExpression("on_b"))
+    listeners.add_callback(key_a, cg.RawExpression("on_a2"))
     ch.CORE.flush_tasks()
     text = _blocks()
     assert "ESPHOME_FLASH_CONSTINIT static const struct {" in text
@@ -887,22 +887,37 @@ def test_entity_listeners_one_flash_block_per_entity() -> None:
     )
 
 
-def test_entity_listeners_order_by_stage_then_added() -> None:
-    """Automations run first, then main-time listeners, then setup-time ones, as they registered on dev."""
+_OBSERVER = cg.esphome_ns.class_("Observer")
+
+
+def _observers(*names: str) -> list[cg.MockObj]:
+    return [
+        cg.new_Pvariable(ID(name, is_declaration=True, type=_OBSERVER))
+        for name in names
+    ]
+
+
+def _positions(text: str, *names: str) -> list[int]:
+    return [text.index(f"__{name}__pstorage") for name in names]
+
+
+def test_entity_listeners_main_in_order_added_then_setup() -> None:
+    """Main-time listeners, automations included, run in the order added; setup-time ones after them."""
+    ch.CORE.config = {}
     entity = cg.MockObj("key_a", "->")
+    setup_1, main_1, main_2 = _observers("setup_1", "main_1", "main_2")
     listeners = _key_listeners()
-    listeners._add_callback(entity, cg.RawExpression("setup_1"), stage=listeners.SETUP)
-    listeners._add_callback(entity, cg.RawExpression("main_1"))
-    listeners._add_callback(
-        entity, cg.RawExpression("auto_1"), stage=listeners.AUTOMATION
-    )
-    listeners._add_callback(entity, cg.RawExpression("main_2"))
+    listeners.add_method(entity, setup_1, _OBSERVER, "on", stage=listeners.SETUP)
+    listeners.add_method(entity, main_1, _OBSERVER, "on")
+    listeners.add_callback(entity, cg.RawExpression("automation"))
+    listeners.add_method(entity, main_2, _OBSERVER, "on")
     ch.CORE.flush_tasks()
     text = _blocks()
-    order = [
-        text.index(f"&{name})") for name in ("auto_1", "main_1", "main_2", "setup_1")
-    ]
-    assert order == sorted(order)
+    assert _positions(text, "main_1")[0] < text.index("&automation)")
+    assert text.index("&automation)") < _positions(text, "main_2")[0]
+    assert _positions(text, "main_2", "setup_1") == sorted(
+        _positions(text, "main_2", "setup_1")
+    )
     # Not in static storage: a plain static const, still one install call
     assert "static const struct {" in text
     assert (
@@ -935,8 +950,8 @@ def test_entity_listeners_alias_shares_the_entity_block() -> None:
     key = _static_key("key_a")
     alias = cg.Pvariable(ID("key_alias", is_declaration=True, type=_KEY), key)
     listeners = _key_listeners()
-    listeners._add_callback(key, cg.RawExpression("on_a"))
-    listeners._add_callback(alias, cg.RawExpression("on_b"))
+    listeners.add_callback(key, cg.RawExpression("on_a"))
+    listeners.add_callback(alias, cg.RawExpression("on_b"))
     ch.CORE.flush_tasks()
     assert "esphome::ConstantCallbackBlock<void(), 2> r0;" in _blocks()
     assert (
@@ -949,9 +964,9 @@ def test_entity_listeners_member_without_define() -> None:
     listeners = ch.EntityListeners(
         _KEY, "raw_callback_", [], member_without=("USE_KEY_RAW", "callback_")
     )
-    listeners._add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
+    listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
-    assert "(key_a)->callback_)" in _blocks()
+    assert "(::key_a)->callback_)" in _blocks()
 
 
 def test_entity_listeners_without_entries_emit_nothing() -> None:
@@ -963,37 +978,66 @@ def test_entity_listeners_without_entries_emit_nothing() -> None:
 def test_entity_listeners_add_after_emit_raises() -> None:
     listeners = _key_listeners()
     key = cg.MockObj("key_a", "->")
-    listeners._add_callback(key, cg.RawExpression("on_a"))
+    listeners.add_callback(key, cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
     with pytest.raises(ValueError, match="after the blocks were emitted"):
-        listeners._add_callback(key, cg.RawExpression("on_a"))
+        listeners.add_callback(key, cg.RawExpression("on_a"))
 
 
 def test_entity_listeners_emit_again_in_the_next_run() -> None:
     """A module-level instance starts empty in every run."""
     listeners = _key_listeners()
-    listeners._add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
+    listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
     ch.CORE.reset()
-    listeners._add_callback(cg.MockObj("key_b", "->"), cg.RawExpression("on_b"))
+    listeners.add_callback(cg.MockObj("key_b", "->"), cg.RawExpression("on_b"))
     ch.CORE.flush_tasks()
     assert "key_b" in _blocks()
     assert "key_a" not in _blocks()
 
 
-def test_entity_listeners_setup_stage_by_falling_priority() -> None:
-    """Setup-time listeners run in the order their setup() calls did: higher setup priority first."""
+def test_entity_listeners_setup_stage_in_setup_order() -> None:
+    """Setup-time listeners run as their setup() calls did: by falling priority, the YAML override
+    included, then in component registration order."""
+    ch.CORE.config = {}
     entity = cg.MockObj("key_a", "->")
-    listeners = _key_listeners()
-    listeners._add_callback(
-        entity, cg.RawExpression("late"), stage=listeners.SETUP, setup_priority=100.0
+    late, data_b, data_a, overridden = _observers(
+        "late", "data_b", "data_a", "overridden"
     )
-    listeners._add_callback(entity, cg.RawExpression("data_1"), stage=listeners.SETUP)
-    listeners._add_callback(entity, cg.RawExpression("data_2"), stage=listeners.SETUP)
+    registered = ch._get_registered_components()
+    for name in ("data_a", "data_b", "late", "overridden"):
+        registered.order[name] = len(registered.order)
+    registered.priorities["overridden"] = 50.0
+    listeners = _key_listeners()
+    listeners.add_method(
+        entity, late, _OBSERVER, "on", stage=listeners.SETUP, setup_priority=100.0
+    )
+    for obj in (overridden, data_b, data_a):
+        listeners.add_method(entity, obj, _OBSERVER, "on", stage=listeners.SETUP)
     ch.CORE.flush_tasks()
-    text = _blocks()
-    order = [text.index(f"&{name})") for name in ("data_1", "data_2", "late")]
+    order = _positions(_blocks(), "data_a", "data_b", "late", "overridden")
     assert order == sorted(order)
+
+
+def test_entity_listeners_method_converts_to_the_declaring_class() -> None:
+    """The object is converted to the method's class before its type is erased, so a base that is not
+    the first one gets its own address."""
+    ch.CORE.config = {}
+    key = _static_key("key_a")
+    (obs,) = _observers("obs")
+    base = cg.esphome_ns.class_("Base")
+    _key_listeners().add_method(key, obs, base, "on")
+    ch.CORE.flush_tasks()
+    assert "static_cast<Base *>(reinterpret_cast<Observer *>(" in _blocks()
+
+
+def test_entity_listeners_runtime_entity_is_qualified() -> None:
+    """An entity outside static storage is named with ::, so a record name cannot hide it."""
+    _key_listeners().add_callback(
+        cg.MockObj("esphome__listener_blocks_rt", "->"), cg.RawExpression("on_a")
+    )
+    ch.CORE.flush_tasks()
+    assert "static_cast<keys::Key *>(::esphome__listener_blocks_rt)" in _blocks()
 
 
 def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function() -> (
