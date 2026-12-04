@@ -34,3 +34,8 @@ switch:
     name: Plain
     optimistic: true
     mqtt_id: sw_plain_mqtt
+  - platform: template
+    id: sw_internal
+    name: Internal
+    optimistic: true
+    internal: true

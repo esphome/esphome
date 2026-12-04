@@ -565,19 +565,26 @@ def _entity_topic(
     return f"{default_topic}/{suffix}" if default_topic else None
 
 
+def never_publishes(config: ConfigType) -> bool:
+    """Whether the entity's MQTT component is internal whatever the topic prefix."""
+    if CONF_STATE_TOPIC in config:
+        return config[CONF_STATE_TOPIC] == ""
+    if CONF_COMMAND_TOPIC in config:
+        return config[CONF_COMMAND_TOPIC] == ""
+    return config.get(CONF_INTERNAL, False)
+
+
 def _entity_subscriptions(
     config: ConfigType, topic_prefix: str, mac_suffix: bool, devices: dict[str, str]
 ) -> Iterator[tuple[tuple[str, ...], ...]]:
     """Yield the subscriptions an entity's MQTT component always makes, as known topics."""
     component_type, subscriptions = _COMMAND_TOPICS[str(config[CONF_MQTT_ID].type)]
     # Mirrors MQTTComponent::compute_is_internal_(): internal components never subscribe
-    if CONF_STATE_TOPIC in config:
-        internal = config[CONF_STATE_TOPIC] == ""
-    elif CONF_COMMAND_TOPIC in config:
-        internal = config[CONF_COMMAND_TOPIC] == ""
-    else:
-        internal = not topic_prefix or config.get(CONF_INTERNAL, False)
-    if internal:
+    if never_publishes(config) or (
+        not topic_prefix
+        and CONF_STATE_TOPIC not in config
+        and CONF_COMMAND_TOPIC not in config
+    ):
         return
     default_topic = ""
     if topic_prefix:

@@ -294,7 +294,10 @@ async def setup_switch_core_(var, config):
     if (
         mqtt_ := await entity_helpers.setup_entity_integrations(var, config)
     ) is not None:
-        register_state_listener(var, parent_ref(mqtt_).on_switch_state())
+        from esphome.components import mqtt
+
+        if not mqtt.never_publishes(config):
+            register_state_listener(var, parent_ref(mqtt_).on_switch_state())
 
     setup_device_class(config)
 

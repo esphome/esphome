@@ -20,6 +20,9 @@ def test_state_listeners_are_dispatch_blocks(
         in text
     )
     assert extract_packed_value(main_cpp, "sw_a") & DISPATCH_BIT
+    # An internal switch's MQTT companion never sends, so it gets no block
+    assert "if (esphome__entity == ::sw_internal)" not in text
+    assert not extract_packed_value(main_cpp, "sw_internal") & DISPATCH_BIT
     # sw_a's block: its MQTT companion, the copy and its automations
     block = text[text.index("if (esphome__entity == ::sw_a) {") :]
     block = block[: block.index("return;")]
