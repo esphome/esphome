@@ -10,10 +10,11 @@ ESPHOME_LOG_TAG(TAG, "humidifier");
 
 static void log_rejected(const char *kind, const HumidifierCommand &command) {
   float target = command.target_humidity.value_or(std::numeric_limits<float>::quiet_NaN());
+  const char *on = command.on.has_value() ? (*command.on ? "on" : "off") : "none";
   if (command.mode.has_value()) {
-    ESP_LOGW(TAG, "Rejected %s: target=%.1f%% mode=%u", kind, target, static_cast<unsigned>(*command.mode));
+    ESP_LOGW(TAG, "Rejected %s: on=%s target=%.1f%% mode=%u", kind, on, target, static_cast<unsigned>(*command.mode));
   } else {
-    ESP_LOGW(TAG, "Rejected %s: target=%.1f%% mode=none", kind, target);
+    ESP_LOGW(TAG, "Rejected %s: on=%s target=%.1f%% mode=none", kind, on, target);
   }
 }
 
@@ -40,8 +41,33 @@ bool Humidifier::apply(const HumidifierCommand &command) {
 }
 
 bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
-  if (!this->model_.apply(state)) {
-    log_rejected("confirmed state", state);
+  bool applied = false;
+
+  if (state.on) {
+    HumidifierCommand on_command;
+    on_command.on = state.on;
+    applied = this->model_.apply(on_command);
+  }
+  if (state.target_humidity) {
+    HumidifierCommand target_command;
+    target_command.target_humidity = state.target_humidity;
+    if (this->model_.apply(target_command)) {
+      applied = true;
+    } else {
+      log_rejected("confirmed target humidity", state);
+    }
+  }
+  if (state.mode) {
+    HumidifierCommand mode_command;
+    mode_command.mode = state.mode;
+    if (this->model_.apply(mode_command)) {
+      applied = true;
+    } else {
+      log_rejected("confirmed mode", state);
+    }
+  }
+
+  if (!applied) {
     return false;
   }
   // Only a confirmed on/off value makes the power state known; humidity-only updates must not

@@ -1,3 +1,5 @@
+#include <cmath>
+
 #include <gtest/gtest.h>
 
 #include "esphome/components/humidifier/humidifier.h"
@@ -68,6 +70,41 @@ TEST(HumidifierWrapper, ConfirmedStatePublishesAndMarksPowerKnown) {
   EXPECT_TRUE(humidifier.is_on());
   EXPECT_TRUE(humidifier.has_state());
   EXPECT_EQ(updates, 1);
+}
+
+TEST(HumidifierWrapper, PartialConfirmedStateKeepsValidFields) {
+  TestHumidifier humidifier;
+  static const char *const MODES[] = {"Silent"};
+  humidifier.set_modes(MODES);
+  humidifier.set_humidity_range(0, 100, 5);
+  int updates = 0;
+  humidifier.add_on_state_callback([&]() { updates++; });
+
+  HumidifierCommand state;
+  state.on = true;
+  state.target_humidity = 33;  // Invalid on a 5% grid, but the on/off and mode are valid.
+  state.mode = 0;
+
+  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
+  EXPECT_TRUE(humidifier.is_on());
+  EXPECT_TRUE(humidifier.has_state());
+  EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
+  EXPECT_STREQ(humidifier.mode(), "Silent");
+  EXPECT_EQ(updates, 1);
+}
+
+TEST(HumidifierWrapper, InvalidOnlyConfirmedStateDoesNotPublish) {
+  TestHumidifier humidifier;
+  humidifier.set_humidity_range(0, 100, 5);
+  int updates = 0;
+  humidifier.add_on_state_callback([&]() { updates++; });
+
+  HumidifierCommand state;
+  state.target_humidity = 33;
+
+  EXPECT_FALSE(humidifier.publish_confirmed_state(state));
+  EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
+  EXPECT_EQ(updates, 0);
 }
 
 TEST(HumidifierWrapper, HumidityOnlyUpdateDoesNotMakePowerKnown) {
