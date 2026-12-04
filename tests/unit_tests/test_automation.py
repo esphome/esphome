@@ -4135,3 +4135,37 @@ async def test_callback_automation_dispatch_rejects_custom_forwarder() -> None:
 def test_callback_automation_needs_one_target(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="give one of callback_method and dispatch"):
         CallbackAutomation("on_press", **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("callback_method", "dispatch"),
+    [(None, None), ("add_on_press_callback", _dispatch())],
+)
+async def test_build_callback_automation_needs_one_target(
+    callback_method: str | None, dispatch: cg.EntityDispatch | None
+) -> None:
+    with pytest.raises(ValueError, match="give one of callback_method and dispatch"):
+        await build_callback_automation(
+            CALLBACK_PARENT, callback_method, [], {}, dispatch=dispatch
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("args", "dispatch_params"),
+    [([], [(cg.bool_, "state")]), ([(cg.float_, "x")], [(cg.bool_, "state")])],
+    ids=["arity", "type"],
+)
+async def test_callback_automation_dispatch_rejects_other_parameters(
+    args: TemplateArgsType, dispatch_params: TemplateArgsType
+) -> None:
+    """A callback whose parameters differ from the dispatch's fails in codegen, not in the C++ compile."""
+    with pytest.raises(ValueError, match="the callback takes"):
+        await build_callback_automation(
+            CALLBACK_PARENT,
+            None,
+            args,
+            _automation_conf(),
+            dispatch=_dispatch(dispatch_params),
+        )

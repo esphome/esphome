@@ -1,3 +1,4 @@
+from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Awaitable, Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -350,7 +351,7 @@ def _arg(name: str) -> str:
     return f"esphome__arg_{name}"
 
 
-class _GroupedCalls:
+class _GroupedCalls(ABC):
     """Calls collected per group in ``to_code`` and emitted as generated code once all ran."""
 
     def __init__(
@@ -380,6 +381,11 @@ class _GroupedCalls:
         return MockObj(arg)
 
     @property
+    def parameters(self) -> TemplateArgsType:
+        """Every parameter in order as ``(type, name)``."""
+        return self._parameters
+
+    @property
     def args(self) -> list[MockObj]:
         """Every parameter in order, to pass on to a callback."""
         return [MockObj(arg) for _, arg in self._parameters]
@@ -400,10 +406,11 @@ class _GroupedCalls:
         # Keyed by the instance, which lives for the process; CORE.data clears between runs
         return _grouped_calls_data().states.setdefault(self, _GroupedCallsState())
 
+    @abstractmethod
     def _emit(
         self, groups: Iterable[tuple[MockObj, list[Expression | Statement]]]
     ) -> None:
-        raise NotImplementedError
+        """Add the generated code for ``groups``."""
 
 
 class HubFunction(_GroupedCalls):
