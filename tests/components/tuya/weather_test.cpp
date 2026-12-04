@@ -174,11 +174,9 @@ class TuyaWeatherTest : public ::testing::Test {
   }
 
   // Runs the component for a time on the real clock
-  void pump_(int ms) {
-    for (int i = 0; i < ms; i++) {
+  void pump_(uint32_t ms) {
+    for (const uint32_t start = millis(); millis() - start < ms; delay(1))
       this->loop_();
-      delay(1);
-    }
   }
 
   // One tick of the retry timer
@@ -201,6 +199,7 @@ class TuyaWeatherTest : public ::testing::Test {
   bool update_empty_() const { return this->sut_.weather_update_empty_; }
   uint8_t unrequested_() const { return this->sut_.weather_unrequested_; }
   bool empty_warned_() const { return this->sut_.weather_empty_warned_; }
+  uint32_t tx_end_() const { return this->sut_.weather_tx_end_; }
 
   // The frame that waits for its ack gets none and is dropped
   void lose_frame_() {
@@ -299,6 +298,31 @@ TEST_F(TuyaWeatherTest, TooLongStringInARequestIsReported) {
   EXPECT_EQ(this->request_(), 0x00);
   EXPECT_FALSE(long_sent);
   EXPECT_TRUE(short_sent);
+}
+
+// A value too long is not kept: the value given after it for its key is sent
+TEST_F(TuyaWeatherTest, ValueAfterATooLongOneOfItsKeyIsSent) {
+  this->sut_.add_on_weather_request_callback([this](const std::vector<std::string> &) {
+    EXPECT_FALSE(this->sut_.send_weather({string_value("w.conditionNum", std::string(100, 'a'))}));
+    EXPECT_TRUE(this->sut_.send_weather({string_value("w.conditionNum", "120")}));
+  });
+  EXPECT_EQ(this->request_(), 0x00);
+  Bytes expected{0x01};
+  put_entry(expected, "w.conditionNum", 0x01, {'1', '2', '0'});
+  EXPECT_EQ(this->weather_frame_(), expected);
+}
+
+// A key the MCU did not ask for is skipped before its value is looked at
+TEST_F(TuyaWeatherTest, TooLongValueOfAKeyNotAskedForIsNotReported) {
+  bool sent = false;
+  this->sut_.add_on_weather_request_callback([&](const std::vector<std::string> &) {
+    sent = this->sut_.send_weather({string_value("w.tips", std::string(100, 'a')), int_value("w.temp", 21)});
+  });
+  this->enable_({"w.temp"});
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  EXPECT_EQ(this->weather_frame_(), expected);
+  EXPECT_TRUE(sent);
 }
 
 // The MCU asks for w.sunRise or for w.sunrise: the key goes out as it spelled it, a forecast day too
@@ -519,6 +543,20 @@ TEST_F(TuyaWeatherTest, ReplyWaitStartsWhenTheFrameHasLeftTheUart) {
   this->expect_nothing_sent_();
 }
 
+// The UART takes the payload after a pause: its time on the wire starts at that write, not at the header
+TEST_F(TuyaWeatherTest, PauseWhileAFrameIsWrittenMovesItsEndOnTheWire) {
+  this->uart_.set_baud_rate(9600);
+  this->uart_.room = 0;
+  this->sut_.add_on_weather_request_callback(
+      [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
+  EXPECT_EQ(this->request_(), 0x00);
+  this->pump_(150);
+  this->uart_.room = 4096;
+  const uint32_t written = millis();
+  this->loop_();
+  EXPECT_GT(static_cast<int32_t>(this->tx_end_() - written), 0);
+}
+
 // The MCU restarts while a frame is written: the frame is written to its end once and not waited for
 TEST_F(TuyaWeatherTest, FrameOnTheWireIsFinishedOnceWhenTheMcuRestarts) {
   this->uart_.room = 2;
@@ -546,6 +584,24 @@ TEST_F(TuyaWeatherTest, EnableWhileAnAnswerWaitsQueuesNoSecondAnswer) {
   EXPECT_EQ(this->sent_(WEATHER_ENABLE), (Bytes{0x01, 0x00}));
   this->expect_nothing_sent_();
   EXPECT_TRUE(this->stop_retry_());
+}
+
+// An answer that waits when the MCU sends a new key list is not the answer to a request after that list
+TEST_F(TuyaWeatherTest, AnswerOfAnEarlierKeyListDoesNotStartTheRequestLimit) {
+  this->sut_.add_on_weather_request_callback(
+      [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
+  this->enable_({"w.temp"});
+  this->sent_(WEATHER_DATA);
+  this->mcu_(WEATHER_ENABLE, {0x06, 'w', '.', 't', 'e', 'm', 'p', 0x06, 'w', '.', 'p', 'm', '2', '5'});
+  this->mcu_(EXTENDED_SERVICES, {REQUEST_WEATHER});
+  this->mcu_(WEATHER_DATA, {});
+  EXPECT_EQ(this->sent_(WEATHER_ENABLE), (Bytes{0x01, 0x00}));
+  EXPECT_EQ(this->sent_(EXTENDED_SERVICES), (Bytes{REQUEST_WEATHER, 0x00}));
+  this->advance_(PAST_DEBOUNCE_MS);
+  EXPECT_EQ(this->request_(), 0x00);
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  EXPECT_EQ(this->weather_frame_(), expected);
 }
 
 // A frame that gets no ack keeps serving the request: the ack of the frame built again starts the 20 min limit
@@ -668,11 +724,23 @@ TEST_F(TuyaWeatherTest, EnableLongerThan255BytesIsAccepted) {
 // 0x34/0x03 after a restart of the module alone: no key list, configured forecast keys make it a forecast
 TEST_F(TuyaWeatherTest, RequestWithoutEnableSendsConfiguredForecastWithDays) {
   sensor::Sensor today, tomorrow;
-  this->sut_.init_weather_sources(2, 0);
+  this->sut_.init_weather_sources(2, 0, 2);
   this->sut_.add_weather_source("w.temp", &today);
   this->sut_.add_weather_source("w.temp.1", &tomorrow);
   today.publish_state(21.0f);
   tomorrow.publish_state(19.0f);
+  EXPECT_EQ(this->request_(), 0x00);
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp.0", 0x00, {0x00, 0x00, 0x00, 0x15});
+  put_entry(expected, "w.temp.1", 0x00, {0x00, 0x00, 0x00, 0x13});
+  EXPECT_EQ(this->weather_frame_(), expected);
+}
+
+// The same for a forecast that only an action gives
+TEST_F(TuyaWeatherTest, RequestWithoutEnableSendsTheForecastOfAnActionWithDays) {
+  this->sut_.add_on_weather_request_callback([this](const std::vector<std::string> &) {
+    this->sut_.send_weather({int_value("w.temp", 21), int_value("w.temp.1", 19)});
+  });
   EXPECT_EQ(this->request_(), 0x00);
   Bytes expected{0x01};
   put_entry(expected, "w.temp.0", 0x00, {0x00, 0x00, 0x00, 0x15});

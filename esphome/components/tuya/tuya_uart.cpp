@@ -489,8 +489,8 @@ void TuyaUART::send_raw_command_(TuyaCommand command) {
 #ifdef USE_TUYA_WEATHER
   if (command.cmd == TuyaCommandType::WEATHER_DATA) {
     // written in loop passes from a buffer of its own, at the earliest all on the wire at weather_tx_end_
-    const uint32_t baud = this->parent_->get_baud_rate();
-    this->weather_tx_end_ = millis() + (baud == 0 ? 0 : (7 + command.payload.size()) * 10000 / baud);
+    this->weather_tx_end_ = millis();
+    this->weather_written_(6);
     this->weather_buffer_ = std::move(command.payload);
     this->weather_tx_active_ = true;
     this->weather_tx_offset_ = 0;
@@ -506,6 +506,13 @@ void TuyaUART::send_raw_command_(TuyaCommand command) {
 }
 
 #ifdef USE_TUYA_WEATHER
+void TuyaUART::weather_written_(size_t bytes) {
+  const uint32_t now = millis(), baud = this->parent_->get_baud_rate();
+  if (static_cast<int32_t>(now - this->weather_tx_end_) > 0)
+    this->weather_tx_end_ = now;
+  this->weather_tx_end_ += baud == 0 ? 0 : bytes * 10000 / baud;
+}
+
 void TuyaUART::continue_weather_tx_() {
   if (this->handling_frame_)
     return;
@@ -517,8 +524,10 @@ void TuyaUART::continue_weather_tx_() {
     this->weather_tx_offset_ += chunk;
     this->weather_tx_last_ = App.get_loop_component_start_time();
     this->write_array(payload.data() + at, chunk);
+    this->weather_written_(chunk);
   } else if (at == payload.size()) {
     this->weather_tx_offset_++;
+    this->weather_written_(1);
     const uint8_t header_sum = 0x55 + 0xAA + 0x21 + (uint8_t) (payload.size() >> 8) + (uint8_t) payload.size();
     this->write_byte(sum_bytes(payload.data(), payload.size(), header_sum));
   } else if (at < payload.size() &&

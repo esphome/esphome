@@ -24,14 +24,9 @@ template<typename... Ts> class TuyaSendWeatherAction final : public Action<Ts...
   void add_string(const char *key, TemplatableValue<std::string, Ts...> value) {
     this->entries_.push_back(Entry{key, true, {}, std::move(value)});
   }
-  void add_string(const char *key, const char *constant) {
-    this->entries_.push_back(Entry{key, true, {}, {}, constant});
-  }
+  void add_string(const char *key, const char *text) { this->entries_.push_back(Entry{key, true, {}, {}, text}); }
   Trigger<Ts...> *get_error_trigger() { return &this->error_trigger_; }
-  void play(const Ts &...x) override { this->send_(x...); }
-
- protected:
-  bool send_(const Ts &...x) {
+  void play(const Ts &...x) override {
     this->values_.resize(this->entries_.size());
     size_t i = 0;
     for (auto &e : this->entries_) {
@@ -45,11 +40,11 @@ template<typename... Ts> class TuyaSendWeatherAction final : public Action<Ts...
         value.value_string = e.string_value.value(x...);
       }
     }
-    if (this->parent_->send_weather(this->values_))
-      return true;
-    this->error_trigger_.trigger(x...);
-    return false;
+    if (!this->parent_->send_weather(this->values_))
+      this->error_trigger_.trigger(x...);
   }
+
+ protected:
   struct Entry {
     const char *key;  // codegen literal
     bool is_string;
