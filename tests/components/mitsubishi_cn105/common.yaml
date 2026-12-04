@@ -55,3 +55,18 @@ esphome:
             direction: "3"
           horizontal:
             direction: !lambda return HORIZONTAL_VANE_MODE_POSITION_1;
+
+number:
+  - platform: mitsubishi_cn105
+    mitsubishi_cn105_id: ac
+    installer_settings:
+      - code: 125
+        name: "Heating Thermo-Off Fan"
+      - code: 127
+        name: "Cooling Thermo-Off Fan"
+
+button:
+  - platform: mitsubishi_cn105
+    mitsubishi_cn105_id: ac
+    query_params:
+      name: "Query Installer Settings"
