@@ -30,7 +30,7 @@ class Button : public EntityBase {
    */
   void press();
 
-  /** Add a callback for presses. It is kept for the life of the program, so the button must be too.
+  /** Add a callback for presses.
    *
    * @param callback The void() callback.
    */
@@ -39,7 +39,7 @@ class Button : public EntityBase {
                 "Removed in 2027.7.0",
                 "2027.1.0")
   void add_on_press_callback(F &&callback) {
-    add_press_listener(this, Callback<void()>::create(std::forward<F>(callback)));
+    this->press_callback_.add(std::forward<F>(callback));
   }
 
  protected:
@@ -47,12 +47,12 @@ class Button : public EntityBase {
    */
   virtual void press_action() = 0;
 
-  /// Add to the one list of runtime press listeners of every button, allocated on the first add.
-  static void add_press_listener(Button *button, Callback<void()> callback);
+  // Only for the deprecated add_on_press_callback(): a null pointer unless one is added
+  LazyCallbackManager<void()> press_callback_{};
 };
 
 #ifdef USE_BUTTON_PRESS_DISPATCH
-/// Generated from the YAML on_press automations: runs those of b.
+/// Generated from the YAML on_press automations and the listeners added in codegen: runs those of b.
 void button_press_dispatch(Button *b);
 #endif
 
