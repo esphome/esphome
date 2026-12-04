@@ -4159,3 +4159,20 @@ async def test_callback_automation_listener_rejects_other_parameters(
             _automation_conf(),
             listeners=_listeners(listener_params),
         )
+
+
+@pytest.mark.asyncio
+async def test_callback_automation_listener_rejects_partly_described_forwarder() -> (
+    None
+):
+    """A forwarder given with params but no when would lose its filter as a listener."""
+    with pytest.raises(ValueError, match="cannot be a listener"):
+        await build_callback_automation(
+            CALLBACK_PARENT,
+            None,
+            [],
+            _automation_conf(),
+            forwarder=TriggerOnTrueForwarder,
+            params=[(cg.bool_, "state")],
+            listeners=_listeners(),
+        )
