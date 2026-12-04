@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any
 
 from esphome.loader import ComponentManifest, FileResource, _replace_component_manifest
@@ -95,6 +96,32 @@ def add_defines_to_code(
             cg.add_define(define)
         for name, value in valued_defines.items():
             cg.add_define(name, value)
+
+    if hasattr(original_to_code, "priority"):
+        to_code.priority = original_to_code.priority
+    manifest.to_code = to_code
+
+
+def add_define_with_own_sources(
+    manifest: ComponentManifestOverride, tests_dir: Path, define: str
+) -> None:
+    """Add ``define`` after the component's ``to_code`` (if any) when ``tests_dir``'s sources are
+    compiled: in the component's own C++ tests or benchmarks, not when it is only a dependency.
+
+    For a test source that stands in for a function code generation writes, such as the
+    function of a ``cg.EntityDispatch``, whose header declaration is under ``define``.
+    """
+    from esphome import codegen as cg
+    from esphome.const import CONF_ESPHOME, CONF_INCLUDES
+    from esphome.core import CORE
+
+    original_to_code = manifest.to_code
+
+    async def to_code(config: ConfigType) -> None:
+        if original_to_code is not None:
+            await original_to_code(config)
+        if any(Path(p) == tests_dir for p in CORE.config[CONF_ESPHOME][CONF_INCLUDES]):
+            cg.add_define(define)
 
     if hasattr(original_to_code, "priority"):
         to_code.priority = original_to_code.priority

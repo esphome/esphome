@@ -341,8 +341,6 @@ class _GroupedCallsData:
 
     states: dict["_GroupedCalls", _GroupedCallsState] = field(default_factory=dict)
     names: set[str] = field(default_factory=set)
-    # Entities with a block in an EntityDispatch function
-    dispatched: set[str] = field(default_factory=set)
 
 
 _grouped_calls_data = core_data_accessor(_GROUPED_CALLS_DOMAIN, _GroupedCallsData)
@@ -491,12 +489,6 @@ class EntityDispatch(_GroupedCalls):
 
     _ENTITY = MockObj("esphome__entity")
 
-    def add(self, group: MockObj, item: Expression | Statement) -> None:
-        """Append ``item`` to the block of the entity ``group``, a plain variable such as
-        ``cg.get_variable``'s; the entity is then flagged to call the function."""
-        super().add(group, item)
-        _grouped_calls_data().dispatched.add(str(group))
-
     def __init__(
         self,
         name: str,
@@ -530,7 +522,11 @@ class EntityDispatch(_GroupedCalls):
 def has_entity_dispatch(entity: MockObj) -> bool:
     """Whether ``entity`` has a block in an ``EntityDispatch`` function; final only once all
     ``to_code`` ran, so read it when the code is rendered."""
-    return str(entity) in _grouped_calls_data().dispatched
+    key = str(entity)
+    return any(
+        isinstance(dispatch, EntityDispatch) and key in state.groups
+        for dispatch, state in _grouped_calls_data().states.items()
+    )
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -88,7 +88,14 @@ automation.CallbackAutomation(
 When the entity runs its automations itself and they are known at build time, give the entry
 `dispatch=cg.EntityDispatch(...)` instead of a callback method: code generation writes one function with an
 `if (entity == ::id) { calls; return; }` block per entity, so no entity holds a callback list for its YAML
-automations. Declare the function in the header under the dispatch's define and call it from the entity:
+automations. Declare the function in the header under the dispatch's define and call it from the entity, only
+for entities code generation flagged as having a block:
+```cpp
+#ifdef USE_BUTTON_PRESS_DISPATCH
+  if (this->has_dispatch_calls_())
+    button_press_dispatch(this);
+#endif
+```
 ```python
 PRESS_DISPATCH = cg.EntityDispatch(
     "esphome::button::button_press_dispatch",
