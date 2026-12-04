@@ -550,7 +550,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         ),
         pytest.param(
             {
-                "variant": "esp32s2",
+                "variant": "esp32c3",
                 "framework": {
                     "type": "esp-idf",
                     "advanced": {"execute_from_psram": True},
@@ -558,6 +558,18 @@ def test_esp32_rejects_unsupported_cli_toolchain(
             },
             r"'execute_from_psram' is not available on this esp32 variant @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
             id="execute_from_psram_invalid_for_variant_config",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32h4",
+                "framework": {
+                    "type": "esp-idf",
+                    "version": "5.5.4",
+                    "advanced": {"execute_from_psram": True},
+                },
+            },
+            r"'execute_from_psram' on ESP32H4 requires ESP-IDF 6.0.0 or newer @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
+            id="execute_from_psram_h4_requires_idf_6_config",
         ),
         pytest.param(
             {
@@ -1812,36 +1824,14 @@ def test_tls_disabled_sdkconfig(
     ) is esp_tls_excluded
 
 
-def test_execute_from_psram_s3_sdkconfig(
+@pytest.mark.parametrize("variant", ["s2", "s3", "c5", "c61", "h4", "p4", "s31"])
+def test_execute_from_psram_sdkconfig(
+    variant: str,
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Test that execute_from_psram on ESP32-S3 sets the correct sdkconfig option."""
-    generate_main(component_config_path("execute_from_psram_s3.yaml"))
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
-    assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
-    assert "CONFIG_SPIRAM_RODATA" not in sdkconfig
-
-
-def test_execute_from_psram_p4_sdkconfig(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Test that execute_from_psram on ESP32-P4 sets the correct sdkconfig options."""
-    generate_main(component_config_path("execute_from_psram_p4.yaml"))
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
-    assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
-    assert "CONFIG_SPIRAM_RODATA" not in sdkconfig
-
-
-def test_execute_from_psram_s31_sdkconfig(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Test that execute_from_psram on ESP32-S31 sets the correct sdkconfig option."""
-    generate_main(component_config_path("execute_from_psram_s31.yaml"))
+    """Test that execute_from_psram sets the correct sdkconfig option on each variant that has it."""
+    generate_main(component_config_path(f"execute_from_psram_{variant}.yaml"))
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
     assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
