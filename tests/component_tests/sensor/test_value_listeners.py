@@ -8,8 +8,6 @@ from esphome.core import CORE
 from esphome.cpp_generator import MockObj
 from tests.component_tests.helpers import listener_blocks, listener_record
 
-CONFIG = Path(__file__).parent / "config" / "value_listeners.yaml"
-
 
 def _record(blocks: str, sensor: str) -> str:
     return listener_record(blocks, sensor, "callback_")
@@ -17,8 +15,9 @@ def _record(blocks: str, sensor: str) -> str:
 
 def test_value_and_raw_automations_are_flash_blocks(
     generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
 ) -> None:
-    main_cpp = generate_main(CONFIG)
+    main_cpp = generate_main(component_config_path("value_listeners.yaml"))
     blocks = listener_blocks(main_cpp)
     # No filters, so on_raw_value shares the value callbacks with on_value, the copy and MQTT
     record = _record(blocks, "s_auto")
@@ -48,9 +47,12 @@ def test_follow_sensor_unknown_source_uses_the_callback() -> None:
 
 def test_source_sensor_block_holds_its_followers(
     generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
 ) -> None:
     """The derivative and the analog threshold listen in their own source's block, and nowhere else."""
-    blocks = listener_blocks(generate_main(CONFIG))
+    blocks = listener_blocks(
+        generate_main(component_config_path("value_listeners.yaml"))
+    )
     deriv = _record(blocks, "src_deriv")
     assert "(&derivative::DerivativeSensor<1000>::on_source_state), float>" in deriv
     assert "derivative__deriv__pstorage" in deriv
