@@ -23,12 +23,14 @@ from esphome.core import (
 )
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
+    ArrayInitializer,
     AssignmentExpression,
     BinOpExpression,
     HexIntLiteral,
     IfStatement,
     MockObj,
     MockObjClass,
+    RawExpression,
     RawStatement,
     Statement,
     add,
@@ -41,7 +43,7 @@ from esphome.cpp_generator import (
     static_function,
     static_pointer_address,
 )
-from esphome.cpp_types import App, void
+from esphome.cpp_types import App, EntityBase, void
 from esphome.helpers import cpp_string_escape
 from esphome.types import ConfigFragmentType, ConfigType, Expression, TemplateArgsType
 from esphome.util import Registry, RegistryEntry
@@ -342,7 +344,7 @@ class _GroupedCallsData:
 
     states: dict["_GroupedCalls", _GroupedCallsState] = field(default_factory=dict)
     names: set[str] = field(default_factory=set)
-    flagged: set[str] = field(default_factory=set)
+    flagged: dict[str, MockObj] = field(default_factory=dict)
 
 
 _grouped_calls_data = core_data_accessor(_GROUPED_CALLS_DOMAIN, _GroupedCallsData)
@@ -512,12 +514,11 @@ class EntityDispatch(_GroupedCalls):
         from esphome.automation import parent_ref
 
         groups = list(groups)
-        flagged = _grouped_calls_data().flagged
+        data = _grouped_calls_data()
+        if not data.flagged:
+            CORE.add_job(_flag_dispatched_entities)
         for entity, _ in groups:
-            if (key := _group_key(entity)) not in flagged:
-                flagged.add(key)
-                # After the automations are built, where their callbacks used to be added
-                add(parent_ref(entity).set_dispatch_calls_())
+            data.flagged.setdefault(_group_key(entity), entity)
         body = [
             IfStatement(
                 BinOpExpression(self._ENTITY, "==", parent_ref(entity)),
@@ -530,6 +531,28 @@ class EntityDispatch(_GroupedCalls):
             *self._parameters,
         ]
         define_function(self._name, void, parameters, body)
+
+
+@coroutine_with_priority(_AFTER_ALL_JOBS)
+async def _flag_dispatched_entities() -> None:
+    """Flag each entity with an EntityDispatch block once every automation is built."""
+    from esphome.automation import parent_ref
+
+    addresses = []
+    for entity in _grouped_calls_data().flagged.values():
+        if (address := static_pointer_address(entity)) is None:
+            add(parent_ref(entity).set_dispatch_calls_())
+        else:
+            addresses.append(RawExpression(address))
+    if not addresses:
+        return
+    table = "esphome__dispatched_entities"
+    add_global(
+        RawStatement(
+            f"static {EntityBase} *const {table}[] PROGMEM = {ArrayInitializer(*addresses)};"
+        )
+    )
+    add(MockObj(f"{EntityBase}::set_dispatch_calls_")(MockObj(table), len(addresses)))
 
 
 @dataclass(frozen=True, kw_only=True)
