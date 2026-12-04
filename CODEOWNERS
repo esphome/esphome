@@ -207,6 +207,7 @@ esphome/components/ens160_i2c/* @latonita
 esphome/components/ens160_spi/* @latonita
 esphome/components/ens210/* @itn3rd77
 esphome/components/entity_transport/* @clydebarrow
+esphome/components/epaper_parallel/* @clydebarrow
 esphome/components/epaper_spi/* @esphome/core
 esphome/components/es7210/* @kahrendt
 esphome/components/es7243/* @Chorty
@@ -246,6 +247,7 @@ esphome/components/factory_reset/* @anatoly-savchenkov
 esphome/components/fastled_base/* @OttoWinter
 esphome/components/feedback/* @ianchi
 esphome/components/file/* @esphome/core
+esphome/components/filesystem/* @clydebarrow
 esphome/components/filter_lifetime/* @tuct
 esphome/components/fingerprint_grow/* @alexborro @loongyh @OnFreund
 esphome/components/font/* @clydebarrow @esphome/core
@@ -272,6 +274,7 @@ esphome/components/grove_tb6612fng/* @max246
 esphome/components/growatt_solar/* @leeuwte
 esphome/components/gsl3670/* @clydebarrow
 esphome/components/gt911/* @clydebarrow @jesserockz
+esphome/components/gt9895/* @clydebarrow
 esphome/components/gy39/* @St0fF-NPL-ToM
 esphome/components/haier/* @paveldn
 esphome/components/haier_tundra/* @fauxpark
@@ -665,6 +668,8 @@ esphome/components/sun/* @OttoWinter
 esphome/components/sun_gtil2/* @Mat931
 esphome/components/switch/* @esphome/core
 esphome/components/switch/binary_sensor/* @ssieb
+esphome/components/sx1231/* @kbx81
+esphome/components/sx1231/packet_interface/* @kbx81
 esphome/components/sx126x/* @swoboda1337
 esphome/components/sx126x/packet_interface/* @clydebarrow
 esphome/components/sx127x/* @swoboda1337
@@ -712,6 +717,7 @@ esphome/components/tof10120/* @wstrzalka
 esphome/components/tormatic/* @ti-mo
 esphome/components/toshiba/* @kbx81
 esphome/components/touchscreen/* @jesserockz @nielsnl68
+esphome/components/tps65185/* @clydebarrow
 esphome/components/tsl2591/* @wjcarpenter
 esphome/components/tt21100/* @kroimon
 esphome/components/tuya/* @dwmw2 @ssieb

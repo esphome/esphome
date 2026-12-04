@@ -20,6 +20,7 @@ from esphome.build_helpers.tool_runner import (
     run_build_tool,
 )
 from esphome.core import CORE
+from esphome.espidf.toolchain import FILTER_IDF_BLOCKS
 
 FILTER = [r"-- Component paths:", r"\s*$"]
 
@@ -344,3 +345,47 @@ def test_run_build_tool_logs_the_unfiltered_output(
     assert log.read_text(encoding="utf-8").replace("\r\n", "\n") == (
         "-- Component paths: /a\nerror: boom\n"
     )
+
+
+_CMAKE_WARNINGS = """\
+CMake Warning at /idf/tools/cmake/component_validation.cmake:106 (message):
+  Private include directory
+  '/idf/components/esp_wifi/wifi_apps/roaming_app/include'
+  belongs to component esp_wifi but is being used by component
+  wpa_supplicant.
+Call Stack (most recent call first):
+  /idf/tools/cmake/component_validation.cmake:130 (__component_validation_check_include_dirs)
+  /idf/CMakeLists.txt:356 (__component_validation_run_checks)
+
+CMake Warning at /idf/tools/cmake/component_validation.cmake:106 (message):
+  Private include directory '/idf/components/wpa_supplicant/src' belongs to
+  component wpa_supplicant but is being used by component esp_wifi.
+Call Stack (most recent call first):
+  /idf/CMakeLists.txt:356 (__component_validation_run_checks)
+
+-- Component idf::esp_trace will be linked with -Wl,--whole-archive
+CMake Warning at /project/CMakeLists.txt:12 (message):
+  something else
+-- Configuring done (8.1s)
+"""
+
+
+def test_tool_output_drops_idf_component_validation_blocks() -> None:
+    """IDF's validation warnings go with their body; other warnings stay."""
+    out = io.StringIO()
+    output = ToolOutput(out, None, False, filter_blocks=FILTER_IDF_BLOCKS)
+    output.write(_CMAKE_WARNINGS)
+    assert out.getvalue() == (
+        "-- Component idf::esp_trace will be linked with -Wl,--whole-archive\n"
+        "CMake Warning at /project/CMakeLists.txt:12 (message):\n"
+        "  something else\n"
+        "-- Configuring done (8.1s)\n"
+    )
+
+
+def test_tool_output_keeps_the_color_codes_of_a_dropped_block() -> None:
+    """CMake colors a warning and resets on a line of its own; the reset stays."""
+    out = io.StringIO()
+    output = ToolOutput(out, None, False, filter_blocks=[r"CMake Warning at "])
+    output.write("\x1b[33mCMake Warning at a.cmake:1 (message):\n  x\n\x1b[0m\nok\n")
+    assert out.getvalue() == "\x1b[33m\x1b[0mok\n"
