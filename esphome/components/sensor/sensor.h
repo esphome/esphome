@@ -144,8 +144,7 @@ class Sensor : public EntityBase {
 
  protected:
   // Generated setup() points the callback managers at their listener blocks in flash
-  friend void ::setup();
-  friend void ::original_setup();
+  ESPHOME_FRIEND_GENERATED_SETUP;
 
 #ifdef USE_SENSOR_FILTER
   float raw_state_{NAN};                           ///< The last state passed to publish_state(), before filters.
