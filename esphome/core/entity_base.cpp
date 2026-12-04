@@ -94,6 +94,7 @@ void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32
   this->flags_.internal = (entity_fields >> ENTITY_FIELD_INTERNAL_SHIFT) & 1;
   this->flags_.disabled_by_default = (entity_fields >> ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT) & 1;
   this->flags_.entity_category = (entity_fields >> ENTITY_FIELD_ENTITY_CATEGORY_SHIFT) & 0x3;
+  this->flags_.dispatch = (entity_fields >> ENTITY_FIELD_DISPATCH_SHIFT) & 1;
 }
 
 void EntityBase::set_internal(bool internal) {
