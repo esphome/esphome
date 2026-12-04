@@ -149,8 +149,7 @@ class Switch : public EntityBase {
   ESPPreferenceObject rtc_;
 
   // Generated setup() points it at the state listeners in flash
-  friend void ::setup();
-  friend void ::original_setup();
+  ESPHOME_FRIEND_GENERATED_SETUP;
 
   // A null pointer until listeners are installed or added
   LazyCallbackManager<void(bool)> state_callback_{};
