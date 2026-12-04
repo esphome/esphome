@@ -459,11 +459,12 @@ _ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
 @dataclass
 class _EntityListenersData:
-    """Every listener entry of one run as ``(listeners, entity, entry)``, and whether they were emitted."""
+    """Every listener entry of one run as ``(entity_type, signature, resolve_member, entity, entry)``,
+    and whether they were emitted."""
 
-    entries: list[tuple["EntityListeners", MockObj, ArrayInitializer]] = field(
-        default_factory=list
-    )
+    entries: list[
+        tuple[MockObjClass, str, Callable[[], str], MockObj, ArrayInitializer]
+    ] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -593,64 +594,67 @@ class EntityListeners:
                 f"{self!r}: listener for {entity} added after the blocks were emitted; add it from to_code"
             )
         if not data.entries:
-            CORE.add_job(EntityListeners._emit)
-        data.entries.append((self, entity, entry))
+            CORE.add_job(_emit_entity_listeners)
+        data.entries.append(
+            (self._entity_type, self._signature, self._resolved_member, entity, entry)
+        )
 
-    @staticmethod
-    @coroutine_with_priority(_AFTER_ALL_JOBS)
-    async def _emit() -> None:
-        """Emit each entity's constant listener blocks and install them once every automation is built."""
-        # pylint: disable=protected-access
-        from esphome.automation import parent_ref
 
-        data = _entity_listeners_data()
-        data.emitted = True
-        blocks: dict[tuple[str, str], tuple[EntityListeners, MockObj, str, list]] = {}
-        for listeners, entity, entry in data.entries:
-            member = listeners._resolved_member()
-            # A cg.Pvariable alias shares the static address of the object it names
-            key = (static_pointer_address(entity) or str(entity), member)
-            blocks.setdefault(key, (listeners, entity, member, []))[3].append(entry)
-        static: list[tuple[MockObj, ArrayInitializer]] = []
-        runtime: list[tuple[MockObj, ArrayInitializer]] = []
-        for listeners, entity, member, entries in blocks.values():
-            count = len(entries)
-            address = static_pointer_address(entity)
-            owner = StaticCastExpression(
-                listeners._entity_type.operator("ptr"),
-                parent_ref(entity) if address is None else RawExpression(address),
+@coroutine_with_priority(_AFTER_ALL_JOBS)
+async def _emit_entity_listeners() -> None:
+    """Emit each entity's constant listener blocks and install them once every automation is built."""
+    from esphome.automation import parent_ref
+
+    data = _entity_listeners_data()
+    data.emitted = True
+    blocks: dict[tuple[str, str], tuple[MockObjClass, str, MockObj, str, list]] = {}
+    for entity_type, signature, resolve_member, entity, entry in data.entries:
+        member = resolve_member()
+        # A cg.Pvariable alias shares the static address of the object it names
+        key = (static_pointer_address(entity) or str(entity), member)
+        blocks.setdefault(key, (entity_type, signature, entity, member, []))[4].append(
+            entry
+        )
+    static: list[tuple[MockObj, ArrayInitializer]] = []
+    runtime: list[tuple[MockObj, ArrayInitializer]] = []
+    for entity_type, signature, entity, member, entries in blocks.values():
+        count = len(entries)
+        address = static_pointer_address(entity)
+        owner = StaticCastExpression(
+            entity_type.operator("ptr"),
+            parent_ref(entity) if address is None else RawExpression(address),
+        )
+        record = ArrayInitializer(
+            UnaryOpExpression("&", getattr(MockObj(owner, "->"), member)),
+            ArrayInitializer(BinOpExpression(_FLASH_BLOCK, "|", count)),
+            ArrayInitializer(*entries),
+        )
+        type_ = _CONSTANT_BLOCK.template(RawExpression(signature), count)
+        (static if address is not None else runtime).append((type_, record))
+    # Local to setup(), which the entity types let name their callback managers
+    for records, name, storage, progmem in (
+        (
+            static,
+            "esphome__listener_blocks",
+            "ESPHOME_FLASH_CONSTINIT static const",
+            " PROGMEM",
+        ),
+        (runtime, "esphome__listener_blocks_rt", "static const", ""),
+    ):
+        if not records:
+            continue
+        members = " ".join(f"{t} r{i};" for i, (t, _) in enumerate(records))
+        initializer = ArrayInitializer(*(r for _, r in records))
+        add(
+            RawStatement(
+                f"{storage} struct {{ {members} }} {name}{progmem} = {initializer};"
             )
-            record = ArrayInitializer(
-                UnaryOpExpression("&", getattr(MockObj(owner, "->"), member)),
-                ArrayInitializer(BinOpExpression(_FLASH_BLOCK, "|", count)),
-                ArrayInitializer(*entries),
+        )
+        add(
+            MockObj("esphome::callback_blocks_install")(
+                UnaryOpExpression("&", MockObj(name)), len(records)
             )
-            type_ = _CONSTANT_BLOCK.template(RawExpression(listeners._signature), count)
-            (static if address is not None else runtime).append((type_, record))
-        # Local to setup(), which the entity types let name their callback managers
-        for records, name, storage, progmem in (
-            (
-                static,
-                "esphome__listener_blocks",
-                "ESPHOME_FLASH_CONSTINIT static const",
-                " PROGMEM",
-            ),
-            (runtime, "esphome__listener_blocks_rt", "static const", ""),
-        ):
-            if not records:
-                continue
-            members = " ".join(f"{t} r{i};" for i, (t, _) in enumerate(records))
-            initializer = ArrayInitializer(*(r for _, r in records))
-            add(
-                RawStatement(
-                    f"{storage} struct {{ {members} }} {name}{progmem} = {initializer};"
-                )
-            )
-            add(
-                MockObj("esphome::callback_blocks_install")(
-                    UnaryOpExpression("&", MockObj(name)), len(records)
-                )
-            )
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
