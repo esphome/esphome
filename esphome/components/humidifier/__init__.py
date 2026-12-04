@@ -20,27 +20,71 @@ CONF_MAX_HUMIDITY = "max_humidity"
 CONF_HUMIDITY_STEP = "humidity_step"
 
 
-def validate_range(config):
+def _range_path(path, key):
+    return [*(path or []), key]
+
+
+def validate_range(config, path=None):
     low, high, step = (
         config[CONF_MIN_HUMIDITY],
         config[CONF_MAX_HUMIDITY],
         config[CONF_HUMIDITY_STEP],
     )
-    if (
-        not all(math.isfinite(x) for x in (low, high, step))
-        or not 0 <= low < high <= 100
-        or not 0 < step <= high - low
+    if not math.isfinite(low):
+        raise cv.Invalid(
+            "min_humidity must be a finite number",
+            path=_range_path(path, CONF_MIN_HUMIDITY),
+        )
+    if not math.isfinite(high):
+        raise cv.Invalid(
+            "max_humidity must be a finite number",
+            path=_range_path(path, CONF_MAX_HUMIDITY),
+        )
+    if not math.isfinite(step):
+        raise cv.Invalid(
+            "humidity_step must be a finite number",
+            path=_range_path(path, CONF_HUMIDITY_STEP),
+        )
+    if low < 0:
+        raise cv.Invalid(
+            "min_humidity must be at least 0", path=_range_path(path, CONF_MIN_HUMIDITY)
+        )
+    if high > 100:
+        raise cv.Invalid(
+            "max_humidity must be at most 100",
+            path=_range_path(path, CONF_MAX_HUMIDITY),
+        )
+    if low >= high:
+        raise cv.Invalid(
+            "min_humidity must be lower than max_humidity",
+            path=_range_path(path, CONF_MIN_HUMIDITY),
+        )
+    if step <= 0:
+        raise cv.Invalid(
+            "humidity_step must be greater than 0",
+            path=_range_path(path, CONF_HUMIDITY_STEP),
+        )
+    if step > high - low:
+        raise cv.Invalid(
+            "humidity_step must not exceed max_humidity - min_humidity",
+            path=_range_path(path, CONF_HUMIDITY_STEP),
+        )
+    for key, value in (
+        (CONF_MIN_HUMIDITY, low),
+        (CONF_MAX_HUMIDITY, high),
+        (CONF_HUMIDITY_STEP, step),
     ):
-        raise cv.Invalid(
-            "humidity requires 0 <= min < max <= 100 and 0 < step <= max - min"
-        )
-    if not all(float(x).is_integer() for x in (low, high, step)):
-        raise cv.Invalid(
-            "min_humidity, max_humidity and humidity_step must be integers for Home Assistant compatibility"
-        )
+        if not float(value).is_integer():
+            raise cv.Invalid(
+                f"{key} must be an integer for Home Assistant compatibility",
+                path=_range_path(path, key),
+            )
     steps = (high - low) / step
     if not math.isclose(steps, round(steps), rel_tol=0, abs_tol=1e-5):
-        raise cv.Invalid("humidity range must be divisible by humidity_step")
+        raise cv.Invalid(
+            "max_humidity - min_humidity must be divisible by humidity_step",
+            path=_range_path(path, CONF_HUMIDITY_STEP),
+        )
     return config
 
 
@@ -58,12 +102,10 @@ _SCHEMA.add_extra(entity_duplicate_validator(DOMAIN))
 
 
 # Validate the completed range after linked platforms inherit their source traits.
+# FINAL_VALIDATE_SCHEMA receives the whole domain list, not one entry at a time.
 def final_validate(config):
-    if isinstance(config, dict):
-        validate_range(config)
-        return config
-    for entry in config:
-        validate_range(entry)
+    for index, entry in enumerate(config):
+        validate_range(entry, path=[index])
     return config
 
 
