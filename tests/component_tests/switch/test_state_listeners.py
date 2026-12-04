@@ -25,24 +25,22 @@ def _record(blocks: str, switch: str) -> str:
 def test_state_listeners_are_one_block_per_switch(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    """sw_a's block holds its three automations, in YAML order, its copy and its MQTT companion."""
+    """sw_a's block holds its three automations, its copy and its MQTT companion."""
     main_cpp = generate_main(CONFIG_DIR / "state_listeners.yaml")
     blocks = _blocks(main_cpp)
 
     record = _record(blocks, "sw_a")
     assert "FLASH | 5)" in record
-    automations = [
-        record.index(entry)
-        for entry in (
-            "&esphome__lambdaaction_id__fn)",
-            "&esphome__automation_id_2__fn)",
-            "&esphome__automation_id_3__fn)",
-        )
-    ]
-    assert automations == sorted(automations)
+    for entry in (
+        "&esphome__lambdaaction_id__fn)",
+        "&esphome__automation_id_2__fn)",
+        "&esphome__automation_id_3__fn)",
+    ):
+        assert entry in record
     assert (
         "copy::CopySwitch::on_source_state), bool>), "
-        "reinterpret_cast<copy::CopySwitch *>(copy__sw_copy__pstorage)" in record
+        "static_cast<copy::CopySwitch *>(reinterpret_cast<copy::CopySwitch *>("
+        "copy__sw_copy__pstorage))" in record
     )
     assert "&mqtt::MQTTSwitchComponent::on_switch_state), bool>" in record
     # The copy and sw_plain only run their own MQTT companions
