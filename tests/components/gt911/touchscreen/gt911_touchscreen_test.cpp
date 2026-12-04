@@ -84,4 +84,45 @@ TEST_P(GT911SetupRetryTest, CompletesAfterOneRetryOnceTheConfigurationIsLoaded) 
   EXPECT_EQ(this->reset_.rising_edges, GetParam() ? 2u : 0u);
 }
 
+TEST_F(GT911TouchscreenTest, ResetHoldsInterruptLowAndWaitsBeforeEachConfigurationRead) {
+  EventLog log;
+  FakePin interrupt;
+  this->reset_.name = "reset";
+  this->reset_.log = &log;
+  interrupt.name = "int";
+  interrupt.log = &log;
+  this->bus_.log = &log;
+  this->hub_.set_reset_pin(&this->reset_);
+  this->hub_.set_interrupt_pin(&interrupt);
+  this->bus_.registers[0x8047] = EMPTY_CONFIG;
+  this->hub_.setup();
+  run_until([this] { return this->bus_.reads[0x8047] == 1; }, 1500);
+  this->bus_.registers[0x8047] = VALID_CONFIG;
+  run_until_idle(1500);
+  ASSERT_EQ(this->bus_.reads[0x8047], 2u);
+
+  const auto &events = log.events;
+  auto find = [&events](const char *name, size_t from) {
+    for (size_t i = from; i < events.size(); i++) {
+      if (events[i].first == name)
+        return i;
+    }
+    return events.size();
+  };
+  size_t from = 0;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    SCOPED_TRACE(attempt);
+    const size_t reset_low = find("reset low", from);
+    const size_t int_output = find("int output", reset_low);
+    const size_t int_low = find("int low", int_output);
+    const size_t reset_high = find("reset high", int_low);
+    const size_t int_input = find("int input", int_low);
+    const size_t read = find("config read", int_input);
+    ASSERT_LT(read, events.size());
+    EXPECT_LT(reset_high, int_input);
+    EXPECT_GE(events[read].second - events[int_input].second, 50u);
+    from = read + 1;
+  }
+}
+
 }  // namespace esphome::gt911::testing
