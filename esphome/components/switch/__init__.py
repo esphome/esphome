@@ -260,7 +260,7 @@ def register_state_listener(switch: MockObj, call: Expression) -> None:
     the switch keeps no callback list. Call it from ``to_code`` and name variables with
     ``automation.parent_ref``. A call that mirrors the switch reads its current state
     (``parent_ref(var).publish_state(parent_ref(switch).state)``), so a change another call makes
-    meanwhile is not undone. Calls run in the order code generation adds them.
+    meanwhile is not undone. Calls run before listeners added with ``add_on_state_callback()``.
     """
     STATE_DISPATCH.add(switch, call)
 
