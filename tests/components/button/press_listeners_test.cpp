@@ -1,0 +1,46 @@
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "esphome/components/button/button.h"
+
+namespace esphome::button::testing {
+
+static std::vector<int> events;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+class TestButton : public Button {
+ public:
+  // As generated setup() does: point the press callbacks at a constant block
+  void install_listeners(ConstantCallbackBlock<void(), 1> &record) {
+    record.manager = &this->press_callback_;
+    callback_blocks_install(&record, 1);
+  }
+
+ protected:
+  void press_action() override { events.push_back(0); }
+};
+
+static void on_press() { events.push_back(1); }
+
+TEST(ButtonPress, ButtonWithoutListenersOnlyRunsItsAction) {
+  TestButton button;
+  events.clear();
+  button.press();
+  EXPECT_EQ(events, (std::vector<int>{0}));
+}
+
+TEST(ButtonPress, FlashListenersRunAfterTheActionThenRuntimeListeners) {
+  TestButton button;
+  ConstantCallbackBlock<void(), 1> block{
+      nullptr, {CallbackBlockHeader::FLASH | 1u}, {{&callback_function_thunk<>, reinterpret_cast<void *>(&on_press)}}};
+  button.install_listeners(block);
+  button.add_on_press_callback([]() { events.push_back(2); });
+  button.add_on_press_callback([]() { events.push_back(3); });
+
+  events.clear();
+  button.press();
+  EXPECT_EQ(events, (std::vector<int>{0, 1, 2, 3}));
+  EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 1u);
+}
+
+}  // namespace esphome::button::testing

@@ -128,14 +128,3 @@ def uart_full_config(
         full.declare_ids.append((uart_conf[CONF_ID], ["uart", index, CONF_ID]))
     full.update(domains)
     return full
-
-
-def dispatched_entities(main_cpp: str) -> str:
-    """The generated table of entities flagged for an EntityDispatch, or "" without one.
-
-    An entity is in it when ``f"__{id}__pstorage"`` is.
-    """
-    for line in main_cpp.splitlines():
-        if "dispatched_entities[] PROGMEM" in line:
-            return line
-    return ""
