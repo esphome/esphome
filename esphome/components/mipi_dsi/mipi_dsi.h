@@ -72,22 +72,22 @@ class MipiDsi final : public display::Display {
   uint8_t get_num_framebuffers() const { return this->num_fbs_; }
   /// Native panel buffer. Buffer zero is initially scanned out by the panel.
   void *get_framebuffer(uint8_t index) const { return index < this->num_fbs_ ? this->framebuffers_[index] : nullptr; }
-  /// True when this build can present native buffers at all: it needs an ESP-IDF version with a
-  /// DMA framebuffer-completion callback, and deferred mode also needs three buffers. Check this
-  /// before claiming ownership, and use the copy path when it is false.
+  /// Query after setup has completed, before claiming ownership. Native presentation requires
+  /// successful setup and an ESP-IDF DMA framebuffer-completion callback; deferred mode also
+  /// requires three buffers. Use the copy path when native presentation is unavailable.
   bool supports_native_presentation(bool defer = false) const {
-    return this->frame_complete_ != nullptr && (!defer || this->num_fbs_ == 3);
+    return !this->is_failed() && this->frame_complete_ != nullptr && (!defer || this->num_fbs_ == 3);
   }
   /// Present a complete native framebuffer, fencing the previous submission before the swap.
   /// Call only from the ESPHome main loop, with an exclusive external display writer.
-  /// Success releases the buffers submitted before this one, never the one just submitted: the
-  /// panel is still scanning that out. Never write to either of the two most recently submitted
-  /// buffers. With defer=true, requires three buffers used in strict rotation, starting away from
-  /// scan-out. Do not mix deferred and synchronous modes or drawing APIs.
-  /// Returns false when unsupported, refused, or a fence/submission fails. A false return after
-  /// submission (including a synchronous fence timeout) does NOT release ownership of fb.
-  /// The caller must keep submitted buffers untouched until the ownership fence is confirmed;
-  /// do not assume failure means the panel never received the buffer.
+  /// Treat framebuffer zero as the initial scan-out buffer; render into another buffer first.
+  /// Synchronous success releases all earlier submissions, but not the newly submitted buffer.
+  /// Deferred success releases submissions older than the two most recent ones; neither of
+  /// those two may be written. Deferred mode requires three buffers in strict rotation.
+  /// Do not mix deferred and synchronous modes or drawing APIs.
+  /// Returns false when unsupported, refused, or a fence/submission fails. A false return does
+  /// not guarantee that the panel did not receive fb. Keep potentially owned buffers untouched;
+  /// do not advance the rotation or resume drawing until ownership is safely established.
   bool present_framebuffer(void *fb, bool defer = false);
   /// Set the panel brightness with the MIPI DCS command; before setup the value is stored and sent after the init
   /// sequence.
