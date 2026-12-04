@@ -1011,4 +1011,6 @@ def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function()
         in _main()
     )
     assert "&esphome::callback_function_thunk<bool>" in _blocks()
-    assert "::mqtt_a->on_state(esphome__arg_state);" in "\n".join(_after_includes())
+    assert "static_cast<Mqtt *>(::mqtt_a)->on_state(esphome__arg_state);" in "\n".join(
+        _after_includes()
+    )

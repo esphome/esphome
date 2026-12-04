@@ -549,7 +549,9 @@ class EntityListeners:
         if (address := static_pointer_address(obj)) is None:
             from esphome.automation import parent_ref
 
-            call = getattr(parent_ref(obj), method)(
+            # Through class_, as the static path calls it
+            target = StaticCastExpression(class_.operator("ptr"), parent_ref(obj))
+            call = getattr(MockObj(target, "->"), method)(
                 *(MockObj(arg) for _, arg in self._parameters)
             )
             self._add_function(entity, call)
