@@ -19,6 +19,8 @@ from esphome.core import CORE, TimePeriodMilliseconds
         ("test_esp32_default.yaml", 31000),
         # esp32.watchdog_timeout: 60s is wider than the derived value and wins
         ("test_esp32_platform_wider.yaml", 60000),
+        # a CONFIG_ESP_TASK_WDT_TIMEOUT_S override is the watchdog the firmware gets
+        ("test_esp32_sdkconfig_override.yaml", 30000),
         # explicit value is kept as is
         ("test_esp32_explicit.yaml", 20000),
     ],

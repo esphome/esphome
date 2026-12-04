@@ -1148,7 +1148,7 @@ void WiFiComponent::setup_ap_config_() {
     } else {
       char ssid_buf[AP_SSID_MAX_LEN + 1];
       truncate_name_to(ssid_buf, sizeof(ssid_buf), app_name.c_str(), app_name.length(),
-                       App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                       Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
       this->ap_.set_ssid(ssid_buf);
     }
   }
