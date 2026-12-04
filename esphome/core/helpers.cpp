@@ -56,18 +56,38 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
 
 __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entry,
                                                            size_t elem_size) {
-  const uint16_t size = block ? block->size : 0;
+  const uint32_t size = block ? block->size() : 0;
   ESPHOME_DEBUG_ASSERT(size < UINT16_MAX);
   auto *grown =
       static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + 1) * elem_size));
-  auto *entries = reinterpret_cast<uint8_t *>(grown + 1);
+  // Word copies: the old block or the entry can be a constant block in ESP8266 flash
+  auto *dst = reinterpret_cast<uint32_t *>(grown + 1);
+  const size_t words = elem_size / sizeof(uint32_t);
   if (block) {
-    __builtin_memcpy(entries, block + 1, size * elem_size);
-    ::operator delete(block);
+    const auto *src = reinterpret_cast<const uint32_t *>(block + 1);
+    for (size_t i = 0; i < size * words; i++)
+      *dst++ = src[i];
+    if (!block->is_flash())
+      ::operator delete(block);
   }
-  __builtin_memcpy(entries + size * elem_size, entry, elem_size);
-  grown->size = size + 1;
+  const auto *src = static_cast<const uint32_t *>(entry);
+  for (size_t i = 0; i < words; i++)
+    dst[i] = src[i];
+  grown->word = size + 1;
   block = grown;
+}
+
+__attribute__((cold)) void callback_blocks_install(const void *records, size_t count) {
+  static constexpr size_t ELEM_SIZE = 2 * sizeof(void *);
+  const auto *record = static_cast<const CallbackBlockRecord *>(records);
+  for (; count != 0; count--) {
+    auto *&block = *static_cast<CallbackBlockHeader **>(record->manager);
+    // Generated code adds no callbacks to these managers before this; runtime adds come later, in setup()
+    ESPHOME_DEBUG_ASSERT(block == nullptr);
+    block = const_cast<CallbackBlockHeader *>(&record->header);
+    record = reinterpret_cast<const CallbackBlockRecord *>(reinterpret_cast<const uint8_t *>(record + 1) +
+                                                           record->header.size() * ELEM_SIZE);
+  }
 }
 
 static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,

@@ -462,28 +462,6 @@ class LineComment(Statement):
         return "\n".join(parts)
 
 
-def _block(body: list[str | Statement]) -> str:
-    lines = indent("\n".join(map(str, body)))
-    return f"{{\n{lines}\n}}"
-
-
-class IfStatement(Statement):
-    """``if (condition) { body }``."""
-
-    __slots__ = ("condition", "body")
-
-    def __init__(self, condition: SafeExpType, body: list[Statement]) -> None:
-        self.condition = safe_exp(condition)
-        self.body = body
-
-    def __str__(self) -> str:
-        condition = str(self.condition)
-        # Operator expressions already print their own parentheses
-        if not isinstance(self.condition, BinOpExpression | UnaryOpExpression):
-            condition = f"({condition})"
-        return f"if {condition} {_block(self.body)}"
-
-
 class ProgmemAssignmentExpression(AssignmentExpression):
     __slots__ = ("constexpr", "align")
 
@@ -1031,12 +1009,6 @@ def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
     return Pvariable(id_, rhs)
 
 
-def _signature(
-    return_type: SafeExpType, name: str, parameters: TemplateArgsType
-) -> str:
-    return f"{safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
-
-
 def declare_static_function(
     name: str,
     return_type: SafeExpType,
@@ -1046,26 +1018,17 @@ def declare_static_function(
 
     The body goes after the user includes, where every id is in scope.
     """
-    signature = f"static {_signature(return_type, name, parameters)}"
+    signature = (
+        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+    )
     add_global(RawStatement(f"{signature};"))
 
     def define(body: list[str | Statement]) -> RawExpression:
-        add_global_after_includes(RawStatement(f"{signature} {_block(body)}"))
+        lines = indent("\n".join(map(str, body)))
+        add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
         return RawExpression(name)
 
     return define
-
-
-def define_function(
-    qualified_name: str,
-    return_type: SafeExpType,
-    parameters: TemplateArgsType,
-    body: list[str | Statement],
-) -> RawExpression:
-    """Define a function its component declares in a header, after the user includes."""
-    signature = _signature(return_type, qualified_name, parameters)
-    add_global_after_includes(RawStatement(f"{signature} {_block(body)}"))
-    return RawExpression(qualified_name)
 
 
 def static_function(

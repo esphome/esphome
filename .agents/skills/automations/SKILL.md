@@ -85,48 +85,24 @@ automation.CallbackAutomation(
 )
 ```
 
-When the entity runs its automations itself and they are known at build time, give the entry
-`dispatch=cg.EntityDispatch(...)` instead of a callback method: code generation writes one function with an
-`if (entity == ::id) { calls; return; }` block per entity, so no entity holds a callback list for its YAML
-automations. Declare the function in the header under the dispatch's define (and add the define to
-`esphome/core/defines.h`) and call it from the entity, only for entities code generation flagged as having a block:
-```cpp
-#ifdef USE_BUTTON_PRESS_DISPATCH
-  if (this->has_dispatch_calls_())
-    button_press_dispatch(this);
-#endif
-```
+When the callbacks live in a `LazyCallbackManager` member, give the entry `listeners=cg.EntityListeners(...)`
+instead of a callback method. Code generation puts each entity's listeners in one constant block in flash and
+points the member at it after every automation is built, so they cost no RAM. The entity calls the manager as
+before; a runtime `add_on_*_callback()` copies the block to the heap once. The entity class declares
+`friend void ::setup();` and `friend void ::original_setup();` so generated `setup()` can name the member.
 ```python
-PRESS_DISPATCH = cg.EntityDispatch(
-    "esphome::button::button_press_dispatch",
-    Button,
-    [],
-    define="USE_BUTTON_PRESS_DISPATCH",
-)
+PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 _CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(CONF_ON_PRESS, dispatch=PRESS_DISPATCH),
+    automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),
 )
-
-
-def register_press_listener(button: MockObj, call: Expression) -> None:
-    PRESS_DISPATCH.add(button, call)
 ```
-```cpp
-#ifdef USE_BUTTON_PRESS_DISPATCH
-void button_press_dispatch(Button *b);  // in the header; add the define to esphome/core/defines.h
-#endif
-```
-The `register_*_listener()` wrapper lets other components add their listener in `to_code`, with no RAM: pass the
-call built with `parent_ref`. A listener that mirrors the entity passes its current state
-(`parent_ref(source).state`), not the dispatch's parameter, so a change another call makes meanwhile wins. They run in
-the order code generation adds them, mixed with the YAML automations. They run from boot, so a listener that used
-to be added in the component's `setup()` returns early until `this->is_ready()`. Existing entity types keep their
-`add_on_*_callback()` for backwards compatibility, on a `LazyCallbackManager` (a null pointer unless used). A **new**
-entity type has no existing callers, so it gets only the dispatch and `register_*_listener()`, no callback method or
-member. Code generation flags each entity with a block (`set_dispatch_calls_()`) once the automations are built, so a
-publish during generated setup runs nothing. C++ tests and benchmarks define the function themselves as a stand-in,
-call `set_dispatch_calls_()` on their entities, and add the define with `add_define_with_own_sources()` from
-`tests/testing_helpers.py` (see `tests/components/button/`).
+Install expects empty managers, so every listener that generated code registers on such an entity goes through
+`EntityListeners` too: `add(entity, call)` with a call built from `parent_ref` and `param()`, or
+`add_method(entity, obj, Class, "method")` for a method that takes the parameters. Pass `stage=SETUP` for a
+listener that used to be added in a `setup()`; it runs from boot, so it returns early until `is_ready()`.
+The entity component wraps this in a `register_*_listener()` function for other components (see
+`button.register_press_listener()`). Existing entity types keep `add_on_*_callback()` for backwards
+compatibility; a **new** entity type has no callers yet, so it gets only the member and the wrapper.
 
 **C++: no trigger class needed.** The callback registration method must be templatized to accept both
 `std::function` and lightweight forwarder structs (which avoid heap allocation):
