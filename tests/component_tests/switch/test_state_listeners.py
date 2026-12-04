@@ -51,7 +51,7 @@ def test_only_switches_with_listeners_get_a_block(
     assert "__sw_none__pstorage" not in blocks
     # The on_turn_on automation and the binary sensor follower through the shared method thunk
     record = _record(blocks, "sw_auto")
-    assert "reinterpret_cast<void *>((&esphome__" in record
+    assert "static_cast<esphome::callback_function_t<bool>>((&esphome__" in record
     assert (
         "callback_method_thunk<binary_sensor::BinarySensor, (&binary_sensor::BinarySensor::publish_state), bool>"
         in record
