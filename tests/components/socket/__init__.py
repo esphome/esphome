@@ -16,5 +16,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         # The gtests link against the filtered helper files.
         socket_component.require_tcp_listener()
         cg.add_define("USE_SOCKET_IPV4_ALLOW")
+        cg.add_define("USE_SOCKET_TCP_LISTENER_REJECT")
 
     manifest.to_code = to_code_testing
