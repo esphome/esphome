@@ -119,10 +119,10 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
 
-  /// Get the instance index (position in Application's serial_proxies_ vector)
+  /// Get the instance index (position in App.get_serial_proxies())
   uint32_t get_instance_index() const { return this->instance_index_; }
 
-  /// Set the instance index (called by Application::register_serial_proxy)
+  /// Set the instance index (from codegen, its position in App.get_serial_proxies())
   void set_instance_index(uint32_t index) { this->instance_index_ = index; }
 
   /// Set the human-readable port name (from YAML configuration)
