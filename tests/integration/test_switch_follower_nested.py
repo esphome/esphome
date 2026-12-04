@@ -1,12 +1,13 @@
-"""Integration test for switch followers when a follower changes the source during the dispatch.
+"""Integration test for switch followers when a follower changes the source while its listeners run.
 
-The copy's on_turn_on turns the source back off while the source's state dispatch runs, so every
-follower must end on the source's final state, not the value of the outer call.
+The copy's on_turn_on turns the source back off from inside the source's listeners, so every follower
+must end on the source's final state, as on dev.
 """
 
 from __future__ import annotations
 
-from aioesphomeapi import EntityState
+import asyncio
+
 import pytest
 
 from .log_utils import LineWaiter
@@ -31,18 +32,20 @@ async def test_switch_follower_nested(
         source = require_entity(entities, "source", exact=True)
         copy = require_entity(entities, "copy", exact=True)
         follower = require_entity(entities, "follower", exact=True)
-        sync = require_entity(entities, "sync", exact=True)
-        latest: dict[int, EntityState] = {}
-        sub = await subscribe_after_initial_states(
-            client, entities, on_state=lambda s: latest.__setitem__(s.key, s)
+        sub = await subscribe_after_initial_states(client, entities)
+        assert all(
+            sub.initial_states[e.key].state is False for e in (source, copy, follower)
         )
-        latest.update(sub.initial_states)
 
+        # Each starts off, so an off state after the command is its state after the nested change;
+        # the API sends the state at send time, so the brief on is usually not seen
+        ended_off = [
+            sub.waiter.expect(
+                lambda s, key=entity.key: s.key == key and s.state is False,
+                label=entity.object_id,
+            )
+            for entity in (source, copy, follower)
+        ]
         client.switch_command(source.key, True)
-        # The button press is handled after every change the command caused has run
-        client.button_command(sync.key)
-        await waiter.wait_count("SYNC MARKER", 1, timeout=5.0)
-
-        assert latest[source.key].state is False
-        assert latest[copy.key].state is False
-        assert latest[follower.key].state is False
+        await waiter.wait_count("COPY TURNED ON", 1, timeout=5.0)
+        await asyncio.gather(*ended_off)

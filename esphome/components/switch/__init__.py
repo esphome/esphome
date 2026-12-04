@@ -1,7 +1,7 @@
 from collections.abc import Callable
 
 from esphome import automation, preferences
-from esphome.automation import maybe_simple_id, parent_ref
+from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import (
@@ -247,35 +247,30 @@ def switch_schema(
     return result
 
 
-STATE_DISPATCH = cg.EntityDispatch(
-    "esphome::switch_::switch_state_dispatch",
-    Switch,
-    [(cg.bool_, "state")],
-    define="USE_SWITCH_STATE_DISPATCH",
-)
+STATE_LISTENERS = cg.EntityListeners(Switch, "state_callback_", [(cg.bool_, "state")])
 
 
-def register_state_listener(switch: MockObj, call: Expression) -> None:
-    """Run ``call`` (built with ``parent_ref``) on each state change of ``switch``, from the generated
-    dispatch, before ``add_on_state_callback()`` listeners. Needs no RAM. A call that mirrors the switch
-    reads ``parent_ref(switch).state``, so a change made meanwhile is kept.
-    """
-    STATE_DISPATCH.add(switch, call)
+def register_state_listener(
+    switch: MockObj, call: Expression, *, stage: int = STATE_LISTENERS.MAIN
+) -> None:
+    """Run ``call`` (built with ``parent_ref`` and ``STATE_LISTENERS.param("state")``, the published state) on
+    each state change of ``switch``, from its listener block in flash. Needs no RAM."""
+    STATE_LISTENERS.add(switch, call, stage=stage)
 
 
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
-        CONF_ON_STATE, args=[(bool, "x")], dispatch=STATE_DISPATCH
+        CONF_ON_STATE, args=[(bool, "x")], listeners=STATE_LISTENERS
     ),
     automation.CallbackAutomation(
         CONF_ON_TURN_ON,
         forwarder=automation.TriggerOnTrueForwarder,
-        dispatch=STATE_DISPATCH,
+        listeners=STATE_LISTENERS,
     ),
     automation.CallbackAutomation(
         CONF_ON_TURN_OFF,
         forwarder=automation.TriggerOnFalseForwarder,
-        dispatch=STATE_DISPATCH,
+        listeners=STATE_LISTENERS,
     ),
 )
 
@@ -297,7 +292,14 @@ async def setup_switch_core_(var, config):
         from esphome.components import mqtt
 
         if not mqtt.never_publishes(config):
-            register_state_listener(var, parent_ref(mqtt_).on_switch_state())
+            STATE_LISTENERS.add_method(
+                var,
+                mqtt_,
+                mqtt.MQTTSwitchComponent,
+                "on_switch_state",
+                stage=STATE_LISTENERS.SETUP,
+                setup_priority=mqtt.SETUP_PRIORITY,
+            )
 
     setup_device_class(config)
 

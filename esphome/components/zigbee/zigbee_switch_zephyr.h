@@ -61,8 +61,8 @@ class ZigbeeSwitch final : public ZigbeeEntity, public Component {
   ZigbeeSwitch(switch_::Switch *s) : switch_(s) {}
   void set_cluster_attributes(BinaryAttrs &cluster_attributes) { this->cluster_attributes_ = &cluster_attributes; }
 
-  /// From the switch's state dispatch.
-  void on_switch_state();
+  /// From the switch's listener block.
+  void on_switch_state(bool state);
 
   void dump_config() override;
 

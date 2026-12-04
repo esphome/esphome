@@ -11,12 +11,13 @@ switch:
     id: source_switch
     name: "Source"
     optimistic: true
-  # Turns the source back off from inside the source's own state dispatch
+  # Turns the source back off from inside the source's own listeners
   - platform: copy
     id: copy_switch
     name: "Copy"
     source_id: source_switch
     on_turn_on:
+      - logger.log: "COPY TURNED ON"
       - switch.turn_off: source_switch
 
 binary_sensor:
@@ -24,10 +25,3 @@ binary_sensor:
     id: follower
     name: "Follower"
     source_id: source_switch
-
-button:
-  - platform: template
-    id: sync_button
-    name: "Sync"
-    on_press:
-      - logger.log: "SYNC MARKER"

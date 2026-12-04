@@ -565,13 +565,20 @@ def _entity_topic(
     return f"{default_topic}/{suffix}" if default_topic else None
 
 
+# setup_priority::AFTER_CONNECTION, from MQTTComponent::get_setup_priority()
+SETUP_PRIORITY = 100.0
+
+
 def never_publishes(config: ConfigType) -> bool:
-    """Whether the entity's MQTT component is internal whatever the topic prefix."""
+    """Whether the entity's MQTT component has an empty custom state or command topic, so it never publishes.
+
+    Without a custom topic it follows the entity's internal flag, which can change before its setup().
+    """
     if CONF_STATE_TOPIC in config:
         return config[CONF_STATE_TOPIC] == ""
     if CONF_COMMAND_TOPIC in config:
         return config[CONF_COMMAND_TOPIC] == ""
-    return config.get(CONF_INTERNAL, False)
+    return False
 
 
 def _entity_subscriptions(
@@ -580,11 +587,11 @@ def _entity_subscriptions(
     """Yield the subscriptions an entity's MQTT component always makes, as known topics."""
     component_type, subscriptions = _COMMAND_TOPICS[str(config[CONF_MQTT_ID].type)]
     # Mirrors MQTTComponent::compute_is_internal_(): internal components never subscribe
-    if never_publishes(config) or (
-        not topic_prefix
-        and CONF_STATE_TOPIC not in config
-        and CONF_COMMAND_TOPIC not in config
-    ):
+    if CONF_STATE_TOPIC in config or CONF_COMMAND_TOPIC in config:
+        internal = never_publishes(config)
+    else:
+        internal = not topic_prefix or config.get(CONF_INTERNAL, False)
+    if internal:
         return
     default_topic = ""
     if topic_prefix:

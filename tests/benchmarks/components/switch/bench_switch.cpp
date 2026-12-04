@@ -11,7 +11,11 @@ static constexpr int kInnerIterations = 2000;
 class BenchSwitch : public switch_::Switch {
  public:
   void configure(const char *name) { this->configure_entity_(name, 0x12345678, 0); }
-  void set_dispatch_calls() { this->set_dispatch_calls_(); }
+  // As generated setup() does: point the state callbacks at a constant block
+  void install_listeners(ConstantCallbackBlock<void(bool), 1> &record) {
+    record.manager = &this->state_callback_;
+    callback_blocks_install(&record, 1);
+  }
 
  protected:
   void write_state(bool state) override { this->publish_state(state); }
@@ -78,21 +82,27 @@ static void SwitchPublish_WithCallback(benchmark::State &state) {
 BENCHMARK(SwitchPublish_WithCallback);
 
 // --- Switch::publish_state() with a listener added in codegen ---
-// Measures the call into the generated dispatch function.
+// Measures the call through the switch's constant listener block.
 
 static uint64_t listener_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static BenchSwitch listened_switch;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static void on_state(const bool & /*state*/) { listener_count++; }
+// What codegen emits for an on_state automation that is one static function
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static ConstantCallbackBlock<void(bool), 1> listener_block = {
+    nullptr,
+    {CallbackBlockHeader::FLASH | 1u},
+    {{&callback_function_thunk<bool>, reinterpret_cast<void *>(&on_state)}}};
 
 static void SwitchPublish_WithListener(benchmark::State &state) {
-  // Flagged as codegen does for a switch with a block
-  listened_switch.configure("test_switch");
-  listened_switch.set_dispatch_calls();
-  listened_switch.set_restore_mode(switch_::SWITCH_ALWAYS_OFF);
-  listened_switch.publish_state(false);
+  BenchSwitch sw;
+  sw.configure("test_switch");
+  sw.install_listeners(listener_block);
+  sw.set_restore_mode(switch_::SWITCH_ALWAYS_OFF);
+  sw.publish_state(false);
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
-      listened_switch.publish_state(i % 2 == 0);
+      sw.publish_state(i % 2 == 0);
     }
     benchmark::DoNotOptimize(listener_count);
   }
@@ -159,11 +169,3 @@ static void SwitchPublish_Inverted(benchmark::State &state) {
 BENCHMARK(SwitchPublish_Inverted);
 
 }  // namespace esphome::benchmarks
-
-namespace esphome::switch_ {
-// Stands in for the function codegen writes from the YAML automations and codegen listeners
-void switch_state_dispatch(Switch *s, bool /*state*/) {
-  if (s == &benchmarks::listened_switch)
-    benchmarks::listener_count++;
-}
-}  // namespace esphome::switch_
