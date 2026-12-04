@@ -24,9 +24,9 @@ class TestButton : public Button {
 static void on_press() { events.push_back(1); }
 
 TEST(ButtonPress, PressRunsTheActionAndEveryListener) {
-  TestButton button;
   ConstantCallbackBlock<void(), 1> block{
       nullptr, {CallbackBlockHeader::FLASH | 1u}, {{&callback_function_thunk<>, reinterpret_cast<void *>(&on_press)}}};
+  TestButton button;
   button.install_listeners(block);
   button.add_on_press_callback([]() { events.push_back(2); });
   button.add_on_press_callback([]() { events.push_back(3); });
