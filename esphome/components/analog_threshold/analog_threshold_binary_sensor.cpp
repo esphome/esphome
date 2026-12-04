@@ -19,18 +19,14 @@ void AnalogThresholdBinarySensor::setup() {
   }
 }
 
-void AnalogThresholdBinarySensor::set_sensor(sensor::Sensor *analog_sensor) {
-  this->sensor_ = analog_sensor;
-
-  this->sensor_->add_on_state_callback([this](float sensor_value) {
-    // if there is an invalid sensor reading, ignore the change and keep the current state
-    if (!std::isnan(sensor_value)) {
-      // Use raw_state_ for hysteresis logic, not this->state which is post-filter
-      this->raw_state_ =
-          sensor_value >= (this->raw_state_ ? this->lower_threshold_.value() : this->upper_threshold_.value());
-      this->publish_state(this->raw_state_);
-    }
-  });
+void AnalogThresholdBinarySensor::on_sensor_state(float sensor_value) {
+  // if there is an invalid sensor reading, ignore the change and keep the current state
+  if (!std::isnan(sensor_value)) {
+    // Use raw_state_ for hysteresis logic, not this->state which is post-filter
+    this->raw_state_ =
+        sensor_value >= (this->raw_state_ ? this->lower_threshold_.value() : this->upper_threshold_.value());
+    this->publish_state(this->raw_state_);
+  }
 }
 
 void AnalogThresholdBinarySensor::dump_config() {

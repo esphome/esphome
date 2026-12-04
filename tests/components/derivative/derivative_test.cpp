@@ -20,7 +20,9 @@ template<uint32_t MS_PER_UNIT = 1000> struct Fixture {
   int publishes{0};
   float last_rate{NAN};
 
-  Fixture() : derivative(&this->source) {
+  Fixture() {
+    // Stands in for the generated listener block entry
+    this->source.add_on_state_callback([this](float state) { this->derivative.on_source_state(state); });
     this->derivative.add_on_state_callback([this](float rate) {
       this->publishes++;
       this->last_rate = rate;

@@ -37,7 +37,10 @@ async def to_code(config: ConfigType) -> None:
     var = await binary_sensor.new_binary_sensor(config)
     await cg.register_component(var, config)
 
-    await cg.add_variable(var.set_sensor, config[CONF_SENSOR_ID])
+    source = await cg.add_variable(var.set_sensor, config[CONF_SENSOR_ID])
+    sensor.VALUE_LISTENERS.add_method(
+        source, var, AnalogThresholdBinarySensor, "on_sensor_state"
+    )
 
     if isinstance(config[CONF_THRESHOLD], dict):
         lower = await cg.templatable(config[CONF_THRESHOLD][CONF_LOWER], [], cg.float_)

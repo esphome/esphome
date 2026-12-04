@@ -158,7 +158,6 @@ from esphome.core import (
 )
 from esphome.core.config import UNIT_OF_MEASUREMENT_MAX_LENGTH
 from esphome.core.entity_helpers import (
-    FollowEntity,
     SubEntities,
     entity_duplicate_validator,
     lazy_load_setup,
@@ -1234,32 +1233,30 @@ async def _build_chain_filters(config: list[ConfigType]) -> list:
     )
 
 
-VALUE_DISPATCH = cg.EntityDispatch(
-    "esphome::sensor::sensor_value_dispatch",
+VALUE_LISTENERS = cg.EntityListeners(Sensor, "callback_", [(cg.float_, "state")])
+# Without filters the raw value is the filtered one, as add_on_raw_state_callback() does
+RAW_LISTENERS = cg.EntityListeners(
     Sensor,
+    "raw_callback_",
     [(cg.float_, "state")],
-    define="USE_SENSOR_VALUE_DISPATCH",
-)
-RAW_DISPATCH = cg.EntityDispatch(
-    "esphome::sensor::sensor_raw_dispatch",
-    Sensor,
-    [(cg.float_, "state")],
-    define="USE_SENSOR_RAW_DISPATCH",
+    member_without=("USE_SENSOR_FILTER", "callback_"),
 )
 
 
-def register_value_listener(sensor: MockObj, call: Expression) -> None:
-    """Run ``call`` (built with ``parent_ref``) on each filtered value of ``sensor``, from the generated
-    dispatch, before ``add_on_state_callback()`` listeners; a mirror reads ``parent_ref(sensor).state``."""
-    VALUE_DISPATCH.add(sensor, call)
+def register_value_listener(
+    sensor: MockObj, call: Expression, *, stage: int = VALUE_LISTENERS.MAIN
+) -> None:
+    """Run ``call`` (built with ``parent_ref`` and ``VALUE_LISTENERS.param("state")``, the filtered value) on
+    each value of ``sensor``, from its listener block in flash. Needs no RAM."""
+    VALUE_LISTENERS.add(sensor, call, stage=stage)
 
 
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
-        CONF_ON_VALUE, args=[(float, "x")], dispatch=VALUE_DISPATCH
+        CONF_ON_VALUE, args=[(float, "x")], listeners=VALUE_LISTENERS
     ),
     automation.CallbackAutomation(
-        CONF_ON_RAW_VALUE, args=[(float, "x")], dispatch=RAW_DISPATCH
+        CONF_ON_RAW_VALUE, args=[(float, "x")], listeners=RAW_LISTENERS
     ),
 )
 
@@ -1294,7 +1291,14 @@ async def setup_sensor_core_(var, config):
         from esphome.components import mqtt
 
         if not mqtt.never_publishes(config):
-            register_value_listener(var, automation.parent_ref(mqtt_).on_sensor_state())
+            VALUE_LISTENERS.add_method(
+                var,
+                mqtt_,
+                mqtt.MQTTSensorComponent,
+                "on_sensor_state",
+                stage=VALUE_LISTENERS.SETUP,
+                setup_priority=mqtt.SETUP_PRIORITY,
+            )
         if (
             expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED)
         ) is not cv.UNDEFINED:
@@ -1327,8 +1331,12 @@ def sub_sensors(
     return SubEntities(new_sensor, config, parent)
 
 
-# Makes a plain sensor follow another sensor: follow_sensor(entity, source)
-follow_sensor = FollowEntity("add_on_state_callback", ((cg.float_, "x"),), "x")
+def follow_sensor(entity: MockObj, source: MockObj) -> None:
+    """Make the plain sensor ``entity`` publish every value of the sensor ``source``."""
+    register_value_listener(
+        source,
+        automation.parent_ref(entity).publish_state(VALUE_LISTENERS.param("state")),
+    )
 
 
 SENSOR_IN_RANGE_CONDITION_SCHEMA = cv.All(

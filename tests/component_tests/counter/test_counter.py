@@ -29,8 +29,8 @@ def test_counter_sensor_option_registers_source(
     """Only the counter with a sensor option counts that sensor's updates."""
     main_cpp = generate_main(component_config_path("counter_test.yaml"))
 
-    assert "counter_a->count_updates_from(source_sensor);" in main_cpp
-    assert main_cpp.count("count_updates_from") == 1
+    entry = "&esphome::callback_method_thunk<&counter::CounterSensor::on_source_update, float>"
+    assert main_cpp.count(entry) == 1
 
 
 def test_counter_binary_sensor_option_registers_source(

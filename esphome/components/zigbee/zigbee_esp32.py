@@ -39,7 +39,7 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from esphome.coroutine import CoroPriority, coroutine_with_priority
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import CallExpression, MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -545,16 +545,28 @@ async def add_component(
         zb_attr = await cg.get_variable(attr[CONF_ID])
         template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
         connected.append((zb_attr, template_arg))
-        if attr.get(CONF_LAMBDA) is not None:
-            lambda_ = await cg.process_lambda(
-                attr[CONF_LAMBDA],
-                [(cg.float_, "x")],
-                return_type=get_c_type(attr[CONF_TYPE]),
-            )
-            cg.add(zb_attr.connect(template_arg, entity, lambda_))
-        else:
-            cg.add(zb_attr.connect(template_arg, entity))
+        cg.add(zb_attr.connect(template_arg, entity))
     return connected
+
+
+async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
+    # sensor is loaded already: only its setup calls this
+    from esphome.components import sensor
+
+    state = sensor.VALUE_LISTENERS.param("state")
+    for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
+        zb_attr = automation.parent_ref(await cg.get_variable(attr[CONF_ID]))
+        value_type = get_c_type(attr[CONF_TYPE])
+        if (lambda_conf := attr.get(CONF_LAMBDA)) is not None:
+            lambda_ = await cg.process_lambda(
+                lambda_conf, [(cg.float_, "x")], return_type=value_type
+            )
+            call = zb_attr.set_attr(
+                cg.TemplateArguments(value_type), CallExpression(lambda_, state)
+            )
+        else:
+            call = zb_attr.set_sensor_state(cg.TemplateArguments(value_type), state)
+        sensor.register_value_listener(entity, call)
 
 
 async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:

@@ -143,7 +143,10 @@ class Sensor : public EntityBase {
   void internal_send_state_to_frontend(float state);
 
  protected:
-  void send_state_(float state);
+  // Generated setup() points the callback managers at their listener blocks in flash
+  friend void ::setup();
+  friend void ::original_setup();
+
 #ifdef USE_SENSOR_FILTER
   float raw_state_{NAN};                           ///< The last state passed to publish_state(), before filters.
   LazyCallbackManager<void(float)> raw_callback_;  ///< Storage for raw state callbacks.
@@ -182,14 +185,5 @@ inline float source_value(const Sensor *sensor, float min, float max) {
     return NAN;
   return value;
 }
-
-#ifdef USE_SENSOR_VALUE_DISPATCH
-/// Generated: runs the on_value automations and codegen listeners of s.
-void sensor_value_dispatch(Sensor *s, float state);
-#endif
-#ifdef USE_SENSOR_RAW_DISPATCH
-/// Generated: runs the on_raw_value automations of s.
-void sensor_raw_dispatch(Sensor *s, float state);
-#endif
 
 }  // namespace esphome::sensor

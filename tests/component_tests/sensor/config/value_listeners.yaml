@@ -26,3 +26,8 @@ sensor:
     id: s_plain
     name: Plain
     internal: true
+  - platform: copy
+    id: s_copy
+    name: Copy
+    source_id: s_auto
+    mqtt_id: s_copy_mqtt

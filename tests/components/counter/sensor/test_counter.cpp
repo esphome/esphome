@@ -50,7 +50,8 @@ TEST_F(CounterTest, IncrementWrapsAtInt64Limits) {
 
 TEST_F(CounterTest, CountsEachPublishFromSource) {
   sensor::Sensor source;
-  this->counter_.count_updates_from(&source);
+  // Stands in for the generated listener block entry
+  source.add_on_state_callback([this](float state) { this->counter_.on_source_update(state); });
 
   // The counted value is unrelated to what the source publishes.
   source.publish_state(10.0f);
@@ -61,7 +62,8 @@ TEST_F(CounterTest, CountsEachPublishFromSource) {
 
 TEST_F(CounterTest, SourceUpdatesAddToCurrentValue) {
   sensor::Sensor source;
-  this->counter_.count_updates_from(&source);
+  // Stands in for the generated listener block entry
+  source.add_on_state_callback([this](float state) { this->counter_.on_source_update(state); });
 
   this->counter_.set_value(100);
   source.publish_state(1.0f);

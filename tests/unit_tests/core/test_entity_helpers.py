@@ -2080,15 +2080,6 @@ async def test_sub_entities_create_from_whole_config(
     ("follow", "expected"),
     [
         (
-            sensor.follow_sensor,
-            [
-                (
-                    "src->add_on_state_callback([](float x) -> void {\n"
-                    "    ::dst->publish_state(x);\n})"
-                )
-            ],
-        ),
-        (
             text_sensor.follow_text_sensor,
             [
                 (

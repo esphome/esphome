@@ -13,7 +13,11 @@ static constexpr int kInnerIterations = 2000;
 class TestSensor : public sensor::Sensor {
  public:
   void configure(const char *name) { this->configure_entity_(name, 0x12345678, 0); }
-  void set_dispatch_calls() { this->set_dispatch_calls_(); }
+  // As generated setup() does: point the value callbacks at a constant block
+  void install_listeners(ConstantCallbackBlock<void(float), 1> &record) {
+    record.manager = &this->callback_;
+    callback_blocks_install(&record, 1);
+  }
 };
 
 // --- Sensor::publish_state() with no callbacks registered ---
@@ -55,19 +59,25 @@ static void SensorPublish_WithCallback(benchmark::State &state) {
 BENCHMARK(SensorPublish_WithCallback);
 
 // --- Sensor::publish_state() with an on_value listener ---
-// Measures the calls into the generated dispatch functions (the raw one is an empty stand-in).
+// Measures the call through the sensor's constant listener block.
 
 static float listener_value = 0.0f;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static TestSensor listened_sensor;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static void on_value(const float &value) { listener_value = value; }
+// What codegen emits for an on_value automation that is one static function
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static ConstantCallbackBlock<void(float), 1> listener_block = {
+    nullptr,
+    {CallbackBlockHeader::FLASH | 1u},
+    {{&callback_function_thunk<float>, reinterpret_cast<void *>(&on_value)}}};
 
 static void SensorPublish_WithListener(benchmark::State &state) {
-  // Flagged as codegen does for a sensor with a block
-  listened_sensor.configure("test_sensor");
-  listened_sensor.set_dispatch_calls();
+  TestSensor sensor;
+  sensor.configure("test_sensor");
+  sensor.install_listeners(listener_block);
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
-      listened_sensor.publish_state(static_cast<float>(i));
+      sensor.publish_state(static_cast<float>(i));
     }
     benchmark::DoNotOptimize(listener_value);
   }
@@ -99,12 +109,3 @@ static void SensorPublish_SameValue(benchmark::State &state) {
 BENCHMARK(SensorPublish_SameValue);
 
 }  // namespace esphome::benchmarks
-
-namespace esphome::sensor {
-// Stand in for the functions codegen writes
-void sensor_value_dispatch(Sensor *s, float state) {
-  if (s == &benchmarks::listened_sensor)
-    benchmarks::listener_value = state;
-}
-void sensor_raw_dispatch(Sensor * /*s*/, float /*state*/) {}
-}  // namespace esphome::sensor
