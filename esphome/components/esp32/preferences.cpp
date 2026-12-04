@@ -14,6 +14,10 @@
 
 #ifdef USE_ESP32_NVS_PLAINTEXT_MIGRATION
 #include <esp_partition.h>
+// Also catches ESP-IDF builds that link arduino-esp32 as a component, which config validation cannot see
+#if defined(USE_ARDUINO) && !defined(CLANG_TIDY)
+#error "migrate_plaintext cannot be used with arduino-esp32: initArduino() starts NVS before the data is moved"
+#endif
 #endif
 
 namespace esphome::esp32 {
