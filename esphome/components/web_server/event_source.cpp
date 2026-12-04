@@ -95,7 +95,7 @@ void AsyncEventSource::adopt_pending_sessions_main_loop_() {
 }
 // NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 
-void AsyncEventSource::try_send_nodefer(const char *message, size_t message_len, const char *event, uint32_t id,
+void AsyncEventSource::try_send_nodefer(const char *message, size_t message_len, ESPHOME_PGM_P event, uint32_t id,
                                         uint32_t reconnect) {
   for (auto *ses = this->sessions_; ses != nullptr; ses = ses->next_) {
     if (ses->is_connected()) {
@@ -125,7 +125,7 @@ void AsyncEventSourceResponse::start_session_main_loop_() {
   // The tcp send buffer is empty on connect. A refusal is a closing session or a failed tail
   // allocation; nothing retries the greeting, so close and let the client reconnect.
   auto message = ws->get_config_json();
-  if (!this->try_send_nodefer(message.c_str(), message.size(), "ping", millis(), 30000)) {
+  if (!this->try_send_nodefer(message.c_str(), message.size(), ESPHOME_PSTR("ping"), millis(), 30000)) {
     // A stream already closing (its head did not go out whole) is not a failed greeting
     if (!this->is_closing()) {
       ESP_LOGW(TAG, "Config not sent to stream %d", this->log_id());
@@ -145,7 +145,7 @@ void AsyncEventSourceResponse::start_session_main_loop_() {
     // Groups the socket does not take yet queue in the tail behind the ping. A refusal means the
     // tail is full or the stream is closing; the remaining groups are not sent. The session stays
     // up on purpose: partial grouping beats a reconnect loop on a slow link.
-    if (!this->try_send_nodefer(message.c_str(), message.size(), "sorting_group")) {
+    if (!this->try_send_nodefer(message.c_str(), message.size(), ESPHOME_PSTR("sorting_group"))) {
       // A stream closing mid-greeting is not a failed send
       if (!this->is_closing()) {
         ESP_LOGW(TAG, "Sorting groups not sent to stream %d", this->log_id());
@@ -321,7 +321,7 @@ AsyncEventSourceResponse::JsonPrepareResult AsyncEventSourceResponse::prepare_js
   }
 
   char prefix[PREFIX_BUF_SIZE];
-  const size_t prefix_len = build_chunk_prefix(prefix, sizeof(prefix), "state", 0, 0, true);
+  const size_t prefix_len = build_chunk_prefix(prefix, sizeof(prefix), ESPHOME_PSTR("state"), 0, 0, true);
 
   // Nothing reaches the wire until the complete document and its framing are owned by the caller.
   size_t json_len = 0;
@@ -365,7 +365,7 @@ bool AsyncEventSourceResponse::send_json_(void *source, message_generator_t *gen
   const auto result = this->prepare_json_(source, generator, buffer, &size);
   switch (result) {
     case JsonPrepareResult::JSON_PREPARE_RESULT_BUFFER:
-      return this->try_send_nodefer(buffer, size, "state");
+      return this->try_send_nodefer(buffer, size, ESPHOME_PSTR("state"));
     case JsonPrepareResult::JSON_PREPARE_RESULT_TAIL:
       this->drain_tail_();
       return true;
@@ -405,8 +405,8 @@ bool AsyncEventSourceResponse::drain_if_idle_() {
   return !this->is_closing();
 }
 
-bool AsyncEventSourceResponse::try_send_nodefer(const char *message, size_t message_len, const char *event, uint32_t id,
-                                                uint32_t reconnect) {
+bool AsyncEventSourceResponse::try_send_nodefer(const char *message, size_t message_len, ESPHOME_PGM_P event,
+                                                uint32_t id, uint32_t reconnect) {
   if (!this->drain_if_idle_()) {
     return false;
   }
