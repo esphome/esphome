@@ -1,7 +1,7 @@
 from collections.abc import Callable
 
 from esphome import automation, preferences
-from esphome.automation import maybe_simple_id
+from esphome.automation import maybe_simple_id, parent_ref
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import (
@@ -39,7 +39,7 @@ from esphome.core.entity_helpers import (
     setup_device_class,
     setup_entity,
 )
-from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.cpp_generator import Expression, MockObj, MockObjClass
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@esphome/core"]
@@ -247,19 +247,37 @@ def switch_schema(
     return result
 
 
+STATE_DISPATCH = cg.EntityDispatch(
+    "esphome::switch_::switch_state_dispatch",
+    Switch,
+    [(cg.bool_, "state")],
+    define="USE_SWITCH_STATE_DISPATCH",
+)
+# The published state, for the call given to register_state_listener()
+STATE = STATE_DISPATCH.param("state")
+
+
+def register_state_listener(switch: MockObj, call: Expression) -> None:
+    """Run ``call`` on each state change of ``switch``, from the generated dispatch function, so
+    the switch keeps no callback list. Call it from ``to_code``; pass the new state as ``STATE``
+    and name variables with ``automation.parent_ref`` (``parent_ref(parent).on_state(STATE)``).
+    """
+    STATE_DISPATCH.add(switch, call)
+
+
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
-        CONF_ON_STATE, "add_on_state_callback", [(bool, "x")]
+        CONF_ON_STATE, args=[(bool, "x")], dispatch=STATE_DISPATCH
     ),
     automation.CallbackAutomation(
         CONF_ON_TURN_ON,
-        "add_on_state_callback",
         forwarder=automation.TriggerOnTrueForwarder,
+        dispatch=STATE_DISPATCH,
     ),
     automation.CallbackAutomation(
         CONF_ON_TURN_OFF,
-        "add_on_state_callback",
         forwarder=automation.TriggerOnFalseForwarder,
+        dispatch=STATE_DISPATCH,
     ),
 )
 
@@ -275,7 +293,10 @@ async def setup_switch_core_(var, config):
 
     CORE.add_job(_build_switch_automations, var, config)
 
-    await entity_helpers.setup_entity_integrations(var, config)
+    if (
+        mqtt_ := await entity_helpers.setup_entity_integrations(var, config)
+    ) is not None:
+        register_state_listener(var, parent_ref(mqtt_).on_switch_state(STATE))
 
     setup_device_class(config)
 

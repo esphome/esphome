@@ -1,3 +1,4 @@
+from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import switch
 import esphome.config_validation as cv
@@ -36,4 +37,5 @@ async def to_code(config: ConfigType) -> None:
     var = await switch.new_switch(config)
     await cg.register_component(var, config)
 
-    await cg.add_variable(var.set_source_switch, config[CONF_SOURCE_ID])
+    source = await cg.add_variable(var.set_source_switch, config[CONF_SOURCE_ID])
+    switch.register_state_listener(source, parent_ref(var).publish_state(switch.STATE))

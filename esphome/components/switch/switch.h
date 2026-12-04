@@ -98,7 +98,11 @@ class Switch : public EntityBase {
    *
    * @param callback The void(bool) callback.
    */
-  template<typename F> void add_on_state_callback(F &&callback) {
+  template<typename F>
+  ESPDEPRECATED("Add the listener from to_code with switch.register_state_listener() instead, which needs no RAM. "
+                "Removed in 2027.7.0",
+                "2027.1.0")
+  void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
 
@@ -147,14 +151,19 @@ class Switch : public EntityBase {
   // Pointer first (4 bytes)
   ESPPreferenceObject rtc_;
 
-  // 4 bytes on 32-bit (8 bytes with MQTT)
-  EntityCallbackManager<void(bool)> state_callback_{};
+  // Only for the deprecated add_on_state_callback(): a null pointer unless one is added
+  LazyCallbackManager<void(bool)> state_callback_{};
 
   // Small types grouped together
   Deduplicator<bool> publish_dedup_;  // 3 bytes (bool has_value_ + bool value_unknown_ + bool last_value_)
   bool inverted_{false};              // 1 byte
   // Total: 4 bytes, no padding
 };
+
+#ifdef USE_SWITCH_STATE_DISPATCH
+/// Generated from the YAML state automations and the listeners added in codegen: runs those of s.
+void switch_state_dispatch(Switch *s, bool state);
+#endif
 
 #define LOG_SWITCH(prefix, type, obj) log_switch((TAG), (prefix), LOG_STR_LITERAL(type), (obj))
 void log_switch(const char *tag, const char *prefix, const char *type, Switch *obj);

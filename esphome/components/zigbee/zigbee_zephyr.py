@@ -1,6 +1,7 @@
 import datetime as dt
 import random
 
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components.const import CONF_MANUFACTURER
 from esphome.components.zephyr import zephyr_add_prj_conf
@@ -421,6 +422,12 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
         "ZB_HA_CUSTOM_ATTR_DEVICE_ID",
     )
     await add_zcl_device_handler(config, var, ep_id)
+    # switch is loaded already: only its setup calls this
+    from esphome.components import switch
+
+    switch.register_state_listener(
+        entity, automation.parent_ref(var).on_switch_state(switch.STATE)
+    )
 
 
 async def _add_number(
