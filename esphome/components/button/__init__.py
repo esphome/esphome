@@ -137,7 +137,7 @@ def register_press_listener(button: MockObj, call: Expression) -> None:
     """Run ``call`` on each press of ``button``, from the generated dispatch function, so the
     button keeps no callback list. Call it from ``to_code``; name variables in ``call`` with
     ``automation.parent_ref`` (``parent_ref(parent).on_press()``). Calls run after
-    ``press_action()``; listeners added in ``to_code`` run before the YAML automations.
+    ``press_action()``, in the order code generation adds them, so do not rely on their order.
     """
     PRESS_DISPATCH.add(button, call)
 
