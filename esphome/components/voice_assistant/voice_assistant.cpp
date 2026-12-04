@@ -275,13 +275,14 @@ void VoiceAssistant::reset_conversation_id() {
   ESP_LOGD(TAG, "reset conversation ID");
 }
 
-void VoiceAssistant::stream_api_audio_() {
+bool VoiceAssistant::stream_api_audio_(bool end_of_audio) {
   // Both microphone channels are sent together, if configured. Home Assistant feeds one of the
   // channels to its speech-to-text stream and treats an empty payload on that channel as
   // end-of-stream, and the device cannot know which channel it picked, so only send once every
   // configured channel has audio exposed, and always send them together. We don't target any
   // particular message size: Home Assistant re-chunks the audio, and each fill() exposes at most
-  // SEND_BUFFER_SIZE bytes.
+  // SEND_BUFFER_SIZE bytes. Just before the end of audio the stream ends anyway, so what one channel
+  // holds beyond the other is sent on its own.
   while (true) {
     // fill() exposes a new chunk, or returns 0 if a previous chunk is still exposed; available()
     // reports the currently exposed bytes either way.
@@ -295,14 +296,15 @@ void VoiceAssistant::stream_api_audio_() {
 
     const bool channel_empty = (available == 0);
     const bool channel2_empty = (this->audio_source2_ != nullptr) && (available2 == 0);
-    if (channel_empty || channel2_empty) {
+    const bool all_sent = (available == 0) && (available2 == 0);
+    if (all_sent || (!end_of_audio && (channel_empty || channel2_empty))) {
       // A configured channel has no audio yet, so keep any chunk exposed on the other channel for the
       // next pass rather than sending an empty payload.
       this->handle_channel_stall_(available, available2);
-      break;
+      return true;
     }
 
-    // Both channels have audio exposed; clear any in-progress stall timer.
+    // Audio to send; clear any in-progress stall timer.
     this->audio_channel_stall_start_ = 0;
 
     api::VoiceAssistantAudio msg;
@@ -319,7 +321,7 @@ void VoiceAssistant::stream_api_audio_() {
       // APIConnection::try_send_camera_image_(): the slice is only lost if
       // the ring buffer overflows before the TCP buffer clears, instead of
       // on every refusal. The api layer already reports the refusal at V.
-      return;
+      return false;
     }
 
     this->audio_source_->consume(available);
@@ -522,6 +524,11 @@ void VoiceAssistant::loop() {
       break;  // State changed when udp server port received
     }
     case State::STREAMING_MICROPHONE: {
+      if (this->desired_state_ == State::AWAITING_RESPONSE) {
+        // A stop whose end of audio could not be sent yet
+        this->signal_audio_end_();
+        break;
+      }
       if (this->audio_mode_ == AUDIO_MODE_API) {
         this->stream_api_audio_();
       } else {
@@ -921,14 +928,17 @@ void VoiceAssistant::request_stop() {
         break;
       }
 #endif
-      if (!this->signal_audio_end_()) {
+      if (this->api_client_ == nullptr) {
         break;
       }
       // Home Assistant ends the audio stream and answers what it heard, as it does on STT_VAD_END
       this->continuous_ = false;
       // Set by the previous turn; the response to this command sets it again
       this->continue_conversation_ = false;
-      this->set_state_(State::STOP_MICROPHONE, State::AWAITING_RESPONSE);
+      ESP_LOGD(TAG, "Signaling end of audio");
+      // loop() retries until the end of audio has been sent
+      this->desired_state_ = State::AWAITING_RESPONSE;
+      this->signal_audio_end_();
       return;
     case State::STOP_MICROPHONE:
     case State::STOPPING_MICROPHONE:
@@ -1026,29 +1036,28 @@ void VoiceAssistant::cancel_response_() {
 #endif
 }
 
-bool VoiceAssistant::signal_audio_end_() {
-  if (this->api_client_ == nullptr) {
-    return false;
-  }
-  if (this->audio_mode_ == AUDIO_MODE_UDP) {
+void VoiceAssistant::signal_audio_end_() {
+  // A refused send leaves the state as it is, so loop() tries again
+  if (this->audio_mode_ == AUDIO_MODE_API) {
+    // Send the audio already captured first
+    if (!this->stream_api_audio_(true) || (this->state_ != State::STREAMING_MICROPHONE)) {
+      return;
+    }
+    api::VoiceAssistantAudio msg;
+    msg.end = true;
+    if (!this->api_client_->send_message(msg)) {
+      return;
+    }
+  } else {
     // Only Home Assistant versions from before audio over the API stream over UDP, and those end the audio
     // stream on a stop request
-    this->signal_stop_();
-    return true;
+    api::VoiceAssistantRequest msg;
+    msg.start = false;
+    if (!this->api_client_->send_message(msg)) {
+      return;
+    }
   }
-  // Send the audio already captured first
-  this->stream_api_audio_();
-  if (this->state_ != State::STREAMING_MICROPHONE) {
-    return false;
-  }
-  ESP_LOGD(TAG, "Signaling end of audio");
-  api::VoiceAssistantAudio msg;
-  msg.end = true;
-  if (!this->api_client_->send_message(msg)) {
-    API_LOG_MSG_DROPPED(TAG, "End of audio");
-    return false;
-  }
-  return true;
+  this->set_state_(State::STOP_MICROPHONE, State::AWAITING_RESPONSE);
 }
 
 void VoiceAssistant::signal_stop_() {
