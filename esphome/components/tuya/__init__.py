@@ -93,15 +93,7 @@ def _validate_time_options(config: ConfigType) -> ConfigType:
 
 
 def _validate_heartbeat(config: ConfigType) -> ConfigType:
-    # runs before the defaults: only a watchdog set in the config is rejected
-    if not isinstance(config, dict):
-        return config  # the schema reports the wrong type
-    try:
-        if cv.boolean(config.get(CONF_HEARTBEAT, True)):
-            return config
-    except cv.Invalid:
-        return config  # the schema reports it at the key
-    if CONF_MCU_WATCHDOG in config:
+    if not config[CONF_HEARTBEAT] and CONF_MCU_WATCHDOG in config:
         raise cv.Invalid(
             f"{CONF_MCU_WATCHDOG} requires {CONF_HEARTBEAT}",
             path=[CONF_MCU_WATCHDOG],
@@ -121,7 +113,6 @@ MCU_WATCHDOG_SCHEMA = cv.typed_schema(
         ),
     },
     key=CONF_ACTION,
-    default_type=ACTION_REBOOT,
     lower=True,
 )
 
@@ -141,7 +132,6 @@ TUYA_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 UART_SCHEMA = cv.All(
-    _validate_heartbeat,
     TUYA_SCHEMA.extend(
         {
             cv.GenerateID(): cv.declare_id(TuyaUART),
@@ -150,11 +140,11 @@ UART_SCHEMA = cv.All(
             cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
             cv.Optional(CONF_HEARTBEAT, default=True): cv.boolean,
             cv.Optional(CONF_DATAPOINT_ACK, default=False): cv.boolean,
-            # off unless set: an existing config keeps running without it
             cv.Optional(CONF_MCU_WATCHDOG): MCU_WATCHDOG_SCHEMA,
         }
     ).extend(uart.UART_DEVICE_SCHEMA),
     _validate_time_options,
+    _validate_heartbeat,
 )
 
 
@@ -200,8 +190,7 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
         cg.add(var.set_heartbeat(False))
     if config[CONF_DATAPOINT_ACK]:
         cg.add(var.set_datapoint_ack(True))
-    watchdog = config.get(CONF_MCU_WATCHDOG)
-    if watchdog is not None and config[CONF_HEARTBEAT]:
+    if watchdog := config.get(CONF_MCU_WATCHDOG):
         cg.add_define("USE_TUYA_MCU_WATCHDOG")
         cg.add(var.set_mcu_watchdog(watchdog[CONF_MISSED_HEARTBEATS]))
     await setup_tuya(var, config)

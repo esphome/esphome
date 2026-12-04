@@ -41,7 +41,14 @@ def test_auto_load_requests_uart_for_probe_and_config() -> None:
 @pytest.mark.parametrize("value", [0, 21])
 def test_mcu_watchdog_missed_heartbeats_range(value: int) -> None:
     with pytest.raises(cv.Invalid):
-        CONFIG_SCHEMA({CONF_MCU_WATCHDOG: {CONF_MISSED_HEARTBEATS: value}})
+        CONFIG_SCHEMA(
+            {
+                CONF_MCU_WATCHDOG: {
+                    CONF_ACTION: "reboot",
+                    CONF_MISSED_HEARTBEATS: value,
+                }
+            }
+        )
 
 
 def test_mcu_watchdog_is_off_unless_set() -> None:
@@ -60,7 +67,8 @@ uart:
   baud_rate: 9600
 tuya:
   uart_id: uart_tuya
-  mcu_watchdog: {}
+  mcu_watchdog:
+    action: reboot
 """
 
 
@@ -72,12 +80,19 @@ def _validation_errors(yaml: str, tmp_path: Path) -> list[str]:
     return [str(err) for err in result.errors]
 
 
-def test_mcu_watchdog_default_is_reboot_on_any_platform(tmp_path: Path) -> None:
+def test_mcu_watchdog_reboot_on_any_platform(tmp_path: Path) -> None:
     assert _validation_errors(WATCHDOG_DEFAULT_CONFIG, tmp_path) == []
-    assert CONFIG_SCHEMA({CONF_MCU_WATCHDOG: {}})[CONF_MCU_WATCHDOG] == {
+    assert CONFIG_SCHEMA({CONF_MCU_WATCHDOG: {CONF_ACTION: "reboot"}})[
+        CONF_MCU_WATCHDOG
+    ] == {
         CONF_ACTION: "reboot",
         CONF_MISSED_HEARTBEATS: 6,
     }
+
+
+def test_mcu_watchdog_requires_action() -> None:
+    with pytest.raises(cv.Invalid):
+        CONFIG_SCHEMA({CONF_MCU_WATCHDOG: {}})
 
 
 def test_heartbeat_and_datapoint_ack_defaults() -> None:
@@ -101,7 +116,9 @@ def test_mcu_watchdog_rejects_unknown_action() -> None:
 
 def test_mcu_watchdog_reboot_requires_heartbeat() -> None:
     with pytest.raises(cv.Invalid, match="mcu_watchdog requires heartbeat"):
-        CONFIG_SCHEMA({CONF_HEARTBEAT: False, CONF_MCU_WATCHDOG: {}})
+        CONFIG_SCHEMA(
+            {CONF_HEARTBEAT: False, CONF_MCU_WATCHDOG: {CONF_ACTION: "reboot"}}
+        )
 
 
 def test_heartbeat_off_rejects_reboot_watchdog_in_a_full_config(tmp_path: Path) -> None:
@@ -124,6 +141,8 @@ def test_config_that_is_not_a_mapping_is_a_config_error(value: object) -> None:
 
 def test_invalid_heartbeat_is_reported_at_its_key() -> None:
     with pytest.raises(cv.Invalid) as excinfo:
-        CONFIG_SCHEMA({CONF_HEARTBEAT: "maybe", CONF_MCU_WATCHDOG: {}})
+        CONFIG_SCHEMA(
+            {CONF_HEARTBEAT: "maybe", CONF_MCU_WATCHDOG: {CONF_ACTION: "reboot"}}
+        )
 
     assert excinfo.value.path == [CONF_HEARTBEAT]
