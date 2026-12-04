@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator
 from functools import partial
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -4115,17 +4115,26 @@ async def test_callback_automation_listener_triggers_automation_objects() -> Non
     assert "static void esphome__auto__fn() { ::auto->trigger(); }" in text
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"forwarder": cg.esphome_ns.struct("MyForwarder")},
+        {"forwarder": TriggerOnTrueForwarder, "params": [(cg.bool_, "state")]},
+    ],
+)
 @pytest.mark.asyncio
-async def test_callback_automation_listener_rejects_custom_forwarder() -> None:
-    """A forwarder alone says nothing about its filter, so it cannot become a listener."""
+async def test_callback_automation_listener_rejects_forwarder(
+    kwargs: dict[str, Any],
+) -> None:
+    """A forwarder's filter lives in C++, so a listener would drop it."""
     with pytest.raises(ValueError, match="cannot be a listener"):
         await build_callback_automation(
             CALLBACK_PARENT,
             None,
             [],
             _automation_conf(),
-            forwarder=cg.esphome_ns.struct("MyForwarder"),
             listeners=_listeners(),
+            **kwargs,
         )
 
 
@@ -4158,21 +4167,4 @@ async def test_callback_automation_listener_rejects_other_parameters(
             args,
             _automation_conf(),
             listeners=_listeners(listener_params),
-        )
-
-
-@pytest.mark.asyncio
-async def test_callback_automation_listener_rejects_partly_described_forwarder() -> (
-    None
-):
-    """A forwarder given with params but no when would lose its filter as a listener."""
-    with pytest.raises(ValueError, match="cannot be a listener"):
-        await build_callback_automation(
-            CALLBACK_PARENT,
-            None,
-            [],
-            _automation_conf(),
-            forwarder=TriggerOnTrueForwarder,
-            params=[(cg.bool_, "state")],
-            listeners=_listeners(),
         )
