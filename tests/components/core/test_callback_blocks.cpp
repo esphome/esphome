@@ -116,4 +116,38 @@ TEST_F(CallbackBlocksTest, MethodThunkPassesTheValue) {
   EXPECT_EQ(calls, (std::vector<int>{307}));
 }
 
+struct Padding {
+  int unused[3];
+};
+struct Derived : Padding, Listener {
+  explicit Derived(int offset) : Listener{offset} {}
+};
+
+// Codegen converts the object to the method's class before erasing its type, as here
+TEST_F(CallbackBlocksTest, MethodThunkOnABaseThatIsNotFirst) {
+  TestManager manager;
+  Derived derived{400};
+  ConstantCallbackBlock<void(int), 1> block{
+      &manager,
+      {CallbackBlockHeader::FLASH | 1u},
+      {{&callback_method_thunk<&Listener::on_value, int>, static_cast<Listener *>(&derived)}}};
+  callback_blocks_install(&block, 1);
+  manager.call(8);
+  EXPECT_EQ(calls, (std::vector<int>{408}));
+}
+
+static void on_ref(int &x) { x += 10; }
+
+// A reference parameter keeps its type in the generated function, a value is taken by const reference
+TEST_F(CallbackBlocksTest, FunctionThunkKeepsReferenceParameters) {
+  LazyCallbackManager<void(int &)> manager;
+  ConstantCallbackBlock<void(int &), 1> block{&manager,
+                                              {CallbackBlockHeader::FLASH | 1u},
+                                              {{&callback_function_thunk<int &>, reinterpret_cast<void *>(&on_ref)}}};
+  callback_blocks_install(&block, 1);
+  int value = 1;
+  manager.call(value);
+  EXPECT_EQ(value, 11);
+}
+
 }  // namespace esphome::core::testing

@@ -4,8 +4,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from esphome.automation import parent_ref
+import esphome.codegen as cg
 from esphome.components import button
-from esphome.core import CORE
+from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObj
 from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
 
@@ -106,5 +107,23 @@ def test_register_press_listener_adds_to_the_block() -> None:
     text = " ".join((CORE.cpp_global_section + CORE.cpp_main_section).split())
     assert "::comp->on_press();" in text
     assert (
-        "(btn)->press_callback_), {(esphome::CallbackBlockHeader::FLASH | 1)}" in text
+        "(::btn)->press_callback_), {(esphome::CallbackBlockHeader::FLASH | 1)}" in text
     )
+
+
+def test_register_press_listener_method() -> None:
+    """method= calls the object's method through the shared method thunk."""
+    CORE.config = {}
+    obj = cg.new_Pvariable(
+        ID("listener", is_declaration=True, type=cg.esphome_ns.class_("Listener"))
+    )
+
+    def to_code() -> None:
+        button.register_press_listener(
+            MockObj("btn"), method=(obj, cg.esphome_ns.class_("Listener"), "on_press")
+        )
+
+    CORE.add_job(to_code)
+    CORE.flush_tasks()
+    text = " ".join(CORE.cpp_main_section.split())
+    assert "esphome::callback_method_thunk<(&Listener::on_press)>" in text

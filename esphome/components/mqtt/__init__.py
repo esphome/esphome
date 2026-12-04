@@ -569,26 +569,16 @@ def _entity_topic(
 SETUP_PRIORITY = 100.0
 
 
-def never_publishes(config: ConfigType) -> bool:
-    """Whether the entity's MQTT component has an empty custom state or command topic, so it never publishes.
-
-    Without a custom topic it follows the entity's internal flag, which can change before its setup().
-    """
-    if CONF_STATE_TOPIC in config:
-        return config[CONF_STATE_TOPIC] == ""
-    if CONF_COMMAND_TOPIC in config:
-        return config[CONF_COMMAND_TOPIC] == ""
-    return False
-
-
 def _entity_subscriptions(
     config: ConfigType, topic_prefix: str, mac_suffix: bool, devices: dict[str, str]
 ) -> Iterator[tuple[tuple[str, ...], ...]]:
     """Yield the subscriptions an entity's MQTT component always makes, as known topics."""
     component_type, subscriptions = _COMMAND_TOPICS[str(config[CONF_MQTT_ID].type)]
     # Mirrors MQTTComponent::compute_is_internal_(): internal components never subscribe
-    if CONF_STATE_TOPIC in config or CONF_COMMAND_TOPIC in config:
-        internal = never_publishes(config)
+    if CONF_STATE_TOPIC in config:
+        internal = config[CONF_STATE_TOPIC] == ""
+    elif CONF_COMMAND_TOPIC in config:
+        internal = config[CONF_COMMAND_TOPIC] == ""
     else:
         internal = not topic_prefix or config.get(CONF_INTERNAL, False)
     if internal:

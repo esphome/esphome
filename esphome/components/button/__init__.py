@@ -1,3 +1,5 @@
+from typing import Any
+
 from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
@@ -129,11 +131,19 @@ PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 
 
 def register_press_listener(
-    button: MockObj, call: Expression, *, stage: int = PRESS_LISTENERS.MAIN
+    button: MockObj,
+    call: Expression | None = None,
+    *,
+    method: tuple[MockObj, MockObjClass, str] | None = None,
+    **kwargs: Any,
 ) -> None:
-    """Run ``call`` (built with ``parent_ref``) on each press of ``button``, from its listener block in flash:
-    after ``press_action()``, before ``add_on_press_callback()`` listeners. Needs no RAM."""
-    PRESS_LISTENERS.add(button, call, stage=stage)
+    """Run ``call`` (built with ``parent_ref``), or ``method=(obj, Class, "name")``, on each press of
+    ``button``, from its listener block in flash: after ``press_action()``, before ``add_on_press_callback()``
+    listeners. Needs no RAM. ``kwargs`` are ``stage`` and ``setup_priority`` of ``cg.EntityListeners``."""
+    if method is None:
+        PRESS_LISTENERS.add(button, call, **kwargs)
+    else:
+        PRESS_LISTENERS.add_method(button, *method, **kwargs)
 
 
 _CALLBACK_AUTOMATIONS = (
