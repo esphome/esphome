@@ -44,6 +44,7 @@ from esphome.cpp_generator import (
     statement,
     static_function,
     static_pointer_address,
+    unique_global_id,
 )
 from esphome.cpp_types import App, void
 from esphome.helpers import cpp_string_escape
@@ -645,6 +646,8 @@ async def _emit_entity_listeners() -> None:
     ):
         if not records:
             continue
+        # A config id such as a raw_data_id can take the plain name; emitted last, so nothing claims it later
+        name = unique_global_id(name, None).id
         members = " ".join(f"{t} r{i};" for i, (t, _) in enumerate(records))
         initializer = ArrayInitializer(*(r for _, r in records))
         add(
