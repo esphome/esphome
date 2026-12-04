@@ -77,7 +77,7 @@ async def test_source_entity_follow(
             assert got == cls(key=keys[name], state=state), name
 
         # The copy turns its source back off from inside the source's listeners: the binary sensor must
-        # still end on the source's final state, as each follower's listener ran in dev's order
+        # end OFF with the source, not on a stale ON
         bounce = [
             require_entity(entities, name, exact=True)
             for name in ("bounce_source", "bounce_copy", "bounce_state")
