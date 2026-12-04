@@ -19,6 +19,18 @@ void VBus::dump_config() {
     listener->dump_child_config();
 }
 
+#ifdef USE_VBUS_SEND_ACTION
+bool VBus::request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply) {
+#ifdef USE_VBUS_TRANSACTIONS
+  if (this->transactions_ != nullptr && this->transactions_->is_busy()) {
+    ESP_LOGW(TAG, "Datagram not sent: transaction in progress");
+    return false;
+  }
+#endif
+  return this->transmitter_ != nullptr && this->transmitter_->request_datagram(command, value_id, value, expect_reply);
+}
+#endif
+
 static void septet_spread(uint8_t *data, int start, int count, uint8_t septet) {
   for (int i = 0; i < count; i++, septet >>= 1) {
     if (septet & 1)
@@ -37,6 +49,10 @@ void VBus::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   // A delayed loop can still complete a partial frame with data waiting in the UART RX buffer.
   const size_t available = this->available();
+#ifdef USE_VBUS_TX
+  if (this->transmitter_ != nullptr)
+    this->transmitter_->observe_rx(available);
+#endif
   if (available == 0) {
     if (this->state_ != 0 && now - this->last_rx_ms_ >= VBUS_RX_IDLE_TIMEOUT_MS) {
       this->state_ = 0;
@@ -47,6 +63,10 @@ void VBus::loop() {
 
   auto on_byte = [this, now](uint8_t c) {
     this->last_rx_ms_ = now;
+#ifdef USE_VBUS_TX
+    if (this->transmitter_ != nullptr)
+      this->transmitter_->observe_byte(c);
+#endif
     if (c == 0xaa) {
       this->state_ = 1;
       this->buffer_.clear();
@@ -68,6 +88,10 @@ void VBus::loop() {
         this->source_ = encode_value_le<uint16_t>(this->buffer_.data() + 2);
         this->dest_ = encode_value_le<uint16_t>(this->buffer_.data());
         this->command_ = encode_value_le<uint16_t>(this->buffer_.data() + 5);
+#ifdef USE_VBUS_TX
+        if (this->transmitter_ != nullptr)
+          this->transmitter_->on_header(this->protocol_, this->source_, this->dest_);
+#endif
       }
       if ((this->protocol_ == 0x20) && (this->buffer_.size() == 15)) {
         this->state_ = 0;
@@ -84,6 +108,10 @@ void VBus::loop() {
         uint32_t value = encode_uint32(this->buffer_[12], this->buffer_[11], this->buffer_[10], this->buffer_[9]);
         ESP_LOGV(TAG, "P2 C%04x %04x->%04x: %04x %04" PRIx32 " (%" PRIu32 ")", this->command_, this->source_,
                  this->dest_, id, value, value);
+#ifdef USE_VBUS_TX
+        if (this->transmitter_ != nullptr)
+          this->transmitter_->on_datagram(this->command_, this->source_, this->dest_, id, value);
+#endif
 #ifdef USE_VBUS_DATAGRAM
         this->datagram_callback_.call(this->command_, this->source_, this->dest_, id, value);
 #endif
@@ -137,6 +165,13 @@ void VBus::loop() {
       return;
     }
   };
+#ifdef USE_VBUS_TX
+  // Keep queued bytes visible to bus-grant and collision checks.
+  if (this->transmitter_ != nullptr) {
+    this->read_available<1>(on_byte, available);
+    return;
+  }
+#endif
   this->read_available(on_byte, available);
 }
 
