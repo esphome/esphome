@@ -1164,7 +1164,7 @@ def validate_tx_break(bus: ConfigType, path: list[str], what: str) -> None:
         if has_software_serial() and not get_hardware_uarts():
             _LOGGER.warning(
                 "%s needs a hardware UART, and board %s has no pin data to check the pins of %s. "
-                "On SoftwareSerial TX cannot be held low.",
+                "On SoftwareSerial TX cannot be held low and the request is refused at run time.",
                 what,
                 get_libretiny_board(),
                 bus[CONF_ID],
@@ -1173,7 +1173,8 @@ def validate_tx_break(bus: ConfigType, path: list[str], what: str) -> None:
         if (shared := libretiny_logger_shares_port(bus)) is None:
             _LOGGER.warning(
                 "%s needs a UART that the logger does not write to, and the port of the logger "
-                "or of %s on board %s cannot be told. On the port of the logger TX cannot be held low.",
+                "or of %s on board %s cannot be told. On the port of the logger TX cannot be held low "
+                "and the request is refused at run time.",
                 what,
                 bus[CONF_ID],
                 get_libretiny_board(),
