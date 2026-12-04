@@ -107,6 +107,12 @@ void TuyaUART::loop() {
   this->read_frames(this->reader_, handler, App.get_loop_component_start_time(), this->last_rx_char_timestamp_,
                     RX_FRAME_TIMEOUT);
   this->handling_frame_ = false;
+  // the reply to the query after a dropped write came without its datapoint: back to the last value from the MCU
+  if (this->queried_datapoint_pending_ && this->queried_datapoint_answered_ &&
+      millis() - this->queried_datapoint_answer_time_ >= RESPONSE_TIMEOUT) {
+    this->queried_datapoint_pending_ = false;
+    this->republish_datapoint_(this->queried_datapoint_id_);
+  }
   process_command_queue_();
 }
 
@@ -291,10 +297,9 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
       // an answered query ends a row of unanswered ones
       if (this->command_queue_.front().cmd == TuyaCommandType::DATAPOINT_QUERY) {
         this->datapoint_query_misses_ = 0;
-        // a reply without the datapoint of the dropped write: its entities go back to the last value from the MCU
-        if (this->queried_datapoint_pending_ && !report_has_datapoint(buffer, len, this->queried_datapoint_id_))
-          this->defer([this, id = this->queried_datapoint_id_]() { this->republish_datapoint_(id); });
-        this->queried_datapoint_pending_ = false;
+        // the datapoint of the dropped write may come in a later frame of the reply
+        this->queried_datapoint_answered_ = this->queried_datapoint_pending_;
+        this->queried_datapoint_answer_time_ = millis();
       }
       this->command_queue_.erase(command_queue_.begin());
     }
@@ -566,6 +571,8 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
 }
 
 void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
+  if (this->queried_datapoint_pending_ && report_has_datapoint(buffer, len, this->queried_datapoint_id_))
+    this->queried_datapoint_pending_ = false;
   if (ack) {
     // own pass: a datapoint that cannot be parsed ends the parsing below, the ones after it are acknowledged too
     const uint8_t *entry = buffer;
@@ -760,6 +767,7 @@ void TuyaUART::process_command_queue_() {
           ESP_LOGW(TAG, "Datapoint command got no report from the MCU, dropped, datapoints queried");
           this->command_queue_.push_back(TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_QUERY, .payload = {}});
           this->queried_datapoint_pending_ = has_datapoint_id;
+          this->queried_datapoint_answered_ = false;
           this->queried_datapoint_id_ = dropped_datapoint_id;
         } else {
           ESP_LOGW(TAG, "Datapoint command got no report from the MCU, dropped");
