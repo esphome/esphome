@@ -2,7 +2,7 @@
 # scen3.sh IP TAG CASES...: omitted-slot and equal-priority runner-up cases; the o2 stream lasts O2_SECS (default 13,
 # 22 for the slow ESP8266 web server)
 IP=$1; TAG=$2; shift 2; L="--log $TAG-send.txt"
-S() { timeout 60 python3 sacn_send.py $IP "$@" $L > /dev/null || { echo "sacn_send failed: $*"; F=1; return 1; }; }
+S() { timeout --foreground 60 python3 sacn_send.py $IP "$@" $L > /dev/null || { echo "sacn_send failed: $*"; F=1; return 1; }; }
 mark() { echo "[$(date +%T)] CASE $1 $2" >> $TAG-send.txt; }
 ts() { python3 -c 'import time;t=time.time();print(time.strftime("%H:%M:%S",time.localtime(t))+".%03d"%int(t%1*1000))'; }
 web() { echo "[$(ts)] WEB $1" >> $TAG-send.txt

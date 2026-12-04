@@ -492,7 +492,7 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   return detail.ref() == "all" ? DETAIL_ALL : DETAIL_STATE;
 }
 
-#if defined(USE_DATETIME_DATE) || defined(USE_DATETIME_TIME) || defined(USE_DATETIME_DATETIME)
+#if defined(USE_DATETIME_DATE) || defined(USE_DATETIME_TIME)
 // Applies the value parameter, or sends 409 and returns false when it is missing or empty
 template<typename T, typename Ret>
 static bool ESPHOME_REQUEST_ARG_HELPER set_value_arg(AsyncWebServerRequest *request, T &call,
@@ -1135,12 +1135,19 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
       return;
     }
 
-    auto call = obj->make_call();
-
-    if (!set_value_arg(request, call, &decltype(call)::set_datetime))
+    const web_server_base::RequestArg value(request, ESPHOME_F("value"));
+    if (value.size() == 0) {
+      request->send(409);
       return;
-
-    DEFER_ACTION(call, call.perform());
+    }
+    ESPTime t{};
+    if (ESPTime::strptime(value.c_str(), value.size(), t)) {
+      // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
+      datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
+      this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
+    } else {
+      ESP_LOGE(TAG, "Could not convert the time string to an ESPTime object");
+    }
     request->send(200);
     return;
   }
