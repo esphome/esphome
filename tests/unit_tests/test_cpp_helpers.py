@@ -1082,5 +1082,23 @@ def test_entity_listeners_setup_of_unregistered_component_raises() -> None:
     key_listeners().register(
         _static_key("key_a"), method=(obs, _OBSERVER, "on"), setup_of=obs
     )
-    with pytest.raises(ValueError, match="setup_of must be a registered component"):
+    with pytest.raises(ValueError, match="setup_of obs must be a registered component"):
         ch.CORE.flush_tasks()
+
+
+@pytest.mark.asyncio
+async def test_entity_listeners_setup_of_alias_finds_the_component() -> None:
+    """An alias of a registered component takes its priority override and registration position."""
+    ch.CORE.config = {}
+    key = _static_key("key_a")
+    late, early = _observers("late", "early")
+    ch.CORE.component_ids.update(("late", "early"))
+    await ch.register_component(late, {const.CONF_SETUP_PRIORITY: 50.0})
+    await ch.register_component(early, {})
+    alias = cg.Pvariable(ID("late_alias", is_declaration=True, type=_OBSERVER), late)
+    listeners = key_listeners()
+    listeners.register(key, method=(late, _OBSERVER, "on"), setup_of=alias)
+    listeners.register(key, method=(early, _OBSERVER, "on"), setup_of=early)
+    ch.CORE.flush_tasks()
+    text = _blocks()
+    assert text.index("__early__pstorage") < text.index("__late__pstorage")

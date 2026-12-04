@@ -467,8 +467,8 @@ class _ListenerEntry(NamedTuple):
     listeners: "EntityListeners"
     entity: MockObj
     entry: ArrayInitializer
-    # (component id, default priority) of a setup-time listener
-    setup: tuple[str, float] | None
+    # (component, default priority) of a setup-time listener
+    setup: tuple[MockObj, float] | None
 
 
 class _ListenerBlock(NamedTuple):
@@ -564,7 +564,7 @@ class EntityListeners:
             setup = None
         else:
             setup = (
-                str(setup_of.base),
+                setup_of,
                 _DATA_PRIORITY if setup_priority is None else setup_priority,
             )
         if method is None:
@@ -582,7 +582,7 @@ class EntityListeners:
         obj: MockObj,
         class_: MockObjClass,
         method: str,
-        setup: tuple[str, float] | None,
+        setup: tuple[MockObj, float] | None,
     ) -> None:
         """Call ``class_::method`` of ``obj`` with the parameters for ``entity``; one shared function serves
         every static ``obj``."""
@@ -621,7 +621,7 @@ class EntityListeners:
         self,
         entity: MockObj,
         call: Expression | Statement,
-        setup: tuple[str, float] | None,
+        setup: tuple[MockObj, float] | None,
     ) -> None:
         from esphome.automation import _apply_params
 
@@ -637,7 +637,7 @@ class EntityListeners:
         self,
         entity: MockObj,
         entry: ArrayInitializer,
-        setup: tuple[str, float] | None,
+        setup: tuple[MockObj, float] | None,
     ) -> None:
         data = _entity_listeners_data()
         if data.emitted:
@@ -657,21 +657,26 @@ async def _emit_entity_listeners() -> None:
     data = _entity_listeners_data()
     data.emitted = True
     blocks: dict[tuple[str, str], _ListenerBlock] = {}
-    overrides = _get_registered_components().setup
-    positions = {name: i for i, name in enumerate(overrides)}
+    # Keyed like the entity blocks, so an alias of a registered component finds it
+    components = {
+        static_pointer_address(MockObj(name)) or name: (i, override)
+        for i, (name, override) in enumerate(_get_registered_components().setup.items())
+    }
 
     def setup_order(entry: _ListenerEntry) -> tuple[int, float, int]:
         # Main-time first, then as setup() ran
         if entry.setup is None:
             return (0, 0.0, 0)
-        name, priority = entry.setup
-        if name not in positions:
+        component, priority = entry.setup
+        key = static_pointer_address(component) or str(component.base)
+        if (found := components.get(key)) is None:
             raise ValueError(
-                f"{entry.listeners!r}: setup_of must be a registered component"
+                f"{entry.listeners!r}: setup_of {component.base} must be a registered component"
             )
-        if (override := overrides[name]) is not None:
+        position, override = found
+        if override is not None:
             priority = override
-        return (1, -priority, positions[name])
+        return (1, -priority, position)
 
     # Stable, so equal keys keep the order added
     for entry in sorted(data.entries, key=setup_order):
