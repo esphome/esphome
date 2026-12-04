@@ -29,7 +29,7 @@ from esphome.core.entity_helpers import (
     setup_device_class,
     setup_entity,
 )
-from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.cpp_generator import Expression, MockObj, MockObjClass
 from esphome.types import ConfigType, SafeExpType
 
 CODEOWNERS = ["@esphome/core"]
@@ -131,6 +131,16 @@ PRESS_DISPATCH = cg.EntityDispatch(
     [],
     define="USE_BUTTON_PRESS_DISPATCH",
 )
+
+
+def register_press_listener(button: MockObj, call: Expression) -> None:
+    """Run ``call`` on each press of ``button``, from the generated dispatch function, so the
+    button keeps no callback list. Call it from ``to_code``; name variables in ``call`` with
+    ``automation.parent_ref`` (``parent_ref(parent).on_press()``). Calls run in the order added,
+    after ``press_action()``.
+    """
+    PRESS_DISPATCH.add(button, call)
+
 
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(CONF_ON_PRESS, dispatch=PRESS_DISPATCH),

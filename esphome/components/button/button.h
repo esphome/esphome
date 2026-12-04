@@ -34,7 +34,11 @@ class Button : public EntityBase {
    *
    * @param callback The void() callback.
    */
-  template<typename F> void add_on_press_callback(F &&callback) {
+  template<typename F>
+  ESPDEPRECATED("Add the listener from to_code with button.register_press_listener() instead, which needs no RAM. "
+                "Removed in 2027.7.0",
+                "2027.1.0")
+  void add_on_press_callback(F &&callback) {
     add_press_listener(this, Callback<void()>::create(std::forward<F>(callback)));
   }
 

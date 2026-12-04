@@ -16,7 +16,7 @@ class BenchButton : public Button {
 };
 
 // --- Button::press() ---
-// Measures: ESP_LOGD + press_action() + callback dispatch.
+// Measures: press_action() + the dispatch call for a button without listeners.
 
 static void ButtonPress(benchmark::State &state) {
   BenchButton button;
@@ -32,28 +32,18 @@ static void ButtonPress(benchmark::State &state) {
 }
 BENCHMARK(ButtonPress);
 
-// --- Button::press() with callback ---
-// Measures callback dispatch overhead.
+// --- Button::press() with an on_press listener ---
+// Measures the generated dispatch function that runs the listeners added in codegen.
 
 static uint64_t callback_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-// Runtime listeners are never removed, so register one once, on a button that outlives every run.
-static BenchButton &callback_button() {
-  static BenchButton *button = [] {
-    auto *b = new BenchButton();  // NOLINT(cppcoreguidelines-owning-memory)
-    b->configure("test_button");
-    b->add_on_press_callback([]() { callback_count++; });
-    return b;
-  }();
-  return *button;
-}
+static BenchButton callback_button;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void ButtonPress_WithCallback(benchmark::State &state) {
-  BenchButton &button = callback_button();
+  callback_button.configure("test_button");
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
-      button.press();
+      callback_button.press();
     }
     benchmark::DoNotOptimize(callback_count);
   }
@@ -62,3 +52,11 @@ static void ButtonPress_WithCallback(benchmark::State &state) {
 BENCHMARK(ButtonPress_WithCallback);
 
 }  // namespace esphome::button::benchmarks
+
+namespace esphome::button {
+// Stands in for the function codegen writes from the on_press listeners
+void button_press_dispatch(Button *b) {
+  if (b == &benchmarks::callback_button)
+    benchmarks::callback_count++;
+}
+}  // namespace esphome::button

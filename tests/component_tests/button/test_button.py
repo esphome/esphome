@@ -3,6 +3,10 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from esphome.automation import parent_ref
+from esphome.components import button
+from esphome.core import CORE
+from esphome.cpp_generator import MockObj
 from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
 from tests.testing_helpers import get_define_value
 
@@ -78,3 +82,18 @@ def test_button_without_on_press_has_no_dispatch(
 
     assert "button_press_dispatch" not in main_cpp
     assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is None
+
+
+def test_register_press_listener_adds_to_dispatch() -> None:
+    """A component's listener is one call in the button's dispatch block, with no callback list."""
+
+    def to_code() -> None:
+        button.register_press_listener(
+            MockObj("btn"), parent_ref(MockObj("comp")).on_press()
+        )
+
+    CORE.add_job(to_code)
+    CORE.flush_tasks()
+    text = " ".join(CORE.cpp_global_section.split())
+    assert "if (esphome__entity == ::btn) { ::comp->on_press(); return; }" in text
+    assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is not None
