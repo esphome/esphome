@@ -874,11 +874,13 @@ async def to_code(config):
 
     # The client queues subscriptions until it connects, so they can be made at construction.
     for conf in config.get(CONF_ON_MESSAGE, []):
+        # x is a view into the queued message unless an action defers, which needs its own copy
+        args = automation.owning_args([(cg.StringRef, "x")], conf)
         callback = await automation.build_trigger_callback(
-            [(cg.std_string, "x")],
+            args,
             conf,
             params=[(cg.StringRef, "topic"), (cg.StringRef, "payload")],
-            forward=["payload.str()"],
+            forward=["payload"],  # converts to std::string for a deferring automation
             # The length is compared first; the literal stays in flash on ESP8266.
             when=automation.ApplyCall(
                 "payload == {}",
