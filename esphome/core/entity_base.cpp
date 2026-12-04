@@ -96,11 +96,6 @@ void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32
   this->flags_.entity_category = (entity_fields >> ENTITY_FIELD_ENTITY_CATEGORY_SHIFT) & 0x3;
 }
 
-void EntityBase::flag_dispatch_calls(EntityBase *const *entities, size_t count) {
-  for (size_t i = 0; i < count; i++)
-    entities[i]->set_dispatch_calls_();
-}
-
 void EntityBase::set_internal(bool internal) {
   // Remove the after-setup path in 2027.3.0 and ignore the call instead.
   if (App.is_setup_complete()) {

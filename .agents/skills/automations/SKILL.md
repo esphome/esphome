@@ -85,28 +85,21 @@ automation.CallbackAutomation(
 )
 ```
 
-When the entity runs its automations itself and they are known at build time, give the entry
-`dispatch=cg.EntityDispatch(...)` instead of a callback method: code generation writes one function with an
-`if (entity == ::id) { calls; return; }` block per entity, so no entity holds a callback list for its YAML
-automations. Declare the function in the header under the dispatch's define (and add the define to
-`esphome/core/defines.h`) and call it from the entity, only for entities code generation flagged as having a block:
-```cpp
-#ifdef USE_BUTTON_PRESS_DISPATCH
-  if (this->has_dispatch_calls_())
-    button_press_dispatch(this);
-#endif
-```
+When the callbacks live in a `LazyCallbackManager` member, give the entry `listeners=cg.EntityListeners(...)`
+instead of a callback method. Code generation puts each entity's listeners in one constant block in flash and
+points the member at it after every automation is built, so they cost no RAM. The entity calls the manager as
+before; a runtime `add_on_*_callback()` copies the block to the heap once. The entity class declares
+`friend void ::setup();` and `friend void ::original_setup();` so generated `setup()` can name the member.
 ```python
-PRESS_DISPATCH = cg.EntityDispatch(
-    "esphome::button::button_press_dispatch",
-    Button,
-    [],
-    define="USE_BUTTON_PRESS_DISPATCH",
-)
+PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 _CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(CONF_ON_PRESS, dispatch=PRESS_DISPATCH),
+    automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),
 )
 ```
+Install expects empty managers, so every listener that generated code registers on such an entity goes through
+`EntityListeners` too: `add(entity, call)` with a call built from `parent_ref` and `param()`, or
+`add_method(entity, obj, Class, "method")` for a method that takes the parameters. Pass `stage=SETUP` for a
+listener that used to be added in a `setup()`; it runs from boot, so it returns early until `is_ready()`.
 
 **C++: no trigger class needed.** The callback registration method must be templatized to accept both
 `std::function` and lightweight forwarder structs (which avoid heap allocation):
