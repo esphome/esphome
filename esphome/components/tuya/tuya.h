@@ -42,8 +42,9 @@ struct TuyaDatapoint {
 struct TuyaDatapointListener {
   uint8_t datapoint_id;
   Callback<void(const TuyaDatapoint &)> on_datapoint;
-  /// An on_datapoint_update trigger: it runs only for values the MCU reported
-  bool trigger{false};
+  /// Runs only for values the MCU reported, not for a value restored after a dropped write: an
+  /// on_datapoint_update trigger, an optimistic entity
+  bool reported_only{false};
 };
 
 /// Transport-agnostic Tuya controller. Subclasses implement send_datapoint_command(), feed received datapoints
@@ -63,6 +64,11 @@ class Tuya : public Component {
 #endif
   template<typename F> void register_listener(uint8_t datapoint_id, F &&func) {
     this->register_listener_(datapoint_id, Callback<void(const TuyaDatapoint &)>::create(std::forward<F>(func)));
+  }
+  /// @param reported_only the listener keeps its own value when the last MCU value is restored after a dropped write
+  template<typename F> void register_listener(uint8_t datapoint_id, bool reported_only, F &&func) {
+    this->register_listener_(datapoint_id, Callback<void(const TuyaDatapoint &)>::create(std::forward<F>(func)),
+                             reported_only);
   }
   template<typename F> void register_update_trigger(uint8_t datapoint_id, F &&func) {
     this->register_listener_(datapoint_id, Callback<void(const TuyaDatapoint &)>::create(std::forward<F>(func)), true);
@@ -89,8 +95,9 @@ class Tuya : public Component {
   }
 
  protected:
-  void register_listener_(uint8_t datapoint_id, Callback<void(const TuyaDatapoint &)> func, bool trigger = false);
-  /// Store a datapoint received from the MCU and notify listeners. A republished value skips the update triggers.
+  void register_listener_(uint8_t datapoint_id, Callback<void(const TuyaDatapoint &)> func, bool reported_only = false);
+  /// Store a datapoint received from the MCU and notify listeners. A republished value is the stored one: it is not
+  /// stored again and skips the listeners that take reported values only.
   void handle_datapoint_(const TuyaDatapoint &datapoint, bool republish = false);
   void mark_initialized_() { this->initialized_callback_.call(); }
   const TuyaDatapoint *get_datapoint_(uint8_t datapoint_id) const;
@@ -104,6 +111,9 @@ class Tuya : public Component {
   virtual void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
                                       size_t len) = 0;
 
+  /// Whether the datapoint command being sent is a forced one: a command to the MCU, not a state that a newer
+  /// value replaces
+  bool forced_command_{false};
   std::vector<TuyaDatapointListener> listeners_;
   std::vector<TuyaDatapoint> datapoints_;
   std::vector<uint8_t> ignore_mcu_update_on_datapoints_{};
