@@ -380,8 +380,7 @@ def _describe_packed_flags(config: ConfigType, entity_category: int) -> str:
 
 
 class _EntityFields(Expression):
-    """``configure_entity_()``'s fields. The dispatch bit is set only once every ``to_code`` ran and
-    the ``EntityDispatch`` blocks are known, so it is read when the code is rendered."""
+    """``configure_entity_()``'s fields; the dispatch bit is read when the code is rendered."""
 
     __slots__ = ("var", "fields")
 
@@ -394,7 +393,7 @@ class _EntityFields(Expression):
 
 
 class _CommentedStatement(ExpressionStatement):
-    """``expression;  // comment``, rendered late like ``_EntityFields``."""
+    """``expression;  // comment``, rendered late."""
 
     __slots__ = ("comment",)
 
