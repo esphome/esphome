@@ -58,7 +58,7 @@ inline NMTState to_nmt_state(CO_NMT_internalState_t state) { return static_cast<
 // driver, frame reception and transmission), device_info.cpp (identity, device information, SDO server), od.cpp
 // (the object dictionary), od_handler.cpp (OD handlers), node_monitor.cpp (heartbeat consumer), frames.cpp (raw
 // frames, heartbeat / EMCY callbacks), sdo_client.cpp, nmt_master.cpp, pdo.cpp and pdo_storage.cpp (0x1010 / 0x1011,
-// optional). canopen_node.h: base of profile components.
+// optional). canopen_node.h: base of profile components. OTA: ota/.
 class CANopenComponent : public Component {
  public:
   // CiA 301 node ids are 1..127; 0 is reserved (NMT broadcast), so it can't clash with a real node. It's also

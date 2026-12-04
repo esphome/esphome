@@ -391,6 +391,21 @@ def test_sdo_block_only_when_requested(
     assert "CANOPEN_SDO_BLOCK_SIZE" not in _defines()
 
 
+def test_ota_codegen(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("ota.yaml"))
+    assert "canopen::CANopenOTAComponent()" in main_cpp
+    assert "->set_canopen(canopen_node);" in main_cpp
+    assert "->set_reboot(false);" in main_cpp
+    # block transfer at the default size: the hub's sdo_block_size isn't set
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
+    # the node's own entries (6 vars, 0x1018 and 0x1200 with 8 subs) plus the program download objects (4 records
+    # of 2 subs, handlers on 0x1F50 / 0x1F51)
+    assert "static canopen::OdTable<6, 0, 6, 16, 2> " in main_cpp
+
+
 def _defines() -> set[str]:
     return {define.name for define in CORE.defines}
 
@@ -468,6 +483,7 @@ def test_client_only_defaults() -> None:
 @pytest.mark.parametrize(
     ("yaml", "message"),
     [
+        ("client_only_ota.yaml", "ota canopen needs a CANopen node"),
         (
             "sdo_client_false_client_only.yaml",
             "sdo_client applies to every canopen hub of the firmware",
