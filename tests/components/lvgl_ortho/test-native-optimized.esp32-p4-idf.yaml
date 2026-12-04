@@ -15,6 +15,7 @@ esp_ldo:
 lvgl:
   displays: [panel]
   buffer_size: 100%
+  check_args: true
   byte_order: little_endian
   widgets:
     - label:

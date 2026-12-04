@@ -84,9 +84,10 @@ class MipiDsi final : public display::Display {
   /// panel is still scanning that out. Never write to either of the two most recently submitted
   /// buffers. With defer=true, requires three buffers used in strict rotation, starting away from
   /// scan-out. Do not mix deferred and synchronous modes or drawing APIs.
-  /// Returns false without presenting when supports_native_presentation() is false, when fb is not
-  /// one of the panel's buffers, or on a fence timeout. Only the timeout is worth retrying with the
-  /// same buffer, so check supports_native_presentation() first rather than retrying for ever.
+  /// Returns false when unsupported, refused, or a fence/submission fails. A false return after
+  /// submission (including a synchronous fence timeout) does NOT release ownership of fb.
+  /// The caller must keep submitted buffers untouched until the ownership fence is confirmed;
+  /// do not assume failure means the panel never received the buffer.
   bool present_framebuffer(void *fb, bool defer = false);
   /// Set the panel brightness with the MIPI DCS command; before setup the value is stored and sent after the init
   /// sequence.

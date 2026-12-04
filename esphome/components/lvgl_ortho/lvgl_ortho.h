@@ -36,6 +36,7 @@ class LvglOrtho : public Component {
   static LvglOrtho *instance_;
   static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
   void copy_native_(const lv_area_t &in);
+  void fail_setup_(const LogString *message);
 #ifdef USE_LVGL_ORTHO_NATIVE_DSI
   bool prepare_native_();
   void present_native_(uint8_t *px_map);
@@ -62,10 +63,9 @@ class LvglOrtho : public Component {
   // Boot-lifetime buffers: LVGL retains buf_ and the flush callback uses
   // instance_. Releasing these requires detaching LVGL and quiescing rendering
   // and DMA first. The pinned renderer has no complete deinitialization API.
-  // Setup failure frees an unregistered buf_; scratch_ is reused or grown.
+  // Setup failure frees an unregistered buf_; scratch_ is bounded and allocated once.
   uint8_t *buf_{nullptr};
   uint8_t *scratch_{nullptr};
-  size_t scratch_len_{0};
 };
 
 }  // namespace esphome::lvgl_ortho

@@ -184,6 +184,12 @@ void LvglComponent::dump_config() {
 }
 
 void LvglComponent::set_paused(bool paused, bool show_snow) {
+#ifdef USE_LVGL_ORTHO
+  if (show_snow && this->draw_buf_ == nullptr && !this->ortho_pending_) {
+    ESP_LOGW(TAG, "Snow is unavailable with Ortho framebuffer ownership");
+    show_snow = false;
+  }
+#endif
   this->paused_ = paused;
   this->show_snow_ = show_snow;
   if (!paused && lv_screen_active() != nullptr) {
@@ -733,6 +739,10 @@ bool LvglComponent::displays_busy_() const {
 }
 
 void LvglComponent::write_random_() {
+#ifdef USE_LVGL_ORTHO
+  if (this->draw_buf_ == nullptr)
+    return;
+#endif
   int iterations = 6 - lv_display_get_inactive_time(this->disp_) / 60000;
   if (iterations <= 0)
     iterations = 1;
@@ -848,6 +858,17 @@ void LvglComponent::setup() {
     buf_bytes = LV_ROUND_UP(buf_bytes / MIN_BUFFER_FRAC, LV_DRAW_BUF_ALIGN);
     buffer = lv_alloc_draw_buf(buf_bytes, false);  // NOLINT
   }
+#ifdef USE_LVGL_ORTHO
+  // If the requested stock buffer cannot fit, keep a smaller PARTIAL fallback.
+  // Ortho installs its own buffers before the first normal loop iteration.
+  if (buffer == nullptr && this->ortho_pending_ && frac < MIN_BUFFER_FRAC) {
+    buf_bytes = LV_ROUND_UP(clamp_at_least(width * height / MIN_BUFFER_FRAC * LV_COLOR_DEPTH / 8,
+                                        MIN_BUFFER_SIZE),
+                            LV_DRAW_BUF_ALIGN);
+    frac = MIN_BUFFER_FRAC;
+    buffer = lv_alloc_draw_buf(buf_bytes, false);  // NOLINT
+  }
+#endif
   this->buffer_frac_ = frac;
   if (buffer == nullptr) {
     this->status_set_error(LOG_STR("Memory allocation failure"));
@@ -901,8 +922,28 @@ void LvglComponent::setup() {
 #endif
   this->show_page(0, LV_SCREEN_LOAD_ANIM_NONE, 0);
   lv_display_trigger_activity(this->disp_);
+#ifdef USE_LVGL_ORTHO
+  if (this->ortho_pending_)
+    return;
+#endif
   this->update_orientation_();
 }
+
+#ifdef USE_LVGL_ORTHO
+void LvglComponent::finish_ortho_setup(bool adopted) {
+  if (!this->ortho_pending_)
+    return;
+  this->ortho_pending_ = false;
+  if (adopted) {
+    // LVGL has been rebound; only the original allocation belongs to us.
+    lv_free_core(this->draw_buf_);
+    this->draw_buf_ = nullptr;
+    this->show_snow_ = false;
+  }
+  if (!this->is_failed())
+    this->update_orientation_();
+}
+#endif
 
 void LvglComponent::update() {
   // update indicators

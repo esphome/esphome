@@ -255,6 +255,8 @@ def multi_conf_validate(configs: list[dict]):
 
 def final_validation(config_list):
     global_config = full_config.get()
+    if LVGL_ORTHO_DOMAIN in global_config and df.get_options().get(CONF_ROTATION):
+        raise cv.Invalid("lvgl_ortho does not support runtime LVGL rotation")
     # Resolve byte_order from display metadata before multi-config validation
     for config in config_list:
         metas = [get_display_metadata(disp) for disp in config[df.CONF_DISPLAYS]]
@@ -460,11 +462,6 @@ async def to_code(configs):
             await cg.get_variable(display) for display in config[df.CONF_DISPLAYS]
         ]
         rotation_type = RotationType.ROTATION_UNUSED
-        if (
-            LVGL_ORTHO_DOMAIN in CORE.config
-            and df.get_options().get(CONF_ROTATION) is True
-        ):
-            raise cv.Invalid("lvgl_ortho does not support runtime LVGL rotation")
         # options will have CONF_ROTATION true if rotation is changed in an automation.
         if CONF_ROTATION in config or df.get_options().get(CONF_ROTATION) is True:
             if all(
@@ -489,6 +486,8 @@ async def to_code(configs):
             rotation_type,
         )
         await cg.register_component(lv_component, config)
+        if LVGL_ORTHO_DOMAIN in CORE.config:
+            cg.add(lv_component.set_ortho_pending())
         if rotation := config.get(CONF_ROTATION):
             cg.add(lv_component.set_rotation(rotation))
         if paused := config[df.CONF_PAUSED]:

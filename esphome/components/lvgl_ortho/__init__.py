@@ -2,7 +2,12 @@
 
 import esphome.codegen as cg
 from esphome.components import display
-from esphome.components.esp32 import VARIANT_ESP32P4, add_idf_component, only_on_variant
+from esphome.components.esp32 import (
+    VARIANT_ESP32P4,
+    add_idf_component,
+    idf_version,
+    only_on_variant,
+)
 import esphome.config_validation as cv
 from esphome.const import CONF_DISPLAY_ID, CONF_ID, CONF_ROTATION
 from esphome.core import CORE
@@ -36,12 +41,54 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+# Matrix rotation in this pinned renderer is limited to orthogonal display rotation.
+# Check declarative styles, animations and update actions, including legacy aliases.
+_UNSUPPORTED_TRANSFORMS = {
+    "transform_rotation",
+    "transform_scale",
+    "transform_scale_x",
+    "transform_scale_y",
+    "transform_skew_x",
+    "transform_skew_y",
+    "transform_angle",
+    "transform_zoom",
+}
+
+
+def _validate_lvgl_options(value, in_lvgl=False):
+    if isinstance(value, dict):
+        in_lvgl = in_lvgl or value.get("platform") == "lvgl"
+        for key, child in value.items():
+            if key == "lvgl.pause" and isinstance(child, dict):
+                if child.get("show_snow", False) is not False:
+                    raise cv.Invalid("lvgl_ortho does not support show_snow")
+            if in_lvgl and key in _UNSUPPORTED_TRANSFORMS:
+                raise cv.Invalid(f"lvgl_ortho does not support widget {key}")
+            _validate_lvgl_options(
+                child, in_lvgl or key == "lvgl" or str(key).startswith("lvgl.")
+            )
+    elif isinstance(value, list):
+        for child in value:
+            _validate_lvgl_options(child, in_lvgl)
+
+
 def _final_validate(config):
+    version = idf_version()
+    if not cv.Version(5, 5, 0) <= version < cv.Version(6, 2, 0):
+        raise cv.Invalid("lvgl_ortho requires ESP-IDF >=5.5 and <6.2")
+    if config["native_dsi"] and not (
+        cv.Version(5, 5, 5) <= version < cv.Version(6, 0, 0)
+        or version >= cv.Version(6, 1, 0)
+    ):
+        raise cv.Invalid("native_dsi requires ESP-IDF 5.5.5+ (5.x) or 6.1+")
     full = fv.full_config.get()
+    _validate_lvgl_options(full)
     blocks = full.get("lvgl") or []
     if len(blocks) != 1:
         raise cv.Invalid("lvgl_ortho requires exactly one LVGL instance and display")
     block = blocks[0]
+    if block.get("full_refresh"):
+        raise cv.Invalid("lvgl_ortho requires full_refresh: false (DIRECT mode)")
     displays = block.get("displays") or []
     if len(displays) != 1:
         raise cv.Invalid("lvgl_ortho requires exactly one LVGL instance and display")
