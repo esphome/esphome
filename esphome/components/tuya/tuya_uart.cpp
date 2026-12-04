@@ -109,7 +109,7 @@ void TuyaUART::loop() {
   this->handling_frame_ = false;
   // the reply to the query after a dropped write came without its datapoint: back to the last value from the MCU
   if (this->queried_datapoint_pending_ && this->queried_datapoint_answered_ &&
-      millis() - this->queried_datapoint_answer_time_ >= RESPONSE_TIMEOUT) {
+      App.get_loop_component_start_time() - this->queried_datapoint_answer_time_ >= RESPONSE_TIMEOUT) {
     this->queried_datapoint_pending_ = false;
     this->republish_datapoint_(this->queried_datapoint_id_);
   }
@@ -321,7 +321,7 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         this->datapoint_query_misses_ = 0;
         // the datapoint of the dropped write may come in a later frame of the reply
         this->queried_datapoint_answered_ = this->queried_datapoint_pending_;
-        this->queried_datapoint_answer_time_ = millis();
+        this->queried_datapoint_answer_time_ = App.get_loop_component_start_time();
       }
       this->command_queue_.erase(command_queue_.begin());
     }
