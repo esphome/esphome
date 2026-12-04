@@ -77,6 +77,22 @@ TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
   EXPECT_TRUE(std::isnan(model.current_humidity()));
 }
 
+TEST(HumidifierModel, InvalidRangeKeepsTheConfiguredRange) {
+  HumidifierModel model;
+  ASSERT_TRUE(model.set_humidity_range(30, 70, 5.0f));
+
+  EXPECT_FALSE(model.set_humidity_range(70, 30, 1.0f));
+  EXPECT_FALSE(model.set_humidity_range(0, 100, 0.0f));
+  EXPECT_FALSE(model.set_humidity_range(0, 100, 101.0f));
+  EXPECT_FALSE(model.set_humidity_range(-1, 50, 1.0f));
+  EXPECT_FALSE(model.set_humidity_range(0, 101, 1.0f));
+  EXPECT_FALSE(model.set_humidity_range(0, 100, std::numeric_limits<float>::quiet_NaN()));
+
+  EXPECT_EQ(model.min_humidity(), 30);
+  EXPECT_EQ(model.max_humidity(), 70);
+  EXPECT_EQ(model.humidity_step(), 5.0f);
+}
+
 TEST(HumidifierModel, ValidatesTargetAgainstConfiguredRange) {
   HumidifierModel model;
   model.set_modes(MODES, 2);

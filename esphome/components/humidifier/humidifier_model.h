@@ -23,10 +23,15 @@ class HumidifierModel {
   HumidifierModel() = default;
   // Points at a codegen table that outlives the model; no heap allocation.
   void set_modes(const char *const *modes, size_t count) { this->modes_.assign_static(modes, count); }
-  void set_humidity_range(float min, float max, float step) {
+  bool set_humidity_range(float min, float max, float step) {
+    if (!std::isfinite(min) || !std::isfinite(max) || !std::isfinite(step) || min < 0 || max > 100 || min >= max ||
+        step <= 0 || step > max - min) {
+      return false;
+    }
     this->min_ = min;
     this->max_ = max;
     this->step_ = step;
+    return true;
   }
   float min_humidity() const { return this->min_; }
   float max_humidity() const { return this->max_; }

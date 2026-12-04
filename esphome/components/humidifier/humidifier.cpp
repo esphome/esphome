@@ -18,6 +18,12 @@ static void log_rejected(const char *kind, const HumidifierCommand &command) {
   }
 }
 
+void Humidifier::set_humidity_range(float min, float max, float step) {
+  if (!this->model_.set_humidity_range(min, max, step)) {
+    ESP_LOGW(TAG, "Ignoring invalid humidity range: min=%.1f max=%.1f step=%.1f", min, max, step);
+  }
+}
+
 bool Humidifier::set_current_humidity(float value) {
   bool valid = this->model_.set_current_humidity(value);
   if (!valid) {
