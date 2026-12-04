@@ -1253,12 +1253,7 @@ def register_value_listener(
     """Run ``call`` (built with ``parent_ref`` and ``VALUE_LISTENERS.param("state")``, the filtered value), or
     ``method=(obj, Class, "name")`` with the value, on each value of ``sensor``, from its listener block in
     flash. Needs no RAM."""
-    if (call is None) == (method is None):
-        raise ValueError("register_value_listener() takes one of call and method")
-    if method is None:
-        VALUE_LISTENERS.add(sensor, call)
-    else:
-        VALUE_LISTENERS.add_method(sensor, *method)
+    VALUE_LISTENERS.register(sensor, call, method=method)
 
 
 _CALLBACK_AUTOMATIONS = (

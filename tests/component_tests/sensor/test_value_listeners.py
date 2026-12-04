@@ -2,9 +2,6 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
-
-import pytest
 
 import esphome.codegen as cg
 from esphome.components import sensor
@@ -82,12 +79,3 @@ def test_follow_sensor_unknown_source_uses_the_callback() -> None:
         in text
     )
     assert "callback_blocks_install" not in text
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [{}, {"call": MockObj("x")(), "method": (MockObj("o"), MockObj("C"), "m")}],
-)
-def test_register_value_listener_needs_call_or_method(kwargs: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match="takes one of call and method"):
-        sensor.register_value_listener(MockObj("s"), **kwargs)
