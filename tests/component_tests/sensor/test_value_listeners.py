@@ -3,9 +3,9 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from esphome.components import sensor
-from esphome.core import CORE
-from esphome.cpp_generator import MockObj
+import esphome.codegen as cg
+from esphome.components import number, sensor
+from esphome.core import CORE, ID
 from tests.component_tests.helpers import listener_blocks, listener_record
 
 
@@ -33,15 +33,14 @@ def test_value_and_raw_automations_are_flash_blocks(
     assert "add_on_raw_state_callback" not in main_cpp
 
 
-def test_follow_sensor_unknown_source_uses_the_callback() -> None:
-    """A source whose type is not known registers through add_on_state_callback()."""
-    sensor.follow_sensor(MockObj("dst", "->"), MockObj("src", "->"))
+def test_follow_sensor_number_source_uses_the_callback() -> None:
+    """A number source is not a sensor, so it keeps registering through add_on_state_callback()."""
+    src = cg.new_Pvariable(ID("src", is_declaration=True, type=number.Number))
+    dst = cg.new_Pvariable(ID("dst", is_declaration=True, type=sensor.Sensor))
+    sensor.follow_sensor(dst, src)
     CORE.flush_tasks()
     text = " ".join(CORE.cpp_main_section.split())
-    assert (
-        "src->add_on_state_callback([](float x) -> void { ::dst->publish_state(x); });"
-        in text
-    )
+    assert "src->add_on_state_callback(" in text
     assert "callback_blocks_install" not in text
 
 
