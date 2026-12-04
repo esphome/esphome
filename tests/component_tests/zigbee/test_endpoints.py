@@ -9,6 +9,7 @@ import yaml
 
 from esphome.config import read_config
 from esphome.core import CORE
+from tests.component_tests.helpers import listener_blocks, listener_record
 
 Config = dict
 Build = Callable[[Config], str]
@@ -187,3 +188,16 @@ def test_boolean_endpoint_generates_valid_cpp(
     cpp = build(fixture_config)
     assert not re.search(r"\bTrue\b", cpp)
     assert entity_endpoints(cpp)["toggle"] == 1
+
+
+def test_sensor_listener_calls_its_own_zigbee_sensor(
+    fixture_config: Config, build: Build
+) -> None:
+    """Sample's block calls its own ZigbeeSensor; the internal sensor has no Zigbee listener."""
+    cpp = build(fixture_config)
+    wrapper = {entity: var for var, entity in WRAPPER.findall(cpp)}["sample"]
+    blocks = listener_blocks(cpp)
+    record = listener_record(blocks, "sample", "callback_")
+    assert "(&zigbee::ZigbeeSensor::on_sensor_state), float>" in record
+    assert f"zigbee__{wrapper}__pstorage" in record
+    assert "__hidden__" not in blocks
