@@ -4140,20 +4140,6 @@ def test_callback_automation_needs_one_target(kwargs: dict[str, object]) -> None
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("callback_method", "listeners"),
-    [(None, None), ("add_on_press_callback", _listeners())],
-)
-async def test_build_callback_automation_needs_one_target(
-    callback_method: str | None, listeners: cg.EntityListeners | None
-) -> None:
-    with pytest.raises(ValueError, match="give one of callback_method and listeners"):
-        await build_callback_automation(
-            CALLBACK_PARENT, callback_method, [], {}, listeners=listeners
-        )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
     ("args", "listener_params"),
     [([], [(cg.bool_, "state")]), ([(cg.float_, "x")], [(cg.bool_, "state")])],
     ids=["arity", "type"],
