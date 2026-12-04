@@ -1,0 +1,10 @@
+# The model is stored in flash as a zlib stream and inflated when it is loaded.
+# A standalone entry rather than !extend, so the test can still be grouped.
+packages:
+  tflite_micro_runtime: !include common.yaml
+
+tflite_micro_runtime:
+  - id: test_tflite_compressed
+    model: "../../components/tflite_micro_runtime/model.tflite"
+    tensor_arena_size: 200KB
+    compressed: true
