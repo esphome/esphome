@@ -31,3 +31,18 @@ sensor:
     name: Copy
     source_id: s_auto
     mqtt_id: s_copy_mqtt
+  - platform: template
+    id: src_deriv
+  - platform: template
+    id: src_thresh
+  - platform: template
+    id: src_other
+  - platform: derivative
+    id: deriv
+    sensor: src_deriv
+
+binary_sensor:
+  - platform: analog_threshold
+    id: thresh
+    sensor_id: src_thresh
+    threshold: 5

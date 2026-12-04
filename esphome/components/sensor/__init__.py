@@ -169,13 +169,7 @@ from esphome.core.entity_helpers import (
     setup_entity,
     setup_unit_of_measurement,
 )
-from esphome.cpp_generator import (
-    Expression,
-    MockObj,
-    MockObjClass,
-    SafeExpType,
-    call_lambda,
-)
+from esphome.cpp_generator import MockObj, MockObjClass, SafeExpType, call_lambda
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 from esphome.util import Registry
@@ -1244,16 +1238,9 @@ RAW_LISTENERS = cg.EntityListeners(
 )
 
 
-def register_value_listener(
-    sensor: MockObj,
-    call: Expression | None = None,
-    *,
-    method: tuple[MockObj, MockObjClass, str] | None = None,
-) -> None:
-    """Run ``call`` (built with ``parent_ref`` and ``VALUE_LISTENERS.param("state")``, the filtered value), or
-    ``method=(obj, Class, "name")`` with the value, on each value of ``sensor``, from its listener block in
-    flash. Needs no RAM."""
-    VALUE_LISTENERS.register(sensor, call, method=method)
+# Run a call (built with parent_ref and VALUE_LISTENERS.param("state")) or method=(obj, Class, "name")
+# with the filtered value on each value, from flash
+register_value_listener = VALUE_LISTENERS.register
 
 
 _CALLBACK_AUTOMATIONS = (

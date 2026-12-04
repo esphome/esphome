@@ -410,7 +410,6 @@ async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
         "ZB_HA_CUSTOM_ATTR_DEVICE_ID",
         extra_field_values={"engineering_units": bacnet_unit},
     )
-    # sensor is loaded already: only its setup calls this
     from esphome.components import sensor
 
     sensor.register_value_listener(

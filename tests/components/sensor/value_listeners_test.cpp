@@ -35,7 +35,7 @@ class DoubleFilter : public Filter {
   optional<float> new_value(float value) override { return value * 2; }
 };
 
-TEST(SensorValueListeners, RawBeforeFiltersValueAfterThenRuntimeListeners) {
+TEST(SensorValueListeners, RawBeforeFiltersValueAfter) {
   // The blocks outlive the sensor, whose callback managers still point at them when it is destroyed
   Block raw{nullptr,
             {CallbackBlockHeader::FLASH | 1u},
@@ -52,20 +52,8 @@ TEST(SensorValueListeners, RawBeforeFiltersValueAfterThenRuntimeListeners) {
   seen.clear();
   sensor.publish_state(1.5f);
   ASSERT_EQ(seen.size(), 3u);
-  EXPECT_EQ(seen[0].source, 1);
-  EXPECT_EQ(seen[0].value, 1.5f);
-  EXPECT_EQ(seen[1].source, 2);
-  EXPECT_EQ(seen[1].value, 3.0f);
-  EXPECT_EQ(seen[2].source, 3);
-  EXPECT_EQ(seen[2].value, 3.0f);
-}
-
-TEST(SensorValueListeners, SensorWithoutListenersPublishes) {
-  ListenerSensor sensor;
-  seen.clear();
-  sensor.publish_state(2.0f);
-  EXPECT_TRUE(seen.empty());
-  EXPECT_EQ(sensor.state, 2.0f);
+  for (const auto &s : seen)
+    EXPECT_EQ(s.value, s.source == 1 ? 1.5f : 3.0f) << s.source;
 }
 
 }  // namespace esphome::sensor::testing

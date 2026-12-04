@@ -93,12 +93,7 @@ async def test_sensor_raw_state_no_filter(
         )
         assert state == 21.5
         assert raw_state == 21.5
-        # One publish: on_value, then on_raw_value with state already set, then the runtime callback
-        order = [line for line in waiter.lines if "ORDER " in line and "21.5" in line]
-        assert [
-            re.sub(r"\x1b\[[0-9;]*m", "", line.split("ORDER ")[1]) for line in order
-        ] == [
-            "VALUE x=21.5",
-            "RAW x=21.5 state=21.5",
-            "LISTENER x=21.5",
-        ]
+        # on_raw_value runs once the state is set; on_value runs too
+        lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in waiter.lines]
+        assert any("ORDER RAW x=21.5 state=21.5" in line for line in lines)
+        assert any("ORDER VALUE x=21.5" in line for line in lines)

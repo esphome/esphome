@@ -546,7 +546,6 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
 
 
 async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
-    # sensor is loaded already: only its setup calls this
     from esphome.components import sensor
 
     state = sensor.VALUE_LISTENERS.param("state")
