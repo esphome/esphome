@@ -991,6 +991,53 @@ def test_entity_listeners_method_converts_to_the_declaring_class() -> None:
     assert "static_cast<Base *>(reinterpret_cast<Observer *>(" in _blocks()
 
 
+@pytest.mark.asyncio
+async def test_entity_listeners_setup_time_after_main_in_setup_order() -> None:
+    """Main-time listeners, automations included, run in the order added; setup-time ones after them by
+    falling priority, the YAML override included, then in component registration order; one never
+    registered goes last in its priority."""
+    ch.CORE.config = {}
+    key = _static_key("key_a")
+    late, data_b, data_a, overridden, unregistered, main_1, main_2 = _observers(
+        "late", "data_b", "data_a", "overridden", "unregistered", "main_1", "main_2"
+    )
+    for obj, config in (
+        (data_a, {}),
+        (data_b, {}),
+        (late, {}),
+        (overridden, {const.CONF_SETUP_PRIORITY: 50.0}),
+    ):
+        ch.CORE.component_ids.add(str(obj.base))
+        await ch.register_component(obj, config)
+    listeners = _key_listeners()
+    listeners.register(
+        key, method=(late, _OBSERVER, "on"), setup_of=late, setup_priority=100.0
+    )
+    for obj in (overridden, unregistered, data_b, data_a):
+        listeners.register(key, method=(obj, _OBSERVER, "on"), setup_of=obj)
+    listeners.register(key, method=(main_1, _OBSERVER, "on"))
+    listeners.add_callback(key, cg.RawExpression("automation"))
+    listeners.register(key, method=(main_2, _OBSERVER, "on"))
+    ch.CORE.flush_tasks()
+    text = _blocks()
+    order = [
+        text.index(f"__{name}__pstorage")
+        if name != "automation"
+        else text.index("(&automation)")
+        for name in (
+            "main_1",
+            "automation",
+            "main_2",
+            "data_a",
+            "data_b",
+            "unregistered",
+            "late",
+            "overridden",
+        )
+    ]
+    assert order == sorted(order)
+
+
 def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function() -> (
     None
 ):
