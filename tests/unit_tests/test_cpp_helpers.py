@@ -994,12 +994,11 @@ def test_entity_listeners_method_converts_to_the_declaring_class() -> None:
 @pytest.mark.asyncio
 async def test_entity_listeners_setup_time_after_main_in_setup_order() -> None:
     """Main-time listeners, automations included, run in the order added; setup-time ones after them by
-    falling priority, the YAML override included, then in component registration order; one never
-    registered goes last in its priority."""
+    falling priority, the YAML override included, then in component registration order."""
     ch.CORE.config = {}
     key = _static_key("key_a")
-    late, data_b, data_a, overridden, unregistered, main_1, main_2 = _observers(
-        "late", "data_b", "data_a", "overridden", "unregistered", "main_1", "main_2"
+    late, data_b, data_a, overridden, main_1, main_2 = _observers(
+        "late", "data_b", "data_a", "overridden", "main_1", "main_2"
     )
     for obj, config in (
         (data_a, {}),
@@ -1013,7 +1012,9 @@ async def test_entity_listeners_setup_time_after_main_in_setup_order() -> None:
     listeners.register(
         key, method=(late, _OBSERVER, "on"), setup_of=late, setup_priority=100.0
     )
-    for obj in (overridden, unregistered, data_b, data_a):
+    with pytest.raises(ValueError, match="setup_priority needs setup_of"):
+        listeners.register(key, method=(late, _OBSERVER, "on"), setup_priority=100.0)
+    for obj in (overridden, data_b, data_a):
         listeners.register(key, method=(obj, _OBSERVER, "on"), setup_of=obj)
     listeners.register(key, method=(main_1, _OBSERVER, "on"))
     listeners.add_callback(key, cg.RawExpression("automation"))
@@ -1030,7 +1031,6 @@ async def test_entity_listeners_setup_time_after_main_in_setup_order() -> None:
             "main_2",
             "data_a",
             "data_b",
-            "unregistered",
             "late",
             "overridden",
         )
