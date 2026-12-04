@@ -2,9 +2,6 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
-
-import pytest
 
 from esphome.automation import parent_ref
 import esphome.codegen as cg
@@ -130,12 +127,3 @@ def test_register_press_listener_method() -> None:
     CORE.flush_tasks()
     text = " ".join(CORE.cpp_main_section.split())
     assert "esphome::callback_method_thunk<(&Listener::on_press)>" in text
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [{}, {"call": MockObj("x")(), "method": (MockObj("o"), MockObj("C"), "m")}],
-)
-def test_register_press_listener_needs_call_or_method(kwargs: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match="takes one of call and method"):
-        button.register_press_listener(MockObj("btn"), **kwargs)

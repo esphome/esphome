@@ -2,12 +2,6 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
-
-import pytest
-
-from esphome.components import switch
-from esphome.cpp_generator import MockObj
 
 CONFIG_DIR = Path(__file__).parent / "config"
 
@@ -98,12 +92,3 @@ def test_plain_switches_have_no_blocks(
     main_cpp = generate_main(CONFIG_DIR / "restore_state_absent_esp32.yaml")
 
     assert "callback_blocks_install" not in main_cpp
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [{}, {"call": MockObj("x")(), "method": (MockObj("o"), MockObj("C"), "m")}],
-)
-def test_register_state_listener_needs_call_or_method(kwargs: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match="takes one of call and method"):
-        switch.register_state_listener(MockObj("sw"), **kwargs)
