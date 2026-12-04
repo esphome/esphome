@@ -738,6 +738,8 @@ def test_esp32_configuration_errors(
     ("version", "accepted"),
     [
         pytest.param("5.5.4", False, id="idf_5_5_4_rejected"),
+        pytest.param("6.0.1", False, id="idf_6_0_1_rejected"),
+        pytest.param("6.1.0", True, id="idf_6_1_0_accepted"),
         pytest.param("6.1.1", True, id="idf_6_1_1_accepted"),
     ],
 )
