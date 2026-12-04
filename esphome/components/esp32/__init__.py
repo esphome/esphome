@@ -76,6 +76,7 @@ from .const import (
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
+    KEY_EXECUTE_FROM_PSRAM,
     KEY_EXTRA_BUILD_FILES,
     KEY_FLASH_SIZE,
     KEY_FULL_CERT_BUNDLE,
@@ -197,9 +198,13 @@ SIGNED_OTA_V1_ECDSA_VARIANTS = {
     VARIANT_ESP32,
 }
 
-# Variants that support execution from PSRAM
+# Variants that support execution from PSRAM, based on SOC_SPIRAM_XIP_SUPPORTED in soc_caps.h
 PSRAM_XIP_VARIANTS = {
+    VARIANT_ESP32S2,
     VARIANT_ESP32S3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C61,
+    VARIANT_ESP32H4,
     VARIANT_ESP32P4,
     VARIANT_ESP32S31,
 }
@@ -549,6 +554,13 @@ ARDUINO_ALLOWED_VARIANTS = [
     VARIANT_ESP32S3,
 ]
 
+# Variants that need a newer ESP-IDF than ESPHome's general minimum. ESP-IDF 5.5
+# and 6.0 have the ESP32-H4 only as an early preview, and no ESP32-S31 at all.
+VARIANT_MIN_IDF_VERSIONS = {
+    VARIANT_ESP32H4: cv.Version(6, 1, 0),
+    VARIANT_ESP32S31: cv.Version(6, 1, 0),
+}
+
 
 def get_cpu_frequencies(*frequencies: int) -> list[str]:
     return [f"{frequency}MHZ" for frequency in frequencies]
@@ -726,6 +738,11 @@ def set_core_data(config):
     # The esp-idf toolchain doesn't use pioarduino's packaging revision; PIO does.
     if CORE.using_toolchain_esp_idf:
         idf_ver = _strip_pioarduino_revision(idf_ver)
+    if (min_idf_ver := VARIANT_MIN_IDF_VERSIONS.get(variant)) and idf_ver < min_idf_ver:
+        raise cv.Invalid(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF {min_idf_ver} or newer, got {idf_ver}",
+            path=[CONF_FRAMEWORK, CONF_VERSION],
+        )
 
     CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
     CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
@@ -737,6 +754,9 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
         config
     )
+    CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
 
     return config
 
@@ -927,11 +947,9 @@ def effective_task_wdt_timeout_ms() -> int:
 def execute_from_psram() -> bool:
     """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
 
-    For final validation only, as it reads the full config.
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
-    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]
+    return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
 
 
 def user_sdkconfig_bool(name: str) -> bool | None:
