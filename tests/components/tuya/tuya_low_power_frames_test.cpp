@@ -15,7 +15,9 @@
 #include "esphome/components/tuya/tuya_uart.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
+#include "esphome/core/gpio.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 
 // Drives whole frames through TuyaUART with the low_power protocol: handshake, write queue and recovery.
 namespace esphome::tuya::testing {
@@ -127,6 +129,49 @@ class TuyaLowPowerFrames : public ::testing::Test {
   MockUART uart_;
   TuyaUART tuya_;
   int ready_count_{0};
+};
+
+// A wake line that only records its level
+class FakePin final : public GPIOPin {
+ public:
+  void setup() override {}
+  void pin_mode(gpio::Flags flags) override {}
+  gpio::Flags get_flags() const override { return gpio::FLAG_OUTPUT; }
+  bool digital_read() override { return this->level; }
+  void digital_write(bool value) override { this->level = value; }
+  bool level{false};
+};
+
+// The module with a wake line: commands to a silent MCU wait for a wake pulse (50 ms) that runs in real time.
+class TuyaLowPowerWakeFrames : public TuyaLowPowerFrames {
+ protected:
+  static constexpr uint32_t PULSE_MS = 50;
+
+  void SetUp() override {
+    this->tuya_.set_mcu_wake_pin(&this->pin_);
+    TuyaLowPowerFrames::SetUp();
+    // The product query waits for the wake pulse of setup()
+    this->finish_pulse_(0);
+  }
+
+  void finish_pulse_(uint32_t now) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(PULSE_MS + 10));
+    this->step_(now);
+  }
+
+  // A version-3 MCU in sync after its full status at 300; the MCU then falls asleep
+  void synchronize_v3_() {
+    this->handshake_(3);
+    this->uart_.sent();
+    this->receive_(200, {0x03, 0x02, {}});
+    this->receive_(300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+    this->step_(800);
+    this->uart_.sent();
+    ASSERT_EQ(this->ready_count_, 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  }
+
+  FakePin pin_;
 };
 
 }  // namespace
@@ -275,8 +320,9 @@ TEST_F(TuyaLowPowerFrames, VersionThreeSlowStatusAfterUnreportedWriteKeepsPollin
   this->receive_(4500, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
   this->step_(5000);
   this->uart_.sent();
-  // So the module keeps asking for the status every 60 s
-  this->step_(2900 + 60000);
+  // So the module keeps asking for the status, 60 s after that answer
+  this->step_(4500 + 60000);
+  this->step_(4500 + 60010);
   sent = this->uart_.sent();
   ASSERT_EQ(sent.size(), 1u);
   EXPECT_EQ(sent[0].command, 0x08);
@@ -296,6 +342,83 @@ TEST_F(TuyaLowPowerFrames, VersionThreeStatusInSeveralFramesIsCompleteWhenQuiet)
   EXPECT_EQ(this->ready_count_, 0);
   this->step_(830);
   EXPECT_EQ(this->ready_count_, 1);
+}
+
+TEST_F(TuyaLowPowerFrames, MalformedReportLeavesAnOverdueWriteToTheStatusQuery) {
+  this->handshake_(3);
+  this->uart_.sent();
+  this->receive_(200, {0x03, 0x02, {}});
+  this->receive_(300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(800);
+  this->uart_.sent();
+
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  // Once the write is overdue, a CMD07 with an unknown datapoint type arrives: it must not end the write's wait
+  // without the status query that follows a write without a report
+  this->receive_(1400 + 1500, {0x03, 0x07, {0x01, 0x07, 0x00, 0x01, 0x00}});
+  this->step_(1400 + 1510);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+}
+
+TEST_F(TuyaLowPowerFrames, VersionThreeLateAnswerToAStatusPollKeepsPolling) {
+  this->handshake_(3);
+  this->uart_.sent();
+  this->receive_(200, {0x03, 0x02, {}});
+  this->receive_(300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(800);
+  this->uart_.sent();
+
+  // The status poll 60 s after the handshake's query; it is queued, then sent
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+  // No answer within the ACK timeout; it comes much later
+  this->step_(200 + 61600);
+  this->receive_(200 + 65000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->uart_.sent();
+  // It answered the poll, so the module keeps polling
+  this->step_(200 + 65000 + 60000);
+  this->step_(200 + 65000 + 60010);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+}
+
+TEST_F(TuyaLowPowerWakeFrames, WakePulseRunsTheLoopWithoutItsInterval) {
+  // The pulse of setup() is over
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+  EXPECT_FALSE(this->pin_.level);
+  this->synchronize_v3_();
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->step_(1400);
+  EXPECT_TRUE(this->pin_.level);
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  this->finish_pulse_(1410);
+  EXPECT_FALSE(this->pin_.level);
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+}
+
+TEST_F(TuyaLowPowerWakeFrames, WriteGoesOutBetweenTheReportsThatAnswerTheWakePulse) {
+  this->synchronize_v3_();
+  // The MCU sleeps; the write needs a wake pulse
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  // The MCU reports on every wake, before the pulse is over
+  this->receive_(1410, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  EXPECT_TRUE(this->uart_.sent().empty());
+  // The write does not wait for these reports to end, after which the MCU would sleep again
+  this->finish_pulse_(1420);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x01}));
 }
 
 }  // namespace esphome::tuya::testing

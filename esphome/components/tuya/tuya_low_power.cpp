@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <utility>
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -25,6 +26,7 @@ static constexpr uint32_t LP_V3_STATUS_RETRY_MS = 3000;
 static constexpr uint32_t LP_COMMAND_DELAY_MS = 10;
 // The MCU sleeps within a second of its last byte; after this long without one it is woken before a command.
 static constexpr uint32_t LP_MCU_SILENT_MS = 200;
+static constexpr uint32_t LP_MCU_WAKE_REPORTS_MS = 1000;
 // After a malformed product info or a lost answer: 5 retries 500 ms apart, then one every 30 s.
 static constexpr uint32_t LP_PRODUCT_RETRY_MS = 500;
 static constexpr uint8_t LP_PRODUCT_RETRIES = 5;
@@ -65,10 +67,7 @@ static bool valid_datapoints(const uint8_t *data, size_t len) {
 
 void TuyaUART::setup_low_power_() {
   this->init_state_ = TuyaInitState::INIT_PRODUCT;
-  if (this->mcu_wake_pin_ != nullptr) {
-    this->mcu_wake_pin_->setup();
-    this->mcu_wake_pin_->digital_write(false);  // Inactive logical level.
-  }
+  setup_output_pin(this->mcu_wake_pin_, false);  // Inactive logical level
   this->send_low_power_product_query_(false);
   this->set_interval(LP_NETWORK_STATUS_INTERVAL_ID, 1000, [this] { this->send_low_power_network_(); });
 }
@@ -128,6 +127,11 @@ void TuyaUART::poll_low_power_v3_status_() {
 void TuyaUART::handle_low_power_frame_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
   // Only a valid frame shows that the MCU is awake; noise on the line of a sleeping MCU does not
   this->lp_mcu_heard_ms_ = millis();
+  // A malformed report confirms nothing and leaves an overdue write to its fallback status query
+  if (command == 0x07 && !valid_datapoints(buffer, len)) {
+    ESP_LOGW(LP_TAG, "Rejecting malformed CMD07 report");
+    return;
+  }
   // A late answer to an expired command must not complete a newer one.
   if (this->lp_wire_.overdue(App.get_loop_component_start_time()) && this->lp_wire_.accepts(command, len)) {
     // A late CMD07 confirms nothing, but its values are still taken
@@ -135,12 +139,8 @@ void TuyaUART::handle_low_power_frame_(uint8_t command, uint8_t version, const u
       ESP_LOGW(LP_TAG, "Discarding overdue MCU ACK CMD 0x%02X; recovery required", command);
       return;
     }
+    this->lp_v3_late_reply_ = true;
     this->expected_response_.reset();
-  }
-  // A malformed report confirms nothing
-  if (command == 0x07 && !valid_datapoints(buffer, len)) {
-    ESP_LOGW(LP_TAG, "Rejecting malformed CMD07 report");
-    return;
   }
   // The answer may be another command than the request: CMD07 confirms a version-3 write (CMD06).
   const bool answered = this->lp_wire_.complete(command, len);
@@ -213,6 +213,7 @@ void TuyaUART::begin_mcu_wake_pulse_() {
   // millis(), not the loop time: the pulse may start late in a loop pass and must last its full length.
   this->lp_mcu_wake_pulse_until_ = millis() + this->lp_product_.mcu_wake_pulse_ms;
   this->lp_mcu_wake_pulse_active_ = true;
+  this->lp_high_freq_.start();
 }
 
 // Ends a finished wake pulse. True while the pulse still runs: nothing may go to the MCU before it has woken.
@@ -223,6 +224,7 @@ bool TuyaUART::mcu_wake_pulse_running_() {
     return true;
   this->mcu_wake_pin_->digital_write(false);
   this->lp_mcu_wake_pulse_active_ = false;
+  this->lp_high_freq_.stop();
   // Counted from the end of the pulse, so the command goes out before the MCU falls asleep again.
   this->lp_mcu_woken_ms_ = millis();
   return false;
@@ -248,11 +250,10 @@ void TuyaUART::poll_low_power_product_probe_() {
 }
 
 void TuyaUART::send_product_query_now_(bool direct_probe) {
-  if (direct_probe) {
+  if (direct_probe)
     this->send_low_power_direct_(0x01, {});
-  } else {
+  else
     this->send_empty_command_(TuyaCommandType::PRODUCT_QUERY);
-  }
 }
 
 void TuyaUART::begin_low_power_product_retry_(uint32_t now) {
@@ -277,9 +278,9 @@ void TuyaUART::poll_low_power_product_recovery_() {
     this->lp_product_retry_at_ = now + LP_PRODUCT_RETRY_MS;
   } else {
     // The MCU may sleep without a wake line, or be gone: keep asking, more slowly, and keep listening.
-    if (!this->status_has_warning()) {
-      ESP_LOGW(LP_TAG, "MCU does not answer the product query; asking every %u s", LP_PRODUCT_SLOW_RETRY_MS / 1000);
-    }
+    if (!this->status_has_warning())
+      ESP_LOGW(LP_TAG, "MCU does not answer the product query; asking every %u s",
+               static_cast<unsigned>(LP_PRODUCT_SLOW_RETRY_MS / 1000));
     this->status_set_warning(LOG_STR("MCU does not answer"));
     this->lp_product_retry_at_ = now + LP_PRODUCT_SLOW_RETRY_MS;
   }
@@ -299,6 +300,7 @@ void TuyaUART::process_low_power_queue_() {
   const bool unreported_write = this->lp_wire_.active() && this->lp_wire_.command() == 0x06;
   if (this->lp_wire_.abandon_report(now)) {
     // No quarantine: MCU firmware 1.0.9 applies some writes without a CMD07 report. Ask for the state instead.
+    this->lp_v3_late_reply_ = true;
     this->expected_response_.reset();
     if (unreported_write)
       this->command_queue_.insert(this->command_queue_.begin(), TuyaCommand{.cmd = TuyaCommandType(0x08)});
@@ -320,13 +322,14 @@ void TuyaUART::process_low_power_queue_() {
       static_cast<uint32_t>(wire_now - this->last_command_timestamp_) <= LP_COMMAND_DELAY_MS)
     return;
   // Before the product info only CMD01 may go out; writes wait until the MCU's state is known.
-  auto next = std::find_if(this->command_queue_.begin(), this->command_queue_.end(), [this, now](const TuyaCommand &c) {
+  auto next = std::find_if(this->command_queue_.begin(), this->command_queue_.end(), [&](const TuyaCommand &c) {
     if (!this->lp_session_.has_product())
       return c.cmd == TuyaCommandType::PRODUCT_QUERY;
-    // With a wake line, writes wait until reports the MCU sent on its own are over; without one, a write must go
-    // out while the MCU is still awake from them.
+    // With a wake line, writes wait for the end of reports the MCU started on its own, not of those answering a wake
+    // pulse (it reports on every wake), which end after it fell asleep. Without one, writes go while it is awake.
     return !is_low_power_write(c) ||
-           (this->lp_session_.ready() && (this->mcu_wake_pin_ == nullptr || this->lp_session_.quiet(now)));
+           (this->lp_session_.ready() && (this->mcu_wake_pin_ == nullptr || this->lp_session_.quiet(now) ||
+                                          wire_now - this->lp_mcu_woken_ms_ < LP_MCU_WAKE_REPORTS_MS));
   });
   if (next == this->command_queue_.end())
     return;
@@ -389,11 +392,10 @@ void TuyaUART::send_low_power_network_() {
       return;
     }
   }
-  if (this->lp_v3_) {
+  if (this->lp_v3_)
     this->send_empty_command_(LP_NETWORK_CMD);
-  } else {
+  else
     this->send_command_({.cmd = LP_NETWORK_CMD, .payload = {status}});
-  }
 }
 
 void TuyaUART::send_low_power_time_(uint8_t command) {
@@ -417,11 +419,10 @@ void TuyaUART::send_low_power_time_(uint8_t command) {
     }
   }
 #endif
-  if (payload[0] == 0) {
+  if (payload[0] == 0)
     ESP_LOGW(LP_TAG, "MCU asked for the time before it was known");
-  } else {
+  else
     ESP_LOGD(LP_TAG, "Sending local time to the MCU (CMD%02X)", command);
-  }
   this->send_low_power_direct_(command, payload.data(), payload.size());
 }
 
@@ -519,8 +520,10 @@ void TuyaUART::handle_low_power_command_(uint8_t command, uint8_t version, const
       if (!this->lp_v3_)
         return;
       this->lp_session_.observe_report(App.get_loop_component_start_time());
-      if (!this->lp_v3_pushes_ && this->lp_session_.synchronized() &&
-          App.get_loop_component_start_time() - this->lp_v3_last_poll_ms_ > 3000) {
+      if (std::exchange(this->lp_v3_late_reply_, false)) {  // The late answer to a CMD06/CMD08 given up on
+        this->lp_v3_last_poll_ms_ = App.get_loop_component_start_time();
+      } else if (!this->lp_v3_pushes_ && this->lp_session_.synchronized() &&
+                 App.get_loop_component_start_time() - this->lp_v3_last_poll_ms_ > 3000) {
         this->lp_v3_pushes_ = true;
         ESP_LOGI(LP_TAG, "MCU reports changes on its own; status polling stopped");
       }
