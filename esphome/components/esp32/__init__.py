@@ -76,6 +76,7 @@ from .const import (
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
+    KEY_EXECUTE_FROM_PSRAM,
     KEY_EXTRA_BUILD_FILES,
     KEY_FLASH_SIZE,
     KEY_FULL_CERT_BUNDLE,
@@ -197,9 +198,13 @@ SIGNED_OTA_V1_ECDSA_VARIANTS = {
     VARIANT_ESP32,
 }
 
-# Variants that support execution from PSRAM
+# Variants that support execution from PSRAM, based on SOC_SPIRAM_XIP_SUPPORTED in soc_caps.h
 PSRAM_XIP_VARIANTS = {
+    VARIANT_ESP32S2,
     VARIANT_ESP32S3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C61,
+    VARIANT_ESP32H4,
     VARIANT_ESP32P4,
     VARIANT_ESP32S31,
 }
@@ -737,6 +742,9 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
         config
     )
+    CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
 
     return config
 
@@ -927,11 +935,9 @@ def effective_task_wdt_timeout_ms() -> int:
 def execute_from_psram() -> bool:
     """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
 
-    For final validation only, as it reads the full config.
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
-    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]
+    return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
 
 
 def user_sdkconfig_bool(name: str) -> bool | None:
@@ -1975,6 +1981,16 @@ def final_validate(config) -> None:
             errs.append(
                 cv.Invalid(
                     f"'{CONF_EXECUTE_FROM_PSRAM}' is not available on this esp32 variant",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        # ESP-IDF 5.5 has no PSRAM support on the ESP32-H4, so XIP would silently stay off
+        elif config[CONF_VARIANT] == VARIANT_ESP32H4 and idf_version() < cv.Version(
+            6, 0, 0
+        ):
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' on {VARIANT_ESP32H4} requires ESP-IDF 6.0.0 or newer",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
