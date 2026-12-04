@@ -143,7 +143,7 @@ class Sensor : public EntityBase {
   void internal_send_state_to_frontend(float state);
 
  protected:
-  inline void send_state_(float state);
+  void send_state_(float state);
 #ifdef USE_SENSOR_FILTER
   float raw_state_{NAN};                           ///< The last state passed to publish_state(), before filters.
   LazyCallbackManager<void(float)> raw_callback_;  ///< Storage for raw state callbacks.

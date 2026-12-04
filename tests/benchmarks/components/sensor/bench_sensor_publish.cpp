@@ -12,7 +12,8 @@ static constexpr int kInnerIterations = 2000;
 // Test subclass to access protected configure_entity_() for benchmark setup.
 class TestSensor : public sensor::Sensor {
  public:
-  void configure(const char *name, uint32_t fields = 0) { this->configure_entity_(name, 0x12345678, fields); }
+  void configure(const char *name) { this->configure_entity_(name, 0x12345678, 0); }
+  void set_dispatch_calls() { this->set_dispatch_calls_(); }
 };
 
 // --- Sensor::publish_state() with no callbacks registered ---
@@ -54,14 +55,15 @@ static void SensorPublish_WithCallback(benchmark::State &state) {
 BENCHMARK(SensorPublish_WithCallback);
 
 // --- Sensor::publish_state() with an on_value listener ---
-// Measures the call into the generated dispatch function.
+// Measures the calls into the generated dispatch functions (the raw one is an empty stand-in).
 
 static float listener_value = 0.0f;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static TestSensor listened_sensor;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void SensorPublish_WithListener(benchmark::State &state) {
   // Flagged as codegen does for a sensor with a block
-  listened_sensor.configure("test_sensor", 1U << ENTITY_FIELD_DISPATCH_SHIFT);
+  listened_sensor.configure("test_sensor");
+  listened_sensor.set_dispatch_calls();
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {

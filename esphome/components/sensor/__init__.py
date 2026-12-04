@@ -1250,9 +1250,7 @@ RAW_DISPATCH = cg.EntityDispatch(
 
 def register_value_listener(sensor: MockObj, call: Expression) -> None:
     """Run ``call`` (built with ``parent_ref``) on each filtered value of ``sensor``, from the generated
-    dispatch, before ``add_on_state_callback()`` listeners. Needs no RAM. A call that mirrors the sensor
-    reads ``parent_ref(sensor).state``.
-    """
+    dispatch, before ``add_on_state_callback()`` listeners; a mirror reads ``parent_ref(sensor).state``."""
     VALUE_DISPATCH.add(sensor, call)
 
 
@@ -1290,20 +1288,20 @@ async def setup_sensor_core_(var, config):
 
     CORE.add_job(_build_sensor_automations, var, config)
 
-    mqtt_ = await entity_helpers.setup_entity_integrations(var, config)
-    if mqtt_ is not None:
+    if (
+        mqtt_ := await entity_helpers.setup_entity_integrations(var, config)
+    ) is not None:
         from esphome.components import mqtt
 
         if not mqtt.never_publishes(config):
             register_value_listener(var, automation.parent_ref(mqtt_).on_sensor_state())
-    if mqtt_ is not None and (
-        (expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED))
-        is not cv.UNDEFINED
-    ):
-        if expire_after is None:
-            cg.add(mqtt_.disable_expire_after())
-        else:
-            cg.add(mqtt_.set_expire_after(expire_after))
+        if (
+            expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED)
+        ) is not cv.UNDEFINED:
+            if expire_after is None:
+                cg.add(mqtt_.disable_expire_after())
+            else:
+                cg.add(mqtt_.set_expire_after(expire_after))
 
     await lazy_load_setup("zigbee", "setup_sensor", var, config)
 
