@@ -201,3 +201,14 @@ def test_sensor_listener_calls_its_own_zigbee_sensor(
     assert "(&zigbee::ZigbeeSensor::on_sensor_state), float>" in record
     assert f"zigbee__{wrapper}__pstorage" in record
     assert "__hidden__" not in blocks
+
+
+def test_switch_listener_calls_its_own_zigbee_switch(
+    fixture_config: Config, build: Build
+) -> None:
+    """Toggle's block calls its own ZigbeeSwitch."""
+    cpp = build(fixture_config)
+    wrapper = {entity: var for var, entity in WRAPPER.findall(cpp)}["toggle"]
+    record = listener_record(listener_blocks(cpp), "toggle", "state_callback_")
+    assert "(&zigbee::ZigbeeSwitch::on_switch_state), bool>" in record
+    assert f"zigbee__{wrapper}__pstorage" in record
