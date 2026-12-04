@@ -1,5 +1,8 @@
 """Tests for the button component"""
 
+from collections.abc import Callable
+from pathlib import Path
+
 from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
 from tests.testing_helpers import get_define_value
 
@@ -51,7 +54,9 @@ def test_button_config_value_internal_set(generate_main):
     assert extract_packed_value(main_cpp, "wol_2") & INTERNAL_BIT == 0
 
 
-def test_button_on_press_is_one_dispatch_block_per_button(generate_main):
+def test_button_on_press_is_one_dispatch_block_per_button(
+    generate_main: Callable[[str | Path], str],
+) -> None:
     """YAML on_press automations become one dispatch function, with no per-button callback list."""
     main_cpp = generate_main("tests/component_tests/button/test_button_on_press.yaml")
 
@@ -66,7 +71,9 @@ def test_button_on_press_is_one_dispatch_block_per_button(generate_main):
     assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is not None
 
 
-def test_button_without_on_press_has_no_dispatch(generate_main):
+def test_button_without_on_press_has_no_dispatch(
+    generate_main: Callable[[str | Path], str],
+) -> None:
     main_cpp = generate_main("tests/component_tests/button/test_button.yaml")
 
     assert "button_press_dispatch" not in main_cpp

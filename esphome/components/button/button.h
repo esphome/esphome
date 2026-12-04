@@ -30,7 +30,7 @@ class Button : public EntityBase {
    */
   void press();
 
-  /** Set callback for state changes.
+  /** Add a callback for presses. It is kept for the life of the program, so the button must be too.
    *
    * @param callback The void() callback.
    */

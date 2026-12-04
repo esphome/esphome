@@ -27,6 +27,8 @@ static void no_action(Button * /*entity*/) {}
 // Listeners are never removed, so the buttons live as long as the list
 static ApplyButton<no_action> button_a;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static ApplyButton<no_action> button_b;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static ApplyButton<no_action> button_c;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static ApplyButton<no_action> button_d;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 TEST(ButtonPress, RuntimeListenersRunAfterYamlForTheirOwnButtonOnly) {
   button_a.add_on_press_callback([]() { record(Source::SOURCE_LISTENER, &button_a, 1); });
@@ -50,6 +52,27 @@ TEST(ButtonPress, RuntimeListenersRunAfterYamlForTheirOwnButtonOnly) {
   EXPECT_EQ(events[0].button, &button_b);
   EXPECT_EQ(events[1].source, Source::SOURCE_LISTENER);
   EXPECT_EQ(events[1].listener, 2);
+}
+
+// Adding a listener moves the shared list; the press walking it must not read the old one
+TEST(ButtonPress, ListenerAddedDuringPressRunsFromTheNextPress) {
+  button_c.add_on_press_callback([]() {
+    record(Source::SOURCE_LISTENER, &button_c, 4);
+    button_c.add_on_press_callback([]() { record(Source::SOURCE_LISTENER, &button_c, 5); });
+    button_d.add_on_press_callback([]() { record(Source::SOURCE_LISTENER, &button_d, 6); });
+  });
+  button_c.add_on_press_callback([]() { record(Source::SOURCE_LISTENER, &button_c, 7); });
+
+  event_count = 0;
+  button_c.press();
+  ASSERT_EQ(event_count, 3u);
+  EXPECT_EQ(events[1].listener, 4);
+  EXPECT_EQ(events[2].listener, 7);
+
+  event_count = 0;
+  button_d.press();
+  ASSERT_EQ(event_count, 2u);
+  EXPECT_EQ(events[1].listener, 6);
 }
 
 }  // namespace esphome::button::testing

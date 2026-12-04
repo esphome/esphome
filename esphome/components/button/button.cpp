@@ -12,8 +12,9 @@ struct PressListener {
   Button *button;
   Callback<void()> callback;
 };
-// callback_block_append copies entries with memcpy
+// callback_block_append copies entries with memcpy into a block aligned like its header
 static_assert(std::is_trivially_copyable_v<PressListener>);
+static_assert(alignof(PressListener) <= alignof(CallbackBlockHeader));
 CallbackBlockHeader *press_listeners = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 }  // namespace
 
@@ -37,12 +38,13 @@ void Button::press() {
 #ifdef USE_BUTTON_PRESS_DISPATCH
   button_press_dispatch(this);
 #endif
-  if (press_listeners != nullptr) {
-    auto *it = reinterpret_cast<PressListener *>(press_listeners + 1);
-    for (auto *end = it + press_listeners->size; it != end; ++it) {
-      if (it->button == this)
-        it->callback.call();
-    }
+  if (press_listeners == nullptr)
+    return;
+  // A listener that adds one to any button moves the list, so find it again after each call
+  for (uint16_t i = 0, size = press_listeners->size; i < size; ++i) {
+    PressListener entry = reinterpret_cast<PressListener *>(press_listeners + 1)[i];
+    if (entry.button == this)
+      entry.callback.call();
   }
 }
 
