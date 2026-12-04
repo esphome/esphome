@@ -978,6 +978,9 @@ void VoiceAssistant::request_cancel() {
       // has stopped instead of leaving those behind for the next request
       if (this->desired_state_ == State::STREAMING_RESPONSE) {
         this->cancel_response_();
+      } else if (this->desired_state_ == State::AWAITING_RESPONSE) {
+        // Home Assistant already has the end of audio, so abort its run as in AWAITING_RESPONSE
+        this->signal_stop_();
       } else {
         this->set_state_after_mic_stop_(State::IDLE);
       }
