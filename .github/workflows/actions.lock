@@ -26,7 +26,7 @@ workflows:
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
-        - 'astral-sh/setup-uv@v10.4.0'
+        - 'astral-sh/setup-uv@v10.4.1'
     '.github/workflows/ci.yml':
         - 'actions/cache@v5.0.5'
         - 'actions/cache@v6.1.0'
