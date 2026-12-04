@@ -38,10 +38,10 @@ class HumidifierModel {
     if (mode == nullptr || len == 0) {
       return std::nullopt;
     }
-    for (uint16_t i = 0; i < modes_.size(); i++) {
+    for (size_t i = 0; i < modes_.size(); i++) {
       const char *candidate = modes_[i];
       if (candidate != nullptr && std::strlen(candidate) == len && std::memcmp(candidate, mode, len) == 0) {
-        return i;
+        return static_cast<uint16_t>(i);
       }
     }
     return std::nullopt;
