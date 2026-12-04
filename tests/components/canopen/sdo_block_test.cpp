@@ -196,6 +196,37 @@ TEST(CanopenSdoBlock, Download) {
   }
 }
 
+// A slow OD write (a firmware image's flash erase) before a block acknowledgement isn't charged to the next sub-block:
+// CANopenNode resets the sub-block timer (70% of the 1 s SDO server timeout) when it queues the acknowledgement, after
+// the write. Charged to it, the first segment of the next block arrived after a timeout: the server ended that block
+// after 1 segment, and a client reading its acknowledgements late (python-canopen) took that one for the next block's
+// and resent a block the server then took twice.
+TEST(CanopenSdoBlock, SlowWriteDoesNotEndTheNextBlock) {
+  struct SlowDomain : Domain {
+    int calls{0};
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      if (++this->calls == 3)
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  BlockClient client(hub, bus);
+  std::vector<uint8_t> acks;
+  client.download(0x3000, 0, data, {}, &acks);
+  EXPECT_EQ(image.data, data);
+  ASSERT_GE(image.calls, 3);
+  // every block but the last (2000 bytes = 17 full blocks of 16 segments + 14 segments) acknowledged in full
+  ASSERT_EQ(acks.size(), 18u);
+  for (size_t i = 0; i + 1 < acks.size(); i++)
+    EXPECT_EQ(acks[i], CANOPEN_SDO_BLOCK_SIZE) << "block " << i;
+  EXPECT_EQ(acks.back(), 14);
+}
+
 TEST(CanopenSdoBlock, WrongCrcAborts) {
   FakeCanbus bus;
   TestHub hub(&bus);

@@ -273,10 +273,14 @@ void CANopenComponent::loop() {
 void CANopenComponent::process_node_() {
 #ifdef USE_CANOPEN_NODE
   this->processing_ = true;
-  uint32_t now = micros();
-  uint32_t dt = now - this->last_us_;
-  this->last_us_ = now;
+  uint32_t dt = micros() - this->last_us_;
   CO_NMT_reset_cmd_t reset = CO_process(this->co_, false, dt, nullptr);
+  // The node's clock restarts after CO_process(): time spent in it (OD handlers: a flash write, a store) isn't charged
+  // to the next pass. CANopenNode resets the SDO server's sub-block timer when it queues a block acknowledgement, which
+  // it does right after writing the block to the OD; a slow write charged to that timer ends the next sub-block at once
+  // (an acknowledgement the client may take for the next block's, then resend a block the server takes twice). The
+  // cost: the heartbeat producer, PDO / EMCY timers and the heartbeat consumer run late by the time spent in handlers.
+  this->last_us_ = micros();
 #ifdef USE_CANOPEN_NODE_MONITOR
   this->process_node_monitor_(dt);
   this->dispatch_node_events_();
