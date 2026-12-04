@@ -117,7 +117,8 @@ void button_press_dispatch(Button *b);  // in the header; add the define to esph
 #endif
 ```
 The `register_*_listener()` wrapper lets other components add their listener in `to_code`, with no RAM: pass the
-call built with `parent_ref` and the dispatch's parameters (`STATE = STATE_DISPATCH.param("state")`). They run in
+call built with `parent_ref`. A listener that mirrors the entity passes its current state
+(`parent_ref(source).state`), not the dispatch's parameter, so a change another call makes meanwhile wins. They run in
 the order code generation adds them, mixed with the YAML automations. They run from boot, so a listener that used
 to be added in the component's `setup()` returns early until `this->is_ready()`. Existing entity types keep their
 `add_on_*_callback()` for backwards compatibility, on a `LazyCallbackManager` (a null pointer unless used). A **new**
