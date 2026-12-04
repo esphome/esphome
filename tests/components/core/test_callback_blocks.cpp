@@ -91,6 +91,16 @@ TEST_F(CallbackBlocksTest, InstallsConsecutiveRecords) {
   EXPECT_EQ(calls, (std::vector<int>{105, 205, 206}));
 }
 
+TEST_F(CallbackBlocksTest, DestructorLeavesTheFlashBlockAlone) {
+  Block block = make_block(nullptr);
+  {
+    TestManager manager;
+    block.manager = &manager;
+    callback_blocks_install(&block, 1);
+  }
+  EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 2u);
+}
+
 struct Listener {
   int offset;
   void on_value(int x) { calls.push_back(this->offset + x); }
