@@ -2119,6 +2119,20 @@ def final_validate(config) -> None:
     if (nvs_enc := advanced.get(CONF_NVS_ENCRYPTION)) is not None:
         variant = config[CONF_VARIANT]
         if variant in NVS_ENCRYPTION_HMAC_VARIANTS:
+            if nvs_enc[CONF_MIGRATE_PLAINTEXT] and CORE.using_arduino:
+                # initArduino() starts the encrypted NVS before preferences can copy the plaintext
+                errs.append(
+                    cv.Invalid(
+                        f"'{CONF_MIGRATE_PLAINTEXT}' is not supported with the Arduino framework, "
+                        "which starts NVS before the data can be moved. Use 'type: esp-idf'.",
+                        path=[
+                            CONF_FRAMEWORK,
+                            CONF_ADVANCED,
+                            CONF_NVS_ENCRYPTION,
+                            CONF_MIGRATE_PLAINTEXT,
+                        ],
+                    )
+                )
             if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
                 data_note = (
                     "Data saved before encryption was enabled is moved into the "

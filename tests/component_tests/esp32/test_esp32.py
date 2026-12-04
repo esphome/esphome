@@ -630,6 +630,27 @@ def test_esp32_configuration_errors(
         FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
 
 
+def test_nvs_encryption_migrate_plaintext_rejected_on_arduino(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Arduino starts NVS before the migration could copy the plaintext."""
+    set_core_config(PlatformFramework.ESP32_ARDUINO, full_config={CONF_ESPHOME: {}})
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    config = {
+        "variant": "esp32s3",
+        "framework": {
+            "type": "arduino",
+            "advanced": {"nvs_encryption": {"key_id": 0, "migrate_plaintext": True}},
+        },
+    }
+    with pytest.raises(
+        cv.Invalid,
+        match=r"'migrate_plaintext' is not supported with the Arduino framework",
+    ):
+        FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
+
+
 @pytest.mark.parametrize(
     ("config_file", "reincluded"),
     [
