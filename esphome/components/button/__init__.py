@@ -137,12 +137,7 @@ def register_press_listener(
     """Run ``call`` (built with ``parent_ref``), or ``method=(obj, Class, "name")``, on each press of
     ``button``, from its listener block in flash: after ``press_action()``, before ``add_on_press_callback()``
     listeners. Needs no RAM."""
-    if (call is None) == (method is None):
-        raise ValueError("register_press_listener() takes one of call and method")
-    if method is None:
-        PRESS_LISTENERS.add(button, call)
-    else:
-        PRESS_LISTENERS.add_method(button, *method)
+    PRESS_LISTENERS.register(button, call, method=method)
 
 
 _CALLBACK_AUTOMATIONS = (
