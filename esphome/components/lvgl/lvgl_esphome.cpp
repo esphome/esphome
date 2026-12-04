@@ -862,8 +862,7 @@ void LvglComponent::setup() {
   // If the requested stock buffer cannot fit, keep a smaller PARTIAL fallback.
   // Ortho installs its own buffers before the first normal loop iteration.
   if (buffer == nullptr && this->ortho_pending_ && frac < MIN_BUFFER_FRAC) {
-    buf_bytes = LV_ROUND_UP(clamp_at_least(width * height / MIN_BUFFER_FRAC * LV_COLOR_DEPTH / 8,
-                                        MIN_BUFFER_SIZE),
+    buf_bytes = LV_ROUND_UP(clamp_at_least(width * height / MIN_BUFFER_FRAC * LV_COLOR_DEPTH / 8, MIN_BUFFER_SIZE),
                             LV_DRAW_BUF_ALIGN);
     frac = MIN_BUFFER_FRAC;
     buffer = lv_alloc_draw_buf(buf_bytes, false);  // NOLINT
