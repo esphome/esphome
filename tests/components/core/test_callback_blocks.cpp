@@ -32,8 +32,9 @@ class CallbackBlocksTest : public ::testing::Test {
 };
 
 TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
+  Block block = make_block(nullptr);
   TestManager manager;
-  Block block = make_block(&manager);
+  block.manager = &manager;
   callback_blocks_install(&block, 1);
   EXPECT_EQ(manager.block(), &block.header);
   EXPECT_EQ(manager.size(), 2u);
@@ -50,9 +51,10 @@ TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
 
 // An external component's generated code can add before install; both keep running
 TEST_F(CallbackBlocksTest, InstallKeepsCallbacksAddedBefore) {
+  Block block = make_block(nullptr);
   TestManager manager;
+  block.manager = &manager;
   manager.add([](int x) { calls.push_back(1000 + x); });
-  Block block = make_block(&manager);
   callback_blocks_install(&block, 1);
   EXPECT_FALSE(manager.block()->is_flash());
   EXPECT_EQ(manager.size(), 3u);
@@ -62,14 +64,17 @@ TEST_F(CallbackBlocksTest, InstallKeepsCallbacksAddedBefore) {
 }
 
 TEST_F(CallbackBlocksTest, InstallsConsecutiveRecords) {
-  TestManager first, second;
+  // Records outlive the managers that point at them, as in flash
   struct {
     Block a;
     ConstantCallbackBlock<void(int), 1> b;
-  } records{make_block(&first),
-            {&second,
+  } records{make_block(nullptr),
+            {nullptr,
              {CallbackBlockHeader::FLASH | 1u},
              {{&callback_function_thunk<int>, reinterpret_cast<void *>(&flash_second)}}}};
+  TestManager first, second;
+  records.a.manager = &first;
+  records.b.manager = &second;
   callback_blocks_install(&records, 2);
   first.call(5);
   second.call(6);
@@ -92,11 +97,12 @@ struct Listener {
 };
 
 TEST_F(CallbackBlocksTest, MethodThunkPassesTheValue) {
-  TestManager manager;
   Listener listener{300};
-  ConstantCallbackBlock<void(int), 1> block{&manager,
+  ConstantCallbackBlock<void(int), 1> block{nullptr,
                                             {CallbackBlockHeader::FLASH | 1u},
                                             {{&callback_method_thunk<Listener, &Listener::on_value, int>, &listener}}};
+  TestManager manager;
+  block.manager = &manager;
   callback_blocks_install(&block, 1);
   manager.call(7);
   EXPECT_EQ(calls, (std::vector<int>{307}));
@@ -111,11 +117,12 @@ struct Derived : Padding, Listener {
 
 // A method inherited from a base that is not the first one is called on that base's subobject
 TEST_F(CallbackBlocksTest, MethodThunkOnABaseThatIsNotFirst) {
-  TestManager manager;
   Derived derived{400};
-  ConstantCallbackBlock<void(int), 1> block{&manager,
+  ConstantCallbackBlock<void(int), 1> block{nullptr,
                                             {CallbackBlockHeader::FLASH | 1u},
                                             {{&callback_method_thunk<Derived, &Derived::on_value, int>, &derived}}};
+  TestManager manager;
+  block.manager = &manager;
   callback_blocks_install(&block, 1);
   manager.call(8);
   EXPECT_EQ(calls, (std::vector<int>{408}));
@@ -127,12 +134,13 @@ struct ConstListener {
 };
 
 TEST_F(CallbackBlocksTest, MethodThunkCallsConstNoexceptMethod) {
-  TestManager manager;
   ConstListener listener{500};
   ConstantCallbackBlock<void(int), 1> block{
-      &manager,
+      nullptr,
       {CallbackBlockHeader::FLASH | 1u},
       {{&callback_method_thunk<ConstListener, &ConstListener::on_value, int>, &listener}}};
+  TestManager manager;
+  block.manager = &manager;
   callback_blocks_install(&block, 1);
   manager.call(9);
   EXPECT_EQ(calls, (std::vector<int>{509}));
@@ -142,10 +150,11 @@ static void on_ref(int &x) { x += 10; }
 
 // A reference parameter keeps its type in the generated function, a value is taken by const reference
 TEST_F(CallbackBlocksTest, FunctionThunkKeepsReferenceParameters) {
-  LazyCallbackManager<void(int &)> manager;
-  ConstantCallbackBlock<void(int &), 1> block{&manager,
+  ConstantCallbackBlock<void(int &), 1> block{nullptr,
                                               {CallbackBlockHeader::FLASH | 1u},
                                               {{&callback_function_thunk<int &>, reinterpret_cast<void *>(&on_ref)}}};
+  LazyCallbackManager<void(int &)> manager;
+  block.manager = &manager;
   callback_blocks_install(&block, 1);
   int value = 1;
   manager.call(value);
