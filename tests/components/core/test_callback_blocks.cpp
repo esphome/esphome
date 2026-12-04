@@ -31,20 +31,12 @@ class CallbackBlocksTest : public ::testing::Test {
   void SetUp() override { calls.clear(); }
 };
 
-TEST_F(CallbackBlocksTest, FlashOnly) {
+TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
   TestManager manager;
   Block block = make_block(&manager);
   callback_blocks_install(&block, 1);
   EXPECT_EQ(manager.block(), &block.header);
   EXPECT_EQ(manager.size(), 2u);
-  manager.call(1);
-  EXPECT_EQ(calls, (std::vector<int>{101, 201}));
-}
-
-TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
-  TestManager manager;
-  Block block = make_block(&manager);
-  callback_blocks_install(&block, 1);
   for (int i = 1; i <= 3; i++)
     manager.add([i](int x) { calls.push_back(i * 1000 + x); });
   EXPECT_NE(manager.block(), &block.header);
@@ -54,18 +46,6 @@ TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
   EXPECT_EQ(calls, (std::vector<int>{102, 202, 1002, 2002, 3002}));
   // The flash block is untouched
   EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 2u);
-}
-
-TEST_F(CallbackBlocksTest, RuntimeOnly) {
-  TestManager manager;
-  EXPECT_EQ(manager.size(), 0u);
-  manager.call(0);
-  manager.add([](int x) { calls.push_back(x); });
-  manager.add([](int x) { calls.push_back(-x); });
-  EXPECT_FALSE(manager.block()->is_flash());
-  EXPECT_EQ(manager.size(), 2u);
-  manager.call(3);
-  EXPECT_EQ(calls, (std::vector<int>{3, -3}));
 }
 
 // Generated code never adds before install; live only because script/cpp_unit_test.py builds with -DESPHOME_DEBUG

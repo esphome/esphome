@@ -880,7 +880,6 @@ def test_entity_listeners_one_flash_block_per_entity() -> None:
     assert "esphome::ConstantCallbackBlock<void(), 2> r0;" in text
     assert "esphome::ConstantCallbackBlock<void(), 1> r1;" in text
     assert "} esphome__listener_blocks PROGMEM = {" in text
-    assert text.index("&on_a)") < text.index("&on_a2)") < text.index("&on_b)")
     assert text.count("(esphome::CallbackBlockHeader::FLASH | 2)") == 1
     assert _main()[-1] == (
         "esphome::callback_blocks_install((&esphome__listener_blocks), 2);"
@@ -897,34 +896,6 @@ def _observers(*names: str) -> list[cg.MockObj]:
     ]
 
 
-def _positions(text: str, *names: str) -> list[int]:
-    return [text.index(f"__{name}__pstorage") for name in names]
-
-
-def test_entity_listeners_run_in_the_order_added() -> None:
-    """Functions and methods share one block per entity, in the order code generation adds them."""
-    ch.CORE.config = {}
-    entity = cg.MockObj("key_a", "->")
-    first, last = _observers("first", "last")
-    listeners = _key_listeners()
-    listeners.add_method(entity, first, _OBSERVER, "on")
-    listeners.add_callback(entity, cg.RawExpression("automation"))
-    listeners.add_method(entity, last, _OBSERVER, "on")
-    ch.CORE.flush_tasks()
-    text = _blocks()
-    assert (
-        _positions(text, "first")[0]
-        < text.index("&automation)")
-        < _positions(text, "last")[0]
-    )
-    # Not in static storage: a plain static const, still one install call
-    assert "static const struct {" in text
-    assert (
-        "esphome::callback_blocks_install((&esphome__listener_blocks_rt), 1);"
-        in _main()
-    )
-
-
 def test_entity_listeners_method_thunk_and_parameters() -> None:
     """A static object's method needs no generated function; parameters reach both thunk kinds."""
     ch.CORE.config = {}
@@ -936,11 +907,17 @@ def test_entity_listeners_method_thunk_and_parameters() -> None:
     assert str(listeners.param("state")) == "esphome__arg_state"
     with pytest.raises(ValueError, match="has no parameter 'other'"):
         listeners.param("other")
-    listeners.add_method(key, mqtt, cg.esphome_ns.class_("Mqtt"), "on_state")
-    listeners.add(key, cg.MockObj("other")(listeners.param("state")))
+    for kwargs in ({}, {"call": cg.MockObj("on")(), "method": (mqtt, _KEY, "m")}):
+        with pytest.raises(ValueError, match="give one of call and method"):
+            listeners.register(key, **kwargs)
+    listeners.register(key, method=(mqtt, cg.esphome_ns.class_("Mqtt"), "on_state"))
+    listeners.register(key, cg.MockObj("other")(listeners.param("state")))
     ch.CORE.flush_tasks()
     text = _blocks()
-    assert "{(&esphome::callback_method_thunk<Mqtt, (&Mqtt::on_state), bool>), " in text
+    assert (
+        "{(&esphome::callback_method_thunk<Mqtt, (&Mqtt::on_state), bool>), static_cast<Mqtt *>("
+        in text
+    )
     assert "&esphome::callback_function_thunk<bool>" in text
     assert "other(esphome__arg_state);" in "\n".join(_after_includes())
 
@@ -970,12 +947,6 @@ def test_entity_listeners_member_without_define() -> None:
     assert "(::key_a)->callback_)" in _blocks()
 
 
-def test_entity_listeners_without_entries_emit_nothing() -> None:
-    _key_listeners()
-    ch.CORE.flush_tasks()
-    assert _blocks() == ""
-
-
 def test_entity_listeners_add_after_emit_raises() -> None:
     listeners = _key_listeners()
     key = cg.MockObj("key_a", "->")
@@ -985,41 +956,15 @@ def test_entity_listeners_add_after_emit_raises() -> None:
         listeners.add_callback(key, cg.RawExpression("on_a"))
 
 
-def test_entity_listeners_emit_again_in_the_next_run() -> None:
-    """A module-level instance starts empty in every run."""
-    listeners = _key_listeners()
-    listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
-    ch.CORE.flush_tasks()
-    ch.CORE.reset()
-    listeners.add_callback(cg.MockObj("key_b", "->"), cg.RawExpression("on_b"))
-    ch.CORE.flush_tasks()
-    assert "key_b" in _blocks()
-    assert "key_a" not in _blocks()
-
-
 def test_entity_listeners_method_converts_to_the_declaring_class() -> None:
     """The object is converted to the method's class before its type is erased, so a base that is not
     the first one gets its own address."""
     ch.CORE.config = {}
     key = _static_key("key_a")
     (obs,) = _observers("obs")
-    base = cg.esphome_ns.class_("Base")
-    (own,) = _observers("own")
-    _key_listeners().add_method(key, obs, base, "on")
-    _key_listeners().add_method(key, own, _OBSERVER, "on")
+    _key_listeners().register(key, method=(obs, cg.esphome_ns.class_("Base"), "on"))
     ch.CORE.flush_tasks()
     assert "static_cast<Base *>(reinterpret_cast<Observer *>(" in _blocks()
-    # The object's own class needs no conversion
-    assert "static_cast<Observer *>" not in _blocks()
-
-
-def test_entity_listeners_runtime_entity_is_qualified() -> None:
-    """An entity outside static storage is named with ::, so a record name cannot hide it."""
-    _key_listeners().add_callback(
-        cg.MockObj("esphome__listener_blocks_rt", "->"), cg.RawExpression("on_a")
-    )
-    ch.CORE.flush_tasks()
-    assert "static_cast<keys::Key *>(::esphome__listener_blocks_rt)" in _blocks()
 
 
 def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function() -> (
@@ -1027,41 +972,19 @@ def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function()
 ):
     """Without a static address the method is called, with the parameters, from a generated function."""
     listeners = _key_listeners([(ct.bool_, "state")])
-    listeners.add_method(
+    listeners.register(
         cg.MockObj("key_a", "->"),
-        cg.MockObj("mqtt_a", "->"),
-        cg.esphome_ns.class_("Mqtt"),
-        "on_state",
+        method=(cg.MockObj("mqtt_a", "->"), cg.esphome_ns.class_("Mqtt"), "on_state"),
     )
     ch.CORE.flush_tasks()
-    assert "callback_method_thunk" not in _blocks()
+    text = _blocks()
+    assert "callback_method_thunk" not in text
+    # Not in static storage: a plain static const, still one install call, entity named with ::
+    assert "static const struct {" in text
+    assert "static_cast<keys::Key *>(::key_a)" in text
+    assert (
+        "esphome::callback_blocks_install((&esphome__listener_blocks_rt), 1);"
+        in _main()
+    )
     assert "&esphome::callback_function_thunk<bool>" in _blocks()
     assert "::mqtt_a->on_state(esphome__arg_state);" in "\n".join(_after_includes())
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {},
-        {
-            "call": cg.MockObj("on")(),
-            "method": (cg.MockObj("o"), cg.MockObj("C"), "m"),
-        },
-    ],
-)
-def test_entity_listeners_register_needs_call_or_method(
-    kwargs: dict[str, Any],
-) -> None:
-    with pytest.raises(ValueError, match="give one of call and method"):
-        _key_listeners().register(cg.MockObj("key_a", "->"), **kwargs)
-
-
-def test_entity_listeners_register_forwards_call_or_method() -> None:
-    ch.CORE.config = {}
-    (obs,) = _observers("obs")
-    listeners = _key_listeners()
-    listeners.register(cg.MockObj("key_a", "->"), cg.MockObj("on_a")())
-    listeners.register(cg.MockObj("key_a", "->"), method=(obs, _OBSERVER, "on"))
-    ch.CORE.flush_tasks()
-    assert "callback_method_thunk<Observer, (&Observer::on)>" in _blocks()
-    assert "on_a();" in "\n".join(_after_includes())

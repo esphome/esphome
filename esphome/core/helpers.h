@@ -2414,7 +2414,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
  protected:
   /// Non-template core to avoid code duplication per lambda type.
   void add_(CbType cb) { callback_block_append(this->block_, &cb, sizeof(CbType)); }
-  /// Allocated only by add_(), and nothing removes callbacks, so an allocated block is never empty.
+  /// Set only by add_() or callback_blocks_install(), and nothing removes callbacks, so a set block is never empty.
   CallbackBlockHeader *block_{nullptr};
 
  private:
