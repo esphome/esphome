@@ -565,6 +565,10 @@ def _entity_topic(
     return f"{default_topic}/{suffix}" if default_topic else None
 
 
+# setup_priority::AFTER_CONNECTION, from MQTTComponent::get_setup_priority()
+SETUP_PRIORITY = 100.0
+
+
 def _entity_subscriptions(
     config: ConfigType, topic_prefix: str, mac_suffix: bool, devices: dict[str, str]
 ) -> Iterator[tuple[tuple[str, ...], ...]]:
