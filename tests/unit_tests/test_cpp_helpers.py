@@ -768,12 +768,13 @@ def test_entity_dispatch_one_block_per_entity_in_add_order() -> None:
 
 
 def test_entity_dispatch_passes_its_parameters_on() -> None:
-    """Parameters after the entity are prefixed, and args names them for the calls."""
+    """Parameters after the entity are prefixed; args and param() name them for the calls."""
     dispatch = _key_dispatch([(ct.uint8, "count"), (ct.bool_, "held")])
     assert [str(arg) for arg in dispatch.args] == [
         "esphome__arg_count",
         "esphome__arg_held",
     ]
+    assert str(dispatch.param("held")) == "esphome__arg_held"
     dispatch.add(cg.MockObj("key_a", "->"), cg.MockObj("on_a")(*dispatch.args))
     ch.CORE.flush_tasks()
     assert _after_includes() == [
@@ -802,7 +803,7 @@ def test_entity_dispatch_add_after_emit_raises() -> None:
     key = cg.MockObj("key_a", "->")
     dispatch.add(key, cg.MockObj("on_a")())
     ch.CORE.flush_tasks()
-    with pytest.raises(ValueError, match="after the function was emitted"):
+    with pytest.raises(ValueError, match="after the functions were emitted"):
         dispatch.add(key, cg.MockObj("on_a")())
 
 

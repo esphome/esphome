@@ -1293,9 +1293,9 @@ def test_static_function_accepts_statements() -> None:
     ]
 
 
-def test_extern_function_defines_after_includes_without_static() -> None:
+def test_define_function_defines_after_includes_without_static() -> None:
     """The component's header declares it, so only the definition is emitted."""
-    fn = cg.extern_function(
+    fn = cg.define_function(
         "esphome::keys::dispatch", ct.void, [(ct.int32, "x")], ["return;"]
     )
     assert str(fn) == "esphome::keys::dispatch"

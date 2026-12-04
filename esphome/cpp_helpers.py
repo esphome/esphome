@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Awaitable, Callable, Hashable, Mapping
+from collections.abc import Awaitable, Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field
 import logging
 from typing import TYPE_CHECKING, Any
@@ -33,7 +33,7 @@ from esphome.cpp_generator import (
     add,
     add_define,
     add_global,
-    extern_function,
+    define_function,
     get_variable,
     new_Pvariable,
     statement,
@@ -320,36 +320,93 @@ async def emit_empty_slot_lists() -> None:
             add_define(define, 0)
 
 
-_HUB_FUNCTION_DOMAIN = "hub_function"
+_GROUPED_CALLS_DOMAIN = "grouped_calls"
 
 
 @dataclass
-class _HubFunctionState:
-    """One run's items per hub (keyed by ``str(hub)``) for one HubFunction."""
+class _GroupedCallsState:
+    """One run's calls per group (a hub or an entity, keyed by ``str(group)``) for one instance."""
 
-    hubs: dict[str, tuple[MockObj, list[Expression | Statement]]] = field(
+    groups: dict[str, tuple[MockObj, list[Expression | Statement]]] = field(
         default_factory=dict
     )
     emitted: bool = False
 
 
 @dataclass
-class _HubFunctionData:
-    """One run's state for every HubFunction, keyed by the instance, plus the names emitted."""
+class _GroupedCallsData:
+    """One run's state for every HubFunction and EntityDispatch, keyed by the instance, plus the
+    HubFunction names emitted."""
 
-    states: dict["HubFunction", _HubFunctionState] = field(default_factory=dict)
+    states: dict["_GroupedCalls", _GroupedCallsState] = field(default_factory=dict)
     names: set[str] = field(default_factory=set)
 
 
-_hub_function_data = core_data_accessor(_HUB_FUNCTION_DOMAIN, _HubFunctionData)
+_grouped_calls_data = core_data_accessor(_GROUPED_CALLS_DOMAIN, _GroupedCallsData)
 
 
 def _arg(name: str) -> str:
-    # Prefixed, so a parameter cannot hide an entity id the items name
+    # Prefixed, so a parameter cannot hide an entity id the calls name
     return f"esphome__arg_{name}"
 
 
-class HubFunction:
+class _GroupedCalls:
+    """Calls collected per group in ``to_code`` and emitted as generated code once all ran."""
+
+    def __init__(
+        self, name: str, parameters: TemplateArgsType, define: str | None
+    ) -> None:
+        self._name = name
+        self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
+        self._define = define
+
+        @coroutine_with_priority(CoroPriority.FINAL)
+        async def emit_job() -> None:
+            state = self._state()
+            state.emitted = True
+            if self._define is not None:
+                add_define(self._define)
+            self._emit(state.groups.values())
+
+        self._emit_job = emit_job
+
+    def param(self, name: str) -> MockObj:
+        """The parameter ``name``, for use in the calls."""
+        arg = _arg(name)
+        if arg not in (param for _, param in self._parameters):
+            raise ValueError(
+                f"{type(self).__name__} '{self._name}' has no parameter '{name}'"
+            )
+        return MockObj(arg)
+
+    @property
+    def args(self) -> list[MockObj]:
+        """Every parameter in order, to pass on to a callback."""
+        return [MockObj(arg) for _, arg in self._parameters]
+
+    def add(self, group: MockObj, item: Expression | Statement) -> None:
+        """Add ``item`` for ``group``, a plain variable such as ``cg.get_variable``'s."""
+        state = self._state()
+        if state.emitted:
+            raise ValueError(
+                f"{type(self).__name__} '{self._name}': item for {group} added after the "
+                f"functions were emitted; add items from to_code"
+            )
+        if not state.groups:
+            CORE.add_job(self._emit_job)
+        state.groups.setdefault(str(group), (group, []))[1].append(item)
+
+    def _state(self) -> _GroupedCallsState:
+        # Keyed by the instance, which lives for the process; CORE.data clears between runs
+        return _grouped_calls_data().states.setdefault(self, _GroupedCallsState())
+
+    def _emit(
+        self, groups: Iterable[tuple[MockObj, list[Expression | Statement]]]
+    ) -> None:
+        raise NotImplementedError
+
+
+class HubFunction(_GroupedCalls):
     """One generated function per hub, ``esphome__<hub>__<name>_fn``, built from the items its children
     ``add`` in ``to_code`` and passed to the ``set_<name>_publisher()`` that ``HUB_PUBLISHER`` declares.
     A hub without items keeps ``nullptr``. ``void`` items are statements or expressions; ``bool`` items
@@ -366,42 +423,16 @@ class HubFunction:
     ) -> None:
         if str(return_type) not in ("void", "bool"):
             raise ValueError(f"HubFunction '{name}' returns void or bool")
-        self._name = name
+        super().__init__(name, parameters, define)
         self._return_type = return_type
         self._returns_bool = str(return_type) == "bool"
-        self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
-        self._define = define
 
-        @coroutine_with_priority(CoroPriority.FINAL)
-        async def emit_job() -> None:
-            self._emit()
-
-        self._emit_job = emit_job
-
-    def param(self, name: str) -> MockObj:
-        """The parameter ``name``, for use in the items."""
-        arg = _arg(name)
-        if arg not in (param for _, param in self._parameters):
-            raise ValueError(f"HubFunction '{self._name}' has no parameter '{name}'")
-        return MockObj(arg)
-
-    def add(self, hub: MockObj, item: Expression | Statement) -> None:
-        """Append ``item`` to the function of ``hub``, a plain variable such as ``cg.get_variable``'s."""
+    def add(self, group: MockObj, item: Expression | Statement) -> None:
+        """Append ``item`` to the function of the hub ``group``, a plain variable such as
+        ``cg.get_variable``'s."""
         if self._returns_bool and isinstance(item, Statement):
             raise ValueError(f"HubFunction '{self._name}' takes bool expressions")
-        state = self._state()
-        if state.emitted:
-            raise ValueError(
-                f"HubFunction '{self._name}': item for {hub} added after the "
-                f"functions were emitted; add items from to_code"
-            )
-        if not state.hubs:
-            CORE.add_job(self._emit_job)
-        state.hubs.setdefault(str(hub), (hub, []))[1].append(item)
-
-    def _state(self) -> _HubFunctionState:
-        # Keyed by the instance, which lives for the process; CORE.data clears between runs
-        return _hub_function_data().states.setdefault(self, _HubFunctionState())
+        super().add(group, item)
 
     def _body(self, items: list[Expression | Statement]) -> list[Statement]:
         if not self._returns_bool:
@@ -413,13 +444,11 @@ class HubFunction:
             RawStatement(f"return {any_};"),
         ]
 
-    def _emit(self) -> None:
-        state = self._state()
-        state.emitted = True
-        if self._define is not None:
-            add_define(self._define)
-        names = _hub_function_data().names
-        for hub, items in state.hubs.values():
+    def _emit(
+        self, groups: Iterable[tuple[MockObj, list[Expression | Statement]]]
+    ) -> None:
+        names = _grouped_calls_data().names
+        for hub, items in groups:
             name = f"esphome__{hub}__{self._name}_fn"
             if name in names:
                 raise ValueError(f"HubFunction: two functions named {name}")
@@ -443,34 +472,15 @@ class HubFunction:
                 self.add(hub, parent_ref(var).publish_state(state))
 
 
-_ENTITY_DISPATCH_DOMAIN = "entity_dispatch"
-
-
-@dataclass
-class _EntityDispatchState:
-    """One run's calls per entity (keyed by ``str(entity)``) for one EntityDispatch."""
-
-    entities: dict[str, tuple[MockObj, list[Expression | Statement]]] = field(
-        default_factory=dict
-    )
-    emitted: bool = False
-
-
-@dataclass
-class _EntityDispatchData:
-    states: dict["EntityDispatch", _EntityDispatchState] = field(default_factory=dict)
-
-
-_entity_dispatch_data = core_data_accessor(_ENTITY_DISPATCH_DOMAIN, _EntityDispatchData)
-
-
-class EntityDispatch:
+class EntityDispatch(_GroupedCalls):
     """One generated function, ``void <name>(<entity_type> *esphome__entity, params...)``, that runs the
     calls added for the entity it is passed, so entities need no callback list for them.
 
     ``name`` is the qualified name the component declares in its header under ``#ifdef <define>``;
-    ``define`` is added only when some entity got a call.
+    ``define`` is added only when some entity got a call. ``param()`` and ``args`` leave out the entity.
     """
+
+    _ENTITY = MockObj("esphome__entity")
 
     def __init__(
         self,
@@ -480,54 +490,26 @@ class EntityDispatch:
         *,
         define: str,
     ) -> None:
-        self._name = name
-        self._entity = MockObj("esphome__entity")
-        self._parameters = [
-            (entity_type.operator("ptr"), str(self._entity)),
-            *((type_, _arg(arg)) for type_, arg in parameters),
-        ]
-        self._define = define
+        super().__init__(name, parameters, define)
+        self._entity_type = entity_type
 
-        @coroutine_with_priority(CoroPriority.FINAL)
-        async def emit_job() -> None:
-            self._emit()
-
-        self._emit_job = emit_job
-
-    @property
-    def args(self) -> list[MockObj]:
-        """The parameters after the entity, in order, to pass on to a callback."""
-        return [MockObj(arg) for _, arg in self._parameters[1:]]
-
-    def add(self, entity: MockObj, call: Expression | Statement) -> None:
-        """Run ``call`` when the function is passed ``entity``, a plain variable such as ``cg.get_variable``'s."""
-        state = self._state()
-        if state.emitted:
-            raise ValueError(
-                f"EntityDispatch '{self._name}': call for {entity} added after the "
-                f"function was emitted; add calls from to_code"
-            )
-        if not state.entities:
-            CORE.add_job(self._emit_job)
-        state.entities.setdefault(str(entity), (entity, []))[1].append(call)
-
-    def _state(self) -> _EntityDispatchState:
-        return _entity_dispatch_data().states.setdefault(self, _EntityDispatchState())
-
-    def _emit(self) -> None:
+    def _emit(
+        self, groups: Iterable[tuple[MockObj, list[Expression | Statement]]]
+    ) -> None:
         from esphome.automation import parent_ref
 
-        state = self._state()
-        state.emitted = True
-        add_define(self._define)
         body = [
             IfStatement(
-                BinOpExpression(self._entity, "==", parent_ref(entity)),
+                BinOpExpression(self._ENTITY, "==", parent_ref(entity)),
                 [*map(statement, calls), RawStatement("return;")],
             )
-            for entity, calls in state.entities.values()
+            for entity, calls in groups
         ]
-        extern_function(self._name, void, self._parameters, body)
+        parameters = [
+            (self._entity_type.operator("ptr"), str(self._ENTITY)),
+            *self._parameters,
+        ]
+        define_function(self._name, void, parameters, body)
 
 
 @dataclass(frozen=True, kw_only=True)
