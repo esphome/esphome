@@ -137,6 +137,8 @@ void LvglOrtho::dump_config() {
   ESP_LOGCONFIG(TAG, "  Rotation: %d degrees", this->degrees_);
   ESP_LOGCONFIG(TAG, "  PPA: %s", YESNO(this->ppa_on_));
   ESP_LOGCONFIG(TAG, "  Cores: %d", this->cores_on_ ? 2 : 1);
+  ESP_LOGCONFIG(TAG, "  LVGL OS: %d, shadow cache: %u, compact jobs: %d, compact gradient: %d", (int) LV_USE_OS,
+                (unsigned) LV_DRAW_SW_SHADOW_CACHE_SIZE, LV_DRAW_ORTHO_COMPACT_JOBS, LV_DRAW_ORTHO_COMPACT_GRADIENT);
 #ifdef USE_LVGL_ORTHO_NATIVE_DSI
   ESP_LOGCONFIG(TAG, "  Native DSI: %s", YESNO(this->native_dsi_ != nullptr && !this->is_failed()));
 #endif
@@ -192,6 +194,14 @@ void LvglOrtho::report_native_() {
     return;
   const auto *stats = lv_draw_ortho_get_stats();
   const uint64_t sync_bytes = stats->sync_bytes_copied - this->last_sync_bytes_;
+  // Cumulative counters; window deltas can be calculated from successive lines.
+  ESP_LOGI(
+      TAG,
+      "ortho detail total: tiles=%u compact_jobs=%u gradient_hits=%u gradient_builds=%u "
+      "ppa_wait_ms=%llu turned_KiB=%llu ppa_KiB=%llu",
+      (unsigned) stats->tiles, (unsigned) stats->compact_job_used, (unsigned) stats->compact_grad_hits,
+      (unsigned) stats->compact_grad_builds, (unsigned long long) (stats->wait_us / 1000),
+      (unsigned long long) (stats->bytes_turned / 1024), (unsigned long long) (stats->bytes_handed / 1024));
   ESP_LOGI(
       TAG,
       "native DSI present: %.2f screens/s, %.3f ms/frame, %u successful presents, 0 panel rows copied; sync=%u KiB",

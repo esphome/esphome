@@ -29,6 +29,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional("ppa", default=True): cv.boolean,
             cv.Optional("cores", default=1): cv.int_range(min=1, max=2),
             cv.Optional("native_dsi", default=False): cv.boolean,
+            cv.Optional("native_optimized", default=False): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     only_on_variant(supported=[VARIANT_ESP32P4]),
@@ -60,6 +61,10 @@ def _final_validate(config):
         raise cv.Invalid("lvgl_ortho requires little_endian RGB565")
     if panel_config.get(CONF_ROTATION, 0) != 0:
         raise cv.Invalid("Specify rotation only in lvgl_ortho, not display")
+    if config["native_optimized"] and (
+        not config["native_dsi"] or config["cores"] != 1 or not config["ppa"]
+    ):
+        raise cv.Invalid("native_optimized requires native_dsi, ppa and cores: 1")
     if config["native_dsi"]:
         if panel_config.get("framebuffers") != 3:
             raise cv.Invalid("native_dsi requires PR #23332 and framebuffers: 3")

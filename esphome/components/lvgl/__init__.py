@@ -580,8 +580,17 @@ async def to_code(configs):
         df.add_define("LV_USE_FLOAT", "1")
         df.add_define("LV_USE_MATRIX", "1")
         df.add_define("LV_DRAW_TRANSFORM_USE_MATRIX", "1")
-        if CORE.config[LVGL_ORTHO_DOMAIN]["cores"] == 2:
+        ortho_config = CORE.config[LVGL_ORTHO_DOMAIN]
+        if ortho_config["cores"] == 2:
             df.add_define("LV_USE_OS", "LV_OS_FREERTOS")
+        elif ortho_config.get("native_optimized", False):
+            # Historical target30 profile: these caches are shared, so this
+            # is limited to one synchronous LVGL software render context.
+            df.add_define("LV_USE_OS", "LV_OS_NONE")
+            df.add_define("LV_DRAW_SW_SHADOW_CACHE_SIZE", "48")
+            df.add_define("LV_DRAW_ORTHO_COMPACT_JOBS", "1")
+            df.add_define("LV_DRAW_ORTHO_COMPACT_GRADIENT", "1")
+            df.add_define("LV_USE_PPA_IMG", "0")
 
     lv_conf_h_file = CORE.relative_src_path(LV_CONF_FILENAME)
     if write_file_if_changed(lv_conf_h_file, generate_lv_conf_h()):
