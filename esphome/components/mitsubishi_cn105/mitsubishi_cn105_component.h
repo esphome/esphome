@@ -126,6 +126,7 @@ class MitsubishiCN105Component final : public Component, public uart::UARTDevice
   void clear_remote_temperature() { this->hp_.clear_remote_temperature(); }
 #ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
   bool request_installer_settings() { return this->hp_.request_installer_settings(); }
+  void query_installer_settings();
   bool request_installer_setting(int code, int value) { return this->hp_.request_installer_setting(code, value); }
   optional<uint8_t> installer_setting(uint8_t code) const { return this->hp_.installer_setting(code); }
   MitsubishiCN105::InstallerResult installer_result() const { return this->hp_.installer_result(); }

@@ -10,4 +10,4 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_MITSUBISHI_CN105_INSTALLER_NUMBER")
 
     manifest.to_code = to_code
-    manifest.dependencies = [*manifest.dependencies, "number"]
+    manifest.dependencies = [*manifest.dependencies, "number", "button"]

@@ -1,0 +1,30 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+uart:
+  tx_pin: 17
+  rx_pin: 16
+  baud_rate: 2400
+  parity: EVEN
+
+mitsubishi_cn105:
+  id: ac
+
+number:
+  - platform: mitsubishi_cn105
+    mitsubishi_cn105_id: ac
+    installer_settings:
+      - code: 125
+        name: "Installer Function 125"
+
+button:
+  - platform: mitsubishi_cn105
+    mitsubishi_cn105_id: ac
+    query_params:
+      id: installer_query
+      name: "Query Installer Settings"

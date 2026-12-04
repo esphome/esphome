@@ -1,4 +1,5 @@
 #include "../common.h"
+#include "esphome/components/button/button.h"
 #include "esphome/components/mitsubishi_cn105/mitsubishi_cn105_number.h"
 
 namespace esphome::mitsubishi_cn105::testing {
@@ -16,6 +17,8 @@ class MitsubishiCN105InstallerNumberTests : public ::testing::Test {
   unsigned absent_publications_{0};
   unsigned zero_publications_{0};
   static inline MitsubishiCN105InstallerNumberTests *active;
+  static void query_installer_settings(button::Button *);
+  button::ApplyButton<query_installer_settings> query_;
 
   void SetUp() override {
     active = this;
@@ -97,6 +100,10 @@ class MitsubishiCN105InstallerNumberTests : public ::testing::Test {
     this->finish_();
   }
 };
+
+void MitsubishiCN105InstallerNumberTests::query_installer_settings(button::Button *) {
+  active->hub_.query_installer_settings();
+}
 
 TEST_F(MitsubishiCN105InstallerNumberTests, InitialValuesAndNanAreDeduplicated) {
   this->discover_();
@@ -229,6 +236,59 @@ TEST_F(MitsubishiCN105InstallerNumberTests, FailedVerificationPublishesUnknownAn
   push_settings_response(this->uart_, true, RAW_MODE_HEAT);
   this->tick_();
   this->tick_();
+  EXPECT_TRUE(this->uart_.tx.empty());
+}
+
+TEST_F(MitsubishiCN105InstallerNumberTests, ExplicitQueryRecoversFailedWriteWithoutWritingInstallerSettings) {
+  this->discover_();
+  this->setting_.make_call().set_value(1).perform();
+  this->start_installer_read_();
+  this->pages_();
+  this->expect_request_(0x21, 0x41);
+  this->tick_(2000);
+  this->expect_request_(0x20);
+  this->pages_();  // The equipment did not apply the write.
+  ASSERT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
+  EXPECT_THAT(this->setting_.state, ::testing::IsNan());
+  EXPECT_TRUE(this->hub_.status_has_warning());
+
+  this->query_.press();  // Do not replace the snapshot before climate reconciliation.
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
+  EXPECT_TRUE(this->uart_.tx.empty());
+  this->finish_();
+  EXPECT_TRUE(this->uart_.tx.empty());
+
+  for (float value : {1.0f, 2.0f, 3.0f}) {
+    this->setting_.make_call().set_value(value).perform();
+    EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
+  }
+  this->query_.press();
+  ASSERT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_PENDING);
+  EXPECT_THAT(this->setting_.state, ::testing::IsNan());
+  this->query_.press();  // A repeated press must not restart the active transaction.
+  this->start_installer_read_();
+  auto fresh = INSTALLER_PAGES;
+  fresh[1][11] = 0x67;  // Observe value 3; do not repeat the earlier request for 1.
+  this->pages_(fresh);
+  ASSERT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_READ);
+  EXPECT_TRUE(this->uart_.tx.empty());  // No installer write follows the two page reads.
+  EXPECT_EQ(this->setting_.state, 3);
+  EXPECT_EQ(this->setting_publications_, 3);
+  EXPECT_FALSE(this->hub_.status_has_warning());
+
+  this->finish_(false);  // A read-only query can still stop the unit.
+  EXPECT_TRUE(this->hub_.status().power_on);
+  this->tick_();
+  ASSERT_EQ(this->uart_.tx.size(), 22);
+  EXPECT_EQ(this->uart_.tx[1], 0x41);
+  EXPECT_EQ(this->uart_.tx[5], 0x01);  // Restore through ordinary climate control.
+  EXPECT_EQ(this->uart_.tx[6], 0x01);  // Only power is written.
+  EXPECT_EQ(this->uart_.tx[8], 1);
+}
+
+TEST_F(MitsubishiCN105InstallerNumberTests, QueryBeforeInitializationDoesNotQueue) {
+  this->query_.press();
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_IDLE);
   EXPECT_TRUE(this->uart_.tx.empty());
 }
 
