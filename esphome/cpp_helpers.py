@@ -46,7 +46,13 @@ from esphome.cpp_generator import (
 )
 from esphome.cpp_types import App, void
 from esphome.helpers import cpp_string_escape
-from esphome.types import ConfigFragmentType, ConfigType, Expression, TemplateArgsType
+from esphome.types import (
+    ConfigFragmentType,
+    ConfigType,
+    Expression,
+    SafeExpType,
+    TemplateArgsType,
+)
 from esphome.util import Registry, RegistryEntry
 
 if TYPE_CHECKING:
@@ -90,6 +96,9 @@ class _RegisteredComponents:
 
     types: list[str] = field(default_factory=list)
     emitted: bool = False
+    # By component id: registration index, and the setup_priority override if any
+    order: dict[str, int] = field(default_factory=dict)
+    priorities: dict[str, float] = field(default_factory=dict)
 
 
 _get_registered_components = core_data_accessor(
@@ -451,13 +460,23 @@ class HubFunction:
 _ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
 
+@dataclass(frozen=True, slots=True)
+class _ListenerEntry:
+    """One listener: its block, its stage, and for ``SETUP`` the component whose setup() it ran from."""
+
+    listeners: "EntityListeners"
+    entity: MockObj
+    entry: ArrayInitializer
+    stage: int
+    setup_priority: float
+    component: MockObj | None
+
+
 @dataclass
 class _EntityListenersData:
-    """Every listener entry of one run as ``(listeners, entity, order, entry)``, and whether they were emitted."""
+    """Every listener entry of one run in the order added, and whether they were emitted."""
 
-    entries: list[
-        tuple["EntityListeners", MockObj, tuple[int, float], ArrayInitializer]
-    ] = field(default_factory=list)
+    entries: list[_ListenerEntry] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -475,15 +494,14 @@ class EntityListeners:
     """The compile-time listeners of one ``LazyCallbackManager`` member of an entity type, emitted as one
     constant block in flash per entity and installed after every automation is built.
 
-    Each block runs its ``AUTOMATION`` entries, then ``MAIN`` (listeners other components register in
-    ``to_code``), then ``SETUP`` (listeners that used to register in a ``setup()``, by falling
-    ``setup_priority`` as those calls ran), each in the order added.
-    ``member_without`` names ``(define, member)``: without ``define`` the listeners go to ``member`` instead.
+    Each block runs its ``MAIN`` entries (automations and listeners registered in ``to_code``) in the order
+    added, then its ``SETUP`` entries (listeners that used to register in a ``setup()``) in the order those
+    setup() calls ran. ``member_without`` names ``(define, member)``: without ``define`` the listeners go to
+    ``member`` instead.
     """
 
-    AUTOMATION = 0
-    MAIN = 1
-    SETUP = 2
+    MAIN = 0
+    SETUP = 1
     # setup_priority::DATA, the Component default
     _DATA_PRIORITY = 600.0
 
@@ -499,15 +517,24 @@ class EntityListeners:
         self._member = member
         self._member_without = member_without
         self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
-        self._types = [type_ for type_, _ in parameters]
 
     def __repr__(self) -> str:
         return f"EntityListeners '{self._entity_type}::{self._member}'"
 
     @property
+    def entity_type(self) -> MockObjClass:
+        """The entity class that holds the member."""
+        return self._entity_type
+
+    @property
     def parameters(self) -> TemplateArgsType:
         """Every parameter in order as ``(type, name)``."""
         return self._parameters
+
+    @property
+    def types(self) -> list[SafeExpType]:
+        """Every parameter type in order."""
+        return [type_ for type_, _ in self._parameters]
 
     def param(self, name: str) -> MockObj:
         """The parameter ``name``, for use in a call passed to ``add``."""
@@ -525,35 +552,11 @@ class EntityListeners:
         setup_priority: float = _DATA_PRIORITY,
     ) -> None:
         """Run ``call`` (built with ``parent_ref`` and ``param()``) for ``entity``, from a shared static function."""
-        from esphome.automation import _apply_params
+        self._add_function(entity, call, stage, setup_priority, None)
 
-        function = shared_static_function(
-            f"esphome__{entity}__listener",
-            void,
-            _apply_params(self._parameters),
-            [statement(call)],
-        )
-        self._add_callback(entity, function, stage=stage, setup_priority=setup_priority)
-
-    def _add_callback(
-        self,
-        entity: MockObj,
-        function: Expression,
-        *,
-        stage: int = MAIN,
-        setup_priority: float = _DATA_PRIORITY,
-    ) -> None:
-        """Call the static ``function``, which takes the parameters by ``const &``, for ``entity``."""
-        thunk = MockObj("esphome::callback_function_thunk").template(*self._types)
-        ctx = MockObj("reinterpret_cast").template(void.operator("ptr"))(
-            UnaryOpExpression("&", function)
-        )
-        self._add(
-            entity,
-            ArrayInitializer(UnaryOpExpression("&", thunk), ctx),
-            stage,
-            setup_priority,
-        )
+    def add_callback(self, entity: MockObj, function: Expression) -> None:
+        """Call the static ``function``, which takes the parameters as ``_apply_params`` does, for ``entity``."""
+        self._add_entry(entity, self._function_entry(function), self.MAIN, 0.0, None)
 
     def add_method(
         self,
@@ -566,34 +569,69 @@ class EntityListeners:
         setup_priority: float = _DATA_PRIORITY,
     ) -> None:
         """Call ``class_::method`` of ``obj`` with the parameters for ``entity``; one shared function serves
-        every static ``obj``."""
+        every static ``obj``. For ``SETUP``, ``obj`` is the component whose setup() used to register it."""
+        component = obj if stage == self.SETUP else None
         if (address := static_pointer_address(obj)) is None:
             from esphome.automation import parent_ref
 
-            self.add(
-                entity,
-                getattr(parent_ref(obj), method)(
-                    *(MockObj(arg) for _, arg in self._parameters)
-                ),
-                stage=stage,
-                setup_priority=setup_priority,
+            call = getattr(parent_ref(obj), method)(
+                *(MockObj(arg) for _, arg in self._parameters)
             )
+            self._add_function(entity, call, stage, setup_priority, component)
             return
         member = UnaryOpExpression("&", getattr(MockObj(class_, "::"), method))
-        thunk = MockObj("esphome::callback_method_thunk").template(member, *self._types)
-        self._add(
+        thunk = MockObj("esphome::callback_method_thunk").template(member, *self.types)
+        # Through the declaring class, so a method of a base that is not the first one gets its own address
+        ctx = StaticCastExpression(class_.operator("ptr"), RawExpression(address))
+        self._add_entry(
             entity,
-            ArrayInitializer(UnaryOpExpression("&", thunk), RawExpression(address)),
+            ArrayInitializer(UnaryOpExpression("&", thunk), ctx),
             stage,
             setup_priority,
+            component,
         )
 
-    def _add(
+    def resolved_member(self) -> str:
+        """The member the listeners go to in this build."""
+        if self._member_without is None:
+            return self._member
+        define, member = self._member_without
+        return self._member if any(d.name == define for d in CORE.defines) else member
+
+    def _function_entry(self, function: Expression) -> ArrayInitializer:
+        thunk = MockObj("esphome::callback_function_thunk").template(*self.types)
+        ctx = MockObj("reinterpret_cast").template(void.operator("ptr"))(
+            UnaryOpExpression("&", function)
+        )
+        return ArrayInitializer(UnaryOpExpression("&", thunk), ctx)
+
+    def _add_function(
+        self,
+        entity: MockObj,
+        call: Expression | Statement,
+        stage: int,
+        setup_priority: float,
+        component: MockObj | None,
+    ) -> None:
+        from esphome.automation import _apply_params
+
+        function = shared_static_function(
+            f"esphome__{entity}__listener",
+            void,
+            _apply_params(self._parameters),
+            [statement(call)],
+        )
+        self._add_entry(
+            entity, self._function_entry(function), stage, setup_priority, component
+        )
+
+    def _add_entry(
         self,
         entity: MockObj,
         entry: ArrayInitializer,
         stage: int,
         setup_priority: float,
+        component: MockObj | None,
     ) -> None:
         data = _entity_listeners_data()
         if data.emitted:
@@ -602,45 +640,55 @@ class EntityListeners:
             )
         if not data.entries:
             CORE.add_job(_emit_entity_listeners)
-        order = (stage, -setup_priority if stage == self.SETUP else 0.0)
-        data.entries.append((self, entity, order, entry))
-
-    def _resolved_member(self) -> str:
-        if self._member_without is None:
-            return self._member
-        define, member = self._member_without
-        return self._member if any(d.name == define for d in CORE.defines) else member
+        data.entries.append(
+            _ListenerEntry(self, entity, entry, stage, setup_priority, component)
+        )
 
 
 _FLASH_BLOCK = MockObj("esphome::CallbackBlockHeader::FLASH")
 
 
+def _setup_order(entry: _ListenerEntry) -> tuple[float, float]:
+    """Where the setup() of the entry's component ran: by falling priority, then registration order."""
+    registered = _get_registered_components()
+    name = None if entry.component is None else str(entry.component.base)
+    priority = registered.priorities.get(name, entry.setup_priority)
+    return -priority, registered.order.get(name, float("inf"))
+
+
 @coroutine_with_priority(_AFTER_ALL_JOBS)
 async def _emit_entity_listeners() -> None:
     """Emit each entity's constant listener blocks and install them once every automation is built."""
+    from esphome.automation import parent_ref
+
     data = _entity_listeners_data()
     data.emitted = True
     blocks: dict[tuple[str, str], tuple[EntityListeners, MockObj, str, list]] = {}
-    # Stable sort: by stage and setup priority, then in the order added
-    for listeners, entity, _, entry in sorted(data.entries, key=lambda e: e[2]):
-        member = listeners._resolved_member()
-        key = (_group_key(entity), member)
-        blocks.setdefault(key, (listeners, entity, member, []))[3].append(entry)
+    # Stable sort: MAIN in the order added, then SETUP in setup order
+    for item in sorted(
+        data.entries,
+        key=lambda e: (e.stage, *(_setup_order(e) if e.stage else (0.0, 0.0))),
+    ):
+        member = item.listeners.resolved_member()
+        key = (_group_key(item.entity), member)
+        blocks.setdefault(key, (item.listeners, item.entity, member, []))[3].append(
+            item.entry
+        )
     static: list[tuple[str, ArrayInitializer]] = []
     runtime: list[tuple[str, ArrayInitializer]] = []
     for listeners, entity, member, entries in blocks.values():
         count = len(entries)
         address = static_pointer_address(entity)
         owner = StaticCastExpression(
-            listeners._entity_type.operator("ptr"),
-            entity if address is None else RawExpression(address),
+            listeners.entity_type.operator("ptr"),
+            parent_ref(entity) if address is None else RawExpression(address),
         )
         record = ArrayInitializer(
             UnaryOpExpression("&", getattr(MockObj(owner, "->"), member)),
             ArrayInitializer(BinOpExpression(_FLASH_BLOCK, "|", count)),
             ArrayInitializer(*entries),
         )
-        types = ", ".join(str(safe_exp(type_)) for type_ in listeners._types)
+        types = ", ".join(str(safe_exp(type_)) for type_ in listeners.types)
         type_ = f"esphome::ConstantCallbackBlock<void({types}), {count}>"
         (static if address is not None else runtime).append((type_, record))
     # Local to setup(), which the entity types let name their callback managers
@@ -785,7 +833,9 @@ async def register_component(var, config):
             f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
         )
     CORE.component_ids.remove(id_)
+    registered.order[id_] = len(registered.order)
     if CONF_SETUP_PRIORITY in config:
+        registered.priorities[id_] = config[CONF_SETUP_PRIORITY]
         set_setup_priority(var, config[CONF_SETUP_PRIORITY])
     if CONF_UPDATE_INTERVAL in config:
         add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))

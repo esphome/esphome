@@ -4057,7 +4057,7 @@ async def test_callback_automations_listener_is_flash_block_entry() -> None:
     text = _blocks_text()
     assert "add_on_press_callback" not in text
     assert (
-        "{(&static_cast<keys::Key *>(parent)->press_callback_), "
+        "{(&static_cast<keys::Key *>(::parent)->press_callback_), "
         "{(esphome::CallbackBlockHeader::FLASH | 1)}, "
         "{{(&esphome::callback_function_thunk<>), "
         "reinterpret_cast<void *>((&esphome__act_a__fn))}}}" in text

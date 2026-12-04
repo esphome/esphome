@@ -2233,9 +2233,10 @@ struct CallbackBlockRecord {
   void *manager;
   CallbackBlockHeader header;
 };
+template<typename... X> class LazyCallbackManager;
 template<typename Sig, size_t N> struct ConstantCallbackBlock;
 template<typename... Ts, size_t N> struct ConstantCallbackBlock<void(Ts...), N> {
-  void *manager;
+  LazyCallbackManager<void(Ts...)> *manager;
   CallbackBlockHeader header;
   Callback<void(Ts...)> entries[N];
 };
@@ -2243,9 +2244,12 @@ template<typename... Ts, size_t N> struct ConstantCallbackBlock<void(Ts...), N> 
 /// Defined in helpers.cpp.
 void callback_blocks_install(const void *records, size_t count);
 
+/// A generated listener function's parameter: a reference as it is, a value by const reference.
+template<typename T>
+using callback_function_param_t = std::conditional_t<std::is_reference_v<T>, T, const std::remove_cvref_t<T> &>;
 /// Shared Callback function for a constant block entry whose ctx is a generated static function.
 template<typename... Ts> void callback_function_thunk(void *ctx, Ts... args) {
-  reinterpret_cast<void (*)(const std::remove_cvref_t<Ts> &...)>(ctx)(args...);
+  reinterpret_cast<void (*)(callback_function_param_t<Ts>...)>(ctx)(std::forward<Ts>(args)...);
 }
 template<typename M> struct MemberFunctionClass;
 template<typename C, typename R, typename... As> struct MemberFunctionClass<R (C::*)(As...)> {
@@ -2356,8 +2360,6 @@ template<size_t N, typename... Ts> class StaticCallbackManager<N, void(Ts...)> {
   void add_(Callback<void(Ts...)> cb) { this->callbacks_.push_back(cb); }
   StaticVector<Callback<void(Ts...)>, N> callbacks_;
 };
-
-template<typename... X> class LazyCallbackManager;
 
 /** Lazy-allocating callback manager that only allocates memory when callbacks are registered.
  *
