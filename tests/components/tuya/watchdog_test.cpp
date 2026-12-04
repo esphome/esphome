@@ -389,6 +389,46 @@ TEST_F(TuyaWatchdogTest, ReportOfAnotherDatapointDoesNotAnswerACommand) {
   EXPECT_EQ(this->queued_(), 0U);
 }
 
+// The parsing ends at an entry it cannot read: the datapoint behind it is not published and answers no command
+TEST_F(TuyaWatchdogTest, DatapointBehindABadEntryDoesNotAnswerACommand) {
+  this->initialized_();
+  unsigned published = 0;
+  this->sut_.register_listener(1, [&published](const TuyaDatapoint &) { published++; });
+  this->write_bool_(1, true);
+  ASSERT_EQ(this->queued_(), 1U);
+
+  // a boolean of two bytes, then the datapoint of the command
+  this->mcu_(DATAPOINT_REPORT, {0x02, 0x01, 0x00, 0x02, 0x01, 0x01, 0x01, 0x01, 0x00, 0x01, 0x01});
+
+  EXPECT_EQ(published, 0U);
+  EXPECT_EQ(this->queued_(), 1U);
+}
+
+// Forced writes are commands (a cover gets STOP, then OPEN): no newer write takes the place of one that waits
+TEST_F(TuyaWatchdogTest, ForcedWritesAreEachSentInTheirOrder) {
+  this->initialized_();
+  // on the wire
+  this->write_bool_(1, true);
+  this->sut_.force_set_enum_datapoint_value(2, 1);
+  this->sut_.force_set_enum_datapoint_value(2, 0);
+  ASSERT_EQ(this->queued_(), 3U);
+
+  this->sut_.set_enum_datapoint_value(2, 2);
+  EXPECT_EQ(this->queued_(), 4U);
+
+  for (int i = 0; i < 3; i++) {
+    this->answer_(DATAPOINT_REPORT, {static_cast<uint8_t>(i == 0 ? 1 : 2), 0x04, 0x00, 0x01, 0x07});
+    this->allow_send_();
+    this->loop_();
+  }
+  const Bytes stop = frame(DATAPOINT_DELIVER, {0x02, 0x04, 0x00, 0x01, 0x01}, MODULE_VERSION);
+  const Bytes open = frame(DATAPOINT_DELIVER, {0x02, 0x04, 0x00, 0x01, 0x00}, MODULE_VERSION);
+  const auto stop_at = std::search(this->uart_.tx.begin(), this->uart_.tx.end(), stop.begin(), stop.end());
+  const auto open_at = std::search(this->uart_.tx.begin(), this->uart_.tx.end(), open.begin(), open.end());
+  ASSERT_NE(open_at, this->uart_.tx.end());
+  EXPECT_LT(stop_at, open_at);
+}
+
 // A reply wait that ends with an empty queue is cleared and the next command goes out
 TEST_F(TuyaWatchdogTest, ReplyWaitWithoutAQueuedCommandIsCleared) {
   this->initialized_();
@@ -674,18 +714,23 @@ TEST_F(TuyaWatchdogTest, WriteDroppedByAFullQueueRepublishesTheLastReport) {
   this->sut_.register_listener(0x28, [&published](const TuyaDatapoint &dp) { published.push_back(dp.value_bool); });
   unsigned triggered = 0;
   this->sut_.register_update_trigger(0x28, [&triggered](const TuyaDatapoint &) { triggered++; });
+  // an optimistic entity
+  unsigned optimistic = 0;
+  this->sut_.register_listener(0x28, true, [&optimistic](const TuyaDatapoint &) { optimistic++; });
   for (uint8_t id = 1; id <= 32; id++)
     this->write_bool_(id, true);
   published.clear();
   triggered = 0;
+  optimistic = 0;
 
   this->write_bool_(0x28, true);
   App.scheduler.call(millis());
 
   EXPECT_FALSE(this->waits_with_(0x28, 0x01));
   EXPECT_EQ(published, std::vector<bool>{false});
-  // no report came from the MCU: on_datapoint_update does not run
+  // no report came from the MCU: on_datapoint_update does not run and an optimistic entity keeps its value
   EXPECT_EQ(triggered, 0U);
+  EXPECT_EQ(optimistic, 0U);
 }
 
 // A datapoint that ignores MCU updates keeps the value not sent

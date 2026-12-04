@@ -57,12 +57,39 @@ static TuyaCommandType init_step_query(TuyaInitState state) {
   }
 }
 
-// Whether a report holds a complete entry of the datapoint
+// Size of the entry at the start of a report, 0 for one that handle_datapoints_ stops at
+static size_t report_entry_size(const uint8_t *buffer, size_t len) {
+  if (len < 4)
+    return 0;
+  const size_t data_size = encode_uint16(buffer[2], buffer[3]);
+  if (data_size > len - 4)
+    return 0;
+  switch (static_cast<TuyaDatapointType>(buffer[1])) {
+    case TuyaDatapointType::RAW:
+    case TuyaDatapointType::STRING:
+      break;
+    case TuyaDatapointType::BOOLEAN:
+    case TuyaDatapointType::ENUM:
+      if (data_size != 1)
+        return 0;
+      break;
+    case TuyaDatapointType::INTEGER:
+      if (data_size != 4)
+        return 0;
+      break;
+    case TuyaDatapointType::BITMASK:
+      if (data_size != 1 && data_size != 2 && data_size != 4)
+        return 0;
+      break;
+    default:
+      return 0;
+  }
+  return 4 + data_size;
+}
+
+// Whether handle_datapoints_ publishes the datapoint from this report: entries after one it cannot parse are not read
 static bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id) {
-  while (len >= 4) {
-    const size_t entry_size = 4 + encode_uint16(buffer[2], buffer[3]);
-    if (entry_size > len)
-      return false;
+  while (const size_t entry_size = report_entry_size(buffer, len)) {
     if (buffer[0] == id)
       return true;
     buffer += entry_size;
@@ -96,6 +123,7 @@ void TuyaUART::setup() {
   }
 #endif
   if (this->status_pin_ != nullptr) {
+    this->status_pin_->setup();
     this->status_pin_->digital_write(false);
   }
 }
@@ -891,12 +919,13 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
   buffer.insert(buffer.end(), data, data + len);
 
   // A write that still waits takes the newer value of its datapoint in place: a slow MCU gets the last value, the
-  // writes that wait stay at one per datapoint, and a full queue does not drop it. Raw and string values can be
-  // commands, each of them is sent
-  if (datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
+  // writes that wait stay at one per datapoint, and a full queue does not drop it. Raw and string values and forced
+  // writes can be commands (a cover gets STOP, then OPEN): each of them is sent, in its order
+  const bool forced = this->forced_command_;
+  if (!forced && datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
     for (size_t i = this->head_on_wire_() ? 1 : 0; i < this->command_queue_.size(); i++) {
       TuyaCommand &waiting = this->command_queue_[i];
-      if (waiting.cmd == TuyaCommandType::DATAPOINT_DELIVER && !waiting.payload.empty() &&
+      if (waiting.cmd == TuyaCommandType::DATAPOINT_DELIVER && !waiting.forced && !waiting.payload.empty() &&
           waiting.payload[0] == datapoint_id) {
         waiting.payload = std::move(buffer);
         return;
@@ -910,7 +939,8 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
     this->defer([this, datapoint_id]() { this->republish_datapoint_(datapoint_id); });
     return;
   }
-  this->send_command_(TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_DELIVER, .payload = std::move(buffer)});
+  this->send_command_(
+      TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_DELIVER, .payload = std::move(buffer), .forced = forced});
 }
 
 void TuyaUART::republish_datapoint_(uint8_t datapoint_id) {
@@ -924,8 +954,8 @@ void TuyaUART::republish_datapoint_(uint8_t datapoint_id) {
     ESP_LOGW(TAG, "No MCU value to restore for datapoint %u, its entities keep the value not sent", datapoint_id);
     return;
   }
-  const TuyaDatapoint last = *datapoint;
-  this->handle_datapoint_(last, true);
+  // the stored value itself: it is not copied and no listener changes the stored datapoints
+  this->handle_datapoint_(*datapoint, true);
 }
 
 void TuyaUART::set_status_pin_() {
