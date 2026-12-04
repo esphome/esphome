@@ -4149,6 +4149,22 @@ def test_callback_automation_needs_one_target(kwargs: dict[str, object]) -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("callback_method", [None, "add_on_press_callback"])
+async def test_build_callback_automation_needs_one_target(
+    callback_method: str | None,
+) -> None:
+    """A direct call also needs exactly one of callback_method and listeners."""
+    with pytest.raises(ValueError, match="give one of callback_method and listeners"):
+        await build_callback_automation(
+            CALLBACK_PARENT,
+            callback_method,
+            [],
+            _automation_conf(),
+            listeners=None if callback_method is None else _listeners(),
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("args", "listener_params"),
     [([], [(cg.bool_, "state")]), ([(cg.float_, "x")], [(cg.bool_, "state")])],
