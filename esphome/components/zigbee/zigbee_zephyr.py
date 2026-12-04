@@ -428,7 +428,6 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
     switch.register_state_listener(
         entity,
         method=(var, ZigbeeSwitch, "on_switch_state"),
-        stage=switch.STATE_LISTENERS.SETUP,
     )
 
 

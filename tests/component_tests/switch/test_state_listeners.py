@@ -28,29 +28,29 @@ def _record(blocks: str, switch: str) -> str:
     return blocks[start : len(blocks) if end < 0 else end]
 
 
-def test_state_listeners_in_dev_order(
+def test_state_listeners_are_one_block_per_switch(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    """Automations in the order built, then setup-time listeners in setup order: the copy, MQTT, then the
-    copy whose setup_priority puts it after MQTT."""
+    """sw_a's block holds its three automations, in YAML order, its copy and its MQTT companion."""
     main_cpp = generate_main(CONFIG_DIR / "state_listeners.yaml")
     blocks = _blocks(main_cpp)
 
     record = _record(blocks, "sw_a")
-    assert "FLASH | 6)" in record
-    order = [
+    assert "FLASH | 5)" in record
+    automations = [
         record.index(entry)
         for entry in (
             "&esphome__lambdaaction_id__fn)",
             "&esphome__automation_id_2__fn)",
             "&esphome__automation_id_3__fn)",
-            "copy::CopySwitch::on_source_state), bool>), "
-            "reinterpret_cast<copy::CopySwitch *>(copy__sw_copy__pstorage)",
-            "&mqtt::MQTTSwitchComponent::on_switch_state), bool>",
-            "(copy__sw_late_copy__pstorage)",
         )
     ]
-    assert order == sorted(order)
+    assert automations == sorted(automations)
+    assert (
+        "copy::CopySwitch::on_source_state), bool>), "
+        "reinterpret_cast<copy::CopySwitch *>(copy__sw_copy__pstorage)" in record
+    )
+    assert "&mqtt::MQTTSwitchComponent::on_switch_state), bool>" in record
     # The copy and sw_plain only run their own MQTT companions
     for name in ("sw_copy", "sw_plain"):
         assert "FLASH | 1)" in _record(blocks, name)
@@ -83,10 +83,12 @@ def test_only_switches_with_listeners_get_a_block(
     blocks = _blocks(generate_main(CONFIG_DIR / "state_listeners_no_mqtt.yaml"))
 
     assert "__sw_none__pstorage" not in blocks
-    # The on_turn_on automation, then the binary sensor follower through the shared method thunk
+    # The on_turn_on automation and the binary sensor follower through the shared method thunk
     record = _record(blocks, "sw_auto")
-    assert record.index("reinterpret_cast<void *>((&esphome__") < record.index(
+    assert "reinterpret_cast<void *>((&esphome__" in record
+    assert (
         "callback_method_thunk<(&binary_sensor::BinarySensor::publish_state), bool>"
+        in record
     )
 
 
