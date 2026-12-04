@@ -1,6 +1,5 @@
 """Unit tests for script/build_helpers.py manifest override and build helpers."""
 
-import asyncio
 from pathlib import Path
 import sys
 import textwrap
@@ -537,43 +536,3 @@ def test_resolve_stops_when_no_new_dependencies() -> None:
 
     assert result == ["dep", "tested"]
     assert loader.call_count == 2
-
-
-@pytest.mark.parametrize(
-    ("enable_codegen", "included", "calls"),
-    [
-        (True, True, ["real", "USE_X_DISPATCH"]),
-        (True, False, ["real"]),
-        # Suppressed to_code stays suppressed; only the define is added
-        (False, True, ["USE_X_DISPATCH"]),
-    ],
-)
-def test_add_define_with_own_sources(
-    tmp_path: Path, enable_codegen: bool, included: bool, calls: list[str]
-) -> None:
-    """The define follows the component's own test sources; the real to_code runs only if enabled."""
-    from esphome.const import CONF_ESPHOME, CONF_INCLUDES
-    from esphome.core import CORE
-    from tests.testing_helpers import add_define_with_own_sources
-
-    seen: list[str] = []
-
-    async def real_to_code(config):
-        seen.append("real")
-
-    manifest = ComponentManifestOverride(_make_component_manifest(to_code=real_to_code))
-    manifest.to_code = None  # suppressed, as load_test_manifest_overrides leaves it
-    if enable_codegen:
-        manifest.enable_codegen()
-    add_define_with_own_sources(manifest, tmp_path, "USE_X_DISPATCH")
-
-    other = tmp_path.parent / "other"
-    CORE.config = {
-        CONF_ESPHOME: {CONF_INCLUDES: [str(tmp_path if included else other)]}
-    }
-    try:
-        with patch("esphome.codegen.add_define", side_effect=seen.append):
-            asyncio.run(manifest.to_code({}))
-    finally:
-        CORE.config = None
-    assert seen == calls

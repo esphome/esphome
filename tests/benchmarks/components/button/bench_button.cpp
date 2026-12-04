@@ -10,14 +10,18 @@ static constexpr int kInnerIterations = 2000;
 class BenchButton : public Button {
  public:
   void configure(const char *name) { this->configure_entity_(name, 0x12345678, 0); }
-  void set_dispatch_calls() { this->set_dispatch_calls_(); }
+  // As generated setup() does: point the press callbacks at a constant block
+  void install_listeners(ConstantCallbackBlock<void(), 1> &record) {
+    record.manager = &this->press_callback_;
+    callback_blocks_install(&record, 1);
+  }
 
  protected:
   void press_action() override {}
 };
 
 // --- Button::press() ---
-// Measures: press() of a button without listeners, which skips the dispatch call.
+// Measures: ESP_LOGV + press_action() of a button without listeners.
 
 static void ButtonPress(benchmark::State &state) {
   BenchButton button;
@@ -34,19 +38,23 @@ static void ButtonPress(benchmark::State &state) {
 BENCHMARK(ButtonPress);
 
 // --- Button::press() with an on_press listener ---
-// Measures the call into the generated dispatch function.
+// Measures the call through the button's constant listener block.
 
 static uint64_t callback_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static BenchButton callback_button;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static void on_press() { callback_count++; }
+// What codegen emits for an on_press automation that is one static function
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static ConstantCallbackBlock<void(), 1> listener_block = {
+    nullptr, {CallbackBlockHeader::FLASH | 1u}, {{&callback_function_thunk<>, reinterpret_cast<void *>(&on_press)}}};
 
 static void ButtonPress_WithCallback(benchmark::State &state) {
-  // Flagged as codegen does for a button with a block
-  callback_button.configure("test_button");
-  callback_button.set_dispatch_calls();
+  BenchButton button;
+  button.configure("test_button");
+  button.install_listeners(listener_block);
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {
-      callback_button.press();
+      button.press();
     }
     benchmark::DoNotOptimize(callback_count);
   }
@@ -55,11 +63,3 @@ static void ButtonPress_WithCallback(benchmark::State &state) {
 BENCHMARK(ButtonPress_WithCallback);
 
 }  // namespace esphome::button::benchmarks
-
-namespace esphome::button {
-// Stands in for the function codegen writes from the on_press listeners
-void button_press_dispatch(Button *b) {
-  if (b == &benchmarks::callback_button)
-    benchmarks::callback_count++;
-}
-}  // namespace esphome::button

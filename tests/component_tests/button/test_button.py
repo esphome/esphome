@@ -7,12 +7,7 @@ from esphome.automation import parent_ref
 from esphome.components import button
 from esphome.core import CORE
 from esphome.cpp_generator import MockObj
-from tests.component_tests.helpers import (
-    INTERNAL_BIT,
-    dispatched_entities,
-    extract_packed_value,
-)
-from tests.testing_helpers import get_define_value
+from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
 
 
 def test_button_is_setup(generate_main):
@@ -62,42 +57,44 @@ def test_button_config_value_internal_set(generate_main):
     assert extract_packed_value(main_cpp, "wol_2") & INTERNAL_BIT == 0
 
 
-def test_button_on_press_is_one_dispatch_block_per_button(
+def _listener_blocks(main_cpp: str) -> str:
+    text = " ".join(main_cpp.split())
+    if "esphome__listener_blocks PROGMEM" not in text:
+        return ""
+    start = text.index("ESPHOME_FLASH_CONSTINIT static const struct {")
+    return text[start : text.index("esphome::callback_blocks_install(", start)]
+
+
+def test_button_on_press_is_one_flash_block_per_button(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    """YAML on_press automations become one dispatch function, with no per-button callback list."""
+    """YAML on_press automations become constant blocks in flash, with no per-button callback list."""
     main_cpp = generate_main("tests/component_tests/button/test_button_on_press.yaml")
 
-    assert (
-        "void esphome::button::button_press_dispatch(button::Button * esphome__entity) {"
-        in main_cpp
-    )
-    assert "if (esphome__entity == ::btn_a) {" in main_cpp
-    assert "if (esphome__entity == ::btn_b) {" in main_cpp
-    assert "if (esphome__entity == ::btn_c)" not in main_cpp
-    # Only buttons with a block call the function
-    table = dispatched_entities(main_cpp)
-    assert "__btn_a__pstorage" in table
-    assert "__btn_c__pstorage" not in table
-    # Flagged after the automations are built, so an early publish runs none of them
-    assert main_cpp.index("EntityBase::flag_dispatch_calls(") > main_cpp.rindex(
-        "new(automation_id"
-    )
+    blocks = _listener_blocks(main_cpp)
+    assert "esphome::ConstantCallbackBlock<void(), 1> r0;" in blocks
+    # btn_b has two automations
+    assert "esphome::ConstantCallbackBlock<void(), 2> r1;" in blocks
+    assert "__btn_a__pstorage" in blocks
+    assert "__btn_b__pstorage" in blocks
+    assert "__btn_c__pstorage" not in blocks
+    # Installed after the automations are built, so an early press runs none of them
+    assert main_cpp.index(
+        "esphome::callback_blocks_install(&esphome__listener_blocks, 2);"
+    ) > main_cpp.rindex("new(automation_id")
     assert "add_on_press_callback" not in main_cpp
-    assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is not None
 
 
-def test_button_without_on_press_has_no_dispatch(
+def test_button_without_on_press_has_no_blocks(
     generate_main: Callable[[str | Path], str],
 ) -> None:
     main_cpp = generate_main("tests/component_tests/button/test_button.yaml")
 
-    assert "button_press_dispatch" not in main_cpp
-    assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is None
+    assert "callback_blocks_install" not in main_cpp
 
 
-def test_register_press_listener_adds_to_dispatch() -> None:
-    """A component's listener is one call in the button's dispatch block, with no callback list."""
+def test_register_press_listener_adds_to_the_block() -> None:
+    """A component's listener is one entry in the button's block, with no callback list."""
 
     def to_code() -> None:
         button.register_press_listener(
@@ -106,6 +103,6 @@ def test_register_press_listener_adds_to_dispatch() -> None:
 
     CORE.add_job(to_code)
     CORE.flush_tasks()
-    text = " ".join(CORE.cpp_global_section.split())
-    assert "if (esphome__entity == ::btn) { ::comp->on_press(); return; }" in text
-    assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is not None
+    text = " ".join((CORE.cpp_global_section + CORE.cpp_main_section).split())
+    assert "::comp->on_press();" in text
+    assert "(btn)->press_callback_, {esphome::CallbackBlockHeader::FLASH | 1u}" in text

@@ -228,10 +228,6 @@ class EntityBase {
   /// Combined entity setup from codegen: set name, entity key, entity string indices, and flags.
   /// Bit layout of entity_fields is defined by the ENTITY_FIELD_*_SHIFT constants above.
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
-  // Set by codegen, once the automations exist, when the entity has a block in a cg.EntityDispatch function
-  bool has_dispatch_calls_() const { return this->flags_.dispatch; }
-  void set_dispatch_calls_() { this->flags_.dispatch = true; }
-  static void flag_dispatch_calls(EntityBase *const *entities, size_t count);
 
 #ifdef USE_DEVICES
   // Codegen-only setter — only accessible from setup() via friend declaration.
@@ -282,8 +278,7 @@ class EntityBase {
     uint8_t disabled_by_default : 1;
     uint8_t has_state : 1;
     uint8_t entity_category : 2;  // Supports up to 4 categories
-    uint8_t dispatch : 1;         // See has_dispatch_calls_()
-    uint8_t reserved : 1;         // Reserved for future use
+    uint8_t reserved : 2;         // Reserved for future use
   } flags_{};
   // String table indices — packed into the 3 padding bytes after flags_
 #ifdef USE_ENTITY_DEVICE_CLASS

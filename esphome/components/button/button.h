@@ -43,14 +43,12 @@ class Button : public EntityBase {
    */
   virtual void press_action() = 0;
 
-  // Only for add_on_press_callback(): a null pointer unless one is added
+  // Generated setup() points it at the on_press listeners in flash
+  friend void ::setup();
+  friend void ::original_setup();
+
   LazyCallbackManager<void()> press_callback_{};
 };
-
-#ifdef USE_BUTTON_PRESS_DISPATCH
-/// Generated: runs the on_press automations and codegen listeners of b.
-void button_press_dispatch(Button *b);
-#endif
 
 /// Calls the codegen-generated Fn(this) on a press; the hub and any publish are baked into Fn.
 template<auto Fn> class ApplyButton final : public Button {
