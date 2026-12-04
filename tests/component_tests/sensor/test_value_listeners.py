@@ -70,7 +70,7 @@ def test_number_sensor_follows_through_the_number_callback(
 
 
 def test_follow_sensor_unknown_source_uses_the_callback() -> None:
-    """A source whose type is not known keeps dev's add_on_state_callback() path."""
+    """A source whose type is not known registers through add_on_state_callback()."""
     sensor.follow_sensor(MockObj("dst", "->"), MockObj("src", "->"))
     CORE.flush_tasks()
     text = " ".join(CORE.cpp_main_section.split())
