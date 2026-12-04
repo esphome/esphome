@@ -76,6 +76,7 @@ from .const import (
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
+    KEY_EXECUTE_FROM_PSRAM,
     KEY_EXTRA_BUILD_FILES,
     KEY_FLASH_SIZE,
     KEY_FULL_CERT_BUNDLE,
@@ -741,6 +742,9 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
         config
     )
+    CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
 
     return config
 
@@ -931,11 +935,9 @@ def effective_task_wdt_timeout_ms() -> int:
 def execute_from_psram() -> bool:
     """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
 
-    For final validation only, as it reads the full config.
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
-    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]
+    return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
 
 
 def user_sdkconfig_bool(name: str) -> bool | None:
