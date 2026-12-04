@@ -130,23 +130,38 @@ def test_boost_with_channel_is_allowed(channel: str) -> None:
     audio_dac.validate_raw_biquads(_config({"coefficients": BOOST, "channel": channel}))
 
 
-def test_peak_gain_finds_a_narrow_peak() -> None:
-    """A Q 20 peak of +1 dB at 1 kHz, designed at 96 kHz (RBJ peaking EQ, TI signs)."""
-
-    a = 10 ** (1 / 40)
-    w0 = 2 * math.pi * 1000 / 96000
-    alpha = math.sin(w0) / (2 * 20)
+def _peaking(frequency: float, q: float, gain_db: float) -> list[float]:
+    """RBJ peaking EQ designed at 96 kHz, TI signs."""
+    a = 10 ** (gain_db / 40)
+    w0 = 2 * math.pi * frequency / 96000
+    alpha = math.sin(w0) / (2 * q)
     a0 = 1 + alpha / a
-    values = [
+    return [
         (1 + alpha * a) / a0,
         -2 * math.cos(w0) / a0,
         (1 - alpha * a) / a0,
         2 * math.cos(w0) / a0,
         -(1 - alpha / a) / a0,
     ]
-    peak_db, peak_hz = audio_dac.peak_gain(values)
-    assert peak_db == pytest.approx(1.0, abs=0.01)
-    assert peak_hz == pytest.approx(1000, rel=0.005)
+
+
+@pytest.mark.parametrize(
+    ("frequency", "q"),
+    [(1000, 20), (10000, 1000), (20, 50)],  # narrow peaks, including one near DC
+)
+def test_peak_gain_finds_a_narrow_peak(frequency: float, q: float) -> None:
+    peak_db, peak_hz = audio_dac.peak_gain(_peaking(frequency, q, 1.0))
+    assert peak_db == pytest.approx(1.0, abs=0.001)
+    assert peak_hz == pytest.approx(frequency, rel=0.001)
+
+
+def test_narrow_boost_without_channel_is_an_error() -> None:
+    """+1 dB at about 9995 Hz, narrower than any fixed sweep step (pole radius 0.99986)."""
+    words = [0x08000930, 0xF34E0BF0, 0x07FF603F, 0x0CB1F410, 0xF8009691]
+    message = _error(_config({"words": words}))
+    assert message.startswith(
+        "Raw biquad 1 has no channel: channel required on a filter that boosts (up to +1.0 dB at 9995 Hz)"
+    )
 
 
 @pytest.mark.parametrize(

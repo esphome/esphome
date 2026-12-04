@@ -1,4 +1,3 @@
-import cmath
 from collections.abc import Callable
 from dataclasses import dataclass
 import logging
@@ -66,9 +65,7 @@ WORD_MAX = 0xFFFFFFFF
 # The DSP runs at 96 kHz whatever the input rate (TI process flows SLOA263A, SLAA786A)
 DESIGN_SAMPLE_RATE = 96000.0
 BOOST_LIMIT_DB = 0.1
-BOOST_SWEEP_MIN_HZ = 5.0
-BOOST_SWEEP_MAX_HZ = 48000.0
-BOOST_SWEEP_STEPS = 4000  # 0.23 % per step, about 20 steps across a Q 20 peak
+BOOST_CHECK_MIN_HZ = 5.0  # the boost check covers 5 Hz to Nyquist
 
 _request_raw_biquad_slot = cg.slot_counter("TAS58XX_RAW_BIQUAD_COUNT")
 
@@ -169,21 +166,38 @@ def raw_biquad_words(entry: ConfigType) -> list[int]:
     return [pack_coefficient(value) for value in entry[CONF_COEFFICIENTS]]
 
 
+def _phi_terms(x0: float, x1: float, x2: float) -> tuple[float, float, float]:
+    """|x0 + x1 z^-1 + x2 z^-2|^2 on the unit circle as k0 + k1 phi + k2 phi^2, phi = sin^2(w / 2)"""
+    return ((x0 + x1 + x2) ** 2, -4 * (x0 * x1 + x1 * x2 + 4 * x0 * x2), 16 * x0 * x2)
+
+
 def peak_gain(values: list[float]) -> tuple[float, float]:
-    """Peak gain in dB of a biquad (TI signs) over the audio band at 96 kHz, and its frequency"""
+    """Peak gain in dB of a stable biquad (TI signs) from 5 Hz to Nyquist at 96 kHz, and its frequency"""
     b0, b1, b2, a1, a2 = values
-    peak_db, peak_hz = -math.inf, BOOST_SWEEP_MIN_HZ
-    span = math.log(BOOST_SWEEP_MAX_HZ / BOOST_SWEEP_MIN_HZ)
-    for step in range(BOOST_SWEEP_STEPS + 1):
-        frequency = BOOST_SWEEP_MIN_HZ * math.exp(span * step / BOOST_SWEEP_STEPS)
-        z1 = cmath.exp(-2j * math.pi * frequency / DESIGN_SAMPLE_RATE)
-        z2 = z1 * z1
-        # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
-        gain = abs((b0 + b1 * z1 + b2 * z2) / (1 - a1 * z1 - a2 * z2))
-        gain_db = 20 * math.log10(gain) if gain > 0 else -math.inf
-        if gain_db > peak_db:
-            peak_db, peak_hz = gain_db, frequency
-    return peak_db, peak_hz
+    n = _phi_terms(b0, b1, b2)
+    d = _phi_terms(1.0, -a1, -a2)  # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
+    # |H|^2 = N(phi) / D(phi) peaks at a band end or where N'D - ND' = 0: a quadratic, as the phi^3 terms cancel
+    p2 = n[2] * d[1] - n[1] * d[2]
+    p1 = 2 * (n[2] * d[0] - n[0] * d[2])
+    p0 = n[1] * d[0] - n[0] * d[1]
+    roots = []
+    if p2 != 0 and p1 * p1 >= 4 * p2 * p0:
+        # Roots as q / p2 and p0 / q: no cancellation
+        q = -(p1 + math.copysign(math.sqrt(p1 * p1 - 4 * p2 * p0), p1)) / 2
+        roots = [q / p2] + ([p0 / q] if q != 0 else [])
+    elif p2 == 0 and p1 != 0:
+        roots = [-p0 / p1]
+    phi_low = math.sin(math.pi * BOOST_CHECK_MIN_HZ / DESIGN_SAMPLE_RATE) ** 2
+    candidates = [phi_low, 1.0] + [phi for phi in roots if phi_low <= phi <= 1.0]
+
+    def gain_squared(phi: float) -> float:
+        numerator = n[0] + n[1] * phi + n[2] * phi * phi
+        return numerator / (d[0] + d[1] * phi + d[2] * phi * phi)
+
+    phi = max(candidates, key=gain_squared)
+    gain = gain_squared(phi)
+    peak_db = 10 * math.log10(gain) if gain > 0 else -math.inf
+    return peak_db, math.asin(math.sqrt(phi)) * DESIGN_SAMPLE_RATE / math.pi
 
 
 def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) -> None:
