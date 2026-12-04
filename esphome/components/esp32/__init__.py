@@ -2117,6 +2117,15 @@ def final_validate(config) -> None:
                 "You must sign them externally before flashing."
             )
     if (nvs_enc := advanced.get(CONF_NVS_ENCRYPTION)) is not None:
+        # sdkconfig_options are applied after nvs_encryption and would silently turn it off
+        if conf_fw[CONF_SDKCONFIG_OPTIONS].get("CONFIG_NVS_ENCRYPTION", "y") != "y":
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_NVS_ENCRYPTION}' cannot be used with "
+                    "'CONFIG_NVS_ENCRYPTION' turned off in 'sdkconfig_options'",
+                    path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
+                )
+            )
         variant = config[CONF_VARIANT]
         if variant in NVS_ENCRYPTION_HMAC_VARIANTS:
             if nvs_enc[CONF_MIGRATE_PLAINTEXT] and CORE.using_arduino:

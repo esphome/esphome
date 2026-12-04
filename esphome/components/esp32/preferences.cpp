@@ -325,8 +325,7 @@ static esp_err_t migration_scan(uint8_t *buffer, size_t capacity, size_t *used, 
     }
     if (copy_err != ESP_OK)
       break;
-    // An entry that cannot be read (damaged, or float and double before IDF 6.1) is discarded with the rest: count it
-    // as lost, once
+    // An entry that cannot be read is discarded with the rest: count it as lost, once
     if (read_err != ESP_OK && buffer != nullptr) {
       s_migration.failed++;
       s_migration.err = read_err;
@@ -344,8 +343,9 @@ static esp_err_t migration_scan(uint8_t *buffer, size_t capacity, size_t *used, 
 //
 // The partition is opened through a read-only copy: the partition layer refuses every write and erase on it, so NVS
 // cannot change the data while loading it. NVS checks the CRC of every entry on load and tries to erase the ones that
-// fail, which the read-only partition refuses, so encrypted (or damaged) data fails to open. Encrypted data, a blank
-// partition and damaged data all end here, silently, and the default handling runs as without the migration.
+// fail, which the read-only partition refuses, so encrypted data fails to open. So does a plaintext partition holding
+// anything the loader would repair. All of these end here, as does a blank partition, silently, and the default
+// handling runs as without the migration.
 static bool migration_read_plaintext(MigrationCopy &copy) {
   const esp_partition_t *partition =
       esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, NVS_DEFAULT_PART_NAME);
@@ -406,9 +406,13 @@ static void migration_flash_init() {
   const bool migrating = migration_read_plaintext(copy);
   if (migrating)
     s_migration.erase_err = nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME);
-  nvs_flash_init();
-  if (migrating)
+  const esp_err_t init_err = nvs_flash_init();
+  if (migrating) {
     migration_restore(copy);
+    // Without NVS every write-back fails: report why NVS did not start instead of each write's error
+    if (init_err != ESP_OK)
+      s_migration.err = init_err;
+  }
 }
 
 static void migration_log_result() {

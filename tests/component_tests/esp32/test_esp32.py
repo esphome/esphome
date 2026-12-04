@@ -572,6 +572,18 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         ),
         pytest.param(
             {
+                "variant": "esp32s3",
+                "framework": {
+                    "type": "esp-idf",
+                    "advanced": {"nvs_encryption": {"key_id": 0}},
+                    "sdkconfig_options": {"CONFIG_NVS_ENCRYPTION": "n"},
+                },
+            },
+            r"'nvs_encryption' cannot be used with 'CONFIG_NVS_ENCRYPTION' turned off in 'sdkconfig_options' @ data\['framework'\]\['sdkconfig_options'\]",
+            id="nvs_encryption_turned_off_in_sdkconfig",
+        ),
+        pytest.param(
+            {
                 "variant": "esp32",
                 "board": "esp32dev",
                 "framework": {
