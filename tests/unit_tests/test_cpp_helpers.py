@@ -934,6 +934,8 @@ def test_entity_listeners_method_thunk_and_parameters() -> None:
     )
     listeners = _key_listeners([(ct.bool_, "state")])
     assert str(listeners.param("state")) == "esphome__arg_state"
+    with pytest.raises(ValueError, match="has no parameter 'other'"):
+        listeners.param("other")
     listeners.add_method(key, mqtt, cg.esphome_ns.class_("Mqtt"), "on_state")
     listeners.add(key, cg.MockObj("other")(listeners.param("state")))
     ch.CORE.flush_tasks()
