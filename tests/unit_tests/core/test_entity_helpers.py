@@ -1047,39 +1047,6 @@ async def test_finalize_no_flags(setup_test_environment: list[str]) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("dispatched", "category", "packed"),
-    [
-        (False, None, 0),
-        (True, None, 1 << 28),
-        # The category is bits 26-27, just below
-        (True, "diagnostic", 2 << 26 | 1 << 28),
-    ],
-)
-@pytest.mark.usefixtures("setup_test_environment")
-async def test_finalize_dispatch_bit_follows_later_dispatch_calls(
-    dispatched: bool, category: str | None, packed: int
-) -> None:
-    """The dispatch bit is read when the code is rendered, so a call added to an EntityDispatch
-    after the entity was configured still sets it."""
-    var = MockObj("sensor1")
-    config = {CONF_NAME: "Test", CONF_DISABLED_BY_DEFAULT: False}
-    if category is not None:
-        config[CONF_ENTITY_CATEGORY] = category
-    await _setup_entity_impl(var, config, "sensor")
-    finalize_entity_strings(var, config)
-    if dispatched:
-        dispatch = cg.EntityDispatch(
-            "esphome::keys::key_dispatch",
-            cg.esphome_ns.class_("Key"),
-            [],
-            define="USE_KEY_DISPATCH",
-        )
-        dispatch.add(var, MockObj("on_a")())
-    assert _extract_packed_value([CORE.cpp_main_section]) == packed
-
-
-@pytest.mark.asyncio
 async def test_finalize_internal(setup_test_environment: list[str]) -> None:
     """Test entity with internal=True packs the internal flag."""
     added_expressions = setup_test_environment

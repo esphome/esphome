@@ -6,12 +6,11 @@ import re
 
 from esphome.config import Config
 from esphome.const import CONF_ID
-from esphome.core import ID, entity_helpers
+from esphome.core import ID
 from esphome.types import ConfigType
 from tests.testing_helpers import get_define_value  # noqa: F401  # re-exported for the component tests
 
 INTERNAL_BIT = 1 << 24
-DISPATCH_BIT = 1 << entity_helpers._DISPATCH_SHIFT
 
 
 def extract_packed_value(main_cpp: str, var_name: str) -> int:
