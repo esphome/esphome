@@ -1081,7 +1081,7 @@ void APIConnection::on_humidifier_command_request(const HumidifierCommandRequest
       ESP_LOGW(TAG, "Rejected unknown humidifier mode for key %" PRIu32, msg.key);
       return;
     }
-    command.mode = *mode;
+    command.mode = mode;
   }
   if (!h->apply(command)) {
     ESP_LOGW(TAG, "Rejected invalid humidifier command for key %" PRIu32, msg.key);
