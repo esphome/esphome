@@ -571,9 +571,10 @@ class EntityListeners:
 
     def _function_entry(self, function: Expression) -> ArrayInitializer:
         thunk = MockObj("esphome::callback_function_thunk").template(*self._types)
-        ctx = MockObj("reinterpret_cast").template(void.operator("ptr"))(
-            UnaryOpExpression("&", function)
-        )
+        typed = MockObj("static_cast").template(
+            MockObj("esphome::callback_function_t").template(*self._types)
+        )(UnaryOpExpression("&", function))
+        ctx = MockObj("reinterpret_cast").template(void.operator("ptr"))(typed)
         return ArrayInitializer(UnaryOpExpression("&", thunk), ctx)
 
     def _add_function(self, entity: MockObj, call: Expression | Statement) -> None:
