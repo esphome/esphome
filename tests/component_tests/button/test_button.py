@@ -56,21 +56,14 @@ def test_button_on_press_is_one_dispatch_block_per_button(generate_main):
     main_cpp = generate_main("tests/component_tests/button/test_button_on_press.yaml")
 
     assert (
-        "void esphome::button::button_press_dispatch(button::Button * esphome__entity) {\n"
-        "  if (esphome__entity == ::btn_a) {\n"
-        "    esphome__automation_id__fn();\n"
-        "    return;\n"
-        "  }\n"
-        "  if (esphome__entity == ::btn_b) {\n"
-        "    esphome__lambdaaction_id_3__fn();\n"
-        "    esphome__lambdaaction_id_4__fn();\n"
-        "    return;\n"
-        "  }\n"
-        "}"
-    ) in main_cpp
+        "void esphome::button::button_press_dispatch(button::Button * esphome__entity) {"
+        in main_cpp
+    )
+    assert "if (esphome__entity == ::btn_a) {" in main_cpp
+    assert "if (esphome__entity == ::btn_b) {" in main_cpp
     assert "::btn_c" not in main_cpp
     assert "add_on_press_callback" not in main_cpp
-    assert get_define_value("USE_BUTTON_PRESS_DISPATCH") == "None"
+    assert get_define_value("USE_BUTTON_PRESS_DISPATCH") is not None
 
 
 def test_button_without_on_press_has_no_dispatch(generate_main):

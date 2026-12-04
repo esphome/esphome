@@ -1,6 +1,8 @@
 #include "button.h"
 #include "esphome/core/log.h"
 
+#include <type_traits>
+
 namespace esphome::button {
 
 ESPHOME_LOG_TAG(TAG, "button");
@@ -10,6 +12,8 @@ struct PressListener {
   Button *button;
   Callback<void()> callback;
 };
+// callback_block_append copies entries with memcpy
+static_assert(std::is_trivially_copyable_v<PressListener>);
 CallbackBlockHeader *press_listeners = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 }  // namespace
 
