@@ -970,3 +970,27 @@ def test_entity_with_blocks_in_two_dispatches_is_flagged_once() -> None:
         )
     ch.CORE.flush_tasks()
     assert _main().count("::key_a->set_dispatch_calls_();") == 1
+
+
+def test_static_entities_are_flagged_from_one_table() -> None:
+    """Entities placed in static storage are flagged by one table and one call, after all jobs."""
+    ch.CORE.config = {}
+    keys = [
+        cg.new_Pvariable(ID(name, is_declaration=True, type=_KEY))
+        for name in ("k1", "k2")
+    ]
+    dispatch = _key_dispatch()
+    for key in keys:
+        dispatch.add(key, cg.MockObj("on")())
+    ch.CORE.flush_tasks()
+    table = [
+        str(st)
+        for st in ch.CORE.global_statements
+        if "esphome__dispatched_entities" in str(st)
+    ]
+    assert len(table) == 1
+    assert "static EntityBase *const esphome__dispatched_entities[] PROGMEM" in table[0]
+    assert (
+        _main()[-1]
+        == "EntityBase::set_dispatch_calls_(esphome__dispatched_entities, 2);"
+    )
