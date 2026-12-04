@@ -61,6 +61,8 @@ struct RadioEffects {
   const LogString *warning{nullptr};
   float rssi{0};
   float snr{0};
+  // With received set: the length of the packet in the buffer.
+  uint8_t packet_length{0};
   bool report{false};
   // A send ended, and result is its outcome.
   bool finished{false};
@@ -107,9 +109,15 @@ class SX126xRadio {
   // True while a packet is being received, or has been received and not yet read, so a send would lose it.
   // Reads the chip only when the radio is idle and listening; any other state reports false, a failed read true.
   bool is_receiving();
+  // The power on the channel, in dBm, while the radio listens with no packet arriving: the noise floor. NAN at any
+  // other time, or if the read fails.
+  float read_rssi_instant(uint32_t now);
 
   // Requires can_configure(). Resets the chip and applies the requested profile.
   RadioEffects configure(const RadioProfile &requested, std::span<char, 16> version);
+  // Requires can_change_mode(). Moves to another frequency in the band the image was calibrated for, without a reset,
+  // then receives or sleeps as the applied profile says.
+  RadioEffects retune(uint32_t frequency);
   // Requires can_change_mode(). Cold sleep and failed commands need configuration afterwards.
   RadioEffects change_mode(ModeCommand command, uint8_t arg);
   // Result SX126X_ERROR_NONE starts a send that finishes exactly once, through poll_transmit() or
@@ -120,7 +128,7 @@ class SX126xRadio {
   // Sets finished only if listener owns the current send.
   RadioEffects cancel_transmit(SX126xTransmitListener *listener);
   // One loop step: polls a send, or reads a received packet into packet.
-  RadioEffects poll(uint32_t now, std::vector<uint8_t> &packet);
+  RadioEffects poll(uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet);
 
  private:
   struct TxOperation {
@@ -135,18 +143,22 @@ class SX126xRadio {
   static RadioEffects comm_report(bool ok);
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
   bool restore_();
+  // A received packet that passed its CRC is in the FIFO
+  bool packet_waiting_();
   RadioEffects finish_transmit_(SX126xError result);
-  RadioEffects receive_(bool holding, uint32_t now, std::vector<uint8_t> &packet);
+  RadioEffects receive_(bool holding, uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet);
   SX126xCommands commands_;
   AppliedProfile applied_;
   TxOperation tx_;
   uint32_t rx_retry_started_ms_{0};
-  uint16_t pending_irq_{0};  // flags of a received packet whose read failed after they were cleared
+  uint32_t preamble_seen_ms_{0};  // when read_rssi_instant() first saw the current preamble flag
+  uint16_t pending_irq_{0};       // flags of a received packet whose read failed after they were cleared
   GPIOPin *dio1_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   RadioState state_{RadioState::RADIO_STATE_NEEDS_CONFIGURATION};
   bool busy_{false};
   bool rx_retry_pending_{false};
+  bool preamble_seen_{false};
 };
 
 }  // namespace esphome::sx126x

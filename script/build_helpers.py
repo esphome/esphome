@@ -169,7 +169,7 @@ def get_platform_components(components: list[str], tests_dir: Path) -> list[str]
             if not domain_dir.is_dir():
                 continue
             domain = domain_dir.name
-            # ``components`` holds external components for the YAML build tests, not a platform
+            # "components" holds external components for the component's YAML tests
             if domain.startswith("__") or domain == "components":
                 continue
             domain_module = get_component(domain)
