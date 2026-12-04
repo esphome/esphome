@@ -64,6 +64,13 @@ async def test_sensor_raw_state(
         )
         assert state == 43.0
         assert raw_state == 21.5
+        # on_raw_value gets the reading before the filters, then on_value the filtered value
+        order = [
+            re.sub(r"\x1b\[[0-9;]*m", "", line.split("FILTER_ORDER ")[1])
+            for line in waiter.lines
+            if "FILTER_ORDER " in line
+        ]
+        assert order == ["RAW x=21.5", "VALUE x=43.0"]
 
 
 @pytest.mark.asyncio

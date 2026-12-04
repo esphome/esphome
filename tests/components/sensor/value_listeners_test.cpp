@@ -36,13 +36,14 @@ class DoubleFilter : public Filter {
 };
 
 TEST(SensorValueListeners, RawBeforeFiltersValueAfterThenRuntimeListeners) {
-  ListenerSensor sensor;
+  // The blocks outlive the sensor, whose callback managers still point at them when it is destroyed
   Block raw{nullptr,
             {CallbackBlockHeader::FLASH | 1u},
             {{&callback_function_thunk<float>, reinterpret_cast<void *>(&on_raw)}}};
   Block value{nullptr,
               {CallbackBlockHeader::FLASH | 1u},
               {{&callback_function_thunk<float>, reinterpret_cast<void *>(&on_value)}}};
+  ListenerSensor sensor;
   sensor.install_listeners(raw, value);
   static DoubleFilter filter;
   sensor.add_filter(&filter);
