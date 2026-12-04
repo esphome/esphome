@@ -351,7 +351,7 @@ template<typename E, typename V> inline void publish_optional(E *entity, const o
  * @tparam T The type of the state value
  */
 template<typename T> class StatefulEntityBase : public EntityBase {
-  // set_new_state() copies T on every change, which is only free for a trivially copyable T
+  // set_new_state() copies the old state even without full-state callbacks; only a trivial copy is dropped
   static_assert(std::is_trivially_copyable_v<T>, "StatefulEntityBase requires a trivially copyable T");
 
  public:
