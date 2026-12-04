@@ -9,7 +9,8 @@ static constexpr int kInnerIterations = 2000;
 // Minimal Button for benchmarking — press_action() is a no-op.
 class BenchButton : public Button {
  public:
-  void configure(const char *name, uint32_t fields = 0) { this->configure_entity_(name, 0x12345678, fields); }
+  void configure(const char *name) { this->configure_entity_(name, 0x12345678, 0); }
+  void set_dispatch_calls() { this->set_dispatch_calls_(); }
 
  protected:
   void press_action() override {}
@@ -40,7 +41,8 @@ static BenchButton callback_button;  // NOLINT(cppcoreguidelines-avoid-non-const
 
 static void ButtonPress_WithCallback(benchmark::State &state) {
   // Flagged as codegen does for a button with a block
-  callback_button.configure("test_button", 1U << ENTITY_FIELD_DISPATCH_SHIFT);
+  callback_button.configure("test_button");
+  callback_button.set_dispatch_calls();
 
   for (auto _ : state) {
     for (int i = 0; i < kInnerIterations; i++) {

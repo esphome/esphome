@@ -49,7 +49,6 @@ from esphome.core.config import (
     UNIT_OF_MEASUREMENT_MAX_LENGTH,
 )
 from esphome.cpp_generator import (
-    ExpressionStatement,
     LambdaExpression,
     MockObj,
     MockObjClass,
@@ -58,7 +57,6 @@ from esphome.cpp_generator import (
     add,
     get_variable,
 )
-from esphome.cpp_helpers import has_entity_dispatch
 from esphome.cpp_types import TEMPERATURE_UNITS
 import esphome.final_validate as fv
 from esphome.helpers import cpp_string_escape, fnv1_hash_name, sanitize, snake_case
@@ -154,7 +152,6 @@ _ICON_SHIFT = 16
 _INTERNAL_SHIFT = 24
 _DISABLED_BY_DEFAULT_SHIFT = 25
 _ENTITY_CATEGORY_SHIFT = 26
-_DISPATCH_SHIFT = 28
 
 # Private config keys for storing flags
 _KEY_INTERNAL = "_entity_internal"
@@ -379,32 +376,6 @@ def _describe_packed_flags(config: ConfigType, entity_category: int) -> str:
     return ", ".join(parts)
 
 
-class _EntityFields(Expression):
-    """``configure_entity_()``'s fields; the dispatch bit is read when the code is rendered."""
-
-    __slots__ = ("var", "fields")
-
-    def __init__(self, var: MockObj, fields: int) -> None:
-        self.var = var
-        self.fields = fields
-
-    def __str__(self) -> str:
-        return str(self.fields | (has_entity_dispatch(self.var) << _DISPATCH_SHIFT))
-
-
-class _CommentedStatement(ExpressionStatement):
-    """``expression;  // comment``, rendered late."""
-
-    __slots__ = ("comment",)
-
-    def __init__(self, expression: Expression, comment: str) -> None:
-        super().__init__(expression)
-        self.comment = comment
-
-    def __str__(self) -> str:
-        return f"{super().__str__()}  // {self.comment}"
-
-
 def queue_entity_register(method_name: str, config: ConfigType) -> None:
     """Add the entity to the ``App`` list of ``method_name`` in ``finalize_entity_strings``."""
     config[_KEY_APP_LIST] = method_name
@@ -429,14 +400,13 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     internal = config.get(_KEY_INTERNAL, 0)
     disabled_by_default = config.get(_KEY_DISABLED_BY_DEFAULT, 0)
     entity_category = config.get(_KEY_ENTITY_CATEGORY, 0)
-    packed = _EntityFields(
-        var,
+    packed = (
         (dc_idx << _DC_SHIFT)
         | (uom_idx << _UOM_SHIFT)
         | (icon_idx << _ICON_SHIFT)
         | (internal << _INTERNAL_SHIFT)
         | (disabled_by_default << _DISABLED_BY_DEFAULT_SHIFT)
-        | (entity_category << _ENTITY_CATEGORY_SHIFT),
+        | (entity_category << _ENTITY_CATEGORY_SHIFT)
     )
     # Build inline comment describing the packed flags for readability
     comment = _describe_packed_flags(config, entity_category)
@@ -448,7 +418,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     else:
         expr = var.configure_entity_(entity_name, entity_key, packed)
     if comment:
-        add(_CommentedStatement(expr, comment))
+        add(RawStatement(f"{expr};  // {comment}"))
     else:
         add(expr)
 

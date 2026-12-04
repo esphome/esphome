@@ -763,7 +763,11 @@ def test_entity_dispatch_one_block_per_entity_in_add_order() -> None:
             "}"
         )
     ]
-    assert _main() == []
+    # Each entity with a block is flagged once, after the automations are built
+    assert _main() == [
+        "::key_a->set_dispatch_calls_();",
+        "::key_b->set_dispatch_calls_();",
+    ]
     assert [d.name for d in ch.CORE.defines].count("USE_KEY_DISPATCH") == 1
 
 
@@ -951,8 +955,18 @@ def test_entity_dispatch_alias_shares_the_entity_block() -> None:
     dispatch = _key_dispatch()
     dispatch.add(key, cg.MockObj("on_a")())
     dispatch.add(alias, cg.MockObj("on_b")())
-    assert ch.has_entity_dispatch(alias)
     ch.CORE.flush_tasks()
+    assert sum("set_dispatch_calls_" in st for st in _main()) == 1
     text = "\n".join(_after_includes())
     assert text.count("if (esphome__entity ==") == 1
     assert "on_a();\n    on_b();" in text
+
+
+def test_entity_with_blocks_in_two_dispatches_is_flagged_once() -> None:
+    entity = cg.MockObj("key_a", "->")
+    for name in ("esphome::keys::a_dispatch", "esphome::keys::b_dispatch"):
+        ch.EntityDispatch(name, _KEY, [], define="USE_KEY_DISPATCH").add(
+            entity, cg.MockObj("on")()
+        )
+    ch.CORE.flush_tasks()
+    assert _main().count("::key_a->set_dispatch_calls_();") == 1

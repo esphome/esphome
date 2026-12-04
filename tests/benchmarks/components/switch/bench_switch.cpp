@@ -10,7 +10,8 @@ static constexpr int kInnerIterations = 2000;
 // Minimal Switch for benchmarking — write_state() publishes directly.
 class BenchSwitch : public switch_::Switch {
  public:
-  void configure(const char *name, uint32_t fields = 0) { this->configure_entity_(name, 0x12345678, fields); }
+  void configure(const char *name) { this->configure_entity_(name, 0x12345678, 0); }
+  void set_dispatch_calls() { this->set_dispatch_calls_(); }
 
  protected:
   void write_state(bool state) override { this->publish_state(state); }
@@ -84,7 +85,8 @@ static BenchSwitch listened_switch;  // NOLINT(cppcoreguidelines-avoid-non-const
 
 static void SwitchPublish_WithListener(benchmark::State &state) {
   // Flagged as codegen does for a switch with a block
-  listened_switch.configure("test_switch", 1U << ENTITY_FIELD_DISPATCH_SHIFT);
+  listened_switch.configure("test_switch");
+  listened_switch.set_dispatch_calls();
   listened_switch.set_restore_mode(switch_::SWITCH_ALWAYS_OFF);
   listened_switch.publish_state(false);
 

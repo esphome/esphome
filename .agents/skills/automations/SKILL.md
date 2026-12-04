@@ -123,8 +123,9 @@ the order code generation adds them, mixed with the YAML automations. They run f
 to be added in the component's `setup()` returns early until `this->is_ready()`. Existing entity types keep their
 `add_on_*_callback()` for backwards compatibility, on a `LazyCallbackManager` (a null pointer unless used). A **new**
 entity type has no existing callers, so it gets only the dispatch and `register_*_listener()`, no callback method or
-member. C++ tests and benchmarks define the function themselves as a stand-in, configure their entities with
-`ENTITY_FIELD_DISPATCH_SHIFT` set, and add the define with `add_define_with_own_sources()` from
+member. Code generation flags each entity with a block (`set_dispatch_calls_()`) once the automations are built, so a
+publish during generated setup runs nothing. C++ tests and benchmarks define the function themselves as a stand-in,
+call `set_dispatch_calls_()` on their entities, and add the define with `add_define_with_own_sources()` from
 `tests/testing_helpers.py` (see `tests/components/button/`).
 
 **C++: no trigger class needed.** The callback registration method must be templatized to accept both

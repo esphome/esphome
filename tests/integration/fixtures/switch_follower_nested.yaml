@@ -1,0 +1,33 @@
+esphome:
+  name: switch-follower-nested
+
+host:
+api:  # Port will be automatically injected
+logger:
+  level: DEBUG
+
+switch:
+  - platform: template
+    id: source_switch
+    name: "Source"
+    optimistic: true
+  # Turns the source back off from inside the source's own state dispatch
+  - platform: copy
+    id: copy_switch
+    name: "Copy"
+    source_id: source_switch
+    on_turn_on:
+      - switch.turn_off: source_switch
+
+binary_sensor:
+  - platform: switch
+    id: follower
+    name: "Follower"
+    source_id: source_switch
+
+button:
+  - platform: template
+    id: sync_button
+    name: "Sync"
+    on_press:
+      - logger.log: "SYNC MARKER"
