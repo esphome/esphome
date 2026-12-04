@@ -3432,15 +3432,13 @@ def test_execute_from_psram_helper(
     expected: bool,
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    """Other components read the setting through esp32.execute_from_psram() in final validation."""
+    """Recorded while the esp32 config is validated, so final validation and code generation can read it."""
     set_core_config(PlatformFramework.ESP32_IDF)
-    from esphome import final_validate as fv
-    from esphome.components.esp32 import CONFIG_SCHEMA, DOMAIN, execute_from_psram
+    from esphome.components.esp32 import CONFIG_SCHEMA, execute_from_psram
 
-    config = CONFIG_SCHEMA(
+    CONFIG_SCHEMA(
         {"variant": "esp32p4", "framework": {"type": "esp-idf", "advanced": advanced}}
     )
-    fv.full_config.set({DOMAIN: config})
     assert execute_from_psram() is expected
 
 
