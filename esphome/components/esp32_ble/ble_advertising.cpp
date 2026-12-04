@@ -133,11 +133,13 @@ void BLEAdvertising::loop() {
     this->start_pending_ = false;
     this->start();
   }
-  // one slot (e.g. a lone iBeacon) stays on air, no stop/start gap every cycle
-  if (this->raw_advertisements_callbacks_.empty() || this->slot_count_() < 2) {
+  const uint32_t now = App.get_loop_component_start_time();
+  // one slot (e.g. a lone iBeacon) stays on air, no stop/start gap every cycle; keep the timer
+  // current so it gets a full cycle once another slot joins
+  if (this->slot_count_() < 2) {
+    this->last_advertisement_time_ = now;
     return;
   }
-  const uint32_t now = App.get_loop_component_start_time();
   if (now - this->last_advertisement_time_ > this->advertising_cycle_time_) {
     this->stop();
     this->current_adv_index_ += 1;

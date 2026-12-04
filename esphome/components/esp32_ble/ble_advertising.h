@@ -45,10 +45,11 @@ class BLEAdvertising {
 
   esp_err_t services_advertisement_();
   /// Whether the standard advertisement has anything to offer (services, data, appearance, name in the packet,
-  /// or the connectable advertising a BLE server needs). When it has not, raw advertisements (e.g. an iBeacon)
-  /// get the air to themselves instead of alternating with an empty one every advertising_cycle_time.
+  /// or the connectable advertising a BLE server with its own services needs). When it has not, raw
+  /// advertisements (e.g. an iBeacon) get the air to themselves instead of alternating with an empty one every
+  /// advertising_cycle_time.
   bool has_services_() const {
-#ifdef USE_ESP32_BLE_SERVER
+#ifdef USE_ESP32_BLE_SERVER_ADVERTISING
     return true;
 #else
     return !this->advertising_uuids_.empty() || this->service_data_len_ > 0 || this->manufacturer_data_len_ > 0 ||
