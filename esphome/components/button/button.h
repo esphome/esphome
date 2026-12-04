@@ -30,15 +30,12 @@ class Button : public EntityBase {
    */
   void press();
 
-  /** Add a callback for presses.
+  /** Add a callback for presses. A component can add its listener from to_code with
+   * button.register_press_listener() instead, which needs no RAM.
    *
    * @param callback The void() callback.
    */
-  template<typename F>
-  ESPDEPRECATED("Add the listener from to_code with button.register_press_listener() instead, which needs no RAM. "
-                "Removed in 2027.7.0",
-                "2027.1.0")
-  void add_on_press_callback(F &&callback) {
+  template<typename F> void add_on_press_callback(F &&callback) {
     this->press_callback_.add(std::forward<F>(callback));
   }
 
@@ -47,7 +44,7 @@ class Button : public EntityBase {
    */
   virtual void press_action() = 0;
 
-  // Only for the deprecated add_on_press_callback(): a null pointer unless one is added
+  // Only for add_on_press_callback(): a null pointer unless one is added
   LazyCallbackManager<void()> press_callback_{};
 };
 
