@@ -93,6 +93,8 @@ listener generated code adds to it goes through `register(entity, call)` or `reg
 PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),)
 ```
+With `listeners=`, give a filter as `params`, `forward` and `when` without `forwarder`; only `TriggerOnTrueForwarder`
+and `TriggerOnFalseForwarder` may be passed, alone.
 
 **C++: no trigger class needed.** The callback registration method must be templatized to accept both
 `std::function` and lightweight forwarder structs (which avoid heap allocation):
