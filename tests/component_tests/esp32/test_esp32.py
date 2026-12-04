@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 import logging
 from pathlib import Path
+import re
 from typing import Any
 
 import pytest
@@ -561,18 +562,6 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         ),
         pytest.param(
             {
-                "variant": "esp32h4",
-                "framework": {
-                    "type": "esp-idf",
-                    "version": "5.5.4",
-                    "advanced": {"execute_from_psram": True},
-                },
-            },
-            r"'execute_from_psram' on ESP32H4 requires ESP-IDF 6.0.0 or newer @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
-            id="execute_from_psram_h4_requires_idf_6_config",
-        ),
-        pytest.param(
-            {
                 "variant": "esp32s3",
                 "framework": {
                     "type": "esp-idf",
@@ -742,6 +731,39 @@ def test_esp32_configuration_errors(
 
     with pytest.raises(cv.Invalid, match=error_match):
         FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
+
+
+@pytest.mark.parametrize("variant", [VARIANT_ESP32H4, VARIANT_ESP32S31])
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        pytest.param("5.5.4", False, id="idf_5_5_4_rejected"),
+        pytest.param("6.0.1", False, id="idf_6_0_1_rejected"),
+        pytest.param("6.1.0", True, id="idf_6_1_0_accepted"),
+        pytest.param("6.1.1", True, id="idf_6_1_1_accepted"),
+    ],
+)
+def test_variant_minimum_idf_version(
+    variant: str,
+    version: str,
+    accepted: bool,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, VARIANT_FRIENDLY
+
+    config = {"variant": variant, "framework": {"type": "esp-idf", "version": version}}
+    if accepted:
+        assert CONFIG_SCHEMA(config)["variant"] == variant
+        return
+    with pytest.raises(
+        cv.Invalid,
+        match=re.escape(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF 6.1.0 or newer, got {version} "
+            "@ data['framework']['version']"
+        ),
+    ):
+        CONFIG_SCHEMA(config)
 
 
 @pytest.mark.parametrize(

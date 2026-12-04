@@ -554,6 +554,13 @@ ARDUINO_ALLOWED_VARIANTS = [
     VARIANT_ESP32S3,
 ]
 
+# Variants that need a newer ESP-IDF than ESPHome's general minimum. ESP-IDF 5.5
+# and 6.0 have the ESP32-H4 only as an early preview, and no ESP32-S31 at all.
+VARIANT_MIN_IDF_VERSIONS = {
+    VARIANT_ESP32H4: cv.Version(6, 1, 0),
+    VARIANT_ESP32S31: cv.Version(6, 1, 0),
+}
+
 
 def get_cpu_frequencies(*frequencies: int) -> list[str]:
     return [f"{frequency}MHZ" for frequency in frequencies]
@@ -731,6 +738,11 @@ def set_core_data(config):
     # The esp-idf toolchain doesn't use pioarduino's packaging revision; PIO does.
     if CORE.using_toolchain_esp_idf:
         idf_ver = _strip_pioarduino_revision(idf_ver)
+    if (min_idf_ver := VARIANT_MIN_IDF_VERSIONS.get(variant)) and idf_ver < min_idf_ver:
+        raise cv.Invalid(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF {min_idf_ver} or newer, got {idf_ver}",
+            path=[CONF_FRAMEWORK, CONF_VERSION],
+        )
 
     CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
     CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
@@ -1981,16 +1993,6 @@ def final_validate(config) -> None:
             errs.append(
                 cv.Invalid(
                     f"'{CONF_EXECUTE_FROM_PSRAM}' is not available on this esp32 variant",
-                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
-                )
-            )
-        # ESP-IDF 5.5 has no PSRAM support on the ESP32-H4, so XIP would silently stay off
-        elif config[CONF_VARIANT] == VARIANT_ESP32H4 and idf_version() < cv.Version(
-            6, 0, 0
-        ):
-            errs.append(
-                cv.Invalid(
-                    f"'{CONF_EXECUTE_FROM_PSRAM}' on {VARIANT_ESP32H4} requires ESP-IDF 6.0.0 or newer",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
