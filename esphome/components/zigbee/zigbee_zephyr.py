@@ -425,11 +425,9 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
     # switch is loaded already: only its setup calls this
     from esphome.components import switch
 
-    switch.STATE_LISTENERS.add_method(
+    switch.register_state_listener(
         entity,
-        var,
-        ZigbeeSwitch,
-        "on_switch_state",
+        method=(var, ZigbeeSwitch, "on_switch_state"),
         stage=switch.STATE_LISTENERS.SETUP,
     )
 
