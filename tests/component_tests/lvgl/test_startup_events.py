@@ -18,3 +18,9 @@ def test_startup_events_after_listeners_installed(
     # The initial focus reaches focus_button through on_focus
     assert "lv_group_focus_obj(focus_widget);" in after
     assert "lv_group_focus_obj(" not in before
+    # The binary sensor's initial state reaches sensor_button through on_press, and its event handler is
+    # added after it, as before
+    publish = after.index("checked_sensor->publish_initial_state(")
+    assert "checked_sensor->publish_initial_state(" not in before
+    assert after.index("add_event_cb(check_widget,") > publish
+    assert "add_event_cb(check_widget," not in before

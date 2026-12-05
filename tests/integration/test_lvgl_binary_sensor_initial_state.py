@@ -22,9 +22,11 @@ async def test_lvgl_binary_sensor_initial_state(
         await client.device_info()
         await waiter.wait_for("INITIAL on_state x=1")
         await waiter.wait_for("INITIAL on_press")
+        await waiter.wait_for("SECOND on_state x=1")
         await waiter.wait_for("BOOT DONE")
         assert not any("QUIET on_state" in line for line in waiter.lines)
-        # Published once by first_sensor's automation; its own initial publish does not repeat it
-        second = [line for line in waiter.lines if "SECOND on_state" in line]
-        assert len(second) == 1, second
-        assert "SECOND on_state x=1" in second[0]
+        # first_sensor's automation checked second_button first; second_sensor still sees it only once
+        for trigger in ("on_raw_value", "on_state"):
+            second = [line for line in waiter.lines if f"SECOND {trigger}" in line]
+            assert len(second) == 1, second
+            assert f"SECOND {trigger} x=1" in second[0]
