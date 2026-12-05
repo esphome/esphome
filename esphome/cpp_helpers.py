@@ -577,23 +577,20 @@ class EntityListeners:
         add, runs after every other listener of the entity; each group runs in the order registered."""
         if (call is None) == (method is None):
             raise ValueError(f"{self!r}: give one of call and method")
-        if method is None:
-            self._add_function(entity, call, follower)
-        else:
-            self._add_method(entity, *method, follower)
+        entry = (
+            self._call_entry(entity, call)
+            if method is None
+            else self._method_entry(entity, *method)
+        )
+        self._add_entry(entity, entry, follower)
 
     def add_callback(self, entity: MockObj, function: Expression) -> None:
         """Call the static ``function``, which takes the parameters as ``_apply_params`` does, for ``entity``."""
         self._add_entry(entity, self._function_entry(function), False)
 
-    def _add_method(
-        self,
-        entity: MockObj,
-        obj: MockObj,
-        class_: MockObjClass,
-        method: str,
-        follower: bool,
-    ) -> None:
+    def _method_entry(
+        self, entity: MockObj, obj: MockObj, class_: MockObjClass, method: str
+    ) -> ArrayInitializer:
         """Call ``class_::method`` of ``obj`` with the parameters for ``entity``; one shared function serves
         every static ``obj``."""
         if (address := static_pointer_address(obj)) is None:
@@ -604,16 +601,13 @@ class EntityListeners:
             call = getattr(MockObj(target, "->"), method)(
                 *(MockObj(arg) for _, arg in self._parameters)
             )
-            self._add_function(entity, call, follower)
-            return
+            return self._call_entry(entity, call)
         member = UnaryOpExpression("&", getattr(MockObj(class_, "::"), method))
         thunk = MockObj("esphome::callback_method_thunk").template(
             class_, member, *self._types
         )
         ctx = StaticCastExpression(class_.operator("ptr"), RawExpression(address))
-        self._add_entry(
-            entity, ArrayInitializer(UnaryOpExpression("&", thunk), ctx), follower
-        )
+        return ArrayInitializer(UnaryOpExpression("&", thunk), ctx)
 
     @property
     def _types(self) -> list[SafeExpType]:
@@ -627,12 +621,9 @@ class EntityListeners:
         ctx = MockObj("reinterpret_cast").template(void.operator("ptr"))(typed)
         return ArrayInitializer(UnaryOpExpression("&", thunk), ctx)
 
-    def _add_function(
-        self,
-        entity: MockObj,
-        call: Expression | Statement,
-        follower: bool,
-    ) -> None:
+    def _call_entry(
+        self, entity: MockObj, call: Expression | Statement
+    ) -> ArrayInitializer:
         from esphome.automation import _apply_params
 
         function = shared_static_function(
@@ -641,13 +632,10 @@ class EntityListeners:
             _apply_params(self._parameters),
             [statement(call)],
         )
-        self._add_entry(entity, self._function_entry(function), follower)
+        return self._function_entry(function)
 
     def _add_entry(
-        self,
-        entity: MockObj,
-        entry: ArrayInitializer,
-        follower: bool,
+        self, entity: MockObj, entry: ArrayInitializer, follower: bool
     ) -> None:
         _listeners_data_to_add(f"{self!r}: listener for {entity}").entries.append(
             _ListenerEntry(self, entity, entry, follower)
