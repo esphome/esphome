@@ -42,3 +42,11 @@ loop_test_component:
   components:
     - id: loop_counter
       name: loop_counter
+
+interval:
+  # The interval component polls from the loop deadline; its 5ms wakes must
+  # not pull the component phase forward either.
+  - interval: 5ms
+    then:
+      - lambda: |-
+          // No-op; the presence of a due poll is what matters.

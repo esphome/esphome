@@ -15,6 +15,7 @@ esphome:
       - lambda: |-
           id(loop_at_start) = id(loop_counter)->get_loop_count();
           id(sched_at_start) = id(sched_count);
+          id(poll_at_start) = id(poll_count);
           ESP_LOGI("test", "MEASUREMENT_STARTED loop=%d sched=%d",
                    id(loop_at_start), id(sched_at_start));
       # Observe for 2s.
@@ -22,8 +23,9 @@ esphome:
       - lambda: |-
           int loop_delta = id(loop_counter)->get_loop_count() - id(loop_at_start);
           int sched_delta = id(sched_count) - id(sched_at_start);
-          ESP_LOGI("test", "MEASUREMENT_DONE loop_delta=%d sched_delta=%d",
-                   loop_delta, sched_delta);
+          int poll_delta = id(poll_count) - id(poll_at_start);
+          ESP_LOGI("test", "MEASUREMENT_DONE loop_delta=%d sched_delta=%d poll_delta=%d",
+                   loop_delta, sched_delta, poll_delta);
 
 host:
 api:
@@ -47,8 +49,22 @@ globals:
   - id: sched_at_start
     type: int
     initial_value: "0"
+  - id: poll_count
+    type: int
+    initial_value: "0"
+  - id: poll_at_start
+    type: int
+    initial_value: "0"
 
 loop_test_component:
   components:
     - id: loop_counter
       name: loop_counter
+
+interval:
+  # The interval component polls from the loop deadline, which must keep its
+  # 50ms cadence under the raised loop_interval_ too.
+  - interval: 50ms
+    then:
+      - lambda: |-
+          id(poll_count) += 1;
