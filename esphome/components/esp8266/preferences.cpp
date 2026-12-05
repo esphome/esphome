@@ -7,6 +7,7 @@ extern "C" {
 
 #include "preferences.h"
 #include "rtc_layout.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
@@ -43,6 +44,7 @@ static uint32_t
     s_flash_storage[ESP8266_FLASH_STORAGE_SIZE];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_prevent_write = false;              // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_flash_dirty = false;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static RtcPrefSnapshot s_rtc_snapshot;            // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static inline bool esp_rtc_user_mem_read(uint32_t index, uint32_t *dest) {
   if (index >= ESP_RTC_USER_MEM_SIZE_WORDS) {
@@ -148,7 +150,29 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
                             : load_from_rtc(this->offset, buffer, buffer_size);
   if (!ret)
     return false;
-  return rtc_pref_decode(buffer, this->type, this->length_words, data, len);
+  if (rtc_pref_decode(buffer, this->type, this->length_words, data, len))
+    return true;
+  // Look where the previous firmware left it: in the flash sector, which saves reach only on sync, or in RTC memory
+  const uint32_t *found;
+  if (this->in_flash) {
+    {
+      InterruptLock lock;
+      spi_flash_read(get_esp8266_flash_address(), buffer, ESP8266_FLASH_STORAGE_SIZE * 4);
+    }
+    found = rtc_pref_find(buffer, ESP8266_FLASH_STORAGE_SIZE, this->offset, this->type, this->length_words, data, len);
+  } else {
+    found = s_rtc_snapshot.find(ESP_RTC_USER_MEM, PREF_TOTAL_WORDS,  // NOLINT(performance-no-int-to-ptr)
+                                !App.is_setup_complete(), this->offset, this->type, this->length_words, data, len);
+  }
+  if (found == nullptr)
+    return false;
+  // Move the record to its new slot, so it is not lost when another value saves over the old one
+  if (this->in_flash) {
+    save_to_flash(this->offset, found, buffer_size);
+  } else {
+    save_to_rtc(this->offset, found, buffer_size);
+  }
+  return true;
 }
 
 void ESP8266Preferences::setup() {
@@ -201,6 +225,8 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
 }
 
 bool ESP8266Preferences::sync() {
+  if (App.is_setup_complete())
+    s_rtc_snapshot.release(PREF_TOTAL_WORDS);
   if (!s_flash_dirty)
     return true;
   if (s_prevent_write)

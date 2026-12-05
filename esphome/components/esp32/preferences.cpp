@@ -1,6 +1,7 @@
 #ifdef USE_ESP32
 
 #include "preferences.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
@@ -127,6 +128,7 @@ static constexpr size_t RTC_PREF_MAX_WORDS = 255;  // length_words field is a ui
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static RTC_NOINIT_ATTR uint32_t s_rtc_storage[RTC_PREF_SIZE_WORDS];
+static RtcPrefSnapshot s_rtc_snapshot;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool save_to_rtc(uint16_t offset, uint32_t key, uint8_t length_words, const uint8_t *data, size_t len) {
   if (rtc_pref_bytes_to_words(len) != length_words)
@@ -144,7 +146,15 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
   const size_t buffer_size = static_cast<size_t>(length_words) + 1;
   if (static_cast<size_t>(offset) + buffer_size > RTC_PREF_SIZE_WORDS)
     return false;
-  return rtc_pref_decode(&s_rtc_storage[offset], key, length_words, data, len);
+  if (rtc_pref_decode(&s_rtc_storage[offset], key, length_words, data, len))
+    return true;
+  // Look where the previous firmware left it, and move the record to its new slot
+  const uint32_t *found = s_rtc_snapshot.find(s_rtc_storage, RTC_PREF_SIZE_WORDS, !App.is_setup_complete(), offset, key,
+                                              length_words, data, len);
+  if (found == nullptr)
+    return false;
+  memcpy(&s_rtc_storage[offset], found, buffer_size * sizeof(uint32_t));
+  return true;
 }
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE
 
@@ -337,6 +347,10 @@ ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE
 
 bool ESP32Preferences::sync() {
+#ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
+  if (App.is_setup_complete())
+    s_rtc_snapshot.release(RTC_PREF_SIZE_WORDS);
+#endif
   if (s_pending_save.empty())
     return true;
   // No handle after reset() or a failed open, both already logged
