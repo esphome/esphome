@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <vector>
 
 #include "esphome/components/button/button.h"
@@ -31,7 +30,6 @@ TEST(ButtonPress, PressRunsTheActionAndEveryListener) {
   button.install_listeners(block);
   events.clear();
   button.press();
-  std::sort(events.begin(), events.end());
   EXPECT_EQ(events, (std::vector<int>{0, 1}));
 
   button.add_on_press_callback([]() { events.push_back(2); });
@@ -39,7 +37,7 @@ TEST(ButtonPress, PressRunsTheActionAndEveryListener) {
 
   events.clear();
   button.press();
-  std::sort(events.begin(), events.end());
+  // The action, then the flash listeners, then callbacks added at run time
   EXPECT_EQ(events, (std::vector<int>{0, 1, 2, 3}));
   EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 1u);
 }
