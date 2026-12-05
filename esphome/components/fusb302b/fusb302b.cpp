@@ -3,7 +3,6 @@
 #ifdef USE_ESP32
 
 #include <algorithm>
-#include <cinttypes>
 #include <cstdio>
 
 #include "esphome/core/application.h"
@@ -170,13 +169,13 @@ void FUSB302B::publish_contract_(PackedContract contract) {
 void FUSB302B::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "FUSB302B:\n"
-                "  Request Voltage: %u V",
-                this->get_request_voltage());
+                "  Request Voltage: %u V%s",
+                this->get_request_voltage(),
+                this->interrupt_pin_ == nullptr
+                    ? LOG_STR_LITERAL("\n  Interrupt Pin: none, polling every 5 ms while attached")
+                    : LOG_STR_LITERAL(""));
   LOG_I2C_DEVICE(this);
   LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
-  if (this->interrupt_pin_ == nullptr) {
-    ESP_LOGCONFIG(TAG, "  Polling: %" PRIu32 " ms while attached", ATTACHED_POLL_INTERVAL_MS);
-  }
 #ifdef USE_SENSOR
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("  ", "Current", this->current_sensor_);
@@ -228,7 +227,8 @@ void FUSB302B::run_task_() {
       }
     }
     uint32_t bits = 0;
-    xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(wait_ms));
+    const bool timed_out =
+        xTaskNotifyWait(0, UINT32_MAX, &bits, std::max<TickType_t>(1, pdMS_TO_TICKS(wait_ms))) == pdFALSE;
 
     if (bits & NOTIFY_STOP) {
       while (true)
@@ -242,7 +242,7 @@ void FUSB302B::run_task_() {
     if (this->interrupt_pin_ != nullptr) {
       // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
       // already low has no falling edge: keep servicing while the pin stays asserted.
-      if (bits & NOTIFY_IRQ)
+      if ((bits & NOTIFY_IRQ) || (timed_out && this->attached_))
         this->handle_interrupt_();
       for (uint8_t i = 0; i < MAX_IRQ_ROUNDS && !this->interrupt_pin_->digital_read(); i++)
         this->handle_interrupt_();

@@ -68,9 +68,6 @@ static constexpr uint8_t FUSB_INTERRUPTA_I_RETRYFAIL = 1 << 4;
 static constexpr uint8_t FUSB_INTERRUPTA_I_SOFTRST = 1 << 1;
 static constexpr uint8_t FUSB_INTERRUPTA_I_HARDRST = 1 << 0;
 
-// INTERRUPT bits
-static constexpr uint8_t FUSB_INTERRUPT_I_VBUSOK = 1 << 7;
-
 // STATUS0 bits
 static constexpr uint8_t FUSB_STATUS0_VBUSOK = 1 << 7;
 static constexpr uint8_t FUSB_STATUS0_BC_LVL = 0x03;
