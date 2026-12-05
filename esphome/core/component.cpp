@@ -402,9 +402,7 @@ void Component::set_setup_priority(float priority) {
 }
 #endif
 
-PollingComponent::PollingComponent(uint32_t update_interval) : update_interval_(update_interval) {
-  this->component_state_ |= COMPONENT_IS_POLLER;
-}
+PollingComponent::PollingComponent(uint32_t update_interval) : update_interval_(update_interval) {}
 
 void PollingComponent::call_setup() {
   // init the poller before calling setup, allowing setup to cancel it if desired

@@ -97,11 +97,9 @@ inline constexpr uint8_t STATUS_LED_ERROR = 0x10;
 inline constexpr uint8_t COMPONENT_HAS_LOOP = 0x20;
 // Bit 6 on Application::app_state_ (ONLY) — set at the end of
 // Application::setup(). Component::status_clear_*_slow_path_() uses this to
-// decide whether to propagate clears to App.app_state_. On a Component's
-// component_state_ bit 6 is COMPONENT_IS_POLLER instead.
+// decide whether to propagate clears to App.app_state_. Never set on a
+// Component's component_state_.
 inline constexpr uint8_t APP_STATE_SETUP_COMPLETE = 0x40;
-// Bit 6: the component is a PollingComponent, set by its constructor
-inline constexpr uint8_t COMPONENT_IS_POLLER = 0x40;
 // Bit 7: a PollingComponent whose update() runs from the App poll deadline
 inline constexpr uint8_t COMPONENT_POLLER_ARMED = 0x80;
 
@@ -200,10 +198,8 @@ class Component {
    */
   virtual void on_powerdown() {}
 
-  /// The state byte without the PollingComponent bits 6 and 7, so it reads as it did before they existed.
-  uint8_t get_component_state() const {
-    return static_cast<uint8_t>(this->component_state_ & ~(COMPONENT_IS_POLLER | COMPONENT_POLLER_ARMED));
-  }
+  /// The state byte without COMPONENT_POLLER_ARMED, so it reads as it did before that bit existed.
+  uint8_t get_component_state() const { return static_cast<uint8_t>(this->component_state_ & ~COMPONENT_POLLER_ARMED); }
 
   /** Reset this component back to the construction state to allow setup to run again.
    *
@@ -532,7 +528,7 @@ class Component {
   /// Bit 3: STATUS_LED_WARNING
   /// Bit 4: STATUS_LED_ERROR
   /// Bit 5: Has overridden loop() (set at registration time)
-  /// Bit 6: COMPONENT_IS_POLLER (PollingComponent only)
+  /// Bit 6: Unused - reserved for future expansion
   /// Bit 7: COMPONENT_POLLER_ARMED (PollingComponent only)
   uint8_t component_state_{0x00};
   volatile bool pending_enable_loop_{false};  ///< ISR-safe flag for enable_loop_soon_any_context

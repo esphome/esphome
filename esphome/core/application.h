@@ -701,7 +701,6 @@ inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now)
   return now;
 }
 
-// Inlined into Application::run_due_polls_(), its only caller outside tests
 inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(Component *const *first, Component *const *last,
                                                                       uint32_t now) {
   // Nothing armed: the walk runs again in about 24 days and finds the same
@@ -709,9 +708,8 @@ inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(Component 
   const uint32_t tick = now;
   for (; first != last; ++first) {
     Component *component = *first;
-    // One byte test skips plain components and stopped pollers
-    if ((component->component_state_ & (COMPONENT_IS_POLLER | COMPONENT_POLLER_ARMED)) !=
-        (COMPONENT_IS_POLLER | COMPONENT_POLLER_ARMED))
+    // Only arm_poller_() sets the armed bit, so it also skips plain components
+    if ((component->component_state_ & COMPONENT_POLLER_ARMED) == 0)
       continue;
     auto *poller = static_cast<PollingComponent *>(component);
     uint32_t deadline = poller->next_update_;
@@ -739,7 +737,6 @@ inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(Component 
   return now;
 }
 
-// Inline: its only caller is start_poller()
 inline void PollingComponent::arm_poller_(uint32_t deadline) {
   this->next_update_ = deadline;
   this->component_state_ |= COMPONENT_POLLER_ARMED;

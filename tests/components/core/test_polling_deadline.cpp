@@ -234,8 +234,6 @@ TEST(PollingDeadline, WalkReachesPollerBehindAnotherBase) {
 
 TEST(PollingDeadline, ComponentStateHidesPollerBits) {
   TestPoller poller(1000);
-  EXPECT_NE(poller.raw_state() & COMPONENT_IS_POLLER, 0);
-  EXPECT_EQ(PlainComponent().raw_state() & COMPONENT_IS_POLLER, 0);
   poller.arm_at(100);
   EXPECT_NE(poller.raw_state() & COMPONENT_POLLER_ARMED, 0);
   // Still compares equal to the state constants
