@@ -280,9 +280,12 @@ void CANopenComponent::loop() {
 // erase) then ended the next sub-block at once: an early acknowledgement a client may take for the next block's, and a
 // block the server takes twice. So the next pass runs with the sub-block timeout lengthened by the time this pass spent
 // in CO_process(), and takes that time off the timer again afterwards: the rest of the sub-block (a lost last segment)
-// runs on the normal timeout. Every other timer keeps the wall-clock time.
+// runs on the normal timeout. Every other timer keeps the wall-clock time, so a pass of 1 s or more still ends the
+// download on the SDO server's own 1 s timeout (an abort, not corrupted data).
 void CANopenComponent::compensate_sdo_block_timer_(uint32_t pass_start_us) {
   CO_SDOserver_t &srv = this->co_->SDOserver[0];
+  // A zero timer here means CO_process() just reset it: it adds dt on every pass in this state, and segments are only
+  // received on this thread, before CO_process(). A CANopenNode update must keep both true.
   const bool fresh = srv.state == CO_SDO_ST_DOWNLOAD_BLK_SUBBLOCK_REQ && srv.block_timeoutTimer == 0;
   if (this->sdo_block_extension_us_ != 0) {
     srv.block_timeoutTimer -= std::min(srv.block_timeoutTimer, this->sdo_block_extension_us_);
