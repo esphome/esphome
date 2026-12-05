@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <utility>
 
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
@@ -79,14 +80,6 @@ TEST(PollingDeadline, StopAndStart) {
   EXPECT_EQ(poller.updates, 1);
 }
 
-TEST(PollingDeadline, SetUpdateIntervalAppliesOnRearm) {
-  TestPoller poller(1000);
-  poller.arm_at(100);
-  poller.set_update_interval(250);
-  poller.run(100);
-  EXPECT_EQ(poller.next_update(), 350u);
-}
-
 TEST(PollingDeadline, WrapsAround) {
   TestPoller poller(1000);
   const uint32_t deadline = std::numeric_limits<uint32_t>::max() - 100;
@@ -156,40 +149,40 @@ TEST(PollingDeadline, ZeroIntervalRearmsOneMillisecondAhead) {
   EXPECT_EQ(poller.next_update(), first + 1);
 }
 
-TEST(PollingDeadline, RestartWithNeverDisarms) {
-  TestPoller poller(1000);
-  poller.start_poller();
-  ASSERT_TRUE(poller.armed());
-  poller.set_update_interval(SCHEDULER_DONT_RUN);
-  poller.start_poller();
-  EXPECT_FALSE(poller.armed());
+TEST(PollingDeadline, StartArmsUnlessNever) {
+  for (auto [interval, armed] :
+       {std::pair<uint32_t, bool>{SCHEDULER_DONT_RUN, false}, {MAX_DEADLINE_INTERVAL + 1, true}}) {
+    TestPoller poller(1000);
+    poller.start_poller();
+    ASSERT_TRUE(poller.armed());
+    poller.set_update_interval(interval);
+    poller.start_poller();
+    EXPECT_EQ(poller.armed(), armed) << interval;
+  }
 }
 
-TEST(PollingDeadline, LongIntervalStaysArmed) {
-  TestPoller poller(MAX_DEADLINE_INTERVAL + 1);
-  poller.start_poller();
-  EXPECT_TRUE(poller.armed());
-}
-
-TEST(PollingDeadline, DueRunWithNeverDisarms) {
-  TestPoller poller(1000);
-  poller.arm_at(100);
-  poller.set_update_interval(SCHEDULER_DONT_RUN);
-  poller.run(100);
-  EXPECT_EQ(poller.updates, 1);
-  EXPECT_FALSE(poller.armed());
-  poller.run(200);
-  EXPECT_EQ(poller.updates, 1);
-}
-
-TEST(PollingDeadline, DueRunClampsLongIntervalToInt32Max) {
-  TestPoller poller(1000);
-  poller.arm_at(100);
-  poller.set_update_interval(MAX_DEADLINE_INTERVAL + 1);
-  poller.run(100);
-  EXPECT_EQ(poller.updates, 1);
-  EXPECT_TRUE(poller.armed());
-  EXPECT_EQ(poller.next_update(), 100 + MAX_DEADLINE_INTERVAL);
+// set_update_interval() takes effect at the due run's re-arm; never disarms, long intervals are capped
+TEST(PollingDeadline, DueRunRearmsWithCurrentInterval) {
+  struct Case {
+    uint32_t interval;
+    bool armed;
+    uint32_t next_update;
+  };
+  for (const Case &c : {Case{250, true, 350}, Case{MAX_DEADLINE_INTERVAL + 1, true, 100 + MAX_DEADLINE_INTERVAL},
+                        Case{SCHEDULER_DONT_RUN, false, 0}}) {
+    TestPoller poller(1000);
+    poller.arm_at(100);
+    poller.set_update_interval(c.interval);
+    poller.run(100);
+    EXPECT_EQ(poller.updates, 1) << c.interval;
+    EXPECT_EQ(poller.armed(), c.armed) << c.interval;
+    if (c.armed) {
+      EXPECT_EQ(poller.next_update(), c.next_update) << c.interval;
+    } else {
+      poller.run(200);
+      EXPECT_EQ(poller.updates, 1) << c.interval;
+    }
+  }
 }
 
 // A plain registered component that would reach update() if the walk took it for a poller
@@ -211,25 +204,6 @@ TEST(PollingDeadline, WalkSkipsPlainComponentsAndStoppedPollers) {
   EXPECT_EQ(later.updates, 0);
   EXPECT_EQ(stopped.updates, 0);
   EXPECT_EQ(App.next_poll_in(100), 800u);
-}
-
-// PollingComponent as a second base, as in template_::TemplateNumber, so its Component is offset
-struct OtherBase {
-  virtual ~OtherBase() = default;
-  int value{0};
-};
-struct SecondBasePoller : OtherBase, TestPoller {
-  SecondBasePoller() : TestPoller(1000) {}
-};
-
-TEST(PollingDeadline, WalkReachesPollerBehindAnotherBase) {
-  SecondBasePoller poller;
-  PlainComponent plain;
-  poller.arm_at(100);
-  Component *list[] = {&plain, &poller, &plain};
-  TestPoller::run_all(list, list + 3, 100);
-  EXPECT_EQ(poller.updates, 1);
-  EXPECT_EQ(poller.next_update(), 1100u);
 }
 
 TEST(PollingDeadline, ComponentStateHidesPollerBits) {

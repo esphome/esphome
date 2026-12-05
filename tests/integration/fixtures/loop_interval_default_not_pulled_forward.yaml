@@ -5,7 +5,9 @@ esphome:
     then:
       # A fast scheduler interval (well under loop_interval_/2 = 8ms); a due item is what
       # matters. interval: polls from the loop deadline instead, so it is set here.
-      - lambda: App.scheduler.set_interval(&id(loop_at_start), 5, []() {});
+      - lambda: |-
+          static int key;
+          App.scheduler.set_interval(&key, 5, []() {});
       # Leave loop_interval_ at its default (16 ms → ~62 Hz). Do NOT call
       # set_loop_interval here. The fast scheduler interval above used to
       # pull the component phase forward to ~128 Hz via the old
