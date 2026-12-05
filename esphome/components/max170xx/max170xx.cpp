@@ -42,8 +42,13 @@ template<Model MODEL> bool MAX170xxComponent<MODEL>::configure_() {
   this->configured_ = true;
   // Waking from sleep raises a false low-battery alert; a real one at an ordinary boot is left alone
   if (was_asleep)
-    this->set_timeout(WAKE_ALERT_CLEAR_TIMEOUT_ID, WAKE_ALERT_CLEAR_DELAY_MS, [this]() { this->clear_wake_alert_(); });
+    this->set_timeout(WAKE_TIMEOUT_ID, WAKE_DELAY_MS, [this]() { this->after_wake_(); });
   return true;
+}
+
+template<Model MODEL> void MAX170xxComponent<MODEL>::after_wake_() {
+  this->clear_wake_alert_();
+  this->quick_start_if_wrong_();
 }
 
 template<Model MODEL> void MAX170xxComponent<MODEL>::clear_wake_alert_() {
@@ -59,6 +64,25 @@ template<Model MODEL> void MAX170xxComponent<MODEL>::clear_wake_alert_() {
   }
 }
 
+template<Model MODEL> void MAX170xxComponent<MODEL>::quick_start_if_wrong_() {
+  uint16_t vcell;
+  uint16_t soc;
+  if (!this->read_byte_16(REG_VCELL, &vcell) || !this->read_byte_16(REG_SOC, &soc)) {
+    this->status_set_warning(LOG_STR("Register read failed"));
+    return;
+  }
+  const uint8_t percent = soc >> 8;
+  const bool too_low = vcell >= QUICK_START_VCELL_HIGH && percent < QUICK_START_SOC_BELOW;
+  const bool too_high = vcell <= QUICK_START_VCELL_LOW && percent >= QUICK_START_SOC_FROM;
+  if (!too_low && !too_high)
+    return;
+
+  ESP_LOGI(TAG, "Level %u%% does not match %.3f V; restarting the estimate from the voltage", percent,
+           vcell * VCELL_VOLTS_PER_LSB);
+  if (!this->write_byte_16(REG_MODE, MODE_QUICK_START))
+    this->status_set_warning(LOG_STR("Quick-start write failed"));
+}
+
 template<Model MODEL> void MAX170xxComponent<MODEL>::sleep_mode() {
   if (this->is_failed())
     return;
@@ -66,8 +90,9 @@ template<Model MODEL> void MAX170xxComponent<MODEL>::sleep_mode() {
   if (!this->ready_for_update_())
     return;
 
-  // A clear still pending would otherwise run against a sleeping gauge
-  if (this->cancel_timeout(WAKE_ALERT_CLEAR_TIMEOUT_ID))
+  // A clear still pending would otherwise run against a sleeping gauge. The quick-start check waits for a longer
+  // wake: VCELL may not have updated yet, and a quick-start needs up to 250 ms awake to finish.
+  if (this->cancel_timeout(WAKE_TIMEOUT_ID))
     this->clear_wake_alert_();
 
   if constexpr (MODEL == Model::MODEL_MAX17048) {

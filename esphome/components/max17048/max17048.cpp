@@ -10,7 +10,6 @@ ESPHOME_LOG_TAG(TAG, "max17048");
 
 static constexpr uint8_t REG_CRATE = 0x16;  // charge rate, signed
 
-static constexpr float VCELL_VOLTS_PER_LSB = 78.125e-6f;
 static constexpr float SOC_PERCENT_PER_LSB = 1.0f / 256.0f;
 static constexpr float CRATE_PERCENT_PER_HOUR_PER_LSB = 0.208f;
 
@@ -22,7 +21,7 @@ void MAX17048Component::update() {
   uint16_t raw;
   if (this->battery_voltage_sensor_ != nullptr) {
     if (this->read_byte_16(max170xx::REG_VCELL, &raw)) {
-      this->battery_voltage_sensor_->publish_state(raw * VCELL_VOLTS_PER_LSB);
+      this->battery_voltage_sensor_->publish_state(raw * max170xx::VCELL_VOLTS_PER_LSB);
     } else {
       ok = false;
     }
