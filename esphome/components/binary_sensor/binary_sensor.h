@@ -80,6 +80,8 @@ class BinarySensor : public StatefulEntityBase<bool> {
   bool state{};
 
  protected:
+  ESPHOME_FRIEND_GENERATED_SETUP;
+
   bool get_trigger_on_initial_state() const override { return this->trigger_on_initial_state_; }
   void set_state_value(const bool &value) override { this->state = value; }
 

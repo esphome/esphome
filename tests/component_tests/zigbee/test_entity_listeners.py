@@ -32,13 +32,19 @@ NEW_ATTRIBUTE = re.compile(
             "set_binary_state<bool>), bool>",
         ),
         (
+            "esp32_binary_sensors.yaml",
+            ("door", "window"),
+            "state_callbacks_",
+            "set_binary_state<bool>), bool>",
+        ),
+        (
             "esp32_sensors.yaml",
             ("temp",),
             "callback_",
             "set_sensor_state<int16_t>), float>",
         ),
     ],
-    ids=["switch", "sensor"],
+    ids=["switch", "binary_sensor", "sensor"],
 )
 def test_esp32_listener_sets_its_own_attribute(
     generate_main: Callable[[str | Path], str],
@@ -58,6 +64,14 @@ def test_esp32_listener_sets_its_own_attribute(
         # Switches connect their attribute; sensors are matched by cluster below
         if member == "state_callback_":
             assert ATTRIBUTE.findall(record) == [f"zigbee__{connected[entity]}"]
+    # Binary sensors have one attribute each, never another's
+    if member == "state_callbacks_":
+        attributes = [
+            ATTRIBUTE.findall(listener_record(blocks, entity, member))
+            for entity in entities
+        ]
+        assert all(len(found) == 1 for found in attributes)
+        assert len({found[0] for found in attributes}) == len(entities)
 
 
 def test_esp32_sensor_attributes_by_cluster(

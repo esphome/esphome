@@ -115,6 +115,31 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+# (key, setter, listener method) of each direction's binary sensors
+_OPEN_SENSORS = (
+    (CONF_OPEN_ENDSTOP, "set_open_endstop", "on_open_endstop"),
+    (CONF_OPEN_SENSOR, "set_open_sensor", "on_open_feedback"),
+    (CONF_OPEN_OBSTACLE_SENSOR, "set_open_obstacle_sensor", "on_open_obstacle"),
+)
+_CLOSE_SENSORS = (
+    (CONF_CLOSE_ENDSTOP, "set_close_endstop", "on_close_endstop"),
+    (CONF_CLOSE_SENSOR, "set_close_sensor", "on_close_feedback"),
+    (CONF_CLOSE_OBSTACLE_SENSOR, "set_close_obstacle_sensor", "on_close_obstacle"),
+)
+
+
+async def _add_sensors(
+    var: cg.MockObj, config: ConfigType, sensors: tuple[tuple[str, str, str], ...]
+) -> None:
+    for key, setter, method in sensors:
+        if (
+            sensor := await cg.add_variable(getattr(var, setter), config.get(key))
+        ) is not None:
+            binary_sensor.register_state_listener(
+                sensor, method=(var, FeedbackCover, method)
+            )
+
+
 async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
@@ -129,22 +154,14 @@ async def to_code(config: ConfigType) -> None:
         var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
     )
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
-    await cg.add_variable(var.set_open_endstop, config.get(CONF_OPEN_ENDSTOP))
-    await cg.add_variable(var.set_open_sensor, config.get(CONF_OPEN_SENSOR))
-    await cg.add_variable(
-        var.set_open_obstacle_sensor, config.get(CONF_OPEN_OBSTACLE_SENSOR)
-    )
+    await _add_sensors(var, config, _OPEN_SENSORS)
 
     # CLOSE
     await automation.build_automation(
         var.get_close_trigger(), [], config[CONF_CLOSE_ACTION]
     )
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
-    await cg.add_variable(var.set_close_endstop, config.get(CONF_CLOSE_ENDSTOP))
-    await cg.add_variable(var.set_close_sensor, config.get(CONF_CLOSE_SENSOR))
-    await cg.add_variable(
-        var.set_close_obstacle_sensor, config.get(CONF_CLOSE_OBSTACLE_SENSOR)
-    )
+    await _add_sensors(var, config, _CLOSE_SENSORS)
 
     # OTHER
     cg.add_optional(var.set_max_duration, config.get(CONF_MAX_DURATION))

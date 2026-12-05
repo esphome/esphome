@@ -60,7 +60,11 @@ async def to_code(config):
             await cg.get_variable(source_id),
             method=(var, CounterSensor, "on_source_update"),
         )
-    await cg.add_variable(var.count_true_from, config.get(CONF_BINARY_SENSOR))
+    if (source_id := config.get(CONF_BINARY_SENSOR)) is not None:
+        binary_sensor.register_state_listener(
+            await cg.get_variable(source_id),
+            method=(var, CounterSensor, "on_source_state"),
+        )
 
 
 automation.register_apply_action(

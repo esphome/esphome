@@ -360,6 +360,7 @@ template<typename T> class StatefulEntityBase : public EntityBase {
   template<typename F> void add_full_state_callback(F &&callback) {
     this->full_state_callbacks_.add(std::forward<F>(callback));
   }
+  /// Add a callback for state changes; a listener registered from to_code (cg.EntityListeners) needs no RAM.
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callbacks_.add(std::forward<F>(callback));
   }
@@ -408,6 +409,7 @@ template<typename T> class StatefulEntityBase : public EntityBase {
   /// Subclasses implement this to store the actual value into their own storage.
   virtual void set_state_value(const T &value) = 0;
   LazyCallbackManager<void(optional<T> previous, optional<T> current)> full_state_callbacks_;
-  EntityCallbackManager<void(T)> state_callbacks_;
+  // A null pointer until listeners are installed or added
+  LazyCallbackManager<void(T)> state_callbacks_;
 };
 }  // namespace esphome
