@@ -510,6 +510,11 @@ audio::AudioStreamInfo I2SAudioSpeaker::full_duplex_stream_info_() const {
 
 void I2SAudioSpeaker::build_full_duplex_config(i2s_chan_config_t &chan_cfg, i2s_std_config_t &std_cfg) {
   this->build_i2s_config_(this->full_duplex_stream_info_(), chan_cfg, std_cfg);
+#ifdef USE_ESP32_VARIANT_ESP32
+  // The microphone shares this frame count. Its 16-bit mono buffers must be whole 32-bit words, so that each one holds
+  // whole pairs for the sample swap.
+  chan_cfg.dma_frame_num &= ~1U;
+#endif
 }
 #endif  // USE_I2S_AUDIO_FULL_DUPLEX
 
