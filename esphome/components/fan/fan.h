@@ -165,8 +165,11 @@ class Fan : public EntityBase {
 
   virtual void control(const FanCall &call) = 0;
 
+  /// Returns {} without loading anything when no fan in the build stores its state.
   optional<FanRestoreState> restore_state_();
+#ifdef USE_FAN_PREFERENCES
   void save_state_();
+#endif
 
   void dump_traits_(const char *tag, const char *prefix);
 
@@ -188,7 +191,9 @@ class Fan : public EntityBase {
   void wire_preset_modes_(FanTraits &traits) { traits.set_supported_preset_modes_(&this->supported_preset_modes_); }
 
   EntityCallbackManager<void()> state_callback_{};
+#ifdef USE_FAN_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
   FanRestoreMode restore_mode_{FanRestoreMode::NO_RESTORE};
 
  private:

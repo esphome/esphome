@@ -580,7 +580,7 @@ async def to_code(config: ConfigType) -> None:
         await cg.register_component(var, conf)
 
     for conf in config[CONF_FANS]:
-        var = await fan.new_fan(conf)
+        var = await fan.new_fan(conf, preferences=False)
         await cg.register_component(var, conf)
         cg.add(var.set_type(conf[CONF_TYPE]))
 

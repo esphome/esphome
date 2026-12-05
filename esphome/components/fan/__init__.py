@@ -47,7 +47,7 @@ from esphome.cpp_generator import (
     UnaryOpExpression,
     VariableDeclarationExpression,
 )
-from esphome.types import ConfigType
+from esphome.types import ConfigType, SafeExpType
 
 DOMAIN = "fan"
 IS_PLATFORM_COMPONENT = True
@@ -328,7 +328,12 @@ async def setup_fan_core_(var, config):
     await _build_change_triggers(var, config)
 
 
-async def register_fan(var, config):
+async def register_fan(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a fan; pass preferences=False when it never calls restore_state_()."""
+    if preferences and config[CONF_RESTORE_MODE] != "NO_RESTORE":
+        cg.add_define("USE_FAN_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("fan", config)
@@ -336,9 +341,11 @@ async def register_fan(var, config):
     await setup_fan_core_(var, config)
 
 
-async def new_fan(config, *args):
+async def new_fan(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_fan(var, config)
+    await register_fan(var, config, preferences=preferences)
     return var
 
 
