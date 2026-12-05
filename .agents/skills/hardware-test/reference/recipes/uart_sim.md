@@ -151,6 +151,46 @@ records API states and logs. No wiring; `vu-esp8266.yaml`, `vu-c3.yaml` and `vu-
 - A RP2040 build with only virtual buses still links arduino-pico `SerialUART` (about 2 KB flash, 400 B RAM),
   because `uart_component_rp2.cpp` is compiled.
 
+## DSMR / P1 meter fed from the host (#23459)
+
+`scripts/uart_sim/dsmr/` (see its README): the host plays the smart meter on the board's USB serial bridge, which
+drives UART0 RX, and reads the P1 out copy back on UART0 TX, so no wire is needed. `gen.py` writes DSMR 5 (CRC on),
+DSMR 2.2 style (CRC off, 7E1, request pin) and Luxembourg encrypted configs for ESP32 and ESP8266; `drive.py` runs
+the telegram cases (good, bad CRC, exact maximum length, LF only line ends, wrong key, back to back telegrams) over
+the API and writes JSON for a PR and dev comparison.
+
+## LD2451 radar simulated on virtual_uart (#23330)
+
+`scripts/ld2451_sim/`: `ld2451sim.hpp` builds LD2451 data frames (direction byte 0x01 means approaching, as the PR's
+captures show), idle frames (empty payload), ACK frames and the PR's two captured frames, and runs 20 cases on the
+hub's `virtual_uart` from a 20 ms interval. For each case it compares every target slot's state with the expected
+decode, counts `ld2451` warnings and `Frame:` VERBOSE lines (`logger: initial_level: DEBUG`, `logs: ld2451:
+VERBOSE`, an `on_message` hook at VERBOSE) and the target 1 distance publishes. A 300 s soak follows (an idle frame
+every 1.4 s, a one-target frame every fifth time) with `SOAK` lines: sent, frames, warnings, publishes and the heap
+range. `gen.py NAME esp8266|esp32s3 > NAME.yaml` writes the config (it needs a `secrets.yaml`); `frames.py` prints
+and decodes the same frames on the host.
+
+- The sensors drop repeated values, so repeated idle frames publish nothing: count `Frame:` lines, not states.
+- A cut frame followed at once by more frames fails its footer (one warning) and the frames inside it are recovered;
+  a cut frame followed by a 400 ms gap is kept through the gap (the idle flush finds no frame in it and puts it back),
+  and the idle flush after the next good frame finds that frame inside and drops the cut bytes, without a warning.
+- Expected result: 20 of 20 cases, soak frames equal to frames sent, no warnings, on ESP8266 and ESP32-S3.
+
+## SMT100 soil sensor simulated on virtual_uart (#23336)
+
+`scripts/smt100_sim/`: `smt100sim.hpp` and `smt-common.yaml` put `smt100` on a `virtual_uart`. `on_tx` collects
+`GetAllMeasurements!\r` and answers request n from a case list (good after 400 ms, no answer, late by 1.2 s, a text
+field, 4 or 6 fields, a cut line, only the tail, idle noise, late into the next request), then good from then on.
+Answer n carries 10000 + n as its counts value, so each publish names the answer it came from. The 5 ms poll injects
+the bytes that are due and samples `is_in_loop_state()` and `status_has_warning()` (share of samples with the loop
+on, off to on switches, warning on and off). An `on_boot` priority 800 `update()` checks a request made before
+setup. `analyze.py CAP` prints one line per case and a soak summary, and exits 1 when a soak request misses its
+own answer, the capture ends before the soak or the device rebooted. A board file only needs `substitutions: name:`
+and the platform block (on an ESP32-C3 also `logger: hardware_uart: UART0`).
+
+- Compare the case lines of a PR build and a dev build: they should differ only where the PR changes the parser,
+  and every soak request should publish exactly its own answer.
+
 ## LengthFrameReader FrameFormat options A/B (#23337)
 
 `scripts/uart_sim/frame_format/`: `gen.py NAME esp8266|esp32s3 > NAME.yaml` writes `frcases.h` (byte steps in flash,
