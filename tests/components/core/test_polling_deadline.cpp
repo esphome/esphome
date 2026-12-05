@@ -35,6 +35,8 @@ class TestPoller : public PollingComponent {
   uint32_t next_update() const { return this->next_update_; }
   bool armed() const { return this->is_poller_armed_(); }
   uint8_t raw_state() const { return this->component_state_; }
+  // Whether the scheduler held a POLLING_UPDATE interval for this poller; removes it
+  bool take_scheduler_interval() { return this->cancel_interval(InternalSchedulerID::POLLING_UPDATE); }
 
   int updates{0};
   std::function<void()> on_update;
@@ -157,28 +159,62 @@ TEST(PollingDeadline, ZeroIntervalRearmsOneMillisecondAhead) {
   EXPECT_EQ(poller.next_update(), first + 1);
 }
 
-static constexpr uint32_t OUT_OF_RANGE_INTERVALS[] = {SCHEDULER_DONT_RUN,
-                                                      static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) + 1};
+static constexpr uint32_t MAX_DEADLINE_INTERVAL = std::numeric_limits<int32_t>::max();
 
-TEST(PollingDeadline, OutOfRangeIntervalsStayOnScheduler) {
-  for (uint32_t interval : OUT_OF_RANGE_INTERVALS) {
-    TestPoller poller(interval);
-    poller.start();
-    EXPECT_FALSE(poller.armed());
-  }
+TEST(PollingDeadline, ListedNeverStaysDisarmedOffScheduler) {
+  TestPoller poller(SCHEDULER_DONT_RUN);
+  poller.start();
+  EXPECT_FALSE(poller.armed());
+  EXPECT_FALSE(poller.take_scheduler_interval());
 }
 
-TEST(PollingDeadline, DueRunHandsOutOfRangeIntervalToScheduler) {
-  for (uint32_t interval : OUT_OF_RANGE_INTERVALS) {
-    TestPoller poller(1000);
-    poller.arm_at(100);
-    poller.set_update_interval(interval);
-    poller.run(100);
-    EXPECT_EQ(poller.updates, 1);
-    EXPECT_FALSE(poller.armed());
-    poller.run(200);
-    EXPECT_EQ(poller.updates, 1);
-  }
+TEST(PollingDeadline, RestartWithNeverDisarms) {
+  TestPoller poller(1000);
+  poller.start();
+  ASSERT_TRUE(poller.armed());
+  poller.set_update_interval(SCHEDULER_DONT_RUN);
+  poller.start();
+  EXPECT_FALSE(poller.armed());
+  EXPECT_FALSE(poller.take_scheduler_interval());
+  // Resumed after a suspend, too
+  poller.set_update_interval(1000);
+  poller.start();
+  ASSERT_TRUE(poller.armed());
+  poller.stop_poller();
+  poller.set_update_interval(SCHEDULER_DONT_RUN);
+  poller.start();
+  EXPECT_FALSE(poller.armed());
+  EXPECT_FALSE(poller.take_scheduler_interval());
+}
+
+TEST(PollingDeadline, ListedLongIntervalIsClampedOffScheduler) {
+  TestPoller poller(MAX_DEADLINE_INTERVAL + 1);
+  poller.start();
+  EXPECT_TRUE(poller.armed());
+  EXPECT_FALSE(poller.take_scheduler_interval());
+}
+
+TEST(PollingDeadline, DueRunWithNeverDisarms) {
+  TestPoller poller(1000);
+  poller.arm_at(100);
+  poller.set_update_interval(SCHEDULER_DONT_RUN);
+  poller.run(100);
+  EXPECT_EQ(poller.updates, 1);
+  EXPECT_FALSE(poller.armed());
+  EXPECT_FALSE(poller.take_scheduler_interval());
+  poller.run(200);
+  EXPECT_EQ(poller.updates, 1);
+}
+
+TEST(PollingDeadline, DueRunClampsLongIntervalToAbout25Days) {
+  TestPoller poller(1000);
+  poller.arm_at(100);
+  poller.set_update_interval(MAX_DEADLINE_INTERVAL + 1);
+  poller.run(100);
+  EXPECT_EQ(poller.updates, 1);
+  EXPECT_TRUE(poller.armed());
+  EXPECT_EQ(poller.next_update(), 100 + MAX_DEADLINE_INTERVAL);
+  EXPECT_FALSE(poller.take_scheduler_interval());
 }
 
 TEST(PollingDeadline, PollerOutsideTheTableStaysOnScheduler) {
@@ -186,6 +222,14 @@ TEST(PollingDeadline, PollerOutsideTheTableStaysOnScheduler) {
   TestPoller poller(1000);
   poller.start_poller();
   EXPECT_FALSE(poller.armed());
+  EXPECT_TRUE(poller.take_scheduler_interval());
+}
+
+TEST(PollingDeadline, UnlistedLongIntervalStaysOnScheduler) {
+  TestPoller poller(MAX_DEADLINE_INTERVAL + 1);
+  poller.start_poller();
+  EXPECT_FALSE(poller.armed());
+  EXPECT_TRUE(poller.take_scheduler_interval());
 }
 
 TEST(PollingDeadline, WalkSkipsUnarmedAndNull) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -539,9 +540,9 @@ class Component {
 #endif
 };
 
-// "never" and intervals too long for a 32-bit deadline stay on the scheduler
-inline bool use_poll_deadline(uint32_t interval) {
-  return interval <= static_cast<uint32_t>(std::numeric_limits<int32_t>::max());
+/// The delay to the next deadline: 0 waits 1 ms so the loop still sleeps, as the scheduler's 0 -> 1 ms did
+inline uint32_t poll_deadline_interval(uint32_t interval) {
+  return std::clamp<uint32_t>(interval, 1, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
 }
 
 /** This class simplifies creating components that periodically check a state.
@@ -561,6 +562,8 @@ class PollingComponent : public Component {
   explicit PollingComponent(uint32_t update_interval);
 
   /** Manually set the update interval in ms for this polling object.
+   *
+   * update_interval is capped at about 24.8 days (INT32_MAX ms); longer intervals run every 24.8 days.
    *
    * @param update_interval The update interval in ms.
    */

@@ -735,14 +735,13 @@ inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(PollingCom
       continue;
     uint32_t deadline = poller->next_update_;
     if (static_cast<int32_t>(tick - deadline) >= 0) {
-      // Re-arm before update() so a stop_poller() or start_poller() inside it wins.
-      // 0 re-arms 1 ms ahead so the loop still sleeps, as the scheduler's 0 -> 1 ms did.
+      // Re-arm before update() so a stop_poller() or start_poller() inside it wins
       const uint32_t interval = poller->get_update_interval();
-      if (use_poll_deadline(interval)) {
-        poller->next_update_ = tick + (interval != 0 ? interval : 1);
+      if (interval == SCHEDULER_DONT_RUN) {
+        poller->component_state_ &= ~COMPONENT_POLLER_ARMED;
       } else {
-        // Listed: the walk is iterating the table, so skip start_poller()'s scan of it
-        poller->start_poller_(true);
+        // update_interval is capped at about 24.8 days (INT32_MAX ms); longer intervals run every 24.8 days
+        poller->next_update_ = tick + poll_deadline_interval(interval);
       }
       // Skipped while failed but kept armed: a component that recovers polls again
       if (!poller->is_failed()) {
