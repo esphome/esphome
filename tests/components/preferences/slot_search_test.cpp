@@ -70,14 +70,14 @@ class Storage {
   }
 
   template<typename T> void save(const Slot &slot, const T &value) {
-    rtc_pref_encode_record(this->live_bytes_() + slot.offset, slot.type, slot.size,
+    rtc_pref_encode_record(this->live_bytes_() + slot.offset, this->seed_(slot), slot.size,
                            reinterpret_cast<const uint8_t *>(&value), sizeof(T));
   }
 
   template<typename T> bool load(const Slot &slot, T *value) {
     auto *data = reinterpret_cast<uint8_t *>(value);
     uint8_t *live = this->live_bytes_();
-    if (rtc_pref_decode_record(live + slot.offset, slot.type, slot.size, data, sizeof(T)))
+    if (rtc_pref_decode_record(live + slot.offset, this->seed_(slot), slot.size, data, sizeof(T)))
       return true;
     // A copy of RTC memory or the flash sector, taken at the first miss of the boot
     const uint32_t *old;
@@ -101,7 +101,7 @@ class Storage {
       memcpy(live + at, src, n);
       return true;
     };
-    if (rtc_pref_find_and_move(reinterpret_cast<const uint8_t *>(old), words * 4, step, slot.offset, slot.type,
+    if (rtc_pref_find_and_move(reinterpret_cast<const uint8_t *>(old), words * 4, step, slot.offset, this->seed_(slot),
                                slot.size, data, sizeof(T), read, write))
       return true;
     return this->kind_ == Kind::RP2 && this->load_byte_record_(slot, value);
@@ -152,6 +152,11 @@ class Storage {
   std::array<uint32_t, EBOOT_WORDS + NORMAL_WORDS> live_{};
 
  protected:
+  // RP2 seeds the check with the length too
+  uint32_t seed_(const Slot &slot) const {
+    return this->kind_ == Kind::RP2 ? slot.type ^ static_cast<uint32_t>(slot.size) : slot.type;
+  }
+
   uint8_t *live_bytes_() {
     const bool in_flash = this->kind_ == Kind::FLASH || this->kind_ == Kind::RP2;
     return reinterpret_cast<uint8_t *>(in_flash ? this->mirror_.data() : this->live_.data());
@@ -278,6 +283,28 @@ TEST_P(PreferenceSlotSearch, ValueWithAnotherLengthStartsFromDefault) {
   Slot slot = storage.make(sizeof(uint64_t), RELAY);
   uint64_t wide = 0;
   EXPECT_FALSE(storage.load(slot, &wide));
+}
+
+TEST_P(PreferenceSlotSearch, LengthChangeWithALeadingZeroWord) {
+  // A two-word record [0, 42, check] also checks out as the one-word record [42, check], because a zero word does
+  // not change the word backends' check. Their format is fixed, so a value of the same key that shrank loads 42;
+  // RP2 seeds its check with the length and starts from the default.
+  Storage storage(GetParam());
+  storage.reboot();
+  storage.save(storage.make(sizeof(uint32_t), LAMP), uint32_t{1});
+  storage.save(storage.make(sizeof(uint64_t), LEVEL), uint64_t{42} << 32);
+  storage.finish_setup();
+
+  storage.reboot();
+  Slot level = storage.make(sizeof(uint32_t), LEVEL);
+  uint32_t state = 0;
+  const bool loaded = storage.load(level, &state);
+  if (GetParam() == Kind::RP2) {
+    EXPECT_FALSE(loaded);
+  } else {
+    EXPECT_TRUE(loaded);
+    EXPECT_EQ(state, 42u);
+  }
 }
 
 TEST_P(PreferenceSlotSearch, SafeModeLoadsMovedRecordsWithoutMovingThem) {
