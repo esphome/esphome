@@ -762,9 +762,9 @@ class EsphomeCore:
         if self.config is None:
             raise ValueError("Config has not been loaded yet")
 
-        # Matches network::get_use_address_to(), with modem and ethernet never both present
-        # (CONFLICTS_WITH); a wifi-first priority list lifts wifi, the rule that emits
-        # USE_NETWORK_PRIMARY_INTERFACE_WIFI in network/__init__.py
+        # Agrees with network::get_use_address_to() for a single interface and for a
+        # network: priority: list that starts with wifi or modem (it takes the first listed
+        # interface); modem and ethernet are never both present (CONFLICTS_WITH)
         priority = self.config.get("network", {}).get(CONF_PRIORITY, [])
         wifi_first = bool(priority) and priority[0]["interface"] == CONF_WIFI
         first = (CONF_WIFI, "modem") if wifi_first else ("modem", CONF_WIFI)

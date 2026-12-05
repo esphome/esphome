@@ -72,23 +72,24 @@ class NetworkData:
 KEY_NETWORK_PRIORITY = "network_priority"
 
 # Only interfaces whose component already calls get_network_priority() are
-# accepted in the priority list. openthread and modem will be added here when
-# they wire up their setup-priority consumer in their own to_code — see
-# NETWORK_PLAN.md for the full multi-interface roadmap.
-VALID_NETWORK_TYPES = ["ethernet", "wifi"]
+# accepted in the priority list. openthread will be added here when it wires up
+# its setup-priority consumer in its own to_code.
+VALID_NETWORK_TYPES = ["ethernet", "modem", "wifi"]
 
 # Interfaces NetworkComponent::loop() knows how to arbitrate the default route
 # for. Deliberately NOT derived from VALID_NETWORK_TYPES: extending that list
 # without extending the C++ arbitration (and then this set) is caught in
 # _final_validate() as a config error instead of a silently mis-routed interface.
-ARBITRATED_NETWORK_TYPES = frozenset({"ethernet", "wifi"})
+ARBITRATED_NETWORK_TYPES = frozenset({"ethernet", "modem", "wifi"})
 
 # Setup priority base values — first in list gets the highest priority.
 #
 # The base equals the historical setup_priority::WIFI / ::ETHERNET default
-# (250.0), so a single-entry priority list yields exactly the same setup order
-# as a config with no priority block. Subsequent entries step down by a small
-# amount to break ties without crossing other priority bands.
+# (250.0), so a single-entry wifi or ethernet list yields exactly the same setup
+# order as a config with no priority block. The modem's own default is one above
+# (just before Wi-Fi), so a listed modem sets up at the list's value instead.
+# Subsequent entries step down by a small amount to break ties without crossing
+# other priority bands.
 #
 # Important: must stay strictly less than setup_priority::AFTER_BLUETOOTH
 # (300.0), which NetworkComponent itself uses — otherwise the highest-priority
@@ -101,7 +102,7 @@ NETWORK_PRIORITY_STEP = 5.0
 # strictly above setup_priority::AFTER_WIFI (200.0, see esphome/core/component.h)
 # so a long priority list never drops an interface into the band used by
 # components that expect to run after the network is up. There is ample headroom
-# for the two types today; this check raises if a future expansion of
+# for the three types today; this check raises if a future expansion of
 # VALID_NETWORK_TYPES would silently cross that band. Uses an explicit raise
 # rather than a bare assert so the guard isn't stripped under python -O/-OO.
 _SETUP_PRIORITY_AFTER_WIFI = 200.0
@@ -317,9 +318,9 @@ def get_network_priority(iface: str) -> float | None:
     the calling component should fall back to its own default setup priority.
 
     Args:
-        iface: Interface type string (case-insensitive). Currently ``"ethernet"``
-               or ``"wifi"`` — the only types the priority-list validator
-               accepts; ``"openthread"`` / ``"modem"`` are planned but not yet
+        iface: Interface type string (case-insensitive). Currently ``"ethernet"``,
+               ``"modem"`` or ``"wifi"`` — the only types the priority-list
+               validator accepts; ``"openthread"`` is planned but not yet
                supported. An interface not present in the configured list
                returns ``None``.
 
@@ -385,6 +386,25 @@ def get_priority_interfaces_from_full_config(full_config: ConfigType) -> set[str
         entry["interface"]
         for entry in full_config.get(DOMAIN, {}).get(CONF_PRIORITY, [])
     }
+
+
+def _configured_interfaces(full_config: ConfigType) -> list[str]:
+    """Return the configured interfaces that can carry the device's traffic.
+
+    A Wi-Fi that stays an access point does not count: it never holds the
+    default route, so it has no place in the priority order.
+    """
+    interfaces = [
+        iface
+        for iface in VALID_NETWORK_TYPES
+        if iface != CONF_WIFI and iface in full_config
+    ]
+    if (wifi_config := full_config.get(CONF_WIFI)) is not None:
+        from esphome.components.wifi import wifi_stays_ap_only
+
+        if not wifi_stays_ap_only(wifi_config, full_config):
+            interfaces.append(CONF_WIFI)
+    return interfaces
 
 
 def _validate_priority_list(value: Any) -> list[dict[str, str]]:
@@ -498,10 +518,29 @@ def _final_validate(config: ConfigType) -> None:
                 [CONF_PRIORITY],
             )
 
-    # Tripwire for future interface types (openthread, modem): the C++ default-route
-    # arbitration pivots on USE_NETWORK_PRIMARY_INTERFACE_WIFI and only knows
-    # ethernet and wifi. Extend NetworkComponent::loop() before allowing another
-    # type here. Unreachable until VALID_NETWORK_TYPES grows.
+    # The arbitration, the DNS switch and the reported addresses only know the listed
+    # interfaces. An unlisted one would still be up, and ESP-IDF's own route
+    # priorities could keep the traffic on it while ESPHome reports another one.
+    if priority_list:
+        listed = {entry["interface"] for entry in priority_list}
+        configured = _configured_interfaces(full_config)
+        missing = [iface for iface in configured if iface not in listed]
+        if CONF_ETHERNET in configured and CONF_WIFI in configured:
+            # The ethernet component reports a list that misses either of these two
+            missing = [
+                iface for iface in missing if iface not in (CONF_ETHERNET, CONF_WIFI)
+            ]
+        if missing:
+            raise cv.Invalid(
+                "'network: priority:' must list every configured network "
+                f"interface; missing: {', '.join(missing)}",
+                [CONF_PRIORITY],
+            )
+
+    # Tripwire for future interface types (openthread): the C++ default-route
+    # arbitration only knows the netifs of ARBITRATED_NETWORK_TYPES. Extend
+    # connected_netif() in network_component.cpp before allowing another type here.
+    # Unreachable until VALID_NETWORK_TYPES grows.
     if (
         len(priority_list) > 1
         and (
@@ -532,10 +571,19 @@ async def to_code(config: ConfigType) -> None:
     if CONF_PRIORITY in config:
         priority_list = config[CONF_PRIORITY]
         CORE.data[KEY_NETWORK_PRIORITY] = priority_list
-        # network/util.cpp resolves the reported address (get_use_address_to,
-        # get_ip_addresses) in a fixed ethernet-first order; a wifi-first priority
-        # list is the only case that deviates from it, so it is the only case that
-        # needs a define.
+        # The default route and the reported address (network/util.cpp) follow this
+        # order; _final_validate() makes sure it names every configured interface.
+        cg.add_define(
+            "NETWORK_PRIORITY_ORDER",
+            cg.RawExpression(
+                ", ".join(
+                    "esphome::network::NetworkInterface::NETWORK_INTERFACE_"
+                    + entry["interface"].upper()
+                    for entry in priority_list
+                )
+            ),
+        )
+        # mdns and improv_serial order their wifi/ethernet output by this.
         if priority_list[0]["interface"] == "wifi":
             cg.add_define("USE_NETWORK_PRIMARY_INTERFACE_WIFI")
 
@@ -543,7 +591,7 @@ async def to_code(config: ConfigType) -> None:
         # default route (ESP-IDF's fixed route_prio values would always favor
         # WiFi). ESP32 only: the arbitration needs esp_netif, which both
         # frameworks build from source.
-        # The ethernet/wifi-only assumption behind the arbitration is enforced in
+        # The interface types the arbitration knows are enforced in
         # _final_validate() so a future unsupported type fails as a config error.
         if has_active_interface():
             cg.add_define("USE_NETWORK_DEFAULT_ROUTE")

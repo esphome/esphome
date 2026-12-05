@@ -1,0 +1,16 @@
+# Compiled wifi + cellular modem test: the modem takes part in the default-route
+# arbitration as the fallback behind Wi-Fi.
+wifi:
+  ssid: MySSID
+  password: password1
+
+modem:
+  rx_pin: GPIO26
+  tx_pin: GPIO27
+  model: SIM7670
+  apn: internet
+
+network:
+  priority:
+    - wifi
+    - modem
