@@ -309,10 +309,8 @@ void SEN5XComponent::update() {
     PUBLISH_STATE(this->nox_sensor_, nox);
 
 #ifdef USE_SEN5X_PREFERENCES
-    if (!this->voc_sensor_ || !this->store_baseline_ ||
-        (App.get_loop_component_start_time() - this->voc_baseline_time_) < SHORTEST_BASELINE_STORE_INTERVAL) {
-      this->status_clear_warning();
-    } else {
+    if (this->voc_sensor_ && this->store_baseline_ &&
+        (App.get_loop_component_start_time() - this->voc_baseline_time_) >= SHORTEST_BASELINE_STORE_INTERVAL) {
       this->voc_baseline_time_ = App.get_loop_component_start_time();
       if (!this->write_command(SEN5X_CMD_VOC_ALGORITHM_STATE)) {
         this->status_set_warning();
@@ -330,10 +328,10 @@ void SEN5XComponent::update() {
           }
         });
       }
+      return;
     }
-#else
-    this->status_clear_warning();
 #endif
+    this->status_clear_warning();
   });
 }
 
