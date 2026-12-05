@@ -38,8 +38,9 @@ async def to_code(config):
     test_expr = widget.is_pressed() if is_pressed else widget.is_checked()
     async with LambdaContext(EVENT_ARG) as test_ctx:
         test_ctx.add(sensor.publish_state(test_expr))
-    # After the listener blocks are installed, so on_press and on_state see it with trigger_on_initial_state
-    cg.add_after_listener_install(sensor.publish_initial_state(test_expr))
+    # After the listener blocks are installed, so on_press and on_state see it with trigger_on_initial_state.
+    # publish_state(): an earlier sensor's initial automation may already have published it through the event
+    cg.add_after_listener_install(sensor.publish_state(test_expr))
     async with LvContext() as ctx:
         if is_pressed:
             events = [LV_EVENT.PRESSED, LV_EVENT.RELEASED]

@@ -17,6 +17,7 @@ def test_initial_state_published_after_listeners_installed(
     )
     assert "callback_function_thunk<bool>" in record
     install = main_cpp.index("esphome::callback_blocks_install(")
-    publish = main_cpp.index("checked_sensor->publish_initial_state(")
-    assert main_cpp.count("checked_sensor->publish_initial_state(") == 1
-    assert install < publish
+    # The event handler publishes too; the startup read is the one after the install
+    assert main_cpp[install:].count("checked_sensor->publish_state(") == 1
+    # Not publish_initial_state(), which would publish again a state an earlier automation already set
+    assert "checked_sensor->publish_initial_state(" not in main_cpp

@@ -1,5 +1,9 @@
 esphome:
   name: lvgl-bs-initial-state
+  on_boot:
+    priority: -100
+    then:
+      - logger.log: "BOOT DONE"
 host:
 api:
 logger:
@@ -27,6 +31,27 @@ binary_sensor:
           args: [x]
     on_press:
       - logger.log: "INITIAL on_press"
+  # Its initial automation checks second_button, which publishes second_sensor through the LVGL event
+  # before second_sensor's own initial publish runs
+  - platform: lvgl
+    id: first_sensor
+    widget: first_button
+    state: CHECKED
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          lv_obj_add_state(id(second_button), LV_STATE_CHECKED);
+          lv_obj_send_event(id(second_button), lvgl::lv_update_event, nullptr);
+  # Its own initial publish must not publish the same state again
+  - platform: lvgl
+    id: second_sensor
+    widget: second_button
+    state: CHECKED
+    trigger_on_initial_state: true
+    on_state:
+      - logger.log:
+          format: "SECOND on_state x=%d"
+          args: [x]
   # Without trigger_on_initial_state the first state reaches no automation
   - platform: lvgl
     id: quiet_sensor
@@ -43,3 +68,11 @@ lvgl:
         checkable: true
         state:
           checked: true
+    - button:
+        id: first_button
+        checkable: true
+        state:
+          checked: true
+    - button:
+        id: second_button
+        checkable: true
