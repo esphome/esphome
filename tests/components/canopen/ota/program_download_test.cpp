@@ -43,6 +43,19 @@ struct StateLog : ota::OTAStateListener {
   void on_ota_state(ota::OTAState state, float, uint8_t) override { this->states.push_back(state); }
 };
 
+// an automation writing program control from a state callback, through the OD as a lambda would
+struct ControlWriter : ota::OTAStateListener {
+  TestHub *hub;
+  ota::OTAState on;
+  uint8_t value;
+  std::vector<OdResult> results;
+  ControlWriter(TestHub *hub, ota::OTAState on, uint8_t value) : hub(hub), on(on), value(value) {}
+  void on_ota_state(ota::OTAState state, float, uint8_t) override {
+    if (state == this->on)
+      this->results.push_back(this->hub->get_od().write(ProgramDownload::OD_PROGRAM_CONTROL, 1, &this->value, 1));
+  }
+};
+
 class TestOta : public ProgramDownload {
  public:
   TestOta() { this->delay_ms_ = 0; }
@@ -264,6 +277,54 @@ TEST_F(ProgramDownloadTest, ClearAgainRestarts) {
   EXPECT_EQ(this->crc_(), 0xCBF43926u);
   // the replaced session is ended for the listeners before the new one starts
   EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT, ota::OTA_STARTED}));
+}
+
+// writes from state callbacks are refused: they would change the session under the notification in progress
+TEST_F(ProgramDownloadTest, StopFromStartedCallbackIsRefused) {
+  ControlWriter writer(&this->hub_, ota::OTA_STARTED, Ota::CONTROL_STOP);
+  this->ota_.add_state_listener(&writer);
+  this->prepare_();
+  EXPECT_EQ(writer.results, (std::vector<OdResult>{OdResult::OD_RESULT_NO_DATA}));
+  EXPECT_EQ(this->status_(), Ota::CONTROL_CLEAR);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED}));
+}
+
+TEST_F(ProgramDownloadTest, ControlFromAbortCallbackIsRefused) {
+  ControlWriter writer(&this->hub_, ota::OTA_ABORT, Ota::CONTROL_STOP);
+  this->ota_.add_state_listener(&writer);
+  for (uint8_t value : {Ota::CONTROL_STOP, Ota::CONTROL_CLEAR}) {
+    SCOPED_TRACE(value);
+    writer.value = value;
+    writer.results.clear();
+    this->log_.states.clear();
+    this->prepare_();
+    EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+    // a clear replacing a downloaded session
+    EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(writer.results, (std::vector<OdResult>{OdResult::OD_RESULT_NO_DATA, OdResult::OD_RESULT_NO_DATA}));
+    EXPECT_EQ(this->status_(), Ota::CONTROL_CLEAR);
+    EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT, ota::OTA_STARTED,
+                                                             ota::OTA_ABORT, ota::OTA_STARTED}));
+    // the final stop's abort is refused too
+    EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  }
+}
+
+TEST_F(ProgramDownloadTest, StopFromProgressCallbackIsRefused) {
+  ControlWriter writer(&this->hub_, ota::OTA_IN_PROGRESS, Ota::CONTROL_STOP);
+  this->ota_.add_state_listener(&writer);
+  this->prepare_();
+  // the last chunk crosses 1 kB
+  std::vector<uint8_t> image(1024, 0x5A);
+  EXPECT_EQ(this->chunks_(image, 600), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(writer.results, (std::vector<OdResult>{OdResult::OD_RESULT_NO_DATA}));
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().ends, 1);
 }
 
 TEST_F(ProgramDownloadTest, BeginFailure) {

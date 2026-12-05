@@ -89,6 +89,8 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   void set_error_(uint8_t status, ota::OTAResponseTypes response);
   // aborts the session; notify: false for a session that never started (another OTA holds the backend)
   void fail_(ota::OTAResponseTypes error, bool notify = true);
+  // the state listeners and automations run synchronously: od_write() refuses writes from them (notifying_)
+  void notify_(ota::OTAState state, uint8_t error = 0);
 
   // end() after the reply to "start" has left, the reboot after end()
   uint32_t delay_ms_{1000};
@@ -97,6 +99,7 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   size_t received_{0};
   uint32_t crc_{0};
   Phase phase_{PHASE_IDLE};
+  bool notifying_{false};
 
   // OD storage
   uint32_t program_id_{0};

@@ -38,11 +38,9 @@ void ProgramDownload::loop() {
       return;
     }
     ESP_LOGI(TAG, "Update finished");
-#ifdef USE_OTA_STATE_LISTENER
-    this->notify_state_(ota::OTA_COMPLETED, 100.0f, 0);
-#endif
     this->phase_ = PHASE_REBOOT_WAIT;
     this->phase_start_ms_ = App.get_loop_component_start_time();
+    this->notify_(ota::OTA_COMPLETED);
   } else if (this->phase_ == PHASE_REBOOT_WAIT) {
     this->phase_ = PHASE_IDLE;
     this->disable_loop();
@@ -57,6 +55,9 @@ void ProgramDownload::dump_config() {
 }
 
 OdResult ProgramDownload::od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+  // a write from a state callback would change the session under the notification in progress
+  if (this->notifying_)
+    return OdResult::OD_RESULT_NO_DATA;
   this->last_write_ms_ = App.get_loop_component_start_time();
   if (stream.index() == OD_PROGRAM_CONTROL)
     return this->control_write_(stream, buf, count, done);
@@ -83,18 +84,18 @@ OdResult ProgramDownload::control_write_(OdStream stream, const void *buf, size_
 OdResult ProgramDownload::stop_() {
   if (this->finishing_())
     return OdResult::OD_RESULT_NO_DATA;
-  if (this->phase_ != PHASE_IDLE) {
+  bool active = this->phase_ != PHASE_IDLE;
+  if (active) {
     ESP_LOGW(TAG, "Update stopped");
     this->backend_abort();
-#ifdef USE_OTA_STATE_LISTENER
-    this->notify_state_(ota::OTA_ABORT, 0.0f, 0);
-#endif
   }
   this->phase_ = PHASE_IDLE;
   this->control_ = CONTROL_STOP;
   this->program_id_ = 0;
   this->flash_status_ &= ~FLASH_IN_PROGRESS;
   this->disable_loop();
+  if (active)
+    this->notify_(ota::OTA_ABORT);
   return OdResult::OD_RESULT_OK;
 }
 
@@ -118,11 +119,9 @@ OdResult ProgramDownload::clear_() {
   if (this->phase_ != PHASE_IDLE) {
     // a clear replaces the session: end the previous one for the state listeners first
     this->backend_abort();
-#ifdef USE_OTA_STATE_LISTENER
-    this->notify_state_(ota::OTA_ABORT, 0.0f, 0);
-#endif
+    this->phase_ = PHASE_IDLE;
+    this->notify_(ota::OTA_ABORT);
   }
-  this->phase_ = PHASE_IDLE;
   this->program_id_ = 0;
   this->flash_status_ = 0;
   this->crc_ = 0;
@@ -137,9 +136,7 @@ OdResult ProgramDownload::clear_() {
   this->control_ = CONTROL_CLEAR;
   this->enable_loop();
   ESP_LOGI(TAG, "Update started");
-#ifdef USE_OTA_STATE_LISTENER
-  this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
-#endif
+  this->notify_(ota::OTA_STARTED);
   return OdResult::OD_RESULT_OK;
 }
 
@@ -168,10 +165,8 @@ OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size
     stream.set_offset(offset + count);
     if ((prev ^ this->received_) & ~size_t(1023)) {
       ESP_LOGI(TAG, "Received %u kB", unsigned(this->received_ >> 10));
-#ifdef USE_OTA_STATE_LISTENER
       // no percentage: the node doesn't know the image size
-      this->notify_state_(ota::OTA_IN_PROGRESS, 0.0f, 0);
-#endif
+      this->notify_(ota::OTA_IN_PROGRESS);
     }
   }
   *done = count;
@@ -196,9 +191,6 @@ void ProgramDownload::set_error_(uint8_t status, ota::OTAResponseTypes response)
 }
 
 void ProgramDownload::fail_(ota::OTAResponseTypes error, bool notify) {
-#ifndef USE_OTA_STATE_LISTENER
-  (void) notify;
-#endif
   ESP_LOGE(TAG, "Update failed: %d", static_cast<int>(error));
   this->backend_abort();
   this->phase_ = PHASE_IDLE;
@@ -212,9 +204,18 @@ void ProgramDownload::fail_(ota::OTAResponseTypes error, bool notify) {
   }
   this->set_error_(status, error);
   this->disable_loop();
-#ifdef USE_OTA_STATE_LISTENER
   if (notify)
-    this->notify_state_(ota::OTA_ERROR, 0.0f, static_cast<uint8_t>(error));
+    this->notify_(ota::OTA_ERROR, static_cast<uint8_t>(error));
+}
+
+void ProgramDownload::notify_(ota::OTAState state, uint8_t error) {
+#ifdef USE_OTA_STATE_LISTENER
+  this->notifying_ = true;
+  this->notify_state_(state, state == ota::OTA_COMPLETED ? 100.0f : 0.0f, error);
+  this->notifying_ = false;
+#else
+  (void) state;
+  (void) error;
 #endif
 }
 
