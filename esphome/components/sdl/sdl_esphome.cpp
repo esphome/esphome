@@ -214,6 +214,8 @@ void Sdl::handle_event_(const SDL_Event &event) {
         this->mouse_x = event.button.x;
         this->mouse_y = event.button.y;
         this->mouse_down = event.button.state != 0;
+        if (this->mouse_down)
+          this->mouse_pressed = true;
       }
       break;
 
