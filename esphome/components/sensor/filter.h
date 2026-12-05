@@ -347,12 +347,12 @@ class ThrottleWithPriorityNanFilter : public Filter {
 class TimeoutFilterBase : public Filter, public PollingComponent {
  public:
   void call_setup() override { this->setup(); }  // Armed only by a value, never at boot
+  optional<float> new_value(float value) override;
   void update() override;
   float get_setup_priority() const override;
 
  protected:
   explicit TimeoutFilterBase(uint32_t time_period) : PollingComponent(time_period) {}
-  void arm_timeout_();
   virtual float get_output_value() = 0;
 };
 
@@ -373,8 +373,6 @@ class TimeoutFilterConfigured : public TimeoutFilterBase {
  public:
   explicit TimeoutFilterConfigured(uint32_t time_period, const TemplatableFn<float> &new_value)
       : TimeoutFilterBase(time_period), value_(new_value) {}
-
-  optional<float> new_value(float value) override;
 
  protected:
   float get_output_value() override { return this->value_.value(); }
