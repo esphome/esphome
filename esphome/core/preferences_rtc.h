@@ -137,17 +137,8 @@ class RtcPrefSnapshot {
   template<typename Fill> const uint8_t *get(size_t size_words, bool take, Fill &&fill) {
     if (App.is_setup_complete())
       return nullptr;
-    if (this->words_ == nullptr && take) {
-      this->words_ = RAMAllocator<uint32_t>().allocate(size_words);
-      if (this->words_ == nullptr || !fill(this->words_)) {
-        this->release();
-        return nullptr;
-      }
-      App.scheduler.set_interval(this, 1000, [this]() {
-        if (App.is_setup_complete())
-          this->release();
-      });
-    }
+    if (this->words_ == nullptr && take && this->allocate_(size_words) && !fill(this->words_))
+      this->release();
     return reinterpret_cast<const uint8_t *>(this->words_);
   }
   void release() {
@@ -157,6 +148,18 @@ class RtcPrefSnapshot {
   }
 
  protected:
+  // Not in the template, so every fill shares one copy of the allocation and the release interval
+  bool allocate_(size_t size_words) {
+    this->words_ = RAMAllocator<uint32_t>().allocate(size_words);
+    if (this->words_ == nullptr)
+      return false;
+    App.scheduler.set_interval(this, 1000, [this]() {
+      if (App.is_setup_complete())
+        this->release();
+    });
+    return true;
+  }
+
   uint32_t *words_{nullptr};
 };
 
