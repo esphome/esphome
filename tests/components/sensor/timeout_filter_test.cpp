@@ -48,67 +48,67 @@ struct Capture {
 
 class SensorTimeoutFilter : public ::testing::Test {
  protected:
-  void SetUp() override { this->sensor.add_filter(&this->filter); }
-  Sensor sensor;
-  Driven<TimeoutFilterLast> filter{1000};
+  void SetUp() override { this->sensor_.add_filter(&this->filter_); }
+  Sensor sensor_;
+  Driven<TimeoutFilterLast> filter_{1000};
 };
 
 TEST_F(SensorTimeoutFilter, NotArmedAtBoot) {
-  Capture out(sensor);
-  filter.call_setup();
-  EXPECT_FALSE(filter.armed());
-  filter.run(millis() + 10000);
+  Capture out(this->sensor_);
+  this->filter_.call_setup();
+  EXPECT_FALSE(this->filter_.armed());
+  this->filter_.run(millis() + 10000);
   EXPECT_EQ(out.count, 0);
 }
 
 // stop_poller() must run before output(), so a value published from the expiry output re-arms the filter
 TEST_F(SensorTimeoutFilter, ValuePublishedDuringExpiryRearms) {
   bool republished = false;
-  sensor.add_on_state_callback([this, &republished](float) {
-    if (!republished && !filter.armed()) {
+  this->sensor_.add_on_state_callback([this, &republished](float) {
+    if (!republished && !this->filter_.armed()) {
       republished = true;
       delay(2);
-      sensor.publish_state(9.0f);
+      this->sensor_.publish_state(9.0f);
     }
   });
-  sensor.publish_state(1.0f);
-  const uint32_t first = filter.deadline();
-  filter.run(first);
+  this->sensor_.publish_state(1.0f);
+  const uint32_t first = this->filter_.deadline();
+  this->filter_.run(first);
   EXPECT_TRUE(republished);
-  EXPECT_TRUE(filter.armed());
-  EXPECT_GT(static_cast<int32_t>(filter.deadline() - first), 0);
+  EXPECT_TRUE(this->filter_.armed());
+  EXPECT_GT(static_cast<int32_t>(this->filter_.deadline() - first), 0);
 }
 
 TEST_F(SensorTimeoutFilter, ArmsAtNowPlusPeriodOnEachValue) {
   const uint32_t before = millis();
-  sensor.publish_state(1.0f);
+  this->sensor_.publish_state(1.0f);
   const uint32_t after = millis();
-  ASSERT_TRUE(filter.armed());
-  EXPECT_GE(filter.deadline() - before, 1000u);
-  EXPECT_LE(filter.deadline() - before, after - before + 1000u);
+  ASSERT_TRUE(this->filter_.armed());
+  EXPECT_GE(this->filter_.deadline() - before, 1000u);
+  EXPECT_LE(this->filter_.deadline() - before, after - before + 1000u);
   // A later value moves the deadline, so the old one no longer fires
-  const uint32_t first = filter.deadline();
+  const uint32_t first = this->filter_.deadline();
   delay(2);
-  sensor.publish_state(2.0f);
-  EXPECT_GT(static_cast<int32_t>(filter.deadline() - first), 0);
-  Capture out(sensor);
-  filter.run(first);
+  this->sensor_.publish_state(2.0f);
+  EXPECT_GT(static_cast<int32_t>(this->filter_.deadline() - first), 0);
+  Capture out(this->sensor_);
+  this->filter_.run(first);
   EXPECT_EQ(out.count, 0);
-  EXPECT_TRUE(filter.armed());
+  EXPECT_TRUE(this->filter_.armed());
 }
 
 TEST_F(SensorTimeoutFilter, LastPassesTheValueAndOutputsItOnceOnExpiry) {
-  Capture out(sensor);
-  sensor.publish_state(7.0f);
+  Capture out(this->sensor_);
+  this->sensor_.publish_state(7.0f);
   EXPECT_EQ(out.count, 1);
-  const uint32_t deadline = filter.deadline();
-  filter.run(deadline - 1);
+  const uint32_t deadline = this->filter_.deadline();
+  this->filter_.run(deadline - 1);
   EXPECT_EQ(out.count, 1);
-  filter.run(deadline);
+  this->filter_.run(deadline);
   EXPECT_EQ(out.count, 2);
   EXPECT_FLOAT_EQ(out.last, 7.0f);
-  EXPECT_FALSE(filter.armed());
-  filter.run(deadline + 5000);
+  EXPECT_FALSE(this->filter_.armed());
+  this->filter_.run(deadline + 5000);
   EXPECT_EQ(out.count, 2);
 }
 
@@ -127,56 +127,56 @@ TEST(SensorTimeoutFilterConfigured, OutputsTheConfiguredValue) {
 class SensorTimeoutThrottleFilter : public ::testing::Test {
  protected:
   void SetUp() override {
-    this->sensor.add_filter(&this->filter);
-    set_loop_time(this->start);
-    this->sensor.publish_state(1.0f);
+    this->sensor_.add_filter(&this->filter_);
+    set_loop_time(this->start_);
+    this->sensor_.publish_state(1.0f);
   }
-  Sensor sensor;
-  Driven<TimeoutThrottleFilter> filter{1000};
-  uint32_t start{millis()};
-  Capture out{sensor};
+  Sensor sensor_;
+  Driven<TimeoutThrottleFilter> filter_{1000};
+  uint32_t start_{millis()};
+  Capture out_{this->sensor_};
 };
 
 TEST_F(SensorTimeoutThrottleFilter, ThrottlesFiniteValues) {
-  EXPECT_EQ(out.count, 1);
-  set_loop_time(start + 500);
-  sensor.publish_state(2.0f);
-  EXPECT_EQ(out.count, 1);
-  set_loop_time(start + 1000);
-  sensor.publish_state(3.0f);
-  EXPECT_EQ(out.count, 2);
-  EXPECT_FLOAT_EQ(out.last, 3.0f);
+  EXPECT_EQ(this->out_.count, 1);
+  set_loop_time(this->start_ + 500);
+  this->sensor_.publish_state(2.0f);
+  EXPECT_EQ(this->out_.count, 1);
+  set_loop_time(this->start_ + 1000);
+  this->sensor_.publish_state(3.0f);
+  EXPECT_EQ(this->out_.count, 2);
+  EXPECT_FLOAT_EQ(this->out_.last, 3.0f);
 }
 
 TEST_F(SensorTimeoutThrottleFilter, NanBypassesTheThrottle) {
-  set_loop_time(start + 100);
-  sensor.publish_state(NAN);
-  EXPECT_EQ(out.count, 2);
-  EXPECT_TRUE(std::isnan(out.last));
+  set_loop_time(this->start_ + 100);
+  this->sensor_.publish_state(NAN);
+  EXPECT_EQ(this->out_.count, 2);
+  EXPECT_TRUE(std::isnan(this->out_.last));
 }
 
 TEST_F(SensorTimeoutThrottleFilter, SuppressedInputStillRearms) {
-  const uint32_t first = filter.deadline();
+  const uint32_t first = this->filter_.deadline();
   delay(2);
-  set_loop_time(start + 500);
-  sensor.publish_state(2.0f);
-  EXPECT_EQ(out.count, 1);
-  EXPECT_GT(static_cast<int32_t>(filter.deadline() - first), 0);
-  filter.run(first);
-  EXPECT_EQ(out.count, 1);
-  EXPECT_TRUE(filter.armed());
+  set_loop_time(this->start_ + 500);
+  this->sensor_.publish_state(2.0f);
+  EXPECT_EQ(this->out_.count, 1);
+  EXPECT_GT(static_cast<int32_t>(this->filter_.deadline() - first), 0);
+  this->filter_.run(first);
+  EXPECT_EQ(this->out_.count, 1);
+  EXPECT_TRUE(this->filter_.armed());
 }
 
 TEST_F(SensorTimeoutThrottleFilter, ExpiryOutputsTheLastInputOnce) {
-  set_loop_time(start + 500);
-  sensor.publish_state(2.0f);
-  const uint32_t deadline = filter.deadline();
-  filter.run(deadline);
-  EXPECT_EQ(out.count, 2);
-  EXPECT_FLOAT_EQ(out.last, 2.0f);
-  EXPECT_FALSE(filter.armed());
-  filter.run(deadline + 5000);
-  EXPECT_EQ(out.count, 2);
+  set_loop_time(this->start_ + 500);
+  this->sensor_.publish_state(2.0f);
+  const uint32_t deadline = this->filter_.deadline();
+  this->filter_.run(deadline);
+  EXPECT_EQ(this->out_.count, 2);
+  EXPECT_FLOAT_EQ(this->out_.last, 2.0f);
+  EXPECT_FALSE(this->filter_.armed());
+  this->filter_.run(deadline + 5000);
+  EXPECT_EQ(this->out_.count, 2);
 }
 
 // A polled sensor like template: its filters are registered before it
