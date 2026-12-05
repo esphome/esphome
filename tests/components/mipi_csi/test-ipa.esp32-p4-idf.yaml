@@ -1,0 +1,13 @@
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp32-p4-idf.yaml
+
+psram:
+  speed: 100MHz
+
+mipi_csi:
+  name: SC202CS calibrated camera
+  sensor: SC2356
+  sensor_driver: SC202CS
+  resolution: 1280x720
+  sccb_frequency: 100kHz
+  ipa_configuration_file: sc202cs_calibrated
