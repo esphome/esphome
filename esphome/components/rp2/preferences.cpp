@@ -64,7 +64,8 @@ bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
   if (rtc_pref_decode_record(storage_bytes() + this->offset, this->type, len, data, len))
     return true;
   // Look where the previous firmware left it, in the flash sector, which saves reach only on sync
-  if (rtc_pref_find_and_move(&_EEPROM_start, RECORDS_SIZE, 1, this->offset, this->type, len, data, len, write_bytes))
+  if (rtc_pref_find_and_move(&_EEPROM_start, RECORDS_SIZE, 1, this->offset, this->type, len, data, len,
+                             rtc_pref_memory_reader(s_flash_storage), write_bytes))
     return true;
   // A sector of older firmware: the 8-bit check is too weak to search, so read only the value's own slot
   const auto *old = reinterpret_cast<const uint8_t *>(s_old_sector.get(nullptr, 0, false));

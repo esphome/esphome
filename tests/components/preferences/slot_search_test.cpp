@@ -89,13 +89,18 @@ class Storage {
     // Every access is whole words, except on RP2
     const size_t step = this->kind_ == Kind::RP2 ? 1 : 4;
     auto aligned = [step](size_t at, size_t n) { EXPECT_TRUE(at % step == 0 && n % step == 0); };
+    auto read = [live, aligned](size_t at, uint8_t *dest, size_t n) {
+      aligned(at, n);
+      memcpy(dest, live + at, n);
+      return true;
+    };
     auto write = [live, aligned](size_t at, const uint8_t *src, size_t n) {
       aligned(at, n);
       memcpy(live + at, src, n);
       return true;
     };
     if (rtc_pref_find_and_move(reinterpret_cast<const uint8_t *>(old), words * 4, step, slot.offset, slot.type,
-                               slot.size, data, sizeof(T), write))
+                               slot.size, data, sizeof(T), read, write))
       return true;
     return this->kind_ == Kind::RP2 && this->load_byte_record_(slot, value);
   }
@@ -272,6 +277,38 @@ TEST_P(PreferenceSlotSearch, SafeModeLoadsMovedRecordsWithoutMovingThem) {
   EXPECT_EQ(boot(storage, {NUMBER_LEVEL}), (std::vector<uint32_t>{42}));
   rtc_pref_safe_mode = false;
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
+}
+
+TEST_P(PreferenceSlotSearch, MovedRecordLeavesNoStaleCopy) {
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_LAMP, SWITCH_RELAY}, {1, 1});
+
+  // The level is added above and never saves, so the lamp's old record would stay in what is the lamp's slot again
+  // once the level is removed
+  EXPECT_EQ(boot(storage, {NUMBER_LEVEL, SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{0, 1, 1}));
+  storage.reboot();
+  storage.make(sizeof(uint32_t), LEVEL);
+  storage.save(storage.make(sizeof(uint32_t), LAMP), uint32_t{5});
+  storage.make(sizeof(uint32_t), RELAY);
+  storage.finish_setup();
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{5, 1}));
+}
+
+TEST_P(PreferenceSlotSearch, OldSlotWrittenByAnotherValueIsKept) {
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_LAMP, SWITCH_RELAY}, {1, 1});
+
+  // The pump saves in the relay's old slot before the relay loads and moves, so that slot is not cleared
+  storage.reboot();
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(storage.make(sizeof(uint32_t), LAMP), &state));
+  Slot pump = storage.make(sizeof(uint32_t), PUMP);
+  EXPECT_FALSE(storage.load(pump, &state));
+  storage.save(pump, uint32_t{7});
+  EXPECT_TRUE(storage.load(storage.make(sizeof(uint32_t), RELAY), &state));
+  EXPECT_EQ(state, 1u);
+  storage.finish_setup();
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY}), (std::vector<uint32_t>{1, 7, 1}));
 }
 
 INSTANTIATE_TEST_SUITE_P(Storage, PreferenceSlotSearch,

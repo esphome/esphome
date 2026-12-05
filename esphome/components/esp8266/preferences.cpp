@@ -140,6 +140,10 @@ static bool save_words(bool in_flash, size_t offset, const uint32_t *data, size_
   return in_flash ? save_to_flash(offset, data, len) : save_to_rtc(offset, data, len);
 }
 
+static bool load_words(bool in_flash, size_t offset, uint32_t *data, size_t len) {
+  return in_flash ? load_from_flash(offset, data, len) : load_from_rtc(offset, data, len);
+}
+
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
   if (rtc_pref_bytes_to_words(len) != this->length_words)
     return false;
@@ -158,9 +162,7 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   if (buffer_size > PREF_MAX_BUFFER_WORDS)
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  bool ret = this->in_flash ? load_from_flash(this->offset, buffer, buffer_size)
-                            : load_from_rtc(this->offset, buffer, buffer_size);
-  if (!ret)
+  if (!load_words(this->in_flash, this->offset, buffer, buffer_size))
     return false;
   if (rtc_pref_decode(buffer, this->type, this->length_words, data, len))
     return true;
@@ -177,12 +179,16 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
                              layout_may_have_changed && !App.is_setup_complete());
     size = PREF_TOTAL_WORDS;
   }
-  // Offsets and sizes are whole words
-  return rtc_pref_find_and_move(reinterpret_cast<const uint8_t *>(old), size * 4, 4, this->offset * 4u, this->type,
-                                this->length_words * 4u, data, len, [this](size_t at, const uint8_t *src, size_t n) {
-                                  return save_words(this->in_flash, at / 4, reinterpret_cast<const uint32_t *>(src),
-                                                    n / 4);
-                                });
+  // Offsets and sizes are whole words, as is every access the helper makes
+  return rtc_pref_find_and_move(
+      reinterpret_cast<const uint8_t *>(old), size * 4, 4, this->offset * 4u, this->type, this->length_words * 4u, data,
+      len,
+      [this](size_t at, uint8_t *dest, size_t n) {
+        return load_words(this->in_flash, at / 4, reinterpret_cast<uint32_t *>(dest), n / 4);
+      },
+      [this](size_t at, const uint8_t *src, size_t n) {
+        return save_words(this->in_flash, at / 4, reinterpret_cast<const uint32_t *>(src), n / 4);
+      });
 }
 
 void ESP8266Preferences::setup() {

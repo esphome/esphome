@@ -82,14 +82,45 @@ inline const uint8_t *rtc_pref_find(const uint8_t *bytes, size_t size_bytes, siz
   return nullptr;
 }
 
-/// rtc_pref_find() in `old`, the storage as the previous firmware left it, then move the record found to `own`
-/// with `write(offset, src, n)` on the live storage, so it is not lost when another value saves over its old slot,
-/// unless this boot creates only some values (see rtc_pref_safe_mode). False when there is none or the move fails.
-template<typename Write>
+/// rtc_pref_find() in `old`, the storage as the previous firmware left it, then move the record found to `own`,
+/// unless this boot creates only some values (see rtc_pref_safe_mode), and clear the old copy so that a later
+/// layout change cannot load it once it is out of date. The copy is left alone when it overlaps the new slot or
+/// another value has written there since. `read(offset, dest, n)` and `write(offset, src, n)` access the live
+/// storage at byte offsets; on word storage they are always whole words. False when there is none or the move
+/// fails.
+template<typename Read, typename Write>
 bool rtc_pref_find_and_move(const uint8_t *old, size_t old_size, size_t step, size_t own, uint32_t type, size_t size,
-                            uint8_t *data, size_t len, Write &&write) {
+                            uint8_t *data, size_t len, Read &&read, Write &&write) {
   const uint8_t *found = rtc_pref_find(old, old_size, step, own, type, size, data, len);
-  return found != nullptr && (rtc_pref_safe_mode || write(own, found, size + RTC_PREF_CHECK_SIZE));
+  if (found == nullptr)
+    return false;
+  if (rtc_pref_safe_mode)
+    return true;
+  const size_t record = size + RTC_PREF_CHECK_SIZE;
+  if (!write(own, found, record))
+    return false;
+  const size_t from = found - old;
+  if (from < own + record && own < from + record)
+    return true;
+  for (size_t i = 0; i < record; i += 4) {
+    uint32_t live;
+    const size_t n = record - i < 4 ? record - i : 4;
+    if (!read(from + i, reinterpret_cast<uint8_t *>(&live), n) || memcmp(&live, found + i, n) != 0)
+      return true;
+  }
+  uint32_t check;
+  memcpy(&check, found + size, sizeof(check));
+  check = ~check;
+  write(from + size, reinterpret_cast<const uint8_t *>(&check), sizeof(check));
+  return true;
+}
+
+/// `read` for rtc_pref_find_and_move() over live storage that is plain memory.
+inline auto rtc_pref_memory_reader(const void *live) {
+  return [live](size_t offset, uint8_t *dest, size_t n) {
+    memcpy(dest, static_cast<const uint8_t *>(live) + offset, n);
+    return true;
+  };
 }
 
 /// Copy of RTC preference memory as the previous firmware left it, for rtc_pref_find(). A value that saves

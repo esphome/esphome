@@ -156,7 +156,8 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
   const uint32_t *old =
       s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, layout_may_have_changed && !App.is_setup_complete());
   return rtc_pref_find_and_move(reinterpret_cast<const uint8_t *>(old), sizeof(s_rtc_storage), 4, offset * 4u, key,
-                                length_words * 4u, data, len, [](size_t at, const uint8_t *src, size_t n) {
+                                length_words * 4u, data, len, rtc_pref_memory_reader(s_rtc_storage),
+                                [](size_t at, const uint8_t *src, size_t n) {
                                   memcpy(reinterpret_cast<uint8_t *>(s_rtc_storage) + at, src, n);
                                   return true;
                                 });
