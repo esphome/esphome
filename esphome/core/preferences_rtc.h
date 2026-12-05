@@ -71,9 +71,7 @@ inline bool rtc_pref_decode(const uint32_t *buffer, uint32_t type, uint8_t lengt
 inline bool rtc_pref_safe_mode = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// Find the first record of `type` and `size` at a multiple of `step` other than the byte offset `own` in `bytes`,
-/// decode it into `data` and return it; nullptr when there is none or `bytes` is nullptr. A value added or
-/// removed above a value moves its slot, and the check is seeded with the type, so another value's record does
-/// not match.
+/// decode it into `data` and return it; nullptr when there is none or `bytes` is nullptr.
 inline const uint8_t *rtc_pref_find(const uint8_t *bytes, size_t size_bytes, size_t step, size_t own, uint32_t type,
                                     size_t size, uint8_t *data, size_t len) {
   for (size_t offset = 0; bytes != nullptr && offset + size + RTC_PREF_CHECK_SIZE <= size_bytes; offset += step) {
@@ -83,12 +81,9 @@ inline const uint8_t *rtc_pref_find(const uint8_t *bytes, size_t size_bytes, siz
   return nullptr;
 }
 
-/// rtc_pref_find() in `old`, the storage as the previous firmware left it, then move the record found to `own`,
-/// unless this boot creates only some values (see rtc_pref_safe_mode), and clear the old copy so that a later
-/// layout change cannot load it once it is out of date. The copy is left alone when it overlaps the new slot or
-/// another value has written there since. `read(offset, dest, n)` and `write(offset, src, n)` access the live
-/// storage at byte offsets; on word storage they are always whole words. False when there is none or the move
-/// fails.
+/// rtc_pref_find() in `old`, then move the record to `own` (not in safe mode) and clear the old copy unless it
+/// overlaps `own` or was rewritten. `read` and `write` take byte offsets into the live storage, in whole words on
+/// word storage. False when there is none or the move fails.
 template<typename Read, typename Write>
 bool rtc_pref_find_and_move(const uint8_t *old, size_t old_size, size_t step, size_t own, uint32_t type, size_t size,
                             uint8_t *data, size_t len, Read &&read, Write &&write) {
@@ -124,16 +119,13 @@ inline auto rtc_pref_memory_reader(const void *live) {
   };
 }
 
-/// Copy of preference storage as the previous firmware left it, for rtc_pref_find(). A value that saves during
-/// setup writes its slot, and with a value added above it that slot holds the old record of a value that loads
-/// later; on flash a sync during setup (safe mode, factory reset) writes that to the sector. So the copy is taken
-/// at the first record of the boot not found in its own slot. It lives on the heap
-/// only during setup: get() returns nullptr once setup is complete, and the copy is freed then.
+/// Heap copy of the storage taken at the first miss of the boot, before saves and syncs during setup overwrite the
+/// old records. Freed once setup is complete.
 class RtcPrefSnapshot {
  public:
   /// The copy, taken from `live` at the first call with `take` set; nullptr when none was taken or setup is
   /// complete.
-  const uint32_t *get(const volatile uint32_t *live, size_t size_words, bool take) {
+  const uint8_t *get(const volatile uint32_t *live, size_t size_words, bool take) {
     return this->get(size_words, take, [live, size_words](uint32_t *words) {
       // Word by word: ESP8266 RTC memory takes only 32-bit accesses
       for (size_t i = 0; i < size_words; i++)
@@ -142,7 +134,7 @@ class RtcPrefSnapshot {
     });
   }
   /// As above, filled by `fill(words)`, which returns false when the storage cannot be read.
-  template<typename Fill> const uint32_t *get(size_t size_words, bool take, Fill &&fill) {
+  template<typename Fill> const uint8_t *get(size_t size_words, bool take, Fill &&fill) {
     if (App.is_setup_complete())
       return nullptr;
     if (this->words_ == nullptr && take) {
@@ -156,7 +148,7 @@ class RtcPrefSnapshot {
           this->release();
       });
     }
-    return this->words_;
+    return reinterpret_cast<const uint8_t *>(this->words_);
   }
   void release() {
     RAMAllocator<uint32_t>().deallocate(this->words_, 0);

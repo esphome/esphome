@@ -167,7 +167,7 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   if (rtc_pref_decode(buffer, this->type, this->length_words, data, len))
     return true;
   // Look where the previous firmware left it, in a copy of the flash sector or RTC memory
-  const uint32_t *old;
+  const uint8_t *old;
   size_t size;
   if (this->in_flash) {
     old = s_flash_snapshot.get(ESP8266_FLASH_STORAGE_SIZE, true, read_flash_sector);
@@ -181,8 +181,7 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
     size = PREF_TOTAL_WORDS;
   }
   return rtc_pref_find_and_move(
-      reinterpret_cast<const uint8_t *>(old), size * 4, 4, this->offset * 4u, this->type, this->length_words * 4u, data,
-      len,
+      old, size * 4, 4, this->offset * 4u, this->type, this->length_words * 4u, data, len,
       [this](size_t at, uint8_t *dest, size_t n) {
         return load_words(this->in_flash, at / 4, reinterpret_cast<uint32_t *>(dest), n / 4);
       },
