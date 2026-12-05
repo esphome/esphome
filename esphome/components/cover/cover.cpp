@@ -180,6 +180,7 @@ void Cover::publish_state(bool save) {
   ControllerRegistry::notify_cover_update(this);
 #endif
 
+#ifdef USE_COVER_PREFERENCES
   if (save) {
     CoverRestoreState restore{};
     memset(&restore, 0, sizeof(restore));
@@ -189,7 +190,11 @@ void Cover::publish_state(bool save) {
     }
     this->rtc_.save(&restore);
   }
+#else
+  (void) save;
+#endif
 }
+#ifdef USE_COVER_PREFERENCES
 optional<CoverRestoreState> Cover::restore_state_() {
   this->rtc_ = this->make_entity_preference<CoverRestoreState>();
   CoverRestoreState recovered{};
@@ -197,6 +202,7 @@ optional<CoverRestoreState> Cover::restore_state_() {
     return {};
   return recovered;
 }
+#endif
 
 CoverCall CoverRestoreState::to_call(Cover *cover) {
   auto call = cover->make_call();

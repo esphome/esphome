@@ -571,7 +571,7 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_type(conf[CONF_TYPE]))
 
     for conf in config[CONF_COVERS]:
-        var = await cover.new_cover(conf)
+        var = await cover.new_cover(conf, preferences=False)
         await cg.register_component(var, conf)
         cg.add(var.set_type(conf[CONF_TYPE]))
 
