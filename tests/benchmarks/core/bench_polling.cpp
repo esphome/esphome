@@ -1,5 +1,6 @@
 #include <benchmark/benchmark.h>
 
+#include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 

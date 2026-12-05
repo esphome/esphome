@@ -724,6 +724,13 @@ inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now)
   return now;
 }
 
+// Inline: its only caller is start_poller_()
+inline void PollingComponent::arm_poller_(uint32_t deadline) {
+  this->next_update_ = deadline;
+  this->component_state_ |= COMPONENT_POLLER_ARMED;
+  App.note_poll_deadline_(deadline);
+}
+
 // Phase B entry: only invoked when a component loop phase is about to run.
 // Processes pending enable_loop requests from ISRs and marks in_loop_ so
 // reentrant modifications during component.loop() are safe.

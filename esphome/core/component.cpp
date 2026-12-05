@@ -431,12 +431,6 @@ void PollingComponent::stop_poller() {
   this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
 }
 
-void PollingComponent::arm_poller_(uint32_t deadline) {
-  this->next_update_ = deadline;
-  this->component_state_ |= COMPONENT_POLLER_ARMED;
-  App.note_poll_deadline_(deadline);
-}
-
 uint32_t PollingComponent::get_update_interval() const { return this->update_interval_; }
 
 #ifdef USE_RUNTIME_STATS

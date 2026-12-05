@@ -592,7 +592,8 @@ class PollingComponent : public Component {
   static uint32_t run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now);
   /// start_poller() for a poller the deadline walk covers when listed, else on the scheduler.
   void start_poller_(bool listed);
-  void arm_poller_(uint32_t deadline);
+  /// Defined in application.h, which has App
+  inline void arm_poller_(uint32_t deadline);
   bool is_poller_armed_() const { return (this->component_state_ & COMPONENT_POLLER_ARMED) != 0; }
 
   uint32_t update_interval_;
