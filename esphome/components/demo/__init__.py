@@ -566,7 +566,7 @@ async def to_code(config: ConfigType) -> None:
         await button.new_button(conf)
 
     for conf in config[CONF_CLIMATES]:
-        var = await climate.new_climate(conf)
+        var = await climate.new_climate(conf, preferences=False)
         await cg.register_component(var, conf)
         cg.add(var.set_type(conf[CONF_TYPE]))
 
