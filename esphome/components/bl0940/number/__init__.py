@@ -23,7 +23,9 @@ CONF_ENERGY_CALIBRATION = "energy_calibration"
 
 BL0940Number = bl0940_ns.class_("BL0940Number")
 
-CalibrationNumber = bl0940_ns.class_("CalibrationNumber", number.Number, cg.Component)
+CalibrationNumber = bl0940_ns.class_(
+    "CalibrationNumber", number.Number, cg.PollingComponent
+)
 
 
 def validate_min_max(config: ConfigType) -> ConfigType:
