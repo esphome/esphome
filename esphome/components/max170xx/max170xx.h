@@ -69,7 +69,7 @@ template<Model MODEL> class MAX170xxComponent : public PollingComponent, public 
   void clear_wake_alert_();
   /// Quick-start the gauge when its estimate plainly disagrees with the cell voltage. While the gauge sleeps the
   /// algorithm stops, so on a gauge that sleeps most of the time such an error would otherwise last for days.
-  void quick_start_if_off_();
+  void quick_start_if_wrong_();
 
   bool configured_{false};
 };

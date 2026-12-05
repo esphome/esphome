@@ -48,7 +48,7 @@ template<Model MODEL> bool MAX170xxComponent<MODEL>::configure_() {
 
 template<Model MODEL> void MAX170xxComponent<MODEL>::after_wake_() {
   this->clear_wake_alert_();
-  this->quick_start_if_off_();
+  this->quick_start_if_wrong_();
 }
 
 template<Model MODEL> void MAX170xxComponent<MODEL>::clear_wake_alert_() {
@@ -64,7 +64,7 @@ template<Model MODEL> void MAX170xxComponent<MODEL>::clear_wake_alert_() {
   }
 }
 
-template<Model MODEL> void MAX170xxComponent<MODEL>::quick_start_if_off_() {
+template<Model MODEL> void MAX170xxComponent<MODEL>::quick_start_if_wrong_() {
   uint16_t vcell;
   uint16_t soc;
   if (!this->read_byte_16(REG_VCELL, &vcell) || !this->read_byte_16(REG_SOC, &soc)) {
@@ -77,7 +77,7 @@ template<Model MODEL> void MAX170xxComponent<MODEL>::quick_start_if_off_() {
   if (!too_low && !too_high)
     return;
 
-  ESP_LOGW(TAG, "Level %u%% does not match %.3f V; restarting the estimate from the voltage", percent,
+  ESP_LOGI(TAG, "Level %u%% does not match %.3f V; restarting the estimate from the voltage", percent,
            vcell * VCELL_VOLTS_PER_LSB);
   if (!this->write_byte_16(REG_MODE, MODE_QUICK_START))
     this->status_set_warning(LOG_STR("Quick-start write failed"));

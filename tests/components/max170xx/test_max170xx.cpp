@@ -53,7 +53,7 @@ class Gauge43 final : public MAX170xxComponent<Model::MODEL_MAX17043> {
   using MAX170xxComponent::clear_wake_alert_;
   using MAX170xxComponent::configure_;
   using MAX170xxComponent::configured_;
-  using MAX170xxComponent::quick_start_if_off_;
+  using MAX170xxComponent::quick_start_if_wrong_;
   using MAX170xxComponent::ready_for_update_;
   bool take_pending_clear() { return this->cancel_timeout(WAKE_TIMEOUT_ID); }
 };
@@ -64,7 +64,7 @@ class Gauge48 final : public MAX170xxComponent<Model::MODEL_MAX17048> {
   using MAX170xxComponent::clear_wake_alert_;
   using MAX170xxComponent::configure_;
   using MAX170xxComponent::configured_;
-  using MAX170xxComponent::quick_start_if_off_;
+  using MAX170xxComponent::quick_start_if_wrong_;
   using MAX170xxComponent::ready_for_update_;
   bool take_pending_clear() { return this->cancel_timeout(WAKE_TIMEOUT_ID); }
 };
@@ -207,7 +207,7 @@ template<typename G> void check_quick_start(const QuickStartCase &c) {
   Fixture<G> f;
   f.bus.registers[REG_VCELL] = vcell_raw(c.millivolts);
   f.bus.registers[REG_SOC] = c.soc;
-  f.gauge.quick_start_if_off_();
+  f.gauge.quick_start_if_wrong_();
   EXPECT_EQ(f.bus.writes, c.quick_start ? std::vector<Write>{QUICK_START_WRITE} : std::vector<Write>{})
       << c.millivolts << " mV, SOC 0x" << std::hex << c.soc;
   EXPECT_FALSE(f.gauge.status_has_warning());
@@ -235,12 +235,12 @@ TEST(MAX170xxTest, QuickStartOnlyWhenLevelPlainlyDisagreesWithVoltage) {
 TEST(MAX170xxTest, QuickStartCheckOnSilentBusWritesNothing) {
   Fixture<Gauge48> f;
   f.bus.silent = true;
-  f.gauge.quick_start_if_off_();
+  f.gauge.quick_start_if_wrong_();
   EXPECT_TRUE(f.bus.writes.empty());
   EXPECT_TRUE(f.gauge.status_has_warning());
 }
 
-TEST(MAX170xxTest, SleepModeQuickStartsBeforeSleepingWhenLevelIsOff) {
+TEST(MAX170xxTest, SleepModeQuickStartsBeforeSleepingWhenLevelIsWrong) {
   Fixture<Gauge48> f;
   f.bus.registers[REG_CONFIG] = 0x979C;
   f.gauge.setup();
