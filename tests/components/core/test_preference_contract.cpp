@@ -118,10 +118,8 @@ static_assert(PreferencesKeyLookupContract<MinimalKeyLookup>);
 struct KeyLookupMissingMethod {};
 static_assert(!PreferencesKeyLookupContract<KeyLookupMissingMethod>);
 
-TEST(PreferenceContract, NullBackendRefusesEveryOperation) {
-  // ESPPreferenceObject forwards to whichever backend the platform binds; a
-  // default-constructed object has no backend and must refuse every operation
-  // instead of crashing.
+TEST(PreferenceContract, DefaultObjectRefusesEveryOperation) {
+  // A default-constructed object holds an invalid backend and must refuse every operation.
   ESPPreferenceObject without_backend;
   uint32_t value = 42;
   EXPECT_FALSE(without_backend.save(&value));
