@@ -55,16 +55,20 @@ class IntegrationSensor final : public sensor::Sensor, public Component {
   void publish_and_save_(double result) {
     this->result_ = result;
     this->publish_state(result);
+#ifdef USE_INTEGRATION_PREFERENCES
     if (this->restore_) {
       float result_f = result;
       this->pref_.save(&result_f);
     }
+#endif
   }
 
   IntegrationSensorTime time_;
   IntegrationMethod method_;
   bool restore_;
+#ifdef USE_INTEGRATION_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 
   uint32_t last_update_;
   double result_{0.0f};
