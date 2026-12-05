@@ -55,7 +55,8 @@ void for_each_chunk_piece(const char *message, size_t message_len, ChunkPieceSin
   sink(ctx, SSE_SUFFIX, SSE_SUFFIX_LEN);
 }
 
-size_t build_chunk_prefix(char *buf, size_t size, const char *event, uint32_t id, uint32_t reconnect, bool with_data) {
+size_t build_chunk_prefix(char *buf, size_t size, ESPHOME_PGM_P event, uint32_t id, uint32_t reconnect,
+                          bool with_data) {
   size_t len = CHUNK_HDR_LEN;
   if (reconnect) {
     len = buf_append_printf(buf, size, len, "retry: %" PRIu32 "\r\n", reconnect);
@@ -63,7 +64,7 @@ size_t build_chunk_prefix(char *buf, size_t size, const char *event, uint32_t id
   if (id) {
     len = buf_append_printf(buf, size, len, "id: %" PRIu32 "\r\n", id);
   }
-  if (event && *event) {
+  if (event != nullptr) {
     len = buf_append_str(buf, size, len, "event: ");
     len = buf_append_str_p(buf, size, len, event);
     len = buf_append_str(buf, size, len, "\r\n");
