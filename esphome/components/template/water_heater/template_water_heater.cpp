@@ -10,6 +10,7 @@ ESPHOME_LOG_TAG(TAG, "template.water_heater");
 TemplateWaterHeater::TemplateWaterHeater() = default;
 
 void TemplateWaterHeater::setup() {
+#ifdef USE_WATER_HEATER_PREFERENCES
   if (this->restore_mode_ == TemplateWaterHeaterRestoreMode::WATER_HEATER_RESTORE ||
       this->restore_mode_ == TemplateWaterHeaterRestoreMode::WATER_HEATER_RESTORE_AND_CALL) {
     auto restore = this->restore_state_();
@@ -18,6 +19,7 @@ void TemplateWaterHeater::setup() {
       restore->perform();
     }
   }
+#endif
   if (!this->current_temperature_f_.has_value() && !this->target_temperature_f_.has_value() &&
       !this->mode_f_.has_value() && !this->away_f_.has_value() && !this->is_on_f_.has_value())
     this->disable_loop();
