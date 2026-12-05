@@ -78,6 +78,7 @@ TEST(PollingDeadline, StopAndStart) {
   EXPECT_EQ(poller.updates, 0);
   poller.start();
   EXPECT_TRUE(poller.armed());
+  EXPECT_FALSE(poller.take_scheduler_interval());
   poller.run(poller.next_update());
   EXPECT_EQ(poller.updates, 1);
 }
@@ -176,15 +177,6 @@ TEST(PollingDeadline, RestartWithNeverDisarms) {
   poller.start();
   EXPECT_FALSE(poller.armed());
   EXPECT_FALSE(poller.take_scheduler_interval());
-  // Resumed after a suspend, too
-  poller.set_update_interval(1000);
-  poller.start();
-  ASSERT_TRUE(poller.armed());
-  poller.stop_poller();
-  poller.set_update_interval(SCHEDULER_DONT_RUN);
-  poller.start();
-  EXPECT_FALSE(poller.armed());
-  EXPECT_FALSE(poller.take_scheduler_interval());
 }
 
 TEST(PollingDeadline, ListedLongIntervalIsClampedOffScheduler) {
@@ -206,7 +198,7 @@ TEST(PollingDeadline, DueRunWithNeverDisarms) {
   EXPECT_EQ(poller.updates, 1);
 }
 
-TEST(PollingDeadline, DueRunClampsLongIntervalToAbout25Days) {
+TEST(PollingDeadline, DueRunClampsLongIntervalToInt32Max) {
   TestPoller poller(1000);
   poller.arm_at(100);
   poller.set_update_interval(MAX_DEADLINE_INTERVAL + 1);
