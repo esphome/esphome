@@ -1,6 +1,6 @@
 """Tests for reading a board's devicetree with Zephyr's own devicetree step."""
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterator
 import json
 import logging
 import os
@@ -12,6 +12,7 @@ import sys
 import time
 from types import ModuleType, SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -31,6 +32,7 @@ from esphome.components.zephyr.dts_lookup import (
     resolve_uart_node_label,
 )
 from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
 
 BOARD = "xiao_stm32c5"
@@ -54,11 +56,11 @@ class _Step:
         self.result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         self.raises: Exception | None = None
         self.monkeypatch = monkeypatch
-        # The step's inputs, older than any run; a space in a path is escaped in
-        # zephyr.dts.d
+        # The step's inputs, older than any run; a space, "#" or "$" in a path is
+        # escaped in zephyr.dts.d
         self.empty_c = tmp_path / "misc" / "empty_file.c"
         self.dts = tmp_path / "boards dir" / f"{BOARD}.dts"
-        self.dtsi = tmp_path / "soc.dtsi"
+        self.dtsi = tmp_path / "soc #2 $x" / "soc.dtsi"
         self.binding = tmp_path / "bindings" / "st,stm32-uart.yaml"
         self.west_config = self.workspace / ".west" / "config"
         self.gen_edt = self.workspace / "zephyr" / "scripts" / "dts" / "gen_edt.py"
@@ -66,6 +68,9 @@ class _Step:
         self.board_dirs = [self.dts.parent, tmp_path / "extension" / BOARD]
         self.board_ymls = [d / "board.yml" for d in self.board_dirs]
         self.revision = self.dts.parent / "revision.cmake"
+        self.pre_dt_board = self.dts.parent / "pre_dt_board.cmake"
+        # Sources named relative to the app folder in zephyr.dts.d
+        self.relative_sources: list[str] = []
         inputs = (
             self.empty_c,
             self.dts,
@@ -75,6 +80,7 @@ class _Step:
             self.west_config,
             *self.board_ymls,
             self.revision,
+            self.pre_dt_board,
         )
         for path in inputs:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -82,6 +88,7 @@ class _Step:
             touch(path, -1000)
         CORE.build_path = tmp_path / "build"
         CORE.config_path = tmp_path / "test.yaml"
+        CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
         monkeypatch.setattr(
             dts_lookup, "zephyr_variant", lambda: SimpleNamespace(toolchain=TOOLCHAIN)
         )
@@ -108,9 +115,10 @@ class _Step:
             out.mkdir(parents=True, exist_ok=True)
             data = self.edt if isinstance(self.edt, bytes) else pickle.dumps(self.edt)
             (out / "edt.pickle").write_bytes(data)
-            dts = str(self.dts).replace(" ", "\\ ")
+            dts, dtsi = (make_escape(p) for p in (self.dts, self.dtsi))
+            relative = "".join(f" \\\n {s}" for s in self.relative_sources)
             (out / "zephyr.dts.d").write_text(
-                f"empty_file.o: {self.empty_c} \\\n {dts} \\\n {self.dtsi}\n"
+                f"empty_file.o: {self.empty_c} \\\n {dts} \\\n {dtsi}{relative}\n"
             )
             (out / "dts_bindings_used.txt").write_text(f"{self.binding}\n")
             # CMake-style paths, as Zephyr writes them
@@ -121,6 +129,11 @@ class _Step:
         return self.result
 
 
+def make_escape(path: Path) -> str:
+    """`path` as GCC writes it in a dependency file."""
+    return str(path).replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
+
+
 def touch(path: Path, offset: float) -> None:
     """Set `path`'s time to now plus `offset` seconds."""
     when = time.time() + offset
@@ -128,9 +141,11 @@ def touch(path: Path, offset: float) -> None:
 
 
 @pytest.fixture
-def step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Step:
+def step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Step]:
     CORE.data[KEY_ZEPHYR] = {KEY_BOARD_EDT_CACHE: {}}
-    return _Step(tmp_path, monkeypatch)
+    # The lookup sets the configured environment variables in os.environ
+    with mock.patch.dict(os.environ):
+        yield _Step(tmp_path, monkeypatch)
 
 
 def test_get_edt_runs_zephyrs_dts_step(step: _Step) -> None:
@@ -159,6 +174,43 @@ def test_get_edt_runs_zephyrs_dts_step(step: _Step) -> None:
     assert step.installed == [(step.workspace, TOOLCHAIN)]
     # Before unpickling: edt.pickle's classes come from the workspace's edtlib
     assert step.edtlib_bases == [step.workspace / "zephyr"]
+
+
+def test_get_edt_with_a_relative_build_path(
+    step: _Step, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CMake runs in the workspace, so it gets the build folder as an absolute path."""
+    monkeypatch.chdir(tmp_path)
+    CORE.build_path = Path("build")
+
+    assert _get_edt(BOARD) == {"nodes": 1}
+
+    [(cmd, _)] = step.calls
+    build_dir = tmp_path / "build" / ".zephyr_dts"
+    assert cmd[cmd.index("-S") + 1] == str(build_dir / "app")
+    assert cmd[cmd.index("-B") + 1] == str(build_dir)
+
+
+def test_get_edt_uses_the_configured_environment(
+    step: _Step, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """esphome.environment_variables reach the step before core sets them; as in the
+    build, they win over the process environment and ESPHome's own variables win
+    over them."""
+    monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "process.overlay")
+    _configured_env().update(
+        EXTRA_DTC_OVERLAY_FILE="configured.overlay",
+        ZEPHYR_TOOLCHAIN_VARIANT="gnuarmemb",
+        PATH="configured-path",
+    )
+
+    _get_edt(BOARD)
+
+    [(_, kwargs)] = step.calls
+    env = kwargs["env"]
+    assert env["EXTRA_DTC_OVERLAY_FILE"] == "configured.overlay"
+    assert env["ZEPHYR_TOOLCHAIN_VARIANT"] == "zephyr"
+    assert env["PATH"] == os.pathsep.join((str(step.python.parent), "configured-path"))
 
 
 def test_get_edt_is_read_once_per_board(step: _Step) -> None:
@@ -297,28 +349,79 @@ def test_get_edt_reuses_the_last_run(step: _Step) -> None:
     assert step.edtlib_bases == [step.workspace / "zephyr"] * 2
 
 
-def test_get_edt_reuses_a_board_without_revision_cmake(step: _Step) -> None:
+@pytest.mark.parametrize("name", ["revision", "pre_dt_board"])
+def test_get_edt_reuses_a_board_without_the_cmake_file(step: _Step, name: str) -> None:
     """Most boards have none; Zephyr then doesn't read it."""
-    step.revision.unlink()
+    getattr(step, name).unlink()
     _get_edt(BOARD)
     _second_build()
     assert len(step.calls) == 1
 
 
-def test_get_edt_reruns_when_revision_cmake_is_added(
-    step: _Step, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("name", ["revision", "pre_dt_board"])
+def test_get_edt_reruns_when_the_cmake_file_is_added(
+    step: _Step, caplog: pytest.LogCaptureFixture, name: str
 ) -> None:
-    step.revision.unlink()
+    path: Path = getattr(step, name)
+    path.unlink()
     _get_edt(BOARD)
     # Written before the last run, so only the input list shows it
-    step.revision.write_text("")
-    touch(step.revision, -10)
+    path.write_text("", encoding="utf-8")
+    touch(path, -10)
     with caplog.at_level(logging.INFO, logger=dts_lookup.__name__):
         _second_build()
     assert len(step.calls) == 2
     assert re.search(
-        "input files added or gone: .*revision.cmake$", caplog.text, re.MULTILINE
+        f"input files added or gone: .*{path.name}$", caplog.text, re.MULTILINE
     )
+
+
+def _relative_source(step: _Step) -> Path:
+    """Zephyr's preprocessor runs in the app folder, so a relative path in
+    zephyr.dts.d is relative to it."""
+    overlay = CORE.relative_build_path(".zephyr_dts") / "app" / "my.overlay"
+    step.relative_sources = [overlay.name]
+    return overlay
+
+
+def _board_aliases(relative: bool) -> Callable[[_Step], Path]:
+    """Zephyr includes the ZEPHYR_BOARD_ALIASES file to pick the board; a relative
+    one from the workspace, where CMake runs."""
+
+    def _setup(step: _Step) -> Path:
+        aliases = step.workspace / "aliases.cmake"
+        step.monkeypatch.setenv(
+            "ZEPHYR_BOARD_ALIASES", aliases.name if relative else str(aliases)
+        )
+        return aliases
+
+    return _setup
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [_relative_source, _board_aliases(False), _board_aliases(True)],
+    ids=["relative_source", "board_aliases", "relative_board_aliases"],
+)
+def test_get_edt_watches_each_input_from_its_folder(
+    step: _Step,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    setup: Callable[[_Step], Path],
+) -> None:
+    """The file is found from the right folder, not ESPHome's working folder: the
+    next build reuses the run, and one after a change to the file reruns it."""
+    path = setup(step)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    touch(path, -1000)
+    monkeypatch.chdir(tmp_path)
+    _get_edt(BOARD)
+    _second_build()
+    assert len(step.calls) == 1
+    touch(path, 10)
+    _second_build()
+    assert len(step.calls) == 2
 
 
 def _out_dir() -> Path:
@@ -331,6 +434,10 @@ def _build_info() -> Path:
 
 def _args_file() -> Path:
     return CORE.relative_build_path(".zephyr_dts") / "esphome_dts_args.json"
+
+
+def _configured_env() -> dict[str, str]:
+    return CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
 
 
 def _edit_args(**changes: Any) -> None:
@@ -363,6 +470,12 @@ def _edit_args(**changes: Any) -> None:
             lambda s: s.revision.unlink(),
             "input files added or gone: .*revision.cmake$",
         ),
+        # Included before the dts module, so its flags and overlays count
+        (lambda s: touch(s.pre_dt_board, 10), "pre_dt_board.cmake changed"),
+        (
+            lambda s: s.pre_dt_board.unlink(),
+            "input files added or gone: .*pre_dt_board.cmake$",
+        ),
         # A project was fetched
         (
             lambda s: touch(s.west_config, 10),
@@ -394,6 +507,10 @@ def _edit_args(**changes: Any) -> None:
         (lambda s: _edit_args(cmd=[]), "the board or CMake arguments changed$"),
         (
             lambda s: s.monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "b.overlay"),
+            "the environment changed$",
+        ),
+        (
+            lambda s: _configured_env().update(EXTRA_DTC_OVERLAY_FILE="b.overlay"),
             "the environment changed$",
         ),
         (
@@ -550,7 +667,7 @@ def test_get_edt_when_the_input_files_cant_be_listed(
 ) -> None:
     """The devicetree is still returned; only the next build pays a rerun."""
 
-    def _fail(out_dir: Path) -> list[Path]:
+    def _fail(out_dir: Path, app_dir: Path) -> list[Path]:
         raise ValueError("zephyr.dts.d lists no sources")
 
     monkeypatch.setattr(dts_lookup, "_input_files", _fail)
