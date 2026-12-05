@@ -219,9 +219,10 @@ TEST(MAX170xxTest, QuickStartOnlyWhenLevelPlainlyDisagreesWithVoltage) {
   static constexpr QuickStartCase CASES[] = {
       {4100, 0x00B3, true},   // charged while asleep after a deep discharge: 0.7%
       {3680, 0x000D, false},  // part way through that charge; within the margin
-      {3900, 0x09FF, true},   // both limits, just inside
-      {3890, 0x0000, false},  // just outside
-      {3900, 0x0A00, false},  // just outside
+      {4000, 0x09FF, true},   // both limits, just inside
+      {3990, 0x0000, false},  // just outside
+      {4000, 0x0A00, false},  // just outside
+      {3900, 0x0300, false},  // a nearly empty cell charging fast
       {3400, 0x5A00, true},   // discharged while asleep: 90%
       {3500, 0x4600, true},   // both limits, just inside
       {3510, 0x6400, false},  // just outside

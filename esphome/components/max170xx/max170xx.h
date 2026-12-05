@@ -34,9 +34,10 @@ static constexpr uint16_t STATUS_HD = 0x1000;
 static constexpr float VCELL_VOLTS_PER_LSB = 78.125e-6f;
 // One count is 5/64 mV
 static constexpr uint16_t vcell_raw(uint32_t millivolts) { return millivolts * 64 / 5; }
-// A single Li-ion cell rests near 75% at 3.90 V and near 10% at 3.50 V; the wide margins absorb charge current
+// A single Li-ion cell rests near 85% at 4.00 V and near 10% at 3.50 V; the wide margins absorb charge current
 // and load, so only an estimate that is plainly wrong after sleeping through a charge or discharge is restarted.
-static constexpr uint16_t QUICK_START_VCELL_HIGH = vcell_raw(3900);
+// A small cell charging fast can read 3.9 V while nearly empty, so the upper limit stays at 4.00 V.
+static constexpr uint16_t QUICK_START_VCELL_HIGH = vcell_raw(4000);
 static constexpr uint8_t QUICK_START_SOC_BELOW = 10;
 static constexpr uint16_t QUICK_START_VCELL_LOW = vcell_raw(3500);
 static constexpr uint8_t QUICK_START_SOC_FROM = 70;
