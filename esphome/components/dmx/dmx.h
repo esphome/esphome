@@ -26,12 +26,16 @@
 #include <esp_dmx.h>
 #include "driver/uart.h"
 
+#ifdef USE_ESP32
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#define ESPHOME_DMX_HAS_RX_TASK
+#endif
+
 #if __has_include(<rdm/responder.h>)
 #include <rdm/responder.h>
 #include "rdm/responder/include/utils.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
-#include "freertos/task.h"
 #define ESPHOME_DMX_HAS_RDM
 #endif
 
@@ -78,10 +82,13 @@ enum class RdmChannelType : uint8_t {
 struct RdmChannel {
   RdmChannelType type{RdmChannelType::RDM_CHANNEL_TYPE_FIXED};
   uint16_t dmx_address{1};
+  uint8_t rdm_registration_flags{0};
 #if defined(USE_SENSOR) && defined(USE_NUMBER)
   number::Number *number_entity{nullptr};
   uint16_t last_number_address{0};
   uint16_t pending_rdm_address{0};
+  uint16_t pending_number_address{0};
+  bool pending_number_address_valid{false};
   bool number_state_initialized{false};
   bool rdm_confirmation_pending{false};
   uint32_t rdm_confirmation_started{0};
@@ -141,6 +148,7 @@ class DMXComponent : public Component {
 
 #if defined(USE_SENSOR) && defined(USE_NUMBER)
   SLOT_LIST_REQUIRES(DMX_DYNAMIC_SENSOR_COUNT)
+
   void register_dynamic_channel_sensor(number::Number *channel_number, sensor::Sensor *sens) {
     this->dynamic_sensors_.push_back({channel_number, sens});
 
@@ -169,19 +177,23 @@ class DMXComponent : public Component {
 
  protected:
 #ifdef USE_SENSOR
-  void publish_inputs_(size_t received_size);
+  void publish_inputs_(const std::bitset<513> &updated_channels);
 #endif
 
 #ifdef ESPHOME_DMX_HAS_RDM
   void setup_rdm_();
+  void register_rdm_channels_();
   void sync_rdm_to_numbers_();
   void sync_numbers_to_rdm_();
+#endif
 
+#ifdef ESPHOME_DMX_HAS_RX_TASK
   struct RxPacket {
     size_t size;
     uint8_t data[DMX_PACKET_SIZE];
   };
 
+  void mark_rx_frame_received_();
   static void rx_task_(void *arg);
 #endif
 
@@ -221,6 +233,17 @@ class DMXComponent : public Component {
 
   bool rdm_enabled_{true};
 
+#ifdef ESPHOME_DMX_HAS_RX_TASK
+  TaskHandle_t rx_task_handle_{nullptr};
+
+  // The RX task writes new slot values; the loop processes them later.
+  SemaphoreHandle_t rx_cache_mutex_{nullptr};
+  uint8_t rx_cache_data_[DMX_PACKET_SIZE]{};
+  std::bitset<513> rx_pending_channels_{};
+  std::atomic<uint32_t> rx_last_frame_ms_{0};
+  std::atomic_bool rx_frame_pending_{false};
+#endif
+
 #ifdef ESPHOME_DMX_HAS_RDM
   [[no_unique_address]] SlotList<RdmChannel, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT> rdm_channels_{};
 
@@ -230,14 +253,13 @@ class DMXComponent : public Component {
   [[no_unique_address]] SlotList<rdm_parameter_definition_t, DMX_STATIC_SENSOR_COUNT + DMX_DYNAMIC_SENSOR_COUNT>
       rdm_definitions_{};
 
-  QueueHandle_t rx_queue_{nullptr};
-  TaskHandle_t rx_task_handle_{nullptr};
+  SemaphoreHandle_t rdm_mutex_{nullptr};
 
   std::atomic_bool rdm_update_pending_{false};
 #endif
 
  private:
-  // Tracks which DMX channels have ever been received.
+  // Tracks which DMX channels have been received since the last timeout.
   // Index 0 is reserved for the DMX start code.
   std::bitset<513> received_channels_{};
 };
