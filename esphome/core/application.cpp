@@ -111,6 +111,7 @@ void Application::setup() {
   if (!this->any_component_has_status_flag_(STATUS_LED_WARNING))
     this->app_state_ &= ~STATUS_LED_WARNING;
   this->app_state_ |= APP_STATE_SETUP_COMPLETE;
+  ESPPreferences::setup_complete();
 
   ESP_LOGI(TAG, "setup() finished successfully!");
 
