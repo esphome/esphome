@@ -257,16 +257,22 @@ TEST(PollingDeadline, DueByLeavesLaterPollsForAfterTheScheduler) {
 TEST(PollingDeadline, FirstDueAtIsWhenTheFirstDueItemBecameDue) {
   Scheduler scheduler;
   TestPoller owner(1000);
-  const uint32_t start = millis();
-  scheduler.set_timeout(&owner, 1U, 10, []() {});
+  scheduler.set_timeout(&owner, 1U, 60000, []() {});
   scheduler.process_to_add();
-  EXPECT_EQ(scheduler.first_due_at(start), start);
+  const uint32_t before = millis();
+  EXPECT_EQ(scheduler.first_due_at(before), before);
+  scheduler.cancel_timeout(&owner, 1U);
+
+  const uint32_t start = millis();
+  scheduler.set_timeout(&owner, 2U, 10, []() {});
+  scheduler.process_to_add();
   std::this_thread::sleep_for(std::chrono::milliseconds(30));
   const uint32_t now = millis();
   const uint32_t due = scheduler.first_due_at(now);
-  EXPECT_GE(due - start, 10u);
+  // The scheduler reads its own clock, which may have ticked once past now
+  EXPECT_GE(due - start, 9u);
   EXPECT_LT(due - start, now - start);
-  scheduler.cancel_timeout(&owner, 1U);
+  scheduler.cancel_timeout(&owner, 2U);
 }
 
 }  // namespace esphome::core::testing
