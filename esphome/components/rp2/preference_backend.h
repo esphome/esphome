@@ -14,7 +14,7 @@ class RP2PreferenceBackend final {
 
   uint32_t type = 0;
   uint16_t offset = 0;
-  uint16_t old_offset = 0;  // in the format of firmware before the 32-bit check
+  uint16_t old_offset = 0;  // pre-2027.1.0 layout
 };
 
 class RP2Preferences;

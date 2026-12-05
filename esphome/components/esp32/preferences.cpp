@@ -133,7 +133,7 @@ struct RtcStore {
   static constexpr size_t STEP = 4;
   static constexpr size_t MAX_RECORD = sizeof(s_rtc_storage);
   size_t size() const { return sizeof(s_rtc_storage); }
-  // RTC memory holds garbage after a power-on or brownout, and a deep sleep wake runs the same firmware
+  // No search after a power-on or brownout (garbage) or a deep sleep wake (same firmware)
   bool kept() const {
     const esp_reset_reason_t reason = esp_reset_reason();
     return reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP;

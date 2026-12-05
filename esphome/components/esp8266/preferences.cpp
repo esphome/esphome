@@ -129,10 +129,10 @@ static bool load_from_rtc(size_t offset, uint32_t *data, size_t len) {
 static constexpr size_t PREF_MAX_BUFFER_WORDS =
     ESP8266_FLASH_STORAGE_SIZE > RTC_NORMAL_REGION_WORDS ? ESP8266_FLASH_STORAGE_SIZE : RTC_NORMAL_REGION_WORDS;
 
-// RTC memory holds garbage after a power-on, and a deep sleep wake runs the same firmware, so neither is searched
+// No search after a power-on (garbage) or a deep sleep wake (same firmware)
 static bool rtc_kept() { return resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE; }
 
-// The slot search copy holds the flash sector, then RTC memory when it was kept
+// The snapshot holds the flash sector, then RTC memory when kept
 static constexpr size_t FLASH_BYTES = ESP8266_FLASH_STORAGE_SIZE * 4;
 static constexpr size_t RTC_BYTES = PREF_TOTAL_WORDS * 4;
 
@@ -142,7 +142,7 @@ static void fill_snapshot(uint32_t *words) {
     load_from_rtc(0, words + ESP8266_FLASH_STORAGE_SIZE, PREF_TOTAL_WORDS);
 }
 
-// Records and accesses are whole words; rtc_pref_load() and rtc_pref_save() keep their buffers word aligned
+// rtc_pref_load() and rtc_pref_save() pass word-aligned buffers
 struct Store {
   static constexpr size_t STEP = 4;
   static constexpr size_t MAX_RECORD = PREF_MAX_BUFFER_WORDS * 4;
@@ -150,7 +150,7 @@ struct Store {
   size_t size() const { return this->in_flash ? FLASH_BYTES : RTC_BYTES; }
   bool kept() const { return this->in_flash || rtc_kept(); }
   bool read(size_t at, uint8_t *dest, size_t n) const {
-    // Zeroed: clang-analyzer cannot tie the words the loops below fill to the record bytes the check reads
+    // Zeroed only for clang-analyzer, which cannot see the loads fill it
     memset(dest, 0, n);
     auto *words = reinterpret_cast<uint32_t *>(dest);
     return this->in_flash ? load_from_flash(at / 4, words, n / 4) : load_from_rtc(at / 4, words, n / 4);

@@ -9,21 +9,15 @@
 
 namespace esphome {
 
-// Shared storage format and load/save logic of the slot-based preference backends.
-//
-// A record is the value's bytes followed by a 32-bit check seeded with the preference's `type` (its hashed key); RP2
-// mixes the value's length into the seed (rtc_pref_seed_with_length). RTC memory (ESP8266, ESP32) and the ESP8266 flash
-// buffer pad the value to whole 32-bit words; RP2 packs records at byte offsets. The backends supply only their
-// storage, as a `Store`.
+// Record format and load/save logic shared by the slot-based preference backends.
+// A record is the value's bytes, zero padded to the slot size, followed by a 32-bit check.
 
-/// Size of the check after the value's bytes.
 static constexpr size_t RTC_PREF_CHECK_SIZE = 4;
 
 /// Round a byte count up to whole 32-bit words.
 inline size_t rtc_pref_bytes_to_words(size_t bytes) { return (bytes + 3) / 4; }
 
-/// Check over `size` bytes taken as 32-bit little-endian words, the last one zero padded. (Not a true CRC -- it XORs
-/// each word after a Fibonacci-hash multiply.)
+/// Check over `size` bytes as little-endian 32-bit words, the last one zero padded.
 inline uint32_t rtc_pref_checksum(const uint8_t *data, size_t size, uint32_t seed) {
   uint32_t checksum = seed;
   for (size_t i = 0; i < size; i += 4) {
@@ -36,13 +30,12 @@ inline uint32_t rtc_pref_checksum(const uint8_t *data, size_t size, uint32_t see
   return checksum;
 }
 
-/// A seed that mixes the length in, so keys whose low bits differ like their lengths (`Lamp 0` and `Lamp 5`) still
-/// differ
+/// Mixes the length in, so keys whose low bits differ like their lengths (`Lamp 0`, `Lamp 5`) still differ.
 inline uint32_t rtc_pref_seed_with_length(uint32_t type, size_t len) {
   return type ^ (static_cast<uint32_t>(len) * UINT32_C(2654435769));
 }
 
-/// Encode `len` data bytes into `record`: `size` bytes, zero padded after the data, then the check.
+/// Encode `len` data bytes into `record`: `size` bytes then the check.
 inline void rtc_pref_encode_record(uint8_t *record, uint32_t seed, size_t size, const uint8_t *data, size_t len) {
   memset(record, 0, size);
   memcpy(record, data, len);
@@ -50,8 +43,7 @@ inline void rtc_pref_encode_record(uint8_t *record, uint32_t seed, size_t size, 
   memcpy(record + size, &check, sizeof(check));
 }
 
-/// Verify the check of a record of `size` bytes and, on success, copy `len` bytes out to `data`. Returns false
-/// on a mismatch (e.g. the record was never written or RTC memory holds power-on garbage).
+/// Verify the check of a record of `size` bytes and, on success, copy `len` bytes out to `data`.
 inline bool rtc_pref_decode_record(const uint8_t *record, uint32_t seed, size_t size, uint8_t *data, size_t len) {
   uint32_t check;
   memcpy(&check, record + size, sizeof(check));
@@ -61,9 +53,8 @@ inline bool rtc_pref_decode_record(const uint8_t *record, uint32_t seed, size_t 
   return true;
 }
 
-/// RP2 record of firmware before 2027.1.0 at `offset` of `bytes`: the value's bytes and an 8-bit check seeded by
-/// the key only, too weak to search for; remove in 2027.7.0. Erased flash is no record, although its check matches
-/// for 1 key in 256.
+/// RP2 record of firmware before 2027.1.0, with an 8-bit check; remove in 2027.7.0.
+/// Erased flash is rejected: its check matches for 1 key in 256.
 inline bool rtc_pref_decode_byte_record(const uint8_t *bytes, size_t bytes_size, size_t offset, uint32_t type,
                                         uint8_t *data, size_t len) {
   const std::array<uint8_t, 4> key = decode_value(type);
@@ -78,10 +69,8 @@ inline bool rtc_pref_decode_byte_record(const uint8_t *bytes, size_t bytes_size,
   return true;
 }
 
-/// The heap copy of the platform's preference storage, taken at the first miss during setup, before values that move
-/// or save replace other records, so the values still to load find theirs; Application::setup() releases it. Bit 0 is
-/// set in safe mode, which creates only some values: a record found in another slot is loaded but not moved, because
-/// the new slot can belong to a value this boot does not create.
+/// Pointer to the setup-time copy of the storage, with bit 0 set in safe mode. Safe mode loads but never moves a
+/// record: it creates only some values, so the new slot can belong to one it skipped.
 inline uintptr_t rtc_pref_state = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 inline bool rtc_pref_safe_mode() { return rtc_pref_state & 1; }
@@ -90,26 +79,19 @@ inline uint32_t *rtc_pref_snapshot_words() {
   return reinterpret_cast<uint32_t *>(rtc_pref_state & ~uintptr_t{1});  // NOLINT(performance-no-int-to-ptr)
 }
 
-/// The copy; with `take` (only during setup), filled by `fill(words)` first if there is none. nullptr when there is
-/// none.
+/// The copy, or nullptr; `take` creates it with `fill` if missing.
 const uint8_t *rtc_pref_snapshot(bool take, size_t size_words, void (*fill)(uint32_t *words));
 void rtc_pref_release_snapshot();
 
-// A Store is the storage of one backend, as rtc_pref_load() and rtc_pref_save() use it. Offsets are in bytes.
-//   static constexpr size_t STEP;        record alignment: 4 on word storage, 1 on RP2
-//   static constexpr size_t MAX_RECORD;  largest record, value and check
-//   size_t size() const;                 bytes of storage holding records
-//   bool kept() const;                   the storage survived the reset (RTC memory: not after a power-on)
-//   bool read(size_t at, uint8_t *dest, size_t n) const;   in whole words on word storage
-//   bool write(size_t at, const uint8_t *src, size_t n) const;
-//   const uint8_t *snapshot(bool take) const;  this storage in rtc_pref_snapshot()
+// A Store provides, with offsets in bytes:
+//   STEP (record alignment), MAX_RECORD (value and check), size(), kept() (survived the reset),
+//   read(at, dest, n), write(at, src, n) (whole words on word storage) and snapshot(take).
 
-/// `len` rounded up to the record alignment: the slot size of a value of `len` bytes.
+/// Slot size of a value of `len` bytes.
 template<typename Store> constexpr size_t rtc_pref_padded(size_t len) {
   return (len + Store::STEP - 1) / Store::STEP * Store::STEP;
 }
 
-/// Encodes `len` bytes into a record of `size` bytes and writes it to the value's slot `own`.
 template<typename Store>
 bool rtc_pref_save(const Store &store, size_t own, uint32_t seed, size_t size, const uint8_t *data, size_t len) {
   if (rtc_pref_padded<Store>(len) != size || size + RTC_PREF_CHECK_SIZE > Store::MAX_RECORD ||
@@ -120,9 +102,8 @@ bool rtc_pref_save(const Store &store, size_t own, uint32_t seed, size_t size, c
   return store.write(own, record, size + RTC_PREF_CHECK_SIZE);
 }
 
-/// Loads the value from its slot `own`. On a miss it looks for the record where the previous firmware left it (during
-/// setup in the copy taken at the first miss, else in the storage), moves it to `own` and retires the old copy; safe
-/// mode moves nothing.
+/// Loads the value from slot `own`; on a miss, finds the record another slot holds, moves it to `own` and retires
+/// the old copy. During setup the search reads the copy taken at the first miss, so moved records do not hide others.
 template<typename Store>
 bool rtc_pref_load(const Store &store, size_t own, uint32_t seed, size_t size, uint8_t *data, size_t len) {
   const size_t total = size + RTC_PREF_CHECK_SIZE;
@@ -143,7 +124,7 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t seed, size_t size, u
         continue;
       if (rtc_pref_safe_mode())
         return true;
-      // Retire the old copy unless the new slot overlaps it or another value has written there
+      // Retire the old copy unless the slots overlap or another value has written there
       uint32_t check;
       memcpy(&check, record + size, sizeof(check));
       uint32_t live;
