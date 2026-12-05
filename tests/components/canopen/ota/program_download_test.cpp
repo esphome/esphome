@@ -1,0 +1,406 @@
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "esphome/components/canopen/ota/program_download.h"
+#include "../fake_canbus.h"
+
+namespace esphome::canopen::testing {
+
+struct FakeBackend {
+  std::vector<uint8_t> written;
+  int begins{0};
+  int aborts{0};
+  int ends{0};
+  size_t begin_size{1};
+  ota::OTAResponseTypes begin_ret{ota::OTA_RESPONSE_OK};
+  ota::OTAResponseTypes write_ret{ota::OTA_RESPONSE_OK};
+  ota::OTAResponseTypes end_ret{ota::OTA_RESPONSE_OK};
+
+  ota::OTAResponseTypes begin(size_t size, ota::OTAType = ota::OTA_TYPE_UPDATE_APP) {
+    this->begins++;
+    this->begin_size = size;
+    return this->begin_ret;
+  }
+  void set_update_md5(const char *) { ADD_FAILURE() << "the hub OTA has no MD5"; }
+  ota::OTAResponseTypes write(uint8_t *data, size_t len) {
+    if (this->write_ret == ota::OTA_RESPONSE_OK)
+      this->written.insert(this->written.end(), data, data + len);
+    return this->write_ret;
+  }
+  ota::OTAResponseTypes end() {
+    this->ends++;
+    return this->end_ret;
+  }
+  void abort() { this->aborts++; }
+  static constexpr bool supports_compression() { return false; }
+};
+static_assert(ota::OTABackendContract<FakeBackend>);
+
+// the state notifications, as global OTA listeners (BLE trackers, media players) get them
+struct StateLog : ota::OTAStateListener {
+  std::vector<ota::OTAState> states;
+  void on_ota_state(ota::OTAState state, float, uint8_t) override { this->states.push_back(state); }
+};
+
+// an automation writing program control from a state callback, through the OD as a lambda would
+struct ControlWriter : ota::OTAStateListener {
+  TestHub *hub;
+  ota::OTAState on;
+  uint8_t value;
+  std::vector<OdResult> results;
+  ControlWriter(TestHub *hub, ota::OTAState on, uint8_t value) : hub(hub), on(on), value(value) {}
+  void on_ota_state(ota::OTAState state, float, uint8_t) override {
+    if (state == this->on)
+      this->results.push_back(this->hub->get_od().write(ProgramDownload::OD_PROGRAM_CONTROL, 1, &this->value, 1));
+  }
+};
+
+class TestOta : public ProgramDownload {
+ public:
+  TestOta() { this->delay_ms_ = 0; }
+  FakeBackend &backend() { return this->fake_; }
+  int reboots{0};
+
+ protected:
+  ota::OTAResponseTypes backend_begin() override { return this->fake_.begin(0); }
+  ota::OTAResponseTypes backend_write(const uint8_t *data, size_t len) override {
+    return this->fake_.write(const_cast<uint8_t *>(data), len);
+  }
+  ota::OTAResponseTypes backend_end() override { return this->fake_.end(); }
+  void backend_abort() override { this->fake_.abort(); }
+  void reboot() override { this->reboots++; }
+
+  FakeBackend fake_;
+};
+
+using Ota = ProgramDownload;
+
+class ProgramDownloadTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    this->ota_.set_canopen(&this->hub_);
+    this->ota_.add_state_listener(&this->log_);
+    this->hub_.setup();
+    this->ota_.setup();
+  }
+  OdResult control_(uint8_t value) { return this->hub_.get_od().write(Ota::OD_PROGRAM_CONTROL, 1, &value, 1); }
+  // the image in chunks, as an SDO transfer delivers it: the size is 0 until the last chunk
+  OdResult chunks_(const std::vector<uint8_t> &image, size_t chunk, bool finish = true) {
+    OD_IO_t io;
+    EXPECT_EQ(OD_getSub(this->hub_.get_od().find(Ota::OD_PROGRAM_DATA), 1, &io, false), ODR_OK);
+    io.stream.dataLength = 0;
+    size_t pos = 0;
+    OdResult ret = OdResult::OD_RESULT_PARTIAL;
+    while (pos < image.size()) {
+      size_t n = std::min(chunk, image.size() - pos);
+      if (finish && pos + n == image.size())
+        io.stream.dataLength = image.size();
+      OD_size_t written = 0;
+      ret = static_cast<OdResult>(io.write(&io.stream, image.data() + pos, n, &written));
+      if (ret != OdResult::OD_RESULT_PARTIAL && ret != OdResult::OD_RESULT_OK)
+        return ret;
+      pos += n;
+    }
+    return ret;
+  }
+  template<typename T> T read_(uint16_t index) {
+    OD_IO_t io;
+    EXPECT_EQ(OD_getSub(this->hub_.get_od().find(index), 1, &io, false), ODR_OK);
+    T value{};
+    OD_size_t n = 0;
+    EXPECT_EQ(io.read(&io.stream, &value, sizeof(value), &n), ODR_OK);
+    return value;
+  }
+  uint8_t status_() { return this->read_<uint8_t>(Ota::OD_PROGRAM_CONTROL); }
+  uint32_t crc_() { return this->read_<uint32_t>(Ota::OD_PROGRAM_ID); }
+  uint32_t flash_() { return this->read_<uint32_t>(Ota::OD_FLASH_STATUS); }
+  void prepare_() {
+    ASSERT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+    ASSERT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+  }
+
+  FakeCanbus bus_;
+  TestHub hub_{&this->bus_};
+  TestOta ota_;
+  StateLog log_;
+  const std::vector<uint8_t> image_{'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+};
+
+TEST(ProgramDownloadCrc, MatchesZlib) {
+  const uint8_t data[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+  // the check value of CRC-32, zlib.crc32(b"123456789")
+  EXPECT_EQ(crc32_update(0, data, sizeof(data)), 0xCBF43926u);
+  EXPECT_EQ(crc32_update(crc32_update(0, data, 4), data + 4, 5), 0xCBF43926u);
+  EXPECT_EQ(crc32_update(0, data, 0), 0u);
+}
+
+TEST_F(ProgramDownloadTest, InitialState) {
+  EXPECT_EQ(this->status_(), Ota::CONTROL_START);
+  EXPECT_EQ(this->crc_(), 0u);
+  EXPECT_EQ(this->flash_(), 0u);
+}
+
+TEST_F(ProgramDownloadTest, WholeSequence) {
+  this->prepare_();
+  EXPECT_EQ(this->status_(), Ota::CONTROL_CLEAR);
+  EXPECT_EQ(this->ota_.backend().begins, 1);
+  EXPECT_EQ(this->ota_.backend().begin_size, 0u);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->ota_.backend().written, this->image_);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ(this->crc_(), 0xCBF43926u);
+  EXPECT_EQ(this->flash_(), 0u);
+  EXPECT_EQ(this->ota_.backend().ends, 0);
+
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+  // deferred: the reply to the write goes first
+  EXPECT_EQ(this->ota_.backend().ends, 0);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_START);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().ends, 1);
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+  EXPECT_EQ(this->ota_.reboots, 0);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.reboots, 1);
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_COMPLETED}));
+}
+
+TEST_F(ProgramDownloadTest, InProgressDuringDownload) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
+  EXPECT_EQ(this->flash_(), Ota::FLASH_IN_PROGRESS);
+  EXPECT_EQ(this->crc_(), 0u);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_CLEAR);
+}
+
+TEST_F(ProgramDownloadTest, ClearNeedsStop) {
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_NO_DATA);
+  EXPECT_EQ(this->ota_.backend().begins, 0);
+}
+
+TEST_F(ProgramDownloadTest, DataNeedsClear) {
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_EQ(this->ota_.backend().written.size(), 0u);
+  EXPECT_EQ((this->flash_() >> 1) & 0x7F, Ota::FLASH_NOT_CLEARED);
+}
+
+TEST_F(ProgramDownloadTest, StartNeedsWholeImage) {
+  this->prepare_();
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_NO_DATA);
+  EXPECT_EQ(this->chunks_(this->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_NO_DATA);
+  EXPECT_EQ(this->ota_.backend().ends, 0);
+}
+
+TEST_F(ProgramDownloadTest, StartWithoutImageOnlyRuns) {
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_START);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().ends, 0);
+}
+
+TEST_F(ProgramDownloadTest, StopAfterCrcMismatchDropsTheImage) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->crc_(), 0u);
+  // nothing left to start
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().ends, 0);
+}
+
+TEST_F(ProgramDownloadTest, StopDuringDownload) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->flash_(), 0u);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_HARDWARE);
+}
+
+TEST_F(ProgramDownloadTest, NewTransferAfterPartOfAnImageIsRefused) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
+  // a new SDO transfer: offset 0 again
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_EQ(this->ota_.backend().written, this->image_);
+}
+
+// a host that went away after clear or during the download: the session ends after SESSION_TIMEOUT_MS without writes,
+// the backend is released and the listeners resume
+TEST_F(ProgramDownloadTest, AbandonedSessionTimesOut) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
+  advance_loop_clock(Ota::SESSION_TIMEOUT_MS - 1000);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+  EXPECT_EQ(this->flash_(), Ota::FLASH_IN_PROGRESS);
+  advance_loop_clock(2000);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ(this->flash_(), 0u);
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT}));
+  // a new session works
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->crc_(), 0xCBF43926u);
+}
+
+// a downloaded image waiting for start times out too; each write restarts the time
+TEST_F(ProgramDownloadTest, DownloadedImageTimesOut) {
+  this->prepare_();
+  advance_loop_clock(Ota::SESSION_TIMEOUT_MS - 1000);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  advance_loop_clock(2000);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+  advance_loop_clock(Ota::SESSION_TIMEOUT_MS);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->crc_(), 0u);
+}
+
+TEST_F(ProgramDownloadTest, ClearAgainRestarts) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->ota_.backend().begins, 2);
+  EXPECT_EQ(this->crc_(), 0u);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->crc_(), 0xCBF43926u);
+  // the replaced session is ended for the listeners before the new one starts
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT, ota::OTA_STARTED}));
+}
+
+// writes from state callbacks are refused: they would change the session under the notification in progress
+TEST_F(ProgramDownloadTest, StopFromStartedCallbackIsRefused) {
+  ControlWriter writer(&this->hub_, ota::OTA_STARTED, Ota::CONTROL_STOP);
+  this->ota_.add_state_listener(&writer);
+  this->prepare_();
+  EXPECT_EQ(writer.results, (std::vector<OdResult>{OdResult::OD_RESULT_NO_DATA}));
+  EXPECT_EQ(this->status_(), Ota::CONTROL_CLEAR);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED}));
+}
+
+TEST_F(ProgramDownloadTest, ControlFromAbortCallbackIsRefused) {
+  ControlWriter writer(&this->hub_, ota::OTA_ABORT, Ota::CONTROL_STOP);
+  this->ota_.add_state_listener(&writer);
+  for (uint8_t value : {Ota::CONTROL_STOP, Ota::CONTROL_CLEAR}) {
+    SCOPED_TRACE(value);
+    writer.value = value;
+    writer.results.clear();
+    this->log_.states.clear();
+    this->prepare_();
+    EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+    // a clear replacing a downloaded session
+    EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(writer.results, (std::vector<OdResult>{OdResult::OD_RESULT_NO_DATA, OdResult::OD_RESULT_NO_DATA}));
+    EXPECT_EQ(this->status_(), Ota::CONTROL_CLEAR);
+    EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT, ota::OTA_STARTED,
+                                                             ota::OTA_ABORT, ota::OTA_STARTED}));
+    // the final stop's abort is refused too
+    EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  }
+}
+
+TEST_F(ProgramDownloadTest, StopFromProgressCallbackIsRefused) {
+  ControlWriter writer(&this->hub_, ota::OTA_IN_PROGRESS, Ota::CONTROL_STOP);
+  this->ota_.add_state_listener(&writer);
+  this->prepare_();
+  // the last chunk crosses 1 kB
+  std::vector<uint8_t> image(1024, 0x5A);
+  EXPECT_EQ(this->chunks_(image, 600), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(writer.results, (std::vector<OdResult>{OdResult::OD_RESULT_NO_DATA}));
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().ends, 1);
+}
+
+TEST_F(ProgramDownloadTest, BeginFailure) {
+  this->ota_.backend().begin_ret = ota::OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ((this->flash_() >> 1) & 0x7F, Ota::FLASH_UNSPECIFIED);
+  EXPECT_EQ(this->flash_() >> 16, uint32_t(ota::OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION));
+}
+
+// another OTA holds the backend: refused, without telling the listeners a session ended (theirs is still running)
+TEST_F(ProgramDownloadTest, BusyBackendNotifiesNothing) {
+  this->ota_.backend().begin_ret = ota::OTA_RESPONSE_ERROR_UPDATE_BUSY;
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_EQ(this->flash_() >> 16, uint32_t(ota::OTA_RESPONSE_ERROR_UPDATE_BUSY));
+  EXPECT_TRUE(this->log_.states.empty());
+}
+
+TEST_F(ProgramDownloadTest, WriteFailure) {
+  this->prepare_();
+  this->ota_.backend().write_ret = ota::OTA_RESPONSE_ERROR_WRITING_FLASH;
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ(this->crc_(), 0u);
+  EXPECT_EQ((this->flash_() >> 1) & 0x7F, Ota::FLASH_WRITE_ERROR);
+  // a stop keeps the error readable, a clear resets it
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  EXPECT_EQ((this->flash_() >> 1) & 0x7F, Ota::FLASH_WRITE_ERROR);
+  this->ota_.backend().write_ret = ota::OTA_RESPONSE_OK;
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->flash_(), 0u);
+}
+
+TEST_F(ProgramDownloadTest, CompressedImageIsRefused) {
+  this->prepare_();
+  // the first byte of the gzip header is enough, a chunk may split it
+  EXPECT_EQ(this->chunks_({0x1F, 0x8B, 0x08, 0x00}, 1), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_TRUE(this->ota_.backend().written.empty());
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ((this->flash_() >> 1) & 0x7F, Ota::FLASH_FORMAT_UNKNOWN);
+  EXPECT_EQ(this->flash_() >> 16, uint32_t(ota::OTA_RESPONSE_ERROR_MAGIC));
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  // only at the start of the image
+  this->prepare_();
+  EXPECT_EQ(this->chunks_({'1', 0x1F, 0x8B}, 1), OdResult::OD_RESULT_OK);
+}
+
+TEST_F(ProgramDownloadTest, EndFailureIsInFlashStatus) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  this->ota_.backend().end_ret = ota::OTA_RESPONSE_ERROR_UPDATE_END;
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ(this->crc_(), 0u);
+  EXPECT_EQ(this->flash_() >> 16, uint32_t(ota::OTA_RESPONSE_ERROR_UPDATE_END));
+}
+
+TEST_F(ProgramDownloadTest, InvalidControlValues) {
+  EXPECT_EQ(this->control_(2), OdResult::OD_RESULT_INVALID_VALUE);
+  EXPECT_EQ(this->control_(0x80), OdResult::OD_RESULT_INVALID_VALUE);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_START);
+}
+
+TEST_F(ProgramDownloadTest, ControlRefusedWhileFinishing) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_NO_DATA);
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_NO_DATA);
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+}
+
+}  // namespace esphome::canopen::testing
