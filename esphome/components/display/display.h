@@ -758,6 +758,11 @@ class Display : public PollingComponent {
   /// reports swapped dimensions but writes unswapped pixels.
   virtual bool pixel_axes_swapped() const { return rotation_swaps_axes(this->rotation_); }
 
+  /// True once after a driver without a framebuffer lost what was drawn on it, for example to a controller reset,
+  /// or had to drop a block it was given. A writer that keeps no copy of its own (LVGL, which honours it with
+  /// update_when_display_idle) then draws everything again. Reading clears it.
+  bool take_redraw_request() { return std::exchange(this->redraw_requested_, false); }
+
   /** Get the type of display that the buffer corresponds to. In case of dynamically configurable displays,
    * returns the type the display is currently configured to.
    */
@@ -838,6 +843,8 @@ class Display : public PollingComponent {
 
   void do_update_();
   void clear_clipping_();
+  /// Asks the writer to draw everything again (see take_redraw_request()).
+  void request_redraw_() { this->redraw_requested_ = true; }
 
   /// Watchdog feed for per pixel loops. App.feed_wdt() is already rate
   /// limited, but every call reads the clock; only every 256th pixel makes
@@ -872,6 +879,7 @@ class Display : public PollingComponent {
   std::vector<Rect> clipping_rectangle_;
   uint8_t wdt_pixel_counter_{0};
   bool show_test_card_{false};
+  bool redraw_requested_{false};
 };
 
 class DisplayPage final {
