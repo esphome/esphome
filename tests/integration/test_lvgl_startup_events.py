@@ -22,6 +22,8 @@ async def test_lvgl_startup_events(
         await client.device_info()
         # The text's initial publish, through its on_value
         await waiter.wait_for("TEXT on_press")
+        await waiter.wait_for("TEXT BINARY on_press")
         # The encoder's initial_focus, through the widget's on_focus
         await waiter.wait_for("FOCUS on_press")
+        await waiter.wait_for("FOCUS BINARY on_press")
         await waiter.wait_for("BOOT DONE")

@@ -24,6 +24,17 @@ binary_sensor:
     id: left_button
   - platform: template
     id: right_button
+  # Published from the text's on_value and the widget's on_focus
+  - platform: template
+    id: text_sensor
+    trigger_on_initial_state: true
+    on_press:
+      - logger.log: "TEXT BINARY on_press"
+  - platform: template
+    id: focus_sensor
+    trigger_on_initial_state: true
+    on_press:
+      - logger.log: "FOCUS BINARY on_press"
 
 # Both are pressed from LVGL code in the generated setup, before the listener blocks are installed
 button:
@@ -43,6 +54,9 @@ text:
     mode: text
     on_value:
       - button.press: text_button
+      - binary_sensor.template.publish:
+          id: text_sensor
+          state: true
 
 lvgl:
   displays: snapshot_display
@@ -60,3 +74,6 @@ lvgl:
         id: focus_widget
         on_focus:
           - button.press: focus_button
+          - binary_sensor.template.publish:
+              id: focus_sensor
+              state: true
