@@ -411,7 +411,7 @@ void PollingComponent::call_setup() {
   this->setup();
 }
 
-void PollingComponent::start_poller() { this->start_poller_(App.is_listed_poller_(this)); }
+void PollingComponent::start_poller() { this->start_poller_(App.is_listed_poller(this)); }
 
 void PollingComponent::start_poller_(bool listed) {
   this->stop_poller();

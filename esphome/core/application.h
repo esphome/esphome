@@ -493,7 +493,7 @@ class Application {
   }
   uint32_t __attribute__((noinline)) run_due_polls_(uint32_t now);
   /// Whether the poll deadline walk covers this poller; cold, for start_poller()
-  static bool is_listed_poller_(const PollingComponent *poller) {
+  static bool is_listed_poller(const PollingComponent *poller) {
     for (const PollingComponent *listed : app_lists::APP_POLLING_COMPONENT_LIST) {
       if (listed == poller)
         return true;
