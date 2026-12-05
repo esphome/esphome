@@ -653,6 +653,17 @@ TEST_F(Rp2OldRecords, ValueCreatedAfterSetupLoadsItsOldRecord) {
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, WIFI_CREDENTIALS}), (std::vector<uint32_t>{1, 7}));
 }
 
+TEST_F(Rp2OldRecords, ErasedFlashIsNoRecord) {
+  // The 8-bit check of an erased slot matches this key, whose bytes XOR to 0xFF
+  static constexpr uint32_t ERASED_MATCH = 0xFF;
+  Storage storage(Kind::RP2);
+  storage.reboot();
+  Slot slot = storage.make(ERASED_MATCH);
+  uint32_t state = 0;
+  EXPECT_FALSE(storage.load(slot, &state));
+  EXPECT_EQ(state, 0u);
+}
+
 TEST_F(Rp2OldRecords, ValueAddedInTheSameUpdateShiftsTheOnesAfterIt) {
   // Old records are read only in the slot the value had in the old layout; the 8-bit check is too weak to search
   // for them. The shifted values start from their defaults, as before, and are searched for from then on.

@@ -63,11 +63,17 @@ inline bool rtc_pref_decode_record(const uint8_t *record, uint32_t seed, size_t 
 }
 
 /// RP2 record of firmware before 2027.1.0 at `offset` of `bytes`: the value's bytes and an 8-bit check seeded by
-/// the key only, too weak to search for; remove in 2027.7.0.
+/// the key only, too weak to search for; remove in 2027.7.0. Erased flash is no record, although its check matches
+/// for 1 key in 256.
 inline bool rtc_pref_decode_byte_record(const uint8_t *bytes, size_t bytes_size, size_t offset, uint32_t type,
                                         uint8_t *data, size_t len) {
   const std::array<uint8_t, 4> key = decode_value(type);
   if (offset + len >= bytes_size || bytes[offset + len] != xor_bytes(bytes + offset, len, xor_bytes(key.data(), 4)))
+    return false;
+  bool erased = true;
+  for (size_t i = offset; i <= offset + len; i++)
+    erased &= bytes[i] == 0xFF;
+  if (erased)
     return false;
   memcpy(data, bytes + offset, len);
   return true;
@@ -132,7 +138,8 @@ bool rtc_pref_write_record(const Store &store, size_t own, uint32_t seed, size_t
 /// Encodes `len` bytes into a record of `size` bytes and writes it to the value's slot `own`.
 template<typename Store>
 bool rtc_pref_save(const Store &store, size_t own, uint32_t type, size_t size, const uint8_t *data, size_t len) {
-  if (size + RTC_PREF_CHECK_SIZE > Store::MAX_RECORD || own + size + RTC_PREF_CHECK_SIZE > store.size())
+  if (size + RTC_PREF_CHECK_SIZE > Store::MAX_RECORD ||
+      own + size + RTC_PREF_CHECK_SIZE > store.size())
     return false;
   alignas(uint32_t) uint8_t record[Store::MAX_RECORD];
   const uint32_t seed = rtc_pref_seed(type, len);
