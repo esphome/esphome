@@ -259,7 +259,7 @@ bool Application::any_component_has_status_flag_(uint8_t flag) const {
   // actual set→clear transition, so walking O(N) here is paid once per
   // transition — not once per loop iteration.
   for (auto *component : this->components_) {
-    if ((component->get_component_state() & flag) != 0)
+    if ((component->component_state_ & flag) != 0)
       return true;
   }
   return false;
