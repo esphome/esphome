@@ -741,7 +741,6 @@ inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(PollingCom
       if (interval == SCHEDULER_DONT_RUN) {
         poller->component_state_ &= ~COMPONENT_POLLER_ARMED;
       } else {
-        // update_interval is capped at about 24.8 days (INT32_MAX ms); longer intervals run every 24.8 days
         poller->next_update_ = tick + poll_deadline_interval(interval);
       }
       // Skipped while failed but kept armed: a component that recovers polls again

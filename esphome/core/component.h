@@ -540,11 +540,6 @@ class Component {
 #endif
 };
 
-/// The delay to the next deadline: 0 waits 1 ms so the loop still sleeps, as the scheduler's 0 -> 1 ms did
-inline uint32_t poll_deadline_interval(uint32_t interval) {
-  return std::clamp<uint32_t>(interval, 1, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
-}
-
 /** This class simplifies creating components that periodically check a state.
  *
  * You basically just need to implement the update() function, it will be called every update_interval ms
@@ -592,13 +587,18 @@ class PollingComponent : public Component {
 
   /// Run update() on each armed poller in [first, last) that is due at now and re-arm it.
   /// Returns the time after the last update(). Main loop only.
-  /// Defined in application.h, which has App.
+  /// Defined in application.h, which has App
   static inline uint32_t run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now);
   /// start_poller() for a poller the deadline walk covers when listed, else on the scheduler.
   void start_poller_(bool listed);
   /// Defined in application.h, which has App
   inline void arm_poller_(uint32_t deadline);
   bool is_poller_armed_() const { return (this->component_state_ & COMPONENT_POLLER_ARMED) != 0; }
+  /// The delay to the next deadline: 0 waits 1 ms so the loop still sleeps, and anything over INT32_MAX ms
+  /// (about 24.8 days) is capped
+  static uint32_t poll_deadline_interval(uint32_t interval) {
+    return std::clamp<uint32_t>(interval, 1, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
+  }
 
   uint32_t update_interval_;
   uint32_t next_update_{0};  ///< Deadline of the next update() while armed
