@@ -69,11 +69,13 @@ def _validate_lvgl_options(value, in_lvgl=False):
                 raise cv.Invalid(
                     "lvgl_ortho does not support nonzero or templated blur_radius"
                 )
-            if in_lvgl and key == "indicators" and isinstance(child, list):
-                if any(isinstance(item, dict) and "image" in item for item in child):
-                    raise cv.Invalid(
-                        "lvgl_ortho does not support meter image indicators"
-                    )
+            if (
+                in_lvgl
+                and key == "indicators"
+                and isinstance(child, list)
+                and any(isinstance(item, dict) and "image" in item for item in child)
+            ):
+                raise cv.Invalid("lvgl_ortho does not support meter image indicators")
             if in_lvgl and key in _UNSUPPORTED_TRANSFORMS:
                 raise cv.Invalid(f"lvgl_ortho does not support widget {key}")
             _validate_lvgl_options(
