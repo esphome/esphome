@@ -264,12 +264,14 @@ struct OtherBase {
   int value{0};
 };
 struct SecondBasePoller : OtherBase, TestPoller {};
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables,fuchsia-virtual-inheritance)
 alignas(SecondBasePoller) static unsigned char second_base_storage[sizeof(SecondBasePoller)];
 alignas(Component) static unsigned char plain_storage[sizeof(Component)];
 struct VirtualBasePoller : virtual PollingComponent {
   void update() override {}
 };
 alignas(VirtualBasePoller) static unsigned char virtual_base_storage[sizeof(VirtualBasePoller)];
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,fuchsia-virtual-inheritance)
 
 TEST(PollingDeadline, PollerEntryKeepsBaseOffsetAndDropsNonPollers) {
   auto *object = reinterpret_cast<SecondBasePoller *>(second_base_storage);
