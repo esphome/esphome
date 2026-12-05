@@ -282,6 +282,7 @@ void MipiDsi::send_brightness_() {
     return;
   const uint8_t brightness = *this->brightness_;
   esp_err_t err = esp_lcd_panel_io_tx_param(this->io_handle_, BRIGHTNESS_CMD, &brightness, 1);
+  this->brightness_failed_ = err != ESP_OK;
   // The retry is set before logging, as a log callback can set the brightness again
   if (err == ESP_OK) {
     this->cancel_timeout(BRIGHTNESS_RETRY_ID);
@@ -290,7 +291,7 @@ void MipiDsi::send_brightness_() {
     this->set_timeout(BRIGHTNESS_RETRY_ID, BRIGHTNESS_RETRY_MS, [this]() { this->send_brightness_(); });
     ESP_LOGW(TAG, "Setting brightness failed: %s", esp_err_to_name(err));
   }
-  this->status_comm_result(err == ESP_OK);
+  this->update_comm_warning_();
 }
 
 void MipiDsi::update() {
@@ -391,9 +392,14 @@ void MipiDsi::write_to_display_(int x_start, int y_start, int w, int h, const ui
   }
 }
 
+void MipiDsi::update_comm_warning_() {
+  this->status_comm_result(!this->brightness_failed_ && !this->presentation_failed_);
+}
+
 bool MipiDsi::wait_frame_fence_() {
   while (this->pending_completions_ != 0) {
     if (xSemaphoreTake(this->frame_complete_, this->frame_timeout_ticks_) != pdTRUE) {
+      this->presentation_failed_ = true;
       this->status_set_warning(LOG_STR("Framebuffer presentation timed out"));
       return false;
     }
@@ -404,8 +410,13 @@ bool MipiDsi::wait_frame_fence_() {
 
 bool MipiDsi::present_framebuffer(void *fb, bool defer) {
   if (in_isr_context() || !is_main_loop_thread() || this->is_failed() || this->frame_complete_ == nullptr ||
-      fb == nullptr)
+      fb == nullptr || this->presenting_)
     return false;
+  this->presenting_ = true;
+  struct PresentationGuard {
+    bool &active;
+    ~PresentationGuard() { active = false; }
+  } guard{this->presenting_};
   bool valid = false;
   for (uint8_t i = 0; i < this->num_fbs_; i++)
     valid |= fb == this->framebuffers_[i];
@@ -433,13 +444,15 @@ bool MipiDsi::present_framebuffer(void *fb, bool defer) {
   xSemaphoreTake(this->frame_complete_, 0);
   this->pending_completions_ = 2;
   if (err != ESP_OK) {
+    this->presentation_failed_ = true;
     ESP_LOGW(TAG, "Framebuffer presentation failed: %s", esp_err_to_name(err));
     this->status_set_warning(LOG_STR("Framebuffer presentation failed"));
     return false;
   }
   if (!defer && !this->wait_frame_fence_())
     return false;
-  this->status_clear_warning();
+  this->presentation_failed_ = false;
+  this->update_comm_warning_();
   return true;
 }
 
