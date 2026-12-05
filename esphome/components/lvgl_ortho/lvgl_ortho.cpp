@@ -133,12 +133,18 @@ void LvglOrtho::setup() {
     lv_display_set_3rd_draw_buffer(this->disp_, &this->third_);
     // Mandatory: default LVGL triple-buffer synchronization may write to
     // the other off-screen buffer while the deferred DMA fence is pending.
-    if (!lv_draw_ortho_take_sync(this->disp_)) {
-      // The pinned renderer rejects synchronization before changing handlers.
-      // No frame has been rendered or submitted; restore the untouched stock allocation.
+    // The pinned renderer installs exactly two event hooks on its first takeover.
+    // Its return value alone does not detect event allocation failure.
+    const auto event_count = lv_display_get_event_count(this->disp_);
+    if (!lv_draw_ortho_take_sync(this->disp_) ||
+        lv_display_get_event_count(this->disp_) != event_count + 2) {
+      // No frame has been rendered or submitted. Rebind the untouched stock
+      // allocation before releasing synchronization, so release cannot repair
+      // or write to the native panel buffers.
       lv_display_set_3rd_draw_buffer(this->disp_, nullptr);
       lv_display_set_matrix_rotation(this->disp_, false);
       lv_display_set_buffers(this->disp_, stock_data, nullptr, stock_size, old_mode);
+      lv_draw_ortho_release_sync(this->disp_);
       this->fail_setup_(LOG_STR("Cannot take native buffer synchronization; keeping stock LVGL"));
       return;
     }
