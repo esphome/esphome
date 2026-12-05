@@ -827,6 +827,7 @@ datetime:
     id: template_test_time
     type: time
     initial_value: "12:34:56am"
+    restore_value: true
     set_action:
       - logger.log: "set_value"
     on_value:
