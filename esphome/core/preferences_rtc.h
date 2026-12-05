@@ -21,20 +21,16 @@ static constexpr size_t RTC_PREF_CHECK_SIZE = 4;
 /// Round a byte count up to whole 32-bit words.
 inline size_t rtc_pref_bytes_to_words(size_t bytes) { return (bytes + 3) / 4; }
 
-/// One step of the check. (Not a true CRC -- it XORs each word after a Fibonacci-hash multiply.)
-inline uint32_t rtc_pref_mix(uint32_t checksum, uint32_t word) {
-  // UINT32_C keeps the multiply wrapping at 32 bits regardless of the width of
-  // unsigned long, so 64-bit host builds compute the same value as the devices.
-  return checksum ^ ((word * UINT32_C(2654435769)) >> 1);
-}
-
-/// Check over `size` bytes taken as 32-bit little-endian words, the last one zero padded.
+/// Check over `size` bytes taken as 32-bit little-endian words, the last one zero padded. (Not a true CRC -- it XORs
+/// each word after a Fibonacci-hash multiply.)
 inline uint32_t rtc_pref_checksum(const uint8_t *data, size_t size, uint32_t seed) {
   uint32_t checksum = seed;
   for (size_t i = 0; i < size; i += 4) {
     uint32_t word = 0;
     memcpy(&word, data + i, size - i < 4 ? size - i : 4);
-    checksum = rtc_pref_mix(checksum, word);
+    // UINT32_C keeps the multiply wrapping at 32 bits regardless of the width of
+    // unsigned long, so 64-bit host builds compute the same value as the devices.
+    checksum ^= (word * UINT32_C(2654435769)) >> 1;
   }
   return checksum;
 }
@@ -106,19 +102,6 @@ template<typename Store> constexpr size_t rtc_pref_padded(size_t len) {
   return (len + Store::STEP - 1) / Store::STEP * Store::STEP;
 }
 
-/// Whether the storage at `at` holds a record with `seed` of `size` bytes.
-template<typename Store> bool rtc_pref_holds_record(const Store &store, size_t at, uint32_t seed, size_t size) {
-  uint32_t checksum = seed;
-  for (size_t i = 0; i < size; i += 4) {
-    uint32_t word = 0;
-    if (!store.read(at + i, reinterpret_cast<uint8_t *>(&word), size - i < 4 ? size - i : 4))
-      return false;
-    checksum = rtc_pref_mix(checksum, word);
-  }
-  uint32_t check;
-  return store.read(at + size, reinterpret_cast<uint8_t *>(&check), sizeof(check)) && check == checksum;
-}
-
 /// Encodes `len` bytes into a record of `size` bytes and writes it to the value's slot `own`.
 template<typename Store>
 bool rtc_pref_save(const Store &store, size_t own, uint32_t seed, size_t size, const uint8_t *data, size_t len) {
@@ -154,10 +137,11 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t seed, size_t size, u
       if (rtc_pref_safe_mode())
         return true;
       // Retire the old copy unless the new slot overlaps it or another value has written there
+      uint32_t check;
+      memcpy(&check, record + size, sizeof(check));
+      uint32_t live;
       if (store.write(own, record, total) && (at + total <= own || own + total <= at) &&
-          rtc_pref_holds_record(store, at, seed, size)) {
-        uint32_t check;
-        memcpy(&check, record + size, sizeof(check));
+          store.read(at + size, reinterpret_cast<uint8_t *>(&live), sizeof(live)) && live == check) {
         check = ~check;
         store.write(at + size, reinterpret_cast<const uint8_t *>(&check), sizeof(check));
       }
