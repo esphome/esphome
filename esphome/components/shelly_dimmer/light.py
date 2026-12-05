@@ -229,8 +229,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_SHD_FIRMWARE_MAJOR_VERSION", fw_major)
     cg.add_define("USE_SHD_FIRMWARE_MINOR_VERSION", fw_minor)
 
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, id_key=CONF_OUTPUT_ID)
     config.pop(
         CONF_UPDATE_INTERVAL
     )  # drop UPDATE_INTERVAL as it does not apply to the light component

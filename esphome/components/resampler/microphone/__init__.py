@@ -5,7 +5,6 @@ from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_CHANNELS,
     CONF_FILTERS,
-    CONF_ID,
     CONF_MICROPHONE,
     CONF_SAMPLE_RATE,
     PLATFORM_ESP32,
@@ -68,8 +67,7 @@ FINAL_VALIDATE_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
-    var = cg.new_Pvariable(config[CONF_ID], mic_source)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, mic_source)
     await microphone.register_microphone(var, config)
 
     cg.add(var.set_target_sample_rate(config[CONF_SAMPLE_RATE]))

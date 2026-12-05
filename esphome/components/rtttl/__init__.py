@@ -80,8 +80,7 @@ _CALLBACK_AUTOMATIONS = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     if CONF_OUTPUT in config:
         await cg.add_variable(var.set_output, config[CONF_OUTPUT])

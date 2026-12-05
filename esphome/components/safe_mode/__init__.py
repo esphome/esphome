@@ -71,8 +71,7 @@ _CALLBACK_AUTOMATIONS = (
 @coroutine_with_priority(CoroPriority.APPLICATION)
 async def to_code(config: ConfigType) -> None:
     if not config[CONF_DISABLED]:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
 
         if config[CONF_BOOT_IS_GOOD_ON_SHUTDOWN]:
             cg.add_define("USE_SAFE_MODE_BOOT_IS_GOOD_ON_SHUTDOWN")

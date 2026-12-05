@@ -5,7 +5,7 @@ from esphome.components.bridge import DOMAIN as BRIDGE_DOMAIN
 from esphome.components.const import CONF_DTR_PIN, CONF_RTS_PIN
 from esphome.components.esp32 import VARIANT_ESP32P4, VARIANT_ESP32S2, VARIANT_ESP32S3
 import esphome.config_validation as cv
-from esphome.const import CONF_DEBUG, CONF_ID, CONF_UART_ID
+from esphome.const import CONF_DEBUG, CONF_UART_ID
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -67,8 +67,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     uart_component = await cg.get_variable(config[CONF_UART_ID])
     usb_cdc = await cg.get_variable(config[CONF_USB_CDC_ACM_ID])
-    var = cg.new_Pvariable(config[CONF_ID], uart_component, usb_cdc)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, uart_component, usb_cdc)
 
     await cg.add_pin(var.set_dtr_pin, config.get(CONF_DTR_PIN))
     await cg.add_pin(var.set_rts_pin, config.get(CONF_RTS_PIN))

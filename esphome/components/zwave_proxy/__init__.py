@@ -3,7 +3,7 @@ from esphome.components import uart
 from esphome.components.usb_uart import is_usb_uart_channel
 from esphome.components.wifi import DOMAIN as WIFI_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_POWER_SAVE_MODE, CONF_UART_ID, CONF_WIFI
+from esphome.const import CONF_POWER_SAVE_MODE, CONF_UART_ID, CONF_WIFI
 from esphome.core import ID
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -58,8 +58,7 @@ FINAL_VALIDATE_SCHEMA = final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     uarts = [await cg.get_variable(uart_id) for uart_id in _uart_ids(config)]
     cg.add(var.set_uart_parent(uarts[0]))
     # A single UART needs no list; the proxy only picks one when there are several

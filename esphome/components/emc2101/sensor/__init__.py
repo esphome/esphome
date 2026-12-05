@@ -3,7 +3,6 @@ from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_EXTERNAL_TEMPERATURE,
-    CONF_ID,
     CONF_INTERNAL_TEMPERATURE,
     CONF_SPEED,
     ICON_PERCENT,
@@ -44,8 +43,7 @@ CONFIG_SCHEMA = EMC2101_COMPONENT_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_EMC2101_ID])
-    var = cg.new_Pvariable(config[CONF_ID], hub)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, hub)
 
     sensors = sensor.sub_sensors(config)
     await sensors(CONF_INTERNAL_TEMPERATURE, var.set_internal_temperature_sensor)

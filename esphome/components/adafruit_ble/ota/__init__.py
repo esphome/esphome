@@ -16,7 +16,7 @@ from esphome.components.zephyr import zephyr_data
 from esphome.components.zephyr.const import KEY_BOOTLOADER
 from esphome.components.zephyr_ble_server import DOMAIN as ZEPHYR_BLE_SERVER_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_ON_ERROR, Framework
+from esphome.const import CONF_ON_ERROR, Framework
 from esphome.core import CoroPriority, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -93,7 +93,6 @@ async def to_code(config: ConfigType) -> None:
     # The Adafruit bootloader serves the update; this only requests the restart into it.
     if config[CONF_BLE_TRIGGER]:
         cg.add_define("USE_ADAFRUIT_BLE_TRIGGER")
-    var = cg.new_Pvariable(config[CONF_ID])
     # Registered before ota_to_code waits past safe_mode, so safe mode keeps the trigger
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await ota_to_code(var, config)

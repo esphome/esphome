@@ -73,8 +73,8 @@ async def to_code(config: ConfigType) -> None:
     decryption_key = config.get(CONF_DECRYPTION_KEY)
     if decryption_key is None:
         decryption_key = cg.nullptr
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    await cg.new_component(
+        config,
         uart_component,
         config[CONF_CRC_CHECK],
         config[CONF_MAX_TELEGRAM_LENGTH],
@@ -83,7 +83,6 @@ async def to_code(config: ConfigType) -> None:
         request_pin,
         decryption_key,
     )
-    await cg.register_component(var, config)
 
     cg.add_build_flag("-DDSMR_GAS_MBUS_ID=" + str(config[CONF_GAS_MBUS_ID]))
     cg.add_build_flag("-DDSMR_WATER_MBUS_ID=" + str(config[CONF_WATER_MBUS_ID]))

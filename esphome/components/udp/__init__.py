@@ -197,8 +197,7 @@ async def register_udp_client(var: MockObj, config: ConfigType) -> MockObj:
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_UDP")
     cg.add_global(udp_ns.using)
-    var = cg.new_Pvariable(config[CONF_ID])
-    var = await cg.register_component(var, config)
+    var = await cg.new_component(config)
     conf_port = config[CONF_PORT]
     if isinstance(conf_port, int):
         cg.add(var.set_listen_port(conf_port))
