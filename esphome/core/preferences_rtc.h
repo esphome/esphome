@@ -81,7 +81,8 @@ inline bool rtc_pref_decode_byte_record(const uint8_t *bytes, size_t bytes_size,
 
 /// The heap copy of the platform's preference storage, taken before the first write during setup that replaces
 /// another record, so the values still to load find their records; Application::setup() releases it. Bit 0 is set in
-/// safe mode, which creates only some values, so its slots belong to other values in the normal layout.
+/// safe mode, which creates only some values: a record found in another slot is loaded but not moved, because the
+/// new slot can belong to a value this boot does not create.
 inline uintptr_t rtc_pref_state = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 inline bool rtc_pref_safe_mode() { return rtc_pref_state & 1; }
@@ -125,15 +126,11 @@ template<typename Store> bool rtc_pref_holds_record(const Store &store, size_t a
 }
 
 /// Writes an encoded record to the value's slot `own`. A write that replaces something other than the value's own
-/// record copies the storage first during setup, and is refused in safe mode.
+/// record copies the storage first during setup.
 template<typename Store>
 bool rtc_pref_write_record(const Store &store, size_t own, uint32_t seed, size_t size, const uint8_t *record) {
-  if ((rtc_pref_safe_mode() || !App.is_setup_complete()) && !rtc_pref_holds_record(store, own, seed, size)) {
-    if (rtc_pref_safe_mode())
-      return false;
-    if (store.kept())
-      store.snapshot(true);
-  }
+  if (!App.is_setup_complete() && store.kept() && !rtc_pref_holds_record(store, own, seed, size))
+    store.snapshot(true);
   return store.write(own, record, size + RTC_PREF_CHECK_SIZE);
 }
 
@@ -151,10 +148,10 @@ bool rtc_pref_save(const Store &store, size_t own, uint32_t type, size_t size, c
 
 /// Loads the value from its slot `own`. On a miss it looks for the record where the previous firmware left it (in
 /// the copy taken before this boot overwrote anything, else in the storage), moves it to `own` and retires the old
-/// copy; safe mode moves nothing and points `own` at the record instead. Last, a record of older firmware is loaded
+/// copy; safe mode moves nothing. Last, a record of older firmware is loaded
 /// and rewritten in this format.
 template<typename Store>
-bool rtc_pref_load(const Store &store, uint16_t &own, uint32_t type, size_t size, uint8_t *data, size_t len) {
+bool rtc_pref_load(const Store &store, size_t own, uint32_t type, size_t size, uint8_t *data, size_t len) {
   const size_t total = size + RTC_PREF_CHECK_SIZE;
   if (rtc_pref_padded<Store>(len) != size || total > Store::MAX_RECORD || own + total > store.size())
     return false;
@@ -172,10 +169,8 @@ bool rtc_pref_load(const Store &store, uint16_t &own, uint32_t type, size_t size
       }
       if (at == own || !rtc_pref_decode_record(record, seed, size, data, len))
         continue;
-      if (rtc_pref_safe_mode()) {
-        own = at;
+      if (rtc_pref_safe_mode())
         return true;
-      }
       // Retire the old copy unless the new slot overlaps it or another value has written there
       if (rtc_pref_write_record(store, own, seed, size, record) && (at + total <= own || own + total <= at) &&
           rtc_pref_holds_record(store, at, seed, size)) {
@@ -189,9 +184,10 @@ bool rtc_pref_load(const Store &store, uint16_t &own, uint32_t type, size_t size
   }
   if (!store.load_legacy(own, type, size, record, data, len))
     return false;
-  // Safe mode refuses this: the slot holds no record of this format
-  rtc_pref_encode_record(record, seed, size, data, len);
-  rtc_pref_write_record(store, own, seed, size, record);
+  if (!rtc_pref_safe_mode()) {
+    rtc_pref_encode_record(record, seed, size, data, len);
+    rtc_pref_write_record(store, own, seed, size, record);
+  }
   return true;
 }
 
