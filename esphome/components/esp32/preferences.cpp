@@ -155,8 +155,7 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
       reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP;
   const uint32_t *old =
       s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, layout_may_have_changed && !App.is_setup_complete());
-  const uint32_t *found =
-      rtc_pref_find(old, old == nullptr ? 0 : RTC_PREF_SIZE_WORDS, offset, key, length_words, data, len);
+  const uint32_t *found = rtc_pref_find(old, RTC_PREF_SIZE_WORDS, offset, key, length_words, data, len);
   if (found == nullptr)
     return false;
   // Move the record to its new slot, unless this boot creates only some values (see rtc_pref_safe_mode)
@@ -357,7 +356,7 @@ ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32
 bool ESP32Preferences::sync() {
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (App.is_setup_complete())
-    s_rtc_snapshot.release(RTC_PREF_SIZE_WORDS);
+    s_rtc_snapshot.release();
 #endif
   if (s_pending_save.empty())
     return true;

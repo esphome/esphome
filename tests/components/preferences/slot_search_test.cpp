@@ -70,8 +70,7 @@ class Storage {
     }
     const uint32_t *old =
         this->snapshot_.get(this->live_.data(), this->size(), this->rtc_kept_ && !this->setup_complete_);
-    found = rtc_pref_find(old, old == nullptr ? 0 : this->size(), slot.offset, slot.type, slot.length_words, data,
-                          sizeof(T));
+    found = rtc_pref_find(old, this->size(), slot.offset, slot.type, slot.length_words, data, sizeof(T));
     if (found != nullptr && !rtc_pref_safe_mode)
       memcpy(&this->live_[slot.offset], found, words * sizeof(uint32_t));
     return found != nullptr;
@@ -80,7 +79,7 @@ class Storage {
   // The first sync after setup frees the snapshot; on flash every sync writes the mirror to the sector
   void sync() {
     if (this->setup_complete_)
-      this->snapshot_.release(this->size());
+      this->snapshot_.release();
     this->sector_ = this->mirror_;
   }
   void finish_setup() {
@@ -91,7 +90,7 @@ class Storage {
   // RTC memory holds garbage, so the platforms do not search it.
   void reboot(bool soft_reset = true) {
     this->rtc_kept_ = soft_reset;
-    this->snapshot_.release(this->size());
+    this->snapshot_.release();
     this->setup_complete_ = false;
     this->next_ = 0;
     this->mirror_ = this->sector_;
@@ -296,6 +295,7 @@ TEST(PreferenceSlotSearch, FindSkipsOwnSlotAndPrefersTheLowestOffset) {
   EXPECT_EQ(out, 6u);
   EXPECT_EQ(rtc_pref_find(words.data(), words.size(), 2, LAMP, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)),
             nullptr);
+  EXPECT_EQ(rtc_pref_find(nullptr, words.size(), 0, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)), nullptr);
   // A record that ends at the last word is found; none runs past it
   EXPECT_EQ(rtc_pref_find(words.data(), 7, 0, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)), &words[2]);
   EXPECT_EQ(rtc_pref_find(words.data() + 3, 4, 7, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)), &words[5]);

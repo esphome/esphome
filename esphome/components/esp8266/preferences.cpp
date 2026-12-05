@@ -175,7 +175,7 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
         resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE;
     old = s_rtc_snapshot.get(ESP_RTC_USER_MEM, PREF_TOTAL_WORDS,  // NOLINT(performance-no-int-to-ptr)
                              layout_may_have_changed && !App.is_setup_complete());
-    size = old == nullptr ? 0 : PREF_TOTAL_WORDS;
+    size = PREF_TOTAL_WORDS;
   }
   const uint32_t *found = rtc_pref_find(old, size, this->offset, this->type, this->length_words, data, len);
   // Move the record to its new slot, so it is not lost when another value saves over the old one, unless this boot
@@ -230,7 +230,7 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
 
 bool ESP8266Preferences::sync() {
   if (App.is_setup_complete())
-    s_rtc_snapshot.release(PREF_TOTAL_WORDS);
+    s_rtc_snapshot.release();
   if (!s_flash_dirty)
     return true;
   if (s_prevent_write)
