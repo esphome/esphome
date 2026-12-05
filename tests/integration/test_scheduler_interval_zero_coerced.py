@@ -46,3 +46,5 @@ async def test_scheduler_interval_zero_coerced(
         # scheduler yields back to the main loop each time.
         # A timeout means the coercion failed or the main loop is still starved.
         await waiter.wait_for("ZERO_INTERVAL_50_FIRES_REACHED", timeout=5.0)
+        # A PollingComponent with a 0ms interval runs every ~1ms without starving the loop
+        await waiter.wait_for("ZERO_POLL_50_FIRES_REACHED", timeout=5.0)

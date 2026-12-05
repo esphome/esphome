@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <string>
 
 #include "esphome/core/defines.h"
@@ -99,6 +100,8 @@ inline constexpr uint8_t COMPONENT_HAS_LOOP = 0x20;
 // decide whether to propagate clears to App.app_state_. Never set on a
 // Component's component_state_.
 inline constexpr uint8_t APP_STATE_SETUP_COMPLETE = 0x40;
+// Bit 7: a PollingComponent whose update() runs from the App poll deadline (PollingComponent only)
+inline constexpr uint8_t COMPONENT_POLLER_ARMED = 0x80;
 
 inline constexpr uint8_t WARN_IF_BLOCKING_OVER_CS = 5U;  // 50ms in centiseconds (1cs = 10ms)
 
@@ -523,7 +526,8 @@ class Component {
   /// Bit 3: STATUS_LED_WARNING
   /// Bit 4: STATUS_LED_ERROR
   /// Bit 5: Has overridden loop() (set at registration time)
-  /// Bits 6-7: Unused - reserved for future expansion
+  /// Bit 6: Unused - reserved for future expansion
+  /// Bit 7: COMPONENT_POLLER_ARMED (PollingComponent only)
   uint8_t component_state_{0x00};
   volatile bool pending_enable_loop_{false};  ///< ISR-safe flag for enable_loop_soon_any_context
 #ifdef USE_RUNTIME_STATS
@@ -533,11 +537,16 @@ class Component {
 #endif
 };
 
+// "never" and intervals too long for a 32-bit deadline stay on the scheduler
+inline bool use_poll_deadline(uint32_t interval) {
+  return interval <= static_cast<uint32_t>(std::numeric_limits<int32_t>::max());
+}
+
 /** This class simplifies creating components that periodically check a state.
  *
  * You basically just need to implement the update() function, it will be called every update_interval ms
- * after startup. Note that this class cannot guarantee a correct timing, as it's not using timers, just
- * a software polling feature with set_interval() from Component.
+ * after startup. Note that this class cannot guarantee a correct timing, as it's not using timers: the
+ * main loop calls update() once its deadline has passed.
  */
 class PollingComponent : public Component {
  public:
@@ -566,14 +575,24 @@ class PollingComponent : public Component {
   /// Get the update interval in ms of this sensor
   virtual uint32_t get_update_interval() const;
 
-  // Start the poller, used for component.suspend
+  // Start the poller, used for component.resume. Main loop only.
   void start_poller();
 
-  // Stop the poller, used for component.suspend
+  // Stop the poller, used for component.suspend. Main loop only.
   void stop_poller();
 
  protected:
+  // Application walks components_; tests walk a plain array through the same function
+  friend class Application;
+
+  /// Run update() on each armed poller in [first, last) that is due at now and re-arm it.
+  /// Returns the time after the last update(). Main loop only.
+  static uint32_t run_due_polls(Component *const *first, Component *const *last, uint32_t now);
+  void arm_poller_(uint32_t deadline);
+  bool is_poller_armed_() const { return (this->component_state_ & COMPONENT_POLLER_ARMED) != 0; }
+
   uint32_t update_interval_;
+  uint32_t next_update_{0};  ///< Deadline of the next update() while armed
 };
 
 // LoopBlockingGuard lives in application.h because it reads its state from App.

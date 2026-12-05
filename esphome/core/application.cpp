@@ -151,6 +151,44 @@ void Application::process_dump_config_() {
   this->dump_config_at_++;
 }
 
+// Defined here, not in component.cpp: on RP2040 the guard's inline IRAM_ATTR accessor
+// conflicts with the IRAM_ATTR function there
+uint32_t PollingComponent::run_due_polls(Component *const *first, Component *const *last, uint32_t now) {
+  const uint32_t tick = now;
+  for (; first != last; ++first) {
+    // Only a PollingComponent ever sets the armed bit
+    if (((*first)->get_component_state() & COMPONENT_POLLER_ARMED) == 0)
+      continue;
+    auto *poller = static_cast<PollingComponent *>(*first);
+    if (static_cast<int32_t>(tick - poller->next_update_) >= 0) {
+      // Re-arm before update() so a stop_poller() or start_poller() inside it wins.
+      // 0 re-arms 1 ms ahead so the loop still sleeps, as the scheduler's 0 -> 1 ms did.
+      const uint32_t interval = poller->get_update_interval();
+      if (use_poll_deadline(interval)) {
+        poller->next_update_ = tick + (interval != 0 ? interval : 1);
+      } else {
+        poller->start_poller();
+      }
+      // Skipped while failed but kept armed: a component that recovers polls again
+      if (!poller->is_failed()) {
+        LoopBlockingGuard guard{poller, nullptr, now};
+        poller->update();
+        now = guard.finish();
+        App.feed_wdt_with_time(now);
+      }
+    }
+    if (poller->is_poller_armed_())
+      App.note_poll_deadline_(poller->next_update_);
+  }
+  return now;
+}
+
+uint32_t Application::run_due_polls_(uint32_t now) {
+  // Nothing armed: the walk runs again in about 24 days and finds the same
+  this->next_poll_due_ = now + std::numeric_limits<int32_t>::max();
+  return PollingComponent::run_due_polls(this->components_.begin(), this->components_.end(), now);
+}
+
 #if !defined(USE_ESP32) || defined(USE_ESP32_TASK_WDT) || defined(USE_STATUS_LED)
 void Application::feed_wdt() {
   // Cold entry: callers without a millis() timestamp in hand. Fetches the

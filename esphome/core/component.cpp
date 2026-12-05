@@ -412,13 +412,26 @@ void PollingComponent::call_setup() {
 }
 
 void PollingComponent::start_poller() {
-  // Register interval.
-  this->set_interval(InternalSchedulerID::POLLING_UPDATE, this->get_update_interval(), [this]() { this->update(); });
+  this->stop_poller();
+  const uint32_t interval = this->get_update_interval();
+  if (!use_poll_deadline(interval)) {
+    this->set_interval(InternalSchedulerID::POLLING_UPDATE, interval, [this]() { this->update(); });
+    return;
+  }
+  // First update() after a random share of the interval, as set_interval() does
+  this->arm_poller_(millis() + Scheduler::calculate_interval_offset(interval));
 }
 
 void PollingComponent::stop_poller() {
-  // Clear the interval to suspend component
+  this->component_state_ &= ~COMPONENT_POLLER_ARMED;
+  // Only an interval of "never" or over 24 days left one; cold path
   this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
+}
+
+void PollingComponent::arm_poller_(uint32_t deadline) {
+  this->next_update_ = deadline;
+  this->component_state_ |= COMPONENT_POLLER_ARMED;
+  App.note_poll_deadline_(deadline);
 }
 
 uint32_t PollingComponent::get_update_interval() const { return this->update_interval_; }
