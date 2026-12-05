@@ -183,10 +183,7 @@ TEST(PollingDeadline, DueRunRearmsWithCurrentInterval) {
   }
 }
 
-class PlainComponent : public Component {
- public:
-  uint8_t raw_state() const { return this->component_state_; }
-};
+class PlainComponent : public Component {};
 
 TEST(PollingDeadline, WalkSkipsPlainComponentsAndStoppedPollers) {
   TestPoller due(1000);
