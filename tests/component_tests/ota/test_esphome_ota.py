@@ -120,6 +120,49 @@ def test_non_esphome_ota_unaffected() -> None:
         fv.full_config.reset(token)
 
 
+def test_entry_order_kept() -> None:
+    """The esphome entry stays where it was, ahead of other platforms.
+
+    Other platforms' final validation runs later by its original index path, so
+    a reordered list would hand them the esphome entry.
+    """
+    other = {CONF_PLATFORM: "http_request", CONF_ID: ID("ota_hr", is_manual=False)}
+    full_conf = {CONF_OTA: [_make_ota_config(port=3232), other]}
+    token = fv.full_config.set(full_conf)
+    try:
+        ota_esphome_final_validate({})
+        updated = fv.full_config.get()
+        assert [c[CONF_PLATFORM] for c in updated[CONF_OTA]] == [
+            CONF_ESPHOME,
+            "http_request",
+        ]
+    finally:
+        fv.full_config.reset(token)
+
+
+def test_merged_entry_takes_first_position() -> None:
+    """Same-port esphome entries merge into the position of the first one."""
+    other = {CONF_PLATFORM: "http_request", CONF_ID: ID("ota_hr", is_manual=False)}
+    full_conf = {
+        CONF_OTA: [
+            _make_ota_config(port=3232, **{CONF_PASSWORD: "pw"}),
+            other,
+            _make_ota_config(port=3232),
+        ]
+    }
+    token = fv.full_config.set(full_conf)
+    try:
+        ota_esphome_final_validate({})
+        updated = fv.full_config.get()
+        assert [c[CONF_PLATFORM] for c in updated[CONF_OTA]] == [
+            CONF_ESPHOME,
+            "http_request",
+        ]
+        assert updated[CONF_OTA][0][CONF_PASSWORD] == "pw"
+    finally:
+        fv.full_config.reset(token)
+
+
 API_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 OTHER_KEY = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
 
