@@ -947,3 +947,15 @@ def test_polling_component_table_lists_static_pollers() -> None:
         "{{reinterpret_cast<TestPoller *>(esphome__poller__pstorage)}};"
     )
     assert tables == [expected]
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_polling_component_table_without_pollers_is_empty() -> None:
+    """With no pollers the table is an empty std::array, still valid C++."""
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.flush_tasks()
+    assert get_define_value("ESPHOME_POLLING_COMPONENT_COUNT") == "0"
+    assert any(
+        str(s).endswith("APP_POLLING_COMPONENT_LIST PROGMEM = {{}};")
+        for s in ch.CORE.global_statements_after_includes
+    )
