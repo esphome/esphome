@@ -92,4 +92,10 @@ async def test_source_entity_follow(
         ]
         client.switch_command(bounce[0].key, True)
         await asyncio.gather(*ended_off)
+        # States arrive in order, so once a later command's state arrives no stale ON can still be pending
+        quiet_off = sub.waiter.expect(
+            lambda s: s.key == quiet.key and s.state is False, label="quiet off"
+        )
+        client.switch_command(quiet.key, False)
+        await quiet_off
         assert all(latest[e.key].state is False for e in bounce), latest
