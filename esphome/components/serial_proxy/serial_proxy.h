@@ -142,6 +142,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
   /// Configure UART parameters and apply them. Answers once the device has them, possibly
   /// after this returns, so a client must wait for each answer before configuring again.
+  /// A USB UART with no device plugged in answers ERROR: the settings are kept and sent when
+  /// a device connects, but nothing has them yet.
   /// @param api_connection The API connection requesting the change
   /// @param baudrate Baud rate in bits per second
   /// @param flow_control True to enable hardware flow control
