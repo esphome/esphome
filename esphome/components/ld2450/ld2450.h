@@ -215,8 +215,10 @@ class LD2450Component : public Component, public uart::UARTDevice {
   void query_zone_();
   void restart_();
   void send_set_zone_command_();
+#ifdef USE_LD2450_PREFERENCES
   void save_to_flash_(float value);
   float restore_from_flash_();
+#endif
   bool get_timeout_status_(uint32_t check_millis);
   void open_link_grace_();
   void check_link_();
@@ -262,8 +264,10 @@ class LD2450Component : public Component, public uart::UARTDevice {
   bool xy_unfiltered_{false};  // the xy text sensors publish past their filters
 #endif
 
+#ifdef USE_LD2450_PREFERENCES
+  ESPPreferenceObject pref_;
+#endif
 #ifdef USE_NUMBER
-  ESPPreferenceObject pref_;  // only used when numbers are in use
   ZoneOfNumbers zone_numbers_[MAX_ZONES];
 #endif
 #ifdef USE_SENSOR
