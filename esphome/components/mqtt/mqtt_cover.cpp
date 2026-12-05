@@ -30,7 +30,6 @@ static ProgmemStr cover_state_to_mqtt_str(CoverOperation operation, float positi
 MQTTCoverComponent::MQTTCoverComponent(Cover *cover) : cover_(cover) {}
 void MQTTCoverComponent::setup() {
   auto traits = this->cover_->get_traits();
-  this->cover_->add_on_state_callback([this]() { this->publish_state(); });
   this->subscribe(this->command_topic_source_(), [this](StringRef topic, StringRef payload) {
     auto call = this->cover_->make_call();
     call.set_command(payload.c_str());
