@@ -11,7 +11,7 @@ class BenchPoller : public PollingComponent {
   void update() override { this->count++; }
   void arm_at(uint32_t deadline) { this->arm_poller_(deadline); }
   static uint32_t run(PollingComponent *const *first, PollingComponent *const *last, uint32_t now) {
-    return run_due_polls(first, last, now);
+    return run_due_polls(first, last, now, now);
   }
   int count{0};
 };

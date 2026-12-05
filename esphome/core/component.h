@@ -586,9 +586,12 @@ class PollingComponent : public Component {
   // Application walks the codegen poller table; tests walk a plain array through the same function
   friend class Application;
 
-  /// Run update() on each armed poller in [first, last) that is due at now and re-arm it.
   /// Returns the time after the last update(). Main loop only.
-  static uint32_t run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now);
+  /// Run update() on each armed poller in [first, last) due by due_by and re-arm it from now.
+  static uint32_t run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now,
+                                uint32_t due_by);
+  /// An interval of "never" or over 24 days: the scheduler takes over after the full interval
+  void hand_to_scheduler_(uint32_t interval);
   /// start_poller() for a poller the deadline walk covers when listed, else on the scheduler.
   void start_poller_(bool listed);
   void arm_poller_(uint32_t deadline);

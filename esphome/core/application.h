@@ -491,6 +491,9 @@ class Application {
     if (static_cast<int32_t>(deadline - this->next_poll_due_) < 0)
       this->next_poll_due_ = deadline;
   }
+  bool poll_due_(uint32_t now) const { return static_cast<int32_t>(now - this->next_poll_due_) >= 0; }
+  /// Polls due no later than the scheduler's first due item, so overdue work runs in deadline order
+  uint32_t __attribute__((noinline)) run_polls_before_scheduler_(uint32_t now);
   uint32_t __attribute__((noinline)) run_due_polls_(uint32_t now);
   /// Whether the poll deadline walk covers this poller; cold, for start_poller()
   static bool is_listed_poller_(const PollingComponent *poller) {
@@ -706,8 +709,10 @@ class UnavoidableBlockingScope {
 // per-item feeds inside scheduler.call() without an extra millis().
 inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now) {
   wake_before_tick();
+  if (this->poll_due_(now))
+    now = this->run_polls_before_scheduler_(now);
   now = this->scheduler.call(now);
-  if (static_cast<int32_t>(now - this->next_poll_due_) >= 0)
+  if (this->poll_due_(now))
     now = this->run_due_polls_(now);
   return now;
 }

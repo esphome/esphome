@@ -291,6 +291,14 @@ bool HOT Scheduler::cancel_interval(const void *self) {
   return this->cancel_item_(nullptr, NameType::SELF_POINTER, name_key(self), SchedulerItem::INTERVAL);
 }
 
+uint32_t Scheduler::first_due_at(uint32_t now) {
+  if (!this->cleanup_())
+    return now;
+  const uint64_t now_64 = this->millis_64_from_(now);
+  const uint64_t next_exec = this->items_[0]->get_next_execution();
+  return next_exec < now_64 ? now - static_cast<uint32_t>(now_64 - next_exec) : now;
+}
+
 optional<uint32_t> HOT Scheduler::next_schedule_in(uint32_t now) {
   // IMPORTANT: This method should only be called from the main thread (loop task).
   // Accesses items_[0] and the fast-path empty checks without holding a lock, which
