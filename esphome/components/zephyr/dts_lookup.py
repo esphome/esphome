@@ -6,6 +6,7 @@ import hashlib
 import importlib
 import json
 import logging
+import os
 from pathlib import Path
 import pickle
 import re
@@ -16,6 +17,7 @@ from typing import Any
 
 import yaml
 
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
 from esphome.helpers import write_file
 
@@ -41,9 +43,13 @@ _LOADING_NOTICE = "Loading Zephyr module(s)"
 # they include, and the bindings used
 _DTS_DEPS = "zephyr.dts.d"
 _BINDINGS_USED = "dts_bindings_used.txt"
+# A path's escapes in zephyr.dts.d: "\ ", "\#" and "$$"
+_MAKE_ESCAPE = re.compile(r"\\([ #])|\$\$")
 # Zephyr's record of the run, with the board's folders: their board.yml and the
 # revision.cmake pick the revision, and so the board's overlay files
 _BUILD_INFO = "build_info.yml"
+# CMake files of the board's main folder that Zephyr includes before its dts module
+_BOARD_CMAKE = ("revision.cmake", "pre_dt_board.cmake")
 # Writes edt.pickle; Zephyr's build reruns the step when it changes too
 _GEN_EDT = Path("scripts") / "dts" / "gen_edt.py"
 # Variables that change between sessions, folders or ways of starting ESPHome, and
@@ -111,10 +117,12 @@ def _reuse_or_build_edt(board: str) -> Any:
     # build_workspace raises without a variant
     python, framework_path = get_build_paths(*build_workspace())
     zephyr_base = framework_path / "zephyr"
-    # Installed when code generation started; this finds its folder
+    # Code generation installs the workspace and toolchain before any lookup;
+    # this finds the SDK's folder
     sdk_path = install_toolchain(framework_path, zephyr_variant().toolchain)
 
-    build_dir = CORE.relative_build_path(".zephyr_dts")
+    # CMake runs in the workspace, so a relative path would point there
+    build_dir = CORE.relative_build_path(".zephyr_dts").absolute()
     # The app folder Zephyr takes an app.overlay from; the components' one is
     # written later, from what this devicetree says
     app_dir = build_dir / "app"
@@ -130,6 +138,9 @@ def _reuse_or_build_edt(board: str) -> Any:
         "-P",
         str(zephyr_base / _PACKAGE_HELPER),
     ]
+    # Core sets these in os.environ only after the lookups; set them now, so ESPHome's
+    # own build variables go on top of them as in the build
+    os.environ.update(CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES])
     env = get_build_env(python, framework_path, sdk_path, None)
     # Zephyr reads many of its settings from the environment; a hash, since it
     # may hold secrets
@@ -146,7 +157,17 @@ def _reuse_or_build_edt(board: str) -> Any:
     # Before unpickling: edt.pickle's classes come from the workspace's edtlib
     _load_edtlib(zephyr_base)
 
-    if (reason := _rerun_reason(out_dir, args_file, run_args, framework_path)) is None:
+    watched = [
+        framework_path / "zephyr" / _GEN_EDT,
+        # The project filter: an added project can add a devicetree root
+        framework_path / ".west" / "config",
+    ]
+    if aliases := env.get("ZEPHYR_BOARD_ALIASES"):
+        # Zephyr's boards.cmake includes it; CMake runs in the workspace
+        watched.append(framework_path / aliases)
+    if (
+        reason := _rerun_reason(out_dir, app_dir, args_file, run_args, watched)
+    ) is None:
         try:
             return _read_edt(edt_pickle)
         except _DtsReadError as err:
@@ -165,7 +186,7 @@ def _reuse_or_build_edt(board: str) -> Any:
     _run_dts_step(cmd, env, framework_path)
     edt = _read_edt(edt_pickle)
     try:
-        inputs = [str(path) for path in _input_files(out_dir)]
+        inputs = [str(path) for path in _input_files(out_dir, app_dir)]
     except (OSError, ValueError) as err:
         # Only costs the next build a rerun
         _LOGGER.warning(
@@ -229,23 +250,27 @@ def _read_edt(edt_pickle: Path) -> Any:
         raise _DtsReadError(f"can't read {edt_pickle}: {exc}") from exc
 
 
-def _input_files(out_dir: Path) -> list[Path]:
-    """The step's input files, from the lists Zephyr wrote. Raises OSError or
+def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
+    """The step's input files, from the lists Zephyr wrote; a relative source is
+    relative to `app_dir`, where the preprocessor runs. Raises OSError or
     ValueError."""
-    # Make syntax: "target: dep dep \<newline> dep", a space in a path is "\ "
+    # Make syntax: "target: dep dep \<newline> dep"; in a path a space is "\ ", "#" is
+    # "\#" and "$" is "$$"
     deps = (out_dir / _DTS_DEPS).read_text(encoding="utf-8")
     target, *sources = re.split(r"(?<!\\)\s+", deps.replace("\\\n", " ").strip())
     if not target.endswith(":") or not sources:
         raise ValueError(f"{_DTS_DEPS} lists no sources")
     bindings = (out_dir / _BINDINGS_USED).read_text(encoding="utf-8").splitlines()
     board_dirs = _board_dirs(out_dir.parent / _BUILD_INFO)
-    # Zephyr only reads the main folder's, and only when it exists
-    revision = board_dirs[0] / "revision.cmake"
+    # Zephyr only reads the main folder's, and only when they exist
+    board_cmake = [
+        path for name in _BOARD_CMAKE if (path := board_dirs[0] / name).is_file()
+    ]
     return [
-        *(Path(s.replace("\\ ", " ")) for s in sources),
+        *(app_dir / _MAKE_ESCAPE.sub(lambda m: m[1] or "$", s) for s in sources),
         *(Path(b) for b in bindings if b),
         *(d / "board.yml" for d in board_dirs),
-        *([revision] if revision.is_file() else []),
+        *board_cmake,
     ]
 
 
@@ -268,11 +293,15 @@ def _board_dirs(build_info: Path) -> list[Path]:
 
 
 def _rerun_reason(
-    out_dir: Path, args_file: Path, run_args: dict[str, Any], framework_path: Path
+    out_dir: Path,
+    app_dir: Path,
+    args_file: Path,
+    run_args: dict[str, Any],
+    watched: list[Path],
 ) -> str | None:
     """Why the last run's edt.pickle can't be reused: other arguments or
-    environment, an input file added or gone, or one newer than it. None when it
-    can."""
+    environment, an input file added or gone, or one of them or `watched` newer
+    than it. None when it can."""
     try:
         saved = json.loads(args_file.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -292,19 +321,13 @@ def _rerun_reason(
         return "the environment changed"
     try:
         built = (out_dir / "edt.pickle").stat().st_mtime_ns
-        inputs = _input_files(out_dir)
+        inputs = _input_files(out_dir, app_dir)
     except (OSError, ValueError) as err:
         return f"the last run's output is incomplete: {err}"
     # Such as a revision.cmake added or deleted
     if changed := {str(path) for path in inputs}.symmetric_difference(saved[_INPUTS]):
         return f"input files added or gone: {', '.join(sorted(changed))}"
-    watched = (
-        *inputs,
-        framework_path / "zephyr" / _GEN_EDT,
-        # The project filter: an added project can add a devicetree root
-        framework_path / ".west" / "config",
-    )
-    for path in watched:
+    for path in (*inputs, *watched):
         try:
             # Equal counts as changed: a coarse clock can't order them
             if path.stat().st_mtime_ns >= built:
