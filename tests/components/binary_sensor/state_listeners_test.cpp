@@ -3,9 +3,12 @@
 #include <vector>
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
-#include "esphome/core/helpers.h"
+#include "listener_block_testing.h"
 
 namespace esphome::binary_sensor::testing {
+
+using esphome::testing::install_listener_block;
+using esphome::testing::listener_block;
 
 struct Seen {
   int source;
@@ -23,18 +26,12 @@ using Block = ConstantCallbackBlock<void(bool), 2>;
 class ListenerBinarySensor : public BinarySensor {
  public:
   // As generated setup() does: point the state callbacks at a constant block
-  void install_listeners(Block &record) {
-    record.manager = &this->state_callbacks_;
-    callback_blocks_install(&record, 1);
-  }
+  void install_listeners(Block &block) { install_listener_block(this->state_callbacks_, block); }
 };
 
 // Declared before the sensor so it outlives it, as a block in flash does
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static Block block{nullptr,
-                   {CallbackBlockHeader::FLASH | 2u},
-                   {{&callback_function_thunk<bool>, reinterpret_cast<void *>(&first)},
-                    {&callback_function_thunk<bool>, reinterpret_cast<void *>(&second)}}};
+static Block block = listener_block<bool>(&first, &second);
 
 // The flash listeners run in order before callbacks added at run time, and keep the initial state rule
 TEST(BinarySensorStateListeners, FlashBlockThenRuntimeCallbacks) {
