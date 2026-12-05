@@ -1,0 +1,99 @@
+#include "humidifier.h"
+#include <limits>
+
+#include "esphome/core/controller_registry.h"
+#include "esphome/core/log.h"
+
+namespace esphome::humidifier {
+
+ESPHOME_LOG_TAG(TAG, "humidifier");
+
+static void log_rejected(const char *kind, const HumidifierCommand &command) {
+  float target = command.target_humidity.value_or(std::numeric_limits<float>::quiet_NaN());
+  const char *on = command.on.has_value() ? (*command.on ? "on" : "off") : "none";
+  if (command.mode.has_value()) {
+    ESP_LOGW(TAG, "Rejected %s: on=%s target=%.1f%% mode=%u", kind, on, target, static_cast<unsigned>(*command.mode));
+  } else {
+    ESP_LOGW(TAG, "Rejected %s: on=%s target=%.1f%% mode=none", kind, on, target);
+  }
+}
+
+void Humidifier::set_humidity_range(float min, float max, float step) {
+  if (!this->model_.set_humidity_range(min, max, step)) {
+    ESP_LOGW(TAG, "Ignoring invalid humidity range: min=%.1f max=%.1f step=%.1f", min, max, step);
+  }
+}
+
+bool Humidifier::set_current_humidity(float value) {
+  bool valid = this->model_.set_current_humidity(value);
+  if (!valid) {
+    ESP_LOGW(TAG, "Ignoring invalid current humidity %.1f%%", value);
+  }
+  this->publish_state();
+  return valid;
+}
+
+bool Humidifier::apply(const HumidifierCommand &command) {
+  if (!this->model_.validate(command)) {
+    log_rejected("invalid command", command);
+    return false;
+  }
+  if (!this->can_control()) {
+    ESP_LOGW(TAG, "Humidifier control refused by platform");
+    return false;
+  }
+  this->control(command);
+  return true;
+}
+
+bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
+  bool applied = false;
+  bool rejected = false;
+
+  if (state.on) {
+    HumidifierCommand on_command;
+    on_command.on = state.on;
+    applied = this->model_.apply(on_command);
+  }
+  if (state.target_humidity) {
+    HumidifierCommand target_command;
+    target_command.target_humidity = state.target_humidity;
+    if (this->model_.apply(target_command)) {
+      applied = true;
+    } else {
+      // Do not keep an old setpoint as if the device had confirmed it.
+      this->model_.clear_target_humidity();
+      log_rejected("confirmed target humidity", state);
+      rejected = true;
+    }
+  }
+  if (state.mode) {
+    HumidifierCommand mode_command;
+    mode_command.mode = state.mode;
+    if (this->model_.apply(mode_command)) {
+      applied = true;
+    } else {
+      this->model_.clear_mode();
+      log_rejected("confirmed mode", state);
+      rejected = true;
+    }
+  }
+
+  if (!applied && !rejected) {
+    return false;
+  }
+  // Only a confirmed on/off value makes the power state known; humidity-only updates must not
+  // report an unknown humidifier as off to API clients.
+  if (state.on) {
+    this->set_has_state(true);
+  }
+  this->publish_state();
+  return !rejected;
+}
+
+void Humidifier::publish_state() {
+#ifdef USE_CONTROLLER_REGISTRY
+  ControllerRegistry::notify_humidifier_update(this);
+#endif
+}
+}  // namespace esphome::humidifier

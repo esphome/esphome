@@ -3607,6 +3607,80 @@ class EventResponse final : public StateResponseProtoMessage {
  protected:
 };
 #endif
+#ifdef USE_HUMIDIFIER
+class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
+ public:
+  static constexpr uint16_t MESSAGE_TYPE = 165;
+  static constexpr uint8_t ESTIMATED_SIZE = 73;
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const LogString *message_name() const override { return LOG_STR("list_entities_humidifier_response"); }
+#endif
+  ProgmemStringRef device_class{};
+  float min_humidity{0.0f};
+  float max_humidity{0.0f};
+  const ConstVector<const char *, true> *supported_modes{};
+  float humidity_step{0.0f};
+  static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
+  uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
+    return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
+  }
+  static uint32_t calc_size_msg(const void *self);
+  uint32_t calculate_size() const { return calc_size_msg(this); }
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const char *dump_to(DumpBuffer &out) const override;
+#endif
+
+ protected:
+};
+class HumidifierStateResponse final : public StateResponseProtoMessage {
+ public:
+  static constexpr uint16_t MESSAGE_TYPE = 166;
+  static constexpr uint8_t ESTIMATED_SIZE = 34;
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const LogString *message_name() const override { return LOG_STR("humidifier_state_response"); }
+#endif
+  bool on{false};
+  float current_humidity{0.0f};
+  float target_humidity{0.0f};
+  StringRef mode{nullptr, 0};  // null until set, encode only
+  bool active{false};
+  bool missing_state{false};
+  static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
+  uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
+    return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
+  }
+  static uint32_t calc_size_msg(const void *self);
+  uint32_t calculate_size() const { return calc_size_msg(this); }
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const char *dump_to(DumpBuffer &out) const override;
+#endif
+
+ protected:
+};
+class HumidifierCommandRequest final : public CommandProtoMessage {
+ public:
+  static constexpr uint16_t MESSAGE_TYPE = 167;
+  static constexpr uint8_t ESTIMATED_SIZE = 31;
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const LogString *message_name() const override { return LOG_STR("humidifier_command_request"); }
+#endif
+  bool has_on{false};
+  bool on{false};
+  bool has_target_humidity{false};
+  float target_humidity{0.0f};
+  bool has_mode{false};
+  StringRef mode{};
+  void decode(const uint8_t *buffer, size_t length) {
+    ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
+  }
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const char *dump_to(DumpBuffer &out) const override;
+#endif
+
+ protected:
+  static void decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar);
+};
+#endif
 #ifdef USE_VALVE
 class ListEntitiesValveResponse final : public InfoResponseProtoMessage {
  public:

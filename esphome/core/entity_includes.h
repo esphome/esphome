@@ -14,6 +14,9 @@
 #ifdef USE_FAN
 #include "esphome/components/fan/fan.h"
 #endif
+#ifdef USE_HUMIDIFIER
+#include "esphome/components/humidifier/humidifier.h"
+#endif
 #ifdef USE_LIGHT
 #include "esphome/components/light/light_state.h"
 #endif

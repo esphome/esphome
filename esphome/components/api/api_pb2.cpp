@@ -3739,6 +3739,128 @@ uint32_t EventResponse::calc_size_msg(const void *self) {
   return size;
 }
 #endif
+#ifdef USE_HUMIDIFIER
+uint8_t *ListEntitiesHumidifierResponse::encode_msg(const void *self,
+                                                    uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const ListEntitiesHumidifierResponse *>(self);
+  pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
+  pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
+#ifdef USE_ENTITY_ICON
+  pos = ProtoEncode::encode_progmem_string(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.icon);
+#endif
+  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.disabled_by_default);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 7, static_cast<uint32_t>(msg.entity_category));
+  pos = ProtoEncode::encode_progmem_string(pos PROTO_ENCODE_DEBUG_ARG, 8, msg.device_class);
+  if (uint32_t raw = float_to_raw(msg.min_humidity); raw != 0) [[likely]] {
+    pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 77, raw);
+  }
+  if (uint32_t raw = float_to_raw(msg.max_humidity); raw != 0) [[likely]] {
+    pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 85, raw);
+  }
+  for (const char *it : *msg.supported_modes) {
+    pos = ProtoEncode::encode_string_force(pos PROTO_ENCODE_DEBUG_ARG, 11, it, strlen(it));
+  }
+#ifdef USE_DEVICES
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 12, msg.device_id);
+#endif
+  if (uint32_t raw = float_to_raw(msg.humidity_step); raw != 0) [[likely]] {
+    pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 109, raw);
+  }
+  return pos;
+}
+uint32_t ListEntitiesHumidifierResponse::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const ListEntitiesHumidifierResponse *>(self);
+  uint32_t size = 0;
+  size += 5;
+  size += 2 + msg.name.size();
+#ifdef USE_ENTITY_ICON
+  size += !msg.icon.empty() ? 2 + msg.icon.size() : 0;
+#endif
+  size += ProtoSize::calc_bool(1, msg.disabled_by_default);
+  size += msg.entity_category ? 2 : 0;
+  size += !msg.device_class.empty() ? 2 + msg.device_class.size() : 0;
+  size += ProtoSize::calc_float(1, msg.min_humidity);
+  size += ProtoSize::calc_float(1, msg.max_humidity);
+  if (!msg.supported_modes->empty()) {
+    for (const char *it : *msg.supported_modes) {
+      size += ProtoSize::calc_length_force(1, strlen(it));
+    }
+  }
+#ifdef USE_DEVICES
+  size += ProtoSize::calc_uint32(1, msg.device_id);
+#endif
+  size += ProtoSize::calc_float(1, msg.humidity_step);
+  return size;
+}
+uint8_t *HumidifierStateResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const HumidifierStateResponse *>(self);
+  pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 13, msg.key);
+  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.on);
+  if (uint32_t raw = float_to_raw(msg.current_humidity); raw != 0) [[likely]] {
+    pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 29, raw);
+  }
+  if (uint32_t raw = float_to_raw(msg.target_humidity); raw != 0) [[likely]] {
+    pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 37, raw);
+  }
+  pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.mode);
+  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.active);
+#ifdef USE_DEVICES
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 7, msg.device_id);
+#endif
+  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 8, msg.missing_state);
+  return pos;
+}
+uint32_t HumidifierStateResponse::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const HumidifierStateResponse *>(self);
+  uint32_t size = 0;
+  size += 5;
+  size += ProtoSize::calc_bool(1, msg.on);
+  size += ProtoSize::calc_float(1, msg.current_humidity);
+  size += ProtoSize::calc_float(1, msg.target_humidity);
+  size += ProtoSize::calc_length(1, msg.mode.size());
+  size += ProtoSize::calc_bool(1, msg.active);
+#ifdef USE_DEVICES
+  size += ProtoSize::calc_uint32(1, msg.device_id);
+#endif
+  size += ProtoSize::calc_bool(1, msg.missing_state);
+  return size;
+}
+void HumidifierCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,
+                                            proto_varint_value_t scalar) {
+  auto &msg = *static_cast<HumidifierCommandRequest *>(self);
+  const ProtoFieldValue value(data, scalar);
+  switch (tag) {
+    case proto_tag(1, WIRE_TYPE_FIXED32):
+      msg.key = value.as_fixed32();
+      break;
+    case proto_tag(2, WIRE_TYPE_VARINT):
+      msg.has_on = value.as_bool();
+      break;
+    case proto_tag(3, WIRE_TYPE_VARINT):
+      msg.on = value.as_bool();
+      break;
+    case proto_tag(4, WIRE_TYPE_VARINT):
+      msg.has_target_humidity = value.as_bool();
+      break;
+    case proto_tag(5, WIRE_TYPE_FIXED32):
+      msg.target_humidity = value.as_float();
+      break;
+    case proto_tag(6, WIRE_TYPE_VARINT):
+      msg.has_mode = value.as_bool();
+      break;
+    case proto_tag(7, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.mode = StringRef(value.data(), value.size());
+      break;
+#ifdef USE_DEVICES
+    case proto_tag(8, WIRE_TYPE_VARINT):
+      msg.device_id = value.as_varint();
+      break;
+#endif
+    default:
+      break;
+  }
+}
+#endif
 #ifdef USE_VALVE
 uint8_t *ListEntitiesValveResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesValveResponse *>(self);
@@ -4582,6 +4704,9 @@ static_assert(!std::is_polymorphic_v<DateCommandRequest>, "decodable messages ca
 #endif
 #ifdef USE_DATETIME_TIME
 static_assert(!std::is_polymorphic_v<TimeCommandRequest>, "decodable messages carry no vtable");
+#endif
+#ifdef USE_HUMIDIFIER
+static_assert(!std::is_polymorphic_v<HumidifierCommandRequest>, "decodable messages carry no vtable");
 #endif
 #ifdef USE_VALVE
 static_assert(!std::is_polymorphic_v<ValveCommandRequest>, "decodable messages carry no vtable");
