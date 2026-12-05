@@ -407,6 +407,8 @@ TEST_P(PreferenceSlotSearch, ValueCreatedAfterSetupFindsItsMovedRecord) {
   uint32_t state = 0;
   EXPECT_TRUE(storage.load(wifi, &state));
   EXPECT_EQ(state, 7u);
+  // After setup the live storage is searched, without a copy nothing would release
+  EXPECT_FALSE(snapshot_taken());
   storage.sync();
   EXPECT_EQ(boot(storage, {SWITCH_RELAY, WIFI_CREDENTIALS}), (std::vector<uint32_t>{1, 7}));
 }
@@ -490,6 +492,13 @@ TEST_F(Rp2OldRecords, AreMovedToCheckedRecords) {
   const std::vector<uint32_t> all{2, 1, 1, 42};
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), all);
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), all);
+  // The number, which does not save during setup, was rewritten as it loaded, so it loads without a miss
+  storage.reboot();
+  for (uint32_t type : {COUNTER, LAMP, RELAY})
+    storage.make(type);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(storage.make(LEVEL), &state));
+  EXPECT_EQ(state, 42u);
   EXPECT_FALSE(snapshot_taken());
 }
 
