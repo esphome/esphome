@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "esphome/core/helpers.h"
+#include "../listener_block_testing.h"
 
 namespace esphome::core::testing {
 
@@ -18,13 +19,7 @@ class TestManager : public LazyCallbackManager<void(int)> {
 
 using Block = ConstantCallbackBlock<void(int), 2>;
 
-// As generated setup() lays out a block; const in flash on a device, writable here only for the manager
-static Block make_block(TestManager *manager) {
-  return {manager,
-          {CallbackBlockHeader::FLASH | 2u},
-          {{&callback_function_thunk<int>, reinterpret_cast<void *>(&flash_first)},
-           {&callback_function_thunk<int>, reinterpret_cast<void *>(&flash_second)}}};
-}
+static Block make_block() { return listener_testing::listener_block<int>(flash_first, flash_second); }
 
 class CallbackBlocksTest : public ::testing::Test {
  protected:
@@ -32,7 +27,7 @@ class CallbackBlocksTest : public ::testing::Test {
 };
 
 TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
-  Block block = make_block(nullptr);
+  Block block = make_block();
   TestManager manager;
   block.manager = &manager;
   callback_blocks_install(&block, 1);
@@ -51,7 +46,7 @@ TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
 
 // An external component's generated code can add before install; both keep running, the flash entries first
 TEST_F(CallbackBlocksTest, InstallKeepsCallbacksAddedBefore) {
-  Block block = make_block(nullptr);
+  Block block = make_block();
   TestManager manager;
   block.manager = &manager;
   manager.add([](int x) { calls.push_back(1000 + x); });
@@ -68,7 +63,7 @@ TEST_F(CallbackBlocksTest, InstallsConsecutiveRecords) {
   struct {
     Block a;
     ConstantCallbackBlock<void(int), 1> b;
-  } records{make_block(nullptr),
+  } records{make_block(),
             {nullptr,
              {CallbackBlockHeader::FLASH | 1u},
              {{&callback_function_thunk<int>, reinterpret_cast<void *>(&flash_second)}}}};
@@ -90,7 +85,7 @@ TEST_F(CallbackBlocksTest, NullManagersComeFromTheArray) {
   } records{{nullptr,
              {CallbackBlockHeader::FLASH | 1u},
              {{&callback_function_thunk<int>, reinterpret_cast<void *>(&flash_first)}}},
-            make_block(nullptr),
+            make_block(),
             {nullptr,
              {CallbackBlockHeader::FLASH | 1u},
              {{&callback_function_thunk<int>, reinterpret_cast<void *>(&flash_second)}}}};
@@ -106,7 +101,7 @@ TEST_F(CallbackBlocksTest, NullManagersComeFromTheArray) {
 }
 
 TEST_F(CallbackBlocksTest, DestructorLeavesTheFlashBlockAlone) {
-  Block block = make_block(nullptr);
+  Block block = make_block();
   {
     TestManager manager;
     block.manager = &manager;
