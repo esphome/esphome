@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <vector>
 
 #include "esphome/components/switch/switch.h"
@@ -45,15 +46,9 @@ static void turn_back_off(const bool &state) {
     reverting.turn_off();
 }
 
-// Every listener gets the value it was called for, even when an earlier one publishes again
-TEST(SwitchStateListeners, NestedPublishKeepsEachListenersValue) {
-  reverting.install_listeners(reverting_block);
-  reverting.add_on_state_callback([](bool state) { seen.push_back({3, state}); });
-  seen.clear();
-  reverting.publish_state(true);
-  ASSERT_EQ(seen.size(), 6u);
-  // Each listener sees the nested false and the outer true
-  for (int source : {1, 2, 3}) {
+// Every listener in source `source` saw the nested false and the outer true
+static void expect_both_states(std::initializer_list<int> sources) {
+  for (int source : sources) {
     std::vector<bool> states;
     for (const auto &s : seen) {
       if (s.source == source)
@@ -62,6 +57,23 @@ TEST(SwitchStateListeners, NestedPublishKeepsEachListenersValue) {
     std::sort(states.begin(), states.end());
     EXPECT_EQ(states, (std::vector<bool>{false, true})) << source;
   }
+}
+
+// Every listener gets the value it was called for, even when an earlier one publishes again: first straight
+// from the flash block, then with a callback added at run time
+TEST(SwitchStateListeners, NestedPublishKeepsEachListenersValue) {
+  reverting.install_listeners(reverting_block);
+  seen.clear();
+  reverting.publish_state(true);
+  ASSERT_EQ(seen.size(), 4u);
+  expect_both_states({1, 2});
+  EXPECT_FALSE(reverting.state);
+
+  reverting.add_on_state_callback([](bool state) { seen.push_back({3, state}); });
+  seen.clear();
+  reverting.publish_state(true);
+  ASSERT_EQ(seen.size(), 6u);
+  expect_both_states({1, 2, 3});
   EXPECT_FALSE(reverting.state);
 }
 
