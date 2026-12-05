@@ -24,8 +24,15 @@ binary_sensor:
     id: left_button
   - platform: template
     id: right_button
+  - platform: lvgl
+    id: checked_sensor
+    widget: check_widget
+    state: CHECKED
+    trigger_on_initial_state: true
+    on_press:
+      - button.press: sensor_button
 
-# Both are pressed from LVGL code in the generated setup, before the listener blocks are installed
+# All are pressed from LVGL code in the generated setup, before the listener blocks are installed
 button:
   - platform: template
     id: text_button
@@ -35,6 +42,10 @@ button:
     id: focus_button
     on_press:
       - logger.log: "FOCUS on_press"
+  - platform: template
+    id: sensor_button
+    on_press:
+      - logger.log: "SENSOR on_press"
 
 text:
   - platform: lvgl
@@ -60,3 +71,8 @@ lvgl:
         id: focus_widget
         on_focus:
           - button.press: focus_button
+    - button:
+        id: check_widget
+        checkable: true
+        state:
+          checked: true
