@@ -11,8 +11,8 @@ namespace esphome {
 
 // Shared storage format and load/save logic of the slot-based preference backends.
 //
-// A record is the value's bytes followed by a 32-bit check seeded with the preference's `type` (its hashed key) and
-// the value's length. RTC memory (ESP8266, ESP32) and the ESP8266 flash buffer pad the value to whole 32-bit words;
+// A record is the value's bytes followed by a 32-bit check. Its seed is the preference's `type` (its hashed key); RP2
+// also XORs in the value's length. RTC memory (ESP8266, ESP32) and the ESP8266 flash buffer pad the value to whole 32-bit words;
 // RP2 packs records at byte offsets. The backends supply only their storage, as a `Store` (see rtc_pref_load()).
 
 /// Size of the check after the value's bytes.
@@ -20,10 +20,6 @@ static constexpr size_t RTC_PREF_CHECK_SIZE = 4;
 
 /// Round a byte count up to whole 32-bit words.
 inline size_t rtc_pref_bytes_to_words(size_t bytes) { return (bytes + 3) / 4; }
-
-/// Seed of the check of a value of `len` bytes. With the length in it, a record of the same key and another length
-/// does not match, even where zero words at its start leave a valid shorter record.
-inline uint32_t rtc_pref_seed(uint32_t type, size_t len) { return type ^ static_cast<uint32_t>(len); }
 
 /// One step of the check. (Not a true CRC -- it XORs each word after a Fibonacci-hash multiply.)
 inline uint32_t rtc_pref_mix(uint32_t checksum, uint32_t word) {
@@ -104,8 +100,6 @@ void rtc_pref_release_snapshot();
 //   bool read(size_t at, uint8_t *dest, size_t n) const;   in whole words on word storage
 //   bool write(size_t at, const uint8_t *src, size_t n) const;
 //   const uint8_t *snapshot(bool take) const;  this storage in rtc_pref_snapshot()
-//   bool load_legacy(size_t own, uint32_t type, size_t size, uint8_t *scratch, uint8_t *data, size_t len) const;
-//       a record of older firmware, read only in the value's own slot; `scratch` holds MAX_RECORD bytes
 
 /// `len` rounded up to the record alignment: the slot size of a value of `len` bytes.
 template<typename Store> constexpr size_t rtc_pref_padded(size_t len) {
@@ -127,26 +121,24 @@ template<typename Store> bool rtc_pref_holds_record(const Store &store, size_t a
 
 /// Encodes `len` bytes into a record of `size` bytes and writes it to the value's slot `own`.
 template<typename Store>
-bool rtc_pref_save(const Store &store, size_t own, uint32_t type, size_t size, const uint8_t *data, size_t len) {
+bool rtc_pref_save(const Store &store, size_t own, uint32_t seed, size_t size, const uint8_t *data, size_t len) {
   if (rtc_pref_padded<Store>(len) != size || size + RTC_PREF_CHECK_SIZE > Store::MAX_RECORD ||
       own + size + RTC_PREF_CHECK_SIZE > store.size())
     return false;
   alignas(uint32_t) uint8_t record[Store::MAX_RECORD];
-  const uint32_t seed = rtc_pref_seed(type, len);
   rtc_pref_encode_record(record, seed, size, data, len);
   return store.write(own, record, size + RTC_PREF_CHECK_SIZE);
 }
 
 /// Loads the value from its slot `own`. On a miss it looks for the record where the previous firmware left it (during
 /// setup in the copy taken at the first miss, else in the storage), moves it to `own` and retires the old copy; safe
-/// mode moves nothing. Last, a record of older firmware is loaded and rewritten in this format.
+/// mode moves nothing.
 template<typename Store>
-bool rtc_pref_load(const Store &store, size_t own, uint32_t type, size_t size, uint8_t *data, size_t len) {
+bool rtc_pref_load(const Store &store, size_t own, uint32_t seed, size_t size, uint8_t *data, size_t len) {
   const size_t total = size + RTC_PREF_CHECK_SIZE;
   if (rtc_pref_padded<Store>(len) != size || total > Store::MAX_RECORD || own + total > store.size())
     return false;
   alignas(uint32_t) uint8_t record[Store::MAX_RECORD];
-  const uint32_t seed = rtc_pref_seed(type, len);
   if (store.read(own, record, total) && rtc_pref_decode_record(record, seed, size, data, len))
     return true;
   if (store.kept()) {
@@ -172,21 +164,7 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t type, size_t size, u
       return true;
     }
   }
-  if (!store.load_legacy(own, type, size, record, data, len))
-    return false;
-  if (!rtc_pref_safe_mode()) {
-    rtc_pref_encode_record(record, seed, size, data, len);
-    store.write(own, record, total);
-  }
-  return true;
-}
-
-/// Store::load_legacy() of word storage: firmware before 2027.1.0 left the length out of the check; remove in
-/// 2027.7.0.
-template<typename Store>
-bool rtc_pref_load_unseeded(const Store &store, size_t own, uint32_t type, size_t size, uint8_t *scratch, uint8_t *data,
-                            size_t len) {
-  return store.read(own, scratch, size + RTC_PREF_CHECK_SIZE) && rtc_pref_decode_record(scratch, type, size, data, len);
+  return false;
 }
 
 }  // namespace esphome

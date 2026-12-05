@@ -149,9 +149,6 @@ struct RtcStore {
     return rtc_pref_snapshot(take, RTC_PREF_SIZE_WORDS,
                              [](uint32_t *words) { memcpy(words, s_rtc_storage, sizeof(s_rtc_storage)); });
   }
-  bool load_legacy(size_t own, uint32_t type, size_t size, uint8_t *scratch, uint8_t *data, size_t len) const {
-    return rtc_pref_load_unseeded(*this, own, type, size, scratch, data, len);
-  }
 };
 
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE

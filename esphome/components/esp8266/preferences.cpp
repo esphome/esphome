@@ -161,9 +161,6 @@ struct Store {
     const uint8_t *old = rtc_pref_snapshot(take, (FLASH_BYTES + (rtc_kept() ? RTC_BYTES : 0)) / 4, fill_snapshot);
     return old == nullptr || this->in_flash ? old : old + FLASH_BYTES;
   }
-  bool load_legacy(size_t own, uint32_t type, size_t size, uint8_t *scratch, uint8_t *data, size_t len) const {
-    return rtc_pref_load_unseeded(*this, own, type, size, scratch, data, len);
-  }
 };
 
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {

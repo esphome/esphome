@@ -34,7 +34,6 @@ extern "C" uint8_t _EEPROM_start[];
 struct Store {
   static constexpr size_t STEP = 1;
   static constexpr size_t MAX_RECORD = RP2040_FLASH_STORAGE_SIZE;
-  uint16_t old_offset;
   size_t size() const { return RP2040_FLASH_STORAGE_SIZE; }
   bool kept() const { return true; }
   bool read(size_t at, uint8_t *dest, size_t n) const {
@@ -52,19 +51,22 @@ struct Store {
     return rtc_pref_snapshot(take, RP2040_FLASH_STORAGE_SIZE / 4,
                              [](uint32_t *words) { memcpy(words, s_flash_storage, RP2040_FLASH_STORAGE_SIZE); });
   }
-  // The value's record in the layout of older firmware, read from the flash sector
-  bool load_legacy(size_t /*own*/, uint32_t type, size_t /*size*/, uint8_t * /*scratch*/, uint8_t *data,
-                   size_t len) const {
-    return rtc_pref_decode_byte_record(_EEPROM_start, RP2040_FLASH_STORAGE_SIZE, this->old_offset, type, data, len);
-  }
 };
 
+// The length is in the seed, so a record of the same key and another length never matches
 bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
-  return rtc_pref_save(Store{this->old_offset}, this->offset, this->type, len, data, len);
+  return rtc_pref_save(Store{}, this->offset, this->type ^ len, len, data, len);
 }
 
 bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
-  return rtc_pref_load(Store{this->old_offset}, this->offset, this->type, len, data, len);
+  if (rtc_pref_load(Store{}, this->offset, this->type ^ len, len, data, len))
+    return true;
+  // The value's record in the layout of older firmware, read from the flash sector and rewritten in this format
+  if (!rtc_pref_decode_byte_record(_EEPROM_start, RP2040_FLASH_STORAGE_SIZE, this->old_offset, this->type, data, len))
+    return false;
+  if (!rtc_pref_safe_mode())
+    this->save(data, len);
+  return true;
 }
 
 RP2Preferences::RP2Preferences() : eeprom_sector_(_EEPROM_start) {}
