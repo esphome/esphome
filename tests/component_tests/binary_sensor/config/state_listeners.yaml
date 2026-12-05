@@ -44,12 +44,10 @@ binary_sensor:
     id: bs_internal
     name: Internal
     internal: true
-  # Set up after MQTT, so its listener runs after MQTT's
   - platform: copy
-    id: bs_late_copy
-    name: Late copy of A
+    id: bs_copy_2
+    name: Second copy of A
     source_id: bs_a
-    setup_priority: 50
 
 sensor:
   - platform: counter

@@ -42,5 +42,5 @@ async def to_code(config: ConfigType) -> None:
     binary_sensor.register_state_listener(
         source,
         method=(var, CopyBinarySensor, "on_source_state"),
-        setup_of=var,
+        follower=True,
     )

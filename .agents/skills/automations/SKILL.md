@@ -88,10 +88,9 @@ automation.CallbackAutomation(
 A `LazyCallbackManager` member takes `listeners=cg.EntityListeners(...)`: each entity's listeners become one
 flash block (a runtime add copies it once), and the entity class declares `ESPHOME_FRIEND_GENERATED_SETUP;`. Every
 listener generated code adds to it goes through `register(entity, call)` or `register(entity, method=(obj, Class,
-"name"))`; blocks run from boot, so a former `setup()` listener checks `is_ready()` and passes `setup_of=component`
-(and `setup_priority=` when not `DATA`). A block runs the listeners without `setup_of` in the order added, then
-those with it as their `setup()` calls ran: by falling setup priority (a YAML `setup_priority` wins), then in
-component registration order. Callbacks a `setup()` still adds at run time run after the block.
+"name"))`; blocks run from boot, so a former `setup()` listener checks `is_ready()` and passes `follower=True`. A
+block runs the other listeners in the order added, then the followers in the order registered. Callbacks a
+`setup()` still adds at run time run after the block.
 ```python
 PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),)
