@@ -1,38 +1,42 @@
 #include "sm300d2.h"
-#include "esphome/core/frame_reader.h"
 #include "esphome/core/log.h"
 
 namespace esphome::sm300d2 {
 
 ESPHOME_LOG_TAG(TAG, "sm300d2");
-static constexpr uint8_t SM300D2_RESPONSE_LENGTH = 17;
+
+void SM300D2Sensor::loop() {
+  // The sensor sends frames on its own; read them as they arrive so the RX buffer does not overflow between polls
+  this->read_available([this](uint8_t c) {
+    const uint8_t *response = this->reader_.feed(c);
+    if (response == nullptr)
+      return;
+    const uint8_t checksum = response[SM300D2_RESPONSE_LENGTH - 1];
+    const uint8_t calculated = sum_bytes(response, SM300D2_RESPONSE_LENGTH - 1);
+    // Bit 7 of the checksum is sometimes flipped, for example at negative temperatures
+    if (((calculated ^ checksum) & 0x7F) != 0) {
+      ESP_LOGV(TAG, "SM300D2 Checksum doesn't match: 0x%02X!=0x%02X", checksum, calculated);
+      // The header may have been part of the payload of a misaligned frame, so realign instead of dropping everything
+      this->reader_.resync();
+      return;
+    }
+    if (this->requested_) {
+      this->requested_ = false;
+      this->publish_(response);
+    }
+  });
+}
 
 void SM300D2Sensor::update() {
-  // Takes the first frame already received; only one cut off at the end of the buffer is waited for
-  FrameReader<SM300D2_RESPONSE_LENGTH, 0x3C, 0x02> reader;
-  const uint8_t *response = nullptr;
-  this->read_available<1>([&](uint8_t c) { return (response = reader.feed(c)) == nullptr; });
-  for (uint8_t c; response == nullptr && reader.length() > 0 && this->read_byte(&c);)
-    response = reader.feed(c);
-
-  if (response == nullptr) {
+  // The sensor sends about once a second, so a request still open from the last poll means no valid frame since
+  if (this->requested_) {
     ESP_LOGW(TAG, "Reading data from SM300D2 failed!");
     this->status_set_warning();
-    return;
   }
+  this->requested_ = true;
+}
 
-  uint16_t calculated_checksum = sum_bytes(response, SM300D2_RESPONSE_LENGTH - 1);
-  // Occasionally the checksum has a +/- 0x80 offset. Negative temperatures are
-  // responsible for some of these. The rest are unknown/undocumented.
-  if ((calculated_checksum != response[SM300D2_RESPONSE_LENGTH - 1]) &&
-      (calculated_checksum - 0x80 != response[SM300D2_RESPONSE_LENGTH - 1]) &&
-      (calculated_checksum + 0x80 != response[SM300D2_RESPONSE_LENGTH - 1])) {
-    ESP_LOGW(TAG, "SM300D2 Checksum doesn't match: 0x%02X!=0x%02X", response[SM300D2_RESPONSE_LENGTH - 1],
-             calculated_checksum);
-    this->status_set_warning();
-    return;
-  }
-
+void SM300D2Sensor::publish_(const uint8_t *response) {
   this->status_clear_warning();
 
   ESP_LOGD(TAG, "Successfully read SM300D2 data");
