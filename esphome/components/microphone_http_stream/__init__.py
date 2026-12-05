@@ -12,13 +12,7 @@ from esphome.components import (
 )
 from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_DISABLED,
-    CONF_ID,
-    CONF_MICROPHONE,
-    CONF_SOURCE,
-    CONF_WIFI,
-)
+from esphome.const import CONF_ID, CONF_MICROPHONE, CONF_SOURCE, CONF_WIFI
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -75,10 +69,7 @@ def _request_wifi_networking(config: ConfigType) -> ConfigType:
 
 def _validate_psram(config: ConfigType) -> ConfigType:
     # A board that turns out to have no PSRAM fails the allocation at setup and answers 503
-    if config[CONF_MAX_CLIENTS] > 1 and (
-        (psram_config := fv.full_config.get().get(psram.DOMAIN)) is None
-        or psram_config.get(CONF_DISABLED, False)
-    ):
+    if config[CONF_MAX_CLIENTS] > 1 and not psram.is_enabled():
         raise cv.Invalid("max_clients above 1 requires enabled psram:")
     return config
 

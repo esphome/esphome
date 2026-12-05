@@ -4,7 +4,7 @@ from enum import Enum
 
 from esphome.enum import StrEnum
 
-__version__ = "2026.12.0-dev"
+__version__ = "2027.1.0-dev"
 
 ALLOWED_NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_"
 VALID_SUBSTITUTIONS_CHARACTERS = (
@@ -1171,11 +1171,6 @@ CONF_Y = "y"
 CONF_Y_GRID = "y_grid"
 CONF_YEAR = "year"
 CONF_ZERO = "zero"
-CONF_ZIGBEE_BINARY_SENSOR = "zigbee_binary_sensor"
-CONF_ZIGBEE_ID = "zigbee_id"
-CONF_ZIGBEE_NUMBER = "zigbee_number"
-CONF_ZIGBEE_SENSOR = "zigbee_sensor"
-CONF_ZIGBEE_SWITCH = "zigbee_switch"
 
 TYPE_GIT = "git"
 TYPE_LOCAL = "local"

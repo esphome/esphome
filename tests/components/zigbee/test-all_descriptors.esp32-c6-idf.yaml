@@ -1,0 +1,7 @@
+zigbee:
+
+external_components:
+  - source: ../../components/zigbee/test_components
+    components: [zigbee_compile_all_descriptors]
+
+zigbee_compile_all_descriptors:
