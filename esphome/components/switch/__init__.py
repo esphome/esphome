@@ -247,19 +247,27 @@ def switch_schema(
     return result
 
 
+STATE_LISTENERS = cg.EntityListeners(Switch, "state_callback_", [(cg.bool_, "state")])
+
+
+# Run a call (built with parent_ref and STATE_LISTENERS.param("state")) or method=(obj, Class, "name")
+# with the state on each state change, from flash
+register_state_listener = STATE_LISTENERS.register
+
+
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
-        CONF_ON_STATE, "add_on_state_callback", [(bool, "x")]
+        CONF_ON_STATE, args=[(bool, "x")], listeners=STATE_LISTENERS
     ),
     automation.CallbackAutomation(
         CONF_ON_TURN_ON,
-        "add_on_state_callback",
         forwarder=automation.TriggerOnTrueForwarder,
+        listeners=STATE_LISTENERS,
     ),
     automation.CallbackAutomation(
         CONF_ON_TURN_OFF,
-        "add_on_state_callback",
         forwarder=automation.TriggerOnFalseForwarder,
+        listeners=STATE_LISTENERS,
     ),
 )
 
@@ -275,7 +283,14 @@ async def setup_switch_core_(var, config):
 
     CORE.add_job(_build_switch_automations, var, config)
 
-    await entity_helpers.setup_entity_integrations(var, config)
+    if (
+        mqtt_ := await entity_helpers.setup_entity_integrations(var, config)
+    ) is not None:
+        from esphome.components import mqtt
+
+        mqtt.register_companion_listener(
+            STATE_LISTENERS, var, mqtt_, mqtt.MQTTSwitchComponent, "on_switch_state"
+        )
 
     setup_device_class(config)
 

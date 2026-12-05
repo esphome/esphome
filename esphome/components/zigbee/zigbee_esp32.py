@@ -552,6 +552,19 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
             cg.add(zb_attr.connect(template_arg, entity))
 
 
+async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
+    from esphome.components import switch
+
+    for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
+        zb_attr = await cg.get_variable(attr[CONF_ID])
+        value_type = get_c_type(attr[CONF_TYPE])
+        cg.add(zb_attr.connect(cg.TemplateArguments(value_type), entity))
+        switch.register_state_listener(
+            entity,
+            method=(zb_attr, ZigbeeAttribute, f"set_binary_state<{value_type}>"),
+        )
+
+
 async def add_number(entity: cg.MockObj, config: ConfigType) -> None:
     zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
     var = cg.new_Pvariable(

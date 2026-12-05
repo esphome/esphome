@@ -94,7 +94,8 @@ class Switch : public EntityBase {
    */
   void set_inverted(bool inverted) { this->inverted_ = inverted; }
 
-  /** Set callback for state changes.
+  /** Add a callback for state changes. A component can add its listener from to_code with
+   * switch.register_state_listener() instead, which needs no RAM.
    *
    * @param callback The void(bool) callback.
    */
@@ -147,8 +148,10 @@ class Switch : public EntityBase {
   // Pointer first (4 bytes)
   ESPPreferenceObject rtc_;
 
-  // 4 bytes on 32-bit (8 bytes with MQTT)
-  EntityCallbackManager<void(bool)> state_callback_{};
+  ESPHOME_FRIEND_GENERATED_SETUP;
+
+  // A null pointer until listeners are installed or added
+  LazyCallbackManager<void(bool)> state_callback_{};
 
   // Small types grouped together
   Deduplicator<bool> publish_dedup_;  // 3 bytes (bool has_value_ + bool value_unknown_ + bool last_value_)

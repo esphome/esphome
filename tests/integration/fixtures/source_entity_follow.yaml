@@ -18,6 +18,20 @@ switch:
     name: Quiet Switch
     optimistic: true
     restore_mode: DISABLED
+  - platform: copy
+    source_id: source_switch
+    name: Switch Copy
+  - platform: template
+    id: bounce_source
+    name: Bounce Source
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  # Turns its source back off from inside the source's listeners
+  - platform: copy
+    source_id: bounce_source
+    name: Bounce Copy
+    on_turn_on:
+      - switch.turn_off: bounce_source
 
 number:
   - platform: template
@@ -44,6 +58,9 @@ binary_sensor:
   - platform: switch
     source_id: quiet_switch
     name: Quiet Switch State
+  - platform: switch
+    source_id: bounce_source
+    name: Bounce State
 
 sensor:
   - platform: number
