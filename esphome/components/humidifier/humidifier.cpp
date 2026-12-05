@@ -48,6 +48,7 @@ bool Humidifier::apply(const HumidifierCommand &command) {
 
 bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
   bool applied = false;
+  bool rejected = false;
 
   if (state.on) {
     HumidifierCommand on_command;
@@ -60,7 +61,10 @@ bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
     if (this->model_.apply(target_command)) {
       applied = true;
     } else {
+      // Do not keep an old setpoint as if the device had confirmed it.
+      this->model_.clear_target_humidity();
       log_rejected("confirmed target humidity", state);
+      rejected = true;
     }
   }
   if (state.mode) {
@@ -69,11 +73,13 @@ bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
     if (this->model_.apply(mode_command)) {
       applied = true;
     } else {
+      this->model_.clear_mode();
       log_rejected("confirmed mode", state);
+      rejected = true;
     }
   }
 
-  if (!applied) {
+  if (!applied && !rejected) {
     return false;
   }
   // Only a confirmed on/off value makes the power state known; humidity-only updates must not
@@ -82,7 +88,7 @@ bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
     this->set_has_state(true);
   }
   this->publish_state();
-  return true;
+  return !rejected;
 }
 
 void Humidifier::publish_state() {

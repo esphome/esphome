@@ -1,6 +1,8 @@
 import math
+from typing import cast
 
 import esphome.codegen as cg
+from esphome.components.const import CONF_MAX_HUMIDITY, CONF_MIN_HUMIDITY
 import esphome.config_validation as cv
 from esphome.const import CONF_DEVICE_CLASS, CONF_ID
 from esphome.core import CORE, entity_helpers
@@ -9,26 +11,27 @@ from esphome.core.entity_helpers import (
     queue_entity_register,
     setup_entity,
 )
+from esphome.types import ConfigType
 
 DOMAIN = "humidifier"
 CODEOWNERS = ["@ChriSoftIO"]
 IS_PLATFORM_COMPONENT = True
 humidifier_ns = cg.esphome_ns.namespace("humidifier")
 Humidifier = humidifier_ns.class_("Humidifier", cg.EntityBase)
-CONF_MIN_HUMIDITY = "min_humidity"
-CONF_MAX_HUMIDITY = "max_humidity"
 CONF_HUMIDITY_STEP = "humidity_step"
 
 
-def _range_path(path, key):
+def _range_path(path: list[int | str] | None, key: str) -> list[int | str]:
     return [*(path or []), key]
 
 
-def validate_range(config, path=None):
+def validate_range(
+    config: ConfigType, path: list[int | str] | None = None
+) -> ConfigType:
     low, high, step = (
-        config[CONF_MIN_HUMIDITY],
-        config[CONF_MAX_HUMIDITY],
-        config[CONF_HUMIDITY_STEP],
+        float(cast(float, config[CONF_MIN_HUMIDITY])),
+        float(cast(float, config[CONF_MAX_HUMIDITY])),
+        float(cast(float, config[CONF_HUMIDITY_STEP])),
     )
     if not math.isfinite(low):
         raise cv.Invalid(
@@ -103,7 +106,7 @@ _SCHEMA.add_extra(entity_duplicate_validator(DOMAIN))
 
 # Validate the completed range after linked platforms inherit their source traits.
 # FINAL_VALIDATE_SCHEMA receives the whole domain list, not one entry at a time.
-def final_validate(config):
+def final_validate(config: list[ConfigType]) -> list[ConfigType]:
     for index, entry in enumerate(config):
         validate_range(entry, path=[index])
     return config
@@ -112,12 +115,12 @@ def final_validate(config):
 FINAL_VALIDATE_SCHEMA = final_validate
 
 
-def humidifier_schema(class_):
+def humidifier_schema(class_: type[cg.MockObjClass]) -> cv.Schema:
     return _SCHEMA.extend({cv.GenerateID(): cv.declare_id(class_)})
 
 
 @setup_entity(DOMAIN)
-async def setup_humidifier_core_(var, config):
+async def setup_humidifier_core_(var: cg.MockObj, config: ConfigType) -> None:
     entity_helpers.setup_device_class(config)
     cg.add(
         var.set_humidity_range(
@@ -129,7 +132,7 @@ async def setup_humidifier_core_(var, config):
     await entity_helpers.setup_entity_integrations(var, config)
 
 
-async def new_humidifier(config):
+async def new_humidifier(config: ConfigType) -> cg.MockObj:
     var = cg.new_Pvariable(config[CONF_ID])
     queue_entity_register(DOMAIN, config)
     CORE.register_platform_component(DOMAIN, var)
@@ -137,5 +140,5 @@ async def new_humidifier(config):
     return var
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     cg.add_global(humidifier_ns.using)

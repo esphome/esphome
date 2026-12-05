@@ -85,7 +85,7 @@ TEST(HumidifierWrapper, PartialConfirmedStateKeepsValidFields) {
   state.target_humidity = 33;  // Invalid on a 5% grid, but the on/off and mode are valid.
   state.mode = 0;
 
-  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
+  EXPECT_FALSE(humidifier.publish_confirmed_state(state));
   EXPECT_TRUE(humidifier.is_on());
   EXPECT_TRUE(humidifier.has_state());
   EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
@@ -93,7 +93,26 @@ TEST(HumidifierWrapper, PartialConfirmedStateKeepsValidFields) {
   EXPECT_EQ(updates, 1);
 }
 
-TEST(HumidifierWrapper, InvalidOnlyConfirmedStateDoesNotPublish) {
+TEST(HumidifierWrapper, RejectedTargetDoesNotKeepTheOldSetpoint) {
+  TestHumidifier humidifier;
+  humidifier.set_humidity_range(0, 100, 5);
+  int updates = 0;
+  humidifier.add_on_state_callback([&]() { updates++; });
+
+  HumidifierCommand valid;
+  valid.target_humidity = 55;
+  EXPECT_TRUE(humidifier.publish_confirmed_state(valid));
+  EXPECT_EQ(humidifier.target_humidity(), 55);
+  EXPECT_EQ(updates, 1);
+
+  HumidifierCommand invalid;
+  invalid.target_humidity = 33;
+  EXPECT_FALSE(humidifier.publish_confirmed_state(invalid));
+  EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
+  EXPECT_EQ(updates, 2);
+}
+
+TEST(HumidifierWrapper, InvalidOnlyConfirmedStatePublishesUnknownTarget) {
   TestHumidifier humidifier;
   humidifier.set_humidity_range(0, 100, 5);
   int updates = 0;
@@ -104,7 +123,7 @@ TEST(HumidifierWrapper, InvalidOnlyConfirmedStateDoesNotPublish) {
 
   EXPECT_FALSE(humidifier.publish_confirmed_state(state));
   EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
-  EXPECT_EQ(updates, 0);
+  EXPECT_EQ(updates, 1);
 }
 
 TEST(HumidifierWrapper, HumidityOnlyUpdateDoesNotMakePowerKnown) {
