@@ -115,7 +115,9 @@ class TMP102LimitNumber final : public number::Number, public Parented<TMP102Com
   bool save_value_(float value);
   void control(float value) override;
 
+#ifdef USE_TMP102_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
   TMP102LimitType limit_type_;
   bool restore_value_{true};
 };
