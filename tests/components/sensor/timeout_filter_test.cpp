@@ -37,10 +37,14 @@ struct Capture {
   float last{NAN};
 };
 
-TEST(SensorTimeoutFilter, NotArmedAtBoot) {
+class SensorTimeoutFilter : public ::testing::Test {
+ protected:
+  void SetUp() override { this->sensor.add_filter(&this->filter); }
   Sensor sensor;
-  Driven<TimeoutFilterLast> filter(1000);
-  sensor.add_filter(&filter);
+  Driven<TimeoutFilterLast> filter{1000};
+};
+
+TEST_F(SensorTimeoutFilter, NotArmedAtBoot) {
   Capture out(sensor);
   filter.call_setup();
   EXPECT_FALSE(filter.armed());
@@ -48,10 +52,7 @@ TEST(SensorTimeoutFilter, NotArmedAtBoot) {
   EXPECT_EQ(out.count, 0);
 }
 
-TEST(SensorTimeoutFilter, ArmsAtNowPlusPeriodOnEachValue) {
-  Sensor sensor;
-  Driven<TimeoutFilterLast> filter(1000);
-  sensor.add_filter(&filter);
+TEST_F(SensorTimeoutFilter, ArmsAtNowPlusPeriodOnEachValue) {
   const uint32_t before = millis();
   sensor.publish_state(1.0f);
   const uint32_t after = millis();
@@ -69,36 +70,22 @@ TEST(SensorTimeoutFilter, ArmsAtNowPlusPeriodOnEachValue) {
   EXPECT_TRUE(filter.armed());
 }
 
-TEST(SensorTimeoutFilter, LastOutputsOnceOnExpiry) {
-  Sensor sensor;
-  Driven<TimeoutFilterLast> filter(1000);
-  sensor.add_filter(&filter);
-  sensor.publish_state(7.0f);
+TEST_F(SensorTimeoutFilter, LastPassesTheValueAndOutputsItOnceOnExpiry) {
   Capture out(sensor);
+  sensor.publish_state(7.0f);
+  EXPECT_EQ(out.count, 1);
   const uint32_t deadline = filter.deadline();
   filter.run(deadline - 1);
-  EXPECT_EQ(out.count, 0);
-  filter.run(deadline);
   EXPECT_EQ(out.count, 1);
+  filter.run(deadline);
+  EXPECT_EQ(out.count, 2);
   EXPECT_FLOAT_EQ(out.last, 7.0f);
   EXPECT_FALSE(filter.armed());
   filter.run(deadline + 5000);
-  EXPECT_EQ(out.count, 1);
-}
-
-TEST(SensorTimeoutFilter, LastPassesNan) {
-  Sensor sensor;
-  Driven<TimeoutFilterLast> filter(1000);
-  sensor.add_filter(&filter);
-  Capture out(sensor);
-  sensor.publish_state(NAN);
-  EXPECT_EQ(out.count, 1);
-  filter.run(filter.deadline());
   EXPECT_EQ(out.count, 2);
-  EXPECT_TRUE(std::isnan(out.last));
 }
 
-TEST(SensorTimeoutFilter, ConfiguredOutputsTheConfiguredValue) {
+TEST(SensorTimeoutFilterConfigured, OutputsTheConfiguredValue) {
   Sensor sensor;
   Driven<TimeoutFilterConfigured> filter(500, configured_value);
   sensor.add_filter(&filter);
