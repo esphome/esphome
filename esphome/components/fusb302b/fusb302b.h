@@ -45,16 +45,17 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void on_shutdown() override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  /// Negotiate a new contract with the highest source voltage that does not exceed `voltage`.
-  /// Values outside 5-20 V are clamped with a warning.
-  void request_voltage(int voltage);
+  /// Negotiate a new contract with the highest source voltage that does not exceed `voltage`, or with exactly
+  /// `voltage` from a Programmable Power Supply when PPS is enabled. Values outside 5-20 V are clamped with a warning,
+  /// and values are rounded to 100 mV.
+  void request_voltage(float voltage);
 
   /// Callbacks receive each new state in order, with the state before it.
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
   /// Called when a voltage request was rejected, got no answer, or was dropped because the component failed.
-  /// A contract already in place stays valid.
+  /// A contract already in place stays valid. Lost PPS keepalives are reported once until one succeeds again.
   template<typename F> void add_on_request_failed_callback(F &&callback) {
     this->request_failed_callback_.add(std::forward<F>(callback));
   }
@@ -93,6 +94,8 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void start_source_cap_wait_(SourceCapStep step);
   void start_negotiation_();
   void send_soft_reset_();
+  /// Sends a soft reset to get the capabilities, or gives up at once while a PPS contract is in place.
+  void source_caps_not_received_();
   void source_caps_failed_();
   void check_source_caps_();
   void enter_error_();

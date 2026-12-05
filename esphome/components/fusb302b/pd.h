@@ -2,13 +2,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 namespace esphome::fusb302b {
 
 static constexpr uint8_t PD_MAX_NUM_DATA_OBJECTS = 7;
-// Standard Power Range fixed supplies, which are the only ones this sink negotiates
+// Standard Power Range, for fixed supplies and PPS
 static constexpr uint8_t MIN_REQUEST_VOLTAGE = 5;
 static constexpr uint8_t MAX_REQUEST_VOLTAGE = 20;
 
@@ -83,10 +84,12 @@ struct PackedContract {
   uint32_t value{0};
 
   static PackedContract from(const PdContract &contract) {
-    return {(static_cast<uint32_t>(contract.max_v) << 16) | contract.max_i};
+    return {(static_cast<uint32_t>(contract.type) << 30) | (static_cast<uint32_t>(contract.max_v) << 16) |
+            contract.max_i};
   }
   bool is_set() const { return this->value != 0; }
-  float voltage() const { return (this->value >> 16) * 0.05f; }
+  bool is_pps() const { return (this->value >> 30) == PD_PDO_TYPE_AUGMENTED; }
+  float voltage() const { return ((this->value >> 16) & 0x3FFF) * 0.05f; }
   float current() const { return (this->value & 0xFFFF) * 0.01f; }
 };
 
@@ -103,14 +106,19 @@ struct PdMsg {
 };
 
 /// USB-PD sink protocol logic, independent of the PHY chip.
-/// Everything except the getters and set_request_voltage() runs in the PHY task, which must also call
-/// check_transition_timeout_() and check_request_retry_() regularly; the protocol has no timers of its own.
+/// Everything except the getters and setters runs in the PHY task, which must also call check_transition_timeout_(),
+/// check_request_retry_() and check_pps_keepalive_() regularly; the protocol has no timers of its own.
 class PowerDelivery {
  public:
-  void set_request_voltage(uint8_t voltage) {
-    this->request_voltage_ = std::clamp(voltage, MIN_REQUEST_VOLTAGE, MAX_REQUEST_VOLTAGE);
+  /// Rounded to 100 mV and clamped to 5-20 V
+  void set_request_voltage(float voltage) {
+    // Written so that NaN ends up at the minimum
+    voltage = voltage >= MIN_REQUEST_VOLTAGE ? std::min<float>(voltage, MAX_REQUEST_VOLTAGE) : MIN_REQUEST_VOLTAGE;
+    this->request_voltage_ = static_cast<uint16_t>(std::lround(voltage * 10.0f));
   }
-  uint8_t get_request_voltage() const { return this->request_voltage_; }
+  float get_request_voltage() const { return this->request_voltage_ / 10.0f; }
+  /// Allows requesting a voltage from a Programmable Power Supply. Set before the PHY task starts.
+  void set_pps(bool pps) { this->pps_ = pps; }
 
   PdState get_state() const { return this->state_; }
   bool is_connected() const { return is_connected_state(this->state_); }
@@ -140,7 +148,8 @@ class PowerDelivery {
   /// the PHY sends a soft reset so the source offers its capabilities again.
   virtual void on_transition_timeout() = 0;
   /// Called when a request ended without a new contract: it was rejected, the source kept answering Wait or did not
-  /// answer in time, or it could not be sent. A contract already in place stays valid.
+  /// answer in time, or it could not be sent. A contract already in place stays valid. Lost PPS keepalives are
+  /// reported once per series, until the next PS_RDY.
   virtual void on_request_failed() = 0;
 
   void handle_message_(const PdMsg &msg);
@@ -162,6 +171,13 @@ class PowerDelivery {
   void check_transition_timeout_();
   /// Sends the last request again once tSinkRequest has passed after the source answered Wait.
   void check_request_retry_();
+  /// Repeats the request of a PPS contract in place, which the source drops after tPPSTimeout without one. With
+  /// lead_ms, a keepalive due within that time is sent now.
+  void check_pps_keepalive_(uint32_t lead_ms = 0);
+  /// Returns true while a PPS contract is in place and its next keepalive is due within `ms`.
+  bool pps_keepalive_due_within_(uint32_t ms) const;
+  /// Returns true after a keepalive was lost, until the next PS_RDY.
+  bool pps_keepalive_lost_() const { return this->keepalive_failure_reported_; }
 
   PdMsg make_control_msg_(PdControlMsgType type) const;
   PdMsg make_data_msg_(PdDataMsgType type, const uint32_t *objects, uint8_t len) const;
@@ -169,11 +185,15 @@ class PowerDelivery {
   // Shared with the main loop
   std::atomic<PdState> state_{PdState::PD_STATE_DISCONNECTED};
   std::atomic<uint32_t> contract_{0};
-  std::atomic<uint8_t> request_voltage_{5};
+  std::atomic<uint16_t> request_voltage_{50};  // 100 mV units
+  bool pps_{false};
 
   // PHY task only
   uint32_t ams_start_{0};
   uint32_t wait_received_ms_{0};
+  // When the last keepalive was handed to the chip or a request was accepted; moved back after a lost keepalive so
+  // that the next one goes out after PPS_KEEPALIVE_RETRY_MS
+  uint32_t request_sent_ms_{0};
   bool retry_request_pending_{false};
 
  private:
@@ -183,14 +203,23 @@ class PowerDelivery {
   void respond_to_source_caps_(const PdMsg &msg);
   bool send_request_();
   void request_failed_();
+  /// A keepalive was not sent or not answered: repeats it soon and reports the first failure since the last PS_RDY.
+  void keepalive_failed_();
+  /// Repeats after Wait came to nothing: handled as a lost keepalive if the request was one, else as a failed request.
+  void repeat_failed_();
 
   PdContract requested_contract_{};
   PdContract accepted_contract_{};
   uint32_t last_rdo_{0};
+  // Request that led to the contract in place, repeated to keep a PPS contract alive
+  uint32_t contract_rdo_{0};
   PdSpecRevision spec_revision_{PD_SPEC_REV_3};
   // Set when source capabilities set spec_revision_; kept over a soft reset like the revision
   bool revision_from_source_{false};
   bool active_ams_{false};
+  // The last request, and its repeats after Wait, keep the PPS contract alive; only used while a sequence runs
+  bool keepalive_active_ : 1 {false};
+  bool keepalive_failure_reported_ : 1 {false};
   // Set by Accept; PS_RDY is only valid after the source accepted the request of the current sequence
   bool ps_rdy_expected_{false};
   uint8_t last_received_msg_id_{255};
