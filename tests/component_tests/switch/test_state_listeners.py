@@ -29,10 +29,10 @@ def test_state_listeners_main_time_first_then_setup_order(
             "&esphome__automation_id_3__fn)",
         )
     ]
-    assert main_time == sorted(main_time)
     main_time.append(
         record.index("&binary_sensor::BinarySensor::publish_state), bool>")
     )
+    assert main_time == sorted(main_time)
     setup_time = [
         record.index(entry)
         for entry in (
