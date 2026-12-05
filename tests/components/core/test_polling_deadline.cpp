@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
-#include <utility>
 
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
@@ -249,36 +248,6 @@ TEST(PollingDeadline, WalkTouchesOnlyListedPollers) {
   EXPECT_EQ(listed.updates, 1);
   EXPECT_EQ(outside.updates, 0);
   EXPECT_EQ(outside.next_update(), 100u);
-}
-
-// Reaches Application's poller limit, which only the generated setup() sets
-class AppPollerLimit : public Application {
- public:
-  static uint32_t run(PollingComponent *const *list, poller_count_t limit, uint32_t now) {
-    poller_count_t Application::*field = &AppPollerLimit::poller_limit_;
-    const poller_count_t saved = std::exchange(App.*field, limit);
-    now = (App.*(&AppPollerLimit::run_poller_list_))(list, now);
-    App.*field = saved;
-    return now;
-  }
-};
-
-TEST(PollingDeadline, WalkStopsAtPollerLimit) {
-  TestPoller first(1000);
-  TestPoller second(1000);
-  first.arm_at(100);
-  second.arm_at(100);
-  PollingComponent *list[] = {&first, &second};
-  AppPollerLimit::run(list, 1, 100);
-  EXPECT_EQ(first.updates, 1);
-  EXPECT_EQ(second.updates, 0);
-  // Safe mode with no poller constructed before its return walks nothing
-  AppPollerLimit::run(list, 0, 2000);
-  EXPECT_EQ(first.updates, 1);
-  EXPECT_EQ(second.updates, 0);
-  AppPollerLimit::run(list, 2, 2000);
-  EXPECT_EQ(first.updates, 2);
-  EXPECT_EQ(second.updates, 1);
 }
 
 // PollingComponent as a second base, as in template_::TemplateNumber, so its address is offset

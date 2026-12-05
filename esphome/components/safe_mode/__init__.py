@@ -10,6 +10,7 @@ from esphome.const import (
     KEY_PAST_SAFE_MODE,
 )
 from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.cpp_generator import RawExpression
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@paulmonigatti", "@jsuanet", "@kbx81"]
@@ -89,7 +90,7 @@ async def to_code(config: ConfigType) -> None:
             config[CONF_BOOT_IS_GOOD_AFTER],
             preferences.is_in_flash(config[CONF_STORAGE]),
         )
-        cg.return_from_setup_if(condition)
+        cg.add(RawExpression(f"if ({condition}) return"))
 
     CORE.data[DOMAIN] = {}
     CORE.data[DOMAIN][KEY_PAST_SAFE_MODE] = True
