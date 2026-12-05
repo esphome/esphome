@@ -11,6 +11,8 @@ esphome:
       - component.update: flow_level
       - component.update: time_remaining
       - component.update: bypass
+      - component.update: bypass_control
+      - component.update: adaptive_bypass_control
       - component.update: temperature_oda
       - component.update: temperature_sup
       - component.update: temperature_eta
@@ -62,6 +64,8 @@ uart_mock:
         - lambda: |-
             static std::vector<uint8_t> rx;
             static uint8_t mode = 0x04;
+            static uint8_t bypass_mode = 0x00;
+            static uint8_t adaptive_bypass = 0x01;
             static uint8_t comfort = 210;
             static uint8_t comfort_zone_1 = 211;
             static uint8_t comfort_zone_2 = 212;
@@ -156,7 +160,13 @@ uart_mock:
                 reply(0x1a, {0x01});
               } else if (function == 0x24 && d[0] == 0x00) {
                 int16_t value = 0;
-                if (d[2] == 0x0a && d[1] >= 0x12 && d[1] <= 0x14) {
+                if (d[2] == 0x0a && (d[1] == 0x10 || d[1] == 0x11))
+                  ESP_LOGI("sim", "Bypass read parameter %02X", d[1]);
+                if (d[2] == 0x0a && d[1] == 0x10)
+                  value = bypass_mode;
+                else if (d[2] == 0x0a && d[1] == 0x11)
+                  value = adaptive_bypass;
+                else if (d[2] == 0x0a && d[1] >= 0x12 && d[1] <= 0x14) {
                   ESP_LOGI("sim", "Comfort read address %02X", d[1]);
                   if (d[1] == 0x12)
                     value = comfort;
@@ -178,7 +188,31 @@ uart_mock:
                   value = 120;
                 reply(0x26, {0x01, d[1], d[2], uint8_t(value & 0xFF), uint8_t((value >> 8) & 0xFF), 0, 0});
               } else if (function == 0x24 && d[0] == 0x01) {
-                if (d[2] == 0x0a && d[1] == 0x12) {
+                if (d[2] == 0x0a && d[1] == 0x10) {
+                  const uint8_t value = d[3];
+                  ESP_LOGI("sim", "Bypass set to %02X", value);
+                  // Poll before the write answer and again during the settling delay.
+                  App.scheduler.set_timeout(nullptr, "duco_test_poll_pending", 50, []() {
+                    id(bypass_control).update();
+                  });
+                  App.scheduler.set_timeout(nullptr, "duco_test_poll_settling", 500, []() {
+                    id(bypass_control).update();
+                  });
+                  App.scheduler.set_timeout(nullptr, "duco_test_apply", 1000, [value]() {
+                    bypass_mode = value;
+                  });
+                  // AUTO deliberately receives no answer (the ACK was already sent).
+                  App.scheduler.cancel_timeout(nullptr, "duco_test_reply");
+                  if (value != 0x00) {
+                    App.scheduler.set_timeout(nullptr, "duco_test_reply", 200, [reply, value]() {
+                      reply(0x26, {0x01, 0x10, 0x0a, value, 0, 0, 0});
+                    });
+                  }
+                  continue;
+                } else if (d[2] == 0x0a && d[1] == 0x11) {
+                  adaptive_bypass = d[3];
+                  ESP_LOGI("sim", "Adaptive bypass set to %02X", adaptive_bypass);
+                } else if (d[2] == 0x0a && d[1] == 0x12) {
                   comfort = d[3];
                   ESP_LOGI("sim", "Comfort set to %u", comfort);
                 } else if (d[2] == 0x0a && d[1] == 0x13) {
@@ -206,6 +240,15 @@ select:
   - platform: duco
     name: Mode
     update_interval: 1s
+  - platform: duco
+    bypass:
+      id: bypass_control
+      name: Bypass Control
+      update_interval: never
+    adaptive_bypass:
+      id: adaptive_bypass_control
+      name: Adaptive Bypass Control
+      update_interval: never
 
 number:
   - platform: duco
