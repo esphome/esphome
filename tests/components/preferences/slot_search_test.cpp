@@ -232,7 +232,7 @@ static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value>
 // Boots a firmware and sets each value, as a user changing them after setup
 static void set_values(Storage &storage, std::initializer_list<Value> values, std::initializer_list<uint32_t> states) {
   storage.reboot();
-  auto state = states.begin();
+  const auto *state = states.begin();
   for (const Value &value : values)
     storage.save(storage.make(sizeof(uint32_t), value.type), *state++);
   storage.finish_setup();
