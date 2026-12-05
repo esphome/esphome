@@ -146,6 +146,9 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_NODE_MONITOR
     this->init_node_monitor_();
 #endif
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+    this->sdo_block_timeout_us_ = this->co_->SDOserver[0].block_SDOtimeoutTime_us;
+#endif
     this->last_us_ = micros();
   }
 #endif
@@ -270,17 +273,29 @@ void CANopenComponent::loop() {
   }
 }
 
+#if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
+// CANopenNode resets the SDO server's sub-block timer when it queues a block acknowledgement, right after writing the
+// block to the OD, and the next pass charges the whole of this one to it, the write included. A slow write (a flash
+// erase) then ended the next sub-block at once: an early acknowledgement a client may take for the next block's, and a
+// block the server takes twice. Instead of starting that timer later, the sub-block's timeout is lengthened by the time
+// this pass spent in CO_process(); every other timer keeps the wall-clock time.
+void CANopenComponent::compensate_sdo_block_timer_(uint32_t pass_start_us) {
+  CO_SDOserver_t &srv = this->co_->SDOserver[0];
+  if (srv.state == CO_SDO_ST_DOWNLOAD_BLK_SUBBLOCK_REQ && srv.block_timeoutTimer == 0)
+    srv.block_SDOtimeoutTime_us = this->sdo_block_timeout_us_ + (micros() - pass_start_us);
+}
+#endif
+
 void CANopenComponent::process_node_() {
 #ifdef USE_CANOPEN_NODE
   this->processing_ = true;
-  uint32_t dt = micros() - this->last_us_;
+  uint32_t now = micros();
+  uint32_t dt = now - this->last_us_;
+  this->last_us_ = now;
   CO_NMT_reset_cmd_t reset = CO_process(this->co_, false, dt, nullptr);
-  // The node's clock restarts after CO_process(): time spent in it (OD handlers: a flash write, a store) isn't charged
-  // to the next pass. CANopenNode resets the SDO server's sub-block timer when it queues a block acknowledgement, which
-  // it does right after writing the block to the OD; a slow write charged to that timer ends the next sub-block at once
-  // (an acknowledgement the client may take for the next block's, then resend a block the server takes twice). The
-  // cost: the heartbeat producer, PDO / EMCY timers and the heartbeat consumer run late by the time spent in handlers.
-  this->last_us_ = micros();
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+  this->compensate_sdo_block_timer_(now);
+#endif
 #ifdef USE_CANOPEN_NODE_MONITOR
   this->process_node_monitor_(dt);
   this->dispatch_node_events_();

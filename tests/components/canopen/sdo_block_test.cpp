@@ -227,6 +227,33 @@ TEST(CanopenSdoBlock, SlowWriteDoesNotEndTheNextBlock) {
   EXPECT_EQ(acks.back(), 14);
 }
 
+// Only the sub-block timer is compensated for slow writes: other timers keep the wall-clock time, so a download into a
+// handler that's slow on every write doesn't hold back the heartbeat (a peer would take the node for offline).
+TEST(CanopenSdoBlock, SlowWritesKeepTheHeartbeat) {
+  struct SlowDomain : Domain {
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);  // 18 writes: ~900 ms in the handler, little time outside it
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  hub.set_heartbeat_interval(100);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  size_t heartbeats = 0;
+  bus.on_send = [&heartbeats](uint32_t can_id) { heartbeats += can_id == 0x710; };
+  BlockClient client(hub, bus);
+  const auto start = std::chrono::steady_clock::now();
+  client.download(0x3000, 0, data);
+  const auto elapsed_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  EXPECT_EQ(image.data, data);
+  // one heartbeat per 100 ms of wall-clock time, at most one per loop pass; give or take the pass a write lands in
+  EXPECT_GE(heartbeats, size_t(elapsed_ms / 100 / 2)) << elapsed_ms << " ms";
+}
+
 TEST(CanopenSdoBlock, WrongCrcAborts) {
   FakeCanbus bus;
   TestHub hub(&bus);
