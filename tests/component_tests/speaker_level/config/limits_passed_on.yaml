@@ -1,0 +1,9 @@
+packages:
+  base: !include base.yaml
+
+speaker:
+  # The I2S speaker behind both meters can't play 8 kHz audio
+  - platform: resampler
+    id: low_rate_resampler
+    output_speaker: plain_meter
+    sample_rate: 8000
