@@ -1,0 +1,78 @@
+esphome:
+  name: lvgl-startup-events
+  on_boot:
+    priority: -100
+    then:
+      - logger.log: "BOOT DONE"
+host:
+api:
+logger:
+  level: DEBUG
+
+display:
+  - platform: snapshot
+    id: snapshot_display
+    auto_clear_enabled: false
+    dimensions:
+      width: 100
+      height: 100
+
+binary_sensor:
+  - platform: template
+    id: enter_button
+  - platform: template
+    id: left_button
+  - platform: template
+    id: right_button
+  - platform: lvgl
+    id: checked_sensor
+    widget: check_widget
+    state: CHECKED
+    trigger_on_initial_state: true
+    on_press:
+      - button.press: sensor_button
+
+# All are pressed from LVGL code in the generated setup, before the listener blocks are installed
+button:
+  - platform: template
+    id: text_button
+    on_press:
+      - logger.log: "TEXT on_press"
+  - platform: template
+    id: focus_button
+    on_press:
+      - logger.log: "FOCUS on_press"
+  - platform: template
+    id: sensor_button
+    on_press:
+      - logger.log: "SENSOR on_press"
+
+text:
+  - platform: lvgl
+    id: lv_text
+    widget: text_area
+    mode: text
+    on_value:
+      - button.press: text_button
+
+lvgl:
+  displays: snapshot_display
+  encoders:
+    - enter_button: enter_button
+      sensor:
+        left_button: left_button
+        right_button: right_button
+      initial_focus: focus_widget
+  widgets:
+    - textarea:
+        id: text_area
+        text: hello
+    - button:
+        id: focus_widget
+        on_focus:
+          - button.press: focus_button
+    - button:
+        id: check_widget
+        checkable: true
+        state:
+          checked: true
