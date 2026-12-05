@@ -3,7 +3,7 @@
 #include <string>
 
 #include "esphome/components/cover/cover.h"
-#include "listener_block_testing.h"
+#include "../listener_block_testing.h"
 
 namespace esphome::cover::testing {
 
