@@ -26,17 +26,21 @@ from esphome.cpp_generator import (
     BinOpExpression,
     HexIntLiteral,
     MockObj,
+    MockObjClass,
+    RawExpression,
     RawStatement,
     Statement,
     add,
     add_define,
     add_global,
+    extern_progmem_table,
     get_variable,
     new_Pvariable,
     statement,
     static_function,
+    static_pointer_address,
 )
-from esphome.cpp_types import App
+from esphome.cpp_types import App, PollingComponent
 from esphome.helpers import cpp_string_escape
 from esphome.types import (
     ConfigFragmentType,
@@ -84,9 +88,10 @@ _AFTER_ALL_JOBS = float("-inf")
 @dataclass
 class _RegisteredComponents:
     """C++ type of each register_component() call, which sizes App.components_
-    and App.looping_components_."""
+    and App.looping_components_, and the static address of each PollingComponent."""
 
     types: list[str] = field(default_factory=list)
+    pollers: list[str] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -122,6 +127,13 @@ async def add_component_counts() -> None:
             "static Component *looping_components_storage[std::max<size_t>(ESPHOME_LOOPING_COMPONENT_COUNT, 1)];\n"
             "}  // namespace esphome"
         )
+    )
+    extern_progmem_table(
+        "esphome::app_lists::APP_POLLING_COMPONENT_LIST",
+        [RawExpression(address) for address in registered.pollers],
+        count_define="ESPHOME_POLLING_COMPONENT_COUNT",
+        reason="codegen lists every PollingComponent it registers",
+        std_array=True,
     )
 
 
@@ -596,6 +608,13 @@ async def register_component(var, config):
         add(App.register_component_(var))
 
     registered.types.append(str(var.base.type))
+    # One without a static address, or not declared as a PollingComponent here, stays on the scheduler
+    if (
+        isinstance(cpp_type := var.base.type, MockObjClass)
+        and cpp_type.inherits_from(PollingComponent)
+        and (address := static_pointer_address(var)) is not None
+    ):
+        registered.pollers.append(address)
 
     return var
 

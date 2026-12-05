@@ -153,13 +153,14 @@ void Application::process_dump_config_() {
 
 // Defined here, not in component.cpp: on RP2040 the guard's inline IRAM_ATTR accessor
 // conflicts with the IRAM_ATTR function there
-uint32_t PollingComponent::run_due_polls(Component *const *first, Component *const *last, uint32_t now) {
+uint32_t PollingComponent::run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now) {
+  // Nothing armed: the walk runs again in about 24 days and finds the same
+  App.next_poll_due_ = now + std::numeric_limits<int32_t>::max();
   const uint32_t tick = now;
   for (; first != last; ++first) {
-    // Only a PollingComponent ever sets the armed bit
-    if (((*first)->get_component_state() & COMPONENT_POLLER_ARMED) == 0)
+    PollingComponent *poller = *first;
+    if (!poller->is_poller_armed_())
       continue;
-    auto *poller = static_cast<PollingComponent *>(*first);
     if (static_cast<int32_t>(tick - poller->next_update_) >= 0) {
       // Re-arm before update() so a stop_poller() or start_poller() inside it wins.
       // 0 re-arms 1 ms ahead so the loop still sleeps, as the scheduler's 0 -> 1 ms did.
@@ -184,9 +185,11 @@ uint32_t PollingComponent::run_due_polls(Component *const *first, Component *con
 }
 
 uint32_t Application::run_due_polls_(uint32_t now) {
-  // Nothing armed: the walk runs again in about 24 days and finds the same
-  this->next_poll_due_ = now + std::numeric_limits<int32_t>::max();
-  return PollingComponent::run_due_polls(this->components_.begin(), this->components_.end(), now);
+  const auto &list = app_lists::APP_POLLING_COMPONENT_LIST;
+  now = PollingComponent::run_due_polls(list.data(), list.data() + list.size(), now);
+  // Multi-threaded builds keep a timer an update() set in to_add_, where next_schedule_in() cannot see it
+  this->scheduler.process_to_add();
+  return now;
 }
 
 #if !defined(USE_ESP32) || defined(USE_ESP32_TASK_WDT) || defined(USE_STATUS_LED)

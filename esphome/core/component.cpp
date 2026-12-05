@@ -411,20 +411,25 @@ void PollingComponent::call_setup() {
   this->setup();
 }
 
-void PollingComponent::start_poller() {
+void PollingComponent::start_poller() { this->start_poller_(App.is_listed_poller_(this)); }
+
+void PollingComponent::start_poller_(bool listed) {
+  ESPHOME_DEBUG_ASSERT(is_main_loop_thread());
   this->stop_poller();
   const uint32_t interval = this->get_update_interval();
-  if (!use_poll_deadline(interval)) {
-    this->set_interval(InternalSchedulerID::POLLING_UPDATE, interval, [this]() { this->update(); });
+  // A poller missing from the codegen table, such as one made at run time, stays on the scheduler
+  if (listed && use_poll_deadline(interval)) {
+    // First update() after a random share of the interval, as set_interval() does
+    this->arm_poller_(millis() + Scheduler::calculate_interval_offset(interval));
     return;
   }
-  // First update() after a random share of the interval, as set_interval() does
-  this->arm_poller_(millis() + Scheduler::calculate_interval_offset(interval));
+  this->set_interval(InternalSchedulerID::POLLING_UPDATE, interval, [this]() { this->update(); });
 }
 
 void PollingComponent::stop_poller() {
+  ESPHOME_DEBUG_ASSERT(is_main_loop_thread());
   this->component_state_ &= ~COMPONENT_POLLER_ARMED;
-  // Only an interval of "never" or over 24 days left one; cold path
+  // Only a poller left on the scheduler has one; cold path
   this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
 }
 

@@ -911,3 +911,39 @@ async def test_new_component_matches_two_line_form(args: tuple[Any, ...]) -> Non
     assert str(var) == str(expected_var)
     assert str(var.base.type) == str(expected_var.base.type)
     assert any("App.register_component_(comp" in s for s in statements)
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_polling_component_table_lists_static_pollers() -> None:
+    """Only PollingComponents with a static address go in the flash table the
+    poll deadline walks; the rest stay on the scheduler interval."""
+    poller_type = cg.esphome_ns.class_("TestPoller", ct.PollingComponent)
+    plain_type = cg.esphome_ns.class_("TestPlain", ct.Component)
+    ids = {
+        "poller": ID("poller", is_declaration=True, type=poller_type),
+        "plain": ID("plain", is_declaration=True, type=plain_type),
+        "no_address": ID("no_address", is_declaration=True, type=poller_type),
+    }
+    ch.CORE.component_ids.update(ids)
+
+    async def registrar() -> None:
+        await ch.register_component(cg.new_Pvariable(ids["poller"]), {})
+        await ch.register_component(cg.new_Pvariable(ids["plain"]), {})
+        no_address = cg.Pvariable(ids["no_address"], cg.RawExpression("make()"))
+        await ch.register_component(no_address, {})
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    assert get_define_value("ESPHOME_POLLING_COMPONENT_COUNT") == "1"
+    tables = [
+        str(s)
+        for s in ch.CORE.global_statements_after_includes
+        if "APP_POLLING_COMPONENT_LIST PROGMEM" in str(s)
+    ]
+    expected = (
+        "ESPHOME_FLASH_CONSTINIT decltype(esphome::app_lists::APP_POLLING_COMPONENT_LIST) "
+        "esphome::app_lists::APP_POLLING_COMPONENT_LIST PROGMEM = "
+        "{{reinterpret_cast<TestPoller *>(esphome__poller__pstorage)}};"
+    )
+    assert tables == [expected]

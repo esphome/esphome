@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <ctime>
 #include <limits>
 #include <span>
@@ -65,6 +66,8 @@ struct HasLoopOverride<T, std::void_t<decltype(&T::loop)>>
 static constexpr uint32_t TEARDOWN_TIMEOUT_REBOOT_MS = 1000;  // 1 second for quick reboot
 
 namespace app_lists {
+/// Every PollingComponent codegen registered with a static address, in flash
+extern const std::array<PollingComponent *, ESPHOME_POLLING_COMPONENT_COUNT> APP_POLLING_COMPONENT_LIST;
 #ifdef USE_DEVICES
 extern Device *const APP_DEVICE_LIST[];
 #endif
@@ -489,6 +492,14 @@ class Application {
       this->next_poll_due_ = deadline;
   }
   uint32_t __attribute__((noinline)) run_due_polls_(uint32_t now);
+  /// Whether the poll deadline walk covers this poller; cold, for start_poller()
+  static bool is_listed_poller_(const PollingComponent *poller) {
+    for (const PollingComponent *listed : app_lists::APP_POLLING_COMPONENT_LIST) {
+      if (listed == poller)
+        return true;
+    }
+    return false;
+  }
 
   // RAII guard for a component loop phase. Constructor processes any pending
   // enable_loop requests from ISRs and marks in_loop_ so reentrant

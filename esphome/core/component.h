@@ -198,7 +198,8 @@ class Component {
    */
   virtual void on_powerdown() {}
 
-  uint8_t get_component_state() const { return this->component_state_; }
+  /// The state byte without the PollingComponent armed bit, so it compares equal to COMPONENT_STATE_* as before.
+  uint8_t get_component_state() const { return static_cast<uint8_t>(this->component_state_ & ~COMPONENT_POLLER_ARMED); }
 
   /** Reset this component back to the construction state to allow setup to run again.
    *
@@ -582,12 +583,14 @@ class PollingComponent : public Component {
   void stop_poller();
 
  protected:
-  // Application walks components_; tests walk a plain array through the same function
+  // Application walks the codegen poller table; tests walk a plain array through the same function
   friend class Application;
 
   /// Run update() on each armed poller in [first, last) that is due at now and re-arm it.
   /// Returns the time after the last update(). Main loop only.
-  static uint32_t run_due_polls(Component *const *first, Component *const *last, uint32_t now);
+  static uint32_t run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now);
+  /// start_poller() for a poller the deadline walk covers when listed, else on the scheduler.
+  void start_poller_(bool listed);
   void arm_poller_(uint32_t deadline);
   bool is_poller_armed_() const { return (this->component_state_ & COMPONENT_POLLER_ARMED) != 0; }
 

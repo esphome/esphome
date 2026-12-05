@@ -2,7 +2,8 @@
 
 A 50ms poller keeps its cadence under a raised loop interval,
 stops on component.suspend, restarts on component.resume, and takes a new
-update_interval from component.resume.
+update_interval from component.resume. Plain set_interval lambdas, owned by the
+poller and self-keyed, keep their own cadence beside it, through the suspend too.
 """
 
 from __future__ import annotations
@@ -15,7 +16,9 @@ from .log_utils import LineWaiter
 from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
-DELTA_RE = re.compile(r"(RUNNING|SUSPENDED|RESUMED|SLOWED) delta=(-?\d+)")
+DELTA_RE = re.compile(
+    r"(RUNNING|SUSPENDED|RESUMED|SLOWED|OWNED|OWNED_SUSPENDED|SELF) delta=(-?\d+)"
+)
 
 
 @pytest.mark.asyncio
@@ -43,6 +46,10 @@ async def test_polling_deadline_suspend_resume(
     # ~20 updates per second at 50ms; the 2000ms loop interval would allow 1
     assert deltas["RUNNING"] >= 12, deltas
     assert deltas["SUSPENDED"] == 0, deltas
+    # ~10 per second at 100ms; suspend stops only the poller's own update interval
+    assert 7 <= deltas["OWNED"] <= 12, deltas
+    assert 7 <= deltas["SELF"] <= 12, deltas
+    assert 3 <= deltas["OWNED_SUSPENDED"] <= 6, deltas
     assert deltas["RESUMED"] >= 12, deltas
     # ~4 per second at 250ms
     assert 2 <= deltas["SLOWED"] <= 6, deltas

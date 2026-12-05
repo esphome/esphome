@@ -48,6 +48,8 @@ void setup() {
   // A fixture that destroys App must construct it again before returning.
   // Placement new needs <new>, which the generated include block already provides
   new (&esphome::App) esphome::Application;
+  // Marks this thread as the main loop, as App.pre_setup() does
+  esphome::arch_init();
 
   // Log functions call global_logger->log_vprintf_() without a null check,
   // so we must set up a Logger before any test that triggers logging.

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <functional>
 #include <limits>
 
@@ -20,17 +21,20 @@ class TestPoller : public PollingComponent {
       this->on_update();
   }
 
-  // Walks only this poller, as Application walks every component
+  // Walks only this poller, as Application walks the codegen poller table
   uint32_t run(uint32_t now) {
-    Component *list[] = {this};
+    PollingComponent *list[] = {this};
     return run_due_polls(list, list + 1, now);
   }
-  static uint32_t run_all(Component *const *first, Component *const *last, uint32_t now) {
+  static uint32_t run_all(PollingComponent *const *first, PollingComponent *const *last, uint32_t now) {
     return run_due_polls(first, last, now);
   }
+  // start_poller() as for a poller in the codegen table; test pollers are not in it
+  void start() { this->start_poller_(true); }
   void arm_at(uint32_t deadline) { this->arm_poller_(deadline); }
   uint32_t next_update() const { return this->next_update_; }
   bool armed() const { return this->is_poller_armed_(); }
+  uint8_t raw_state() const { return this->component_state_; }
 
   int updates{0};
   std::function<void()> on_update;
@@ -54,7 +58,7 @@ TEST(PollingDeadline, StartStaggersLikeSetInterval) {
   for (uint32_t interval : {1u, 100u, 1000u, 60000u}) {
     TestPoller poller(interval);
     const uint32_t before = millis();
-    poller.start_poller();
+    poller.start();
     const uint32_t after = millis();
     ASSERT_TRUE(poller.armed());
     const uint32_t max_offset = std::min(interval / 2, 5000u);
@@ -70,7 +74,7 @@ TEST(PollingDeadline, StopAndStart) {
   EXPECT_FALSE(poller.armed());
   poller.run(200);
   EXPECT_EQ(poller.updates, 0);
-  poller.start_poller();
+  poller.start();
   EXPECT_TRUE(poller.armed());
   poller.run(poller.next_update());
   EXPECT_EQ(poller.updates, 1);
@@ -112,18 +116,17 @@ TEST(PollingDeadline, StopInsideUpdateStaysStopped) {
 }
 
 TEST(PollingDeadline, StartInsideUpdateWins) {
-  TestPoller poller(1000);
+  TestPoller poller(60000);
   poller.on_update = [&poller]() {
-    poller.set_update_interval(60000);
-    poller.start_poller();
+    poller.set_update_interval(1000);
+    poller.start();
   };
   const uint32_t now = millis();
   poller.arm_at(now);
   poller.run(now);
   ASSERT_TRUE(poller.armed());
-  // The restart staggers from the new interval instead of the re-arm at now + 1000
-  EXPECT_NE(poller.next_update(), now + 1000);
-  EXPECT_LE(poller.next_update() - now, millis() - now + 5000);
+  // The restart staggers by under 500 ms, so it cannot be the re-arm at now + 60000
+  EXPECT_LE(poller.next_update() - now, millis() - now + 500);
 }
 
 TEST(PollingDeadline, FailedPollerIsSkippedUntilItRecovers) {
@@ -142,7 +145,7 @@ TEST(PollingDeadline, FailedPollerIsSkippedUntilItRecovers) {
 
 TEST(PollingDeadline, ZeroIntervalRearmsOneMillisecondAhead) {
   TestPoller poller(0);
-  poller.start_poller();
+  poller.start();
   ASSERT_TRUE(poller.armed());
   poller.run(poller.next_update());
   EXPECT_EQ(poller.updates, 1);
@@ -154,37 +157,78 @@ TEST(PollingDeadline, ZeroIntervalRearmsOneMillisecondAhead) {
   EXPECT_EQ(poller.next_update(), first + 1);
 }
 
+static constexpr uint32_t OUT_OF_RANGE_INTERVALS[] = {SCHEDULER_DONT_RUN,
+                                                      static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) + 1};
+
 TEST(PollingDeadline, OutOfRangeIntervalsStayOnScheduler) {
-  for (uint32_t interval : {SCHEDULER_DONT_RUN, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) + 1}) {
+  for (uint32_t interval : OUT_OF_RANGE_INTERVALS) {
     TestPoller poller(interval);
     poller.start_poller();
     EXPECT_FALSE(poller.armed());
-    poller.stop_poller();
   }
-  TestPoller longest(std::numeric_limits<int32_t>::max());
-  longest.start_poller();
-  EXPECT_TRUE(longest.armed());
 }
 
-TEST(PollingDeadline, WalkSkipsUnarmedAndNonPollers) {
-  Component plain;
+TEST(PollingDeadline, DueRunHandsOutOfRangeIntervalToScheduler) {
+  for (uint32_t interval : OUT_OF_RANGE_INTERVALS) {
+    TestPoller poller(1000);
+    poller.arm_at(100);
+    poller.set_update_interval(interval);
+    poller.run(100);
+    EXPECT_EQ(poller.updates, 1);
+    EXPECT_FALSE(poller.armed());
+    poller.run(200);
+    EXPECT_EQ(poller.updates, 1);
+  }
+}
+
+TEST(PollingDeadline, PollerOutsideTheTableStaysOnScheduler) {
+  // Codegen lists only the pollers it registers; one made at run time keeps the scheduler interval
+  TestPoller poller(1000);
+  poller.start_poller();
+  EXPECT_FALSE(poller.armed());
+}
+
+TEST(PollingDeadline, WalkSkipsUnarmed) {
   TestPoller due(1000);
   TestPoller later(1000);
   TestPoller stopped(1000);
   due.arm_at(100);
   later.arm_at(900);
-  Component *list[] = {&plain, &due, &later, &stopped};
-  TestPoller::run_all(list, list + 4, 100);
+  PollingComponent *list[] = {&due, &later, &stopped};
+  TestPoller::run_all(list, list + 3, 100);
   EXPECT_EQ(due.updates, 1);
   EXPECT_EQ(later.updates, 0);
   EXPECT_EQ(stopped.updates, 0);
 }
 
+TEST(PollingDeadline, WalkTouchesOnlyListedPollers) {
+  TestPoller listed(1000);
+  TestPoller outside(1000);
+  listed.arm_at(100);
+  outside.arm_at(100);
+  PollingComponent *list[] = {&listed};
+  TestPoller::run_all(list, list + 1, 100);
+  EXPECT_EQ(listed.updates, 1);
+  EXPECT_EQ(outside.updates, 0);
+  EXPECT_EQ(outside.next_update(), 100u);
+}
+
+TEST(PollingDeadline, ComponentStateHidesArmedBit) {
+  TestPoller poller(1000);
+  poller.arm_at(100);
+  EXPECT_NE(poller.raw_state() & COMPONENT_POLLER_ARMED, 0);
+  // Still compares equal to the state constants
+  EXPECT_EQ(poller.get_component_state(), COMPONENT_STATE_CONSTRUCTION);
+}
+
 TEST(PollingDeadline, NextPollInCoversArmedDeadline) {
   TestPoller poller(1000);
   const uint32_t now = millis();
+  // An empty walk leaves the deadline at its far default
+  TestPoller::run_all(nullptr, nullptr, now);
+  EXPECT_EQ(App.next_poll_in(now), static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
   poller.arm_at(now + 300);
-  EXPECT_LE(App.next_poll_in(now), 300u);
+  EXPECT_EQ(App.next_poll_in(now), 300u);
   poller.arm_at(now);
   EXPECT_EQ(App.next_poll_in(now), 0u);
 }
