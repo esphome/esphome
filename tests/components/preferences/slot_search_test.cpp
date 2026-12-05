@@ -99,8 +99,10 @@ class Storage {
     return this->save(slot, reinterpret_cast<const uint8_t *>(&value), sizeof(T));
   }
   bool save(const Slot &slot, const uint8_t *data, size_t len) {
-    if (this->rp2())
-      return rtc_pref_save(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, len), slot.size, data, len);
+    if (this->rp2()) {
+      return rtc_pref_save(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, len), slot.size, data,
+                           len);
+    }
     return rtc_pref_save(WordStore{this}, slot.offset, slot.type, slot.size, data, len);
   }
   template<typename T> bool load(const Slot &slot, T *value) {
