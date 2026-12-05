@@ -29,9 +29,7 @@ def test_state_listeners_followers_after_the_others(
             "&esphome__automation_id_3__fn)",
         )
     ]
-    others.append(
-        record.index("&binary_sensor::BinarySensor::publish_state), bool>")
-    )
+    others.append(record.index("&binary_sensor::BinarySensor::publish_state), bool>"))
     assert others == sorted(others)
     followers = [
         record.index(entry)
