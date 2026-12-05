@@ -3,7 +3,7 @@
 #include <vector>
 
 #include "esphome/components/button/button.h"
-#include "listener_block_testing.h"
+#include "../listener_block_testing.h"
 
 namespace esphome::button::testing {
 
