@@ -53,6 +53,10 @@ inline bool rtc_pref_decode(const uint32_t *buffer, uint32_t type, uint8_t lengt
   return true;
 }
 
+/// Set by safe mode, which creates only some values: a record found in another slot is loaded but not moved,
+/// because the new slot can belong to a value this boot does not create.
+inline bool rtc_pref_safe_mode = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 /// Find the first record of `type` and `length_words` at an offset other than `own` in `words`, decode it into
 /// `data` and return it, or nullptr when there is none.
 /// A record's offset follows the order values are created in, so a value added or removed above it moves

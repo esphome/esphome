@@ -160,8 +160,9 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
       rtc_pref_find(old, old == nullptr ? 0 : RTC_PREF_SIZE_WORDS, offset, key, length_words, data, len);
   if (found == nullptr)
     return false;
-  // Move the record to its new slot
-  memcpy(&s_rtc_storage[offset], found, buffer_size * sizeof(uint32_t));
+  // Move the record to its new slot, unless this boot creates only some values (see rtc_pref_safe_mode)
+  if (!rtc_pref_safe_mode)
+    memcpy(&s_rtc_storage[offset], found, buffer_size * sizeof(uint32_t));
   return true;
 }
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE

@@ -64,7 +64,7 @@ class Storage {
     if (this->kind_ == Kind::FLASH) {
       std::array<uint32_t, STORAGE_WORDS> buffer = this->sector_;
       found = rtc_pref_find(buffer.data(), STORAGE_WORDS, slot.offset, slot.type, slot.length_words, data, sizeof(T));
-      if (found != nullptr)
+      if (found != nullptr && !rtc_pref_safe_mode)
         memcpy(&this->mirror_[slot.offset], found, words * sizeof(uint32_t));
       return found != nullptr;
     }
@@ -72,7 +72,7 @@ class Storage {
         this->snapshot_.get(this->live_.data(), this->size(), this->rtc_kept_ && !this->setup_complete_);
     found = rtc_pref_find(old, old == nullptr ? 0 : this->size(), slot.offset, slot.type, slot.length_words, data,
                           sizeof(T));
-    if (found != nullptr)
+    if (found != nullptr && !rtc_pref_safe_mode)
       memcpy(&this->live_[slot.offset], found, words * sizeof(uint32_t));
     return found != nullptr;
   }
@@ -154,7 +154,10 @@ static void set_values(Storage &storage, std::initializer_list<Value> values, st
   storage.finish_setup();
 }
 
-class PreferenceSlotSearch : public ::testing::TestWithParam<Kind> {};
+class PreferenceSlotSearch : public ::testing::TestWithParam<Kind> {
+ protected:
+  void TearDown() override { rtc_pref_safe_mode = false; }
+};
 
 TEST_P(PreferenceSlotSearch, ValueAddedAboveKeepsTheShiftedValues) {
   Storage storage(GetParam());
@@ -186,6 +189,17 @@ TEST_P(PreferenceSlotSearch, ValueWithAnotherLengthStartsFromDefault) {
   Slot slot = storage.make(sizeof(uint64_t), RELAY);
   uint64_t wide = 0;
   EXPECT_FALSE(storage.load(slot, &wide));
+}
+
+TEST_P(PreferenceSlotSearch, SafeModeLoadsMovedRecordsWithoutMovingThem) {
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}, {1, 1, 42});
+
+  // Safe mode creates only the level, which lands in the lamp's slot
+  rtc_pref_safe_mode = true;
+  EXPECT_EQ(boot(storage, {NUMBER_LEVEL}), (std::vector<uint32_t>{42}));
+  rtc_pref_safe_mode = false;
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
 }
 
 INSTANTIATE_TEST_SUITE_P(Storage, PreferenceSlotSearch, ::testing::Values(Kind::RTC, Kind::FLASH, Kind::ESP8266_RTC));
