@@ -177,14 +177,9 @@ bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
   return true;
 }
 
+// RTC memory does not survive a power loss, so only an NVS preference syncs
 bool ESP32PreferenceBackend::sync() {
-  if (!this->is_valid())
-    return false;
-#ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
-  if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
-    return false;  // RTC memory does not survive a power loss
-#endif
-  return get_preferences()->sync_key(this->key);
+  return this->storage == PreferenceStorage::PREFERENCE_STORAGE_NVS && get_preferences()->sync_key(this->key);
 }
 
 bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
