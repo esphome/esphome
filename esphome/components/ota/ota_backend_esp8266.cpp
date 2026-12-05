@@ -295,11 +295,10 @@ OTAResponseTypes ESP8266OTABackend::end() {
       this->abort();
       return OTA_RESPONSE_ERROR_MD5_MISMATCH;
     }
-  } else {
-    // Lenient mode: adjust size to what was actually written
-    // This matches Arduino's Update.end(true) behavior
-    this->image_size_ = actual_size;
   }
+  // The image is what was written: after an unknown size (chunked http_request sets an MD5 too) image_size_ is still
+  // the whole reserved space, and the boot copy would move all of it. Matches Arduino's Update.end(true)
+  this->image_size_ = actual_size;
 
   // Verify firmware header
   if (!this->verify_end_()) {
