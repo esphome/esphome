@@ -360,7 +360,7 @@ template<typename T> class StatefulEntityBase : public EntityBase {
   template<typename F> void add_full_state_callback(F &&callback) {
     this->full_state_callbacks_.add(std::forward<F>(callback));
   }
-  /// Add a callback for state changes; binary_sensor.register_state_listener() in to_code needs no RAM.
+  /// Add a callback for state changes; a listener registered from to_code (cg.EntityListeners) needs no RAM.
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callbacks_.add(std::forward<F>(callback));
   }

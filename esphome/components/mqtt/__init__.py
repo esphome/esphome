@@ -1003,6 +1003,26 @@ def get_default_topic_for(data, component_type, name, suffix):
     return f"{data.topic_prefix}/{component_type}/{sanitized_name}/{suffix}"
 
 
+def register_companion_listener(
+    listeners: cg.EntityListeners,
+    entity: MockObj,
+    companion: MockObj,
+    class_: MockObjClass,
+    method: str,
+) -> None:
+    """Call ``class_::method`` of the MQTT ``companion`` from ``entity``'s listener block, in setup order.
+
+    Every companion gets the entry, an internal one too: its topics and internal flag can change before its
+    setup(), so ``method`` checks them when called.
+    """
+    listeners.register(
+        entity,
+        method=(companion, class_, method),
+        setup_of=companion,
+        setup_priority=COMPANION_SETUP_PRIORITY,
+    )
+
+
 async def register_mqtt_component(var, config):
     await cg.register_component(var, {})
 

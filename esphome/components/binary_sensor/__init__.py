@@ -662,12 +662,12 @@ async def setup_binary_sensor_core_(var, config):
     ) is not None:
         from esphome.components import mqtt
 
-        # Its topics and internal flag can change before its setup(), so on_binary_sensor_state() checks them
-        register_state_listener(
+        mqtt.register_companion_listener(
+            STATE_LISTENERS,
             var,
-            method=(mqtt_, mqtt.MQTTBinarySensorComponent, "on_binary_sensor_state"),
-            setup_of=mqtt_,
-            setup_priority=mqtt.COMPANION_SETUP_PRIORITY,
+            mqtt_,
+            mqtt.MQTTBinarySensorComponent,
+            "on_binary_sensor_state",
         )
 
     await lazy_load_setup("zigbee", "setup_binary_sensor", var, config)
