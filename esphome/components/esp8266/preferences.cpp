@@ -177,10 +177,10 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
                              layout_may_have_changed && !App.is_setup_complete());
     size = PREF_TOTAL_WORDS;
   }
-  const uint32_t *found = rtc_pref_find(old, size, this->offset, this->type, this->length_words, data, len);
-  // Move the record to its new slot, so it is not lost when another value saves over the old one, unless this boot
-  // creates only some values (see rtc_pref_safe_mode)
-  return found != nullptr && (rtc_pref_safe_mode || save_words(this->in_flash, this->offset, found, buffer_size));
+  return rtc_pref_find_and_move(old, size, this->offset, this->type, this->length_words, data, len,
+                                [this, buffer_size](const uint32_t *found) {
+                                  return save_words(this->in_flash, this->offset, found, buffer_size);
+                                });
 }
 
 void ESP8266Preferences::setup() {

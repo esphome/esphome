@@ -69,6 +69,16 @@ inline const uint32_t *rtc_pref_find(const uint32_t *words, size_t size_words, s
   return nullptr;
 }
 
+/// rtc_pref_find(), then move the record found to `own` with `move(found)`, so it is not lost when another value
+/// saves over its old slot, unless this boot creates only some values (see rtc_pref_safe_mode). False when there
+/// is none or the move fails.
+template<typename Move>
+bool rtc_pref_find_and_move(const uint32_t *words, size_t size_words, size_t own, uint32_t type, uint8_t length_words,
+                            uint8_t *data, size_t len, Move &&move) {
+  const uint32_t *found = rtc_pref_find(words, size_words, own, type, length_words, data, len);
+  return found != nullptr && (rtc_pref_safe_mode || move(found));
+}
+
 /// Copy of RTC preference memory as the previous firmware left it, for rtc_pref_find(). A value that saves
 /// during setup writes its slot at once, and with a value added above it that slot holds the old record of
 /// a value that loads later, so the copy is taken at the first record of the boot not found in its own slot.
