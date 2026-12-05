@@ -22,6 +22,7 @@ from esphome.components.esp32 import (
 )
 from esphome.const import CONF_WAKEUP_PIN, PlatformFramework
 from esphome.core import CORE
+from tests.component_tests.helpers import registered_components
 
 from ..helpers import callback_function, constructed, function_body
 from ..types import SetCoreConfigCallable
@@ -41,7 +42,7 @@ def test_deep_sleep_setup(generate_main):
         in main_cpp
     )
     assert "new(deepsleep) deep_sleep::DeepSleepComponent();" in main_cpp
-    assert "App.register_component_(deepsleep, " in main_cpp
+    assert "deepsleep" in registered_components(main_cpp)
 
 
 def test_deep_sleep_sleep_duration(generate_main):
