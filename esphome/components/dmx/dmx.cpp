@@ -235,9 +235,8 @@ void DMXComponent::register_rdm_channels_() {
     const rdm_pid_t pid = static_cast<rdm_pid_t>(RDM_CHANNEL_PID_BASE + i);
     const int parameter_type =
         channel.type == RdmChannelType::RDM_CHANNEL_TYPE_FIXED ? DMX_PARAMETER_TYPE_STATIC : DMX_PARAMETER_TYPE_DYNAMIC;
-    const char *channel_type = channel.type == RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC
-                                   ? LOG_STR_LITERAL("dynamic")
-                                   : LOG_STR_LITERAL("fixed");
+    const char *channel_type = channel.type == RdmChannelType::RDM_CHANNEL_TYPE_DYNAMIC ? LOG_STR_LITERAL("dynamic")
+                                                                                        : LOG_STR_LITERAL("fixed");
 
     if ((channel.rdm_registration_flags & RDM_REGISTRATION_PARAMETER_ADDED) == 0) {
       if (!dmx_parameter_add(this->dmx_port_, RDM_SUB_DEVICE_ROOT, pid, parameter_type, &channel.dmx_address,
@@ -303,8 +302,7 @@ void DMXComponent::rx_task_(void *arg) {
   while (true) {
     dmx_packet_t packet{};
 
-    const bool full_frame_probe =
-        !short_frames || short_frame_count >= RX_SHORT_FRAME_RELEARN_FRAMES - 1;
+    const bool full_frame_probe = !short_frames || short_frame_count >= RX_SHORT_FRAME_RELEARN_FRAMES - 1;
     const size_t received_size = full_frame_probe
                                      ? dmx_receive_num(component->dmx_port_, &packet, DMX_PACKET_SIZE, portMAX_DELAY)
                                      : dmx_receive(component->dmx_port_, &packet, portMAX_DELAY);
