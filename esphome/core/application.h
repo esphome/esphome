@@ -728,6 +728,7 @@ inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(PollingCom
   const uint32_t tick = now;
   for (; first != last; ++first) {
     PollingComponent *poller = *first;
+    // Pollers after safe mode's early return are never constructed; their zeroed .bss storage reads as unarmed
     if (poller == nullptr || !poller->is_poller_armed_())
       continue;
     uint32_t deadline = poller->next_update_;
