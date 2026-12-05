@@ -1,0 +1,21 @@
+esphome:
+  name: zigbee-sensors
+esp32:
+  board: esp32-c6-devkitc-1
+  framework:
+    type: esp-idf
+zigbee:
+  model: zigbee_test
+sensor:
+  - platform: template
+    id: temp
+    name: Temperature
+    device_class: temperature
+    unit_of_measurement: "°C"
+    cluster: device_class
+  - platform: template
+    id: light
+    name: Light
+    device_class: illuminance
+    unit_of_measurement: "lx"
+    cluster: device_class
