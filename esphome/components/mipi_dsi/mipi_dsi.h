@@ -176,6 +176,10 @@ class MipiDsi final : public display::Display {
   SemaphoreHandle_t frame_complete_{};
   uint8_t pending_completions_{0};
   bool native_owner_{false};
+  bool presenting_{false};
+  bool brightness_failed_{false};
+  bool presentation_failed_{false};
+  void update_comm_warning_();
   TickType_t frame_timeout_ticks_{0};
   bool wait_frame_fence_();
   uint8_t num_fbs_{1};
