@@ -453,7 +453,7 @@ void FUSB302B::try_attach_() {
   ESP_LOGD(TAG, "Attached on CC%u", meas_switch == FUSB_SWITCHES0_MEAS_CC1 ? 1 : 2);
   this->attached_ = true;
   this->cc_ambiguous_logged_ = false;
-  // After a restart the source may still hold a contract and send nothing on its own
+  // After a restart or lost communication the source may still hold a contract and send nothing on its own
   this->start_source_cap_wait_(this->source_contract_unknown_ ? SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT
                                                               : SourceCapStep::SOURCE_CAP_STEP_WAIT);
   this->source_contract_unknown_ = false;
@@ -550,7 +550,7 @@ void FUSB302B::check_source_caps_() {
     case SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT:
       if (elapsed < SOURCE_CAP_UNKNOWN_CONTRACT_WAIT_MS)
         return;
-      ESP_LOGD(TAG, "No source capabilities received after a restart, sending soft reset");
+      ESP_LOGD(TAG, "No source capabilities received after a restart or lost communication, sending soft reset");
       this->send_soft_reset_(true);
       return;
     case SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT:
