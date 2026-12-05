@@ -35,7 +35,7 @@ static constexpr float VCELL_VOLTS_PER_LSB = 78.125e-6f;
 // One count is 5/64 mV
 static constexpr uint16_t vcell_raw(uint32_t millivolts) { return millivolts * 64 / 5; }
 // A single Li-ion cell rests near 75% at 3.90 V and near 10% at 3.50 V; the wide margins absorb charge current
-// and load, so only an estimate that is plainly wrong after sleeping through a charge or a cell swap is restarted.
+// and load, so only an estimate that is plainly wrong after sleeping through a charge or discharge is restarted.
 static constexpr uint16_t QUICK_START_VCELL_HIGH = vcell_raw(3900);
 static constexpr uint8_t QUICK_START_SOC_BELOW = 10;
 static constexpr uint16_t QUICK_START_VCELL_LOW = vcell_raw(3500);
@@ -43,7 +43,7 @@ static constexpr uint8_t QUICK_START_SOC_FROM = 70;
 
 static constexpr uint32_t WAKE_TIMEOUT_ID = 0;
 // The gauge raises its false wake alert some time after the wake write; on hardware it rose 0.8 to 1.0 s later.
-// VCELL has fresh conversions by then too.
+// VCELL is fresh by then: 500 ms after waking on the MAX17043, 250 ms on an active MAX17048.
 static constexpr uint32_t WAKE_DELAY_MS = 2000;
 
 enum class Model : uint8_t {

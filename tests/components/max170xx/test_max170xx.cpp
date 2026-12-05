@@ -220,7 +220,7 @@ TEST(MAX170xxTest, QuickStartOnlyWhenLevelPlainlyDisagreesWithVoltage) {
       {3900, 0x09FF, true},   // both limits, just inside
       {3890, 0x0000, false},  // just outside
       {3900, 0x0A00, false},  // just outside
-      {3400, 0x5A00, true},   // a nearly empty cell swapped in while asleep: 90%
+      {3400, 0x5A00, true},   // discharged while asleep: 90%
       {3500, 0x4600, true},   // both limits, just inside
       {3510, 0x6400, false},  // just outside
       {3500, 0x45FF, false},  // just outside
