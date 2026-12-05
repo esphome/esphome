@@ -1,0 +1,8 @@
+psram:
+  mode: hex
+  speed: 200MHz
+
+usb_uvc:
+  name: USB camera
+  resolution: 640x480
+  max_framerate: 10 fps
