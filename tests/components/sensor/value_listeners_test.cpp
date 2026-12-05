@@ -5,9 +5,12 @@
 
 #include "esphome/components/sensor/filter.h"
 #include "esphome/components/sensor/sensor.h"
-#include "esphome/core/helpers.h"
+#include "listener_block_testing.h"
 
 namespace esphome::sensor::testing {
+
+using esphome::testing::install_listener_block;
+using esphome::testing::listener_block;
 
 struct Seen {
   int source;
@@ -25,10 +28,8 @@ class ListenerSensor : public Sensor {
  public:
   // As generated setup() does: point the raw and value callbacks at their constant blocks
   void install_listeners(Block &raw, Block &value) {
-    raw.manager = &this->raw_callback_;
-    value.manager = &this->callback_;
-    callback_blocks_install(&raw, 1);
-    callback_blocks_install(&value, 1);
+    install_listener_block(this->raw_callback_, raw);
+    install_listener_block(this->callback_, value);
   }
 };
 
@@ -39,12 +40,8 @@ class DoubleFilter : public Filter {
 
 TEST(SensorValueListeners, RawBeforeFiltersValueAfter) {
   // The blocks outlive the sensor, whose callback managers still point at them when it is destroyed
-  Block raw{nullptr,
-            {CallbackBlockHeader::FLASH | 1u},
-            {{&callback_function_thunk<float>, reinterpret_cast<void *>(&on_raw)}}};
-  Block value{nullptr,
-              {CallbackBlockHeader::FLASH | 1u},
-              {{&callback_function_thunk<float>, reinterpret_cast<void *>(&on_value)}}};
+  auto raw = listener_block<float>(&on_raw);
+  auto value = listener_block<float>(&on_value);
   ListenerSensor sensor;
   sensor.install_listeners(raw, value);
   static DoubleFilter filter;
