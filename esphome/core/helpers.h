@@ -2244,9 +2244,10 @@ struct alignas(void *) CallbackBlockHeader {
   uint32_t size() const { return this->word & ~FLASH; }
   bool is_flash() const { return this->word & FLASH; }
 };
-/// Append `count` entries (RAM or flash) to a LazyCallbackManager block (null for none), reallocating it.
-/// Defined in helpers.cpp.
-void callback_block_append(CallbackBlockHeader *&block, const void *entries, size_t count, size_t elem_size);
+/// Add `count` entries (RAM or flash) to a LazyCallbackManager block (null for none), reallocating it; after the
+/// existing entries, or before them with `front`. Defined in helpers.cpp.
+void callback_block_append(CallbackBlockHeader *&block, const void *entries, size_t count, size_t elem_size,
+                           bool front = false);
 
 /// A generated LazyCallbackManager and the block in flash it starts with, in the layout of a heap block.
 struct CallbackBlockRecord {
@@ -2260,7 +2261,8 @@ template<typename... Ts, size_t N> struct ConstantCallbackBlock<void(Ts...), N> 
   CallbackBlockHeader header;
   Callback<void(Ts...)> entries[N];
 };
-/// Point each manager of `count` consecutive records at its flash block, or copy the entries onto callbacks it has.
+/// Point each manager of `count` consecutive records at its flash block, or copy the entries in front of callbacks
+/// it already has.
 /// Defined in helpers.cpp.
 void callback_blocks_install(const void *records, size_t count);
 /// As above; a record with a null manager takes the next of `managers`, for entities without a constant address.
