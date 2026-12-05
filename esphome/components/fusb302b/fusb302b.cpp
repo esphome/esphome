@@ -312,12 +312,9 @@ void FUSB302B::measure_vbus_() {
   uint8_t status0 = 0;
   // The first read may still report the previous comparison.
   const bool ok = this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MEAS_VBUS | this->vbus_voltage_search_.next_code()) &&
-                  this->read_byte(FUSB_STATUS0, &status0) && this->read_byte(FUSB_STATUS0, &status0);
-  const bool restored = this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MDAC_CC);
-  if (!ok || !restored) {
-    // Retry the restore before leaving the chip to error recovery.
-    if (!restored)
-      this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MDAC_CC);
+                  this->read_byte(FUSB_STATUS0, &status0) && this->read_byte(FUSB_STATUS0, &status0) &&
+                  this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MDAC_CC);
+  if (!ok) {
     this->enter_error_();
     return;
   }

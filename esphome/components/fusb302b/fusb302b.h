@@ -113,7 +113,6 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   std::atomic<uint16_t> vbus_voltage_mv_{VBUS_VOLTAGE_NONE};
   // PHY task only
   VbusVoltageSearch vbus_voltage_search_;
-  bool vbus_voltage_pending_{false};
 #endif
 
   void publish_contract_(PackedContract contract);
@@ -130,6 +129,9 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   bool waiting_for_source_caps_{false};
   bool cc_ambiguous_logged_{false};
   bool request_pending_{false};
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  bool vbus_voltage_pending_{false};
+#endif
   // Last state put in the queue
   PdState queued_state_{PdState::PD_STATE_DISCONNECTED};
 

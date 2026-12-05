@@ -13,7 +13,7 @@ from . import CONF_FUSB302B_ID, FUSB302B
 
 DEPENDENCIES = ["fusb302b"]
 
-CONF_VBUS_VOLTAGE = "vbus_voltage"
+CONF_VBUS_VOLTAGE: str = "vbus_voltage"
 
 CONFIG_SCHEMA = cv.Schema(
     {

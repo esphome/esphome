@@ -21,13 +21,8 @@ static int run_search(VbusVoltageSearch &search, int vbus_mv) {
   return comparisons;
 }
 
-static uint16_t measure(int vbus_mv) {
-  VbusVoltageSearch search;
-  run_search(search, vbus_mv);
-  EXPECT_TRUE(search.done()) << "VBUS " << vbus_mv << " mV";
-  return search.result_mv();
-}
-
+// Above 420 mV the result is the middle of a 420 mV step, so it is at most 210 mV off. Up to 420 mV (below the first
+// threshold) the result is 0, and above 26880 mV (the last threshold) it is UINT16_MAX.
 TEST(FUSB302BVbusVoltage, WholeRangeIsWithinHalfAStepInAtMostSevenComparisons) {
   for (int vbus_mv = 0; vbus_mv <= 28000; vbus_mv++) {
     SCOPED_TRACE(vbus_mv);
@@ -44,26 +39,35 @@ TEST(FUSB302BVbusVoltage, WholeRangeIsWithinHalfAStepInAtMostSevenComparisons) {
   }
 }
 
-TEST(FUSB302BVbusVoltage, UsualSupplyVoltages) {
-  EXPECT_EQ(measure(5000), 4830);
-  EXPECT_EQ(measure(9000), 9030);
-  EXPECT_EQ(measure(12000), 11970);
-  EXPECT_EQ(measure(15000), 14910);
-  EXPECT_EQ(measure(20000), 19950);
-}
-
-TEST(FUSB302BVbusVoltage, EndsOfTheRange) {
-  EXPECT_EQ(measure(0), 0);
-  EXPECT_EQ(measure(420), 0);
-  EXPECT_EQ(measure(421), 630);
-  EXPECT_EQ(measure(26880), 26670);
-  EXPECT_EQ(measure(26881), UINT16_MAX);
-}
-
-TEST(FUSB302BVbusVoltage, BothSidesOfAThreshold) {
-  // Code 11 compares with 5040 mV. A voltage equal to the threshold is not above it.
-  EXPECT_EQ(measure(5040), 4830);
-  EXPECT_EQ(measure(5041), 5250);
+TEST(FUSB302BVbusVoltage, KnownVoltages) {
+  struct Case {
+    int vbus_mv;
+    uint16_t expected_mv;
+  };
+  static constexpr Case CASES[] = {
+      // The usual supply voltages
+      {5000, 4830},
+      {9000, 9030},
+      {12000, 11970},
+      {15000, 14910},
+      {20000, 19950},
+      // Both ends of the range
+      {0, 0},
+      {420, 0},
+      {421, 630},
+      {26880, 26670},
+      {26881, UINT16_MAX},
+      // Code 11 compares with 5040 mV. A voltage equal to the threshold is not above it.
+      {5040, 4830},
+      {5041, 5250},
+  };
+  for (const Case &c : CASES) {
+    SCOPED_TRACE(c.vbus_mv);
+    VbusVoltageSearch search;
+    run_search(search, c.vbus_mv);
+    EXPECT_TRUE(search.done());
+    EXPECT_EQ(search.result_mv(), c.expected_mv);
+  }
 }
 
 TEST(FUSB302BVbusVoltage, ResetInTheMiddleOfASearch) {
