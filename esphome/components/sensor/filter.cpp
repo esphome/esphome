@@ -3,6 +3,7 @@
 
 #include "filter.h"
 #include <cmath>
+#include <limits>
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -293,59 +294,38 @@ optional<float> or_filter_new_value(Filter **filters, size_t count, float value,
   return {};
 }
 
-// TimeoutFilterBase - shared loop logic
-void TimeoutFilterBase::loop() {
-  // Check if timeout period has elapsed
-  // Use cached loop start time to avoid repeated millis() calls
-  const uint32_t now = App.get_loop_component_start_time();
-  if (now - this->timeout_start_time_ >= this->time_period_) {
-    // Timeout fired - get output value from derived class and output it
-    this->output(this->get_output_value());
-
-    // Disable loop until next value arrives
-    this->disable_loop();
-  }
+// TimeoutFilterBase
+optional<float> TimeoutFilterBase::new_value(float value) {
+  this->arm_poller_(millis() + poll_deadline_interval(this->update_interval_));
+  return value;
 }
 
-float TimeoutFilterBase::get_setup_priority() const { return setup_priority::HARDWARE; }
+void TimeoutFilterBase::update() {
+  this->stop_poller();
+  this->output(this->get_output_value());
+}
+
+// Last in App's list, so a producer due in the same poll walk publishes before the timeout fires
+float TimeoutFilterBase::get_setup_priority() const { return std::numeric_limits<float>::lowest(); }
 
 // TimeoutFilterLast - "last" mode implementation
 optional<float> TimeoutFilterLast::new_value(float value) {
-  // Store the value to output when timeout fires
   this->pending_value_ = value;
-
-  // Record when timeout started and enable loop
-  this->timeout_start_time_ = millis();
-  this->enable_loop();
-
-  return value;
-}
-
-// TimeoutFilterConfigured - configured value mode implementation
-optional<float> TimeoutFilterConfigured::new_value(float value) {
-  // Record when timeout started and enable loop
-  // Note: we don't store the incoming value since we have a configured value
-  this->timeout_start_time_ = millis();
-  this->enable_loop();
-
-  return value;
+  return TimeoutFilterBase::new_value(value);
 }
 
 // TimeoutThrottleFilter
 optional<float> TimeoutThrottleFilter::new_value(float value) {
   TimeoutFilterLast::new_value(value);
-  if (throttle_nan_passes(this->last_input_, this->time_period_, value))
+  if (throttle_nan_passes(this->last_input_, this->update_interval_, value))
     return value;
   return {};
 }
 
-void TimeoutThrottleFilter::loop() {
-  const uint32_t now = App.get_loop_component_start_time();
-  if (now - this->timeout_start_time_ >= this->time_period_) {
-    if (throttle_nan_passes(this->last_input_, this->time_period_, this->pending_value_))
-      this->output(this->pending_value_);
-    this->disable_loop();
-  }
+void TimeoutThrottleFilter::update() {
+  this->stop_poller();
+  if (throttle_nan_passes(this->last_input_, this->update_interval_, this->pending_value_))
+    this->output(this->pending_value_);
 }
 
 // DebounceFilter

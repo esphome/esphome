@@ -342,43 +342,18 @@ class ThrottleWithPriorityNanFilter : public Filter {
   uint32_t min_time_between_inputs_;
 };
 
-// Base class for timeout filters - contains common loop logic.
-//
-// Why this intentionally inherits Component (and does NOT use the self-keyed
-// `App.scheduler.set_timeout(this, ...)` pattern that the other Filter classes
-// migrated to):
-//
-// Timeout filters re-arm on every input, so on devices with many sensors
-// using timeout filters (e.g. multi-LD2450 boards) every armed filter would
-// require a live SchedulerItem in RAM at the same time. A SchedulerItem is
-// substantially larger than the Component bookkeeping bytes carried by this
-// class, so paying the Component cost per filter (one-time, BSS) is cheaper
-// than paying for a SchedulerItem per filter (live, while armed). #11922
-// is the original symptom and switchover to the loop-based design; #16173
-// attempted to migrate this onto the scheduler and was closed for exactly
-// this reason — even if the scheduler pool were unbounded, RAM per armed
-// filter would still be dominated by the SchedulerItem itself, not by
-// anything we can shrink in the scheduler.
-//
-// The loop-based design has additional advantages on top of the RAM win:
-// `enable_loop()` / `disable_loop()` partitions the cost away when no
-// timeout is armed; while armed, work is a single timestamp compare per
-// active filter, with no per-input scheduler cancel/insert path.
-//
-// Don't try to migrate this class onto the self-keyed scheduler. The math
-// doesn't work — at scale, this design is the smaller one.
-class TimeoutFilterBase : public Filter, public Component {
+// One-shot poll deadline re-armed on each value: update_interval_ is the timeout, next_update_ the deadline.
+// Not on the scheduler: an armed filter would hold a SchedulerItem (#11922, #16173).
+class TimeoutFilterBase : public Filter, public PollingComponent {
  public:
-  void loop() override;
+  void call_setup() override { this->setup(); }  // Armed only by a value, never at boot
+  optional<float> new_value(float value) override;
+  void update() override;
   float get_setup_priority() const override;
 
  protected:
-  explicit TimeoutFilterBase(uint32_t time_period) : time_period_(time_period) { this->disable_loop(); }
+  explicit TimeoutFilterBase(uint32_t time_period) : PollingComponent(time_period) {}
   virtual float get_output_value() = 0;
-
-  uint32_t time_period_;            // 4 bytes (timeout duration in ms)
-  uint32_t timeout_start_time_{0};  // 4 bytes (when the timeout was started)
-  // Total base: 8 bytes
 };
 
 // Timeout filter for "last" mode - outputs the last received value after timeout
@@ -390,8 +365,7 @@ class TimeoutFilterLast : public TimeoutFilterBase {
 
  protected:
   float get_output_value() override { return this->pending_value_; }
-  float pending_value_{0};  // 4 bytes (value to output when timeout fires)
-  // Total: 8 (base) + 4 = 12 bytes + vtable ptr + Component overhead
+  float pending_value_{0};  // Value to output when the timeout fires
 };
 
 // Timeout filter with configured value - evaluates TemplatableValue after timeout
@@ -400,12 +374,9 @@ class TimeoutFilterConfigured : public TimeoutFilterBase {
   explicit TimeoutFilterConfigured(uint32_t time_period, const TemplatableFn<float> &new_value)
       : TimeoutFilterBase(time_period), value_(new_value) {}
 
-  optional<float> new_value(float value) override;
-
  protected:
   float get_output_value() override { return this->value_.value(); }
-  TemplatableFn<float> value_;  // 4 bytes (configured output value, can be lambda)
-  // Total: 8 (base) + 4 = 12 bytes + vtable ptr + Component overhead
+  TemplatableFn<float> value_;  // Configured output value, can be a lambda
 };
 
 /// Codegen use only: `timeout` (value `last`) followed by `throttle_with_priority` (NaN only) with the
@@ -415,7 +386,7 @@ class TimeoutThrottleFilter : public TimeoutFilterLast {
   explicit TimeoutThrottleFilter(uint32_t time_period) : TimeoutFilterLast(time_period) {}
 
   optional<float> new_value(float value) override;
-  void loop() override;
+  void update() override;
 
  protected:
   uint32_t last_input_{0};  // When the throttle stage last let a value through
