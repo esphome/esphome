@@ -12,11 +12,14 @@ from esphome.components.zephyr import zephyr_add_prj_conf
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_AP,
+    CONF_CHECK,
     CONF_ENABLE_IPV6,
     CONF_ETHERNET,
     CONF_ID,
+    CONF_INTERVAL,
     CONF_MIN_IPV6_ADDR_COUNT,
     CONF_PRIORITY,
+    CONF_TIMEOUT,
     CONF_WIFI,
 )
 from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
@@ -35,6 +38,19 @@ KEY_HIGH_PERFORMANCE_NETWORKING = "high_performance_networking"  # lwip tier
 KEY_HIGH_PERFORMANCE_WIFI = "high_performance_wifi"  # WiFi driver buffers
 CONF_ENABLE_HIGH_PERFORMANCE = "enable_high_performance"
 CONF_TCP_SEND_BUFFER = "tcp_send_buffer"
+CONF_TARGETS = "targets"
+CONF_FAILURES = "failures"
+CONF_SUCCESSES = "successes"
+
+# Upper bound for 'check: targets:'. Every target costs one echo request per round and
+# probed interface, on a cellular uplink that is billed traffic.
+MAX_CHECK_TARGETS = 4
+# Lower bounds for 'check: interval:' and 'check: timeout:'. A shorter timeout fails rounds
+# on an uplink that only answers slowly, as cellular and congested links do, and the route
+# would leave a working interface. A shorter interval adds probe traffic and load on the
+# targets without detecting a dead uplink much sooner, since that takes several failed rounds.
+MIN_CHECK_TIMEOUT = cv.TimePeriod(milliseconds=500)
+MIN_CHECK_INTERVAL = cv.TimePeriod(seconds=1)
 
 # TCP receive window of the optimized lwip tier (PSRAM not guaranteed)
 TCP_WND_OPTIMIZED = 65534
@@ -407,6 +423,62 @@ def _configured_interfaces(full_config: ConfigType) -> list[str]:
     return interfaces
 
 
+def _validate_check(config: ConfigType) -> ConfigType:
+    if config[CONF_TIMEOUT] >= config[CONF_INTERVAL]:
+        raise cv.Invalid(
+            f"'{CONF_TIMEOUT}' must be shorter than '{CONF_INTERVAL}'", [CONF_TIMEOUT]
+        )
+    return config
+
+
+# network: check: probes each interface that could hold the default route with ICMP
+# echo requests sent through that interface, and the arbitration passes over an
+# interface that is connected but no longer carries traffic.
+CHECK_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            # Addresses, not host names: the check must not depend on DNS, which
+            # itself needs a working uplink.
+            cv.Required(CONF_TARGETS): cv.All(
+                cv.ensure_list(cv.ipv4address),
+                cv.Length(min=1, max=MAX_CHECK_TARGETS),
+            ),
+            cv.Optional(CONF_INTERVAL, default="30s"): cv.All(
+                cv.positive_time_period_milliseconds,
+                cv.Range(min=MIN_CHECK_INTERVAL),
+            ),
+            cv.Optional(CONF_TIMEOUT, default="2s"): cv.All(
+                cv.positive_time_period_milliseconds,
+                cv.Range(min=MIN_CHECK_TIMEOUT),
+            ),
+            cv.Optional(CONF_FAILURES, default=3): cv.int_range(min=1, max=255),
+            cv.Optional(CONF_SUCCESSES, default=2): cv.int_range(min=1, max=255),
+        }
+    ),
+    _validate_check,
+)
+
+
+def _consume_check_sockets(config: ConfigType) -> ConfigType:
+    """Register the raw ICMP sockets of the check.
+
+    Each probed interface holds one socket while it is probed. The lowest-ranked
+    connected interface is never probed, so at most all listed interfaces but one
+    are probed at once. Raw sockets come from the same lwIP socket pool as TCP and
+    UDP sockets; they are registered as UDP because the pool is sized from the sum,
+    and the consumer name tells them apart in the socket log.
+    """
+    if CONF_CHECK in config:
+        from esphome.components import socket
+
+        socket.consume_sockets(
+            len(config.get(CONF_PRIORITY, [])) - 1,
+            "network_check_raw_icmp",
+            socket.SocketType.UDP,
+        )(config)
+    return config
+
+
 def _validate_priority_list(value: Any) -> list[dict[str, str]]:
     """Validate and normalize the priority list, rejecting duplicates.
 
@@ -459,9 +531,11 @@ CONFIG_SCHEMA = cv.All(
                 cv.only_on_esp32,
             ),
             cv.Optional(CONF_PRIORITY): _validate_priority_list,
+            cv.Optional(CONF_CHECK): cv.All(CHECK_SCHEMA, cv.only_on_esp32),
         }
     ),
     _register_provisioning_source,
+    _consume_check_sockets,
 )
 
 
@@ -555,6 +629,22 @@ def _final_validate(config: ConfigType) -> None:
             [CONF_PRIORITY],
         )
 
+    # The check only steers the default-route arbitration, which exists with more than
+    # one listed interface, and its probes are ICMP over IPv4.
+    if CONF_CHECK in config:
+        if len(priority_list) < 2:
+            raise cv.Invalid(
+                "'check' needs at least two interfaces in 'network: priority:' "
+                "to choose between",
+                [CONF_CHECK],
+            )
+        if not config[CONF_ENABLE_IPV4]:
+            raise cv.Invalid(
+                "'check' sends ICMP echo requests over IPv4, which "
+                "'enable_ipv4: false' turns off",
+                [CONF_CHECK],
+            )
+
 
 FINAL_VALIDATE_SCHEMA = _final_validate
 
@@ -598,6 +688,18 @@ async def to_code(config: ConfigType) -> None:
             # Have lwIP switch to the DNS servers of the netif that owns the
             # default route whenever the arbitration changes it.
             add_idf_sdkconfig_option("CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF", True)
+            if CONF_CHECK in config:
+                cg.add_define("USE_NETWORK_UPLINK_CHECK")
+                # The traffic check's targets, IPv4 addresses in host byte order
+                cg.add_define(
+                    "NETWORK_UPLINK_CHECK_TARGETS",
+                    cg.RawExpression(
+                        ", ".join(
+                            f"0x{int(target):08X}"
+                            for target in config[CONF_CHECK][CONF_TARGETS]
+                        )
+                    ),
+                )
 
         _LOGGER.info(
             "Network interface priority: %s",
@@ -773,3 +875,12 @@ async def to_code(config: ConfigType) -> None:
 async def network_component_to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+    if check := config.get(CONF_CHECK):
+        cg.add(
+            var.set_uplink_check(
+                check[CONF_INTERVAL],
+                check[CONF_TIMEOUT],
+                check[CONF_FAILURES],
+                check[CONF_SUCCESSES],
+            )
+        )
