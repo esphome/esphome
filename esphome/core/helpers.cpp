@@ -54,20 +54,57 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entry,
-                                                           size_t elem_size) {
-  const uint16_t size = block ? block->size : 0;
-  ESPHOME_DEBUG_ASSERT(size < UINT16_MAX);
+__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entries,
+                                                           size_t count, size_t elem_size) {
+  const uint32_t size = block ? block->size() : 0;
+  ESPHOME_DEBUG_ASSERT(size + count < CallbackBlockHeader::FLASH);
   auto *grown =
-      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + 1) * elem_size));
-  auto *entries = reinterpret_cast<uint8_t *>(grown + 1);
+      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + count) * elem_size));
+  auto *dest = reinterpret_cast<uint8_t *>(grown + 1);
   if (block) {
-    __builtin_memcpy(entries, block + 1, size * elem_size);
-    ::operator delete(block);
+    // The old block can be a constant block in flash
+    progmem_memcpy(dest, block + 1, size * elem_size);
+    if (!block->is_flash())
+      ::operator delete(block);
   }
-  __builtin_memcpy(entries + size * elem_size, entry, elem_size);
-  grown->size = size + 1;
+  progmem_memcpy(dest + size * elem_size, entries, count * elem_size);
+  grown->word = size + count;
   block = grown;
+}
+
+// Each entry point gets its own copy, so a build links only the one its generated setup calls
+template<bool WithManagers>
+static inline void install_blocks(const void *records, size_t count, void *const *managers) {
+  static constexpr size_t ELEM_SIZE = 2 * sizeof(void *);
+  const auto *record = static_cast<const CallbackBlockRecord *>(records);
+  for (; count != 0; count--) {
+    void *manager = record->manager;
+    if (WithManagers && manager == nullptr)
+      manager = *managers++;
+    auto *&block = *static_cast<CallbackBlockHeader **>(manager);
+    const uint32_t size = record->header.size();
+    if (block == nullptr) {
+      block = const_cast<CallbackBlockHeader *>(&record->header);
+    } else {
+      // Generated code already added callbacks (an external component's to_code or a setter it calls); they go
+      // after the flash entries, the entity's own automations. One record per manager, so they are on the heap.
+      CallbackBlockHeader *added = block;
+      ESPHOME_DEBUG_ASSERT(!added->is_flash());
+      block = const_cast<CallbackBlockHeader *>(&record->header);
+      callback_block_append(block, added + 1, added->size(), ELEM_SIZE);
+      ::operator delete(added);
+    }
+    record =
+        reinterpret_cast<const CallbackBlockRecord *>(reinterpret_cast<const uint8_t *>(record + 1) + size * ELEM_SIZE);
+  }
+}
+
+__attribute__((cold)) void callback_blocks_install(const void *records, size_t count) {
+  install_blocks<false>(records, count, nullptr);
+}
+
+__attribute__((cold)) void callback_blocks_install(const void *records, size_t count, void *const *managers) {
+  install_blocks<true>(records, count, managers);
 }
 
 static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,
