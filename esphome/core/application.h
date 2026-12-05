@@ -886,8 +886,9 @@ inline void ESPHOME_ALWAYS_INLINE Application::loop() {
     uint32_t until_phase =
         (elapsed_since_phase >= this->loop_interval_) ? 0 : (this->loop_interval_ - elapsed_since_phase);
 #endif
-    const uint32_t until_sched = this->scheduler.next_schedule_in(now).value_or(until_phase);
-    delay_time = std::min({until_phase, until_sched, this->next_poll_in(now)});
+    // Two-argument mins: std::min({...}) picks through the stack
+    const uint32_t until_local = std::min(until_phase, this->next_poll_in(now));
+    delay_time = std::min(until_local, this->scheduler.next_schedule_in(now).value_or(until_local));
   }
   // All platforms route loop yields through the platform wake primitive.
   // On host this drains the loopback wake socket via select(); on FreeRTOS
