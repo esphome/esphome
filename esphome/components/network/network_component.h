@@ -6,6 +6,9 @@
 #ifdef USE_NETWORK_DEFAULT_ROUTE
 #include "esphome/core/helpers.h"
 #include "interface_order.h"
+#ifdef USE_NETWORK_UPLINK_CHECK
+#include "uplink_check.h"
+#endif
 // Forward declaration matching esp_netif's own typedef; avoids pulling esp_netif.h
 // into this header.
 using esp_netif_t = struct esp_netif_obj;
@@ -36,8 +39,9 @@ class NetworkComponent final : public Component {
 #ifdef USE_NETWORK_DEFAULT_ROUTE
   void loop() override;
 
-  /// The interface holding the default route: the first connected one in network: priority order;
-  /// NONE while none is connected.
+  /// The interface holding the default route: the first connected one in network: priority order
+  /// that the traffic check (network: check:) has not found carrying no traffic, or the first
+  /// connected one while all of them are found so; NONE while none is connected.
   NetworkInterface get_active_interface() const { return this->active_interface_; }
 #ifdef NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT
   /// Add a callback called from the main loop when the interface holding the default route changes;
@@ -52,6 +56,11 @@ class NetworkComponent final : public Component {
     this->add_active_interface_callback(bind_method<&ActiveInterfaceListener::on_active_interface>(listener));
   }
 #endif
+#ifdef USE_NETWORK_UPLINK_CHECK
+  void set_uplink_check(uint32_t interval_ms, uint32_t timeout_ms, uint8_t failures, uint8_t successes) {
+    this->uplink_check_.configure(interval_ms, timeout_ms, failures, successes);
+  }
+#endif
 
  protected:
   // Verify-lwIP-route interval for the settled state; keeps the global lwIP core
@@ -64,6 +73,9 @@ class NetworkComponent final : public Component {
   StaticCallbackManager<NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT, void(NetworkInterface)> active_interface_callbacks_;
 #endif
   NetworkInterface active_interface_{NetworkInterface::NETWORK_INTERFACE_NONE};
+#ifdef USE_NETWORK_UPLINK_CHECK
+  UplinkCheck uplink_check_;
+#endif
 #endif
 };
 

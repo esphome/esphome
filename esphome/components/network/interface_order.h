@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <span>
 
+#include "esphome/core/log.h"
+
 namespace esphome::network {
 
 /// A network interface type that can appear in network: priority:.
@@ -13,6 +15,21 @@ enum class NetworkInterface : uint8_t {
   NETWORK_INTERFACE_WIFI,
   NETWORK_INTERFACE_MODEM,
 };
+
+/// The interface's name as written in network: priority:, for log messages.
+inline const LogString *interface_name(NetworkInterface interface) {
+  switch (interface) {
+    case NetworkInterface::NETWORK_INTERFACE_NONE:
+      return LOG_STR("none");
+    case NetworkInterface::NETWORK_INTERFACE_ETHERNET:
+      return LOG_STR("ethernet");
+    case NetworkInterface::NETWORK_INTERFACE_WIFI:
+      return LOG_STR("wifi");
+    case NetworkInterface::NETWORK_INTERFACE_MODEM:
+      return LOG_STR("modem");
+  }
+  return LOG_STR("unknown");
+}
 
 /// The first interface in `order` for which `is_connected` returns true; NETWORK_INTERFACE_NONE if none is.
 template<typename IsConnected>

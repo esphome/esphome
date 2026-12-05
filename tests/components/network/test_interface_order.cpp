@@ -52,13 +52,21 @@ TEST(NetworkInterfaceOrder, FirstConnected) {
 }
 
 TEST(NetworkInterfaceOrder, StopsAtFirstConnected) {
-  // The route arbitration reads the netif inside the predicate, so later interfaces must not be queried
+  // Interfaces after the first connected one are not queried
   int queried = 0;
   first_connected(WIFI_FIRST, [&queried](NetworkInterface) {
     queried++;
     return true;
   });
   EXPECT_EQ(queried, 1);
+}
+
+TEST(NetworkInterfaceOrder, InterfaceName) {
+  // Log messages name the interface the way network: priority: spells it
+  EXPECT_STREQ(LOG_STR_ARG(interface_name(NETWORK_INTERFACE_ETHERNET)), "ethernet");
+  EXPECT_STREQ(LOG_STR_ARG(interface_name(NETWORK_INTERFACE_WIFI)), "wifi");
+  EXPECT_STREQ(LOG_STR_ARG(interface_name(NETWORK_INTERFACE_MODEM)), "modem");
+  EXPECT_STREQ(LOG_STR_ARG(interface_name(NETWORK_INTERFACE_NONE)), "none");
 }
 
 }  // namespace esphome::network::testing

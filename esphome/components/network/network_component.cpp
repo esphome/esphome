@@ -15,7 +15,9 @@
 #include "lwip/dns.h"
 #include "lwip/netif.h"
 #include "ip_address.h"
+#include "uplink_health.h"
 #include "util.h"
+#include <array>
 #endif
 
 namespace esphome::network {
@@ -54,6 +56,9 @@ void NetworkComponent::dump_config() {
                 "Network:\n"
                 "  TCP send buffer: %d bytes",
                 TCP_SND_BUF);
+#ifdef USE_NETWORK_UPLINK_CHECK
+  this->uplink_check_.dump_config();
+#endif
 }
 
 #ifdef USE_NETWORK_DEFAULT_ROUTE
@@ -86,15 +91,25 @@ static bool dns_is_netifs(esp_netif_t *netif) {
 }
 
 void NetworkComponent::loop() {
-  // Pin the default route to the first connected interface in the user's priority
-  // order; ESP-IDF's own route_prio selection would always favor WiFi over the others.
-  // The netif is taken from the same check that picked the interface, so an interface
-  // dropping in between cannot pair one interface with another's netif.
-  esp_netif_t *best = nullptr;
-  const NetworkInterface active = first_connected(PRIORITY_ORDER, [&best](NetworkInterface interface) {
-    best = connected_netif(interface);
-    return best != nullptr;
-  });
+  // Pin the default route to the first connected interface in the user's priority order that
+  // carries traffic (with network: check:; without it, every connected interface counts as
+  // carrying traffic). ESP-IDF's own route_prio selection would always favor WiFi over the others.
+  // One snapshot of the netifs feeds the check and the choice, so an interface dropping in between
+  // cannot pair one interface with another's netif.
+  constexpr size_t count = PRIORITY_ORDER.size();
+  std::array<esp_netif_t *, count> netifs{};
+  for (size_t i = 0; i < count; i++)
+    netifs[i] = connected_netif(PRIORITY_ORDER[i]);
+  auto connected = [&netifs](size_t index) { return netifs[index] != nullptr; };
+#ifdef USE_NETWORK_UPLINK_CHECK
+  this->uplink_check_.update(netifs, App.get_loop_component_start_time());
+  auto healthy = [this](size_t index) { return this->uplink_check_.is_healthy(index); };
+#else
+  auto healthy = [](size_t) { return true; };
+#endif
+  const size_t index = select_uplink(count, connected, healthy);
+  esp_netif_t *best = index < count ? netifs[index] : nullptr;
+  const NetworkInterface active = index < count ? PRIORITY_ORDER[index] : NetworkInterface::NETWORK_INTERFACE_NONE;
   if (active != this->active_interface_) {
     this->active_interface_ = active;
 #ifdef NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT
