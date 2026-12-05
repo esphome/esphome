@@ -149,8 +149,9 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
   if (rtc_pref_decode(&s_rtc_storage[offset], key, length_words, data, len))
     return true;
   // Look where the previous firmware left it, and move the record to its new slot
-  const uint32_t *found = s_rtc_snapshot.find(s_rtc_storage, RTC_PREF_SIZE_WORDS, !App.is_setup_complete(), offset, key,
-                                              length_words, data, len);
+  const uint32_t *old = s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, !App.is_setup_complete());
+  const uint32_t *found =
+      rtc_pref_find(old, old == nullptr ? 0 : RTC_PREF_SIZE_WORDS, offset, key, length_words, data, len);
   if (found == nullptr)
     return false;
   memcpy(&s_rtc_storage[offset], found, buffer_size * sizeof(uint32_t));

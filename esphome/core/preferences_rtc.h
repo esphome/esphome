@@ -58,6 +58,7 @@ inline bool rtc_pref_decode(const uint32_t *buffer, uint32_t type, uint8_t lengt
 /// A record's offset follows the order values are created in, so a value added or removed above it moves
 /// the slot while the record stays where the previous firmware wrote it. The checksum covers the type and
 /// the length, so a record of another value or of another length does not match.
+/// `words` may be nullptr when `size_words` is 0.
 inline const uint32_t *rtc_pref_find(const uint32_t *words, size_t size_words, size_t own, uint32_t type,
                                      uint8_t length_words, uint8_t *data, size_t len) {
   for (size_t offset = 0; offset + length_words < size_words; offset++) {
@@ -73,17 +74,15 @@ inline const uint32_t *rtc_pref_find(const uint32_t *words, size_t size_words, s
 /// It lives on the heap only until release() after setup.
 class RtcPrefSnapshot {
  public:
-  /// rtc_pref_find() in the copy, which is taken from `live` on the first call during setup.
-  const uint32_t *find(const volatile uint32_t *live, size_t size_words, bool in_setup, size_t own, uint32_t type,
-                       uint8_t length_words, uint8_t *data, size_t len) {
+  /// The copy, taken from `live` on the first call during setup; nullptr when none was taken.
+  const uint32_t *get(const volatile uint32_t *live, size_t size_words, bool in_setup) {
     if (this->words_ == nullptr && in_setup) {
       this->words_ = RAMAllocator<uint32_t>().allocate(size_words);
       // Word by word: ESP8266 RTC memory takes only 32-bit accesses
       for (size_t i = 0; this->words_ != nullptr && i < size_words; i++)
         this->words_[i] = live[i];
     }
-    return this->words_ == nullptr ? nullptr
-                                   : rtc_pref_find(this->words_, size_words, own, type, length_words, data, len);
+    return this->words_;
   }
   void release(size_t size_words) {
     RAMAllocator<uint32_t>().deallocate(this->words_, size_words);

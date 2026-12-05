@@ -68,8 +68,9 @@ class Storage {
         memcpy(&this->mirror_[slot.offset], found, words * sizeof(uint32_t));
       return found != nullptr;
     }
-    found = this->snapshot_.find(this->live_.data(), this->size(), !this->setup_complete_, slot.offset, slot.type,
-                                 slot.length_words, data, sizeof(T));
+    const uint32_t *old = this->snapshot_.get(this->live_.data(), this->size(), !this->setup_complete_);
+    found = rtc_pref_find(old, old == nullptr ? 0 : this->size(), slot.offset, slot.type, slot.length_words, data,
+                          sizeof(T));
     if (found != nullptr)
       memcpy(&this->live_[slot.offset], found, words * sizeof(uint32_t));
     return found != nullptr;

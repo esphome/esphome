@@ -81,6 +81,11 @@ static uint32_t get_esp8266_flash_sector() {
 }
 static uint32_t get_esp8266_flash_address() { return get_esp8266_flash_sector() * SPI_FLASH_SEC_SIZE; }
 
+static void read_flash_sector(uint32_t *dest) {
+  InterruptLock lock;
+  spi_flash_read(get_esp8266_flash_address(), dest, ESP8266_FLASH_STORAGE_SIZE * 4);
+}
+
 static bool save_to_flash(size_t offset, const uint32_t *data, size_t len) {
   for (uint32_t i = 0; i < len; i++) {
     uint32_t j = offset + i;
@@ -127,6 +132,10 @@ static bool load_from_rtc(size_t offset, uint32_t *data, size_t len) {
 static constexpr size_t PREF_MAX_BUFFER_WORDS =
     ESP8266_FLASH_STORAGE_SIZE > RTC_NORMAL_REGION_WORDS ? ESP8266_FLASH_STORAGE_SIZE : RTC_NORMAL_REGION_WORDS;
 
+static bool save_words(bool in_flash, size_t offset, const uint32_t *data, size_t len) {
+  return in_flash ? save_to_flash(offset, data, len) : save_to_rtc(offset, data, len);
+}
+
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
   if (rtc_pref_bytes_to_words(len) != this->length_words)
     return false;
@@ -135,8 +144,7 @@ bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
   rtc_pref_encode(buffer, this->type, this->length_words, data, len);
-  return this->in_flash ? save_to_flash(this->offset, buffer, buffer_size)
-                        : save_to_rtc(this->offset, buffer, buffer_size);
+  return save_words(this->in_flash, this->offset, buffer, buffer_size);
 }
 
 bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
@@ -153,35 +161,23 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   if (rtc_pref_decode(buffer, this->type, this->length_words, data, len))
     return true;
   // Look where the previous firmware left it: in the flash sector, which saves reach only on sync, or in RTC memory
-  const uint32_t *found;
+  const uint32_t *old = buffer;
+  size_t size = ESP8266_FLASH_STORAGE_SIZE;
   if (this->in_flash) {
-    {
-      InterruptLock lock;
-      spi_flash_read(get_esp8266_flash_address(), buffer, ESP8266_FLASH_STORAGE_SIZE * 4);
-    }
-    found = rtc_pref_find(buffer, ESP8266_FLASH_STORAGE_SIZE, this->offset, this->type, this->length_words, data, len);
+    read_flash_sector(buffer);
   } else {
-    found = s_rtc_snapshot.find(ESP_RTC_USER_MEM, PREF_TOTAL_WORDS,  // NOLINT(performance-no-int-to-ptr)
-                                !App.is_setup_complete(), this->offset, this->type, this->length_words, data, len);
+    old = s_rtc_snapshot.get(ESP_RTC_USER_MEM, PREF_TOTAL_WORDS,  // NOLINT(performance-no-int-to-ptr)
+                             !App.is_setup_complete());
+    size = old == nullptr ? 0 : PREF_TOTAL_WORDS;
   }
-  if (found == nullptr)
-    return false;
+  const uint32_t *found = rtc_pref_find(old, size, this->offset, this->type, this->length_words, data, len);
   // Move the record to its new slot, so it is not lost when another value saves over the old one
-  if (this->in_flash) {
-    save_to_flash(this->offset, found, buffer_size);
-  } else {
-    save_to_rtc(this->offset, found, buffer_size);
-  }
-  return true;
+  return found != nullptr && save_words(this->in_flash, this->offset, found, buffer_size);
 }
 
 void ESP8266Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
-
-  {
-    InterruptLock lock;
-    spi_flash_read(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
-  }
+  read_flash_sector(s_flash_storage);
 }
 
 ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t type, bool in_flash) {
