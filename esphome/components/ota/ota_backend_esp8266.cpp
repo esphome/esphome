@@ -150,6 +150,11 @@ OTAResponseTypes ESP8266OTABackend::write(uint8_t *data, size_t len) {
   if (!this->buffer_) {
     return OTA_RESPONSE_ERROR_UNKNOWN;
   }
+  // Nothing past the size begin() reserved: with an unknown size (0) that is all the free space up to the filesystem,
+  // and a longer image would be written into it (the Arduino Updater of the other platforms checks this too)
+  if (len > this->image_size_ - this->bytes_received_) {
+    return OTA_RESPONSE_ERROR_ESP8266_NOT_ENOUGH_SPACE;
+  }
 
   size_t written = 0;
   while (written < len) {
