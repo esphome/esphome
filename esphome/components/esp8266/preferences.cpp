@@ -150,6 +150,8 @@ struct Store {
   size_t size() const { return this->in_flash ? FLASH_BYTES : RTC_BYTES; }
   bool kept() const { return this->in_flash || rtc_kept(); }
   bool read(size_t at, uint8_t *dest, size_t n) const {
+    // Zeroed: clang-analyzer cannot tie the words the loops below fill to the record bytes the check reads
+    memset(dest, 0, n);
     auto *words = reinterpret_cast<uint32_t *>(dest);
     return this->in_flash ? load_from_flash(at / 4, words, n / 4) : load_from_rtc(at / 4, words, n / 4);
   }
