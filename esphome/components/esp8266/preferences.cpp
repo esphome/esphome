@@ -139,7 +139,8 @@ bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
 }
 
 bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
-  if (rtc_pref_bytes_to_words(len) != this->length_words)
+  // A zero-length load of a default backend would read RTC word 0, which can match the type 0 checksum
+  if (!this->is_valid() || rtc_pref_bytes_to_words(len) != this->length_words)
     return false;
   const size_t buffer_size = static_cast<size_t>(this->length_words) + 1;
   if (buffer_size > PREF_MAX_BUFFER_WORDS)

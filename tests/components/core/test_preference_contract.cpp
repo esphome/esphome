@@ -46,12 +46,14 @@ static_assert(!PreferenceBackendContract<BackendNoDefault>);
 struct BackendMissingLoad {
   bool save(const uint8_t *, size_t) { return true; }
   bool sync() { return true; }
+  bool is_valid() const { return true; }
 };
 static_assert(!PreferenceBackendContract<BackendMissingLoad>);
 
 struct BackendMissingSync {
   bool save(const uint8_t *, size_t) { return true; }
   bool load(uint8_t *, size_t) { return true; }
+  bool is_valid() const { return true; }
 };
 static_assert(!PreferenceBackendContract<BackendMissingSync>);
 
@@ -59,6 +61,7 @@ struct BackendWrongReturn {
   void save(const uint8_t *, size_t) {}
   bool load(uint8_t *, size_t) { return true; }
   bool sync() { return true; }
+  bool is_valid() const { return true; }
 };
 static_assert(!PreferenceBackendContract<BackendWrongReturn>);
 

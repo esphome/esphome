@@ -30,6 +30,7 @@ class LibreTinyPreferenceBackend final {
 #endif
 
   uint32_t key{0};
+  // A backend built by hand must set this; NONE refuses every operation
   PreferenceStorage storage{PreferenceStorage::PREFERENCE_STORAGE_NONE};
 };
 
