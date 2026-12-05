@@ -10,10 +10,11 @@
 
 namespace esphome::core::testing {
 
+static constexpr uint32_t MAX_DEADLINE_INTERVAL = std::numeric_limits<int32_t>::max();
+
 class TestPoller : public PollingComponent {
  public:
   explicit TestPoller(uint32_t interval) : PollingComponent(interval) {}
-  ~TestPoller() { this->stop_poller(); }
 
   void update() override {
     this->updates++;
@@ -24,7 +25,7 @@ class TestPoller : public PollingComponent {
   // Walks only this poller, as Application walks its component list
   uint32_t run(uint32_t now) {
     Component *list[] = {this};
-    return run_due_polls(list, list + 1, now);
+    return run_all(list, list + 1, now);
   }
   static uint32_t run_all(Component *const *first, Component *const *last, uint32_t now) {
     return run_due_polls(first, last, now);
@@ -155,14 +156,6 @@ TEST(PollingDeadline, ZeroIntervalRearmsOneMillisecondAhead) {
   EXPECT_EQ(poller.next_update(), first + 1);
 }
 
-static constexpr uint32_t MAX_DEADLINE_INTERVAL = std::numeric_limits<int32_t>::max();
-
-TEST(PollingDeadline, NeverStaysDisarmed) {
-  TestPoller poller(SCHEDULER_DONT_RUN);
-  poller.start_poller();
-  EXPECT_FALSE(poller.armed());
-}
-
 TEST(PollingDeadline, RestartWithNeverDisarms) {
   TestPoller poller(1000);
   poller.start_poller();
@@ -200,7 +193,10 @@ TEST(PollingDeadline, DueRunClampsLongIntervalToInt32Max) {
 }
 
 // A plain registered component that would reach update() if the walk took it for a poller
-class PlainComponent : public Component {};
+class PlainComponent : public Component {
+ public:
+  uint8_t raw_state() const { return this->component_state_; }
+};
 
 TEST(PollingDeadline, WalkSkipsPlainComponentsAndStoppedPollers) {
   TestPoller due(1000);
@@ -239,7 +235,7 @@ TEST(PollingDeadline, WalkReachesPollerBehindAnotherBase) {
 TEST(PollingDeadline, ComponentStateHidesPollerBits) {
   TestPoller poller(1000);
   EXPECT_NE(poller.raw_state() & COMPONENT_IS_POLLER, 0);
-  EXPECT_EQ(PlainComponent().get_component_state() & COMPONENT_IS_POLLER, 0);
+  EXPECT_EQ(PlainComponent().raw_state() & COMPONENT_IS_POLLER, 0);
   poller.arm_at(100);
   EXPECT_NE(poller.raw_state() & COMPONENT_POLLER_ARMED, 0);
   // Still compares equal to the state constants

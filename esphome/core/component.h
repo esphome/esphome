@@ -69,7 +69,6 @@ inline constexpr uint32_t SCHEDULER_DONT_RUN = 4294967295UL;
 /// Uses a separate NameType (NUMERIC_ID_INTERNAL) so IDs can never collide
 /// with component-level NUMERIC_ID values, even if the uint32_t values overlap.
 enum class InternalSchedulerID : uint32_t {
-  POLLING_UPDATE = 0,  // PollingComponent interval
   STATUS_WARNING = 1,  // status_momentary_warning() without a name
   STATUS_ERROR = 2,    // status_momentary_error() without a name
 };
@@ -201,7 +200,7 @@ class Component {
    */
   virtual void on_powerdown() {}
 
-  /// The state byte without the PollingComponent bits, so it compares equal to COMPONENT_STATE_* as before.
+  /// The state byte without the PollingComponent bits 6 and 7, so it reads as it did before they existed.
   uint8_t get_component_state() const {
     return static_cast<uint8_t>(this->component_state_ & ~(COMPONENT_IS_POLLER | COMPONENT_POLLER_ARMED));
   }
@@ -589,11 +588,10 @@ class PollingComponent : public Component {
   // Application walks its component list; tests walk a plain array through the same function
   friend class Application;
 
+  // Both defined in application.h, which has App
   /// Run update() on each armed poller in [first, last) that is due at now and re-arm it; skips other components.
   /// Returns the time after the last update(). Main loop only.
-  /// Defined in application.h, which has App
   static inline uint32_t run_due_polls(Component *const *first, Component *const *last, uint32_t now);
-  /// Defined in application.h, which has App
   inline void arm_poller_(uint32_t deadline);
   bool is_poller_armed_() const { return (this->component_state_ & COMPONENT_POLLER_ARMED) != 0; }
   /// The delay to the next deadline: 0 waits 1 ms so the loop still sleeps, and anything over INT32_MAX ms

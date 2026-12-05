@@ -8,7 +8,8 @@ back to the main loop and trigger a WDT reset.
 
 With the coercion, interval=0 becomes interval=1 and the scheduler
 fires at ~1kHz (bounded by the loop), the main loop continues to run,
-and the device stays responsive to API calls.
+and the device stays responsive to API calls. A PollingComponent with a
+0 ms interval re-arms 1 ms ahead the same way.
 """
 
 from __future__ import annotations
