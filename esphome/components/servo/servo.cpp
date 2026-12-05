@@ -22,10 +22,11 @@ void Servo::dump_config() {
 }
 
 void Servo::setup() {
-  float v;
+#ifdef USE_SERVO_PREFERENCES
   if (this->restore_) {
     this->rtc_ = global_preferences->make_preference<float>(global_servo_id);
     global_servo_id++;
+    float v;
     if (this->rtc_.load(&v)) {
       this->target_value_ = v;
       this->internal_write(v);
@@ -34,6 +35,7 @@ void Servo::setup() {
       return;
     }
   }
+#endif
   this->detach();
 }
 
@@ -101,8 +103,12 @@ void Servo::detach() {
 }
 
 void Servo::save_level_(float v) {
+#ifdef USE_SERVO_PREFERENCES
   if (this->restore_)
     this->rtc_.save(&v);
+#else
+  (void) v;
+#endif
 }
 
 }  // namespace esphome::servo
