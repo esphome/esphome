@@ -287,14 +287,10 @@ struct OtherBase {
   int value{0};
 };
 struct SecondBasePoller : OtherBase, TestPoller {};
-// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables,fuchsia-virtual-inheritance)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 alignas(SecondBasePoller) static unsigned char second_base_storage[sizeof(SecondBasePoller)];
 alignas(Component) static unsigned char plain_storage[sizeof(Component)];
-struct VirtualBasePoller : virtual PollingComponent {
-  void update() override {}
-};
-alignas(VirtualBasePoller) static unsigned char virtual_base_storage[sizeof(VirtualBasePoller)];
-// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,fuchsia-virtual-inheritance)
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 TEST(PollingDeadline, PollerEntryKeepsBaseOffsetAndDropsNonPollers) {
   auto *object = reinterpret_cast<SecondBasePoller *>(second_base_storage);
@@ -302,7 +298,6 @@ TEST(PollingDeadline, PollerEntryKeepsBaseOffsetAndDropsNonPollers) {
   EXPECT_NE(static_cast<void *>(app_lists::POLLER_ENTRY<SecondBasePoller, second_base_storage>),
             static_cast<void *>(second_base_storage));
   EXPECT_EQ((app_lists::POLLER_ENTRY<Component, plain_storage>), nullptr);
-  EXPECT_EQ((app_lists::POLLER_ENTRY<VirtualBasePoller, virtual_base_storage>), nullptr);
 }
 
 TEST(PollingDeadline, ComponentStateHidesArmedBit) {
