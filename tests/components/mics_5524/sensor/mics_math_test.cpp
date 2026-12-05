@@ -51,13 +51,24 @@ TEST(MicsMath, AirValueIsTheVoltageBelowVcc) {
   // A pin at or below 0 V is disconnected, not a reading of VCC.
   EXPECT_TRUE(std::isnan(air_value_from_voltage(0.0f, 5.0f)));
   EXPECT_TRUE(std::isnan(air_value_from_voltage(-0.1f, 5.0f)));
-  // So is one at or below 5 % of VCC: clean air sits volts above that.
-  EXPECT_TRUE(std::isnan(air_value_from_voltage(0.25f, 5.0f)));
+  // So is one at or below the output of RS = 200 x RL, 25 mV at 5 V: an open input.
+  EXPECT_TRUE(std::isnan(air_value_from_voltage(0.0248f, 5.0f)));
+  // A 10k-load module in clean air sits at 30 - 460 mV (R0 100 kOhm - 1.5 MOhm), so a reading
+  // there is a real measurement - 0.213 V is RS = 225 kOhm - and not a wiring fault.
+  EXPECT_FLOAT_EQ(4.97f, air_value_from_voltage(0.03f, 5.0f));
+  EXPECT_FLOAT_EQ(4.787f, air_value_from_voltage(0.213f, 5.0f));
   EXPECT_FLOAT_EQ(4.74f, air_value_from_voltage(0.26f, 5.0f));
   // The two ends of the vendor range, and the unusable case, one by one.
   EXPECT_FLOAT_EQ(1.0f, ratio_from_air_value(air_value_from_voltage(4.0f, 5.0f), 1.0f));
   EXPECT_FLOAT_EQ(0.0f, ratio_from_air_value(air_value_from_voltage(5.0f, 5.0f), 1.0f));
   EXPECT_TRUE(std::isnan(ratio_from_air_value(air_value_from_voltage(6.0f, 5.0f), 1.0f)));
+}
+
+TEST(MicsMath, BothModelsShareTheWiringFloor) {
+  // The vendor model has no RL, so it uses the datasheet floor: the output of RS = 200 x RL.
+  const float floor = micsmath::datasheet_dead_input_voltage(5.0f);
+  EXPECT_TRUE(std::isnan(air_value_from_voltage(floor, 5.0f)));
+  EXPECT_FALSE(std::isnan(air_value_from_voltage(floor + 0.001f, 5.0f)));
 }
 
 TEST(MicsMath, CalibrationSamplesMustAgree) {
