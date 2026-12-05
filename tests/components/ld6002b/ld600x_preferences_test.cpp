@@ -55,6 +55,9 @@ TEST_F(LD6002BTest, OtaVersionAndAreaSelectionAreRestoredAfterReboot) {
     // Index 1 is not the default the hub picks when nothing is stored
     ASSERT_TRUE(first.hub.set_select_value(&first.area_id, 1));
   }
+  // Write the values to the preference file and start an empty manager that reads it back, as a reboot does
+  ASSERT_TRUE(this->prefs_.sync());
+  this->prefs_ = host::HostPreferences();
 
   BootedHub rebooted;
   EXPECT_EQ(rebooted.ota_version.get_state(), "1.2.3");
