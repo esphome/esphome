@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
 #if defined(USE_NETWORK) && !defined(USE_ZEPHYR) && !defined(USE_HOST)
@@ -43,6 +44,33 @@ static bool __attribute__((noinline)) is_request_origin_allowed(AsyncWebServerRe
                            host != nullptr ? host->value().c_str() : nullptr,
                            host != nullptr ? host->value().length() : 0, allowed);
 #endif
+}
+#endif
+
+#ifndef USE_ESP32
+// Inline: strcmp_P adds a call level to every lookup
+static inline bool ESPHOME_ALWAYS_INLINE name_equals_p(const char *str, ProgmemStr name) {
+  const auto *wanted = reinterpret_cast<const uint8_t *>(name);
+  for (size_t pos = 0;; pos++) {
+    const char c = static_cast<char>(progmem_read_byte(wanted + pos));
+    if (c != str[pos])
+      return false;
+    if (c == '\0')
+      return true;
+  }
+}
+
+RequestArg RequestArg::find(AsyncWebServerRequest *request, ProgmemStr name) {
+  // The library's flash-name lookups copy the name to a heap String
+  const AsyncWebParameter *param;
+  for (size_t i = 0; (param = request->getParam(i)) != nullptr; i++) {
+    if (name_equals_p(param->name().c_str(), name)) {
+      const char *value = param->value().c_str();
+      // Stop at a NUL, as on ESP-IDF
+      return {value, strnlen(value, param->value().length())};
+    }
+  }
+  return {nullptr, size_t{0}};
 }
 #endif
 
