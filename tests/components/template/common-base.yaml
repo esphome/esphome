@@ -484,6 +484,7 @@ number:
     id: template_number
     name: "Template number"
     optimistic: true
+    restore_value: true
     min_value: 0
     max_value: 100
     step: 1
@@ -810,6 +811,7 @@ datetime:
     name: Date
     id: template_test_date
     type: date
+    restore_value: true
     initial_value: "2000-1-2"
     set_action:
       - logger.log: "set_value"
@@ -838,6 +840,7 @@ datetime:
     name: DateTime
     id: template_test_datetime
     type: datetime
+    restore_value: true
     initial_value: "2000-1-2 12:34:56"
     set_action:
       - logger.log: "set_value"
