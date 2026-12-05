@@ -250,6 +250,37 @@ def has_software_serial() -> bool:
     return get_libretiny_family() == FAMILY_RTL8710B
 
 
+# LT_UART_DEFAULT_PORT of lt_family.h: the first of these ports the board has
+_DEFAULT_UART_PORTS = {
+    "bk72xx": (2, 1),
+    "ln882x": (1, 0, 2),
+    "rtl87xx": (2, 0, 1),
+}
+
+
+def default_uart_port_option(framework: dict):
+    """Configured LT_UART_DEFAULT_PORT: the option goes over uart_port; None when neither is set."""
+    return framework.get(CONF_OPTIONS, {}).get(
+        "LT_UART_DEFAULT_PORT", framework.get(CONF_UART_PORT)
+    )
+
+
+def get_default_uart_port(framework: dict) -> int | None:
+    """Hardware UART of a logger without a port of its own; None when the board data does not tell."""
+    if (default := default_uart_port_option(framework)) is not None:
+        # an option can be an expression of the SDK
+        return int(default) if str(default).isdecimal() else None
+    ports = {uart.port for uart in get_hardware_uarts()}
+    return next(
+        (
+            port
+            for port in _DEFAULT_UART_PORTS.get(CORE.target_platform, ())
+            if port in ports
+        ),
+        None,
+    )
+
+
 def can_choose_uart_pins() -> bool:
     """True when SerialClass::begin() takes the pins, which LibreTiny added in 1.12.0."""
     return CORE.framework_version >= cv.Version(1, 12, 0)
@@ -725,7 +756,7 @@ async def component_to_code(config):
         lt_options["LT_UART_SILENT_ENABLED"] = 0
         lt_options["LT_UART_SILENT_ALL"] = 0
     # set default UART port
-    if (uart_port := framework.get(CONF_UART_PORT, None)) is not None:
+    if (uart_port := default_uart_port_option(framework)) is not None:
         lt_options["LT_UART_DEFAULT_PORT"] = uart_port
     # add custom options
     lt_options.update(framework[CONF_OPTIONS])
