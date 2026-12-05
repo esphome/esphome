@@ -13,8 +13,8 @@ class RP2PreferenceBackend final {
   bool sync();
 
   uint32_t type = 0;
-  uint16_t offset = 0;      // in words
-  uint16_t old_offset = 0;  // in bytes, in the format of firmware before the word format
+  uint16_t offset = 0;
+  uint16_t old_offset = 0;  // in the format of firmware before the 32-bit check
 };
 
 class RP2Preferences;

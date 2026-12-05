@@ -177,9 +177,11 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
                              layout_may_have_changed && !App.is_setup_complete());
     size = PREF_TOTAL_WORDS;
   }
-  return rtc_pref_find_and_move(old, size, this->offset, this->type, this->length_words, data, len,
-                                [this, buffer_size](const uint32_t *found) {
-                                  return save_words(this->in_flash, this->offset, found, buffer_size);
+  // Offsets and sizes are whole words
+  return rtc_pref_find_and_move(reinterpret_cast<const uint8_t *>(old), size * 4, 4, this->offset * 4u, this->type,
+                                this->length_words * 4u, data, len, [this](size_t at, const uint8_t *src, size_t n) {
+                                  return save_words(this->in_flash, at / 4, reinterpret_cast<const uint32_t *>(src),
+                                                    n / 4);
                                 });
 }
 

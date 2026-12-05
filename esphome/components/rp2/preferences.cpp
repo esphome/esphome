@@ -20,8 +20,10 @@ ESPHOME_LOG_TAG(TAG, "preferences");
 
 static constexpr uint32_t RP2040_FLASH_STORAGE_SIZE = 512;
 static constexpr size_t STORAGE_WORDS = RP2040_FLASH_STORAGE_SIZE / 4;
-// The last word marks a sector of word records. Older firmware stored byte records with an 8-bit check.
+// Records sit at byte offsets before the last word, which marks the format. Older firmware stored records with an
+// 8-bit check.
 static constexpr size_t FORMAT_WORD = STORAGE_WORDS - 1;
+static constexpr size_t RECORDS_SIZE = FORMAT_WORD * 4;
 static constexpr uint32_t FORMAT_MAGIC = 0x57503252;
 
 static bool s_prevent_write = false;             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -32,36 +34,37 @@ static RtcPrefSnapshot s_old_sector;             // NOLINT(cppcoreguidelines-avo
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 extern "C" uint8_t _EEPROM_start;
 
+static uint8_t *storage_bytes() { return reinterpret_cast<uint8_t *>(s_flash_storage); }
+
 static uint8_t calculate_crc(const uint8_t *data, size_t len, uint32_t type) {
   std::array<uint8_t, 4> type_array = decode_value(type);
   return xor_bytes(data, len, xor_bytes(type_array.data(), type_array.size()));
 }
 
-bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
-  const size_t length_words = rtc_pref_bytes_to_words(len);
-  if (this->offset + length_words >= FORMAT_WORD)
-    return false;
-  uint32_t buffer[FORMAT_WORD];
-  rtc_pref_encode(buffer, this->type, length_words, data, len);
-  uint32_t *dest = &s_flash_storage[this->offset];
-  const size_t bytes = (length_words + 1) * sizeof(uint32_t);
-  if (memcmp(dest, buffer, bytes) != 0) {
-    memcpy(dest, buffer, bytes);
+static bool write_bytes(size_t offset, const uint8_t *src, size_t n) {
+  uint8_t *dest = storage_bytes() + offset;
+  if (memcmp(dest, src, n) != 0) {
+    memcpy(dest, src, n);
     s_flash_dirty = true;
   }
   return true;
 }
 
-bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
-  const size_t length_words = rtc_pref_bytes_to_words(len);
-  if (this->offset + length_words >= FORMAT_WORD)
+bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
+  if (this->offset + len + RTC_PREF_CHECK_SIZE > RECORDS_SIZE)
     return false;
-  if (rtc_pref_decode(&s_flash_storage[this->offset], this->type, length_words, data, len))
+  uint8_t record[RECORDS_SIZE];
+  rtc_pref_encode_record(record, this->type, len, data, len);
+  return write_bytes(this->offset, record, len + RTC_PREF_CHECK_SIZE);
+}
+
+bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
+  if (this->offset + len + RTC_PREF_CHECK_SIZE > RECORDS_SIZE)
+    return false;
+  if (rtc_pref_decode_record(storage_bytes() + this->offset, this->type, len, data, len))
     return true;
   // Look where the previous firmware left it, in the flash sector, which saves reach only on sync
-  auto move = [this, data, len](const uint32_t *) { return this->save(data, len); };
-  if (rtc_pref_find_and_move(reinterpret_cast<const uint32_t *>(&_EEPROM_start), FORMAT_WORD, this->offset, this->type,
-                             length_words, data, len, move))
+  if (rtc_pref_find_and_move(&_EEPROM_start, RECORDS_SIZE, 1, this->offset, this->type, len, data, len, write_bytes))
     return true;
   // A sector of older firmware: the 8-bit check is too weak to search, so read only the value's own slot
   const auto *old = reinterpret_cast<const uint8_t *>(s_old_sector.get(nullptr, 0, false));
@@ -70,7 +73,7 @@ bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
       old[end] != calculate_crc(old + this->old_offset, len, this->type))
     return false;
   memcpy(data, old + this->old_offset, len);
-  return rtc_pref_safe_mode || move(nullptr);
+  return rtc_pref_safe_mode || this->save(data, len);
 }
 
 RP2Preferences::RP2Preferences() : eeprom_sector_(&_EEPROM_start) {}
@@ -89,8 +92,8 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
   if (old_start + length + 1 <= RP2040_FLASH_STORAGE_SIZE)
     this->old_flash_offset_ = old_start + length + 1;
   uint32_t start = this->current_flash_offset;
-  uint32_t end = start + rtc_pref_bytes_to_words(length) + 1;
-  if (end > FORMAT_WORD) {
+  uint32_t end = start + length + RTC_PREF_CHECK_SIZE;
+  if (end > RECORDS_SIZE) {
     return {};
   }
   auto *pref = new RP2PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
@@ -104,7 +107,7 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
 bool RP2Preferences::sync() {
   if (App.is_setup_complete()) {
     s_old_sector.release();
-    // Every value of a full boot has moved to its word slot, so the sector is in the new format from here on
+    // Every value of a full boot has moved to its slot, so the sector is in the new format from here on
     if (!rtc_pref_safe_mode)
       s_flash_storage[FORMAT_WORD] = FORMAT_MAGIC;
   }
