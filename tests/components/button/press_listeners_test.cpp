@@ -3,18 +3,20 @@
 #include <vector>
 
 #include "esphome/components/button/button.h"
-#include "esphome/core/helpers.h"
+#include "listener_block_testing.h"
 
 namespace esphome::button::testing {
+
+using esphome::testing::install_listener_block;
+using esphome::testing::listener_block;
 
 static std::vector<int> events;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 class TestButton : public Button {
  public:
   // As generated setup() does: point the press callbacks at a constant block
-  void install_listeners(ConstantCallbackBlock<void(), 1> &record) {
-    record.manager = &this->press_callback_;
-    callback_blocks_install(&record, 1);
+  void install_listeners(ConstantCallbackBlock<void(), 1> &block) {
+    install_listener_block(this->press_callback_, block);
   }
 
  protected:
@@ -24,8 +26,7 @@ class TestButton : public Button {
 static void on_press() { events.push_back(1); }
 
 TEST(ButtonPress, PressRunsTheActionAndEveryListener) {
-  ConstantCallbackBlock<void(), 1> block{
-      nullptr, {CallbackBlockHeader::FLASH | 1u}, {{&callback_function_thunk<>, reinterpret_cast<void *>(&on_press)}}};
+  auto block = listener_block(&on_press);
   TestButton button;
   button.install_listeners(block);
   events.clear();
