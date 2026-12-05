@@ -79,9 +79,8 @@ void LvglOrtho::setup() {
       return;
     }
   }
-  if (this->buf_ != nullptr &&
-      lv_draw_buf_init(&this->first_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_, this->buf_,
-                       size) != LV_RESULT_OK) {
+  if (this->buf_ != nullptr && lv_draw_buf_init(&this->first_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565,
+                                                this->stride_, this->buf_, size) != LV_RESULT_OK) {
     this->fail_setup_(LOG_STR("Ortho framebuffer descriptor invalid"));
     return;
   }
