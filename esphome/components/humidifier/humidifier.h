@@ -1,7 +1,5 @@
 #pragma once
 
-#include <utility>
-
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 #include "humidifier_model.h"
@@ -33,14 +31,12 @@ class Humidifier : public EntityBase {
   // Publish only state observed from the device, or explicitly assumed by an optimistic platform.
   bool publish_confirmed_state(const HumidifierCommand &state);
   void publish_state();
-  template<typename F> void add_on_state_callback(F &&callback) { this->callbacks_.add(std::forward<F>(callback)); }
 
  protected:
   // Implementations dispatch commands; they publish later when state is known.
   virtual bool can_control() { return true; }
   virtual void control(const HumidifierCommand &command) = 0;
   HumidifierModel model_;
-  EntityCallbackManager<void()> callbacks_;
 };
 
 }  // namespace esphome::humidifier

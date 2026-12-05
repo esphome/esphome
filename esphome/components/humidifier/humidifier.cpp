@@ -92,7 +92,6 @@ bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
 }
 
 void Humidifier::publish_state() {
-  this->callbacks_.call();
 #ifdef USE_CONTROLLER_REGISTRY
   ControllerRegistry::notify_humidifier_update(this);
 #endif
