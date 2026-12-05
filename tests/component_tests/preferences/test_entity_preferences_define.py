@@ -30,6 +30,13 @@ ENTITIES = {
     "water_heater": f"water_heater:\n{OPTIMISTIC_TEMPLATE}",
 }
 
+NUMBER = (
+    f"number:\n{OPTIMISTIC_TEMPLATE}    min_value: 0\n    max_value: 10\n    step: 1\n"
+)
+DATE = f"datetime:\n{OPTIMISTIC_TEMPLATE}    type: date\n"
+TIME = f"datetime:\n{OPTIMISTIC_TEMPLATE}    type: time\n"
+COUNTER = "sensor:\n  - platform: counter\n    name: x\n"
+
 THERMOSTAT = (
     "sensor:\n"
     "  - platform: template\n"
@@ -50,18 +57,31 @@ THERMOSTAT = (
 )
 
 
+def option(
+    name: str, entity: str, line: str, expected: bool, case_id: str | None = None
+) -> ParameterSet:
+    """One case of USE_<name>_PREFERENCES for the entity YAML with one more option line."""
+    return pytest.param(
+        f"USE_{name}_PREFERENCES",
+        f"{entity}    {line}\n",
+        expected,
+        id=case_id or f"{name.lower()}-{line.replace(': ', '_')}",
+    )
+
+
 def restore_mode(entity: str, mode: str, expected: bool) -> ParameterSet:
     """One case of the entity's template config with the given restore_mode."""
-    return pytest.param(
-        entity,
-        f"{ENTITIES[entity]}    restore_mode: {mode}\n",
+    return option(
+        entity.upper(),
+        ENTITIES[entity],
+        f"restore_mode: {mode}",
         expected,
-        id=f"{entity}-{mode.lower()}",
+        f"{entity}-{mode.lower()}",
     )
 
 
 @pytest.mark.parametrize(
-    ("entity", "body", "expected"),
+    ("define", "body", "expected"),
     [
         restore_mode("alarm_control_panel", "ALWAYS_DISARMED", False),
         restore_mode("alarm_control_panel", "RESTORE_DEFAULT_DISARMED", True),
@@ -84,9 +104,23 @@ def restore_mode(entity: str, mode: str, expected: bool) -> ParameterSet:
         restore_mode("water_heater", "NO_RESTORE", False),
         restore_mode("water_heater", "RESTORE", True),
         restore_mode("water_heater", "RESTORE_AND_CALL", True),
+        option("TEMPLATE_NUMBER", NUMBER, "restore_value: false", False),
+        option("TEMPLATE_NUMBER", NUMBER, "restore_value: true", True),
+        option("TEMPLATE_DATE", DATE, "restore_value: false", False),
+        option("TEMPLATE_DATE", DATE, "restore_value: true", True),
+        # each datetime type has its own define
+        option(
+            "TEMPLATE_DATE",
+            TIME,
+            "restore_value: true",
+            False,
+            "template_date-type_time",
+        ),
+        option("COUNTER", COUNTER, "restore: false", False),
+        option("COUNTER", COUNTER, "restore: true", True),
         # copy never restores (preferences=False)
         pytest.param(
-            "cover",
+            "USE_COVER_PREFERENCES",
             f"{ENTITIES['cover']}    restore_mode: NO_RESTORE\n"
             "  - platform: copy\n"
             "    source_id: x\n"
@@ -96,7 +130,7 @@ def restore_mode(entity: str, mode: str, expected: bool) -> ParameterSet:
         ),
         # time_based always restores
         pytest.param(
-            "cover",
+            "USE_COVER_PREFERENCES",
             "cover:\n"
             "  - platform: time_based\n"
             "    name: x\n"
@@ -109,15 +143,17 @@ def restore_mode(entity: str, mode: str, expected: bool) -> ParameterSet:
             id="cover-time_based",
         ),
         # thermostat restores from memory unless told to use the default preset
-        pytest.param("climate", THERMOSTAT, True, id="climate-thermostat_default"),
         pytest.param(
-            "climate",
+            "USE_CLIMATE_PREFERENCES", THERMOSTAT, True, id="climate-thermostat_default"
+        ),
+        pytest.param(
+            "USE_CLIMATE_PREFERENCES",
             f"{THERMOSTAT}    on_boot_restore_from: memory\n",
             True,
             id="climate-thermostat_memory",
         ),
         pytest.param(
-            "climate",
+            "USE_CLIMATE_PREFERENCES",
             f"{THERMOSTAT}    on_boot_restore_from: default_preset\n"
             "    default_preset: Home\n",
             False,
@@ -127,10 +163,9 @@ def restore_mode(entity: str, mode: str, expected: bool) -> ParameterSet:
 )
 def test_preference_compiled_in_only_when_used(
     generate_defines: Callable[[str], set[str]],
-    entity: str,
+    define: str,
     body: str,
     expected: bool,
 ) -> None:
     """Platforms emit the define only for the configs that restore."""
-    define = f"USE_{entity.upper()}_PREFERENCES"
     assert (define in generate_defines(body)) is expected
