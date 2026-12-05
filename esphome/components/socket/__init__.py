@@ -237,6 +237,12 @@ def require_tcp_listener() -> None:
     cg.add_define("USE_SOCKET_TCP_LISTENER")
 
 
+def require_tcp_listener_reject() -> None:
+    """Compile the TcpListener busy-peer reject path; call from a server's to_code."""
+    require_tcp_listener()
+    cg.add_define("USE_SOCKET_TCP_LISTENER_REJECT")
+
+
 def consume_role_sockets(
     component: str, connections_key: str | None = None
 ) -> Callable[[ConfigType], ConfigType]:
