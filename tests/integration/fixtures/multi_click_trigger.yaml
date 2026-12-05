@@ -1,5 +1,12 @@
 esphome:
   name: test-multi-click
+  on_boot:
+    then:
+      - lambda: |-
+          id(test_button).add_on_state_callback([](bool state) {
+            if (state)
+              ESP_LOGI("multi_click_test", "ORDER RUNTIME");
+          });
 
 host:
 api:
@@ -72,6 +79,8 @@ binary_sensor:
   - platform: template
     name: "Test Button"
     id: test_button
+    on_press:
+      - logger.log: ORDER PRESS
     on_multi_click:
       # Single press
       - timing:

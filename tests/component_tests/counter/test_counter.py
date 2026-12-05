@@ -44,8 +44,11 @@ def test_counter_binary_sensor_option_registers_source(
     """Only the counter with a binary_sensor option counts that sensor's changes to true."""
     main_cpp = generate_main(component_config_path("counter_test.yaml"))
 
-    assert "counter_c->count_true_from(source_binary_sensor);" in main_cpp
-    assert main_cpp.count("count_true_from") == 1
+    blocks = listener_blocks(main_cpp)
+    record = listener_record(blocks, "source_binary_sensor", "state_callbacks_")
+    assert "(&counter::CounterSensor::on_source_state), bool>" in record
+    assert "counter__counter_c__pstorage" in record
+    assert blocks.count("on_source_state") == 1
 
 
 def test_counter_actions(
