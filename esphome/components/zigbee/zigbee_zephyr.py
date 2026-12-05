@@ -413,7 +413,7 @@ async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import sensor
 
     sensor.register_value_listener(
-        entity, method=(var, ZigbeeSensor, "on_sensor_state"), setup_of=var
+        entity, method=(var, ZigbeeSensor, "on_sensor_state"), follower=True
     )
 
 
