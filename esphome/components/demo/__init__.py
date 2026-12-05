@@ -629,5 +629,5 @@ async def to_code(config: ConfigType) -> None:
         await cg.register_component(var, conf)
 
     for conf in config[CONF_VALVES]:
-        var = await valve.new_valve(conf)
+        var = await valve.new_valve(conf, preferences=False)
         cg.add(var.set_type(conf[CONF_TYPE]))

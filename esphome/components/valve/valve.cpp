@@ -143,13 +143,18 @@ void Valve::publish_state(bool save) {
   ControllerRegistry::notify_valve_update(this);
 #endif
 
+#ifdef USE_VALVE_PREFERENCES
   if (save) {
     ValveRestoreState restore{};
     memset(&restore, 0, sizeof(restore));
     restore.position = this->position;
     this->rtc_.save(&restore);
   }
+#else
+  (void) save;
+#endif
 }
+#ifdef USE_VALVE_PREFERENCES
 optional<ValveRestoreState> Valve::restore_state_() {
   this->rtc_ = this->make_entity_preference<ValveRestoreState>();
   ValveRestoreState recovered{};
@@ -157,6 +162,7 @@ optional<ValveRestoreState> Valve::restore_state_() {
     return {};
   return recovered;
 }
+#endif
 
 ValveCall ValveRestoreState::to_call(Valve *valve) {
   auto call = valve->make_call();
