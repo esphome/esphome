@@ -331,8 +331,11 @@ async def setup_fan_core_(var, config):
 async def register_fan(
     var: MockObj, config: ConfigType, *, preferences: bool = True
 ) -> None:
-    """Register a fan; pass preferences=False when it never calls restore_state_()."""
-    if preferences and config[CONF_RESTORE_MODE] != "NO_RESTORE":
+    """Register a fan; pass preferences=False when it never calls restore_state_().
+
+    restore_state_() creates the preference for every restore mode, NO_RESTORE included.
+    """
+    if preferences:
         cg.add_define("USE_FAN_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
