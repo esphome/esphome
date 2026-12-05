@@ -135,7 +135,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     }
 
     const float value = static_cast<float>(this->rx_data_[cs.channel]);
-    if (!cs.sensor->has_state() || cs.sensor->state != value) {
+    if (!cs.sensor->has_state() || cs.sensor->get_raw_state() != value) {
       cs.sensor->publish_state(value);
     }
   }
@@ -185,7 +185,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
       // Use its last value from the RX buffer, even if it is
       // not present in the current short DMX frame.
       const float value = static_cast<float>(this->rx_data_[channel]);
-      if (!ds.sensor->has_state() || ds.sensor->state != value) {
+      if (!ds.sensor->has_state() || ds.sensor->get_raw_state() != value) {
         ds.sensor->publish_state(value);
       }
       continue;
@@ -198,7 +198,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
     }
 
     const float value = static_cast<float>(this->rx_data_[channel]);
-    if (!ds.sensor->has_state() || ds.sensor->state != value) {
+    if (!ds.sensor->has_state() || ds.sensor->get_raw_state() != value) {
       ds.sensor->publish_state(value);
     }
   }
