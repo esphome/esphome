@@ -102,3 +102,8 @@ async def test_sensor_raw_state_no_filter(
             "RUNTIME VALUE x=21.5",
         ):
             assert sum(expected in line for line in lines) == 1, expected
+        # The automations in the flash block run before callbacks added at run time
+        first_runtime = min(i for i, line in enumerate(lines) if "RUNTIME " in line)
+        assert all(
+            i < first_runtime for i, line in enumerate(lines) if "ORDER " in line
+        )

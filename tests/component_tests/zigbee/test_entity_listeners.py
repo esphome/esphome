@@ -15,6 +15,8 @@ from tests.component_tests.helpers import (
 ATTRIBUTE = re.compile(
     r"reinterpret_cast<zigbee::ZigbeeAttribute \*>\((\w+)__pstorage\)"
 )
+# The attribute generated code connects to each entity
+CONNECT = re.compile(r"(\w+)->connect<\w+>\((\w+)\);")
 NEW_ATTRIBUTE = re.compile(
     r"new\((\w+)\) zigbee::ZigbeeAttribute\(\w+, \d+, ::EZB_ZCL_CLUSTER_ID_(\w+),"
 )
@@ -47,14 +49,15 @@ def test_esp32_listener_sets_its_own_attribute(
     method: str,
 ) -> None:
     """One method thunk per type, each entity's entry pointing at its own attribute."""
-    blocks = listener_blocks(generate_main(component_fixture_path(fixture)))
-    attributes = set()
+    cpp = generate_main(component_fixture_path(fixture))
+    connected = {entity: attr for attr, entity in CONNECT.findall(cpp)}
+    blocks = listener_blocks(cpp)
     for entity in entities:
         record = listener_record(blocks, entity, member)
         assert f"(&zigbee::ZigbeeAttribute::{method}" in record
-        (attribute,) = ATTRIBUTE.findall(record)
-        attributes.add(attribute)
-    assert len(attributes) == len(entities)
+        # Switches connect their attribute; sensors are matched by cluster below
+        if member == "state_callback_":
+            assert ATTRIBUTE.findall(record) == [f"zigbee__{connected[entity]}"]
 
 
 def test_esp32_sensor_attributes_by_cluster(
