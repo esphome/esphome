@@ -1,10 +1,14 @@
 import esphome.codegen as cg
+from esphome.types import ConfigType
 from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    async def to_code_testing(config):
+    async def to_code_testing(config: ConfigType) -> None:
         # The gamma LUT API is behind this define; the tuya light tests set their own tables
         cg.add_define("USE_LIGHT_GAMMA_LUT")
+        # The frame tests drive TuyaUART with the low_power protocol compiled in
+        cg.add_define("USE_TUYA_LOW_POWER")
 
     manifest.to_code = to_code_testing
+    manifest.dependencies = [*manifest.dependencies, "uart"]
