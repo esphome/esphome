@@ -46,6 +46,8 @@ async def to_code(config):
             "value", MockObj("v") * MockObj(widget.get_scale()), config[CONF_ANIMATED]
         )
         lv_obj.send_event(widget.obj, UPDATE_EVENT, cg.nullptr)
+    if config[CONF_RESTORE_VALUE]:
+        cg.add_define("USE_LVGL_NUMBER_PREFERENCES")
     var = await number.new_number(
         config,
         await control.get_lambda(),
