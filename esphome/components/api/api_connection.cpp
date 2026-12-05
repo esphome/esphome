@@ -1682,9 +1682,12 @@ void APIConnection::on_serial_proxy_configure_request(const SerialProxyConfigure
                           enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
     return;
   }
-  serial_proxy::SerialProxyResult result = proxies[msg.instance]->configure(
-      this, msg.baudrate, msg.flow_control, static_cast<uint8_t>(msg.parity), msg.stop_bits, msg.data_size);
-  send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_CONFIGURE,
+  proxies[msg.instance]->configure(this, msg.baudrate, msg.flow_control, static_cast<uint8_t>(msg.parity),
+                                   msg.stop_bits, msg.data_size);
+}
+
+void APIConnection::send_serial_proxy_configure_result(uint32_t instance, serial_proxy::SerialProxyResult result) {
+  send_serial_proxy_ack(this, instance, enums::SERIAL_PROXY_REQUEST_TYPE_CONFIGURE,
                         serial_proxy_result_to_status(result));
 }
 
