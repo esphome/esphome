@@ -193,7 +193,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = await climate.new_climate(config)
+    var = await climate.new_climate(config, preferences=False)
     await cg.register_component(var, config)
 
     await cg.add_variable(var.set_tuya_parent, config[CONF_TUYA_ID])

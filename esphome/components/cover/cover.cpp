@@ -153,7 +153,7 @@ CoverCall &CoverCall::set_stop_tilt(bool stop_tilt) {
   this->stop_tilt_ = stop_tilt;
   return *this;
 }
-void Cover::publish_state(bool save) {
+void Cover::publish_state([[maybe_unused]] bool save) {
   this->position = clamp(this->position, 0.0f, 1.0f);
   this->tilt = clamp(this->tilt, 0.0f, 1.0f);
 
@@ -180,6 +180,7 @@ void Cover::publish_state(bool save) {
   ControllerRegistry::notify_cover_update(this);
 #endif
 
+#ifdef USE_COVER_PREFERENCES
   if (save) {
     CoverRestoreState restore{};
     memset(&restore, 0, sizeof(restore));
@@ -189,7 +190,9 @@ void Cover::publish_state(bool save) {
     }
     this->rtc_.save(&restore);
   }
+#endif
 }
+#ifdef USE_COVER_PREFERENCES
 optional<CoverRestoreState> Cover::restore_state_() {
   this->rtc_ = this->make_entity_preference<CoverRestoreState>();
   CoverRestoreState recovered{};
@@ -197,6 +200,7 @@ optional<CoverRestoreState> Cover::restore_state_() {
     return {};
   return recovered;
 }
+#endif
 
 CoverCall CoverRestoreState::to_call(Cover *cover) {
   auto call = cover->make_call();

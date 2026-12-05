@@ -60,7 +60,9 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config):
-    var = await valve.new_valve(config)
+    var = await valve.new_valve(
+        config, preferences=config[CONF_RESTORE_MODE] != "NO_RESTORE"
+    )
     await cg.register_component(var, config)
     if lambda_config := config.get(CONF_LAMBDA):
         template_ = await cg.process_lambda(

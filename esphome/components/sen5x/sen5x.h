@@ -110,7 +110,9 @@ class SEN5XComponent final : public PollingComponent, public sensirion_common::S
   optional<GasTuning> nox_tuning_params_;
   optional<TemperatureCompensation> temperature_compensation_;
   optional<Sen5xType> model_override_;
+#ifdef USE_SEN5X_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
 }  // namespace esphome::sen5x

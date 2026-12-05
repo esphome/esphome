@@ -30,6 +30,6 @@ CONFIG_SCHEMA = (
 
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
-    await cover.register_cover(var, config)
+    await cover.register_cover(var, config, preferences=False)
     cg.add(var.set_pin(config[CONF_PIN]))
     cg.add(var.set_invert_position(config[CONF_INVERT_POSITION]))

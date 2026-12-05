@@ -22,6 +22,7 @@ class TuyaNumber final : public number::Number, public Component {
 
  protected:
   void control(float value) override;
+  void save_value_(float value);
 
   Tuya *parent_;
   uint8_t number_id_{0};
@@ -30,7 +31,9 @@ class TuyaNumber final : public number::Number, public Component {
   optional<float> initial_value_{};
   bool restore_value_{false};
 
+#ifdef USE_TUYA_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
 }  // namespace esphome::tuya

@@ -9,6 +9,7 @@ from esphome.const import (
     ENTITY_CATEGORY_CONFIG,
     UNIT_CELSIUS,
 )
+from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -64,6 +65,12 @@ def _final_validate(config: ConfigType) -> ConfigType:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def _set_restore_value(var: MockObj, config: ConfigType) -> None:
+    if config[CONF_RESTORE_VALUE]:
+        cg.add_define("USE_TMP102_NUMBER_PREFERENCES")
+    cg.add(var.set_restore_value(config[CONF_RESTORE_VALUE]))
+
+
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_TMP102_NUMBER")
     parent = await cg.get_variable(config[CONF_TMP102_ID])
@@ -79,11 +86,11 @@ async def to_code(config: ConfigType) -> None:
         TMP102LimitType.TMP102_LIMIT_HIGH,
         **limits,
     ):
-        cg.add(var.set_restore_value(config[CONF_TEMPERATURE_HIGH][CONF_RESTORE_VALUE]))
+        _set_restore_value(var, config[CONF_TEMPERATURE_HIGH])
     if var := await numbers(
         CONF_TEMPERATURE_LOW,
         parent.set_limit_control,
         TMP102LimitType.TMP102_LIMIT_LOW,
         **limits,
     ):
-        cg.add(var.set_restore_value(config[CONF_TEMPERATURE_LOW][CONF_RESTORE_VALUE]))
+        _set_restore_value(var, config[CONF_TEMPERATURE_LOW])

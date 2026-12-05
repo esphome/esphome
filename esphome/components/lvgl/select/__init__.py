@@ -23,6 +23,8 @@ async def to_code(config):
     widget = widget[0]
     options = widget.config.get(CONF_OPTIONS, [])
     animated = literal("LV_ANIM_ON" if config[CONF_ANIMATED] else "LV_ANIM_OFF")
+    if config[CONF_RESTORE_VALUE]:
+        cg.add_define("USE_LVGL_SELECT_PREFERENCES")
     selector = cg.new_Pvariable(
         config[CONF_ID], widget.var, animated, config[CONF_RESTORE_VALUE]
     )

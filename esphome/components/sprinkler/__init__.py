@@ -19,7 +19,9 @@ from esphome.const import (
     UNIT_MINUTE,
     UNIT_SECOND,
 )
+from esphome.cpp_generator import MockObj
 from esphome.helpers import docs_url
+from esphome.types import ConfigType
 
 AUTO_LOAD = ["number", "switch"]
 CODEOWNERS = ["@kbx81"]
@@ -478,6 +480,12 @@ _add_controller = cg.slot_list(
 )
 
 
+def _set_restore_value(var: MockObj, config: ConfigType) -> None:
+    if config[CONF_RESTORE_VALUE]:
+        cg.add_define("USE_SPRINKLER_NUMBER_PREFERENCES")
+    cg.add(var.set_restore_value(config[CONF_RESTORE_VALUE]))
+
+
 async def to_code(config):
     for sprinkler_controller in config:
         if len(sprinkler_controller[CONF_VALVES]) > 1:
@@ -549,10 +557,8 @@ async def to_code(config):
                     sprinkler_controller[CONF_MULTIPLIER_NUMBER][CONF_INITIAL_VALUE]
                 )
             )
-            cg.add(
-                num_mult_var.set_restore_value(
-                    sprinkler_controller[CONF_MULTIPLIER_NUMBER][CONF_RESTORE_VALUE]
-                )
+            _set_restore_value(
+                num_mult_var, sprinkler_controller[CONF_MULTIPLIER_NUMBER]
             )
 
             if CONF_SET_ACTION in sprinkler_controller[CONF_MULTIPLIER_NUMBER]:
@@ -579,11 +585,7 @@ async def to_code(config):
                     sprinkler_controller[CONF_REPEAT_NUMBER][CONF_INITIAL_VALUE]
                 )
             )
-            cg.add(
-                num_repeat_var.set_restore_value(
-                    sprinkler_controller[CONF_REPEAT_NUMBER][CONF_RESTORE_VALUE]
-                )
-            )
+            _set_restore_value(num_repeat_var, sprinkler_controller[CONF_REPEAT_NUMBER])
 
             if CONF_SET_ACTION in sprinkler_controller[CONF_REPEAT_NUMBER]:
                 await automation.build_automation(
@@ -700,11 +702,7 @@ async def to_code(config):
                         valve[CONF_RUN_DURATION_NUMBER][CONF_INITIAL_VALUE]
                     )
                 )
-                cg.add(
-                    num_rd_var.set_restore_value(
-                        valve[CONF_RUN_DURATION_NUMBER][CONF_RESTORE_VALUE]
-                    )
-                )
+                _set_restore_value(num_rd_var, valve[CONF_RUN_DURATION_NUMBER])
 
                 if CONF_SET_ACTION in valve[CONF_RUN_DURATION_NUMBER]:
                     await automation.build_automation(

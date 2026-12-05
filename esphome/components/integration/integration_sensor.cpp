@@ -11,12 +11,14 @@ namespace esphome::integration {
 ESPHOME_LOG_TAG(TAG, "integration");
 
 void IntegrationSensor::setup() {
+#ifdef USE_INTEGRATION_PREFERENCES
   if (this->restore_) {
     this->pref_ = this->make_entity_preference<float>();
     float preference_value = 0;
     this->pref_.load(&preference_value);
     this->result_ = preference_value;
   }
+#endif
 
   this->last_update_ = millis();
 

@@ -78,6 +78,8 @@ async def to_code(config: ConfigType) -> None:
     else:
         cg.add(var.set_alpha(config.get(CONF_ALPHA, DEFAULT_ALPHA)))
     cg.add(var.set_restore(config[CONF_RESTORE]))
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_EXPONENTIAL_MOVING_AVERAGE_PREFERENCES")
 
 
 automation.register_apply_action(

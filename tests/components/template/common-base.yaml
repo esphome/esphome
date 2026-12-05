@@ -484,6 +484,7 @@ number:
     id: template_number
     name: "Template number"
     optimistic: true
+    restore_value: true
     min_value: 0
     max_value: 100
     step: 1
@@ -592,6 +593,7 @@ valve:
   - platform: template
     id: template_valve
     name: "Template Valve"
+    restore_mode: RESTORE
     lambda: |-
       if (id(template_some_binary_sensor).state) {
         return VALVE_OPEN;
@@ -659,6 +661,7 @@ text:
 alarm_control_panel:
   - platform: template
     name: Alarm Panel
+    restore_mode: RESTORE_DEFAULT_DISARMED
     codes:
       - "1234"
 
@@ -788,6 +791,7 @@ water_heater:
   - platform: template
     id: template_water_heater
     name: "Template Water Heater"
+    restore_mode: RESTORE
     optimistic: true
     current_temperature: !lambda "return 42.0f;"
     target_temperature: !lambda "return 60.0f;"
@@ -810,6 +814,7 @@ datetime:
     name: Date
     id: template_test_date
     type: date
+    restore_value: true
     initial_value: "2000-1-2"
     set_action:
       - logger.log: "set_value"
@@ -825,6 +830,7 @@ datetime:
     id: template_test_time
     type: time
     initial_value: "12:34:56am"
+    restore_value: true
     set_action:
       - logger.log: "set_value"
     on_value:
@@ -838,6 +844,7 @@ datetime:
     name: DateTime
     id: template_test_datetime
     type: datetime
+    restore_value: true
     initial_value: "2000-1-2 12:34:56"
     set_action:
       - logger.log: "set_value"

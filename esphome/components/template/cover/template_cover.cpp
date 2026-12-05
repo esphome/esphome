@@ -9,6 +9,7 @@ ESPHOME_LOG_TAG(TAG, "template.cover");
 
 TemplateCover::TemplateCover() = default;
 void TemplateCover::setup() {
+#ifdef USE_COVER_PREFERENCES
   switch (this->restore_mode_) {
     case COVER_NO_RESTORE:
       break;
@@ -26,6 +27,7 @@ void TemplateCover::setup() {
       break;
     }
   }
+#endif
   if (!this->state_f_.has_value() && !this->tilt_f_.has_value())
     this->disable_loop();
 }

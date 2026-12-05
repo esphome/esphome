@@ -290,11 +290,11 @@ class LD600XComponent : public Component, public uart::UARTDevice {
   std::array<binary_sensor::BinarySensor *, LD600X_MAX_TARGETS> target_presence_{};
   std::array<binary_sensor::BinarySensor *, AREA_COUNT> area_presence_{};
 #endif
-#ifdef USE_TEXT_SENSOR
+#ifdef USE_LD600X_VERSION_PREFERENCES
   ESPPreferenceObject version_pref_{};
   bool version_pref_initialized_{false};
 #endif
-#ifdef USE_SELECT
+#ifdef USE_LD600X_AREA_ID_PREFERENCES
   ESPPreferenceObject area_id_pref_{};
   bool area_id_pref_initialized_{false};
 #endif

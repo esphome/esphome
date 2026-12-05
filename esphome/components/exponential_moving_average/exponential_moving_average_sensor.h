@@ -48,7 +48,9 @@ class ExponentialMovingAverageSensor : public sensor::Sensor, public Component {
   void publish_and_save_(float value);
 
   sensor::Sensor *source_;
+#ifdef USE_EXPONENTIAL_MOVING_AVERAGE_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
   float alpha_{0.1f};
   float accumulator_{NAN};
   float previous_value_{NAN};

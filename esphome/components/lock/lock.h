@@ -4,7 +4,6 @@
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
-#include "esphome/core/preferences.h"
 #include <initializer_list>
 
 namespace esphome::lock {
@@ -182,7 +181,6 @@ class Lock : public EntityBase {
 
   Deduplicator<LockState> publish_dedup_;  // packs with state and traits ahead of the pointer members
   EntityCallbackManager<void(LockState)> state_callback_{};
-  ESPPreferenceObject rtc_;
 };
 
 }  // namespace esphome::lock
