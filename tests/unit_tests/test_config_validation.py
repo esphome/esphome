@@ -8,7 +8,7 @@ import re
 import string
 from unittest.mock import patch
 
-from hypothesis import example, given, settings
+from hypothesis import example, given
 from hypothesis.strategies import builds, integers, ip_addresses, one_of, text
 import pytest
 import voluptuous as vol
@@ -453,10 +453,6 @@ def test_boolean__invalid(value):
         cv.boolean(value)
 
 
-# deadline disabled: the validator is trivially fast, but Hypothesis's per-example
-# deadline can spuriously trip on slow/loaded CI runners (e.g. one example hitting
-# a GC pause), making this a flaky failure. Matches test_helpers.py.
-@settings(deadline=None)
 @given(value=ip_addresses(v=4).map(str))
 def test_ipv4__valid(value):
     cv.ipv4address(value)
@@ -468,7 +464,6 @@ def test_ipv4__invalid(value):
         cv.ipv4address(value)
 
 
-@settings(deadline=None)
 @given(value=ip_addresses(v=6).map(str))
 def test_ipv6__valid(value):
     cv.ipaddress(value)
@@ -1614,6 +1609,12 @@ def test_validate_id_name_vscode_no_substitution() -> None:
 def test_validate_id_name_reserved() -> None:
     with pytest.raises(Invalid, match="reserved internally"):
         cv.validate_id_name("alarm")
+
+
+@pytest.mark.parametrize("name", ["App", "app_lists", "AppList"])
+def test_validate_id_name_reserved_core_names(name: str) -> None:
+    with pytest.raises(Invalid, match="reserved internally"):
+        cv.validate_id_name(name)
 
 
 def test_validate_id_name_integration_conflict() -> None:
@@ -3728,6 +3729,16 @@ def test_file__remapped_path_is_directory_raises(setup_core: Path) -> None:
         cv.file_("/original/config/headers")
 
 
+def test_toolchain_enum() -> None:
+    supported = (Toolchain.ESP_IDF, Toolchain.PLATFORMIO)
+    validator = cv.toolchain_enum(supported)
+
+    assert validator(SCHEMA_EXTRACT) == supported
+    assert validator("ESP-IDF") is Toolchain.ESP_IDF
+    with pytest.raises(Invalid, match="Unknown value 'zephyr'"):
+        validator("zephyr")
+
+
 def test_require_platformio_toolchain() -> None:
     """Platforms with only the PlatformIO backend reject other toolchains."""
     validator = cv.require_platformio_toolchain("RP2")
@@ -3769,3 +3780,12 @@ def test_every_platformio_only_platform_rejects_arduino_toolchain(
     CORE.toolchain = Toolchain.ARDUINO
     with pytest.raises(Invalid, match="Unsupported toolchain 'arduino'"):
         module.CONFIG_SCHEMA(dict(minimal_config))
+
+
+def test_git_schema_password_is_sensitive() -> None:
+    """A git source password is tagged for redaction and keeps its value."""
+    config = cv.GIT_SCHEMA(
+        {"url": "https://example.com/repo.git", "password": "hunter2"}
+    )
+    assert isinstance(config["password"], Sensitive)
+    assert config["password"] == "hunter2"

@@ -10,12 +10,7 @@
 
 #ifdef USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG
 #include <driver/usb_serial_jtag.h>
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 3, 0)
-#include <esp_vfs_dev.h>
-#include <esp_vfs_usb_serial_jtag.h>
-#else
 #include <driver/usb_serial_jtag_vfs.h>
-#endif
 #endif
 // The logger accepts USB_CDC on targets without USB OTG (C3, C6, H2, ...), where IDF has no CDC console
 #if defined(USE_LOGGER_CONSOLE) && defined(USE_LOGGER_UART_SELECTION_USB_CDC) && defined(CONFIG_ESP_CONSOLE_USB_CDC)
@@ -27,6 +22,7 @@
 #endif
 #include "freertos/FreeRTOS.h"
 
+#include <algorithm>
 #include <fcntl.h>
 #include <cstdint>
 #include <cstdio>
@@ -38,42 +34,61 @@ namespace esphome::logger {
 ESPHOME_LOG_TAG(TAG, "logger");
 
 #ifdef USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG
-static void init_usb_serial_jtag() {
+// The ring buffer rejects an item larger than itself; half-size chunks fit once the previous one drains.
+static constexpr size_t USB_SERIAL_JTAG_TX_BUFFER_SIZE = 512;
+static bool usb_serial_jtag_tx_blocked = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// IDF usbjtag_tx_char_via_driver policy, per chunk: skip with no host,
+// wait 50 ms once when full, then drop until a write succeeds.
+void write_usb_serial_jtag_line(const char *msg, size_t len) {
+  if (!usb_serial_jtag_is_connected())
+    return;
+  for (const char *p = msg, *end = msg + len; p < end;) {
+    const size_t chunk = std::min<size_t>(end - p, USB_SERIAL_JTAG_TX_BUFFER_SIZE / 2);
+    int written = usb_serial_jtag_write_bytes(p, chunk, 0);
+    if (written == 0 && !usb_serial_jtag_tx_blocked)
+      written = usb_serial_jtag_write_bytes(p, chunk, pdMS_TO_TICKS(50));
+    usb_serial_jtag_tx_blocked = written == 0;
+    if (usb_serial_jtag_tx_blocked) {
+      if (p != msg)
+        usb_serial_jtag_write_bytes("\n", 1, 0);  // end the partly sent line
+      return;
+    }
+    p += chunk;
+  }
+}
+
+static bool init_usb_serial_jtag() {
   setvbuf(stdin, NULL, _IONBF, 0);  // Disable buffering on stdin
 
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 3, 0)
-  // Minicom, screen, idf_monitor send CR when ENTER key is pressed
-  esp_vfs_dev_usb_serial_jtag_set_rx_line_endings(ESP_LINE_ENDINGS_CR);
-  // Move the caret to the beginning of the next line on '\n'
-  esp_vfs_dev_usb_serial_jtag_set_tx_line_endings(ESP_LINE_ENDINGS_CRLF);
-#else
   // Minicom, screen, idf_monitor send CR when ENTER key is pressed
   usb_serial_jtag_vfs_set_rx_line_endings(ESP_LINE_ENDINGS_CR);
   // Move the caret to the beginning of the next line on '\n'
   usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_CRLF);
-#endif
 
   // Enable non-blocking mode on stdin and stdout
   fcntl(fileno(stdout), F_SETFL, 0);
   fcntl(fileno(stdin), F_SETFL, 0);
 
   usb_serial_jtag_driver_config_t usb_serial_jtag_config{};
-  usb_serial_jtag_config.rx_buffer_size = 512;
-  usb_serial_jtag_config.tx_buffer_size = 512;
+  // ESP-IDF requires more than one 64-byte packet; stdin reads this ring too, so a stdin reader calls request_console()
+  uint32_t rx_buffer_size = 65;
+#ifdef USE_LOGGER_CONSOLE
+  rx_buffer_size = std::max<uint32_t>(rx_buffer_size, ESPHOME_LOGGER_CONSOLE_RX_BUFFER_SIZE);
+#endif
+  usb_serial_jtag_config.rx_buffer_size = rx_buffer_size;
+  usb_serial_jtag_config.tx_buffer_size = USB_SERIAL_JTAG_TX_BUFFER_SIZE;
 
   esp_err_t ret = ESP_OK;
   // Install USB-SERIAL-JTAG driver for interrupt-driven reads and writes
   ret = usb_serial_jtag_driver_install(&usb_serial_jtag_config);
   if (ret != ESP_OK) {
-    return;
+    return false;
   }
 
   // Tell vfs to use usb-serial-jtag driver
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 3, 0)
-  esp_vfs_usb_serial_jtag_use_driver();
-#else
   usb_serial_jtag_vfs_use_driver();
-#endif
+  return true;
 }
 #endif
 
@@ -91,10 +106,12 @@ static void init_uart(uart_port_t uart_num, uint32_t baud_rate, int tx_buffer_si
   uart_config.source_clk = UART_SCLK_DEFAULT;
 #endif
   uart_param_config(uart_num, &uart_config);
-  // The logger only writes to UART, never reads, so use the minimum RX buffer.
-  // ESP-IDF requires rx_buffer_size > UART_HW_FIFO_LEN (128 bytes).
-  const int min_rx_buffer_size = UART_HW_FIFO_LEN(uart_num) + 1;
-  uart_driver_install(uart_num, min_rx_buffer_size, tx_buffer_size, 0, nullptr, 0);
+  // ESP-IDF requires rx_buffer_size > UART_HW_FIFO_LEN (128 bytes); only console users read this port.
+  int rx_buffer_size = UART_HW_FIFO_LEN(uart_num) + 1;
+#ifdef USE_LOGGER_CONSOLE
+  rx_buffer_size = std::max(rx_buffer_size, ESPHOME_LOGGER_CONSOLE_RX_BUFFER_SIZE);
+#endif
+  uart_driver_install(uart_num, rx_buffer_size, tx_buffer_size, 0, nullptr, 0);
 #if defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE) && \
     (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0))
   // Always flush before going to light sleep. Could be disabled for devices
@@ -111,16 +128,14 @@ static_assert(static_cast<int>(UART_SELECTION_UART0) == static_cast<int>(UART_NU
 static_assert(static_cast<int>(UART_SELECTION_UART2) == static_cast<int>(UART_NUM_2));
 #endif
 
-#ifndef USE_LOGGER_UART_SELECTION_USB_CDC
-void Logger::on_powerdown() {
+#ifdef USE_LOGGER_WAIT_TX_DONE
+void Logger::wait_tx_done_() {
   // A restart or deep sleep does not wait for the driver's TX buffer
   if (this->baud_rate_ == 0)
     return;
 #ifdef USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
   if (usb_serial_jtag_is_connected())
     usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(100));
-#endif
 #else
   uart_wait_tx_done(this->get_uart_num(), pdMS_TO_TICKS(100));
 #endif
@@ -130,7 +145,9 @@ void Logger::on_powerdown() {
 void Logger::pre_setup() {
   if (this->baud_rate_ > 0) {
 #ifdef USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG
-    init_usb_serial_jtag();
+    // Install fails only on OOM at boot; without a driver, write_bytes logs an error per call
+    if (!init_usb_serial_jtag())
+      this->baud_rate_ = 0;
 #elif !defined(USE_LOGGER_UART_SELECTION_USB_CDC)
     init_uart(this->get_uart_num(), this->baud_rate_, ESPHOME_LOGGER_TX_BUFFER_SIZE);
 #endif
@@ -189,9 +206,13 @@ void log_crash_to_client() {
 }  // namespace esphome::logger
 
 // The version guard keeps builds that define USE_ESP32_LOG_V2 unconditionally (static analysis) off
-// IDF private headers that only 6.1 has
+// IDF log headers that only 6.1 and later have
 #if defined(USE_ESP32_LOG_V2) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 2, 0)
+#include <esp_log_message.h>
+#else
 #include <esp_private/log_message.h>
+#endif
 #include <esp_log_write.h>
 #include <esp_rom_sys.h>
 

@@ -54,7 +54,6 @@ struct SprinklerTimer {
   bool active;
   uint32_t time;
   uint32_t start_time;
-  std::function<void()> func;
 };
 
 struct SprinklerValve {
@@ -184,8 +183,8 @@ class Sprinkler final : public Component {
   /// add a valve to the controller
   void add_valve(SprinklerControllerSwitch *valve_sw, SprinklerControllerSwitch *enable_sw = nullptr);
 
-  /// add another controller to the controller so it can check if pumps/main valves are in use
-  void add_controller(Sprinkler *other_controller);
+  // Other controllers, to check if pumps/main valves are in use
+  SLOT_LIST(Sprinkler, other_controllers_, add_controller, SPRINKLER_OTHER_CONTROLLER_COUNT)
 
   /// configure important controller switches
   void set_controller_main_switch(SprinklerControllerSwitch *controller_switch);
@@ -492,7 +491,6 @@ class Sprinkler final : public Component {
   void set_timer_duration_(SprinklerTimerIndex timer_index, uint32_t time);
   /// returns time in milliseconds (ms)
   uint32_t timer_duration_(SprinklerTimerIndex timer_index);
-  std::function<void()> timer_cbf_(SprinklerTimerIndex timer_index);
 
   /// callback functions for timers
   void valve_selection_callback_();
@@ -567,9 +565,6 @@ class Sprinkler final : public Component {
 
   /// Valve control timers, indexed by SprinklerTimerIndex (also used as the scheduler id)
   std::array<SprinklerTimer, 2> timer_;
-
-  /// Other Sprinkler instances we should be aware of (used to check if pumps are in use)
-  std::vector<Sprinkler *> other_controllers_;
 
   /// Switches we'll present to the front end
   SprinklerControllerSwitch *auto_adv_sw_{nullptr};

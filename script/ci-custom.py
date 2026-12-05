@@ -962,7 +962,7 @@ def lint_new_constant_in_multiple_files() -> list[str]:
 # Maximum allowed CONF_ constants in esphome/const.py.
 # This file is frozen — new constants go in esphome/components/const/__init__.py.
 # Decrease this number when constants are moved out of const.py.
-CONST_PY_MAX_CONF = 1027
+CONST_PY_MAX_CONF = 1022
 
 
 @lint_content_check(include=["esphome/const.py"])
@@ -1140,6 +1140,7 @@ def lint_esphome_h(fname, line, col, content):
     include=["*.h"],
     exclude=[
         "esphome/core/entity_types.h",
+        "esphome/components/api/api_entity_types.h",
         # Shared C wire header; uses a classic #ifndef guard for portability
         # across the co-processor firmware repo it stays byte-identical with.
         "esphome/components/esp32_hosted/esp_now_hosted_rpc.h",
