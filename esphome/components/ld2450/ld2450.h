@@ -152,7 +152,9 @@ class LD2450Component : public Component, public uart::UARTDevice {
   void setup() override;
   void dump_config() override;
   void loop() override;
+#ifdef USE_LD2450_PREFERENCES
   void set_presence_timeout();
+#endif
   void set_link_timeout(uint32_t timeout_ms) { this->link_timeout_ms_ = timeout_ms; }
   void read_all_info();
   void query_zone_info();
