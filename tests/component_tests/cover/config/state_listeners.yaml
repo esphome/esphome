@@ -1,0 +1,36 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+logger:
+
+wifi:
+  ssid: test
+  password: password1
+
+mqtt:
+  broker: 127.0.0.1
+
+cover:
+  - platform: template
+    id: door
+    name: Door
+    optimistic: true
+    mqtt_id: door_mqtt
+    on_opened:
+      - logger.log: opened
+  - platform: copy
+    id: door_copy
+    name: Copy of door
+    source_id: door
+    mqtt_id: door_copy_mqtt
+  - platform: template
+    id: hidden
+    name: Hidden
+    internal: true
+  - platform: copy
+    id: door_copy_2
+    name: Second copy of door
+    source_id: door

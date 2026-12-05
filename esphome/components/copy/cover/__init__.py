@@ -36,4 +36,7 @@ async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
 
-    await cg.add_variable(var.set_source, config[CONF_SOURCE_ID])
+    source = await cg.add_variable(var.set_source, config[CONF_SOURCE_ID])
+    cover.register_state_listener(
+        source, method=(var, CopyCover, "on_source_state"), follower=True
+    )
