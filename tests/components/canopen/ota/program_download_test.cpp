@@ -361,6 +361,21 @@ TEST_F(ProgramDownloadTest, WriteFailure) {
   EXPECT_EQ(this->flash_(), 0u);
 }
 
+TEST_F(ProgramDownloadTest, CompressedImageIsRefused) {
+  this->prepare_();
+  // the first byte of the gzip header is enough, a chunk may split it
+  EXPECT_EQ(this->chunks_({0x1F, 0x8B, 0x08, 0x00}, 1), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_TRUE(this->ota_.backend().written.empty());
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ((this->flash_() >> 1) & 0x7F, Ota::FLASH_FORMAT_UNKNOWN);
+  EXPECT_EQ(this->flash_() >> 16, uint32_t(ota::OTA_RESPONSE_ERROR_MAGIC));
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  // only at the start of the image
+  this->prepare_();
+  EXPECT_EQ(this->chunks_({'1', 0x1F, 0x8B}, 1), OdResult::OD_RESULT_OK);
+}
+
 TEST_F(ProgramDownloadTest, EndFailureIsInFlashStatus) {
   this->prepare_();
   EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
