@@ -83,10 +83,11 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     source = await cg.get_variable(config[CONF_SENSOR])
-    var = cg.new_Pvariable(
-        config[CONF_ID],
-        cg.TemplateArguments(DERIVATIVE_TIME_UNITS[config[CONF_TIME_UNIT]]),
+    time_unit = cg.TemplateArguments(DERIVATIVE_TIME_UNITS[config[CONF_TIME_UNIT]])
+    var = cg.new_Pvariable(config[CONF_ID], time_unit)
+    sensor.register_value_listener(
         source,
+        method=(var, DerivativeSensor.template(time_unit), "on_source_state"),
     )
     await cg.register_component(var, config)
     await sensor.register_sensor(var, config)

@@ -7,6 +7,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components.counter.sensor import CONFIG_SCHEMA, COUNTER_VALUE
+from tests.component_tests.helpers import listener_blocks, listener_record
 
 INT64_MAX = 2**63 - 1
 
@@ -29,8 +30,11 @@ def test_counter_sensor_option_registers_source(
     """Only the counter with a sensor option counts that sensor's updates."""
     main_cpp = generate_main(component_config_path("counter_test.yaml"))
 
-    assert "counter_a->count_updates_from(source_sensor);" in main_cpp
-    assert main_cpp.count("count_updates_from") == 1
+    blocks = listener_blocks(main_cpp)
+    record = listener_record(blocks, "source_sensor", "callback_")
+    assert "(&counter::CounterSensor::on_source_update), float>" in record
+    assert "counter__counter_a__pstorage" in record
+    assert blocks.count("on_source_update") == 1
 
 
 def test_counter_binary_sensor_option_registers_source(
