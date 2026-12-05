@@ -133,8 +133,8 @@ bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
   rtc_pref_encode(buffer, this->type, this->length_words, data, len);
-  return this->in_flash ? save_to_flash(this->offset, buffer, buffer_size)
-                        : save_to_rtc(this->offset, buffer, buffer_size);
+  return this->in_flash() ? save_to_flash(this->offset, buffer, buffer_size)
+                          : save_to_rtc(this->offset, buffer, buffer_size);
 }
 
 bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
@@ -144,8 +144,8 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   if (buffer_size > PREF_MAX_BUFFER_WORDS)
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  bool ret = this->in_flash ? load_from_flash(this->offset, buffer, buffer_size)
-                            : load_from_rtc(this->offset, buffer, buffer_size);
+  bool ret = this->in_flash() ? load_from_flash(this->offset, buffer, buffer_size)
+                              : load_from_rtc(this->offset, buffer, buffer_size);
   if (!ret)
     return false;
   return rtc_pref_decode(buffer, this->type, this->length_words, data, len);
@@ -192,11 +192,11 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
     this->current_offset = start + total_words;
   }
 
-  auto *pref = new ESP8266PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->offset = offset;
-  pref->type = type;
-  pref->length_words = static_cast<uint8_t>(length_words);
-  pref->in_flash = in_flash;
+  ESP8266PreferenceBackend pref;
+  pref.offset = offset;
+  pref.type = type;
+  pref.length_words = static_cast<uint8_t>(length_words);
+  pref.storage = in_flash ? PreferenceStorage::PREFERENCE_STORAGE_FLASH : PreferenceStorage::PREFERENCE_STORAGE_RTC;
   return ESPPreferenceObject(pref);
 }
 
@@ -242,7 +242,7 @@ bool ESP8266Preferences::reset() {
 static ESP8266Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // RTC memory does not survive a power loss
-bool ESP8266PreferenceBackend::sync() { return this->in_flash && get_preferences()->sync(); }
+bool ESP8266PreferenceBackend::sync() { return this->in_flash() && get_preferences()->sync(); }
 
 ESP8266Preferences *get_preferences() { return &s_preferences; }
 

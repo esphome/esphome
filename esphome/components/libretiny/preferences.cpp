@@ -64,7 +64,7 @@ bool LibreTinyPreferenceBackend::save(const uint8_t *data, size_t len) {
   NVSData save{};
   save.key = this->key;
 #ifdef USE_LIBRETINY_RTC_PREFERENCES
-  save.rtc = this->rtc;
+  save.rtc = this->is_rtc();
 #endif
   save.data.set(data, len);
   s_pending_save.push_back(std::move(save));
@@ -87,8 +87,9 @@ bool LibreTinyPreferenceBackend::load(uint8_t *data, size_t len) {
 
   char key_str[KEY_NAME_SIZE];
   key_name(key_str, this->key, this->is_rtc());
-  fdb_blob_make(this->blob, data, len);
-  size_t actual_len = fdb_kv_get_blob(this->db, key_str, this->blob);
+  LibreTinyPreferences *prefs = get_preferences();
+  fdb_blob_make(&prefs->blob, data, len);
+  size_t actual_len = fdb_kv_get_blob(&prefs->db, key_str, &prefs->blob);
   if (actual_len != len) {
     ESP_LOGVV(TAG, "NVS length does not match (%zu!=%zu)", actual_len, len);
     return false;
@@ -114,8 +115,7 @@ void LibreTinyPreferences::open() {
 
 #ifdef USE_LIBRETINY_RTC_PREFERENCES
 ESPPreferenceObject LibreTinyPreferences::make_preference(size_t length, uint32_t type, bool in_flash) {
-  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  return ESPPreferenceObject(new LibreTinyPreferenceBackend(this->make_backend_(type, !in_flash)));
+  return ESPPreferenceObject(this->make_backend_(type, !in_flash));
 }
 
 // One pass over the database deletes every rtc entry. FlashDB only marks a deleted entry's status in place
@@ -142,18 +142,13 @@ void LibreTinyPreferences::discard_rtc_entries_() {
 #endif
 
 ESPPreferenceObject LibreTinyPreferences::make_preference(size_t length, uint32_t type) {
-  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  return ESPPreferenceObject(new LibreTinyPreferenceBackend(this->make_backend_(type)));
+  return ESPPreferenceObject(this->make_backend_(type));
 }
 
 LibreTinyPreferenceBackend LibreTinyPreferences::make_backend_(uint32_t type, bool rtc) {
   LibreTinyPreferenceBackend backend;
   backend.key = type;
-  backend.db = &this->db;
-  backend.blob = &this->blob;
-#ifdef USE_LIBRETINY_RTC_PREFERENCES
-  backend.rtc = rtc;
-#endif
+  backend.storage = rtc ? PreferenceStorage::PREFERENCE_STORAGE_RTC : PreferenceStorage::PREFERENCE_STORAGE_FLASH;
   return backend;
 }
 

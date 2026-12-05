@@ -90,9 +90,9 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
   if (end > RP2040_FLASH_STORAGE_SIZE) {
     return {};
   }
-  auto *pref = new RP2PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->offset = start;
-  pref->type = type;
+  RP2PreferenceBackend pref;
+  pref.offset = start;
+  pref.type = type;
   this->current_flash_offset = end;
   return ESPPreferenceObject(pref);
 }

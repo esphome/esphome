@@ -8,14 +8,17 @@ namespace esphome::host {
 
 class HostPreferenceBackend final {
  public:
-  explicit HostPreferenceBackend(uint32_t key) : key_(key) {}
+  HostPreferenceBackend() = default;
+  explicit HostPreferenceBackend(uint32_t key) : key_(key), valid_(true) {}
 
   bool save(const uint8_t *data, size_t len) const;
   bool load(uint8_t *data, size_t len) const;
   bool sync() const;
+  bool is_valid() const { return this->valid_; }
 
  protected:
   uint32_t key_{};
+  bool valid_{false};
 };
 
 class HostPreferences;

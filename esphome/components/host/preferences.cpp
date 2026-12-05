@@ -84,8 +84,7 @@ bool HostPreferences::reset() {
 }
 
 ESPPreferenceObject HostPreferences::make_preference(size_t length, uint32_t type, bool in_flash) {
-  auto *backend = new HostPreferenceBackend(type);
-  return ESPPreferenceObject(backend);
+  return ESPPreferenceObject(HostPreferenceBackend(type));
 };
 
 static HostPreferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

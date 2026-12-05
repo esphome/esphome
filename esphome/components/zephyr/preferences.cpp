@@ -89,14 +89,14 @@ ZephyrPreferenceBackend *ZephyrPreferences::find_backend_(uint32_t type) {
 
 ESPPreferenceObject ZephyrPreferences::make_preference(size_t length, uint32_t type) {
   if (auto *backend = this->find_backend_(type)) {
-    return ESPPreferenceObject(backend);
+    return ESPPreferenceObject(ZephyrPreferenceHandle(backend));
   }
   auto *pref = new ZephyrPreferenceBackend(type);  // NOLINT(cppcoreguidelines-owning-memory)
   char key_buf[KEY_BUFFER_SIZE];
   pref->format_key(key_buf, sizeof(key_buf));
   ESP_LOGD(TAG, "Add new setting %s.", key_buf);
   this->backends_.push_back(pref);
-  return ESPPreferenceObject(pref);
+  return ESPPreferenceObject(ZephyrPreferenceHandle(pref));
 }
 
 bool ZephyrPreferences::load_from_key(uint32_t type, uint8_t *data, size_t len) {
