@@ -1047,53 +1047,25 @@ def test_entity_listeners_method_converts_to_the_declaring_class() -> None:
     assert "static_cast<Base *>(reinterpret_cast<Observer *>(" in _blocks()
 
 
-@pytest.mark.asyncio
-async def test_entity_listeners_setup_time_after_main_in_setup_order() -> None:
-    """Main-time listeners, automations included, run in the order added; setup-time ones after them by
-    falling priority, YAML and set_setup_priority() overrides included, then in registration order."""
+def test_entity_listeners_followers_after_the_others() -> None:
+    """Listeners from generated code run in the order added; followers after them, in the order
+    registered, even when registered first."""
     ch.CORE.config = {}
     key = _static_key("key_a")
-    late, data_b, data_a, overridden, early, main_1, main_2 = _observers(
-        "late", "data_b", "data_a", "overridden", "early", "main_1", "main_2"
+    follower_1, follower_2, main_1, main_2 = _observers(
+        "follower_1", "follower_2", "main_1", "main_2"
     )
-    for obj, config in (
-        (data_a, {}),
-        (data_b, {}),
-        (late, {}),
-        (overridden, {const.CONF_SETUP_PRIORITY: 50.0}),
-        (early, {}),
-    ):
-        ch.CORE.component_ids.add(str(obj.base))
-        await ch.register_component(obj, config)
-    # Chosen in codegen, as wifi and ethernet do
-    ch.set_setup_priority(early, 800.0)
     listeners = key_listeners()
-    listeners.register(
-        key, method=(late, _OBSERVER, "on"), setup_of=late, setup_priority=100.0
-    )
-    with pytest.raises(ValueError, match="setup_priority needs setup_of"):
-        listeners.register(key, method=(late, _OBSERVER, "on"), setup_priority=100.0)
-    for obj in (overridden, data_b, early, data_a):
-        listeners.register(key, method=(obj, _OBSERVER, "on"), setup_of=obj)
+    listeners.register(key, method=(follower_1, _OBSERVER, "on"), follower=True)
     listeners.register(key, method=(main_1, _OBSERVER, "on"))
     listeners.add_callback(key, cg.RawExpression("automation"))
+    listeners.register(key, method=(follower_2, _OBSERVER, "on"), follower=True)
     listeners.register(key, method=(main_2, _OBSERVER, "on"))
     ch.CORE.flush_tasks()
     text = _blocks()
     order = [
-        text.index(f"__{name}__pstorage")
-        if name != "automation"
-        else text.index("(&automation)")
-        for name in (
-            "main_1",
-            "automation",
-            "main_2",
-            "early",
-            "data_a",
-            "data_b",
-            "late",
-            "overridden",
-        )
+        text.index("(&automation)" if name == "automation" else f"__{name}__pstorage")
+        for name in ("main_1", "automation", "main_2", "follower_1", "follower_2")
     ]
     assert order == sorted(order)
 
@@ -1142,54 +1114,6 @@ def test_entity_listeners_non_static_entity_block_in_flash() -> None:
         "esphome__listener_managers);"
     )
     assert main[-2:] == [managers, install]
-
-
-def test_entity_listeners_setup_of_unregistered_component_raises() -> None:
-    ch.CORE.config = {}
-    (obs,) = _observers("obs")
-    key_listeners().register(
-        _static_key("key_a"), method=(obs, _OBSERVER, "on"), setup_of=obs
-    )
-    with pytest.raises(ValueError, match="setup_of obs must be a registered component"):
-        ch.CORE.flush_tasks()
-
-
-@pytest.mark.asyncio
-async def test_entity_listeners_setup_of_alias_finds_the_component() -> None:
-    """An alias of a registered component takes its priority override and registration position."""
-    ch.CORE.config = {}
-    key = _static_key("key_a")
-    late, early = _observers("late", "early")
-    ch.CORE.component_ids.update(("late", "early"))
-    await ch.register_component(late, {const.CONF_SETUP_PRIORITY: 50.0})
-    await ch.register_component(early, {})
-    alias = cg.Pvariable(ID("late_alias", is_declaration=True, type=_OBSERVER), late)
-    listeners = key_listeners()
-    listeners.register(key, method=(late, _OBSERVER, "on"), setup_of=alias)
-    listeners.register(key, method=(early, _OBSERVER, "on"), setup_of=early)
-    ch.CORE.flush_tasks()
-    text = _blocks()
-    assert text.index("__early__pstorage") < text.index("__late__pstorage")
-
-
-@pytest.mark.asyncio
-async def test_entity_listeners_override_set_through_alias() -> None:
-    """set_setup_priority() through an alias applies to the component the alias names."""
-    ch.CORE.config = {}
-    key = _static_key("key_a")
-    late, early = _observers("late", "early")
-    ch.CORE.component_ids.update(("late", "early"))
-    await ch.register_component(early, {})
-    await ch.register_component(late, {})
-    alias = cg.Pvariable(ID("late_alias", is_declaration=True, type=_OBSERVER), late)
-    # Registered later at the same priority, so only the override puts it first
-    ch.set_setup_priority(alias, 800.0)
-    listeners = key_listeners()
-    listeners.register(key, method=(early, _OBSERVER, "on"), setup_of=early)
-    listeners.register(key, method=(late, _OBSERVER, "on"), setup_of=late)
-    ch.CORE.flush_tasks()
-    text = _blocks()
-    assert text.index("__late__pstorage") < text.index("__early__pstorage")
 
 
 def test_after_listener_install_runs_after_the_install() -> None:
