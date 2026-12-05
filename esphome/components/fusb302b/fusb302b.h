@@ -62,6 +62,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
  protected:
   enum class SourceCapStep : uint8_t {
     SOURCE_CAP_STEP_WAIT,
+    SOURCE_CAP_STEP_GET_PENDING,
     SOURCE_CAP_STEP_GET_SENT,
     SOURCE_CAP_STEP_SOFT_RESET_SENT,
   };
@@ -70,6 +71,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   static void task_func(void *arg);
 
   bool send_message(const PdMsg &msg) override;
+  bool sink_tx_ok() override;
   void on_state_changed() override;
   void on_soft_reset_received() override { this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_WAIT); }
   void on_source_caps_received() override { this->waiting_for_source_caps_ = false; }
@@ -79,7 +81,8 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   // PHY task only
   [[noreturn]] void run_task_();
   bool init_chip_();
-  bool reset_pd_();
+  bool reset_pd_(bool reset_revision = true);
+  bool update_spec_revision_();
   bool enable_auto_crc_();
   void handle_interrupt_();
   bool read_message_(PdMsg &msg, bool &is_sop);
@@ -104,6 +107,8 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   // PHY task only
   uint32_t source_cap_step_start_{0};
   SourceCapStep source_cap_step_{SourceCapStep::SOURCE_CAP_STEP_WAIT};
+  // Revision whose retry count was last written to CONTROL3
+  PdSpecRevision phy_spec_revision_{PD_SPEC_REV_3};
   bool attached_{false};
   bool waiting_for_source_caps_{false};
   bool cc_ambiguous_logged_{false};
