@@ -95,9 +95,6 @@ inline uint32_t *rtc_pref_snapshot_words() {
 const uint8_t *rtc_pref_snapshot(bool take, size_t size_words, void (*fill)(uint32_t *words));
 void rtc_pref_release_snapshot();
 
-/// Logs a value that does not fit in the storage, so it is not saved.
-void rtc_pref_log_no_room(size_t length);
-
 // A Store is the storage of one backend, as rtc_pref_load() and rtc_pref_save() use it. Offsets are in bytes.
 //   static constexpr size_t STEP;        record alignment: 4 on word storage, 1 on RP2
 //   static constexpr size_t MAX_RECORD;  largest record, value and check

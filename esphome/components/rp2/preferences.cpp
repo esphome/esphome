@@ -82,7 +82,6 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
   uint32_t start = this->current_flash_offset;
   uint32_t end = start + length + RTC_PREF_CHECK_SIZE;
   if (end > RP2040_FLASH_STORAGE_SIZE) {
-    rtc_pref_log_no_room(length);
     return {};
   }
   auto *pref = new RP2PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
