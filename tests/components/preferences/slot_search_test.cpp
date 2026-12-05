@@ -230,6 +230,7 @@ static constexpr uint32_t RELAY = 0x3303;
 static constexpr uint32_t LEVEL = 0x4404;
 static constexpr uint32_t COUNTER = 0x5505;
 static constexpr uint32_t WIFI = 0x6606;
+static constexpr uint32_t FAST_CONNECT = 0x7707;
 
 // A switch restores its state and saves it straight away during setup, a number saves only when it changes, and
 // the safe mode boot counter saves and syncs before any other value loads
@@ -245,6 +246,7 @@ static constexpr Value SWITCH_RELAY{RELAY, true};
 static constexpr Value SWITCH_RELAY_THEN_SYNC{RELAY, true, true};
 static constexpr Value NUMBER_LEVEL{LEVEL, false};
 static constexpr Value WIFI_CREDENTIALS{WIFI, false};
+static constexpr Value WIFI_FAST_CONNECT{FAST_CONNECT, false};
 
 // Boots a firmware with these values in creation order; returns what each loaded, 0 for the default
 static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value> values, bool soft_reset = true) {
@@ -372,6 +374,37 @@ TEST_P(PreferenceSlotSearch, SafeModeLoadsMovedRecordsWithoutMovingThem) {
   EXPECT_EQ(boot(storage, {NUMBER_LEVEL}), (std::vector<uint32_t>{42}));
   rtc_pref_safe_mode = false;
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
+}
+
+TEST_P(PreferenceSlotSearch, SafeModeSavesOnlyOverTheValuesOwnRecords) {
+  // Safe mode creates the counter, the Wi-Fi credentials and fast connect, which take the switches' slots
+  Storage storage(GetParam());
+  set_values(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, WIFI_CREDENTIALS, WIFI_FAST_CONNECT},
+             {0, 1, 1, 7, 0});
+  storage.reboot();
+  Slot counter = storage.make(COUNTER);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(counter, &state));
+  rtc_pref_safe_mode = true;
+  Slot wifi = storage.make(WIFI);
+  Slot fast_connect = storage.make(FAST_CONNECT);
+  // The credentials load where the normal layout keeps them, and saves go there
+  EXPECT_TRUE(storage.load(wifi, &state));
+  EXPECT_EQ(state, 7u);
+  storage.finish_setup();
+  EXPECT_TRUE(storage.save(wifi, uint32_t{8}));
+  // Fast connect loads after setup, also from the normal layout, and saves there
+  EXPECT_TRUE(storage.load(fast_connect, &state));
+  EXPECT_TRUE(storage.save(fast_connect, uint32_t{9}));
+  // A value with no record anywhere cannot save over the slot of a value of the normal layout
+  Slot level = storage.make(LEVEL);
+  EXPECT_FALSE(storage.save(level, uint32_t{5}));
+  EXPECT_TRUE(storage.save(counter, uint32_t{0}));
+  storage.sync();
+  rtc_pref_safe_mode = false;
+
+  EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, WIFI_CREDENTIALS, WIFI_FAST_CONNECT}),
+            (std::vector<uint32_t>{0, 1, 1, 8, 9}));
 }
 
 TEST_P(PreferenceSlotSearch, MovedRecordLeavesNoStaleCopy) {
@@ -599,6 +632,7 @@ TEST_F(Rp2OldRecords, SafeModeBootKeepsThem) {
   rtc_pref_safe_mode = true;
   Slot wifi = storage.make(WIFI);
   EXPECT_FALSE(storage.load(wifi, &state));
+  EXPECT_FALSE(storage.save(wifi, uint32_t{9}));
   storage.finish_setup();
   rtc_pref_safe_mode = false;
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, WIFI_CREDENTIALS}),
