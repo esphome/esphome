@@ -1,0 +1,29 @@
+# Second light on the same universe, plus web_server for the o2 case. With only one e131 effect, stopping it leaves
+# the universe without a listener, so the restart is a fresh take-over.
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      - light.turn_on:
+          id: strip2
+          brightness: 100%
+          effect: "E1.31"
+
+light:
+  - platform: neopixelbus
+    id: strip2
+    name: strip2
+    pin: GPIO5
+    num_leds: 10
+    type: GRB
+    variant: WS2812
+    method: bit_bang
+    gamma_correct: 1.0
+    default_transition_length: 0s
+    effects:
+      - e131:
+          universe: 1
+          channels: RGB
+
+web_server:
+  port: 80
