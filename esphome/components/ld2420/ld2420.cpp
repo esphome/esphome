@@ -221,10 +221,16 @@ void LD2420Component::setup() {
   }
 
   memcpy(&this->new_config, &this->current_config, sizeof(this->current_config));
+  this->operating_mode_pref_ = global_preferences->make_preference<uint8_t>(this->preference_key_, true);
+  uint8_t saved_mode = OP_NORMAL_MODE;
+  if (!this->operating_mode_pref_.load(&saved_mode) || saved_mode < OP_NORMAL_MODE || saved_mode > OP_SIMPLE_MODE)
+    saved_mode = OP_NORMAL_MODE;
+  if (saved_mode == OP_CALIBRATE_MODE)  // calibration does not survive a restart
+    saved_mode = OP_NORMAL_MODE;
   if (ld2420::get_firmware_int(this->firmware_ver_) < CALIBRATE_VERSION_MIN) {
     ESP_LOGW(TAG, "Firmware version %s and older supports Simple Mode only", this->firmware_ver_);
   }
-  this->set_operating_mode(OP_NORMAL_MODE);  // older firmware is held in Simple
+  this->set_operating_mode(static_cast<OpMode>(saved_mode));  // older firmware is held in Simple
   this->set_mode_(system_mode_for(this->current_operating_mode));
 #ifdef USE_NUMBER
   this->init_gate_config_numbers();
@@ -392,6 +398,9 @@ void LD2420Component::set_operating_mode(OpMode mode) {
     mode = OP_SIMPLE_MODE;
   }
   this->current_operating_mode = mode;
+  const uint8_t saved_mode = static_cast<uint8_t>(mode);
+  this->operating_mode_pref_.save(&saved_mode);
+  this->operating_mode_pref_.sync();
 #ifdef USE_SELECT
   PUBLISH_STATE(this->operating_mode_select_, static_cast<size_t>(mode - 1));
 #endif
