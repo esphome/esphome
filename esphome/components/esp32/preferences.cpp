@@ -123,7 +123,6 @@ static std::vector<NVSData> s_pending_save;  // NOLINT(cppcoreguidelines-avoid-n
 // deep sleep -- only power loss clears it.
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
 static constexpr size_t RTC_PREF_SIZE_WORDS = 64;  // 256 bytes
-static constexpr size_t RTC_PREF_MAX_WORDS = 255;  // length_words field is a uint8_t
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static RTC_NOINIT_ATTR uint32_t s_rtc_storage[RTC_PREF_SIZE_WORDS];
@@ -326,13 +325,9 @@ bool ESP32Preferences::load_from_key(uint32_t type, uint8_t *data, size_t len) {
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
 ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32_t type) {
   const uint32_t length_words = rtc_pref_bytes_to_words(length);
-  if (length_words > RTC_PREF_MAX_WORDS) {
-    ESP_LOGE(TAG, "RTC preference too large: %" PRIu32 " words", length_words);
-    return {};
-  }
   const uint32_t total_words = length_words + 1;  // +1 for checksum
   if (static_cast<size_t>(this->current_rtc_offset_) + total_words > RTC_PREF_SIZE_WORDS) {
-    ESP_LOGE(TAG, "RTC preference storage full, cannot allocate %" PRIu32 " words", total_words);
+    rtc_pref_log_no_room(length);
     return {};
   }
   auto *pref = new ESP32PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)

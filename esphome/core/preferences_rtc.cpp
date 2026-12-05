@@ -24,6 +24,8 @@ void rtc_pref_release_snapshot() {
   rtc_pref_snapshot_words = nullptr;
 }
 
+void rtc_pref_log_no_room(size_t length) { ESP_LOGE(TAG, "Storage full, a value of %zu bytes is not saved", length); }
+
 }  // namespace esphome
 
 #endif  // USE_PREFERENCE_SLOT_SEARCH

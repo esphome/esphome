@@ -35,9 +35,6 @@ static constexpr uint32_t PREF_TOTAL_WORDS = RTC_EBOOT_REGION_WORDS + RTC_NORMAL
 static_assert(PREF_TOTAL_WORDS <= RTC_CRASH_BASE - RTC_SYSTEM_USER_BASE,
               "preference regions overlap the crash handler's RTC words");
 
-// Maximum preference size in words (limited by uint8_t length_words field)
-static constexpr uint32_t MAX_PREFERENCE_WORDS = 255;
-
 #define ESP_RTC_USER_MEM ((uint32_t *) ESP_RTC_USER_MEM_START)
 
 // Smaller without restore_from_flash, when only explicit flash preferences live here
@@ -187,18 +184,15 @@ void ESP8266Preferences::setup() {
 
 ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t type, bool in_flash) {
   const uint32_t length_words = rtc_pref_bytes_to_words(length);
-  if (length_words > MAX_PREFERENCE_WORDS) {
-    ESP_LOGE(TAG, "Preference too large: %u words", static_cast<unsigned int>(length_words));
-    return {};
-  }
-
   const uint32_t total_words = length_words + 1;  // +1 for checksum
-  uint16_t offset;
+  uint32_t offset;
 
   if (in_flash) {
-    if (this->current_flash_offset + total_words > ESP8266_FLASH_STORAGE_SIZE)
+    offset = this->current_flash_offset;
+    if (offset + total_words > ESP8266_FLASH_STORAGE_SIZE) {
+      rtc_pref_log_no_room(length);
       return {};
-    offset = static_cast<uint16_t>(this->current_flash_offset);
+    }
     this->current_flash_offset += total_words;
   } else {
     uint32_t start = this->current_offset;
@@ -210,15 +204,17 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
       this->current_offset = start = RTC_NORMAL_REGION_WORDS;
       in_normal = false;
     }
-    if (start + total_words > PREF_TOTAL_WORDS)
-      return {};  // Doesn't fit in RTC memory
+    if (start + total_words > PREF_TOTAL_WORDS) {
+      rtc_pref_log_no_room(length);
+      return {};
+    }
     // Convert preference offset to RTC memory offset
-    offset = static_cast<uint16_t>(in_normal ? start + RTC_EBOOT_REGION_WORDS : start - RTC_NORMAL_REGION_WORDS);
+    offset = in_normal ? start + RTC_EBOOT_REGION_WORDS : start - RTC_NORMAL_REGION_WORDS;
     this->current_offset = start + total_words;
   }
 
   auto *pref = new ESP8266PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->offset = offset * 4;
+  pref->offset = static_cast<uint16_t>(offset * 4);
   pref->type = type;
   pref->length_words = static_cast<uint8_t>(length_words);
   pref->in_flash = in_flash;
