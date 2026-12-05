@@ -58,8 +58,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     cg.add(var.set_key(config[CONF_KEY]))
     cg.add(var.set_param(config[CONF_PARAM]))
 ```
@@ -255,6 +254,8 @@ Never a template per bit or a virtual listener base (a second vptr per entity).
   and `await cg.add_variable(var.set_bus, config[CONF_BUS_ID])`; both skip a `None` value, so pass
   `config.get(KEY)` for an optional key, and return what they created. Use `cg.register_parented` for
   `set_parent`.
+- `cg.new_component(config, *ctor_args)` constructs and registers a component with no bus in one call. When the
+  component is declared under another key (a light's `CONF_OUTPUT_ID`), pass `id_key=`.
 - `uart.new_uart_component(config, *ctor_args)` (and `i2c.new_i2c_component`, `spi.new_spi_component`,
   `modbus.new_modbus_client_component`, `ble_client.new_ble_node_component`) constructs, registers and
   attaches in one call.
