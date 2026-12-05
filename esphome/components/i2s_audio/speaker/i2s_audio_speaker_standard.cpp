@@ -8,6 +8,7 @@
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/audio/audio_transfer_buffer.h"
 
+#include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -20,8 +21,9 @@ namespace esphome::i2s_audio {
 
 ESPHOME_LOG_TAG(TAG, "i2s_audio.speaker.std");
 
-static constexpr uint32_t DMA_BUFFER_DURATION_MS = 10;
-static constexpr size_t DMA_BUFFERS_COUNT = 5;
+// Set by codegen: a shorter queue when code runs from PSRAM, as flash writes then do not stall the speaker task
+static constexpr uint32_t DMA_BUFFER_DURATION_MS = I2S_AUDIO_SPEAKER_DMA_BUFFER_DURATION_MS;
+static constexpr size_t DMA_BUFFERS_COUNT = I2S_AUDIO_SPEAKER_DMA_BUFFERS_COUNT;
 // ESP-IDF clamps each DMA descriptor to this many bytes when allocating the channel (see i2s_get_buf_size in
 // the I2S driver). Mirror its target-dependent selection so the requested dma_frame_num stays in range; the
 // speaker task reads the size actually allocated back from the driver rather than relying on this value.

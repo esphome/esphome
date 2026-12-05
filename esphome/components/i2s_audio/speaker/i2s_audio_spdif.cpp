@@ -16,12 +16,9 @@ namespace esphome::i2s_audio {
 
 ESPHOME_LOG_TAG(TAG, "i2s_audio.spdif");
 
-// SPDIF mode adds overhead as each sample is encapsulated in a subframe;
-// each DMA buffer can hold only 192 samples (~4ms each vs. ~15ms for standard I2S).
-// To match the standard I2S buffering duration, we use more buffers to minimize
-// the impact of the overhead, such as stuttering or audio/silence oscillation.
-// 15 buffers x 4ms = 60ms of DMA buffering (same as 4 x 15ms for standard)
-static constexpr size_t SPDIF_DMA_BUFFERS_COUNT = 15;
+// Each DMA buffer holds one 192-sample SPDIF block (4 ms at 48 kHz). Set by codegen so the queue lasts about as
+// long as the standard speaker's: shorter when code runs from PSRAM, as flash writes then do not stall the task.
+static constexpr size_t SPDIF_DMA_BUFFERS_COUNT = I2S_AUDIO_SPDIF_DMA_BUFFERS_COUNT;
 
 // Number of DMA events between upstream callbacks (~16ms = 4 events x 4ms each).
 // Matches non-SPDIF timing to prevent overwhelming upstream sync algorithms.
