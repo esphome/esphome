@@ -153,8 +153,7 @@ void Application::process_dump_config_() {
 
 // Defined here, not in component.cpp: on RP2040 the guard's inline IRAM_ATTR accessor
 // conflicts with the IRAM_ATTR function there
-uint32_t PollingComponent::run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now,
-                                         uint32_t due_by) {
+uint32_t PollingComponent::run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now) {
   // Nothing armed: the walk runs again in about 24 days and finds the same
   App.next_poll_due_ = now + std::numeric_limits<int32_t>::max();
   const uint32_t tick = now;
@@ -162,15 +161,15 @@ uint32_t PollingComponent::run_due_polls(PollingComponent *const *first, Polling
     PollingComponent *poller = *first;
     if (!poller->is_poller_armed_())
       continue;
-    if (static_cast<int32_t>(due_by - poller->next_update_) >= 0) {
-      const uint32_t interval = poller->get_update_interval();
-      if (!use_poll_deadline(interval)) {
-        poller->hand_to_scheduler_(interval);
-        continue;
-      }
+    if (static_cast<int32_t>(tick - poller->next_update_) >= 0) {
       // Re-arm before update() so a stop_poller() or start_poller() inside it wins.
       // 0 re-arms 1 ms ahead so the loop still sleeps, as the scheduler's 0 -> 1 ms did.
-      poller->next_update_ = tick + (interval != 0 ? interval : 1);
+      const uint32_t interval = poller->get_update_interval();
+      if (use_poll_deadline(interval)) {
+        poller->next_update_ = tick + (interval != 0 ? interval : 1);
+      } else {
+        poller->start_poller();
+      }
       // Skipped while failed but kept armed: a component that recovers polls again
       if (!poller->is_failed()) {
         LoopBlockingGuard guard{poller, nullptr, now};
@@ -185,17 +184,13 @@ uint32_t PollingComponent::run_due_polls(PollingComponent *const *first, Polling
   return now;
 }
 
-uint32_t Application::run_polls_before_scheduler_(uint32_t now) {
-  const auto &list = app_lists::APP_POLLING_COMPONENT_LIST;
-  return PollingComponent::run_due_polls(list.data(), list.data() + list.size(), now,
-                                         this->scheduler.first_due_at(now));
-}
-
 uint32_t Application::run_due_polls_(uint32_t now) {
   const auto &list = app_lists::APP_POLLING_COMPONENT_LIST;
-  now = PollingComponent::run_due_polls(list.data(), list.data() + list.size(), now, now);
+  now = PollingComponent::run_due_polls(list.data(), list.data() + list.size(), now);
+#ifndef ESPHOME_THREAD_SINGLE
   // Multi-threaded builds keep a timer an update() set in to_add_, where next_schedule_in() cannot see it
   this->scheduler.process_to_add();
+#endif
   return now;
 }
 

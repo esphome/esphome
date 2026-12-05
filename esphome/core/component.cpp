@@ -414,7 +414,6 @@ void PollingComponent::call_setup() {
 void PollingComponent::start_poller() { this->start_poller_(App.is_listed_poller_(this)); }
 
 void PollingComponent::start_poller_(bool listed) {
-  ESPHOME_DEBUG_ASSERT(is_main_loop_thread());
   this->stop_poller();
   const uint32_t interval = this->get_update_interval();
   // A poller missing from the codegen table, such as one made at run time, stays on the scheduler
@@ -427,16 +426,9 @@ void PollingComponent::start_poller_(bool listed) {
 }
 
 void PollingComponent::stop_poller() {
-  ESPHOME_DEBUG_ASSERT(is_main_loop_thread());
   this->component_state_ &= ~COMPONENT_POLLER_ARMED;
-  // Only a poller on the scheduler or handed to it has one; cold path
+  // Only a poller left on the scheduler has one; cold path
   this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
-  this->cancel_timeout(InternalSchedulerID::POLLING_UPDATE);
-}
-
-void PollingComponent::hand_to_scheduler_(uint32_t interval) {
-  this->component_state_ &= ~COMPONENT_POLLER_ARMED;
-  this->set_timeout(InternalSchedulerID::POLLING_UPDATE, interval, [this]() { this->start_poller(); });
 }
 
 void PollingComponent::arm_poller_(uint32_t deadline) {

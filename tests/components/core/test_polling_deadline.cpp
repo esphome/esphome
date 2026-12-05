@@ -1,15 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <functional>
 #include <limits>
-#include <thread>
 
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
-#include "esphome/core/scheduler.h"
 
 namespace esphome::core::testing {
 
@@ -27,11 +24,10 @@ class TestPoller : public PollingComponent {
   // Walks only this poller, as Application walks the codegen poller table
   uint32_t run(uint32_t now) {
     PollingComponent *list[] = {this};
-    return run_due_polls(list, list + 1, now, now);
+    return run_due_polls(list, list + 1, now);
   }
-  static uint32_t run_all(PollingComponent *const *first, PollingComponent *const *last, uint32_t now,
-                          uint32_t due_by) {
-    return run_due_polls(first, last, now, due_by);
+  static uint32_t run_all(PollingComponent *const *first, PollingComponent *const *last, uint32_t now) {
+    return run_due_polls(first, last, now);
   }
   // start_poller() as for a poller in the codegen table; test pollers are not in it
   void start() { this->start_poller_(true); }
@@ -178,11 +174,10 @@ TEST(PollingDeadline, DueRunHandsOutOfRangeIntervalToScheduler) {
     poller.arm_at(100);
     poller.set_update_interval(interval);
     poller.run(100);
-    // The scheduler runs the next update() a full interval later, not this pass
-    EXPECT_EQ(poller.updates, 0);
+    EXPECT_EQ(poller.updates, 1);
     EXPECT_FALSE(poller.armed());
     poller.run(200);
-    EXPECT_EQ(poller.updates, 0);
+    EXPECT_EQ(poller.updates, 1);
   }
 }
 
@@ -200,7 +195,7 @@ TEST(PollingDeadline, WalkSkipsUnarmed) {
   due.arm_at(100);
   later.arm_at(900);
   PollingComponent *list[] = {&due, &later, &stopped};
-  TestPoller::run_all(list, list + 3, 100, 100);
+  TestPoller::run_all(list, list + 3, 100);
   EXPECT_EQ(due.updates, 1);
   EXPECT_EQ(later.updates, 0);
   EXPECT_EQ(stopped.updates, 0);
@@ -212,7 +207,7 @@ TEST(PollingDeadline, WalkTouchesOnlyListedPollers) {
   listed.arm_at(100);
   outside.arm_at(100);
   PollingComponent *list[] = {&listed};
-  TestPoller::run_all(list, list + 1, 100, 100);
+  TestPoller::run_all(list, list + 1, 100);
   EXPECT_EQ(listed.updates, 1);
   EXPECT_EQ(outside.updates, 0);
   EXPECT_EQ(outside.next_update(), 100u);
@@ -230,49 +225,12 @@ TEST(PollingDeadline, NextPollInCoversArmedDeadline) {
   TestPoller poller(1000);
   const uint32_t now = millis();
   // An empty walk leaves the deadline at its far default
-  TestPoller::run_all(nullptr, nullptr, now, now);
+  TestPoller::run_all(nullptr, nullptr, now);
   EXPECT_EQ(App.next_poll_in(now), static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
   poller.arm_at(now + 300);
   EXPECT_EQ(App.next_poll_in(now), 300u);
   poller.arm_at(now);
   EXPECT_EQ(App.next_poll_in(now), 0u);
-}
-
-TEST(PollingDeadline, DueByLeavesLaterPollsForAfterTheScheduler) {
-  TestPoller early(1000);
-  TestPoller late(1000);
-  early.arm_at(100);
-  late.arm_at(200);
-  PollingComponent *list[] = {&early, &late};
-  // A scheduler item due at 150 runs between the two
-  TestPoller::run_all(list, list + 2, 300, 150);
-  EXPECT_EQ(early.updates, 1);
-  EXPECT_EQ(early.next_update(), 1300u);
-  EXPECT_EQ(late.updates, 0);
-  EXPECT_EQ(App.next_poll_in(300), 0u);
-  TestPoller::run_all(list, list + 2, 300, 300);
-  EXPECT_EQ(late.updates, 1);
-}
-
-TEST(PollingDeadline, FirstDueAtIsWhenTheFirstDueItemBecameDue) {
-  Scheduler scheduler;
-  TestPoller owner(1000);
-  scheduler.set_timeout(&owner, 1U, 60000, []() {});
-  scheduler.process_to_add();
-  const uint32_t before = millis();
-  EXPECT_EQ(scheduler.first_due_at(before), before);
-  scheduler.cancel_timeout(&owner, 1U);
-
-  const uint32_t start = millis();
-  scheduler.set_timeout(&owner, 2U, 10, []() {});
-  scheduler.process_to_add();
-  std::this_thread::sleep_for(std::chrono::milliseconds(30));
-  const uint32_t now = millis();
-  const uint32_t due = scheduler.first_due_at(now);
-  // The scheduler reads its own clock, which may have ticked once past now
-  EXPECT_GE(due - start, 9u);
-  EXPECT_LT(due - start, now - start);
-  scheduler.cancel_timeout(&owner, 2U);
 }
 
 }  // namespace esphome::core::testing

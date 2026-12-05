@@ -92,9 +92,6 @@ class Scheduler {
   // IMPORTANT: This method should only be called from the main thread (loop task).
   optional<uint32_t> next_schedule_in(uint32_t now);
 
-  /// When the first item due at now became due, or now when none is due. Main loop only.
-  uint32_t first_due_at(uint32_t now);
-
   // Execute all scheduled items that are ready
   // @param now Fresh timestamp from millis() - must not be stale/cached
   // @return Timestamp of the last item that ran, or `now` unchanged if none ran.
