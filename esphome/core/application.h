@@ -228,6 +228,12 @@ class Application {
   /// Get the cached time in milliseconds from when the current component started its loop execution
   inline uint32_t IRAM_ATTR HOT get_loop_component_start_time() const { return this->loop_component_start_time_; }
 
+  /// Milliseconds until the next PollingComponent update() is due, 0 if one is due now.
+  uint32_t next_poll_in(uint32_t now) const {
+    const int32_t remaining = static_cast<int32_t>(this->next_poll_due_ - now);
+    return remaining > 0 ? static_cast<uint32_t>(remaining) : 0;
+  }
+
   /** Set the target interval with which to run the loop() calls.
    * If the loop() method takes longer than the target interval, ESPHome won't
    * sleep in loop(), but if the time spent in loop() is small than the target, ESPHome
@@ -401,6 +407,7 @@ class Application {
 
  protected:
   friend Component;
+  friend class PollingComponent;
   friend class Scheduler;
   friend class LoopBlockingGuard;
   friend class UnavoidableBlockingScope;
@@ -476,6 +483,13 @@ class Application {
   void activate_looping_component_(uint16_t index);
   inline uint32_t ESPHOME_ALWAYS_INLINE scheduler_tick_(uint32_t now);
 
+  /// Lower the poll deadline to a newly armed PollingComponent deadline
+  void note_poll_deadline_(uint32_t deadline) {
+    if (static_cast<int32_t>(deadline - this->next_poll_due_) < 0)
+      this->next_poll_due_ = deadline;
+  }
+  uint32_t __attribute__((noinline)) run_due_polls_(uint32_t now);
+
   // RAII guard for a component loop phase. Constructor processes any pending
   // enable_loop requests from ISRs and marks in_loop_ so reentrant
   // modifications during component.loop() are safe; destructor clears in_loop_.
@@ -543,6 +557,8 @@ class Application {
   uint32_t last_loop_{0};
   uint32_t loop_component_start_time_{0};
   uint32_t last_wdt_feed_{0};  // millis() of most recent arch_feed_wdt(); rate-limits feed_wdt() hot path
+  // Earliest armed PollingComponent deadline; may be early, never late
+  uint32_t next_poll_due_{0};
 #ifdef USE_STATUS_LED
   // millis() of most recent status_led dispatch; rate-limits independently of last_wdt_feed_
   uint32_t last_status_led_service_{0};
@@ -679,7 +695,10 @@ class UnavoidableBlockingScope {
 // per-item feeds inside scheduler.call() without an extra millis().
 inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now) {
   wake_before_tick();
-  return this->scheduler.call(now);
+  now = this->scheduler.call(now);
+  if (static_cast<int32_t>(now - this->next_poll_due_) >= 0)
+    now = this->run_due_polls_(now);
+  return now;
 }
 
 // Phase B entry: only invoked when a component loop phase is about to run.
@@ -845,7 +864,7 @@ inline void ESPHOME_ALWAYS_INLINE Application::loop() {
         (elapsed_since_phase >= this->loop_interval_) ? 0 : (this->loop_interval_ - elapsed_since_phase);
 #endif
     const uint32_t until_sched = this->scheduler.next_schedule_in(now).value_or(until_phase);
-    delay_time = std::min(until_phase, until_sched);
+    delay_time = std::min({until_phase, until_sched, this->next_poll_in(now)});
   }
   // All platforms route loop yields through the platform wake primitive.
   // On host this drains the loopback wake socket via select(); on FreeRTOS

@@ -412,13 +412,31 @@ void PollingComponent::call_setup() {
 }
 
 void PollingComponent::start_poller() {
-  // Register interval.
-  this->set_interval(InternalSchedulerID::POLLING_UPDATE, this->get_update_interval(), [this]() { this->update(); });
+  const uint32_t interval = this->get_update_interval();
+  if (!use_poll_deadline(interval)) {
+    this->component_state_ &= ~COMPONENT_POLLER_ARMED;
+    this->set_interval(InternalSchedulerID::POLLING_UPDATE, interval, [this]() { this->update(); });
+    return;
+  }
+  // An earlier start with a scheduler interval may have left one running
+  if (!this->is_poller_armed_())
+    this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
+  // First update() after a random share of the interval, as set_interval() does
+  this->arm_poller_(millis() + Scheduler::calculate_interval_offset_(interval));
 }
 
 void PollingComponent::stop_poller() {
-  // Clear the interval to suspend component
-  this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
+  if (this->is_poller_armed_()) {
+    this->component_state_ &= ~COMPONENT_POLLER_ARMED;
+  } else {
+    this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
+  }
+}
+
+void PollingComponent::arm_poller_(uint32_t deadline) {
+  this->next_update_ = deadline;
+  this->component_state_ |= COMPONENT_POLLER_ARMED;
+  App.note_poll_deadline_(deadline);
 }
 
 uint32_t PollingComponent::get_update_interval() const { return this->update_interval_; }
