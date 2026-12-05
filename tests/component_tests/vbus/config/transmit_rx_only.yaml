@@ -1,0 +1,19 @@
+esphome:
+  name: vbus-tx-rx-codegen
+host:
+logger:
+uart:
+  port: /dev/null
+  baud_rate: 9600
+vbus:
+  id: rx_bus
+button:
+  - platform: template
+    name: Check Transmitter
+    on_press:
+      - if:
+          condition:
+            vbus.can_request:
+              id: rx_bus
+          then:
+            - logger.log: Transmitter ready
