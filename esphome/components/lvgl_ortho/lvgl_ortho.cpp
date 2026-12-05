@@ -187,7 +187,8 @@ void LvglOrtho::dump_config() {
 #ifdef USE_LVGL_ORTHO_NATIVE_DSI
 bool LvglOrtho::prepare_native_() {
   auto *panel = this->native_dsi_;
-  if (panel->is_failed() || !panel->supports_native_presentation(true) || panel->get_num_framebuffers() != 3)
+  if (panel->is_failed() || !panel->supports_native_presentation(true) || panel->get_num_framebuffers() != 3 ||
+      panel->get_framebuffer_color_depth() != display::COLOR_BITNESS_565 || panel->is_framebuffer_big_endian())
     return false;
   for (uint8_t i = 0; i < 3; i++) {
     void *fb = panel->get_framebuffer(i);
