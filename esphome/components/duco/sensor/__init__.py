@@ -33,6 +33,7 @@ UNIT_DAYS = "d"
 CONF_BYPASS = "bypass"
 CONF_FILTER_REMAINING = "filter_remaining"
 CONF_FLOW_LEVEL = "flow_level"
+CONF_FLOW_LEVEL_REQUEST = "flow_level_request"
 CONF_TEMPERATURE_EHA = "temperature_eha"
 CONF_TEMPERATURE_ETA = "temperature_eta"
 CONF_TEMPERATURE_ODA = "temperature_oda"
@@ -51,11 +52,14 @@ def _schema(update_interval: str = "60s", **kwargs) -> cv.Schema:
     ).extend(cv.polling_component_schema(update_interval))
 
 
-def _node_schema(**kwargs) -> cv.All:
+def _node_schema(default_address: int | None = None, **kwargs) -> cv.All:
     """A list of sensors, one per node address."""
-    return cv.ensure_list(
-        _schema(**kwargs).extend({cv.Required(CONF_ADDRESS): cv.int_range(0, 68)})
+    address = (
+        cv.Required(CONF_ADDRESS)
+        if default_address is None
+        else cv.Optional(CONF_ADDRESS, default=default_address)
     )
+    return cv.ensure_list(_schema(**kwargs).extend({address: cv.int_range(0, 68)}))
 
 
 _TEMPERATURE = {
@@ -101,8 +105,17 @@ SENSORS = {
     ),
     CONF_FLOW_LEVEL: (
         DucoReading.DUCO_READING_FLOW_LEVEL,
-        BOX_NODE,
-        _schema(unit_of_measurement=UNIT_PERCENT, accuracy_decimals=0),
+        None,
+        _node_schema(
+            default_address=BOX_NODE,
+            unit_of_measurement=UNIT_PERCENT,
+            accuracy_decimals=0,
+        ),
+    ),
+    CONF_FLOW_LEVEL_REQUEST: (
+        DucoReading.DUCO_READING_FLOW_LEVEL_REQUEST,
+        None,
+        _node_schema(unit_of_measurement=UNIT_PERCENT, accuracy_decimals=0),
     ),
     CONF_TIME_REMAINING: (
         DucoReading.DUCO_READING_TIME_REMAINING,
