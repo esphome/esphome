@@ -8,8 +8,8 @@
 
 namespace esphome::switch_::testing {
 
-using esphome::testing::install_listener_block;
-using esphome::testing::listener_block;
+using esphome::listener_testing::install_listener_block;
+using esphome::listener_testing::listener_block;
 
 struct Seen {
   int source;
