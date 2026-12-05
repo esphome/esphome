@@ -391,8 +391,39 @@ def test_sdo_block_only_when_requested(
     assert "CANOPEN_SDO_BLOCK_SIZE" not in _defines()
 
 
+def test_ota_codegen(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("ota.yaml"))
+    assert "canopen::CANopenOTAComponent()" in main_cpp
+    assert "->set_canopen(canopen_node);" in main_cpp
+    # block transfer at the default size: the hub's sdo_block_size isn't set
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
+    # the node's own entries (6 vars, 0x1018 and 0x1200 with 8 subs) plus the program download objects (4 records
+    # of 2 subs, handlers on 0x1F50 / 0x1F51)
+    assert "static canopen::OdTable<6, 0, 6, 16, 2> " in main_cpp
+
+
 def _defines() -> set[str]:
     return {define.name for define in CORE.defines}
+
+
+@pytest.mark.parametrize(
+    ("platform", "valid"), [("esp32", True), ("esp8266", True), ("nrf52", False)]
+)
+def test_ota_platforms(
+    platform: str, valid: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only where the OTA backend factory has a backend (nRF52 / Zephyr: none, the firmware wouldn't link)."""
+    from esphome.components.canopen import ota as canopen_ota
+
+    monkeypatch.setattr(type(CORE), "target_platform", property(lambda _: platform))
+    if valid:
+        assert canopen_ota._validate_platform({}) == {}
+    else:
+        with pytest.raises(cv.Invalid, match="not supported on nrf52"):
+            canopen_ota._validate_platform({})
 
 
 def test_client_only_codegen(
@@ -468,6 +499,9 @@ def test_client_only_defaults() -> None:
 @pytest.mark.parametrize(
     ("yaml", "message"),
     [
+        ("client_only_ota.yaml", "ota canopen needs a CANopen node"),
+        # each entry adds the same program download objects
+        ("ota_twice.yaml", "Only one 'ota: - platform: canopen' per canopen component"),
         (
             "sdo_client_false_client_only.yaml",
             "sdo_client applies to every canopen hub of the firmware",
