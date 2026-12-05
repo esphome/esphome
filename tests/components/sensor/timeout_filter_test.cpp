@@ -24,12 +24,12 @@ static void set_loop_time(uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_S
 template<typename F> class Driven : public F {
  public:
   using F::F;
-  void run(uint32_t now) {
-    Component *list[] = {this};
-    PollingComponent::run_due_polls(list, list + 1, now);
-  }
   static void run_all(Component *const *first, Component *const *last, uint32_t now) {
     PollingComponent::run_due_polls(first, last, now);
+  }
+  void run(uint32_t now) {
+    Component *list[] = {this};
+    run_all(list, list + 1, now);
   }
   uint32_t deadline() const { return this->next_update_; }
   bool armed() const { return this->is_poller_armed_(); }
