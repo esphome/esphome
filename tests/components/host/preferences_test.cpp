@@ -219,34 +219,6 @@ TEST_F(HostPreferencesTest, CopiesShareStoredData) {
   host_preferences = saved;
 }
 
-TEST_F(HostPreferencesTest, DeprecatedPointerConstructorCopiesBackend) {
-  ScopedEnvVar prefdir_guard("ESPHOME_PREFDIR");
-  auto prefdir = this->temp_dir_ / "deprecated";
-  setenv("ESPHOME_PREFDIR", prefdir.c_str(), 1);
-
-  HostPreferences *saved = host_preferences;
-  HostPreferences prefs;
-  host_preferences = &prefs;
-  ESPPreferenceObject pref;
-  {
-    // The object keeps a copy, so it outlives the backend it was given
-    HostPreferenceBackend backend(0x7777);
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-    pref = ESPPreferenceObject(&backend);
-    ESPPreferenceObject from_null(static_cast<HostPreferenceBackend *>(nullptr));
-#pragma GCC diagnostic pop
-    uint32_t value = 1;
-    EXPECT_FALSE(from_null.save(&value));
-  }
-  uint32_t value = 0xA5A5A5A5;
-  EXPECT_TRUE(pref.save(&value));
-  uint32_t loaded = 0;
-  EXPECT_TRUE(prefs.load(0x7777, reinterpret_cast<uint8_t *>(&loaded), sizeof(loaded)));
-  EXPECT_EQ(loaded, 0xA5A5A5A5u);
-  host_preferences = saved;
-}
-
 TEST_F(HostPreferencesTest, ObjectSyncWithoutBackendFails) {
   ESPPreferenceObject pref;
   EXPECT_FALSE(pref.sync());

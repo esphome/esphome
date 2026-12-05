@@ -67,11 +67,6 @@ class ESPPreferenceObject {
  public:
   ESPPreferenceObject() = default;
   explicit ESPPreferenceObject(const PreferenceBackend &backend) : backend_(backend) {}
-  ESPDEPRECATED("Pass the backend by value: ESPPreferenceObject(backend). Removed in 2027.7.0", "2027.1.0")
-  explicit ESPPreferenceObject(PreferenceBackend *backend) {
-    if (backend != nullptr)
-      this->backend_ = *backend;
-  }
 
   template<typename T> bool save(const T *src) { return this->save(reinterpret_cast<const uint8_t *>(src), sizeof(T)); }
 
