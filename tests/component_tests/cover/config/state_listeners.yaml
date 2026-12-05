@@ -30,9 +30,7 @@ cover:
     id: hidden
     name: Hidden
     internal: true
-  # Set up after MQTT, so its listener runs after MQTT's
   - platform: copy
-    id: late_copy
-    name: Late copy of door
+    id: door_copy_2
+    name: Second copy of door
     source_id: door
-    setup_priority: 50

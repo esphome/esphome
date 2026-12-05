@@ -6,12 +6,12 @@ from pathlib import Path
 from tests.component_tests.helpers import listener_blocks, listener_record
 
 
-def test_state_listeners_triggers_first_then_setup_order(
+def test_state_listeners_triggers_first_then_followers(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """The state triggers, then setup-time listeners in setup order: the copy, MQTT, then the copy whose
-    setup_priority puts it after MQTT."""
+    """The state triggers, then the followers in the order registered: door's MQTT companion, then the two
+    copies."""
     main_cpp = generate_main(component_config_path("state_listeners.yaml"))
     blocks = listener_blocks(main_cpp)
 
@@ -21,9 +21,9 @@ def test_state_listeners_triggers_first_then_setup_order(
         record.index(entry)
         for entry in (
             "(&esphome__door__state_triggers)",
-            "copy__door_copy__pstorage)",
             "(&mqtt::MQTTCoverComponent::on_cover_state)>",
-            "copy__late_copy__pstorage)",
+            "copy__door_copy__pstorage)",
+            "copy__door_copy_2__pstorage)",
         )
     ]
     assert order == sorted(order)
