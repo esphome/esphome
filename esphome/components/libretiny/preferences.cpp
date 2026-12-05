@@ -54,6 +54,8 @@ static bool boot_kept_rtc_preferences() {
 #endif  // USE_LIBRETINY_RTC_PREFERENCES
 
 bool LibreTinyPreferenceBackend::save(const uint8_t *data, size_t len) {
+  if (!this->is_valid())
+    return false;
   // try find in pending saves and update that; a flash and an rtc entry may share a key
   for (auto &obj : s_pending_save) {
     if (obj.key == this->key && obj.is_rtc() == this->is_rtc()) {
@@ -73,6 +75,8 @@ bool LibreTinyPreferenceBackend::save(const uint8_t *data, size_t len) {
 }
 
 bool LibreTinyPreferenceBackend::load(uint8_t *data, size_t len) {
+  if (!this->is_valid())
+    return false;
   // try find in pending saves and load from that
   for (auto &obj : s_pending_save) {
     if (obj.key == this->key && obj.is_rtc() == this->is_rtc()) {
@@ -242,7 +246,9 @@ bool LibreTinyPreferences::reset() {
 static LibreTinyPreferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // An RTC entry is discarded on a power-on boot
-bool LibreTinyPreferenceBackend::sync() { return !this->is_rtc() && get_preferences()->sync(); }
+bool LibreTinyPreferenceBackend::sync() {
+  return this->storage == PreferenceStorage::PREFERENCE_STORAGE_FLASH && get_preferences()->sync();
+}
 
 LibreTinyPreferences *get_preferences() { return &s_preferences; }
 

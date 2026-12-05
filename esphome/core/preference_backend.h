@@ -35,7 +35,8 @@ namespace esphome {
 // header binds. save() persists len bytes; load() fills dest only when the
 // stored data exists and matches len. Both report success as their return.
 // ESPPreferenceObject holds the backend by value, so it must be small and
-// copyable; a default-constructed backend is invalid (is_valid() false).
+// copyable; a default-constructed backend is invalid (is_valid() false) and its
+// save(), load() and sync() return false.
 template<typename T>
 concept PreferenceBackendContract =
     std::copyable<T> && std::default_initializable<T> &&
@@ -77,15 +78,15 @@ class ESPPreferenceObject {
   template<typename T> bool load(T *dest) { return this->load(reinterpret_cast<uint8_t *>(dest), sizeof(T)); }
 
   /// Raw save with explicit length, for callers that only know the size at runtime.
-  bool save(const uint8_t *src, size_t len) { return this->backend_.is_valid() && this->backend_.save(src, len); }
+  bool save(const uint8_t *src, size_t len) { return this->backend_.save(src, len); }
 
   /// Raw load with explicit length, for callers that only know the size at runtime.
-  bool load(uint8_t *dest, size_t len) { return this->backend_.is_valid() && this->backend_.load(dest, len); }
+  bool load(uint8_t *dest, size_t len) { return this->backend_.load(dest, len); }
 
   /// Write this preference to flash now; ESP8266, RP2040, LibreTiny and host also write the other pending saves.
   /// False when it is not on flash afterwards: no backend, RTC storage or a write error. Each call can write flash,
   /// so use it only for rare saves.
-  bool sync() { return this->backend_.is_valid() && this->backend_.sync(); }
+  bool sync() { return this->backend_.sync(); }
 
  protected:
   // Held by value, so making a preference allocates nothing; copies share the stored data.

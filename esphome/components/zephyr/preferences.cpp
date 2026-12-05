@@ -35,6 +35,14 @@ int ZephyrPreferenceBackend::export_to(int (*cb)(const char *name, const void *v
 // Like the global export: empty data (nothing stored, or an empty save) deletes the setting
 bool ZephyrPreferenceBackend::sync() { return this->export_to(settings_save_one) == 0; }
 
+bool ZephyrPreferenceHandle::save(const uint8_t *data, size_t len) {
+  return this->backend_ != nullptr && this->backend_->save(data, len);
+}
+bool ZephyrPreferenceHandle::load(uint8_t *data, size_t len) {
+  return this->backend_ != nullptr && this->backend_->load(data, len);
+}
+bool ZephyrPreferenceHandle::sync() { return this->backend_ != nullptr && this->backend_->sync(); }
+
 bool ZephyrPreferenceBackend::load(uint8_t *data, size_t len) {
   if (len != this->data.size()) {
     char key_buf[KEY_BUFFER_SIZE];

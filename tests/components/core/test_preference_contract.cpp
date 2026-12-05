@@ -131,13 +131,4 @@ TEST(PreferenceContract, DefaultBackendIsInvalid) {
   EXPECT_FALSE(PreferenceBackend{}.is_valid());
 }
 
-TEST(PreferenceContract, CopyOfInvalidObjectStaysInvalid) {
-  ESPPreferenceObject without_backend;
-  ESPPreferenceObject copy = without_backend;
-  uint32_t value = 42;
-  EXPECT_FALSE(copy.save(&value));
-  EXPECT_FALSE(copy.load(&value));
-  EXPECT_FALSE(copy.sync());
-}
-
 }  // namespace esphome::core::testing

@@ -156,6 +156,8 @@ static esp_err_t s_open_err = ESP_OK;    // NOLINT(cppcoreguidelines-avoid-non-c
 static bool s_partition_erased = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
+  if (!this->is_valid())
+    return false;
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return save_to_rtc(this->rtc_offset, this->key, this->length_words, data, len);
@@ -176,6 +178,8 @@ bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
 }
 
 bool ESP32PreferenceBackend::sync() {
+  if (!this->is_valid())
+    return false;
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return false;  // RTC memory does not survive a power loss
@@ -184,6 +188,8 @@ bool ESP32PreferenceBackend::sync() {
 }
 
 bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
+  if (!this->is_valid())
+    return false;
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return load_from_rtc(this->rtc_offset, this->key, this->length_words, data, len);

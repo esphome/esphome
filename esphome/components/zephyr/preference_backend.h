@@ -44,9 +44,9 @@ class ZephyrPreferenceHandle final {
   ZephyrPreferenceHandle() = default;
   explicit ZephyrPreferenceHandle(ZephyrPreferenceBackend *backend) : backend_(backend) {}
 
-  bool save(const uint8_t *data, size_t len) { return this->backend_->save(data, len); }
-  bool load(uint8_t *data, size_t len) { return this->backend_->load(data, len); }
-  bool sync() { return this->backend_->sync(); }
+  bool save(const uint8_t *data, size_t len);
+  bool load(uint8_t *data, size_t len);
+  bool sync();
   bool is_valid() const { return this->backend_ != nullptr; }
 
  protected:

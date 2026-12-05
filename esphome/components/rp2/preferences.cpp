@@ -132,7 +132,7 @@ bool RP2Preferences::reset() {
 
 static RP2Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-bool RP2PreferenceBackend::sync() { return get_preferences()->sync(); }
+bool RP2PreferenceBackend::sync() { return this->is_valid() && get_preferences()->sync(); }
 
 RP2Preferences *get_preferences() { return &s_preferences; }
 

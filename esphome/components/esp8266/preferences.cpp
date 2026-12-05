@@ -126,14 +126,15 @@ static constexpr size_t PREF_MAX_BUFFER_WORDS =
     ESP8266_FLASH_STORAGE_SIZE > RTC_NORMAL_REGION_WORDS ? ESP8266_FLASH_STORAGE_SIZE : RTC_NORMAL_REGION_WORDS;
 
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (rtc_pref_bytes_to_words(len) != this->length_words)
+  // A default backend has length 0 too, so only the storage check refuses a zero-length save
+  if (!this->is_valid() || rtc_pref_bytes_to_words(len) != this->length_words)
     return false;
   const size_t buffer_size = static_cast<size_t>(this->length_words) + 1;
   if (buffer_size > PREF_MAX_BUFFER_WORDS)
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
   rtc_pref_encode(buffer, this->type, this->length_words, data, len);
-  return this->in_flash() ? save_to_flash(this->offset, buffer, buffer_size)
+  return this->is_flash() ? save_to_flash(this->offset, buffer, buffer_size)
                           : save_to_rtc(this->offset, buffer, buffer_size);
 }
 
@@ -144,7 +145,7 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   if (buffer_size > PREF_MAX_BUFFER_WORDS)
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  bool ret = this->in_flash() ? load_from_flash(this->offset, buffer, buffer_size)
+  bool ret = this->is_flash() ? load_from_flash(this->offset, buffer, buffer_size)
                               : load_from_rtc(this->offset, buffer, buffer_size);
   if (!ret)
     return false;
@@ -242,7 +243,7 @@ bool ESP8266Preferences::reset() {
 static ESP8266Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // RTC memory does not survive a power loss
-bool ESP8266PreferenceBackend::sync() { return this->in_flash() && get_preferences()->sync(); }
+bool ESP8266PreferenceBackend::sync() { return this->is_flash() && get_preferences()->sync(); }
 
 ESP8266Preferences *get_preferences() { return &s_preferences; }
 

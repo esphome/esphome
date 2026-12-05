@@ -18,7 +18,7 @@ class ESP8266PreferenceBackend final {
   bool load(uint8_t *data, size_t len);
   bool sync();
   bool is_valid() const { return this->storage != PreferenceStorage::PREFERENCE_STORAGE_NONE; }
-  bool in_flash() const { return this->storage == PreferenceStorage::PREFERENCE_STORAGE_FLASH; }
+  bool is_flash() const { return this->storage == PreferenceStorage::PREFERENCE_STORAGE_FLASH; }
 
   uint32_t type = 0;
   uint16_t offset = 0;
