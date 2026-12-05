@@ -136,8 +136,7 @@ void LvglOrtho::setup() {
     // The pinned renderer installs exactly two event hooks on its first takeover.
     // Its return value alone does not detect event allocation failure.
     const auto event_count = lv_display_get_event_count(this->disp_);
-    if (!lv_draw_ortho_take_sync(this->disp_) ||
-        lv_display_get_event_count(this->disp_) != event_count + 2) {
+    if (!lv_draw_ortho_take_sync(this->disp_) || lv_display_get_event_count(this->disp_) != event_count + 2) {
       // No frame has been rendered or submitted. Rebind the untouched stock
       // allocation before releasing synchronization, so release cannot repair
       // or write to the native panel buffers.
