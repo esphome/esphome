@@ -12,6 +12,14 @@
 #include <cstring>
 #include <vector>
 
+#ifdef USE_ESP32_NVS_PLAINTEXT_MIGRATION
+#include <esp_partition.h>
+// Also catches ESP-IDF builds that link arduino-esp32 as a component, which config validation cannot see
+#if defined(USE_ARDUINO) && !defined(CLANG_TIDY)
+#error "migrate_plaintext cannot be used with arduino-esp32: initArduino() starts NVS before the data is moved"
+#endif
+#endif
+
 namespace esphome::esp32 {
 
 ESPHOME_LOG_TAG(TAG, "preferences");
@@ -155,6 +163,275 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
 static esp_err_t s_open_err = ESP_OK;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_partition_erased = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+#ifdef USE_ESP32_NVS_PLAINTEXT_MIGRATION
+// Moves a plaintext NVS partition into encrypted NVS instead of losing it.
+//
+// Before the encrypted nvs_flash_init(), a partition found to hold plaintext entries is read in full and held in RAM,
+// and the entries are written back once encryption is on. All namespaces are moved, not only ESPHome's. Values that
+// cannot be read are lost and counted as such in the log.
+
+// Nothing is moved unless at least this many entries were copied. Encrypted data read as plaintext fails the CRC of
+// each entry, so this keeps a chance pass of one CRC from starting a migration.
+static constexpr size_t MIGRATION_MIN_ENTRIES = 2;
+
+// Header of one entry in the migration buffer, the value follows it.
+struct MigrationRecord {
+  char namespace_name[NVS_NS_NAME_MAX_SIZE];
+  char key[NVS_KEY_NAME_MAX_SIZE];
+  uint32_t length;
+  nvs_type_t type;
+};
+
+// The entries copied into RAM, as MigrationRecords
+struct MigrationCopy {
+  RAMUniquePtr<uint8_t[]> buffer;
+  size_t size{0};
+};
+
+// Outcome, logged from the first make_preference() call like s_open_err.
+struct MigrationResult {
+  esp_err_t err{ESP_OK};
+  esp_err_t erase_err{ESP_OK};  // the entries can still be moved, but the old plaintext may stay in flash
+  uint32_t moved{0};
+  uint32_t failed{0};
+};
+static MigrationResult s_migration;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static size_t migration_record_size(size_t length) { return (sizeof(MigrationRecord) + length + 3) & ~size_t{3}; }
+
+template<typename T>
+static esp_err_t migration_get(esp_err_t (*get)(nvs_handle_t, const char *, T *), nvs_handle_t handle, const char *key,
+                               uint8_t *out, size_t *length) {
+  T value;
+  const esp_err_t err = get(handle, key, &value);
+  if (err == ESP_OK && out != nullptr)
+    memcpy(out, &value, sizeof(T));
+  *length = sizeof(T);
+  return err;
+}
+
+template<typename T>
+static esp_err_t migration_set(esp_err_t (*set)(nvs_handle_t, const char *, T), nvs_handle_t handle, const char *key,
+                               const uint8_t *in) {
+  T value;
+  memcpy(&value, in, sizeof(T));
+  return set(handle, key, value);
+}
+
+// Reads one value of any type as raw bytes. With out=null, only sets length to the size the value needs.
+static esp_err_t migration_read_value(nvs_handle_t handle, nvs_type_t type, const char *key, uint8_t *out,
+                                      size_t *length) {
+  switch (type) {
+    case NVS_TYPE_U8:
+      return migration_get(nvs_get_u8, handle, key, out, length);
+    case NVS_TYPE_I8:
+      return migration_get(nvs_get_i8, handle, key, out, length);
+    case NVS_TYPE_U16:
+      return migration_get(nvs_get_u16, handle, key, out, length);
+    case NVS_TYPE_I16:
+      return migration_get(nvs_get_i16, handle, key, out, length);
+    case NVS_TYPE_U32:
+      return migration_get(nvs_get_u32, handle, key, out, length);
+    case NVS_TYPE_I32:
+      return migration_get(nvs_get_i32, handle, key, out, length);
+    case NVS_TYPE_U64:
+      return migration_get(nvs_get_u64, handle, key, out, length);
+    case NVS_TYPE_I64:
+      return migration_get(nvs_get_i64, handle, key, out, length);
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+    case NVS_TYPE_FLOAT:
+      return migration_get(nvs_get_float, handle, key, out, length);
+    case NVS_TYPE_DOUBLE:
+      return migration_get(nvs_get_double, handle, key, out, length);
+#endif
+    case NVS_TYPE_STR:  // length includes the terminating null
+      return nvs_get_str(handle, key, reinterpret_cast<char *>(out), length);
+    case NVS_TYPE_BLOB:
+      return nvs_get_blob(handle, key, out, length);
+    default:
+      return ESP_ERR_NOT_SUPPORTED;
+  }
+}
+
+static esp_err_t migration_write_value(nvs_handle_t handle, nvs_type_t type, const char *key, const uint8_t *in,
+                                       size_t length) {
+  switch (type) {
+    case NVS_TYPE_U8:
+      return migration_set(nvs_set_u8, handle, key, in);
+    case NVS_TYPE_I8:
+      return migration_set(nvs_set_i8, handle, key, in);
+    case NVS_TYPE_U16:
+      return migration_set(nvs_set_u16, handle, key, in);
+    case NVS_TYPE_I16:
+      return migration_set(nvs_set_i16, handle, key, in);
+    case NVS_TYPE_U32:
+      return migration_set(nvs_set_u32, handle, key, in);
+    case NVS_TYPE_I32:
+      return migration_set(nvs_set_i32, handle, key, in);
+    case NVS_TYPE_U64:
+      return migration_set(nvs_set_u64, handle, key, in);
+    case NVS_TYPE_I64:
+      return migration_set(nvs_set_i64, handle, key, in);
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+    case NVS_TYPE_FLOAT:
+      return migration_set(nvs_set_float, handle, key, in);
+    case NVS_TYPE_DOUBLE:
+      return migration_set(nvs_set_double, handle, key, in);
+#endif
+    case NVS_TYPE_STR:
+      return nvs_set_str(handle, key, reinterpret_cast<const char *>(in));
+    case NVS_TYPE_BLOB:
+      return nvs_set_blob(handle, key, in, length);
+    default:
+      return ESP_ERR_NVS_TYPE_MISMATCH;
+  }
+}
+
+// Walks every entry of the initialized plaintext partition. With buffer=null, only adds up the space the records need
+// in used; otherwise also copies them into buffer. Sets count to the number of entries copied or to copy.
+static esp_err_t migration_scan(uint8_t *buffer, size_t capacity, size_t *used, size_t *count) {
+  size_t pos = 0;
+  *count = 0;
+  nvs_iterator_t it = nullptr;
+  esp_err_t err = nvs_entry_find(NVS_DEFAULT_PART_NAME, nullptr, NVS_TYPE_ANY, &it);
+  esp_err_t copy_err = ESP_OK;
+  while (err == ESP_OK) {
+    nvs_entry_info_t info;
+    nvs_entry_info(it, &info);
+    nvs_handle_t handle;
+    esp_err_t read_err = nvs_open_from_partition(NVS_DEFAULT_PART_NAME, info.namespace_name, NVS_READONLY, &handle);
+    if (read_err == ESP_OK) {
+      size_t length = 0;
+      read_err = migration_read_value(handle, info.type, info.key, nullptr, &length);
+      const size_t record_size = migration_record_size(length);
+      if (read_err == ESP_OK && buffer != nullptr) {
+        if (pos + record_size > capacity) {
+          copy_err = ESP_ERR_NVS_NOT_ENOUGH_SPACE;  // the partition changed between the two passes
+        } else {
+          MigrationRecord record{};
+          memcpy(record.namespace_name, info.namespace_name, sizeof(record.namespace_name));
+          memcpy(record.key, info.key, sizeof(record.key));
+          record.length = length;
+          record.type = info.type;
+          memcpy(buffer + pos, &record, sizeof(record));
+          read_err = migration_read_value(handle, info.type, info.key, buffer + pos + sizeof(record), &length);
+        }
+      }
+      nvs_close(handle);
+      if (read_err == ESP_OK && copy_err == ESP_OK) {
+        pos += record_size;
+        (*count)++;
+      }
+    }
+    if (copy_err != ESP_OK)
+      break;
+    // An entry that cannot be read is discarded with the rest: count it as lost, once
+    if (read_err != ESP_OK && buffer != nullptr) {
+      s_migration.failed++;
+      s_migration.err = read_err;
+    }
+    err = nvs_entry_next(&it);
+  }
+  nvs_release_iterator(it);
+  *used = pos;
+  if (copy_err != ESP_OK)
+    return copy_err;
+  return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
+// Copies a plaintext partition into copy without changing it. Returns false when there is nothing to move.
+//
+// The partition is opened through a read-only copy: the partition layer refuses every write and erase on it, so NVS
+// cannot change the data while loading it. NVS checks the CRC of every entry on load and tries to erase the ones that
+// fail, which the read-only partition refuses, so encrypted data fails to open. So does a plaintext partition holding
+// anything the loader would repair. All of these end here, as does a blank partition, silently, and the default
+// handling runs as without the migration.
+static bool migration_read_plaintext(MigrationCopy &copy) {
+  const esp_partition_t *partition =
+      esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, NVS_DEFAULT_PART_NAME);
+  if (partition == nullptr)
+    return false;
+  static esp_partition_t read_only_partition;
+  read_only_partition = *partition;
+  read_only_partition.readonly = true;  // NVS keeps this pointer until the partition is deinitialized
+  if (nvs_flash_init_partition_ptr(&read_only_partition) != ESP_OK)
+    return false;
+
+  size_t size = 0;
+  size_t count = 0;
+  esp_err_t err = migration_scan(nullptr, 0, &size, &count);
+  if (err == ESP_OK && count >= MIGRATION_MIN_ENTRIES) {
+    copy.buffer = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(size);
+    err = copy.buffer == nullptr ? ESP_ERR_NO_MEM : migration_scan(copy.buffer.get(), size, &size, &count);
+  }
+  nvs_flash_deinit_partition(NVS_DEFAULT_PART_NAME);
+  if (err != ESP_OK || count < MIGRATION_MIN_ENTRIES) {
+    s_migration.err = err;   // ESP_OK when there was too little to move, which is not worth a log line
+    s_migration.failed = 0;  // nothing is discarded, so entries skipped by the copy are not lost
+    return false;
+  }
+  copy.size = size;
+  return true;
+}
+
+// Writes back what migration_read_plaintext() kept, right after the encrypted nvs_flash_init().
+static void migration_restore(const MigrationCopy &copy) {
+  for (size_t pos = 0; pos < copy.size;) {
+    const uint8_t *data = copy.buffer.get() + pos;
+    MigrationRecord record;
+    memcpy(&record, data, sizeof(record));
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(record.namespace_name, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+      err = migration_write_value(handle, record.type, record.key, data + sizeof(record), record.length);
+      if (err == ESP_OK)
+        err = nvs_commit(handle);
+      nvs_close(handle);
+    }
+    if (err == ESP_OK) {
+      s_migration.moved++;
+    } else {
+      s_migration.failed++;
+      s_migration.err = err;
+    }
+    pos += migration_record_size(record.length);
+  }
+}
+
+// Replaces nvs_flash_init() when the migration is built in. The partition is erased before the encrypted init: that
+// init would discard the current plaintext entries, but older values already marked erased stay readable in flash. If
+// the encryption key cannot be read or created, the init fails and every entry is reported as lost.
+static void migration_flash_init() {
+  MigrationCopy copy;
+  const bool migrating = migration_read_plaintext(copy);
+  if (migrating)
+    s_migration.erase_err = nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME);
+  const esp_err_t init_err = nvs_flash_init();
+  if (migrating) {
+    migration_restore(copy);
+    // Without NVS every write-back fails: report why NVS did not start instead of each write's error
+    if (init_err != ESP_OK)
+      s_migration.err = init_err;
+  }
+}
+
+static void migration_log_result() {
+  if (s_migration.failed > 0) {
+    ESP_LOGE(TAG, "Moved %" PRIu32 " entries to encrypted NVS, %" PRIu32 " lost. Last error: %s", s_migration.moved,
+             s_migration.failed, esp_err_to_name(s_migration.err));
+  } else if (s_migration.err != ESP_OK) {
+    ESP_LOGE(TAG, "Could not move plaintext NVS to encrypted NVS: %s", esp_err_to_name(s_migration.err));
+  } else if (s_migration.moved > 0) {
+    ESP_LOGI(TAG, "Moved %" PRIu32 " entries to encrypted NVS", s_migration.moved);
+  }
+  if (s_migration.erase_err != ESP_OK) {
+    ESP_LOGE(TAG, "Could not erase the plaintext NVS, old values may remain in flash: %s",
+             esp_err_to_name(s_migration.erase_err));
+  }
+  s_migration = {};
+}
+#endif  // USE_ESP32_NVS_PLAINTEXT_MIGRATION
+
 bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (!this->in_flash)
@@ -214,7 +491,11 @@ void ESP32Preferences::open() {
   // Runs from app_main() before the logger is initialized; any logging here
   // must be deferred. See s_open_err and make_preference() below.
   // Components that need NVS check nvs_handle instead of initializing it again.
+#ifdef USE_ESP32_NVS_PLAINTEXT_MIGRATION
+  migration_flash_init();
+#else
   nvs_flash_init();
+#endif
 
   Metadata metadata{};
   bool adopt_latest_format = false;
@@ -268,7 +549,23 @@ void ESP32Preferences::open() {
   s_format = metadata.format;
 }
 
+// open() runs before the logger exists, so its outcome is logged from the first make_preference() call, whichever
+// storage that call asks for. Each message is cleared once logged.
+static void log_deferred_open_result(uint32_t nvs_handle) {
+  if (s_open_err != ESP_OK) {
+    const LogString *outcome = nvs_handle == 0      ? LOG_STR("NVS unavailable")
+                               : s_partition_erased ? LOG_STR("erased the whole NVS partition")
+                                                    : LOG_STR("erased the stored preferences");
+    ESP_LOGW(TAG, "Open failed: %s - %s", esp_err_to_name(s_open_err), LOG_STR_ARG(outcome));
+    s_open_err = ESP_OK;
+  }
+#ifdef USE_ESP32_NVS_PLAINTEXT_MIGRATION
+  migration_log_result();
+#endif
+}
+
 ESPPreferenceObject ESP32Preferences::make_preference(size_t length, uint32_t type, bool in_flash) {
+  log_deferred_open_result(this->nvs_handle);
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (!in_flash)
     return this->make_rtc_preference_(length, type);
@@ -289,13 +586,7 @@ ESPPreferenceObject ESP32Preferences::make_preference(size_t length, uint32_t ty
 }
 
 ESPPreferenceObject ESP32Preferences::make_preference(size_t length, uint32_t type) {
-  if (s_open_err != ESP_OK) {
-    const LogString *outcome = this->nvs_handle == 0 ? LOG_STR("NVS unavailable")
-                               : s_partition_erased  ? LOG_STR("erased the whole NVS partition")
-                                                     : LOG_STR("erased the stored preferences");
-    ESP_LOGW(TAG, "Open failed: %s - %s", esp_err_to_name(s_open_err), LOG_STR_ARG(outcome));
-    s_open_err = ESP_OK;
-  }
+  log_deferred_open_result(this->nvs_handle);
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
   return ESPPreferenceObject(new ESP32PreferenceBackend(this->make_backend_(type)));
 }
