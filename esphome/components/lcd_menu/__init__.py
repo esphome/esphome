@@ -6,7 +6,7 @@ from esphome.components.display_menu_base import (
     display_menu_to_code,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_DIMENSIONS, CONF_DISPLAY_ID, CONF_ID
+from esphome.const import CONF_DIMENSIONS, CONF_DISPLAY_ID
 from esphome.core.entity_helpers import inherit_property_from
 from esphome.types import ConfigType
 
@@ -59,8 +59,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await cg.add_variable(var.set_display, config[CONF_DISPLAY_ID])
     cg.add(var.set_dimensions(config[CONF_DIMENSIONS][0], config[CONF_DIMENSIONS][1]))
     await display_menu_to_code(var, config)

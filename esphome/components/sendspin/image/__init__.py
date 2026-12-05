@@ -188,8 +188,8 @@ async def to_code(config: ConfigType) -> None:
     if settings.placeholder is not None:
         cg.add(current_image.set_placeholder(settings.placeholder))
 
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         config[CONF_SLOT],
         current_image,
         settings.width,
@@ -199,7 +199,6 @@ async def to_code(config: ConfigType) -> None:
         settings.transparent,
         settings.byte_order_big_endian,
     )
-    await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_SENDSPIN_ID])
 
     if (transition_image := config.get(CONF_TRANSITION_IMAGE)) is not None:

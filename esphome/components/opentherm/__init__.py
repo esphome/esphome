@@ -83,8 +83,7 @@ async def to_code(config: dict[str, Any]) -> None:
     if CORE.is_esp32:
         include_builtin_idf_component("esp_driver_gptimer")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     # Set pins
     await cg.add_pin(var.set_in_pin, config[CONF_IN_PIN])

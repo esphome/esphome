@@ -307,8 +307,7 @@ async def to_code(config: ConfigType) -> None:
     if get_logger_level() in ("VERBOSE", "VERY_VERBOSE"):
         enable_mdns_storage()
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     # With both wifi and ethernet, the _esphomelib "network" TXT value follows the
     # connected interface. The OpenThread SRP client registers the services once,

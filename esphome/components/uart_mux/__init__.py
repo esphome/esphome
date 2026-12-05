@@ -56,8 +56,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     bridge = await cg.get_variable(config[CONF_BRIDGE_ID])
-    var = cg.new_Pvariable(config[CONF_ID], bridge)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, bridge)
     if config[CONF_INITIAL_ROUTE] == ROUTE_LOCAL:
         cg.add(var.set_start_local(True))
 

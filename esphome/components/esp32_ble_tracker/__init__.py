@@ -26,7 +26,6 @@ from esphome.const import (
     CONF_AP,
     CONF_CONTINUOUS,
     CONF_DURATION,
-    CONF_ID,
     CONF_INTERVAL,
     CONF_MAX_CONNECTIONS,
     CONF_TRIGGER_ID,
@@ -295,8 +294,7 @@ async def to_code(config: ConfigType) -> None:
     # Selects the BLEHub alias arm in ble_device_base/ble_hub_impl.h.
     cg.add_define("USE_ESP32_BLE_TRACKER")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     parent = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
     esp32_ble.register_gap_event_handler(parent, var)

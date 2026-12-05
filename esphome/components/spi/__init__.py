@@ -497,8 +497,7 @@ async def to_code(configs: list[ConfigType]) -> None:
     if CORE.using_arduino and not CORE.is_esp32:
         cg.add_library("SPI", None)
     for spi in configs:
-        var = cg.new_Pvariable(spi[CONF_ID])
-        await cg.register_component(var, spi)
+        var = await cg.new_component(spi)
         await cg.add_pin(var.set_clk, spi[CONF_CLK_PIN])
         await cg.add_pin(var.set_miso, spi.get(CONF_MISO_PIN))
         await cg.add_pin(var.set_mosi, spi.get(CONF_MOSI_PIN))

@@ -731,8 +731,7 @@ _CALLBACK_AUTOMATIONS = (
 
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     # Add required libraries for ESP8266 and LibreTiny
     if CORE.is_libretiny:

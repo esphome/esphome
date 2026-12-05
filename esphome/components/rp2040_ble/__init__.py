@@ -2,7 +2,7 @@ from collections.abc import Callable, MutableMapping
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_ENABLE_ON_BOOT, CONF_ID
+from esphome.const import CONF_ENABLE_ON_BOOT
 from esphome.core import CORE
 from esphome.types import ConfigType
 
@@ -104,8 +104,7 @@ def add_btstack_pool_overrides() -> None:
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_enable_on_boot(config[CONF_ENABLE_ON_BOOT]))
 
