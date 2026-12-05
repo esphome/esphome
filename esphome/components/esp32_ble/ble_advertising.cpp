@@ -105,9 +105,9 @@ esp_err_t BLEAdvertising::services_advertisement_() {
 }
 
 void BLEAdvertising::start() {
-  if (this->current_adv_index_ == -1 && !this->advertise_services_ && !this->raw_advertisements_callbacks_.empty()) {
+  // nothing standard to advertise: start on the first raw advertisement right away
+  if (this->current_adv_index_ == -1 && !this->has_services_() && !this->raw_advertisements_callbacks_.empty())
     this->current_adv_index_ = 0;
-  }
   if (this->current_adv_index_ == -1) {
     this->services_advertisement_();
   } else {
@@ -133,16 +133,18 @@ void BLEAdvertising::loop() {
     this->start_pending_ = false;
     this->start();
   }
-  // Nothing to rotate between: a lone raw advertisement without the services one.
-  if (this->raw_advertisements_callbacks_.size() < (this->advertise_services_ ? 1u : 2u)) {
+  const uint32_t now = App.get_loop_component_start_time();
+  // one slot (e.g. a lone iBeacon) stays on air, no stop/start gap every cycle; keep the timer
+  // current so it gets a full cycle once another slot joins
+  if (this->slot_count_() < 2) {
+    this->last_advertisement_time_ = now;
     return;
   }
-  const uint32_t now = App.get_loop_component_start_time();
   if (now - this->last_advertisement_time_ > this->advertising_cycle_time_) {
     this->stop();
     this->current_adv_index_ += 1;
     if (static_cast<size_t>(this->current_adv_index_) >= this->raw_advertisements_callbacks_.size()) {
-      this->current_adv_index_ = this->advertise_services_ ? -1 : 0;
+      this->current_adv_index_ = this->has_services_() ? -1 : 0;
     }
     this->start();
     this->last_advertisement_time_ = now;
