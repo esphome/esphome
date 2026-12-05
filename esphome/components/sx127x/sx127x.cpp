@@ -138,7 +138,12 @@ void SX127x::fail_(const LogString *reason) {
 const LogString *SX127x::configure_radio_() {
   // Until this succeeds; a held packet is discarded
   this->state_ = RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
-  this->applied_ = {this->frequency_, this->payload_length_, this->modulation_, this->packet_mode_, this->rx_start_};
+  // The preamble and sync word, with a byte to spare
+  const uint32_t preamble_hold_ms =
+      this->modulation_ == MOD_LORA ? 0
+                                    : (this->preamble_size_ + this->sync_value_.size() + 1) * 8000 / this->bitrate_ + 1;
+  this->applied_ = {this->frequency_,  this->payload_length_, preamble_hold_ms,
+                    this->modulation_, this->packet_mode_,    this->rx_start_};
 #ifdef USE_SX127X_LONG_PACKET
   this->applied_.payload_length_func = this->payload_length_func_;
   if (this->is_long_packet_mode_()) {
@@ -479,6 +484,56 @@ bool SX127x::resume_() {
     this->write_register_(REG_IRQ_FLAGS, 0xFF);
   }
   return this->applied_.rx_start ? this->enter_rx_() : this->set_mode_(this->applied_.modulation, MODE_SLEEP);
+}
+
+float SX127x::get_rssi_instant() {
+  if (this->state_ != RadioState::RADIO_STATE_IDLE) {
+    return NAN;
+  }
+  // The mode register, not rx_start: an action can start or stop receiving
+  const uint8_t mode = this->read_register_(REG_OP_MODE) & MODE_MASK;
+  // With a preamble trigger the chip can report FS-RX while it listens; set_mode_() accepts it for RX too
+  if (mode != MODE_RX && mode != MODE_RX_SINGLE && mode != MODE_RX_FS) {
+    return NAN;
+  }
+  if (this->applied_.modulation == MOD_LORA) {
+    // The modem status follows the signal from its preamble on, so it is never left set
+    if ((this->read_register_(REG_IRQ_FLAGS) & RX_DONE) != 0 ||
+        (this->read_register_(REG_MODEM_STAT) &
+         (MODEM_STAT_SIGNAL_DETECTED | MODEM_STAT_SIGNAL_SYNCHRONIZED | MODEM_STAT_HEADER_VALID)) != 0) {
+      return NAN;
+    }
+    return (float) this->read_register_(REG_RSSI_VALUE) -
+           (this->applied_.frequency > 700000000 ? RSSI_OFFSET_HF : RSSI_OFFSET_LF);
+  }
+#ifdef USE_SX127X_LONG_PACKET
+  if (this->packet_received_length_ > 0) {
+    return NAN;
+  }
+#endif
+  // Bytes in the FIFO belong to a packet that is arriving or has not been read yet
+  if (this->applied_.packet_mode &&
+      (this->read_register_(REG_IRQ_FLAGS2) & (PAYLOAD_READY | FIFO_EMPTY)) != FIFO_EMPTY) {
+    return NAN;
+  }
+  const uint8_t flags1 = this->read_register_(REG_IRQ_FLAGS_1);
+  if (flags1 & IRQ_FLAGS_1_SYNC_ADDRESS_MATCH) {
+    return NAN;
+  }
+  if ((flags1 & IRQ_FLAGS_1_PREAMBLE_DETECT) == 0) {
+    this->preamble_seen_ = false;
+    return rssi_dbm(this->read_register_(REG_RSSI_VALUE_FSK));
+  }
+  const uint32_t now = App.get_loop_component_start_time();
+  if (!this->preamble_seen_) {
+    this->preamble_seen_ = true;
+    this->preamble_seen_ms_ = now;
+  } else if (now - this->preamble_seen_ms_ >= this->applied_.preamble_hold_ms) {
+    // The flag stays set when no sync word follows: a lone preamble, or noise taken as one
+    this->write_register_(REG_IRQ_FLAGS_1, IRQ_FLAGS_1_PREAMBLE_DETECT);
+    this->preamble_seen_ = false;
+  }
+  return NAN;
 }
 
 bool SX127x::is_receiving() {
