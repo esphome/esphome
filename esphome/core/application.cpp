@@ -162,14 +162,16 @@ uint32_t PollingComponent::run_due_polls(PollingComponent *const *first, Polling
     PollingComponent *poller = *first;
     if (poller == nullptr || !poller->is_poller_armed_())
       continue;
-    if (static_cast<int32_t>(tick - poller->next_update_) >= 0) {
+    uint32_t deadline = poller->next_update_;
+    if (static_cast<int32_t>(tick - deadline) >= 0) {
       // Re-arm before update() so a stop_poller() or start_poller() inside it wins.
       // 0 re-arms 1 ms ahead so the loop still sleeps, as the scheduler's 0 -> 1 ms did.
       const uint32_t interval = poller->get_update_interval();
       if (use_poll_deadline(interval)) {
         poller->next_update_ = tick + (interval != 0 ? interval : 1);
       } else {
-        poller->start_poller();
+        // Listed: the walk is iterating the table, so skip start_poller()'s scan of it
+        poller->start_poller_(true);
       }
       // Skipped while failed but kept armed: a component that recovers polls again
       if (!poller->is_failed()) {
@@ -178,9 +180,11 @@ uint32_t PollingComponent::run_due_polls(PollingComponent *const *first, Polling
         now = guard.finish();
         App.feed_wdt_with_time(now);
       }
+      if (!poller->is_poller_armed_())
+        continue;
+      deadline = poller->next_update_;
     }
-    if (poller->is_poller_armed_())
-      App.note_poll_deadline_(poller->next_update_);
+    App.note_poll_deadline_(deadline);
   }
   return now;
 }
