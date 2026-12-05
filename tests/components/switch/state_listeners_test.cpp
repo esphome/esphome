@@ -46,7 +46,7 @@ static void turn_back_off(const bool &state) {
     reverting.turn_off();
 }
 
-// Every listener in source `source` saw the nested false and the outer true
+// Every listener in `sources` saw the nested false and the outer true
 static void expect_both_states(std::initializer_list<int> sources) {
   for (int source : sources) {
     std::vector<bool> states;
