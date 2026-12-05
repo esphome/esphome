@@ -189,14 +189,14 @@ def test_slot_counter_emits_requested_count() -> None:
 def test_slot_counter_keyed_emits_largest_count() -> None:
     """Keyed requests size storage every key declares at the same capacity:
     the define is the busiest key's count, not the total over all keys."""
-    request = ch.slot_counter("TEST_SLOT_COUNTKEY_ENTITYED")
+    request = ch.slot_counter("TEST_SLOT_COUNT_KEYED")
     request("rx_a")
     request("rx_a")
     request("rx_a")
     request("rx_b")
-    assert ch.get_slot_count("TEST_SLOT_COUNTKEY_ENTITYED") == 3
+    assert ch.get_slot_count("TEST_SLOT_COUNT_KEYED") == 3
     ch.CORE.flush_tasks()
-    assert get_define_value("TEST_SLOT_COUNTKEY_ENTITYED") == "3"
+    assert get_define_value("TEST_SLOT_COUNT_KEYED") == "3"
 
 
 def test_slot_counter_rejects_mixed_keyed_and_unkeyed_requests() -> None:
@@ -1066,8 +1066,10 @@ def test_entity_listeners_non_static_entity_block_in_flash() -> None:
     assert text.count("{nullptr, ") == 2
     managers = (
         "void *const esphome__listener_managers[] = "
-        "{(&static_cast<keys::Key *>(::key_rt)->press_callback_), "
-        "(&static_cast<keys::Key *>(::key_rt2)->press_callback_)};"
+        "{static_cast<esphome::LazyCallbackManager<void()> *>("
+        "(&static_cast<keys::Key *>(::key_rt)->press_callback_)), "
+        "static_cast<esphome::LazyCallbackManager<void()> *>("
+        "(&static_cast<keys::Key *>(::key_rt2)->press_callback_))};"
     )
     install = (
         "esphome::callback_blocks_install((&esphome__listener_blocks), 3, "
