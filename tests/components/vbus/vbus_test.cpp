@@ -44,7 +44,7 @@ class RecordingListener : public VBusListener {
   std::vector<std::vector<uint8_t>> messages;
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override { this->messages.push_back(message); }
+  void handle_message(const std::vector<uint8_t> &message) override { this->messages.push_back(message); }
 };
 
 // P1 command 0x0100, source 0x2211, destination 0x0010, two frames.

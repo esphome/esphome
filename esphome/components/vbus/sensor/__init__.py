@@ -12,7 +12,6 @@ from esphome.const import (
     CONF_SOURCE,
     CONF_TIME,
     CONF_VERSION,
-    DEVICE_CLASS_EMPTY,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_PERCENT,
     ICON_RADIATOR,
@@ -67,7 +66,6 @@ _PUMP_SPEED_SCHEMA = sensor.sensor_schema(
     unit_of_measurement=UNIT_PERCENT,
     icon=ICON_PERCENT,
     accuracy_decimals=0,
-    device_class=DEVICE_CLASS_EMPTY,
     state_class=STATE_CLASS_MEASUREMENT,
 )
 _OPERATING_HOURS_SCHEMA = sensor.sensor_schema(kind=sensor.DURATION_H)
@@ -110,7 +108,6 @@ SENSORS = {
         "flow_rate",
         sensor.sensor_schema(
             accuracy_decimals=0,
-            device_class=DEVICE_CLASS_EMPTY,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
     ),
