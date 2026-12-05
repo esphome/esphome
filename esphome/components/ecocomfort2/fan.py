@@ -18,7 +18,7 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    # The fan code is in the hub's directory, so it is compiled only when this platform is used
+    # The fan code is in the hub's directory; this keeps it out of builds without this platform
     cg.add_define("USE_ECOCOMFORT2_FAN")
     var = await fan.new_fan(config)
     await cg.register_component(var, config)

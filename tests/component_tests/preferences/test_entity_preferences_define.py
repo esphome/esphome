@@ -2,59 +2,32 @@
 
 from collections.abc import Callable
 
-import pytest
 from _pytest.mark import ParameterSet
+import pytest
 
-BINARY_OUTPUT = (
+TEMPLATE = "  - platform: template\n    id: x\n    name: x\n"
+OPTIMISTIC_TEMPLATE = TEMPLATE + "    optimistic: true\n"
+BINARY = (
     "output:\n"
     "  - platform: template\n"
     "    id: o\n"
     "    type: binary\n"
     "    write_action: []\n"
+    "{domain}:\n"
+    "  - platform: binary\n"
+    "    name: x\n"
+    "    output: o\n"
 )
 
 # Entity YAML ending where the restore_mode line goes
 ENTITIES = {
-    "alarm_control_panel": (
-        "alarm_control_panel:\n"
-        "  - platform: template\n"
-        "    name: x\n"
-        "    codes: ['1234']\n"
-    ),
-    "climate": (
-        "climate:\n"
-        "  - platform: template\n"
-        "    name: x\n"
-        "    optimistic: true\n"
-        "    supported_modes: ['OFF', HEAT]\n"
-    ),
-    "cover": (
-        "cover:\n"
-        "  - platform: template\n"
-        "    id: x\n"
-        "    name: x\n"
-        "    optimistic: true\n"
-    ),
-    "fan": (
-        BINARY_OUTPUT + "fan:\n  - platform: binary\n    name: x\n    output: o\n"
-    ),
-    "light": (
-        BINARY_OUTPUT + "light:\n  - platform: binary\n    name: x\n    output: o\n"
-    ),
-    "valve": (
-        "valve:\n"
-        "  - platform: template\n"
-        "    id: x\n"
-        "    name: x\n"
-        "    optimistic: true\n"
-    ),
-    "water_heater": (
-        "water_heater:\n"
-        "  - platform: template\n"
-        "    id: x\n"
-        "    name: x\n"
-        "    optimistic: true\n"
-    ),
+    "alarm_control_panel": f"alarm_control_panel:\n{TEMPLATE}    codes: ['1234']\n",
+    "climate": f"climate:\n{OPTIMISTIC_TEMPLATE}    supported_modes: ['OFF', HEAT]\n",
+    "cover": f"cover:\n{OPTIMISTIC_TEMPLATE}",
+    "fan": BINARY.format(domain="fan"),
+    "light": BINARY.format(domain="light"),
+    "valve": f"valve:\n{OPTIMISTIC_TEMPLATE}",
+    "water_heater": f"water_heater:\n{OPTIMISTIC_TEMPLATE}",
 }
 
 THERMOSTAT = (
