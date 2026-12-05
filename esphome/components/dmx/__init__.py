@@ -79,7 +79,7 @@ def _final_validate(config) -> None:
         )
 
     logger_uart = logger.serial_hardware_uart()
-    if logger_uart is not None and uart_num == logger_uart:
+    if logger_uart is not None and logger_uart == f"UART{uart_num}":
         raise cv.Invalid(
             f"uart_num: {uart_num} conflicts with the logger hardware UART. "
             f"Choose a different uart_num, or set logger baud_rate: 0 / "
