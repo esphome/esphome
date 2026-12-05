@@ -599,12 +599,14 @@ class PollingComponent : public Component {
   uint32_t next_update_{0};  ///< Deadline of the next update() while armed
 };
 
+// At namespace scope: a function-local tag in a template stays in RAM on ESP8266
+ESPHOME_LOG_TAG(DECLARED_POLLER_TAG, "component");
+
 /// Called by codegen for a component Python declares as a PollingComponent. Logs when its C++ class is not
 /// one, which then runs as a plain Component; compiles to nothing for a real PollingComponent.
 template<typename T> void check_declared_poller(T *component) {
   if constexpr (!std::is_base_of_v<PollingComponent, T>) {
-    ESPHOME_LOG_TAG(TAG, "component");
-    ESP_LOGE(TAG, "%s is declared as a PollingComponent in Python but is not one in C++",
+    ESP_LOGE(DECLARED_POLLER_TAG, "%s is declared as a PollingComponent in Python but is not one in C++",
              LOG_STR_ARG(component->get_component_log_str()));
   }
 }
