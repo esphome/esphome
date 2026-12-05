@@ -1,0 +1,13 @@
+# A hub with no ecocomfort2 fan beside a fan that never restores its state
+packages:
+  ble: !include ../../test_build_components/common/ble/esp32-idf.yaml
+
+ble_client:
+  - mac_address: 01:02:03:04:05:06
+    id: ecocomfort2_ble_1
+
+ecocomfort2:
+  - id: ecocomfort2_hub_1
+    ble_client_id: ecocomfort2_ble_1
+
+demo:
