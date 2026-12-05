@@ -10,7 +10,6 @@
 #include "esphome/core/version.h"
 #include "esphome/core/hal.h"
 #include <algorithm>
-#include <limits>
 #include <ranges>
 
 #ifdef USE_STATUS_LED
