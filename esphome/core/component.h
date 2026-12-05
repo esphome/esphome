@@ -6,7 +6,6 @@
 #include <functional>
 #include <limits>
 #include <string>
-#include <type_traits>
 
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
@@ -99,10 +98,12 @@ inline constexpr uint8_t STATUS_LED_ERROR = 0x10;
 inline constexpr uint8_t COMPONENT_HAS_LOOP = 0x20;
 // Bit 6 on Application::app_state_ (ONLY) — set at the end of
 // Application::setup(). Component::status_clear_*_slow_path_() uses this to
-// decide whether to propagate clears to App.app_state_. Never set on a
-// Component's component_state_.
+// decide whether to propagate clears to App.app_state_. On a Component's
+// component_state_ bit 6 is COMPONENT_IS_POLLER instead.
 inline constexpr uint8_t APP_STATE_SETUP_COMPLETE = 0x40;
-// Bit 7: a PollingComponent whose update() runs from the App poll deadline (PollingComponent only)
+// Bit 6: the component is a PollingComponent, set by its constructor
+inline constexpr uint8_t COMPONENT_IS_POLLER = 0x40;
+// Bit 7: a PollingComponent whose update() runs from the App poll deadline
 inline constexpr uint8_t COMPONENT_POLLER_ARMED = 0x80;
 
 inline constexpr uint8_t WARN_IF_BLOCKING_OVER_CS = 5U;  // 50ms in centiseconds (1cs = 10ms)
@@ -200,8 +201,10 @@ class Component {
    */
   virtual void on_powerdown() {}
 
-  /// The state byte without the PollingComponent armed bit, so it compares equal to COMPONENT_STATE_* as before.
-  uint8_t get_component_state() const { return static_cast<uint8_t>(this->component_state_ & ~COMPONENT_POLLER_ARMED); }
+  /// The state byte without the PollingComponent bits, so it compares equal to COMPONENT_STATE_* as before.
+  uint8_t get_component_state() const {
+    return static_cast<uint8_t>(this->component_state_ & ~(COMPONENT_IS_POLLER | COMPONENT_POLLER_ARMED));
+  }
 
   /** Reset this component back to the construction state to allow setup to run again.
    *
@@ -365,6 +368,7 @@ class Component {
 
  protected:
   friend class Application;
+  friend class PollingComponent;  // The poll walk reads component_state_ through Component *
   friend void ::setup();
   friend void ::original_setup();
 
@@ -529,7 +533,7 @@ class Component {
   /// Bit 3: STATUS_LED_WARNING
   /// Bit 4: STATUS_LED_ERROR
   /// Bit 5: Has overridden loop() (set at registration time)
-  /// Bit 6: Unused - reserved for future expansion
+  /// Bit 6: COMPONENT_IS_POLLER (PollingComponent only)
   /// Bit 7: COMPONENT_POLLER_ARMED (PollingComponent only)
   uint8_t component_state_{0x00};
   volatile bool pending_enable_loop_{false};  ///< ISR-safe flag for enable_loop_soon_any_context
@@ -582,15 +586,13 @@ class PollingComponent : public Component {
   void stop_poller();
 
  protected:
-  // Application walks the codegen poller table; tests walk a plain array through the same function
+  // Application walks its component list; tests walk a plain array through the same function
   friend class Application;
 
-  /// Run update() on each armed poller in [first, last) that is due at now and re-arm it.
+  /// Run update() on each armed poller in [first, last) that is due at now and re-arm it; skips other components.
   /// Returns the time after the last update(). Main loop only.
   /// Defined in application.h, which has App
-  static inline uint32_t run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now);
-  /// start_poller() for a poller the deadline walk covers when listed, else on the scheduler.
-  void start_poller_(bool listed);
+  static inline uint32_t run_due_polls(Component *const *first, Component *const *last, uint32_t now);
   /// Defined in application.h, which has App
   inline void arm_poller_(uint32_t deadline);
   bool is_poller_armed_() const { return (this->component_state_ & COMPONENT_POLLER_ARMED) != 0; }
@@ -603,18 +605,6 @@ class PollingComponent : public Component {
   uint32_t update_interval_;
   uint32_t next_update_{0};  ///< Deadline of the next update() while armed
 };
-
-// At namespace scope: a function-local tag in a template stays in RAM on ESP8266
-ESPHOME_LOG_TAG(DECLARED_POLLER_TAG, "component");
-
-/// Called by codegen for a component Python declares as a PollingComponent. Logs when its C++ class is not
-/// one, which then runs as a plain Component; compiles to nothing for a real PollingComponent.
-template<typename T> void check_declared_poller(T *component) {
-  if constexpr (!std::is_base_of_v<PollingComponent, T>) {
-    ESP_LOGE(DECLARED_POLLER_TAG, "%s is declared as a PollingComponent in Python but is not one in C++",
-             LOG_STR_ARG(component->get_component_log_str()));
-  }
-}
 
 // LoopBlockingGuard lives in application.h because it reads its state from App.
 

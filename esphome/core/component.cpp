@@ -402,7 +402,9 @@ void Component::set_setup_priority(float priority) {
 }
 #endif
 
-PollingComponent::PollingComponent(uint32_t update_interval) : update_interval_(update_interval) {}
+PollingComponent::PollingComponent(uint32_t update_interval) : update_interval_(update_interval) {
+  this->component_state_ |= COMPONENT_IS_POLLER;
+}
 
 void PollingComponent::call_setup() {
   // init the poller before calling setup, allowing setup to cancel it if desired
@@ -411,17 +413,9 @@ void PollingComponent::call_setup() {
   this->setup();
 }
 
-void PollingComponent::start_poller() { this->start_poller_(Application::is_listed_poller(this)); }
-
-void PollingComponent::start_poller_(bool listed) {
+// Only App's registered components are walked, so a poller never registered with App does not poll
+void PollingComponent::start_poller() {
   const uint32_t interval = this->get_update_interval();
-  if (!listed) {
-    // A poller missing from the codegen table, such as one made at run time, stays on the scheduler.
-    // set_interval() replaces an earlier interval, and "never" only cancels it.
-    this->set_interval(InternalSchedulerID::POLLING_UPDATE, interval, [this]() { this->update(); });
-    return;
-  }
-  // A listed poller never has a scheduler interval, so only the armed bit changes
   if (interval == SCHEDULER_DONT_RUN) {
     this->component_state_ &= ~COMPONENT_POLLER_ARMED;
     return;
@@ -430,11 +424,7 @@ void PollingComponent::start_poller_(bool listed) {
   this->arm_poller_(millis() + Scheduler::calculate_interval_offset(interval));
 }
 
-void PollingComponent::stop_poller() {
-  this->component_state_ &= ~COMPONENT_POLLER_ARMED;
-  // Only a poller missing from the codegen table has one; cold path
-  this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
-}
+void PollingComponent::stop_poller() { this->component_state_ &= ~COMPONENT_POLLER_ARMED; }
 
 uint32_t PollingComponent::get_update_interval() const { return this->update_interval_; }
 

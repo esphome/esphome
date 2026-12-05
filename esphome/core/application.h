@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <ctime>
 #include <limits>
 #include <span>
@@ -66,16 +65,6 @@ struct HasLoopOverride<T, std::void_t<decltype(&T::loop)>>
 static constexpr uint32_t TEARDOWN_TIMEOUT_REBOOT_MS = 1000;  // 1 second for quick reboot
 
 namespace app_lists {
-// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-/// Table entry for the object in static storage S: its PollingComponent base, or nullptr when T only
-/// claims to be one in Python. A read of a const variable, not a call, keeps the entry a constant on ESP8266.
-template<typename T, unsigned char *S, bool = std::is_base_of_v<PollingComponent, T>>
-inline PollingComponent *const POLLER_ENTRY = nullptr;
-template<typename T, unsigned char *S>
-inline PollingComponent *const POLLER_ENTRY<T, S, true> = reinterpret_cast<T *>(S);
-// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
-/// Every PollingComponent codegen registered with a static address, in flash; may hold nullptr
-extern const std::array<PollingComponent *, ESPHOME_POLLING_COMPONENT_COUNT> APP_POLLING_COMPONENT_LIST;
 #ifdef USE_DEVICES
 extern Device *const APP_DEVICE_LIST[];
 #endif
@@ -500,14 +489,6 @@ class Application {
       this->next_poll_due_ = deadline;
   }
   uint32_t __attribute__((noinline)) run_due_polls_(uint32_t now);
-  /// Whether the poll deadline walk covers this poller; cold, for start_poller()
-  static bool is_listed_poller(const PollingComponent *poller) {
-    for (const PollingComponent *listed : app_lists::APP_POLLING_COMPONENT_LIST) {
-      if (listed == poller)
-        return true;
-    }
-    return false;
-  }
 
   // RAII guard for a component loop phase. Constructor processes any pending
   // enable_loop requests from ISRs and marks in_loop_ so reentrant
@@ -720,17 +701,19 @@ inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now)
   return now;
 }
 
-// Inlined into Application::run_due_polls_(), where the table bounds are constants
-inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(PollingComponent *const *first,
-                                                                      PollingComponent *const *last, uint32_t now) {
+// Inlined into Application::run_due_polls_(), its only caller outside tests
+inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(Component *const *first, Component *const *last,
+                                                                      uint32_t now) {
   // Nothing armed: the walk runs again in about 24 days and finds the same
   App.next_poll_due_ = now + std::numeric_limits<int32_t>::max();
   const uint32_t tick = now;
   for (; first != last; ++first) {
-    PollingComponent *poller = *first;
-    // Pollers after safe mode's early return are never constructed; their zeroed .bss storage reads as unarmed
-    if (poller == nullptr || !poller->is_poller_armed_())
+    Component *component = *first;
+    // One byte test skips plain components and stopped pollers
+    if ((component->component_state_ & (COMPONENT_IS_POLLER | COMPONENT_POLLER_ARMED)) !=
+        (COMPONENT_IS_POLLER | COMPONENT_POLLER_ARMED))
       continue;
+    auto *poller = static_cast<PollingComponent *>(component);
     uint32_t deadline = poller->next_update_;
     if (static_cast<int32_t>(tick - deadline) >= 0) {
       // Re-arm before update() so a stop_poller() or start_poller() inside it wins
@@ -756,7 +739,7 @@ inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(PollingCom
   return now;
 }
 
-// Inline: its only caller is start_poller_()
+// Inline: its only caller is start_poller()
 inline void PollingComponent::arm_poller_(uint32_t deadline) {
   this->next_update_ = deadline;
   this->component_state_ |= COMPONENT_POLLER_ARMED;
