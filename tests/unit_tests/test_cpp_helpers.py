@@ -336,6 +336,26 @@ def test_component_counts_include_final_and_waiting_registrations() -> None:
     assert "(2 * HasLoopOverride<foo::Slow>::value)" in looping
 
 
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_component_count_reads_the_type_after_define() -> None:
+    """A LatePvariable registered before define() is counted with its final class."""
+    ch.CORE.component_ids.add("late_comp")
+    late = cg.LatePvariable(
+        ID("late_comp", is_declaration=True, type=cg.esphome_ns.class_("Provisional"))
+    )
+
+    async def registrar() -> None:
+        await ch.register_component(late.var, {})
+        late.define(cg.esphome_ns.class_("FinalComp"))
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    looping = _looping_count_statement()
+    assert "HasLoopOverride<FinalComp>" in looping
+    assert "Provisional" not in looping
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_component_codegen")
 async def test_component_count_register_after_emit_raises() -> None:
