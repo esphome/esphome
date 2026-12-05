@@ -68,6 +68,37 @@ class MipiDsi final : public display::Display {
   void set_model(const char *model) { this->model_ = model; }
   void set_lane_bit_rate(float lane_bit_rate) { this->lane_bit_rate_ = lane_bit_rate; }
   void set_lanes(uint8_t lanes) { this->lanes_ = lanes; }
+  void set_num_framebuffers(uint8_t count) { this->num_fbs_ = count; }
+  uint8_t get_num_framebuffers() const { return this->num_fbs_; }
+  /// Memory layout of the native panel buffers (RGB565 or packed BGR888).
+  display::ColorBitness get_framebuffer_color_depth() const { return this->color_depth_; }
+  /// Byte order for RGB565; not applicable to packed 24-bit pixels.
+  bool is_framebuffer_big_endian() const { return this->big_endian_; }
+  /// Native panel buffer. Buffer zero is initially scanned out by the panel.
+  void *get_framebuffer(uint8_t index) const { return index < this->num_fbs_ ? this->framebuffers_[index] : nullptr; }
+  /// Query after setup has completed, before claiming ownership. Native presentation requires
+  /// successful setup and an ESP-IDF DMA framebuffer-completion callback; deferred mode also
+  /// requires three buffers. Use the copy path when native presentation is unavailable.
+  bool supports_native_presentation(bool defer = false) const {
+    return !this->is_failed() && this->frame_complete_ != nullptr && (!defer || this->num_fbs_ == 3);
+  }
+  /// Present a complete native framebuffer, fencing the previous submission before the swap.
+  /// Call only from the ESPHome main loop, with an exclusive external display writer.
+  /// Treat framebuffer zero as the initial scan-out buffer; render into another buffer first.
+  /// Synchronous success releases all earlier submissions, but not the newly submitted buffer.
+  /// Deferred success releases submissions older than the two most recent ones; neither of
+  /// those two may be written. Deferred mode requires three buffers in strict rotation.
+  /// Do not mix deferred and synchronous modes or drawing APIs.
+  /// Returns false when unsupported, refused, or a fence/submission fails. A false return does
+  /// not guarantee that the panel did not receive fb. Keep potentially owned buffers untouched;
+  /// do not advance the rotation or resume drawing until ownership is safely established.
+  bool present_framebuffer(void *fb, bool defer = false);
+  /// Poll the previous submission's DMA fence without waiting. Main-loop only, exclusive writer.
+  /// For deferred presentation, call before present_framebuffer(fb, true) to avoid waiting on
+  /// the previous fence. False means not ready or unavailable; apply a caller-side deadline.
+  /// Does not submit a frame, transfer ownership, or recover from a failed presentation.
+  /// A true result does not make the current scan-out buffer writable.
+  bool poll_framebuffer_fence();
   /// Set the panel brightness with the MIPI DCS command; before setup the value is stored and sent after the init
   /// sequence.
   void set_brightness(uint8_t brightness);
@@ -86,6 +117,9 @@ class MipiDsi final : public display::Display {
   void dump_config() override;
 
  protected:
+  static bool notify_refresh_ready(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *edata, void *user_ctx);
+  static bool notify_frame_complete(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *edata,
+                                    void *user_ctx);
   void send_brightness_();
   void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorBitness bitness,
                             bool big_endian, int x_offset, int y_offset, int x_pad) override;
@@ -149,6 +183,17 @@ class MipiDsi final : public display::Display {
   esp_lcd_dsi_bus_handle_t bus_handle_{};
   esp_lcd_panel_io_handle_t io_handle_{};
   SemaphoreHandle_t io_lock_{};
+  SemaphoreHandle_t frame_complete_{};
+  uint8_t pending_completions_{0};
+  bool native_owner_{false};
+  bool presenting_{false};
+  bool brightness_failed_{false};
+  bool presentation_failed_{false};
+  void update_comm_warning_();
+  TickType_t frame_timeout_ticks_{0};
+  bool wait_frame_fence_();
+  uint8_t num_fbs_{1};
+  void *framebuffers_[3]{};
   uint8_t *buffer_{nullptr};
   uint16_t x_low_{1};
   uint16_t y_low_{1};
