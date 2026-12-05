@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <iterator>
 #include <type_traits>
 
 #include "esphome/components/sensor/filter.h"
@@ -15,12 +17,18 @@ static_assert(!HasLoopOverride<TimeoutThrottleFilter>::value);
 
 static float configured_value() { return 42.0f; }
 
+// Sets App.get_loop_component_start_time(); the guard leaves it set when it goes out of scope.
+static void set_loop_time(uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_STR("test"), now); }
+
 template<typename F> class Driven : public F {
  public:
   using F::F;
   void run(uint32_t now) {
     Component *list[] = {this};
     PollingComponent::run_due_polls(list, list + 1, now);
+  }
+  static void run_all(Component *const *first, Component *const *last, uint32_t now) {
+    PollingComponent::run_due_polls(first, last, now);
   }
   uint32_t deadline() const { return this->next_update_; }
   bool armed() const { return this->is_poller_armed_(); }
@@ -95,6 +103,44 @@ TEST(SensorTimeoutFilterConfigured, OutputsTheConfiguredValue) {
   EXPECT_EQ(out.count, 1);
   EXPECT_FLOAT_EQ(out.last, 42.0f);
   EXPECT_FALSE(filter.armed());
+}
+
+// A polled sensor like template: its filters are registered before it
+class PolledSensor : public Sensor, public PollingComponent {
+ public:
+  explicit PolledSensor(uint32_t interval) : PollingComponent(interval) {}
+  void update() override { this->publish_state(++this->reading); }
+  float get_setup_priority() const override { return setup_priority::HARDWARE; }
+  void arm_at(uint32_t deadline) { this->arm_poller_(deadline); }
+  float reading{0};
+};
+
+template<typename F, typename... Args> void expect_fresh_reading_on_coincident_deadline(Args... args) {
+  // Update interval == timeout
+  PolledSensor sensor(20);
+  Driven<F> filter(20, args...);
+  sensor.add_filter(&filter);
+  set_loop_time(millis());
+  sensor.update();
+  // Registration order, stably sorted by setup priority as Application::setup() does
+  Component *list[] = {&filter, &sensor};
+  std::stable_sort(std::begin(list), std::end(list), [](Component *a, Component *b) {
+    return a->get_actual_setup_priority() > b->get_actual_setup_priority();
+  });
+  const uint32_t due = filter.deadline();
+  sensor.arm_at(due);
+  delay(25);
+  Capture out(sensor);
+  filter.run_all(list, std::end(list), due);
+  EXPECT_EQ(out.count, 1);
+  EXPECT_FLOAT_EQ(out.last, 2.0f);
+  EXPECT_TRUE(filter.armed());
+}
+
+TEST(SensorTimeoutFilterOrder, ProducerRunsBeforeACoincidentTimeout) {
+  expect_fresh_reading_on_coincident_deadline<TimeoutFilterLast>();
+  expect_fresh_reading_on_coincident_deadline<TimeoutFilterConfigured>(configured_value);
+  expect_fresh_reading_on_coincident_deadline<TimeoutThrottleFilter>();
 }
 
 }  // namespace esphome::sensor::testing

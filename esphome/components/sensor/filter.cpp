@@ -3,6 +3,7 @@
 
 #include "filter.h"
 #include <cmath>
+#include <limits>
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -304,7 +305,8 @@ void TimeoutFilterBase::update() {
   this->output(this->get_output_value());
 }
 
-float TimeoutFilterBase::get_setup_priority() const { return setup_priority::HARDWARE; }
+// Last in App's list, so a producer due in the same poll walk publishes before the timeout fires
+float TimeoutFilterBase::get_setup_priority() const { return std::numeric_limits<float>::lowest(); }
 
 // TimeoutFilterLast - "last" mode implementation
 optional<float> TimeoutFilterLast::new_value(float value) {
