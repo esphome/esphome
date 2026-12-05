@@ -16,7 +16,6 @@ class RP2Preferences final : public PreferencesMixin<RP2Preferences> {
   ESPPreferenceObject make_preference(size_t length, uint32_t type);
   bool sync();
   bool reset();
-  static void setup_complete();
 
   uint32_t current_flash_offset = 0;
 

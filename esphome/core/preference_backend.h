@@ -134,9 +134,6 @@ template<typename Derived> class PreferencesMixin {
     return static_cast<Derived *>(this)->make_preference(sizeof(T), type);
   }
 
-  /// Called once when Application::setup() completes; platforms that need it hide this no-op.
-  static void setup_complete() {}
-
  private:
   PreferencesMixin() = default;
   friend Derived;

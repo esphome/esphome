@@ -6,31 +6,48 @@
 #include <utility>
 #include <vector>
 
+#include "esphome/core/application.h"
 #include "esphome/core/preferences_rtc.h"
 
 namespace esphome::preferences::testing {
 
-// Replays the make_preference() order of a firmware, as the slot-based backends do: RTC memory on ESP32 and
-// ESP8266 (writes are immediate), and the ESP8266 and RP2 flash sectors with their RAM mirror (writes reach the
-// sector on sync). The load path mirrors esp32/, esp8266/ and rp2/preferences.cpp. Offsets are in bytes.
+// Host models of the slot-based storages run the shared rtc_pref_load() and rtc_pref_save() and replay the
+// make_preference() order of several firmware versions: RTC memory on ESP32 and ESP8266 (writes are immediate), and
+// the ESP8266 and RP2 flash sectors with their RAM mirror (writes reach the sector on sync). Offsets are in bytes.
 
-static constexpr size_t STORAGE_WORDS = 64;
+static constexpr size_t STORAGE_BYTES = 256;
 // ESP8266 RTC layout: preference offsets 0-77 map to RTC words 32-109, offsets 78-109 to RTC words 0-31
 static constexpr size_t EBOOT_WORDS = 32;
 static constexpr size_t NORMAL_WORDS = 78;
-
-// RP2: records packed at byte offsets before the last word, which marks the format; older firmware stored
-// records with an 8-bit check
-static constexpr size_t FORMAT_WORD = STORAGE_WORDS - 1;
-static constexpr uint32_t FORMAT_MAGIC = 0x57503252;
+static constexpr size_t RTC_BYTES = (EBOOT_WORDS + NORMAL_WORDS) * 4;
 
 enum class Kind { RTC, FLASH, ESP8266_RTC, RP2 };
 
 struct Slot {
   uint32_t type;
-  size_t offset;
-  size_t size;           // the value's bytes in its record, padded to whole words except on RP2
-  size_t old_offset{0};  // RP2: the offset older firmware gave the value
+  uint16_t offset;
+  size_t size;             // the value's bytes in its record, padded to whole words except on RP2
+  uint16_t old_offset{0};  // RP2: the offset older firmware gave the value
+};
+
+// Runs the real Application::setup(), which marks setup complete and releases the slot search copy
+class AppSetupState : public Application {
+ public:
+  static void setup() {
+    // Application::setup() needs a component to set up
+    static Component component;
+    static bool registered = false;
+    if (!registered) {
+      void (Application::*reg)(Component *, bool) = &AppSetupState::register_component_impl_;
+      (App.*reg)(&component, false);
+      registered = true;
+    }
+    App.setup();
+  }
+  static void clear() {
+    uint8_t Application::*state = &AppSetupState::app_state_;
+    App.*state &= ~APP_STATE_SETUP_COMPLETE;
+  }
 };
 
 static uint8_t byte_check(const uint8_t *data, size_t len, uint32_t type) {
@@ -38,28 +55,39 @@ static uint8_t byte_check(const uint8_t *data, size_t len, uint32_t type) {
   return xor_bytes(data, len, xor_bytes(type_array.data(), type_array.size()));
 }
 
+class Storage;
+static Storage *s_storage = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 class Storage {
  public:
-  explicit Storage(Kind kind) : kind_(kind) {}
+  explicit Storage(Kind kind) : kind_(kind) {
+    s_storage = this;
+    this->sector_.fill(0xFF);
+    this->mirror_.fill(0xFF);
+  }
 
-  size_t size() const { return this->kind_ == Kind::ESP8266_RTC ? EBOOT_WORDS + NORMAL_WORDS : STORAGE_WORDS; }
+  bool rp2() const { return this->kind_ == Kind::RP2; }
+  bool rtc() const { return this->kind_ == Kind::RTC || this->kind_ == Kind::ESP8266_RTC; }
+  size_t size() const { return this->kind_ == Kind::ESP8266_RTC ? RTC_BYTES : STORAGE_BYTES; }
+  bool kept() const { return !this->rtc() || this->rtc_kept_; }
+  uint8_t *live() { return this->rtc() ? this->rtc_.data() : this->mirror_.data(); }
 
   Slot make(uint32_t type) { return this->make(sizeof(uint32_t), type); }
   Slot make(size_t len, uint32_t type) {
-    if (this->kind_ == Kind::RP2) {
+    if (this->rp2()) {
       const size_t old_start = this->old_next_;
-      if (old_start + len + 1 <= sizeof(this->sector_))
+      if (old_start + len + 1 <= STORAGE_BYTES)
         this->old_next_ = old_start + len + 1;
       const size_t start = this->next_;
       this->next_ += len + RTC_PREF_CHECK_SIZE;
-      return {type, start, len, old_start};
+      return {type, static_cast<uint16_t>(start), len, static_cast<uint16_t>(old_start)};
     }
     const size_t words = rtc_pref_bytes_to_words(len);
     const size_t total = words + 1;
     size_t start = this->next_;
     if (this->kind_ != Kind::ESP8266_RTC) {
       this->next_ += total;
-      return {type, start * 4, words * 4};
+      return {type, static_cast<uint16_t>(start * 4), words * 4};
     }
     bool in_normal = start < NORMAL_WORDS;
     if (in_normal && start + total > NORMAL_WORDS) {
@@ -67,138 +95,130 @@ class Storage {
       in_normal = false;
     }
     this->next_ = start + total;
-    return {type, (in_normal ? start + EBOOT_WORDS : start - NORMAL_WORDS) * 4, words * 4};
+    return {type, static_cast<uint16_t>((in_normal ? start + EBOOT_WORDS : start - NORMAL_WORDS) * 4), words * 4};
   }
 
-  template<typename T> void save(const Slot &slot, const T &value) {
-    this->save_with_seed_(slot, rtc_pref_seed(slot.type, sizeof(T)), value);
+  template<typename T> bool save(const Slot &slot, const T &value) {
+    const auto *data = reinterpret_cast<const uint8_t *>(&value);
+    if (this->rp2())
+      return rtc_pref_save(ByteStore{this, slot.old_offset}, slot.offset, slot.type, slot.size, data, sizeof(T));
+    return rtc_pref_save(WordStore{this}, slot.offset, slot.type, slot.size, data, sizeof(T));
+  }
+  template<typename T> bool load(Slot &slot, T *value) {
+    auto *data = reinterpret_cast<uint8_t *>(value);
+    if (this->rp2())
+      return rtc_pref_load(ByteStore{this, slot.old_offset}, slot.offset, slot.type, slot.size, data, sizeof(T));
+    return rtc_pref_load(WordStore{this}, slot.offset, slot.type, slot.size, data, sizeof(T));
   }
   // ESP8266 and ESP32: a record of firmware before the length was in the check
   template<typename T> void save_without_length(const Slot &slot, const T &value) {
-    this->save_with_seed_(slot, slot.type, value);
+    rtc_pref_encode_record(this->live() + slot.offset, slot.type, slot.size, reinterpret_cast<const uint8_t *>(&value),
+                           sizeof(T));
   }
 
-  template<typename T> bool load(const Slot &slot, T *value) {
-    auto *data = reinterpret_cast<uint8_t *>(value);
-    uint8_t *live = this->live_bytes_();
-    const uint32_t seed = rtc_pref_seed(slot.type, sizeof(T));
-    if (rtc_pref_decode_record(live + slot.offset, seed, slot.size, data, sizeof(T)))
-      return true;
-    // A copy of RTC memory or the flash sector, taken at the first miss of the boot
-    const bool rtc = this->kind_ == Kind::RTC || this->kind_ == Kind::ESP8266_RTC;
-    const uint8_t *old = nullptr;
-    if (!this->setup_complete_ && (this->rtc_kept_ || !rtc)) {
-      old = rtc_pref_snapshot(STORAGE_WORDS > this->size() ? STORAGE_WORDS : this->size(), [this, rtc](uint32_t *w) {
-        memcpy(w, rtc ? this->live_.data() : this->sector_.data(), (rtc ? this->size() : STORAGE_WORDS) * 4);
-        return true;
-      });
-    }
-    if (old == nullptr && this->kind_ == Kind::RP2)
-      return false;
-    // Every access is whole words, except on RP2
-    const size_t step = this->kind_ == Kind::RP2 ? 1 : 4;
-    auto aligned = [step](size_t at, size_t n) { EXPECT_TRUE(at % step == 0 && n % step == 0); };
-    auto read = [live, aligned](size_t at, uint8_t *dest, size_t n) {
-      aligned(at, n);
-      memcpy(dest, live + at, n);
-      return true;
-    };
-    auto write = [live, aligned](size_t at, const uint8_t *src, size_t n) {
-      aligned(at, n);
-      memcpy(live + at, src, n);
-      return true;
-    };
-    const size_t words = this->kind_ == Kind::RP2 ? FORMAT_WORD : rtc ? this->size() : STORAGE_WORDS;
-    if (old != nullptr &&
-        rtc_pref_find_and_move(old, words * 4, step, slot.offset, seed, slot.size, data, sizeof(T), read, write))
-      return true;
-    if (this->kind_ == Kind::RP2)
-      return this->load_byte_record_(old, slot, value);
-    // A record without the length in its check, read only in the value's own slot
-    if (!rtc_pref_decode_record(live + slot.offset, slot.type, slot.size, data, sizeof(T)))
-      return false;
-    if (!rtc_pref_safe_mode)
-      this->save(slot, *value);
-    return true;
+  // A flash sync writes the mirror to the sector; RP2 keeps the old firmware's records in front of it
+  void sync() {
+    if (!this->rtc())
+      memcpy(this->sector_.data() + (this->rp2() ? STORAGE_BYTES : 0), this->mirror_.data(), STORAGE_BYTES);
   }
-
-  // On flash every sync writes the mirror to the sector
-  void sync() { this->sector_ = this->mirror_; }
-  // As ESPPreferences::setup_complete(): frees the snapshot and, on RP2 outside safe mode, marks the sector as the
-  // new format
   void finish_setup() {
-    this->setup_complete_ = true;
-    rtc_pref_release_snapshot();
-    if (this->kind_ == Kind::RP2 && !rtc_pref_safe_mode)
-      this->mirror_[FORMAT_WORD] = FORMAT_MAGIC;
+    AppSetupState::setup();
     this->sync();
   }
-  // RTC memory and the flash sector survive a soft reset; allocation and the RAM mirror start over. After a power-on
-  // RTC memory holds garbage, so the platforms do not search it.
+  // RTC memory and the flash sector survive a soft reset; allocation, the RAM mirror and the setup state start over.
+  // After a power-on RTC memory holds garbage, so it is not searched.
   void reboot(bool soft_reset = true) {
-    this->rtc_kept_ = soft_reset;
+    AppSetupState::clear();
     rtc_pref_release_snapshot();
-    this->setup_complete_ = false;
+    this->rtc_kept_ = soft_reset;
     this->next_ = 0;
     this->old_next_ = 0;
-    this->mirror_ = this->sector_;
+    memcpy(this->mirror_.data(), this->sector_.data() + (this->rp2() ? STORAGE_BYTES : 0), STORAGE_BYTES);
   }
 
-  // RP2: writes the sector as older firmware did, each value's bytes and an 8-bit check
-  void set_byte_records(std::initializer_list<std::pair<uint32_t, uint32_t>> records) {
-    std::array<uint8_t, sizeof(this->sector_)> bytes;
-    bytes.fill(0xFF);
+  // RP2: what older firmware leaves after it saves: its records with an 8-bit check, and the rest of the sector
+  // erased
+  void old_firmware_writes(std::initializer_list<std::pair<uint32_t, uint32_t>> records) {
+    this->sector_.fill(0xFF);
     size_t pos = 0;
     for (const auto &[type, state] : records) {
-      memcpy(&bytes[pos], &state, sizeof(state));
-      bytes[pos + sizeof(state)] = byte_check(&bytes[pos], sizeof(state), type);
+      memcpy(&this->sector_[pos], &state, sizeof(state));
+      this->sector_[pos + sizeof(state)] = byte_check(&this->sector_[pos], sizeof(state), type);
       pos += sizeof(state) + 1;
     }
-    memcpy(this->sector_.data(), bytes.data(), bytes.size());
+  }
+  // RP2: what older firmware loads, from the slot it gives the n-th value
+  bool old_firmware_loads(size_t index, uint32_t type, uint32_t *state) const {
+    return rtc_pref_decode_byte_record(this->sector_.data(), STORAGE_BYTES, index * 5, type,
+                                       reinterpret_cast<uint8_t *>(state), sizeof(*state));
   }
 
-  bool new_format() const { return this->sector_[FORMAT_WORD] == FORMAT_MAGIC; }
   // Whether the slot holds a record of `T` with the length in its check
   template<typename T> bool has_checked_record(const Slot &slot) {
     T value;
-    return rtc_pref_decode_record(this->live_bytes_() + slot.offset, rtc_pref_seed(slot.type, sizeof(T)), slot.size,
+    return rtc_pref_decode_record(this->live() + slot.offset, rtc_pref_seed(slot.type, sizeof(T)), slot.size,
                                   reinterpret_cast<uint8_t *>(&value), sizeof(T));
   }
-  const std::array<uint32_t, STORAGE_WORDS> &sector() const { return this->sector_; }
-
-  std::array<uint32_t, EBOOT_WORDS + NORMAL_WORDS> live_{};
+  const std::array<uint8_t, 2 * STORAGE_BYTES> &sector() const { return this->sector_; }
+  std::array<uint8_t, RTC_BYTES> &rtc_memory() { return this->rtc_; }
 
  protected:
-  template<typename T> void save_with_seed_(const Slot &slot, uint32_t seed, const T &value) {
-    rtc_pref_encode_record(this->live_bytes_() + slot.offset, seed, slot.size,
-                           reinterpret_cast<const uint8_t *>(&value), sizeof(T));
-  }
+  static void fill(uint32_t *words) { memcpy(words, s_storage->live(), s_storage->size()); }
 
-  uint8_t *live_bytes_() {
-    const bool in_flash = this->kind_ == Kind::FLASH || this->kind_ == Kind::RP2;
-    return reinterpret_cast<uint8_t *>(in_flash ? this->mirror_.data() : this->live_.data());
-  }
+  // ESP32 and ESP8266: every access is whole words
+  struct WordStore {
+    static constexpr size_t STEP = 4;
+    static constexpr size_t MAX_RECORD = RTC_BYTES;
+    Storage *storage;
+    size_t size() const { return this->storage->size(); }
+    bool kept() const { return this->storage->kept(); }
+    bool read(size_t at, uint8_t *dest, size_t n) const {
+      EXPECT_TRUE(at % 4 == 0 && n % 4 == 0 && reinterpret_cast<uintptr_t>(dest) % 4 == 0);
+      memcpy(dest, this->storage->live() + at, n);
+      return true;
+    }
+    bool write(size_t at, const uint8_t *src, size_t n) const {
+      EXPECT_TRUE(at % 4 == 0 && n % 4 == 0 && reinterpret_cast<uintptr_t>(src) % 4 == 0);
+      memcpy(this->storage->live() + at, src, n);
+      return true;
+    }
+    const uint8_t *snapshot(bool take) const { return rtc_pref_snapshot(take, this->size() / 4, fill); }
+    bool load_legacy(size_t own, uint32_t type, size_t size, uint8_t *scratch, uint8_t *data, size_t len) const {
+      return rtc_pref_load_unseeded(*this, own, type, size, scratch, data, len);
+    }
+  };
 
-  // RP2: the record of older firmware, read only in the value's own slot, then moved to its new slot
-  template<typename T> bool load_byte_record_(const uint8_t *old, const Slot &slot, T *value) {
-    if (reinterpret_cast<const uint32_t *>(old)[FORMAT_WORD] == FORMAT_MAGIC)
-      return false;
-    const size_t end = slot.old_offset + sizeof(T);
-    if (end >= sizeof(this->sector_) || old[end] != byte_check(old + slot.old_offset, sizeof(T), slot.type))
-      return false;
-    memcpy(value, old + slot.old_offset, sizeof(T));
-    if (!rtc_pref_safe_mode)
-      this->save(slot, *value);
-    return true;
-  }
+  // RP2: records at byte offsets; older firmware's records stay in the first half of the sector
+  struct ByteStore {
+    static constexpr size_t STEP = 1;
+    static constexpr size_t MAX_RECORD = STORAGE_BYTES;
+    Storage *storage;
+    uint16_t old_offset;
+    size_t size() const { return STORAGE_BYTES; }
+    bool kept() const { return true; }
+    bool read(size_t at, uint8_t *dest, size_t n) const {
+      memcpy(dest, this->storage->mirror_.data() + at, n);
+      return true;
+    }
+    bool write(size_t at, const uint8_t *src, size_t n) const {
+      memcpy(this->storage->mirror_.data() + at, src, n);
+      return true;
+    }
+    const uint8_t *snapshot(bool take) const { return rtc_pref_snapshot(take, STORAGE_BYTES / 4, fill); }
+    bool load_legacy(size_t /*own*/, uint32_t type, size_t /*size*/, uint8_t * /*scratch*/, uint8_t *data,
+                     size_t len) const {
+      return rtc_pref_decode_byte_record(this->storage->sector_.data(), STORAGE_BYTES, this->old_offset, type, data,
+                                         len);
+    }
+  };
 
   Kind kind_;
   size_t next_{0};
   size_t old_next_{0};
-  bool setup_complete_{false};
   bool rtc_kept_{true};
-  std::array<uint32_t, STORAGE_WORDS> sector_{};
-  std::array<uint32_t, STORAGE_WORDS> mirror_{};
+  std::array<uint8_t, RTC_BYTES> rtc_{};
+  std::array<uint8_t, 2 * STORAGE_BYTES> sector_{};
+  std::array<uint8_t, STORAGE_BYTES> mirror_{};
 };
 
 static bool snapshot_taken() { return rtc_pref_snapshot_words != nullptr; }
@@ -209,6 +229,7 @@ static constexpr uint32_t PUMP = 0x2202;
 static constexpr uint32_t RELAY = 0x3303;
 static constexpr uint32_t LEVEL = 0x4404;
 static constexpr uint32_t COUNTER = 0x5505;
+static constexpr uint32_t WIFI = 0x6606;
 
 // A switch restores its state and saves it straight away during setup, a number saves only when it changes, and
 // the safe mode boot counter saves and syncs before any other value loads
@@ -223,6 +244,7 @@ static constexpr Value SWITCH_PUMP{PUMP, true};
 static constexpr Value SWITCH_RELAY{RELAY, true};
 static constexpr Value SWITCH_RELAY_THEN_SYNC{RELAY, true, true};
 static constexpr Value NUMBER_LEVEL{LEVEL, false};
+static constexpr Value WIFI_CREDENTIALS{WIFI, false};
 
 // Boots a firmware with these values in creation order; returns what each loaded, 0 for the default
 static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value> values, bool soft_reset = true) {
@@ -245,19 +267,27 @@ static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value>
 // Boots a firmware and sets each value, as a user changing them after setup
 static void set_values(Storage &storage, std::initializer_list<Value> values, std::initializer_list<uint32_t> states) {
   storage.reboot();
-  const auto *state = states.begin();
+  std::vector<Slot> slots;
   for (const Value &value : values)
-    storage.save(storage.make(value.type), *state++);
+    slots.push_back(storage.make(value.type));
   storage.finish_setup();
+  const auto *state = states.begin();
+  for (const Slot &slot : slots)
+    EXPECT_TRUE(storage.save(slot, *state++));
+  storage.sync();
 }
 
-// Clears the safe mode flag a test sets
-template<typename Base> class ResetSafeMode : public Base {
+// Leaves no copy, setup state or safe mode behind for the next test
+template<typename Base> class SlotSearchTest : public Base {
  protected:
-  void TearDown() override { rtc_pref_safe_mode = false; }
+  void TearDown() override {
+    rtc_pref_safe_mode = false;
+    rtc_pref_release_snapshot();
+    AppSetupState::clear();
+  }
 };
 
-using PreferenceSlotSearch = ResetSafeMode<::testing::TestWithParam<Kind>>;
+using PreferenceSlotSearch = SlotSearchTest<::testing::TestWithParam<Kind>>;
 
 TEST_P(PreferenceSlotSearch, ValueAddedAboveKeepsTheShiftedValues) {
   Storage storage(GetParam());
@@ -277,10 +307,26 @@ TEST_P(PreferenceSlotSearch, SyncDuringSetupKeepsTheValuesStillToLoad) {
   Storage storage(GetParam());
   set_values(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}, {1, 1, 42});
 
-  // The relay moves over the level's old record, and a sync (as factory_reset does) writes that to the sector
-  // before the level loads
+  // The relay moves over the level's old record, and a sync writes that to the sector before the level loads
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY_THEN_SYNC, NUMBER_LEVEL}),
             (std::vector<uint32_t>{1, 0, 1, 42}));
+}
+
+TEST_P(PreferenceSlotSearch, SaveBeforeAnyLoadKeepsTheValuesStillToLoad) {
+  // factory_reset saves and syncs its counter without loading it first, here over the relay's old record
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
+  storage.reboot();
+  EXPECT_TRUE(storage.save(storage.make(PUMP), uint32_t{3}));
+  storage.sync();
+  Slot relay = storage.make(RELAY);
+  Slot level = storage.make(LEVEL);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(relay, &state));
+  EXPECT_EQ(state, 1u);
+  EXPECT_TRUE(storage.load(level, &state));
+  EXPECT_EQ(state, 42u);
+  storage.finish_setup();
 }
 
 TEST_P(PreferenceSlotSearch, ValueRemovedAboveKeepsTheShiftedValues) {
@@ -337,9 +383,11 @@ TEST_P(PreferenceSlotSearch, MovedRecordLeavesNoStaleCopy) {
   EXPECT_EQ(boot(storage, {NUMBER_LEVEL, SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{0, 1, 1}));
   storage.reboot();
   storage.make(LEVEL);
-  storage.save(storage.make(LAMP), uint32_t{5});
+  Slot lamp = storage.make(LAMP);
   storage.make(RELAY);
   storage.finish_setup();
+  storage.save(lamp, uint32_t{5});
+  storage.sync();
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{5, 1}));
 }
 
@@ -360,53 +408,60 @@ TEST_P(PreferenceSlotSearch, OldSlotWrittenByAnotherValueIsKept) {
   // The pump saves in the relay's old slot before the relay loads and moves, so that slot is not cleared
   storage.reboot();
   uint32_t state = 0;
-  EXPECT_TRUE(storage.load(storage.make(LAMP), &state));
+  Slot lamp = storage.make(LAMP);
+  EXPECT_TRUE(storage.load(lamp, &state));
   Slot pump = storage.make(PUMP);
   EXPECT_FALSE(storage.load(pump, &state));
   storage.save(pump, uint32_t{7});
-  EXPECT_TRUE(storage.load(storage.make(RELAY), &state));
+  Slot relay = storage.make(RELAY);
+  EXPECT_TRUE(storage.load(relay, &state));
   EXPECT_EQ(state, 1u);
   storage.finish_setup();
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY}), (std::vector<uint32_t>{1, 7, 1}));
 }
 
-TEST_P(PreferenceSlotSearch, CopyIsTakenOnlyWhenARecordMissesAndFreedAfterSetup) {
+TEST_P(PreferenceSlotSearch, CopyIsTakenOnlyBeforeAnOverwriteAndFreedWhenSetupCompletes) {
   Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
   storage.reboot();
+  // Loading and saving a value in its own slot copies nothing
   Slot relay = storage.make(RELAY);
   uint32_t state = 0;
   EXPECT_TRUE(storage.load(relay, &state));
+  EXPECT_TRUE(storage.save(relay, uint32_t{0}));
   EXPECT_FALSE(snapshot_taken());
-  storage.make(PUMP);
+  // The pump's save replaces the level's old record
+  Slot pump = storage.make(PUMP);
+  EXPECT_TRUE(storage.save(pump, uint32_t{1}));
+  EXPECT_TRUE(snapshot_taken());
   Slot level = storage.make(LEVEL);
   EXPECT_TRUE(storage.load(level, &state));
   EXPECT_EQ(state, 42u);
-  EXPECT_TRUE(snapshot_taken());
-  storage.finish_setup();
+  AppSetupState::setup();
   EXPECT_FALSE(snapshot_taken());
 }
 
-TEST_P(PreferenceSlotSearch, DoesNotSearchAfterSetup) {
-  // After setup the snapshot is gone, and the storage holds this firmware's layout
+TEST_P(PreferenceSlotSearch, ValueCreatedAfterSetupFindsItsMovedRecord) {
+  // Wi-Fi with enable_on_boot: false creates its preference when it starts, after setup. The pump above it is gone.
   Storage storage(GetParam());
-  set_values(storage, {SWITCH_RELAY}, {1});
-  storage.reboot();
-  storage.finish_setup();
-  storage.make(PUMP);
-  Slot relay = storage.make(RELAY);
-  uint32_t state = 0;
-  EXPECT_FALSE(storage.load(relay, &state));
+  set_values(storage, {SWITCH_RELAY, SWITCH_PUMP, WIFI_CREDENTIALS}, {1, 1, 7});
+  EXPECT_EQ(boot(storage, {SWITCH_RELAY}), (std::vector<uint32_t>{1}));
   EXPECT_FALSE(snapshot_taken());
+  Slot wifi = storage.make(WIFI);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(wifi, &state));
+  EXPECT_EQ(state, 7u);
+  storage.sync();
+  EXPECT_EQ(boot(storage, {SWITCH_RELAY, WIFI_CREDENTIALS}), (std::vector<uint32_t>{1, 7}));
 }
 
 INSTANTIATE_TEST_SUITE_P(Storage, PreferenceSlotSearch,
                          ::testing::Values(Kind::RTC, Kind::FLASH, Kind::ESP8266_RTC, Kind::RP2));
 
-class RtcSlotSearch : public ::testing::TestWithParam<Kind> {};
+using RtcSlotSearch = SlotSearchTest<::testing::TestWithParam<Kind>>;
 
 TEST_P(RtcSlotSearch, SearchesTheLayoutFromBeforeTheBoot) {
-  // Without the snapshot, the pump's save would destroy the relay's record before the relay loads
+  // Without the copy, the pump's save would destroy the relay's record before the relay loads
   Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY}, {1});
   storage.reboot();
@@ -414,7 +469,7 @@ TEST_P(RtcSlotSearch, SearchesTheLayoutFromBeforeTheBoot) {
   uint32_t state = 0;
   EXPECT_FALSE(storage.load(pump, &state));
   storage.save(pump, uint32_t{1});
-  EXPECT_EQ(storage.live_[pump.offset / 4], 1u);
+  EXPECT_EQ(storage.rtc_memory()[pump.offset], 1u);
   Slot relay = storage.make(RELAY);
   EXPECT_TRUE(storage.load(relay, &state));
   EXPECT_EQ(state, 1u);
@@ -423,14 +478,18 @@ TEST_P(RtcSlotSearch, SearchesTheLayoutFromBeforeTheBoot) {
 TEST_P(RtcSlotSearch, IsNotSearchedAfterAPowerOn) {
   Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
-  EXPECT_EQ(boot(storage, {SWITCH_PUMP, SWITCH_RELAY, NUMBER_LEVEL}, false), (std::vector<uint32_t>{0, 0, 0}));
+  // Records that happen to check out are not loaded
+  EXPECT_EQ(boot(storage, {NUMBER_LEVEL}, false), (std::vector<uint32_t>{0}));
+  // Nor copied before a save
+  storage.reboot(false);
+  EXPECT_TRUE(storage.save(storage.make(PUMP), uint32_t{1}));
   EXPECT_FALSE(snapshot_taken());
 }
 
 INSTANTIATE_TEST_SUITE_P(Storage, RtcSlotSearch, ::testing::Values(Kind::RTC, Kind::ESP8266_RTC));
 
 // ESP8266 and ESP32 records of firmware before the length was in the check
-using RecordsWithoutLength = ResetSafeMode<::testing::TestWithParam<Kind>>;
+using RecordsWithoutLength = SlotSearchTest<::testing::TestWithParam<Kind>>;
 
 static void set_values_without_length(Storage &storage, std::initializer_list<std::pair<uint32_t, uint32_t>> values) {
   storage.reboot();
@@ -478,71 +537,124 @@ TEST_P(RecordsWithoutLength, AreReadOnlyInTheirOwnSlot) {
 
 INSTANTIATE_TEST_SUITE_P(Storage, RecordsWithoutLength, ::testing::Values(Kind::RTC, Kind::FLASH, Kind::ESP8266_RTC));
 
-TEST(PreferenceSnapshot, IsTakenOnceUntilReleased) {
-  rtc_pref_release_snapshot();
+using PreferenceSnapshot = SlotSearchTest<::testing::Test>;
+
+TEST_F(PreferenceSnapshot, IsTakenOnceDuringSetup) {
   int fills = 0;
-  auto fill = [&fills](bool ok) {
-    return [&fills, ok](uint32_t *words) {
-      fills++;
-      words[0] = 7;
-      return ok;
-    };
+  static int *s_fills = nullptr;
+  s_fills = &fills;
+  auto fill = [](uint32_t *words) {
+    (*s_fills)++;
+    words[0] = 7;
   };
-  // A storage that cannot be read gives no copy
-  EXPECT_EQ(rtc_pref_snapshot(1, fill(false)), nullptr);
-  EXPECT_FALSE(snapshot_taken());
-  const uint8_t *copy = rtc_pref_snapshot(1, fill(true));
+  EXPECT_EQ(rtc_pref_snapshot(false, 1, fill), nullptr);
+  const uint8_t *copy = rtc_pref_snapshot(true, 1, fill);
   ASSERT_NE(copy, nullptr);
-  EXPECT_EQ(rtc_pref_snapshot(1, fill(true)), copy);
-  EXPECT_EQ(fills, 2);
-  rtc_pref_release_snapshot();
+  EXPECT_EQ(rtc_pref_snapshot(true, 1, fill), copy);
+  EXPECT_EQ(rtc_pref_snapshot(false, 1, fill), copy);
+  EXPECT_EQ(fills, 1);
+  AppSetupState::setup();
   EXPECT_FALSE(snapshot_taken());
+  // None after setup
+  EXPECT_EQ(rtc_pref_snapshot(true, 1, fill), nullptr);
 }
 
-using Rp2ByteRecords = ResetSafeMode<::testing::Test>;
+// RP2 records of firmware before 2027.1.0, with an 8-bit check
+using Rp2OldRecords = SlotSearchTest<::testing::Test>;
 
-TEST_F(Rp2ByteRecords, AreMovedToCheckedRecords) {
+TEST_F(Rp2OldRecords, AreMovedToCheckedRecords) {
   Storage storage(Kind::RP2);
-  storage.set_byte_records({{COUNTER, 2}, {LAMP, 1}, {RELAY, 1}, {LEVEL, 42}});
+  storage.old_firmware_writes({{COUNTER, 2}, {LAMP, 1}, {RELAY, 1}, {LEVEL, 42}});
 
-  // The boot counter syncs before the others load and overwrites the start of the old sector, so they load from
-  // the copy taken at boot
   const std::vector<uint32_t> all{2, 1, 1, 42};
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), all);
-  EXPECT_TRUE(storage.new_format());
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), all);
   EXPECT_FALSE(snapshot_taken());
 }
 
-TEST_F(Rp2ByteRecords, ValueAddedInTheSameUpdateShiftsTheOnesAfterIt) {
-  // Byte records are read only in the slot the value had in the old layout; the 8-bit check is too weak to search
+TEST_F(Rp2OldRecords, ResetDuringTheFirstBootKeepsThem) {
+  // The counter syncs its new record before the others load, then the device resets
+  Storage storage(Kind::RP2);
+  storage.old_firmware_writes({{COUNTER, 2}, {LAMP, 1}, {WIFI, 7}});
+  storage.reboot();
+  Slot counter = storage.make(COUNTER);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(counter, &state));
+  EXPECT_TRUE(storage.save(counter, state + 1));
+  storage.sync();
+  // The counter counts the reset, and the other values still load
+  EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, WIFI_CREDENTIALS}), (std::vector<uint32_t>{3, 1, 7}));
+}
+
+TEST_F(Rp2OldRecords, SafeModeBootKeepsThem) {
+  Storage storage(Kind::RP2);
+  storage.old_firmware_writes({{COUNTER, 5}, {LAMP, 1}, {RELAY, 1}, {WIFI, 7}});
+  // The counter is rewritten before safe mode starts; safe mode then creates only Wi-Fi, which is not in its old slot
+  storage.reboot();
+  Slot counter = storage.make(COUNTER);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(counter, &state));
+  EXPECT_TRUE(storage.save(counter, uint32_t{0}));
+  storage.sync();
+  rtc_pref_safe_mode = true;
+  Slot wifi = storage.make(WIFI);
+  EXPECT_FALSE(storage.load(wifi, &state));
+  storage.finish_setup();
+  rtc_pref_safe_mode = false;
+  EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, WIFI_CREDENTIALS}),
+            (std::vector<uint32_t>{0, 1, 1, 7}));
+}
+
+TEST_F(Rp2OldRecords, ValueCreatedAfterSetupLoadsItsOldRecord) {
+  // Wi-Fi with enable_on_boot: false creates its preference when it starts, after setup and after other syncs
+  Storage storage(Kind::RP2);
+  storage.old_firmware_writes({{LAMP, 1}, {WIFI, 7}});
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP}), (std::vector<uint32_t>{1}));
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP}), (std::vector<uint32_t>{1}));
+  Slot wifi = storage.make(WIFI);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(wifi, &state));
+  EXPECT_EQ(state, 7u);
+  storage.sync();
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, WIFI_CREDENTIALS}), (std::vector<uint32_t>{1, 7}));
+}
+
+TEST_F(Rp2OldRecords, ValueAddedInTheSameUpdateShiftsTheOnesAfterIt) {
+  // Old records are read only in the slot the value had in the old layout; the 8-bit check is too weak to search
   // for them. The shifted values start from their defaults, as before, and are searched for from then on.
   Storage storage(Kind::RP2);
-  storage.set_byte_records({{LAMP, 1}, {RELAY, 1}, {LEVEL, 42}});
+  storage.old_firmware_writes({{LAMP, 1}, {RELAY, 1}, {LEVEL, 42}});
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 0, 0, 0}));
-  EXPECT_TRUE(storage.new_format());
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{1, 0}));
 }
 
-TEST_F(Rp2ByteRecords, SafeModeKeepsTheOldSector) {
+TEST_F(Rp2OldRecords, StayForADowngrade) {
   Storage storage(Kind::RP2);
-  storage.set_byte_records({{LAMP, 1}, {RELAY, 1}, {LEVEL, 42}});
-  const auto old = storage.sector();
-
-  // Safe mode creates only the level, which is not in its old slot, and must not mark the sector as the new format
-  rtc_pref_safe_mode = true;
-  EXPECT_EQ(boot(storage, {NUMBER_LEVEL}), (std::vector<uint32_t>{0}));
-  EXPECT_EQ(storage.sector(), old);
-  rtc_pref_safe_mode = false;
-  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
-  EXPECT_TRUE(storage.new_format());
+  storage.old_firmware_writes({{LAMP, 1}, {RELAY, 1}});
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{1, 1}));
+  set_values(storage, {SWITCH_LAMP, SWITCH_RELAY}, {0, 0});
+  // Older firmware loads the values from before the update
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.old_firmware_loads(1, RELAY, &state));
+  EXPECT_EQ(state, 1u);
+  // If it saves nothing, this firmware's records are still there
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{0, 0}));
 }
 
-TEST_F(Rp2ByteRecords, SafeModeLoadsWithoutMoving) {
+TEST_F(Rp2OldRecords, WrittenAfterADowngradeAreLoaded) {
   Storage storage(Kind::RP2);
-  storage.set_byte_records({{LAMP, 1}, {RELAY, 1}});
+  storage.old_firmware_writes({{LAMP, 1}, {RELAY, 1}});
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{1, 1}));
+  // Older firmware saves new values and erases the rest of the sector
+  storage.old_firmware_writes({{LAMP, 0}, {RELAY, 5}});
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{0, 5}));
+}
+
+TEST_F(Rp2OldRecords, SafeModeLoadsWithoutMoving) {
+  Storage storage(Kind::RP2);
+  storage.old_firmware_writes({{LAMP, 1}, {RELAY, 1}});
   const auto old = storage.sector();
-  // A value in its old slot loads, but stays a byte record
+  // A value in its old slot loads, but its new slot stays empty
   rtc_pref_safe_mode = true;
   storage.reboot();
   Slot lamp = storage.make(LAMP);
@@ -553,7 +665,9 @@ TEST_F(Rp2ByteRecords, SafeModeLoadsWithoutMoving) {
   EXPECT_EQ(storage.sector(), old);
 }
 
-TEST(PreferenceRecordSearch, Esp8266RtcFindsRecordsAcrossTheEbootRegion) {
+using PreferenceRecordSearch = SlotSearchTest<::testing::Test>;
+
+TEST_F(PreferenceRecordSearch, Esp8266RtcFindsRecordsAcrossTheEbootRegion) {
   // A 76-word value fills the normal region, so the relay goes to the eboot region at RTC word 0
   static constexpr uint32_t BIG = 0x5555;
   Storage storage(Kind::ESP8266_RTC);
@@ -577,37 +691,23 @@ TEST(PreferenceRecordSearch, Esp8266RtcFindsRecordsAcrossTheEbootRegion) {
   EXPECT_EQ(state, 1u);
 }
 
-TEST(PreferenceRecordSearch, FindSkipsOwnSlotAndPrefersTheLowestOffset) {
-  // Two records with the same key and length cannot be told apart, so the first one wins
-  std::array<uint32_t, 8> words{};
-  uint32_t first = 5, second = 6, out = 0;
-  auto *bytes = reinterpret_cast<uint8_t *>(words.data());
-  rtc_pref_encode_record(bytes + 8, RELAY, 4, reinterpret_cast<const uint8_t *>(&first), sizeof(first));
-  rtc_pref_encode_record(bytes + 20, RELAY, 4, reinterpret_cast<const uint8_t *>(&second), sizeof(second));
-  auto find = [&out](const uint8_t *buf, size_t size_words, size_t own_word, uint32_t type = RELAY) {
-    return rtc_pref_find(buf, size_words * 4, 4, own_word * 4, type, 4, reinterpret_cast<uint8_t *>(&out), sizeof(out));
-  };
-
-  EXPECT_EQ(find(bytes, words.size(), 0), bytes + 8);
-  EXPECT_EQ(out, 5u);
-  EXPECT_EQ(find(bytes, words.size(), 2), bytes + 20);
-  EXPECT_EQ(out, 6u);
-  EXPECT_EQ(find(bytes, words.size(), 2, LAMP), nullptr);
-  // A record that ends at the last word is found; none runs past it
-  EXPECT_EQ(find(bytes, 7, 0), bytes + 8);
-  EXPECT_EQ(find(bytes + 12, 4, 7), bytes + 20);
-  EXPECT_EQ(find(bytes + 12, 3, 7), nullptr);
-}
-
-TEST(PreferenceRecordSearch, FindsPackedRecordsAtAnyByteOffset) {
-  std::array<uint8_t, 16> bytes{};
-  const uint8_t on = 1;
-  rtc_pref_encode_record(&bytes[3], LAMP, 1, &on, 1);
-  uint8_t out = 0;
-  EXPECT_EQ(rtc_pref_find(bytes.data(), bytes.size(), 1, 0, LAMP, 1, &out, 1), &bytes[3]);
-  EXPECT_EQ(out, 1);
-  // Whole-word steps do not look at it
-  EXPECT_EQ(rtc_pref_find(bytes.data(), bytes.size(), 4, 0, LAMP, 1, &out, 1), nullptr);
+TEST_F(PreferenceRecordSearch, FindsTheLowestOffsetAndPackedRecords) {
+  // Two records with the same key and length cannot be told apart, so the first one wins; on RP2 a record sits at
+  // any byte offset
+  Storage storage(Kind::RP2);
+  storage.reboot();
+  storage.make(3, LAMP);
+  Slot first = storage.make(RELAY);
+  Slot second = storage.make(RELAY);
+  EXPECT_EQ(first.offset, 7u);
+  storage.save(first, uint32_t{5});
+  storage.save(second, uint32_t{6});
+  storage.finish_setup();
+  storage.reboot();
+  Slot relay = storage.make(RELAY);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(relay, &state));
+  EXPECT_EQ(state, 5u);
 }
 
 }  // namespace esphome::preferences::testing
