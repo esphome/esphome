@@ -71,24 +71,30 @@ class Storage {
   }
 
   template<typename T> void save(const Slot &slot, const T &value) {
-    rtc_pref_encode_record(this->live_bytes_() + slot.offset, this->seed_(slot), slot.size,
-                           reinterpret_cast<const uint8_t *>(&value), sizeof(T));
+    this->save_with_seed_(slot, rtc_pref_seed(slot.type, sizeof(T)), value);
+  }
+  // ESP8266 and ESP32: a record of firmware before the length was in the check
+  template<typename T> void save_without_length(const Slot &slot, const T &value) {
+    this->save_with_seed_(slot, slot.type, value);
   }
 
   template<typename T> bool load(const Slot &slot, T *value) {
     auto *data = reinterpret_cast<uint8_t *>(value);
     uint8_t *live = this->live_bytes_();
-    if (rtc_pref_decode_record(live + slot.offset, this->seed_(slot), slot.size, data, sizeof(T)))
+    const uint32_t seed = rtc_pref_seed(slot.type, sizeof(T));
+    if (rtc_pref_decode_record(live + slot.offset, seed, slot.size, data, sizeof(T)))
       return true;
     // A copy of RTC memory or the flash sector, taken at the first miss of the boot
-    const uint8_t *old;
-    size_t words = this->kind_ == Kind::RP2 ? FORMAT_WORD : STORAGE_WORDS;
-    if (this->kind_ == Kind::RTC || this->kind_ == Kind::ESP8266_RTC) {
-      old = this->snapshot_.get(this->live_.data(), this->size(), this->rtc_kept_ && !this->setup_complete_);
-      words = this->size();
-    } else {
-      old = this->snapshot_.get(this->sector_.data(), STORAGE_WORDS, !this->setup_complete_);
+    const bool rtc = this->kind_ == Kind::RTC || this->kind_ == Kind::ESP8266_RTC;
+    const uint8_t *old = nullptr;
+    if (!this->setup_complete_ && (this->rtc_kept_ || !rtc)) {
+      old = rtc_pref_snapshot(STORAGE_WORDS > this->size() ? STORAGE_WORDS : this->size(), [this, rtc](uint32_t *w) {
+        memcpy(w, rtc ? this->live_.data() : this->sector_.data(), (rtc ? this->size() : STORAGE_WORDS) * 4);
+        return true;
+      });
     }
+    if (old == nullptr && this->kind_ == Kind::RP2)
+      return false;
     // Every access is whole words, except on RP2
     const size_t step = this->kind_ == Kind::RP2 ? 1 : 4;
     auto aligned = [step](size_t at, size_t n) { EXPECT_TRUE(at % step == 0 && n % step == 0); };
@@ -102,31 +108,36 @@ class Storage {
       memcpy(live + at, src, n);
       return true;
     };
-    if (rtc_pref_find_and_move(old, words * 4, step, slot.offset, this->seed_(slot), slot.size, data, sizeof(T), read,
-                               write))
+    const size_t words = this->kind_ == Kind::RP2 ? FORMAT_WORD : rtc ? this->size() : STORAGE_WORDS;
+    if (old != nullptr &&
+        rtc_pref_find_and_move(old, words * 4, step, slot.offset, seed, slot.size, data, sizeof(T), read, write))
       return true;
-    return this->kind_ == Kind::RP2 && this->load_byte_record_(slot, value);
+    if (this->kind_ == Kind::RP2)
+      return this->load_byte_record_(old, slot, value);
+    // A record without the length in its check, read only in the value's own slot
+    if (!rtc_pref_decode_record(live + slot.offset, slot.type, slot.size, data, sizeof(T)))
+      return false;
+    if (!rtc_pref_safe_mode)
+      this->save(slot, *value);
+    return true;
   }
 
-  // The first sync after setup frees the snapshot and, on RP2 outside safe mode, marks the sector as the new
-  // format; on flash every sync writes the mirror to the sector
-  void sync() {
-    if (this->setup_complete_) {
-      this->snapshot_.release();
-      if (this->kind_ == Kind::RP2 && !rtc_pref_safe_mode)
-        this->mirror_[FORMAT_WORD] = FORMAT_MAGIC;
-    }
-    this->sector_ = this->mirror_;
-  }
+  // On flash every sync writes the mirror to the sector
+  void sync() { this->sector_ = this->mirror_; }
+  // As ESPPreferences::setup_complete(): frees the snapshot and, on RP2 outside safe mode, marks the sector as the
+  // new format
   void finish_setup() {
     this->setup_complete_ = true;
+    rtc_pref_release_snapshot();
+    if (this->kind_ == Kind::RP2 && !rtc_pref_safe_mode)
+      this->mirror_[FORMAT_WORD] = FORMAT_MAGIC;
     this->sync();
   }
   // RTC memory and the flash sector survive a soft reset; allocation and the RAM mirror start over. After a power-on
   // RTC memory holds garbage, so the platforms do not search it.
   void reboot(bool soft_reset = true) {
     this->rtc_kept_ = soft_reset;
-    this->snapshot_.release();
+    rtc_pref_release_snapshot();
     this->setup_complete_ = false;
     this->next_ = 0;
     this->old_next_ = 0;
@@ -146,16 +157,21 @@ class Storage {
     memcpy(this->sector_.data(), bytes.data(), bytes.size());
   }
 
-  bool snapshot_taken() const { return this->snapshot_.taken(); }
   bool new_format() const { return this->sector_[FORMAT_WORD] == FORMAT_MAGIC; }
+  // Whether the slot holds a record of `T` with the length in its check
+  template<typename T> bool has_checked_record(const Slot &slot) {
+    T value;
+    return rtc_pref_decode_record(this->live_bytes_() + slot.offset, rtc_pref_seed(slot.type, sizeof(T)), slot.size,
+                                  reinterpret_cast<uint8_t *>(&value), sizeof(T));
+  }
   const std::array<uint32_t, STORAGE_WORDS> &sector() const { return this->sector_; }
 
   std::array<uint32_t, EBOOT_WORDS + NORMAL_WORDS> live_{};
 
  protected:
-  // RP2 seeds the check with the length too
-  uint32_t seed_(const Slot &slot) const {
-    return this->kind_ == Kind::RP2 ? slot.type ^ static_cast<uint32_t>(slot.size) : slot.type;
+  template<typename T> void save_with_seed_(const Slot &slot, uint32_t seed, const T &value) {
+    rtc_pref_encode_record(this->live_bytes_() + slot.offset, seed, slot.size,
+                           reinterpret_cast<const uint8_t *>(&value), sizeof(T));
   }
 
   uint8_t *live_bytes_() {
@@ -164,9 +180,8 @@ class Storage {
   }
 
   // RP2: the record of older firmware, read only in the value's own slot, then moved to its new slot
-  template<typename T> bool load_byte_record_(const Slot &slot, T *value) {
-    const uint8_t *old = this->snapshot_.get(nullptr, 0, false);
-    if (old == nullptr || reinterpret_cast<const uint32_t *>(old)[FORMAT_WORD] == FORMAT_MAGIC)
+  template<typename T> bool load_byte_record_(const uint8_t *old, const Slot &slot, T *value) {
+    if (reinterpret_cast<const uint32_t *>(old)[FORMAT_WORD] == FORMAT_MAGIC)
       return false;
     const size_t end = slot.old_offset + sizeof(T);
     if (end >= sizeof(this->sector_) || old[end] != byte_check(old + slot.old_offset, sizeof(T), slot.type))
@@ -184,10 +199,9 @@ class Storage {
   bool rtc_kept_{true};
   std::array<uint32_t, STORAGE_WORDS> sector_{};
   std::array<uint32_t, STORAGE_WORDS> mirror_{};
-  struct Snapshot : RtcPrefSnapshot {
-    bool taken() const { return this->words_ != nullptr; }
-  } snapshot_;
 };
+
+static bool snapshot_taken() { return rtc_pref_snapshot_words != nullptr; }
 
 // Keys whose bytes XOR to different values, so the RP2 8-bit check tells them apart
 static constexpr uint32_t LAMP = 0x1101;
@@ -288,9 +302,8 @@ TEST_P(PreferenceSlotSearch, ValueWithAnotherLengthStartsFromDefault) {
 }
 
 TEST_P(PreferenceSlotSearch, LengthChangeWithALeadingZeroWord) {
-  // A two-word record [0, 42, check] also checks out as the one-word record [42, check], because a zero word does
-  // not change the word backends' check. Their format is fixed, so a value of the same key that shrank loads 42;
-  // RP2 seeds its check with the length and starts from the default.
+  // Without the length in the check, a two-word record [0, 42, check] also checks out as the one-word record
+  // [42, check], because a zero word does not change it. A value of the same key that shrank starts from the default.
   Storage storage(GetParam());
   storage.reboot();
   storage.save(storage.make(LAMP), uint32_t{1});
@@ -300,13 +313,8 @@ TEST_P(PreferenceSlotSearch, LengthChangeWithALeadingZeroWord) {
   storage.reboot();
   Slot level = storage.make(LEVEL);
   uint32_t state = 0;
-  const bool loaded = storage.load(level, &state);
-  if (GetParam() == Kind::RP2) {
-    EXPECT_FALSE(loaded);
-  } else {
-    EXPECT_TRUE(loaded);
-    EXPECT_EQ(state, 42u);
-  }
+  EXPECT_FALSE(storage.load(level, &state));
+  EXPECT_EQ(state, 0u);
 }
 
 TEST_P(PreferenceSlotSearch, SafeModeLoadsMovedRecordsWithoutMovingThem) {
@@ -362,6 +370,36 @@ TEST_P(PreferenceSlotSearch, OldSlotWrittenByAnotherValueIsKept) {
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY}), (std::vector<uint32_t>{1, 7, 1}));
 }
 
+TEST_P(PreferenceSlotSearch, CopyIsTakenOnlyWhenARecordMissesAndFreedAfterSetup) {
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
+  storage.reboot();
+  Slot relay = storage.make(RELAY);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(relay, &state));
+  EXPECT_FALSE(snapshot_taken());
+  storage.make(PUMP);
+  Slot level = storage.make(LEVEL);
+  EXPECT_TRUE(storage.load(level, &state));
+  EXPECT_EQ(state, 42u);
+  EXPECT_TRUE(snapshot_taken());
+  storage.finish_setup();
+  EXPECT_FALSE(snapshot_taken());
+}
+
+TEST_P(PreferenceSlotSearch, DoesNotSearchAfterSetup) {
+  // After setup the snapshot is gone, and the storage holds this firmware's layout
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_RELAY}, {1});
+  storage.reboot();
+  storage.finish_setup();
+  storage.make(PUMP);
+  Slot relay = storage.make(RELAY);
+  uint32_t state = 0;
+  EXPECT_FALSE(storage.load(relay, &state));
+  EXPECT_FALSE(snapshot_taken());
+}
+
 INSTANTIATE_TEST_SUITE_P(Storage, PreferenceSlotSearch,
                          ::testing::Values(Kind::RTC, Kind::FLASH, Kind::ESP8266_RTC, Kind::RP2));
 
@@ -386,39 +424,80 @@ TEST_P(RtcSlotSearch, IsNotSearchedAfterAPowerOn) {
   Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
   EXPECT_EQ(boot(storage, {SWITCH_PUMP, SWITCH_RELAY, NUMBER_LEVEL}, false), (std::vector<uint32_t>{0, 0, 0}));
-  EXPECT_FALSE(storage.snapshot_taken());
-}
-
-TEST_P(RtcSlotSearch, CopyIsTakenOnlyWhenARecordMisses) {
-  Storage storage(GetParam());
-  set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
-  storage.reboot();
-  Slot relay = storage.make(RELAY);
-  uint32_t state = 0;
-  EXPECT_TRUE(storage.load(relay, &state));
-  EXPECT_FALSE(storage.snapshot_taken());
-  storage.make(PUMP);
-  Slot level = storage.make(LEVEL);
-  EXPECT_TRUE(storage.load(level, &state));
-  EXPECT_EQ(state, 42u);
-  EXPECT_TRUE(storage.snapshot_taken());
-  storage.finish_setup();
-  EXPECT_FALSE(storage.snapshot_taken());
-}
-
-TEST_P(RtcSlotSearch, DoesNotSearchAfterSetup) {
-  // After setup the snapshot is gone, and the storage holds this firmware's layout
-  Storage storage(GetParam());
-  set_values(storage, {SWITCH_RELAY}, {1});
-  storage.reboot();
-  storage.finish_setup();
-  storage.make(PUMP);
-  Slot relay = storage.make(RELAY);
-  uint32_t state = 0;
-  EXPECT_FALSE(storage.load(relay, &state));
+  EXPECT_FALSE(snapshot_taken());
 }
 
 INSTANTIATE_TEST_SUITE_P(Storage, RtcSlotSearch, ::testing::Values(Kind::RTC, Kind::ESP8266_RTC));
+
+// ESP8266 and ESP32 records of firmware before the length was in the check
+using RecordsWithoutLength = ResetSafeMode<::testing::TestWithParam<Kind>>;
+
+static void set_values_without_length(Storage &storage, std::initializer_list<std::pair<uint32_t, uint32_t>> values) {
+  storage.reboot();
+  for (const auto &[type, state] : values)
+    storage.save_without_length(storage.make(type), state);
+  storage.finish_setup();
+}
+
+TEST_P(RecordsWithoutLength, LoadAndAreRewrittenWithTheLength) {
+  Storage storage(GetParam());
+  set_values_without_length(storage, {{LAMP, 1}, {RELAY, 1}, {LEVEL, 42}});
+
+  // The level does not save during setup, so its record is rewritten as it loads
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
+  storage.reboot();
+  storage.make(LAMP);
+  storage.make(RELAY);
+  EXPECT_TRUE(storage.has_checked_record<uint32_t>(storage.make(LEVEL)));
+  // Found by the search from then on
+  EXPECT_EQ(boot(storage, {SWITCH_PUMP, SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}),
+            (std::vector<uint32_t>{0, 1, 1, 42}));
+}
+
+TEST_P(RecordsWithoutLength, SafeModeLoadsWithoutRewriting) {
+  Storage storage(GetParam());
+  set_values_without_length(storage, {{LEVEL, 42}});
+  rtc_pref_safe_mode = true;
+  EXPECT_EQ(boot(storage, {NUMBER_LEVEL}), (std::vector<uint32_t>{42}));
+  storage.reboot();
+  EXPECT_FALSE(storage.has_checked_record<uint32_t>(storage.make(LEVEL)));
+}
+
+TEST_P(RecordsWithoutLength, AreReadOnlyInTheirOwnSlot) {
+  // Their check cannot tell the tail [42, check] of the level's old two-word record [0, 42, check] from a one-word
+  // record of the level, so they are not searched for. A value that moves in the same update starts from its
+  // default, as before.
+  Storage storage(GetParam());
+  storage.reboot();
+  storage.save_without_length(storage.make(LAMP), uint32_t{1});
+  storage.save_without_length(storage.make(sizeof(uint64_t), LEVEL), uint64_t{42} << 32);
+  storage.finish_setup();
+  EXPECT_EQ(boot(storage, {NUMBER_LEVEL}), (std::vector<uint32_t>{0}));
+  EXPECT_EQ(boot(storage, {SWITCH_PUMP, SWITCH_LAMP}), (std::vector<uint32_t>{0, 0}));
+}
+
+INSTANTIATE_TEST_SUITE_P(Storage, RecordsWithoutLength, ::testing::Values(Kind::RTC, Kind::FLASH, Kind::ESP8266_RTC));
+
+TEST(PreferenceSnapshot, IsTakenOnceUntilReleased) {
+  rtc_pref_release_snapshot();
+  int fills = 0;
+  auto fill = [&fills](bool ok) {
+    return [&fills, ok](uint32_t *words) {
+      fills++;
+      words[0] = 7;
+      return ok;
+    };
+  };
+  // A storage that cannot be read gives no copy
+  EXPECT_EQ(rtc_pref_snapshot(1, fill(false)), nullptr);
+  EXPECT_FALSE(snapshot_taken());
+  const uint8_t *copy = rtc_pref_snapshot(1, fill(true));
+  ASSERT_NE(copy, nullptr);
+  EXPECT_EQ(rtc_pref_snapshot(1, fill(true)), copy);
+  EXPECT_EQ(fills, 2);
+  rtc_pref_release_snapshot();
+  EXPECT_FALSE(snapshot_taken());
+}
 
 using Rp2ByteRecords = ResetSafeMode<::testing::Test>;
 
@@ -432,7 +511,7 @@ TEST_F(Rp2ByteRecords, AreMovedToCheckedRecords) {
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), all);
   EXPECT_TRUE(storage.new_format());
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), all);
-  EXPECT_FALSE(storage.snapshot_taken());
+  EXPECT_FALSE(snapshot_taken());
 }
 
 TEST_F(Rp2ByteRecords, ValueAddedInTheSameUpdateShiftsTheOnesAfterIt) {
@@ -502,9 +581,9 @@ TEST(PreferenceRecordSearch, FindSkipsOwnSlotAndPrefersTheLowestOffset) {
   // Two records with the same key and length cannot be told apart, so the first one wins
   std::array<uint32_t, 8> words{};
   uint32_t first = 5, second = 6, out = 0;
-  rtc_pref_encode(&words[2], RELAY, 1, reinterpret_cast<const uint8_t *>(&first), sizeof(first));
-  rtc_pref_encode(&words[5], RELAY, 1, reinterpret_cast<const uint8_t *>(&second), sizeof(second));
-  const auto *bytes = reinterpret_cast<const uint8_t *>(words.data());
+  auto *bytes = reinterpret_cast<uint8_t *>(words.data());
+  rtc_pref_encode_record(bytes + 8, RELAY, 4, reinterpret_cast<const uint8_t *>(&first), sizeof(first));
+  rtc_pref_encode_record(bytes + 20, RELAY, 4, reinterpret_cast<const uint8_t *>(&second), sizeof(second));
   auto find = [&out](const uint8_t *buf, size_t size_words, size_t own_word, uint32_t type = RELAY) {
     return rtc_pref_find(buf, size_words * 4, 4, own_word * 4, type, 4, reinterpret_cast<uint8_t *>(&out), sizeof(out));
   };
@@ -514,7 +593,6 @@ TEST(PreferenceRecordSearch, FindSkipsOwnSlotAndPrefersTheLowestOffset) {
   EXPECT_EQ(find(bytes, words.size(), 2), bytes + 20);
   EXPECT_EQ(out, 6u);
   EXPECT_EQ(find(bytes, words.size(), 2, LAMP), nullptr);
-  EXPECT_EQ(find(nullptr, words.size(), 0), nullptr);
   // A record that ends at the last word is found; none runs past it
   EXPECT_EQ(find(bytes, 7, 0), bytes + 8);
   EXPECT_EQ(find(bytes + 12, 4, 7), bytes + 20);

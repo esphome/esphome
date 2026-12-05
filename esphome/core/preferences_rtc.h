@@ -11,10 +11,10 @@ namespace esphome {
 
 // Shared storage format for the slot-based preference backends.
 //
-// A record is the value's bytes followed by a 32-bit check seeded with the preference's `type` (its hashed key).
-// RTC memory (ESP8266, ESP32) and the ESP8266 flash buffer pad the value to whole 32-bit words; RP2 packs records
-// at byte offsets. The helpers here are platform independent; each backend supplies its own read and write
-// primitives and offset allocation.
+// A record is the value's bytes followed by a 32-bit check seeded with the preference's `type` (its hashed key) and
+// the value's length. RTC memory (ESP8266, ESP32) and the ESP8266 flash buffer pad the value to whole 32-bit words;
+// RP2 packs records at byte offsets. The helpers here are platform independent; each backend supplies its own read
+// and write primitives and offset allocation.
 
 /// Size of the check after the value's bytes.
 static constexpr size_t RTC_PREF_CHECK_SIZE = 4;
@@ -22,11 +22,14 @@ static constexpr size_t RTC_PREF_CHECK_SIZE = 4;
 /// Round a byte count up to whole 32-bit words.
 inline size_t rtc_pref_bytes_to_words(size_t bytes) { return (bytes + 3) / 4; }
 
-/// Check over `size` bytes taken as 32-bit little-endian words, the last one zero padded, seeded with `type`.
-/// (Not a true CRC -- it XORs each word after a Fibonacci-hash multiply -- but the algorithm is kept as-is for
-/// compatibility with records written by old firmware.)
-inline uint32_t rtc_pref_checksum(const uint8_t *data, size_t size, uint32_t type) {
-  uint32_t checksum = type;
+/// Seed of the check of a value of `len` bytes. With the length in it, a record of the same key and another length
+/// does not match, even where zero words at its start leave a valid shorter record.
+inline uint32_t rtc_pref_seed(uint32_t type, size_t len) { return type ^ static_cast<uint32_t>(len); }
+
+/// Check over `size` bytes taken as 32-bit little-endian words, the last one zero padded.
+/// (Not a true CRC -- it XORs each word after a Fibonacci-hash multiply.)
+inline uint32_t rtc_pref_checksum(const uint8_t *data, size_t size, uint32_t seed) {
+  uint32_t checksum = seed;
   for (size_t i = 0; i < size; i += 4) {
     uint32_t word = 0;
     memcpy(&word, data + i, size - i < 4 ? size - i : 4);
@@ -38,44 +41,34 @@ inline uint32_t rtc_pref_checksum(const uint8_t *data, size_t size, uint32_t typ
 }
 
 /// Encode `len` data bytes into `record`: `size` bytes, zero padded after the data, then the check.
-inline void rtc_pref_encode_record(uint8_t *record, uint32_t type, size_t size, const uint8_t *data, size_t len) {
+inline void rtc_pref_encode_record(uint8_t *record, uint32_t seed, size_t size, const uint8_t *data, size_t len) {
   memset(record, 0, size);
   memcpy(record, data, len);
-  const uint32_t check = rtc_pref_checksum(record, size, type);
+  const uint32_t check = rtc_pref_checksum(record, size, seed);
   memcpy(record + size, &check, sizeof(check));
 }
 
 /// Verify the check of a record of `size` bytes and, on success, copy `len` bytes out to `data`. Returns false
 /// on a mismatch (e.g. the record was never written or RTC memory holds power-on garbage).
-inline bool rtc_pref_decode_record(const uint8_t *record, uint32_t type, size_t size, uint8_t *data, size_t len) {
+inline bool rtc_pref_decode_record(const uint8_t *record, uint32_t seed, size_t size, uint8_t *data, size_t len) {
   uint32_t check;
   memcpy(&check, record + size, sizeof(check));
-  if (check != rtc_pref_checksum(record, size, type))
+  if (check != rtc_pref_checksum(record, size, seed))
     return false;
   memcpy(data, record, len);
   return true;
-}
-
-/// Encode `len` data bytes into `buffer`: length_words data words and a trailing checksum word.
-inline void rtc_pref_encode(uint32_t *buffer, uint32_t type, uint8_t length_words, const uint8_t *data, size_t len) {
-  rtc_pref_encode_record(reinterpret_cast<uint8_t *>(buffer), type, length_words * 4u, data, len);
-}
-
-/// Decode a record of length_words data words and a trailing checksum word, see rtc_pref_decode_record().
-inline bool rtc_pref_decode(const uint32_t *buffer, uint32_t type, uint8_t length_words, uint8_t *data, size_t len) {
-  return rtc_pref_decode_record(reinterpret_cast<const uint8_t *>(buffer), type, length_words * 4u, data, len);
 }
 
 /// Set by safe mode, which creates only some values: a record found in another slot is loaded but not moved,
 /// because the new slot can belong to a value this boot does not create.
 inline bool rtc_pref_safe_mode = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-/// Find the first record of `type` and `size` at a multiple of `step` other than the byte offset `own` in `bytes`,
-/// decode it into `data` and return it; nullptr when there is none or `bytes` is nullptr.
-inline const uint8_t *rtc_pref_find(const uint8_t *bytes, size_t size_bytes, size_t step, size_t own, uint32_t type,
+/// Find the first record with `seed` and `size` at a multiple of `step` other than the byte offset `own` in `bytes`,
+/// decode it into `data` and return it; nullptr when there is none.
+inline const uint8_t *rtc_pref_find(const uint8_t *bytes, size_t size_bytes, size_t step, size_t own, uint32_t seed,
                                     size_t size, uint8_t *data, size_t len) {
-  for (size_t offset = 0; bytes != nullptr && offset + size + RTC_PREF_CHECK_SIZE <= size_bytes; offset += step) {
-    if (offset != own && rtc_pref_decode_record(bytes + offset, type, size, data, len))
+  for (size_t offset = 0; offset + size + RTC_PREF_CHECK_SIZE <= size_bytes; offset += step) {
+    if (offset != own && rtc_pref_decode_record(bytes + offset, seed, size, data, len))
       return bytes + offset;
   }
   return nullptr;
@@ -85,9 +78,9 @@ inline const uint8_t *rtc_pref_find(const uint8_t *bytes, size_t size_bytes, siz
 /// overlaps `own` or was rewritten. `read` and `write` take byte offsets into the live storage, in whole words on
 /// word storage. False when there is none or the move fails.
 template<typename Read, typename Write>
-bool rtc_pref_find_and_move(const uint8_t *old, size_t old_size, size_t step, size_t own, uint32_t type, size_t size,
+bool rtc_pref_find_and_move(const uint8_t *old, size_t old_size, size_t step, size_t own, uint32_t seed, size_t size,
                             uint8_t *data, size_t len, Read &&read, Write &&write) {
-  const uint8_t *found = rtc_pref_find(old, old_size, step, own, type, size, data, len);
+  const uint8_t *found = rtc_pref_find(old, old_size, step, own, seed, size, data, len);
   if (found == nullptr)
     return false;
   if (rtc_pref_safe_mode)
@@ -119,48 +112,24 @@ inline auto rtc_pref_memory_reader(const void *live) {
   };
 }
 
-/// Heap copy of the storage taken at the first miss of the boot, before saves and syncs during setup overwrite the
-/// old records. Freed once setup is complete.
-class RtcPrefSnapshot {
- public:
-  /// The copy, taken from `live` at the first call with `take` set; nullptr when none was taken or setup is
-  /// complete.
-  const uint8_t *get(const volatile uint32_t *live, size_t size_words, bool take) {
-    return this->get(size_words, take, [live, size_words](uint32_t *words) {
-      // Word by word: ESP8266 RTC memory takes only 32-bit accesses
-      for (size_t i = 0; i < size_words; i++)
-        words[i] = live[i];
-      return true;
-    });
-  }
-  /// As above, filled by `fill(words)`, which returns false when the storage cannot be read.
-  template<typename Fill> const uint8_t *get(size_t size_words, bool take, Fill &&fill) {
-    if (App.is_setup_complete())
-      return nullptr;
-    if (this->words_ == nullptr && take && this->allocate_(size_words) && !fill(this->words_))
-      this->release();
-    return reinterpret_cast<const uint8_t *>(this->words_);
-  }
-  void release() {
-    RAMAllocator<uint32_t>().deallocate(this->words_, 0);
-    this->words_ = nullptr;
-    App.scheduler.cancel_interval(this);
-  }
+/// Heap copy of the platform's preference storage, taken at the first miss of a boot, before saves and syncs during
+/// setup overwrite the records of the previous layout. The platform's ESPPreferences::setup_complete() releases it.
+inline uint32_t *rtc_pref_snapshot_words = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
- protected:
-  // Not in the template, so every fill shares one copy of the allocation and the release interval
-  bool allocate_(size_t size_words) {
-    this->words_ = RAMAllocator<uint32_t>().allocate(size_words);
-    if (this->words_ == nullptr)
-      return false;
-    App.scheduler.set_interval(this, 1000, [this]() {
-      if (App.is_setup_complete())
-        this->release();
-    });
-    return true;
-  }
+inline void rtc_pref_release_snapshot() {
+  RAMAllocator<uint32_t>().deallocate(rtc_pref_snapshot_words, 0);
+  rtc_pref_snapshot_words = nullptr;
+}
 
-  uint32_t *words_{nullptr};
-};
+/// The snapshot, filled by `fill(words)`, which returns false when the storage cannot be read; nullptr when there is
+/// none, including after setup.
+template<typename Fill> const uint8_t *rtc_pref_snapshot(size_t size_words, Fill &&fill) {
+  if (rtc_pref_snapshot_words == nullptr && !App.is_setup_complete()) {
+    rtc_pref_snapshot_words = RAMAllocator<uint32_t>().allocate(size_words);
+    if (rtc_pref_snapshot_words != nullptr && !fill(rtc_pref_snapshot_words))
+      rtc_pref_release_snapshot();
+  }
+  return reinterpret_cast<const uint8_t *>(rtc_pref_snapshot_words);
+}
 
 }  // namespace esphome

@@ -127,7 +127,7 @@ static constexpr size_t RTC_PREF_MAX_WORDS = 255;  // length_words field is a ui
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static RTC_NOINIT_ATTR uint32_t s_rtc_storage[RTC_PREF_SIZE_WORDS];
-static RtcPrefSnapshot s_rtc_snapshot;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static uint8_t *rtc_bytes() { return reinterpret_cast<uint8_t *>(s_rtc_storage); }
 
 static bool save_to_rtc(uint16_t offset, uint32_t key, uint8_t length_words, const uint8_t *data, size_t len) {
   if (rtc_pref_bytes_to_words(len) != length_words)
@@ -135,7 +135,7 @@ static bool save_to_rtc(uint16_t offset, uint32_t key, uint8_t length_words, con
   const size_t buffer_size = static_cast<size_t>(length_words) + 1;
   if (static_cast<size_t>(offset) + buffer_size > RTC_PREF_SIZE_WORDS)
     return false;
-  rtc_pref_encode(&s_rtc_storage[offset], key, length_words, data, len);
+  rtc_pref_encode_record(rtc_bytes() + offset * 4u, rtc_pref_seed(key, len), length_words * 4u, data, len);
   return true;
 }
 
@@ -145,20 +145,33 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
   const size_t buffer_size = static_cast<size_t>(length_words) + 1;
   if (static_cast<size_t>(offset) + buffer_size > RTC_PREF_SIZE_WORDS)
     return false;
-  if (rtc_pref_decode(&s_rtc_storage[offset], key, length_words, data, len))
+  const uint8_t *record = rtc_bytes() + offset * 4u;
+  const size_t size = length_words * 4u;
+  const uint32_t seed = rtc_pref_seed(key, len);
+  if (rtc_pref_decode_record(record, seed, size, data, len))
     return true;
   // Look where the previous firmware left it. RTC memory holds garbage after a power-on or brownout, and a deep
   // sleep wake runs the same firmware.
   const esp_reset_reason_t reason = esp_reset_reason();
-  const bool layout_may_have_changed =
-      reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP;
-  const uint8_t *old = s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, layout_may_have_changed);
-  return rtc_pref_find_and_move(old, sizeof(s_rtc_storage), 4, offset * 4u, key, length_words * 4u, data, len,
-                                rtc_pref_memory_reader(s_rtc_storage), [](size_t at, const uint8_t *src, size_t n) {
-                                  memcpy(reinterpret_cast<uint8_t *>(s_rtc_storage) + at, src, n);
-                                  return true;
-                                });
+  if (reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP) {
+    const uint8_t *old = rtc_pref_snapshot(RTC_PREF_SIZE_WORDS, [](uint32_t *words) {
+      memcpy(words, s_rtc_storage, sizeof(s_rtc_storage));
+      return true;
+    });
+    if (old != nullptr &&
+        rtc_pref_find_and_move(old, sizeof(s_rtc_storage), 4, offset * 4u, seed, size, data, len,
+                               rtc_pref_memory_reader(s_rtc_storage), [](size_t at, const uint8_t *src, size_t n) {
+                                 memcpy(rtc_bytes() + at, src, n);
+                                 return true;
+                               }))
+      return true;
+  }
+  // Firmware before 2027.1.0 left the length out of the check; remove in 2027.7.0
+  return rtc_pref_decode_record(record, key, size, data, len) &&
+         (rtc_pref_safe_mode || save_to_rtc(offset, key, length_words, data, len));
 }
+
+void ESP32Preferences::setup_complete() { rtc_pref_release_snapshot(); }
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE
 
 // open() runs from app_main() before the logger is initialized, so any failure

@@ -19,6 +19,7 @@ class ESP8266Preferences final : public PreferencesMixin<ESP8266Preferences> {
   }
   bool sync();
   bool reset();
+  static void setup_complete();
 
   uint32_t current_offset = 0;
   uint32_t current_flash_offset = 0;  // in words

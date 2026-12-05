@@ -29,6 +29,9 @@ class ESP32Preferences final : public PreferencesMixin<ESP32Preferences> {
   bool sync();
   bool sync_key(uint32_t key);
   bool reset();
+#ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
+  static void setup_complete();
+#endif
 
   uint32_t nvs_handle;
 

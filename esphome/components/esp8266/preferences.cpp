@@ -47,8 +47,6 @@ static uint32_t
     s_flash_storage[ESP8266_FLASH_STORAGE_SIZE];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_prevent_write = false;              // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_flash_dirty = false;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static RtcPrefSnapshot s_rtc_snapshot;            // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static RtcPrefSnapshot s_flash_snapshot;          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static inline bool esp_rtc_user_mem_read(uint32_t index, uint32_t *dest) {
   if (index >= ESP_RTC_USER_MEM_SIZE_WORDS) {
@@ -144,6 +142,19 @@ static bool load_words(bool in_flash, size_t offset, uint32_t *data, size_t len)
   return in_flash ? load_from_flash(offset, data, len) : load_from_rtc(offset, data, len);
 }
 
+// RTC memory holds garbage after a power-on, and a deep sleep wake runs the same firmware, so neither is searched
+static bool rtc_kept() { return resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE; }
+
+// The slot search copy holds the flash sector, then RTC memory when it was kept
+static constexpr size_t FLASH_BYTES = ESP8266_FLASH_STORAGE_SIZE * 4;
+static constexpr size_t RTC_BYTES = PREF_TOTAL_WORDS * 4;
+
+static bool fill_snapshot(uint32_t *words) {
+  if (rtc_kept())
+    load_from_rtc(0, words + ESP8266_FLASH_STORAGE_SIZE, PREF_TOTAL_WORDS);
+  return read_flash_sector(words);
+}
+
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
   if (rtc_pref_bytes_to_words(len) != this->length_words)
     return false;
@@ -151,7 +162,8 @@ bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
   if (buffer_size > PREF_MAX_BUFFER_WORDS)
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  rtc_pref_encode(buffer, this->type, this->length_words, data, len);
+  rtc_pref_encode_record(reinterpret_cast<uint8_t *>(buffer), rtc_pref_seed(this->type, len), this->length_words * 4u,
+                         data, len);
   return save_words(this->in_flash, this->offset, buffer, buffer_size);
 }
 
@@ -161,35 +173,35 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   const size_t buffer_size = static_cast<size_t>(this->length_words) + 1;
   if (buffer_size > PREF_MAX_BUFFER_WORDS)
     return false;
-  // Zeroed: clang-analyzer cannot tie the words load_words() fills to the check read at a symbolic offset
-  uint32_t buffer[PREF_MAX_BUFFER_WORDS]{};
+  uint32_t buffer[PREF_MAX_BUFFER_WORDS];
   if (!load_words(this->in_flash, this->offset, buffer, buffer_size))
     return false;
-  if (rtc_pref_decode(buffer, this->type, this->length_words, data, len))
+  const auto *record = reinterpret_cast<const uint8_t *>(buffer);
+  const size_t size = this->length_words * 4u;
+  const uint32_t seed = rtc_pref_seed(this->type, len);
+  if (rtc_pref_decode_record(record, seed, size, data, len))
     return true;
-  // Look where the previous firmware left it, in a copy of the flash sector or RTC memory
-  const uint8_t *old;
-  size_t size;
-  if (this->in_flash) {
-    old = s_flash_snapshot.get(ESP8266_FLASH_STORAGE_SIZE, true, read_flash_sector);
-    size = ESP8266_FLASH_STORAGE_SIZE;
-  } else {
-    // RTC memory holds garbage after a power-on, and a deep sleep wake runs the same firmware
-    const bool layout_may_have_changed =
-        resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE;
-    old = s_rtc_snapshot.get(ESP_RTC_USER_MEM, PREF_TOTAL_WORDS,  // NOLINT(performance-no-int-to-ptr)
-                             layout_may_have_changed);
-    size = PREF_TOTAL_WORDS;
+  // Look where the previous firmware left it
+  const bool kept = rtc_kept();
+  if (this->in_flash || kept) {
+    const uint8_t *old = rtc_pref_snapshot((FLASH_BYTES + (kept ? RTC_BYTES : 0)) / 4, fill_snapshot);
+    if (old != nullptr && rtc_pref_find_and_move(
+                              this->in_flash ? old : old + FLASH_BYTES, this->in_flash ? FLASH_BYTES : RTC_BYTES, 4,
+                              this->offset * 4u, seed, size, data, len,
+                              [this](size_t at, uint8_t *dest, size_t n) {
+                                return load_words(this->in_flash, at / 4, reinterpret_cast<uint32_t *>(dest), n / 4);
+                              },
+                              [this](size_t at, const uint8_t *src, size_t n) {
+                                return save_words(this->in_flash, at / 4, reinterpret_cast<const uint32_t *>(src),
+                                                  n / 4);
+                              }))
+      return true;
   }
-  return rtc_pref_find_and_move(
-      old, size * 4, 4, this->offset * 4u, this->type, this->length_words * 4u, data, len,
-      [this](size_t at, uint8_t *dest, size_t n) {
-        return load_words(this->in_flash, at / 4, reinterpret_cast<uint32_t *>(dest), n / 4);
-      },
-      [this](size_t at, const uint8_t *src, size_t n) {
-        return save_words(this->in_flash, at / 4, reinterpret_cast<const uint32_t *>(src), n / 4);
-      });
+  // Firmware before 2027.1.0 left the length out of the check; remove in 2027.7.0
+  return rtc_pref_decode_record(record, this->type, size, data, len) && (rtc_pref_safe_mode || this->save(data, len));
 }
+
+void ESP8266Preferences::setup_complete() { rtc_pref_release_snapshot(); }
 
 void ESP8266Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");

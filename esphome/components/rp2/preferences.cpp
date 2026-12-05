@@ -9,7 +9,6 @@
 
 #include <cstring>
 
-#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
@@ -29,10 +28,9 @@ static constexpr uint32_t FORMAT_MAGIC = 0x57503252;
 static bool s_prevent_write = false;             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static uint32_t s_flash_storage[STORAGE_WORDS];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_flash_dirty = false;               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static RtcPrefSnapshot s_flash_snapshot;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
-extern "C" uint8_t _EEPROM_start;
+extern "C" uint8_t _EEPROM_start[];
 
 static uint8_t *storage_bytes() { return reinterpret_cast<uint8_t *>(s_flash_storage); }
 
@@ -40,10 +38,6 @@ static uint8_t calculate_crc(const uint8_t *data, size_t len, uint32_t type) {
   std::array<uint8_t, 4> type_array = decode_value(type);
   return xor_bytes(data, len, xor_bytes(type_array.data(), type_array.size()));
 }
-
-// The check is seeded with the length too, so a record of the same key with another length, such as a value
-// whose leading zero words would otherwise leave a valid shorter record, does not match
-static uint32_t record_seed(uint32_t type, size_t len) { return type ^ static_cast<uint32_t>(len); }
 
 static bool write_bytes(size_t offset, const uint8_t *src, size_t n) {
   uint8_t *dest = storage_bytes() + offset;
@@ -58,23 +52,27 @@ bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
   if (this->offset + len + RTC_PREF_CHECK_SIZE > RECORDS_BYTES)
     return false;
   uint8_t record[RECORDS_BYTES];
-  rtc_pref_encode_record(record, record_seed(this->type, len), len, data, len);
+  rtc_pref_encode_record(record, rtc_pref_seed(this->type, len), len, data, len);
   return write_bytes(this->offset, record, len + RTC_PREF_CHECK_SIZE);
 }
 
 bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
   if (this->offset + len + RTC_PREF_CHECK_SIZE > RECORDS_BYTES)
     return false;
-  if (rtc_pref_decode_record(storage_bytes() + this->offset, record_seed(this->type, len), len, data, len))
+  if (rtc_pref_decode_record(storage_bytes() + this->offset, rtc_pref_seed(this->type, len), len, data, len))
     return true;
   // Look where the previous firmware left it, in a copy of the flash sector
-  const uint8_t *old =
-      s_flash_snapshot.get(reinterpret_cast<const volatile uint32_t *>(&_EEPROM_start), STORAGE_WORDS, true);
-  if (rtc_pref_find_and_move(old, RECORDS_BYTES, 1, this->offset, record_seed(this->type, len), len, data, len,
+  const uint8_t *old = rtc_pref_snapshot(STORAGE_WORDS, [](uint32_t *words) {
+    memcpy(words, _EEPROM_start, RP2040_FLASH_STORAGE_SIZE);
+    return true;
+  });
+  if (old == nullptr)
+    return false;
+  if (rtc_pref_find_and_move(old, RECORDS_BYTES, 1, this->offset, rtc_pref_seed(this->type, len), len, data, len,
                              rtc_pref_memory_reader(s_flash_storage), write_bytes))
     return true;
   // A sector of older firmware: the 8-bit check is too weak to search, so read only the value's own slot
-  if (old == nullptr || reinterpret_cast<const uint32_t *>(old)[FORMAT_WORD] == FORMAT_MAGIC)
+  if (reinterpret_cast<const uint32_t *>(old)[FORMAT_WORD] == FORMAT_MAGIC)
     return false;
   const size_t end = this->old_offset + len;
   if (end >= RP2040_FLASH_STORAGE_SIZE || old[end] != calculate_crc(old + this->old_offset, len, this->type))
@@ -83,7 +81,7 @@ bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
   return rtc_pref_safe_mode || this->save(data, len);
 }
 
-RP2Preferences::RP2Preferences() : eeprom_sector_(&_EEPROM_start) {}
+RP2Preferences::RP2Preferences() : eeprom_sector_(_EEPROM_start) {}
 
 void RP2Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
@@ -108,10 +106,14 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
   return ESPPreferenceObject(pref);
 }
 
-bool RP2Preferences::sync() {
+void RP2Preferences::setup_complete() {
   // Every value of a full boot has moved to its slot, so the sector is in the new format from here on
-  if (App.is_setup_complete() && !rtc_pref_safe_mode)
-    s_flash_storage[FORMAT_WORD] = FORMAT_MAGIC;
+  if (!rtc_pref_safe_mode)
+    write_bytes(FORMAT_WORD * 4, reinterpret_cast<const uint8_t *>(&FORMAT_MAGIC), sizeof(FORMAT_MAGIC));
+  rtc_pref_release_snapshot();
+}
+
+bool RP2Preferences::sync() {
   if (!s_flash_dirty)
     return true;
   if (s_prevent_write)
