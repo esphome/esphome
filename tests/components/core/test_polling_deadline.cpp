@@ -126,17 +126,36 @@ TEST(PollingDeadline, StartInsideUpdateWins) {
   EXPECT_LE(poller.next_update() - now, millis() - now + 5000);
 }
 
-TEST(PollingDeadline, FailedPollerIsDisarmed) {
+TEST(PollingDeadline, FailedPollerIsSkippedUntilItRecovers) {
   TestPoller poller(1000);
   poller.arm_at(0);
   poller.mark_failed();
   poller.run(0);
   EXPECT_EQ(poller.updates, 0);
-  EXPECT_FALSE(poller.armed());
+  // Still armed, so a component that sets itself up again polls again
+  EXPECT_TRUE(poller.armed());
+  EXPECT_EQ(poller.next_update(), 1000u);
+  poller.reset_to_construction_state();
+  poller.run(1000);
+  EXPECT_EQ(poller.updates, 1);
+}
+
+TEST(PollingDeadline, ZeroIntervalRearmsOneMillisecondAhead) {
+  TestPoller poller(0);
+  poller.start_poller();
+  ASSERT_TRUE(poller.armed());
+  poller.run(poller.next_update());
+  EXPECT_EQ(poller.updates, 1);
+  const uint32_t first = poller.next_update();
+  poller.run(first - 1);
+  EXPECT_EQ(poller.updates, 1);
+  poller.run(first);
+  EXPECT_EQ(poller.updates, 2);
+  EXPECT_EQ(poller.next_update(), first + 1);
 }
 
 TEST(PollingDeadline, OutOfRangeIntervalsStayOnScheduler) {
-  for (uint32_t interval : {0u, SCHEDULER_DONT_RUN, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) + 1}) {
+  for (uint32_t interval : {SCHEDULER_DONT_RUN, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) + 1}) {
     TestPoller poller(interval);
     poller.start_poller();
     EXPECT_FALSE(poller.armed());

@@ -160,22 +160,22 @@ uint32_t PollingComponent::run_due_polls(Component *const *first, Component *con
     if (((*first)->get_component_state() & COMPONENT_POLLER_ARMED) == 0)
       continue;
     auto *poller = static_cast<PollingComponent *>(*first);
-    if (poller->is_failed()) {
-      poller->component_state_ &= ~COMPONENT_POLLER_ARMED;
-      continue;
-    }
     if (static_cast<int32_t>(tick - poller->next_update_) >= 0) {
-      // Re-arm before update() so a stop_poller() or start_poller() inside it wins
+      // Re-arm before update() so a stop_poller() or start_poller() inside it wins.
+      // 0 re-arms 1 ms ahead so the loop still sleeps, as the scheduler's 0 -> 1 ms did.
       const uint32_t interval = poller->get_update_interval();
       if (use_poll_deadline(interval)) {
-        poller->next_update_ = tick + interval;
+        poller->next_update_ = tick + (interval != 0 ? interval : 1);
       } else {
         poller->start_poller();
       }
-      LoopBlockingGuard guard{poller, nullptr, now};
-      poller->update();
-      now = guard.finish();
-      App.feed_wdt_with_time(now);
+      // Skipped while failed but kept armed: a component that recovers polls again
+      if (!poller->is_failed()) {
+        LoopBlockingGuard guard{poller, nullptr, now};
+        poller->update();
+        now = guard.finish();
+        App.feed_wdt_with_time(now);
+      }
     }
     if (poller->is_poller_armed_())
       App.note_poll_deadline_(poller->next_update_);

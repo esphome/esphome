@@ -17,7 +17,6 @@
 namespace esphome {
 
 class Component;
-class PollingComponent;
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
 /// The scheduler's log tag, so a logger on_message automation can skip the scheduler's own debug lines
@@ -30,10 +29,11 @@ class Scheduler {
   // We use friend instead of a public API because skip_cancel is dangerous - it can cause delays
   // to accumulate and overload the scheduler if misused.
   template<typename... Ts> friend class DelayAction;
-  // PollingComponent staggers its first update() the same way as set_interval()
-  friend class PollingComponent;
 
  public:
+  /// Random delay in [0, min(interval / 2, 5 s)) before an interval's first run, to spread intervals out.
+  static uint32_t __attribute__((noinline)) calculate_interval_offset(uint32_t interval);
+
   /** Set a timeout with a const char* name.
    *
    * IMPORTANT: The provided name pointer must remain valid for the lifetime of the scheduler item.
@@ -372,10 +372,6 @@ class Scheduler {
 
   // Helper to perform full cleanup when too many items are cancelled
   void full_cleanup_removed_items_();
-
-  // Helper to calculate random offset for interval timers - extracted to reduce code size of set_timer_common_
-  // IMPORTANT: Must not be inlined - called only for intervals, keeping it out of the hot path saves flash.
-  static uint32_t __attribute__((noinline)) calculate_interval_offset_(uint32_t delay);
 
   // Logs recycles after the lock is released (defined in scheduler.cpp)
   struct RecycleLog;
