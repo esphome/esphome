@@ -422,9 +422,10 @@ void PollingComponent::start_poller_(bool listed) {
     return;
   }
   // A listed poller never has a scheduler interval, so only the armed bit changes
-  this->component_state_ &= ~COMPONENT_POLLER_ARMED;
-  if (interval == SCHEDULER_DONT_RUN)
+  if (interval == SCHEDULER_DONT_RUN) {
+    this->component_state_ &= ~COMPONENT_POLLER_ARMED;
     return;
+  }
   // First update() after a random share of the interval, as set_interval() does
   this->arm_poller_(millis() + Scheduler::calculate_interval_offset(interval));
 }
