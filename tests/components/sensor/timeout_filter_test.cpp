@@ -61,6 +61,24 @@ TEST_F(SensorTimeoutFilter, NotArmedAtBoot) {
   EXPECT_EQ(out.count, 0);
 }
 
+// stop_poller() must run before output(), so a value published from the expiry output re-arms the filter
+TEST_F(SensorTimeoutFilter, ValuePublishedDuringExpiryRearms) {
+  bool republished = false;
+  sensor.add_on_state_callback([this, &republished](float) {
+    if (!republished && !filter.armed()) {
+      republished = true;
+      delay(2);
+      sensor.publish_state(9.0f);
+    }
+  });
+  sensor.publish_state(1.0f);
+  const uint32_t first = filter.deadline();
+  filter.run(first);
+  EXPECT_TRUE(republished);
+  EXPECT_TRUE(filter.armed());
+  EXPECT_GT(static_cast<int32_t>(filter.deadline() - first), 0);
+}
+
 TEST_F(SensorTimeoutFilter, ArmsAtNowPlusPeriodOnEachValue) {
   const uint32_t before = millis();
   sensor.publish_state(1.0f);
