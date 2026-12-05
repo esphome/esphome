@@ -11,7 +11,7 @@ class HostPreferenceBackend final {
   HostPreferenceBackend() = default;
   explicit HostPreferenceBackend(uint32_t key) : key_(key), valid_(true) {}
 
-  // Inline so a default (unused) preference costs no call, as the old null backend pointer did
+  // Inline so an unused preference costs no out-of-line call (benchmarks never call setup())
   bool save(const uint8_t *data, size_t len) const { return this->valid_ && this->save_(data, len); }
   bool load(uint8_t *data, size_t len) const { return this->valid_ && this->load_(data, len); }
   bool sync() const { return this->valid_ && this->sync_(); }
