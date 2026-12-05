@@ -66,7 +66,13 @@ struct HasLoopOverride<T, std::void_t<decltype(&T::loop)>>
 static constexpr uint32_t TEARDOWN_TIMEOUT_REBOOT_MS = 1000;  // 1 second for quick reboot
 
 namespace app_lists {
-/// Every PollingComponent codegen registered with a static address, in flash
+/// Table entry for the object in static storage S: its PollingComponent base, or nullptr when T only
+/// claims to be one in Python. A read of a const variable, not a call, keeps the entry a constant on ESP8266.
+template<typename T, unsigned char *S, bool = std::is_base_of_v<PollingComponent, T>>
+inline PollingComponent *const POLLER_ENTRY = nullptr;
+template<typename T, unsigned char *S>
+inline PollingComponent *const POLLER_ENTRY<T, S, true> = reinterpret_cast<T *>(S);
+/// Every PollingComponent codegen registered with a static address, in flash; may hold nullptr
 extern const std::array<PollingComponent *, ESPHOME_POLLING_COMPONENT_COUNT> APP_POLLING_COMPONENT_LIST;
 #ifdef USE_DEVICES
 extern Device *const APP_DEVICE_LIST[];

@@ -188,14 +188,15 @@ TEST(PollingDeadline, PollerOutsideTheTableStaysOnScheduler) {
   EXPECT_FALSE(poller.armed());
 }
 
-TEST(PollingDeadline, WalkSkipsUnarmed) {
+TEST(PollingDeadline, WalkSkipsUnarmedAndNull) {
   TestPoller due(1000);
   TestPoller later(1000);
   TestPoller stopped(1000);
   due.arm_at(100);
   later.arm_at(900);
-  PollingComponent *list[] = {&due, &later, &stopped};
-  TestPoller::run_all(list, list + 3, 100);
+  // nullptr is the entry of a class that only Python declares as a PollingComponent
+  PollingComponent *list[] = {&due, nullptr, &later, &stopped};
+  TestPoller::run_all(list, list + 4, 100);
   EXPECT_EQ(due.updates, 1);
   EXPECT_EQ(later.updates, 0);
   EXPECT_EQ(stopped.updates, 0);
@@ -211,6 +212,23 @@ TEST(PollingDeadline, WalkTouchesOnlyListedPollers) {
   EXPECT_EQ(listed.updates, 1);
   EXPECT_EQ(outside.updates, 0);
   EXPECT_EQ(outside.next_update(), 100u);
+}
+
+// PollingComponent as a second base, as in template_::TemplateNumber, so its address is offset
+struct OtherBase {
+  virtual ~OtherBase() = default;
+  int value{0};
+};
+struct SecondBasePoller : OtherBase, TestPoller {};
+alignas(SecondBasePoller) static unsigned char second_base_storage[sizeof(SecondBasePoller)];
+alignas(Component) static unsigned char plain_storage[sizeof(Component)];
+
+TEST(PollingDeadline, PollerEntryKeepsBaseOffsetAndDropsNonPollers) {
+  auto *object = reinterpret_cast<SecondBasePoller *>(second_base_storage);
+  EXPECT_EQ((app_lists::POLLER_ENTRY<SecondBasePoller, second_base_storage>), static_cast<PollingComponent *>(object));
+  EXPECT_NE(static_cast<void *>(app_lists::POLLER_ENTRY<SecondBasePoller, second_base_storage>),
+            static_cast<void *>(second_base_storage));
+  EXPECT_EQ((app_lists::POLLER_ENTRY<Component, plain_storage>), nullptr);
 }
 
 TEST(PollingDeadline, ComponentStateHidesArmedBit) {

@@ -160,7 +160,7 @@ uint32_t PollingComponent::run_due_polls(PollingComponent *const *first, Polling
   const uint32_t tick = now;
   for (; first != last; ++first) {
     PollingComponent *poller = *first;
-    if (!poller->is_poller_armed_())
+    if (poller == nullptr || !poller->is_poller_armed_())
       continue;
     if (static_cast<int32_t>(tick - poller->next_update_) >= 0) {
       // Re-arm before update() so a stop_poller() or start_poller() inside it wins.

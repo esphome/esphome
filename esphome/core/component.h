@@ -5,6 +5,7 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <type_traits>
 
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
@@ -597,6 +598,16 @@ class PollingComponent : public Component {
   uint32_t update_interval_;
   uint32_t next_update_{0};  ///< Deadline of the next update() while armed
 };
+
+/// Called by codegen for a component Python declares as a PollingComponent. Logs when its C++ class is not
+/// one, which then runs as a plain Component; compiles to nothing for a real PollingComponent.
+template<typename T> void check_declared_poller(T *component) {
+  if constexpr (!std::is_base_of_v<PollingComponent, T>) {
+    ESPHOME_LOG_TAG(TAG, "component");
+    ESP_LOGE(TAG, "%s is declared as a PollingComponent in Python but is not one in C++",
+             LOG_STR_ARG(component->get_component_log_str()));
+  }
+}
 
 // LoopBlockingGuard lives in application.h because it reads its state from App.
 

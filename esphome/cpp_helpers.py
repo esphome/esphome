@@ -30,6 +30,7 @@ from esphome.cpp_generator import (
     RawExpression,
     RawStatement,
     Statement,
+    StaticStorage,
     add,
     add_define,
     add_global,
@@ -38,9 +39,9 @@ from esphome.cpp_generator import (
     new_Pvariable,
     statement,
     static_function,
-    static_pointer_address,
+    static_pointer_storage,
 )
-from esphome.cpp_types import App, PollingComponent
+from esphome.cpp_types import App, PollingComponent, esphome_ns
 from esphome.helpers import cpp_string_escape
 from esphome.types import (
     ConfigFragmentType,
@@ -91,7 +92,7 @@ class _RegisteredComponents:
     and App.looping_components_, and the static address of each PollingComponent."""
 
     types: list[str] = field(default_factory=list)
-    pollers: list[str] = field(default_factory=list)
+    pollers: list[StaticStorage] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -128,9 +129,15 @@ async def add_component_counts() -> None:
             "}  // namespace esphome"
         )
     )
+    poller_entry = MockObj("esphome::app_lists::POLLER_ENTRY")
     extern_progmem_table(
         "esphome::app_lists::APP_POLLING_COMPONENT_LIST",
-        [RawExpression(address) for address in registered.pollers],
+        [
+            poller_entry.template(
+                RawExpression(storage.pointer_type), RawExpression(storage.name)
+            )
+            for storage in registered.pollers
+        ],
         count_define="ESPHOME_POLLING_COMPONENT_COUNT",
         reason="codegen lists every PollingComponent it registers",
         std_array=True,
@@ -608,13 +615,14 @@ async def register_component(var, config):
         add(App.register_component_(var))
 
     registered.types.append(str(var.base.type))
-    # One without a static address, or not declared as a PollingComponent here, stays on the scheduler
-    if (
-        isinstance(cpp_type := var.base.type, MockObjClass)
-        and cpp_type.inherits_from(PollingComponent)
-        and (address := static_pointer_address(var)) is not None
+    # One not declared as a PollingComponent here, or without a static address, stays on the scheduler
+    if isinstance(cpp_type := var.base.type, MockObjClass) and cpp_type.inherits_from(
+        PollingComponent
     ):
-        registered.pollers.append(address)
+        # Logs at boot when the C++ class is not one; compiles to nothing when it is
+        add(esphome_ns.check_declared_poller(var))
+        if (storage := static_pointer_storage(var)) is not None:
+            registered.pollers.append(storage)
 
     return var
 

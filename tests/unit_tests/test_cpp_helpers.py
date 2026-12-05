@@ -944,9 +944,19 @@ def test_polling_component_table_lists_static_pollers() -> None:
     expected = (
         "ESPHOME_FLASH_CONSTINIT decltype(esphome::app_lists::APP_POLLING_COMPONENT_LIST) "
         "esphome::app_lists::APP_POLLING_COMPONENT_LIST PROGMEM = "
-        "{{reinterpret_cast<TestPoller *>(esphome__poller__pstorage)}};"
+        "{{esphome::app_lists::POLLER_ENTRY<TestPoller, esphome__poller__pstorage>}};"
     )
     assert tables == [expected]
+    # Every declared poller, listed or not, gets the C++ check that logs a class that is not one
+    checks = [
+        str(call.args[0])
+        for call in ch.add.call_args_list
+        if "check_declared_poller" in str(call.args[0])
+    ]
+    assert checks == [
+        "check_declared_poller(poller)",
+        "check_declared_poller(no_address)",
+    ]
 
 
 @pytest.mark.usefixtures("stub_component_codegen")
