@@ -7,9 +7,20 @@ namespace esphome::ld6002b::testing {
 
 namespace {
 
-/// A hub with only the OTA version text sensor and the area select, as after a reboot.
+class EntityIdentity : public EntityBase {
+ public:
+  static void configure(EntityBase &entity, const char *name, uint32_t hash) {
+    auto configure = &EntityIdentity::configure_entity_;
+    (entity.*configure)(name, hash, 0);
+  }
+};
+
+/// A hub with only the OTA version text sensor and the area select, as after a reboot. Every instance gives the
+/// two entities the same identities, which differ from each other, so each keeps its own preference key.
 struct BootedHub {
   BootedHub() {
+    EntityIdentity::configure(this->ota_version, "OTA Version", 0x0A000001);
+    EntityIdentity::configure(this->area_id, "Area ID", 0x0A000002);
     this->area_options.fill("area");
     this->area_id.traits.set_options_static(this->area_options.data(), this->area_options.size());
     this->hub.set_uart_parent(&this->uart);
@@ -22,6 +33,11 @@ struct BootedHub {
     App.scheduler.call(millis());
   }
 
+  void feed(const std::vector<uint8_t> &bytes) {
+    this->uart.rx.insert(this->uart.rx.end(), bytes.begin(), bytes.end());
+    this->hub.loop();
+  }
+
   MockUARTComponent uart;
   uint8_t frame_buffer[ld600x::DEFAULT_MAX_DATA_LEN]{};
   std::array<const char *, ld600x::AREA_ID_COUNT> area_options{};
@@ -32,21 +48,16 @@ struct BootedHub {
 
 }  // namespace
 
-TEST_F(LD6002BTest, OtaVersionIsRestoredAfterReboot) {
-  this->feed_(tf_frame(TYPE_QUERY_VERSION, {0x00, 0x01, 0x02, 0x03}));
-
-  BootedHub rebooted;
-  EXPECT_EQ(rebooted.ota_version.get_state(), "1.2.3");
-}
-
-TEST_F(LD6002BTest, AreaSelectionIsRestoredAfterReboot) {
+TEST_F(LD6002BTest, OtaVersionAndAreaSelectionAreRestoredAfterReboot) {
   {
     BootedHub first;
+    first.feed(tf_frame(TYPE_QUERY_VERSION, {0x00, 0x01, 0x02, 0x03}));
     // Index 1 is not the default the hub picks when nothing is stored
     ASSERT_TRUE(first.hub.set_select_value(&first.area_id, 1));
   }
 
   BootedHub rebooted;
+  EXPECT_EQ(rebooted.ota_version.get_state(), "1.2.3");
   EXPECT_EQ(rebooted.area_id.active_index(), 1u);
 }
 
