@@ -224,6 +224,17 @@ def test_code_generation(
     # assert "backlight_id = new light::LightState(mipi_dsi_dsibacklight_id);" in main_cpp
 
 
+def test_jc8012p4a1_pixel_clock(
+    generate_main: Callable[[str | Path], str],
+    component_fixture_path: Callable[[str], Path],
+) -> None:
+    """The JC8012P4A1 defaults to 70 MHz, which refreshes it at 60 Hz; a clock set in YAML is kept."""
+
+    main_cpp = generate_main(component_fixture_path("guition_jc8012p4a1.yaml"))
+    assert "default_clock->set_pclk_frequency(70.0f);" in main_cpp
+    assert "own_clock->set_pclk_frequency(60.0f);" in main_cpp
+
+
 def test_isr_cache_safe(
     generate_main: Callable[[str | Path], str],
     component_fixture_path: Callable[[str], Path],
