@@ -30,7 +30,7 @@ class LvglOrtho : public Component {
 
   void setup() override;
   void dump_config() override;
-  float get_setup_priority() const override { return setup_priority::LATE; }
+  float get_setup_priority() const override { return setup_priority::PROCESSOR - 1; }
 
  protected:
   static LvglOrtho *instance_;
