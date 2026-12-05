@@ -308,11 +308,10 @@ void FUSB302B::handle_interrupt_() {
   const uint8_t interrupta = regs[2];
   const uint8_t status0 = regs[4];
   uint8_t status1 = regs[5];
-  const uint8_t interrupt = regs[6];
 
-  if ((interrupt & FUSB_INTERRUPT_I_VBUSOK) && !(status0 & FUSB_STATUS0_VBUSOK)) {
-    if (this->attached_)
-      this->detach_();
+  // Reading INTERRUPT can clear a VBUS edge newer than STATUS0.
+  if (this->attached_ && !(status0 & FUSB_STATUS0_VBUSOK)) {
+    this->detach_();
     return;
   }
   if (interrupta & FUSB_INTERRUPTA_I_HARDRST) {
