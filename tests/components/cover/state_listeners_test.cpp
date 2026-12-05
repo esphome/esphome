@@ -7,8 +7,8 @@
 
 namespace esphome::cover::testing {
 
-using esphome::testing::install_listener_block;
-using esphome::testing::listener_block;
+using esphome::listener_testing::install_listener_block;
+using esphome::listener_testing::listener_block;
 
 static std::string seen;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
