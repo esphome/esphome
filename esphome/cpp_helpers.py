@@ -102,8 +102,13 @@ class _RegisteredComponents:
     emitted: bool = False
     # Component ids in registration order
     setup: list[str] = field(default_factory=list)
-    # Setup priority overrides by component id, from YAML or set_setup_priority()
+    # Setup priority overrides by _component_key(), from YAML or set_setup_priority()
     priority_overrides: dict[str, float] = field(default_factory=dict)
+
+
+def _component_key(var: MockObj) -> str:
+    # A cg.Pvariable alias shares the static address of the object it names
+    return static_pointer_address(var) or str(var.base)
 
 
 _get_registered_components = core_data_accessor(
@@ -664,11 +669,10 @@ async def _emit_entity_listeners() -> None:
     # Keyed like the entity blocks, so an alias of a registered component finds it
     registered = _get_registered_components()
     components = {
-        static_pointer_address(MockObj(name)) or name: (
-            i,
-            registered.priority_overrides.get(name),
+        key: (i, registered.priority_overrides.get(key))
+        for i, key in enumerate(
+            _component_key(MockObj(name)) for name in registered.setup
         )
-        for i, name in enumerate(registered.setup)
     }
 
     def setup_order(entry: _ListenerEntry) -> tuple[int, float, int]:
@@ -676,8 +680,7 @@ async def _emit_entity_listeners() -> None:
         if entry.setup is None:
             return (0, 0.0, 0)
         component, priority = entry.setup
-        key = static_pointer_address(component) or str(component.base)
-        if (found := components.get(key)) is None:
+        if (found := components.get(_component_key(component))) is None:
             raise ValueError(
                 f"{entry.listeners!r}: setup_of {component.base} must be a registered component"
             )
@@ -839,7 +842,7 @@ def set_setup_priority(var, priority: float) -> None:
     """
     add_define("USE_SETUP_PRIORITY_OVERRIDE")
     add(var.set_setup_priority(priority))
-    _get_registered_components().priority_overrides[str(var.base)] = priority
+    _get_registered_components().priority_overrides[_component_key(var)] = priority
 
 
 async def register_component(var, config):
