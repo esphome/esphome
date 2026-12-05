@@ -221,7 +221,7 @@ void LD2420Component::setup() {
   }
 
   memcpy(&this->new_config, &this->current_config, sizeof(this->current_config));
-  this->operating_mode_pref_ = global_preferences->make_preference<uint8_t>(fnv1_hash("ld2420_operating_mode"), true);
+  this->operating_mode_pref_ = global_preferences->make_preference<uint8_t>(this->preference_key_, true);
   uint8_t saved_mode = OP_NORMAL_MODE;
   if (!this->operating_mode_pref_.load(&saved_mode) || saved_mode < OP_NORMAL_MODE || saved_mode > OP_SIMPLE_MODE)
     saved_mode = OP_NORMAL_MODE;
