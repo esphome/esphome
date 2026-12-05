@@ -37,6 +37,7 @@ from esphome.cpp_generator import (
     extern_progmem_table,
     get_variable,
     new_Pvariable,
+    safe_exp,
     statement,
     static_function,
     static_pointer_storage,
@@ -625,6 +626,15 @@ async def register_component(var, config):
             registered.pollers.append(storage)
 
     return var
+
+
+def return_from_setup_if(condition: SafeExpType) -> None:
+    """Emit a return from setup() taken when ``condition`` holds.
+
+    Only the pollers registered so far are constructed then, so it limits the poll deadline walk to them.
+    """
+    limit = statement(App.set_poller_limit_(len(_get_registered_components().pollers)))
+    add(RawStatement(f"if ({safe_exp(condition)}) {{\n  {limit}\n  return;\n}}"))
 
 
 async def new_component(

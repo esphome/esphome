@@ -504,6 +504,14 @@ class Application {
       this->next_poll_due_ = deadline;
   }
   uint32_t __attribute__((noinline)) run_due_polls_(uint32_t now);
+  /// Walks the first poller_limit_ entries of list; inlined into run_due_polls_()
+  inline uint32_t ESPHOME_ALWAYS_INLINE run_poller_list_(PollingComponent *const *list, uint32_t now) {
+    return PollingComponent::run_due_polls(list, list + this->poller_limit_, now);
+  }
+  using poller_count_t =
+      std::conditional_t<(ESPHOME_POLLING_COMPONENT_COUNT <= std::numeric_limits<uint8_t>::max()), uint8_t, uint16_t>;
+  /// For safe mode, whose setup() returns before it constructs the pollers after the first count
+  void set_poller_limit_(poller_count_t count) { this->poller_limit_ = count; }
   /// Whether the poll deadline walk covers this poller; cold, for start_poller()
   static bool is_listed_poller(const PollingComponent *poller) {
     for (const PollingComponent *listed : app_lists::APP_POLLING_COMPONENT_LIST) {
@@ -597,6 +605,7 @@ class Application {
   uint8_t app_state_{0};
   bool in_loop_{false};
   volatile bool has_pending_enable_loop_requests_{false};
+  poller_count_t poller_limit_{ESPHOME_POLLING_COMPONENT_COUNT};  // Table entries the poll deadline walk covers
 
   // StaticVectors (largest members - contain actual array data inline)
   StaticVector<Component *, ESPHOME_COMPONENT_COUNT> components_{};

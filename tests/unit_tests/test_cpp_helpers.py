@@ -969,3 +969,39 @@ def test_polling_component_table_without_pollers_is_empty() -> None:
         str(s).endswith("APP_POLLING_COMPONENT_LIST PROGMEM = {{}};")
         for s in ch.CORE.global_statements_after_includes
     )
+
+
+@pytest.mark.parametrize("pollers_before", [0, 2])
+def test_return_from_setup_if_limits_walk_to_constructed_pollers(
+    monkeypatch: pytest.MonkeyPatch, pollers_before: int
+) -> None:
+    """The early return limits the poll deadline walk to the pollers registered
+    before it; the ones after it are never constructed."""
+    add_mock = Mock()
+    monkeypatch.setattr(ch, "add", add_mock)
+    poller_type = cg.esphome_ns.class_("TestPoller", ct.PollingComponent)
+    ids = [
+        ID(f"poller_{i}", is_declaration=True, type=poller_type)
+        for i in range(pollers_before + 1)
+    ]
+    ch.CORE.component_ids.update(str(id_) for id_ in ids)
+
+    async def registrar() -> None:
+        for id_ in ids[:-1]:
+            await ch.register_component(cg.new_Pvariable(id_), {})
+        ch.return_from_setup_if(cg.RawExpression("enter_safe_mode()"))
+        await ch.register_component(cg.new_Pvariable(ids[-1]), {})
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    assert get_define_value("ESPHOME_POLLING_COMPONENT_COUNT") == str(
+        pollers_before + 1
+    )
+    statements = [str(call.args[0]) for call in add_mock.call_args_list]
+    assert (
+        "if (enter_safe_mode()) {\n"
+        f"  App.set_poller_limit_({pollers_before});\n"
+        "  return;\n"
+        "}"
+    ) in statements

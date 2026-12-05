@@ -153,8 +153,7 @@ void Application::process_dump_config_() {
 }
 
 uint32_t Application::run_due_polls_(uint32_t now) {
-  const auto &list = app_lists::APP_POLLING_COMPONENT_LIST;
-  now = PollingComponent::run_due_polls(list.data(), list.data() + list.size(), now);
+  now = this->run_poller_list_(app_lists::APP_POLLING_COMPONENT_LIST.data(), now);
 #ifndef ESPHOME_THREAD_SINGLE
   // Multi-threaded builds keep a timer an update() set in to_add_, where next_schedule_in() cannot see it
   this->scheduler.process_to_add();
