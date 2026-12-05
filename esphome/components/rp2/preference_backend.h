@@ -11,8 +11,9 @@ class RP2PreferenceBackend final {
   bool save(const uint8_t *data, size_t len);
   bool load(uint8_t *data, size_t len);
 
-  size_t offset = 0;
   uint32_t type = 0;
+  uint16_t offset = 0;
+  uint16_t old_offset = 0;  // in the format of firmware before the 32-bit check
 };
 
 class RP2Preferences;

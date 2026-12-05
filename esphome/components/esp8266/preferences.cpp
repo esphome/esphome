@@ -3,6 +3,10 @@
 #include <c_types.h>
 extern "C" {
 #include "spi_flash.h"
+#include <user_interface.h>
+
+// Reset info the Arduino core copies from the SDK at boot
+extern struct rst_info resetInfo;
 }
 
 #include "preferences.h"
@@ -43,6 +47,8 @@ static uint32_t
     s_flash_storage[ESP8266_FLASH_STORAGE_SIZE];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_prevent_write = false;              // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_flash_dirty = false;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static RtcPrefSnapshot s_rtc_snapshot;            // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static RtcPrefSnapshot s_flash_snapshot;          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static inline bool esp_rtc_user_mem_read(uint32_t index, uint32_t *dest) {
   if (index >= ESP_RTC_USER_MEM_SIZE_WORDS) {
@@ -78,6 +84,11 @@ static uint32_t get_esp8266_flash_sector() {
   return (data.uint - 0x40200000) / SPI_FLASH_SEC_SIZE;
 }
 static uint32_t get_esp8266_flash_address() { return get_esp8266_flash_sector() * SPI_FLASH_SEC_SIZE; }
+
+static bool read_flash_sector(uint32_t *dest) {
+  InterruptLock lock;
+  return spi_flash_read(get_esp8266_flash_address(), dest, ESP8266_FLASH_STORAGE_SIZE * 4) == SPI_FLASH_RESULT_OK;
+}
 
 static bool save_to_flash(size_t offset, const uint32_t *data, size_t len) {
   for (uint32_t i = 0; i < len; i++) {
@@ -125,6 +136,14 @@ static bool load_from_rtc(size_t offset, uint32_t *data, size_t len) {
 static constexpr size_t PREF_MAX_BUFFER_WORDS =
     ESP8266_FLASH_STORAGE_SIZE > RTC_NORMAL_REGION_WORDS ? ESP8266_FLASH_STORAGE_SIZE : RTC_NORMAL_REGION_WORDS;
 
+static bool save_words(bool in_flash, size_t offset, const uint32_t *data, size_t len) {
+  return in_flash ? save_to_flash(offset, data, len) : save_to_rtc(offset, data, len);
+}
+
+static bool load_words(bool in_flash, size_t offset, uint32_t *data, size_t len) {
+  return in_flash ? load_from_flash(offset, data, len) : load_from_rtc(offset, data, len);
+}
+
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
   if (rtc_pref_bytes_to_words(len) != this->length_words)
     return false;
@@ -133,8 +152,7 @@ bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
   rtc_pref_encode(buffer, this->type, this->length_words, data, len);
-  return this->in_flash ? save_to_flash(this->offset, buffer, buffer_size)
-                        : save_to_rtc(this->offset, buffer, buffer_size);
+  return save_words(this->in_flash, this->offset, buffer, buffer_size);
 }
 
 bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
@@ -144,20 +162,37 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   if (buffer_size > PREF_MAX_BUFFER_WORDS)
     return false;
   uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  bool ret = this->in_flash ? load_from_flash(this->offset, buffer, buffer_size)
-                            : load_from_rtc(this->offset, buffer, buffer_size);
-  if (!ret)
+  if (!load_words(this->in_flash, this->offset, buffer, buffer_size))
     return false;
-  return rtc_pref_decode(buffer, this->type, this->length_words, data, len);
+  if (rtc_pref_decode(buffer, this->type, this->length_words, data, len))
+    return true;
+  // Look where the previous firmware left it, in a copy of the flash sector or RTC memory
+  const uint8_t *old;
+  size_t size;
+  if (this->in_flash) {
+    old = s_flash_snapshot.get(ESP8266_FLASH_STORAGE_SIZE, true, read_flash_sector);
+    size = ESP8266_FLASH_STORAGE_SIZE;
+  } else {
+    // RTC memory holds garbage after a power-on, and a deep sleep wake runs the same firmware
+    const bool layout_may_have_changed =
+        resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE;
+    old = s_rtc_snapshot.get(ESP_RTC_USER_MEM, PREF_TOTAL_WORDS,  // NOLINT(performance-no-int-to-ptr)
+                             layout_may_have_changed);
+    size = PREF_TOTAL_WORDS;
+  }
+  return rtc_pref_find_and_move(
+      old, size * 4, 4, this->offset * 4u, this->type, this->length_words * 4u, data, len,
+      [this](size_t at, uint8_t *dest, size_t n) {
+        return load_words(this->in_flash, at / 4, reinterpret_cast<uint32_t *>(dest), n / 4);
+      },
+      [this](size_t at, const uint8_t *src, size_t n) {
+        return save_words(this->in_flash, at / 4, reinterpret_cast<const uint32_t *>(src), n / 4);
+      });
 }
 
 void ESP8266Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
-
-  {
-    InterruptLock lock;
-    spi_flash_read(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
-  }
+  read_flash_sector(s_flash_storage);
 }
 
 ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t type, bool in_flash) {

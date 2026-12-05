@@ -42,6 +42,7 @@ static constexpr size_t RTC_PREF_MAX_WORDS = 255;  // length_words field is a ui
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static RTC_NOINIT_ATTR uint32_t s_rtc_storage[RTC_PREF_SIZE_WORDS];
+static RtcPrefSnapshot s_rtc_snapshot;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool save_to_rtc(uint16_t offset, uint32_t key, uint8_t length_words, const uint8_t *data, size_t len) {
   if (rtc_pref_bytes_to_words(len) != length_words)
@@ -59,7 +60,19 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
   const size_t buffer_size = static_cast<size_t>(length_words) + 1;
   if (static_cast<size_t>(offset) + buffer_size > RTC_PREF_SIZE_WORDS)
     return false;
-  return rtc_pref_decode(&s_rtc_storage[offset], key, length_words, data, len);
+  if (rtc_pref_decode(&s_rtc_storage[offset], key, length_words, data, len))
+    return true;
+  // Look where the previous firmware left it. RTC memory holds garbage after a power-on or brownout, and a deep
+  // sleep wake runs the same firmware.
+  const esp_reset_reason_t reason = esp_reset_reason();
+  const bool layout_may_have_changed =
+      reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP;
+  const uint8_t *old = s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, layout_may_have_changed);
+  return rtc_pref_find_and_move(old, sizeof(s_rtc_storage), 4, offset * 4u, key, length_words * 4u, data, len,
+                                rtc_pref_memory_reader(s_rtc_storage), [](size_t at, const uint8_t *src, size_t n) {
+                                  memcpy(reinterpret_cast<uint8_t *>(s_rtc_storage) + at, src, n);
+                                  return true;
+                                });
 }
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE
 
