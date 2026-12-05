@@ -66,8 +66,9 @@ OTAResponseTypes ESP8266OTABackend::begin(size_t image_size, OTAType ota_type) {
   if (ota_type != OTA_TYPE_UPDATE_APP) {
     return OTA_RESPONSE_ERROR_UNSUPPORTED_OTA_TYPE;
   }
-  // Handle UPDATE_SIZE_UNKNOWN (0) by calculating available space
-  if (image_size == 0) {
+  // Handle UPDATE_SIZE_UNKNOWN (0) by calculating available space. A chunked http_request download passes SIZE_MAX,
+  // which the sector rounding below would wrap to 0 and start the image at the filesystem
+  if (image_size == 0 || image_size == SIZE_MAX) {
     // Round down to sector boundary: subtract one sector, then mask to sector alignment
     // NOLINTNEXTLINE(readability-static-accessed-through-instance)
     image_size = (ESP.getFreeSketchSpace() - FLASH_SECTOR_SIZE) & ~(FLASH_SECTOR_SIZE - 1);
