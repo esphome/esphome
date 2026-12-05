@@ -242,7 +242,7 @@ bool SafeModeComponent::should_enter_safe_mode(uint8_t num_attempts, uint32_t en
 
   this->status_set_error();
 #ifdef USE_PREFERENCE_SLOT_SEARCH
-  rtc_pref_safe_mode = true;
+  rtc_pref_set_safe_mode(true);
 #endif
   this->set_timeout(enable_time, []() {
     ESP_LOGW(TAG, "Timeout, restarting");

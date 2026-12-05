@@ -221,7 +221,7 @@ class Storage {
   std::array<uint8_t, STORAGE_BYTES> mirror_{};
 };
 
-static bool snapshot_taken() { return rtc_pref_snapshot_words != nullptr; }
+static bool snapshot_taken() { return rtc_pref_snapshot_words() != nullptr; }
 
 // Keys whose bytes XOR to different values, so the RP2 8-bit check tells them apart
 static constexpr uint32_t LAMP = 0x1101;
@@ -283,7 +283,7 @@ static void set_values(Storage &storage, std::initializer_list<Value> values, st
 template<typename Base> class SlotSearchTest : public Base {
  protected:
   void TearDown() override {
-    rtc_pref_safe_mode = false;
+    rtc_pref_set_safe_mode(false);
     rtc_pref_release_snapshot();
     AppSetupState::clear();
   }
@@ -370,9 +370,9 @@ TEST_P(PreferenceSlotSearch, SafeModeLoadsMovedRecordsWithoutMovingThem) {
   set_values(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}, {1, 1, 42});
 
   // Safe mode creates only the level, which lands in the lamp's slot
-  rtc_pref_safe_mode = true;
+  rtc_pref_set_safe_mode(true);
   EXPECT_EQ(boot(storage, {NUMBER_LEVEL}), (std::vector<uint32_t>{42}));
-  rtc_pref_safe_mode = false;
+  rtc_pref_set_safe_mode(false);
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
 }
 
@@ -385,7 +385,7 @@ TEST_P(PreferenceSlotSearch, SafeModeSavesOnlyOverTheValuesOwnRecords) {
   Slot counter = storage.make(COUNTER);
   uint32_t state = 0;
   EXPECT_TRUE(storage.load(counter, &state));
-  rtc_pref_safe_mode = true;
+  rtc_pref_set_safe_mode(true);
   Slot wifi = storage.make(WIFI);
   Slot fast_connect = storage.make(FAST_CONNECT);
   // The credentials load where the normal layout keeps them, and saves go there
@@ -401,7 +401,7 @@ TEST_P(PreferenceSlotSearch, SafeModeSavesOnlyOverTheValuesOwnRecords) {
   EXPECT_FALSE(storage.save(level, uint32_t{5}));
   EXPECT_TRUE(storage.save(counter, uint32_t{0}));
   storage.sync();
-  rtc_pref_safe_mode = false;
+  rtc_pref_set_safe_mode(false);
 
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, WIFI_CREDENTIALS, WIFI_FAST_CONNECT}),
             (std::vector<uint32_t>{0, 1, 1, 8, 9}));
@@ -549,7 +549,7 @@ TEST_P(RecordsWithoutLength, LoadAndAreRewrittenWithTheLength) {
 TEST_P(RecordsWithoutLength, SafeModeLoadsWithoutRewriting) {
   Storage storage(GetParam());
   set_values_without_length(storage, {{LEVEL, 42}});
-  rtc_pref_safe_mode = true;
+  rtc_pref_set_safe_mode(true);
   EXPECT_EQ(boot(storage, {NUMBER_LEVEL}), (std::vector<uint32_t>{42}));
   storage.reboot();
   EXPECT_FALSE(storage.has_checked_record<uint32_t>(storage.make(LEVEL)));
@@ -629,12 +629,12 @@ TEST_F(Rp2OldRecords, SafeModeBootKeepsThem) {
   EXPECT_TRUE(storage.load(counter, &state));
   EXPECT_TRUE(storage.save(counter, uint32_t{0}));
   storage.sync();
-  rtc_pref_safe_mode = true;
+  rtc_pref_set_safe_mode(true);
   Slot wifi = storage.make(WIFI);
   EXPECT_FALSE(storage.load(wifi, &state));
   EXPECT_FALSE(storage.save(wifi, uint32_t{9}));
   storage.finish_setup();
-  rtc_pref_safe_mode = false;
+  rtc_pref_set_safe_mode(false);
   EXPECT_EQ(boot(storage, {SAFE_MODE_COUNTER, SWITCH_LAMP, SWITCH_RELAY, WIFI_CREDENTIALS}),
             (std::vector<uint32_t>{0, 1, 1, 7}));
 }
@@ -689,7 +689,7 @@ TEST_F(Rp2OldRecords, SafeModeLoadsWithoutMoving) {
   storage.old_firmware_writes({{LAMP, 1}, {RELAY, 1}});
   const auto old = storage.sector();
   // A value in its old slot loads, but its new slot stays empty
-  rtc_pref_safe_mode = true;
+  rtc_pref_set_safe_mode(true);
   storage.reboot();
   Slot lamp = storage.make(LAMP);
   uint32_t state = 0;

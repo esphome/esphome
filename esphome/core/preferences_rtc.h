@@ -73,12 +73,16 @@ inline bool rtc_pref_decode_byte_record(const uint8_t *bytes, size_t bytes_size,
   return true;
 }
 
-/// Set by safe mode, which creates only some values, so its slots belong to other values in the normal layout.
-inline bool rtc_pref_safe_mode = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
 /// The heap copy of the platform's preference storage, taken before the first write during setup that replaces
-/// another record, so the values still to load find their records. Application::setup() releases it.
-inline uint32_t *rtc_pref_snapshot_words = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/// another record, so the values still to load find their records; Application::setup() releases it. Bit 0 is set in
+/// safe mode, which creates only some values, so its slots belong to other values in the normal layout.
+inline uintptr_t rtc_pref_state = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+inline bool rtc_pref_safe_mode() { return rtc_pref_state & 1; }
+inline void rtc_pref_set_safe_mode(bool safe_mode) { rtc_pref_state = (rtc_pref_state & ~uintptr_t{1}) | safe_mode; }
+inline uint32_t *rtc_pref_snapshot_words() {
+  return reinterpret_cast<uint32_t *>(rtc_pref_state & ~uintptr_t{1});  // NOLINT(performance-no-int-to-ptr)
+}
 
 /// The copy; with `take`, filled by `fill(words)` first if there is none and setup is still running. nullptr when
 /// there is none.
@@ -116,8 +120,8 @@ template<typename Store> bool rtc_pref_holds_record(const Store &store, size_t a
 /// record copies the storage first during setup, and is refused in safe mode.
 template<typename Store>
 bool rtc_pref_write_record(const Store &store, size_t own, uint32_t seed, size_t size, const uint8_t *record) {
-  if ((rtc_pref_safe_mode || !App.is_setup_complete()) && !rtc_pref_holds_record(store, own, seed, size)) {
-    if (rtc_pref_safe_mode)
+  if ((rtc_pref_safe_mode() || !App.is_setup_complete()) && !rtc_pref_holds_record(store, own, seed, size)) {
+    if (rtc_pref_safe_mode())
       return false;
     if (store.kept())
       store.snapshot(true);
@@ -152,19 +156,22 @@ bool rtc_pref_load(const Store &store, uint16_t &own, uint32_t type, size_t size
   if (store.kept()) {
     const uint8_t *old = store.snapshot(false);
     for (size_t at = 0; at + total <= store.size(); at += Store::STEP) {
-      const uint8_t *found = old != nullptr ? old + at : record;
-      if (at == own || (old == nullptr && !store.read(at, record, total)) ||
-          !rtc_pref_decode_record(found, seed, size, data, len))
+      if (old != nullptr) {
+        memcpy(record, old + at, total);
+      } else if (!store.read(at, record, total)) {
         continue;
-      if (rtc_pref_safe_mode) {
+      }
+      if (at == own || !rtc_pref_decode_record(record, seed, size, data, len))
+        continue;
+      if (rtc_pref_safe_mode()) {
         own = at;
         return true;
       }
       // Retire the old copy unless the new slot overlaps it or another value has written there
-      if (rtc_pref_write_record(store, own, seed, size, found) && (at + total <= own || own + total <= at) &&
+      if (rtc_pref_write_record(store, own, seed, size, record) && (at + total <= own || own + total <= at) &&
           rtc_pref_holds_record(store, at, seed, size)) {
         uint32_t check;
-        memcpy(&check, found + size, sizeof(check));
+        memcpy(&check, record + size, sizeof(check));
         check = ~check;
         store.write(at + size, reinterpret_cast<const uint8_t *>(&check), sizeof(check));
       }
