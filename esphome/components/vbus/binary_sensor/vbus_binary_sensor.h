@@ -33,7 +33,7 @@ class DeltaSolBSPlusBSensor final : public DeltaSolErrorsBSensorBase {
   SUB_BINARY_SENSOR(hqm)
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 class DeltaSolBS2009BSensor final : public DeltaSolErrorsBSensorBase {
@@ -42,7 +42,7 @@ class DeltaSolBS2009BSensor final : public DeltaSolErrorsBSensorBase {
   SUB_BINARY_SENSOR(frost_protection_active)
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 class DeltaSolCBSensor final : public DeltaSolErrorsBSensorBase {
@@ -50,7 +50,7 @@ class DeltaSolCBSensor final : public DeltaSolErrorsBSensorBase {
   void dump_child_config() override { this->dump_sensor_errors_(LOG_STR("Deltasol C")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override {
+  void handle_message(const std::vector<uint8_t> &message) override {
     if (this->check_payload_size_(message.size(), 11))
       this->publish_sensor_errors_(message, 10);
   }
@@ -61,7 +61,7 @@ class DeltaSolCS2BSensor final : public DeltaSolErrorsBSensorBase {
   void dump_child_config() override { this->dump_sensor_errors_(LOG_STR("Deltasol CS2")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override {
+  void handle_message(const std::vector<uint8_t> &message) override {
     if (this->check_payload_size_(message.size(), 19))
       this->publish_sensor_errors_(message, 18);
   }
@@ -72,7 +72,7 @@ class DeltaSolCS4BSensor final : public DeltaSolErrorsBSensorBase {
   void dump_child_config() override { this->dump_sensor_errors_(LOG_STR("Deltasol CS4")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override {
+  void handle_message(const std::vector<uint8_t> &message) override {
     if (this->check_payload_size_(message.size(), 21))
       this->publish_sensor_errors_(message, 20);
   }
@@ -83,7 +83,7 @@ class DeltaSolCSPlusBSensor final : public DeltaSolErrorsBSensorBase {
   void dump_child_config() override { this->dump_sensor_errors_(LOG_STR("Deltasol CS Plus")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override {
+  void handle_message(const std::vector<uint8_t> &message) override {
     if (this->check_payload_size_(message.size(), 21))
       this->publish_sensor_errors_(message, 20);
   }
@@ -94,7 +94,7 @@ class DeltaSolBS2BSensor final : public DeltaSolErrorsBSensorBase {
   void dump_child_config() override { this->dump_sensor_errors_(LOG_STR("DeltaSol BS/2 (DrainBack)")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override {
+  void handle_message(const std::vector<uint8_t> &message) override {
     if (this->check_payload_size_(message.size(), 11))
       this->publish_sensor_errors_(message, 10);
   }
@@ -105,18 +105,18 @@ class VBusCustomSubBSensor;
 class VBusCustomBSensor final : public VBusListener {
  public:
   void dump_child_config() override;
-  void set_bsensors(std::vector<VBusCustomSubBSensor *> bsensors) { this->bsensors_ = std::move(bsensors); };
+  void set_bsensors(std::vector<VBusCustomSubBSensor *> bsensors) { this->bsensors_ = std::move(bsensors); }
 
  protected:
   std::vector<VBusCustomSubBSensor *> bsensors_;
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 class VBusCustomSubBSensor final : public binary_sensor::BinarySensor {
  public:
   using message_parser_t = bool (*)(std::vector<uint8_t>);
   void set_message_parser(message_parser_t parser) { this->message_parser_ = parser; }
-  void parse_message(std::vector<uint8_t> &message);
+  void parse_message(const std::vector<uint8_t> &message);
 
  protected:
   message_parser_t message_parser_{nullptr};

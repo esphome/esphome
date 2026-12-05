@@ -44,19 +44,23 @@ void DeltaSolSensorBase::dump_sensors_(const LogString *model, bool single_relay
   LOG_SENSOR("  ", "FW Version", this->version_sensor_);
 }
 
+void DeltaSolSensorBase::publish_temperatures_(const std::vector<uint8_t> &message) {
+  PUBLISH_STATE(this->temperature1_sensor_, get_i16(message, 0) * 0.1f);
+  PUBLISH_STATE(this->temperature2_sensor_, get_i16(message, 2) * 0.1f);
+  PUBLISH_STATE(this->temperature3_sensor_, get_i16(message, 4) * 0.1f);
+  PUBLISH_STATE(this->temperature4_sensor_, get_i16(message, 6) * 0.1f);
+}
+
 void DeltaSolCS4Sensor::dump_cs4_sensors_(const LogString *model) {
   this->dump_sensors_(model);
   LOG_SENSOR("  ", "Temperature 5", this->temperature5_sensor_);
   LOG_SENSOR("  ", "Flow Rate", this->flow_rate_sensor_);
 }
 
-void DeltaSolBSPlusSensor::handle_message(std::vector<uint8_t> &message) {
+void DeltaSolBSPlusSensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 28))
     return;
-  PUBLISH_STATE(this->temperature1_sensor_, get_i16(message, 0) * 0.1f);
-  PUBLISH_STATE(this->temperature2_sensor_, get_i16(message, 2) * 0.1f);
-  PUBLISH_STATE(this->temperature3_sensor_, get_i16(message, 4) * 0.1f);
-  PUBLISH_STATE(this->temperature4_sensor_, get_i16(message, 6) * 0.1f);
+  this->publish_temperatures_(message);
   PUBLISH_STATE(this->pump_speed1_sensor_, message[8]);
   PUBLISH_STATE(this->pump_speed2_sensor_, message[9]);
   PUBLISH_STATE(this->time_sensor_, get_u16(message, 12));
@@ -66,13 +70,10 @@ void DeltaSolBSPlusSensor::handle_message(std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->version_sensor_, get_u16(message, 26) * 0.01f);
 }
 
-void DeltaSolBS2009Sensor::handle_message(std::vector<uint8_t> &message) {
+void DeltaSolBS2009Sensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 34))
     return;
-  PUBLISH_STATE(this->temperature1_sensor_, get_i16(message, 0) * 0.1f);
-  PUBLISH_STATE(this->temperature2_sensor_, get_i16(message, 2) * 0.1f);
-  PUBLISH_STATE(this->temperature3_sensor_, get_i16(message, 4) * 0.1f);
-  PUBLISH_STATE(this->temperature4_sensor_, get_i16(message, 6) * 0.1f);
+  this->publish_temperatures_(message);
   PUBLISH_STATE(this->pump_speed1_sensor_, message[8]);
   PUBLISH_STATE(this->operating_hours1_sensor_, get_u16(message, 10));
   PUBLISH_STATE(this->pump_speed2_sensor_, message[12]);
@@ -82,13 +83,10 @@ void DeltaSolBS2009Sensor::handle_message(std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->version_sensor_, get_u16(message, 32) * 0.01f);
 }
 
-void DeltaSolCSensor::handle_message(std::vector<uint8_t> &message) {
+void DeltaSolCSensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 24))
     return;
-  PUBLISH_STATE(this->temperature1_sensor_, get_i16(message, 0) * 0.1f);
-  PUBLISH_STATE(this->temperature2_sensor_, get_i16(message, 2) * 0.1f);
-  PUBLISH_STATE(this->temperature3_sensor_, get_i16(message, 4) * 0.1f);
-  PUBLISH_STATE(this->temperature4_sensor_, get_i16(message, 6) * 0.1f);
+  this->publish_temperatures_(message);
   PUBLISH_STATE(this->pump_speed1_sensor_, message[8]);
   PUBLISH_STATE(this->pump_speed2_sensor_, message[9]);
   PUBLISH_STATE(this->operating_hours1_sensor_, get_u16(message, 12));
@@ -97,26 +95,20 @@ void DeltaSolCSensor::handle_message(std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->time_sensor_, get_u16(message, 22));
 }
 
-void DeltaSolCS2Sensor::handle_message(std::vector<uint8_t> &message) {
+void DeltaSolCS2Sensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 30))
     return;
-  PUBLISH_STATE(this->temperature1_sensor_, get_i16(message, 0) * 0.1f);
-  PUBLISH_STATE(this->temperature2_sensor_, get_i16(message, 2) * 0.1f);
-  PUBLISH_STATE(this->temperature3_sensor_, get_i16(message, 4) * 0.1f);
-  PUBLISH_STATE(this->temperature4_sensor_, get_i16(message, 6) * 0.1f);
+  this->publish_temperatures_(message);
   PUBLISH_STATE(this->pump_speed1_sensor_, message[12]);
   PUBLISH_STATE(this->operating_hours1_sensor_, get_u16(message, 14));
   PUBLISH_STATE(this->heat_quantity_sensor_, get_heat_quantity32(message, 24));
   PUBLISH_STATE(this->version_sensor_, get_u16(message, 28) * 0.01f);
 }
 
-void DeltaSolCS4Sensor::handle_message(std::vector<uint8_t> &message) {
+void DeltaSolCS4Sensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 40))
     return;
-  PUBLISH_STATE(this->temperature1_sensor_, get_i16(message, 0) * 0.1f);
-  PUBLISH_STATE(this->temperature2_sensor_, get_i16(message, 2) * 0.1f);
-  PUBLISH_STATE(this->temperature3_sensor_, get_i16(message, 4) * 0.1f);
-  PUBLISH_STATE(this->temperature4_sensor_, get_i16(message, 6) * 0.1f);
+  this->publish_temperatures_(message);
   PUBLISH_STATE(this->pump_speed1_sensor_, message[8]);
   PUBLISH_STATE(this->operating_hours1_sensor_, get_u16(message, 10));
   PUBLISH_STATE(this->pump_speed2_sensor_, message[12]);
@@ -128,13 +120,10 @@ void DeltaSolCS4Sensor::handle_message(std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->flow_rate_sensor_, get_u16(message, 38));
 }
 
-void DeltaSolBS2Sensor::handle_message(std::vector<uint8_t> &message) {
+void DeltaSolBS2Sensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 26))
     return;
-  PUBLISH_STATE(this->temperature1_sensor_, get_i16(message, 0) * 0.1f);
-  PUBLISH_STATE(this->temperature2_sensor_, get_i16(message, 2) * 0.1f);
-  PUBLISH_STATE(this->temperature3_sensor_, get_i16(message, 4) * 0.1f);
-  PUBLISH_STATE(this->temperature4_sensor_, get_i16(message, 6) * 0.1f);
+  this->publish_temperatures_(message);
   PUBLISH_STATE(this->pump_speed1_sensor_, message[8]);
   PUBLISH_STATE(this->pump_speed2_sensor_, message[9]);
   PUBLISH_STATE(this->operating_hours1_sensor_, get_u16(message, 12));
@@ -145,33 +134,19 @@ void DeltaSolBS2Sensor::handle_message(std::vector<uint8_t> &message) {
 
 void VBusCustomSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "VBus Custom Sensor:");
-  if (this->source_ == 0xffff) {
-    ESP_LOGCONFIG(TAG, "  Source address: ANY");
-  } else {
-    ESP_LOGCONFIG(TAG, "  Source address: 0x%04x", this->source_);
-  }
-  if (this->dest_ == 0xffff) {
-    ESP_LOGCONFIG(TAG, "  Dest address: ANY");
-  } else {
-    ESP_LOGCONFIG(TAG, "  Dest address: 0x%04x", this->dest_);
-  }
-  if (this->command_ == 0xffff) {
-    ESP_LOGCONFIG(TAG, "  Command: ANY");
-  } else {
-    ESP_LOGCONFIG(TAG, "  Command: 0x%04x", this->command_);
-  }
+  this->dump_filter_();
   ESP_LOGCONFIG(TAG, "  Sensors:");
   for (VBusCustomSubSensor *sensor : this->sensors_) {
     LOG_SENSOR("  ", "-", sensor);
   }
 }
 
-void VBusCustomSensor::handle_message(std::vector<uint8_t> &message) {
+void VBusCustomSensor::handle_message(const std::vector<uint8_t> &message) {
   for (VBusCustomSubSensor *sensor : this->sensors_)
     sensor->parse_message(message);
 }
 
-void VBusCustomSubSensor::parse_message(std::vector<uint8_t> &message) {
+void VBusCustomSubSensor::parse_message(const std::vector<uint8_t> &message) {
   this->publish_state(this->message_parser_(message));
 }
 

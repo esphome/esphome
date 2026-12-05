@@ -21,7 +21,7 @@ class VBusListener {
   void set_source(uint16_t source) { this->source_ = source; }
   void set_dest(uint16_t dest) { this->dest_ = dest; }
 
-  void on_message(uint16_t command, uint16_t source, uint16_t dest, std::vector<uint8_t> &message);
+  void on_message(uint16_t command, uint16_t source, uint16_t dest, const std::vector<uint8_t> &message);
 
  protected:
   uint16_t command_{0xffff};
@@ -31,7 +31,9 @@ class VBusListener {
   bool warned_short_message_{false};
 
   bool check_payload_size_(size_t actual, size_t expected);
-  virtual void handle_message(std::vector<uint8_t> &message) = 0;
+  // Logs the source, destination and command filter; 0xffff means any.
+  void dump_filter_();
+  virtual void handle_message(const std::vector<uint8_t> &message) = 0;
 };
 
 class VBus final : public uart::UARTDevice, public Component {

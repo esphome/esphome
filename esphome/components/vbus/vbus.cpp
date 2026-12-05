@@ -30,10 +30,10 @@ static void septet_spread(uint8_t *data, int start, int count, uint8_t septet) {
 }
 
 // The checksum byte is part of the checksummed range, so a valid block sums back to zero.
-static bool checksum(const uint8_t *data, int start, int count) {
+static bool checksum(const uint8_t *data, int count) {
   uint8_t csum = 0x7f;
   for (int i = 0; i < count; i++)
-    csum = (csum - data[start + i]) & 0x7f;
+    csum = (csum - data[i]) & 0x7f;
   return csum == 0;
 }
 
@@ -75,7 +75,7 @@ void VBus::loop() {
       }
       if ((this->protocol_ == 0x20) && (this->buffer_.size() == 15)) {
         this->state_ = ParseState::PARSE_STATE_IDLE;
-        if (!checksum(this->buffer_.data(), 0, 15)) {
+        if (!checksum(this->buffer_.data(), 15)) {
           ESP_LOGE(TAG, "P2 checksum failed");
           return;
         }
@@ -92,7 +92,7 @@ void VBus::loop() {
         this->datagram_callback_.call(this->command_, this->source_, this->dest_, id, value);
 #endif
       } else if ((this->protocol_ == 0x10) && (this->buffer_.size() == 9)) {
-        if (!checksum(this->buffer_.data(), 0, 9)) {
+        if (!checksum(this->buffer_.data(), 9)) {
           ESP_LOGE(TAG, "P1 checksum failed");
           this->state_ = ParseState::PARSE_STATE_IDLE;
           return;
@@ -119,7 +119,7 @@ void VBus::loop() {
       if (this->fbcount_ < 6)
         return;
       this->fbcount_ = 0;
-      if (!checksum(this->fbytes_, 0, 6)) {
+      if (!checksum(this->fbytes_, 6)) {
         // Dropping just this frame would shift every later frame into the wrong payload offset.
         ESP_LOGE(TAG, "frame checksum failed");
         this->state_ = ParseState::PARSE_STATE_IDLE;
@@ -155,7 +155,21 @@ bool VBusListener::check_payload_size_(size_t actual, size_t expected) {
   return false;
 }
 
-void VBusListener::on_message(uint16_t command, uint16_t source, uint16_t dest, std::vector<uint8_t> &message) {
+static void dump_filter_value(const LogString *label, uint16_t value) {
+  if (value == 0xffff) {
+    ESP_LOGCONFIG(TAG, "  %s: ANY", LOG_STR_ARG(label));
+  } else {
+    ESP_LOGCONFIG(TAG, "  %s: 0x%04x", LOG_STR_ARG(label), value);
+  }
+}
+
+void VBusListener::dump_filter_() {
+  dump_filter_value(LOG_STR("Source address"), this->source_);
+  dump_filter_value(LOG_STR("Dest address"), this->dest_);
+  dump_filter_value(LOG_STR("Command"), this->command_);
+}
+
+void VBusListener::on_message(uint16_t command, uint16_t source, uint16_t dest, const std::vector<uint8_t> &message) {
   if ((this->command_ != 0xffff) && (this->command_ != command))
     return;
   if ((this->source_ != 0xffff) && (this->source_ != source))

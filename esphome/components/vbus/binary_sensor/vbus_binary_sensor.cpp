@@ -34,7 +34,7 @@ void DeltaSolBSPlusBSensor::dump_child_config() {
   LOG_BINARY_SENSOR("  ", "Option Heat Quantity Measurement", this->hqm_binary_sensor_);
 }
 
-void DeltaSolBSPlusBSensor::handle_message(std::vector<uint8_t> &message) {
+void DeltaSolBSPlusBSensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 16))
     return;
   PUBLISH_STATE(this->relay1_binary_sensor_, message[10] & 1);
@@ -53,7 +53,7 @@ void DeltaSolBS2009BSensor::dump_child_config() {
   LOG_BINARY_SENSOR("  ", "Frost Protection Active", this->frost_protection_active_binary_sensor_);
 }
 
-void DeltaSolBS2009BSensor::handle_message(std::vector<uint8_t> &message) {
+void DeltaSolBS2009BSensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 26))
     return;
   this->publish_sensor_errors_(message, 20);
@@ -62,33 +62,19 @@ void DeltaSolBS2009BSensor::handle_message(std::vector<uint8_t> &message) {
 
 void VBusCustomBSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "VBus Custom Binary Sensor:");
-  if (this->source_ == 0xffff) {
-    ESP_LOGCONFIG(TAG, "  Source address: ANY");
-  } else {
-    ESP_LOGCONFIG(TAG, "  Source address: 0x%04x", this->source_);
-  }
-  if (this->dest_ == 0xffff) {
-    ESP_LOGCONFIG(TAG, "  Dest address: ANY");
-  } else {
-    ESP_LOGCONFIG(TAG, "  Dest address: 0x%04x", this->dest_);
-  }
-  if (this->command_ == 0xffff) {
-    ESP_LOGCONFIG(TAG, "  Command: ANY");
-  } else {
-    ESP_LOGCONFIG(TAG, "  Command: 0x%04x", this->command_);
-  }
+  this->dump_filter_();
   ESP_LOGCONFIG(TAG, "  Binary Sensors:");
   for (VBusCustomSubBSensor *bsensor : this->bsensors_) {
     LOG_BINARY_SENSOR("  ", "-", bsensor);
   }
 }
 
-void VBusCustomBSensor::handle_message(std::vector<uint8_t> &message) {
+void VBusCustomBSensor::handle_message(const std::vector<uint8_t> &message) {
   for (VBusCustomSubBSensor *bsensor : this->bsensors_)
     bsensor->parse_message(message);
 }
 
-void VBusCustomSubBSensor::parse_message(std::vector<uint8_t> &message) {
+void VBusCustomSubBSensor::parse_message(const std::vector<uint8_t> &message) {
   this->publish_state(this->message_parser_(message));
 }
 

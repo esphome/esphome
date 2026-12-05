@@ -28,6 +28,8 @@ class DeltaSolSensorBase : public VBusListener {
  protected:
   // Single relay models label the first pump / hour counter without a number, matching their config keys.
   void dump_sensors_(const LogString *model, bool single_relay = false);
+  // Every model reports temperatures 1 to 4 as the first four words of the payload.
+  void publish_temperatures_(const std::vector<uint8_t> &message);
 };
 
 class DeltaSolBSPlusSensor final : public DeltaSolSensorBase {
@@ -35,7 +37,7 @@ class DeltaSolBSPlusSensor final : public DeltaSolSensorBase {
   void dump_child_config() override { this->dump_sensors_(LOG_STR("Deltasol BS Plus")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 class DeltaSolBS2009Sensor final : public DeltaSolSensorBase {
@@ -43,7 +45,7 @@ class DeltaSolBS2009Sensor final : public DeltaSolSensorBase {
   void dump_child_config() override { this->dump_sensors_(LOG_STR("Deltasol BS 2009")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 class DeltaSolCSensor final : public DeltaSolSensorBase {
@@ -51,7 +53,7 @@ class DeltaSolCSensor final : public DeltaSolSensorBase {
   void dump_child_config() override { this->dump_sensors_(LOG_STR("Deltasol C")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 class DeltaSolCS2Sensor final : public DeltaSolSensorBase {
@@ -59,7 +61,7 @@ class DeltaSolCS2Sensor final : public DeltaSolSensorBase {
   void dump_child_config() override { this->dump_sensors_(LOG_STR("Deltasol CS2"), true); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 class DeltaSolCS4Sensor : public DeltaSolSensorBase {
@@ -71,7 +73,7 @@ class DeltaSolCS4Sensor : public DeltaSolSensorBase {
 
  protected:
   void dump_cs4_sensors_(const LogString *model);
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 // The CS Plus reports the same payload layout as the CS4.
@@ -85,26 +87,26 @@ class DeltaSolBS2Sensor final : public DeltaSolSensorBase {
   void dump_child_config() override { this->dump_sensors_(LOG_STR("DeltaSol BS/2 (DrainBack)")); }
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
 class VBusCustomSubSensor;
 
-class VBusCustomSensor : public VBusListener {
+class VBusCustomSensor final : public VBusListener {
  public:
   void dump_child_config() override;
-  void set_sensors(std::vector<VBusCustomSubSensor *> sensors) { this->sensors_ = std::move(sensors); };
+  void set_sensors(std::vector<VBusCustomSubSensor *> sensors) { this->sensors_ = std::move(sensors); }
 
  protected:
   std::vector<VBusCustomSubSensor *> sensors_;
-  void handle_message(std::vector<uint8_t> &message) override;
+  void handle_message(const std::vector<uint8_t> &message) override;
 };
 
-class VBusCustomSubSensor : public sensor::Sensor {
+class VBusCustomSubSensor final : public sensor::Sensor {
  public:
   using message_parser_t = float (*)(std::vector<uint8_t>);
   void set_message_parser(message_parser_t parser) { this->message_parser_ = parser; }
-  void parse_message(std::vector<uint8_t> &message);
+  void parse_message(const std::vector<uint8_t> &message);
 
  protected:
   message_parser_t message_parser_{nullptr};
