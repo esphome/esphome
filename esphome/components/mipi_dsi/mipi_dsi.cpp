@@ -72,6 +72,47 @@ void MipiDsi::setup() {
     delay(10);
   }
 
+  // Before scan-out begins, every acquired resource can be released on setup failure.
+  [[maybe_unused]] bool dma2d_enabled = false;
+  auto cleanup = [this, &dma2d_enabled]() {
+    (void) dma2d_enabled;
+    if (this->handle_ != nullptr) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+      if (dma2d_enabled && esp_lcd_dpi_panel_disable_dma2d(this->handle_) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to disable DMA2D during setup cleanup");
+        return;
+      }
+#endif
+      if (esp_lcd_panel_del(this->handle_) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to delete DPI panel during setup cleanup");
+        return;
+      }
+      this->handle_ = nullptr;
+    }
+    if (this->io_lock_ != nullptr) {
+      vSemaphoreDelete(this->io_lock_);
+      this->io_lock_ = nullptr;
+    }
+    if (this->frame_complete_ != nullptr) {
+      vSemaphoreDelete(this->frame_complete_);
+      this->frame_complete_ = nullptr;
+    }
+    if (this->io_handle_ != nullptr) {
+      if (esp_lcd_panel_io_del(this->io_handle_) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to delete panel IO during setup cleanup");
+        return;
+      }
+      this->io_handle_ = nullptr;
+    }
+    if (this->bus_handle_ != nullptr) {
+      if (esp_lcd_del_dsi_bus(this->bus_handle_) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to delete DSI bus during setup cleanup");
+        return;
+      }
+      this->bus_handle_ = nullptr;
+    }
+  };
+
   esp_lcd_dsi_bus_config_t bus_config = {
       .bus_id = 0,  // index from 0, specify the DSI host to use
       .num_data_lanes =
@@ -92,6 +133,7 @@ void MipiDsi::setup() {
   err = esp_lcd_new_panel_io_dbi(this->bus_handle_, &dbi_config, &this->io_handle_);
   if (err != ESP_OK) {
     this->smark_failed(LOG_STR("new_panel_io_dbi failed"), err);
+    cleanup();
     return;
   }
   // clang-format off
@@ -135,14 +177,17 @@ void MipiDsi::setup() {
   err = esp_lcd_new_panel_dpi(this->bus_handle_, &dpi_config, &this->handle_);
   if (err != ESP_OK) {
     this->smark_failed(LOG_STR("esp_lcd_new_panel_dpi failed"), err);
+    cleanup();
     return;
   }
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
   err = esp_lcd_dpi_panel_enable_dma2d(this->handle_);
   if (err != ESP_OK) {
     this->smark_failed(LOG_STR("esp_lcd_dpi_panel_enable_dma2d failed"), err);
+    cleanup();
     return;
   }
+  dma2d_enabled = true;
 #endif
   if (this->reset_pin_ != nullptr) {
     pulse_reset(this->reset_pin_, {.high_before_ms = 5, .low_ms = 5});
@@ -162,6 +207,7 @@ void MipiDsi::setup() {
 #endif
   if (sync_allocation_failed) {
     this->mark_failed(LOG_STR("Could not allocate display synchronization semaphores"));
+    cleanup();
     return;
   }
   // ISR context must be in internal memory even when the component resides in PSRAM.
@@ -169,6 +215,7 @@ void MipiDsi::setup() {
       heap_caps_malloc(sizeof(DsiCallbackContext), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   if (ctx == nullptr) {
     this->mark_failed(LOG_STR("Could not allocate display callback context"));
+    cleanup();
     return;
   }
   ctx->transfer = this->io_lock_;
@@ -184,6 +231,7 @@ void MipiDsi::setup() {
   if (err != ESP_OK) {
     heap_caps_free(ctx);
     this->smark_failed(LOG_STR("Failed to register callbacks"), err);
+    cleanup();
     return;
   }
 
@@ -397,6 +445,18 @@ void MipiDsi::write_to_display_(int x_start, int y_start, int w, int h, const ui
 
 void MipiDsi::update_comm_warning_() {
   this->status_comm_result(!this->brightness_failed_ && !this->presentation_failed_);
+}
+
+bool MipiDsi::poll_framebuffer_fence() {
+  if (in_isr_context() || !is_main_loop_thread() || !this->supports_native_presentation(true) ||
+      this->presenting_ || this->presentation_failed_)
+    return false;
+  while (this->pending_completions_ != 0) {
+    if (xSemaphoreTake(this->frame_complete_, 0) != pdTRUE)
+      return false;
+    --this->pending_completions_;
+  }
+  return true;
 }
 
 bool MipiDsi::wait_frame_fence_() {

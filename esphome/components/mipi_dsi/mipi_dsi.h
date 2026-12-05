@@ -70,6 +70,10 @@ class MipiDsi final : public display::Display {
   void set_lanes(uint8_t lanes) { this->lanes_ = lanes; }
   void set_num_framebuffers(uint8_t count) { this->num_fbs_ = count; }
   uint8_t get_num_framebuffers() const { return this->num_fbs_; }
+  /// Memory layout of the native panel buffers (RGB565 or packed BGR888).
+  display::ColorBitness get_framebuffer_color_depth() const { return this->color_depth_; }
+  /// Byte order for RGB565; not applicable to packed 24-bit pixels.
+  bool is_framebuffer_big_endian() const { return this->big_endian_; }
   /// Native panel buffer. Buffer zero is initially scanned out by the panel.
   void *get_framebuffer(uint8_t index) const { return index < this->num_fbs_ ? this->framebuffers_[index] : nullptr; }
   /// Query after setup has completed, before claiming ownership. Native presentation requires
@@ -89,6 +93,12 @@ class MipiDsi final : public display::Display {
   /// not guarantee that the panel did not receive fb. Keep potentially owned buffers untouched;
   /// do not advance the rotation or resume drawing until ownership is safely established.
   bool present_framebuffer(void *fb, bool defer = false);
+  /// Poll the previous submission's DMA fence without waiting. Main-loop only, exclusive writer.
+  /// For deferred presentation, call before present_framebuffer(fb, true) to avoid waiting on
+  /// the previous fence. False means not ready or unavailable; apply a caller-side deadline.
+  /// Does not submit a frame, transfer ownership, or recover from a failed presentation.
+  /// A true result does not make the current scan-out buffer writable.
+  bool poll_framebuffer_fence();
   /// Set the panel brightness with the MIPI DCS command; before setup the value is stored and sent after the init
   /// sequence.
   void set_brightness(uint8_t brightness);
