@@ -227,6 +227,33 @@ TEST(CanopenSdoBlock, SlowWriteDoesNotEndTheNextBlock) {
   EXPECT_EQ(acks.back(), 14);
 }
 
+// The longer sub-block timeout covers only the pass that charged the slow write: the block after it then runs on the
+// normal timeout, so its lost last segment is acknowledged after 700 ms, before the SDO server's 1 s timeout. (With the
+// longer timeout kept for the whole block, 400 ms + 700 ms, the server aborted the transfer at 1 s first.)
+TEST(CanopenSdoBlock, SlowWriteThenLostBlockTail) {
+  struct SlowDomain : Domain {
+    int calls{0};
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      if (++this->calls == 3)
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  BlockClient client(hub, bus);
+  std::vector<uint8_t> acks;
+  // the third write is block 2's, before its acknowledgement: block 3 loses its last segment
+  client.download(0x3000, 0, data, {{3, 16}}, &acks);
+  EXPECT_EQ(image.data, data);
+  ASSERT_GT(acks.size(), 3u);
+  EXPECT_EQ(acks[2], CANOPEN_SDO_BLOCK_SIZE);
+  EXPECT_EQ(acks[3], 15);
+}
+
 // Only the sub-block timer is compensated for slow writes: other timers keep the wall-clock time, so a download into a
 // handler that's slow on every write doesn't hold back the heartbeat (a peer would take the node for offline).
 TEST(CanopenSdoBlock, SlowWritesKeepTheHeartbeat) {

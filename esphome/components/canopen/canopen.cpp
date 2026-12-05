@@ -2,6 +2,7 @@
 // features are in their own files, see canopen.h.
 #include "canopen.h"
 
+#include <algorithm>
 #include <array>
 
 #ifdef CANOPEN_SDO_BLOCK_SIZE
@@ -277,12 +278,21 @@ void CANopenComponent::loop() {
 // CANopenNode resets the SDO server's sub-block timer when it queues a block acknowledgement, right after writing the
 // block to the OD, and the next pass charges the whole of this one to it, the write included. A slow write (a flash
 // erase) then ended the next sub-block at once: an early acknowledgement a client may take for the next block's, and a
-// block the server takes twice. Instead of starting that timer later, the sub-block's timeout is lengthened by the time
-// this pass spent in CO_process(); every other timer keeps the wall-clock time.
+// block the server takes twice. So the next pass runs with the sub-block timeout lengthened by the time this pass spent
+// in CO_process(), and takes that time off the timer again afterwards: the rest of the sub-block (a lost last segment)
+// runs on the normal timeout. Every other timer keeps the wall-clock time.
 void CANopenComponent::compensate_sdo_block_timer_(uint32_t pass_start_us) {
   CO_SDOserver_t &srv = this->co_->SDOserver[0];
-  if (srv.state == CO_SDO_ST_DOWNLOAD_BLK_SUBBLOCK_REQ && srv.block_timeoutTimer == 0)
-    srv.block_SDOtimeoutTime_us = this->sdo_block_timeout_us_ + (micros() - pass_start_us);
+  const bool fresh = srv.state == CO_SDO_ST_DOWNLOAD_BLK_SUBBLOCK_REQ && srv.block_timeoutTimer == 0;
+  if (this->sdo_block_extension_us_ != 0) {
+    srv.block_timeoutTimer -= std::min(srv.block_timeoutTimer, this->sdo_block_extension_us_);
+    srv.block_SDOtimeoutTime_us = this->sdo_block_timeout_us_;
+    this->sdo_block_extension_us_ = 0;
+  }
+  if (fresh) {
+    this->sdo_block_extension_us_ = micros() - pass_start_us;
+    srv.block_SDOtimeoutTime_us = this->sdo_block_timeout_us_ + this->sdo_block_extension_us_;
+  }
 }
 #endif
 
