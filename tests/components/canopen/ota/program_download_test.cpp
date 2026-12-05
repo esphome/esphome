@@ -37,13 +37,17 @@ struct FakeBackend {
 };
 static_assert(ota::OTABackendContract<FakeBackend>);
 
+// the state notifications, as global OTA listeners (BLE trackers, media players) get them
+struct StateLog : ota::OTAStateListener {
+  std::vector<ota::OTAState> states;
+  void on_ota_state(ota::OTAState state, float, uint8_t) override { this->states.push_back(state); }
+};
+
 class TestOta : public ProgramDownload {
  public:
-  TestOta() {
-    this->delay_ms_ = 0;
-    this->reboot_ = false;
-  }
+  TestOta() { this->delay_ms_ = 0; }
   FakeBackend &backend() { return this->fake_; }
+  int reboots{0};
 
  protected:
   ota::OTAResponseTypes backend_begin() override { return this->fake_.begin(0); }
@@ -52,6 +56,7 @@ class TestOta : public ProgramDownload {
   }
   ota::OTAResponseTypes backend_end() override { return this->fake_.end(); }
   void backend_abort() override { this->fake_.abort(); }
+  void reboot() override { this->reboots++; }
 
   FakeBackend fake_;
 };
@@ -62,6 +67,7 @@ class ProgramDownloadTest : public ::testing::Test {
  protected:
   void SetUp() override {
     this->ota_.set_canopen(&this->hub_);
+    this->ota_.add_state_listener(&this->log_);
     this->hub_.setup();
     this->ota_.setup();
   }
@@ -104,6 +110,7 @@ class ProgramDownloadTest : public ::testing::Test {
   FakeCanbus bus_;
   TestHub hub_{&this->bus_};
   TestOta ota_;
+  StateLog log_;
   const std::vector<uint8_t> image_{'1', '2', '3', '4', '5', '6', '7', '8', '9'};
 };
 
@@ -140,7 +147,10 @@ TEST_F(ProgramDownloadTest, WholeSequence) {
   this->ota_.loop();
   EXPECT_EQ(this->ota_.backend().ends, 1);
   EXPECT_EQ(this->ota_.backend().aborts, 0);
+  EXPECT_EQ(this->ota_.reboots, 0);
   this->ota_.loop();
+  EXPECT_EQ(this->ota_.reboots, 1);
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_COMPLETED}));
 }
 
 TEST_F(ProgramDownloadTest, InProgressDuringDownload) {
@@ -208,6 +218,41 @@ TEST_F(ProgramDownloadTest, NewTransferAfterPartOfAnImageIsRefused) {
   EXPECT_EQ(this->ota_.backend().written, this->image_);
 }
 
+// a host that went away after clear or during the download: the session ends after SESSION_TIMEOUT_MS without writes,
+// the backend is released and the listeners resume
+TEST_F(ProgramDownloadTest, AbandonedSessionTimesOut) {
+  this->prepare_();
+  EXPECT_EQ(this->chunks_(this->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
+  advance_loop_clock(Ota::SESSION_TIMEOUT_MS - 1000);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+  EXPECT_EQ(this->flash_(), Ota::FLASH_IN_PROGRESS);
+  advance_loop_clock(2000);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  EXPECT_EQ(this->flash_(), 0u);
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT}));
+  // a new session works
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->crc_(), 0xCBF43926u);
+}
+
+// a downloaded image waiting for start times out too; each write restarts the time
+TEST_F(ProgramDownloadTest, DownloadedImageTimesOut) {
+  this->prepare_();
+  advance_loop_clock(Ota::SESSION_TIMEOUT_MS - 1000);
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
+  advance_loop_clock(2000);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+  advance_loop_clock(Ota::SESSION_TIMEOUT_MS);
+  this->ota_.loop();
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  EXPECT_EQ(this->crc_(), 0u);
+}
+
 TEST_F(ProgramDownloadTest, ClearAgainRestarts) {
   this->prepare_();
   EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
@@ -217,6 +262,8 @@ TEST_F(ProgramDownloadTest, ClearAgainRestarts) {
   EXPECT_EQ(this->crc_(), 0u);
   EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
   EXPECT_EQ(this->crc_(), 0xCBF43926u);
+  // the replaced session is ended for the listeners before the new one starts
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT, ota::OTA_STARTED}));
 }
 
 TEST_F(ProgramDownloadTest, BeginFailure) {
@@ -226,6 +273,15 @@ TEST_F(ProgramDownloadTest, BeginFailure) {
   EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
   EXPECT_EQ((this->flash_() >> 1) & 0x7F, Ota::FLASH_UNSPECIFIED);
   EXPECT_EQ(this->flash_() >> 16, uint32_t(ota::OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION));
+}
+
+// another OTA holds the backend: refused, without telling the listeners a session ended (theirs is still running)
+TEST_F(ProgramDownloadTest, BusyBackendNotifiesNothing) {
+  this->ota_.backend().begin_ret = ota::OTA_RESPONSE_ERROR_UPDATE_BUSY;
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_EQ(this->flash_() >> 16, uint32_t(ota::OTA_RESPONSE_ERROR_UPDATE_BUSY));
+  EXPECT_TRUE(this->log_.states.empty());
 }
 
 TEST_F(ProgramDownloadTest, WriteFailure) {

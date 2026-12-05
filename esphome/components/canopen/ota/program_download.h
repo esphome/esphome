@@ -2,6 +2,7 @@
 
 #include "esphome/components/canopen/canopen.h"
 #include "esphome/components/ota/ota_backend.h"
+#include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 
@@ -27,7 +28,8 @@ inline uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
 //   0x1F57:1 flash status: bit 0 in progress, bits 1-7 error, bits 16-23 the backend's OTAResponseTypes.
 // The host writes stop, clear, the image, checks 0x1F57 and 0x1F56 (the node isn't told the expected CRC, so the check
 // is the host's), then writes start. On failure it writes stop. The application keeps running throughout: "stopped"
-// only describes the download, and no NMT state is required.
+// only describes the download, and no NMT state is required. A session (clear .. start / stop) without a write to
+// 0x1F50 / 0x1F51 for SESSION_TIMEOUT_MS is aborted: a host that went away doesn't keep the backend busy.
 class ProgramDownload : public ota::OTAComponent, public OdObject {
  public:
   static constexpr uint16_t OD_PROGRAM_DATA = 0x1F50;
@@ -46,13 +48,15 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   static constexpr uint8_t FLASH_WRITE_ERROR = 5;
   static constexpr uint8_t FLASH_UNSPECIFIED = 63;
 
+  static constexpr uint32_t SESSION_TIMEOUT_MS = 60000;
+
   // adds the OD objects (from codegen, before the hub's setup)
   void set_canopen(CANopenComponent *hub);
-  void set_reboot(bool reboot) { this->reboot_ = reboot; }
 
   void setup() override {
-    // loop() only runs between "start" and the reboot
-    this->disable_loop();
+    // loop() only runs during a session and between "start" and the reboot (one may have started before this setup)
+    if (this->phase_ == PHASE_IDLE)
+      this->disable_loop();
   }
   void loop() override;
   void dump_config() override;
@@ -74,6 +78,7 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   virtual ota::OTAResponseTypes backend_write(const uint8_t *data, size_t len) = 0;
   virtual ota::OTAResponseTypes backend_end() = 0;
   virtual void backend_abort() = 0;
+  virtual void reboot() { App.safe_reboot(); }
 
   OdResult control_write_(OdStream stream, const void *buf, size_t count, size_t *done);
   OdResult stop_();
@@ -82,15 +87,16 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   OdResult data_write_(OdStream stream, const uint8_t *data, size_t count, size_t *done);
   bool finishing_() const { return this->phase_ == PHASE_END_WAIT || this->phase_ == PHASE_REBOOT_WAIT; }
   void set_error_(uint8_t status, ota::OTAResponseTypes response);
-  void fail_(ota::OTAResponseTypes error);
+  // aborts the session; notify: false for a session that never started (another OTA holds the backend)
+  void fail_(ota::OTAResponseTypes error, bool notify = true);
 
   // end() after the reply to "start" has left, the reboot after end()
   uint32_t delay_ms_{1000};
   uint32_t phase_start_ms_{0};
+  uint32_t last_write_ms_{0};  // the last write to 0x1F50 / 0x1F51 during a session
   size_t received_{0};
   uint32_t crc_{0};
   Phase phase_{PHASE_IDLE};
-  bool reboot_{true};
 
   // OD storage
   uint32_t program_id_{0};

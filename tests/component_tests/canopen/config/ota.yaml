@@ -21,4 +21,3 @@ canopen:
 
 ota:
   - platform: canopen
-    reboot: false

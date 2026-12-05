@@ -21,7 +21,15 @@ void ProgramDownload::set_canopen(CANopenComponent *hub) {
 }
 
 void ProgramDownload::loop() {
-  if (App.get_loop_component_start_time() - this->phase_start_ms_ < this->delay_ms_)
+  const uint32_t now = App.get_loop_component_start_time();
+  if (this->phase_ == PHASE_CLEARED || this->phase_ == PHASE_RECEIVING || this->phase_ == PHASE_DOWNLOADED) {
+    if (now - this->last_write_ms_ >= SESSION_TIMEOUT_MS) {
+      ESP_LOGW(TAG, "Update abandoned: no write for %" PRIu32 " s", SESSION_TIMEOUT_MS / 1000);
+      this->stop_();
+    }
+    return;
+  }
+  if (now - this->phase_start_ms_ < this->delay_ms_)
     return;
   if (this->phase_ == PHASE_END_WAIT) {
     ota::OTAResponseTypes ret = this->backend_end();
@@ -38,21 +46,18 @@ void ProgramDownload::loop() {
   } else if (this->phase_ == PHASE_REBOOT_WAIT) {
     this->phase_ = PHASE_IDLE;
     this->disable_loop();
-    if (this->reboot_) {
-      ESP_LOGI(TAG, "Rebooting");
-      App.safe_reboot();
-    }
+    ESP_LOGI(TAG, "Rebooting");
+    this->reboot();
   }
 }
 
 void ProgramDownload::dump_config() {
-  ESP_LOGCONFIG(TAG,
-                "CANopen OTA (OD 0x%04x, 0x%04x, 0x%04x, 0x%04x):\n"
-                "  Reboot: %s",
-                OD_PROGRAM_DATA, OD_PROGRAM_CONTROL, OD_PROGRAM_ID, OD_FLASH_STATUS, YESNO(this->reboot_));
+  ESP_LOGCONFIG(TAG, "CANopen OTA (OD 0x%04x, 0x%04x, 0x%04x, 0x%04x)", OD_PROGRAM_DATA, OD_PROGRAM_CONTROL,
+                OD_PROGRAM_ID, OD_FLASH_STATUS);
 }
 
 OdResult ProgramDownload::od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+  this->last_write_ms_ = App.get_loop_component_start_time();
   if (stream.index() == OD_PROGRAM_CONTROL)
     return this->control_write_(stream, buf, count, done);
   return this->data_write_(stream, static_cast<const uint8_t *>(buf), count, done);
@@ -89,6 +94,7 @@ OdResult ProgramDownload::stop_() {
   this->control_ = CONTROL_STOP;
   this->program_id_ = 0;
   this->flash_status_ &= ~FLASH_IN_PROGRESS;
+  this->disable_loop();
   return OdResult::OD_RESULT_OK;
 }
 
@@ -109,8 +115,13 @@ OdResult ProgramDownload::start_() {
 OdResult ProgramDownload::clear_() {
   if (this->control_ != CONTROL_STOP || this->finishing_())
     return OdResult::OD_RESULT_NO_DATA;
-  if (this->phase_ != PHASE_IDLE)
+  if (this->phase_ != PHASE_IDLE) {
+    // a clear replaces the session: end the previous one for the state listeners first
     this->backend_abort();
+#ifdef USE_OTA_STATE_LISTENER
+    this->notify_state_(ota::OTA_ABORT, 0.0f, 0);
+#endif
+  }
   this->phase_ = PHASE_IDLE;
   this->program_id_ = 0;
   this->flash_status_ = 0;
@@ -118,11 +129,13 @@ OdResult ProgramDownload::clear_() {
   this->received_ = 0;
   ota::OTAResponseTypes ret = this->backend_begin();
   if (ret != ota::OTA_RESPONSE_OK) {
-    this->fail_(ret);
+    // busy: another OTA's session, which the state listeners must not see ending
+    this->fail_(ret, ret != ota::OTA_RESPONSE_ERROR_UPDATE_BUSY);
     return OdResult::OD_RESULT_HARDWARE;
   }
   this->phase_ = PHASE_CLEARED;
   this->control_ = CONTROL_CLEAR;
+  this->enable_loop();
   ESP_LOGI(TAG, "Update started");
 #ifdef USE_OTA_STATE_LISTENER
   this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
@@ -182,7 +195,10 @@ void ProgramDownload::set_error_(uint8_t status, ota::OTAResponseTypes response)
   this->flash_status_ = (uint32_t(status) << 1) | (uint32_t(response) << 16);
 }
 
-void ProgramDownload::fail_(ota::OTAResponseTypes error) {
+void ProgramDownload::fail_(ota::OTAResponseTypes error, bool notify) {
+#ifndef USE_OTA_STATE_LISTENER
+  (void) notify;
+#endif
   ESP_LOGE(TAG, "Update failed: %d", static_cast<int>(error));
   this->backend_abort();
   this->phase_ = PHASE_IDLE;
@@ -197,7 +213,8 @@ void ProgramDownload::fail_(ota::OTAResponseTypes error) {
   this->set_error_(status, error);
   this->disable_loop();
 #ifdef USE_OTA_STATE_LISTENER
-  this->notify_state_(ota::OTA_ERROR, 0.0f, static_cast<uint8_t>(error));
+  if (notify)
+    this->notify_state_(ota::OTA_ERROR, 0.0f, static_cast<uint8_t>(error));
 #endif
 }
 
