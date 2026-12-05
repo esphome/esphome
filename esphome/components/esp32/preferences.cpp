@@ -7,7 +7,6 @@
 #include "esphome/core/preferences_rtc.h"
 #include <esp_attr.h>
 #include <esp_idf_version.h>
-#include <esp_system.h>
 #include <nvs_flash.h>
 #include <soc/soc_caps.h>
 #include <algorithm>
