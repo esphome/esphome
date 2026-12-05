@@ -172,7 +172,7 @@ dependencies:
   esphome/noise-c:
     version: 0.1.31
   esphome/wireguard:
-    version: 0.4.9
+    version: 0.5.0
   esphome/libsodium:
     version: 1.10021.12
 # arduino-esp32 declares espressif/libsodium, which cannot share a build with
