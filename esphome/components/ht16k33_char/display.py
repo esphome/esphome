@@ -99,11 +99,18 @@ CONFIG_SCHEMA = cv.All(
 
 def board_layout(board: Board) -> cg.MockObj:
     # Create the font table. If the board is wide, split the 16-bit font definition into two 8-bit words.
+    font = []
     if board.wide:
         cg.add_define("USE_HT16K33_CHAR_WIDE_FONT")
-        font = [byte for glyph in board.font for byte in glyph.to_bytes(2, "little")]
+        for glyph in board.font:
+            glyph_bytes = board.format_segments(glyph).to_bytes(2, "little")
+            for byte in glyph_bytes:
+                font.append(byte)
+        # font = [byte for glyph in board.font for byte in glyph.to_bytes(2, "little")]
     else:
-        font = list(board.font)
+        for glyph in board.font:
+            font.append(board.format_segments(glyph))
+        # font = list(board.font)
 
     # Create the list of marks, 0 ends the list.
     marks = [
@@ -125,6 +132,7 @@ def board_layout(board: Board) -> cg.MockObj:
                 ),
                 ("digits", board.digits),
                 ("wide", board.wide),
+                ("wiring_type", board.wiring_type),
             )
         ],
     )

@@ -4,6 +4,9 @@ from dataclasses import dataclass, replace
 
 DIGITS_PER_CHIP = 4
 
+WIRING_TYPE_ADAFRUIT = 0
+WIRING_TYPE_SPARKFUN = 1
+
 # Fonts cover printable ASCII, ' ' to '~', with segment bits from bit 0:
 # 7 segment:  A B C D E F G
 # 14 segment: A B C D E F G1 G2 H J K L M N
@@ -73,6 +76,22 @@ class Board:
     # A decimal point after every digit: the offset from the digit's byte and its bits
     decimal_point: tuple[int, int] | None = None
     wide: bool = False
+    wiring_type: int = 0
+
+    # converts the segments definition in the font and added character arrays to the correct format for the given board.
+    def format_segments(self, input_code):
+        if self.wiring_type is WIRING_TYPE_SPARKFUN:
+            # Sparkfun boards switch segments L and N vs the Adafruit wiring. Since we are using the Adafruit wiring
+            #  arrangemnt as standard, we need to switch the segments for the Sparkfun font table.
+            tempval = ((input_code & 0xFF80) << 1) | (input_code & 0x7F)
+            if ((tempval & 0x1000) != 0x0000) and ((tempval & 0x4000) == 0x0000):
+                # Segment L is lit, need to switch to segment N
+                tempval = (tempval | 0x4000) & ~(0x1000)
+            elif ((tempval & 0x4000) != 0x0000) and ((tempval & 0x1000) == 0x0000):
+                # Segment N is lit, need to switch to segment L
+                tempval = (tempval | 0x1000) & ~(0x4000)
+            return tempval
+        return input_code
 
     def all_marks(self) -> tuple[Mark, ...]:
         if self.decimal_point is None:
@@ -106,6 +125,7 @@ ADAFRUIT_7_SEG_056IN = Board(
     digits=(0, 2, 6, 8),
     marks=(Mark(":", 2, 4, 0x02),),
     decimal_point=(0, 0x80),
+    wiring_type=WIRING_TYPE_ADAFRUIT,
 )
 # No decimal points; byte 4 holds the centre colon and three dots
 ADAFRUIT_7_SEG_12IN = Board(
@@ -119,6 +139,7 @@ ADAFRUIT_7_SEG_12IN = Board(
         Mark(".", 0, 4, 0x08),
         Mark("'", 3, 4, 0x10),
     ),
+    wiring_type=WIRING_TYPE_ADAFRUIT,
 )
 ADAFRUIT_14_SEG = Board(
     font=FOURTEEN_SEGMENT_FONT,
@@ -126,6 +147,19 @@ ADAFRUIT_14_SEG = Board(
     digits=(0, 2, 4, 6),
     decimal_point=(1, 0x40),
     wide=True,
+    wiring_type=WIRING_TYPE_ADAFRUIT,
+)
+
+SPARKFUN_14_SEG = Board(
+    font=FOURTEEN_SEGMENT_FONT,
+    flip=FOURTEEN_SEGMENT_FLIP,
+    digits=(0, 1, 2, 3),
+    marks=(
+        Mark(":", 2, 1, 0x01),
+        Mark(".", 3, 3, 0x01),
+    ),
+    wide=True,
+    wiring_type=WIRING_TYPE_SPARKFUN,
 )
 
 BOARDS: dict[str, Board] = {}
@@ -133,6 +167,7 @@ for _name, _board in {
     "ADAFRUIT_7_SEG_.56IN": ADAFRUIT_7_SEG_056IN,
     "ADAFRUIT_7_SEG_1.2IN": ADAFRUIT_7_SEG_12IN,
     "ADAFRUIT_14_SEG": ADAFRUIT_14_SEG,
+    "SPARKFUN_14_SEG": SPARKFUN_14_SEG,
 }.items():
     BOARDS[_name] = _board
     BOARDS[f"{_name}_FLIPPED"] = _board.flipped()

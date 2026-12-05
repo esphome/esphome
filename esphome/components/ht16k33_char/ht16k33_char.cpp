@@ -183,12 +183,35 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
         // Extracted character is a normal character, display it at this digit location and increase digit location.
         uint16_t segments = this->find_segments_(layout, codepoint);
         // ESP_LOGD("ht16k33_dev", "character %c: %d", (char)codepoint, segments);
-        const uint8_t at = layout.digits[digit++];
-        ram[at] |= segments;
+
+        if(layout.wiring_type == 0) {
+          //Adafruit wiring. TODO: make these defines?
+          ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
+          ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char)codepoint, segments, digit);
+          const uint8_t at = layout.digits[digit++];
+          ram[at] |= segments;
 #ifdef USE_HT16K33_CHAR_WIDE_FONT
-        if (layout.wide)
-          ram[at + 1] |= segments >> 8;
+          if (layout.wide)
+            ram[at + 1] |= segments >> 8;
 #endif
+        }
+
+        else if(layout.wiring_type == 1) {
+          //Sparkfun wiring
+          //ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
+          //ESP_LOGD("ht16k33_dev", "character %c: %d at digit %u", (char)codepoint, segments, digit);
+          //ESP_LOGD("ht16k33_dev", "d1: %u", digit);
+          const uint8_t at = layout.digits[digit];
+          for (uint8_t i = 0; i < 8; i++) {
+            // i counts through the com positions
+            ram[i * 2] |= ((segments >> i) & 0x01) << (at);
+#ifdef USE_HT16K33_CHAR_WIDE_FONT
+            if (layout.wide)
+              ram[i * 2] |= ((segments >> (i + 8)) & 0x01) << (at + 4);
+#endif
+          }
+          digit = digit + 1;
+        }
       }
       // Move to the next position in the message
       pos += consumed;

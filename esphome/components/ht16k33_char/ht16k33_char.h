@@ -27,6 +27,7 @@ struct Layout {
   const uint32_t *marks;
   uint8_t digits[DIGITS_PER_CHIP];
   bool wide;
+  uint8_t wiring_type;
 };
 
 class HT16K33CharDisplay;
