@@ -512,7 +512,7 @@ void FUSB302B::send_soft_reset_(bool source_contract_unknown) {
     return;
   }
   if (!this->send_message(this->make_control_msg_(PD_CNTRL_SOFT_RESET))) {
-    // No answer can come, so do not wait for one
+    // A failed send skips the soft reset response wait
     if (source_contract_unknown)
       this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_WAIT);
     else
