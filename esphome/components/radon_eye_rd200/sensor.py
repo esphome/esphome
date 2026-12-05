@@ -36,12 +36,12 @@ CONFIG_SCHEMA = cv.All(
         }
     )
     .extend(cv.polling_component_schema("5min"))
-    .extend(ble_client.BLE_CLIENT_SCHEMA),
+    .extend(ble_client.NODE_BLE_CLIENT_SCHEMA),
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await ble_client.new_ble_node_component(config)
+    var = await cg.new_bus_component(ble_client.register_gatt_node, config)
 
     sensors = sensor.sub_sensors(config)
     await sensors(CONF_RADON, var.set_radon_sensor)
