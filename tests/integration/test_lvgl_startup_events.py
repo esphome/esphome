@@ -24,4 +24,6 @@ async def test_lvgl_startup_events(
         await waiter.wait_for("TEXT on_press")
         # The encoder's initial_focus, through the widget's on_focus
         await waiter.wait_for("FOCUS on_press")
+        # The binary sensor's initial state, through its on_press
+        await waiter.wait_for("SENSOR on_press")
         await waiter.wait_for("BOOT DONE")
