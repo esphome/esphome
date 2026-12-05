@@ -102,9 +102,10 @@ class Storage {
   // RP2 seeds the check with the length too
   template<typename T> bool save(const Slot &slot, const T &value) {
     const auto *data = reinterpret_cast<const uint8_t *>(&value);
-    if (this->rp2())
+    if (this->rp2()) {
       return rtc_pref_save(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, sizeof(T)), slot.size,
                            data, sizeof(T));
+    }
     return rtc_pref_save(WordStore{this}, slot.offset, slot.type, slot.size, data, sizeof(T));
   }
   // As RP2PreferenceBackend::load(), RP2 falls back to the record of older firmware and rewrites it
