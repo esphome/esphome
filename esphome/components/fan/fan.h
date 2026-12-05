@@ -165,9 +165,8 @@ class Fan : public EntityBase {
 
   virtual void control(const FanCall &call) = 0;
 
-  /// Returns {} without loading anything when no fan in the build stores its state.
-  optional<FanRestoreState> restore_state_();
 #ifdef USE_FAN_PREFERENCES
+  optional<FanRestoreState> restore_state_();
   void save_state_();
 #endif
 

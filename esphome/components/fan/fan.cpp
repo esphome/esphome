@@ -298,8 +298,6 @@ void Fan::save_state_() {
 
   this->rtc_.save(&state);
 }
-#else
-optional<FanRestoreState> Fan::restore_state_() { return {}; }
 #endif
 
 void Fan::dump_traits_(const char *tag, const char *prefix) {
