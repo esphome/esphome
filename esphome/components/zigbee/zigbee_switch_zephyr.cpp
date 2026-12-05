@@ -22,16 +22,16 @@ void ZigbeeSwitch::dump_config() {
                 this->endpoint_, this->cluster_attributes_->present_value);
 }
 
-void ZigbeeSwitch::setup() {
-  this->switch_->add_on_state_callback([this](bool state) {
-    this->cluster_attributes_->present_value = state ? ZB_TRUE : ZB_FALSE;
-    ESP_LOGD(TAG, "Set attribute endpoint: %d, present_value %d", this->endpoint_,
-             this->cluster_attributes_->present_value);
-    ZB_ZCL_SET_ATTRIBUTE(this->endpoint_, ZB_ZCL_CLUSTER_ID_BINARY_OUTPUT, ZB_ZCL_CLUSTER_SERVER_ROLE,
-                         ZB_ZCL_ATTR_BINARY_OUTPUT_PRESENT_VALUE_ID, &this->cluster_attributes_->present_value,
-                         ZB_FALSE);
-    this->parent_->force_report();
-  });
+void ZigbeeSwitch::on_switch_state(bool state) {
+  // The listener block also runs before setup()
+  if (!this->is_ready())
+    return;
+  this->cluster_attributes_->present_value = state ? ZB_TRUE : ZB_FALSE;
+  ESP_LOGD(TAG, "Set attribute endpoint: %d, present_value %d", this->endpoint_,
+           this->cluster_attributes_->present_value);
+  ZB_ZCL_SET_ATTRIBUTE(this->endpoint_, ZB_ZCL_CLUSTER_ID_BINARY_OUTPUT, ZB_ZCL_CLUSTER_SERVER_ROLE,
+                       ZB_ZCL_ATTR_BINARY_OUTPUT_PRESENT_VALUE_ID, &this->cluster_attributes_->present_value, ZB_FALSE);
+  this->parent_->force_report();
 }
 
 void ZigbeeSwitch::on_zcl_device_event(zb_bufid_t bufid) {

@@ -24,6 +24,11 @@ class MQTTSwitchComponent final : public mqtt::MQTTComponent {
   bool send_initial_state() override;
 
   bool publish_state(bool state);
+  /// From the switch's listener block, which also runs before setup(); internal companions never send.
+  void on_switch_state(bool state) {
+    if (this->can_publish_state_())
+      this->defer(SEND_DEFER_ID, [this, state]() { this->publish_state(state); });
+  }
 
  protected:
   /// "switch" component type.
