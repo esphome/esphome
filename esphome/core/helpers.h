@@ -2244,10 +2244,9 @@ struct alignas(void *) CallbackBlockHeader {
   uint32_t size() const { return this->word & ~FLASH; }
   bool is_flash() const { return this->word & FLASH; }
 };
-/// Add `count` entries (RAM or flash) to a LazyCallbackManager block (null for none), reallocating it; after the
-/// existing entries, or before them with `front`. Defined in helpers.cpp.
-void callback_block_append(CallbackBlockHeader *&block, const void *entries, size_t count, size_t elem_size,
-                           bool front = false);
+/// Append `count` entries (RAM or flash) to a LazyCallbackManager block (null for none), reallocating it.
+/// Defined in helpers.cpp.
+void callback_block_append(CallbackBlockHeader *&block, const void *entries, size_t count, size_t elem_size);
 
 /// A generated LazyCallbackManager and the block in flash it starts with, in the layout of a heap block.
 struct CallbackBlockRecord {

@@ -490,7 +490,6 @@ class _EntityListenersData:
     entries: list[_ListenerEntry] = field(default_factory=list)
     # Generated statements that must run once the blocks are installed
     after_install: list[Statement] = field(default_factory=list)
-    scheduled: bool = False
     emitted: bool = False
 
 
@@ -500,8 +499,7 @@ def _listeners_data_to_add(what: str) -> _EntityListenersData:
         raise ValueError(
             f"{what} added after the blocks were emitted; add it from to_code"
         )
-    if not data.scheduled:
-        data.scheduled = True
+    if not data.entries and not data.after_install:
         CORE.add_job(_emit_entity_listeners)
     return data
 
@@ -512,7 +510,7 @@ def add_after_listener_install(expression: Expression | Statement) -> None:
     For a publish from generated code, such as an initial state, that the entity's build-time listeners
     must see.
     """
-    _listeners_data_to_add(f"{expression}").after_install.append(statement(expression))
+    _listeners_data_to_add(str(expression)).after_install.append(statement(expression))
 
 
 _entity_listeners_data = core_data_accessor(
