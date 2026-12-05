@@ -67,10 +67,14 @@ static constexpr uint32_t TEARDOWN_TIMEOUT_REBOOT_MS = 1000;  // 1 second for qu
 
 namespace app_lists {
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-/// Table entry for the object in static storage S: its PollingComponent base, or nullptr when T only
-/// claims to be one in Python. A read of a const variable, not a call, keeps the entry a constant on ESP8266.
-template<typename T, unsigned char *S, bool = std::is_base_of_v<PollingComponent, T>>
-inline PollingComponent *const POLLER_ENTRY = nullptr;
+/// Whether T's PollingComponent base can be found without its vtable. A virtual base cannot: the table is
+/// filled before setup() constructs the object, so those pollers stay on the scheduler.
+template<typename T>
+inline constexpr bool IS_TABLE_POLLER =
+    std::is_base_of_v<PollingComponent, T> && requires(PollingComponent *poller) { static_cast<T *>(poller); };
+/// Table entry for the object in static storage S: its PollingComponent base, or nullptr when T is not a
+/// table poller. A read of a const variable, not a call, keeps the entry a constant on ESP8266.
+template<typename T, unsigned char *S, bool = IS_TABLE_POLLER<T>> inline PollingComponent *const POLLER_ENTRY = nullptr;
 template<typename T, unsigned char *S>
 inline PollingComponent *const POLLER_ENTRY<T, S, true> = reinterpret_cast<T *>(S);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
