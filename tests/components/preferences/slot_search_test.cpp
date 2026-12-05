@@ -30,19 +30,20 @@ struct Slot {
   uint16_t old_offset{0};  // RP2: the offset older firmware gave the value
 };
 
-// Runs the real Application::setup(), which marks setup complete and releases the slot search copy
+// Runs the real Application::setup(), which marks setup complete and releases the slot search copy. It runs over a
+// list of its own: other test files construct App again, which empties the list, and their components must not be
+// set up here.
 class AppSetupState : public Application {
  public:
   static void setup() {
     // Application::setup() needs a component to set up
     static Component component;
-    static bool registered = false;
-    if (!registered) {
-      void (Application::*reg)(Component *, bool) = &AppSetupState::register_component_impl_;
-      (App.*reg)(&component, false);
-      registered = true;
-    }
+    auto &components = App.*(&AppSetupState::components_);
+    const auto saved = components;
+    components.clear();
+    components.push_back(&component);
     App.setup();
+    components = saved;
   }
   static void clear() {
     uint8_t Application::*state = &AppSetupState::app_state_;
