@@ -244,6 +244,9 @@ class EthernetComponent final : public Component {
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
   Trigger<> *get_disconnect_trigger() { return &this->disconnect_trigger_; }
 #endif
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  Trigger<> *get_link_detect_trigger() { return &this->link_detect_trigger_; }
+#endif
 
  protected:
   void start_connect_();
@@ -262,6 +265,11 @@ class EthernetComponent final : public Component {
   // from enable() on first runtime enable. Mirrors wifi_lazy_init_() in WiFi.
   void ethernet_lazy_init_();
   bool stop_driver_();
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  // Polls the PHY link bit while the driver is not installed; see w5500_link_probe_start().
+  void start_link_detect_();
+  void stop_link_detect_();
+#endif
 #endif
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
@@ -390,6 +398,11 @@ class EthernetComponent final : public Component {
   std::atomic<bool> link_up_{false};
   // Last link state loop() saw; a rising edge restarts the connect timeout.
   bool link_was_up_{false};
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  bool link_detected_{false};
+  // Limits the read-failure warning to once per run of failures.
+  bool link_detect_read_failed_{false};
+#endif
 #endif
 #if LWIP_IPV6
   uint8_t ipv6_count_{0};
@@ -410,6 +423,9 @@ class EthernetComponent final : public Component {
 #endif
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
   Trigger<> disconnect_trigger_;
+#endif
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  Trigger<> link_detect_trigger_;
 #endif
  private:
   // Stores a pointer to a string literal (static storage duration).
