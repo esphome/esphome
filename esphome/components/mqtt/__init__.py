@@ -132,8 +132,6 @@ TOPIC_PREFIX_MAX_LEN = 64  # Default is device name, typically short
 DISCOVERY_PREFIX_MAX_LEN = 64  # Default is "homeassistant" (13 chars)
 # Size of the stack buffer topics are built into (static_assert in mqtt_client.cpp)
 MQTT_DEFAULT_TOPIC_MAX_LEN = 248
-# setup_priority::AFTER_CONNECTION of the entity companions (MQTTComponent); the client uses AFTER_WIFI
-COMPANION_SETUP_PRIORITY = 100.0
 
 
 def validate_message_just_topic(value):
@@ -1010,17 +1008,12 @@ def register_companion_listener(
     class_: MockObjClass,
     method: str,
 ) -> None:
-    """Call ``class_::method`` of the MQTT ``companion`` from ``entity``'s listener block, in setup order.
+    """Call ``class_::method`` of the MQTT ``companion`` from ``entity``'s listener block, as a follower.
 
     Every companion gets the entry, an internal one too: its topics and internal flag can change before its
     setup(), so ``method`` checks them when called.
     """
-    listeners.register(
-        entity,
-        method=(companion, class_, method),
-        setup_of=companion,
-        setup_priority=COMPANION_SETUP_PRIORITY,
-    )
+    listeners.register(entity, method=(companion, class_, method), follower=True)
 
 
 async def register_mqtt_component(var, config):
