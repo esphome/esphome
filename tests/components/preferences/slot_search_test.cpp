@@ -251,8 +251,10 @@ struct Payload {
   alignas(uint32_t) std::array<uint8_t, 100> bytes{};
 };
 
-// Boots a firmware with these values in creation order; returns what each loaded, 0 for the default
-static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value> values, bool soft_reset = true) {
+// Boots a firmware with these values in creation order; returns what each loaded, 0 for the default.
+// `copied` reports whether setup took the storage copy.
+static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value> values, bool soft_reset = true,
+                                  bool *copied = nullptr) {
   storage.reboot(soft_reset);
   std::vector<uint32_t> loaded;
   for (const Value &value : values) {
@@ -265,6 +267,8 @@ static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value>
       storage.sync();
     loaded.push_back(payload.state());
   }
+  if (copied != nullptr)
+    *copied = snapshot_taken();
   storage.finish_setup();
   return loaded;
 }
@@ -316,6 +320,36 @@ TEST_P(PreferenceSlotSearch, SyncDuringSetupKeepsTheValuesStillToLoad) {
   // The relay moves over the level's old record, and a sync writes that to the sector before the level loads
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY_THEN_SYNC, NUMBER_LEVEL}),
             (std::vector<uint32_t>{1, 0, 1, 42}));
+}
+
+TEST_P(PreferenceSlotSearch, SaveBeforeAnyLoadKeepsTheValuesStillToLoad) {
+  // factory_reset saves and syncs its counter without loading it first, here over the relay's old record
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
+  storage.reboot();
+  EXPECT_TRUE(storage.save(storage.make(PUMP), uint32_t{3}));
+  EXPECT_TRUE(snapshot_taken());
+  storage.sync();
+  Slot relay = storage.make(RELAY);
+  Slot level = storage.make(LEVEL);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(relay, &state));
+  EXPECT_EQ(state, 1u);
+  EXPECT_TRUE(storage.load(level, &state));
+  EXPECT_EQ(state, 42u);
+}
+
+TEST_P(PreferenceSlotSearch, NeverWrittenValueTakesNoCopy) {
+  // Wi-Fi credentials from the YAML are never saved, so they miss on every boot
+  Storage storage(GetParam());
+  set_values(storage, {BOOL_LAMP, BOOL_RELAY}, {1, 1});
+  bool copied = false;
+  EXPECT_EQ(boot(storage, {BOOL_LAMP, SAVED_WIFI, BOOL_RELAY}, true, &copied), (std::vector<uint32_t>{1, 0, 1}));
+  EXPECT_TRUE(copied);
+  for (int i = 0; i < 2; i++) {
+    EXPECT_EQ(boot(storage, {BOOL_LAMP, SAVED_WIFI, BOOL_RELAY}, true, &copied), (std::vector<uint32_t>{1, 0, 1}));
+    EXPECT_FALSE(copied);
+  }
 }
 
 TEST_P(PreferenceSlotSearch, ValueRemovedAboveKeepsTheShiftedValues) {
@@ -417,7 +451,7 @@ TEST_P(PreferenceSlotSearch, OldSlotWrittenByAnotherValueIsKept) {
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY}), (std::vector<uint32_t>{1, 7, 1}));
 }
 
-TEST_P(PreferenceSlotSearch, CopyIsTakenAtTheFirstMissAndFreedWhenSetupCompletes) {
+TEST_P(PreferenceSlotSearch, CopyIsTakenBeforeTheFirstOverwriteAndFreedWhenSetupCompletes) {
   Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
   storage.reboot();
@@ -426,10 +460,12 @@ TEST_P(PreferenceSlotSearch, CopyIsTakenAtTheFirstMissAndFreedWhenSetupCompletes
   EXPECT_TRUE(storage.load(relay, &state));
   EXPECT_TRUE(storage.save(relay, uint32_t{0}));
   EXPECT_FALSE(snapshot_taken());
+  // The pump misses without a copy, then its save replaces the level's old record
   Slot pump = storage.make(PUMP);
   EXPECT_FALSE(storage.load(pump, &state));
-  EXPECT_TRUE(snapshot_taken());
+  EXPECT_FALSE(snapshot_taken());
   EXPECT_TRUE(storage.save(pump, uint32_t{1}));
+  EXPECT_TRUE(snapshot_taken());
   Slot level = storage.make(LEVEL);
   EXPECT_TRUE(storage.load(level, &state));
   EXPECT_EQ(state, 42u);

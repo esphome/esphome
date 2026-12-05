@@ -44,11 +44,16 @@ inline void rtc_pref_encode_record(uint8_t *record, uint32_t seed, size_t size, 
   memcpy(record + size, &check, sizeof(check));
 }
 
-/// Verify the check of a record of `size` bytes and, on success, copy `len` bytes out to `data`.
-inline bool rtc_pref_decode_record(const uint8_t *record, uint32_t seed, size_t size, uint8_t *data, size_t len) {
+/// Whether the check of a record of `size` bytes matches.
+inline bool rtc_pref_record_valid(const uint8_t *record, uint32_t seed, size_t size) {
   uint32_t check;
   memcpy(&check, record + size, sizeof(check));
-  if (check != rtc_pref_checksum(record, size, seed))
+  return check == rtc_pref_checksum(record, size, seed);
+}
+
+/// Verify the check of a record of `size` bytes and, on success, copy `len` bytes out to `data`.
+inline bool rtc_pref_decode_record(const uint8_t *record, uint32_t seed, size_t size, uint8_t *data, size_t len) {
+  if (!rtc_pref_record_valid(record, seed, size))
     return false;
   memcpy(data, record, len);
   return true;
@@ -95,16 +100,20 @@ template<typename Store> constexpr size_t rtc_pref_padded(size_t len) {
 
 template<typename Store>
 bool rtc_pref_save(const Store &store, size_t own, uint32_t seed, size_t size, const uint8_t *data, size_t len) {
-  if (rtc_pref_padded<Store>(len) != size || size + RTC_PREF_CHECK_SIZE > Store::MAX_RECORD ||
-      own + size + RTC_PREF_CHECK_SIZE > store.size())
+  const size_t total = size + RTC_PREF_CHECK_SIZE;
+  if (rtc_pref_padded<Store>(len) != size || total > Store::MAX_RECORD || own + total > store.size())
     return false;
   alignas(uint32_t) uint8_t record[Store::MAX_RECORD];
+  // During setup, copy the storage before replacing anything but this value's own record
+  if (!App.is_setup_complete() && store.kept() &&
+      !(store.read(own, record, total) && rtc_pref_record_valid(record, seed, size)))
+    store.snapshot(true);
   rtc_pref_encode_record(record, seed, size, data, len);
-  return store.write(own, record, size + RTC_PREF_CHECK_SIZE);
+  return store.write(own, record, total);
 }
 
 /// Loads the value from slot `own`; on a miss, finds the record another slot holds, moves it to `own` and retires
-/// the old copy. During setup the search reads the copy taken at the first miss, so moved records do not hide others.
+/// the old copy. The search reads the copy taken before the first setup write over another record, else live storage.
 template<typename Store>
 bool rtc_pref_load(const Store &store, size_t own, uint32_t seed, size_t size, uint8_t *data, size_t len) {
   const size_t total = size + RTC_PREF_CHECK_SIZE;
@@ -114,7 +123,7 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t seed, size_t size, u
   if (store.read(own, record, total) && rtc_pref_decode_record(record, seed, size, data, len))
     return true;
   if (store.kept()) {
-    const uint8_t *old = store.snapshot(!App.is_setup_complete());
+    const uint8_t *old = store.snapshot(false);
     for (size_t at = 0; at + total <= store.size(); at += Store::STEP) {
       if (old != nullptr) {
         memcpy(record, old + at, total);
@@ -129,6 +138,9 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t seed, size_t size, u
       uint32_t check;
       memcpy(&check, record + size, sizeof(check));
       uint32_t live;
+      // `own` missed, so the move replaces something else
+      if (!App.is_setup_complete())
+        store.snapshot(true);
       if (store.write(own, record, total) && (at + total <= own || own + total <= at) &&
           store.read(at + size, reinterpret_cast<uint8_t *>(&live), sizeof(live)) && live == check) {
         check = ~check;
