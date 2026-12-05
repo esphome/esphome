@@ -163,7 +163,7 @@ static constexpr uint32_t OUT_OF_RANGE_INTERVALS[] = {SCHEDULER_DONT_RUN,
 TEST(PollingDeadline, OutOfRangeIntervalsStayOnScheduler) {
   for (uint32_t interval : OUT_OF_RANGE_INTERVALS) {
     TestPoller poller(interval);
-    poller.start_poller();
+    poller.start();
     EXPECT_FALSE(poller.armed());
   }
 }
