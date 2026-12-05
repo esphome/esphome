@@ -28,4 +28,3 @@ globals:
   - id: fire_count
     type: int
     initial_value: "0"
-
