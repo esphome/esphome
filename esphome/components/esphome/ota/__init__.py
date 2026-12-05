@@ -78,8 +78,11 @@ ESPHomeOTAComponent = esphome.class_("ESPHomeOTAComponent", OTAComponent)
 def ota_esphome_final_validate(config: ConfigType) -> None:
     full_conf = fv.full_config.get()
     full_ota_conf = full_conf[OTA_DOMAIN]
+    # The list keeps its order: other platforms' final validation runs later by
+    # its original index path (ota.<n>), so moving an entry hands them another one.
     new_ota_conf = []
     merged_ota_esphome_configs_by_port = {}
+    index_by_port: dict[int, int] = {}
     ports_with_merged_configs = []
     for ota_conf in full_ota_conf:
         if ota_conf.get(CONF_PLATFORM) == DOMAIN:
@@ -87,6 +90,8 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
                 conf_port := ota_conf.get(CONF_PORT)
             ) not in merged_ota_esphome_configs_by_port:
                 merged_ota_esphome_configs_by_port[conf_port] = ota_conf
+                index_by_port[conf_port] = len(new_ota_conf)
+                new_ota_conf.append(ota_conf)
             else:
                 if merged_ota_esphome_configs_by_port[conf_port][
                     CONF_VERSION
@@ -130,6 +135,9 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
                 merged_ota_esphome_configs_by_port[conf_port] = merge_config(
                     merged_ota_esphome_configs_by_port[conf_port], ota_conf
                 )
+                new_ota_conf[index_by_port[conf_port]] = (
+                    merged_ota_esphome_configs_by_port[conf_port]
+                )
             if ota_conf.get(CONF_ALLOW_PARTITION_ACCESS) and not CORE.is_esp32:
                 raise cv.Invalid(
                     f"{CONF_ALLOW_PARTITION_ACCESS} is only supported on the esp32"
@@ -144,8 +152,6 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
             f"{sorted(merged_ota_esphome_configs_by_port.keys())}. Consolidate "
             f"onto a single port; configs sharing a port are merged automatically."
         )
-
-    new_ota_conf.extend(merged_ota_esphome_configs_by_port.values())
 
     api_conf = full_conf.get(CONF_API) or {}
     for ota_conf in merged_ota_esphome_configs_by_port.values():
