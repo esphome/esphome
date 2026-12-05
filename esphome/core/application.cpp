@@ -2,6 +2,9 @@
 #include "esphome/core/build_info_data.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+#include "esphome/core/preferences_rtc.h"
+#endif
 #include <cstring>
 
 #ifdef USE_ESP8266
@@ -111,6 +114,9 @@ void Application::setup() {
   if (!this->any_component_has_status_flag_(STATUS_LED_WARNING))
     this->app_state_ &= ~STATUS_LED_WARNING;
   this->app_state_ |= APP_STATE_SETUP_COMPLETE;
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+  rtc_pref_release_snapshot();
+#endif
 
   ESP_LOGI(TAG, "setup() finished successfully!");
 
