@@ -7,6 +7,7 @@
 #include "esphome/core/preferences_rtc.h"
 #include <esp_attr.h>
 #include <esp_idf_version.h>
+#include <esp_system.h>
 #include <nvs_flash.h>
 #include <soc/soc_caps.h>
 #include <algorithm>
@@ -148,12 +149,18 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
     return false;
   if (rtc_pref_decode(&s_rtc_storage[offset], key, length_words, data, len))
     return true;
-  // Look where the previous firmware left it, and move the record to its new slot
-  const uint32_t *old = s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, !App.is_setup_complete());
+  // Look where the previous firmware left it. RTC memory holds garbage after a power-on or brownout, and a deep
+  // sleep wake runs the same firmware.
+  const esp_reset_reason_t reason = esp_reset_reason();
+  const bool layout_may_have_changed =
+      reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP;
+  const uint32_t *old =
+      s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, layout_may_have_changed && !App.is_setup_complete());
   const uint32_t *found =
       rtc_pref_find(old, old == nullptr ? 0 : RTC_PREF_SIZE_WORDS, offset, key, length_words, data, len);
   if (found == nullptr)
     return false;
+  // Move the record to its new slot
   memcpy(&s_rtc_storage[offset], found, buffer_size * sizeof(uint32_t));
   return true;
 }

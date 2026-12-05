@@ -3,6 +3,10 @@
 #include <c_types.h>
 extern "C" {
 #include "spi_flash.h"
+#include <user_interface.h>
+
+// Reset info the Arduino core copies from the SDK at boot
+extern struct rst_info resetInfo;
 }
 
 #include "preferences.h"
@@ -166,8 +170,11 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   if (this->in_flash) {
     read_flash_sector(buffer);
   } else {
+    // RTC memory holds garbage after a power-on, and a deep sleep wake runs the same firmware
+    const bool layout_may_have_changed =
+        resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE;
     old = s_rtc_snapshot.get(ESP_RTC_USER_MEM, PREF_TOTAL_WORDS,  // NOLINT(performance-no-int-to-ptr)
-                             !App.is_setup_complete());
+                             layout_may_have_changed && !App.is_setup_complete());
     size = old == nullptr ? 0 : PREF_TOTAL_WORDS;
   }
   const uint32_t *found = rtc_pref_find(old, size, this->offset, this->type, this->length_words, data, len);

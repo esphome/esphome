@@ -68,7 +68,8 @@ class Storage {
         memcpy(&this->mirror_[slot.offset], found, words * sizeof(uint32_t));
       return found != nullptr;
     }
-    const uint32_t *old = this->snapshot_.get(this->live_.data(), this->size(), !this->setup_complete_);
+    const uint32_t *old =
+        this->snapshot_.get(this->live_.data(), this->size(), this->rtc_kept_ && !this->setup_complete_);
     found = rtc_pref_find(old, old == nullptr ? 0 : this->size(), slot.offset, slot.type, slot.length_words, data,
                           sizeof(T));
     if (found != nullptr)
@@ -86,13 +87,17 @@ class Storage {
     this->setup_complete_ = true;
     this->sync();
   }
-  // RTC memory and the flash sector survive a reboot; allocation and the RAM mirror start over
-  void reboot() {
+  // RTC memory and the flash sector survive a soft reset; allocation and the RAM mirror start over. After a power-on
+  // RTC memory holds garbage, so the platforms do not search it.
+  void reboot(bool soft_reset = true) {
+    this->rtc_kept_ = soft_reset;
     this->snapshot_.release(this->size());
     this->setup_complete_ = false;
     this->next_ = 0;
     this->mirror_ = this->sector_;
   }
+
+  bool snapshot_taken() const { return this->snapshot_.taken(); }
 
   std::array<uint32_t, EBOOT_WORDS + NORMAL_WORDS> live_{};
 
@@ -100,9 +105,12 @@ class Storage {
   Kind kind_;
   size_t next_{0};
   bool setup_complete_{false};
+  bool rtc_kept_{true};
   std::array<uint32_t, STORAGE_WORDS> sector_{};
   std::array<uint32_t, STORAGE_WORDS> mirror_{};
-  RtcPrefSnapshot snapshot_;
+  struct Snapshot : RtcPrefSnapshot {
+    bool taken() const { return this->words_ != nullptr; }
+  } snapshot_;
 };
 
 static constexpr uint32_t LAMP = 0x1111;
@@ -121,8 +129,8 @@ static constexpr Value SWITCH_RELAY{RELAY, true};
 static constexpr Value NUMBER_LEVEL{LEVEL, false};
 
 // Boots a firmware with these values in creation order; returns what each loaded, 0 for the default
-static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value> values) {
-  storage.reboot();
+static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value> values, bool soft_reset = true) {
+  storage.reboot(soft_reset);
   std::vector<uint32_t> loaded;
   for (const Value &value : values) {
     Slot slot = storage.make(sizeof(uint32_t), value.type);
@@ -195,6 +203,32 @@ TEST(PreferenceSlotSearch, RtcSearchesTheLayoutFromBeforeTheBoot) {
   Slot relay = storage.make(sizeof(uint32_t), RELAY);
   EXPECT_TRUE(storage.load(relay, &state));
   EXPECT_EQ(state, 1u);
+}
+
+TEST(PreferenceSlotSearch, RtcIsNotSearchedAfterAPowerOn) {
+  for (Kind kind : {Kind::RTC, Kind::ESP8266_RTC}) {
+    Storage storage(kind);
+    set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
+    EXPECT_EQ(boot(storage, {SWITCH_PUMP, SWITCH_RELAY, NUMBER_LEVEL}, false), (std::vector<uint32_t>{0, 0, 0}));
+    EXPECT_FALSE(storage.snapshot_taken());
+  }
+}
+
+TEST(PreferenceSlotSearch, RtcCopyIsTakenOnlyWhenARecordMisses) {
+  Storage storage(Kind::RTC);
+  set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
+  storage.reboot();
+  Slot relay = storage.make(sizeof(uint32_t), RELAY);
+  uint32_t state = 0;
+  EXPECT_TRUE(storage.load(relay, &state));
+  EXPECT_FALSE(storage.snapshot_taken());
+  storage.make(sizeof(uint32_t), PUMP);
+  Slot level = storage.make(sizeof(uint32_t), LEVEL);
+  EXPECT_TRUE(storage.load(level, &state));
+  EXPECT_EQ(state, 42u);
+  EXPECT_TRUE(storage.snapshot_taken());
+  storage.finish_setup();
+  EXPECT_FALSE(storage.snapshot_taken());
 }
 
 TEST(PreferenceSlotSearch, RtcDoesNotSearchAfterSetup) {
