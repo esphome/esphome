@@ -491,6 +491,7 @@ _entity_listeners_data = core_data_accessor(
 
 _FLASH_BLOCK = MockObj("esphome::CallbackBlockHeader::FLASH")
 _CONSTANT_BLOCK = MockObj("esphome::ConstantCallbackBlock")
+_CALLBACK_MANAGER = MockObj("esphome::LazyCallbackManager")
 
 
 class EntityListeners:
@@ -555,7 +556,8 @@ class EntityListeners:
         setup_priority: float | None = None,
     ) -> None:
         """Run ``call`` (built with ``parent_ref`` and ``param()``) or ``Class::name`` of ``obj`` for
-        ``method=(obj, Class, "name")``; ``setup_of`` marks a listener its ``setup()`` used to add."""
+        ``method=(obj, Class, "name")``; ``setup_of`` marks a listener its ``setup()`` used to add (DATA
+        priority unless ``setup_priority`` says otherwise)."""
         if (call is None) == (method is None):
             raise ValueError(f"{self!r}: give one of call and method")
         if setup_of is None:
@@ -698,7 +700,14 @@ async def _emit_entity_listeners() -> None:
         )
         manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), block.member))
         if address is None:
-            managers.append(manager)
+            # Typed first, so a manager of another signature fails to compile
+            managers.append(
+                MockObj("static_cast").template(
+                    _CALLBACK_MANAGER.template(
+                        RawExpression(block.listeners.signature)
+                    ).operator("ptr")
+                )(manager)
+            )
             manager = nullptr
         record = ArrayInitializer(
             manager,

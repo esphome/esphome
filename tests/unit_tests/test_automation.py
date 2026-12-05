@@ -4058,7 +4058,8 @@ async def test_callback_automations_listener_is_flash_block_entry() -> None:
     )
     assert (
         "void *const esphome__listener_managers[] = "
-        "{(&static_cast<keys::Key *>(::parent)->press_callback_)};" in text
+        "{static_cast<esphome::LazyCallbackManager<void()> *>("
+        "(&static_cast<keys::Key *>(::parent)->press_callback_))};" in text
     )
     assert "::comp->do_a();" in text
 
