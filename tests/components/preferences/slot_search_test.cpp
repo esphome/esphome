@@ -103,7 +103,8 @@ class Storage {
   template<typename T> bool save(const Slot &slot, const T &value) {
     const auto *data = reinterpret_cast<const uint8_t *>(&value);
     if (this->rp2())
-      return rtc_pref_save(ByteStore{this}, slot.offset, slot.type ^ sizeof(T), slot.size, data, sizeof(T));
+      return rtc_pref_save(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, sizeof(T)), slot.size,
+                           data, sizeof(T));
     return rtc_pref_save(WordStore{this}, slot.offset, slot.type, slot.size, data, sizeof(T));
   }
   // As RP2PreferenceBackend::load(), RP2 falls back to the record of older firmware and rewrites it
@@ -111,7 +112,8 @@ class Storage {
     auto *data = reinterpret_cast<uint8_t *>(value);
     if (!this->rp2())
       return rtc_pref_load(WordStore{this}, slot.offset, slot.type, slot.size, data, sizeof(T));
-    if (rtc_pref_load(ByteStore{this}, slot.offset, slot.type ^ sizeof(T), slot.size, data, sizeof(T)))
+    if (rtc_pref_load(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, sizeof(T)), slot.size, data,
+                      sizeof(T)))
       return true;
     if (!rtc_pref_decode_byte_record(this->sector_.data(), STORAGE_BYTES, slot.old_offset, slot.type, data, sizeof(T)))
       return false;
@@ -650,6 +652,13 @@ TEST_F(PreferenceRecordSearch, FindsTheLowestOffsetAndPackedRecords) {
   uint32_t state = 0;
   EXPECT_TRUE(storage.load(relay, &state));
   EXPECT_EQ(state, 5u);
+}
+
+// Keys whose low bits differ exactly like their lengths must still get different seeds
+TEST(PreferenceSeed, SeparatesKeysDifferingLikeTheirLengths) {
+  const uint32_t key = 0x12345670;
+  EXPECT_NE(rtc_pref_seed_with_length(key ^ 4u, 1), rtc_pref_seed_with_length(key ^ 1u, 4));
+  EXPECT_NE(rtc_pref_seed_with_length(key, 4), rtc_pref_seed_with_length(key ^ 5u, 1));
 }
 
 }  // namespace esphome::preferences::testing

@@ -53,13 +53,13 @@ struct Store {
   }
 };
 
-// The length is in the seed, so a record of the same key and another length never matches
+// The length is mixed into the seed, so a record of the same key and another length never matches
 bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
-  return rtc_pref_save(Store{}, this->offset, this->type ^ len, len, data, len);
+  return rtc_pref_save(Store{}, this->offset, rtc_pref_seed_with_length(this->type, len), len, data, len);
 }
 
 bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
-  if (rtc_pref_load(Store{}, this->offset, this->type ^ len, len, data, len))
+  if (rtc_pref_load(Store{}, this->offset, rtc_pref_seed_with_length(this->type, len), len, data, len))
     return true;
   // The value's record in the layout of older firmware, read from the flash sector and rewritten in this format
   if (!rtc_pref_decode_byte_record(_EEPROM_start, RP2040_FLASH_STORAGE_SIZE, this->old_offset, this->type, data, len))

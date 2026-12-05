@@ -35,6 +35,12 @@ inline uint32_t rtc_pref_checksum(const uint8_t *data, size_t size, uint32_t see
   return checksum;
 }
 
+/// A seed that mixes the length in, so keys whose low bits differ like their lengths (`Lamp 0` and `Lamp 5`) still
+/// differ
+inline uint32_t rtc_pref_seed_with_length(uint32_t type, size_t len) {
+  return type ^ (static_cast<uint32_t>(len) * UINT32_C(2654435769));
+}
+
 /// Encode `len` data bytes into `record`: `size` bytes, zero padded after the data, then the check.
 inline void rtc_pref_encode_record(uint8_t *record, uint32_t seed, size_t size, const uint8_t *data, size_t len) {
   memset(record, 0, size);
