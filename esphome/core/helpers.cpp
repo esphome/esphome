@@ -72,12 +72,14 @@ __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *
   block = grown;
 }
 
-__attribute__((cold)) void callback_blocks_install(const void *records, size_t count, void *const *managers) {
+// Each entry point gets its own copy, so a build links only the one its generated setup calls
+template<bool WithManagers>
+static inline void install_blocks(const void *records, size_t count, void *const *managers) {
   static constexpr size_t ELEM_SIZE = 2 * sizeof(void *);
   const auto *record = static_cast<const CallbackBlockRecord *>(records);
   for (; count != 0; count--) {
     void *manager = record->manager;
-    if (manager == nullptr)
+    if (WithManagers && manager == nullptr)
       manager = *managers++;
     auto *&block = *static_cast<CallbackBlockHeader **>(manager);
     const uint32_t size = record->header.size();
@@ -90,6 +92,14 @@ __attribute__((cold)) void callback_blocks_install(const void *records, size_t c
     record =
         reinterpret_cast<const CallbackBlockRecord *>(reinterpret_cast<const uint8_t *>(record + 1) + size * ELEM_SIZE);
   }
+}
+
+__attribute__((cold)) void callback_blocks_install(const void *records, size_t count) {
+  install_blocks<false>(records, count, nullptr);
+}
+
+__attribute__((cold)) void callback_blocks_install(const void *records, size_t count, void *const *managers) {
+  install_blocks<true>(records, count, managers);
 }
 
 static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,

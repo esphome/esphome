@@ -2250,9 +2250,10 @@ template<typename... Ts, size_t N> struct ConstantCallbackBlock<void(Ts...), N> 
   Callback<void(Ts...)> entries[N];
 };
 /// Point each manager of `count` consecutive records at its flash block, or copy the entries onto callbacks it has.
-/// A record with a null manager takes the next of `managers`, for entities without a constant address.
 /// Defined in helpers.cpp.
-void callback_blocks_install(const void *records, size_t count, void *const *managers = nullptr);
+void callback_blocks_install(const void *records, size_t count);
+/// As above; a record with a null manager takes the next of `managers`, for entities without a constant address.
+void callback_blocks_install(const void *records, size_t count, void *const *managers);
 
 /// A generated listener function's parameter: a reference as it is, a value by const reference.
 template<typename T>
