@@ -11,12 +11,17 @@ class HostPreferenceBackend final {
   HostPreferenceBackend() = default;
   explicit HostPreferenceBackend(uint32_t key) : key_(key), valid_(true) {}
 
-  bool save(const uint8_t *data, size_t len) const;
-  bool load(uint8_t *data, size_t len) const;
-  bool sync() const;
+  // Inline so a default (unused) preference costs no call, as the old null backend pointer did
+  bool save(const uint8_t *data, size_t len) const { return this->valid_ && this->save_(data, len); }
+  bool load(uint8_t *data, size_t len) const { return this->valid_ && this->load_(data, len); }
+  bool sync() const { return this->valid_ && this->sync_(); }
   bool is_valid() const { return this->valid_; }
 
  protected:
+  bool save_(const uint8_t *data, size_t len) const;
+  bool load_(uint8_t *data, size_t len) const;
+  bool sync_() const;
+
   uint32_t key_{};
   bool valid_{false};
 };

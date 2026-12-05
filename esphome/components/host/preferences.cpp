@@ -96,15 +96,15 @@ void setup_preferences() {
   global_preferences = &s_preferences;
 }
 
-bool HostPreferenceBackend::save(const uint8_t *data, size_t len) const {
-  return this->valid_ && host_preferences->save(this->key_, data, len);
+bool HostPreferenceBackend::save_(const uint8_t *data, size_t len) const {
+  return host_preferences->save(this->key_, data, len);
 }
 
-bool HostPreferenceBackend::load(uint8_t *data, size_t len) const {
-  return this->valid_ && host_preferences->load(this->key_, data, len);
+bool HostPreferenceBackend::load_(uint8_t *data, size_t len) const {
+  return host_preferences->load(this->key_, data, len);
 }
 
-bool HostPreferenceBackend::sync() const { return this->valid_ && host_preferences->sync(); }
+bool HostPreferenceBackend::sync_() const { return host_preferences->sync(); }
 
 HostPreferences *host_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
