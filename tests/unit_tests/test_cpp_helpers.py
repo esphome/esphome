@@ -1050,27 +1050,30 @@ def test_entity_listeners_method_converts_to_the_declaring_class() -> None:
 @pytest.mark.asyncio
 async def test_entity_listeners_setup_time_after_main_in_setup_order() -> None:
     """Main-time listeners, automations included, run in the order added; setup-time ones after them by
-    falling priority, the YAML override included, then in component registration order."""
+    falling priority, YAML and set_setup_priority() overrides included, then in registration order."""
     ch.CORE.config = {}
     key = _static_key("key_a")
-    late, data_b, data_a, overridden, main_1, main_2 = _observers(
-        "late", "data_b", "data_a", "overridden", "main_1", "main_2"
+    late, data_b, data_a, overridden, early, main_1, main_2 = _observers(
+        "late", "data_b", "data_a", "overridden", "early", "main_1", "main_2"
     )
     for obj, config in (
         (data_a, {}),
         (data_b, {}),
         (late, {}),
         (overridden, {const.CONF_SETUP_PRIORITY: 50.0}),
+        (early, {}),
     ):
         ch.CORE.component_ids.add(str(obj.base))
         await ch.register_component(obj, config)
+    # Chosen in codegen, as wifi and ethernet do
+    ch.set_setup_priority(early, 800.0)
     listeners = key_listeners()
     listeners.register(
         key, method=(late, _OBSERVER, "on"), setup_of=late, setup_priority=100.0
     )
     with pytest.raises(ValueError, match="setup_priority needs setup_of"):
         listeners.register(key, method=(late, _OBSERVER, "on"), setup_priority=100.0)
-    for obj in (overridden, data_b, data_a):
+    for obj in (overridden, data_b, early, data_a):
         listeners.register(key, method=(obj, _OBSERVER, "on"), setup_of=obj)
     listeners.register(key, method=(main_1, _OBSERVER, "on"))
     listeners.add_callback(key, cg.RawExpression("automation"))
@@ -1085,6 +1088,7 @@ async def test_entity_listeners_setup_time_after_main_in_setup_order() -> None:
             "main_1",
             "automation",
             "main_2",
+            "early",
             "data_a",
             "data_b",
             "late",
