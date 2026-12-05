@@ -202,12 +202,8 @@ async def setup_cover_core_(var: MockObj, config: ConfigType) -> None:
     ) is not None:
         from esphome.components import mqtt
 
-        # Its topics and internal flag can change before its setup(), so on_cover_state() checks them
-        register_state_listener(
-            var,
-            method=(mqtt_, mqtt.MQTTCoverComponent, "on_cover_state"),
-            setup_of=mqtt_,
-            setup_priority=mqtt.COMPANION_SETUP_PRIORITY,
+        mqtt.register_companion_listener(
+            STATE_LISTENERS, var, mqtt_, mqtt.MQTTCoverComponent, "on_cover_state"
         )
         if (position_state_topic := config.get(CONF_POSITION_STATE_TOPIC)) is not None:
             cg.add(mqtt_.set_custom_position_state_topic(position_state_topic))
