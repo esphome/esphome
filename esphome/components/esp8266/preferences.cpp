@@ -85,9 +85,9 @@ static uint32_t get_esp8266_flash_sector() {
 }
 static uint32_t get_esp8266_flash_address() { return get_esp8266_flash_sector() * SPI_FLASH_SEC_SIZE; }
 
-static void read_flash_sector(uint32_t *dest) {
+static bool read_flash_sector(uint32_t *dest) {
   InterruptLock lock;
-  spi_flash_read(get_esp8266_flash_address(), dest, ESP8266_FLASH_STORAGE_SIZE * 4);
+  return spi_flash_read(get_esp8266_flash_address(), dest, ESP8266_FLASH_STORAGE_SIZE * 4) == SPI_FLASH_RESULT_OK;
 }
 
 static bool save_to_flash(size_t offset, const uint32_t *data, size_t len) {
@@ -170,7 +170,8 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   const uint32_t *old = buffer;
   size_t size = ESP8266_FLASH_STORAGE_SIZE;
   if (this->in_flash) {
-    read_flash_sector(buffer);
+    if (!read_flash_sector(buffer))
+      return false;
   } else {
     // RTC memory holds garbage after a power-on, and a deep sleep wake runs the same firmware
     const bool layout_may_have_changed =
