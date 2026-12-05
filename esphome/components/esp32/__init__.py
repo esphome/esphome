@@ -76,6 +76,7 @@ from .const import (
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
+    KEY_EXECUTE_FROM_PSRAM,
     KEY_EXTRA_BUILD_FILES,
     KEY_FLASH_SIZE,
     KEY_FULL_CERT_BUNDLE,
@@ -88,6 +89,7 @@ from .const import (
     KEY_REPO,
     KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
+    KEY_TASK_WDT_TIMEOUT_MS,
     KEY_VARIANT,
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -196,9 +198,13 @@ SIGNED_OTA_V1_ECDSA_VARIANTS = {
     VARIANT_ESP32,
 }
 
-# Variants that support execution from PSRAM
+# Variants that support execution from PSRAM, based on SOC_SPIRAM_XIP_SUPPORTED in soc_caps.h
 PSRAM_XIP_VARIANTS = {
+    VARIANT_ESP32S2,
     VARIANT_ESP32S3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C61,
+    VARIANT_ESP32H4,
     VARIANT_ESP32P4,
     VARIANT_ESP32S31,
 }
@@ -548,6 +554,13 @@ ARDUINO_ALLOWED_VARIANTS = [
     VARIANT_ESP32S3,
 ]
 
+# Variants that need a newer ESP-IDF than ESPHome's general minimum. ESP-IDF 5.5
+# and 6.0 have the ESP32-H4 only as an early preview, and no ESP32-S31 at all.
+VARIANT_MIN_IDF_VERSIONS = {
+    VARIANT_ESP32H4: cv.Version(6, 1, 0),
+    VARIANT_ESP32S31: cv.Version(6, 1, 0),
+}
+
 
 def get_cpu_frequencies(*frequencies: int) -> list[str]:
     return [f"{frequency}MHZ" for frequency in frequencies]
@@ -576,6 +589,10 @@ FULL_CPU_FREQUENCIES = set(itertools.chain.from_iterable(CPU_FREQUENCIES.values(
 
 
 _SDKCONFIG_CPU_FREQUENCY_OPTION = "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ"
+_SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
+# ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
+_TASK_WDT_MIN_S = 5
+_TASK_WDT_MAX_S = 60
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -721,6 +738,11 @@ def set_core_data(config):
     # The esp-idf toolchain doesn't use pioarduino's packaging revision; PIO does.
     if CORE.using_toolchain_esp_idf:
         idf_ver = _strip_pioarduino_revision(idf_ver)
+    if (min_idf_ver := VARIANT_MIN_IDF_VERSIONS.get(variant)) and idf_ver < min_idf_ver:
+        raise cv.Invalid(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF {min_idf_ver} or newer, got {idf_ver}",
+            path=[CONF_FRAMEWORK, CONF_VERSION],
+        )
 
     CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
     CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
@@ -729,6 +751,12 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
     CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
+    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
+        config
+    )
+    CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
 
     return config
 
@@ -883,22 +911,45 @@ async def _reconcile_unused_idf_features() -> None:
     # bthome_mithermometer).
 
 
-def task_wdt_timeout_ms() -> int:
-    """Return the configured task watchdog timeout; 0 when it is disabled.
+def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
+    """Return the task watchdog timeout the firmware gets, in ms; 0 when disabled.
 
-    For final validation only, as it reads the full config.
+    A CONFIG_ESP_TASK_WDT_TIMEOUT_S in sdkconfig_options wins over watchdog_timeout, as to_code writes
+    the user's options last.
     """
-    return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    wdt_ms = config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    raw = config[CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS].get(
+        _SDKCONFIG_TASK_WDT_TIMEOUT
+    )
+    if wdt_ms and raw is not None:
+        try:
+            return int(raw) * 1000
+        except ValueError as err:
+            raise cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be a whole number of seconds",
+                path=[
+                    CONF_FRAMEWORK,
+                    CONF_SDKCONFIG_OPTIONS,
+                    _SDKCONFIG_TASK_WDT_TIMEOUT,
+                ],
+            ) from err
+    return wdt_ms
+
+
+def effective_task_wdt_timeout_ms() -> int:
+    """Return the task watchdog timeout the firmware is built with, sdkconfig override included; 0 when disabled.
+
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
 
 
 def execute_from_psram() -> bool:
     """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
 
-    For final validation only, as it reads the full config.
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
-    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]
+    return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
 
 
 def user_sdkconfig_bool(name: str) -> bool | None:
@@ -913,7 +964,7 @@ def user_sdkconfig_bool(name: str) -> bool | None:
 
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
     """Final-validate that ``key`` is not set while the task watchdog is disabled."""
-    if key in config and task_wdt_timeout_ms() == 0:
+    if key in config and effective_task_wdt_timeout_ms() == 0:
         raise cv.Invalid(
             f"Cannot be set when {DOMAIN}.{CONF_WATCHDOG_TIMEOUT} is 0s", path=[key]
         )
@@ -1162,9 +1213,9 @@ def get_excluded_builtin_components() -> list[str]:
 def _enable_arduino_library(name: str) -> None:
     """Enable an Arduino library that is disabled by default.
 
-    This is called automatically by CORE.add_library() when a component adds
-    an Arduino library via cg.add_library(). Components should not call this
-    directly - just use cg.add_library("LibName", None).
+    _enable_added_arduino_libraries() calls this for each library added with
+    cg.add_library(). Components should not call this directly - just use
+    cg.add_library("LibName", None).
 
     Args:
         name: The library name (e.g., "Wire", "SPI", "WiFi")
@@ -1866,6 +1917,17 @@ def final_validate(config) -> None:
                     f"Please specify {CONF_FLASH_SIZE} within esp32 configuration only"
                 )
             )
+    if config[CONF_WATCHDOG_TIMEOUT].total_milliseconds and not (
+        _TASK_WDT_MIN_S * 1000
+        <= effective_task_wdt_timeout_ms()
+        <= _TASK_WDT_MAX_S * 1000
+    ):
+        errs.append(
+            cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be between {_TASK_WDT_MIN_S} and {_TASK_WDT_MAX_S} seconds",
+                path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
+            )
+        )
     if config[CONF_VARIANT] != VARIANT_ESP32 and advanced[CONF_IGNORE_EFUSE_MAC_CRC]:
         errs.append(
             cv.Invalid(
@@ -2640,9 +2702,10 @@ CONFIG_SCHEMA = cv.All(
                 cv.Any(
                     cv.Range(max=cv.TimePeriod(seconds=0)),
                     cv.Range(
-                        min=cv.TimePeriod(seconds=5), max=cv.TimePeriod(seconds=60)
+                        min=cv.TimePeriod(seconds=_TASK_WDT_MIN_S),
+                        max=cv.TimePeriod(seconds=_TASK_WDT_MAX_S),
                     ),
-                    msg="must be 0s (disabled) or between 5s and 60s",
+                    msg=f"must be 0s (disabled) or between {_TASK_WDT_MIN_S}s and {_TASK_WDT_MAX_S}s",
                 ),
             ),
         }
@@ -2782,11 +2845,24 @@ async def _write_arduino_libs_stub(stubs_dir: Path, idf_ver: cv.Version) -> None
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
+async def _enable_added_arduino_libraries() -> None:
+    """Enable the disabled-by-default Arduino libraries that cg.add_library() added.
+
+    Queued first among the esp32 FINAL jobs, so it runs after every to_code and
+    before the jobs that read the enabled set (sdkconfig, excluded IDF
+    components, certificate bundle).
+    """
+    for name in CORE.platformio_libraries:
+        if name in ARDUINO_DISABLED_LIBRARIES:
+            _enable_arduino_library(name)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
 async def _write_arduino_libraries_sdkconfig() -> None:
     """Write Arduino selective compilation sdkconfig after all components have added libraries.
 
-    This must run at FINAL priority so that all components have had a chance to call
-    cg.add_library() which auto-enables Arduino libraries via _enable_arduino_library().
+    This must run at FINAL priority, after _enable_added_arduino_libraries() has
+    enabled the libraries components added with cg.add_library().
     """
     if KEY_ESP32 not in CORE.data:
         return
@@ -3370,6 +3446,9 @@ async def _finalize_arduino_aware_flags():
 async def to_code(config):
     framework_ver = CORE.framework_version
     conf = config[CONF_FRAMEWORK]
+    if conf[CONF_TYPE] == FRAMEWORK_ARDUINO:
+        # Queued before the other esp32 FINAL jobs, which read the enabled set
+        CORE.add_job(_enable_added_arduino_libraries)
 
     # Check if using ESP-IDF toolchain
     use_platformio = not CORE.using_toolchain_esp_idf
@@ -3668,7 +3747,7 @@ async def to_code(config):
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_PANIC", True)
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0", False)
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1", False)
-        add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_TIMEOUT_S", wdt)
+        add_idf_sdkconfig_option(_SDKCONFIG_TASK_WDT_TIMEOUT, wdt)
 
     # Disable dynamic log level control to save memory
     add_idf_sdkconfig_option("CONFIG_LOG_DYNAMIC_LEVEL_CONTROL", False)

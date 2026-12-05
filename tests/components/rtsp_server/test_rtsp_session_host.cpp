@@ -339,6 +339,28 @@ TEST_F(RTSPSessionTest, NewFrameReportsWhetherTaken) {
   EXPECT_FALSE(this->session_.finished_frame()) << "dropped, not sent";
 }
 
+TEST_F(RTSPSessionTest, SkippingSessionRefusesFramesUntilDue) {
+  this->start_playing();
+  this->session_.skip_frames(this->now_, 300);
+  auto image = std::make_shared<StubImage>(2 * QTABLE_LEN + 100);
+  this->now_ += 299;
+  EXPECT_FALSE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+  EXPECT_EQ(image.use_count(), 1);
+  this->now_ += 1;
+  EXPECT_TRUE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+}
+
+TEST_F(RTSPSessionTest, SkipSurvivesTimerWrap) {
+  this->start_playing();
+  this->now_ = UINT32_MAX - 100;
+  this->session_.skip_frames(this->now_, 300);  // due after the millis() counter wraps
+  auto image = std::make_shared<StubImage>(2 * QTABLE_LEN + 100);
+  this->now_ += 200;
+  EXPECT_FALSE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+  this->now_ += 100;
+  EXPECT_TRUE(this->session_.on_new_frame(image, stub_jpeg(*image), this->now_, this->now_));
+}
+
 TEST_F(RTSPSessionTest, FrameSentInFullIsFinished) {
   this->start_playing();
   auto image = std::make_shared<StubImage>(2 * QTABLE_LEN + 5000);
@@ -383,6 +405,26 @@ TEST(RTSPFrameLaggards, OnlyTheSessionsThatTookTheFrameCount) {
   laggards.start(0b11);  // the next frame restarts the count
   EXPECT_EQ(laggards.update(0b01, 0b10, 6000), 0);
   EXPECT_EQ(laggards.update(0b01, 0b10, 6001 + FRAME_LAGGARD_MS), 0b01);
+}
+
+TEST(RTSPFrameLaggards, ReportsReleasedSessionsAndHowFarBehind) {
+  FrameLaggards laggards;
+  laggards.start(0b111);
+  EXPECT_EQ(laggards.update(0b111, 0b000, 1000), 0);
+  EXPECT_EQ(laggards.released(), 0);
+  EXPECT_EQ(laggards.behind_ms(1000), 0u) << "nobody finished yet";
+  EXPECT_EQ(laggards.update(0b110, 0b001, 1010), 0);
+  EXPECT_EQ(laggards.released(), 0b001);
+  EXPECT_EQ(laggards.behind_ms(1010), 0u) << "the first finisher is not behind";
+  EXPECT_EQ(laggards.update(0b100, 0b011, 1090), 0);
+  EXPECT_EQ(laggards.released(), 0b010);
+  EXPECT_EQ(laggards.behind_ms(1090), 80u);
+  // The dropped laggard is released too.
+  EXPECT_EQ(laggards.update(0b100, 0b011, 1011 + FRAME_LAGGARD_MS), 0b100);
+  EXPECT_EQ(laggards.released(), 0b100);
+  EXPECT_EQ(laggards.behind_ms(1011 + FRAME_LAGGARD_MS), FRAME_LAGGARD_MS + 1);
+  EXPECT_EQ(laggards.update(0b000, 0b011, 1300), 0);
+  EXPECT_EQ(laggards.released(), 0) << "released once";
 }
 
 TEST(RTSPFrameLaggards, SessionThatStopsWithoutFinishingIsNoFinisher) {

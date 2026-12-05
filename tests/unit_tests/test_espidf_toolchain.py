@@ -29,6 +29,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, EsphomeError
 from esphome.espidf import toolchain
+from esphome.util import RedirectText
 
 
 def test_get_framework_source_override_no_config():
@@ -292,6 +293,24 @@ def test_get_idf_env_pops_inherited_idf_target(setup_core: Path) -> None:
     with patch.dict(os.environ, {"IDF_PATH": str(setup_core), "IDF_TARGET": "esp32"}):
         env = toolchain._get_idf_env(version="5.5.4")
     assert "IDF_TARGET" not in env
+
+
+@pytest.mark.parametrize(
+    ("inherited", "expected"),
+    [(None, "default"), ("verbose", "verbose")],
+)
+def test_get_idf_env_kconfig_report_verbosity(
+    setup_core: Path, inherited: str | None, expected: str
+) -> None:
+    """The Kconfig report verbosity defaults to IDF's fallback; an inherited value wins."""
+    toolchain._cache().env.clear()
+    with patch.dict(os.environ, {"IDF_PATH": str(setup_core)}):
+        if inherited is None:
+            os.environ.pop("KCONFIG_REPORT_VERBOSITY", None)
+        else:
+            os.environ["KCONFIG_REPORT_VERBOSITY"] = inherited
+        env = toolchain._get_idf_env(version="5.5.4")
+    assert env["KCONFIG_REPORT_VERBOSITY"] == expected
 
 
 def test_get_cmake_output_without_build_dir(setup_core: Path) -> None:
@@ -1123,6 +1142,7 @@ def test_run_reconfigure_cmake_argv_matches_idf_py(setup_core: Path) -> None:
     assert kwargs["cwd"].is_dir()
     assert kwargs["env"]["CLICOLOR_FORCE"] == "1"
     assert kwargs["filter_lines"] is toolchain.FILTER_IDF_LINES
+    assert kwargs["filter_blocks"] is toolchain.FILTER_IDF_BLOCKS
 
 
 @pytest.mark.parametrize(("ccache", "expected"), [("1", "True"), ("0", "False")])
@@ -1165,6 +1185,7 @@ def test_run_reconfigure_without_sdkconfig_or_filter(setup_core: Path) -> None:
     assert cmd[-3] == "-DCCACHE_ENABLE=0"
     assert cmd[-2] == "-DESPHOME_SKIP_BOOTLOADER=0"
     assert mock_run.call_args.kwargs["filter_lines"] is None
+    assert mock_run.call_args.kwargs["filter_blocks"] is None
 
 
 def test_run_reconfigure_failure_removes_cmakecache(
@@ -1291,6 +1312,7 @@ def test_run_ninja_matches_idf_py_run_target(setup_core: Path) -> None:
     assert kwargs["env"]["A"] == "b"
     # -v shows every line as it comes, as idf.py does
     assert kwargs["filter_lines"] is None
+    assert kwargs["filter_blocks"] is None
     assert kwargs["progress"] is False
 
 
@@ -1312,6 +1334,7 @@ def test_run_ninja_filters_and_reports_failure(
     mock_hints.assert_called_once_with(log_path)
     assert mock_run.call_args.args[0] == ["/tools/ninja", "all", "size"]
     assert mock_run.call_args.kwargs["filter_lines"] is toolchain.FILTER_IDF_LINES
+    assert mock_run.call_args.kwargs["filter_blocks"] is toolchain.FILTER_IDF_BLOCKS
     assert mock_run.call_args.kwargs["progress"] is True
     assert "ninja all size failed with exit code 1" in caplog.text
 
@@ -1875,3 +1898,71 @@ def test_run_compile_cleans_foreign_target_tree_first(setup_core: Path) -> None:
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
 
     assert calls == ["clean", "check"]
+
+
+@pytest.mark.parametrize(
+    ("line", "filtered"),
+    [
+        (
+            (
+                "NOTE: /root/.cache/esphome/idf/frameworks/6.1.1/components/bootloader/"
+                "Kconfig.projbuild:383: Deprecation notice: hex literal '0' without '0x' "
+                "prefix detected. In the next major version, hex literals will be required "
+                "to have a '0x' prefix."
+            ),
+            True,
+        ),
+        ("NOTE: something else from the build", False),
+    ],
+)
+def test_filter_idf_lines_kconfig_hex_notice(line: str, filtered: bool) -> None:
+    """IDF's Kconfig hex prefix deprecation notes are hidden, other notes are not."""
+    redirect = RedirectText(MagicMock(), filter_lines=toolchain.FILTER_IDF_LINES)
+    assert redirect._is_filtered(line) is filtered
+
+
+@pytest.mark.parametrize(
+    ("line", "filtered"),
+    [
+        (
+            (
+                "NOTE: /data/cache/idf/frameworks/6.1.1/components/lwip/Kconfig:522: "
+                "LWIP_IPV6_AUTOCONFIG has user-set value n from "
+                "/data/build/test/sdkconfig.test but is not visible (disabled dependency)"
+            ),
+            True,
+        ),
+        (
+            (
+                "NOTE: /data/cache/idf/frameworks/6.1.1/components/esp_stdio/Kconfig:35: "
+                "ESP_CONSOLE_SECONDARY has user-set value ESP_CONSOLE_SECONDARY_NONE from "
+                "/data/build/test/sdkconfig.test but is not visible"
+            ),
+            True,
+        ),
+        ("NOTE: Status: Finished with notifications", True),
+        (
+            (
+                "NOTE: /data/cache/idf/frameworks/6.1.1/components/bt/host/bluedroid/"
+                "Kconfig.in:75: Choice symbol BT_ENC_KEY_SIZE_CTRL_STD (member of "
+                "BT_ENC_KEY_SIZE_CTRL_ENABLED choice) is defined with a warning, which "
+                "has no effect for choice symbols."
+            ),
+            True,
+        ),
+        ("NOTE: Status: Finished successfully", False),
+        ("NOTE: Processing 4 dependencies:", False),
+        ("WARNING: Status: Finished with warnings", False),
+        (
+            (
+                "WARNING: /data/build/test/sdkconfig.test:12: 'maybe' is not a valid "
+                "value for the bool symbol LWIP_IPV6. Assignment ignored."
+            ),
+            False,
+        ),
+    ],
+)
+def test_filter_idf_lines_kconfig_report_notes(line: str, filtered: bool) -> None:
+    """Kconfig notes about ignored options are hidden, warnings are not."""
+    redirect = RedirectText(MagicMock(), filter_lines=toolchain.FILTER_IDF_LINES)
+    assert redirect._is_filtered(line) is filtered
