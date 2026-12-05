@@ -1,0 +1,26 @@
+esphome:
+  name: polling-update-timeout-flush
+  on_boot:
+    priority: -100
+    then:
+      - lambda: App.set_loop_interval(5000);
+
+host:
+logger:
+  level: INFO
+
+sensor:
+  - platform: template
+    name: Probe
+    update_interval: 4s
+    # Updates 2 to 5 land at different points of the 5s loop phase, so a late timeout shows on at least one
+    lambda: |-
+      static int updates;
+      static int key;
+      if (++updates >= 2 && updates <= 5) {
+        const uint32_t start = millis();
+        App.scheduler.set_timeout(&key, 10, [start]() {
+          ESP_LOGI("test", "POLLING_UPDATE_TIMEOUT elapsed=%u", static_cast<unsigned>(millis() - start));
+        });
+      }
+      return updates;
