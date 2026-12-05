@@ -319,6 +319,9 @@ void MipiDsi::flush_dirty_() {
   if (this->updating_ || this->buffer_ == nullptr || this->x_low_ > this->x_high_ || this->y_low_ > this->y_high_)
     return;
   ESP_LOGV(TAG, "x_low %d, y_low %d, x_high %d, y_high %d", this->x_low_, this->y_low_, this->x_high_, this->y_high_);
+  // A synchronous logger callback may have claimed native ownership.
+  if (this->native_owner_)
+    return;
   int w = this->x_high_ - this->x_low_ + 1;
   int h = this->y_high_ - this->y_low_ + 1;
   this->write_to_display_(this->x_low_, this->y_low_, w, h, this->buffer_, this->x_low_, this->y_low_,
@@ -427,9 +430,9 @@ bool MipiDsi::present_framebuffer(void *fb, bool defer) {
 
   // Claim exclusive ownership; ordinary drawing must not touch the scan-out buffers.
   if (!this->native_owner_) {
-    ESP_LOGI(TAG, "Native presentation taken over; LVGL, lambda and VNC drawing are ignored from now on");
     this->native_owner_ = true;
     this->stop_poller();
+    ESP_LOGI(TAG, "Native presentation taken over; LVGL, lambda and VNC drawing are ignored from now on");
   }
   if (!this->wait_frame_fence_())
     return false;
