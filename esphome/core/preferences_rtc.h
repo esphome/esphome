@@ -11,9 +11,9 @@ namespace esphome {
 
 // Shared storage format and load/save logic of the slot-based preference backends.
 //
-// A record is the value's bytes followed by a 32-bit check. Its seed is the preference's `type` (its hashed key); RP2
-// also XORs in the value's length. RTC memory (ESP8266, ESP32) and the ESP8266 flash buffer pad the value to whole 32-bit words;
-// RP2 packs records at byte offsets. The backends supply only their storage, as a `Store` (see rtc_pref_load()).
+// A record is the value's bytes followed by a 32-bit check seeded with the preference's `type` (its hashed key); RP2
+// XORs the value's length into the seed. RTC memory (ESP8266, ESP32) and the ESP8266 flash buffer pad the value to
+// whole 32-bit words; RP2 packs records at byte offsets. The backends supply only their storage, as a `Store`.
 
 /// Size of the check after the value's bytes.
 static constexpr size_t RTC_PREF_CHECK_SIZE = 4;
@@ -76,9 +76,9 @@ inline bool rtc_pref_decode_byte_record(const uint8_t *bytes, size_t bytes_size,
 }
 
 /// The heap copy of the platform's preference storage, taken at the first miss during setup, before values that move
-/// or save replace other records, so the values still to load find theirs; Application::setup() releases it. Bit 0 is set in
-/// safe mode, which creates only some values: a record found in another slot is loaded but not moved, because the
-/// new slot can belong to a value this boot does not create.
+/// or save replace other records, so the values still to load find theirs; Application::setup() releases it. Bit 0 is
+/// set in safe mode, which creates only some values: a record found in another slot is loaded but not moved, because
+/// the new slot can belong to a value this boot does not create.
 inline uintptr_t rtc_pref_state = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 inline bool rtc_pref_safe_mode() { return rtc_pref_state & 1; }
