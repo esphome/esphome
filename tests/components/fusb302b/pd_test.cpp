@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <cmath>
+#include <limits>
 #include <vector>
 
 #include "esphome/components/fusb302b/pd.h"
@@ -6,8 +8,14 @@
 namespace esphome::fusb302b::testing {
 
 static constexpr uint32_t fixed_pdo(uint16_t mv, uint16_t ma) { return ((mv / 50u) << 10) | (ma / 10u); }
-// An augmented (PPS) object; only its type matters to the sink
+// A PPS object with a 0-0 V range, so it covers no request
 static constexpr uint32_t AUGMENTED_PDO = static_cast<uint32_t>(PD_PDO_TYPE_AUGMENTED) << 30;
+// Source SPR PPS APDO; voltages in 100 mV units, current in 50 mA units
+static constexpr uint32_t pps_apdo(uint8_t min_v, uint8_t max_v, uint8_t current) {
+  return (3u << 30) | (static_cast<uint32_t>(max_v) << 17) | (static_cast<uint32_t>(min_v) << 8) | current;
+}
+// 3.3-11 V at 3 A
+static constexpr uint32_t PPS_3V3_11V = pps_apdo(33, 110, 60);
 // Unknown to the sink, so it must be answered with Reject (PD 2.0) or Not_Supported (PD 3.0)
 static constexpr uint8_t PD_CNTRL_DR_SWAP = 0x09;
 static constexpr uint8_t PD_CNTRL_GET_STATUS = 0x12;
@@ -23,12 +31,16 @@ class FakePhy : public PowerDelivery {
   using PowerDelivery::can_start_ams_;
   using PowerDelivery::check_ams_;
   using PowerDelivery::check_transition_timeout_;
+  using PowerDelivery::check_pps_keepalive_;
   using PowerDelivery::check_request_retry_;
   using PowerDelivery::contract_;
   using PowerDelivery::get_spec_revision_;
   using PowerDelivery::handle_message_;
   using PowerDelivery::handle_transmit_failed_;
   using PowerDelivery::make_control_msg_;
+  using PowerDelivery::pps_keepalive_due_within_;
+  using PowerDelivery::pps_keepalive_lost_;
+  using PowerDelivery::request_sent_ms_;
   using PowerDelivery::reset_protocol_;
   using PowerDelivery::retry_request_pending_;
   using PowerDelivery::set_state_and_contract_;
@@ -75,13 +87,42 @@ class FakePhy : public PowerDelivery {
     this->receive(PD_CNTRL_PS_RDY, 2);
     this->sent.clear();
   }
+  // A PD 3.0 source offering 5 V, 9 V and PPS 3.3-11 V at 3 A (object 3)
+  void receive_pps_caps(uint8_t id) {
+    this->receive(PD_DATA_SOURCE_CAP, id, {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), PPS_3V3_11V}, PD_SPEC_REV_3);
+  }
+  // A PPS contract in place; the source's next MessageID is 3
+  void negotiate_pps(float voltage) {
+    this->set_pps(true);
+    this->set_request_voltage(voltage);
+    this->attach();
+    this->receive_pps_caps(0);
+    this->receive(PD_CNTRL_ACCEPT, 1);
+    this->receive(PD_CNTRL_PS_RDY, 2);
+  }
   PackedContract contract() const { return PackedContract{this->contract_}; }
   // What the PHY does when a source is attached
   void attach() { this->set_state_and_contract_(PdState::PD_STATE_DEFAULT_CONTRACT, DEFAULT_CONTRACT); }
+  // What the PHY does on detach, hard reset and a chip error
+  void detach() {
+    this->reset_protocol_();
+    this->clear_contract_();
+    this->set_state_(PdState::PD_STATE_DISCONNECTED);
+  }
+  void hard_reset() {
+    this->reset_protocol_();
+    this->set_state_and_contract_(PdState::PD_STATE_DEFAULT_CONTRACT, DEFAULT_CONTRACT);
+  }
+  void chip_error() {
+    this->reset_protocol_();
+    this->clear_contract_();
+    this->set_state_(PdState::PD_STATE_ERROR);
+  }
   // Moves the timestamps back instead of sleeping, since millis() is real time on the host
   void advance_ms(uint32_t ms) {
     this->ams_start_ -= ms;
     this->wait_received_ms_ -= ms;
+    this->request_sent_ms_ -= ms;
   }
 
  protected:
@@ -285,14 +326,6 @@ TEST(FUSB302BPd, TransitionTimeoutFallsBackToDefault) {
   pd.receive(PD_CNTRL_PS_RDY, 2);
   EXPECT_EQ(pd.transition_timeouts, 1);
   EXPECT_EQ(pd.get_state(), PdState::PD_STATE_DEFAULT_CONTRACT);
-}
-
-TEST(FUSB302BPd, RequestVoltageIsClamped) {
-  FakePhy pd;
-  pd.set_request_voltage(255);
-  EXPECT_EQ(pd.get_request_voltage(), MAX_REQUEST_VOLTAGE);
-  pd.set_request_voltage(0);
-  EXPECT_EQ(pd.get_request_voltage(), MIN_REQUEST_VOLTAGE);
 }
 
 TEST(FUSB302BPd, WaitRepeatsRequestAfterSinkRequestTime) {
@@ -841,6 +874,718 @@ TEST(FUSB302BPd, SinkTxOkOnlyAfterRevision3FromSource) {
     pd.check_request_retry_();
     EXPECT_EQ(pd.sent.size(), c.uses_sink_tx_ok ? sent : sent + 1);
     EXPECT_EQ(pd.tx_ok_checks, c.uses_sink_tx_ok ? 2 : 0);
+  }
+}
+
+// PPS (Programmable Power Supply)
+
+TEST(FUSB302BPd, RequestVoltageIsRoundedAndClamped) {
+  struct Case {
+    float in;
+    float out;
+  };
+  static constexpr float INF = std::numeric_limits<float>::infinity();
+  static constexpr Case CASES[] = {
+      {7.4f, 7.4f},  {7.44f, 7.4f},   {7.46f, 7.5f},   {11.0f, 11.0f},
+      {4.9f, 5.0f},  {20.04f, 20.0f}, {255.0f, 20.0f}, {0.0f, 5.0f},
+      {-3.0f, 5.0f}, {INF, 20.0f},    {-INF, 5.0f},    {std::numeric_limits<float>::quiet_NaN(), 5.0f},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << "set " << c.in);
+    FakePhy pd;
+    pd.set_request_voltage(c.in);
+    EXPECT_FLOAT_EQ(pd.get_request_voltage(), c.out);
+  }
+}
+
+TEST(FUSB302BPd, PpsSelection) {
+  struct Case {
+    const char *name;
+    std::vector<uint32_t> objects;
+    float request;
+    PdSpecRevision rev;
+    bool pps;
+    uint8_t position;
+    uint8_t pps_current;  // 50 mA units; 0: a fixed supply is requested
+  };
+  static constexpr uint32_t PDO_5V = fixed_pdo(5000, 3000);
+  static constexpr uint32_t PDO_9V = fixed_pdo(9000, 3000);
+  const Case cases[] = {
+      {"exact fixed supply wins", {PDO_5V, PDO_9V, PPS_3V3_11V}, 9.0f, PD_SPEC_REV_3, true, 2, 0},
+      {"exact 5 V fixed supply wins", {PDO_5V, PDO_9V, PPS_3V3_11V}, 5.0f, PD_SPEC_REV_3, true, 1, 0},
+      {"PPS covers the request", {PDO_5V, PDO_9V, PPS_3V3_11V}, 7.4f, PD_SPEC_REV_3, true, 3, 60},
+      {"PPS minimum is inclusive", {PDO_5V, PDO_9V, pps_apdo(74, 110, 60)}, 7.4f, PD_SPEC_REV_3, true, 3, 60},
+      {"PPS maximum is inclusive", {PDO_5V, PDO_9V, PPS_3V3_11V}, 11.0f, PD_SPEC_REV_3, true, 3, 60},
+      {"PPS not enabled", {PDO_5V, PDO_9V, PPS_3V3_11V}, 7.4f, PD_SPEC_REV_3, false, 1, 0},
+      {"revision 2", {PDO_5V, PDO_9V, PPS_3V3_11V}, 7.4f, PD_SPEC_REV_2, true, 1, 0},
+      {"EPR AVS is ignored", {PDO_5V, PDO_9V, PPS_3V3_11V | (1u << 28)}, 7.4f, PD_SPEC_REV_3, true, 1, 0},
+      {"SPR AVS is ignored", {PDO_5V, PDO_9V, PPS_3V3_11V | (2u << 28)}, 7.4f, PD_SPEC_REV_3, true, 1, 0},
+      {"request above the PPS range", {PDO_5V, PDO_9V, PPS_3V3_11V}, 12.0f, PD_SPEC_REV_3, true, 2, 0},
+      {"first covering APDO wins",
+       {PDO_5V, pps_apdo(33, 59, 60), pps_apdo(33, 110, 40), pps_apdo(33, 160, 60)},
+       7.4f,
+       PD_SPEC_REV_3,
+       true,
+       3,
+       40},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.set_pps(c.pps);
+    pd.set_request_voltage(c.request);
+    pd.receive(PD_DATA_SOURCE_CAP, 0, c.objects, c.rev);
+    ASSERT_EQ(pd.sent.size(), 1u);
+    const uint32_t rdo = pd.sent[0].data_objects[0];
+    EXPECT_EQ(rdo >> 28, c.position);
+    pd.receive(PD_CNTRL_ACCEPT, 1);
+    EXPECT_EQ(pd.contract().is_pps(), c.pps_current != 0);
+    if (c.pps_current == 0)
+      continue;
+    EXPECT_EQ((rdo >> 9) & 0xFFF, static_cast<uint32_t>(std::lround(c.request * 50.0f)));  // 20 mV units
+    EXPECT_EQ(rdo & 0x7F, c.pps_current);
+    EXPECT_FLOAT_EQ(pd.contract().current(), c.pps_current * 0.05f);
+  }
+}
+
+TEST(FUSB302BPd, PpsRequestEncodingAndContract) {
+  struct Case {
+    float request;
+    uint32_t output_voltage;  // 20 mV units
+  };
+  static constexpr Case CASES[] = {{7.4f, 370}, {8.2f, 410}, {11.0f, 550}};
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << c.request << " V");
+    FakePhy pd;
+    pd.set_pps(true);
+    pd.set_request_voltage(c.request);
+    pd.receive_pps_caps(0);
+    ASSERT_EQ(pd.sent.size(), 1u);
+    EXPECT_EQ(pd.sent[0].type, PD_DATA_REQUEST);
+    ASSERT_EQ(pd.sent[0].num_of_obj, 1);
+    // Object 3, USB communications capable, no USB suspend, voltage, 3 A; nothing else set
+    EXPECT_EQ(pd.sent[0].data_objects[0], (3u << 28) | (1u << 25) | (1u << 24) | (c.output_voltage << 9) | 60u);
+
+    pd.receive(PD_CNTRL_ACCEPT, 1);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_TRANSITION);
+    pd.receive(PD_CNTRL_PS_RDY, 2);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_TRUE(pd.contract().is_pps());
+    EXPECT_FLOAT_EQ(pd.contract().voltage(), c.request);
+    EXPECT_FLOAT_EQ(pd.contract().current(), 3.0f);
+  }
+}
+
+TEST(FUSB302BPd, FixedContractIsNotPps) {
+  FakePhy pd;
+  pd.set_request_voltage(9);
+  pd.receive_source_caps(0);
+  pd.receive(PD_CNTRL_ACCEPT, 1);
+  EXPECT_TRUE(pd.contract().is_set());
+  EXPECT_FALSE(pd.contract().is_pps());
+  EXPECT_FLOAT_EQ(pd.contract().voltage(), 9.0f);
+}
+
+TEST(FUSB302BPd, PpsKeepaliveRepeatsRequestEvery8Seconds) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  ASSERT_EQ(pd.sent.size(), 1u);
+  const uint32_t rdo = pd.sent[0].data_objects[0];
+  const uint32_t contract = pd.contract().value;
+  pd.state_changes = 0;
+
+  pd.advance_ms(7900);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 1u);
+  pd.advance_ms(100);
+  pd.check_pps_keepalive_();
+  pd.check_pps_keepalive_();
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.sent[1].type, PD_DATA_REQUEST);
+  EXPECT_EQ(pd.sent[1].data_objects[0], rdo);
+  EXPECT_EQ(pd.sent[1].spec_rev, PD_SPEC_REV_3);
+
+  // The answer publishes nothing, so no trigger fires
+  pd.receive(PD_CNTRL_ACCEPT, 3);
+  EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+  pd.receive(PD_CNTRL_PS_RDY, 4);
+  EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+  EXPECT_EQ(pd.contract().value, contract);
+  EXPECT_EQ(pd.state_changes, 0);
+  EXPECT_EQ(pd.request_failures, 0);
+  EXPECT_EQ(pd.source_caps, 1);
+
+  pd.advance_ms(7900);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 2u);
+  pd.advance_ms(100);
+  pd.check_pps_keepalive_();
+  ASSERT_EQ(pd.sent.size(), 3u);
+  EXPECT_EQ(pd.sent[2].data_objects[0], rdo);
+}
+
+TEST(FUSB302BPd, PpsKeepaliveRepeatsAcceptedRequestAfterRejectedOne) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  const uint32_t rdo = pd.sent[0].data_objects[0];
+  pd.set_request_voltage(8.2f);
+  pd.receive_pps_caps(3);
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_NE(pd.sent[1].data_objects[0], rdo);
+  pd.receive(PD_CNTRL_REJECT, 4);
+  EXPECT_EQ(pd.request_failures, 1);
+  EXPECT_FLOAT_EQ(pd.contract().voltage(), 7.4f);
+
+  pd.advance_ms(8000);
+  pd.check_pps_keepalive_();
+  ASSERT_EQ(pd.sent.size(), 3u);
+  EXPECT_EQ(pd.sent[2].data_objects[0], rdo);
+}
+
+TEST(FUSB302BPd, FailedPpsKeepaliveKeepsContract) {
+  enum Failure { REJECT, NO_ANSWER, SEND_FAILS };
+  struct Case {
+    const char *name;
+    Failure failure;
+  };
+  static constexpr Case CASES[] = {{"Reject", REJECT}, {"no answer", NO_ANSWER}, {"send fails", SEND_FAILS}};
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    const uint32_t contract = pd.contract().value;
+    pd.state_changes = 0;
+    pd.send_ok = c.failure != SEND_FAILS;
+    pd.advance_ms(8000);
+    pd.check_pps_keepalive_();
+    EXPECT_EQ(pd.send_attempts, 2);
+    if (c.failure == REJECT) {
+      pd.receive(PD_CNTRL_REJECT, 3);
+    } else if (c.failure == NO_ANSWER) {
+      EXPECT_EQ(pd.request_failures, 0);
+      pd.advance_ms(2001);
+      pd.check_pps_keepalive_();
+    }
+    EXPECT_EQ(pd.request_failures, 1);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.contract().value, contract);
+    EXPECT_EQ(pd.state_changes, 0);
+    EXPECT_EQ(pd.send_attempts, 2);
+  }
+}
+
+TEST(FUSB302BPd, LostPpsKeepaliveIsRepeatedSoon) {
+  enum Loss { SEND_FAILS, TRANSMIT_FAILED, NO_ANSWER, WAIT_THEN_TRANSMIT_FAILED, WAIT_THEN_NO_PS_RDY };
+  struct Case {
+    const char *name;
+    Loss loss;
+  };
+  static constexpr Case CASES[] = {
+      {"send fails", SEND_FAILS},
+      {"no GoodCRC", TRANSMIT_FAILED},
+      {"no answer", NO_ANSWER},
+      {"Wait, then no GoodCRC for the repeat", WAIT_THEN_TRANSMIT_FAILED},
+      {"Wait, then Accept without PS_RDY for the repeat", WAIT_THEN_NO_PS_RDY},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    EXPECT_FALSE(pd.pps_keepalive_lost_());
+    const uint32_t contract = pd.contract().value;
+    pd.state_changes = 0;
+    uint8_t id = 3;               // next MessageID from the source
+    uint32_t since_accepted = 0;  // ms since the last request the source answered
+    // Sends the keepalive that is due now and loses it
+    auto send_and_lose = [&]() {
+      const int attempts = pd.send_attempts;
+      pd.send_ok = c.loss != SEND_FAILS;
+      pd.check_pps_keepalive_();
+      pd.send_ok = true;
+      EXPECT_EQ(pd.send_attempts, attempts + 1);
+      if (c.loss == WAIT_THEN_TRANSMIT_FAILED || c.loss == WAIT_THEN_NO_PS_RDY) {
+        pd.receive(PD_CNTRL_WAIT, id++ % 8);
+        pd.advance_ms(101);
+        since_accepted += 101;
+        pd.check_request_retry_();
+        EXPECT_EQ(pd.send_attempts, attempts + 2);
+      }
+      if (c.loss == TRANSMIT_FAILED || c.loss == WAIT_THEN_TRANSMIT_FAILED) {
+        pd.handle_transmit_failed_();
+      } else if (c.loss == NO_ANSWER || c.loss == WAIT_THEN_NO_PS_RDY) {
+        if (c.loss == WAIT_THEN_NO_PS_RDY)
+          pd.receive(PD_CNTRL_ACCEPT, id++ % 8);
+        pd.advance_ms(2001);
+        since_accepted += 2001;
+        pd.check_pps_keepalive_();
+      }
+    };
+
+    pd.advance_ms(8000);
+    since_accepted += 8000;
+    send_and_lose();
+    EXPECT_EQ(pd.request_failures, 1);
+    EXPECT_TRUE(pd.pps_keepalive_lost_());
+
+    // Repeated 1 s later, well before the source drops the contract
+    int attempts = pd.send_attempts;
+    pd.advance_ms(900);
+    pd.check_pps_keepalive_();
+    pd.check_request_retry_();
+    EXPECT_EQ(pd.send_attempts, attempts);
+    pd.advance_ms(100);
+    since_accepted += 1000;
+    EXPECT_LT(since_accepted, 12000u);
+    send_and_lose();
+    EXPECT_EQ(pd.request_failures, 1);  // reported once per series
+
+    // A keepalive that gets through ends the series
+    attempts = pd.send_attempts;
+    pd.advance_ms(1000);
+    pd.check_pps_keepalive_();
+    EXPECT_EQ(pd.send_attempts, attempts + 1);
+    pd.receive(PD_CNTRL_ACCEPT, id++ % 8);
+    EXPECT_TRUE(pd.pps_keepalive_lost_());  // until PS_RDY
+    pd.receive(PD_CNTRL_PS_RDY, id++ % 8);
+    EXPECT_FALSE(pd.pps_keepalive_lost_());
+    EXPECT_EQ(pd.request_failures, 1);
+    pd.advance_ms(8000);
+    send_and_lose();
+    EXPECT_EQ(pd.request_failures, 2);
+
+    // So does a protocol reset
+    pd.reset_protocol_(false);
+    EXPECT_FALSE(pd.pps_keepalive_lost_());
+    pd.advance_ms(1000);
+    send_and_lose();
+    EXPECT_EQ(pd.request_failures, 3);
+
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.contract().value, contract);
+    EXPECT_EQ(pd.state_changes, 0);
+  }
+}
+
+TEST(FUSB302BPd, KeepaliveWaitRetryThatNeverCompletesIsAKeepaliveLoss) {
+  enum Ending { SEND_FAILS, NO_SINK_TX_OK, WAIT_AGAIN };
+  struct Case {
+    const char *name;
+    Ending ending;
+  };
+  static constexpr Case CASES[] = {
+      {"repeat cannot be sent", SEND_FAILS},
+      {"source never allows the repeat", NO_SINK_TX_OK},
+      {"source keeps answering Wait", WAIT_AGAIN},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    const uint32_t contract = pd.contract().value;
+    pd.state_changes = 0;
+    uint8_t id = 3;
+    pd.advance_ms(8000);
+    pd.check_pps_keepalive_();
+    pd.receive(PD_CNTRL_WAIT, id++ % 8);
+    ASSERT_TRUE(pd.retry_request_pending_);
+
+    if (c.ending == SEND_FAILS) {
+      pd.send_ok = false;
+      for (int i = 0; i < 20 && pd.retry_request_pending_; i++) {
+        pd.advance_ms(101);
+        pd.check_request_retry_();
+      }
+    } else if (c.ending == NO_SINK_TX_OK) {
+      pd.tx_ok = false;
+      pd.advance_ms(2001);
+      pd.check_request_retry_();
+    } else {
+      for (int i = 0; i < 20 && pd.request_failures == 0; i++) {
+        pd.advance_ms(101);
+        pd.check_request_retry_();
+        pd.receive(PD_CNTRL_WAIT, id++ % 8);
+      }
+    }
+    EXPECT_FALSE(pd.retry_request_pending_);
+    EXPECT_EQ(pd.request_failures, 1);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.contract().value, contract);
+
+    // Repeated 1 s later like any lost keepalive
+    pd.send_ok = true;
+    pd.tx_ok = true;
+    const int attempts = pd.send_attempts;
+    pd.advance_ms(900);
+    pd.check_pps_keepalive_();
+    EXPECT_EQ(pd.send_attempts, attempts);
+    pd.advance_ms(100);
+    pd.check_pps_keepalive_();
+    ASSERT_EQ(pd.send_attempts, attempts + 1);
+    EXPECT_EQ(pd.sent.back().type, PD_DATA_REQUEST);
+    // Losing that one too is the same series, so it is not reported again
+    pd.handle_transmit_failed_();
+    EXPECT_EQ(pd.request_failures, 1);
+    EXPECT_EQ(pd.contract().value, contract);
+    EXPECT_EQ(pd.state_changes, 0);
+  }
+}
+
+TEST(FUSB302BPd, UnfinishedNewRequestKeepsKeepaliveDeadline) {
+  struct Case {
+    const char *name;
+    void (*answer)(FakePhy &pd);  // the source's answer to the request for a new voltage, MessageIDs from 4
+    uint32_t caps_after_ms;       // Source_Capabilities this long after the Accept of the PPS contract
+    uint32_t answer_ms;           // time the answer takes
+  };
+  static constexpr Case CASES[] = {
+      {"no answer",
+       [](FakePhy &pd) {
+         pd.advance_ms(2001);
+         pd.check_ams_();
+       },
+       5000, 2001},
+      {"no answer, deadline passed meanwhile",
+       [](FakePhy &pd) {
+         pd.advance_ms(2001);
+         pd.check_ams_();
+       },
+       7000, 2001},
+      {"Reject", [](FakePhy &pd) { pd.receive(PD_CNTRL_REJECT, 4); }, 7000, 0},
+      {"Wait, then Reject for the repeat",
+       [](FakePhy &pd) {
+         pd.receive(PD_CNTRL_WAIT, 4);
+         pd.advance_ms(101);
+         pd.check_request_retry_();
+         ASSERT_EQ(pd.sent.size(), 3u);
+         pd.receive(PD_CNTRL_REJECT, 5);
+       },
+       7000, 101},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    const uint32_t rdo = pd.sent[0].data_objects[0];
+    const uint32_t contract = pd.contract().value;
+    pd.advance_ms(c.caps_after_ms);
+    pd.set_request_voltage(8.2f);
+    pd.receive_pps_caps(3);
+    ASSERT_EQ(pd.sent.size(), 2u);
+    c.answer(pd);
+    EXPECT_EQ(pd.request_failures, 1);
+    EXPECT_EQ(pd.contract().value, contract);
+
+    // The keepalive is due 8 s after the Accept, or at once if that has passed
+    const size_t sent = pd.sent.size();
+    const uint32_t elapsed = c.caps_after_ms + c.answer_ms;
+    if (elapsed < 7900) {
+      pd.advance_ms(7900 - elapsed);
+      pd.check_pps_keepalive_();
+      EXPECT_EQ(pd.sent.size(), sent);
+      pd.advance_ms(100);
+    }
+    pd.check_pps_keepalive_();
+    ASSERT_EQ(pd.sent.size(), sent + 1);
+    EXPECT_EQ(pd.sent.back().data_objects[0], rdo);
+  }
+}
+
+TEST(FUSB302BPd, AcceptedNewRequestMovesKeepaliveDeadline) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  pd.advance_ms(7000);
+  pd.set_request_voltage(8.2f);
+  pd.receive_pps_caps(3);
+  ASSERT_EQ(pd.sent.size(), 2u);
+  const uint32_t rdo = pd.sent[1].data_objects[0];
+  pd.receive(PD_CNTRL_ACCEPT, 4);
+  // The deadline follows the Accept, not PS_RDY
+  pd.advance_ms(300);
+  pd.receive(PD_CNTRL_PS_RDY, 5);
+  EXPECT_FLOAT_EQ(pd.contract().voltage(), 8.2f);
+  pd.advance_ms(7600);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 2u);
+  pd.advance_ms(100);
+  pd.check_pps_keepalive_();
+  ASSERT_EQ(pd.sent.size(), 3u);
+  EXPECT_EQ(pd.sent[2].data_objects[0], rdo);
+}
+
+TEST(FUSB302BPd, LostRequestForNewSourceCapsIsNotAKeepalive) {
+  struct Case {
+    const char *name;
+    bool offers_pps;
+    bool transmit_failed;  // false: the request is acknowledged but not answered
+  };
+  static constexpr Case CASES[] = {
+      {"PPS offered, no GoodCRC", true, true},
+      {"PPS offered, no answer", true, false},
+      {"fixed only, no GoodCRC", false, true},
+      {"fixed only, no answer", false, false},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    // One keepalive that gets through
+    pd.advance_ms(8000);
+    pd.check_pps_keepalive_();
+    pd.receive(PD_CNTRL_ACCEPT, 3);
+    pd.receive(PD_CNTRL_PS_RDY, 4);
+    ASSERT_EQ(pd.sent.size(), 2u);
+    uint8_t id = 5;
+    // The source sends new capabilities by itself, twice, and both requests for them get lost
+    for (int series = 1; series <= 2; series++) {
+      SCOPED_TRACE(::testing::Message() << "series " << series);
+      const int attempts = pd.send_attempts;
+      if (c.offers_pps) {
+        pd.receive_pps_caps(id++ % 8);
+      } else {
+        pd.receive(PD_DATA_SOURCE_CAP, id++ % 8, {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000)}, PD_SPEC_REV_3);
+      }
+      ASSERT_EQ(pd.send_attempts, attempts + 1);
+      EXPECT_EQ(pd.sent.back().type, PD_DATA_REQUEST);
+      if (c.transmit_failed)
+        pd.handle_transmit_failed_();
+      pd.advance_ms(2001);
+      pd.check_ams_();
+      // A failed request, reported every time
+      EXPECT_EQ(pd.request_failures, series);
+      // And no keepalive repeat 1 s later
+      pd.advance_ms(1000);
+      pd.check_pps_keepalive_();
+      pd.check_request_retry_();
+      EXPECT_EQ(pd.send_attempts, attempts + 1);
+    }
+  }
+}
+
+TEST(FUSB302BPd, RejectedPpsKeepaliveIsRepeatedAfter8Seconds) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  pd.advance_ms(8000);
+  pd.check_pps_keepalive_();
+  ASSERT_EQ(pd.sent.size(), 2u);
+  pd.receive(PD_CNTRL_REJECT, 3);
+  EXPECT_EQ(pd.request_failures, 1);
+  pd.advance_ms(7900);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 2u);
+  pd.advance_ms(100);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 3u);
+}
+
+TEST(FUSB302BPd, PpsKeepaliveWaitIsRetried) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  const uint32_t rdo = pd.sent[0].data_objects[0];
+  pd.state_changes = 0;
+  pd.advance_ms(8000);
+  pd.check_pps_keepalive_();
+  pd.receive(PD_CNTRL_WAIT, 3);
+  EXPECT_TRUE(pd.retry_request_pending_);
+  pd.advance_ms(101);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 2u);
+  pd.check_request_retry_();
+  ASSERT_EQ(pd.sent.size(), 3u);
+  EXPECT_EQ(pd.sent[2].data_objects[0], rdo);
+  pd.receive(PD_CNTRL_ACCEPT, 4);
+  pd.receive(PD_CNTRL_PS_RDY, 5);
+  EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+  EXPECT_EQ(pd.state_changes, 0);
+  EXPECT_EQ(pd.request_failures, 0);
+}
+
+TEST(FUSB302BPd, PpsKeepaliveWaitsForSinkTxOk) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  pd.tx_ok = false;
+  pd.advance_ms(8000);
+  pd.check_pps_keepalive_();
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 1u);
+  EXPECT_GT(pd.tx_ok_checks, 0);
+  EXPECT_EQ(pd.request_failures, 0);
+
+  // Held back for more than 2 s past its due time, it counts as lost
+  pd.advance_ms(1950);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.request_failures, 0);
+  pd.advance_ms(51);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.request_failures, 1);
+  EXPECT_TRUE(pd.pps_keepalive_lost_());
+  // Reported once while the source keeps holding it back
+  for (int i = 0; i < 6; i++) {
+    pd.advance_ms(500);
+    pd.check_pps_keepalive_();
+  }
+  EXPECT_EQ(pd.request_failures, 1);
+  EXPECT_EQ(pd.sent.size(), 1u);
+  EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+
+  pd.tx_ok = true;
+  pd.advance_ms(1000);
+  pd.check_pps_keepalive_();
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.sent[1].data_objects[0], pd.sent[0].data_objects[0]);
+}
+
+TEST(FUSB302BPd, PpsKeepaliveDueWithin) {
+  struct Case {
+    uint32_t since_request;  // ms since the Accept
+    uint32_t within;
+    bool due;
+  };
+  // Time on the host keeps running, so cases that are not due keep 50 ms of margin
+  static constexpr Case CASES[] = {
+      {2950, 5000, false}, {3000, 5000, true}, {0, 8000, true}, {0, 9000, true}, {7950, 0, false}, {8000, 0, true},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << c.since_request << " ms after the Accept, within " << c.within << " ms");
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    pd.advance_ms(c.since_request);
+    EXPECT_EQ(pd.pps_keepalive_due_within_(c.within), c.due);
+  }
+}
+
+TEST(FUSB302BPd, PpsKeepaliveSentEarlyWithLead) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  const uint32_t rdo = pd.sent[0].data_objects[0];
+  pd.advance_ms(2950);
+  pd.check_pps_keepalive_(5000);
+  EXPECT_EQ(pd.sent.size(), 1u);
+  pd.advance_ms(50);  // 3000 ms after the Accept
+  pd.check_pps_keepalive_(5000);
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.sent[1].data_objects[0], rdo);
+  pd.check_pps_keepalive_(5000);
+  EXPECT_EQ(pd.sent.size(), 2u);
+
+  // The next one counts from this keepalive
+  pd.receive(PD_CNTRL_ACCEPT, 3);
+  pd.receive(PD_CNTRL_PS_RDY, 4);
+  EXPECT_FALSE(pd.pps_keepalive_due_within_(0));
+  pd.advance_ms(7900);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 2u);
+  pd.advance_ms(100);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.sent.size(), 3u);
+}
+
+TEST(FUSB302BPd, NoPpsKeepaliveOutsidePpsContract) {
+  struct Case {
+    const char *name;
+    void (*setup)(FakePhy &pd);
+  };
+  static constexpr Case CASES[] = {
+      {"fixed contract",
+       [](FakePhy &pd) {
+         pd.set_pps(true);
+         pd.set_request_voltage(9);
+         pd.receive_pps_caps(0);
+         pd.receive(PD_CNTRL_ACCEPT, 1);
+         pd.receive(PD_CNTRL_PS_RDY, 2);
+       }},
+      {"new fixed contract",
+       [](FakePhy &pd) {
+         pd.negotiate_pps(7.4f);
+         pd.set_request_voltage(9);
+         pd.receive_pps_caps(3);
+         pd.receive(PD_CNTRL_ACCEPT, 4);
+         pd.receive(PD_CNTRL_PS_RDY, 5);
+       }},
+      {"PPS accepted, no PS_RDY yet",
+       [](FakePhy &pd) {
+         pd.set_pps(true);
+         pd.set_request_voltage(7.4f);
+         pd.receive_pps_caps(0);
+         pd.receive(PD_CNTRL_ACCEPT, 1);
+       }},
+      {"detach",
+       [](FakePhy &pd) {
+         pd.negotiate_pps(7.4f);
+         pd.detach();
+       }},
+      {"hard reset",
+       [](FakePhy &pd) {
+         pd.negotiate_pps(7.4f);
+         pd.hard_reset();
+       }},
+      {"chip error",
+       [](FakePhy &pd) {
+         pd.negotiate_pps(7.4f);
+         pd.chip_error();
+       }},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    c.setup(pd);
+    EXPECT_FALSE(pd.pps_keepalive_due_within_(8000));
+    const size_t sent = pd.sent.size();
+    for (int i = 0; i < 3; i++) {
+      pd.advance_ms(8000);
+      pd.check_pps_keepalive_();
+    }
+    EXPECT_EQ(pd.sent.size(), sent);
+  }
+}
+
+TEST(FUSB302BPd, SinkCapUsesPpsObjectForNonFixedVoltage) {
+  struct Case {
+    float request;
+    PdSpecRevision rev;
+    bool pps;
+    bool pps_object;  // false: a fixed supply object at the request (none at 5 V)
+  };
+  static constexpr Case CASES[] = {
+      {7.4f, PD_SPEC_REV_3, true, true},
+      {11.0f, PD_SPEC_REV_3, true, true},
+      {5.0f, PD_SPEC_REV_3, true, false},
+      {9.0f, PD_SPEC_REV_3, true, false},
+      {12.0f, PD_SPEC_REV_3, true, false},
+      {15.0f, PD_SPEC_REV_3, true, false},
+      {20.0f, PD_SPEC_REV_3, true, false},
+      {7.4f, PD_SPEC_REV_3, false, false},
+      // PD 2.0 has no augmented objects
+      {7.4f, PD_SPEC_REV_2, true, false},
+      {11.0f, PD_SPEC_REV_2, true, false},
+      {9.0f, PD_SPEC_REV_2, true, false},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << c.request << " V, pps " << c.pps << ", revision " << int(c.rev) + 1);
+    FakePhy pd;
+    pd.set_pps(c.pps);
+    pd.set_request_voltage(c.request);
+    pd.receive_source_caps(0, c.rev);
+    pd.receive(PD_CNTRL_GET_SINK_CAP, 1);
+    ASSERT_EQ(pd.sent.size(), 2u);
+    const PdMsg &caps = pd.sent[1];
+    ASSERT_EQ(caps.type, PD_DATA_SINK_CAP);
+    const uint32_t v = static_cast<uint32_t>(std::lround(c.request * 10.0f));  // 100 mV units
+    if (v == 50) {
+      ASSERT_EQ(caps.num_of_obj, 1);
+      continue;
+    }
+    ASSERT_EQ(caps.num_of_obj, 2);
+    // 5 V fixed supply with Higher Capability first
+    EXPECT_EQ(caps.data_objects[0] >> 30, 0u);
+    EXPECT_EQ((caps.data_objects[0] >> 10) & 0x3FF, 100u);
+    EXPECT_TRUE(caps.data_objects[0] & (1u << 28));
+    if (c.pps_object) {
+      // Sink SPR PPS APDO: min = max = request (100 mV units), 3 A (50 mA units), nothing else set
+      EXPECT_EQ(caps.data_objects[1], (3u << 30) | (v << 17) | (v << 8) | 60u);
+    } else {
+      // Fixed supply at the request (50 mV units), 3 A (10 mA units), nothing else set
+      EXPECT_EQ(caps.data_objects[1], ((v * 2) << 10) | 300u);
+    }
   }
 }
 

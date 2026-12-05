@@ -2,7 +2,7 @@
 
 #ifdef USE_ESP32
 
-#include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #include "esphome/core/application.h"
@@ -34,6 +34,8 @@ static constexpr uint32_t IDLE_POLL_INTERVAL_MS = 1000;
 static constexpr uint32_t SOURCE_CAP_WAIT_MS = 5000;
 // Time to wait after each GET_SOURCE_CAP / soft reset before the next recovery step
 static constexpr uint32_t SOURCE_CAP_RETRY_MS = 2500;
+// Longest time from asking for source capabilities until they arrive or the attempt ends
+static constexpr uint32_t SOURCE_CAP_ATTEMPT_MS = 2 * SOURCE_CAP_RETRY_MS;
 // Upper bound on back-to-back interrupt handling while INT_N stays asserted
 static constexpr uint8_t MAX_IRQ_ROUNDS = 8;
 // BC_LVL is read this many extra times to confirm a stable measurement
@@ -156,7 +158,9 @@ void FUSB302B::publish_contract_(PackedContract contract) {
       this->contract_text_sensor_->publish_state("Detached");
     } else {
       char buf[24];
-      snprintf(buf, sizeof(buf), "%.2fA @ %.0fV", contract.current(), contract.voltage());
+      const bool pps = contract.is_pps();
+      snprintf(buf, sizeof(buf), "%.2fA @ %.*fV%s", contract.current(), pps ? 1 : 0, contract.voltage(),
+               pps ? " PPS" : "");
       this->contract_text_sensor_->publish_state(buf);
     }
   }
@@ -166,8 +170,9 @@ void FUSB302B::publish_contract_(PackedContract contract) {
 void FUSB302B::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "FUSB302B:\n"
-                "  Request Voltage: %u V",
-                this->get_request_voltage());
+                "  Request Voltage: %.1f V\n"
+                "  PPS: %s",
+                this->get_request_voltage(), YESNO(this->pps_));
   LOG_I2C_DEVICE(this);
   LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
 #ifdef USE_SENSOR
@@ -186,13 +191,13 @@ void FUSB302B::on_shutdown() {
     xTaskNotify(this->task_.get_handle(), NOTIFY_STOP, eSetBits);
 }
 
-void FUSB302B::request_voltage(int voltage) {
-  if (voltage < MIN_REQUEST_VOLTAGE || voltage > MAX_REQUEST_VOLTAGE) {
-    ESP_LOGW(TAG, "Requested %d V is outside %u-%u V, clamping", voltage, MIN_REQUEST_VOLTAGE, MAX_REQUEST_VOLTAGE);
+void FUSB302B::request_voltage(float voltage) {
+  if (std::isnan(voltage) || voltage < MIN_REQUEST_VOLTAGE || voltage > MAX_REQUEST_VOLTAGE) {
+    ESP_LOGW(TAG, "Requested %.1f V is outside %u-%u V, clamping", voltage, MIN_REQUEST_VOLTAGE, MAX_REQUEST_VOLTAGE);
   }
-  this->set_request_voltage(static_cast<uint8_t>(std::clamp<int>(voltage, MIN_REQUEST_VOLTAGE, MAX_REQUEST_VOLTAGE)));
+  this->set_request_voltage(voltage);
   if (this->is_failed()) {
-    ESP_LOGW(TAG, "Cannot request %u V, the component failed", this->get_request_voltage());
+    ESP_LOGW(TAG, "Cannot request %.1f V, the component failed", this->get_request_voltage());
     // loop() no longer runs, so fire the trigger from the scheduler. Calling it here directly would recurse if the
     // automation requests a voltage again.
     App.scheduler.set_timeout(this, 0, [this]() { this->request_failed_callback_.call(); });
@@ -248,9 +253,15 @@ void FUSB302B::run_task_() {
     // Waits for a pending Wait retry to end in a contract or a failure, so the two sequences never overlap
     if (this->request_pending_ && !this->retry_request_pending_ && !this->check_ams_()) {
       this->request_pending_ = false;
-      this->start_negotiation_();
+      // Once the capabilities are asked for, restarting would only put them off; they are compared with the newest
+      // voltage anyway. Waiting for the source to send them on its own is cut short as before.
+      if (!this->waiting_for_source_caps_ || this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_WAIT)
+        this->start_negotiation_();
     }
     this->check_source_caps_();
+    // A negotiation in progress sends a request of its own
+    if (!this->waiting_for_source_caps_)
+      this->check_pps_keepalive_();
   }
 }
 
@@ -527,7 +538,7 @@ void FUSB302B::enter_error_() {
 }
 
 void FUSB302B::start_negotiation_() {
-  ESP_LOGD(TAG, "Requesting source capabilities for %u V", this->get_request_voltage());
+  ESP_LOGD(TAG, "Requesting source capabilities for %.1f V", this->get_request_voltage());
   this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_GET_PENDING);
 }
 
@@ -543,6 +554,16 @@ void FUSB302B::send_soft_reset_() {
   }
   // The source answers a soft reset with new source capabilities
   this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_SOFT_RESET_SENT);
+}
+
+void FUSB302B::source_caps_not_received_() {
+  // A soft reset would wait another SOURCE_CAP_RETRY_MS without keepalives, so a PPS source could drop the contract
+  if (PackedContract{this->contract_}.is_pps()) {
+    this->source_caps_failed_();
+    return;
+  }
+  ESP_LOGD(TAG, "Sending soft reset");
+  this->send_soft_reset_();
 }
 
 void FUSB302B::source_caps_failed_() {
@@ -566,6 +587,11 @@ void FUSB302B::start_source_cap_wait_(SourceCapStep step) {
 void FUSB302B::check_source_caps_() {
   if (!this->waiting_for_source_caps_ || this->check_ams_())
     return;
+  // The keepalive never waits for capabilities past its deadline. Before Get_Source_Cap is sent, it goes first.
+  if (this->source_cap_step_ != SourceCapStep::SOURCE_CAP_STEP_GET_PENDING && this->pps_keepalive_due_within_(0)) {
+    this->source_caps_failed_();
+    return;
+  }
   const uint32_t elapsed = millis() - this->source_cap_step_start_;
   switch (this->source_cap_step_) {
     case SourceCapStep::SOURCE_CAP_STEP_WAIT:
@@ -577,14 +603,24 @@ void FUSB302B::check_source_caps_() {
     case SourceCapStep::SOURCE_CAP_STEP_GET_PENDING:
       // Checked first, since sink_tx_ok() may enter the error state. A soft reset needs no SinkTxOk.
       if (millis() - this->source_cap_step_start_ >= SOURCE_CAP_RETRY_MS) {
-        ESP_LOGD(TAG, "Source did not allow requesting its capabilities, sending soft reset");
-        this->send_soft_reset_();
+        ESP_LOGD(TAG, "Source did not allow requesting its capabilities");
+        this->source_caps_not_received_();
+        return;
+      }
+      // A keepalive that falls due before the capabilities could arrive is sent first; they are asked for once it
+      // completes. After a lost keepalive the source is not answering, so the attempt ends and the keepalive repeats.
+      if (this->pps_keepalive_due_within_(SOURCE_CAP_ATTEMPT_MS)) {
+        if (this->pps_keepalive_lost_()) {
+          this->source_caps_failed_();
+        } else {
+          this->check_pps_keepalive_(SOURCE_CAP_ATTEMPT_MS);
+        }
         return;
       }
       if (!this->can_start_ams_())
         return;
       if (!this->send_message(this->make_control_msg_(PD_CNTRL_GET_SOURCE_CAP))) {
-        this->send_soft_reset_();
+        this->source_caps_not_received_();
         return;
       }
       this->source_cap_step_ = SourceCapStep::SOURCE_CAP_STEP_GET_SENT;
@@ -592,8 +628,8 @@ void FUSB302B::check_source_caps_() {
     case SourceCapStep::SOURCE_CAP_STEP_GET_SENT:
       if (elapsed < SOURCE_CAP_RETRY_MS)
         return;
-      ESP_LOGD(TAG, "No source capabilities received, sending soft reset");
-      this->send_soft_reset_();
+      ESP_LOGD(TAG, "No source capabilities received");
+      this->source_caps_not_received_();
       return;
     case SourceCapStep::SOURCE_CAP_STEP_SOFT_RESET_SENT:
       if (elapsed < SOURCE_CAP_RETRY_MS)

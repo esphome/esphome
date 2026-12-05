@@ -14,12 +14,20 @@ static constexpr uint32_t AMS_TIMEOUT_MS = 2000;
 // tSinkRequest: delay before repeating a request that the source answered with Wait
 static constexpr uint32_t SINK_REQUEST_MS = 100;
 static constexpr uint8_t MAX_WAIT_RETRIES = 10;
+// A PPS source drops the contract after tPPSTimeout (12-15 s) without a request; the sink must send one at least every
+// tPPSRequest (10 s). The idle PHY task wakes every second, so it goes out after 8-9 s, leaving 1-2 s for a source
+// that is not ready to receive it.
+static constexpr uint32_t PPS_KEEPALIVE_MS = 8000;
+// Delay before repeating a keepalive that the source did not answer
+static constexpr uint32_t PPS_KEEPALIVE_RETRY_MS = 1000;
 
 // USB PD 6.4.1.3.1 Sink Fixed Supply Power Data Object flags; only the first (5 V) object carries them
 static constexpr uint32_t SINK_PDO_HIGHER_CAPABILITY = 1u << 28;
 static constexpr uint32_t SINK_PDO_USB_COMMS_CAPABLE = 1u << 26;
 // Operational current advertised for every sink object: 3 A (300 x 10 mA)
 static constexpr uint16_t SINK_PDO_CURRENT = 300;
+// Fixed supply voltages that sources offer, in 100 mV units
+static constexpr uint16_t FIXED_SUPPLY_VOLTAGES[] = {50, 90, 120, 150, 200};
 
 // USB PD 6.4.1.2.3 Source Fixed Supply Power Data Object; other PDO types only report their type
 static PdContract parse_pdo(uint32_t pdo) {
@@ -36,6 +44,20 @@ static PdContract parse_pdo(uint32_t pdo) {
 static constexpr uint32_t sink_fixed_pdo(uint16_t voltage, uint16_t current) {
   return (static_cast<uint32_t>(PD_PDO_TYPE_FIXED_SUPPLY) << 30) | (static_cast<uint32_t>(voltage & 0x3FF) << 10) |
          (current & 0x3FF);
+}
+
+// USB PD 6.4.1.3.4.1 Sink SPR Programmable Power Supply APDO; voltages in 100 mV units, current in 50 mA units
+static constexpr uint32_t sink_pps_apdo(uint16_t min_v, uint16_t max_v, uint16_t current) {
+  return (static_cast<uint32_t>(PD_PDO_TYPE_AUGMENTED) << 30) | (static_cast<uint32_t>(max_v & 0xFF) << 17) |
+         (static_cast<uint32_t>(min_v & 0xFF) << 8) | (current & 0x7F);
+}
+
+static bool is_fixed_supply_voltage(uint16_t voltage) {
+  for (uint16_t fixed : FIXED_SUPPLY_VOLTAGES) {
+    if (fixed == voltage)
+      return true;
+  }
+  return false;
 }
 
 void PdMsg::set_header(uint16_t header) {
@@ -79,6 +101,8 @@ void PowerDelivery::reset_protocol_(bool reset_revision) {
   this->last_received_msg_id_ = 255;
   this->msg_counter_ = 0;
   this->active_ams_ = false;
+  this->keepalive_active_ = false;
+  this->keepalive_failure_reported_ = false;
   this->ps_rdy_expected_ = false;
   this->retry_request_pending_ = false;
   this->wait_retries_ = 0;
@@ -122,9 +146,12 @@ void PowerDelivery::set_ams_(bool active) {
 
 bool PowerDelivery::check_ams_() {
   if (this->active_ams_ && millis() - this->ams_start_ > AMS_TIMEOUT_MS) {
+    const bool keepalive = this->keepalive_active_;
     this->set_ams_(false);
     // Every sequence carries a request. In TRANSITION, check_transition_timeout_() handles the missing PS_RDY.
-    if (this->state_ != PdState::PD_STATE_TRANSITION) {
+    if (keepalive) {
+      this->keepalive_failed_();
+    } else if (this->state_ != PdState::PD_STATE_TRANSITION) {
       ESP_LOGW(TAG, "Source did not complete the request in time");
       this->request_failed_();
     }
@@ -139,7 +166,7 @@ void PowerDelivery::check_request_retry_() {
   if (this->uses_sink_tx_ok_() && millis() - this->wait_received_ms_ > AMS_TIMEOUT_MS) {
     ESP_LOGW(TAG, "Source did not allow repeating the request in time");
     this->retry_request_pending_ = false;
-    this->request_failed_();
+    this->repeat_failed_();
     return;
   }
   if (!this->can_start_ams_())
@@ -153,14 +180,63 @@ void PowerDelivery::check_request_retry_() {
   } else {
     ESP_LOGW(TAG, "Giving up repeating the request");
     this->retry_request_pending_ = false;
+    this->repeat_failed_();
+  }
+}
+
+bool PowerDelivery::pps_keepalive_due_within_(uint32_t ms) const {
+  if (this->state_ != PdState::PD_STATE_EXPLICIT_CONTRACT || this->accepted_contract_.type != PD_PDO_TYPE_AUGMENTED)
+    return false;
+  return ms >= PPS_KEEPALIVE_MS || millis() - this->request_sent_ms_ >= PPS_KEEPALIVE_MS - ms;
+}
+
+void PowerDelivery::check_pps_keepalive_(uint32_t lead_ms) {
+  if (this->state_ != PdState::PD_STATE_EXPLICIT_CONTRACT || this->accepted_contract_.type != PD_PDO_TYPE_AUGMENTED ||
+      this->retry_request_pending_ || this->check_ams_() || !this->pps_keepalive_due_within_(lead_ms))
+    return;
+  if (!this->can_start_ams_()) {
+    // A source that keeps SinkTxNG would otherwise hold the keepalive back until it drops the contract
+    if (millis() - this->request_sent_ms_ > PPS_KEEPALIVE_MS + AMS_TIMEOUT_MS)
+      this->keepalive_failed_();
+    return;
+  }
+  ESP_LOGV(TAG, "Repeating the PPS request");
+  // The same contract again, so Accept and PS_RDY change nothing that is published
+  this->requested_contract_ = this->accepted_contract_;
+  this->last_rdo_ = this->contract_rdo_;
+  this->wait_retries_ = 0;
+  this->keepalive_active_ = true;
+  if (!this->send_request_())
+    this->keepalive_failed_();
+}
+
+void PowerDelivery::keepalive_failed_() {
+  ESP_LOGW(TAG, "PPS request not completed, repeating it");
+  // Due again in PPS_KEEPALIVE_RETRY_MS, well before the source drops the contract
+  this->request_sent_ms_ = millis() - (PPS_KEEPALIVE_MS - PPS_KEEPALIVE_RETRY_MS);
+  // Once until the next PS_RDY, so a source that stays silent does not fire the trigger every second
+  if (!this->keepalive_failure_reported_) {
+    this->keepalive_failure_reported_ = true;
+    this->on_request_failed();
+  }
+}
+
+void PowerDelivery::repeat_failed_() {
+  if (this->keepalive_active_) {
+    this->keepalive_failed_();
+  } else {
     this->request_failed_();
   }
 }
 
 bool PowerDelivery::send_request_() {
   this->set_ams_(true);
-  if (this->send_message(this->make_data_msg_(PD_DATA_REQUEST, &this->last_rdo_, 1)))
+  if (this->send_message(this->make_data_msg_(PD_DATA_REQUEST, &this->last_rdo_, 1))) {
+    // Another request keeps the deadline of the contract in place until the source accepts it
+    if (this->keepalive_active_)
+      this->request_sent_ms_ = millis();
     return true;
+  }
   ESP_LOGW(TAG, "Sending the request failed");
   this->set_ams_(false);
   return false;
@@ -187,6 +263,11 @@ void PowerDelivery::handle_transmit_failed_() {
   // message and only its GoodCRC was lost, so reusing the MessageID would make it drop the next one as a repeat.
   ESP_LOGD(TAG, "Message %u not acknowledged", this->msg_counter_ % 8);
   this->msg_counter_++;
+  // No answer can follow, so repeat the keepalive without waiting for the sequence to time out
+  if (this->active_ams_ && this->keepalive_active_) {
+    this->set_ams_(false);
+    this->keepalive_failed_();
+  }
 }
 
 void PowerDelivery::handle_message_(const PdMsg &msg) {
@@ -250,6 +331,7 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
         break;
       }
       this->ps_rdy_expected_ = true;
+      this->request_sent_ms_ = millis();
       if (this->requested_contract_ != this->accepted_contract_)
         this->set_state_and_contract_(PdState::PD_STATE_TRANSITION, this->requested_contract_);
       break;
@@ -260,6 +342,8 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
         break;
       }
       this->set_ams_(false);
+      this->contract_rdo_ = this->last_rdo_;
+      this->keepalive_failure_reported_ = false;
       this->set_state_(PdState::PD_STATE_EXPLICIT_CONTRACT);
       break;
     case PD_CNTRL_REJECT:
@@ -284,7 +368,7 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
         this->wait_received_ms_ = millis();
       } else {
         ESP_LOGW(TAG, "Source kept answering Wait, giving up");
-        this->request_failed_();
+        this->repeat_failed_();
       }
       break;
     case PD_CNTRL_PING:
@@ -293,13 +377,18 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
     case PD_CNTRL_GET_SINK_CAP: {
       // 5 V first, then the requested voltage. Higher Capability tells the source that 5 V is not enough for
       // full operation.
-      const uint16_t request_v = this->request_voltage_ * 20;  // 50 mV units
+      const uint16_t request = this->request_voltage_;  // 100 mV units
+      const uint16_t request_v = request * 2;           // 50 mV units
       uint32_t pdos[2];
       uint8_t count = 0;
       pdos[count++] = sink_fixed_pdo(100, SINK_PDO_CURRENT) | SINK_PDO_USB_COMMS_CAPABLE |
                       (request_v > 100 ? SINK_PDO_HIGHER_CAPABILITY : 0);
-      if (request_v > 100)
+      // A voltage no fixed supply offers can only come from PPS, which needs PD 3.0
+      if (this->pps_ && this->spec_revision_ == PD_SPEC_REV_3 && !is_fixed_supply_voltage(request)) {
+        pdos[count++] = sink_pps_apdo(request, request, SINK_PDO_CURRENT / 5);
+      } else if (request_v > 100) {
         pdos[count++] = sink_fixed_pdo(request_v, SINK_PDO_CURRENT);
+      }
       this->send_message(this->make_data_msg_(PD_DATA_SINK_CAP, pdos, count));
       break;
     }
@@ -326,13 +415,24 @@ void PowerDelivery::handle_soft_reset_(const PdMsg &msg) {
 }
 
 void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
-  // Pick the highest fixed supply PDO that does not exceed the requested voltage.
-  // The first PDO is always the 5 V fixed supply.
-  const uint16_t request_v = this->request_voltage_ * 20;  // 50 mV units
+  // A fixed supply at exactly the requested voltage, else a PPS range that covers it, else the highest fixed supply
+  // below it. The first PDO is always the 5 V fixed supply.
+  const uint16_t request = this->request_voltage_;  // 100 mV units
+  const uint16_t request_v = request * 2;           // 50 mV units
   PdContract selected{};
-  uint8_t position = 0;  // 1-based object position, 0 = none
+  uint8_t position = 0;      // 1-based object position, 0 = none
+  uint8_t pps_position = 0;  // first PPS object that covers the request
+  uint8_t pps_current = 0;   // 50 mA units
   for (uint8_t idx = 0; idx < msg.num_of_obj; idx++) {
-    PdContract info = parse_pdo(msg.data_objects[idx]);
+    const uint32_t pdo = msg.data_objects[idx];
+    PdContract info = parse_pdo(pdo);
+    // USB PD 6.4.1.2.4.1 SPR Programmable Power Supply APDO (bits 29:28 = 0); other augmented types are skipped.
+    // Voltages in 100 mV units, current in 50 mA units.
+    if (info.type == PD_PDO_TYPE_AUGMENTED && ((pdo >> 28) & 0x3) == 0 && pps_position == 0 &&
+        ((pdo >> 8) & 0xFF) <= request && request <= ((pdo >> 17) & 0xFF)) {
+      pps_position = idx + 1;
+      pps_current = pdo & 0x7F;
+    }
     if (info.type != PD_PDO_TYPE_FIXED_SUPPLY)
       continue;
     if (position == 0 || (info.max_v <= request_v && info.max_v > selected.max_v)) {
@@ -343,7 +443,14 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
 
   // USB PD 6.4.2 Request Data Object: no USB suspend (bit 24), USB communications capable (bit 25)
   uint32_t rdo = (1u << 24) | (1u << 25);
-  if (position == 0) {
+  // A fixed supply with exactly the requested voltage is preferred; PPS needs PD 3.0
+  if (this->pps_ && this->spec_revision_ == PD_SPEC_REV_3 && pps_position != 0 &&
+      (position == 0 || selected.max_v != request_v)) {
+    // Programmable Request Data Object: output voltage in 20 mV units, operating current in 50 mA units
+    selected = PdContract{PD_PDO_TYPE_AUGMENTED, request_v, static_cast<uint16_t>(pps_current * 5)};
+    position = pps_position;
+    rdo |= (static_cast<uint32_t>(request * 5) << 9) | pps_current;
+  } else if (position == 0) {
     ESP_LOGW(TAG, "No usable PDO in source capabilities, requesting 5 V");
     // Object 1 (5 V fixed supply), 300 mA maximum, 100 mA operating current
     selected = PdContract{PD_PDO_TYPE_FIXED_SUPPLY, 100, 30};
@@ -355,9 +462,11 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
     rdo |= (current << 0) | (current << 10);
   }
   rdo |= static_cast<uint32_t>(position) << 28;
-  ESP_LOGD(TAG, "Requesting PDO %u: %.2f V", position, selected.max_v * 0.05f);
+  ESP_LOGD(TAG, "Requesting PDO %u: %.2f V%s", position, selected.max_v * 0.05f,
+           selected.type == PD_PDO_TYPE_AUGMENTED ? LOG_STR_LITERAL(" (PPS)") : LOG_STR_LITERAL(""));
   this->requested_contract_ = selected;
   this->last_rdo_ = rdo;
+  this->keepalive_active_ = false;
   this->retry_request_pending_ = false;
   this->wait_retries_ = 0;
   // A repeat would come too late: the source resets if it gets no Request within tSenderResponse (24-30 ms)
