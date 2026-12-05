@@ -593,6 +593,7 @@ valve:
   - platform: template
     id: template_valve
     name: "Template Valve"
+    restore_mode: RESTORE
     lambda: |-
       if (id(template_some_binary_sensor).state) {
         return VALVE_OPEN;
@@ -660,6 +661,7 @@ text:
 alarm_control_panel:
   - platform: template
     name: Alarm Panel
+    restore_mode: RESTORE_DEFAULT_DISARMED
     codes:
       - "1234"
 
@@ -789,6 +791,7 @@ water_heater:
   - platform: template
     id: template_water_heater
     name: "Template Water Heater"
+    restore_mode: RESTORE
     optimistic: true
     current_temperature: !lambda "return 42.0f;"
     target_temperature: !lambda "return 60.0f;"
