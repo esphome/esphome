@@ -725,7 +725,8 @@ inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now)
 }
 
 // Inlined into Application::run_due_polls_(), where the table bounds are constants
-inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now) {
+inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(PollingComponent *const *first,
+                                                                      PollingComponent *const *last, uint32_t now) {
   // Nothing armed: the walk runs again in about 24 days and finds the same
   App.next_poll_due_ = now + std::numeric_limits<int32_t>::max();
   const uint32_t tick = now;
