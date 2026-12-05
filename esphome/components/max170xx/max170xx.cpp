@@ -90,9 +90,10 @@ template<Model MODEL> void MAX170xxComponent<MODEL>::sleep_mode() {
   if (!this->ready_for_update_())
     return;
 
-  // Work still pending would otherwise run against a sleeping gauge
+  // A clear still pending would otherwise run against a sleeping gauge. The quick-start check waits for a longer
+  // wake: VCELL may not have updated yet, and a quick-start needs up to 250 ms awake to finish.
   if (this->cancel_timeout(WAKE_TIMEOUT_ID))
-    this->after_wake_();
+    this->clear_wake_alert_();
 
   if constexpr (MODEL == Model::MODEL_MAX17048) {
     if (!this->write_byte_16(REG_MODE, MODE_EN_SLEEP)) {

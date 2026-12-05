@@ -50,6 +50,7 @@ class RegisterBus final : public i2c::I2CBus {
 class Gauge43 final : public MAX170xxComponent<Model::MODEL_MAX17043> {
  public:
   void update() override {}
+  using MAX170xxComponent::after_wake_;
   using MAX170xxComponent::clear_wake_alert_;
   using MAX170xxComponent::configure_;
   using MAX170xxComponent::configured_;
@@ -61,6 +62,7 @@ class Gauge43 final : public MAX170xxComponent<Model::MODEL_MAX17043> {
 class Gauge48 final : public MAX170xxComponent<Model::MODEL_MAX17048> {
  public:
   void update() override {}
+  using MAX170xxComponent::after_wake_;
   using MAX170xxComponent::clear_wake_alert_;
   using MAX170xxComponent::configure_;
   using MAX170xxComponent::configured_;
@@ -240,7 +242,17 @@ TEST(MAX170xxTest, QuickStartCheckOnSilentBusWritesNothing) {
   EXPECT_TRUE(f.gauge.status_has_warning());
 }
 
-TEST(MAX170xxTest, SleepModeQuickStartsBeforeSleepingWhenLevelIsWrong) {
+TEST(MAX170xxTest, AfterWakeClearsAlertThenQuickStartsWhenLevelIsWrong) {
+  Fixture<Gauge48> f;
+  f.bus.registers[REG_CONFIG] = 0x973C;
+  f.bus.registers[REG_STATUS] = 0x1100;
+  f.bus.registers[REG_VCELL] = vcell_raw(4100);
+  f.bus.registers[REG_SOC] = 0x00B3;
+  f.gauge.after_wake_();
+  EXPECT_EQ(f.bus.writes, (std::vector<Write>{{0x0C, 0x971C}, {0x1A, 0x0100}, QUICK_START_WRITE}));
+}
+
+TEST(MAX170xxTest, SleepModeSoonAfterWakeLeavesQuickStartForLater) {
   Fixture<Gauge48> f;
   f.bus.registers[REG_CONFIG] = 0x979C;
   f.gauge.setup();
@@ -248,9 +260,8 @@ TEST(MAX170xxTest, SleepModeQuickStartsBeforeSleepingWhenLevelIsWrong) {
   f.bus.registers[REG_SOC] = 0x00B3;
   f.bus.writes.clear();
   f.gauge.sleep_mode();
-  // EnSleep is written after the quick-start, which clears it
-  EXPECT_EQ(f.bus.writes,
-            (std::vector<Write>{{0x0C, 0x971C}, {0x1A, 0x0000}, QUICK_START_WRITE, {0x06, 0x2000}, {0x0C, 0x979C}}));
+  // Quick-starting here would put the gauge to sleep before the new estimate is ready
+  EXPECT_EQ(f.bus.writes, (std::vector<Write>{{0x0C, 0x971C}, {0x1A, 0x0000}, {0x06, 0x2000}, {0x0C, 0x979C}}));
 }
 
 TEST(MAX170xxTest, SleepModeOnSilentBusWritesNothing) {
