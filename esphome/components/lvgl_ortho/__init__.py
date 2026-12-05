@@ -128,7 +128,9 @@ def _final_validate(config):
         raise cv.Invalid("native_optimized requires native_dsi, ppa and cores: 1")
     if config["native_dsi"]:
         if panel_config.get("framebuffers") != 3:
-            raise cv.Invalid("native_dsi requires the mipi_dsi display to set framebuffers: 3")
+            raise cv.Invalid(
+                "native_dsi requires the mipi_dsi display to set framebuffers: 3"
+            )
         for key in ("pixel_mode", "color_depth"):
             if str(panel_config.get(key, "")).removesuffix("bit") != "16":
                 raise cv.Invalid("native_dsi requires a native RGB565 panel")

@@ -448,8 +448,8 @@ void MipiDsi::update_comm_warning_() {
 }
 
 bool MipiDsi::poll_framebuffer_fence() {
-  if (in_isr_context() || !is_main_loop_thread() || !this->supports_native_presentation(true) ||
-      this->presenting_ || this->presentation_failed_)
+  if (in_isr_context() || !is_main_loop_thread() || !this->supports_native_presentation(true) || this->presenting_ ||
+      this->presentation_failed_)
     return false;
   while (this->pending_completions_ != 0) {
     if (xSemaphoreTake(this->frame_complete_, 0) != pdTRUE)
