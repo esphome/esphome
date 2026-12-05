@@ -294,7 +294,10 @@ optional<float> or_filter_new_value(Filter **filters, size_t count, float value,
 }
 
 // TimeoutFilterBase
-void TimeoutFilterBase::arm_timeout_() { this->arm_poller_(millis() + poll_deadline_interval(this->update_interval_)); }
+optional<float> TimeoutFilterBase::new_value(float value) {
+  this->arm_poller_(millis() + poll_deadline_interval(this->update_interval_));
+  return value;
+}
 
 void TimeoutFilterBase::update() {
   this->stop_poller();
@@ -306,14 +309,7 @@ float TimeoutFilterBase::get_setup_priority() const { return setup_priority::HAR
 // TimeoutFilterLast - "last" mode implementation
 optional<float> TimeoutFilterLast::new_value(float value) {
   this->pending_value_ = value;
-  this->arm_timeout_();
-  return value;
-}
-
-// TimeoutFilterConfigured - configured value mode implementation
-optional<float> TimeoutFilterConfigured::new_value(float value) {
-  this->arm_timeout_();
-  return value;
+  return TimeoutFilterBase::new_value(value);
 }
 
 // TimeoutThrottleFilter
