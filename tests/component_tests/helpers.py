@@ -134,8 +134,10 @@ def uart_full_config(
 def listener_blocks(main_cpp: str) -> str:
     """The flash listener blocks of ``main_cpp`` with whitespace collapsed; they must exist."""
     text = " ".join(main_cpp.split())
-    assert "esphome__listener_blocks PROGMEM" in text, "no flash listener blocks"
-    start = text.index("ESPHOME_FLASH_CONSTINIT static const struct {")
+    # The table's name gets a numbered suffix when a config id takes it, so find it by its declaration
+    marker = "ESPHOME_FLASH_CONSTINIT static const struct {"
+    assert marker in text, "no flash listener blocks"
+    start = text.index(marker)
     return text[start : text.index("esphome::callback_blocks_install(", start)]
 
 
