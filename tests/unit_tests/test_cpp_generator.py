@@ -959,6 +959,20 @@ class TestSharedProgmemArray:
         assert cg.is_static_pointer(static)
         assert not cg.is_static_pointer(dynamic)
 
+    def test_alias_keeps_the_storage_address_and_type(self) -> None:
+        CORE.config = {}
+        foo = ct.esphome_ns.namespace("foo")
+        derived = foo.class_("Derived")
+        static = cg.new_Pvariable(ID("static_obj", is_declaration=True, type=derived))
+        alias = cg.Pvariable(
+            ID("alias_obj", is_declaration=True, type=foo.class_("Base")),
+            static,
+        )
+        assert cg.static_pointer(static) == cg.StaticPointer(
+            cg.static_pointer_address(static), "foo::Derived"
+        )
+        assert cg.static_pointer(alias) == cg.static_pointer(static)
+
     def test_constexpr_and_const_arrays_are_not_shared(self) -> None:
         CORE.config = {}
         a = cg.shared_progmem_array("table", ct.uint8, [1], constexpr=False)

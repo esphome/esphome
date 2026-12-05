@@ -13,6 +13,7 @@ from esphome.components.web_server.ota import _web_server_ota_final_validate
 from esphome.const import CONF_ID, CONF_OTA, CONF_PLATFORM, CONF_WEB_SERVER
 from esphome.core import ID
 import esphome.final_validate as fv
+from tests.component_tests.helpers import registered_components
 
 
 def test_web_server_ota_generated(generate_main: Callable[[str], str]) -> None:
@@ -27,7 +28,7 @@ def test_web_server_ota_generated(generate_main: Callable[[str], str]) -> None:
     assert "global_web_server_base" in main_cpp
 
     # Check component is registered
-    assert "App.register_component_(web_server_webserverotacomponent_id" in main_cpp
+    assert "web_server_webserverotacomponent_id" in registered_components(main_cpp)
 
 
 def test_web_server_ota_with_callbacks(generate_main: Callable[[str], str]) -> None:
