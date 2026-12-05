@@ -4,7 +4,7 @@
 
 #include "esphome/core/helpers.h"
 
-namespace esphome::testing {
+namespace esphome::listener_testing {
 
 /// A constant listener block calling `fns` in order, laid out as generated setup() emits it. Declare it
 /// before the entity it is installed on, so it outlives the entity's manager as a block in flash does.
@@ -23,4 +23,4 @@ void install_listener_block(LazyCallbackManager<Sig> &manager, ConstantCallbackB
   callback_blocks_install(&block, 1);
 }
 
-}  // namespace esphome::testing
+}  // namespace esphome::listener_testing
