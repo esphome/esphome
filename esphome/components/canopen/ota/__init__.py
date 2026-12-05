@@ -25,16 +25,22 @@ from esphome.types import ConfigType
 CODEOWNERS = ["@mrk-its"]
 DEPENDENCIES = ["canopen"]
 
-# Platforms with an OTA flash backend (ota_backend_factory.h), as for `ota: - platform: esphome`
+# Platforms with an OTA flash backend (ota_backend_factory.h), as for `ota: - platform: esphome`, except LN882x (see
+# _UNSAFE_PLATFORMS)
 _SUPPORTED_PLATFORMS = [
     PLATFORM_ESP8266,
     PLATFORM_ESP32,
     PLATFORM_RP2,
     PLATFORM_BK72XX,
-    PLATFORM_LN882X,
     PLATFORM_RTL87XX,
     PLATFORM_HOST,
 ]
+# The image goes live before the host has checked its CRC and sent start. LN882x: the device image of a UF2 ends
+# before its flasher blocks, so the byte the backend holds back until end() doesn't keep it incomplete, and its
+# bootloader installs a complete download at the next reset.
+_UNSAFE_PLATFORMS = {
+    PLATFORM_LN882X: "a reset during an update would install the image before its CRC is checked",
+}
 # segments per SDO block when the hub's sdo_block_size isn't set: must fit the canbus platform's RX queue
 DEFAULT_SDO_BLOCK_SIZE = 16
 # the entries ProgramDownload::set_canopen() adds: 0x1F50 / 0x1F51 / 0x1F56 / 0x1F57, each subs 0 and 1, handlers
@@ -47,6 +53,10 @@ CANopenOTAComponent = canopen.ns.class_("CANopenOTAComponent", OTAComponent)
 
 
 def _validate_platform(config: ConfigType) -> ConfigType:
+    if (reason := _UNSAFE_PLATFORMS.get(CORE.target_platform)) is not None:
+        raise cv.Invalid(
+            f"ota canopen is not supported on {CORE.target_platform}: {reason}"
+        )
     if CORE.target_platform not in _SUPPORTED_PLATFORMS:
         raise cv.Invalid(
             f"ota canopen is not supported on {CORE.target_platform} (no OTA backend)"

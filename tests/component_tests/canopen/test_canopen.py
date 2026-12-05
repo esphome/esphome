@@ -413,19 +413,21 @@ def _defines() -> set[str]:
 
 
 @pytest.mark.parametrize(
-    ("platform", "valid"), [("esp32", True), ("esp8266", True), ("nrf52", False)]
+    ("platform", "valid"),
+    [("esp32", True), ("esp8266", True), ("nrf52", False), ("ln882x", False)],
 )
 def test_ota_platforms(
     platform: str, valid: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only where the OTA backend factory has a backend (nRF52 / Zephyr: none, the firmware wouldn't link)."""
+    """Only where the OTA backend factory has a backend (nRF52 / Zephyr: none, the firmware wouldn't link), and not
+    where a reset installs an unchecked image (LN882x)."""
     from esphome.components.canopen import ota as canopen_ota
 
     monkeypatch.setattr(type(CORE), "target_platform", property(lambda _: platform))
     if valid:
         assert canopen_ota._validate_platform({}) == {}
     else:
-        with pytest.raises(cv.Invalid, match="not supported on nrf52"):
+        with pytest.raises(cv.Invalid, match=f"not supported on {platform}"):
             canopen_ota._validate_platform({})
 
 
