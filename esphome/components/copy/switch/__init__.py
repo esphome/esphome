@@ -40,5 +40,5 @@ async def to_code(config: ConfigType) -> None:
     switch.register_state_listener(
         source,
         method=(var, CopySwitch, "on_source_state"),
-        setup_of=var,
+        follower=True,
     )

@@ -17,11 +17,10 @@ def test_value_listener_blocks(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Automations and followers in the order built, then setup-time listeners (MQTT) in setup order."""
+    """Automations and the copy in the order built, then the MQTT companion, a follower."""
     main_cpp = generate_main(component_config_path("value_listeners.yaml"))
     blocks = listener_blocks(main_cpp)
-    # No filters, so on_raw_value shares the value callbacks: the automations and the copy, then MQTT,
-    # which registered in its setup()
+    # No filters, so on_raw_value shares the value callbacks: the automations and the copy, then MQTT
     record = _record(blocks, "s_auto")
     assert "{(esphome::CallbackBlockHeader::FLASH | 4)}" in record
     entries = record.split("{(&esphome::callback_")[1:]
