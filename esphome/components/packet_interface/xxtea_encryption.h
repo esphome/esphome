@@ -63,7 +63,9 @@ class XxteaEncryption : public PacketInterface {
   // only once setup() succeeds
   uint32_t *tx_buffer_{nullptr};
   uint32_t *rx_buffer_;
+#ifdef USE_PACKET_INTERFACE_XXTEA_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
   uint32_t boot_{0};
   uint32_t counter_{0};
   uint32_t peer_boot_{0};
