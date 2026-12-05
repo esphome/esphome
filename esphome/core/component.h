@@ -198,7 +198,7 @@ class Component {
    */
   virtual void on_powerdown() {}
 
-  /// The state byte without COMPONENT_POLLER_ARMED, so it reads as it did before that bit existed.
+  /// The state byte without COMPONENT_POLLER_ARMED.
   uint8_t get_component_state() const { return static_cast<uint8_t>(this->component_state_ & ~COMPONENT_POLLER_ARMED); }
 
   /** Reset this component back to the construction state to allow setup to run again.
@@ -363,7 +363,7 @@ class Component {
 
  protected:
   friend class Application;
-  friend class PollingComponent;  // The poll walk reads component_state_ through Component *
+  friend class PollingComponent;  // run_due_polls() reads component_state_
   friend void ::setup();
   friend void ::original_setup();
 
@@ -557,7 +557,7 @@ class PollingComponent : public Component {
 
   /** Manually set the update interval in ms for this polling object.
    *
-   * update_interval is capped at about 24.8 days (INT32_MAX ms); longer intervals run every 24.8 days.
+   * Intervals over INT32_MAX ms (about 24.8 days) run every 24.8 days.
    *
    * @param update_interval The update interval in ms.
    */
@@ -581,17 +581,14 @@ class PollingComponent : public Component {
   void stop_poller();
 
  protected:
-  // Application walks its component list; tests walk a plain array through the same function
   friend class Application;
 
-  // Both defined in application.h, which has App
-  /// Run update() on each armed poller in [first, last) that is due at now and re-arm it; skips other components.
-  /// Returns the time after the last update(). Main loop only.
+  // Defined in application.h, which has App
+  /// Run and re-arm each due poller in [first, last); returns the time after the last update(). Main loop only.
   static inline uint32_t run_due_polls(Component *const *first, Component *const *last, uint32_t now);
   inline void arm_poller_(uint32_t deadline);
   bool is_poller_armed_() const { return (this->component_state_ & COMPONENT_POLLER_ARMED) != 0; }
-  /// The delay to the next deadline: 0 waits 1 ms so the loop still sleeps, and anything over INT32_MAX ms
-  /// (about 24.8 days) is capped
+  /// Clamp to [1, INT32_MAX] ms: 0 would keep the loop from sleeping
   static uint32_t poll_deadline_interval(uint32_t interval) {
     return std::clamp<uint32_t>(interval, 1, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
   }

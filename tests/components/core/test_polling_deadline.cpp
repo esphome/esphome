@@ -23,7 +23,6 @@ class TestPoller : public PollingComponent {
       this->on_update();
   }
 
-  // Walks only this poller, as Application walks its component list
   uint32_t run(uint32_t now) {
     Component *list[] = {this};
     return run_all(list, list + 1, now);
@@ -117,7 +116,7 @@ TEST(PollingDeadline, StartInsideUpdateWins) {
   poller.arm_at(now);
   poller.run(now);
   ASSERT_TRUE(poller.armed());
-  // The restart staggers by under 500 ms, so it cannot be the re-arm at now + 60000
+  // Stagger is under 500 ms, so this is the restart, not the re-arm at now + 60000
   EXPECT_LE(poller.next_update() - now, millis() - now + 500);
 }
 
@@ -127,7 +126,6 @@ TEST(PollingDeadline, FailedPollerIsSkippedUntilItRecovers) {
   poller.mark_failed();
   poller.run(0);
   EXPECT_EQ(poller.updates, 0);
-  // Still armed, so a component that sets itself up again polls again
   EXPECT_TRUE(poller.armed());
   EXPECT_EQ(poller.next_update(), 1000u);
   poller.reset_to_construction_state();
@@ -161,7 +159,7 @@ TEST(PollingDeadline, StartArmsUnlessNever) {
   }
 }
 
-// set_update_interval() takes effect at the due run's re-arm; never disarms, long intervals are capped
+// set_update_interval() applies at the due run's re-arm
 TEST(PollingDeadline, DueRunRearmsWithCurrentInterval) {
   struct Case {
     uint32_t interval;
@@ -185,7 +183,6 @@ TEST(PollingDeadline, DueRunRearmsWithCurrentInterval) {
   }
 }
 
-// A plain registered component that would reach update() if the walk took it for a poller
 class PlainComponent : public Component {
  public:
   uint8_t raw_state() const { return this->component_state_; }
@@ -210,7 +207,6 @@ TEST(PollingDeadline, ComponentStateHidesPollerBits) {
   TestPoller poller(1000);
   poller.arm_at(100);
   EXPECT_NE(poller.raw_state() & COMPONENT_POLLER_ARMED, 0);
-  // Still compares equal to the state constants
   EXPECT_EQ(poller.get_component_state(), COMPONENT_STATE_CONSTRUCTION);
 }
 

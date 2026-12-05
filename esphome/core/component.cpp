@@ -411,14 +411,14 @@ void PollingComponent::call_setup() {
   this->setup();
 }
 
-// Only App's registered components are walked, so a poller never registered with App does not poll
+// Only pollers registered with App are polled
 void PollingComponent::start_poller() {
   const uint32_t interval = this->get_update_interval();
   if (interval == SCHEDULER_DONT_RUN) {
     this->component_state_ &= ~COMPONENT_POLLER_ARMED;
     return;
   }
-  // First update() after a random share of the interval, as set_interval() does
+  // Stagger the first update() as set_interval() does
   this->arm_poller_(millis() + Scheduler::calculate_interval_offset(interval));
 }
 

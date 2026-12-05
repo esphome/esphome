@@ -31,7 +31,7 @@ class Scheduler {
   template<typename... Ts> friend class DelayAction;
 
  public:
-  /// Random delay in [0, min(interval / 2, 5 s)) before an interval's first run, to spread intervals out.
+  /// Random delay in [0, min(interval / 2, 5 s)) before an interval's first run.
   static uint32_t __attribute__((noinline)) calculate_interval_offset(uint32_t interval);
 
   /** Set a timeout with a const char* name.

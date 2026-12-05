@@ -483,7 +483,6 @@ class Application {
   void activate_looping_component_(uint16_t index);
   inline uint32_t ESPHOME_ALWAYS_INLINE scheduler_tick_(uint32_t now);
 
-  /// Lower the poll deadline to a newly armed PollingComponent deadline
   void note_poll_deadline_(uint32_t deadline) {
     if (static_cast<int32_t>(deadline - this->next_poll_due_) < 0)
       this->next_poll_due_ = deadline;
@@ -703,12 +702,12 @@ inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now)
 
 inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(Component *const *first, Component *const *last,
                                                                       uint32_t now) {
-  // Nothing armed: the walk runs again in about 24 days and finds the same
+  // Far default, lowered by each armed poller below
   App.next_poll_due_ = now + std::numeric_limits<int32_t>::max();
   const uint32_t tick = now;
   for (; first != last; ++first) {
     Component *component = *first;
-    // Only arm_poller_() sets the armed bit, so it also skips plain components
+    // Plain components never have the armed bit
     if ((component->component_state_ & COMPONENT_POLLER_ARMED) == 0)
       continue;
     auto *poller = static_cast<PollingComponent *>(component);
@@ -721,7 +720,7 @@ inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(Component 
       } else {
         poller->next_update_ = tick + poll_deadline_interval(interval);
       }
-      // Skipped while failed but kept armed: a component that recovers polls again
+      // A failed poller stays armed so it polls again once it recovers
       if (!poller->is_failed()) {
         LoopBlockingGuard guard{poller, nullptr, now};
         poller->update();

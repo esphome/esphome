@@ -1,10 +1,4 @@
-"""PollingComponent updates run from the App poll deadline.
-
-A 50ms poller keeps its cadence under a raised loop interval,
-stops on component.suspend, restarts on component.resume, and takes a new
-update_interval from component.resume. Plain set_interval lambdas, owned by the
-poller and self-keyed, keep their own cadence beside it, through the suspend too.
-"""
+"""PollingComponent updates run from the App poll deadline, through suspend and resume."""
 
 from __future__ import annotations
 

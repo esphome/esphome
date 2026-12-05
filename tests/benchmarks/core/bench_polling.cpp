@@ -17,8 +17,7 @@ class BenchPoller : public PollingComponent {
   int count{0};
 };
 
-// The PollingComponent deadline walk with 5 pollers due on every call, the counterpart of
-// Scheduler_Call_5IntervalsFiring. Fake time increases monotonically so every poller is due.
+// Counterpart of Scheduler_Call_5IntervalsFiring: 5 pollers due on every call
 static void Polling_Walk_5PollersFiring(benchmark::State &state) {
   BenchPoller pollers[5];
   Component *list[5];
