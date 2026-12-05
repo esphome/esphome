@@ -184,10 +184,10 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
         uint16_t segments = this->find_segments_(layout, codepoint);
         // ESP_LOGD("ht16k33_dev", "character %c: %d", (char)codepoint, segments);
 
-        if(layout.wiring_type == 0) {
-          //Adafruit wiring. TODO: make these defines?
+        if (layout.wiring_type == 0) {
+          // Adafruit wiring. TODO: make these defines?
           ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
-          ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char)codepoint, segments, digit);
+          ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char) codepoint, segments, digit);
           const uint8_t at = layout.digits[digit++];
           ram[at] |= segments;
 #ifdef USE_HT16K33_CHAR_WIDE_FONT
@@ -196,11 +196,11 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
 #endif
         }
 
-        else if(layout.wiring_type == 1) {
-          //Sparkfun wiring
-          //ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
-          //ESP_LOGD("ht16k33_dev", "character %c: %d at digit %u", (char)codepoint, segments, digit);
-          //ESP_LOGD("ht16k33_dev", "d1: %u", digit);
+        else if (layout.wiring_type == 1) {
+          // Sparkfun wiring
+          // ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
+          // ESP_LOGD("ht16k33_dev", "character %c: %d at digit %u", (char)codepoint, segments, digit);
+          // ESP_LOGD("ht16k33_dev", "d1: %u", digit);
           const uint8_t at = layout.digits[digit];
           for (uint8_t i = 0; i < 8; i++) {
             // i counts through the com positions
