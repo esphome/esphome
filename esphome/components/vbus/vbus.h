@@ -2,13 +2,14 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/uart/uart.h"
+#ifdef USE_VBUS_DATAGRAM
+#include "esphome/core/helpers.h"
+#endif
 
 #include <cstddef>
 #include <vector>
 
 namespace esphome::vbus {
-
-using message_parser_t = std::function<float(std::vector<uint8_t> &)>;
 
 class VBus;
 
@@ -39,23 +40,32 @@ class VBus final : public uart::UARTDevice, public Component {
   void loop() override;
 
   void register_listener(VBusListener *listener) { this->listeners_.push_back(listener); }
+#ifdef USE_VBUS_DATAGRAM
+  template<typename F> void add_on_datagram_callback(F &&callback) {
+    this->datagram_callback_.add(std::forward<F>(callback));
+  }
+#endif
 
  protected:
   // A telegram is <sync 0xaa> <9 or 15 byte header> [<6 byte frame> ...]; every other byte is 7-bit,
   // so a byte with bit 7 set that is not the sync byte always aborts the telegram in progress.
   enum class ParseState : uint8_t { PARSE_STATE_IDLE, PARSE_STATE_HEADER, PARSE_STATE_FRAMES };
 
-  ParseState state_{ParseState::PARSE_STATE_IDLE};
+  uint32_t last_rx_ms_{0};
   std::vector<uint8_t> buffer_;
-  uint8_t protocol_{0};
+  std::vector<VBusListener *> listeners_{};
+#ifdef USE_VBUS_DATAGRAM
+  CallbackManager<void(uint16_t, uint16_t, uint16_t, uint16_t, uint32_t)> datagram_callback_;
+#endif
   uint16_t source_{0};
   uint16_t dest_{0};
   uint16_t command_{0};
+  ParseState state_{ParseState::PARSE_STATE_IDLE};
+  uint8_t protocol_{0};
   uint8_t frames_{0};
   uint8_t cframe_{0};
-  uint8_t fbytes_[6]{};
   uint8_t fbcount_{0};
-  std::vector<VBusListener *> listeners_{};
+  uint8_t fbytes_[6]{};
 };
 
 }  // namespace esphome::vbus
