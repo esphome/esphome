@@ -1,0 +1,141 @@
+esphome:
+  name: feedback-loop-wake
+
+host:
+api:
+  batch_delay: 0ms
+logger:
+  level: DEBUG
+
+# Stand in for a motor started outside ESPHome
+switch:
+  - platform: template
+    name: "External Open"
+    id: external_open
+    optimistic: true
+  - platform: template
+    name: "External Close"
+    id: external_close
+    optimistic: true
+  - platform: template
+    name: "Open Endstop"
+    id: open_endstop_switch
+    optimistic: true
+  - platform: template
+    name: "Close Endstop"
+    id: close_endstop_switch
+    optimistic: true
+  - platform: template
+    name: "Open Obstacle"
+    id: open_obstacle_switch
+    optimistic: true
+  - platform: template
+    name: "Close Obstacle"
+    id: close_obstacle_switch
+    optimistic: true
+
+binary_sensor:
+  - platform: template
+    id: open_moving
+    internal: true
+    condition:
+      switch.is_on: external_open
+  - platform: template
+    id: close_moving
+    internal: true
+    condition:
+      switch.is_on: external_close
+  - platform: template
+    id: open_endstop
+    internal: true
+    condition:
+      switch.is_on: open_endstop_switch
+  - platform: template
+    id: close_endstop
+    internal: true
+    condition:
+      switch.is_on: close_endstop_switch
+  - platform: template
+    id: open_obstacle
+    internal: true
+    condition:
+      switch.is_on: open_obstacle_switch
+  - platform: template
+    id: close_obstacle
+    internal: true
+    condition:
+      switch.is_on: close_obstacle_switch
+  - platform: template
+    name: "Time Cover Loop Idle"
+    lambda: return id(time_cover).is_idle();
+  - platform: template
+    name: "Endstop Cover Loop Idle"
+    lambda: return id(endstop_cover).is_idle();
+
+cover:
+  - platform: feedback
+    name: "Time Cover"
+    id: time_cover
+    open_action:
+      - logger.log: "time_cover open"
+    close_action:
+      - logger.log: "time_cover close"
+    stop_action:
+      - logger.log: "time_cover stop"
+    open_duration: 2s
+    close_duration: 2s
+
+  - platform: feedback
+    name: "Max Duration Cover"
+    open_action:
+      - logger.log: "max_cover open"
+    close_action:
+      - logger.log: "max_cover close"
+    stop_action:
+      - logger.log: "max_cover stop"
+    open_duration: 3s
+    close_duration: 3s
+    max_duration: 1s
+
+  - platform: feedback
+    name: "Sensor Cover"
+    open_action:
+      - logger.log: "sensor_cover open"
+    close_action:
+      - logger.log: "sensor_cover close"
+    stop_action:
+      - logger.log: "sensor_cover stop"
+    open_duration: 4s
+    close_duration: 4s
+    open_sensor: open_moving
+    close_sensor: close_moving
+    update_interval: 200ms
+
+  # Endstops without movement sensors
+  - platform: feedback
+    name: "Endstop Cover"
+    id: endstop_cover
+    open_action:
+      - logger.log: "endstop_cover open"
+    close_action:
+      - logger.log: "endstop_cover close"
+    stop_action:
+      - logger.log: "endstop_cover stop"
+    open_duration: 4s
+    close_duration: 4s
+    open_endstop: open_endstop
+    close_endstop: close_endstop
+
+  - platform: feedback
+    name: "Obstacle Cover"
+    open_action:
+      - logger.log: "obstacle_cover open"
+    close_action:
+      - logger.log: "obstacle_cover close"
+    stop_action:
+      - logger.log: "obstacle_cover stop"
+    open_duration: 2s
+    close_duration: 2s
+    open_obstacle_sensor: open_obstacle
+    close_obstacle_sensor: close_obstacle
+    obstacle_rollback: 20%
