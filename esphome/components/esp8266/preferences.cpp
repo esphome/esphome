@@ -161,7 +161,8 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
   const size_t buffer_size = static_cast<size_t>(this->length_words) + 1;
   if (buffer_size > PREF_MAX_BUFFER_WORDS)
     return false;
-  uint32_t buffer[PREF_MAX_BUFFER_WORDS];
+  // Zeroed: clang-analyzer cannot tie the words load_words() fills to the check read at a symbolic offset
+  uint32_t buffer[PREF_MAX_BUFFER_WORDS]{};
   if (!load_words(this->in_flash, this->offset, buffer, buffer_size))
     return false;
   if (rtc_pref_decode(buffer, this->type, this->length_words, data, len))

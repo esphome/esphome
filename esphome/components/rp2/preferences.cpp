@@ -23,7 +23,7 @@ static constexpr size_t STORAGE_WORDS = RP2040_FLASH_STORAGE_SIZE / 4;
 // Records sit at byte offsets before the last word, which marks the format. Older firmware stored records with an
 // 8-bit check.
 static constexpr size_t FORMAT_WORD = STORAGE_WORDS - 1;
-static constexpr size_t RECORDS_SIZE = FORMAT_WORD * 4;
+static constexpr size_t RECORDS_BYTES = FORMAT_WORD * 4;
 static constexpr uint32_t FORMAT_MAGIC = 0x57503252;
 
 static bool s_prevent_write = false;             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -55,22 +55,22 @@ static bool write_bytes(size_t offset, const uint8_t *src, size_t n) {
 }
 
 bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (this->offset + len + RTC_PREF_CHECK_SIZE > RECORDS_SIZE)
+  if (this->offset + len + RTC_PREF_CHECK_SIZE > RECORDS_BYTES)
     return false;
-  uint8_t record[RECORDS_SIZE];
+  uint8_t record[RECORDS_BYTES];
   rtc_pref_encode_record(record, record_seed(this->type, len), len, data, len);
   return write_bytes(this->offset, record, len + RTC_PREF_CHECK_SIZE);
 }
 
 bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
-  if (this->offset + len + RTC_PREF_CHECK_SIZE > RECORDS_SIZE)
+  if (this->offset + len + RTC_PREF_CHECK_SIZE > RECORDS_BYTES)
     return false;
   if (rtc_pref_decode_record(storage_bytes() + this->offset, record_seed(this->type, len), len, data, len))
     return true;
   // Look where the previous firmware left it, in a copy of the flash sector
   const uint8_t *old =
       s_flash_snapshot.get(reinterpret_cast<const volatile uint32_t *>(&_EEPROM_start), STORAGE_WORDS, true);
-  if (rtc_pref_find_and_move(old, RECORDS_SIZE, 1, this->offset, record_seed(this->type, len), len, data, len,
+  if (rtc_pref_find_and_move(old, RECORDS_BYTES, 1, this->offset, record_seed(this->type, len), len, data, len,
                              rtc_pref_memory_reader(s_flash_storage), write_bytes))
     return true;
   // A sector of older firmware: the 8-bit check is too weak to search, so read only the value's own slot
@@ -97,7 +97,7 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
     this->old_flash_offset_ = old_start + length + 1;
   uint32_t start = this->current_flash_offset;
   uint32_t end = start + length + RTC_PREF_CHECK_SIZE;
-  if (end > RECORDS_SIZE) {
+  if (end > RECORDS_BYTES) {
     return {};
   }
   auto *pref = new RP2PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
