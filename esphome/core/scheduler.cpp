@@ -125,8 +125,8 @@ static void validate_static_string(uintptr_t addr, const char *text) {
 
 // Calculate random offset for interval timers
 // Extracted from set_timer_common_ to reduce code size - only needed for intervals, not timeouts
-uint32_t Scheduler::calculate_interval_offset_(uint32_t delay) {
-  uint32_t max_offset = std::min(delay / 2, MAX_INTERVAL_DELAY);
+uint32_t Scheduler::calculate_interval_offset(uint32_t interval) {
+  uint32_t max_offset = std::min(interval / 2, MAX_INTERVAL_DELAY);
   // Multiply-and-shift: uniform random in [0, max_offset) without floating point
   return static_cast<uint32_t>((static_cast<uint64_t>(random_uint32()) * max_offset) >> 32);
 }
@@ -201,7 +201,7 @@ void HOT Scheduler::set_timer_common_(const void *owner, SchedulerItem::Type typ
       if (type == SchedulerItem::INTERVAL) {
         item->interval = delay;
         // first execution happens immediately after a random smallish offset
-        offset = this->calculate_interval_offset_(delay);
+        offset = calculate_interval_offset(delay);
         item->set_next_execution(now_64 + offset);
       } else {
         item->interval = 0;

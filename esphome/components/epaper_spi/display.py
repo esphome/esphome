@@ -124,7 +124,7 @@ def model_schema(config):
             cv.Optional(CONF_ROTATION, default=0): validate_rotation,
             cv.Required(CONF_MODEL): cv.one_of(model.name, upper=True),
             cv.Optional(CONF_UPDATE_INTERVAL, default=cv.UNDEFINED): cv.All(
-                update_interval, cv.Range(min=minimum_update_interval)
+                cv.poll_update_interval, cv.Range(min=minimum_update_interval)
             ),
             cv.Optional(CONF_TRANSFORM): cv.Schema(
                 {

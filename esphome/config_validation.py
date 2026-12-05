@@ -1306,6 +1306,16 @@ def time_period_in_minutes_(value):
     return TimePeriodMinutes(**value.as_dict())
 
 
+# PollingComponent deadlines are 32-bit wrapping millisecond counts
+MAX_POLL_INTERVAL_MS = 2**31 - 1
+
+
+_poll_interval_range = Range(
+    max=TimePeriodMilliseconds(milliseconds=MAX_POLL_INTERVAL_MS),
+    msg=f"Interval must be at most {MAX_POLL_INTERVAL_MS}ms (about 24.8 days)",
+)
+
+
 def update_interval(value):
     if value == "never":
         return TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
@@ -1331,11 +1341,20 @@ def update_interval(value):
     return result
 
 
+def poll_update_interval(value: typing.Any) -> TimePeriodMilliseconds:
+    """update_interval of a PollingComponent: also at most MAX_POLL_INTERVAL_MS."""
+    result = update_interval(value)
+    if result.total_milliseconds == SCHEDULER_DONT_RUN:
+        return result
+    return _poll_interval_range(result)
+
+
 time_period = Any(time_period_str_unit, time_period_str_colon, time_period_dict)
 positive_time_period = All(time_period, Range(min=TimePeriod()))
 positive_time_period_milliseconds = All(
     positive_time_period, time_period_in_milliseconds_
 )
+poll_interval = All(positive_time_period_milliseconds, _poll_interval_range)
 positive_time_period_seconds = All(positive_time_period, time_period_in_seconds_)
 positive_time_period_minutes = All(positive_time_period, time_period_in_minutes_)
 time_period_microseconds = All(time_period, time_period_in_microseconds_)
@@ -2802,7 +2821,7 @@ def polling_component_schema(
         # See the docstring for the UX rationale.
         return COMPONENT_SCHEMA.extend(
             {
-                Required(CONF_UPDATE_INTERVAL): update_interval,
+                Required(CONF_UPDATE_INTERVAL): poll_update_interval,
             }
         )
     assert isinstance(default_update_interval, str)
@@ -2812,7 +2831,7 @@ def polling_component_schema(
                 CONF_UPDATE_INTERVAL,
                 default=default_update_interval,
                 visibility=visibility,
-            ): update_interval,
+            ): poll_update_interval,
         }
     )
 

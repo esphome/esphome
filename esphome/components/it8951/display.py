@@ -222,7 +222,9 @@ def _model_schema(config: ConfigType) -> cv.Schema:
             cv.GenerateID(): cv.declare_id(IT8951Display),
             cv.Required(CONF_MODEL): cv.one_of(model.name, upper=True, space="-"),
             cv.Optional(CONF_ROTATION, default=0): validate_rotation,
-            cv.Optional(CONF_UPDATE_INTERVAL, default=cv.UNDEFINED): update_interval,
+            cv.Optional(
+                CONF_UPDATE_INTERVAL, default=cv.UNDEFINED
+            ): cv.poll_update_interval,
             cv.Optional(CONF_FULL_UPDATE_EVERY, default=30): cv.int_range(1, 255),
             cv.Optional(CONF_TRANSFORM): cv.Schema(
                 {
