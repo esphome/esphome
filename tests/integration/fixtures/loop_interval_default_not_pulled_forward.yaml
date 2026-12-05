@@ -3,8 +3,11 @@ esphome:
   on_boot:
     priority: -100
     then:
+      # A fast scheduler interval (well under loop_interval_/2 = 8ms); a due item is what
+      # matters. interval: polls from the loop deadline instead, so it is set here.
+      - lambda: App.scheduler.set_interval(&id(loop_at_start), 5, []() {});
       # Leave loop_interval_ at its default (16 ms → ~62 Hz). Do NOT call
-      # set_loop_interval here. The fast scheduler interval below used to
+      # set_loop_interval here. The fast scheduler interval above used to
       # pull the component phase forward to ~128 Hz via the old
       # std::max(next_schedule, delay_time / 2) floor.
       # Start measurement after 1s so boot transients settle.
@@ -39,13 +42,3 @@ loop_test_component:
   components:
     - id: loop_counter
       name: loop_counter
-
-interval:
-  # Fast scheduler interval (well under loop_interval_/2 = 8ms). In the
-  # pre-decoupling code this would have pulled the component phase forward
-  # to ~128 Hz. After the decoupling fix the component phase stays at
-  # ~62 Hz regardless.
-  - interval: 5ms
-    then:
-      - lambda: |-
-          // No-op; the presence of a due scheduler item is what matters.

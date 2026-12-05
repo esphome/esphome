@@ -6,8 +6,10 @@ esphome:
       - lambda: |-
           // Raise loop_interval_ to 500ms. With the decoupling fix the
           // component phase should run ~twice per second while the 50ms
-          // scheduler interval below still fires at its requested cadence.
+          // scheduler interval still fires at its requested cadence.
           App.set_loop_interval(500);
+          // A plain scheduler interval; interval: polls from the loop deadline instead
+          App.scheduler.set_interval(&id(sched_count), 50, []() { id(sched_count) += 1; });
       # Start measurement after 1s so boot transients settle.
       - delay: 1000ms
       - lambda: |-
@@ -50,11 +52,3 @@ loop_test_component:
   components:
     - id: loop_counter
       name: loop_counter
-
-interval:
-  # Fast scheduler interval — with the decoupling fix this should fire at
-  # its requested 50ms cadence regardless of loop_interval_.
-  - interval: 50ms
-    then:
-      - lambda: |-
-          id(sched_count) += 1;
