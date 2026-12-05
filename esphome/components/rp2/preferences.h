@@ -17,10 +17,11 @@ class RP2Preferences final : public PreferencesMixin<RP2Preferences> {
   bool sync();
   bool reset();
 
-  uint32_t current_flash_offset = 0;
+  uint32_t current_flash_offset = 0;  // in words
 
  protected:
   uint8_t *eeprom_sector_;
+  uint16_t old_flash_offset_{0};
 };
 
 void setup_preferences();

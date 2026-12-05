@@ -12,8 +12,9 @@ class RP2PreferenceBackend final {
   bool load(uint8_t *data, size_t len);
   bool sync();
 
-  size_t offset = 0;
   uint32_t type = 0;
+  uint16_t offset = 0;      // in words
+  uint16_t old_offset = 0;  // in bytes, in the format of firmware before the word format
 };
 
 class RP2Preferences;

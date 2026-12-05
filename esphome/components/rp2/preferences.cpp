@@ -9,22 +9,25 @@
 
 #include <cstring>
 
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/preferences_rtc.h"
 
 namespace esphome::rp2 {
 
 ESPHOME_LOG_TAG(TAG, "preferences");
 
 static constexpr uint32_t RP2040_FLASH_STORAGE_SIZE = 512;
+static constexpr size_t STORAGE_WORDS = RP2040_FLASH_STORAGE_SIZE / 4;
+// The last word marks a sector of word records. Older firmware stored byte records with an 8-bit check.
+static constexpr size_t FORMAT_WORD = STORAGE_WORDS - 1;
+static constexpr uint32_t FORMAT_MAGIC = 0x57503252;
 
-static bool s_prevent_write = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static uint8_t
-    s_flash_storage[RP2040_FLASH_STORAGE_SIZE];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_prevent_write = false;             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static uint32_t s_flash_storage[STORAGE_WORDS];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_flash_dirty = false;               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-// No preference can exceed the total flash storage, so stack buffer covers all cases.
-static constexpr size_t PREF_MAX_BUFFER_SIZE = RP2040_FLASH_STORAGE_SIZE;
+static RtcPrefSnapshot s_old_sector;             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 extern "C" uint8_t _EEPROM_start;
@@ -35,46 +38,39 @@ static uint8_t calculate_crc(const uint8_t *data, size_t len, uint32_t type) {
 }
 
 bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (len >= PREF_MAX_BUFFER_SIZE)
+  const size_t length_words = rtc_pref_bytes_to_words(len);
+  if (this->offset + length_words >= FORMAT_WORD)
     return false;
-  const size_t buffer_size = len + 1;
-  uint8_t buffer[PREF_MAX_BUFFER_SIZE];
-  memcpy(buffer, data, len);
-  buffer[len] = calculate_crc(buffer, len, this->type);
-
-  for (size_t i = 0; i < buffer_size; i++) {
-    uint32_t j = this->offset + i;
-    if (j >= RP2040_FLASH_STORAGE_SIZE)
-      return false;
-    uint8_t v = buffer[i];
-    uint8_t *ptr = &s_flash_storage[j];
-    if (*ptr != v)
-      s_flash_dirty = true;
-    *ptr = v;
+  uint32_t buffer[FORMAT_WORD];
+  rtc_pref_encode(buffer, this->type, length_words, data, len);
+  uint32_t *dest = &s_flash_storage[this->offset];
+  const size_t bytes = (length_words + 1) * sizeof(uint32_t);
+  if (memcmp(dest, buffer, bytes) != 0) {
+    memcpy(dest, buffer, bytes);
+    s_flash_dirty = true;
   }
   return true;
 }
 
 bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
-  if (len >= PREF_MAX_BUFFER_SIZE)
+  const size_t length_words = rtc_pref_bytes_to_words(len);
+  if (this->offset + length_words >= FORMAT_WORD)
     return false;
-  const size_t buffer_size = len + 1;
-  uint8_t buffer[PREF_MAX_BUFFER_SIZE];
-
-  for (size_t i = 0; i < buffer_size; i++) {
-    uint32_t j = this->offset + i;
-    if (j >= RP2040_FLASH_STORAGE_SIZE)
-      return false;
-    buffer[i] = s_flash_storage[j];
-  }
-
-  uint8_t crc = calculate_crc(buffer, len, this->type);
-  if (buffer[len] != crc) {
+  if (rtc_pref_decode(&s_flash_storage[this->offset], this->type, length_words, data, len))
+    return true;
+  // Look where the previous firmware left it, in the flash sector, which saves reach only on sync
+  auto move = [this, data, len](const uint32_t *) { return this->save(data, len); };
+  if (rtc_pref_find_and_move(reinterpret_cast<const uint32_t *>(&_EEPROM_start), FORMAT_WORD, this->offset, this->type,
+                             length_words, data, len, move))
+    return true;
+  // A sector of older firmware: the 8-bit check is too weak to search, so read only the value's own slot
+  const auto *old = reinterpret_cast<const uint8_t *>(s_old_sector.get(nullptr, 0, false));
+  const size_t end = this->old_offset + len;
+  if (old == nullptr || end >= RP2040_FLASH_STORAGE_SIZE ||
+      old[end] != calculate_crc(old + this->old_offset, len, this->type))
     return false;
-  }
-
-  memcpy(data, buffer, len);
-  return true;
+  memcpy(data, old + this->old_offset, len);
+  return rtc_pref_safe_mode || move(nullptr);
 }
 
 RP2Preferences::RP2Preferences() : eeprom_sector_(&_EEPROM_start) {}
@@ -82,22 +78,36 @@ RP2Preferences::RP2Preferences() : eeprom_sector_(&_EEPROM_start) {}
 void RP2Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
   memcpy(s_flash_storage, this->eeprom_sector_, RP2040_FLASH_STORAGE_SIZE);
+  // Safe mode syncs before the other values load, so keep the sector of older firmware to read them from
+  if (s_flash_storage[FORMAT_WORD] != FORMAT_MAGIC)
+    s_old_sector.get(s_flash_storage, STORAGE_WORDS, true);
 }
 
 ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type) {
+  // The slot older firmware gave the value, which counted in bytes
+  const uint32_t old_start = this->old_flash_offset_;
+  if (old_start + length + 1 <= RP2040_FLASH_STORAGE_SIZE)
+    this->old_flash_offset_ = old_start + length + 1;
   uint32_t start = this->current_flash_offset;
-  uint32_t end = start + length + 1;
-  if (end > RP2040_FLASH_STORAGE_SIZE) {
+  uint32_t end = start + rtc_pref_bytes_to_words(length) + 1;
+  if (end > FORMAT_WORD) {
     return {};
   }
   auto *pref = new RP2PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
   pref->offset = start;
+  pref->old_offset = old_start;
   pref->type = type;
   this->current_flash_offset = end;
   return ESPPreferenceObject(pref);
 }
 
 bool RP2Preferences::sync() {
+  if (App.is_setup_complete()) {
+    s_old_sector.release();
+    // Every value of a full boot has moved to its word slot, so the sector is in the new format from here on
+    if (!rtc_pref_safe_mode)
+      s_flash_storage[FORMAT_WORD] = FORMAT_MAGIC;
+  }
   if (!s_flash_dirty)
     return true;
   if (s_prevent_write)
@@ -109,8 +119,8 @@ bool RP2Preferences::sync() {
     InterruptLock lock;
     ::rp2040.idleOtherCore();
     flash_range_erase((intptr_t) this->eeprom_sector_ - (intptr_t) XIP_BASE, 4096);
-    flash_range_program((intptr_t) this->eeprom_sector_ - (intptr_t) XIP_BASE, s_flash_storage,
-                        RP2040_FLASH_STORAGE_SIZE);
+    flash_range_program((intptr_t) this->eeprom_sector_ - (intptr_t) XIP_BASE,
+                        reinterpret_cast<const uint8_t *>(s_flash_storage), RP2040_FLASH_STORAGE_SIZE);
     ::rp2040.resumeOtherCore();
   }
 
