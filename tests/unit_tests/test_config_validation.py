@@ -3791,7 +3791,7 @@ def test_git_schema_password_is_sensitive() -> None:
     assert config["password"] == "hunter2"
 
 
-@pytest.mark.parametrize("validator", [cv.update_interval, cv.poll_interval])
+@pytest.mark.parametrize("validator", [cv.poll_update_interval, cv.poll_interval])
 def test_poll_interval__rejects_over_int32_max(
     validator: Callable[[str], cv.TimePeriodMilliseconds],
 ) -> None:
@@ -3801,3 +3801,18 @@ def test_poll_interval__rejects_over_int32_max(
         validator("2147483648ms")
     with pytest.raises(cv.Invalid, match="about 24.8 days"):
         validator("30d")
+
+
+def test_update_interval__not_capped() -> None:
+    """Non-polling options share cv.update_interval, so it keeps accepting long intervals."""
+    assert cv.update_interval("30d").total_milliseconds == 30 * 24 * 3600 * 1000
+
+
+def test_polling_component_schema__caps_update_interval() -> None:
+    """The polling update_interval is capped, and 'never' still disables polling."""
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "never"})["update_interval"] == (
+        cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    )
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        schema({"update_interval": "30d"})

@@ -1338,6 +1338,14 @@ def update_interval(value):
             "with HighFrequencyLoopRequester instead.)"
         )
         return TimePeriodMilliseconds(milliseconds=1)
+    return result
+
+
+def poll_update_interval(value):
+    """update_interval of a PollingComponent: also at most MAX_POLL_INTERVAL_MS."""
+    result = update_interval(value)
+    if result.total_milliseconds == SCHEDULER_DONT_RUN:
+        return result
     return _poll_interval_range(result)
 
 
@@ -2813,7 +2821,7 @@ def polling_component_schema(
         # See the docstring for the UX rationale.
         return COMPONENT_SCHEMA.extend(
             {
-                Required(CONF_UPDATE_INTERVAL): update_interval,
+                Required(CONF_UPDATE_INTERVAL): poll_update_interval,
             }
         )
     assert isinstance(default_update_interval, str)
@@ -2823,7 +2831,7 @@ def polling_component_schema(
                 CONF_UPDATE_INTERVAL,
                 default=default_update_interval,
                 visibility=visibility,
-            ): update_interval,
+            ): poll_update_interval,
         }
     )
 
