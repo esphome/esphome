@@ -46,7 +46,6 @@ class SnapshotAnimationTest : public ::testing::Test {
     fs::remove_all(this->dir_);
     fs::create_directories(this->dir_);
     setenv("ESPHOME_SNAPSHOT_DIR", this->dir_.c_str(), 1);
-    App.pre_setup("test_snapshot", 10, "", 0);
   }
   void TearDown() override {
     unsetenv("ESPHOME_SNAPSHOT_DIR");
