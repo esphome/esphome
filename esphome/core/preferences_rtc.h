@@ -79,8 +79,8 @@ inline bool rtc_pref_decode_byte_record(const uint8_t *bytes, size_t bytes_size,
   return true;
 }
 
-/// The heap copy of the platform's preference storage, taken before the first write during setup that replaces
-/// another record, so the values still to load find their records; Application::setup() releases it. Bit 0 is set in
+/// The heap copy of the platform's preference storage, taken at the first miss during setup, before values that move
+/// or save replace other records, so the values still to load find theirs; Application::setup() releases it. Bit 0 is set in
 /// safe mode, which creates only some values: a record found in another slot is loaded but not moved, because the
 /// new slot can belong to a value this boot does not create.
 inline uintptr_t rtc_pref_state = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -125,15 +125,6 @@ template<typename Store> bool rtc_pref_holds_record(const Store &store, size_t a
   return store.read(at + size, reinterpret_cast<uint8_t *>(&check), sizeof(check)) && check == checksum;
 }
 
-/// Writes an encoded record to the value's slot `own`. A write that replaces something other than the value's own
-/// record copies the storage first during setup.
-template<typename Store>
-bool rtc_pref_write_record(const Store &store, size_t own, uint32_t seed, size_t size, const uint8_t *record) {
-  if (!App.is_setup_complete() && store.kept() && !rtc_pref_holds_record(store, own, seed, size))
-    store.snapshot(true);
-  return store.write(own, record, size + RTC_PREF_CHECK_SIZE);
-}
-
 /// Encodes `len` bytes into a record of `size` bytes and writes it to the value's slot `own`.
 template<typename Store>
 bool rtc_pref_save(const Store &store, size_t own, uint32_t type, size_t size, const uint8_t *data, size_t len) {
@@ -143,13 +134,12 @@ bool rtc_pref_save(const Store &store, size_t own, uint32_t type, size_t size, c
   alignas(uint32_t) uint8_t record[Store::MAX_RECORD];
   const uint32_t seed = rtc_pref_seed(type, len);
   rtc_pref_encode_record(record, seed, size, data, len);
-  return rtc_pref_write_record(store, own, seed, size, record);
+  return store.write(own, record, size + RTC_PREF_CHECK_SIZE);
 }
 
-/// Loads the value from its slot `own`. On a miss it looks for the record where the previous firmware left it (in
-/// the copy taken before this boot overwrote anything, else in the storage), moves it to `own` and retires the old
-/// copy; safe mode moves nothing. Last, a record of older firmware is loaded
-/// and rewritten in this format.
+/// Loads the value from its slot `own`. On a miss it looks for the record where the previous firmware left it (during
+/// setup in the copy taken at the first miss, else in the storage), moves it to `own` and retires the old copy; safe
+/// mode moves nothing. Last, a record of older firmware is loaded and rewritten in this format.
 template<typename Store>
 bool rtc_pref_load(const Store &store, size_t own, uint32_t type, size_t size, uint8_t *data, size_t len) {
   const size_t total = size + RTC_PREF_CHECK_SIZE;
@@ -160,7 +150,7 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t type, size_t size, u
   if (store.read(own, record, total) && rtc_pref_decode_record(record, seed, size, data, len))
     return true;
   if (store.kept()) {
-    const uint8_t *old = store.snapshot(false);
+    const uint8_t *old = store.snapshot(!App.is_setup_complete());
     for (size_t at = 0; at + total <= store.size(); at += Store::STEP) {
       if (old != nullptr) {
         memcpy(record, old + at, total);
@@ -172,7 +162,7 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t type, size_t size, u
       if (rtc_pref_safe_mode())
         return true;
       // Retire the old copy unless the new slot overlaps it or another value has written there
-      if (rtc_pref_write_record(store, own, seed, size, record) && (at + total <= own || own + total <= at) &&
+      if (store.write(own, record, total) && (at + total <= own || own + total <= at) &&
           rtc_pref_holds_record(store, at, seed, size)) {
         uint32_t check;
         memcpy(&check, record + size, sizeof(check));
@@ -186,7 +176,7 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t type, size_t size, u
     return false;
   if (!rtc_pref_safe_mode()) {
     rtc_pref_encode_record(record, seed, size, data, len);
-    rtc_pref_write_record(store, own, seed, size, record);
+    store.write(own, record, total);
   }
   return true;
 }

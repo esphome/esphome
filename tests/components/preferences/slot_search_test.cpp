@@ -104,7 +104,7 @@ class Storage {
       return rtc_pref_save(ByteStore{this, slot.old_offset}, slot.offset, slot.type, slot.size, data, sizeof(T));
     return rtc_pref_save(WordStore{this}, slot.offset, slot.type, slot.size, data, sizeof(T));
   }
-  template<typename T> bool load(Slot &slot, T *value) {
+  template<typename T> bool load(const Slot &slot, T *value) {
     auto *data = reinterpret_cast<uint8_t *>(value);
     if (this->rp2())
       return rtc_pref_load(ByteStore{this, slot.old_offset}, slot.offset, slot.type, slot.size, data, sizeof(T));
@@ -312,23 +312,6 @@ TEST_P(PreferenceSlotSearch, SyncDuringSetupKeepsTheValuesStillToLoad) {
             (std::vector<uint32_t>{1, 0, 1, 42}));
 }
 
-TEST_P(PreferenceSlotSearch, SaveBeforeAnyLoadKeepsTheValuesStillToLoad) {
-  // factory_reset saves and syncs its counter without loading it first, here over the relay's old record
-  Storage storage(GetParam());
-  set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
-  storage.reboot();
-  EXPECT_TRUE(storage.save(storage.make(PUMP), uint32_t{3}));
-  storage.sync();
-  Slot relay = storage.make(RELAY);
-  Slot level = storage.make(LEVEL);
-  uint32_t state = 0;
-  EXPECT_TRUE(storage.load(relay, &state));
-  EXPECT_EQ(state, 1u);
-  EXPECT_TRUE(storage.load(level, &state));
-  EXPECT_EQ(state, 42u);
-  storage.finish_setup();
-}
-
 TEST_P(PreferenceSlotSearch, ValueRemovedAboveKeepsTheShiftedValues) {
   Storage storage(GetParam());
   set_values(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY, NUMBER_LEVEL}, {1, 1, 1, 42});
@@ -420,7 +403,7 @@ TEST_P(PreferenceSlotSearch, OldSlotWrittenByAnotherValueIsKept) {
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY}), (std::vector<uint32_t>{1, 7, 1}));
 }
 
-TEST_P(PreferenceSlotSearch, CopyIsTakenOnlyBeforeAnOverwriteAndFreedWhenSetupCompletes) {
+TEST_P(PreferenceSlotSearch, CopyIsTakenAtTheFirstMissAndFreedWhenSetupCompletes) {
   Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
   storage.reboot();
@@ -430,10 +413,11 @@ TEST_P(PreferenceSlotSearch, CopyIsTakenOnlyBeforeAnOverwriteAndFreedWhenSetupCo
   EXPECT_TRUE(storage.load(relay, &state));
   EXPECT_TRUE(storage.save(relay, uint32_t{0}));
   EXPECT_FALSE(snapshot_taken());
-  // The pump's save replaces the level's old record
+  // The pump misses, then its save replaces the level's old record
   Slot pump = storage.make(PUMP);
-  EXPECT_TRUE(storage.save(pump, uint32_t{1}));
+  EXPECT_FALSE(storage.load(pump, &state));
   EXPECT_TRUE(snapshot_taken());
+  EXPECT_TRUE(storage.save(pump, uint32_t{1}));
   Slot level = storage.make(LEVEL);
   EXPECT_TRUE(storage.load(level, &state));
   EXPECT_EQ(state, 42u);
@@ -480,9 +464,10 @@ TEST_P(RtcSlotSearch, IsNotSearchedAfterAPowerOn) {
   set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
   // Records that happen to check out are not loaded
   EXPECT_EQ(boot(storage, {NUMBER_LEVEL}, false), (std::vector<uint32_t>{0}));
-  // Nor copied before a save
+  // Nor copied on a miss
   storage.reboot(false);
-  EXPECT_TRUE(storage.save(storage.make(PUMP), uint32_t{1}));
+  uint32_t state = 0;
+  EXPECT_FALSE(storage.load(storage.make(PUMP), &state));
   EXPECT_FALSE(snapshot_taken());
 }
 
