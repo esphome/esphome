@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome {
@@ -123,25 +124,35 @@ inline auto rtc_pref_memory_reader(const void *live) {
   };
 }
 
-/// Copy of RTC preference memory as the previous firmware left it, for rtc_pref_find(). A value that saves
-/// during setup writes its slot at once, and with a value added above it that slot holds the old record of
-/// a value that loads later, so the copy is taken at the first record of the boot not found in its own slot.
-/// It lives on the heap only until release() after setup.
+/// Copy of preference storage as the previous firmware left it, for rtc_pref_find(). A value that saves during
+/// setup writes its slot, and with a value added above it that slot holds the old record of a value that loads
+/// later, so the copy is taken at the first record of the boot not found in its own slot. It lives on the heap
+/// only during setup: get() returns nullptr once setup is complete, and the copy is freed then.
 class RtcPrefSnapshot {
  public:
-  /// The copy, taken from `live` at the first call with `take` set; nullptr when none was taken.
+  /// The copy, taken from `live` at the first call with `take` set; nullptr when none was taken or setup is
+  /// complete.
   const uint32_t *get(const volatile uint32_t *live, size_t size_words, bool take) {
+    if (App.is_setup_complete())
+      return nullptr;
     if (this->words_ == nullptr && take) {
       this->words_ = RAMAllocator<uint32_t>().allocate(size_words);
+      if (this->words_ == nullptr)
+        return nullptr;
       // Word by word: ESP8266 RTC memory takes only 32-bit accesses
-      for (size_t i = 0; this->words_ != nullptr && i < size_words; i++)
+      for (size_t i = 0; i < size_words; i++)
         this->words_[i] = live[i];
+      App.scheduler.set_interval(this, 1000, [this]() {
+        if (App.is_setup_complete())
+          this->release();
+      });
     }
     return this->words_;
   }
   void release() {
     RAMAllocator<uint32_t>().deallocate(this->words_, 0);
     this->words_ = nullptr;
+    App.scheduler.cancel_interval(this);
   }
 
  protected:

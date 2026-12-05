@@ -106,12 +106,9 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
 }
 
 bool RP2Preferences::sync() {
-  if (App.is_setup_complete()) {
-    s_old_sector.release();
-    // Every value of a full boot has moved to its slot, so the sector is in the new format from here on
-    if (!rtc_pref_safe_mode)
-      s_flash_storage[FORMAT_WORD] = FORMAT_MAGIC;
-  }
+  // Every value of a full boot has moved to its slot, so the sector is in the new format from here on
+  if (App.is_setup_complete() && !rtc_pref_safe_mode)
+    s_flash_storage[FORMAT_WORD] = FORMAT_MAGIC;
   if (!s_flash_dirty)
     return true;
   if (s_prevent_write)

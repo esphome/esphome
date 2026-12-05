@@ -1,7 +1,6 @@
 #ifdef USE_ESP32
 
 #include "preferences.h"
-#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
@@ -153,8 +152,7 @@ static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, u
   const esp_reset_reason_t reason = esp_reset_reason();
   const bool layout_may_have_changed =
       reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP;
-  const uint32_t *old =
-      s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, layout_may_have_changed && !App.is_setup_complete());
+  const uint32_t *old = s_rtc_snapshot.get(s_rtc_storage, RTC_PREF_SIZE_WORDS, layout_may_have_changed);
   return rtc_pref_find_and_move(reinterpret_cast<const uint8_t *>(old), sizeof(s_rtc_storage), 4, offset * 4u, key,
                                 length_words * 4u, data, len, rtc_pref_memory_reader(s_rtc_storage),
                                 [](size_t at, const uint8_t *src, size_t n) {
@@ -353,10 +351,6 @@ ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE
 
 bool ESP32Preferences::sync() {
-#ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
-  if (App.is_setup_complete())
-    s_rtc_snapshot.release();
-#endif
   if (s_pending_save.empty())
     return true;
   // No handle after reset() or a failed open, both already logged

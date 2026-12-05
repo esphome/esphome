@@ -11,7 +11,6 @@ extern struct rst_info resetInfo;
 
 #include "preferences.h"
 #include "rtc_layout.h"
-#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
@@ -177,7 +176,7 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
     const bool layout_may_have_changed =
         resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE;
     old = s_rtc_snapshot.get(ESP_RTC_USER_MEM, PREF_TOTAL_WORDS,  // NOLINT(performance-no-int-to-ptr)
-                             layout_may_have_changed && !App.is_setup_complete());
+                             layout_may_have_changed);
     size = PREF_TOTAL_WORDS;
   }
   // Offsets and sizes are whole words, as is every access the helper makes
@@ -238,8 +237,6 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
 }
 
 bool ESP8266Preferences::sync() {
-  if (App.is_setup_complete())
-    s_rtc_snapshot.release();
   if (!s_flash_dirty)
     return true;
   if (s_prevent_write)
