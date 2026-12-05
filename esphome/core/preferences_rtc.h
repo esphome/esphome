@@ -126,22 +126,31 @@ inline auto rtc_pref_memory_reader(const void *live) {
 
 /// Copy of preference storage as the previous firmware left it, for rtc_pref_find(). A value that saves during
 /// setup writes its slot, and with a value added above it that slot holds the old record of a value that loads
-/// later, so the copy is taken at the first record of the boot not found in its own slot. It lives on the heap
+/// later; on flash a sync during setup (safe mode, factory reset) writes that to the sector. So the copy is taken
+/// at the first record of the boot not found in its own slot. It lives on the heap
 /// only during setup: get() returns nullptr once setup is complete, and the copy is freed then.
 class RtcPrefSnapshot {
  public:
   /// The copy, taken from `live` at the first call with `take` set; nullptr when none was taken or setup is
   /// complete.
   const uint32_t *get(const volatile uint32_t *live, size_t size_words, bool take) {
+    return this->get(size_words, take, [live, size_words](uint32_t *words) {
+      // Word by word: ESP8266 RTC memory takes only 32-bit accesses
+      for (size_t i = 0; i < size_words; i++)
+        words[i] = live[i];
+      return true;
+    });
+  }
+  /// As above, filled by `fill(words)`, which returns false when the storage cannot be read.
+  template<typename Fill> const uint32_t *get(size_t size_words, bool take, Fill &&fill) {
     if (App.is_setup_complete())
       return nullptr;
     if (this->words_ == nullptr && take) {
       this->words_ = RAMAllocator<uint32_t>().allocate(size_words);
-      if (this->words_ == nullptr)
+      if (this->words_ == nullptr || !fill(this->words_)) {
+        this->release();
         return nullptr;
-      // Word by word: ESP8266 RTC memory takes only 32-bit accesses
-      for (size_t i = 0; i < size_words; i++)
-        this->words_[i] = live[i];
+      }
       App.scheduler.set_interval(this, 1000, [this]() {
         if (App.is_setup_complete())
           this->release();

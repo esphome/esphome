@@ -29,7 +29,7 @@ static constexpr uint32_t FORMAT_MAGIC = 0x57503252;
 static bool s_prevent_write = false;             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static uint32_t s_flash_storage[STORAGE_WORDS];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_flash_dirty = false;               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static RtcPrefSnapshot s_old_sector;             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static RtcPrefSnapshot s_sector_copy;            // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 extern "C" uint8_t _EEPROM_start;
@@ -63,15 +63,18 @@ bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
     return false;
   if (rtc_pref_decode_record(storage_bytes() + this->offset, this->type, len, data, len))
     return true;
-  // Look where the previous firmware left it, in the flash sector, which saves reach only on sync
-  if (rtc_pref_find_and_move(&_EEPROM_start, RECORDS_SIZE, 1, this->offset, this->type, len, data, len,
-                             rtc_pref_memory_reader(s_flash_storage), write_bytes))
+  // Look where the previous firmware left it, in a copy of the flash sector
+  const uint32_t *copy =
+      s_sector_copy.get(reinterpret_cast<const volatile uint32_t *>(&_EEPROM_start), STORAGE_WORDS, true);
+  if (rtc_pref_find_and_move(reinterpret_cast<const uint8_t *>(copy), RECORDS_SIZE, 1, this->offset, this->type, len,
+                             data, len, rtc_pref_memory_reader(s_flash_storage), write_bytes))
     return true;
   // A sector of older firmware: the 8-bit check is too weak to search, so read only the value's own slot
-  const auto *old = reinterpret_cast<const uint8_t *>(s_old_sector.get(nullptr, 0, false));
+  if (copy == nullptr || copy[FORMAT_WORD] == FORMAT_MAGIC)
+    return false;
+  const auto *old = reinterpret_cast<const uint8_t *>(copy);
   const size_t end = this->old_offset + len;
-  if (old == nullptr || end >= RP2040_FLASH_STORAGE_SIZE ||
-      old[end] != calculate_crc(old + this->old_offset, len, this->type))
+  if (end >= RP2040_FLASH_STORAGE_SIZE || old[end] != calculate_crc(old + this->old_offset, len, this->type))
     return false;
   memcpy(data, old + this->old_offset, len);
   return rtc_pref_safe_mode || this->save(data, len);
@@ -82,9 +85,6 @@ RP2Preferences::RP2Preferences() : eeprom_sector_(&_EEPROM_start) {}
 void RP2Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
   memcpy(s_flash_storage, this->eeprom_sector_, RP2040_FLASH_STORAGE_SIZE);
-  // Safe mode syncs before the other values load, so keep the sector of older firmware to read them from
-  if (s_flash_storage[FORMAT_WORD] != FORMAT_MAGIC)
-    s_old_sector.get(s_flash_storage, STORAGE_WORDS, true);
 }
 
 ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type) {

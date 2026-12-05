@@ -48,6 +48,7 @@ static uint32_t
 static bool s_prevent_write = false;              // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_flash_dirty = false;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static RtcPrefSnapshot s_rtc_snapshot;            // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static RtcPrefSnapshot s_flash_snapshot;          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static inline bool esp_rtc_user_mem_read(uint32_t index, uint32_t *dest) {
   if (index >= ESP_RTC_USER_MEM_SIZE_WORDS) {
@@ -165,12 +166,12 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
     return false;
   if (rtc_pref_decode(buffer, this->type, this->length_words, data, len))
     return true;
-  // Look where the previous firmware left it: in the flash sector, which saves reach only on sync, or in RTC memory
-  const uint32_t *old = buffer;
-  size_t size = ESP8266_FLASH_STORAGE_SIZE;
+  // Look where the previous firmware left it, in a copy of the flash sector or RTC memory
+  const uint32_t *old;
+  size_t size;
   if (this->in_flash) {
-    if (!read_flash_sector(buffer))
-      return false;
+    old = s_flash_snapshot.get(ESP8266_FLASH_STORAGE_SIZE, true, read_flash_sector);
+    size = ESP8266_FLASH_STORAGE_SIZE;
   } else {
     // RTC memory holds garbage after a power-on, and a deep sleep wake runs the same firmware
     const bool layout_may_have_changed =
@@ -179,7 +180,6 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
                              layout_may_have_changed);
     size = PREF_TOTAL_WORDS;
   }
-  // Offsets and sizes are whole words, as is every access the helper makes
   return rtc_pref_find_and_move(
       reinterpret_cast<const uint8_t *>(old), size * 4, 4, this->offset * 4u, this->type, this->length_words * 4u, data,
       len,

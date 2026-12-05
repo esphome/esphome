@@ -79,12 +79,14 @@ class Storage {
     uint8_t *live = this->live_bytes_();
     if (rtc_pref_decode_record(live + slot.offset, slot.type, slot.size, data, sizeof(T)))
       return true;
-    std::array<uint32_t, STORAGE_WORDS> sector = this->sector_;
-    const uint32_t *old = sector.data();
+    // A copy of RTC memory or the flash sector, taken at the first miss of the boot
+    const uint32_t *old;
     size_t words = this->kind_ == Kind::RP2 ? FORMAT_WORD : STORAGE_WORDS;
     if (this->kind_ == Kind::RTC || this->kind_ == Kind::ESP8266_RTC) {
       old = this->snapshot_.get(this->live_.data(), this->size(), this->rtc_kept_ && !this->setup_complete_);
       words = this->size();
+    } else {
+      old = this->snapshot_.get(this->sector_.data(), STORAGE_WORDS, !this->setup_complete_);
     }
     // Every access is whole words, except on RP2
     const size_t step = this->kind_ == Kind::RP2 ? 1 : 4;
@@ -128,9 +130,6 @@ class Storage {
     this->next_ = 0;
     this->old_next_ = 0;
     this->mirror_ = this->sector_;
-    // RP2 keeps a sector of older firmware, as safe mode syncs before the other values load
-    if (this->kind_ == Kind::RP2 && this->sector_[FORMAT_WORD] != FORMAT_MAGIC)
-      this->snapshot_.get(this->sector_.data(), STORAGE_WORDS, true);
   }
 
   // RP2: writes the sector as older firmware did, each value's bytes and an 8-bit check
@@ -160,10 +159,12 @@ class Storage {
 
   // RP2: the record of older firmware, read only in the value's own slot, then moved to its new slot
   template<typename T> bool load_byte_record_(const Slot &slot, T *value) {
-    const auto *old = reinterpret_cast<const uint8_t *>(this->snapshot_.get(nullptr, 0, false));
+    const uint32_t *copy = this->snapshot_.get(nullptr, 0, false);
+    if (copy == nullptr || copy[FORMAT_WORD] == FORMAT_MAGIC)
+      return false;
+    const auto *old = reinterpret_cast<const uint8_t *>(copy);
     const size_t end = slot.old_offset + sizeof(T);
-    if (old == nullptr || end >= sizeof(this->sector_) ||
-        old[end] != byte_check(old + slot.old_offset, sizeof(T), slot.type))
+    if (end >= sizeof(this->sector_) || old[end] != byte_check(old + slot.old_offset, sizeof(T), slot.type))
       return false;
     memcpy(value, old + slot.old_offset, sizeof(T));
     if (!rtc_pref_safe_mode)
@@ -201,6 +202,7 @@ static constexpr Value SAFE_MODE_COUNTER{COUNTER, true, true};
 static constexpr Value SWITCH_LAMP{LAMP, true};
 static constexpr Value SWITCH_PUMP{PUMP, true};
 static constexpr Value SWITCH_RELAY{RELAY, true};
+static constexpr Value SWITCH_RELAY_THEN_SYNC{RELAY, true, true};
 static constexpr Value NUMBER_LEVEL{LEVEL, false};
 
 // Boots a firmware with these values in creation order; returns what each loaded, 0 for the default
@@ -248,6 +250,16 @@ TEST_P(PreferenceSlotSearch, ValueAddedAboveKeepsTheShiftedValues) {
             (std::vector<uint32_t>{1, 0, 1, 42}));
   // Going back to the old firmware moves them back
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
+}
+
+TEST_P(PreferenceSlotSearch, SyncDuringSetupKeepsTheValuesStillToLoad) {
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}, {1, 1, 42});
+
+  // The relay moves over the level's old record, and a sync (as factory_reset does) writes that to the sector
+  // before the level loads
+  EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_PUMP, SWITCH_RELAY_THEN_SYNC, NUMBER_LEVEL}),
+            (std::vector<uint32_t>{1, 0, 1, 42}));
 }
 
 TEST_P(PreferenceSlotSearch, ValueRemovedAboveKeepsTheShiftedValues) {
