@@ -4,9 +4,12 @@
 #include <vector>
 
 #include "esphome/components/switch/switch.h"
-#include "esphome/core/helpers.h"
+#include "listener_block_testing.h"
 
 namespace esphome::switch_::testing {
+
+using esphome::testing::install_listener_block;
+using esphome::testing::listener_block;
 
 struct Seen {
   int source;
@@ -18,9 +21,8 @@ static std::vector<Seen> seen;  // NOLINT(cppcoreguidelines-avoid-non-const-glob
 class ListenerSwitch : public Switch {
  public:
   // As generated setup() does: point the state callbacks at a constant block
-  void install_listeners(ConstantCallbackBlock<void(bool), 2> &record) {
-    record.manager = &this->state_callback_;
-    callback_blocks_install(&record, 1);
+  void install_listeners(ConstantCallbackBlock<void(bool), 2> &block) {
+    install_listener_block(this->state_callback_, block);
   }
 
  protected:
@@ -32,11 +34,7 @@ static void turn_back_off(const bool &state);
 
 // Declared before the switch so it outlives it, as a block in flash does
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static ConstantCallbackBlock<void(bool), 2> reverting_block{
-    nullptr,
-    {CallbackBlockHeader::FLASH | 2u},
-    {{&callback_function_thunk<bool>, reinterpret_cast<void *>(&first)},
-     {&callback_function_thunk<bool>, reinterpret_cast<void *>(&turn_back_off)}}};
+static auto reverting_block = listener_block<bool>(&first, &turn_back_off);
 static ListenerSwitch reverting;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void first(const bool &state) { seen.push_back({1, state}); }

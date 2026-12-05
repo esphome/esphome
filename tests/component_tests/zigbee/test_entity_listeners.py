@@ -29,7 +29,7 @@ NEW_ATTRIBUTE = re.compile(
             "esp32_switches.yaml",
             ("relay_a", "relay_b"),
             "state_callback_",
-            "set_switch_state<bool>), bool>",
+            "set_binary_state<bool>), bool>",
         ),
         (
             "esp32_sensors.yaml",

@@ -288,12 +288,8 @@ async def setup_switch_core_(var, config):
     ) is not None:
         from esphome.components import mqtt
 
-        # Its topics and internal flag can change before its setup(), so on_switch_state() checks them
-        register_state_listener(
-            var,
-            method=(mqtt_, mqtt.MQTTSwitchComponent, "on_switch_state"),
-            setup_of=mqtt_,
-            setup_priority=mqtt.COMPANION_SETUP_PRIORITY,
+        mqtt.register_companion_listener(
+            STATE_LISTENERS, var, mqtt_, mqtt.MQTTSwitchComponent, "on_switch_state"
         )
 
     setup_device_class(config)

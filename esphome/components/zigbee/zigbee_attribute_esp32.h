@@ -47,7 +47,7 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
 #ifdef USE_SWITCH
   template<typename T> void connect(switch_::Switch *device);
   /// From the switch's listener block.
-  template<typename T> void set_switch_state(bool value) { this->set_attr((T) (this->scale_ * value)); }
+  template<typename T> void set_binary_state(bool value) { this->set_attr((T) (this->scale_ * value)); }
 #endif
  protected:
   float scale_;
