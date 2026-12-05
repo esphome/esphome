@@ -18,6 +18,7 @@ def _validate(config: dict, full_config: dict) -> None:
             patch.object(esp32_ble, "get_esp32_variant", return_value="ESP32"),
             patch.object(esp32_ble, "add_idf_sdkconfig_option"),
             patch.object(esp32_ble, "validate_connection_slots"),
+            patch.object(esp32_ble, "validate_ble_feature_sets"),
         ):
             esp32_ble.final_validation(config)
     finally:
