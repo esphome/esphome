@@ -487,6 +487,9 @@ void MQTTClientComponent::check_connected() {
 
   this->state_ = MQTT_CLIENT_CONNECTED;
   this->sent_birth_message_ = false;
+#ifdef USE_MQTT_CRASH_LOG
+  this->crash_log_retry_ = false;
+#endif
   this->status_clear_warning();
   ESP_LOGI(TAG, "Connected");
   // MQTT Client needs some time to be fully set up.
@@ -581,6 +584,10 @@ void MQTTClientComponent::loop() {
       } else {
         this->last_connected_ = now;
         const bool all_subscribed = this->resubscribe_subscriptions_();
+#ifdef USE_MQTT_CRASH_LOG
+        if (this->crash_log_retry_ && this->mqtt_backend_.can_subscribe())
+          this->subscribe_crash_log_();
+#endif
 #ifdef USE_MQTT_SESSION_PERSISTENCE
         if (all_subscribed && !this->subacks_settled_)
           this->check_subacks_();
@@ -596,6 +603,9 @@ void MQTTClientComponent::loop() {
           uint8_t resend_count = 0;
           for (MQTTComponent *component : this->children_) {
             if (component->is_resend_pending()) {
+              // A busy link ends the pass, so payloads are not rebuilt only to be dropped
+              if (!this->mqtt_backend_.can_publish())
+                break;
               component->process_resend();
               if (++resend_count >= MAX_RESENDS_PER_LOOP)
                 break;
@@ -623,12 +633,15 @@ bool MQTTClientComponent::subscribe_(const char *topic, uint8_t qos) {
 
   if (ret) {
     ESP_LOGV(TAG, "subscribe(topic='%s')", topic);
-  } else {
-    delay(5);
-    ESP_LOGV(TAG, "Subscribe failed for topic='%s'. Will retry", topic);
-    this->status_momentary_warning(1000);
+    return true;
   }
-  return ret != 0;
+  // A busy skip (send buffer full or client lock held) is not a failure; the caller retries later
+  if (!this->mqtt_backend_.can_publish())
+    return false;
+  delay(5);
+  ESP_LOGV(TAG, "Subscribe failed for topic='%s'. Will retry", topic);
+  this->status_momentary_warning(1000);
+  return false;
 }
 // Out of line so the topic buffer is not part of loop()'s stack frame
 __attribute__((noinline)) bool MQTTClientComponent::subscribe_topic_(const MQTTTopicSource &topic, uint8_t qos) {
@@ -718,12 +731,15 @@ void MQTTClientComponent::subscribe_crash_log_() {
     return;
   char topic[ESPHOME_TOPIC_BUFFER_SIZE];
   format_esphome_topic(topic, "logs");
-  if (this->subscribe_(topic, 0)) {
+  const bool sent = this->subscribe_(topic, 0);
+  // A busy skip is tried again from loop() on this connection
+  this->crash_log_retry_ = !sent && !this->mqtt_backend_.can_publish();
 #ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  if (sent) {
     // Counted for pacing, since its SUBACK is; with session persistence it is sent after the tally settles
     this->subscribes_sent_++;
-#endif
   }
+#endif
 }
 
 void MQTTClientComponent::handle_crash_log_request_(StringRef topic, StringRef payload) {
@@ -847,19 +863,28 @@ bool MQTTClientComponent::publish(const MQTTMessage &message) {
 }
 bool MQTTClientComponent::publish(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
                                   bool retain) {
+  return this->publish_result(topic, payload, payload_length, qos, retain) ==
+         MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
+}
+MQTTPublishResult MQTTClientComponent::publish_result(const char *topic, const char *payload, size_t payload_length,
+                                                      uint8_t qos, bool retain) {
   if (!this->is_connected()) {
-    return false;
+    return MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
   }
   size_t topic_len = strlen(topic);
   bool logging_topic = (topic_len == this->log_message_.topic.size()) &&
                        (memcmp(this->log_message_.topic.c_str(), topic, topic_len) == 0);
-  bool ret = this->mqtt_backend_.publish(topic, payload, payload_length, qos, retain);
+  // A busy link is reported before the retry and warning below
+  MQTTPublishResult result = this->mqtt_backend_.publish_result(topic, payload, payload_length, qos, retain);
   delay(0);
-  if (!ret && !logging_topic && this->is_connected()) {
+  if (result == MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED && !logging_topic && this->is_connected()) {
     delay(0);
-    ret = this->mqtt_backend_.publish(topic, payload, payload_length, qos, retain);
+    result = this->mqtt_backend_.publish_result(topic, payload, payload_length, qos, retain);
     delay(0);
   }
+  if (result == MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY)
+    return result;
+  const bool ret = result == MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
 
   if (!logging_topic) {
     if (ret) {
@@ -870,7 +895,7 @@ bool MQTTClientComponent::publish(const char *topic, const char *payload, size_t
       this->status_momentary_warning(1000);
     }
   }
-  return ret != 0;
+  return result;
 }
 
 bool MQTTClientComponent::publish_json(const char *topic, json::JsonBuildRef f, uint8_t qos, bool retain) {

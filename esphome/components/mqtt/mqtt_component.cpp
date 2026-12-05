@@ -151,7 +151,8 @@ bool MQTTComponent::publish(const std::string &topic, const char *payload, size_
 bool MQTTComponent::publish(const char *topic, const char *payload, size_t payload_length) {
   if (topic[0] == '\0')
     return false;
-  return global_mqtt_client->publish(topic, payload, payload_length, this->qos_, this->retain_);
+  return this->sent_or_defer_(
+      global_mqtt_client->publish_result(topic, payload, payload_length, this->qos_, this->retain_));
 }
 
 bool MQTTComponent::publish(const char *topic, const char *payload) {
@@ -184,7 +185,11 @@ bool MQTTComponent::publish_float_(StringRef topic, float value, int8_t accuracy
 bool MQTTComponent::publish_json(const char *topic, json::JsonBuildRef f) {
   if (topic[0] == '\0')
     return false;
-  return global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_);
+  // Checked first so the JSON is not built only to be dropped
+  if (!global_mqtt_client->can_publish())
+    return this->sent_or_defer_(MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY);
+  auto message = json::build_json(f);
+  return this->publish(topic, message.c_str(), message.size());
 }
 
 bool MQTTComponent::send_discovery_() {
@@ -384,7 +389,8 @@ void MQTTComponent::call_setup() {
       this->schedule_resend_state();
     }
   }
-  if (!this->send_initial_state()) {
+  // A busy skip already queued a state-only resend, which must not bring discovery back
+  if (!this->send_initial_state() && !this->resend_state_) {
     this->schedule_resend_state();
   }
 }
@@ -392,20 +398,30 @@ void MQTTComponent::call_setup() {
 void MQTTComponent::process_resend() {
   // Called by MQTTClientComponent when connected to process pending resends
   // Note: is_internal() check not needed - internal components are never registered
-  if (!this->resend_state_)
-    return;
-
-  this->resend_state_ = false;
-  if (this->is_discovery_enabled()) {
-    if (!this->send_discovery_()) {
-      this->schedule_resend_state();
-    }
+  // A full resend (connect or setup) retries until it succeeds; a state-only one
+  // comes from a busy skip, which publish() re-arms, so other failures are not retried
+  const bool full = this->resend_discovery_;
+  if (full) {
+    // The state waits until discovery is out
+    if (this->is_discovery_enabled() && !this->send_discovery_())
+      return;
+    this->resend_discovery_ = false;
   }
-  if (!this->send_initial_state()) {
-    this->schedule_resend_state();
+  if (this->resend_state_) {
+    this->resend_state_ = false;
+    if (!this->send_initial_state() && full && !this->resend_state_)
+      this->schedule_resend_state();
   }
 }
-void MQTTComponent::schedule_resend_state() { this->resend_state_ = true; }
+bool MQTTComponent::sent_or_defer_(MQTTPublishResult result) {
+  if (result == MQTTPublishResult::MQTT_PUBLISH_RESULT_BUSY)
+    this->resend_state_ = true;
+  return result == MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT;
+}
+void MQTTComponent::schedule_resend_state() {
+  this->resend_discovery_ = true;
+  this->resend_state_ = true;
+}
 bool MQTTComponent::is_connected_() const { return global_mqtt_client->is_connected(); }
 
 // Pull these properties from EntityBase if not overridden
