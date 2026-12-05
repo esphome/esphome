@@ -153,7 +153,7 @@ CoverCall &CoverCall::set_stop_tilt(bool stop_tilt) {
   this->stop_tilt_ = stop_tilt;
   return *this;
 }
-void Cover::publish_state(bool save) {
+void Cover::publish_state([[maybe_unused]] bool save) {
   this->position = clamp(this->position, 0.0f, 1.0f);
   this->tilt = clamp(this->tilt, 0.0f, 1.0f);
 
@@ -190,8 +190,6 @@ void Cover::publish_state(bool save) {
     }
     this->rtc_.save(&restore);
   }
-#else
-  (void) save;
 #endif
 }
 #ifdef USE_COVER_PREFERENCES

@@ -388,13 +388,12 @@ float TMP102LimitNumber::load_value_(float fallback, bool &corrected) {
   return value;
 }
 
-bool TMP102LimitNumber::save_value_(float value) {
+bool TMP102LimitNumber::save_value_([[maybe_unused]] float value) {
 #ifdef USE_TMP102_NUMBER_PREFERENCES
-  return !this->restore_value_ || this->pref_.save(&value);
-#else
-  (void) value;
-  return true;
+  if (this->restore_value_)
+    return this->pref_.save(&value);
 #endif
+  return true;
 }
 
 void TMP102LimitNumber::control(float value) {

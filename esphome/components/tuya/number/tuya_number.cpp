@@ -73,12 +73,10 @@ void TuyaNumber::control(float value) {
   this->save_value_(value);
 }
 
-void TuyaNumber::save_value_(float value) {
+void TuyaNumber::save_value_([[maybe_unused]] float value) {
 #ifdef USE_TUYA_NUMBER_PREFERENCES
   if (this->restore_value_)
     this->pref_.save(&value);
-#else
-  (void) value;
 #endif
 }
 

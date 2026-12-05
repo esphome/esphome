@@ -102,12 +102,10 @@ void Servo::detach() {
   this->output_->set_level(0.0f);
 }
 
-void Servo::save_level_(float v) {
+void Servo::save_level_([[maybe_unused]] float v) {
 #ifdef USE_SERVO_PREFERENCES
   if (this->restore_)
     this->rtc_.save(&v);
-#else
-  (void) v;
 #endif
 }
 

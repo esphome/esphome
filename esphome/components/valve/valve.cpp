@@ -120,7 +120,7 @@ ValveCall &ValveCall::set_stop(bool stop) {
   this->stop_ = stop;
   return *this;
 }
-void Valve::publish_state(bool save) {
+void Valve::publish_state([[maybe_unused]] bool save) {
   this->position = clamp(this->position, 0.0f, 1.0f);
 
   ESP_LOGV(TAG, "'%s' >>", LOG_STR_ARG(this->get_log_name()));
@@ -150,8 +150,6 @@ void Valve::publish_state(bool save) {
     restore.position = this->position;
     this->rtc_.save(&restore);
   }
-#else
-  (void) save;
 #endif
 }
 #ifdef USE_VALVE_PREFERENCES
