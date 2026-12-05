@@ -19,7 +19,7 @@ CONFIG_SCHEMA = automation.validate_automation(
             cv.Optional(
                 CONF_STARTUP_DELAY, default="0s"
             ): cv.positive_time_period_milliseconds,
-            cv.Required(CONF_INTERVAL): cv.positive_time_period_milliseconds,
+            cv.Required(CONF_INTERVAL): cv.poll_interval,
         }
     ).extend(cv.COMPONENT_SCHEMA)
 )
