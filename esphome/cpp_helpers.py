@@ -100,8 +100,10 @@ class _RegisteredComponents:
 
     types: list[str] = field(default_factory=list)
     emitted: bool = False
-    # By component id in registration order: its setup_priority override, or None
-    setup: dict[str, float | None] = field(default_factory=dict)
+    # Component ids in registration order
+    setup: list[str] = field(default_factory=list)
+    # Setup priority overrides by component id, from YAML or set_setup_priority()
+    priority_overrides: dict[str, float] = field(default_factory=dict)
 
 
 _get_registered_components = core_data_accessor(
@@ -660,9 +662,13 @@ async def _emit_entity_listeners() -> None:
     data.emitted = True
     blocks: dict[tuple[str, str], _ListenerBlock] = {}
     # Keyed like the entity blocks, so an alias of a registered component finds it
+    registered = _get_registered_components()
     components = {
-        static_pointer_address(MockObj(name)) or name: (i, override)
-        for i, (name, override) in enumerate(_get_registered_components().setup.items())
+        static_pointer_address(MockObj(name)) or name: (
+            i,
+            registered.priority_overrides.get(name),
+        )
+        for i, name in enumerate(registered.setup)
     }
 
     def setup_order(entry: _ListenerEntry) -> tuple[int, float, int]:
@@ -833,6 +839,7 @@ def set_setup_priority(var, priority: float) -> None:
     """
     add_define("USE_SETUP_PRIORITY_OVERRIDE")
     add(var.set_setup_priority(priority))
+    _get_registered_components().priority_overrides[str(var.base)] = priority
 
 
 async def register_component(var, config):
@@ -856,7 +863,7 @@ async def register_component(var, config):
             f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
         )
     CORE.component_ids.remove(id_)
-    registered.setup[id_] = config.get(CONF_SETUP_PRIORITY)
+    registered.setup.append(id_)
     if CONF_SETUP_PRIORITY in config:
         set_setup_priority(var, config[CONF_SETUP_PRIORITY])
     if CONF_UPDATE_INTERVAL in config:

@@ -5,7 +5,7 @@
 
 #include "esphome/components/sensor/filter.h"
 #include "esphome/components/sensor/sensor.h"
-#include "listener_block_testing.h"
+#include "../listener_block_testing.h"
 
 namespace esphome::sensor::testing {
 
