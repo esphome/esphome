@@ -1,3 +1,4 @@
+import esphome.codegen as cg
 from esphome.components.binary_sensor import (
     BinarySensor,
     binary_sensor_schema,
@@ -37,8 +38,9 @@ async def to_code(config):
     test_expr = widget.is_pressed() if is_pressed else widget.is_checked()
     async with LambdaContext(EVENT_ARG) as test_ctx:
         test_ctx.add(sensor.publish_state(test_expr))
+    # After the listener blocks are installed, so on_press and on_state see it with trigger_on_initial_state
+    cg.add_after_listener_install(sensor.publish_initial_state(test_expr))
     async with LvContext() as ctx:
-        ctx.add(sensor.publish_initial_state(test_expr))
         if is_pressed:
             events = [LV_EVENT.PRESSED, LV_EVENT.RELEASED]
             widget.set_flag(CONF_CLICKABLE, True)

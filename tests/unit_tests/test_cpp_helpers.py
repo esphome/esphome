@@ -1170,3 +1170,43 @@ async def test_entity_listeners_setup_of_alias_finds_the_component() -> None:
     ch.CORE.flush_tasks()
     text = _blocks()
     assert text.index("__early__pstorage") < text.index("__late__pstorage")
+
+
+@pytest.mark.asyncio
+async def test_entity_listeners_override_set_through_alias() -> None:
+    """set_setup_priority() through an alias applies to the component the alias names."""
+    ch.CORE.config = {}
+    key = _static_key("key_a")
+    late, early = _observers("late", "early")
+    ch.CORE.component_ids.update(("late", "early"))
+    await ch.register_component(early, {})
+    await ch.register_component(late, {})
+    alias = cg.Pvariable(ID("late_alias", is_declaration=True, type=_OBSERVER), late)
+    # Registered later at the same priority, so only the override puts it first
+    ch.set_setup_priority(alias, 800.0)
+    listeners = key_listeners()
+    listeners.register(key, method=(early, _OBSERVER, "on"), setup_of=early)
+    listeners.register(key, method=(late, _OBSERVER, "on"), setup_of=late)
+    ch.CORE.flush_tasks()
+    text = _blocks()
+    assert text.index("__late__pstorage") < text.index("__early__pstorage")
+
+
+def test_after_listener_install_runs_after_the_install() -> None:
+    """Statements added for after the install follow it, and are emitted without any block too."""
+    ch.CORE.config = {}
+    cg.add_after_listener_install(cg.RawExpression("publish_a()"))
+    key_listeners().add_callback(_static_key("key_a"), cg.RawExpression("on_a"))
+    ch.CORE.flush_tasks()
+    main = _main()
+    install = next(i for i, s in enumerate(main) if "callback_blocks_install" in s)
+    assert main.index("publish_a();") > install
+    with pytest.raises(ValueError, match="after the blocks were emitted"):
+        cg.add_after_listener_install(cg.RawExpression("publish_b()"))
+
+
+def test_after_listener_install_without_listeners() -> None:
+    ch.CORE.config = {}
+    cg.add_after_listener_install(cg.RawExpression("publish_a()"))
+    ch.CORE.flush_tasks()
+    assert _main() == ["publish_a();"]

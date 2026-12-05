@@ -55,19 +55,21 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
 }
 
 __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entries,
-                                                           size_t count, size_t elem_size) {
+                                                           size_t count, size_t elem_size, bool front) {
   const uint32_t size = block ? block->size() : 0;
   ESPHOME_DEBUG_ASSERT(size + count < CallbackBlockHeader::FLASH);
   auto *grown =
       static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + count) * elem_size));
   auto *dest = reinterpret_cast<uint8_t *>(grown + 1);
+  const size_t old_bytes = size * elem_size;
+  const size_t new_bytes = count * elem_size;
   if (block) {
     // The old block can be a constant block in flash
-    progmem_memcpy(dest, block + 1, size * elem_size);
+    progmem_memcpy(front ? dest + new_bytes : dest, block + 1, old_bytes);
     if (!block->is_flash())
       ::operator delete(block);
   }
-  progmem_memcpy(dest + size * elem_size, entries, count * elem_size);
+  progmem_memcpy(front ? dest : dest + old_bytes, entries, new_bytes);
   grown->word = size + count;
   block = grown;
 }
@@ -86,8 +88,9 @@ static inline void install_blocks(const void *records, size_t count, void *const
     if (block == nullptr) {
       block = const_cast<CallbackBlockHeader *>(&record->header);
     } else {
-      // Generated code already added callbacks (an external component's to_code or a setter it calls)
-      callback_block_append(block, &record->header + 1, size, ELEM_SIZE);
+      // Generated code already added callbacks (an external component's to_code or a setter it calls); the
+      // entity's own automations were built before those on dev, so the flash entries go first
+      callback_block_append(block, &record->header + 1, size, ELEM_SIZE, true);
     }
     record =
         reinterpret_cast<const CallbackBlockRecord *>(reinterpret_cast<const uint8_t *>(record + 1) + size * ELEM_SIZE);

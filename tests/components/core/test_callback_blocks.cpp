@@ -49,7 +49,7 @@ TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
   EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 2u);
 }
 
-// An external component's generated code can add before install; both keep running
+// An external component's generated code can add before install; both keep running, the flash entries first
 TEST_F(CallbackBlocksTest, InstallKeepsCallbacksAddedBefore) {
   Block block = make_block(nullptr);
   TestManager manager;
@@ -59,7 +59,7 @@ TEST_F(CallbackBlocksTest, InstallKeepsCallbacksAddedBefore) {
   EXPECT_FALSE(manager.block()->is_flash());
   EXPECT_EQ(manager.size(), 3u);
   manager.call(4);
-  EXPECT_EQ(calls, (std::vector<int>{1004, 104, 204}));
+  EXPECT_EQ(calls, (std::vector<int>{104, 204, 1004}));
   EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 2u);
 }
 

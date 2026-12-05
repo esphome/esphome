@@ -102,8 +102,13 @@ class _RegisteredComponents:
     emitted: bool = False
     # Component ids in registration order
     setup: list[str] = field(default_factory=list)
-    # Setup priority overrides by component id, from YAML or set_setup_priority()
+    # Setup priority overrides by _component_key(), from YAML or set_setup_priority()
     priority_overrides: dict[str, float] = field(default_factory=dict)
+
+
+def _component_key(var: MockObj) -> str:
+    # A cg.Pvariable alias shares the static address of the object it names
+    return static_pointer_address(var) or str(var.base)
 
 
 _get_registered_components = core_data_accessor(
@@ -483,7 +488,31 @@ class _ListenerBlock(NamedTuple):
 @dataclass
 class _EntityListenersData:
     entries: list[_ListenerEntry] = field(default_factory=list)
+    # Generated statements that must run once the blocks are installed
+    after_install: list[Statement] = field(default_factory=list)
+    scheduled: bool = False
     emitted: bool = False
+
+
+def _listeners_data_to_add(what: str) -> _EntityListenersData:
+    data = _entity_listeners_data()
+    if data.emitted:
+        raise ValueError(
+            f"{what} added after the blocks were emitted; add it from to_code"
+        )
+    if not data.scheduled:
+        data.scheduled = True
+        CORE.add_job(_emit_entity_listeners)
+    return data
+
+
+def add_after_listener_install(expression: Expression | Statement) -> None:
+    """Emit ``expression`` in the generated setup after the listener blocks are installed.
+
+    For a publish from generated code, such as an initial state, that the entity's build-time listeners
+    must see.
+    """
+    _listeners_data_to_add(f"{expression}").after_install.append(statement(expression))
 
 
 _entity_listeners_data = core_data_accessor(
@@ -643,32 +672,34 @@ class EntityListeners:
         entry: ArrayInitializer,
         setup: tuple[MockObj, float] | None,
     ) -> None:
-        data = _entity_listeners_data()
-        if data.emitted:
-            raise ValueError(
-                f"{self!r}: listener for {entity} added after the blocks were emitted; add it from to_code"
-            )
-        if not data.entries:
-            CORE.add_job(_emit_entity_listeners)
-        data.entries.append(_ListenerEntry(self, entity, entry, setup))
+        _listeners_data_to_add(f"{self!r}: listener for {entity}").entries.append(
+            _ListenerEntry(self, entity, entry, setup)
+        )
 
 
 @coroutine_with_priority(_AFTER_ALL_JOBS)
 async def _emit_entity_listeners() -> None:
-    """Emit each entity's constant listener blocks and install them once every automation is built."""
-    from esphome.automation import parent_ref
-
+    """Emit each entity's constant listener blocks and install them once every automation is built, then
+    the statements that must run after."""
     data = _entity_listeners_data()
     data.emitted = True
+    if data.entries:
+        _emit_blocks(data)
+    for after in data.after_install:
+        add(after)
+
+
+def _emit_blocks(data: _EntityListenersData) -> None:
+    from esphome.automation import parent_ref
+
     blocks: dict[tuple[str, str], _ListenerBlock] = {}
     # Keyed like the entity blocks, so an alias of a registered component finds it
     registered = _get_registered_components()
     components = {
-        static_pointer_address(MockObj(name)) or name: (
-            i,
-            registered.priority_overrides.get(name),
+        key: (i, registered.priority_overrides.get(key))
+        for i, key in enumerate(
+            _component_key(MockObj(name)) for name in registered.setup
         )
-        for i, name in enumerate(registered.setup)
     }
 
     def setup_order(entry: _ListenerEntry) -> tuple[int, float, int]:
@@ -676,8 +707,7 @@ async def _emit_entity_listeners() -> None:
         if entry.setup is None:
             return (0, 0.0, 0)
         component, priority = entry.setup
-        key = static_pointer_address(component) or str(component.base)
-        if (found := components.get(key)) is None:
+        if (found := components.get(_component_key(component))) is None:
             raise ValueError(
                 f"{entry.listeners!r}: setup_of {component.base} must be a registered component"
             )
@@ -839,7 +869,7 @@ def set_setup_priority(var, priority: float) -> None:
     """
     add_define("USE_SETUP_PRIORITY_OVERRIDE")
     add(var.set_setup_priority(priority))
-    _get_registered_components().priority_overrides[str(var.base)] = priority
+    _get_registered_components().priority_overrides[_component_key(var)] = priority
 
 
 async def register_component(var, config):
