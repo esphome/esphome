@@ -237,6 +237,13 @@ class LvglComponent final : public PollingComponent {
   static void render_start_cb(lv_event_t *event);
   void dump_config() override;
   lv_display_t *get_disp() { return this->disp_; }
+#ifdef USE_LVGL_ORTHO
+  void set_ortho_pending() { this->ortho_pending_ = true; }
+  // Complete setup after the external renderer has either adopted or declined the display.
+  void finish_ortho_setup(bool adopted);
+  // Permanently stop rendering after a fatal external framebuffer fault.
+  void stop_ortho_rendering();
+#endif
   lv_obj_t *get_screen_active() { return lv_display_get_screen_active(this->disp_); }
   // Pause or resume the display.
   // @param paused If true, pause the display. If false, resume the display.
@@ -364,6 +371,9 @@ class LvglComponent final : public PollingComponent {
   bool update_when_display_idle_{};
 
   uint8_t *draw_buf_{};
+#ifdef USE_LVGL_ORTHO
+  bool ortho_pending_{false};
+#endif
   lv_display_t *disp_{};
   // The display's own periodic refresh timer, effectively paused while the display is busy (see
   // displays_busy_()) so LVGL neither renders nor flushes to it, without losing track of

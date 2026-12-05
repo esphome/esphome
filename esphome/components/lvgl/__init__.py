@@ -56,6 +56,7 @@ from esphome.types import ConfigType
 from esphome.writer import clean_build
 from esphome.yaml_util import load_yaml
 
+from ..lvgl_ortho import DOMAIN as LVGL_ORTHO_DOMAIN
 from . import defines as df, lv_validation as lvalid, widgets
 from .animation import ANIMATION_SCHEMA, add_animation_triggers, animations_to_code
 from .automation import layers_to_code, lvgl_update
@@ -254,6 +255,8 @@ def multi_conf_validate(configs: list[dict]):
 
 def final_validation(config_list):
     global_config = full_config.get()
+    if LVGL_ORTHO_DOMAIN in global_config and df.get_options().get(CONF_ROTATION):
+        raise cv.Invalid("lvgl_ortho does not support runtime LVGL rotation")
     # Resolve byte_order from display metadata before multi-config validation
     for config in config_list:
         metas = [get_display_metadata(disp) for disp in config[df.CONF_DISPLAYS]]
@@ -351,7 +354,9 @@ async def to_code(configs):
         if get_esp32_variant() == VARIANT_ESP32P4:
             add_idf_sdkconfig_option("CONFIG_LV_DRAW_BUF_ALIGN", 64)
             # The LVGL PPA driver uses cache functions added in ESP-IDF 6.0
-            if idf_version() >= cv.Version(6, 0, 0):
+            if LVGL_ORTHO_DOMAIN not in CORE.config and idf_version() >= cv.Version(
+                6, 0, 0
+            ):
                 df.add_define("LV_USE_PPA", "1")
             else:
                 df.add_define("LV_USE_PPA", "0")
@@ -481,6 +486,8 @@ async def to_code(configs):
             rotation_type,
         )
         await cg.register_component(lv_component, config)
+        if LVGL_ORTHO_DOMAIN in CORE.config:
+            cg.add(lv_component.set_ortho_pending())
         if rotation := config.get(CONF_ROTATION):
             cg.add(lv_component.set_rotation(rotation))
         if paused := config[df.CONF_PAUSED]:
@@ -567,6 +574,22 @@ async def to_code(configs):
         lv_image_formats.add("RGB888")
     for fmt in lv_image_formats:
         df.add_define(f"LV_DRAW_SW_SUPPORT_{fmt}", "1")
+
+    if LVGL_ORTHO_DOMAIN in CORE.config:
+        df.add_define("LV_USE_FLOAT", "1")
+        df.add_define("LV_USE_MATRIX", "1")
+        df.add_define("LV_DRAW_TRANSFORM_USE_MATRIX", "1")
+        ortho_config = CORE.config[LVGL_ORTHO_DOMAIN]
+        if ortho_config["cores"] == 2:
+            df.add_define("LV_USE_OS", "LV_OS_FREERTOS")
+        elif ortho_config.get("native_optimized", False):
+            # Historical target30 profile: these caches are shared, so this
+            # is limited to one synchronous LVGL software render context.
+            df.add_define("LV_USE_OS", "LV_OS_NONE")
+            df.add_define("LV_DRAW_SW_SHADOW_CACHE_SIZE", "48")
+            df.add_define("LV_DRAW_ORTHO_COMPACT_JOBS", "1")
+            df.add_define("LV_DRAW_ORTHO_COMPACT_GRADIENT", "1")
+            df.add_define("LV_USE_PPA_IMG", "0")
 
     lv_conf_h_file = CORE.relative_src_path(LV_CONF_FILENAME)
     if write_file_if_changed(lv_conf_h_file, generate_lv_conf_h()):
