@@ -42,7 +42,7 @@ DEPENDENCIES = ["esp32"]
 DOMAIN = "esp32_camera"
 
 esp32_camera_ns = cg.esphome_ns.namespace("esp32_camera")
-ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.PollingComponent, cg.EntityBase)
+ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.Component, cg.EntityBase)
 ESP32CameraImageData = esp32_camera_ns.struct("CameraImageData")
 # Triggers
 ESP32CameraImageTrigger = esp32_camera_ns.class_(
