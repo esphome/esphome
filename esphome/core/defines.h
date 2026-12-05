@@ -66,6 +66,7 @@
 
 // Feature flags
 #define USE_ALARM_CONTROL_PANEL
+#define USE_ALARM_CONTROL_PANEL_PREFERENCES
 #define USE_AREAS
 #define USE_AS7341
 #define USE_AS7343
