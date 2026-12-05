@@ -3,7 +3,6 @@
 #ifdef USE_CAMERA
 
 #include <algorithm>
-#include <cerrno>
 #include <cinttypes>
 #include <utility>
 
@@ -39,38 +38,10 @@ static constexpr int64_t CAPTURE_JITTER_US = 2000;
 static constexpr int64_t DELIVERY_JUMP_US = 500000;
 #endif
 
-void RTSPServer::socket_failed_(const char *what) {
-  ESP_LOGE(TAG, "Socket %s failed: errno %d", what, errno);
-  delete this->socket_;
-  this->socket_ = nullptr;
-  this->mark_failed();
-}
-
 void RTSPServer::setup() {
-  this->socket_ = socket::socket_ip_loop_monitored(SOCK_STREAM, 0).release();
+  this->socket_ = socket::socket_ip_listen_tcp(this->port_, 4, TAG).release();
   if (this->socket_ == nullptr) {
-    ESP_LOGE(TAG, "Socket creation failed: errno %d", errno);
-    this->mark_failed();
-    return;
-  }
-
-  int enable = 1;
-  this->socket_->setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable));
-
-  if (this->socket_->setblocking(false) != 0) {
-    this->socket_failed_("nonblocking");
-    return;
-  }
-
-  struct sockaddr_storage server{};
-  socklen_t sl = socket::set_sockaddr_any((struct sockaddr *) &server, sizeof(server), this->port_);
-  if (sl == 0 || this->socket_->bind((struct sockaddr *) &server, sl) != 0) {
-    this->socket_failed_("bind");
-    return;
-  }
-
-  if (this->socket_->listen(4) != 0) {
-    this->socket_failed_("listen");
+    this->mark_failed(LOG_STR("listen socket failed"));
     return;
   }
 
