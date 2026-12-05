@@ -10,18 +10,18 @@ def _record(blocks: str, binary_sensor: str) -> str:
     return listener_record(blocks, binary_sensor, "state_callbacks_")
 
 
-def test_state_listeners_main_time_first_then_setup_order(
+def test_state_listeners_followers_after_the_others(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Automations, the counter and the feedback cover in the order built, then setup-time listeners in
-    setup order: multi click, the copy, MQTT, then the copy whose setup_priority puts it after MQTT."""
+    """Automations, the counter and the feedback cover in the order built, then the followers in the order
+    registered: bs_a's MQTT companion, multi click, then the two copies."""
     main_cpp = generate_main(component_config_path("state_listeners.yaml"))
     blocks = listener_blocks(main_cpp)
 
     record = _record(blocks, "bs_a")
     assert "FLASH | 10)" in record
-    main_time = [
+    others = [
         record.index(entry)
         for entry in (
             "&esphome__automation_id__fn)",
@@ -32,18 +32,18 @@ def test_state_listeners_main_time_first_then_setup_order(
             "(&feedback::FeedbackCover::on_open_endstop), bool>",
         )
     ]
-    assert main_time == sorted(main_time)
-    setup_time = [
+    assert others == sorted(others)
+    followers = [
         record.index(entry)
         for entry in (
+            "&mqtt::MQTTBinarySensorComponent::on_binary_sensor_state), bool>",
             "(&binary_sensor::MultiClickBase::on_state), bool>",
             "copy__bs_copy__pstorage)",
-            "&mqtt::MQTTBinarySensorComponent::on_binary_sensor_state), bool>",
-            "copy__bs_late_copy__pstorage)",
+            "copy__bs_copy_2__pstorage)",
         )
     ]
-    assert max(main_time) < min(setup_time)
-    assert setup_time == sorted(setup_time)
+    assert max(others) < min(followers)
+    assert followers == sorted(followers)
     # The feedback cover's obstacle sensor listens before its MQTT companion
     plain = _record(blocks, "bs_plain")
     assert plain.index("FeedbackCover::on_close_obstacle") < plain.index(

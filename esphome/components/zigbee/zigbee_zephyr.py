@@ -399,7 +399,7 @@ async def add_binary_sensor(entity: cg.MockObj, config: ConfigType) -> None:
     binary_sensor.register_state_listener(
         entity,
         method=(var, ZigbeeBinarySensor, "on_binary_sensor_state"),
-        setup_of=var,
+        follower=True,
     )
 
 

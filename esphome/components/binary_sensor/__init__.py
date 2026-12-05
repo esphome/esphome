@@ -138,8 +138,6 @@ ClickDetector = binary_sensor_ns.class_("ClickDetector")
 DoubleClickDetector = binary_sensor_ns.class_("DoubleClickDetector")
 MultiClickBase = binary_sensor_ns.class_("MultiClickBase", automation.FiringComponent)
 MultiClickTriggerEvent = binary_sensor_ns.struct("MultiClickTriggerEvent")
-# setup_priority::HARDWARE of MultiClickBase
-MULTI_CLICK_SETUP_PRIORITY = 800.0
 
 
 # Filters
@@ -629,10 +627,7 @@ async def _build_binary_sensor_automations(var, config):
             ctor_args=(var, table, len(timings)),
         )
         register_state_listener(
-            var,
-            method=(callback, MultiClickBase, "on_state"),
-            setup_of=callback,
-            setup_priority=MULTI_CLICK_SETUP_PRIORITY,
+            var, method=(callback, MultiClickBase, "on_state"), follower=True
         )
         if (
             cooldown := conf[CONF_INVALID_COOLDOWN]
