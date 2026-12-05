@@ -631,10 +631,12 @@ async def register_component(var, config):
 def return_from_setup_if(condition: SafeExpType) -> None:
     """Emit a return from setup() taken when ``condition`` holds.
 
-    Only the pollers registered so far are constructed then, so it limits the poll deadline walk to them.
+    Only the pollers registered so far are constructed while ``condition`` runs (safe mode runs App.setup() in
+    it) and after the return, so the poll deadline walk covers just them until the condition is false.
     """
-    limit = statement(App.set_poller_limit_(len(_get_registered_components().pollers)))
-    add(RawStatement(f"if ({safe_exp(condition)}) {{\n  {limit}\n  return;\n}}"))
+    add(App.set_poller_limit_(len(_get_registered_components().pollers)))
+    add(RawStatement(f"if ({safe_exp(condition)}) return;"))
+    add(App.set_poller_limit_(RawExpression("ESPHOME_POLLING_COMPONENT_COUNT")))
 
 
 async def new_component(

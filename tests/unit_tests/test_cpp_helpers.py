@@ -975,8 +975,9 @@ def test_polling_component_table_without_pollers_is_empty() -> None:
 def test_return_from_setup_if_limits_walk_to_constructed_pollers(
     monkeypatch: pytest.MonkeyPatch, pollers_before: int
 ) -> None:
-    """The early return limits the poll deadline walk to the pollers registered
-    before it; the ones after it are never constructed."""
+    """The poll deadline walk covers only the pollers registered before the
+    early return while its condition runs and after it returns; a normal boot
+    restores the full walk."""
     add_mock = Mock()
     monkeypatch.setattr(ch, "add", add_mock)
     poller_type = cg.esphome_ns.class_("TestPoller", ct.PollingComponent)
@@ -999,9 +1000,9 @@ def test_return_from_setup_if_limits_walk_to_constructed_pollers(
         pollers_before + 1
     )
     statements = [str(call.args[0]) for call in add_mock.call_args_list]
-    assert (
-        "if (enter_safe_mode()) {\n"
-        f"  App.set_poller_limit_({pollers_before});\n"
-        "  return;\n"
-        "}"
-    ) in statements
+    limit_at = statements.index(f"App.set_poller_limit_({pollers_before})")
+    assert statements[limit_at : limit_at + 3] == [
+        f"App.set_poller_limit_({pollers_before})",
+        "if (enter_safe_mode()) return;",
+        "App.set_poller_limit_(ESPHOME_POLLING_COMPONENT_COUNT)",
+    ]
