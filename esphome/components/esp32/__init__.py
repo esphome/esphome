@@ -2207,8 +2207,9 @@ def final_validate(config) -> None:
             if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
                 data_note = (
                     "Data saved before encryption was enabled is moved into the "
-                    "encrypted storage on that first boot. Disabling encryption "
-                    "later wipes the saved preferences once."
+                    "encrypted storage on the first boot when possible. Migration "
+                    "can fail and erase saved data, so back it up first. Disabling "
+                    "encryption later wipes the saved preferences once."
                 )
             else:
                 data_note = (
