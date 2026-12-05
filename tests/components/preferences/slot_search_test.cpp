@@ -294,6 +294,16 @@ TEST_P(PreferenceSlotSearch, MovedRecordLeavesNoStaleCopy) {
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY}), (std::vector<uint32_t>{5, 1}));
 }
 
+TEST_P(PreferenceSlotSearch, ValueRemovedAndAddedBackAboveKeepsTheNewestValue) {
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_PUMP, SWITCH_RELAY}, {1, 1});
+
+  // The relay moves up when the pump is removed and is changed there, then moves back when the pump returns
+  EXPECT_EQ(boot(storage, {SWITCH_RELAY}), (std::vector<uint32_t>{1}));
+  set_values(storage, {SWITCH_RELAY}, {5});
+  EXPECT_EQ(boot(storage, {SWITCH_PUMP, SWITCH_RELAY}), (std::vector<uint32_t>{0, 5}));
+}
+
 TEST_P(PreferenceSlotSearch, OldSlotWrittenByAnotherValueIsKept) {
   Storage storage(GetParam());
   set_values(storage, {SWITCH_LAMP, SWITCH_RELAY}, {1, 1});
