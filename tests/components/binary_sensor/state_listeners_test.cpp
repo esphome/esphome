@@ -3,7 +3,7 @@
 #include <vector>
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
-#include "listener_block_testing.h"
+#include "../listener_block_testing.h"
 
 namespace esphome::binary_sensor::testing {
 
