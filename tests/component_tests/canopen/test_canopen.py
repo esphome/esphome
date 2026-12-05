@@ -389,6 +389,7 @@ def test_sdo_block_only_when_requested(
     assert not any(flag.startswith("-DCO_CONFIG_SDO_SRV") for flag in CORE.build_flags)
     assert not any(flag.startswith("-DCO_CONFIG_CRC16") for flag in CORE.build_flags)
     assert "CANOPEN_SDO_BLOCK_SIZE" not in _defines()
+    assert "USE_OTA_WITHOUT_MD5" not in _defines()
 
 
 def test_ota_codegen(
@@ -403,6 +404,8 @@ def test_ota_codegen(
     # the node's own entries (6 vars, 0x1018 and 0x1200 with 8 subs) plus the program download objects (4 records
     # of 2 subs, handlers on 0x1F50 / 0x1F51)
     assert "static canopen::OdTable<6, 0, 6, 16, 2> " in main_cpp
+    # no MD5: the ESP8266 backend's image structure check is compiled in
+    assert "USE_OTA_WITHOUT_MD5" in _defines()
 
 
 def _defines() -> set[str]:

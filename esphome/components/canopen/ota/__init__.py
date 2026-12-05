@@ -88,6 +88,8 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await ota_to_code(var, config)
     await cg.register_component(var, config)
+    # no MD5: the ESP8266 backend checks the image by its structure instead
+    cg.add_define("USE_OTA_WITHOUT_MD5")
 
     hub = await cg.get_variable(config[canopen.CONF_CANOPEN_ID])
     canopen.enable_sdo_block(DEFAULT_SDO_BLOCK_SIZE)
