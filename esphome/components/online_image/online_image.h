@@ -57,6 +57,8 @@ class OnlineImage final : public PollingComponent,
   /** Set the URL to download the image from. */
   void set_url(const std::string &url) {
     if (this->validate_url_(url)) {
+      if (url != this->url_)
+        this->url_changed_ = true;
       this->url_ = url;
     }
     this->etag_ = "";
@@ -96,6 +98,10 @@ class OnlineImage final : public PollingComponent,
   /// loop() for a JPEG that is decoded as it downloads
   void loop_stream_();
   void fail_download_();
+  /// Polls the request started by update() and hands the response to response_received_() once it is in
+  void poll_request_();
+  /// Handles the response once its headers are in: checks the status and starts the decoder
+  void response_received_();
   /// Reports download progress, at most every PROGRESS_INTERVAL_MS unless force is set
   void report_progress_(bool force);
 
@@ -130,8 +136,15 @@ class OnlineImage final : public PollingComponent,
   uint32_t start_time_{0};
   uint32_t last_data_time_{0};
   uint32_t last_progress_time_{0};
-  bool streaming_{false};       // The decoder reads the download itself, as it arrives
-  bool stream_started_{false};  // The decoder has read the headers
+  // 1-bit fields: the five flags share one byte, so they add no RAM to each image
+  bool requesting_ : 1 {false};  // The request is sent and the response headers have not arrived yet
+  // set_url() changed the URL since the last request started
+  bool url_changed_ : 1 {false};
+  // update() got a new URL while busy; loop() fetches it once the download ends.
+  // That fetch uses url_ as it is then, the URL set last, as a scheduled update() would.
+  bool update_pending_ : 1 {false};
+  bool streaming_ : 1 {false};       // The decoder reads the download itself, as it arrives
+  bool stream_started_ : 1 {false};  // The decoder has read the headers
 };
 
 }  // namespace esphome::online_image
