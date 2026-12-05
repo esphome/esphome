@@ -589,7 +589,8 @@ class PollingComponent : public Component {
 
   /// Run update() on each armed poller in [first, last) that is due at now and re-arm it.
   /// Returns the time after the last update(). Main loop only.
-  static uint32_t run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now);
+  /// Defined in application.h, which has App.
+  static inline uint32_t run_due_polls(PollingComponent *const *first, PollingComponent *const *last, uint32_t now);
   /// start_poller() for a poller the deadline walk covers when listed, else on the scheduler.
   void start_poller_(bool listed);
   /// Defined in application.h, which has App
