@@ -35,7 +35,7 @@ static uint8_t calculate_crc(const uint8_t *data, size_t len, uint32_t type) {
 }
 
 bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (len >= PREF_MAX_BUFFER_SIZE)
+  if (!this->is_valid() || len >= PREF_MAX_BUFFER_SIZE)
     return false;
   const size_t buffer_size = len + 1;
   uint8_t buffer[PREF_MAX_BUFFER_SIZE];
