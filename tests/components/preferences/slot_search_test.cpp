@@ -50,29 +50,25 @@ class Storage {
   }
 
   template<typename T> void save(const Slot &slot, const T &value) {
-    uint32_t *dest = this->kind_ == Kind::FLASH ? &this->mirror_[slot.offset] : &this->live_[slot.offset];
-    rtc_pref_encode(dest, slot.type, slot.length_words, reinterpret_cast<const uint8_t *>(&value), sizeof(T));
+    rtc_pref_encode(this->slot_words_(slot), slot.type, slot.length_words, reinterpret_cast<const uint8_t *>(&value),
+                    sizeof(T));
   }
 
   template<typename T> bool load(const Slot &slot, T *value) {
     auto *data = reinterpret_cast<uint8_t *>(value);
-    const size_t words = slot.length_words + 1u;
-    const uint32_t *own = this->kind_ == Kind::FLASH ? &this->mirror_[slot.offset] : &this->live_[slot.offset];
+    uint32_t *own = this->slot_words_(slot);
     if (rtc_pref_decode(own, slot.type, slot.length_words, data, sizeof(T)))
       return true;
-    const uint32_t *found;
-    if (this->kind_ == Kind::FLASH) {
-      std::array<uint32_t, STORAGE_WORDS> buffer = this->sector_;
-      found = rtc_pref_find(buffer.data(), STORAGE_WORDS, slot.offset, slot.type, slot.length_words, data, sizeof(T));
-      if (found != nullptr && !rtc_pref_safe_mode)
-        memcpy(&this->mirror_[slot.offset], found, words * sizeof(uint32_t));
-      return found != nullptr;
+    std::array<uint32_t, STORAGE_WORDS> sector = this->sector_;
+    const uint32_t *old = sector.data();
+    size_t size = STORAGE_WORDS;
+    if (this->kind_ != Kind::FLASH) {
+      old = this->snapshot_.get(this->live_.data(), this->size(), this->rtc_kept_ && !this->setup_complete_);
+      size = this->size();
     }
-    const uint32_t *old =
-        this->snapshot_.get(this->live_.data(), this->size(), this->rtc_kept_ && !this->setup_complete_);
-    found = rtc_pref_find(old, this->size(), slot.offset, slot.type, slot.length_words, data, sizeof(T));
+    const uint32_t *found = rtc_pref_find(old, size, slot.offset, slot.type, slot.length_words, data, sizeof(T));
     if (found != nullptr && !rtc_pref_safe_mode)
-      memcpy(&this->live_[slot.offset], found, words * sizeof(uint32_t));
+      memcpy(own, found, (slot.length_words + 1u) * sizeof(uint32_t));
     return found != nullptr;
   }
 
@@ -101,6 +97,10 @@ class Storage {
   std::array<uint32_t, EBOOT_WORDS + NORMAL_WORDS> live_{};
 
  protected:
+  uint32_t *slot_words_(const Slot &slot) {
+    return this->kind_ == Kind::FLASH ? &this->mirror_[slot.offset] : &this->live_[slot.offset];
+  }
+
   Kind kind_;
   size_t next_{0};
   bool setup_complete_{false};
@@ -203,32 +203,32 @@ TEST_P(PreferenceSlotSearch, SafeModeLoadsMovedRecordsWithoutMovingThem) {
 
 INSTANTIATE_TEST_SUITE_P(Storage, PreferenceSlotSearch, ::testing::Values(Kind::RTC, Kind::FLASH, Kind::ESP8266_RTC));
 
-TEST(PreferenceSlotSearch, RtcSearchesTheLayoutFromBeforeTheBoot) {
+class RtcSlotSearch : public ::testing::TestWithParam<Kind> {};
+
+TEST_P(RtcSlotSearch, SearchesTheLayoutFromBeforeTheBoot) {
   // Without the snapshot, the pump's save would destroy the relay's record before the relay loads
-  Storage storage(Kind::RTC);
+  Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY}, {1});
   storage.reboot();
   Slot pump = storage.make(sizeof(uint32_t), PUMP);
   uint32_t state = 0;
   EXPECT_FALSE(storage.load(pump, &state));
   storage.save(pump, uint32_t{1});
-  EXPECT_EQ(storage.live_[0], 1u);
+  EXPECT_EQ(storage.live_[pump.offset], 1u);
   Slot relay = storage.make(sizeof(uint32_t), RELAY);
   EXPECT_TRUE(storage.load(relay, &state));
   EXPECT_EQ(state, 1u);
 }
 
-TEST(PreferenceSlotSearch, RtcIsNotSearchedAfterAPowerOn) {
-  for (Kind kind : {Kind::RTC, Kind::ESP8266_RTC}) {
-    Storage storage(kind);
-    set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
-    EXPECT_EQ(boot(storage, {SWITCH_PUMP, SWITCH_RELAY, NUMBER_LEVEL}, false), (std::vector<uint32_t>{0, 0, 0}));
-    EXPECT_FALSE(storage.snapshot_taken());
-  }
+TEST_P(RtcSlotSearch, IsNotSearchedAfterAPowerOn) {
+  Storage storage(GetParam());
+  set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
+  EXPECT_EQ(boot(storage, {SWITCH_PUMP, SWITCH_RELAY, NUMBER_LEVEL}, false), (std::vector<uint32_t>{0, 0, 0}));
+  EXPECT_FALSE(storage.snapshot_taken());
 }
 
-TEST(PreferenceSlotSearch, RtcCopyIsTakenOnlyWhenARecordMisses) {
-  Storage storage(Kind::RTC);
+TEST_P(RtcSlotSearch, CopyIsTakenOnlyWhenARecordMisses) {
+  Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY, NUMBER_LEVEL}, {1, 42});
   storage.reboot();
   Slot relay = storage.make(sizeof(uint32_t), RELAY);
@@ -244,9 +244,9 @@ TEST(PreferenceSlotSearch, RtcCopyIsTakenOnlyWhenARecordMisses) {
   EXPECT_FALSE(storage.snapshot_taken());
 }
 
-TEST(PreferenceSlotSearch, RtcDoesNotSearchAfterSetup) {
+TEST_P(RtcSlotSearch, DoesNotSearchAfterSetup) {
   // After setup the snapshot is gone, and the storage holds this firmware's layout
-  Storage storage(Kind::RTC);
+  Storage storage(GetParam());
   set_values(storage, {SWITCH_RELAY}, {1});
   storage.reboot();
   storage.finish_setup();
@@ -255,6 +255,8 @@ TEST(PreferenceSlotSearch, RtcDoesNotSearchAfterSetup) {
   uint32_t state = 0;
   EXPECT_FALSE(storage.load(relay, &state));
 }
+
+INSTANTIATE_TEST_SUITE_P(Storage, RtcSlotSearch, ::testing::Values(Kind::RTC, Kind::ESP8266_RTC));
 
 TEST(PreferenceSlotSearch, Esp8266RtcFindsRecordsAcrossTheEbootRegion) {
   // A 76-word value fills the normal region, so the relay goes to the eboot region at RTC word 0
@@ -286,20 +288,20 @@ TEST(PreferenceSlotSearch, FindSkipsOwnSlotAndPrefersTheLowestOffset) {
   uint32_t first = 5, second = 6, out = 0;
   rtc_pref_encode(&words[2], RELAY, 1, reinterpret_cast<const uint8_t *>(&first), sizeof(first));
   rtc_pref_encode(&words[5], RELAY, 1, reinterpret_cast<const uint8_t *>(&second), sizeof(second));
+  auto find = [&out](const uint32_t *buf, size_t size, size_t own, uint32_t type = RELAY) {
+    return rtc_pref_find(buf, size, own, type, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out));
+  };
 
-  EXPECT_EQ(rtc_pref_find(words.data(), words.size(), 0, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)),
-            &words[2]);
+  EXPECT_EQ(find(words.data(), words.size(), 0), &words[2]);
   EXPECT_EQ(out, 5u);
-  EXPECT_EQ(rtc_pref_find(words.data(), words.size(), 2, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)),
-            &words[5]);
+  EXPECT_EQ(find(words.data(), words.size(), 2), &words[5]);
   EXPECT_EQ(out, 6u);
-  EXPECT_EQ(rtc_pref_find(words.data(), words.size(), 2, LAMP, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)),
-            nullptr);
-  EXPECT_EQ(rtc_pref_find(nullptr, words.size(), 0, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)), nullptr);
+  EXPECT_EQ(find(words.data(), words.size(), 2, LAMP), nullptr);
+  EXPECT_EQ(find(nullptr, words.size(), 0), nullptr);
   // A record that ends at the last word is found; none runs past it
-  EXPECT_EQ(rtc_pref_find(words.data(), 7, 0, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)), &words[2]);
-  EXPECT_EQ(rtc_pref_find(words.data() + 3, 4, 7, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)), &words[5]);
-  EXPECT_EQ(rtc_pref_find(words.data() + 3, 3, 7, RELAY, 1, reinterpret_cast<uint8_t *>(&out), sizeof(out)), nullptr);
+  EXPECT_EQ(find(words.data(), 7, 0), &words[2]);
+  EXPECT_EQ(find(words.data() + 3, 4, 7), &words[5]);
+  EXPECT_EQ(find(words.data() + 3, 3, 7), nullptr);
 }
 
 }  // namespace esphome::preferences::testing
