@@ -561,7 +561,7 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
         cg.add(zb_attr.connect(cg.TemplateArguments(value_type), entity))
         switch.register_state_listener(
             entity,
-            method=(zb_attr, ZigbeeAttribute, f"set_switch_state<{value_type}>"),
+            method=(zb_attr, ZigbeeAttribute, f"set_binary_state<{value_type}>"),
         )
 
 

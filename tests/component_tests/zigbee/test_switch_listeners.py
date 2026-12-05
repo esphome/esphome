@@ -20,6 +20,6 @@ def test_esp32_switch_listener_sets_its_own_attribute(
         record = listener_record(blocks, switch, "state_callback_")
         assert (
             "callback_method_thunk<zigbee::ZigbeeAttribute, "
-            "(&zigbee::ZigbeeAttribute::set_switch_state<bool>), bool>" in record
+            "(&zigbee::ZigbeeAttribute::set_binary_state<bool>), bool>" in record
         )
         assert f"__{attribute[switch]}__pstorage" in record
