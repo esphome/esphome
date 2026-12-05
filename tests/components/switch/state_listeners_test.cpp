@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "esphome/components/switch/switch.h"
-#include "listener_block_testing.h"
+#include "../listener_block_testing.h"
 
 namespace esphome::switch_::testing {
 
