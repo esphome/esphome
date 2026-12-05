@@ -12,8 +12,9 @@ namespace esphome {
 // Shared storage format and load/save logic of the slot-based preference backends.
 //
 // A record is the value's bytes followed by a 32-bit check seeded with the preference's `type` (its hashed key); RP2
-// XORs the value's length into the seed. RTC memory (ESP8266, ESP32) and the ESP8266 flash buffer pad the value to
-// whole 32-bit words; RP2 packs records at byte offsets. The backends supply only their storage, as a `Store`.
+// mixes the value's length into the seed (rtc_pref_seed_with_length). RTC memory (ESP8266, ESP32) and the ESP8266 flash
+// buffer pad the value to whole 32-bit words; RP2 packs records at byte offsets. The backends supply only their
+// storage, as a `Store`.
 
 /// Size of the check after the value's bytes.
 static constexpr size_t RTC_PREF_CHECK_SIZE = 4;
