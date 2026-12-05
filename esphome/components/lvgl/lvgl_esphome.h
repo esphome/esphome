@@ -241,6 +241,8 @@ class LvglComponent final : public PollingComponent {
   void set_ortho_pending() { this->ortho_pending_ = true; }
   // Complete setup after the external renderer has either adopted or declined the display.
   void finish_ortho_setup(bool adopted);
+  // Permanently stop rendering after a fatal external framebuffer fault.
+  void stop_ortho_rendering();
 #endif
   lv_obj_t *get_screen_active() { return lv_display_get_screen_active(this->disp_); }
   // Pause or resume the display.

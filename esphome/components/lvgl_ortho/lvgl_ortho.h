@@ -39,10 +39,12 @@ class LvglOrtho : public Component {
   void fail_setup_(const LogString *message);
 #ifdef USE_LVGL_ORTHO_NATIVE_DSI
   bool prepare_native_();
-  void present_native_(uint8_t *px_map);
+  bool present_native_(uint8_t *px_map);
+  void stop_native_(const LogString *message);
   void report_native_();
   mipi_dsi::MipiDsi *native_dsi_{nullptr};
   void *panel_fbs_[3]{};
+  lv_draw_buf_t second_{};
   lv_draw_buf_t third_{};
   uint8_t next_fb_{1};
   uint32_t presents_{0}, present_us_{0};
@@ -64,6 +66,7 @@ class LvglOrtho : public Component {
   // instance_. Releasing these requires detaching LVGL and quiescing rendering
   // and DMA first. The pinned renderer has no complete deinitialization API.
   // Setup failure frees an unregistered buf_; scratch_ is bounded and allocated once.
+  lv_draw_buf_t first_{};
   uint8_t *buf_{nullptr};
   uint8_t *scratch_{nullptr};
 };

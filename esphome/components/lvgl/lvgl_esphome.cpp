@@ -185,6 +185,8 @@ void LvglComponent::dump_config() {
 
 void LvglComponent::set_paused(bool paused, bool show_snow) {
 #ifdef USE_LVGL_ORTHO
+  if (this->is_failed())
+    return;
   if (show_snow && this->draw_buf_ == nullptr && !this->ortho_pending_) {
     ESP_LOGW(TAG, "Snow is unavailable with Ortho framebuffer ownership");
     show_snow = false;
@@ -718,6 +720,10 @@ void LvKeyboardType::set_obj(lv_obj_t *lv_obj) {
 #endif  // USE_LVGL_KEYBOARD
 
 void LvglComponent::draw_end_() {
+#ifdef USE_LVGL_ORTHO
+  if (this->is_failed())
+    return;
+#endif
   if (this->draw_end_callback_ != nullptr)
     this->draw_end_callback_->trigger();
   // Only reachable once the display is idle again: while busy, the display's refr_timer_ is
@@ -929,6 +935,16 @@ void LvglComponent::setup() {
 }
 
 #ifdef USE_LVGL_ORTHO
+void LvglComponent::stop_ortho_rendering() {
+  // Permanent fault, not a user pause: do not run pause/resume automations.
+  this->paused_ = true;
+  this->show_snow_ = false;
+  lv_display_enable_invalidation(this->disp_, false);
+  if (this->refr_timer_ != nullptr)
+    lv_timer_pause(this->refr_timer_);
+  this->mark_failed(LOG_STR("External renderer stopped after framebuffer fault"));
+}
+
 void LvglComponent::finish_ortho_setup(bool adopted) {
   if (!this->ortho_pending_)
     return;

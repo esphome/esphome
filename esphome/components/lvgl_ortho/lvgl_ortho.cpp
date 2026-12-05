@@ -4,7 +4,6 @@
 
 #include "esphome/core/log.h"
 
-#include <cstdlib>
 #include <cstring>
 
 #include "esp_cache.h"
@@ -80,6 +79,12 @@ void LvglOrtho::setup() {
       return;
     }
   }
+  if (this->buf_ != nullptr &&
+      lv_draw_buf_init(&this->first_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_, this->buf_,
+                       size) != LV_RESULT_OK) {
+    this->fail_setup_(LOG_STR("Ortho framebuffer descriptor invalid"));
+    return;
+  }
   // Bound the optional renderer to one allocation block and two pipeline tiles.
   // The actual allocation and tile size depend on hardware availability.
   if (!lv_draw_ortho_configure(1, 2, 32768, 4096) || !lv_draw_ortho_init()) {
@@ -89,6 +94,13 @@ void LvglOrtho::setup() {
   // Matrix rotation requires DIRECT or FULL even when argument checking is enabled.
   // No refresh is executed here; keep the original buffer until takeover succeeds.
   const auto old_mode = lv_display_get_render_mode(this->disp_);
+  auto *stock_buf = lv_display_get_buf_active(this->disp_);
+  if (stock_buf == nullptr || stock_buf->data == nullptr) {
+    this->fail_setup_(LOG_STR("Stock LVGL framebuffer unavailable"));
+    return;
+  }
+  auto *stock_data = stock_buf->data;
+  const auto stock_size = stock_buf->data_size;
   lv_display_set_render_mode(this->disp_, LV_DISPLAY_RENDER_MODE_DIRECT);
   lv_display_set_matrix_rotation(this->disp_, true);
   if (!lv_display_get_matrix_rotation(this->disp_)) {
@@ -96,7 +108,6 @@ void LvglOrtho::setup() {
     this->fail_setup_(LOG_STR("Matrix rotation unavailable; keeping stock LVGL"));
     return;
   }
-  lv_display_set_rotation(this->disp_, lv_rotation(this->degrees_));
   if (this->ppa_) {
     this->ppa_on_ = lv_draw_ortho_ppa_init() == ESP_OK;
     if (!this->ppa_on_) {
@@ -113,19 +124,24 @@ void LvglOrtho::setup() {
   if (this->native_dsi_ != nullptr) {
     // FB0 is initially scanned out. LVGL rotates strictly 1 -> 2 -> 0.
     // The DSI driver fences the previous submission before each swap.
-    const size_t native_size = static_cast<size_t>(this->stride_) * this->height_;
-    lv_display_set_buffers_with_stride(this->disp_, this->panel_fbs_[1], this->panel_fbs_[2], native_size,
-                                       this->stride_, LV_DISPLAY_RENDER_MODE_DIRECT);
-    if (lv_display_get_buf_active(this->disp_)->data != this->panel_fbs_[1]) {
-      ESP_LOGE(TAG, "Native framebuffer binding failed");
-      std::abort();
+    lv_display_set_draw_buffers(this->disp_, &this->first_, &this->second_);
+    if (lv_display_get_buf_active(this->disp_) != &this->first_) {
+      lv_display_set_matrix_rotation(this->disp_, false);
+      lv_display_set_buffers(this->disp_, stock_data, nullptr, stock_size, old_mode);
+      this->fail_setup_(LOG_STR("Native framebuffer binding failed; keeping stock LVGL"));
+      return;
     }
     lv_display_set_3rd_draw_buffer(this->disp_, &this->third_);
     // Mandatory: default LVGL triple-buffer synchronization may write to
     // the other off-screen buffer while the deferred DMA fence is pending.
     if (!lv_draw_ortho_take_sync(this->disp_)) {
-      ESP_LOGE(TAG, "Cannot take native buffer synchronization; refusing unsafe rendering");
-      std::abort();
+      // The pinned renderer rejects synchronization before changing handlers.
+      // No frame has been rendered or submitted; restore the untouched stock allocation.
+      lv_display_set_3rd_draw_buffer(this->disp_, nullptr);
+      lv_display_set_matrix_rotation(this->disp_, false);
+      lv_display_set_buffers(this->disp_, stock_data, nullptr, stock_size, old_mode);
+      this->fail_setup_(LOG_STR("Cannot take native buffer synchronization; keeping stock LVGL"));
+      return;
     }
     this->report_at_ = millis();
     this->last_sync_bytes_ = lv_draw_ortho_get_stats()->sync_bytes_copied;
@@ -135,17 +151,19 @@ void LvglOrtho::setup() {
 #endif
   {
     memset(this->buf_, 0, size);
-    lv_display_set_buffers_with_stride(this->disp_, this->buf_, nullptr, size, this->stride_,
-                                       LV_DISPLAY_RENDER_MODE_DIRECT);
-    if (lv_display_get_buf_active(this->disp_)->data != this->buf_) {
-      ESP_LOGE(TAG, "Ortho framebuffer binding failed");
-      std::abort();
+    lv_display_set_draw_buffers(this->disp_, &this->first_, nullptr);
+    if (lv_display_get_buf_active(this->disp_) != &this->first_) {
+      lv_display_set_matrix_rotation(this->disp_, false);
+      lv_display_set_buffers(this->disp_, stock_data, nullptr, stock_size, old_mode);
+      this->fail_setup_(LOG_STR("Ortho framebuffer binding failed; keeping stock LVGL"));
+      return;
     }
     // Allocate bounded packing storage once, never during a flush.
     this->scratch_ = static_cast<uint8_t *>(heap_caps_aligned_alloc(LINE, SCRATCH_BYTES, MALLOC_CAP_SPIRAM));
   }
   instance_ = this;
   lv_display_set_flush_cb(this->disp_, flush_cb);
+  lv_display_set_rotation(this->disp_, lv_rotation(this->degrees_));
   this->parent_->finish_ortho_setup(true);
   lv_obj_invalidate(lv_display_get_screen_active(this->disp_));
 }
@@ -183,26 +201,44 @@ bool LvglOrtho::prepare_native_() {
     this->panel_fbs_[i] = fb;
   }
   const size_t size = static_cast<size_t>(this->stride_) * this->height_;
-  // Validate the third descriptor before replacing LVGL's stock buffers.
-  return lv_draw_buf_init(&this->third_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_,
+  // Validate all descriptors before replacing LVGL's stock buffers.
+  return lv_draw_buf_init(&this->first_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_,
+                          this->panel_fbs_[1], size) == LV_RESULT_OK &&
+         lv_draw_buf_init(&this->second_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_,
+                          this->panel_fbs_[2], size) == LV_RESULT_OK &&
+         lv_draw_buf_init(&this->third_, this->width_, this->height_, LV_COLOR_FORMAT_RGB565, this->stride_,
                           this->panel_fbs_[0], size) == LV_RESULT_OK;
 }
 
-void LvglOrtho::present_native_(uint8_t *px_map) {
+void LvglOrtho::stop_native_(const LogString *message) {
+  // Called only at the final DIRECT flush, after LVGL has drained draw tasks.
+  // LVGL 9.5 swaps buffers after the callback even without flush_ready().
+  // Detach the descriptors to prevent that swap and any later manual refresh.
+  // Do not release synchronization, free memory or return ownership to the driver:
+  // a failed DMA fence does not establish which buffers are safe to write.
+  if (lv_display_is_double_buffered(this->disp_))
+    lv_display_set_3rd_draw_buffer(this->disp_, nullptr);
+  lv_display_set_draw_buffers(this->disp_, nullptr, nullptr);
+  this->parent_->stop_ortho_rendering();
+  this->mark_failed(message);
+}
+
+bool LvglOrtho::present_native_(uint8_t *px_map) {
   // Never continue after a failed swap: LVGL would rotate to a buffer
   // whose DMA ownership may be unknown. Fail-stop before flush_ready.
   if (px_map != this->panel_fbs_[this->next_fb_]) {
-    ESP_LOGE(TAG, "Unexpected native framebuffer rotation; stopping before unsafe reuse");
-    std::abort();
+    this->stop_native_(LOG_STR("Unexpected native framebuffer rotation; rendering stopped"));
+    return false;
   }
   const uint32_t start = micros();
   if (!this->native_dsi_->present_framebuffer(px_map, true)) {
-    ESP_LOGE(TAG, "Native DSI presentation failed; stopping before unsafe reuse");
-    std::abort();
+    this->stop_native_(LOG_STR("Native DSI presentation failed; rendering stopped"));
+    return false;
   }
   this->next_fb_ = (this->next_fb_ + 1) % 3;
   this->present_us_ += micros() - start;
   this->presents_++;
+  return true;
 }
 
 void LvglOrtho::report_native_() {
@@ -234,8 +270,10 @@ void LvglOrtho::flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_
 #ifdef USE_LVGL_ORTHO_NATIVE_DSI
   if (instance_ != nullptr && instance_->native_dsi_ != nullptr) {
     // Even if paused mid-refresh, complete the buffer rotation.
-    if (lv_display_flush_is_last(disp))
-      instance_->present_native_(px_map);
+    if (instance_->is_failed())
+      return;
+    if (lv_display_flush_is_last(disp) && !instance_->present_native_(px_map))
+      return;
     lv_display_flush_ready(disp);
     return;
   }
