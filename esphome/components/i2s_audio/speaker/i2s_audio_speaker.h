@@ -8,6 +8,8 @@
 #include <freertos/queue.h>
 #include <freertos/FreeRTOS.h>
 
+#include <atomic>
+
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/ring_buffer/ring_buffer.h"
 #include "esphome/components/speaker/speaker.h"
@@ -40,8 +42,6 @@ enum SpeakerEventGroupBits : uint32_t {
   TASK_IDLE = (1 << 14),  // set while nothing is left to play
 
   ERR_ESP_NO_MEM = (1 << 19),
-
-  ERR_DROPPED_EVENT = (1 << 20),  // ISR overflowed the event queue, dropping a completion event
 
   ALL_BITS = 0x00FFFFFF,  // All valid FreeRTOS event group bits
 };
@@ -176,6 +176,16 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   /// and empties both lockstep queues.
   void drain_lockstep_(uint32_t extra_frames);
 
+  /// @brief Takes and logs a lockstep error the ISR raised. Speaker task only.
+  /// @return Whether the lockstep needs a resync
+  bool take_lockstep_error_();
+
+  /// @brief Clears the lockstep errors. Only while the channel is disabled.
+  void clear_lockstep_errors_() {
+    this->dropped_event_.store(0, std::memory_order_relaxed);
+    this->late_buffer_.store(0, std::memory_order_relaxed);
+  }
+
   /// @brief Clears TASK_IDLE if audio is waiting or the speaker is paused. Speaker task only; while it returns true,
   /// do not wait on the source, or is_played_out() can miss audio in flight.
   /// @return Whether the task is still idle
@@ -220,6 +230,10 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   bool pause_state_{false};
   bool keep_alive_{false};
   bool drain_keeps_running_{false};
+  // Lockstep errors the ISR raises for the speaker task: a completion event dropped from a full queue, and a buffer
+  // the DMA started before it was written
+  std::atomic<uint8_t> dropped_event_{0};
+  std::atomic<uint8_t> late_buffer_{0};
 
   // Smooths software gain changes. The main loop posts targets, the speaker task processes;
   // GainRamp's mailbox makes that safe. The main loop is the only poster.
