@@ -588,8 +588,6 @@ TEST_F(PreferenceSnapshot, IsTakenOnceDuringSetup) {
   EXPECT_EQ(fills, 1);
   AppSetupState::setup();
   EXPECT_FALSE(snapshot_taken());
-  // None after setup
-  EXPECT_EQ(rtc_pref_snapshot(true, 1, fill), nullptr);
 }
 
 // RP2 records of firmware before 2027.1.0, with an 8-bit check

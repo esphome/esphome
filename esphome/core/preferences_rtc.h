@@ -90,8 +90,8 @@ inline uint32_t *rtc_pref_snapshot_words() {
   return reinterpret_cast<uint32_t *>(rtc_pref_state & ~uintptr_t{1});  // NOLINT(performance-no-int-to-ptr)
 }
 
-/// The copy; with `take`, filled by `fill(words)` first if there is none and setup is still running. nullptr when
-/// there is none.
+/// The copy; with `take` (only during setup), filled by `fill(words)` first if there is none. nullptr when there is
+/// none.
 const uint8_t *rtc_pref_snapshot(bool take, size_t size_words, void (*fill)(uint32_t *words));
 void rtc_pref_release_snapshot();
 
@@ -108,6 +108,11 @@ void rtc_pref_log_no_room(size_t length);
 //   const uint8_t *snapshot(bool take) const;  this storage in rtc_pref_snapshot()
 //   bool load_legacy(size_t own, uint32_t type, size_t size, uint8_t *scratch, uint8_t *data, size_t len) const;
 //       a record of older firmware, read only in the value's own slot; `scratch` holds MAX_RECORD bytes
+
+/// `len` rounded up to the record alignment: the slot size of a value of `len` bytes.
+template<typename Store> constexpr size_t rtc_pref_padded(size_t len) {
+  return (len + Store::STEP - 1) / Store::STEP * Store::STEP;
+}
 
 /// Whether the storage at `at` holds a record with `seed` of `size` bytes.
 template<typename Store> bool rtc_pref_holds_record(const Store &store, size_t at, uint32_t seed, size_t size) {
@@ -138,7 +143,7 @@ bool rtc_pref_write_record(const Store &store, size_t own, uint32_t seed, size_t
 /// Encodes `len` bytes into a record of `size` bytes and writes it to the value's slot `own`.
 template<typename Store>
 bool rtc_pref_save(const Store &store, size_t own, uint32_t type, size_t size, const uint8_t *data, size_t len) {
-  if (size + RTC_PREF_CHECK_SIZE > Store::MAX_RECORD ||
+  if (rtc_pref_padded<Store>(len) != size || size + RTC_PREF_CHECK_SIZE > Store::MAX_RECORD ||
       own + size + RTC_PREF_CHECK_SIZE > store.size())
     return false;
   alignas(uint32_t) uint8_t record[Store::MAX_RECORD];
@@ -154,7 +159,7 @@ bool rtc_pref_save(const Store &store, size_t own, uint32_t type, size_t size, c
 template<typename Store>
 bool rtc_pref_load(const Store &store, uint16_t &own, uint32_t type, size_t size, uint8_t *data, size_t len) {
   const size_t total = size + RTC_PREF_CHECK_SIZE;
-  if (total > Store::MAX_RECORD || own + total > store.size())
+  if (rtc_pref_padded<Store>(len) != size || total > Store::MAX_RECORD || own + total > store.size())
     return false;
   alignas(uint32_t) uint8_t record[Store::MAX_RECORD];
   const uint32_t seed = rtc_pref_seed(type, len);

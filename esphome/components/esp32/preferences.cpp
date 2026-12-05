@@ -165,8 +165,7 @@ static bool s_partition_erased = false;  // NOLINT(cppcoreguidelines-avoid-non-c
 bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (!this->in_flash)
-    return rtc_pref_bytes_to_words(len) == this->length_words &&
-           rtc_pref_save(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
+    return rtc_pref_save(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
   // try find in pending saves and update that
   for (auto &obj : s_pending_save) {
@@ -194,8 +193,7 @@ bool ESP32PreferenceBackend::sync() {
 bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (!this->in_flash)
-    return rtc_pref_bytes_to_words(len) == this->length_words &&
-           rtc_pref_load(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
+    return rtc_pref_load(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
   // try find in pending saves and load from that
   for (auto &obj : s_pending_save) {

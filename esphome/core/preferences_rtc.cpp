@@ -8,7 +8,7 @@ namespace esphome {
 ESPHOME_LOG_TAG(TAG, "preferences");
 
 const uint8_t *rtc_pref_snapshot(bool take, size_t size_words, void (*fill)(uint32_t *words)) {
-  if (take && rtc_pref_snapshot_words() == nullptr && !App.is_setup_complete()) {
+  if (take && rtc_pref_snapshot_words() == nullptr) {
     uint32_t *words = RAMAllocator<uint32_t>().allocate(size_words);
     if (words == nullptr) {
       ESP_LOGW(TAG, "No memory to copy the storage");

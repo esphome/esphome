@@ -164,13 +164,11 @@ struct Store {
 };
 
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
-  return rtc_pref_bytes_to_words(len) == this->length_words &&
-         rtc_pref_save(Store{this->in_flash}, this->offset, this->type, this->length_words * 4u, data, len);
+  return rtc_pref_save(Store{this->in_flash}, this->offset, this->type, this->length_words * 4u, data, len);
 }
 
 bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
-  return rtc_pref_bytes_to_words(len) == this->length_words &&
-         rtc_pref_load(Store{this->in_flash}, this->offset, this->type, this->length_words * 4u, data, len);
+  return rtc_pref_load(Store{this->in_flash}, this->offset, this->type, this->length_words * 4u, data, len);
 }
 
 void ESP8266Preferences::setup() {
