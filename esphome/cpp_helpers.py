@@ -717,8 +717,7 @@ def _emit_blocks(data: _EntityListenersData) -> None:
     # Stable, so equal keys keep the order added
     for entry in sorted(data.entries, key=setup_order):
         member = entry.listeners.resolve_member()
-        # A cg.Pvariable alias shares the static address of the object it names
-        key = (static_pointer_address(entry.entity) or str(entry.entity), member)
+        key = (_component_key(entry.entity), member)
         blocks.setdefault(
             key, _ListenerBlock(entry.listeners, entry.entity, member, [])
         ).entries.append(entry.entry)
