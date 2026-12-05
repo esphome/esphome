@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <type_traits>
 
@@ -103,6 +104,61 @@ TEST(SensorTimeoutFilterConfigured, OutputsTheConfiguredValue) {
   EXPECT_EQ(out.count, 1);
   EXPECT_FLOAT_EQ(out.last, 42.0f);
   EXPECT_FALSE(filter.armed());
+}
+
+class SensorTimeoutThrottleFilter : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    this->sensor.add_filter(&this->filter);
+    set_loop_time(this->start);
+    this->sensor.publish_state(1.0f);
+  }
+  Sensor sensor;
+  Driven<TimeoutThrottleFilter> filter{1000};
+  uint32_t start{millis()};
+  Capture out{sensor};
+};
+
+TEST_F(SensorTimeoutThrottleFilter, ThrottlesFiniteValues) {
+  EXPECT_EQ(out.count, 1);
+  set_loop_time(start + 500);
+  sensor.publish_state(2.0f);
+  EXPECT_EQ(out.count, 1);
+  set_loop_time(start + 1000);
+  sensor.publish_state(3.0f);
+  EXPECT_EQ(out.count, 2);
+  EXPECT_FLOAT_EQ(out.last, 3.0f);
+}
+
+TEST_F(SensorTimeoutThrottleFilter, NanBypassesTheThrottle) {
+  set_loop_time(start + 100);
+  sensor.publish_state(NAN);
+  EXPECT_EQ(out.count, 2);
+  EXPECT_TRUE(std::isnan(out.last));
+}
+
+TEST_F(SensorTimeoutThrottleFilter, SuppressedInputStillRearms) {
+  const uint32_t first = filter.deadline();
+  delay(2);
+  set_loop_time(start + 500);
+  sensor.publish_state(2.0f);
+  EXPECT_EQ(out.count, 1);
+  EXPECT_GT(static_cast<int32_t>(filter.deadline() - first), 0);
+  filter.run(first);
+  EXPECT_EQ(out.count, 1);
+  EXPECT_TRUE(filter.armed());
+}
+
+TEST_F(SensorTimeoutThrottleFilter, ExpiryOutputsTheLastInputOnce) {
+  set_loop_time(start + 500);
+  sensor.publish_state(2.0f);
+  const uint32_t deadline = filter.deadline();
+  filter.run(deadline);
+  EXPECT_EQ(out.count, 2);
+  EXPECT_FLOAT_EQ(out.last, 2.0f);
+  EXPECT_FALSE(filter.armed());
+  filter.run(deadline + 5000);
+  EXPECT_EQ(out.count, 2);
 }
 
 // A polled sensor like template: its filters are registered before it
