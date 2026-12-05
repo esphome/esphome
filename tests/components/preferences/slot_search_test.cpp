@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <initializer_list>
@@ -95,25 +96,26 @@ class Storage {
   }
 
   template<typename T> bool save(const Slot &slot, const T &value) {
-    const auto *data = reinterpret_cast<const uint8_t *>(&value);
-    if (this->rp2()) {
-      return rtc_pref_save(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, sizeof(T)), slot.size,
-                           data, sizeof(T));
-    }
-    return rtc_pref_save(WordStore{this}, slot.offset, slot.type, slot.size, data, sizeof(T));
+    return this->save(slot, reinterpret_cast<const uint8_t *>(&value), sizeof(T));
+  }
+  bool save(const Slot &slot, const uint8_t *data, size_t len) {
+    if (this->rp2())
+      return rtc_pref_save(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, len), slot.size, data, len);
+    return rtc_pref_save(WordStore{this}, slot.offset, slot.type, slot.size, data, len);
+  }
+  template<typename T> bool load(const Slot &slot, T *value) {
+    return this->load(slot, reinterpret_cast<uint8_t *>(value), sizeof(T));
   }
   // As RP2PreferenceBackend::load()
-  template<typename T> bool load(const Slot &slot, T *value) {
-    auto *data = reinterpret_cast<uint8_t *>(value);
+  bool load(const Slot &slot, uint8_t *data, size_t len) {
     if (!this->rp2())
-      return rtc_pref_load(WordStore{this}, slot.offset, slot.type, slot.size, data, sizeof(T));
-    if (rtc_pref_load(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, sizeof(T)), slot.size, data,
-                      sizeof(T)))
+      return rtc_pref_load(WordStore{this}, slot.offset, slot.type, slot.size, data, len);
+    if (rtc_pref_load(ByteStore{this}, slot.offset, rtc_pref_seed_with_length(slot.type, len), slot.size, data, len))
       return true;
-    if (!rtc_pref_decode_byte_record(this->sector_.data(), STORAGE_BYTES, slot.old_offset, slot.type, data, sizeof(T)))
+    if (!rtc_pref_decode_byte_record(this->sector_.data(), STORAGE_BYTES, slot.old_offset, slot.type, data, len))
       return false;
     if (!rtc_pref_safe_mode())
-      this->save(slot, *value);
+      this->save(slot, data, len);
     return true;
   }
 
@@ -217,6 +219,7 @@ struct Value {
   uint32_t type;
   bool saves_in_setup;
   bool syncs_in_setup{false};
+  uint8_t size{sizeof(uint32_t)};
 };
 static constexpr Value SAFE_MODE_COUNTER{COUNTER, true, true};
 static constexpr Value SWITCH_LAMP{LAMP, true};
@@ -225,20 +228,42 @@ static constexpr Value SWITCH_RELAY{RELAY, true};
 static constexpr Value SWITCH_RELAY_THEN_SYNC{RELAY, true, true};
 static constexpr Value NUMBER_LEVEL{LEVEL, false};
 static constexpr Value WIFI_CREDENTIALS{WIFI, false};
+// Real payload sizes: a switch saves a bool, Wi-Fi its saved credentials
+static constexpr Value BOOL_LAMP{LAMP, true, false, 1};
+static constexpr Value BOOL_PUMP{PUMP, true, false, 1};
+static constexpr Value BOOL_RELAY{RELAY, true, false, 1};
+static constexpr Value SAVED_WIFI{WIFI, false, false, 98};
+
+// A value's bytes: the state in the first word, then a pattern that shows a record cut short or shifted
+struct Payload {
+  explicit Payload(size_t size, uint32_t state = 0) : size(size) {
+    memcpy(this->bytes.data(), &state, std::min<size_t>(this->size, sizeof(state)));
+    for (size_t i = sizeof(state); i < this->size; i++)
+      this->bytes[i] = static_cast<uint8_t>(state + i);
+  }
+  uint32_t state() const {
+    uint32_t state = 0;
+    memcpy(&state, this->bytes.data(), std::min<size_t>(this->size, sizeof(state)));
+    EXPECT_EQ(Payload(this->size, state).bytes, this->bytes);
+    return state;
+  }
+  size_t size;
+  alignas(uint32_t) std::array<uint8_t, 100> bytes{};
+};
 
 // Boots a firmware with these values in creation order; returns what each loaded, 0 for the default
 static std::vector<uint32_t> boot(Storage &storage, std::initializer_list<Value> values, bool soft_reset = true) {
   storage.reboot(soft_reset);
   std::vector<uint32_t> loaded;
   for (const Value &value : values) {
-    Slot slot = storage.make(value.type);
-    uint32_t state = 0;
-    storage.load(slot, &state);
+    Slot slot = storage.make(value.size, value.type);
+    Payload payload(value.size);
+    storage.load(slot, payload.bytes.data(), payload.size);
     if (value.saves_in_setup)
-      storage.save(slot, state);
+      storage.save(slot, payload.bytes.data(), payload.size);
     if (value.syncs_in_setup)
       storage.sync();
-    loaded.push_back(state);
+    loaded.push_back(payload.state());
   }
   storage.finish_setup();
   return loaded;
@@ -249,11 +274,14 @@ static void set_values(Storage &storage, std::initializer_list<Value> values, st
   storage.reboot();
   std::vector<Slot> slots;
   for (const Value &value : values)
-    slots.push_back(storage.make(value.type));
+    slots.push_back(storage.make(value.size, value.type));
   storage.finish_setup();
   const auto *state = states.begin();
-  for (const Slot &slot : slots)
-    EXPECT_TRUE(storage.save(slot, *state++));
+  const auto *value = values.begin();
+  for (const Slot &slot : slots) {
+    const Payload payload((value++)->size, *state++);
+    EXPECT_TRUE(storage.save(slot, payload.bytes.data(), payload.size));
+  }
   storage.sync();
 }
 
@@ -296,6 +324,31 @@ TEST_P(PreferenceSlotSearch, ValueRemovedAboveKeepsTheShiftedValues) {
 
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
   EXPECT_EQ(boot(storage, {SWITCH_LAMP, SWITCH_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
+}
+
+TEST_P(PreferenceSlotSearch, MixedSizeValueAddedKeepsTheShiftedValues) {
+  Storage storage(GetParam());
+  set_values(storage, {BOOL_LAMP, SAVED_WIFI, BOOL_RELAY, NUMBER_LEVEL}, {1, 7, 1, 42});
+
+  // The pump saves over the start of Wi-Fi's old record before Wi-Fi moves up by one small record
+  EXPECT_EQ(boot(storage, {BOOL_LAMP, BOOL_PUMP, SAVED_WIFI, BOOL_RELAY, NUMBER_LEVEL}),
+            (std::vector<uint32_t>{1, 0, 7, 1, 42}));
+  EXPECT_EQ(boot(storage, {BOOL_LAMP, BOOL_PUMP, SAVED_WIFI, BOOL_RELAY, NUMBER_LEVEL}),
+            (std::vector<uint32_t>{1, 0, 7, 1, 42}));
+  // Wi-Fi added first shifts every switch past its old slot
+  EXPECT_EQ(boot(storage, {SAVED_WIFI, BOOL_LAMP, BOOL_PUMP, BOOL_RELAY, NUMBER_LEVEL}),
+            (std::vector<uint32_t>{7, 1, 0, 1, 42}));
+}
+
+TEST_P(PreferenceSlotSearch, MixedSizeValueRemovedKeepsTheShiftedValues) {
+  Storage storage(GetParam());
+  set_values(storage, {BOOL_LAMP, BOOL_PUMP, SAVED_WIFI, BOOL_RELAY, NUMBER_LEVEL}, {1, 1, 7, 1, 42});
+
+  // Wi-Fi moves down by one small record, over most of its own old record
+  EXPECT_EQ(boot(storage, {BOOL_LAMP, SAVED_WIFI, BOOL_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 7, 1, 42}));
+  EXPECT_EQ(boot(storage, {BOOL_LAMP, SAVED_WIFI, BOOL_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 7, 1, 42}));
+  // Without Wi-Fi the relay and level move down past its whole record
+  EXPECT_EQ(boot(storage, {BOOL_LAMP, BOOL_RELAY, NUMBER_LEVEL}), (std::vector<uint32_t>{1, 1, 42}));
 }
 
 TEST_P(PreferenceSlotSearch, ValueWithAnotherLengthStartsFromDefault) {
