@@ -32,6 +32,8 @@ async def new_openthermnumber(config: dict[str, Any]) -> cg.Pvariable:
     input.generate_setters(var, config)
 
     cg.add_optional(var.set_initial_value, config.get(CONF_INITIAL_VALUE))
+    if config.get(CONF_RESTORE_VALUE):
+        cg.add_define("USE_OPENTHERM_NUMBER_PREFERENCES")
     cg.add_optional(var.set_restore_value, config.get(CONF_RESTORE_VALUE))
 
     return var
