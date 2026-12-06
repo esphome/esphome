@@ -157,7 +157,7 @@ class AutomationLightEffect : public LightEffect {
   Trigger<> trig_;
 };
 
-/// One strobe step. Codegen keeps the steps in a flash table, so it is read with progmem_memcpy.
+/// One strobe step. Codegen keeps the steps in a flash table, so it is read with progmem_load() or progmem_memcpy().
 struct StrobeLightEffectColor {
   float state;
   float brightness;
