@@ -249,7 +249,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ): validate_byte_order,
                 **_optional(COMMON_SENSORS),
                 **_optional(EM4M_SENSORS),
-                **{cv.Optional(phase): PHASE_SCHEMA for phase in PHASES},
+                **cv.indexed_keys(PHASES, PHASE_SCHEMA),
                 cv.Optional(CONF_SERIAL_NUMBER): text_sensor.text_sensor_schema(),
                 cv.Optional(CONF_DG_SENSING): binary_sensor.binary_sensor_schema(),
             }
@@ -275,7 +275,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_word_swap(config[CONF_BYTE_ORDER]))
     if config[CONF_MODEL] == MODEL_EM4M:
         cg.add_define("USE_SELEC_METER_EM4M")
-    await sensor.sub_sensors(config, hub=var).each(
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.each(
         CONF_TOTAL_ACTIVE_ENERGY,
         CONF_IMPORT_ACTIVE_ENERGY,
         CONF_EXPORT_ACTIVE_ENERGY,
@@ -304,12 +305,6 @@ async def to_code(config: ConfigType) -> None:
         CONF_NET_REACTIVE_ENERGY_DG,
         CONF_NET_APPARENT_ENERGY_DG,
     )
-    for phase_index, phase in enumerate(PHASES):
-        if (phase_config := config.get(phase)) is None:
-            continue
-        for name in PHASE_SENSORS:
-            if name in phase_config:
-                sens = await sensor.new_sensor(phase_config[name])
-                cg.add(getattr(var, f"set_{name}_sensor")(phase_index, sens))
+    await sensors.indexed(PHASES, *PHASE_SENSORS)
     await text_sensor.sub_text_sensors(config, hub=var)(CONF_SERIAL_NUMBER)
     await binary_sensor.sub_binary_sensors(config, hub=var)(CONF_DG_SENSING)

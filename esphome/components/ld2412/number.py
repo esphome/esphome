@@ -1,5 +1,3 @@
-from functools import partial
-
 import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
@@ -17,7 +15,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_LD2412_ID, LD2412Component
+from . import CONF_LD2412_ID, GATE_KEYS, LD2412Component
 
 CONF_LIGHT_THRESHOLD = "light_threshold"
 CONF_MAX_DISTANCE_GATE = "max_distance_gate"
@@ -54,25 +52,23 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
-    {
-        cv.Optional(f"gate_{x}"): (
-            {
-                cv.Required(CONF_MOVE_THRESHOLD): number.number_schema(
-                    number.ApplyNumber,
-                    entity_category=ENTITY_CATEGORY_CONFIG,
-                    icon=ICON_MOTION_SENSOR,
-                    unit_of_measurement=UNIT_PERCENT,
-                ),
-                cv.Required(CONF_STILL_THRESHOLD): number.number_schema(
-                    number.ApplyNumber,
-                    entity_category=ENTITY_CATEGORY_CONFIG,
-                    icon=ICON_MOTION_SENSOR,
-                    unit_of_measurement=UNIT_PERCENT,
-                ),
-            }
-        )
-        for x in range(14)
-    }
+    cv.indexed_keys(
+        GATE_KEYS,
+        {
+            cv.Required(CONF_MOVE_THRESHOLD): number.number_schema(
+                number.ApplyNumber,
+                entity_category=ENTITY_CATEGORY_CONFIG,
+                icon=ICON_MOTION_SENSOR,
+                unit_of_measurement=UNIT_PERCENT,
+            ),
+            cv.Required(CONF_STILL_THRESHOLD): number.number_schema(
+                number.ApplyNumber,
+                entity_category=ENTITY_CATEGORY_CONFIG,
+                icon=ICON_MOTION_SENSOR,
+                unit_of_measurement=UNIT_PERCENT,
+            ),
+        },
+    )
 )
 
 
@@ -109,18 +105,13 @@ async def to_code(config: ConfigType) -> None:
         "apply": "set_gate_threshold(entity)",
         "publish": "before",
     }
-    for x in range(14):
-        if gate_conf := config.get(f"gate_{x}"):
-            await numbers.create(
-                gate_conf[CONF_MOVE_THRESHOLD],
-                partial(hub.set_gate_move_threshold_number, x),
-                **threshold,
-            )
-            await numbers.create(
-                gate_conf[CONF_STILL_THRESHOLD],
-                partial(hub.set_gate_still_threshold_number, x),
-                **threshold,
-            )
+    await numbers.indexed(
+        GATE_KEYS,
+        CONF_MOVE_THRESHOLD,
+        CONF_STILL_THRESHOLD,
+        prefix="gate",
+        **threshold,
+    )
     await numbers(
         CONF_TIMEOUT,
         min_value=0,

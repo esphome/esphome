@@ -10,8 +10,7 @@ from esphome.const import (
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import CONF_LD2450_ID, LD2450Component
-from .text_sensor import CONF_XY, MAX_TARGETS
+from . import CONF_LD2450_ID, LD2450Component, uses_target_xy
 
 CONF_XY_UNFILTERED = "xy_unfiltered"
 
@@ -38,9 +37,7 @@ def _final_validate(config: ConfigType) -> None:
         return
     hub_id = config[CONF_LD2450_ID].id
     for conf in fv.platform_entries(domain="text_sensor", platform="ld2450"):
-        if conf[CONF_LD2450_ID].id == hub_id and any(
-            CONF_XY in conf.get(f"target_{n + 1}", {}) for n in range(MAX_TARGETS)
-        ):
+        if conf[CONF_LD2450_ID].id == hub_id and uses_target_xy(conf):
             return
     raise cv.Invalid(
         "xy_unfiltered needs an ld2450 text sensor with xy", path=[CONF_XY_UNFILTERED]

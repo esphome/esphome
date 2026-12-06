@@ -24,6 +24,7 @@ CONF_TOTAL_GENERATION_TIME = "total_generation_time"
 CONF_TODAY_GENERATION_TIME = "today_generation_time"
 CONF_PV1 = "pv1"
 CONF_PV2 = "pv2"
+PVS = (CONF_PV1, CONF_PV2)
 UNIT_HOURS = "h"
 UNIT_KOHM = "kΩ"
 UNIT_MILLIAMPERE = "mA"
@@ -67,6 +68,8 @@ PV_SENSORS = {
     ),
 }
 
+PHASES = (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
+
 PHASE_SCHEMA = cv.Schema(
     {cv.Optional(sensor): schema for sensor, schema in PHASE_SENSORS.items()}
 )
@@ -78,11 +81,8 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(HavellsSolar),
-            cv.Optional(CONF_PHASE_A): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_B): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_C): PHASE_SCHEMA,
-            cv.Optional(CONF_PV1): PV_SCHEMA,
-            cv.Optional(CONF_PV2): PV_SCHEMA,
+            **cv.indexed_keys(PHASES, PHASE_SCHEMA),
+            **cv.indexed_keys(PVS, PV_SCHEMA),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
                 kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=2
             ),
@@ -179,22 +179,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await sensors.each(CONF_GFCI_VALUE, CONF_DCI_OF_R, CONF_DCI_OF_S, CONF_DCI_OF_T)
 
-    for i, phase in enumerate([CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C]):
-        if phase not in config:
-            continue
-
-        phase_config = config[phase]
-        for sensor_type in PHASE_SENSORS:
-            if sensor_type in phase_config:
-                sens = await sensor.new_sensor(phase_config[sensor_type])
-                cg.add(getattr(var, f"set_{sensor_type}_sensor")(i, sens))
-
-    for i, pv in enumerate([CONF_PV1, CONF_PV2]):
-        if pv not in config:
-            continue
-
-        pv_config = config[pv]
-        for sensor_type in pv_config:
-            if sensor_type in pv_config:
-                sens = await sensor.new_sensor(pv_config[sensor_type])
-                cg.add(getattr(var, f"set_{sensor_type}_sensor_pv")(i, sens))
+    await sensors.indexed(PHASES, *PHASE_SENSORS)
+    # Configured order, so a filter can use a sibling PV sensor written above it
+    await sensors.indexed(PVS, *PV_SENSORS, prefix="pv", config_order=True)

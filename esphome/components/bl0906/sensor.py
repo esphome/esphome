@@ -28,6 +28,8 @@ CONF_TOTAL_ENERGY = "total_energy"
 bl0906_ns = cg.esphome_ns.namespace("bl0906")
 BL0906 = bl0906_ns.class_("BL0906", cg.PollingComponent, uart.UARTDevice)
 
+CHANNEL_KEYS = cv.numbered_keys("channel_{}", 6)
+
 CONFIG_SCHEMA = (
     cv.Schema(
         {
@@ -51,8 +53,9 @@ CONFIG_SCHEMA = (
     )
     .extend(
         cv.Schema(
-            {
-                cv.Optional(f"{CONF_CHANNEL}_{i + 1}"): cv.Schema(
+            cv.indexed_keys(
+                CHANNEL_KEYS,
+                cv.Schema(
                     {
                         cv.Optional(CONF_CURRENT): cv.maybe_simple_value(
                             sensor.sensor_schema(
@@ -71,9 +74,8 @@ CONFIG_SCHEMA = (
                             key=CONF_NAME,
                         ),
                     }
-                )
-                for i in range(6)
-            }
+                ),
+            )
         )
     )
     .extend(uart.UART_DEVICE_SCHEMA)
@@ -101,16 +103,12 @@ async def to_code(config: ConfigType) -> None:
     sensors = sensor.sub_sensors(config, hub=var)
     await sensors.each(CONF_FREQUENCY, CONF_TEMPERATURE, CONF_VOLTAGE)
 
-    for i in range(6):
-        if channel_config := config.get(f"{CONF_CHANNEL}_{i + 1}"):
-            if current_config := channel_config.get(CONF_CURRENT):
-                sens = await sensor.new_sensor(current_config)
-                cg.add(getattr(var, f"set_current_{i + 1}_sensor")(sens))
-            if power_config := channel_config.get(CONF_POWER):
-                sens = await sensor.new_sensor(power_config)
-                cg.add(getattr(var, f"set_power_{i + 1}_sensor")(sens))
-            if energy_config := channel_config.get(CONF_ENERGY):
-                sens = await sensor.new_sensor(energy_config)
-                cg.add(getattr(var, f"set_energy_{i + 1}_sensor")(sens))
+    await sensors.indexed(
+        CHANNEL_KEYS,
+        CONF_CURRENT,
+        CONF_POWER,
+        CONF_ENERGY,
+        prefix=CONF_CHANNEL,
+    )
 
     await sensors.each(CONF_TOTAL_POWER, CONF_TOTAL_ENERGY)

@@ -132,8 +132,8 @@ AREA_SCHEMA = cv.Schema(
     {cv.Optional(key): _METER_SENSOR_SCHEMA for key, _ in _AREA_AXES}
 )
 
-_TARGET_KEYS = tuple(f"target_{i + 1}" for i in range(MAX_TARGETS))
-_DETECTION_AREA_KEYS = tuple(f"detection_area_{i}" for i in range(AREA_COUNT))
+_TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
+_DETECTION_AREA_KEYS = cv.numbered_keys("detection_area_{}", AREA_COUNT, start=0)
 
 
 def _hub_has(domain: str, key: str, hub_id_key: str, hub_id: ID) -> bool:
@@ -161,7 +161,7 @@ def sensor_schema(
                 ),
             }
         )
-        .extend({cv.Optional(key): TARGET_SCHEMA for key in _TARGET_KEYS})
+        .extend(cv.indexed_keys(_TARGET_KEYS, TARGET_SCHEMA))
         .extend(
             {
                 cv.Optional(f"{kind}_area_{i}"): AREA_SCHEMA
@@ -177,20 +177,18 @@ async def sensor_to_code(
 ) -> None:
     hub = await cg.get_variable(config[hub_id_key])
 
-    await sensor.sub_sensors(config, hub=hub).each(CONF_TARGET_COUNT, CONF_POINT_COUNT)
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors.each(CONF_TARGET_COUNT, CONF_POINT_COUNT)
 
-    target_setters = (
-        (CONF_X, hub.set_target_x_sensor),
-        (CONF_Y, hub.set_target_y_sensor),
-        (CONF_Z, hub.set_target_z_sensor),
-        (CONF_DOPPLER_INDEX, hub.set_target_dop_idx_sensor),
-        (CONF_CLUSTER_ID, hub.set_target_cluster_id_sensor),
+    await sensors.indexed(
+        _TARGET_KEYS,
+        CONF_X,
+        CONF_Y,
+        CONF_Z,
+        CONF_DOPPLER_INDEX,
+        CONF_CLUSTER_ID,
+        prefix="target",
     )
-    for i, target_key in enumerate(_TARGET_KEYS):
-        if target_config := config.get(target_key):
-            for key, setter in target_setters:
-                if conf := target_config.get(key):
-                    cg.add(setter(i, await sensor.new_sensor(conf)))
 
     used_kinds = 0
     for kind_index, kind in enumerate(area_kinds):
@@ -217,10 +215,9 @@ def binary_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
         {
             cv.GenerateID(hub_id_key): cv.use_id(hub_class),
             cv.Optional(CONF_TARGET): _OCCUPANCY_SCHEMA,
-            **{
-                cv.Optional(key): _OCCUPANCY_SCHEMA
-                for key in (*_TARGET_KEYS, *_DETECTION_AREA_KEYS)
-            },
+            **cv.indexed_keys(
+                (*_TARGET_KEYS, *_DETECTION_AREA_KEYS), _OCCUPANCY_SCHEMA
+            ),
         }
     )
 
@@ -228,16 +225,10 @@ def binary_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
 async def binary_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
 
-    sensors = binary_sensor.sub_binary_sensors(config)
+    sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
     await sensors(CONF_TARGET, hub.set_presence_binary_sensor)
-
-    for keys, setter in (
-        (_TARGET_KEYS, hub.set_target_presence_binary_sensor),
-        (_DETECTION_AREA_KEYS, hub.set_area_presence_binary_sensor),
-    ):
-        for i, key in enumerate(keys):
-            if conf := config.get(key):
-                cg.add(setter(i, await binary_sensor.new_binary_sensor(conf)))
+    await sensors.indexed(_TARGET_KEYS, prefix="target_presence")
+    await sensors.indexed(_DETECTION_AREA_KEYS, prefix="area_presence")
 
 
 def text_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
