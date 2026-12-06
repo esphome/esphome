@@ -110,6 +110,9 @@ class Tuya : public Component {
   /// The payload is borrowed for the duration of the call only.
   virtual void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
                                       size_t len) = 0;
+  /// Whether a write of the datapoint is not answered yet: the value the MCU reported last is then not the
+  /// value it is going to have, and a write of that value is not an unchanged one.
+  virtual bool datapoint_write_waits_(uint8_t datapoint_id) const { return false; }
 
   /// Whether the datapoint command being sent is a forced one: a command to the MCU, not a state that a newer
   /// value replaces

@@ -406,6 +406,18 @@ TEST_F(TuyaWatchdogTest, DatapointBehindABadEntryDoesNotAnswerACommand) {
   EXPECT_EQ(this->queued_(), 1U);
 }
 
+// The value reported last is not an unchanged one while a write of another value is not answered yet
+TEST_F(TuyaWatchdogTest, WriteOfTheReportedValueIsSentWhileAnotherWriteWaits) {
+  this->initialized_();
+  this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
+  this->write_bool_(1, true);
+  ASSERT_EQ(this->queued_(), 1U);
+
+  this->write_bool_(1, false);
+
+  EXPECT_EQ(this->queued_(), 2U);
+}
+
 // A newer write is not put ahead of a forced write of its datapoint
 TEST_F(TuyaWatchdogTest, WriteAfterAForcedWriteDoesNotReplaceTheWriteBeforeIt) {
   this->initialized_();
