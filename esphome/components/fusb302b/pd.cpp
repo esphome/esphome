@@ -200,6 +200,9 @@ void PowerDelivery::handle_message_(const PdMsg &msg) {
     this->msg_counter_++;
     return;
   }
+  // USB PD 6.2.1.1.5: until source capabilities set the revision, answer with the lower of the sender's and ours
+  if (!this->revision_from_source_)
+    this->spec_revision_ = std::min(msg.spec_rev, PD_SPEC_REV_3);
   // Soft_Reset always has MessageID 0, so it must not be dropped as a retransmission of the last message
   if (!msg.extended && msg.num_of_obj == 0 && msg.type == PD_CNTRL_SOFT_RESET) {
     this->handle_soft_reset_(msg);

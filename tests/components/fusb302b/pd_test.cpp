@@ -562,10 +562,66 @@ TEST(FUSB302BPd, SinkCapForOutOfRangeVoltageStaysValid) {
 TEST(FUSB302BPd, RevisionStartsAt3) {
   FakePhy pd;
   EXPECT_EQ(pd.get_spec_revision_(), PD_SPEC_REV_3);
-  pd.receive(PD_CNTRL_DR_SWAP, 0);
+  // The sink's own first message, sent before the source has said anything
+  EXPECT_EQ(pd.make_control_msg_(PD_CNTRL_GET_SOURCE_CAP).spec_rev, PD_SPEC_REV_3);
+}
+
+// USB PD 6.2.1.1.5: before source capabilities set the revision, for example after the sink restarted under a
+// contract, each answer uses the lower of the sender's revision and 3.0
+TEST(FUSB302BPd, EarlyAnswersUseSenderRevision) {
+  struct Case {
+    const char *name;
+    PdSpecRevision rev;
+    uint8_t type;
+    uint8_t num_of_obj;
+    uint8_t answer;    // 0: no answer
+    bool data_answer;  // Reject and Sink_Capabilities share type 0x04, so the object count tells them apart
+    PdSpecRevision answer_rev;
+  };
+  static constexpr Case CASES[] = {
+      {"Soft_Reset", PD_SPEC_REV_2, PD_CNTRL_SOFT_RESET, 0, PD_CNTRL_ACCEPT, false, PD_SPEC_REV_2},
+      {"Soft_Reset", PD_SPEC_REV_3, PD_CNTRL_SOFT_RESET, 0, PD_CNTRL_ACCEPT, false, PD_SPEC_REV_3},
+      {"DR_Swap", PD_SPEC_REV_2, PD_CNTRL_DR_SWAP, 0, PD_CNTRL_REJECT, false, PD_SPEC_REV_2},
+      {"DR_Swap", PD_SPEC_REV_3, PD_CNTRL_DR_SWAP, 0, PD_CNTRL_NOT_SUPPORTED, false, PD_SPEC_REV_3},
+      // Reserved, newer than the sink
+      {"DR_Swap", static_cast<PdSpecRevision>(3), PD_CNTRL_DR_SWAP, 0, PD_CNTRL_NOT_SUPPORTED, false, PD_SPEC_REV_3},
+      {"Get_Sink_Cap", PD_SPEC_REV_2, PD_CNTRL_GET_SINK_CAP, 0, PD_DATA_SINK_CAP, true, PD_SPEC_REV_2},
+      {"Vendor_Defined", PD_SPEC_REV_2, PD_DATA_VENDOR_DEFINED, 1, 0, false, PD_SPEC_REV_2},
+      {"Vendor_Defined", PD_SPEC_REV_3, PD_DATA_VENDOR_DEFINED, 1, PD_CNTRL_NOT_SUPPORTED, false, PD_SPEC_REV_3},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << c.name << " with header revision field " << int(c.rev));
+    FakePhy pd;
+    pd.attach();
+    pd.receive(c.type, 1, std::vector<uint32_t>(c.num_of_obj, 0), c.rev);
+    EXPECT_EQ(pd.get_spec_revision_(), c.answer_rev);
+    // Not taken from the source capabilities, so SinkTxOk is not used yet
+    EXPECT_FALSE(pd.uses_sink_tx_ok_());
+    if (c.answer == 0) {
+      EXPECT_TRUE(pd.sent.empty());
+    } else {
+      ASSERT_EQ(pd.sent.size(), 1u);
+      EXPECT_EQ(pd.sent[0].type, c.answer);
+      EXPECT_EQ(pd.sent[0].num_of_obj > 0, c.data_answer);
+      EXPECT_EQ(pd.sent[0].spec_rev, c.answer_rev);
+    }
+    // Source capabilities still set the revision of the connection
+    pd.sent.clear();
+    pd.receive_source_caps(2, PD_SPEC_REV_3);
+    EXPECT_EQ(pd.get_spec_revision_(), PD_SPEC_REV_3);
+    ASSERT_EQ(pd.sent.size(), 1u);
+    EXPECT_EQ(pd.sent[0].spec_rev, PD_SPEC_REV_3);
+  }
+}
+
+TEST(FUSB302BPd, RevisionFromSourceCapsIsNotChangedByLaterMessages) {
+  FakePhy pd;
+  pd.negotiate(PD_SPEC_REV_3);
+  pd.receive(PD_CNTRL_DR_SWAP, 3, {}, PD_SPEC_REV_2);
   ASSERT_EQ(pd.sent.size(), 1u);
   EXPECT_EQ(pd.sent[0].type, PD_CNTRL_NOT_SUPPORTED);
   EXPECT_EQ(pd.sent[0].spec_rev, PD_SPEC_REV_3);
+  EXPECT_EQ(pd.get_spec_revision_(), PD_SPEC_REV_3);
 }
 
 TEST(FUSB302BPd, SentMessagesCarryNegotiatedRevision) {

@@ -187,6 +187,7 @@ class PowerDelivery {
   PdContract requested_contract_{};
   PdContract accepted_contract_{};
   uint32_t last_rdo_{0};
+  // Before source capabilities, follows each received message (at most revision 3), so answers use its revision
   PdSpecRevision spec_revision_{PD_SPEC_REV_3};
   // Set when source capabilities set spec_revision_; kept over a soft reset like the revision
   bool revision_from_source_{false};
