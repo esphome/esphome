@@ -135,14 +135,30 @@ bool LD2410SComponent::set_parameter(Parameter parameter, uint8_t value) {
     ESP_LOGW(TAG, "The module reported a parameter out of range, changes are disabled");
     return false;
   }
+  // The values as they would be after this change
+  auto after = [&](Parameter p) { return p == parameter ? value : this->parameters_[static_cast<uint8_t>(p)]; };
   // The module would move the farthest gate by itself instead
   const bool nearest_changed = parameter == Parameter::PARAMETER_MIN_DISTANCE;
   if (nearest_changed || parameter == Parameter::PARAMETER_MAX_DISTANCE) {
-    const uint8_t nearest = nearest_changed ? value : this->parameters_[0];
-    const uint8_t farthest = nearest_changed ? this->parameters_[1] : value;
+    const uint8_t nearest = after(Parameter::PARAMETER_MIN_DISTANCE);
+    const uint8_t farthest = after(Parameter::PARAMETER_MAX_DISTANCE);
     if (nearest >= farthest) {
       ESP_LOGW(TAG, "Nearest gate %u must be below farthest gate %u, %s first", nearest, farthest,
                nearest_changed ? LOG_STR_LITERAL("raise the max distance") : LOG_STR_LITERAL("lower the min distance"));
+      return false;
+    }
+  }
+  // In presence the module measures once every status / distance wake-ups (integer division): a distance frequency
+  // above the status frequency holds presence for hours, and a remainder makes the hold shorter than no_delay
+  const bool status_changed = parameter == Parameter::PARAMETER_STATUS_FREQUENCY;
+  if (status_changed || parameter == Parameter::PARAMETER_DISTANCE_FREQUENCY) {
+    const uint8_t status = after(Parameter::PARAMETER_STATUS_FREQUENCY);
+    const uint8_t distance = after(Parameter::PARAMETER_DISTANCE_FREQUENCY);
+    if (distance == 0 || status % distance != 0) {
+      ESP_LOGW(TAG,
+               "Status reporting frequency %u dHz must be a whole multiple of the distance reporting frequency %u dHz, "
+               "change the %s first",
+               status, distance, status_changed ? LOG_STR_LITERAL("distance") : LOG_STR_LITERAL("status"));
       return false;
     }
   }

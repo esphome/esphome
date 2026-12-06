@@ -206,4 +206,18 @@ TEST_F(LD2410SWriteTest, DistanceRangeMustStayOrdered) {
   EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_MIN_DISTANCE, 7));
 }
 
+// The status frequency must be a whole multiple of the distance frequency, so a measurement in presence comes
+// exactly every status / distance reports; values are tenths of a hertz, the module has 20 and 20
+TEST_F(LD2410SWriteTest, ReportingFrequenciesMustDivide) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
+  this->sent_ = this->uart_.commands.size();
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_DISTANCE_FREQUENCY, 40));  // above the status
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_STATUS_FREQUENCY, 30));    // not a multiple of 20
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_STATUS_FREQUENCY, 10));    // below the distance
+  EXPECT_TRUE(this->write_from_(now + STEP_MS, 6).empty());
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_STATUS_FREQUENCY, 60));
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_DISTANCE_FREQUENCY, 30));
+}
+
 }  // namespace esphome::ld2410s::testing
