@@ -249,6 +249,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)
 - `gpio_hold/` (ISR pin hold self test with ESP32 and S3 configs)
+- `gps_nmea/` (NMEA feeder writing scenarios into UART0 RX with expected values, GPSListener logging the parser's
+  values, field ages and load counters, epoch and opt-in field analyzers, no-fix SIM7670G recording)
 - `haier_hon/` (hOn air conditioner simulator on the USB bridge UART, config generator with run-time control method
   buttons, preset, airflow, hvac_action and alarm scenario driver and runner)
 - `hdmi_cec_slwf08/` (SLWF-08 base with a send_frame action, address poll and soak, TV-safe send cases, received frame
