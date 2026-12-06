@@ -125,8 +125,9 @@ void Alpha3::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       this->geni_handle_ =
           this->parent_->find_char_handle(ALPHA3_GENI_SERVICE_UUID, ALPHA3_GENI_CHARACTERISTIC_UUID, true);
-      if (this->geni_handle_ == 0)
+      if (this->geni_handle_ == 0) {
         ESP_LOGW(TAG, "[%s] Not an Alpha3?", this->parent_->address_str());
+      }
       break;
     }
     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
