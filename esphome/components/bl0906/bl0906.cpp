@@ -226,26 +226,11 @@ void BL0906::dump_config() {
   ESP_LOGCONFIG(TAG, "BL0906:");
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
 
-  LOG_SENSOR("  ", "Current1", this->channels_[0].current);
-  LOG_SENSOR("  ", "Current2", this->channels_[1].current);
-  LOG_SENSOR("  ", "Current3", this->channels_[2].current);
-  LOG_SENSOR("  ", "Current4", this->channels_[3].current);
-  LOG_SENSOR("  ", "Current5", this->channels_[4].current);
-  LOG_SENSOR("  ", "Current6", this->channels_[5].current);
-
-  LOG_SENSOR("  ", "Power1", this->channels_[0].power);
-  LOG_SENSOR("  ", "Power2", this->channels_[1].power);
-  LOG_SENSOR("  ", "Power3", this->channels_[2].power);
-  LOG_SENSOR("  ", "Power4", this->channels_[3].power);
-  LOG_SENSOR("  ", "Power5", this->channels_[4].power);
-  LOG_SENSOR("  ", "Power6", this->channels_[5].power);
-
-  LOG_SENSOR("  ", "Energy1", this->channels_[0].energy);
-  LOG_SENSOR("  ", "Energy2", this->channels_[1].energy);
-  LOG_SENSOR("  ", "Energy3", this->channels_[2].energy);
-  LOG_SENSOR("  ", "Energy4", this->channels_[3].energy);
-  LOG_SENSOR("  ", "Energy5", this->channels_[4].energy);
-  LOG_SENSOR("  ", "Energy6", this->channels_[5].energy);
+  for (const Channel &channel : this->channels_) {
+    LOG_SENSOR("  ", "Current", channel.current);
+    LOG_SENSOR("  ", "Power", channel.power);
+    LOG_SENSOR("  ", "Energy", channel.energy);
+  }
 
   LOG_SENSOR("  ", "Total Power", this->total_power_sensor_);
   LOG_SENSOR("  ", "Total Energy", this->total_energy_sensor_);
