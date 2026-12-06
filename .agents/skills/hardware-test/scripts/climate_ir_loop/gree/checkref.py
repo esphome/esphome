@@ -1,11 +1,10 @@
 """checkref.py DUMP: check gree_ref.yaa1fb8 against every YAA1FB8 TX line of a host/zz_dump_test.cpp dump (bytes and
 exact timings, iFeel report included). Exits 1 on a mismatch."""
 
-import math
 import pathlib
 import sys
 
-from gree_ref import report, report_timings, yaa1fb8, yaa1fb8_timings
+from gree_ref import report, yaa1fb8, yaa1fb8_timings
 
 # climate::ClimateMode and ClimateFanMode values as the dump prints them
 MODE_E = {0: "off", 1: "heat_cool", 2: "cool", 3: "heat", 4: "fan_only", 5: "dry"}
@@ -30,10 +29,8 @@ with pathlib.Path(sys.argv[1]).open(encoding="utf-8") as f:
         cmd, sec = yaa1fb8(
             mode, temp, fan, swing in (1, 2), preset == 6, feats, ifeel != 0
         )
-        exp = yaa1fb8_timings(cmd, sec)
-        if ifeel and mode != "off" and not math.isnan(room):
-            exp += [-200000, *report_timings(report(int(min(max(room, 1), 50) + 0.5)))]
-        exp.append(0)
+        rep = report(room) if ifeel and mode != "off" else None
+        exp = [*yaa1fb8_timings(cmd, sec, rep=rep), 0]
         if [int(x) for x in raw.split()] == exp:
             ok += 1
         else:

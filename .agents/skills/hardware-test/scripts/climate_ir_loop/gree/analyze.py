@@ -4,20 +4,15 @@ reports and their intervals, warnings. With BASE_RUN, step-by-step comparison of
 both runs share. Exits 1 on a YAA1FB8 TX mismatch, a failed inject or a drive.py run that did not finish."""
 
 import json
-import math
 import pathlib
 import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gree_ref import FIXED, decode_raw, report_timings, yaa1fb8, yaa1fb8_timings
+from gree_ref import FIXED, decode_raw, hx, items_str, report, yaa1fb8, yaa1fb8_timings
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 FEATURE_BIT = {"Turbo": 0, "Light": 1, "Health": 2, "XFan": 3}
-
-
-def hx(b: list[int]) -> str:
-    return " ".join(f"{x:02X}" for x in b)
 
 
 def parse_serial(path: str) -> tuple[dict, dict]:
@@ -74,20 +69,6 @@ def load(run: str) -> tuple[list, dict, dict, dict, bool]:
 
 def summarize(caps: list) -> list:
     return [(ms, decode_raw(r)) for ms, r in caps]
-
-
-def items_str(items: list) -> str:
-    out = []
-    for it in items:
-        if it[0] == "gree":
-            out.append(hx(it[1]))
-        elif it[0] == "report":
-            out.append("R " + hx(it[1]))
-        elif it[0] == "gap":
-            out.append(f"~{it[1] / 1000:.1f}ms")
-        else:
-            out.append("?")
-    return " / ".join(out)
 
 
 def expected_tx(p: dict, ent_state: dict, feats: dict) -> str | None:
@@ -157,20 +138,11 @@ def main() -> int:
                 ife,
             )
             exp = [cmd, sec, FIXED]
-            rep = None
-            if (
-                ife
-                and s2["mode"] != "off"
-                and room is not None
-                and not math.isnan(room)
-            ):
-                rep = min(max(int(room + 0.5), 1), 50)
+            rep = report(room) if ife and s2["mode"] != "off" else None
             got_g = [it[1] for _, items in dec for it in items if it[0] == "gree"]
             got_r = [it[1] for _, items in dec for it in items if it[0] == "report"]
-            ok = got_g == exp and got_r == ([[rep, 0xA5]] if rep else [])
-            et = yaa1fb8_timings(*exp) + (
-                [-200000, *report_timings([rep, 0xA5])] if rep else []
-            )
+            ok = got_g == exp and got_r == ([rep] if rep else [])
+            et = yaa1fb8_timings(*exp, rep=rep)
             raws = [r for _, r in caps.get(i, [])]
             if raws and len(raws[0]) >= len(et):
                 dev.append(

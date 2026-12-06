@@ -84,43 +84,13 @@ def others_tx() -> list[dict]:
     for ent in OTHER_TX:
         horiz = ent in HORIZONTAL
         pz = "none" if ent in WITH_PRESET else None
-        s.append(cl(ent, "cool", 22, "auto", "off", preset=pz, tag="other", wait="any"))
-        s.append(
-            cl(
-                ent,
-                "heat",
-                26,
-                "high",
-                "both" if horiz else "vertical",
-                preset=pz,
-                tag="other",
-                wait="any",
-            )
-        )
-        s.append(
-            cl(
-                ent,
-                "dry",
-                18,
-                "low",
-                "horizontal" if horiz else "off",
-                preset=pz,
-                tag="other",
-                wait="any",
-            )
-        )
-        s.append(
-            cl(
-                ent,
-                "fan_only",
-                30,
-                "medium",
-                "vertical",
-                preset=pz,
-                tag="other",
-                wait="any",
-            )
-        )
+        for mode, t, fan, swing in (
+            ("cool", 22, "auto", "off"),
+            ("heat", 26, "high", "both" if horiz else "vertical"),
+            ("dry", 18, "low", "horizontal" if horiz else "off"),
+            ("fan_only", 30, "medium", "vertical"),
+        ):
+            s.append(cl(ent, mode, t, fan, swing, preset=pz, tag="other", wait="any"))
         if ent in WITH_PRESET:
             fan = "quiet" if ent == "YX1FF TX" else "low"
             s.append(
@@ -154,14 +124,32 @@ def ws(b) -> list[int]:
     return b
 
 
+def second_with(s, b1=None, b6=None) -> list[int]:
+    """Second message s with byte 1 or the fan byte 6 replaced and its checksum fixed."""
+    return ws(
+        [
+            s[0],
+            s[1] if b1 is None else b1,
+            s[2],
+            s[3],
+            0,
+            0,
+            s[6] if b6 is None else b6,
+            0,
+        ]
+    )
+
+
+def bad_sum(s) -> list[int]:
+    return [*s[:7], s[7] ^ 0x10]
+
+
 def rx_long() -> list[dict]:
     """Combined captures (receiver idle above 40 ms)."""
     c4, s4 = yaa1fb8("heat", 22, "middle", False)
     c5, s5 = yaa1fb8("cool", 25, "high", True)
     cq, sq = yaa1fb8("dry", 19, "quiet", False)
     c3, _ = yaa1fb8("cool", 27, "high", False)
-    badsum = list(s4)
-    badsum[7] ^= 0x10
     return [
         inj(yaa1fb8_timings(c4, s4), "long: heat 22 fan 4", "heat/22/middle"),
         inj(
@@ -172,18 +160,18 @@ def rx_long() -> list[dict]:
         inj(yaa1fb8_timings(cq, sq), "long: dry 19 fan 1", "dry/19/quiet"),
         inj(yaa1fb8_timings(c4, s4), "long: heat 22 fan 4 again", "heat/22/middle"),
         inj(
-            yaa1fb8_timings(c4, ws([s4[0], s4[1] + 1, s4[2], s4[3], 0, 0, s4[6], 0])),
+            yaa1fb8_timings(c4, second_with(s4, b1=s4[1] + 1)),
             "long bad: second of another command",
             "reject",
         ),
         inj(
-            yaa1fb8_timings(c4, ws([s4[0], s4[1], s4[2], s4[3], 0, 0, 0x20, 0])),
+            yaa1fb8_timings(c4, second_with(s4, b6=0x20)),
             "long bad: second fan 2 vs command fan 3+",
             "reject",
         ),
-        inj(yaa1fb8_timings(c4, badsum), "long bad: second checksum", "reject"),
+        inj(yaa1fb8_timings(c4, bad_sum(s4)), "long bad: second checksum", "reject"),
         inj(
-            yaa1fb8_timings(c4, ws([s4[0], s4[1], s4[2], s4[3], 0, 0, 0x60, 0])),
+            yaa1fb8_timings(c4, second_with(s4, b6=0x60)),
             "long bad: second fan speed 6",
             "reject",
         ),
@@ -217,8 +205,6 @@ def rx_short() -> list[dict]:
     """Separate captures (receiver idle 30 ms): the same frames, plus the bad pieces on their own."""
     c4, s4 = yaa1fb8("heat", 22, "middle", False)
     c5, s5 = yaa1fb8("cool", 25, "high", True)
-    badsum = list(s5)
-    badsum[7] ^= 0x10
     return [
         inj(yaa1fb8_timings(c4, s4), "short: heat 22 fan 4", "heat/22/middle"),
         inj(
@@ -228,16 +214,20 @@ def rx_short() -> list[dict]:
         ),
         inj(yaa1fb8_timings(c4, s4), "short: heat 22 fan 4 again", "heat/22/middle"),
         inj(
-            frame_timings(ws([s4[0], s4[1], s4[2], s4[3], 0, 0, 0x20, 0])),
+            frame_timings(second_with(s4, b6=0x20)),
             "short bad: second alone, fan 2 vs 3+",
             "reject",
         ),
         inj(
-            frame_timings(ws([s4[0], s4[1], s4[2], s4[3], 0, 0, 0x60, 0])),
+            frame_timings(second_with(s4, b6=0x60)),
             "short bad: second alone, fan 6",
             "reject",
         ),
-        inj(frame_timings(badsum), "short bad: second alone, bad checksum", "reject"),
+        inj(
+            frame_timings(bad_sum(s5)),
+            "short bad: second alone, bad checksum",
+            "reject",
+        ),
         inj(
             frame_timings([0, 0, 0, 0xA0, 0, 0, 0, 0x20]),
             "short bad: third alone A0->20",
