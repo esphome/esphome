@@ -2134,6 +2134,8 @@ def test_time_period_range_bad_bound_string() -> None:
             cv.TimePeriodMilliseconds(milliseconds=65535),
         ),
         (cv.uint16_milliseconds, "1min", cv.TimePeriodMilliseconds(milliseconds=60000)),
+        (cv.uint16_seconds, "65535s", TimePeriodSeconds(seconds=65535)),
+        (cv.uint16_seconds, "5min", TimePeriodSeconds(seconds=300)),
         (cv.uint32_microseconds, "0us", TimePeriodMicroseconds(microseconds=0)),
         (
             cv.uint32_microseconds,
@@ -2164,6 +2166,9 @@ def test_uint_time_period_accepts(
         ),
         (cv.uint16_milliseconds(), "5us", "Maximum precision is milliseconds"),
         (cv.uint16_milliseconds(), "-1ms", "value must be at least 0s"),
+        (cv.uint16_seconds(), "65536s", "value must be at most 65535s"),
+        (cv.uint16_seconds(min="1s"), "0s", "value must be at least 1s"),
+        (cv.uint16_seconds(), "500ms", "Maximum precision is seconds"),
         (
             cv.uint32_microseconds(),
             "4294967296us",
