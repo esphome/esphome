@@ -73,11 +73,11 @@ def main() -> None:
             want = exp["geoid"]
             ok = False
             if d and d[0] == exp["t"] and d[11] is not None:
-                v_bits = int(d[9], 16)
-                has = bool(v_bits & 0x100)
+                # gs is nan unless has(GPS_FIELD_GEOID_SEPARATION); its bit moves from 8 to 10 in esphome#23293
+                has = d[12] != "nan"
                 e3 = round(float(d[11]) * 1000)
                 if want == "none":
-                    ok = not has and d[12] == "nan"
+                    ok = not has
                 elif want == "keep":
                     ok = has and e3 == prev_geoid
                 else:
