@@ -315,6 +315,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   codec timing, runner and summary)
 - `manual_ip/` (station and AP manual IP configs, DNS probe and runners)
 - `mcp23017/` (IOCON and INT test component, three interrupt wiring variants, runner)
+- `mcp2515_order/` (MCP2515 send order sender on a Pico with order checker and flood nodes, 10 kbit/s, SDO and TX
+  buffer pairs, three-board capture driver with a reset hold, runner)
 - `mcp251xfd/` (CAN FD loopback stream, queue, TX object, forced mode, chip reset and CS counter harness, package with
   loopback, CLASSIC window and bus-off configs, runner)
 - `mdns/` (unicast mDNS dump, hammer and latency)

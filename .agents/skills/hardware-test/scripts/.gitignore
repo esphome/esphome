@@ -150,6 +150,8 @@ lvgl_snapshot/*.txt
 lzss_link/*.err
 lzss_link/*.log
 lzss_link/lz*.yaml
+mcp2515_order/*.log
+mcp2515_order/*.txt
 mipi_csi/*.err
 mipi_csi/*.log
 mipi_csi/*.txt
