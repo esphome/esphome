@@ -45,6 +45,7 @@ class I2SClocklessLedStrip final : public light::BufferedAddressableLight {
  protected:
   static bool i2s_on_sent_callback(i2s_chan_handle_t handle, i2s_event_data_t *event, void *user_ctx);
 
+  const size_t color_data_bytes_;
   uint8_t *i2s_data_{nullptr};
   size_t i2s_data_sent_{0};
   i2s_chan_handle_t tx_handle_{};

@@ -46,7 +46,9 @@ constexpr uint32_t I2S_BUFFER_DURATION_US_ACTUAL = num_i2s_samples_to_duration_u
 
 I2SClocklessLedStrip::I2SClocklessLedStrip(uint8_t *buffer, uint8_t pin, uint16_t num_leds,
                                            light::ChannelColors channel_colors)
-    : BufferedAddressableLight(channel_colors, num_leds), pin_(pin) {
+    : BufferedAddressableLight(channel_colors, num_leds),
+      color_data_bytes_(num_leds * channel_colors.bytes_per_led()),
+      pin_(pin) {
   this->internal_accessor_.set_buffer(buffer, num_leds);
   this->i2s_data_ = buffer + i2s_data_offset(num_leds, channel_colors.bytes_per_led());
 }
@@ -149,7 +151,7 @@ void I2SClocklessLedStrip::write_state(light::LightState *state) {
     return;
   }
 
-  const size_t color_data_bytes = this->get_buffer_size_();
+  const size_t color_data_bytes = this->color_data_bytes_;
   uint8_t *color_data = this->internal_accessor_.color_data;
   uint8_t *i2s_data = this->i2s_data_;
   for (size_t i = 0; i < color_data_bytes; i++) {
@@ -173,7 +175,7 @@ bool IRAM_ATTR HOT I2SClocklessLedStrip::i2s_on_sent_callback(i2s_chan_handle_t 
 
   bool dma_buf_filled = false;
   if (self->i2s_data_ready_.load(std::memory_order_acquire)) {
-    const size_t i2s_data_bytes = self->get_buffer_size_() * I2S_BYTES_PER_SAMPLE;
+    const size_t i2s_data_bytes = self->color_data_bytes_ * I2S_BYTES_PER_SAMPLE;
     if (self->i2s_data_sent_ < i2s_data_bytes) {
       const size_t i2s_data_remaining = i2s_data_bytes - self->i2s_data_sent_;
       if (i2s_data_remaining >= dma_buf_size) {
