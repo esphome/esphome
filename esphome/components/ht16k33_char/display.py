@@ -103,14 +103,10 @@ def board_layout(board: Board) -> cg.MockObj:
     if board.wide:
         cg.add_define("USE_HT16K33_CHAR_WIDE_FONT")
         for glyph in board.font:
-            glyph_bytes = board.format_segments(glyph).to_bytes(2, "little")
-            for byte in glyph_bytes:
-                font.append(byte)
-        # font = [byte for glyph in board.font for byte in glyph.to_bytes(2, "little")]
+            font.extend(board.format_segments(glyph).to_bytes(2, "little"))
     else:
         for glyph in board.font:
-            font.append(board.format_segments(glyph))
-        # font = list(board.font)
+            font.extend(board.format_segments(glyph))
 
     # Create the list of marks, 0 ends the list.
     marks = [
@@ -165,7 +161,11 @@ async def to_code(config: ConfigType) -> None:
         table = cg.shared_progmem_array(
             "ht16k33_char_glyphs",
             cg.uint32,
-            [codepoint | segments << 16 for codepoint, segments in glyphs.items()]
+            [
+                codepoint
+                | (BOARDS[config[CONF_DEVICE]].format_segments(segments) << 16)
+                for codepoint, segments in glyphs.items()
+            ]
             + [0],
         )
         cg.add_define("USE_HT16K33_CHAR_GLYPH_OVERRIDES")
