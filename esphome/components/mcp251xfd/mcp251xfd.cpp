@@ -230,7 +230,7 @@ bool MCP251XFD::recover_mode_if_needed_(bool bus_off, bool retry_due) {
   // A reset chip reports bus-off (TXBO) until it is configured again, so only a running controller waits it out
   if (bus_off && !chip_reset) {
     // Retry as soon as the bus recovers rather than on the next interval
-    this->mode_check_.reset();
+    this->mode_check_.mark(App.get_loop_component_start_time() - MODE_RECOVERY_INTERVAL_MS);
     return true;
   }
   this->mode_check_.mark(App.get_loop_component_start_time());

@@ -13,9 +13,7 @@
 #endif
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/component.h"
-#ifdef USE_TCP_UART_MAX_CONNECTIONS
 #include "esphome/core/helpers.h"
-#endif
 
 #include <cstdint>
 
