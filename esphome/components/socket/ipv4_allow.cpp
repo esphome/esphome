@@ -12,8 +12,7 @@ bool Ipv4Allow::admit(const struct sockaddr *peer, socklen_t len, const char *ta
   if (this->allows(peer)) {
     return true;
   }
-  if (this->last_reject_log_ms_ == 0 || now - this->last_reject_log_ms_ >= REJECT_LOG_INTERVAL_MS) {
-    this->last_reject_log_ms_ = now;
+  if (this->reject_log_.allow(now)) {
     char text[SOCKADDR_STR_LEN];
     format_sockaddr_to(peer, len, std::span<char, SOCKADDR_STR_LEN>(text));
     ESP_LOGW(tag, "Rejected %s", text);
