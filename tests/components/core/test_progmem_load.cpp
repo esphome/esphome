@@ -14,7 +14,7 @@ struct LoadEntry {
   const char *name;
 };
 
-static const LoadEntry ENTRIES[] PROGMEM = {
+static constexpr LoadEntry ENTRIES[] PROGMEM = {
     {0x1234, 0xF0, 1.5f, "first"},
     {0xBEEF, 0x0F, -2.25f, "second"},
 };
