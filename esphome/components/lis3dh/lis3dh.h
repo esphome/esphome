@@ -155,8 +155,6 @@ class LIS3DHComponent : public motion::MotionComponent, public i2c::I2CDevice {
   void set_tap_threshold(float threshold_g) override;
 #endif
 
-  template<typename F> void add_temperature_listener(F &&cb) { this->temperature_callback_.add(std::forward<F>(cb)); }
-
  protected:
   bool update_data(motion::MotionData &data) override;
   bool setup_accelerometer_();
@@ -168,7 +166,9 @@ class LIS3DHComponent : public motion::MotionComponent, public i2c::I2CDevice {
   // Wakes loop() on the tap pad's edge. Runs in interrupt context.
   static void tap_interrupt_handler(LIS3DHComponent *arg);
 #endif
+#ifdef USE_MOTION_TEMPERATURE_PUBLISHER
   bool publish_temperature_();
+#endif
 
   LIS3DHRange range_{LIS3DH_RANGE_2G};
   LIS3DHDataRate data_rate_{LIS3DH_DATA_RATE_100HZ};
@@ -182,8 +182,6 @@ class LIS3DHComponent : public motion::MotionComponent, public i2c::I2CDevice {
   bool interrupt_latched_{false};
   bool interrupt_active_high_{true};
   bool interrupt_high_pass_{false};
-
-  LazyCallbackManager<void(float)> temperature_callback_{};
 
 #ifdef USE_LIS3DH_TAP
   // A zero CLICK_CFG mask means this instance has tap detection off.
