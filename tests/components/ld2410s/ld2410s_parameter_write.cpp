@@ -1152,7 +1152,7 @@ TEST_F(LD2410SWriteTest, StateLockWritesOnlyItsParameter) {
                                            0x00, 0x00, 0x04, 0x03, 0x02, 0x01}));
   }
   this->uart_.queue({0x6E, 0x11, 0x00, 0x00, 0x62});  // locked in state 1: no presence, at once
-  this->loop_at_(now += STEP_MS);
+  this->loop_at_(now + STEP_MS);
   EXPECT_FALSE(presence.state);
 }
 #endif
