@@ -28,6 +28,7 @@ from `../logger_on_message/lghelp.hpp`: a bare sensor, a sensor with `on_value`,
 comparisons only.
 
 - `runb.sh NAME PORT BOOTS` (env `TREE`, `PY`) compiles and uploads, then captures each boot after a reset through the
-  serial adapter to `NAME-b<N>.txt`; `ana.py NAME...` prints mean, median, range and the repeated levels per entity.
+  serial adapter to `NAME-b<N>.txt`; `ana.py NAME...` prints mean, median, range and the repeated levels per entity,
+  leaving out rounds with the wrong callback count.
 - Without Wi-Fi the ESP8266 per-boot timing levels (about 92 cycles apart in runs with Wi-Fi) disappear: all boots
   agree within 1 to 5 cycles, so a few boots per build are enough.
