@@ -79,8 +79,9 @@ static std::string rx_state(Model m, const RawTimings &raw, bool split) {
         cur.push_back(-30000);
         pieces.push_back(cur);
         cur.clear();
-      } else
+      } else {
         cur.push_back(v);
+      }
     }
     if (!cur.empty())
       pieces.push_back(cur);
@@ -147,21 +148,33 @@ TEST(ZZDump, All) {
   if (path == nullptr)
     GTEST_SKIP();
   FILE *f = fopen(path, "w");
-  ASSERT_NE(f, nullptr);
-  for (auto m : MODELS)
-    for (auto mode : MODES)
-      for (int temp : {15, 16, 23, 30, 31})
-        for (auto fan : FANS)
-          for (auto sw : SWINGS)
-            for (auto pr : {climate::CLIMATE_PRESET_NONE, climate::CLIMATE_PRESET_SLEEP})
-              for (auto x : FEATS)
+  if (f == nullptr) {
+    GTEST_FAIL() << "cannot open " << path;
+  }
+  for (auto m : MODELS) {
+    for (auto mode : MODES) {
+      for (int temp : {15, 16, 23, 30, 31}) {
+        for (auto fan : FANS) {
+          for (auto sw : SWINGS) {
+            for (auto pr : {climate::CLIMATE_PRESET_NONE, climate::CLIMATE_PRESET_SLEEP}) {
+              for (auto x : FEATS) {
                 one(f, m, mode, temp, fan, sw, pr, x, 0, NAN);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 #if defined(USE_GREE_YAA1FB8) && defined(USE_GREE_IFEEL)
-  for (auto mode : MODES)
-    for (auto fan : FANS)
-      for (float room : {NAN, -5.0f, 0.4f, 1.0f, 18.6f, 21.5f, 50.0f, 50.6f, 80.0f, INFINITY, -INFINITY})
+  for (auto mode : MODES) {
+    for (auto fan : FANS) {
+      for (float room : {NAN, -5.0f, 0.4f, 1.0f, 18.6f, 21.5f, 50.0f, 50.6f, 80.0f, INFINITY, -INFINITY}) {
         one(f, GREE_YAA1FB8, mode, 26, fan, climate::CLIMATE_SWING_VERTICAL, climate::CLIMATE_PRESET_NONE, 0x4, 30,
             room);
+      }
+    }
+  }
 #endif
   fclose(f);
 }

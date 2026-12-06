@@ -30,10 +30,11 @@ climate:
     ifeel: true
     ifeel_interval: 30s
   - {platform: gree, id: y_rx, name: Y RX, model: yaa1fb8, transmitter_id: irtx, receiver_id: irrx}
+# fixed boot states, so an interrupted run does not leave features set for the next one (analyze.py assumes 0x2)
 switch:
   - platform: gree
     gree_id: y_tx
-    turbo: {name: Y Turbo}
-    light: {name: Y Light}
-    health: {name: Y Health}
-    xfan: {name: Y XFan}
+    turbo: {name: Y Turbo, restore_mode: ALWAYS_OFF}
+    light: {name: Y Light, restore_mode: ALWAYS_ON}
+    health: {name: Y Health, restore_mode: ALWAYS_OFF}
+    xfan: {name: Y XFan, restore_mode: ALWAYS_OFF}

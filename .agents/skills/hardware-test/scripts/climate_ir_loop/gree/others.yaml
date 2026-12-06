@@ -17,5 +17,5 @@ climate:
 switch:
   - platform: gree
     gree_id: yan_tx
-    turbo: {name: YAN Turbo}
-    light: {name: YAN Light}
+    turbo: {name: YAN Turbo, restore_mode: ALWAYS_OFF}
+    light: {name: YAN Light, restore_mode: ALWAYS_ON}

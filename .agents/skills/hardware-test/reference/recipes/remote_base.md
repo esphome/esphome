@@ -233,8 +233,9 @@ millis of each capture, which gives the iFeel report intervals. `inject_raw` rep
   `short.yaml`) and `base`.
 - `analyze.py RUN [BASE_RUN]` prints per step the decoded captures, the Y RX state and inject verdict, YAA1FB8 TX
   against `gree_ref` (bytes and the largest deviation from the exact timings), the 40 ms and 200 ms gaps, the
-  standalone report intervals and the warnings; with a base run it compares bytes and RX states step by step. It
-  exits 1 on a TX mismatch, a failed inject or an unfinished drive.
+  standalone report intervals and the warnings (read these; they are not checked); with a base run it compares bytes
+  and RX states step by step. It exits 1 on a TX mismatch, a failed inject, a comparison difference or an unfinished
+  drive.
 - `host/zz_dump_test.cpp`: copy into `tests/components/gree/` and run `GREE_DUMP=out.txt script/cpp_unit_test.py
   gree` in each tree: exact `transmit_state()` timings for 10 models x 6 modes x 5 temperatures x 6 fans x 4 swings x
   2 presets x 5 feature sets (plus YAA1FB8 iFeel rooms), and every model's receive of each, whole and split at 30 ms.
@@ -245,4 +246,5 @@ millis of each capture, which gives the iFeel report intervals. `inject_raw` rep
   RX entity you mean.
 - A climate_ir platform's warning logs as `climate_ir set Warning flag`, not under the platform's tag.
 - Entity state (the preset too) restores across reflashes of builds with the same entity names, so A/B steps set
-  every field they compare; the other-model steps pin `preset: none`.
+  every field they compare; the first YAA1FB8 and iFeel steps and the other-model steps pin `preset: none`, and the
+  feature switches boot to fixed states (Light on, the rest off).

@@ -1,7 +1,8 @@
 """analyze.py RUN [BASE_RUN]: per step decoded captures from RUN-ser.txt and RUN.jsonl; YAA1FB8 TX bytes against
 gree_ref and the deviation from the component's exact timings, RX inject verdicts, 40 ms and 200 ms gaps, iFeel
 reports and their intervals, warnings. With BASE_RUN, step-by-step comparison of bytes and RX states for the steps
-both runs share. Exits 1 on a YAA1FB8 TX mismatch, a failed inject or a drive.py run that did not finish."""
+both runs share. Exits 1 on a YAA1FB8 TX mismatch, a failed inject, a drive.py run that did not finish or a
+comparison difference. Report counts, intervals and warnings are printed for reading, not checked."""
 
 import json
 import pathlib
@@ -125,7 +126,11 @@ def main() -> int:
         st = states.get(i, {})
         if p["kind"] == "room":
             room = p["t"]
-        if exp_ent := expected_tx(p, ent_state, feats):
+        exp_ent = expected_tx(p, ent_state, feats)
+        if exp_ent and exp_ent not in ent_state:
+            # a FILTER run without the climate step that sets this entity's state
+            print(f"  TX unchecked step {i} {p['tag']}: no earlier {exp_ent} step")
+        elif exp_ent:
             s2 = ent_state[exp_ent]
             ife = exp_ent == "YI TX"
             cmd, sec = yaa1fb8(
@@ -201,9 +206,8 @@ def main() -> int:
         )
     if not done or not plan:
         print("drive.py did not finish its plan")
-    if len(sys.argv) > 2:
-        compare(run, sys.argv[2])
-    return 1 if tx_bad or inj_bad or not done or not plan else 0
+    cmp_bad = compare(run, sys.argv[2]) if len(sys.argv) > 2 else 0
+    return 1 if tx_bad or inj_bad or cmp_bad or not done or not plan else 0
 
 
 def step_key(p: dict) -> str:
@@ -216,7 +220,7 @@ def strip_gaps(xs: list[str]) -> list[str]:
     return [re.sub(r"~[0-9.]+ms", "~gap", x) for x in xs]
 
 
-def compare(a: str, b: str) -> None:
+def compare(a: str, b: str) -> int:
     pa, sa, ca, _, _ = load(a)
     pb, sb, cb, _, _ = load(b)
     ib = {}
@@ -251,6 +255,7 @@ def compare(a: str, b: str) -> None:
     print(
         f"compare {a} vs {b}: bytes same {same} diff {diff}; RX states same {rxs} diff {rxd}"
     )
+    return diff + rxd
 
 
 sys.exit(main())

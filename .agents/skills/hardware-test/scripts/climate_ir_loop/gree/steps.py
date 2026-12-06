@@ -50,8 +50,9 @@ def pause(sec: float, tag: str) -> dict:
 
 
 def yaa_tx() -> list[dict]:
+    # pin the preset: a sleep preset restored from an interrupted run would change every frame
     s = [
-        cl("Y TX", m, 22, tag="mode")
+        cl("Y TX", m, 22, preset="none", tag="mode")
         for m in ("cool", "heat", "dry", "fan_only", "heat_cool")
     ]
     s += [
@@ -251,7 +252,7 @@ def ifeel() -> list[dict]:
     """Report values (rounding, clamping to 1..50, NaN) and the 30 s interval."""
     return [
         room(21.4, "room 21.4"),
-        cl("YI TX", "cool", 24, "low", tag="ifeel on", wait="t"),
+        cl("YI TX", "cool", 24, "low", preset="none", tag="ifeel on", wait="t"),
         pause(95, "periodic 21"),
         room(0.3, "room 0.3"),
         pause(32, "clamp low"),
@@ -278,7 +279,7 @@ def ifeel_warning() -> list[dict]:
     a set warning at the next interval."""
     return [
         room(21.4, "room 21.4"),
-        cl("YI TX", "cool", 24, "low", tag="ifeel on", wait="t"),
+        cl("YI TX", "cool", 24, "low", preset="none", tag="ifeel on", wait="t"),
         pause(32, "w2 report 21"),
         room(None, "w2 room NaN on"),
         pause(65, "w2 NaN on: one warning"),

@@ -14,8 +14,12 @@ YAA1FB8 = "TX m9 "  # Model::GREE_YAA1FB8
 ok = bad = 0
 with pathlib.Path(sys.argv[1]).open(encoding="utf-8") as f:
     for line in f:
+        if not line.startswith(YAA1FB8):
+            continue
         head, sep, raw = line.partition(":")
-        if not line.startswith(YAA1FB8) or not sep:
+        if not sep:  # n0: nothing transmitted
+            bad += 1
+            print("NO TX", head.strip())
             continue
         p = head.split()
         mode = MODE_E[int(p[2][4:])]
