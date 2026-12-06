@@ -150,8 +150,8 @@ def main():
             raise Unresponsive(f"no HBM {tag}")
         return None
 
-    def reconnected(n0):
-        if dev.wait("HBMEV CONNECTED", n0, 60) is None:
+    def reconnected(n0, timeout=60):
+        if dev.wait("HBMEV CONNECTED", n0, timeout) is None:
             raise Unresponsive("no reconnect")
 
     def boots():
@@ -160,8 +160,9 @@ def main():
     def reboot():
         n = dev.nlines()
         cmd("reboot")
-        dev.wait("HBMBOOT", n, 60)
-        dev.wait("HBMEV CONNECTED", n, 90)
+        if dev.wait("HBMBOOT", n, 60) is None:
+            raise Unresponsive("no boot after reboot")
+        reconnected(n, 90)
         time.sleep(8)  # retained flood, subscriptions settle
 
     def wait_lines(pat, n0, want, timeout=10):
@@ -239,6 +240,8 @@ def main():
                     log(
                         f"RESULT func topic={t[len(P) :][:40]} payload={p[:20]!r} want={want!r} got={[g[:60] for g in got]} wait_s={dt:.1f} {'OK' if good else 'BAD'}"
                     )
+                report()  # the no-output cases also pass on a dead device
+                failed |= ok < len(cases)
                 log(f"RESULT funcsum ok={ok}/{len(cases)} resets={boots() - b0}")
             elif step in ("big", "big2"):
                 topic = f"{P}/{step}"
