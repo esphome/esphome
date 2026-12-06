@@ -30,8 +30,7 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_RD03D_ID])
 
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_TARGET, hub.set_target_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub)(CONF_TARGET)
 
     for i in range(MAX_TARGETS):
         if target_config := config.get(f"target_{i + 1}"):

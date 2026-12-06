@@ -61,8 +61,8 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_VERSION, hub.set_version_text_sensor)
+    text_sensors = text_sensor.sub_text_sensors(config, hub=hub)
+    await text_sensors(CONF_VERSION)
     await text_sensors(CONF_MAC_ADDRESS, hub.set_mac_text_sensor)
     for n in range(MAX_TARGETS):
         if not (target_conf := config.get(f"target_{n + 1}")):
