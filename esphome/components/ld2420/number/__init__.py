@@ -76,29 +76,29 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
-    {
-        cv.Optional(f"gate_{x}"): (
-            {
-                cv.Required(CONF_MOVE_THRESHOLD): number.number_schema(
-                    number.ApplyNumber,
-                    entity_category=ENTITY_CATEGORY_CONFIG,
-                    icon=ICON_MOTION_SENSOR,
-                ),
-                cv.Required(CONF_STILL_THRESHOLD): number.number_schema(
-                    number.ApplyNumber,
-                    entity_category=ENTITY_CATEGORY_CONFIG,
-                    icon=ICON_MOTION_SENSOR,
-                ),
-            }
-        )
-        for x in range(16)
-    }
+    cv.indexed_keys(
+        "gate_{}",
+        16,
+        {
+            cv.Required(CONF_MOVE_THRESHOLD): number.number_schema(
+                number.ApplyNumber,
+                entity_category=ENTITY_CATEGORY_CONFIG,
+                icon=ICON_MOTION_SENSOR,
+            ),
+            cv.Required(CONF_STILL_THRESHOLD): number.number_schema(
+                number.ApplyNumber,
+                entity_category=ENTITY_CATEGORY_CONFIG,
+                icon=ICON_MOTION_SENSOR,
+            ),
+        },
+        start=0,
+    )
 )
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2420_ID])
-    numbers = number.sub_numbers(config, parent=hub)
+    numbers = number.sub_numbers(config, parent=hub, hub=hub)
     await numbers(
         CONF_PRESENCE_TIMEOUT,
         hub.set_gate_timeout_number,
@@ -158,24 +158,19 @@ async def to_code(config: ConfigType) -> None:
         # With gate_select one pair of numbers sits at index 0 and edits the selected gate
         await numbers(
             CONF_STILL_THRESHOLD,
-            partial(hub.set_gate_still_threshold_numbers, 0),
+            partial(hub.set_gate_still_threshold_number, 0),
             **threshold,
         )
         await numbers(
             CONF_MOVE_THRESHOLD,
-            partial(hub.set_gate_move_threshold_numbers, 0),
+            partial(hub.set_gate_move_threshold_number, 0),
             **threshold,
         )
     else:
-        for x in range(16):
-            if gate_conf := config.get(f"gate_{x}"):
-                await numbers.create(
-                    gate_conf[CONF_MOVE_THRESHOLD],
-                    partial(hub.set_gate_move_threshold_numbers, x),
-                    **threshold,
-                )
-                await numbers.create(
-                    gate_conf[CONF_STILL_THRESHOLD],
-                    partial(hub.set_gate_still_threshold_numbers, x),
-                    **threshold,
-                )
+        await numbers.indexed(
+            cv.numbered_keys("gate_{}", 16, start=0),
+            CONF_MOVE_THRESHOLD,
+            CONF_STILL_THRESHOLD,
+            prefix="gate",
+            **threshold,
+        )
