@@ -247,14 +247,6 @@ void LD2410SComponent::control_response_speed(select::Select *select, size_t ind
 void LD2410SComponent::restart_init_(uint32_t at) {
   this->init_done_ = false;
   this->status_set_warning();  // cleared again when the new init sequence is acknowledged
-  // The module has no watchdog: once it locked up, only switching its power off and on brings it back
-  if (this->failed_inits_ < MAX_FAILED_INITS) {
-    this->failed_inits_++;
-    if (this->failed_inits_ == MAX_FAILED_INITS) {
-      ESP_LOGE(TAG, "The module does not answer, switch its power off and on");
-      this->status_set_error();
-    }
-  }
 #ifdef USE_LD2410S_PARAMETERS
   // The module's own values count again once it is set up anew
   if (this->parameters_dirty_) {
@@ -294,6 +286,15 @@ void LD2410SComponent::run_sequence_(uint32_t now) {
                REINIT_PAUSE_MS / 1000);
       // Leave configuration mode whatever state the module is in, then begin again
       this->send_command_(CONFIG_MODE_END_CMD);
+      // The module has no watchdog: once it locked up, only switching its power off and on brings it back. A lost
+      // link or a rejected write is not counted, only a module that stopped answering.
+      if (this->failed_inits_ < MAX_FAILED_INITS) {
+        this->failed_inits_++;
+        if (this->failed_inits_ == MAX_FAILED_INITS) {
+          ESP_LOGE(TAG, "The module does not answer, switch its power off and on");
+          this->status_set_error();
+        }
+      }
       this->restart_init_(now + REINIT_PAUSE_MS);
       return;
     }

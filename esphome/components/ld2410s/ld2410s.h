@@ -129,7 +129,7 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint8_t step_{0};
   uint8_t step_timeouts_{0};
   uint8_t dropped_frames_{0};  // since the last accepted data frame, saturates at 255
-  uint8_t failed_inits_{0};    // restarts of the init since the last one that finished, up to MAX_FAILED_INITS
+  uint8_t failed_inits_{0};    // sessions given up without an answer since the last init finished, up to 4
   bool awaiting_ack_{false};
   bool init_done_{false};
   bool error_text_logged_{false};

@@ -296,6 +296,18 @@ TEST_F(LD2410SWriteTest, ModuleThatDoesNotAnswerIsAnError) {
   EXPECT_FALSE(this->radar_.status_has_warning());
 }
 
+// After a lost link only inits that get no answer count: the error comes after four of them, not three
+TEST_F(LD2410SWriteTest, LostLinkIsNotAFailedInit) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->uart_.silent = true;
+  for (int pass = 0; pass < 400 && !this->radar_.status_has_error(); pass++, now += STEP_MS)
+    this->loop_at_(now);
+  ASSERT_TRUE(this->radar_.status_has_error());
+  const auto sent = this->write_from_(now, 0);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x00FE), 4);
+}
+
 // A module that answers a command only with wake-up acknowledgements uses up its retries, so the init starts over
 TEST_F(LD2410SWriteTest, WakeUpResendsAreLimited) {
   this->uart_.wake_on = 0x0000;
