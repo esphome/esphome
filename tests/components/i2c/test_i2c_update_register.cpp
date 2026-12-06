@@ -155,12 +155,6 @@ TEST_F(Register16Test, ReadBytes16) {
   EXPECT_EQ(data, (std::array<uint8_t, 3>{0x01, 0x02, 0x03}));
 }
 
-TEST_F(Register16Test, ReadBytes16Failure) {
-  this->bus_.fail_read = true;
-  std::array<uint8_t, 2> data{};
-  EXPECT_FALSE(this->device_.read_bytes_reg16(REG16, data.data(), data.size()));
-}
-
 TEST_F(Register16Test, WriteBytes16) {
   static constexpr uint8_t DATA[3] = {0xA1, 0xB2, 0xC3};
   EXPECT_TRUE(this->device_.write_bytes_reg16(REG16, DATA, sizeof(DATA)));
@@ -176,10 +170,12 @@ TEST_F(Register16Test, WriteBytes16AddressOnly) {
   EXPECT_TRUE(this->bus_.regs.empty());
 }
 
-TEST_F(Register16Test, WriteBytes16Failure) {
+TEST_F(Register16Test, Bytes16Failure) {
+  this->bus_.fail_read = true;
   this->bus_.fail_write = true;
-  static constexpr uint8_t DATA[2] = {0x01, 0x02};
-  EXPECT_FALSE(this->device_.write_bytes_reg16(REG16, DATA, sizeof(DATA)));
+  std::array<uint8_t, 2> data{};
+  EXPECT_FALSE(this->device_.read_bytes_reg16(REG16, data.data(), data.size()));
+  EXPECT_FALSE(this->device_.write_bytes_reg16(REG16, data.data(), data.size()));
 }
 
 TEST_F(Register16Test, UpdateReplacesOnlyMaskedBits) {
