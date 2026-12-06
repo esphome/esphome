@@ -340,6 +340,9 @@ HttpRequestProgress HttpContainerIDF::poll() {
           }
 #endif
           this->redirects_left_--;
+          // The redirect's body is never read and the server may have closed the connection, so the next hop
+          // must not reuse it; set_redirection() only closes it when the host or port changes
+          esp_http_client_close(this->client_);
           // Collect only the final response's headers; redirects do not resend the body
           this->response_headers_.clear();
           this->body_ = std::string();
