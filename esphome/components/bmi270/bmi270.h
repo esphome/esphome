@@ -133,14 +133,13 @@ static constexpr uint16_t BMI270_ANYMO_1_AXIS_X = 0x1 << 13;
 static constexpr uint16_t BMI270_ANYMO_1_AXIS_Y = 0x1 << 14;
 static constexpr uint16_t BMI270_ANYMO_1_AXIS_Z = 0x1 << 15;
 static constexpr uint16_t BMI270_ANYMO_1_ALL_AXES =
-  BMI270_ANYMO_1_AXIS_X | BMI270_ANYMO_1_AXIS_Y | BMI270_ANYMO_1_AXIS_Z;
+    BMI270_ANYMO_1_AXIS_X | BMI270_ANYMO_1_AXIS_Y | BMI270_ANYMO_1_AXIS_Z;
 static constexpr uint16_t BMI270_ANYMO_2_EN = 0x1 << 15;
 // No motion values
 static constexpr uint16_t BMI270_NOMO_1_AXIS_X = 0x1 << 13;
 static constexpr uint16_t BMI270_NOMO_1_AXIS_Y = 0x1 << 14;
 static constexpr uint16_t BMI270_NOMO_1_AXIS_Z = 0x1 << 15;
-static constexpr uint16_t BMI270_NOMO_1_ALL_AXES =
-  BMI270_NOMO_1_AXIS_X | BMI270_NOMO_1_AXIS_Y | BMI270_NOMO_1_AXIS_Z;
+static constexpr uint16_t BMI270_NOMO_1_ALL_AXES = BMI270_NOMO_1_AXIS_X | BMI270_NOMO_1_AXIS_Y | BMI270_NOMO_1_AXIS_Z;
 static constexpr uint16_t BMI270_NOMO_2_EN = 0x1 << 15;
 // Significant motion values
 static constexpr uint16_t BMI270_SIGMO_2_EN = 0x1;
@@ -213,7 +212,7 @@ enum BMI270TapAxes : uint8_t {
 
 // Interrupts options
 enum BMI270Interrupts : uint8_t {
-  BMI270_INTERRUPT_NONE = 0, // The default value of a std::array entry is 0
+  BMI270_INTERRUPT_NONE = 0,  // The default value of a std::array entry is 0
   BMI270_INTERRUPT_SIGNIFICANT_MOTION,
   BMI270_INTERRUPT_STEP_COUNTER,
   BMI270_INTERRUPT_NO_MOTION,
@@ -282,7 +281,9 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
 
   template<typename F> void add_any_motion_listener(F &&cb) { this->any_motion_callback_.add(std::forward<F>(cb)); }
   template<typename F> void add_no_motion_listener(F &&cb) { this->no_motion_callback_.add(std::forward<F>(cb)); }
-  template<typename F> void add_significant_motion_listener(F &&cb) { this->significant_motion_callback_.add(std::forward<F>(cb)); }
+  template<typename F> void add_significant_motion_listener(F &&cb) {
+    this->significant_motion_callback_.add(std::forward<F>(cb));
+  }
 #ifdef USE_BMI270_LEGACY_CONFIG
   template<typename F> void add_single_tap_listener(F &&cb) { this->single_tap_callback_.add(std::forward<F>(cb)); }
   template<typename F> void add_double_tap_listener(F &&cb) { this->double_tap_callback_.add(std::forward<F>(cb)); }

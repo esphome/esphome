@@ -13,7 +13,7 @@ using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device defi
 #endif
 
 #if !defined(USE_BMI270_LEGACY_CONFIG) && !defined(USE_BMI270_NON_LEGACY_CONFIG)
-# error "BMI270 requires USE_BMI270_LEGACY_CONFIG or USE_BMI270_NON_LEGACY_CONFIG, or both"
+#error "BMI270 requires USE_BMI270_LEGACY_CONFIG or USE_BMI270_NON_LEGACY_CONFIG, or both"
 #endif
 
 ESPHOME_LOG_TAG(TAG, "bmi270");
@@ -39,12 +39,12 @@ bool BMI270Component::load_config_file_() {
   size_t cfg_len = 0;
   if (this->use_legacy_config_) {
 #ifdef USE_BMI270_LEGACY_CONFIG
-    BMI270_CONFIG_FILE = BMI270_LEGACY_CONFIG_FILE;
+    BMI270_CONFIG_FILE = const_cast<uint8_t *>(BMI270_LEGACY_CONFIG_FILE);
     cfg_len = sizeof(BMI270_LEGACY_CONFIG_FILE);
 #endif
   } else {
-#ifdef USE_BMI270_LEGACY_CONFIG
-    BMI270_CONFIG_FILE = BMI270_NON_LEGACY_CONFIG_FILE;
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+    BMI270_CONFIG_FILE = const_cast<uint8_t *>(BMI270_NON_LEGACY_CONFIG_FILE);
     cfg_len = sizeof(BMI270_NON_LEGACY_CONFIG_FILE);
 #endif
   }
@@ -88,9 +88,7 @@ bool BMI270Component::load_config_file_() {
   return true;
 }
 
-bool BMI270Component::set_features_page(uint8_t page) {
-  return this->write_byte(BMI270_REG_FEAT_PAGE, page);
-}
+bool BMI270Component::set_features_page(uint8_t page) { return this->write_byte(BMI270_REG_FEAT_PAGE, page); }
 
 void BMI270Component::setup() {
   MotionComponent::setup();
@@ -109,9 +107,8 @@ void BMI270Component::setup() {
       this->accel_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) | BMI270_ACC_CONF_PERF_MODE;
   const uint8_t gyr_conf = this->gyro_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) |
                            BMI270_GYR_CONF_NOISE_PERF | BMI270_GYR_CONF_FILTER_PERF;
-  const uint8_t pwr_ctrl_data = \
-    BMI270_PWR_CTRL_IMU
-    & ~(this->temperature_callback_.empty() ? 0x00 : BMI270_PWR_CTRL_TEMP_EN);
+  const uint8_t pwr_ctrl_data =
+      BMI270_PWR_CTRL_IMU & ~(this->temperature_callback_.empty() ? 0x00 : BMI270_PWR_CTRL_TEMP_EN);
   if (!this->setup_check(this->write_byte(BMI270_REG_ACC_CONF, acc_conf) &&
                          this->write_byte(BMI270_REG_ACC_RANGE, this->accel_range_) &&
                          this->write_byte(BMI270_REG_GYR_CONF, gyr_conf) &&
@@ -121,9 +118,8 @@ void BMI270Component::setup() {
   delay(5);
 
   // Configure advanced power save and FIFO self-wakeup
-  uint8_t pwr_conf_data = \
-    (this->power_save_enabled_ ? BMI270_PWR_CONF_ADV_POWER_SAVE : 0x00)
-    | (this->fifo_self_wakeup_ ? BMI270_PWR_CONF_FIFO_SELF_WAKEUP : 0x00);
+  uint8_t pwr_conf_data = (this->power_save_enabled_ ? BMI270_PWR_CONF_ADV_POWER_SAVE : 0x00) |
+                          (this->fifo_self_wakeup_ ? BMI270_PWR_CONF_FIFO_SELF_WAKEUP : 0x00);
   if (!this->setup_check(this->write_byte(BMI270_REG_PWR_CONF, pwr_conf_data)))
     return;
 
@@ -164,12 +160,12 @@ void BMI270Component::setup() {
 
     // Set duration, enable all 3 axes
     uint16_t anymo_1_data = this->any_motion_duration_ | BMI270_ANYMO_1_ALL_AXES;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_ANYMO_1, reinterpret_cast<const uint8_t*>(&anymo_1_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_ANYMO_1, reinterpret_cast<const uint8_t *>(&anymo_1_data), 2)))
       return;
 
     // Set threshold, assign output to bit 6 of INT_STATUS_0, and enable any motion (ANYMO)
     uint16_t anymo_2_data = this->any_motion_threshold_ | (0x7 << 11) | BMI270_ANYMO_2_EN;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_ANYMO_2, reinterpret_cast<const uint8_t*>(&anymo_2_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_ANYMO_2, reinterpret_cast<const uint8_t *>(&anymo_2_data), 2)))
       return;
   }
 
@@ -196,11 +192,11 @@ void BMI270Component::setup() {
 
     // Set duration, enable all 3 axes
     uint16_t nomo_1_data = this->no_motion_duration_ | BMI270_NOMO_1_ALL_AXES;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_NOMO_1, reinterpret_cast<const uint8_t*>(&nomo_1_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_NOMO_1, reinterpret_cast<const uint8_t *>(&nomo_1_data), 2)))
       return;
     // Set threshold, and assign output to bit 5 of INT_STATUS_0, and enable no motion (NOMO)
     uint16_t nomo_2_data = this->no_motion_threshold_ | (0x6 << 11) | BMI270_NOMO_2_EN;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_NOMO_2, reinterpret_cast<const uint8_t*>(&nomo_2_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_NOMO_2, reinterpret_cast<const uint8_t *>(&nomo_2_data), 2)))
       return;
   }
   if (!this->significant_motion_callback_.empty()) {
@@ -226,11 +222,11 @@ void BMI270Component::setup() {
 
     // Set duration
     uint16_t sigmo_1_data = this->significant_motion_duration_;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_SIGMO_1, reinterpret_cast<const uint8_t*>(&sigmo_1_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_SIGMO_1, reinterpret_cast<const uint8_t *>(&sigmo_1_data), 2)))
       return;
     // Enable significant motion (SIGMO), and assign output to bit 0 of INT_STATUS_0
     uint16_t sigmo_2_data = BMI270_SIGMO_2_EN | (0x1 << 1);
-    if (!this->setup_check(this->write_bytes(BMI270_REG_SIGMO_2, reinterpret_cast<const uint8_t*>(&sigmo_2_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_SIGMO_2, reinterpret_cast<const uint8_t *>(&sigmo_2_data), 2)))
       return;
   }
 
@@ -239,7 +235,7 @@ void BMI270Component::setup() {
   if (!this->setup_check(set_features_page(BMI270_PAGE_TAP_1_4)))
     return;
   uint16_t tap_1_data = 0;
-  if (!this->setup_check(this->read_bytes(BMI270_REG_TAP_1, reinterpret_cast<uint8_t*>(&tap_1_data), 2)))
+  if (!this->setup_check(this->read_bytes(BMI270_REG_TAP_1, reinterpret_cast<uint8_t *>(&tap_1_data), 2)))
     return;
   if (!this->single_tap_callback_.empty()) {
     tap_enabled = true;
@@ -259,33 +255,34 @@ void BMI270Component::setup() {
   if (tap_enabled) {
     // Use unfiltered accel data for tap detection
     tap_1_data &= ~(0x1 << 3);
-    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_1, reinterpret_cast<const uint8_t*>(&tap_1_data), 2)))
-      return;;
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_1, reinterpret_cast<const uint8_t *>(&tap_1_data), 2)))
+      return;
+    ;
     // Set tap threshold
     uint16_t tap_2_data = this->tap_threshold_;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_2, reinterpret_cast<const uint8_t*>(&tap_2_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_2, reinterpret_cast<const uint8_t *>(&tap_2_data), 2)))
       return;
     // Set max delay between taps
     uint16_t tap_3_data = this->max_delay_between_taps_;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_3, reinterpret_cast<const uint8_t*>(&tap_3_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_3, reinterpret_cast<const uint8_t *>(&tap_3_data), 2)))
       return;
     // Set min delay between taps
     uint16_t tap_4_data = this->min_delay_between_taps_;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_4, reinterpret_cast<const uint8_t*>(&tap_4_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_4, reinterpret_cast<const uint8_t *>(&tap_4_data), 2)))
       return;
 
     if (!this->setup_check(set_features_page(BMI270_PAGE_TAP_5_6)))
       return;
     // Set multi tap debounce
     uint16_t tap_5_data = this->multi_tap_debounce_;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_5, reinterpret_cast<const uint8_t*>(&tap_5_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_5, reinterpret_cast<const uint8_t *>(&tap_5_data), 2)))
       return;
     // Set tap axis, bits 2 through 15 are reserved
     uint16_t tap_6_data;
-    if (!this->setup_check(this->read_bytes(BMI270_REG_TAP_6, reinterpret_cast<uint8_t*>(&tap_6_data), 2)))
+    if (!this->setup_check(this->read_bytes(BMI270_REG_TAP_6, reinterpret_cast<uint8_t *>(&tap_6_data), 2)))
       return;
     tap_6_data = (tap_6_data & ~(0x0003)) | this->tap_axis_;
-    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_6, reinterpret_cast<const uint8_t*>(&tap_6_data), 2)))
+    if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_6, reinterpret_cast<const uint8_t *>(&tap_6_data), 2)))
       return;
   }
 #endif
@@ -301,22 +298,17 @@ void BMI270Component::setup() {
     return;
 
   // Configure INT pins
-  uint8_t int1_io_ctrl_data = \
-    static_cast<uint8_t>(this->pin1_level_)
-    | static_cast<uint8_t>(this->pin1_output_mode_)
-    | (this->pin1_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0)
-    | (this->pin1_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
+  uint8_t int1_io_ctrl_data = static_cast<uint8_t>(this->pin1_level_) | static_cast<uint8_t>(this->pin1_output_mode_) |
+                              (this->pin1_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0) |
+                              (this->pin1_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
   if (!this->setup_check(this->write_byte(BMI270_REG_INT1_IO_CTRL, int1_io_ctrl_data)))
     return;
 
-  uint8_t int2_io_ctrl_data = \
-    static_cast<uint8_t>(this->pin2_level_)
-    | static_cast<uint8_t>(this->pin2_output_mode_)
-    | (this->pin2_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0)
-    | (this->pin2_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
+  uint8_t int2_io_ctrl_data = static_cast<uint8_t>(this->pin2_level_) | static_cast<uint8_t>(this->pin2_output_mode_) |
+                              (this->pin2_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0) |
+                              (this->pin2_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
   if (!this->setup_check(this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
     return;
-
 }
 
 #ifdef USE_BMI270_BMM150
@@ -417,7 +409,8 @@ void BMI270Component::set_any_motion_duration(uint32_t d) {
   // Register is 13 bits, max value should be 8191 * 20
   const uint32_t max_value = 8191 * 20;
   if (d % 20 != 0 || d > max_value) {
-    ESP_LOGE(TAG, "any_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
+    ESP_LOGE(TAG, "any_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums",
+             max_value, d);
     return;
   }
   this->any_motion_duration_ = static_cast<uint16_t>(d / 20);
@@ -434,7 +427,8 @@ void BMI270Component::set_no_motion_duration(uint32_t d) {
   // Register is 13 bits, max value should be 8191 * 20
   const uint32_t max_value = 8191 * 20;
   if (d % 20 != 0 || d > max_value) {
-    ESP_LOGE(TAG, "no_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
+    ESP_LOGE(TAG, "no_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value,
+             d);
     return;
   }
   this->no_motion_duration_ = static_cast<uint16_t>(d / 20);
@@ -450,8 +444,9 @@ void BMI270Component::set_no_motion_threshold(uint16_t t) {
 void BMI270Component::set_significant_motion_duration(uint32_t d) {
   // Register is 13 bits, max value should be 8191 * 20
   const uint32_t max_value = 8191 * 20;
-  if (d % 20 != 0 || d  > max_value) {
-    ESP_LOGE(TAG, "significant_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value, d);
+  if (d % 20 != 0 || d > max_value) {
+    ESP_LOGE(TAG, "significant_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums",
+             max_value, d);
     return;
   }
   this->significant_motion_duration_ = static_cast<uint16_t>(d / 20);
@@ -466,7 +461,8 @@ void BMI270Component::set_tap_threshold(uint16_t t) {
     return;
   }
   if (t < recommended_min_value || t > recommended_max_value) {
-    ESP_LOGW(TAG, "tap_threshold exceeds recommended values. Should be between %u and %u, received %u", recommended_min_value, recommended_max_value, t);
+    ESP_LOGW(TAG, "tap_threshold exceeds recommended values. Should be between %u and %u, received %u",
+             recommended_min_value, recommended_max_value, t);
   }
   this->tap_threshold_ = t;
 }
@@ -475,11 +471,13 @@ void BMI270Component::set_max_delay_between_taps(uint32_t d) {
   const uint8_t recommended_min_value = 250;
   const uint16_t recommended_max_value = 1000;
   if (d % 5 != 0 || d > max_value) {
-    ESP_LOGE(TAG, "max_delay_between_taps must be divisible by 5, and be between 0ms and %lums, received %lums", max_value, d);
+    ESP_LOGE(TAG, "max_delay_between_taps must be divisible by 5, and be between 0ms and %lums, received %lums",
+             max_value, d);
     return;
   }
   if (d < recommended_min_value || d > recommended_max_value) {
-    ESP_LOGW(TAG, "max_delay_between_taps exceeds recommended values. Should be between %ums and %ums, received %lums", recommended_min_value, recommended_max_value, d);
+    ESP_LOGW(TAG, "max_delay_between_taps exceeds recommended values. Should be between %ums and %ums, received %lums",
+             recommended_min_value, recommended_max_value, d);
   }
   this->max_delay_between_taps_ = static_cast<uint16_t>(d / 5);
 }
@@ -488,19 +486,22 @@ void BMI270Component::set_min_delay_between_taps(uint32_t d) {
   const uint8_t recommended_min_value = 250;
   const uint16_t recommended_max_value = 500;
   if (d % 5 != 0 || d > max_value) {
-    ESP_LOGE(TAG, "min_delay_between_taps must be divisible by 5, and be between 0ms and %lums, received %lums", max_value, d);
+    ESP_LOGE(TAG, "min_delay_between_taps must be divisible by 5, and be between 0ms and %lums, received %lums",
+             max_value, d);
     return;
   }
   if (d < recommended_min_value || d > recommended_max_value) {
-    ESP_LOGW(TAG, "min_delay_between_taps exceeds recommended values. Should be between %ums and %ums, received %lums", recommended_min_value, recommended_max_value, d);
+    ESP_LOGW(TAG, "min_delay_between_taps exceeds recommended values. Should be between %ums and %ums, received %lums",
+             recommended_min_value, recommended_max_value, d);
   }
   this->min_delay_between_taps_ = static_cast<uint16_t>(d / 5);
 }
 #endif
-void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_ints, std::array<BMI270Interrupts, 11> pin2_ints) {
+void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_ints,
+                                          std::array<BMI270Interrupts, 11> pin2_ints) {
   std::array<BMI270Interrupts, 11> pins_ints[2] = {pin1_ints, pin2_ints};
-  this->pins_interrupts_[0] = 0x00; // Reset
-  this->pins_interrupts_[1] = 0x00; // Reset
+  this->pins_interrupts_[0] = 0x00;  // Reset
+  this->pins_interrupts_[1] = 0x00;  // Reset
 
   for (int i = 0; i < 2; i++) {
     for (int j = 0; j < pins_ints[i].size(); j++) {
@@ -630,7 +631,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
 
   // Advanced features
   static constexpr uint8_t INT_STATUS_0_OFFS = BMI270_REG_INT_STATUS_0 - BMI270_REG_DATA_8;
-  uint8_t int_status_0 = raw_data[INT_STATUS_0_OFFS]; // Interrupt status 0
+  uint8_t int_status_0 = raw_data[INT_STATUS_0_OFFS];  // Interrupt status 0
 
   if (!this->significant_motion_callback_.empty())
     this->significant_motion_callback_.call(bool(int_status_0 & (1 << 0)));
@@ -643,7 +644,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   //   this->high_low_g_callback_.call(bool(int_status_0 & (1 << 2)));
   // }
   static constexpr uint8_t ORIENT_ACT_OFFS = BMI270_REG_ORIENT_ACT - BMI270_REG_DATA_8;
-  uint8_t orient_act = raw_data[ORIENT_ACT_OFFS]; // Orientation activity
+  uint8_t orient_act = raw_data[ORIENT_ACT_OFFS];  // Orientation activity
   bool tap = int_status_0 & (1 << 3);
   if (!this->single_tap_callback_.empty())
     this->single_tap_callback_.call(bool(tap && orient_act & (1 << 5)));
