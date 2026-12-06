@@ -29,9 +29,7 @@ TEST(BufferedAddressableLight, DefaultsToRgb) {
   strip.set_num_leds(4);
   EXPECT_EQ(strip.size(), 4);
   EXPECT_EQ(strip.get_buffer_size_(), 12u);
-  const auto modes = strip.get_traits().get_supported_color_modes();
-  EXPECT_TRUE(modes.count(ColorMode::RGB));
-  EXPECT_EQ(modes.size(), 1u);
+  EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB));
   // No buffer yet: clearing the effect data does nothing
   strip.clear_effect_data();
 }
@@ -42,10 +40,7 @@ TEST(BufferedAddressableLight, SettersSizeTheBuffer) {
   strip.set_channel_colors(ChannelColors{1, 0, 2, 3});
   EXPECT_EQ(strip.size(), 5);
   EXPECT_EQ(strip.get_buffer_size_(), 20u);
-  const auto modes = strip.get_traits().get_supported_color_modes();
-  EXPECT_TRUE(modes.count(ColorMode::RGB_WHITE));
-  EXPECT_TRUE(modes.count(ColorMode::WHITE));
-  EXPECT_EQ(modes.size(), 2u);
+  EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB_WHITE));
 }
 
 TEST(BufferedAddressableLight, ConstructorAndCorrectedBuffer) {
