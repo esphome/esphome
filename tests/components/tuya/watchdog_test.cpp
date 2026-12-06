@@ -413,9 +413,54 @@ TEST_F(TuyaWatchdogTest, WriteOfTheReportedValueIsSentWhileAnotherWriteWaits) {
   this->write_bool_(1, true);
   ASSERT_EQ(this->queued_(), 1U);
 
-  this->write_bool_(1, false);
+  // through the unchanged-value check of the hub
+  this->sut_.set_boolean_datapoint_value(1, false);
 
   EXPECT_EQ(this->queued_(), 2U);
+}
+
+// Without a write that waits the value reported last is not sent again
+TEST_F(TuyaWatchdogTest, WriteOfTheReportedValueIsNotSentWithoutAWaitingWrite) {
+  this->initialized_();
+  this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
+
+  this->sut_.set_boolean_datapoint_value(1, false);
+
+  EXPECT_EQ(this->queued_(), 0U);
+}
+
+// A second dropped write within the wait for the later frames of a query reply keeps the restore of the first
+TEST_F(TuyaWatchdogTest, SecondDroppedWriteKeepsTheRestoreOfTheFirst) {
+  this->initialized_();
+  this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
+  std::vector<bool> published;
+  this->sut_.register_listener(1, [&published](const TuyaDatapoint &dp) { published.push_back(dp.value_bool); });
+  published.clear();
+  this->write_bool_(1, true);
+  this->expire_reply_();
+  this->allow_send_();
+  this->loop_();
+  // the query is answered without datapoint 1
+  this->mcu_(DATAPOINT_REPORT, {0x02, 0x01, 0x00, 0x01, 0x01});
+  ASSERT_TRUE(published.empty());
+
+  this->write_bool_(3, true);
+  this->expire_reply_();
+  App.scheduler.call(millis());
+
+  EXPECT_EQ(published, std::vector<bool>{false});
+}
+
+// Forced writes are not merged, whatever their type: a cover position or an optimistic fan speed is queued each time
+TEST_F(TuyaWatchdogTest, ForcedIntegerWritesOfOneDatapointAreEachQueued) {
+  this->initialized_();
+  // on the wire
+  this->write_bool_(1, true);
+
+  this->sut_.force_set_integer_datapoint_value(2, 10);
+  this->sut_.force_set_integer_datapoint_value(2, 20);
+
+  EXPECT_EQ(this->queued_(), 3U);
 }
 
 // A newer write is not put ahead of a forced write of its datapoint
