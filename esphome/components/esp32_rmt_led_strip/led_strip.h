@@ -47,7 +47,6 @@ class ESP32RMTLEDStripLightOutput final : public light::BufferedAddressableLight
   void dump_config() override;
 
  protected:
-  // Small members first so they fill the tail padding of BufferedAddressableLight
   uint8_t pin_;
   bool use_dma_{false};
   bool invert_out_{false};

@@ -37,7 +37,6 @@ class LN882xSPILEDStripLightOutput final : public light::BufferedAddressableLigh
   void set_max_refresh_rate(uint32_t interval_us) { this->max_refresh_rate_ = interval_us; }
 
  protected:
-  const size_t color_data_bytes_;
   const size_t dma_data_bytes_;
   uint8_t *dma_data_{nullptr};
   uint32_t last_refresh_{0};

@@ -179,7 +179,7 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(RP2040PIOLEDStripLightOutput),
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
-            cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
+            cv.Required(CONF_NUM_LEDS): cv.int_range(min=1, max=65535),
             cv.Optional(CONF_CHANNEL_COLORS): light.validate_channel_colors,
             # Deprecated in favour of CONF_CHANNEL_COLORS, remove in 2027.3.0
             cv.Optional(CONF_RGB_ORDER): cv.one_of(*light.RGB_ORDERS, upper=True),
