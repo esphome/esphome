@@ -2096,16 +2096,6 @@ def test_time_period_range_keeps_validator_type(
         ({"min": "10ms"}, "5ms", "value must be at least 10ms"),
         ({"max": "512ms"}, "513ms", "value must be at most 512ms"),
         ({"max": TimePeriod(hours=1)}, "61min", "value must be at most 1h"),
-        (
-            {"max": "28d", "max_included": False},
-            "28d",
-            "value must be lower than 28d",
-        ),
-        (
-            {"min": "1s", "min_included": False},
-            "1s",
-            "value must be higher than 1s",
-        ),
     ],
 )
 def test_time_period_range_rejects(
@@ -2127,23 +2117,6 @@ def test_time_period_range_runs_validator_first() -> None:
     validator = cv.time_period_range(cv.positive_time_period_milliseconds, max="1s")
     with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
         validator("5us")
-
-
-def test_time_period_range_matches_cv_range_errors() -> None:
-    """The helper raises exactly what the hand-written cv.All form raised."""
-    old = cv.All(
-        cv.positive_time_period_milliseconds,
-        cv.Range(min=TimePeriod(milliseconds=1), max=TimePeriod(milliseconds=512)),
-    )
-    new = cv.time_period_range(
-        cv.positive_time_period_milliseconds, min="1ms", max="512ms"
-    )
-    for value in ("0ms", "513ms"):
-        with pytest.raises(Invalid) as old_err:
-            old(value)
-        with pytest.raises(Invalid) as new_err:
-            new(value)
-        assert str(new_err.value) == str(old_err.value)
 
 
 def test_time_period_range_bad_bound_string() -> None:

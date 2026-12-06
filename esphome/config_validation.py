@@ -1354,10 +1354,7 @@ def time_period_range(
     validator: Callable[[typing.Any], TimePeriod],
     min: str | TimePeriod | None = None,
     max: str | TimePeriod | None = None,
-    *,
-    min_included: bool = True,
-    max_included: bool = True,
-) -> vol.All:
+) -> All:
     """Run a time period validator, then bound the result.
 
     Bounds are a TimePeriod or a string with a unit such as "512ms" or "1h".
@@ -1366,15 +1363,7 @@ def time_period_range(
     def to_period(bound: str | TimePeriod | None) -> TimePeriod | None:
         return time_period_str_unit(bound) if isinstance(bound, str) else bound
 
-    return All(
-        validator,
-        Range(
-            min=to_period(min),
-            max=to_period(max),
-            min_included=min_included,
-            max_included=max_included,
-        ),
-    )
+    return All(validator, Range(min=to_period(min), max=to_period(max)))
 
 
 def time_of_day(value):
