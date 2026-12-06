@@ -152,9 +152,7 @@ void Tuya::set_numeric_datapoint_value_(uint8_t datapoint_id, TuyaDatapointType 
       ESP_LOGE(TAG, "Unexpected datapoint length %u", length);
       return;
   }
-  this->forced_command_ = forced;
-  this->send_datapoint_command(datapoint_id, datapoint_type, data, length);
-  this->forced_command_ = false;
+  this->send_datapoint_write(datapoint_id, datapoint_type, data, length, forced);
 }
 
 void Tuya::set_raw_datapoint_value_(uint8_t datapoint_id, const std::vector<uint8_t> &value, bool forced) {
@@ -170,9 +168,7 @@ void Tuya::set_raw_datapoint_value_(uint8_t datapoint_id, const std::vector<uint
     ESP_LOGV(TAG, "Not sending unchanged value");
     return;
   }
-  this->forced_command_ = forced;
-  this->send_datapoint_command(datapoint_id, TuyaDatapointType::RAW, value.data(), value.size());
-  this->forced_command_ = false;
+  this->send_datapoint_write(datapoint_id, TuyaDatapointType::RAW, value.data(), value.size(), forced);
 }
 
 void Tuya::set_string_datapoint_value_(uint8_t datapoint_id, const char *value, size_t len, bool forced) {
@@ -188,9 +184,8 @@ void Tuya::set_string_datapoint_value_(uint8_t datapoint_id, const char *value, 
     ESP_LOGV(TAG, "Not sending unchanged value");
     return;
   }
-  this->forced_command_ = forced;
-  this->send_datapoint_command(datapoint_id, TuyaDatapointType::STRING, reinterpret_cast<const uint8_t *>(value), len);
-  this->forced_command_ = false;
+  this->send_datapoint_write(datapoint_id, TuyaDatapointType::STRING, reinterpret_cast<const uint8_t *>(value), len,
+                             forced);
 }
 
 void Tuya::register_listener_(uint8_t datapoint_id, Callback<void(const TuyaDatapoint &)> func, bool reported_only) {

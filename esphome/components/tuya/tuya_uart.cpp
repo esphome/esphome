@@ -415,7 +415,10 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         ESP_LOGV(TAG, "MCU Heartbeat (0x%02X)", buffer[0]);
       }
       this->protocol_version_ = version;
-      this->heartbeat_missed_ = false;
+      if (this->heartbeat_missed_) {
+        this->heartbeat_missed_ = false;
+        this->status_clear_warning();
+      }
       if (len != 0 && buffer[0] == 0) {
         ESP_LOGI(TAG, "MCU restarted");
         this->init_state_ = TuyaInitState::INIT_HEARTBEAT;
@@ -906,6 +909,8 @@ void TuyaUART::process_command_queue_() {
         if (!this->heartbeat_missed_) {
           this->heartbeat_missed_ = true;
           ESP_LOGW(TAG, "MCU does not answer heartbeats");
+          // until the next reply
+          this->status_set_warning(LOG_STR("MCU does not answer heartbeats"));
         }
 #ifdef USE_TUYA_MCU_WATCHDOG
         this->note_missed_heartbeat_();
@@ -1063,6 +1068,11 @@ void TuyaUART::send_empty_command_(TuyaCommandType command) {
 
 void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
                                       size_t len) {
+  this->send_datapoint_write(datapoint_id, datapoint_type, data, len, false);
+}
+
+void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
+                                    size_t len, bool forced) {
   std::vector<uint8_t> buffer;
   buffer.reserve(4 + len);
   buffer.push_back(datapoint_id);
@@ -1074,7 +1084,6 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
   // A write that still waits takes the newer value of its datapoint in place: a slow MCU gets the last value, the
   // writes that wait stay at one per datapoint, and a full queue does not drop it. Raw and string values and forced
   // writes can be commands (a cover gets STOP, then OPEN): each of them is sent, in its order
-  const bool forced = this->forced_command_;
   if (!forced && datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
     const size_t first = this->head_on_wire_() ? 1 : 0;
     for (size_t i = this->command_queue_.size(); i-- > first;) {

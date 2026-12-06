@@ -113,6 +113,8 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void send_empty_command_(TuyaCommandType command);
   void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
                               size_t len) override;
+  void send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data, size_t len,
+                            bool forced) override;
   bool datapoint_write_waits(uint8_t datapoint_id) const override;
   /// Sends the last value the MCU reported for this datapoint to its listeners again
   void republish_datapoint_(uint8_t datapoint_id);
