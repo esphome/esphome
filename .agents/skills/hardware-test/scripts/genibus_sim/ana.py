@@ -23,6 +23,10 @@ def lines(path: str) -> list[str]:
 
 M = lines(mst)
 S = lines(sim)
+if not M:
+    sys.exit(
+        f"no master lines in [{s}, {e}): wrong window or a capture without timestamps"
+    )
 
 
 def c(L: list[str], p: str) -> int:

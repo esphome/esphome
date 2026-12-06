@@ -25,12 +25,12 @@ for i, e in enumerate(ev):
     if not e.startswith("FAULT") or "t=" not in e:
         continue
     # the faulted REQ is the nearest REQ at or before the FAULT line
-    req = next((x for x in reversed(ev[: i + 1]) if x.startswith("REQ")), None)
+    req = next((x for x in reversed(ev[: i + 1]) if x.startswith("REQ #")), None)
     if req is None:
         continue
     tr = t(req)
     after = ev[i + 1 :]
-    nxt = next((x for x in after if x.startswith("REQ") and t(x) > tr), None)
+    nxt = next((x for x in after if x.startswith("REQ #") and t(x) > tr), None)
     rep = next((x for x in after if x.startswith("REPLY")), None)
     kind = e.split(" t=")[0]
     line = f"{kind:34s} req t={tr}"

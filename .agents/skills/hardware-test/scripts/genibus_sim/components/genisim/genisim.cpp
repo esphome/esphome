@@ -190,6 +190,12 @@ void GeniSim::loop() {
   if (this->reply_pending_ && (int32_t) (now - this->reply_due_) >= 0) {
     if (!this->connected_) {
       this->reply_pending_ = false;
+    } else if (!this->notify_on_) {
+      // notify only once the CCCD is on, so a master that never enables it cannot pass
+      this->reply_pending_ = false;
+      this->queued_pending_ = false;
+      this->drop_mid_ = false;
+      ESP_LOGW(TAG, "REPLY suppressed: notifications not enabled");
     } else {
       uint16_t n = this->reply_len_ - this->reply_off_;
       if (n > this->chunk_size_)
@@ -367,7 +373,6 @@ void GeniSim::on_gap(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param
       break;
     case ESP_GAP_BLE_SEC_REQ_EVT:
       if (this->take_fault_(MODE_REJECT_PAIR)) {
-        this->n_pair_fail_++;
         ESP_LOGI(TAG, "FAULT pairing request rejected");
         esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, false);
       } else {
@@ -381,6 +386,7 @@ void GeniSim::on_gap(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param
         this->n_pair_ok_++;
         ESP_LOGI(TAG, "PAIR ok, auth mode %d", param->ble_security.auth_cmpl.auth_mode);
       } else {
+        this->n_pair_fail_++;
         ESP_LOGI(TAG, "PAIR failed, reason 0x%x", param->ble_security.auth_cmpl.fail_reason);
       }
       break;
@@ -434,6 +440,7 @@ void GeniSim::on_gatts(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_b
       this->reply_pending_ = false;
       this->queued_pending_ = false;
       this->cccd_pending_ = false;
+      this->drop_mid_ = false;
       ESP_LOGI(TAG, "DISC reason 0x%x", param->disconnect.reason);
       break;
     case ESP_GATTS_MTU_EVT:
@@ -479,7 +486,9 @@ void GeniSim::on_gatts(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_b
         break;
       }
       if (this->rx_len_ + w.len > sizeof(this->rx_)) {
+        ESP_LOGW(TAG, "write overflows the buffer (%u + %u bytes), dropped", this->rx_len_, w.len);
         this->rx_len_ = 0;
+        this->rx_writes_ = 0;
         break;
       }
       if (this->rx_writes_ < 16)
