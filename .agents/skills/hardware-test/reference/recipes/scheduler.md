@@ -105,16 +105,20 @@ callbacks themselves, inside `Scheduler::call()`, so the low-water mark includes
 end of the pass; sampling in `loop()` alone never sees that peak. It reads the scheduler's private
 `scheduler_item_pool_size_` and `scheduler_item_pool_head_` through an explicit-instantiation member-pointer trick, so
 the scheduler is unchanged; `pend` (pool size minus the pool list length) counts recycled items still waiting to be
-released, non-zero only on a build that defers the release. Commands on `<tp>/cmd`: `rep`, `win` (report and reset the
-window), `chain PAR/s QUE/s SECONDS`, `wave N GENS SIZE`, `cancel N SIZE`, `defer N SIZE`, `rearm N SIZE` and
-`cxs N SIZE` (N named boxed timeouts cancelled by a timeout that schedules N new boxed 1 ms ones, so one pass recycles
-the cancelled set while the new set allocates).
+released, non-zero only on a build that defers the release. The pool size counter exists only with
+`esphome: debug_scheduler: true` (add it to measure `pend`); without it `pool` is the list length and `pend` stays 0.
+Commands on `<tp>/cmd`: `rep`, `win` (report and reset the window), `chain PAR/s QUE/s SECONDS`, `wave N GENS SIZE`,
+`cancel N SIZE`, `defer N SIZE`, `rearm N SIZE` (sets N named timeouts twice, so the second set replaces pending ones)
+and `cxs N SIZE` (N named boxed timeouts cancelled by a timeout that schedules N new boxed 1 ms ones, so one pass
+recycles the cancelled set while the new set allocates).
 
 - Start the broker from `mosquitto.conf` (port 18849, no queue limits) and put its address in `secrets.yaml` as
   `mqtt_broker`. `run.sh NAME YAML PORT esp|bk|bw BROKER [drive.py options]` builds and flashes, captures the serial
   log, waits for the broker connection and three report lines, then runs `drive.py`: phase a, bursts
   (`--bursts NxSIZE,...` for `--mqtt-s`); b, the script chain; c, the worst cases (`--waves "cmd;cmd"`,
-  `--wave-reps`). For a fresh-boot worst-case run per build use `CAPS=420` with `--phases c --wave-reps 3`.
+  `--wave-reps`). Burst, chain and worst-case RESULT rows carry `resets=`, and `ana.py` leaves rows that crossed
+  a reboot out of the low-water and drop figures; a WIN probe with no reply is logged as `NOREPLY`, counted in `END`
+  and fails the run. For a fresh-boot worst-case run per build use `CAPS=420` with `--phases c --wave-reps 3`.
 - `ana.py res-*.txt` prints per-step tables (runs, resets, low-water median and lowest, smallest block, pool and
   pending maxima). `ana.py --drops res-*.txt` prints the heap drop per worst-case step (free just before the command
   minus the low-water), which cancels out the heap history of the boot; `--step STEP` lists every round.

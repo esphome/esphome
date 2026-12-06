@@ -13,7 +13,7 @@ U=$(dirname "$Y")/.esphome/build/$N/.pioenvs/$N/firmware.uf2
 case $K in
   esp) "$S/pio_build.sh" upload "$N" "$Y" "$P" -s tp "$N" || exit 1; CAPF=--reset ;;
   bk) ${LTPY:?set LTPY} "$S/flash_bk72xx.py" flash write -d "$P" "$U" > "$D/$N-flash.log" 2>&1 ||
-        { echo "$N flash failed (see $D/$N-flash.log)"; exit 1; }; CAPF="" ;;
+        { echo "$N flash failed (see $D/$N-flash.log)"; exit 1; }; CAPF=--reset ;;
   bw) ${LTPY:?set LTPY} "$S/flash_rtl87xx_kit.py" flash write -d "$P" "$U" > "$D/$N-flash.log" 2>&1 ||
         { echo "$N flash failed (see $D/$N-flash.log)"; exit 1; }; CAPF=--released ;;
   *) echo "unknown kind $K"; exit 1 ;;
@@ -29,5 +29,5 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 [ $ok = 1 ] || { echo "$N did not connect to the broker or report"; exit 1; }
-$PY "$D/drive.py" "$B" 18849 "$N" "$C" "$D/res-$N.txt" "$@" > /dev/null || { echo "$N drive failed"; exit 1; }
+$PY "$D/drive.py" "$B" 18849 "$N" "$C" "$D/res-$N.txt" "$@" > /dev/null || { echo "$N drive failed or a probe got no reply (see res-$N.txt)"; exit 1; }
 echo "$N done: $(tail -1 "$D/res-$N.txt")"

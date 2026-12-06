@@ -27,7 +27,7 @@ def parse(path: str) -> list[Row]:
 def key(label: str, lab: dict[str, str]) -> str | None:
     if label.startswith("burst"):
         return f"burst {lab['n']}x{lab['size']}"
-    if label.startswith("chain par"):
+    if label.startswith("chain resets"):
         return "chain"
     if " round=" in label:
         return label.split(" round=", maxsplit=1)[0]
@@ -84,11 +84,11 @@ def tables(path: str, rows: list[Row]) -> None:
 def drops(path: str, rows: list[Row], step: str | None) -> None:
     pre = None
     out: dict[str, list[tuple[int, int, int]]] = {}
-    for label, _lab, kv in rows:
+    for label, lab, kv in rows:
         if label == "pre":
             pre = int(kv["free"])
             continue
-        if " round=" in label and pre is not None:
+        if " round=" in label and pre is not None and lab.get("resets", "0") == "0":
             out.setdefault(label.split(" round=")[0], []).append(
                 (pre - int(kv["wmin"]), int(kv["pool"]), int(kv["wpend"]))
             )

@@ -18,23 +18,24 @@
 // Read the scheduler's private pool members without changing the scheduler: explicit instantiation skips access
 // checks. Rename these if the scheduler's pool members are renamed.
 namespace esphome::hbm {
-namespace {
 struct PoolSizeTag {};
 struct PoolHeadTag {};
 template<auto M, typename Tag> struct Rob {
   friend constexpr auto rob(Tag) { return M; }
 };
-constexpr auto rob(PoolSizeTag);
 constexpr auto rob(PoolHeadTag);
-}  // namespace
-template struct Rob<&Scheduler::scheduler_item_pool_size_, PoolSizeTag>;
 template struct Rob<&Scheduler::scheduler_item_pool_head_, PoolHeadTag>;
+#ifdef ESPHOME_DEBUG_SCHEDULER
+// The pool size counter exists only with debug_scheduler; without it pool=walk and pend stays 0
+constexpr auto rob(PoolSizeTag);
+template struct Rob<&Scheduler::scheduler_item_pool_size_, PoolSizeTag>;
+#endif
 
 static const char *const TAG = "hbm";
 
 uint32_t HeapBurstMonitor::free_() const {
 #ifdef USE_ESP8266
-  return ESP.getFreeHeap();
+  return EspClass::getFreeHeap();
 #elif defined(USE_LIBRETINY)
   return lt_heap_get_free();
 #elif defined(USE_ESP32)
@@ -45,7 +46,7 @@ uint32_t HeapBurstMonitor::free_() const {
 }
 uint32_t HeapBurstMonitor::blk_() const {
 #ifdef USE_ESP8266
-  return ESP.getMaxFreeBlockSize();
+  return EspClass::getMaxFreeBlockSize();
 #elif defined(USE_LIBRETINY)
   return lt_heap_get_max_alloc();
 #elif defined(USE_ESP32)
@@ -54,7 +55,13 @@ uint32_t HeapBurstMonitor::blk_() const {
   return 0;
 #endif
 }
-uint32_t HeapBurstMonitor::pool_size_() const { return App.scheduler.*rob(PoolSizeTag{}); }
+uint32_t HeapBurstMonitor::pool_size_() const {
+#ifdef ESPHOME_DEBUG_SCHEDULER
+  return App.scheduler.*rob(PoolSizeTag{});
+#else
+  return this->pool_walk_();
+#endif
+}
 uint32_t HeapBurstMonitor::pool_walk_() const {
   uint32_t n = 0;
   for (auto *it = App.scheduler.*rob(PoolHeadTag{}); it != nullptr && n < 100000; it = it->next_free)
@@ -126,12 +133,12 @@ static std::string make_str(uint32_t s, uint32_t tag) {
   return r;
 }
 
-void HeapBurstMonitor::wave_step_(std::string s, uint32_t gen) {
+void HeapBurstMonitor::wave_step_(const std::string &s, uint32_t gen) {
   this->sample();
   this->wave_done_++;
   if (gen + 1 < this->wave_gens_) {
-    // Successor allocated while the earlier callables of this pass may still be waiting to be freed
-    this->set_timeout(100, [this, s = std::move(s), gen]() mutable { this->wave_step_(std::move(s), gen + 1); });
+    // Successor (and its string copy) allocated while the earlier callables of this pass may still wait to be freed
+    this->set_timeout(100, [this, copy = s, gen]() { this->wave_step_(copy, gen + 1); });
   }
 }
 
@@ -149,13 +156,13 @@ void HeapBurstMonitor::cmd(const std::string &c) {
   size_t n = strcspn(p, " ");
   memcpy(op, p, n < sizeof(op) - 1 ? n : sizeof(op) - 1);
   p += n;
-  unsigned long v[3] = {0, 0, 0};
+  uint32_t v[3] = {0, 0, 0};
   for (auto &x : v) {
     char *end;
-    x = strtoul(p, &end, 10);
+    x = static_cast<uint32_t>(strtoul(p, &end, 10));
     p = end;
   }
-  unsigned a = v[0], b = v[1], d = v[2];
+  uint32_t a = v[0], b = v[1], d = v[2];
   if (strcmp(op, "rep") == 0) {
     this->report("REP");
   } else if (strcmp(op, "win") == 0) {
@@ -175,14 +182,13 @@ void HeapBurstMonitor::cmd(const std::string &c) {
     this->wave_done_ = 0;
     for (uint32_t i = 0; i < a; i++) {
       std::string s = make_str(d, i);
-      this->set_timeout(100, [this, s = std::move(s)]() mutable { this->wave_step_(std::move(s), 0); });
+      this->set_timeout(100, [this, s = std::move(s)]() { this->wave_step_(s, 0); });
     }
   } else if (strcmp(op, "cancel") == 0) {
     // cancel N SIZE: N named boxed timeouts, cancelled together on the next loop
     for (uint32_t i = 0; i < a; i++) {
       std::string s = make_str(b, i);
-      this->set_timeout(1000 + i, 10000,
-                        [this, s = std::move(s)]() { ESP_LOGW(TAG, "cancelled one ran %s", s.c_str()); });
+      this->set_timeout(1000 + i, 10000, [s = std::move(s)]() { ESP_LOGW(TAG, "cancelled one ran %s", s.c_str()); });
     }
     this->cancel_pending_ = a;
   } else if (strcmp(op, "defer") == 0) {
@@ -196,8 +202,7 @@ void HeapBurstMonitor::cmd(const std::string &c) {
     // timeouts, so the next pass frees the N cancelled ones at its end while the N new ones run and each allocate
     for (uint32_t i = 0; i < a; i++) {
       std::string s = make_str(b, i);
-      this->set_timeout(3000 + i, 10000,
-                        [this, s = std::move(s)]() { ESP_LOGW(TAG, "cancelled cxs ran %s", s.c_str()); });
+      this->set_timeout(3000 + i, 10000, [s = std::move(s)]() { ESP_LOGW(TAG, "cancelled cxs ran %s", s.c_str()); });
     }
     this->cxs_n_ = a;
     this->cxs_s_ = b;
@@ -209,10 +214,13 @@ void HeapBurstMonitor::cmd(const std::string &c) {
       }
     });
   } else if (strcmp(op, "rearm") == 0) {
-    // rearm N SIZE: re-set N named boxed timeouts (cancel + add), as a debounce does
-    for (uint32_t i = 0; i < a; i++) {
-      std::string s = make_str(b, i);
-      this->set_timeout(2000 + i, 300, [this, s = std::move(s)]() { this->sample(); });
+    // rearm N SIZE: set N named boxed timeouts, then set each again before it fires (cancel + add), as a
+    // debounce does
+    for (uint32_t pass = 0; pass < 2; pass++) {
+      for (uint32_t i = 0; i < a; i++) {
+        std::string s = make_str(b, i);
+        this->set_timeout(2000 + i, 300, [this, s = std::move(s)]() { this->sample(); });
+      }
     }
   }
 }

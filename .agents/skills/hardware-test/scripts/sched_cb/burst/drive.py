@@ -89,8 +89,12 @@ def main():
                 return r[1]
         return None
 
+    noreply = 0
+
     def win(label):
+        nonlocal noreply
         r = ask("win")
+        noreply += r is None
         log(
             f"RESULT {label} "
             + (" ".join(f"{k}={v}" for k, v in r.items()) if r else "NOREPLY")
@@ -151,8 +155,9 @@ def main():
         cmd(f"chain {par} {que} {a.chain_s}")
         t_end = time.time() + a.chain_s + 3
         while time.time() < t_end:
+            b0 = dev.count("HBMBOOT")
             time.sleep(30)
-            win(f"chain par={par} que={que}")
+            win(f"chain resets={dev.count('HBMBOOT') - b0} par={par} que={que}")
         time.sleep(3)
         win("chain end")
         log(f"PHASE_B_END boots={dev.count('HBMBOOT') - boots0}")
@@ -164,17 +169,20 @@ def main():
                 win("pre")
                 cmd(w)
                 time.sleep(2.5 if w.startswith("wave") else 1.5)
-                win(f"{w} round={rnd}")
-                if dev.count("HBMBOOT") != b0:
+                resets = dev.count("HBMBOOT") - b0
+                win(f"{w} round={rnd} resets={resets}")
+                if resets:
                     log(f"RESET during {w}")
                     time.sleep(10)
         log(f"PHASE_C_END boots={dev.count('HBMBOOT') - boots0}")
     win("final")
     log(
-        f"END boots={dev.count('HBMBOOT') - boots0} resets_seen={dev.count('rst cause') + dev.count('Exception')}"
+        f"END boots={dev.count('HBMBOOT') - boots0} resets_seen={dev.count('rst cause') + dev.count('Exception')} "
+        f"noreply={noreply}"
     )
     c.loop_stop()
+    return 1 if noreply else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

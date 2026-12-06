@@ -23,9 +23,9 @@ mqtt:
   log_topic: null
   topic_prefix: ${tp}
   on_connect:
-    - logger.log: "HBMEV CONNECTED"
+    - logger.log: {format: "HBMEV CONNECTED", level: INFO}
   on_disconnect:
-    - logger.log: "HBMEV DISCONNECTED"
+    - logger.log: {format: "HBMEV DISCONNECTED", level: INFO}
   on_message:
     # Three boxed paths per burst message: a delay in on_message, a parallel script with a string arg, a boxed timeout
     - topic: ${tp}/b

@@ -27,7 +27,7 @@ class HeapBurstMonitor : public Component {
   uint32_t chain_done_{0};
 
  protected:
-  void wave_step_(std::string s, uint32_t gen);
+  void wave_step_(const std::string &s, uint32_t gen);
   void alloc_follow_up_(const std::string &s);
   uint32_t free_() const;
   uint32_t blk_() const;
@@ -44,7 +44,7 @@ class HeapBurstMonitor : public Component {
   // wave
   uint32_t wave_gens_{0}, wave_done_{0}, wave_n_{0};
   // cancel
-  uint32_t cancel_pending_{0}, cancel_s_{0};
+  uint32_t cancel_pending_{0};
   uint32_t cxs_n_{0}, cxs_s_{0};
   uint32_t last_report_{0};
 };
