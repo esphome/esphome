@@ -35,14 +35,28 @@ class LateCountStrip final : public BufferedAddressableLight {
 
 }  // namespace
 
-TEST(BufferedAddressableLight, Rgb) {
-  BufferedStrip strip(ChannelColors{0, 1, 2}, 4);
-  EXPECT_EQ(strip.size(), 4);
-  EXPECT_EQ(strip.get_buffer_size_(), 12u);
-  EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB));
+struct LayoutCase {
+  ChannelColors channel_colors;
+  uint16_t num_leds;
+  size_t buffer_size;
+  ColorMode color_mode;
+};
+
+class BufferedAddressableLightLayout : public ::testing::TestWithParam<LayoutCase> {};
+
+TEST_P(BufferedAddressableLightLayout, SizeBufferAndTraits) {
+  const LayoutCase &c = GetParam();
+  BufferedStrip strip(c.channel_colors, c.num_leds);
+  EXPECT_EQ(strip.size(), c.num_leds);
+  EXPECT_EQ(strip.get_buffer_size_(), c.buffer_size);
+  EXPECT_TRUE(strip.get_traits().supports_color_mode(c.color_mode));
   // No buffer yet: clearing the effect data does nothing
   strip.clear_effect_data();
 }
+
+INSTANTIATE_TEST_SUITE_P(Layouts, BufferedAddressableLightLayout,
+                         ::testing::Values(LayoutCase{ChannelColors{0, 1, 2}, 4, 12u, ColorMode::RGB},
+                                           LayoutCase{ChannelColors{1, 0, 2, 3}, 5, 20u, ColorMode::RGB_WHITE}));
 
 TEST(BufferedAddressableLight, CountSetLater) {
   LateCountStrip strip;
@@ -50,13 +64,6 @@ TEST(BufferedAddressableLight, CountSetLater) {
   EXPECT_EQ(strip.size(), 6);
   EXPECT_EQ(strip.get_buffer_size_(), 18u);
   EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB));
-}
-
-TEST(BufferedAddressableLight, Rgbw) {
-  BufferedStrip strip(ChannelColors{1, 0, 2, 3}, 5);
-  EXPECT_EQ(strip.size(), 5);
-  EXPECT_EQ(strip.get_buffer_size_(), 20u);
-  EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB_WHITE));
 }
 
 TEST(BufferedAddressableLight, ReservedWhiteCorrectedBuffer) {
