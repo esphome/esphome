@@ -124,7 +124,7 @@ uint16_t HT16K33CharDisplay::find_segments_(const Layout &layout, uint32_t codep
     return encode_uint16(progmem_read_byte(glyph + 1), progmem_read_byte(glyph));
   }
 #endif
-  //ESP_LOGD("ht16k33_dev", "not wide");
+  // ESP_LOGD("ht16k33_dev", "not wide");
   return progmem_read_byte(glyph);
 }
 
@@ -186,8 +186,8 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
 
         if (layout.wiring_type == 0) {
           // Adafruit wiring. TODO: make these defines?
-          //ESP_LOGD("ht16k33_dev", "Adafruit wiring");
-          //ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char) codepoint, segments, digit);
+          // ESP_LOGD("ht16k33_dev", "Adafruit wiring");
+          // ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char) codepoint, segments, digit);
           const uint8_t at = layout.digits[digit++];
           ram[at] |= segments;
 #ifdef USE_HT16K33_CHAR_WIDE_FONT
