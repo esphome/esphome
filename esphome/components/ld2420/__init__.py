@@ -6,7 +6,7 @@ from esphome.const import CONF_ID
 from esphome.helpers import fnv1_hash
 from esphome.types import ConfigType
 
-CODEOWNERS = ["@descipher"]
+CODEOWNERS = ["@descipher", "@GelidusResearch"]
 DOMAIN = "ld2420"
 
 DEPENDENCIES = ["uart"]
