@@ -18,6 +18,7 @@
 #include "esphome/components/json/json_util.h"
 #endif
 #include "esphome/core/component.h"
+#include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
 #include "esphome/core/log.h"
 #include "esphome/core/string_ref.h"
@@ -103,71 +104,32 @@ class APIServer final : public Component
 #endif
 
   void handle_disconnect(APIConnection *conn);
-#ifdef USE_BINARY_SENSOR
-  void on_binary_sensor_update(binary_sensor::BinarySensor *obj);
-#endif
-#ifdef USE_COVER
-  void on_cover_update(cover::Cover *obj);
-#endif
-#ifdef USE_FAN
-  void on_fan_update(fan::Fan *obj);
-#endif
-#ifdef USE_LIGHT
-  void on_light_update(light::LightState *obj);
-#endif
-#ifdef USE_SENSOR
-  void on_sensor_update(sensor::Sensor *obj);
-#endif
-#ifdef USE_SWITCH
-  void on_switch_update(switch_::Switch *obj);
-#endif
-#ifdef USE_TEXT_SENSOR
-  void on_text_sensor_update(text_sensor::TextSensor *obj);
-#endif
-#ifdef USE_CLIMATE
-  void on_climate_update(climate::Climate *obj);
-#endif
-#ifdef USE_NUMBER
-  void on_number_update(number::Number *obj);
-#endif
-#ifdef USE_DATETIME_DATE
-  void on_date_update(datetime::DateEntity *obj);
-#endif
-#ifdef USE_DATETIME_TIME
-  void on_time_update(datetime::TimeEntity *obj);
-#endif
-#ifdef USE_DATETIME_DATETIME
-  void on_datetime_update(datetime::DateTimeEntity *obj);
-#endif
-#ifdef USE_TEXT
-  void on_text_update(text::Text *obj);
-#endif
-#ifdef USE_SELECT
-  void on_select_update(select::Select *obj);
-#endif
-#ifdef USE_LOCK
-  void on_lock_update(lock::Lock *obj);
-#endif
-#ifdef USE_VALVE
-  void on_valve_update(valve::Valve *obj);
-#endif
-#ifdef USE_MEDIA_PLAYER
-  void on_media_player_update(media_player::MediaPlayer *obj);
-#endif
-#ifdef USE_WATER_HEATER
-  void on_water_heater_update(water_heater::WaterHeater *obj);
-#endif
+// State callbacks (generated from api_entity_types.h)
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define API_ENTITY_TYPE_(type, name, info)
+#define API_STATE_ENTITY_TYPE_(type, name, info, state, callback) \
+  void on_##callback(type *obj) { this->on_state_<state>(obj); }
+#include "api_entity_types.h"
+#undef API_ENTITY_TYPE_
+#undef API_STATE_ENTITY_TYPE_
+  // NOLINTEND(bugprone-macro-parentheses)
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-  void send_homeassistant_action(const HomeassistantActionRequest &call);
+  /// Returns false when no subscribed client took the request, so it was dropped.
+  bool send_homeassistant_action(const HomeassistantActionRequest &call);
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   // Action response handling
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
-  void register_action_response_callback(uint32_t call_id, ActionResponseCallback callback);
-  void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
+  /// Call ids shared by every action that waits for a response, starting at 1.
+  uint32_t next_action_response_call_id() { return ++this->action_response_call_id_; }
+  /// Keeps the callback until the response comes, or fails it with "Not sent" on the next loop pass when `sent` is
+  /// false.
+  void register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,
                               size_t response_data_len);
+#else
+  void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 #endif  // USE_API_HOMEASSISTANT_SERVICES
@@ -186,10 +148,9 @@ class APIServer final : public Component
   void unregister_active_action_call(uint32_t action_call_id);
   void unregister_active_action_calls_for_connection(APIConnection *conn);
   // Send response for a specific action call (uses action_call_id, sends client_call_id in response)
-  void send_action_response(uint32_t action_call_id, bool success, StringRef error_message);
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
-                            const uint8_t *response_data, size_t response_data_len);
+                            const uint8_t *response_data = nullptr, size_t response_data_len = 0);
   /// Send a response whose data `build` writes into a JSON root; with `with_data` false (an optional response the
   /// client did not ask for), only the status. api.respond passes its data: lambda; the template only forwards it
   /// to one shared out-of-line body.
@@ -201,6 +162,8 @@ class APIServer final : public Component
         [](void *ctx, JsonObject root) { (*static_cast<std::remove_reference_t<F> *>(ctx))(root); },
         const_cast<void *>(static_cast<const void *>(std::addressof(build))), with_data);
   }
+#else
+  void send_action_response(uint32_t action_call_id, bool success, StringRef error_message);
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 #endif
@@ -208,14 +171,8 @@ class APIServer final : public Component
   void request_time();
 #endif
 
-#ifdef USE_ALARM_CONTROL_PANEL
-  void on_alarm_control_panel_update(alarm_control_panel::AlarmControlPanel *obj);
-#endif
 #ifdef USE_EVENT
   void on_event(event::Event *obj);
-#endif
-#ifdef USE_UPDATE
-  void on_update(update::UpdateEntity *obj);
 #endif
 #ifdef USE_ZWAVE_PROXY
   void on_zwave_proxy_request(const ZWaveProxyRequest &msg);
@@ -233,6 +190,7 @@ class APIServer final : public Component
   bool is_connected(bool state_subscription_only) const {
     return state_subscription_only ? this->is_connected_with_state_subscription() : this->is_connected();
   }
+  bool is_shutting_down() const { return this->shutting_down_; }
 
   // Range-for view over the populated slice [0, api_connection_count_). Read-only with respect
   // to ownership; callers get `const unique_ptr&` so they can invoke non-const methods on the
@@ -247,7 +205,7 @@ class APIServer final : public Component
     const APIConnectionPtr *begin() const { return this->begin_; }
     const APIConnectionPtr *end() const { return this->end_; }
   };
-  ActiveClientsView active_clients() const {
+  ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
 
@@ -325,14 +283,37 @@ class APIServer final : public Component
   const std::vector<UserServiceDescriptor *> &get_user_services() const { return this->user_services_; }
 #endif
 
+#if defined(USE_API_CLIENT_CONNECTED_TRIGGER) || defined(USE_API_CLIENT_DISCONNECTED_TRIGGER) || \
+    defined(USE_API_CLIENT_SYNCED_TRIGGER)
+  /// Called with the client name and address, which are only valid during the call
+  using ClientCallback = Callback<void(StringRef, StringRef)>;
+#endif
 #ifdef USE_API_CLIENT_CONNECTED_TRIGGER
-  Trigger<std::string, std::string> *get_client_connected_trigger() { return &this->client_connected_trigger_; }
+  template<typename F> void set_on_client_connected_callback(F &&callback) {
+    this->client_connected_callback_ = ClientCallback::create(std::forward<F>(callback));
+  }
+  const ClientCallback &get_client_connected_callback() const { return this->client_connected_callback_; }
 #endif
 #ifdef USE_API_CLIENT_DISCONNECTED_TRIGGER
-  Trigger<std::string, std::string> *get_client_disconnected_trigger() { return &this->client_disconnected_trigger_; }
+  template<typename F> void set_on_client_disconnected_callback(F &&callback) {
+    this->client_disconnected_callback_ = ClientCallback::create(std::forward<F>(callback));
+  }
+#endif
+#ifdef USE_API_CLIENT_SYNCED_TRIGGER
+  template<typename F> void set_on_client_synced_callback(F &&callback) {
+    this->client_synced_callback_ = ClientCallback::create(std::forward<F>(callback));
+  }
+  const ClientCallback &get_client_synced_callback() const { return this->client_synced_callback_; }
 #endif
 
  protected:
+  /// Sends an entity's state to every client subscribed to states; shared by all on_*_update() callbacks
+  void on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size);
+  void send_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size);
+  // A reference, so the cast to EntityBase needs no null check at each call site
+  template<typename R, typename T> void on_state_(T *obj) {
+    this->on_entity_state_(*obj, R::MESSAGE_TYPE, R::ESTIMATED_SIZE);
+  }
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_action_response_json_(uint32_t action_call_id, bool success, StringRef error_message,
                                   void (*build)(void *ctx, JsonObject root), void *ctx, bool with_data);
@@ -400,10 +381,13 @@ class APIServer final : public Component
   // Pointers and pointer-like types first (4 bytes each)
   socket::ListenSocket *socket_{nullptr};
 #ifdef USE_API_CLIENT_CONNECTED_TRIGGER
-  Trigger<std::string, std::string> client_connected_trigger_;
+  ClientCallback client_connected_callback_;
 #endif
 #ifdef USE_API_CLIENT_DISCONNECTED_TRIGGER
-  Trigger<std::string, std::string> client_disconnected_trigger_;
+  ClientCallback client_disconnected_callback_;
+#endif
+#ifdef USE_API_CLIENT_SYNCED_TRIGGER
+  ClientCallback client_synced_callback_;
 #endif
 
   // 4-byte aligned types
@@ -445,9 +429,14 @@ class APIServer final : public Component
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   struct PendingActionResponse {
     uint32_t call_id;
+    bool sent;  // false: failed with "Not sent" by loop()
     ActionResponseCallback callback;
   };
+  void fail_action_response_(uint32_t call_id, StringRef error_message);
+  /// Fails the pending calls whose `sent` matches, in the order they were made.
+  void fail_pending_action_responses_(bool sent, StringRef error_message);
   std::vector<PendingActionResponse> action_response_callbacks_;
+  uint32_t action_response_call_id_{0};
 #endif
 
   // Group smaller types together
@@ -455,6 +444,9 @@ class APIServer final : public Component
   uint16_t batch_delay_{100};  // Keep in sync with DEFAULT_BATCH_DELAY in __init__.py
   uint8_t listen_backlog_{4};  // Keep in sync with DEFAULT_LISTEN_BACKLOG in __init__.py
   bool shutting_down_ = false;
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  bool action_response_unsent_{false};  // a pending call waits for its "Not sent"
+#endif
   uint8_t api_connection_count_{0};
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target
