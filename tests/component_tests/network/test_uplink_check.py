@@ -61,9 +61,10 @@ def test_schema_applies_defaults() -> None:
     [
         pytest.param("1s", "500ms", id="lower_bounds"),
         pytest.param("5s", "2s", id="short_interval"),
+        pytest.param("1d", "2s", id="upper_bound"),
     ],
 )
-def test_schema_accepts_short_settings(interval: str, timeout: str) -> None:
+def test_schema_accepts_settings_within_bounds(interval: str, timeout: str) -> None:
     config = CHECK_SCHEMA(
         {"targets": "1.1.1.1", "interval": interval, "timeout": timeout}
     )
@@ -85,6 +86,17 @@ def test_schema_accepts_short_settings(interval: str, timeout: str) -> None:
             {"targets": "1.1.1.1", "interval": "999ms", "timeout": "500ms"},
             "at least",
             id="interval_below_minimum",
+        ),
+        pytest.param(
+            {"targets": "1.1.1.1", "interval": "86401s"},
+            "at most",
+            id="interval_above_maximum",
+        ),
+        # Would wrap as 32-bit milliseconds to a far shorter interval
+        pytest.param(
+            {"targets": "1.1.1.1", "interval": "50d", "timeout": "49d"},
+            "at most",
+            id="interval_beyond_32_bit_milliseconds",
         ),
         pytest.param(
             {"targets": "1.1.1.1", "interval": "5s", "timeout": "499ms"},
