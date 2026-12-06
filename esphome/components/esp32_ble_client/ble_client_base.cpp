@@ -256,7 +256,8 @@ bool BLEClientBase::write_char(uint16_t handle, const uint8_t *data, uint16_t le
                                            write_type, ESP_GATT_AUTH_REQ_NONE);
   if (err == ESP_OK)
     return true;
-  this->log_gattc_warning_("esp_ble_gattc_write_char", err);
+  ESP_LOGW(TAG, "[%d] [%s] Write to handle 0x%04x failed, status=%d", this->connection_index_, this->address_str_,
+           handle, err);
   return false;
 }
 
