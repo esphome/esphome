@@ -25,10 +25,9 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2420_ID])
-    selects = select.sub_selects(config, parent=hub)
+    selects = select.sub_selects(config, parent=hub, hub=hub)
     await selects(
         CONF_OPERATING_MODE,
-        hub.set_operating_mode_select,
         options=SELECT_OPTIONS,
         apply="change_operating_mode(static_cast<ld2420::OpMode>(index + 1))",
     )

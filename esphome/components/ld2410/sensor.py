@@ -98,8 +98,7 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_STILL_DISTANCE, hub.set_still_target_distance_sensor)
     await sensors(CONF_MOVING_ENERGY, hub.set_moving_target_energy_sensor)
     await sensors(CONF_STILL_ENERGY, hub.set_still_target_energy_sensor)
-    await sensors(CONF_LIGHT, hub.set_light_sensor)
-    await sensors(CONF_DETECTION_DISTANCE, hub.set_detection_distance_sensor)
+    await sensors.each(CONF_LIGHT, CONF_DETECTION_DISTANCE)
     await sensors.indexed(
         cv.numbered_keys("g{}", 9, start=0),
         CONF_MOVE_ENERGY,

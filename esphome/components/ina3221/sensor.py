@@ -208,6 +208,4 @@ async def to_code(config: ConfigType) -> None:
         for key in (CONF_SUM_SHUNT_VOLTAGE, CONF_SUM_CURRENT, CONF_SUM_POWER)
     ):
         cg.add_define("USE_INA3221_SUMMATION")
-        await sensors(CONF_SUM_SHUNT_VOLTAGE, var.set_sum_shunt_voltage_sensor)
-        await sensors(CONF_SUM_CURRENT, var.set_sum_current_sensor)
-        await sensors(CONF_SUM_POWER, var.set_sum_power_sensor)
+        await sensors.each(CONF_SUM_SHUNT_VOLTAGE, CONF_SUM_CURRENT, CONF_SUM_POWER)

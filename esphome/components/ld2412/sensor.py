@@ -91,8 +91,7 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2412_ID])
     sensors = sensor.sub_sensors(config, hub=hub)
-    await sensors(CONF_DETECTION_DISTANCE, hub.set_detection_distance_sensor)
-    await sensors(CONF_LIGHT, hub.set_light_sensor)
+    await sensors.each(CONF_DETECTION_DISTANCE, CONF_LIGHT)
     await sensors(CONF_MOVING_DISTANCE, hub.set_moving_target_distance_sensor)
     await sensors(CONF_MOVING_ENERGY, hub.set_moving_target_energy_sensor)
     await sensors(CONF_STILL_DISTANCE, hub.set_still_target_distance_sensor)

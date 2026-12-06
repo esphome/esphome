@@ -21,10 +21,9 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR24HPC1_ID])
-    switches = switch.sub_switches(config, parent=hub)
+    switches = switch.sub_switches(config, parent=hub, hub=hub)
     await switches(
         CONF_UNDERLYING_OPEN_FUNCTION,
-        hub.set_underlying_open_function_switch,
         apply="set_underlying_open_function(state)",
         publish="before",
     )

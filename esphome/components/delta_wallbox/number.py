@@ -23,10 +23,8 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DELTA_WALLBOX_ID])
-    numbers = number.sub_numbers(config, parent=config[CONF_DELTA_WALLBOX_ID])
-    await numbers(
+    await number.sub_numbers(config, parent=config[CONF_DELTA_WALLBOX_ID], hub=hub)(
         CONF_MAX_CURRENT,
-        hub.set_max_current_number,
         min_value=6,
         max_value=32,
         step=1,

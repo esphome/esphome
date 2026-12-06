@@ -102,15 +102,15 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    if await sensors(CONF_TEMPERATURE, var.set_temperature_sensor):
+    sensors = sensor.sub_sensors(config, hub=var)
+    if await sensors(CONF_TEMPERATURE):
         oversampling = config[CONF_TEMPERATURE][CONF_OVERSAMPLING]
         cg.add(var.set_temperature_oversampling(oversampling))
-    if await sensors(CONF_PRESSURE, var.set_pressure_sensor):
+    if await sensors(CONF_PRESSURE):
         cg.add(var.set_pressure_oversampling(config[CONF_PRESSURE][CONF_OVERSAMPLING]))
-    if await sensors(CONF_HUMIDITY, var.set_humidity_sensor):
+    if await sensors(CONF_HUMIDITY):
         cg.add(var.set_humidity_oversampling(config[CONF_HUMIDITY][CONF_OVERSAMPLING]))
-    await sensors(CONF_GAS_RESISTANCE, var.set_gas_resistance_sensor)
+    await sensors(CONF_GAS_RESISTANCE)
 
     cg.add(var.set_iir_filter(IIR_FILTER_OPTIONS[config[CONF_IIR_FILTER]]))
 

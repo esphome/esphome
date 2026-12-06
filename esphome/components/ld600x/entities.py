@@ -178,8 +178,7 @@ async def sensor_to_code(
     hub = await cg.get_variable(config[hub_id_key])
 
     sensors = sensor.sub_sensors(config, hub=hub)
-    await sensors(CONF_TARGET_COUNT, hub.set_target_count_sensor)
-    await sensors(CONF_POINT_COUNT, hub.set_point_count_sensor)
+    await sensors.each(CONF_TARGET_COUNT, CONF_POINT_COUNT)
 
     await sensors.indexed(
         _TARGET_KEYS,
@@ -249,9 +248,9 @@ def text_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
 
 async def text_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
-    sensors = text_sensor.sub_text_sensors(config)
-    await sensors(CONF_WORK_MODE, hub.set_work_mode_text_sensor)
-    await sensors(CONF_OTA_VERSION, hub.set_ota_version_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub).each(
+        CONF_WORK_MODE, CONF_OTA_VERSION
+    )
 
 
 def number_schema(
@@ -319,10 +318,9 @@ NUMBER_CONTROL: dict[str, str] = {
 async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
     """Create the shared numbers and return the bound helper for a model's own numbers."""
     hub = await cg.get_variable(config[hub_id_key])
-    numbers = number.sub_numbers(config, parent=hub)
+    numbers = number.sub_numbers(config, parent=hub, hub=hub)
     await numbers(
         CONF_HOLD_DELAY,
-        hub.set_hold_delay_number,
         min_value=0,
         max_value=65535,
         step=1,
@@ -334,8 +332,8 @@ async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
         "step": 0.1,
         **NUMBER_CONTROL,
     }
-    await numbers(CONF_Z_MIN, hub.set_z_min_number, **meters)
-    await numbers(CONF_Z_MAX, hub.set_z_max_number, **meters)
+    await numbers(CONF_Z_MIN, **meters)
+    await numbers(CONF_Z_MAX, **meters)
     # 0x0205 is a uint32 of ms with no documented maximum; cap it at a minute
     await numbers(
         CONF_LOW_POWER_SLEEP_TIME,
@@ -393,16 +391,14 @@ async def select_to_code(
 ) -> SubEntities:
     """Create the shared selects and return the bound helper for a model's own selects."""
     hub = await cg.get_variable(config[hub_id_key])
-    selects = select.sub_selects(config, parent=hub)
+    selects = select.sub_selects(config, parent=hub, hub=hub)
     await selects(
         CONF_SENSITIVITY,
-        hub.set_sensitivity_select,
         options=["low", "medium", "high"],
         **SELECT_CONTROL,
     )
     await selects(
         CONF_TRIGGER_SPEED,
-        hub.set_trigger_speed_select,
         options=["slow", "medium", "fast"],
         **SELECT_CONTROL,
     )
@@ -414,7 +410,6 @@ async def select_to_code(
     )
     await selects(
         CONF_AREA_ID,
-        hub.set_area_id_select,
         options=area_id_options(area_kinds),
         **SELECT_CONTROL,
     )
@@ -467,9 +462,9 @@ SWITCH_CONTROL: dict[str, str] = {
 
 async def switch_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
-    switches = switch.sub_switches(config, parent=hub)
-    await switches(CONF_POINT_CLOUD, hub.set_point_cloud_switch, **SWITCH_CONTROL)
-    await switches(CONF_TARGET_DISPLAY, hub.set_target_display_switch, **SWITCH_CONTROL)
+    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    await switches(CONF_POINT_CLOUD, **SWITCH_CONTROL)
+    await switches(CONF_TARGET_DISPLAY, **SWITCH_CONTROL)
 
 
 CONFIG_BUTTON_SCHEMA = button.button_schema(

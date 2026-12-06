@@ -29,6 +29,6 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ESPECTRE_ID])
-    switches = switch.sub_switches(config, parent=hub)
+    switches = switch.sub_switches(config, parent=hub, hub=hub)
     # The hub restores the state before the runtime starts and publishes it once applied.
-    await switches(CONF_SENSING, hub.set_sensing_switch, apply="request_sensing(state)")
+    await switches(CONF_SENSING, apply="request_sensing(state)")

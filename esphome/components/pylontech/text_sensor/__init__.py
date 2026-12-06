@@ -28,9 +28,6 @@ CONFIG_SCHEMA = PYLONTECH_COMPONENT_SCHEMA.extend(
 async def to_code(config: ConfigType) -> None:
     bat = cg.new_Pvariable(config[CONF_ID], config[CONF_BATTERY])
 
-    for marker in MARKERS:
-        if marker_config := config.get(marker):
-            var = await text_sensor.new_text_sensor(marker_config)
-            cg.add(getattr(bat, f"set_{marker}_text_sensor")(var))
+    await text_sensor.sub_text_sensors(config, hub=bat).each(*MARKERS)
 
     await register_listener(config, bat)

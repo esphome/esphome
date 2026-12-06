@@ -130,9 +130,9 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
 
     sensors = sensor.sub_sensors(config, hub=hub)
-    await sensors(CONF_TARGET_COUNT)
-    await sensors(CONF_STILL_TARGET_COUNT)
-    await sensors(CONF_MOVING_TARGET_COUNT)
+    await sensors.each(
+        CONF_TARGET_COUNT, CONF_STILL_TARGET_COUNT, CONF_MOVING_TARGET_COUNT
+    )
     await sensors.indexed(
         cv.numbered_keys("target_{}", MAX_TARGETS),
         CONF_X,

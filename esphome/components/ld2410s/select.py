@@ -23,10 +23,9 @@ CONFIG_SCHEMA = {
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_LD2410S_PARAMETERS")
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
-    selects = select.sub_selects(config, parent=hub)
+    selects = select.sub_selects(config, parent=hub, hub=hub)
     await selects(
         CONF_RESPONSE_SPEED,
-        hub.set_response_speed_select,
         options=["Normal", "Fast"],
         apply="control_response_speed(entity, index)",
     )

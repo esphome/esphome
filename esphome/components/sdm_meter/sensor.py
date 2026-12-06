@@ -96,11 +96,13 @@ async def to_code(config: ConfigType) -> None:
     var = await modbus.new_modbus_client_component(config)
 
     sensors = sensor.sub_sensors(config, hub=var)
-    await sensors(CONF_TOTAL_POWER, var.set_total_power_sensor)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(CONF_IMPORT_ACTIVE_ENERGY, var.set_import_active_energy_sensor)
-    await sensors(CONF_EXPORT_ACTIVE_ENERGY, var.set_export_active_energy_sensor)
-    await sensors(CONF_IMPORT_REACTIVE_ENERGY, var.set_import_reactive_energy_sensor)
-    await sensors(CONF_EXPORT_REACTIVE_ENERGY, var.set_export_reactive_energy_sensor)
+    await sensors.each(
+        CONF_TOTAL_POWER,
+        CONF_FREQUENCY,
+        CONF_IMPORT_ACTIVE_ENERGY,
+        CONF_EXPORT_ACTIVE_ENERGY,
+        CONF_IMPORT_REACTIVE_ENERGY,
+        CONF_EXPORT_REACTIVE_ENERGY,
+    )
 
     await sensors.indexed((CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C), *PHASE_SENSORS)

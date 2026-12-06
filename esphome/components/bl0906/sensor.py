@@ -100,9 +100,7 @@ automation.register_apply_action(
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
     sensors = sensor.sub_sensors(config, hub=var)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
+    await sensors.each(CONF_FREQUENCY, CONF_TEMPERATURE, CONF_VOLTAGE)
 
     await sensors.indexed(
         cv.numbered_keys("channel_{}", 6),
@@ -112,5 +110,4 @@ async def to_code(config: ConfigType) -> None:
         prefix=CONF_CHANNEL,
     )
 
-    await sensors(CONF_TOTAL_POWER, var.set_total_power_sensor)
-    await sensors(CONF_TOTAL_ENERGY, var.set_total_energy_sensor)
+    await sensors.each(CONF_TOTAL_POWER, CONF_TOTAL_ENERGY)

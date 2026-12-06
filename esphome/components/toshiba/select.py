@@ -20,10 +20,9 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     var = await cg.get_variable(config[CONF_TOSHIBA_ID])
-    selects = select.sub_selects(config, parent=var)
+    selects = select.sub_selects(config, parent=var, hub=var)
     await selects(
         CONF_POWER_SELECTION,
-        var.set_power_selection_select,
         options=["100%", "75%", "50%", "Silent 1", "Silent 2"],
         apply="set_power_selection(index)",
     )

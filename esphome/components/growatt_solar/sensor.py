@@ -109,13 +109,12 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_protocol_version(config[CONF_PROTOCOL_VERSION]))
 
     sensors = sensor.sub_sensors(config, hub=var)
-    await sensors(CONF_INVERTER_STATUS, var.set_inverter_status_sensor)
+    await sensors(CONF_INVERTER_STATUS)
     await sensors(CONF_FREQUENCY, var.set_grid_frequency_sensor)
     await sensors(CONF_ACTIVE_POWER, var.set_grid_active_power_sensor)
-    await sensors(CONF_PV_ACTIVE_POWER, var.set_pv_active_power_sensor)
+    await sensors(CONF_PV_ACTIVE_POWER)
     await sensors(CONF_ENERGY_PRODUCTION_DAY, var.set_today_production_sensor)
-    await sensors(CONF_TOTAL_ENERGY_PRODUCTION, var.set_total_energy_production_sensor)
-    await sensors(CONF_INVERTER_MODULE_TEMP, var.set_inverter_module_temp_sensor)
+    await sensors.each(CONF_TOTAL_ENERGY_PRODUCTION, CONF_INVERTER_MODULE_TEMP)
 
     await sensors.indexed((CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C), *PHASE_SENSORS)
     await sensors.indexed((CONF_PV1, CONF_PV2), *PV_SENSORS, prefix="pv")

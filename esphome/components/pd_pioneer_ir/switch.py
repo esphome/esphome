@@ -23,10 +23,9 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_PD_PIONEER_IR_ID])
-    switches = switch.sub_switches(config, parent=hub)
+    switches = switch.sub_switches(config, parent=hub, hub=hub)
     await switches(
         CONF_DISPLAY,
-        hub.set_display_switch,
         apply="set_display_on(state)",
         publish="after",
     )
