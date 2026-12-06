@@ -211,6 +211,9 @@ rp2_web_ble/*.txt
 scd30/*.log
 scd30/run-*.txt
 sched_cb/*.txt
+sched_cb/burst/*.log
+sched_cb/burst/*.txt
+sched_cb/burst/mosquitto.pid
 secrets.yaml
 sendspin_source/*-boot.txt
 sendspin_source/*-dev.txt

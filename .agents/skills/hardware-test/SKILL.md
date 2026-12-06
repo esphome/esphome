@@ -377,6 +377,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `scd30/` (SCD30 package, clock stretch timer, SDA unstick, runner and counts)
 - `sched_cb/` (scheduler callback test component: inline and boxed capture cases, cycle bench, soak with a worker task,
   destructor-reschedules cases, per-platform configs and a summary)
+- `sched_cb/burst/` (heap low-water monitor that samples inside scheduler callbacks, MQTT burst and worst-case
+  scheduler command driver, broker config, runner and per-step tables)
 - `sendspin_source/` (Sendspin source server with codec choice and client approval, bit-exact S3 loopback tone
   generator, frame checker, stats summary, runner and flasher)
 - `sensor_filters/` (every filter shape with a fixed input sequence, per-board packages and runner)
