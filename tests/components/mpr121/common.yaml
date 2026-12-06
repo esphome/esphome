@@ -2,6 +2,8 @@ mpr121:
   i2c_id: i2c_bus
   id: mpr121_first
   address: 0x5A
+  touch_threshold: 80
+  release_threshold: 60
 
 binary_sensor:
   - platform: mpr121
@@ -12,6 +14,8 @@ binary_sensor:
     id: mpr121_bin1
     name: touchkey1
     channel: 1
+    touch_threshold: 255
+    release_threshold: 0
   - platform: mpr121
     id: mpr121_bin2
     name: touchkey2
