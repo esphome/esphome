@@ -110,8 +110,8 @@ SPEED_WRITE_TX = [
     PARAMETERS_READ_TX,
     CONFIG_END_TX,
 ]
-# No delay 20 s; the fixture rejects it
-REJECTED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(20, 10), CONFIG_END_TX]
+# No delay 20 s; the fixture rejects it, and the init that reads the values back follows
+REJECTED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(20, 10), CONFIG_START_TX]
 # Logged once the version and parameter answers are parsed
 PARSED_ANSWERS = [
     "Module woke up, resending command 0000",

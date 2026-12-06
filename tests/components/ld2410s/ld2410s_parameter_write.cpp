@@ -38,7 +38,8 @@ class FakeUART : public uart::UARTComponent {
     this->frames.emplace_back(data, data + len);
     if (this->silent)
       return;
-    std::vector<uint8_t> payload = {data[6], static_cast<uint8_t>(data[7] | 0x01), 0x00, 0x00};
+    std::vector<uint8_t> payload = {data[6], static_cast<uint8_t>(data[7] | 0x01),
+                                    static_cast<uint8_t>(command == this->reject ? 0x01 : 0x00), 0x00};
     if (command == this->wake_on) {  // the module slept: it answers as if 0xFF had been sent
       this->wake_on = 0xFFFF;
       payload = {0xFF, 0x01, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00};
@@ -77,6 +78,7 @@ class FakeUART : public uart::UARTComponent {
   uint16_t wake_on{0xFFFF};  // a command answered once with the wake-up acknowledgement
   bool silent{false};        // a module that locked up answers nothing
   uint8_t firmware[3]{1, 1, 1};
+  uint16_t reject{0xFFFF};  // a command acknowledged with an error status
 
  protected:
   std::vector<uint8_t> rx_;
@@ -356,6 +358,25 @@ TEST_F(LD2410SPresenceTest, KeptAtMostTenSeconds) {
   this->frame_(0);
   this->frame_(0);
   EXPECT_FALSE(this->presence_.state);
+}
+
+// After a rejected write the values are read back by a new init, whose first command keeps the pause the module
+// takes after every acknowledgement
+TEST_F(LD2410SWriteTest, RejectedWriteKeepsThePause) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->uart_.reject = 0x0070;
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0070; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0070);
+  this->sent_ = this->uart_.commands.size();
+  this->loop_at_(now + 10);  // takes the rejecting acknowledgement
+  this->loop_at_(now + 309);
+  EXPECT_EQ(this->uart_.commands.size(), this->sent_);
+  this->loop_at_(now + 310);
+  EXPECT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            CONFIG_MODE_ON);
 }
 
 }  // namespace esphome::ld2410s::testing

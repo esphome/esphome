@@ -403,10 +403,10 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
   }
 #ifdef USE_LD2410S_PARAMETERS
   if (ack != 0 && command == PARAMETERS_WRITE_CMD) {
-    // Resending the same values would be rejected again; leave configuration mode and read the
-    // module's own values back, which republishes them
+    // Resending the same values would be rejected again; read the module's own values back, which republishes
+    // them. The init leaves configuration mode at its end: the module would miss a command sent right away,
+    // within the pause it takes after every acknowledgement
     ESP_LOGW(TAG, "Module rejected the parameters, ack %04X", ack);
-    this->send_command_(CONFIG_MODE_END_CMD);
     this->restart_init_(App.get_loop_component_start_time() + COMMAND_GAP_MS);
     return true;
   }
