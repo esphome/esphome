@@ -1007,7 +1007,7 @@ def indexed_keys(
 ) -> dict[Optional, typing.Any]:
     """Optional ``keys`` sharing ``schema``, to unpack into a ``Schema`` dict.
 
-    ``keys`` come from ``numbered_keys``; code generation iterates the same tuple.
+    Pass the same key tuple (often from ``numbered_keys``) that code generation iterates.
     """
     return {Optional(key): schema for key in keys}
 
