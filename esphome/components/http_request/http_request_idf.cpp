@@ -16,8 +16,6 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
-#include <esp_idf_version.h>
-
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
 #include "esp_crt_bundle.h"
 #endif
