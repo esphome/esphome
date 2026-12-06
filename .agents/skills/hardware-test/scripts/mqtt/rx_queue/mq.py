@@ -1,0 +1,433 @@
+"""mq.py BROKER PORT PREFIX CAPTURE OUT STEPS [options]: MQTT receive path steps against a common.yaml device.
+
+BROKER PORT is the broker itself (not the proxy); PREFIX the device name; CAPTURE its live serial capture. Steps
+(comma list): func, big, big2, cut2, seq, burst1, ret, ovr, flood, slow. The cut steps arm
+mqproxy.py on 127.0.0.1:--ctrl. Results append to OUT (and stdout) as RESULT lines.
+"""
+
+import argparse
+import pathlib
+import re
+import socket
+import time
+
+import paho.mqtt.client as mqtt
+
+HBM = re.compile(r"HBM (\w+) (.*)")
+
+
+def kv(s):
+    return dict(re.findall(r"(\w+)=([\d,/]+)", s))
+
+
+class Dev:
+    def __init__(self, cap):
+        self.cap = cap
+
+    def lines(self):
+        with pathlib.Path(self.cap).open("rb") as f:
+            return f.read().decode(errors="replace").splitlines()
+
+    def count(self, pat, after=0):
+        return sum(pat in line for line in self.lines()[after:])
+
+    def grep(self, pat, after=0):
+        return [ln for ln in self.lines()[after:] if pat in ln]
+
+    def last(self, tag, after=0):
+        found = None
+        for i, line in enumerate(self.lines()):
+            if i < after:
+                continue
+            m = HBM.search(line)
+            if m and m[1] == tag:
+                found = (i, kv(m[2]))
+        return found
+
+    def nlines(self):
+        return len(self.lines())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("broker")
+    ap.add_argument("port", type=int)
+    ap.add_argument("prefix")
+    ap.add_argument("cap")
+    ap.add_argument("out")
+    ap.add_argument("steps")
+    ap.add_argument("--ctrl", type=int, default=18855, help="mqproxy.py control port")
+    ap.add_argument("--big", default="8192,8193")
+    ap.add_argument("--cutsize", type=int, default=4000)
+    ap.add_argument("--ret", type=int, default=300)
+    ap.add_argument("--boots", type=int, default=3)
+    ap.add_argument("--busy-ms", type=int, default=30)
+    ap.add_argument("--slow-n", type=int, default=200)
+    ap.add_argument("--flood-reps", type=int, default=3)
+    ap.add_argument("--flood-n", type=int, default=5000)
+    ap.add_argument("--flood-busy", type=int, default=300)
+    ap.add_argument("--flood-s", type=int, default=25)
+    ap.add_argument("--flood-size", type=int, default=64)
+    ap.add_argument("--inj-max", type=int, default=8192)
+    ap.add_argument("--cut-rounds", type=int, default=5)
+    ap.add_argument("--cut-at", type=int, default=300)
+    ap.add_argument("--extra-drops", type=int, default=3)
+    ap.add_argument("--slow-reps", type=int, default=3)
+    ap.add_argument("--seq-s", type=int, default=90)
+    ap.add_argument("--seq-rate", type=float, default=60)
+    ap.add_argument("--seq-bursts", type=int, default=5)
+    ap.add_argument("--seq-burst-n", type=int, default=300)
+    ap.add_argument("--seq-gap-s", type=float, default=4)
+    a = ap.parse_args()
+    dev = Dev(a.cap)
+    out = pathlib.Path(a.out).open("a", encoding="utf-8")  # noqa: SIM115
+    P = a.prefix
+
+    def log(s):
+        line = f"{time.strftime('%H:%M:%S')} {s}"
+        print(line, flush=True)
+        out.write(line + "\n")
+        out.flush()
+
+    c = mqtt.Client(client_id=f"mqd-{P}")
+    c.connect(a.broker, a.port, 60)
+    c.loop_start()
+    time.sleep(1)
+
+    def pub(t, p, qos=1, retain=False):
+        c.publish(t, p, qos=qos, retain=retain).wait_for_publish()
+
+    def cmd(s):
+        pub(f"{P}/cmd", s)
+
+    def report(tag="REP"):
+        n = dev.nlines()
+        cmd("rep" if tag == "REP" else "win")
+        for _ in range(60):
+            time.sleep(0.25)
+            r = dev.last(tag, n)
+            if r:
+                return r[1]
+        return None
+
+    def wait_connected(after, timeout=90):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if dev.count("HBMEV CONNECTED", after) >= 1:
+                return True
+            time.sleep(1)
+        return False
+
+    def boots():
+        return dev.count("HBMBOOT")
+
+    def reboot():
+        n = dev.nlines()
+        cmd("reboot")
+        t0 = time.time()
+        while time.time() - t0 < 60 and dev.count("HBMBOOT", n) == 0:
+            time.sleep(0.5)
+        ok = wait_connected(n)
+        time.sleep(8)  # retained flood, subscriptions settle
+        return ok
+
+    def wait_lines(pat, n0, want, timeout=10):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if dev.count(pat, n0) >= want:
+                break
+            time.sleep(0.3)
+        return dev.grep(pat, n0)
+
+    for step in a.steps.split(","):
+        b0 = boots()
+        if step == "func":
+            cases = [
+                (f"{P}/f/msg", b"hello", "HBMF msg len=5 hex=68656c6c6f"),
+                (f"{P}/f/msg", b"", "HBMF msg len=0 hex="),
+                (f"{P}/f/msg", b"ab\x00cd", "HBMF msg len=5 hex=6162006364"),
+                (f"{P}/f/msg", b"ON", "HBMF msg filtered ON"),
+                (f"{P}/f/msg", b"ONX", "HBMF msg len=3 hex=4f4e58"),
+                (f"{P}/f/sensor", b"12.5", "HBMF sensor 12.500"),
+                (f"{P}/f/sensor", b"-3", "HBMF sensor -3.000"),
+                (f"{P}/f/sensor", b"abc", "HBMF sensor nan"),
+                (f"{P}/f/sensor", b"", "HBMF sensor nan"),
+                (
+                    f"{P}/f/text",
+                    b"hello world",
+                    "HBMF text len=11 hex=68656c6c6f20776f726c64 'hello world'",
+                ),
+                (f"{P}/f/text", b"", "HBMF text len=0 hex= ''"),
+                (f"{P}/f/text", b"x\x00y", "HBMF text len=3 hex=780079 'x'"),
+                (f"{P}/f/json", b'{"a":42,"s":"hi"}', "HBMF json a=42 s=hi"),
+                (f"{P}/f/json", b'{"a":7}', "HBMF json a=7 s=none"),
+                (f"{P}/f/json", b"not json", None),
+                (f"{P}/f/json", b"", None),
+                (f"{P}/f/wild/q1/x", b"w1", "HBMF wild 'w1'"),
+                (
+                    f"{P}/f/abcdefghijklmnopqrstuvwxyz0123456789/abcdefghijklmnopqrstuvwxyz0123456789/abcdefghijklmnopqrstuvwxyz0123456789/end",
+                    b"longtopic",
+                    "HBMF long len=9 'longtopic'",
+                ),
+                (
+                    f"{P}/f/text",
+                    b"z" * 600,
+                    "HBMF text len=600 hex=7a7a7a7a7a7a7a7a7a7a7a7a",
+                ),
+            ]
+            ok = 0
+            for t, p, want in cases:
+                n0 = dev.nlines()
+                t_pub = time.time()
+                pub(t, p)
+                w0 = want.split("HBMF ", 1)[1] if want else None
+                while time.time() - t_pub < (2.0 if want is None else 6.0):
+                    time.sleep(0.2)
+                    got = [ln.split("HBMF ", 1)[1] for ln in dev.grep("HBMF", n0)]
+                    if w0 and any(
+                        g.startswith(w0) or (w0.endswith("nan") and "nan" in g)
+                        for g in got
+                    ):
+                        break
+                dt = time.time() - t_pub
+                time.sleep(0.6)
+                got = [ln.split("HBMF ", 1)[1] for ln in dev.grep("HBMF", n0)]
+                # sensor nan may print as nan or -nan
+                if want is None:
+                    good = len(got) == 0
+                else:
+                    w = want.split("HBMF ", 1)[1]
+                    good = any(
+                        g.startswith(w) or (w.endswith("nan") and "nan" in g)
+                        for g in got
+                    )
+                ok += good
+                log(
+                    f"RESULT func topic={t[len(P) :][:40]} payload={p[:20]!r} want={want!r} got={[g[:60] for g in got]} wait_s={dt:.1f} {'OK' if good else 'BAD'}"
+                )
+            log(f"RESULT funcsum ok={ok}/{len(cases)} resets={boots() - b0}")
+        elif step in ("big", "big2"):
+            topic = f"{P}/{step}"
+            tag = "HBMBIG2" if step == "big2" else "HBMBIG"
+            r0 = report()
+            for rep in range(3):
+                for size in [int(x) for x in a.big.split(",")]:
+                    n0 = dev.nlines()
+                    body = bytes((i * 7 + 3) & 0xFF for i in range(size))
+                    pub(topic, body)
+                    lines = wait_lines(
+                        tag + " ", n0, 1, timeout=8 if size > 20000 else 4
+                    )
+                    drop = dev.grep("Dropped", n0)
+                    r = report()
+                    log(
+                        f"RESULT {step} size={size} rep={rep} dispatched={len(lines)} sum_ok={any(f'sum={sum(body)}' in ln for ln in lines)} dropped_log={len(drop)} free={r and r['free']} resets={boots() - b0}"
+                    )
+            r1 = report()
+            log(
+                f"RESULT {step}sum free_before={r0 and r0['free']} free_after={r1 and r1['free']} resets={boots() - b0}"
+            )
+        elif step == "burst1":
+            for bt in range(a.boots):
+                reboot()
+                time.sleep(5)
+                r0 = report("WIN")
+                r0 = report()
+                n0 = dev.nlines()
+                m0 = int(r0["m"].split(",")[0])
+                body = b"y" * 55
+                for k in range(100):
+                    c.publish(f"{P}/b", b"%08u|" % k + body, qos=0)
+                time.sleep(6)
+                w = report("WIN")
+                got = int(w["m"].split(",")[0]) - m0
+                log(
+                    f"RESULT burst1 boot={bt} pre_free={r0['free']} wmin={w['wmin']} drop={int(r0['free']) - int(w['wmin'])} pre_blk={r0['blk']} wminblk={w['wminblk']} wbmax={w['wbmax']} got={got} resets={boots() - b0 - bt - 1}"
+                )
+        elif step == "seq":
+            # sequence-numbered stream and bursts while the main loop is busy: every message once, in order
+            r0 = report()
+            cmd(f"busy {a.busy_ms} {a.seq_s + 60}")
+            time.sleep(1)
+            seq = 0
+            t_end = time.time() + a.seq_s
+            body = b"q" * 55
+            while time.time() < t_end:
+                c.publish(f"{P}/b", b"%08u|" % seq + body, qos=0)
+                seq += 1
+                time.sleep(1 / a.seq_rate)
+            for _ in range(a.seq_bursts):
+                for _ in range(a.seq_burst_n):
+                    c.publish(f"{P}/b", b"%08u|" % seq + body, qos=0)
+                    seq += 1
+                time.sleep(a.seq_gap_s)
+            last, stable = -1, 0
+            for _ in range(120):
+                time.sleep(2)
+                r = report()
+                cur = int(r["m"].split(",")[0]) if r else -1
+                if cur == last:
+                    stable += 1
+                    if stable >= 2:
+                        break
+                else:
+                    stable = 0
+                last = cur
+            cmd("busy 0 0")
+            r1 = report("WIN")
+
+            def d(k, r0=r0, r1=r1):
+                return int(r1[k]) - int(r0[k])
+
+            got = int(r1["m"].split(",")[0]) - int(r0["m"].split(",")[0])
+            log(
+                f"RESULT seq sent={seq} got={got} in_order={d('sok')} restarts={d('srst')} gaps={d('sgap')} gap_msgs={d('sgapn')} back={d('sback')} wmin={r1['wmin']} wbmax={r1['wbmax']} oomdrops={dev.count('out of memory')} resets={boots() - b0}"
+            )
+        elif step == "ovr":
+            # over-long topic from the network (backend limit) and over-long payload handed to on_message()
+            r0 = report()
+            m0 = r0["m"].split(",")[3]
+            long_t = f"{P}/ret/" + "t" * 190
+            for _ in range(3):
+                pub(long_t, b"x")
+            time.sleep(2)
+            r1 = report()
+            log(
+                f"RESULT ovr longtopic len={len(long_t)} dispatched={int(r1['m'].split(',')[3]) - int(m0)} free_before={r0['free']} free_after={r1['free']} resets={boots() - b0}"
+            )
+            for size in (a.inj_max + 1, a.inj_max, a.inj_max + 1):
+                n0 = dev.nlines()
+                cmd(f"inject {size}")
+                time.sleep(2)
+                warn = [ln[-90:] for ln in dev.grep("too long", n0)]
+                got = dev.grep("HBMBIG2", n0)
+                r = report()
+                log(
+                    f"RESULT ovr inject size={size} dispatched={len(got)} warn={warn} unsupported={dev.count('HBMINJ unsupported', n0)} free={r and r['free']} resets={boots() - b0}"
+                )
+        elif step == "cut2":
+            # LibreTiny keeps a cut-off message until the next message's first chunk: measure it from the periodic
+            # HBM T lines, which need no message
+            def t_free(after):
+                t0 = time.time()
+                while time.time() - t0 < 15:
+                    r = dev.last("T", after)
+                    if r:
+                        return int(r[1]["free"])
+                    time.sleep(0.5)
+                return -1
+
+            time.sleep(3)
+            r = report()
+            n0 = dev.nlines()
+            base = t_free(n0)
+            for rnd in range(a.cut_rounds):
+                n0 = dev.nlines()
+                with socket.create_connection(("127.0.0.1", a.ctrl)) as s:
+                    s.sendall(f"cut {P}/cut {a.cut_at} 0.4\n".encode())
+                    s.recv(10)
+                pub(f"{P}/cut", b"C" * a.cutsize)
+                t0 = time.time()
+                while time.time() - t0 < 60 and dev.count("HBMEV CONNECTED", n0) == 0:
+                    time.sleep(0.5)
+                n1 = dev.nlines()
+                held1 = t_free(n1)
+                # more disconnects with no message in between
+                for _ in range(a.extra_drops):
+                    n2 = dev.nlines()
+                    with socket.create_connection(("127.0.0.1", a.ctrl)) as s:
+                        s.sendall(f"drop {P}-\n".encode())
+                        s.recv(10)
+                    t0 = time.time()
+                    while (
+                        time.time() - t0 < 60 and dev.count("HBMEV CONNECTED", n2) == 0
+                    ):
+                        time.sleep(0.5)
+                n3 = dev.nlines()
+                held2 = t_free(n3)
+                # a second cut right after, then the next message
+                r = report()
+                n4 = dev.nlines()
+                after = t_free(n4)
+                log(
+                    f"RESULT cut2 rnd={rnd} base={base} after_cut={held1} after_{a.extra_drops}_drops={held2} after_next_msg={after} held={base - held1} disp={dev.count('HBMCUT', n0)} resets={boots() - b0}"
+                )
+        elif step == "flood":
+            # the main loop spins while a flood arrives, so the queue (dev: the defers) grows until allocations fail
+            # in the network context; light handler (counter only) so the drain itself allocates little
+            for rnd in range(a.flood_reps):
+                time.sleep(3)
+                r0 = report()
+                m0 = int(r0["m"].split(",")[3])
+                n0 = dev.nlines()
+                bb = boots()
+                cmd(f"busy {a.flood_busy} {a.flood_s}")
+                time.sleep(0.5)
+                body = b"f" * (a.flood_size - 9)
+                t0 = time.time()
+                for k in range(a.flood_n):
+                    c.publish(f"{P}/ret/flood", b"%08u|" % k + body, qos=0)
+                while time.time() - t0 < a.flood_s + 5:
+                    time.sleep(1)
+                cmd("busy 0 0")
+                time.sleep(5)
+                r1 = None
+                for _ in range(6):
+                    r1 = report()
+                    if r1:
+                        break
+                    time.sleep(5)
+                drops = dev.count("out of memory", n0)
+                got = int(r1["m"].split(",")[3]) - m0 if r1 and boots() == bb else -1
+                log(
+                    f"RESULT flood rnd={rnd} n={a.flood_n} got={got} oomdrops={drops} free_before={r0['free']} free_after={r1 and r1['free']} wmin={r1 and r1['wmin']} responsive={r1 is not None} resets={boots() - bb}"
+                )
+        elif step == "slow":
+            for rep in range(a.slow_reps):
+                time.sleep(3)
+                report("WIN")
+                n0 = dev.nlines()
+                t0 = time.time()
+                for k in range(a.slow_n):
+                    c.publish(f"{P}/slow", b"%08u|" % k + b"s" * 20, qos=0)
+                while time.time() - t0 < 90 and dev.count("HBMSLOW", n0) < a.slow_n:
+                    time.sleep(0.5)
+                t_done = time.time() - t0
+                time.sleep(3)
+                w = report("WIN")
+                lines = dev.lines()[n0:]
+                slow = [ln for ln in lines if "HBMSLOW" in ln]
+                longop = [ln for ln in lines if "took a long time" in ln]
+                wifi = [
+                    ln
+                    for ln in lines
+                    if "[wifi" in ln and ("isconnect" in ln or "Connecting" in ln)
+                ]
+                mq = [ln for ln in lines if "HBMEV DISCONNECTED" in ln]
+                log(
+                    f"RESULT slow rep={rep} n={a.slow_n} handled={len(slow)} done_s={t_done:.1f} wgap={w and w['wgap']} longop={len(longop)} longop_lines={[ln[-90:] for ln in longop[:3]]} wifi={len(wifi)} mqtt_disc={len(mq)} resets={boots() - b0} wdt={dev.count('rst cause:4') + dev.count('Soft WDT') + dev.count('wdt reset')}"
+                )
+        elif step == "ret":
+            body = b"r" * 55
+            for k in range(a.ret):
+                c.publish(f"{P}/ret/{k:04d}", b"%08u|" % k + body, qos=1, retain=True)
+            time.sleep(2)
+            for bt in range(a.boots):
+                n_before = boots()
+                reboot()
+                time.sleep(6)
+                w = report("WIN")
+                log(
+                    f"RESULT ret boot={bt} n={a.ret} got={w['m'].split(',')[3]} wmin={w['wmin']} wminblk={w['wminblk']} min={w['min']} wbmax={w['wbmax']} free={w['free']} resets={boots() - n_before - 1}"
+                )
+            for k in range(a.ret):
+                c.publish(f"{P}/ret/{k:04d}", b"", qos=1, retain=True)
+            time.sleep(2)
+    log(
+        f"END boots={boots()} exceptions={dev.count('Exception')} oom={dev.count('OOM')}"
+    )
+    c.loop_stop()
+
+
+if __name__ == "__main__":
+    main()
