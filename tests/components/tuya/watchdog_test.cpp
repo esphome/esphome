@@ -280,12 +280,15 @@ TEST_F(TuyaWatchdogTest, UnansweredHeartbeatIsSentTwiceAndCountsOnce) {
 // The first miss is logged also with the watchdog, before the count reaches the reboot
 TEST_F(TuyaWatchdogTest, FirstMissIsLoggedUntilTheNextReply) {
   this->initialized_();
+  EXPECT_FALSE(this->sut_.status_has_warning());
 
   this->heartbeat_without_reply_();
   EXPECT_TRUE(this->heartbeat_missed_());
+  EXPECT_TRUE(this->sut_.status_has_warning());
 
   this->heartbeat_with_reply_();
   EXPECT_FALSE(this->heartbeat_missed_());
+  EXPECT_FALSE(this->sut_.status_has_warning());
 }
 
 TEST_F(TuyaWatchdogTest, FirstReplyTimeoutIsNotAMiss) {

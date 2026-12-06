@@ -110,13 +110,16 @@ class Tuya : public Component {
   /// The payload is borrowed for the duration of the call only.
   virtual void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
                                       size_t len) = 0;
+  /// The same with the forced flag of the set call: a forced write is a command to the MCU, not a state that a
+  /// newer value replaces. A transport that treats both alike keeps this default.
+  virtual void send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
+                                    size_t len, bool forced) {
+    this->send_datapoint_command(datapoint_id, datapoint_type, data, len);
+  }
   /// Whether a write of the datapoint is not answered yet: the value the MCU reported last is then not the
   /// value it is going to have, and a write of that value is not an unchanged one.
   virtual bool datapoint_write_waits(uint8_t datapoint_id) const { return false; }
 
-  /// Whether the datapoint command being sent is a forced one: a command to the MCU, not a state that a newer
-  /// value replaces
-  bool forced_command_{false};
   std::vector<TuyaDatapointListener> listeners_;
   std::vector<TuyaDatapoint> datapoints_;
   std::vector<uint8_t> ignore_mcu_update_on_datapoints_{};
