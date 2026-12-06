@@ -48,9 +48,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(FactoryResetComponent),
-            cv.Optional(CONF_MAX_DELAY, default="10s"): cv.time_period_range(
-                cv.positive_time_period_seconds, min="1s", max="65535s"
-            ),
+            cv.Optional(CONF_MAX_DELAY, default="10s"): cv.uint16_seconds(min="1s"),
             cv.Optional(CONF_RESETS_REQUIRED): cv.positive_not_null_int,
             cv.Optional(CONF_ON_INCREMENT): automation.validate_automation({}),
         }
