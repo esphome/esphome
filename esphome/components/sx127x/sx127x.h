@@ -187,6 +187,7 @@ class SX127x final : public Component,
   const LogString *image_cal_();
   void configure_fsk_ook_();
   void configure_lora_();
+  void write_high_bw_optimize_(uint32_t frequency);
   // False if the chip did not enter the mode
   bool set_mode_(uint8_t modulation, uint8_t mode);
   bool enter_rx_();

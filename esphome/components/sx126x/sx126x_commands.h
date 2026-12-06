@@ -54,8 +54,10 @@ class SX126xCommands {
   void set_dio_irq_params_(uint16_t flags, uint16_t dio1);
   void read_register_(uint16_t reg, uint8_t *data, uint8_t size);
   void write_register_(uint16_t reg, const uint8_t *data, uint8_t size);
+  void write_tx_modulation_();
   static void encode_packet_params(const RadioProfile &profile, AppliedProfile &applied);
   SX126xSpiDevice spi_device_;
   bool receiving_{false};
+  bool lora_500khz_{false};
 };
 }  // namespace esphome::sx126x
