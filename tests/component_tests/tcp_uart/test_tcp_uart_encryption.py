@@ -84,7 +84,9 @@ def test_encryption_needs_a_single_connection() -> None:
 
 def test_a_runtime_key_needs_a_single_connection() -> None:
     # `encryption:` without a key takes the key at runtime: still one session
-    with pytest.raises(cv.Invalid, match="encryption requires max_connections: 1"):
+    with pytest.raises(
+        cv.Invalid, match="encryption requires max_connections: 1"
+    ) as err:
         tcp_uart.CONFIG_SCHEMA(
             {
                 CONF_ROLE: "server",
@@ -93,3 +95,4 @@ def test_a_runtime_key_needs_a_single_connection() -> None:
                 CONF_ENCRYPTION: None,
             }
         )
+    assert err.value.path == [CONF_MAX_CONNECTIONS]
