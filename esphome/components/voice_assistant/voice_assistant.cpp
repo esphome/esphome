@@ -1375,11 +1375,11 @@ void VoiceAssistant::timer_tick_() {
 void VoiceAssistant::on_announce(api::APIConnection *client, const api::VoiceAssistantAnnounceRequest &msg) {
 #ifdef USE_MEDIA_PLAYER
   if (this->media_player_ != nullptr) {
-    if (client != this->api_client_ || this->lender_ != nullptr) {
+    if (this->lender_ != nullptr || client != this->api_client_) {
       // A client other than the subscribed one may announce while the device is idle. It stands in for the
       // subscribed client until the device is idle again, so a conversation it starts is its own. During
       // such a loan nobody can announce.
-      if (this->api_client_ == nullptr || this->lender_ != nullptr || this->state_ != State::IDLE) {
+      if (this->lender_ != nullptr || this->api_client_ == nullptr || this->state_ != State::IDLE) {
         api::VoiceAssistantAnnounceFinished refused;
         if (!client->send_message(refused)) {
           API_LOG_MSG_DROPPED(TAG, "Announce-finished");
