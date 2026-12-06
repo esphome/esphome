@@ -350,7 +350,8 @@ HttpRequestProgress HttpContainerIDF::poll() {
           // set_redirection() only closes the connection when the host or port changes. Reuse it only when the
           // server keeps it and the redirect has no body, which is never read (a same host GitHub release link)
 #ifdef HTTP_CLIENT_HAS_PERSISTENT_CHECK
-          const bool reuse = this->content_length == 0 && !this->is_chunked_ &&
+          // fetch_headers() reports an empty body as chunked; the raw length is -1 for chunked or unknown
+          const bool reuse = esp_http_client_get_content_length(this->client_) == 0 &&
                              esp_http_client_is_persistent_connection(this->client_);
 #else
           const bool reuse = false;
