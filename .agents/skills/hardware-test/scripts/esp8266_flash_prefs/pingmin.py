@@ -15,19 +15,28 @@ EPOCH = re.compile(r"\[(\d+)\.\d+\] ")
 
 replies: Counter[str] = Counter()
 timeouts: Counter[str] = Counter()
+# Ping lines are in time order, so the order minutes are first seen in is chronological.
+seen: dict[str, None] = {}
+day, last = 0, ""
 with pathlib.Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as f:
     for line in f:
         if m := APPLE.match(line):
-            minute = m[1]
+            # No date in the macOS stamp: count midnight wraps so days stay apart.
+            day += m[1] < last
+            last = m[1]
+            minute = f"+{day}d {m[1]}" if day else m[1]
         elif m := EPOCH.match(line):
-            minute = time.strftime("%H:%M", time.localtime(int(m[1])))
+            minute = time.strftime("%m-%d %H:%M", time.localtime(int(m[1])))
         else:
             continue
         if "bytes from" in line:
             replies[minute] += 1
         elif "timeout" in line or "no answer" in line:
             timeouts[minute] += 1
-if not replies and not timeouts:
+        else:
+            continue
+        seen[minute] = None
+if not seen:
     sys.exit(f"no time stamped ping lines in {sys.argv[1]}")
-for minute in sorted(replies.keys() | timeouts.keys()):
+for minute in seen:
     print(f"{minute} replies {replies[minute]:5d} timeouts {timeouts[minute]:5d}")
