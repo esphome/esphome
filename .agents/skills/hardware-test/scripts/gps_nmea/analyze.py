@@ -6,7 +6,8 @@ Prints, per fix epoch, whether the device's last D line for that GPS second matc
 the internal latitude/longitude against the exact decimal (metres); S (sensor) values against float32 of the exact
 decimal; bad-input markers that reached the device; T lines; L lines. No-fix epochs before the first fix must leave
 location, time and date unset, with no T line and no sensor latitude/longitude. Exits 1 on a mismatch, a marker, a NaN
-or far (> 2 float32 steps) sensor state after a fix, or a no-fix problem.
+or far (> 2 float32 steps) sensor state after a fix, a sensor with no state after fixes, a no-fix problem or a
+capture without its `[feed] done` line.
 """
 
 from __future__ import annotations
@@ -38,6 +39,15 @@ NOFIX_BITS = 0x30
 
 def parse_exp(text: str) -> dict[str, str]:
     return dict(kv.split("=", 1) for kv in text.split(" ") if "=" in kv)
+
+
+def feed_done(lines: list[str]) -> bool:
+    """True when the last feed run in the capture logged its `[feed] done` line (it was not cut short)."""
+    labels = [m.group(1) for line in lines if (m := FEED_RE.search(line))]
+    if labels and labels[-1].startswith("done"):
+        return True
+    print("no `[feed] done` after the last feed: the capture was cut short")
+    return False
 
 
 def f32(x: float) -> float:
@@ -235,7 +245,21 @@ def main() -> None:
             print("  no-fix", m)
     for m in far:
         print("  far", m)
-    if stats["mism"] or markers or nans or far or nofix["bad"] or nofix["early"]:
+    silent = (
+        [k for k, v in sensor_checks.items() if not v] if stats["epochs"] > 1 else []
+    )
+    if silent:
+        print("no sensor state after a fix:", " ".join(silent))
+    if (
+        stats["mism"]
+        or markers
+        or nans
+        or far
+        or silent
+        or nofix["bad"]
+        or nofix["early"]
+        or not feed_done(lines)
+    ):
         print("FAIL")
         sys.exit(1)
     print("PASS" if stats["epochs"] else "no fix epochs to check")

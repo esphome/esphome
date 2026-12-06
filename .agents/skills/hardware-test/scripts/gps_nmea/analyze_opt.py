@@ -7,7 +7,8 @@ Needs a build with `gpsdump: opt: true`: the D line format (`... v=XXXX ms=N geo
 before the next feed is compared. `bad N ...` feeds report whether a marker value (alt >= 6999, sats >= 50, speed >= 699)
 reached the parser. For the age scenario the location age in each A line is compared with the time since the last
 fix feed written by the host. Exits 1 on an unexpected epoch, a bad line that got through, age feeds without A lines,
-or a location age more than 1.5 s from the host time (or a satellites age over 1.5 s during no-fix GGA).
+a location age more than 1.5 s from the host time (or a satellites age over 1.5 s during no-fix GGA), or a capture
+without its `[feed] done` line.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from pathlib import Path
 import re
 import sys
 
-from analyze import D_RE, EXP_RE, FEED_RE, parse_exp
+from analyze import D_RE, EXP_RE, FEED_RE, feed_done, parse_exp
 
 STAMP = re.compile(r"^\[(\d\d):(\d\d):(\d\d)(?:\.(\d{3}))?\]")
 A_RE = re.compile(
@@ -173,6 +174,7 @@ def main() -> None:
         or any(bad.values())
         or (age_feeds and not age_rows)
         or age_bad
+        or not feed_done(lines)
     ):
         print("FAIL")
         sys.exit(1)
