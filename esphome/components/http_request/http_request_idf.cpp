@@ -16,8 +16,17 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
+#include <esp_idf_version.h>
+
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
 #include "esp_crt_bundle.h"
+#endif
+
+// esp_http_client_is_persistent_connection() exists from ESP-IDF 5.5.2, 6.0.1 and 6.1.1
+#if (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 2) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)) || \
+    (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 1, 0)) || \
+    ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1)
+#define HTTP_CLIENT_HAS_PERSISTENT_CHECK
 #endif
 
 namespace esphome::http_request {
@@ -340,9 +349,17 @@ HttpRequestProgress HttpContainerIDF::poll() {
           }
 #endif
           this->redirects_left_--;
-          // The redirect's body is never read and the server may have closed the connection, so the next hop
-          // must not reuse it; set_redirection() only closes it when the host or port changes
-          esp_http_client_close(this->client_);
+          // set_redirection() only closes the connection when the host or port changes. Reuse it only when the
+          // server keeps it and the redirect has no body, which is never read (a same host GitHub release link)
+#ifdef HTTP_CLIENT_HAS_PERSISTENT_CHECK
+          const bool reuse = this->content_length == 0 && !this->is_chunked_ &&
+                             esp_http_client_is_persistent_connection(this->client_);
+#else
+          const bool reuse = false;
+#endif
+          if (!reuse) {
+            esp_http_client_close(this->client_);
+          }
           // Collect only the final response's headers; redirects do not resend the body
           this->response_headers_.clear();
           this->body_ = std::string();
