@@ -397,6 +397,15 @@ TEST_F(LD2410SPresenceTest, KeptUntilTheModuleConfirmsIt) {
   EXPECT_FALSE(this->presence_.state);
 }
 
+// A frame the module sent before it entered configuration mode still shows presence; it confirms nothing
+TEST_F(LD2410SPresenceTest, NotConfirmedDuringTheSession) {
+  this->start_write_session_();
+  this->frame_(2);
+  for (int pass = 0; pass < 8; pass++)
+    this->frame_(0);
+  EXPECT_TRUE(this->presence_.state);
+}
+
 // A rejected write reads the values back in a new init, which also restarts the module's detection: presence stays
 TEST_F(LD2410SPresenceTest, KeptThroughARejectedWrite) {
   this->uart_.reject = 0x0070;

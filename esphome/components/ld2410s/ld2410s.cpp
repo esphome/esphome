@@ -371,7 +371,9 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
 #ifdef USE_LD2410S_PARAMETERS
   this->target_ = target;
   if (this->presence_held_) {
-    if (!target)
+    // Frames sent before the module entered configuration mode still show the old state, so only one after the
+    // session confirms presence
+    if (!target || this->sequence_ != nullptr)
       return true;
     this->presence_held_ = false;
   }
