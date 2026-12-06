@@ -47,7 +47,7 @@ void ST7123Touchscreen::update() {
     // If no calibration was supplied, read the native coordinate resolution from the controller.
     if (this->x_raw_max_ == this->x_raw_min_ || this->y_raw_max_ == this->y_raw_min_) {
       uint8_t res[4];
-      if (this->read_register16(ST7123_REG_MAX_X, res, sizeof(res)) == i2c::ERROR_OK) {
+      if (this->read_bytes_reg16(ST7123_REG_MAX_X, res, sizeof(res))) {
         this->x_raw_max_ = encode_uint16(res[0] & ST7123_COORD_HIGH_MASK, res[1]);
         this->y_raw_max_ = encode_uint16(res[2] & ST7123_COORD_HIGH_MASK, res[3]);
         if (this->swap_x_y_)
@@ -68,7 +68,7 @@ void ST7123Touchscreen::update_touches() {
   // Reading from this register also clears the INT pin so the controller can report the next frame.
   uint8_t data[(ST7123_REG_TOUCH_DATA - ST7123_REG_ADV_TOUCH_INFO) + ST7123_MAX_TOUCHES * ST7123_TOUCH_STRIDE];
   const size_t len = (ST7123_REG_TOUCH_DATA - ST7123_REG_ADV_TOUCH_INFO) + this->max_touches_ * ST7123_TOUCH_STRIDE;
-  if (!this->status_comm_result(this->read_register16(ST7123_REG_ADV_TOUCH_INFO, data, len) == i2c::ERROR_OK)) {
+  if (!this->status_comm_result(this->read_bytes_reg16(ST7123_REG_ADV_TOUCH_INFO, data, len))) {
     this->skip_update_ = true;
     return;
   }

@@ -44,7 +44,7 @@ void ICNT86Touchscreen::update_touches() {
     this->status_clear_warning();
     return;
   }
-  if (this->read_register16(REG_POINT1, buf, touch_count * POINT_SIZE) != i2c::ERROR_OK) {
+  if (!this->read_bytes_reg16(REG_POINT1, buf, touch_count * POINT_SIZE)) {
     this->status_set_warning();
     this->skip_update_ = true;
     ESP_LOGW(TAG, "Failed to read touch points");

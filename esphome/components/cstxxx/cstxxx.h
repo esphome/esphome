@@ -67,7 +67,7 @@ class CSTTouchscreen : public touchscreen::Touchscreen, public i2c::I2CDevice {
   /// Reads two little-endian words starting at `reg`.
   bool ESPHOME_ALWAYS_INLINE read_words_(uint16_t reg, uint16_t &low, uint16_t &high) {
     uint16_t words[2];
-    if (this->read_register16(reg, reinterpret_cast<uint8_t *>(words), sizeof(words)) != i2c::ERROR_OK)
+    if (!this->read_bytes_reg16(reg, reinterpret_cast<uint8_t *>(words), sizeof(words)))
       return false;
     low = convert_little_endian(words[0]);
     high = convert_little_endian(words[1]);
@@ -75,7 +75,7 @@ class CSTTouchscreen : public touchscreen::Touchscreen, public i2c::I2CDevice {
   }
   /// Enters command mode, marking the component failed if the write fails.
   bool enter_command_mode_() {
-    return this->setup_check(this->write_register16(REG_COMMAND_MODE, nullptr, 0) == i2c::ERROR_OK,
+    return this->setup_check(this->write_bytes_reg16(REG_COMMAND_MODE, nullptr, 0),
                              LOG_STR("Failed to enter command mode"));
   }
   /// Checks the firmware check code, marking the component failed if it is unreadable or wrong.

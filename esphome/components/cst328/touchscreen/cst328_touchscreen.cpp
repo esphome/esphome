@@ -55,7 +55,7 @@ void CST328Touchscreen::continue_setup_() {
   }
 
   uint8_t sync;
-  bool ok = this->write_register16(cstxxx::REG_NORMAL_MODE, nullptr, 0) == i2c::ERROR_OK;
+  bool ok = this->write_bytes_reg16(cstxxx::REG_NORMAL_MODE, nullptr, 0);
   ok &= this->read_byte_reg16(cstxxx::REG_TOUCH_DATA, &sync);
   ok &= this->write_byte_reg16(cstxxx::REG_TOUCH_DATA, cstxxx::SYNC_BYTE);
   this->status_comm_check(ok);
@@ -102,7 +102,7 @@ void CST328Touchscreen::update_touches() {
 
   this->status_clear_warning();
 
-  if (i2c::ERROR_OK != this->read_register16(CST_REG_TOUCH_INFORMATION, touch_data, CST328_TOUCH_DATA_SIZE)) {
+  if (!this->read_bytes_reg16(CST_REG_TOUCH_INFORMATION, touch_data, CST328_TOUCH_DATA_SIZE)) {
     ESP_LOGW(TAG, "Failed to read touch data");
     this->status_set_warning();
     this->skip_update_ = true;

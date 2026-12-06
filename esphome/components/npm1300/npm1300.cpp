@@ -213,8 +213,8 @@ bool NPM1300Component::configure_charger_(const NPM1300Config &config) {
   if (config.thermistor == 0 || config.thermistor == NPM1300_UNSET)
     disable |= CHARGER_DISABLE_NTC;
   const uint8_t enable = (CHARGER_DISABLE_RECHARGE | CHARGER_DISABLE_NTC) & ~disable;
-  if (this->write_register16(REG_BCHG_ISET_MSB, current, sizeof(current)) != i2c::ERROR_OK ||
-      this->write_register16(REG_BCHG_ISET_DISCHARGE_MSB, discharge, sizeof(discharge)) != i2c::ERROR_OK ||
+  if (!this->write_bytes_reg16(REG_BCHG_ISET_MSB, current, sizeof(current)) ||
+      !this->write_bytes_reg16(REG_BCHG_ISET_DISCHARGE_MSB, discharge, sizeof(discharge)) ||
       !this->write_byte_reg16(REG_BCHG_VTERM, charger.termination_voltage) ||
       !this->write_byte_reg16(REG_BCHG_VTERM_R, charger.warm_termination_voltage) ||
       !this->write_byte_reg16(REG_BCHG_VTRICKLE_SEL, charger.trickle_voltage) ||
@@ -248,8 +248,8 @@ bool NPM1300Component::configure_output_(uint8_t index, const NPM1300OutputConfi
 bool NPM1300Component::read_charge_currents_() {
   uint8_t charge[2];
   uint8_t discharge[2];
-  if (this->read_register16(REG_BCHG_ISET_MSB, charge, sizeof(charge)) != i2c::ERROR_OK ||
-      this->read_register16(REG_BCHG_ISET_DISCHARGE_MSB, discharge, sizeof(discharge)) != i2c::ERROR_OK)
+  if (!this->read_bytes_reg16(REG_BCHG_ISET_MSB, charge, sizeof(charge)) ||
+      !this->read_bytes_reg16(REG_BCHG_ISET_DISCHARGE_MSB, discharge, sizeof(discharge)))
     return false;
   this->charge_code_ = join_9bit(charge);
   this->discharge_limit_high_ = discharge_limit_ma(join_9bit(discharge)) == 1000;
@@ -293,7 +293,7 @@ void NPM1300Component::hibernate(uint32_t duration_ms) {
   put_be24(timer, ticks);
   ESP_LOGI(TAG, "Hibernating for %" PRIu32 " ms", ticks * TIMER_TICK_MS);
   if (!this->write_byte_reg16(REG_TIMER_CONFIG, TIMER_CONFIG_WAKEUP) ||
-      this->write_register16(REG_TIMER_HI_BYTE, timer, sizeof(timer)) != i2c::ERROR_OK ||
+      !this->write_bytes_reg16(REG_TIMER_HI_BYTE, timer, sizeof(timer)) ||
       !this->write_byte_reg16(REG_TIMER_TARGET_STROBE, 1)) {
     ESP_LOGW(TAG, "Setting the wake-up timer failed");
     return;
@@ -309,8 +309,7 @@ void NPM1300Component::update() {
   uint8_t charger_status[3];
   if (!this->status_comm_check(this->read_byte_reg16(REG_VBUSIN_STATUS, &status.vbus) &&
                                this->read_byte_reg16(REG_BCHG_ENABLE_SET, &status.charger_enable) &&
-                               this->read_register16(REG_BCHG_NTC_STATUS, charger_status, sizeof(charger_status)) ==
-                                   i2c::ERROR_OK &&
+                               this->read_bytes_reg16(REG_BCHG_NTC_STATUS, charger_status, sizeof(charger_status)) &&
                                this->read_byte_reg16(REG_BCHG_ERR_REASON, &status.error_reason)))
     return;
   status.ntc = charger_status[0];
@@ -356,7 +355,7 @@ void NPM1300Component::update() {
     // Start the battery voltage (followed by the battery current), NTC, die temperature and system voltage
     // conversions, then the VBUS one
     static constexpr uint8_t START[4] = {1, 1, 1, 1};
-    if (!this->status_comm_check(this->write_register16(REG_ADC_TASK_VBAT, START, sizeof(START)) == i2c::ERROR_OK &&
+    if (!this->status_comm_check(this->write_bytes_reg16(REG_ADC_TASK_VBAT, START, sizeof(START)) &&
                                  this->write_byte_reg16(REG_ADC_TASK_VBUS, 1)))
       return;
     this->set_timeout(READ_TIMEOUT_ID, CONVERSION_TIME_MS, [this]() { this->read_measurements_(); });
@@ -398,7 +397,7 @@ void NPM1300Component::read_measurements_() {
   // ADCIBATMEASSTATUS, then the VBAT, NTC, TEMP and VSYS results, their low bits, VBAT0 to VBAT3 (VBAT2 holds the
   // battery current and VBAT3 the VBUS voltage) and their low bits
   uint8_t adc[11];
-  if (!this->status_comm_result(this->read_register16(REG_ADC_RESULTS, adc, sizeof(adc)) == i2c::ERROR_OK))
+  if (!this->status_comm_result(this->read_bytes_reg16(REG_ADC_RESULTS, adc, sizeof(adc))))
     return;
   // Amperes per code of the battery current, positive while charging and negative while discharging
   float ibat_scale = NAN;

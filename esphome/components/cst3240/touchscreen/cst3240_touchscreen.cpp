@@ -42,7 +42,7 @@ void CST3240Touchscreen::continue_setup_() {
     }
   }
 
-  this->status_comm_check(this->write_register16(cstxxx::REG_NORMAL_MODE, nullptr, 0) == i2c::ERROR_OK);
+  this->status_comm_check(this->write_bytes_reg16(cstxxx::REG_NORMAL_MODE, nullptr, 0));
   this->setup_interrupt_pin_(gpio::INTERRUPT_RISING_EDGE);
   this->setup_complete_ = true;
 }
@@ -53,7 +53,7 @@ void CST3240Touchscreen::update_touches() {
     return;
   }
   uint8_t data[CST3240_REPORT_SIZE];
-  if (!this->status_comm_result(this->read_register16(cstxxx::REG_TOUCH_DATA, data, sizeof(data)) == i2c::ERROR_OK)) {
+  if (!this->status_comm_result(this->read_bytes_reg16(cstxxx::REG_TOUCH_DATA, data, sizeof(data)))) {
     this->skip_update_ = true;
     return;
   }
@@ -89,7 +89,7 @@ void CST3240Touchscreen::update_touches() {
 
 void CST3240Touchscreen::clear_report_() {
   const uint8_t zeros[CST3240_REPORT_SIZE]{};
-  if (this->write_register16(cstxxx::REG_TOUCH_DATA, zeros, sizeof(zeros)) != i2c::ERROR_OK) {
+  if (!this->write_bytes_reg16(cstxxx::REG_TOUCH_DATA, zeros, sizeof(zeros))) {
     ESP_LOGW(TAG, "Failed to clear the report");
   }
 }

@@ -72,7 +72,7 @@ void CST226Touchscreen::continue_setup_() {
       this->y_raw_max_ = this->display_->get_native_height();
     }
   }
-  this->status_comm_check(this->write_register16(cstxxx::REG_NORMAL_MODE, nullptr, 0) == i2c::ERROR_OK);
+  this->status_comm_check(this->write_bytes_reg16(cstxxx::REG_NORMAL_MODE, nullptr, 0));
   this->setup_complete_ = true;
 }
 
