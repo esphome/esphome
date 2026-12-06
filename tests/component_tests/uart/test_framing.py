@@ -37,7 +37,10 @@ def _check(**settings: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("framing", "bus"),
     [
-        *((framing, framing.value) for framing in uart.Framing),
+        (uart.Framing.F_8N1, (8, "NONE", 1)),
+        (uart.Framing.F_8E1, (8, "EVEN", 1)),
+        (uart.Framing.F_8N2, (8, "NONE", 2)),
+        (uart.Framing.F_7E1, (7, "EVEN", 1)),
         # usb_uart channels store stop bits as strings.
         (uart.Framing.F_8N1, (8, "NONE", "1")),
     ],
