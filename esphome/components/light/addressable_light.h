@@ -169,6 +169,29 @@ class AddressableLight : public LightOutput, public Component {
   bool effect_active_{false};
 };
 
+/// Base for a strip driver that keeps `num_leds_` LEDs in a color corrected buffer described by its ChannelColors.
+/// The driver points `accessor_` at `internal_accessor_` once the buffer is ready.
+class BufferedAddressableLight : public AddressableLight {
+ public:
+  int32_t size() const override { return this->num_leds_; }
+  LightTraits get_traits() override { return this->internal_accessor_.channel_colors.traits(); }
+  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->num_leds_); }
+
+  void set_num_leds(uint16_t num_leds) { this->num_leds_ = num_leds; }
+  void set_channel_colors(ChannelColors channel_colors) { this->internal_accessor_.channel_colors = channel_colors; }
+
+ protected:
+  explicit BufferedAddressableLight(ChannelColors channel_colors = {0, 1, 2}, uint16_t num_leds = 0)
+      : num_leds_(num_leds), internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_) {}
+
+  /// The color data of all LEDs, without the effect data.
+  size_t get_buffer_size_() const { return this->num_leds_ * this->internal_accessor_.channel_colors.bytes_per_led(); }
+
+  // Ahead of the accessor so it can sit in the tail padding of AddressableLight
+  uint16_t num_leds_;
+  CorrectedBufferColorAccessor internal_accessor_;
+};
+
 class AddressableLightTransformer : public LightTransformer {
  public:
   AddressableLightTransformer(AddressableLight &light) : light_(light) {}
