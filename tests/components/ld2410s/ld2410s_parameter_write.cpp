@@ -1155,6 +1155,32 @@ TEST_F(LD2410SWriteTest, StateLockWritesOnlyItsParameter) {
   this->loop_at_(now + STEP_MS);
   EXPECT_FALSE(presence.state);
 }
+
+// A lock right after a settings write ends the presence hold that write started
+TEST_F(LD2410SWriteTest, StateLockEndsAPresenceHold) {
+  binary_sensor::BinarySensor presence;
+  this->radar_.set_target_binary_sensor(&presence);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->uart_.queue({0x6E, 0x02, 0x64, 0x00, 0x62});
+  this->loop_at_(now += STEP_MS);
+  ASSERT_TRUE(presence.state);
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  this->sent_ = this->uart_.commands.size();
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 8; pass++)
+    this->loop_at_(now += STEP_MS);
+  ASSERT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            WRITE_COMMANDS);
+  this->uart_.queue({0x6E, 0x00, 0x00, 0x00, 0x62});  // nobody there, hidden by the hold the write started
+  this->loop_at_(now += STEP_MS);
+  ASSERT_TRUE(presence.state);
+  this->radar_.lock_state(1);
+  for (int pass = 0; pass < 6; pass++)
+    this->loop_at_(now += STEP_MS);
+  this->uart_.queue({0x6E, 0x11, 0x00, 0x00, 0x62});
+  this->loop_at_(now + STEP_MS);
+  EXPECT_FALSE(presence.state);
+}
 #endif
 #endif
 

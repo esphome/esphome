@@ -751,7 +751,9 @@ void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, 
   const bool hold = true;
 #endif
   // A second session while the first one's hold runs restarts the detection again, so the hold starts over
-  if (hold && (this->presence_held_ || this->target_)) {
+  if (!hold) {
+    this->presence_held_ = false;  // a hold left from an earlier session would hide the locked state
+  } else if (this->presence_held_ || this->target_) {
     this->presence_held_ = true;
     // now may lie in the future (after the pause); the hold runs from this loop's time
     this->presence_held_at_ = App.get_loop_component_start_time();
