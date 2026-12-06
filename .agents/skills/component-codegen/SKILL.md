@@ -154,13 +154,24 @@ that owns the setters. A call creates the entity only when its key is configured
 returns it (or `None`); extra arguments such as `min_value` or `options` go on the call. The setter defaults
 to `set_<key>_<domain>` on that object (`set_temperature_sensor`, `set_restart_button`), and
 `each(*keys)` creates several keys that use it. Pass a setter only when its name differs, `None` when the hub
-keeps no pointer, and never build one with `getattr` and an f-string. Loops whose setter also takes an index,
-such as `set_gate_threshold(x, n)`, stay as they are.
+keeps no pointer, and never build one with `getattr` and an f-string. Numbered groups (`target_1`.., phases)
+use `indexed(groups, *keys, prefix=...)`, which calls `hub.set_<prefix>_<key>_<domain>(index, entity)` for
+each configured group, index being the group's position in `groups`; with no keys the group itself is the
+entity; `config_order=True` creates a group's entities in the order the user wrote them, so a filter can
+use a sibling above it. Other loops whose setter also takes an index, such as `set_gate_threshold(x, n)`, stay
+as they are.
 ```python
 # my_hub/sensor.py
+# The schema adds these with cv.indexed_keys
+TARGET_KEYS = cv.numbered_keys("target_{}", 3)
+
+
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_MY_HUB_ID])
-    await sensor.sub_sensors(config, hub=hub).each(CONF_TEMPERATURE, CONF_HUMIDITY)
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors.each(CONF_TEMPERATURE, CONF_HUMIDITY)
+    # set_target_x_sensor(0, s) for target_1 and so on
+    await sensors.indexed(TARGET_KEYS, CONF_X, CONF_Y, prefix="target")
 
 
 # my_hub/button.py

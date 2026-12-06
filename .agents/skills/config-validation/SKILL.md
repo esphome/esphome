@@ -24,6 +24,9 @@ both still work.
   how `api` composes `cv.has_exactly_one_key` + `cv.rename_key`.
 - **Common validators:** `cv.int_`, `cv.float_`, `cv.string`, `cv.boolean`, `cv.int_range(min=0,
   max=100)`, `cv.positive_int`, `cv.percentage`.
+- **Numbered groups:** `TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)` names `target_1`..`target_N`
+  (`start=0` for `gate_0`) once; `**cv.indexed_keys(TARGET_KEYS, TARGET_SCHEMA)` adds them as optional keys
+  sharing one schema, and code generation iterates the same `TARGET_KEYS`.
 - **Complex validation:** `cv.All(cv.string, cv.Length(min=1, max=50))`, `cv.Any(cv.int_, cv.string)`.
 - **Platform-specific:** `cv.only_on(["esp32", "esp8266"])`, `esp32.only_on_variant(...)`,
   `cv.only_on_esp32`, `cv.only_on_esp8266`, `cv.only_on_rp2040`.
