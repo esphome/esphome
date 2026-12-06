@@ -997,6 +997,20 @@ def only_on_rp2040(obj):
 only_with_arduino = only_with_framework(Framework.ARDUINO)
 
 
+def numbered_keys(template: str, count: int, *, start: int = 1) -> tuple[str, ...]:
+    """``count`` config keys numbered from ``start``: ``numbered_keys("zone_{}", 2)`` is zone_1, zone_2."""
+    return tuple(template.format(n) for n in range(start, start + count))
+
+
+def indexed_keys(
+    template: str, count: int, schema: typing.Any, *, start: int = 1
+) -> dict[Optional, typing.Any]:
+    """Optional numbered keys sharing ``schema``, to unpack into a ``Schema`` dict."""
+    return {
+        Optional(key): schema for key in numbered_keys(template, count, start=start)
+    }
+
+
 # Adapted from:
 # https://github.com/alecthomas/voluptuous/issues/115#issuecomment-144464666
 def has_at_least_one_key(*keys):

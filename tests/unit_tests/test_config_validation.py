@@ -1842,6 +1842,24 @@ def test_only_with_framework_suggestion_without_docs_path() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [(1, ("zone_1", "zone_2", "zone_3")), (0, ("zone_0", "zone_1", "zone_2"))],
+)
+def test_numbered_keys(start: int, expected: tuple[str, ...]) -> None:
+    assert cv.numbered_keys("zone_{}", 3, start=start) == expected
+
+
+def test_indexed_keys() -> None:
+    """Every numbered key is optional and validated by the shared schema."""
+    schema = cv.Schema(cv.indexed_keys("g{}", 2, cv.int_, start=0))
+    assert schema({"g1": "5"}) == {"g1": 5}
+    with pytest.raises(Invalid, match="extra keys not allowed"):
+        schema({"g2": 1})
+    with pytest.raises(Invalid, match="Expected integer"):
+        schema({"g0": "x"})
+
+
 def test_has_at_least_one_key_not_dict() -> None:
     with pytest.raises(Invalid, match="expected dictionary"):
         cv.has_at_least_one_key("a", "b")([])

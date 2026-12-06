@@ -1515,6 +1515,43 @@ async def test_sub_entities_hub_setter_unbound(
         await sub("x")
 
 
+@pytest.mark.asyncio
+async def test_sub_entities_indexed(setup_test_environment: list[str]) -> None:
+    """indexed() passes each group's position, with the prefix in the setter name."""
+    hub = MockObj("hub", "->")
+    config = {
+        "target_1": {"x": {CONF_ID: "x1"}, "y": {CONF_ID: "y1"}},
+        "target_3": {"y": {CONF_ID: "y3"}},
+    }
+    sub = entity_helpers.SubEntities(_new_child, config, hub=hub, domain="sensor")
+
+    await sub.indexed(("target_1", "target_2", "target_3"), "x", "y", prefix="target")
+    await sub.indexed(("target_1",), "x")
+    assert setup_test_environment == [
+        "hub->set_target_x_sensor(0, x1)",
+        "hub->set_target_y_sensor(0, y1)",
+        "hub->set_target_y_sensor(2, y3)",
+        "hub->set_x_sensor(0, x1)",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_indexed_group_entity(
+    setup_test_environment: list[str],
+) -> None:
+    """Without keys each group is the entity itself."""
+    hub = MockObj("hub", "->")
+    config = {"zone_2": {CONF_ID: "z2"}}
+    sub = entity_helpers.SubEntities(
+        _new_child, config, hub=hub, domain="binary_sensor"
+    )
+
+    await sub.indexed(("zone_1", "zone_2"), prefix="zone")
+    assert setup_test_environment == ["hub->set_zone_binary_sensor(1, z2)"]
+    with pytest.raises(ValueError, match="without keys needs prefix="):
+        await sub.indexed(("zone_1", "zone_2"))
+
+
 @pytest.mark.parametrize(
     ("sub_fn", "domain"),
     [
