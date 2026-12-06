@@ -42,12 +42,14 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_IP_ADDRESS): text_sensor.text_sensor_schema(
             IPAddressWiFiInfo, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ).extend(
-            {
-                cv.Optional(f"address_{x}"): text_sensor.text_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                )
-                for x in range(5)
-            }
+            cv.indexed_keys(
+                "address_{}",
+                5,
+                text_sensor.text_sensor_schema(
+                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC
+                ),
+                start=0,
+            )
         ),
         cv.Optional(CONF_SCAN_RESULTS): text_sensor.text_sensor_schema(
             ScanResultsWiFiInfo, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
