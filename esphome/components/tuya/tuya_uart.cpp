@@ -24,7 +24,7 @@ namespace esphome::tuya {
 
 ESPHOME_LOG_TAG(TAG, "tuya");
 
-static constexpr uint32_t HEARTBEAT_INTERVAL_ID = 0;
+static constexpr uint32_t HEARTBEAT_TIMEOUT_ID = 0;
 static constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
 static constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
 static constexpr uint32_t FORCE_TIME_SYNC_INTERVAL_ID = 3;
@@ -161,7 +161,7 @@ void TuyaUART::loop() {
 
 // A timeout that sets itself again: a change of the interval keeps the time of the last heartbeat
 void TuyaUART::schedule_heartbeat_(uint32_t delay) {
-  this->set_timeout(HEARTBEAT_INTERVAL_ID, delay, [this] {
+  this->set_timeout(HEARTBEAT_TIMEOUT_ID, delay, [this] {
     this->schedule_heartbeat_(this->working_mode_received_ ? HEARTBEAT_INTERVAL : INIT_HEARTBEAT_INTERVAL);
     this->send_heartbeat_();
   });
@@ -372,7 +372,7 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         this->queried_datapoint_answered_ = this->queried_datapoint_pending_;
         this->queried_datapoint_answer_time_ = App.get_loop_component_start_time();
       }
-      this->command_queue_.erase(command_queue_.begin());
+      this->command_queue_.erase(this->command_queue_.begin());
     }
 #ifdef USE_TUYA_MCU_WATCHDOG
     // answered at the first send and within the reply wait: a blocked loop pass reads an overdue reply here
@@ -421,6 +421,8 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         this->init_state_ = TuyaInitState::INIT_HEARTBEAT;
         this->init_failure_logged_ = false;
         this->datapoint_query_misses_ = 0;
+        // the datapoint query of the new initialization brings every value
+        this->queried_datapoint_pending_ = false;
         if (!this->heartbeat_) {
           // the end of the first initialization stopped it
           this->start_init_retry_();
@@ -818,8 +820,10 @@ void TuyaUART::process_command_queue_() {
   uint32_t now = millis();
   uint32_t delay = now - this->last_command_timestamp_;
 
-  // A reply still coming in, or held behind a corrupt length, is waited for
-  if (this->expected_response_.has_value() && delay > RESPONSE_TIMEOUT && !this->reader_.receiving()) {
+  // A reply still coming in, or held behind a corrupt length, is waited for. So are bytes not read yet: a timer
+  // or a write may call this ahead of the read of a loop that started late
+  if (this->expected_response_.has_value() && delay > RESPONSE_TIMEOUT && !this->reader_.receiving() &&
+      this->available() == 0) {
     this->expected_response_.reset();
     if (this->command_queue_.empty()) {
       // a reply wait always has its command at the front of the queue
@@ -1059,13 +1063,18 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
   // writes can be commands (a cover gets STOP, then OPEN): each of them is sent, in its order
   const bool forced = this->forced_command_;
   if (!forced && datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
-    for (size_t i = this->head_on_wire_() ? 1 : 0; i < this->command_queue_.size(); i++) {
+    const size_t first = this->head_on_wire_() ? 1 : 0;
+    for (size_t i = this->command_queue_.size(); i-- > first;) {
       TuyaCommand &waiting = this->command_queue_[i];
-      if (waiting.cmd == TuyaCommandType::DATAPOINT_DELIVER && !waiting.forced && !waiting.payload.empty() &&
-          waiting.payload[0] == datapoint_id) {
-        waiting.payload = std::move(buffer);
-        return;
-      }
+      if (waiting.cmd != TuyaCommandType::DATAPOINT_DELIVER || waiting.payload.size() < 2 ||
+          waiting.payload[0] != datapoint_id)
+        continue;
+      // the last write of the datapoint only: ahead of a forced, raw or string one the order would change
+      const auto waiting_type = static_cast<TuyaDatapointType>(waiting.payload[1]);
+      if (waiting.forced || waiting_type == TuyaDatapointType::RAW || waiting_type == TuyaDatapointType::STRING)
+        break;
+      waiting.payload = std::move(buffer);
+      return;
     }
   }
   if (this->command_queue_.size() >= MAX_QUEUED_COMMANDS) {
@@ -1080,6 +1089,11 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
 }
 
 void TuyaUART::republish_datapoint_(uint8_t datapoint_id) {
+  // a newer write of the datapoint waits: the entities keep its value until the MCU answers it
+  if (std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [datapoint_id](const TuyaCommand &c) {
+        return c.cmd == TuyaCommandType::DATAPOINT_DELIVER && !c.payload.empty() && c.payload[0] == datapoint_id;
+      }))
+    return;
   if (std::find(this->ignore_mcu_update_on_datapoints_.begin(), this->ignore_mcu_update_on_datapoints_.end(),
                 datapoint_id) != this->ignore_mcu_update_on_datapoints_.end()) {
     ESP_LOGW(TAG, "Datapoint %u ignores MCU updates, its entities keep the value not sent", datapoint_id);
