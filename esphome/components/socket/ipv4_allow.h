@@ -3,6 +3,7 @@
 #include "headers.h"
 #include "socket.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -64,7 +65,7 @@ class Ipv4Allow {
 
   const Ipv4AllowEntry *entries_{nullptr};
   size_t count_{0};
-  uint32_t last_reject_log_ms_{0};
+  RateLimiter<REJECT_LOG_INTERVAL_MS> reject_log_;
 };
 
 }  // namespace esphome::socket

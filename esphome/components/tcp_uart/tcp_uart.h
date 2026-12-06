@@ -140,6 +140,7 @@ class TcpUart : public uart::UARTComponent, public Component {
 #endif
 
   static constexpr size_t RX_BUFFER_SIZE = 1024;
+  static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 
   Link link_;
 #ifdef USE_SOCKET_TCP_LISTENER
@@ -148,7 +149,7 @@ class TcpUart : public uart::UARTComponent, public Component {
 #ifdef USE_SENSOR
   uint32_t disconnects_{0};
 #endif
-  uint32_t last_drop_log_ms_{0};
+  RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
 #ifdef USE_TCP_UART_MAX_CONNECTIONS
   // Slots 1 and up; slot 0 is link_, which also holds the port and the listener's retry clock.
   FixedVector<Link> extra_;
