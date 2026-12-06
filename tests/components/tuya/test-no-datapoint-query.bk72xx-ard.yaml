@@ -1,0 +1,6 @@
+# MCU that does not answer the datapoint query
+packages:
+  uart: !include ../../test_build_components/common/uart/bk72xx-ard.yaml
+
+tuya:
+  datapoint_query: false
