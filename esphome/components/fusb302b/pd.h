@@ -95,10 +95,11 @@ struct VbusVoltageSearch {
   uint8_t next_code() const { return this->low_ + (this->high_ - this->low_) / 2; }
   void advance(bool above) {
     const uint8_t code = this->next_code();
-    if (above)
+    if (above) {
       this->low_ = code + 1;
-    else
+    } else {
       this->high_ = code;
+    }
   }
   bool done() const { return this->low_ == this->high_; }
   uint16_t result_mv() const {
