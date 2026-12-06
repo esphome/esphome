@@ -630,7 +630,7 @@ void EntityTransport::receive_data_(std::span<const uint8_t> packet, uint32_t di
 
 void EntityTransport::request_dictionary_(uint32_t dictionary_id) {
   uint32_t now = App.get_loop_component_start_time();
-  if (!this->request_limit_.ready(now))
+  if (!this->dictionary_request_.ready(now))
     return;
   uint8_t packet[HEADER_SIZE] = {PACKET_REQUEST};
   put_uint32(packet + 1, dictionary_id);
@@ -639,7 +639,7 @@ void EntityTransport::request_dictionary_(uint32_t dictionary_id) {
     ESP_LOGV(TAG, "Request for dictionary %08" PRIX32 " not accepted", dictionary_id);
     return;
   }
-  this->request_limit_.mark(now);
+  this->dictionary_request_.mark(now);
   ESP_LOGD(TAG, "Requested dictionary %08" PRIX32, dictionary_id);
 }
 

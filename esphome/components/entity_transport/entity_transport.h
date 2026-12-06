@@ -163,7 +163,7 @@ class EntityTransport : public Component {
   uint32_t update_interval_ms_{0};
   uint32_t remote_timeout_ms_{0};
   uint32_t dictionary_id_{0};
-  RateLimiter<REQUEST_INTERVAL_MS> request_limit_;
+  RateLimiter<REQUEST_INTERVAL_MS> dictionary_request_;
   uint32_t refused_since_ms_{0};  // when the interface began refusing every packet
   uint32_t rx_dictionary_id_{0};  // the dictionary whose parts are arriving
   // The last dictionary ids received in full, so a provider whose dictionary names none of our entities is not asked

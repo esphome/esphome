@@ -372,7 +372,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
 
 #if defined(USE_MQTT_IDF_ENQUEUE)
   static constexpr uint32_t DROP_LOG_INTERVAL_MS = 10000;
-  RateLimiter<DROP_LOG_INTERVAL_MS> dropped_log_;
+  RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
 #endif
 };
 
