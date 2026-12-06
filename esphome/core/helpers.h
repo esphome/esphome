@@ -1691,6 +1691,17 @@ template<typename T, enable_if_t<(std::is_same<T, float>::value), int> = 0>
 optional<T> parse_number(const std::string &str) {
   return parse_number<T>(str.c_str());
 }
+/// Parse a number from a StringRef without building a std::string; input of 32 characters or more falls back to one.
+/// S is a template parameter so this compiles while StringRef is only forward-declared here.
+template<typename T, typename S>
+  requires std::same_as<S, StringRef> && (std::is_integral_v<T> || std::is_same_v<T, float>)
+optional<T> parse_number(const S &str) {
+  char buf[32];
+  if (str.size() >= sizeof(buf))
+    return parse_number<T>(str.str());
+  buf[str.copy(buf, sizeof(buf) - 1)] = '\0';
+  return parse_number<T>(buf);
+}
 
 /** Parse bytes from a hex-encoded string into a byte array.
  *
@@ -2215,6 +2226,13 @@ template<typename... Ts> struct Callback<void(Ts...)> {
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
 
+/// Header of a LazyCallbackManager block; the callbacks follow it in the same allocation.
+struct alignas(void *) CallbackBlockHeader {
+  uint16_t size;
+};
+/// Append one entry to a LazyCallbackManager block (null for none), reallocating it. Defined in helpers.cpp.
+void callback_block_append(CallbackBlockHeader *&block, const void *entry, size_t elem_size);
+
 template<typename... X> class CallbackManager;
 
 /** Helper class to allow having multiple subscribers to a callback.
@@ -2270,7 +2288,6 @@ template<typename... Ts> class CallbackManager<void(Ts...)> {
   void operator()(const Ts &...args) { this->call(args...); }
 
  protected:
-  template<typename...> friend class LazyCallbackManager;
   /// Non-template core to avoid code duplication per lambda type.
   /// Inline fast path; cold growth path is in helpers.cpp via callback_manager_grow().
   void add_(CbType cb) {
@@ -2327,19 +2344,22 @@ template<typename... X> class LazyCallbackManager;
  *
  * Memory overhead comparison (32-bit systems):
  * - CallbackManager: 8 bytes (pointer + uint16 size + uint16 capacity)
- * - LazyCallbackManager: 4 bytes (nullptr pointer)
+ * - LazyCallbackManager: 4 bytes (nullptr pointer); the first add() allocates one block holding
+ *   the count and the callbacks, and each later add() grows it by one entry
  *
- * Uses plain pointer instead of unique_ptr to avoid template instantiation overhead.
  * The class is explicitly non-copyable/non-movable for Rule of Five compliance.
  *
  * @tparam Ts The arguments for the callbacks, wrapped in void().
  */
 template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
+  using CbType = Callback<void(Ts...)>;
+  static_assert(std::is_trivially_copyable_v<CbType>, "Callback must be trivially copyable");
+  static_assert(alignof(CbType) <= alignof(CallbackBlockHeader), "callbacks must fit the block alignment");
+
  public:
   LazyCallbackManager() = default;
-  /// Destructor - clean up allocated CallbackManager if any.
   /// In practice this never runs (entities live for device lifetime) but included for correctness.
-  ~LazyCallbackManager() { delete this->callbacks_; }
+  ~LazyCallbackManager() { ::operator delete(this->block_); }
 
   // Non-copyable and non-movable (entities are never copied or moved)
   LazyCallbackManager(const LazyCallbackManager &) = delete;
@@ -2347,37 +2367,34 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   LazyCallbackManager(LazyCallbackManager &&) = delete;
   LazyCallbackManager &operator=(LazyCallbackManager &&) = delete;
 
-  /// Add any callable. Allocates the underlying CallbackManager on first use.
-  template<typename F> void add(F &&callback) { this->add_(Callback<void(Ts...)>::create(std::forward<F>(callback))); }
+  /// Add any callable. Allocates the block on first use.
+  template<typename F> void add(F &&callback) { this->add_(CbType::create(std::forward<F>(callback))); }
 
   /// Call all callbacks in this manager. No-op if no callbacks registered.
   /// The null check is always inline so an empty list costs no call.
   inline void ESPHOME_ALWAYS_INLINE call(const Ts &...args) {
-    if (this->callbacks_ != nullptr)
-      call_all(this->callbacks_, args...);
+    if (this->block_ != nullptr)
+      call_all(this->block_, args...);
   }
 
   /// Return the number of registered callbacks.
-  size_t size() const { return this->callbacks_ ? this->callbacks_->size() : 0; }
+  size_t size() const { return this->block_ ? this->block_->size : 0; }
 
   /// Check if any callbacks are registered.
-  bool empty() const { return this->callbacks_ == nullptr; }
+  bool empty() const { return this->block_ == nullptr; }
 
   /// Call all callbacks in this manager.
   void operator()(const Ts &...args) { this->call(args...); }
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
-  void add_(Callback<void(Ts...)> cb) {
-    if (!this->callbacks_) {
-      this->callbacks_ = new CallbackManager<void(Ts...)>();
-    }
-    this->callbacks_->add_(cb);
-  }
-  /// Allocated only by add_(), and nothing removes callbacks, so an allocated list is never empty.
-  CallbackManager<void(Ts...)> *callbacks_{nullptr};
+  void add_(CbType cb) { callback_block_append(this->block_, &cb, sizeof(CbType)); }
+  /// Allocated only by add_(), and nothing removes callbacks, so an allocated block is never empty.
+  CallbackBlockHeader *block_{nullptr};
 
  private:
+  static CbType *entries(CallbackBlockHeader *block) { return reinterpret_cast<CbType *>(block + 1); }
+
   template<typename T> struct FitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
   /// Small trivially copyable arguments by value (a reference makes every caller spill them); others are borrowed.
   /// D defers the check to the first call, when Ts may be complete; the class itself accepts incomplete Ts.
@@ -2388,10 +2405,9 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   };
 
   /// Left to GCC to inline: one call site inlines it, several share it out of line.
-  template<typename D = void>
-  static void call_all(CallbackManager<void(Ts...)> *cbs, typename Arg<Ts, D>::type... args) {
-    auto *it = cbs->data_;
-    auto *end = it + cbs->size_;
+  template<typename D = void> static void call_all(CallbackBlockHeader *block, typename Arg<Ts, D>::type... args) {
+    auto *it = entries(block);
+    auto *end = it + block->size;
     do {
       it->call(args...);
     } while (++it != end);

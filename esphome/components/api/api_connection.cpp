@@ -1674,23 +1674,26 @@ static void send_serial_proxy_ack(APIConnection *conn, uint32_t instance, enums:
 }
 
 void APIConnection::on_serial_proxy_configure_request(const SerialProxyConfigureRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
-  if (msg.instance >= proxies.size()) {
+  auto proxies = App.get_serial_proxies();
+  if (msg.instance >= SERIAL_PROXY_COUNT) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range (max %" PRIu32 ")", msg.instance,
-             static_cast<uint32_t>(proxies.size()));
+             static_cast<uint32_t>(SERIAL_PROXY_COUNT));
     send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_CONFIGURE,
                           enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
     return;
   }
-  serial_proxy::SerialProxyResult result = proxies[msg.instance]->configure(
-      this, msg.baudrate, msg.flow_control, static_cast<uint8_t>(msg.parity), msg.stop_bits, msg.data_size);
-  send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_CONFIGURE,
+  proxies[msg.instance]->configure(this, msg.baudrate, msg.flow_control, static_cast<uint8_t>(msg.parity),
+                                   msg.stop_bits, msg.data_size);
+}
+
+void APIConnection::send_serial_proxy_configure_result(uint32_t instance, serial_proxy::SerialProxyResult result) {
+  send_serial_proxy_ack(this, instance, enums::SERIAL_PROXY_REQUEST_TYPE_CONFIGURE,
                         serial_proxy_result_to_status(result));
 }
 
 void APIConnection::on_serial_proxy_write_request(const SerialProxyWriteRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
-  if (msg.instance >= proxies.size()) {
+  auto proxies = App.get_serial_proxies();
+  if (msg.instance >= SERIAL_PROXY_COUNT) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     return;
   }
@@ -1698,8 +1701,8 @@ void APIConnection::on_serial_proxy_write_request(const SerialProxyWriteRequest 
 }
 
 void APIConnection::on_serial_proxy_set_modem_pins_request(const SerialProxySetModemPinsRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
-  if (msg.instance >= proxies.size()) {
+  auto proxies = App.get_serial_proxies();
+  if (msg.instance >= SERIAL_PROXY_COUNT) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODEM_PINS,
                           enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
@@ -1711,10 +1714,10 @@ void APIConnection::on_serial_proxy_set_modem_pins_request(const SerialProxySetM
 }
 
 void APIConnection::on_serial_proxy_get_modem_pins_request(const SerialProxyGetModemPinsRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
+  auto proxies = App.get_serial_proxies();
   SerialProxyGetModemPinsResponse resp{};
   resp.instance = msg.instance;
-  if (msg.instance >= proxies.size()) {
+  if (msg.instance >= SERIAL_PROXY_COUNT) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     // Pre-1.16 clients do not read the status field and would take this error
     // for a successful "both pins deasserted" answer; let them time out as before
@@ -1747,8 +1750,8 @@ void APIConnection::send_serial_proxy_identity(const SerialProxyIdentity &msg) {
 }
 
 void APIConnection::on_serial_proxy_request(const SerialProxyRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
-  if (msg.instance >= proxies.size()) {
+  auto proxies = App.get_serial_proxies();
+  if (msg.instance >= SERIAL_PROXY_COUNT) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     send_serial_proxy_ack(this, msg.instance, msg.type, enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
     return;
@@ -1779,8 +1782,8 @@ void APIConnection::on_serial_proxy_request(const SerialProxyRequest &msg) {
 }
 
 void APIConnection::on_serial_proxy_set_mode_request(const SerialProxySetModeRequest &msg) {
-  auto &proxies = App.get_serial_proxies();
-  if (msg.instance >= proxies.size()) {
+  auto proxies = App.get_serial_proxies();
+  if (msg.instance >= SERIAL_PROXY_COUNT) {
     ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
     send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODE,
                           enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
@@ -2657,95 +2660,22 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
   // All other message types use function pointer lookup via switch
   MessageCreatorPtr func = nullptr;
 
-// Macros to reduce repetitive switch cases
-#define CASE_STATE_INFO(entity_name, StateResp, InfoResp) \
-  case StateResp::MESSAGE_TYPE: \
-    func = &try_send_##entity_name##_state; \
-    break; \
-  case InfoResp::MESSAGE_TYPE: \
-    func = &try_send_##entity_name##_info; \
-    break;
-#define CASE_INFO_ONLY(entity_name, InfoResp) \
-  case InfoResp::MESSAGE_TYPE: \
-    func = &try_send_##entity_name##_info; \
-    break;
-
   switch (item.message_type) {
-#ifdef USE_BINARY_SENSOR
-    CASE_STATE_INFO(binary_sensor, BinarySensorStateResponse, ListEntitiesBinarySensorResponse)
-#endif
-#ifdef USE_COVER
-    CASE_STATE_INFO(cover, CoverStateResponse, ListEntitiesCoverResponse)
-#endif
-#ifdef USE_FAN
-    CASE_STATE_INFO(fan, FanStateResponse, ListEntitiesFanResponse)
-#endif
-#ifdef USE_LIGHT
-    CASE_STATE_INFO(light, LightStateResponse, ListEntitiesLightResponse)
-#endif
-#ifdef USE_SENSOR
-    CASE_STATE_INFO(sensor, SensorStateResponse, ListEntitiesSensorResponse)
-#endif
-#ifdef USE_SWITCH
-    CASE_STATE_INFO(switch, SwitchStateResponse, ListEntitiesSwitchResponse)
-#endif
-#ifdef USE_BUTTON
-    CASE_INFO_ONLY(button, ListEntitiesButtonResponse)
-#endif
-#ifdef USE_TEXT_SENSOR
-    CASE_STATE_INFO(text_sensor, TextSensorStateResponse, ListEntitiesTextSensorResponse)
-#endif
-#ifdef USE_CLIMATE
-    CASE_STATE_INFO(climate, ClimateStateResponse, ListEntitiesClimateResponse)
-#endif
-#ifdef USE_NUMBER
-    CASE_STATE_INFO(number, NumberStateResponse, ListEntitiesNumberResponse)
-#endif
-#ifdef USE_DATETIME_DATE
-    CASE_STATE_INFO(date, DateStateResponse, ListEntitiesDateResponse)
-#endif
-#ifdef USE_DATETIME_TIME
-    CASE_STATE_INFO(time, TimeStateResponse, ListEntitiesTimeResponse)
-#endif
-#ifdef USE_DATETIME_DATETIME
-    CASE_STATE_INFO(datetime, DateTimeStateResponse, ListEntitiesDateTimeResponse)
-#endif
-#ifdef USE_TEXT
-    CASE_STATE_INFO(text, TextStateResponse, ListEntitiesTextResponse)
-#endif
-#ifdef USE_SELECT
-    CASE_STATE_INFO(select, SelectStateResponse, ListEntitiesSelectResponse)
-#endif
-#ifdef USE_LOCK
-    CASE_STATE_INFO(lock, LockStateResponse, ListEntitiesLockResponse)
-#endif
-#ifdef USE_VALVE
-    CASE_STATE_INFO(valve, ValveStateResponse, ListEntitiesValveResponse)
-#endif
-#ifdef USE_MEDIA_PLAYER
-    CASE_STATE_INFO(media_player, MediaPlayerStateResponse, ListEntitiesMediaPlayerResponse)
-#endif
-#ifdef USE_ALARM_CONTROL_PANEL
-    CASE_STATE_INFO(alarm_control_panel, AlarmControlPanelStateResponse, ListEntitiesAlarmControlPanelResponse)
-#endif
-#ifdef USE_WATER_HEATER
-    CASE_STATE_INFO(water_heater, WaterHeaterStateResponse, ListEntitiesWaterHeaterResponse)
-#endif
-#ifdef USE_CAMERA
-    CASE_INFO_ONLY(camera, ListEntitiesCameraResponse)
-#endif
-#ifdef USE_INFRARED
-    CASE_INFO_ONLY(infrared, ListEntitiesInfraredResponse)
-#endif
-#ifdef USE_RADIO_FREQUENCY
-    CASE_INFO_ONLY(radio_frequency, ListEntitiesRadioFrequencyResponse)
-#endif
-#ifdef USE_EVENT
-    CASE_INFO_ONLY(event, ListEntitiesEventResponse)
-#endif
-#ifdef USE_UPDATE
-    CASE_STATE_INFO(update, UpdateStateResponse, ListEntitiesUpdateResponse)
-#endif
+// Entity cases (generated from api_entity_types.h)
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define API_ENTITY_TYPE_(type, name, info) \
+  case info::MESSAGE_TYPE: \
+    func = &try_send_##name##_info; \
+    break;
+#define API_STATE_ENTITY_TYPE_(type, name, info, state, callback) \
+  case state::MESSAGE_TYPE: \
+    func = &try_send_##name##_state; \
+    break; \
+    API_ENTITY_TYPE_(type, name, info)
+#include "api_entity_types.h"
+#undef API_ENTITY_TYPE_
+#undef API_STATE_ENTITY_TYPE_
+    // NOLINTEND(bugprone-macro-parentheses)
     // Special messages (not entity state/info)
     case ListEntitiesDoneResponse::MESSAGE_TYPE:
     case DisconnectRequest::MESSAGE_TYPE:
@@ -2755,9 +2685,6 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
     default:
       return 0;
   }
-
-#undef CASE_STATE_INFO
-#undef CASE_INFO_ONLY
 
   return func(item.entity, this, remaining_size);
 }
