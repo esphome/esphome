@@ -468,7 +468,9 @@ UINT16_MS = cv.time_period_range(
 )
 
 # 0x1017, sent from loop() (every 16 ms by default): a shorter producer time couldn't be kept
-HEARTBEAT_INTERVAL = cv.time_period_range(UINT16_MS, min="100ms")
+HEARTBEAT_INTERVAL = cv.time_period_range(
+    cv.positive_time_period_milliseconds, min="100ms", max="65535ms"
+)
 
 # 0x1018; vendor ids are assigned by CiA
 IDENTITY_SCHEMA = cv.Schema(
