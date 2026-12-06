@@ -270,6 +270,10 @@ file does, and it is the authority when they disagree. The most useful starting 
     *   **Pin interrupt that only wakes `loop()`:** `setup_wake_interrupt(pin, this, gpio::INTERRUPT_FALLING_EDGE)`
         (`esphome/core/gpio.h`) sets the pin up and attaches one ISR shared by every component; it returns false for
         a null or expander pin, which is then polled.
+    *   **Addressable LED strip with a color buffer:** derive from `light::BufferedAddressableLight`, which gives
+        `size()`, `get_traits()`, `clear_effect_data()`, `num_leds_` and `internal_accessor_`; code generation passes
+        the LED count and channel colors to the constructor, and `setup()` points `accessor_` at `internal_accessor_`
+        once the buffer is ready.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member
