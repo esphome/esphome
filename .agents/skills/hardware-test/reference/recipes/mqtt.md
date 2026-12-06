@@ -187,8 +187,9 @@ the periodic `HBM T` lines, which need no message), `seq` (stream and bursts whi
 64 B from a fresh boot), `ret` (300 retained on reconnect), `ovr` (201 byte topic, `inject` over max), `flood` (spin
 the loop while a flood arrives so allocations fail in the network context), `slow` (50 ms handlers, loop gap and
 Wi-Fi or MQTT drops).
-`mq.py` output and errors go to `NAME-mq.log`; it exits 1 when a step stops getting reports (`RESULT STEP
-unresponsive`). `drop_logs` counts the queue's `Dropped` warnings (too many waiting, too long or out of memory).
+`ovr` needs `--inj-max` set to the config's `maxp` (8192 on the ESP8266, 65535 on the others). `mq.py` output and
+errors go to `NAME-mq.log`; it exits 1 when a step stops getting reports or reconnects (`RESULT STEP unresponsive`).
+`drop_logs` counts the queue's `Dropped` warnings (too many waiting, too long or out of memory).
 `dc.py` runs its own broker (`mosq.conf` moved to 18856) and forces disconnects: broker kill, proxy drop, client id
 takeover and `mqdis` (device-side disable), `--burst` with a burst in flight. `runmq.sh` cannot make that build; start
 a second proxy with `python3 mqproxy.py 0.0.0.0 18857 127.0.0.1 18856 18858 proxy-dc.log`, build and upload with

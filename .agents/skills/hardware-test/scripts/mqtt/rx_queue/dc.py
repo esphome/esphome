@@ -52,28 +52,28 @@ def main():
 
     def start_broker():
         with mlog.open("a", encoding="utf-8") as f:
-            return subprocess.Popen(["mosquitto", "-c", str(conf)], stdout=f, stderr=f)
+            b = subprocess.Popen(["mosquitto", "-c", str(conf)], stdout=f, stderr=f)
+        time.sleep(1)
+        if b.poll() is not None:
+            # usually a leftover broker holding the port; kill mode would not reach it
+            raise SystemExit(f"mosquitto exited, see {mlog}")
+        return b
 
     broker = start_broker()
     pub = mqtt.Client(client_id=f"dcpub-{p}")
     try:
-        time.sleep(1)
         log(f"START {p} broker_pid={broker.pid}")
         if dev.wait("HBMEV CONNECTED", 0, 90) is None:
-            log("never connected")
-        while True:
-            try:
-                pub.connect(a.host, a.port, 30)
-                break
-            except OSError:
-                time.sleep(0.5)
+            raise SystemExit("the device never connected")
+        pub.connect(a.host, a.port, 30)
         pub.loop_start()
         seq = [0]
 
         def burst(n, rate):
             for _ in range(n):
-                pub.publish(f"{p}/b", b"%08u|" % seq[0] + b"q" * 40, qos=0)
-                seq[0] += 1
+                # while the broker is down the publish fails; count only what left, or sgap blames the device
+                if pub.publish(f"{p}/b", b"%08u|" % seq[0] + b"q" * 40, qos=0).rc == 0:
+                    seq[0] += 1
                 time.sleep(1 / rate)
 
         time.sleep(3)

@@ -11,7 +11,6 @@ import re
 import socket
 import sys
 import time
-import traceback
 
 import paho.mqtt.client as mqtt
 
@@ -22,11 +21,16 @@ def kv(s):
     return dict(re.findall(r"(\w+)=([\d,/]+)", s))
 
 
+class Unresponsive(Exception):
+    """The device sent no report, heartbeat or reconnect in time (a reset or a hang)."""
+
+
 def ctrl(port, line):
     """Send one control line to mqproxy.py."""
-    with socket.create_connection(("127.0.0.1", port)) as s:
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
         s.sendall(f"{line}\n".encode())
-        s.recv(10)
+        if not s.recv(10).startswith(b"ok"):
+            raise RuntimeError(f"mqproxy.py did not accept {line!r}")
 
 
 def logger(path):
@@ -107,7 +111,9 @@ def main():
     ap.add_argument("--flood-busy", type=int, default=300)
     ap.add_argument("--flood-s", type=int, default=25)
     ap.add_argument("--flood-size", type=int, default=64)
-    ap.add_argument("--inj-max", type=int, default=8192)
+    ap.add_argument(
+        "--inj-max", type=int, help="the config's max_payload_size, for ovr's inject"
+    )
     ap.add_argument("--cut-rounds", type=int, default=5)
     ap.add_argument("--cut-at", type=int, default=300)
     ap.add_argument("--extra-drops", type=int, default=3)
@@ -128,19 +134,25 @@ def main():
     time.sleep(1)
 
     def pub(t, p, qos=1, retain=False):
-        c.publish(t, p, qos=qos, retain=retain).wait_for_publish()
+        c.publish(t, p, qos=qos, retain=retain).wait_for_publish(timeout=10)
 
     def cmd(s):
         pub(f"{P}/cmd", s)
 
-    def report(tag="REP"):
+    def report(tag="REP", need=True):
         n = dev.nlines()
         cmd("rep" if tag == "REP" else "win")
         for _ in range(60):
             time.sleep(0.25)
             if r := dev.last(tag, n):
                 return r
+        if need:
+            raise Unresponsive(f"no HBM {tag}")
         return None
+
+    def reconnected(n0):
+        if dev.wait("HBMEV CONNECTED", n0, 60) is None:
+            raise Unresponsive("no reconnect")
 
     def boots():
         return dev.count("HBMBOOT")
@@ -287,7 +299,7 @@ def main():
                 last, stable = -1, 0
                 for _ in range(120):
                     time.sleep(2)
-                    r = report()
+                    r = report(need=False)
                     if r is None:
                         if boots() != b0:
                             break
@@ -322,6 +334,10 @@ def main():
                 log(
                     f"RESULT ovr longtopic len={len(long_t)} dispatched={int(r1['m'].split(',')[3]) - int(m0)} free_before={r0['free']} free_after={r1['free']} resets={boots() - b0}"
                 )
+                if a.inj_max is None:
+                    failed = True
+                    log("RESULT ovr inject skipped: pass --inj-max (the config's maxp)")
+                    continue
                 for size in (a.inj_max + 1, a.inj_max, a.inj_max + 1):
                     n0 = dev.nlines()
                     cmd(f"inject {size}")
@@ -336,8 +352,9 @@ def main():
                 # LibreTiny keeps a cut-off message until the next message's first chunk: measure it from the periodic
                 # HBM T lines, which need no message
                 def t_free():
-                    r = dev.next_hbm("T")
-                    return int(r["free"]) if r else -1
+                    if r := dev.next_hbm("T"):
+                        return int(r["free"])
+                    raise Unresponsive("no HBM T")
 
                 time.sleep(3)
                 report()
@@ -346,13 +363,13 @@ def main():
                     n0 = dev.nlines()
                     ctrl(a.ctrl, f"cut {P}/cut {a.cut_at} 0.4")
                     pub(f"{P}/cut", b"C" * a.cutsize)
-                    dev.wait("HBMEV CONNECTED", n0, 60)
+                    reconnected(n0)
                     held1 = t_free()
                     # more disconnects with no message in between
                     for _ in range(a.extra_drops):
                         n2 = dev.nlines()
                         ctrl(a.ctrl, f"drop {P}-")
-                        dev.wait("HBMEV CONNECTED", n2, 60)
+                        reconnected(n2)
                     held2 = t_free()
                     # then the next message (the rep command)
                     report()
@@ -380,7 +397,7 @@ def main():
                     time.sleep(5)
                     r1 = None
                     for _ in range(6):
-                        r1 = report()
+                        r1 = report(need=False)
                         if r1:
                             break
                         time.sleep(5)
@@ -391,6 +408,8 @@ def main():
                     log(
                         f"RESULT flood rnd={rnd} n={a.flood_n} got={got} drop_logs={drops} free_before={r0['free']} free_after={r1 and r1['free']} wmin={r1 and r1['wmin']} responsive={r1 is not None} resets={boots() - bb}"
                     )
+                    if r1 is None:
+                        raise Unresponsive("no HBM REP after the flood")
             elif step == "slow":
                 for rep in range(a.slow_reps):
                     time.sleep(3)
@@ -436,11 +455,10 @@ def main():
                     for k in range(a.ret):
                         c.publish(f"{P}/ret/{k:04d}", b"", qos=1, retain=True)
                     time.sleep(2)
-        except (TypeError, KeyError):
-            # report() gave None: the device reset or stopped answering, which is what the steps look for
+        except Unresponsive as e:
+            # the device reset or stopped answering, which is what the steps look for
             failed = True
-            log(f"RESULT {step} unresponsive resets={boots() - b0}")
-            log(traceback.format_exc().strip().splitlines()[-1])
+            log(f"RESULT {step} unresponsive ({e}) resets={boots() - b0}")
     log(
         f"END boots={boots()} exceptions={dev.count('Exception')} oom={dev.count('OOM')}"
     )
