@@ -18,22 +18,19 @@ CONFIG_SCHEMA = cv.Schema(
         ),
     }
 ).extend(
-    {
-        cv.Optional(f"target_{i + 1}"): binary_sensor.binary_sensor_schema(
-            device_class=DEVICE_CLASS_OCCUPANCY,
-        )
-        for i in range(MAX_TARGETS)
-    }
+    cv.indexed_keys(
+        "target_{}",
+        MAX_TARGETS,
+        binary_sensor.binary_sensor_schema(device_class=DEVICE_CLASS_OCCUPANCY),
+    )
 )
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_RD03D_ID])
 
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_TARGET, hub.set_target_binary_sensor)
-
-    for i in range(MAX_TARGETS):
-        if target_config := config.get(f"target_{i + 1}"):
-            sens = await binary_sensor.new_binary_sensor(target_config)
-            cg.add(hub.set_target_binary_sensor(i, sens))
+    binary_sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
+    await binary_sensors(CONF_TARGET)
+    await binary_sensors.indexed(
+        cv.numbered_keys("target_{}", MAX_TARGETS), prefix="target"
+    )
