@@ -180,4 +180,5 @@ async def to_code(config: ConfigType) -> None:
     await sensors.each(CONF_GFCI_VALUE, CONF_DCI_OF_R, CONF_DCI_OF_S, CONF_DCI_OF_T)
 
     await sensors.indexed(PHASES, *PHASE_SENSORS)
-    await sensors.indexed(PVS, *PV_SENSORS, prefix="pv")
+    # Configured order, so a filter can use a sibling PV sensor written above it
+    await sensors.indexed(PVS, *PV_SENSORS, prefix="pv", config_order=True)

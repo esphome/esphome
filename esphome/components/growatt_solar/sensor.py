@@ -117,4 +117,5 @@ async def to_code(config: ConfigType) -> None:
     await sensors.each(CONF_TOTAL_ENERGY_PRODUCTION, CONF_INVERTER_MODULE_TEMP)
 
     await sensors.indexed(PHASES, *PHASE_SENSORS)
-    await sensors.indexed(PVS, *PV_SENSORS, prefix="pv")
+    # Configured order, so a filter can use a sibling PV sensor written above it
+    await sensors.indexed(PVS, *PV_SENSORS, prefix="pv", config_order=True)
