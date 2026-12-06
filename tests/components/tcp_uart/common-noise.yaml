@@ -8,6 +8,11 @@ tcp_uart:
     port: 6638
     encryption:
       key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+  # A pool next to the encrypted entry: its link then shares the TX buffer.
+  - id: tcp_uart_noise_pool
+    role: server
+    port: 6639
+    max_connections: 2
 
 binary_sensor:
   - platform: tcp_uart
