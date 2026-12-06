@@ -15,7 +15,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_LD2412_ID, LD2412Component
+from . import CONF_LD2412_ID, GATE_KEYS, LD2412Component
 
 DEPENDENCIES = ["ld2412"]
 
@@ -65,7 +65,6 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 
-GATE_KEYS = cv.numbered_keys("gate_{}", 14, start=0)
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
     cv.indexed_keys(

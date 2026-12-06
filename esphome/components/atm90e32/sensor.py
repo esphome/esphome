@@ -11,10 +11,7 @@ from esphome.const import (
     CONF_FREQUENCY,
     CONF_ID,
     CONF_LINE_FREQUENCY,
-    CONF_PHASE_A,
     CONF_PHASE_ANGLE,
-    CONF_PHASE_B,
-    CONF_PHASE_C,
     CONF_POWER,
     CONF_POWER_FACTOR,
     CONF_REACTIVE_POWER,
@@ -25,7 +22,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import atm90e32_ns
+from . import PHASES, atm90e32_ns
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,7 +53,6 @@ CONF_CURRENT_PEAK = "current_peak"
 CONF_FREQUENCY_LOW_HZ = "frequency_low_hz"
 CONF_FREQUENCY_HIGH_HZ = "frequency_high_hz"
 UNIT_DEG = "degrees"
-PHASES = (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
 LINE_FREQS = {
     "50HZ": 50,
     "60HZ": 60,

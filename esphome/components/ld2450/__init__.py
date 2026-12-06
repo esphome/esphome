@@ -20,6 +20,16 @@ CONF_LD2450_ID = "ld2450_id"
 CONF_LINK_TIMEOUT = "link_timeout"
 CONF_POLYGON_ZONE_ID = "polygon_zone_id"
 CONF_POLYGON_ZONES = "polygon_zones"
+CONF_XY = "xy"
+
+TARGET_KEYS = cv.numbered_keys("target_{}", 3)
+ZONE_KEYS = cv.numbered_keys("zone_{}", 3)
+
+
+def uses_target_xy(config: ConfigType) -> bool:
+    """Whether an ld2450 text_sensor config has an xy sensor on any target."""
+    return any(CONF_XY in config.get(target, {}) for target in TARGET_KEYS)
+
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(

@@ -4,13 +4,9 @@ import esphome.config_validation as cv
 from esphome.const import CONF_TARGET, DEVICE_CLASS_OCCUPANCY
 from esphome.types import ConfigType
 
-from . import CONF_RD03D_ID, RD03DComponent
+from . import CONF_RD03D_ID, TARGET_KEYS, RD03DComponent
 
 DEPENDENCIES = ["rd03d"]
-
-MAX_TARGETS = 3
-
-TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
 
 CONFIG_SCHEMA = cv.Schema(
     {
