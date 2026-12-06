@@ -22,7 +22,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(PyCli),
         cv.Required("canbus_id"): cv.use_id(canbus.CanbusComponent),
         cv.Optional("server", default=0x10): cv.int_range(1, 127),
-        cv.Optional("plan", default=0): cv.int_range(0, 9),
+        cv.Optional("plan", default=0): cv.int_range(0, 2),
         cv.Optional("start_delay", default="4s"): cv.positive_time_period_milliseconds,
     }
 ).extend(cv.COMPONENT_SCHEMA)

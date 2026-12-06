@@ -46,11 +46,8 @@ class PyCli final : public Component {
     if (this->bus_->send_data(0x600 + this->server_, false, false, d, 8) != canbus::ERROR_OK)
       this->send_fail_++;
   }
-  void send8_(uint8_t b0, uint8_t b1 = 0, uint8_t b2 = 0, uint8_t b3 = 0, uint8_t b4 = 0, uint8_t b5 = 0,
-              uint8_t b6 = 0, uint8_t b7 = 0) {
-    uint8_t d[8] = {b0, b1, b2, b3, b4, b5, b6, b7};
-    this->send_(d);
-  }
+  // cmd, index, subindex 0, then a 32-bit value (size or abort code)
+  void send_idx_(uint8_t cmd, uint32_t value);
 
   void start_();
 

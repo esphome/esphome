@@ -1,5 +1,6 @@
 #include "pycli.h"
 #include <algorithm>
+#include <iterator>
 #include <cstring>
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -26,21 +27,14 @@ static const Step PLAN2[] = {
     {"fast-sdl", SDL, 0x2001, 3000, F_NONE, 1},
 };
 
+static const struct {
+  const Step *steps;
+  size_t n;
+} PLANS[] = {{PLAN0, std::size(PLAN0)}, {PLAN1, std::size(PLAN1)}, {PLAN2, std::size(PLAN2)}};
+
 void PyCli::setup() {
-  switch (this->plan_) {
-    case 1:
-      this->steps_ = PLAN1;
-      this->n_steps_ = sizeof(PLAN1) / sizeof(Step);
-      break;
-    case 2:
-      this->steps_ = PLAN2;
-      this->n_steps_ = sizeof(PLAN2) / sizeof(Step);
-      break;
-    default:
-      this->steps_ = PLAN0;
-      this->n_steps_ = sizeof(PLAN0) / sizeof(Step);
-      break;
-  }
+  this->steps_ = PLANS[this->plan_].steps;
+  this->n_steps_ = PLANS[this->plan_].n;
   this->buf_ = std::make_unique<uint8_t[]>(MAX_SIZE);
   this->bus_->add_frame_callback([this](const canbus::CanFrame &f) { this->on_frame_(f); });
   this->next_at_ = millis() + this->start_delay_;
@@ -63,8 +57,7 @@ void PyCli::loop() {
     this->handle_(r);
   }
   if (this->state_ != IDLE && now - this->wait_since_ > RESPONSE_TIMEOUT_MS) {
-    this->send8_(0x80, this->st_->index & 0xFF, this->st_->index >> 8, 0, 0x00, 0x00, 0x04, 0x05);
-    this->finish_(false, 0, "timeout");
+    this->client_abort_(0x05040000, "timeout");
   }
 }
 
@@ -130,16 +123,9 @@ void PyCli::start_() {
   this->t0_ = millis();
   this->clear_queue_();
   this->wait_since_ = this->t0_;
-  if (s->kind == BDL) {
-    this->state_ = BDL_INIT;
-    // initiate block download, CRC supported, size indicated
-    this->send8_(0xC6, s->index & 0xFF, s->index >> 8, 0, s->size & 0xFF, (s->size >> 8) & 0xFF, (s->size >> 16) & 0xFF,
-                 s->size >> 24);
-  } else {
-    this->state_ = SDL_INIT;
-    this->send8_(0x21, s->index & 0xFF, s->index >> 8, 0, s->size & 0xFF, (s->size >> 8) & 0xFF, (s->size >> 16) & 0xFF,
-                 s->size >> 24);
-  }
+  // initiate, size indicated (block download: CRC supported)
+  this->state_ = s->kind == BDL ? BDL_INIT : SDL_INIT;
+  this->send_idx_(s->kind == BDL ? 0xC6 : 0x21, s->size);
 }
 
 void PyCli::send_block_() {
@@ -177,8 +163,7 @@ void PyCli::handle_(const Resp &r) {
   const Step *s = this->st_;
   this->wait_since_ = millis();
   if (d[0] == 0x80) {
-    uint32_t code = d[4] | (d[5] << 8) | (d[6] << 16) | (uint32_t(d[7]) << 24);
-    this->finish_(false, code, "server-abort");
+    this->finish_(false, encode_value_le<uint32_t>(d + 4), "server-abort");
     return;
   }
   switch (this->state_) {
@@ -200,27 +185,29 @@ void PyCli::handle_(const Resp &r) {
       bool slow = wait >= (int32_t) STALL_ACK_MS;
       bool withheld_block = this->withheld_block_ == (int32_t) this->blocks_;
       bool short_ack = ackseq != this->sent_;
-      const char *tag = "";
-      if (slow && !withheld_block)
-        this->stall_acks_++;
+      // the recovery ack itself takes the sub-block timeout (~700 ms): not a stall
+      bool stall = slow && !withheld_block;
+      const char *tag;
       if (withheld_block) {
         tag = ackseq + 1 == this->sent_ ? " RECOVERY" : " RECOVERY-BAD";
         if (this->rec_n_ + 8 < sizeof(this->rec_))
           this->rec_n_ +=
               snprintf(this->rec_ + this->rec_n_, sizeof(this->rec_) - this->rec_n_, "%d/%u,", (int) wait, ackseq);
         this->withheld_block_ = -1;
-      } else if (short_ack) {
-        this->early_++;
-        if (this->last_ack_slow_)
-          this->early_after_stall_++;
-        tag = " EARLY";
+      } else {
+        if (short_ack) {
+          this->early_++;
+          if (this->last_ack_slow_)
+            this->early_after_stall_++;
+        }
+        if (stall)
+          this->stall_acks_++;
+        tag = stall ? (short_ack ? " SLOW-EARLY" : " SLOW") : (short_ack ? " EARLY" : "");
       }
-      if (slow)
-        tag = withheld_block ? tag : (short_ack ? " SLOW-EARLY" : " SLOW");
       ESP_LOGI(TAG, "ACK dl=%u b=%u t=%u sent=%u ack=%u nb=%u wait=%d%s", (unsigned) this->dl_no_,
                (unsigned) this->blocks_, (unsigned) (r.t - this->t0_), this->sent_, ackseq, nb, (int) wait, tag);
       this->blocks_++;
-      this->last_ack_slow_ = slow && !withheld_block;
+      this->last_ack_slow_ = stall;
       if (short_ack) {
         // python-canopen _retransmit: resend the segments after ackseq as a new sub-block
         this->resent_ += this->sent_ - ackseq;
@@ -228,14 +215,15 @@ void PyCli::handle_(const Resp &r) {
         this->end_sent_ = false;
       }
       this->blksize_ = nb;
-      // the recovery ack itself takes the sub-block timeout (~700 ms): not a stall
-      if (slow && !withheld_block && s->fault == F_WITHHOLD_AFTER_STALL)
+      if (stall && s->fault == F_WITHHOLD_AFTER_STALL)
         this->withhold_next_ = true;
       if (this->end_sent_ && !short_ack) {
         // close(): request_response clears the queue first
         this->clear_queue_();
         this->state_ = BDL_END;
-        this->send8_(0xC1 | ((7 - this->last_len_) << 2), this->crc16_ & 0xFF, this->crc16_ >> 8);
+        uint8_t end[8] = {static_cast<uint8_t>(0xC1 | ((7 - this->last_len_) << 2))};
+        put_le16(end + 1, this->crc16_);
+        this->send_(end);
         return;
       }
       this->send_block_();
@@ -288,19 +276,22 @@ void PyCli::send_seg_() {
   this->send_(d);
 }
 
+void PyCli::send_idx_(uint8_t cmd, uint32_t value) {
+  uint8_t d[8] = {cmd};
+  put_le16(d + 1, this->st_->index);  // subindex 0
+  put_le32(d + 4, value);
+  this->send_(d);
+}
+
 void PyCli::client_abort_(uint32_t code, const char *why) {
-  const Step *s = this->st_;
-  this->send8_(0x80, s->index & 0xFF, s->index >> 8, 0, code & 0xFF, (code >> 8) & 0xFF, (code >> 16) & 0xFF,
-               code >> 24);
+  this->send_idx_(0x80, code);
   this->finish_(false, 0, why);
 }
 
 void PyCli::finish_(bool ok, uint32_t abort, const char *why) {
   const Step *s = this->st_;
   const uint32_t ms = millis() - this->t0_;
-  bool pass = ok && this->early_ == 0;
-  if (ok && s->fault == F_WITHHOLD_AFTER_STALL)
-    pass = ok && this->early_ == 0 && this->withheld_ > 0;
+  bool pass = ok && this->early_ == 0 && (s->fault != F_WITHHOLD_AFTER_STALL || this->withheld_ > 0);
   if (pass) {
     this->pass_++;
   } else {
