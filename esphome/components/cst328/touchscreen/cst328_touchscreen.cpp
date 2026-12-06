@@ -99,12 +99,8 @@ void CST328Touchscreen::update_touches() {
   }
 
   uint8_t touch_data[CST328_TOUCH_DATA_SIZE];
-
-  this->status_clear_warning();
-
-  if (!this->read_bytes_reg16(CST_REG_TOUCH_INFORMATION, touch_data, CST328_TOUCH_DATA_SIZE)) {
-    ESP_LOGW(TAG, "Failed to read touch data");
-    this->status_set_warning();
+  if (!this->status_comm_result(this->read_bytes_reg16(CST_REG_TOUCH_INFORMATION, touch_data, sizeof(touch_data)),
+                                LOG_STR("Failed to read touch data"))) {
     this->skip_update_ = true;
     return;
   }

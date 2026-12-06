@@ -32,10 +32,8 @@ void ICNT86Touchscreen::setup() {
 void ICNT86Touchscreen::update_touches() {
   uint8_t buf[MAX_TOUCHES * POINT_SIZE] = {0};
 
-  if (!this->read_byte_reg16(REG_TOUCH_NUM, buf)) {
-    this->status_set_warning();
+  if (!this->status_comm_check(this->read_byte_reg16(REG_TOUCH_NUM, buf))) {
     this->skip_update_ = true;
-    ESP_LOGW(TAG, "Failed to read touch count");
     return;
   }
   uint8_t touch_count = buf[0];
@@ -44,15 +42,12 @@ void ICNT86Touchscreen::update_touches() {
     this->status_clear_warning();
     return;
   }
-  if (!this->read_bytes_reg16(REG_POINT1, buf, touch_count * POINT_SIZE)) {
-    this->status_set_warning();
+  if (!this->status_comm_result(this->read_bytes_reg16(REG_POINT1, buf, touch_count * POINT_SIZE))) {
     this->skip_update_ = true;
-    ESP_LOGW(TAG, "Failed to read touch points");
     return;
   }
   this->write_byte_reg16(REG_TOUCH_NUM, 0x00);
   ESP_LOGV(TAG, "Touch count: %d", touch_count);
-  this->status_clear_warning();
 
   for (uint8_t i = 0; i < touch_count; i++) {
     uint16_t x = ((uint16_t) buf[2 + 7 * i] << 8) + buf[1 + 7 * i];
