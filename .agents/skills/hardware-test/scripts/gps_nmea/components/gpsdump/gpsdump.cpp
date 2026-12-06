@@ -12,7 +12,7 @@ void GPSDump::setup() {
   this->set_interval(10000, [this]() {
     ESP_LOGI("L", "gga=%" PRIu32 " missed=%" PRIu32 " odd=%" PRIu32, this->gga_, this->missed_, this->odd_);
   });
-#ifdef USE_GPS_FIELD_AGE
+#if defined(USE_GPS_FIELD_AGE) || defined(USE_GEOLOCATION_FIELD_AGE)
   this->set_interval(500, [this]() {
     ESP_LOGI("A", "loc=%" PRIu32 " sat=%" PRIu32 " time=%" PRIu32 " geo=%" PRIu32 " date=%" PRIu32,
              this->get_age(gps::GPS_FIELD_LOCATION), this->get_age(gps::GPS_FIELD_SATELLITES),
@@ -43,7 +43,9 @@ void GPSDump::on_update(const gps::GPSData &d) {
   dec_(kn, sizeof(kn), d.speed_e3, 3);
   dec_(crs, sizeof(crs), d.course_e2, 2);
   dec_(hdop, sizeof(hdop), d.hdop_e2, 2);
-#if defined(USE_GPS_MILLISECOND) && defined(USE_GPS_GEOID_SEPARATION)
+// USE_GEOLOCATION_* once gps moves onto the geolocation hub (esphome#23293)
+#if (defined(USE_GPS_MILLISECOND) || defined(USE_GEOLOCATION_MILLISECOND)) && \
+    (defined(USE_GPS_GEOID_SEPARATION) || defined(USE_GEOLOCATION_GEOID_SEPARATION))
   char geoid[16];
   dec_(geoid, sizeof(geoid), d.geoid_separation_e3, 3);
   ESP_LOGD("D",

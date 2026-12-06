@@ -7,6 +7,7 @@
   step, odd steps that are not a whole number of epochs); the gps sensors log S lines and the gps time source a T
   line on each sync. `gpsdump: opt: true` compiles in field ages, milliseconds and the geoid separation
   (esphome#23427): `ms= geoid= gs=` on D lines and an A line of field ages every 500 ms.
+  gpsdump accepts both the `USE_GPS_*` and the `USE_GEOLOCATION_*` define names (esphome#23293).
 - Run: build `example-esp8266.yaml` or `example-esp32.yaml` (copy, set the name), upload, then
   `nmea_feed.py PORT OUT SCENARIO --reset` and `analyze.py OUT` (or `analyze_opt.py OUT` for `ms`, `geoid`, `age`).
   Every block sent is logged into OUT as `[feed] ...` and the exact expected values of each fix epoch as
