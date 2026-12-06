@@ -10,7 +10,7 @@
 namespace esphome::socket {
 
 /// One allowed IPv4 network, network byte order, host bits cleared.
-/// Lives in flash; read via progmem_memcpy.
+/// Lives in flash; read via progmem_load.
 struct Ipv4AllowEntry {
   uint32_t addr;
   uint32_t mask;

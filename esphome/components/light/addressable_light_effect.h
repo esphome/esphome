@@ -103,7 +103,7 @@ class AddressableRainbowLightEffect : public AddressableLightEffect {
   uint16_t width_{50};
 };
 
-/// One wipe color. Codegen keeps the colors in a flash table, so it is read with progmem_memcpy.
+/// One wipe color. Codegen keeps the colors in a flash table, so it is read with progmem_load.
 struct AddressableColorWipeEffectColor {
   uint8_t r, g, b, w;
   uint8_t random_slot;  ///< index into the effect's random colors, or NO_RANDOM_SLOT
