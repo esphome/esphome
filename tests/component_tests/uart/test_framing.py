@@ -1,5 +1,7 @@
 """Tests for the framing= shortcut of final_validate_device_schema."""
 
+from typing import Any
+
 import pytest
 
 from esphome import config_validation as cv
@@ -26,19 +28,26 @@ def _full_config(data_bits: int, parity: str, stop_bits: int | str) -> Config:
     return full
 
 
-def _check(**settings) -> dict:
+def _check(**settings: Any) -> dict[str, Any]:
     return uart.final_validate_device_schema("test_device", **settings)(
         {CONF_UART_ID: ID("bus")}
     )
 
 
-@pytest.mark.parametrize("framing", list(uart.Framing))
+@pytest.mark.parametrize(
+    ("framing", "bus"),
+    [
+        *((framing, framing.value) for framing in uart.Framing),
+        # usb_uart channels store stop bits as strings.
+        (uart.Framing.F_8N1, (8, "NONE", "1")),
+    ],
+)
 def test_framing_accepts_its_own_settings(
-    set_core_config: SetCoreConfigCallable, framing: uart.Framing
+    set_core_config: SetCoreConfigCallable,
+    framing: uart.Framing,
+    bus: tuple[int, str, int | str],
 ) -> None:
-    set_core_config(
-        PlatformFramework.ESP32_IDF, full_config=_full_config(*framing.value)
-    )
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=_full_config(*bus))
     _check(framing=framing)
 
 
@@ -64,19 +73,10 @@ def test_framing_reports_the_same_errors(
         _check(framing=framing)
 
 
-def test_framing_keeps_usb_uart_string_stop_bits(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    set_core_config(
-        PlatformFramework.ESP32_IDF, full_config=_full_config(8, "NONE", "1")
-    )
-    _check(framing=uart.Framing.F_8N1)
-
-
 @pytest.mark.parametrize(
     "extra", [{"data_bits": 8}, {"parity": "NONE"}, {"stop_bits": 1}]
 )
-def test_framing_with_separate_settings_is_rejected(extra: dict) -> None:
+def test_framing_with_separate_settings_is_rejected(extra: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="framing cannot be combined"):
         uart.final_validate_device_schema(
             "test_device", framing=uart.Framing.F_8N1, **extra
