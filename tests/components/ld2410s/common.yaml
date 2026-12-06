@@ -5,11 +5,15 @@ binary_sensor:
   - platform: ld2410s
     has_target:
       name: Presence
+    calibration_running:
+      name: Calibration Running
 
 sensor:
   - platform: ld2410s
     distance:
       name: Distance
+    calibration_progress:
+      name: Calibration Progress
 
 text_sensor:
   - platform: ld2410s
@@ -28,6 +32,8 @@ number:
       name: Status Reporting Frequency
     distance_reporting_frequency:
       name: Distance Reporting Frequency
+    scan_time:
+      name: Calibration Scan Time
 
 select:
   - platform: ld2410s
@@ -38,3 +44,5 @@ button:
   - platform: ld2410s
     factory_reset:
       name: Factory Reset
+    auto_calibration:
+      name: Auto Calibration

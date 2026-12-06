@@ -644,4 +644,155 @@ TEST_F(LD2410SWriteTest, ChangeAfterAFactoryResetPressIsKept) {
 }
 #endif
 
+#ifdef USE_LD2410S_CALIBRATION_START
+static const std::vector<uint16_t> CALIBRATION_COMMANDS = {0x00FF, 0x0009, 0x00FE};
+
+class LD2410SCalibrationTest : public LD2410SWriteTest {
+ protected:
+  // Runs init and a calibration session; returns once the end of configuration mode, which starts the scan, is taken
+  void start_scan_() {
+    this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+    this->sent_ = this->uart_.commands.size();
+    this->radar_.start_calibration();
+    for (int pass = 0; pass < 10 && this->sent_since_().size() < CALIBRATION_COMMANDS.size(); pass++)
+      this->write_from_(this->now_ += STEP_MS, 1);
+    this->loop_at_(this->now_ += STEP_MS);  // takes the acknowledgement that starts the scan
+    ASSERT_EQ(this->sent_since_(), CALIBRATION_COMMANDS);
+    this->sent_ = this->uart_.commands.size();
+  }
+  void progress_(uint8_t percent) {
+    this->uart_.queue({0xF4, 0xF3, 0xF2, 0xF1, 0x03, 0x00, 0x03, percent, 0x00, 0xF8, 0xF7, 0xF6, 0xF5});
+    this->loop_at_(this->now_ += 260);
+  }
+  // Loops without data until the given time, the way the module is silent while it restarts
+  void quiet_until_(uint32_t until) {
+    while (static_cast<int32_t>(until - this->now_) > 0)
+      this->loop_at_(this->now_ += 100);
+  }
+  std::vector<uint16_t> sent_since_() const {
+    return {this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()};
+  }
+
+  uint32_t now_{0};
+};
+
+// The calibration command carries the two factors and the scan time; nothing is sent during the scan and for 5 s
+// after the 100 % report, and then the whole init runs, because the module restarted
+TEST_F(LD2410SCalibrationTest, WaitsForTheScanThenRunsTheInit) {
+  this->radar_.set_calibration_factors(3, 0);
+  this->start_scan_();
+  const auto &frame = this->uart_.frames[this->sent_ - 2];
+  EXPECT_EQ(std::vector<uint8_t>(frame.begin() + 8, frame.begin() + 14), (std::vector<uint8_t>{3, 0, 0, 0, 120, 0}));
+  for (uint8_t percent = 0; percent <= 100; percent += 20)
+    this->progress_(percent);
+  const uint32_t done = this->now_;
+  this->quiet_until_(done + 4900);
+  EXPECT_TRUE(this->sent_since_().empty());
+  this->run_init_(done + 5100);
+  EXPECT_EQ(this->sent_since_(), INIT_COMMANDS);
+}
+
+// A second press and a settings change during the scan start nothing
+TEST_F(LD2410SCalibrationTest, ChangesDuringTheScanAreRefused) {
+  this->start_scan_();
+  this->progress_(30);
+  this->radar_.start_calibration();
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  this->progress_(60);
+  EXPECT_TRUE(this->sent_since_().empty());
+}
+
+// After a restart of this device in the middle of a scan the first frames are progress reports: the init waits until
+// the scan is over
+TEST_F(LD2410SCalibrationTest, ScanSeenAtBootHoldsTheInit) {
+  this->now_ = 500;
+  for (uint8_t percent = 40; percent <= 100; percent += 20)
+    this->progress_(percent);
+  const uint32_t done = this->now_;
+  this->quiet_until_(done + 4900);
+  EXPECT_TRUE(this->uart_.commands.empty());
+  this->run_init_(done + 5100);
+  EXPECT_EQ(this->uart_.commands, INIT_COMMANDS);
+}
+
+// An init that already started before the first progress report holds its next command until the scan is over
+TEST_F(LD2410SCalibrationTest, ScanSeenDuringTheInitHoldsIt) {
+  this->now_ = START_FAR_FROM_WRAP;
+  this->loop_at_(this->now_);
+  ASSERT_EQ(this->uart_.commands, CONFIG_MODE_ON);
+  for (uint8_t percent = 40; percent <= 100; percent += 20)
+    this->progress_(percent);
+  const uint32_t done = this->now_;
+  this->quiet_until_(done + 4900);
+  EXPECT_EQ(this->uart_.commands, CONFIG_MODE_ON);
+  this->sent_ = 1;
+  this->run_init_(done + 5100);
+  EXPECT_EQ(this->sent_since_(), INIT_COMMANDS);
+}
+
+// A restart of this device right at the 100 % report still waits the settle time before the init
+TEST_F(LD2410SCalibrationTest, FullReportAtBootHoldsTheInit) {
+  this->now_ = START_FAR_FROM_WRAP;
+  this->progress_(100);
+  const uint32_t done = this->now_;
+  this->quiet_until_(done + 4900);
+  EXPECT_TRUE(this->uart_.commands.empty());
+  this->run_init_(done + 5100);
+  EXPECT_EQ(this->uart_.commands, INIT_COMMANDS);
+}
+
+// A lost acknowledgement of the end of configuration mode is not answered by sending it again into the scan
+TEST_F(LD2410SCalibrationTest, LostScanStartAcknowledgementIsNotResent) {
+  this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.start_calibration();
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0009; pass++)
+    this->write_from_(this->now_ += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0009);
+  this->loop_at_(this->now_ += STEP_MS);  // takes its acknowledgement
+  this->uart_.silent = true;
+  this->loop_at_(this->now_ += STEP_MS);  // sends the end of configuration mode
+  this->quiet_until_(this->now_ + 700);   // the first report comes late
+  this->progress_(0);
+  this->progress_(10);
+  this->quiet_until_(this->now_ + 2000);
+  EXPECT_EQ(this->sent_since_(), CALIBRATION_COMMANDS);
+}
+
+// When the 100 % report is lost, the first presence report after the module's restart ends the scan
+TEST_F(LD2410SCalibrationTest, LostLastReportEndsTheScan) {
+  this->start_scan_();
+  this->progress_(80);
+  this->quiet_until_(this->now_ + 3000);
+  this->uart_.queue({0x6E, 0x00, 0x00, 0x00, 0x62});
+  this->loop_at_(this->now_ += 100);
+  const uint32_t restarted = this->now_;
+  this->quiet_until_(restarted + 4900);
+  EXPECT_TRUE(this->sent_since_().empty());
+  this->run_init_(restarted + 5100);
+  EXPECT_EQ(this->sent_since_(), INIT_COMMANDS);
+}
+
+// A frame the module sent before the scan started does not end it
+TEST_F(LD2410SCalibrationTest, EarlyPresenceReportDoesNotEndTheScan) {
+  this->start_scan_();
+  this->uart_.queue({0x6E, 0x02, 0x64, 0x00, 0x62});
+  this->loop_at_(this->now_ += 100);
+  this->progress_(10);
+  this->quiet_until_(this->now_ + 6000);
+  EXPECT_TRUE(this->sent_since_().empty());
+}
+
+// Progress reports that stop without 100 % end the scan after 10 s
+TEST_F(LD2410SCalibrationTest, SilenceEndsTheScan) {
+  this->start_scan_();
+  this->progress_(50);
+  const uint32_t last = this->now_;
+  this->quiet_until_(last + 9900);
+  EXPECT_TRUE(this->sent_since_().empty());
+  this->run_init_(last + 10100);
+  EXPECT_EQ(this->sent_since_(), INIT_COMMANDS);
+}
+#endif
+
 }  // namespace esphome::ld2410s::testing
