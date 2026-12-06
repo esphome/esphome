@@ -58,6 +58,8 @@ climate_ir_loop/*-frames.json
 climate_ir_loop/fujitsu/*-ser.txt
 climate_ir_loop/fujitsu/*.jsonl
 climate_ir_loop/fujitsu/*.log
+climate_ir_loop/gree/*-ser.txt
+climate_ir_loop/gree/*.jsonl
 climate_ir_loop/tables/*-ser.txt
 climate_ir_loop/tables/*.log
 climate_ir_loop/tables/cir-common.yaml
