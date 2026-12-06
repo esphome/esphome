@@ -227,9 +227,9 @@ void FUSB302B::run_task_() {
       // Restart recovery already waits for capabilities, which use the latest requested voltage
       this->request_pending_ =
           this->attached_ &&
-          !(this->waiting_for_source_caps_ &&
-            (this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT ||
-             this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT));
+          (!this->waiting_for_source_caps_ ||
+           (this->source_cap_step_ != SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT &&
+            this->source_cap_step_ != SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT));
     }
 
     // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
@@ -513,10 +513,11 @@ void FUSB302B::send_soft_reset_(bool source_contract_unknown) {
   }
   if (!this->send_message(this->make_control_msg_(PD_CNTRL_SOFT_RESET))) {
     // A failed send skips the soft reset response wait
-    if (source_contract_unknown)
+    if (source_contract_unknown) {
       this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_WAIT);
-    else
+    } else {
       this->source_caps_failed_();
+    }
     return;
   }
   // The source answers a soft reset with new source capabilities
