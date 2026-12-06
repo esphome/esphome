@@ -41,9 +41,12 @@ static inline uint16_t frame_level_16(const uint8_t *frame, uint8_t channel) {
   return (frame[frame_offset(channel)] * uint32_t(frame[0] & GLOBAL_BRIGHTNESS_MAX) * 257 + 15) / 31;
 }
 
-/// One channel's level on an 8-bit scale at full global brightness, rounded up so a lit channel stays lit
+/// One channel's level on an 8-bit scale at full global brightness, rounded, with a lit channel at least 1
 static inline uint8_t frame_level_8(const uint8_t *frame, uint8_t channel) {
-  return (frame[frame_offset(channel)] * uint32_t(frame[0] & GLOBAL_BRIGHTNESS_MAX) + 30) / 31;
+  const uint8_t level = frame[frame_offset(channel)];
+  if (level == 0)
+    return 0;
+  return std::max<uint32_t>((level * uint32_t(frame[0] & GLOBAL_BRIGHTNESS_MAX) + 15) / 31, 1);
 }
 
 Color GlobalBrightnessColorAccessor::get(int32_t index) const {
@@ -74,20 +77,32 @@ uint8_t GlobalBrightnessColorAccessor::get_channel_raw(int32_t index, uint8_t ch
 
 void GlobalBrightnessColorAccessor::set(int32_t index, Color color) {
   const auto *correction = this->color_correction_;
-  encode_global_brightness(this->frame_(index), correction->color_correct_channel_16(COLOR_CHANNEL_R, color.red),
-                           correction->color_correct_channel_16(COLOR_CHANNEL_G, color.green),
-                           correction->color_correct_channel_16(COLOR_CHANNEL_B, color.blue));
+  const uint16_t red = correction->color_correct_channel_16(COLOR_CHANNEL_R, color.red);
+  const uint16_t green = correction->color_correct_channel_16(COLOR_CHANNEL_G, color.green);
+  const uint16_t blue = correction->color_correct_channel_16(COLOR_CHANNEL_B, color.blue);
+  uint8_t *frame = this->frame_(index);
+  const uint32_t peak = std::max({red, green, blue});
+  // Below the lowest step every channel rounds to 0, and the 16-bit levels are too coarse to tell which
+  // channels are the strongest: light the ones the 8-bit correction keeps lit for a dark pixel
+  if (peak != 0 && peak * GLOBAL_BRIGHTNESS_MAX + 257 / 2 < 257) {
+    color.white = 0;
+    const Color dark = correction->color_correct(color);
+    frame[0] = FRAME_START | 1;
+    frame[frame_offset(COLOR_CHANNEL_R)] = dark.red;
+    frame[frame_offset(COLOR_CHANNEL_G)] = dark.green;
+    frame[frame_offset(COLOR_CHANNEL_B)] = dark.blue;
+    return;
+  }
+  encode_global_brightness(frame, red, green, blue);
 }
 
 void GlobalBrightnessColorAccessor::set_channel(int32_t index, uint8_t channel, uint8_t value) {
   if (channel > COLOR_CHANNEL_B)
     return;
-  // The global brightness is shared, so the other two channels are split again with this one
-  uint8_t *frame = this->frame_(index);
-  uint16_t levels[3] = {frame_level_16(frame, COLOR_CHANNEL_R), frame_level_16(frame, COLOR_CHANNEL_G),
-                        frame_level_16(frame, COLOR_CHANNEL_B)};
-  levels[channel] = this->color_correction_->color_correct_channel_16(channel, value);
-  encode_global_brightness(frame, levels[COLOR_CHANNEL_R], levels[COLOR_CHANNEL_G], levels[COLOR_CHANNEL_B]);
+  // The channels share the global brightness, so the pixel is written whole, by the rules set() uses
+  Color color = this->get(index);
+  color[channel] = value;
+  this->set(index, color);
 }
 
 void GlobalBrightnessColorAccessor::set_raw(int32_t index, Color raw_color) {
@@ -101,9 +116,13 @@ void GlobalBrightnessColorAccessor::set_raw(int32_t index, Color raw_color) {
 void GlobalBrightnessColorAccessor::set_channel_raw(int32_t index, uint8_t channel, uint8_t raw_value) {
   if (channel > COLOR_CHANNEL_B)
     return;
-  Color raw_color = this->get_raw(index);
-  raw_color[channel] = raw_value;
-  this->set_raw(index, raw_color);
+  // Split again from the 16-bit levels, so the other channels keep their levels and the global brightness
+  // only changes when this channel needs it to
+  uint8_t *frame = this->frame_(index);
+  uint16_t levels[3] = {frame_level_16(frame, COLOR_CHANNEL_R), frame_level_16(frame, COLOR_CHANNEL_G),
+                        frame_level_16(frame, COLOR_CHANNEL_B)};
+  levels[channel] = raw_value * 257;
+  encode_global_brightness(frame, levels[COLOR_CHANNEL_R], levels[COLOR_CHANNEL_G], levels[COLOR_CHANNEL_B]);
 }
 #endif
 

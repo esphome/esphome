@@ -10,3 +10,4 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_GAMMA_LUT")
 
     manifest.to_code = to_code_testing
+    manifest.dependencies = manifest.dependencies + ["light"]

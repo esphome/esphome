@@ -27,9 +27,11 @@ uint8_t ESPColorCorrection::color_uncorrect_channel_16(uint8_t channel, uint16_t
   if (level != 0 && this->power_brightness_ != 255)
     level = std::min<uint32_t>((uint32_t(level) << 8) / (this->power_brightness_ + 1), 65535);
 #endif
-  uint32_t uncorrected = this->gamma_uncorrect_16_(level) * 255UL;
-  uint32_t res = ((uncorrected / max_brightness) * 255UL) / this->local_brightness_;
-  return static_cast<uint8_t>(std::min(res, uint32_t(255)));
+  // The smallest value esp_scale8_twice() scales back to this gamma index, so a pixel read and written again
+  // keeps its index instead of creeping down a step at a time
+  const uint32_t gamma_index = this->gamma_uncorrect_16_(level);
+  const uint32_t scale = (max_brightness + 1UL) * (this->local_brightness_ + 1UL);
+  return static_cast<uint8_t>(std::min<uint32_t>(((gamma_index << 16) + scale - 1) / scale, 255));
 }
 
 }  // namespace esphome::light

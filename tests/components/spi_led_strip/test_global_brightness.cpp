@@ -154,14 +154,62 @@ TEST(GlobalBrightnessAccessor, FinerStepsAtLowBrightness) {
   EXPECT_GE(frames.size(), 10U);
 }
 
-// Effects read a pixel back and write it again; that must not walk the pixel away
+// Effects read a pixel back and write it again; that must not walk the pixel away, at any brightness and with
+// colour correction
 TEST(GlobalBrightnessAccessor, ReadBackIsStable) {
+  for (const Color max_brightness : {Color(255, 255, 255), Color(204, 153, 255)}) {
+    StripFixture strip(2.8);
+    strip.correction.set_max_brightness(max_brightness);
+    for (int brightness = 1; brightness < 256; brightness++) {
+      strip.correction.set_local_brightness(brightness);
+      for (int value = 0; value < 256; value++) {
+        for (const Color color : {Color(value, value / 2, 0), Color(255 - value, value, 255)}) {
+          strip.accessor.set(0, color);
+          const Frame written = strip.frame(0);
+          strip.accessor.set(0, strip.accessor.get(0));
+          ASSERT_EQ(strip.frame(0), written) << "brightness=" << brightness << " value=" << value;
+          for (uint8_t channel = COLOR_CHANNEL_R; channel <= COLOR_CHANNEL_B; channel++) {
+            strip.accessor.set_channel(0, channel, strip.accessor.get_channel(0, channel));
+            ASSERT_EQ(strip.frame(0), written)
+                << "brightness=" << brightness << " value=" << value << " channel=" << int(channel);
+          }
+        }
+      }
+    }
+  }
+}
+
+// Below the lowest step the strongest channel stays lit and a weaker one does not, as the 8-bit path does it
+TEST(GlobalBrightnessAccessor, KeepsTheStrongestChannelBelowTheLowestStep) {
   StripFixture strip(2.8);
-  for (int value = 0; value < 256; value++) {
-    strip.accessor.set(0, Color(value, value / 2, 0));
-    const Frame written = strip.frame(0);
-    strip.accessor.set(0, strip.accessor.get(0));
-    EXPECT_EQ(strip.frame(0), written) << "value=" << value;
+  strip.correction.set_local_brightness(1);
+  strip.accessor.set(0, Color(255, 130, 0));
+  EXPECT_EQ(strip.frame(0), (Frame{0xE1, 0, 0, 1}));
+  strip.accessor.set(0, Color(255, 255, 0));
+  EXPECT_EQ(strip.frame(0), (Frame{0xE1, 0, 1, 1}));
+}
+
+TEST(GlobalBrightnessAccessor, SetChannelLightsTheNewStrongestChannel) {
+  StripFixture strip(2.8);
+  strip.correction.set_local_brightness(1);
+  strip.accessor.set(0, Color(0, 0, 0));
+  strip.accessor.set_channel(0, COLOR_CHANNEL_G, 130);
+  strip.accessor.set_channel(0, COLOR_CHANNEL_R, 255);
+  EXPECT_EQ(strip.frame(0)[3], 1);
+}
+
+TEST(GlobalBrightnessAccessor, SetChannelRawKeepsTheOthers) {
+  StripFixture strip(2.8);
+  strip.accessor.set(0, Color(1, 0, 0));
+  ASSERT_EQ(strip.frame(0), (Frame{0xE1, 0, 0, 1}));
+  strip.accessor.set_channel_raw(0, COLOR_CHANNEL_G, 0);
+  EXPECT_EQ(strip.frame(0), (Frame{0xE1, 0, 0, 1}));
+  // A raw level reads back as written, and the untouched channel keeps its level
+  for (int raw = 0; raw < 256; raw++) {
+    strip.accessor.set_raw(0, Color(40, 0, 0));
+    strip.accessor.set_channel_raw(0, COLOR_CHANNEL_G, raw);
+    ASSERT_EQ(strip.accessor.get_channel_raw(0, COLOR_CHANNEL_G), raw) << "raw=" << raw;
+    ASSERT_EQ(strip.accessor.get_channel_raw(0, COLOR_CHANNEL_R), 40) << "raw=" << raw;
   }
 }
 

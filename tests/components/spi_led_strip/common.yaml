@@ -12,10 +12,10 @@ light:
       idle_ma_per_led: 1.0
       max_current_ma: 100.0
   - platform: spi_led_strip
-    num_leds: 60
+    num_leds: 4
     id: global_brightness_led
     name: Global Brightness LED
-    data_rate: 2MHz
+    data_rate: 8MHz
     use_global_brightness: true
     power_estimation:
       ma_per_led_red: 16.0
