@@ -10,11 +10,13 @@ import pytest
 
 from esphome import config_validation as cv, core
 import esphome.codegen as cg
+from esphome.components.esp32.const import KEY_TASK_WDT_TIMEOUT_MS
 from esphome.components.safe_mode import to_code as safe_mode_to_code
 from esphome.const import (
     CONF_AREA,
     CONF_AREAS,
     CONF_BUILD_PATH,
+    CONF_DEBUG_SCHEDULER,
     CONF_DEVICES,
     CONF_ESPHOME,
     CONF_FRIENDLY_NAME,
@@ -23,6 +25,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
     KEY_CORE,
+    KEY_ESP32,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
     Toolchain,
@@ -35,10 +38,13 @@ from esphome.core.config import (
     CONF_SUSPEND_LOOP,
     DEFAULT_LOOP_INTERVAL,
     DEVICE_RELATIONS,
+    NO_LIMIT_MS,
     SBOM_SCHEMA,
     SHARED_DEVICE_RELATION_DEFINES,
     Area,
+    debug_scheduler_enabled,
     get_loop_interval,
+    loop_wdt_limits_ms,
     make_app_name_cpp,
     preload_core_config,
     valid_include,
@@ -182,7 +188,10 @@ async def test_core_area_recorded_at_config_load(
     # Recorded already at config-load time, before any code generation.
     assert CORE.area == expected_area
 
-    with patch("esphome.core.config.cg") as mock_cg:
+    with (
+        patch("esphome.core.config.cg") as mock_cg,
+        patch("esphome.core.config.app_lists"),
+    ):
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
         mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
         await config.to_code(result[CONF_ESPHOME])
@@ -201,7 +210,10 @@ async def test_app_is_default_initialized(
     result = load_config_from_fixture(yaml_file, "valid_area_device.yaml", FIXTURES_DIR)
     assert result is not None
 
-    with patch("esphome.core.config.cg") as mock_cg:
+    with (
+        patch("esphome.core.config.cg") as mock_cg,
+        patch("esphome.core.config.app_lists"),
+    ):
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
         mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
         await config.to_code(result[CONF_ESPHOME])
@@ -231,7 +243,10 @@ async def test_no_exceptions_flag_skipped_on_native_cmake_builds(
     assert result is not None
     CORE.toolchain = toolchain
 
-    with patch("esphome.core.config.cg") as mock_cg:
+    with (
+        patch("esphome.core.config.cg") as mock_cg,
+        patch("esphome.core.config.app_lists"),
+    ):
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
         mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
         await config.to_code(result[CONF_ESPHOME])
@@ -345,6 +360,13 @@ def test_loop_interval_no_warn_esp32_watchdog_disabled(
     assert "maximum sleep" not in caplog.text
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_debug_scheduler_enabled(enabled: bool) -> None:
+    """Components ask core whether debug_scheduler is on instead of reading its config."""
+    CORE.config = {CONF_ESPHOME: {CONF_DEBUG_SCHEDULER: enabled}}
+    assert debug_scheduler_enabled() is enabled
+
+
 @pytest.mark.parametrize(
     ("esphome_config", "expected_ms"),
     [
@@ -385,6 +407,36 @@ def test_loop_interval_warn(
     )
 
 
+@pytest.mark.parametrize(
+    ("platform", "watchdog_timeout", "expected"),
+    [
+        ("esp8266", None, (100, 0x68D7A3)),
+        ("esp32", "5s", (1000, 2000)),
+        ("esp32", "12s", (2400, 4800)),
+        ("esp32", "0s", (NO_LIMIT_MS, NO_LIMIT_MS)),
+        ("bk72xx", None, (2000, 4000)),
+        ("host", None, (300, NO_LIMIT_MS)),
+        ("rp2040", None, (300, 600)),
+        ("nrf52", None, (300, 600)),
+    ],
+)
+def test_loop_wdt_limits_ms(
+    platform: str,
+    watchdog_timeout: str | None,
+    expected: tuple[int, int],
+) -> None:
+    """Each platform's watchdog feed interval and loop sleep cap."""
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
+    if watchdog_timeout is not None:
+        # Recorded by esp32's set_core_data during validation
+        CORE.data[KEY_ESP32] = {
+            KEY_TASK_WDT_TIMEOUT_MS: cv.positive_time_period_seconds(
+                watchdog_timeout
+            ).total_milliseconds
+        }
+    assert loop_wdt_limits_ms() == expected
+
+
 @pytest.mark.asyncio
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 async def test_suspend_loop_and_loop_interval(
@@ -410,6 +462,8 @@ async def test_suspend_loop_and_loop_interval(
 
     mock_cg.add_define.assert_any_call("ESPHOME_SUSPEND_LOOP")
     mock_cg.add_define.assert_any_call("ESPHOME_DEBUG_SCHEDULER")
+    mock_cg.add_define.assert_any_call("ESPHOME_WDT_FEED_INTERVAL_MS", 1200)
+    mock_cg.add_define.assert_any_call("ESPHOME_LOOP_MAX_SLEEP_MS", 2400)
     mock_cg.App.set_loop_interval.assert_called_once_with(
         cv.TimePeriodMilliseconds(milliseconds=50)
     )
@@ -496,7 +550,10 @@ async def test_device_relation_to_code(
     result = load_config_from_fixture(yaml_file, fixture, FIXTURES_DIR)
     assert result is not None
 
-    with patch("esphome.core.config.cg") as mock_cg:
+    with (
+        patch("esphome.core.config.cg") as mock_cg,
+        patch("esphome.core.config.app_lists"),
+    ):
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
         mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
         await config.to_code(result[CONF_ESPHOME])
@@ -725,63 +782,6 @@ def test_to_code_priority_above_safe_mode() -> None:
         f"safe_mode to_code priority ({safe_mode_to_code.priority}) so that "
         "App.looping_components_.init() is emitted before safe_mode's early return"
     )
-
-
-@pytest.mark.asyncio
-async def test_add_looping_components_handles_empty_entries() -> None:
-    """Test that _add_looping_components emits a valid constexpr when there are
-    no looping component entries.
-
-    With zero entries the generated constexpr must still be syntactically valid
-    C++ (`= 0;`), not an empty expression (`= ;`). This guards the empty-list
-    case that would otherwise produce uncompilable main.cpp output.
-    """
-    CORE.data["looping_component_entries"] = []
-
-    await config._add_looping_components()
-
-    constexpr_lines = [
-        str(s)
-        for s in CORE.global_statements
-        if "constexpr size_t ESPHOME_LOOPING_COMPONENT_COUNT" in str(s)
-    ]
-    assert len(constexpr_lines) == 1
-    text = constexpr_lines[0]
-    assert "static constexpr size_t ESPHOME_LOOPING_COMPONENT_COUNT" in text
-    # The right-hand side must contain a literal `0`, not be empty.
-    rhs = text.split("=", 1)[1]
-    assert "0" in rhs
-    assert rhs.strip().rstrip(";").strip(), (
-        f"constexpr right-hand side must not be empty, got: {text!r}"
-    )
-    assert any(
-        "static Component *looping_components_storage[std::max<size_t>(ESPHOME_LOOPING_COMPONENT_COUNT, 1)];"
-        in str(s)
-        for s in CORE.global_statements
-    )
-
-
-@pytest.mark.asyncio
-async def test_add_looping_components_with_entries() -> None:
-    """Test that _add_looping_components builds a HasLoopOverride sum from entries."""
-    CORE.data["looping_component_entries"] = [
-        "esphome::wifi::WiFiComponent",
-        "esphome::logger::Logger",
-        "esphome::wifi::WiFiComponent",
-    ]
-
-    await config._add_looping_components()
-
-    constexpr_lines = [
-        str(s)
-        for s in CORE.global_statements
-        if "constexpr size_t ESPHOME_LOOPING_COMPONENT_COUNT" in str(s)
-    ]
-    assert len(constexpr_lines) == 1
-    text = constexpr_lines[0]
-    # Deduplicated by type, with per-type counts as multiplier.
-    assert "(2 * HasLoopOverride<esphome::wifi::WiFiComponent>::value)" in text
-    assert "(1 * HasLoopOverride<esphome::logger::Logger>::value)" in text
 
 
 @pytest.mark.asyncio

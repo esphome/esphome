@@ -298,6 +298,8 @@ RESERVED_IDS = [
     "xor",
     "xor_eq",
     "App",
+    "app_lists",
+    "AppList",
     "pinMode",
     "delay",
     "delayMicroseconds",
@@ -2912,7 +2914,10 @@ def _check_supported_toolchain(
 def toolchain_enum(supported: tuple[Toolchain, ...]) -> Callable[[str], Toolchain]:
     """Schema validator for a platform's ``toolchain`` config key."""
 
-    def validator(value: str) -> Toolchain:
+    @schema_extractor("one_of")
+    def validator(value: str) -> Toolchain | tuple[Toolchain, ...]:
+        if value is SCHEMA_EXTRACT:
+            return supported
         return Toolchain(one_of(*supported, lower=True)(value))
 
     return validator
@@ -3070,7 +3075,7 @@ GIT_SCHEMA = Schema(
         Required(CONF_URL): url,
         Optional(CONF_REF): git_ref,
         Optional(CONF_USERNAME): string,
-        Optional(CONF_PASSWORD): string,
+        Optional(CONF_PASSWORD): sensitive(string),
         Optional(CONF_PATH): string,
     }
 )

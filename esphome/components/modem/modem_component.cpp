@@ -71,8 +71,22 @@ static constexpr uint32_t ATTACH_TIMEOUT_MS = 150000;
 // SIM status polls that fail before a warning, and between repeats of it
 static constexpr uint8_t SIM_WARN_AFTER = 10;
 static constexpr uint8_t SIM_WARN_EVERY = 60;
+// A SIM still unready after this long gets AT+CFUN=1,1: a modem that failed to read its SIM reports it missing until
+// it restarts, and an ESP reboot leaves it running. The wait doubles after each restart, up to 32 min.
+static constexpr uint32_t SIM_RESTART_AFTER_MS = 60000;
+static constexpr uint8_t SIM_RESTART_MAX_BACKOFF = 5;  // 60 s << 5 = 32 min
+// A restarted modem stays silent for 20 to 40 s, varying per restart; ENABLING's probe backoff covers the rest, and a
+// longer wait only delayed the resync on a SIM7080G
+static constexpr uint32_t MODEM_RESTART_WAIT_MS = 10000;
+// SIM status polls that fail at CFUN=4 before CFUN=1 is tried: some modems (SIM7070) power the SIM down at CFUN=0 and
+// only power it up again at CFUN=1
+static constexpr uint8_t SIM_FULL_POWER_AFTER = 5;
 static constexpr int RADIO_STATE_MINIMUM = 0;  // CFUN=0: radio off and the SIM powered down
 static constexpr int RADIO_STATE_RF_OFF = 4;   // CFUN=4: transmit and receive off, SIM still powered
+static constexpr int RADIO_STATE_FULL = 1;     // CFUN=1: radio on
+// After CFUN=0 a SIM7600 refuses CFUN=1 for about 0.5 s
+static constexpr uint8_t SIM_POWER_UP_ATTEMPTS = 8;
+static constexpr uint32_t SIM_POWER_UP_RETRY_MS = 250;
 static constexpr uint8_t UART_EVENT_QUEUE_SIZE = 10;
 static constexpr uint32_t BAUD_PREF_HASH = 76007670UL;
 static constexpr uint32_t PIN_PREF_HASH = 76007671UL;
@@ -277,7 +291,7 @@ void ModemComponent::loop() {
   // Written through at once: a power cycle before the periodic flush would send the PIN again
   if (pending & PENDING_SAVE_PIN) {
     // The task leaves pin_record_ alone until pin_save_state_ reports the outcome
-    const bool saved = this->pin_pref_.save(&this->pin_record_) && global_preferences->sync();
+    const bool saved = this->pin_pref_.save(&this->pin_record_) && this->pin_pref_.sync();
     if (!saved) {
       ESP_LOGE(TAG, "Failed to save the PIN record");
     }
@@ -519,6 +533,15 @@ void ModemComponent::task_entry(void *arg) { static_cast<ModemComponent *>(arg)-
 
 void ModemComponent::run_task_() {
   while (true) {
+    // A modem restarting for its SIM gets nothing, not even send_at(), until the wait is over
+    if (this->sim_restart_pending_) {
+      const uint32_t since = millis() - this->sim_wait_started_ms_;
+      if (since < MODEM_RESTART_WAIT_MS) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(MODEM_RESTART_WAIT_MS - since));
+        continue;
+      }
+      this->sim_restart_pending_ = false;
+    }
 #ifdef USE_MODEM_SEND_AT
     // A command from send_at() goes out between state steps, never in the middle of a sequence
     if (this->at_pending_.load(std::memory_order_acquire)) {
@@ -561,6 +584,16 @@ uint32_t ModemComponent::next_probe_delay_() {
   return delay_ms;
 }
 
+bool ModemComponent::sim_power_up_cfun1_() {
+  for (uint8_t attempt = 0; attempt < SIM_POWER_UP_ATTEMPTS; attempt++) {
+    if (attempt != 0)
+      delay(SIM_POWER_UP_RETRY_MS);  // NOLINT
+    if (this->dce_->set_radio_state(RADIO_STATE_FULL) == command_result::OK)
+      return true;
+  }
+  return false;
+}
+
 ModemState ModemComponent::retry_(ModemState state, uint32_t delay_ms) {
   this->step_delay_ms_ = delay_ms;
   return state;
@@ -579,6 +612,8 @@ ModemState ModemComponent::compute_next_state_() {
 
   switch (state) {
     case ModemState::MODEM_STATE_DISABLED:
+      // A new attempt starts its SIM wait afresh, with the shortest wait
+      this->reset_sim_wait_();
 #ifdef USE_MODEM_PIN_CODE
       // A new attempt may send the PIN again; a counted send that has not gone out yet still does
       if (this->pin_step_ == PinStep::PIN_STEP_SENT) {
@@ -731,14 +766,25 @@ ModemState ModemComponent::handle_state_enabling_() {
   // The SIM7670G only uses an APN written at CFUN=0 (else the attach fails with an ESM failure); CFUN=0 also drops a
   // session left by a warm reboot. A modem that refuses gets the APN after the SIM check instead, as before.
   esp_modem::PdpContext pdp(this->apn_);
-  this->apn_pending_ = this->dce_->set_radio_state(RADIO_STATE_MINIMUM) != command_result::OK ||
-                       this->dce_->set_pdp_context(pdp) != command_result::OK;
+  const bool sim_down = this->dce_->set_radio_state(RADIO_STATE_MINIMUM) == command_result::OK;
+  this->apn_pending_ = !sim_down || this->dce_->set_pdp_context(pdp) != command_result::OK;
   if (this->apn_pending_) {
     ESP_LOGW(TAG, "Failed to set the APN with the SIM powered down; setting it after the SIM check");
   }
-  // CFUN=4 powers the SIM up with the radio still off; a modem without it needs CFUN=1 to bring the SIM back
-  if (this->dce_->set_radio_state(RADIO_STATE_RF_OFF) != command_result::OK &&
-      this->dce_->set_radio_state(1) != command_result::OK) {
+  // CFUN=4 powers the SIM up with the radio still off; a modem without it needs CFUN=1 to bring the SIM back.
+  // A modem that takes CFUN=0 but not the APN there (SIM7600) accepts CFUN=4 yet leaves the SIM at "SIM failure";
+  // only CFUN=1 powers it up again. The APN is still written after the SIM check, before the attach is waited for.
+  // A SIM7070 takes the APN at CFUN=0 and can still leave the SIM at "SIM failure" at CFUN=4: CONNECTING tries CFUN=1
+  // after a few polls (sim_rf_off_).
+  bool sim_up;
+  this->sim_rf_off_ = false;
+  if (sim_down && this->apn_pending_) {
+    sim_up = this->sim_power_up_cfun1_();
+  } else {
+    this->sim_rf_off_ = this->dce_->set_radio_state(RADIO_STATE_RF_OFF) == command_result::OK;
+    sim_up = this->sim_rf_off_ || this->dce_->set_radio_state(RADIO_STATE_FULL) == command_result::OK;
+  }
+  if (!sim_up) {
     ESP_LOGW(TAG, "Failed to power the SIM up");
     this->set_fault_(ModemFault::MODEM_FAULT_SETUP);
     this->modem_synced_ = true;  // it answers, so a disable() still tears it down
@@ -812,13 +858,42 @@ ModemState ModemComponent::handle_state_connecting_() {
         ESP_LOGW(TAG, "Modem not synced during network init");
         return ModemState::MODEM_STATE_ENABLING;
       }
+      // A SIM query that keeps timing out sets resync_ every time, so a due restart goes out here, after the sync
+      const uint32_t now = millis();
+      if (this->sim_wait_started_ms_ != 0 && this->sim_restart_due_(now)) {
+        return this->restart_for_sim_(now);
+      }
     }
-    // ENABLING powered the SIM up (CFUN=4, or CFUN=1 on a modem without it), so the SIM answers
+    // ENABLING powered the SIM up, so the SIM answers: CFUN=4, or CFUN=1 on a modem without it or after the APN was
+    // refused at CFUN=0, which leaves the radio on here
     switch (this->prepare_sim_()) {
       case SimResult::SIM_RESULT_READY:
+        this->reset_sim_wait_();
         break;
-      case SimResult::SIM_RESULT_RETRY:
+      case SimResult::SIM_RESULT_RETRY: {
+        // The wait survives resyncs, so a modem that keeps dropping out of sync still gets the restart
+        const uint32_t now = millis();
+        if (this->sim_wait_started_ms_ == 0) {
+          this->sim_wait_started_ms_ = now;
+        }
+        // After a timed out SIM query, a late reply could be taken for the restart's: CONNECTING syncs first
+        if (!this->resync_ && this->sim_restart_due_(now)) {
+          return this->restart_for_sim_(now);
+        }
+        // A SIM7070 accepts CFUN=4 but leaves the SIM powered down ("+CME ERROR: SIM failure") until CFUN=1; the
+        // radio goes on right after the SIM check anyway, so it only comes a few seconds early. A refused CFUN=1 is
+        // tried again at the next poll, after a resync, since nothing else would bring the SIM up in this attempt.
+        if (this->sim_rf_off_ && this->sim_polls_ >= SIM_FULL_POWER_AFTER) {
+          ESP_LOGD(TAG, "SIM still not ready at CFUN=4; powering it up with CFUN=1");
+          if (this->dce_->set_radio_state(RADIO_STATE_FULL) == command_result::OK) {
+            this->sim_rf_off_ = false;
+          } else {
+            ESP_LOGW(TAG, "Failed to turn the radio on");
+            this->request_resync_();
+          }
+        }
         return this->retry_(ModemState::MODEM_STATE_CONNECTING);
+      }
       case SimResult::SIM_RESULT_LOCKED:
         // A reboot would send nothing more, so the reboot timer is cancelled
         this->target_state_.store(ModemState::MODEM_STATE_DISABLED);
@@ -839,7 +914,7 @@ ModemState ModemComponent::handle_state_connecting_() {
       }
       this->apn_pending_ = false;
     }
-    if (this->dce_->set_radio_state(1) != command_result::OK) {
+    if (this->dce_->set_radio_state(RADIO_STATE_FULL) != command_result::OK) {
       ESP_LOGW(TAG, "Failed to turn the radio on");
       this->set_fault_(ModemFault::MODEM_FAULT_SETUP);
       return this->retry_(ModemState::MODEM_STATE_CONNECTING);
@@ -1115,6 +1190,34 @@ void ModemComponent::not_responding_(int baud) {
     ESP_LOGW(TAG, "Modem not responding at %d baud. Check power, PWRKEY and TX/RX wiring.", baud);
   }
   this->set_fault_(ModemFault::MODEM_FAULT_NO_RESPONSE);
+}
+
+bool ModemComponent::sim_restart_due_(uint32_t now) const {
+#ifdef USE_MODEM_PIN_CODE
+  // A restart locks the SIM again, and each PIN sent without READY uses up one of the SIM's attempts
+  if (this->pin_step_ != PinStep::PIN_STEP_IDLE) {
+    return false;
+  }
+#endif
+  return now - this->sim_wait_started_ms_ >= SIM_RESTART_AFTER_MS << this->sim_restarts_;
+}
+
+ModemState ModemComponent::restart_for_sim_(uint32_t now) {
+  const uint32_t waited_s = (now - this->sim_wait_started_ms_) / 1000;
+  if (this->sim_restarts_ < SIM_RESTART_MAX_BACKOFF) {
+    this->sim_restarts_++;
+  }
+  this->sim_wait_started_ms_ = now;  // also when run_task_() ends the wait for the restart
+  // The restart can cut its own OK short, so only an ERROR means it did not happen
+  const bool refused = this->at_reply_("AT+CFUN=1,1") == command_result::FAIL;
+  if (refused) {
+    ESP_LOGW(TAG, "SIM not ready after %" PRIu32 " s; the modem refused a restart (AT+CFUN=1,1): %s", waited_s,
+             this->reply_);
+    return this->retry_(ModemState::MODEM_STATE_CONNECTING);
+  }
+  ESP_LOGW(TAG, "SIM not ready after %" PRIu32 " s; restarting the modem (AT+CFUN=1,1)", waited_s);
+  this->sim_restart_pending_ = true;
+  return ModemState::MODEM_STATE_ENABLING;
 }
 
 void ModemComponent::sim_not_ready_(const char *reason) {
