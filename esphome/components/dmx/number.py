@@ -14,6 +14,7 @@ from . import (
     MODE_TX,
     DMXComponent,
     register_channel_claims,
+    register_tx_number,
     validate_unique_channels,
 )
 
@@ -85,7 +86,7 @@ async def to_code(config):
     for channel_config in config[CONF_CHANNELS]:
         channel = channel_config[CONF_CHANNEL]
 
-        await numbers.create(
+        number_var = await numbers.create(
             channel_config,
             None,
             apply=f"set_slot({channel}, roundf(value))",
@@ -94,3 +95,5 @@ async def to_code(config):
             max_value=255,
             step=1,
         )
+
+        cg.add(register_tx_number(parent, channel, number_var))

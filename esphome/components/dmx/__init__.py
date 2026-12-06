@@ -54,6 +54,12 @@ register_dynamic_channel_sensor = cg.slot_list(
     DOMAIN,
 )
 
+register_tx_number = cg.slot_list(
+    "DMX_TX_NUMBER_COUNT",
+    "register_tx_number",
+    DOMAIN,
+)
+
 # Platform domain -> function returning (channel, config_path) claims.
 _CHANNEL_CLAIM_EXTRACTORS = {}
 

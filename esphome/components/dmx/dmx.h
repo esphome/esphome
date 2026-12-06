@@ -17,7 +17,7 @@
 #include "esphome/components/sensor/sensor.h"
 #endif
 
-#if defined(USE_SENSOR) && defined(USE_NUMBER)
+#ifdef USE_NUMBER
 #include "esphome/components/number/number.h"
 #endif
 
@@ -30,6 +30,10 @@ static constexpr size_t DMX_STATIC_SENSOR_COUNT = 0;
 
 #ifndef DMX_DYNAMIC_SENSOR_COUNT
 static constexpr size_t DMX_DYNAMIC_SENSOR_COUNT = 0;
+#endif
+
+#ifndef DMX_TX_NUMBER_COUNT
+static constexpr size_t DMX_TX_NUMBER_COUNT = 0;
 #endif
 
 namespace esphome::dmx {
@@ -54,6 +58,13 @@ struct DynamicChannelSensor {
 };
 #endif
 
+#ifdef USE_NUMBER
+struct DMXTXNumber {
+  uint16_t channel;
+  number::Number *number;
+};
+#endif
+
 class DMXComponent : public Component {
  public:
   void setup() override;
@@ -63,10 +74,12 @@ class DMXComponent : public Component {
   void set_tx_pin(int pin) { this->tx_pin_ = pin; }
   void set_rx_pin(int pin) { this->rx_pin_ = pin; }
   void set_rts_pin(int pin) { this->rts_pin_ = pin; }
+
   void set_uart_num(uint8_t uart_num) {
     this->uart_num_ = uart_num;
     uart::reserve_uart_num(uart_num);
   }
+
   void set_mode(DMXMode mode) { this->mode_ = mode; }
   void set_tx_interval(uint32_t ms) { this->tx_interval_ms_ = ms; }
 
@@ -75,8 +88,10 @@ class DMXComponent : public Component {
   uint8_t get_tx_channel(uint16_t channel) const;
 
   void set_slot(uint16_t channel, uint8_t value);
+
   // Sets a slot from a float level (0.0..1.0); out-of-range values are clamped, NaN is treated as 0.
   void set_slot_level(uint16_t channel, float level);
+
   void set_slots(uint16_t first_channel, const uint8_t *values, size_t count);
 
   void set_rx_timeout(uint32_t timeout) { this->timeout_ms_ = timeout; }
@@ -92,13 +107,35 @@ class DMXComponent : public Component {
   SLOT_LIST_REQUIRES(DMX_DYNAMIC_SENSOR_COUNT)
   void register_dynamic_channel_sensor(number::Number *channel_number, sensor::Sensor *sens) {
     this->dynamic_sensors_.push_back({channel_number, sens});
+
+    // Update the sensor immediately when the selected channel changes.
+    if (channel_number != nullptr) {
+      channel_number->add_on_state_callback([this, channel_number, sens](float) {
+        for (auto &ds : this->dynamic_sensors_) {
+          if (ds.channel_number == channel_number && ds.sensor == sens) {
+            this->publish_dynamic_sensor_(ds, 0);
+            break;
+          }
+        }
+      });
+    }
   }
+#endif
+
+#ifdef USE_NUMBER
+  SLOT_LIST_REQUIRES(DMX_TX_NUMBER_COUNT)
+  void register_tx_number(uint16_t channel, number::Number *number) { this->tx_numbers_.push_back({channel, number}); }
 #endif
 
  protected:
 #ifdef USE_SENSOR
   void publish_inputs_(size_t received_size);
 #endif
+
+#if defined(USE_SENSOR) && defined(USE_NUMBER)
+  void publish_dynamic_sensor_(DynamicChannelSensor &ds, size_t received_size);
+#endif
+
   void publish_timeout_();
   void send_universe_();
 
@@ -132,6 +169,10 @@ class DMXComponent : public Component {
 #ifdef USE_NUMBER
   [[no_unique_address]] SlotList<DynamicChannelSensor, DMX_DYNAMIC_SENSOR_COUNT> dynamic_sensors_;
 #endif
+#endif
+
+#ifdef USE_NUMBER
+  [[no_unique_address]] SlotList<DMXTXNumber, DMX_TX_NUMBER_COUNT> tx_numbers_;
 #endif
 
  private:
