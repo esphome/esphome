@@ -11,7 +11,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         CORE.testing_ensure_platform_registered("text_sensor")
         CORE.testing_ensure_platform_registered("binary_sensor")
         CORE.testing_ensure_platform_registered("sensor")
-        CORE.testing_ensure_platform_registered("switch")
+        CORE.testing_ensure_platform_registered("select")
         cg.add_define("USE_LD2410S_ABSENCE_CHECK")
         cg.add_define("USE_LD2410S_CALIBRATION")
         cg.add_define("USE_LD2410S_CALIBRATION_FACTORS")
@@ -20,6 +20,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LD2410S_PARAMETERS")
         cg.add_define("USE_LD2410S_SERIAL_NUMBER")
         cg.add_define("USE_LD2410S_STANDARD_OUTPUT")
+        cg.add_define("USE_LD2410S_STATE_LOCK")
         cg.add_define("USE_LD2410S_THRESHOLDS")
         cg.add_define("USE_LD2410S_VERSION")
         cg.add_define("USE_LD2410S_WAKE_UP_EXTENSION")
@@ -29,5 +30,5 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         "text_sensor",
         "binary_sensor",
         "sensor",
-        "switch",
+        "select",
     ]

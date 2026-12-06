@@ -36,6 +36,13 @@ test_uart_mock_ld2410s_recovery (the mock never answers the init commands):
   6. 100 bytes that never start a header are skipped
   7. A standard frame of the largest size that fits (86 byte payload) is accepted
 
+test_uart_mock_ld2410s_engineering:
+  1. Picking Engineering on the output mode select sends the output mode 2 in a session of its own; the engineering
+     frame after it shows the hold time left (80 frames of 1/8 s = 10 s) and the absence check progress (12 of 24
+     frames = 50 %)
+  2. Minimal frames 2.5 s later mean the module restarted: the init runs again and sends the output mode 2
+  3. The lock_state action writes only the state lock parameter (0x11 for state 1), unlock_state writes 0
+
 test_uart_mock_ld2410s_link_lost (the mock reports firmware 1.2.3):
   0. Firmware other than 1.1.1 logs a warning and the parameters are not read
   1. Short frames arriving for longer than the 5 s link timeout keep the link up; one of them carries a state locked
@@ -498,3 +505,75 @@ async def test_uart_mock_ld2410s_link_lost(
         # The init sequence starts over with a new config-mode start
         assert config_start_before_loss == 1, tx_frames
         assert tx_frames.count(CONFIG_START_TX) == 2, tx_frames
+
+
+ENGINEERING_MODE_TX = "FD:FC:FB:FA:08:00:7A:00:00:00:02:00:00:00:04:03:02:01"
+LOCK_TX = "FD:FC:FB:FA:08:00:70:00:00:00:11:00:00:00:04:03:02:01"
+UNLOCK_TX = "FD:FC:FB:FA:08:00:70:00:00:00:00:00:00:00:04:03:02:01"
+
+
+@pytest.mark.asyncio
+async def test_uart_mock_ld2410s_engineering(
+    yaml_config: str,
+    run_compiled: RunCompiledFunction,
+    api_client_connected: APIClientConnectedFactory,
+) -> None:
+    """Test the engineering output mode, its restore after a module restart and the state lock actions."""
+    waiter = LineWaiter()
+    setup_done = waiter.expect(re.compile(r"\[ld2410s.*Setup done"))
+
+    def tx_frames() -> list[str]:
+        return [
+            frame for line in waiter.lines if (frame := _tx_frame(line)) is not None
+        ]
+
+    collector = SensorStateCollector(
+        sensor_names=["detection_state", "hold_remaining", "absence_check_progress"]
+    )
+    timers = collector.add_waiter(
+        lambda: bool(collector.sensor_states["absence_check_progress"])
+    )
+
+    async with (
+        run_compiled(yaml_config, line_callback=waiter.callback),
+        api_client_connected() as client,
+    ):
+        await wait_or_fail(
+            setup_done, 10.0, "Init sequence did not finish", tx_frames=tx_frames
+        )
+        entities, _ = await client.list_entities_services()
+        collector.build_key_mapping(entities)
+        await subscribe_after_initial_states(
+            client, entities, on_state=collector.on_state
+        )
+
+        mode_sent = waiter.expect(ENGINEERING_MODE_TX)
+        client.select_command(
+            require_entity(entities, "output_mode", SelectInfo).key, "Engineering"
+        )
+        await waiter.wait(mode_sent, msg="Engineering output mode not sent")
+        await wait_or_fail(
+            timers, 5.0, "No engineering frame read", states=collector.sensor_states
+        )
+        assert collector.sensor_states["hold_remaining"][-1] == pytest.approx(10)
+        assert collector.sensor_states["absence_check_progress"][-1] == pytest.approx(
+            50
+        )
+        assert collector.sensor_states["detection_state"][-1] == pytest.approx(2)
+
+        restarted = waiter.expect("Module back in minimal output, setting it up again")
+        mode_again = waiter.expect(ENGINEERING_MODE_TX)
+        setup_again = waiter.expect(re.compile(r"\[ld2410s.*Setup done"))
+        client.button_command(
+            require_entity(entities, "start_scenario", ButtonInfo).key
+        )
+        await waiter.wait(restarted, timeout=6.0, msg="Module restart not seen")
+        await waiter.wait(
+            mode_again, msg="Output mode not sent again after the restart"
+        )
+        await waiter.wait(setup_again, msg="The init after the restart did not finish")
+
+        for button, frame in (("lock_state", LOCK_TX), ("unlock_state", UNLOCK_TX)):
+            written = waiter.expect(frame)
+            client.button_command(require_entity(entities, button, ButtonInfo).key)
+            await waiter.wait(written, msg=f"{button} did not write the state lock")

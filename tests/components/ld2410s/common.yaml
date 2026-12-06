@@ -18,6 +18,10 @@ sensor:
       name: Detection State
     target_gate:
       name: Target Gate
+    hold_remaining:
+      name: Hold Remaining
+    absence_check_progress:
+      name: Absence Check Progress
     gate_0:
       energy:
         name: Gate 0 Energy
@@ -73,6 +77,8 @@ select:
   - platform: ld2410s
     response_speed:
       name: Response Speed
+    output_mode:
+      name: Output Mode
 
 button:
   - platform: ld2410s
@@ -81,7 +87,9 @@ button:
     auto_calibration:
       name: Auto Calibration
 
-switch:
-  - platform: ld2410s
-    standard_output:
-      name: Standard Output
+script:
+  - id: lock_test
+    then:
+      - ld2410s.lock_state: 1
+      - delay: 10s
+      - ld2410s.unlock_state

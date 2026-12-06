@@ -737,14 +737,23 @@ TEST_F(LD2410SCalibrationTest, WaitsForTheScanThenRunsTheInit) {
   EXPECT_EQ(this->sent_since_(), INIT_COMMANDS);
 }
 
-// A second press and a settings change during the scan start nothing
+// A second press, a settings change and a state lock during the scan start nothing
 TEST_F(LD2410SCalibrationTest, ChangesDuringTheScanAreRefused) {
   this->start_scan_();
   this->progress_(30);
   this->radar_.start_calibration();
   EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+#ifdef USE_LD2410S_STATE_LOCK
+  this->radar_.lock_state(2);
+#endif
   this->progress_(60);
   EXPECT_TRUE(this->sent_since_().empty());
+  this->progress_(100);
+  const uint32_t done = this->now_;
+  this->quiet_until_(done + 5000);
+  uint32_t now = this->run_init_(done + 5100);
+  this->write_from_(now + STEP_MS, 6);  // nothing was left pending for after the scan
+  EXPECT_EQ(this->sent_since_(), INIT_COMMANDS);
 }
 
 // After a restart of this device in the middle of a scan the first frames are progress reports: the init waits until
@@ -921,15 +930,18 @@ static std::vector<uint8_t> standard_frame(uint32_t gate0, uint32_t others, uint
   return frame;
 }
 
-// The init picks minimal output; the switch then sends the output mode in a session of its own
-TEST_F(LD2410SWriteTest, StandardOutputSwitchesMode) {
-  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+// The init picks minimal output; a change of the mode is sent in a session of its own, with the mode's number
+TEST_F(LD2410SWriteTest, OutputModeIsSent) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
   ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
   EXPECT_EQ(this->uart_.frames[INIT_COMMANDS.size() - 2][10], 0);
-  this->sent_ = this->uart_.commands.size();
-  this->radar_.set_standard_output(true);
-  ASSERT_EQ(this->write_from_(now + STEP_MS, 6), (std::vector<uint16_t>{0x00FF, 0x007A, 0x00FE}));
-  EXPECT_EQ(this->uart_.frames[this->sent_ + 1][10], 1);
+  for (const auto mode : {OutputMode::OUTPUT_MODE_STANDARD, OutputMode::OUTPUT_MODE_ENGINEERING}) {
+    this->sent_ = this->uart_.commands.size();
+    this->radar_.set_output_mode(mode);
+    ASSERT_EQ(this->write_from_(now += STEP_MS, 6), (std::vector<uint16_t>{0x00FF, 0x007A, 0x00FE}));
+    now += 6 * STEP_MS;
+    EXPECT_EQ(this->uart_.frames[this->sent_ + 1][10], static_cast<uint8_t>(mode));
+  }
 }
 
 #ifdef USE_SENSOR
@@ -948,7 +960,7 @@ TEST_F(LD2410SWriteTest, StandardFramesPublishEnergyPerFrame) {
   };
   frame(10000, 10000);
   EXPECT_FALSE(gate3.has_state());  // still minimal output
-  this->radar_.set_standard_output(true);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_STANDARD);
   frame(10000, 10000);  // 40 dB
   EXPECT_FLOAT_EQ(gate3.state, 40.0f);
   frame(10000, 10000);  // the module repeating the frame
@@ -965,7 +977,7 @@ TEST_F(LD2410SWriteTest, StandardFramesPublishEnergyPerFrame) {
   EXPECT_EQ(published, 2);  // unknown only once
   frame(5, 1000);           // 20 dB
   EXPECT_FLOAT_EQ(gate3.state, 20.0f);
-  this->radar_.set_standard_output(false);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_MINIMAL);
   EXPECT_TRUE(std::isnan(gate3.state));
 }
 
@@ -986,7 +998,7 @@ TEST_F(LD2410SWriteTest, DetectionStateAndTargetGate) {
   EXPECT_FLOAT_EQ(state.state, 1.0f);
   EXPECT_EQ(state_text.get_state(), "Presence check");
   EXPECT_FALSE(gate.has_state());
-  this->radar_.set_standard_output(true);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_STANDARD);
   queue(standard_frame(100, 100, 2, 140));
   EXPECT_EQ(state_text.get_state(), "Presence");
   EXPECT_FLOAT_EQ(gate.state, 2.0f);
@@ -998,7 +1010,7 @@ TEST_F(LD2410SWriteTest, DetectionStateAndTargetGate) {
   EXPECT_TRUE(std::isnan(gate.state));
   queue(standard_frame(100, 100, 2, 1200));  // gate 17 does not exist: line noise, ignored
   EXPECT_TRUE(std::isnan(gate.state));
-  this->radar_.set_standard_output(false);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_MINIMAL);
   EXPECT_TRUE(std::isnan(gate.state));
 }
 
@@ -1024,7 +1036,7 @@ TEST_F(LD2410SWriteTest, LockedStateIsTaken) {
 TEST_F(LD2410SWriteTest, MinimalFramesAfterAModuleRestartRunTheInit) {
   uint32_t at = this->run_init_(START_FAR_FROM_WRAP) + 3000;
   this->sent_ = this->uart_.commands.size();
-  this->radar_.set_standard_output(true);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_STANDARD);
   // A minimal frame before the switch's session: the switch is sent, the init is not run
   this->uart_.queue({0x6E, 0x02, 0x64, 0x00, 0x62});
   for (int pass = 0; pass < 6; pass++)
@@ -1044,6 +1056,97 @@ TEST_F(LD2410SWriteTest, MinimalFramesAfterAModuleRestartRunTheInit) {
   EXPECT_EQ(this->uart_.frames.back().size(), 12u);                     // the end of configuration mode
   EXPECT_EQ(this->uart_.frames[this->uart_.frames.size() - 2][10], 1);  // standard output again
 }
+
+#ifdef USE_SENSOR
+// An engineering frame: reported state, internal state, distance 100 cm, target gate 140 cm, the distance period of
+// 32/256 s, the hold timer, the absence check length (units of 4 frames) and counter, and raw energy 10000 on every
+// gate
+static std::vector<uint8_t> engineering_frame(uint8_t state, uint8_t internal, uint16_t hold, uint16_t length,
+                                              uint16_t counter) {
+  std::vector<uint8_t> frame = {0xF4, 0xF3, 0xF2, 0xF1, 0x59, 0x00, 0x02, state, internal, 0x64, 0x00, 0x8C,
+                                0x00, 12,   0,    0x00, 0x02, 32,   0,    32,    0,        10,   0};
+  for (uint16_t value : {hold, length, counter})
+    frame.insert(frame.end(), {static_cast<uint8_t>(value), static_cast<uint8_t>(value >> 8)});
+  frame.insert(frame.end(), {0x00, 0x00});  // the unknown byte and the found-again flag
+  for (uint8_t gate = 0; gate < 16; gate++)
+    frame.insert(frame.end(), {0x10, 0x27, 0x00, 0x00});
+  frame.insert(frame.end(), {0xF8, 0xF7, 0xF6, 0xF5});
+  return frame;
+}
+
+// Engineering frames show the internal state, which tells the absence check apart, the hold time left and the absence
+// check progress, besides the gate and energy of standard frames; a frame cut short is not read, and the timer
+// sensors go unknown when another mode is picked
+TEST_F(LD2410SWriteTest, EngineeringFramesShowTheTimers) {
+  sensor::Sensor state, gate, energy, hold, absence;
+  binary_sensor::BinarySensor presence;
+  this->radar_.set_detection_state_sensor(&state);
+  this->radar_.set_target_gate_sensor(&gate);
+  this->radar_.set_energy_sensor(5, &energy);
+  this->radar_.set_hold_remaining_sensor(&hold);
+  this->radar_.set_absence_check_progress_sensor(&absence);
+  this->radar_.set_target_binary_sensor(&presence);
+  uint32_t at = this->run_init_(START_FAR_FROM_WRAP);
+  auto queue = [&](const std::vector<uint8_t> &bytes) {
+    this->uart_.queue(bytes);
+    this->loop_at_(at += STEP_MS);
+  };
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_ENGINEERING);
+  queue(engineering_frame(2, 2, 80, 6, 0));  // 80 frames of 1/8 s
+  EXPECT_TRUE(presence.state);
+  EXPECT_FLOAT_EQ(state.state, 2.0f);
+  EXPECT_FLOAT_EQ(gate.state, 2.0f);
+  EXPECT_FLOAT_EQ(energy.state, 40.0f);
+  EXPECT_FLOAT_EQ(hold.state, 10.0f);
+  EXPECT_FLOAT_EQ(absence.state, 0.0f);
+  queue(engineering_frame(2, 3, 0, 6, 12));  // the module still reports presence during the absence check
+  EXPECT_TRUE(presence.state);
+  EXPECT_FLOAT_EQ(state.state, 3.0f);
+  EXPECT_FLOAT_EQ(hold.state, 0.0f);
+  EXPECT_FLOAT_EQ(absence.state, 50.0f);
+  auto cut = engineering_frame(0, 0, 0, 6, 24);
+  cut.erase(cut.end() - 8, cut.end() - 4);
+  cut[4] = 0x55;
+  queue(cut);
+  EXPECT_FLOAT_EQ(state.state, 3.0f);
+  EXPECT_FLOAT_EQ(absence.state, 50.0f);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_STANDARD);
+  EXPECT_TRUE(std::isnan(hold.state));
+  EXPECT_TRUE(std::isnan(absence.state));
+  EXPECT_FLOAT_EQ(energy.state, 40.0f);
+}
+#endif
+
+#ifdef USE_LD2410S_STATE_LOCK
+// A lock and an unlock each write only the state lock parameter in a session of their own; presence follows the
+// module at once, without the hold of other sessions
+TEST_F(LD2410SWriteTest, StateLockWritesOnlyItsParameter) {
+  binary_sensor::BinarySensor presence;
+  this->radar_.set_target_binary_sensor(&presence);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->uart_.queue({0x6E, 0x02, 0x64, 0x00, 0x62});
+  this->loop_at_(now += STEP_MS);
+  ASSERT_TRUE(presence.state);
+  for (const auto &[lock, value] : std::vector<std::pair<bool, uint8_t>>{{true, 0x11}, {false, 0x00}}) {
+    this->sent_ = this->uart_.commands.size();
+    if (lock) {
+      this->radar_.lock_state(1);
+    } else {
+      this->radar_.unlock_state();
+    }
+    for (int pass = 0; pass < 6; pass++)
+      this->loop_at_(now += STEP_MS);
+    ASSERT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+              (std::vector<uint16_t>{0x00FF, 0x0070, 0x00FE}));
+    const auto &frame = this->uart_.frames[this->sent_ + 1];
+    EXPECT_EQ(frame, (std::vector<uint8_t>{0xFD, 0xFC, 0xFB, 0xFA, 0x08, 0x00, 0x70, 0x00, 0x00, 0x00, value, 0x00,
+                                           0x00, 0x00, 0x04, 0x03, 0x02, 0x01}));
+  }
+  this->uart_.queue({0x6E, 0x11, 0x00, 0x00, 0x62});  // locked in state 1: no presence, at once
+  this->loop_at_(now += STEP_MS);
+  EXPECT_FALSE(presence.state);
+}
+#endif
 #endif
 
 #if defined(USE_LD2410S_THRESHOLDS) && defined(USE_NUMBER)

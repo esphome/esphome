@@ -17,23 +17,20 @@
     (defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT))
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
-#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
-#include "esphome/components/switch/switch.h"
-#endif
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
 #include "esphome/components/number/number.h"
 #endif
-#ifdef USE_LD2410S_CALIBRATION_START
+#if defined(USE_LD2410S_CALIBRATION_START) || defined(USE_LD2410S_STANDARD_OUTPUT)
 #include "esphome/core/preferences.h"
 #endif
-#if defined(USE_SELECT) && defined(USE_LD2410S_PARAMETERS)
+#if defined(USE_SELECT) && (defined(USE_LD2410S_PARAMETERS) || defined(USE_LD2410S_STANDARD_OUTPUT))
 #include "esphome/components/select/select.h"
 #endif
 
 namespace esphome::ld2410s {
 
-// Largest frame read here is the standard data frame: 4 header + 2 length + payload + 4 footer
-static constexpr size_t RX_BUFFER_SIZE = 96;
+// Largest frame read here is the engineering data frame: 4 header + 2 length + 89 payload + 4 footer
+static constexpr size_t RX_BUFFER_SIZE = 100;
 static_assert(RX_BUFFER_SIZE <= 255, "frame lengths are kept in a byte");
 // Minimal output: header, state, distance low, distance high, footer
 using ShortDataFrameFormat = FrameFormat<FrameHeader<0x6E>, FrameFixedLength<5>>;
@@ -63,6 +60,15 @@ static constexpr uint8_t PARAMETER_COUNT = static_cast<uint8_t>(Parameter::PARAM
 // Response speed values, in the order of the select's options (Normal, Fast)
 static constexpr uint8_t RESPONSE_SPEEDS[] PROGMEM = {5, 10};
 static constexpr uint8_t RESPONSE_SPEED_COUNT = sizeof(RESPONSE_SPEEDS);
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+/// The module's report types, as the output mode command and the select's options number them
+enum class OutputMode : uint8_t {
+  OUTPUT_MODE_MINIMAL,      // state and distance only, the module's default after every restart
+  OUTPUT_MODE_STANDARD,     // plus the target's gate and the energy of every gate
+  OUTPUT_MODE_ENGINEERING,  // plus the internal state and the module's timers
+  OUTPUT_MODE_COUNT,
+};
+#endif
 #if defined(USE_LD2410S_STANDARD_OUTPUT) || defined(USE_LD2410S_FACTORY_RESET) || defined(USE_LD2410S_THRESHOLDS)
 // Distance gates of 0.7 m the module reports energy and takes thresholds for
 static constexpr uint8_t GATE_COUNT = 16;
@@ -106,12 +112,14 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #if defined(USE_NUMBER) && defined(USE_LD2410S_CALIBRATION_START)
   SUB_NUMBER(scan_time)
 #endif
-#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
-  SUB_SWITCH(standard_output)
+#if defined(USE_SELECT) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  SUB_SELECT(output_mode)
 #endif
 #if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
   SUB_SENSOR(detection_state)
   SUB_SENSOR_WITH_DEDUP(target_gate, uint8_t)
+  SUB_SENSOR_WITH_DEDUP(hold_remaining, uint16_t)
+  SUB_SENSOR_WITH_DEDUP(absence_check_progress, uint8_t)
 #endif
 #if defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
   SUB_TEXT_SENSOR(detection_state)
@@ -160,8 +168,16 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_SENSOR
   void set_energy_sensor(uint8_t gate, sensor::Sensor *sensor) { this->energy_sensors_[gate].set_sensor(sensor); }
 #endif
-  /// Switches between minimal frames and standard frames that carry the energy of every gate.
-  void set_standard_output(bool standard);
+  /// Picks the module's report type: minimal, standard with the energy of every gate, or engineering.
+  void set_output_mode(OutputMode mode);
+#ifdef USE_SELECT
+  void control_output_mode(select::Select *select, size_t index);
+#endif
+#endif
+#ifdef USE_LD2410S_STATE_LOCK
+  /// Test only: holds the module's detection in one state (0 to 3) until unlock_state() or a module restart.
+  void lock_state(uint8_t state);
+  void unlock_state() { this->write_state_lock_(0); }
 #endif
 #ifdef USE_LD2410S_FACTORY_RESET
   /// Writes every stored parameter and all four gate threshold tables with the values the module takes when its
@@ -193,7 +209,13 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   void publish_detection_(uint8_t state, int32_t target_gate_distance);
 #ifdef USE_SENSOR
   void handle_energy_(const uint8_t *values);
+  /// The timers of an engineering frame's payload.
+  void handle_engineering_(const uint8_t *payload);
 #endif
+#endif
+#ifdef USE_LD2410S_STATE_LOCK
+  /// Returns false, and writes nothing, when the module cannot take the lock now.
+  bool write_state_lock_(uint8_t value);
 #endif
 #ifdef USE_LD2410S_CALIBRATION
   void handle_calibration_progress_(uint16_t progress, uint32_t now);
@@ -248,6 +270,9 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_LD2410S_CALIBRATION
   uint32_t last_progress_at_{0};
 #endif
+#if defined(USE_SELECT) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  ESPPreferenceObject output_mode_pref_;
+#endif
 #ifdef USE_LD2410S_CALIBRATION_START
   ESPPreferenceObject scan_time_pref_;
   uint16_t scan_time_{120};  // seconds
@@ -290,8 +315,12 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #endif
 #ifdef USE_LD2410S_STANDARD_OUTPUT
   Deduplicator<uint8_t> detection_state_{};
-  bool standard_output_{false};
+  OutputMode output_mode_{OutputMode::OUTPUT_MODE_MINIMAL};
   bool output_mode_pending_{false};
+#endif
+#ifdef USE_LD2410S_STATE_LOCK
+  uint8_t state_lock_{0};  // the state lock parameter's value to write: 0x10 + state, or 0
+  bool state_lock_pending_{false};
 #endif
   bool awaiting_ack_{false};
   bool init_done_{false};
