@@ -339,8 +339,8 @@ TEST_F(TuyaWatchdogDeathTest, McuThatSkipsAHeartbeatNowAndThenIsNotCountedOut) {
   });
 }
 
-// A reply after the reply wait is not an answer
-TEST_F(TuyaWatchdogTest, LateReplyDoesNotTakeAMissOff) {
+// A heartbeat from the MCU that no sent heartbeat waits for is not an answer
+TEST_F(TuyaWatchdogTest, UnsolicitedHeartbeatDoesNotTakeAMissOff) {
   this->initialized_();
   this->heartbeat_without_reply_();
 
@@ -398,6 +398,20 @@ TEST_F(TuyaWatchdogTest, DatapointBehindABadEntryDoesNotAnswerACommand) {
 
   EXPECT_EQ(published, 0U);
   EXPECT_EQ(this->queued_(), 1U);
+}
+
+// A newer write is not put ahead of a forced write of its datapoint
+TEST_F(TuyaWatchdogTest, WriteAfterAForcedWriteDoesNotReplaceTheWriteBeforeIt) {
+  this->initialized_();
+  // on the wire
+  this->write_bool_(1, true);
+  this->sut_.set_enum_datapoint_value(2, 1);
+  this->sut_.force_set_enum_datapoint_value(2, 0);
+  ASSERT_EQ(this->queued_(), 3U);
+
+  this->sut_.set_enum_datapoint_value(2, 2);
+
+  EXPECT_EQ(this->queued_(), 4U);
 }
 
 // Forced writes are commands (a cover gets STOP, then OPEN): no newer write takes the place of one that waits
@@ -629,6 +643,7 @@ TEST_P(TuyaOptionsTest, InitializationEndsAndAWriteIsSentOnce) {
   this->run_init_(heartbeat);
 
   ASSERT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DONE);
+  EXPECT_FALSE(this->init_retry_armed_());
   EXPECT_EQ(occurrences(this->uart_.tx, frame(HEARTBEAT, {}, MODULE_VERSION)), heartbeat ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(CONF_QUERY, {}, MODULE_VERSION)), heartbeat ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 1U);

@@ -912,13 +912,18 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
   // writes can be commands (a cover gets STOP, then OPEN): each of them is sent, in its order
   const bool forced = this->forced_command_;
   if (!forced && datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
-    for (size_t i = this->head_on_wire_() ? 1 : 0; i < this->command_queue_.size(); i++) {
+    const size_t first = this->head_on_wire_() ? 1 : 0;
+    for (size_t i = this->command_queue_.size(); i-- > first;) {
       TuyaCommand &waiting = this->command_queue_[i];
-      if (waiting.cmd == TuyaCommandType::DATAPOINT_DELIVER && !waiting.forced && !waiting.payload.empty() &&
-          waiting.payload[0] == datapoint_id) {
-        waiting.payload = std::move(buffer);
-        return;
-      }
+      if (waiting.cmd != TuyaCommandType::DATAPOINT_DELIVER || waiting.payload.size() < 2 ||
+          waiting.payload[0] != datapoint_id)
+        continue;
+      // the last write of the datapoint only: ahead of a forced, raw or string one the order would change
+      const auto waiting_type = static_cast<TuyaDatapointType>(waiting.payload[1]);
+      if (waiting.forced || waiting_type == TuyaDatapointType::RAW || waiting_type == TuyaDatapointType::STRING)
+        break;
+      waiting.payload = std::move(buffer);
+      return;
     }
   }
   if (this->command_queue_.size() >= MAX_QUEUED_COMMANDS) {
