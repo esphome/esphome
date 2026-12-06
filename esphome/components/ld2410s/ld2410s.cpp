@@ -58,7 +58,9 @@ static constexpr uint16_t INIT_SEQUENCE[] PROGMEM = {
     OUTPUT_MODE_SWITCH_CMD, CONFIG_MODE_END_CMD,
 };
 #ifdef USE_LD2410S_PARAMETERS
-static constexpr uint16_t WRITE_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, CONFIG_MODE_END_CMD};
+// The read after the write publishes what the module stored
+static constexpr uint16_t WRITE_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, PARAMETERS_READ_CMD,
+                                                      CONFIG_MODE_END_CMD};
 #endif
 static constexpr uint8_t INIT_SEQUENCE_LENGTH = sizeof(INIT_SEQUENCE) / sizeof(INIT_SEQUENCE[0]);
 #ifdef USE_LD2410S_PARAMETERS
@@ -133,6 +135,17 @@ bool LD2410SComponent::set_parameter(Parameter parameter, uint8_t value) {
     ESP_LOGW(TAG, "The module reported a parameter out of range, changes are disabled");
     return false;
   }
+  // The module would move the farthest gate by itself instead
+  const bool nearest_changed = parameter == Parameter::PARAMETER_MIN_DISTANCE;
+  if (nearest_changed || parameter == Parameter::PARAMETER_MAX_DISTANCE) {
+    const uint8_t nearest = nearest_changed ? value : this->parameters_[0];
+    const uint8_t farthest = nearest_changed ? this->parameters_[1] : value;
+    if (nearest >= farthest) {
+      ESP_LOGW(TAG, "Nearest gate %u must be below farthest gate %u, %s first", nearest, farthest,
+               nearest_changed ? LOG_STR_LITERAL("raise the max distance") : LOG_STR_LITERAL("lower the min distance"));
+      return false;
+    }
+  }
   this->parameters_[static_cast<uint8_t>(parameter)] = value;
   this->parameters_dirty_ = true;  // written by loop() once no sequence is running
   return true;
@@ -145,8 +158,11 @@ void LD2410SComponent::control_number(number::Number *number, float value) {
       continue;
     // Show the step the module got, not a value between two steps
     const uint8_t raw = lroundf(value / PARAMETER_SCALES[i]);  // the schema keeps every parameter within a byte
-    if (this->set_parameter(static_cast<Parameter>(i), raw))
+    if (this->set_parameter(static_cast<Parameter>(i), raw)) {
       number->publish_state(raw * PARAMETER_SCALES[i]);
+    } else if (this->parameters_known_) {
+      number->publish_state(this->parameters_[i] * PARAMETER_SCALES[i]);  // the stored value
+    }
     return;
   }
 }

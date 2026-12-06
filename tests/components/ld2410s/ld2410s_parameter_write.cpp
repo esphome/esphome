@@ -14,7 +14,7 @@ namespace esphome::ld2410s::testing {
 
 // Vectors, so EXPECT_EQ prints both command lists on a mismatch
 static const std::vector<uint16_t> INIT_COMMANDS = {0x00FF, 0x0000, 0x0071, 0x007A, 0x00FE};
-static const std::vector<uint16_t> WRITE_COMMANDS = {0x00FF, 0x0070, 0x00FE};
+static const std::vector<uint16_t> WRITE_COMMANDS = {0x00FF, 0x0070, 0x0071, 0x00FE};
 static const std::vector<uint16_t> CONFIG_MODE_ON = {0x00FF};
 static constexpr uint32_t STEP_MS = 300;
 // 0x0070 frame: 4 header + 2 length + 2 command + 6 * (2 key + 4 value) + 4 footer
@@ -109,7 +109,7 @@ class LD2410SWriteTest : public ::testing::Test {
       return;
     EXPECT_TRUE(this->write_from_(this->acked_ + elapsed, 1).empty());
     EXPECT_EQ(this->write_from_(this->acked_ + STEP_MS, 1), CONFIG_MODE_ON);
-    EXPECT_EQ(this->write_from_(this->acked_ + 2 * STEP_MS, 5), WRITE_COMMANDS);
+    EXPECT_EQ(this->write_from_(this->acked_ + 2 * STEP_MS, 8), WRITE_COMMANDS);
   }
   void check_starts_on_first_pass_(uint32_t start, uint32_t elapsed) {
     this->finish_init_(start);
@@ -118,7 +118,7 @@ class LD2410SWriteTest : public ::testing::Test {
     const uint32_t now = this->acked_ + elapsed;
     EXPECT_EQ(this->write_from_(now, 1), CONFIG_MODE_ON);
     // The write, not a re-init (which would send 0000 next)
-    ASSERT_EQ(this->write_from_(now + STEP_MS, 5), WRITE_COMMANDS);
+    ASSERT_EQ(this->write_from_(now + STEP_MS, 8), WRITE_COMMANDS);
     const auto &frame = this->uart_.frames[this->sent_ + 1];
     ASSERT_EQ(frame.size(), WRITE_FRAME_SIZE);
     EXPECT_EQ(frame[NO_DELAY_VALUE_POS], 30);
@@ -193,6 +193,17 @@ TEST_F(LD2410SWriteTest, FrameInsideTwoNestedBadFramesKeepsTheLink) {
   this->loop_at_(now + 3000);
   this->loop_at_(now + 6000);
   EXPECT_FALSE(this->radar_.status_has_warning());
+}
+
+// A range whose nearest gate is not below its farthest gate is refused before anything is written
+TEST_F(LD2410SWriteTest, DistanceRangeMustStayOrdered) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);  // the module has gates 1 to 8
+  this->sent_ = this->uart_.commands.size();
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_MAX_DISTANCE, 1));
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_MIN_DISTANCE, 8));
+  EXPECT_TRUE(this->write_from_(now + STEP_MS, 6).empty());
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_MIN_DISTANCE, 7));
 }
 
 }  // namespace esphome::ld2410s::testing

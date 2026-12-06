@@ -8,12 +8,12 @@ test_uart_mock_ld2410s:
   1a. The numbers show the values read at init in their own units (gates of 0.7 m,
      seconds, tenths of a hertz) and the response speed select shows Normal
   1b. Setting the max distance number to 7.3 m writes all six parameters (gate 10
-     plus the values read at init) inside a configuration-mode session, and the
-     number reports the 7 m the module got, not 7.3 m
+     plus the values read at init) inside a configuration-mode session and reads
+     them back, and the number reports the 7 m the module got, not 7.3 m
   1c. Selecting the Fast response speed writes speed 10 with the same values and
      the select reports Fast
   1d. Setting no delay to 20 s reports 20 s at once; the module rejects the write,
-     so the values are read back and every entity shows the module's own value again
+     so the values are read back and the number shows the module's own value again
   2. Presence from short frames (states 0/1 off, 2/3 on) and from a standard
      data frame
   3. Resync - a noise byte or a partial header directly before a short frame
@@ -93,9 +93,14 @@ def _parameters_write_tx(no_delay: int, speed: int) -> str:
     return f"FD:FC:FB:FA:26:00:70:00:{body}0B:00:{speed:02X}:00:00:00:04:03:02:01"
 
 
-WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(10, 5), CONFIG_END_TX]
+WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(10, 5), PARAMETERS_READ_TX, CONFIG_END_TX]
 # The same values with response speed 10 (Fast)
-SPEED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(10, 10), CONFIG_END_TX]
+SPEED_WRITE_TX = [
+    CONFIG_START_TX,
+    _parameters_write_tx(10, 10),
+    PARAMETERS_READ_TX,
+    CONFIG_END_TX,
+]
 # No delay 20 s; the fixture rejects it
 REJECTED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(20, 10), CONFIG_END_TX]
 # Logged once the version and parameter answers are parsed
@@ -241,14 +246,15 @@ async def test_uart_mock_ld2410s(
 
         # 7.3 m is between gates 10 and 11: gate 10 is written and 7 m reported
         client.number_command(max_distance_key, 7.3)
-        await waiter.wait_count(TX_LINE, 9, 5.0, "Parameter write not sent")
-        assert tx_frames()[6:9] == WRITE_TX, tx_frames()
-        assert number_states[max_distance_key] == [pytest.approx(7.0)]
+        await waiter.wait_count(TX_LINE, 10, 5.0, "Parameter write not sent")
+        assert tx_frames()[6:10] == WRITE_TX, tx_frames()
+        # Shown at once, then again from the read after the write
+        assert number_states[max_distance_key] == [pytest.approx(7.0)] * 2
 
         client.select_command(speed_key, "Fast")
-        await waiter.wait_count(TX_LINE, 12, 5.0, "Response speed write not sent")
-        assert tx_frames()[9:12] == SPEED_WRITE_TX, tx_frames()
-        assert select_states == ["Fast"]
+        await waiter.wait_count(TX_LINE, 14, 5.0, "Response speed write not sent")
+        assert tx_frames()[10:14] == SPEED_WRITE_TX, tx_frames()
+        assert select_states[-1] == "Fast"
 
         start_btn = require_entity(entities, "start_scenario", ButtonInfo)
         client.button_command(start_btn.key)
@@ -266,29 +272,23 @@ async def test_uart_mock_ld2410s(
         # A target 300 cm away, then none: the distance follows the presence
         assert collector.sensor_states["distance"][:2] == [300, 0]
         # Data frames must not restart the init sequence
-        assert len(tx_frames()) == 12, tx_frames()
+        assert len(tx_frames()) == 14, tx_frames()
 
         # A rejected write leaves configuration mode and reads the module's values back
-        read_back = waiter.expect("Parameters: gates 0 to 16, no delay 10 s")
+        read_back = waiter.expect("Parameters: gates 0 to 10, no delay 10 s")
         client.number_command(no_delay_key, 20)
         await wait_or_fail(read_back, 5.0, "Values not read back", tx_frames=tx_frames)
 
         async def republished() -> None:
-            while (
-                len(number_states.get(no_delay_key, ())) < 2
-                or len(number_states.get(max_distance_key, ())) < 2
-                or len(select_states) < 2
-            ):
+            while number_states.get(no_delay_key, [None])[-1] != pytest.approx(10):
                 await asyncio.sleep(0.01)
 
         await wait_or_fail(republished(), 5.0, "Read-back values not published")
-        assert tx_frames()[12:15] == REJECTED_WRITE_TX, tx_frames()
-        assert number_states[no_delay_key] == [pytest.approx(20), pytest.approx(10)]
-        assert number_states[max_distance_key] == [
-            pytest.approx(7.0),
-            pytest.approx(11.2),
-        ]
-        assert select_states == ["Fast", "Normal"]
+        assert tx_frames()[14:17] == REJECTED_WRITE_TX, tx_frames()
+        assert number_states[no_delay_key][-2:] == [pytest.approx(20), pytest.approx(10)]
+        # The accepted writes stay
+        assert number_states[max_distance_key][-1] == pytest.approx(7.0)
+        assert select_states[-1] == "Fast"
 
 
 @pytest.mark.asyncio
