@@ -759,6 +759,72 @@ TEST_F(LD2410SCalibrationTest, LostScanStartAcknowledgementIsNotResent) {
   EXPECT_EQ(this->sent_since_(), CALIBRATION_COMMANDS);
 }
 
+// A new scan (from the vendor's tool) right after the end of the last one holds the init too
+TEST_F(LD2410SCalibrationTest, NewScanAfterTheEndHoldsTheInit) {
+  this->start_scan_();
+  this->progress_(100);
+  this->quiet_until_(this->now_ + 3000);
+  this->progress_(10);
+  this->progress_(60);
+  const uint32_t last = this->now_;
+  this->quiet_until_(last + 9000);
+  EXPECT_TRUE(this->sent_since_().empty());
+  this->progress_(100);
+  const uint32_t done = this->now_;
+  this->quiet_until_(done + 4900);
+  EXPECT_TRUE(this->sent_since_().empty());
+  this->run_init_(done + 5100);
+  EXPECT_EQ(this->sent_since_(), INIT_COMMANDS);
+}
+
+// Progress above 100 % is line noise: it does not count as a scan
+TEST_F(LD2410SCalibrationTest, ProgressAboveFullIsNoise) {
+  this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+  this->uart_.queue({0xF4, 0xF3, 0xF2, 0xF1, 0x03, 0x00, 0x03, 0xFF, 0xFF, 0xF8, 0xF7, 0xF6, 0xF5});
+  this->loop_at_(this->now_ += STEP_MS);
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+}
+
+// A change waiting for its write goes out before the calibration session
+TEST_F(LD2410SCalibrationTest, PendingWriteGoesBeforeTheScan) {
+  this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  this->radar_.start_calibration();
+  std::vector<uint16_t> expected = WRITE_COMMANDS;
+  expected.insert(expected.end(), CALIBRATION_COMMANDS.begin(), CALIBRATION_COMMANDS.end());
+  EXPECT_EQ(this->write_from_(this->now_ + STEP_MS, 18), expected);
+}
+
+// Changes are refused from the start of the calibration session, before the scan is reported
+TEST_F(LD2410SCalibrationTest, ChangesRefusedDuringTheSession) {
+  this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.start_calibration();
+  this->write_from_(this->now_ += STEP_MS, 1);
+  ASSERT_EQ(this->sent_since_(), CONFIG_MODE_ON);
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+}
+
+#ifdef USE_BINARY_SENSOR
+// calibration_running shows off after the setup, and progress 100 % after a lost last report
+TEST_F(LD2410SCalibrationTest, EntitiesShowTheEnd) {
+  binary_sensor::BinarySensor running;
+  sensor::Sensor progress;
+  this->radar_.set_calibration_running_binary_sensor(&running);
+  this->radar_.set_calibration_progress_sensor(&progress);
+  this->start_scan_();
+  EXPECT_TRUE(running.has_state());
+  this->progress_(80);
+  EXPECT_TRUE(running.state);
+  this->quiet_until_(this->now_ + 3000);
+  this->uart_.queue({0x6E, 0x00, 0x00, 0x00, 0x62});
+  this->loop_at_(this->now_ += 100);
+  EXPECT_FLOAT_EQ(progress.state, 100.0f);
+  EXPECT_FALSE(running.state);
+}
+#endif
+
 // When the 100 % report is lost, the first presence report after the module's restart ends the scan
 TEST_F(LD2410SCalibrationTest, LostLastReportEndsTheScan) {
   this->start_scan_();

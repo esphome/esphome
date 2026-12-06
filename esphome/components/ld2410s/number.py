@@ -1,5 +1,6 @@
 from functools import partial
 
+from esphome import preferences
 import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
@@ -16,7 +17,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CALIBRATION_DEFINE, CONF_LD2410S_ID, LD2410SComponent, Parameter
+from . import CONF_LD2410S_ID, LD2410SComponent, Parameter
 
 DEPENDENCIES = ["ld2410s"]
 
@@ -82,8 +83,8 @@ CONFIG_SCHEMA = {
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_LD2410S_PARAMETERS")
     if CONF_SCAN_TIME in config:
-        cg.add_define(CALIBRATION_DEFINE)
         cg.add_define("USE_LD2410S_CALIBRATION_START")
+        preferences.reserve_preferences(1, 2)  # the scan time is kept on this device
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(

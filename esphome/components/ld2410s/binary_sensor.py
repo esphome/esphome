@@ -10,7 +10,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CALIBRATION_DEFINE, CONF_LD2410S_ID, LD2410SComponent
+from . import CONF_LD2410S_ID, LD2410SComponent
 
 DEPENDENCIES = ["ld2410s"]
 
@@ -33,8 +33,6 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
     binary_sensors = binary_sensor.sub_binary_sensors(config)
     await binary_sensors(CONF_HAS_TARGET, hub.set_target_binary_sensor)
-    if CONF_CALIBRATION_RUNNING in config:
-        cg.add_define(CALIBRATION_DEFINE)
     await binary_sensors(
         CONF_CALIBRATION_RUNNING, hub.set_calibration_running_binary_sensor
     )

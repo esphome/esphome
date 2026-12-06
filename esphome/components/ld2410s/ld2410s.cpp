@@ -258,7 +258,8 @@ void LD2410SComponent::loop() {
       this->start_session_(WRITE_SEQUENCE, WRITE_SEQUENCE_LENGTH, now);
 #endif
 #ifdef USE_LD2410S_CALIBRATION_START
-    } else if (this->calibration_pending_) {
+    } else if (this->calibration_pending_ && !(this->parameters_dirty_ && this->parameters_known_)) {
+      // A change waiting for its write goes out first; the scan blocks writes until it is over
       this->calibration_pending_ = false;
       this->start_session_(CALIBRATION_SEQUENCE, CALIBRATION_SEQUENCE_LENGTH, now);
 #endif
@@ -301,7 +302,7 @@ bool LD2410SComponent::set_parameter(Parameter parameter, uint8_t value) {
   }
 #ifdef USE_LD2410S_CALIBRATION
   // The module restarts at the end of the scan and its settings are read again then
-  if (this->calibrating_) {
+  if (this->scanning_()) {
     ESP_LOGW(TAG, "Settings are not changed while the calibration runs");
     return false;
   }
@@ -396,15 +397,16 @@ void LD2410SComponent::handle_calibration_progress_(uint16_t progress, uint32_t 
   ESP_LOGV(TAG, "Calibration progress %u%%", progress);
   // The settle time runs from the first 100 % report. One seen while not calibrating (this device booted right
   // then) starts it too: a command within the next second would lock the module up.
-  if (this->calibrating_ && this->calibration_progress_ >= CALIBRATION_DONE)
+  // A repeated 100 % report starts nothing; a lower one after it is a new scan (from the vendor's tool) that the init
+  // must not disturb
+  const bool was_scanning = this->calibrating_ && this->calibration_progress_ < CALIBRATION_DONE;
+  if (this->calibrating_ && this->calibration_progress_ >= CALIBRATION_DONE && progress >= CALIBRATION_DONE)
     return;
   this->last_progress_at_ = now;
-  this->calibration_progress_ = std::min<uint16_t>(progress, CALIBRATION_DONE);
-  if (!this->calibrating_ && this->calibration_progress_ >= CALIBRATION_DONE) {
-    this->calibrating_ = true;
-  } else if (!this->calibrating_) {
+  this->calibration_progress_ = progress;
+  this->calibrating_ = true;
+  if (progress < CALIBRATION_DONE && !was_scanning) {
     // Also a scan started before this device booted, or from the vendor's tool
-    this->calibrating_ = true;
 #ifdef USE_BINARY_SENSOR
     PUBLISH_STATE(this->calibration_running_binary_sensor_, true);
 #endif
@@ -418,6 +420,15 @@ void LD2410SComponent::handle_calibration_progress_(uint16_t progress, uint32_t 
     PUBLISH_STATE(this->calibration_running_binary_sensor_, false);
 #endif
   }
+}
+
+bool LD2410SComponent::scanning_() const {
+#ifdef USE_LD2410S_CALIBRATION_START
+  // The scan starts as soon as the module takes the end of configuration mode, before its acknowledgement
+  if (this->sequence_ == CALIBRATION_SEQUENCE)
+    return true;
+#endif
+  return this->calibrating_;
 }
 
 void LD2410SComponent::finish_calibration_(uint32_t now) {
@@ -439,7 +450,7 @@ void LD2410SComponent::factory_reset() {
     return;
   }
 #ifdef USE_LD2410S_CALIBRATION
-  if (this->calibrating_) {
+  if (this->scanning_()) {
     ESP_LOGW(TAG, "Factory reset ignored while the calibration runs");
     return;
   }
@@ -667,7 +678,12 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
   if (standard) {
 #ifdef USE_LD2410S_CALIBRATION
     if (len >= 3 && payload[0] == DATA_TYPE_CALIBRATION) {
-      this->handle_calibration_progress_(encode_uint16(payload[2], payload[1]), App.get_loop_component_start_time());
+      const uint16_t progress = encode_uint16(payload[2], payload[1]);
+      if (progress > CALIBRATION_DONE) {  // line noise that kept the frame's shape
+        ESP_LOGV(TAG, "Dropping calibration progress %u%%", progress);
+        return false;
+      }
+      this->handle_calibration_progress_(progress, App.get_loop_component_start_time());
       return true;
     }
 #endif
@@ -694,9 +710,8 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
   const uint32_t now = App.get_loop_component_start_time();
   if (this->calibrating_ && this->calibration_progress_ < CALIBRATION_DONE &&
       now - this->last_progress_at_ >= CALIBRATION_RESTART_MS) {
-    ESP_LOGI(TAG, "Calibration done, its last progress report was lost");
-    this->calibration_progress_ = CALIBRATION_DONE;
-    this->last_progress_at_ = now;
+    ESP_LOGI(TAG, "The last calibration progress report was lost");
+    this->handle_calibration_progress_(CALIBRATION_DONE, now);
   }
 #endif
 #ifdef USE_LD2410S_PARAMETERS
@@ -803,6 +818,9 @@ void LD2410SComponent::next_step_(uint32_t now) {
   if (was_init) {
     ESP_LOGD(TAG, "Setup done");
     this->init_done_ = true;
+#if defined(USE_LD2410S_CALIBRATION) && defined(USE_BINARY_SENSOR)
+    PUBLISH_STATE(this->calibration_running_binary_sensor_, false);
+#endif
     this->failed_inits_ = 0;
     this->status_clear_error();
     this->status_clear_warning();

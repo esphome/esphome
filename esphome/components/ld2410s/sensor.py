@@ -13,7 +13,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CALIBRATION_DEFINE, CONF_LD2410S_ID, LD2410SComponent
+from . import CONF_LD2410S_ID, LD2410SComponent
 
 DEPENDENCIES = ["ld2410s"]
 
@@ -42,6 +42,4 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
     sensors = sensor.sub_sensors(config)
     await sensors(CONF_DISTANCE, hub.set_distance_sensor)
-    if CONF_CALIBRATION_PROGRESS in config:
-        cg.add_define(CALIBRATION_DEFINE)
     await sensors(CONF_CALIBRATION_PROGRESS, hub.set_calibration_progress_sensor)
