@@ -15,13 +15,21 @@
 namespace esphome::ld2410s::testing {
 
 // Vectors, so EXPECT_EQ prints both command lists on a mismatch
-static const std::vector<uint16_t> INIT_COMMANDS = {0x00FF, 0x0000, 0x0071, 0x007A, 0x00FE};
+static const std::vector<uint16_t> INIT_COMMANDS = {0x00FF, 0x0000, 0x0071,
+#ifdef USE_LD2410S_THRESHOLDS
+                                                    0x0073, 0x0075, 0x0077, 0x0079,
+#endif
+                                                    0x007A, 0x00FE};
 static const std::vector<uint16_t> WRITE_COMMANDS = {0x00FF, 0x0070, 0x0071, 0x00FE};
 static const std::vector<uint16_t> CONFIG_MODE_ON = {0x00FF};
 static constexpr uint32_t STEP_MS = 300;
 static constexpr uint32_t WRITE_DELAY_MS = 1000;  // after the last change
-// 0x0070 frame: 4 header + 2 length + 2 command + 6 * (2 key + 4 value) + 4 footer
+// 0x0070 frame: 4 header + 2 length + 2 command + one 2-byte key and 4-byte value per parameter + 4 footer
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+static constexpr size_t WRITE_FRAME_SIZE = 54;
+#else
 static constexpr size_t WRITE_FRAME_SIZE = 48;
+#endif
 static constexpr size_t MAX_DISTANCE_VALUE_POS = 16;
 static constexpr size_t NO_DELAY_VALUE_POS = 22;
 // Init far from the wrap, across it, and ending just before it: the init passes put the last acknowledgement at
@@ -49,8 +57,17 @@ class FakeUART : public uart::UARTComponent {
     // Six 32-bit values, each within a byte: nearest gate 1, farthest gate 8, no delay 10 s, 2 Hz and 2 Hz, speed 5
     if (command == 0x0071 && payload[0] == 0x71) {
       payload.insert(payload.end(), {1, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5, 0, 0, 0});
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+      payload.insert(payload.end(), {4, 0, 0, 0});
+#endif
       if (this->out_of_range)
         payload[5] = 1;  // the nearest gate no longer fits a byte
+    }
+    if (command >= 0x0073 && command <= 0x0079 && (command & 1) != 0 && payload[0] == data[6]) {
+      // 16 gate thresholds: trigger 50 + gate, confirm 45 + gate, hold 40 + gate, still 30 + gate
+      static constexpr uint8_t BASES[] = {50, 45, 40, 30};
+      for (uint8_t gate = 0; gate < 16; gate++)
+        payload.insert(payload.end(), {static_cast<uint8_t>(BASES[(command - 0x0073) / 2] + gate), 0, 0, 0});
     }
     if (command == 0x0000 && payload[0] == 0x00) {  // device type and three version words
       payload.insert(payload.end(), size_t{4}, uint8_t{0});
@@ -266,7 +283,9 @@ TEST_F(LD2410SWriteTest, FirstInitStartsOnTheFirstFrame) {
 TEST_F(LD2410SWriteTest, WakeUpAcknowledgementResendsTheCommand) {
   this->uart_.wake_on = 0x0000;
   this->run_init_(START_FAR_FROM_WRAP);
-  EXPECT_EQ(this->uart_.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x0000, 0x0071, 0x007A, 0x00FE}));
+  std::vector<uint16_t> expected = INIT_COMMANDS;
+  expected.insert(expected.begin() + 1, 0x0000);
+  EXPECT_EQ(this->uart_.commands, expected);
   EXPECT_FALSE(this->radar_.status_has_warning());
 }
 
@@ -383,7 +402,7 @@ TEST_F(LD2410SWriteTest, OtherFirmwareOnlyPassesReports) {
     radar.set_uart_parent(&uart);
     uart.firmware[1] = minor;
     uint32_t now = START_FAR_FROM_WRAP;
-    for (int pass = 0; pass < 10; pass++, now += STEP_MS) {
+    for (int pass = 0; pass < 20; pass++, now += STEP_MS) {
       LoopBlockingGuard guard{nullptr, nullptr, now};
       radar.loop();
     }
@@ -505,8 +524,11 @@ TEST_F(LD2410SWriteTest, RejectedWriteKeepsThePause) {
 }
 
 #ifdef USE_LD2410S_FACTORY_RESET
-static const std::vector<uint16_t> FACTORY_RESET_COMMANDS = {0x00FF, 0x0070, 0x0072, 0x0074,
-                                                             0x0076, 0x0078, 0x0071, 0x00FE};
+static const std::vector<uint16_t> FACTORY_RESET_COMMANDS = {0x00FF, 0x0070, 0x0072, 0x0074, 0x0076, 0x0078, 0x0071,
+#ifdef USE_LD2410S_THRESHOLDS
+                                                             0x0073, 0x0075, 0x0077, 0x0079,
+#endif
+                                                             0x00FE};
 // Command frames: 8 bytes before the first key, then a 2-byte key and a 4-byte value per entry
 static constexpr size_t entry_pos(size_t entry) { return 8 + entry * 6; }
 
@@ -515,7 +537,7 @@ TEST_F(LD2410SWriteTest, FactoryResetWritesEverythingInOneSession) {
   const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
   this->sent_ = this->uart_.commands.size();
   this->radar_.factory_reset();
-  ASSERT_EQ(this->write_from_(now + STEP_MS, 20), FACTORY_RESET_COMMANDS);
+  ASSERT_EQ(this->write_from_(now + STEP_MS, 30), FACTORY_RESET_COMMANDS);
   const auto &parameters = this->uart_.frames[this->sent_ + 1];
   ASSERT_EQ(parameters.size(), 12u + 13 * 6);
   EXPECT_EQ(parameters[entry_pos(0)], 0x0A);  // nearest gate
@@ -540,7 +562,7 @@ TEST_F(LD2410SWriteTest, InterruptedFactoryResetStartsAgain) {
   this->radar_.factory_reset();
   std::vector<uint16_t> expected = {0x00FF, 0x0070, 0x0072, 0x0074};
   expected.insert(expected.end(), FACTORY_RESET_COMMANDS.begin(), FACTORY_RESET_COMMANDS.end());
-  EXPECT_EQ(this->write_from_(now + STEP_MS, 30), expected);
+  EXPECT_EQ(this->write_from_(now + STEP_MS, 50), expected);
 }
 
 // A rejected write reads the module back in a new init and then runs the reset again, three times at most
@@ -549,7 +571,7 @@ TEST_F(LD2410SWriteTest, RejectedFactoryResetIsTriedThreeTimes) {
   this->sent_ = this->uart_.commands.size();
   this->uart_.reject = 0x0076;
   this->radar_.factory_reset();
-  const auto sent = this->write_from_(now + STEP_MS, 80);
+  const auto sent = this->write_from_(now + STEP_MS, 120);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0070), 3);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 3);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0000), 3);  // one init after each attempt, no extra one
@@ -563,7 +585,7 @@ TEST_F(LD2410SWriteTest, InterruptedFactoryResetIsGivenUp) {
   this->uart_.wake_on = 0x0074;
   this->uart_.wake_always = true;
   this->radar_.factory_reset();
-  const auto sent = this->write_from_(now + STEP_MS, 60);
+  const auto sent = this->write_from_(now + STEP_MS, 90);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0074), 3);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 0);
   EXPECT_EQ(sent.back(), 0x00FE);  // the init that reads the module back
@@ -1000,6 +1022,103 @@ TEST_F(LD2410SWriteTest, MinimalFramesAfterAModuleRestartRunTheInit) {
   EXPECT_EQ(this->uart_.frames.back().size(), 12u);                     // the end of configuration mode
   EXPECT_EQ(this->uart_.frames[this->uart_.frames.size() - 2][10], 1);  // standard output again
 }
+#endif
+
+#if defined(USE_LD2410S_THRESHOLDS) && defined(USE_NUMBER)
+static const std::vector<uint16_t> THRESHOLD_READS = {0x0073, 0x0075, 0x0077, 0x0079};
+static constexpr size_t gate_key_pos(size_t entry) { return 8 + entry * 6; }
+
+// The numbers show the module's tables; changes within 1 s go out in one session that writes only the changed gates
+// of the changed tables and reads all four back
+TEST_F(LD2410SWriteTest, ThresholdNumbersWriteOnlyChangedGates) {
+  TestNumber gate3_trigger, gate5_trigger, gate7_still;
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_TRIGGER, 3, &gate3_trigger);
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_TRIGGER, 5, &gate5_trigger);
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_STILL, 7, &gate7_still);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
+  EXPECT_EQ(gate3_trigger.state, 53);
+  EXPECT_EQ(gate7_still.state, 37);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.control_threshold(&gate3_trigger, 70);
+  this->write_from_(now += STEP_MS, 1);
+  this->radar_.control_threshold(&gate5_trigger, 20);
+  this->radar_.control_threshold(&gate7_still, 33);
+  EXPECT_TRUE(this->write_from_(now += STEP_MS, 2).empty());  // within 1 s of the last change
+  std::vector<uint16_t> expected = {0x00FF, 0x0072, 0x0078};
+  expected.insert(expected.end(), THRESHOLD_READS.begin(), THRESHOLD_READS.end());
+  expected.push_back(0x00FE);
+  ASSERT_EQ(this->write_from_(now + WRITE_DELAY_MS, 20), expected);
+  const auto &trigger = this->uart_.frames[this->sent_ + 1];
+  ASSERT_EQ(trigger.size(), 12u + 2 * 6);
+  EXPECT_EQ(trigger[gate_key_pos(0)], 3);
+  EXPECT_EQ(trigger[gate_key_pos(0) + 2], 70);
+  EXPECT_EQ(trigger[gate_key_pos(1)], 5);
+  EXPECT_EQ(trigger[gate_key_pos(1) + 2], 20);
+  const auto &still = this->uart_.frames[this->sent_ + 2];
+  ASSERT_EQ(still.size(), 12u + 6);
+  EXPECT_EQ(still[gate_key_pos(0)], 7);
+  EXPECT_EQ(still[gate_key_pos(0) + 2], 33);
+}
+
+// A change made after the write of its table went out is kept by the read-back and written in a session of its own
+TEST_F(LD2410SWriteTest, ThresholdChangedDuringItsWriteIsWrittenAgain) {
+  TestNumber gate3_hold;
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_HOLD, 3, &gate3_hold);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.control_threshold(&gate3_hold, 60);
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0076; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0076);  // sent, its acknowledgement not taken yet
+  this->radar_.control_threshold(&gate3_hold, 61);
+  const auto sent = this->write_from_(now + STEP_MS, 40);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 2);
+  uint8_t last_written = 0;
+  for (const auto &frame : this->uart_.frames) {
+    if (frame[6] == 0x76)
+      last_written = frame[gate_key_pos(0) + 2];
+  }
+  EXPECT_EQ(last_written, 61);
+}
+
+// A threshold equal to the module's writes nothing
+TEST_F(LD2410SWriteTest, EqualThresholdWritesNothing) {
+  TestNumber gate3_trigger;
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_TRIGGER, 3, &gate3_trigger);
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.control_threshold(&gate3_trigger, 53);
+  EXPECT_TRUE(this->write_from_(now + WRITE_DELAY_MS, 6).empty());
+}
+
+// A rejected write is not sent again: the init reads the module's values back and the numbers show them
+TEST_F(LD2410SWriteTest, RejectedThresholdWriteReadsTheModuleBack) {
+  TestNumber gate3_trigger;
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_TRIGGER, 3, &gate3_trigger);
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->uart_.reject = 0x0072;
+  this->radar_.control_threshold(&gate3_trigger, 70);
+  std::vector<uint16_t> expected = {0x00FF, 0x0072};
+  expected.insert(expected.end(), INIT_COMMANDS.begin(), INIT_COMMANDS.end());
+  EXPECT_EQ(this->write_from_(now + WRITE_DELAY_MS, 30), expected);
+  EXPECT_EQ(gate3_trigger.state, 53);
+}
+
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+// The undocumented wake-up range extension (key 0x0001) is read and written with the other parameters
+TEST_F(LD2410SWriteTest, WakeUpRangeExtensionIsAParameter) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_WAKE_UP_RANGE_EXTENSION, 6));
+  ASSERT_EQ(this->write_from_(now + WRITE_DELAY_MS, 8), WRITE_COMMANDS);
+  const auto &frame = this->uart_.frames[this->sent_ + 1];
+  EXPECT_EQ(frame[gate_key_pos(6)], 0x01);
+  EXPECT_EQ(frame[gate_key_pos(6) + 2], 6);
+}
+#endif
 #endif
 
 }  // namespace esphome::ld2410s::testing

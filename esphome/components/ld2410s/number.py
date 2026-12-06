@@ -5,19 +5,22 @@ import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_STILL_THRESHOLD,
     DEVICE_CLASS_DISTANCE,
     DEVICE_CLASS_DURATION,
     DEVICE_CLASS_FREQUENCY,
     ENTITY_CATEGORY_CONFIG,
     ICON_PULSE,
+    ICON_SIGNAL,
     ICON_TIMELAPSE,
+    UNIT_DECIBEL,
     UNIT_HERTZ,
     UNIT_METER,
     UNIT_SECOND,
 )
 from esphome.types import ConfigType
 
-from . import CONF_LD2410S_ID, LD2410SComponent, Parameter
+from . import CONF_LD2410S_ID, LD2410SComponent, Parameter, Threshold
 
 DEPENDENCIES = ["ld2410s"]
 
@@ -26,6 +29,24 @@ CONF_MAX_DISTANCE = "max_distance"
 CONF_MIN_DISTANCE = "min_distance"
 CONF_NO_DELAY = "no_delay"
 CONF_SCAN_TIME = "scan_time"
+CONF_WAKE_UP_RANGE_EXTENSION = "wake_up_range_extension"
+CONF_CONFIRM_THRESHOLD = "confirm_threshold"
+CONF_HOLD_THRESHOLD = "hold_threshold"
+CONF_TRIGGER_THRESHOLD = "trigger_threshold"
+
+GATE_COUNT = 16
+# Threshold per gate, one table per detection state: trigger for the first movement, confirm to confirm it before
+# presence is reported, hold to keep presence, still to find a person sitting still before presence ends; the
+# module looks for a still person only up to gate 7
+_THRESHOLDS = (
+    (CONF_TRIGGER_THRESHOLD, Threshold.THRESHOLD_TRIGGER, GATE_COUNT),
+    (CONF_CONFIRM_THRESHOLD, Threshold.THRESHOLD_CONFIRM, GATE_COUNT),
+    (CONF_HOLD_THRESHOLD, Threshold.THRESHOLD_HOLD, GATE_COUNT),
+    (CONF_STILL_THRESHOLD, Threshold.THRESHOLD_STILL, 8),
+)
+# The module checks nothing; the range covers every value a calibration gives (highest energy, about 93 dB at most,
+# plus a factor of up to 10)
+_THRESHOLD_RANGE = {"min_value": 0, "max_value": 103, "step": 1}
 CONF_STATUS_REPORTING_FREQUENCY = "status_reporting_frequency"
 
 # The module counts distances in 0.7 m gates and frequencies in tenths of a hertz;
@@ -56,8 +77,34 @@ def _number_schema(device_class: str, unit: str, icon: str) -> cv.Schema:
     )
 
 
+def _threshold_schema() -> cv.Schema:
+    return number.number_schema(
+        number.ApplyNumber,
+        entity_category=ENTITY_CATEGORY_CONFIG,
+        unit_of_measurement=UNIT_DECIBEL,
+        icon=ICON_SIGNAL,
+    )
+
+
 CONFIG_SCHEMA = {
     cv.GenerateID(CONF_LD2410S_ID): cv.use_id(LD2410SComponent),
+    # Undocumented parameter 0x0001: while nobody is present the module also watches this many gates past the
+    # farthest gate
+    cv.Optional(CONF_WAKE_UP_RANGE_EXTENSION): number.number_schema(
+        number.ApplyNumber,
+        entity_category=ENTITY_CATEGORY_CONFIG,
+        icon="mdi:arrow-expand-right",
+    ),
+    **{
+        cv.Optional(f"gate_{gate}"): cv.Schema(
+            {
+                cv.Optional(key): _threshold_schema()
+                for key, _, gates in _THRESHOLDS
+                if gate < gates
+            }
+        )
+        for gate in range(GATE_COUNT)
+    },
     # Kept on this device; the module gets it with the next calibration, so changing it writes nothing
     cv.Optional(CONF_SCAN_TIME): _number_schema(
         DEVICE_CLASS_DURATION, UNIT_SECOND, ICON_TIMELAPSE
@@ -82,6 +129,8 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_LD2410S_PARAMETERS")
+    if CONF_WAKE_UP_RANGE_EXTENSION in config:
+        cg.add_define("USE_LD2410S_WAKE_UP_EXTENSION")
     if CONF_SCAN_TIME in config:
         cg.add_define("USE_LD2410S_CALIBRATION_START")
         preferences.reserve_preferences(1, 2)  # the scan time is kept on this device
@@ -127,3 +176,27 @@ async def to_code(config: ConfigType) -> None:
         max_value=600,
         step=10,
     )
+    await numbers(
+        CONF_WAKE_UP_RANGE_EXTENSION,
+        partial(hub.set_number, Parameter.PARAMETER_WAKE_UP_RANGE_EXTENSION),
+        apply="control_number(entity, value)",
+        min_value=0,
+        max_value=16,
+        step=1,
+    )
+    gates = [
+        (gate, conf)
+        for gate in range(GATE_COUNT)
+        if (conf := config.get(f"gate_{gate}"))
+    ]
+    if gates:
+        cg.add_define("USE_LD2410S_THRESHOLDS")
+    for gate, gate_conf in gates:
+        for key, table, _ in _THRESHOLDS:
+            if (conf := gate_conf.get(key)) is not None:
+                await numbers.create(
+                    conf,
+                    partial(hub.set_threshold_number, table, gate),
+                    apply="control_threshold(entity, value)",
+                    **_THRESHOLD_RANGE,
+                )

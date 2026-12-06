@@ -17,7 +17,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LD2410S_FACTORY_RESET")
         cg.add_define("USE_LD2410S_PARAMETERS")
         cg.add_define("USE_LD2410S_STANDARD_OUTPUT")
+        cg.add_define("USE_LD2410S_THRESHOLDS")
         cg.add_define("USE_LD2410S_VERSION")
+        cg.add_define("USE_LD2410S_WAKE_UP_EXTENSION")
 
     manifest.to_code = to_code_testing
     manifest.dependencies = manifest.dependencies + [

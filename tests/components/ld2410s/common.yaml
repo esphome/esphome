@@ -46,6 +46,20 @@ number:
       name: Distance Reporting Frequency
     scan_time:
       name: Calibration Scan Time
+    wake_up_range_extension:
+      name: Wake-up Range Extension
+    gate_0:
+      trigger_threshold:
+        name: Gate 0 Trigger Threshold
+      confirm_threshold:
+        name: Gate 0 Confirm Threshold
+      hold_threshold:
+        name: Gate 0 Hold Threshold
+      still_threshold:
+        name: Gate 0 Still Threshold
+    gate_15:
+      trigger_threshold:
+        name: Gate 15 Trigger Threshold
 
 select:
   - platform: ld2410s

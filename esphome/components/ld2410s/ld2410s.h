@@ -46,15 +46,29 @@ enum class Parameter : uint8_t {
   PARAMETER_STATUS_FREQUENCY,
   PARAMETER_DISTANCE_FREQUENCY,
   PARAMETER_RESPONSE_SPEED,
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+  PARAMETER_WAKE_UP_RANGE_EXTENSION,
+#endif
   PARAMETER_COUNT,
 };
 static constexpr uint8_t PARAMETER_COUNT = static_cast<uint8_t>(Parameter::PARAMETER_COUNT);
 // Response speed values, in the order of the select's options (Normal, Fast)
 static constexpr uint8_t RESPONSE_SPEEDS[] PROGMEM = {5, 10};
 static constexpr uint8_t RESPONSE_SPEED_COUNT = sizeof(RESPONSE_SPEEDS);
-#if defined(USE_LD2410S_STANDARD_OUTPUT) || defined(USE_LD2410S_FACTORY_RESET)
+#if defined(USE_LD2410S_STANDARD_OUTPUT) || defined(USE_LD2410S_FACTORY_RESET) || defined(USE_LD2410S_THRESHOLDS)
 // Distance gates of 0.7 m the module reports energy and takes thresholds for
 static constexpr uint8_t GATE_COUNT = 16;
+#endif
+#ifdef USE_LD2410S_THRESHOLDS
+/// The gate threshold tables, in dB, in the order of the detection states that use them
+enum class Threshold : uint8_t {
+  THRESHOLD_TRIGGER,  // state 0: the first movement
+  THRESHOLD_CONFIRM,  // state 1: confirms that movement before presence is reported
+  THRESHOLD_HOLD,     // state 2: every movement above it keeps presence
+  THRESHOLD_STILL,    // state 3: a person sitting still, gates 0 to 7 only
+  THRESHOLD_COUNT,
+};
+static constexpr uint8_t THRESHOLD_COUNT = static_cast<uint8_t>(Threshold::THRESHOLD_COUNT);
 #endif
 
 class LD2410SComponent final : public Component, public uart::UARTDevice {
@@ -111,6 +125,13 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_SELECT
   void control_response_speed(select::Select *select, size_t index);
 #endif
+#ifdef USE_LD2410S_THRESHOLDS
+  void set_threshold_number(Threshold table, uint8_t gate, number::Number *number) {
+    this->threshold_numbers_[static_cast<uint8_t>(table)][gate] = number;
+  }
+  /// Stores the number's gate threshold; loop() then writes the changed gates to the module.
+  void control_threshold(number::Number *number, float value);
+#endif
 #endif
 #ifdef USE_LD2410S_CALIBRATION_START
   void set_calibration_factors(uint8_t trigger_factor, uint8_t hold_factor) {
@@ -147,6 +168,11 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   bool handle_parameters_(const uint8_t *values, uint16_t len);
 #endif
   bool handle_version_(const uint8_t *values, uint16_t len);
+#ifdef USE_LD2410S_THRESHOLDS
+  /// Returns false when the answer is cut short.
+  bool handle_thresholds_(uint8_t table, const uint8_t *values, uint16_t len);
+  void publish_thresholds_(uint8_t table);
+#endif
 #ifdef USE_LD2410S_STANDARD_OUTPUT
   /// Publishes the detection state and, from standard frames (target_gate_distance >= 0), the gate of the target.
   void publish_detection_(uint8_t state, int32_t target_gate_distance);
@@ -190,6 +216,9 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
   number::Number *numbers_[PARAMETER_COUNT]{};  // null for parameters without a number
 #endif
+#ifdef USE_LD2410S_THRESHOLDS
+  number::Number *threshold_numbers_[THRESHOLD_COUNT][GATE_COUNT]{};  // null for gates without a number
+#endif
 #if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
   sensor::SensorWithDedup<uint8_t> energy_sensors_[GATE_COUNT]{};
 #endif
@@ -213,6 +242,13 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint32_t error_text_{0};  // the last four bytes outside a frame
 #ifdef USE_LD2410S_PARAMETERS
   uint32_t parameters_changed_at_{0};
+#ifdef USE_LD2410S_THRESHOLDS
+  uint32_t thresholds_changed_at_{0};
+  uint16_t thresholds_changed_[THRESHOLD_COUNT]{};     // one bit per gate still to be written
+  uint16_t thresholds_sent_{0};                        // gates of the threshold write waiting for its acknowledgement
+  uint8_t thresholds_[THRESHOLD_COUNT][GATE_COUNT]{};  // dB; the wire field is 32 bits
+  uint8_t thresholds_known_{0};                        // one bit per table the module answered since the last init
+#endif
   uint32_t presence_held_at_{0};
   uint8_t parameters_[PARAMETER_COUNT]{};  // all fit a byte: gates, seconds, tenths of a hertz, speed
 #endif

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -39,14 +40,33 @@ static constexpr uint8_t OUTPUT_MODE_STANDARD_POS = 2;
 static constexpr uint8_t PARAMETER_KEY_SIZE = 2;
 static constexpr uint8_t PARAMETER_VALUE_SIZE = 4;
 static constexpr uint8_t PARAMETERS_WRITE_SIZE = PARAMETER_COUNT * (PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE);
-#ifdef USE_LD2410S_FACTORY_RESET
-// Each threshold table has its write command, two apart: trigger 0x72, confirm 0x74, hold 0x76, still 0x78
+#if defined(USE_LD2410S_FACTORY_RESET) || defined(USE_LD2410S_THRESHOLDS)
+// Each threshold table has a write and a read command, two apart per table: trigger 0x72/0x73, confirm 0x74/0x75,
+// hold 0x76/0x77, still 0x78/0x79
 static constexpr uint16_t THRESHOLD_FIRST_WRITE_CMD = 0x0072;
 static constexpr uint8_t THRESHOLD_TABLES = 4;
-static constexpr bool is_threshold_write_cmd(uint16_t command) {
-  return command >= THRESHOLD_FIRST_WRITE_CMD && command < THRESHOLD_FIRST_WRITE_CMD + 2 * THRESHOLD_TABLES &&
-         (command & 1) == 0;
+static constexpr bool is_threshold_cmd(uint16_t command) {
+  return command >= THRESHOLD_FIRST_WRITE_CMD && command < THRESHOLD_FIRST_WRITE_CMD + 2 * THRESHOLD_TABLES;
 }
+static constexpr bool is_threshold_write_cmd(uint16_t command) {
+  return is_threshold_cmd(command) && (command & 1) == 0;
+}
+static constexpr uint8_t threshold_table(uint16_t command) { return (command - THRESHOLD_FIRST_WRITE_CMD) / 2; }
+// A threshold write carries all 16 gates; at 108 bytes it is the longest burst the module takes without a pause,
+// and a longer one can lock it up
+static constexpr uint8_t THRESHOLDS_WRITE_SIZE = GATE_COUNT * (PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE);
+static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + THRESHOLDS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
+static_assert(CMD_FRAME_MAX_SIZE == 108, "the module's longest burst");
+#else
+static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + PARAMETERS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
+#endif
+#ifdef USE_LD2410S_THRESHOLDS
+PROGMEM_STRING_TABLE(ThresholdNames, "Trigger", "Confirm", "Hold", "Still");
+static bool any_gate_changed(const uint16_t (&changed)[THRESHOLD_COUNT]) {
+  return std::any_of(std::begin(changed), std::end(changed), [](uint16_t gates) { return gates != 0; });
+}
+#endif
+#ifdef USE_LD2410S_FACTORY_RESET
 // The values a module with firmware 1.1.1 takes by itself while its settings flash is empty: every stored parameter
 // (all but the state lock 0x00) as key and value, nearest gate first
 static constexpr uint8_t FACTORY_PARAMETER_COUNT = 13;
@@ -55,7 +75,11 @@ static constexpr uint8_t FACTORY_PARAMETERS[FACTORY_PARAMETER_COUNT][2] PROGMEM 
     {0x07, 6}, {0x08, 1},  {0x09, 1}, {0x0B, 5},  {0x0C, 5}, {0x0D, 120},
 };
 // The same values in Parameter order
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+static constexpr uint8_t FACTORY_COMMON_PARAMETERS[PARAMETER_COUNT] PROGMEM = {0, 12, 40, 40, 5, 5, 4};
+#else
 static constexpr uint8_t FACTORY_COMMON_PARAMETERS[PARAMETER_COUNT] PROGMEM = {0, 12, 40, 40, 5, 5};
+#endif
 // Gate thresholds in dB, in the order of their write commands
 static constexpr uint8_t FACTORY_THRESHOLDS[THRESHOLD_TABLES][GATE_COUNT] PROGMEM = {
     {48, 42, 36, 34, 32, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31},  // trigger
@@ -63,24 +87,26 @@ static constexpr uint8_t FACTORY_THRESHOLDS[THRESHOLD_TABLES][GATE_COUNT] PROGME
     {45, 42, 36, 33, 32, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28},  // hold
     {42, 38, 29, 28, 28, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25},  // still
 };
-// A threshold write carries all 16 gates; at 108 bytes it is the longest burst the module takes without a pause,
-// and a longer one can lock it up
-static constexpr uint8_t THRESHOLDS_WRITE_SIZE = GATE_COUNT * (PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE);
-static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + THRESHOLDS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
-static_assert(CMD_FRAME_MAX_SIZE == 108, "the module's longest burst");
 static_assert(FACTORY_PARAMETER_COUNT <= GATE_COUNT, "the factory parameters fit the frame");
 // Interrupted resets in a row before the reset is given up
 static constexpr uint8_t MAX_FACTORY_RESET_ATTEMPTS = 3;
-#else
-static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + PARAMETERS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
 #endif
 // Keys of the parameters, in Parameter order
 #ifdef USE_LD2410S_PARAMETERS
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+// The wake-up range extension, 0x0001, is undocumented
+static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x000A, 0x0005, 0x0006, 0x0002, 0x000C, 0x000B, 0x0001};
+#else
 static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x000A, 0x0005, 0x0006, 0x0002, 0x000C, 0x000B};
+#endif
 static_assert(sizeof(PARAMETER_KEYS) / sizeof(PARAMETER_KEYS[0]) == PARAMETER_COUNT, "one key per parameter");
 #ifdef USE_NUMBER
 // Module units to number units: 0.7 m gates, seconds, tenths of a hertz (number.py uses the same)
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+static constexpr float PARAMETER_SCALES[] PROGMEM = {0.7f, 0.7f, 1.0f, 0.1f, 0.1f, 1.0f, 1.0f};
+#else
 static constexpr float PARAMETER_SCALES[] PROGMEM = {0.7f, 0.7f, 1.0f, 0.1f, 0.1f, 1.0f};
+#endif
 static_assert(sizeof(PARAMETER_SCALES) / sizeof(PARAMETER_SCALES[0]) == PARAMETER_COUNT, "one scale per parameter");
 #endif
 #endif
@@ -95,12 +121,27 @@ static constexpr uint16_t SUPPORTED_FIRMWARE[] PROGMEM = {1, 1, 1};
 // Everything the module needs at start: configuration mode on, read the version, read the parameters when an
 // entity shows them and the firmware is 1.1.1, pick the output mode, configuration mode off
 static constexpr uint16_t INIT_SEQUENCE[] PROGMEM = {
-    CONFIG_MODE_START_CMD,  VERSION_READ_CMD,
+    CONFIG_MODE_START_CMD,
+    VERSION_READ_CMD,
 #ifdef USE_LD2410S_PARAMETERS
     PARAMETERS_READ_CMD,
 #endif
-    OUTPUT_MODE_SWITCH_CMD, CONFIG_MODE_END_CMD,
+#ifdef USE_LD2410S_THRESHOLDS
+    0x0073,
+    0x0075,
+    0x0077,
+    0x0079,
+#endif
+    OUTPUT_MODE_SWITCH_CMD,
+    CONFIG_MODE_END_CMD,
 };
+#ifdef USE_LD2410S_THRESHOLDS
+// Tables without a changed gate are not written; all four are read back afterwards
+static constexpr uint16_t THRESHOLDS_WRITE_SEQUENCE[] PROGMEM = {
+    CONFIG_MODE_START_CMD, 0x0072, 0x0074, 0x0076, 0x0078, 0x0073, 0x0075, 0x0077, 0x0079, CONFIG_MODE_END_CMD};
+static constexpr uint8_t THRESHOLDS_WRITE_SEQUENCE_LENGTH =
+    sizeof(THRESHOLDS_WRITE_SEQUENCE) / sizeof(THRESHOLDS_WRITE_SEQUENCE[0]);
+#endif
 #ifdef USE_LD2410S_PARAMETERS
 // The read after the write publishes what the module stored
 static constexpr uint16_t WRITE_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, PARAMETERS_READ_CMD,
@@ -108,9 +149,20 @@ static constexpr uint16_t WRITE_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, PAR
 #endif
 #ifdef USE_LD2410S_FACTORY_RESET
 // One session, so an interrupted reset is never left half written; the read publishes what the module stored
-static constexpr uint16_t FACTORY_RESET_SEQUENCE[] PROGMEM = {
-    CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, 0x0072, 0x0074, 0x0076, 0x0078,
-    PARAMETERS_READ_CMD,   CONFIG_MODE_END_CMD};
+static constexpr uint16_t FACTORY_RESET_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD,
+                                                              PARAMETERS_WRITE_CMD,
+                                                              0x0072,
+                                                              0x0074,
+                                                              0x0076,
+                                                              0x0078,
+                                                              PARAMETERS_READ_CMD,
+#ifdef USE_LD2410S_THRESHOLDS
+                                                              0x0073,
+                                                              0x0075,
+                                                              0x0077,
+                                                              0x0079,
+#endif
+                                                              CONFIG_MODE_END_CMD};
 static constexpr uint8_t FACTORY_RESET_SEQUENCE_LENGTH =
     sizeof(FACTORY_RESET_SEQUENCE) / sizeof(FACTORY_RESET_SEQUENCE[0]);
 #endif
@@ -309,13 +361,21 @@ void LD2410SComponent::loop() {
                now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
       this->start_session_(WRITE_SEQUENCE, WRITE_SEQUENCE_LENGTH, now);
 #endif
+#ifdef USE_LD2410S_THRESHOLDS
+    } else if (any_gate_changed(this->thresholds_changed_) && now - this->thresholds_changed_at_ >= WRITE_DELAY_MS) {
+      this->start_session_(THRESHOLDS_WRITE_SEQUENCE, THRESHOLDS_WRITE_SEQUENCE_LENGTH, now);
+#endif
 #ifdef USE_LD2410S_STANDARD_OUTPUT
     } else if (this->output_mode_pending_) {
       this->output_mode_pending_ = false;
       this->start_session_(OUTPUT_MODE_SEQUENCE, OUTPUT_MODE_SEQUENCE_LENGTH, now);
 #endif
 #ifdef USE_LD2410S_CALIBRATION_START
-    } else if (this->calibration_pending_ && !(this->parameters_dirty_ && this->parameters_known_)) {
+    } else if (this->calibration_pending_ && !(this->parameters_dirty_ && this->parameters_known_)
+#ifdef USE_LD2410S_THRESHOLDS
+               && !any_gate_changed(this->thresholds_changed_)
+#endif
+    ) {
       // A change waiting for its write goes out first; the scan blocks writes until it is over
       this->calibration_pending_ = false;
       this->start_session_(CALIBRATION_SEQUENCE, CALIBRATION_SEQUENCE_LENGTH, now);
@@ -534,6 +594,10 @@ void LD2410SComponent::factory_reset() {
 #endif
   ESP_LOGI(TAG, "Writing the factory settings");
   progmem_memcpy(this->parameters_, FACTORY_COMMON_PARAMETERS, sizeof(this->parameters_));
+#ifdef USE_LD2410S_THRESHOLDS
+  // The reset writes every gate; the read at its end publishes what the module stored
+  memset(this->thresholds_changed_, 0, sizeof(this->thresholds_changed_));
+#endif
   this->parameters_known_ = true;
   this->parameters_dirty_ = false;  // the reset writes these values; a change made after the press is written next
   this->factory_reset_pending_ = true;
@@ -582,6 +646,13 @@ void LD2410SComponent::restart_init_(uint32_t at) {
   this->parameters_dirty_ = false;
   this->parameters_known_ = false;  // a refused value may sit in parameters_ until the read replaces it
 #endif
+#ifdef USE_LD2410S_THRESHOLDS
+  if (any_gate_changed(this->thresholds_changed_)) {
+    ESP_LOGW(TAG, "Dropping the pending threshold changes, the module's values are read back");
+  }
+  memset(this->thresholds_changed_, 0, sizeof(this->thresholds_changed_));
+  this->thresholds_known_ = 0;
+#endif
   this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, at);
 }
 
@@ -610,7 +681,19 @@ void LD2410SComponent::run_sequence_(uint32_t now) {
 #endif
   const uint16_t command = this->current_command_();
 #ifdef USE_LD2410S_PARAMETERS
-  if (command == PARAMETERS_READ_CMD && !this->firmware_supported_) {
+  bool skip = command == PARAMETERS_READ_CMD && !this->firmware_supported_;
+#ifdef USE_LD2410S_THRESHOLDS
+  // Every write saves all settings to flash, so a table with no changed gate is not written
+  if (is_threshold_cmd(command) && !this->awaiting_ack_) {
+    skip = !this->firmware_supported_ ||
+           (is_threshold_write_cmd(command) && this->thresholds_changed_[threshold_table(command)] == 0
+#ifdef USE_LD2410S_FACTORY_RESET
+            && this->sequence_ != FACTORY_RESET_SEQUENCE
+#endif
+           );
+  }
+#endif
+  if (skip) {
     this->next_step_(now);
     return;
   }
@@ -708,13 +791,33 @@ void LD2410SComponent::send_command_(uint16_t command) {
 #endif
     default:
 #ifdef USE_LD2410S_FACTORY_RESET
-      if (is_threshold_write_cmd(command)) {
+      if (is_threshold_write_cmd(command) && this->sequence_ == FACTORY_RESET_SEQUENCE) {
         // The gate number is the key
-        const uint8_t *table = FACTORY_THRESHOLDS[(command - THRESHOLD_FIRST_WRITE_CMD) / 2];
+        const uint8_t *table = FACTORY_THRESHOLDS[threshold_table(command)];
         for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
           put_le16(frame + pos, gate);
           put_le32(frame + pos + PARAMETER_KEY_SIZE, progmem_read_byte(&table[gate]));
           pos += PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE;
+        }
+        break;
+      }
+#endif
+#ifdef USE_LD2410S_THRESHOLDS
+      if (is_threshold_cmd(command)) {
+        // A read asks for all gates; a write carries only the changed ones, which the module accepts
+        const uint8_t table = threshold_table(command);
+        const bool write = is_threshold_write_cmd(command);
+        if (write)
+          this->thresholds_sent_ = this->thresholds_changed_[table];
+        for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
+          if (write && (this->thresholds_sent_ & (1U << gate)) == 0)
+            continue;
+          put_le16(frame + pos, gate);
+          pos += PARAMETER_KEY_SIZE;
+          if (write) {
+            put_le32(frame + pos, this->thresholds_[table][gate]);  // dB as a plain number
+            pos += PARAMETER_VALUE_SIZE;
+          }
         }
       }
 #endif
@@ -870,7 +973,7 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
     return true;
   }
 #ifdef USE_LD2410S_PARAMETERS
-#ifdef USE_LD2410S_FACTORY_RESET
+#if defined(USE_LD2410S_FACTORY_RESET) || defined(USE_LD2410S_THRESHOLDS)
   const bool write = command == PARAMETERS_WRITE_CMD || is_threshold_write_cmd(command);
 #else
   const bool write = command == PARAMETERS_WRITE_CMD;
@@ -899,6 +1002,21 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
 #ifdef USE_LD2410S_STANDARD_OUTPUT
   if (command == OUTPUT_MODE_SWITCH_CMD)
     this->output_mode_sent_at_ = App.get_loop_component_start_time();
+#endif
+#ifdef USE_LD2410S_THRESHOLDS
+  if (is_threshold_write_cmd(command)) {
+    // A factory reset writes its own table; the gates changed meanwhile are still to be written
+#ifdef USE_LD2410S_FACTORY_RESET
+    const bool factory = this->sequence_ == FACTORY_RESET_SEQUENCE;
+#else
+    const bool factory = false;
+#endif
+    if (!factory) {
+      this->thresholds_changed_[threshold_table(command)] &= ~this->thresholds_sent_;
+    }
+  } else if (is_threshold_cmd(command) && !this->handle_thresholds_(threshold_table(command), &payload[4], len - 4)) {
+    return false;
+  }
 #endif
   this->next_step_(App.get_loop_component_start_time());
   return true;
@@ -976,6 +1094,10 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
   ESP_LOGD(TAG, "Parameters: gates %u to %u, no delay %u s, frequencies %u/%u dHz, response speed %u",
            this->parameters_[0], this->parameters_[1], this->parameters_[2], this->parameters_[3], this->parameters_[4],
            this->parameters_[5]);
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+  ESP_LOGD(TAG, "Wake-up range extension %u gates",
+           this->parameters_[static_cast<uint8_t>(Parameter::PARAMETER_WAKE_UP_RANGE_EXTENSION)]);
+#endif
   return true;
 }
 #endif
@@ -1093,6 +1215,89 @@ void LD2410SComponent::handle_energy_(const uint8_t *values) {
   }
 }
 #endif
+#endif
+
+#ifdef USE_LD2410S_THRESHOLDS
+void LD2410SComponent::control_threshold(number::Number *number, float value) {
+  for (uint8_t table = 0; table < THRESHOLD_COUNT; table++) {
+    for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
+      if (this->threshold_numbers_[table][gate] != number)
+        continue;
+      if (this->init_done_ && !this->firmware_supported_) {
+        ESP_LOGW(TAG, "Settings are only changed on firmware 1.1.1");
+        return;
+      }
+      // The value shown must be the module's own before it can be changed
+      if (!this->init_done_ || (this->thresholds_known_ & (1U << table)) == 0) {
+        ESP_LOGW(TAG, "Thresholds not read yet, or one was out of range; change ignored");
+        return;
+      }
+      const uint8_t db = lroundf(value);  // the schema keeps it within a byte
+      if (db == this->thresholds_[table][gate]) {
+        number->publish_state(db);  // nothing to write
+        return;
+      }
+#ifdef USE_LD2410S_CALIBRATION
+      // The scan writes new thresholds and the init reads them afterwards
+      if (this->scanning_()) {
+        ESP_LOGW(TAG, "Threshold change ignored while the calibration runs");
+        this->publish_thresholds_(table);
+        return;
+      }
+#endif
+      this->thresholds_[table][gate] = db;
+      this->thresholds_changed_[table] |= 1U << gate;
+      this->thresholds_changed_at_ = App.get_loop_component_start_time();
+      // A write of this table already sent carries the old value, so its acknowledgement must not clear the gate
+      if (this->sequence_ != nullptr && this->current_command_() == THRESHOLD_FIRST_WRITE_CMD + 2 * table)
+        this->thresholds_sent_ &= ~(1U << gate);
+      number->publish_state(this->thresholds_[table][gate]);
+      return;
+    }
+  }
+}
+
+// The answer lists the 16 gate values, 32 bits each
+bool LD2410SComponent::handle_thresholds_(uint8_t table, const uint8_t *values, uint16_t len) {
+  if (len < GATE_COUNT * PARAMETER_VALUE_SIZE) {
+    ESP_LOGW(TAG, "Threshold answer too short (%u bytes)", len);
+    return false;
+  }
+  // Like the parameters, a value that does not fit a byte disables changes of the table
+  for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
+    const uint8_t *v = &values[gate * PARAMETER_VALUE_SIZE];
+    if ((v[1] | v[2] | v[3]) != 0) {
+      ESP_LOGW(TAG, "Threshold of gate %u out of range: %" PRIu32 ", changes stay disabled", gate,
+               encode_uint32(v[3], v[2], v[1], v[0]));
+      this->thresholds_known_ &= ~(1U << table);
+      // A value a number showed before is not confirmed
+      for (auto *number : this->threshold_numbers_[table]) {
+        PUBLISH_STATE(number, NAN);
+      }
+      return true;
+    }
+  }
+  char text[GATE_COUNT * 4 + 1];
+  size_t pos = 0;
+  // A gate changed after this read was sent keeps the new value, which the next write sends
+  const uint16_t changed = this->thresholds_changed_[table];
+  for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
+    const uint8_t value = values[gate * PARAMETER_VALUE_SIZE];
+    if ((changed & (1U << gate)) == 0)
+      this->thresholds_[table][gate] = value;
+    pos += snprintf(text + pos, sizeof(text) - pos, " %u", value);
+  }
+  ESP_LOGD(TAG, "%s thresholds:%s", LOG_STR_ARG(ThresholdNames::get_log_str(table)), text);
+  this->thresholds_known_ |= 1U << table;
+  this->publish_thresholds_(table);
+  return true;
+}
+
+void LD2410SComponent::publish_thresholds_(uint8_t table) {
+  for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
+    PUBLISH_STATE(this->threshold_numbers_[table][gate], this->thresholds_[table][gate]);
+  }
+}
 #endif
 
 void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
