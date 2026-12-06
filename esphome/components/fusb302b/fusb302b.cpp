@@ -587,8 +587,15 @@ void FUSB302B::start_source_cap_wait_(SourceCapStep step) {
 }
 
 void FUSB302B::check_source_caps_() {
-  if (!this->waiting_for_source_caps_ || this->check_ams_())
+  if (!this->waiting_for_source_caps_)
     return;
+  // Only a keepalive sent before Get_Source_Cap runs here, and a repeat after Wait still belongs to it. The wait for
+  // SinkTxOk starts again once it is over, so the time it took does not count.
+  if (this->check_ams_() || this->retry_request_pending_) {
+    if (this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_GET_PENDING)
+      this->source_cap_step_start_ = millis();
+    return;
+  }
   // The keepalive never waits for capabilities past its deadline. Before Get_Source_Cap is sent, it goes first.
   if (this->source_cap_step_ != SourceCapStep::SOURCE_CAP_STEP_GET_PENDING && this->pps_keepalive_due_within_(0)) {
     this->source_caps_failed_();
