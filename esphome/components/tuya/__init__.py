@@ -113,7 +113,7 @@ _MISSED_HEARTBEATS_SCHEMA = cv.Schema(
     }
 )
 
-# the options of each action: one without effect is rejected
+# each action accepts only the options it uses
 MCU_WATCHDOG_SCHEMA = cv.typed_schema(
     {
         ACTION_REBOOT: _MISSED_HEARTBEATS_SCHEMA,
