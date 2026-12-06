@@ -22,14 +22,16 @@ using init_fn = void (*)(PIO pio, uint sm, uint offset, uint pin, float freq);
 
 class RP2040PIOLEDStripLightOutput final : public light::BufferedAddressableLight {
  public:
+  RP2040PIOLEDStripLightOutput(uint8_t *buffer, uint16_t num_leds, light::ChannelColors channel_colors)
+      : BufferedAddressableLight(channel_colors, num_leds) {
+    this->internal_accessor_.set_buffer(buffer, num_leds);
+  }
+
   void setup() override;
   void write_state(light::LightState *state) override;
   float get_setup_priority() const override;
 
   void set_pin(uint8_t pin) { this->pin_ = pin; }
-
-  /// Call after set_num_leds() and set_channel_colors().
-  void set_buffer(uint8_t *buffer) { this->internal_accessor_.set_buffer(buffer, this->num_leds_); }
 
   void set_max_refresh_rate(float interval_us) { this->max_refresh_rate_ = interval_us; }
 

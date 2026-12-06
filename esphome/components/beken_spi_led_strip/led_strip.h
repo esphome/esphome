@@ -16,17 +16,18 @@ static constexpr size_t dma_buffer_bytes(size_t color_bytes) { return color_byte
 
 class BekenSPILEDStripLightOutput final : public light::BufferedAddressableLight {
  public:
+  /// `dma_buf` is a word aligned dma_buffer_bytes() block.
+  BekenSPILEDStripLightOutput(uint8_t *led_data, uint8_t *dma_buf, uint16_t num_leds,
+                              light::ChannelColors channel_colors)
+      : BufferedAddressableLight(channel_colors, num_leds), dma_buf_(dma_buf) {
+    this->internal_accessor_.set_buffer(led_data, num_leds);
+  }
+
   void setup() override;
   void write_state(light::LightState *state) override;
   float get_setup_priority() const override;
 
   void set_pin(uint8_t pin) { this->pin_ = pin; }
-
-  /// Call after set_num_leds() and set_channel_colors(); `dma_buf` is a word aligned dma_buffer_bytes() block.
-  void set_buffers(uint8_t *led_data, uint8_t *dma_buf) {
-    this->internal_accessor_.set_buffer(led_data, this->num_leds_);
-    this->dma_buf_ = dma_buf;
-  }
 
   /// Set a maximum refresh rate in µs as some lights do not like being updated too often.
   void set_max_refresh_rate(uint32_t interval_us) { this->max_refresh_rate_ = interval_us; }
@@ -36,7 +37,7 @@ class BekenSPILEDStripLightOutput final : public light::BufferedAddressableLight
   void dump_config() override;
 
  protected:
-  uint8_t *dma_buf_{nullptr};
+  uint8_t *dma_buf_;
 
   uint8_t pin_;
 

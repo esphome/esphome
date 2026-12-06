@@ -24,6 +24,9 @@ struct LedParams {
 
 class ESP32RMTLEDStripLightOutput final : public light::BufferedAddressableLight {
  public:
+  ESP32RMTLEDStripLightOutput(uint16_t num_leds, light::ChannelColors channel_colors)
+      : BufferedAddressableLight(channel_colors, num_leds) {}
+
   void setup() override;
   void loop() override;
   void write_state(light::LightState *state) override;
@@ -32,8 +35,7 @@ class ESP32RMTLEDStripLightOutput final : public light::BufferedAddressableLight
   void set_pin(uint8_t pin) { this->pin_ = pin; }
   void set_inverted(bool inverted) { this->invert_out_ = inverted; }
   void set_use_dma(bool use_dma) { this->use_dma_ = use_dma; }
-  /// Buffers from cg.static_buffer(..., psram=...), nullptr if a PSRAM allocation failed. Call after
-  /// set_num_leds() and set_channel_colors().
+  /// Buffers from cg.static_buffer(..., psram=...), nullptr if a PSRAM allocation failed.
   void set_buffers(uint8_t *led_data, uint8_t *rmt_buf);
 
   /// Set a maximum refresh rate in µs as some lights do not like being updated too often.
