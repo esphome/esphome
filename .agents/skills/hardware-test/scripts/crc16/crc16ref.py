@@ -8,8 +8,6 @@ from pathlib import Path
 import re
 import sys
 
-import crcmod
-
 
 def crc16_bit(
     d: bytes,
@@ -74,6 +72,8 @@ def bitwise(v: tuple, d: bytes) -> int:
 
 
 def via_crcmod(v: tuple, d: bytes) -> int:
+    import crcmod  # only for the reference check, so mbsim.py runs without it
+
     le, init, poly, ri, ro = v
     xo = 0xFFFF if ro else 0
     # crcmod XORs the initial value with xorOut before the first byte
@@ -81,7 +81,7 @@ def via_crcmod(v: tuple, d: bytes) -> int:
     return f(d)
 
 
-def inputs() -> list[tuple[str, bytes]]:
+def inputs() -> tuple[list[tuple[str, bytes]], bytes]:
     pat = bytes((i * 7 + 3) & 0xFF for i in range(1100))
     x, r = 0x12345678, bytearray()
     for _ in range(1024):
@@ -146,12 +146,13 @@ def main() -> None:
                 chains.add(tuple(int(x, 16) for x in m.groups()))
         ok = bad = 0
         for name, want in exp.items():
-            for tup in got.get(name, ()):
+            sets = got.get(name, set())
+            for tup in sets:
                 for g, w in zip(tup, want, strict=True):
                     ok += g == w
                     bad += g != w
-            if len(got.get(name, ())) != 1:
-                print(f"{path}: {name}: {len(got.get(name, ()))} distinct result sets")
+            if len(sets) != 1:
+                print(f"{path}: {name}: {len(sets)} distinct result sets")
         missing = [n for n in exp if n not in got]
         print(
             f"{path}: inputs={len(got)}/{len(exp)} missing={missing} values ok={ok} bad={bad} "

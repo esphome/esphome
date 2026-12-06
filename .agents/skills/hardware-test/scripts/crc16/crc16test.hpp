@@ -6,62 +6,34 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 namespace crc16test {
 using esphome::crc16;
 using esphome::crc16be;
 
-static constexpr int NV = 19;
+// Same order as VARIANTS in crc16ref.py; the last one (crc16be 0x8005) takes the bitwise path, as a control.
+struct Variant {
+  bool le;
+  uint16_t init, poly;
+  bool refin, refout;
+};
+static constexpr Variant VARIANTS[] = {
+    {true, 0xffff, 0xa001, false, false},  {true, 0x0000, 0xa001, false, false},  {true, 0x1234, 0xa001, false, false},
+    {true, 0xffff, 0xa001, true, false},   {true, 0xffff, 0xa001, false, true},   {true, 0xffff, 0xa001, true, true},
+    {true, 0xffff, 0x8408, false, false},  {true, 0x0000, 0x8408, false, false},  {true, 0xffff, 0x8408, true, false},
+    {true, 0xffff, 0x8408, false, true},   {true, 0xffff, 0x8408, true, true},    {true, 0x1d0f, 0x8408, true, true},
+    {false, 0x0000, 0x1021, false, false}, {false, 0xffff, 0x1021, false, false}, {false, 0x1d0f, 0x1021, false, false},
+    {false, 0x0000, 0x1021, true, false},  {false, 0x0000, 0x1021, false, true},  {false, 0x1d0f, 0x1021, true, true},
+    {false, 0x0000, 0x8005, false, false},
+};
+static constexpr int NV = sizeof(VARIANTS) / sizeof(VARIANTS[0]);
+
 inline uint16_t variant(int v, const uint8_t *d, uint16_t n) {
-  switch (v) {
-    case 0:
-      return crc16(d, n);
-    case 1:
-      return crc16(d, n, 0x0000);
-    case 2:
-      return crc16(d, n, 0x1234);
-    case 3:
-      return crc16(d, n, 0xffff, 0xa001, true, false);
-    case 4:
-      return crc16(d, n, 0xffff, 0xa001, false, true);
-    case 5:
-      return crc16(d, n, 0xffff, 0xa001, true, true);
-    case 6:
-      return crc16(d, n, 0xffff, 0x8408);
-    case 7:
-      return crc16(d, n, 0x0000, 0x8408);
-    case 8:
-      return crc16(d, n, 0xffff, 0x8408, true, false);
-    case 9:
-      return crc16(d, n, 0xffff, 0x8408, false, true);
-    case 10:
-      return crc16(d, n, 0xffff, 0x8408, true, true);
-    case 11:
-      return crc16(d, n, 0x1d0f, 0x8408, true, true);
-    case 12:
-      return crc16be(d, n);
-    case 13:
-      return crc16be(d, n, 0xffff);
-    case 14:
-      return crc16be(d, n, 0x1d0f);
-    case 15:
-      return crc16be(d, n, 0x0000, 0x1021, true, false);
-    case 16:
-      return crc16be(d, n, 0x0000, 0x1021, false, true);
-    case 17:
-      return crc16be(d, n, 0x1d0f, 0x1021, true, true);
-    default:
-      return crc16be(d, n, 0x0000, 0x8005);  // bitwise path, control
-  }
+  const Variant &c = VARIANTS[v];
+  return c.le ? crc16(d, n, c.init, c.poly, c.refin, c.refout) : crc16be(d, n, c.init, c.poly, c.refin, c.refout);
 }
 
-inline uint8_t *buf() {
-  static uint8_t *b = nullptr;
-  if (b == nullptr)
-    b = static_cast<uint8_t *>(malloc(4100));
-  return b;
-}
+static uint8_t BUF[4096];
 
 inline void emit(const char *name, const uint8_t *d, uint16_t n) {
   char line[NV * 5 + 1];
@@ -73,9 +45,7 @@ inline void emit(const char *name, const uint8_t *d, uint16_t n) {
 }
 
 inline void vectors() {
-  uint8_t *b = buf();
-  if (b == nullptr)
-    return;
+  uint8_t *b = BUF;
   static const uint8_t IN_ONE[] = {0xA5};
   static const uint8_t IN_FOUR[] = {0xDE, 0xAD, 0xBE, 0xEF};
   emit("empty", IN_ONE, 0);
@@ -117,11 +87,11 @@ inline uint32_t ccount() {
 }
 
 inline void timing() {
-  uint8_t *b = buf();
-  if (b == nullptr)
-    return;
+  uint8_t *b = BUF;
   for (int i = 0; i < 4096; i++)
     b[i] = (i * 31 + 7) & 0xFF;
+  // VARIANTS index and name of each timed function
+  static constexpr int TIMED[] = {0, 6, 12, 18};
   static const char *const NAMES[] = {"crc16_a001", "crc16_8408", "crc16be_1021", "crc16be_8005_bitwise"};
   static constexpr int ITER = 41;
   for (int f = 0; f < 4; f++) {
@@ -129,20 +99,7 @@ inline void timing() {
     volatile uint16_t sink = 0;
     for (int i = 0; i < ITER; i++) {
       uint32_t s = ccount();
-      switch (f) {
-        case 0:
-          sink = crc16(b, 4096);
-          break;
-        case 1:
-          sink = crc16(b, 4096, 0xffff, 0x8408);
-          break;
-        case 2:
-          sink = crc16be(b, 4096);
-          break;
-        default:
-          sink = crc16be(b, 4096, 0, 0x8005);
-          break;
-      }
+      sink = variant(TIMED[f], b, 4096);
       t[i] = ccount() - s;
       yield();
     }

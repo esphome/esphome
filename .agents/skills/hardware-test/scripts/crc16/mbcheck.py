@@ -14,7 +14,13 @@ resp = [
 ]
 reqbad = sum(r["ev"] == "req_bad_crc" for r in resp)
 resp = [r for r in resp if r["ev"] == "resp"]
-kinds = {k: sum(r["kind"] == k for r in resp) for k in ("good", "bad_crc", "bad_data")}
+
+
+def count_kinds(rs: list[dict]) -> dict[str, int]:
+    return {k: sum(r["kind"] == k for r in rs) for k in ("good", "bad_crc", "bad_data")}
+
+
+kinds = count_kinds(resp)
 # published value -> response kind
 val_kind = {}
 for r in resp:
@@ -47,7 +53,7 @@ def ep(t: tuple) -> float:
 
 t0, t1 = ep(ts[0]), ep(ts[-1]) - 3
 win = [r for r in resp if t0 < r["t"] < t1]
-wk = {k: sum(r["kind"] == k for r in win) for k in ("good", "bad_crc", "bad_data")}
+wk = count_kinds(win)
 pub = [(m[1], int(m[2])) for m in re.finditer(r"\[mbt[^\]]*\]: (H0|H1|I10) (\d+)", api)]
 got = {"good": 0, "bad_crc": 0, "bad_data": 0, "unknown": 0}
 seen = set()

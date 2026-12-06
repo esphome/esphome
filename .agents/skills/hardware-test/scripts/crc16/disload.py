@@ -4,6 +4,7 @@ Lists the 16-bit loads: an `l16ui` on a PROGMEM table raises Exception (3) LoadS
 env: XTENSA_PREFIX, the toolchain prefix (default `xtensa-lx106-elf-`, so the toolchain bin directory on PATH).
 """
 
+from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -45,10 +46,8 @@ for elf in sys.argv[1:]:
             check=True,
         ).stdout
         ops = LOAD.findall(d)
-        cnt: dict[str, int] = {}
-        for o, _ in ops:
-            cnt[o] = cnt.get(o, 0) + 1
+        cnt = Counter(o for o, _ in ops)
         short = "crc16be" if "crc16be" in fn else "crc16"
         print(
-            f"  {short}: {cnt} 16-bit: {[args for o, args in ops if o.startswith('l16')]}"
+            f"  {short}: {dict(cnt)} 16-bit: {[args for o, args in ops if o.startswith('l16')]}"
         )

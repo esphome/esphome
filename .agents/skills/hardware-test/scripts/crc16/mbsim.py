@@ -10,15 +10,8 @@ from pathlib import Path
 import sys
 import time
 
+from crc16ref import crc16_bit as crc16
 import serial
-
-
-def crc16(d: bytes, crc: int = 0xFFFF) -> int:
-    for b in d:
-        crc ^= b
-        for _ in range(8):
-            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
-    return crc
 
 
 def main() -> None:
