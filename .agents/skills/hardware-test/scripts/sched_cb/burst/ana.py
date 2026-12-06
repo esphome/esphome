@@ -54,7 +54,7 @@ def tables(path: str, rows: list[Row]) -> None:
         g["n"] += 1
         resets = int(lab.get("resets", 0))
         g["resets"] += resets
-        if resets == 0:
+        if resets == 0 and lab.get("phase_resets", "0") == "0":
             g["wmin"].append(int(kv["wmin"]))
             g["blk"].append(int(kv["wminblk"]))
             g["got"].append(int(lab.get("got", -1)))
