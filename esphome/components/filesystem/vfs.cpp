@@ -260,7 +260,9 @@ int Vfs::vfs_ftruncate(void *ctx, int fd, off_t length) {
   int32_t result = file->seek(length);
   if (result >= 0)
     result = static_cast<int32_t>(file->truncate());
-  file->seek(position);
+  // Seeking past the end can grow the file again, so a position past the new end stays at the end
+  if (position < length)
+    file->seek(position);
   return fail_with(result);
 }
 
