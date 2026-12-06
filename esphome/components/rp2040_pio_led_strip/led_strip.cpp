@@ -114,6 +114,7 @@ void RP2040PIOLEDStripLightOutput::write_state(light::LightState *state) {
     ESP_LOGW(TAG, "Light is in failed state, not writing state.");
     return;
   }
+  this->mark_shown_();
 
   // the bits are already in the correct order for the pio program so we can just copy the buffer using DMA
   sem_acquire_blocking(&RP2040PIOLEDStripLightOutput::dma_write_complete_sem[this->dma_chan_]);
