@@ -120,7 +120,6 @@ void LD2410SComponent::loop() {
         this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
 #ifdef USE_LD2410S_PARAMETERS
     } else if (this->parameters_dirty_ && now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
-      this->parameters_dirty_ = false;
       this->presence_held_ = this->target_;
       this->presence_held_at_ = now;
       // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
@@ -308,6 +307,8 @@ void LD2410SComponent::send_command_(uint16_t command) {
           pos += 4;
         }
       }
+      if (command == PARAMETERS_WRITE_CMD)
+        this->parameters_dirty_ = false;  // a change from now on needs another write
       break;
 #endif
     default:
@@ -472,6 +473,9 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
       return true;
     }
   }
+  // A change made after the write went out is not in this answer; it is kept for the next write
+  if (this->parameters_dirty_)
+    return true;
   for (uint8_t i = 0; i < PARAMETER_COUNT; i++) {
     this->parameters_[i] = values[i * PARAMETER_VALUE_SIZE];
   }

@@ -307,6 +307,23 @@ TEST_F(LD2410SWriteTest, WakeUpResendsAreLimited) {
   EXPECT_TRUE(this->radar_.status_has_warning());
 }
 
+// A change made after the write went out is not undone by the read after it, and goes out in one more write
+TEST_F(LD2410SWriteTest, ChangeDuringAWriteIsWrittenNext) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0070; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0070);
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 40));  // the read still answers 10 s
+  std::vector<uint16_t> two_writes = WRITE_COMMANDS;
+  two_writes.insert(two_writes.end(), WRITE_COMMANDS.begin(), WRITE_COMMANDS.end());
+  EXPECT_EQ(this->write_from_(now + STEP_MS, 20), two_writes);
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 1][NO_DELAY_VALUE_POS], 30);
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 5][NO_DELAY_VALUE_POS], 40);
+}
+
 // Firmware other than exactly 1.1.1, older or newer, only passes on the reports: no parameter read, no write
 TEST_F(LD2410SWriteTest, OtherFirmwareOnlyPassesReports) {
   for (uint8_t minor : {0, 2}) {
