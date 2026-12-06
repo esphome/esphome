@@ -61,6 +61,7 @@ TEST(Ipv4Allow, AdmitLogsARejectAtMostOncePerInterval) {
   // An admitted peer leaves the throttle alone.
   EXPECT_TRUE(admits_peer(list, "192.168.175.1", 6001));
   EXPECT_FALSE(list.reject_log_.ready(10999));
+  EXPECT_TRUE(list.reject_log_.ready(11000));
   list.dump_config("test");
 }
 
