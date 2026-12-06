@@ -16,6 +16,9 @@
 #endif
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/component.h"
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+#include "esphome/core/helpers.h"
+#endif
 
 #include <cstdint>
 
@@ -50,6 +53,33 @@ class TcpUart : public uart::UARTComponent, public Component {
   void set_allow(const socket::Ipv4AllowEntry *entries, size_t count) { this->listener_.set_allow(entries, count); }
 #endif
 #endif
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  /// Server: open this many connections at once. Call once, before setup().
+  void set_max_connections(uint8_t count);
+  void set_turn_timeout(uint16_t ms) { this->turn_timeout_ms_ = ms; }
+#endif
+
+  /// Changes whenever another connection, or a new session, gets the turn, and when that connection closes.
+  /// Reads come from that connection only, writes go to it.
+  uint16_t turn() const { return this->turn_; }
+  /// Keeps a started turn on its connection until release_turn(). Held after a release, the turn reads nothing new.
+  /// A held turn counts as traffic, so the idle timeout does not close a connection that waits for its reply.
+  void hold_turn() {
+    this->held_ = true;
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+    this->rest_ = 0;
+#endif
+  }
+  /// Ends the turn as soon as the bytes already read from its connection are consumed and no hold is left.
+  /// Before that it reads only the `rest` bytes missing from a request started in them, until turn_timeout of quiet.
+  /// Pass `rest` no later than the loop() that takes the last available byte; each call replaces it.
+  void release_turn(uint16_t rest = 0) {
+    this->held_ = false;
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+    this->release_ = true;
+    this->rest_ = rest;
+#endif
+  }
 
   void setup() override;
   void loop() override;
@@ -63,73 +93,145 @@ class TcpUart : public uart::UARTComponent, public Component {
   size_t available() override { return static_cast<size_t>(this->rx_end_ - this->rx_start_); }
   // Same room write_array() grants, so consumers can apply backpressure.
   size_t available_for_write() override {
+    Link *link = this->tx_link_();
 #ifdef USE_NOISE_STREAM
-    if (this->noise_ != nullptr) {
-      return this->noise_->tx_free(this->link_);
+    if (this->noise_ != nullptr && link != nullptr) {
+      auto &&noise_link = this->noise_link_(*link);
+      return this->noise_->tx_free(noise_link);
     }
 #endif
-    return this->link_.tx_free();
+    return link != nullptr ? link->tx_free() : 0;
   }
   uart::UARTFlushResult flush() override;
-  bool is_connected() override { return this->session_up_(); }
-#if defined(USE_ESP8266) || defined(USE_ESP32)
+  bool is_connected() override;
+#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
   void load_settings(bool dump_config) override {}
   using UARTComponent::load_settings;  // also bring in the no-arg overload for convenience
 #endif
 
  protected:
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  // All connections share tx_; only the one that writes go to holds bytes in it.
+  using Link = socket::TcpClientLinkSharedTx;
+#else
+  using Link = socket::TcpClientLink;
+#endif
+
   void check_logger_conflict() override {}
-  /// The link is up and, with encryption, its session is secure.
+  void sync_link_(bool up);
+  /// Reads at most limit bytes and returns how many arrived.
+  size_t read_socket_(Link &link, size_t limit = RX_BUFFER_SIZE);
+  void publish_connected_(bool up);
+  void count_disconnect_();
+#ifdef USE_NOISE_STREAM
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  /// TcpClientLink's calls on a link and the shared tx_, for the noise stream.
+  struct NoiseLink {
+    Link &link;
+    uint8_t *tx;
+    bool connected() const { return this->link.connected(); }
+    uint32_t reconnect_interval() const { return this->link.reconnect_interval(); }
+    size_t tx_free() const { return this->link.tx_free(); }
+    // The stream writes only while connected, when tx_free() counts from the end of the queued bytes.
+    uint8_t *tx_tail() { return this->tx + Link::TX_BUFFER_SIZE - this->link.tx_free(); }
+    void tx_commit(size_t len) { this->link.tx_commit(len); }
+    ssize_t read(uint8_t *buf, size_t len) { return this->link.read(buf, len); }
+    bool flush_tx() { return this->link.flush_tx(this->tx); }
+    void note_io() { this->link.note_io(); }
+    void note_attempt() { this->link.note_attempt(); }
+    void check_idle() { this->link.check_idle(); }
+    void close() { this->link.close(); }
+  };
+  NoiseLink noise_link_(Link &link) { return {link, this->tx_}; }
+#else
+  Link &noise_link_(Link &link) { return link; }
+#endif
+#endif
+  /// The link is up and, with encryption, its session is secure. Encryption runs on link_ alone.
   bool link_up_() {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->up(this->link_);
+      auto &&noise_link = this->noise_link_(this->link_);
+      return this->noise_->up(noise_link);
     }
 #endif
     return this->link_.connected();
   }
   /// The state link_up_() last reached, without driving the handshake.
-  bool session_up_() const {
+  bool session_up_(const Link &link) const {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->ready() && this->link_.connected();
+      return this->noise_->ready() && link.connected();
     }
 #endif
-    return this->link_.connected();
+    return link.connected();
   }
   /// Bytes from the link, decrypted with encryption; same returns as TcpClientLink::read().
-  ssize_t read_link_(uint8_t *buf, size_t len) {
+  ssize_t read_link_(Link &link, uint8_t *buf, size_t len) {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->read(this->link_, buf, len);
+      auto &&noise_link = this->noise_link_(link);
+      return this->noise_->read(noise_link, buf, len);
     }
 #endif
-    return this->link_.read(buf, len);
+    return link.read(buf, len);
   }
   /// Bytes for the link; returns how many fit.
-  size_t queue_link_(const uint8_t *data, size_t len) {
+  size_t queue_link_(Link &link, const uint8_t *data, size_t len) {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->queue(this->link_, data, len);
+      auto &&noise_link = this->noise_link_(link);
+      return this->noise_->queue(noise_link, data, len);
     }
 #endif
-    return this->link_.queue(data, len);
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+    return link.queue(this->tx_, data, len);
+#else
+    return link.queue(data, len);
+#endif
   }
   /// Send what is queued; true once the link's buffer is empty.
-  ESPHOME_ALWAYS_INLINE bool flush_link_() {
+  ESPHOME_ALWAYS_INLINE bool flush_link_(Link &link) {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->flush(this->link_);
+      auto &&noise_link = this->noise_link_(link);
+      return this->noise_->flush(noise_link);
     }
 #endif
-    return this->link_.flush_tx();
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+    return link.flush_tx(this->tx_);
+#else
+    return link.flush_tx();
+#endif
   }
-  void sync_link_(bool up);
-  void read_socket_();
+  /// The connection that writes go to, or nullptr.
+  Link *tx_link_() {
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+    if (!this->extra_.empty()) {
+      return this->tx_slot_ == NO_SLOT ? nullptr : &this->slot_(this->tx_slot_);
+    }
+#endif
+    return &this->link_;
+  }
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  static constexpr uint8_t NO_SLOT = 0xFF;
+
+  Link &slot_(uint8_t i) { return i == 0 ? this->link_ : this->extra_[i - 1]; }
+  uint8_t slot_count_() const { return static_cast<uint8_t>(this->extra_.size() + 1); }
+  void loop_pool_(bool waiting);
+  void slot_edge_(uint8_t i);
+  void accept_slot_(uint32_t now);
+  void pick_holder_(uint32_t now);
+  /// True once the last holder's reply has left the shared TX buffer. Closes that connection when it takes no byte
+  /// for TX_STALL_TIMEOUT_MS while another client waits.
+  bool tx_drained_(uint32_t now);
+  void read_holder_(uint32_t now);
+  void end_turn_(uint32_t now);
+#endif
 
   static constexpr size_t RX_BUFFER_SIZE = 1024;
 
-  socket::TcpClientLink link_;
+  Link link_;
 #ifdef USE_SOCKET_TCP_LISTENER
   socket::TcpListener listener_;
 #endif
@@ -140,15 +242,43 @@ class TcpUart : public uart::UARTComponent, public Component {
   uint32_t disconnects_{0};
 #endif
   uint32_t last_drop_log_ms_{0};
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  // Slots 1 and up; slot 0 is link_, which also holds the port and the listener's retry clock.
+  FixedVector<Link> extra_;
+  // Last byte in either direction on the holder's connection.
+  uint32_t last_traffic_ms_{0};
+  // When the last holder's reply last left the TX buffer, and the free room seen then.
+  uint32_t tx_moved_ms_{0};
+  uint16_t tx_free_seen_{0};
+  uint8_t holder_{NO_SLOT};
+  // Writes go here: the holder, else the last holder until it closes.
+  uint8_t tx_slot_{NO_SLOT};
+  // The search for the next holder starts after this slot.
+  uint8_t last_holder_{0};
+  // Slots loop() saw connected.
+  uint8_t up_mask_{0};
+  // Slots whose last read stopped before EAGAIN; ready() stays false for them.
+  uint8_t pending_mask_{0};
+  bool release_{false};
+  // Bytes the released turn may still read: the rest of a request started in the bytes already read.
+  uint16_t rest_{0};
+  uint16_t turn_timeout_ms_{100};
+#endif
   // rx_[rx_start_, rx_end_) holds unread bytes; read_socket_() compacts to the front.
   uint16_t rx_start_{0};
   uint16_t rx_end_{0};
+  uint16_t turn_{0};
   bool server_{false};
+  // A consumer holds the turn until its reply.
+  bool held_{false};
   // The link state loop() saw last; edges publish the sensor, the up edge clears rx_.
   bool link_was_up_{false};
   // A read stopped before EAGAIN. ready() stays false until new data arrives.
   bool rx_pending_{false};
   uint8_t rx_[RX_BUFFER_SIZE]{};
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  uint8_t tx_[Link::TX_BUFFER_SIZE]{};
+#endif
 };
 
 }  // namespace esphome::tcp_uart

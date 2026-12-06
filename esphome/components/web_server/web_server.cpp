@@ -8,13 +8,10 @@
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/entity_base.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
-
-#if !defined(USE_ESP32) && defined(USE_ARDUINO)
-#include "StreamString.h"
-#endif
 
 #include <cstdlib>
 
@@ -62,14 +59,6 @@ namespace esphome::web_server {
 ESPHOME_LOG_TAG(TAG, "web_server");
 
 using json::linked;
-
-#ifdef USE_ESP8266
-// A LogString is always in flash on ESP8266: view it as a ProgmemStr so ArduinoJson copies it PROGMEM-aware.
-[[maybe_unused]] static ProgmemStr json_state_str(const LogString *s) { return reinterpret_cast<ProgmemStr>(s); }
-#else
-// Elsewhere a LogString is in RAM and can be linked
-[[maybe_unused]] static JsonString json_state_str(const LogString *s) { return linked(LOG_STR_ARG(s)); }
-#endif
 
 // One action of a POST /{domain}/{entity}/{action} request, kept in PROGMEM with the name inline so the
 // table needs no RAM on ESP8266.
@@ -219,197 +208,6 @@ EntityMatchResult UrlMatch::match_entity(EntityBase *entity) const {
   return result;
 }
 
-#if !defined(USE_ESP32) && defined(USE_ARDUINO)
-// BEGIN ESPAsyncWebServer 3.12.1 workaround: remove once a release containing upstream commit
-// 880c97068abb0f0e63f803cd3c0cac84fa5cd7bb is out and we bump to it.
-// 3.12.1 creates the SSE client before the head is ACKed and credits the head's ACK to its first queued messages,
-// dropping or truncating them. Create the client once the head is ACKed instead, as 3.9.6 did.
-class HeadAckedEventSourceResponse final : public AsyncEventSourceResponse {
- public:
-  HeadAckedEventSourceResponse(DeferredUpdateEventSourceList *list, WebServer *ws)
-      : AsyncEventSourceResponse(nullptr), list_(list), ws_(ws) {}
-  void _respond(AsyncWebServerRequest *request) override {
-    String head;
-    this->_assembleHead(head, request->version());
-    request->client()->write(head.c_str(), this->_headLength);
-  }
-  // Every ACK until clientRelease() is the head's, and clientRelease() unhooks this. _state must stay
-  // RESPONSE_SETUP: past RESPONSE_WAIT_ACK the request would close its released (null) client after this returns.
-  size_t _ack(AsyncWebServerRequest *request, size_t len, uint32_t time) override {
-    this->_ackedLength += len;
-    if (this->_ackedLength >= this->_headLength)
-      this->list_->add_client_(this->ws_, request->clientRelease());
-    return 0;
-  }
-
- private:
-  DeferredUpdateEventSourceList *list_;
-  WebServer *ws_;
-};
-// END ESPAsyncWebServer 3.12.1 workaround
-
-// helper for allowing only unique entries in the queue
-void __attribute__((flatten)) DeferredUpdateEventSource::deq_push_back_with_dedup_(
-    void *source, message_generator_t *message_generator) {
-  DeferredEvent item(source, message_generator);
-
-  // Use range-based for loop instead of std::find_if to reduce template instantiation overhead and binary size
-  for (auto &event : this->deferred_queue_) {
-    if (event == item) {
-      return;  // Already in queue, no need to update since items are equal
-    }
-  }
-  this->deferred_queue_.push_back(item);
-}
-
-void DeferredUpdateEventSource::process_deferred_queue_() {
-  while (!deferred_queue_.empty()) {
-    DeferredEvent &de = deferred_queue_.front();
-    json::JsonBuilder builder;
-    de.message_generator_(web_server_, de.source_, builder);
-    auto message = builder.serialize();
-    if (this->send(message.c_str(), "state") != DISCARDED) {
-      // O(n) but memory efficiency is more important than speed here which is why std::vector was chosen
-      deferred_queue_.erase(deferred_queue_.begin());
-      this->consecutive_send_failures_ = 0;  // Reset failure count on successful send
-    } else {
-      // NOTE: Similar logic exists in web_server_idf/web_server_idf.cpp in AsyncStreamResponse::write().
-      // The close mechanisms are platform-specific (this path calls close() directly; the IDF path is time-based and
-      // closes through HTTPD to preserve session ownership), but both drop a client after roughly 20 seconds without
-      // send progress. Keep that stall policy in sync when changing either side.
-      this->consecutive_send_failures_++;
-      if (this->consecutive_send_failures_ >= MAX_CONSECUTIVE_SEND_FAILURES) {
-        // Too many failures, connection is likely dead
-        ESP_LOGW(TAG, "Closing stuck EventSource connection after %" PRIu16 " failed sends",
-                 this->consecutive_send_failures_);
-        this->close();
-        this->deferred_queue_.clear();
-      }
-      break;
-    }
-  }
-}
-
-void DeferredUpdateEventSource::loop() {
-  process_deferred_queue_();
-  // One step per loop; refusals retry next pass
-  this->entities_iterator_.try_advance(1);
-}
-
-void DeferredUpdateEventSource::deferrable_send_state(void *source, bool detail_all,
-                                                      message_generator_t *message_generator) {
-  // Skip if no connected clients to avoid unnecessary deferred queue processing
-  if (this->count() == 0)
-    return;
-
-  // Let the detail_all listing finish before bare state events, so the web UI never shows unnamed entries and
-  // initial connect sends less
-  if (!detail_all && !this->entities_iterator_.completed())
-    return;
-
-  if (!deferred_queue_.empty())
-    process_deferred_queue_();
-  if (!deferred_queue_.empty()) {
-    // deferred queue still not empty which means downstream event queue full, no point trying to send first
-    deq_push_back_with_dedup_(source, message_generator);
-  } else {
-    json::JsonBuilder builder;
-    message_generator(web_server_, source, builder);
-    auto message = builder.serialize();
-    if (this->send(message.c_str(), "state") == DISCARDED) {
-      deq_push_back_with_dedup_(source, message_generator);
-    } else {
-      this->consecutive_send_failures_ = 0;  // Reset failure count on successful send
-    }
-  }
-}
-
-// used for logs plus the initial ping/config
-void DeferredUpdateEventSource::try_send_nodefer(const char *message, size_t message_len, const char *event,
-                                                 uint32_t id, uint32_t reconnect) {
-  // ESPAsyncWebServer's send() only accepts null-terminated strings
-  (void) message_len;
-  this->send(message, event, id, reconnect);
-}
-
-bool DeferredUpdateEventSourceList::loop() {
-  for (DeferredUpdateEventSource *dues : *this) {
-    dues->loop();
-  }
-  return !this->empty();
-}
-
-void DeferredUpdateEventSourceList::deferrable_send_state(void *source, bool detail_all,
-                                                          message_generator_t *message_generator) {
-  // Skip if no event sources (no connected clients) to avoid unnecessary iteration
-  if (this->empty())
-    return;
-  for (DeferredUpdateEventSource *dues : *this) {
-    dues->deferrable_send_state(source, detail_all, message_generator);
-  }
-}
-
-void DeferredUpdateEventSourceList::try_send_nodefer(const char *message, size_t message_len, const char *event,
-                                                     uint32_t id, uint32_t reconnect) {
-  for (DeferredUpdateEventSource *dues : *this) {
-    dues->try_send_nodefer(message, message_len, event, id, reconnect);
-  }
-}
-
-// BEGIN ESPAsyncWebServer 3.12.1 workaround (see HeadAckedEventSourceResponse): once removed, add_new_client creates
-// the source as add_client_ does and ends with es->handleRequest(request); add_client_ goes away.
-void DeferredUpdateEventSourceList::add_new_client(WebServer *ws, AsyncWebServerRequest *request) {
-  request->send(new HeadAckedEventSourceResponse(this, ws));  // NOLINT
-}
-
-void DeferredUpdateEventSourceList::add_client_(WebServer *ws, AsyncClient *client) {
-  DeferredUpdateEventSource *es = new DeferredUpdateEventSource(ws, ESPHOME_F("/events"));
-  this->push_back(es);
-
-  es->onConnect([this, es](AsyncEventSourceClient *client) { this->on_client_connect_(es); });
-
-  es->onDisconnect([this, es](AsyncEventSourceClient *client) { this->on_client_disconnect_(es); });
-
-  new AsyncEventSourceClient(client, es);  // NOLINT: owned by es
-  ws->enable_loop_soon_any_context();
-}
-// END ESPAsyncWebServer 3.12.1 workaround
-
-void DeferredUpdateEventSourceList::on_client_connect_(DeferredUpdateEventSource *source) {
-  WebServer *ws = source->web_server_;
-  ws->defer([ws, source]() {
-    // Configure reconnect timeout and send config
-    // this should always go through since the AsyncEventSourceClient event queue is empty on connect
-    auto message = ws->get_config_json();
-    source->try_send_nodefer(message.c_str(), message.size(), "ping", millis(), 30000);
-
-#ifdef USE_WEBSERVER_SORTING
-    for (auto &group : ws->sorting_groups_) {
-      json::JsonBuilder builder;
-      JsonObject root = builder.root();
-      root[ESPHOME_F("name")] = linked(group.second.name);
-      root[ESPHOME_F("sorting_weight")] = group.second.weight;
-      auto group_msg = builder.serialize();
-
-      // up to 31 groups should be able to be queued initially without defer
-      source->try_send_nodefer(group_msg.c_str(), group_msg.size(), "sorting_group");
-    }
-#endif
-
-    source->entities_iterator_.begin(ws->include_internal_);
-  });
-}
-
-void DeferredUpdateEventSourceList::on_client_disconnect_(DeferredUpdateEventSource *source) {
-  source->web_server_->defer([this, source]() {
-    // This method was called via WebServer->defer() and is no longer executing in the
-    // context of the network callback. The object is now dead and can be safely deleted.
-    this->remove(source);
-    delete source;  // NOLINT
-  });
-}
-#endif
-
 #ifdef USE_WEBSERVER_CAPTIVE
 WebServer *global_web_server = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
@@ -455,9 +253,6 @@ void WebServer::setup() {
   }
 #endif
 
-#ifdef USE_ESP32
-  this->base_->add_handler(&this->events_);
-#endif
   this->base_->add_handler(this);
 #ifdef USE_WEBSERVER_CAPTIVE
   // Not-found fallback (outside the auth middleware): the OS captive portal probes hit
@@ -532,6 +327,10 @@ void WebServer::handle_not_found_(AsyncWebServerRequest *request) {
 void WebServer::on_log(uint8_t level, const char *tag, const char *message, size_t message_len) {
   (void) level;
   (void) tag;
+  // Sessions are main-loop state, so logs from network callbacks are dropped, web OTA progress among them
+  // (ESP8266's SYS context and RP2's network IRQ log here directly)
+  if (!is_main_loop_thread())
+    return;
   this->events_.try_send_nodefer(message, std::min(message_len, LOG_EVENT_MAX_LEN), "log", millis());
 }
 #endif
@@ -693,7 +492,7 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
 
 void WebServer::send_state_event_(void *source, const EntityBase *entity, message_generator_t *generator) {
   if (!entity->is_internal() || this->include_internal_)
-    this->events_.deferrable_send_state(source, false, generator);
+    this->events_.deferrable_send_state(source, generator);
 }
 
 #ifdef USE_SENSOR
@@ -951,21 +750,10 @@ void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatc
       parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
 
       if (request->hasArg(ESPHOME_F("oscillation"))) {
-        auto speed = request->arg(ESPHOME_F("oscillation"));
-        auto val = parse_on_off(speed.c_str());
-        switch (val) {
-          case PARSE_ON:
-            call.set_oscillating(true);
-            break;
-          case PARSE_OFF:
-            call.set_oscillating(false);
-            break;
-          case PARSE_TOGGLE:
-            call.set_oscillating(!obj->oscillating);
-            break;
-          case PARSE_NONE:
-            request->send(404);
-            return;
+        auto oscillation = request->arg(ESPHOME_F("oscillation"));
+        if (!call.parse_oscillating(oscillation.c_str())) {
+          request->send(404);
+          return;
         }
       }
       DEFER_ACTION(call, call.perform());
@@ -1129,7 +917,7 @@ void WebServer::cover_json_(cover::Cover *obj, JsonDetail start_config, json::Js
 
   set_json_icon_state_value(root, obj, ESPHOME_F("cover"), linked(obj->is_fully_closed() ? "CLOSED" : "OPEN"),
                             obj->position, start_config);
-  root[ESPHOME_F("current_operation")] = json_state_str(cover::cover_operation_to_str(obj->current_operation));
+  root[ESPHOME_F("current_operation")] = linked(cover::cover_operation_to_str(obj->current_operation));
 
   if (obj->get_traits().get_supports_position())
     root[ESPHOME_F("position")] = obj->position;
@@ -1342,17 +1130,20 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
       return;
     }
 
-    auto call = obj->make_call();
-
     const auto &value = request->arg(ESPHOME_F("value"));
     // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
     if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
       request->send(409);
       return;
     }
-    call.set_datetime(value.c_str(), value.length());
-
-    DEFER_ACTION(call, call.perform());
+    ESPTime t{};
+    if (ESPTime::strptime(value.c_str(), value.length(), t)) {
+      // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
+      datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
+      this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
+    } else {
+      ESP_LOGE(TAG, "Could not convert the time string to an ESPTime object");
+    }
     request->send(200);
     return;
   }
@@ -1566,11 +1357,11 @@ void WebServer::climate_json_(climate::Climate *obj, JsonDetail start_config, js
   if (start_config == DETAIL_ALL) {
     JsonArray opt = root[ESPHOME_F("modes")].to<JsonArray>();
     for (climate::ClimateMode m : traits.get_supported_modes())
-      opt.add(json_state_str(climate::climate_mode_to_string(m)));
+      opt.add(linked(climate::climate_mode_to_string(m)));
     if (traits.get_supports_fan_modes()) {
       JsonArray opt = root[ESPHOME_F("fan_modes")].to<JsonArray>();
       for (climate::ClimateFanMode m : traits.get_supported_fan_modes())
-        opt.add(json_state_str(climate::climate_fan_mode_to_string(m)));
+        opt.add(linked(climate::climate_fan_mode_to_string(m)));
     }
 
     if (!traits.get_supported_custom_fan_modes().empty()) {
@@ -1581,12 +1372,12 @@ void WebServer::climate_json_(climate::Climate *obj, JsonDetail start_config, js
     if (traits.get_supports_swing_modes()) {
       JsonArray opt = root[ESPHOME_F("swing_modes")].to<JsonArray>();
       for (auto swing_mode : traits.get_supported_swing_modes())
-        opt.add(json_state_str(climate::climate_swing_mode_to_string(swing_mode)));
+        opt.add(linked(climate::climate_swing_mode_to_string(swing_mode)));
     }
     if (traits.get_supports_presets()) {
       JsonArray opt = root[ESPHOME_F("presets")].to<JsonArray>();
       for (climate::ClimatePreset m : traits.get_supported_presets())
-        opt.add(json_state_str(climate::climate_preset_to_string(m)));
+        opt.add(linked(climate::climate_preset_to_string(m)));
     }
     if (!traits.get_supported_custom_presets().empty()) {
       JsonArray opt = root[ESPHOME_F("custom_presets")].to<JsonArray>();
@@ -1603,26 +1394,26 @@ void WebServer::climate_json_(climate::Climate *obj, JsonDetail start_config, js
   }
 
   bool has_state = false;
-  root[ESPHOME_F("mode")] = json_state_str(climate_mode_to_string(obj->mode));
+  root[ESPHOME_F("mode")] = linked(climate_mode_to_string(obj->mode));
   if (traits.has_feature_flags(climate::CLIMATE_SUPPORTS_ACTION)) {
-    root[ESPHOME_F("action")] = json_state_str(climate_action_to_string(obj->action));
+    root[ESPHOME_F("action")] = linked(climate_action_to_string(obj->action));
     root[ESPHOME_F("state")] = root[ESPHOME_F("action")];
     has_state = true;
   }
   if (traits.get_supports_fan_modes() && obj->fan_mode.has_value()) {
-    root[ESPHOME_F("fan_mode")] = json_state_str(climate_fan_mode_to_string(obj->fan_mode.value()));
+    root[ESPHOME_F("fan_mode")] = linked(climate_fan_mode_to_string(obj->fan_mode.value()));
   }
   if (!traits.get_supported_custom_fan_modes().empty() && obj->has_custom_fan_mode()) {
     root[ESPHOME_F("custom_fan_mode")] = linked(obj->get_custom_fan_mode());
   }
   if (traits.get_supports_presets() && obj->preset.has_value()) {
-    root[ESPHOME_F("preset")] = json_state_str(climate_preset_to_string(obj->preset.value()));
+    root[ESPHOME_F("preset")] = linked(climate_preset_to_string(obj->preset.value()));
   }
   if (!traits.get_supported_custom_presets().empty() && obj->has_custom_preset()) {
     root[ESPHOME_F("custom_preset")] = linked(obj->get_custom_preset());
   }
   if (traits.get_supports_swing_modes()) {
-    root[ESPHOME_F("swing_mode")] = json_state_str(climate_swing_mode_to_string(obj->swing_mode));
+    root[ESPHOME_F("swing_mode")] = linked(climate_swing_mode_to_string(obj->swing_mode));
   }
   if (traits.has_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE)) {
     root[ESPHOME_F("current_temperature")] =
@@ -1722,7 +1513,7 @@ void WebServer::lock_json_(lock::Lock *obj, lock::LockState value, JsonDetail st
                            json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("lock"), json_state_str(lock::lock_state_to_string(value)), value,
+  set_json_icon_state_value(root, obj, ESPHOME_F("lock"), linked(lock::lock_state_to_string(value)), value,
                             start_config);
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
@@ -1785,7 +1576,7 @@ void WebServer::valve_json_(valve::Valve *obj, JsonDetail start_config, json::Js
 
   set_json_icon_state_value(root, obj, ESPHOME_F("valve"), linked(obj->is_fully_closed() ? "CLOSED" : "OPEN"),
                             obj->position, start_config);
-  root[ESPHOME_F("current_operation")] = json_state_str(valve::valve_operation_to_str(obj->current_operation));
+  root[ESPHOME_F("current_operation")] = linked(valve::valve_operation_to_str(obj->current_operation));
 
   if (obj->get_traits().get_supports_position())
     root[ESPHOME_F("position")] = obj->position;
@@ -1856,7 +1647,7 @@ void WebServer::alarm_control_panel_json_(alarm_control_panel::AlarmControlPanel
   JsonObject root = builder.root();
 
   set_json_icon_state_value(root, obj, ESPHOME_F("alarm_control_panel"),
-                            json_state_str(alarm_control_panel_state_to_string(value)), value, start_config);
+                            linked(alarm_control_panel_state_to_string(value)), value, start_config);
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
   }
@@ -1928,14 +1719,14 @@ void WebServer::water_heater_json_(water_heater::WaterHeater *obj, JsonDetail st
 
   const auto mode = obj->get_mode();
   set_json_icon_state_value(root, obj, ESPHOME_F("water_heater"),
-                            json_state_str(water_heater::water_heater_mode_to_string(mode)), mode, start_config);
+                            linked(water_heater::water_heater_mode_to_string(mode)), mode, start_config);
 
   auto traits = obj->get_traits();
 
   if (start_config == DETAIL_ALL) {
     JsonArray modes = root[ESPHOME_F("modes")].to<JsonArray>();
     for (auto m : traits.get_supported_modes())
-      modes.add(json_state_str(water_heater::water_heater_mode_to_string(m)));
+      modes.add(linked(water_heater::water_heater_mode_to_string(m)));
     root[ESPHOME_F("min_temp")] = traits.get_min_temperature();
     root[ESPHOME_F("max_temp")] = traits.get_max_temperature();
     root[ESPHOME_F("step")] = traits.get_target_temperature_step();
@@ -2250,7 +2041,7 @@ void WebServer::update_json_(update::UpdateEntity *obj, JsonDetail start_config,
 
   // Not linked: the main loop can rewrite update_info before the document is serialized
   const auto &info = obj->update_info;
-  set_json_icon_state_value(root, obj, ESPHOME_F("update"), json_state_str(update::update_state_to_string(obj->state)),
+  set_json_icon_state_value(root, obj, ESPHOME_F("update"), linked(update::update_state_to_string(obj->state)),
                             info.latest_version.c_str(), start_config);
   if (start_config == DETAIL_ALL) {
     root[ESPHOME_F("current_version")] = info.current_version;
@@ -2278,10 +2069,8 @@ bool WebServer::canHandle(AsyncWebServerRequest *request) const {
   // Static URL checks - use ESPHOME_F to keep strings in flash on ESP8266
   if (url == ESPHOME_F("/"))
     return true;
-#if !defined(USE_ESP32) && defined(USE_ARDUINO)
-  if (url == ESPHOME_F("/events"))
+  if (method == HTTP_GET && url == ESPHOME_F("/events"))
     return true;
-#endif
 #ifdef USE_WEBSERVER_CSS_INCLUDE
   if (url == ESPHOME_F("/0.css"))
     return true;
@@ -2424,20 +2213,16 @@ void WebServer::handleRequest(AsyncWebServerRequest *request) {
     this->handle_index_request(request);
     return;
   }
-
 #ifdef USE_WEBSERVER_PRIVATE_NETWORK_ACCESS
   if (request->method() == HTTP_OPTIONS && request->hasHeader(ESPHOME_F("Access-Control-Request-Private-Network"))) {
     this->handle_pna_cors_request(request);
     return;
   }
 #endif
-
-#if !defined(USE_ESP32) && defined(USE_ARDUINO)
   if (url == ESPHOME_F("/events")) {
-    this->events_.add_new_client(this, request);
+    this->events_.handle_request(request, this);
     return;
   }
-#endif
 
 #ifdef USE_WEBSERVER_CSS_INCLUDE
   if (url == ESPHOME_F("/0.css")) {
@@ -2583,24 +2368,16 @@ bool WebServer::isRequestHandlerTrivial() const { return false; }
 
 void WebServer::add_sorting_info_(JsonObject &root, EntityBase *entity) {
 #ifdef USE_WEBSERVER_SORTING
-  if (this->sorting_entities_.contains(entity)) {
-    root[ESPHOME_F("sorting_weight")] = this->sorting_entities_[entity].weight;
-    if (this->sorting_groups_.contains(this->sorting_entities_[entity].group_id)) {
-      root[ESPHOME_F("sorting_group")] = linked(this->sorting_groups_[this->sorting_entities_[entity].group_id].name);
-    }
+  for (const auto &sorting : SORTING_ENTITIES) {
+    if (sorting.entity != entity)
+      continue;
+    root[ESPHOME_F("sorting_weight")] = sorting.weight;
+    if (sorting.group != nullptr)
+      root[ESPHOME_F("sorting_group")] = linked(sorting.group->name);
+    return;
   }
 #endif
 }
-
-#ifdef USE_WEBSERVER_SORTING
-void WebServer::add_entity_config(EntityBase *entity, float weight, uint64_t group) {
-  this->sorting_entities_[entity] = SortingComponents{weight, group};
-}
-
-void WebServer::add_sorting_group(uint64_t group_id, const std::string &group_name, float weight) {
-  this->sorting_groups_[group_id] = SortingGroup{group_name, weight};
-}
-#endif
 
 }  // namespace esphome::web_server
 #endif

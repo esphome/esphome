@@ -40,7 +40,7 @@ class NoiseUart : public TcpUart {
     this->set_connected_binary_sensor(&this->connected_);
     this->set_disconnects_sensor(&this->disconnects_);
   }
-  socket::TcpClientLink &link() { return this->link_; }
+  Link &link() { return this->link_; }
 
   noise::NoiseStream stream_;
   binary_sensor::BinarySensor connected_;

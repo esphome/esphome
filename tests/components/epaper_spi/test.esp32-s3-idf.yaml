@@ -14,6 +14,10 @@ esphome:
           then:
             - component.update: epaper_partial
 
+sensor:
+  - platform: template
+    id: epaper_temperature
+
 display:
   - platform: epaper_spi
     spi_id: spi_bus
@@ -176,7 +180,7 @@ display:
     busy_pin: 43
     dc_pin: 42
 
-  # Seeed reTerminal Sticky, four-level grayscale (800x480, SSD1677)
+  # Seeed reTerminal Sticky, four-level grayscale (800x480, SSD1677 or SSD2677, found at setup)
   # dc_pin/reset_pin overridden to avoid conflict with other display configs
   # full_update_every is not supported by this model, so left at its default of 1
   - platform: epaper_spi
@@ -186,6 +190,20 @@ display:
     lambda: |-
       it.filled_rectangle(0, 0, it.get_width(), it.get_height(), Color(170, 170, 170));
       it.circle(it.get_width() / 2, it.get_height() / 2, 100, Color::BLACK);
+
+  # Seeed reTerminal Sticky, monochrome, with partial updates and the temperature version 2 uses
+  # all pins overridden to avoid conflict with other display configs
+  - platform: epaper_spi
+    model: seeed-reterminal-sticky
+    full_update_every: 5
+    temperature_sensor: epaper_temperature
+    dc_pin: 8
+    reset_pin: 1
+    cs_pin: 7
+    enable_pin: 21
+    busy_pin: 14
+    lambda: |-
+      it.filled_rectangle(0, 0, it.get_width(), it.get_height(), Color(128, 128, 128));
 
   # WeAct 2.13" 3-color e-paper (122x250, SSD1680)
   - platform: epaper_spi
@@ -721,3 +739,47 @@ display:
     lambda: |-
       it.filled_rectangle(0, 0, it.get_width(), it.get_height(), Color::WHITE);
       it.circle(it.get_width() / 2, it.get_height() / 2, 100, Color::BLACK);
+
+  # Good Display GDEW029T5 2.9" mono e-paper (128x296, UC8151)
+  # full_update_every > 1 exercises the partial refresh path
+  - platform: epaper_spi
+    spi_id: spi_bus
+    model: goodisplay-gdew029t5-2.9
+    full_update_every: 5
+    cs_pin:
+      allow_other_uses: true
+      number: GPIO5
+    dc_pin:
+      allow_other_uses: true
+      number: GPIO17
+    reset_pin:
+      allow_other_uses: true
+      number: GPIO16
+    busy_pin:
+      allow_other_uses: true
+      number: GPIO4
+      inverted: true
+    lambda: |-
+      it.filled_rectangle(0, 0, it.get_width(), it.get_height(), Color::WHITE);
+      it.circle(it.get_width() / 2, it.get_height() / 2, 40, Color::BLACK);
+
+  # Seeed 2.9" flexible mono e-paper, SKU 104990852 (128x296, UC8151)
+  - platform: epaper_spi
+    spi_id: spi_bus
+    model: seeed-104990852
+    cs_pin:
+      allow_other_uses: true
+      number: GPIO5
+    dc_pin:
+      allow_other_uses: true
+      number: GPIO17
+    reset_pin:
+      allow_other_uses: true
+      number: GPIO16
+    busy_pin:
+      allow_other_uses: true
+      number: GPIO4
+      inverted: true
+    lambda: |-
+      it.filled_rectangle(0, 0, it.get_width(), it.get_height(), Color::WHITE);
+      it.circle(it.get_width() / 2, it.get_height() / 2, 40, Color::BLACK);
