@@ -223,11 +223,6 @@ def dimension_schema(rounding):
     )
 
 
-_DELAY = cv.time_period_range(
-    cv.positive_time_period_milliseconds, min="1ms", max="255ms"
-)
-
-
 def map_sequence(value):
     """
     Maps one entry in a sequence to a command and data bytes.
@@ -238,7 +233,9 @@ def map_sequence(value):
     """
     if isinstance(value, str) and value.lower().startswith("delay "):
         value = value.lower()[6:]
-        delay_value = _DELAY(value)
+        delay_value = cv.time_period_range(
+            cv.positive_time_period_milliseconds, min="1ms", max="255ms"
+        )(value)
         return DELAY_FLAG, delay_value.total_milliseconds
     value = cv.All(cv.ensure_list(cv.uint8_t), cv.Length(1, 254))(value)
     return tuple(value)
