@@ -18,6 +18,9 @@
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
 #include "esphome/components/number/number.h"
 #endif
+#ifdef USE_LD2410S_CALIBRATION_START
+#include "esphome/core/preferences.h"
+#endif
 #if defined(USE_SELECT) && defined(USE_LD2410S_PARAMETERS)
 #include "esphome/components/select/select.h"
 #endif
@@ -59,9 +62,20 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #if defined(USE_SELECT) && defined(USE_LD2410S_PARAMETERS)
   SUB_SELECT(response_speed)
 #endif
+#ifdef USE_LD2410S_CALIBRATION
+#ifdef USE_SENSOR
+  SUB_SENSOR_WITH_DEDUP(calibration_progress, uint8_t)
+#endif
+#ifdef USE_BINARY_SENSOR
+  SUB_BINARY_SENSOR(calibration_running)
+#endif
+#endif
+#if defined(USE_NUMBER) && defined(USE_LD2410S_CALIBRATION_START)
+  SUB_NUMBER(scan_time)
+#endif
 
  public:
-  void setup() override { this->status_set_warning(); }  // cleared once the module acknowledged the init sequence
+  void setup() override;
   void loop() override;
   void dump_config() override;
 
@@ -80,6 +94,18 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   void control_response_speed(select::Select *select, size_t index);
 #endif
 #endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  void set_calibration_factors(uint8_t trigger_factor, uint8_t hold_factor) {
+    this->trigger_factor_ = trigger_factor;
+    this->hold_factor_ = hold_factor;
+  }
+  /// Starts the module's automatic threshold generation; the area must be empty while it runs.
+  void start_calibration();
+#ifdef USE_NUMBER
+  /// Stores the scan time on this device; the module gets it with the next calibration.
+  void control_scan_time(number::Number *number, float value);
+#endif
+#endif
 #ifdef USE_LD2410S_FACTORY_RESET
   /// Writes every stored parameter and all four gate threshold tables with the values the module takes when its
   /// settings flash is empty, then reads the parameters back.
@@ -96,6 +122,11 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   bool handle_parameters_(const uint8_t *values, uint16_t len);
 #endif
   bool handle_version_(const uint8_t *values, uint16_t len);
+#ifdef USE_LD2410S_CALIBRATION
+  void handle_calibration_progress_(uint16_t progress, uint32_t now);
+  /// Runs the whole init again: the module restarted at the end of the scan.
+  void finish_calibration_(uint32_t now);
+#endif
   void count_dropped_frame_() {
     if (this->dropped_frames_ < UINT8_MAX) {
       this->dropped_frames_++;
@@ -130,6 +161,15 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint32_t next_send_at_{0};
   uint32_t last_frame_at_{0};
   uint32_t last_rx_{0};
+#ifdef USE_LD2410S_CALIBRATION
+  uint32_t last_progress_at_{0};
+#endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  ESPPreferenceObject scan_time_pref_;
+  uint16_t scan_time_{120};  // seconds
+  uint8_t trigger_factor_{2};
+  uint8_t hold_factor_{1};
+#endif
   uint32_t error_text_{0};  // the last four bytes outside a frame
 #ifdef USE_LD2410S_PARAMETERS
   uint32_t parameters_changed_at_{0};
@@ -145,6 +185,13 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_LD2410S_FACTORY_RESET
   uint8_t factory_reset_attempts_{0};  // sessions started for the pending reset
   bool factory_reset_pending_{false};  // kept through a re-init, so an interrupted reset runs again
+#endif
+#ifdef USE_LD2410S_CALIBRATION
+  uint8_t calibration_progress_{0};  // percent, last reported by the module
+  bool calibrating_{false};
+#endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  bool calibration_pending_{false};
 #endif
   bool awaiting_ack_{false};
   bool init_done_{false};

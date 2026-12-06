@@ -16,7 +16,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_LD2410S_ID, LD2410SComponent, Parameter
+from . import CALIBRATION_DEFINE, CONF_LD2410S_ID, LD2410SComponent, Parameter
 
 DEPENDENCIES = ["ld2410s"]
 
@@ -24,6 +24,7 @@ CONF_DISTANCE_REPORTING_FREQUENCY = "distance_reporting_frequency"
 CONF_MAX_DISTANCE = "max_distance"
 CONF_MIN_DISTANCE = "min_distance"
 CONF_NO_DELAY = "no_delay"
+CONF_SCAN_TIME = "scan_time"
 CONF_STATUS_REPORTING_FREQUENCY = "status_reporting_frequency"
 
 # The module counts distances in 0.7 m gates and frequencies in tenths of a hertz;
@@ -56,6 +57,10 @@ def _number_schema(device_class: str, unit: str, icon: str) -> cv.Schema:
 
 CONFIG_SCHEMA = {
     cv.GenerateID(CONF_LD2410S_ID): cv.use_id(LD2410SComponent),
+    # Kept on this device; the module gets it with the next calibration, so changing it writes nothing
+    cv.Optional(CONF_SCAN_TIME): _number_schema(
+        DEVICE_CLASS_DURATION, UNIT_SECOND, ICON_TIMELAPSE
+    ),
     cv.Optional(CONF_MAX_DISTANCE): _number_schema(
         DEVICE_CLASS_DISTANCE, UNIT_METER, "mdi:arrow-collapse-right"
     ),
@@ -76,6 +81,9 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_LD2410S_PARAMETERS")
+    if CONF_SCAN_TIME in config:
+        cg.add_define(CALIBRATION_DEFINE)
+        cg.add_define("USE_LD2410S_CALIBRATION_START")
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(
@@ -109,4 +117,12 @@ async def to_code(config: ConfigType) -> None:
         partial(hub.set_number, Parameter.PARAMETER_DISTANCE_FREQUENCY),
         apply="control_number(entity, value)",
         **_FREQUENCY_RANGE,
+    )
+    await numbers(
+        CONF_SCAN_TIME,
+        hub.set_scan_time_number,
+        apply="control_scan_time(entity, value)",
+        min_value=10,  # the vendor's range; shorter scans see too little and much longer ones never end
+        max_value=600,
+        step=10,
     )
