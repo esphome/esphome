@@ -946,7 +946,7 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
 }
 
 // A write in the queue, the one on the wire included
-bool TuyaUART::datapoint_write_waits_(uint8_t datapoint_id) const {
+bool TuyaUART::datapoint_write_waits(uint8_t datapoint_id) const {
   return std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [datapoint_id](const TuyaCommand &c) {
     return c.cmd == TuyaCommandType::DATAPOINT_DELIVER && !c.payload.empty() && c.payload[0] == datapoint_id;
   });
@@ -954,7 +954,7 @@ bool TuyaUART::datapoint_write_waits_(uint8_t datapoint_id) const {
 
 void TuyaUART::republish_datapoint_(uint8_t datapoint_id) {
   // a newer write of the datapoint waits: the entities keep its value until the MCU answers it
-  if (this->datapoint_write_waits_(datapoint_id))
+  if (this->datapoint_write_waits(datapoint_id))
     return;
   if (std::find(this->ignore_mcu_update_on_datapoints_.begin(), this->ignore_mcu_update_on_datapoints_.end(),
                 datapoint_id) != this->ignore_mcu_update_on_datapoints_.end()) {
