@@ -22,6 +22,7 @@ ble_client:
               esp32_ble::ESPBTUUID::from_raw("abcd1235-abcd-1234-abcd-abcd12345678"), true);
           if (handle != 0)
             id(test_blec).write_char(handle, DATA, sizeof(DATA), ESP_GATT_WRITE_TYPE_RSP);
+          id(test_blec).write_char(id(test_blec).find_char_handle(0x180F, 0x2A19), DATA, sizeof(DATA));
     on_disconnect:
       - logger.log: BLE client disconnected
     on_passkey_request:

@@ -88,6 +88,9 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   BLEDescriptor *get_descriptor(uint16_t handle);
   /// Handle of a discovered characteristic, or 0 (logged) when missing; `notify` also registers for notifications.
   uint16_t find_char_handle(const espbt::ESPBTUUID &service, const espbt::ESPBTUUID &chr, bool notify = false);
+  uint16_t find_char_handle(uint16_t service, uint16_t chr, bool notify = false) {
+    return this->find_char_handle(espbt::ESPBTUUID::from_uint16(service), espbt::ESPBTUUID::from_uint16(chr), notify);
+  }
   // Get the configuration descriptor for the given characteristic handle.
   BLEDescriptor *get_config_descriptor(uint16_t handle);
 #endif
