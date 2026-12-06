@@ -17,12 +17,13 @@ static const std::vector<uint16_t> INIT_COMMANDS = {0x00FF, 0x0000, 0x0071, 0x00
 static const std::vector<uint16_t> WRITE_COMMANDS = {0x00FF, 0x0070, 0x0071, 0x00FE};
 static const std::vector<uint16_t> CONFIG_MODE_ON = {0x00FF};
 static constexpr uint32_t STEP_MS = 300;
+static constexpr uint32_t WRITE_DELAY_MS = 1000;  // after the last change
 // 0x0070 frame: 4 header + 2 length + 2 command + 6 * (2 key + 4 value) + 4 footer
 static constexpr size_t WRITE_FRAME_SIZE = 48;
 static constexpr size_t MAX_DISTANCE_VALUE_POS = 16;
 static constexpr size_t NO_DELAY_VALUE_POS = 22;
-// Init far from the wrap, across it, and ending just before it: nine 300 ms passes put the last
-// acknowledgement at 0xFFFFFF00, so the gap itself crosses the wrap
+// Init far from the wrap, across it, and ending just before it: the init passes put the last acknowledgement at
+// 0xFFFFFF00, so the write delay after a change made then crosses the wrap
 static constexpr uint32_t START_FAR_FROM_WRAP = 4000;  // past the wait after power-on
 static constexpr uint32_t START_ACROSS_WRAP = 0xFFFFFC00;
 static constexpr uint32_t START_GAP_ACROSS_WRAP = 0xFFFFF474;
@@ -114,8 +115,8 @@ class LD2410SWriteTest : public ::testing::Test {
     if (::testing::Test::HasFatalFailure())
       return;
     EXPECT_TRUE(this->write_from_(this->acked_ + elapsed, 1).empty());
-    EXPECT_EQ(this->write_from_(this->acked_ + STEP_MS, 1), CONFIG_MODE_ON);
-    EXPECT_EQ(this->write_from_(this->acked_ + 2 * STEP_MS, 8), WRITE_COMMANDS);
+    EXPECT_EQ(this->write_from_(this->acked_ + WRITE_DELAY_MS, 1), CONFIG_MODE_ON);
+    EXPECT_EQ(this->write_from_(this->acked_ + WRITE_DELAY_MS + STEP_MS, 8), WRITE_COMMANDS);
   }
   void check_starts_on_first_pass_(uint32_t start, uint32_t elapsed) {
     this->finish_init_(start);
@@ -137,48 +138,48 @@ class LD2410SWriteTest : public ::testing::Test {
   size_t sent_{0};
 };
 
-// Time since the last acknowledgement is inside the 300 ms gap: nothing is sent until it ends
+// Time since the change is inside the write delay: nothing is sent until it ends
 class LD2410SGapTest : public LD2410SWriteTest {};
-// Time since the last acknowledgement is at or past the gap end, up to the full 32-bit range
+// Time since the change is at or past the write delay, up to the full 32-bit range
 class LD2410SStartTest : public LD2410SWriteTest {};
 
 TEST_F(LD2410SGapTest, FarFromWrapElapsed0) { this->check_waits_for_gap_(START_FAR_FROM_WRAP, 0); }
 TEST_F(LD2410SGapTest, FarFromWrapElapsed100) { this->check_waits_for_gap_(START_FAR_FROM_WRAP, 100); }
-TEST_F(LD2410SGapTest, FarFromWrapElapsed299) { this->check_waits_for_gap_(START_FAR_FROM_WRAP, 299); }
+TEST_F(LD2410SGapTest, FarFromWrapElapsed999) { this->check_waits_for_gap_(START_FAR_FROM_WRAP, 999); }
 TEST_F(LD2410SGapTest, AcrossWrapElapsed0) { this->check_waits_for_gap_(START_ACROSS_WRAP, 0); }
 TEST_F(LD2410SGapTest, AcrossWrapElapsed100) { this->check_waits_for_gap_(START_ACROSS_WRAP, 100); }
-TEST_F(LD2410SGapTest, AcrossWrapElapsed299) { this->check_waits_for_gap_(START_ACROSS_WRAP, 299); }
+TEST_F(LD2410SGapTest, AcrossWrapElapsed999) { this->check_waits_for_gap_(START_ACROSS_WRAP, 999); }
 TEST_F(LD2410SGapTest, GapAcrossWrapElapsed0) { this->check_waits_for_gap_(START_GAP_ACROSS_WRAP, 0); }
 TEST_F(LD2410SGapTest, GapAcrossWrapElapsed100) { this->check_waits_for_gap_(START_GAP_ACROSS_WRAP, 100); }
-TEST_F(LD2410SGapTest, GapAcrossWrapElapsed299) { this->check_waits_for_gap_(START_GAP_ACROSS_WRAP, 299); }
+TEST_F(LD2410SGapTest, GapAcrossWrapElapsed999) { this->check_waits_for_gap_(START_GAP_ACROSS_WRAP, 999); }
 
-TEST_F(LD2410SStartTest, FarFromWrapGapEnd) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 300); }
-TEST_F(LD2410SStartTest, FarFromWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 301); }
+TEST_F(LD2410SStartTest, FarFromWrapGapEnd) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 1000); }
+TEST_F(LD2410SStartTest, FarFromWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 1001); }
 TEST_F(LD2410SStartTest, FarFromWrapHalfRangeMinus1) {
-  this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0x8000012B);
+  this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0x800003E7);
 }
-TEST_F(LD2410SStartTest, FarFromWrapHalfRange) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0x8000012C); }
+TEST_F(LD2410SStartTest, FarFromWrapHalfRange) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0x800003E8); }
 TEST_F(LD2410SStartTest, FarFromWrapThreeQuarterRange) {
   this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0xC0000000);
 }
 TEST_F(LD2410SStartTest, FarFromWrapFullRange) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0xFFFFFFFF); }
-TEST_F(LD2410SStartTest, AcrossWrapGapEnd) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 300); }
-TEST_F(LD2410SStartTest, AcrossWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 301); }
+TEST_F(LD2410SStartTest, AcrossWrapGapEnd) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 1000); }
+TEST_F(LD2410SStartTest, AcrossWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 1001); }
 TEST_F(LD2410SStartTest, AcrossWrapHalfRangeMinus1) {
-  this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0x8000012B);
+  this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0x800003E7);
 }
-TEST_F(LD2410SStartTest, AcrossWrapHalfRange) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0x8000012C); }
+TEST_F(LD2410SStartTest, AcrossWrapHalfRange) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0x800003E8); }
 TEST_F(LD2410SStartTest, AcrossWrapThreeQuarterRange) {
   this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0xC0000000);
 }
 TEST_F(LD2410SStartTest, AcrossWrapFullRange) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0xFFFFFFFF); }
-TEST_F(LD2410SStartTest, GapAcrossWrapGapEnd) { this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 300); }
-TEST_F(LD2410SStartTest, GapAcrossWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 301); }
+TEST_F(LD2410SStartTest, GapAcrossWrapGapEnd) { this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 1000); }
+TEST_F(LD2410SStartTest, GapAcrossWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 1001); }
 TEST_F(LD2410SStartTest, GapAcrossWrapHalfRangeMinus1) {
-  this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0x8000012B);
+  this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0x800003E7);
 }
 TEST_F(LD2410SStartTest, GapAcrossWrapHalfRange) {
-  this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0x8000012C);
+  this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0x800003E8);
 }
 TEST_F(LD2410SStartTest, GapAcrossWrapThreeQuarterRange) {
   this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0xC0000000);
@@ -250,6 +251,23 @@ TEST_F(LD2410SWriteTest, WakeUpAcknowledgementResendsTheCommand) {
   this->run_init_(START_FAR_FROM_WRAP);
   EXPECT_EQ(this->uart_.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x0000, 0x0071, 0x007A, 0x00FE}));
   EXPECT_FALSE(this->radar_.status_has_warning());
+}
+
+// A value equal to the module's writes nothing, and changes in quick succession give one write
+TEST_F(LD2410SWriteTest, OnlyChangedValuesAreWrittenOnce) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
+  this->sent_ = this->uart_.commands.size();
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 10));  // the module's own value
+  EXPECT_TRUE(this->write_from_(now + WRITE_DELAY_MS, 4).empty());
+  now += WRITE_DELAY_MS + 4 * STEP_MS;
+  for (uint8_t value : {20, 30, 40}) {
+    this->write_from_(now, 1);
+    EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, value));
+    now += 500;
+  }
+  EXPECT_EQ(this->write_from_(now + WRITE_DELAY_MS, 8), WRITE_COMMANDS);
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 1][NO_DELAY_VALUE_POS], 40);
 }
 
 }  // namespace esphome::ld2410s::testing

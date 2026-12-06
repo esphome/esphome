@@ -73,6 +73,10 @@ static constexpr uint32_t REINIT_PAUSE_MS = 15000;  // pause before starting ove
 static constexpr uint32_t LINK_TIMEOUT_MS = 5000;   // the module streams frames continuously; silence means it is gone
 // The module ignores commands for 3 s after power-on, and the device usually powers up together with it
 static constexpr uint32_t BOOT_WAIT_MS = 3500;
+#ifdef USE_LD2410S_PARAMETERS
+// Every write erases flash pages in the module, so changes are written together this long after the last one
+static constexpr uint32_t WRITE_DELAY_MS = 1000;
+#endif
 
 static constexpr uint8_t DATA_TYPE_STANDARD = 0x01;
 
@@ -109,7 +113,7 @@ void LD2410SComponent::loop() {
       if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS)
         this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
 #ifdef USE_LD2410S_PARAMETERS
-    } else if (this->parameters_dirty_) {
+    } else if (this->parameters_dirty_ && now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
       this->parameters_dirty_ = false;
       // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
       // and after 2^31 ms the run_sequence_() check would read it as the future
@@ -139,6 +143,9 @@ bool LD2410SComponent::set_parameter(Parameter parameter, uint8_t value) {
     ESP_LOGW(TAG, "The module reported a parameter out of range, changes are disabled");
     return false;
   }
+  const uint8_t index = static_cast<uint8_t>(parameter);
+  if (this->parameters_[index] == value)
+    return true;  // nothing to write
   // The values as they would be after this change
   auto after = [&](Parameter p) { return p == parameter ? value : this->parameters_[static_cast<uint8_t>(p)]; };
   // The module would move the farthest gate by itself instead
@@ -166,8 +173,10 @@ bool LD2410SComponent::set_parameter(Parameter parameter, uint8_t value) {
       return false;
     }
   }
-  this->parameters_[static_cast<uint8_t>(parameter)] = value;
-  this->parameters_dirty_ = true;  // written by loop() once no sequence is running
+  this->parameters_[index] = value;
+  // Written by loop() once no sequence is running and no change came for WRITE_DELAY_MS
+  this->parameters_dirty_ = true;
+  this->parameters_changed_at_ = App.get_loop_component_start_time();
   return true;
 }
 
