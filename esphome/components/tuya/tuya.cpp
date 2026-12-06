@@ -132,7 +132,7 @@ void Tuya::set_numeric_datapoint_value_(uint8_t datapoint_id, TuyaDatapointType 
   } else if (datapoint->type != datapoint_type) {
     ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
     return;
-  } else if (!forced && datapoint->value_uint == value) {
+  } else if (!forced && datapoint->value_uint == value && !this->datapoint_write_waits_(datapoint_id)) {
     ESP_LOGV(TAG, "Not sending unchanged value");
     return;
   }
@@ -166,7 +166,7 @@ void Tuya::set_raw_datapoint_value_(uint8_t datapoint_id, const std::vector<uint
   } else if (datapoint->type != TuyaDatapointType::RAW) {
     ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
     return;
-  } else if (!forced && datapoint->value_raw == value) {
+  } else if (!forced && datapoint->value_raw == value && !this->datapoint_write_waits_(datapoint_id)) {
     ESP_LOGV(TAG, "Not sending unchanged value");
     return;
   }
@@ -184,7 +184,7 @@ void Tuya::set_string_datapoint_value_(uint8_t datapoint_id, const char *value, 
     ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
     return;
   } else if (!forced && datapoint->value_string.size() == len &&
-             memcmp(datapoint->value_string.data(), value, len) == 0) {
+             memcmp(datapoint->value_string.data(), value, len) == 0 && !this->datapoint_write_waits_(datapoint_id)) {
     ESP_LOGV(TAG, "Not sending unchanged value");
     return;
   }
