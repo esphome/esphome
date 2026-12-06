@@ -46,14 +46,14 @@ struct __attribute__((packed)) Load4Packed {
 };
 
 // The ESP8266 word-read gate: word-aligned, a whole number of words and at most 16 bytes
-static_assert(progmem_word_readable_v<uint32_t>);
-static_assert(progmem_word_readable_v<float>);
-static_assert(progmem_word_readable_v<Load12>);
-static_assert(!progmem_word_readable_v<uint8_t>);
-static_assert(!progmem_word_readable_v<uint16_t>);
-static_assert(!progmem_word_readable_v<Load3>);
-static_assert(!progmem_word_readable_v<Load20>);
-static_assert(!progmem_word_readable_v<Load4Packed>);
+static_assert(progmem_word_readable<uint32_t>());
+static_assert(progmem_word_readable<float>());
+static_assert(progmem_word_readable<Load12>());
+static_assert(!progmem_word_readable<uint8_t>());
+static_assert(!progmem_word_readable<uint16_t>());
+static_assert(!progmem_word_readable<Load3>());
+static_assert(!progmem_word_readable<Load20>());
+static_assert(!progmem_word_readable<Load4Packed>());
 
 #ifndef USE_ESP8266
 // PROGMEM is a no-op here, so the result is the table entry itself, not a copy

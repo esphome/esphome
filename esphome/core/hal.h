@@ -58,8 +58,9 @@ inline void progmem_memcpy(void *dst, const void *src, size_t len) { std::memcpy
 #endif
 
 /// True when progmem_load reads `T` with aligned 32-bit word loads on ESP8266 instead of `progmem_memcpy`.
-template<typename T>
-inline constexpr bool progmem_word_readable_v = alignof(T) >= 4 && sizeof(T) % 4 == 0 && sizeof(T) <= 16;
+template<typename T> constexpr bool progmem_word_readable() {
+  return alignof(T) >= 4 && sizeof(T) % 4 == 0 && sizeof(T) <= 16;
+}
 
 /// Read the object at `src`, which may be in PROGMEM (on ESP8266 a plain read of a struct in flash faults).
 /// A copy on ESP8266 and a reference to `*src` elsewhere, so bind it to `const auto &`; a function that passes
@@ -72,7 +73,7 @@ template<typename T> __attribute__((always_inline)) inline T progmem_load(const 
   static_assert(std::is_trivially_copyable_v<T>, "progmem_load needs a trivially copyable type");
   static_assert(std::is_default_constructible_v<T>, "progmem_load needs a default-constructible type");
   T value;
-  if constexpr (progmem_word_readable_v<T>) {
+  if constexpr (progmem_word_readable<T>()) {
     // Aligned 32-bit flash reads are safe, so a small word-aligned type skips the memcpy_P call. The empty asm
     // keeps the compiler from narrowing a word read into a byte read, which faults.
     using word_t = uint32_t __attribute__((may_alias));
