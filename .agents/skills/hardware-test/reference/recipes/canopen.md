@@ -93,7 +93,8 @@ Findings (C3 TWAI server with `rx_queue_len: 64`):
   SDO: `cop.yaml` (Pico node 0x20 with 64 B objects, `components/odreq` declares them) with `coc.yaml` + `coc.hpp`
   (read, write and read back loop; `components/sdouse` turns on the SDO client for C++ lambdas).
   `run.sh PICO A B PORT_PICO PORT_A PORT_B SECS OUT` builds, uploads and captures through `drive.py`; `-` keeps an
-  image and A `hold` keeps node A in reset, off the bus.
+  image and A `hold` keeps node A in reset, off the bus. An ordp run fails without `ALL DONE` (size SECS for every
+  phase), an mtp run without `PHASE done`; `ctl_fail` on a RESULT line counts control frames that phase lost.
 - TX buffer use (esphome#23479): `mtp.yaml` + `mt.hpp` on the Pico (acked bursts, an RTR and an extended frame, then
   `PHASE hold-b` so drive.py holds node B, the only other node, in reset during two unacked bursts, then recovery) with
   `mtc.yaml` on node B and node A held. Without an ACK the MCP2515's TEC stops at 128 (error passive), no bus-off.

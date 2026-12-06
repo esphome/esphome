@@ -4,7 +4,7 @@
 # into OUT-a.txt, OUT-b.txt and OUT-p.txt. Pairs: ordp + orda + ordb (send order, A starts it), o10p + hold + o10b
 # (10 kbit/s), cop + hold + coc (SDO), mtp + hold + mtc (TX buffers; B is held on the Pico's PHASE hold-b line).
 # The Pico is uploaded last and captured from the boot after its upload. Exits 1 when a build, an upload or the
-# capture fails.
+# capture fails, or when an ordp or mtp run stops before its last line.
 # env: TREE (checkout under test), PY (python with pyserial, default $TREE/venv/bin/python).
 D=$(cd "$(dirname "$0")" && pwd); S=$(dirname "$D")
 PY=${PY:-${TREE:?set TREE}/venv/bin/python}; export PY
@@ -20,7 +20,7 @@ done
 DA=(--a "$PA")
 [ "$A" = hold ] && DA=(--hold "$PA")
 EXTRA=()
-[ "$P" = mtp ] && EXTRA=(--no-reset)
+case $P in mtp) EXTRA=(--no-reset --expect "PHASE done") ;; ordp) EXTRA=(--expect "ALL DONE") ;; esac
 if [ "$P" != - ]; then
   SN=$($PY "$S/ports.py" --serial-of "$PP") || { echo "no USB serial number for $PP"; exit 1; }
   "$S/pio_build.sh" upload "$P" "$D/$P.yaml" "$PP" || exit 1

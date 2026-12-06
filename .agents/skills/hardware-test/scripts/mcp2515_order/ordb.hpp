@@ -16,6 +16,8 @@ static char ex[96];
 static size_t exl = 0;
 
 static void start(uint8_t p) {
+  if (phase != 0xFF)
+    ESP_LOGW(TAG, "CHK phase=%u unchecked: end not seen (n=%u uniq=%u)", phase, (unsigned) n, (unsigned) uniq);
   memset(seen, 0, sizeof(seen));
   phase = p;
   n = uniq = dup = inv = gap = bad_rounds = wrong_phase = first_seq = 0;

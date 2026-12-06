@@ -53,6 +53,7 @@ static void tick() {
   if (pending)
     return;
   pending = hub->read_sdo_data(0x20, 0x2020, 0, rbuf, 64, done_r, nullptr);
+  start_fail += !pending;
 }
 static void report() {
   ESP_LOGI("coc", "SDO read64 ok=%u bad=%u write64 ok=%u bad=%u readback ok=%u bad=%u start_fail=%u", (unsigned) ok_r,

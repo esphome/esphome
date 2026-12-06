@@ -48,6 +48,7 @@ static uint32_t acc = 0, refused = 0, giveup = 0, other = 0;
 static uint32_t tsum[4], tcnt[4], tmax[4];  // accepted sends by index in burst (3 = index 3+)
 static uint32_t rsum, rcnt, rmax;           // refused calls
 static uint32_t stream_us = 0;
+static uint8_t ctl_fail = 0;  // control frames this phase could not send
 // pattern histogram for no-retry bursts
 static char pat[8][12];
 static uint16_t patn[8];
@@ -141,6 +142,7 @@ static void reset_counters() {
   memset(tmax, 0, sizeof(tmax));
   rsum = rcnt = rmax = 0;
   stream_us = 0;
+  ctl_fail = 0;
   memset(pat, 0, sizeof(pat));
   memset(patn, 0, sizeof(patn));
   round_ = 0;
@@ -158,11 +160,12 @@ static void report() {
   auto avg = [](uint32_t s, uint32_t c) { return c ? (unsigned) ((s * 10 + c / 2) / c) : 0u; };  // tenths of us
   ESP_LOGI(TAG,
            "RESULT %s rounds=%u acc=%u refused=%u giveup=%u other=%u t0=%u/%u t1=%u/%u t2=%u/%u t3=%u/%u "
-           "tref=%u/%u (avg/max, 0.1us/us) n=%u/%u/%u/%u/%u",
+           "tref=%u/%u (avg/max, 0.1us/us) n=%u/%u/%u/%u/%u ctl_fail=%u",
            p.name, (unsigned) round_, (unsigned) acc, (unsigned) refused, (unsigned) giveup, (unsigned) other,
            avg(tsum[0], tcnt[0]), (unsigned) tmax[0], avg(tsum[1], tcnt[1]), (unsigned) tmax[1], avg(tsum[2], tcnt[2]),
            (unsigned) tmax[2], avg(tsum[3], tcnt[3]), (unsigned) tmax[3], avg(rsum, rcnt), (unsigned) rmax,
-           (unsigned) tcnt[0], (unsigned) tcnt[1], (unsigned) tcnt[2], (unsigned) tcnt[3], (unsigned) rcnt);
+           (unsigned) tcnt[0], (unsigned) tcnt[1], (unsigned) tcnt[2], (unsigned) tcnt[3], (unsigned) rcnt,
+           (unsigned) ctl_fail);
   if (p.kind == STREAM)
     ESP_LOGI(TAG, "THROUGHPUT %s acc=%u in %u us = %u frames/s, refused calls=%u", p.name, (unsigned) acc,
              (unsigned) stream_us, (unsigned) ((uint64_t) acc * 1000000ULL / (stream_us ? stream_us : 1)),
@@ -190,9 +193,9 @@ static void tick() {
       t_state = now;
       reset_counters();
       uint8_t fl = p.flood;
-      ctl(0x7F0, &fl, 1);
+      ctl_fail += !ctl(0x7F0, &fl, 1);
       uint8_t m[2] = {ph, 0};
-      ctl(0x7F1, m, 2);
+      ctl_fail += !ctl(0x7F1, m, 2);
       ESP_LOGI(TAG, "PHASE %u %s start", ph, p.name);
       if (ph == 0)
         status("begin");
@@ -242,13 +245,13 @@ static void tick() {
       state = 2;
       t_state = millis();  // a STREAM round blocks for 1 s after now was read
       uint8_t fl = 0;
-      ctl(0x7F0, &fl, 1);
+      ctl_fail += !ctl(0x7F0, &fl, 1);
     }
     return;
   }
   if (state == 2 && now - t_state > 400) {
     uint8_t m[4] = {ph, 1, (uint8_t) (seq & 0xFF), (uint8_t) (seq >> 8)};
-    ctl(0x7F1, m, 4);
+    ctl_fail += !ctl(0x7F1, m, 4);
     report();
     if (p.kind == SOAK)
       status("soak-end");

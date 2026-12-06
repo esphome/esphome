@@ -1,10 +1,10 @@
 """Capture node A, node B and the Pico together; hold B in reset on every "PHASE hold-b" line.
 
-Usage: python drive.py OUT SECONDS [--a PORT] [--b PORT] [--pico PORT] [--hold PORT] [--no-reset]
+Usage: python drive.py OUT SECONDS [--a PORT] [--b PORT] [--pico PORT] [--hold PORT] [--no-reset] [--expect TEXT]
 Writes OUT-a.txt, OUT-b.txt and OUT-p.txt (millisecond stamps; the Pico's USB CDC port is reopened after a reboot).
 Resets B, then A 2 s later, unless --no-reset. On "PHASE hold-b" in A's or the Pico's log, B is held in reset (RTS on,
 DTR off) for 4 s from 0.5 s later. --hold keeps that board in reset, off the bus, for the whole run. Exits 1 when a
-port fails (holding B included) or a capture stays empty.
+port fails (holding B included), a capture stays empty, or TEXT never shows up in the Pico's capture.
 """
 
 import argparse
@@ -85,6 +85,7 @@ def run(o: argparse.Namespace, files: dict) -> int:
                 continue
             trigger.clear()
             if "b" not in ports:
+                failed.append("PHASE hold-b seen without --b")
                 continue
             time.sleep(0.5)
             serial_capture.note(files["b"], "hold B in reset", True)
@@ -130,6 +131,7 @@ def main() -> None:
     ap.add_argument("--pico")
     ap.add_argument("--hold")
     ap.add_argument("--no-reset", action="store_true")
+    ap.add_argument("--expect")
     o = ap.parse_args()
     with contextlib.ExitStack() as stack:
         files = {
@@ -138,6 +140,10 @@ def main() -> None:
             if p
         }
         code = run(o, files)
+    pico_out = pathlib.Path(f"{o.out}-p.txt")
+    if o.expect and o.pico and o.expect.encode() not in pico_out.read_bytes():
+        print(f"p: no {o.expect!r} line", file=sys.stderr)
+        code = 1
     sys.exit(code)
 
 
