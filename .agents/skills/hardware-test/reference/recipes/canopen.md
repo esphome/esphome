@@ -83,6 +83,20 @@ Findings (C3 TWAI server with `rx_queue_len: 64`):
 - Count order per burst on the receiver with a sequence bitmap (missing, duplicate, out of order), and send a
   higher-priority flood from a third node to see whether the sender starves it.
 - A W log line per refused send at 460800 baud stalls a flooding C3; set `logs: canbus: ERROR` there.
+- Kit in `scripts/mcp2515_order/`, a Pico 2 W with an MCP2515 (`pico-mcp.yaml`) and two C3 nodes (`c3.yaml`):
+  `ordp.yaml` + `ord.hpp` on the Pico (phases started by a 0x7F2 GO frame node A sends 10 s after boot: same-ID and
+  mixed-ID bursts with retry, bursts without retry logged as o/B patterns, single sends, 1 s streams and a soak; send
+  time per index in the burst; it calls the driver's `send_message()` directly so refusals log nothing), `ordb.yaml` +
+  `ordb.hpp` on node B (per-phase sequence bitmap: missing, dup, out_of_order, bad rounds in one `CHK` line) and
+  `orda.yaml` on node A (0x050 flood of N frames per 16 ms set by 0x7F0, a 0x321 sequence for the Pico's receive
+  check). 10 kbit/s: `o10p.yaml` (three, then four canbus.send actions per round) with `o10b.yaml` (order histogram).
+  SDO: `cop.yaml` (Pico node 0x20 with 64 B objects, `components/odreq` declares them) with `coc.yaml` + `coc.hpp`
+  (read, write and read back loop; `components/sdouse` turns on the SDO client for C++ lambdas).
+  `run.sh PICO A B PORT_PICO PORT_A PORT_B SECS OUT` builds, uploads and captures through `drive.py`; `-` keeps an
+  image and A `hold` keeps node A in reset, off the bus.
+- TX buffer use (esphome#23479): `mtp.yaml` + `mt.hpp` on the Pico (acked bursts, an RTR and an extended frame, then
+  `PHASE hold-b` so drive.py holds node B, the only other node, in reset during two unacked bursts, then recovery) with
+  `mtc.yaml` on node B and node A held. Without an ACK the MCP2515's TEC stops at 128 (error passive), no bus-off.
 
 ## Raw frames, heartbeat and EMCY triggers, cancel_sdo (esphome#23266)
 
