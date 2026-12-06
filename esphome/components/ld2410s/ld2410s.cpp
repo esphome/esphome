@@ -140,7 +140,8 @@ void LD2410SComponent::loop() {
       if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS)
         this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
 #ifdef USE_LD2410S_PARAMETERS
-    } else if (this->parameters_dirty_ && now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
+    } else if (this->parameters_dirty_ && this->parameters_known_ &&
+               now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
       // A second write while the first one's hold runs restarts the detection again, so the hold starts over
       if (this->presence_held_ || this->target_) {
         this->presence_held_ = true;

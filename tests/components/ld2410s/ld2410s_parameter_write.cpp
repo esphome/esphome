@@ -46,8 +46,11 @@ class FakeUART : public uart::UARTComponent {
       payload = {0xFF, 0x01, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00};
     }
     // Six 32-bit values, each within a byte: nearest gate 1, farthest gate 8, no delay 10 s, 2 Hz and 2 Hz, speed 5
-    if (command == 0x0071 && payload[0] == 0x71)
+    if (command == 0x0071 && payload[0] == 0x71) {
       payload.insert(payload.end(), {1, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5, 0, 0, 0});
+      if (this->out_of_range)
+        payload[5] = 1;  // the nearest gate no longer fits a byte
+    }
     if (command == 0x0000 && payload[0] == 0x00) {  // device type and three version words
       payload.insert(payload.end(), size_t{4}, uint8_t{0});
       for (uint8_t part : this->firmware)
@@ -79,6 +82,7 @@ class FakeUART : public uart::UARTComponent {
   uint16_t wake_on{0xFFFF};  // a command answered once with the wake-up acknowledgement
   bool wake_always{false};   // ... or every time
   bool silent{false};        // a module that locked up answers nothing
+  bool out_of_range{false};  // the parameter read answers a value that does not fit a byte
   uint8_t firmware[3]{1, 1, 1};
   uint16_t reject{0xFFFF};  // a command acknowledged with an error status
 
@@ -334,6 +338,21 @@ TEST_F(LD2410SWriteTest, ChangeDuringAWriteIsWrittenNext) {
   EXPECT_EQ(this->write_from_(now + STEP_MS, 20), two_writes);
   EXPECT_EQ(this->uart_.frames[this->sent_ + 1][NO_DELAY_VALUE_POS], 30);
   EXPECT_EQ(this->uart_.frames[this->sent_ + 5][NO_DELAY_VALUE_POS], 40);
+}
+
+// A read-back with a value out of range disables changes, so a change waiting for the next write is not written
+TEST_F(LD2410SWriteTest, ChangeIsNotWrittenAfterAnOutOfRangeRead) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0070; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0070);
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 40));
+  this->uart_.out_of_range = true;
+  const auto sent = this->write_from_(now + STEP_MS, 20);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0070), 1);
 }
 
 #ifdef USE_NUMBER
