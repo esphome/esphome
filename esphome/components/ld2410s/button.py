@@ -4,7 +4,7 @@ import esphome.config_validation as cv
 from esphome.const import CONF_FACTORY_RESET, ENTITY_CATEGORY_CONFIG, ICON_PULSE
 from esphome.types import ConfigType
 
-from . import CALIBRATION_DEFINE, CONF_LD2410S_ID, LD2410SComponent
+from . import CONF_LD2410S_ID, LD2410SComponent
 
 DEPENDENCIES = ["ld2410s"]
 
@@ -41,7 +41,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_LD2410S_PARAMETERS")
     await buttons(CONF_FACTORY_RESET, None, apply="factory_reset()")
     if (calibration := config.get(CONF_AUTO_CALIBRATION)) is not None:
-        cg.add_define(CALIBRATION_DEFINE)
         cg.add_define("USE_LD2410S_CALIBRATION_START")
         cg.add_define("USE_LD2410S_PARAMETERS")
         cg.add(

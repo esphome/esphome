@@ -10,8 +10,6 @@ DOMAIN = "ld2410s"
 MULTI_CONF = True
 
 CONF_LD2410S_ID = "ld2410s_id"
-# Calibration entities need the progress reports, and starting one also the firmware check
-CALIBRATION_DEFINE = "USE_LD2410S_CALIBRATION"
 
 ld2410s_ns = cg.esphome_ns.namespace(DOMAIN)
 LD2410SComponent = ld2410s_ns.class_("LD2410SComponent", cg.Component, uart.UARTDevice)
@@ -38,4 +36,6 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 
 
 async def to_code(config: ConfigType) -> None:
+    # A scan started from the vendor's tool must not be disturbed even without calibration entities
+    cg.add_define("USE_LD2410S_CALIBRATION")
     await uart.new_uart_component(config)

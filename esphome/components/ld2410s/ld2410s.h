@@ -124,6 +124,8 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   bool handle_version_(const uint8_t *values, uint16_t len);
 #ifdef USE_LD2410S_CALIBRATION
   void handle_calibration_progress_(uint16_t progress, uint32_t now);
+  /// True from the start of a calibration session until the scan is over and settled.
+  bool scanning_() const;
   /// Runs the whole init again: the module restarted at the end of the scan.
   void finish_calibration_(uint32_t now);
 #endif
