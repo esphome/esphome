@@ -70,6 +70,16 @@ def _validate_turn_timeout(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_encryption(config: ConfigType) -> ConfigType:
+    # One noise session per entry, so one connection.
+    if CONF_ENCRYPTION in config and config.get(CONF_MAX_CONNECTIONS, 1) > 1:
+        raise cv.Invalid(
+            f"{CONF_ENCRYPTION} requires {CONF_MAX_CONNECTIONS}: 1",
+            path=[CONF_MAX_CONNECTIONS],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.typed_schema(
         {
@@ -100,6 +110,7 @@ CONFIG_SCHEMA = cv.All(
     socket.consume_role_sockets("tcp_uart", CONF_MAX_CONNECTIONS),
     _consume_replacement_socket,
     _validate_turn_timeout,
+    _validate_encryption,
 )
 
 FINAL_VALIDATE_SCHEMA = cv.All(
