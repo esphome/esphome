@@ -46,6 +46,12 @@ enum OpMode : uint8_t {
   OP_SIMPLE_MODE = 3,
 };
 
+/// The mode to start in from a saved value: Normal when nothing valid was saved, and Calibrate does not survive a
+/// restart
+constexpr OpMode restored_operating_mode(uint8_t saved) {
+  return saved == OP_SIMPLE_MODE ? OP_SIMPLE_MODE : OP_NORMAL_MODE;
+}
+
 class LD2420Component final : public Component, public uart::UARTDevice {
  public:
   struct CmdFrameT {
