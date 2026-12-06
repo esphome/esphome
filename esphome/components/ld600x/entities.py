@@ -349,27 +349,25 @@ async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
 
 
 def select_schema(
-    hub_class: MockObjClass, hub_id_key: str, *, extra: dict[Any, Any] | None = None
+    hub_class: MockObjClass, hub_id_key: str, *, extra_keys: tuple[str, ...] = ()
 ) -> cv.Schema:
-    return (
-        cv.Schema(
-            {
-                cv.GenerateID(hub_id_key): cv.use_id(hub_class),
-                cv.Optional(CONF_SENSITIVITY): select.select_schema(
+    return cv.Schema(
+        {
+            cv.GenerateID(hub_id_key): cv.use_id(hub_class),
+            **cv.indexed_keys(
+                (
+                    CONF_SENSITIVITY,
+                    CONF_TRIGGER_SPEED,
+                    CONF_INSTALLATION_MODE,
+                    CONF_AREA_ID,
+                    *extra_keys,
+                ),
+                select.select_schema(
                     select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
                 ),
-                cv.Optional(CONF_TRIGGER_SPEED): select.select_schema(
-                    select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
-                ),
-                cv.Optional(CONF_INSTALLATION_MODE): select.select_schema(
-                    select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
-                ),
-                cv.Optional(CONF_AREA_ID): select.select_schema(
-                    select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
-                ),
-            }
-        )
-    ).extend(extra or {})
+            ),
+        }
+    )
 
 
 SELECT_CONTROL: dict[str, str] = {
