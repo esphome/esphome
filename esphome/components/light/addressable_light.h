@@ -1,5 +1,6 @@
 #pragma once
 
+#include "channel_colors.h"
 #include "esp_color_correction.h"
 #include "esp_color_view.h"
 #include "esp_range_view.h"
@@ -11,6 +12,8 @@
 #include "light_transformer.h"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 #ifdef USE_POWER_SUPPLY
 #include "esphome/components/power_supply/power_supply.h"

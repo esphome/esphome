@@ -4,7 +4,11 @@
 #include <cstdint>
 
 #include "esphome/components/light/addressable_light.h"
+#include "esphome/components/light/channel_colors.h"
+#include "esphome/components/light/color_mode.h"
+#include "esphome/components/light/light_traits.h"
 #include "esphome/components/light/light_state.h"
+#include "esphome/core/color.h"
 
 namespace esphome::light::testing {
 
