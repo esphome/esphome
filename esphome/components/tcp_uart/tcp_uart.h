@@ -92,7 +92,8 @@ class TcpUart : public uart::UARTComponent, public Component {
     Link *link = this->tx_link_();
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr && link != nullptr) {
-      return this->noise_->tx_free(*link);
+      auto &&noise_link = this->noise_link_(*link);
+      return this->noise_->tx_free(noise_link);
     }
 #endif
     return link != nullptr ? link->tx_free() : 0;
@@ -118,11 +119,36 @@ class TcpUart : public uart::UARTComponent, public Component {
   size_t read_socket_(Link &link, size_t limit = RX_BUFFER_SIZE);
   void publish_connected_(bool up);
   void count_disconnect_();
-  /// The link is up and, with encryption, its session is secure.
+#ifdef USE_NOISE_STREAM
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  /// TcpClientLink's calls on a link and the shared tx_, for the noise stream.
+  struct NoiseLink {
+    Link &link;
+    uint8_t *tx;
+    bool connected() const { return this->link.connected(); }
+    uint32_t reconnect_interval() const { return this->link.reconnect_interval(); }
+    size_t tx_free() const { return this->link.tx_free(); }
+    // The stream writes only while connected, when tx_free() counts from the end of the queued bytes.
+    uint8_t *tx_tail() { return this->tx + Link::TX_BUFFER_SIZE - this->link.tx_free(); }
+    void tx_commit(size_t len) { this->link.tx_commit(len); }
+    ssize_t read(uint8_t *buf, size_t len) { return this->link.read(buf, len); }
+    bool flush_tx() { return this->link.flush_tx(this->tx); }
+    void note_io() { this->link.note_io(); }
+    void note_attempt() { this->link.note_attempt(); }
+    void check_idle() { this->link.check_idle(); }
+    void close() { this->link.close(); }
+  };
+  NoiseLink noise_link_(Link &link) { return {link, this->tx_}; }
+#else
+  Link &noise_link_(Link &link) { return link; }
+#endif
+#endif
+  /// The link is up and, with encryption, its session is secure. Encryption runs on link_ alone.
   bool link_up_() {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->up(this->link_);
+      auto &&noise_link = this->noise_link_(this->link_);
+      return this->noise_->up(noise_link);
     }
 #endif
     return this->link_.connected();
@@ -140,7 +166,8 @@ class TcpUart : public uart::UARTComponent, public Component {
   ssize_t read_link_(Link &link, uint8_t *buf, size_t len) {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->read(link, buf, len);
+      auto &&noise_link = this->noise_link_(link);
+      return this->noise_->read(noise_link, buf, len);
     }
 #endif
     return link.read(buf, len);
@@ -149,7 +176,8 @@ class TcpUart : public uart::UARTComponent, public Component {
   size_t queue_link_(Link &link, const uint8_t *data, size_t len) {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->queue(link, data, len);
+      auto &&noise_link = this->noise_link_(link);
+      return this->noise_->queue(noise_link, data, len);
     }
 #endif
 #ifdef USE_TCP_UART_MAX_CONNECTIONS
@@ -162,7 +190,8 @@ class TcpUart : public uart::UARTComponent, public Component {
   ESPHOME_ALWAYS_INLINE bool flush_link_(Link &link) {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr) {
-      return this->noise_->flush(link);
+      auto &&noise_link = this->noise_link_(link);
+      return this->noise_->flush(noise_link);
     }
 #endif
 #ifdef USE_TCP_UART_MAX_CONNECTIONS
