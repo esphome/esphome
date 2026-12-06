@@ -10,6 +10,7 @@
 namespace esphome::fatfs {
 
 /// FAT12, FAT16 and FAT32 through the FatFs library in ESP-IDF, on a block device with 512 byte blocks.
+/// A path is at most 255 bytes long.
 class FatFs : public filesystem::Filesystem {
  public:
   using filesystem::Filesystem::Filesystem;
@@ -39,6 +40,8 @@ class FatFs : public filesystem::Filesystem {
   filesystem::FsError fs_mkdir(const char *path) override;
   filesystem::FsError fs_space(uint64_t &total, uint64_t &free) override;
 
+  /// FS_ERROR_INVALID, and an error log, for a device FatFs cannot use.
+  filesystem::FsError check_device_() const;
   /// Put the drive prefix in front of path. Returns false if it does not fit.
   bool full_path_(char *out, size_t out_size, const char *path) const;
 

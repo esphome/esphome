@@ -20,7 +20,8 @@ using filesystem::FsError;
 using filesystem::Whence;
 using storage::StorageError;
 
-static constexpr size_t MAX_PATH = 260;
+// The drive prefix "N:", a path of up to 255 bytes and the terminating 0
+static constexpr size_t MAX_PATH = 258;
 static constexpr size_t FORMAT_BUFFER_SIZE = 4096;
 
 static FatFs *drives[FF_VOLUMES];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -159,13 +160,11 @@ FsError FatFs::fs_init(uint8_t max_files, uint8_t max_dirs) {
       .write = &FatFs::driver_write,
       .ioctl = &FatFs::driver_ioctl,
   };
+  // Finding a free drive reserves nothing, so it is registered only once the pools are allocated
   if (ff_diskio_get_drive(&this->pdrv_) != ESP_OK) {
     ESP_LOGE(TAG, "No free FAT drive, %u in use", FF_VOLUMES);
     return FsError::FS_ERROR_TOO_MANY_OPEN;
   }
-  drives[this->pdrv_] = this;
-  ff_diskio_register(this->pdrv_, &DRIVER);
-
   RAMAllocator<FIL> file_allocator(RAMAllocator<FIL>::ALLOC_INTERNAL);
   RAMAllocator<FF_DIR> dir_allocator(RAMAllocator<FF_DIR>::ALLOC_INTERNAL);
   if (max_files != 0) {
@@ -176,19 +175,36 @@ FsError FatFs::fs_init(uint8_t max_files, uint8_t max_dirs) {
   }
   if (max_dirs != 0) {
     this->dirs_ = dir_allocator.allocate(max_dirs);
-    if (this->dirs_ == nullptr)
+    if (this->dirs_ == nullptr) {
+      if (this->files_ != nullptr)
+        file_allocator.deallocate(this->files_, max_files);
+      this->files_ = nullptr;
       return FsError::FS_ERROR_IO;
+    }
     memset(this->dirs_, 0, max_dirs * sizeof(FF_DIR));
+  }
+  drives[this->pdrv_] = this;
+  ff_diskio_register(this->pdrv_, &DRIVER);
+  return FsError::FS_ERROR_NONE;
+}
+
+// FatFs is built for 512 byte sectors here, and rewrites sectors in place
+FsError FatFs::check_device_() const {
+  const auto &geometry = this->device_->get_geometry();
+  if (geometry.block_size < FF_MIN_SS || geometry.block_size > FF_MAX_SS) {
+    ESP_LOGE(TAG, "Block size %u is not supported", static_cast<unsigned>(geometry.block_size));
+    return FsError::FS_ERROR_INVALID;
+  }
+  if (geometry.flags & storage::BLOCK_FLAG_NEEDS_ERASE) {
+    ESP_LOGE(TAG, "Media that must be erased before writing is not supported");
+    return FsError::FS_ERROR_INVALID;
   }
   return FsError::FS_ERROR_NONE;
 }
 
 FsError FatFs::fs_mount() {
-  const uint32_t block_size = this->device_->get_geometry().block_size;
-  if (block_size < FF_MIN_SS || block_size > FF_MAX_SS) {
-    ESP_LOGE(TAG, "Block size %u is not supported", static_cast<unsigned>(block_size));
-    return FsError::FS_ERROR_INVALID;
-  }
+  if (FsError err = this->check_device_(); err != FsError::FS_ERROR_NONE)
+    return err;
   char drive[4];
   this->full_path_(drive, sizeof(drive), "");
   return to_fs_error(f_mount(&this->fs_, drive, 1));
@@ -201,6 +217,8 @@ void FatFs::fs_unmount() {
 }
 
 FsError FatFs::fs_format() {
+  if (FsError err = this->check_device_(); err != FsError::FS_ERROR_NONE)
+    return err;
   char drive[4];
   this->full_path_(drive, sizeof(drive), "");
   RAMAllocator<uint8_t> allocator;
