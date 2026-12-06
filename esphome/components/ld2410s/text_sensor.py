@@ -28,7 +28,7 @@ CONFIG_SCHEMA = {
     cv.Optional(CONF_DETECTION_STATE): text_sensor.text_sensor_schema(
         icon=ICON_MOTION_SENSOR
     ),
-    # Read once at start; "ICL_LP" on a module whose serial number was never written
+    # Read each time the module is set up; "ICL_LP" on a module whose serial number was never written
     cv.Optional(CONF_SERIAL_NUMBER): text_sensor.text_sensor_schema(
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon=ICON_CHIP
     ),

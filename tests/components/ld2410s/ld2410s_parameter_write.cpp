@@ -1204,13 +1204,22 @@ TEST_F(LD2410SWriteTest, CalibrationFactorsAreParameters) {
 #endif
 
 #ifdef USE_LD2410S_SERIAL_NUMBER
-// The serial number is read once at start; trailing zero bytes are cut, and a length above 32 is not shown
+// The serial number is read in the init; trailing zero bytes are cut, and a length above 32 is not shown
 TEST_F(LD2410SWriteTest, SerialNumberIsRead) {
   text_sensor::TextSensor serial;
   this->radar_.set_serial_number_text_sensor(&serial);
   this->run_init_(START_FAR_FROM_WRAP);
   EXPECT_EQ(this->uart_.commands, INIT_COMMANDS);
   EXPECT_EQ(serial.get_state(), "ICL_LP");
+}
+
+// Bytes that are not printable, such as an erased page, end the text
+TEST_F(LD2410SWriteTest, SerialNumberStopsAtAByteNotPrintable) {
+  text_sensor::TextSensor serial;
+  this->radar_.set_serial_number_text_sensor(&serial);
+  this->uart_.serial = {'A', 'B', 0xFF, 'C'};
+  this->run_init_(START_FAR_FROM_WRAP);
+  EXPECT_EQ(serial.get_state(), "AB");
 }
 
 TEST_F(LD2410SWriteTest, OverlongSerialNumberIsNotShown) {

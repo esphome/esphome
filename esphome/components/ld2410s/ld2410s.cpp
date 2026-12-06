@@ -125,7 +125,7 @@ static constexpr float PARAMETER_SCALES[] PROGMEM = {
     1.0f,
 #endif
 #ifdef USE_LD2410S_ABSENCE_CHECK
-    1.03f,  // 4 frames of the absence check, shown in whole seconds
+    1.03f,  // the module's absence check unit, measured on a module as about 1.03 s
 #endif
 #ifdef USE_LD2410S_CALIBRATION_FACTORS
     1.0f,  1.0f,
@@ -1366,10 +1366,14 @@ bool LD2410SComponent::handle_serial_number_(const uint8_t *values, uint16_t len
     ESP_LOGW(TAG, "Serial number answer too short (%u bytes)", len);
     return false;
   }
-  // The trailing zero bytes of a short serial number end the text
+  // The trailing zero bytes of a short serial number end the text, and so does any byte that is not printable
   char serial[SERIAL_NUMBER_MAX_LENGTH + 1];
-  memcpy(serial, &values[2], length);
-  serial[length] = '\0';
+  uint16_t end = 0;
+  while (end < length && values[2 + end] >= 0x20 && values[2 + end] <= 0x7E) {
+    serial[end] = static_cast<char>(values[2 + end]);
+    end++;
+  }
+  serial[end] = '\0';
   ESP_LOGD(TAG, "Serial number %s", serial);
   PUBLISH_STATE(this->serial_number_text_sensor_, serial);
   return true;
