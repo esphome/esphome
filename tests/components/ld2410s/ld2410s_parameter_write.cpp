@@ -576,4 +576,24 @@ TEST_F(LD2410SWriteTest, FactoryResetNeedsFirmware111) {
 }
 #endif
 
+#ifdef USE_LD2410S_FACTORY_RESET
+// A reset interrupted by a wake-up starts again after the pause; presence stays held meanwhile
+TEST_F(LD2410SPresenceTest, KeptThroughAnInterruptedFactoryReset) {
+  this->radar_.set_target_binary_sensor(&this->presence_);
+  this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+  this->frame_(2);
+  ASSERT_TRUE(this->presence_.state);
+  this->uart_.wake_on = 0x0074;
+  this->radar_.factory_reset();
+  const size_t sent = this->uart_.commands.size();
+  for (int pass = 0; pass < 10 && this->uart_.commands.size() == sent; pass++)
+    this->frame_(2);
+  // The module stops reporting presence while the reset runs, is interrupted and starts again
+  for (int pass = 0; pass < 16; pass++)
+    this->frame_(0);
+  EXPECT_GE(std::count(this->uart_.commands.begin() + sent, this->uart_.commands.end(), 0x0070), 2);
+  EXPECT_TRUE(this->presence_.state);
+}
+#endif
+
 }  // namespace esphome::ld2410s::testing

@@ -320,7 +320,8 @@ void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, 
   // A second session while the first one's hold runs restarts the detection again, so the hold starts over
   if (this->presence_held_ || this->target_) {
     this->presence_held_ = true;
-    this->presence_held_at_ = now;
+    // now may lie in the future (after the pause); the hold runs from this loop's time
+    this->presence_held_at_ = App.get_loop_component_start_time();
   }
   // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
   // and after 2^31 ms the run_sequence_() check would read it as the future
