@@ -227,14 +227,13 @@ bool MCP251XFD::recover_mode_if_needed_(bool bus_off, bool retry_due) {
   // timing, FIFOs and filter. NBTCFG cannot show it: its reset value is also the common 500 kbps timing.
   constexpr uint8_t configuration = static_cast<uint8_t>(CanMode::CAN_MODE_CONFIGURATION);
   const bool chip_reset = current_mode == configuration && requested_mode == configuration;
-  const uint32_t now = App.get_loop_component_start_time();
   // A reset chip reports bus-off (TXBO) until it is configured again, so only a running controller waits it out
   if (bus_off && !chip_reset) {
     // Retry as soon as the bus recovers rather than on the next interval
-    this->last_mode_check_time_ = now - MODE_RECOVERY_INTERVAL_MS;
+    this->mode_check_.reset();
     return true;
   }
-  this->last_mode_check_time_ = now;
+  this->mode_check_.mark(App.get_loop_component_start_time());
 
   if (chip_reset) {
     ESP_LOGW(TAG, "Configuration lost, reconfiguring");
@@ -393,7 +392,7 @@ canbus::CanStatus MCP251XFD::get_status() {
 canbus::CanEventFlags MCP251XFD::get_events() {
   const uint32_t now = App.get_loop_component_start_time();
   // A refused mode request sets no flag, so the mode is also checked on an interval.
-  const bool mode_check_due = now - this->last_mode_check_time_ >= MODE_RECOVERY_INTERVAL_MS;
+  const bool mode_check_due = this->mode_check_.ready(now);
 
   std::array<uint8_t, 2> interrupt_flags;
   const bool comm_fault_persisted = this->comm_fault_active_;
@@ -401,7 +400,7 @@ canbus::CanEventFlags MCP251XFD::get_events() {
     // A chip reset turns the PLL off, which leaves a 4 MHz SYSCLK too slow for the SPI rate, so every read fails;
     // a fault that outlived an earlier poll tells that apart from one burst of noise
     if (this->mcp_clock_ == CanClock::CAN_CLOCK_4MHZ && mode_check_due && comm_fault_persisted) {
-      this->last_mode_check_time_ = now;
+      this->mode_check_.mark(now);
       ESP_LOGW(TAG, "SPI reads failing, reconfiguring");
       this->configure_();
     }
@@ -446,7 +445,7 @@ canbus::CanEventFlags MCP251XFD::get_events() {
     direct_flags &= ~INT_SYSTEM_ERROR;
   } else if (mode_check_due && !is_bus_off) {
     // While bus-off the check repeats each poll, so a retry follows as soon as the bus recovers.
-    this->last_mode_check_time_ = now;
+    this->mode_check_.mark(now);
   }
   if (mode_flags != 0 || direct_flags != 0) {
     // Both bytes have write-zero-to-clear flags; ones preserve unrelated and newly latched flags.

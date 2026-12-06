@@ -32,8 +32,7 @@ class MCP251XFD : public canbus::Canbus,
   uint32_t transmitter_delay_compensation_;
   uint32_t last_trec_{0};
   RateLimiter<FAULT_LOG_INTERVAL_MS> fault_log_;
-  // Start one interval back so the first mode check runs at once.
-  uint32_t last_mode_check_time_{0u - MODE_RECOVERY_INTERVAL_MS};
+  RateLimiter<MODE_RECOVERY_INTERVAL_MS> mode_check_;
   // Latched flags are polled, so these count observations rather than exact losses.
   uint32_t rx_overrun_count_{0};
   uint32_t bus_error_count_{0};
