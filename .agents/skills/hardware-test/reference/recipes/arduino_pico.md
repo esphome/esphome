@@ -95,3 +95,26 @@ Scripts: `scripts/rp2_usbncm/`. Results: https://github.com/esphome/esphome/pull
 - Linux host facts (from the source, not tested here): `cdc_ncm_bind_common` toggles the data interface alt 1, 0, then
   1 again after 10 to 20 ms; usbnet submits RX URBs only while the netdev is up, so an interface left down never reads
   IN (the same transmit hang on the device); unbinding returns the interface to alt 0.
+
+## RPAsyncTCP abort inside the recv callback (esphome-libs/RPAsyncTCP#1)
+
+Scripts: `scripts/rpasynctcp/` against a Pico 2 W running `web_server`. `curlloop.sh HOST PATH N` (curl with a 1 s
+limit, histogram of HTTP status and exit code), `rstkill.py HOST N [PATH]` (RST closes mid-request, mid-response and right after the
+handshake), `run12.sh HOST CAPFILE TAG` (both of those, with the device's boot and crash counts from a serial capture
+before and after), `pcbflood.py HOST ROUNDS [CONC]` (more connections than the pcb pool), `soak.py HOST SECONDS` (one
+held `/events` client plus RST bursts every 60 s), `abortrecv.py HOST N` (first bytes that make the web server call
+`abort()` from the recv callback: a TLS ClientHello or a NUL in the request line) and `abortconc.py HOST ROUNDS` (one
+such abort, then 4 concurrent `GET /` and 2 `/events`).
+
+- Flash backup of a Pico without a BOOTSEL button: 1200 baud touch, then `picotool save -a -t bin <file>` (4 MB in
+  16 s) and `picotool reboot`. Restore: touch, `picotool load <file> -t bin -o 0x10000000 -v` (argument order
+  matters), reboot.
+- Pin an RPAsyncTCP commit by patching a throwaway worktree's `async_tcp/__init__.py` to read the repository from an
+  environment variable (`RPA_REPO=https://github.com/esphome-libs/RPAsyncTCP.git#<sha>`); `esphome: libraries:`
+  conflicts. Check `RPAsyncTCP @ 1.3.2+sha.<sha>` in the compile log.
+- Heap on RP2: `rp2040.getFreeHeap()` barely moves; log `mallinfo()` (arena, uordblks). Do not probe the largest
+  block with malloc: optimistic sbrk returned a 512 KB block that overlaps the stack.
+- On lwIP 2.2.1 a peer RST runs the error callback before the pcb is freed, so RST tests do not crash the
+  1.3.2-esphome.1 base. `abort()` inside the recv callback followed by concurrent connections does: 8 watchdog resets
+  in 30 rounds of `abortconc.py`; the PR head had none.
+- The Pico 2 W serves about 4 parallel HTTP clients; a 5th and 6th sometimes time out on connect (pcb pool, backlog 1).

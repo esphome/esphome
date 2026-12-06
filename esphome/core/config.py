@@ -237,20 +237,45 @@ def debug_scheduler_enabled() -> bool:
     return CORE.config[CONF_ESPHOME][CONF_DEBUG_SCHEDULER]
 
 
-def validate_loop_interval(config: ConfigType) -> ConfigType:
-    if CONF_LOOP_INTERVAL in config and not (CORE.is_host or CORE.is_esp8266):
-        # max_loop interval is calculated from WDT_FEED_INTERVAL_MS. Make sure to align with application.h
-        max_loop = 600  # 2 * 300ms default for other platforms
-        if CORE.is_esp32:
-            from esphome.components.esp32 import task_wdt_timeout_ms
+# A watchdog feed interval or loop sleep with no limit
+NO_LIMIT_MS = 0xFFFFFFFF
 
-            wdt_ms = task_wdt_timeout_ms()
-            if wdt_ms == 0:
-                # Task watchdog disabled: the loop sleep is not capped
-                return config
-            max_loop = 2 * wdt_ms // 5
-        elif CORE.is_bk72xx:
-            max_loop = 4000  # 10000ms / 5 * 2 default value
+
+def loop_wdt_limits_ms() -> tuple[int, int]:
+    """Return the main loop's watchdog feed interval and maximum sleep in ms; NO_LIMIT_MS for none.
+
+    The feed interval rate-limits arch_feed_wdt() in Application::loop(); component loops and scheduler
+    items still feed after every op. The loop wakes at least every maximum sleep, which clears that limit.
+    """
+    if CORE.is_esp8266:
+        # Soft WDT ~1.6 s, HW WDT ~6 s, and one long iteration (mDNS reply, wifi scan, OTA verify) can
+        # take hundreds of ms. The SDK feeds both while the loop sleeps; os_timer_arm() caps a sleep at
+        # 0x68D7A3 ms without system_timer_reinit().
+        return 100, 0x68D7A3
+    if CORE.is_esp32:
+        from esphome.components.esp32 import effective_task_wdt_timeout_ms
+
+        if (wdt_ms := effective_task_wdt_timeout_ms()) == 0:
+            # watchdog_timeout: 0s, nothing to feed and nothing caps the sleep
+            return NO_LIMIT_MS, NO_LIMIT_MS
+        # 1/5 of the task WDT the firmware gets, sdkconfig override included; esp_task_wdt_reset() takes a
+        # spinlock and walks the task list, so a longer interval saves loop time
+        feed_ms = wdt_ms // 5
+    elif CORE.is_bk72xx:
+        # LibreTiny sets the HW WDT to 10 s and the BDK busy-waits 200 us per reload, see WCMD_RELOAD_PERIOD:
+        # https://github.com/libretiny-eu/framework-beken-bdk/blob/44800e7451ea30fbcbd3bb6e905315de59349fee/beken378/driver/wdt/wdt.c#L75-L87
+        feed_ms = 2000
+    else:
+        feed_ms = 300
+    if CORE.is_host:
+        # No watchdog on host, so nothing caps the sleep
+        return feed_ms, NO_LIMIT_MS
+    return feed_ms, 2 * feed_ms
+
+
+def validate_loop_interval(config: ConfigType) -> ConfigType:
+    if CONF_LOOP_INTERVAL in config:
+        _, max_loop = loop_wdt_limits_ms()
         if config[CONF_LOOP_INTERVAL].total_milliseconds > max_loop:
             _LOGGER.warning(
                 "%s of %s exceeds the %sms maximum sleep on this platform; the loop will still "
@@ -866,6 +891,9 @@ async def to_code(config: ConfigType) -> None:
     # No parens: `Application()` would zero-fill storage that is already zero.
     cg.add_global(cg.RawStatement("#include <new>"))
     cg.add(cg.RawExpression("new (&App) Application"))
+    feed_ms, max_sleep_ms = loop_wdt_limits_ms()
+    cg.add_define("ESPHOME_WDT_FEED_INTERVAL_MS", feed_ms)
+    cg.add_define("ESPHOME_LOOP_MAX_SLEEP_MS", max_sleep_ms)
     name = config[CONF_NAME]
     friendly_name = config[CONF_FRIENDLY_NAME]
     name_add_mac_suffix = config[CONF_NAME_ADD_MAC_SUFFIX]
