@@ -51,9 +51,8 @@ async def to_code(config: ConfigType) -> None:
     selects = await entities.select_to_code(
         config, CONF_LD6004_ID, area_kinds=AREA_KINDS
     )
-    hub = selects.parent
-    for key, setter, options in (
-        (CONF_WORK_MODE, hub.set_work_mode_select, WORK_MODE_OPTIONS),
-        (CONF_P20_MODE, hub.set_p20_mode_select, P20_MODE_OPTIONS),
+    for key, options in (
+        (CONF_WORK_MODE, WORK_MODE_OPTIONS),
+        (CONF_P20_MODE, P20_MODE_OPTIONS),
     ):
-        await selects(key, setter, options=list(options), **entities.SELECT_CONTROL)
+        await selects(key, options=list(options), **entities.SELECT_CONTROL)

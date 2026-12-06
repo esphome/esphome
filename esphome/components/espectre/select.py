@@ -68,7 +68,7 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ESPECTRE_ID])
-    selects = select.sub_selects(config, parent=hub)
+    selects = select.sub_selects(config, parent=hub, hub=hub)
     # The hub publishes each option once the runtime has applied it.
     await selects(
         CONF_TRAFFIC_GENERATOR_MODE,
@@ -78,13 +78,11 @@ async def to_code(config: ConfigType) -> None:
     )
     await selects(
         CONF_DETECTION_ALGORITHM,
-        hub.set_detection_algorithm_select,
         options=list(DETECTION_ALGORITHMS),
         apply="request_detection_algorithm(option)",
     )
     await selects(
         CONF_CSI_SAMPLE_SPACING,
-        hub.set_csi_sample_spacing_select,
         options=list(CSI_SAMPLE_SPACINGS),
         apply="request_csi_sample_spacing(option)",
     )

@@ -63,9 +63,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_CO2, CONF_TEMPERATURE)
 
     if (
         automatic_baseline_calibration := config.get(

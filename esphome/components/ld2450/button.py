@@ -52,15 +52,9 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
-    buttons = button.sub_buttons(config, parent=hub)
-    await buttons(
-        CONF_FACTORY_RESET, hub.set_factory_reset_button, apply="factory_reset()"
-    )
-    await buttons(
-        CONF_RESTART, hub.set_restart_button, apply="restart_and_read_all_info()"
-    )
+    buttons = button.sub_buttons(config, parent=hub, hub=hub)
+    await buttons(CONF_FACTORY_RESET, apply="factory_reset()")
+    await buttons(CONF_RESTART, apply="restart_and_read_all_info()")
     if CONF_XY_UNFILTERED in config:
         cg.add_define("USE_LD2450_XY_UNFILTERED")
-    await buttons(
-        CONF_XY_UNFILTERED, hub.set_xy_unfiltered_button, apply="start_xy_unfiltered()"
-    )
+    await buttons(CONF_XY_UNFILTERED, apply="start_xy_unfiltered()")

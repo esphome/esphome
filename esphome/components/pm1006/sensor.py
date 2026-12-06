@@ -45,5 +45,4 @@ FINAL_VALIDATE_SCHEMA = validate_interval_uart
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_PM_2_5)

@@ -92,5 +92,4 @@ async def to_code(config: ConfigType) -> None:
             sens = await sensor.new_sensor(config[key])
             cg.add(getattr(var, funcName)(sens))
 
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_SERIAL_NUMBER, var.set_serial_number_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=var)(CONF_SERIAL_NUMBER)

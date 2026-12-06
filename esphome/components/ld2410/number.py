@@ -78,11 +78,10 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410_ID])
-    numbers = number.sub_numbers(config, parent=hub)
+    numbers = number.sub_numbers(config, parent=hub, hub=hub)
     timeouts = {"apply": "set_max_distances_timeout()", "publish": "before"}
     await numbers(
         CONF_TIMEOUT,
-        hub.set_timeout_number,
         min_value=0,
         max_value=65535,
         step=1,
@@ -90,7 +89,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_MAX_MOVE_DISTANCE_GATE,
-        hub.set_max_move_distance_gate_number,
         min_value=2,
         max_value=8,
         step=1,
@@ -98,7 +96,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_MAX_STILL_DISTANCE_GATE,
-        hub.set_max_still_distance_gate_number,
         min_value=2,
         max_value=8,
         step=1,
@@ -106,7 +103,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_LIGHT_THRESHOLD,
-        hub.set_light_threshold_number,
         min_value=0,
         max_value=255,
         step=1,

@@ -42,8 +42,7 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_BQ76972_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_STACK_VOLTAGE, hub.set_stack_voltage_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_STACK_VOLTAGE)
 
     for idx, key in enumerate(TEMPERATURE_KEYS):
         if (conf := config.get(key)) is not None:

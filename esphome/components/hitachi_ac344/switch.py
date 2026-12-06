@@ -24,7 +24,5 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_HITACHI_AC344_ID])
-    switches = switch.sub_switches(config, parent=hub)
-    await switches(
-        CONF_MILDEW_PROOF, hub.set_mildew_proof_switch, apply="set_mildew_proof(state)"
-    )
+    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    await switches(CONF_MILDEW_PROOF, apply="set_mildew_proof(state)")

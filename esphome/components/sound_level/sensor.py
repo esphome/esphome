@@ -83,9 +83,7 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_measurement_duration(config[CONF_MEASUREMENT_DURATION]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PEAK, var.set_peak_sensor)
-    await sensors(CONF_RMS, var.set_rms_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_PEAK, CONF_RMS)
 
 
 SOUND_LEVEL_ACTION_SCHEMA = automation.maybe_simple_id(

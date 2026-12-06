@@ -76,10 +76,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_CO2, CONF_HUMIDITY, CONF_TEMPERATURE
+    )
 
 
 automation.register_apply_action(
