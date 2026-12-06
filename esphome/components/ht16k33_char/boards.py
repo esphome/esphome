@@ -82,14 +82,14 @@ class Board:
     def format_segments(self, input_code):
         if self.wiring_type is WIRING_TYPE_SPARKFUN:
             # Sparkfun boards switch segments L and N vs the Adafruit wiring. Since we are using the Adafruit wiring
-            #  arrangemnt as standard, we need to switch the segments for the Sparkfun font table.
-            tempval = ((input_code & 0xFF80) << 1) | (input_code & 0x7F)
-            if ((tempval & 0x1000) != 0x0000) and ((tempval & 0x4000) == 0x0000):
+            #  arrangement as standard, we need to switch the segments for the Sparkfun font table.
+            tempval = input_code
+            if ((tempval & 0x0800) != 0x0000) and ((tempval & 0x2000) == 0x0000):
                 # Segment L is lit, need to switch to segment N
-                tempval = (tempval | 0x4000) & ~(0x1000)
-            elif ((tempval & 0x4000) != 0x0000) and ((tempval & 0x1000) == 0x0000):
+                tempval = (tempval | 0x2000) & ~(0x0800)
+            elif ((tempval & 0x2000) != 0x0000) and ((tempval & 0x0800) == 0x0000):
                 # Segment N is lit, need to switch to segment L
-                tempval = (tempval | 0x1000) & ~(0x4000)
+                tempval = (tempval | 0x0800) & ~(0x2000)
             return tempval
         return input_code
 

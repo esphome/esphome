@@ -124,15 +124,15 @@ uint16_t HT16K33CharDisplay::find_segments_(const Layout &layout, uint32_t codep
     return encode_uint16(progmem_read_byte(glyph + 1), progmem_read_byte(glyph));
   }
 #endif
-  ESP_LOGD("ht16k33_dev", "not wide");
+  //ESP_LOGD("ht16k33_dev", "not wide");
   return progmem_read_byte(glyph);
 }
 
 // Checks if the given `codepoint` represents a mark and if it is valid at the given `position` on the display
 // Returns:
-//   - The packed mark defition: `Codepoint` is a valid mark at this `position`
-//   - Codepoint: `Codepoint` is a valid mark, but not at this `position`
-//   - Zero: `Codepoint` is not a mark
+//   - The packed mark defition if `codepoint` is a valid mark at this `position`
+//   - Codepoint if `codepoint` is a valid mark, but not at this `position`
+//   - Zero if `codepoint` is not a mark
 uint32_t HT16K33CharDisplay::find_mark_(const uint32_t *marks, uint32_t codepoint, uint8_t position) const {
   uint32_t found = 0;
   for (; *marks != 0; marks++) {
@@ -186,8 +186,8 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
 
         if (layout.wiring_type == 0) {
           // Adafruit wiring. TODO: make these defines?
-          ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
-          ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char) codepoint, segments, digit);
+          //ESP_LOGD("ht16k33_dev", "Adafruit wiring");
+          //ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char) codepoint, segments, digit);
           const uint8_t at = layout.digits[digit++];
           ram[at] |= segments;
 #ifdef USE_HT16K33_CHAR_WIDE_FONT
@@ -200,14 +200,13 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
           // Sparkfun wiring
           // ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
           // ESP_LOGD("ht16k33_dev", "character %c: %d at digit %u", (char)codepoint, segments, digit);
-          // ESP_LOGD("ht16k33_dev", "d1: %u", digit);
           const uint8_t at = layout.digits[digit];
-          for (uint8_t i = 0; i < 8; i++) {
+          for (uint8_t i = 0; i < 7; i++) {
             // i counts through the com positions
             ram[i * 2] |= ((segments >> i) & 0x01) << (at);
 #ifdef USE_HT16K33_CHAR_WIDE_FONT
             if (layout.wide)
-              ram[i * 2] |= ((segments >> (i + 8)) & 0x01) << (at + 4);
+              ram[i * 2] |= ((segments >> (i + 7)) & 0x01) << (at + 4);
 #endif
           }
           digit = digit + 1;
