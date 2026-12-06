@@ -92,6 +92,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void start_source_cap_wait_(SourceCapStep step);
   void start_negotiation_();
   void send_soft_reset_(bool source_contract_unknown = false);
+  void end_restart_recovery_();
   void source_caps_failed_();
   void check_source_caps_();
   void enter_error_();
@@ -107,7 +108,9 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   uint32_t source_cap_step_start_{0};
   SourceCapStep source_cap_step_{SourceCapStep::SOURCE_CAP_STEP_WAIT};
   bool attached_{false};
-  bool source_contract_unknown_{true};
+  bool source_contract_unknown_ : 1 {true};
+  // A voltage was requested during restart recovery and is negotiated if recovery ends without capabilities
+  bool restart_recovery_request_ : 1 {false};
   bool waiting_for_source_caps_{false};
   bool cc_ambiguous_logged_{false};
   bool request_pending_{false};
