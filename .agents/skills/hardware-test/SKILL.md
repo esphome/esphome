@@ -250,6 +250,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)
+- `genibus_sim/` (GENIBUS BLE pump simulator component with API fault modes, genibus_ble + grundfos_alpha master,
+  fault phase driver, window counts, merged timeline and fault timing from device millis)
 - `gpio_hold/` (ISR pin hold self test with ESP32 and S3 configs)
 - `gps_nmea/` (NMEA feeder writing scenarios into UART0 RX with expected values, GPSListener logging the parser's
   values, field ages and load counters, epoch and opt-in field analyzers, no-fix SIM7670G recording)
