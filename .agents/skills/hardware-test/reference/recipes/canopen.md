@@ -180,9 +180,11 @@ Findings worth reusing:
   ack; an ack below the segments sent resends from ackseq+1 as a new sub-block numbered from 1; the queue is cleared
   before the initiate and the end request. Plan 0: 10 slow 20000 B downloads, 3 slow ones with the last segment of each
   block after a stall withheld (`RECOVERY` = wait/ackseq), 3 fast, then 3000 B segmented to both objects; an `ACK` line
-  per block and a `RES` line per download with the heartbeat count and largest gap of node 0x10.
+  per block and a `RES` line per download with the heartbeat count and largest gap of node 0x10. A download fails on
+  an early ack, a `RECOVERY-BAD` (wrong ackseq or under 500 ms) or, for a block download to 0x2000, no slow ack.
   `run.sh SRV CLI PORT_A PORT_B SECS OUT [PLAN]` builds `server.yaml` and `client.yaml` under those names (`-` keeps
-  the image), captures both and prints the RES and DONE lines. To check the client against the real library,
+  the image), captures both, prints the RES and DONE lines and exits 1 unless DONE has fail=0, every passed download
+  has its RES line and the server's `SRVDL` lines match them one to one (idx, size, CRC32). To check the client against the real library,
   `pip download canopen --no-deps` and read `canopen/sdo/client.py`.
 - Before the fix the 800 ms write delays its own ack about 816 ms, and the next pass sends an early ack (ackseq 0 or 1)
   right behind it: the client stays one ack behind, the server takes a block twice and every download aborts with

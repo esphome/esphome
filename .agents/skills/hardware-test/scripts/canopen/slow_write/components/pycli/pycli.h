@@ -84,7 +84,7 @@ class PyCli final : public Component {
   uint8_t blksize_{0}, sent_{0}, last_len_{0}, toggle_{0}, seg_n_{0};
   bool end_sent_{false}, withhold_next_{false}, last_ack_slow_{false};
   int32_t withheld_block_{-1};
-  uint32_t blocks_{0}, early_{0}, early_after_stall_{0}, resent_{0}, stall_acks_{0}, withheld_{0};
+  uint32_t blocks_{0}, early_{0}, early_after_stall_{0}, resent_{0}, stall_acks_{0}, withheld_{0}, rec_bad_{0};
   char rec_[96]{};
   size_t rec_n_{0};
   uint32_t send_fail_{0}, q_overflow_{0};

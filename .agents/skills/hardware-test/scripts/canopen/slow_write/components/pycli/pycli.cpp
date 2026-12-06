@@ -9,21 +9,25 @@
 namespace esphome::pycli {
 
 static const char *const TAG = "pycli";
+// the object that stalls; a block download to it must see a slow ack
+static constexpr uint16_t SLOW_INDEX = 0x2000;
 
 // plan 0: the full run; 1: quick smoke; 2: fault + fast + segmented only
 static const Step PLAN0[] = {
-    {"slow-bdl", BDL, 0x2000, 20000, F_NONE, 10}, {"slow-bdl-withhold", BDL, 0x2000, 20000, F_WITHHOLD_AFTER_STALL, 3},
-    {"fast-bdl", BDL, 0x2001, 20000, F_NONE, 3},  {"slow-sdl", SDL, 0x2000, 3000, F_NONE, 1},
+    {"slow-bdl", BDL, SLOW_INDEX, 20000, F_NONE, 10},
+    {"slow-bdl-withhold", BDL, SLOW_INDEX, 20000, F_WITHHOLD_AFTER_STALL, 3},
+    {"fast-bdl", BDL, 0x2001, 20000, F_NONE, 3},
+    {"slow-sdl", SDL, SLOW_INDEX, 3000, F_NONE, 1},
     {"fast-sdl", SDL, 0x2001, 3000, F_NONE, 1},
 };
 static const Step PLAN1[] = {
-    {"slow-bdl", BDL, 0x2000, 20000, F_NONE, 1},
+    {"slow-bdl", BDL, SLOW_INDEX, 20000, F_NONE, 1},
     {"fast-bdl", BDL, 0x2001, 2000, F_NONE, 1},
 };
 static const Step PLAN2[] = {
-    {"slow-bdl-withhold", BDL, 0x2000, 20000, F_WITHHOLD_AFTER_STALL, 3},
+    {"slow-bdl-withhold", BDL, SLOW_INDEX, 20000, F_WITHHOLD_AFTER_STALL, 3},
     {"fast-bdl", BDL, 0x2001, 20000, F_NONE, 3},
-    {"slow-sdl", SDL, 0x2000, 3000, F_NONE, 1},
+    {"slow-sdl", SDL, SLOW_INDEX, 3000, F_NONE, 1},
     {"fast-sdl", SDL, 0x2001, 3000, F_NONE, 1},
 };
 
@@ -56,7 +60,8 @@ void PyCli::loop() {
     this->q_n_--;
     this->handle_(r);
   }
-  if (this->state_ != IDLE && now - this->wait_since_ > RESPONSE_TIMEOUT_MS) {
+  // handle_() and send_block_() move wait_since_ past now: read the clock again
+  if (this->state_ != IDLE && millis() - this->wait_since_ > RESPONSE_TIMEOUT_MS) {
     this->client_abort_(0x05040000, "timeout");
   }
 }
@@ -111,7 +116,7 @@ void PyCli::start_() {
   this->crc32_ = crc32(0, this->buf_.get(), s->size);
   this->pos_ = this->block_start_ = 0;
   this->blocks_ = this->early_ = this->early_after_stall_ = this->resent_ = this->stall_acks_ = 0;
-  this->withheld_ = this->rec_n_ = 0;
+  this->withheld_ = this->rec_bad_ = this->rec_n_ = 0;
   this->withhold_next_ = false;
   this->withheld_block_ = -1;
   this->last_ack_slow_ = false;
@@ -189,10 +194,15 @@ void PyCli::handle_(const Resp &r) {
       bool stall = slow && !withheld_block;
       const char *tag;
       if (withheld_block) {
-        tag = ackseq + 1 == this->sent_ ? " RECOVERY" : " RECOVERY-BAD";
-        if (this->rec_n_ + 8 < sizeof(this->rec_))
+        // the server must time the sub-block out (~700 ms) and ack the segment before the missing one
+        bool good = ackseq + 1 == this->sent_ && slow;
+        if (!good)
+          this->rec_bad_++;
+        tag = good ? " RECOVERY" : " RECOVERY-BAD";
+        if (this->rec_n_ + 8 < sizeof(this->rec_)) {
           this->rec_n_ +=
               snprintf(this->rec_ + this->rec_n_, sizeof(this->rec_) - this->rec_n_, "%d/%u,", (int) wait, ackseq);
+        }
         this->withheld_block_ = -1;
       } else {
         if (short_ack) {
@@ -291,7 +301,9 @@ void PyCli::client_abort_(uint32_t code, const char *why) {
 void PyCli::finish_(bool ok, uint32_t abort, const char *why) {
   const Step *s = this->st_;
   const uint32_t ms = millis() - this->t0_;
-  bool pass = ok && this->early_ == 0 && (s->fault != F_WITHHOLD_AFTER_STALL || this->withheld_ > 0);
+  bool pass = ok && this->early_ == 0 && this->rec_bad_ == 0 &&
+              (s->fault != F_WITHHOLD_AFTER_STALL || this->withheld_ > 0) &&
+              (s->kind != BDL || s->index != SLOW_INDEX || this->stall_acks_ > 0);
   if (pass) {
     this->pass_++;
   } else {
@@ -299,14 +311,15 @@ void PyCli::finish_(bool ok, uint32_t abort, const char *why) {
   }
   ESP_LOGI(TAG,
            "RES %s %s dl=%u idx=0x%04x why=%s abort=%08x size=%u crc32=%08x ms=%u blocks=%u early=%u "
-           "early_after_stall=%u resent=%u stall_acks=%u withheld=%u rec=%s hb=%u hb_maxgap=%u hb_gt150=%u "
+           "early_after_stall=%u resent=%u stall_acks=%u withheld=%u rec_bad=%u rec=%s hb=%u hb_maxgap=%u hb_gt150=%u "
            "hb_lt50=%u sendfail=%u qovf=%u",
            pass ? LOG_STR_LITERAL("PASS") : LOG_STR_LITERAL("FAIL"), s->name, (unsigned) this->dl_no_, s->index, why,
            (unsigned) abort, (unsigned) s->size, (unsigned) this->crc32_, (unsigned) ms, (unsigned) this->blocks_,
            (unsigned) this->early_, (unsigned) this->early_after_stall_, (unsigned) this->resent_,
-           (unsigned) this->stall_acks_, (unsigned) this->withheld_, this->rec_n_ ? this->rec_ : LOG_STR_LITERAL("-"),
-           (unsigned) this->hb_, (unsigned) this->hb_max_gap_, (unsigned) this->hb_long_, (unsigned) this->hb_short_,
-           (unsigned) this->send_fail_, (unsigned) this->q_overflow_);
+           (unsigned) this->stall_acks_, (unsigned) this->withheld_, (unsigned) this->rec_bad_,
+           this->rec_n_ ? this->rec_ : LOG_STR_LITERAL("-"), (unsigned) this->hb_, (unsigned) this->hb_max_gap_,
+           (unsigned) this->hb_long_, (unsigned) this->hb_short_, (unsigned) this->send_fail_,
+           (unsigned) this->q_overflow_);
   this->state_ = IDLE;
   // the server's 1 s SDO timeout ends a half-finished transfer before the next initiate
   this->next_at_ = millis() + (ok ? 500 : 1500);
