@@ -50,3 +50,26 @@ Files in `scripts/esp8266_flash_prefs/`, a NodeMCU (ESP8266, Arduino).
 - A background `ping` ignores the SIGINT from `timeout` and loses its summary; give it a deadline instead (`-t SECONDS`
   on macOS, `-w SECONDS` on Linux).
 - Results: https://github.com/esphome/esphome/pull/23221#issuecomment-7119953311
+
+## ESP32 NVS preferences: entries written per save, restored values and a full partition (#22127)
+
+Files in `scripts/nvs_prefs/`, an ESP32-C3 (ESP-IDF). `nvs-c3.yaml` restores globals of every size (`uint8_t` to
+`uint64_t`, `double`, 9-byte and 32-byte and 100-byte arrays), a light, a switch, a number and a select, and has
+buttons to bump them (`Bump Small`, `Bump All`), sync, burst 200 or 100000 save rounds, run the whole A/B sequence
+(`Run AB`), fill the partition (`Fill`), write an older format marker (`Set Meta 3`) and erase NVS. `nvsdbg.hpp` logs
+the NVS stats, every key in the `esphome` namespace and a scan of the raw page headers (state, sequence number and the
+entry bitmap read with `esp_partition_read`), so the number of pages activated and entries consumed can be compared
+between builds for write amplification.
+
+- `drive.py HOST STEP...` presses buttons and waits for log lines (`drive.py HOST "press:Run AB" "wait:AB DONE:600"`); `pcan.py LOG...`
+  reads the last `VALS` line of each log and says whether the restored values are intact and of the same generation.
+- ESPHome's 4 MB C3 layout gives the NVS partition 112 pages (14112 entries); every page that became active consumed
+  126 entries, so `max_seq * 126` plus the active page's used entries is the total written since the last erase.
+- Test a format change both ways: data saved by the old build read by the new one, and back. Erase only the NVS
+  partition between runs, write `firmware.factory.bin` with `--after no-reset` and capture one `--reset` boot, so the
+  boot-time read happens before anything is saved.
+- A verify-flash after a write that hard-resets fails, because the app rewrites NVS on boot: write with
+  `--after no-reset` and verify with `--before no-reset`.
+- Fault injection for the read path: `-Wl,--wrap=nvs_get_u64` in a header that fails one chosen read (for example the
+  format marker with `ESP_ERR_NVS_INVALID_STATE`) works on the native ESP-IDF build; arm it from RTC memory and
+  `esp_restart()` so it hits the boot read.
