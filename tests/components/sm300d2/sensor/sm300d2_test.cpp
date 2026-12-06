@@ -5,6 +5,7 @@
 
 #include "esphome/components/sm300d2/sm300d2.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "../common.h"
 
@@ -39,6 +40,8 @@ class SM300D2Test : public ::testing::Test {
     this->sut_.set_temperature_sensor(&this->temperature_);
     this->sut_.set_humidity_sensor(&this->humidity_);
     this->co2_.add_on_state_callback([this](float state) { this->co2_published_.push_back(state); });
+    // Start the clock after 0, so a time the component never set does not pass as the right one
+    this->wait_(1000);
   }
 
   // Bytes arrive on the UART, then the main loop runs loop() once
@@ -46,6 +49,9 @@ class SM300D2Test : public ::testing::Test {
     this->uart_.rx.insert(this->uart_.rx.end(), bytes.begin(), bytes.end());
     this->sut_.loop();
   }
+
+  // The main loop's clock moves on by ms
+  void wait_(uint32_t ms) { LoopBlockingGuard clock{nullptr, nullptr, App.get_loop_component_start_time() + ms}; }
 
   MockUARTComponent uart_;
   SM300D2Sensor sut_;
@@ -85,6 +91,70 @@ TEST_F(SM300D2Test, UpdateWithoutAFrameSinceTheLastWarns) {
   EXPECT_EQ(this->co2_published_.size(), 1u);
 }
 
+// With update_interval: never no second poll comes, so the request ends after 5 s with a warning.
+TEST_F(SM300D2Test, RequestWithoutAFrameWarnsAfterFiveSeconds) {
+  this->sut_.update();
+  this->wait_(4999);
+  this->receive_({});
+  EXPECT_FALSE(this->sut_.status_has_warning());
+  this->wait_(1);
+  this->receive_({});
+  EXPECT_TRUE(this->sut_.status_has_warning());
+  // A later frame is not published for the ended request
+  this->receive_(frame(400));
+  EXPECT_TRUE(this->co2_published_.empty());
+}
+
+// loop() reads before it checks the 5 s: a frame that came in time but is read late is still published.
+TEST_F(SM300D2Test, InTimeFrameReadLateIsPublished) {
+  this->sut_.update();
+  this->wait_(1000);
+  this->uart_.rx = frame(400);
+  this->wait_(9000);
+  this->sut_.loop();
+  EXPECT_EQ(this->co2_published_, std::vector<float>{400});
+  EXPECT_FALSE(this->sut_.status_has_warning());
+}
+
+// Under a raised loop_interval, polls can come without a loop() pass between them.
+TEST_F(SM300D2Test, UpdateReadsTheWaitingFrameFirst) {
+  this->sut_.update();
+  this->uart_.rx = frame(400);
+  this->sut_.update();
+  EXPECT_EQ(this->co2_published_, std::vector<float>{400});
+  EXPECT_FALSE(this->sut_.status_has_warning());
+}
+
+// frame(423) has checksum 0xBC; without its last byte, the next header 0x3C would pass as that checksum.
+TEST_F(SM300D2Test, FrameMissingItsLastByteIsDroppedInThePause) {
+  this->sut_.update();
+  this->receive_(first_bytes(frame(423), 16));
+  this->wait_(250);
+  this->receive_({});
+  this->receive_(frame(424));
+  EXPECT_EQ(this->co2_published_, std::vector<float>{424});
+}
+
+// A pause shorter than 250 ms inside a frame keeps it whole.
+TEST_F(SM300D2Test, FrameWithAShortPauseIsJoined) {
+  this->sut_.update();
+  this->receive_(first_bytes(frame(400), 8));
+  this->wait_(16);
+  this->receive_({});
+  this->receive_(last_bytes(frame(400), 9));
+  EXPECT_EQ(this->co2_published_, std::vector<float>{400});
+}
+
+// A temperature tenths byte above 9 marks a misaligned frame, even with a matching checksum.
+TEST_F(SM300D2Test, TemperatureTenthsAboveNineIsDropped) {
+  std::vector<uint8_t> f = frame(400);
+  f[13] = 10;
+  f[16] = sum_bytes(f.data(), 16);
+  this->sut_.update();
+  this->receive_(f);
+  EXPECT_TRUE(this->co2_published_.empty());
+}
+
 struct ReceiveCase {
   const char *name;
   std::vector<std::vector<uint8_t>> before_update;
@@ -119,7 +189,11 @@ INSTANTIATE_TEST_SUITE_P(
         ReceiveCase{"ChecksumBit7HighIsPublished", {}, {with_checksum_delta(frame(2300), 0x80)}, {2300}},
         // At 60.2 % humidity a frame holds 0x3C 0x02, the header bytes; starting mid-frame, the reader resyncs
         ReceiveCase{
-            "ReaderFindsTheRealHeaderAfterAFalseOne", {}, {last_bytes(frame(400, 60), 9), frame(410, 60)}, {410}}),
+            "ReaderFindsTheRealHeaderAfterAFalseOne", {}, {last_bytes(frame(400, 60), 9), frame(410, 60)}, {410}},
+        // After the bad frame the reader resyncs on its 3C 02; with the next frame those bytes form a frame whose
+        // checksum matches (CO2 33084) but whose humidity tenths byte is 27
+        ReceiveCase{
+            "FalseFrameAfterResyncIsDropped", {}, {with_checksum_delta(frame(351, 60), 1), frame(356, 60)}, {356}}),
     [](const ::testing::TestParamInfo<ReceiveCase> &info) { return info.param.name; });
 
 }  // namespace esphome::sm300d2::testing

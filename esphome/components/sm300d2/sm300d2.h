@@ -24,8 +24,12 @@ class SM300D2Sensor final : public PollingComponent, public uart::UARTDevice {
   void dump_config() override;
 
  protected:
+  void read_frames_();
+  void fail_request_();
   void publish_(const uint8_t *response);
 
+  uint32_t last_rx_{0};
+  uint32_t requested_at_{0};
   FrameReader<SM300D2_RESPONSE_LENGTH, 0x3C, 0x02> reader_;
   // Set by update(); the next valid frame is published
   bool requested_{false};
