@@ -32,6 +32,15 @@ HomeassistantLight = homeassistant_ns.class_(
     "HomeassistantLight", light.LightOutput, cg.Component
 )
 
+_RENDERED_KEYS = (
+    CONF_GAMMA_CORRECT,
+    CONF_EFFECTS,
+    CONF_FLASH_TRANSITION_LENGTH,
+    light.CONF_TRANSITION_STATE_PUBLISH_INTERVAL,
+    CONF_RESTORE_MODE,
+    CONF_RESTORE_STATE,
+    CONF_INITIAL_STATE,
+)
 _RENDERED_BY_HOME_ASSISTANT = cv.invalid(
     "Home Assistant renders this light and keeps its state; this option has no effect here"
 )
@@ -50,18 +59,7 @@ CONFIG_SCHEMA = cv.All(
                 cv.positive_time_period_seconds,
                 cv.Range(min=TimePeriod(seconds=1), max=TimePeriod(seconds=255)),
             ),
-            **cv.indexed_keys(
-                (
-                    CONF_GAMMA_CORRECT,
-                    CONF_EFFECTS,
-                    CONF_FLASH_TRANSITION_LENGTH,
-                    light.CONF_TRANSITION_STATE_PUBLISH_INTERVAL,
-                    CONF_RESTORE_MODE,
-                    CONF_RESTORE_STATE,
-                    CONF_INITIAL_STATE,
-                ),
-                _RENDERED_BY_HOME_ASSISTANT,
-            ),
+            **cv.indexed_keys(_RENDERED_KEYS, _RENDERED_BY_HOME_ASSISTANT),
         }
     )
     .extend(cv.COMPONENT_SCHEMA),
