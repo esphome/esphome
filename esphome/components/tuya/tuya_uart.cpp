@@ -417,7 +417,11 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
       this->protocol_version_ = version;
       if (this->heartbeat_missed_) {
         this->heartbeat_missed_ = false;
-        this->status_clear_warning();
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+        // after a reset only the answer in time ends the warning, above
+        if (!this->tx_break_unconfirmed_ && this->tx_break_failures_ == 0)
+#endif
+          this->status_clear_warning();
       }
       if (len != 0 && buffer[0] == 0) {
         ESP_LOGI(TAG, "MCU restarted");
