@@ -79,6 +79,9 @@ static constexpr uint32_t BOOT_WAIT_MS = 3500;
 #ifdef USE_LD2410S_PARAMETERS
 // Every write erases flash pages in the module, so changes are written together this long after the last one
 static constexpr uint32_t WRITE_DELAY_MS = 1000;
+// Leaving configuration mode restarts the module's detection, which reports no presence until it confirms it again
+// (up to about 6 s for a person sitting still); presence is kept this long after a write session starts
+static constexpr uint32_t PRESENCE_HOLD_MS = 10000;
 #endif
 
 static constexpr uint8_t DATA_TYPE_STANDARD = 0x01;
@@ -118,6 +121,8 @@ void LD2410SComponent::loop() {
 #ifdef USE_LD2410S_PARAMETERS
     } else if (this->parameters_dirty_ && now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
       this->parameters_dirty_ = false;
+      this->presence_held_ = this->target_;
+      this->presence_held_at_ = now;
       // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
       // and after 2^31 ms the run_sequence_() check would read it as the future
       const bool in_gap = this->next_send_at_ - now <= COMMAND_GAP_MS;
@@ -126,6 +131,10 @@ void LD2410SComponent::loop() {
     }
   }
   this->run_sequence_(now);
+#ifdef USE_LD2410S_PARAMETERS
+  if (this->presence_held_ && now - this->presence_held_at_ > PRESENCE_HOLD_MS)
+    this->presence_held_ = false;  // the next frame publishes the module's state
+#endif
   if (this->init_done_ && now - this->last_frame_at_ > LINK_TIMEOUT_MS) {
     // The count tells real silence apart from frames that never parse (wrong baud rate or firmware)
     ESP_LOGW(TAG, "No data for %" PRIu32 " s (%u frames dropped), starting over", LINK_TIMEOUT_MS / 1000,
@@ -230,6 +239,7 @@ void LD2410SComponent::restart_init_(uint32_t at) {
   }
   this->parameters_dirty_ = false;
   this->parameters_known_ = false;  // a refused value may sit in parameters_ until the read replaces it
+  this->presence_held_ = false;
 #endif
   this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, at);
 }
@@ -354,7 +364,16 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
     ESP_LOGV(TAG, "Dropping frame with impossible state %u", state);
     return false;
   }
-  this->publish_target_(state > 1, distance);
+  const bool target = state > 1;
+#ifdef USE_LD2410S_PARAMETERS
+  this->target_ = target;
+  if (this->presence_held_) {
+    if (!target)
+      return true;
+    this->presence_held_ = false;
+  }
+#endif
+  this->publish_target_(target, distance);
   return true;
 }
 

@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <vector>
 #include <gtest/gtest.h>
+#include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/ld2410s/ld2410s.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
@@ -307,6 +308,54 @@ TEST_F(LD2410SWriteTest, OtherFirmwareOnlyPassesReports) {
     EXPECT_FALSE(radar.status_has_warning());
     EXPECT_FALSE(radar.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
   }
+}
+
+class LD2410SPresenceTest : public LD2410SWriteTest {
+ protected:
+  // Runs init with presence on, changes a setting and returns once its write session has started
+  void start_write_session_() {
+    this->radar_.set_target_binary_sensor(&this->presence_);
+    this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+    this->frame_(2);
+    ASSERT_TRUE(this->presence_.state);
+    ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+    this->sent_ = this->uart_.commands.size();
+    for (int pass = 0; pass < 10 && this->uart_.commands.size() == this->sent_; pass++)
+      this->frame_(2);
+    ASSERT_EQ(this->uart_.commands.size(), this->sent_ + 1);  // configuration mode on was sent
+  }
+  void frame_(uint8_t state) {
+    this->uart_.queue({0x6E, state, 0x64, 0x00, 0x62});
+    this->loop_at_(this->now_ += STEP_MS);
+  }
+
+  binary_sensor::BinarySensor presence_;
+  uint32_t now_{0};
+};
+
+// The module reports no presence after the session until it confirms it again; that is not published
+TEST_F(LD2410SPresenceTest, KeptUntilTheModuleConfirmsIt) {
+  this->start_write_session_();
+  for (int pass = 0; pass < 8; pass++)
+    this->frame_(0);
+  EXPECT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            WRITE_COMMANDS);
+  EXPECT_TRUE(this->presence_.state);
+  this->frame_(2);
+  this->frame_(0);  // confirmed once, so the next no-presence frame counts
+  EXPECT_FALSE(this->presence_.state);
+}
+
+// Without a confirmation the module's own state is published again 10 s after the session started
+TEST_F(LD2410SPresenceTest, KeptAtMostTenSeconds) {
+  this->start_write_session_();
+  const uint32_t started = this->now_;
+  while (this->now_ - started < 9900)
+    this->frame_(0);
+  EXPECT_TRUE(this->presence_.state);
+  this->frame_(0);
+  this->frame_(0);
+  EXPECT_FALSE(this->presence_.state);
 }
 
 }  // namespace esphome::ld2410s::testing

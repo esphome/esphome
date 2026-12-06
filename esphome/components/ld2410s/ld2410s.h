@@ -118,6 +118,7 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint32_t last_rx_{0};
 #ifdef USE_LD2410S_PARAMETERS
   uint32_t parameters_changed_at_{0};
+  uint32_t presence_held_at_{0};
   uint8_t parameters_[PARAMETER_COUNT]{};  // all fit a byte: gates, seconds, tenths of a hertz, speed
 #endif
   LengthFrameReader<RX_BUFFER_SIZE, ld24xx::CmdFrameFormat, ld24xx::DataFrameFormat, ShortDataFrameFormat> reader_;
@@ -132,6 +133,8 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   bool firmware_supported_{false};  // the module reported firmware 1.1.1
   bool parameters_known_{false};    // the module answered the parameter read at least once
   bool parameters_dirty_{false};
+  bool target_{false};         // presence in the module's last frame
+  bool presence_held_{false};  // presence stays published through a write session until the module confirms it
 #endif
 };
 
