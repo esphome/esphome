@@ -47,9 +47,7 @@ def _final_validate(config: ConfigType) -> None:
         baud_rate=9600,
         require_rx=True,
         require_tx=not config.get(CONF_RX_ONLY, False),
-        data_bits=8,
-        parity="NONE",
-        stop_bits=1,
+        framing=uart.Framing.F_8N1,
     )(config)
 
 
