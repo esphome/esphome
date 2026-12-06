@@ -4,11 +4,11 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C
 from esphome.types import ConfigType
 
+from . import PHASES
 from .sensor import ATM90E32Component
 
 CONF_PHASE_STATUS = "phase_status"
 CONF_FREQUENCY_STATUS = "frequency_status"
-PHASE_KEYS = [CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C]
 
 PHASE_STATUS_SCHEMA = cv.Schema(
     {
@@ -40,7 +40,7 @@ async def to_code(config: ConfigType) -> None:
 
     if phase_cfg := config.get(CONF_PHASE_STATUS):
         phase_sensors = text_sensor.sub_text_sensors(phase_cfg, hub=hub)
-        await phase_sensors.indexed(PHASE_KEYS, prefix="phase_status")
+        await phase_sensors.indexed(PHASES, prefix="phase_status")
 
     text_sensors = text_sensor.sub_text_sensors(config)
     await text_sensors(CONF_FREQUENCY_STATUS, hub.set_freq_status_text_sensor)

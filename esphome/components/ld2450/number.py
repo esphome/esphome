@@ -11,7 +11,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_LD2450_ID, LD2450Component
+from . import CONF_LD2450_ID, ZONE_KEYS, LD2450Component
 
 CONF_PRESENCE_TIMEOUT = "presence_timeout"
 CONF_X1 = "x1"
@@ -22,8 +22,6 @@ ICON_ARROW_BOTTOM_RIGHT = "mdi:arrow-bottom-right"
 ICON_ARROW_BOTTOM_RIGHT_BOLD_BOX_OUTLINE = "mdi:arrow-bottom-right-bold-box-outline"
 ICON_ARROW_TOP_LEFT = "mdi:arrow-top-left"
 ICON_ARROW_TOP_LEFT_BOLD_BOX_OUTLINE = "mdi:arrow-top-left-bold-box-outline"
-MAX_ZONES = 3
-ZONE_KEYS = cv.numbered_keys("zone_{}", MAX_ZONES)
 
 
 CONFIG_SCHEMA = cv.Schema(

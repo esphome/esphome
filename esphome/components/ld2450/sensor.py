@@ -14,7 +14,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_LD2450_ID, LD2450Component
+from . import CONF_LD2450_ID, TARGET_KEYS, ZONE_KEYS, LD2450Component
 
 DEPENDENCIES = ["ld2450"]
 
@@ -31,9 +31,6 @@ ICON_MAP_MARKER_ACCOUNT = "mdi:map-marker-account"
 ICON_MAP_MARKER_DISTANCE = "mdi:map-marker-distance"
 ICON_RELATION_ZERO_OR_ONE_TO_ZERO_OR_ONE = "mdi:relation-zero-or-one-to-zero-or-one"
 ICON_SPEEDOMETER_SLOW = "mdi:speedometer-slow"
-
-MAX_TARGETS = 3
-MAX_ZONES = 3
 
 UNIT_MILLIMETER_PER_SECOND = "mm/s"
 
@@ -58,9 +55,6 @@ CONFIG_SCHEMA = cv.Schema(
         ),
     }
 )
-
-TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
-ZONE_KEYS = cv.numbered_keys("zone_{}", MAX_ZONES)
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
     cv.indexed_keys(

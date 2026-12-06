@@ -149,29 +149,15 @@ void LD2450Component::dump_config() {
   LOG_SENSOR_WITH_DEDUP("  ", "TargetCount", this->target_count_sensor_);
   for (auto &t : this->target_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "TargetX", t.x);
-  }
-  for (auto &t : this->target_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "TargetY", t.y);
-  }
-  for (auto &t : this->target_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "TargetAngle", t.angle);
-  }
-  for (auto &t : this->target_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "TargetDistance", t.distance);
-  }
-  for (auto &t : this->target_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "TargetResolution", t.resolution);
-  }
-  for (auto &t : this->target_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "TargetSpeed", t.speed);
   }
   for (auto &z : this->zone_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "ZoneTargetCount", z.target_count);
-  }
-  for (auto &z : this->zone_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "ZoneMovingTargetCount", z.moving_target_count);
-  }
-  for (auto &z : this->zone_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "ZoneStillTargetCount", z.still_target_count);
   }
 #endif
