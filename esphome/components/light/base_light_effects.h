@@ -224,7 +224,11 @@ class StrobeLightEffect : public LightEffect {
   void set_colors(const StrobeLightEffectColor *colors, size_t count) { this->colors_ = {colors, count}; }
 
  protected:
-  uint32_t duration_(size_t index) const { return progmem_load(&this->colors_[index].duration); }
+  uint32_t duration_(size_t index) const {
+    uint32_t duration;
+    progmem_memcpy(&duration, &this->colors_[index].duration, sizeof(duration));
+    return duration;
+  }
 
   ConstVector<StrobeLightEffectColor> colors_;
   uint32_t last_switch_{0};
