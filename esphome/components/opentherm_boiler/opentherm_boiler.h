@@ -39,7 +39,7 @@ class OpenthermBoilerHub : public Component {
   void on_shutdown() override;
 
  protected:
-  // OpenTherm requires a slave to wait at least this long after the master's frame before replying.
+  // OpenTherm requires a responder to wait at least this long after the initiator's frame before replying.
   static constexpr uint32_t REPLY_DELAY_MS = 20;
 
   InternalGPIOPin *in_pin_{nullptr};

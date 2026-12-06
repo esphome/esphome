@@ -1,4 +1,5 @@
 #include "opentherm_boiler.h"
+#include "esphome/core/application.h"
 
 namespace esphome::opentherm_boiler {
 
@@ -36,7 +37,7 @@ void OpenthermBoilerHub::loop() {
     this->opentherm_->listen();
   }
 
-  // Wait out the protocol's minimum turnaround so the master (still listening from its own loop())
+  // Wait out the protocol's minimum turnaround so the initiator (still listening from its own loop())
   // has re-armed reception before the reply's start bit arrives.
   if (this->pending_ && App.get_loop_component_start_time() - this->received_at_ >= REPLY_DELAY_MS) {
     this->opentherm_->send(this->pending_data_);
@@ -62,7 +63,7 @@ void OpenthermBoilerHub::build_response_(OpenthermData &data) {
         invalidate_response(data, MessageType::DATA_INVALID);
         break;
       }
-      // Echo the master's status flags (HB) back together with this boiler's own flags (LB), like a
+      // Echo the initiator's status flags (HB) back together with this boiler's own flags (LB), like a
       // real boiler would.
       data.type = MessageType::READ_ACK;
       data.valueLB = (this->fault_ ? 0x01 : 0) | (this->ch_active_ ? 0x02 : 0) | (this->dhw_active_ ? 0x04 : 0) |
