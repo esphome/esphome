@@ -50,12 +50,12 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   /// Register for notifications, holding the service release until the registration completes.
   esp_err_t register_for_notify(uint16_t char_handle);
 
+  /// True while a register_for_notify() request has not completed.
+  bool notify_registration_pending() const { return this->pending_notify_regs_ > 0; }
+
   /// Queue a characteristic write; logs and returns false when the stack refuses it.
   bool write_char(uint16_t handle, const uint8_t *data, uint16_t len,
                   esp_gatt_write_type_t write_type = ESP_GATT_WRITE_TYPE_NO_RSP);
-
-  /// True while a register_for_notify() request has not completed.
-  bool notify_registration_pending() const { return this->pending_notify_regs_ > 0; }
 
   bool connected() { return this->state() == espbt::ClientState::ESTABLISHED; }
 
