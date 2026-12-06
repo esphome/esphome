@@ -36,6 +36,6 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TAS58XX_ID])
-    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    switches = switch.sub_switches(config, parent=hub)
     # The amplifier publishes the state (see TAS58xx::publish_active_()), so the switch does not publish it
     await switches(CONF_ACTIVATE, apply="set_active(state)")

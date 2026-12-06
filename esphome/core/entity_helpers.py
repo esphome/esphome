@@ -580,7 +580,7 @@ class SubEntities:
     """Create the child entity configured under key, set parent (if bound) and pass it to setter.
 
     Returns None only when key is absent. ``apply``/``publish`` are documented on ``create``.
-    With ``hub`` bound, an omitted setter is ``hub.set_<key>_<domain>``.
+    An omitted setter is ``set_<key>_<domain>`` on ``hub``, or on ``parent`` when no hub is bound.
     """
 
     new_entity: Callable[..., Awaitable[MockObj]]
@@ -632,10 +632,10 @@ class SubEntities:
                     await self.create(conf, functools.partial(setter, index), **kwargs)
 
     async def hub_setter(self, key: str) -> MockObj:
-        """The bound hub's ``set_<key>_<domain>`` method."""
-        if self.hub is None or self.domain is None:
+        """``set_<key>_<domain>`` of the bound hub, or of the parent when no hub is bound."""
+        hub = self.hub if self.hub is not None else self.parent
+        if hub is None or self.domain is None:
             raise ValueError(f"{key}: pass a setter, or bind hub= to derive it")
-        hub = self.hub
         if isinstance(hub, ID):
             hub = await get_variable(hub)
         return getattr(hub, f"set_{key}_{self.domain}")

@@ -78,7 +78,7 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410_ID])
-    numbers = number.sub_numbers(config, parent=hub, hub=hub)
+    numbers = number.sub_numbers(config, parent=hub)
     timeouts = {"apply": "set_max_distances_timeout()", "publish": "before"}
     await numbers(
         CONF_TIMEOUT,

@@ -33,7 +33,7 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR60FDA2_ID])
-    selects = select.sub_selects(config, parent=hub, hub=hub)
+    selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_INSTALL_HEIGHT,
         options=["2.4m", "2.5m", "2.6m", "2.7m", "2.8m", "2.9m", "3.0m"],

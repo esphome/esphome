@@ -68,7 +68,7 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ESPECTRE_ID])
-    selects = select.sub_selects(config, parent=hub, hub=hub)
+    selects = select.sub_selects(config, parent=hub)
     # The hub publishes each option once the runtime has applied it.
     await selects(
         CONF_TRAFFIC_GENERATOR_MODE,

@@ -149,10 +149,10 @@ binary_sensor:
 
 **Optional child entities of a hub:** bind the config once with `sensor.sub_sensors(config)` (or
 `sub_binary_sensors`, `sub_text_sensors`, `sub_buttons`, `sub_switches`, `sub_numbers`, `sub_selects`, `sub_texts` in
-their domains), adding `parent=hub` for entities that derive from `Parented<T>` and `hub=hub` for the object
+their domains), adding `parent=hub` for entities that derive from `Parented<T>`, or else `hub=hub` for the object
 that owns the setters. A call creates the entity only when its key is configured, passes it to the setter and
-returns it (or `None`); extra arguments such as `min_value` or `options` go on the call. With `hub=` bound,
-the setter defaults to `hub.set_<key>_<domain>` (`set_temperature_sensor`, `set_restart_button`), and
+returns it (or `None`); extra arguments such as `min_value` or `options` go on the call. The setter defaults
+to `set_<key>_<domain>` on that object (`set_temperature_sensor`, `set_restart_button`), and
 `each(*keys)` creates several keys that use it. Pass a setter only when its name differs, `None` when the hub
 keeps no pointer, and never build one with `getattr` and an f-string. Numbered groups (`target_1`.., phases)
 use `indexed(groups, *keys, prefix=...)`, which calls `hub.set_<prefix>_<key>_<domain>(index, entity)` for
@@ -173,7 +173,7 @@ async def to_code(config):
 # my_hub/button.py
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_MY_HUB_ID])
-    buttons = button.sub_buttons(config, parent=hub, hub=hub)
+    buttons = button.sub_buttons(config, parent=hub)
     await buttons(CONF_RESTART)
     await buttons(CONF_IDENTIFY, hub.set_identify_trigger_button)
 ```

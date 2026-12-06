@@ -20,7 +20,7 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_M5STACK_UNIT_BLDC_ID])
-    selects = select.sub_selects(config, parent=hub, hub=hub)
+    selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_DIRECTION,
         apply="control_direction(index)",

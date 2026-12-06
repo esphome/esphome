@@ -41,7 +41,7 @@ FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MITSUBISHI_CN105_ID])
-    selects = select.sub_selects(config, parent=hub, hub=hub)
+    selects = select.sub_selects(config, parent=hub)
     # The options are in the order of the vane mode enums; the hub publishes the state
     await selects(
         CONF_VERTICAL_VANE_DIRECTION,
