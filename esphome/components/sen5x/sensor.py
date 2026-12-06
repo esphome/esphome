@@ -170,7 +170,6 @@ CONFIG_SCHEMA = cv.All(
     .extend(i2c.i2c_device_schema(0x69)),
 )
 
-
 SETTING_MAP = {
     CONF_AUTO_CLEANING_INTERVAL: "set_auto_cleaning_interval",
     CONF_ACCELERATION_MODE: "set_acceleration_mode",
