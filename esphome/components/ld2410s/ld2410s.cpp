@@ -341,6 +341,14 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
   }
   const uint16_t command = this->current_command_();
   if (command_word != (command | CMD_CONFIRMATION)) {
+    // A sleeping module drops the frame that wakes it and answers as if configuration mode had been asked for;
+    // this also happens in the first session after a module restart, which ends after its first acknowledgement
+    if (command_word == (CONFIG_MODE_START_CMD | CMD_CONFIRMATION)) {
+      ESP_LOGD(TAG, "Module woke up, resending command %04X", command);
+      this->awaiting_ack_ = false;  // a resend, not a timeout
+      this->next_send_at_ = App.get_loop_component_start_time() + COMMAND_GAP_MS;
+      return true;
+    }
     ESP_LOGV(TAG, "Unexpected acknowledgement %04X", command_word);
     return true;
   }

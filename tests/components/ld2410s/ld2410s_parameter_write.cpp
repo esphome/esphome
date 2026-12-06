@@ -35,9 +35,14 @@ class FakeUART : public uart::UARTComponent {
     this->commands.push_back(command);
     this->frames.emplace_back(data, data + len);
     std::vector<uint8_t> payload = {data[6], static_cast<uint8_t>(data[7] | 0x01), 0x00, 0x00};
-    if (command == 0x0071)  // six 32-bit values, each within a byte: nearest gate 1, farthest gate 8, ...
+    if (command == this->wake_on) {  // the module slept: it answers as if 0xFF had been sent
+      this->wake_on = 0xFFFF;
+      payload = {0xFF, 0x01, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00};
+    }
+    // Six 32-bit values, each within a byte: nearest gate 1, farthest gate 8, no delay 10 s, 2 Hz and 2 Hz, speed 5
+    if (command == 0x0071 && payload[0] == 0x71)
       payload.insert(payload.end(), {1, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5, 0, 0, 0});
-    if (command == 0x0000)  // device type and three version words
+    if (command == 0x0000 && payload[0] == 0x00)  // device type and three version words
       payload.insert(payload.end(), size_t{10}, uint8_t{0});
     std::vector<uint8_t> frame = {0xFD, 0xFC, 0xFB, 0xFA, static_cast<uint8_t>(payload.size()), 0x00};
     frame.insert(frame.end(), payload.begin(), payload.end());
@@ -62,6 +67,7 @@ class FakeUART : public uart::UARTComponent {
 
   std::vector<uint16_t> commands;
   std::vector<std::vector<uint8_t>> frames;
+  uint16_t wake_on{0xFFFF};  // a command answered once with the wake-up acknowledgement
 
  protected:
   std::vector<uint8_t> rx_;
@@ -235,6 +241,15 @@ TEST_F(LD2410SWriteTest, FirstInitStartsOnTheFirstFrame) {
   this->uart_.queue({0x6E, 0x00, 0x00, 0x00, 0x62});
   this->loop_at_(800);
   EXPECT_EQ(this->uart_.commands, CONFIG_MODE_ON);
+}
+
+// A command answered with the wake-up acknowledgement was lost, so it is sent again after the pause, and that
+// does not count as a missed acknowledgement
+TEST_F(LD2410SWriteTest, WakeUpAcknowledgementResendsTheCommand) {
+  this->uart_.wake_on = 0x0000;
+  this->run_init_(START_FAR_FROM_WRAP);
+  EXPECT_EQ(this->uart_.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x0000, 0x0071, 0x007A, 0x00FE}));
+  EXPECT_FALSE(this->radar_.status_has_warning());
 }
 
 }  // namespace esphome::ld2410s::testing
