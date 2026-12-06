@@ -964,8 +964,9 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
   if (this->parameters_dirty_)
     return true;
 #ifdef USE_LD2410S_FACTORY_RESET
-  // A reset pressed during another session keeps its values until its own read
-  if (this->factory_reset_pending_ && this->sequence_ != FACTORY_RESET_SEQUENCE)
+  // A reset pressed during another session keeps its values until its own read; after a rejected attempt the
+  // module's values are shown and the reset runs again
+  if (this->factory_reset_pending_ && this->factory_reset_attempts_ == 0)
     return true;
 #endif
   for (uint8_t i = 0; i < PARAMETER_COUNT; i++) {
