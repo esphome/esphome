@@ -163,7 +163,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     var = await modbus.new_modbus_client_component(config)
 
-    sensors = sensor.sub_sensors(config)
+    sensors = sensor.sub_sensors(config, hub=var)
     await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
     await sensors(CONF_ACTIVE_POWER, var.set_active_power_sensor)
     await sensors(CONF_REACTIVE_POWER, var.set_reactive_power_sensor)
@@ -182,22 +182,5 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_DCI_OF_S, var.set_dci_of_s_sensor)
     await sensors(CONF_DCI_OF_T, var.set_dci_of_t_sensor)
 
-    for i, phase in enumerate([CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C]):
-        if phase not in config:
-            continue
-
-        phase_config = config[phase]
-        for sensor_type in PHASE_SENSORS:
-            if sensor_type in phase_config:
-                sens = await sensor.new_sensor(phase_config[sensor_type])
-                cg.add(getattr(var, f"set_{sensor_type}_sensor")(i, sens))
-
-    for i, pv in enumerate([CONF_PV1, CONF_PV2]):
-        if pv not in config:
-            continue
-
-        pv_config = config[pv]
-        for sensor_type in pv_config:
-            if sensor_type in pv_config:
-                sens = await sensor.new_sensor(pv_config[sensor_type])
-                cg.add(getattr(var, f"set_{sensor_type}_sensor_pv")(i, sens))
+    await sensors.indexed((CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C), *PHASE_SENSORS)
+    await sensors.indexed((CONF_PV1, CONF_PV2), *PV_SENSORS, prefix="pv")
