@@ -6,14 +6,9 @@
 
 #ifdef USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE
 
-#include "esphome/core/helpers.h"
+#include "bluedroid_conn_fail_handle.h"
 
-namespace esphome::esp32_ble {
-
-// No link has this handle: HCI handles stop at 0x0EFF and an unconnected link holds 0xFFFF
-static constexpr uint16_t NO_LINK_HANDLE = 0xFFFE;
-
-}  // namespace esphome::esp32_ble
+namespace esphome::esp32_ble {}
 
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 extern "C" {
@@ -24,11 +19,10 @@ void *l2cu_find_lcb_by_handle(uint16_t handle);
 // Releases without enhanced_v2 ignore the fourth argument register, so it is passed on and never read
 void __real_btm_ble_conn_complete(uint8_t *p, uint16_t evt_len, bool enhanced, bool enhanced_v2);
 
-// Runs on the Bluetooth host task. The event starts with the status, then the little-endian handle
+// Runs on the Bluetooth host task
 void __wrap_btm_ble_conn_complete(uint8_t *p, uint16_t evt_len, bool enhanced, bool enhanced_v2) {
-  if (evt_len >= 3 && p[0] != 0 && l2cu_find_lcb_by_handle(esphome::encode_uint16(p[2], p[1])) != nullptr) {
-    esphome::put_le16(p + 1, esphome::esp32_ble::NO_LINK_HANDLE);
-  }
+  esphome::esp32_ble::clear_failed_connection_handle(
+      p, evt_len, [](uint16_t handle) { return l2cu_find_lcb_by_handle(handle) != nullptr; });
   __real_btm_ble_conn_complete(p, evt_len, enhanced, enhanced_v2);
 }
 

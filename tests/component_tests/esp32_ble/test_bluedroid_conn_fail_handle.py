@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from esphome.core import CORE
-from tests.component_tests.esp32_ble.test_bluedroid_gattc_order import _CLIENTS
+from tests.component_tests.esp32_ble import GATT_CLIENTS
 
 _WRAP_FLAGS = {
     "-Wl,--wrap=btm_ble_conn_complete",
@@ -44,7 +44,7 @@ def test_wrap_only_with_a_gatt_client(
     config = tmp_path / "test.yaml"
     config.write_text(
         "esphome:\n  name: test\n\nesp32:\n  variant: esp32\n"
-        f"  framework: {framework}\n\nesp32_ble: {{}}\n\n" + _CLIENTS[client]
+        f"  framework: {framework}\n\nesp32_ble: {{}}\n\n" + GATT_CLIENTS[client]
     )
     generate_main(config)
     assert CORE.build_flags & _WRAP_FLAGS == (_WRAP_FLAGS if expected else set())
