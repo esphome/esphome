@@ -99,7 +99,7 @@ async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
     # Standard sensors
-    for key in [
+    await sensor.sub_sensors(config, hub=var).each(
         CONF_HEAT_ENERGY,
         CONF_POWER,
         CONF_TEMP1,
@@ -107,12 +107,7 @@ async def to_code(config: ConfigType) -> None:
         CONF_TEMP_DIFF,
         CONF_FLOW,
         CONF_VOLUME,
-    ]:
-        if key not in config:
-            continue
-        conf = config[key]
-        sens = await sensor.new_sensor(conf)
-        cg.add(getattr(var, f"set_{key}_sensor")(sens))
+    )
 
     # Custom sensors
     if CONF_CUSTOM in config:
