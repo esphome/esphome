@@ -608,12 +608,18 @@ class SubEntities:
         return [await self(key) for key in keys]
 
     async def indexed(
-        self, groups: Sequence[str], *keys: str, prefix: str = "", **kwargs: Any
+        self,
+        groups: Sequence[str],
+        *keys: str,
+        prefix: str = "",
+        config_order: bool = False,
+        **kwargs: Any,
     ) -> None:
         """Create each configured group's ``keys`` (or the group itself when none are given).
 
         The entity goes to ``hub.set_<prefix>_<key>_<domain>(index, entity)``, index being the
-        group's position in ``groups``; ``kwargs`` go to ``create``.
+        group's position in ``groups``; ``kwargs`` go to ``create``. ``config_order`` creates a
+        group's entities in the order the user wrote them instead of the order of ``keys``.
         """
         if not keys and not prefix:
             raise ValueError("indexed() without keys needs prefix=")
@@ -626,7 +632,8 @@ class SubEntities:
                     group_conf, functools.partial(setter, index), **kwargs
                 )
                 continue
-            for key in keys:
+            ordered = [k for k in group_conf if k in keys] if config_order else keys
+            for key in ordered:
                 if (conf := group_conf.get(key)) is not None:
                     setter = await self.hub_setter(f"{prefix}_{key}" if prefix else key)
                     await self.create(conf, functools.partial(setter, index), **kwargs)
