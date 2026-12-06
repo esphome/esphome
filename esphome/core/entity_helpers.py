@@ -609,8 +609,12 @@ class SubEntities:
 
     async def hub_setter(self, key: str) -> MockObj:
         """``set_<key>_<domain>`` of the bound hub, or of the parent when no hub is bound."""
+        if self.domain is None:
+            raise ValueError(
+                f"{key}: this helper has no domain to derive a setter; pass one"
+            )
         hub = self.hub if self.hub is not None else self.parent
-        if hub is None or self.domain is None:
+        if hub is None:
             raise ValueError(f"{key}: pass a setter, or bind hub= to derive it")
         if isinstance(hub, ID):
             hub = await get_variable(hub)
