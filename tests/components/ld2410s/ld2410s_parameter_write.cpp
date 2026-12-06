@@ -324,6 +324,25 @@ TEST_F(LD2410SWriteTest, ChangeDuringAWriteIsWrittenNext) {
   EXPECT_EQ(this->uart_.frames[this->sent_ + 5][NO_DELAY_VALUE_POS], 40);
 }
 
+#ifdef USE_NUMBER
+class TestNumber : public number::Number {
+ protected:
+  void control(float value) override {}
+};
+
+// A refused change shows the stored value again instead of the one the module never got
+TEST_F(LD2410SWriteTest, RefusedChangeShowsTheStoredValue) {
+  TestNumber min_distance;
+  this->radar_.set_number(Parameter::PARAMETER_MIN_DISTANCE, &min_distance);
+  this->run_init_(START_FAR_FROM_WRAP);  // the module has gates 1 to 8
+  int published = 0;
+  min_distance.add_on_state_callback([&published](float) { published++; });
+  this->radar_.control_number(&min_distance, 11.2f);
+  EXPECT_EQ(published, 1);  // so Home Assistant drops the value it showed
+  EXPECT_FLOAT_EQ(min_distance.state, 0.7f);
+}
+#endif
+
 // Firmware other than exactly 1.1.1, older or newer, only passes on the reports: no parameter read, no write
 TEST_F(LD2410SWriteTest, OtherFirmwareOnlyPassesReports) {
   for (uint8_t minor : {0, 2}) {
