@@ -184,6 +184,9 @@ class BufferedAddressableLight : public AddressableLight {
   /// The LED count and channel order are fixed, so code generation passes them to the driver's constructor.
   BufferedAddressableLight(ChannelColors channel_colors, uint16_t num_leds)
       : num_leds_(num_leds), internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_) {}
+  /// For a driver that sets `num_leds_` itself before setup().
+  explicit BufferedAddressableLight(ChannelColors channel_colors)
+      : internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_) {}
 
   /// The color data of all LEDs, without the effect data.
   size_t get_buffer_size_() const { return this->num_leds_ * this->internal_accessor_.channel_colors.bytes_per_led(); }
