@@ -14,7 +14,8 @@
   the S values' distance from float32 of the exact decimal in float32 steps, and every bad-input marker (altitude
   >= 7000 m, satellites >= 50, speed >= 700 kn) that reached the parser. Fix epochs must also set all eight valid
   bits; no-fix epochs before the first fix must set only satellites and HDOP, with no T line and no sensor position.
-  Both analyzers print FAIL and exit 1 on any problem.
+  A sensor state more than 2 float32 steps off, or a location age more than 1.5 s from the host time in `age`, fails
+  too. Both analyzers print FAIL and exit 1 on any problem.
 - Scenarios (made-up tracks): `values` (multi-talker epochs over both hemispheres, 5 and 7 minute decimals),
   `nofix` (receiver-clock no-fix data, a stale position, then a fix), `bad` and `bad2` (bad lines between good epochs,
   line ending and noise variants, stricter field checks), `time` (leap day and year end), `load` (10 Hz for

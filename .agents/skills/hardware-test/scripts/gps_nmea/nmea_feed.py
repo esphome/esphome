@@ -549,10 +549,10 @@ def sc_replay(path: str):
     for ln in lines:
         block += ln.rstrip(b"\r") + b"\r\n"
         if b"GLL" in ln:
-            yield 1.0, f"replay {n}", block, None
+            yield 1.0, f"replay {n}", block, {"fix": 0}
             block, n = b"", n + 1
     if block:
-        yield 1.0, f"replay {n}", block, None
+        yield 1.0, f"replay {n}", block, {"fix": 0}
     yield from fix_epochs(base_track(), utc(2026, 3, 15, 12, 0, 0), 15, "fix")
 
 

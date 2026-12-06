@@ -6,7 +6,7 @@ Prints, per fix epoch, whether the device's last D line for that GPS second matc
 the internal latitude/longitude against the exact decimal (metres); S (sensor) values against float32 of the exact
 decimal; bad-input markers that reached the device; T lines; L lines. No-fix epochs before the first fix must leave
 location, time and date unset, with no T line and no sensor latitude/longitude. Exits 1 on a mismatch, a marker, a NaN
-sensor state after a fix or a no-fix problem.
+or far (> 2 float32 steps) sensor state after a fix, or a no-fix problem.
 """
 
 from __future__ import annotations
@@ -28,6 +28,9 @@ EXP_RE = re.compile(r"\[exp\] (.*)")
 FEED_RE = re.compile(r"\[feed\] (.*?) bytes=")
 X_RE = re.compile(r"\[(?:T|L)(?::\d+)?\]|\[[WE]\]")
 T_RE = re.compile(r"\[T(?::\d+)?\]")
+SENSOR_STEPS = (
+    2  # float32 steps a sensor state may be from float32 of the exact decimal
+)
 # GPSField bits: every field a fix epoch sends, and the ones a no-fix sentence may set
 FIX_BITS = 0xFF
 NOFIX_BITS = 0x30
@@ -80,6 +83,8 @@ def main() -> None:
     sensor_checks = {k: {} for k in ("lat", "lon", "alt", "spd", "crs", "sat", "hdop")}
     last_fix_exp = None
     prev_fix_exp = None
+    fix_run = 0  # consecutive fix epochs; a sensor state is checked from the second one
+    far = []
     nofix = {"epochs": 0, "bad": [], "early": []}
 
     def in_nofix() -> bool:
@@ -156,6 +161,9 @@ def main() -> None:
             cur_exp = ev[1]
             if cur_exp.get("fix") == "1" and "lat" in cur_exp:
                 prev_fix_exp, last_fix_exp = last_fix_exp, cur_exp
+                fix_run += 1
+            else:
+                fix_run = 0
         elif ev[0] == "D":
             last_d = ev[1]
             t, date, lat, lon, alt, kn, crs, sat, hdop, v = ev[1]
@@ -192,6 +200,9 @@ def main() -> None:
                 d = abs(ulps(f32(float(x))) - ulps(f32(float(val))))
                 best = d if best is None else min(best, d)
             hist[min(best, 99)] = hist.get(min(best, 99), 0) + 1
+            # sats/hdop change on no-fix data, so only right after two fix epochs in a row
+            if best > SENSOR_STEPS and fix_run >= 2:
+                far.append(f"S {name} {val} ({best} float32 steps)")
         else:
             if T_RE.search(ev[1]) and in_nofix():
                 nofix["early"].append(ev[1][ev[1].find("[") :][:80])
@@ -222,7 +233,9 @@ def main() -> None:
         )
         for m in nofix["bad"] + nofix["early"]:
             print("  no-fix", m)
-    if stats["mism"] or markers or nans or nofix["bad"] or nofix["early"]:
+    for m in far:
+        print("  far", m)
+    if stats["mism"] or markers or nans or far or nofix["bad"] or nofix["early"]:
         print("FAIL")
         sys.exit(1)
     print("PASS" if stats["epochs"] else "no fix epochs to check")

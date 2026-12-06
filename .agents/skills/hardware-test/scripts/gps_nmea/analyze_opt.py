@@ -6,7 +6,8 @@ Needs a build with `gpsdump: opt: true`: the D line format (`... v=XXXX ms=N geo
 (`loc= sat= time= geo= date=`). Per fix epoch with an expected `ms` or `geoid`, the last D line of the same GPS second
 before the next feed is compared. `bad N ...` feeds report whether a marker value (alt >= 6999, sats >= 50, speed >= 699)
 reached the parser. For the age scenario the location age in each A line is compared with the time since the last
-fix feed written by the host. Exits 1 on an unexpected epoch, a bad line that got through, or age feeds without A lines.
+fix feed written by the host. Exits 1 on an unexpected epoch, a bad line that got through, age feeds without A lines,
+or a location age more than 1.5 s from the host time (or a satellites age over 1.5 s during no-fix GGA).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ A_RE = re.compile(
     r"\[A(?::\d+)?\]: loc=(\d+) sat=(\d+) time=(\d+) geo=(\d+) date=(\d+)"
 )
 NEVER = 4294967295
+AGE_SLACK_MS = 1500  # 500 ms A line period plus serial latency
 
 
 def ts(m: re.Match) -> float:
@@ -153,10 +155,24 @@ def main() -> None:
             )
     elif age_feeds:
         print("no A lines: build with `gpsdump: opt: true`")
+    # location age tracks the host time since the last fix feed (no reset on no-fix GGA), satellites stay fresh
+    age_bad = [
+        r
+        for r in age_rows
+        if r[4] is not None
+        and (
+            (r[2] == NEVER and r[4] > AGE_SLACK_MS)
+            or (r[2] != NEVER and abs(r[2] - r[4]) > AGE_SLACK_MS)
+            or (r[1] and r[1].startswith("age-nofix") and r[3] > AGE_SLACK_MS)
+        )
+    ]
+    for b in age_bad[:12]:
+        print("   age off", b)
     if (
         any(r[2] for r in results.values())
         or any(bad.values())
         or (age_feeds and not age_rows)
+        or age_bad
     ):
         print("FAIL")
         sys.exit(1)
