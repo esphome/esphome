@@ -41,7 +41,8 @@ class FakeUART : public uart::UARTComponent {
     std::vector<uint8_t> payload = {data[6], static_cast<uint8_t>(data[7] | 0x01),
                                     static_cast<uint8_t>(command == this->reject ? 0x01 : 0x00), 0x00};
     if (command == this->wake_on) {  // the module slept: it answers as if 0xFF had been sent
-      this->wake_on = 0xFFFF;
+      if (!this->wake_always)
+        this->wake_on = 0xFFFF;
       payload = {0xFF, 0x01, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00};
     }
     // Six 32-bit values, each within a byte: nearest gate 1, farthest gate 8, no delay 10 s, 2 Hz and 2 Hz, speed 5
@@ -76,6 +77,7 @@ class FakeUART : public uart::UARTComponent {
   std::vector<uint16_t> commands;
   std::vector<std::vector<uint8_t>> frames;
   uint16_t wake_on{0xFFFF};  // a command answered once with the wake-up acknowledgement
+  bool wake_always{false};   // ... or every time
   bool silent{false};        // a module that locked up answers nothing
   uint8_t firmware[3]{1, 1, 1};
   uint16_t reject{0xFFFF};  // a command acknowledged with an error status
@@ -292,6 +294,17 @@ TEST_F(LD2410SWriteTest, ModuleThatDoesNotAnswerIsAnError) {
   this->run_init_(now + 16000);
   EXPECT_FALSE(this->radar_.status_has_error());
   EXPECT_FALSE(this->radar_.status_has_warning());
+}
+
+// A module that answers a command only with wake-up acknowledgements uses up its retries, so the init starts over
+TEST_F(LD2410SWriteTest, WakeUpResendsAreLimited) {
+  this->uart_.wake_on = 0x0000;
+  this->uart_.wake_always = true;
+  uint32_t now = START_FAR_FROM_WRAP;
+  for (int pass = 0; pass < 12; pass++, now += STEP_MS)
+    this->loop_at_(now);
+  EXPECT_EQ(this->uart_.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x0000, 0x0000, 0x00FE}));
+  EXPECT_TRUE(this->radar_.status_has_warning());
 }
 
 // Firmware other than exactly 1.1.1, older or newer, only passes on the reports: no parameter read, no write
