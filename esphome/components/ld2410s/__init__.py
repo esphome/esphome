@@ -10,6 +10,8 @@ DOMAIN = "ld2410s"
 MULTI_CONF = True
 
 CONF_LD2410S_ID = "ld2410s_id"
+CONF_DETECTION_STATE = "detection_state"
+STANDARD_OUTPUT_DEFINE = "USE_LD2410S_STANDARD_OUTPUT"
 
 ld2410s_ns = cg.esphome_ns.namespace(DOMAIN)
 LD2410SComponent = ld2410s_ns.class_("LD2410SComponent", cg.Component, uart.UARTDevice)

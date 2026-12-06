@@ -38,7 +38,8 @@ test_uart_mock_ld2410s_recovery (the mock never answers the init commands):
 
 test_uart_mock_ld2410s_link_lost (the mock reports firmware 1.2.3):
   0. Firmware other than 1.1.1 logs a warning and the parameters are not read
-  1. Short frames arriving for longer than the 5 s link timeout keep the link up
+  1. Short frames arriving for longer than the 5 s link timeout keep the link up; one of them carries a state locked
+     from the vendor's tool (0x12), which counts as state 2
   1a. The error text the module prints when it stops is logged once as an error
   2. 5 s of silence logs "No data for 5 s (0 frames dropped), starting over", sets the warning flag
      and sends a new config-mode start

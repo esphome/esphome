@@ -14,11 +14,23 @@ sensor:
       name: Distance
     calibration_progress:
       name: Calibration Progress
+    detection_state:
+      name: Detection State
+    target_gate:
+      name: Target Gate
+    gate_0:
+      energy:
+        name: Gate 0 Energy
+    gate_15:
+      energy:
+        name: Gate 15 Energy
 
 text_sensor:
   - platform: ld2410s
     version:
       name: Firmware
+    detection_state:
+      name: Detection State Text
 
 number:
   - platform: ld2410s
@@ -46,3 +58,8 @@ button:
       name: Factory Reset
     auto_calibration:
       name: Auto Calibration
+
+switch:
+  - platform: ld2410s
+    standard_output:
+      name: Standard Output

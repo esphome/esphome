@@ -47,9 +47,9 @@ uart_mock:
     # t=2 s: short frame, state 0 -> presence off
     - delay: 1000ms
       inject_rx: [0x6E, 0x00, 0x00, 0x00, 0x62]
-    # t=3 s: short frame, state 2 -> presence on
+    # t=3 s: short frame, state 2 locked from the vendor's tool (0x12) -> presence on
     - delay: 1000ms
-      inject_rx: [0x6E, 0x02, 0x2C, 0x01, 0x62]
+      inject_rx: [0x6E, 0x12, 0x2C, 0x01, 0x62]
     # t=4 s: short frame, state 0 -> presence off
     - delay: 1000ms
       inject_rx: [0x6E, 0x00, 0x00, 0x00, 0x62]

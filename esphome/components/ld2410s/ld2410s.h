@@ -10,10 +10,14 @@
 #endif
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/components/sensor/sensor_with_dedup.h"
 #endif
 #include "esphome/components/ld24xx/ld24xx.h"
-#ifdef USE_LD2410S_VERSION
+#if defined(USE_LD2410S_VERSION) || (defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT))
 #include "esphome/components/text_sensor/text_sensor.h"
+#endif
+#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
+#include "esphome/components/switch/switch.h"
 #endif
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
 #include "esphome/components/number/number.h"
@@ -48,6 +52,10 @@ static constexpr uint8_t PARAMETER_COUNT = static_cast<uint8_t>(Parameter::PARAM
 // Response speed values, in the order of the select's options (Normal, Fast)
 static constexpr uint8_t RESPONSE_SPEEDS[] PROGMEM = {5, 10};
 static constexpr uint8_t RESPONSE_SPEED_COUNT = sizeof(RESPONSE_SPEEDS);
+#if defined(USE_LD2410S_STANDARD_OUTPUT) || defined(USE_LD2410S_FACTORY_RESET)
+// Distance gates of 0.7 m the module reports energy and takes thresholds for
+static constexpr uint8_t GATE_COUNT = 16;
+#endif
 
 class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
@@ -72,6 +80,16 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #endif
 #if defined(USE_NUMBER) && defined(USE_LD2410S_CALIBRATION_START)
   SUB_NUMBER(scan_time)
+#endif
+#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  SUB_SWITCH(standard_output)
+#endif
+#if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  SUB_SENSOR(detection_state)
+  SUB_SENSOR_WITH_DEDUP(target_gate, uint8_t)
+#endif
+#if defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  SUB_TEXT_SENSOR(detection_state)
 #endif
 
  public:
@@ -106,6 +124,13 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   void control_scan_time(number::Number *number, float value);
 #endif
 #endif
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+#ifdef USE_SENSOR
+  void set_energy_sensor(uint8_t gate, sensor::Sensor *sensor) { this->energy_sensors_[gate].set_sensor(sensor); }
+#endif
+  /// Switches between minimal frames and standard frames that carry the energy of every gate.
+  void set_standard_output(bool standard);
+#endif
 #ifdef USE_LD2410S_FACTORY_RESET
   /// Writes every stored parameter and all four gate threshold tables with the values the module takes when its
   /// settings flash is empty, then reads the parameters back.
@@ -122,6 +147,13 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   bool handle_parameters_(const uint8_t *values, uint16_t len);
 #endif
   bool handle_version_(const uint8_t *values, uint16_t len);
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+  /// Publishes the detection state and, from standard frames (target_gate_distance >= 0), the gate of the target.
+  void publish_detection_(uint8_t state, int32_t target_gate_distance);
+#ifdef USE_SENSOR
+  void handle_energy_(const uint8_t *values);
+#endif
+#endif
 #ifdef USE_LD2410S_CALIBRATION
   void handle_calibration_progress_(uint16_t progress, uint32_t now);
   /// True from the start of a calibration session until the scan is over and settled.
@@ -158,11 +190,17 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
   number::Number *numbers_[PARAMETER_COUNT]{};  // null for parameters without a number
 #endif
+#if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  sensor::SensorWithDedup<uint8_t> energy_sensors_[GATE_COUNT]{};
+#endif
 
   const uint16_t *sequence_{nullptr};  // PROGMEM; null while nothing is being sent
   uint32_t next_send_at_{0};
   uint32_t last_frame_at_{0};
   uint32_t last_rx_{0};
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+  uint32_t output_mode_sent_at_{0};  // when the module last acknowledged the output mode
+#endif
 #ifdef USE_LD2410S_CALIBRATION
   uint32_t last_progress_at_{0};
 #endif
@@ -194,6 +232,15 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #endif
 #ifdef USE_LD2410S_CALIBRATION_START
   bool calibration_pending_{false};
+#endif
+#if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  uint8_t energy_last_frame_[GATE_COUNT * 4]{};  // raw energy bytes of the last frame, to skip repeats
+  uint8_t energy_zero_frames_[GATE_COUNT]{};     // new frames in a row with a raw 0, up to ENERGY_ZERO_FRAMES
+#endif
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+  Deduplicator<uint8_t> detection_state_{};
+  bool standard_output_{false};
+  bool output_mode_pending_{false};
 #endif
   bool awaiting_ack_{false};
   bool init_done_{false};

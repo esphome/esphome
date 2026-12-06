@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/ld2410s/ld2410s.h"
+#include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
 
@@ -858,6 +859,146 @@ TEST_F(LD2410SCalibrationTest, SilenceEndsTheScan) {
   EXPECT_TRUE(this->sent_since_().empty());
   this->run_init_(last + 10100);
   EXPECT_EQ(this->sent_since_(), INIT_COMMANDS);
+}
+#endif
+
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+// A standard frame: the state, distance 100 cm, the target's gate as a distance in cm, and the raw energy of gate 0
+// and of every other gate
+static std::vector<uint8_t> standard_frame(uint32_t gate0, uint32_t others, uint8_t state = 2, uint16_t target_cm = 0) {
+  std::vector<uint8_t> frame = {0xF4, 0xF3, 0xF2, 0xF1, 0x46, 0x00, 0x01, state, 0x64, 0x00};
+  frame.insert(frame.end(), {static_cast<uint8_t>(target_cm), static_cast<uint8_t>(target_cm >> 8)});
+  for (uint8_t gate = 0; gate < 16; gate++) {
+    const uint32_t value = gate == 0 ? gate0 : others;
+    frame.insert(frame.end(), {static_cast<uint8_t>(value), static_cast<uint8_t>(value >> 8),
+                               static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 24)});
+  }
+  frame.insert(frame.end(), {0xF8, 0xF7, 0xF6, 0xF5});
+  return frame;
+}
+
+// The init picks minimal output; the switch then sends the output mode in a session of its own
+TEST_F(LD2410SWriteTest, StandardOutputSwitchesMode) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
+  EXPECT_EQ(this->uart_.frames[INIT_COMMANDS.size() - 2][10], 0);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.set_standard_output(true);
+  ASSERT_EQ(this->write_from_(now + STEP_MS, 6), (std::vector<uint16_t>{0x00FF, 0x007A, 0x00FE}));
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 1][10], 1);
+}
+
+#ifdef USE_SENSOR
+// Every new frame shows its energy in whole dB on the threshold scale; a repeated frame and 0 dB are no reading, and
+// three new frames in a row with a raw 0 show the gate as unknown
+TEST_F(LD2410SWriteTest, StandardFramesPublishEnergyPerFrame) {
+  sensor::Sensor gate0, gate3;
+  this->radar_.set_energy_sensor(0, &gate0);
+  this->radar_.set_energy_sensor(3, &gate3);
+  int published = 0;
+  gate3.add_on_state_callback([&published](float) { published++; });
+  uint32_t at = this->run_init_(START_FAR_FROM_WRAP);
+  auto frame = [&](uint32_t energy0, uint32_t energy) {
+    this->uart_.queue(standard_frame(energy0, energy, 2, 70));
+    this->loop_at_(at += STEP_MS);
+  };
+  frame(10000, 10000);
+  EXPECT_FALSE(gate3.has_state());  // still minimal output
+  this->radar_.set_standard_output(true);
+  frame(10000, 10000);  // 40 dB
+  EXPECT_FLOAT_EQ(gate3.state, 40.0f);
+  frame(10000, 10000);  // the module repeating the frame
+  EXPECT_EQ(published, 1);
+  frame(100000, 50);  // below 0 dB on gate 3: not shown
+  EXPECT_FLOAT_EQ(gate0.state, 60.0f);
+  EXPECT_FLOAT_EQ(gate3.state, 40.0f);
+  frame(1, 0);  // one raw 0, as after every state change
+  frame(2, 0);
+  EXPECT_FLOAT_EQ(gate3.state, 40.0f);
+  frame(3, 0);  // the third in a row
+  EXPECT_TRUE(std::isnan(gate3.state));
+  frame(4, 0);
+  EXPECT_EQ(published, 2);  // unknown only once
+  frame(5, 1000);           // 20 dB
+  EXPECT_FLOAT_EQ(gate3.state, 20.0f);
+  this->radar_.set_standard_output(false);
+  EXPECT_TRUE(std::isnan(gate3.state));
+}
+
+// The state comes from every frame; the target gate only from standard frames, where 0 means gate 0 only when the
+// state has a target
+TEST_F(LD2410SWriteTest, DetectionStateAndTargetGate) {
+  sensor::Sensor state, gate;
+  text_sensor::TextSensor state_text;
+  this->radar_.set_detection_state_sensor(&state);
+  this->radar_.set_target_gate_sensor(&gate);
+  this->radar_.set_detection_state_text_sensor(&state_text);
+  uint32_t at = this->run_init_(START_FAR_FROM_WRAP);
+  auto queue = [&](const std::vector<uint8_t> &bytes) {
+    this->uart_.queue(bytes);
+    this->loop_at_(at += STEP_MS);
+  };
+  queue({0x6E, 0x01, 0x00, 0x00, 0x62});
+  EXPECT_FLOAT_EQ(state.state, 1.0f);
+  EXPECT_EQ(state_text.get_state(), "Presence check");
+  EXPECT_FALSE(gate.has_state());
+  this->radar_.set_standard_output(true);
+  queue(standard_frame(100, 100, 2, 140));
+  EXPECT_EQ(state_text.get_state(), "Presence");
+  EXPECT_FLOAT_EQ(gate.state, 2.0f);
+  queue(standard_frame(100, 100, 3, 0));
+  EXPECT_FLOAT_EQ(state.state, 3.0f);
+  EXPECT_FLOAT_EQ(gate.state, 0.0f);
+  queue(standard_frame(100, 100, 0, 0));
+  EXPECT_EQ(state_text.get_state(), "Clear");
+  EXPECT_TRUE(std::isnan(gate.state));
+  queue(standard_frame(100, 100, 2, 1200));  // gate 17 does not exist: line noise, ignored
+  EXPECT_TRUE(std::isnan(gate.state));
+  this->radar_.set_standard_output(false);
+  EXPECT_TRUE(std::isnan(gate.state));
+}
+
+// A state locked from the vendor's tool comes with 0x10 added and is taken as that state; other states stay noise
+TEST_F(LD2410SWriteTest, LockedStateIsTaken) {
+  sensor::Sensor state;
+  binary_sensor::BinarySensor presence;
+  this->radar_.set_detection_state_sensor(&state);
+  this->radar_.set_target_binary_sensor(&presence);
+  uint32_t at = this->run_init_(START_FAR_FROM_WRAP);
+  this->uart_.queue({0x6E, 0x12, 0x64, 0x00, 0x62});
+  this->loop_at_(at += STEP_MS);
+  EXPECT_FLOAT_EQ(state.state, 2.0f);
+  EXPECT_TRUE(presence.state);
+  this->uart_.queue({0x6E, 0x14, 0x64, 0x00, 0x62});
+  this->loop_at_(at += STEP_MS);
+  EXPECT_FLOAT_EQ(state.state, 2.0f);
+}
+#endif
+
+// With standard output on, minimal frames long after the module took the mode mean it restarted: the init runs again
+// and sends the mode; minimal frames already on the way right after the switch do not
+TEST_F(LD2410SWriteTest, MinimalFramesAfterAModuleRestartRunTheInit) {
+  uint32_t at = this->run_init_(START_FAR_FROM_WRAP) + 3000;
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.set_standard_output(true);
+  // A minimal frame before the switch's session: the switch is sent, the init is not run
+  this->uart_.queue({0x6E, 0x02, 0x64, 0x00, 0x62});
+  for (int pass = 0; pass < 6; pass++)
+    this->loop_at_(at += STEP_MS);
+  ASSERT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            (std::vector<uint16_t>{0x00FF, 0x007A, 0x00FE}));
+  this->sent_ = this->uart_.commands.size();
+  this->uart_.queue({0x6E, 0x02, 0x64, 0x00, 0x62});  // on the way when the mode changed
+  this->loop_at_(at += STEP_MS);
+  EXPECT_EQ(this->uart_.commands.size(), this->sent_);
+  at += 2500;
+  this->uart_.queue({0x6E, 0x02, 0x64, 0x00, 0x62});
+  this->loop_at_(at);
+  this->run_init_(at + STEP_MS);
+  EXPECT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            INIT_COMMANDS);
+  EXPECT_EQ(this->uart_.frames.back().size(), 12u);                     // the end of configuration mode
+  EXPECT_EQ(this->uart_.frames[this->uart_.frames.size() - 2][10], 1);  // standard output again
 }
 #endif
 

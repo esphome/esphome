@@ -1,5 +1,6 @@
 #include "ld2410s.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -29,8 +30,11 @@ static constexpr uint16_t CALIBRATION_CMD = 0x0009;
 static constexpr uint16_t PARAMETERS_WRITE_CMD = 0x0070;
 static constexpr uint16_t PARAMETERS_READ_CMD = 0x0071;
 static constexpr uint16_t OUTPUT_MODE_SWITCH_CMD = 0x007A;
-// Minimal output mode (short frames carrying presence and distance only) is selected by six zero bytes
-static constexpr uint8_t OUTPUT_MODE_MINIMAL_SIZE = 6;
+// The output mode value is six bytes: all zero selects minimal frames, a 1 in the third byte standard frames
+static constexpr uint8_t OUTPUT_MODE_SIZE = 6;
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+static constexpr uint8_t OUTPUT_MODE_STANDARD_POS = 2;
+#endif
 // The parameter write carries a 16-bit key and a 32-bit value per parameter, the read only the keys
 static constexpr uint8_t PARAMETER_KEY_SIZE = 2;
 static constexpr uint8_t PARAMETER_VALUE_SIZE = 4;
@@ -39,7 +43,6 @@ static constexpr uint8_t PARAMETERS_WRITE_SIZE = PARAMETER_COUNT * (PARAMETER_KE
 // Each threshold table has its write command, two apart: trigger 0x72, confirm 0x74, hold 0x76, still 0x78
 static constexpr uint16_t THRESHOLD_FIRST_WRITE_CMD = 0x0072;
 static constexpr uint8_t THRESHOLD_TABLES = 4;
-static constexpr uint8_t GATE_COUNT = 16;
 static constexpr bool is_threshold_write_cmd(uint16_t command) {
   return command >= THRESHOLD_FIRST_WRITE_CMD && command < THRESHOLD_FIRST_WRITE_CMD + 2 * THRESHOLD_TABLES &&
          (command & 1) == 0;
@@ -112,6 +115,14 @@ static constexpr uint8_t FACTORY_RESET_SEQUENCE_LENGTH =
     sizeof(FACTORY_RESET_SEQUENCE) / sizeof(FACTORY_RESET_SEQUENCE[0]);
 #endif
 static constexpr uint8_t INIT_SEQUENCE_LENGTH = sizeof(INIT_SEQUENCE) / sizeof(INIT_SEQUENCE[0]);
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+static constexpr uint16_t OUTPUT_MODE_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, OUTPUT_MODE_SWITCH_CMD,
+                                                            CONFIG_MODE_END_CMD};
+static constexpr uint8_t OUTPUT_MODE_SEQUENCE_LENGTH = sizeof(OUTPUT_MODE_SEQUENCE) / sizeof(OUTPUT_MODE_SEQUENCE[0]);
+// The module goes back to minimal frames after every restart; minimal frames this long after it took standard output
+// mean it restarted (frames already on the way arrive sooner)
+static constexpr uint32_t OUTPUT_MODE_LOST_MS = 2000;
+#endif
 #ifdef USE_LD2410S_CALIBRATION_START
 // The scan starts when the module leaves configuration mode; it then sends only progress reports
 static constexpr uint16_t CALIBRATION_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, CALIBRATION_CMD,
@@ -149,6 +160,20 @@ static constexpr uint32_t PRESENCE_HOLD_MS = 10000;
 #endif
 
 static constexpr uint8_t DATA_TYPE_STANDARD = 0x01;
+// A state locked from the vendor's tool for a test is reported with 0x10 added
+static constexpr uint8_t LOCKED_STATE_FIRST = 0x10;
+static constexpr uint8_t LOCKED_STATE_LAST = 0x13;
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+// Standard frame payload: type, state, distance (2), the target's gate as its distance in cm (2), then 16 energy
+// values of 32 bits
+static constexpr uint8_t TARGET_GATE_POS = 4;
+static constexpr uint16_t GATE_WIDTH_CM = 70;
+static constexpr uint8_t ENERGY_POS = 6;
+static constexpr uint8_t STANDARD_PAYLOAD_SIZE = ENERGY_POS + GATE_COUNT * 4;
+// New frames in a row with a raw 0 before a gate's energy shows as unknown: a single one follows every state change
+static constexpr uint8_t ENERGY_ZERO_FRAMES = 3;
+PROGMEM_STRING_TABLE(DetectionStateNames, "Clear", "Presence check", "Presence", "Absence check");
+#endif
 #ifdef USE_LD2410S_CALIBRATION
 static constexpr uint8_t DATA_TYPE_CALIBRATION = 0x03;
 #endif
@@ -202,6 +227,27 @@ void LD2410SComponent::dump_config() {
   LOG_NUMBER("  ", "Scan Time", this->scan_time_number_);
 #endif
 #endif
+#if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  LOG_SENSOR("  ", "Detection State", this->detection_state_sensor_);
+  LOG_SENSOR_WITH_DEDUP("  ", "Target Gate", this->target_gate_sensor_);
+  bool needs_standard_output = this->target_gate_sensor_.has_sensor();
+  for (auto &energy_sensor : this->energy_sensors_) {
+    LOG_SENSOR_WITH_DEDUP("  ", "Energy", energy_sensor);
+    needs_standard_output |= energy_sensor.has_sensor();
+  }
+#ifdef USE_SWITCH
+  needs_standard_output &= this->standard_output_switch_ == nullptr;
+#endif
+  if (needs_standard_output) {
+    ESP_LOGW(TAG, "  Energy and target gate sensors stay empty without the standard_output switch");
+  }
+#endif
+#if defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  LOG_TEXT_SENSOR("  ", "Detection State", this->detection_state_text_sensor_);
+#endif
+#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  LOG_SWITCH("  ", "Standard Output", this->standard_output_switch_);
+#endif
 #ifdef USE_LD2410S_CALIBRATION
 #ifdef USE_SENSOR
   LOG_SENSOR_WITH_DEDUP("  ", "Calibration Progress", this->calibration_progress_sensor_);
@@ -246,8 +292,14 @@ void LD2410SComponent::loop() {
   if (this->sequence_ == nullptr && idle) {
     if (!this->init_done_) {
       // Only the first init gets here; a frame shows the module is already up
-      if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS)
+      if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS) {
+#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
+        // The switch has no setup() of its own; its restored state picks the mode the init sends
+        if (this->standard_output_switch_ != nullptr)
+          this->standard_output_switch_->restore(false);
+#endif
         this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
+      }
 #ifdef USE_LD2410S_FACTORY_RESET
     } else if (this->factory_reset_pending_) {
       this->start_factory_reset_(now);
@@ -256,6 +308,11 @@ void LD2410SComponent::loop() {
     } else if (this->parameters_dirty_ && this->parameters_known_ &&
                now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
       this->start_session_(WRITE_SEQUENCE, WRITE_SEQUENCE_LENGTH, now);
+#endif
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+    } else if (this->output_mode_pending_) {
+      this->output_mode_pending_ = false;
+      this->start_session_(OUTPUT_MODE_SEQUENCE, OUTPUT_MODE_SEQUENCE_LENGTH, now);
 #endif
 #ifdef USE_LD2410S_CALIBRATION_START
     } else if (this->calibration_pending_ && !(this->parameters_dirty_ && this->parameters_known_)) {
@@ -443,6 +500,26 @@ void LD2410SComponent::finish_calibration_(uint32_t now) {
 }
 #endif
 
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+void LD2410SComponent::set_standard_output(bool standard) {
+  if (this->standard_output_ == standard)
+    return;
+  this->standard_output_ = standard;
+#ifdef USE_SENSOR
+  memset(this->energy_last_frame_, 0, sizeof(this->energy_last_frame_));  // the first frame has no previous one
+  memset(this->energy_zero_frames_, 0, sizeof(this->energy_zero_frames_));
+  if (!standard) {
+    for (auto &energy_sensor : this->energy_sensors_)
+      energy_sensor.publish_state_unknown();
+    this->target_gate_sensor_.publish_state_unknown();
+  }
+#endif
+  // Before the module is set up, the init sends the mode
+  if (this->init_done_)
+    this->output_mode_pending_ = true;
+}
+#endif
+
 #ifdef USE_LD2410S_FACTORY_RESET
 void LD2410SComponent::factory_reset() {
   if (!this->init_done_ || !this->firmware_supported_) {
@@ -579,8 +656,11 @@ void LD2410SComponent::send_command_(uint16_t command) {
   pos += 2;
   switch (command) {
     case OUTPUT_MODE_SWITCH_CMD:
-      memset(&frame[pos], 0, OUTPUT_MODE_MINIMAL_SIZE);
-      pos += OUTPUT_MODE_MINIMAL_SIZE;
+      memset(&frame[pos], 0, OUTPUT_MODE_SIZE);
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+      frame[pos + OUTPUT_MODE_STANDARD_POS] = this->standard_output_ ? 1 : 0;
+#endif
+      pos += OUTPUT_MODE_SIZE;
       break;
     case CONFIG_MODE_START_CMD:
       put_le16(frame + pos, CONFIG_MODE_START_VALUE);
@@ -695,14 +775,39 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
     }
     data = payload + 1;
   }
-  const uint8_t state = data[0];
+  uint8_t state = data[0];
   const uint16_t distance = encode_uint16(data[2], data[1]);
+  if (state >= LOCKED_STATE_FIRST && state <= LOCKED_STATE_LAST)
+    state -= LOCKED_STATE_FIRST;
   // States 0 and 1 mean no target, 2 and 3 a target; anything else is line noise that happened to
   // carry the header and footer bytes
   if (state > 3) {
     ESP_LOGV(TAG, "Dropping frame with impossible state %u", state);
     return false;
   }
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+  // The module restarted (a power dip) and came back in minimal output; after a calibration its own end runs the init
+#ifdef USE_LD2410S_CALIBRATION
+  const bool scanning = this->calibrating_;
+#else
+  const bool scanning = false;
+#endif
+  // A switch to standard output not sent yet is no restart
+  if (!standard && this->standard_output_ && !this->output_mode_pending_ && this->init_done_ &&
+      this->sequence_ == nullptr && !scanning &&
+      App.get_loop_component_start_time() - this->output_mode_sent_at_ > OUTPUT_MODE_LOST_MS) {
+    ESP_LOGD(TAG, "Module back in minimal output, setting it up again");
+    this->init_done_ = false;
+    this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, App.get_loop_component_start_time());
+  }
+  this->publish_detection_(state, standard && len >= TARGET_GATE_POS + 2
+                                      ? encode_uint16(payload[TARGET_GATE_POS + 1], payload[TARGET_GATE_POS])
+                                      : -1);
+#ifdef USE_SENSOR
+  if (standard && len >= STANDARD_PAYLOAD_SIZE)
+    this->handle_energy_(&payload[ENERGY_POS]);
+#endif
+#endif
   const bool target = state > 1;
 #ifdef USE_LD2410S_CALIBRATION
   // The module reports presence again only after it restarted at the end of the scan, which takes a few seconds; a
@@ -791,6 +896,10 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
 #endif
   if (command == VERSION_READ_CMD && !this->handle_version_(&payload[4], len - 4))
     return false;
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+  if (command == OUTPUT_MODE_SWITCH_CMD)
+    this->output_mode_sent_at_ = App.get_loop_component_start_time();
+#endif
   this->next_step_(App.get_loop_component_start_time());
   return true;
 }
@@ -917,6 +1026,74 @@ void LD2410SComponent::check_error_text_(uint8_t c) {
     }
   }
 }
+
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+void LD2410SComponent::publish_detection_(uint8_t state, int32_t target_gate_distance) {
+  if (this->detection_state_.next(state)) {
+#ifdef USE_SENSOR
+    PUBLISH_STATE(this->detection_state_sensor_, state);
+#endif
+#ifdef USE_TEXT_SENSOR
+    PUBLISH_STATE(this->detection_state_text_sensor_, DetectionStateNames::get_progmem_str(state));
+#endif
+  }
+#ifdef USE_SENSOR
+  // Standard frames already on the way when minimal output was chosen are not shown
+  if (target_gate_distance < 0 || !this->standard_output_)
+    return;
+  // 0 is both "no target" and "target in gate 0"; only states 2 and 3 have a target
+  if (target_gate_distance > 0 || state > 1) {
+    const uint32_t gate = (target_gate_distance + GATE_WIDTH_CM / 2) / GATE_WIDTH_CM;
+    if (gate >= GATE_COUNT) {  // line noise that kept the frame's shape
+      ESP_LOGV(TAG, "Ignoring target gate distance %" PRId32 " cm", target_gate_distance);
+      return;
+    }
+    this->target_gate_sensor_.publish_state_if_not_dup(gate);
+  } else {
+    this->target_gate_sensor_.publish_state_unknown();
+  }
+#endif
+}
+
+#ifdef USE_SENSOR
+// A raw gate energy in whole dB on the scale of the gate thresholds: the module compares
+// 20 * log10(raw / 100 + 0.001) with them. Values up to 0 dB are 0.
+static uint8_t energy_to_db(uint32_t raw) {
+  return static_cast<uint8_t>(std::max(0L, lroundf(20.0f * log10f(raw / 100.0f + 0.001f))));
+}
+
+void LD2410SComponent::handle_energy_(const uint8_t *values) {
+  // Standard frames already on the way when minimal output was chosen are not shown
+  if (!this->standard_output_)
+    return;
+  // In state 2 the module sends the last frame again between measurements; a repeat is no new reading
+  if (memcmp(values, this->energy_last_frame_, sizeof(this->energy_last_frame_)) == 0)
+    return;
+  memcpy(this->energy_last_frame_, values, sizeof(this->energy_last_frame_));
+  for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
+    auto &energy_sensor = this->energy_sensors_[gate];
+    if (!energy_sensor.has_sensor())
+      continue;
+    const uint8_t *v = &values[gate * 4];
+    const uint32_t raw = encode_uint32(v[3], v[2], v[1], v[0]);
+    // A raw 0 is a signal cancelled out: once after every state change, or for good on a gate that never detects
+    if (raw == 0) {
+      if (this->energy_zero_frames_[gate] < ENERGY_ZERO_FRAMES) {
+        this->energy_zero_frames_[gate]++;
+        if (this->energy_zero_frames_[gate] == ENERGY_ZERO_FRAMES)
+          energy_sensor.publish_state_unknown();
+      }
+      continue;
+    }
+    this->energy_zero_frames_[gate] = 0;
+    // A reading too weak to show as more than 0 dB is not shown
+    const uint8_t db = energy_to_db(raw);
+    if (db != 0)
+      energy_sensor.publish_state_if_not_dup(db);
+  }
+}
+#endif
+#endif
 
 void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
 #ifdef USE_BINARY_SENSOR
