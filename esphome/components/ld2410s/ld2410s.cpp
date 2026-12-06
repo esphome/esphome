@@ -71,6 +71,8 @@ static constexpr uint32_t ACK_TIMEOUT_MS = 300;
 static constexpr uint32_t COMMAND_GAP_MS = 300;     // pause after an acknowledgement before the next command
 static constexpr uint32_t REINIT_PAUSE_MS = 15000;  // pause before starting over after the module stopped answering
 static constexpr uint32_t LINK_TIMEOUT_MS = 5000;   // the module streams frames continuously; silence means it is gone
+// The module ignores commands for 3 s after power-on, and the device usually powers up together with it
+static constexpr uint32_t BOOT_WAIT_MS = 3500;
 
 static constexpr uint8_t DATA_TYPE_STANDARD = 0x01;
 
@@ -103,7 +105,9 @@ void LD2410SComponent::loop() {
   }
   if (this->sequence_ == nullptr) {
     if (!this->init_done_) {
-      this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
+      // Only the first init gets here; a frame shows the module is already up
+      if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS)
+        this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
 #ifdef USE_LD2410S_PARAMETERS
     } else if (this->parameters_dirty_) {
       this->parameters_dirty_ = false;

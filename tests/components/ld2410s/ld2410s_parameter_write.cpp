@@ -23,7 +23,7 @@ static constexpr size_t MAX_DISTANCE_VALUE_POS = 16;
 static constexpr size_t NO_DELAY_VALUE_POS = 22;
 // Init far from the wrap, across it, and ending just before it: nine 300 ms passes put the last
 // acknowledgement at 0xFFFFFF00, so the gap itself crosses the wrap
-static constexpr uint32_t START_FAR_FROM_WRAP = 1000;
+static constexpr uint32_t START_FAR_FROM_WRAP = 4000;  // past the wait after power-on
 static constexpr uint32_t START_ACROSS_WRAP = 0xFFFFFC00;
 static constexpr uint32_t START_GAP_ACROSS_WRAP = 0xFFFFF474;
 
@@ -218,6 +218,23 @@ TEST_F(LD2410SWriteTest, ReportingFrequenciesMustDivide) {
   EXPECT_TRUE(this->write_from_(now + STEP_MS, 6).empty());
   EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_STATUS_FREQUENCY, 60));
   EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_DISTANCE_FREQUENCY, 30));
+}
+
+// After power-on the module ignores commands for 3 s, so the first init waits 3.5 s from boot
+TEST_F(LD2410SWriteTest, FirstInitWaitsForTheModule) {
+  this->loop_at_(500);
+  this->loop_at_(3499);
+  EXPECT_TRUE(this->uart_.commands.empty());
+  this->loop_at_(3500);
+  EXPECT_EQ(this->uart_.commands, CONFIG_MODE_ON);
+}
+
+// A frame from the module shows it is up already (a restart of this device only), so init starts at once
+TEST_F(LD2410SWriteTest, FirstInitStartsOnTheFirstFrame) {
+  this->loop_at_(500);
+  this->uart_.queue({0x6E, 0x00, 0x00, 0x00, 0x62});
+  this->loop_at_(800);
+  EXPECT_EQ(this->uart_.commands, CONFIG_MODE_ON);
 }
 
 }  // namespace esphome::ld2410s::testing

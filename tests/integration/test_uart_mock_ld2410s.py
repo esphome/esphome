@@ -1,7 +1,7 @@
 """Integration tests for the LD2410S component with mock UART.
 
 test_uart_mock_ld2410s:
-  1. Init sequence - config-mode start, version read, parameter read, output-mode
+  1. Init sequence - 3.5 s after boot (no frame comes earlier), config-mode start, version read, parameter read, output-mode
      switch and config-mode end go out in order, each after the previous one is
      acknowledged, then the component logs "Setup done" and clears its warning;
      the version and parameter answers are parsed and logged
@@ -212,9 +212,10 @@ async def test_uart_mock_ld2410s(
         run_compiled(yaml_config, line_callback=waiter.callback),
         api_client_connected() as client,
     ):
+        # The first init waits 3.5 s after boot for the module, which sends no frame here
         await wait_or_fail(
             asyncio.gather(setup_done, warning_cleared),
-            5.0,
+            10.0,
             "Init sequence did not finish",
             tx_frames=tx_frames,
         )
@@ -437,7 +438,7 @@ async def test_uart_mock_ld2410s_link_lost(
         api_client_connected() as client,
     ):
         await wait_or_fail(
-            setup_done, 5.0, "Init sequence did not finish", tx_frames=tx_frames
+            setup_done, 10.0, "Init sequence did not finish", tx_frames=tx_frames
         )
 
         await _start_scenario(client, collector)
