@@ -145,7 +145,15 @@ def main() -> int:
             exp = [cmd, sec, FIXED]
             rep = report(room) if ife and s2["mode"] != "off" else None
             got_g = [it[1] for _, items in dec for it in items if it[0] == "gree"]
-            got_r = [it[1] for _, items in dec for it in items if it[0] == "report"]
+            # the report appended to the command lands in its capture; the 30 s timer runs free, so a periodic
+            # report in its own capture during this step is not part of the frame
+            got_r = [
+                it[1]
+                for _, items in dec
+                if any(x[0] == "gree" for x in items)
+                for it in items
+                if it[0] == "report"
+            ]
             ok = got_g == exp and got_r == ([rep] if rep else [])
             et = yaa1fb8_timings(*exp, rep=rep)
             raws = [r for _, r in caps.get(i, [])]
@@ -222,7 +230,10 @@ def strip_gaps(xs: list[str]) -> list[str]:
 
 def compare(a: str, b: str) -> int:
     pa, sa, ca, _, _ = load(a)
-    pb, sb, cb, _, _ = load(b)
+    pb, sb, cb, _, done_b = load(b)
+    if not done_b or not pb:
+        print(f"compare: {b} did not finish its plan")
+        return 1
     ib = {}
     for p in pb:
         ib.setdefault(step_key(p), []).append(p["i"])
