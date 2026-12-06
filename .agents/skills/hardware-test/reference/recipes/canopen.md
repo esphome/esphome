@@ -184,3 +184,26 @@ Findings worth reusing:
   under other defaults fails to load.
 - OD entries a YAML lambda adds need a `canopen.request_od()` declaration from a component's `to_code`: an entry past
   the declared count logs `OD table full` and fails the hub with `invalid object dictionary`.
+
+## SDO block download into a slow OD write, python-canopen-like client (esphome#23830)
+
+- Kit in `scripts/canopen/slow_write/` (no CAN adapter on the computer needed): `components/slow_domain` on node A
+  (node 0x10, 100 ms heartbeat): domain 0x2000 sleeps `stall_ms` (800) on every `stall_every` (20th) od_write chunk,
+  0x2001 never; one `SRVDL` line per transfer with bytes, chunks, stalls and CRC32, `SRVDL-INCOMPLETE` when a new
+  transfer starts over an unfinished one. `components/pycli` on node B is a client that behaves like python-canopen's
+  BlockDownloadStream: it sends a whole sub-block, then takes ONE queued response (2 s timeout) as that sub-block's
+  ack; an ack below the segments sent resends from ackseq+1 as a new sub-block numbered from 1; the queue is cleared
+  before the initiate and the end request. Plan 0: 10 slow 20000 B downloads, 3 slow ones with the last segment of each
+  block after a stall withheld (`RECOVERY` = wait/ackseq), 3 fast, then 3000 B segmented to both objects; an `ACK` line
+  per block and a `RES` line per download with the heartbeat count and largest gap of node 0x10. A download fails on
+  an early ack, a `RECOVERY-BAD` (wrong ackseq or under 500 ms) or, for a block download to 0x2000, no slow ack.
+  `run.sh SRV CLI PORT_A PORT_B SECS OUT [PLAN]` builds `server.yaml` and `client.yaml` under those names (`-` keeps
+  the image), captures both, prints the RES and DONE lines and exits 1 unless DONE has fail=0, every passed download
+  has its RES line and the server's `SRVDL` lines match them one to one (idx, size, CRC32). To check the client against the real library,
+  `pip download canopen --no-deps` and read `canopen/sdo/client.py`.
+- Before the fix the 800 ms write delays its own ack about 816 ms, and the next pass sends an early ack (ackseq 0 or 1)
+  right behind it: the client stays one ack behind, the server takes a block twice and every download aborts with
+  0x06070012 (about 9 early acks each). With the fix all downloads are intact (CRC32 matches) with no early acks, and a
+  withheld last segment after a stall is recovered by an ack(15) 720 to 736 ms after the block. The 100 ms heartbeat
+  runs at about 9/s (one loop pass late) outside stalls on both builds, with no burst after a stall. ESPHome's own SDO
+  client has no block download.

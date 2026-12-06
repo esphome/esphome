@@ -45,6 +45,8 @@ canopen/block_transfer/*.log
 canopen/block_transfer/*.txt
 canopen/block_transfer/*.yaml
 canopen/od_handlers/*.txt
+canopen/slow_write/*.log
+canopen/slow_write/*.txt
 cc1101_long/*.log
 change_triggers/*.err
 change_triggers/*.json
