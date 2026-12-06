@@ -357,7 +357,10 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         ESP_LOGV(TAG, "MCU Heartbeat (0x%02X)", buffer[0]);
       }
       this->protocol_version_ = version;
-      this->heartbeat_missed_ = false;
+      if (this->heartbeat_missed_) {
+        this->heartbeat_missed_ = false;
+        this->status_clear_warning();
+      }
       if (len != 0 && buffer[0] == 0) {
         ESP_LOGI(TAG, "MCU restarted");
         this->init_state_ = TuyaInitState::INIT_HEARTBEAT;
@@ -844,6 +847,8 @@ void TuyaUART::process_command_queue_() {
         if (!this->heartbeat_missed_) {
           this->heartbeat_missed_ = true;
           ESP_LOGW(TAG, "MCU does not answer heartbeats");
+          // until the next reply
+          this->status_set_warning(LOG_STR("MCU does not answer heartbeats"));
         }
 #ifdef USE_TUYA_MCU_WATCHDOG
         this->note_missed_heartbeat_();
