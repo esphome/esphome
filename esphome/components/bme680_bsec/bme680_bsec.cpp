@@ -49,36 +49,40 @@ void BME680BSECComponent::setup() {
   this->load_state_();
 }
 
-void BME680BSECComponent::set_config_() {
-  if (this->sample_rate_ == SAMPLE_RATE_ULP) {
-    if (this->supply_voltage_ == SUPPLY_VOLTAGE_3V3) {
-      const uint8_t config[] = {
+// BSEC configuration blobs, kept in flash on ESP8266
+static constexpr uint8_t CONFIG_33V_300S[] PROGMEM = {
 #include "config/generic_33v_300s_28d/bsec_iaq.txt"
-      };
-      this->bsec_status_ =
-          bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
-    } else {  // SUPPLY_VOLTAGE_1V8
-      const uint8_t config[] = {
+};
+static constexpr uint8_t CONFIG_18V_300S[] PROGMEM = {
 #include "config/generic_18v_300s_28d/bsec_iaq.txt"
-      };
-      this->bsec_status_ =
-          bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
-    }
-  } else {  // SAMPLE_RATE_LP
-    if (this->supply_voltage_ == SUPPLY_VOLTAGE_3V3) {
-      const uint8_t config[] = {
+};
+static constexpr uint8_t CONFIG_33V_3S[] PROGMEM = {
 #include "config/generic_33v_3s_28d/bsec_iaq.txt"
-      };
-      this->bsec_status_ =
-          bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
-    } else {  // SUPPLY_VOLTAGE_1V8
-      const uint8_t config[] = {
+};
+static constexpr uint8_t CONFIG_18V_3S[] PROGMEM = {
 #include "config/generic_18v_3s_28d/bsec_iaq.txt"
-      };
-      this->bsec_status_ =
-          bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
-    }
+};
+static_assert(sizeof(CONFIG_33V_300S) <= BSEC_MAX_PROPERTY_BLOB_SIZE &&
+              sizeof(CONFIG_18V_300S) <= BSEC_MAX_PROPERTY_BLOB_SIZE &&
+              sizeof(CONFIG_33V_3S) <= BSEC_MAX_PROPERTY_BLOB_SIZE &&
+              sizeof(CONFIG_18V_3S) <= BSEC_MAX_PROPERTY_BLOB_SIZE);
+
+void BME680BSECComponent::set_config_() {
+  const bool v33 = this->supply_voltage_ == SUPPLY_VOLTAGE_3V3;
+  const uint8_t *source;
+  size_t size;
+  if (this->sample_rate_ == SAMPLE_RATE_ULP) {
+    source = v33 ? CONFIG_33V_300S : CONFIG_18V_300S;
+    size = v33 ? sizeof(CONFIG_33V_300S) : sizeof(CONFIG_18V_300S);
+  } else {  // SAMPLE_RATE_LP
+    source = v33 ? CONFIG_33V_3S : CONFIG_18V_3S;
+    size = v33 ? sizeof(CONFIG_33V_3S) : sizeof(CONFIG_18V_3S);
   }
+  // BSEC reads the blob with plain loads, so copy the selected one to RAM
+  uint8_t config[BSEC_MAX_PROPERTY_BLOB_SIZE]{};
+  progmem_memcpy(config, source, size);
+  this->bsec_status_ =
+      bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
 }
 
 float BME680BSECComponent::calc_sensor_sample_rate_(SampleRate sample_rate) {
@@ -193,12 +197,53 @@ void BME680BSECComponent::loop() {
   }
   this->status_comm_result(this->bsec_status_ <= BSEC_OK && this->bme680_status_ <= BME680_OK, nullptr);
 
-  // Process a single action from the queue. These are primarily sensor state publishes
-  // that in totality take too long to send in a single call.
-  if (this->queue_.size()) {
-    auto action = std::move(this->queue_.front());
-    this->queue_.pop();
-    action();
+  // Publish a single waiting state. All of them in one call take too long.
+  if (this->pending_.empty())
+    return;
+  const PublishSlot slot = this->pending_.front();
+  this->pending_.pop();
+  this->pending_mask_.erase(slot);
+  switch (slot) {
+    case PUBLISH_SLOT_IAQ:
+      this->publish_sensor_(this->iaq_sensor_, this->pending_values_[slot]);
+      break;
+    case PUBLISH_SLOT_IAQ_ACCURACY_TEXT:
+      this->publish_sensor_(this->iaq_accuracy_text_sensor_,
+                            IaqAccuracyStrings::get_progmem_str(this->pending_accuracy_));
+      break;
+    case PUBLISH_SLOT_IAQ_ACCURACY:
+      this->publish_sensor_(this->iaq_accuracy_sensor_, this->pending_accuracy_, true);
+      break;
+    case PUBLISH_SLOT_SAVE_STATE:
+      this->save_state_(this->pending_accuracy_);
+      break;
+    case PUBLISH_SLOT_CO2_EQUIVALENT:
+      this->publish_sensor_(this->co2_equivalent_sensor_, this->pending_values_[slot]);
+      break;
+    case PUBLISH_SLOT_BREATH_VOC_EQUIVALENT:
+      this->publish_sensor_(this->breath_voc_equivalent_sensor_, this->pending_values_[slot]);
+      break;
+    case PUBLISH_SLOT_PRESSURE:
+      this->publish_sensor_(this->pressure_sensor_, this->pending_values_[slot]);
+      break;
+    case PUBLISH_SLOT_GAS_RESISTANCE:
+      this->publish_sensor_(this->gas_resistance_sensor_, this->pending_values_[slot]);
+      break;
+    case PUBLISH_SLOT_TEMPERATURE:
+      this->publish_sensor_(this->temperature_sensor_, this->pending_values_[slot]);
+      break;
+    case PUBLISH_SLOT_HUMIDITY:
+      this->publish_sensor_(this->humidity_sensor_, this->pending_values_[slot]);
+      break;
+    default:
+      break;
+  }
+}
+
+void BME680BSECComponent::queue_publish_(PublishSlot slot) {
+  if (!this->pending_mask_.count(slot)) {
+    this->pending_mask_.insert(slot);
+    this->pending_.push(slot);
   }
 }
 
@@ -385,35 +430,31 @@ void BME680BSECComponent::publish_(const bsec_output_t *outputs, uint8_t num_out
     float signal = outputs[i].signal;
     switch (outputs[i].sensor_id) {
       case BSEC_OUTPUT_IAQ:
-      case BSEC_OUTPUT_STATIC_IAQ: {
-        uint8_t accuracy = std::min<uint8_t>(outputs[i].accuracy, IaqAccuracyStrings::LAST_INDEX);
-        this->queue_push_([this, signal]() { this->publish_sensor_(this->iaq_sensor_, signal); });
-        this->queue_push_([this, accuracy]() {
-          this->publish_sensor_(this->iaq_accuracy_text_sensor_,
-                                IaqAccuracyStrings::get_progmem_str(accuracy, IaqAccuracyStrings::LAST_INDEX));
-        });
-        this->queue_push_([this, accuracy]() { this->publish_sensor_(this->iaq_accuracy_sensor_, accuracy, true); });
-
+      case BSEC_OUTPUT_STATIC_IAQ:
+        this->pending_accuracy_ = std::min<uint8_t>(outputs[i].accuracy, IaqAccuracyStrings::LAST_INDEX);
+        this->queue_publish_<PUBLISH_SLOT_IAQ>(signal);
+        this->queue_publish_(PUBLISH_SLOT_IAQ_ACCURACY_TEXT);
+        this->queue_publish_(PUBLISH_SLOT_IAQ_ACCURACY);
         // Queue up an opportunity to save state
-        this->queue_push_([this, accuracy]() { this->save_state_(accuracy); });
-      } break;
+        this->queue_publish_(PUBLISH_SLOT_SAVE_STATE);
+        break;
       case BSEC_OUTPUT_CO2_EQUIVALENT:
-        this->queue_push_([this, signal]() { this->publish_sensor_(this->co2_equivalent_sensor_, signal); });
+        this->queue_publish_<PUBLISH_SLOT_CO2_EQUIVALENT>(signal);
         break;
       case BSEC_OUTPUT_BREATH_VOC_EQUIVALENT:
-        this->queue_push_([this, signal]() { this->publish_sensor_(this->breath_voc_equivalent_sensor_, signal); });
+        this->queue_publish_<PUBLISH_SLOT_BREATH_VOC_EQUIVALENT>(signal);
         break;
       case BSEC_OUTPUT_RAW_PRESSURE:
-        this->queue_push_([this, signal]() { this->publish_sensor_(this->pressure_sensor_, signal / 100.0f); });
+        this->queue_publish_<PUBLISH_SLOT_PRESSURE>(signal / 100.0f);
         break;
       case BSEC_OUTPUT_RAW_GAS:
-        this->queue_push_([this, signal]() { this->publish_sensor_(this->gas_resistance_sensor_, signal); });
+        this->queue_publish_<PUBLISH_SLOT_GAS_RESISTANCE>(signal);
         break;
       case BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE:
-        this->queue_push_([this, signal]() { this->publish_sensor_(this->temperature_sensor_, signal); });
+        this->queue_publish_<PUBLISH_SLOT_TEMPERATURE>(signal);
         break;
       case BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_HUMIDITY:
-        this->queue_push_([this, signal]() { this->publish_sensor_(this->humidity_sensor_, signal); });
+        this->queue_publish_<PUBLISH_SLOT_HUMIDITY>(signal);
         break;
     }
   }

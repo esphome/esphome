@@ -115,6 +115,12 @@ class SensitiveInt(Sensitive, int):
     __slots__ = ()
 
 
+class SensitiveFloat(Sensitive, float):
+    """Marker subclass for a float credential (a password written as ``1234.5``)."""
+
+    __slots__ = ()
+
+
 class SensitiveHexInt(core.HexInt, SensitiveInt):
     """Keep hexadecimal formatting and code generation for sensitive integers."""
 
@@ -966,9 +972,7 @@ class ESPHomeLoaderMixin:
             if self.name == CORE.config_path:
                 raise e
             try:
-                main_config_dir = CORE.config_path.parent
-                main_secret_yml = main_config_dir / SECRET_YAML
-                secrets = self.yaml_loader(main_secret_yml)
+                secrets = self.yaml_loader(CORE.config_path.parent / SECRET_YAML)
             except EsphomeError as er:
                 raise EsphomeError(f"{e}\n{er}") from er
 
@@ -1364,6 +1368,20 @@ def find_files(directory: Path, pattern: str) -> Iterator[Path]:
                 yield filename
 
 
+def secrets_path_for(document: Path) -> Path:
+    """The secrets.yaml a ``!secret`` in ``document`` resolves against: the
+    one beside the document when it loads, else the main config's, the
+    way construct_secret falls back."""
+    beside = document.parent / SECRET_YAML
+    if document == CORE.config_path:
+        return beside
+    try:
+        load_yaml(beside, clear_secrets=False, track_document_range=False)
+    except EsphomeError:
+        return CORE.config_path.parent / SECRET_YAML
+    return beside
+
+
 def is_secret(value):
     try:
         return _SECRET_VALUES[str(value)]
@@ -1574,6 +1592,8 @@ class ESPHomeDumper(yaml.SafeDumper):
         # integers have to be forwarded explicitly.
         if isinstance(value, int):
             return self.represent_int(value)
+        if isinstance(value, float):
+            return self.represent_float(value)
         return self.represent_stringify(value)
 
     # pylint: disable=arguments-renamed

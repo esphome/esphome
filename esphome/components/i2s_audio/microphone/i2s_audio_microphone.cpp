@@ -13,13 +13,12 @@
 
 #include "capture_time.h"
 
-#include <algorithm>
-
 namespace esphome::i2s_audio {
 
 static const UBaseType_t MAX_LISTENERS = 16;
 
-static const uint32_t READ_DURATION_MS = 16;
+// How long the task waits before checking again for a listener
+static constexpr uint32_t IDLE_POLL_MS = 16;
 
 static constexpr uint32_t DMA_BUFFERS_COUNT = 4;
 static constexpr uint32_t DMA_FRAME_NUM = 256;
@@ -320,13 +319,15 @@ void I2SAudioMicrophone::mic_task(void *params) {
 
     // Copied so the format cannot change while the task runs
     const audio::AudioStreamInfo stream_info = this_microphone->audio_stream_info_;
+    if (this_microphone->correct_dc_offset_) {
+      this_microphone->dc_offset_filter_.reset(stream_info.get_sample_rate());
+    }
 
-    // Read whole DMA buffers. When its queue is nearly full, the driver discards the unread rest of a buffer it is
-    // partway through without reporting it, which would throw off the capture time count.
+    // Read one whole DMA buffer at a time, so the samples buffer is one DMA buffer. A read must not end partway through
+    // a buffer: when its queue is nearly full, the driver discards the unread rest of that buffer without reporting it,
+    // which would throw off the capture time count.
     const size_t dma_buffer_bytes = this_microphone->dma_buffer_bytes_;
-    const size_t bytes_to_read =
-        std::max<size_t>(1, (stream_info.ms_to_bytes(READ_DURATION_MS) + dma_buffer_bytes / 2) / dma_buffer_bytes) *
-        dma_buffer_bytes;
+    const size_t bytes_to_read = dma_buffer_bytes;
     const uint32_t read_duration_ms =
         (stream_info.bytes_to_frames(bytes_to_read) * 1000 + stream_info.get_sample_rate() - 1) /
         stream_info.get_sample_rate();
@@ -358,11 +359,11 @@ void I2SAudioMicrophone::mic_task(void *params) {
 
         samples.resize(bytes_read);
         if (this_microphone->correct_dc_offset_) {
-          this_microphone->fix_dc_offset_(samples);
+          this_microphone->dc_offset_filter_.process(samples.data(), samples.size(), stream_info);
         }
         this_microphone->publish_audio_(samples, stream_info, capture_time_us);
       } else {
-        vTaskDelay(pdMS_TO_TICKS(READ_DURATION_MS));
+        vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
       }
     }
   }
@@ -391,60 +392,6 @@ bool IRAM_ATTR I2SAudioMicrophone::i2s_on_recv_q_ovf_cb(i2s_chan_handle_t handle
   this_microphone->dma_buffers_dropped_.store(this_microphone->dma_buffers_dropped_.load(std::memory_order_relaxed) + 1,
                                               std::memory_order_relaxed);
   return false;
-}
-
-void I2SAudioMicrophone::fix_dc_offset_(std::vector<uint8_t> &data) {
-  /**
-   * From https://www.musicdsp.org/en/latest/Filters/135-dc-filter.html:
-   *
-   *     y(n) = x(n) - x(n-1) + R * y(n-1)
-   *     R = 1 - (pi * 2 * frequency / samplerate)
-   *
-   * From https://en.wikipedia.org/wiki/Hearing_range:
-   *     The human range is commonly given as 20Hz up.
-   *
-   * From https://en.wikipedia.org/wiki/High-resolution_audio:
-   *     A reasonable upper bound for sample rate seems to be 96kHz.
-   *
-   * Calculate R value for 20Hz on a 96kHz sample rate:
-   *     R = 1 - (pi * 2 * 20 / 96000)
-   *     R = 0.9986910031
-   *
-   * Transform floating point to bit-shifting approximation:
-   *     output = input - prev_input + R * prev_output
-   *     output = input - prev_input + (prev_output - (prev_output >> S))
-   *
-   * Approximate bit-shift value S from R:
-   *     R = 1 - (1 >> S)
-   *     R = 1 - (1 / 2^S)
-   *     R = 1 - 2^-S
-   *     0.9986910031 = 1 - 2^-S
-   *     S = 9.57732 ~= 10
-   *
-   * Actual R from S:
-   *     R = 1 - 2^-10 = 0.9990234375
-   *
-   * Confirm this has effect outside human hearing on 96000kHz sample:
-   *     0.9990234375 = 1 - (pi * 2 * f / 96000)
-   *     f = 14.9208Hz
-   *
-   * Confirm this has effect outside human hearing on PDM 16kHz sample:
-   *     0.9990234375 = 1 - (pi * 2 * f / 16000)
-   *     f = 2.4868Hz
-   *
-   */
-  const uint8_t dc_filter_shift = 10;
-  const size_t bytes_per_sample = this->audio_stream_info_.samples_to_bytes(1);
-  const uint32_t total_samples = this->audio_stream_info_.bytes_to_samples(data.size());
-  for (uint32_t sample_index = 0; sample_index < total_samples; ++sample_index) {
-    const uint32_t byte_index = sample_index * bytes_per_sample;
-    int32_t input = audio::unpack_audio_sample_to_q31(&data[byte_index], bytes_per_sample);
-    int32_t output = input - this->dc_offset_prev_input_ +
-                     (this->dc_offset_prev_output_ - (this->dc_offset_prev_output_ >> dc_filter_shift));
-    this->dc_offset_prev_input_ = input;
-    this->dc_offset_prev_output_ = output;
-    audio::pack_q31_as_audio_sample(output, &data[byte_index], bytes_per_sample);
-  }
 }
 
 size_t I2SAudioMicrophone::read_(uint8_t *buf, size_t len, uint32_t timeout_ms) {

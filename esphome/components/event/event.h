@@ -112,7 +112,7 @@ class Event : public EntityBase {
   }
 #endif
 
-  LazyCallbackManager<void(StringRef event_type)> event_callback_;
+  EntityCallbackManager<void(StringRef event_type)> event_callback_;
   EventTypes types_;
 
  private:
