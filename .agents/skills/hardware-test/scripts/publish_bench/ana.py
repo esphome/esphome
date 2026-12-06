@@ -11,7 +11,7 @@ import re
 import statistics
 import sys
 
-GOOD_HITS = {1000 + 1000 * 1000 + b1 * 1000000 for b1 in (999, 1000)}
+GOOD_HITS = {1000 + 1000 * 1001 + b1 * 1001 * 1001 for b1 in (999, 1000)}
 
 for name in sys.argv[1:]:
     v = collections.defaultdict(list)
@@ -28,7 +28,7 @@ for name in sys.argv[1:]:
         for m in re.finditer(
             r"RES r\d+ s0=(\d+) s1=(\d+) s2=(\d+) b0=(\d+) b1=(\d+) hits=(\d+)", t
         ):
-            # lcbench.yaml adds 1 per s1 callback, 1000 per s2 and 1000000 per b1
+            # lcbench.yaml adds 1 per s1 callback, 1001 per s2 and 1001 * 1001 per b1: counts up to 1000 never collide
             if int(m[6]) not in GOOD_HITS:
                 bad += 1
                 continue

@@ -58,7 +58,7 @@ sensor:
     filters:
       - multiply: 2.0
     on_value:
-      - lambda: 'id(hits) += 1000;'
+      - lambda: 'id(hits) += 1001;'
 
 binary_sensor:
   - platform: template
@@ -66,4 +66,4 @@ binary_sensor:
   - platform: template
     id: b1
     on_state:
-      - lambda: 'id(hits) += 1000000;'
+      - lambda: 'id(hits) += 1002001;'
