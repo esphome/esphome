@@ -25,11 +25,12 @@ File &File::operator=(File &&other) noexcept {
   return *this;
 }
 
+// The handle is detached before the close, so a log callback in the close hook can move another file into it.
 void File::drop_() {
-  if (this->fs_ == nullptr)
+  Filesystem *fs = std::exchange(this->fs_, nullptr);
+  if (fs == nullptr)
     return;
-  FsError err = this->fs_->release_file_(this->slot_, this->mount_, true);
-  this->fs_ = nullptr;
+  FsError err = fs->release_file_(this->slot_, this->mount_, true);
   if (err != FsError::FS_ERROR_NONE && err != FsError::FS_ERROR_CLOSED) {
     ESP_LOGW(TAG, "Closing a file failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
   }
@@ -107,12 +108,15 @@ FsError File::truncate() {
 bool File::is_open() const { return this->fs_ != nullptr && this->fs_->file_valid_(this->mount_); }
 
 FsError File::close() {
-  if (this->fs_ == nullptr)
+  Filesystem *fs = std::exchange(this->fs_, nullptr);
+  if (fs == nullptr)
     return FsError::FS_ERROR_NONE;
-  FsError err = this->fs_->release_file_(this->slot_, this->mount_, false);
-  // A close refused as busy keeps the handle, so it can be closed again
-  if (err != FsError::FS_ERROR_BUSY)
-    this->fs_ = nullptr;
+  const uint8_t slot = this->slot_;
+  const uint16_t mount = this->mount_;
+  FsError err = fs->release_file_(slot, mount, false);
+  // A close refused as busy runs no hook, so the handle is still empty and is given back to be closed again
+  if (err == FsError::FS_ERROR_BUSY)
+    *this = File(fs, slot, mount);
   return err;
 }
 
@@ -127,10 +131,10 @@ Dir &Dir::operator=(Dir &&other) noexcept {
 }
 
 void Dir::drop_() {
-  if (this->fs_ == nullptr)
+  Filesystem *fs = std::exchange(this->fs_, nullptr);
+  if (fs == nullptr)
     return;
-  FsError err = this->fs_->release_dir_(this->slot_, this->mount_, true);
-  this->fs_ = nullptr;
+  FsError err = fs->release_dir_(this->slot_, this->mount_, true);
   if (err != FsError::FS_ERROR_NONE && err != FsError::FS_ERROR_CLOSED) {
     ESP_LOGW(TAG, "Closing a directory failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
   }
@@ -156,12 +160,14 @@ FsError Dir::read_next(FileInfo &info, char *name, size_t name_size) {
 bool Dir::is_open() const { return this->fs_ != nullptr && this->fs_->file_valid_(this->mount_); }
 
 FsError Dir::close() {
-  if (this->fs_ == nullptr)
+  Filesystem *fs = std::exchange(this->fs_, nullptr);
+  if (fs == nullptr)
     return FsError::FS_ERROR_NONE;
-  FsError err = this->fs_->release_dir_(this->slot_, this->mount_, false);
-  // A close refused as busy keeps the handle, so it can be closed again
-  if (err != FsError::FS_ERROR_BUSY)
-    this->fs_ = nullptr;
+  const uint8_t slot = this->slot_;
+  const uint16_t mount = this->mount_;
+  FsError err = fs->release_dir_(slot, mount, false);
+  if (err == FsError::FS_ERROR_BUSY)
+    *this = Dir(fs, slot, mount);
   return err;
 }
 
@@ -395,6 +401,11 @@ FsError Filesystem::release_dir_(uint8_t slot, uint16_t mount, bool defer) {
 }
 
 void Filesystem::close_deferred_() {
+  // Media that changed during the call is not written to; the next call unmounts it, which clears the masks
+  if (!this->mounted_ || !this->media_current_())
+    return;
+  // A log callback in a close hook, refused as busy, must not change what the outer call reports
+  const FsError last_error = this->last_error_;
   // A close hook can drop another handle from a log callback, which adds to the masks
   while ((this->files_to_close_ | this->dirs_to_close_) != 0) {
     if (this->files_to_close_ != 0) {
@@ -415,6 +426,7 @@ void Filesystem::close_deferred_() {
       }
     }
   }
+  this->last_error_ = last_error;
 }
 
 FsError Filesystem::remove(const char *path) {

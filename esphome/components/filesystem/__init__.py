@@ -115,13 +115,23 @@ def final_validate_filesystem(config: ConfigType) -> ConfigType:
     return config
 
 
+def pool_sizes(filesystem_id: ID | str) -> tuple[int, int]:
+    """The open files and directories of a filesystem, its own and those its users reserve.
+
+    The total is known only once every to_code has run, so call it from a job at CoroPriority.FINAL.
+    """
+    data = _get_data()
+    key = str(filesystem_id)
+    pools = data.pools[key]
+    files, dirs = data.requests.get(key, (0, 0))
+    return files + pools.files, dirs + pools.dirs
+
+
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _emit_pool_sizes() -> None:
     data = _get_data()
     for key, pools in data.pools.items():
-        files, dirs = data.requests.get(key, (0, 0))
-        files += pools.files
-        dirs += pools.dirs
+        files, dirs = pool_sizes(key)
         if files > MAX_OPEN_FILES or dirs > MAX_OPEN_DIRS:
             raise EsphomeError(
                 f"Filesystem '{key}' needs {files} open files and {dirs} open directories, counting those "

@@ -505,6 +505,60 @@ TEST_F(FilesystemTest, FileDroppedDuringUnmountClosesOnce) {
   EXPECT_FALSE(g);
 }
 
+TEST_F(FilesystemTest, FileMovedInDuringItsCloseIsKept) {
+  this->fs_.call();
+  File f = this->fs_.open("/a", OPEN_WRITE | OPEN_CREATE);
+  File g = this->fs_.open("/b", OPEN_WRITE | OPEN_CREATE);
+  this->fs_.in_hook = [&f, &g](const char *hook) {
+    if (strcmp(hook, "close") == 0 && g)
+      f = std::move(g);
+  };
+  EXPECT_EQ(f.close(), FsError::FS_ERROR_NONE);
+  this->fs_.in_hook = nullptr;
+  EXPECT_EQ(this->fs_.closes, 1);
+  ASSERT_TRUE(f);
+  EXPECT_EQ(f.write("x", 1), 1);
+  EXPECT_EQ(this->fs_.files["/b"].size(), 1U);
+  EXPECT_TRUE(this->fs_.open("/c", OPEN_WRITE | OPEN_CREATE));
+}
+
+TEST_F(FilesystemTest, DeferredCloseKeepsTheCallsError) {
+  this->fs_.call();
+  File h = this->fs_.open("/a", OPEN_WRITE | OPEN_CREATE);
+  this->fs_.in_hook = [this, &h](const char *hook) {
+    if (strcmp(hook, "open") == 0)
+      h = File();
+    if (strcmp(hook, "close") == 0)
+      this->fs_.open("/log", OPEN_WRITE | OPEN_CREATE);
+  };
+  EXPECT_FALSE(this->fs_.open("/missing", OPEN_READ));
+  this->fs_.in_hook = nullptr;
+  EXPECT_EQ(this->fs_.closes, 1);
+  EXPECT_EQ(this->fs_.last_error(), FsError::FS_ERROR_NOT_FOUND);
+}
+
+TEST_F(FilesystemTest, DeferredCloseSkipsChangedMedia) {
+  this->fs_.call();
+  File h = this->fs_.open("/a", OPEN_WRITE | OPEN_CREATE);
+  File g = this->fs_.open("/b", OPEN_WRITE | OPEN_CREATE);
+  this->fs_.in_hook = [this, &h](const char *hook) {
+    if (strcmp(hook, "write") == 0) {
+      h = File();
+      this->disk_.eject();
+      this->disk_.insert();
+    }
+  };
+  EXPECT_EQ(g.write("x", 1), 1);
+  this->fs_.in_hook = nullptr;
+  EXPECT_EQ(this->fs_.closes, 0);
+  // The next call unmounts the old media without writing to the new one, and frees the slots
+  File c = this->fs_.open("/c", OPEN_WRITE | OPEN_CREATE);
+  File d = this->fs_.open("/d", OPEN_WRITE | OPEN_CREATE);
+  EXPECT_TRUE(c);
+  EXPECT_TRUE(d);
+  EXPECT_EQ(this->fs_.closes, 0);
+}
+
 TEST_F(FilesystemTest, BusyMountKeepsTheMountError) {
   this->fs_.has_filesystem = false;
   FsError inner = FsError::FS_ERROR_NONE;
