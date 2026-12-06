@@ -20,13 +20,33 @@ def kv(s):
     return dict(re.findall(r"(\w+)=([\d,/]+)", s))
 
 
+def ctrl(port, line):
+    """Send one control line to mqproxy.py."""
+    with socket.create_connection(("127.0.0.1", port)) as s:
+        s.sendall(f"{line}\n".encode())
+        s.recv(10)
+
+
+def logger(path):
+    out = pathlib.Path(path).open("a", encoding="utf-8")  # noqa: SIM115
+
+    def log(s):
+        line = f"{time.strftime('%H:%M:%S')} {s}"
+        print(line, flush=True)
+        out.write(line + "\n")
+        out.flush()
+
+    return log
+
+
 class Dev:
+    """The device's live serial capture."""
+
     def __init__(self, cap):
         self.cap = cap
 
     def lines(self):
-        with pathlib.Path(self.cap).open("rb") as f:
-            return f.read().decode(errors="replace").splitlines()
+        return pathlib.Path(self.cap).read_bytes().decode(errors="replace").splitlines()
 
     def count(self, pat, after=0):
         return sum(pat in line for line in self.lines()[after:])
@@ -34,18 +54,35 @@ class Dev:
     def grep(self, pat, after=0):
         return [ln for ln in self.lines()[after:] if pat in ln]
 
-    def last(self, tag, after=0):
-        found = None
-        for i, line in enumerate(self.lines()):
-            if i < after:
-                continue
-            m = HBM.search(line)
-            if m and m[1] == tag:
-                found = (i, kv(m[2]))
-        return found
-
     def nlines(self):
         return len(self.lines())
+
+    def last(self, tag, after=0):
+        found = None
+        for line in self.lines()[after:]:
+            m = HBM.search(line)
+            if m and m[1] == tag:
+                found = kv(m[2])
+        return found
+
+    def wait(self, pat, after, timeout):
+        """Seconds until a line with pat shows up after line `after`, or None."""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if self.count(pat, after):
+                return time.time() - t0
+            time.sleep(0.3)
+        return None
+
+    def next_hbm(self, tag, timeout=15):
+        """The values of the next `HBM <tag>` line."""
+        n = self.nlines()
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if r := self.last(tag, n):
+                return r
+            time.sleep(0.5)
+        return None
 
 
 def main():
@@ -80,14 +117,8 @@ def main():
     ap.add_argument("--seq-gap-s", type=float, default=4)
     a = ap.parse_args()
     dev = Dev(a.cap)
-    out = pathlib.Path(a.out).open("a", encoding="utf-8")  # noqa: SIM115
+    log = logger(a.out)
     P = a.prefix
-
-    def log(s):
-        line = f"{time.strftime('%H:%M:%S')} {s}"
-        print(line, flush=True)
-        out.write(line + "\n")
-        out.flush()
 
     c = mqtt.Client(client_id=f"mqd-{P}")
     c.connect(a.broker, a.port, 60)
@@ -105,18 +136,9 @@ def main():
         cmd("rep" if tag == "REP" else "win")
         for _ in range(60):
             time.sleep(0.25)
-            r = dev.last(tag, n)
-            if r:
-                return r[1]
+            if r := dev.last(tag, n):
+                return r
         return None
-
-    def wait_connected(after, timeout=90):
-        t0 = time.time()
-        while time.time() - t0 < timeout:
-            if dev.count("HBMEV CONNECTED", after) >= 1:
-                return True
-            time.sleep(1)
-        return False
 
     def boots():
         return dev.count("HBMBOOT")
@@ -124,12 +146,9 @@ def main():
     def reboot():
         n = dev.nlines()
         cmd("reboot")
-        t0 = time.time()
-        while time.time() - t0 < 60 and dev.count("HBMBOOT", n) == 0:
-            time.sleep(0.5)
-        ok = wait_connected(n)
+        dev.wait("HBMBOOT", n, 60)
+        dev.wait("HBMEV CONNECTED", n, 90)
         time.sleep(8)  # retained flood, subscriptions settle
-        return ok
 
     def wait_lines(pat, n0, want, timeout=10):
         t0 = time.time()
@@ -175,32 +194,30 @@ def main():
                     "HBMF text len=600 hex=7a7a7a7a7a7a7a7a7a7a7a7a",
                 ),
             ]
+
+            def hbmf(n0):
+                return [ln.split("HBMF ", 1)[1] for ln in dev.grep("HBMF", n0)]
+
+            def matched(got, w):
+                # sensor nan may print as nan or -nan
+                return any(
+                    g.startswith(w) or (w.endswith("nan") and "nan" in g) for g in got
+                )
+
             ok = 0
             for t, p, want in cases:
                 n0 = dev.nlines()
                 t_pub = time.time()
                 pub(t, p)
-                w0 = want.split("HBMF ", 1)[1] if want else None
-                while time.time() - t_pub < (2.0 if want is None else 6.0):
+                w = want.split("HBMF ", 1)[1] if want else None
+                while time.time() - t_pub < (2.0 if w is None else 6.0):
                     time.sleep(0.2)
-                    got = [ln.split("HBMF ", 1)[1] for ln in dev.grep("HBMF", n0)]
-                    if w0 and any(
-                        g.startswith(w0) or (w0.endswith("nan") and "nan" in g)
-                        for g in got
-                    ):
+                    if w and matched(hbmf(n0), w):
                         break
                 dt = time.time() - t_pub
                 time.sleep(0.6)
-                got = [ln.split("HBMF ", 1)[1] for ln in dev.grep("HBMF", n0)]
-                # sensor nan may print as nan or -nan
-                if want is None:
-                    good = len(got) == 0
-                else:
-                    w = want.split("HBMF ", 1)[1]
-                    good = any(
-                        g.startswith(w) or (w.endswith("nan") and "nan" in g)
-                        for g in got
-                    )
+                got = hbmf(n0)
+                good = not got if w is None else matched(got, w)
                 ok += good
                 log(
                     f"RESULT func topic={t[len(P) :][:40]} payload={p[:20]!r} want={want!r} got={[g[:60] for g in got]} wait_s={dt:.1f} {'OK' if good else 'BAD'}"
@@ -231,7 +248,7 @@ def main():
             for bt in range(a.boots):
                 reboot()
                 time.sleep(5)
-                r0 = report("WIN")
+                report("WIN")
                 r0 = report()
                 n0 = dev.nlines()
                 m0 = int(r0["m"].split(",")[0])
@@ -308,47 +325,28 @@ def main():
         elif step == "cut2":
             # LibreTiny keeps a cut-off message until the next message's first chunk: measure it from the periodic
             # HBM T lines, which need no message
-            def t_free(after):
-                t0 = time.time()
-                while time.time() - t0 < 15:
-                    r = dev.last("T", after)
-                    if r:
-                        return int(r[1]["free"])
-                    time.sleep(0.5)
-                return -1
+            def t_free():
+                r = dev.next_hbm("T")
+                return int(r["free"]) if r else -1
 
             time.sleep(3)
-            r = report()
-            n0 = dev.nlines()
-            base = t_free(n0)
+            report()
+            base = t_free()
             for rnd in range(a.cut_rounds):
                 n0 = dev.nlines()
-                with socket.create_connection(("127.0.0.1", a.ctrl)) as s:
-                    s.sendall(f"cut {P}/cut {a.cut_at} 0.4\n".encode())
-                    s.recv(10)
+                ctrl(a.ctrl, f"cut {P}/cut {a.cut_at} 0.4")
                 pub(f"{P}/cut", b"C" * a.cutsize)
-                t0 = time.time()
-                while time.time() - t0 < 60 and dev.count("HBMEV CONNECTED", n0) == 0:
-                    time.sleep(0.5)
-                n1 = dev.nlines()
-                held1 = t_free(n1)
+                dev.wait("HBMEV CONNECTED", n0, 60)
+                held1 = t_free()
                 # more disconnects with no message in between
                 for _ in range(a.extra_drops):
                     n2 = dev.nlines()
-                    with socket.create_connection(("127.0.0.1", a.ctrl)) as s:
-                        s.sendall(f"drop {P}-\n".encode())
-                        s.recv(10)
-                    t0 = time.time()
-                    while (
-                        time.time() - t0 < 60 and dev.count("HBMEV CONNECTED", n2) == 0
-                    ):
-                        time.sleep(0.5)
-                n3 = dev.nlines()
-                held2 = t_free(n3)
-                # a second cut right after, then the next message
-                r = report()
-                n4 = dev.nlines()
-                after = t_free(n4)
+                    ctrl(a.ctrl, f"drop {P}-")
+                    dev.wait("HBMEV CONNECTED", n2, 60)
+                held2 = t_free()
+                # then the next message (the rep command)
+                report()
+                after = t_free()
                 log(
                     f"RESULT cut2 rnd={rnd} base={base} after_cut={held1} after_{a.extra_drops}_drops={held2} after_next_msg={after} held={base - held1} disp={dev.count('HBMCUT', n0)} resets={boots() - b0}"
                 )
@@ -367,8 +365,7 @@ def main():
                 t0 = time.time()
                 for k in range(a.flood_n):
                     c.publish(f"{P}/ret/flood", b"%08u|" % k + body, qos=0)
-                while time.time() - t0 < a.flood_s + 5:
-                    time.sleep(1)
+                time.sleep(max(0, t0 + a.flood_s + 5 - time.time()))
                 cmd("busy 0 0")
                 time.sleep(5)
                 r1 = None

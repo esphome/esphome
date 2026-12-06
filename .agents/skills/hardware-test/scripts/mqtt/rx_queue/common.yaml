@@ -125,8 +125,7 @@ script:
       - delay: 20ms
       - lambda: id(mon).sample();
       - delay: 30ms
-      - lambda: |-
-          id(mon).sample();
+      - lambda: id(mon).sample();
 
 esphome:
   name: ${name}

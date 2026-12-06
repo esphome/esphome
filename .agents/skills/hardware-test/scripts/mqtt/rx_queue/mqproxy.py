@@ -70,9 +70,7 @@ async def pump_down(r, w, dw, cid):
                 break
             buf += data
             out = b""
-            while True:
-                if len(buf) < 2:
-                    break
+            while len(buf) >= 2:
                 mult, rl, i = 1, 0, 1
                 ok = False
                 while i < len(buf) and i < 5:
@@ -92,8 +90,7 @@ async def pump_down(r, w, dw, cid):
                     suffix, nb, pause = state["armed"]
                     if topic.endswith(suffix):
                         state["armed"] = None
-                        w_now = out + pkt[:nb]
-                        dw.write(w_now)
+                        dw.write(out + pkt[:nb])
                         await dw.drain()
                         log(f"CUT conn={cid} topic={topic} pkt={len(pkt)} sent={nb}")
                         await asyncio.sleep(pause)

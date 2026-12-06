@@ -187,8 +187,8 @@ the periodic `HBM T` lines, which need no message), `seq` (stream and bursts whi
 64 B from a fresh boot), `ret` (300 retained on reconnect), `ovr` (201 byte topic, `inject` over max), `flood` (spin
 the loop while a flood arrives so allocations fail in the network context), `slow` (50 ms handlers, loop gap and
 Wi-Fi or MQTT drops).
-`dc.py` runs its own broker (`mosq-dc.conf`, 18856, behind a second proxy on 18857/18858) and forces disconnects:
-broker kill, proxy drop, client id takeover and `mqdis` (device-side disable), `--burst` with a burst in flight.
+`dc.py` runs its own broker (`mosq.conf` moved to 18856, behind a second proxy on 18857/18858, so build with
+`-s broker_port 18857`) and forces disconnects: broker kill, proxy drop, client id takeover and `mqdis` (device-side disable), `--burst` with a burst in flight.
 - On the ESP8266 and BK7238 the out-of-memory resets under bursts came from the automations (the YAML `x` copy,
   script and delay boxes, scheduler items), not from the receive queue; the queue's own failed allocation logs
   `Dropped N byte message ... out of memory`. A 65535 byte message needs about three copies through a YAML
