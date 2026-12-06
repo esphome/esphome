@@ -33,29 +33,29 @@ void BL0906::loop() {
     // Temperature
     this->read_data_(BL0906_TEMPERATURE, BL0906_TREF, this->temperature_sensor_);
   } else if (this->current_stage_ == STAGE_CHANNEL_1) {
-    this->read_data_(BL0906_I_1_RMS, BL0906_IREF, this->current_1_sensor_);
-    this->read_data_(BL0906_WATT_1, BL0906_PREF, this->power_1_sensor_);
-    this->read_data_(BL0906_CF_1_CNT, BL0906_EREF, this->energy_1_sensor_);
+    this->read_data_(BL0906_I_1_RMS, BL0906_IREF, this->channels_[0].current);
+    this->read_data_(BL0906_WATT_1, BL0906_PREF, this->channels_[0].power);
+    this->read_data_(BL0906_CF_1_CNT, BL0906_EREF, this->channels_[0].energy);
   } else if (this->current_stage_ == STAGE_CHANNEL_2) {
-    this->read_data_(BL0906_I_2_RMS, BL0906_IREF, this->current_2_sensor_);
-    this->read_data_(BL0906_WATT_2, BL0906_PREF, this->power_2_sensor_);
-    this->read_data_(BL0906_CF_2_CNT, BL0906_EREF, this->energy_2_sensor_);
+    this->read_data_(BL0906_I_2_RMS, BL0906_IREF, this->channels_[1].current);
+    this->read_data_(BL0906_WATT_2, BL0906_PREF, this->channels_[1].power);
+    this->read_data_(BL0906_CF_2_CNT, BL0906_EREF, this->channels_[1].energy);
   } else if (this->current_stage_ == STAGE_CHANNEL_3) {
-    this->read_data_(BL0906_I_3_RMS, BL0906_IREF, this->current_3_sensor_);
-    this->read_data_(BL0906_WATT_3, BL0906_PREF, this->power_3_sensor_);
-    this->read_data_(BL0906_CF_3_CNT, BL0906_EREF, this->energy_3_sensor_);
+    this->read_data_(BL0906_I_3_RMS, BL0906_IREF, this->channels_[2].current);
+    this->read_data_(BL0906_WATT_3, BL0906_PREF, this->channels_[2].power);
+    this->read_data_(BL0906_CF_3_CNT, BL0906_EREF, this->channels_[2].energy);
   } else if (this->current_stage_ == STAGE_CHANNEL_4) {
-    this->read_data_(BL0906_I_4_RMS, BL0906_IREF, this->current_4_sensor_);
-    this->read_data_(BL0906_WATT_4, BL0906_PREF, this->power_4_sensor_);
-    this->read_data_(BL0906_CF_4_CNT, BL0906_EREF, this->energy_4_sensor_);
+    this->read_data_(BL0906_I_4_RMS, BL0906_IREF, this->channels_[3].current);
+    this->read_data_(BL0906_WATT_4, BL0906_PREF, this->channels_[3].power);
+    this->read_data_(BL0906_CF_4_CNT, BL0906_EREF, this->channels_[3].energy);
   } else if (this->current_stage_ == STAGE_CHANNEL_5) {
-    this->read_data_(BL0906_I_5_RMS, BL0906_IREF, this->current_5_sensor_);
-    this->read_data_(BL0906_WATT_5, BL0906_PREF, this->power_5_sensor_);
-    this->read_data_(BL0906_CF_5_CNT, BL0906_EREF, this->energy_5_sensor_);
+    this->read_data_(BL0906_I_5_RMS, BL0906_IREF, this->channels_[4].current);
+    this->read_data_(BL0906_WATT_5, BL0906_PREF, this->channels_[4].power);
+    this->read_data_(BL0906_CF_5_CNT, BL0906_EREF, this->channels_[4].energy);
   } else if (this->current_stage_ == STAGE_CHANNEL_6) {
-    this->read_data_(BL0906_I_6_RMS, BL0906_IREF, this->current_6_sensor_);
-    this->read_data_(BL0906_WATT_6, BL0906_PREF, this->power_6_sensor_);
-    this->read_data_(BL0906_CF_6_CNT, BL0906_EREF, this->energy_6_sensor_);
+    this->read_data_(BL0906_I_6_RMS, BL0906_IREF, this->channels_[5].current);
+    this->read_data_(BL0906_WATT_6, BL0906_PREF, this->channels_[5].power);
+    this->read_data_(BL0906_CF_6_CNT, BL0906_EREF, this->channels_[5].energy);
   } else if (this->current_stage_ == STAGE_FREQ) {
     // Frequency
     this->read_data_(BL0906_FREQUENCY, BL0906_FREF, this->frequency_sensor_);
@@ -231,26 +231,26 @@ void BL0906::dump_config() {
   ESP_LOGCONFIG(TAG, "BL0906:");
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
 
-  LOG_SENSOR("  ", "Current1", this->current_1_sensor_);
-  LOG_SENSOR("  ", "Current2", this->current_2_sensor_);
-  LOG_SENSOR("  ", "Current3", this->current_3_sensor_);
-  LOG_SENSOR("  ", "Current4", this->current_4_sensor_);
-  LOG_SENSOR("  ", "Current5", this->current_5_sensor_);
-  LOG_SENSOR("  ", "Current6", this->current_6_sensor_);
+  LOG_SENSOR("  ", "Current1", this->channels_[0].current);
+  LOG_SENSOR("  ", "Current2", this->channels_[1].current);
+  LOG_SENSOR("  ", "Current3", this->channels_[2].current);
+  LOG_SENSOR("  ", "Current4", this->channels_[3].current);
+  LOG_SENSOR("  ", "Current5", this->channels_[4].current);
+  LOG_SENSOR("  ", "Current6", this->channels_[5].current);
 
-  LOG_SENSOR("  ", "Power1", this->power_1_sensor_);
-  LOG_SENSOR("  ", "Power2", this->power_2_sensor_);
-  LOG_SENSOR("  ", "Power3", this->power_3_sensor_);
-  LOG_SENSOR("  ", "Power4", this->power_4_sensor_);
-  LOG_SENSOR("  ", "Power5", this->power_5_sensor_);
-  LOG_SENSOR("  ", "Power6", this->power_6_sensor_);
+  LOG_SENSOR("  ", "Power1", this->channels_[0].power);
+  LOG_SENSOR("  ", "Power2", this->channels_[1].power);
+  LOG_SENSOR("  ", "Power3", this->channels_[2].power);
+  LOG_SENSOR("  ", "Power4", this->channels_[3].power);
+  LOG_SENSOR("  ", "Power5", this->channels_[4].power);
+  LOG_SENSOR("  ", "Power6", this->channels_[5].power);
 
-  LOG_SENSOR("  ", "Energy1", this->energy_1_sensor_);
-  LOG_SENSOR("  ", "Energy2", this->energy_2_sensor_);
-  LOG_SENSOR("  ", "Energy3", this->energy_3_sensor_);
-  LOG_SENSOR("  ", "Energy4", this->energy_4_sensor_);
-  LOG_SENSOR("  ", "Energy5", this->energy_5_sensor_);
-  LOG_SENSOR("  ", "Energy6", this->energy_6_sensor_);
+  LOG_SENSOR("  ", "Energy1", this->channels_[0].energy);
+  LOG_SENSOR("  ", "Energy2", this->channels_[1].energy);
+  LOG_SENSOR("  ", "Energy3", this->channels_[2].energy);
+  LOG_SENSOR("  ", "Energy4", this->channels_[3].energy);
+  LOG_SENSOR("  ", "Energy5", this->channels_[4].energy);
+  LOG_SENSOR("  ", "Energy6", this->channels_[5].energy);
 
   LOG_SENSOR("  ", "Total Power", this->total_power_sensor_);
   LOG_SENSOR("  ", "Total Energy", this->total_energy_sensor_);
