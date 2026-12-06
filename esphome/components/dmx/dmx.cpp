@@ -70,6 +70,12 @@ static size_t dmx_dynamic_channel_set_handler(dmx_port_t dmx_num, const rdm_para
     return 0;
   }
 
+  // This component does not support RDM sub-devices.
+  // Do not pass RDM_SUB_DEVICE_ALL to dmx_parameter_set().
+  if (header->sub_device == RDM_SUB_DEVICE_ALL) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+  }
+
   if (header->pdl != sizeof(uint16_t)) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -92,7 +98,6 @@ static size_t dmx_dynamic_channel_set_handler(dmx_port_t dmx_num, const rdm_para
 
   return rdm_write_ack(dmx_num, header, nullptr, nullptr, 0);
 }
-
 static rdm_parameter_definition_t make_channel_definition(RdmChannelType type, const char *description,
                                                           uint16_t min_value, uint16_t max_value,
                                                           uint16_t default_value) {
