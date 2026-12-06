@@ -62,11 +62,25 @@ inline void progmem_memcpy(void *dst, const void *src, size_t len) { std::memcpy
 /// the result on returns `progmem_ref_t<T>`.
 #ifdef USE_ESP8266
 template<typename T> using progmem_ref_t = T;
-template<typename T> inline T progmem_load(const T *src) {
+// Forced inline: GCC 10 otherwise emits it out of line at -Os.
+template<typename T> __attribute__((always_inline)) inline T progmem_load(const T *src) {
   static_assert(std::is_trivially_copyable_v<T>, "progmem_load needs a trivially copyable type");
   static_assert(std::is_default_constructible_v<T>, "progmem_load needs a default-constructible type");
   T value;
-  progmem_memcpy(&value, src, sizeof(T));
+  if constexpr (alignof(T) >= 4 && sizeof(T) % 4 == 0 && sizeof(T) <= 16) {
+    // Aligned 32-bit flash reads are safe, so a small word-aligned type skips the memcpy_P call. The empty asm
+    // keeps the compiler from narrowing a word read into a byte read, which faults.
+    using word_t = uint32_t __attribute__((may_alias));
+    uint32_t words[sizeof(T) / 4];
+    for (size_t i = 0; i < sizeof(T) / 4; i++) {
+      uint32_t word = reinterpret_cast<const word_t *>(src)[i];
+      __asm__("" : "+r"(word));
+      words[i] = word;
+    }
+    __builtin_memcpy(&value, words, sizeof(T));
+  } else {
+    progmem_memcpy(&value, src, sizeof(T));
+  }
   return value;
 }
 #else
