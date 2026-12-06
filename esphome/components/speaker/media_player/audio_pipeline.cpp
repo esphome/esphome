@@ -163,7 +163,20 @@ AudioPipelineState AudioPipeline::process_state() {
       // Only start if there is no pending stop command
       if (!this->read_task_.is_created() || !this->decode_task_.is_created()) {
         // At least one task isn't running
-        this->start_tasks_();
+        esp_err_t err = this->start_tasks_();
+        if (err != ESP_OK) {
+          ESP_LOGE(TAG, "Failed to create the pipeline tasks: %s", esp_err_to_name(err));
+          // Without both tasks the playback can never finish, so reporting PLAYING would hang the pipeline.
+          // Drop the request and free a task that was created, so the memory is available to the next
+          // request and the next call reports STOPPED. A new task is blocked waiting for an init command, or
+          // about to block, so it is freed after at most a short wait for it to leave the other core.
+          while (!this->read_task_.deallocate() || !this->decode_task_.deallocate()) {
+            vTaskDelay(1);
+          }
+          this->pending_url_ = false;
+          this->pending_file_ = false;
+          return AudioPipelineState::ERROR_READING;
+        }
       }
 
       this->current_is_announcement_ = this->pending_is_announcement_;
