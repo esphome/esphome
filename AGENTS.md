@@ -192,10 +192,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         ```cpp
         // Good - an interval that actually rate limits, off the cached timestamp
         static constexpr uint32_t POLL_INTERVAL_MS = 100;
-        const uint32_t now = App.get_loop_component_start_time();
-        if (now - this->last_poll_ < POLL_INTERVAL_MS)
+        RateLimiter<POLL_INTERVAL_MS> poll_;  // member
+        if (!this->poll_.allow(App.get_loop_component_start_time()))
           return;
-        this->last_poll_ = now;
         ```
         Pick the primitive by cadence: under 250 ms use a gated `loop()`; 500 ms and above use
         `set_interval`. Full reasoning, including why `set_interval` costs more below 500 ms:
