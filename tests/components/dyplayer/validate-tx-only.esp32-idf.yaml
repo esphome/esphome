@@ -1,0 +1,14 @@
+esphome:
+  on_boot:
+    then:
+      - dyplayer.play: 1
+
+# Without polling the RX pin is not needed
+uart:
+  - id: uart_tx_only
+    tx_pin: GPIO17
+    baud_rate: 9600
+
+dyplayer:
+  uart_id: uart_tx_only
+  update_interval: never
