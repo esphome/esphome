@@ -68,7 +68,6 @@ class BLEScanListener {
 
 // Maximum reports buffered between the BLE task and loop().
 static constexpr uint8_t MAX_SCAN_REPORT_QUEUE_SIZE = 64;
-static constexpr uint32_t TEARDOWN_STUCK_ERROR_MS = 30000;  // stuck-teardown ERROR (stop also goes FAILED)
 
 class BK72xxBLE final : public Component {
  public:
@@ -129,7 +128,8 @@ class BK72xxBLE final : public Component {
   uint32_t last_advance_ms_{0};
   uint32_t pending_since_ms_{0};   // bring-up budget anchor; refilled on request change
   uint32_t teardown_since_ms_{0};  // unfinished teardown episode start; 0 = none
-  // Re-logs the stuck-teardown ERROR each TEARDOWN_STUCK_ERROR_MS
+  // Stuck-teardown ERROR, re-logged each interval (stop also goes FAILED)
+  static constexpr uint32_t TEARDOWN_STUCK_ERROR_MS = 30000;
   RateLimiter<TEARDOWN_STUCK_ERROR_MS> teardown_stuck_log_;
   int last_release_err_{0};               // SDK code of the episode's last failed release; 0 = none
   ScanParams requested_{};                // latched by scan_start()

@@ -24,7 +24,7 @@ static constexpr uint32_t UART_RELOAD_SETTLE_MS = 20;
 static constexpr UBaseType_t TASK_PRIORITY = 4;
 
 static bool ringbuf_send_with_retry(RingbufHandle_t ringbuf, const uint8_t *data, size_t len,
-                                    RateLimiter<LOG_THROTTLE_MS> *log_limit) {
+                                    RateLimiter<LOG_THROTTLE_MS> *tx_full_log) {
   if (len == 0) {
     return true;
   }
@@ -37,7 +37,7 @@ static bool ringbuf_send_with_retry(RingbufHandle_t ringbuf, const uint8_t *data
   while (offset < len) {
     size_t chunk = std::min(RINGBUF_RETRY_CHUNK_SIZE, len - offset);
     if (xRingbufferSend(ringbuf, data + offset, chunk, pdMS_TO_TICKS(1)) != pdTRUE) {
-      if (log_limit->allow(millis())) {
+      if (tx_full_log->allow(millis())) {
         ESP_LOGW(TAG, "USB TX buffer full; some data is lost");
       }
       return false;

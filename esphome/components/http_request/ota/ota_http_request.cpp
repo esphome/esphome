@@ -85,7 +85,8 @@ void OtaHttpRequestComponent::cleanup_(ota::OTABackendPtr backend, const std::sh
 
 uint8_t OtaHttpRequestComponent::do_ota_() {
   uint8_t buf[OtaHttpRequestComponent::HTTP_RECV_BUFFER + 1];
-  RateLimiter<1000> progress_log;
+  static constexpr uint32_t PROGRESS_LOG_INTERVAL_MS = 1000;
+  RateLimiter<PROGRESS_LOG_INTERVAL_MS> progress_log;
   uint32_t update_start_time = millis();
   md5::MD5Digest md5_receive;
   char md5_receive_str[33];
