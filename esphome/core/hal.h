@@ -64,6 +64,7 @@ inline void progmem_memcpy(void *dst, const void *src, size_t len) { std::memcpy
 template<typename T> using progmem_ref_t = T;
 template<typename T> inline T progmem_load(const T *src) {
   static_assert(std::is_trivially_copyable_v<T>, "progmem_load needs a trivially copyable type");
+  static_assert(std::is_default_constructible_v<T>, "progmem_load needs a default-constructible type");
   T value;
   progmem_memcpy(&value, src, sizeof(T));
   return value;
@@ -72,6 +73,7 @@ template<typename T> inline T progmem_load(const T *src) {
 template<typename T> using progmem_ref_t = const T &;
 template<typename T> inline const T &progmem_load(const T *src) {
   static_assert(std::is_trivially_copyable_v<T>, "progmem_load needs a trivially copyable type");
+  static_assert(std::is_default_constructible_v<T>, "progmem_load needs a default-constructible type");
   return *src;
 }
 #endif
