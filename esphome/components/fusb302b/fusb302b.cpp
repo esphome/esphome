@@ -220,7 +220,8 @@ void FUSB302B::run_task_() {
         wait_ms = SINK_TX_POLL_INTERVAL_MS;
     }
     uint32_t bits = 0;
-    xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(wait_ms));
+    // At least one tick: below 200 Hz the 5 ms poll would round down to no wait and keep the I2C bus busy
+    xTaskNotifyWait(0, UINT32_MAX, &bits, std::max<TickType_t>(pdMS_TO_TICKS(wait_ms), 1));
 
     if (bits & NOTIFY_STOP) {
       while (true)
