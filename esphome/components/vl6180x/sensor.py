@@ -33,12 +33,10 @@ CONFIG_SCHEMA = cv.All(
             ).extend(
                 {
                     cv.Optional(CONF_GAIN, default=1): cv.enum(ALS_GAINS),
-                    cv.Optional(CONF_INTEGRATION_TIME, default="100ms"): cv.All(
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(
-                            min=cv.TimePeriod(milliseconds=1),
-                            max=cv.TimePeriod(milliseconds=512),
-                        ),
+                    cv.Optional(
+                        CONF_INTEGRATION_TIME, default="100ms"
+                    ): cv.time_period_range(
+                        cv.positive_time_period_milliseconds, min="1ms", max="512ms"
                     ),
                 }
             ),

@@ -72,14 +72,12 @@ BASE_SCHEMA = packet_interface_schema(
         cv.Optional(
             CONF_RECONNECT_INTERVAL, default="5s"
         ): cv.positive_time_period_milliseconds,
-        cv.Optional(CONF_KEEP_ALIVE, default="10s"): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(hours=1)),
+        cv.Optional(CONF_KEEP_ALIVE, default="10s"): cv.time_period_range(
+            cv.positive_time_period_milliseconds, min="1s", max="1h"
         ),
         # Nothing received for this long closes the connection; it must be longer than the peer's keep_alive
-        cv.Optional(CONF_TIMEOUT): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(max=cv.TimePeriod(hours=3)),
+        cv.Optional(CONF_TIMEOUT): cv.time_period_range(
+            cv.positive_time_period_milliseconds, max="3h"
         ),
         cv.Optional(CONF_CONNECTED): binary_sensor.binary_sensor_schema(
             device_class=DEVICE_CLASS_CONNECTIVITY,

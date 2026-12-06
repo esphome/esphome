@@ -38,12 +38,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_THROTTLE): cv.invalid(
                 f"{CONF_THROTTLE} has been removed; use per-sensor filters, instead"
             ),
-            cv.Optional(CONF_LINK_TIMEOUT, default="5s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(seconds=1),
-                    max=cv.TimePeriod(hours=1),
-                ),
+            cv.Optional(CONF_LINK_TIMEOUT, default="5s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1s", max="1h"
             ),
             cv.Optional(CONF_ON_DATA): automation.validate_automation({}),
         }

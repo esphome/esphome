@@ -193,9 +193,8 @@ CONFIG_SCHEMA = cv.All(
                 accuracy_decimals=0,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
-            cv.Optional(CONF_STARTUP_DELAY, default="60s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(hours=1)),
+            cv.Optional(CONF_STARTUP_DELAY, default="60s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="1h"
             ),
             cv.Optional(CONF_TEMPERATURE_COMPENSATION): cv.Schema(
                 {

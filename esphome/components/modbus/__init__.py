@@ -53,9 +53,8 @@ CONF_TURNAROUND_TIME = "turnaround_time"
 MODBUS_ROLES = ["client", "server"]
 
 # The client hub takes these times as 16-bit milliseconds; a Modbus timeout is far shorter anyway.
-_HUB_TIME_PERIOD = cv.All(
-    cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=65535)),
+_HUB_TIME_PERIOD = cv.time_period_range(
+    cv.positive_time_period_milliseconds, max="65535ms"
 )
 
 

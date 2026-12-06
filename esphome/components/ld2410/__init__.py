@@ -43,12 +43,8 @@ CONFIG_SCHEMA = cv.Schema(
             f"The '{CONF_TIMEOUT}' option has been moved to the '{CONF_TIMEOUT}'"
             f" number component"
         ),
-        cv.Optional(CONF_BACKGROUND_CORRECTION_DURATION): cv.All(
-            cv.positive_time_period_seconds,
-            cv.Range(
-                min=cv.TimePeriod(seconds=10),
-                max=cv.TimePeriod(seconds=120),
-            ),
+        cv.Optional(CONF_BACKGROUND_CORRECTION_DURATION): cv.time_period_range(
+            cv.positive_time_period_seconds, min="10s", max="120s"
         ),
     }
 )

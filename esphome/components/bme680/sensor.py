@@ -1,4 +1,3 @@
-from esphome import core
 import esphome.codegen as cg
 from esphome.components import i2c, sensor
 import esphome.config_validation as cv
@@ -83,9 +82,10 @@ CONFIG_SCHEMA = (
                             cv.Optional(CONF_TEMPERATURE, default=320): cv.int_range(
                                 min=200, max=400
                             ),
-                            cv.Optional(CONF_DURATION, default="150ms"): cv.All(
-                                cv.positive_time_period_milliseconds,
-                                cv.Range(max=core.TimePeriod(milliseconds=4032)),
+                            cv.Optional(
+                                CONF_DURATION, default="150ms"
+                            ): cv.time_period_range(
+                                cv.positive_time_period_milliseconds, max="4032ms"
                             ),
                         }
                     ),

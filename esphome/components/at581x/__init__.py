@@ -91,12 +91,10 @@ def _microamps(value: float) -> int:
 
 
 def _time_ms(min_ms: int) -> cv.All:
-    return cv.All(
+    return cv.time_period_range(
         cv.positive_time_period_milliseconds,
-        cv.Range(
-            min=core.TimePeriod(milliseconds=min_ms),
-            max=core.TimePeriod(milliseconds=65535),
-        ),
+        min=core.TimePeriod(milliseconds=min_ms),
+        max="65535ms",
     )
 
 
