@@ -16,6 +16,8 @@ fusb302b:
           - logger.log: "Power ready"
   on_request_failed:
     - logger.log: "Voltage request failed"
+  on_source_capabilities_change:
+    - logger.log: "Source capabilities changed"
   on_error:
     - fusb302b.request_voltage: 5
     - fusb302b.request_voltage:
@@ -30,9 +32,21 @@ sensor:
       name: PD Voltage
     current:
       name: PD Current
+    max_voltage:
+      name: PD Maximum Voltage
+    max_current:
+      name: PD Maximum Current
+    max_power:
+      name: PD Maximum Power
 
 text_sensor:
   - platform: fusb302b
     fusb302b_id: pd
     contract:
       name: PD Contract
+    source_capabilities:
+      name: PD Source Capabilities
+    charger:
+      name: PD Charger
+    power_sharing:
+      name: PD Power Sharing

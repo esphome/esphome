@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
@@ -102,12 +103,95 @@ void FUSB302B::on_state_changed() {
 
 void FUSB302B::on_request_failed() { this->queue_event_(EVENT_REQUEST_FAILED); }
 
+#ifdef USE_FUSB302B_SOURCE_INFO
+void FUSB302B::on_source_info_changed() {
+  uint32_t words[SOURCE_INFO_WORDS]{};
+  memcpy(words, &this->source_info_, sizeof(this->source_info_));
+  // Atomic words make even a discarded, overlapping read free of data races.
+  this->source_info_generation_.fetch_add(1);
+  for (size_t i = 0; i < SOURCE_INFO_WORDS; i++)
+    this->source_info_words_[i].store(words[i]);
+  this->source_info_generation_.fetch_add(1);
+  this->enable_loop_soon_any_context();
+}
+
+bool FUSB302B::read_source_info_(SourceInfo &info) {
+  const uint32_t generation = this->source_info_generation_.load();
+  if ((generation & 1) || generation == this->published_source_info_generation_)
+    return false;
+  uint32_t words[SOURCE_INFO_WORDS];
+  for (size_t i = 0; i < SOURCE_INFO_WORDS; i++)
+    words[i] = this->source_info_words_[i].load();
+  if (this->source_info_generation_.load() != generation)
+    return false;
+  memcpy(&info, words, sizeof(info));
+  this->published_source_info_generation_ = generation;
+  return true;
+}
+
+void FUSB302B::publish_source_info_(const SourceInfo &info) {
+#ifdef USE_SENSOR
+  if (!info.connected || info.pd_timeout || info.caps_current) {
+    const auto maxima =
+        info.connected && info.caps_current ? source_capability_maxima(info.caps) : SourceCapabilityMaxima{};
+    if (this->max_voltage_sensor_ != nullptr && this->max_voltage_sensor_->get_raw_state() != maxima.voltage)
+      this->max_voltage_sensor_->publish_state(maxima.voltage);
+    if (this->max_current_sensor_ != nullptr && this->max_current_sensor_->get_raw_state() != maxima.current)
+      this->max_current_sensor_->publish_state(maxima.current);
+    if (this->max_power_sensor_ != nullptr && this->max_power_sensor_->get_raw_state() != maxima.power)
+      this->max_power_sensor_->publish_state(maxima.power);
+  }
+#endif
+#ifdef USE_TEXT_SENSOR
+  char buffer[256];
+  if (this->source_capabilities_text_sensor_ != nullptr &&
+      (!info.connected || info.pd_timeout || (info.caps_current && info.caps.count != 0))) {
+    if (!info.connected) {
+      snprintf(buffer, sizeof(buffer), "Detached");
+    } else if (info.pd_timeout && (!info.caps_current || info.caps.count == 0)) {
+      snprintf(buffer, sizeof(buffer), "No PD");
+    } else {
+      format_source_capabilities(info.caps, buffer, sizeof(buffer));
+    }
+    if (!this->source_capabilities_text_sensor_->has_state() ||
+        this->source_capabilities_text_sensor_->get_raw_state() != buffer)
+      this->source_capabilities_text_sensor_->publish_state(buffer);
+  }
+  if (this->charger_text_sensor_ != nullptr) {
+    format_charger(info, buffer, sizeof(buffer));
+    if (buffer[0] != '\0' &&
+        (!this->charger_text_sensor_->has_state() || this->charger_text_sensor_->get_raw_state() != buffer))
+      this->charger_text_sensor_->publish_state(buffer);
+  }
+  if (this->power_sharing_text_sensor_ != nullptr) {
+    const ProgmemStr sharing = power_sharing_name(info.power_sharing);
+    if (!this->power_sharing_text_sensor_->has_state() || this->power_sharing_text_sensor_->get_raw_state() != sharing)
+      this->power_sharing_text_sensor_->publish_state(sharing);
+  }
+#endif
+  // A blocked main loop may have missed snapshots, but each observed change still fires after publishing.
+  const uint32_t changes = info.changes - this->published_source_changes_;
+  this->published_source_changes_ = info.changes;
+  for (uint32_t i = 0; i < changes; i++)
+    this->source_capabilities_change_callback_.call();
+}
+#endif
+
 void FUSB302B::loop() {
+#ifdef USE_FUSB302B_SOURCE_INFO
+  // Read the snapshot before the contract, which the PHY stores first, so source callbacks see updated entities.
+  SourceInfo info;
+  const bool source_info_changed = this->read_source_info_(info);
+#endif
   const uint32_t contract = this->contract_;
   if (contract != this->published_contract_) {
     this->published_contract_ = contract;
     this->publish_contract_(PackedContract{contract});
   }
+#ifdef USE_FUSB302B_SOURCE_INFO
+  if (source_info_changed)
+    this->publish_source_info_(info);
+#endif
 
   uint8_t tail = this->event_queue_tail_.load(std::memory_order_relaxed);
   const uint8_t head = this->event_queue_head_.load(std::memory_order_acquire);
@@ -137,6 +221,10 @@ void FUSB302B::loop() {
   }
   // Re-enabled by on_state_changed() or on_request_failed() from the PHY task
   this->disable_loop();
+#ifdef USE_FUSB302B_SOURCE_INFO
+  if (this->source_info_generation_.load() != this->published_source_info_generation_)
+    this->enable_loop();
+#endif
 }
 
 void FUSB302B::publish_state_(PdState state) {
@@ -178,9 +266,19 @@ void FUSB302B::dump_config() {
 #ifdef USE_SENSOR
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("  ", "Current", this->current_sensor_);
+#ifdef USE_FUSB302B_SOURCE_INFO
+  LOG_SENSOR("  ", "Maximum Voltage", this->max_voltage_sensor_);
+  LOG_SENSOR("  ", "Maximum Current", this->max_current_sensor_);
+  LOG_SENSOR("  ", "Maximum Power", this->max_power_sensor_);
+#endif
 #endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "Contract", this->contract_text_sensor_);
+#ifdef USE_FUSB302B_SOURCE_INFO
+  LOG_TEXT_SENSOR("  ", "Source Capabilities", this->source_capabilities_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Charger", this->charger_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Power Sharing", this->power_sharing_text_sensor_);
+#endif
 #endif
 }
 
@@ -237,6 +335,9 @@ void FUSB302B::run_task_() {
         vTaskSuspend(nullptr);
     }
     if (bits & NOTIFY_REQUEST) {
+#ifdef USE_FUSB302B_SOURCE_INFO
+      this->skip_source_info_queries_();
+#endif
       // When unattached, the new voltage is simply used at the next attach
       this->request_pending_ = this->attached_;
     }
@@ -248,6 +349,9 @@ void FUSB302B::run_task_() {
     for (uint8_t i = 0; i < MAX_IRQ_ROUNDS && !this->interrupt_pin_->digital_read(); i++)
       this->handle_interrupt_();
 
+#ifdef USE_FUSB302B_SOURCE_INFO
+    this->check_source_info_();
+#endif
     if (!this->attached_) {
       this->try_attach_();
       continue;
@@ -266,6 +370,10 @@ void FUSB302B::run_task_() {
     // A negotiation in progress sends a request of its own
     if (!this->waiting_for_source_caps_)
       this->check_pps_keepalive_();
+#ifdef USE_FUSB302B_SOURCE_INFO
+    if (!this->waiting_for_source_caps_ && !this->request_pending_)
+      this->check_source_info_queries_();
+#endif
   }
 }
 
@@ -507,6 +615,9 @@ void FUSB302B::try_attach_() {
 
 void FUSB302B::detach_() {
   ESP_LOGD(TAG, "Detached (VBUS lost)");
+#ifdef USE_FUSB302B_SOURCE_INFO
+  this->source_power_lost_();
+#endif
   this->attached_ = false;
   this->waiting_for_source_caps_ = false;
   this->request_pending_ = false;
@@ -517,6 +628,9 @@ void FUSB302B::detach_() {
 
 void FUSB302B::handle_hard_reset_() {
   ESP_LOGD(TAG, "Hard reset received");
+#ifdef USE_FUSB302B_SOURCE_INFO
+  this->source_power_lost_();
+#endif
   // The source returns to Type-C default power and sends its capabilities again, using the current request voltage
   this->request_pending_ = false;
   // Also flushes the RX FIFO, so the caller has nothing left to read

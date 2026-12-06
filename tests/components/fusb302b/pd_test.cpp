@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "esphome/components/fusb302b/pd.h"
@@ -24,6 +26,40 @@ static constexpr uint8_t PD_DATA_VENDOR_DEFINED = 0x0F;
 // Extended message types
 static constexpr uint8_t PD_EXT_SOURCE_CAP_EXTENDED = 0x01;
 static constexpr uint8_t PD_EXT_GET_MANUFACTURER_INFO = 0x06;
+static constexpr uint8_t PD_EXT_MANUFACTURER_INFO = 0x07;
+static constexpr uint8_t PD_CNTRL_GET_SOURCE_CAP_EXTENDED = 0x11;
+
+// An extended message body: the extended header in bytes 0-1, then the data block, packed little endian
+static std::vector<uint32_t> extended_objects(const std::vector<uint8_t> &data, uint16_t header) {
+  std::vector<uint32_t> objects((data.size() + 2 + 3) / 4, 0);
+  objects[0] = header;
+  for (size_t i = 0; i < data.size(); i++)
+    objects[(i + 2) / 4] |= static_cast<uint32_t>(data[i]) << (((i + 2) % 4) * 8);
+  return objects;
+}
+// Chunk 0 of a chunked message that holds the whole data block
+static std::vector<uint32_t> extended_objects(const std::vector<uint8_t> &data) {
+  return extended_objects(data, static_cast<uint16_t>(0x8000 | data.size()));
+}
+// Source_Capabilities_Extended data block: PID 0x1234, FW 3, HW 1
+static std::vector<uint8_t> source_cap_extended(uint16_t vid, uint8_t inputs, uint8_t pdp) {
+  std::vector<uint8_t> data(25, 0);
+  data[0] = vid & 0xFF;
+  data[1] = vid >> 8;
+  data[2] = 0x34;
+  data[3] = 0x12;
+  data[8] = 3;
+  data[9] = 1;
+  data[21] = inputs;
+  data[23] = pdp;
+  return data;
+}
+// Manufacturer_Info data block: PID 0x1234
+static std::vector<uint8_t> manufacturer_info(uint16_t vid, const char *name) {
+  std::vector<uint8_t> data{static_cast<uint8_t>(vid & 0xFF), static_cast<uint8_t>(vid >> 8), 0x34, 0x12};
+  data.insert(data.end(), name, name + strlen(name));
+  return data;
+}
 
 class FakePhy : public PowerDelivery {
  public:
@@ -33,6 +69,8 @@ class FakePhy : public PowerDelivery {
   using PowerDelivery::check_transition_timeout_;
   using PowerDelivery::check_pps_keepalive_;
   using PowerDelivery::check_request_retry_;
+  using PowerDelivery::check_source_info_;
+  using PowerDelivery::check_source_info_queries_;
   using PowerDelivery::contract_;
   using PowerDelivery::get_spec_revision_;
   using PowerDelivery::handle_message_;
@@ -45,10 +83,15 @@ class FakePhy : public PowerDelivery {
   using PowerDelivery::reset_protocol_;
   using PowerDelivery::retry_request_pending_;
   using PowerDelivery::set_state_and_contract_;
+  using PowerDelivery::skip_source_info_queries_;
+  using PowerDelivery::source_info_;
   using PowerDelivery::uses_sink_tx_ok_;
   using PowerDelivery::wait_received_ms_;
 
   std::vector<PdMsg> sent;
+  // What the main loop saw at the last on_source_info_changed(), and at the last one that raised `changes`
+  SourceInfo notified_info;
+  SourceInfo notified_info_at_change;
   bool send_ok{true};
   int send_attempts{0};
   int state_changes{0};
@@ -59,6 +102,7 @@ class FakePhy : public PowerDelivery {
   bool tx_ok{true};
   int tx_ok_checks{0};
   size_t sent_at_source_caps{0};
+  int source_info_changes{0};
 
   void receive(uint8_t type, uint8_t id, std::vector<uint32_t> objects = {}, PdSpecRevision rev = PD_SPEC_REV_2,
                bool extended = false) {
@@ -101,16 +145,41 @@ class FakePhy : public PowerDelivery {
     this->receive(PD_CNTRL_ACCEPT, 1);
     this->receive(PD_CNTRL_PS_RDY, 2);
   }
+  // A revision 3 contract with the charger queries enabled; the source's next MessageID is 3
+  void negotiate_with_queries() {
+    this->set_query_source_info(true);
+    this->attach();
+    this->negotiate(PD_SPEC_REV_3);
+  }
+  // The offer of a multi-port charger while another port is in use
+  void receive_shared_caps(uint8_t id) {
+    this->receive(PD_DATA_SOURCE_CAP, id, {fixed_pdo(5000, 3000), fixed_pdo(9000, 2000)}, PD_SPEC_REV_3);
+  }
+  void receive_extended(uint8_t type, uint8_t id, const std::vector<uint8_t> &data) {
+    this->receive(type, id, extended_objects(data), PD_SPEC_REV_3, true);
+  }
+  // Get_Source_Cap_Extended (false) or Get_Manufacturer_Info (true) messages sent
+  size_t count_source_info_queries(bool manufacturer) const {
+    size_t count = 0;
+    for (const auto &msg : this->sent) {
+      if (manufacturer ? msg.extended && msg.type == PD_EXT_GET_MANUFACTURER_INFO
+                       : !msg.extended && msg.num_of_obj == 0 && msg.type == PD_CNTRL_GET_SOURCE_CAP_EXTENDED)
+        count++;
+    }
+    return count;
+  }
   PackedContract contract() const { return PackedContract{this->contract_}; }
   // What the PHY does when a source is attached
   void attach() { this->set_state_and_contract_(PdState::PD_STATE_DEFAULT_CONTRACT, DEFAULT_CONTRACT); }
   // What the PHY does on detach, hard reset and a chip error
   void detach() {
+    this->source_power_lost_();
     this->reset_protocol_();
     this->clear_contract_();
     this->set_state_(PdState::PD_STATE_DISCONNECTED);
   }
   void hard_reset() {
+    this->source_power_lost_();
     this->reset_protocol_();
     this->set_state_and_contract_(PdState::PD_STATE_DEFAULT_CONTRACT, DEFAULT_CONTRACT);
   }
@@ -124,6 +193,7 @@ class FakePhy : public PowerDelivery {
     this->ams_start_ -= ms;
     this->wait_received_ms_ -= ms;
     this->request_sent_ms_ -= ms;
+    this->source_loss_ms_ -= ms;
   }
 
  protected:
@@ -146,6 +216,12 @@ class FakePhy : public PowerDelivery {
   }
   void on_transition_timeout() override { this->transition_timeouts++; }
   void on_request_failed() override { this->request_failures++; }
+  void on_source_info_changed() override {
+    this->source_info_changes++;
+    this->notified_info = this->source_info_;
+    if (this->source_info_.changes != this->notified_info_at_change.changes)
+      this->notified_info_at_change = this->source_info_;
+  }
 };
 
 TEST(FUSB302BPd, HeaderRoundTrip) {
@@ -1654,6 +1730,1427 @@ TEST(FUSB302BPd, SinkCapUsesPpsObjectForNonFixedVoltage) {
       // Fixed supply at the request (50 mV units), 3 A (10 mA units), nothing else set
       EXPECT_EQ(caps.data_objects[1], ((v * 2) << 10) | 300u);
     }
+  }
+}
+
+// Charger description: source capabilities, extended information and power sharing
+
+static constexpr uint32_t variable_pdo(uint16_t min_mv, uint16_t max_mv, uint16_t ma) {
+  return (static_cast<uint32_t>(PD_PDO_TYPE_VARIABLE_SUPPLY) << 30) | ((max_mv / 50u) << 20) | ((min_mv / 50u) << 10) |
+         (ma / 10u);
+}
+static constexpr uint32_t battery_pdo(uint16_t min_mv, uint16_t max_mv, uint32_t mw) {
+  return (static_cast<uint32_t>(PD_PDO_TYPE_BATTERY) << 30) | ((max_mv / 50u) << 20) | ((min_mv / 50u) << 10) |
+         (mw / 250u);
+}
+// Fixed supply flags, only valid in the first object
+static constexpr uint32_t DUAL_ROLE_POWER = 1u << 29;
+static constexpr uint32_t USB_SUSPEND = 1u << 28;
+static constexpr uint32_t UNCONSTRAINED_POWER = 1u << 27;
+static constexpr uint32_t USB_COMMUNICATIONS = 1u << 26;
+static constexpr uint32_t DUAL_ROLE_DATA = 1u << 25;
+static constexpr uint32_t UNCHUNKED_EXTENDED = 1u << 24;
+static constexpr uint32_t EPR_MODE = 1u << 23;
+static constexpr uint32_t ALL_FLAGS =
+    DUAL_ROLE_POWER | UNCONSTRAINED_POWER | USB_COMMUNICATIONS | DUAL_ROLE_DATA | UNCHUNKED_EXTENDED | EPR_MODE;
+// Source_Capabilities_Extended source inputs field
+static constexpr uint8_t EXTERNAL_SUPPLY = 1u << 0;
+static constexpr uint8_t INTERNAL_BATTERY = 1u << 2;
+static constexpr uint32_t PDO_5V_3A = fixed_pdo(5000, 3000);
+static constexpr uint32_t PDO_9V_3A = fixed_pdo(9000, 3000);
+static constexpr uint32_t PDO_20V_3A25 = fixed_pdo(20000, 3250);
+static constexpr uint32_t PPS_3V3_11V_5A = pps_apdo(33, 110, 100);
+static constexpr uint32_t PPS_3V3_21V_3A25 = pps_apdo(33, 210, 65);
+static constexpr uint32_t BAT_5_20V_60W = battery_pdo(5000, 20000, 60000);
+// Adjustable voltage supplies are augmented objects but not SPR PPS
+static constexpr uint32_t EPR_AVS_APDO = pps_apdo(150, 210, 100) | (1u << 28);
+static constexpr uint32_t SPR_AVS_APDO = pps_apdo(90, 200, 100) | (2u << 28);
+
+static SourceCapabilities make_caps(const std::vector<uint32_t> &objects, PdSpecRevision rev = PD_SPEC_REV_3) {
+  SourceCapabilities caps;
+  caps.count = objects.size();
+  caps.revision = rev;
+  for (size_t i = 0; i < objects.size(); i++)
+    caps.objects[i] = objects[i];
+  return caps;
+}
+static SourceCapabilities seven_object_caps() {
+  return make_caps(
+      {PDO_5V_3A, PDO_9V_3A, fixed_pdo(15000, 3000), PDO_20V_3A25, PPS_3V3_11V_5A, PPS_3V3_21V_3A25, BAT_5_20V_60W});
+}
+static void set_extended(SourceInfo &info, uint16_t vid, uint8_t inputs, uint8_t pdp) {
+  const auto data = source_cap_extended(vid, inputs, pdp);
+  memcpy(info.extended, data.data(), data.size());
+  info.extended_valid = true;
+}
+static void set_manufacturer(SourceInfo &info, uint16_t vid, uint16_t pid, const char *name) {
+  info.manufacturer_vid = vid;
+  info.manufacturer_pid = pid;
+  strncpy(info.manufacturer, name, sizeof(info.manufacturer) - 1);
+  info.manufacturer_valid = true;
+}
+// A PD 3.0 charger in an explicit contract offering 5 V 3 A, 9 V 3 A and 20 V 3.25 A (65 W)
+static SourceInfo charger_info() {
+  SourceInfo info;
+  info.caps = make_caps({PDO_5V_3A, PDO_9V_3A, PDO_20V_3A25});
+  info.connected = true;
+  info.explicit_contract = true;
+  info.caps_current = true;
+  return info;
+}
+// Everything a charger can report, with the longest name
+static SourceInfo full_charger_info() {
+  SourceInfo info = charger_info();
+  info.caps.objects[0] |= ALL_FLAGS;
+  set_extended(info, 0x2B01, EXTERNAL_SUPPLY | INTERNAL_BATTERY, 255);
+  info.extended[8] = 255;
+  info.extended[9] = 255;
+  set_manufacturer(info, 0x2B01, 0x1234, "ABCDEFGHIJKLMNOPQRSTUV");
+  return info;
+}
+static std::string capabilities_text(const SourceCapabilities &caps) {
+  char buffer[256];
+  format_source_capabilities(caps, buffer, sizeof(buffer));
+  return buffer;
+}
+static std::string charger_text(const SourceInfo &info) {
+  char buffer[256];
+  format_charger(info, buffer, sizeof(buffer));
+  return buffer;
+}
+
+TEST(FUSB302BPd, SourceCapabilitiesText) {
+  struct Case {
+    std::vector<uint32_t> objects;
+    const char *text;
+  };
+  const Case cases[] = {
+      {{PDO_5V_3A}, "5V 3A"},
+      {{PDO_20V_3A25}, "20V 3.25A"},
+      {{fixed_pdo(9000, 2220)}, "9V 2.22A"},
+      {{fixed_pdo(5050, 500)}, "5.05V 0.5A"},
+      // Flags and peak current are not part of the offer
+      {{PDO_5V_3A | ALL_FLAGS | USB_SUSPEND | (3u << 20)}, "5V 3A"},
+      {{variable_pdo(5000, 12000, 2000)}, "VAR 5-12V 2A"},
+      {{variable_pdo(3300, 5050, 500)}, "VAR 3.3-5.05V 0.5A"},
+      {{BAT_5_20V_60W}, "BAT 5-20V 60W"},
+      {{battery_pdo(5000, 20000, 15250)}, "BAT 5-20V 15.25W"},
+      {{PPS_3V3_11V_5A}, "PPS 3.3-11V 5A"},
+      {{PPS_3V3_21V_3A25}, "PPS 3.3-21V 3.25A"},
+      {{pps_apdo(50, 59, 60)}, "PPS 5-5.9V 3A"},
+      {{PPS_3V3_11V | (1u << 27)}, "PPS 3.3-11V 3A"},  // PPS power limited
+      {{EPR_AVS_APDO}, "APDO"},
+      {{SPR_AVS_APDO}, "APDO"},
+      {{PDO_5V_3A, SPR_AVS_APDO, variable_pdo(5000, 12000, 2000)}, "5V 3A, APDO, VAR 5-12V 2A"},
+      {{PDO_5V_3A, PDO_9V_3A, fixed_pdo(15000, 3000), PDO_20V_3A25, PPS_3V3_11V_5A, PPS_3V3_21V_3A25, BAT_5_20V_60W},
+       "5V 3A, 9V 3A, 15V 3A, 20V 3.25A, PPS 3.3-11V 5A, PPS 3.3-21V 3.25A, BAT 5-20V 60W"},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.text);
+    EXPECT_EQ(capabilities_text(make_caps(c.objects)), c.text);
+  }
+}
+
+TEST(FUSB302BPd, TextIsCutToTheBuffer) {
+  struct Case {
+    const char *name;
+    void (*format)(char *buffer, size_t size);
+  };
+  static constexpr Case CASES[] = {
+      {"source capabilities",
+       [](char *buffer, size_t size) { format_source_capabilities(seven_object_caps(), buffer, size); }},
+      {"charger", [](char *buffer, size_t size) { format_charger(full_charger_info(), buffer, size); }},
+  };
+  static constexpr size_t SIZES[] = {0, 1, 2, 9, 30};
+  for (const auto &c : CASES) {
+    char full[256];
+    c.format(full, sizeof(full));
+    const std::string text = full;
+    ASSERT_GT(text.size(), 30u);
+    for (const size_t size : SIZES) {
+      SCOPED_TRACE(::testing::Message() << c.name << " in " << size << " bytes");
+      char buffer[64];
+      memset(buffer, '#', sizeof(buffer));
+      c.format(buffer, size);
+      if (size != 0)
+        EXPECT_EQ(std::string(buffer), text.substr(0, size - 1));
+      for (size_t i = size; i < sizeof(buffer); i++)
+        EXPECT_EQ(buffer[i], '#');
+    }
+  }
+}
+
+TEST(FUSB302BPd, SourceCapabilityMaxima) {
+  struct Case {
+    std::vector<uint32_t> objects;
+    const char *name;
+    float voltage;
+    float current;
+    float power;
+  };
+  const Case cases[] = {
+      {{PDO_5V_3A, PDO_9V_3A, fixed_pdo(20000, 2250)}, "fixed", 20.0f, 3.0f, 45.0f},
+      {{fixed_pdo(5000, 1000), variable_pdo(5000, 12000, 2000)},
+       "variable uses its maximum voltage",
+       12.0f,
+       2.0f,
+       24.0f},
+      {{fixed_pdo(5000, 1000), BAT_5_20V_60W}, "battery gives power, not current", 20.0f, 1.0f, 60.0f},
+      {{PDO_5V_3A, PPS_3V3_11V_5A}, "PPS uses maximum voltage and current", 11.0f, 5.0f, 55.0f},
+      {{PDO_5V_3A, EPR_AVS_APDO, SPR_AVS_APDO}, "other APDOs are not offers", 5.0f, 3.0f, 15.0f},
+      {{PDO_5V_3A, PDO_9V_3A, fixed_pdo(15000, 3000), PDO_20V_3A25, PPS_3V3_11V_5A, PPS_3V3_21V_3A25, BAT_5_20V_60W},
+       "seven objects",
+       21.0f,
+       5.0f,
+       68.25f},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.name);
+    const auto maxima = source_capability_maxima(make_caps(c.objects));
+    EXPECT_FLOAT_EQ(maxima.voltage, c.voltage);
+    EXPECT_FLOAT_EQ(maxima.current, c.current);
+    EXPECT_FLOAT_EQ(maxima.power, c.power);
+  }
+}
+
+TEST(FUSB302BPd, SourceCapabilitiesEquality) {
+  struct Case {
+    const char *name;
+    void (*change)(SourceCapabilities &caps);
+    bool equal;
+  };
+  static constexpr Case CASES[] = {
+      {"same offer", [](SourceCapabilities &) {}, true},
+      {"one object differs", [](SourceCapabilities &caps) { caps.objects[1] = fixed_pdo(9000, 2000); }, false},
+      {"one object more",
+       [](SourceCapabilities &caps) {
+         caps.objects[caps.count] = PDO_20V_3A25;
+         caps.count++;
+       },
+       false},
+      {"one object less", [](SourceCapabilities &caps) { caps.count--; }, false},
+      // The revision is in the message header, not in the offer
+      {"other revision", [](SourceCapabilities &caps) { caps.revision = PD_SPEC_REV_2; }, true},
+      {"unused objects differ", [](SourceCapabilities &caps) { caps.objects[6] = PDO_9V_3A; }, true},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    const SourceCapabilities caps = make_caps({PDO_5V_3A, PDO_9V_3A, PDO_20V_3A25});
+    SourceCapabilities other = caps;
+    c.change(other);
+    EXPECT_EQ(caps == other, c.equal);
+    EXPECT_EQ(other == caps, c.equal);
+  }
+}
+
+TEST(FUSB302BPd, ChargerText) {
+  struct Case {
+    const char *name;
+    const char *text;
+    void (*setup)(SourceInfo &info);
+  };
+  static constexpr Case CASES[] = {
+      {"detached", "Detached",
+       [](SourceInfo &info) {
+         info.connected = false;
+         info.explicit_contract = false;
+       }},
+      // Known capabilities stay visible without a contract
+      {"negotiation ended without PD", "PD 3.0, 65W",
+       [](SourceInfo &info) {
+         info.explicit_contract = false;
+         info.pd_timeout = true;
+       }},
+      {"negotiation ended without PD, extended block known", "VID 0x2B01 PID 0x1234, PD 3.0, 45W, FW 3 HW 1",
+       [](SourceInfo &info) {
+         info.explicit_contract = false;
+         info.pd_timeout = true;
+         set_extended(info, 0x2B01, 0, 45);
+       }},
+      {"negotiation ended without capabilities", "USB-C, no PD",
+       [](SourceInfo &info) {
+         info.explicit_contract = false;
+         info.pd_timeout = true;
+         info.caps_current = false;
+         info.caps = {};
+       }},
+      // Empty text is not published
+      {"capabilities not known yet", "",
+       [](SourceInfo &info) {
+         info.explicit_contract = false;
+         info.caps_current = false;
+         info.caps = {};
+       }},
+      {"PD 2.0", "PD 2.0, 65W", [](SourceInfo &info) { info.caps.revision = PD_SPEC_REV_2; }},
+      {"PD 3.0", "PD 3.0, 65W", [](SourceInfo &) {}},
+      {"rated power of the offers keeps its decimals", "PD 3.0, 19.98W",
+       [](SourceInfo &info) { info.caps = make_caps({PDO_5V_3A, fixed_pdo(9000, 2220)}); }},
+      {"rated power of a PPS offer", "PD 3.0, 105W",
+       [](SourceInfo &info) { info.caps = make_caps({PDO_5V_3A, pps_apdo(33, 210, 100)}); }},
+      {"rated power from the extended block", "VID 0x2B01 PID 0x1234, PD 3.0, 45W, FW 3 HW 1",
+       [](SourceInfo &info) { set_extended(info, 0x2B01, 0, 45); }},
+      {"extended block without a rating", "VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1",
+       [](SourceInfo &info) { set_extended(info, 0x2B01, 0, 0); }},
+      {"extended block without a vendor", "PD 3.0, 45W, FW 3 HW 1",
+       [](SourceInfo &info) { set_extended(info, 0xFFFF, 0, 45); }},
+      {"manufacturer name", "Anker, VID 0x291A PID 0x0001, PD 3.0, 65W",
+       [](SourceInfo &info) { set_manufacturer(info, 0x291A, 0x0001, "Anker"); }},
+      {"internal battery", "VID 0x2B01 PID 0x1234, PD 3.0, 45W, FW 3 HW 1, internal battery",
+       [](SourceInfo &info) { set_extended(info, 0x2B01, INTERNAL_BATTERY, 45); }},
+      {"external supply", "VID 0x2B01 PID 0x1234, PD 3.0, 45W, FW 3 HW 1, external supply",
+       [](SourceInfo &info) { set_extended(info, 0x2B01, EXTERNAL_SUPPLY, 45); }},
+      // Bit 1 (external supply unconstrained) is not shown
+      {"both inputs", "VID 0x2B01 PID 0x1234, PD 3.0, 45W, FW 3 HW 1, external supply, internal battery",
+       [](SourceInfo &info) { set_extended(info, 0x2B01, 0x07, 45); }},
+      {"everything",
+       "Anker, VID 0x2B01 PID 0x1234, PD 3.0, 45W, FW 3 HW 1, unconstrained power, USB data, dual role power, dual "
+       "role "
+       "data, unchunked messages, EPR, internal battery",
+       [](SourceInfo &info) {
+         info.caps.objects[0] |= ALL_FLAGS | USB_SUSPEND;
+         set_extended(info, 0x2B01, INTERNAL_BATTERY, 45);
+         set_manufacturer(info, 0x2B01, 0x1234, "Anker");
+       }},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    SourceInfo info = charger_info();
+    c.setup(info);
+    EXPECT_EQ(charger_text(info), c.text);
+  }
+}
+
+TEST(FUSB302BPd, ChargerListsFirstObjectFlags) {
+  struct Case {
+    const char *text;  // empty: no flag shown
+    uint32_t flags;
+    bool second_object;
+  };
+  static constexpr Case CASES[] = {
+      {"unconstrained power", UNCONSTRAINED_POWER, false},
+      {"USB data", USB_COMMUNICATIONS, false},
+      {"dual role power", DUAL_ROLE_POWER, false},
+      {"dual role data", DUAL_ROLE_DATA, false},
+      {"unchunked messages", UNCHUNKED_EXTENDED, false},
+      {"EPR", EPR_MODE, false},
+      {"", USB_SUSPEND, false},
+      // Only the first object carries flags
+      {"", ALL_FLAGS, true},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << "flags 0x" << std::hex << c.flags << " in object " << (c.second_object + 1));
+    SourceInfo info = charger_info();
+    info.caps.objects[c.second_object ? 1 : 0] |= c.flags;
+    EXPECT_EQ(charger_text(info), std::string("PD 3.0, 65W") + (c.text[0] != '\0' ? ", " : "") + c.text);
+  }
+}
+
+TEST(FUSB302BPd, ChargerTextFitsHomeAssistant) {
+  char buffer[400];
+  memset(buffer, '#', sizeof(buffer));
+  format_charger(full_charger_info(), buffer, sizeof(buffer));
+  const size_t length = strnlen(buffer, sizeof(buffer));
+  EXPECT_LE(length, 255u);
+  EXPECT_EQ(std::string(buffer).rfind("ABCDEFGHIJKLMNOPQRSTUV, VID 0x2B01 PID 0x1234, PD 3.0, 255W, FW 255 HW 255", 0),
+            0u);
+  for (size_t i = 256; i < sizeof(buffer); i++)
+    EXPECT_EQ(buffer[i], '#');
+}
+
+TEST(FUSB302BPd, PowerSharingNames) {
+  struct Case {
+    const char *name;
+    PowerSharing sharing;
+  };
+  static constexpr Case CASES[] = {
+      {"unknown", PowerSharing::POWER_SHARING_UNKNOWN},
+      {"seamless", PowerSharing::POWER_SHARING_SEAMLESS},
+      {"interrupts power", PowerSharing::POWER_SHARING_INTERRUPTS_POWER},
+  };
+  for (const auto &c : CASES)
+    EXPECT_STREQ(power_sharing_name(c.sharing), c.name);
+}
+
+TEST(FUSB302BPd, ExtendedHeaderForChunkZero) {
+  struct Case {
+    uint16_t size;
+    uint16_t header;  // chunked, chunk 0, no chunk request, data size
+  };
+  static constexpr Case CASES[] = {{0, 0x8000}, {2, 0x8002}, {25, 0x8019}, {26, 0x801A}};
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << c.size << " bytes");
+    EXPECT_EQ(make_extended_header(c.size), c.header);
+  }
+}
+
+TEST(FUSB302BPd, ParseExtendedData) {
+  struct Case {
+    const char *name;
+    uint16_t header;
+    uint8_t data_size;  // bytes of data packed into the message
+    uint8_t objects;
+    uint8_t capacity;
+    bool extended;
+    bool ok;
+  };
+  static constexpr Case CASES[] = {
+      {"Source_Capabilities_Extended, 25 bytes", 0x8019, 25, 7, 26, true, true},
+      {"Source_Capabilities_Extended, 24 bytes", 0x8018, 24, 7, 26, true, true},
+      {"Manufacturer_Info, 9 bytes", 0x8009, 9, 3, 26, true, true},
+      {"data block fills the capacity", 0x8019, 25, 7, 25, true, true},
+      {"request for the next chunk", 0x8419, 25, 7, 26, true, false},
+      {"chunk 1", 0x8819, 25, 7, 26, true, false},
+      {"data size beyond the message", 0x8019, 25, 4, 26, true, false},
+      {"data size beyond the capacity", 0x8019, 25, 7, 24, true, false},
+      {"not an extended message", 0x8019, 25, 7, 26, false, false},
+      {"no data objects", 0x8019, 25, 0, 26, true, false},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    std::vector<uint8_t> data(c.data_size);
+    for (size_t i = 0; i < data.size(); i++)
+      data[i] = 0x40 + i;
+    const auto objects = extended_objects(data, c.header);
+    PdMsg msg;
+    msg.type = PD_EXT_SOURCE_CAP_EXTENDED;
+    msg.spec_rev = PD_SPEC_REV_3;
+    msg.extended = c.extended;
+    msg.num_of_obj = c.objects;
+    for (size_t i = 0; i < c.objects && i < objects.size(); i++)
+      msg.data_objects[i] = objects[i];
+    uint8_t out[32];
+    memset(out, 0xEE, sizeof(out));
+    size_t size = 99;
+    EXPECT_EQ(parse_extended_data(msg, out, c.capacity, size), c.ok);
+    for (size_t i = c.capacity; i < sizeof(out); i++)
+      EXPECT_EQ(out[i], 0xEE);
+    if (!c.ok)
+      continue;
+    ASSERT_EQ(size, c.data_size);
+    for (size_t i = 0; i < size; i++)
+      EXPECT_EQ(out[i], data[i]);
+  }
+}
+
+TEST(FUSB302BPd, SourceInfoQueriesFillCharger) {
+  FakePhy pd;
+  pd.set_query_source_info(true);
+  pd.attach();
+  pd.receive_source_caps(0, PD_SPEC_REV_3);
+  pd.check_source_info_queries_();
+  pd.receive(PD_CNTRL_ACCEPT, 1);
+  pd.check_source_info_queries_();
+  // Only the request so far: the queries wait for the first PS_RDY
+  ASSERT_EQ(pd.sent.size(), 1u);
+  // Not published while the contract is open
+  EXPECT_EQ(charger_text(pd.source_info_), "");
+  pd.receive(PD_CNTRL_PS_RDY, 2);
+  EXPECT_EQ(charger_text(pd.source_info_), "PD 3.0, 45W");
+  pd.sent.clear();
+
+  pd.check_source_info_queries_();
+  ASSERT_EQ(pd.sent.size(), 1u);
+  EXPECT_EQ(pd.sent[0].type, PD_CNTRL_GET_SOURCE_CAP_EXTENDED);
+  EXPECT_FALSE(pd.sent[0].extended);
+  EXPECT_EQ(pd.sent[0].num_of_obj, 0);
+  EXPECT_EQ(pd.sent[0].spec_rev, PD_SPEC_REV_3);
+  pd.check_source_info_queries_();
+  EXPECT_EQ(pd.sent.size(), 1u);
+  int changes = pd.source_info_changes;
+  pd.receive_extended(PD_EXT_SOURCE_CAP_EXTENDED, 3, source_cap_extended(0x2B01, 0, 65));
+  EXPECT_EQ(pd.sent.size(), 1u);
+  EXPECT_GT(pd.source_info_changes, changes);
+
+  pd.check_source_info_queries_();
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.sent[1].type, PD_EXT_GET_MANUFACTURER_INFO);
+  EXPECT_TRUE(pd.sent[1].extended);
+  EXPECT_EQ(pd.sent[1].spec_rev, PD_SPEC_REV_3);
+  ASSERT_EQ(pd.sent[1].num_of_obj, 1);
+  // Chunked, chunk 0, 2 data bytes: target 0 (port), reference 0
+  EXPECT_EQ(pd.sent[1].data_objects[0], 0x8002u);
+  changes = pd.source_info_changes;
+  pd.receive_extended(PD_EXT_MANUFACTURER_INFO, 4, manufacturer_info(0x2B01, "Anker"));
+  EXPECT_EQ(pd.sent.size(), 2u);
+  EXPECT_GT(pd.source_info_changes, changes);
+
+  // Once per attach
+  for (int i = 0; i < 3; i++) {
+    pd.advance_ms(2001);
+    pd.check_source_info_queries_();
+  }
+  EXPECT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.request_failures, 0);
+  EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+  EXPECT_EQ(charger_text(pd.source_info_), "Anker, VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1");
+  EXPECT_EQ(charger_text(pd.notified_info), charger_text(pd.source_info_));
+}
+
+TEST(FUSB302BPd, MissingSourceInfoIsLeftOut) {
+  enum Answer { ANSWER, NOT_SUPPORTED, REJECT, NO_ANSWER, NO_VENDOR, NAME_NOT_SUPPORTED };
+  struct Case {
+    const char *charger;
+    Answer source_cap;
+    Answer manufacturer;
+  };
+  static constexpr Case CASES[] = {
+      {"Anker, VID 0x2B01 PID 0x1234, PD 3.0, 45W", NOT_SUPPORTED, ANSWER},
+      {"VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1", ANSWER, NOT_SUPPORTED},
+      {"PD 3.0, 45W", REJECT, REJECT},
+      {"PD 3.0, 45W", NO_ANSWER, NO_ANSWER},
+      {"Anker, VID 0x2B01 PID 0x1234, PD 3.0, 45W", NO_ANSWER, ANSWER},
+      {"VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1", ANSWER, NO_VENDOR},
+      {"PD 3.0, 45W", NOT_SUPPORTED, NO_VENDOR},
+      {"VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1", ANSWER, NAME_NOT_SUPPORTED},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << "answers " << c.source_cap << " and " << c.manufacturer);
+    FakePhy pd;
+    pd.negotiate_with_queries();
+    const uint32_t contract = pd.contract().value;
+    uint8_t id = 3;
+    for (const bool source_cap : {true, false}) {
+      pd.check_source_info_queries_();
+      ASSERT_EQ(pd.sent.size(), source_cap ? 1u : 2u);
+      EXPECT_EQ(pd.sent.back().type, source_cap ? PD_CNTRL_GET_SOURCE_CAP_EXTENDED : PD_EXT_GET_MANUFACTURER_INFO);
+      switch (source_cap ? c.source_cap : c.manufacturer) {
+        case ANSWER:
+          if (source_cap) {
+            pd.receive_extended(PD_EXT_SOURCE_CAP_EXTENDED, id++, source_cap_extended(0x2B01, 0, 65));
+          } else {
+            pd.receive_extended(PD_EXT_MANUFACTURER_INFO, id++, manufacturer_info(0x2B01, "Anker"));
+          }
+          break;
+        case NOT_SUPPORTED:
+          pd.receive(PD_CNTRL_NOT_SUPPORTED, id++, {}, PD_SPEC_REV_3);
+          break;
+        case REJECT:
+          pd.receive(PD_CNTRL_REJECT, id++, {}, PD_SPEC_REV_3);
+          break;
+        case NO_ANSWER:
+          pd.advance_ms(2001);
+          break;
+        case NO_VENDOR:
+          pd.receive_extended(PD_EXT_MANUFACTURER_INFO, id++, manufacturer_info(0xFFFF, "Anker"));
+          break;
+        case NAME_NOT_SUPPORTED:
+          pd.receive_extended(PD_EXT_MANUFACTURER_INFO, id++, manufacturer_info(0x2B01, "Not Supported"));
+          break;
+      }
+    }
+    // No retry, no failure, no answer to the answers
+    for (int i = 0; i < 3; i++) {
+      pd.check_source_info_queries_();
+      pd.advance_ms(2001);
+    }
+    EXPECT_EQ(pd.sent.size(), 2u);
+    EXPECT_EQ(pd.request_failures, 0);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.contract().value, contract);
+    EXPECT_EQ(charger_text(pd.source_info_), c.charger);
+  }
+}
+
+TEST(FUSB302BPd, SourceInfoQueriesNeedRevision3AndCharger) {
+  struct Case {
+    const char *name;
+    PdSpecRevision rev;
+    bool query;
+    size_t queries;
+  };
+  static constexpr Case CASES[] = {
+      {"revision 2", PD_SPEC_REV_2, true, 0},
+      {"charger not configured", PD_SPEC_REV_3, false, 0},
+      {"revision 3 with charger", PD_SPEC_REV_3, true, 2},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.set_query_source_info(c.query);
+    pd.attach();
+    pd.negotiate(c.rev);
+    // Unanswered queries time out and are not repeated
+    for (int i = 0; i < 4; i++) {
+      pd.check_source_info_queries_();
+      pd.advance_ms(2001);
+    }
+    EXPECT_EQ(pd.sent.size(), c.queries);
+    EXPECT_EQ(pd.request_failures, 0);
+  }
+}
+
+TEST(FUSB302BPd, SourceInfoQueriesWaitForSinkTxOk) {
+  FakePhy pd;
+  pd.tx_ok = false;
+  pd.negotiate_with_queries();
+  pd.check_source_info_queries_();
+  pd.check_source_info_queries_();
+  EXPECT_TRUE(pd.sent.empty());
+  EXPECT_GT(pd.tx_ok_checks, 0);
+
+  pd.tx_ok = true;
+  pd.check_source_info_queries_();
+  ASSERT_EQ(pd.sent.size(), 1u);
+  EXPECT_EQ(pd.sent[0].type, PD_CNTRL_GET_SOURCE_CAP_EXTENDED);
+  pd.receive_extended(PD_EXT_SOURCE_CAP_EXTENDED, 3, source_cap_extended(0x2B01, 0, 65));
+
+  pd.tx_ok = false;
+  pd.check_source_info_queries_();
+  EXPECT_EQ(pd.sent.size(), 1u);
+  pd.tx_ok = true;
+  pd.check_source_info_queries_();
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.sent[1].type, PD_EXT_GET_MANUFACTURER_INFO);
+}
+
+TEST(FUSB302BPd, SourceInfoQueriesWaitForDuePpsKeepalive) {
+  struct Case {
+    uint32_t since_accept_ms;
+    bool query;
+  };
+  // Time on the host keeps running, so the cases keep 50 ms of margin to the 1 s lead
+  static constexpr Case CASES[] = {{6900, true}, {7050, false}, {8000, false}};
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(::testing::Message() << c.since_accept_ms << " ms after the Accept");
+    FakePhy pd;
+    pd.set_query_source_info(true);
+    pd.negotiate_pps(7.4f);
+    const uint32_t rdo = pd.sent[0].data_objects[0];
+    pd.advance_ms(c.since_accept_ms);
+    pd.check_source_info_queries_();
+    if (c.query) {
+      ASSERT_EQ(pd.sent.size(), 2u);
+      EXPECT_EQ(pd.sent[1].type, PD_CNTRL_GET_SOURCE_CAP_EXTENDED);
+      continue;
+    }
+    EXPECT_EQ(pd.sent.size(), 1u);
+    // The keepalive goes first, and the queries follow its answer
+    pd.advance_ms(8000 - c.since_accept_ms);
+    pd.check_pps_keepalive_();
+    ASSERT_EQ(pd.sent.size(), 2u);
+    EXPECT_EQ(pd.sent[1].type, PD_DATA_REQUEST);
+    EXPECT_EQ(pd.sent[1].data_objects[0], rdo);
+    pd.receive(PD_CNTRL_ACCEPT, 3);
+    pd.receive(PD_CNTRL_PS_RDY, 4);
+    pd.check_source_info_queries_();
+    ASSERT_EQ(pd.sent.size(), 3u);
+    EXPECT_EQ(pd.sent[2].type, PD_CNTRL_GET_SOURCE_CAP_EXTENDED);
+  }
+}
+
+TEST(FUSB302BPd, PpsKeepaliveIsNotDelayedBySourceInfoQuery) {
+  FakePhy pd;
+  pd.set_query_source_info(true);
+  pd.negotiate_pps(7.4f);
+  const uint32_t rdo = pd.sent[0].data_objects[0];
+  const uint32_t contract = pd.contract().value;
+  pd.advance_ms(6900);
+  pd.check_source_info_queries_();
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.sent[1].type, PD_CNTRL_GET_SOURCE_CAP_EXTENDED);
+
+  // The source has not answered when the keepalive is due
+  pd.advance_ms(1100);
+  pd.check_pps_keepalive_();
+  ASSERT_EQ(pd.sent.size(), 3u);
+  EXPECT_EQ(pd.sent[2].type, PD_DATA_REQUEST);
+  EXPECT_EQ(pd.sent[2].data_objects[0], rdo);
+  pd.receive(PD_CNTRL_ACCEPT, 3);
+  pd.receive(PD_CNTRL_PS_RDY, 4);
+  EXPECT_FALSE(pd.pps_keepalive_due_within_(7000));
+  EXPECT_FALSE(pd.pps_keepalive_lost_());
+  EXPECT_EQ(pd.request_failures, 0);
+  EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+  EXPECT_EQ(pd.contract().value, contract);
+}
+
+TEST(FUSB302BPd, NewSourceCapsDuringSourceInfoQueryAreAnswered) {
+  FakePhy pd;
+  pd.negotiate_with_queries();
+  pd.check_source_info_queries_();
+  ASSERT_EQ(pd.sent.size(), 1u);
+  pd.set_request_voltage(9);
+  pd.receive_source_caps(3, PD_SPEC_REV_3);
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.sent[1].type, PD_DATA_REQUEST);
+  EXPECT_EQ(pd.sent[1].data_objects[0] >> 28, 2u);
+  pd.receive(PD_CNTRL_ACCEPT, 4);
+  pd.receive(PD_CNTRL_PS_RDY, 5);
+  EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+  EXPECT_FLOAT_EQ(pd.contract().voltage(), 9.0f);
+  EXPECT_EQ(pd.request_failures, 0);
+}
+
+TEST(FUSB302BPd, UserRequestSkipsSourceInfoQuery) {
+  FakePhy pd;
+  pd.negotiate_with_queries();
+  pd.check_source_info_queries_();
+  ASSERT_EQ(pd.sent.size(), 1u);
+  ASSERT_TRUE(pd.check_ams_());
+  // What the PHY does when a new voltage is requested: the request's sequence can start at once
+  pd.skip_source_info_queries_();
+  EXPECT_FALSE(pd.check_ams_());
+  pd.advance_ms(2001);
+  EXPECT_FALSE(pd.check_ams_());
+  EXPECT_EQ(pd.request_failures, 0);
+  EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+}
+
+TEST(FUSB302BPd, SourceInfoIsClearedOnReset) {
+  struct Case {
+    const char *name;
+    void (*reset)(FakePhy &pd);
+  };
+  static constexpr Case CASES[] = {
+      {"detach",
+       [](FakePhy &pd) {
+         pd.detach();
+         pd.attach();
+       }},
+      {"hard reset", [](FakePhy &pd) { pd.hard_reset(); }},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_with_queries();
+    pd.check_source_info_queries_();
+    pd.receive_extended(PD_EXT_SOURCE_CAP_EXTENDED, 3, source_cap_extended(0x2B01, 0, 65));
+    pd.check_source_info_queries_();
+    pd.receive_extended(PD_EXT_MANUFACTURER_INFO, 4, manufacturer_info(0x2B01, "Anker"));
+    ASSERT_EQ(charger_text(pd.source_info_), "Anker, VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1");
+
+    c.reset(pd);
+    // Nothing to publish until the new capabilities are known
+    EXPECT_EQ(charger_text(pd.source_info_), "");
+    EXPECT_EQ(charger_text(pd.notified_info), "");
+    pd.negotiate(PD_SPEC_REV_3);
+    EXPECT_EQ(charger_text(pd.source_info_), "PD 3.0, 45W");
+    // The next contract queries again
+    pd.check_source_info_queries_();
+    ASSERT_EQ(pd.sent.size(), 1u);
+    EXPECT_EQ(pd.sent[0].type, PD_CNTRL_GET_SOURCE_CAP_EXTENDED);
+  }
+}
+
+TEST(FUSB302BPd, ChargerTextFollowsState) {
+  struct Case {
+    const char *name;
+    void (*steps)(FakePhy &pd);
+    const char *charger;  // empty: not published
+  };
+  static constexpr Case CASES[] = {
+      {"waiting for capabilities", [](FakePhy &pd) { pd.attach(); }, ""},
+      {"request rejected",
+       [](FakePhy &pd) {
+         pd.attach();
+         pd.receive_source_caps(0, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_REJECT, 1);
+       },
+       "PD 3.0, 45W"},
+      {"request not answered",
+       [](FakePhy &pd) {
+         pd.attach();
+         pd.receive_source_caps(0, PD_SPEC_REV_3);
+         pd.advance_ms(2001);
+         pd.check_ams_();
+       },
+       "PD 3.0, 45W"},
+      {"no capabilities",
+       [](FakePhy &pd) {
+         pd.attach();
+         pd.set_state_and_contract_(PdState::PD_STATE_PD_TIMEOUT, DEFAULT_CONTRACT);
+       },
+       "USB-C, no PD"},
+      // The stored caps are kept for the power sharing decision, but none arrived in this attach
+      {"no capabilities after a short loss",
+       [](FakePhy &pd) {
+         pd.negotiate_with_queries();
+         pd.detach();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         pd.attach();
+         pd.set_state_and_contract_(PdState::PD_STATE_PD_TIMEOUT, DEFAULT_CONTRACT);
+       },
+       "USB-C, no PD"},
+      {"contract after a rejected request",
+       [](FakePhy &pd) {
+         pd.attach();
+         pd.receive_source_caps(0, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_REJECT, 1);
+         pd.receive_source_caps(2, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_ACCEPT, 3);
+         pd.receive(PD_CNTRL_PS_RDY, 4);
+       },
+       "PD 3.0, 45W"},
+      {"detached after a contract",
+       [](FakePhy &pd) {
+         pd.negotiate_with_queries();
+         pd.detach();
+       },
+       "Detached"},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    c.steps(pd);
+    EXPECT_EQ(charger_text(pd.source_info_), c.charger);
+    EXPECT_EQ(charger_text(pd.notified_info), c.charger);
+  }
+}
+
+// Ways to abort a query in flight, each ending in a new explicit contract; `id` is the source's next MessageID
+struct QueryAbort {
+  const char *name;
+  void (*abort)(FakePhy &pd, uint8_t &id);
+};
+static constexpr QueryAbort QUERY_ABORTS[] = {
+    {"user request",
+     [](FakePhy &pd, uint8_t &id) {
+       // What the PHY does for a new voltage, before it asks for the capabilities
+       pd.skip_source_info_queries_();
+       pd.receive_source_caps(id++, PD_SPEC_REV_3);
+       pd.receive(PD_CNTRL_ACCEPT, id++);
+       pd.receive(PD_CNTRL_PS_RDY, id++);
+     }},
+    {"new source capabilities",
+     [](FakePhy &pd, uint8_t &id) {
+       pd.receive_source_caps(id++, PD_SPEC_REV_3);
+       pd.receive(PD_CNTRL_ACCEPT, id++);
+       pd.receive(PD_CNTRL_PS_RDY, id++);
+     }},
+    {"soft reset from the source",
+     [](FakePhy &pd, uint8_t &id) {
+       pd.receive(PD_CNTRL_SOFT_RESET, 0, {}, PD_SPEC_REV_3);
+       id = 1;
+       pd.receive_source_caps(id++, PD_SPEC_REV_3);
+       pd.receive(PD_CNTRL_ACCEPT, id++);
+       pd.receive(PD_CNTRL_PS_RDY, id++);
+     }},
+    {"soft reset from the sink",
+     [](FakePhy &pd, uint8_t &id) {
+       pd.reset_protocol_(false);
+       id = 0;
+       pd.receive_source_caps(id++, PD_SPEC_REV_3);
+       pd.receive(PD_CNTRL_ACCEPT, id++);
+       pd.receive(PD_CNTRL_PS_RDY, id++);
+     }},
+};
+
+TEST(FUSB302BPd, SourceInfoQueriesAfterEarlyInterruption) {
+  struct Case {
+    const char *name;
+    uint8_t (*negotiate)(FakePhy &pd);  // returns the source's next MessageID
+  };
+  static constexpr Case CASES[] = {
+      {"user request before Source_Capabilities",
+       [](FakePhy &pd) -> uint8_t {
+         pd.skip_source_info_queries_();
+         pd.receive_source_caps(0, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_ACCEPT, 1);
+         pd.receive(PD_CNTRL_PS_RDY, 2);
+         return 3;
+       }},
+      {"user request before PS_RDY",
+       [](FakePhy &pd) -> uint8_t {
+         pd.receive_source_caps(0, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_ACCEPT, 1);
+         pd.skip_source_info_queries_();
+         pd.receive(PD_CNTRL_PS_RDY, 2);
+         return 3;
+       }},
+      {"soft reset from the source before the first contract",
+       [](FakePhy &pd) -> uint8_t {
+         pd.receive_source_caps(0, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_SOFT_RESET, 0, {}, PD_SPEC_REV_3);
+         pd.receive_source_caps(1, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_ACCEPT, 2);
+         pd.receive(PD_CNTRL_PS_RDY, 3);
+         return 4;
+       }},
+      // After a cold start the charger sends no capabilities until the sink sends Soft_Reset
+      {"soft reset from the sink after a cold start",
+       [](FakePhy &pd) -> uint8_t {
+         pd.reset_protocol_(false);
+         pd.receive_source_caps(0, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_ACCEPT, 1);
+         pd.receive(PD_CNTRL_PS_RDY, 2);
+         return 3;
+       }},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.set_query_source_info(true);
+    pd.attach();
+    uint8_t id = c.negotiate(pd);
+    ASSERT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    pd.sent.clear();
+    pd.check_source_info_queries_();
+    ASSERT_EQ(pd.sent.size(), 1u);
+    EXPECT_EQ(pd.sent[0].type, PD_CNTRL_GET_SOURCE_CAP_EXTENDED);
+    pd.receive_extended(PD_EXT_SOURCE_CAP_EXTENDED, id++, source_cap_extended(0x2B01, 0, 65));
+    pd.check_source_info_queries_();
+    ASSERT_EQ(pd.sent.size(), 2u);
+    EXPECT_EQ(pd.sent[1].type, PD_EXT_GET_MANUFACTURER_INFO);
+    pd.receive_extended(PD_EXT_MANUFACTURER_INFO, id++, manufacturer_info(0x2B01, "Anker"));
+    EXPECT_EQ(charger_text(pd.source_info_), "Anker, VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1");
+    EXPECT_EQ(pd.request_failures, 0);
+  }
+}
+
+TEST(FUSB302BPd, AbortedSourceInfoQueryIsSentAgain) {
+  for (const auto &a : QUERY_ABORTS) {
+    for (const bool manufacturer : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << a.name << " during "
+                                        << (manufacturer ? "Get_Manufacturer_Info" : "Get_Source_Cap_Extended"));
+      FakePhy pd;
+      pd.negotiate_with_queries();
+      uint8_t id = 3;
+      pd.check_source_info_queries_();
+      if (manufacturer) {
+        pd.receive_extended(PD_EXT_SOURCE_CAP_EXTENDED, id++, source_cap_extended(0x2B01, 0, 65));
+        pd.check_source_info_queries_();
+      }
+      ASSERT_EQ(pd.count_source_info_queries(manufacturer), 1u);
+
+      a.abort(pd, id);
+      ASSERT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+      pd.check_source_info_queries_();
+      EXPECT_EQ(pd.count_source_info_queries(manufacturer), 2u);
+      if (!manufacturer) {
+        pd.receive_extended(PD_EXT_SOURCE_CAP_EXTENDED, id++, source_cap_extended(0x2B01, 0, 65));
+        pd.check_source_info_queries_();
+      }
+      pd.receive_extended(PD_EXT_MANUFACTURER_INFO, id++, manufacturer_info(0x2B01, "Anker"));
+      for (int i = 0; i < 3; i++) {
+        pd.advance_ms(2001);
+        pd.check_source_info_queries_();
+      }
+      EXPECT_EQ(pd.count_source_info_queries(false), manufacturer ? 1u : 2u);
+      EXPECT_EQ(pd.count_source_info_queries(true), manufacturer ? 2u : 1u);
+      EXPECT_EQ(pd.request_failures, 0);
+      EXPECT_EQ(charger_text(pd.source_info_), "Anker, VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1");
+    }
+  }
+}
+
+TEST(FUSB302BPd, SourceInfoQuerySentAtMostTwicePerAttach) {
+  for (const auto &a : QUERY_ABORTS) {
+    for (const bool manufacturer : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << a.name << " during "
+                                        << (manufacturer ? "Get_Manufacturer_Info" : "Get_Source_Cap_Extended"));
+      FakePhy pd;
+      pd.negotiate_with_queries();
+      uint8_t id = 3;
+      pd.check_source_info_queries_();
+      if (manufacturer) {
+        pd.receive_extended(PD_EXT_SOURCE_CAP_EXTENDED, id++, source_cap_extended(0x2B01, 0, 65));
+        pd.check_source_info_queries_();
+      }
+      // Aborted in flight twice
+      for (int i = 0; i < 2; i++) {
+        a.abort(pd, id);
+        pd.check_source_info_queries_();
+      }
+      EXPECT_EQ(pd.count_source_info_queries(manufacturer), 2u);
+      // The other query still runs; Get_Manufacturer_Info follows a given-up Get_Source_Cap_Extended
+      EXPECT_EQ(pd.count_source_info_queries(!manufacturer), 1u);
+      if (!manufacturer)
+        EXPECT_EQ(pd.sent.back().type, PD_EXT_GET_MANUFACTURER_INFO);
+      for (int i = 0; i < 3; i++) {
+        pd.advance_ms(2001);
+        pd.check_source_info_queries_();
+      }
+      EXPECT_EQ(pd.count_source_info_queries(manufacturer), 2u);
+      EXPECT_EQ(pd.request_failures, 0);
+
+      // A new attach starts over
+      pd.detach();
+      pd.attach();
+      pd.negotiate(PD_SPEC_REV_3);
+      pd.check_source_info_queries_();
+      ASSERT_EQ(pd.sent.size(), 1u);
+      EXPECT_EQ(pd.sent[0].type, PD_CNTRL_GET_SOURCE_CAP_EXTENDED);
+    }
+  }
+}
+
+TEST(FUSB302BPd, PowerSharing) {
+  struct Case {
+    const char *name;
+    // Runs after the start below and returns the source's next MessageID for the final Source_Capabilities
+    uint8_t (*steps)(FakePhy &pd);
+    uint32_t changes;  // on_source_capabilities_change in total
+    PowerSharing sharing;
+    bool contract;  // false: the request for the full offer was rejected, else a revision 3 contract
+    bool shared;    // the final offer is the shared one (2 objects), else the full one (4 objects)
+    bool reject;    // the request for the final offer is rejected (PD_TIMEOUT after a loss), else accepted
+  };
+  static constexpr Case CASES[] = {
+      {"seamless", [](FakePhy &) -> uint8_t { return 3; }, 1, PowerSharing::POWER_SHARING_SEAMLESS, true, true, false},
+      {"same offer again", [](FakePhy &) -> uint8_t { return 3; }, 0, PowerSharing::POWER_SHARING_UNKNOWN, true, false,
+       false},
+      {"seamless, then the same offer again",
+       [](FakePhy &pd) -> uint8_t {
+         pd.receive_shared_caps(3);
+         pd.receive(PD_CNTRL_ACCEPT, 4);
+         pd.receive(PD_CNTRL_PS_RDY, 5);
+         return 6;
+       },
+       1, PowerSharing::POWER_SHARING_SEAMLESS, true, true, false},
+      {"different offer without a contract", [](FakePhy &) -> uint8_t { return 2; }, 0,
+       PowerSharing::POWER_SHARING_UNKNOWN, false, true, false},
+      {"VBUS lost, different offer within 5 s",
+       [](FakePhy &pd) -> uint8_t {
+         pd.detach();
+         pd.advance_ms(4900);
+         pd.check_source_info_();
+         pd.attach();
+         return 0;
+       },
+       1, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, true, false},
+      {"hard reset, different offer",
+       [](FakePhy &pd) -> uint8_t {
+         pd.hard_reset();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         return 0;
+       },
+       1, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, true, false},
+      {"hard reset, different offer, negotiation ends without PD",
+       [](FakePhy &pd) -> uint8_t {
+         pd.hard_reset();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         return 0;
+       },
+       1, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, true, true},
+      // Accept for a new voltage received, PS_RDY still missing: the explicit contract ends with the loss
+      {"VBUS lost during a transition, different offer",
+       [](FakePhy &pd) -> uint8_t {
+         pd.set_request_voltage(9);
+         pd.receive_source_caps(3, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_ACCEPT, 4);
+         EXPECT_EQ(pd.get_state(), PdState::PD_STATE_TRANSITION);
+         pd.detach();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         pd.attach();
+         return 0;
+       },
+       1, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, true, false},
+      {"hard reset during a transition, different offer",
+       [](FakePhy &pd) -> uint8_t {
+         pd.set_request_voltage(9);
+         pd.receive_source_caps(3, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_ACCEPT, 4);
+         EXPECT_EQ(pd.get_state(), PdState::PD_STATE_TRANSITION);
+         pd.hard_reset();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         return 0;
+       },
+       1, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, true, false},
+      {"VBUS lost, same offer",
+       [](FakePhy &pd) -> uint8_t {
+         pd.detach();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         pd.attach();
+         return 0;
+       },
+       0, PowerSharing::POWER_SHARING_UNKNOWN, true, false, false},
+      {"hard reset, same offer",
+       [](FakePhy &pd) -> uint8_t {
+         pd.hard_reset();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         return 0;
+       },
+       0, PowerSharing::POWER_SHARING_UNKNOWN, true, false, false},
+      {"VBUS lost without a contract",
+       [](FakePhy &pd) -> uint8_t {
+         pd.detach();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         pd.attach();
+         return 0;
+       },
+       0, PowerSharing::POWER_SHARING_UNKNOWN, false, true, false},
+      {"detached longer than 5 s",
+       [](FakePhy &pd) -> uint8_t {
+         pd.detach();
+         pd.advance_ms(5100);
+         pd.check_source_info_();
+         EXPECT_EQ(pd.source_info_.caps.count, 0);
+         pd.attach();
+         return 0;
+       },
+       0, PowerSharing::POWER_SHARING_UNKNOWN, true, true, false},
+      {"detached longer than 5 s after a seamless change",
+       [](FakePhy &pd) -> uint8_t {
+         pd.receive_shared_caps(3);
+         pd.receive(PD_CNTRL_ACCEPT, 4);
+         pd.receive(PD_CNTRL_PS_RDY, 5);
+         pd.detach();
+         EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_SEAMLESS);
+         pd.advance_ms(5100);
+         pd.check_source_info_();
+         EXPECT_EQ(pd.source_info_.caps.count, 0);
+         EXPECT_EQ(pd.notified_info.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+         pd.attach();
+         return 0;
+       },
+       1, PowerSharing::POWER_SHARING_UNKNOWN, true, false, false},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+    pd.attach();
+    if (c.contract) {
+      pd.negotiate(PD_SPEC_REV_3);
+    } else {
+      pd.receive_source_caps(0, PD_SPEC_REV_3);
+      pd.receive(PD_CNTRL_REJECT, 1);
+      ASSERT_EQ(pd.get_state(), PdState::PD_STATE_PD_TIMEOUT);
+    }
+    uint8_t id = c.steps(pd);
+    const PowerSharing sharing_before = pd.source_info_.power_sharing;
+    const uint32_t changes_before = pd.source_info_.changes;
+    if (c.shared) {
+      pd.receive_shared_caps(id++);
+    } else {
+      pd.receive_source_caps(id++, PD_SPEC_REV_3);
+    }
+    // The supply selection works as before: a request for the new offer
+    EXPECT_EQ(pd.sent.back().type, PD_DATA_REQUEST);
+    EXPECT_EQ(pd.source_info_.caps.count, c.shared ? 2 : 4);
+    // The change completes with the negotiation, so the charger text is up to date when the trigger fires
+    EXPECT_EQ(pd.source_info_.power_sharing, sharing_before);
+    EXPECT_EQ(pd.source_info_.changes, changes_before);
+    EXPECT_EQ(pd.notified_info.changes, changes_before);
+    if (c.reject) {
+      pd.receive(PD_CNTRL_REJECT, id++);
+      EXPECT_EQ(pd.get_state(), PdState::PD_STATE_PD_TIMEOUT);
+    } else {
+      pd.receive(PD_CNTRL_ACCEPT, id++);
+      EXPECT_EQ(pd.source_info_.changes, changes_before);
+      pd.receive(PD_CNTRL_PS_RDY, id++);
+      EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    }
+    EXPECT_EQ(pd.source_info_.power_sharing, c.sharing);
+    EXPECT_EQ(pd.source_info_.changes, c.changes);
+    EXPECT_LE(pd.source_info_.changes, changes_before + 1);
+    // The main loop is told after the new offer is stored, so the trigger sees it
+    EXPECT_EQ(pd.notified_info.power_sharing, c.sharing);
+    EXPECT_EQ(pd.notified_info.changes, c.changes);
+    EXPECT_TRUE(pd.notified_info.caps == pd.source_info_.caps);
+    if (pd.source_info_.changes == changes_before)
+      continue;
+    // The snapshot that raises `changes` already has a charger text to publish in the same pass
+    EXPECT_TRUE(pd.notified_info_at_change.caps == pd.source_info_.caps);
+    EXPECT_EQ(pd.notified_info_at_change.power_sharing, c.sharing);
+    EXPECT_NE(charger_text(pd.notified_info_at_change), "");
+  }
+}
+
+TEST(FUSB302BPd, SeamlessChangeCompletesWhenRequestFails) {
+  struct Case {
+    const char *name;
+    // Ends the request for the new offer without a new contract; `id` is the source's next MessageID
+    void (*fail)(FakePhy &pd, uint8_t &id);
+    bool send_fails;
+  };
+  static constexpr Case CASES[] = {
+      {"Reject", [](FakePhy &pd, uint8_t &id) { pd.receive(PD_CNTRL_REJECT, id++ % 8); }, false},
+      {"no answer",
+       [](FakePhy &pd, uint8_t &) {
+         pd.advance_ms(2001);
+         pd.check_ams_();
+       },
+       false},
+      {"Wait retries exhausted",
+       [](FakePhy &pd, uint8_t &id) {
+         for (int i = 0; i < 20 && pd.request_failures == 0; i++) {
+           pd.receive(PD_CNTRL_WAIT, id++ % 8);
+           pd.advance_ms(101);
+           pd.check_request_retry_();
+         }
+       },
+       false},
+      {"send failure", [](FakePhy &, uint8_t &) {}, true},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.attach();
+    pd.negotiate(PD_SPEC_REV_3);
+    const uint32_t contract = pd.contract().value;
+    uint8_t id = 3;
+    pd.send_ok = !c.send_fails;
+    pd.receive_shared_caps(id++);
+    pd.send_ok = true;
+    EXPECT_EQ(pd.send_attempts, 2);
+    c.fail(pd, id);
+    EXPECT_FALSE(pd.check_ams_());
+    // The old contract stays, and the failure is reported as before
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.contract().value, contract);
+    EXPECT_EQ(pd.request_failures, 1);
+    // The change of offer completes with the failed request, once
+    EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_SEAMLESS);
+    EXPECT_EQ(pd.source_info_.changes, 1u);
+    EXPECT_EQ(pd.notified_info.changes, 1u);
+    EXPECT_EQ(pd.notified_info_at_change.changes, 1u);
+    EXPECT_EQ(pd.notified_info_at_change.power_sharing, PowerSharing::POWER_SHARING_SEAMLESS);
+    EXPECT_EQ(pd.notified_info_at_change.caps.count, 2);
+    EXPECT_NE(charger_text(pd.notified_info_at_change), "");
+
+    // A later successful negotiation for the same offer does not count it again
+    pd.receive_shared_caps(id++ % 8);
+    pd.receive(PD_CNTRL_ACCEPT, id++ % 8);
+    pd.receive(PD_CNTRL_PS_RDY, id++ % 8);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.request_failures, 1);
+    EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_SEAMLESS);
+    EXPECT_EQ(pd.source_info_.changes, 1u);
+    EXPECT_EQ(pd.notified_info.changes, 1u);
+  }
+}
+
+TEST(FUSB302BPd, ChangeInNegotiationSurvivesPowerLoss) {
+  enum Offer : uint8_t { OFFER_B, OFFER_C };
+  struct Case {
+    const char *name;
+    void (*loss)(FakePhy &pd);  // ends with the source attached again, its next MessageID 0
+    uint32_t changes;
+    Offer offer_after_loss;
+    PowerSharing sharing;
+    bool accepted;  // the loss comes after the Accept for offer B (TRANSITION), else while waiting for it
+    bool reject;    // the request after the loss is rejected (PD_TIMEOUT), else accepted
+  };
+  static constexpr Case CASES[] = {
+      {"VBUS lost in transition, back with B",
+       [](FakePhy &pd) {
+         pd.detach();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         pd.attach();
+       },
+       1, OFFER_B, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, false},
+      {"hard reset in transition, back with B",
+       [](FakePhy &pd) {
+         pd.hard_reset();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+       },
+       1, OFFER_B, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, false},
+      {"VBUS lost in transition, back with C",
+       [](FakePhy &pd) {
+         pd.detach();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         pd.attach();
+       },
+       1, OFFER_C, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, false},
+      {"VBUS lost in transition, back after more than 5 s",
+       [](FakePhy &pd) {
+         pd.detach();
+         pd.advance_ms(5100);
+         pd.check_source_info_();
+         EXPECT_EQ(pd.source_info_.caps.count, 0);
+         EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+         pd.attach();
+       },
+       0, OFFER_B, PowerSharing::POWER_SHARING_UNKNOWN, true, false},
+      {"VBUS lost while waiting for Accept, back with B",
+       [](FakePhy &pd) {
+         pd.detach();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+         pd.attach();
+       },
+       1, OFFER_B, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, false, false},
+      {"hard reset in transition, back with B, request rejected",
+       [](FakePhy &pd) {
+         pd.hard_reset();
+         pd.advance_ms(1000);
+         pd.check_source_info_();
+       },
+       1, OFFER_B, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true, true},
+  };
+  // Offer B is the shared offer; offer C is a third one
+  auto receive_offer = [](FakePhy &pd, Offer offer, uint8_t id) {
+    if (offer == OFFER_B) {
+      pd.receive_shared_caps(id);
+    } else {
+      pd.receive(PD_DATA_SOURCE_CAP, id, {fixed_pdo(5000, 3000), fixed_pdo(9000, 1500), fixed_pdo(15000, 2000)},
+                 PD_SPEC_REV_3);
+    }
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.attach();
+    pd.negotiate(PD_SPEC_REV_3);  // offer A, 5 V
+    // A new voltage, so the Accept for offer B starts a transition
+    pd.set_request_voltage(9);
+    pd.receive_shared_caps(3);
+    if (c.accepted) {
+      pd.receive(PD_CNTRL_ACCEPT, 4);
+      ASSERT_EQ(pd.get_state(), PdState::PD_STATE_TRANSITION);
+    }
+    EXPECT_EQ(pd.source_info_.changes, 0u);
+    c.loss(pd);
+
+    receive_offer(pd, c.offer_after_loss, 0);
+    EXPECT_EQ(pd.sent.back().type, PD_DATA_REQUEST);
+    EXPECT_EQ(pd.source_info_.changes, 0u);
+    if (c.reject) {
+      pd.receive(PD_CNTRL_REJECT, 1);
+      EXPECT_EQ(pd.get_state(), PdState::PD_STATE_PD_TIMEOUT);
+    } else {
+      pd.receive(PD_CNTRL_ACCEPT, 1);
+      EXPECT_EQ(pd.source_info_.changes, 0u);
+      pd.receive(PD_CNTRL_PS_RDY, 2);
+      EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    }
+    EXPECT_EQ(pd.source_info_.power_sharing, c.sharing);
+    EXPECT_EQ(pd.source_info_.changes, c.changes);
+    EXPECT_EQ(pd.notified_info.power_sharing, c.sharing);
+    EXPECT_EQ(pd.notified_info.changes, c.changes);
+    if (c.changes != 0) {
+      EXPECT_EQ(pd.notified_info_at_change.power_sharing, c.sharing);
+      EXPECT_TRUE(pd.notified_info_at_change.caps == pd.source_info_.caps);
+      EXPECT_NE(charger_text(pd.notified_info_at_change), "");
+    }
+
+    // The same offer again later is not counted a second time
+    receive_offer(pd, c.offer_after_loss, 3);
+    pd.receive(PD_CNTRL_ACCEPT, 4);
+    pd.receive(PD_CNTRL_PS_RDY, 5);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.source_info_.power_sharing, c.sharing);
+    EXPECT_EQ(pd.source_info_.changes, c.changes);
+    EXPECT_EQ(pd.notified_info.changes, c.changes);
+  }
+}
+
+TEST(FUSB302BPd, CapabilitiesWithinWindowEndIt) {
+  struct Case {
+    const char *name;
+    uint32_t caps_after_ms;  // after the hard reset; 0: no capabilities within 5 s
+    uint32_t changes;
+    PowerSharing sharing;
+    bool reject;  // the request for the changed offer is rejected (PD_TIMEOUT), else PS_RDY
+  };
+  static constexpr Case CASES[] = {
+      {"changed caps at 4.9 s, PS_RDY at 5.1 s", 4900, 1, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, false},
+      {"changed caps at 4.9 s, Reject at 5.1 s", 4900, 1, PowerSharing::POWER_SHARING_INTERRUPTS_POWER, true},
+      {"no caps within 5 s", 0, 0, PowerSharing::POWER_SHARING_UNKNOWN, false},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.attach();
+    pd.negotiate(PD_SPEC_REV_3);
+    pd.hard_reset();
+    if (c.caps_after_ms == 0) {
+      pd.advance_ms(5100);
+      pd.check_source_info_();
+      EXPECT_EQ(pd.source_info_.caps.count, 0);
+      EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+    } else {
+      pd.advance_ms(c.caps_after_ms);
+      pd.check_source_info_();
+    }
+    pd.receive_shared_caps(0);
+    // Past the 5 s after the hard reset; what the PHY checks on every pass
+    if (c.caps_after_ms != 0)
+      pd.advance_ms(5100 - c.caps_after_ms);
+    pd.check_source_info_();
+    EXPECT_EQ(pd.source_info_.caps.count, 2);
+    if (c.reject) {
+      pd.receive(PD_CNTRL_REJECT, 1);
+      EXPECT_EQ(pd.get_state(), PdState::PD_STATE_PD_TIMEOUT);
+    } else {
+      pd.receive(PD_CNTRL_ACCEPT, 1);
+      pd.receive(PD_CNTRL_PS_RDY, 2);
+      EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    }
+    pd.check_source_info_();
+    EXPECT_EQ(pd.source_info_.power_sharing, c.sharing);
+    EXPECT_EQ(pd.source_info_.changes, c.changes);
+    EXPECT_EQ(pd.notified_info.power_sharing, c.sharing);
+    EXPECT_EQ(pd.notified_info.changes, c.changes);
+    EXPECT_EQ(pd.source_info_.caps.count, 2);
+    EXPECT_EQ(charger_text(pd.source_info_).rfind("PD 3.0", 0), 0u);
+    if (c.changes != 0) {
+      EXPECT_TRUE(pd.notified_info_at_change.caps == pd.source_info_.caps);
+      EXPECT_EQ(charger_text(pd.notified_info_at_change).rfind("PD 3.0", 0), 0u);
+    }
+  }
+}
+
+TEST(FUSB302BPd, ChipErrorForgetsAttachment) {
+  struct Case {
+    const char *name;
+    void (*before)(FakePhy &pd);  // runs in a revision 3 contract for the full offer, next MessageID 3
+    uint32_t changes;             // counted before the chip error
+    bool shared_after;            // the offer after recovery is the shared one, else the full one
+  };
+  static constexpr Case CASES[] = {
+      {"after a seamless change",
+       [](FakePhy &pd) {
+         pd.receive_shared_caps(3);
+         pd.receive(PD_CNTRL_ACCEPT, 4);
+         pd.receive(PD_CNTRL_PS_RDY, 5);
+         EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_SEAMLESS);
+       },
+       1, false},
+      {"while a change is pending",
+       [](FakePhy &pd) {
+         pd.set_request_voltage(9);
+         pd.receive_shared_caps(3);
+         pd.receive(PD_CNTRL_ACCEPT, 4);
+         EXPECT_EQ(pd.get_state(), PdState::PD_STATE_TRANSITION);
+       },
+       0, true},
+      {"in the loss window after a hard reset", [](FakePhy &pd) { pd.hard_reset(); }, 0, true},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.attach();
+    pd.negotiate(PD_SPEC_REV_3);
+    c.before(pd);
+    ASSERT_EQ(pd.source_info_.changes, c.changes);
+
+    pd.chip_error();
+    EXPECT_EQ(pd.source_info_.caps.count, 0);
+    EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+    EXPECT_EQ(pd.source_info_.changes, c.changes);
+    EXPECT_EQ(pd.notified_info.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+    EXPECT_EQ(pd.notified_info.caps.count, 0);
+    EXPECT_EQ(pd.notified_info.changes, c.changes);
+
+    // Recovered and attached again within 5 s, with a different offer than before the error
+    pd.advance_ms(1000);
+    pd.check_source_info_();
+    pd.attach();
+    if (c.shared_after) {
+      pd.receive_shared_caps(0);
+    } else {
+      pd.receive_source_caps(0, PD_SPEC_REV_3);
+    }
+    pd.receive(PD_CNTRL_ACCEPT, 1);
+    pd.receive(PD_CNTRL_PS_RDY, 2);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+    EXPECT_EQ(pd.source_info_.changes, c.changes);
+    EXPECT_EQ(pd.notified_info.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+    EXPECT_EQ(pd.notified_info.changes, c.changes);
   }
 }
 
