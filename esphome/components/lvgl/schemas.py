@@ -25,7 +25,6 @@ from esphome.const import (
     CONF_X,
     CONF_Y,
 )
-from esphome.core import TimePeriod
 from esphome.core.config import StartupCallback
 from esphome.schema_extractors import (
     SCHEMA_EXTRACT,
@@ -142,9 +141,7 @@ LIST_ACTION_SCHEMA = cv.ensure_list(
     )
 )
 
-PRESS_TIME = cv.All(
-    lvalid.lv_milliseconds, cv.Range(max=TimePeriod(milliseconds=65535))
-)
+PRESS_TIME = cv.time_period_range(lvalid.lv_milliseconds, max="65535ms")
 
 ENCODER_SCHEMA = cv.Schema(
     {

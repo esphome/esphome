@@ -144,9 +144,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_EVENT): automation.validate_automation({}),
             cv.Optional(CONF_ON_TIMER): automation.validate_automation({}),
             # Below 500 ms a scheduler interval costs more than it saves
-            cv.Optional(CONF_EVENT_POLL_INTERVAL, default="1s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(milliseconds=500)),
+            cv.Optional(CONF_EVENT_POLL_INTERVAL, default="1s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="500ms"
             ),
         }
     ).extend(i2c.i2c_device_schema(0x32)),
@@ -218,11 +217,8 @@ automation.register_apply_action(
 
 
 # The alarm registers hold a day of month, so the target must stay inside the current month cycle
-_ALARM_DURATION = cv.All(
-    cv.positive_time_period_seconds,
-    cv.Range(
-        min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(days=28), max_included=False
-    ),
+_ALARM_DURATION = cv.time_period_range(
+    cv.positive_time_period_seconds, min="1s", max="28d", max_included=False
 )
 
 automation.register_apply_action(

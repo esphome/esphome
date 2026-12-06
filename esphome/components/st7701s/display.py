@@ -41,7 +41,6 @@ from esphome.const import (
     CONF_VSYNC_PIN,
     CONF_WIDTH,
 )
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 from .init_sequences import ST7701S_INITS, cmd
@@ -89,9 +88,8 @@ def map_sequence(value: Any) -> list:
     """
     if isinstance(value, str) and value.lower().startswith("delay "):
         value = value.lower()[6:]
-        delay = cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(TimePeriod(milliseconds=1), TimePeriod(milliseconds=255)),
+        delay = cv.time_period_range(
+            cv.positive_time_period_milliseconds, min="1ms", max="255ms"
         )(value)
         return [delay, ST7701S_DELAY_FLAG]
     if not isinstance(value, list):

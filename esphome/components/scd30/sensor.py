@@ -1,4 +1,4 @@
-from esphome import automation, core
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
 import esphome.config_validation as cv
@@ -45,11 +45,8 @@ CONFIG_SCHEMA = (
                 cv.temperature_delta,
                 cv.float_range(min=0, max=655.35),
             ),
-            cv.Optional(CONF_UPDATE_INTERVAL, default="60s"): cv.All(
-                cv.positive_time_period_seconds,
-                cv.Range(
-                    min=core.TimePeriod(seconds=2), max=core.TimePeriod(seconds=1800)
-                ),
+            cv.Optional(CONF_UPDATE_INTERVAL, default="60s"): cv.time_period_range(
+                cv.positive_time_period_seconds, min="2s", max="1800s"
             ),
         }
     )

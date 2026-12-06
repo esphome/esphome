@@ -514,9 +514,8 @@ BRIGHTNESS_ONLY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
             CONF_FLASH_TRANSITION_LENGTH, default=DEFAULT_FLASH_TRANSITION_LENGTH
         ): cv.positive_time_period_milliseconds,
         # Below 150ms a device cannot publish any faster and only spends CPU and traffic
-        cv.Optional(CONF_TRANSITION_STATE_PUBLISH_INTERVAL): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(milliseconds=150)),
+        cv.Optional(CONF_TRANSITION_STATE_PUBLISH_INTERVAL): cv.time_period_range(
+            cv.positive_time_period_milliseconds, min="150ms"
         ),
         cv.Optional(CONF_EFFECTS): validate_effects(MONOCHROMATIC_EFFECTS),
     }
