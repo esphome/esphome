@@ -78,7 +78,7 @@ class GrowattSolar final : public PollingComponent, public modbus::ModbusClientD
 
   SUB_SENSOR(grid_frequency)
   SUB_SENSOR(grid_active_power)
-  SUB_SENSOR(pv_active_power)
+  SUB_SENSOR(pv_total_active_power)
 
   SUB_SENSOR(today_production)
   SUB_SENSOR(total_energy_production)

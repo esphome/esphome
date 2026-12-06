@@ -198,7 +198,12 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_config_register(register))
     sensors = sensor.sub_sensors(config, hub=var)
     await sensors.indexed(
-        CHANNELS, CONF_BUS_VOLTAGE, CONF_SHUNT_VOLTAGE, CONF_CURRENT, CONF_POWER
+        CHANNELS,
+        CONF_BUS_VOLTAGE,
+        CONF_SHUNT_VOLTAGE,
+        CONF_CURRENT,
+        CONF_POWER,
+        prefix="channel",
     )
     if not config[CONF_CONTINUOUS_MODE]:
         cg.add(var.set_single_shot_wait_ms(single_shot_wait_ms(config)))

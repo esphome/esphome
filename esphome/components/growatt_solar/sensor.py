@@ -112,7 +112,7 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_INVERTER_STATUS)
     await sensors(CONF_FREQUENCY, var.set_grid_frequency_sensor)
     await sensors(CONF_ACTIVE_POWER, var.set_grid_active_power_sensor)
-    await sensors(CONF_PV_ACTIVE_POWER)
+    await sensors(CONF_PV_ACTIVE_POWER, var.set_pv_total_active_power_sensor)
     await sensors(CONF_ENERGY_PRODUCTION_DAY, var.set_today_production_sensor)
     await sensors.each(CONF_TOTAL_ENERGY_PRODUCTION, CONF_INVERTER_MODULE_TEMP)
 

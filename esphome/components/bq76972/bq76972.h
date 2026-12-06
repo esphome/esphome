@@ -23,7 +23,7 @@ class BQ76972Component final : public PollingComponent, public i2c::I2CDevice {
   void set_crc_mode(bool crc_mode) { this->crc_mode_ = crc_mode; }
   void set_reg_disable(bool reg_disable) { this->reg_disable_ = reg_disable; }
 #ifdef USE_SENSOR
-  void set_cell_sensor(uint8_t index, sensor::Sensor *s) { this->cell_sensors_[index] = s; }
+  void set_cell_voltage_sensor(uint8_t index, sensor::Sensor *s) { this->cell_sensors_[index] = s; }
   void set_temperature_sensor(uint8_t index, sensor::Sensor *s) { this->temperature_sensors_[index] = s; }
 #endif
 

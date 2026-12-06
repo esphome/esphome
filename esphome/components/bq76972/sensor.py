@@ -45,4 +45,4 @@ async def to_code(config: ConfigType) -> None:
     sensors = sensor.sub_sensors(config, hub=hub)
     await sensors(CONF_STACK_VOLTAGE)
     await sensors.indexed(TEMPERATURE_KEYS, prefix="temperature")
-    await sensors.indexed(CELL_VOLTAGE_KEYS, prefix="cell")
+    await sensors.indexed(CELL_VOLTAGE_KEYS, prefix="cell_voltage")

@@ -64,4 +64,5 @@ async def to_code(config: ConfigType) -> None:
         CONF_DISTANCE,
         CONF_RESOLUTION,
         CONF_ANGLE,
+        prefix="target",
     )
