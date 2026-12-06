@@ -35,6 +35,8 @@ class FakeUART : public uart::UARTComponent {
     const uint16_t command = static_cast<uint16_t>(data[6] | (data[7] << 8));
     this->commands.push_back(command);
     this->frames.emplace_back(data, data + len);
+    if (this->silent)
+      return;
     std::vector<uint8_t> payload = {data[6], static_cast<uint8_t>(data[7] | 0x01), 0x00, 0x00};
     if (command == this->wake_on) {  // the module slept: it answers as if 0xFF had been sent
       this->wake_on = 0xFFFF;
@@ -69,6 +71,7 @@ class FakeUART : public uart::UARTComponent {
   std::vector<uint16_t> commands;
   std::vector<std::vector<uint8_t>> frames;
   uint16_t wake_on{0xFFFF};  // a command answered once with the wake-up acknowledgement
+  bool silent{false};        // a module that locked up answers nothing
 
  protected:
   std::vector<uint8_t> rx_;
@@ -268,6 +271,20 @@ TEST_F(LD2410SWriteTest, OnlyChangedValuesAreWrittenOnce) {
   }
   EXPECT_EQ(this->write_from_(now + WRITE_DELAY_MS, 8), WRITE_COMMANDS);
   EXPECT_EQ(this->uart_.frames[this->sent_ + 1][NO_DELAY_VALUE_POS], 40);
+}
+
+// A module that stops answering is an error after four failed inits in a row; the next finished init clears it
+TEST_F(LD2410SWriteTest, ModuleThatDoesNotAnswerIsAnError) {
+  this->uart_.silent = true;
+  uint32_t now = START_FAR_FROM_WRAP;
+  for (int pass = 0; pass < 200 && !this->radar_.status_has_error(); pass++, now += STEP_MS)
+    this->loop_at_(now);
+  EXPECT_TRUE(this->radar_.status_has_error());
+  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), 0x00FE), 4);
+  this->uart_.silent = false;
+  this->run_init_(now + 16000);
+  EXPECT_FALSE(this->radar_.status_has_error());
+  EXPECT_FALSE(this->radar_.status_has_warning());
 }
 
 }  // namespace esphome::ld2410s::testing

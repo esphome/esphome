@@ -70,7 +70,9 @@ static constexpr uint8_t STEP_MAX_TIMEOUTS = 2;
 static constexpr uint32_t ACK_TIMEOUT_MS = 300;
 static constexpr uint32_t COMMAND_GAP_MS = 300;     // pause after an acknowledgement before the next command
 static constexpr uint32_t REINIT_PAUSE_MS = 15000;  // pause before starting over after the module stopped answering
-static constexpr uint32_t LINK_TIMEOUT_MS = 5000;   // the module streams frames continuously; silence means it is gone
+// Inits that failed in a row (about a minute) before the module counts as locked up
+static constexpr uint8_t MAX_FAILED_INITS = 4;
+static constexpr uint32_t LINK_TIMEOUT_MS = 5000;  // the module streams frames continuously; silence means it is gone
 // The module ignores commands for 3 s after power-on, and the device usually powers up together with it
 static constexpr uint32_t BOOT_WAIT_MS = 3500;
 #ifdef USE_LD2410S_PARAMETERS
@@ -208,6 +210,14 @@ void LD2410SComponent::control_response_speed(select::Select *select, size_t ind
 void LD2410SComponent::restart_init_(uint32_t at) {
   this->init_done_ = false;
   this->status_set_warning();  // cleared again when the new init sequence is acknowledged
+  // The module has no watchdog: once it locked up, only switching its power off and on brings it back
+  if (this->failed_inits_ < MAX_FAILED_INITS) {
+    this->failed_inits_++;
+    if (this->failed_inits_ == MAX_FAILED_INITS) {
+      ESP_LOGE(TAG, "The module does not answer, switch its power off and on");
+      this->status_set_error();
+    }
+  }
 #ifdef USE_LD2410S_PARAMETERS
   // The module's own values count again once it is set up anew
   if (this->parameters_dirty_) {
@@ -398,6 +408,8 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
     ESP_LOGD(TAG, "Setup done");
     this->init_done_ = true;
     this->last_frame_at_ = now;
+    this->failed_inits_ = 0;
+    this->status_clear_error();
     this->status_clear_warning();
   }
   return true;
