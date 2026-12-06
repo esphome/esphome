@@ -2143,6 +2143,70 @@ def test_time_period_range_bad_bound_string() -> None:
 
 
 @pytest.mark.parametrize(
+    ("helper", "value", "expected"),
+    [
+        (cv.uint16_milliseconds, "0ms", cv.TimePeriodMilliseconds(milliseconds=0)),
+        (
+            cv.uint16_milliseconds,
+            "65535ms",
+            cv.TimePeriodMilliseconds(milliseconds=65535),
+        ),
+        (cv.uint16_milliseconds, "1min", cv.TimePeriodMilliseconds(milliseconds=60000)),
+        (cv.uint16_seconds, "65535s", TimePeriodSeconds(seconds=65535)),
+        (cv.uint16_seconds, "5min", TimePeriodSeconds(seconds=300)),
+        (cv.uint32_microseconds, "0us", TimePeriodMicroseconds(microseconds=0)),
+        (
+            cv.uint32_microseconds,
+            "4294967295us",
+            TimePeriodMicroseconds(microseconds=4294967295),
+        ),
+        (cv.uint32_microseconds, "10ms", TimePeriodMicroseconds(microseconds=10000)),
+    ],
+)
+def test_uint_time_period_accepts(
+    helper: Callable, value: str, expected: TimePeriod
+) -> None:
+    result = helper()(value)
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("validator", "value", "message"),
+    [
+        (cv.uint16_milliseconds(), "65536ms", "value must be at most 65535ms"),
+        (cv.uint16_milliseconds(), "66s", "value must be at most 65535ms"),
+        (cv.uint16_milliseconds(min="1ms"), "0ms", "value must be at least 1ms"),
+        (
+            cv.uint16_milliseconds(min=TimePeriod(milliseconds=100)),
+            "99ms",
+            "value must be at least 100ms",
+        ),
+        (cv.uint16_milliseconds(), "5us", "Maximum precision is milliseconds"),
+        (cv.uint16_milliseconds(), "-1ms", "value must be at least 0s"),
+        (cv.uint16_seconds(), "65536s", "value must be at most 65535s"),
+        (cv.uint16_seconds(min="1s"), "0s", "value must be at least 1s"),
+        (cv.uint16_seconds(), "500ms", "Maximum precision is seconds"),
+        (
+            cv.uint32_microseconds(),
+            "4294967296us",
+            "value must be at most 4294967295us",
+        ),
+        (
+            cv.uint32_microseconds(min="20000us"),
+            "19999us",
+            "value must be at least 20000us",
+        ),
+    ],
+)
+def test_uint_time_period_rejects(
+    validator: Callable, value: str, message: str
+) -> None:
+    with pytest.raises(Invalid, match=message):
+        validator(value)
+
+
+@pytest.mark.parametrize(
     "value",
     [
         TimePeriod(nanoseconds=1),
