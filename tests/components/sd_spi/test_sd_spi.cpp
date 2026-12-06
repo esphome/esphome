@@ -34,6 +34,8 @@ class TestSdSpi : public SdSpi {
   void check() { this->check_card_(); }
   bool init_warned() const { return this->init_warned_; }
   bool warning_pending() const { return this->warning_pending_; }
+  // Make the cached data look this much older
+  void age_cache(uint32_t ms) { this->dirty_since_ -= ms; }
 
   // One main loop pass, with the loop clock following millis() as it does on a device
   void tick(uint32_t ahead_ms = 0) {
@@ -278,13 +280,14 @@ TEST(SdSpi, SyncWritesCacheJoiningSectors) {
   ASSERT_EQ(sd.program(9, 0, a.data(), 2 * SECTOR), StorageError::STORAGE_ERROR_NONE);  // 9 and 10
   const uint32_t commands = card.commands;
   ASSERT_EQ(sd.sync(), StorageError::STORAGE_ERROR_NONE);
-  EXPECT_EQ(card.commands, commands + 2);
+  // Two writes and the status check
+  EXPECT_EQ(card.commands, commands + 3);
   EXPECT_EQ(std::vector<uint8_t>(card.data.begin() + 9 * SECTOR, card.data.begin() + 11 * SECTOR), a);
   EXPECT_EQ(card_sector(card, 11), b);
   EXPECT_EQ(card_sector(card, 20), c);
   // Nothing is left to write
   sd.tick(PAST_FLUSH_DELAY_MS);
-  EXPECT_EQ(card.commands, commands + 2);
+  EXPECT_EQ(card.commands, commands + 3);
 }
 
 TEST(SdSpi, MultiSectorReadSeesCachedSectors) {
@@ -443,5 +446,103 @@ TEST(SdSpi, WriteIsRetriedAfterAnError) {
   ASSERT_EQ(sd.program(30, 0, out.data(), out.size()), StorageError::STORAGE_ERROR_NONE);
   EXPECT_EQ(memcmp(card.data.data() + 30 * SECTOR, out.data(), out.size()), 0);
 }
+
+TEST(SdSpi, VoltageCheckWithoutAnswerIsNotVersion1) {
+  FakeCard card({});
+  card.silent_voltage_checks = 1;
+  TestSdSpi sd(&card);
+  sd.start();
+  EXPECT_EQ(sd.get_card_state(), CardState::CARD_STATE_NONE);
+  sd.check();
+  sd.run_init();
+  ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_READY);
+  EXPECT_EQ(sd.get_card_type(), CardType::CARD_TYPE_SDHC);
+}
+
+TEST(SdSpi, StartsAtConfiguredRateBelowStartRate) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_data_rate(100000);
+  sd.start();
+  ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_READY);
+  EXPECT_EQ(sd.rates.front(), 100000u);
+}
+
+TEST(SdSpi, OldCachedDataIsWrittenWhileWritesContinue) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_write_cache(CACHE_SECTORS);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 3);
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  sd.tick();
+  EXPECT_NE(card_sector(card, 5), out);
+  sd.age_cache(1000);
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  sd.tick();
+  EXPECT_EQ(card_sector(card, 5), out);
+}
+
+TEST(SdSpi, CardStuckBusyIsDroppedOnceCachedDataIsOld) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_write_cache(CACHE_SECTORS);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 4);
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  card.stuck_busy = true;
+  sd.tick(PAST_FLUSH_DELAY_MS);
+  EXPECT_TRUE(sd.has_media());
+  sd.age_cache(1000);
+  sd.tick();
+  EXPECT_FALSE(sd.has_media());
+}
+
+TEST(SdSpi, SyncReportsBlockCardFailedToProgram) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 5);
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  card.status = 0x08;  // card controller error
+  EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_IO);
+  card.status = 0;
+  EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_NONE);
+}
+
+TEST(SdSpi, SyncReportsCardRemovedAfterWrite) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 6);
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  card.present = false;
+  EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_TIMEOUT);
+  EXPECT_FALSE(sd.has_media());
+}
+
+#ifdef USE_HOST
+TEST(SdSpi, CardAnsweringIdleIsStartedAgain) {
+  main_loop_thread() = pthread_self();
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.start();
+  card.go_idle();
+  uint8_t buf[SECTOR];
+  EXPECT_EQ(sd.read(0, 0, buf, SECTOR), StorageError::STORAGE_ERROR_TIMEOUT);
+  EXPECT_FALSE(sd.has_media());
+  EXPECT_TRUE(sd.status_has_warning());
+  sd.check();
+  sd.run_init();
+  ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_READY);
+  EXPECT_FALSE(sd.status_has_warning());
+  EXPECT_EQ(sd.read(0, 0, buf, SECTOR), StorageError::STORAGE_ERROR_NONE);
+  main_loop_thread() = pthread_t{};
+}
+#endif
 
 }  // namespace esphome::sd_spi::testing

@@ -16,6 +16,8 @@ uint8_t FakeCard::transfer(uint8_t in) {
   }
   if (!this->present)
     return 0xFF;
+  if (this->stuck_busy)
+    return 0x00;
 
   if (this->mode_ == Mode::WRITE_SINGLE || this->mode_ == Mode::WRITE_MULTI) {
     uint8_t out = 0xFF;
@@ -100,6 +102,11 @@ void FakeCard::command_(uint8_t cmd, uint32_t arg) {
   }
   switch (cmd) {
     case 8:
+      if (this->silent_voltage_checks != 0) {
+        this->silent_voltage_checks--;
+        this->out_.clear();
+        return;
+      }
       if (this->options_.version1) {
         this->out_.push_back(0x05);
         return;
@@ -122,6 +129,10 @@ void FakeCard::command_(uint8_t cmd, uint32_t arg) {
     }
     case 16:
       this->out_.push_back(arg == SECTOR ? this->r1_() : 0x40);
+      return;
+    case 13:
+      this->out_.push_back(this->r1_());
+      this->out_.push_back(this->status);
       return;
     case 9: {
       uint8_t csd[16]{};

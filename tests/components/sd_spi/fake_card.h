@@ -47,6 +47,18 @@ class FakeCard : public spi::SPIDelegate {
   uint32_t failing_reads{0};
   // The next this many written blocks are refused with a CRC error and not stored
   uint32_t failing_writes{0};
+  // The next this many voltage checks (CMD8) get no answer
+  uint32_t silent_voltage_checks{0};
+  // The second status byte; not 0 reports an error such as a block the card failed to program
+  uint8_t status{0};
+  // Holds the data line low, as a card that never finishes programming
+  bool stuck_busy{false};
+
+  // Back in the idle state, as after a reset, until it is started again
+  void go_idle() {
+    this->idle_ = true;
+    this->polls_left_ = this->options_.idle_polls;
+  }
 
  protected:
   enum class Mode : uint8_t { COMMAND, WRITE_SINGLE, WRITE_MULTI, READ_MULTI };

@@ -2,7 +2,7 @@ from esphome import pins
 import esphome.codegen as cg
 from esphome.components import spi, storage
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
+from esphome.const import CONF_DATA_RATE, CONF_ID
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@clydebarrow"]
@@ -12,12 +12,21 @@ CONF_CARD_DETECT_PIN = "card_detect_pin"
 CONF_WRITE_CACHE = "write_cache"
 
 SECTOR_SIZE = 512
+# The default speed; a faster clock needs the card switched to high speed, which the driver does not do
+MAX_DATA_RATE = 25e6
 
 
 def whole_sectors(value: int) -> int:
     """Validate that a size is a whole number of sectors."""
     if value % SECTOR_SIZE:
         raise cv.Invalid(f"The size must be a multiple of {SECTOR_SIZE} bytes")
+    return value
+
+
+def max_data_rate(value: float) -> float:
+    """Validate that a data rate is within the default speed of an SD card."""
+    if value > MAX_DATA_RATE:
+        raise cv.Invalid("An SD card in SPI mode runs at no more than 25MHz")
     return value
 
 
@@ -36,7 +45,19 @@ CONFIG_SCHEMA = (
             ),
         }
     )
-    .extend(spi.spi_device_schema(cs_pin_required=True, default_data_rate="20MHz"))
+    .extend(spi.spi_device_schema(cs_pin_required=True))
+    .extend(
+        {
+            # The hardware SPI interface of the nRF52 runs at no more than 8 MHz
+            cv.SplitDefault(
+                CONF_DATA_RATE,
+                esp32="20MHz",
+                esp8266="20MHz",
+                rp2="20MHz",
+                nrf52="8MHz",
+            ): cv.All(spi.SPI_DATA_RATE_SCHEMA, max_data_rate),
+        }
+    )
 )
 
 FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(

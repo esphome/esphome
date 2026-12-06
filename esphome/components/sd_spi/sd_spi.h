@@ -87,6 +87,7 @@ class SdSpi : public storage::BlockDevice,
   uint32_t fast_rate_{0};
   uint32_t init_start_{0};
   uint32_t last_write_{0};
+  uint32_t dirty_since_{0};  // When the cache last went from empty to holding a sector
   uint16_t cache_capacity_{0};
   uint16_t cache_used_{0};
   CardState state_{CardState::CARD_STATE_NONE};
