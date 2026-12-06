@@ -259,6 +259,9 @@ Never a template per bit or a virtual listener base (a second vptr per entity).
 - `uart.new_uart_component(config, *ctor_args)` (and `i2c.new_i2c_component`, `spi.new_spi_component`,
   `modbus.new_modbus_client_component`, `ble_client.new_ble_node_component`) constructs, registers and
   attaches in one call.
+- `FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(DOMAIN, baud_rate=9600, framing=uart.Framing.F_8N1)`
+  checks the bus's data bits, parity and stop bits together; use `data_bits=`, `parity=` or `stop_bits=` alone
+  only when the device leaves the others free.
 - A fixed buffer sized from the config is a file-scope static (BSS, not heap):
   `buf = cg.static_buffer(config[CONF_ID], cg.uint8, size)`, named after its owner so `esphome analyze-memory`
   counts it there; pass `buf` to the constructor.
