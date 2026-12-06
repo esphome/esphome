@@ -97,7 +97,6 @@ CONFIG_SCHEMA = cv.All(
     validate_asc_target,
 )
 
-
 SETTING_MAP = {
     CONF_AUTOMATIC_SELF_CALIBRATION: "set_automatic_self_calibration",
     CONF_AUTOMATIC_SELF_CALIBRATION_TARGET: "set_automatic_self_calibration_target",
