@@ -65,10 +65,11 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 
+GATE_KEYS = cv.numbered_keys("gate_{}", 14, start=0)
+
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
     cv.indexed_keys(
-        "gate_{}",
-        14,
+        GATE_KEYS,
         {
             cv.Optional(CONF_MOVE_ENERGY): sensor.sensor_schema(
                 kind=sensor.PERCENT,
@@ -83,7 +84,6 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
                 icon=ICON_FLASH,
             ),
         },
-        start=0,
     )
 )
 
@@ -97,7 +97,7 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_STILL_DISTANCE, hub.set_still_target_distance_sensor)
     await sensors(CONF_STILL_ENERGY, hub.set_still_target_energy_sensor)
     await sensors.indexed(
-        cv.numbered_keys("gate_{}", 14, start=0),
+        GATE_KEYS,
         CONF_MOVE_ENERGY,
         CONF_STILL_ENERGY,
         prefix="gate",

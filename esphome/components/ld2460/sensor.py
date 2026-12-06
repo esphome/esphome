@@ -50,6 +50,8 @@ _TARGET_SCHEMA = cv.Schema(
     }
 )
 
+TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_LD2460_ID): cv.use_id(LD2460Component),
@@ -57,7 +59,7 @@ CONFIG_SCHEMA = cv.Schema(
             accuracy_decimals=0,
             icon=ICON_ACCOUNT_GROUP,
         ),
-        **cv.indexed_keys("target_{}", MAX_TARGETS, _TARGET_SCHEMA),
+        **cv.indexed_keys(TARGET_KEYS, _TARGET_SCHEMA),
     }
 )
 
@@ -67,7 +69,7 @@ async def to_code(config: ConfigType) -> None:
     sensors = sensor.sub_sensors(config, hub=hub)
     await sensors(CONF_TARGET_COUNT)
     await sensors.indexed(
-        cv.numbered_keys("target_{}", MAX_TARGETS),
+        TARGET_KEYS,
         CONF_X,
         CONF_Y,
         CONF_DISTANCE,

@@ -161,7 +161,7 @@ def sensor_schema(
                 ),
             }
         )
-        .extend(cv.indexed_keys("target_{}", MAX_TARGETS, TARGET_SCHEMA))
+        .extend(cv.indexed_keys(_TARGET_KEYS, TARGET_SCHEMA))
         .extend(
             {
                 cv.Optional(f"{kind}_area_{i}"): AREA_SCHEMA
@@ -215,10 +215,9 @@ def binary_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
         {
             cv.GenerateID(hub_id_key): cv.use_id(hub_class),
             cv.Optional(CONF_TARGET): _OCCUPANCY_SCHEMA,
-            **{
-                cv.Optional(key): _OCCUPANCY_SCHEMA
-                for key in (*_TARGET_KEYS, *_DETECTION_AREA_KEYS)
-            },
+            **cv.indexed_keys(
+                (*_TARGET_KEYS, *_DETECTION_AREA_KEYS), _OCCUPANCY_SCHEMA
+            ),
         }
     )
 

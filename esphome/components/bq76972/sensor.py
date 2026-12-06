@@ -33,8 +33,8 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_BQ76972_ID): cv.use_id(BQ76972Component),
         cv.Optional(CONF_STACK_VOLTAGE): voltage_sensor_schema,
-        **cv.indexed_keys("cell_{}_voltage", 16, voltage_sensor_schema),
-        **{cv.Optional(key): temp_sensor_schema for key in TEMPERATURE_KEYS},
+        **cv.indexed_keys(CELL_VOLTAGE_KEYS, voltage_sensor_schema),
+        **cv.indexed_keys(TEMPERATURE_KEYS, temp_sensor_schema),
     }
 )
 

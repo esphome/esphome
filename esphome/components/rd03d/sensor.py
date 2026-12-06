@@ -40,6 +40,8 @@ TARGET_SCHEMA = cv.Schema(
     }
 )
 
+TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_RD03D_ID): cv.use_id(RD03DComponent),
@@ -48,7 +50,7 @@ CONFIG_SCHEMA = cv.Schema(
             state_class=STATE_CLASS_MEASUREMENT,
         ),
     }
-).extend(cv.indexed_keys("target_{}", MAX_TARGETS, TARGET_SCHEMA))
+).extend(cv.indexed_keys(TARGET_KEYS, TARGET_SCHEMA))
 
 
 async def to_code(config: ConfigType) -> None:
@@ -57,7 +59,7 @@ async def to_code(config: ConfigType) -> None:
     sensors = sensor.sub_sensors(config, hub=hub)
     await sensors(CONF_TARGET_COUNT)
     await sensors.indexed(
-        cv.numbered_keys("target_{}", MAX_TARGETS),
+        TARGET_KEYS,
         CONF_X,
         CONF_Y,
         CONF_SPEED,

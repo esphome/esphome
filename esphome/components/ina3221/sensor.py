@@ -136,9 +136,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(INA3221Component),
-            cv.Optional(CONF_CHANNEL_1): INA3221_CHANNEL_SCHEMA,
-            cv.Optional(CONF_CHANNEL_2): INA3221_CHANNEL_SCHEMA,
-            cv.Optional(CONF_CHANNEL_3): INA3221_CHANNEL_SCHEMA,
+            **cv.indexed_keys(CHANNELS, INA3221_CHANNEL_SCHEMA),
             cv.Optional(CONF_CONTINUOUS_MODE, default=True): cv.boolean,
             cv.Optional(CONF_ADC_AVERAGING, default=1): cv.one_of(
                 *ADC_AVERAGING, int=True

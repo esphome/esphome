@@ -23,6 +23,7 @@ ICON_ARROW_BOTTOM_RIGHT_BOLD_BOX_OUTLINE = "mdi:arrow-bottom-right-bold-box-outl
 ICON_ARROW_TOP_LEFT = "mdi:arrow-top-left"
 ICON_ARROW_TOP_LEFT_BOLD_BOX_OUTLINE = "mdi:arrow-top-left-bold-box-outline"
 MAX_ZONES = 3
+ZONE_KEYS = cv.numbered_keys("zone_{}", MAX_ZONES)
 
 
 CONFIG_SCHEMA = cv.Schema(
@@ -39,8 +40,9 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
-    {
-        cv.Optional(f"zone_{n + 1}"): cv.Schema(
+    cv.indexed_keys(
+        ZONE_KEYS,
+        cv.Schema(
             {
                 cv.Required(CONF_X1): number.number_schema(
                     number.ApplyNumber,
@@ -71,9 +73,8 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
                     icon=ICON_ARROW_BOTTOM_RIGHT,
                 ),
             }
-        )
-        for n in range(MAX_ZONES)
-    }
+        ),
+    )
 )
 
 
@@ -88,8 +89,8 @@ async def to_code(config: ConfigType) -> None:
         apply="set_presence_timeout()",
         publish="before",
     )
-    for zone_num in range(MAX_ZONES):
-        if zone_conf := config.get(f"zone_{zone_num + 1}"):
+    for zone_num, zone in enumerate(ZONE_KEYS):
+        if zone_conf := config.get(zone):
             x1, y1, x2, y2 = [
                 await numbers.create(
                     zone_conf[key],

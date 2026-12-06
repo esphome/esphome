@@ -59,10 +59,12 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 
+TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
+ZONE_KEYS = cv.numbered_keys("zone_{}", MAX_ZONES)
+
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
     cv.indexed_keys(
-        "target_{}",
-        MAX_TARGETS,
+        TARGET_KEYS,
         cv.Schema(
             {
                 cv.Optional(CONF_X): sensor.sensor_schema(
@@ -101,8 +103,7 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
         ),
     ),
     cv.indexed_keys(
-        "zone_{}",
-        MAX_ZONES,
+        ZONE_KEYS,
         cv.Schema(
             {
                 cv.Optional(CONF_TARGET_COUNT): sensor.sensor_schema(
@@ -134,7 +135,7 @@ async def to_code(config: ConfigType) -> None:
         CONF_TARGET_COUNT, CONF_STILL_TARGET_COUNT, CONF_MOVING_TARGET_COUNT
     )
     await sensors.indexed(
-        cv.numbered_keys("target_{}", MAX_TARGETS),
+        TARGET_KEYS,
         CONF_X,
         CONF_Y,
         CONF_SPEED,
@@ -144,7 +145,7 @@ async def to_code(config: ConfigType) -> None:
         prefix="target",
     )
     await sensors.indexed(
-        cv.numbered_keys("zone_{}", MAX_ZONES),
+        ZONE_KEYS,
         CONF_TARGET_COUNT,
         CONF_STILL_TARGET_COUNT,
         CONF_MOVING_TARGET_COUNT,

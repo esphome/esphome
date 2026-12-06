@@ -10,6 +10,8 @@ DEPENDENCIES = ["rd03d"]
 
 MAX_TARGETS = 3
 
+TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_RD03D_ID): cv.use_id(RD03DComponent),
@@ -19,8 +21,7 @@ CONFIG_SCHEMA = cv.Schema(
     }
 ).extend(
     cv.indexed_keys(
-        "target_{}",
-        MAX_TARGETS,
+        TARGET_KEYS,
         binary_sensor.binary_sensor_schema(device_class=DEVICE_CLASS_OCCUPANCY),
     )
 )
@@ -31,6 +32,4 @@ async def to_code(config: ConfigType) -> None:
 
     binary_sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
     await binary_sensors(CONF_TARGET)
-    await binary_sensors.indexed(
-        cv.numbered_keys("target_{}", MAX_TARGETS), prefix="target"
-    )
+    await binary_sensors.indexed(TARGET_KEYS, prefix="target")

@@ -277,9 +277,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(ATM90E32Component),
-            cv.Optional(CONF_PHASE_A): ATM90E32_PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_B): ATM90E32_PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_C): ATM90E32_PHASE_SCHEMA,
+            **cv.indexed_keys(PHASES, ATM90E32_PHASE_SCHEMA),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
                 kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=1
             ),

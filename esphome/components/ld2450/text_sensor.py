@@ -39,10 +39,11 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 
+TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
+
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
     cv.indexed_keys(
-        "target_{}",
-        MAX_TARGETS,
+        TARGET_KEYS,
         cv.Schema(
             {
                 cv.Optional(CONF_DIRECTION): text_sensor.text_sensor_schema(
@@ -65,7 +66,6 @@ async def to_code(config: ConfigType) -> None:
     text_sensors = text_sensor.sub_text_sensors(config, hub=hub)
     await text_sensors(CONF_VERSION)
     await text_sensors(CONF_MAC_ADDRESS, hub.set_mac_text_sensor)
-    targets = cv.numbered_keys("target_{}", MAX_TARGETS)
-    if any(CONF_XY in config.get(target, {}) for target in targets):
+    if any(CONF_XY in config.get(target, {}) for target in TARGET_KEYS):
         cg.add_define("USE_LD2450_TARGET_XY")
-    await text_sensors.indexed(targets, CONF_DIRECTION, CONF_XY, prefix="target")
+    await text_sensors.indexed(TARGET_KEYS, CONF_DIRECTION, CONF_XY, prefix="target")

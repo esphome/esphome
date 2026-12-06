@@ -19,6 +19,7 @@ CONF_TOTAL_GENERATION_TIME = "total_generation_time"
 CONF_TODAY_GENERATION_TIME = "today_generation_time"
 CONF_PV1 = "pv1"
 CONF_PV2 = "pv2"
+PVS = (CONF_PV1, CONF_PV2)
 UNIT_HOURS = "h"
 UNIT_KOHM = "kΩ"
 UNIT_MILLIAMPERE = "mA"
@@ -47,6 +48,8 @@ PV_SENSORS = {
     CONF_ACTIVE_POWER: sensor.sensor_schema(kind=sensor.POWER, accuracy_decimals=0),
 }
 
+PHASES = (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
+
 PHASE_SCHEMA = cv.Schema(
     {cv.Optional(sensor): schema for sensor, schema in PHASE_SENSORS.items()}
 )
@@ -65,11 +68,8 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_PROTOCOL_VERSION, default="RTU"): cv.enum(
                 PROTOCOL_VERSIONS, upper=True
             ),
-            cv.Optional(CONF_PHASE_A): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_B): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_C): PHASE_SCHEMA,
-            cv.Optional(CONF_PV1): PV_SCHEMA,
-            cv.Optional(CONF_PV2): PV_SCHEMA,
+            **cv.indexed_keys(PHASES, PHASE_SCHEMA),
+            **cv.indexed_keys(PVS, PV_SCHEMA),
             cv.Optional(CONF_INVERTER_STATUS): sensor.sensor_schema(),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
                 kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=2
@@ -116,5 +116,5 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_ENERGY_PRODUCTION_DAY, var.set_today_production_sensor)
     await sensors.each(CONF_TOTAL_ENERGY_PRODUCTION, CONF_INVERTER_MODULE_TEMP)
 
-    await sensors.indexed((CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C), *PHASE_SENSORS)
-    await sensors.indexed((CONF_PV1, CONF_PV2), *PV_SENSORS, prefix="pv")
+    await sensors.indexed(PHASES, *PHASE_SENSORS)
+    await sensors.indexed(PVS, *PV_SENSORS, prefix="pv")

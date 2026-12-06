@@ -51,10 +51,11 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 
+GATE_KEYS = cv.numbered_keys("g{}", 9, start=0)
+
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
     cv.indexed_keys(
-        "g{}",
-        9,
+        GATE_KEYS,
         cv.Schema(
             {
                 cv.Required(CONF_MOVE_THRESHOLD): number.number_schema(
@@ -71,7 +72,6 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
                 ),
             }
         ),
-        start=0,
     )
 )
 
@@ -117,7 +117,7 @@ async def to_code(config: ConfigType) -> None:
         "publish": "before",
     }
     await numbers.indexed(
-        cv.numbered_keys("g{}", 9, start=0),
+        GATE_KEYS,
         CONF_MOVE_THRESHOLD,
         CONF_STILL_THRESHOLD,
         prefix="gate",

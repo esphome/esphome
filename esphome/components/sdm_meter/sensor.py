@@ -49,6 +49,8 @@ PHASE_SENSORS = {
     ),
 }
 
+PHASES = (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
+
 PHASE_SCHEMA = cv.Schema(
     {cv.Optional(sensor): schema for sensor, schema in PHASE_SENSORS.items()}
 )
@@ -57,9 +59,7 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(SDMMeter),
-            cv.Optional(CONF_PHASE_A): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_B): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_C): PHASE_SCHEMA,
+            **cv.indexed_keys(PHASES, PHASE_SCHEMA),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
                 kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=3
             ),
@@ -105,4 +105,4 @@ async def to_code(config: ConfigType) -> None:
         CONF_EXPORT_REACTIVE_ENERGY,
     )
 
-    await sensors.indexed((CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C), *PHASE_SENSORS)
+    await sensors.indexed(PHASES, *PHASE_SENSORS)

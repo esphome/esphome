@@ -249,7 +249,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ): validate_byte_order,
                 **_optional(COMMON_SENSORS),
                 **_optional(EM4M_SENSORS),
-                **{cv.Optional(phase): PHASE_SCHEMA for phase in PHASES},
+                **cv.indexed_keys(PHASES, PHASE_SCHEMA),
                 cv.Optional(CONF_SERIAL_NUMBER): text_sensor.text_sensor_schema(),
                 cv.Optional(CONF_DG_SENSING): binary_sensor.binary_sensor_schema(),
             }

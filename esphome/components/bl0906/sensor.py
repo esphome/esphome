@@ -28,6 +28,8 @@ CONF_TOTAL_ENERGY = "total_energy"
 bl0906_ns = cg.esphome_ns.namespace("bl0906")
 BL0906 = bl0906_ns.class_("BL0906", cg.PollingComponent, uart.UARTDevice)
 
+CHANNEL_KEYS = cv.numbered_keys("channel_{}", 6)
+
 CONFIG_SCHEMA = (
     cv.Schema(
         {
@@ -52,8 +54,7 @@ CONFIG_SCHEMA = (
     .extend(
         cv.Schema(
             cv.indexed_keys(
-                "channel_{}",
-                6,
+                CHANNEL_KEYS,
                 cv.Schema(
                     {
                         cv.Optional(CONF_CURRENT): cv.maybe_simple_value(
@@ -103,7 +104,7 @@ async def to_code(config: ConfigType) -> None:
     await sensors.each(CONF_FREQUENCY, CONF_TEMPERATURE, CONF_VOLTAGE)
 
     await sensors.indexed(
-        cv.numbered_keys("channel_{}", 6),
+        CHANNEL_KEYS,
         CONF_CURRENT,
         CONF_POWER,
         CONF_ENERGY,
