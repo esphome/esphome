@@ -46,10 +46,8 @@ void Am43::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_i
       Am43Decoder decoder;
       decoder.decode(param->notify.value, param->notify.value_len);
 
-      if (this->battery_sensor_ != nullptr && decoder.has_battery_level() &&
-          millis() - this->last_battery_update_ > 10000) {
+      if (this->battery_sensor_ != nullptr && decoder.has_battery_level() && this->battery_update_.allow(millis())) {
         this->battery_sensor_->publish_state(decoder.battery_level_);
-        this->last_battery_update_ = millis();
       }
 
       if (this->illuminance_sensor_ != nullptr && decoder.has_light_level()) {
