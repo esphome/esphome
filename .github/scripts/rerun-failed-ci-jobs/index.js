@@ -79,6 +79,14 @@ module.exports = async ({ github, context, core }) => {
     await react('confused');
     return;
   }
+  // After a push meanwhile, a re-run of the old commit's run would cancel the
+  // new commit's CI, which shares the PR's concurrency group in ci.yml.
+  const { data: current } = await github.rest.pulls.get({ owner, repo, pull_number: issue.number });
+  if (current.state !== 'open' || current.head.sha !== pr.head.sha) {
+    core.info(`PR #${issue.number} was closed or got a new commit while the command ran`);
+    await react('confused');
+    return;
+  }
 
   try {
     await github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: run.id });

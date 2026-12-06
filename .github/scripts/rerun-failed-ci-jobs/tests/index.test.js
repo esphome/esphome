@@ -62,10 +62,13 @@ function httpError(status, message) {
 
 // A fake of the GitHub API calls the script makes; it records every call.
 // `runs` are listed newest first, as the API does. `otherPrs` are PRs besides
-// `pr`. `permissions` maps a login to the answer of the permission API; any
+// `pr`. `prLater` is the PR that every later pulls.get returns, as after a push
+// or a close. `permissions` maps a login to the answer of the permission API; any
 // other login gets a 404, like a user the API does not know. `rerunError` and
 // `reactionError` make that call fail.
-function fakeGitHub({ pr = FORK_PR, otherPrs = [], runs = [], permissions = {}, rerunError = null, reactionError = null } = {}) {
+function fakeGitHub({
+  pr = FORK_PR, prLater = pr, otherPrs = [], runs = [], permissions = {}, rerunError = null, reactionError = null,
+} = {}) {
   const calls = [];
   const github = {
     // Like Octokit: all runs of all pages in one list.
@@ -92,8 +95,9 @@ function fakeGitHub({ pr = FORK_PR, otherPrs = [], runs = [], permissions = {}, 
       },
       pulls: {
         get: async (params) => {
+          const first = !calls.some(([name]) => name === 'pulls.get');
           calls.push(['pulls.get', params.pull_number]);
-          return { data: pr };
+          return { data: first ? pr : prLater };
         },
         // Like the API: the PRs from the given head ("owner:branch") in the given state, open by default.
         list: async (params) => {
@@ -381,6 +385,26 @@ describe('which runs are re-run', () => {
     const firstWithoutNote = fakeGitHub({ runs: [ciRun({ id: 1, attempt: limit })] });
     await runCommand(commentEvent(), firstWithoutNote);
     assert.deepEqual(reactions(firstWithoutNote.calls), ['confused']);
+  });
+});
+
+// A re-run of the old commit's run would join the PR's CI concurrency group
+// and cancel the CI of the new commit.
+describe('a PR that changes while the command runs', () => {
+  it('does not re-run when a new commit was pushed meanwhile', async () => {
+    const pushed = { ...FORK_PR, head: { ...FORK_PR.head, sha: '3'.repeat(40) } };
+    const api = fakeGitHub({ prLater: pushed, runs: [ciRun({ id: 1 })] });
+    await runCommand(commentEvent(), api);
+    assert.deepEqual(reruns(api.calls), []);
+    assert.deepEqual(reactions(api.calls), ['confused']);
+  });
+
+  it('does not re-run when the PR was closed meanwhile', async () => {
+    const closed = { ...FORK_PR, state: 'closed', closed_at: at(12) };
+    const api = fakeGitHub({ prLater: closed, runs: [ciRun({ id: 1 })] });
+    await runCommand(commentEvent(), api);
+    assert.deepEqual(reruns(api.calls), []);
+    assert.deepEqual(reactions(api.calls), ['confused']);
   });
 });
 
