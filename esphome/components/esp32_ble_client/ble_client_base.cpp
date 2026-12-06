@@ -251,9 +251,13 @@ esp_err_t BLEClientBase::register_for_notify(uint16_t char_handle) {
 }
 
 bool BLEClientBase::write_char(uint16_t handle, const uint8_t *data, uint16_t len, esp_gatt_write_type_t write_type) {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) the IDF API takes a mutable buffer it only reads
-  esp_err_t err = esp_ble_gattc_write_char(this->gattc_if_, this->conn_id_, handle, len, const_cast<uint8_t *>(data),
-                                           write_type, ESP_GATT_AUTH_REQ_NONE);
+  // Handle 0 is a failed lookup; the stack would accept it and fail later without a warning.
+  esp_err_t err = ESP_ERR_INVALID_ARG;
+  if (handle != 0) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) the IDF API takes a mutable buffer it only reads
+    err = esp_ble_gattc_write_char(this->gattc_if_, this->conn_id_, handle, len, const_cast<uint8_t *>(data),
+                                   write_type, ESP_GATT_AUTH_REQ_NONE);
+  }
   if (err == ESP_OK)
     return true;
   ESP_LOGW(TAG, "[%d] [%s] Write to handle 0x%04x failed, status=%d", this->connection_index_, this->address_str_,
