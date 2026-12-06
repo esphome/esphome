@@ -1003,12 +1003,13 @@ def numbered_keys(template: str, count: int, *, start: int = 1) -> tuple[str, ..
 
 
 def indexed_keys(
-    template: str, count: int, schema: typing.Any, *, start: int = 1
+    keys: typing.Iterable[str], schema: typing.Any
 ) -> dict[Optional, typing.Any]:
-    """Optional numbered keys sharing ``schema``, to unpack into a ``Schema`` dict."""
-    return {
-        Optional(key): schema for key in numbered_keys(template, count, start=start)
-    }
+    """Optional ``keys`` sharing ``schema``, to unpack into a ``Schema`` dict.
+
+    ``keys`` come from ``numbered_keys``; code generation iterates the same tuple.
+    """
+    return {Optional(key): schema for key in keys}
 
 
 # Adapted from:
