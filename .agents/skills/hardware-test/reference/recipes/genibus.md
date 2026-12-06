@@ -24,4 +24,5 @@
 - The C3 USB Serial/JTAG console batches lines, so capture timestamps on it are good to about 200 ms; take timings
   from the simulator's device millis instead.
 - Bluedroid central to a Bluedroid peripheral: about 1 in 5 reconnects fails re-encryption (central `auth fail
-  reason=97`) and the next connection pairs again; count it as a stack fact, not a PR failure.
+  reason=97`) and the next connection pairs again. Report the rate next to a baseline (`dev`) run of the same flow;
+  only a matching baseline rate makes it a stack fact rather than a PR failure.

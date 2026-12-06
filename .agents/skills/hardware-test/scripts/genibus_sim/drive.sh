@@ -11,8 +11,9 @@ SIM=${1:?usage: drive.sh SIMHOST PHASE...}; shift
 [ -f mst.txt ] || { echo "no mst.txt in $(pwd)"; exit 1; }
 CONN='genibus_ble:[0-9]*\].*Connected'
 SPEED="'Pump speed' >> [0-9]"
-ctl() { "$PY" "$D/simctl.py" "$SIM" "$@" > /dev/null || echo "simctl $* failed"; }
 mark() { echo "$(date +%T) $*" | tee -a phases.txt; }
+# a phase whose fault was never set is not a result: stop the run
+ctl() { "$PY" "$D/simctl.py" "$SIM" "$@" > /dev/null || { mark "ABORT simctl $* failed"; exit 1; }; }
 cnt() { grep -a -c "$1" mst.txt; }
 # wait until the count of pattern $1 exceeds $2, up to $3 s
 waitc() { local s=$SECONDS; until [ "$(cnt "$1")" -gt "$2" ] || [ $((SECONDS - s)) -gt "$3" ]; do sleep 0.5; done; [ "$(cnt "$1")" -gt "$2" ]; }
@@ -38,7 +39,7 @@ for ph in "$@"; do
       for i in $(seq 1 20); do
         poll 30; c=$(cnt "$CONN")
         if [ "$i" -le 10 ]; then mark "CYCLE $i disconnect+readvertise"; ctl cycle hold_ms=3000
-        else mark "CYCLE $i power_cycle"; ctl power_cycle; fi
+        else mark "CYCLE $i power_cycle"; "$PY" "$D/simctl.py" "$SIM" power_cycle > /dev/null 2>&1; fi  # the restart may cut the reply
         waitc "$CONN" "$c" 90 || mark "WARN cycle $i no reconnect"
         poll 30; mark "CYCLE $i back"
       done ;;

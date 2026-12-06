@@ -14,7 +14,11 @@ namespace esphome::genisim {
 
 static const char *const TAG = "sim";
 
-static GeniSim *g_sim = nullptr;
+// Bluedroid callbacks take no user pointer
+static GeniSim *&instance() {
+  static GeniSim *sim = nullptr;
+  return sim;
+}
 
 // Frames from tests/components/grundfos_alpha/common.h: ALPHA3 reply headers, test values
 static const uint8_t REPLY_IDENTITY_ALPHA3[] = {0x24, 0x07, 0xF8, 0xE7, 0x02, 0x03, 0x34, 0x01, 0x00, 0x03, 0x9E};
@@ -29,41 +33,44 @@ static const uint8_t REPLY_MOTOR[] = {0x24, 0x30, 0xF8, 0xE7, 0x0A, 0x2C, 0x00, 
 static const uint16_t UUID_PRIMARY = ESP_GATT_UUID_PRI_SERVICE;
 static const uint16_t UUID_CHAR_DECL = ESP_GATT_UUID_CHAR_DECLARE;
 static const uint16_t UUID_CCCD = ESP_GATT_UUID_CHAR_CLIENT_CONFIG;
-static uint8_t SERVICE_UUID[2] = {0x5D, 0xFE};
-static uint8_t CHAR_UUID[16] = {0xA9, 0x7B, 0xB8, 0x85, 0x00, 0x1A, 0x28, 0xAA,
-                                0x2A, 0x43, 0x6E, 0x03, 0xD1, 0xFF, 0x9C, 0x85};
-static uint8_t CHAR_PROPS =
+static const uint8_t SERVICE_UUID[2] = {0x5D, 0xFE};
+static const uint8_t CHAR_UUID[16] = {0xA9, 0x7B, 0xB8, 0x85, 0x00, 0x1A, 0x28, 0xAA,
+                                      0x2A, 0x43, 0x6E, 0x03, 0xD1, 0xFF, 0x9C, 0x85};
+static const uint8_t CHAR_PROPS =
     ESP_GATT_CHAR_PROP_BIT_WRITE_NR | ESP_GATT_CHAR_PROP_BIT_WRITE | ESP_GATT_CHAR_PROP_BIT_NOTIFY;
-static uint8_t CHAR_VAL[1] = {0};
-static uint8_t CCCD_VAL[2] = {0, 0};
+static const uint8_t CHAR_VAL[1] = {0};
+static const uint8_t CCCD_VAL[2] = {0, 0};
 
 static const esp_gatts_attr_db_t GATT_DB[4] = {
     {{ESP_GATT_AUTO_RSP},
      {ESP_UUID_LEN_16, (uint8_t *) &UUID_PRIMARY, ESP_GATT_PERM_READ, sizeof(SERVICE_UUID), sizeof(SERVICE_UUID),
-      SERVICE_UUID}},
-    {{ESP_GATT_AUTO_RSP}, {ESP_UUID_LEN_16, (uint8_t *) &UUID_CHAR_DECL, ESP_GATT_PERM_READ, 1, 1, &CHAR_PROPS}},
-    {{ESP_GATT_AUTO_RSP}, {ESP_UUID_LEN_128, CHAR_UUID, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, 260, 1, CHAR_VAL}},
+      (uint8_t *) SERVICE_UUID}},
+    {{ESP_GATT_AUTO_RSP},
+     {ESP_UUID_LEN_16, (uint8_t *) &UUID_CHAR_DECL, ESP_GATT_PERM_READ, 1, 1, (uint8_t *) &CHAR_PROPS}},
+    {{ESP_GATT_AUTO_RSP},
+     {ESP_UUID_LEN_128, (uint8_t *) CHAR_UUID, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, 260, 1, (uint8_t *) CHAR_VAL}},
     {{ESP_GATT_RSP_BY_APP},
-     {ESP_UUID_LEN_16, (uint8_t *) &UUID_CCCD, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, 2, 2, CCCD_VAL}},
+     {ESP_UUID_LEN_16, (uint8_t *) &UUID_CCCD, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, 2, 2, (uint8_t *) CCCD_VAL}},
 };
 
 // flags, complete 16-bit UUID list FE5D, name GENISIM
-static uint8_t ADV_RAW[] = {0x02, 0x01, 0x06, 0x03, 0x03, 0x5D, 0xFE, 0x08, 0x09, 'G', 'E', 'N', 'I', 'S', 'I', 'M'};
+static const uint8_t ADV_RAW[] = {0x02, 0x01, 0x06, 0x03, 0x03, 0x5D, 0xFE, 0x08,
+                                  0x09, 'G',  'E',  'N',  'I',  'S',  'I',  'M'};
 
 // GENIBUS CRC: CCITT polynomial, start 0xFFFF, result inverted
 static uint16_t crc_genibus(const uint8_t *d, size_t n) { return crc16be(d, n, 0xFFFF, 0x1021, false, true); }
 
 static void gap_cb(esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
-  if (g_sim)
-    g_sim->on_gap(e, p);
+  if (instance() != nullptr)
+    instance()->on_gap(e, p);
 }
 static void gatts_cb(esp_gatts_cb_event_t e, esp_gatt_if_t i, esp_ble_gatts_cb_param_t *p) {
-  if (g_sim)
-    g_sim->on_gatts(e, i, p);
+  if (instance() != nullptr)
+    instance()->on_gatts(e, i, p);
 }
 
 void GeniSim::setup() {
-  g_sim = this;
+  instance() = this;
   esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
   esp_err_t err = esp_bt_controller_init(&cfg);
   if (err == ESP_OK)
@@ -107,9 +114,12 @@ void GeniSim::start_adv_() {
 bool GeniSim::take_fault_(int mode) {
   if (this->mode_ != mode)
     return false;
-  if (this->mode_count_ > 0 && --this->mode_count_ == 0) {
-    this->mode_ = MODE_NORMAL;
-    ESP_LOGI(TAG, "MODE back to 0 after this fault");
+  if (this->mode_count_ > 0) {
+    this->mode_count_--;
+    if (this->mode_count_ == 0) {
+      this->mode_ = MODE_NORMAL;
+      ESP_LOGI(TAG, "MODE back to 0 after this fault");
+    }
   }
   this->n_fault_++;
   return true;
@@ -155,6 +165,7 @@ void GeniSim::wipe_bonds() {
 }
 
 void GeniSim::stats() {
+  LockGuard g(this->lock_);
   ESP_LOGI(TAG,
            "STATS req=%" PRIu32 " reply=%" PRIu32 " conn=%" PRIu32 " pair_ok=%" PRIu32 " pair_fail=%" PRIu32
            " fault=%" PRIu32 " unenc=%" PRIu32 " mode=%d heap=%u",
@@ -186,7 +197,10 @@ void GeniSim::loop() {
       esp_err_t err = esp_ble_gatts_send_indicate(this->gatts_if_, this->conn_id_, this->handles_[2], n,
                                                   &this->reply_[this->reply_off_], false);
       if (err != ESP_OK) {
+        // retry the same chunk, so a REPLY line means the whole frame went out
         ESP_LOGW(TAG, "notify failed: %s", esp_err_to_name(err));
+        this->reply_due_ = now + this->chunk_gap_ms_;
+        return;
       }
       this->reply_off_ += n;
       this->reply_notifies_++;
@@ -236,6 +250,10 @@ void GeniSim::handle_request_() {
   if (!this->encrypted_) {
     this->n_unenc_++;
     ESP_LOGW(TAG, "REQ ignored: link not encrypted");
+    return;
+  }
+  if (this->rx_len_ < 6) {
+    ESP_LOGW(TAG, "REQ shorter than a header and CRC, ignored");
     return;
   }
   const uint16_t crc = crc_genibus(&this->rx_[1], this->rx_len_ - 3);
@@ -381,7 +399,7 @@ void GeniSim::on_gatts(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_b
     case ESP_GATTS_REG_EVT: {
       this->gatts_if_ = gatts_if;
       esp_ble_gap_set_device_name("GENISIM");
-      esp_ble_gap_config_adv_data_raw(ADV_RAW, sizeof(ADV_RAW));
+      esp_ble_gap_config_adv_data_raw((uint8_t *) ADV_RAW, sizeof(ADV_RAW));
       esp_ble_gatts_create_attr_tab(GATT_DB, gatts_if, 4, 0);
       const uint8_t *a = esp_bt_dev_get_address();
       ESP_LOGI(TAG, "BT address %02X:%02X:%02X:%02X:%02X:%02X", a[0], a[1], a[2], a[3], a[4], a[5]);
