@@ -58,13 +58,11 @@ void RadonEyeRD200::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
         break;
       }
 
-      this->read_handle_ = 0;
       this->write_handle_ =
           this->parent()->find_char_handle(this->service_uuid_, this->sensors_write_characteristic_uuid_);
       if (this->write_handle_ == 0)
         break;
-      this->read_handle_ =
-          this->parent()->find_char_handle(this->service_uuid_, this->sensors_read_characteristic_uuid_, true);
+      this->parent()->find_char_handle(this->service_uuid_, this->sensors_read_characteristic_uuid_, true);
       break;
     }
 
