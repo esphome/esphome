@@ -2442,6 +2442,27 @@ template<typename T> class Deduplicator {
   T last_value_{};
 };
 
+/// Lets something happen at most once every \p INTERVAL_MS, such as a warning that could repeat on every loop.
+/// The first call passes. \p now comes from the caller, usually App.get_loop_component_start_time().
+template<uint32_t INTERVAL_MS> class RateLimiter {
+ public:
+  /// Returns true and starts a new interval if \p INTERVAL_MS has passed since the last one started.
+  bool allow(uint32_t now) {
+    if (!this->ready(now))
+      return false;
+    this->last_ = now;
+    return true;
+  }
+  /// For an action that can fail: check ready() first and call mark() only once it succeeded.
+  bool ready(uint32_t now) const { return now - this->last_ >= INTERVAL_MS; }
+  void mark(uint32_t now) { this->last_ = now; }
+  /// Lets the next call pass.
+  void reset() { this->last_ = 0u - INTERVAL_MS; }
+
+ protected:
+  uint32_t last_{0u - INTERVAL_MS};
+};
+
 /// Helper class to easily give an object a parent of type \p T.
 template<typename T> class Parented {
  public:
