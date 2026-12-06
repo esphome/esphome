@@ -24,7 +24,9 @@ inline constexpr uint32_t UPLINK_CHECK_TARGETS[] = {NETWORK_UPLINK_CHECK_TARGETS
 /// any target answers within `timeout`. The socket stays open while the interface is probed and is
 /// closed when it stops being probed. Replies are read without waiting, from the main loop while a
 /// round is open, so a probe never blocks it. A verdict only changes through rounds: it is kept
-/// while the interface is not probed. State is kept per position in PRIORITY_ORDER.
+/// while the interface is not probed. State is kept per position in PRIORITY_ORDER. Steps run from
+/// NetworkComponent::loop(), as does the route switch they feed, so an esphome: loop_interval longer
+/// than the check's interval or timeout stretches rounds, and with them failover, to that period.
 class UplinkCheck {
  public:
   void configure(uint32_t interval_ms, uint32_t timeout_ms, uint8_t failures, uint8_t successes);
