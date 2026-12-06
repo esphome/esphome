@@ -29,9 +29,10 @@ with pathlib.Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as f:
             minute = time.strftime("%m-%d %H:%M", time.localtime(int(m[1])))
         else:
             continue
-        if "bytes from" in line:
+        # ttl= is only on echo replies; macOS prints ICMP errors as "36 bytes from ...: Destination Host Unreachable".
+        if "ttl=" in line:
             replies[minute] += 1
-        elif "timeout" in line or "no answer" in line:
+        elif "timeout" in line or "no answer" in line or "Unreachable" in line:
             timeouts[minute] += 1
         else:
             continue
