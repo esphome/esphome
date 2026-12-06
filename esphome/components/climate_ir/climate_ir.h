@@ -26,7 +26,7 @@ ESPHOME_ALWAYS_INLINE optional<IRCode> find_ir_code(const IRCode (&table)[N], ui
   const int index = find_ir_code_index(table, N, key, match_code);
   if (index < 0)
     return {};
-  return IRCode{progmem_read_byte(&table[index].value), progmem_read_byte(&table[index].code)};
+  return progmem_load(&table[index]);
 }
 
 /// The code for value (or, with match_code, the value for code), or fallback when the table has no such entry.
