@@ -1,5 +1,3 @@
-from functools import partial
-
 import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
@@ -54,8 +52,10 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
-    {
-        cv.Optional(f"g{x}"): cv.Schema(
+    cv.indexed_keys(
+        "g{}",
+        9,
+        cv.Schema(
             {
                 cv.Required(CONF_MOVE_THRESHOLD): number.number_schema(
                     number.ApplyNumber,
@@ -70,15 +70,15 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
                     icon=ICON_MOTION_SENSOR,
                 ),
             }
-        )
-        for x in range(9)
-    }
+        ),
+        start=0,
+    )
 )
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410_ID])
-    numbers = number.sub_numbers(config, parent=hub)
+    numbers = number.sub_numbers(config, parent=hub, hub=hub)
     timeouts = {"apply": "set_max_distances_timeout()", "publish": "before"}
     await numbers(
         CONF_TIMEOUT,
@@ -120,15 +120,10 @@ async def to_code(config: ConfigType) -> None:
         "apply": "set_gate_threshold(entity)",
         "publish": "before",
     }
-    for x in range(9):
-        if gate_conf := config.get(f"g{x}"):
-            await numbers.create(
-                gate_conf[CONF_MOVE_THRESHOLD],
-                partial(hub.set_gate_move_threshold_number, x),
-                **threshold,
-            )
-            await numbers.create(
-                gate_conf[CONF_STILL_THRESHOLD],
-                partial(hub.set_gate_still_threshold_number, x),
-                **threshold,
-            )
+    await numbers.indexed(
+        cv.numbered_keys("g{}", 9, start=0),
+        CONF_MOVE_THRESHOLD,
+        CONF_STILL_THRESHOLD,
+        prefix="gate",
+        **threshold,
+    )

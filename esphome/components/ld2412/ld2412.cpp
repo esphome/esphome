@@ -825,10 +825,10 @@ void LD2412Component::set_light_out_control() {
 }
 
 #ifdef USE_SENSOR
-void LD2412Component::set_gate_move_sensor(uint8_t gate, sensor::Sensor *s) {
+void LD2412Component::set_gate_move_energy_sensor(uint8_t gate, sensor::Sensor *s) {
   this->gate_move_sensors_[gate].set_sensor(s);
 }
-void LD2412Component::set_gate_still_sensor(uint8_t gate, sensor::Sensor *s) {
+void LD2412Component::set_gate_still_energy_sensor(uint8_t gate, sensor::Sensor *s) {
   this->gate_still_sensors_[gate].set_sensor(s);
 }
 #endif

@@ -66,42 +66,40 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
-    {
-        cv.Optional(f"gate_{x}"): (
-            {
-                cv.Optional(CONF_MOVE_ENERGY): sensor.sensor_schema(
-                    kind=sensor.PERCENT,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                    filters=sensor.TIMEOUT_THROTTLE_FILTERS,
-                    icon=ICON_MOTION_SENSOR,
-                ),
-                cv.Optional(CONF_STILL_ENERGY): sensor.sensor_schema(
-                    kind=sensor.PERCENT,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                    filters=sensor.TIMEOUT_THROTTLE_FILTERS,
-                    icon=ICON_FLASH,
-                ),
-            }
-        )
-        for x in range(14)
-    }
+    cv.indexed_keys(
+        "gate_{}",
+        14,
+        {
+            cv.Optional(CONF_MOVE_ENERGY): sensor.sensor_schema(
+                kind=sensor.PERCENT,
+                entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+                filters=sensor.TIMEOUT_THROTTLE_FILTERS,
+                icon=ICON_MOTION_SENSOR,
+            ),
+            cv.Optional(CONF_STILL_ENERGY): sensor.sensor_schema(
+                kind=sensor.PERCENT,
+                entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+                filters=sensor.TIMEOUT_THROTTLE_FILTERS,
+                icon=ICON_FLASH,
+            ),
+        },
+        start=0,
+    )
 )
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2412_ID])
-    sensors = sensor.sub_sensors(config)
+    sensors = sensor.sub_sensors(config, hub=hub)
     await sensors(CONF_DETECTION_DISTANCE, hub.set_detection_distance_sensor)
     await sensors(CONF_LIGHT, hub.set_light_sensor)
     await sensors(CONF_MOVING_DISTANCE, hub.set_moving_target_distance_sensor)
     await sensors(CONF_MOVING_ENERGY, hub.set_moving_target_energy_sensor)
     await sensors(CONF_STILL_DISTANCE, hub.set_still_target_distance_sensor)
     await sensors(CONF_STILL_ENERGY, hub.set_still_target_energy_sensor)
-    for x in range(14):
-        if gate_conf := config.get(f"gate_{x}"):
-            if move_config := gate_conf.get(CONF_MOVE_ENERGY):
-                sens = await sensor.new_sensor(move_config)
-                cg.add(hub.set_gate_move_sensor(x, sens))
-            if still_config := gate_conf.get(CONF_STILL_ENERGY):
-                sens = await sensor.new_sensor(still_config)
-                cg.add(hub.set_gate_still_sensor(x, sens))
+    await sensors.indexed(
+        cv.numbered_keys("gate_{}", 14, start=0),
+        CONF_MOVE_ENERGY,
+        CONF_STILL_ENERGY,
+        prefix="gate",
+    )
