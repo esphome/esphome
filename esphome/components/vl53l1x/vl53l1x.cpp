@@ -298,7 +298,7 @@ bool VL53L1XSensor::configure_() {
     }
   }
   // The register address auto-increments, so the whole table goes in one write.
-  return this->write_register16(DEFAULT_CONFIG_START, config, sizeof(config)) == i2c::ERROR_OK &&
+  return this->write_bytes_reg16(DEFAULT_CONFIG_START, config, sizeof(config)) &&
          // SetDistanceMode
          this->write_byte_reg16(PHASECAL_CONFIG_TIMEOUT_MACROP, mode.phasecal_timeout) &&
          this->write_byte_reg16(RANGE_CONFIG_VCSEL_PERIOD_A, mode.vcsel_period_a) &&
@@ -354,7 +354,7 @@ void VL53L1XSensor::loop() {
   }
 
   uint8_t result[RESULT_LENGTH];
-  if (this->read_register16(RESULT_RANGE_STATUS, result, sizeof(result)) != i2c::ERROR_OK ||
+  if (!this->read_bytes_reg16(RESULT_RANGE_STATUS, result, sizeof(result)) ||
       !this->write_byte_reg16(SYSTEM_INTERRUPT_CLEAR, 0x01)) {
     ESP_LOGW(TAG, "Reading result failed");
     this->status_set_warning();
@@ -406,12 +406,12 @@ void VL53L1XSensor::dump_config() {
 
 bool VL53L1XSensor::write_word16_(uint16_t reg, uint16_t value) {
   const uint8_t data[2] = {static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
-  return this->write_register16(reg, data, 2) == i2c::ERROR_OK;
+  return this->write_bytes_reg16(reg, data, 2);
 }
 
 bool VL53L1XSensor::read_word16_(uint16_t reg, uint16_t *value) {
   uint8_t data[2];
-  if (this->read_register16(reg, data, 2) != i2c::ERROR_OK)
+  if (!this->read_bytes_reg16(reg, data, 2))
     return false;
   *value = encode_uint16(data[0], data[1]);
   return true;
