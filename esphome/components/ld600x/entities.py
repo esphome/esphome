@@ -326,7 +326,7 @@ NUMBER_CONTROL: dict[str, str] = {
 async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
     """Create the shared numbers and return the bound helper for a model's own numbers."""
     hub = await cg.get_variable(config[hub_id_key])
-    numbers = number.sub_numbers(config, parent=hub, hub=hub)
+    numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_HOLD_DELAY,
         min_value=0,
@@ -399,7 +399,7 @@ async def select_to_code(
 ) -> SubEntities:
     """Create the shared selects and return the bound helper for a model's own selects."""
     hub = await cg.get_variable(config[hub_id_key])
-    selects = select.sub_selects(config, parent=hub, hub=hub)
+    selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_SENSITIVITY,
         options=["low", "medium", "high"],
@@ -470,7 +470,7 @@ SWITCH_CONTROL: dict[str, str] = {
 
 async def switch_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
-    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    switches = switch.sub_switches(config, parent=hub)
     await switches(CONF_POINT_CLOUD, **SWITCH_CONTROL)
     await switches(CONF_TARGET_DISPLAY, **SWITCH_CONTROL)
 

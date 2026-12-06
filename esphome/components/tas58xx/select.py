@@ -57,7 +57,7 @@ async def to_code(config: ConfigType) -> None:
         if hub_conf[CONF_DAC_MODE] == "pbtl"
         else tuple(MIXER_MODE_OPTIONS)
     )
-    selects = select.sub_selects(config, parent=hub, hub=hub)
+    selects = select.sub_selects(config, parent=hub)
     # Options run from first mode of dac_mode to MIXER_MODE_RIGHT, so index is an offset from it
     await selects(
         CONF_MIXER_MODE,

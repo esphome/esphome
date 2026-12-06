@@ -29,7 +29,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_AIRTON_ID])
-    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_DISPLAY,
         apply=f"set_setting({AirtonSetting.AIRTON_SETTING_DISPLAY}, state)",

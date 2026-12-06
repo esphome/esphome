@@ -31,7 +31,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_AIRTON_SERIAL_ID])
-    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    switches = switch.sub_switches(config, parent=hub)
 
     async def flag_switch(key: str, flag: str) -> None:
         apply = f"set_flag(airton_serial::{flag}, state)"

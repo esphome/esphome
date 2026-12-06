@@ -41,7 +41,7 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ESPECTRE_ID])
-    numbers = number.sub_numbers(config, parent=hub, hub=hub)
+    numbers = number.sub_numbers(config, parent=hub)
     # The hub publishes each value once the runtime has applied it.
     await numbers(
         CONF_THRESHOLD,

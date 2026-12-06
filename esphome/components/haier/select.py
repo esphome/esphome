@@ -51,7 +51,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_HAIER_ID])
-    selects = select.sub_selects(config, parent=hub, hub=hub)
+    selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_VERTICAL_AIRFLOW,
         options=AIRFLOW_VERTICAL_DIRECTION_OPTIONS,
