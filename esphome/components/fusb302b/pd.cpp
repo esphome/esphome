@@ -52,6 +52,13 @@ static constexpr uint32_t sink_pps_apdo(uint16_t min_v, uint16_t max_v, uint16_t
          (static_cast<uint32_t>(min_v & 0xFF) << 8) | (current & 0x7F);
 }
 
+// USB PD 6.4.1.2.4.1 SPR Programmable Power Supply APDO (bits 29:28 = 0) whose range contains `voltage` (100 mV
+// units); other augmented types are skipped. Voltages in 100 mV units.
+static bool pps_apdo_covers(uint32_t pdo, uint16_t voltage) {
+  return (pdo >> 30) == PD_PDO_TYPE_AUGMENTED && ((pdo >> 28) & 0x3) == 0 && ((pdo >> 8) & 0xFF) <= voltage &&
+         voltage <= ((pdo >> 17) & 0xFF);
+}
+
 static bool is_fixed_supply_voltage(uint16_t voltage) {
   for (uint16_t fixed : FIXED_SUPPLY_VOLTAGES) {
     if (fixed == voltage)
@@ -423,16 +430,26 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
   uint8_t position = 0;      // 1-based object position, 0 = none
   uint8_t pps_position = 0;  // first PPS object that covers the request
   uint8_t pps_current = 0;   // 50 mA units
+  // Object positions refer to the newest capabilities. If the request below ends without a new contract, a PPS contract
+  // in place stays, and its keepalive must name an object that still covers its voltage and current.
+  const bool pps_contract =
+      this->state_ == PdState::PD_STATE_EXPLICIT_CONTRACT && this->accepted_contract_.type == PD_PDO_TYPE_AUGMENTED;
+  const uint16_t contract_v = this->accepted_contract_.max_v / 2;  // 100 mV units
+  const uint16_t contract_i = this->accepted_contract_.max_i / 5;  // 50 mA units
+  const uint8_t contract_position = this->contract_rdo_ >> 28;
+  uint8_t keepalive_position = 0;
   for (uint8_t idx = 0; idx < msg.num_of_obj; idx++) {
     const uint32_t pdo = msg.data_objects[idx];
     PdContract info = parse_pdo(pdo);
-    // USB PD 6.4.1.2.4.1 SPR Programmable Power Supply APDO (bits 29:28 = 0); other augmented types are skipped.
-    // Voltages in 100 mV units, current in 50 mA units.
-    if (info.type == PD_PDO_TYPE_AUGMENTED && ((pdo >> 28) & 0x3) == 0 && pps_position == 0 &&
-        ((pdo >> 8) & 0xFF) <= request && request <= ((pdo >> 17) & 0xFF)) {
+    // The first PPS range that covers the request; current in 50 mA units
+    if (pps_position == 0 && pps_apdo_covers(pdo, request)) {
       pps_position = idx + 1;
       pps_current = pdo & 0x7F;
     }
+    // The object of the contract keeps its place if it still covers it
+    if (pps_contract && pps_apdo_covers(pdo, contract_v) && (pdo & 0x7F) >= contract_i &&
+        (keepalive_position == 0 || idx + 1 == contract_position))
+      keepalive_position = idx + 1;
     if (info.type != PD_PDO_TYPE_FIXED_SUPPLY)
       continue;
     if (position == 0 || (info.max_v <= request_v && info.max_v > selected.max_v)) {
@@ -464,6 +481,9 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
   rdo |= static_cast<uint32_t>(position) << 28;
   ESP_LOGD(TAG, "Requesting PDO %u: %.2f V%s", position, selected.max_v * 0.05f,
            selected.type == PD_PDO_TYPE_AUGMENTED ? LOG_STR_LITERAL(" (PPS)") : LOG_STR_LITERAL(""));
+  // Without such an object the source no longer offers the contract, and the keepalive stays as it was
+  if (keepalive_position != 0)
+    this->contract_rdo_ = (this->contract_rdo_ & 0x0FFFFFFF) | (static_cast<uint32_t>(keepalive_position) << 28);
   this->requested_contract_ = selected;
   this->last_rdo_ = rdo;
   this->keepalive_active_ = false;

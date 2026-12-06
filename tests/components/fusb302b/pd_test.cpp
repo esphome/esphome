@@ -1042,6 +1042,45 @@ TEST(FUSB302BPd, PpsKeepaliveRepeatsAcceptedRequestAfterRejectedOne) {
   EXPECT_EQ(pd.sent[2].data_objects[0], rdo);
 }
 
+TEST(FUSB302BPd, PpsKeepaliveNamesObjectInNewestCapabilities) {
+  struct Case {
+    const char *name;
+    std::vector<uint32_t> caps;
+    uint32_t position;  // of the contract's object in the keepalive
+  };
+  const Case cases[] = {
+      // A 15 V supply moves the PPS range to object 4
+      {"moved", {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), PPS_3V3_11V}, 4},
+      // The object of the contract keeps its place, although an earlier one also covers it
+      {"kept", {fixed_pdo(5000, 3000), PPS_3V3_11V, PPS_3V3_11V}, 3},
+      // No object covers 7.4 V at 3 A any more, so the keepalive stays as it was
+      {"too little current",
+       {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 110, 40)},
+       3},
+      {"voltage outside",
+       {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 59, 60)},
+       3},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    const uint32_t rdo = pd.sent[0].data_objects[0];
+    ASSERT_EQ(rdo >> 28, 3u);
+    // A new request from the new capabilities that does not lead to a new contract
+    pd.set_request_voltage(8.2f);
+    pd.receive(PD_DATA_SOURCE_CAP, 3, c.caps, PD_SPEC_REV_3);
+    ASSERT_EQ(pd.sent.size(), 2u);
+    pd.receive(PD_CNTRL_REJECT, 4);
+    EXPECT_FLOAT_EQ(pd.contract().voltage(), 7.4f);
+
+    pd.advance_ms(8000);
+    pd.check_pps_keepalive_();
+    ASSERT_EQ(pd.sent.size(), 3u);
+    EXPECT_EQ(pd.sent[2].data_objects[0], (rdo & 0x0FFFFFFF) | (c.position << 28));
+  }
+}
+
 TEST(FUSB302BPd, FailedPpsKeepaliveKeepsContract) {
   enum Failure { REJECT, NO_ANSWER, SEND_FAILS };
   struct Case {
