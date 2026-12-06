@@ -22,9 +22,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(
         {
             cv.Required(CONF_MAC_ADDRESS): cv.mac_address,
-            cv.Optional(CONF_TIMEOUT, default="5s"): cv.time_period_range(
-                cv.positive_time_period_milliseconds, max="65535ms"
-            ),
+            cv.Optional(CONF_TIMEOUT, default="5s"): cv.uint16_milliseconds(),
         }
     )
     .extend(cv.COMPONENT_SCHEMA)

@@ -75,7 +75,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(
                 CONF_PEER_PERSISTENT_KEEPALIVE, default="0s"
-            ): cv.time_period_range(cv.positive_time_period_seconds, max="65535s"),
+            ): cv.uint16_seconds(),
             cv.Optional(
                 CONF_REBOOT_TIMEOUT, default="15min"
             ): cv.positive_time_period_milliseconds,

@@ -469,9 +469,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(
                 CONF_BATCH_DELAY, default=DEFAULT_BATCH_DELAY
-            ): cv.time_period_range(
-                cv.positive_time_period_milliseconds, max="65535ms"
-            ),
+            ): cv.uint16_milliseconds(),
             cv.Optional(CONF_CUSTOM_SERVICES, default=False): cv.boolean,
             cv.Optional(CONF_HOMEASSISTANT_SERVICES, default=False): cv.boolean,
             cv.Optional(CONF_HOMEASSISTANT_STATES, default=False): cv.boolean,

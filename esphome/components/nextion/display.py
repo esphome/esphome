@@ -76,9 +76,7 @@ CONFIG_SCHEMA = cv.All(
                 "Device info is now always logged, so remove this option from your configuration."
             ),
             cv.Optional(CONF_EXIT_REPARSE_ON_START, default=False): cv.boolean,
-            cv.Optional(CONF_MAX_QUEUE_AGE, default="8000ms"): cv.time_period_range(
-                cv.positive_time_period_milliseconds, max="65535ms"
-            ),
+            cv.Optional(CONF_MAX_QUEUE_AGE, default="8000ms"): cv.uint16_milliseconds(),
             cv.Optional(CONF_MAX_COMMANDS_PER_LOOP): cv.uint16_t,
             cv.Optional(CONF_MAX_QUEUE_SIZE): cv.positive_int,
             cv.Optional(CONF_ON_BUFFER_OVERFLOW): automation.validate_automation({}),
@@ -96,17 +94,13 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_SKIP_CONNECTION_HANDSHAKE, default=False): cv.boolean,
             cv.Optional(
                 CONF_STARTUP_OVERRIDE_MS, default="8000ms"
-            ): cv.time_period_range(
-                cv.positive_time_period_milliseconds, max="65535ms"
-            ),
+            ): cv.uint16_milliseconds(),
             cv.Optional(CONF_START_UP_PAGE): cv.uint8_t,
             cv.Optional(CONF_TFT_UPLOAD_HTTP_BUFFER_SIZE_TX): cv.int_range(
                 min=512, max=8192
             ),
             cv.Optional(CONF_TFT_UPLOAD_HTTP_RETRIES): cv.int_range(min=1, max=255),
-            cv.Optional(CONF_TFT_UPLOAD_HTTP_TIMEOUT): cv.time_period_range(
-                cv.positive_time_period_milliseconds, max="65535ms"
-            ),
+            cv.Optional(CONF_TFT_UPLOAD_HTTP_TIMEOUT): cv.uint16_milliseconds(),
             cv.Optional(
                 CONF_TFT_UPLOAD_WATCHDOG_TIMEOUT
             ): cv.positive_time_period_milliseconds,
