@@ -160,7 +160,9 @@ each configured group, index being the group's position in `groups`; with no key
 entity. Other loops whose setter also takes an index, such as `set_gate_threshold(x, n)`, stay as they are.
 ```python
 # my_hub/sensor.py
-TARGET_KEYS = cv.numbered_keys("target_{}", 3)  # the schema adds them with cv.indexed_keys
+TARGET_KEYS = cv.numbered_keys(
+    "target_{}", 3
+)  # the schema adds them with cv.indexed_keys
 
 
 async def to_code(config):
