@@ -166,11 +166,7 @@ class AddressableColorWipeEffect : public AddressableLightEffect {
   }
 
  protected:
-  AddressableColorWipeEffectColor entry_(size_t index) const {
-    AddressableColorWipeEffectColor entry;
-    progmem_memcpy(&entry, &this->colors_[index], sizeof(entry));
-    return entry;
-  }
+  AddressableColorWipeEffectColor entry_(size_t index) const { return progmem_load(&this->colors_[index]); }
   Color color_of_(const AddressableColorWipeEffectColor &entry) const {
     if (entry.random_slot != NO_RANDOM_SLOT)
       return this->random_colors_[entry.random_slot];

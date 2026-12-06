@@ -193,9 +193,7 @@ static ToshibaTimings timings_for(Model model) {
     default:
       break;
   }
-  ToshibaTimings timings;
-  progmem_memcpy(&timings, source, sizeof(timings));
-  return timings;
+  return progmem_load(source);
 }
 
 // Seiya is the generic frame plus two bytes: a feature marker and a one-shot swing command

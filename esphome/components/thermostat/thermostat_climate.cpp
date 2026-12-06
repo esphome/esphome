@@ -1176,15 +1176,11 @@ void ThermostatClimate::dump_preset_config_(const char *preset_name, const Therm
 }
 
 ThermostatPresetEntry ThermostatClimate::preset_entry_(uint8_t index) const {
-  ThermostatPresetEntry entry;
-  progmem_memcpy(&entry, &this->preset_config_[index], sizeof(entry));
-  return entry;
+  return progmem_load(&this->preset_config_[index]);
 }
 
 ThermostatCustomPresetEntry ThermostatClimate::custom_preset_entry_(uint8_t index) const {
-  ThermostatCustomPresetEntry entry;
-  progmem_memcpy(&entry, &this->custom_preset_config_[index], sizeof(entry));
-  return entry;
+  return progmem_load(&this->custom_preset_config_[index]);
 }
 
 void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {

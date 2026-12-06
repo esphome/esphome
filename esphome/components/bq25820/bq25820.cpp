@@ -125,11 +125,7 @@ void BQ25820Component::dump_config() {
 #endif
 }
 
-BQ25820Config BQ25820Component::load_config_() const {
-  BQ25820Config config;
-  progmem_memcpy(&config, this->config_, sizeof(config));
-  return config;
-}
+BQ25820Config BQ25820Component::load_config_() const { return progmem_load(this->config_); }
 
 bool BQ25820Component::watchdog_enabled_() const {
   return (progmem_read_byte(&this->config_->controls[CONTROL_TIMER]) & TIMER_CONTROL_WATCHDOG) != 0;
@@ -150,8 +146,7 @@ bool BQ25820Component::write_config_registers_() {
       ok = this->write_byte_16_le(progmem_read_byte(&LIMIT_REGISTERS[i]), config.limits[i]);
   }
   for (size_t i = 0; ok && i < BQ25820_CONTROL_COUNT; i++) {
-    ControlRegister entry;
-    progmem_memcpy(&entry, &CONTROL_REGISTERS[i], sizeof(entry));
+    const ControlRegister entry = progmem_load(&CONTROL_REGISTERS[i]);
     const uint8_t value = config.controls[i];
     ok = entry.mask == 0xFF ? this->write_byte(entry.reg, value) : this->update_register(entry.reg, entry.mask, value);
   }
@@ -222,10 +217,8 @@ void BQ25820Component::update() {
 static constexpr float VOLTAGE_ADC_STEP_V = 0.002f;
 
 void BQ25820Component::publish_adc_(const BQ25820AdcRegisters &adc) {
-  float iac_scale;
-  float ibat_scale;
-  progmem_memcpy(&iac_scale, &this->config_->iac_scale, sizeof(iac_scale));
-  progmem_memcpy(&ibat_scale, &this->config_->ibat_scale, sizeof(ibat_scale));
+  const float iac_scale = progmem_load(&this->config_->iac_scale);
+  const float ibat_scale = progmem_load(&this->config_->ibat_scale);
   PUBLISH_STATE(this->iac_sensor_, adc[1] * iac_scale);
   // Positive while charging
   PUBLISH_STATE(this->ibat_sensor_, adc[2] * ibat_scale);

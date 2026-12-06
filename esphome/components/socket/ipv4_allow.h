@@ -53,11 +53,7 @@ class Ipv4Allow {
   void dump_config(const char *tag) const;
   size_t size() const { return this->count_; }
   /// A copy of entry i, read from flash.
-  Ipv4AllowEntry entry(size_t i) const {
-    Ipv4AllowEntry e;
-    progmem_memcpy(&e, &this->entries_[i], sizeof(e));
-    return e;
-  }
+  Ipv4AllowEntry entry(size_t i) const { return progmem_load(&this->entries_[i]); }
 
  protected:
   static constexpr uint32_t REJECT_LOG_INTERVAL_MS = 5000;

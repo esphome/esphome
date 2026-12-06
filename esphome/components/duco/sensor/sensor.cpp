@@ -36,11 +36,7 @@ static constexpr ReadingLayout READINGS[] PROGMEM = {
     {FUNCTION_PARAMETER, 3, DucoValueFormat::DUCO_VALUE_FORMAT_UINT8, 1, 0, 100},       // bypass
 };
 
-static ReadingLayout layout_of(DucoReading reading) {
-  ReadingLayout layout;
-  progmem_memcpy(&layout, &READINGS[static_cast<uint8_t>(reading)], sizeof(layout));
-  return layout;
-}
+static ReadingLayout layout_of(DucoReading reading) { return progmem_load(&READINGS[static_cast<uint8_t>(reading)]); }
 
 void DucoSensor::update() {
   switch (layout_of(this->reading_).function) {

@@ -88,8 +88,7 @@ ErrorCode I2CDevice::write_register16(uint16_t a_register, const uint8_t *data, 
 
 bool I2CDevice::write_registers(const I2CRegValue *table, size_t count) const {
   for (size_t i = 0; i < count; i++) {
-    I2CRegValue entry;
-    progmem_memcpy(&entry, &table[i], sizeof(entry));
+    const I2CRegValue entry = progmem_load(&table[i]);
     if (this->bus_->write_readv(this->address_, reinterpret_cast<const uint8_t *>(&entry), sizeof(entry), nullptr, 0) !=
         ERROR_OK) {
       ESP_LOGW(TAG, "Writing register 0x%02X (table entry %u) to 0x%02X failed", entry.reg, static_cast<unsigned>(i),

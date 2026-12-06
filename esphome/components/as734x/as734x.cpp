@@ -34,11 +34,7 @@ static constexpr uint8_t AS7343_CHAIN_SMUX = 0xE7;
 static constexpr uint8_t AS7343_CHAINS = 3;
 
 // Read one field of a ChipInfo kept in flash
-template<typename T> static T pgm(const T &field) {
-  T value;
-  progmem_memcpy(&value, &field, sizeof(T));
-  return value;
-}
+template<typename T> static T pgm(const T &field) { return progmem_load(&field); }
 
 static constexpr uint8_t NO_SLOT = 0xFF;
 static constexpr uint8_t CLEAR_BAND = NUM_BANDS - 1;
@@ -301,8 +297,7 @@ void AS734XComponent::setup() {
   }
   const i2c::I2CRegValue *init = pgm(chip->init);
   for (uint8_t i = 0, n = pgm(chip->init_count); ok && i < n; i++) {
-    i2c::I2CRegValue rv;
-    progmem_memcpy(&rv, &init[i], sizeof(rv));
+    const i2c::I2CRegValue rv = progmem_load(&init[i]);
     ok = this->select_bank_(rv.reg) && this->write_byte(rv.reg, rv.value);
   }
   // Everything from here on, including the measurement registers, is in the high bank.

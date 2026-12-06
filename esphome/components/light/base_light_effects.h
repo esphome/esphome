@@ -193,8 +193,7 @@ class StrobeLightEffect : public LightEffect {
 
     // Switch to next color
     this->at_color_ = (this->at_color_ + 1) % this->colors_.size();
-    StrobeLightEffectColor step;
-    progmem_memcpy(&step, &this->colors_[this->at_color_], sizeof(step));
+    const StrobeLightEffectColor step = progmem_load(&this->colors_[this->at_color_]);
     LightColorValues color(step.color_mode, step.state, step.brightness, step.color_brightness, step.red, step.green,
                            step.blue, step.white, step.color_temperature, step.cold_white, step.warm_white);
 
@@ -225,11 +224,7 @@ class StrobeLightEffect : public LightEffect {
   void set_colors(const StrobeLightEffectColor *colors, size_t count) { this->colors_ = {colors, count}; }
 
  protected:
-  uint32_t duration_(size_t index) const {
-    uint32_t duration;
-    progmem_memcpy(&duration, &this->colors_[index].duration, sizeof(duration));
-    return duration;
-  }
+  uint32_t duration_(size_t index) const { return progmem_load(&this->colors_[index].duration); }
 
   ConstVector<StrobeLightEffectColor> colors_;
   uint32_t last_switch_{0};
