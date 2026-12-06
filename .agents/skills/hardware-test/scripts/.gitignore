@@ -106,6 +106,7 @@ flac_stream_changes/*.txt
 flac_stream_changes/media/
 gatt_uuid/*.json
 gatt_uuid/*.txt
+genibus_sim/*.txt
 haier_hon/*.log
 haier_hon/*.txt
 haier_hon/*.yaml
