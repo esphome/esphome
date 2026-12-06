@@ -2,7 +2,7 @@
 
   analyze_opt.py CAPTURE
 
-Needs the D line format of gps-opt.yaml (`... v=XXXX ms=N geoid=X gs=Y`) and its 500 ms A lines
+Needs a build with `gpsdump: opt: true`: the D line format (`... v=XXXX ms=N geoid=X gs=Y`) and its 500 ms A lines
 (`loc= sat= time= geo= date=`). Per fix epoch with an expected `ms` or `geoid`, the last D line of the same GPS second
 before the next feed is compared. `bad N ...` feeds report whether a marker value (alt >= 6999, sats >= 50, speed >= 699)
 reached the parser. For the age scenario the location age in each A line is compared with the time since the last
@@ -15,16 +15,12 @@ from pathlib import Path
 import re
 import sys
 
+from analyze import D_RE, EXP_RE, FEED_RE, parse_exp
+
 STAMP = re.compile(r"^\[(\d\d):(\d\d):(\d\d)(?:\.(\d{3}))?\]")
-D_RE = re.compile(
-    r"\[D(?::\d+)?\]: t=(\d{6}) d=(\d{6}) lat=(\S+) lon=(\S+) alt=(\S+) kn=(\S+) crs=(\S+) sat=(\d+) "
-    r"hdop=(\S+) v=(\w+)(?: ms=(\d+) geoid=(\S+) gs=(\S+))?"
-)
 A_RE = re.compile(
     r"\[A(?::\d+)?\]: loc=(\d+) sat=(\d+) time=(\d+) geo=(\d+) date=(\d+)"
 )
-FEED_RE = re.compile(r"\[feed\] (.*?) bytes=")
-EXP_RE = re.compile(r"\[exp\] (.*)")
 NEVER = 4294967295
 
 
@@ -109,7 +105,7 @@ def main() -> None:
                 last_fix_feed = now
             continue
         if m := EXP_RE.search(line):
-            exp = dict(kv.split("=", 1) for kv in m.group(1).split(" ") if "=" in kv)
+            exp = parse_exp(m.group(1))
             continue
         if m := D_RE.search(line):
             last_d = m.groups()

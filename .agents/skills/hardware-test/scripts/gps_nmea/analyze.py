@@ -15,13 +15,18 @@ from pathlib import Path
 import re
 import struct
 
+# gpsdump's D line; ms, geoid and gs only with `opt: true`
 D_RE = re.compile(
     r"\[D(?::\d+)?\]: t=(\d{6}) d=(\d{6}) lat=(\S+) lon=(\S+) alt=(\S+) kn=(\S+) crs=(\S+) "
-    r"sat=(\d+) hdop=(\S+) v=(\w+)"
+    r"sat=(\d+) hdop=(\S+) v=(\w+)(?: ms=(\d+) geoid=(\S+) gs=(\S+))?"
 )
 S_RE = re.compile(r"\[S(?::\d+)?\]: (\w+) (\S+)")
 EXP_RE = re.compile(r"\[exp\] (.*)")
 FEED_RE = re.compile(r"\[feed\] (.*?) bytes=")
+
+
+def parse_exp(text: str) -> dict[str, str]:
+    return dict(kv.split("=", 1) for kv in text.split(" ") if "=" in kv)
 
 
 def f32(x: float) -> float:
@@ -45,23 +50,12 @@ def main() -> None:
         if m := FEED_RE.search(line):
             events.append(("feed", m.group(1)))
         elif m := EXP_RE.search(line):
-            events.append(
-                (
-                    "exp",
-                    dict(kv.split("=", 1) for kv in m.group(1).split(" ") if "=" in kv),
-                )
-            )
+            events.append(("exp", parse_exp(m.group(1))))
         elif m := D_RE.search(line):
-            events.append(("D", m.groups()))
+            events.append(("D", m.groups()[:10]))
         elif m := S_RE.search(line):
             events.append(("S", m.group(1), m.group(2)))
-        elif (
-            "[T]" in line
-            or "[SYNC]" in line
-            or "[L]" in line
-            or "[W]" in line
-            or "[E]" in line
-        ):
+        elif any(tag in line for tag in ("[T]", "[SYNC]", "[L]", "[W]", "[E]")):
             events.append(("X", line))
 
     # match each fix epoch with the last D line of the same second before the next feed
@@ -156,15 +150,7 @@ def main() -> None:
             if not a.quiet:
                 print("  S", name, val)
             cands = [e for e in (last_fix_exp, prev_fix_exp) if e]
-            key = {
-                "lat": "lat",
-                "lon": "lon",
-                "alt": "alt",
-                "spd": "kn",
-                "crs": "crs",
-                "sat": "sat",
-                "hdop": "hdop",
-            }[name]
+            key = "kn" if name == "spd" else name
             if not cands or val == "nan":
                 continue
             best = None
