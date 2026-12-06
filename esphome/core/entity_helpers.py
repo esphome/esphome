@@ -608,12 +608,12 @@ class SubEntities:
         return [await self(key) for key in keys]
 
     async def indexed(
-        self, groups: Sequence[str], *keys: str, prefix: str = ""
+        self, groups: Sequence[str], *keys: str, prefix: str = "", **kwargs: Any
     ) -> None:
         """Create each configured group's ``keys`` (or the group itself when none are given).
 
         The entity goes to ``hub.set_<prefix>_<key>_<domain>(index, entity)``, index being the
-        group's position in ``groups``.
+        group's position in ``groups``; ``kwargs`` go to ``create``.
         """
         if not keys and not prefix:
             raise ValueError("indexed() without keys needs prefix=")
@@ -622,12 +622,14 @@ class SubEntities:
                 continue
             if not keys:
                 setter = await self.hub_setter(prefix)
-                await self.create(group_conf, functools.partial(setter, index))
+                await self.create(
+                    group_conf, functools.partial(setter, index), **kwargs
+                )
                 continue
             for key in keys:
                 if (conf := group_conf.get(key)) is not None:
                     setter = await self.hub_setter(f"{prefix}_{key}" if prefix else key)
-                    await self.create(conf, functools.partial(setter, index))
+                    await self.create(conf, functools.partial(setter, index), **kwargs)
 
     async def hub_setter(self, key: str) -> MockObj:
         """The bound hub's ``set_<key>_<domain>`` method."""
