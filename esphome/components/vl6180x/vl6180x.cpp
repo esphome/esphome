@@ -151,7 +151,7 @@ bool VL6180XComponent::init_() {
       return false;
   } else {
     uint8_t scaling[2];
-    if (!this->read_bytes_reg16(REG_RANGE_SCALING, scaling, 2))
+    if (!this->read_bytes_reg16(REG_RANGE_SCALING, scaling, sizeof(scaling)))
       return false;
     const uint16_t value = encode_uint16(scaling[0], scaling[1]);
     for (uint8_t scaler = 2; scaler <= 3; scaler++) {
@@ -166,8 +166,8 @@ bool VL6180XComponent::init_() {
   put_be16(scaling, progmem_read_uint16(&RANGE_SCALING_VALUES[this->scaler_]));
   return write_settings(this, DEFAULT_SETTINGS) &&
          this->write_byte_reg16(REG_SYSALS_ANALOGUE_GAIN, 0x40 | this->als_gain_code_) &&
-         this->write_bytes_reg16(REG_SYSALS_INTEGRATION_PERIOD, period, 2) &&
-         this->write_bytes_reg16(REG_RANGE_SCALING, scaling, 2) &&
+         this->write_bytes_reg16(REG_SYSALS_INTEGRATION_PERIOD, period, sizeof(period)) &&
+         this->write_bytes_reg16(REG_RANGE_SCALING, scaling, sizeof(scaling)) &&
          this->write_byte_reg16(REG_SYSRANGE_PART_TO_PART_OFFSET, static_cast<uint8_t>(part_offset / this->scaler_)) &&
          this->write_byte_reg16(REG_SYSRANGE_CROSSTALK_VALID_HEIGHT, 20 / this->scaler_) &&
          // SNR check, plus the early convergence estimate only at 1x, as in ST's API
@@ -197,7 +197,7 @@ void VL6180XComponent::start_range_() {
 void VL6180XComponent::read_range_() {
   uint8_t status[3];  // range status, ALS status, interrupt status
   uint8_t raw;
-  if (!this->status_comm_check(this->read_bytes_reg16(REG_RESULT_RANGE_STATUS, status, 3)) ||
+  if (!this->status_comm_check(this->read_bytes_reg16(REG_RESULT_RANGE_STATUS, status, sizeof(status))) ||
       !this->status_comm_check((status[2] & 0x07) == RANGE_SAMPLE_READY) ||
       !this->status_comm_check(this->read_byte_reg16(REG_RESULT_RANGE_VAL, &raw) &&
                                this->write_byte_reg16(REG_SYSTEM_INTERRUPT_CLEAR, 0x07))) {
@@ -241,7 +241,7 @@ void VL6180XComponent::start_als_() {
 void VL6180XComponent::read_als_() {
   this->measuring_ = false;
   uint8_t result[4];  // ALS status, interrupt status, ALS value
-  if (!this->status_comm_check(this->read_bytes_reg16(REG_RESULT_ALS_STATUS, result, 4)) ||
+  if (!this->status_comm_check(this->read_bytes_reg16(REG_RESULT_ALS_STATUS, result, sizeof(result))) ||
       !this->status_comm_check((result[1] & 0x38) == ALS_SAMPLE_READY) ||
       !this->status_comm_result(this->write_byte_reg16(REG_SYSTEM_INTERRUPT_CLEAR, 0x07)))
     return;

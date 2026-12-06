@@ -406,12 +406,12 @@ void VL53L1XSensor::dump_config() {
 
 bool VL53L1XSensor::write_word16_(uint16_t reg, uint16_t value) {
   const uint8_t data[2] = {static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
-  return this->write_bytes_reg16(reg, data, 2);
+  return this->write_bytes_reg16(reg, data, sizeof(data));
 }
 
 bool VL53L1XSensor::read_word16_(uint16_t reg, uint16_t *value) {
   uint8_t data[2];
-  if (!this->read_bytes_reg16(reg, data, 2))
+  if (!this->read_bytes_reg16(reg, data, sizeof(data)))
     return false;
   *value = encode_uint16(data[0], data[1]);
   return true;
