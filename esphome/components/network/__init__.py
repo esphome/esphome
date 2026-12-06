@@ -51,6 +51,9 @@ MAX_CHECK_TARGETS = 4
 # targets without detecting a dead uplink much sooner, since that takes several failed rounds.
 MIN_CHECK_TIMEOUT = cv.TimePeriod(milliseconds=500)
 MIN_CHECK_INTERVAL = cv.TimePeriod(seconds=1)
+# Upper bound for 'check: interval:'. The runtime keeps the interval and timeout as 32-bit
+# milliseconds; a day stays well inside that range, and the timeout is shorter than the interval.
+MAX_CHECK_INTERVAL = cv.TimePeriod(days=1)
 
 # TCP receive window of the optimized lwip tier (PSRAM not guaranteed)
 TCP_WND_OPTIMIZED = 65534
@@ -445,7 +448,7 @@ CHECK_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_INTERVAL, default="30s"): cv.All(
                 cv.positive_time_period_milliseconds,
-                cv.Range(min=MIN_CHECK_INTERVAL),
+                cv.Range(min=MIN_CHECK_INTERVAL, max=MAX_CHECK_INTERVAL),
             ),
             cv.Optional(CONF_TIMEOUT, default="2s"): cv.All(
                 cv.positive_time_period_milliseconds,
