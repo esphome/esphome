@@ -56,9 +56,11 @@ class UplinkCheck {
   bool open_(size_t index, esp_netif_t *netif);
   /// Sends one echo request to every target; false when none left the interface.
   bool send_probes_(size_t index);
-  /// Discards whatever arrived since the last round: late replies and unrelated ICMP messages.
+  /// Discards what arrived since the last round, late replies and unrelated ICMP messages, up to a
+  /// few packets; a reply to an earlier round left behind is ignored by received_reply_().
   void drain_(size_t index);
-  /// True when an echo reply to the open round arrived.
+  /// True when a target's echo reply to the open round arrived. Reads a few packets per call; the rest
+  /// wait for the next one.
   bool received_reply_(size_t index);
   /// Closes the socket of an interface that is no longer probed.
   void stop_(size_t index);

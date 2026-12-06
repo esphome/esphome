@@ -22,6 +22,18 @@ ESPHOME_LOG_TAG(TAG, "network");
 // Sockets are bound to one netif each, the separate identifiers only keep a stray reply from being
 // counted for another interface.
 static constexpr uint16_t ECHO_ID_BASE = 0x4E43;
+// Packets read from one socket per call. Unrelated ICMP traffic arriving faster than the loop reads
+// it must not keep a call busy; what is left is read on a later pass.
+static constexpr uint8_t MAX_PACKETS_PER_CALL = 8;
+
+/// Whether `addr`, in network byte order, is one of the configured targets.
+static bool is_target(uint32_t addr) {
+  for (uint32_t target : UPLINK_CHECK_TARGETS) {
+    if (lwip_htonl(target) == addr)
+      return true;
+  }
+  return false;
+}
 
 void UplinkCheck::configure(uint32_t interval_ms, uint32_t timeout_ms, uint8_t failures, uint8_t successes) {
   this->interval_ms_ = interval_ms;
@@ -140,7 +152,9 @@ bool UplinkCheck::send_probes_(size_t index) {
 
 void UplinkCheck::drain_(size_t index) {
   uint8_t packet[IP_HLEN_MAX + sizeof(icmp_echo_hdr)];
-  while (lwip_recv(this->probes_[index].fd, packet, sizeof(packet), MSG_DONTWAIT) > 0) {
+  for (uint8_t i = 0; i < MAX_PACKETS_PER_CALL; i++) {
+    if (lwip_recv(this->probes_[index].fd, packet, sizeof(packet), MSG_DONTWAIT) <= 0)
+      return;
   }
 }
 
@@ -150,18 +164,22 @@ bool UplinkCheck::received_reply_(size_t index) {
   alignas(4) uint8_t packet[IP_HLEN_MAX + sizeof(icmp_echo_hdr)];
   const uint16_t id = lwip_htons(ECHO_ID_BASE + index);
   const uint16_t sequence = lwip_htons(probe.sequence);
-  for (;;) {
+  for (uint8_t i = 0; i < MAX_PACKETS_PER_CALL; i++) {
     const ssize_t len = lwip_recv(probe.fd, packet, sizeof(packet), MSG_DONTWAIT);
     if (len <= 0)
       return false;
-    const size_t header_len = IPH_HL_BYTES(reinterpret_cast<const struct ip_hdr *>(packet));
+    const auto *header = reinterpret_cast<const struct ip_hdr *>(packet);
+    const size_t header_len = IPH_HL_BYTES(header);
     if (static_cast<size_t>(len) < header_len + sizeof(icmp_echo_hdr))
       continue;
     struct icmp_echo_hdr echo;
     memcpy(&echo, packet + header_len, sizeof(echo));
-    if (ICMPH_TYPE(&echo) == ICMP_ER && echo.id == id && echo.seqno == sequence)
+    // Identifier and sequence alone are easy to repeat; only an answer from a target passes the round
+    if (ICMPH_TYPE(&echo) == ICMP_ER && echo.id == id && echo.seqno == sequence &&
+        is_target(ip4_addr_get_u32(&header->src)))
       return true;
   }
+  return false;
 }
 
 void UplinkCheck::stop_(size_t index) {
