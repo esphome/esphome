@@ -442,11 +442,15 @@ void SdSpi::send_(const uint8_t *buf, uint32_t len) {
 void SdSpi::set_warning_(bool warning) {
   // The status flags share a field with the loop state, which only the main loop may change
   if (!is_main_loop_thread()) {
+    // Only a change wakes the loop, not every transfer
+    if (warning == this->warning_)
+      return;
     this->warning_ = warning;
     this->warning_pending_ = true;
     this->enable_loop_soon_any_context();
     return;
   }
+  this->warning_ = warning;
   if (warning) {
     this->status_set_warning();
   } else {

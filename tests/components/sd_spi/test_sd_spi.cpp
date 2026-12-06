@@ -33,6 +33,7 @@ class TestSdSpi : public SdSpi {
 
   void check() { this->check_card_(); }
   bool init_warned() const { return this->init_warned_; }
+  bool warning_pending() const { return this->warning_pending_; }
 
   // One main loop pass, with the loop clock following millis() as it does on a device
   void tick(uint32_t ahead_ms = 0) {
@@ -417,9 +418,12 @@ TEST(SdSpi, WarningFromAnotherTaskIsSetByLoop) {
   TestSdSpi sd(&card);
   sd.start();
   std::vector<uint8_t> in(SECTOR);
+  // main_loop_thread() is unset here, so these reads run as if on another task
+  ASSERT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_FALSE(sd.warning_pending());
   card.failing_reads = 3;
-  // main_loop_thread() is unset here, so this read runs as if on another task
   EXPECT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_IO);
+  EXPECT_TRUE(sd.warning_pending());
   EXPECT_FALSE(sd.status_has_warning());
   main_loop_thread() = pthread_self();
   sd.tick();

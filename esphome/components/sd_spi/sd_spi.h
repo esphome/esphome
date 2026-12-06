@@ -96,7 +96,7 @@ class SdSpi : public storage::BlockDevice,
   bool fast_{false};
   bool init_warned_{false};      // This card already failed to start, so retries log at verbose level
   bool warning_pending_{false};  // warning_ was set off the main loop, for loop() to apply
-  bool warning_{false};
+  bool warning_{false};          // The last state asked for
 };
 
 }  // namespace esphome::sd_spi
