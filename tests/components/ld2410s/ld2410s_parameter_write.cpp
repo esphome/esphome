@@ -472,6 +472,18 @@ TEST_F(LD2410SPresenceTest, KeptAtMostTenSeconds) {
   EXPECT_FALSE(this->presence_.state);
 }
 
+// When the module goes quiet after a held no-presence report, the hold still ends after 10 s
+TEST_F(LD2410SPresenceTest, ReleasedWithoutAnotherFrame) {
+  this->start_write_session_();
+  const uint32_t started = this->now_;
+  for (int pass = 0; pass < 8; pass++)
+    this->frame_(0);
+  EXPECT_TRUE(this->presence_.state);
+  while (this->now_ - started < 10500)
+    this->loop_at_(this->now_ += STEP_MS);
+  EXPECT_FALSE(this->presence_.state);
+}
+
 // After a rejected write the values are read back by a new init, whose first command keeps the pause the module
 // takes after every acknowledgement
 TEST_F(LD2410SWriteTest, RejectedWriteKeepsThePause) {

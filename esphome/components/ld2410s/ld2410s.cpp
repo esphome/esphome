@@ -156,8 +156,12 @@ void LD2410SComponent::loop() {
   }
   this->run_sequence_(now);
 #ifdef USE_LD2410S_PARAMETERS
-  if (this->presence_held_ && now - this->presence_held_at_ > PRESENCE_HOLD_MS)
-    this->presence_held_ = false;  // the next frame publishes the module's state
+  if (this->presence_held_ && now - this->presence_held_at_ > PRESENCE_HOLD_MS) {
+    this->presence_held_ = false;
+    // The frames held back said nobody is there; publish it now, the module may not report again for a while
+    if (!this->target_)
+      this->publish_target_(false, 0);
+  }
 #endif
   if (this->init_done_ && now - this->last_frame_at_ > LINK_TIMEOUT_MS) {
     // The count tells real silence apart from frames that never parse (wrong baud rate or firmware)
