@@ -130,7 +130,7 @@ static constexpr float PARAMETER_SCALES[] PROGMEM = {
     1.0f,
 #endif
 #ifdef USE_LD2410S_ABSENCE_CHECK
-    1.03f,  // 4 frames of the absence check, shown in whole seconds
+    1.03f,  // the module's absence check unit, measured on a module as about 1.03 s
 #endif
 #ifdef USE_LD2410S_CALIBRATION_FACTORS
     1.0f,  1.0f,
@@ -1404,13 +1404,16 @@ void LD2410SComponent::control_threshold(number::Number *number, float value) {
     for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
       if (this->threshold_numbers_[table][gate] != number)
         continue;
+      // A refusal shows unknown, so Home Assistant drops the value it showed; the table is not known then
       if (this->init_done_ && !this->firmware_supported_) {
         ESP_LOGW(TAG, "Settings are only changed on firmware 1.1.1");
+        number->publish_state(NAN);
         return;
       }
       // The value shown must be the module's own before it can be changed
       if (!this->init_done_ || (this->thresholds_known_ & (1U << table)) == 0) {
         ESP_LOGW(TAG, "Thresholds not read yet, or one was out of range; change ignored");
+        number->publish_state(NAN);
         return;
       }
       const uint8_t db = lroundf(value);  // the schema keeps it within a byte
@@ -1497,10 +1500,14 @@ bool LD2410SComponent::handle_serial_number_(const uint8_t *values, uint16_t len
     ESP_LOGW(TAG, "Serial number answer too short (%u bytes)", len);
     return false;
   }
-  // The trailing zero bytes of a short serial number end the text
+  // The trailing zero bytes of a short serial number end the text, and so does any byte that is not printable
   char serial[SERIAL_NUMBER_MAX_LENGTH + 1];
-  memcpy(serial, &values[2], length);
-  serial[length] = '\0';
+  uint16_t end = 0;
+  while (end < length && values[2 + end] >= 0x20 && values[2 + end] <= 0x7E) {
+    serial[end] = static_cast<char>(values[2 + end]);
+    end++;
+  }
+  serial[end] = '\0';
   ESP_LOGD(TAG, "Serial number %s", serial);
   PUBLISH_STATE(this->serial_number_text_sensor_, serial);
   return true;
