@@ -120,8 +120,11 @@ void LD2410SComponent::loop() {
         this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
 #ifdef USE_LD2410S_PARAMETERS
     } else if (this->parameters_dirty_ && now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
-      this->presence_held_ = this->target_;
-      this->presence_held_at_ = now;
+      // A second write while the first one's hold runs restarts the detection again, so the hold starts over
+      if (this->presence_held_ || this->target_) {
+        this->presence_held_ = true;
+        this->presence_held_at_ = now;
+      }
       // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
       // and after 2^31 ms the run_sequence_() check would read it as the future
       const bool in_gap = this->next_send_at_ - now <= COMMAND_GAP_MS;
@@ -238,7 +241,6 @@ void LD2410SComponent::restart_init_(uint32_t at) {
   }
   this->parameters_dirty_ = false;
   this->parameters_known_ = false;  // a refused value may sit in parameters_ until the read replaces it
-  this->presence_held_ = false;
 #endif
   this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, at);
 }

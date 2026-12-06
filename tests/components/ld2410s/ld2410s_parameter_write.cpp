@@ -378,6 +378,29 @@ TEST_F(LD2410SPresenceTest, KeptUntilTheModuleConfirmsIt) {
   EXPECT_FALSE(this->presence_.state);
 }
 
+// A rejected write reads the values back in a new init, which also restarts the module's detection: presence stays
+TEST_F(LD2410SPresenceTest, KeptThroughARejectedWrite) {
+  this->uart_.reject = 0x0070;
+  this->start_write_session_();
+  for (int pass = 0; pass < 16; pass++)
+    this->frame_(0);
+  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), 0x0071), 2);  // init, read-back
+  EXPECT_TRUE(this->presence_.state);
+}
+
+// A second write while the first one's hold runs restarts the detection again, so the hold starts over
+TEST_F(LD2410SPresenceTest, KeptThroughASecondWrite) {
+  this->start_write_session_();
+  for (int pass = 0; pass < 8; pass++)
+    this->frame_(0);
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 40));
+  const uint32_t second = this->now_;
+  while (this->now_ - second < 11000)  // past the first hold, inside the second one
+    this->frame_(0);
+  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), 0x0070), 2);
+  EXPECT_TRUE(this->presence_.state);
+}
+
 // Without a confirmation the module's own state is published again 10 s after the session started
 TEST_F(LD2410SPresenceTest, KeptAtMostTenSeconds) {
   this->start_write_session_();
