@@ -53,9 +53,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_LONG_RANGE, default=False): cv.boolean,
             cv.Optional(CONF_TIMEOUT, default="10ms"): check_timeout,
             cv.Optional(CONF_ENABLE_PIN): pins.gpio_output_pin_schema,
-            cv.Optional(CONF_TIMING_BUDGET): cv.time_period_range(
-                cv.positive_time_period_microseconds, min="20000us", max="4294967295us"
-            ),
+            cv.Optional(CONF_TIMING_BUDGET): cv.uint32_microseconds(min="20000us"),
         }
     )
     .extend(cv.polling_component_schema("60s"))

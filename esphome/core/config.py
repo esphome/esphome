@@ -497,9 +497,7 @@ CONFIG_SCHEMA = cv.All(
             ): cv.boolean,
             cv.Optional(
                 CONF_LOOP_INTERVAL, visibility=cv.Visibility.YAML_ONLY
-            ): cv.time_period_range(
-                cv.positive_time_period_milliseconds, min="1ms", max="65535ms"
-            ),
+            ): cv.uint16_milliseconds(min="1ms"),
             cv.Optional(
                 CONF_SUSPEND_LOOP, default=False, visibility=cv.Visibility.YAML_ONLY
             ): cv.All(

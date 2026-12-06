@@ -84,9 +84,7 @@ CONFIG_SCHEMA = cv.All(
                     # 0 would end every turn before its reply is written.
                     cv.Optional(CONF_TURN_TIMEOUT): cv.All(
                         cv.positive_not_null_time_period,
-                        cv.time_period_range(
-                            cv.positive_time_period_milliseconds, max="65535ms"
-                        ),
+                        cv.uint16_milliseconds(),
                     ),
                 }
             ),
