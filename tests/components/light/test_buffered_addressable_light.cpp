@@ -16,7 +16,6 @@ namespace {
 
 class BufferedStrip final : public BufferedAddressableLight {
  public:
-  BufferedStrip() = default;
   BufferedStrip(ChannelColors channel_colors, uint16_t num_leds) : BufferedAddressableLight(channel_colors, num_leds) {}
   void write_state(LightState *state) override {}
   void use_buffer(uint8_t *buffer) {
@@ -28,9 +27,8 @@ class BufferedStrip final : public BufferedAddressableLight {
 
 }  // namespace
 
-TEST(BufferedAddressableLight, DefaultsToRgb) {
-  BufferedStrip strip;
-  strip.set_num_leds(4);
+TEST(BufferedAddressableLight, Rgb) {
+  BufferedStrip strip(ChannelColors{0, 1, 2}, 4);
   EXPECT_EQ(strip.size(), 4);
   EXPECT_EQ(strip.get_buffer_size_(), 12u);
   EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB));
@@ -38,16 +36,14 @@ TEST(BufferedAddressableLight, DefaultsToRgb) {
   strip.clear_effect_data();
 }
 
-TEST(BufferedAddressableLight, SettersSizeTheBuffer) {
-  BufferedStrip strip;
-  strip.set_num_leds(5);
-  strip.set_channel_colors(ChannelColors{1, 0, 2, 3});
+TEST(BufferedAddressableLight, Rgbw) {
+  BufferedStrip strip(ChannelColors{1, 0, 2, 3}, 5);
   EXPECT_EQ(strip.size(), 5);
   EXPECT_EQ(strip.get_buffer_size_(), 20u);
   EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB_WHITE));
 }
 
-TEST(BufferedAddressableLight, ConstructorAndCorrectedBuffer) {
+TEST(BufferedAddressableLight, ReservedWhiteCorrectedBuffer) {
   BufferedStrip strip(ChannelColors{1, 0, 2, ChannelColors::RESERVED_WHITE}, 2);
   EXPECT_EQ(strip.size(), 2);
   EXPECT_EQ(strip.get_buffer_size_(), 8u);

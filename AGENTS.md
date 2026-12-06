@@ -269,8 +269,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         (`esphome/core/gpio.h`) sets the pin up and attaches one ISR shared by every component; it returns false for
         a null or expander pin, which is then polled.
     *   **Addressable LED strip with a color buffer:** derive from `light::BufferedAddressableLight`, which gives
-        `size()`, `get_traits()`, `clear_effect_data()`, `num_leds_` and `internal_accessor_`; `setup()` points
-        `accessor_` at `internal_accessor_` once the buffer is ready.
+        `size()`, `get_traits()`, `clear_effect_data()`, `num_leds_` and `internal_accessor_`; code generation passes
+        the LED count and channel colors to the constructor, and `setup()` points `accessor_` at `internal_accessor_`
+        once the buffer is ready.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **Text into a fixed buffer:** `buf_append_str(buf, size, pos, "literal")` (a literal only) and
