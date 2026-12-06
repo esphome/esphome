@@ -14,6 +14,26 @@ void OpenthermBoilerHub::setup() {
     return;
   }
   this->opentherm_->listen();
+
+#ifdef USE_NUMBER
+  if (this->modulation_level_number_ != nullptr) {
+    this->modulation_level_pref_ = this->modulation_level_number_->make_entity_preference<float>();
+    float restored;
+    if (this->modulation_level_pref_.load(&restored)) {
+      this->modulation_level_ = restored;
+      this->modulation_level_number_->publish_state(restored);
+    }
+  }
+#endif
+}
+
+void OpenthermBoilerHub::set_modulation_level(float level) {
+  this->modulation_level_ = level;
+#ifdef USE_NUMBER
+  if (this->modulation_level_number_ != nullptr) {
+    this->modulation_level_pref_.save(&level);
+  }
+#endif
 }
 
 void OpenthermBoilerHub::loop() {

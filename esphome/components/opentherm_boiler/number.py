@@ -22,7 +22,7 @@ async def to_code(config: ConfigType) -> None:
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_RELATIVE_MODULATION_LEVEL,
-        None,
+        hub.set_modulation_level_number,
         min_value=0,
         max_value=100,
         step=1,

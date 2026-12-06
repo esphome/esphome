@@ -11,6 +11,11 @@
 #include "esphome/components/sensor/sensor.h"
 #endif
 
+#ifdef USE_NUMBER
+#include "esphome/components/number/number.h"
+#include "esphome/core/preferences.h"
+#endif
+
 namespace esphome::opentherm_boiler {
 
 // Emulates the boiler side of the OpenTherm protocol, so a thermostat or gateway talking
@@ -25,10 +30,16 @@ class OpenthermBoilerHub : public Component {
   void set_ch_active(bool active) { this->ch_active_ = active; }
   void set_dhw_active(bool active) { this->dhw_active_ = active; }
   void set_flame_active(bool active) { this->flame_active_ = active; }
-  void set_modulation_level(float level) { this->modulation_level_ = level; }
+  void set_modulation_level(float level);
 
 #ifdef USE_SENSOR
   void set_ch_setpoint_sensor(sensor::Sensor *ch_setpoint_sensor) { this->ch_setpoint_sensor_ = ch_setpoint_sensor; }
+#endif
+
+#ifdef USE_NUMBER
+  void set_modulation_level_number(number::Number *modulation_level_number) {
+    this->modulation_level_number_ = modulation_level_number;
+  }
 #endif
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
@@ -59,6 +70,13 @@ class OpenthermBoilerHub : public Component {
 
 #ifdef USE_SENSOR
   sensor::Sensor *ch_setpoint_sensor_{nullptr};
+#endif
+
+#ifdef USE_NUMBER
+  // Restores the simulated modulation level across a reboot, and keeps the number entity's
+  // displayed value (otherwise "unknown" on boot) in step with it.
+  number::Number *modulation_level_number_{nullptr};
+  ESPPreferenceObject modulation_level_pref_;
 #endif
 
   // Turns a decoded request from the thermostat into the response to send back, in place.
