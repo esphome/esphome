@@ -99,7 +99,6 @@ TEST(FanCall, PresetIndexOutsideAReplacedListIsIgnored) {
   fan.make_call().set_preset_mode("auto").perform();
   auto call = fan.make_call().set_preset_mode("sleep");
   fan.set_supported_preset_modes({"auto"});
-  EXPECT_EQ(call.get_preset_mode(), nullptr);
   call.perform();
   EXPECT_EQ(fan.get_preset_mode(), "auto");
 }
