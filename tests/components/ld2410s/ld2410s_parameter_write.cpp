@@ -1124,6 +1124,17 @@ TEST_F(LD2410SWriteTest, EqualThresholdWritesNothing) {
   EXPECT_TRUE(this->write_from_(now + WRITE_DELAY_MS, 6).empty());
 }
 
+// A threshold change refused before the table is read shows unknown again instead of the value never written
+TEST_F(LD2410SWriteTest, RefusedThresholdChangeShowsUnknown) {
+  TestNumber gate3_trigger;
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_TRIGGER, 3, &gate3_trigger);
+  int published = 0;
+  gate3_trigger.add_on_state_callback([&published](float) { published++; });
+  this->radar_.control_threshold(&gate3_trigger, 70);
+  EXPECT_EQ(published, 1);
+  EXPECT_TRUE(std::isnan(gate3_trigger.state));
+}
+
 // A rejected write is not sent again: the init reads the module's values back and the numbers show them
 TEST_F(LD2410SWriteTest, RejectedThresholdWriteReadsTheModuleBack) {
   TestNumber gate3_trigger;
