@@ -616,4 +616,31 @@ TEST_F(LD2410SWriteTest, LinkCheckWaitsForTheSessionEnd) {
 }
 #endif
 
+#ifdef USE_LD2410S_FACTORY_RESET
+// A reset pressed during an ordinary write is not undone by that write's read-back, and a change made after the press
+// is written after the reset
+TEST_F(LD2410SWriteTest, ChangeAfterAFactoryResetPressIsKept) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);  // the module has gates 1 to 8
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x00FF; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x00FF);  // the ordinary write session started
+  this->radar_.factory_reset();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_MAX_DISTANCE, 10));
+  this->write_from_(now + STEP_MS, 60);
+  // The last parameter write comes after the reset: factory values with the change
+  const std::vector<uint8_t> *last = nullptr;
+  for (const auto &frame : this->uart_.frames) {
+    if (frame[6] == 0x70)
+      last = &frame;
+  }
+  ASSERT_NE(last, nullptr);
+  ASSERT_EQ(last->size(), WRITE_FRAME_SIZE);
+  EXPECT_EQ((*last)[MAX_DISTANCE_VALUE_POS], 10);
+  EXPECT_EQ((*last)[NO_DELAY_VALUE_POS], 40);
+}
+#endif
+
 }  // namespace esphome::ld2410s::testing

@@ -410,7 +410,7 @@ void LD2410SComponent::send_command_(uint16_t command) {
       break;
 #ifdef USE_LD2410S_PARAMETERS
     case PARAMETERS_READ_CMD:
-    case PARAMETERS_WRITE_CMD:
+    case PARAMETERS_WRITE_CMD: {
 #ifdef USE_LD2410S_FACTORY_RESET
       if (command == PARAMETERS_WRITE_CMD && this->sequence_ == FACTORY_RESET_SEQUENCE) {
         for (const auto &entry : FACTORY_PARAMETERS) {
@@ -429,9 +429,16 @@ void LD2410SComponent::send_command_(uint16_t command) {
           pos += 4;
         }
       }
-      if (command == PARAMETERS_WRITE_CMD)
+#ifdef USE_LD2410S_FACTORY_RESET
+      // A reset pressed meanwhile writes its own values; a change made after the press is written after the reset
+      const bool keep_dirty = this->factory_reset_pending_;
+#else
+      const bool keep_dirty = false;
+#endif
+      if (command == PARAMETERS_WRITE_CMD && !keep_dirty)
         this->parameters_dirty_ = false;  // a change from now on needs another write
       break;
+    }
 #endif
     default:
 #ifdef USE_LD2410S_FACTORY_RESET
@@ -633,6 +640,11 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
   // A change made after the write went out is not in this answer; it is kept for the next write
   if (this->parameters_dirty_)
     return true;
+#ifdef USE_LD2410S_FACTORY_RESET
+  // A reset pressed during another session keeps its values until its own read
+  if (this->factory_reset_pending_ && this->sequence_ != FACTORY_RESET_SEQUENCE)
+    return true;
+#endif
   for (uint8_t i = 0; i < PARAMETER_COUNT; i++) {
     this->parameters_[i] = values[i * PARAMETER_VALUE_SIZE];
   }
