@@ -105,8 +105,7 @@ def board_layout(board: Board) -> cg.MockObj:
         for glyph in board.font:
             font.extend(board.format_segments(glyph).to_bytes(2, "little"))
     else:
-        for glyph in board.font:
-            font.extend(board.format_segments(glyph))
+        font = [board.format_segments(glyph) for glyph in board.font]
 
     # Create the list of marks, 0 ends the list.
     marks = [

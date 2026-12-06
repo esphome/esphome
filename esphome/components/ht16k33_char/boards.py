@@ -162,6 +162,7 @@ SPARKFUN_14_SEG = Board(
     wiring_type=WIRING_TYPE_SPARKFUN,
 )
 
+# TODO: Move the name of the board to the class?
 BOARDS: dict[str, Board] = {}
 for _name, _board in {
     "ADAFRUIT_7_SEG_.56IN": ADAFRUIT_7_SEG_056IN,
