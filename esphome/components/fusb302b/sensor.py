@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import sensor
+from esphome.components.const import CONF_VBUS_VOLTAGE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CURRENT,
@@ -12,8 +13,6 @@ from esphome.types import ConfigType
 from . import CONF_FUSB302B_ID, FUSB302B
 
 DEPENDENCIES = ["fusb302b"]
-
-CONF_VBUS_VOLTAGE: str = "vbus_voltage"
 
 CONFIG_SCHEMA = cv.Schema(
     {
