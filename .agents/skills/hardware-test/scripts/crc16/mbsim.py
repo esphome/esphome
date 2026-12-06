@@ -65,6 +65,7 @@ def main() -> None:
                     kind = "bad_crc"
                 elif seq % 13 == 0:
                     frame[3] ^= 0x10
+                    vals[0] ^= 0x1000  # log the value actually sent
                     kind = "bad_data"
                 s.write(frame)
                 log(
