@@ -568,28 +568,57 @@ class FollowEntity:
         add(getattr(source, self.callback)(*args, callback))
 
 
+class _HubSetter:
+    """Default ``setter`` of ``SubEntities``: the bound hub's ``set_<key>_<domain>``."""
+
+
+HUB_SETTER = _HubSetter()
+
+
 @dataclass(frozen=True, slots=True)
 class SubEntities:
     """Create the child entity configured under key, set parent (if bound) and pass it to setter.
 
     Returns None only when key is absent. ``apply``/``publish`` are documented on ``create``.
+    An omitted setter is ``set_<key>_<domain>`` on ``hub``, or on ``parent`` when no hub is bound.
     """
 
     new_entity: Callable[..., Awaitable[MockObj]]
     config: ConfigType
     parent: MockObj | ID | None = None
     apply_entity: ApplyEntity | None = None
+    hub: MockObj | ID | None = None
+    domain: str | None = None
 
-    async def __call__(
+    async def __call__(  # pylint: disable=keyword-arg-before-vararg
         self,
         key: str,
-        setter: Callable[[MockObj], Expression] | None,
+        setter: Callable[[MockObj], Expression] | _HubSetter | None = HUB_SETTER,
         *args: SafeExpType,
         **kwargs: Any,
     ) -> MockObj | None:
         if (conf := self.config.get(key)) is None:
             return None
+        if setter is HUB_SETTER:
+            setter = await self.hub_setter(key)
         return await self.create(conf, setter, *args, **kwargs)
+
+    async def each(self, *keys: str) -> list[MockObj | None]:
+        """Create each configured key's entity and pass it to the hub's ``set_<key>_<domain>``."""
+        return [await self(key) for key in keys]
+
+    async def hub_setter(self, key: str) -> MockObj:
+        """``set_<key>_<domain>`` of the bound hub, or of the parent when no hub is bound."""
+        if self.domain is None:
+            raise ValueError(
+                f"{key}: this helper has no domain to derive a setter; pass one"
+            )
+        hub = self.hub if self.hub is not None else self.parent
+        if hub is None:
+            raise ValueError(f"{key}: pass a setter, or bind hub= to derive it")
+        if isinstance(hub, ID):
+            hub = await get_variable(hub)
+        return getattr(hub, f"set_{key}_{self.domain}")
 
     async def create(
         self,
