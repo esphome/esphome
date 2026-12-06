@@ -185,6 +185,8 @@ out-*.*
 out-*/
 output_button/outbtn*.yaml
 pio/
+publish_bench/*-b*.txt
+publish_bench/*.log
 pulse_counter/*-cap.txt
 pulse_counter/*-events.txt
 pulse_counter/*.log

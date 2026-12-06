@@ -338,6 +338,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   runner)
 - `nrf_rescue/` (test-only external component that sends a failed nRF52 build back to the Adafruit bootloader and keeps
   a fault, stack and log record in flash, reader build, logger fatal hook patch, serial DFU and capture tools)
+- `nvs_prefs/` (ESP32-C3 NVS preferences config with every restored value size, page and entry accounting header,
+  button driver, restored value summary)
 - `online_image/` (server with prefixed misbehaviour cases, PNG, JPEG, BMP and QOI generators, API drivers, first pass
   timer)
 - `openthread_race/` (border router restart race and Wi-Fi drop packages, ESP32-S31 Ethernet border router, PHY power
@@ -352,6 +354,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `pico_i2c_target/` (Pico 2 W BME280/BMP280 I2C target and DUT configs, runner)
 - `pio_probe/` (Pico 2 W PIO self-sampling probe, `color_correct/` colour correction cases, model and analyzer)
 - `prometheus/` (datetime metrics configs and driver)
+- `publish_bench/` (entity publish_state cycle benchmark package without network, per-boot runner and summary)
 - `pulse_counter/` (timer-driven burst, rate and glitch sequencer for pulse_counter and hlw8012 on ESP32, C3 and
   ESP8266, backend symbol check configs, runner)
 - `pwm_capture/` (RMT and PCNT period capture header, C6 config, API client with light transitions, runner and window
