@@ -1224,13 +1224,16 @@ void LD2410SComponent::control_threshold(number::Number *number, float value) {
     for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
       if (this->threshold_numbers_[table][gate] != number)
         continue;
+      // A refusal shows unknown, so Home Assistant drops the value it showed; the table is not known then
       if (this->init_done_ && !this->firmware_supported_) {
         ESP_LOGW(TAG, "Settings are only changed on firmware 1.1.1");
+        number->publish_state(NAN);
         return;
       }
       // The value shown must be the module's own before it can be changed
       if (!this->init_done_ || (this->thresholds_known_ & (1U << table)) == 0) {
         ESP_LOGW(TAG, "Thresholds not read yet, or one was out of range; change ignored");
+        number->publish_state(NAN);
         return;
       }
       const uint8_t db = lroundf(value);  // the schema keeps it within a byte
