@@ -192,10 +192,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         ```cpp
         // Good - an interval that actually rate limits, off the cached timestamp
         static constexpr uint32_t POLL_INTERVAL_MS = 100;
-        const uint32_t now = App.get_loop_component_start_time();
-        if (now - this->last_poll_ < POLL_INTERVAL_MS)
+        RateLimiter<POLL_INTERVAL_MS> poll_;  // member
+        if (!this->poll_.allow(App.get_loop_component_start_time()))
           return;
-        this->last_poll_ = now;
         ```
         Pick the primitive by cadence: under 250 ms use a gated `loop()`; 500 ms and above use
         `set_interval`. Full reasoning, including why `set_interval` costs more below 500 ms:
@@ -272,6 +271,10 @@ file does, and it is the authority when they disagree. The most useful starting 
         a null or expander pin, which is then polled.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
+    *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member
+        (`esphome/core/helpers.h`, 4 bytes, the first call passes or, just before the `millis()` wrap, waits at most one
+        interval) and `if (this->drop_log_.allow(now))`, not a hand-written timestamp and `warned_` flag; `ready(now)`
+        and `mark(now)` when the action can fail.
     *   **Text into a fixed buffer:** `buf_append_str(buf, size, pos, "literal")` (a literal only) and
         `buf_append_str_p(...)` for a `PGM_P` string already in flash work on every platform, so no
         `#ifdef USE_ESP8266` is needed around them.
