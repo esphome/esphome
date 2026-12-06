@@ -60,8 +60,10 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
-    {
-        cv.Optional(f"target_{n + 1}"): cv.Schema(
+    cv.indexed_keys(
+        "target_{}",
+        MAX_TARGETS,
+        cv.Schema(
             {
                 cv.Optional(CONF_X): sensor.sensor_schema(
                     kind=sensor.DISTANCE_MM,
@@ -96,11 +98,12 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
                     icon=ICON_RELATION_ZERO_OR_ONE_TO_ZERO_OR_ONE,
                 ),
             }
-        )
-        for n in range(MAX_TARGETS)
-    },
-    {
-        cv.Optional(f"zone_{n + 1}"): cv.Schema(
+        ),
+    ),
+    cv.indexed_keys(
+        "zone_{}",
+        MAX_ZONES,
+        cv.Schema(
             {
                 cv.Optional(CONF_TARGET_COUNT): sensor.sensor_schema(
                     accuracy_decimals=0,
@@ -118,47 +121,32 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
                     icon=ICON_MAP_MARKER_ACCOUNT,
                 ),
             }
-        )
-        for n in range(MAX_ZONES)
-    },
+        ),
+    ),
 )
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TARGET_COUNT, hub.set_target_count_sensor)
-    await sensors(CONF_STILL_TARGET_COUNT, hub.set_still_target_count_sensor)
-    await sensors(CONF_MOVING_TARGET_COUNT, hub.set_moving_target_count_sensor)
-    for n in range(MAX_TARGETS):
-        if target_conf := config.get(f"target_{n + 1}"):
-            if x_config := target_conf.get(CONF_X):
-                sens = await sensor.new_sensor(x_config)
-                cg.add(hub.set_move_x_sensor(n, sens))
-            if y_config := target_conf.get(CONF_Y):
-                sens = await sensor.new_sensor(y_config)
-                cg.add(hub.set_move_y_sensor(n, sens))
-            if speed_config := target_conf.get(CONF_SPEED):
-                sens = await sensor.new_sensor(speed_config)
-                cg.add(hub.set_move_speed_sensor(n, sens))
-            if angle_config := target_conf.get(CONF_ANGLE):
-                sens = await sensor.new_sensor(angle_config)
-                cg.add(hub.set_move_angle_sensor(n, sens))
-            if distance_config := target_conf.get(CONF_DISTANCE):
-                sens = await sensor.new_sensor(distance_config)
-                cg.add(hub.set_move_distance_sensor(n, sens))
-            if resolution_config := target_conf.get(CONF_RESOLUTION):
-                sens = await sensor.new_sensor(resolution_config)
-                cg.add(hub.set_move_resolution_sensor(n, sens))
-    for n in range(MAX_ZONES):
-        if zone_config := config.get(f"zone_{n + 1}"):
-            if target_count_config := zone_config.get(CONF_TARGET_COUNT):
-                sens = await sensor.new_sensor(target_count_config)
-                cg.add(hub.set_zone_target_count_sensor(n, sens))
-            if still_target_count_config := zone_config.get(CONF_STILL_TARGET_COUNT):
-                sens = await sensor.new_sensor(still_target_count_config)
-                cg.add(hub.set_zone_still_target_count_sensor(n, sens))
-            if moving_target_count_config := zone_config.get(CONF_MOVING_TARGET_COUNT):
-                sens = await sensor.new_sensor(moving_target_count_config)
-                cg.add(hub.set_zone_moving_target_count_sensor(n, sens))
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors(CONF_TARGET_COUNT)
+    await sensors(CONF_STILL_TARGET_COUNT)
+    await sensors(CONF_MOVING_TARGET_COUNT)
+    await sensors.indexed(
+        cv.numbered_keys("target_{}", MAX_TARGETS),
+        CONF_X,
+        CONF_Y,
+        CONF_SPEED,
+        CONF_ANGLE,
+        CONF_DISTANCE,
+        CONF_RESOLUTION,
+        prefix="target",
+    )
+    await sensors.indexed(
+        cv.numbered_keys("zone_{}", MAX_ZONES),
+        CONF_TARGET_COUNT,
+        CONF_STILL_TARGET_COUNT,
+        CONF_MOVING_TARGET_COUNT,
+        prefix="zone",
+    )
