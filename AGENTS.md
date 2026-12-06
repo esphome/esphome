@@ -230,7 +230,8 @@ file does, and it is the authority when they disagree. The most useful starting 
     *   **Constant data lives in RAM on ESP8266** unless marked `PROGMEM`: `const` tables, class-scope
         constant arrays, and in-class `std::array` initializers (a `.rodata` template plus a copy). Mark the
         table `PROGMEM` and read it with `progmem_memcpy()` or `progmem_read_byte()` (`esphome/core/hal.h`);
-        for a table of structs copy the whole entry out and return the copy, never a pointer into flash.
+        for a table of structs copy the whole entry out with `progmem_load(&TABLE[i])` and return the copy, never a
+        pointer into flash.
         On other platforms they are a plain `memcpy` and dereference, so no `#ifdef` is needed. Declare log tags with
         `ESPHOME_LOG_TAG(TAG, "name")`, pass status text as `LOG_STR`, e.g.
         `this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL))`. An action that only forwards a byte payload is
