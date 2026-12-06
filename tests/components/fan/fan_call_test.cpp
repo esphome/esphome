@@ -77,7 +77,6 @@ TEST(FanCall, PresetModeIsKeptByIndex) {
   EXPECT_STREQ(call.get_preset_mode(), "auto");
   call.set_preset_mode("turbo");  // not supported: cleared, as before
   EXPECT_FALSE(call.has_preset_mode());
-  EXPECT_EQ(call.get_preset_mode(), nullptr);
   call.set_preset_mode("sleep").set_preset_mode("");
   EXPECT_FALSE(call.has_preset_mode());
 }
@@ -100,8 +99,20 @@ TEST(FanCall, PresetIndexOutsideAReplacedListIsIgnored) {
   fan.make_call().set_preset_mode("auto").perform();
   auto call = fan.make_call().set_preset_mode("sleep");
   fan.set_supported_preset_modes({"auto"});
+  EXPECT_EQ(call.get_preset_mode(), nullptr);
   call.perform();
   EXPECT_EQ(fan.get_preset_mode(), "auto");
+}
+
+// A preset dropped by a replaced list does not keep an off fan at speed 0 when it turns on
+TEST(FanCall, TurningOnWithAPresetOutsideAReplacedListPicksFullSpeed) {
+  CallFan fan(3);
+  fan.set_supported_preset_modes({"auto", "sleep"});
+  auto call = fan.make_call().set_state(true).set_preset_mode("sleep");
+  fan.set_supported_preset_modes({"auto"});
+  call.perform();
+  EXPECT_EQ(fan.seen.speed, 3);
+  EXPECT_FALSE(fan.has_preset_mode());
 }
 
 TEST(FanCall, TurningOnWithoutSpeedPicksFullSpeed) {
