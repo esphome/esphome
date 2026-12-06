@@ -15,6 +15,7 @@ import pytest
 from esphome import cpp_generator, final_validate as fv
 import esphome.codegen as cg
 from esphome.components import (
+    binary_sensor,
     button,
     number,
     output,
@@ -1444,6 +1445,97 @@ async def test_sub_entities_without_parent(
 
     assert await sub("child", hub.set_child) is not None
     assert setup_test_environment == ["hub->set_child(child)"]
+
+
+async def _new_child(conf: dict[str, Any]) -> MockObj:
+    return MockObj(conf[CONF_ID])
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_hub_setter(setup_test_environment: list[str]) -> None:
+    """An omitted setter is the bound hub's set_<key>_<domain>; None still means no setter."""
+    hub = MockObj("hub", "->")
+    config = {"temp": {CONF_ID: "t"}, "hum": {CONF_ID: "h"}}
+    sub = entity_helpers.SubEntities(_new_child, config, hub=hub, domain="sensor")
+
+    assert str(await sub("temp")) == "t"
+    assert await sub("absent") is None
+    await sub("hum", None)
+    assert setup_test_environment == ["hub->set_temp_sensor(t)"]
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_each(setup_test_environment: list[str]) -> None:
+    """each() creates every configured key in order and skips absent ones."""
+    hub = MockObj("hub", "->")
+    config = {"b": {CONF_ID: "b_id"}, "a": {CONF_ID: "a_id"}}
+    sub = entity_helpers.SubEntities(_new_child, config, hub=hub, domain="switch")
+
+    created = await sub.each("a", "missing", "b")
+    assert [str(var) if var else None for var in created] == ["a_id", None, "b_id"]
+    assert setup_test_environment == [
+        "hub->set_a_switch(a_id)",
+        "hub->set_b_switch(b_id)",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_hub_setter_from_id(
+    monkeypatch: pytest.MonkeyPatch, setup_test_environment: list[str]
+) -> None:
+    """A hub bound by ID is looked up before its setter is derived."""
+    hub_id = ID("my_hub")
+
+    async def fake_get_variable(id_: ID) -> MockObj:
+        assert id_ is hub_id
+        return MockObj("my_hub", "->")
+
+    monkeypatch.setattr(entity_helpers, "get_variable", fake_get_variable)
+    sub = entity_helpers.SubEntities(
+        _new_child, {"x": {CONF_ID: "x_id"}}, hub=hub_id, domain="number"
+    )
+
+    await sub("x")
+    assert setup_test_environment == ["my_hub->set_x_number(x_id)"]
+
+
+@pytest.mark.parametrize(
+    ("hub", "domain"), [(None, "sensor"), (MockObj("hub", "->"), None)]
+)
+@pytest.mark.asyncio
+async def test_sub_entities_hub_setter_unbound(
+    hub: MockObj | None, domain: str | None
+) -> None:
+    """Deriving a setter without a hub or a domain is a codegen error."""
+    sub = entity_helpers.SubEntities(
+        _new_child, {"x": {CONF_ID: "x_id"}}, hub=hub, domain=domain
+    )
+
+    with pytest.raises(ValueError, match="x: pass a setter, or bind hub="):
+        await sub("x")
+
+
+@pytest.mark.parametrize(
+    ("sub_fn", "domain"),
+    [
+        (sensor.sub_sensors, "sensor"),
+        (binary_sensor.sub_binary_sensors, "binary_sensor"),
+        (text_sensor.sub_text_sensors, "text_sensor"),
+        (button.sub_buttons, "button"),
+        (switch.sub_switches, "switch"),
+        (number.sub_numbers, "number"),
+        (select.sub_selects, "select"),
+        (text.sub_texts, "text"),
+    ],
+)
+def test_domain_sub_entities_hub(
+    sub_fn: Callable[..., entity_helpers.SubEntities], domain: str
+) -> None:
+    """Each domain's sub helper binds hub= and names its setter suffix."""
+    hub = MockObj("hub", "->")
+    sub = sub_fn({}, hub=hub)
+    assert sub.hub is hub
+    assert sub.domain == domain
 
 
 @pytest.mark.parametrize(
