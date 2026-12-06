@@ -84,24 +84,12 @@ class GrowattSolar final : public PollingComponent, public modbus::ModbusClientD
   SUB_SENSOR(total_energy_production)
   SUB_SENSOR(inverter_module_temp)
 
-  void set_voltage_sensor(uint8_t phase, sensor::Sensor *voltage_sensor) {
-    this->phases_[phase].voltage_sensor_ = voltage_sensor;
-  }
-  void set_current_sensor(uint8_t phase, sensor::Sensor *current_sensor) {
-    this->phases_[phase].current_sensor_ = current_sensor;
-  }
-  void set_active_power_sensor(uint8_t phase, sensor::Sensor *active_power_sensor) {
-    this->phases_[phase].active_power_sensor_ = active_power_sensor;
-  }
-  void set_pv_voltage_sensor(uint8_t pv, sensor::Sensor *voltage_sensor) {
-    this->pvs_[pv].voltage_sensor_ = voltage_sensor;
-  }
-  void set_pv_current_sensor(uint8_t pv, sensor::Sensor *current_sensor) {
-    this->pvs_[pv].current_sensor_ = current_sensor;
-  }
-  void set_pv_active_power_sensor(uint8_t pv, sensor::Sensor *active_power_sensor) {
-    this->pvs_[pv].active_power_sensor_ = active_power_sensor;
-  }
+  SUB_SENSOR_INDEXED(voltage, phases_, voltage_sensor_)
+  SUB_SENSOR_INDEXED(current, phases_, current_sensor_)
+  SUB_SENSOR_INDEXED(active_power, phases_, active_power_sensor_)
+  SUB_SENSOR_INDEXED(pv_voltage, pvs_, voltage_sensor_)
+  SUB_SENSOR_INDEXED(pv_current, pvs_, current_sensor_)
+  SUB_SENSOR_INDEXED(pv_active_power, pvs_, active_power_sensor_)
 
  protected:
   struct GrowattPhase {
