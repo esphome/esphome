@@ -73,7 +73,9 @@ def test_api_key_is_rejected(set_core_config: SetCoreConfigCallable) -> None:
 
 
 def test_encryption_needs_a_single_connection() -> None:
-    with pytest.raises(cv.Invalid, match="encryption requires max_connections: 1"):
+    with pytest.raises(
+        cv.Invalid, match="encryption requires max_connections: 1"
+    ) as err:
         tcp_uart.CONFIG_SCHEMA(
             {
                 CONF_ROLE: "server",
@@ -82,3 +84,4 @@ def test_encryption_needs_a_single_connection() -> None:
                 CONF_ENCRYPTION: {CONF_KEY: LINK_KEY},
             }
         )
+    assert err.value.path == [CONF_MAX_CONNECTIONS]
