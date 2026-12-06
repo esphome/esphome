@@ -1,7 +1,8 @@
 #include "pycli.h"
 #include <algorithm>
-#include <iterator>
+#include <cstdio>
 #include <cstring>
+#include <iterator>
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"

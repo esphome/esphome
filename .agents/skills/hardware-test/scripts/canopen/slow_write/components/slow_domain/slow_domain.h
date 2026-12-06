@@ -2,6 +2,7 @@
 // Test-only writable domain (esphome#23830): stalls on every Nth od_write chunk and logs an SRVDL line per
 // transfer with the byte count and CRC32 of what arrived.
 #include "esphome/components/canopen/canopen.h"
+#include "esphome/components/canopen/od_handler.h"
 #include "esphome/core/component.h"
 
 namespace esphome::slow_domain {
