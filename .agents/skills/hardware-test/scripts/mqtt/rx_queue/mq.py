@@ -236,6 +236,9 @@ def main():
                     time.sleep(0.6)
                     got = hbmf(n0)
                     good = not got if w is None else matched(got, w)
+                    # the payload filter must fire for ON only
+                    if w and "filtered" not in w:
+                        good = good and not any("filtered" in g for g in got)
                     ok += good
                     log(
                         f"RESULT func topic={t[len(P) :][:40]} payload={p[:20]!r} want={want!r} got={[g[:60] for g in got]} wait_s={dt:.1f} {'OK' if good else 'BAD'}"
@@ -283,7 +286,7 @@ def main():
                     )
             elif step == "seq":
                 # sequence-numbered stream and bursts while the main loop is busy: every message once, in order
-                r0 = report()
+                r0 = report("WIN")  # WIN also starts a new window for wmin and wbmax
                 n0 = dev.nlines()
                 cmd(f"busy {a.busy_ms} {a.seq_s + 60}")
                 time.sleep(1)
@@ -385,7 +388,7 @@ def main():
                 # in the network context; light handler (counter only) so the drain itself allocates little
                 for rnd in range(a.flood_reps):
                     time.sleep(3)
-                    r0 = report()
+                    r0 = report("WIN")
                     m0 = int(r0["m"].split(",")[3])
                     n0 = dev.nlines()
                     bb = boots()

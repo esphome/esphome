@@ -127,7 +127,11 @@ def main():
                 t = dev.next_hbm("T") or {}
                 resets = dev.count("HBMBOOT") - b0
                 good = (
-                    rs is not None and disc >= 1 and disc == len(reason) and resets == 0
+                    rs is not None
+                    and disc >= 1
+                    and disc == len(reason)
+                    and resets == 0
+                    and bool(t)  # alive after the reconnect
                 )
                 ok += good
                 log(
