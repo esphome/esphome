@@ -126,7 +126,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   uint8_t get_wifi_rssi_();
 
 #ifdef USE_TUYA_MCU_WATCHDOG
-  // clang-tidy compiles the host tests without USE_HOST, so the friend is unconditional
+  // clang-tidy compiles the host tests without USE_HOST, so the friend is not under it
   friend class testing::TuyaWatchdogTest;
   void note_missed_heartbeat_();
   uint8_t watchdog_missed_heartbeats_{0};

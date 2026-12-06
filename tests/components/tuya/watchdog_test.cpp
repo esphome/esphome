@@ -28,7 +28,7 @@ constexpr uint8_t MISSED_HEARTBEATS = 2;
 constexpr int NO_REBOOT_EXIT = 42;
 constexpr uint32_t REPLY_TIMEOUT_MS = 1000;
 constexpr uint32_t COMMAND_DELAY_MS = 10;
-constexpr uint32_t HEARTBEAT_INTERVAL_ID = 0;
+constexpr uint32_t HEARTBEAT_TIMEOUT_ID = 0;
 constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
 constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
 constexpr uint32_t INIT_RETRY_INTERVAL_ID = 4;
@@ -101,7 +101,7 @@ class TuyaWatchdogTest : public ::testing::Test {
 
   // the heartbeat timers capture &sut_
   void TearDown() override {
-    App.scheduler.cancel_timeout(&this->sut_, HEARTBEAT_INTERVAL_ID);
+    App.scheduler.cancel_timeout(&this->sut_, HEARTBEAT_TIMEOUT_ID);
     App.scheduler.cancel_interval(&this->sut_, INIT_RETRY_INTERVAL_ID);
     App.scheduler.cancel_interval(&this->sut_, WIFI_STATUS_INTERVAL_ID);
     App.scheduler.cancel_timeout(&this->sut_, DATAPOINT_DUMP_TIMEOUT_ID);
@@ -192,6 +192,12 @@ class TuyaWatchdogTest : public ::testing::Test {
   void expire_reply_() {
     this->sut_.last_command_timestamp_ = millis() - REPLY_TIMEOUT_MS - 1;
     this->loop_();
+  }
+
+  // The reply wait is over and a timer runs the queue ahead of the read of the loop
+  void timer_after_reply_wait_() {
+    this->sut_.last_command_timestamp_ = millis() - REPLY_TIMEOUT_MS - 1;
+    this->sut_.process_command_queue_();
   }
 
   // A heartbeat without a reply: sent once more, then dropped
@@ -344,8 +350,8 @@ TEST_F(TuyaWatchdogDeathTest, McuThatSkipsAHeartbeatNowAndThenIsNotCountedOut) {
   });
 }
 
-// A reply after the reply wait is not an answer
-TEST_F(TuyaWatchdogTest, LateReplyDoesNotTakeAMissOff) {
+// A heartbeat from the MCU that no sent heartbeat waits for is not an answer
+TEST_F(TuyaWatchdogTest, UnsolicitedHeartbeatDoesNotTakeAMissOff) {
   this->initialized_();
   this->heartbeat_without_reply_();
 
@@ -403,6 +409,20 @@ TEST_F(TuyaWatchdogTest, DatapointBehindABadEntryDoesNotAnswerACommand) {
 
   EXPECT_EQ(published, 0U);
   EXPECT_EQ(this->queued_(), 1U);
+}
+
+// A newer write is not put ahead of a forced write of its datapoint
+TEST_F(TuyaWatchdogTest, WriteAfterAForcedWriteDoesNotReplaceTheWriteBeforeIt) {
+  this->initialized_();
+  // on the wire
+  this->write_bool_(1, true);
+  this->sut_.set_enum_datapoint_value(2, 1);
+  this->sut_.force_set_enum_datapoint_value(2, 0);
+  ASSERT_EQ(this->queued_(), 3U);
+
+  this->sut_.set_enum_datapoint_value(2, 2);
+
+  EXPECT_EQ(this->queued_(), 4U);
 }
 
 // Forced writes are commands (a cover gets STOP, then OPEN): no newer write takes the place of one that waits
@@ -650,6 +670,7 @@ TEST_P(TuyaOptionsTest, InitializationEndsAndAWriteIsSentOnce) {
   this->run_init_(heartbeat, query);
 
   ASSERT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DONE);
+  EXPECT_FALSE(this->init_retry_armed_());
   EXPECT_EQ(occurrences(this->uart_.tx, frame(HEARTBEAT, {}, MODULE_VERSION)), heartbeat ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(CONF_QUERY, {}, MODULE_VERSION)), heartbeat ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), query ? 1U : 0U);
@@ -791,6 +812,21 @@ TEST_F(TuyaWatchdogTest, ReplyBehindAReportInTheSameReadIsNotAMiss) {
   this->expire_reply_();
 
   // not sent again
+  EXPECT_EQ(occurrences(this->uart_.tx, frame(HEARTBEAT, {}, MODULE_VERSION)), 1U);
+  EXPECT_EQ(this->misses_(), 0U);
+}
+
+// A reply not read yet is waited for when a timer runs the queue ahead of the read of a late loop
+TEST_F(TuyaWatchdogTest, ReplyInTheUartBufferIsNotAMissForATimer) {
+  this->initialized_();
+  this->send_heartbeat_();
+  this->uart_.rx = frame(HEARTBEAT, {0x01});
+
+  this->timer_after_reply_wait_();
+  EXPECT_TRUE(this->waits_for_reply_());
+  this->loop_();
+
+  EXPECT_FALSE(this->waits_for_reply_());
   EXPECT_EQ(occurrences(this->uart_.tx, frame(HEARTBEAT, {}, MODULE_VERSION)), 1U);
   EXPECT_EQ(this->misses_(), 0U);
 }
