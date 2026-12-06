@@ -69,11 +69,20 @@ static void register_esp8266(MDNSComponent *, StaticVector<MDNSService, MDNS_SER
       service_type++;
     }
     uint16_t port = service.port.value();
+#ifdef MDNS_HAS_ADD_SERVICE_TXT_P
+    // Every TXT key and value outlives the responder, so it is sent from where it is, not copied
+    auto handle = mdns_responder.addService(App.get_name().c_str(), String(FPSTR(service_type)).c_str(),
+                                            String(FPSTR(proto)).c_str(), port);
+    for (const auto &record : service.txt_records) {
+      mdns_responder.addServiceTxt_P(handle, MDNS_STR_ARG(record.key), MDNS_STR_ARG(record.value));
+    }
+#else
     mdns_responder.addService(FPSTR(service_type), FPSTR(proto), port);
     for (const auto &record : service.txt_records) {
       mdns_responder.addServiceTxt(FPSTR(service_type), FPSTR(proto), FPSTR(MDNS_STR_ARG(record.key)),
                                    FPSTR(MDNS_STR_ARG(record.value)));
     }
+#endif
   }
 }
 
