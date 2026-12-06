@@ -102,7 +102,7 @@ def _validate_heartbeat(config: ConfigType) -> ConfigType:
     return config
 
 
-# the options of each action: one without effect is rejected
+# each action accepts only the options it uses
 MCU_WATCHDOG_SCHEMA = cv.typed_schema(
     {
         ACTION_REBOOT: cv.Schema(
