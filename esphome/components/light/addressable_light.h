@@ -180,12 +180,8 @@ class BufferedAddressableLight : public AddressableLight {
   LightTraits get_traits() override { return this->internal_accessor_.channel_colors.traits(); }
   void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->num_leds_); }
 
-  void set_num_leds(uint16_t num_leds) { this->num_leds_ = num_leds; }
-  void set_channel_colors(ChannelColors channel_colors) { this->internal_accessor_.channel_colors = channel_colors; }
-
  protected:
-  /// For a driver whose code generation calls set_num_leds(), and set_channel_colors() unless the strip is RGB.
-  BufferedAddressableLight() : internal_accessor_(nullptr, nullptr, {0, 1, 2}, &this->correction_) {}
+  /// The LED count and channel order are fixed, so code generation passes them to the driver's constructor.
   BufferedAddressableLight(ChannelColors channel_colors, uint16_t num_leds)
       : num_leds_(num_leds), internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_) {}
 
