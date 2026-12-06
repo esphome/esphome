@@ -88,11 +88,10 @@ LN882xSPILEDStripLightOutput::LN882xSPILEDStripLightOutput(uint8_t *buffer, uint
                                                            light::ChannelColors channel_colors, uint8_t prescaler,
                                                            uint8_t bit0_high_bits, uint8_t bit1_high_bits,
                                                            uint16_t reset_bytes)
-    : internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_),
+    : BufferedAddressableLight(channel_colors, num_leds),
       color_data_bytes_(num_leds * channel_colors.bytes_per_led()),
       // The tail of the DMA buffer stays zero: it is the reset gap.
       dma_data_bytes_(dma_data_bytes(color_data_bytes_, reset_bytes)),
-      num_leds_(num_leds),
       pin_(pin),
       prescaler_(prescaler),
       bit0_high_bits_(bit0_high_bits),
