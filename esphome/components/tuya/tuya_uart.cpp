@@ -811,13 +811,17 @@ void TuyaUART::process_command_queue_() {
              millis() - this->datapoint_query_miss_time_ >= DATAPOINT_QUERY_RETRY_INTERVAL) &&
             std::none_of(this->command_queue_.begin(), this->command_queue_.end(),
                          [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::DATAPOINT_QUERY; })) {
-          ESP_LOGW(TAG, "Datapoint command got no report from the MCU, dropped, datapoints queried");
+          ESP_LOGW(TAG, "Datapoint %u command got no report from the MCU, dropped, datapoints queried",
+                   dropped_datapoint_id);
           this->command_queue_.push_back(TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_QUERY, .payload = {}});
+          // the restore of an earlier dropped write still waits for the later frames of its query reply
+          if (this->queried_datapoint_pending_ && this->queried_datapoint_id_ != dropped_datapoint_id)
+            this->defer([this, id = this->queried_datapoint_id_]() { this->republish_datapoint_(id); });
           this->queried_datapoint_pending_ = has_datapoint_id;
           this->queried_datapoint_answered_ = false;
           this->queried_datapoint_id_ = dropped_datapoint_id;
         } else {
-          ESP_LOGW(TAG, "Datapoint command got no report from the MCU, dropped");
+          ESP_LOGW(TAG, "Datapoint %u command got no report from the MCU, dropped", dropped_datapoint_id);
           // no query follows: the entities go back to the last value from the MCU, as for a full queue
           if (has_datapoint_id)
             this->defer([this, dropped_datapoint_id]() { this->republish_datapoint_(dropped_datapoint_id); });
@@ -954,11 +958,16 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
       TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_DELIVER, .payload = std::move(buffer), .forced = forced});
 }
 
+// A write in the queue, the one on the wire included
+bool TuyaUART::datapoint_write_waits_(uint8_t datapoint_id) const {
+  return std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [datapoint_id](const TuyaCommand &c) {
+    return c.cmd == TuyaCommandType::DATAPOINT_DELIVER && !c.payload.empty() && c.payload[0] == datapoint_id;
+  });
+}
+
 void TuyaUART::republish_datapoint_(uint8_t datapoint_id) {
   // a newer write of the datapoint waits: the entities keep its value until the MCU answers it
-  if (std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [datapoint_id](const TuyaCommand &c) {
-        return c.cmd == TuyaCommandType::DATAPOINT_DELIVER && !c.payload.empty() && c.payload[0] == datapoint_id;
-      }))
+  if (this->datapoint_write_waits_(datapoint_id))
     return;
   if (std::find(this->ignore_mcu_update_on_datapoints_.begin(), this->ignore_mcu_update_on_datapoints_.end(),
                 datapoint_id) != this->ignore_mcu_update_on_datapoints_.end()) {
