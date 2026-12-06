@@ -25,19 +25,15 @@ static void status(canbus::Canbus *bus, const char *when) {
 // n frames back to back; logs each result
 static void burst(canbus::Canbus *bus, const char *name, int n) {
   char res[64] = {0};
-  int ok = 0, busy = 0, other = 0;
+  int ok = 0, busy = 0;
   for (int i = 0; i < n; i++) {
     uint8_t d[2] = {seq++, (uint8_t) i};
     auto e = bus->send_data(0x100 + i, false, false, d, 2);
+    ok += e == canbus::ERROR_OK;
+    busy += e == canbus::ERROR_ALLTXBUSY;
     res[i] = e == canbus::ERROR_OK ? 'o' : e == canbus::ERROR_ALLTXBUSY ? 'B' : 'x';
-    if (e == canbus::ERROR_OK)
-      ok++;
-    else if (e == canbus::ERROR_ALLTXBUSY)
-      busy++;
-    else
-      other++;
   }
-  ESP_LOGI(TAG, "BURST %s n=%d ok=%d alltxbusy=%d other=%d seq=%s t=%u", name, n, ok, busy, other, res,
+  ESP_LOGI(TAG, "BURST %s n=%d ok=%d alltxbusy=%d other=%d seq=%s t=%u", name, n, ok, busy, n - ok - busy, res,
            (unsigned) millis());
 }
 }  // namespace mt

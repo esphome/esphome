@@ -7,7 +7,7 @@ using namespace esphome;
 using namespace esphome::canopen;
 static CANopenComponent *hub;
 static uint8_t rbuf[64], wbuf[64];
-static uint32_t ok_r, bad_r, ok_w, bad_w, ok_rb, bad_rb, busy, n;
+static uint32_t ok_r, bad_r, ok_w, bad_w, ok_rb, bad_rb, n;
 static bool pending;
 static void done_rb(void *, const SDOReply &rep) {
   pending = false;
@@ -48,10 +48,8 @@ static void done_r(void *, const SDOReply &rep) {
 static void tick() {
   if (hub == nullptr)
     return;
-  if (pending) {
-    busy++;
+  if (pending)
     return;
-  }
   pending = hub->read_sdo_data(0x20, 0x2020, 0, rbuf, 64, done_r, nullptr);
 }
 static void report() {

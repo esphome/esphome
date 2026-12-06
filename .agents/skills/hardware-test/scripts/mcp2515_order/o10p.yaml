@@ -17,19 +17,12 @@ interval:
       - lambda: id(r)++;
       - if:
           condition:
-            lambda: return id(r) > 50 && id(r) <= 250;
+            lambda: return (id(r) > 50 && id(r) <= 250) || (id(r) > 260 && id(r) <= 300);
           then:
-            - canbus.send: {can_id: 0x123, data: !lambda "return {1, (uint8_t) id(r)};"}
-            - canbus.send: {can_id: 0x123, data: !lambda "return {2, (uint8_t) id(r)};"}
-            - canbus.send: {can_id: 0x123, data: !lambda "return {3, (uint8_t) id(r)};"}
-      - if:
-          condition:
-            lambda: return id(r) > 260 && id(r) <= 300;
-          then:
-            - canbus.send: {can_id: 0x123, data: !lambda "return {1, (uint8_t) id(r)};"}
-            - canbus.send: {can_id: 0x123, data: !lambda "return {2, (uint8_t) id(r)};"}
-            - canbus.send: {can_id: 0x123, data: !lambda "return {3, (uint8_t) id(r)};"}
-            - canbus.send: {can_id: 0x123, data: !lambda "return {4, (uint8_t) id(r)};"}
+            - repeat:
+                count: !lambda "return id(r) <= 250 ? 3 : 4;"
+                then:
+                  - canbus.send: {can_id: 0x123, data: !lambda "return {(uint8_t) (iteration + 1), (uint8_t) id(r)};"}
       - if:
           condition:
             lambda: return id(r) == 50 || id(r) == 255 || id(r) == 305;
