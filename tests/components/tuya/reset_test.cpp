@@ -271,6 +271,8 @@ TEST_F(TuyaResetTest, BytesReceivedWhileTxIsLowAreDiscarded) {
 
   EXPECT_TRUE(this->uart_.rx.empty());
   EXPECT_TRUE(this->unconfirmed_());
+  // the heartbeat was not handled: only the datapoint query of the release waits, no product query
+  EXPECT_EQ(this->queued_(), 1U);
 }
 
 TEST_F(TuyaResetTest, HeartbeatAnsweredInTimeConfirmsTheReset) {
@@ -288,7 +290,7 @@ TEST_F(TuyaResetTest, HeartbeatAnsweredInTimeConfirmsTheReset) {
 }
 
 // A stalled MCU answers late: no heartbeat waits for this reply
-TEST_F(TuyaResetTest, LateHeartbeatReplyDoesNotConfirmTheReset) {
+TEST_F(TuyaResetTest, UnsolicitedHeartbeatDoesNotConfirmTheReset) {
   this->start_reset_();
   this->finish_reset_();
 
@@ -527,6 +529,16 @@ TEST_F(TuyaResetDeathTest, RebootActionRebootsAtTheCount) {
   this->initialized_();
 
   EXPECT_EXIT(this->miss_heartbeats_(MISSED_HEARTBEATS), ::testing::ExitedWithCode(0), "");
+}
+
+// The third reset is still made: the reboot comes with the run of misses after it
+TEST_F(TuyaResetDeathTest, ThreeResetsWithoutAnAnswerDoNotRebootYet) {
+  this->initialized_();
+
+  this->expect_no_reboot_([this] {
+    this->resets_without_answer_(3);
+    EXPECT_EQ(this->resets_(), 3U);
+  });
 }
 
 // The fourth run of misses finds three resets without an answer

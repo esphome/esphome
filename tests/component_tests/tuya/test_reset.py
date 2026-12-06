@@ -111,6 +111,15 @@ def test_reset_time_range(value: str) -> None:
         )
 
 
+@pytest.mark.parametrize(("value", "milliseconds"), [("50ms", 50), ("5s", 5000)])
+def test_reset_time_limits_are_accepted(value: str, milliseconds: int) -> None:
+    watchdog = CONFIG_SCHEMA(
+        {CONF_MCU_WATCHDOG: {CONF_ACTION: "reset", CONF_RESET_TIME: value}}
+    )[CONF_MCU_WATCHDOG]
+
+    assert watchdog[CONF_RESET_TIME].total_milliseconds == milliseconds
+
+
 def test_reset_time_is_rejected_with_another_action() -> None:
     with pytest.raises(cv.Invalid, match="extra keys not allowed"):
         CONFIG_SCHEMA(

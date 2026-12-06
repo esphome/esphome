@@ -354,7 +354,7 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
     answered = false;
     // say why, once
     if (!this->empty_heartbeat_logged_) {
-      ESP_LOGW(TAG, "MCU heartbeat reply without a status byte does not confirm the reset");
+      ESP_LOGW(TAG, "Heartbeat reply without a status byte, reset not confirmed");
       this->empty_heartbeat_logged_ = true;
     }
   }
@@ -489,6 +489,10 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         // the reboot is armed here: misses from before do not count towards it
         this->heartbeat_misses_ = 0;
         this->heartbeat_answers_ = 0;
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+        // nor do the resets from before
+        this->tx_break_failures_ = 0;
+#endif
 #endif
       }
       if (this->init_state_ == TuyaInitState::INIT_CONF) {
@@ -952,10 +956,6 @@ void TuyaUART::note_missed_heartbeat_() {
         App.safe_reboot();
         return;
       }
-      ESP_LOGE(TAG, "MCU left %u heartbeats unanswered after a reset, holding TX low again",
-               this->watchdog_missed_heartbeats_);
-    } else {
-      ESP_LOGW(TAG, "MCU left %u heartbeats unanswered, holding TX low", this->watchdog_missed_heartbeats_);
     }
     this->start_tx_break_();
     return;
@@ -977,6 +977,7 @@ void TuyaUART::note_missed_heartbeat_() {
 
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
 void TuyaUART::start_tx_break_() {
+  const bool again = this->tx_break_unconfirmed_;
   const uart::UARTFlushResult flushed = this->flush();
   if (flushed == uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT ||
       flushed == uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED) {
@@ -1008,6 +1009,12 @@ void TuyaUART::start_tx_break_() {
     App.safe_reboot();
     return;
   }
+  if (again) {
+    ESP_LOGE(TAG, "MCU left %u heartbeats unanswered after a reset, holding TX low again",
+             this->watchdog_missed_heartbeats_);
+  } else {
+    ESP_LOGW(TAG, "MCU left %u heartbeats unanswered, holding TX low", this->watchdog_missed_heartbeats_);
+  }
   // not the time of this loop pass: the flush above took a part of it and the break would end early
   this->tx_break_start_ = millis();
   this->tx_break_active_ = true;
@@ -1031,8 +1038,10 @@ void TuyaUART::end_tx_break_() {
   // nor does the MCU wait for the acknowledgement of a report from before it
   this->pending_acks_.clear();
   this->ack_drop_logged_ = false;
-  // ahead of the commands that waited through the stall: the entities get the state of the MCU first
-  this->command_queue_.insert(this->command_queue_.begin() + (this->head_on_wire_() ? 1 : 0),
+  // ahead of the commands that waited through the stall: the entities get the state of the MCU first.
+  // It stands in for a query that waited: no command is on the wire during the break
+  std::erase_if(this->command_queue_, [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::DATAPOINT_QUERY; });
+  this->command_queue_.insert(this->command_queue_.begin(),
                               TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_QUERY, .payload = std::vector<uint8_t>{}});
   this->process_command_queue_();
 }
