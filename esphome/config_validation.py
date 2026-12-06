@@ -1366,6 +1366,18 @@ def time_period_range(
     return All(validator, Range(min=to_period(min), max=to_period(max)))
 
 
+def uint16_milliseconds(min: str | TimePeriod | None = None) -> All:
+    """A positive time period in milliseconds that fits a uint16_t (at most 65535 ms)."""
+    return time_period_range(positive_time_period_milliseconds, min=min, max="65535ms")
+
+
+def uint32_microseconds(min: str | TimePeriod | None = None) -> All:
+    """A positive time period in microseconds that fits a uint32_t."""
+    return time_period_range(
+        positive_time_period_microseconds, min=min, max="4294967295us"
+    )
+
+
 def time_of_day(value):
     return date_time(date=False, time=True)(value)
 
