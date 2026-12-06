@@ -145,7 +145,7 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | `if (x := config.get(CONF_X)) is not None: cg.add(var.set_x(x))` | `cg.add_optional(var.set_x, config.get(CONF_X))`, when the setter takes the value unchanged |
 | `x = (x & ~mask) \| (on ? mask : 0)` or a bit-reversal loop | `assign_bits(x, mask, on)`, `reverse_bits(x)` (`esphome/core/helpers.h`) |
 | `x < lo ? lo : (x > hi ? hi : x)` | `std::clamp(x, lo, hi)` |
-| I2C read, mask, write by hand; private 16-bit register byte helpers | `update_register`, `update_register16`, `read_byte_reg16`, `write_byte_reg16` |
+| I2C read, mask, write by hand; private 16-bit register byte helpers; `read_register16(...) == ERROR_OK` | `update_register`, `update_register16`, `read_byte_reg16`, `write_byte_reg16`, `read_bytes_reg16`, `write_bytes_reg16` |
 | custom validator that checks which keys are set, or one schema with model checks | `cv.has_exactly_one_key`, `cv.has_at_most_one_key`, `cv.Inclusive`/`cv.Exclusive`, `cv.typed_schema` per model |
 | validator that turns a time period into one of a few allowed values | `cv.time_period_enum({10: Rate.RATE_10MS, ...})` (`unit="us"` for microseconds) |
 | `unit_of_measurement=`, `device_class=` and `state_class=` written out in `sensor_schema` | `sensor.sensor_schema(kind=sensor.TEMPERATURE)` (or another preset), plus only what it leaves unset (`state_class=` and `accuracy_decimals=` may override) |

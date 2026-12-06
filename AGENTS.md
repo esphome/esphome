@@ -251,8 +251,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         `LineReader<N>`, fixed-length binary frames with `FrameReader<N, HEADER...>`, frames that give their own length
         with `LengthFrameReader<N, FrameFormat<FrameHeader<...>, PayloadLengthU16LE<LengthField{...}>>...>` fed by
         `read_frames(reader, handler, now, last_rx)`, which frees frames a bad length holds; I2C has `update_register`,
-        `update_register16`, `read_byte_reg16` and `write_byte_reg16` for 16-bit register addresses,
-        `write_registers` (PROGMEM `I2CRegValue` table), `check_chip_id` and `read_bytes_16_le`. SPI has `read_register`,
+        `update_register16`, `read_byte_reg16`, `write_byte_reg16`, `read_bytes_reg16` and `write_bytes_reg16` for
+        16-bit register addresses, `write_registers` (PROGMEM `I2CRegValue` table), `check_chip_id` and
+        `read_bytes_16_le`. SPI has `read_register`,
         `read_registers`, `write_register` and `write_registers`; each uses one chip-select window and sends the header
         as given, so the caller adds the read or write flag (`reg | 0x80`, `{INSTRUCTION_READ, reg}`). SPI
         `write_registers` is a burst write, unlike I2C's. Call them from one wrapper per access type.

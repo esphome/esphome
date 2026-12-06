@@ -331,6 +331,16 @@ class I2CDevice {
     return this->write_register16(a_register, &data, 1) == ERROR_OK;
   }
 
+  /// Read len bytes starting at a register with a 16-bit register address.
+  bool read_bytes_reg16(uint16_t a_register, uint8_t *data, size_t len) {
+    return this->read_register16(a_register, data, len) == ERROR_OK;
+  }
+
+  /// Write len bytes starting at a register with a 16-bit register address.
+  bool write_bytes_reg16(uint16_t a_register, const uint8_t *data, size_t len) const {
+    return this->write_register16(a_register, data, len) == ERROR_OK;
+  }
+
   /// update_register() for a register with a 16-bit register address.
   bool update_register16(uint16_t a_register, uint8_t mask, uint8_t value);
 
