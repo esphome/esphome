@@ -8,6 +8,7 @@ Credentials come from the secrets file (wifi_ssid, wifi_password) and are never 
 results."""
 
 import argparse
+import os
 import pathlib
 import random
 import sys
@@ -48,13 +49,14 @@ def rpc_strings(data: bytes) -> bytes:
     return data[2 : 2 + data[1]]
 
 
-def strings(p: bytes) -> list[str]:
-    """Split length-prefixed strings; raise ValueError when a prefix runs past the end."""
+def strings(p: bytes, raw: bool = False) -> list:
+    """Split length-prefixed strings (bytes with raw); raise ValueError when a prefix runs past the end."""
     out = []
     while p:
         if 1 + p[0] > len(p):
             raise ValueError("string overruns the payload")
-        out.append(p[1 : 1 + p[0]].decode(errors="replace"))
+        b = p[1 : 1 + p[0]]
+        out.append(b if raw else b.decode(errors="replace"))
         p = p[1 + p[0] :]
     return out
 
@@ -215,6 +217,9 @@ def ask(
 ) -> bool:
     """Send one request and require a reply matching pred; any other nonzero ERROR frame fails it."""
     print(f"== {label}")
+    # IMPROV_GAP: pause first; builds before #23408 drop a frame that starts within 100 ms of the previous one
+    if (gap := float(os.environ.get("IMPROV_GAP", "0"))) > 0:
+        d.pump(gap)
     start = len(d.events)  # before sending, so an immediate reply counts
     t = time.time()
     d.send(cmd, payload, wait=0)
