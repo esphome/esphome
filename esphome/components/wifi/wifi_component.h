@@ -20,6 +20,9 @@
 #if defined(USE_WIFI_AP) && defined(USE_OTA)
 #include "esphome/components/ota/ota_backend.h"
 #endif
+#ifdef USE_WIFI_ACTIVE_INTERFACE_LISTENER
+#include "esphome/components/network/network_component.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -485,9 +488,17 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 #if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
+#ifdef USE_WIFI_ACTIVE_INTERFACE_LISTENER
+static constexpr uint32_t AP_DNS_REFRESH_DEFER_ID = 4;
+#endif
 
 /// This component is responsible for managing the ESP WiFi interface.
-class WiFiComponent final : public Component {
+class WiFiComponent final : public Component
+#ifdef USE_WIFI_ACTIVE_INTERFACE_LISTENER
+    ,
+                            public network::ActiveInterfaceListener
+#endif
+{
  public:
   /// Construct a WiFiComponent.
   WiFiComponent();
@@ -589,6 +600,10 @@ class WiFiComponent final : public Component {
   float get_setup_priority() const override { return setup_priority::WIFI; }
   /// Reconnect WiFi if required.
   void loop() override;
+#ifdef USE_WIFI_ACTIVE_INTERFACE_LISTENER
+  /// Passes the resolvers of the interface now holding the default route on to the WISP AP's clients.
+  void on_active_interface(network::NetworkInterface interface) override;
+#endif
 
   bool has_sta() const { return !this->sta_.empty(); }
   bool has_ap() const { return this->has_ap_; }

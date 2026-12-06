@@ -1871,6 +1871,15 @@ void WiFiComponent::apply_ap_dns_() {
 #endif
 }
 
+#ifdef USE_WIFI_ACTIVE_INTERFACE_LISTENER
+void WiFiComponent::on_active_interface(network::NetworkInterface /*interface*/) {
+  // lwIP's resolvers follow the default route, and a route that moves to an interface that is already up
+  // raises no GOT_IP event. Deferred, because the network component installs the new route and its
+  // resolvers only after notifying its listeners.
+  this->defer(AP_DNS_REFRESH_DEFER_ID, [this]() { this->apply_ap_dns_(); });
+}
+#endif
+
 #ifdef USE_WIFI_AP_WISP_PORTAL
 void WiFiComponent::drop_ap_clients_(uint8_t attempt) {
   static constexpr uint8_t MAX_ATTEMPTS = 5;
