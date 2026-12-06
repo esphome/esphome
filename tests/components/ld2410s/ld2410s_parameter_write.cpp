@@ -565,8 +565,13 @@ TEST_F(LD2410SWriteTest, InterruptedFactoryResetStartsAgain) {
   EXPECT_EQ(this->write_from_(now + STEP_MS, 50), expected);
 }
 
-// A rejected write reads the module back in a new init and then runs the reset again, three times at most
+// A rejected write reads the module back in a new init and then runs the reset again, three times at most; the
+// module's values are shown and can be changed afterwards
 TEST_F(LD2410SWriteTest, RejectedFactoryResetIsTriedThreeTimes) {
+#ifdef USE_NUMBER
+  TestNumber min_distance;
+  this->radar_.set_number(Parameter::PARAMETER_MIN_DISTANCE, &min_distance);
+#endif
   const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
   this->sent_ = this->uart_.commands.size();
   this->uart_.reject = 0x0076;
@@ -576,6 +581,10 @@ TEST_F(LD2410SWriteTest, RejectedFactoryResetIsTriedThreeTimes) {
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 3);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0000), 3);  // one init after each attempt, no extra one
   EXPECT_EQ(sent.back(), 0x00FE);                              // the init after the last attempt ended
+#ifdef USE_NUMBER
+  EXPECT_FLOAT_EQ(min_distance.state, 0.7f);  // the module's gate 1, not the factory gate 0
+#endif
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
 }
 
 // After the third interruption the reset is given up: the rest of it is not written in the session the wake-up opened
@@ -992,7 +1001,7 @@ TEST_F(LD2410SWriteTest, LockedStateIsTaken) {
   EXPECT_FLOAT_EQ(state.state, 2.0f);
   EXPECT_TRUE(presence.state);
   this->uart_.queue({0x6E, 0x14, 0x64, 0x00, 0x62});
-  this->loop_at_(at += STEP_MS);
+  this->loop_at_(at + STEP_MS);
   EXPECT_FLOAT_EQ(state.state, 2.0f);
 }
 #endif
