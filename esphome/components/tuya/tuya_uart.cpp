@@ -362,13 +362,13 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         this->init_state_ = TuyaInitState::INIT_HEARTBEAT;
         this->init_failure_logged_ = false;
         this->datapoint_query_misses_ = 0;
-        if (this->working_mode_received_) {
+        if (!this->heartbeat_) {
+          // the end of the first initialization stopped it
+          this->start_init_retry_();
+        } else if (this->working_mode_received_) {
           this->working_mode_received_ = false;
           this->set_heartbeat_interval_(INIT_HEARTBEAT_INTERVAL);
         }
-        // the end of the first initialization stopped it
-        if (!this->heartbeat_)
-          this->start_init_retry_();
       }
       // a failed initialization starts again with the next heartbeat reply, a failed datapoint query alone
       if (this->init_failed_) {
