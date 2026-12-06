@@ -189,7 +189,7 @@ class VoiceAssistant final : public Component {
   void on_event(const api::VoiceAssistantEventResponse &msg);
   void on_audio(const api::VoiceAssistantAudio &msg);
   void on_timer_event(const api::VoiceAssistantTimerEventResponse &msg);
-  void on_announce(const api::VoiceAssistantAnnounceRequest &msg);
+  void on_announce(api::APIConnection *client, const api::VoiceAssistantAnnounceRequest &msg);
   void on_set_configuration(const std::vector<std::string> &active_wake_words);
   const Configuration &get_configuration();
 
@@ -251,6 +251,8 @@ class VoiceAssistant final : public Component {
 
   void client_subscription(api::APIConnection *client, bool subscribe, uint32_t flags = 0);
   api::APIConnection *get_api_connection() const { return this->api_client_; }
+  // The subscribed client, also while another client borrows the device for an announcement
+  api::APIConnection *get_subscriber() const { return this->lender_ != nullptr ? this->lender_ : this->api_client_; }
 
   void set_wake_word(const std::string &wake_word) { this->wake_word_ = wake_word; }
 
@@ -323,6 +325,8 @@ class VoiceAssistant final : public Component {
   Trigger<> client_disconnected_trigger_;
 
   api::APIConnection *api_client_{nullptr};
+  // Set while api_client_ is a client that borrows the device: the subscribed client, which gets it back
+  api::APIConnection *lender_{nullptr};
 
   std::vector<Timer> timers_;
   void timer_tick_();
