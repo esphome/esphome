@@ -1518,21 +1518,28 @@ async def test_sub_entities_hub_setter_unbound(
 @pytest.mark.asyncio
 async def test_sub_entities_indexed(setup_test_environment: list[str]) -> None:
     """indexed() passes each group's position, with the prefix in the setter name."""
+    created: list[tuple[str, dict[str, Any]]] = []
+
+    async def new_entity(conf: dict[str, Any], **kwargs: Any) -> MockObj:
+        created.append((conf[CONF_ID], kwargs))
+        return MockObj(conf[CONF_ID])
+
     hub = MockObj("hub", "->")
     config = {
         "target_1": {"x": {CONF_ID: "x1"}, "y": {CONF_ID: "y1"}},
         "target_3": {"y": {CONF_ID: "y3"}},
     }
-    sub = entity_helpers.SubEntities(_new_child, config, hub=hub, domain="sensor")
+    sub = entity_helpers.SubEntities(new_entity, config, hub=hub, domain="sensor")
 
     await sub.indexed(("target_1", "target_2", "target_3"), "x", "y", prefix="target")
-    await sub.indexed(("target_1",), "x")
+    await sub.indexed(("target_1",), "x", step=2)
     assert setup_test_environment == [
         "hub->set_target_x_sensor(0, x1)",
         "hub->set_target_y_sensor(0, y1)",
         "hub->set_target_y_sensor(2, y3)",
         "hub->set_x_sensor(0, x1)",
     ]
+    assert created == [("x1", {}), ("y1", {}), ("y3", {}), ("x1", {"step": 2})]
 
 
 @pytest.mark.asyncio
