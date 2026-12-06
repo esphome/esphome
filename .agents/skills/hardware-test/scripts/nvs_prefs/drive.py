@@ -1,6 +1,7 @@
 """drive.py HOST STEP...: press template buttons over the API and print the device log lines.
 
-STEP is press:<button name>, sleep:<seconds> or wait:<regex>[:timeout] (waits for a log line matching regex).
+STEP is press:<button name>, sleep:<seconds> or wait:<regex>[:timeout] (waits for a log line matching regex;
+exits 1 at the first wait that times out).
 API_KEY in the env. Prints every log line to stdout.
 """
 
@@ -50,7 +51,8 @@ async def main() -> None:
                 left = deadline - asyncio.get_running_loop().time()
                 if left <= 0:
                     print(f"## TIMEOUT waiting for {pat}", flush=True)
-                    break
+                    await cli.disconnect()
+                    sys.exit(1)
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(new_line.wait(), left)
     await asyncio.sleep(0.5)

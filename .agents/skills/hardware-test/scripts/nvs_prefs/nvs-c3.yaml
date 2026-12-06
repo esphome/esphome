@@ -155,8 +155,13 @@ script:
           std::array<uint32_t, 8> a; a.fill(g); id(ga32) = a;
           std::array<uint32_t, 25> c; c.fill(g); id(ga100) = c;
           auto lc = id(lt).turn_on(); lc.set_brightness(((g % 10) + 1) / 10.0f); lc.set_transition_length(0); lc.perform();
+  # Restored globals queue a change only in their 1 s update(), so run it before every sync.
+  - id: flush_globals
+    then:
+      - lambda: 'g8->update(); g16->update(); g32->update(); g64->update(); gdbl->update(); g9->update(); ga32->update(); ga100->update();'
   - id: do_sync
     then:
+      - script.execute: flush_globals
       - lambda: |-
           bool ok = global_preferences->sync();
           ESP_LOGI("nvsdbg", "sync gen=%" PRIu32 " ok=%d", id(g32), ok);
@@ -180,6 +185,7 @@ script:
                 then:
                   - script.execute: bump_big
             - delay: !lambda return delay_ms;
+            - script.execute: flush_globals
             - lambda: 'global_preferences->sync();'
       - lambda: 'ESP_LOGI("nvsdbg", "burst done gen=%" PRIu32, id(g32)); nvsdbg_dump("burst", false);'
       - logger.set_level:
@@ -219,7 +225,9 @@ script:
           bool small_ok = id(g8) == (uint8_t) g && id(g16) == (uint16_t) g && u64ok && (uint32_t) id(g64) == g &&
                           id(gdbl) == g + (g ? 0.25 : 0.0) && id(sw).state == (bool) (g & 1) &&
                           (uint32_t) id(num).state == g % 1000 && id(sel).active_index().value_or(99) == g % 3;
-          bool big_ok = s9ok && a32ok && a100ok && id(ga32)[0] == id(ga100)[0] && s9a == id(ga32)[0];
+          // bump_big sets brightness ((gen % 10) + 1) / 10; before the first one the light keeps its default
+          bool lt_ok = id(lt).remote_values.is_on() && (id(ga32)[0] == 0 || ltg == (int) (id(ga32)[0] % 10));
+          bool big_ok = s9ok && a32ok && a100ok && id(ga32)[0] == id(ga100)[0] && s9a == id(ga32)[0] && lt_ok;
           ESP_LOGI("nvsdbg", "CHECK small=%s big=%s bigGen=%" PRIu32 " gen=%" PRIu32, small_ok ? "OK" : "MISMATCH",
                    big_ok ? "OK" : "MISMATCH", id(ga32)[0], g);
 

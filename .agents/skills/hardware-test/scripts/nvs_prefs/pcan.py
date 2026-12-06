@@ -16,13 +16,14 @@ VALS = re.compile(
 for path in sys.argv[1:]:
     t = Path(path).read_text(encoding="utf-8", errors="replace")
     name = Path(path).name
-    m = VALS.findall(t)
+    raw = re.findall(r"VALS .*", t)
+    m = VALS.search(raw[-1]) if raw else None
     boots = len(re.findall(r"\[nvsdbg:\d+\]: \[boot\] stats", t))
     errs = len(re.findall(r"\[E\]|Open failed|Guru|abort\(|panic", t))
     if not m:
-        print(name, "NO VALS", "boots", boots, "errs", errs)
+        print(name, "BAD VALS" if raw else "NO VALS", "boots", boots, "errs", errs)
         continue
-    v = m[-1]
+    v = m.groups()
     g32, g8, g16, hi, lo = (int(x) for x in v[:5])
     dbl = float(v[5])
     s9, a32, a100 = int(v[6]), int(v[8]), int(v[10])
