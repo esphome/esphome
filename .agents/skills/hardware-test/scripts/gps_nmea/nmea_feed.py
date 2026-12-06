@@ -298,7 +298,7 @@ def bad_cases(t: dt.datetime):
     add("RMC 110 chars, valid checksum", sent(rmc(k) + ",0000" * 10))
     add(
         "300 bytes without line end, then CRLF",
-        bytes(random.Random(1).randrange(32, 127) for _ in range(300)) + b"\r\n",
+        bytes(random.Random(1).choices(range(32, 127), k=300)) + b"\r\n",
     )
     add("lat minutes 60", sent(gga(k, pos="6660.00000,S,07145.67890,W")))
     add("lat 91 deg", sent(gga(k, pos="9100.00000,S,07145.67890,W")))
@@ -340,7 +340,7 @@ VARIANTS = {
     )
     * 6,
     "binary noise burst with line ends then good": bytes(
-        random.Random(2).randrange(0, 256) for _ in range(500)
+        random.Random(2).choices(range(256), k=500)
     )
     + b"\r\n",
     "lowercase checksum hex": b"",
@@ -551,6 +551,8 @@ def sc_replay(path: str):
         if b"GLL" in ln:
             yield 1.0, f"replay {n}", block, None
             block, n = b"", n + 1
+    if block:
+        yield 1.0, f"replay {n}", block, None
     yield from fix_epochs(base_track(), utc(2026, 3, 15, 12, 0, 0), 15, "fix")
 
 

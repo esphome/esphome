@@ -54,6 +54,7 @@ time:
   - platform: gps
     id: gps_time
     gps_id: gps_hub
+    update_interval: 1s  # default 5min syncs once per run
     on_time_sync:
       - lambda: |-
           auto t = id(gps_time).now();

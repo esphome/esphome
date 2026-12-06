@@ -4,7 +4,9 @@
 
 Prints, per fix epoch, whether the device's last D line for that GPS second matches the sentence values; the error of
 the internal latitude/longitude against the exact decimal (metres); S (sensor) values against float32 of the exact
-decimal; bad-input markers that reached the device; T lines; L lines.
+decimal; bad-input markers that reached the device; T lines; L lines. No-fix epochs before the first fix must leave
+location, time and date unset, with no T line and no sensor latitude/longitude. Exits 1 on a mismatch, a marker, a NaN
+sensor state after a fix or a no-fix problem.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 import re
 import struct
+import sys
 
 # gpsdump's D line; ms, geoid and gs only with `opt: true`
 D_RE = re.compile(
@@ -23,6 +26,11 @@ D_RE = re.compile(
 S_RE = re.compile(r"\[S(?::\d+)?\]: (\w+) (\S+)")
 EXP_RE = re.compile(r"\[exp\] (.*)")
 FEED_RE = re.compile(r"\[feed\] (.*?) bytes=")
+X_RE = re.compile(r"\[(?:T|L)(?::\d+)?\]|\[[WE]\]")
+T_RE = re.compile(r"\[T(?::\d+)?\]")
+# GPSField bits: every field a fix epoch sends, and the ones a no-fix sentence may set
+FIX_BITS = 0xFF
+NOFIX_BITS = 0x30
 
 
 def parse_exp(text: str) -> dict[str, str]:
@@ -55,7 +63,7 @@ def main() -> None:
             events.append(("D", m.groups()[:10]))
         elif m := S_RE.search(line):
             events.append(("S", m.group(1), m.group(2)))
-        elif any(tag in line for tag in ("[T]", "[SYNC]", "[L]", "[W]", "[E]")):
+        elif X_RE.search(line):
             events.append(("X", line))
 
     # match each fix epoch with the last D line of the same second before the next feed
@@ -72,9 +80,22 @@ def main() -> None:
     sensor_checks = {k: {} for k in ("lat", "lon", "alt", "spd", "crs", "sat", "hdop")}
     last_fix_exp = None
     prev_fix_exp = None
+    nofix = {"epochs": 0, "bad": [], "early": []}
+
+    def in_nofix() -> bool:
+        return (
+            last_fix_exp is None and cur_exp is not None and cur_exp.get("fix") == "0"
+        )
 
     def close_epoch():
-        if cur_exp is None or cur_exp.get("fix") != "1":
+        if cur_exp is None or "fix" not in cur_exp:
+            return
+        if cur_exp["fix"] != "1":
+            # sticky valid bits: only epochs before any fix can show that no-fix data was rejected
+            if last_fix_exp is None:
+                nofix["epochs"] += 1
+                if last_d is not None and int(last_d[9], 16) & ~NOFIX_BITS:
+                    nofix["bad"].append((cur_exp.get("t"), " ".join(last_d)))
             return
         stats["epochs"] += 1
         d = last_d
@@ -95,6 +116,8 @@ def main() -> None:
         stats["lat_err_max_m"] = max(stats["lat_err_max_m"], float(lat_err))
         stats["lon_err_max_m"] = max(stats["lon_err_max_m"], float(lon_err))
         problems = []
+        if int(v, 16) & FIX_BITS != FIX_BITS:
+            problems.append(f"valid bits {v}")
         if lat_err > Decimal("0.02") or lon_err > Decimal("0.02"):
             problems.append(f"pos err {float(lat_err):.3f}/{float(lon_err):.3f} m")
         if abs(Decimal(alt) - Decimal(cur_exp["alt"])) > Decimal("0.0005"):
@@ -151,7 +174,15 @@ def main() -> None:
                 print("  S", name, val)
             cands = [e for e in (last_fix_exp, prev_fix_exp) if e]
             key = "kn" if name == "spd" else name
-            if not cands or val == "nan":
+            if not cands:
+                if in_nofix() and name in ("lat", "lon") and val != "nan":
+                    nofix["early"].append(f"S {name} {val}")
+                continue
+            hist = sensor_checks[name]
+            if val == "nan":
+                # a publish can land between the first fix line and its parse, so only after a second fix
+                if prev_fix_exp is not None:
+                    hist["nan"] = hist.get("nan", 0) + 1
                 continue
             best = None
             for e in cands:
@@ -160,10 +191,12 @@ def main() -> None:
                     x = x * Decimal("1.852")
                 d = abs(ulps(f32(float(x))) - ulps(f32(float(val))))
                 best = d if best is None else min(best, d)
-            hist = sensor_checks[name]
             hist[min(best, 99)] = hist.get(min(best, 99), 0) + 1
-        elif not a.quiet:
-            print("  ", ev[1][ev[1].find("[") :][:140] if "[" in ev[1] else ev[1])
+        else:
+            if T_RE.search(ev[1]) and in_nofix():
+                nofix["early"].append(ev[1][ev[1].find("[") :][:80])
+            if not a.quiet:
+                print("  ", ev[1][ev[1].find("[") :][:140])
     close_epoch()
     print(f"fix epochs {stats['epochs']}, D line matches sentence {stats['match']}")
     print(
@@ -175,11 +208,24 @@ def main() -> None:
     print(
         "sensor state distance from float32(exact), in float32 steps {steps: count} (99 = far):"
     )
+    nans = 0
     for k, v in sensor_checks.items():
-        print(f"  {k}: {dict(sorted(v.items()))}")
+        print(f"  {k}: {dict(sorted(v.items(), key=str))}")
+        nans += v.get("nan", 0)
     print(f"bad-input markers seen in D lines: {len(markers)}")
     for m in markers:
         print("  marker", " ".join(m))
+    if nofix["epochs"]:
+        print(
+            f"no-fix epochs before the first fix {nofix['epochs']}, with fix-only valid bits {len(nofix['bad'])}, "
+            f"T syncs or sensor lat/lon before the first fix {len(nofix['early'])}"
+        )
+        for m in nofix["bad"] + nofix["early"]:
+            print("  no-fix", m)
+    if stats["mism"] or markers or nans or nofix["bad"] or nofix["early"]:
+        print("FAIL")
+        sys.exit(1)
+    print("PASS" if stats["epochs"] else "no fix epochs to check")
 
 
 if __name__ == "__main__":

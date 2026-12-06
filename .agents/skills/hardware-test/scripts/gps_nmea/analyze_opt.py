@@ -6,7 +6,7 @@ Needs a build with `gpsdump: opt: true`: the D line format (`... v=XXXX ms=N geo
 (`loc= sat= time= geo= date=`). Per fix epoch with an expected `ms` or `geoid`, the last D line of the same GPS second
 before the next feed is compared. `bad N ...` feeds report whether a marker value (alt >= 6999, sats >= 50, speed >= 699)
 reached the parser. For the age scenario the location age in each A line is compared with the time since the last
-fix feed written by the host.
+fix feed written by the host. Exits 1 on an unexpected epoch, a bad line that got through, or age feeds without A lines.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ def main() -> None:
     last_fix_feed = None
     age_rows = []
     prev_geoid = None
+    age_feeds = 0
 
     def close():
         nonlocal prev_geoid
@@ -81,7 +82,7 @@ def main() -> None:
                         has
                         and e3 == int(want)
                         and abs(float(d[12]) - int(want) / 1000)
-                        < 1e-6 * max(1, abs(int(want)))
+                        < 1e-6 * max(1, abs(int(want)) / 1000)
                     )
                 if has:
                     prev_geoid = e3
@@ -101,6 +102,7 @@ def main() -> None:
             feed, exp, last_d = label, None, None
             if label.startswith("bad "):
                 bad[label] = []
+            age_feeds += label.startswith("age")
             if label.startswith(("age-fix", "age-refix")):
                 last_fix_feed = now
             continue
@@ -149,6 +151,15 @@ def main() -> None:
             print(
                 f"after the fix returns: location age {min(r[2] for r in refix)} to {max(r[2] for r in refix)} ms"
             )
+    elif age_feeds:
+        print("no A lines: build with `gpsdump: opt: true`")
+    if (
+        any(r[2] for r in results.values())
+        or any(bad.values())
+        or (age_feeds and not age_rows)
+    ):
+        print("FAIL")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

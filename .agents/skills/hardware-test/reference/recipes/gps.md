@@ -4,15 +4,17 @@
   logger on UART0 at the same baud, so `nmea_feed.py` writes NMEA into the board's USB bridge and reads the log on the
   same port. `components/gpsdump` is a GPSListener that logs a D line per GGA or RMC sentence (the parser's scaled
   integers as exact decimals, `v=` the valid bits) and an L line every 10 s (GGA count, epochs missed by the altitude
-  step); the gps sensors log S lines and the gps time source a T line on each sync. `gpsdump: opt: true` compiles in
-  field ages, milliseconds and the geoid separation (esphome#23427): `ms= geoid= gs=` on D lines and an A line of
-  field ages every 500 ms.
+  step, odd steps that are not a whole number of epochs); the gps sensors log S lines and the gps time source a T
+  line on each sync. `gpsdump: opt: true` compiles in field ages, milliseconds and the geoid separation
+  (esphome#23427): `ms= geoid= gs=` on D lines and an A line of field ages every 500 ms.
 - Run: build `example-esp8266.yaml` or `example-esp32.yaml` (copy, set the name), upload, then
   `nmea_feed.py PORT OUT SCENARIO --reset` and `analyze.py OUT` (or `analyze_opt.py OUT` for `ms`, `geoid`, `age`).
   Every block sent is logged into OUT as `[feed] ...` and the exact expected values of each fix epoch as
   `[exp] ...`; `analyze.py` matches the last D line of each GPS second, gives the internal position error in metres,
   the S values' distance from float32 of the exact decimal in float32 steps, and every bad-input marker (altitude
-  >= 7000 m, satellites >= 50, speed >= 700 kn) that reached the parser.
+  >= 7000 m, satellites >= 50, speed >= 700 kn) that reached the parser. Fix epochs must also set all eight valid
+  bits; no-fix epochs before the first fix must set only satellites and HDOP, with no T line and no sensor position.
+  Both analyzers print FAIL and exit 1 on any problem.
 - Scenarios (made-up tracks): `values` (multi-talker epochs over both hemispheres, 5 and 7 minute decimals),
   `nofix` (receiver-clock no-fix data, a stale position, then a fix), `bad` and `bad2` (bad lines between good epochs,
   line ending and noise variants, stricter field checks), `time` (leap day and year end), `load` (10 Hz for

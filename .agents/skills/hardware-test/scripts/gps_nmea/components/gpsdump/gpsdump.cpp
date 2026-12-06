@@ -9,7 +9,9 @@
 namespace esphome::gpsdump {
 
 void GPSDump::setup() {
-  this->set_interval(10000, [this]() { ESP_LOGI("L", "gga=%" PRIu32 " missed=%" PRIu32, this->gga_, this->missed_); });
+  this->set_interval(10000, [this]() {
+    ESP_LOGI("L", "gga=%" PRIu32 " missed=%" PRIu32 " odd=%" PRIu32, this->gga_, this->missed_, this->odd_);
+  });
 #ifdef USE_GPS_FIELD_AGE
   this->set_interval(500, [this]() {
     ESP_LOGI("A", "loc=%" PRIu32 " sat=%" PRIu32 " time=%" PRIu32 " geo=%" PRIu32 " date=%" PRIu32,
@@ -24,8 +26,14 @@ void GPSDump::on_update(const gps::GPSData &d) {
   if (d.is_updated(gps::GPS_FIELD_ALTITUDE)) {
     this->gga_++;
     const int32_t step = d.altitude_e3 - this->last_alt_e3_;
-    if (this->gga_ > 1 && step > 10 && step <= 10000 && step % 10 == 0)
-      this->missed_ += step / 10 - 1;
+    if (this->gga_ > 1) {
+      // odd: a step that is not a whole number of epochs (repeated, backwards, a marker value or a long gap)
+      if (step >= 10 && step <= 10000 && step % 10 == 0) {
+        this->missed_ += step / 10 - 1;
+      } else {
+        this->odd_++;
+      }
+    }
     this->last_alt_e3_ = d.altitude_e3;
   }
   char lat[16], lon[16], alt[16], kn[16], crs[16], hdop[16];
