@@ -189,6 +189,12 @@ class TuyaWatchdogTest : public ::testing::Test {
     this->loop_();
   }
 
+  // The reply wait is over and a timer runs the queue ahead of the read of the loop
+  void timer_after_reply_wait_() {
+    this->sut_.last_command_timestamp_ = millis() - REPLY_TIMEOUT_MS - 1;
+    this->sut_.process_command_queue_();
+  }
+
   // A heartbeat without a reply: sent once more, then dropped
   void heartbeat_without_reply_() {
     this->send_heartbeat_();
@@ -784,6 +790,21 @@ TEST_F(TuyaWatchdogTest, ReplyBehindAReportInTheSameReadIsNotAMiss) {
   this->expire_reply_();
 
   // not sent again
+  EXPECT_EQ(occurrences(this->uart_.tx, frame(HEARTBEAT, {}, MODULE_VERSION)), 1U);
+  EXPECT_EQ(this->misses_(), 0U);
+}
+
+// A reply not read yet is waited for when a timer runs the queue ahead of the read of a late loop
+TEST_F(TuyaWatchdogTest, ReplyInTheUartBufferIsNotAMissForATimer) {
+  this->initialized_();
+  this->send_heartbeat_();
+  this->uart_.rx = frame(HEARTBEAT, {0x01});
+
+  this->timer_after_reply_wait_();
+  EXPECT_TRUE(this->waits_for_reply_());
+  this->loop_();
+
+  EXPECT_FALSE(this->waits_for_reply_());
   EXPECT_EQ(occurrences(this->uart_.tx, frame(HEARTBEAT, {}, MODULE_VERSION)), 1U);
   EXPECT_EQ(this->misses_(), 0U);
 }
