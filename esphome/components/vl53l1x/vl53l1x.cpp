@@ -283,7 +283,7 @@ bool VL53L1XSensor::configure_() {
     ESP_LOGE(TAG, "Unsupported timing budget %u ms", this->budget_ms_);
     return false;
   }
-  const DistanceModeConfig mode = progmem_load(&DISTANCE_MODE_CONFIGS[this->distance_mode_]);
+  const auto &mode = progmem_load(&DISTANCE_MODE_CONFIGS[this->distance_mode_]);
 
   uint8_t config[sizeof(DEFAULT_CONFIG)];
   progmem_memcpy(config, DEFAULT_CONFIG, sizeof(config));

@@ -181,7 +181,7 @@ static const ToshibaTimings SEIYA_TIMINGS PROGMEM = {4630, 4450, 625, 490, 1570,
 // The RAS-B13 remote family does not accept the generic timings; these are IRremoteESP8266's TOSHIBA_AC values
 static const ToshibaTimings RAS_B10N3KV2_TIMINGS PROGMEM = {4400, 4300, 580, 490, 1600, 7400, true};
 
-static ToshibaTimings timings_for(Model model) {
+static progmem_ref_t<ToshibaTimings> timings_for(Model model) {
   const ToshibaTimings *source = &TOSHIBA_TIMINGS;
   switch (model) {
     case MODEL_SEIYA:
@@ -1086,7 +1086,7 @@ bool ToshibaClimate::on_receive(remote_base::RemoteReceiveData data) {
   uint8_t message_length = TOSHIBA_HEADER_LENGTH, temperature_code = 0;
 
   // Validate header
-  const ToshibaTimings timings = timings_for(this->model_);
+  const auto &timings = timings_for(this->model_);
   if (!data.expect_item(timings.header_mark, timings.header_space)) {
     return false;
   }
@@ -1281,7 +1281,7 @@ void ToshibaClimate::finalize_frame(uint8_t *message, uint8_t length) {
 
 void ToshibaClimate::encode_(remote_base::RemoteTransmitData *data, const uint8_t *message, const uint8_t nbytes,
                              const uint8_t repeat) {
-  const ToshibaTimings timings = timings_for(this->model_);
+  const auto &timings = timings_for(this->model_);
   data->set_carrier_frequency(TOSHIBA_CARRIER_FREQUENCY);
 
   for (uint8_t copy = 0; copy <= repeat; copy++) {
@@ -1305,7 +1305,7 @@ void ToshibaClimate::encode_(remote_base::RemoteTransmitData *data, const uint8_
 }
 
 bool ToshibaClimate::decode_(remote_base::RemoteReceiveData *data, uint8_t *message, const uint8_t nbytes) {
-  const ToshibaTimings timings = timings_for(this->model_);
+  const auto &timings = timings_for(this->model_);
   for (uint8_t byte = 0; byte < nbytes; byte++) {
     for (uint8_t bit = 0; bit < 8; bit++) {
       if (data->expect_item(timings.bit_mark, timings.one_space)) {

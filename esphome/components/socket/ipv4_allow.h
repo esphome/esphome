@@ -52,8 +52,8 @@ class Ipv4Allow {
   /// One config line per allowed network.
   void dump_config(const char *tag) const;
   size_t size() const { return this->count_; }
-  /// A copy of entry i, read from flash.
-  Ipv4AllowEntry entry(size_t i) const { return progmem_load(&this->entries_[i]); }
+  /// Entry i, read from flash.
+  progmem_ref_t<Ipv4AllowEntry> entry(size_t i) const { return progmem_load(&this->entries_[i]); }
 
  protected:
   static constexpr uint32_t REJECT_LOG_INTERVAL_MS = 5000;

@@ -137,7 +137,7 @@ class AddressableColorWipeEffect : public AddressableLightEffect {
     } else {
       it.shift_right(1);
     }
-    const AddressableColorWipeEffectColor color = this->entry_(this->at_color_);
+    const auto &color = this->entry_(this->at_color_);
     Color esp_color = this->color_of_(color);
     if (color.gradient) {
       size_t next_color_index = (this->at_color_ + 1) % this->colors_.size();
@@ -153,7 +153,7 @@ class AddressableColorWipeEffect : public AddressableLightEffect {
     if (++this->leds_added_ >= color.num_leds) {
       this->leds_added_ = 0;
       this->at_color_ = (this->at_color_ + 1) % this->colors_.size();
-      const AddressableColorWipeEffectColor new_color = this->entry_(this->at_color_);
+      const auto &new_color = this->entry_(this->at_color_);
       if (new_color.random_slot != NO_RANDOM_SLOT) {
         Color c = Color::random_color();
         Color &slot = this->random_colors_[new_color.random_slot];
@@ -166,7 +166,9 @@ class AddressableColorWipeEffect : public AddressableLightEffect {
   }
 
  protected:
-  AddressableColorWipeEffectColor entry_(size_t index) const { return progmem_load(&this->colors_[index]); }
+  progmem_ref_t<AddressableColorWipeEffectColor> entry_(size_t index) const {
+    return progmem_load(&this->colors_[index]);
+  }
   Color color_of_(const AddressableColorWipeEffectColor &entry) const {
     if (entry.random_slot != NO_RANDOM_SLOT)
       return this->random_colors_[entry.random_slot];

@@ -36,7 +36,9 @@ static constexpr ReadingLayout READINGS[] PROGMEM = {
     {FUNCTION_PARAMETER, 3, DucoValueFormat::DUCO_VALUE_FORMAT_UINT8, 1, 0, 100},       // bypass
 };
 
-static ReadingLayout layout_of(DucoReading reading) { return progmem_load(&READINGS[static_cast<uint8_t>(reading)]); }
+static progmem_ref_t<ReadingLayout> layout_of(DucoReading reading) {
+  return progmem_load(&READINGS[static_cast<uint8_t>(reading)]);
+}
 
 void DucoSensor::update() {
   switch (layout_of(this->reading_).function) {
@@ -53,7 +55,7 @@ void DucoSensor::update() {
 }
 
 void DucoSensor::receive_response(const DucoMessage &message) {
-  const ReadingLayout layout = layout_of(this->reading_);
+  const auto &layout = layout_of(this->reading_);
   const bool wide = layout.format != DucoValueFormat::DUCO_VALUE_FORMAT_UINT8;
   if (message.size < layout.offset + (wide ? 2 : 1)) {
     ESP_LOGV(TAG, "Answer of %u bytes is too short", message.size);

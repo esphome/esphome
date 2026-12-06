@@ -252,7 +252,7 @@ void RX8111Component::boot_config_result_(BootFeature feature, bool success) {
       {RX8111_BOOT_ALARM_RETRY_ID, &RX8111Component::configure_boot_alarm_, WARN_ALARM},
       {RX8111_BOOT_TIMER_RETRY_ID, &RX8111Component::configure_boot_timer_, WARN_TIMER},
   };
-  const BootConfig config = progmem_load(&CONFIGS[feature]);
+  const auto &config = progmem_load(&CONFIGS[feature]);
   const auto attempts = ++this->boot_attempts_[feature];
   if (success) {
     this->clear_warning_(config.warning);

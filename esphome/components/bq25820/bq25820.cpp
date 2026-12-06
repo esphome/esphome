@@ -98,7 +98,7 @@ void BQ25820Component::setup() {
 }
 
 void BQ25820Component::dump_config() {
-  const BQ25820Config config = progmem_load(this->config_);
+  const auto &config = progmem_load(this->config_);
   ESP_LOGCONFIG(TAG,
                 "BQ25820:\n"
                 "  Watchdog: %s\n"
@@ -144,7 +144,7 @@ bool BQ25820Component::write_config_registers_() {
       ok = this->write_byte_16_le(progmem_read_byte(&LIMIT_REGISTERS[i]), config.limits[i]);
   }
   for (size_t i = 0; ok && i < BQ25820_CONTROL_COUNT; i++) {
-    const ControlRegister entry = progmem_load(&CONTROL_REGISTERS[i]);
+    const auto &entry = progmem_load(&CONTROL_REGISTERS[i]);
     const uint8_t value = config.controls[i];
     ok = entry.mask == 0xFF ? this->write_byte(entry.reg, value) : this->update_register(entry.reg, entry.mask, value);
   }

@@ -294,7 +294,7 @@ void AS734XComponent::setup() {
   }
   const i2c::I2CRegValue *init = progmem_load(&chip->init);
   for (uint8_t i = 0, n = progmem_load(&chip->init_count); ok && i < n; i++) {
-    const i2c::I2CRegValue rv = progmem_load(&init[i]);
+    const auto &rv = progmem_load(&init[i]);
     ok = this->select_bank_(rv.reg) && this->write_byte(rv.reg, rv.value);
   }
   // Everything from here on, including the measurement registers, is in the high bank.
@@ -561,7 +561,7 @@ void AS734XComponent::publish_light_metrics_() {
   const ChannelContribution *contributions = progmem_load(&this->chip_->contributions);
   for (uint8_t band = 0; band < NUM_BANDS; band++) {
     const float basic_count = this->basic_counts_[band];
-    const ChannelContribution contribution = progmem_load(&contributions[band]);
+    const auto &contribution = progmem_load(&contributions[band]);
 
     irradiance_photopic += contribution.irradiance_photopic * basic_count;
     irradiance_par += contribution.irradiance_par * basic_count;
@@ -588,7 +588,7 @@ void AS734XComponent::publish_color_() {
   const ChannelTristimulus *table = progmem_load(&this->chip_->tristimulus);
   for (uint8_t band = 0; band < NUM_BANDS; band++) {
     const float basic_count = this->basic_counts_[band];
-    const ChannelTristimulus tristimulus = progmem_load(&table[band]);
+    const auto &tristimulus = progmem_load(&table[band]);
 
     tri_x += tristimulus.x * basic_count;
     tri_y += tristimulus.y * basic_count;

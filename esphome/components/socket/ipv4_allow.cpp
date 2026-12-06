@@ -23,7 +23,7 @@ bool Ipv4Allow::admit(const struct sockaddr *peer, socklen_t len, const char *ta
 
 void Ipv4Allow::dump_config(const char *tag) const {
   for (size_t i = 0; i < this->count_; i++) {
-    const Ipv4AllowEntry e = this->entry(i);
+    const auto &e = this->entry(i);
     // Network order is dotted order, and the contiguous mask's popcount is the prefix.
     const auto *b = reinterpret_cast<const uint8_t *>(&e.addr);
     ESP_LOGCONFIG(tag, "  Allowed IP: %u.%u.%u.%u/%u", b[0], b[1], b[2], b[3],
