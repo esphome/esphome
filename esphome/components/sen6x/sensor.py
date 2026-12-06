@@ -222,24 +222,6 @@ CONFIG_SCHEMA = cv.All(
     .extend(i2c.i2c_device_schema(0x6B)),
 )
 
-SENSOR_MAP = {
-    CONF_PM_1_0: "set_pm_1_0_sensor",
-    CONF_PM_2_5: "set_pm_2_5_sensor",
-    CONF_PM_4_0: "set_pm_4_0_sensor",
-    CONF_PM_10_0: "set_pm_10_0_sensor",
-    CONF_PMC_0_5: "set_pmc_0_5_sensor",
-    CONF_PMC_1_0: "set_pmc_1_0_sensor",
-    CONF_PMC_2_5: "set_pmc_2_5_sensor",
-    CONF_PMC_4_0: "set_pmc_4_0_sensor",
-    CONF_PMC_10_0: "set_pmc_10_0_sensor",
-    CONF_TEMPERATURE: "set_temperature_sensor",
-    CONF_HUMIDITY: "set_humidity_sensor",
-    CONF_VOC_INDEX: "set_voc_sensor",
-    CONF_NOX_INDEX: "set_nox_sensor",
-    CONF_CO2: "set_co2_sensor",
-    CONF_FORMALDEHYDE: "set_hcho_sensor",
-}
-
 
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
@@ -269,10 +251,24 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    for key, func_name in SENSOR_MAP.items():
-        if cfg := config.get(key):
-            sens = await sensor.new_sensor(cfg)
-            cg.add(getattr(var, func_name)(sens))
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_4_0,
+        CONF_PM_10_0,
+        CONF_PMC_0_5,
+        CONF_PMC_1_0,
+        CONF_PMC_2_5,
+        CONF_PMC_4_0,
+        CONF_PMC_10_0,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+    )
+    await sensors(CONF_VOC_INDEX, var.set_voc_sensor)
+    await sensors(CONF_NOX_INDEX, var.set_nox_sensor)
+    await sensors(CONF_CO2)
+    await sensors(CONF_FORMALDEHYDE, var.set_hcho_sensor)
 
     for key, setter in (
         (CONF_VOC_INDEX, "set_voc_algorithm_tuning"),
