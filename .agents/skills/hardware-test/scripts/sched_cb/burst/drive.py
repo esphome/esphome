@@ -163,8 +163,9 @@ def main():
             noreply += 1
             log("NOACK chain")
         t_end = time.time() + a.chain_s + 3
+        # counted from the phase start: a reboot stops the chain, so every later window is invalid too
+        b0 = dev.count("HBMBOOT")
         while time.time() < t_end:
-            b0 = dev.count("HBMBOOT")
             time.sleep(30)
             win(f"chain resets={dev.count('HBMBOOT') - b0} par={par} que={que}")
         time.sleep(3)

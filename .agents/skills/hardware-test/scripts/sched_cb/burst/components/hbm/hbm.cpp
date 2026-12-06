@@ -224,6 +224,7 @@ void HeapBurstMonitor::cmd(const std::string &c) {
       for (uint32_t i = 0; i < a; i++) {
         std::string s = make_str(b, i);
         this->set_timeout(2000 + i, 300, [this, s = std::move(s)]() { this->sample(); });
+        this->sample();  // the replaced generation may be freed before the next loop sample
       }
     }
   }
