@@ -970,7 +970,7 @@ TEST_F(LD2410SWriteTest, LockedStateIsTaken) {
   EXPECT_FLOAT_EQ(state.state, 2.0f);
   EXPECT_TRUE(presence.state);
   this->uart_.queue({0x6E, 0x14, 0x64, 0x00, 0x62});
-  this->loop_at_(at += STEP_MS);
+  this->loop_at_(at + STEP_MS);
   EXPECT_FLOAT_EQ(state.state, 2.0f);
 }
 #endif
