@@ -1,4 +1,4 @@
-"""ana.py START END [MST SIM]: counts in [START, END) (HH:MM:SS) from the master and simulator captures.
+"""ana.py START END [MST SIM]: counts in [START, END] (HH:MM:SS, END second included) from the master and simulator captures.
 
 MST and SIM (both or neither) default to mst.txt and sim.txt (serial_capture.py output).
 """
@@ -16,7 +16,7 @@ def lines(path: str) -> list[str]:
     with Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             m = re.match(r"\[(\d\d:\d\d:\d\d)", line)
-            if m and s <= m.group(1) < e:
+            if m and s <= m.group(1) <= e:
                 out.append(line)
     return out
 
@@ -25,7 +25,7 @@ M = lines(mst)
 S = lines(sim)
 if not M:
     sys.exit(
-        f"no master lines in [{s}, {e}): wrong window or a capture without timestamps"
+        f"no master lines in [{s}, {e}]: wrong window or a capture without timestamps"
     )
 
 

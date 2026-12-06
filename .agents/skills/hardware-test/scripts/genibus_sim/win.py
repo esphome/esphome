@@ -1,4 +1,4 @@
-"""win.py START END [MST SIM]: master and simulator event lines in [START, END) merged by time, frames shortened.
+"""win.py START END [MST SIM]: master and simulator event lines in [START, END] merged by time, frames shortened.
 
 MST and SIM (both or neither) default to mst.txt and sim.txt.
 """
@@ -22,7 +22,7 @@ for path, tag in ((mst, "M"), (sim, "S")):
     with Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             m = re.match(r"\[(\d\d:\d\d:\d\d\.\d+)\]", line)
-            if not m or not (s <= m.group(1)[:8] < e):
+            if not m or not (s <= m.group(1)[:8] <= e):
                 continue
             if tag == "S" and ("[sim:" not in line or "STATS" in line):
                 continue

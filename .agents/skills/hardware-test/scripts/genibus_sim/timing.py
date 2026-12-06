@@ -31,7 +31,14 @@ for i, e in enumerate(ev):
     tr = t(req)
     after = ev[i + 1 :]
     nxt = next((x for x in after if x.startswith("REQ #") and t(x) > tr), None)
-    rep = next((x for x in after if x.startswith("REPLY #")), None)
+    # a disconnect or suppression ends the faulty reply; a later REPLY belongs to another request
+    rep = None
+    for x in after:
+        if x.startswith(("DISC", "REPLY suppressed")):
+            break
+        if x.startswith("REPLY #"):
+            rep = x
+            break
     kind = e.split(" t=")[0]
     line = f"{kind:34s} req t={tr}"
     # no reply and drop mid-reply leave no REPLY line of their own
