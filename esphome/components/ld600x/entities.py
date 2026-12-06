@@ -115,7 +115,7 @@ _METER_NUMBER_SCHEMA = number.number_schema(
 
 TARGET_SCHEMA = cv.Schema(
     {
-        **{cv.Optional(key): _TARGET_AXIS_SCHEMA for key in (CONF_X, CONF_Y, CONF_Z)},
+        **cv.indexed_keys((CONF_X, CONF_Y, CONF_Z), _TARGET_AXIS_SCHEMA),
         cv.Optional(CONF_DOPPLER_INDEX): sensor.sensor_schema(
             accuracy_decimals=0,
             filters=sensor.TIMEOUT_THROTTLE_FILTERS,
@@ -162,13 +162,7 @@ def sensor_schema(
             }
         )
         .extend(cv.indexed_keys(_TARGET_KEYS, TARGET_SCHEMA))
-        .extend(
-            {
-                cv.Optional(f"{kind}_area_{i}"): AREA_SCHEMA
-                for kind in area_kinds
-                for i in range(AREA_COUNT)
-            }
-        )
+        .extend(cv.indexed_keys(area_id_options(area_kinds), AREA_SCHEMA))
     )
 
 

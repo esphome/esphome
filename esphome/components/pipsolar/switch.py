@@ -71,7 +71,7 @@ PIPSWITCH_SCHEMA = switch.switch_schema(
 )
 
 CONFIG_SCHEMA = PIPSOLAR_COMPONENT_SCHEMA.extend(
-    {cv.Optional(type): PIPSWITCH_SCHEMA for type in TYPES}
+    cv.indexed_keys(TYPES, PIPSWITCH_SCHEMA)
 )
 
 

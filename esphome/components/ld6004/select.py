@@ -35,12 +35,12 @@ P20_MODE_OPTIONS = (
 CONFIG_SCHEMA = entities.select_schema(
     LD6004Component,
     CONF_LD6004_ID,
-    extra={
-        cv.Optional(key): select.select_schema(
+    extra=cv.indexed_keys(
+        (CONF_WORK_MODE, CONF_P20_MODE),
+        select.select_schema(
             select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
-        )
-        for key in (CONF_WORK_MODE, CONF_P20_MODE)
-    },
+        ),
+    ),
 )
 FINAL_VALIDATE_SCHEMA = entities.unique_settings_final_validate(
     select.DOMAIN, CONF_LD6004_ID, "ld6004"

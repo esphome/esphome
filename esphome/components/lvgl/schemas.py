@@ -382,15 +382,11 @@ FULL_STYLE_SCHEMA = STYLE_SCHEMA.extend(
 )
 
 # Object states. Top level properties apply to MAIN
-STATE_SCHEMA = cv.Schema(
-    {cv.Optional(state): STYLE_SCHEMA for state in df.STATES}
-).extend(STYLE_SCHEMA)
+STATE_SCHEMA = cv.Schema(cv.indexed_keys(df.STATES, STYLE_SCHEMA)).extend(STYLE_SCHEMA)
 # Setting object states
-SET_STATE_SCHEMA = cv.Schema(
-    {cv.Optional(state): lvalid.lv_bool for state in df.STATES}
-)
+SET_STATE_SCHEMA = cv.Schema(cv.indexed_keys(df.STATES, lvalid.lv_bool))
 # Setting object flags
-FLAG_SCHEMA = cv.Schema({cv.Optional(flag): lvalid.lv_bool for flag in df.OBJ_FLAGS})
+FLAG_SCHEMA = cv.Schema(cv.indexed_keys(df.OBJ_FLAGS, lvalid.lv_bool))
 
 VALUE_TRIGGER_SCHEMA = {
     cv.Optional(CONF_TRIGGER, default=CONF_ON_VALUE): cv.one_of(
@@ -422,7 +418,7 @@ def part_dict(parts: tuple[str, ...] | list[str]) -> dict[Any, Any]:
     return {
         **STATE_SCHEMA.schema,
         **FLAG_SCHEMA.schema,
-        **{cv.Optional(part): STATE_SCHEMA for part in parts},
+        **cv.indexed_keys(parts, STATE_SCHEMA),
     }
 
 

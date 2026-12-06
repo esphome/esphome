@@ -50,9 +50,8 @@ CONFIG_SCHEMA = cv.All(
                 cv.positive_time_period_seconds,
                 cv.Range(min=TimePeriod(seconds=1), max=TimePeriod(seconds=255)),
             ),
-            **{
-                cv.Optional(key): _RENDERED_BY_HOME_ASSISTANT
-                for key in (
+            **cv.indexed_keys(
+                (
                     CONF_GAMMA_CORRECT,
                     CONF_EFFECTS,
                     CONF_FLASH_TRANSITION_LENGTH,
@@ -60,8 +59,9 @@ CONFIG_SCHEMA = cv.All(
                     CONF_RESTORE_MODE,
                     CONF_RESTORE_STATE,
                     CONF_INITIAL_STATE,
-                )
-            },
+                ),
+                _RENDERED_BY_HOME_ASSISTANT,
+            ),
         }
     )
     .extend(cv.COMPONENT_SCHEMA),

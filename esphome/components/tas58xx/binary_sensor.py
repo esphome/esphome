@@ -49,7 +49,7 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_TAS58XX_ID): cv.use_id(TAS58xx),
         cv.Optional(CONF_HAVE_FAULT): _FAULT_SCHEMA,
-        **{cv.Optional(key): _FAULT_SCHEMA for key in FAULT_SENSORS},
+        **cv.indexed_keys(FAULT_SENSORS, _FAULT_SCHEMA),
     }
 )
 

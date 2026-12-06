@@ -31,12 +31,10 @@ accel_schema = cv.maybe_simple_value(
 
 
 CONFIG_SCHEMA = LIS2DW12_SENSOR_SCHEMA.extend(
-    {cv.Optional(key): accel_schema for key in ACCELERATION_SENSORS}
+    cv.indexed_keys(ACCELERATION_SENSORS, accel_schema)
 )
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LIS2DW12_ID])
-    await sensor.sub_sensors(config, hub=hub).each(
-        CONF_ACCELERATION_X, CONF_ACCELERATION_Y, CONF_ACCELERATION_Z
-    )
+    await sensor.sub_sensors(config, hub=hub).each(*ACCELERATION_SENSORS)
