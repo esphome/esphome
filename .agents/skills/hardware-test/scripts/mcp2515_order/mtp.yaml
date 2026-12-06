@@ -18,8 +18,9 @@ esphome:
         - delay: 200ms
         - lambda: |-
             uint8_t d[1] = {0};
-            id(can_bus)->send_data(0x123, false, true, d, 0);
-            id(can_bus)->send_data(0x124, true, false, d, 1);
+            auto rtr = id(can_bus)->send_data(0x123, false, true, d, 0);
+            auto ext = id(can_bus)->send_data(0x124, true, false, d, 1);
+            ESP_LOGI("mt", "RTR/EXT res=%d/%d", (int) rtr, (int) ext);
         - delay: 500ms
         - lambda: mt::status(id(can_bus), "after-acked");
         - lambda: ESP_LOGI("mt", "PHASE hold-b t=%u", (unsigned) millis());

@@ -55,7 +55,7 @@ static uint16_t patn[8];
 static uint32_t rx_n = 0, rx_inv = 0, rx_gap = 0, rx_dup = 0;
 static int32_t rx_last = -1;
 
-static void on_rx(const std::vector<uint8_t> &x) {
+template<typename P> static void on_rx(const P &x) {  // CanPayload, or std::vector on older trees
   if (x.size() < 2)
     return;
   int32_t s = x[0] | (x[1] << 8);
@@ -240,7 +240,7 @@ static void tick() {
     }
     if (++round_ >= p.rounds) {
       state = 2;
-      t_state = now;
+      t_state = millis();  // a STREAM round blocks for 1 s after now was read
       uint8_t fl = 0;
       ctl(0x7F0, &fl, 1);
     }

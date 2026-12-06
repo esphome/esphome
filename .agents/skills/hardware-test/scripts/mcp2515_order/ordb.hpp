@@ -29,7 +29,7 @@ static void note(int32_t a, int32_t b) {
     exl += snprintf(ex + exl, sizeof(ex) - exl, "%d>%d ", (int) a, (int) b);
 }
 
-static void on_data(const std::vector<uint8_t> &x) {
+template<typename P> static void on_data(const P &x) {  // CanPayload, or std::vector on older trees
   if (x.size() < 5 || phase == 0xFF)
     return;
   if (x[4] != phase) {
@@ -64,7 +64,7 @@ static void on_data(const std::vector<uint8_t> &x) {
   last = s;
 }
 
-static void on_ctl(canbus::Canbus *bus, const std::vector<uint8_t> &x) {
+template<typename P> static void on_ctl(canbus::Canbus *bus, const P &x) {
   if (x.size() >= 2 && x[1] == 0) {
     start(x[0]);
     return;
@@ -79,6 +79,8 @@ static void on_ctl(canbus::Canbus *bus, const std::vector<uint8_t> &x) {
              (unsigned) inv, (unsigned) bad_rounds, (unsigned) first_seq, (unsigned) wrong_phase, st.tx_error_counter,
              st.rx_error_counter, st.bus_off, (unsigned) st.rx_missed_count, (unsigned) st.rx_overrun_count, ex);
     phase = 0xFF;
+  } else if (x.size() >= 4 && x[1] == 1) {
+    ESP_LOGW(TAG, "CHK phase=%u unchecked: start not seen (current %u)", x[0], phase);
   }
 }
 }  // namespace ordb

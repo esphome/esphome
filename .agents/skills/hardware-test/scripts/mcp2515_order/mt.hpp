@@ -9,7 +9,7 @@ using namespace esphome;
 static const char *const TAG = "mt";
 static uint32_t rx_n = 0, rx_last = 0;
 static uint8_t seq = 0;
-static void on_rx(uint32_t id, const std::vector<uint8_t> &x) {
+template<typename P> static void on_rx(uint32_t id, const P &x) {  // CanPayload, or std::vector on older trees
   rx_n++;
   if (!x.empty())
     rx_last = x[0];

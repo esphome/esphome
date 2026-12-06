@@ -7,7 +7,7 @@ using namespace esphome;
 using namespace esphome::canopen;
 static CANopenComponent *hub;
 static uint8_t rbuf[64], wbuf[64];
-static uint32_t ok_r, bad_r, ok_w, bad_w, ok_rb, bad_rb, n;
+static uint32_t ok_r, bad_r, ok_w, bad_w, ok_rb, bad_rb, n, start_fail;
 static bool pending;
 static void done_rb(void *, const SDOReply &rep) {
   pending = false;
@@ -23,6 +23,7 @@ static void done_w(void *, const SDOReply &rep) {
   if (rep.ok()) {
     ok_w++;
     pending = hub->read_sdo_data(0x20, 0x2021, 0, rbuf, 64, done_rb, nullptr);
+    start_fail += !pending;
   } else {
     bad_w++;
     pending = false;
@@ -44,6 +45,7 @@ static void done_r(void *, const SDOReply &rep) {
   for (int i = 0; i < 64; i++)
     wbuf[i] = (uint8_t) (n * 13 + i);
   pending = hub->write_sdo_data(0x20, 0x2021, 0, wbuf, 64, done_w, nullptr);
+  start_fail += !pending;
 }
 static void tick() {
   if (hub == nullptr)
@@ -53,7 +55,8 @@ static void tick() {
   pending = hub->read_sdo_data(0x20, 0x2020, 0, rbuf, 64, done_r, nullptr);
 }
 static void report() {
-  ESP_LOGI("coc", "SDO read64 ok=%u bad=%u write64 ok=%u bad=%u readback ok=%u bad=%u", (unsigned) ok_r,
-           (unsigned) bad_r, (unsigned) ok_w, (unsigned) bad_w, (unsigned) ok_rb, (unsigned) bad_rb);
+  ESP_LOGI("coc", "SDO read64 ok=%u bad=%u write64 ok=%u bad=%u readback ok=%u bad=%u start_fail=%u", (unsigned) ok_r,
+           (unsigned) bad_r, (unsigned) ok_w, (unsigned) bad_w, (unsigned) ok_rb, (unsigned) bad_rb,
+           (unsigned) start_fail);
 }
 }  // namespace coc

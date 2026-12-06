@@ -4,7 +4,7 @@ Usage: python drive.py OUT SECONDS [--a PORT] [--b PORT] [--pico PORT] [--hold P
 Writes OUT-a.txt, OUT-b.txt and OUT-p.txt (millisecond stamps; the Pico's USB CDC port is reopened after a reboot).
 Resets B, then A 2 s later, unless --no-reset. On "PHASE hold-b" in A's or the Pico's log, B is held in reset (RTS on,
 DTR off) for 4 s from 0.5 s later. --hold keeps that board in reset, off the bus, for the whole run. Exits 1 when a
-port fails or a capture stays empty.
+port fails (holding B included) or a capture stays empty.
 """
 
 import argparse
@@ -88,13 +88,20 @@ def run(o: argparse.Namespace, files: dict) -> int:
                 continue
             time.sleep(0.5)
             serial_capture.note(files["b"], "hold B in reset", True)
-            ports["b"].dtr = False
-            ports["b"].rts = True
-            time.sleep(4.0)
-            ports["b"].rts = False
+            try:
+                try:
+                    ports["b"].dtr = False
+                    ports["b"].rts = True
+                    time.sleep(4.0)
+                finally:
+                    ports["b"].rts = False
+            except OSError as e:
+                failed.append(f"hold b: {e}")
+                return
             serial_capture.note(files["b"], "release B", True)
 
-    threading.Thread(target=holder, daemon=True).start()
+    holding = threading.Thread(target=holder)
+    holding.start()
     if not o.no_reset:
         for t in ("b", "a"):
             if t in ports:
@@ -102,6 +109,7 @@ def run(o: argparse.Namespace, files: dict) -> int:
                 time.sleep(2.0)
     for t in threads:
         t.join()
+    holding.join()
     for s in ports.values():
         s.close()
     if hold is not None:
