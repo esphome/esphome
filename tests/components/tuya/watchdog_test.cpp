@@ -31,6 +31,7 @@ constexpr uint32_t COMMAND_DELAY_MS = 10;
 constexpr uint32_t HEARTBEAT_INTERVAL_ID = 0;
 constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
 constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
+constexpr uint32_t INIT_RETRY_INTERVAL_ID = 4;
 constexpr uint8_t MODULE_VERSION = 0x00;
 constexpr uint8_t MCU_VERSION = 0x03;
 
@@ -101,7 +102,7 @@ class TuyaWatchdogTest : public ::testing::Test {
   // the heartbeat timers capture &sut_
   void TearDown() override {
     App.scheduler.cancel_timeout(&this->sut_, HEARTBEAT_INTERVAL_ID);
-    App.scheduler.cancel_interval(&this->sut_, HEARTBEAT_INTERVAL_ID);
+    App.scheduler.cancel_interval(&this->sut_, INIT_RETRY_INTERVAL_ID);
     App.scheduler.cancel_interval(&this->sut_, WIFI_STATUS_INTERVAL_ID);
     App.scheduler.cancel_timeout(&this->sut_, DATAPOINT_DUMP_TIMEOUT_ID);
     App.scheduler.call(millis());
@@ -250,7 +251,7 @@ class TuyaWatchdogTest : public ::testing::Test {
   bool init_done_() const { return this->sut_.init_state_ == TuyaInitState::INIT_DONE; }
   void retry_init_() { this->sut_.retry_init_(); }
   // Whether the init retry timer runs; stops it
-  bool init_retry_armed_() { return this->sut_.cancel_interval(HEARTBEAT_INTERVAL_ID); }
+  bool init_retry_armed_() { return this->sut_.cancel_interval(INIT_RETRY_INTERVAL_ID); }
 
   RecordingUARTComponent uart_;
   TuyaUART sut_;

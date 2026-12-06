@@ -28,6 +28,7 @@ static constexpr uint32_t HEARTBEAT_INTERVAL_ID = 0;
 static constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
 static constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
 static constexpr uint32_t FORCE_TIME_SYNC_INTERVAL_ID = 3;
+static constexpr uint32_t INIT_RETRY_INTERVAL_ID = 4;
 static const int COMMAND_DELAY = 10;
 // A datapoint command over this number of waiting commands is dropped
 static constexpr size_t MAX_QUEUED_COMMANDS = 32;
@@ -200,7 +201,7 @@ void TuyaUART::resend_wifi_status_() {
 
 // Without a heartbeat no reply restarts a failed step: it is sent again every 3 s until answered
 void TuyaUART::start_init_retry_() {
-  this->set_interval(HEARTBEAT_INTERVAL_ID, INIT_HEARTBEAT_INTERVAL, [this] { this->retry_init_(); });
+  this->set_interval(INIT_RETRY_INTERVAL_ID, INIT_HEARTBEAT_INTERVAL, [this] { this->retry_init_(); });
 }
 
 void TuyaUART::log_init_failure_() {
@@ -502,8 +503,9 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         this->init_state_ = TuyaInitState::INIT_DONE;
         this->init_failed_ = false;
         this->init_failure_logged_ = false;
+        // the retry of the init steps, started by setup() without a heartbeat
         if (!this->heartbeat_)
-          this->cancel_interval(HEARTBEAT_INTERVAL_ID);
+          this->cancel_interval(INIT_RETRY_INTERVAL_ID);
         this->set_timeout(DATAPOINT_DUMP_TIMEOUT_ID, 1000, [this] { this->dump_mcu_config_(); });
         this->mark_initialized_();
       }
