@@ -83,6 +83,10 @@ bool is_disabled() {
   return disabled;
 }
 
+static bool interface_connected(NetworkInterface interface) {
+  return with_interface_component(interface, false, [](auto &component) { return component.is_connected(); });
+}
+
 /// With network: priority:, the interface get_ip_addresses() reports.
 static NetworkInterface reported_interface() {
   NetworkInterface interface = NetworkInterface::NETWORK_INTERFACE_NONE;
@@ -90,11 +94,11 @@ static NetworkInterface reported_interface() {
   // The arbitration may pass over a connected interface, so ask it rather than repeat its choice
   if (global_network_component != nullptr)
     interface = global_network_component->get_active_interface();
-#else
-  interface = first_connected(PRIORITY_ORDER, [](NetworkInterface candidate) {
-    return with_interface_component(candidate, false, [](auto &component) { return component.is_connected(); });
-  });
 #endif
+  // The arbitration decides once per loop pass. When its choice has dropped since, or nothing was connected
+  // then, report the first connected interface rather than the addresses of one that is down
+  if (!interface_connected(interface))
+    interface = first_connected(PRIORITY_ORDER, interface_connected);
   if (interface == NetworkInterface::NETWORK_INTERFACE_NONE && !PRIORITY_ORDER.empty())
     interface = PRIORITY_ORDER[0];
   return interface;
