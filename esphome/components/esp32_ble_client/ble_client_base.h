@@ -53,7 +53,7 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   /// True while a register_for_notify() request has not completed.
   bool notify_registration_pending() const { return this->pending_notify_regs_ > 0; }
 
-  /// Queue a characteristic write; logs and returns false when the stack refuses it.
+  /// Queue a characteristic write; logs and returns false for handle 0 or when the stack refuses it.
   bool write_char(uint16_t handle, const uint8_t *data, uint16_t len,
                   esp_gatt_write_type_t write_type = ESP_GATT_WRITE_TYPE_NO_RSP);
 
