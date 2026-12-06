@@ -718,10 +718,8 @@ BLECharacteristic *BLEClientBase::get_characteristic(espbt::ESPBTUUID service, e
 uint16_t BLEClientBase::find_char_handle(const espbt::ESPBTUUID &service, const espbt::ESPBTUUID &chr, bool notify) {
   auto *characteristic = this->get_characteristic(service, chr);
   if (characteristic == nullptr) {
-    char service_buf[esp32_ble::UUID_STR_LEN];
-    char char_buf[esp32_ble::UUID_STR_LEN];
-    ESP_LOGW(TAG, "[%d] [%s] Characteristic %s not found in service %s", this->connection_index_, this->address_str_,
-             chr.to_str(char_buf), service.to_str(service_buf));
+    // UUIDs left out: formatting them links ESPBTUUID::to_str into configs that never use it.
+    this->log_warning_("Characteristic not found");
     return 0;
   }
   if (notify) {
