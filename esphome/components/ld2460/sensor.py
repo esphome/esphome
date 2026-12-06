@@ -67,8 +67,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2460_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TARGET_COUNT, hub.set_target_count_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_TARGET_COUNT)
 
     setters = (
         (CONF_X, hub.set_target_x_sensor),

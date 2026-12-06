@@ -127,10 +127,9 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TARGET_COUNT, hub.set_target_count_sensor)
-    await sensors(CONF_STILL_TARGET_COUNT, hub.set_still_target_count_sensor)
-    await sensors(CONF_MOVING_TARGET_COUNT, hub.set_moving_target_count_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_TARGET_COUNT, CONF_STILL_TARGET_COUNT, CONF_MOVING_TARGET_COUNT
+    )
     for n in range(MAX_TARGETS):
         if target_conf := config.get(f"target_{n + 1}"):
             if x_config := target_conf.get(CONF_X):
