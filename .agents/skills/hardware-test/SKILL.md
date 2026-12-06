@@ -199,9 +199,9 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   on-device self test, burst client and drop counters, reports)
 - `canopen/` (CANopen SDO client suite header, client, server with slow objects and MCP2515 node configs, action paths
   package, bus check, two-board capture with a reset hold; `block_transfer/` SDO block transfer server objects,
-  raw-frame client with fault plans, config generator, two-board runner and result pairing) package, bus check,
-  two-board capture with a reset hold; `od_handlers/` OD handler and profile API test components, two-node configs and a
-  driver that holds node B on each `PHASE hold-b`)
+  raw-frame client with fault plans, config generator, two-board runner and result pairing; `od_handlers/` OD handler
+  and profile API test components, two-node configs and a driver that holds node B on each `PHASE hold-b`;
+  `slow_write/` stalling OD domain, python-canopen-like block download client and two-board runner)
 - `cc1101_long/` (long packet and lambda length driver for two CC1101 radios, begin_tx in packet mode, async serial OOK
   package and driver)
 - `cc1101_sleep/` (register and PATABLE snapshot header, sleep and setter checks)
