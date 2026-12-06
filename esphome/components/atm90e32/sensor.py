@@ -56,6 +56,7 @@ CONF_CURRENT_PEAK = "current_peak"
 CONF_FREQUENCY_LOW_HZ = "frequency_low_hz"
 CONF_FREQUENCY_HIGH_HZ = "frequency_high_hz"
 UNIT_DEG = "degrees"
+PHASES = (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
 LINE_FREQS = {
     "50HZ": 50,
     "60HZ": 60,
@@ -240,11 +241,7 @@ def _validate_thresholds(config: ConfigType) -> ConfigType:
         # A legacy config without current_peak keeps the fixed OITH register value.
         if gain_key == CONF_GAIN_CT and not explicit[CONF_CURRENT_PEAK]:
             continue
-        gains = {
-            config[phase][gain_key]
-            for phase in (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
-            if phase in config
-        }
+        gains = {config[phase][gain_key] for phase in PHASES if phase in config}
         if not gains or 0 in gains:
             if not any(explicit.values()):
                 continue
@@ -310,7 +307,7 @@ async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
     cg.add(var.set_instance_id(str(config[CONF_ID])))
 
-    for i, phase in enumerate([CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C]):
+    for i, phase in enumerate(PHASES):
         if phase not in config:
             continue
         conf = config[phase]
@@ -320,40 +317,21 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_current_offset(i, conf[CONF_OFFSET_CURRENT]))
         cg.add(var.set_active_power_offset(i, conf[CONF_OFFSET_ACTIVE_POWER]))
         cg.add(var.set_reactive_power_offset(i, conf[CONF_OFFSET_REACTIVE_POWER]))
-        if voltage_config := conf.get(CONF_VOLTAGE):
-            sens = await sensor.new_sensor(voltage_config)
-            cg.add(var.set_voltage_sensor(i, sens))
-        if current_config := conf.get(CONF_CURRENT):
-            sens = await sensor.new_sensor(current_config)
-            cg.add(var.set_current_sensor(i, sens))
-        if power_config := conf.get(CONF_POWER):
-            sens = await sensor.new_sensor(power_config)
-            cg.add(var.set_power_sensor(i, sens))
-        if reactive_power_config := conf.get(CONF_REACTIVE_POWER):
-            sens = await sensor.new_sensor(reactive_power_config)
-            cg.add(var.set_reactive_power_sensor(i, sens))
-        if apparent_power_config := conf.get(CONF_APPARENT_POWER):
-            sens = await sensor.new_sensor(apparent_power_config)
-            cg.add(var.set_apparent_power_sensor(i, sens))
-        if power_factor_config := conf.get(CONF_POWER_FACTOR):
-            sens = await sensor.new_sensor(power_factor_config)
-            cg.add(var.set_power_factor_sensor(i, sens))
-        if forward_active_energy_config := conf.get(CONF_FORWARD_ACTIVE_ENERGY):
-            sens = await sensor.new_sensor(forward_active_energy_config)
-            cg.add(var.set_forward_active_energy_sensor(i, sens))
-        if reverse_active_energy_config := conf.get(CONF_REVERSE_ACTIVE_ENERGY):
-            sens = await sensor.new_sensor(reverse_active_energy_config)
-            cg.add(var.set_reverse_active_energy_sensor(i, sens))
-        if phase_angle_config := conf.get(CONF_PHASE_ANGLE):
-            sens = await sensor.new_sensor(phase_angle_config)
-            cg.add(var.set_phase_angle_sensor(i, sens))
-        if harmonic_active_power_config := conf.get(CONF_HARMONIC_POWER):
-            sens = await sensor.new_sensor(harmonic_active_power_config)
-            cg.add(var.set_harmonic_active_power_sensor(i, sens))
-        if peak_current_config := conf.get(CONF_PEAK_CURRENT):
-            sens = await sensor.new_sensor(peak_current_config)
-            cg.add(var.set_peak_current_sensor(i, sens))
-    sensors = sensor.sub_sensors(config)
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.indexed(
+        PHASES,
+        CONF_VOLTAGE,
+        CONF_CURRENT,
+        CONF_POWER,
+        CONF_REACTIVE_POWER,
+        CONF_APPARENT_POWER,
+        CONF_POWER_FACTOR,
+        CONF_FORWARD_ACTIVE_ENERGY,
+        CONF_REVERSE_ACTIVE_ENERGY,
+        CONF_PHASE_ANGLE,
+        CONF_HARMONIC_POWER,
+        CONF_PEAK_CURRENT,
+    )
     await sensors(CONF_FREQUENCY, var.set_freq_sensor)
     await sensors(CONF_CHIP_TEMPERATURE, var.set_chip_temperature_sensor)
     cg.add(var.set_line_freq(config[CONF_LINE_FREQUENCY]))

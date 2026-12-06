@@ -39,10 +39,8 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ID])
 
     if phase_cfg := config.get(CONF_PHASE_STATUS):
-        for i, key in enumerate(PHASE_KEYS):
-            if sub_phase_cfg := phase_cfg.get(key):
-                sens = await text_sensor.new_text_sensor(sub_phase_cfg)
-                cg.add(hub.set_phase_status_text_sensor(i, sens))
+        phase_sensors = text_sensor.sub_text_sensors(phase_cfg, hub=hub)
+        await phase_sensors.indexed(PHASE_KEYS, prefix="phase_status")
 
     text_sensors = text_sensor.sub_text_sensors(config)
     await text_sensors(CONF_FREQUENCY_STATUS, hub.set_freq_status_text_sensor)

@@ -188,18 +188,6 @@ async def to_code(config: ConfigType) -> None:
         register |= CHANNEL_ENABLE_BITS[i]
         shunt = conf[CONF_SHUNT_RESISTANCE]
         cg.add(var.set_shunt_resistance(i, shunt))
-        if CONF_BUS_VOLTAGE in conf:
-            sens = await sensor.new_sensor(conf[CONF_BUS_VOLTAGE])
-            cg.add(var.set_bus_voltage_sensor(i, sens))
-        if CONF_SHUNT_VOLTAGE in conf:
-            sens = await sensor.new_sensor(conf[CONF_SHUNT_VOLTAGE])
-            cg.add(var.set_shunt_voltage_sensor(i, sens))
-        if CONF_CURRENT in conf:
-            sens = await sensor.new_sensor(conf[CONF_CURRENT])
-            cg.add(var.set_current_sensor(i, sens))
-        if CONF_POWER in conf:
-            sens = await sensor.new_sensor(conf[CONF_POWER])
-            cg.add(var.set_power_sensor(i, sens))
         for key, setter in (
             (CONF_WARNING_CURRENT_LIMIT, var.set_warning_limit),
             (CONF_CRITICAL_CURRENT_LIMIT, var.set_critical_limit),
@@ -208,6 +196,10 @@ async def to_code(config: ConfigType) -> None:
                 cg.add_define("USE_INA3221_ALERT_LIMITS")
                 cg.add(setter(i, alert_limit_register(limit, shunt)))
     cg.add(var.set_config_register(register))
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.indexed(
+        CHANNELS, CONF_BUS_VOLTAGE, CONF_SHUNT_VOLTAGE, CONF_CURRENT, CONF_POWER
+    )
     if not config[CONF_CONTINUOUS_MODE]:
         cg.add(var.set_single_shot_wait_ms(single_shot_wait_ms(config)))
 
@@ -216,7 +208,6 @@ async def to_code(config: ConfigType) -> None:
         for key in (CONF_SUM_SHUNT_VOLTAGE, CONF_SUM_CURRENT, CONF_SUM_POWER)
     ):
         cg.add_define("USE_INA3221_SUMMATION")
-        sensors = sensor.sub_sensors(config)
         await sensors(CONF_SUM_SHUNT_VOLTAGE, var.set_sum_shunt_voltage_sensor)
         await sensors(CONF_SUM_CURRENT, var.set_sum_current_sensor)
         await sensors(CONF_SUM_POWER, var.set_sum_power_sensor)
