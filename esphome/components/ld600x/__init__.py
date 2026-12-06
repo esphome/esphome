@@ -10,7 +10,7 @@ import esphome.codegen as cg
 from esphome.components import uart
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 from esphome.cpp_generator import MockObj, MockObjClass
 from esphome.types import ConfigType
 
@@ -36,10 +36,7 @@ class LD600XData:
     area_kinds: dict[str, int] = field(default_factory=dict)
 
 
-def _get_data() -> LD600XData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = LD600XData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, LD600XData)
 
 
 def request_model_sizes(hub: MockObj, *, area_kinds: int) -> None:
