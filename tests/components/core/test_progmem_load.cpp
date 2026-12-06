@@ -32,6 +32,29 @@ TEST(ProgmemLoad, CopiesScalarField) {
   EXPECT_EQ(progmem_load(&ENTRIES[0].reg), 0x1234);
 }
 
+struct Load3 {
+  uint8_t a, b, c;
+};
+struct Load12 {
+  uint32_t a, b, c;
+};
+struct Load20 {
+  uint32_t words[5];
+};
+struct __attribute__((packed)) Load4Packed {
+  uint32_t a;
+};
+
+// The ESP8266 word-read gate: word-aligned, a whole number of words and at most 16 bytes
+static_assert(progmem_word_readable_v<uint32_t>);
+static_assert(progmem_word_readable_v<float>);
+static_assert(progmem_word_readable_v<Load12>);
+static_assert(!progmem_word_readable_v<uint8_t>);
+static_assert(!progmem_word_readable_v<uint16_t>);
+static_assert(!progmem_word_readable_v<Load3>);
+static_assert(!progmem_word_readable_v<Load20>);
+static_assert(!progmem_word_readable_v<Load4Packed>);
+
 #ifndef USE_ESP8266
 // PROGMEM is a no-op here, so the result is the table entry itself, not a copy
 TEST(ProgmemLoad, ReferencesSourceOffEsp8266) {
