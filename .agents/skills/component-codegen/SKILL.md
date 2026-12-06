@@ -157,12 +157,13 @@ to `set_<key>_<domain>` on that object (`set_temperature_sensor`, `set_restart_b
 keeps no pointer, and never build one with `getattr` and an f-string. Numbered groups (`target_1`.., phases)
 use `indexed(groups, *keys, prefix=...)`, which calls `hub.set_<prefix>_<key>_<domain>(index, entity)` for
 each configured group, index being the group's position in `groups`; with no keys the group itself is the
-entity. Other loops whose setter also takes an index, such as `set_gate_threshold(x, n)`, stay as they are.
+entity; `config_order=True` creates a group's entities in the order the user wrote them, so a filter can
+use a sibling above it. Other loops whose setter also takes an index, such as `set_gate_threshold(x, n)`, stay
+as they are.
 ```python
 # my_hub/sensor.py
-TARGET_KEYS = cv.numbered_keys(
-    "target_{}", 3
-)  # the schema adds them with cv.indexed_keys
+# The schema adds these with cv.indexed_keys
+TARGET_KEYS = cv.numbered_keys("target_{}", 3)
 
 
 async def to_code(config):
