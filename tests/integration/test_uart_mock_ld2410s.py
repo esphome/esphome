@@ -71,7 +71,7 @@ from .wait_utils import wait_or_fail
 CONFIG_START_TX = "FD:FC:FB:FA:04:00:FF:00:01:00:04:03:02:01"
 VERSION_READ_TX = "FD:FC:FB:FA:02:00:00:00:04:03:02:01"
 PARAMETERS_READ_TX = (
-    "FD:FC:FB:FA:0E:00:71:00:05:00:0A:00:06:00:02:00:0C:00:0B:00:04:03:02:01"
+    "FD:FC:FB:FA:0E:00:71:00:0A:00:05:00:06:00:02:00:0C:00:0B:00:04:03:02:01"
 )
 OUTPUT_MODE_TX = "FD:FC:FB:FA:08:00:7A:00:00:00:00:00:00:00:04:03:02:01"
 CONFIG_END_TX = "FD:FC:FB:FA:02:00:FE:00:04:03:02:01"
@@ -87,8 +87,8 @@ INIT_TX = [
 
 
 def _parameters_write_tx(no_delay: int, speed: int) -> str:
-    """The 0x0070 write with max gate 10, min gate 0 and both frequencies 80."""
-    values = [(0x05, 10), (0x0A, 0), (0x06, no_delay), (0x02, 80), (0x0C, 80)]
+    """The 0x0070 write with min gate 0, max gate 10 and both frequencies 80."""
+    values = [(0x0A, 0), (0x05, 10), (0x06, no_delay), (0x02, 80), (0x0C, 80)]
     body = "".join(f"{key:02X}:00:{value:02X}:00:00:00:" for key, value in values)
     return f"FD:FC:FB:FA:26:00:70:00:{body}0B:00:{speed:02X}:00:00:00:04:03:02:01"
 

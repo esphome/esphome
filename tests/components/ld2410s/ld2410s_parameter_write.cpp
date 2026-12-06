@@ -19,7 +19,7 @@ static const std::vector<uint16_t> CONFIG_MODE_ON = {0x00FF};
 static constexpr uint32_t STEP_MS = 300;
 // 0x0070 frame: 4 header + 2 length + 2 command + 6 * (2 key + 4 value) + 4 footer
 static constexpr size_t WRITE_FRAME_SIZE = 48;
-static constexpr size_t MAX_DISTANCE_VALUE_POS = 10;
+static constexpr size_t MAX_DISTANCE_VALUE_POS = 16;
 static constexpr size_t NO_DELAY_VALUE_POS = 22;
 // Init far from the wrap, across it, and ending just before it: nine 300 ms passes put the last
 // acknowledgement at 0xFFFFFF00, so the gap itself crosses the wrap
@@ -35,8 +35,8 @@ class FakeUART : public uart::UARTComponent {
     this->commands.push_back(command);
     this->frames.emplace_back(data, data + len);
     std::vector<uint8_t> payload = {data[6], static_cast<uint8_t>(data[7] | 0x01), 0x00, 0x00};
-    if (command == 0x0071)  // six 32-bit values, each within a byte
-      payload.insert(payload.end(), {8, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5, 0, 0, 0});
+    if (command == 0x0071)  // six 32-bit values, each within a byte: nearest gate 1, farthest gate 8, ...
+      payload.insert(payload.end(), {1, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5, 0, 0, 0});
     if (command == 0x0000)  // device type and three version words
       payload.insert(payload.end(), size_t{10}, uint8_t{0});
     std::vector<uint8_t> frame = {0xFD, 0xFC, 0xFB, 0xFA, static_cast<uint8_t>(payload.size()), 0x00};

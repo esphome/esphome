@@ -30,10 +30,11 @@ static_assert(RX_BUFFER_SIZE <= 255, "frame lengths are kept in a byte");
 // Minimal output: header, state, distance low, distance high, footer
 using ShortDataFrameFormat = FrameFormat<FrameHeader<0x6E>, FrameFixedLength<5>>;
 
-/// The module's common parameters, in the order the parameter read answers them
+/// The module's common parameters, in the order they are written and the parameter read answers them. The module
+/// checks the nearest and the farthest gate against the other's current value, so the nearest gate goes first.
 enum class Parameter : uint8_t {
-  PARAMETER_MAX_DISTANCE,
   PARAMETER_MIN_DISTANCE,
+  PARAMETER_MAX_DISTANCE,
   PARAMETER_NO_DELAY,
   PARAMETER_STATUS_FREQUENCY,
   PARAMETER_DISTANCE_FREQUENCY,

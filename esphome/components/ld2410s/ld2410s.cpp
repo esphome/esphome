@@ -33,7 +33,7 @@ static constexpr uint8_t PARAMETERS_WRITE_SIZE = PARAMETER_COUNT * (PARAMETER_KE
 static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + PARAMETERS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
 // Keys of the parameters, in Parameter order
 #ifdef USE_LD2410S_PARAMETERS
-static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x0005, 0x000A, 0x0006, 0x0002, 0x000C, 0x000B};
+static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x000A, 0x0005, 0x0006, 0x0002, 0x000C, 0x000B};
 static_assert(sizeof(PARAMETER_KEYS) / sizeof(PARAMETER_KEYS[0]) == PARAMETER_COUNT, "one key per parameter");
 #ifdef USE_NUMBER
 // Module units to number units: 0.7 m gates, seconds, tenths of a hertz (number.py uses the same)
@@ -380,7 +380,7 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
   this->parameters_known_ = true;
   this->publish_parameters_();
   ESP_LOGD(TAG, "Parameters: gates %u to %u, no delay %u s, frequencies %u/%u dHz, response speed %u",
-           this->parameters_[1], this->parameters_[0], this->parameters_[2], this->parameters_[3], this->parameters_[4],
+           this->parameters_[0], this->parameters_[1], this->parameters_[2], this->parameters_[3], this->parameters_[4],
            this->parameters_[5]);
   return true;
 }
