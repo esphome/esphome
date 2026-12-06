@@ -32,11 +32,11 @@ mqtt:
       then:
         - lambda: |-
             id(sp).execute(x);
-            id(mon).on_msg(x, 0);
+            id(mon).on_msg(0);
         - delay: 50ms
-        - lambda: id(mon).on_msg(x, 1);
+        - lambda: id(mon).on_msg(1);
         - delay: 20ms
-        - lambda: id(mon).on_msg(x, 2);
+        - lambda: id(mon).on_msg(2);
     - topic: ${tp}/cmd
       then:
         - lambda: id(mon).cmd(x);

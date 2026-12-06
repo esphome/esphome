@@ -79,27 +79,25 @@ def main():
     def cmd(s):
         c.publish(f"{a.prefix}/cmd", s, qos=1).wait_for_publish()
 
-    def win(label):
+    def ask(word):
+        # send rep or win and wait up to 10 s for the matching REP or WIN line
         n = dev.nlines()
-        cmd("win")
+        cmd(word)
         for _ in range(40):
             time.sleep(0.25)
-            r = dev.last("WIN", n)
-            if r:
-                log(f"RESULT {label} " + " ".join(f"{k}={v}" for k, v in r[1].items()))
+            if r := dev.last(word.upper(), n):
                 return r[1]
-        log(f"RESULT {label} NOREPLY")
         return None
 
+    def win(label):
+        r = ask("win")
+        log(
+            f"RESULT {label} "
+            + (" ".join(f"{k}={v}" for k, v in r.items()) if r else "NOREPLY")
+        )
+
     def rep():
-        n = dev.nlines()
-        cmd("rep")
-        for _ in range(40):
-            time.sleep(0.25)
-            r = dev.last("REP", n)
-            if r:
-                return r[1]
-        return None
+        return ask("rep")
 
     boots0 = dev.count("HBMBOOT")
     log(f"START prefix={a.prefix} boots_in_capture={boots0}")
@@ -141,7 +139,7 @@ def main():
                 last = cur
             got = last - m0 if m0 >= 0 else -1
             b1 = dev.count("HBMBOOT")
-            w = win(
+            win(
                 f"burst resets={b1 - bb} n={n} size={size} pub_s={t_pub:.1f} drain_s={time.time() - t0:.1f} got={got}"
             )
         log(

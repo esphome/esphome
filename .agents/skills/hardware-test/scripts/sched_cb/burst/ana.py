@@ -1,25 +1,26 @@
-"""ana.py RES... : per build, group the driver's RESULT lines by step and print the low-water marks.
+"""ana.py [--drops [--step STEP]] RES...: per build, summarise the driver's RESULT lines by step.
 
-For each burst type: runs, resets, median and lowest window low-water (wmin), lowest largest block (wminblk),
-highest pool size and highest pending count. Chain and worst-case steps likewise.
+Default: for each step, runs, resets, median and lowest window low-water (wmin), lowest largest block (wminblk),
+highest pool size, highest pending count and complete bursts. --drops: the median heap drop per worst-case step (free
+just before the command minus the low-water), which cancels out the heap history of the boot; --step lists every
+round's drop, pool size and pending count for one step.
 """
 
+import argparse
 from pathlib import Path
 import re
 import statistics
-import sys
+
+Row = tuple[str, dict[str, str], dict[str, str]]
 
 
-def parse(path: str) -> list[tuple[str, dict[str, str], dict[str, str]]]:
+def parse(path: str) -> list[Row]:
     rows = []
     for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
-        m = re.search(r"RESULT (.*?) free=", line)
-        if not m:
+        if not (m := re.search(r"RESULT (.*?) (free=.*)", line)):
             continue
-        label = m[1]
-        kv = dict(re.findall(r"(\w+)=([\d,/\-]+)", line[line.find("free=") :]))
-        lab = dict(re.findall(r"(\w+)=([\w\-.]+)", label))
-        rows.append((label, lab, kv))
+        lab = dict(re.findall(r"(\w+)=([\w\-.]+)", m[1]))
+        rows.append((m[1], lab, dict(re.findall(r"(\w+)=([\d,/\-]+)", m[2]))))
     return rows
 
 
@@ -33,12 +34,10 @@ def key(label: str, lab: dict[str, str]) -> str | None:
     return None
 
 
-for path in sys.argv[1:]:
-    rows = parse(path)
-    groups = {}
+def tables(path: str, rows: list[Row]) -> None:
+    groups: dict[str, dict] = {}
     for label, lab, kv in rows:
-        k = key(label, lab)
-        if k is None:
+        if (k := key(label, lab)) is None:
             continue
         g = groups.setdefault(
             k,
@@ -53,8 +52,9 @@ for path in sys.argv[1:]:
             },
         )
         g["n"] += 1
-        g["resets"] += int(lab.get("resets", 0))
-        if int(lab.get("resets", 0)) == 0:
+        resets = int(lab.get("resets", 0))
+        g["resets"] += resets
+        if resets == 0:
             g["wmin"].append(int(kv["wmin"]))
             g["blk"].append(int(kv["wminblk"]))
             g["got"].append(int(lab.get("got", -1)))
@@ -66,13 +66,10 @@ for path in sys.argv[1:]:
     )
     for k, g in groups.items():
         med = int(statistics.median(g["wmin"])) if g["wmin"] else -1
-        low = min(g["wmin"]) if g["wmin"] else -1
-        bl = min(g["blk"]) if g["blk"] else -1
-        n_ok = sum(
-            1
-            for x in g["got"]
-            if k.startswith("burst") and x == int(k.split()[1].split("x")[0])
-        )
+        low = min(g["wmin"], default=-1)
+        bl = min(g["blk"], default=-1)
+        sent = int(k.split()[1].split("x")[0]) if k.startswith("burst") else None
+        n_ok = sum(x == sent for x in g["got"])
         print(
             f"{k:22} {g['n']:4} {g['resets']:6} {med:9} {low:9} {bl:8} {max(g['pool']):9} {max(g['pend']):8} "
             f"{n_ok}/{len(g['got'])}"
@@ -82,3 +79,49 @@ for path in sys.argv[1:]:
             print(
                 f"  {label}: free={kv['free']} blk={kv['blk']} pool={kv['pool']} min={kv['min']} minblk={kv['minblk']}"
             )
+
+
+def drops(path: str, rows: list[Row], step: str | None) -> None:
+    pre = None
+    out: dict[str, list[tuple[int, int, int]]] = {}
+    for label, _lab, kv in rows:
+        if label == "pre":
+            pre = int(kv["free"])
+            continue
+        if " round=" in label and pre is not None:
+            out.setdefault(label.split(" round=")[0], []).append(
+                (pre - int(kv["wmin"]), int(kv["pool"]), int(kv["wpend"]))
+            )
+        pre = None
+    if step:
+        v = out.get(step, [])
+        print(
+            f"{path}: drops={[x[0] for x in v]} pool={[x[1] for x in v]} wpend={[x[2] for x in v]}"
+        )
+    else:
+        print(
+            "==",
+            path,
+            "  ".join(
+                f"{k}: {int(statistics.median(x[0] for x in v))}"
+                for k, v in out.items()
+            ),
+        )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--drops", action="store_true")
+    ap.add_argument("--step")
+    ap.add_argument("res", nargs="+")
+    a = ap.parse_args()
+    for path in a.res:
+        rows = parse(path)
+        if a.drops:
+            drops(path, rows, a.step)
+        else:
+            tables(path, rows)
+
+
+if __name__ == "__main__":
+    main()

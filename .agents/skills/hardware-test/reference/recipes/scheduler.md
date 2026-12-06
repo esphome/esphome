@@ -116,8 +116,8 @@ the cancelled set while the new set allocates).
   (`--bursts NxSIZE,...` for `--mqtt-s`); b, the script chain; c, the worst cases (`--waves "cmd;cmd"`,
   `--wave-reps`). For a fresh-boot worst-case run per build use `CAPS=420` with `--phases c --wave-reps 3`.
 - `ana.py res-*.txt` prints per-step tables (runs, resets, low-water median and lowest, smallest block, pool and
-  pending maxima). `drops.py res-*.txt` prints the heap drop per worst-case step (free just before the command minus
-  the low-water), which cancels out the heap history of the boot; `--step STEP` lists every round.
+  pending maxima). `ana.py --drops res-*.txt` prints the heap drop per worst-case step (free just before the command
+  minus the low-water), which cancels out the heap history of the boot; `--step STEP` lists every round.
 - On the ESP8266 the MQTT client defers every message with a boxed `[this, topic, payload]` capture, so a burst is N
   boxed defers run in one pass. With the release deferred to the end of the pass, every one of them (and each
   SchedulerItem) stays allocated while each run allocates two new delay boxes and two new items: dev survived 200 x

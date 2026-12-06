@@ -67,7 +67,6 @@ void HeapBurstMonitor::setup() {
 }
 
 void HeapBurstMonitor::sample() {
-  this->samples_++;
   uint32_t f = this->free_();
   if (f < this->min_free_)
     this->min_free_ = f;
@@ -94,9 +93,8 @@ void HeapBurstMonitor::sample() {
     this->win_pend_max_ = pend;
 }
 
-void HeapBurstMonitor::on_msg(const std::string &p, uint8_t path) {
-  if (path < 4)
-    this->msgs_[path]++;
+void HeapBurstMonitor::on_msg(uint8_t path) {
+  this->msgs_[path]++;
   this->sample();
 }
 
@@ -135,6 +133,12 @@ void HeapBurstMonitor::wave_step_(std::string s, uint32_t gen) {
     // Successor allocated while the earlier callables of this pass may still be waiting to be freed
     this->set_timeout(100, [this, s = std::move(s), gen]() mutable { this->wave_step_(std::move(s), gen + 1); });
   }
+}
+
+// Allocates a copy and a boxed timeout while the earlier callables of this pass may still wait to be freed
+void HeapBurstMonitor::alloc_follow_up_(const std::string &s) {
+  this->sample();
+  this->set_timeout(50, [this, copy = s]() { this->sample(); });
 }
 
 void HeapBurstMonitor::cmd(const std::string &c) {
@@ -185,11 +189,7 @@ void HeapBurstMonitor::cmd(const std::string &c) {
     // defer N SIZE: N defers with a boxed capture, all run in one scheduler pass, each allocating a follow-up
     for (uint32_t i = 0; i < a; i++) {
       std::string s = make_str(b, i);
-      this->defer([this, s = std::move(s)]() {
-        this->sample();
-        std::string copy = s;  // work that allocates while the earlier callables of this pass wait
-        this->set_timeout(50, [this, copy = std::move(copy)]() { this->sample(); });
-      });
+      this->defer([this, s = std::move(s)]() { this->alloc_follow_up_(s); });
     }
   } else if (strcmp(op, "cxs") == 0) {
     // cxs N SIZE: N named boxed 10 s timeouts; a 100 ms timeout cancels them all and schedules N boxed 1 ms
@@ -205,11 +205,7 @@ void HeapBurstMonitor::cmd(const std::string &c) {
       for (uint32_t i = 0; i < this->cxs_n_; i++) {
         this->cancel_timeout(3000 + i);
         std::string s = make_str(this->cxs_s_, i);
-        this->set_timeout(1, [this, s = std::move(s)]() {
-          this->sample();
-          std::string copy = s;
-          this->set_timeout(50, [this, copy = std::move(copy)]() { this->sample(); });
-        });
+        this->set_timeout(1, [this, s = std::move(s)]() { this->alloc_follow_up_(s); });
       }
     });
   } else if (strcmp(op, "rearm") == 0) {

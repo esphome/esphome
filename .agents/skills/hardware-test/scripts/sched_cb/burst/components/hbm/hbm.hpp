@@ -16,7 +16,7 @@ class HeapBurstMonitor : public Component {
 
   // Called from callbacks (inside Scheduler::call()) and from loop(): updates the low-water marks
   void sample();
-  void on_msg(const std::string &p, uint8_t path);
+  void on_msg(uint8_t path);
   void cmd(const std::string &c);
   void report(const char *tag);
   void reset_window();
@@ -28,6 +28,7 @@ class HeapBurstMonitor : public Component {
 
  protected:
   void wave_step_(std::string s, uint32_t gen);
+  void alloc_follow_up_(const std::string &s);
   uint32_t free_() const;
   uint32_t blk_() const;
   uint32_t pool_size_() const;
@@ -36,7 +37,6 @@ class HeapBurstMonitor : public Component {
   uint32_t min_free_{UINT32_MAX}, min_blk_{UINT32_MAX}, win_min_free_{UINT32_MAX}, win_min_blk_{UINT32_MAX};
   uint32_t pool_max_{0}, pend_max_{0}, win_pend_max_{0};
   uint32_t msgs_[4]{};
-  uint32_t samples_{0};
   // chain mode
   uint32_t chain_until_{0}, chain_par_rate_{0}, chain_que_rate_{0}, chain_last_{0};
   uint32_t chain_par_acc_{0}, chain_que_acc_{0}, chain_started_{0};
