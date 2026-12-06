@@ -20,6 +20,7 @@ DOMAIN = "fusb302b"
 CONF_FUSB302B_ID = "fusb302b_id"
 CONF_ON_POWER_READY = "on_power_ready"
 CONF_ON_REQUEST_FAILED = "on_request_failed"
+CONF_ON_SOURCE_CAPABILITIES_CHANGE: str = "on_source_capabilities_change"
 CONF_PPS: str = "pps"
 CONF_REQUEST_VOLTAGE = "request_voltage"
 
@@ -77,6 +78,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_POWER_READY): automation.validate_automation({}),
             cv.Optional(CONF_ON_ERROR): automation.validate_automation({}),
             cv.Optional(CONF_ON_REQUEST_FAILED): automation.validate_automation({}),
+            cv.Optional(
+                CONF_ON_SOURCE_CAPABILITIES_CHANGE
+            ): automation.validate_automation({}),
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -126,6 +130,9 @@ _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
         CONF_ON_REQUEST_FAILED, "add_on_request_failed_callback"
     ),
+    automation.CallbackAutomation(
+        CONF_ON_SOURCE_CAPABILITIES_CHANGE, "add_on_source_capabilities_change_callback"
+    ),
 )
 
 
@@ -135,6 +142,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_request_voltage(config[CONF_REQUEST_VOLTAGE]))
     if config[CONF_PPS]:
         cg.add(var.set_pps(True))
+    if CONF_ON_SOURCE_CAPABILITIES_CHANGE in config:
+        cg.add_define("USE_FUSB302B_SOURCE_INFO")
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 

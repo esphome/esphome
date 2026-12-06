@@ -23,6 +23,19 @@
 
 namespace esphome::fusb302b {
 
+#if defined(USE_FUSB302B_SOURCE_INFO) && defined(USE_TEXT_SENSOR)
+class SourceInfoTextSensor final : public text_sensor::TextSensor {
+ public:
+  void reserve_state(size_t capacity) {
+    this->state.reserve(capacity);
+#ifdef USE_TEXT_SENSOR_FILTER
+    if (this->filter_list_ != nullptr)
+      this->raw_state_.reserve(capacity);
+#endif
+  }
+};
+#endif
+
 /// FUSB302B USB Type-C / Power Delivery sink controller.
 ///
 /// A dedicated task owns all I2C traffic to the chip so that PD replies meet the protocol timing
@@ -31,9 +44,19 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
 #ifdef USE_SENSOR
   SUB_SENSOR(voltage)
   SUB_SENSOR(current)
+#ifdef USE_FUSB302B_SOURCE_INFO
+  SUB_SENSOR(max_voltage)
+  SUB_SENSOR(max_current)
+  SUB_SENSOR(max_power)
+#endif
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(contract)
+#ifdef USE_FUSB302B_SOURCE_INFO
+  SUB_TEXT_SENSOR(source_capabilities)
+  SUB_TEXT_SENSOR(charger)
+  SUB_TEXT_SENSOR(power_sharing)
+#endif
 #endif
 
  public:
@@ -59,6 +82,11 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   template<typename F> void add_on_request_failed_callback(F &&callback) {
     this->request_failed_callback_.add(std::forward<F>(callback));
   }
+#ifdef USE_FUSB302B_SOURCE_INFO
+  template<typename F> void add_on_source_capabilities_change_callback(F &&callback) {
+    this->source_capabilities_change_callback_.add(std::forward<F>(callback));
+  }
+#endif
 
  protected:
   enum class SourceCapStep : uint8_t {
@@ -78,6 +106,17 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void on_source_caps_received() override { this->waiting_for_source_caps_ = false; }
   void on_transition_timeout() override { this->send_soft_reset_(); }
   void on_request_failed() override;
+#ifdef USE_FUSB302B_SOURCE_INFO
+  void on_source_info_changed() override;
+  bool read_source_info_(SourceInfo &info);
+  void publish_source_info_(const SourceInfo &info);
+  static constexpr size_t SOURCE_INFO_WORDS = (sizeof(SourceInfo) + sizeof(uint32_t) - 1) / sizeof(uint32_t);
+  std::array<std::atomic<uint32_t>, SOURCE_INFO_WORDS> source_info_words_{};
+  std::atomic<uint32_t> source_info_generation_{0};
+  uint32_t published_source_info_generation_{UINT32_MAX};
+  uint32_t published_source_changes_{0};
+  LazyCallbackManager<void()> source_capabilities_change_callback_;
+#endif
 
   // PHY task only
   [[noreturn]] void run_task_();

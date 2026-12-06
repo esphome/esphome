@@ -6,6 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "esphome/core/defines.h"
+#include "esphome/core/progmem.h"
+
 namespace esphome::fusb302b {
 
 static constexpr uint8_t PD_MAX_NUM_DATA_OBJECTS = 7;
@@ -105,6 +108,51 @@ struct PdMsg {
   uint16_t get_coded_header() const;
 };
 
+#ifdef USE_FUSB302B_SOURCE_INFO
+struct SourceCapabilities {
+  uint32_t objects[PD_MAX_NUM_DATA_OBJECTS]{};
+  uint8_t count{0};
+  PdSpecRevision revision{PD_SPEC_REV_2};
+
+  bool operator==(const SourceCapabilities &other) const;
+};
+
+struct SourceCapabilityMaxima {
+  float voltage{0};
+  float current{0};
+  float power{0};
+};
+
+enum class PowerSharing : uint8_t {
+  POWER_SHARING_UNKNOWN,
+  POWER_SHARING_SEAMLESS,
+  POWER_SHARING_INTERRUPTS_POWER,
+};
+
+struct SourceInfo {
+  SourceCapabilities caps;
+  uint32_t changes{0};
+  uint16_t manufacturer_vid{0};
+  uint16_t manufacturer_pid{0};
+  uint8_t extended[25]{};
+  char manufacturer[23]{};
+  PowerSharing power_sharing{PowerSharing::POWER_SHARING_UNKNOWN};
+  bool connected : 1 {false};
+  bool explicit_contract : 1 {false};
+  bool pd_timeout : 1 {false};
+  bool caps_current : 1 {false};
+  bool extended_valid : 1 {false};
+  bool manufacturer_valid : 1 {false};
+};
+
+SourceCapabilityMaxima source_capability_maxima(const SourceCapabilities &caps);
+void format_source_capabilities(const SourceCapabilities &caps, char *buffer, size_t size);
+void format_charger(const SourceInfo &info, char *buffer, size_t size);
+ProgmemStr power_sharing_name(PowerSharing sharing);
+uint16_t make_extended_header(uint16_t size);
+bool parse_extended_data(const PdMsg &msg, uint8_t *data, size_t capacity, size_t &size);
+#endif
+
 /// USB-PD sink protocol logic, independent of the PHY chip.
 /// Everything except the getters and setters runs in the PHY task, which must also call check_transition_timeout_(),
 /// check_request_retry_() and check_pps_keepalive_() regularly; the protocol has no timers of its own.
@@ -119,6 +167,10 @@ class PowerDelivery {
   float get_request_voltage() const { return this->request_voltage_ / 10.0f; }
   /// Allows requesting a voltage from a Programmable Power Supply. Set before the PHY task starts.
   void set_pps(bool pps) { this->pps_ = pps; }
+#ifdef USE_FUSB302B_SOURCE_INFO
+  /// Set before the PHY task starts; only the charger entity needs these queries.
+  void set_query_source_info(bool query) { this->query_source_info_ = query; }
+#endif
 
   PdState get_state() const { return this->state_; }
   bool is_connected() const { return is_connected_state(this->state_); }
@@ -179,6 +231,16 @@ class PowerDelivery {
   /// Returns true after a keepalive was lost, until the next PS_RDY.
   bool pps_keepalive_lost_() const { return this->keepalive_failure_reported_; }
 
+#ifdef USE_FUSB302B_SOURCE_INFO
+  virtual void on_source_info_changed() {}
+  void source_power_lost_();
+  void check_source_info_();
+  void check_source_info_queries_();
+  void skip_source_info_queries_();
+  SourceInfo source_info_;
+  uint32_t source_loss_ms_{0};
+#endif
+
   PdMsg make_control_msg_(PdControlMsgType type) const;
   PdMsg make_data_msg_(PdDataMsgType type, const uint32_t *objects, uint8_t len) const;
 
@@ -197,6 +259,27 @@ class PowerDelivery {
   bool retry_request_pending_{false};
 
  private:
+#ifdef USE_FUSB302B_SOURCE_INFO
+  enum class SourceInfoQuery : uint8_t {
+    SOURCE_INFO_QUERY_SOURCE_CAP,
+    SOURCE_INFO_QUERY_SOURCE_CAP_SENT,
+    SOURCE_INFO_QUERY_MANUFACTURER,
+    SOURCE_INFO_QUERY_MANUFACTURER_SENT,
+    SOURCE_INFO_QUERY_DONE,
+  };
+  bool source_info_query_active_() const;
+  void finish_source_info_query_();
+  bool handle_source_info_message_(const PdMsg &msg);
+  void store_source_capabilities_(const PdMsg &msg);
+  void update_source_info_state_(PdState state);
+  SourceInfoQuery source_info_query_{SourceInfoQuery::SOURCE_INFO_QUERY_SOURCE_CAP};
+  uint8_t source_cap_query_attempts_{0};
+  uint8_t manufacturer_query_attempts_{0};
+  PowerSharing pending_power_sharing_{PowerSharing::POWER_SHARING_UNKNOWN};
+  bool query_source_info_ : 1 {false};
+  bool source_loss_pending_ : 1 {false};
+  bool source_loss_explicit_ : 1 {false};
+#endif
   void handle_data_message_(const PdMsg &msg);
   void handle_control_message_(const PdMsg &msg);
   void handle_soft_reset_(const PdMsg &msg);
