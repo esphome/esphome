@@ -185,7 +185,7 @@ class BufferedAddressableLight : public AddressableLight {
   BufferedAddressableLight(ChannelColors channel_colors, uint16_t num_leds)
       : num_leds_(num_leds), internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_) {}
   /// For a driver that sets `num_leds_` itself before setup() and stores RGB in this order, like fastled.
-  BufferedAddressableLight() : internal_accessor_(nullptr, nullptr, {0, 1, 2}, &this->correction_) {}
+  BufferedAddressableLight() : num_leds_(0), internal_accessor_(nullptr, nullptr, {0, 1, 2}, &this->correction_) {}
 
   /// The color data of all LEDs, without the effect data.
   size_t get_buffer_size_() const { return this->num_leds_ * this->internal_accessor_.channel_colors.bytes_per_led(); }
