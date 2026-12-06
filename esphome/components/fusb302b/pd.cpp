@@ -15,7 +15,7 @@ static constexpr uint32_t AMS_TIMEOUT_MS = 2000;
 static constexpr uint32_t SINK_REQUEST_MS = 100;
 static constexpr uint8_t MAX_WAIT_RETRIES = 10;
 // A PPS source drops the contract after tPPSTimeout (12-15 s) without a request; the sink must send one at least every
-// tPPSRequest (10 s). The idle PHY task wakes every second, so it goes out after 8-9 s, leaving 1-2 s for a source
+// tPPSRequest (10 s). The idle PHY task wakes up when it is due, so it goes out after 8 s, leaving 2 s for a source
 // that is not ready to receive it.
 static constexpr uint32_t PPS_KEEPALIVE_MS = 8000;
 // Delay before repeating a keepalive that the source did not answer
@@ -53,7 +53,7 @@ static constexpr uint32_t sink_pps_apdo(uint16_t min_v, uint16_t max_v, uint16_t
 }
 
 // USB PD 6.4.1.2.4.1 SPR Programmable Power Supply APDO (bits 29:28 = 0) whose range contains `voltage` (100 mV
-// units); other augmented types are skipped. Voltages in 100 mV units.
+// units); other augmented types are skipped.
 static bool pps_apdo_covers(uint32_t pdo, uint16_t voltage) {
   return (pdo >> 30) == PD_PDO_TYPE_AUGMENTED && ((pdo >> 28) & 0x3) == 0 && ((pdo >> 8) & 0xFF) <= voltage &&
          voltage <= ((pdo >> 17) & 0xFF);
@@ -191,10 +191,16 @@ void PowerDelivery::check_request_retry_() {
   }
 }
 
-bool PowerDelivery::pps_keepalive_due_within_(uint32_t ms) const {
+uint32_t PowerDelivery::pps_keepalive_due_in_() const {
   if (this->state_ != PdState::PD_STATE_EXPLICIT_CONTRACT || this->accepted_contract_.type != PD_PDO_TYPE_AUGMENTED)
-    return false;
-  return ms >= PPS_KEEPALIVE_MS || millis() - this->request_sent_ms_ >= PPS_KEEPALIVE_MS - ms;
+    return UINT32_MAX;
+  const uint32_t elapsed = millis() - this->request_sent_ms_;
+  return elapsed >= PPS_KEEPALIVE_MS ? 0 : PPS_KEEPALIVE_MS - elapsed;
+}
+
+bool PowerDelivery::pps_keepalive_due_within_(uint32_t ms) const {
+  const uint32_t due_in = this->pps_keepalive_due_in_();
+  return due_in != UINT32_MAX && due_in <= ms;
 }
 
 void PowerDelivery::check_pps_keepalive_(uint32_t lead_ms) {

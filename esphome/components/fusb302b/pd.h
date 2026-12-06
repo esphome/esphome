@@ -174,6 +174,8 @@ class PowerDelivery {
   /// Repeats the request of a PPS contract in place, which the source drops after tPPSTimeout without one. With
   /// lead_ms, a keepalive due within that time is sent now.
   void check_pps_keepalive_(uint32_t lead_ms = 0);
+  /// Returns the time in ms until the next keepalive is due: 0 once it is due, UINT32_MAX without a PPS contract.
+  uint32_t pps_keepalive_due_in_() const;
   /// Returns true while a PPS contract is in place and its next keepalive is due within `ms`.
   bool pps_keepalive_due_within_(uint32_t ms) const;
   /// Returns true after a keepalive was lost, until the next PS_RDY.

@@ -217,7 +217,9 @@ void FUSB302B::run_task_() {
     if (this->attached_) {
       const bool busy = this->waiting_for_source_caps_ || this->request_pending_ || this->retry_request_pending_ ||
                         this->check_ams_();
-      wait_ms = busy ? PD_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
+      // When idle, wake up in time for the next PPS keepalive or its repeat. The idle poll alone can end a moment
+      // before it is due and put it off by a whole interval.
+      wait_ms = busy ? PD_POLL_INTERVAL_MS : std::min(IDLE_POLL_INTERVAL_MS, this->pps_keepalive_due_in_());
       // A message of our own may wait for SinkTxOk; the BC_LVL interrupt is masked, so poll for it. A keepalive that
       // is due while nothing else runs is such a message.
       if (this->uses_sink_tx_ok_() &&

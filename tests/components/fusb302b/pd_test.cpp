@@ -38,6 +38,7 @@ class FakePhy : public PowerDelivery {
   using PowerDelivery::handle_message_;
   using PowerDelivery::handle_transmit_failed_;
   using PowerDelivery::make_control_msg_;
+  using PowerDelivery::pps_keepalive_due_in_;
   using PowerDelivery::pps_keepalive_due_within_;
   using PowerDelivery::pps_keepalive_lost_;
   using PowerDelivery::request_sent_ms_;
@@ -1490,6 +1491,34 @@ TEST(FUSB302BPd, PpsKeepaliveDueWithin) {
     pd.advance_ms(c.since_request);
     EXPECT_EQ(pd.pps_keepalive_due_within_(c.within), c.due);
   }
+}
+
+TEST(FUSB302BPd, PpsKeepaliveDueIn) {
+  // Time on the host keeps running, so each check allows 50 ms
+  FakePhy fixed;
+  EXPECT_EQ(fixed.pps_keepalive_due_in_(), UINT32_MAX);
+  fixed.attach();
+  fixed.negotiate(PD_SPEC_REV_3);
+  EXPECT_EQ(fixed.pps_keepalive_due_in_(), UINT32_MAX);
+
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  EXPECT_GT(pd.pps_keepalive_due_in_(), 7950u);
+  EXPECT_LE(pd.pps_keepalive_due_in_(), 8000u);
+  pd.advance_ms(7000);
+  EXPECT_GT(pd.pps_keepalive_due_in_(), 950u);
+  EXPECT_LE(pd.pps_keepalive_due_in_(), 1000u);
+  pd.advance_ms(1000);
+  EXPECT_EQ(pd.pps_keepalive_due_in_(), 0u);
+  pd.advance_ms(5000);
+  EXPECT_EQ(pd.pps_keepalive_due_in_(), 0u);
+
+  // A lost keepalive is due again after the retry delay
+  pd.send_ok = false;
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.request_failures, 1);
+  EXPECT_GT(pd.pps_keepalive_due_in_(), 950u);
+  EXPECT_LE(pd.pps_keepalive_due_in_(), 1000u);
 }
 
 TEST(FUSB302BPd, PpsKeepaliveSentEarlyWithLead) {
