@@ -217,8 +217,11 @@ automation.register_apply_action(
 
 
 # The alarm registers hold a day of month, so the target must stay inside the current month cycle
-_ALARM_DURATION = cv.time_period_range(
-    cv.positive_time_period_seconds, min="1s", max="28d", max_included=False
+_ALARM_DURATION = cv.All(
+    cv.positive_time_period_seconds,
+    cv.Range(
+        min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(days=28), max_included=False
+    ),
 )
 
 automation.register_apply_action(

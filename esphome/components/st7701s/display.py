@@ -78,6 +78,11 @@ def data_pin_set(length: int) -> cv.Schema:
     )
 
 
+_DELAY = cv.time_period_range(
+    cv.positive_time_period_milliseconds, min="1ms", max="255ms"
+)
+
+
 def map_sequence(value: Any) -> list:
     """
     An initialisation sequence can be selected from one of the pre-defined sequences in init_sequences.py,
@@ -88,10 +93,7 @@ def map_sequence(value: Any) -> list:
     """
     if isinstance(value, str) and value.lower().startswith("delay "):
         value = value.lower()[6:]
-        delay = cv.time_period_range(
-            cv.positive_time_period_milliseconds, min="1ms", max="255ms"
-        )(value)
-        return [delay, ST7701S_DELAY_FLAG]
+        return [_DELAY(value), ST7701S_DELAY_FLAG]
     if not isinstance(value, list):
         value = cv.int_(value)
         value = cv.one_of(*ST7701S_INITS)(value)

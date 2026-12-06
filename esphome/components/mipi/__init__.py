@@ -35,7 +35,7 @@ from esphome.const import (
     CONF_TRANSFORM,
     CONF_WIDTH,
 )
-from esphome.core import CORE, TimePeriod
+from esphome.core import CORE
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 
 DOMAIN = "mipi"
@@ -223,6 +223,11 @@ def dimension_schema(rounding):
     )
 
 
+_DELAY = cv.time_period_range(
+    cv.positive_time_period_milliseconds, min="1ms", max="255ms"
+)
+
+
 def map_sequence(value):
     """
     Maps one entry in a sequence to a command and data bytes.
@@ -233,10 +238,7 @@ def map_sequence(value):
     """
     if isinstance(value, str) and value.lower().startswith("delay "):
         value = value.lower()[6:]
-        delay_value = cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(TimePeriod(milliseconds=1), TimePeriod(milliseconds=255)),
-        )(value)
+        delay_value = _DELAY(value)
         return DELAY_FLAG, delay_value.total_milliseconds
     value = cv.All(cv.ensure_list(cv.uint8_t), cv.Length(1, 254))(value)
     return tuple(value)
