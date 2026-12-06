@@ -371,9 +371,12 @@
 #define WEIKAI_CHANNEL_COUNT 1
 #define USE_MEDIA_PLAYER
 #define USE_MEDIA_SOURCE
-#define NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT 1
 #define USE_NETWORK
+// Codegen emits the default-route arbitration only on ESP32, where NetworkComponent is declared
+#ifdef USE_ESP32
+#define NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT 2
 #define USE_NETWORK_DEFAULT_ROUTE
+#endif
 #define USE_NETWORK_IPV4 true
 // lwIP is built without IPv6 on ESP8266, RP2 and LibreTiny
 #if defined(USE_ESP32) || defined(USE_HOST)
@@ -767,6 +770,9 @@
 #define USE_WIFI_AP_PERSISTENT
 #define USE_WIFI_AP_WISP
 #define USE_WIFI_AP_WISP_PORTAL
+#ifdef USE_ESP32
+#define USE_WIFI_ACTIVE_INTERFACE_LISTENER
+#endif
 #define USE_WIFI_PHY_MODE
 #define USE_WIFI_IP_STATE_LISTENERS
 #define USE_WIFI_SCAN_RESULTS_LISTENERS
