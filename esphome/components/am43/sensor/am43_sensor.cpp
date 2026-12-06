@@ -24,9 +24,12 @@ void Am43::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_i
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       this->char_handle_ = this->parent_->find_char_handle(AM43_SERVICE_UUID, AM43_CHARACTERISTIC_UUID);
-      if (this->char_handle_ == 0 &&
-          this->parent_->get_characteristic(AM43_TUYA_SERVICE_UUID, AM43_TUYA_CHARACTERISTIC_UUID) != nullptr) {
-        ESP_LOGE(TAG, "[%s] Detected a Tuya AM43 which is not supported, sorry.", this->parent_->address_str());
+      if (this->char_handle_ == 0) {
+        if (this->parent_->get_characteristic(AM43_TUYA_SERVICE_UUID, AM43_TUYA_CHARACTERISTIC_UUID) != nullptr) {
+          ESP_LOGE(TAG, "[%s] Detected a Tuya AM43 which is not supported, sorry.", this->parent_->address_str());
+        } else {
+          ESP_LOGW(TAG, "[%s] Not an AM43?", this->parent_->address_str());
+        }
       }
       break;
     }
