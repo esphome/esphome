@@ -159,7 +159,9 @@ def main():
 
     if "b" in a.phases:
         par, que = a.chain.split()
-        cmd(f"chain {par} {que} {a.chain_s}")
+        if not cmd(f"chain {par} {que} {a.chain_s}"):
+            noreply += 1
+            log("NOACK chain")
         t_end = time.time() + a.chain_s + 3
         while time.time() < t_end:
             b0 = dev.count("HBMBOOT")
@@ -174,7 +176,9 @@ def main():
             for w in a.waves.split(";"):
                 b0 = dev.count("HBMBOOT")
                 win("pre")
-                cmd(w)
+                if not cmd(w):
+                    noreply += 1
+                    log(f"NOACK {w}")
                 time.sleep(2.5 if w.startswith("wave") else 1.5)
                 resets = dev.count("HBMBOOT") - b0
                 win(f"{w} round={rnd} resets={resets}")

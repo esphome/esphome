@@ -117,8 +117,9 @@ recycles the cancelled set while the new set allocates).
   log, waits for the broker connection and three report lines, then runs `drive.py`: phase a, bursts
   (`--bursts NxSIZE,...` for `--mqtt-s`); b, the script chain; c, the worst cases (`--waves "cmd;cmd"`,
   `--wave-reps`). Burst, chain and worst-case RESULT rows carry `resets=`, and `ana.py` leaves rows that crossed
-  a reboot out of the low-water and drop figures; a WIN probe with no reply is logged as `NOREPLY`, counted in `END`
-  and fails the run. For a fresh-boot worst-case run per build use `CAPS=420` with `--phases c --wave-reps 3`.
+  a reboot out of the low-water and drop figures; a WIN probe with no reply (`NOREPLY`) or an unacknowledged
+  workload command (`NOACK`) is counted in `END` and fails the run. For a fresh-boot worst-case run per build use
+  `CAPS=420` with `--phases c --wave-reps 3`.
 - `ana.py res-*.txt` prints per-step tables (runs, resets, low-water median and lowest, smallest block, pool and
   pending maxima). `ana.py --drops res-*.txt` prints the heap drop per worst-case step (free just before the command
   minus the low-water), which cancels out the heap history of the boot; `--step STEP` lists every round.

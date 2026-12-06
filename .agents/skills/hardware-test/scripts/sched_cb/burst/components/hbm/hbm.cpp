@@ -20,11 +20,14 @@
 namespace esphome::hbm {
 struct PoolSizeTag {};
 struct PoolHeadTag {};
+struct LockTag {};
 template<auto M, typename Tag> struct Rob {
   friend constexpr auto rob(Tag) { return M; }
 };
 constexpr auto rob(PoolHeadTag);
 template struct Rob<&Scheduler::scheduler_item_pool_head_, PoolHeadTag>;
+constexpr auto rob(LockTag);
+template struct Rob<&Scheduler::lock_, LockTag>;
 #ifdef ESPHOME_DEBUG_SCHEDULER
 // The pool size counter exists only with debug_scheduler; without it pool=walk and pend stays 0
 constexpr auto rob(PoolSizeTag);
@@ -55,18 +58,17 @@ uint32_t HeapBurstMonitor::blk_() const {
   return 0;
 #endif
 }
-uint32_t HeapBurstMonitor::pool_size_() const {
+// Under the scheduler lock: another task (LibreTiny's async_tcp) may pop a pool item mid-walk
+void HeapBurstMonitor::pool_(uint32_t &size, uint32_t &walk) const {
+  LockGuard guard(App.scheduler.*rob(LockTag{}));
+  walk = 0;
+  for (auto *it = App.scheduler.*rob(PoolHeadTag{}); it != nullptr && walk < 100000; it = it->next_free)
+    walk++;
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  return App.scheduler.*rob(PoolSizeTag{});
+  size = App.scheduler.*rob(PoolSizeTag{});
 #else
-  return this->pool_walk_();
+  size = walk;
 #endif
-}
-uint32_t HeapBurstMonitor::pool_walk_() const {
-  uint32_t n = 0;
-  for (auto *it = App.scheduler.*rob(PoolHeadTag{}); it != nullptr && n < 100000; it = it->next_free)
-    n++;
-  return n;
 }
 
 void HeapBurstMonitor::setup() {
@@ -79,7 +81,8 @@ void HeapBurstMonitor::sample() {
     this->min_free_ = f;
   if (f < this->win_min_free_)
     this->win_min_free_ = f;
-  uint32_t ps = this->pool_size_();
+  uint32_t ps, walk;
+  this->pool_(ps, walk);
   if (ps > this->pool_max_)
     this->pool_max_ = ps;
 #ifdef USE_ESP8266
@@ -93,7 +96,7 @@ void HeapBurstMonitor::sample() {
   if (b < this->win_min_blk_)
     this->win_min_blk_ = b;
   // In #23428 the pool size also counts items waiting for release_pending_(); the walk counts only the pool list
-  uint32_t pend = ps - this->pool_walk_();
+  uint32_t pend = ps - walk;
   if (pend > this->pend_max_)
     this->pend_max_ = pend;
   if (pend > this->win_pend_max_)
@@ -112,8 +115,8 @@ void HeapBurstMonitor::reset_window() {
 }
 
 void HeapBurstMonitor::report(const char *tag) {
-  uint32_t ps = this->pool_size_();
-  uint32_t walk = this->pool_walk_();
+  uint32_t ps, walk;
+  this->pool_(ps, walk);
   ESP_LOGI(TAG,
            "HBM %s free=%u blk=%u wmin=%u wminblk=%u min=%u minblk=%u pool=%u walk=%u poolmax=%u wpend=%u pendmax=%u "
            "m=%u,%u,%u,%u chain=%u/%u wave=%u/%u",

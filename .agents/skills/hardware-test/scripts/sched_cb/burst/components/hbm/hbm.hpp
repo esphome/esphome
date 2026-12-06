@@ -31,8 +31,7 @@ class HeapBurstMonitor : public Component {
   void alloc_follow_up_(const std::string &s);
   uint32_t free_() const;
   uint32_t blk_() const;
-  uint32_t pool_size_() const;
-  uint32_t pool_walk_() const;
+  void pool_(uint32_t &size, uint32_t &walk) const;
 
   uint32_t min_free_{UINT32_MAX}, min_blk_{UINT32_MAX}, win_min_free_{UINT32_MAX}, win_min_blk_{UINT32_MAX};
   uint32_t pool_max_{0}, pend_max_{0}, win_pend_max_{0};
