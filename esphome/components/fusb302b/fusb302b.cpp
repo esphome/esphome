@@ -218,10 +218,12 @@ void FUSB302B::run_task_() {
       const bool busy = this->waiting_for_source_caps_ || this->request_pending_ || this->retry_request_pending_ ||
                         this->check_ams_();
       wait_ms = busy ? PD_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
-      // A message of our own may wait for SinkTxOk; the BC_LVL interrupt is masked, so poll for it
+      // A message of our own may wait for SinkTxOk; the BC_LVL interrupt is masked, so poll for it. A keepalive that
+      // is due while nothing else runs is such a message.
       if (this->uses_sink_tx_ok_() &&
           (this->retry_request_pending_ ||
-           (this->waiting_for_source_caps_ && this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_GET_PENDING)))
+           (this->waiting_for_source_caps_ && this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_GET_PENDING) ||
+           (!busy && this->pps_keepalive_due_within_(0))))
         wait_ms = SINK_TX_POLL_INTERVAL_MS;
     }
     uint32_t bits = 0;
