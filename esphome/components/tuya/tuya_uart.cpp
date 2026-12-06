@@ -24,7 +24,7 @@ namespace esphome::tuya {
 
 ESPHOME_LOG_TAG(TAG, "tuya");
 
-static constexpr uint32_t HEARTBEAT_INTERVAL_ID = 0;
+static constexpr uint32_t HEARTBEAT_TIMEOUT_ID = 0;
 static constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
 static constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
 static constexpr uint32_t FORCE_TIME_SYNC_INTERVAL_ID = 3;
@@ -147,7 +147,7 @@ void TuyaUART::loop() {
 
 // A timeout that sets itself again: a change of the interval keeps the time of the last heartbeat
 void TuyaUART::schedule_heartbeat_(uint32_t delay) {
-  this->set_timeout(HEARTBEAT_INTERVAL_ID, delay, [this] {
+  this->set_timeout(HEARTBEAT_TIMEOUT_ID, delay, [this] {
     this->schedule_heartbeat_(this->working_mode_received_ ? HEARTBEAT_INTERVAL : INIT_HEARTBEAT_INTERVAL);
     this->send_heartbeat_();
   });
