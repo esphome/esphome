@@ -1578,6 +1578,26 @@ async def test_sub_entities_indexed(setup_test_environment: list[str]) -> None:
     assert created == [("x1", {}), ("y1", {}), ("y3", {}), ("x1", {"step": 2})]
 
 
+@pytest.mark.parametrize(
+    ("config_order", "expected"),
+    [
+        (False, ["hub->set_pv_x_sensor(0, x1)", "hub->set_pv_y_sensor(0, y1)"]),
+        (True, ["hub->set_pv_y_sensor(0, y1)", "hub->set_pv_x_sensor(0, x1)"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_sub_entities_indexed_config_order(
+    setup_test_environment: list[str], config_order: bool, expected: list[str]
+) -> None:
+    """config_order follows the user's key order, so a filter can use a sibling above it."""
+    hub = MockObj("hub", "->")
+    config = {"pv1": {"y": {CONF_ID: "y1"}, "other": 1, "x": {CONF_ID: "x1"}}}
+    sub = entity_helpers.SubEntities(_new_child, config, hub=hub, domain="sensor")
+
+    await sub.indexed(("pv1",), "x", "y", prefix="pv", config_order=config_order)
+    assert setup_test_environment == expected
+
+
 @pytest.mark.asyncio
 async def test_sub_entities_indexed_group_entity(
     setup_test_environment: list[str],
