@@ -11,7 +11,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from aioesphomeapi import LogLevel  # noqa: E402
+from aioesphomeapi import ButtonInfo, LogLevel  # noqa: E402
 from apiconn import connect, log_text  # noqa: E402
 
 
@@ -19,7 +19,7 @@ async def main() -> None:
     host, steps = sys.argv[1], sys.argv[2:]
     cli = await connect(host)
     entities, _ = await cli.list_entities_services()
-    buttons = {e.name: e.key for e in entities if type(e).__name__ == "ButtonInfo"}
+    buttons = {e.name: e.key for e in entities if isinstance(e, ButtonInfo)}
     lines: list[str] = []
     new_line = asyncio.Event()
 

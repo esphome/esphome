@@ -93,9 +93,6 @@ globals:
   - id: ga100
     type: std::array<uint32_t, 25>
     restore_value: true
-  - id: burst_n
-    type: int
-    initial_value: "0"
 
 output:
   - platform: template
@@ -163,34 +160,26 @@ script:
       - lambda: |-
           bool ok = global_preferences->sync();
           ESP_LOGI("nvsdbg", "sync gen=%" PRIu32 " ok=%d", id(g32), ok);
-  - id: burst_small
+  - id: burst
     mode: single
+    parameters:
+      n: int
+      big: bool
+      delay_ms: int
     then:
       - logger.set_level:
           level: DEBUG
           tag: preferences
       - repeat:
-          count: !lambda return id(burst_n);
+          count: !lambda return n;
           then:
             - script.execute: bump_small
-            - delay: 1050ms
-            - lambda: 'global_preferences->sync();'
-      - lambda: 'ESP_LOGI("nvsdbg", "burst done gen=%" PRIu32, id(g32)); nvsdbg_dump("burst", false);'
-      - logger.set_level:
-          level: VERY_VERBOSE
-          tag: preferences
-  - id: burst_all
-    mode: single
-    then:
-      - logger.set_level:
-          level: DEBUG
-          tag: preferences
-      - repeat:
-          count: !lambda return id(burst_n);
-          then:
-            - script.execute: bump_small
-            - script.execute: bump_big
-            - delay: 1050ms
+            - if:
+                condition:
+                  lambda: return big;
+                then:
+                  - script.execute: bump_big
+            - delay: !lambda return delay_ms;
             - lambda: 'global_preferences->sync();'
       - lambda: 'ESP_LOGI("nvsdbg", "burst done gen=%" PRIu32, id(g32)); nvsdbg_dump("burst", false);'
       - logger.set_level:
@@ -205,27 +194,12 @@ script:
       - script.execute: do_sync
       - lambda: 'nvsdbg_dump("ab-start", true);'
       - script.execute: check_values
-      - lambda: 'id(burst_n) = 200;'
-      - script.execute: burst_small
-      - script.wait: burst_small
-      - lambda: 'id(burst_n) = 200;'
-      - script.execute: burst_all
-      - script.wait: burst_all
+      - script.execute: {id: burst, n: 200, big: false, delay_ms: 1050}
+      - script.wait: burst
+      - script.execute: {id: burst, n: 200, big: true, delay_ms: 1050}
+      - script.wait: burst
       - script.execute: check_values
       - lambda: 'ESP_LOGI("nvsdbg", "AB DONE");'
-  - id: burst_fast
-    mode: single
-    then:
-      - logger.set_level:
-          level: DEBUG
-          tag: preferences
-      - repeat:
-          count: 100000
-          then:
-            - script.execute: bump_small
-            - script.execute: bump_big
-            - delay: 20ms
-            - lambda: 'global_preferences->sync();'
   - id: check_values
     then:
       - lambda: |-
@@ -252,69 +226,54 @@ script:
 button:
   - platform: template
     name: Bump Small
-    id: b_bump_small
     on_press:
       - script.execute: bump_small
   - platform: template
     name: Bump All
-    id: b_bump_all
     on_press:
       - script.execute: bump_small
       - script.execute: bump_big
   - platform: template
     name: Sync
-    id: b_sync
     on_press:
       - script.execute: do_sync
   - platform: template
     name: Dump
-    id: b_dump
     on_press:
       - lambda: 'nvsdbg_dump("dump", true);'
       - script.execute: check_values
   - platform: template
     name: Burst Small 200
-    id: b_burst_small
     on_press:
-      - lambda: 'id(burst_n) = 200;'
-      - script.execute: burst_small
+      - script.execute: {id: burst, n: 200, big: false, delay_ms: 1050}
   - platform: template
     name: Burst All 200
-    id: b_burst_all
     on_press:
-      - lambda: 'id(burst_n) = 200;'
-      - script.execute: burst_all
+      - script.execute: {id: burst, n: 200, big: true, delay_ms: 1050}
   - platform: template
     name: Burst Small Long
-    id: b_burst_long
     on_press:
-      - lambda: 'id(burst_n) = 100000;'
-      - script.execute: burst_small
+      - script.execute: {id: burst, n: 100000, big: false, delay_ms: 1050}
   - platform: template
     name: Set Meta 3
-    id: b_meta3
     on_press:
       - lambda: 'nvsdbg_set_meta(3);'
   - platform: template
     name: Fill
-    id: b_fill
     on_press:
       - lambda: 'nvsdbg_fill();'
   - platform: template
     name: Erase NVS
-    id: b_erase
     on_press:
       - lambda: 'global_preferences->reset();'
       - lambda: 'App.safe_reboot();'
   - platform: template
     name: Run AB
-    id: b_run_ab
     on_press:
       - script.execute: run_ab
   - platform: template
     name: Burst Fast
-    id: b_burst_fast
     on_press:
-      - script.execute: burst_fast
+      - script.execute: {id: burst, n: 100000, big: true, delay_ms: 20}
   - platform: restart
     name: Restart
