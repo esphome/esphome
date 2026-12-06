@@ -18,7 +18,6 @@ from . import CONF_RD03D_ID, TARGET_KEYS, RD03DComponent
 
 DEPENDENCIES = ["rd03d"]
 
-
 UNIT_MILLIMETER_PER_SECOND = "mm/s"
 
 TARGET_SCHEMA = cv.Schema(
@@ -38,7 +37,6 @@ TARGET_SCHEMA = cv.Schema(
         ),
     }
 )
-
 
 CONFIG_SCHEMA = cv.Schema(
     {

@@ -51,7 +51,6 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 
-
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
     cv.indexed_keys(
         GATE_KEYS,
