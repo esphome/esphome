@@ -98,7 +98,7 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2420_ID])
-    numbers = number.sub_numbers(config, parent=hub, hub=hub)
+    numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_PRESENCE_TIMEOUT,
         hub.set_gate_timeout_number,

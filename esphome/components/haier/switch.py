@@ -68,7 +68,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_HAIER_ID])
-    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    switches = switch.sub_switches(config, parent=hub)
     # The setters skip an unchanged value; the switch reports the state either way
     await switches(
         CONF_DISPLAY,

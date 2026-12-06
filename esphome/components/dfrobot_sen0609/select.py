@@ -20,7 +20,7 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DFROBOT_SEN0609_ID])
-    selects = select.sub_selects(config, parent=hub, hub=hub)
+    selects = select.sub_selects(config, parent=hub)
     # The level the OUT pin has while a target is present; the index is the module's value
     await selects(
         CONF_OUT_PIN_LEVEL,

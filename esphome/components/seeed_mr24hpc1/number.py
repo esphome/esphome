@@ -58,7 +58,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR24HPC1_ID])
-    numbers = number.sub_numbers(config, parent=hub, hub=hub)
+    numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_SENSITIVITY,
         min_value=0,

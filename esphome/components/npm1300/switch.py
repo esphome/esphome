@@ -70,7 +70,7 @@ def _output_apply(key: str) -> str:
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_NPM1300_ID])
-    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_CHARGER,
         apply="set_charger_enabled(state)",

@@ -21,7 +21,7 @@ CONFIG_SCHEMA = BQ25186_CHILD_SCHEMA.extend(
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_BQ25186_PG_GPO")
     hub = await cg.get_variable(config[CONF_BQ25186_ID])
-    switches = switch.sub_switches(config, parent=hub, hub=hub)
+    switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_PG_GPO,
         apply="write_pg_gpo_level(state)",

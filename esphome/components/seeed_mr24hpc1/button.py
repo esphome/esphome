@@ -31,7 +31,7 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR24HPC1_ID])
-    buttons = button.sub_buttons(config, parent=hub, hub=hub)
+    buttons = button.sub_buttons(config, parent=hub)
     await buttons(CONF_RESTART, apply="set_restart()")
     await buttons(
         CONF_CUSTOM_SET_END,

@@ -1464,6 +1464,38 @@ async def test_sub_entities_hub_setter(setup_test_environment: list[str]) -> Non
     assert setup_test_environment == ["hub->set_temp_sensor(t)"]
 
 
+@pytest.mark.parametrize(
+    ("hub", "expected"),
+    [
+        (None, "parent->set_x_switch(x_id)"),
+        (MockObj("hub", "->"), "hub->set_x_switch(x_id)"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_sub_entities_hub_setter_parent_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+    setup_test_environment: list[str],
+    hub: MockObj | None,
+    expected: str,
+) -> None:
+    """Without hub= the setter is derived on the parent; a bound hub takes precedence."""
+
+    async def fake_register_parented(var: MockObj, parent: MockObj) -> None:
+        """Parent registration is covered by test_sub_entities_creates_and_sets."""
+
+    monkeypatch.setattr(entity_helpers.cg, "register_parented", fake_register_parented)
+    sub = entity_helpers.SubEntities(
+        _new_child,
+        {"x": {CONF_ID: "x_id"}},
+        parent=MockObj("parent", "->"),
+        hub=hub,
+        domain="switch",
+    )
+
+    await sub("x")
+    assert setup_test_environment == [expected]
+
+
 @pytest.mark.asyncio
 async def test_sub_entities_each(setup_test_environment: list[str]) -> None:
     """each() creates every configured key in order and skips absent ones."""
