@@ -2443,8 +2443,11 @@ template<typename T> class Deduplicator {
 };
 
 /// Lets something happen at most once every \p INTERVAL_MS, such as a warning that could repeat on every loop.
-/// The first call passes. \p now comes from the caller, usually App.get_loop_component_start_time().
+/// The first call passes, unless it lands in the last \p INTERVAL_MS before the 32-bit millis() wrap; it then waits
+/// at most one interval. \p now comes from the caller, usually App.get_loop_component_start_time().
 template<uint32_t INTERVAL_MS> class RateLimiter {
+  static_assert(INTERVAL_MS > 0, "RateLimiter interval must be non-zero");
+
  public:
   /// Returns true and starts a new interval if \p INTERVAL_MS has passed since the last one started.
   bool allow(uint32_t now) {
@@ -2456,7 +2459,7 @@ template<uint32_t INTERVAL_MS> class RateLimiter {
   /// For an action that can fail: check ready() first and call mark() only once it succeeded.
   bool ready(uint32_t now) const { return now - this->last_ >= INTERVAL_MS; }
   void mark(uint32_t now) { this->last_ = now; }
-  /// Lets the next call pass.
+  /// Lets the next call pass, with the same wrap caveat as the first call.
   void reset() { this->last_ = 0u - INTERVAL_MS; }
 
  protected:

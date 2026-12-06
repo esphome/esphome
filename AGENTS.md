@@ -271,8 +271,9 @@ file does, and it is the authority when they disagree. The most useful starting 
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member
-        (`esphome/core/helpers.h`, 4 bytes, the first call passes) and `if (this->drop_log_.allow(now))`, not a
-        hand-written timestamp and `warned_` flag; `ready(now)` and `mark(now)` when the action can fail.
+        (`esphome/core/helpers.h`, 4 bytes, the first call passes or, just before the `millis()` wrap, waits at most one
+        interval) and `if (this->drop_log_.allow(now))`, not a hand-written timestamp and `warned_` flag; `ready(now)`
+        and `mark(now)` when the action can fail.
     *   **Text into a fixed buffer:** `buf_append_str(buf, size, pos, "literal")` (a literal only) and
         `buf_append_str_p(...)` for a `PGM_P` string already in flash work on every platform, so no
         `#ifdef USE_ESP8266` is needed around them.

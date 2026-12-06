@@ -280,6 +280,12 @@ TEST(RateLimiterTest, FirstCallPasses) {
   EXPECT_TRUE(later.allow(123456));
 }
 
+TEST(RateLimiterTest, FirstCallBeforeWrapWaitsAtMostOneInterval) {
+  RateLimiter<1000> limiter;
+  EXPECT_FALSE(limiter.allow(UINT32_MAX));
+  EXPECT_TRUE(limiter.allow(0));
+}
+
 TEST(RateLimiterTest, BlocksWithinInterval) {
   RateLimiter<1000> limiter;
   EXPECT_TRUE(limiter.allow(5000));
