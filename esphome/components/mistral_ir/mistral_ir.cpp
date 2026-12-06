@@ -45,7 +45,7 @@ static const FanCode FANS[] PROGMEM = {
 
 template<typename T, size_t N, typename Pred> static optional<T> find_entry(const T (&table)[N], Pred pred) {
   for (const T &slot : table) {
-    T entry = progmem_load(&slot);
+    const T entry = progmem_load(&slot);
     if (pred(entry))
       return entry;
   }
