@@ -455,9 +455,12 @@
 #define USE_MEDIA_PLAYER
 #define USE_MEDIA_SOURCE
 #define USE_MSA3XX_MOTION_CALLBACK
-#define NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT 1
 #define USE_NETWORK
+// Codegen emits the default-route arbitration only on ESP32, where NetworkComponent is declared
+#ifdef USE_ESP32
+#define NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT 1
 #define USE_NETWORK_DEFAULT_ROUTE
+#endif
 #define USE_NETWORK_IPV4 true
 // lwIP is built without IPv6 on ESP8266, RP2 and LibreTiny
 #if defined(USE_ESP32) || defined(USE_HOST)
