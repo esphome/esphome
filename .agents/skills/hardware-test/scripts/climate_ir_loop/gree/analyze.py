@@ -242,11 +242,15 @@ def compare(a: str, b: str) -> int:
         else:
             diff += 1
             print(f"  DIFF {p['i']}/{j} {p.get('tag')}: {da} vs {db}")
+        sa_st = sa.get(p["i"], {}).get("states", {})
+        sb_st = sb.get(j, {}).get("states", {})
         ch = set(sa.get(p["i"], {}).get("changed", [])) | set(
             sb.get(j, {}).get("changed", [])
         )
-        ra = {n: v for n, v in sa.get(p["i"], {}).get("states", {}).items() if n in ch}
-        rb = {n: v for n, v in sb.get(j, {}).get("states", {}).items() if n in ch}
+        # only RX entities both builds have (Y RX exists only in pr.yaml and also decodes legacy frames)
+        ch &= sa_st.keys() & sb_st.keys()
+        ra = {n: sa_st[n] for n in ch}
+        rb = {n: sb_st[n] for n in ch}
         if ra == rb:
             rxs += 1
         else:
