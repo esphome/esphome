@@ -2093,6 +2093,56 @@ def test_time_period_in_nanoseconds_ok() -> None:
 
 
 @pytest.mark.parametrize(
+    ("validator", "value", "expected_type"),
+    [
+        (cv.positive_time_period_milliseconds, "1s", cv.TimePeriodMilliseconds),
+        (cv.positive_time_period_microseconds, "1s", TimePeriodMicroseconds),
+        (cv.positive_time_period_seconds, "1s", TimePeriodSeconds),
+        (cv.positive_time_period_minutes, "1min", TimePeriodMinutes),
+    ],
+)
+def test_time_period_range_keeps_validator_type(
+    validator: Callable, value: str, expected_type: type
+) -> None:
+    result = cv.time_period_range(validator, min="1ms", max="1h")(value)
+    assert type(result) is expected_type
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "value", "message"),
+    [
+        ({"min": "10ms"}, "5ms", "value must be at least 10ms"),
+        ({"max": "512ms"}, "513ms", "value must be at most 512ms"),
+        ({"max": TimePeriod(hours=1)}, "61min", "value must be at most 1h"),
+    ],
+)
+def test_time_period_range_rejects(
+    kwargs: dict[str, object], value: str, message: str
+) -> None:
+    with pytest.raises(Invalid, match=message):
+        cv.time_period_range(cv.positive_time_period_milliseconds, **kwargs)(value)
+
+
+@pytest.mark.parametrize("value", ["1ms", "512ms", "0.25s"])
+def test_time_period_range_accepts_bounds(value: str) -> None:
+    validator = cv.time_period_range(
+        cv.positive_time_period_milliseconds, min="1ms", max="512ms"
+    )
+    assert validator(value) == cv.positive_time_period_milliseconds(value)
+
+
+def test_time_period_range_runs_validator_first() -> None:
+    validator = cv.time_period_range(cv.positive_time_period_milliseconds, max="1s")
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        validator("5us")
+
+
+def test_time_period_range_bad_bound_string() -> None:
+    with pytest.raises(Invalid):
+        cv.time_period_range(cv.positive_time_period_milliseconds, max="512")
+
+
+@pytest.mark.parametrize(
     "value",
     [
         TimePeriod(nanoseconds=1),
