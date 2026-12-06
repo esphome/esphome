@@ -1852,7 +1852,7 @@ def test_numbered_keys(start: int, expected: tuple[str, ...]) -> None:
 
 def test_indexed_keys() -> None:
     """Every numbered key is optional and validated by the shared schema."""
-    schema = cv.Schema(cv.indexed_keys("g{}", 2, cv.int_, start=0))
+    schema = cv.Schema(cv.indexed_keys(cv.numbered_keys("g{}", 2, start=0), cv.int_))
     assert schema({"g1": "5"}) == {"g1": 5}
     with pytest.raises(Invalid, match="extra keys not allowed"):
         schema({"g2": 1})

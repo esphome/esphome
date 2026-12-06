@@ -160,14 +160,15 @@ each configured group, index being the group's position in `groups`; with no key
 entity. Other loops whose setter also takes an index, such as `set_gate_threshold(x, n)`, stay as they are.
 ```python
 # my_hub/sensor.py
+TARGET_KEYS = cv.numbered_keys("target_{}", 3)  # the schema adds them with cv.indexed_keys
+
+
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_MY_HUB_ID])
     sensors = sensor.sub_sensors(config, hub=hub)
     await sensors.each(CONF_TEMPERATURE, CONF_HUMIDITY)
     # set_target_x_sensor(0, s) for target_1 and so on
-    await sensors.indexed(
-        cv.numbered_keys("target_{}", 3), CONF_X, CONF_Y, prefix="target"
-    )
+    await sensors.indexed(TARGET_KEYS, CONF_X, CONF_Y, prefix="target")
 
 
 # my_hub/button.py
@@ -184,7 +185,8 @@ in its schema and `apply=` on the `sub_*` call. The body is a call on the hub wi
 or `index`/`option` in scope; on a switch, number, select or text `publish="before"` or `"after"` publishes the
 state, and `publish="on_success"` publishes only when the hub call returns true (a write the device can
 refuse). `publish="momentary"` is only for legacy action switches (restart, factory reset): it publishes off
-and runs the body only when turned on. Never use it for a new entity; an action is a button.
+and runs the body only when turned on. Never use it for a new entity; an action is a button. The setter
+still defaults to `set_<key>_<domain>`, so pass `None` when the hub keeps no pointer to the entity.
 ```python
 switches = switch.sub_switches(config, parent=hub)
 await switches(CONF_BLUETOOTH, None, apply="set_bluetooth(state)", publish="after")
