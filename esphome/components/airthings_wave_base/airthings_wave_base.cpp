@@ -157,13 +157,8 @@ bool AirthingsWaveBase::request_battery_() {
     return false;
   }
 
-  auto chr_status =
-      esp_ble_gattc_write_char(this->parent()->get_gattc_if(), this->parent()->get_conn_id(), this->acp_handle_, 1,
-                               &battery_command, ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (chr_status) {
-    ESP_LOGW(TAG, "Error sending read request for battery, status=%d", chr_status);
+  if (!this->parent()->write_char(this->acp_handle_, &battery_command, 1, ESP_GATT_WRITE_TYPE_RSP))
     return false;
-  }
 
   this->response_pending_();
   return true;
