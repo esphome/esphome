@@ -284,6 +284,8 @@ class VoiceAssistant final : public Component {
   void end_session_();
   /// Mark Home Assistant's run as over and drop the RUN_END fallback timer
   void end_run_();
+  /// Put the subscribed client back after another client borrowed the device for an announcement
+  void end_loan_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
   bool start_udp_socket_();
@@ -327,6 +329,8 @@ class VoiceAssistant final : public Component {
   api::APIConnection *api_client_{nullptr};
   // Set while api_client_ is a client that borrows the device: the subscribed client, which gets it back
   api::APIConnection *lender_{nullptr};
+  // The subscribed client's conversation ID during a loan
+  std::string lender_conversation_id_;
 
   std::vector<Timer> timers_;
   void timer_tick_();

@@ -105,6 +105,7 @@ struct Device {
   Device() {
     this->voice_assistant.set_microphone_source(&this->microphone_source);
     this->voice_assistant.set_media_player(&this->player);
+    this->voice_assistant.set_conversation_timeout(300000);
     this->voice_assistant.setup();
     this->on_end.add_action(&this->count_end);
     this->on_client_disconnected.add_action(&this->count_client_disconnected);
@@ -141,9 +142,14 @@ struct Client {
     msg.start_conversation = start_conversation;
     this->conn->on_voice_assistant_announce_request(msg);
   }
-  void event(api::enums::VoiceAssistantEvent type) const {
+  void event(api::enums::VoiceAssistantEvent type, const char *name = nullptr, const char *value = nullptr) const {
     api::VoiceAssistantEventResponse msg;
     msg.event_type = type;
+    if (name != nullptr) {
+      msg.data.emplace_back();
+      msg.data.back().name = StringRef(name);
+      msg.data.back().value = StringRef(value);
+    }
     this->conn->on_voice_assistant_event_response(msg);
   }
   /// The messages the device has sent to this client since the last call, read off the socket. Each
@@ -179,6 +185,14 @@ struct Client {
     }
     this->unread_.clear();
     return frames;
+  }
+  /// Whether the next message is a request to start a run that carries this text, a conversation ID here.
+  bool is_asked_to_start_with(const std::string &text) {
+    auto frames = this->received();
+    if (frames.empty() || frames[0].type != api::VoiceAssistantRequest::MESSAGE_TYPE)
+      return false;
+    const std::string payload(frames[0].payload.begin(), frames[0].payload.end());
+    return payload.find(text) != std::string::npos;
   }
   std::vector<uint16_t> received_types() {
     std::vector<uint16_t> types;
@@ -271,7 +285,11 @@ class AnnounceFromAnyClient : public ::testing::Test {
     this->subscribe_home_();
     this->guest_.announce("http://guest/question.flac", true);
     this->play_();
-    ASSERT_EQ(this->guest_.received_types(), (std::vector<uint16_t>{ANNOUNCE_FINISHED, REQUEST}));
+    auto frames = this->guest_.received();
+    ASSERT_EQ(frames.size(), 2u);
+    ASSERT_EQ(frames[0].type, ANNOUNCE_FINISHED);
+    ASSERT_EQ(frames[1].type, REQUEST);
+    this->start_request_ = frames[1].payload;
     api::VoiceAssistantResponse response;
     this->guest_.conn->on_voice_assistant_response(response);
     this->guest_.event(api::enums::VOICE_ASSISTANT_RUN_START);
@@ -280,6 +298,8 @@ class AnnounceFromAnyClient : public ::testing::Test {
     ASSERT_TRUE(device.microphone.is_running());
   }
 
+  /// The request that started the guest's run, as it arrived.
+  std::vector<uint8_t> start_request_;
   api::APIServer server_;
   Client home_;   // subscribed, as Home Assistant is
   Client guest_;  // not subscribed
@@ -330,7 +350,10 @@ TEST_F(AnnounceFromAnyClient, RefusedWhileTheDeviceIsBusy) {
   this->home_.announce("http://home/hello.flac");
   EXPECT_EQ(device.player.urls, (std::vector<std::string>{"http://guest/hello.flac"}));
   EXPECT_EQ(device.voice_assistant.get_api_connection(), this->guest_.conn.get());
-  for (Client *refused : {&this->other_, &this->home_}) {
+  // Nor the guest a second time
+  this->guest_.announce("http://guest/again.flac");
+  EXPECT_EQ(device.player.urls, (std::vector<std::string>{"http://guest/hello.flac"}));
+  for (Client *refused : {&this->other_, &this->home_, &this->guest_}) {
     auto frames = refused->received();
     ASSERT_EQ(frames.size(), 1u);
     EXPECT_EQ(frames[0].type, ANNOUNCE_FINISHED);
@@ -386,6 +409,94 @@ TEST_F(AnnounceFromAnyClient, ARunThatIsEndedFiresOnEndOnce) {
   EXPECT_EQ(device.ends, ends + 1);
 }
 
+TEST_F(AnnounceFromAnyClient, OnEndDoesNotWaitForARunEndThatCannotArrive) {
+  this->guest_starts_a_conversation_();
+  int ends = device.ends;
+  // Stopped on the device: it is idle, and the subscribed client back, before the guest can send RUN_END
+  device.voice_assistant.request_stop();
+  this->run_loop_();
+  EXPECT_FALSE(device.voice_assistant.is_running());
+  EXPECT_EQ(device.voice_assistant.get_api_connection(), this->home_.conn.get());
+  EXPECT_EQ(device.ends, ends + 1);
+}
+
+TEST_F(AnnounceFromAnyClient, AnAnnouncementItsClientLeftDoesNotEndOnTheSubscribedClient) {
+  this->subscribe_home_();
+  // Playback gets 10 ms to start; after that the announcement counts as finished
+  device.voice_assistant.set_tts_playback_start_timeout(10);
+  this->guest_.announce("http://guest/question.flac", true);
+  device.voice_assistant.set_tts_playback_start_timeout(15000);
+  this->guest_.conn.reset();
+  this->run_loop_();
+  ASSERT_EQ(device.voice_assistant.get_api_connection(), this->home_.conn.get());
+  delay(20);
+  this->run_loop_();
+  EXPECT_FALSE(device.voice_assistant.is_running());
+  EXPECT_FALSE(device.microphone.is_running());
+  EXPECT_EQ(this->home_.received_types(), std::vector<uint16_t>{});
+}
+
+TEST_F(AnnounceFromAnyClient, AFollowUpItsClientAskedForIsForgotten) {
+  this->subscribe_home_();
+  this->guest_.announce("http://guest/question.flac", true);
+  this->guest_.conn.reset();
+  this->run_loop_();
+
+  // The subscribed client's next run is a wake word run, not the follow-up of a conversation
+  device.voice_assistant.set_use_wake_word(true);
+  device.voice_assistant.request_start(false, true);
+  this->run_loop_();
+  device.voice_assistant.set_use_wake_word(false);
+  auto frames = this->home_.received();
+  ASSERT_EQ(frames.size(), 1u);
+  EXPECT_EQ(frames[0].type, REQUEST);
+  // start, and the flags for silence detection and wake word
+  EXPECT_EQ(frames[0].payload, (std::vector<uint8_t>{0x08, 0x01, 0x18, 0x03}));
+  this->home_.event(api::enums::VOICE_ASSISTANT_RUN_END);
+  this->run_loop_();
+}
+
+TEST_F(AnnounceFromAnyClient, NobodyCanSubscribeUntilTheLoanIsOver) {
+  this->subscribe_home_();
+  this->guest_.announce("http://guest/hello.flac");
+  api::SubscribeVoiceAssistantRequest subscribe;
+  subscribe.subscribe = true;
+  this->other_.conn->on_subscribe_voice_assistant_request(subscribe);
+  EXPECT_EQ(device.voice_assistant.get_api_connection(), this->guest_.conn.get());
+  EXPECT_EQ(device.voice_assistant.get_subscriber(), this->home_.conn.get());
+  // Nor in the moment between the guest leaving and the device going idle
+  this->guest_.conn.reset();
+  this->other_.conn->on_subscribe_voice_assistant_request(subscribe);
+  EXPECT_EQ(device.voice_assistant.get_subscriber(), this->home_.conn.get());
+  this->run_loop_();
+  EXPECT_EQ(device.voice_assistant.get_api_connection(), this->home_.conn.get());
+}
+
+TEST_F(AnnounceFromAnyClient, TheSubscribedClientKeepsItsConversation) {
+  this->subscribe_home_();
+  this->home_.event(api::enums::VOICE_ASSISTANT_INTENT_END, "conversation_id", "conversation-of-home");
+
+  this->guest_.announce("http://guest/question.flac", true);
+  this->play_();
+  auto frames = this->guest_.received();
+  ASSERT_EQ(frames.size(), 2u);
+  ASSERT_EQ(frames[1].type, REQUEST);
+  const std::string request(frames[1].payload.begin(), frames[1].payload.end());
+  EXPECT_EQ(request.find("conversation-of-home"), std::string::npos);
+  this->guest_.event(api::enums::VOICE_ASSISTANT_RUN_START);
+  this->guest_.event(api::enums::VOICE_ASSISTANT_INTENT_END, "conversation_id", "conversation-of-guest");
+  this->guest_.event(api::enums::VOICE_ASSISTANT_RUN_END);
+  this->run_loop_();
+  ASSERT_FALSE(device.voice_assistant.is_running());
+
+  device.voice_assistant.request_start(false, true);
+  this->run_loop_();
+  EXPECT_TRUE(this->home_.is_asked_to_start_with("conversation-of-home"));
+  this->home_.event(api::enums::VOICE_ASSISTANT_RUN_END);
+  this->run_loop_();
+  device.voice_assistant.reset_conversation_id();
+}
+
 TEST_F(AnnounceFromAnyClient, TheSubscribedClientLeavingEndsTheLoan) {
   this->subscribe_home_();
   this->guest_.announce("http://guest/hello.flac");
@@ -393,8 +504,26 @@ TEST_F(AnnounceFromAnyClient, TheSubscribedClientLeavingEndsTheLoan) {
   EXPECT_EQ(device.client_disconnects, 1);
   EXPECT_EQ(device.voice_assistant.get_subscriber(), nullptr);
   EXPECT_EQ(device.voice_assistant.get_api_connection(), nullptr);
+  // The guest is told that its announcement did not finish
+  auto frames = this->guest_.received();
+  ASSERT_EQ(frames.size(), 1u);
+  EXPECT_EQ(frames[0].type, ANNOUNCE_FINISHED);
+  EXPECT_EQ(frames[0].payload, REFUSED);
   this->run_loop_();
   EXPECT_FALSE(device.voice_assistant.is_running());
+}
+
+TEST_F(AnnounceFromAnyClient, TheSubscribedClientLeavingStopsTheGuestsConversation) {
+  this->guest_starts_a_conversation_();
+  this->home_.conn.reset();
+  this->run_loop_();
+  // A request without start: the run is stopped
+  auto frames = this->guest_.received();
+  ASSERT_FALSE(frames.empty());
+  EXPECT_EQ(frames.back().type, REQUEST);
+  EXPECT_NE(frames.back().payload, this->start_request_);
+  EXPECT_FALSE(device.voice_assistant.is_running());
+  EXPECT_FALSE(device.microphone.is_running());
 }
 
 TEST_F(AnnounceFromAnyClient, TheSubscribedClientsTimersAreKeptDuringALoan) {

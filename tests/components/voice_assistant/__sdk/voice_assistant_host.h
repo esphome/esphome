@@ -9,4 +9,4 @@ namespace esphome::ring_buffer {
 class RingBuffer;
 }  // namespace esphome::ring_buffer
 
-#include "voice_assistant.h.inc"
+#include "esphome/components/voice_assistant/voice_assistant.h.inc"
