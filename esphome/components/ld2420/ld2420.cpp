@@ -390,16 +390,15 @@ void LD2420Component::change_operating_mode(OpMode mode) {
 }
 
 void LD2420Component::set_operating_mode(OpMode mode) {
-  // Older firmware only supports simple mode
   if (ld2420::get_firmware_int(this->firmware_ver_) < CALIBRATE_VERSION_MIN) {
+    // Older firmware only supports simple mode; not saved, so an upgraded module starts in the saved choice
     mode = OP_SIMPLE_MODE;
-  }
-  this->current_operating_mode = mode;
-  // Calibrate is not restored, so it is not saved; the preferences flush commits the rest
-  if (mode != OP_CALIBRATE_MODE) {
+  } else if (mode != OP_CALIBRATE_MODE) {
+    // Calibrate is not restored, so it is not saved; the preferences flush commits the rest
     const uint8_t saved_mode = mode;
     this->operating_mode_pref_.save(&saved_mode);
   }
+  this->current_operating_mode = mode;
 #ifdef USE_SELECT
   PUBLISH_STATE(this->operating_mode_select_, static_cast<size_t>(mode - 1));
 #endif
