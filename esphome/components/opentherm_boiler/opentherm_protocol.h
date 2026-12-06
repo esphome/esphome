@@ -6,8 +6,8 @@
  * namespace, rather than a cross-component dependency, because `opentherm` is a thermostat-role hub
  * with its own required (non-optional) pin configuration: depending on it would force every user of
  * this boiler component to also configure an unrelated, unwanted thermostat hub. Original code is
- * licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International Public
- * License, which is compatible with GPLv3 license, which covers the C++ part of the ESPHome project.
+ * licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International Public
+ * License.
  */
 
 #pragma once

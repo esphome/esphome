@@ -12,8 +12,6 @@ number:
   - platform: opentherm_boiler
     relative_modulation_level:
       name: "Boiler Relative modulation level"
-    ch_setpoint:
-      name: "Boiler CH setpoint (simulated)"
 
 switch:
   - platform: opentherm_boiler
