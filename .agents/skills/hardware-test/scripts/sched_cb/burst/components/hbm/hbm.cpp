@@ -139,13 +139,14 @@ void HeapBurstMonitor::wave_step_(const std::string &s, uint32_t gen) {
   if (gen + 1 < this->wave_gens_) {
     // Successor (and its string copy) allocated while the earlier callables of this pass may still wait to be freed
     this->set_timeout(100, [this, copy = s, gen]() { this->wave_step_(copy, gen + 1); });
+    this->sample();
   }
 }
 
 // Allocates a copy and a boxed timeout while the earlier callables of this pass may still wait to be freed
 void HeapBurstMonitor::alloc_follow_up_(const std::string &s) {
-  this->sample();
   this->set_timeout(50, [this, copy = s]() { this->sample(); });
+  this->sample();
 }
 
 void HeapBurstMonitor::cmd(const std::string &c) {

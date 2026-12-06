@@ -77,12 +77,19 @@ def main():
     time.sleep(1)
 
     def cmd(s):
-        c.publish(f"{a.prefix}/cmd", s, qos=1).wait_for_publish()
+        # a lost broker leaves the PUBACK pending; give up so the probe counts as NOREPLY instead of hanging
+        info = c.publish(f"{a.prefix}/cmd", s, qos=1)
+        try:
+            info.wait_for_publish(timeout=10)
+        except (RuntimeError, ValueError):  # not connected or queue full
+            return False
+        return info.is_published()
 
     def ask(word):
         # send rep or win and wait up to 10 s for the matching REP or WIN line
         n = dev.nlines()
-        cmd(word)
+        if not cmd(word):
+            return None
         for _ in range(40):
             time.sleep(0.25)
             if r := dev.last(word.upper(), n):

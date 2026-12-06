@@ -19,6 +19,7 @@ case $K in
   *) echo "unknown kind $K"; exit 1 ;;
 esac
 C=$D/run-$N.txt
+rm -f "$C"  # the wait below must not match a previous run's lines
 $PY "$S/serial_capture.py" "$P" "${CAPS:-2400}" "$C" $CAPF > /dev/null 2>&1 &
 CP=$!
 trap 'kill $CP 2>/dev/null' EXIT
