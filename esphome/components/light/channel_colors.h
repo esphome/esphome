@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "color_mode.h"
 #include "light_traits.h"
 #include "esphome/core/color.h"
 #include "esphome/core/helpers.h"
