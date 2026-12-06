@@ -551,7 +551,8 @@ TEST_F(LD2410SWriteTest, RejectedFactoryResetIsTriedThreeTimes) {
   const auto sent = this->write_from_(now + STEP_MS, 80);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0070), 3);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 3);
-  EXPECT_EQ(sent.back(), 0x00FE);  // the init after the last attempt ended
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0000), 3);  // one init after each attempt, no extra one
+  EXPECT_EQ(sent.back(), 0x00FE);                              // the init after the last attempt ended
 }
 
 // After the third interruption the reset is given up: the rest of it is not written in the session the wake-up opened

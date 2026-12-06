@@ -307,10 +307,13 @@ void LD2410SComponent::factory_reset() {
 
 void LD2410SComponent::start_factory_reset_(uint32_t now) {
   if (++this->factory_reset_attempts_ > MAX_FACTORY_RESET_ATTEMPTS) {
-    ESP_LOGE(TAG, "Factory reset failed %u times, given up", MAX_FACTORY_RESET_ATTEMPTS);
+    ESP_LOGE(TAG, "Factory reset failed %u times, given up; the module may keep a mix of old and factory settings",
+             MAX_FACTORY_RESET_ATTEMPTS);
     this->factory_reset_pending_ = false;
-    // Ends the interrupted session and reads back what the module kept
-    this->restart_init_(now);
+    // An interrupted session ends with an init that reads back what the module kept; after a rejected write that
+    // init has already run
+    if (this->sequence_ == FACTORY_RESET_SEQUENCE)
+      this->restart_init_(now);
     return;
   }
   this->start_session_(FACTORY_RESET_SEQUENCE, FACTORY_RESET_SEQUENCE_LENGTH, now);
