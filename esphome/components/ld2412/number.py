@@ -81,7 +81,6 @@ async def to_code(config: ConfigType) -> None:
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_LIGHT_THRESHOLD,
-        hub.set_light_threshold_number,
         min_value=0,
         max_value=255,
         step=1,
@@ -91,7 +90,6 @@ async def to_code(config: ConfigType) -> None:
     basic = {"apply": "set_basic_config()", "publish": "before"}
     await numbers(
         CONF_MAX_DISTANCE_GATE,
-        hub.set_max_distance_gate_number,
         min_value=2,
         max_value=13,
         step=1,
@@ -99,7 +97,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_MIN_DISTANCE_GATE,
-        hub.set_min_distance_gate_number,
         min_value=1,
         max_value=12,
         step=1,
@@ -126,7 +123,6 @@ async def to_code(config: ConfigType) -> None:
             )
     await numbers(
         CONF_TIMEOUT,
-        hub.set_timeout_number,
         min_value=0,
         max_value=900,
         step=1,

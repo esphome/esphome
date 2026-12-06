@@ -82,7 +82,6 @@ async def to_code(config: ConfigType) -> None:
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_PRESENCE_TIMEOUT,
-        hub.set_presence_timeout_number,
         min_value=0,
         max_value=3600,
         step=1,

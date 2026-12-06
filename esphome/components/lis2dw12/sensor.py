@@ -37,7 +37,6 @@ CONFIG_SCHEMA = LIS2DW12_SENSOR_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LIS2DW12_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ACCELERATION_X, hub.set_acceleration_x_sensor)
-    await sensors(CONF_ACCELERATION_Y, hub.set_acceleration_y_sensor)
-    await sensors(CONF_ACCELERATION_Z, hub.set_acceleration_z_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_ACCELERATION_X, CONF_ACCELERATION_Y, CONF_ACCELERATION_Z
+    )

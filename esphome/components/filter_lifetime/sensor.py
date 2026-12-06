@@ -70,9 +70,9 @@ async def to_code(config: ConfigType) -> None:
         var.set_current_speed_sensor, config.get(CONF_CURRENT_SPEED_SENSOR)
     )
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RUNTIME_HOURS, var.set_runtime_hours_sensor)
-    await sensors(CONF_REMAINING_DAYS, var.set_remaining_days_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_RUNTIME_HOURS, CONF_REMAINING_DAYS
+    )
 
 
 automation.register_apply_action(

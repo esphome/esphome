@@ -37,7 +37,4 @@ CONFIG_SCHEMA = MSA_SENSOR_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MSA3XX_ID])
-    for accel_key in ACCELERATION_SENSORS:
-        if accel_key in config:
-            sens = await sensor.new_sensor(config[accel_key])
-            cg.add(getattr(hub, f"set_{accel_key}_sensor")(sens))
+    await sensor.sub_sensors(config, hub=hub).each(*ACCELERATION_SENSORS)
