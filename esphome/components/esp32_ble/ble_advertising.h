@@ -53,13 +53,12 @@ class BLEAdvertising {
   /// an empty one every advertising_cycle_time.
   bool has_services_() const {
     // advertise_services: false leaves the standard advertisement out whatever it holds
-    if (!this->advertise_services_)
-      return false;
 #ifdef USE_ESP32_BLE_SERVER_ADVERTISING
-    return true;
+    return this->advertise_services_;
 #else
-    return !this->advertising_uuids_.empty() || this->service_data_len_ > 0 || this->manufacturer_data_len_ > 0 ||
-           this->appearance_ != 0 || this->include_name_in_adv_;
+    return this->advertise_services_ &&
+           (!this->advertising_uuids_.empty() || this->service_data_len_ > 0 || this->manufacturer_data_len_ > 0 ||
+            this->appearance_ != 0 || this->include_name_in_adv_);
 #endif
   }
   /// Slots taking turns on air: the standard advertisement (if it has anything) and each raw one.
