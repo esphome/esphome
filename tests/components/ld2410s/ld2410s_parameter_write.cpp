@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdint>
+#include <tuple>
 #include <vector>
 #include <gtest/gtest.h>
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -15,7 +16,11 @@
 namespace esphome::ld2410s::testing {
 
 // Vectors, so EXPECT_EQ prints both command lists on a mismatch
-static const std::vector<uint16_t> INIT_COMMANDS = {0x00FF, 0x0000, 0x0071,
+static const std::vector<uint16_t> INIT_COMMANDS = {0x00FF, 0x0000,
+#ifdef USE_LD2410S_SERIAL_NUMBER
+                                                    0x0011,
+#endif
+                                                    0x0071,
 #ifdef USE_LD2410S_THRESHOLDS
                                                     0x0073, 0x0075, 0x0077, 0x0079,
 #endif
@@ -25,11 +30,17 @@ static const std::vector<uint16_t> CONFIG_MODE_ON = {0x00FF};
 static constexpr uint32_t STEP_MS = 300;
 static constexpr uint32_t WRITE_DELAY_MS = 1000;  // after the last change
 // 0x0070 frame: 4 header + 2 length + 2 command + one 2-byte key and 4-byte value per parameter + 4 footer
+static constexpr size_t WRITE_FRAME_SIZE = 48
 #ifdef USE_LD2410S_WAKE_UP_EXTENSION
-static constexpr size_t WRITE_FRAME_SIZE = 54;
-#else
-static constexpr size_t WRITE_FRAME_SIZE = 48;
+                                           + 6
 #endif
+#ifdef USE_LD2410S_ABSENCE_CHECK
+                                           + 6
+#endif
+#ifdef USE_LD2410S_CALIBRATION_FACTORS
+                                           + 12
+#endif
+    ;
 static constexpr size_t MAX_DISTANCE_VALUE_POS = 16;
 static constexpr size_t NO_DELAY_VALUE_POS = 22;
 // Init far from the wrap, across it, and ending just before it: the init passes put the last acknowledgement at
@@ -60,6 +71,12 @@ class FakeUART : public uart::UARTComponent {
 #ifdef USE_LD2410S_WAKE_UP_EXTENSION
       payload.insert(payload.end(), {4, 0, 0, 0});
 #endif
+#ifdef USE_LD2410S_ABSENCE_CHECK
+      payload.insert(payload.end(), {6, 0, 0, 0});
+#endif
+#ifdef USE_LD2410S_CALIBRATION_FACTORS
+      payload.insert(payload.end(), {2, 0, 0, 0, 1, 0, 0, 0});
+#endif
       if (this->out_of_range)
         payload[5] = 1;  // the nearest gate no longer fits a byte
     }
@@ -68,6 +85,10 @@ class FakeUART : public uart::UARTComponent {
       static constexpr uint8_t BASES[] = {50, 45, 40, 30};
       for (uint8_t gate = 0; gate < 16; gate++)
         payload.insert(payload.end(), {static_cast<uint8_t>(BASES[(command - 0x0073) / 2] + gate), 0, 0, 0});
+    }
+    if (command == 0x0011 && payload[0] == 0x11) {  // 16-bit length, then the serial number bytes
+      payload.insert(payload.end(), {static_cast<uint8_t>(this->serial.size()), 0});
+      payload.insert(payload.end(), this->serial.begin(), this->serial.end());
     }
     if (command == 0x0000 && payload[0] == 0x00) {  // device type and three version words
       payload.insert(payload.end(), size_t{4}, uint8_t{0});
@@ -102,7 +123,8 @@ class FakeUART : public uart::UARTComponent {
   bool silent{false};        // a module that locked up answers nothing
   bool out_of_range{false};  // the parameter read answers a value that does not fit a byte
   uint8_t firmware[3]{1, 1, 1};
-  uint16_t reject{0xFFFF};  // a command acknowledged with an error status
+  std::vector<uint8_t> serial{'I', 'C', 'L', '_', 'L', 'P', 0, 0};  // an empty serial number page
+  uint16_t reject{0xFFFF};                                          // a command acknowledged with an error status
 
  protected:
   std::vector<uint8_t> rx_;
@@ -120,7 +142,7 @@ class LD2410SWriteTest : public ::testing::Test {
   }
   // Runs init until the configuration-mode-off acknowledgement is taken; returns the time it stopped at
   uint32_t run_init_(uint32_t now) {
-    for (int pass = 0; pass < 20; pass++, now += STEP_MS) {
+    for (int pass = 0; pass < 30; pass++, now += STEP_MS) {
       this->loop_at_(now);
       if (!this->uart_.commands.empty() && this->uart_.commands.back() == 0x00FE && this->uart_.available() == 0)
         break;
@@ -1119,6 +1141,66 @@ TEST_F(LD2410SWriteTest, WakeUpRangeExtensionIsAParameter) {
   EXPECT_EQ(frame[gate_key_pos(6) + 2], 6);
 }
 #endif
+#endif
+
+#if defined(USE_LD2410S_ABSENCE_CHECK) && defined(USE_NUMBER)
+// The absence check length is set in whole seconds and written in the module's units of about 1.03 s;
+// 17 s and 51 s fall between two units, so the number shows the length the module got
+TEST_F(LD2410SWriteTest, AbsenceCheckSecondsAndUnits) {
+  TestNumber absence;
+  this->radar_.set_number(Parameter::PARAMETER_ABSENCE_CHECK, &absence);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  EXPECT_FLOAT_EQ(absence.state, 6.0f);  // 6 units, the factory length
+  for (const auto &[seconds, units, shown] :
+       std::vector<std::tuple<float, uint8_t, float>>{{1, 1, 1}, {17, 17, 18}, {51, 50, 52}, {60, 58, 60}}) {
+    this->sent_ = this->uart_.commands.size();
+    this->radar_.control_number(&absence, seconds);
+    EXPECT_FLOAT_EQ(absence.state, shown);
+    ASSERT_EQ(this->write_from_(now += WRITE_DELAY_MS, 8), WRITE_COMMANDS);
+    now += 8 * STEP_MS;
+    const auto &frame = this->uart_.frames[this->sent_ + 1];
+    const size_t entry = static_cast<size_t>(Parameter::PARAMETER_ABSENCE_CHECK);
+    EXPECT_EQ(frame[8 + entry * 6], 0x07);
+    EXPECT_EQ(frame[8 + entry * 6 + 2], units);
+  }
+}
+#endif
+
+#if defined(USE_LD2410S_CALIBRATION_FACTORS)
+// The confirm and still calibration factors are read and written with the other parameters
+TEST_F(LD2410SWriteTest, CalibrationFactorsAreParameters) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_STILL_FACTOR, 3));
+  ASSERT_EQ(this->write_from_(now + WRITE_DELAY_MS, 8), WRITE_COMMANDS);
+  const auto &frame = this->uart_.frames[this->sent_ + 1];
+  const size_t confirm = static_cast<size_t>(Parameter::PARAMETER_CONFIRM_FACTOR);
+  const size_t still = static_cast<size_t>(Parameter::PARAMETER_STILL_FACTOR);
+  EXPECT_EQ(frame[8 + confirm * 6], 0x04);
+  EXPECT_EQ(frame[8 + confirm * 6 + 2], 2);
+  EXPECT_EQ(frame[8 + still * 6], 0x09);
+  EXPECT_EQ(frame[8 + still * 6 + 2], 3);
+}
+#endif
+
+#ifdef USE_LD2410S_SERIAL_NUMBER
+// The serial number is read once at start; trailing zero bytes are cut, and a length above 32 is not shown
+TEST_F(LD2410SWriteTest, SerialNumberIsRead) {
+  text_sensor::TextSensor serial;
+  this->radar_.set_serial_number_text_sensor(&serial);
+  this->run_init_(START_FAR_FROM_WRAP);
+  EXPECT_EQ(this->uart_.commands, INIT_COMMANDS);
+  EXPECT_EQ(serial.get_state(), "ICL_LP");
+}
+
+TEST_F(LD2410SWriteTest, OverlongSerialNumberIsNotShown) {
+  text_sensor::TextSensor serial;
+  this->radar_.set_serial_number_text_sensor(&serial);
+  this->uart_.serial.assign(40, 'A');
+  this->run_init_(START_FAR_FROM_WRAP);
+  EXPECT_EQ(this->uart_.commands, INIT_COMMANDS);  // the init goes on
+  EXPECT_FALSE(serial.has_state());
+}
 #endif
 
 }  // namespace esphome::ld2410s::testing

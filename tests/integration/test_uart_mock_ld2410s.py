@@ -74,6 +74,7 @@ from .wait_utils import wait_or_fail
 
 CONFIG_START_TX = "FD:FC:FB:FA:04:00:FF:00:01:00:04:03:02:01"
 VERSION_READ_TX = "FD:FC:FB:FA:02:00:00:00:04:03:02:01"
+SERIAL_NUMBER_READ_TX = "FD:FC:FB:FA:02:00:11:00:04:03:02:01"
 PARAMETERS_READ_TX = (
     "FD:FC:FB:FA:0E:00:71:00:0A:00:05:00:06:00:02:00:0C:00:0B:00:04:03:02:01"
 )
@@ -84,6 +85,7 @@ INIT_TX = [
     # The fixture answers the first version read with a wake-up acknowledgement
     VERSION_READ_TX,
     VERSION_READ_TX,
+    SERIAL_NUMBER_READ_TX,
     # The fixture cuts the first answer short, so the read goes out again
     PARAMETERS_READ_TX,
     PARAMETERS_READ_TX,
@@ -118,6 +120,7 @@ REJECTED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(20, 10), CONFIG_START
 PARSED_ANSWERS = [
     "Module woke up, resending command 0000",
     "Firmware 1.1.1",
+    "Serial number ICL_LP",
     "Parameter answer too short (4 bytes)",
     "Parameters: gates 0 to 16, no delay 10 s",
 ]

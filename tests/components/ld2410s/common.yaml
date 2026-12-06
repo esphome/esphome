@@ -31,6 +31,8 @@ text_sensor:
       name: Firmware
     detection_state:
       name: Detection State Text
+    serial_number:
+      name: Serial Number
 
 number:
   - platform: ld2410s
@@ -48,6 +50,12 @@ number:
       name: Calibration Scan Time
     wake_up_range_extension:
       name: Wake-up Range Extension
+    absence_check_time:
+      name: Absence Check Time
+    confirm_factor:
+      name: Confirm Factor
+    still_factor:
+      name: Still Factor
     gate_0:
       trigger_threshold:
         name: Gate 0 Trigger Threshold

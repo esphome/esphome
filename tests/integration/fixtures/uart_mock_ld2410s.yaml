@@ -49,6 +49,13 @@ uart_mock:
                   0x01, 0x00, 0x01, 0x00, 0x04, 0x03, 0x02, 0x01});
               return;
             }
+            // Serial number read: the empty serial number page of a new module
+            if (data == std::vector<uint8_t>{0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0x11, 0x00, 0x04, 0x03, 0x02, 0x01}) {
+              id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>{
+                  0xFD, 0xFC, 0xFB, 0xFA, 0x0E, 0x00, 0x11, 0x01, 0x00, 0x00, 0x08, 0x00, 'I', 'C', 'L', '_',
+                  'L', 'P', 0x00, 0x00, 0x04, 0x03, 0x02, 0x01});
+              return;
+            }
             if (data.size() == 48 && data[6] == 0x70) {
               if (data[22] != 0x14) {  // no delay 20 s is rejected by the response below
                 for (size_t i = 0; i < 6; i++)
@@ -164,6 +171,8 @@ text_sensor:
     ld2410s_id: ld2410s_dev
     version:
       name: "Version"
+    serial_number:
+      name: "Serial Number"
 
 number:
   - platform: ld2410s

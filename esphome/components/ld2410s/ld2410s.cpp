@@ -25,6 +25,10 @@ static constexpr uint16_t CONFIG_MODE_START_CMD = 0x00FF;
 static constexpr uint16_t CONFIG_MODE_START_VALUE = 0x0001;
 static constexpr uint16_t CONFIG_MODE_END_CMD = 0x00FE;
 static constexpr uint16_t VERSION_READ_CMD = 0x0000;
+#ifdef USE_LD2410S_SERIAL_NUMBER
+static constexpr uint16_t SERIAL_NUMBER_READ_CMD = 0x0011;
+static constexpr uint8_t SERIAL_NUMBER_MAX_LENGTH = 32;
+#endif
 #ifdef USE_LD2410S_CALIBRATION_START
 static constexpr uint16_t CALIBRATION_CMD = 0x0009;
 #endif
@@ -75,11 +79,18 @@ static constexpr uint8_t FACTORY_PARAMETERS[FACTORY_PARAMETER_COUNT][2] PROGMEM 
     {0x07, 6}, {0x08, 1},  {0x09, 1}, {0x0B, 5},  {0x0C, 5}, {0x0D, 120},
 };
 // The same values in Parameter order
+static constexpr uint8_t FACTORY_COMMON_PARAMETERS[PARAMETER_COUNT] PROGMEM = {
+    0, 12, 40, 40, 5, 5,
 #ifdef USE_LD2410S_WAKE_UP_EXTENSION
-static constexpr uint8_t FACTORY_COMMON_PARAMETERS[PARAMETER_COUNT] PROGMEM = {0, 12, 40, 40, 5, 5, 4};
-#else
-static constexpr uint8_t FACTORY_COMMON_PARAMETERS[PARAMETER_COUNT] PROGMEM = {0, 12, 40, 40, 5, 5};
+    4,
 #endif
+#ifdef USE_LD2410S_ABSENCE_CHECK
+    6,
+#endif
+#ifdef USE_LD2410S_CALIBRATION_FACTORS
+    2, 1,
+#endif
+};
 // Gate thresholds in dB, in the order of their write commands
 static constexpr uint8_t FACTORY_THRESHOLDS[THRESHOLD_TABLES][GATE_COUNT] PROGMEM = {
     {48, 42, 36, 34, 32, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31},  // trigger
@@ -93,20 +104,42 @@ static constexpr uint8_t MAX_FACTORY_RESET_ATTEMPTS = 3;
 #endif
 // Keys of the parameters, in Parameter order
 #ifdef USE_LD2410S_PARAMETERS
+static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {
+    0x000A, 0x0005, 0x0006, 0x0002, 0x000C, 0x000B,
 #ifdef USE_LD2410S_WAKE_UP_EXTENSION
-// The wake-up range extension, 0x0001, is undocumented
-static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x000A, 0x0005, 0x0006, 0x0002, 0x000C, 0x000B, 0x0001};
-#else
-static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x000A, 0x0005, 0x0006, 0x0002, 0x000C, 0x000B};
+    0x0001,  // the wake-up range extension, undocumented
 #endif
+#ifdef USE_LD2410S_ABSENCE_CHECK
+    0x0007,
+#endif
+#ifdef USE_LD2410S_CALIBRATION_FACTORS
+    0x0004, 0x0009,
+#endif
+};
 static_assert(sizeof(PARAMETER_KEYS) / sizeof(PARAMETER_KEYS[0]) == PARAMETER_COUNT, "one key per parameter");
 #ifdef USE_NUMBER
 // Module units to number units: 0.7 m gates, seconds, tenths of a hertz (number.py uses the same)
+static constexpr float PARAMETER_SCALES[] PROGMEM = {
+    0.7f,  0.7f, 1.0f, 0.1f, 0.1f, 1.0f,
 #ifdef USE_LD2410S_WAKE_UP_EXTENSION
-static constexpr float PARAMETER_SCALES[] PROGMEM = {0.7f, 0.7f, 1.0f, 0.1f, 0.1f, 1.0f, 1.0f};
-#else
-static constexpr float PARAMETER_SCALES[] PROGMEM = {0.7f, 0.7f, 1.0f, 0.1f, 0.1f, 1.0f};
+    1.0f,
 #endif
+#ifdef USE_LD2410S_ABSENCE_CHECK
+    1.03f,  // 4 frames of the absence check, shown in whole seconds
+#endif
+#ifdef USE_LD2410S_CALIBRATION_FACTORS
+    1.0f,  1.0f,
+#endif
+};
+// The number shows a parameter in its units; the absence check length in whole seconds
+static float parameter_to_number(uint8_t index, uint8_t raw) {
+  const float value = raw * PARAMETER_SCALES[index];
+#ifdef USE_LD2410S_ABSENCE_CHECK
+  if (index == static_cast<uint8_t>(Parameter::PARAMETER_ABSENCE_CHECK))
+    return roundf(value);
+#endif
+  return value;
+}
 static_assert(sizeof(PARAMETER_SCALES) / sizeof(PARAMETER_SCALES[0]) == PARAMETER_COUNT, "one scale per parameter");
 #endif
 #endif
@@ -123,6 +156,9 @@ static constexpr uint16_t SUPPORTED_FIRMWARE[] PROGMEM = {1, 1, 1};
 static constexpr uint16_t INIT_SEQUENCE[] PROGMEM = {
     CONFIG_MODE_START_CMD,
     VERSION_READ_CMD,
+#ifdef USE_LD2410S_SERIAL_NUMBER
+    SERIAL_NUMBER_READ_CMD,
+#endif
 #ifdef USE_LD2410S_PARAMETERS
     PARAMETERS_READ_CMD,
 #endif
@@ -264,6 +300,9 @@ void LD2410SComponent::dump_config() {
 #endif
 #ifdef USE_LD2410S_VERSION
   LOG_TEXT_SENSOR("  ", "Version", this->version_text_sensor_);
+#endif
+#ifdef USE_LD2410S_SERIAL_NUMBER
+  LOG_TEXT_SENSOR("  ", "Serial Number", this->serial_number_text_sensor_);
 #endif
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
   for (auto *number : this->numbers_) {
@@ -469,9 +508,9 @@ void LD2410SComponent::control_number(number::Number *number, float value) {
     // Show the step the module got, not a value between two steps
     const uint8_t raw = lroundf(value / PARAMETER_SCALES[i]);  // the schema keeps every parameter within a byte
     if (this->set_parameter(static_cast<Parameter>(i), raw)) {
-      number->publish_state(raw * PARAMETER_SCALES[i]);
+      number->publish_state(parameter_to_number(i, raw));
     } else if (this->parameters_known_) {
-      number->publish_state(this->parameters_[i] * PARAMETER_SCALES[i]);  // the stored value
+      number->publish_state(parameter_to_number(i, this->parameters_[i]));  // the stored value
     }
     return;
   }
@@ -682,6 +721,9 @@ void LD2410SComponent::run_sequence_(uint32_t now) {
   const uint16_t command = this->current_command_();
 #ifdef USE_LD2410S_PARAMETERS
   bool skip = command == PARAMETERS_READ_CMD && !this->firmware_supported_;
+#ifdef USE_LD2410S_SERIAL_NUMBER
+  skip |= command == SERIAL_NUMBER_READ_CMD && !this->firmware_supported_;
+#endif
 #ifdef USE_LD2410S_THRESHOLDS
   // Every write saves all settings to flash, so a table with no changed gate is not written
   if (is_threshold_cmd(command) && !this->awaiting_ack_) {
@@ -999,6 +1041,10 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
 #endif
   if (command == VERSION_READ_CMD && !this->handle_version_(&payload[4], len - 4))
     return false;
+#ifdef USE_LD2410S_SERIAL_NUMBER
+  if (command == SERIAL_NUMBER_READ_CMD && !this->handle_serial_number_(&payload[4], len - 4))
+    return false;
+#endif
 #ifdef USE_LD2410S_STANDARD_OUTPUT
   if (command == OUTPUT_MODE_SWITCH_CMD)
     this->output_mode_sent_at_ = App.get_loop_component_start_time();
@@ -1300,6 +1346,32 @@ void LD2410SComponent::publish_thresholds_(uint8_t table) {
 }
 #endif
 
+#ifdef USE_LD2410S_SERIAL_NUMBER
+// The answer is a 16-bit length and up to 32 bytes; a module with an empty serial number page reports "ICL_LP"
+bool LD2410SComponent::handle_serial_number_(const uint8_t *values, uint16_t len) {
+  if (len < 2) {
+    ESP_LOGW(TAG, "Serial number answer too short (%u bytes)", len);
+    return false;
+  }
+  const uint16_t length = encode_uint16(values[1], values[0]);
+  if (length > SERIAL_NUMBER_MAX_LENGTH) {
+    ESP_LOGW(TAG, "Serial number length %u out of range", length);
+    return true;
+  }
+  if (len < 2 + length) {
+    ESP_LOGW(TAG, "Serial number answer too short (%u bytes)", len);
+    return false;
+  }
+  // The trailing zero bytes of a short serial number end the text
+  char serial[SERIAL_NUMBER_MAX_LENGTH + 1];
+  memcpy(serial, &values[2], length);
+  serial[length] = '\0';
+  ESP_LOGD(TAG, "Serial number %s", serial);
+  PUBLISH_STATE(this->serial_number_text_sensor_, serial);
+  return true;
+}
+#endif
+
 void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
 #ifdef USE_BINARY_SENSOR
   PUBLISH_STATE(this->target_binary_sensor_, target);
@@ -1314,7 +1386,7 @@ void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
 void LD2410SComponent::publish_parameters_() {
 #ifdef USE_NUMBER
   for (uint8_t i = 0; i < PARAMETER_COUNT; i++) {
-    PUBLISH_STATE(this->numbers_[i], this->parameters_[i] * PARAMETER_SCALES[i]);
+    PUBLISH_STATE(this->numbers_[i], parameter_to_number(i, this->parameters_[i]));
   }
 #endif
 #ifdef USE_SELECT

@@ -28,7 +28,10 @@ CONF_DISTANCE_REPORTING_FREQUENCY = "distance_reporting_frequency"
 CONF_MAX_DISTANCE = "max_distance"
 CONF_MIN_DISTANCE = "min_distance"
 CONF_NO_DELAY = "no_delay"
+CONF_ABSENCE_CHECK_TIME = "absence_check_time"
+CONF_CONFIRM_FACTOR = "confirm_factor"
 CONF_SCAN_TIME = "scan_time"
+CONF_STILL_FACTOR = "still_factor"
 CONF_WAKE_UP_RANGE_EXTENSION = "wake_up_range_extension"
 CONF_CONFIRM_THRESHOLD = "confirm_threshold"
 CONF_HOLD_THRESHOLD = "hold_threshold"
@@ -105,6 +108,13 @@ CONFIG_SCHEMA = {
         )
         for gate in range(GATE_COUNT)
     },
+    # How long the module looks for a person sitting still before it reports no presence
+    cv.Optional(CONF_ABSENCE_CHECK_TIME): _number_schema(
+        DEVICE_CLASS_DURATION, UNIT_SECOND, ICON_TIMELAPSE
+    ),
+    # Added by the next calibration to the confirm and still thresholds; changing them changes no threshold now
+    cv.Optional(CONF_CONFIRM_FACTOR): _threshold_schema(),
+    cv.Optional(CONF_STILL_FACTOR): _threshold_schema(),
     # Kept on this device; the module gets it with the next calibration, so changing it writes nothing
     cv.Optional(CONF_SCAN_TIME): _number_schema(
         DEVICE_CLASS_DURATION, UNIT_SECOND, ICON_TIMELAPSE
@@ -131,6 +141,10 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_LD2410S_PARAMETERS")
     if CONF_WAKE_UP_RANGE_EXTENSION in config:
         cg.add_define("USE_LD2410S_WAKE_UP_EXTENSION")
+    if CONF_ABSENCE_CHECK_TIME in config:
+        cg.add_define("USE_LD2410S_ABSENCE_CHECK")
+    if CONF_CONFIRM_FACTOR in config or CONF_STILL_FACTOR in config:
+        cg.add_define("USE_LD2410S_CALIBRATION_FACTORS")
     if CONF_SCAN_TIME in config:
         cg.add_define("USE_LD2410S_CALIBRATION_START")
         preferences.reserve_preferences(1, 2)  # the scan time is kept on this device
@@ -184,6 +198,26 @@ async def to_code(config: ConfigType) -> None:
         max_value=16,
         step=1,
     )
+    await numbers(
+        CONF_ABSENCE_CHECK_TIME,
+        partial(hub.set_number, Parameter.PARAMETER_ABSENCE_CHECK),
+        apply="control_number(entity, value)",
+        min_value=1,  # the module's unit is about 1.03 s
+        max_value=60,
+        step=1,
+    )
+    for key, parameter in (
+        (CONF_CONFIRM_FACTOR, Parameter.PARAMETER_CONFIRM_FACTOR),
+        (CONF_STILL_FACTOR, Parameter.PARAMETER_STILL_FACTOR),
+    ):
+        await numbers(
+            key,
+            partial(hub.set_number, parameter),
+            apply="control_number(entity, value)",
+            min_value=0,  # as the trigger and hold factors of the calibration button
+            max_value=10,
+            step=1,
+        )
     gates = [
         (gate, conf)
         for gate in range(GATE_COUNT)

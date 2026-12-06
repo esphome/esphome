@@ -13,7 +13,8 @@
 #include "esphome/components/sensor/sensor_with_dedup.h"
 #endif
 #include "esphome/components/ld24xx/ld24xx.h"
-#if defined(USE_LD2410S_VERSION) || (defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT))
+#if defined(USE_LD2410S_VERSION) || defined(USE_LD2410S_SERIAL_NUMBER) || \
+    (defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT))
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
 #if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
@@ -49,6 +50,13 @@ enum class Parameter : uint8_t {
 #ifdef USE_LD2410S_WAKE_UP_EXTENSION
   PARAMETER_WAKE_UP_RANGE_EXTENSION,
 #endif
+#ifdef USE_LD2410S_ABSENCE_CHECK
+  PARAMETER_ABSENCE_CHECK,
+#endif
+#ifdef USE_LD2410S_CALIBRATION_FACTORS
+  PARAMETER_CONFIRM_FACTOR,
+  PARAMETER_STILL_FACTOR,
+#endif
   PARAMETER_COUNT,
 };
 static constexpr uint8_t PARAMETER_COUNT = static_cast<uint8_t>(Parameter::PARAMETER_COUNT);
@@ -80,6 +88,9 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #endif
 #ifdef USE_LD2410S_VERSION
   SUB_TEXT_SENSOR(version)
+#endif
+#ifdef USE_LD2410S_SERIAL_NUMBER
+  SUB_TEXT_SENSOR(serial_number)
 #endif
 #if defined(USE_SELECT) && defined(USE_LD2410S_PARAMETERS)
   SUB_SELECT(response_speed)
@@ -168,6 +179,10 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   bool handle_parameters_(const uint8_t *values, uint16_t len);
 #endif
   bool handle_version_(const uint8_t *values, uint16_t len);
+#ifdef USE_LD2410S_SERIAL_NUMBER
+  /// Returns false when the answer is cut short.
+  bool handle_serial_number_(const uint8_t *values, uint16_t len);
+#endif
 #ifdef USE_LD2410S_THRESHOLDS
   /// Returns false when the answer is cut short.
   bool handle_thresholds_(uint8_t table, const uint8_t *values, uint16_t len);
