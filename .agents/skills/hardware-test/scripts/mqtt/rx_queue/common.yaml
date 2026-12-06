@@ -82,7 +82,7 @@ mqtt:
         - logger.log:
             format: "HBMF msg filtered ON"
             level: INFO
-    - topic: ${name}/f/abcdefghijklmnopqrstuvwxyz0123456789/abcdefghijklmnopqrstuvwxyz0123456789/abcdefghijklmnopqrstuvwxyz0123456789/end
+    - topic: ${name}/f/abcdefghijklmnopqrstuvwxyz0123456789/abcdefghijklmnopqrstuvwxyz0123456789/end
       then:
         - lambda: ESP_LOGI("hbmf", "HBMF long len=%u '%s'", (unsigned) x.size(), x.c_str());
     - topic: ${name}/f/wild/+/x

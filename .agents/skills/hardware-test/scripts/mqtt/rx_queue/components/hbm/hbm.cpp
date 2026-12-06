@@ -25,7 +25,7 @@ static const char *const TAG = "hbm";
 
 uint32_t HeapBurstMonitor::free_() const {
 #ifdef USE_ESP8266
-  return ESP.getFreeHeap();
+  return EspClass::getFreeHeap();
 #elif defined(USE_LIBRETINY)
   return lt_heap_get_free();
 #elif defined(USE_ESP32)
@@ -37,7 +37,7 @@ uint32_t HeapBurstMonitor::free_() const {
 
 uint32_t HeapBurstMonitor::blk_() const {
 #ifdef USE_ESP8266
-  return ESP.getMaxFreeBlockSize();
+  return EspClass::getMaxFreeBlockSize();
 #elif defined(USE_LIBRETINY)
   return lt_heap_get_max_alloc();
 #elif defined(USE_ESP32)

@@ -11,11 +11,12 @@ N=${1:?name}; Y=${2:?yaml}; P=${3:?port}; K=${4:?kind}; ST=${5:?steps}; shift 5
 PY=${PY:-${TREE:?set TREE}/venv/bin/python}; LTPY=${LTPY:-$HOME/.platformio/penv/.libretiny/bin/python}
 H=${BROKER:?set BROKER}
 [ -f "$D/mosq.log" ] || { echo "start the broker: mosquitto -c $D/mosq.conf > $D/mosq.log 2>&1"; exit 1; }
+# `none` keeps a running device, which may have connected before this run (a BW15 capture does not reset it)
 ML=$(($(wc -l < "$D/mosq.log") + 1))
-[ "$K" = none ] && K2=${CK:-esp} || K2=$K
+[ "$K" = none ] && { K2=${CK:-esp}; ML=1; } || K2=$K
 if [ "$K" != none ]; then
   "$S/pio_build.sh" compile "$N" "$Y" -s broker "$H" || exit 1
-  UF2=$D/.esphome/build/$N/.pioenvs/$N/firmware.uf2
+  UF2=$(cd "$(dirname "$Y")" && pwd)/.esphome/build/$N/.pioenvs/$N/firmware.uf2
   case $K in
     esp) "$S/pio_build.sh" upload "$N" "$Y" "$P" -s broker "$H" || exit 1 ;;
     bk|bw)
@@ -27,8 +28,9 @@ if [ "$K" != none ]; then
       [ $ok = 1 ] || { echo "$N flash failed (see $D/$N-flash.log)"; exit 1; } ;;
   esac
 fi
-case $K2 in esp) CAPF=--reset ;; bk) CAPF="" ;; bw) CAPF=--released ;; esac
-"$PY" "$S/serial_capture.py" "$P" "${CAPS:-3000}" "$D/run-$N.txt" $CAPF > /dev/null 2>&1 &
+# BK7238: RTS is on CEN, so the capture must release it (--reset pulses it and leaves it released)
+case $K2 in esp|bk) CAPF=--reset ;; bw) CAPF=--released ;; esac
+"$PY" "$S/serial_capture.py" "$P" "${CAPS:-3000}" "$D/run-$N.txt" $CAPF > "$D/$N-cap.log" 2>&1 &
 CP=$!
 trap 'kill $CP 2>/dev/null' EXIT
 up=0
@@ -36,11 +38,13 @@ for i in $(seq 1 90); do
   c=$(tail -n +"$ML" "$D/mosq.log" | grep -ac "New client connected .* as $N-")
   h=$(grep -ac "HBM T" "$D/run-$N.txt" 2>/dev/null)
   [ "${c:-0}" -ge 1 ] && [ "${h:-0}" -ge 2 ] && { up=1; break; }
+  kill -0 $CP 2>/dev/null || { echo "$N serial capture exited:"; tail -5 "$D/$N-cap.log"; exit 1; }
   sleep 2
 done
 [ $up = 1 ] || { echo "$N never showed up on the broker and in the capture"; exit 1; }
 echo "$N connected after $((i * 2)) s"
 RC=0
-"$PY" "$D/mq.py" "$H" 18853 "$N" "$D/run-$N.txt" "$D/res-$N.txt" "$ST" "$@" > /dev/null 2>&1 || { echo "mq.py failed"; RC=1; }
+"$PY" "$D/mq.py" "$H" 18853 "$N" "$D/run-$N.txt" "$D/res-$N.txt" "$ST" "$@" > "$D/$N-mq.log" 2>&1 ||
+  { echo "mq.py failed:"; tail -5 "$D/$N-mq.log"; RC=1; }
 echo "$N done: $(tail -1 "$D/res-$N.txt" 2>/dev/null)"
 exit $RC

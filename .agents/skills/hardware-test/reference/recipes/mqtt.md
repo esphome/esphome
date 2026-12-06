@@ -178,8 +178,8 @@ refuse, close soon after CONNACK) and read the ONDISCONNECT lines; host serial t
 `%08u|...` payloads on `<name>/b` as `sok/sgap/sgapn/sback/srst`, longest loop gap `wgap`; `HBM T` every 5 s and
 `rep`, `win`, `reboot`, `busy MS S`, `inject N`, `mqdis MS` on `<name>/cmd`) subscribes to bursts, retained topics,
 a cut topic, `big` and a copy-free `big2` subscriber, a 50 ms per message `slow` topic and functional cases (payload
-filter, JSON, mqtt_subscribe sensor and text_sensor, wildcard, 123 byte topic). Board configs for the ESP8266,
-BK7238, BW15 and ESP32-S3 (ESP-IDF).
+filter, JSON, mqtt_subscribe sensor and text_sensor, wildcard, a topic of the name plus 80 bytes). Board configs for
+the ESP8266, BK7238, BW15 and ESP32-S3 (ESP-IDF).
 Start `mosquitto -c "$PWD/mosq.conf" > mosq.log 2>&1` (port 18853) and `python3 mqproxy.py 0.0.0.0 18854 127.0.0.1 18853
 18855 proxy.log` from the kit directory, then `runmq.sh NAME YAML PORT esp|bk|bw|none STEPS [mq.py options]`.
 `mq.py` steps: `func`, `big`/`big2` (`--big` sizes), `cut2` (the proxy cuts a PUBLISH mid-payload; heap read from
@@ -187,16 +187,21 @@ the periodic `HBM T` lines, which need no message), `seq` (stream and bursts whi
 64 B from a fresh boot), `ret` (300 retained on reconnect), `ovr` (201 byte topic, `inject` over max), `flood` (spin
 the loop while a flood arrives so allocations fail in the network context), `slow` (50 ms handlers, loop gap and
 Wi-Fi or MQTT drops).
-`dc.py` runs its own broker (`mosq.conf` moved to 18856, behind a second proxy on 18857/18858, so build with
-`-s broker_port 18857`) and forces disconnects: broker kill, proxy drop, client id takeover and `mqdis` (device-side disable), `--burst` with a burst in flight.
+`mq.py` output and errors go to `NAME-mq.log`; it exits 1 when a step stops getting reports (`RESULT STEP
+unresponsive`). `drop_logs` counts the queue's `Dropped` warnings (too many waiting, too long or out of memory).
+`dc.py` runs its own broker (`mosq.conf` moved to 18856) and forces disconnects: broker kill, proxy drop, client id
+takeover and `mqdis` (device-side disable), `--burst` with a burst in flight. `runmq.sh` cannot make that build; start
+a second proxy with `python3 mqproxy.py 0.0.0.0 18857 127.0.0.1 18856 18858 proxy-dc.log`, build and upload with
+`../../pio_build.sh compile|upload NAME YAML [PORT] -s broker H -s broker_port 18857`, start `serial_capture.py` into
+`run-NAME.txt`, then run `dc.py H NAME run-NAME.txt dc-NAME.txt N MODES`.
 - On the ESP8266 and BK7238 the out-of-memory resets under bursts came from the automations (the YAML `x` copy,
   script and delay boxes, scheduler items), not from the receive queue; the queue's own failed allocation logs
-  `Dropped N byte message ... out of memory`. A 65535 byte message needs about three copies through a YAML
-  on_message lambda taking `x` by value: test the queue with the copy-free subscriber.
+  `Dropped N messages: too many waiting, too long or out of memory`. A 65535 byte message needs about three copies
+  through a YAML on_message lambda taking `x` by value: test the queue with the copy-free subscriber.
 - Before #23444 (a scheduler defer per message) the ESP8266 delivered messages out of order under load (neighbours
   swapped, `seq` shows `back=` > 0); the queue keeps them in order. LibreTiny was in order on both.
-- ESP8266 after `Dropped ... out of memory`: the heap can recover in total but stay fragmented (largest block about
-  1 KB) and MQTT then never reconnects; dev aborts and recovers instead.
+- ESP8266 after the queue dropped messages for lack of memory: the heap can recover in total but stay fragmented
+  (largest block about 1 KB) and MQTT then never reconnects; dev aborts and recovers instead.
 - LibreTiny holds a cut-off partial message until the next message's first chunk arrives.
 - BW15: usage fault in `async_tcp` (LR `AsyncMqttClient::_onData`) under fast inflow while `loop()` is busy, on dev
   too (`flood`, `seq`). ESP32-S3 ESP-IDF loses small messages in fast bursts on dev and with the PR alike. BW15
