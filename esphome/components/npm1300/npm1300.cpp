@@ -147,9 +147,7 @@ void publish_charger_status(text_sensor::TextSensor *sensor, uint8_t &last, cons
 #endif
 
 NPM1300Config NPM1300Component::load_config_() const {
-  NPM1300Config config;
-  progmem_memcpy(&config, this->config_, sizeof(config));
-  return config;
+  return progmem_load(this->config_);
 }
 
 void NPM1300Component::setup() {
