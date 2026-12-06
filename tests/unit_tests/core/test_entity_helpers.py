@@ -1532,18 +1532,22 @@ async def test_sub_entities_hub_setter_from_id(
 
 
 @pytest.mark.parametrize(
-    ("hub", "domain"), [(None, "sensor"), (MockObj("hub", "->"), None)]
+    ("hub", "domain", "match"),
+    [
+        (None, "sensor", "x: pass a setter, or bind hub="),
+        (MockObj("hub", "->"), None, "x: this helper has no domain"),
+    ],
 )
 @pytest.mark.asyncio
 async def test_sub_entities_hub_setter_unbound(
-    hub: MockObj | None, domain: str | None
+    hub: MockObj | None, domain: str | None, match: str
 ) -> None:
     """Deriving a setter without a hub or a domain is a codegen error."""
     sub = entity_helpers.SubEntities(
         _new_child, {"x": {CONF_ID: "x_id"}}, hub=hub, domain=domain
     )
 
-    with pytest.raises(ValueError, match="x: pass a setter, or bind hub="):
+    with pytest.raises(ValueError, match=match):
         await sub("x")
 
 
