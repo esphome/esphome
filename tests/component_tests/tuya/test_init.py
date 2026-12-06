@@ -96,7 +96,7 @@ def test_mcu_watchdog_requires_action() -> None:
         CONFIG_SCHEMA({CONF_MCU_WATCHDOG: {}})
 
 
-def test_heartbeat_and_datapoint_ack_defaults() -> None:
+def test_option_defaults() -> None:
     config = CONFIG_SCHEMA({})
 
     assert config[CONF_HEARTBEAT] is True

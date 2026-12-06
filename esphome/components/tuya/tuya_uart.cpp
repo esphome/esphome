@@ -250,7 +250,7 @@ void TuyaUART::dump_config() {
   Tuya::dump_config();
 }
 
-// Also logged again once the MCU reports its datapoints
+// Also logged again 1 s after the initialization ends
 void TuyaUART::dump_mcu_config_() {
   ESP_LOGCONFIG(TAG, "Tuya:");
   if (!this->heartbeat_ || this->datapoint_ack_) {

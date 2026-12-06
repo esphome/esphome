@@ -185,8 +185,8 @@ class TuyaWatchdogTest : public ::testing::Test {
   void age_query_answer_(uint32_t ms) { this->sut_.queried_datapoint_answer_time_ = millis() - ms; }
   bool waits_for_reply_() const { return this->sut_.expected_response_.has_value(); }
 
-  // The step before the last: the reply to the WiFi status is waited for
-  void wifi_status_step_() { this->sut_.init_state_ = TuyaInitState::INIT_WIFI; }
+  // The working mode step: the reply to the working mode query is waited for
+  void working_mode_step_() { this->sut_.init_state_ = TuyaInitState::INIT_CONF; }
 
   // The reply wait of the command sent last is over
   void expire_reply_() {
@@ -674,7 +674,7 @@ TEST_P(TuyaOptionsTest, InitializationEndsAndAWriteIsSentOnce) {
   EXPECT_EQ(occurrences(this->uart_.tx, frame(HEARTBEAT, {}, MODULE_VERSION)), heartbeat ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(CONF_QUERY, {}, MODULE_VERSION)), heartbeat ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), query ? 1U : 0U);
-  // the report that answered the query
+  // the report that answered the query, none without the query
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_REPORT, {0x01, 0x00}, MODULE_VERSION)), ack && query ? 1U : 0U);
 
   this->uart_.tx.clear();
@@ -682,7 +682,7 @@ TEST_P(TuyaOptionsTest, InitializationEndsAndAWriteIsSentOnce) {
   this->expire_reply_();
   this->loop_();
 
-  // dropped, the datapoint query waits
+  // dropped; with datapoint_query the query waits
   EXPECT_EQ(this->queued_(), query ? 1U : 0U);
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_DELIVER, {0x02, 0x01, 0x00, 0x01, 0x01}, MODULE_VERSION)), 1U);
 
@@ -966,7 +966,7 @@ TEST_F(TuyaWatchdogTest, UnansweredDatapointQueryDoesNotRestartTheInitialization
 // datapoint_query: false: the reply to the WiFi status ends the initialization, the query is not written
 TEST_F(TuyaWatchdogTest, WithoutDatapointQueryTheWifiStatusReplyEndsTheInitialization) {
   this->sut_.set_datapoint_query(false);
-  this->wifi_status_step_();
+  this->wifi_step_();
 
   this->mcu_(WIFI_STATE, {});
   delay(COMMAND_DELAY_MS + 5);
@@ -976,8 +976,21 @@ TEST_F(TuyaWatchdogTest, WithoutDatapointQueryTheWifiStatusReplyEndsTheInitializ
   EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 0U);
 }
 
+// datapoint_query: false and an MCU with a status pin: the working mode reply ends the initialization
+TEST_F(TuyaWatchdogTest, WithoutDatapointQueryTheWorkingModeReplyWithAStatusPinEndsTheInitialization) {
+  this->sut_.set_datapoint_query(false);
+  this->working_mode_step_();
+
+  this->mcu_(CONF_QUERY, {0x0E, 0x00});
+  delay(COMMAND_DELAY_MS + 5);
+  this->loop_();
+
+  EXPECT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DONE);
+  EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), 0U);
+}
+
 TEST_F(TuyaWatchdogTest, WifiStatusReplyStartsTheDatapointQuery) {
-  this->wifi_status_step_();
+  this->wifi_step_();
   this->allow_send_();
 
   this->mcu_(WIFI_STATE, {});
