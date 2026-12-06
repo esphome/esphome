@@ -359,7 +359,7 @@ esphome/components/lcd_menu/* @numo68
 esphome/components/ld2410/* @regevbr @sebcaps
 esphome/components/ld2410s/* @NovakIrs
 esphome/components/ld2412/* @Rihan9
-esphome/components/ld2420/* @descipher
+esphome/components/ld2420/* @descipher @GelidusResearch
 esphome/components/ld2450/* @hareeshmu
 esphome/components/ld2451/* @poolski
 esphome/components/ld2460/* @jesusvallejo
