@@ -39,6 +39,7 @@ test_uart_mock_ld2410s_recovery (the mock never answers the init commands):
 test_uart_mock_ld2410s_link_lost (the mock reports firmware 1.2.3):
   0. Firmware other than 1.1.1 logs a warning and the parameters are not read
   1. Short frames arriving for longer than the 5 s link timeout keep the link up
+  1a. The error text the module prints when it stops is logged once as an error
   2. 5 s of silence logs "No data for 5 s (0 frames dropped), starting over", sets the warning flag
      and sends a new config-mode start
 """
@@ -415,9 +416,12 @@ async def test_uart_mock_ld2410s_link_lost(
     restarted = loop.create_future()
     config_start_before_loss = 0
     other_firmware_warned = False
+    error_text_logged = 0
 
     def line_callback(line: str) -> None:
-        nonlocal config_start_before_loss, other_firmware_warned
+        nonlocal config_start_before_loss, other_firmware_warned, error_text_logged
+        if 'The module stopped with "Error State"' in line:
+            error_text_logged += 1
         if "Firmware 1.2.3 is not 1.1.1" in line:
             other_firmware_warned = True
         if (frame := _tx_frame(line)) is not None:
@@ -484,6 +488,8 @@ async def test_uart_mock_ld2410s_link_lost(
         assert silence >= LINK_TIMEOUT_S - 0.5, (
             f"Link declared lost {silence:.2f} s after the last frame"
         )
+
+        assert error_text_logged == 1
 
         # The init sequence starts over with a new config-mode start
         assert config_start_before_loss == 1, tx_frames

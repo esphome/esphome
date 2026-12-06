@@ -103,6 +103,8 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   void next_step_(uint32_t now);
   uint16_t current_command_() const;
   void send_command_(uint16_t command);
+  /// Logs once when the bytes outside a frame start an error text the module prints when it stops.
+  void check_error_text_(uint8_t c);
   void publish_target_(bool target, uint16_t distance);
 #ifdef USE_LD2410S_PARAMETERS
   void publish_parameters_();
@@ -116,6 +118,7 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint32_t next_send_at_{0};
   uint32_t last_frame_at_{0};
   uint32_t last_rx_{0};
+  uint32_t error_text_{0};  // the last four bytes outside a frame
 #ifdef USE_LD2410S_PARAMETERS
   uint32_t parameters_changed_at_{0};
   uint32_t presence_held_at_{0};
@@ -129,6 +132,7 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint8_t failed_inits_{0};    // restarts of the init since the last one that finished, up to MAX_FAILED_INITS
   bool awaiting_ack_{false};
   bool init_done_{false};
+  bool error_text_logged_{false};
 #ifdef USE_LD2410S_PARAMETERS
   bool firmware_supported_{false};  // the module reported firmware 1.1.1
   bool parameters_known_{false};    // the module answered the parameter read at least once

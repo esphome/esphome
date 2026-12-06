@@ -4,6 +4,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::ld2410s {
 
@@ -85,6 +86,16 @@ static constexpr uint32_t PRESENCE_HOLD_MS = 10000;
 #endif
 
 static constexpr uint8_t DATA_TYPE_STANDARD = 0x01;
+static constexpr uint32_t FLUSH_GAP_MS = 250;  // idle time before a partial frame is searched, as in read_frames()
+// The module prints these as text on its UART when it stops: "========= Error State =========",
+// "PY32_SPI_Read_Regs Error", "Error: ..."; matched on the first four characters outside a frame
+static constexpr uint32_t ERROR_TEXT_STARTS[] PROGMEM = {
+    encode_uint32('=', '=', '=', '='),
+    encode_uint32('P', 'Y', '3', '2'),
+    encode_uint32('E', 'r', 'r', 'o'),
+};
+static constexpr uint8_t ERROR_TEXT_COUNT = sizeof(ERROR_TEXT_STARTS) / sizeof(ERROR_TEXT_STARTS[0]);
+PROGMEM_STRING_TABLE(ErrorTextNames, "Error State", "PY32 SPI error", "Error");
 
 void LD2410SComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "LD2410S:");
@@ -110,8 +121,18 @@ void LD2410SComponent::dump_config() {
 void LD2410SComponent::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   auto handler = [this](const uint8_t *frame, size_t len) { return this->handle_frame_(frame, len); };
-  if (!this->read_frames<16>(this->reader_, handler, now, this->last_rx_)) {
-    ESP_LOGV(TAG, "UART read failed");
+  // read_frames() with the bytes outside a frame also going to the error text check
+  if (const size_t count = this->available()) {
+    this->last_rx_ = now;
+    auto on_byte = [this, &handler](uint8_t c) {
+      this->check_error_text_(c);
+      this->reader_.feed(c, handler);
+    };
+    if (!this->read_available<16>(on_byte, count)) {
+      ESP_LOGV(TAG, "UART read failed");
+    }
+  } else if (this->reader_.length() != 0 && now - this->last_rx_ >= FLUSH_GAP_MS) {
+    this->reader_.flush(handler);
   }
   if (this->sequence_ == nullptr) {
     if (!this->init_done_) {
@@ -343,6 +364,7 @@ bool LD2410SComponent::handle_frame_(const uint8_t *frame, uint8_t len) {
   }
   this->last_frame_at_ = App.get_loop_component_start_time();
   this->dropped_frames_ = 0;
+  this->error_text_logged_ = false;
   return true;
 }
 
@@ -518,6 +540,25 @@ bool LD2410SComponent::handle_version_(const uint8_t *values, uint16_t len) {
   PUBLISH_STATE(this->version_text_sensor_, version);
 #endif
   return true;
+}
+
+void LD2410SComponent::check_error_text_(uint8_t c) {
+  // Bytes inside a frame break the run; the reader holds no partial frame while it looks for a header.
+  // shortcut: text that follows a frame cut short is taken into that frame and missed; counting frame bytes too would
+  // let energy values match by chance. Upgrade if the module is seen stopping in the middle of a frame.
+  this->error_text_ = this->reader_.length() == 0 ? (this->error_text_ << 8) | c : 0;
+  if (this->error_text_logged_)
+    return;
+  for (uint8_t i = 0; i < ERROR_TEXT_COUNT; i++) {
+    uint32_t start;
+    progmem_memcpy(&start, &ERROR_TEXT_STARTS[i], sizeof(start));
+    if (start == this->error_text_) {
+      ESP_LOGE(TAG, "The module stopped with \"%s\", switch its power off and on",
+               LOG_STR_ARG(ErrorTextNames::get_log_str(i)));
+      this->error_text_logged_ = true;  // until the next accepted data frame
+      return;
+    }
+  }
 }
 
 void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
