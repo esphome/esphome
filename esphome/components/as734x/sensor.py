@@ -56,10 +56,10 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_AS734X_ID): cv.use_id(AS734XComponent),
         cv.Optional(CONF_COUNTS, default={}): cv.Schema(
-            {cv.Optional(band): _COUNTS_SENSOR for band in BANDS_43}
+            cv.indexed_keys(BANDS_43, _COUNTS_SENSOR)
         ),
         cv.Optional(CONF_BASIC_COUNTS, default={}): cv.Schema(
-            {cv.Optional(band): _BASIC_COUNTS_SENSOR for band in BANDS_43}
+            cv.indexed_keys(BANDS_43, _BASIC_COUNTS_SENSOR)
         ),
         cv.Optional(CONF_SATURATION_LEVEL): sensor.sensor_schema(
             kind=sensor.PERCENT, icon=ICON_SATURATION

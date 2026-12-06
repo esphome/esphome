@@ -23,13 +23,13 @@ CONFIG_SCHEMA = {
         default_restore_mode="DISABLED",
         entity_category=ENTITY_CATEGORY_CONFIG,
     ).extend(
-        {
-            # The switch shows the state the amplifier publishes, so the restore options have no effect
-            cv.Optional(key): cv.invalid(
+        # The switch shows the state the amplifier publishes, so the restore options have no effect
+        cv.indexed_keys(
+            (CONF_RESTORE_MODE, CONF_RESTORE_STATE, CONF_INITIAL_STATE),
+            cv.invalid(
                 "Not supported: the activate switch shows the amplifier's state, which is ON after every boot"
-            )
-            for key in (CONF_RESTORE_MODE, CONF_RESTORE_STATE, CONF_INITIAL_STATE)
-        }
+            ),
+        )
     ),
 }
 

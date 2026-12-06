@@ -16,13 +16,13 @@ ICON_SCREEN_ROTATION = "mdi:screen-rotation"
 ORIENTATION_SENSORS = (CONF_ORIENTATION_XY, CONF_ORIENTATION_Z)
 
 CONFIG_SCHEMA = MSA_SENSOR_SCHEMA.extend(
-    {
-        cv.Optional(sensor): cv.maybe_simple_value(
+    cv.indexed_keys(
+        ORIENTATION_SENSORS,
+        cv.maybe_simple_value(
             text_sensor.text_sensor_schema(icon=ICON_SCREEN_ROTATION),
             key=CONF_NAME,
-        )
-        for sensor in ORIENTATION_SENSORS
-    }
+        ),
+    )
 )
 
 

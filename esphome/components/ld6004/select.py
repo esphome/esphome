@@ -1,8 +1,6 @@
 from esphome.components import select
 from esphome.components.ld600x import entities
 from esphome.components.ld600x.const import CONF_WORK_MODE
-import esphome.config_validation as cv
-from esphome.const import ENTITY_CATEGORY_CONFIG
 from esphome.types import ConfigType
 
 from . import LD6004Component
@@ -33,14 +31,7 @@ P20_MODE_OPTIONS = (
 )
 
 CONFIG_SCHEMA = entities.select_schema(
-    LD6004Component,
-    CONF_LD6004_ID,
-    extra={
-        cv.Optional(key): select.select_schema(
-            select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
-        )
-        for key in (CONF_WORK_MODE, CONF_P20_MODE)
-    },
+    LD6004Component, CONF_LD6004_ID, extra_keys=(CONF_WORK_MODE, CONF_P20_MODE)
 )
 FINAL_VALIDATE_SCHEMA = entities.unique_settings_final_validate(
     select.DOMAIN, CONF_LD6004_ID, "ld6004"

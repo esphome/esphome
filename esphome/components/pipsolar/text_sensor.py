@@ -32,7 +32,7 @@ TYPES = [
 ]
 
 CONFIG_SCHEMA = PIPSOLAR_COMPONENT_SCHEMA.extend(
-    {cv.Optional(type): text_sensor.text_sensor_schema() for type in TYPES}
+    cv.indexed_keys(TYPES, text_sensor.text_sensor_schema())
 )
 
 

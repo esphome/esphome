@@ -31,7 +31,7 @@ accel_schema = cv.maybe_simple_value(
 
 
 CONFIG_SCHEMA = MSA_SENSOR_SCHEMA.extend(
-    {cv.Optional(sensor): accel_schema for sensor in ACCELERATION_SENSORS}
+    cv.indexed_keys(ACCELERATION_SENSORS, accel_schema)
 )
 
 

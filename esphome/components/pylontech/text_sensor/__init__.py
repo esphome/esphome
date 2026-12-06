@@ -22,7 +22,7 @@ MARKERS: list[str] = [
 
 CONFIG_SCHEMA = PYLONTECH_COMPONENT_SCHEMA.extend(
     {cv.GenerateID(): cv.declare_id(PylontechTextSensor)}
-).extend({cv.Optional(marker): text_sensor.text_sensor_schema() for marker in MARKERS})
+).extend(cv.indexed_keys(MARKERS, text_sensor.text_sensor_schema()))
 
 
 async def to_code(config: ConfigType) -> None:
