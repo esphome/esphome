@@ -51,9 +51,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     "cse7766",
     baud_rate=4800,
     require_rx=True,
-    data_bits=8,
-    parity="EVEN",
-    stop_bits=1,
+    framing=uart.Framing.F_8E1,
 )
 
 
