@@ -215,6 +215,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   cycle summary)
 - `crash_report/` (crash buttons, report fetch over the API)
 - `crash_report/quiet_then_subscribe.py` (drains a crash record, then subscribes to logs only after N quiet reboots)
+- `crc16/` (crc16 and crc16be vector and timing header, modbus package on the USB bridge UART, modbus server
+  simulator with corrupted responses, reference values, published value matcher, load instruction lister)
 - `crc32/` (vector header and package)
 - `cse7766/` (API observer with ping, plug counter package, OTA/observe/reboot phase runner, per-entity summary, load
   wait, simulated chip with tagged cases, parser model and late-line recount)

@@ -63,6 +63,8 @@ climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
 cover_triggers/*.txt
 cover_triggers/*.yaml
+crc16/*-api.txt
+crc16/*-mb.jsonl
 cse7766/*.sum
 cse7766/obs-*.txt
 cse7766/ping-*.txt
