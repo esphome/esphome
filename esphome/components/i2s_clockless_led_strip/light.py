@@ -6,7 +6,7 @@ from esphome.components import esp32, light
 from esphome.components.const import CONF_CHANNEL_COLORS
 import esphome.config_validation as cv
 from esphome.const import CONF_NUM_LEDS, CONF_OUTPUT_ID, CONF_PIN
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 from esphome.types import ConfigType
 
 from . import DOMAIN
@@ -52,10 +52,7 @@ class I2SClocklessLedStripData:
     num_ports: int = 0
 
 
-def _get_data() -> I2SClocklessLedStripData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = I2SClocklessLedStripData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, I2SClocklessLedStripData)
 
 
 def _final_validate(_: ConfigType) -> None:
@@ -75,11 +72,19 @@ async def to_code(config: ConfigType) -> None:
     esp32.include_builtin_idf_component("esp_driver_i2s")
     esp32.add_idf_sdkconfig_option("CONFIG_I2S_ISR_IRAM_SAFE", True)
 
+    num_leds = config[CONF_NUM_LEDS]
+    channel_colors = config[CONF_CHANNEL_COLORS]
     var = cg.new_Pvariable(
         config[CONF_OUTPUT_ID],
+        cg.static_buffer(
+            config[CONF_OUTPUT_ID],
+            cg.uint8,
+            i2s_clockless_led_strip_ns.buffer_bytes(num_leds, len(channel_colors)),
+            align=4,
+        ),
         config[CONF_PIN],
-        config[CONF_NUM_LEDS],
-        light.channel_colors_struct(config[CONF_CHANNEL_COLORS]),
+        num_leds,
+        light.channel_colors_struct(channel_colors),
     )
 
     await light.register_light(var, config)

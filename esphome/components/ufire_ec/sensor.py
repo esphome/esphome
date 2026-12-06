@@ -1,17 +1,15 @@
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import i2c, sensor
+from esphome.components.const import CONF_TEMPERATURE_SENSOR
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_EC,
-    CONF_ID,
     CONF_TEMPERATURE,
     CONF_TEMPERATURE_COMPENSATION,
     DEVICE_CLASS_EMPTY,
-    DEVICE_CLASS_TEMPERATURE,
     ICON_EMPTY,
     STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
     UNIT_MILLISIEMENS_PER_CENTIMETER,
 )
 from esphome.types import ConfigType
@@ -19,7 +17,6 @@ from esphome.types import ConfigType
 DEPENDENCIES = ["i2c"]
 
 CONF_SOLUTION = "solution"
-CONF_TEMPERATURE_SENSOR = "temperature_sensor"
 CONF_TEMPERATURE_COEFFICIENT = "temperature_coefficient"
 
 ufire_ec_ns = cg.esphome_ns.namespace("ufire_ec")
@@ -32,10 +29,7 @@ CONFIG_SCHEMA = (
         {
             cv.GenerateID(): cv.declare_id(UFireECComponent),
             cv.Exclusive(CONF_TEMPERATURE, "temperature"): sensor.sensor_schema(
-                unit_of_measurement=UNIT_CELSIUS,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                state_class=STATE_CLASS_MEASUREMENT,
-                accuracy_decimals=1,
+                kind=sensor.TEMPERATURE
             ),
             cv.Optional(CONF_EC): sensor.sensor_schema(
                 unit_of_measurement=UNIT_MILLISIEMENS_PER_CENTIMETER,
@@ -59,8 +53,7 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await i2c.new_i2c_component(config)
     cg.add(var.set_temperature_compensation(config[CONF_TEMPERATURE_COMPENSATION]))
     cg.add(var.set_temperature_coefficient(config[CONF_TEMPERATURE_COEFFICIENT]))
 
@@ -69,10 +62,8 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_EC, var.set_ec_sensor)
 
     await cg.add_variable(
-        var.set_temperature_sensor_external, config.get(CONF_TEMPERATURE_SENSOR)
+        var.set_external_temperature_sensor, config.get(CONF_TEMPERATURE_SENSOR)
     )
-
-    await i2c.register_i2c_device(var, config)
 
 
 UFIRE_EC_CALIBRATE_PROBE_SCHEMA = cv.Schema(

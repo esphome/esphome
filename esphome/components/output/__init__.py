@@ -15,7 +15,7 @@ from esphome.const import (
     CONF_MIN_POWER,
     CONF_POWER_SUPPLY,
 )
-from esphome.core import CORE, ID
+from esphome.core import CORE, ID, core_data_accessor
 from esphome.core.entity_helpers import ApplyEntity, SubEntities
 from esphome.cpp_generator import MockObj, SafeExpType
 import esphome.final_validate as fv
@@ -33,10 +33,7 @@ class OutputData:
     power_scaling: bool = False
 
 
-def _get_data() -> OutputData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = OutputData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, OutputData)
 
 
 BINARY_OUTPUT_SCHEMA = cv.Schema(
@@ -132,18 +129,37 @@ BINARY_OUTPUT_ACTION_SCHEMA = maybe_simple_id(
 
 
 def final_validate_unique_channel(
-    *, platform: str, hub_key: str
+    *,
+    platform: str,
+    hub_key: str,
+    channel_key: str = CONF_CHANNEL,
+    channel_count: Callable[[ConfigType], int] | None = None,
 ) -> Callable[[ConfigType], ConfigType]:
     """Reject a second output of platform on the same channel of one hub.
 
-    Two outputs on one channel would overwrite each other's value.
+    Two outputs on one channel would overwrite each other's value. With channel_count,
+    which maps the hub's config to its number of channels, also reject channels past it.
     """
-    return fv.unique_platform_key(
+    unique = fv.unique_platform_key(
         domain=DOMAIN,
         platform=platform,
-        keys=(hub_key, CONF_CHANNEL),
-        message="Channel '{1}' of '{0}' is already used by another output",
+        keys=(hub_key, channel_key),
+        message=f"{channel_key.capitalize()} '{{1}}' of '{{0}}' is already used by another output",
     )
+    if channel_count is None:
+        return unique
+
+    def validator(config: ConfigType) -> ConfigType:
+        hub_id = config[hub_key]
+        count = channel_count(fv.get_declaring_config(hub_id))
+        if config[channel_key] >= count:
+            raise cv.Invalid(
+                f"{channel_key.capitalize()} must be less than {count}, the number of channels of '{hub_id}'",
+                path=[channel_key],
+            )
+        return unique(config)
+
+    return validator
 
 
 def _enable_power_scaling(config: ConfigType) -> ConfigType:
