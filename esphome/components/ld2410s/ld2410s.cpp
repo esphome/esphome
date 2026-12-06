@@ -44,14 +44,15 @@ static_assert(sizeof(PARAMETER_SCALES) / sizeof(PARAMETER_SCALES[0]) == PARAMETE
 // The version answer: 4 bytes device type, then major, minor and patch as 16-bit words
 static constexpr uint8_t VERSION_TYPE_SIZE = 4;
 static constexpr uint8_t VERSION_SIZE = VERSION_TYPE_SIZE + 3 * 2;
-
-// Everything the module needs at start: configuration mode on, read the version and parameters when
-// an entity shows them, pick the output mode, configuration mode off
-static constexpr uint16_t INIT_SEQUENCE[] PROGMEM = {
-    CONFIG_MODE_START_CMD,
-#ifdef USE_LD2410S_VERSION
-    VERSION_READ_CMD,
+#ifdef USE_LD2410S_PARAMETERS
+// The only firmware whose settings are known; any other one, older or newer, only passes on the reports
+static constexpr uint16_t SUPPORTED_FIRMWARE[] PROGMEM = {1, 1, 1};
 #endif
+
+// Everything the module needs at start: configuration mode on, read the version, read the parameters when an
+// entity shows them and the firmware is 1.1.1, pick the output mode, configuration mode off
+static constexpr uint16_t INIT_SEQUENCE[] PROGMEM = {
+    CONFIG_MODE_START_CMD,  VERSION_READ_CMD,
 #ifdef USE_LD2410S_PARAMETERS
     PARAMETERS_READ_CMD,
 #endif
@@ -139,6 +140,10 @@ bool LD2410SComponent::set_parameter(Parameter parameter, uint8_t value) {
   // All six are written together, so the other five must be the module's own values
   if (!this->init_done_) {
     ESP_LOGW(TAG, "Parameters not read yet, change ignored");
+    return false;
+  }
+  if (!this->firmware_supported_) {
+    ESP_LOGW(TAG, "Settings are only changed on firmware 1.1.1");
     return false;
   }
   if (!this->parameters_known_) {
@@ -245,6 +250,12 @@ void LD2410SComponent::run_sequence_(uint32_t now) {
     return;
   }
   const uint16_t command = this->current_command_();
+#ifdef USE_LD2410S_PARAMETERS
+  if (command == PARAMETERS_READ_CMD && !this->firmware_supported_) {
+    this->next_step_(now);
+    return;
+  }
+#endif
   if (this->awaiting_ack_) {
     if (++this->step_timeouts_ > STEP_MAX_TIMEOUTS) {
       ESP_LOGW(TAG, "No acknowledgement for command %04X, starting over in %" PRIu32 " s", command,
@@ -391,16 +402,18 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
   if (command == PARAMETERS_READ_CMD && !this->handle_parameters_(&payload[4], len - 4))
     return false;
 #endif
-#ifdef USE_LD2410S_VERSION
   if (command == VERSION_READ_CMD && !this->handle_version_(&payload[4], len - 4))
     return false;
-#endif
+  this->next_step_(App.get_loop_component_start_time());
+  return true;
+}
+
+void LD2410SComponent::next_step_(uint32_t now) {
   this->awaiting_ack_ = false;
   this->step_timeouts_ = 0;
-  const uint32_t now = App.get_loop_component_start_time();
   this->next_send_at_ = now + COMMAND_GAP_MS;
   if (++this->step_ < this->sequence_len_) {
-    return true;
+    return;
   }
   const bool was_init = this->sequence_ == INIT_SEQUENCE;
   this->sequence_ = nullptr;
@@ -412,7 +425,6 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
     this->status_clear_error();
     this->status_clear_warning();
   }
-  return true;
 }
 
 #ifdef USE_LD2410S_PARAMETERS
@@ -451,7 +463,6 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
 }
 #endif
 
-#ifdef USE_LD2410S_VERSION
 // Returns false when the answer is cut short
 bool LD2410SComponent::handle_version_(const uint8_t *values, uint16_t len) {
   if (len < VERSION_SIZE) {
@@ -459,14 +470,26 @@ bool LD2410SComponent::handle_version_(const uint8_t *values, uint16_t len) {
     return false;
   }
   const uint8_t *v = &values[VERSION_TYPE_SIZE];
+  uint16_t firmware[3];
+  for (uint8_t i = 0; i < 3; i++) {
+    firmware[i] = encode_uint16(v[i * 2 + 1], v[i * 2]);
+  }
   char version[18];
-  snprintf(version, sizeof(version), "%u.%u.%u", encode_uint16(v[1], v[0]), encode_uint16(v[3], v[2]),
-           encode_uint16(v[5], v[4]));
+  snprintf(version, sizeof(version), "%u.%u.%u", firmware[0], firmware[1], firmware[2]);
   ESP_LOGD(TAG, "Firmware %s", version);
+#ifdef USE_LD2410S_PARAMETERS
+  uint16_t supported[3];
+  progmem_memcpy(supported, SUPPORTED_FIRMWARE, sizeof(supported));
+  this->firmware_supported_ = memcmp(firmware, supported, sizeof(firmware)) == 0;
+  if (!this->firmware_supported_) {
+    ESP_LOGW(TAG, "Firmware %s is not 1.1.1, the settings are not read or changed", version);
+  }
+#endif
+#ifdef USE_LD2410S_VERSION
   PUBLISH_STATE(this->version_text_sensor_, version);
+#endif
   return true;
 }
-#endif
 
 void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
 #ifdef USE_BINARY_SENSOR

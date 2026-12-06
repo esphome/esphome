@@ -45,8 +45,11 @@ class FakeUART : public uart::UARTComponent {
     // Six 32-bit values, each within a byte: nearest gate 1, farthest gate 8, no delay 10 s, 2 Hz and 2 Hz, speed 5
     if (command == 0x0071 && payload[0] == 0x71)
       payload.insert(payload.end(), {1, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5, 0, 0, 0});
-    if (command == 0x0000 && payload[0] == 0x00)  // device type and three version words
-      payload.insert(payload.end(), size_t{10}, uint8_t{0});
+    if (command == 0x0000 && payload[0] == 0x00) {  // device type and three version words
+      payload.insert(payload.end(), size_t{4}, uint8_t{0});
+      for (uint8_t part : this->firmware)
+        payload.insert(payload.end(), {part, 0});
+    }
     std::vector<uint8_t> frame = {0xFD, 0xFC, 0xFB, 0xFA, static_cast<uint8_t>(payload.size()), 0x00};
     frame.insert(frame.end(), payload.begin(), payload.end());
     frame.insert(frame.end(), {0x04, 0x03, 0x02, 0x01});
@@ -72,6 +75,7 @@ class FakeUART : public uart::UARTComponent {
   std::vector<std::vector<uint8_t>> frames;
   uint16_t wake_on{0xFFFF};  // a command answered once with the wake-up acknowledgement
   bool silent{false};        // a module that locked up answers nothing
+  uint8_t firmware[3]{1, 1, 1};
 
  protected:
   std::vector<uint8_t> rx_;
@@ -285,6 +289,24 @@ TEST_F(LD2410SWriteTest, ModuleThatDoesNotAnswerIsAnError) {
   this->run_init_(now + 16000);
   EXPECT_FALSE(this->radar_.status_has_error());
   EXPECT_FALSE(this->radar_.status_has_warning());
+}
+
+// Firmware other than exactly 1.1.1, older or newer, only passes on the reports: no parameter read, no write
+TEST_F(LD2410SWriteTest, OtherFirmwareOnlyPassesReports) {
+  for (uint8_t minor : {0, 2}) {
+    LD2410SComponent radar;
+    FakeUART uart;
+    radar.set_uart_parent(&uart);
+    uart.firmware[1] = minor;
+    uint32_t now = START_FAR_FROM_WRAP;
+    for (int pass = 0; pass < 10; pass++, now += STEP_MS) {
+      LoopBlockingGuard guard{nullptr, nullptr, now};
+      radar.loop();
+    }
+    EXPECT_EQ(uart.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x007A, 0x00FE}));
+    EXPECT_FALSE(radar.status_has_warning());
+    EXPECT_FALSE(radar.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  }
 }
 
 }  // namespace esphome::ld2410s::testing

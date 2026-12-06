@@ -35,7 +35,7 @@ uart_mock:
                                                   0x50, 0, 0, 0, 0x50, 0, 0, 0, 0x05, 0, 0, 0};
             static int reads = 0;
             // Version read: the first one is answered with the wake-up acknowledgement of a sleeping module, so
-            // it is resent; the resend gets device type 1 and firmware 1.2.3
+            // it is resent; the resend gets device type 1 and firmware 1.1.1
             static int version_reads = 0;
             if (data == std::vector<uint8_t>{0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0x00, 0x00, 0x04, 0x03, 0x02, 0x01}) {
               if (++version_reads == 1) {
@@ -46,7 +46,7 @@ uart_mock:
               }
               id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>{
                   0xFD, 0xFC, 0xFB, 0xFA, 0x0E, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00,
-                  0x02, 0x00, 0x03, 0x00, 0x04, 0x03, 0x02, 0x01});
+                  0x01, 0x00, 0x01, 0x00, 0x04, 0x03, 0x02, 0x01});
               return;
             }
             if (data.size() == 48 && data[6] == 0x70) {

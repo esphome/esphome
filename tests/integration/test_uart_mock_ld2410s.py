@@ -36,7 +36,8 @@ test_uart_mock_ld2410s_recovery (the mock never answers the init commands):
   6. 100 bytes that never start a header are skipped
   7. A standard frame of the largest size that fits (86 byte payload) is accepted
 
-test_uart_mock_ld2410s_link_lost:
+test_uart_mock_ld2410s_link_lost (the mock reports firmware 1.2.3):
+  0. Firmware other than 1.1.1 logs a warning and the parameters are not read
   1. Short frames arriving for longer than the 5 s link timeout keep the link up
   2. 5 s of silence logs "No data for 5 s (0 frames dropped), starting over", sets the warning flag
      and sends a new config-mode start
@@ -114,7 +115,7 @@ REJECTED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(20, 10), CONFIG_END_T
 # Logged once the version and parameter answers are parsed
 PARSED_ANSWERS = [
     "Module woke up, resending command 0000",
-    "Firmware 1.2.3",
+    "Firmware 1.1.1",
     "Parameter answer too short (4 bytes)",
     "Parameters: gates 0 to 16, no delay 10 s",
 ]
@@ -413,9 +414,12 @@ async def test_uart_mock_ld2410s_link_lost(
     warning_set_after_loss = loop.create_future()
     restarted = loop.create_future()
     config_start_before_loss = 0
+    other_firmware_warned = False
 
     def line_callback(line: str) -> None:
-        nonlocal config_start_before_loss
+        nonlocal config_start_before_loss, other_firmware_warned
+        if "Firmware 1.2.3 is not 1.1.1" in line:
+            other_firmware_warned = True
         if (frame := _tx_frame(line)) is not None:
             tx_frames.append(frame)
             if frame == CONFIG_START_TX and link_lost.done() and not restarted.done():
@@ -462,6 +466,8 @@ async def test_uart_mock_ld2410s_link_lost(
             has_target=collector.binary_states["has_target"],
         )
         assert collector.binary_states["has_target"] == EXPECTED_LINK_PRESENCE
+        assert other_firmware_warned
+        assert PARAMETERS_READ_TX not in tx_frames, tx_frames
 
         lost_at = await wait_or_fail(
             link_lost, 7.0, "No link-lost warning", tx_frames=tx_frames

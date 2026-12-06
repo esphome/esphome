@@ -90,9 +90,7 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_LD2410S_PARAMETERS
   bool handle_parameters_(const uint8_t *values, uint16_t len);
 #endif
-#ifdef USE_LD2410S_VERSION
   bool handle_version_(const uint8_t *values, uint16_t len);
-#endif
   void count_dropped_frame_() {
     if (this->dropped_frames_ < UINT8_MAX) {
       this->dropped_frames_++;
@@ -101,6 +99,8 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   void start_sequence_(const uint16_t *sequence, uint8_t length, uint32_t now);
   void restart_init_(uint32_t at);
   void run_sequence_(uint32_t now);
+  /// Moves to the next command of the sequence, after the pause; ends the sequence after its last command.
+  void next_step_(uint32_t now);
   uint16_t current_command_() const;
   void send_command_(uint16_t command);
   void publish_target_(bool target, uint16_t distance);
@@ -118,8 +118,6 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint32_t last_rx_{0};
 #ifdef USE_LD2410S_PARAMETERS
   uint32_t parameters_changed_at_{0};
-#endif
-#ifdef USE_LD2410S_PARAMETERS
   uint8_t parameters_[PARAMETER_COUNT]{};  // all fit a byte: gates, seconds, tenths of a hertz, speed
 #endif
   LengthFrameReader<RX_BUFFER_SIZE, ld24xx::CmdFrameFormat, ld24xx::DataFrameFormat, ShortDataFrameFormat> reader_;
@@ -131,7 +129,8 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   bool awaiting_ack_{false};
   bool init_done_{false};
 #ifdef USE_LD2410S_PARAMETERS
-  bool parameters_known_{false};  // the module answered the parameter read at least once
+  bool firmware_supported_{false};  // the module reported firmware 1.1.1
+  bool parameters_known_{false};    // the module answered the parameter read at least once
   bool parameters_dirty_{false};
 #endif
 };
