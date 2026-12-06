@@ -57,17 +57,15 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_ES8388_SELECT")
     hub = await cg.get_variable(config[CONF_ES8388_ID])
-    selects = select.sub_selects(config, parent=hub)
+    selects = select.sub_selects(config, parent=hub, hub=hub)
     await selects(
         CONF_DAC_OUTPUT,
-        hub.set_dac_output_select,
         options=DAC_OUTPUT_OPTION_NAMES,
         apply="set_dac_output(static_cast<es8388::DacOutputLine>(index))",
         publish="before",
     )
     await selects(
         CONF_ADC_INPUT_MIC,
-        hub.set_adc_input_mic_select,
         options=ADC_INPUT_MIC_OPTION_NAMES,
         apply="set_adc_input_mic(static_cast<es8388::AdcInputMicLine>(index))",
         publish="before",

@@ -98,7 +98,7 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2420_ID])
-    numbers = number.sub_numbers(config, parent=hub)
+    numbers = number.sub_numbers(config, parent=hub, hub=hub)
     await numbers(
         CONF_PRESENCE_TIMEOUT,
         hub.set_gate_timeout_number,
@@ -110,14 +110,12 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_MIN_GATE_DISTANCE,
-        hub.set_min_gate_distance_number,
         min_value=0,
         max_value=15,
         step=1,
     )
     await numbers(
         CONF_MAX_GATE_DISTANCE,
-        hub.set_max_gate_distance_number,
         min_value=1,
         max_value=15,
         step=1,
@@ -150,7 +148,6 @@ async def to_code(config: ConfigType) -> None:
     if config.get(CONF_GATE_SELECT):
         await numbers(
             CONF_GATE_SELECT,
-            hub.set_gate_select_number,
             min_value=0,
             max_value=15,
             step=1,

@@ -35,16 +35,14 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
-    switches = switch.sub_switches(config, parent=hub)
+    switches = switch.sub_switches(config, parent=hub, hub=hub)
     await switches(
         CONF_BLUETOOTH,
-        hub.set_bluetooth_switch,
         apply="set_bluetooth(state)",
         publish="before",
     )
     await switches(
         CONF_MULTI_TARGET,
-        hub.set_multi_target_switch,
         apply="set_multi_target(state)",
         publish="before",
     )

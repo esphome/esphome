@@ -34,12 +34,9 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR60FDA2_ID])
-    buttons = button.sub_buttons(config, parent=hub)
+    buttons = button.sub_buttons(config, parent=hub, hub=hub)
     await buttons(
         CONF_GET_RADAR_PARAMETERS,
-        hub.set_get_radar_parameters_button,
         apply="get_radar_parameters()",
     )
-    await buttons(
-        CONF_FACTORY_RESET, hub.set_factory_reset_button, apply="factory_reset()"
-    )
+    await buttons(CONF_FACTORY_RESET, apply="factory_reset()")
