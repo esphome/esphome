@@ -80,6 +80,11 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   void control_response_speed(select::Select *select, size_t index);
 #endif
 #endif
+#ifdef USE_LD2410S_FACTORY_RESET
+  /// Writes every stored parameter and all four gate threshold tables with the values the module takes when its
+  /// settings flash is empty, then reads the parameters back.
+  void factory_reset();
+#endif
 
  protected:
   /// Returns false for bytes that are not a real frame.
@@ -97,6 +102,13 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
     }
   }
   void start_sequence_(const uint16_t *sequence, uint8_t length, uint32_t now);
+#ifdef USE_LD2410S_PARAMETERS
+  /// Starts a configuration session after the pause, keeping presence through the detection restart it causes.
+  void start_session_(const uint16_t *sequence, uint8_t length, uint32_t now);
+#endif
+#ifdef USE_LD2410S_FACTORY_RESET
+  void start_factory_reset_(uint32_t now);
+#endif
   void restart_init_(uint32_t at);
   void run_sequence_(uint32_t now);
   /// Moves to the next command of the sequence, after the pause; ends the sequence after its last command.
@@ -130,6 +142,10 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint8_t step_timeouts_{0};
   uint8_t dropped_frames_{0};  // since the last accepted data frame, saturates at 255
   uint8_t failed_inits_{0};    // sessions given up without an answer since the last init finished, up to 4
+#ifdef USE_LD2410S_FACTORY_RESET
+  uint8_t factory_reset_attempts_{0};  // sessions started for the pending reset
+  bool factory_reset_pending_{false};  // kept through a re-init, so an interrupted reset runs again
+#endif
   bool awaiting_ack_{false};
   bool init_done_{false};
   bool error_text_logged_{false};

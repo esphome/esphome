@@ -31,7 +31,42 @@ static constexpr uint8_t OUTPUT_MODE_MINIMAL_SIZE = 6;
 static constexpr uint8_t PARAMETER_KEY_SIZE = 2;
 static constexpr uint8_t PARAMETER_VALUE_SIZE = 4;
 static constexpr uint8_t PARAMETERS_WRITE_SIZE = PARAMETER_COUNT * (PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE);
+#ifdef USE_LD2410S_FACTORY_RESET
+// Each threshold table has its write command, two apart: trigger 0x72, confirm 0x74, hold 0x76, still 0x78
+static constexpr uint16_t THRESHOLD_FIRST_WRITE_CMD = 0x0072;
+static constexpr uint8_t THRESHOLD_TABLES = 4;
+static constexpr uint8_t GATE_COUNT = 16;
+static constexpr bool is_threshold_write_cmd(uint16_t command) {
+  return command >= THRESHOLD_FIRST_WRITE_CMD && command < THRESHOLD_FIRST_WRITE_CMD + 2 * THRESHOLD_TABLES &&
+         (command & 1) == 0;
+}
+// The values a module with firmware 1.1.1 takes by itself while its settings flash is empty: every stored parameter
+// (all but the state lock 0x00) as key and value, nearest gate first
+static constexpr uint8_t FACTORY_PARAMETER_COUNT = 13;
+static constexpr uint8_t FACTORY_PARAMETERS[FACTORY_PARAMETER_COUNT][2] PROGMEM = {
+    {0x0A, 0}, {0x05, 12}, {0x01, 4}, {0x02, 40}, {0x03, 2}, {0x04, 2},   {0x06, 40},
+    {0x07, 6}, {0x08, 1},  {0x09, 1}, {0x0B, 5},  {0x0C, 5}, {0x0D, 120},
+};
+// The same values in Parameter order
+static constexpr uint8_t FACTORY_COMMON_PARAMETERS[PARAMETER_COUNT] PROGMEM = {0, 12, 40, 40, 5, 5};
+// Gate thresholds in dB, in the order of their write commands
+static constexpr uint8_t FACTORY_THRESHOLDS[THRESHOLD_TABLES][GATE_COUNT] PROGMEM = {
+    {48, 42, 36, 34, 32, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31},  // trigger
+    {43, 40, 35, 35, 33, 33, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30},  // confirm
+    {45, 42, 36, 33, 32, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28},  // hold
+    {42, 38, 29, 28, 28, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25},  // still
+};
+// A threshold write carries all 16 gates; at 108 bytes it is the longest burst the module takes without a pause,
+// and a longer one can lock it up
+static constexpr uint8_t THRESHOLDS_WRITE_SIZE = GATE_COUNT * (PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE);
+static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + THRESHOLDS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
+static_assert(CMD_FRAME_MAX_SIZE == 108, "the module's longest burst");
+static_assert(FACTORY_PARAMETER_COUNT <= GATE_COUNT, "the factory parameters fit the frame");
+// Interrupted resets in a row before the reset is given up
+static constexpr uint8_t MAX_FACTORY_RESET_ATTEMPTS = 3;
+#else
 static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + PARAMETERS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
+#endif
 // Keys of the parameters, in Parameter order
 #ifdef USE_LD2410S_PARAMETERS
 static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x000A, 0x0005, 0x0006, 0x0002, 0x000C, 0x000B};
@@ -63,6 +98,14 @@ static constexpr uint16_t INIT_SEQUENCE[] PROGMEM = {
 // The read after the write publishes what the module stored
 static constexpr uint16_t WRITE_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, PARAMETERS_READ_CMD,
                                                       CONFIG_MODE_END_CMD};
+#endif
+#ifdef USE_LD2410S_FACTORY_RESET
+// One session, so an interrupted reset is never left half written; the read publishes what the module stored
+static constexpr uint16_t FACTORY_RESET_SEQUENCE[] PROGMEM = {
+    CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, 0x0072, 0x0074, 0x0076, 0x0078,
+    PARAMETERS_READ_CMD,   CONFIG_MODE_END_CMD};
+static constexpr uint8_t FACTORY_RESET_SEQUENCE_LENGTH =
+    sizeof(FACTORY_RESET_SEQUENCE) / sizeof(FACTORY_RESET_SEQUENCE[0]);
 #endif
 static constexpr uint8_t INIT_SEQUENCE_LENGTH = sizeof(INIT_SEQUENCE) / sizeof(INIT_SEQUENCE[0]);
 #ifdef USE_LD2410S_PARAMETERS
@@ -139,18 +182,14 @@ void LD2410SComponent::loop() {
       // Only the first init gets here; a frame shows the module is already up
       if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS)
         this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
+#ifdef USE_LD2410S_FACTORY_RESET
+    } else if (this->factory_reset_pending_) {
+      this->start_factory_reset_(now);
+#endif
 #ifdef USE_LD2410S_PARAMETERS
     } else if (this->parameters_dirty_ && this->parameters_known_ &&
                now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
-      // A second write while the first one's hold runs restarts the detection again, so the hold starts over
-      if (this->presence_held_ || this->target_) {
-        this->presence_held_ = true;
-        this->presence_held_at_ = now;
-      }
-      // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
-      // and after 2^31 ms the run_sequence_() check would read it as the future
-      const bool in_gap = this->next_send_at_ - now <= COMMAND_GAP_MS;
-      this->start_sequence_(WRITE_SEQUENCE, WRITE_SEQUENCE_LENGTH, in_gap ? this->next_send_at_ : now);
+      this->start_session_(WRITE_SEQUENCE, WRITE_SEQUENCE_LENGTH, now);
 #endif
     }
   }
@@ -249,6 +288,47 @@ void LD2410SComponent::control_response_speed(select::Select *select, size_t ind
 #endif
 #endif
 
+#ifdef USE_LD2410S_FACTORY_RESET
+void LD2410SComponent::factory_reset() {
+  if (!this->init_done_ || !this->firmware_supported_) {
+    ESP_LOGW(TAG, "Factory reset needs the module set up with firmware 1.1.1");
+    return;
+  }
+  ESP_LOGI(TAG, "Writing the factory settings");
+  progmem_memcpy(this->parameters_, FACTORY_COMMON_PARAMETERS, sizeof(this->parameters_));
+  this->parameters_known_ = true;
+  this->parameters_dirty_ = false;  // the reset writes these values; a change made after the press is written next
+  this->factory_reset_pending_ = true;
+  this->factory_reset_attempts_ = 0;
+  this->publish_parameters_();
+}
+
+void LD2410SComponent::start_factory_reset_(uint32_t now) {
+  if (++this->factory_reset_attempts_ > MAX_FACTORY_RESET_ATTEMPTS) {
+    ESP_LOGE(TAG, "Factory reset failed %u times, given up", MAX_FACTORY_RESET_ATTEMPTS);
+    this->factory_reset_pending_ = false;
+    // Ends the interrupted session and reads back what the module kept
+    this->restart_init_(now);
+    return;
+  }
+  this->start_session_(FACTORY_RESET_SEQUENCE, FACTORY_RESET_SEQUENCE_LENGTH, now);
+}
+#endif
+
+#ifdef USE_LD2410S_PARAMETERS
+void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, uint32_t now) {
+  // A second session while the first one's hold runs restarts the detection again, so the hold starts over
+  if (this->presence_held_ || this->target_) {
+    this->presence_held_ = true;
+    this->presence_held_at_ = now;
+  }
+  // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
+  // and after 2^31 ms the run_sequence_() check would read it as the future
+  const bool in_gap = this->next_send_at_ - now <= COMMAND_GAP_MS;
+  this->start_sequence_(sequence, length, in_gap ? this->next_send_at_ : now);
+}
+#endif
+
 void LD2410SComponent::restart_init_(uint32_t at) {
   this->init_done_ = false;
   this->status_set_warning();  // cleared again when the new init sequence is acknowledged
@@ -328,6 +408,16 @@ void LD2410SComponent::send_command_(uint16_t command) {
 #ifdef USE_LD2410S_PARAMETERS
     case PARAMETERS_READ_CMD:
     case PARAMETERS_WRITE_CMD:
+#ifdef USE_LD2410S_FACTORY_RESET
+      if (command == PARAMETERS_WRITE_CMD && this->sequence_ == FACTORY_RESET_SEQUENCE) {
+        for (const auto &entry : FACTORY_PARAMETERS) {
+          put_le16(frame + pos, progmem_read_byte(&entry[0]));
+          put_le32(frame + pos + PARAMETER_KEY_SIZE, progmem_read_byte(&entry[1]));
+          pos += PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE;
+        }
+        break;
+      }
+#endif
       for (uint8_t i = 0; i < PARAMETER_COUNT; i++) {
         put_le16(frame + pos, progmem_read_uint16(&PARAMETER_KEYS[i]));
         pos += 2;
@@ -341,6 +431,17 @@ void LD2410SComponent::send_command_(uint16_t command) {
       break;
 #endif
     default:
+#ifdef USE_LD2410S_FACTORY_RESET
+      if (is_threshold_write_cmd(command)) {
+        // The gate number is the key
+        const uint8_t *table = FACTORY_THRESHOLDS[(command - THRESHOLD_FIRST_WRITE_CMD) / 2];
+        for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
+          put_le16(frame + pos, gate);
+          put_le32(frame + pos + PARAMETER_KEY_SIZE, progmem_read_byte(&table[gate]));
+          pos += PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE;
+        }
+      }
+#endif
       break;
   }
   put_le16(frame + HEADER_FOOTER_SIZE, pos - LONG_PAYLOAD_POS);  // payload length
@@ -426,6 +527,16 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
     // A sleeping module drops the frame that wakes it and answers as if configuration mode had been asked for;
     // this also happens in the first session after a module restart, which ends after its first acknowledgement
     // Each such resend uses up a retry, so a module that answers nothing else still ends in a restart
+#ifdef USE_LD2410S_FACTORY_RESET
+    // The module left configuration mode in the middle of the reset; it starts again from the first write, in a new
+    // session, so the module never keeps a mix of old and factory values
+    if (command_word == (CONFIG_MODE_START_CMD | CMD_CONFIRMATION) && this->sequence_ == FACTORY_RESET_SEQUENCE &&
+        this->step_ != 0) {
+      ESP_LOGW(TAG, "Factory reset interrupted at command %04X, starting it again", command);
+      this->start_factory_reset_(App.get_loop_component_start_time() + COMMAND_GAP_MS);
+      return true;
+    }
+#endif
     if (command_word == (CONFIG_MODE_START_CMD | CMD_CONFIRMATION) && this->step_timeouts_ < STEP_MAX_TIMEOUTS) {
       ESP_LOGD(TAG, "Module woke up, resending command %04X", command);
       this->step_timeouts_++;
@@ -437,11 +548,16 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
     return true;
   }
 #ifdef USE_LD2410S_PARAMETERS
-  if (ack != 0 && command == PARAMETERS_WRITE_CMD) {
+#ifdef USE_LD2410S_FACTORY_RESET
+  const bool write = command == PARAMETERS_WRITE_CMD || is_threshold_write_cmd(command);
+#else
+  const bool write = command == PARAMETERS_WRITE_CMD;
+#endif
+  if (ack != 0 && write) {
     // Resending the same values would be rejected again; read the module's own values back, which republishes
     // them. The init leaves configuration mode at its end: the module would miss a command sent right away,
-    // within the pause it takes after every acknowledgement
-    ESP_LOGW(TAG, "Module rejected the parameters, ack %04X", ack);
+    // within the pause it takes after every acknowledgement. A factory reset runs again after it.
+    ESP_LOGW(TAG, "Module rejected the values of command %04X, ack %04X", command, ack);
     this->restart_init_(App.get_loop_component_start_time() + COMMAND_GAP_MS);
     return true;
   }
@@ -470,6 +586,12 @@ void LD2410SComponent::next_step_(uint32_t now) {
     return;
   }
   const bool was_init = this->sequence_ == INIT_SEQUENCE;
+#ifdef USE_LD2410S_FACTORY_RESET
+  if (this->sequence_ == FACTORY_RESET_SEQUENCE) {
+    ESP_LOGI(TAG, "Factory settings written");
+    this->factory_reset_pending_ = false;
+  }
+#endif
   this->sequence_ = nullptr;
   if (was_init) {
     ESP_LOGD(TAG, "Setup done");

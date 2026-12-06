@@ -503,4 +503,77 @@ TEST_F(LD2410SWriteTest, RejectedWriteKeepsThePause) {
             CONFIG_MODE_ON);
 }
 
+#ifdef USE_LD2410S_FACTORY_RESET
+static const std::vector<uint16_t> FACTORY_RESET_COMMANDS = {0x00FF, 0x0070, 0x0072, 0x0074,
+                                                             0x0076, 0x0078, 0x0071, 0x00FE};
+// Command frames: 8 bytes before the first key, then a 2-byte key and a 4-byte value per entry
+static constexpr size_t entry_pos(size_t entry) { return 8 + entry * 6; }
+
+// Every stored parameter and all four threshold tables go out in one session, nearest gate first, and are read back
+TEST_F(LD2410SWriteTest, FactoryResetWritesEverythingInOneSession) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.factory_reset();
+  ASSERT_EQ(this->write_from_(now + STEP_MS, 20), FACTORY_RESET_COMMANDS);
+  const auto &parameters = this->uart_.frames[this->sent_ + 1];
+  ASSERT_EQ(parameters.size(), 12u + 13 * 6);
+  EXPECT_EQ(parameters[entry_pos(0)], 0x0A);  // nearest gate
+  EXPECT_EQ(parameters[entry_pos(0) + 2], 0);
+  EXPECT_EQ(parameters[entry_pos(1)], 0x05);  // farthest gate
+  EXPECT_EQ(parameters[entry_pos(1) + 2], 12);
+  EXPECT_EQ(parameters[entry_pos(12)], 0x0D);  // calibration scan time
+  EXPECT_EQ(parameters[entry_pos(12) + 2], 120);
+  const auto &trigger = this->uart_.frames[this->sent_ + 2];
+  ASSERT_EQ(trigger.size(), 108u);  // the longest frame the module takes
+  EXPECT_EQ(trigger[entry_pos(0) + 2], 48);
+  EXPECT_EQ(trigger[entry_pos(15)], 15);  // gate number as the key
+  EXPECT_EQ(trigger[entry_pos(15) + 2], 31);
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 5][entry_pos(1) + 2], 38);  // still, gate 1
+}
+
+// A wake-up acknowledgement in the middle means the module left configuration mode: the reset starts again
+TEST_F(LD2410SWriteTest, InterruptedFactoryResetStartsAgain) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->uart_.wake_on = 0x0074;
+  this->radar_.factory_reset();
+  std::vector<uint16_t> expected = {0x00FF, 0x0070, 0x0072, 0x0074};
+  expected.insert(expected.end(), FACTORY_RESET_COMMANDS.begin(), FACTORY_RESET_COMMANDS.end());
+  EXPECT_EQ(this->write_from_(now + STEP_MS, 30), expected);
+}
+
+// A rejected write reads the module back in a new init and then runs the reset again, three times at most
+TEST_F(LD2410SWriteTest, RejectedFactoryResetIsTriedThreeTimes) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->uart_.reject = 0x0076;
+  this->radar_.factory_reset();
+  const auto sent = this->write_from_(now + STEP_MS, 80);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0070), 3);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 3);
+  EXPECT_EQ(sent.back(), 0x00FE);  // the init after the last attempt ended
+}
+
+// After the third interruption the reset is given up: the rest of it is not written in the session the wake-up opened
+TEST_F(LD2410SWriteTest, InterruptedFactoryResetIsGivenUp) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->uart_.wake_on = 0x0074;
+  this->uart_.wake_always = true;
+  this->radar_.factory_reset();
+  const auto sent = this->write_from_(now + STEP_MS, 60);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0074), 3);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 0);
+  EXPECT_EQ(sent.back(), 0x00FE);  // the init that reads the module back
+}
+
+TEST_F(LD2410SWriteTest, FactoryResetNeedsFirmware111) {
+  this->uart_.firmware[2] = 0;  // 1.1.0
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.factory_reset();
+  EXPECT_TRUE(this->write_from_(now + STEP_MS, 6).empty());
+}
+#endif
+
 }  // namespace esphome::ld2410s::testing
