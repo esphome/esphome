@@ -551,7 +551,8 @@ TEST_F(LD2410SWriteTest, RejectedFactoryResetIsTriedThreeTimes) {
   const auto sent = this->write_from_(now + STEP_MS, 80);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0070), 3);
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 3);
-  EXPECT_EQ(sent.back(), 0x00FE);  // the init after the last attempt ended
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0000), 3);  // one init after each attempt, no extra one
+  EXPECT_EQ(sent.back(), 0x00FE);                              // the init after the last attempt ended
 }
 
 // After the third interruption the reset is given up: the rest of it is not written in the session the wake-up opened
@@ -573,6 +574,73 @@ TEST_F(LD2410SWriteTest, FactoryResetNeedsFirmware111) {
   this->sent_ = this->uart_.commands.size();
   this->radar_.factory_reset();
   EXPECT_TRUE(this->write_from_(now + STEP_MS, 6).empty());
+}
+#endif
+
+#ifdef USE_LD2410S_FACTORY_RESET
+// A reset interrupted by a wake-up starts again after the pause; presence stays held meanwhile
+TEST_F(LD2410SPresenceTest, KeptThroughAnInterruptedFactoryReset) {
+  this->radar_.set_target_binary_sensor(&this->presence_);
+  this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+  this->frame_(2);
+  ASSERT_TRUE(this->presence_.state);
+  this->uart_.wake_on = 0x0074;
+  this->radar_.factory_reset();
+  const size_t sent = this->uart_.commands.size();
+  for (int pass = 0; pass < 10 && this->uart_.commands.size() == sent; pass++)
+    this->frame_(2);
+  // The module stops reporting presence while the reset runs, is interrupted and starts again
+  for (int pass = 0; pass < 16; pass++)
+    this->frame_(0);
+  EXPECT_GE(std::count(this->uart_.commands.begin() + sent, this->uart_.commands.end(), 0x0070), 2);
+  EXPECT_TRUE(this->presence_.state);
+}
+#endif
+
+#ifdef USE_LD2410S_FACTORY_RESET
+// The module sends no reports during a session; the 5 s link check counts from the session's end, so a long reset
+// does not count as a lost link
+TEST_F(LD2410SWriteTest, LinkCheckWaitsForTheSessionEnd) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.factory_reset();
+  for (int pass = 0; pass < 40 && this->uart_.commands.size() < this->sent_ + FACTORY_RESET_COMMANDS.size(); pass++)
+    this->loop_at_(now += STEP_MS);
+  ASSERT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            FACTORY_RESET_COMMANDS);
+  this->loop_at_(now += STEP_MS);  // takes its acknowledgement
+  const uint32_t ended = now;
+  while (now - ended < 4500)
+    this->loop_at_(now += STEP_MS);
+  // No new init, which would read the version again
+  EXPECT_EQ(std::count(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end(), 0x0000), 0);
+}
+#endif
+
+#ifdef USE_LD2410S_FACTORY_RESET
+// A reset pressed during an ordinary write is not undone by that write's read-back, and a change made after the press
+// is written after the reset
+TEST_F(LD2410SWriteTest, ChangeAfterAFactoryResetPressIsKept) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);  // the module has gates 1 to 8
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x00FF; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x00FF);  // the ordinary write session started
+  this->radar_.factory_reset();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_MAX_DISTANCE, 10));
+  this->write_from_(now + STEP_MS, 60);
+  // The last parameter write comes after the reset: factory values with the change
+  const std::vector<uint8_t> *last = nullptr;
+  for (const auto &frame : this->uart_.frames) {
+    if (frame[6] == 0x70)
+      last = &frame;
+  }
+  ASSERT_NE(last, nullptr);
+  ASSERT_EQ(last->size(), WRITE_FRAME_SIZE);
+  EXPECT_EQ((*last)[MAX_DISTANCE_VALUE_POS], 10);
+  EXPECT_EQ((*last)[NO_DELAY_VALUE_POS], 40);
 }
 #endif
 

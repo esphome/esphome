@@ -273,8 +273,9 @@ void LD2410SComponent::loop() {
       this->publish_target_(false, 0);
   }
 #endif
-  // The module restarts at the end of the scan and is silent for a while; the scan's own timeouts cover that
-  if (this->init_done_ && idle && now - this->last_frame_at_ > LINK_TIMEOUT_MS) {
+  // The module sends no reports in configuration mode; a session has its own timeouts, and the link check runs from
+  // its end. At the end of a scan the module restarts and is silent for a while; the scan's own timeouts cover that.
+  if (this->init_done_ && idle && this->sequence_ == nullptr && now - this->last_frame_at_ > LINK_TIMEOUT_MS) {
     // The count tells real silence apart from frames that never parse (wrong baud rate or firmware)
     ESP_LOGW(TAG, "No data for %" PRIu32 " s (%u frames dropped), starting over", LINK_TIMEOUT_MS / 1000,
              this->dropped_frames_);
@@ -454,10 +455,13 @@ void LD2410SComponent::factory_reset() {
 
 void LD2410SComponent::start_factory_reset_(uint32_t now) {
   if (++this->factory_reset_attempts_ > MAX_FACTORY_RESET_ATTEMPTS) {
-    ESP_LOGE(TAG, "Factory reset failed %u times, given up", MAX_FACTORY_RESET_ATTEMPTS);
+    ESP_LOGE(TAG, "Factory reset failed %u times, given up; the module may keep a mix of old and factory settings",
+             MAX_FACTORY_RESET_ATTEMPTS);
     this->factory_reset_pending_ = false;
-    // Ends the interrupted session and reads back what the module kept
-    this->restart_init_(now);
+    // An interrupted session ends with an init that reads back what the module kept; after a rejected write that
+    // init has already run
+    if (this->sequence_ == FACTORY_RESET_SEQUENCE)
+      this->restart_init_(now);
     return;
   }
   this->start_session_(FACTORY_RESET_SEQUENCE, FACTORY_RESET_SEQUENCE_LENGTH, now);
@@ -469,7 +473,8 @@ void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, 
   // A second session while the first one's hold runs restarts the detection again, so the hold starts over
   if (this->presence_held_ || this->target_) {
     this->presence_held_ = true;
-    this->presence_held_at_ = now;
+    // now may lie in the future (after the pause); the hold runs from this loop's time
+    this->presence_held_at_ = App.get_loop_component_start_time();
   }
   // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
   // and after 2^31 ms the run_sequence_() check would read it as the future
@@ -580,7 +585,7 @@ void LD2410SComponent::send_command_(uint16_t command) {
 #endif
 #ifdef USE_LD2410S_PARAMETERS
     case PARAMETERS_READ_CMD:
-    case PARAMETERS_WRITE_CMD:
+    case PARAMETERS_WRITE_CMD: {
 #ifdef USE_LD2410S_FACTORY_RESET
       if (command == PARAMETERS_WRITE_CMD && this->sequence_ == FACTORY_RESET_SEQUENCE) {
         for (const auto &entry : FACTORY_PARAMETERS) {
@@ -599,9 +604,16 @@ void LD2410SComponent::send_command_(uint16_t command) {
           pos += 4;
         }
       }
-      if (command == PARAMETERS_WRITE_CMD)
+#ifdef USE_LD2410S_FACTORY_RESET
+      // A reset pressed meanwhile writes its own values; a change made after the press is written after the reset
+      const bool keep_dirty = this->factory_reset_pending_;
+#else
+      const bool keep_dirty = false;
+#endif
+      if (command == PARAMETERS_WRITE_CMD && !keep_dirty)
         this->parameters_dirty_ = false;  // a change from now on needs another write
       break;
+    }
 #endif
     default:
 #ifdef USE_LD2410S_FACTORY_RESET
@@ -787,10 +799,10 @@ void LD2410SComponent::next_step_(uint32_t now) {
   }
 #endif
   this->sequence_ = nullptr;
+  this->last_frame_at_ = now;
   if (was_init) {
     ESP_LOGD(TAG, "Setup done");
     this->init_done_ = true;
-    this->last_frame_at_ = now;
     this->failed_inits_ = 0;
     this->status_clear_error();
     this->status_clear_warning();
@@ -824,6 +836,11 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
   // A change made after the write went out is not in this answer; it is kept for the next write
   if (this->parameters_dirty_)
     return true;
+#ifdef USE_LD2410S_FACTORY_RESET
+  // A reset pressed during another session keeps its values until its own read
+  if (this->factory_reset_pending_ && this->sequence_ != FACTORY_RESET_SEQUENCE)
+    return true;
+#endif
   for (uint8_t i = 0; i < PARAMETER_COUNT; i++) {
     this->parameters_[i] = values[i * PARAMETER_VALUE_SIZE];
   }
