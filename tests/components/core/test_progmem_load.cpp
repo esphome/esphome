@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <type_traits>
 
 #include "esphome/core/hal.h"
 
@@ -18,8 +19,8 @@ static const LoadEntry ENTRIES[] PROGMEM = {
     {0xBEEF, 0x0F, -2.25f, "second"},
 };
 
-TEST(ProgmemLoad, CopiesWholeStruct) {
-  const LoadEntry entry = progmem_load(&ENTRIES[1]);
+TEST(ProgmemLoad, ReadsWholeStruct) {
+  const auto &entry = progmem_load(&ENTRIES[1]);
   EXPECT_EQ(entry.reg, 0xBEEF);
   EXPECT_EQ(entry.mask, 0x0F);
   EXPECT_FLOAT_EQ(entry.scale, -2.25f);
@@ -30,6 +31,14 @@ TEST(ProgmemLoad, CopiesScalarField) {
   EXPECT_FLOAT_EQ(progmem_load(&ENTRIES[0].scale), 1.5f);
   EXPECT_EQ(progmem_load(&ENTRIES[0].reg), 0x1234);
 }
+
+#ifndef USE_ESP8266
+// PROGMEM is a no-op here, so the result is the table entry itself, not a copy
+TEST(ProgmemLoad, ReferencesSourceOffEsp8266) {
+  static_assert(std::is_same_v<progmem_ref_t<LoadEntry>, const LoadEntry &>);
+  EXPECT_EQ(&progmem_load(&ENTRIES[1]), &ENTRIES[1]);
+}
+#endif
 
 struct LoadTarget {
   int value;

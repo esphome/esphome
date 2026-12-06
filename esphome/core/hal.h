@@ -57,12 +57,23 @@ inline uint16_t progmem_read_uint16(const uint16_t *addr) { return *addr; }
 inline void progmem_memcpy(void *dst, const void *src, size_t len) { std::memcpy(dst, src, len); }
 #endif
 
-/// Return a copy of the object at `src`, which may be in PROGMEM (on ESP8266 a plain read of a struct in flash faults).
+/// Read the object at `src`, which may be in PROGMEM (on ESP8266 a plain read of a struct in flash faults).
+/// A copy on ESP8266 and a reference to `*src` elsewhere, so bind it to `const auto &`; a function that passes
+/// the result on returns `progmem_ref_t<T>`.
+#ifdef USE_ESP8266
+template<typename T> using progmem_ref_t = T;
 template<typename T> inline T progmem_load(const T *src) {
   static_assert(std::is_trivially_copyable_v<T>, "progmem_load needs a trivially copyable type");
   T value;
   progmem_memcpy(&value, src, sizeof(T));
   return value;
 }
+#else
+template<typename T> using progmem_ref_t = const T &;
+template<typename T> inline const T &progmem_load(const T *src) {
+  static_assert(std::is_trivially_copyable_v<T>, "progmem_load needs a trivially copyable type");
+  return *src;
+}
+#endif
 
 }  // namespace esphome
