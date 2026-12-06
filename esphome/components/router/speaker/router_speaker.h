@@ -24,6 +24,9 @@ class Router final : public Component, public speaker::Speaker {
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Handled in loop(): during a switch, leaves the new output stopped; otherwise passes the drain on to the
+  /// active output once it has started.
+  void drain() override;
 
   bool has_buffered_data() const override;
 
@@ -36,8 +39,8 @@ class Router final : public Component, public speaker::Speaker {
   void set_mute_state(bool mute_state) override;
   bool get_mute_state() override { return this->mute_state_; }
 
-  // Allocate the output list to its final size. Must be called before add_output().
-  void set_output_count(size_t count) { this->outputs_.init(count); }
+  // Must be called before add_output().
+  void set_output_storage(std::span<speaker::Speaker *> storage) { this->outputs_.init(storage); }
   void add_output(speaker::Speaker *spk) { this->outputs_.push_back(spk); }
 
   /// Switch the active output to the given speaker. Must be one of the configured outputs.
@@ -51,6 +54,8 @@ class Router final : public Component, public speaker::Speaker {
   }
 
  protected:
+  bool has_unplayed_audio() const override { return !this->get_active_output()->is_played_out(); }
+
   // Frames written to the active output but not yet played: incremented in play() and decremented
   // (clamped at zero) by the active output's audio_output_callback. Mirrors mixer_speaker's
   // frames_in_pipeline_.
@@ -69,9 +74,13 @@ class Router final : public Component, public speaker::Speaker {
   // is_stopped(). Required because shared-bus drivers (e.g. two i2s_audio
   // speakers on one i2s_bus) reject start() until the previous user releases.
   std::atomic<int8_t> pending_start_prev_idx_{-1};
+  // The pending switch leaves the new output stopped. uint8_t: atomic<bool> loads are not inlined on Xtensa
+  std::atomic<uint8_t> stop_after_switch_{0};
+  // Set by drain(), handled in loop()
+  std::atomic<uint8_t> drain_pending_{0};
 
  private:
-  FixedVector<speaker::Speaker *> outputs_;
+  StaticFixedVector<speaker::Speaker *> outputs_;
   // Index into outputs_, always within [0, outputs_.size()). Defaults to the first
   // configured output; updated by switch_to_output().
   std::atomic<int8_t> active_output_idx_{0};

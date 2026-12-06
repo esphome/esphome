@@ -106,4 +106,34 @@ TEST(WaitUntilActionTest, KeepsReferenceToNonCopyableArguments) {
   EXPECT_EQ(entity.value, 1);
 }
 
+// A timeout that has already passed ends the wait without the condition
+TEST(WaitUntilActionTest, ElapsedTimeoutContinuesWithoutCondition) {
+  FlagCondition condition;
+  WaitUntilAction<const std::string &> wait(&condition);
+  wait.set_timeout_value([](const std::string &) -> uint32_t { return 0; });
+  RecordAction record;
+  ActionList<const std::string &> actions;
+  actions.add_actions({&wait, &record});
+
+  actions.play(std::string("timed out"));
+  EXPECT_EQ(record.seen, "timed out");
+}
+
+// Without a timeout the wait only ends when the condition is met
+TEST(WaitUntilActionTest, NoTimeoutWaitsForCondition) {
+  FlagCondition condition;
+  WaitUntilAction<const std::string &> wait(&condition);
+  RecordAction record;
+  ActionList<const std::string &> actions;
+  actions.add_actions({&wait, &record});
+
+  actions.play(std::string("waiting"));
+  wait.loop();
+  EXPECT_TRUE(record.seen.empty());
+
+  condition.ready = true;
+  wait.loop();
+  EXPECT_EQ(record.seen, "waiting");
+}
+
 }  // namespace esphome::testing

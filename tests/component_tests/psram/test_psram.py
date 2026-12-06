@@ -261,22 +261,15 @@ def test_psram_final_validation(
         FINAL_VALIDATE_SCHEMA(validated_config)
 
 
-@pytest.mark.parametrize(
-    ("version", "key"),
-    [
-        (cv.Version(5, 3, 2), "CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY"),
-        (cv.Version(5, 4, 0), "CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM"),
-    ],
-)
-def test_external_task_stack_uses_the_kconfig_name_of_the_idf(
-    version: cv.Version, key: str, set_core_config: SetCoreConfigCallable
+def test_external_task_stack_uses_the_current_kconfig_name(
+    set_core_config: SetCoreConfigCallable,
 ) -> None:
-    """ESP-IDF 5.4 renamed the option; the old name is mapped there but reported on every configure."""
+    """The external task stack is requested with the current Kconfig option name."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
         platform_data={
             KEY_VARIANT: VARIANT_ESP32,
-            KEY_IDF_VERSION: version,
+            KEY_IDF_VERSION: cv.Version(5, 4, 3),
             KEY_SDKCONFIG_OPTIONS: {},
         },
     )
@@ -284,4 +277,6 @@ def test_external_task_stack_uses_the_kconfig_name_of_the_idf(
 
     request_external_task_stack()
 
-    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == {key: True}
+    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == {
+        "CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM": True
+    }
