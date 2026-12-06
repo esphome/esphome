@@ -217,8 +217,10 @@ void BQ25820Component::update() {
 static constexpr float VOLTAGE_ADC_STEP_V = 0.002f;
 
 void BQ25820Component::publish_adc_(const BQ25820AdcRegisters &adc) {
-  const float iac_scale = progmem_load(&this->config_->iac_scale);
-  const float ibat_scale = progmem_load(&this->config_->ibat_scale);
+  float iac_scale;
+  float ibat_scale;
+  progmem_memcpy(&iac_scale, &this->config_->iac_scale, sizeof(iac_scale));
+  progmem_memcpy(&ibat_scale, &this->config_->ibat_scale, sizeof(ibat_scale));
   PUBLISH_STATE(this->iac_sensor_, adc[1] * iac_scale);
   // Positive while charging
   PUBLISH_STATE(this->ibat_sensor_, adc[2] * ibat_scale);
