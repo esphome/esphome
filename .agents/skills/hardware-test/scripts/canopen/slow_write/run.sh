@@ -27,7 +27,8 @@ NP=${DONE#DONE pass=}; NP=${NP%% *}; NF=${DONE##*fail=}
 [ "$NF" = 0 ] && ! grep -a -q "RES FAIL" "$OUT-b.txt" || { echo "FAIL: $DONE"; exit 1; }
 NR=$(grep -a -c "RES PASS" "$OUT-b.txt")
 [ "$NR" = "$NP" ] || { echo "FAIL: $NR RES PASS lines for $DONE (lost lines)"; exit 1; }
-# every passed download must have reached the server intact, in order
+# every passed download must have reached the server intact, in order; with CLI=- an unfinished old client can land
+# downloads on the server before B's reset, so only the last NR server records count
 CL=$(sed -n 's/.*RES PASS .* \(idx=0x[0-9a-f]*\) .* size=\([0-9]*\) crc32=\([0-9a-f]*\) .*/\1 \2 \3/p' "$OUT-b.txt")
-SV=$(sed -n 's/.*SRVDL \(idx=0x[0-9a-f]*\) bytes=\([0-9]*\) .* crc32=\([0-9a-f]*\) .*/\1 \2 \3/p' "$OUT-a.txt")
+SV=$(sed -n 's/.*SRVDL \(idx=0x[0-9a-f]*\) bytes=\([0-9]*\) .* crc32=\([0-9a-f]*\) .*/\1 \2 \3/p' "$OUT-a.txt" | tail -n "$NR")
 [ "$CL" = "$SV" ] || { echo "FAIL: server SRVDL lines do not match the client:"; diff <(echo "$CL") <(echo "$SV"); exit 1; }
