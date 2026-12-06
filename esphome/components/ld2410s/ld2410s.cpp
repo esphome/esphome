@@ -202,7 +202,9 @@ void LD2410SComponent::loop() {
       this->publish_target_(false, 0);
   }
 #endif
-  if (this->init_done_ && now - this->last_frame_at_ > LINK_TIMEOUT_MS) {
+  // The module sends no reports in configuration mode; a session has its own timeouts, and the link check runs from
+  // its end
+  if (this->init_done_ && this->sequence_ == nullptr && now - this->last_frame_at_ > LINK_TIMEOUT_MS) {
     // The count tells real silence apart from frames that never parse (wrong baud rate or firmware)
     ESP_LOGW(TAG, "No data for %" PRIu32 " s (%u frames dropped), starting over", LINK_TIMEOUT_MS / 1000,
              this->dropped_frames_);
@@ -594,10 +596,10 @@ void LD2410SComponent::next_step_(uint32_t now) {
   }
 #endif
   this->sequence_ = nullptr;
+  this->last_frame_at_ = now;
   if (was_init) {
     ESP_LOGD(TAG, "Setup done");
     this->init_done_ = true;
-    this->last_frame_at_ = now;
     this->failed_inits_ = 0;
     this->status_clear_error();
     this->status_clear_warning();

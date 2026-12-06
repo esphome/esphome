@@ -596,4 +596,24 @@ TEST_F(LD2410SPresenceTest, KeptThroughAnInterruptedFactoryReset) {
 }
 #endif
 
+#ifdef USE_LD2410S_FACTORY_RESET
+// The module sends no reports during a session; the 5 s link check counts from the session's end, so a long reset
+// does not count as a lost link
+TEST_F(LD2410SWriteTest, LinkCheckWaitsForTheSessionEnd) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.factory_reset();
+  for (int pass = 0; pass < 40 && this->uart_.commands.size() < this->sent_ + FACTORY_RESET_COMMANDS.size(); pass++)
+    this->loop_at_(now += STEP_MS);
+  ASSERT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            FACTORY_RESET_COMMANDS);
+  this->loop_at_(now += STEP_MS);  // takes its acknowledgement
+  const uint32_t ended = now;
+  while (now - ended < 4500)
+    this->loop_at_(now += STEP_MS);
+  // No new init, which would read the version again
+  EXPECT_EQ(std::count(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end(), 0x0000), 0);
+}
+#endif
+
 }  // namespace esphome::ld2410s::testing
