@@ -25,6 +25,15 @@ class BufferedStrip final : public BufferedAddressableLight {
   using BufferedAddressableLight::get_buffer_size_;
 };
 
+// Sets its LED count after construction, like fastled's add_leds()
+class LateCountStrip final : public BufferedAddressableLight {
+ public:
+  LateCountStrip() : BufferedAddressableLight(ChannelColors{2, 1, 0}) {}
+  void write_state(LightState *state) override {}
+  void add_leds(uint16_t num_leds) { this->num_leds_ = num_leds; }
+  using BufferedAddressableLight::get_buffer_size_;
+};
+
 }  // namespace
 
 TEST(BufferedAddressableLight, Rgb) {
@@ -34,6 +43,14 @@ TEST(BufferedAddressableLight, Rgb) {
   EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB));
   // No buffer yet: clearing the effect data does nothing
   strip.clear_effect_data();
+}
+
+TEST(BufferedAddressableLight, CountSetLater) {
+  LateCountStrip strip;
+  strip.add_leds(6);
+  EXPECT_EQ(strip.size(), 6);
+  EXPECT_EQ(strip.get_buffer_size_(), 18u);
+  EXPECT_TRUE(strip.get_traits().supports_color_mode(ColorMode::RGB));
 }
 
 TEST(BufferedAddressableLight, Rgbw) {
