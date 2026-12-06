@@ -64,8 +64,9 @@ MODEM_MODELS = {
 # How long the power key is held low to switch the modem on and off, and how long until its UART answers after
 # switching on, from each model's hardware design guide: BG96 V1.4 (on >= 500 ms, off >= 650 ms, UART >= 4.9 s),
 # SIM800 V1.10 (on >= 1.2 s, off >= 1.5 s), SIM7000 V1.04 (on >= 1 s, off >= 1.2 s, UART >= 4.5 s), SIM7070
-# V1.03 (on >= 1 s, off >= 1.2 s, UART >= 1.8 s), SIM7080G V1.03 (on >= 1 s, off >= 1.2 s, UART >= 2.5 s) and SIM7600
-# V1.06 (on 500 ms typical, off 2.5 s to 5 s, UART 11 to 12 s).
+# V1.03 (on >= 1 s, off >= 1.2 s, UART >= 1.8 s), SIM7080G V1.03 (on >= 1 s, off >= 1.2 s, UART >= 2.5 s), SIM7600
+# V1.06 (on 500 ms typical, off 2.5 s to 5 s, UART 11 to 12 s) and A7670 V1.00 for the SIM7670 model (on 50 ms
+# typical, off >= 2.5 s, UART 11.2 s typical).
 # The default off hold has a margin over the minimum, and each model's default boot wait is at least 5 s, since a
 # modem sent bytes while it still booted (SIM7070G) stayed silent until switched off; a config may set its own. Models
 # missing here need all three times in the config. The last value is the guide's switch-off minimum, which a press
@@ -77,6 +78,7 @@ POWER_KEY_TIMINGS = {
     "SIM7070": ("1s", "2s", "5s", "1200ms"),
     "SIM7080": ("1s", "2s", "5s", "1200ms"),
     "SIM7600": ("500ms", "3s", "15s", "2500ms"),
+    "SIM7670": ("100ms", "3s", "15s", "2500ms"),
 }
 
 modem_ns = cg.esphome_ns.namespace("modem")
@@ -120,6 +122,11 @@ _validate_pin_code = cv.All(
 # The IDF UART driver needs more than its 128 byte FIFO; the setters take uint16_t
 _UART_BUFFER_SIZE = cv.int_range(min=129, max=65535)
 
+# Bytes sent to a modem that is still booting can leave it silent until switched off
+_validate_boot_time = cv.All(
+    cv.positive_time_period_milliseconds,
+    cv.Range(min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(seconds=60)),
+)
 # The setter takes uint16_t milliseconds
 _POWER_KEY_SCHEMA = cv.maybe_simple_value(
     {
@@ -135,10 +142,7 @@ _POWER_KEY_SCHEMA = cv.maybe_simple_value(
                 min=cv.TimePeriod(milliseconds=100), max=cv.TimePeriod(seconds=10)
             ),
         ),
-        cv.Optional(CONF_BOOT_TIME): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(max=cv.TimePeriod(seconds=60)),
-        ),
+        cv.Optional(CONF_BOOT_TIME): _validate_boot_time,
     },
     key=CONF_PIN,
 )

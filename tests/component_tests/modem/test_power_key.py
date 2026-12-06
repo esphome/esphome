@@ -15,6 +15,7 @@ from esphome.components.modem import (
     MODEM_MODELS,
     POWER_KEY_TIMINGS,
     _power_key_timings,
+    _validate_boot_time,
 )
 from esphome.const import CONF_MODEL, CONF_PIN
 
@@ -66,10 +67,9 @@ def test_model_timings_fill_only_what_is_missing() -> None:
     assert power_key[CONF_BOOT_TIME] == _ms("20s")
 
 
-@pytest.mark.parametrize("model", ["GENERIC", "SIM7670"])
-def test_model_without_timings_needs_all_three(model: str) -> None:
+def test_model_without_timings_needs_all_three() -> None:
     config = {
-        CONF_MODEL: model,
+        CONF_MODEL: "GENERIC",
         CONF_POWER_KEY: {
             CONF_PIN: 32,
             CONF_SWITCH_ON_TIME: _ms("100ms"),
@@ -133,3 +133,25 @@ def test_model_timings_are_valid(model: str) -> None:
     )
     assert _ms("10ms") <= switch_on < switch_off_minimum <= switch_off <= _ms("10s")
     assert boot <= _ms("60s")
+
+
+def test_sim7670_takes_the_a7670_guides_times() -> None:
+    config = {CONF_MODEL: "SIM7670", CONF_POWER_KEY: {CONF_PIN: 32}}
+
+    power_key = _power_key_timings(config)[CONF_POWER_KEY]
+
+    assert power_key[CONF_SWITCH_ON_TIME] == _ms("100ms")
+    assert power_key[CONF_SWITCH_OFF_TIME] == _ms("3s")
+    assert power_key[CONF_BOOT_TIME] == _ms("15s")
+
+
+@pytest.mark.parametrize(
+    ("boot_time", "valid"), [("999ms", False), ("1s", True), ("60s", True)]
+)
+def test_boot_time_range(boot_time: str, valid: bool) -> None:
+    """A boot wait under a second would send bytes to a modem that is still booting."""
+    if valid:
+        assert _validate_boot_time(boot_time) == _ms(boot_time)
+    else:
+        with pytest.raises(Invalid, match="must be at least"):
+            _validate_boot_time(boot_time)

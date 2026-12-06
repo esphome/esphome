@@ -97,6 +97,10 @@ class ModemComponent : public Component {
   void setup() override;
   void loop() override;
   void dump_config() override;
+#ifdef USE_MODEM_POWER_KEY
+  // A restart in the middle of a press or hold must not leave the key held through the next boot
+  void on_shutdown() override { this->power_key_pin_->digital_write(false); }
+#endif
   float get_setup_priority() const override { return setup_priority::WIFI + 1; }  // Just before Wi-Fi
 
   void set_reboot_timeout(uint32_t timeout) { this->timeout_ = timeout; }
