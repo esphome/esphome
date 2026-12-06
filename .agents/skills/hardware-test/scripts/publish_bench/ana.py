@@ -38,7 +38,7 @@ for name in sys.argv[1:]:
                 c = int(x) / 1000
                 v[k].append(c)
                 lv[k][round(c)] += 1
-    print(f"{name} boots={boots} runs={len(v['s0'])} bad={bad} {mhz}MHz")
+    print(f"{name} boots={boots} runs={len(v.get('s0', ()))} bad={bad} {mhz}MHz")
     for k, vals in v.items():
         top = ", ".join(f"{a}x{b}" for a, b in sorted(lv[k].items()) if b >= 3)
         print(

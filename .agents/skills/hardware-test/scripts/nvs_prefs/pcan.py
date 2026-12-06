@@ -1,7 +1,8 @@
 """pcan.py LOG...: summarise the last VALS line of each drive.py log.
 
 Prints whether the restored values are intact (array and 64-bit halves agree), whether g8/g16/g32 agree, the
-generation each restored value carries and their spread, plus boot and error counts.
+generation each restored value carries and their spread, the last CHECK line's small/big result (which also covers
+the switch, number, select and light), plus boot and error counts.
 """
 
 from pathlib import Path
@@ -31,11 +32,14 @@ for path in sys.argv[1:]:
     globals_ok = g8 == g32 % 256 and g16 == g32 % 65536 and hi == lo
     frac_ok = abs(dbl - int(dbl) - 0.25) < 1e-6 or dbl == 0
     gens = {"g32": g32, "g64": lo, "dbl": int(dbl), "s9": s9, "a32": a32, "a100": a100}
+    chk = re.findall(r"CHECK small=(\w+) big=(\w+)", t)
+    check = f"check small={chk[-1][0]} big={chk[-1][1]}" if chk else "check MISSING"
     intact = all(x == "ok" for x in flags) and hi == lo and frac_ok
     print(
         name,
         "intact" if intact else "CORRUPT",
         "g8/g16/g32 agree" if globals_ok else "g8/g16/g32 differ",
+        check,
         "gens",
         gens,
         "spread",

@@ -224,7 +224,7 @@ script:
                    id(sel).current_option().c_str(), id(lt).remote_values.is_on(), br);
           bool small_ok = id(g8) == (uint8_t) g && id(g16) == (uint16_t) g && u64ok && (uint32_t) id(g64) == g &&
                           id(gdbl) == g + (g ? 0.25 : 0.0) && id(sw).state == (bool) (g & 1) &&
-                          (uint32_t) id(num).state == g % 1000 && id(sel).active_index().value_or(99) == g % 3;
+                          id(num).state == (float) (g % 1000) && id(sel).active_index().value_or(99) == g % 3;
           // bump_big sets brightness ((gen % 10) + 1) / 10; before the first one the light keeps its default
           bool lt_ok = id(lt).remote_values.is_on() && (id(ga32)[0] == 0 || ltg == (int) (id(ga32)[0] % 10));
           bool big_ok = s9ok && a32ok && a100ok && id(ga32)[0] == id(ga100)[0] && s9a == id(ga32)[0] && lt_ok;
