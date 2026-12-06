@@ -32,30 +32,14 @@ void BL0906::loop() {
   if (this->current_stage_ == STAGE_TEMP) {
     // Temperature
     this->read_data_(BL0906_TEMPERATURE, BL0906_TREF, this->temperature_sensor_);
-  } else if (this->current_stage_ == STAGE_CHANNEL_1) {
-    this->read_data_(BL0906_I_1_RMS, BL0906_IREF, this->channels_[0].current);
-    this->read_data_(BL0906_WATT_1, BL0906_PREF, this->channels_[0].power);
-    this->read_data_(BL0906_CF_1_CNT, BL0906_EREF, this->channels_[0].energy);
-  } else if (this->current_stage_ == STAGE_CHANNEL_2) {
-    this->read_data_(BL0906_I_2_RMS, BL0906_IREF, this->channels_[1].current);
-    this->read_data_(BL0906_WATT_2, BL0906_PREF, this->channels_[1].power);
-    this->read_data_(BL0906_CF_2_CNT, BL0906_EREF, this->channels_[1].energy);
-  } else if (this->current_stage_ == STAGE_CHANNEL_3) {
-    this->read_data_(BL0906_I_3_RMS, BL0906_IREF, this->channels_[2].current);
-    this->read_data_(BL0906_WATT_3, BL0906_PREF, this->channels_[2].power);
-    this->read_data_(BL0906_CF_3_CNT, BL0906_EREF, this->channels_[2].energy);
-  } else if (this->current_stage_ == STAGE_CHANNEL_4) {
-    this->read_data_(BL0906_I_4_RMS, BL0906_IREF, this->channels_[3].current);
-    this->read_data_(BL0906_WATT_4, BL0906_PREF, this->channels_[3].power);
-    this->read_data_(BL0906_CF_4_CNT, BL0906_EREF, this->channels_[3].energy);
-  } else if (this->current_stage_ == STAGE_CHANNEL_5) {
-    this->read_data_(BL0906_I_5_RMS, BL0906_IREF, this->channels_[4].current);
-    this->read_data_(BL0906_WATT_5, BL0906_PREF, this->channels_[4].power);
-    this->read_data_(BL0906_CF_5_CNT, BL0906_EREF, this->channels_[4].energy);
-  } else if (this->current_stage_ == STAGE_CHANNEL_6) {
-    this->read_data_(BL0906_I_6_RMS, BL0906_IREF, this->channels_[5].current);
-    this->read_data_(BL0906_WATT_6, BL0906_PREF, this->channels_[5].power);
-    this->read_data_(BL0906_CF_6_CNT, BL0906_EREF, this->channels_[5].energy);
+  } else if (this->current_stage_ <= STAGE_CHANNEL_6) {
+    const uint8_t idx = this->current_stage_ - STAGE_CHANNEL_1;
+    // Channels 5 and 6 sit two registers past channel 4 in every block
+    const uint8_t offset = idx < 4 ? idx : idx + 2;
+    Channel &channel = this->channels_[idx];
+    this->read_data_(BL0906_I_1_RMS + offset, BL0906_IREF, channel.current);
+    this->read_data_(BL0906_WATT_1 + offset, BL0906_PREF, channel.power);
+    this->read_data_(BL0906_CF_1_CNT + offset, BL0906_EREF, channel.energy);
   } else if (this->current_stage_ == STAGE_FREQ) {
     // Frequency
     this->read_data_(BL0906_FREQUENCY, BL0906_FREF, this->frequency_sensor_);
