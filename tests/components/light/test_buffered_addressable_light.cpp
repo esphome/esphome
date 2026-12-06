@@ -26,8 +26,9 @@ class BufferedStrip final : public BufferedAddressableLight {
 
 TEST(BufferedAddressableLight, DefaultsToRgb) {
   BufferedStrip strip;
-  EXPECT_EQ(strip.size(), 0);
-  EXPECT_EQ(strip.get_buffer_size_(), 0u);
+  strip.set_num_leds(4);
+  EXPECT_EQ(strip.size(), 4);
+  EXPECT_EQ(strip.get_buffer_size_(), 12u);
   const auto modes = strip.get_traits().get_supported_color_modes();
   EXPECT_TRUE(modes.count(ColorMode::RGB));
   EXPECT_EQ(modes.size(), 1u);

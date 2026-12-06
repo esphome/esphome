@@ -181,7 +181,9 @@ class BufferedAddressableLight : public AddressableLight {
   void set_channel_colors(ChannelColors channel_colors) { this->internal_accessor_.channel_colors = channel_colors; }
 
  protected:
-  explicit BufferedAddressableLight(ChannelColors channel_colors = {0, 1, 2}, uint16_t num_leds = 0)
+  /// For a driver whose code generation calls set_num_leds(), and set_channel_colors() unless the strip is RGB.
+  BufferedAddressableLight() : internal_accessor_(nullptr, nullptr, {0, 1, 2}, &this->correction_) {}
+  BufferedAddressableLight(ChannelColors channel_colors, uint16_t num_leds)
       : num_leds_(num_leds), internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_) {}
 
   /// The color data of all LEDs, without the effect data.
