@@ -1,6 +1,7 @@
 from esphome import preferences
 import esphome.codegen as cg
 from esphome.components import select
+from esphome.components.const import CONF_OUTPUT_MODE
 import esphome.config_validation as cv
 from esphome.const import ENTITY_CATEGORY_CONFIG, ICON_PULSE
 from esphome.types import ConfigType
@@ -9,7 +10,6 @@ from . import CONF_LD2410S_ID, STANDARD_OUTPUT_DEFINE, LD2410SComponent
 
 DEPENDENCIES = ["ld2410s"]
 
-CONF_OUTPUT_MODE = "output_mode"
 CONF_RESPONSE_SPEED = "response_speed"
 
 CONFIG_SCHEMA = {
