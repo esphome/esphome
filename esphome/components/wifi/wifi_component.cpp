@@ -702,6 +702,29 @@ void WiFiComponent::setup() {
   }
 #endif
 
+  // Here, not in start(): every wifi.enable() runs start(), and each make_preference() call allocates
+  uint32_t hash = this->has_sta() ? App.get_config_version_hash() : 88491487UL;
+
+  this->pref_ = global_preferences->make_preference<wifi::SavedWifiSettings>(hash, true);
+#ifdef USE_WIFI_FAST_CONNECT
+#ifdef USE_WIFI_FAST_CONNECT_IN_FLASH
+  const bool fast_connect_in_flash = true;
+#else
+  const bool fast_connect_in_flash = false;
+#endif
+  this->fast_connect_pref_ =
+      global_preferences->make_preference<wifi::SavedWifiFastConnectSettings>(hash + 1, fast_connect_in_flash);
+#endif
+#ifdef USE_WIFI_LEASE_CACHE
+#ifdef USE_WIFI_LEASE_CACHE_IN_FLASH
+  const bool lease_cache_in_flash = true;
+#else
+  const bool lease_cache_in_flash = false;
+#endif
+  this->lease_cache_pref_ =
+      global_preferences->make_preference<wifi::SavedWifiLeaseSettings>(hash + 2, lease_cache_in_flash);
+#endif
+
   if (this->enable_on_boot_) {
 #ifdef USE_ESP32
     this->wifi_lazy_init_();
@@ -725,28 +748,6 @@ void WiFiComponent::start() {
   ESP_LOGCONFIG(TAG, "Starting");
   // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
   this->set_last_connected_(App.get_loop_component_start_time());
-
-  uint32_t hash = this->has_sta() ? App.get_config_version_hash() : 88491487UL;
-
-  this->pref_ = global_preferences->make_preference<wifi::SavedWifiSettings>(hash, true);
-#ifdef USE_WIFI_FAST_CONNECT
-#ifdef USE_WIFI_FAST_CONNECT_IN_FLASH
-  const bool fast_connect_in_flash = true;
-#else
-  const bool fast_connect_in_flash = false;
-#endif
-  this->fast_connect_pref_ =
-      global_preferences->make_preference<wifi::SavedWifiFastConnectSettings>(hash + 1, fast_connect_in_flash);
-#endif
-#ifdef USE_WIFI_LEASE_CACHE
-#ifdef USE_WIFI_LEASE_CACHE_IN_FLASH
-  const bool lease_cache_in_flash = true;
-#else
-  const bool lease_cache_in_flash = false;
-#endif
-  this->lease_cache_pref_ =
-      global_preferences->make_preference<wifi::SavedWifiLeaseSettings>(hash + 2, lease_cache_in_flash);
-#endif
 
   SavedWifiSettings save{};
   if (this->pref_.load(&save)) {
@@ -1148,7 +1149,7 @@ void WiFiComponent::setup_ap_config_() {
     } else {
       char ssid_buf[AP_SSID_MAX_LEN + 1];
       truncate_name_to(ssid_buf, sizeof(ssid_buf), app_name.c_str(), app_name.length(),
-                       App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                       Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
       this->ap_.set_ssid(ssid_buf);
     }
   }
@@ -1251,6 +1252,7 @@ void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_sta();  // Also clears roaming state
   this->add_sta(ap);
   this->selected_sta_index_ = 0;
+  this->connect_attempts_ = 0;
   // New credentials end the next cooldown early; start_connecting() clears this once they are tried
   this->skip_cooldown_next_cycle_ = true;
 #ifdef USE_WIFI_LEASE_CACHE
@@ -1435,6 +1437,9 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   // The previous connection is given up now; its disconnect event, which also does this, can come later
   this->update_connected_state_();
   this->action_started_ = millis();
+  // Not counted when the join fails to start: a connected Realtek device refuses the first one at once
+  if (this->connect_attempts_ != UINT8_MAX)
+    this->connect_attempts_++;
 }
 
 void WiFiComponent::start_cooldown_() {

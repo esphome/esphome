@@ -71,9 +71,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=38400,
     require_rx=True,
     require_tx=True,
-    data_bits=8,
-    parity="EVEN",
-    stop_bits=1,
+    framing=uart.Framing.F_8E1,
 )
 
 

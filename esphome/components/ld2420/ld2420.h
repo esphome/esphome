@@ -4,6 +4,7 @@
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
 #include <array>
 #include <span>
 #ifdef USE_BINARY_SENSOR
@@ -44,6 +45,12 @@ enum OpMode : uint8_t {
   OP_CALIBRATE_MODE = 2,
   OP_SIMPLE_MODE = 3,
 };
+
+/// The mode to start in from a saved value: Normal when nothing valid was saved, and Calibrate does not survive a
+/// restart
+constexpr OpMode restored_operating_mode(uint8_t saved) {
+  return saved == OP_SIMPLE_MODE ? OP_SIMPLE_MODE : OP_NORMAL_MODE;
+}
 
 class LD2420Component final : public Component, public uart::UARTDevice {
  public:
@@ -121,6 +128,7 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   void handle_cmd_error(uint16_t error);
   void set_operating_mode(const char *state);
   void set_operating_mode(OpMode mode);
+  void set_preference_key(uint32_t key) { this->preference_key_ = key; }
   void change_operating_mode(OpMode mode);
   void auto_calibrate_sensitivity();
   void update_radar_data(uint16_t const *gate_energy, uint8_t sample_number);
@@ -191,6 +199,8 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   bool presence_{false};
   bool calibration_{false};
   CmdReplyT cmd_reply_;
+  uint32_t preference_key_{0};
+  ESPPreferenceObject operating_mode_pref_;
 
   // clang-tidy compiles the host tests without USE_HOST, so the friend is unconditional
   friend class testing::LD2420OperatingModeTest;

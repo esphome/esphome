@@ -1,0 +1,6 @@
+substitutions:
+  name: mww-reload
+  vol: "0.6"
+  mww_ch: "0"
+packages:
+  common: !include common.yaml
