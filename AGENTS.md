@@ -258,7 +258,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         `write_registers` is a burst write, unlike I2C's. Call them from one wrapper per access type.
         `if (!this->status_comm_result(ok)) return;` sets or clears the warning; an earlier step of a multi-step
         poll uses `status_comm_check(ok)`, which only sets it, so the last step must clear it; in `setup()`,
-        `if (!this->setup_check(ok)) return;` marks the component failed on error.
+        `if (!this->setup_check(ok)) return;` marks the component failed on error. An ESP32 BLE client node writes with
+        `this->parent_->write_char(handle, data, len)` and looks a characteristic up with
+        `find_char_handle(service, chr, notify)`; both log the failure.
     *   **Output pins** (`esphome/core/gpio_pin.h`): `setup_output_pin(pin, level)` sets a pin up at its starting
         level and does nothing for a null pin, so an optional pin needs no check.
         `pulse_pin(pin, level, width_us)` drives a clock, latch or strobe pulse; width 0 writes the two levels back

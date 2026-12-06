@@ -50,6 +50,10 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   /// Register for notifications, holding the service release until the registration completes.
   esp_err_t register_for_notify(uint16_t char_handle);
 
+  /// Queue a characteristic write; logs and returns false when the stack refuses it.
+  bool write_char(uint16_t handle, const uint8_t *data, uint16_t len,
+                  esp_gatt_write_type_t write_type = ESP_GATT_WRITE_TYPE_NO_RSP);
+
   /// True while a register_for_notify() request has not completed.
   bool notify_registration_pending() const { return this->pending_notify_regs_ > 0; }
 
@@ -82,6 +86,8 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   BLEDescriptor *get_descriptor(espbt::ESPBTUUID service, espbt::ESPBTUUID chr, espbt::ESPBTUUID descr);
   BLEDescriptor *get_descriptor(uint16_t service, uint16_t chr, uint16_t descr);
   BLEDescriptor *get_descriptor(uint16_t handle);
+  /// Handle of a discovered characteristic, or 0 (logged) when missing; `notify` also registers for notifications.
+  uint16_t find_char_handle(const espbt::ESPBTUUID &service, const espbt::ESPBTUUID &chr, bool notify = false);
   // Get the configuration descriptor for the given characteristic handle.
   BLEDescriptor *get_config_descriptor(uint16_t handle);
 #endif

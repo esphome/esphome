@@ -250,6 +250,16 @@ esp_err_t BLEClientBase::register_for_notify(uint16_t char_handle) {
   return err;
 }
 
+bool BLEClientBase::write_char(uint16_t handle, const uint8_t *data, uint16_t len, esp_gatt_write_type_t write_type) {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) the IDF API takes a mutable buffer it only reads
+  esp_err_t err = esp_ble_gattc_write_char(this->gattc_if_, this->conn_id_, handle, len, const_cast<uint8_t *>(data),
+                                           write_type, ESP_GATT_AUTH_REQ_NONE);
+  if (err == ESP_OK)
+    return true;
+  this->log_gattc_warning_("esp_ble_gattc_write_char", err);
+  return false;
+}
+
 void BLEClientBase::log_event_(const char *name) {
   ESP_LOGD(TAG, "[%d] [%s] %s", this->connection_index_, this->address_str_, name);
 }
@@ -702,6 +712,23 @@ BLECharacteristic *BLEClientBase::get_characteristic(espbt::ESPBTUUID service, e
   if (svc == nullptr)
     return nullptr;
   return svc->get_characteristic(chr);
+}
+
+uint16_t BLEClientBase::find_char_handle(const espbt::ESPBTUUID &service, const espbt::ESPBTUUID &chr, bool notify) {
+  auto *characteristic = this->get_characteristic(service, chr);
+  if (characteristic == nullptr) {
+    char service_buf[esp32_ble::UUID_STR_LEN];
+    char char_buf[esp32_ble::UUID_STR_LEN];
+    ESP_LOGW(TAG, "[%d] [%s] Characteristic %s not found in service %s", this->connection_index_, this->address_str_,
+             chr.to_str(char_buf), service.to_str(service_buf));
+    return 0;
+  }
+  if (notify) {
+    esp_err_t err = this->register_for_notify(characteristic->handle);
+    if (err != ESP_OK)
+      this->log_gattc_warning_("esp_ble_gattc_register_for_notify", err);
+  }
+  return characteristic->handle;
 }
 
 BLECharacteristic *BLEClientBase::get_characteristic(uint16_t service, uint16_t chr) {
