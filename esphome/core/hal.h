@@ -59,7 +59,8 @@ inline void progmem_memcpy(void *dst, const void *src, size_t len) { std::memcpy
 
 /// Read the object at `src`, which may be in PROGMEM (on ESP8266 a plain read of a struct in flash faults).
 /// A copy on ESP8266 and a reference to `*src` elsewhere, so bind it to `const auto &`; a function that passes
-/// the result on returns `progmem_ref_t<T>`.
+/// the result on returns `progmem_ref_t<T>`. Bytes handed to a bus or DMA need a local copy (`const T x = ...`),
+/// since a reference points into flash off ESP8266.
 #ifdef USE_ESP8266
 template<typename T> using progmem_ref_t = T;
 // Forced inline: GCC 10 otherwise emits it out of line at -Os.
