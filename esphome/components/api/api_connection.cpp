@@ -196,7 +196,8 @@ APIConnection::~APIConnection() {
   }
 #endif
 #ifdef USE_VOICE_ASSISTANT
-  if (voice_assistant::global_voice_assistant->get_api_connection() == this) {
+  if (voice_assistant::global_voice_assistant->get_api_connection() == this ||
+      voice_assistant::global_voice_assistant->get_subscriber() == this) {
     voice_assistant::global_voice_assistant->client_subscription(this, false);
   }
 #endif
@@ -1312,6 +1313,11 @@ bool APIConnection::check_voice_assistant_api_connection_() const {
          voice_assistant::global_voice_assistant->get_api_connection() == this;
 }
 
+bool APIConnection::check_voice_assistant_subscriber_() const {
+  return voice_assistant::global_voice_assistant != nullptr &&
+         voice_assistant::global_voice_assistant->get_subscriber() == this;
+}
+
 void APIConnection::on_subscribe_voice_assistant_request(const SubscribeVoiceAssistantRequest &msg) {
   if (voice_assistant::global_voice_assistant != nullptr) {
     voice_assistant::global_voice_assistant->client_subscription(this, msg.subscribe, msg.flags);
@@ -1347,21 +1353,21 @@ void APIConnection::on_voice_assistant_audio(const VoiceAssistantAudio &msg) {
   }
 };
 void APIConnection::on_voice_assistant_timer_event_response(const VoiceAssistantTimerEventResponse &msg) {
-  if (this->check_voice_assistant_api_connection_()) {
+  if (this->check_voice_assistant_subscriber_()) {
     voice_assistant::global_voice_assistant->on_timer_event(msg);
   }
 };
 
 void APIConnection::on_voice_assistant_announce_request(const VoiceAssistantAnnounceRequest &msg) {
-  if (this->check_voice_assistant_api_connection_()) {
-    voice_assistant::global_voice_assistant->on_announce(msg);
+  if (voice_assistant::global_voice_assistant != nullptr) {
+    voice_assistant::global_voice_assistant->on_announce(this, msg);
   }
 }
 
 bool APIConnection::send_voice_assistant_get_configuration_response_(
     const VoiceAssistantConfigurationRequest & /*msg*/) {
   VoiceAssistantConfigurationResponse resp;
-  if (!this->check_voice_assistant_api_connection_()) {
+  if (!this->check_voice_assistant_subscriber_()) {
     // send_message encodes synchronously, so this stack local outlives the encode
     const std::vector<std::string> empty_wake_words;
     resp.active_wake_words = &empty_wake_words;
@@ -1390,7 +1396,7 @@ void APIConnection::on_voice_assistant_configuration_request(const VoiceAssistan
 }
 
 void APIConnection::on_voice_assistant_set_configuration(const VoiceAssistantSetConfiguration &msg) {
-  if (this->check_voice_assistant_api_connection_()) {
+  if (this->check_voice_assistant_subscriber_()) {
     voice_assistant::global_voice_assistant->on_set_configuration(msg.active_wake_words);
   }
 }

@@ -483,6 +483,8 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_VOICE_ASSISTANT
   // Helper to check voice assistant validity and connection ownership
   inline bool check_voice_assistant_api_connection_() const;
+  // The same for the subscribed client, which is another connection while a client borrows the voice assistant
+  inline bool check_voice_assistant_subscriber_() const;
 #endif
 
   // Send keepalive ping or disconnect unresponsive client.
