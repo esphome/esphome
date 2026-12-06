@@ -71,10 +71,7 @@ class GeniSim : public Component {
   uint32_t reply_due_{0};
   bool reply_pending_{false};
   bool drop_mid_{false};
-  bool staged_{false};
   bool queued_pending_{false};
-  uint8_t held_[300]{};
-  uint16_t held_len_{0};
   uint8_t queued_[300]{};
   uint16_t queued_len_{0};
 

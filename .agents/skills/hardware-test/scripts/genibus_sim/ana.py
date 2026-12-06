@@ -1,6 +1,6 @@
 """ana.py START END [MST SIM]: counts in [START, END) (HH:MM:SS) from the master and simulator captures.
 
-MST and SIM default to mst.txt and sim.txt (serial_capture.py output).
+MST and SIM (both or neither) default to mst.txt and sim.txt (serial_capture.py output).
 """
 
 from pathlib import Path
@@ -8,7 +8,7 @@ import re
 import sys
 
 s, e = sys.argv[1], sys.argv[2]
-mst, sim = (sys.argv[3:5] + ["mst.txt", "sim.txt"][len(sys.argv[3:5]) :])[:2]
+mst, sim = sys.argv[3:5] if len(sys.argv) > 4 else ("mst.txt", "sim.txt")
 
 
 def lines(path: str) -> list[str]:

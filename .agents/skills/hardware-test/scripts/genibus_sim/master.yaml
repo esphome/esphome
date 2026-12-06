@@ -20,8 +20,6 @@ logger:
     scheduler: DEBUG
     component: DEBUG
     app: DEBUG
-    # sensor publish lines are VERBOSE
-    sensor: VERBOSE
     esp32: DEBUG
     preferences: DEBUG
     logger: DEBUG

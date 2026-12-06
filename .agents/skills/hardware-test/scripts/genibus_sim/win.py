@@ -1,6 +1,6 @@
 """win.py START END [MST SIM]: master and simulator event lines in [START, END) merged by time, frames shortened.
 
-MST and SIM default to mst.txt and sim.txt.
+MST and SIM (both or neither) default to mst.txt and sim.txt.
 """
 
 from pathlib import Path
@@ -8,7 +8,7 @@ import re
 import sys
 
 s, e = sys.argv[1], sys.argv[2]
-mst, sim = (sys.argv[3:5] + ["mst.txt", "sim.txt"][len(sys.argv[3:5]) :])[:2]
+mst, sim = sys.argv[3:5] if len(sys.argv) > 4 else ("mst.txt", "sim.txt")
 P = re.compile(
     r"genibus|grundfos|'Pump (flow|speed)' >>|"
     r"esp32_ble_client.*(CONNECT_EVT|auth|Disconnecting|DISCONNECT_EVT|SEARCH_CMPL)|chk"

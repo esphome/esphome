@@ -34,10 +34,12 @@ for i, e in enumerate(ev):
     rep = next((x for x in after if x.startswith("REPLY")), None)
     kind = e.split(" t=")[0]
     line = f"{kind:34s} req t={tr}"
-    if rep and "no reply" not in kind:
+    # no reply and drop mid-reply leave no REPLY line of their own
+    has_reply = rep and not any(k in kind for k in ("no reply", "drop"))
+    if has_reply:
         line += f"  reply done +{t(rep) - tr} ms"
     if nxt:
         line += f"  next REQ +{t(nxt) - tr} ms"
-    if rep and nxt and "no reply" not in kind:
+    if has_reply and nxt:
         line += f" (= {t(nxt) - t(rep)} ms after the faulty reply)"
     print(line)

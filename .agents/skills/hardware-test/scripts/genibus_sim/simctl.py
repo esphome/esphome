@@ -17,9 +17,7 @@ async def main() -> None:
         svc = next((s for s in services if s.name == action), None)
         if svc is None:
             sys.exit(f"no action {action}")
-        r = c.execute_service(svc, args)
-        if asyncio.iscoroutine(r):
-            await r
+        await c.execute_service(svc, args)
         await asyncio.sleep(0.3)
     finally:
         await c.disconnect()

@@ -16,7 +16,7 @@ static const char *const TAG = "sim";
 
 static GeniSim *g_sim = nullptr;
 
-// Frames from the PR's unit tests (tests/components/grundfos_alpha/common.h): ALPHA3 reply headers, test values
+// Frames from tests/components/grundfos_alpha/common.h: ALPHA3 reply headers, test values
 static const uint8_t REPLY_IDENTITY_ALPHA3[] = {0x24, 0x07, 0xF8, 0xE7, 0x02, 0x03, 0x34, 0x01, 0x00, 0x03, 0x9E};
 static const uint8_t REPLY_PROCESS[] = {0x24, 0x23, 0xF8, 0xE7, 0x0A, 0x1F, 0x00, 0x01, 0x30, 0x01, 0x00, 0x00, 0x18,
                                         0x39, 0x80, 0x00, 0x00, 0x47, 0x19, 0x30, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0x7F,
@@ -50,22 +50,8 @@ static const esp_gatts_attr_db_t GATT_DB[4] = {
 // flags, complete 16-bit UUID list FE5D, name GENISIM
 static uint8_t ADV_RAW[] = {0x02, 0x01, 0x06, 0x03, 0x03, 0x5D, 0xFE, 0x08, 0x09, 'G', 'E', 'N', 'I', 'S', 'I', 'M'};
 
-static uint16_t crc_genibus(const uint8_t *d, size_t n) {
-  uint16_t c = 0xFFFF;
-  for (size_t i = 0; i < n; i++) {
-    c ^= uint16_t(d[i]) << 8;
-    for (int b = 0; b < 8; b++)
-      c = (c & 0x8000) ? uint16_t((c << 1) ^ 0x1021) : uint16_t(c << 1);
-  }
-  return c ^ 0xFFFF;
-}
-
-static void hex(const uint8_t *d, size_t n, char *out, size_t cap) {
-  size_t o = 0;
-  for (size_t i = 0; i < n && o + 4 < cap; i++)
-    o += snprintf(out + o, cap - o, "%02X ", d[i]);
-  out[o] = 0;
-}
+// GENIBUS CRC: CCITT polynomial, start 0xFFFF, result inverted
+static uint16_t crc_genibus(const uint8_t *d, size_t n) { return crc16be(d, n, 0xFFFF, 0x1021, false, true); }
 
 static void gap_cb(esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
   if (g_sim)
@@ -208,13 +194,14 @@ void GeniSim::loop() {
       if (this->drop_mid_) {
         this->drop_mid_ = false;
         this->reply_pending_ = false;
-        ESP_LOGI(TAG, "FAULT drop mid-reply: sent %u of %u bytes, disconnecting", this->reply_off_, this->reply_len_);
+        ESP_LOGI(TAG, "FAULT drop mid-reply t=%" PRIu32 ": sent %u of %u bytes, disconnecting", now, this->reply_off_,
+                 this->reply_len_);
         esp_ble_gap_disconnect(this->remote_);
       } else if (this->reply_off_ >= this->reply_len_) {
         this->reply_pending_ = false;
         this->n_reply_++;
         char buf[200];
-        hex(this->reply_, this->reply_len_, buf, sizeof(buf));
+        format_hex_pretty_to(buf, this->reply_, this->reply_len_, ' ');
         ESP_LOGI(TAG, "REPLY #%" PRIu32 " t=%" PRIu32 " %u bytes in %u notifies: %s", this->n_reply_, now,
                  this->reply_len_, this->reply_notifies_, buf);
         if (this->queued_pending_) {
@@ -237,7 +224,7 @@ void GeniSim::loop() {
 void GeniSim::handle_request_() {
   // called with lock held; rx_ holds a whole frame
   char buf[200];
-  hex(this->rx_, this->rx_len_, buf, sizeof(buf));
+  format_hex_pretty_to(buf, this->rx_, this->rx_len_, ' ');
   this->n_req_++;
   char sz[64];
   size_t so = 0;
@@ -252,63 +239,60 @@ void GeniSim::handle_request_() {
     return;
   }
   const uint16_t crc = crc_genibus(&this->rx_[1], this->rx_len_ - 3);
-  if (crc != ((this->rx_[this->rx_len_ - 2] << 8) | this->rx_[this->rx_len_ - 1])) {
+  if (crc != encode_uint16(this->rx_[this->rx_len_ - 2], this->rx_[this->rx_len_ - 1])) {
     ESP_LOGW(TAG, "REQ bad CRC, ignored");
     return;
   }
   const uint8_t *apdu = &this->rx_[4];
   const size_t alen = this->rx_len_ - 6;
-  static const uint8_t ID_REQ[] = {0x02, 0x03, 0x94, 0x95, 0x96};
-  static const uint8_t PROC_REQ[] = {0x0A, 0x03, 0x5D, 0x01, 0x21};
-  static const uint8_t MOTOR_REQ[] = {0x0A, 0x03, 0x57, 0x00, 0x45};
-  const uint8_t *src = nullptr;
-  size_t slen = 0;
-  if (alen == 5 && memcmp(apdu, ID_REQ, 5) == 0) {
-    src = REPLY_IDENTITY_ALPHA3;
-    slen = sizeof(REPLY_IDENTITY_ALPHA3);
-  } else if (alen == 5 && memcmp(apdu, PROC_REQ, 5) == 0) {
-    src = REPLY_PROCESS;
-    slen = sizeof(REPLY_PROCESS);
-  } else if (alen == 5 && memcmp(apdu, MOTOR_REQ, 5) == 0) {
-    src = REPLY_MOTOR;
-    slen = sizeof(REPLY_MOTOR);
+  struct Canned {
+    uint8_t req[5];
+    const uint8_t *reply;
+    uint8_t reply_len;
+  };
+  static constexpr Canned CANNED[] = {
+      {{0x02, 0x03, 0x94, 0x95, 0x96}, REPLY_IDENTITY_ALPHA3, sizeof(REPLY_IDENTITY_ALPHA3)},
+      {{0x0A, 0x03, 0x5D, 0x01, 0x21}, REPLY_PROCESS, sizeof(REPLY_PROCESS)},
+      {{0x0A, 0x03, 0x57, 0x00, 0x45}, REPLY_MOTOR, sizeof(REPLY_MOTOR)},
+  };
+  const Canned *canned = nullptr;
+  for (const auto &c : CANNED) {
+    if (alen == sizeof(c.req) && memcmp(apdu, c.req, sizeof(c.req)) == 0)
+      canned = &c;
   }
-  this->staged_ = this->reply_pending_;
-  if (this->staged_) {
-    memcpy(this->held_, this->reply_, this->reply_len_);
-    this->held_len_ = this->reply_len_;
-  }
-  if (src != nullptr) {
-    memcpy(this->reply_, src, slen);
-    this->reply_len_ = slen;
+  // A device sends one message at a time: while a (late) reply is pending, build this one behind it
+  const bool queue = this->reply_pending_;
+  uint8_t *out = queue ? this->queued_ : this->reply_;
+  uint16_t len;
+  if (canned != nullptr) {
+    memcpy(out, canned->reply, canned->reply_len);
+    len = canned->reply_len;
   } else {
     // Generic: echo each APDU's class with ACK 0; class 2 GETs get one data byte per ID (the ID itself)
-    uint8_t *o = &this->reply_[4];
+    uint8_t *o = &out[4];
     size_t i = 0;
     while (i + 2 <= alen) {
       const uint8_t cls = apdu[i];
-      const uint8_t len = apdu[i + 1] & 0x3F;
-      if (i + 2 + len > alen)
+      const uint8_t n = apdu[i + 1] & 0x3F;
+      if (i + 2 + n > alen)
         break;
       *o++ = cls;
       if (cls == 2) {
-        *o++ = len;
-        memcpy(o, &apdu[i + 2], len);
-        o += len;
+        *o++ = n;
+        memcpy(o, &apdu[i + 2], n);
+        o += n;
       } else {
         *o++ = 0;
       }
-      i += 2 + len;
+      i += 2 + n;
     }
-    const size_t data = o - &this->reply_[4];
-    this->reply_[0] = 0x24;
-    this->reply_[1] = data + 2;
-    this->reply_[2] = this->rx_[3];
-    this->reply_[3] = this->rx_[2];
-    this->reply_len_ = data + 6;
-    const uint16_t c = crc_genibus(&this->reply_[1], data + 3);
-    this->reply_[data + 4] = c >> 8;
-    this->reply_[data + 5] = c & 0xFF;
+    const size_t data = o - &out[4];
+    out[0] = 0x24;
+    out[1] = data + 2;
+    out[2] = this->rx_[3];
+    out[3] = this->rx_[2];
+    len = data + 6;
+    put_be16(&out[data + 4], crc_genibus(&out[1], data + 3));
   }
   uint32_t delay = 20;
   if (this->take_fault_(MODE_NO_REPLY)) {
@@ -316,36 +300,30 @@ void GeniSim::handle_request_() {
     return;
   }
   if (this->take_fault_(MODE_BAD_CRC)) {
-    this->reply_[this->reply_len_ - 1] ^= 0x5A;
+    out[len - 1] ^= 0x5A;
     ESP_LOGI(TAG, "FAULT bad CRC t=%" PRIu32, millis());
   } else if (this->take_fault_(MODE_MALFORMED)) {
     // APDU says 5 data bytes, carries 1; CRC is valid
     const uint8_t m[] = {0x24, 0x05, this->rx_[3], this->rx_[2], 0x0A, 0x05, 0x04};
-    memcpy(this->reply_, m, sizeof(m));
-    const uint16_t c = crc_genibus(&this->reply_[1], sizeof(m) - 1);
-    this->reply_[7] = c >> 8;
-    this->reply_[8] = c & 0xFF;
-    this->reply_len_ = 9;
+    memcpy(out, m, sizeof(m));
+    put_be16(&out[sizeof(m)], crc_genibus(&out[1], sizeof(m) - 1));
+    len = sizeof(m) + 2;
     ESP_LOGI(TAG, "FAULT malformed APDU t=%" PRIu32, millis());
   } else if (this->take_fault_(MODE_DROP_MID)) {
     this->drop_mid_ = true;
-  } else if (src == REPLY_PROCESS && this->take_fault_(MODE_LATE)) {
-    delay = 1100;
-    ESP_LOGI(TAG, "FAULT late reply in 1100 ms t=%" PRIu32, millis());
-  } else if (src == REPLY_PROCESS && this->take_fault_(MODE_LATE2)) {
-    delay = 1350;
-    ESP_LOGI(TAG, "FAULT late reply in 1350 ms t=%" PRIu32, millis());
+  } else if (canned != nullptr && canned->reply == REPLY_PROCESS &&
+             (this->mode_ == MODE_LATE || this->mode_ == MODE_LATE2)) {
+    delay = this->mode_ == MODE_LATE ? 1100 : 1350;
+    this->take_fault_(this->mode_);
+    ESP_LOGI(TAG, "FAULT late reply in %" PRIu32 " ms t=%" PRIu32, delay, millis());
   }
-  if (this->reply_pending_ && this->staged_) {
-    // A reply is still waiting (a late one): send this one after it, as a device sends one message at a time
-    memcpy(this->queued_, this->reply_, this->reply_len_);
-    this->queued_len_ = this->reply_len_;
-    memcpy(this->reply_, this->held_, this->held_len_);
-    this->reply_len_ = this->held_len_;
+  if (queue) {
+    this->queued_len_ = len;
     this->queued_pending_ = true;
     ESP_LOGI(TAG, "QUEUED behind a pending reply");
     return;
   }
+  this->reply_len_ = len;
   this->reply_off_ = 0;
   this->reply_notifies_ = 0;
   this->reply_due_ = millis() + delay;
