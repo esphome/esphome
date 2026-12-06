@@ -94,16 +94,9 @@ void AirthingsWaveBase::update() {
 }
 
 bool AirthingsWaveBase::request_read_values_() {
-  auto *chr = this->parent()->get_characteristic(this->service_uuid_, this->sensors_data_characteristic_uuid_);
-  if (chr == nullptr) {
-    char service_buf[esp32_ble::UUID_STR_LEN];
-    char char_buf[esp32_ble::UUID_STR_LEN];
-    ESP_LOGW(TAG, "No sensor characteristic found at service %s char %s", this->service_uuid_.to_str(service_buf),
-             this->sensors_data_characteristic_uuid_.to_str(char_buf));
+  this->handle_ = this->parent()->find_char_handle(this->service_uuid_, this->sensors_data_characteristic_uuid_);
+  if (this->handle_ == 0)
     return false;
-  }
-
-  this->handle_ = chr->handle;
 
   auto status = esp_ble_gattc_read_char(this->parent()->get_gattc_if(), this->parent()->get_conn_id(), this->handle_,
                                         ESP_GATT_AUTH_REQ_NONE);
