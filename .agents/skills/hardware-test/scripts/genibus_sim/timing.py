@@ -1,6 +1,6 @@
 """timing.py [SIM]: per fault in the simulator capture (default sim.txt), device-time gaps to the next request.
 
-Uses the device millis (`t=`) on REQ, REPLY and FAULT lines, not capture timestamps.
+Uses the device millis (`t=`) on REQ #, REPLY # and FAULT lines, not capture timestamps.
 """
 
 from pathlib import Path
@@ -31,7 +31,7 @@ for i, e in enumerate(ev):
     tr = t(req)
     after = ev[i + 1 :]
     nxt = next((x for x in after if x.startswith("REQ #") and t(x) > tr), None)
-    rep = next((x for x in after if x.startswith("REPLY")), None)
+    rep = next((x for x in after if x.startswith("REPLY #")), None)
     kind = e.split(" t=")[0]
     line = f"{kind:34s} req t={tr}"
     # no reply and drop mid-reply leave no REPLY line of their own
