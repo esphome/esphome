@@ -172,7 +172,6 @@ void TuyaUART::set_heartbeat_interval_(uint32_t interval) {
 // Ahead of the commands that wait: a backlog does not delay the check of the MCU
 void TuyaUART::send_heartbeat_() {
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
-  // nothing is written while TX is held low: the heartbeats of the timer would add up in the queue
   if (this->tx_break_active_)
     return;
 #endif
@@ -222,13 +221,11 @@ void TuyaUART::clear_warning_() {
   const bool init_waits =
       this->init_state_ == TuyaInitState::INIT_DATAPOINT && this->datapoint_query_misses_ >= MAX_DATAPOINT_QUERY_MISSES;
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
-  const bool reset_pending = this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0;
-#else
-  const bool reset_pending = false;
+  if (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)
+    return;
 #endif
-  if (!this->heartbeat_missed_ && !init_waits && !reset_pending) {
+  if (!this->heartbeat_missed_ && !init_waits)
     this->status_clear_warning();
-  }
 }
 
 void TuyaUART::log_init_failure_() {
@@ -359,7 +356,6 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
   if (answered && command_type == TuyaCommandType::HEARTBEAT && len == 0 &&
       (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)) {
     answered = false;
-    // say why, once
     if (!this->empty_heartbeat_logged_) {
       ESP_LOGW(TAG, "Heartbeat reply without a status byte, reset not confirmed");
       this->empty_heartbeat_logged_ = true;
@@ -396,10 +392,8 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
     }
 #endif
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
-    // only an answer in time with its status byte: a stalled MCU answers late
     if (command_type == TuyaCommandType::HEARTBEAT && in_time &&
         (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)) {
-      // without a reset before it, the answer ends a run of skipped resets
       if (this->tx_break_unconfirmed_) {
         ESP_LOGI(TAG, "MCU answers heartbeats again after the reset");
       }
@@ -502,7 +496,6 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         this->heartbeat_misses_ = 0;
         this->heartbeat_answers_ = 0;
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
-        // nor do the resets from before
         this->tx_break_failures_ = 0;
 #endif
 #endif
@@ -924,7 +917,6 @@ void TuyaUART::process_command_queue_() {
   }
 
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
-  // nothing is written while TX is held low
   if (this->tx_break_active_)
     return;
 #endif
@@ -994,8 +986,7 @@ void TuyaUART::start_tx_break_() {
   const uart::UARTFlushResult flushed = this->flush();
   if (flushed == uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT ||
       flushed == uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED) {
-    // a break would cut into the bytes still sent; the next misses try again.
-    // An attempt of its own: the caller has counted the reset before it, which is no longer pending
+    // a break would cut into the bytes still sent; the next misses try again
     if (this->tx_break_failures_ < MAX_UNANSWERED_RESETS)
       this->tx_break_failures_++;
     this->tx_break_unconfirmed_ = false;
@@ -1009,9 +1000,7 @@ void TuyaUART::start_tx_break_() {
     return;
   }
   if (!this->parent_->set_tx_break(true)) {
-    // as with action: reboot, no reboot before the working mode reply
     if (!this->working_mode_received_) {
-      // counted, so that an answered heartbeat clears the warning
       if (this->tx_break_failures_ < MAX_UNANSWERED_RESETS)
         this->tx_break_failures_++;
       ESP_LOGE(TAG, "UART bus cannot hold TX low");
@@ -1033,14 +1022,12 @@ void TuyaUART::start_tx_break_() {
   this->tx_break_active_ = true;
   this->tx_break_unconfirmed_ = true;
   this->mcu_resets_++;
-  // until the MCU answers a heartbeat again
   this->status_set_warning(LOG_STR("MCU does not answer heartbeats"));
 }
 
 void TuyaUART::end_tx_break_() {
   this->tx_break_active_ = false;
   if (!this->parent_->set_tx_break(false)) {
-    // another break cannot bring the bus back
     ESP_LOGE(TAG, "UART bus did not release TX after the MCU reset, rebooting");
     App.safe_reboot();
     return;
@@ -1048,11 +1035,9 @@ void TuyaUART::end_tx_break_() {
   // bytes received during the break are not replies to anything sent after it
   this->discard_available();
   this->reader_.reset();
-  // nor does the MCU wait for the acknowledgement of a report from before it
   this->pending_acks_.clear();
   this->ack_drop_logged_ = false;
-  // ahead of the commands that waited through the stall: the entities get the state of the MCU first.
-  // It stands in for a query that waited: no command is on the wire during the break
+  // ahead of the commands that waited through the stall: the entities get the state of the MCU first
   std::erase_if(this->command_queue_, [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::DATAPOINT_QUERY; });
   this->command_queue_.insert(this->command_queue_.begin(),
                               TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_QUERY, .payload = std::vector<uint8_t>{}});

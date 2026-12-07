@@ -117,7 +117,6 @@ _MISSED_HEARTBEATS_SCHEMA = cv.Schema(
 MCU_WATCHDOG_SCHEMA = cv.typed_schema(
     {
         ACTION_REBOOT: _MISSED_HEARTBEATS_SCHEMA,
-        # holds TX low for reset_time, which restarts the MCU's UART
         ACTION_RESET: _MISSED_HEARTBEATS_SCHEMA.extend(
             {
                 cv.Optional(CONF_RESET_TIME, default="500ms"): cv.All(
@@ -184,7 +183,6 @@ def _final_validate(config: ConfigType | AutoLoad) -> ConfigType | AutoLoad:
         return config
     if config.get(CONF_MCU_WATCHDOG, {}).get(CONF_ACTION) != ACTION_RESET:
         return config
-    # the reset holds the TX pin of the bus low
     path = [CONF_MCU_WATCHDOG, CONF_ACTION]
     bus = fv.get_declaring_config(config[CONF_UART_ID])
     if str(bus[CONF_ID].type) not in uart.NATIVE_UART_CLASSES:
@@ -192,9 +190,7 @@ def _final_validate(config: ConfigType | AutoLoad) -> ConfigType | AutoLoad:
             f"{CONF_ACTION}: {ACTION_RESET} requires a UART bus of the microcontroller itself",
             path=path,
         )
-    # another component on the bus would write while TX is held low
     uart.claim_exclusive(config, DOMAIN)
-    # without the RX pin no heartbeat reply would end the resets
     if CONF_RX_PIN not in bus:
         raise cv.Invalid(
             f"{CONF_ACTION}: {ACTION_RESET} requires a UART bus with a {CONF_RX_PIN}",
