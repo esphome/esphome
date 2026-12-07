@@ -95,7 +95,7 @@ void BluetoothConnection::on_pairing_result(int status) {
     return;
   }
   this->paired_ = status == 0;
-  this->proxy_->send_device_pairing(this->address_, status == 0, status);
+  this->proxy_->send_device_pairing(this->address_, status);
 }
 
 void BluetoothConnection::reset_connection_(conn_err_t reason) {
