@@ -28,6 +28,8 @@ class FlashDisk : public storage::BlockDevice {
     this->geometry_.flags = flags;
   }
   void set_program_size(uint16_t size) { this->geometry_.program_size = size; }
+  void set_read_only() { this->geometry_.flags |= storage::BLOCK_FLAG_READ_ONLY; }
+  uint8_t *raw(uint32_t block) { return this->data_.data() + this->offset_(block, 0); }
 
   int erases{0};
   int syncs{0};
@@ -275,6 +277,100 @@ TEST(LittleFs, WritesInProgramUnits) {
   char text[4]{};
   EXPECT_EQ(r.read(text, 3), 3);
   EXPECT_STREQ(text, "abc");
+}
+
+TEST(LittleFs, DamagedFilesystemIsNotFormatted) {
+  FlashDisk disk{4096, 16};
+  {
+    LittleFs fs{&disk};
+    fs.set_format_if_mount_failed(true);
+    fs.call();
+    ASSERT_TRUE(fs.is_mounted());
+    ASSERT_EQ(fs.unmount(), FsError::FS_ERROR_NONE);
+  }
+  // Keep the superblock name, break the rest of both superblock blocks
+  for (uint32_t block = 0; block != 2; block++)
+    memset(disk.raw(block) + 16, 0, 4096 - 16);
+  const int erases = disk.erases;
+  LittleFs fs{&disk};
+  fs.set_format_if_mount_failed(true);
+  fs.call();
+  EXPECT_FALSE(fs.is_mounted());
+  EXPECT_EQ(fs.mount(), FsError::FS_ERROR_IO);
+  EXPECT_EQ(disk.erases, erases);
+  EXPECT_EQ(memcmp(disk.raw(0) + 8, "littlefs", 8) == 0 || memcmp(disk.raw(1) + 8, "littlefs", 8) == 0, true);
+}
+
+TEST_F(LittleFsTest, DirectoryHasNoSize) {
+  write_file(this->fs_, "/f.txt", "12345");
+  ASSERT_EQ(this->fs_.mkdir("/d"), FsError::FS_ERROR_NONE);
+  FileInfo info;
+  info.size = 99;
+  ASSERT_EQ(this->fs_.stat("/d", info), FsError::FS_ERROR_NONE);
+  EXPECT_TRUE(info.is_dir);
+  EXPECT_EQ(info.size, 0U);
+}
+
+TEST(LittleFs, ReadOnlyMediaRefusesChanges) {
+  FlashDisk disk{4096, 16};
+  {
+    LittleFs fs{&disk};
+    fs.set_format_if_mount_failed(true);
+    fs.call();
+    ASSERT_TRUE(fs.is_mounted());
+    File f = fs.open("/a.txt", OPEN_WRITE | OPEN_CREATE);
+    ASSERT_TRUE(f);
+    EXPECT_EQ(f.write("abc", 3), 3);
+    EXPECT_EQ(f.close(), FsError::FS_ERROR_NONE);
+    ASSERT_EQ(fs.mkdir("/d"), FsError::FS_ERROR_NONE);
+    ASSERT_EQ(fs.unmount(), FsError::FS_ERROR_NONE);
+  }
+  disk.set_read_only();
+  LittleFs fs{&disk};
+  fs.set_pool_sizes(2, 1);
+  fs.call();
+  ASSERT_TRUE(fs.is_mounted());
+  File r = fs.open("/a.txt", OPEN_READ);
+  char text[4]{};
+  ASSERT_TRUE(r);
+  EXPECT_EQ(r.read(text, 3), 3);
+  EXPECT_STREQ(text, "abc");
+  EXPECT_FALSE(fs.open("/a.txt", OPEN_WRITE));
+  EXPECT_EQ(fs.last_error(), FsError::FS_ERROR_READ_ONLY);
+  EXPECT_FALSE(fs.open("/b.txt", OPEN_READ | OPEN_CREATE));
+  EXPECT_EQ(fs.last_error(), FsError::FS_ERROR_READ_ONLY);
+  EXPECT_EQ(fs.mkdir("/e"), FsError::FS_ERROR_READ_ONLY);
+  EXPECT_EQ(fs.remove("/a.txt"), FsError::FS_ERROR_READ_ONLY);
+  EXPECT_EQ(fs.rename("/a.txt", "/c.txt"), FsError::FS_ERROR_READ_ONLY);
+  EXPECT_EQ(fs.format(), FsError::FS_ERROR_READ_ONLY);
+}
+
+TEST(LittleFs, LargeProgramUnit) {
+  FlashDisk disk{4096, 16};
+  disk.set_program_size(1024);
+  LittleFs fs{&disk};
+  fs.set_format_if_mount_failed(true);
+  fs.call();
+  ASSERT_TRUE(fs.is_mounted());
+  File f = fs.open("/x", OPEN_WRITE | OPEN_CREATE);
+  ASSERT_TRUE(f);
+  EXPECT_EQ(f.write("abc", 3), 3);
+  EXPECT_EQ(f.close(), FsError::FS_ERROR_NONE);
+  File r = fs.open("/x", OPEN_READ);
+  char text[4]{};
+  ASSERT_TRUE(r);
+  EXPECT_EQ(r.read(text, 3), 3);
+  EXPECT_STREQ(text, "abc");
+}
+
+TEST(LittleFs, NoOpenHandles) {
+  FlashDisk disk{4096, 16};
+  LittleFs fs{&disk};
+  fs.set_pool_sizes(0, 0);
+  fs.set_format_if_mount_failed(true);
+  fs.call();
+  EXPECT_TRUE(fs.is_mounted());
+  EXPECT_EQ(fs.mkdir("/d"), FsError::FS_ERROR_NONE);
 }
 
 TEST(LittleFs, TooSmallBlocksAreRefused) {

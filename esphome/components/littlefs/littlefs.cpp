@@ -2,6 +2,7 @@
 
 #include <cinttypes>
 #include <cstring>
+#include <numeric>
 
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -23,6 +24,12 @@ static constexpr uint32_t MAX_CACHE_SIZE = 512;
 static constexpr int32_t BLOCK_CYCLES = 500;
 // Results are an int32_t byte count
 static constexpr uint32_t MAX_TRANSFER = INT32_MAX;
+// Storage errors passed through littlefs, below its own error codes, so they reach the caller unchanged
+static constexpr int ERR_STORAGE_READ_ONLY = -1000;
+static constexpr int ERR_STORAGE_NO_MEDIA = -1001;
+// The superblock entry's name, after the block's revision count and the entry's tag
+static constexpr char SUPERBLOCK_MAGIC[] = "littlefs";
+static constexpr uint32_t SUPERBLOCK_MAGIC_OFFSET = 8;
 
 static FsError to_fs_error(int err) {
   switch (err) {
@@ -47,6 +54,10 @@ static FsError to_fs_error(int err) {
     case LFS_ERR_INVAL:
     case LFS_ERR_NAMETOOLONG:
       return FsError::FS_ERROR_INVALID;
+    case ERR_STORAGE_READ_ONLY:
+      return FsError::FS_ERROR_READ_ONLY;
+    case ERR_STORAGE_NO_MEDIA:
+      return FsError::FS_ERROR_NO_MEDIA;
     default:
       return FsError::FS_ERROR_IO;
   }
@@ -54,12 +65,24 @@ static FsError to_fs_error(int err) {
 
 static int32_t to_result(int32_t res) { return res < 0 ? static_cast<int32_t>(to_fs_error(res)) : res; }
 
-static int to_lfs_error(StorageError err) { return err == StorageError::STORAGE_ERROR_NONE ? LFS_ERR_OK : LFS_ERR_IO; }
+static int to_lfs_error(StorageError err) {
+  switch (err) {
+    case StorageError::STORAGE_ERROR_NONE:
+      return LFS_ERR_OK;
+    case StorageError::STORAGE_ERROR_READ_ONLY:
+      return ERR_STORAGE_READ_ONLY;
+    case StorageError::STORAGE_ERROR_NO_MEDIA:
+      return ERR_STORAGE_NO_MEDIA;
+    default:
+      return LFS_ERR_IO;
+  }
+}
 
 static void fill_info(const struct lfs_info &entry, FileInfo &info) {
-  info.size = entry.size;
-  info.mtime = 0;
   info.is_dir = entry.type == LFS_TYPE_DIR;
+  // littlefs sets the size only for a file
+  info.size = info.is_dir ? 0 : entry.size;
+  info.mtime = 0;
 }
 
 // Block device callbacks
@@ -96,10 +119,24 @@ void LittleFs::dump_config() {
 }
 
 FsError LittleFs::fs_init(uint8_t max_files, uint8_t max_dirs) {
+  RAMAllocator<lfs_file_t> file_allocator(RAMAllocator<lfs_file_t>::ALLOC_INTERNAL);
+  RAMAllocator<struct lfs_file_config> config_allocator(RAMAllocator<struct lfs_file_config>::ALLOC_INTERNAL);
+  RAMAllocator<lfs_dir_t> dir_allocator(RAMAllocator<lfs_dir_t>::ALLOC_INTERNAL);
+  if (max_files != 0) {
+    this->files_ = file_allocator.allocate(max_files);
+    this->file_configs_ = config_allocator.allocate(max_files);
+    if (this->files_ == nullptr || this->file_configs_ == nullptr)
+      return FsError::FS_ERROR_IO;
+    memset(this->files_, 0, max_files * sizeof(lfs_file_t));
+    memset(this->file_configs_, 0, max_files * sizeof(struct lfs_file_config));
+  }
+  if (max_dirs != 0) {
+    this->dirs_ = dir_allocator.allocate(max_dirs);
+    if (this->dirs_ == nullptr)
+      return FsError::FS_ERROR_IO;
+    memset(this->dirs_, 0, max_dirs * sizeof(lfs_dir_t));
+  }
   this->file_count_ = max_files;
-  this->files_ = std::make_unique<lfs_file_t[]>(max_files);
-  this->file_configs_ = std::make_unique<struct lfs_file_config[]>(max_files);
-  this->dirs_ = std::make_unique<lfs_dir_t[]>(max_dirs);
   this->config_.context = this;
   this->config_.read = &LittleFs::device_read;
   this->config_.prog = &LittleFs::device_prog;
@@ -121,10 +158,12 @@ FsError LittleFs::configure_() {
              geometry.block_size);
     return FsError::FS_ERROR_INVALID;
   }
-  // The cache is a multiple of the read and program sizes, and divides the block
-  uint32_t cache_size = clamp_at_most(geometry.block_size, MAX_CACHE_SIZE);
-  if (cache_size % read_size != 0 || cache_size % program_size != 0 || geometry.block_size % cache_size != 0)
-    cache_size = geometry.block_size;
+  // The cache is the largest multiple of the read and program sizes that divides the block and fits in
+  // MAX_CACHE_SIZE, or one unit when a unit is larger
+  const uint32_t unit = std::lcm(read_size, program_size);
+  uint32_t cache_size = clamp_at_least(MAX_CACHE_SIZE / unit * unit, unit);
+  while (geometry.block_size % cache_size != 0)
+    cache_size -= unit;
   const size_t caches_size = static_cast<size_t>(cache_size) * (2 + this->file_count_);
   if (caches_size != this->caches_size_) {
     RAMAllocator<uint8_t> allocator;
@@ -149,17 +188,41 @@ FsError LittleFs::configure_() {
   return FsError::FS_ERROR_NONE;
 }
 
+FsError LittleFs::check_writable_() const {
+  return (this->device_->get_geometry().flags & storage::BLOCK_FLAG_READ_ONLY) ? FsError::FS_ERROR_READ_ONLY
+                                                                               : FsError::FS_ERROR_NONE;
+}
+
+bool LittleFs::has_superblock_() {
+  // The read cache is free while nothing is mounted
+  auto *buf = static_cast<uint8_t *>(this->config_.read_buffer);
+  for (uint32_t block = 0; block != MIN_BLOCK_COUNT; block++) {
+    if (this->device_->read(block, 0, buf, this->config_.cache_size) == StorageError::STORAGE_ERROR_NONE &&
+        memcmp(buf + SUPERBLOCK_MAGIC_OFFSET, SUPERBLOCK_MAGIC, sizeof(SUPERBLOCK_MAGIC) - 1) == 0)
+      return true;
+  }
+  return false;
+}
+
 FsError LittleFs::fs_mount() {
   if (FsError err = this->configure_(); err != FsError::FS_ERROR_NONE)
     return err;
   const int err = lfs_mount(&this->lfs_, &this->config_);
-  return err == LFS_ERR_CORRUPT ? FsError::FS_ERROR_NO_FILESYSTEM : to_fs_error(err);
+  if (err != LFS_ERR_CORRUPT)
+    return to_fs_error(err);
+  // Blank media can be formatted; a damaged filesystem is left for the user to recover
+  if (!this->has_superblock_())
+    return FsError::FS_ERROR_NO_FILESYSTEM;
+  ESP_LOGE(TAG, "The filesystem is damaged");
+  return FsError::FS_ERROR_IO;
 }
 
 // lfs_unmount() writes nothing, so handles left open after a media change are dropped with it
 void LittleFs::fs_unmount() { lfs_unmount(&this->lfs_); }
 
 FsError LittleFs::fs_format() {
+  if (FsError err = this->check_writable_(); err != FsError::FS_ERROR_NONE)
+    return err;
   if (FsError err = this->configure_(); err != FsError::FS_ERROR_NONE)
     return err;
   ESP_LOGI(TAG, "Formatting");
@@ -167,6 +230,10 @@ FsError LittleFs::fs_format() {
 }
 
 FsError LittleFs::fs_open(uint8_t slot, const char *path, uint8_t flags) {
+  if (flags & (filesystem::OPEN_WRITE | filesystem::OPEN_CREATE | filesystem::OPEN_TRUNCATE)) {
+    if (FsError err = this->check_writable_(); err != FsError::FS_ERROR_NONE)
+      return err;
+  }
   int mode = 0;
   if (flags & filesystem::OPEN_READ)
     mode |= LFS_O_RDONLY;
@@ -262,9 +329,15 @@ FsError LittleFs::fs_read_dir(uint8_t slot, FileInfo &info, char *name, size_t n
 
 FsError LittleFs::fs_close_dir(uint8_t slot) { return to_fs_error(lfs_dir_close(&this->lfs_, &this->dirs_[slot])); }
 
-FsError LittleFs::fs_remove(const char *path) { return to_fs_error(lfs_remove(&this->lfs_, path)); }
+FsError LittleFs::fs_remove(const char *path) {
+  if (FsError err = this->check_writable_(); err != FsError::FS_ERROR_NONE)
+    return err;
+  return to_fs_error(lfs_remove(&this->lfs_, path));
+}
 
 FsError LittleFs::fs_rename(const char *from, const char *to) {
+  if (FsError err = this->check_writable_(); err != FsError::FS_ERROR_NONE)
+    return err;
   // littlefs replaces an existing target; refuse it, as the FAT filesystem does
   struct lfs_info entry;
   const int err = lfs_stat(&this->lfs_, to, &entry);
@@ -284,10 +357,15 @@ FsError LittleFs::fs_stat(const char *path, FileInfo &info) {
   return FsError::FS_ERROR_NONE;
 }
 
-FsError LittleFs::fs_mkdir(const char *path) { return to_fs_error(lfs_mkdir(&this->lfs_, path)); }
+FsError LittleFs::fs_mkdir(const char *path) {
+  if (FsError err = this->check_writable_(); err != FsError::FS_ERROR_NONE)
+    return err;
+  return to_fs_error(lfs_mkdir(&this->lfs_, path));
+}
 
 FsError LittleFs::fs_space(uint64_t &total, uint64_t &free) {
-  // Counting the blocks in use reads all the metadata
+  // Counting the blocks in use reads all the metadata. littlefs counts a block shared by an open file and its last
+  // commit twice, so the free space can read low while a file is open for writing.
   const lfs_ssize_t used = lfs_fs_size(&this->lfs_);
   if (used < 0)
     return to_fs_error(used);

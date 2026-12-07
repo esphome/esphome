@@ -1,7 +1,5 @@
 #pragma once
 
-#include <memory>
-
 #include <lfs.h>
 
 #include "esphome/components/filesystem/filesystem.h"
@@ -42,6 +40,10 @@ class LittleFs final : public filesystem::Filesystem {
   /// Fill in config_ from the device geometry, and size the caches for it. FS_ERROR_INVALID when littlefs cannot
   /// use the device.
   filesystem::FsError configure_();
+  /// FS_ERROR_READ_ONLY when the device cannot be written
+  filesystem::FsError check_writable_() const;
+  /// True when block 0 or 1 holds the littlefs superblock, so a mount that failed found a damaged filesystem
+  bool has_superblock_();
 
   // The block device callbacks littlefs makes, with this object as the context
   static int device_read(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, void *buffer, lfs_size_t size);
@@ -54,9 +56,9 @@ class LittleFs final : public filesystem::Filesystem {
 
   lfs_t lfs_{};
   struct lfs_config config_{};
-  std::unique_ptr<lfs_file_t[]> files_;
-  std::unique_ptr<struct lfs_file_config[]> file_configs_;
-  std::unique_ptr<lfs_dir_t[]> dirs_;
+  lfs_file_t *files_{nullptr};
+  struct lfs_file_config *file_configs_{nullptr};
+  lfs_dir_t *dirs_{nullptr};
   // The read and program caches, then one cache per file; kept across mounts while the cache size stays the same
   uint8_t *caches_{nullptr};
   size_t caches_size_{0};
