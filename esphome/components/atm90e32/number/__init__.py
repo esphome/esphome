@@ -6,9 +6,6 @@ from esphome.const import (
     CONF_MAX_VALUE,
     CONF_MIN_VALUE,
     CONF_MODE,
-    CONF_PHASE_A,
-    CONF_PHASE_B,
-    CONF_PHASE_C,
     CONF_REFERENCE_VOLTAGE,
     CONF_STEP,
     ENTITY_CATEGORY_CONFIG,
@@ -17,7 +14,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from .. import atm90e32_ns
+from .. import PHASES, atm90e32_ns
 from ..sensor import ATM90E32Component
 
 ATM90E32Number = atm90e32_ns.class_(
@@ -25,7 +22,6 @@ ATM90E32Number = atm90e32_ns.class_(
 )
 
 CONF_REFERENCE_CURRENT = "reference_current"
-PHASE_KEYS = [CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C]
 
 
 REFERENCE_VOLTAGE_PHASE_SCHEMA = cv.All(
@@ -67,19 +63,11 @@ REFERENCE_CURRENT_PHASE_SCHEMA = cv.All(
 
 
 REFERENCE_VOLTAGE_SCHEMA = cv.Schema(
-    {
-        cv.Optional(CONF_PHASE_A): REFERENCE_VOLTAGE_PHASE_SCHEMA,
-        cv.Optional(CONF_PHASE_B): REFERENCE_VOLTAGE_PHASE_SCHEMA,
-        cv.Optional(CONF_PHASE_C): REFERENCE_VOLTAGE_PHASE_SCHEMA,
-    }
+    cv.indexed_keys(PHASES, REFERENCE_VOLTAGE_PHASE_SCHEMA)
 )
 
 REFERENCE_CURRENT_SCHEMA = cv.Schema(
-    {
-        cv.Optional(CONF_PHASE_A): REFERENCE_CURRENT_PHASE_SCHEMA,
-        cv.Optional(CONF_PHASE_B): REFERENCE_CURRENT_PHASE_SCHEMA,
-        cv.Optional(CONF_PHASE_C): REFERENCE_CURRENT_PHASE_SCHEMA,
-    }
+    cv.indexed_keys(PHASES, REFERENCE_CURRENT_PHASE_SCHEMA)
 )
 
 CONFIG_SCHEMA = cv.Schema(
@@ -97,7 +85,7 @@ async def to_code(config: ConfigType) -> None:
     if voltage_cfg := config.get(CONF_REFERENCE_VOLTAGE):
         voltage_objs = [None, None, None]
 
-        for i, key in enumerate(PHASE_KEYS):
+        for i, key in enumerate(PHASES):
             if validated := voltage_cfg.get(key):
                 obj = await number.new_number(
                     validated,
@@ -119,7 +107,7 @@ async def to_code(config: ConfigType) -> None:
                 cg.add(parent.set_reference_voltage(i, obj))
 
     if current_cfg := config.get(CONF_REFERENCE_CURRENT):
-        for i, key in enumerate(PHASE_KEYS):
+        for i, key in enumerate(PHASES):
             if validated := current_cfg.get(key):
                 obj = await number.new_number(
                     validated,

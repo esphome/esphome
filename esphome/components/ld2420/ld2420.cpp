@@ -164,7 +164,7 @@ void LD2420Component::dump_config() {
                 this->firmware_ver_);
 #ifdef USE_NUMBER
   ESP_LOGCONFIG(TAG, "Number:");
-  LOG_NUMBER("  ", "Gate Timeout:", this->gate_timeout_number_);
+  LOG_NUMBER("  ", "Gate Timeout:", this->presence_timeout_number_);
   LOG_NUMBER("  ", "Gate Max Distance:", this->max_gate_distance_number_);
   LOG_NUMBER("  ", "Gate Min Distance:", this->min_gate_distance_number_);
   LOG_NUMBER("  ", "Gate Select:", this->gate_select_number_);
@@ -185,11 +185,11 @@ void LD2420Component::dump_config() {
 #endif
 #ifdef USE_BINARY_SENSOR
   ESP_LOGCONFIG(TAG, "Binary Sensor:");
-  LOG_BINARY_SENSOR("  ", "Presence", this->presence_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Presence", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
   ESP_LOGCONFIG(TAG, "Sensor:");
-  LOG_SENSOR_WITH_DEDUP("  ", "Distance", this->distance_sensor_);
+  LOG_SENSOR_WITH_DEDUP("  ", "Distance", this->moving_distance_sensor_);
 #endif
 #ifdef USE_TEXT_SENSOR
   ESP_LOGCONFIG(TAG, "Text Sensor:");
@@ -221,10 +221,13 @@ void LD2420Component::setup() {
   }
 
   memcpy(&this->new_config, &this->current_config, sizeof(this->current_config));
+  this->operating_mode_pref_ = global_preferences->make_preference<uint8_t>(this->preference_key_, true);
+  uint8_t saved_mode = OP_NORMAL_MODE;
+  this->operating_mode_pref_.load(&saved_mode);
   if (ld2420::get_firmware_int(this->firmware_ver_) < CALIBRATE_VERSION_MIN) {
     ESP_LOGW(TAG, "Firmware version %s and older supports Simple Mode only", this->firmware_ver_);
   }
-  this->set_operating_mode(OP_NORMAL_MODE);  // older firmware is held in Simple
+  this->set_operating_mode(restored_operating_mode(saved_mode));  // older firmware is held in Simple
   this->set_mode_(system_mode_for(this->current_operating_mode));
 #ifdef USE_NUMBER
   this->init_gate_config_numbers();
@@ -270,7 +273,7 @@ void LD2420Component::factory_reset_action() {
   }
   this->set_min_max_distances_timeout(FACTORY_MAX_GATE, FACTORY_MIN_GATE, FACTORY_TIMEOUT);
 #ifdef USE_NUMBER
-  this->gate_timeout_number_->state = FACTORY_TIMEOUT;
+  this->presence_timeout_number_->state = FACTORY_TIMEOUT;
   this->min_gate_distance_number_->state = FACTORY_MIN_GATE;
   this->max_gate_distance_number_->state = FACTORY_MAX_GATE;
 #endif
@@ -387,9 +390,13 @@ void LD2420Component::change_operating_mode(OpMode mode) {
 }
 
 void LD2420Component::set_operating_mode(OpMode mode) {
-  // Older firmware only supports simple mode
   if (ld2420::get_firmware_int(this->firmware_ver_) < CALIBRATE_VERSION_MIN) {
+    // Older firmware only supports simple mode; not saved, so an upgraded module starts in the saved choice
     mode = OP_SIMPLE_MODE;
+  } else if (mode != OP_CALIBRATE_MODE) {
+    // Calibrate is not restored, so it is not saved; the preferences flush commits the rest
+    const uint8_t saved_mode = mode;
+    this->operating_mode_pref_.save(&saved_mode);
   }
   this->current_operating_mode = mode;
 #ifdef USE_SELECT
@@ -491,11 +498,11 @@ void LD2420Component::handle_energy_mode_(uint8_t *buffer, int len) {
 // The distance goes out before the presence, so a presence automation reads the new distance
 void LD2420Component::publish_states_() {
 #ifdef USE_SENSOR
-  this->distance_sensor_.publish_state_if_not_dup(this->get_distance_());
+  this->moving_distance_sensor_.publish_state_if_not_dup(this->get_distance_());
 #endif
 #ifdef USE_BINARY_SENSOR
-  if (this->presence_binary_sensor_ != nullptr && this->presence_binary_sensor_->state != this->get_presence_()) {
-    this->presence_binary_sensor_->publish_state(this->get_presence_());
+  if (this->has_target_binary_sensor_ != nullptr && this->has_target_binary_sensor_->state != this->get_presence_()) {
+    this->has_target_binary_sensor_->publish_state(this->get_presence_());
   }
 #endif
 }
@@ -874,12 +881,12 @@ void LD2420Component::set_gate_threshold(uint8_t gate) {
 
 #ifdef USE_NUMBER
 void LD2420Component::init_gate_config_numbers() {
-  PUBLISH_STATE(this->gate_timeout_number_, static_cast<uint16_t>(this->current_config.timeout));
+  PUBLISH_STATE(this->presence_timeout_number_, static_cast<uint16_t>(this->current_config.timeout));
   PUBLISH_STATE(this->gate_select_number_, 0);
   PUBLISH_STATE(this->min_gate_distance_number_, static_cast<uint16_t>(this->current_config.min_gate));
   PUBLISH_STATE(this->max_gate_distance_number_, static_cast<uint16_t>(this->current_config.max_gate));
-  PUBLISH_STATE(this->gate_move_sensitivity_factor_number_, this->gate_move_sensitivity_factor);
-  PUBLISH_STATE(this->gate_still_sensitivity_factor_number_, this->gate_still_sensitivity_factor);
+  PUBLISH_STATE(this->gate_move_sensitivity_number_, this->gate_move_sensitivity_factor);
+  PUBLISH_STATE(this->gate_still_sensitivity_number_, this->gate_still_sensitivity_factor);
   for (uint8_t gate = 0; gate < TOTAL_GATES; gate++) {
     PUBLISH_STATE(this->gate_still_threshold_numbers_[gate],
                   static_cast<uint16_t>(this->current_config.still_thresh[gate]));
@@ -900,7 +907,7 @@ void LD2420Component::set_gate_threshold_value(number::Number *n, float value) {
 }
 
 void LD2420Component::refresh_gate_config_numbers() {
-  this->gate_timeout_number_->publish_state(this->new_config.timeout);
+  this->presence_timeout_number_->publish_state(this->new_config.timeout);
   this->min_gate_distance_number_->publish_state(this->new_config.min_gate);
   this->max_gate_distance_number_->publish_state(this->new_config.max_gate);
 }

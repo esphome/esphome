@@ -54,8 +54,74 @@ static constexpr uint8_t HITACHI_BYTE18_ON = 0x38;   // byte 18
 static constexpr uint8_t HITACHI_BYTE18_OFF = 0x28;  // byte 18
 static constexpr uint8_t HITACHI_BYTE19 = 0x08;      // byte 19
 
+// Whirlpool 112-bit "WLP" protocol (e.g. SAI12B33SED0)
+static constexpr uint8_t WLP_STATE_LENGTH = 14;
+static constexpr uint16_t WLP_HEADER_MARK = 3350;
+static constexpr uint16_t WLP_HEADER_SPACE = 1375;
+static constexpr uint16_t WLP_BIT_MARK = 560;
+static constexpr remote_base::BitTimings WLP_BIT_TIMINGS{
+    .bit_mark = WLP_BIT_MARK, .one_space = 1045, .zero_space = 310};
+static constexpr uint32_t WLP_FRAME_TIMINGS = 2 + WLP_STATE_LENGTH * 16 + 2;
+
+static constexpr uint8_t WLP_HDR_0 = 0x57;  // 'W'
+static constexpr uint8_t WLP_HDR_1 = 0x4C;  // 'L'
+static constexpr uint8_t WLP_HDR_2 = 0x50;  // 'P'
+
+static constexpr uint8_t WLP_ECO_MASK = 0x40;       // byte 4
+static constexpr uint8_t WLP_SILENT_MASK = 0x80;    // byte 4
+static constexpr uint8_t WLP_POWER_BASE = 0x20;     // byte 5
+static constexpr uint8_t WLP_POWER_MASK = 0x04;     // byte 5
+static constexpr uint8_t WLP_TURBO_B5_MASK = 0x40;  // byte 5
+static constexpr uint8_t WLP_DISPLAY_MASK = 0x20;   // byte 6
+static constexpr uint8_t WLP_TEMP_OFFSET = 31;      // byte 7: 31 - temp
+static constexpr uint8_t WLP_VSWING_MASK = 0x38;    // byte 8
+static constexpr uint8_t WLP_TURBO_B8_MASK = 0x40;  // byte 8
+static constexpr uint8_t WLP_SLEEP_MASK = 0x80;     // byte 8
+
+static constexpr uint8_t WLP_MODE_HEAT = 0x01;
+static constexpr uint8_t WLP_MODE_DRY = 0x02;
+static constexpr uint8_t WLP_MODE_COOL = 0x03;
+static constexpr uint8_t WLP_MODE_FAN = 0x07;
+static constexpr uint8_t WLP_MODE_AUTO = 0x08;
+
+static constexpr uint8_t WLP_FAN_AUTO = 0x00;
+static constexpr uint8_t WLP_FAN_LOW = 0x02;
+static constexpr uint8_t WLP_FAN_MED = 0x03;
+static constexpr uint8_t WLP_FAN_HIGH = 0x05;
+static constexpr uint8_t WLP_FAN_MASK = 0x07;  // byte 8
+
 // Header, 21 bytes of 8 bits, two dividers and the footer mark
 static constexpr uint32_t WHIRLPOOL_FRAME_TIMINGS = 2 + WHIRLPOOL_STATE_LENGTH * 16 + 2 * 2 + 1;
+
+using climate_ir::find_ir_code;
+using climate_ir::from_ir_code;
+using climate_ir::IRCode;
+using climate_ir::to_ir_code;
+
+// Off is not listed: it is sent as a power toggle or state
+static constexpr IRCode MODES[] PROGMEM = {
+    {climate::CLIMATE_MODE_HEAT_COOL, WHIRLPOOL_AUTO}, {climate::CLIMATE_MODE_HEAT, WHIRLPOOL_HEAT},
+    {climate::CLIMATE_MODE_COOL, WHIRLPOOL_COOL},      {climate::CLIMATE_MODE_DRY, WHIRLPOOL_DRY},
+    {climate::CLIMATE_MODE_FAN_ONLY, WHIRLPOOL_FAN},
+};
+static constexpr IRCode FANS[] PROGMEM = {
+    {climate::CLIMATE_FAN_AUTO, WHIRLPOOL_FAN_AUTO},
+    {climate::CLIMATE_FAN_HIGH, WHIRLPOOL_FAN_HIGH},
+    {climate::CLIMATE_FAN_MEDIUM, WHIRLPOOL_FAN_MED},
+    {climate::CLIMATE_FAN_LOW, WHIRLPOOL_FAN_LOW},
+};
+
+static constexpr IRCode WLP_MODES[] PROGMEM = {
+    {climate::CLIMATE_MODE_HEAT_COOL, WLP_MODE_AUTO}, {climate::CLIMATE_MODE_HEAT, WLP_MODE_HEAT},
+    {climate::CLIMATE_MODE_COOL, WLP_MODE_COOL},      {climate::CLIMATE_MODE_DRY, WLP_MODE_DRY},
+    {climate::CLIMATE_MODE_FAN_ONLY, WLP_MODE_FAN},
+};
+static constexpr IRCode WLP_FANS[] PROGMEM = {
+    {climate::CLIMATE_FAN_AUTO, WLP_FAN_AUTO},
+    {climate::CLIMATE_FAN_HIGH, WLP_FAN_HIGH},
+    {climate::CLIMATE_FAN_MEDIUM, WLP_FAN_MED},
+    {climate::CLIMATE_FAN_LOW, WLP_FAN_LOW},
+};
 
 WhirlpoolClimate::WhirlpoolClimate()
     : climate_ir::ClimateIR(
@@ -66,6 +132,10 @@ WhirlpoolClimate::WhirlpoolClimate()
 
 void WhirlpoolClimate::transmit_state() {
   this->last_transmit_time_ = millis();  // setting the time of the last transmission.
+  if (this->is_wlp_()) {
+    this->transmit_wlp_();
+    return;
+  }
   uint8_t remote_state[WHIRLPOOL_STATE_LENGTH];
   memset(remote_state, 0, sizeof(remote_state));
   put_be16(remote_state, this->remote_id_());
@@ -81,37 +151,13 @@ void WhirlpoolClimate::transmit_state() {
     remote_state[15] = 1;
   }
   this->powered_on_assumed = powered_on;
-  switch (this->mode) {
-    case climate::CLIMATE_MODE_HEAT_COOL:
-      // set fan auto
-      // set temp auto temp
-      // set sleep false
-      remote_state[3] = WHIRLPOOL_AUTO;
-      remote_state[15] = 0x17;
-      break;
-    case climate::CLIMATE_MODE_HEAT:
-      remote_state[3] = WHIRLPOOL_HEAT;
-      remote_state[15] = 6;
-      break;
-    case climate::CLIMATE_MODE_COOL:
-      remote_state[3] = WHIRLPOOL_COOL;
-      remote_state[15] = 6;
-      break;
-    case climate::CLIMATE_MODE_DRY:
-      remote_state[3] = WHIRLPOOL_DRY;
-      remote_state[15] = 6;
-      break;
-    case climate::CLIMATE_MODE_FAN_ONLY:
-      remote_state[3] = WHIRLPOOL_FAN;
-      remote_state[15] = 6;
-      break;
-    case climate::CLIMATE_MODE_OFF:
-      // These remotes keep the cool code in the power-off frame
-      if (this->is_hisense_arg_() || this->is_hitachi_hcra31newh_())
-        remote_state[3] = WHIRLPOOL_COOL;
-      break;
-    default:
-      break;
+  if (const auto entry = find_ir_code(MODES, this->mode, false)) {
+    remote_state[3] = entry->code;
+    // Auto also sets fan auto, auto temperature and sleep off
+    remote_state[15] = this->mode == climate::CLIMATE_MODE_HEAT_COOL ? 0x17 : 6;
+  } else if (this->mode == climate::CLIMATE_MODE_OFF && (this->is_hisense_arg_() || this->is_hitachi_hcra31newh_())) {
+    // These remotes keep the cool code in the power-off frame
+    remote_state[3] = WHIRLPOOL_COOL;
   }
 
   const bool hisense_arg = this->is_hisense_arg_();
@@ -127,19 +173,7 @@ void WhirlpoolClimate::transmit_state() {
   }
 
   // Fan speed
-  switch (this->fan_mode.value_or(climate::CLIMATE_FAN_ON)) {
-    case climate::CLIMATE_FAN_HIGH:
-      remote_state[2] |= WHIRLPOOL_FAN_HIGH;
-      break;
-    case climate::CLIMATE_FAN_MEDIUM:
-      remote_state[2] |= WHIRLPOOL_FAN_MED;
-      break;
-    case climate::CLIMATE_FAN_LOW:
-      remote_state[2] |= WHIRLPOOL_FAN_LOW;
-      break;
-    default:
-      break;
-  }
+  remote_state[2] |= to_ir_code(FANS, this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO), WHIRLPOOL_FAN_AUTO);
 
   // Swing
   ESP_LOGV(TAG, "send swing %s", this->send_swing_cmd_ ? LOG_STR_LITERAL("true") : LOG_STR_LITERAL("false"));
@@ -258,6 +292,9 @@ bool WhirlpoolClimate::on_receive(remote_base::RemoteReceiveData data) {
     ESP_LOGV(TAG, "Blocked receive because of current trasmittion");
     return false;
   }
+  if (this->is_wlp_()) {
+    return this->receive_wlp_(data);
+  }
 
   // Validate header
   if (!data.expect_item(WHIRLPOOL_HEADER_MARK, WHIRLPOOL_HEADER_SPACE)) {
@@ -328,25 +365,7 @@ bool WhirlpoolClimate::on_receive(remote_base::RemoteReceiveData data) {
   if (powered_on_assumed) {
     auto mode = remote_state[3] & 0x7;
     ESP_LOGV(TAG, "Mode: %02X", mode);
-    switch (mode) {
-      case WHIRLPOOL_HEAT:
-        this->mode = climate::CLIMATE_MODE_HEAT;
-        break;
-      case WHIRLPOOL_COOL:
-        this->mode = climate::CLIMATE_MODE_COOL;
-        break;
-      case WHIRLPOOL_DRY:
-        this->mode = climate::CLIMATE_MODE_DRY;
-        break;
-      case WHIRLPOOL_FAN:
-        this->mode = climate::CLIMATE_MODE_FAN_ONLY;
-        break;
-      case WHIRLPOOL_AUTO:
-        this->mode = climate::CLIMATE_MODE_HEAT_COOL;
-        break;
-      default:
-        break;
-    }
+    this->mode = from_ir_code(MODES, mode, this->mode);
   }
 
   // Set received temp; Hisense ARG sends fixed values in auto and fan-only
@@ -363,21 +382,7 @@ bool WhirlpoolClimate::on_receive(remote_base::RemoteReceiveData data) {
   // Set received fan speed
   auto fan = remote_state[2] & WHIRLPOOL_FAN_MASK;
   ESP_LOGVV(TAG, "Fan: %02X", fan);
-  switch (fan) {
-    case WHIRLPOOL_FAN_HIGH:
-      this->fan_mode = climate::CLIMATE_FAN_HIGH;
-      break;
-    case WHIRLPOOL_FAN_MED:
-      this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
-      break;
-    case WHIRLPOOL_FAN_LOW:
-      this->fan_mode = climate::CLIMATE_FAN_LOW;
-      break;
-    case WHIRLPOOL_FAN_AUTO:
-    default:
-      this->fan_mode = climate::CLIMATE_FAN_AUTO;
-      break;
-  }
+  this->fan_mode = from_ir_code(FANS, fan, climate::CLIMATE_FAN_AUTO);
 
   // Set received swing status
   if (hisense_arg) {
@@ -395,6 +400,136 @@ bool WhirlpoolClimate::on_receive(remote_base::RemoteReceiveData data) {
 
   this->publish_state();
   return true;
+}
+
+void WhirlpoolClimate::transmit_wlp_() {
+#ifdef USE_WHIRLPOOL_WLP
+  uint8_t remote_state[WLP_STATE_LENGTH] = {0};
+
+  remote_state[0] = WLP_HDR_0;
+  remote_state[1] = WLP_HDR_1;
+  remote_state[2] = WLP_HDR_2;
+  remote_state[5] = WLP_POWER_BASE | WLP_POWER_MASK;
+  remote_state[6] = WLP_DISPLAY_MASK;
+
+  if (const auto entry = find_ir_code(WLP_MODES, this->mode, false)) {
+    remote_state[6] |= entry->code;
+  } else {
+    remote_state[5] &= ~WLP_POWER_MASK;
+    remote_state[6] |= WLP_MODE_COOL;
+  }
+
+  auto temp =
+      static_cast<uint8_t>(roundf(clamp(this->target_temperature, this->temperature_min_(), this->temperature_max_())));
+  this->target_temperature = temp;
+  remote_state[7] = static_cast<uint8_t>(WLP_TEMP_OFFSET - temp);
+
+  auto fan = this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO);
+  if (fan == climate::CLIMATE_FAN_QUIET) {
+    remote_state[4] |= WLP_SILENT_MASK;
+  } else {
+    remote_state[8] |= to_ir_code(WLP_FANS, fan, WLP_FAN_AUTO);
+  }
+
+  switch (this->preset.value_or(climate::CLIMATE_PRESET_NONE)) {
+    case climate::CLIMATE_PRESET_ECO:
+      remote_state[4] |= WLP_ECO_MASK;
+      break;
+    case climate::CLIMATE_PRESET_BOOST:
+      remote_state[5] |= WLP_TURBO_B5_MASK;
+      remote_state[8] |= WLP_TURBO_B8_MASK;
+      break;
+    case climate::CLIMATE_PRESET_SLEEP:
+      remote_state[8] |= WLP_SLEEP_MASK;
+      break;
+    default:
+      break;
+  }
+
+  if (this->swing_mode == climate::CLIMATE_SWING_VERTICAL) {
+    remote_state[8] |= WLP_VSWING_MASK;
+  }
+
+  remote_state[WLP_STATE_LENGTH - 1] = sum_bytes(remote_state, WLP_STATE_LENGTH - 1);
+
+  ESP_LOGV_HEX(TAG, remote_state, WLP_STATE_LENGTH, WLP_STATE_LENGTH, "Sending WLP: %s");
+
+  auto transmit = this->transmitter_->transmit();
+  auto *data = transmit.get_data();
+  data->reserve(WLP_FRAME_TIMINGS);
+  data->set_carrier_frequency(WHIRLPOOL_CARRIER_FREQUENCY);
+  data->mark(WLP_HEADER_MARK);
+  data->space(WLP_HEADER_SPACE);
+  data->item_bytes<WLP_BIT_TIMINGS>(remote_state, WLP_STATE_LENGTH);
+  data->mark(WLP_BIT_MARK);
+  data->space(WLP_HEADER_SPACE);  // the gap after the frame is as long as the header space
+  transmit.perform();
+#endif
+}
+
+bool WhirlpoolClimate::receive_wlp_(remote_base::RemoteReceiveData &data) {
+#ifdef USE_WHIRLPOOL_WLP
+  if (!data.expect_item(WLP_HEADER_MARK, WLP_HEADER_SPACE)) {
+    ESP_LOGV(TAG, "WLP header fail");
+    return false;
+  }
+
+  uint8_t remote_state[WLP_STATE_LENGTH];
+  if (!data.expect_bytes<WLP_BIT_TIMINGS>(remote_state, WLP_STATE_LENGTH)) {
+    ESP_LOGV(TAG, "WLP data fail");
+    return false;
+  }
+  if (!data.expect_mark(WLP_BIT_MARK)) {
+    ESP_LOGV(TAG, "WLP footer fail");
+    return false;
+  }
+
+  if (remote_state[0] != WLP_HDR_0 || remote_state[1] != WLP_HDR_1 || remote_state[2] != WLP_HDR_2) {
+    return false;
+  }
+
+  if (sum_bytes(remote_state, WLP_STATE_LENGTH - 1) != remote_state[WLP_STATE_LENGTH - 1]) {
+    ESP_LOGVV(TAG, "WLP checksum fail");
+    return false;
+  }
+
+  ESP_LOGV_HEX(TAG, remote_state, WLP_STATE_LENGTH, WLP_STATE_LENGTH, "Received WLP: %s");
+
+  if ((remote_state[5] & WLP_POWER_MASK) == 0) {
+    this->mode = climate::CLIMATE_MODE_OFF;
+  } else {
+    this->mode = from_ir_code(WLP_MODES, low_nibble(remote_state[6]), this->mode);
+  }
+
+  int temp = WLP_TEMP_OFFSET - low_nibble(remote_state[7]);
+  this->target_temperature =
+      clamp(temp, static_cast<int>(this->temperature_min_()), static_cast<int>(this->temperature_max_()));
+
+  if ((remote_state[4] & WLP_SILENT_MASK) != 0) {
+    this->fan_mode = climate::CLIMATE_FAN_QUIET;
+  } else {
+    this->fan_mode =
+        from_ir_code(WLP_FANS, static_cast<uint8_t>(remote_state[8] & WLP_FAN_MASK), climate::CLIMATE_FAN_AUTO);
+  }
+
+  if ((remote_state[5] & WLP_TURBO_B5_MASK) || (remote_state[8] & WLP_TURBO_B8_MASK)) {
+    this->preset = climate::CLIMATE_PRESET_BOOST;
+  } else if (remote_state[8] & WLP_SLEEP_MASK) {
+    this->preset = climate::CLIMATE_PRESET_SLEEP;
+  } else if (remote_state[4] & WLP_ECO_MASK) {
+    this->preset = climate::CLIMATE_PRESET_ECO;
+  } else {
+    this->preset = climate::CLIMATE_PRESET_NONE;
+  }
+
+  this->swing_mode = ((remote_state[8] & WLP_VSWING_MASK) == WLP_VSWING_MASK) ? climate::CLIMATE_SWING_VERTICAL
+                                                                              : climate::CLIMATE_SWING_OFF;
+
+  this->publish_state();
+  return true;
+#else
+  return false;
+#endif
 }
 
 }  // namespace esphome::whirlpool

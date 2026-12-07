@@ -97,11 +97,27 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
+    num_leds = config[CONF_NUM_LEDS]
+    channel_colors = config[CONF_CHANNEL_COLORS]
+    led_data = light.static_led_buffer(
+        config[CONF_OUTPUT_ID], num_leds, len(channel_colors)
+    )
+    dma_buf = cg.static_buffer(
+        config[CONF_OUTPUT_ID],
+        cg.uint8,
+        beken_spi_led_strip_ns.dma_buffer_bytes(num_leds * len(channel_colors)),
+        align=4,
+    )
+    var = cg.new_Pvariable(
+        config[CONF_OUTPUT_ID],
+        led_data,
+        dma_buf,
+        num_leds,
+        light.channel_colors_struct(channel_colors),
+    )
     await light.register_light(var, config)
     await cg.register_component(var, config)
 
-    cg.add(var.set_num_leds(config[CONF_NUM_LEDS]))
     cg.add(var.set_pin(config[CONF_PIN]))
 
     cg.add_optional(var.set_max_refresh_rate, config.get(CONF_MAX_REFRESH_RATE))
@@ -114,19 +130,3 @@ async def to_code(config: ConfigType) -> None:
             chipset.spi_frequency,
         )
     )
-
-    cg.add(
-        var.set_channel_colors(light.channel_colors_struct(config[CONF_CHANNEL_COLORS]))
-    )
-    num_leds = config[CONF_NUM_LEDS]
-    channel_colors = config[CONF_CHANNEL_COLORS]
-    led_data = light.static_led_buffer(
-        config[CONF_OUTPUT_ID], num_leds, len(channel_colors)
-    )
-    dma_buf = cg.static_buffer(
-        config[CONF_OUTPUT_ID],
-        cg.uint8,
-        beken_spi_led_strip_ns.dma_buffer_bytes(num_leds * len(channel_colors)),
-        align=4,
-    )
-    cg.add(var.set_buffers(led_data, dma_buf))

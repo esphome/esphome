@@ -188,10 +188,9 @@ class MDNSComponent final : public Component
   StaticVector<std::string, MDNS_DYNAMIC_TXT_COUNT> dynamic_txt_values_;
 #endif
 
-#if defined(USE_MDNS_DEVICE_INFO_TXT) && defined(USE_MDNS_STORE_SERVICES)
-  /// Fixed buffer for MAC address (only needed when services are stored)
+// ESP8266 sends TXT values from where they are, so these must outlive setup() there too
+#if defined(USE_MDNS_DEVICE_INFO_TXT) && (defined(USE_MDNS_STORE_SERVICES) || defined(USE_ESP8266))
   char mac_address_[MAC_ADDRESS_BUFFER_SIZE];
-  /// Fixed buffer for config hash hex string (only needed when services are stored)
   char config_hash_str_[CONFIG_HASH_STR_SIZE];
 #endif
 #ifdef USE_MDNS_STORE_SERVICES

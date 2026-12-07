@@ -16,8 +16,8 @@ static constexpr uint8_t MAX_FRAME_SIZE = 40;
 using PayloadLength = PayloadLengthU16BE<LengthField{.offset = 2}>;
 /// The wrong-type warning, for a frame longer than any supported type sends
 void warn_too_long(size_t len);
-using PmsFrame = FrameFormat<FrameHeader<START_CHARACTER_1, START_CHARACTER_2>,
-                             WarnIfLonger<PayloadLength, MAX_FRAME_SIZE, warn_too_long>>;
+using PmsFrame = FrameFormat<FrameHeader<START_CHARACTER_1, START_CHARACTER_2>, PayloadLength,
+                             WarnIfLongerThan<MAX_FRAME_SIZE, warn_too_long>>;
 
 enum class Type : uint8_t {
   PMS1003 = 0,
@@ -64,12 +64,12 @@ class PMSX003Component final : public uart::UARTDevice, public Component {
   SUB_SENSOR(pm_10_0)
 
   // Particle counts by size
-  SUB_SENSOR(pm_particles_03um)
-  SUB_SENSOR(pm_particles_05um)
-  SUB_SENSOR(pm_particles_10um)
-  SUB_SENSOR(pm_particles_25um)
-  SUB_SENSOR(pm_particles_50um)
-  SUB_SENSOR(pm_particles_100um)
+  SUB_SENSOR(pm_0_3um)
+  SUB_SENSOR(pm_0_5um)
+  SUB_SENSOR(pm_1_0um)
+  SUB_SENSOR(pm_2_5um)
+  SUB_SENSOR(pm_5_0um)
+  SUB_SENSOR(pm_10_0um)
 
   // Formaldehyde
   SUB_SENSOR(formaldehyde)
