@@ -3957,6 +3957,14 @@ def test_polling_component_schema__caps_update_interval() -> None:
     )
     with pytest.raises(cv.Invalid, match="about 24.8 days"):
         schema({"update_interval": "30d"})
-    # The never sentinel's numeric value is not a way around the cap
+
+
+def test_poll_update_interval__numeric_never() -> None:
+    """The numeric form of never (4294967295ms) still disables polling."""
+    never = cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    assert cv.poll_update_interval("4294967295ms") == never
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "4294967295ms"})["update_interval"] == never
+    # One below the sentinel is just a too-long interval
     with pytest.raises(cv.Invalid, match="about 24.8 days"):
-        schema({"update_interval": f"{SCHEDULER_DONT_RUN}ms"})
+        cv.poll_update_interval("4294967294ms")
