@@ -252,8 +252,7 @@ void RX8111Component::boot_config_result_(BootFeature feature, bool success) {
       {RX8111_BOOT_ALARM_RETRY_ID, &RX8111Component::configure_boot_alarm_, WARN_ALARM},
       {RX8111_BOOT_TIMER_RETRY_ID, &RX8111Component::configure_boot_timer_, WARN_TIMER},
   };
-  BootConfig config;
-  progmem_memcpy(&config, &CONFIGS[feature], sizeof(config));
+  const auto &config = progmem_load(&CONFIGS[feature]);
   const auto attempts = ++this->boot_attempts_[feature];
   if (success) {
     this->clear_warning_(config.warning);
@@ -262,11 +261,8 @@ void RX8111Component::boot_config_result_(BootFeature feature, bool success) {
   this->set_warning_(config.warning, BootFailureNames::get_log_str(feature));
   if (attempts < RX8111_BOOT_MAX_ATTEMPTS) {
     // Capture the feature, not the 8-byte member pointer, so the callback fits std::function's inline buffer
-    this->set_timeout(config.retry_id, this->boot_retry_delay_ms_, [this, feature]() {
-      BootConfig retry;
-      progmem_memcpy(&retry, &CONFIGS[feature], sizeof(retry));
-      (this->*retry.configure)();
-    });
+    this->set_timeout(config.retry_id, this->boot_retry_delay_ms_,
+                      [this, feature]() { (this->*progmem_load(&CONFIGS[feature]).configure)(); });
   }
 }
 

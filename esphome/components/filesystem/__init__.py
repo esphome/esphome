@@ -13,6 +13,7 @@ from esphome.core import (
     coroutine_with_priority,
 )
 from esphome.cpp_generator import MockObj, MockObjClass
+import esphome.final_validate as fv
 from esphome.types import ConfigType, SafeExpType
 
 CODEOWNERS = ["@clydebarrow"]
@@ -79,7 +80,10 @@ def request_open_handles(filesystem_id: ID, files: int = 1, dirs: int = 0) -> No
 
 
 def filesystem_schema(class_: MockObjClass) -> cv.Schema:
-    """The base schema for a filesystem platform; `extend` it with the platform's own options."""
+    """The base schema for a filesystem platform; `extend` it with the platform's own options.
+
+    The platform also sets FINAL_VALIDATE_SCHEMA to final_validate_filesystem.
+    """
     return cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(class_),
@@ -95,13 +99,39 @@ def filesystem_schema(class_: MockObjClass) -> cv.Schema:
     ).extend(cv.COMPONENT_SCHEMA)
 
 
+def final_validate_filesystem(config: ConfigType) -> ConfigType:
+    """Refuse a second filesystem on the same storage device; a platform sets it as its FINAL_VALIDATE_SCHEMA."""
+    device = str(config[CONF_STORAGE_ID])
+    users = [
+        str(entry[CONF_ID])
+        for entry in fv.full_config.get().get(DOMAIN, [])
+        if str(entry.get(CONF_STORAGE_ID)) == device
+    ]
+    if len(users) > 1:
+        raise cv.Invalid(
+            f"Storage device '{device}' has more than one filesystem: {', '.join(users)}",
+            path=[CONF_STORAGE_ID],
+        )
+    return config
+
+
+def pool_sizes(filesystem_id: ID | str) -> tuple[int, int]:
+    """The open files and directories of a filesystem, its own and those its users reserve.
+
+    The total is known only once every to_code has run, so call it from a job at CoroPriority.FINAL.
+    """
+    data = _get_data()
+    key = str(filesystem_id)
+    pools = data.pools[key]
+    files, dirs = data.requests.get(key, (0, 0))
+    return files + pools.files, dirs + pools.dirs
+
+
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _emit_pool_sizes() -> None:
     data = _get_data()
     for key, pools in data.pools.items():
-        files, dirs = data.requests.get(key, (0, 0))
-        files += pools.files
-        dirs += pools.dirs
+        files, dirs = pool_sizes(key)
         if files > MAX_OPEN_FILES or dirs > MAX_OPEN_DIRS:
             raise EsphomeError(
                 f"Filesystem '{key}' needs {files} open files and {dirs} open directories, counting those "
@@ -116,11 +146,11 @@ async def new_filesystem(config: ConfigType, *args: SafeExpType) -> MockObj:
 
     The platform registers it with cg.register_component(), which names the component after the module that calls it.
     """
+    data = _get_data()
     device = await cg.get_variable(config[CONF_STORAGE_ID])
     var = cg.new_Pvariable(config[CONF_ID], device, *args)
     if config[CONF_FORMAT_IF_MOUNT_FAILED]:
         cg.add(var.set_format_if_mount_failed(True))
-    data = _get_data()
     data.pools[str(config[CONF_ID])] = _Pools(
         var, config[CONF_MAX_OPEN_FILES], config[CONF_MAX_OPEN_DIRS]
     )
