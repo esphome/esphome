@@ -92,6 +92,8 @@ template<size_t N, typename... Ts> class XorCondition : public Condition<Ts...> 
   std::array<Condition<Ts...> *, N> conditions_{};
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaCondition : public Condition<Ts...> {
  public:
   template<typename F>
@@ -232,6 +234,8 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
   void stop() override { App.scheduler.cancel_timeout(this); }
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:
   template<typename F>
