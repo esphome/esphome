@@ -32,6 +32,8 @@ class BLEAdvertising {
   void set_priority_uuid(ESPBTUUID uuid) { this->priority_uuid_ = uuid; }
   void clear_priority_uuid() { this->priority_uuid_ = {}; }
   template<typename F> void register_raw_advertisement_callback(F &&callback) {
+    static_assert(Callback<void(bool)>::fits_inline<F>(),
+                  "capture at most one pointer, such as [this], and keep other state in members");
     this->raw_advertisements_callbacks_.push_back(Callback<void(bool)>::create(std::forward<F>(callback)));
   }
 
