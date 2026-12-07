@@ -505,8 +505,9 @@ def _spi_schema(default_clock: str = "26.67MHz", max_clock: int = int(80e6)) -> 
                     # Set default value (SPI_ETHERNET_DEFAULT_POLLING_INTERVAL) at _validate()
                     cv.Optional(CONF_POLLING_INTERVAL): cv.All(
                         cv.only_on_esp32,
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(min=TimePeriodMilliseconds(milliseconds=1)),
+                        cv.time_period_range(
+                            cv.positive_time_period_milliseconds, min="1ms"
+                        ),
                     ),
                 }
             ),

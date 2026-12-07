@@ -371,8 +371,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
   LockFreeQueue<Event, MQTT_EVENT_QUEUE_LENGTH> mqtt_event_queue_;
 
 #if defined(USE_MQTT_IDF_ENQUEUE)
-  uint32_t last_dropped_log_time_{0};
-  static constexpr uint32_t DROP_LOG_INTERVAL_MS = 10000;  // Log every 10 seconds
+  static constexpr uint32_t DROP_LOG_INTERVAL_MS = 10000;
+  RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
 #endif
 };
 
