@@ -25,7 +25,6 @@ extern "C" {
 #include <esp_bt_device.h>
 #include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
-#include <esp_idf_version.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/FreeRTOSConfig.h>
 #include <freertos/task.h>
@@ -293,7 +292,7 @@ void ESP32BLE::advertising_init_() {
 
 const char *ESP32BLE::device_name(char *buffer) const {
   if (this->name_ != nullptr) {
-    if (!App.is_name_add_mac_suffix_enabled())
+    if (!Application::is_name_add_mac_suffix_enabled())
       return this->name_;
     // Last 6 characters of the 12 character MAC address string
     constexpr size_t mac_address_suffix_len = 6;
@@ -305,7 +304,7 @@ const char *ESP32BLE::device_name(char *buffer) const {
   }
   const auto &app_name = App.get_name();
   truncate_name_to(buffer, DEVICE_NAME_BUFFER_SIZE, app_name.c_str(), app_name.length(),
-                   App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                   Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
   return buffer;
 }
 
@@ -786,9 +785,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     case ESP_GAP_BLE_CHANNEL_SELECT_ALGORITHM_EVT:  // BLE 5.0 channel selection algorithm
     case ESP_GAP_BLE_LOCAL_IR_EVT:                  // Local identity root key generated at security init
     case ESP_GAP_BLE_LOCAL_ER_EVT:                  // Local encryption root key generated at security init
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
     case ESP_GAP_BLE_SET_RPA_TIMEOUT_COMPLETE_EVT:  // Private address timeout set by Bluedroid on every enable
-#endif
       return;
 
     default:

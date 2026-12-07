@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "color_mode.h"
 #include "light_traits.h"
 #include "esphome/core/color.h"
 #include "esphome/core/helpers.h"
@@ -91,12 +92,11 @@ struct ChannelColors {
 
   /// Colour modes of a strip with this channel order.
   LightTraits traits() const {
+    // Built at compile time; the initializer list overload is not always folded at -Os
+    constexpr ColorModeMask rgb_white_modes{ColorMode::RGB_WHITE, ColorMode::WHITE};
+    constexpr ColorModeMask rgb_modes{ColorMode::RGB};
     LightTraits traits;
-    if (this->has_white()) {
-      traits.set_supported_color_modes({ColorMode::RGB_WHITE, ColorMode::WHITE});
-    } else {
-      traits.set_supported_color_modes({ColorMode::RGB});
-    }
+    traits.set_supported_color_modes(this->has_white() ? rgb_white_modes : rgb_modes);
     return traits;
   }
 };
