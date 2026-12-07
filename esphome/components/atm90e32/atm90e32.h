@@ -76,23 +76,17 @@ class ATM90E32Component final : public PollingComponent,
   void dump_config() override;
   float get_setup_priority() const override;
   void update() override;
-  void set_voltage_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].voltage_sensor_ = obj; }
-  void set_current_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].current_sensor_ = obj; }
-  void set_power_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].power_sensor_ = obj; }
-  void set_reactive_power_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].reactive_power_sensor_ = obj; }
-  void set_apparent_power_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].apparent_power_sensor_ = obj; }
-  void set_forward_active_energy_sensor(int phase, sensor::Sensor *obj) {
-    this->phase_[phase].forward_active_energy_sensor_ = obj;
-  }
-  void set_reverse_active_energy_sensor(int phase, sensor::Sensor *obj) {
-    this->phase_[phase].reverse_active_energy_sensor_ = obj;
-  }
-  void set_power_factor_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].power_factor_sensor_ = obj; }
-  void set_phase_angle_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].phase_angle_sensor_ = obj; }
-  void set_harmonic_active_power_sensor(int phase, sensor::Sensor *obj) {
-    this->phase_[phase].harmonic_active_power_sensor_ = obj;
-  }
-  void set_peak_current_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].peak_current_sensor_ = obj; }
+  SUB_SENSOR_INDEXED(voltage, phase_, voltage_sensor_)
+  SUB_SENSOR_INDEXED(current, phase_, current_sensor_)
+  SUB_SENSOR_INDEXED(power, phase_, power_sensor_)
+  SUB_SENSOR_INDEXED(reactive_power, phase_, reactive_power_sensor_)
+  SUB_SENSOR_INDEXED(apparent_power, phase_, apparent_power_sensor_)
+  SUB_SENSOR_INDEXED(forward_active_energy, phase_, forward_active_energy_sensor_)
+  SUB_SENSOR_INDEXED(reverse_active_energy, phase_, reverse_active_energy_sensor_)
+  SUB_SENSOR_INDEXED(power_factor, phase_, power_factor_sensor_)
+  SUB_SENSOR_INDEXED(phase_angle, phase_, phase_angle_sensor_)
+  SUB_SENSOR_INDEXED(harmonic_power, phase_, harmonic_active_power_sensor_)
+  SUB_SENSOR_INDEXED(peak_current, phase_, peak_current_sensor_)
   void set_volt_gain(int phase, uint16_t gain) {
     this->phase_[phase].voltage_gain_ = gain;
     this->has_config_voltage_gain_[phase] = true;
@@ -172,6 +166,11 @@ class ATM90E32Component final : public PollingComponent,
 
  protected:
   friend class ATM90E32ThresholdRegisters;
+#ifdef USE_TEXT_SENSOR
+  void check_status_(bool check_phase, bool check_frequency);
+  void publish_phase_status_(uint16_t state0, uint16_t state1);
+  void publish_freq_status_(uint16_t state1);
+#endif
 #ifdef USE_NUMBER
   number::Number *ref_voltages_[3]{nullptr, nullptr, nullptr};
   number::Number *ref_currents_[3]{nullptr, nullptr, nullptr};
@@ -317,10 +316,10 @@ class ATM90E32Component final : public PollingComponent,
   bool gain_calibration_mismatch_[3]{false, false, false};
 
   // Last, so no member below them becomes public
-  SUB_SENSOR(freq)
+  SUB_SENSOR(frequency)
   SUB_SENSOR(chip_temperature)
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(freq_status)
+  SUB_TEXT_SENSOR(frequency_status)
 #endif
 };
 

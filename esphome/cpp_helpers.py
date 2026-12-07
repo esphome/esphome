@@ -1,8 +1,8 @@
 from collections import Counter
-from collections.abc import Awaitable, Callable, Hashable
+from collections.abc import Awaitable, Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from esphome.const import (
     CONF_ID,
@@ -12,11 +12,19 @@ from esphome.const import (
     CONF_UPDATE_INTERVAL,
     KEY_PAST_SAFE_MODE,
 )
-from esphome.core import CORE, ID, CoroPriority, coroutine, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    core_data_accessor,
+    coroutine,
+    coroutine_with_priority,
+)
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
     AssignmentExpression,
     BinOpExpression,
+    HexIntLiteral,
     MockObj,
     RawStatement,
     Statement,
@@ -30,8 +38,17 @@ from esphome.cpp_generator import (
 )
 from esphome.cpp_types import App
 from esphome.helpers import cpp_string_escape
-from esphome.types import ConfigFragmentType, ConfigType, Expression, TemplateArgsType
+from esphome.types import (
+    ConfigFragmentType,
+    ConfigType,
+    Expression,
+    SafeExpType,
+    TemplateArgsType,
+)
 from esphome.util import Registry, RegistryEntry
+
+if TYPE_CHECKING:
+    from esphome.core.entity_helpers import SubEntities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,11 +71,7 @@ class ComponentSourcePool:
     table_registered: bool = False
 
 
-def _get_source_pool() -> ComponentSourcePool:
-    """Get or create the component source pool from CORE.data."""
-    if _COMPONENT_SOURCE_DOMAIN not in CORE.data:
-        CORE.data[_COMPONENT_SOURCE_DOMAIN] = ComponentSourcePool()
-    return CORE.data[_COMPONENT_SOURCE_DOMAIN]
+_get_source_pool = core_data_accessor(_COMPONENT_SOURCE_DOMAIN, ComponentSourcePool)
 
 
 _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
@@ -77,10 +90,9 @@ class _RegisteredComponents:
     emitted: bool = False
 
 
-def _get_registered_components() -> _RegisteredComponents:
-    if _REGISTERED_COMPONENTS_DOMAIN not in CORE.data:
-        CORE.data[_REGISTERED_COMPONENTS_DOMAIN] = _RegisteredComponents()
-    return CORE.data[_REGISTERED_COMPONENTS_DOMAIN]
+_get_registered_components = core_data_accessor(
+    _REGISTERED_COMPONENTS_DOMAIN, _RegisteredComponents
+)
 
 
 @coroutine_with_priority(_AFTER_ALL_JOBS)
@@ -211,11 +223,7 @@ class _SlotCounterState:
     emitted: set[str] = field(default_factory=set)
 
 
-def _get_slot_counter_state() -> _SlotCounterState:
-    """Get or create the slot counter state from CORE.data."""
-    if _SLOT_COUNTER_DOMAIN not in CORE.data:
-        CORE.data[_SLOT_COUNTER_DOMAIN] = _SlotCounterState()
-    return CORE.data[_SLOT_COUNTER_DOMAIN]
+_get_slot_counter_state = core_data_accessor(_SLOT_COUNTER_DOMAIN, _SlotCounterState)
 
 
 def get_slot_count(define: str) -> int:
@@ -336,8 +344,7 @@ class _HubFunctionData:
     names: set[str] = field(default_factory=set)
 
 
-def _hub_function_data() -> _HubFunctionData:
-    return CORE.data.setdefault(_HUB_FUNCTION_DOMAIN, _HubFunctionData())
+_hub_function_data = core_data_accessor(_HUB_FUNCTION_DOMAIN, _HubFunctionData)
 
 
 def _arg(name: str) -> str:
@@ -424,6 +431,61 @@ class HubFunction:
                 name, self._return_type, self._parameters, self._body(items)
             )
             add(getattr(hub, f"set_{self._name}_publisher")(fn))
+
+    async def publish_children(
+        self,
+        hub: MockObj,
+        sub_entities: "SubEntities",
+        states: Mapping[str, Expression],
+    ) -> None:
+        """Create each configured child of ``states`` and add ``::<child>->publish_state(<state>);``."""
+        from esphome.automation import parent_ref
+
+        for key, state in states.items():
+            if (var := await sub_entities(key, None)) is not None:
+                self.add(hub, parent_ref(var).publish_state(state))
+
+
+@dataclass(frozen=True, kw_only=True)
+class RegisterField:
+    """The field ``(values[register] >> shift) & mask`` of a hub's register array.
+
+    ``on`` lists the field values a binary sensor reads as on.
+    """
+
+    register: int
+    shift: int = 0
+    mask: int = 0x01
+    on: tuple[int, ...] = (1,)
+
+    def __post_init__(self) -> None:
+        # Checked when the table row is built, so a bad row fails on import, not only when configured
+        if any(value & ~self.mask for value in self.on):
+            raise ValueError(
+                f"RegisterField mask {self.mask:#x} with on values {self.on}: "
+                "every on value must be a value of the field"
+            )
+
+    def shifted(self, values: MockObj) -> MockObj:
+        """``(values[register] >> shift)``, unmasked: the C++ text helper applies the mask itself."""
+        return values[self.register] >> self.shift
+
+    def is_on(self, values: MockObj) -> MockObj:
+        """Whether the field is one of ``on``.
+
+        A one-bit field on at 1 is ``((status[1] >> 7) & 0x01)``; any other is a lookup in a bitmap of the
+        on values, ``((0b0110 >> ((status[0] >> 5) & 0x03)) & 1)`` for ``mask=0x03, on=(1, 2)``.
+        """
+        # The bitmap is shifted by the field value, so wider fields would be an undefined C++ shift
+        if self.mask > 0x1F:
+            raise ValueError(
+                f"RegisterField mask {self.mask:#x}: a binary field's mask must be at most 0x1F"
+            )
+        bits = self.shifted(values) & HexIntLiteral(self.mask)
+        if self.mask == 0x01 and self.on == (1,):
+            return bits
+        bitmap = sum(1 << value for value in set(self.on))
+        return (MockObj(f"{bitmap:#06b}") >> bits) & 1
 
 
 async def gpio_pin_expression(conf):
@@ -538,18 +600,26 @@ async def register_component(var, config):
     return var
 
 
+async def new_component(
+    config: ConfigType, *args: SafeExpType, id_key: str = CONF_ID
+) -> MockObj:
+    """Create the component declared by ``config[id_key]`` and register it; extra args go to the constructor."""
+    var = new_Pvariable(config[id_key], *args)
+    await register_component(var, config)
+    return var
+
+
 async def new_bus_component(
     register_device: Callable[[MockObj, ConfigType], Awaitable[None]],
     config: ConfigType,
-    *args: Any,
+    *args: SafeExpType,
 ) -> MockObj:
     """Create a component, register it and attach it to its bus.
 
     Extra args go to the constructor. Bus wrappers must be plain functions
     returning this coroutine, so the component source stays their caller.
     """
-    var = new_Pvariable(config[CONF_ID], *args)
-    await register_component(var, config)
+    var = await new_component(config, *args)
     await register_device(var, config)
     return var
 

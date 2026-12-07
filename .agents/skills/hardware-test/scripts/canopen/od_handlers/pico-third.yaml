@@ -1,0 +1,35 @@
+# Passive third node 0x30 on a Pico 2 W with an MCP2515 module (wiring as ../pico.yaml): heartbeat 500 ms and a raw
+# EMCY every 7 s, so node A's per-node hooks of 0x20/0x21 must stay at one EMCY each.
+esphome:
+  name: canopen-od-p3
+rp2:
+  board: rpipico2w
+logger:
+  level: DEBUG
+  logs:
+    canbus: INFO
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO19
+  miso_pin: GPIO16
+canbus:
+  - platform: mcp2515
+    id: can_bus
+    cs_pin: GPIO17
+    data_rate: 2MHz
+    clock: 8MHZ
+    can_id: 0
+    bit_rate: 250KBPS
+canopen:
+  - id: node_p
+    canbus_id: can_bus
+    node_id: 0x30
+    heartbeat_interval: 500ms
+    device_name: pico third
+interval:
+  - interval: 7s
+    then:
+      - lambda: |-
+          static const uint8_t e[8] = {0x30, 0x30, 0x04, 0x33, 0, 0, 0, 0};
+          bool ok = id(node_p).send_frame(0xB0, e, 8);
+          ESP_LOGI("p3", "EMCY 0x30 sent %d t=%u", ok, (unsigned) millis());
