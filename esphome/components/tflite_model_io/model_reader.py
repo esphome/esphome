@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 import struct
@@ -33,6 +33,7 @@ _OPERATOR_OUTPUTS = 2
 _TENSOR_SHAPE = 0
 _TENSOR_TYPE = 1
 _TENSOR_BUFFER = 2
+_TENSOR_NAME = 3
 _TENSOR_QUANTIZATION = 4
 _TENSOR_IS_VARIABLE = 5
 
@@ -115,6 +116,8 @@ class TensorSpec:
     type: str  # the TFLite type name of the tensor
     scale: float = 1.0  # dequantization scale, 1.0 for a float tensor
     zero_point: int = 0
+    # As the converter wrote it, empty when absent; two specs of the same layout stay equal.
+    name: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -336,6 +339,7 @@ def _tensor_spec(buffer: _FlatBuffer, table: int) -> TensorSpec:
         type=type_name,
         scale=scale,
         zero_point=zero_point,
+        name=buffer.string_field(table, _TENSOR_NAME) or "",
     )
 
 

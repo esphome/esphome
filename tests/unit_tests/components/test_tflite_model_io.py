@@ -227,6 +227,10 @@ class _Untyped:
     def field(self, table: int, field_id: int) -> None:
         return None
 
+    def string_field(self, table: int, field_id: int) -> str:
+        assert field_id == model_reader._TENSOR_NAME
+        return "input_ids"
+
     def i32_vector(self, table: int, field_id: int) -> list[int]:
         return [1]
 
@@ -238,4 +242,5 @@ def test_a_quantized_type_without_quantization_is_reported(
     spec = _tensor_spec(_Untyped(), 0)
 
     assert (spec.type, spec.scale, spec.zero_point) == ("int8", 1.0, 0)
+    assert spec.name == "input_ids"
     assert "no quantization parameters" in caplog.text
