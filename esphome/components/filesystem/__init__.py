@@ -39,6 +39,8 @@ VFS_PATH_MAX = 15
 filesystem_ns = cg.esphome_ns.namespace("filesystem")
 Filesystem = filesystem_ns.class_("Filesystem", cg.Component)
 Vfs = filesystem_ns.class_("Vfs")
+File = filesystem_ns.class_("File")
+VfsOpenDir = Vfs.class_("OpenDir")
 
 FILESYSTEM_ID_SCHEMA = cv.Schema(
     {
@@ -53,6 +55,7 @@ class _Pools:
     files: int
     dirs: int
     vfs: MockObj | None = None
+    vfs_id: ID | None = None
 
 
 @dataclass
@@ -81,8 +84,8 @@ validate_path = cv.All(cv.string_strict, _check_path)
 def _check_vfs_path(value: str) -> str:
     if len(value) < 2 or value.endswith("/") or "/" in value[1:]:
         raise cv.Invalid("The mount point must be one name after '/', such as /sdcard")
-    if len(value) > VFS_PATH_MAX:
-        raise cv.Invalid(f"The mount point can be at most {VFS_PATH_MAX} characters")
+    if len(value.encode()) > VFS_PATH_MAX:
+        raise cv.Invalid(f"The mount point can be at most {VFS_PATH_MAX} bytes")
     return value
 
 
@@ -144,11 +147,15 @@ def filesystem_schema(class_: MockObjClass) -> cv.Schema:
 
 
 def final_validate_filesystem(config: ConfigType) -> ConfigType:
-    """Refuse a second filesystem on the same storage device; a platform sets it as its FINAL_VALIDATE_SCHEMA."""
+    """Refuse a second filesystem on the same storage device or mount point.
+
+    A platform sets it as its FINAL_VALIDATE_SCHEMA.
+    """
+    entries = fv.full_config.get().get(DOMAIN, [])
     device = str(config[CONF_STORAGE_ID])
     users = [
         str(entry[CONF_ID])
-        for entry in fv.full_config.get().get(DOMAIN, [])
+        for entry in entries
         if str(entry.get(CONF_STORAGE_ID)) == device
     ]
     if len(users) > 1:
@@ -156,6 +163,18 @@ def final_validate_filesystem(config: ConfigType) -> ConfigType:
             f"Storage device '{device}' has more than one filesystem: {', '.join(users)}",
             path=[CONF_STORAGE_ID],
         )
+    # ESP-IDF sends calls below a mount point to the first filesystem registered there
+    if (vfs_path := config.get(CONF_VFS_PATH)) is not None:
+        users = [
+            str(entry[CONF_ID])
+            for entry in entries
+            if entry.get(CONF_VFS_PATH) == vfs_path
+        ]
+        if len(users) > 1:
+            raise cv.Invalid(
+                f"Mount point '{vfs_path}' is used by more than one filesystem: {', '.join(users)}",
+                path=[CONF_VFS_PATH],
+            )
     return config
 
 
@@ -184,8 +203,11 @@ async def _emit_pool_sizes() -> None:
         if pools.vfs is not None:
             vfs_files, vfs_dirs = data.vfs_requests.get(key, (0, 0))
             cg.add(
-                pools.vfs.set_pool_sizes(
-                    vfs_files + VFS_OPEN_FILES, vfs_dirs + VFS_OPEN_DIRS
+                pools.vfs.set_pools(
+                    cg.static_storage(pools.vfs_id, File, vfs_files + VFS_OPEN_FILES),
+                    cg.static_storage(
+                        pools.vfs_id, VfsOpenDir, vfs_dirs + VFS_OPEN_DIRS
+                    ),
                 )
             )
         if files > MAX_OPEN_FILES or dirs > MAX_OPEN_DIRS:
@@ -215,7 +237,8 @@ async def new_filesystem(config: ConfigType, *args: SafeExpType) -> MockObj:
         cg.add_define("USE_FILESYSTEM_VFS")
         request_lock()
         esp32.require_vfs_dir()
-        pools.vfs = cg.new_Pvariable(config[CONF_VFS_ID], var, vfs_path)
+        pools.vfs_id = config[CONF_VFS_ID]
+        pools.vfs = cg.new_Pvariable(pools.vfs_id, var, vfs_path)
         cg.add(var.set_vfs(pools.vfs))
     if not data.job_added:
         data.job_added = True

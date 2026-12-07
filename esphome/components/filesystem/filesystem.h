@@ -213,6 +213,7 @@ class Filesystem : public Component {
 
   bool is_mounted() const { return this->mounted_ && this->media_current_(); }
   FsMutex &mutex() { return this->mutex_; }
+  /// With vfs_path set, other tasks share it: hold mutex() across the call and this read.
   FsError last_error() const { return this->last_error_; }
   storage::BlockDevice *get_device() const { return this->device_; }
 

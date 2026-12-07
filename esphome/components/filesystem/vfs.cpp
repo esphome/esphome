@@ -19,6 +19,7 @@ namespace esphome::filesystem {
 ESPHOME_LOG_TAG(TAG, "filesystem.vfs");
 
 static constexpr uint32_t READY_POLL_MS = 100;
+static constexpr int32_t ZERO_FILL_CHUNK = 64;
 
 static int to_errno(FsError error) {
   switch (error) {
@@ -81,12 +82,10 @@ static void fill_stat(const FileInfo &info, struct stat *st) {
 }
 
 bool Vfs::mount() {
-  this->files_.init(this->max_files_);
-  for (uint8_t i = 0; i != this->max_files_; i++)
-    this->files_.emplace_back();
-  this->dirs_.init(this->max_dirs_);
-  for (uint8_t i = 0; i != this->max_dirs_; i++)
-    this->dirs_.emplace_back();
+  while (this->files_.emplace_back() != nullptr) {
+  }
+  while (this->dirs_.emplace_back() != nullptr) {
+  }
   esp_vfs_t vfs{};
   vfs.flags = ESP_VFS_FLAG_CONTEXT_PTR;
   vfs.open_p = vfs_open;
@@ -102,8 +101,7 @@ bool Vfs::mount() {
   vfs.unlink_p = vfs_unlink;
   vfs.rename_p = vfs_rename;
   vfs.mkdir_p = vfs_mkdir;
-  // the filesystem removes empty directories the same way as files
-  vfs.rmdir_p = vfs_unlink;
+  vfs.rmdir_p = vfs_rmdir;
   vfs.opendir_p = vfs_opendir;
   vfs.readdir_p = vfs_readdir;
   vfs.closedir_p = vfs_closedir;
@@ -121,7 +119,8 @@ bool Vfs::wait_ready(uint32_t timeout_ms) {
     FileInfo info;
     if (this->fs_->stat("/", info) == FsError::FS_ERROR_NONE)
       return true;
-    if (millis() - start >= timeout_ms)
+    // The main loop must keep running for the device to become ready
+    if (is_main_loop_thread() || millis() - start >= timeout_ms)
       return false;
     delay(READY_POLL_MS);
   }
@@ -174,9 +173,17 @@ int Vfs::vfs_open(void *ctx, const char *path, int flags, int mode) {
     if (self->fds_in_use_ & (1UL << fd))
       continue;
     self->files_[fd] = self->fs_->open(path, fs_flags);
-    if (!self->files_[fd])
-      return fail_with(self->fs_->last_error());
+    if (!self->files_[fd]) {
+      // A media change right after the open leaves the handle stale with no error recorded
+      const FsError error = self->fs_->last_error();
+      return fail_with(error == FsError::FS_ERROR_NONE ? FsError::FS_ERROR_NO_MEDIA : error);
+    }
     self->fds_in_use_ |= 1UL << fd;
+    if (flags & O_APPEND) {
+      self->append_fds_ |= 1UL << fd;
+    } else {
+      self->append_fds_ &= ~(1UL << fd);
+    }
     return static_cast<int>(fd);
   }
   errno = ENFILE;
@@ -202,6 +209,12 @@ ssize_t Vfs::vfs_write(void *ctx, int fd, const void *data, size_t size) {
   auto *file = self->get_file_(fd);
   if (file == nullptr)
     return -1;
+  // The filesystem appends only from the position at open, so an lseek() would move the next write
+  if (self->append_fds_ & (1UL << fd)) {
+    const int32_t end = file->seek(0, Whence::WHENCE_END);
+    if (end < 0)
+      return fail_with(end);
+  }
   return fail_with(file->write(data, size));
 }
 
@@ -240,6 +253,7 @@ int Vfs::vfs_close(void *ctx, int fd) {
   if (file == nullptr)
     return -1;
   self->fds_in_use_ &= ~(1UL << fd);
+  self->append_fds_ &= ~(1UL << fd);
   return fail_with(file->close());
 }
 
@@ -283,9 +297,25 @@ int Vfs::vfs_ftruncate(void *ctx, int fd, off_t length) {
   const int32_t position = file->tell();
   if (position < 0)
     return fail_with(position);
-  int32_t result = file->seek(length);
-  if (result >= 0)
-    result = static_cast<int32_t>(file->truncate());
+  int32_t result = file->size();
+  if (result >= 0 && length > result) {
+    // Seeking past the end grows the file without clearing the new part
+    static constexpr uint8_t ZEROS[ZERO_FILL_CHUNK]{};
+    int32_t left = length - result;
+    result = file->seek(0, Whence::WHENCE_END);
+    while (result >= 0 && left > 0) {
+      result = file->write(ZEROS, clamp_at_most(left, ZERO_FILL_CHUNK));
+      if (result == 0)
+        result = static_cast<int32_t>(FsError::FS_ERROR_NO_SPACE);
+      left -= result;
+    }
+    if (result > 0)
+      result = 0;
+  } else if (result >= 0) {
+    result = file->seek(length);
+    if (result >= 0)
+      result = static_cast<int32_t>(file->truncate());
+  }
   // Seeking past the end can grow the file again, so a position past the new end stays at the end
   if (position < length)
     file->seek(position);
@@ -311,16 +341,31 @@ int Vfs::vfs_access(void *ctx, const char *path, int amode) {
   if (!lock)
     return fail_with(FsError::FS_ERROR_BUSY);
   FileInfo info;
-  return fail_with(self->fs_->stat(path, info));
+  const FsError error = self->fs_->stat(path, info);
+  if (error != FsError::FS_ERROR_NONE)
+    return fail_with(error);
+  if ((amode & W_OK) && (self->fs_->get_device()->get_geometry().flags & storage::BLOCK_FLAG_READ_ONLY))
+    return fail_with(FsError::FS_ERROR_READ_ONLY);
+  return 0;
 }
 
-int Vfs::vfs_unlink(void *ctx, const char *path) {
-  auto *self = static_cast<Vfs *>(ctx);
-  const auto lock = self->lock_();
+// The filesystem removes an empty directory the same way as a file, so the type is checked first
+int Vfs::remove_(const char *path, bool dir) {
+  const auto lock = this->lock_();
   if (!lock)
     return fail_with(FsError::FS_ERROR_BUSY);
-  return fail_with(self->fs_->remove(path));
+  FileInfo info;
+  FsError error = this->fs_->stat(path, info);
+  if (error == FsError::FS_ERROR_NONE && info.is_dir != dir)
+    error = dir ? FsError::FS_ERROR_NOT_DIR : FsError::FS_ERROR_IS_DIR;
+  if (error == FsError::FS_ERROR_NONE)
+    error = this->fs_->remove(path);
+  return fail_with(error);
 }
+
+int Vfs::vfs_unlink(void *ctx, const char *path) { return static_cast<Vfs *>(ctx)->remove_(path, false); }
+
+int Vfs::vfs_rmdir(void *ctx, const char *path) { return static_cast<Vfs *>(ctx)->remove_(path, true); }
 
 int Vfs::vfs_rename(void *ctx, const char *from, const char *to) {
   auto *self = static_cast<Vfs *>(ctx);
@@ -329,10 +374,14 @@ int Vfs::vfs_rename(void *ctx, const char *from, const char *to) {
     return fail_with(FsError::FS_ERROR_BUSY);
   FsError err = self->fs_->rename(from, to);
   // POSIX rename() replaces an existing file, which FAT does not; XCSoar saves files by renaming over them
+  // Only a file replaces a file
   FileInfo info;
   if (err == FsError::FS_ERROR_EXISTS && self->fs_->stat(to, info) == FsError::FS_ERROR_NONE && !info.is_dir &&
-      self->fs_->remove(to) == FsError::FS_ERROR_NONE)
-    err = self->fs_->rename(from, to);
+      self->fs_->stat(from, info) == FsError::FS_ERROR_NONE && !info.is_dir) {
+    err = self->fs_->remove(to);
+    if (err == FsError::FS_ERROR_NONE)
+      err = self->fs_->rename(from, to);
+  }
   return fail_with(err);
 }
 

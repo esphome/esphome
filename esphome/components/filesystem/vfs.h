@@ -8,6 +8,7 @@
 #include "filesystem.h"
 
 #include <cstdint>
+#include <span>
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -27,29 +28,32 @@ namespace esphome::filesystem {
 /// for the whole transfer.
 class Vfs {
  public:
-  Vfs(Filesystem *fs, const char *base_path) : fs_(fs), base_path_(base_path) {}
-
-  void set_pool_sizes(uint8_t max_files, uint8_t max_dirs) {
-    this->max_files_ = max_files;
-    this->max_dirs_ = max_dirs;
-  }
-
-  /// Register with ESP-IDF's VFS. Returns false on error.
-  bool mount();
-
-  /// Wait until the filesystem has mounted, e.g. while the card starts. Returns false on timeout.
-  bool wait_ready(uint32_t timeout_ms);
-
-  const char *get_base_path() const { return this->base_path_; }
-
- protected:
   struct OpenDir {
     DIR dir;  // must be first: ESP-IDF fills in its header
     Dir handle;
     struct dirent entry;
   };
 
+  Vfs(Filesystem *fs, const char *base_path) : fs_(fs), base_path_(base_path) {}
+
+  /// The descriptor pools, in static storage from code generation
+  void set_pools(std::span<File> files, std::span<OpenDir> dirs) {
+    this->files_.init(files);
+    this->dirs_.init(dirs);
+  }
+
+  /// Register with ESP-IDF's VFS. Returns false on error.
+  bool mount();
+
+  /// Wait until the filesystem has mounted, e.g. while the card starts. Returns false on timeout.
+  /// On the main loop it does not wait, since the device needs the loop to start.
+  bool wait_ready(uint32_t timeout_ms);
+
+  const char *get_base_path() const { return this->base_path_; }
+
+ protected:
   File *get_file_(int fd);
+  int remove_(const char *path, bool dir);
   /// The filesystem mutex for one hook, or no lock when this task holds the device and the hook must fail
   std::unique_lock<FsMutex> lock_();
 
@@ -65,6 +69,7 @@ class Vfs {
   static int vfs_stat(void *ctx, const char *path, struct stat *st);
   static int vfs_access(void *ctx, const char *path, int amode);
   static int vfs_unlink(void *ctx, const char *path);
+  static int vfs_rmdir(void *ctx, const char *path);
   static int vfs_rename(void *ctx, const char *from, const char *to);
   static int vfs_mkdir(void *ctx, const char *path, mode_t mode);
   static DIR *vfs_opendir(void *ctx, const char *path);
@@ -73,12 +78,11 @@ class Vfs {
 
   Filesystem *fs_;
   const char *base_path_;
-  FixedVector<File> files_;
-  FixedVector<OpenDir> dirs_;
+  StaticFixedVector<File> files_;
+  StaticFixedVector<OpenDir> dirs_;
   uint32_t fds_in_use_{0};  // One bit per fd handed out and not yet closed
+  uint32_t append_fds_{0};  // One bit per fd opened with O_APPEND
   uint8_t dirs_in_use_{0};
-  uint8_t max_files_{4};
-  uint8_t max_dirs_{2};
 };
 
 }  // namespace esphome::filesystem
