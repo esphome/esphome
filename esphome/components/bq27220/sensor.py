@@ -80,12 +80,13 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_REMAINING_CAPACITY, var.set_remaining_capacity_sensor)
-    await sensors(CONF_FULL_CHARGE_CAPACITY, var.set_full_charge_capacity_sensor)
-    await sensors(CONF_TIME_TO_EMPTY, var.set_time_to_empty_sensor)
-    await sensors(CONF_STATE_OF_HEALTH, var.set_state_of_health_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_VOLTAGE,
+        CONF_CURRENT,
+        CONF_BATTERY_LEVEL,
+        CONF_TEMPERATURE,
+        CONF_REMAINING_CAPACITY,
+        CONF_FULL_CHARGE_CAPACITY,
+        CONF_TIME_TO_EMPTY,
+        CONF_STATE_OF_HEALTH,
+    )

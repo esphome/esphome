@@ -133,7 +133,7 @@ class LD600XComponent : public Component, public uart::UARTDevice {
       return;
     this->targets_[target].z = sensor;
   }
-  void set_target_dop_idx_sensor(uint8_t target, sensor::Sensor *sensor) {
+  void set_target_doppler_index_sensor(uint8_t target, sensor::Sensor *sensor) {
     if (target >= LD600X_MAX_TARGETS)
       return;
     this->targets_[target].dop_idx = sensor;
