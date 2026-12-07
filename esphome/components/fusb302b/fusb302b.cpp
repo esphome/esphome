@@ -99,6 +99,9 @@ void FUSB302B::queue_event_(uint8_t event) {
 void FUSB302B::on_state_changed() {
 #ifdef USE_FUSB302B_VBUS_VOLTAGE
   this->vbus_voltage_search_ = {};
+  // VBUS may have changed, so measure again as soon as can_measure_vbus_() allows it
+  if (this->vbus_voltage_sensor_ != nullptr)
+    this->vbus_voltage_pending_ = true;
 #endif
   const PdState state = this->state_;
   if (state == this->queued_state_) {
@@ -550,10 +553,8 @@ void FUSB302B::enter_error_() {
     return;
   ESP_LOGW(TAG, "Communication with the chip failed");
 #ifdef USE_FUSB302B_VBUS_VOLTAGE
-  this->vbus_voltage_search_ = {};
   if (this->vbus_voltage_sensor_ != nullptr) {
     this->vbus_voltage_mv_ = VBUS_VOLTAGE_ERROR;
-    this->vbus_voltage_pending_ = true;
     this->enable_loop_soon_any_context();
   }
 #endif

@@ -154,6 +154,18 @@ TEST(FUSB302BPd, AcceptPublishesStateAndContractOnce) {
   EXPECT_FLOAT_EQ(pd.contract().voltage(), 20.0f);
 }
 
+// The PHY measures VBUS again after this hook, but only once no sequence is running
+TEST(FUSB302BPd, PsRdyReportsNewContractAfterSequenceEnds) {
+  FakePhy pd;
+  pd.set_request_voltage(20);
+  pd.receive_source_caps(0);
+  pd.receive(PD_CNTRL_ACCEPT, 1);
+  pd.state_changes = 0;
+  pd.receive(PD_CNTRL_PS_RDY, 2);
+  EXPECT_EQ(pd.state_changes, 1);
+  EXPECT_FALSE(pd.check_ams_());
+}
+
 TEST(FUSB302BPd, AcceptForSameContractSkipsTransition) {
   FakePhy pd;
   pd.set_request_voltage(20);
