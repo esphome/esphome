@@ -41,7 +41,10 @@ class Pipe : public tcp_uart::TcpUart {
   }
   uart::UARTFlushResult flush() override {
     this->flushes_++;
-    return uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS;
+    if (this->flush_makes_room_) {
+      this->room_ = 1024;
+    }
+    return this->flush_result_;
   }
 
   void feed(const uint8_t *data, size_t len) {
@@ -65,6 +68,9 @@ class Pipe : public tcp_uart::TcpUart {
   size_t room_{1024};
   size_t n_{0};
   int flushes_{0};
+  uart::UARTFlushResult flush_result_{uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS};
+  /// A flush drains the link, so the bytes held behind it find room.
+  bool flush_makes_room_{false};
   uint8_t buf_[1024]{};
   size_t rx_n_{0};
   uint8_t rx_[512]{};

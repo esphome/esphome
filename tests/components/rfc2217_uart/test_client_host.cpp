@@ -491,6 +491,43 @@ TEST_F(Rfc2217ClientTest, DebugSequenceWritesBehindTheOriginalBytes) {
   expect_only(pipe, want);
 }
 
+TEST_F(Rfc2217ClientTest, FlushPassesOnATransportFailureWhileBytesAreHeld) {
+  Pipe pipe;
+  Client client(&pipe);
+  accept(pipe, client);
+  pipe.feed(SERVER_SUSPEND);
+  client.loop();
+  const uint8_t data[] = {0x41};
+  client.write_array(data, sizeof(data));
+  pipe.flush_result_ = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
+  EXPECT_EQ(client.flush(), uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED);
+}
+
+TEST_F(Rfc2217ClientTest, FlushSendsTheBytesHeldForRoom) {
+  Pipe pipe;
+  Client client(&pipe);
+  accept(pipe, client);
+  pipe.room_ = 0;
+  const uint8_t data[] = {0x41, 0x42};
+  client.write_array(data, sizeof(data));
+  EXPECT_EQ(pipe.n_, 0u);
+  pipe.flush_makes_room_ = true;
+  EXPECT_EQ(client.flush(), uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS);
+  expect_only(pipe, data);
+}
+
+TEST_F(Rfc2217ClientTest, FlushTimesOutWhileTheBytesStayHeld) {
+  Pipe pipe;
+  Client client(&pipe);
+  accept(pipe, client);
+  pipe.feed(SERVER_SUSPEND);
+  client.loop();
+  const uint8_t data[] = {0x41};
+  client.write_array(data, sizeof(data));
+  EXPECT_EQ(client.flush(), uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT);
+  EXPECT_EQ(pipe.n_, 0u);
+}
+
 }  // namespace
 }  // namespace esphome::rfc2217_uart::testing
 

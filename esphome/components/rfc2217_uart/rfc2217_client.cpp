@@ -216,12 +216,18 @@ uart::UARTFlushResult Rfc2217Client::flush() {
     return uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
   }
   this->wrote_ = false;
-  // Held for the line settings, while the server has suspended, or while the link has no room.
-  if (this->tx_len_ != 0) {
-    this->tcp_->flush();
-    return uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT;
+  // Bytes are held for the line settings, while the server has suspended, or while the link has no room.
+  for (;;) {
+    const auto result = this->tcp_->flush();
+    if (this->tx_len_ == 0 || result == uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED) {
+      return result;
+    }
+    const size_t held = this->tx_len_;
+    this->send_tx_();
+    if (this->tx_len_ == held) {
+      return uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT;
+    }
   }
-  return this->tcp_->flush();
 }
 
 }  // namespace esphome::rfc2217_uart
