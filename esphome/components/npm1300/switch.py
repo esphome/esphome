@@ -73,31 +73,26 @@ async def to_code(config: ConfigType) -> None:
     switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_CHARGER,
-        hub.set_charger_switch,
         apply="set_charger_enabled(state)",
         publish="on_success",
     )
     await switches(
         CONF_BUCK1,
-        hub.set_buck1_switch,
         apply=_output_apply(CONF_BUCK1),
         publish="on_success",
     )
     await switches(
         CONF_BUCK2,
-        hub.set_buck2_switch,
         apply=_output_apply(CONF_BUCK2),
         publish="on_success",
     )
     await switches(
         CONF_LDO1,
-        hub.set_ldo1_switch,
         apply=_output_apply(CONF_LDO1),
         publish="on_success",
     )
     await switches(
         CONF_LDO2,
-        hub.set_ldo2_switch,
         apply=_output_apply(CONF_LDO2),
         publish="on_success",
     )
