@@ -324,6 +324,21 @@ TEST_F(TcpUartTwoClients, ClosingDuringItsTurnDropsItsBytes) {
   EXPECT_EQ(this->read_all(), "hi");
 }
 
+TEST_F(TcpUartTwoClients, CloseTurnClosesOnlyTheHolder) {
+  send(this->a_, "abc");
+  this->wait_for_bytes(3);
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->uart_.close_turn();
+  EXPECT_EQ(this->uart_.available(), 0u);
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->uart_.open_connections(), 1);
+  EXPECT_FLOAT_EQ(this->disconnects_.state, 1);
+
+  send(this->b_, "hi");
+  this->wait_for_bytes(2);
+  EXPECT_EQ(this->read_all(), "hi");
+}
+
 TEST_F(TcpUartTwoClients, WriteAfterTheTurnEndedGoesToTheLastHolder) {
   send(this->a_, "ping");
   this->wait_for_bytes(4);
