@@ -122,14 +122,9 @@ class HonClimate final : public HaierClimateBase {
   text_sensor::TextSensor *sub_text_sensors_[(size_t) SubTextSensorType::SUB_TEXT_SENSOR_TYPE_COUNT]{nullptr};
 #endif
 #ifdef USE_SWITCH
- public:
   // initialization() publishes their state once the saved settings are restored
-  void set_beeper_switch(switch_::Switch *sw) { this->beeper_switch_ = sw; }
-  void set_quiet_mode_switch(switch_::Switch *sw) { this->quiet_mode_switch_ = sw; }
-
- protected:
-  switch_::Switch *beeper_switch_{nullptr};
-  switch_::Switch *quiet_mode_switch_{nullptr};
+  SUB_SWITCH(beeper)
+  SUB_SWITCH(quiet_mode)
 #endif
 #ifdef USE_SELECT
  public:
