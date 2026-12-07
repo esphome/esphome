@@ -656,4 +656,20 @@ TEST(SdSpi, LoopRunsContinuouslyOnlyWhileNeeded) {
   EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
 }
 
+TEST(SdSpi, ReadEndingAtLastSector) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.start();
+  ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_READY);
+  const uint32_t last = card.block_count() - 1;
+  std::vector<uint8_t> out(2 * SECTOR), in(2 * SECTOR);
+  fill(out, 13);
+  ASSERT_EQ(sd.program(last - 1, 0, out.data(), 2 * SECTOR), StorageError::STORAGE_ERROR_NONE);
+  const uint32_t commands = card.commands;
+  ASSERT_EQ(sd.read(last - 1, 0, in.data(), 2 * SECTOR), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_EQ(in, out);
+  // One read and one stop command: no retry
+  EXPECT_EQ(card.commands, commands + 2);
+}
+
 }  // namespace esphome::sd_spi::testing

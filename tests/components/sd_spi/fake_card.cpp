@@ -41,7 +41,7 @@ uint8_t FakeCard::transfer(uint8_t in) {
     }
     return 0xFF;
   }
-  if (this->out_.empty() && this->mode_ == Mode::READ_MULTI)
+  if (this->out_.empty() && this->mode_ == Mode::READ_MULTI && this->sector_pos_ < this->block_count())
     this->queue_block_(this->sector_pos_++);
   if (this->out_.empty())
     return 0xFF;
@@ -88,7 +88,8 @@ void FakeCard::command_(uint8_t cmd, uint32_t arg) {
   if (cmd == 12) {
     this->mode_ = Mode::COMMAND;
     this->out_.push_back(0xFF);  // stuff byte
-    this->out_.push_back(0x00);
+    // A real card reads ahead, and reports a parameter error when that passes the last sector
+    this->out_.push_back(this->sector_pos_ >= this->block_count() ? 0x40 : 0x00);
     return;
   }
   if (app && cmd == 41) {

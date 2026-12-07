@@ -55,6 +55,8 @@ static constexpr uint8_t CMD_READ_OCR = 58;
 static constexpr uint8_t R1_READY = 0x00;
 static constexpr uint8_t R1_IDLE = 0x01;
 static constexpr uint8_t R1_ILLEGAL_COMMAND = 0x04;
+static constexpr uint8_t R1_ADDRESS_ERROR = 0x20;
+static constexpr uint8_t R1_PARAMETER_ERROR = 0x40;
 static constexpr uint8_t R1_NO_RESPONSE = 0xFF;
 
 static constexpr uint8_t TOKEN_START_BLOCK = 0xFE;
@@ -500,14 +502,17 @@ StorageError SdSpi::fail_(StorageError error) {
   return error;
 }
 
-StorageError SdSpi::read_sectors_(uint32_t address, uint32_t count, uint8_t *dst) {
+StorageError SdSpi::read_sectors_(uint32_t address, uint32_t count, bool to_end, uint8_t *dst) {
   this->select_();
   const uint8_t r1 = this->command_(count == 1 ? CMD_READ_SINGLE : CMD_READ_MULTIPLE, address);
   bool ok = r1 == R1_READY;
   for (uint32_t i = 0; ok && i != count; i++)
     ok = this->read_data_(dst + i * SECTOR_SIZE, SECTOR_SIZE);
   if (r1 == R1_READY && count != 1) {
-    ok = this->command_(CMD_STOP_TRANSMISSION, 0) == R1_READY && ok;
+    // A card reads ahead, so after a read that ends at the last sector it can report the address past the end as an
+    // error; the data has already arrived
+    const uint8_t ignored = to_end ? R1_ADDRESS_ERROR | R1_PARAMETER_ERROR : 0;
+    ok = (this->command_(CMD_STOP_TRANSMISSION, 0) & ~ignored) == R1_READY && ok;
     ok = this->wait_ready_(BUSY_TIMEOUT_MS) && ok;
   }
   this->deselect_();
@@ -531,7 +536,7 @@ StorageError SdSpi::device_read(uint32_t block, uint32_t offset, void *buf, uint
   }
   StorageError err = StorageError::STORAGE_ERROR_NONE;
   for (uint8_t attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    err = this->read_sectors_(address, count, dst);
+    err = this->read_sectors_(address, count, sector + count == this->geometry_.block_count, dst);
     if (err == StorageError::STORAGE_ERROR_NONE)
       break;
     ESP_LOGW(TAG, "Reading %" PRIu32 " sectors at %" PRIu32 " failed (attempt %u)", count, sector, attempt);
