@@ -24,11 +24,6 @@ namespace esphome::tuya {
 
 ESPHOME_LOG_TAG(TAG, "tuya");
 
-static constexpr uint32_t HEARTBEAT_TIMEOUT_ID = 0;
-static constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
-static constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
-static constexpr uint32_t FORCE_TIME_SYNC_INTERVAL_ID = 3;
-static constexpr uint32_t INIT_RETRY_INTERVAL_ID = 4;
 static const int COMMAND_DELAY = 10;
 static constexpr size_t MAX_QUEUED_COMMANDS = 32;
 static constexpr size_t MAX_PENDING_ACKS = 64;

@@ -39,8 +39,13 @@ using TuyaLength = PayloadLengthU16BE<LengthField{.offset = 4, .trailer = 1}>;
 void warn_too_long(size_t len);
 using TuyaFrame = FrameFormat<FrameHeader<0x55, 0xAA>, TuyaLength, WarnIfLongerThan<MAX_FRAME_SIZE, warn_too_long>>;
 
-inline constexpr uint32_t WEATHER_INTERVAL_ID = 4;  // scheduler ids, after those in tuya_uart.cpp
-inline constexpr uint32_t WEATHER_RETRY_INTERVAL_ID = 5;
+inline constexpr uint32_t HEARTBEAT_TIMEOUT_ID = 0;  // scheduler ids of the component
+inline constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
+inline constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
+inline constexpr uint32_t FORCE_TIME_SYNC_INTERVAL_ID = 3;
+inline constexpr uint32_t INIT_RETRY_INTERVAL_ID = 4;
+inline constexpr uint32_t WEATHER_INTERVAL_ID = 5;
+inline constexpr uint32_t WEATHER_RETRY_INTERVAL_ID = 6;
 
 enum class TuyaCommandType : uint8_t {
   HEARTBEAT = 0x00,

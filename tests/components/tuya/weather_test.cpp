@@ -21,10 +21,6 @@ constexpr uint8_t CONF_QUERY = 0x02;
 constexpr uint8_t DATAPOINT_REPORT = 0x07;
 constexpr uint8_t DATAPOINT_QUERY = 0x08;
 constexpr uint8_t WIFI_RSSI = 0x24;
-constexpr uint32_t HEARTBEAT_TIMEOUT_ID = 0;
-constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
-constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
-constexpr uint32_t INIT_RETRY_INTERVAL_ID = 4;
 constexpr uint8_t WEATHER_ENABLE = 0x20;
 constexpr uint8_t WEATHER_DATA = 0x21;
 constexpr uint8_t EXTENDED_SERVICES = 0x34;
@@ -73,6 +69,7 @@ class TuyaWeatherTest : public ::testing::Test {
     App.scheduler.cancel_interval(&this->sut_, INIT_RETRY_INTERVAL_ID);
     App.scheduler.cancel_interval(&this->sut_, WIFI_STATUS_INTERVAL_ID);
     App.scheduler.cancel_timeout(&this->sut_, DATAPOINT_DUMP_TIMEOUT_ID);
+    App.scheduler.cancel_interval(&this->sut_, FORCE_TIME_SYNC_INTERVAL_ID);
     App.scheduler.cancel_interval(&this->sut_, WEATHER_INTERVAL_ID);
     App.scheduler.cancel_interval(&this->sut_, WEATHER_RETRY_INTERVAL_ID);
     App.scheduler.call(millis());
@@ -217,6 +214,16 @@ class TuyaWeatherTest : public ::testing::Test {
   MockUARTComponent uart_;
   TuyaUART sut_;
 };
+
+// The update timer has its own scheduler id: ending the initialization must not cancel it
+TEST_F(TuyaWeatherTest, UpdateTimerDoesNotShareAnIdWithTheInitRetry) {
+  static_assert(WEATHER_INTERVAL_ID != INIT_RETRY_INTERVAL_ID && WEATHER_RETRY_INTERVAL_ID != INIT_RETRY_INTERVAL_ID);
+  static_assert(WEATHER_INTERVAL_ID > FORCE_TIME_SYNC_INTERVAL_ID && WEATHER_RETRY_INTERVAL_ID > WEATHER_INTERVAL_ID);
+  this->sut_.set_weather_update_interval(UPDATE_INTERVAL_MS);
+  this->enable_({"w.temp"});
+  EXPECT_FALSE(App.scheduler.cancel_interval(&this->sut_, INIT_RETRY_INTERVAL_ID));
+  EXPECT_TRUE(App.scheduler.cancel_interval(&this->sut_, WEATHER_INTERVAL_ID));
+}
 
 TEST_F(TuyaWeatherTest, IntegerIsBigEndianInt32) {
   this->enable_({"w.temp"});
