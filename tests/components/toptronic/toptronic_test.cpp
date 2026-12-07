@@ -399,6 +399,20 @@ TEST_F(TopTronicTest, SelectSendsTheValueOfTheChosenOption) {
             (std::vector<uint8_t>{0x01, 0x46, 50, 0, 40651 >> 8, 40651 & 0xFF, 0x01}));
 }
 
+TEST_F(TopTronicTest, UpdatingAnInputSendsItsGetRequest) {
+  TopTronicSelect select;
+  select.set_function_group(50);
+  select.set_function_number(0);
+  select.set_datapoint(40651);
+  this->hub_.add_input(&select);
+  this->hub_.setup();
+  select.update();
+  ASSERT_EQ(this->bus_.sent.size(), 1u);
+  const auto &frame = this->bus_.sent[0];
+  EXPECT_EQ(std::vector<uint8_t>(frame.data, frame.data + frame.can_data_length_code),
+            (std::vector<uint8_t>{0x01, 0x40, 50, 0, 40651 >> 8, 40651 & 0xFF}));
+}
+
 TEST_F(TopTronicTest, WriteOnlySelectPublishesTheChosenOption) {
   TopTronicSelect select;
   select.set_function_group(50);

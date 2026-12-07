@@ -288,6 +288,9 @@ bool TopTronic::send_frames_(uint32_t can_id, const uint8_t *data, size_t len) {
 void TopTronic::register_input_callbacks() {
   std::sort(this->sensors_.begin(), this->sensors_.end(),
             [](const TopTronicBase *a, const TopTronicBase *b) { return a->get_id() < b->get_id(); });
+  // Numbers and selects are polling components too: component.update sends their GET
+  for (TopTronicBase *input : this->inputs_)
+    input->cache_request_data();
   this->link_inputs_();
 }
 
