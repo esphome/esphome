@@ -31,9 +31,14 @@ static uint32_t gap_after(uint32_t char_us) {
 
 static uint32_t remaining(uint32_t elapsed, uint32_t total) { return elapsed < total ? total - elapsed : 0; }
 
+// Wire time of one character rounded up, so a gap never ends early; 0 when the UART has no baud rate.
+static uint32_t char_time_us(const UARTComponent *uart) {
+  return uart->get_baud_rate() == 0 ? 0 : uart->wire_time_us(1) + 1;
+}
+
 void UARTBridgePipe::setup() {
   if (!this->from_pushes_) {
-    const uint32_t char_us = this->from_->chars_to_us(1);
+    const uint32_t char_us = char_time_us(this->from_);
     if (!this->from_wire_ || char_us == 0) {
       this->gap_us_ = CHUNKED_FRAME_GAP_US;
     } else {
@@ -47,10 +52,10 @@ void UARTBridgePipe::setup() {
       }
     }
   }
-  const uint32_t to_char_us = this->to_->chars_to_us(1);
+  const uint32_t to_char_us = char_time_us(this->to_);
   if (this->to_wire_ && to_char_us != 0) {
     this->to_baud_ = this->to_->get_baud_rate();
-    this->to_bits_ = this->to_->get_bits_per_char();
+    this->to_bits_ = this->to_->bits_per_char();
     this->to_gap_us_ = gap_after(to_char_us);
   }
 }
@@ -145,7 +150,7 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
     // The block waits for the line to be free, else for room for at least one more character.
     wait_us = this->line_wait_us_(now_us);
     if (wait_us == 0) {
-      wait_us = std::max<uint32_t>(1, this->to_->chars_to_us(1));
+      wait_us = std::max<uint32_t>(1, char_time_us(this->to_));
     }
   }
   this->wake_after_(now_us, wait_us);
