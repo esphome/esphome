@@ -25,20 +25,15 @@ void SPA06Component::dump_config() {
   LOG_UPDATE_INTERVAL(this);
   ESP_LOGCONFIG(TAG, "  Measurement conversion time: %ums", this->conversion_time_);
   this->dump_sub_sensors_(TAG);
-  if (this->temperature_sensor_) {
-    ESP_LOGCONFIG(TAG,
-                  "  Temperature Oversampling: %s\n"
-                  "  Temperature Rate: %s",
-                  LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)),
-                  LOG_STR_ARG(MeasRateStrings::get_log_str(this->temperature_rate_)));
-  }
-  if (this->pressure_sensor_) {
-    ESP_LOGCONFIG(TAG,
-                  "  Pressure Oversampling: %s\n"
-                  "  Pressure Rate: %s",
-                  LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)),
-                  LOG_STR_ARG(MeasRateStrings::get_log_str(this->pressure_rate_)));
-  }
+  ESP_LOGCONFIG(TAG,
+                "  Temperature Oversampling: %s\n"
+                "  Temperature Rate: %s\n"
+                "  Pressure Oversampling: %s\n"
+                "  Pressure Rate: %s",
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)),
+                LOG_STR_ARG(MeasRateStrings::get_log_str(this->temperature_rate_)),
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)),
+                LOG_STR_ARG(MeasRateStrings::get_log_str(this->pressure_rate_)));
 }
 
 void SPA06Component::setup() {

@@ -36,21 +36,15 @@ void BMP581Component::dump_config() {
   ESP_LOGCONFIG(TAG, "  Measurement conversion time: %ums", this->conversion_time_);
 
   this->dump_sub_sensors_(TAG);
-  if (this->temperature_sensor_) {
-    ESP_LOGCONFIG(TAG,
-                  "  Temperature IIR Filter: %s\n"
-                  "  Temperature Oversampling: %s",
-                  LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_temperature_level_)),
-                  LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)));
-  }
-
-  if (this->pressure_sensor_) {
-    ESP_LOGCONFIG(TAG,
-                  "  Pressure IIR Filter: %s\n"
-                  "  Pressure Oversampling: %s",
-                  LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_pressure_level_)),
-                  LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)));
-  }
+  ESP_LOGCONFIG(TAG,
+                "  Temperature IIR Filter: %s\n"
+                "  Temperature Oversampling: %s\n"
+                "  Pressure IIR Filter: %s\n"
+                "  Pressure Oversampling: %s",
+                LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_temperature_level_)),
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)),
+                LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_pressure_level_)),
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)));
 }
 
 void BMP581Component::setup() {

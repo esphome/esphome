@@ -17,20 +17,9 @@ enum AGS10SetZeroPointActionMode {
 
 class AGS10Component final : public PollingComponent, public i2c::I2CDevice {
  public:
-  /**
-   * Sets TVOC sensor.
-   */
   SUB_SENSORS((tvoc, "TVOC Sensor"),                 //
               (version, "Firmware Version Sensor"),  //
               (resistance, "Resistance Sensor"))
-
-  /**
-   * Sets version info sensor.
-   */
-
-  /**
-   * Sets resistance info sensor.
-   */
 
   void setup() override;
 

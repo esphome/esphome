@@ -6,8 +6,8 @@
 namespace esphome::thermopro_ble {
 
 class ThermoProBLE final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSOR(signal_strength)
-  SUB_SENSORS((temperature, "Temperature"),                    //
+  SUB_SENSORS((signal_strength, "Signal Strength"),            //
+              (temperature, "Temperature"),                    //
               (external_temperature, "External Temperature"),  //
               (humidity, "Humidity"),                          //
               (battery_level, "Battery Level"))

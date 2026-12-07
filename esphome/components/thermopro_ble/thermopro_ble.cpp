@@ -94,7 +94,6 @@ static void publish_if_set(sensor::Sensor *sensor, float value) {
 void ThermoProBLE::dump_child_config() {
   ESP_LOGCONFIG(TAG, "ThermoPro BLE");
   this->dump_sub_sensors_(TAG);
-  LOG_SENSOR("  ", "Signal Strength", this->signal_strength_sensor_);
 }
 
 bool ThermoProBLE::parse_device(const ble_device_base::ESPBTDevice &device) {

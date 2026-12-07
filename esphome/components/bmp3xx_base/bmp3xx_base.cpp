@@ -109,14 +109,11 @@ void BMP3XXComponent::dump_config() {
   }
   LOG_UPDATE_INTERVAL(this);
   this->dump_sub_sensors_(TAG);
-  if (this->temperature_sensor_) {
-    ESP_LOGCONFIG(TAG, "  Temperature Oversampling: %s",
-                  LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)));
-  }
-  if (this->pressure_sensor_) {
-    ESP_LOGCONFIG(TAG, "  Pressure Oversampling: %s",
-                  LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)));
-  }
+  ESP_LOGCONFIG(TAG,
+                "  Temperature Oversampling: %s\n"
+                "  Pressure Oversampling: %s",
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)),
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)));
 }
 
 inline uint8_t oversampling_to_time(Oversampling over_sampling) { return (1 << uint8_t(over_sampling)); }

@@ -137,11 +137,12 @@ void BME280Component::dump_config() {
   LOG_UPDATE_INTERVAL(this);
 
   this->dump_sub_sensors_(TAG);
-  ESP_LOGCONFIG(TAG, "  Temperature Oversampling: %s",
-                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)));
-  ESP_LOGCONFIG(TAG, "  Pressure Oversampling: %s",
-                LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)));
-  ESP_LOGCONFIG(TAG, "  Humidity Oversampling: %s",
+  ESP_LOGCONFIG(TAG,
+                "  Temperature Oversampling: %s\n"
+                "  Pressure Oversampling: %s\n"
+                "  Humidity Oversampling: %s",
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)),
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)),
                 LOG_STR_ARG(OversamplingStrings::get_log_str(this->humidity_oversampling_)));
 }
 
