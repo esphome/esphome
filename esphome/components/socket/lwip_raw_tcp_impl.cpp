@@ -74,7 +74,7 @@ static void queue_rx(pbuf *&head, pbuf *pb) {
       auto *buf_end = buf + LWIP_MEM_ALIGN_SIZE(PBUF_POOL_BUFSIZE);
       auto *data_end = static_cast<uint8_t *>(tail->payload) + tail->len;
       if (q->len > buf_end - data_end && q->len <= buf_end - buf - tail->len) {
-        // The payload can sit near the end: lwIP trims overlapping segments and reads move it forward
+        // The payload can sit near the end: lwIP moves it forward when it trims an overlapping segment
         memmove(buf, tail->payload, tail->len);
         tail->payload = buf;
         data_end = buf + tail->len;
