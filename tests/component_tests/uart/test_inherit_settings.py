@@ -2,12 +2,12 @@
 
 import pytest
 
-from esphome import config_validation as cv
+from esphome import codegen as cg, config_validation as cv
 from esphome.components import uart
 from esphome.components.const import CONF_DATA_BITS, CONF_PARITY, CONF_STOP_BITS
 from esphome.config import Config
 from esphome.const import CONF_BAUD_RATE, CONF_ID, CONF_UART_ID, PlatformFramework
-from esphome.core import ID
+from esphome.core import CORE, ID
 from tests.component_tests.types import SetCoreConfigCallable
 
 
@@ -88,3 +88,20 @@ def test_without_a_source_the_uart_needs_its_own_settings(
     set_core_config(PlatformFramework.ESP32_IDF, full_config=_full_config())
     with pytest.raises(cv.Invalid, match="required key not provided"):
         _device(baud_rate=9600)
+
+
+def test_inherited_settings_are_applied_from_the_source(
+    set_core_config: SetCoreConfigCallable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = _full_config()
+    full["uart"][0][CONF_PARITY] = cv.enum(uart.UART_PARITY_OPTIONS, upper=True)("EVEN")
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=full)
+    monkeypatch.setattr(CORE, "config", full)
+    uart.inherit_settings(ID("copy"), ID("pins"))
+    uart.apply_inherited_settings(cg.MockObj("link", "->"), ID("copy"))
+    assert [str(statement) for statement in CORE.main_statements] == [
+        "link->set_baud_rate(9600);",
+        "link->set_data_bits(8);",
+        "link->set_stop_bits(1);",
+        "link->set_parity(uart::UART_CONFIG_PARITY_EVEN);",
+    ]
