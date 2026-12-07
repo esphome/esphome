@@ -32,7 +32,13 @@ def _final_validate(config: ConfigType) -> None:
     for key in (CONF_UART_ID, CONF_PEER_ID):
         uart.claim_exclusive(config, BRIDGE_DOMAIN, key)
         # The bridge does not read the protocol, so a reply could go to another client than the one that asked.
-        if tcp_uart.max_connections(full_config, config[key]) > 1:
+        # A UART that passes on another one's bytes serves the clients of that one.
+        if (
+            tcp_uart.max_connections(
+                full_config, _settings_source(config[key]) or config[key]
+            )
+            > 1
+        ):
             raise cv.Invalid(
                 "A bridge cannot tell which tcp_uart client a reply is for; set max_connections to 1.",
                 [key],

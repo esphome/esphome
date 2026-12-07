@@ -85,6 +85,22 @@ def test_rejects_a_tcp_uart_with_several_connections(
     assert err.value.path == [key]
 
 
+def test_rejects_a_uart_that_passes_on_a_tcp_uart_with_several_connections(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    full = uart_full_config(
+        _THREE_UARTS[:2],
+        tcp_uart=[{CONF_ID: ID("tcp_line"), "role": "server", "max_connections": 2}],
+    )
+    full.declare_ids.append((ID("tcp_line"), ["tcp_uart", 0, CONF_ID]))
+    _set_config(set_core_config, full)
+    # As uart_split does for its outputs.
+    uart.inherit_settings(ID("uart_1"), ID("tcp_line"))
+    with pytest.raises(cv.Invalid, match="set max_connections to 1") as err:
+        _final_validate(_bridge_config("uart_0", "uart_1"))
+    assert err.value.path == [CONF_PEER_ID]
+
+
 _CDC_ACM_YAML = """
 esphome:
   name: test
