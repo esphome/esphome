@@ -18,17 +18,16 @@ from .. import (
     CONF_DELTASOL_CS2,
     CONF_DELTASOL_CS4,
     CONF_DELTASOL_CS_PLUS,
-    MODELS as VBUS_MODELS,
+    Field,
     add_custom_entities,
     custom_schema,
     listener_schema,
     new_listener,
+    new_model_listener,
     vbus_ns,
 )
 
-DeltaSol = vbus_ns.class_("DeltaSolBSensor")
-DeltaSol_BS_Plus = vbus_ns.class_("DeltaSolBSPlusBSensor", DeltaSol)
-DeltaSol_BS_2009 = vbus_ns.class_("DeltaSolBS2009BSensor", DeltaSol)
+DeltaSolBSensor = vbus_ns.class_("DeltaSolBSensor")
 VBusCustom = vbus_ns.class_("VBusCustomBSensor")
 VBusCustomSub = vbus_ns.class_("VBusCustomSubBSensor", binary_sensor.BinarySensor)
 
@@ -55,7 +54,7 @@ OPTION_SCHEMA = binary_sensor.binary_sensor_schema(
     entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
 )
 
-# Configuration key -> schema of that value; the C++ setter is set_<key>_binary_sensor
+# Each binary sensor key a model can have and its schema.
 BSENSOR_FIELDS = {
     CONF_RELAY1: RELAY_SCHEMA,
     CONF_RELAY2: RELAY_SCHEMA,
@@ -72,50 +71,49 @@ BSENSOR_FIELDS = {
     CONF_FROST_PROTECTION_ACTIVE: OPTION_SCHEMA,
 }
 
-SENSOR_ERRORS = [
-    CONF_SENSOR1_ERROR,
-    CONF_SENSOR2_ERROR,
-    CONF_SENSOR3_ERROR,
-    CONF_SENSOR4_ERROR,
-]
 
-# Model -> (C++ class, payload offset of the sensor error flags, supported fields)
+def _sensor_errors(offset: int) -> dict[str, Field]:
+    """The four sensor failure flags, which every model reports as bits 0 to 3 of one byte."""
+    return {
+        CONF_SENSOR1_ERROR: Field(offset, 0x01),
+        CONF_SENSOR2_ERROR: Field(offset, 0x02),
+        CONF_SENSOR3_ERROR: Field(offset, 0x04),
+        CONF_SENSOR4_ERROR: Field(offset, 0x08),
+    }
+
+
+# Model -> the payload byte and bit mask of each binary sensor it offers.
 MODELS = {
-    CONF_DELTASOL_BS_PLUS: (
-        DeltaSol_BS_Plus,
-        11,
-        [
-            CONF_RELAY1,
-            CONF_RELAY2,
-            *SENSOR_ERRORS,
-            CONF_COLLECTOR_MAX,
-            CONF_COLLECTOR_MIN,
-            CONF_COLLECTOR_FROST,
-            CONF_TUBE_COLLECTOR,
-            CONF_RECOOLING,
-            CONF_HQM,
-        ],
-    ),
-    CONF_DELTASOL_BS_2009: (
-        DeltaSol_BS_2009,
-        20,
-        [*SENSOR_ERRORS, CONF_FROST_PROTECTION_ACTIVE],
-    ),
-    CONF_DELTASOL_BS2: (DeltaSol, 10, SENSOR_ERRORS),
-    CONF_DELTASOL_C: (DeltaSol, 10, SENSOR_ERRORS),
-    CONF_DELTASOL_CS2: (DeltaSol, 18, SENSOR_ERRORS),
-    CONF_DELTASOL_CS4: (DeltaSol, 20, SENSOR_ERRORS),
-    CONF_DELTASOL_CS_PLUS: (DeltaSol, 20, SENSOR_ERRORS),
+    CONF_DELTASOL_BS_PLUS: {
+        CONF_RELAY1: Field(10, 0x01),
+        CONF_RELAY2: Field(10, 0x02),
+        **_sensor_errors(11),
+        CONF_COLLECTOR_MAX: Field(15, 0x01),
+        CONF_COLLECTOR_MIN: Field(15, 0x02),
+        CONF_COLLECTOR_FROST: Field(15, 0x04),
+        CONF_TUBE_COLLECTOR: Field(15, 0x08),
+        CONF_RECOOLING: Field(15, 0x10),
+        CONF_HQM: Field(15, 0x20),
+    },
+    CONF_DELTASOL_BS_2009: {
+        **_sensor_errors(20),
+        CONF_FROST_PROTECTION_ACTIVE: Field(25, 0x01),
+    },
+    CONF_DELTASOL_BS2: _sensor_errors(10),
+    CONF_DELTASOL_C: _sensor_errors(10),
+    CONF_DELTASOL_CS2: _sensor_errors(18),
+    CONF_DELTASOL_CS4: _sensor_errors(20),
+    CONF_DELTASOL_CS_PLUS: _sensor_errors(20),
 }
 
 CONFIG_SCHEMA = cv.typed_schema(
     {
         **{
             model: listener_schema(
-                model_class,
-                {cv.Optional(field): BSENSOR_FIELDS[field] for field in fields},
+                DeltaSolBSensor,
+                {cv.Optional(key): BSENSOR_FIELDS[key] for key in fields},
             )
-            for model, (model_class, _, fields) in MODELS.items()
+            for model, fields in MODELS.items()
         },
         CONF_CUSTOM: custom_schema(
             VBusCustom,
@@ -131,13 +129,8 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    if (model := MODELS.get(config[CONF_MODEL])) is not None:
-        _, errors_offset, fields = model
-        name = VBUS_MODELS[config[CONF_MODEL]].name
-        var = await new_listener(
-            config, cg.RawExpression(f'LOG_STR("{name}")'), errors_offset
-        )
-        await binary_sensor.sub_binary_sensors(config, hub=var).each(*fields)
+    if (fields := MODELS.get(config[CONF_MODEL])) is not None:
+        await new_model_listener(config, fields, binary_sensor.new_binary_sensor)
     else:
         var = await new_listener(config)
         await add_custom_entities(

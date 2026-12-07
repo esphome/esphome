@@ -25,20 +25,17 @@ from .. import (
     CONF_DELTASOL_CS2,
     CONF_DELTASOL_CS4,
     CONF_DELTASOL_CS_PLUS,
+    Field,
     add_custom_entities,
     custom_schema,
     listener_schema,
     new_listener,
+    new_model_listener,
     vbus_ns,
 )
 
-DeltaSol_BS_Plus = vbus_ns.class_("DeltaSolBSPlusSensor")
-DeltaSol_BS_2009 = vbus_ns.class_("DeltaSolBS2009Sensor")
-DeltaSol_BS2 = vbus_ns.class_("DeltaSolBS2Sensor")
-DeltaSol_C = vbus_ns.class_("DeltaSolCSensor")
-DeltaSol_CS2 = vbus_ns.class_("DeltaSolCS2Sensor")
-DeltaSol_CS4 = vbus_ns.class_("DeltaSolCS4Sensor")
-DeltaSol_CS_Plus = vbus_ns.class_("DeltaSolCSPlusSensor")
+DeltaSolSensor = vbus_ns.class_("DeltaSolSensor")
+SensorFormat = vbus_ns.enum("SensorFormat", is_class=True)
 VBusCustom = vbus_ns.class_("VBusCustomSensor")
 VBusCustomSub = vbus_ns.class_("VBusCustomSubSensor", sensor.Sensor)
 
@@ -67,7 +64,7 @@ _PUMP_SPEED_SCHEMA = sensor.sensor_schema(
 )
 _OPERATING_HOURS_SCHEMA = sensor.sensor_schema(kind=sensor.DURATION_H)
 
-# Each sensor key a model can have and its schema; the C++ setter is set_<key>_sensor.
+# Each sensor key a model can have and its schema.
 SENSORS = {
     CONF_TEMPERATURE_1: _TEMPERATURE_SCHEMA,
     CONF_TEMPERATURE_2: _TEMPERATURE_SCHEMA,
@@ -98,71 +95,104 @@ SENSORS = {
     ),
 }
 
-_DUAL_PUMP = (
-    CONF_PUMP_SPEED_1,
-    CONF_PUMP_SPEED_2,
-    CONF_OPERATING_HOURS_1,
-    CONF_OPERATING_HOURS_2,
-)
-_T1_T4 = (
-    CONF_TEMPERATURE_1,
-    CONF_TEMPERATURE_2,
-    CONF_TEMPERATURE_3,
-    CONF_TEMPERATURE_4,
-)
 
-# Model: (class, sensors in registration order).
+def _u8(offset: int) -> Field:
+    return Field(offset, SensorFormat.SENSOR_FORMAT_U8)
+
+
+def _u16(offset: int) -> Field:
+    return Field(offset, SensorFormat.SENSOR_FORMAT_U16, 2)
+
+
+def _tenths(offset: int) -> Field:
+    return Field(offset, SensorFormat.SENSOR_FORMAT_I16_TENTHS, 2)
+
+
+def _hundredths(offset: int) -> Field:
+    return Field(offset, SensorFormat.SENSOR_FORMAT_U16_HUNDREDTHS, 2)
+
+
+def _wh_kwh_mwh(offset: int) -> Field:
+    return Field(offset, SensorFormat.SENSOR_FORMAT_WH_KWH_MWH, 6)
+
+
+def _wh_kwh(offset: int) -> Field:
+    return Field(offset, SensorFormat.SENSOR_FORMAT_WH_KWH, 4)
+
+
+def _u32(offset: int) -> Field:
+    return Field(offset, SensorFormat.SENSOR_FORMAT_U32, 4)
+
+
+# Every model reports temperatures 1 to 4 as the first four words of the payload.
+_T1_T4 = {
+    CONF_TEMPERATURE_1: _tenths(0),
+    CONF_TEMPERATURE_2: _tenths(2),
+    CONF_TEMPERATURE_3: _tenths(4),
+    CONF_TEMPERATURE_4: _tenths(6),
+}
+_CS4 = {
+    **_T1_T4,
+    CONF_PUMP_SPEED_1: _u8(8),
+    CONF_OPERATING_HOURS_1: _u16(10),
+    CONF_PUMP_SPEED_2: _u8(12),
+    CONF_OPERATING_HOURS_2: _u16(14),
+    CONF_TIME: _u16(22),
+    CONF_HEAT_QUANTITY: _u32(28),
+    CONF_VERSION: _hundredths(32),
+    CONF_TEMPERATURE_5: _tenths(36),
+    CONF_FLOW_RATE: _u16(38),
+}
+
+# Model -> the payload field of each sensor it offers.
 MODELS = {
-    CONF_DELTASOL_BS_PLUS: (
-        DeltaSol_BS_Plus,
-        (*_T1_T4, *_DUAL_PUMP, CONF_HEAT_QUANTITY, CONF_TIME, CONF_VERSION),
-    ),
-    CONF_DELTASOL_BS_2009: (
-        DeltaSol_BS_2009,
-        (*_T1_T4, *_DUAL_PUMP, CONF_HEAT_QUANTITY, CONF_TIME, CONF_VERSION),
-    ),
-    CONF_DELTASOL_BS2: (
-        DeltaSol_BS2,
-        (*_T1_T4, *_DUAL_PUMP, CONF_HEAT_QUANTITY, CONF_VERSION),
-    ),
-    CONF_DELTASOL_C: (
-        DeltaSol_C,
-        (*_T1_T4, *_DUAL_PUMP, CONF_HEAT_QUANTITY, CONF_TIME),
-    ),
-    CONF_DELTASOL_CS2: (
-        DeltaSol_CS2,
-        (
-            *_T1_T4,
-            CONF_PUMP_SPEED,
-            CONF_OPERATING_HOURS,
-            CONF_HEAT_QUANTITY,
-            CONF_VERSION,
-        ),
-    ),
-    CONF_DELTASOL_CS4: (
-        DeltaSol_CS4,
-        (
-            *_T1_T4,
-            CONF_TEMPERATURE_5,
-            *_DUAL_PUMP,
-            CONF_HEAT_QUANTITY,
-            CONF_TIME,
-            CONF_VERSION,
-            CONF_FLOW_RATE,
-        ),
-    ),
-    CONF_DELTASOL_CS_PLUS: (
-        DeltaSol_CS_Plus,
-        (
-            *_T1_T4,
-            CONF_TEMPERATURE_5,
-            *_DUAL_PUMP,
-            CONF_HEAT_QUANTITY,
-            CONF_TIME,
-            CONF_VERSION,
-            CONF_FLOW_RATE,
-        ),
-    ),
+    CONF_DELTASOL_BS_PLUS: {
+        **_T1_T4,
+        CONF_PUMP_SPEED_1: _u8(8),
+        CONF_PUMP_SPEED_2: _u8(9),
+        CONF_TIME: _u16(12),
+        CONF_OPERATING_HOURS_1: _u16(16),
+        CONF_OPERATING_HOURS_2: _u16(18),
+        CONF_HEAT_QUANTITY: _wh_kwh_mwh(20),
+        CONF_VERSION: _hundredths(26),
+    },
+    CONF_DELTASOL_BS_2009: {
+        **_T1_T4,
+        CONF_PUMP_SPEED_1: _u8(8),
+        CONF_OPERATING_HOURS_1: _u16(10),
+        CONF_PUMP_SPEED_2: _u8(12),
+        CONF_OPERATING_HOURS_2: _u16(18),
+        CONF_TIME: _u16(22),
+        CONF_HEAT_QUANTITY: _wh_kwh(28),
+        CONF_VERSION: _hundredths(32),
+    },
+    CONF_DELTASOL_BS2: {
+        **_T1_T4,
+        CONF_PUMP_SPEED_1: _u8(8),
+        CONF_PUMP_SPEED_2: _u8(9),
+        CONF_OPERATING_HOURS_1: _u16(12),
+        CONF_OPERATING_HOURS_2: _u16(14),
+        CONF_HEAT_QUANTITY: _wh_kwh_mwh(16),
+        CONF_VERSION: _hundredths(24),
+    },
+    CONF_DELTASOL_C: {
+        **_T1_T4,
+        CONF_PUMP_SPEED_1: _u8(8),
+        CONF_PUMP_SPEED_2: _u8(9),
+        CONF_OPERATING_HOURS_1: _u16(12),
+        CONF_OPERATING_HOURS_2: _u16(14),
+        CONF_HEAT_QUANTITY: _wh_kwh_mwh(16),
+        CONF_TIME: _u16(22),
+    },
+    CONF_DELTASOL_CS2: {
+        **_T1_T4,
+        CONF_PUMP_SPEED: _u8(12),
+        CONF_OPERATING_HOURS: _u16(14),
+        CONF_HEAT_QUANTITY: _u32(24),
+        CONF_VERSION: _hundredths(28),
+    },
+    CONF_DELTASOL_CS4: _CS4,
+    CONF_DELTASOL_CS_PLUS: _CS4,
 }
 
 
@@ -170,9 +200,9 @@ CONFIG_SCHEMA = cv.typed_schema(
     {
         **{
             model: listener_schema(
-                class_, {cv.Optional(key): SENSORS[key] for key in keys}
+                DeltaSolSensor, {cv.Optional(key): SENSORS[key] for key in fields}
             )
-            for model, (class_, keys) in MODELS.items()
+            for model, fields in MODELS.items()
         },
         CONF_CUSTOM: custom_schema(
             VBusCustom, VBusCustomSub, CONF_SENSORS, sensor.sensor_schema()
@@ -185,10 +215,10 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await new_listener(config)
-    if (model := MODELS.get(config[CONF_MODEL])) is not None:
-        await sensor.sub_sensors(config, hub=var).each(*model[1])
+    if (fields := MODELS.get(config[CONF_MODEL])) is not None:
+        await new_model_listener(config, fields, sensor.new_sensor)
     else:
+        var = await new_listener(config)
         await add_custom_entities(
             var, config[CONF_SENSORS], sensor.new_sensor, cg.float_
         )

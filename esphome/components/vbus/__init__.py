@@ -38,6 +38,15 @@ CONF_DELTASOL_CS_PLUS = "deltasol_cs_plus"
 
 
 @dataclass(frozen=True)
+class Field:
+    """Where a built-in model's entity reads its value in the payload."""
+
+    offset: int
+    format: cg.Expression | int  # platform specific: a SensorFormat, or a bit mask
+    size: int = 1  # bytes the field takes, to work out the payload size the model needs
+
+
+@dataclass(frozen=True)
 class Model:
     name: str  # shown in the log by dump_config
     source: int  # VBus address the controller sends from
@@ -138,6 +147,26 @@ async def new_listener(config: ConfigType, *args: cg.Expression) -> cg.MockObj:
     hub = await cg.get_variable(config[CONF_VBUS_ID])
     cg.add(_register_listener(hub, var))
     return var
+
+
+async def new_model_listener(
+    config: ConfigType,
+    fields: dict[str, Field],
+    new_entity: Callable[[ConfigType], Awaitable[cg.MockObj]],
+) -> None:
+    """Create a built-in model listener with one field per configured entity."""
+    model = MODELS[config[CONF_MODEL]]
+    configured = [key for key in fields if key in config]
+    var = await new_listener(
+        config,
+        cg.RawExpression(f'LOG_STR("{model.name}")'),
+        max(field.offset + field.size for field in fields.values()),
+        len(configured),
+    )
+    for key in configured:
+        field = fields[key]
+        entity = await new_entity(config[key])
+        cg.add(var.add_field(entity, field.offset, field.format))
 
 
 async def add_custom_entities(

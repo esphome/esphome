@@ -3,6 +3,7 @@
 #include "esphome/core/component.h"
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 
 #include <cstddef>
 #include <utility>
@@ -67,6 +68,39 @@ class VBus final : public uart::UARTDevice, public Component {
   uint8_t cframe_{0};
   uint8_t fbcount_{0};
   uint8_t fbytes_[6]{};
+};
+
+// A built-in model: each configured entity reads one field of the payload. Code generation passes
+// the model name, the payload size the model needs and one add_field() call per entity, from the
+// tables in the platform's Python file. Format says how the field is decoded and is platform specific.
+template<typename Entity, typename Format> class DeltaSolListener final : public VBusListener {
+ public:
+  DeltaSolListener(const LogString *model, uint8_t payload_size, uint8_t field_count)
+      : model_(model), payload_size_(payload_size) {
+    this->fields_.init(field_count);
+  }
+  // Defined by each entity platform, which knows how to log and decode its entity type.
+  void dump_child_config() override;
+  void add_field(Entity *entity, uint8_t offset, Format format) { this->fields_.push_back({entity, offset, format}); }
+
+ protected:
+  struct Field {
+    Entity *entity;
+    uint8_t offset;
+    Format format;
+  };
+
+  const LogString *model_;
+  FixedVector<Field> fields_;
+  uint8_t payload_size_;
+
+  void publish_field_(const Field &field, const std::vector<uint8_t> &message);
+  void handle_message(const std::vector<uint8_t> &message) override {
+    if (!this->check_payload_size_(message.size(), this->payload_size_))
+      return;
+    for (const Field &field : this->fields_)
+      this->publish_field_(field, message);
+  }
 };
 
 // A `custom` model entity whose value comes from a lambda run on the payload.

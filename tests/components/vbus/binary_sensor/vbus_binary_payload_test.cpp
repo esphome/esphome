@@ -7,57 +7,34 @@
 namespace esphome::vbus::testing {
 namespace {
 
-struct BinaryModelCase {
-  const char *name;
-  void (*send)(uint8_t errors_offset, binary_sensor::BinarySensor *s1_error, binary_sensor::BinarySensor *s2_error,
-               std::vector<uint8_t> &short_payload, std::vector<uint8_t> &payload, bool &state_after_short);
-  size_t min_size;
-  uint8_t errors_offset;
-};
+TEST(VBusBinarySensorTest, RejectsShortPayloadAndDecodesMaskedBits) {
+  DeltaSolBSensor listener(LOG_STR("test"), 16, 3);
+  binary_sensor::BinarySensor bit0;
+  binary_sensor::BinarySensor bit5;
+  binary_sensor::BinarySensor other_byte;
+  listener.add_field(&bit0, 15, 0x01);
+  listener.add_field(&bit5, 15, 0x20);
+  listener.add_field(&other_byte, 10, 0x01);
 
-// Sends the short payload, records whether it published, then sends the complete one. The listener is
-// held by its own type because VBusListener has no virtual destructor.
-template<typename T>
-void send_model(uint8_t errors_offset, binary_sensor::BinarySensor *s1_error, binary_sensor::BinarySensor *s2_error,
-                std::vector<uint8_t> &short_payload, std::vector<uint8_t> &payload, bool &state_after_short) {
-  T listener(LOG_STR("test"), errors_offset);
-  listener.set_sensor1_error_binary_sensor(s1_error);
-  listener.set_sensor2_error_binary_sensor(s2_error);
-  listener.on_message(0x0100, 0x1121, 0x0010, short_payload);
-  state_after_short = s1_error->has_state() || s2_error->has_state();
-  listener.on_message(0x0100, 0x1121, 0x0010, payload);
+  std::vector<uint8_t> payload(15);
+  listener.on_message(0x0100, 0x4221, 0x0010, payload);
+  EXPECT_FALSE(bit0.has_state());
+
+  payload.resize(16);
+  payload[15] = 0x21;
+  listener.on_message(0x0100, 0x4221, 0x0010, payload);
+  ASSERT_TRUE(bit0.has_state());
+  EXPECT_TRUE(bit0.state);
+  ASSERT_TRUE(bit5.has_state());
+  EXPECT_TRUE(bit5.state);
+  ASSERT_TRUE(other_byte.has_state());
+  EXPECT_FALSE(other_byte.state);
+
+  payload[15] = 0x1e;
+  listener.on_message(0x0100, 0x4221, 0x0010, payload);
+  EXPECT_FALSE(bit0.state);
+  EXPECT_FALSE(bit5.state);
 }
-
-class VBusBinarySensorModelTest : public ::testing::TestWithParam<BinaryModelCase> {};
-
-TEST_P(VBusBinarySensorModelTest, RejectsPayloadOneByteShortAndDecodesSensorErrors) {
-  const BinaryModelCase &model = GetParam();
-  binary_sensor::BinarySensor s1_error;
-  binary_sensor::BinarySensor s2_error;
-
-  std::vector<uint8_t> payload(model.min_size);
-  payload[model.errors_offset] = 0x01;
-
-  std::vector<uint8_t> short_payload(payload.begin(), payload.end() - 1);
-  bool state_after_short = true;
-  model.send(model.errors_offset, &s1_error, &s2_error, short_payload, payload, state_after_short);
-  EXPECT_FALSE(state_after_short);
-  ASSERT_TRUE(s1_error.has_state());
-  EXPECT_TRUE(s1_error.state);
-  ASSERT_TRUE(s2_error.has_state());
-  EXPECT_FALSE(s2_error.state);
-}
-
-INSTANTIATE_TEST_SUITE_P(AllModels, VBusBinarySensorModelTest,
-                         ::testing::Values(BinaryModelCase{"BSPlus", send_model<DeltaSolBSPlusBSensor>, 16, 11},
-                                           BinaryModelCase{"BS2009", send_model<DeltaSolBS2009BSensor>, 26, 20},
-                                           // C and BS2 report the flags at 10, CS2 at 18, CS4 and CS Plus at 20
-                                           BinaryModelCase{"ErrorsAt10", send_model<DeltaSolBSensor>, 11, 10},
-                                           BinaryModelCase{"ErrorsAt18", send_model<DeltaSolBSensor>, 19, 18},
-                                           BinaryModelCase{"ErrorsAt20", send_model<DeltaSolBSensor>, 21, 20}),
-                         [](const ::testing::TestParamInfo<BinaryModelCase> &info) {
-                           return std::string(info.param.name);
-                         });
 
 TEST(VBusCustomBSensorTest, EachEntityParsesThePayload) {
   VBusCustomSubBSensor first;

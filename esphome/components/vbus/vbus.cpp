@@ -76,11 +76,11 @@ void VBus::loop() {
       if ((this->protocol_ == 0x20) && (this->buffer_.size() == 15)) {
         this->state_ = ParseState::PARSE_STATE_IDLE;
         if (!checksum(this->buffer_.data(), 15)) {
-          ESP_LOGE(TAG, "P2 checksum failed");
+          ESP_LOGW(TAG, "P2 checksum failed");
           return;
         }
         if (this->buffer_[13] & 0x40) {
-          ESP_LOGE(TAG, "Invalid P2 septet");
+          ESP_LOGW(TAG, "Invalid P2 septet");
           return;
         }
         septet_spread(this->buffer_.data(), 7, 6, this->buffer_[13]);
@@ -93,7 +93,7 @@ void VBus::loop() {
 #endif
       } else if ((this->protocol_ == 0x10) && (this->buffer_.size() == 9)) {
         if (!checksum(this->buffer_.data(), 9)) {
-          ESP_LOGE(TAG, "P1 checksum failed");
+          ESP_LOGW(TAG, "P1 checksum failed");
           this->state_ = ParseState::PARSE_STATE_IDLE;
           return;
         }
@@ -105,7 +105,7 @@ void VBus::loop() {
           this->buffer_.clear();
         } else {
           this->state_ = ParseState::PARSE_STATE_IDLE;
-          ESP_LOGD(TAG, "P1 empty message");
+          ESP_LOGV(TAG, "P1 empty message");
         }
       } else if (this->buffer_.size() > 15) {
         ESP_LOGW(TAG, "Unknown protocol 0x%02x, discarding", this->protocol_);
@@ -121,7 +121,7 @@ void VBus::loop() {
       this->fbcount_ = 0;
       if (!checksum(this->fbytes_, 6)) {
         // Dropping just this frame would shift every later frame into the wrong payload offset.
-        ESP_LOGE(TAG, "frame checksum failed");
+        ESP_LOGW(TAG, "Frame checksum failed");
         this->state_ = ParseState::PARSE_STATE_IDLE;
         return;
       }
