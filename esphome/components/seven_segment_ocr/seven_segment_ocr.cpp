@@ -119,7 +119,7 @@ OcrResult SevenSegmentOCR::recognize(uint8_t *image, int width, int height, uint
                                                     height, image_stride, confidence);
       if (digit < 0) {
         result.unknown++;
-      } else if (result.value > (UINT32_MAX - static_cast<uint32_t>(digit)) / 10u) {
+      } else if (result.overflow || result.value > (UINT32_MAX - static_cast<uint32_t>(digit)) / 10u) {
         result.overflow = true;
       } else {
         result.value = result.value * 10 + static_cast<uint32_t>(digit);

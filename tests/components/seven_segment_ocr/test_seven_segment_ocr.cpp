@@ -112,6 +112,9 @@ TEST(SevenSegmentOcr, ReadsEveryDigit) {
       EXPECT_TRUE(result.complete()) << "digit " << digit;
       EXPECT_EQ(result.value, static_cast<uint32_t>(digit - '0')) << "digit " << digit;
       EXPECT_EQ(result.unknown, 0);
+      if (metrics.width == NORMAL.width) {
+        EXPECT_NEAR(result.confidence, 1.0f, 0.01f) << "digit " << digit;
+      }
     }
   }
 }
@@ -213,6 +216,17 @@ TEST(SevenSegmentOcr, RejectsOverflowingValue) {
   EXPECT_FALSE(result.complete());
   EXPECT_TRUE(result.overflow);
   EXPECT_EQ(result.digits, 10);
+}
+
+TEST(SevenSegmentOcr, StopsAccumulatingAfterAnOverflow) {
+  // The 6 overflows; the 0 after it would fit on its own and must not be appended.
+  Image image = render("42949672960");
+  SevenSegmentOCR ocr;
+  ASSERT_TRUE(ocr.reserve(image.width));
+  const OcrResult result = ocr.recognize(image.pixels.data(), image.width, NORMAL.height, 11);
+  EXPECT_TRUE(result.overflow);
+  EXPECT_EQ(result.digits, 11);
+  EXPECT_EQ(result.value, 429496729u);
 }
 
 TEST(SevenSegmentOcr, ReadsLargestValue) {

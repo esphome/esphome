@@ -17,7 +17,7 @@ struct OcrResult {
   uint8_t digits{0};       // Digit runs found, including runs past the expected count.
   uint8_t expected{0};     // Digit count the caller asked for.
   uint8_t unknown{0};      // Runs whose lit segments matched no digit.
-  bool overflow{false};    // The digits do not fit in value; they were not accumulated.
+  bool overflow{false};    // The digits do not fit; value keeps only the leading ones that do.
 
   /// True when exactly the expected digits were found, all of them were recognised
   /// and their value fits in 32 bits.
