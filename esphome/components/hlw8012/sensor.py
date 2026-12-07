@@ -80,11 +80,9 @@ async def to_code(config: ConfigType) -> None:
     await cg.add_pin(var.set_cf_pin, config[CONF_CF_PIN])
     await cg.add_pin(var.set_cf1_pin, config[CONF_CF1_PIN])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_POWER, var.set_power_sensor)
-    await sensors(CONF_ENERGY, var.set_energy_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_VOLTAGE, CONF_CURRENT, CONF_POWER, CONF_ENERGY
+    )
     cg.add(var.set_current_resistor(config[CONF_CURRENT_RESISTOR]))
     cg.add(var.set_voltage_divider(config[CONF_VOLTAGE_DIVIDER]))
     cg.add(var.set_initial_mode(INITIAL_MODES[config[CONF_INITIAL_MODE]]))
