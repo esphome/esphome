@@ -45,7 +45,7 @@ async def test_uart_mock_hlw8032_overflow(
             client, entities, on_state=collector.on_state
         )
         done = collector.add_waiter(
-            lambda: len(collector.sensor_states["power"]) == frames
+            lambda: len(collector.sensor_states["power_factor"]) == frames
         )
         client.button_command(
             require_entity(entities, "start_scenario", ButtonInfo).key
