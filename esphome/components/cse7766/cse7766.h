@@ -9,10 +9,10 @@
 namespace esphome::cse7766 {
 
 class CSE7766Component final : public Component, public uart::UARTDevice {
-  SUB_SENSORS((voltage, "Voltage"),  //
-              (current, "Current"),  //
-              (power, "Power"),  //
-              (energy, "Energy"),  //
+  SUB_SENSORS((voltage, "Voltage"),                //
+              (current, "Current"),                //
+              (power, "Power"),                    //
+              (energy, "Energy"),                  //
               (apparent_power, "Apparent Power"),  //
               (reactive_power, "Reactive Power"),  //
               (power_factor, "Power Factor"))
