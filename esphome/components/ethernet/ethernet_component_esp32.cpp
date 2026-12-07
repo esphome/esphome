@@ -230,6 +230,9 @@ void EthernetComponent::enable() {
   this->pending_enable_ = nullptr;
 
   ESP_LOGD(TAG, "Enabling");
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  this->stop_link_detect_();
+#endif
   this->ethernet_lazy_init_();
   if (!this->ethernet_initialized_) {
     ESP_LOGE(TAG, "Cannot enable - init failed");
@@ -283,8 +286,62 @@ void EthernetComponent::setup() {
   } else {
     ESP_LOGCONFIG(TAG, "Skipping init (enable_on_boot: false)");
     this->disabled_ = true;
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+    this->start_link_detect_();
+#endif
   }
 }
+
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+static constexpr uint32_t LINK_DETECT_INTERVAL_ID = 0;
+static constexpr uint32_t LINK_DETECT_INTERVAL_MS = 2000;
+
+void EthernetComponent::start_link_detect_() {
+  if (this->reset_pin_ >= 0) {
+    // The driver normally releases reset during its init; without it the PHY would stay held.
+    gpio_config_t io_conf = {};
+    io_conf.mode = GPIO_MODE_OUTPUT;
+    io_conf.pin_bit_mask = 1ULL << this->reset_pin_;
+    gpio_config(&io_conf);
+    gpio_set_level(static_cast<gpio_num_t>(this->reset_pin_), 1);
+  }
+  bool started = false;
+#if defined(USE_ETHERNET_W5500)
+  started = w5500_link_probe_start(this->spi_parent_->get_interface(), this->cs_pin_, this->clock_speed_);
+#endif
+  if (!started) {
+    ESP_LOGW(TAG, "Link detection unavailable: could not add SPI device");
+    return;
+  }
+  this->link_detected_ = false;
+  this->set_interval(LINK_DETECT_INTERVAL_ID, LINK_DETECT_INTERVAL_MS, [this]() {
+    bool link_up = false;
+    bool read_ok = false;
+#if defined(USE_ETHERNET_W5500)
+    read_ok = w5500_link_probe_read(link_up);
+#endif
+    if (!read_ok && !this->link_detect_read_failed_) {
+      ESP_LOGW(TAG, "Link detection read failed");
+    }
+    this->link_detect_read_failed_ = !read_ok;
+    if (!read_ok)
+      return;
+    const bool rising = link_up && !this->link_detected_;
+    this->link_detected_ = link_up;
+    if (rising) {
+      ESP_LOGD(TAG, "Link detected while disabled");
+      this->link_detect_trigger_.trigger();
+    }
+  });
+}
+
+void EthernetComponent::stop_link_detect_() {
+  this->cancel_interval(LINK_DETECT_INTERVAL_ID);
+#if defined(USE_ETHERNET_W5500)
+  w5500_link_probe_stop();
+#endif
+}
+#endif  // USE_ETHERNET_LINK_DETECT_TRIGGER
 
 void EthernetComponent::ethernet_lazy_init_() {
   if (this->ethernet_initialized_)
