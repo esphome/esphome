@@ -22,6 +22,9 @@ static constexpr uint32_t NOTIFY_REQUEST = 1 << 2;
 #ifdef USE_FUSB302B_VBUS_VOLTAGE
 static constexpr uint32_t NOTIFY_VBUS_VOLTAGE = 1 << 3;
 static constexpr uint32_t VBUS_COMPARISON_INTERVAL_MS = 2;
+// Settle time of the comparator after a MEASURE write. On the bench at 400 kHz, COMP was stale in the first read after
+// the write and correct in the second, about 0.2 ms after it. A busy wait is the same at every bus speed and tick rate.
+static constexpr uint32_t VBUS_SETTLE_US = 1000;
 #endif
 
 static constexpr uint32_t TASK_STACK_SIZE = 4096;
@@ -313,10 +316,11 @@ void FUSB302B::measure_vbus_() {
   }
 
   uint8_t status0 = 0;
-  // The first read may still report the previous comparison.
-  const bool ok = this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MEAS_VBUS | this->vbus_voltage_search_.next_code()) &&
-                  this->read_byte(FUSB_STATUS0, &status0) && this->read_byte(FUSB_STATUS0, &status0) &&
-                  this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MDAC_CC);
+  bool ok = this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MEAS_VBUS | this->vbus_voltage_search_.next_code());
+  if (ok) {
+    delayMicroseconds(VBUS_SETTLE_US);
+    ok = this->read_byte(FUSB_STATUS0, &status0) && this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MDAC_CC);
+  }
   if (!ok) {
     this->enter_error_();
     return;
