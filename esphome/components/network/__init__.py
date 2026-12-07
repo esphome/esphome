@@ -11,6 +11,7 @@ from esphome.components.socket import needs_tcp
 from esphome.components.zephyr import zephyr_add_prj_conf
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_AP,
     CONF_ENABLE_IPV6,
     CONF_ETHERNET,
     CONF_ID,
@@ -18,7 +19,7 @@ from esphome.const import (
     CONF_PRIORITY,
     CONF_WIFI,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -277,10 +278,7 @@ def has_high_performance_networking() -> bool:
     return CORE.data.get(KEY_HIGH_PERFORMANCE_NETWORKING, False)
 
 
-def _get_data() -> NetworkData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = NetworkData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, NetworkData)
 
 
 def _ip_request(
@@ -352,6 +350,27 @@ def get_network_priority(iface: str) -> float | None:
         if entry["interface"] == iface_lower:
             return NETWORK_PRIORITY_BASE - (idx * NETWORK_PRIORITY_STEP)
     return None
+
+
+# Network interfaces a config can bring up; each exists at most once
+INTERFACE_WIFI_STA = "wifi_sta"
+INTERFACE_WIFI_AP = "wifi_ap"
+INTERFACE_ETHERNET = "ethernet"
+
+
+def configured_interfaces() -> frozenset[str]:
+    """Return the network interfaces the config brings up.
+
+    Any ``wifi:`` block brings up the station interface, plus the access point when it has ``ap:``.
+    """
+    interfaces: set[str] = set()
+    if (wifi_config := CORE.config.get(CONF_WIFI)) is not None:
+        interfaces.add(INTERFACE_WIFI_STA)
+        if CONF_AP in wifi_config:
+            interfaces.add(INTERFACE_WIFI_AP)
+    if CONF_ETHERNET in CORE.config:
+        interfaces.add(INTERFACE_ETHERNET)
+    return frozenset(interfaces)
 
 
 def get_priority_interfaces_from_full_config(full_config: ConfigType) -> set[str]:
@@ -558,7 +577,7 @@ async def to_code(config: ConfigType) -> None:
         psram_guaranteed = psram_is_guaranteed()
         # ESP-IDF ethernet drivers malloc() received frames into internal RAM, so
         # lwip is never sized for PSRAM on an ethernet-only build.
-        ethernet_only = CONF_ETHERNET in CORE.config and CONF_WIFI not in CORE.config
+        ethernet_only = configured_interfaces() == {INTERFACE_ETHERNET}
 
         if psram_guaranteed and not ethernet_only:
             _LOGGER.info(
