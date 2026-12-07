@@ -1,6 +1,5 @@
 #include "sensor.h"
 #include "esphome/core/defines.h"
-#include "esphome/core/hal.h"
 #include "esphome/core/controller_registry.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
@@ -13,8 +12,7 @@ ESPHOME_LOG_TAG(TAG, "sensor");
 void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count) {
   do {
     log_sensor(tag, "  ", labels, *sensors++);
-    while (progmem_read_byte(reinterpret_cast<const uint8_t *>(labels++)) != 0) {
-    }
+    labels += ESPHOME_strlen_P(labels) + 1;
   } while (--count);
 }
 #else

@@ -27,7 +27,7 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
  public: \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
-/// Log a run of count sensor pointers declared next to each other by SUB_SENSORS(); used by its dump method.
+/// Log count sensor pointers declared next to each other by SUB_SENSORS(); used by its dump method.
 #ifdef USE_ESP8266
 /// labels is one flash string with a NUL after each label.
 void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count);
@@ -40,7 +40,9 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
  * Declare a run of sub-sensors, each as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which logs them all
  * with LOG_SENSOR("  ", label, ...) output in one call:
  *
- *   SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"))
+ *   SUB_SENSORS((voltage, "Voltage"),  //
+ *               (current, "Current"),  //
+ *               (power, "Power"))
  *   ...
  *   this->dump_sub_sensors_(TAG);
  *
@@ -48,24 +50,18 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
  * one run per class.
  */
 #define SUB_SENSORS(...) \
+  ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_DECL_, __VA_ARGS__) \
+\
  protected: \
-  ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_MEMBER_, __VA_ARGS__) \
   void dump_sub_sensors_(const char *tag) const { \
     ESPHOME_SUB_SENSORS_LABEL_TABLE_(__VA_ARGS__) \
     sensor::log_sub_sensors(tag, ESPHOME_SUB_SENSORS_LABELS_(__VA_ARGS__), \
-                            &this->ESPHOME_SUB_SENSORS_FIRST_(__VA_ARGS__), \
-                            0 ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_ONE_, __VA_ARGS__)); \
+                            &this->ESPHOME_SUB_SENSORS_FIRST_(__VA_ARGS__), ESPHOME_SUB_SENSORS_NARG_(__VA_ARGS__)); \
   } \
 \
- public: \
-  ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_SETTER_, __VA_ARGS__)
+ public:
 
-#define ESPHOME_SUB_SENSORS_MEMBER_(name, label) sensor::Sensor *name##_sensor_{nullptr};
-#define ESPHOME_SUB_SENSORS_SETTER_(name, label) \
-  void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
-#define ESPHOME_SUB_SENSORS_ONE_(name, label) +1
-#define ESPHOME_SUB_SENSORS_NAME_(name, label) name##_sensor_
-#define ESPHOME_SUB_SENSORS_FIRST_(first, ...) ESPHOME_SUB_SENSORS_NAME_ first
+#define ESPHOME_SUB_SENSORS_DECL_(name, label) SUB_SENSOR(name)
 #ifdef USE_ESP8266
 #define ESPHOME_SUB_SENSORS_PACKED_(name, label) label "\0"
 #define ESPHOME_SUB_SENSORS_LABEL_TABLE_(...)
@@ -77,20 +73,22 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
   static constexpr const char *const LABELS[] = {ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_LABEL_, __VA_ARGS__)};
 #define ESPHOME_SUB_SENSORS_LABELS_(...) LABELS
 #endif
+#define ESPHOME_SUB_SENSORS_NAME_(name, label) name##_sensor_
+#define ESPHOME_SUB_SENSORS_FIRST_(first, ...) ESPHOME_SUB_SENSORS_NAME_ first
 
-// Apply m to each (name, label) entry; bounded to 48 entries.
+// Count the entries and apply m to each; bounded to 48 entries.
 #define ESPHOME_SUB_SENSORS_CAT_(a, b) a##b
-#define ESPHOME_SUB_SENSORS_CAT(a, b) ESPHOME_SUB_SENSORS_CAT_(a, b)
-#define ESPHOME_SUB_SENSORS_COUNT_(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, \
-                                   _19, _20, _21, _22, _23, _24, _25, _26, _27, _28, _29, _30, _31, _32, _33, _34, \
-                                   _35, _36, _37, _38, _39, _40, _41, _42, _43, _44, _45, _46, _47, _48, n, ...) \
+#define ESPHOME_SUB_SENSORS_XCAT_(a, b) ESPHOME_SUB_SENSORS_CAT_(a, b)
+#define ESPHOME_SUB_SENSORS_PICK_(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, \
+                                  _19, _20, _21, _22, _23, _24, _25, _26, _27, _28, _29, _30, _31, _32, _33, _34, _35, \
+                                  _36, _37, _38, _39, _40, _41, _42, _43, _44, _45, _46, _47, _48, n, ...) \
   n
+#define ESPHOME_SUB_SENSORS_NARG_(...) \
+  ESPHOME_SUB_SENSORS_PICK_(__VA_ARGS__, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, \
+                            29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, \
+                            6, 5, 4, 3, 2, 1)
 #define ESPHOME_SUB_SENSORS_EACH_(m, ...) \
-  ESPHOME_SUB_SENSORS_CAT( \
-      ESPHOME_SUB_SENSORS_EACH_, \
-      ESPHOME_SUB_SENSORS_COUNT_(__VA_ARGS__, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, \
-                                 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, \
-                                 9, 8, 7, 6, 5, 4, 3, 2, 1))(m, __VA_ARGS__)
+  ESPHOME_SUB_SENSORS_XCAT_(ESPHOME_SUB_SENSORS_EACH_, ESPHOME_SUB_SENSORS_NARG_(__VA_ARGS__))(m, __VA_ARGS__)
 #define ESPHOME_SUB_SENSORS_EACH_1(m, x) m x
 #define ESPHOME_SUB_SENSORS_EACH_2(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_1(m, __VA_ARGS__)
 #define ESPHOME_SUB_SENSORS_EACH_3(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_2(m, __VA_ARGS__)
