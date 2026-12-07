@@ -117,7 +117,7 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
         return;
       }
     }
-    power_cycle_exceeds_range = have_power;
+    power_cycle_exceeds_range = state_reg & POWER_OVERFLOW_BIT;
   }
 
   ESP_LOGVV(TAG,
