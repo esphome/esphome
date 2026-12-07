@@ -81,9 +81,13 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
 
   // Direct callback registration - supports multiple callbacks
   template<typename F> void on_connect(F &&callback) {
+    static_assert(Callback<void(uint16_t)>::fits_inline<F>(),
+                  "capture at most one pointer, such as [this], and keep other state in members");
     this->callbacks_.push_back({Callback<void(uint16_t)>::create(std::forward<F>(callback)), CallbackType::ON_CONNECT});
   }
   template<typename F> void on_disconnect(F &&callback) {
+    static_assert(Callback<void(uint16_t)>::fits_inline<F>(),
+                  "capture at most one pointer, such as [this], and keep other state in members");
     this->callbacks_.push_back(
         {Callback<void(uint16_t)>::create(std::forward<F>(callback)), CallbackType::ON_DISCONNECT});
   }
