@@ -2155,6 +2155,8 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
   // sizeof equality with uintptr_t ensures void* can round-trip arbitrary bit patterns,
   // which combined with flat address spaces on all ESPHome targets means no trap representations.
   static_assert(sizeof(void *) == sizeof(std::uintptr_t), "void* must be the same size as uintptr_t");
+  // The inline path calls a copy of the callable, so a returned reference could point into it.
+  static_assert(!std::is_reference_v<R>, "Callback cannot return a reference");
 
   R (*fn_)(void *, Ts...){nullptr};
   void *ctx_{nullptr};
