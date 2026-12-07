@@ -50,6 +50,7 @@ class UARTBridgePipe final : public UARTSink {
   uint32_t frame_gap_us() const { return this->gap_us_; }
 
   void on_block(const uint8_t *data, size_t len) override;
+  void on_dropped(size_t len, const LogString *why) override { this->drop_(len, why); }
 
  protected:
   void send_(uint32_t now_us);

@@ -3,6 +3,7 @@
 #include "uart_component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 
 namespace esphome::uart {
 
@@ -10,6 +11,8 @@ namespace esphome::uart {
 class UARTSink {
  public:
   virtual void on_block(const uint8_t *data, size_t len) = 0;
+  /// A block of len bytes that never reached on_block(), for the sink to log with the reason.
+  virtual void on_dropped(size_t len, const LogString *why) = 0;
 };
 
 /// UART without a wire: the derived class writes and feeds reads with inject_rx(). Reads never wait. Main loop only.
@@ -31,13 +34,16 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
     return true;
   }
   /// inject_rx() for a constant payload in flash on ESP8266, read without a heap copy. With a sink attached, a block
-  /// over SINK_PROGMEM_BLOCK_MAX bytes is refused: a bridge to a line takes no more in one block anyway.
+  /// over SINK_PROGMEM_BLOCK_MAX bytes is handed to the sink as dropped: a bridge to a line takes no more in one block
+  /// anyway.
   bool inject_rx_progmem(const uint8_t *data, size_t len) {
 #ifdef USE_UART_RX_SINK
     if (this->rx_sink_ != nullptr) {
       uint8_t block[SINK_PROGMEM_BLOCK_MAX];
-      if (len > sizeof(block))
-        return false;
+      if (len > sizeof(block)) {
+        this->rx_sink_->on_dropped(len, LOG_STR("Constant over 256 bytes"));
+        return true;
+      }
       progmem_memcpy(block, data, len);
       return this->push_to_sink_(block, len);
     }
@@ -88,6 +94,7 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
   }
 
 #ifdef USE_UART_RX_SINK
+  // The stack copy inject_rx_progmem() hands to a sink; a longer constant is dropped.
   static constexpr size_t SINK_PROGMEM_BLOCK_MAX = 256;
 
   bool push_to_sink_(const uint8_t *data, size_t len) {

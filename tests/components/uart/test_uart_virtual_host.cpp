@@ -72,6 +72,7 @@ TEST(VirtualUART, DebuggerSeesReadAndWrittenBytes) {
 class CountingSink : public UARTSink {
  public:
   void on_block(const uint8_t *data, size_t len) override { this->bytes += len; }
+  void on_dropped(size_t len, const LogString *why) override {}
 
   size_t bytes{0};
 };

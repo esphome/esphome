@@ -2,6 +2,7 @@
 
 #ifdef USE_HOST
 
+#include "esphome/components/logger/logger.h"
 #include "esphome/core/application.h"
 
 #include <gtest/gtest.h>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -97,6 +99,16 @@ struct WakeGuard {
 
 // Whether the pipe has a wake timer armed. It takes the timer away; the pipe arms it again once its deadline changes.
 static bool take_wake(const UARTBridgePipe &pipe) { return App.scheduler.cancel_timeout(&pipe); }
+
+// What the logger prints while action runs.
+template<typename F> static std::string capture_logs(F action) {
+  const auto previous_baud_rate = logger::global_logger->get_baud_rate();
+  ::testing::internal::CaptureStdout();
+  logger::global_logger->set_baud_rate(115200);
+  action();
+  logger::global_logger->set_baud_rate(previous_baud_rate);
+  return ::testing::internal::GetCapturedStdout();
+}
 
 enum LinkEnds : uint8_t { FROM_WIRE = 1 << 0, TO_WIRE = 1 << 1 };
 
@@ -577,6 +589,16 @@ TEST(UARTBridge, PushForADestinationThatIsNotConnectedIsDropped) {
   b.connected = true;
   b.room = SIZE_MAX;
   EXPECT_FALSE(pipe.poll(1));
+  EXPECT_TRUE(b.writes.empty());
+}
+
+TEST(UARTBridge, ConstantOver256BytesIsLoggedWithItsReason) {
+  // On ESP8266 a constant payload is copied to the stack for the sink, 256 bytes at most.
+  Link<VirtualEnd, WireUart> link(0, 9600, TO_WIRE);
+  auto &[a, b, pipe] = link;
+  const auto payload = frame(257);
+  const std::string logs = capture_logs([&] { EXPECT_TRUE(a.inject_rx_progmem(payload.data(), payload.size())); });
+  EXPECT_NE(logs.find("Constant over 256 bytes, dropped 257 bytes"), std::string::npos) << logs;
   EXPECT_TRUE(b.writes.empty());
 }
 
