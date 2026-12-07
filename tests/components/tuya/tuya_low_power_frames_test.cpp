@@ -460,6 +460,37 @@ TEST_F(TuyaLowPowerFrames, WriteBackToTheOldValueWhileTheFirstIsSentGoesOut) {
   EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
 }
 
+TEST_F(TuyaLowPowerFrames, VersionZeroWriteBackToTheOldValueWhileTheFirstIsSentGoesOut) {
+  this->handshake_(0);
+  this->uart_.sent();
+  this->receive_(200, {0x00, 0x02, {}});
+  this->receive_(300, {0x00, 0x05, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->step_(800);
+  this->uart_.sent();
+  ASSERT_EQ(this->ready_count_, 1);
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x09);
+  // Acknowledged but not reported yet: off is still the stored value
+  this->receive_(1450, {0x00, 0x09, {}});
+  this->tuya_.set_boolean_datapoint_value(1, false);
+  this->step_(1500);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  // A version-0 write ends once the reports after it have been quiet for 500 ms
+  this->receive_(1600, {0x00, 0x05, {0x01, 0x01, 0x00, 0x01, 0x01}});
+  std::vector<uint8_t> writes;
+  for (uint32_t now : {1610, 2110, 2120}) {
+    this->step_(now);
+    for (const auto &f : this->uart_.sent()) {
+      if (f.command == 0x09)
+        writes = f.payload;
+    }
+  }
+  EXPECT_EQ(writes, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
+}
+
 TEST_F(TuyaLowPowerFrames, QueuedWritesKeepForcedOnesAndTheirOrder) {
   this->synchronize_v3_();
   // Datapoint 2 is on the wire; the writes to datapoint 1 wait behind it
