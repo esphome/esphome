@@ -1,0 +1,11 @@
+# ESP8266 (D1 mini). The AsyncMqttClient here refuses topics over 128 bytes at config validation; the longest
+# subscribed topic is the name plus 80 bytes, so names up to 48 characters fit.
+substitutions:
+  maxp: "8192"
+esp8266:
+  board: d1_mini
+logger:
+  level: INFO
+  baud_rate: 115200
+packages:
+  common: !include common.yaml

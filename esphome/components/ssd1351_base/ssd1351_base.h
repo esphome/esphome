@@ -43,7 +43,7 @@ class SSD1351 : public display::DisplayBuffer {
   int get_height_internal() override;
   int get_width_internal() override;
   size_t get_buffer_length_();
-  const char *model_str_();
+  const LogString *model_str_();
 
   SSD1351Model model_{SSD1351_MODEL_128_96};
   GPIOPin *reset_pin_{nullptr};
