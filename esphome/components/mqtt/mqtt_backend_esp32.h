@@ -180,9 +180,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
   template<typename F> void set_on_connect(F &&callback) { this->on_connect_.add(std::forward<F>(callback)); }
   template<typename F> void set_on_disconnect(F &&callback) { this->on_disconnect_.add(std::forward<F>(callback)); }
   template<typename F> void set_on_subscribe(F &&callback) { this->on_subscribe_.add(std::forward<F>(callback)); }
-  template<typename F> void set_on_unsubscribe(F &&callback) { this->on_unsubscribe_.add(std::forward<F>(callback)); }
   template<typename F> void set_on_message(F &&callback) { this->on_message_.add(std::forward<F>(callback)); }
-  template<typename F> void set_on_publish(F &&callback) { this->on_publish_.add(std::forward<F>(callback)); }
   bool connected() const final { return this->is_connected_; }
 
   void connect() final {
