@@ -12,8 +12,10 @@ CONF_FIND_CAN_ID = "find_can_id"
 # Each switch turns one build-wide CAN traffic log on or off; both start off at boot
 # and turn themselves off after two minutes, so every other restore setting would be
 # silently ignored
+# 'inverted' is rejected for the same reason: the switch would show on at boot and
+# after the automatic switch-off
 _DEBUG_SWITCH_SCHEMA = switch.switch_schema(
-    switch.ApplySwitch, default_restore_mode="ALWAYS_OFF"
+    switch.ApplySwitch, block_inverted=True, default_restore_mode="ALWAYS_OFF"
 ).extend(
     {
         cv.Optional(CONF_RESTORE_MODE): cv.All(

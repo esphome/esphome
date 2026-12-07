@@ -20,6 +20,10 @@ from . import (
 
 TopTronicNumber = toptronic.class_("TopTronicNumber", number.Number)
 
+# The entity holds a 32 bit float. Up to this raw value, scaling it down by 10**decimal
+# and back up always rounds to the same integer.
+MAX_RAW_MAGNITUDE = 1 << 22
+
 
 def _validate_range(config: ConfigType) -> ConfigType:
     """Reject a range the wire type cannot carry, or one the entity cannot represent."""
@@ -32,6 +36,14 @@ def _validate_range(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"'min_value'..'max_value' must fit type {type_name}, whose range is "
             f"{low}..{high}"
+        )
+    if (
+        max(abs(config[CONF_MIN_VALUE]), abs(config[CONF_MAX_VALUE]))
+        > MAX_RAW_MAGNITUDE
+    ):
+        raise cv.Invalid(
+            f"'min_value' and 'max_value' must be within +/-{MAX_RAW_MAGNITUDE}, "
+            "beyond which the number entity cannot hold every value exactly"
         )
     if config[CONF_STEP] > high - low:
         raise cv.Invalid(f"'step' must not exceed the range of type {type_name}")

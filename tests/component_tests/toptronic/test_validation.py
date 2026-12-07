@@ -264,6 +264,16 @@ def test_debug_switch_rejects_initial_state() -> None:
         )
 
 
+def test_debug_switch_rejects_inverted() -> None:
+    with pytest.raises(cv.Invalid, match="Inverted is not supported"):
+        tt_switch.CONFIG_SCHEMA(
+            {
+                CONF_TOPTRONIC_ID: HUB,
+                "candump": {"name": "CAN dump", "inverted": True},
+            }
+        )
+
+
 NUMBER = {CONF_TYPE: "S16", "min_value": 100, "max_value": 300, "step": 5}
 
 
@@ -323,6 +333,17 @@ def test_number_step_must_be_positive() -> None:
 def test_number_raw_values_must_be_integers(key) -> None:
     with pytest.raises(cv.Invalid, match="no fractional part"):
         tt_number.CONFIG_SCHEMA({"name": "Setpoint", **COORDS, **NUMBER, key: 100.5})
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [{"max_value": (1 << 22) + 1}, {"min_value": -(1 << 22) - 1, "max_value": 0}],
+)
+def test_number_bounds_must_be_exact_as_a_float(bounds) -> None:
+    with pytest.raises(cv.Invalid, match="cannot hold every value exactly"):
+        tt_number.CONFIG_SCHEMA(
+            {"name": "Setpoint", **COORDS, **NUMBER, CONF_TYPE: "S32", **bounds}
+        )
 
 
 def test_duplicate_option_values_are_rejected() -> None:
