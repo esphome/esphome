@@ -26,6 +26,7 @@ void TFLiteAudio::setup() {
     this->window_.init(this->sliding_window_size_);
 }
 
+// Loaded here, not in setup(): on_boot may call enable() or disable() before setup().
 void TFLiteAudio::set_preference_key(uint32_t key) {
   this->preference_ = global_preferences->make_preference<bool>(key);
   bool enabled;
@@ -130,8 +131,10 @@ void TFLiteAudio::fail_(Error error) {
 }
 
 bool TFLiteAudio::create_variables_() {
-  if (this->variable_arena_ != nullptr)
-    return false;  // a refused unload left it in use
+  if (this->variable_arena_ != nullptr) {
+    ESP_LOGE(TAG, "'%s': the previous session is still loaded", this->wake_word_);
+    return false;
+  }
   this->variable_arena_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(VARIABLE_ARENA_SIZE);
   if (this->variable_arena_ == nullptr)
     return false;

@@ -93,7 +93,6 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   size_t stride_{1};  // feature slices per inference, from the model input
   size_t stride_step_{0};
   ESPPreferenceObject preference_;
-
   // Written by one side and read by the other.
   std::atomic<State> state_{State::STATE_STOPPED};
   std::atomic<Error> error_{Error::ERROR_NONE};
