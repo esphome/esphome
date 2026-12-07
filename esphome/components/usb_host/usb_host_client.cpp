@@ -642,8 +642,8 @@ void USBClient::disconnect() {
 
 // THREAD CONTEXT: Called from main loop thread only
 // - Used for device configuration and control operations
-bool USBClient::control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index,
-                                 const transfer_cb_t &callback, const std::vector<uint8_t> &data) {
+bool USBClient::control_transfer_(uint8_t type, uint8_t request, uint16_t value, uint16_t index,
+                                  const transfer_cb_t &callback, void *user_data, const std::vector<uint8_t> &data) {
   auto *trq = this->get_trq_();
   if (trq == nullptr)
     return false;
@@ -665,6 +665,7 @@ bool USBClient::control_transfer(uint8_t type, uint8_t request, uint16_t value, 
     memcpy(trq->transfer->data_buffer + SETUP_PACKET_SIZE, data.data(), length);
   }
   trq->callback = callback;
+  trq->status.user_data = user_data;
   trq->transfer->bEndpointAddress = type & USB_DIR_MASK;
   trq->transfer->num_bytes = static_cast<int>(length + SETUP_PACKET_SIZE);
   trq->transfer->callback = reinterpret_cast<usb_transfer_cb_t>(control_callback);
@@ -706,11 +707,12 @@ static void transfer_callback(usb_transfer_t *xfer) {
  *
  * @param ep_address The endpoint address.
  * @param callback The callback function to be called when the transfer is complete.
+ * @param user_data Passed to the callback in TransferStatus::user_data.
  * @param length The length of the data to be transferred.
  *
  * @throws None.
  */
-bool USBClient::transfer_in(uint8_t ep_address, const transfer_cb_t &callback, uint16_t length) {
+bool USBClient::transfer_in_(uint8_t ep_address, const transfer_cb_t &callback, void *user_data, uint16_t length) {
   auto *trq = this->get_trq_();
   if (trq == nullptr) {
     ESP_LOGE(TAG, "Too many requests queued");
@@ -722,6 +724,7 @@ bool USBClient::transfer_in(uint8_t ep_address, const transfer_cb_t &callback, u
     return false;
   }
   trq->callback = callback;
+  trq->status.user_data = user_data;
   trq->transfer->callback = transfer_callback;
   trq->transfer->bEndpointAddress = ep_address | USB_DIR_IN;
   trq->transfer->num_bytes = length;
@@ -746,12 +749,14 @@ bool USBClient::transfer_in(uint8_t ep_address, const transfer_cb_t &callback, u
  *
  * @param ep_address The endpoint address.
  * @param callback The callback function to be called when the transfer is complete.
+ * @param user_data Passed to the callback in TransferStatus::user_data.
  * @param data The data to be transferred.
  * @param length The length of the data to be transferred.
  *
  * @throws None.
  */
-bool USBClient::transfer_out(uint8_t ep_address, const transfer_cb_t &callback, const uint8_t *data, uint16_t length) {
+bool USBClient::transfer_out_(uint8_t ep_address, const transfer_cb_t &callback, void *user_data, const uint8_t *data,
+                              uint16_t length) {
   auto *trq = this->get_trq_();
   if (trq == nullptr) {
     ESP_LOGE(TAG, "Too many requests queued");
@@ -763,6 +768,7 @@ bool USBClient::transfer_out(uint8_t ep_address, const transfer_cb_t &callback, 
     return false;
   }
   trq->callback = callback;
+  trq->status.user_data = user_data;
   trq->transfer->callback = transfer_callback;
   trq->transfer->bEndpointAddress = ep_address | USB_DIR_OUT;
   trq->transfer->num_bytes = length;

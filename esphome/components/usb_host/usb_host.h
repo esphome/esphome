@@ -95,6 +95,8 @@ struct TransferStatus {
 };
 
 using transfer_cb_t = std::function<void(const TransferStatus &)>;
+/// A plain function never allocates when stored; its context arrives in TransferStatus::user_data
+using transfer_fn_t = void (*)(const TransferStatus &status);
 
 class USBClient;
 
@@ -166,13 +168,31 @@ class USBClient : public Component {
   float get_setup_priority() const override { return setup_priority::IO; }
   void on_opened(uint8_t addr);
   void on_removed(usb_device_handle_t handle);
-  bool transfer_in(uint8_t ep_address, const transfer_cb_t &callback, uint16_t length);
-  bool transfer_out(uint8_t ep_address, const transfer_cb_t &callback, const uint8_t *data, uint16_t length);
+  bool transfer_in(uint8_t ep_address, const transfer_cb_t &callback, uint16_t length) {
+    return this->transfer_in_(ep_address, callback, nullptr, length);
+  }
+  bool transfer_out(uint8_t ep_address, const transfer_cb_t &callback, const uint8_t *data, uint16_t length) {
+    return this->transfer_out_(ep_address, callback, nullptr, data, length);
+  }
+  bool control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const transfer_cb_t &callback,
+                        const std::vector<uint8_t> &data = {}) {
+    return this->control_transfer_(type, request, value, index, callback, nullptr, data);
+  }
+  /// Like the overloads above, but the callback is a plain function, so starting a transfer never
+  /// allocates. It runs on the USB task with `user_data` in TransferStatus::user_data.
+  bool transfer_in(uint8_t ep_address, transfer_fn_t callback, void *user_data, uint16_t length) {
+    return this->transfer_in_(ep_address, callback, user_data, length);
+  }
+  bool transfer_out(uint8_t ep_address, transfer_fn_t callback, void *user_data, const uint8_t *data, uint16_t length) {
+    return this->transfer_out_(ep_address, callback, user_data, data, length);
+  }
+  bool control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index, transfer_fn_t callback,
+                        void *user_data, const std::vector<uint8_t> &data) {
+    return this->control_transfer_(type, request, value, index, callback, user_data, data);
+  }
   void dump_config() override;
   void release_trq(TransferRequest *trq);
   trq_bitmask_t get_trq_in_use() const { return trq_in_use_; }
-  bool control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const transfer_cb_t &callback,
-                        const std::vector<uint8_t> &data = {});
   void set_manufacturer_filter(const char16_t *manufacturer) { this->manufacturer_filter_ = manufacturer; }
   void set_product_filter(const char16_t *product) { this->product_filter_ = product; }
   /// A device matches when any of its interfaces carries exactly this iInterface string.
@@ -205,6 +225,11 @@ class USBClient : public Component {
   EventPool<UsbEvent, USB_EVENT_QUEUE_SIZE - 1> event_pool;
 
  protected:
+  bool transfer_in_(uint8_t ep_address, const transfer_cb_t &callback, void *user_data, uint16_t length);
+  bool transfer_out_(uint8_t ep_address, const transfer_cb_t &callback, void *user_data, const uint8_t *data,
+                     uint16_t length);
+  bool control_transfer_(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const transfer_cb_t &callback,
+                         void *user_data, const std::vector<uint8_t> &data);
   // Process USB events from the queue. Returns true if any work was done.
   // Subclasses should call this instead of USBClient::loop() to combine
   // with their own work check for a single disable_loop() decision.
