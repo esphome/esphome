@@ -29,7 +29,7 @@ static void write_html_escaped(AsyncResponseStream *stream, const char *text) {
 }
 
 void write_row(AsyncResponseStream *stream, EntityBase *obj, const std::string &klass, const std::string &action,
-               const std::function<void(AsyncResponseStream &stream, EntityBase *obj)> &action_func = nullptr) {
+               void (*action_func)(AsyncResponseStream &stream, EntityBase *obj) = nullptr) {
   stream->print("<tr class=\"");
   stream->print(klass.c_str());
   if (obj->is_internal())
