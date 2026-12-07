@@ -218,6 +218,7 @@ void FUSB302B::run_task_() {
   while (true) {
     uint32_t wait_ms = CC_POLL_INTERVAL_MS;
     if (this->attached_) {
+      // Ends a stalled request sequence after its timeout. Without the pin nothing else does that while idle.
       const bool ams_active = this->check_ams_();
       if (this->interrupt_pin_ == nullptr) {
         wait_ms = ATTACHED_POLL_INTERVAL_MS;
@@ -240,10 +241,11 @@ void FUSB302B::run_task_() {
     }
 
     if (this->interrupt_pin_ != nullptr) {
-      // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
-      // already low has no falling edge: keep servicing while the pin stays asserted.
+      // While attached every wake reads the chip, so a detach with a lost VBUS edge is still seen
       if ((bits & NOTIFY_IRQ) || this->attached_)
         this->handle_interrupt_();
+      // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
+      // already low has no falling edge: keep servicing while the pin stays asserted.
       for (uint8_t i = 0; i < MAX_IRQ_ROUNDS && !this->interrupt_pin_->digital_read(); i++)
         this->handle_interrupt_();
     } else {
