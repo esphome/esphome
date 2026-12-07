@@ -40,6 +40,8 @@ class Rfc2217Base : public Component {
   static constexpr size_t BINARY = 0;
   static constexpr size_t COM_PORT = 1;
   static constexpr size_t READ_CHUNK = 128;
+  // Chunks read per loop pass: one chunk per 16 ms pass moves 8 kB/s, less than 115200 baud.
+  static constexpr uint8_t READ_PASSES = 4;
   static constexpr uint8_t SIGNATURE[] = {'E', 'S', 'P', 'H', 'o', 'm', 'e'};
 
   /// Starts or ends a session when the link state changed.
@@ -100,12 +102,25 @@ class Rfc2217Server : public Rfc2217Base, public uart::UARTDevice {
     if (!this->link_was_up_ && !this->ending_) {
       return;
     }
+    if (this->link_was_up_ && this->ending_) {
+      // A new session waits while the last one's bytes leave the UART: the restore's reload would empty its TX FIFO.
+      if (!this->tx_idle()) {
+        return;
+      }
+      this->ending_ = false;
+      this->restore_line_();
+    }
     // Commands after the payload that follows a batch wait in the link until the batch is answered. Commands in the
     // same TCP read join the batch; a client that waits for each answer, as pySerial does, is not affected.
     if (this->answering_() && this->to_serial_len_ != this->fence_) {
       this->read_plain_();
-    } else if (this->tcp_->available() != 0) {
-      this->read_tcp_();
+    } else {
+      // A batch of commands opened by a read is answered before the next read.
+      for (uint8_t pass = 0; pass < READ_PASSES && this->tcp_->available() != 0 &&
+                             (pass == 0 || (!this->answering_() && this->payload_room() != 0));
+           pass++) {
+        this->read_tcp_();
+      }
     }
     if (this->to_serial_len_ != 0) {
       this->write_serial_();
@@ -115,7 +130,7 @@ class Rfc2217Server : public Rfc2217Base, public uart::UARTDevice {
     }
     if (!this->link_was_up_) {
       // [RFC 2217] A new session starts on the configured line, not on the last client's.
-      if (this->tcp_->available() == 0 && this->to_serial_len_ == 0 && !this->answering_() && this->tx_idle_()) {
+      if (this->tcp_->available() == 0 && this->to_serial_len_ == 0 && !this->answering_() && this->tx_idle()) {
         this->ending_ = false;
         this->restore_line_();
       }
@@ -157,7 +172,7 @@ class Rfc2217Server : public Rfc2217Base, public uart::UARTDevice {
   void apply_line_();
   bool answer_(uint8_t code, uint8_t value) { return this->send_command_(code, &value, 1); }
   /// Nothing waits in the UART's TX FIFO, which a reload empties.
-  bool tx_idle_();
+  virtual bool tx_idle();
   void write_serial_();
   void read_serial_();
   size_t payload_room() override { return TO_SERIAL_SIZE - this->to_serial_len_; }
@@ -178,7 +193,7 @@ class Rfc2217Server : public Rfc2217Base, public uart::UARTDevice {
   uint16_t fence_{0};
   // [n]: answers due to SET-* command n + 1.
   uint8_t answers_due_[4]{};
-  // The peer closed and the configured line is not back yet.
+  // A session ended and the configured line is not back yet.
   bool ending_{false};
   // The last restore of the configured line failed; the next connect tries again.
   bool restore_failed_{false};

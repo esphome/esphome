@@ -70,9 +70,13 @@ def _final_validate(config: ConfigType) -> None:
         declared = full_config.get_config_for_path(
             full_config.get_path_for_id(config[CONF_UART_ID])
         )
-        if isinstance(getattr(declared, "type", None), MockObjClass) and (
-            declared.type.inherits_from(uart.VirtualUARTComponent)
-            or declared.type.inherits_from(tcp_uart.TcpUart)
+        # usb_cdc_acm and ble_nus derive from UARTComponent directly but mark their id unclocked.
+        if uart.is_unclocked(config[CONF_UART_ID]) or (
+            isinstance(getattr(declared, "type", None), MockObjClass)
+            and (
+                declared.type.inherits_from(uart.VirtualUARTComponent)
+                or declared.type.inherits_from(tcp_uart.TcpUart)
+            )
         ):
             raise cv.Invalid(
                 "uart_id must be a hardware UART, not a tcp_uart or another virtual UART.",

@@ -3,7 +3,7 @@
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components import rfc2217_uart, tcp_uart
+from esphome.components import rfc2217_uart, tcp_uart, uart, usb_cdc_acm
 from esphome.config import Config
 from esphome.const import (
     CONF_DEBUG,
@@ -149,6 +149,19 @@ def test_rejects_a_client_as_the_hardware_uart(
     )
     with pytest.raises(cv.Invalid, match="another virtual UART"):
         _final_validate(_entry("remote", "link2"))
+
+
+def test_rejects_a_usb_cdc_interface_as_the_hardware_uart(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    # USBCDCACMInstance derives from UARTComponent directly; its schema marks the id unclocked.
+    cdc = ID("cdc", is_declaration=True, type=usb_cdc_acm.USBCDCACMInstance)
+    full = _full_config(usb_cdc_acm=[{CONF_ID: cdc}])
+    full.declare_ids.append((cdc, ["usb_cdc_acm", 0, CONF_ID]))
+    _set(set_core_config, full)
+    uart.mark_unclocked(cdc)
+    with pytest.raises(cv.Invalid, match="another virtual UART"):
+        _final_validate(_entry("cdc", "link"))
 
 
 def test_rejects_a_client_on_a_tcp_uart_in_use(
