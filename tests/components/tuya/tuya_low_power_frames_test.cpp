@@ -396,6 +396,21 @@ TEST_F(TuyaLowPowerFrames, VersionThreeLateAnswerToAStatusPollKeepsPolling) {
   EXPECT_EQ(sent[0].command, 0x08);
 }
 
+TEST_F(TuyaLowPowerFrames, VersionThreeReportLongAfterAnUnansweredPollIsItsOwn) {
+  this->synchronize_v3_();
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  // The poll is never answered; much later the MCU reports a change on its own
+  this->step_(200 + 61600);
+  this->receive_(200 + 90000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01}});
+  this->uart_.sent();
+  // It pushes changes: the status polls stop
+  this->step_(200 + 90000 + 60000);
+  this->step_(200 + 90000 + 60010);
+  EXPECT_TRUE(this->uart_.sent().empty());
+}
+
 TEST_F(TuyaLowPowerWakeFrames, WakePulseRunsTheLoopWithoutItsInterval) {
   // The pulse of setup() is over
   EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());

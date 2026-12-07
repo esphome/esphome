@@ -22,6 +22,8 @@ ESPHOME_LOG_TAG(LP_TAG, "tuya.low_power");
 static constexpr uint32_t LP_V3_STATUS_POLL_MS = 60000;
 // Until its first report, the status query of a version-3 MCU is repeated when the answer was lost.
 static constexpr uint32_t LP_V3_STATUS_RETRY_MS = 3000;
+// A CMD07 this long after a CMD06/CMD08 given up on is not its late answer but a report of the MCU's own.
+static constexpr uint32_t LP_V3_LATE_REPLY_MS = 10000;
 static constexpr uint32_t LP_COMMAND_DELAY_MS = 10;
 // The MCU sleeps within a second of its last byte; after this long without one it is woken before a command.
 static constexpr uint32_t LP_MCU_SILENT_MS = 200;
@@ -490,11 +492,12 @@ void TuyaUART::handle_low_power_command_(uint8_t command, uint8_t version, const
     case 0x07: {  // Status report of a version-3 MCU
       if (!this->lp_v3_)
         return;
-      this->lp_session_.observe_report(App.get_loop_component_start_time());
-      if (std::exchange(this->lp_v3_late_reply_, false)) {  // The late answer to a CMD06/CMD08 given up on
-        this->lp_v3_last_poll_ms_ = App.get_loop_component_start_time();
-      } else if (!this->lp_v3_pushes_ && this->lp_session_.synchronized() &&
-                 App.get_loop_component_start_time() - this->lp_v3_last_poll_ms_ > 3000) {
+      const uint32_t now = App.get_loop_component_start_time();
+      this->lp_session_.observe_report(now);
+      // The late answer to a CMD06/CMD08 given up on; the flag ends with the next CMD07 either way
+      if (std::exchange(this->lp_v3_late_reply_, false) && now - this->lp_v3_last_poll_ms_ < LP_V3_LATE_REPLY_MS) {
+        this->lp_v3_last_poll_ms_ = now;
+      } else if (!this->lp_v3_pushes_ && this->lp_session_.synchronized() && now - this->lp_v3_last_poll_ms_ > 3000) {
         this->lp_v3_pushes_ = true;
         ESP_LOGI(LP_TAG, "MCU reports changes on its own; status polling stopped");
       }
