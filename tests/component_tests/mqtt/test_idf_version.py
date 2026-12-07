@@ -58,12 +58,21 @@ def test_sync_publish_version_cutoff(
         assert error in out
 
 
-def test_sync_publish_rejects_lwip_tcp(
+@pytest.mark.parametrize("send_async", [False, True])
+def test_sync_publish_lwip_tcp(
     component_config_path: Callable[[str], Path],
+    tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    send_async: bool,
 ) -> None:
     """The socket check uses the fast select helpers, which lwip_tcp leaves out."""
-    CORE.config_path = component_config_path("sync_lwip_tcp.yaml")
+    config = component_config_path("sync_lwip_tcp.yaml").read_text()
+    if send_async:
+        config += "  idf_send_async: true\n"
+    path = tmp_path / "test.yaml"
+    path.write_text(config)
+    CORE.config_path = path
 
-    assert read_config({}) is None
-    assert "MQTT on ESP32 needs socket implementation" in capsys.readouterr().out
+    assert (read_config({}) is None) is not send_async
+    out = capsys.readouterr().out
+    assert ("MQTT on ESP32 needs socket implementation" in out) is not send_async
