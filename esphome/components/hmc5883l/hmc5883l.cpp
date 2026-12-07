@@ -63,9 +63,9 @@ void HMC5883LComponent::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "X Axis", this->x_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->y_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->z_sensor_);
+  LOG_SENSOR("  ", "X Axis", this->field_strength_x_sensor_);
+  LOG_SENSOR("  ", "Y Axis", this->field_strength_y_sensor_);
+  LOG_SENSOR("  ", "Z Axis", this->field_strength_z_sensor_);
   LOG_SENSOR("  ", "Heading", this->heading_sensor_);
 }
 void HMC5883LComponent::update() {
@@ -113,9 +113,9 @@ void HMC5883LComponent::update() {
   float heading = atan2f(0.0f - x, y) * 180.0f / std::numbers::pi_v<float>;
   ESP_LOGD(TAG, "Got x=%0.02fµT y=%0.02fµT z=%0.02fµT heading=%0.01f°", x, y, z, heading);
 
-  PUBLISH_STATE(this->x_sensor_, x);
-  PUBLISH_STATE(this->y_sensor_, y);
-  PUBLISH_STATE(this->z_sensor_, z);
+  PUBLISH_STATE(this->field_strength_x_sensor_, x);
+  PUBLISH_STATE(this->field_strength_y_sensor_, y);
+  PUBLISH_STATE(this->field_strength_z_sensor_, z);
   PUBLISH_STATE(this->heading_sensor_, heading);
 }
 

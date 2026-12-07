@@ -108,7 +108,7 @@ class DateTimeCall {
   optional<uint8_t> get_second() const { return this->second_; }
 
  protected:
-  void validate_();
+  bool validate_();
 
   DateTimeEntity *parent_;
 

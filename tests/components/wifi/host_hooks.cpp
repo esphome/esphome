@@ -32,7 +32,7 @@ bool WiFiComponent::wifi_loop_() { return false; }
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   host_hooks.connects++;
   host_hooks.last_connect = ap;
-  return true;
+  return host_hooks.connect_ok;
 }
 
 WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return WiFiSTAConnectStatus::IDLE; }
