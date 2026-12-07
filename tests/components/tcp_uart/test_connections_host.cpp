@@ -332,6 +332,37 @@ TEST_F(TcpUartTwoClients, UnconsumedBytesKeepTheTurn) {
   EXPECT_NE(this->uart_.turn(), turn_of_a);
 }
 
+TEST_F(TcpUartTwoClients, ReleasedTurnReadsTheRestWhileTheStartedRequestIsUnread) {
+  // Requests are two bytes. A consumer that parses in place takes "1." and leaves the "2" of request 2 unread.
+  send(this->a_, "1.2");
+  this->wait_for_bytes(3);
+  send(this->b_, "hi");
+  this->uart_.hold_turn();
+  this->uart_.consume(2);
+  this->uart_.release_turn(1);
+  send(this->a_, ".3.");
+  this->deliver();
+  // Only the missing "." is read. "3." stays in A's socket.
+  EXPECT_EQ(this->read_all(), "2.");
+  this->answer_then_expect("hi");
+}
+
+TEST_F(TcpUartTwoClients, ReleasedTurnWhoseRestNeverComesEndsAfterTheTimeout) {
+  send(this->a_, "1.2");
+  this->wait_for_bytes(3);
+  send(this->b_, "hi");
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->uart_.consume(2);
+  this->uart_.release_turn(1);
+  this->deliver();
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+  // A never sends the missing byte. The "2" goes with A's turn, and B's "hi" comes alone.
+  this->at(1100);
+  this->wait_for_bytes(2);
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->read_all(), "hi");
+}
+
 TEST_F(TcpUartTwoClients, ClosingDuringItsTurnDropsItsBytes) {
   send(this->a_, "abc");
   this->wait_for_bytes(3);

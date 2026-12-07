@@ -218,12 +218,14 @@ void TcpUart::loop_pool_(bool waiting) {
   }
   if (this->holder_ != NO_SLOT) {
     // After release_turn() only the bytes already read are left to consume, and the rest of a request started in them.
-    const bool rest = this->rest_ != 0 && !this->held_ && this->available() == 0;
-    if ((!this->release_ || rest) && (this->rx_pending_ || this->slot_(this->holder_).ready())) {
+    if ((!this->release_ || (this->rest_ != 0 && !this->held_)) &&
+        (this->rx_pending_ || this->slot_(this->holder_).ready())) {
       this->read_holder_(now);
     }
-    if (this->available() == 0 && !this->held_ &&
-        ((this->release_ && this->rest_ == 0) || now - this->last_traffic_ms_ >= this->turn_timeout_ms_)) {
+    // Unread bytes keep the turn until it is released. A released turn's rest that never came ends with the timeout.
+    const bool quiet = now - this->last_traffic_ms_ >= this->turn_timeout_ms_;
+    if (!this->held_ && (this->available() == 0 || (this->release_ && quiet)) &&
+        ((this->release_ && this->rest_ == 0) || quiet)) {
       this->end_turn_(now);
     }
   }
@@ -401,6 +403,8 @@ void TcpUart::end_turn_(uint32_t now) {
     this->pending_mask_ |= 1u << this->holder_;
     this->rx_pending_ = false;
   }
+  // A request the released turn left incomplete never reaches another connection.
+  this->rx_start_ = this->rx_end_ = 0;
   this->last_holder_ = this->holder_;
   this->holder_ = NO_SLOT;
   this->held_ = false;
