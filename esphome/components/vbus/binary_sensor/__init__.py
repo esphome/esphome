@@ -3,17 +3,11 @@ from esphome.components import binary_sensor
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BINARY_SENSORS,
-    CONF_COMMAND,
     CONF_CUSTOM,
-    CONF_DEST,
-    CONF_ID,
-    CONF_LAMBDA,
     CONF_MODEL,
-    CONF_SOURCE,
     DEVICE_CLASS_PROBLEM,
     ENTITY_CATEGORY_DIAGNOSTIC,
 )
-from esphome.cpp_generator import MockObjClass
 from esphome.types import ConfigType
 
 from .. import (
@@ -24,18 +18,17 @@ from .. import (
     CONF_DELTASOL_CS2,
     CONF_DELTASOL_CS4,
     CONF_DELTASOL_CS_PLUS,
-    CONF_VBUS_ID,
-    VBus,
+    MODELS as VBUS_MODELS,
+    add_custom_entities,
+    custom_schema,
+    listener_schema,
+    new_listener,
     vbus_ns,
 )
 
-DeltaSol_BS_Plus = vbus_ns.class_("DeltaSolBSPlusBSensor")
-DeltaSol_BS_2009 = vbus_ns.class_("DeltaSolBS2009BSensor")
-DeltaSol_BS2 = vbus_ns.class_("DeltaSolBS2BSensor")
-DeltaSol_C = vbus_ns.class_("DeltaSolCBSensor")
-DeltaSol_CS2 = vbus_ns.class_("DeltaSolCS2BSensor")
-DeltaSol_CS4 = vbus_ns.class_("DeltaSolCS4BSensor")
-DeltaSol_CS_Plus = vbus_ns.class_("DeltaSolCSPlusBSensor")
+DeltaSol = vbus_ns.class_("DeltaSolBSensor")
+DeltaSol_BS_Plus = vbus_ns.class_("DeltaSolBSPlusBSensor", DeltaSol)
+DeltaSol_BS_2009 = vbus_ns.class_("DeltaSolBS2009BSensor", DeltaSol)
 VBusCustom = vbus_ns.class_("VBusCustomBSensor")
 VBusCustomSub = vbus_ns.class_("VBusCustomSubBSensor", binary_sensor.BinarySensor)
 
@@ -86,11 +79,11 @@ SENSOR_ERRORS = [
     CONF_SENSOR4_ERROR,
 ]
 
-# Model -> (C++ class, VBus source address of that controller, supported fields)
+# Model -> (C++ class, payload offset of the sensor error flags, supported fields)
 MODELS = {
     CONF_DELTASOL_BS_PLUS: (
         DeltaSol_BS_Plus,
-        0x4221,
+        11,
         [
             CONF_RELAY1,
             CONF_RELAY2,
@@ -105,49 +98,30 @@ MODELS = {
     ),
     CONF_DELTASOL_BS_2009: (
         DeltaSol_BS_2009,
-        0x427B,
+        20,
         [*SENSOR_ERRORS, CONF_FROST_PROTECTION_ACTIVE],
     ),
-    CONF_DELTASOL_BS2: (DeltaSol_BS2, 0x4278, SENSOR_ERRORS),
-    CONF_DELTASOL_C: (DeltaSol_C, 0x4212, SENSOR_ERRORS),
-    CONF_DELTASOL_CS2: (DeltaSol_CS2, 0x1121, SENSOR_ERRORS),
-    CONF_DELTASOL_CS4: (DeltaSol_CS4, 0x1122, SENSOR_ERRORS),
-    CONF_DELTASOL_CS_PLUS: (DeltaSol_CS_Plus, 0x2211, SENSOR_ERRORS),
+    CONF_DELTASOL_BS2: (DeltaSol, 10, SENSOR_ERRORS),
+    CONF_DELTASOL_C: (DeltaSol, 10, SENSOR_ERRORS),
+    CONF_DELTASOL_CS2: (DeltaSol, 18, SENSOR_ERRORS),
+    CONF_DELTASOL_CS4: (DeltaSol, 20, SENSOR_ERRORS),
+    CONF_DELTASOL_CS_PLUS: (DeltaSol, 20, SENSOR_ERRORS),
 }
-
-
-def _model_schema(model_class: MockObjClass, fields: list[str]) -> cv.Schema:
-    return cv.Schema(
-        {
-            cv.GenerateID(): cv.declare_id(model_class),
-            cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-            **{cv.Optional(field): BSENSOR_FIELDS[field] for field in fields},
-        }
-    )
-
 
 CONFIG_SCHEMA = cv.typed_schema(
     {
         **{
-            model: _model_schema(model_class, fields)
+            model: listener_schema(
+                model_class,
+                {cv.Optional(field): BSENSOR_FIELDS[field] for field in fields},
+            )
             for model, (model_class, _, fields) in MODELS.items()
         },
-        CONF_CUSTOM: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(VBusCustom),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_COMMAND): cv.uint16_t,
-                cv.Optional(CONF_SOURCE): cv.uint16_t,
-                cv.Optional(CONF_DEST): cv.uint16_t,
-                cv.Required(CONF_BINARY_SENSORS): cv.ensure_list(
-                    binary_sensor.binary_sensor_schema().extend(
-                        {
-                            cv.GenerateID(): cv.declare_id(VBusCustomSub),
-                            cv.Required(CONF_LAMBDA): cv.lambda_,
-                        }
-                    )
-                ),
-            }
+        CONF_CUSTOM: custom_schema(
+            VBusCustom,
+            VBusCustomSub,
+            CONF_BINARY_SENSORS,
+            binary_sensor.binary_sensor_schema(),
         ),
     },
     key=CONF_MODEL,
@@ -157,29 +131,15 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-
-    if config[CONF_MODEL] == CONF_CUSTOM:
-        cg.add_optional(var.set_command, config.get(CONF_COMMAND))
-        cg.add_optional(var.set_source, config.get(CONF_SOURCE))
-        cg.add_optional(var.set_dest, config.get(CONF_DEST))
-        bsensors = []
-        for conf in config[CONF_BINARY_SENSORS]:
-            bsens = await binary_sensor.new_binary_sensor(conf)
-            lambda_ = await cg.process_lambda(
-                conf[CONF_LAMBDA],
-                [(cg.std_vector.template(cg.uint8), "x")],
-                return_type=cg.bool_,
-            )
-            cg.add(bsens.set_message_parser(lambda_))
-            bsensors.append(bsens)
-        cg.add(var.set_bsensors(bsensors))
-    else:
-        _, source, fields = MODELS[config[CONF_MODEL]]
-        cg.add(var.set_command(0x0100))
-        cg.add(var.set_source(source))
-        cg.add(var.set_dest(0x0010))
+    if (model := MODELS.get(config[CONF_MODEL])) is not None:
+        _, errors_offset, fields = model
+        name = VBUS_MODELS[config[CONF_MODEL]].name
+        var = await new_listener(
+            config, cg.RawExpression(f'LOG_STR("{name}")'), errors_offset
+        )
         await binary_sensor.sub_binary_sensors(config, hub=var).each(*fields)
-
-    vbus = await cg.get_variable(config[CONF_VBUS_ID])
-    cg.add(vbus.register_listener(var))
+    else:
+        var = await new_listener(config)
+        await add_custom_entities(
+            var, config[CONF_BINARY_SENSORS], binary_sensor.new_binary_sensor, cg.bool_
+        )

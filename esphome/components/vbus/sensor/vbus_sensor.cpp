@@ -132,22 +132,13 @@ void DeltaSolBS2Sensor::handle_message(const std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->version_sensor_, get_u16(message, 24) * 0.01f);
 }
 
-void VBusCustomSensor::dump_child_config() {
+template<> void VBusCustomSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "VBus Custom Sensor:");
   this->dump_filter_();
   ESP_LOGCONFIG(TAG, "  Sensors:");
-  for (VBusCustomSubSensor *sensor : this->sensors_) {
+  for (VBusCustomSubSensor *sensor : this->entities_) {
     LOG_SENSOR("  ", "-", sensor);
   }
-}
-
-void VBusCustomSensor::handle_message(const std::vector<uint8_t> &message) {
-  for (VBusCustomSubSensor *sensor : this->sensors_)
-    sensor->parse_message(message);
-}
-
-void VBusCustomSubSensor::parse_message(const std::vector<uint8_t> &message) {
-  this->publish_state(this->message_parser_(message));
 }
 
 }  // namespace esphome::vbus

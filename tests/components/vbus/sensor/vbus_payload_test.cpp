@@ -104,5 +104,20 @@ INSTANTIATE_TEST_SUITE_P(
                       ModelCase{"BS2", send_model<DeltaSolBS2Sensor>, 26, 16, HeatEncoding::HEAT_ENCODING_WH_KWH_MWH}),
     [](const ::testing::TestParamInfo<ModelCase> &info) { return std::string(info.param.name); });
 
+TEST(VBusCustomSensorTest, EachEntityParsesThePayload) {
+  VBusCustomSubSensor first;
+  VBusCustomSubSensor second;
+  first.set_message_parser([](const std::vector<uint8_t> &x) -> float { return x[0]; });
+  second.set_message_parser([](const std::vector<uint8_t> &x) -> float { return x[1] * 0.5f; });
+  VBusCustomSensor listener;
+  listener.set_entities({&first, &second});
+
+  listener.on_message(0x0100, 0x1121, 0x0010, {7, 9});
+  ASSERT_TRUE(first.has_state());
+  EXPECT_FLOAT_EQ(first.state, 7.0f);
+  ASSERT_TRUE(second.has_state());
+  EXPECT_FLOAT_EQ(second.state, 4.5f);
+}
+
 }  // namespace
 }  // namespace esphome::vbus::testing

@@ -5,6 +5,7 @@
 #include "esphome/core/helpers.h"
 
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace esphome::vbus {
@@ -40,7 +41,7 @@ class VBus final : public uart::UARTDevice, public Component {
   void dump_config() override;
   void loop() override;
 
-  void register_listener(VBusListener *listener) { this->listeners_.push_back(listener); }
+  SLOT_LIST(VBusListener, listeners_, register_listener, VBUS_LISTENER_COUNT)
 #ifdef USE_VBUS_DATAGRAM
   template<typename F> void add_on_datagram_callback(F &&callback) {
     this->datagram_callback_.add(std::forward<F>(callback));
@@ -54,7 +55,6 @@ class VBus final : public uart::UARTDevice, public Component {
 
   uint32_t last_rx_ms_{0};
   std::vector<uint8_t> buffer_;
-  std::vector<VBusListener *> listeners_{};
 #ifdef USE_VBUS_DATAGRAM
   CallbackManager<void(uint16_t, uint16_t, uint16_t, uint16_t, uint32_t)> datagram_callback_;
 #endif
@@ -67,6 +67,32 @@ class VBus final : public uart::UARTDevice, public Component {
   uint8_t cframe_{0};
   uint8_t fbcount_{0};
   uint8_t fbytes_[6]{};
+};
+
+// A `custom` model entity whose value comes from a lambda run on the payload.
+template<typename Entity, typename Value> class VBusCustomSubEntity final : public Entity {
+ public:
+  using message_parser_t = Value (*)(const std::vector<uint8_t> &);
+  void set_message_parser(message_parser_t parser) { this->message_parser_ = parser; }
+  void parse_message(const std::vector<uint8_t> &message) { this->publish_state(this->message_parser_(message)); }
+
+ protected:
+  message_parser_t message_parser_{nullptr};
+};
+
+// The `custom` model: any number of lambda entities fed from telegrams that match the filter.
+template<typename Sub> class VBusCustomListener final : public VBusListener {
+ public:
+  // Defined by each entity platform, which knows how to log its entity type.
+  void dump_child_config() override;
+  void set_entities(std::vector<Sub *> entities) { this->entities_ = std::move(entities); }
+
+ protected:
+  std::vector<Sub *> entities_;
+  void handle_message(const std::vector<uint8_t> &message) override {
+    for (Sub *entity : this->entities_)
+      entity->parse_message(message);
+  }
 };
 
 }  // namespace esphome::vbus

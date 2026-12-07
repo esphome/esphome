@@ -90,26 +90,8 @@ class DeltaSolBS2Sensor final : public DeltaSolSensorBase {
   void handle_message(const std::vector<uint8_t> &message) override;
 };
 
-class VBusCustomSubSensor;
-
-class VBusCustomSensor final : public VBusListener {
- public:
-  void dump_child_config() override;
-  void set_sensors(std::vector<VBusCustomSubSensor *> sensors) { this->sensors_ = std::move(sensors); }
-
- protected:
-  std::vector<VBusCustomSubSensor *> sensors_;
-  void handle_message(const std::vector<uint8_t> &message) override;
-};
-
-class VBusCustomSubSensor final : public sensor::Sensor {
- public:
-  using message_parser_t = float (*)(std::vector<uint8_t>);
-  void set_message_parser(message_parser_t parser) { this->message_parser_ = parser; }
-  void parse_message(const std::vector<uint8_t> &message);
-
- protected:
-  message_parser_t message_parser_{nullptr};
-};
+using VBusCustomSubSensor = VBusCustomSubEntity<sensor::Sensor, float>;
+using VBusCustomSensor = VBusCustomListener<VBusCustomSubSensor>;
+template<> void VBusCustomSensor::dump_child_config();
 
 }  // namespace esphome::vbus

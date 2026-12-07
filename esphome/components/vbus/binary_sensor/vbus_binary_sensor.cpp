@@ -6,16 +6,16 @@ namespace esphome::vbus {
 
 ESPHOME_LOG_TAG(TAG, "vbus.binary_sensor");
 
-void DeltaSolErrorsBSensorBase::dump_sensor_errors_(const LogString *model) {
-  ESP_LOGCONFIG(TAG, "%s:", LOG_STR_ARG(model));
+void DeltaSolBSensor::dump_child_config() {
+  ESP_LOGCONFIG(TAG, "%s:", LOG_STR_ARG(this->model_));
   LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->sensor1_error_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->sensor2_error_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->sensor3_error_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->sensor4_error_binary_sensor_);
 }
 
-void DeltaSolErrorsBSensorBase::publish_sensor_errors_(const std::vector<uint8_t> &message, size_t offset) {
-  uint8_t errors = message[offset];
+void DeltaSolBSensor::publish_sensor_errors_(const std::vector<uint8_t> &message) {
+  uint8_t errors = message[this->errors_offset_];
   PUBLISH_STATE(this->sensor1_error_binary_sensor_, errors & 1);
   PUBLISH_STATE(this->sensor2_error_binary_sensor_, errors & 2);
   PUBLISH_STATE(this->sensor3_error_binary_sensor_, errors & 4);
@@ -23,7 +23,7 @@ void DeltaSolErrorsBSensorBase::publish_sensor_errors_(const std::vector<uint8_t
 }
 
 void DeltaSolBSPlusBSensor::dump_child_config() {
-  this->dump_sensor_errors_(LOG_STR("Deltasol BS Plus"));
+  DeltaSolBSensor::dump_child_config();
   LOG_BINARY_SENSOR("  ", "Relay 1 On", this->relay1_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Relay 2 On", this->relay2_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Option Collector Max", this->collector_max_binary_sensor_);
@@ -39,7 +39,7 @@ void DeltaSolBSPlusBSensor::handle_message(const std::vector<uint8_t> &message) 
     return;
   PUBLISH_STATE(this->relay1_binary_sensor_, message[10] & 1);
   PUBLISH_STATE(this->relay2_binary_sensor_, message[10] & 2);
-  this->publish_sensor_errors_(message, 11);
+  this->publish_sensor_errors_(message);
   PUBLISH_STATE(this->collector_max_binary_sensor_, message[15] & 1);
   PUBLISH_STATE(this->collector_min_binary_sensor_, message[15] & 2);
   PUBLISH_STATE(this->collector_frost_binary_sensor_, message[15] & 4);
@@ -49,33 +49,24 @@ void DeltaSolBSPlusBSensor::handle_message(const std::vector<uint8_t> &message) 
 }
 
 void DeltaSolBS2009BSensor::dump_child_config() {
-  this->dump_sensor_errors_(LOG_STR("Deltasol BS 2009"));
+  DeltaSolBSensor::dump_child_config();
   LOG_BINARY_SENSOR("  ", "Frost Protection Active", this->frost_protection_active_binary_sensor_);
 }
 
 void DeltaSolBS2009BSensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 26))
     return;
-  this->publish_sensor_errors_(message, 20);
+  this->publish_sensor_errors_(message);
   PUBLISH_STATE(this->frost_protection_active_binary_sensor_, message[25] & 1);
 }
 
-void VBusCustomBSensor::dump_child_config() {
+template<> void VBusCustomBSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "VBus Custom Binary Sensor:");
   this->dump_filter_();
   ESP_LOGCONFIG(TAG, "  Binary Sensors:");
-  for (VBusCustomSubBSensor *bsensor : this->bsensors_) {
+  for (VBusCustomSubBSensor *bsensor : this->entities_) {
     LOG_BINARY_SENSOR("  ", "-", bsensor);
   }
-}
-
-void VBusCustomBSensor::handle_message(const std::vector<uint8_t> &message) {
-  for (VBusCustomSubBSensor *bsensor : this->bsensors_)
-    bsensor->parse_message(message);
-}
-
-void VBusCustomSubBSensor::parse_message(const std::vector<uint8_t> &message) {
-  this->publish_state(this->message_parser_(message));
 }
 
 }  // namespace esphome::vbus
