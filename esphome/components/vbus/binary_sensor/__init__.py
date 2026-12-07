@@ -51,6 +51,12 @@ CONF_TUBE_COLLECTOR = "tube_collector"
 CONF_RECOOLING = "recooling"
 CONF_HQM = "hqm"
 CONF_FROST_PROTECTION_ACTIVE = "frost_protection_active"
+SENSOR_ERRORS = (
+    CONF_SENSOR1_ERROR,
+    CONF_SENSOR2_ERROR,
+    CONF_SENSOR3_ERROR,
+    CONF_SENSOR4_ERROR,
+)
 
 CONFIG_SCHEMA = cv.typed_schema(
     {
@@ -268,10 +274,7 @@ async def to_code(config: ConfigType) -> None:
         await binary_sensors.each(
             CONF_RELAY1,
             CONF_RELAY2,
-            CONF_SENSOR1_ERROR,
-            CONF_SENSOR2_ERROR,
-            CONF_SENSOR3_ERROR,
-            CONF_SENSOR4_ERROR,
+            *SENSOR_ERRORS,
             CONF_COLLECTOR_MAX,
             CONF_COLLECTOR_MIN,
             CONF_COLLECTOR_FROST,
@@ -284,68 +287,37 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x427B))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(
-            CONF_SENSOR1_ERROR,
-            CONF_SENSOR2_ERROR,
-            CONF_SENSOR3_ERROR,
-            CONF_SENSOR4_ERROR,
-            CONF_FROST_PROTECTION_ACTIVE,
-        )
+        await binary_sensors.each(*SENSOR_ERRORS, CONF_FROST_PROTECTION_ACTIVE)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_BS2:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x4278))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(
-            CONF_SENSOR1_ERROR,
-            CONF_SENSOR2_ERROR,
-            CONF_SENSOR3_ERROR,
-            CONF_SENSOR4_ERROR,
-        )
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_C:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x4212))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(
-            CONF_SENSOR1_ERROR,
-            CONF_SENSOR2_ERROR,
-            CONF_SENSOR3_ERROR,
-            CONF_SENSOR4_ERROR,
-        )
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_CS2:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x1121))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(
-            CONF_SENSOR1_ERROR,
-            CONF_SENSOR2_ERROR,
-            CONF_SENSOR3_ERROR,
-            CONF_SENSOR4_ERROR,
-        )
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_CS4:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x1122))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(
-            CONF_SENSOR1_ERROR,
-            CONF_SENSOR2_ERROR,
-            CONF_SENSOR3_ERROR,
-            CONF_SENSOR4_ERROR,
-        )
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_CS_PLUS:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x2211))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(
-            CONF_SENSOR1_ERROR,
-            CONF_SENSOR2_ERROR,
-            CONF_SENSOR3_ERROR,
-            CONF_SENSOR4_ERROR,
-        )
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_CUSTOM:
         cg.add_optional(var.set_command, config.get(CONF_COMMAND))
