@@ -11,5 +11,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config: ConfigType) -> None:
         # The gtests link the client, which only a client config compiles in.
         cg.add_define("USE_RFC2217_UART_CLIENT")
+        # The debug hook of write_array() only exists with a debugger.
+        cg.add_define("USE_UART_DEBUGGER")
 
     manifest.to_code = to_code_testing

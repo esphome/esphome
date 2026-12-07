@@ -474,6 +474,23 @@ TEST_F(Rfc2217ClientTest, LinkDownDropsTheUnsentAndUpClearsTheRest) {
   expect_only(pipe, OFFERS);
 }
 
+TEST_F(Rfc2217ClientTest, DebugSequenceWritesBehindTheOriginalBytes) {
+  Pipe pipe;
+  Client client(&pipe);
+  accept(pipe, client);
+  bool answered = false;
+  // As a UART debug sequence does: the first byte seen on TX makes the UART write one more.
+  client.add_debug_callback([&](uart::UARTDirection direction, uint8_t) {
+    if (direction == uart::UART_DIRECTION_TX && !answered) {
+      answered = true;
+      client.write_byte(0x42);
+    }
+  });
+  client.write_byte(0x41);
+  const uint8_t want[] = {0x41, 0x42};
+  expect_only(pipe, want);
+}
+
 }  // namespace
 }  // namespace esphome::rfc2217_uart::testing
 

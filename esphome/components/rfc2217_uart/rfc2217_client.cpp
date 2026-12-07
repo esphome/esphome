@@ -165,23 +165,26 @@ void Rfc2217Client::deliver(const uint8_t *data, size_t len) {
 }
 
 void Rfc2217Client::write_array(const uint8_t *data, size_t len) {
-  this->debug_tx_(data, len);
+  const uint8_t *rest = data;
+  size_t left = len;
   if (!this->is_connected()) {
     this->note_drop_(LOG_STR("Not connected, dropped"));
-    return;
+    left = 0;
   }
-  while (len != 0) {
-    const size_t take = std::min(len, TX_SIZE - this->tx_len_);
+  while (left != 0) {
+    const size_t take = std::min(left, TX_SIZE - this->tx_len_);
     if (take == 0) {
       this->note_drop_(LOG_STR("TX buffer full, dropped"));
-      return;
+      break;
     }
-    std::memcpy(this->tx_ + this->tx_len_, data, take);
+    std::memcpy(this->tx_ + this->tx_len_, rest, take);
     this->tx_len_ = static_cast<uint16_t>(this->tx_len_ + take);
-    data += take;
-    len -= take;
+    rest += take;
+    left -= take;
     this->send_tx_();
   }
+  // A debug sequence may write to this UART, so the bytes are queued first. It sees them also when dropped.
+  this->debug_tx_(data, len);
 }
 
 void Rfc2217Client::send_tx_() {
