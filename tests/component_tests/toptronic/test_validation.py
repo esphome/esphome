@@ -171,7 +171,9 @@ def test_number_range_and_step_are_raw_units() -> None:
 NUMBER = {"type": "U16", "min_value": 0, "max_value": 100, "step": 1}
 
 
-def test_two_writers_on_one_datapoint_are_rejected(set_core_config) -> None:
+def test_two_writers_on_one_datapoint_are_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     """The hub keys inputs by datapoint, so the second writer would be dropped."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
@@ -181,7 +183,9 @@ def test_two_writers_on_one_datapoint_are_rejected(set_core_config) -> None:
         _final_validate(HUB_CONFIG)
 
 
-def test_linked_number_and_sensor_must_share_the_wire_type(set_core_config) -> None:
+def test_linked_number_and_sensor_must_share_the_wire_type(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF,
         full_config={
@@ -193,7 +197,9 @@ def test_linked_number_and_sensor_must_share_the_wire_type(set_core_config) -> N
         _final_validate(HUB_CONFIG)
 
 
-def test_linked_select_and_text_sensor_must_share_the_mapping(set_core_config) -> None:
+def test_linked_select_and_text_sensor_must_share_the_mapping(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF,
         full_config={
