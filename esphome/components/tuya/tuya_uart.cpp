@@ -248,8 +248,9 @@ void TuyaUART::dump_config() {
 void TuyaUART::dump_mcu_config_() {
   ESP_LOGCONFIG(TAG, "Tuya:");
 #ifdef USE_TUYA_LOW_POWER
-  if (this->low_power_)
+  if (this->low_power_) {
     ESP_LOGCONFIG(TAG, "  Protocol: low_power");
+  }
 #endif
   if (!this->heartbeat_ || this->datapoint_ack_) {
     ESP_LOGCONFIG(TAG, "  Heartbeat: %s, Datapoint Ack: %s", YESNO(this->heartbeat_), YESNO(this->datapoint_ack_));
