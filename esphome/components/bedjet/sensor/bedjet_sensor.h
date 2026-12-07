@@ -15,7 +15,6 @@ class BedjetSensor final : public BedJetClient {
 
   void on_status(const BedjetStatusPacket *data) override;
   void on_bedjet_state(bool is_ready) override;
-  const LogString *describe() const override;
 };
 
 }  // namespace esphome::bedjet
