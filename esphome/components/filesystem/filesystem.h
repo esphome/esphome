@@ -32,7 +32,8 @@ enum class FsError : int8_t {
   FS_ERROR_READ_ONLY = -11,
   FS_ERROR_DENIED = -12,
   FS_ERROR_CLOSED = -13,  // The handle is not open, or the media it was opened on is gone
-  FS_ERROR_BUSY = -14,    // Called during another call on the same filesystem (from a log callback), or after shutdown
+  FS_ERROR_BUSY =
+      -14,  // Called during another call on the filesystem or its device (from a log callback), or after shutdown
 };
 
 const LogString *fs_error_to_string(FsError error);
@@ -244,10 +245,18 @@ class Filesystem : public Component {
   virtual FsError fs_space(uint64_t &total, uint64_t &free) = 0;
 
   /// Holds the mutex for one public call and marks the filesystem busy, so a call made inside it from a log callback
-  /// is refused.
+  /// is refused. So is a call made while the same task holds the device, such as from a log callback while the
+  /// driver works in its loop(); it is refused before it takes the mutex, which another task may hold while it waits
+  /// for the device.
   class Call {
    public:
-    explicit Call(Filesystem *fs) : fs_(fs), lock_(fs->mutex_), entered_(!fs->busy_) { fs->busy_ = true; }
+    explicit Call(Filesystem *fs) : fs_(fs), lock_(fs->mutex_, std::defer_lock) {
+      if (fs->device_->held_by_caller())
+        return;
+      this->lock_.lock();
+      this->entered_ = !fs->busy_;
+      fs->busy_ = true;
+    }
     ~Call() {
       if (!this->entered_)
         return;
@@ -262,8 +271,8 @@ class Filesystem : public Component {
 
    protected:
     Filesystem *fs_;
-    std::scoped_lock<FsMutex> lock_;
-    bool entered_;
+    std::unique_lock<FsMutex> lock_;
+    bool entered_{false};
   };
 
   /// FS_ERROR_INVALID before setup() or after it failed, FS_ERROR_BUSY when the call is not entered, else NONE.
