@@ -37,12 +37,7 @@ constexpr std::array<float, 91> SINE_TABLE PROGMEM = {
     0.999390827f, 0.999847695f, 1.000000000f,
 };
 
-/// Reads one table entry; on ESP8266 the table lives in flash and needs a copy.
-inline float sine_at(int index) {
-  float value;
-  progmem_memcpy(&value, &SINE_TABLE[index], sizeof(value));
-  return value;
-}
+inline float sine_at(int index) { return progmem_load(&SINE_TABLE[index]); }
 
 }  // namespace
 
