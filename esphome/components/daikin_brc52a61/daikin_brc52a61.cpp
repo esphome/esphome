@@ -20,16 +20,18 @@ static constexpr uint8_t FAN_HIGH = 0x02;
 static constexpr uint8_t FAN_MEDIUM = 0x04;
 static constexpr uint8_t FAN_LOW = 0x08;
 static constexpr uint8_t FAN_QUIET = 0x09;
+static constexpr uint8_t FAN_TURBO = 0x03;
 
 static constexpr IRCode MODES[] PROGMEM = {
     {climate::CLIMATE_MODE_HEAT_COOL, MODE_AUTO}, {climate::CLIMATE_MODE_COOL, MODE_COOL},
     {climate::CLIMATE_MODE_HEAT, MODE_HEAT},      {climate::CLIMATE_MODE_FAN_ONLY, MODE_FAN},
     {climate::CLIMATE_MODE_DRY, MODE_DRY},
 };
+// Turbo, after high, is read as high and never sent.
 static constexpr IRCode FANS[] PROGMEM = {
     {climate::CLIMATE_FAN_AUTO, FAN_AUTO}, {climate::CLIMATE_FAN_QUIET, FAN_QUIET},
     {climate::CLIMATE_FAN_LOW, FAN_LOW},   {climate::CLIMATE_FAN_MEDIUM, FAN_MEDIUM},
-    {climate::CLIMATE_FAN_HIGH, FAN_HIGH},
+    {climate::CLIMATE_FAN_HIGH, FAN_HIGH}, {climate::CLIMATE_FAN_HIGH, FAN_TURBO},
 };
 
 static constexpr uint32_t IR_FREQUENCY = 38000;

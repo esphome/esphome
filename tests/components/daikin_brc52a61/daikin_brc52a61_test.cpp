@@ -125,6 +125,25 @@ TEST(DaikinBrc52a61Tests, ReadsTheIRremoteESP8266KnownGoodFrame) {
   EXPECT_EQ(f.sut.fan_mode, climate::CLIMATE_FAN_MEDIUM);
 }
 
+TEST(DaikinBrc52a61Tests, TurboIsReadAsHighAndHighSendsHigh) {
+  Fixture f(climate::CLIMATE_MODE_COOL);
+  EXPECT_TRUE(f.receive(encode(with_checksum({0x16, 0x32, 0x20, 0x07, 0, 0, 0x22, 0x04}))));
+  EXPECT_EQ(f.sut.fan_mode, climate::CLIMATE_FAN_HIGH);
+
+  transmit(f.sut);
+  Fixture g(climate::CLIMATE_MODE_COOL);
+  g.sut.fan_mode = climate::CLIMATE_FAN_AUTO;
+  EXPECT_TRUE(g.receive(f.transmitter.last));
+  EXPECT_EQ(g.sut.fan_mode, climate::CLIMATE_FAN_HIGH);
+  // The high code, not turbo, went out: fan in the high nibble of byte 1 (bits 8-15, one mark and space per bit).
+  uint8_t byte1 = 0;
+  for (size_t bit = 0; bit < 8; bit++) {
+    if (-f.transmitter.last[6 + 2 * (8 + bit) + 1] > 600)
+      byte1 |= 1 << bit;
+  }
+  EXPECT_EQ(byte1 >> 4, 0x02);
+}
+
 TEST(DaikinBrc52a61Tests, RejectsBadFrames) {
   for (const Frame &frame :
        {Frame{0x16, 0x42, 0x20, 0x07, 0x16, 0x16, 0x16, 0x6C}, Frame{0x17, 0x42, 0x20, 0x07, 0x16, 0x16, 0x16, 0x8C}}) {
