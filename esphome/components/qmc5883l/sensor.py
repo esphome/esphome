@@ -130,10 +130,11 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_oversampling(config[CONF_OVERSAMPLING]))
     cg.add(var.set_datarate(config[CONF_DATA_RATE]))
     cg.add(var.set_range(config[CONF_RANGE]))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_FIELD_STRENGTH_X, var.set_x_sensor)
-    await sensors(CONF_FIELD_STRENGTH_Y, var.set_y_sensor)
-    await sensors(CONF_FIELD_STRENGTH_Z, var.set_z_sensor)
-    await sensors(CONF_HEADING, var.set_heading_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_FIELD_STRENGTH_X,
+        CONF_FIELD_STRENGTH_Y,
+        CONF_FIELD_STRENGTH_Z,
+        CONF_HEADING,
+        CONF_TEMPERATURE,
+    )
     await cg.add_pin(var.set_drdy_pin, config.get(CONF_DRDY_PIN))
