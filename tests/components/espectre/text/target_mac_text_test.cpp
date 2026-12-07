@@ -28,7 +28,7 @@ class ESPectreTargetMacTest : public ::testing::Test {
   static void add_text_(ESPectreComponent &component, TargetMacText &text) {
     text.traits.set_min_length(4);
     text.traits.set_max_length(17);
-    component.set_target_mac_text(&text);
+    component.set_traffic_generator_target_mac_text(&text);
   }
 
   const std::string &target_() const { return sdk_->config_.traffic_generator_target_mac; }
