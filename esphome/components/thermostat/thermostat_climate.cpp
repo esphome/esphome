@@ -886,7 +886,9 @@ bool ThermostatClimate::heating_action_ready_() {
 
 void ThermostatClimate::start_timer_(const ThermostatClimateTimerIndex timer_index) {
   if (this->timer_duration_(timer_index) > 0) {
-    this->timer_[timer_index].started = millis();
+    // The loop time, not millis(): loop() compares against it, and a timer started by a callback there is checked
+    // in the same pass, where a later millis() would wrap the elapsed time and expire it at once
+    this->timer_[timer_index].started = App.get_loop_component_start_time();
     this->timer_[timer_index].active = true;
   }
 }
