@@ -1,6 +1,7 @@
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import ota
+from esphome.components.const import CONF_KEEP_ALIVE
 from esphome.components.wifi import (
     request_wifi_connect_state_listener,
     request_wifi_ip_state_listener,
@@ -12,7 +13,6 @@ import esphome.final_validate as fv
 from .const import (
     CONF_AUTO_SETUP,
     CONF_FLOW_TYPE,
-    CONF_KEEP_ALIVE,
     CONF_ON_TWT_START,
     CONF_ON_TWT_STOP,
     CONF_ON_TWT_WAKEUP,
