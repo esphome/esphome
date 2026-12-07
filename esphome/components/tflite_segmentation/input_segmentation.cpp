@@ -11,6 +11,10 @@ namespace esphome::tflite_segmentation {
 ESPHOME_LOG_TAG(TAG, "tflite_segmentation");
 
 bool SegmentationDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
+  // A failed decode leaves no size behind, so an earlier or half written label image is not read.
+  this->width_ = 0;
+  this->height_ = 0;
+  this->classes_ = 0;
   if (count != 1) {
     ESP_LOGE(TAG, "A segmentation model needs 1 output, this one has %zu", count);
     return false;
@@ -36,9 +40,6 @@ bool SegmentationDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     ESP_LOGE(TAG, "The mask has %zu pixels, the label image holds %zu", pixels, this->capacity_);
     return false;
   }
-  this->width_ = width;
-  this->height_ = height;
-  this->classes_ = classes;
   for (size_t pixel = 0; pixel < pixels; pixel++) {
     float best = -INFINITY;
     size_t best_class = 0;
@@ -55,6 +56,9 @@ bool SegmentationDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     }
     this->labels_[pixel] = static_cast<uint8_t>(best_class);
   }
+  this->width_ = width;
+  this->height_ = height;
+  this->classes_ = classes;
   return true;
 }
 
