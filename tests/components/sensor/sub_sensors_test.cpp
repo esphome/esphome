@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <regex>
 #include <string>
 
 #include "esphome/components/logger/logger.h"
@@ -34,7 +35,8 @@ TEST(SubSensorsTest, SettersFillOneRunInDeclarationOrder) {
   EXPECT_EQ(hub.run()[2], &c);
 }
 
-// Returns what dump() logged. The test logger only prints while it has a baud rate.
+// Returns what dump() logged, without the host logger's [HH:MM:SS] prefixes so two captures compare equal.
+// The test logger only prints while it has a baud rate.
 template<typename F> std::string capture_log(F &&dump) {
   const uint32_t baud_rate = logger::global_logger->get_baud_rate();
   logger::global_logger->set_baud_rate(115200);
@@ -42,7 +44,7 @@ template<typename F> std::string capture_log(F &&dump) {
   dump();
   std::string log = ::testing::internal::GetCapturedStdout();
   logger::global_logger->set_baud_rate(baud_rate);
-  return log;
+  return std::regex_replace(log, std::regex(R"(\[\d\d:\d\d:\d\d\])"), "");
 }
 
 TEST(SubSensorsTest, DumpMatchesSeparateLogSensorCalls) {

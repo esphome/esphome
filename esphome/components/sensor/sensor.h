@@ -29,7 +29,7 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
 #define ESPHOME_SUB_SENSOR_SETTER_(name) \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
-/// Log the count sensors of a SUB_SENSORS() run; used by its dump method.
+/// Log the count sensors of a SUB_SENSORS() run; used by its dump method. count must be at least 1.
 #ifdef USE_ESP8266
 /// labels is one flash string with a NUL after each label.
 void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count);
