@@ -7,7 +7,7 @@
 
 namespace esphome::jsn_sr04t {
 
-enum Model {
+enum Model : uint8_t {
   JSN_SR04T,
   AJ_SR04M,
 };
