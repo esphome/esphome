@@ -16,8 +16,6 @@ void ZigbeeLight::on_light_remote_values_update() {
   this->set_attr_internal();
 }
 
-void ZigbeeLight::connect(light::LightState *light_state) { this->light_state_ = light_state; }
-
 void ZigbeeLight::setup() {
   this->next_call_ = this->light_state_->make_call();
   auto values = this->light_state_->remote_values;

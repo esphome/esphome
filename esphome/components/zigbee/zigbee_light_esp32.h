@@ -15,14 +15,14 @@ namespace esphome::zigbee {
 
 class ZigbeeLight final : public ZigbeeEntityBase, public light::LightRemoteValuesListener {
  public:
-  ZigbeeLight(ZigbeeComponent *parent, uint8_t endpoint_id)
+  ZigbeeLight(ZigbeeComponent *parent, uint8_t endpoint_id, light::LightState *light_state)
       : ZigbeeEntityBase(parent, endpoint_id),
-        on_off_forwarder_(this, EZB_ZCL_ATTR_TYPE_BOOL, &ZigbeeLight::apply_on_off_, true) {}
+        on_off_forwarder_(this, EZB_ZCL_ATTR_TYPE_BOOL, &ZigbeeLight::apply_on_off_, true),
+        light_state_(light_state) {}
 
   void setup() override;
   void on_light_remote_values_update() override;
   void on_value(ezb_zcl_attribute_t attribute) override {};
-  void connect(light::LightState *light_state);
 
   // After light setup (traits), before zigbee (WIFI)
   float get_setup_priority() const override { return setup_priority::AFTER_BLUETOOTH; }
