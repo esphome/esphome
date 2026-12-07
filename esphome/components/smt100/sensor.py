@@ -68,9 +68,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=9600,
     require_rx=True,
     require_tx=True,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
@@ -78,9 +76,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_LINE_READER")
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_COUNTS, var.set_counts_sensor)
-    await sensors(CONF_PERMITTIVITY, var.set_permittivity_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_MOISTURE, var.set_moisture_sensor)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_COUNTS, CONF_PERMITTIVITY, CONF_TEMPERATURE, CONF_MOISTURE, CONF_VOLTAGE
+    )

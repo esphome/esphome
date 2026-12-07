@@ -94,14 +94,12 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(CONF_SENDSPIN_ID): cv.use_id(SendspinHub),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
             cv.Optional(CONF_BUFFER_SIZE, default=1000000): cv.int_range(min=25000),
-            cv.Optional(CONF_INITIAL_STATIC_DELAY, default="0ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=5000)),
+            cv.Optional(CONF_INITIAL_STATIC_DELAY, default="0ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="5000ms"
             ),
             cv.Optional(CONF_STATIC_DELAY_ADJUSTABLE, default=True): cv.boolean,
-            cv.Optional(CONF_FIXED_DELAY, default="0us"): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(max=cv.TimePeriod(microseconds=10000)),
+            cv.Optional(CONF_FIXED_DELAY, default="0us"): cv.time_period_range(
+                cv.positive_time_period_microseconds, max="10000us"
             ),
             cv.Optional(CONF_SAMPLE_RATE, default=48000): cv.int_range(
                 min=16000, max=96000
