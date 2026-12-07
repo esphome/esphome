@@ -88,3 +88,14 @@ def test_a_single_logit_is_rejected() -> None:
         pytest.raises(cv.Invalid, match="at least 2"),
     ):
         tflite_text.validate_model_io(Path("text.tflite"))
+
+
+def test_the_vocabulary_is_read_once(tmp_path: Path) -> None:
+    path = tmp_path / "vocab.txt"
+    path.write_bytes(b"[PAD]\n[UNK]\n[CLS]\n[SEP]\n")
+    config = {tflite_text.CONF_VOCABULARY: path}
+
+    tflite_text._validate_vocabulary(config)
+    path.unlink()
+
+    assert tflite_text._vocabulary(path) == [b"[PAD]", b"[UNK]", b"[CLS]", b"[SEP]"]

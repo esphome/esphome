@@ -18,6 +18,7 @@ from esphome.components.tflite_model_io.model_reader import read_model_io
 from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@nliaudat"]
@@ -74,8 +75,16 @@ def load_vocabulary(path: Path) -> list[bytes]:
     return tokens
 
 
+def _vocabulary(path: Path) -> list[bytes]:
+    """load_vocabulary(), once per run: validation and code generation share the result."""
+    cache = CORE.data.setdefault(DOMAIN, {})
+    if path not in cache:
+        cache[path] = load_vocabulary(path)
+    return cache[path]
+
+
 def _validate_vocabulary(config: ConfigType) -> ConfigType:
-    load_vocabulary(config[CONF_VOCABULARY])
+    _vocabulary(config[CONF_VOCABULARY])
     return config
 
 
@@ -93,7 +102,7 @@ TOKENIZER_SCHEMA = cv.All(
 
 async def _new_tokenizer(config: ConfigType) -> cg.MockObj:
     """Emit the vocabulary, sorted by bytes for the binary search, and the tokenizer."""
-    tokens = load_vocabulary(config[CONF_VOCABULARY])
+    tokens = _vocabulary(config[CONF_VOCABULARY])
     text = bytearray()
     offsets: list[int] = []
     ids: list[int] = []
