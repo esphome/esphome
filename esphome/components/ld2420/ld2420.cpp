@@ -221,10 +221,13 @@ void LD2420Component::setup() {
   }
 
   memcpy(&this->new_config, &this->current_config, sizeof(this->current_config));
+  this->operating_mode_pref_ = global_preferences->make_preference<uint8_t>(this->preference_key_, true);
+  uint8_t saved_mode = OP_NORMAL_MODE;
+  this->operating_mode_pref_.load(&saved_mode);
   if (ld2420::get_firmware_int(this->firmware_ver_) < CALIBRATE_VERSION_MIN) {
     ESP_LOGW(TAG, "Firmware version %s and older supports Simple Mode only", this->firmware_ver_);
   }
-  this->set_operating_mode(OP_NORMAL_MODE);  // older firmware is held in Simple
+  this->set_operating_mode(restored_operating_mode(saved_mode));  // older firmware is held in Simple
   this->set_mode_(system_mode_for(this->current_operating_mode));
 #ifdef USE_NUMBER
   this->init_gate_config_numbers();
@@ -387,9 +390,13 @@ void LD2420Component::change_operating_mode(OpMode mode) {
 }
 
 void LD2420Component::set_operating_mode(OpMode mode) {
-  // Older firmware only supports simple mode
   if (ld2420::get_firmware_int(this->firmware_ver_) < CALIBRATE_VERSION_MIN) {
+    // Older firmware only supports simple mode; not saved, so an upgraded module starts in the saved choice
     mode = OP_SIMPLE_MODE;
+  } else if (mode != OP_CALIBRATE_MODE) {
+    // Calibrate is not restored, so it is not saved; the preferences flush commits the rest
+    const uint8_t saved_mode = mode;
+    this->operating_mode_pref_.save(&saved_mode);
   }
   this->current_operating_mode = mode;
 #ifdef USE_SELECT
