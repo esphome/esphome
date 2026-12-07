@@ -35,16 +35,16 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  uint8_t *BMI270_CONFIG_FILE = nullptr;
+  const uint8_t *BMI270_CONFIG_FILE = nullptr;
   size_t cfg_len = 0;
   if (this->use_legacy_config_) {
 #ifdef USE_BMI270_LEGACY_CONFIG
-    BMI270_CONFIG_FILE = const_cast<uint8_t *>(BMI270_LEGACY_CONFIG_FILE);
+    BMI270_CONFIG_FILE = BMI270_LEGACY_CONFIG_FILE;
     cfg_len = sizeof(BMI270_LEGACY_CONFIG_FILE);
 #endif
   } else {
 #ifdef USE_BMI270_NON_LEGACY_CONFIG
-    BMI270_CONFIG_FILE = const_cast<uint8_t *>(BMI270_NON_LEGACY_CONFIG_FILE);
+    BMI270_CONFIG_FILE = BMI270_NON_LEGACY_CONFIG_FILE;
     cfg_len = sizeof(BMI270_NON_LEGACY_CONFIG_FILE);
 #endif
   }
@@ -257,7 +257,6 @@ void BMI270Component::setup() {
     tap_1_data &= ~(0x1 << 3);
     if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_1, reinterpret_cast<const uint8_t *>(&tap_1_data), 2)))
       return;
-    ;
     // Set tap threshold
     uint16_t tap_2_data = this->tap_threshold_;
     if (!this->setup_check(this->write_bytes(BMI270_REG_TAP_2, reinterpret_cast<const uint8_t *>(&tap_2_data), 2)))
