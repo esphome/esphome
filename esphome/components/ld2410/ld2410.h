@@ -125,8 +125,8 @@ class LD2410Component final : public Component, public uart::UARTDevice {
   void set_gate_threshold(number::Number *n);
 #endif
 #ifdef USE_SENSOR
-  void set_gate_move_sensor(uint8_t gate, sensor::Sensor *s);
-  void set_gate_still_sensor(uint8_t gate, sensor::Sensor *s);
+  void set_gate_move_energy_sensor(uint8_t gate, sensor::Sensor *s);
+  void set_gate_still_energy_sensor(uint8_t gate, sensor::Sensor *s);
 #endif
   void set_bluetooth_password(const std::string &password);
   void set_engineering_mode(bool enable);

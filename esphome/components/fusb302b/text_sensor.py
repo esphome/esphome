@@ -23,5 +23,4 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_FUSB302B_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_CONTRACT, hub.set_contract_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub)(CONF_CONTRACT)

@@ -15,11 +15,7 @@ RCSwitchBase rc_switch_protocol(uint8_t index) {
   return rc_switch_protocol_copy(&RC_SWITCH_PROTOCOLS[index]);
 }
 
-RCSwitchBase rc_switch_protocol_copy(const RCSwitchBase *protocol) {
-  RCSwitchBase copy;
-  progmem_memcpy(&copy, protocol, sizeof(copy));
-  return copy;
-}
+RCSwitchBase rc_switch_protocol_copy(const RCSwitchBase *protocol) { return progmem_load(protocol); }
 
 void RCSwitchBase::one(RemoteTransmitData *dst) const {
   if (!this->inverted_) {

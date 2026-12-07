@@ -103,7 +103,7 @@ void MDNSComponent::setup_buffers_and_register_(PlatformRegisterFn platform_regi
 #endif
 
 #ifdef USE_MDNS_DEVICE_INFO_TXT
-#ifdef USE_MDNS_STORE_SERVICES
+#if defined(USE_MDNS_STORE_SERVICES) || defined(USE_ESP8266)
   get_mac_address_into_buffer(this->mac_address_);
   char *mac_ptr = this->mac_address_;
   format_hex_to(this->config_hash_str_, App.get_config_hash());
@@ -191,10 +191,8 @@ void MDNSComponent::compile_records_(StaticVector<MDNSService, MDNS_SERVICE_COUN
     }
     txt_records.push_back({MDNS_STR(TXT_VERSION), MDNS_STR(VALUE_VERSION)});
 
-    // Config hash: passed from caller (either member buffer or stack buffer depending on USE_MDNS_STORE_SERVICES)
     txt_records.push_back({MDNS_STR(TXT_CONFIG_HASH), MDNS_STR(config_hash_buf)});
 
-    // MAC address: passed from caller (either member buffer or stack buffer depending on USE_MDNS_STORE_SERVICES)
     txt_records.push_back({MDNS_STR(TXT_MAC), MDNS_STR(mac_address_buf)});
 
 #ifdef USE_ESP8266
