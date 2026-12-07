@@ -81,4 +81,20 @@ TEST(LambdaConditionTest, MutableLambdaToggles) {
   EXPECT_TRUE(condition.check());
 }
 
+struct Ready {
+  bool ready;
+  bool is_ready() const { return this->ready; }
+};
+
+TEST(LambdaConditionTest, MemberFunctionPointer) {
+  LambdaCondition<const Ready *> cond(&Ready::is_ready);
+  Ready yes{true};
+  Ready no{false};
+  EXPECT_TRUE(cond.check(&yes));
+  EXPECT_FALSE(cond.check(&no));
+}
+
+// Arguments reach the callable as lvalues, so the constraint rejects an rvalue-reference parameter up front.
+static_assert(!std::is_constructible_v<LambdaAction<int>, void (*)(int &&)>);
+
 }  // namespace esphome::testing

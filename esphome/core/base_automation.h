@@ -97,7 +97,7 @@ template<size_t N, typename... Ts> class XorCondition : public Condition<Ts...> 
 template<typename... Ts> class LambdaCondition : public Condition<Ts...> {
  public:
   template<typename F>
-    requires std::is_invocable_r_v<bool, std::decay_t<F> &, Ts...>
+    requires std::is_invocable_r_v<bool, std::decay_t<F> &, Ts &...>
   explicit LambdaCondition(F &&f) : f_(Callback<bool(Ts...)>::create(std::forward<F>(f))) {}
   bool check(const Ts &...x) override { return this->f_.call(x...); }
 
@@ -239,7 +239,7 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:
   template<typename F>
-    requires std::is_invocable_v<std::decay_t<F> &, Ts...>
+    requires std::is_invocable_v<std::decay_t<F> &, Ts &...>
   explicit LambdaAction(F &&f) : f_(Callback<void(Ts...)>::create(std::forward<F>(f))) {}
 
   void play(const Ts &...x) override { this->f_.call(x...); }
