@@ -231,6 +231,18 @@ def test_debug_switch_starts_off() -> None:
     assert config["candump"]["restore_mode"] == "ALWAYS_OFF"
 
 
+def test_debug_switch_explicit_always_off_reaches_codegen_as_an_enum() -> None:
+    """A written restore_mode must not reach set_restore_mode() as a string."""
+    config = tt_switch.CONFIG_SCHEMA(
+        {
+            CONF_TOPTRONIC_ID: HUB,
+            "candump": {"name": "CAN dump", "restore_mode": "always_off"},
+        }
+    )
+    mode = config["candump"]["restore_mode"]
+    assert str(mode.enum_value).endswith("SWITCH_ALWAYS_OFF")
+
+
 def test_debug_switch_rejects_a_restoring_mode() -> None:
     """A restored ON state would start a log the component never turned on."""
     with pytest.raises(cv.Invalid, match="ALWAYS_OFF"):

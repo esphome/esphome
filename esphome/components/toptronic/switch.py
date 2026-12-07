@@ -16,7 +16,9 @@ _DEBUG_SWITCH_SCHEMA = switch.switch_schema(
     switch.ApplySwitch, default_restore_mode="ALWAYS_OFF"
 ).extend(
     {
-        cv.Optional(CONF_RESTORE_MODE): cv.one_of("ALWAYS_OFF", upper=True),
+        cv.Optional(CONF_RESTORE_MODE): cv.All(
+            cv.one_of("ALWAYS_OFF", upper=True), switch.validate_restore_mode
+        ),
         cv.Optional(CONF_RESTORE_STATE): cv.invalid(
             "The debug logs always start off, so 'restore_state' is not supported"
         ),
