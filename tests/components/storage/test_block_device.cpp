@@ -189,7 +189,7 @@ TEST(BlockDevice, CallWaitsWhileAnotherThreadHoldsTheLock) {
   StorageError result = StorageError::STORAGE_ERROR_IO;
   std::thread other;
   {
-    const std::lock_guard lock{dev.mutex()};
+    const std::scoped_lock lock{dev.mutex()};
     other = std::thread([&] {
       EXPECT_FALSE(dev.held_by_caller());
       result = dev.sync();
@@ -206,9 +206,9 @@ TEST(BlockDevice, CallWaitsWhileAnotherThreadHoldsTheLock) {
 
 TEST(BlockDevice, LockTakenAgainOnTheSameThreadIsHeld) {
   FakeDevice dev(1, 1, 0);
-  const std::lock_guard outer{dev.mutex()};
+  const std::scoped_lock outer{dev.mutex()};
   {
-    const std::lock_guard inner{dev.mutex()};
+    const std::scoped_lock inner{dev.mutex()};
     EXPECT_TRUE(dev.held_by_caller());
   }
   EXPECT_TRUE(dev.held_by_caller());
