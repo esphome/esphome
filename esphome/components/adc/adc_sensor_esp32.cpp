@@ -14,16 +14,10 @@ adc_oneshot_unit_handle_t ADCSensor::shared_adc_handles[2] = {nullptr, nullptr};
 // Indexed by adc_atten_t
 PROGMEM_STRING_TABLE(AttenuationStrings, "0 dB", "2.5 dB", "6 dB", "12 dB", "Unknown Attenuation");
 
-const LogString *adc_unit_to_str(adc_unit_t unit) {
-  switch (unit) {
-    case ADC_UNIT_1:
-      return LOG_STR("ADC1");
-    case ADC_UNIT_2:
-      return LOG_STR("ADC2");
-    default:
-      return LOG_STR("Unknown ADC Unit");
-  }
-}
+// Indexed by adc_unit_t
+PROGMEM_STRING_TABLE(AdcUnitStrings, "ADC1", "ADC2", "Unknown ADC Unit");
+
+const LogString *adc_unit_to_str(adc_unit_t unit) { return AdcUnitStrings::get_log_str(unit); }
 
 void ADCSensor::setup() {
   // Check if another sensor already initialized this ADC unit
