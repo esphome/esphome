@@ -406,12 +406,20 @@ void TcpUart::end_turn_(uint32_t now) {
     this->rx_pending_ = false;
   }
   // A request the released turn left incomplete never reaches another connection.
+  const bool incomplete = this->available() != 0;
+  const uint8_t slot = this->holder_;
   this->rx_start_ = this->rx_end_ = 0;
-  this->last_holder_ = this->holder_;
+  this->last_holder_ = slot;
   this->holder_ = NO_SLOT;
   this->held_ = false;
   this->release_ = false;
   this->rest_ = 0;
+  if (incomplete) {
+    // Its rest would come in later as the start of a request, so the frame boundary is lost with it.
+    ESP_LOGW(TAG, "Request incomplete after the turn timeout, closing the connection");
+    this->slot_(slot).close();
+    this->slot_edge_(slot);
+  }
 }
 #endif
 
