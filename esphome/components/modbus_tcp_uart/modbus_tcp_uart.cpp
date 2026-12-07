@@ -18,6 +18,12 @@ void ModbusTcpUart::note_drop_(const LogString *message) {
   }
 }
 
+void ModbusTcpUart::note_fault_(const LogString *message) {
+  if (this->fault_log_.allow(App.get_loop_component_start_time())) {
+    ESP_LOGW(TAG, "%s", LOG_STR_ARG(message));
+  }
+}
+
 void ModbusTcpUart::dump_config() {
   if (this->server_) {
     ESP_LOGCONFIG(TAG,
@@ -187,7 +193,7 @@ void ModbusTcpUart::read_parent_() {
   }
   size_t n = std::min(room, have);
   if (!this->parent_->read_array(this->tcp_buf_ + this->tcp_len_, n)) {
-    this->note_drop_(LOG_STR("Read failed"));
+    this->note_fault_(LOG_STR("Read failed"));
     return;
   }
   this->tcp_len_ += static_cast<uint16_t>(n);
@@ -209,7 +215,7 @@ void ModbusTcpUart::deliver_mbap_() {
         // [TCP 4.4.2.2] discards only the bad frame. A usable length says where it ends.
         if (used == 0) {
           // No frame boundary left in the stream, so the connection is closed; the client opens a new one.
-          this->note_drop_(LOG_STR("Invalid MBAP length, closing the connection"));
+          this->note_fault_(LOG_STR("Invalid MBAP length, closing the connection"));
           this->tcp_len_ = 0;
           this->parent_->close_turn();
           return;
@@ -253,7 +259,7 @@ void ModbusTcpUart::deliver_mbap_() {
           }
           if (!this->inject_rtu_(frame.unit, frame.pdu, frame.pdu_len)) {
             this->txn_pending_ = false;
-            this->note_drop_(LOG_STR("RX buffer full, dropped the request"));
+            this->note_fault_(LOG_STR("RX buffer full, dropped the request"));
           }
           break;
         }
@@ -266,7 +272,7 @@ void ModbusTcpUart::deliver_mbap_() {
         // [TCP 4.4.1.3] The client discards the response's unit. The hub expects the address it asked.
         this->txn_pending_ = false;
         if (!this->inject_rtu_(this->unit_, frame.pdu, frame.pdu_len)) {
-          this->note_drop_(LOG_STR("RX buffer full, dropped the response"));
+          this->note_fault_(LOG_STR("RX buffer full, dropped the response"));
         }
         break;
       }
@@ -355,7 +361,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   uart::UARTFlushResult sent = this->parent_->flush();
   // TIMEOUT: still queued on a link that is up.
   if (sent == uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED) {
-    this->note_drop_(LOG_STR("Send failed"));
+    this->note_fault_(LOG_STR("Send failed"));
     if (!this->server_) {
       this->txn_pending_ = false;
     }

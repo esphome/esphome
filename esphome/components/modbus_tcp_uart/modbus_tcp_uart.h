@@ -47,14 +47,17 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   void clear_tx_();
   bool serves_unit_(uint8_t unit) const;
   bool inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len);
+  // Expected drops (stale or stray frames) and faults (failed reads and sends, a full buffer) have their own rate
+  // limit, so frequent expected drops never hide a fault.
   void note_drop_(const LogString *message);
+  void note_fault_(const LogString *message);
 
   static constexpr size_t TCP_FRAME_SIZE = MBAP_HEADER_SIZE + MBAP_MAX_LENGTH - 1;
 
   tcp_uart::TcpUart *parent_;
   const uint8_t *units_{nullptr};
-  // One rate limit for all drop warnings.
   RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
+  RateLimiter<DROP_LOG_INTERVAL_MS> fault_log_;
   // Server: how long the next request waits for the reply.
   uint32_t reply_timeout_ms_{0};
   // Server: when the last request was handed to the hub.

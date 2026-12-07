@@ -339,18 +339,18 @@ TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersIsDropped) {
   EXPECT_EQ(link.available(), sizeof(write) + 3);
 }
 
-TEST(ModbusTcpUartServer, FailedReadWhileResyncingIsLogged) {
+TEST(ModbusTcpUartServer, ExpectedDropDoesNotHideAFault) {
   Pipe pipe;
   ServerLink link(&pipe);
-  const uint8_t bad[] = {0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03};
-  pipe.feed(bad, sizeof(bad));
-  link.loop();
-  link.clear_drop_log();  // the bad header was logged
+  static const uint8_t UNITS[] = {1};
+  link.set_units(UNITS, sizeof(UNITS));
+  link.push(4, 5, PDU, sizeof(PDU));
+  ASSERT_TRUE(link.drop_logged());
+  ASSERT_FALSE(link.fault_logged());
   pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
   pipe.fail_reads_ = true;
   link.loop();
-  EXPECT_TRUE(link.drop_logged());
-  EXPECT_EQ(link.available(), 0u);
+  EXPECT_TRUE(link.fault_logged());
 }
 
 TEST(ModbusTcpUartServer, BadProtocolIdSkipsOnlyThatFrame) {

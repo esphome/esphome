@@ -115,6 +115,7 @@ class ServerLink : public TestLink {
   void deliver() { this->deliver_mbap_(); }
   bool drop_logged() const { return !this->drop_log_.ready(App.get_loop_component_start_time()); }
   void clear_drop_log() { this->drop_log_.reset(); }
+  bool fault_logged() const { return !this->fault_log_.ready(App.get_loop_component_start_time()); }
 };
 
 }  // namespace esphome::modbus_tcp_uart::testing
