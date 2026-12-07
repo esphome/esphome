@@ -1,12 +1,12 @@
 """Tests for esp32.partition_table_labels()."""
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
 from esphome.components.esp32 import (
     KEY_CUSTOM_PARTITIONS,
-    KEY_PARTITION_TABLE_FILE,
     add_partition,
     partition_table_labels,
 )
@@ -40,10 +40,26 @@ def test_generated_table_labels(
     )
 
 
-def test_partition_table_file_gives_none(
-    set_core_config: Callable[..., None],
+@pytest.mark.parametrize(
+    ("config_file", "expected"),
+    [
+        (
+            "partition_labels_list.yaml",
+            {"otadata", "phy_init", "app0", "app1", "nvs", "fsdata"},
+        ),
+        ("partition_labels_csv.yaml", None),
+        ("partition_labels_pio_option_platformio.yaml", None),
+        (
+            "partition_labels_pio_option_esp_idf.yaml",
+            {"otadata", "phy_init", "app0", "app1", "nvs"},
+        ),
+    ],
+)
+def test_labels_after_codegen(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    expected: set[str] | None,
 ) -> None:
-    set_core_config(
-        PlatformFramework.ESP32_IDF, platform_data={KEY_PARTITION_TABLE_FILE: True}
-    )
-    assert partition_table_labels() is None
+    generate_main(component_config_path(config_file))
+    assert partition_table_labels() == expected
