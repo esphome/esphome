@@ -257,7 +257,7 @@ void LD2410SComponent::setup() {
 void LD2410SComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "LD2410S:");
 #ifdef USE_BINARY_SENSOR
-  LOG_BINARY_SENSOR("  ", "Has Target", this->target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Has Target", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
   LOG_SENSOR_WITH_DEDUP("  ", "Distance", this->distance_sensor_);
@@ -1306,7 +1306,7 @@ void LD2410SComponent::publish_thresholds_(uint8_t table) {
 
 void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
 #ifdef USE_BINARY_SENSOR
-  PUBLISH_STATE(this->target_binary_sensor_, target);
+  PUBLISH_STATE(this->has_target_binary_sensor_, target);
 #endif
 #ifdef USE_SENSOR
   // The module keeps reporting the last distance after the target left
