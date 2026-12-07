@@ -2,9 +2,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/uart/uart.h"
-#ifdef USE_VBUS_DATAGRAM
 #include "esphome/core/helpers.h"
-#endif
 
 #include <cstddef>
 #include <vector>
@@ -24,11 +22,12 @@ class VBusListener {
   void on_message(uint16_t command, uint16_t source, uint16_t dest, const std::vector<uint8_t> &message);
 
  protected:
+  static constexpr uint32_t SHORT_PAYLOAD_LOG_INTERVAL_MS = 60000;
+
+  RateLimiter<SHORT_PAYLOAD_LOG_INTERVAL_MS> short_payload_log_;
   uint16_t command_{0xffff};
   uint16_t source_{0xffff};
   uint16_t dest_{0xffff};
-
-  bool warned_short_message_{false};
 
   bool check_payload_size_(size_t actual, size_t expected);
   // Logs the source, destination and command filter; 0xffff means any.

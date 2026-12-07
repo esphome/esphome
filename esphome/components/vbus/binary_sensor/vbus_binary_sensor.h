@@ -10,10 +10,10 @@ namespace esphome::vbus {
 // bit order; only the offset of that byte within the payload differs per model.
 class DeltaSolErrorsBSensorBase : public VBusListener {
  public:
-  SUB_BINARY_SENSOR(s1_error)
-  SUB_BINARY_SENSOR(s2_error)
-  SUB_BINARY_SENSOR(s3_error)
-  SUB_BINARY_SENSOR(s4_error)
+  SUB_BINARY_SENSOR(sensor1_error)
+  SUB_BINARY_SENSOR(sensor2_error)
+  SUB_BINARY_SENSOR(sensor3_error)
+  SUB_BINARY_SENSOR(sensor4_error)
 
  protected:
   void dump_sensor_errors_(const LogString *model);

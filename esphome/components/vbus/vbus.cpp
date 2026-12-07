@@ -148,8 +148,7 @@ void VBus::loop() {
 bool VBusListener::check_payload_size_(size_t actual, size_t expected) {
   if (actual >= expected)
     return true;
-  if (!this->warned_short_message_) {
-    this->warned_short_message_ = true;
+  if (this->short_payload_log_.allow(App.get_loop_component_start_time())) {
     ESP_LOGW(TAG, "VBus payload too short: %zu bytes, expected at least %zu", actual, expected);
   }
   return false;

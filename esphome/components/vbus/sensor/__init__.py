@@ -70,46 +70,34 @@ _PUMP_SPEED_SCHEMA = sensor.sensor_schema(
 )
 _OPERATING_HOURS_SCHEMA = sensor.sensor_schema(kind=sensor.DURATION_H)
 
-# Each sensor key a model can have: (C++ setter name, schema).
+# Each sensor key a model can have and its schema; the C++ setter is set_<key>_sensor.
 SENSORS = {
-    CONF_TEMPERATURE_1: ("temperature1", _TEMPERATURE_SCHEMA),
-    CONF_TEMPERATURE_2: ("temperature2", _TEMPERATURE_SCHEMA),
-    CONF_TEMPERATURE_3: ("temperature3", _TEMPERATURE_SCHEMA),
-    CONF_TEMPERATURE_4: ("temperature4", _TEMPERATURE_SCHEMA),
-    CONF_TEMPERATURE_5: ("temperature5", _TEMPERATURE_SCHEMA),
-    CONF_PUMP_SPEED: ("pump_speed", _PUMP_SPEED_SCHEMA),
-    CONF_PUMP_SPEED_1: ("pump_speed1", _PUMP_SPEED_SCHEMA),
-    CONF_PUMP_SPEED_2: ("pump_speed2", _PUMP_SPEED_SCHEMA),
-    CONF_OPERATING_HOURS: ("operating_hours", _OPERATING_HOURS_SCHEMA),
-    CONF_OPERATING_HOURS_1: ("operating_hours1", _OPERATING_HOURS_SCHEMA),
-    CONF_OPERATING_HOURS_2: ("operating_hours2", _OPERATING_HOURS_SCHEMA),
-    CONF_HEAT_QUANTITY: (
-        "heat_quantity",
-        sensor.sensor_schema(
-            kind=sensor.ENERGY_WH, icon=ICON_RADIATOR, accuracy_decimals=0
-        ),
+    CONF_TEMPERATURE_1: _TEMPERATURE_SCHEMA,
+    CONF_TEMPERATURE_2: _TEMPERATURE_SCHEMA,
+    CONF_TEMPERATURE_3: _TEMPERATURE_SCHEMA,
+    CONF_TEMPERATURE_4: _TEMPERATURE_SCHEMA,
+    CONF_TEMPERATURE_5: _TEMPERATURE_SCHEMA,
+    CONF_PUMP_SPEED: _PUMP_SPEED_SCHEMA,
+    CONF_PUMP_SPEED_1: _PUMP_SPEED_SCHEMA,
+    CONF_PUMP_SPEED_2: _PUMP_SPEED_SCHEMA,
+    CONF_OPERATING_HOURS: _OPERATING_HOURS_SCHEMA,
+    CONF_OPERATING_HOURS_1: _OPERATING_HOURS_SCHEMA,
+    CONF_OPERATING_HOURS_2: _OPERATING_HOURS_SCHEMA,
+    CONF_HEAT_QUANTITY: sensor.sensor_schema(
+        kind=sensor.ENERGY_WH, icon=ICON_RADIATOR, accuracy_decimals=0
     ),
-    CONF_TIME: (
-        "time",
-        sensor.sensor_schema(
-            kind=sensor.DURATION_MIN,
-            icon=ICON_TIMER,
-            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-        ),
+    CONF_TIME: sensor.sensor_schema(
+        kind=sensor.DURATION_MIN,
+        icon=ICON_TIMER,
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
-    CONF_VERSION: (
-        "version",
-        sensor.sensor_schema(
-            accuracy_decimals=2,
-            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-        ),
+    CONF_VERSION: sensor.sensor_schema(
+        accuracy_decimals=2,
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
-    CONF_FLOW_RATE: (
-        "flow_rate",
-        sensor.sensor_schema(
-            accuracy_decimals=0,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
+    CONF_FLOW_RATE: sensor.sensor_schema(
+        accuracy_decimals=0,
+        state_class=STATE_CLASS_MEASUREMENT,
     ),
 }
 
@@ -193,7 +181,7 @@ def _model_schema(class_: cg.MockObjClass, keys: tuple[str, ...]) -> cv.Schema:
         {
             cv.GenerateID(): cv.declare_id(class_),
             cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-            **{cv.Optional(key): SENSORS[key][1] for key in keys},
+            **{cv.Optional(key): SENSORS[key] for key in keys},
         }
     )
 
@@ -230,15 +218,13 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
-    sensors = sensor.sub_sensors(config)
 
     if (model := MODELS.get(config[CONF_MODEL])) is not None:
         _, source, keys = model
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(source))
         cg.add(var.set_dest(0x0010))
-        for key in keys:
-            await sensors(key, getattr(var, f"set_{SENSORS[key][0]}_sensor"))
+        await sensor.sub_sensors(config, hub=var).each(*keys)
 
     else:
         cg.add_optional(var.set_command, config.get(CONF_COMMAND))

@@ -62,24 +62,21 @@ OPTION_SCHEMA = binary_sensor.binary_sensor_schema(
     entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
 )
 
-# Configuration key -> (schema of that value, C++ setter to pass it to)
+# Configuration key -> schema of that value; the C++ setter is set_<key>_binary_sensor
 BSENSOR_FIELDS = {
-    CONF_RELAY1: (RELAY_SCHEMA, "set_relay1_binary_sensor"),
-    CONF_RELAY2: (RELAY_SCHEMA, "set_relay2_binary_sensor"),
-    CONF_SENSOR1_ERROR: (ERROR_SCHEMA, "set_s1_error_binary_sensor"),
-    CONF_SENSOR2_ERROR: (ERROR_SCHEMA, "set_s2_error_binary_sensor"),
-    CONF_SENSOR3_ERROR: (ERROR_SCHEMA, "set_s3_error_binary_sensor"),
-    CONF_SENSOR4_ERROR: (ERROR_SCHEMA, "set_s4_error_binary_sensor"),
-    CONF_COLLECTOR_MAX: (OPTION_SCHEMA, "set_collector_max_binary_sensor"),
-    CONF_COLLECTOR_MIN: (OPTION_SCHEMA, "set_collector_min_binary_sensor"),
-    CONF_COLLECTOR_FROST: (OPTION_SCHEMA, "set_collector_frost_binary_sensor"),
-    CONF_TUBE_COLLECTOR: (OPTION_SCHEMA, "set_tube_collector_binary_sensor"),
-    CONF_RECOOLING: (OPTION_SCHEMA, "set_recooling_binary_sensor"),
-    CONF_HQM: (OPTION_SCHEMA, "set_hqm_binary_sensor"),
-    CONF_FROST_PROTECTION_ACTIVE: (
-        OPTION_SCHEMA,
-        "set_frost_protection_active_binary_sensor",
-    ),
+    CONF_RELAY1: RELAY_SCHEMA,
+    CONF_RELAY2: RELAY_SCHEMA,
+    CONF_SENSOR1_ERROR: ERROR_SCHEMA,
+    CONF_SENSOR2_ERROR: ERROR_SCHEMA,
+    CONF_SENSOR3_ERROR: ERROR_SCHEMA,
+    CONF_SENSOR4_ERROR: ERROR_SCHEMA,
+    CONF_COLLECTOR_MAX: OPTION_SCHEMA,
+    CONF_COLLECTOR_MIN: OPTION_SCHEMA,
+    CONF_COLLECTOR_FROST: OPTION_SCHEMA,
+    CONF_TUBE_COLLECTOR: OPTION_SCHEMA,
+    CONF_RECOOLING: OPTION_SCHEMA,
+    CONF_HQM: OPTION_SCHEMA,
+    CONF_FROST_PROTECTION_ACTIVE: OPTION_SCHEMA,
 }
 
 SENSOR_ERRORS = [
@@ -124,7 +121,7 @@ def _model_schema(model_class: MockObjClass, fields: list[str]) -> cv.Schema:
         {
             cv.GenerateID(): cv.declare_id(model_class),
             cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-            **{cv.Optional(field): BSENSOR_FIELDS[field][0] for field in fields},
+            **{cv.Optional(field): BSENSOR_FIELDS[field] for field in fields},
         }
     )
 
@@ -182,9 +179,7 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(source))
         cg.add(var.set_dest(0x0010))
-        sub_sensors = binary_sensor.sub_binary_sensors(config)
-        for field in fields:
-            await sub_sensors(field, getattr(var, BSENSOR_FIELDS[field][1]))
+        await binary_sensor.sub_binary_sensors(config, hub=var).each(*fields)
 
     vbus = await cg.get_variable(config[CONF_VBUS_ID])
     cg.add(vbus.register_listener(var))

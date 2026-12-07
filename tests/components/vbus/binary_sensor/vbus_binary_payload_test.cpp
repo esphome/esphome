@@ -21,8 +21,8 @@ template<typename T>
 void send_model(binary_sensor::BinarySensor *s1_error, binary_sensor::BinarySensor *s2_error,
                 std::vector<uint8_t> &short_payload, std::vector<uint8_t> &payload, bool &state_after_short) {
   T listener;
-  listener.set_s1_error_binary_sensor(s1_error);
-  listener.set_s2_error_binary_sensor(s2_error);
+  listener.set_sensor1_error_binary_sensor(s1_error);
+  listener.set_sensor2_error_binary_sensor(s2_error);
   listener.on_message(0x0100, 0x1121, 0x0010, short_payload);
   state_after_short = s1_error->has_state() || s2_error->has_state();
   listener.on_message(0x0100, 0x1121, 0x0010, payload);

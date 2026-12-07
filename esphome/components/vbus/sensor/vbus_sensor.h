@@ -10,17 +10,17 @@ namespace esphome::vbus {
 // the rest stay null and are skipped when publishing and logging.
 class DeltaSolSensorBase : public VBusListener {
  public:
-  SUB_SENSOR(temperature1)
-  SUB_SENSOR(temperature2)
-  SUB_SENSOR(temperature3)
-  SUB_SENSOR(temperature4)
-  SUB_SENSOR(pump_speed1)
-  SUB_SENSOR(pump_speed2)
-  SUB_SENSOR(operating_hours1)
-  SUB_SENSOR(operating_hours2)
+  SUB_SENSOR(temperature_1)
+  SUB_SENSOR(temperature_2)
+  SUB_SENSOR(temperature_3)
+  SUB_SENSOR(temperature_4)
+  SUB_SENSOR(pump_speed_1)
+  SUB_SENSOR(pump_speed_2)
+  SUB_SENSOR(operating_hours_1)
+  SUB_SENSOR(operating_hours_2)
   // Single relay models (CS2) use the unnumbered names of the first pump / hour counter.
-  void set_pump_speed_sensor(sensor::Sensor *sensor) { this->pump_speed1_sensor_ = sensor; }
-  void set_operating_hours_sensor(sensor::Sensor *sensor) { this->operating_hours1_sensor_ = sensor; }
+  void set_pump_speed_sensor(sensor::Sensor *sensor) { this->pump_speed_1_sensor_ = sensor; }
+  void set_operating_hours_sensor(sensor::Sensor *sensor) { this->operating_hours_1_sensor_ = sensor; }
   SUB_SENSOR(heat_quantity)
   SUB_SENSOR(time)
   SUB_SENSOR(version)
@@ -68,7 +68,7 @@ class DeltaSolCS4Sensor : public DeltaSolSensorBase {
  public:
   void dump_child_config() override { this->dump_cs4_sensors_(LOG_STR("Deltasol CS4")); }
   // Only the CS4 family has these fields.
-  SUB_SENSOR(temperature5)
+  SUB_SENSOR(temperature_5)
   SUB_SENSOR(flow_rate)
 
  protected:
