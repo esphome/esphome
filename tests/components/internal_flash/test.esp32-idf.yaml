@@ -1,0 +1,16 @@
+storage:
+  - platform: internal_flash
+    id: internal_flash_storage
+    size: 64KB
+  - platform: internal_flash
+    id: internal_flash_nvs
+    partition: nvs
+
+interval:
+  - interval: 10s
+    then:
+      - if:
+          condition:
+            storage.has_media: internal_flash_storage
+          then:
+            - logger.log: Internal flash ready
