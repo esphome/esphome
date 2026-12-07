@@ -18,7 +18,7 @@ modbus_tcp_uart:
     role: server
 
 modbus:
-  - id: modbus_bus
+  - id: tcp_client_hub
     uart_id: shelly_uart
   - id: answer_hub
     uart_id: answer
@@ -27,9 +27,3 @@ modbus:
 modbus_server:
   - id: answer_server
     modbus_id: answer_hub
-
-# Takes the name the generated array of served units would take.
-sensor:
-  - platform: template
-    id: answer_units
-    lambda: return 1;
