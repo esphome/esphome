@@ -365,6 +365,22 @@ TEST_F(TcpUartTwoClients, ReleasedTurnWhoseRestNeverComesEndsAfterTheTimeout) {
   EXPECT_EQ(received(this->a_), "<closed>");
 }
 
+TEST_F(TcpUartTwoClients, ReleasedTurnKeepsItsWholeUnreadRequestsPastTheTimeout) {
+  // Requests are two bytes. A consumer that parses in place answers "1." and leaves "2." unread.
+  send(this->a_, "1.2.");
+  this->wait_for_bytes(4);
+  send(this->b_, "hi");
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->uart_.consume(2);
+  this->uart_.release_turn();
+  // The next loop pass comes long after the turn timeout. "2." keeps A's turn until it is read.
+  this->at(5000);
+  this->deliver();
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->read_all(), "2.");
+  this->answer_then_expect("hi");
+}
+
 TEST_F(TcpUartTwoClients, ClosingDuringItsTurnDropsItsBytes) {
   send(this->a_, "abc");
   this->wait_for_bytes(3);
