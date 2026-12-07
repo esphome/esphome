@@ -88,6 +88,10 @@ async def _check_partition_exists(label: str) -> None:
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID], config[CONF_PARTITION])
     await cg.register_component(var, config)
+    if "ota" in CORE.loaded_integrations:
+        from esphome.components import ota
+
+        ota.request_partition_table_callback()
     if (size := config.get(CONF_SIZE)) is not None:
         try:
             esp32.add_partition(config[CONF_PARTITION], "data", "undefined", size)

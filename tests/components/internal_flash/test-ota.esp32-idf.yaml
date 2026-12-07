@@ -1,0 +1,9 @@
+packages:
+  internal_flash: !include test.esp32-idf.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+ota:
+  - platform: esphome
