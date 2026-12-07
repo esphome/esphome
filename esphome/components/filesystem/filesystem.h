@@ -218,19 +218,23 @@ class Filesystem : public Component {
   /// for the device.
   class Call {
    public:
-    explicit Call(Filesystem *fs) : fs_(fs), lock_(fs->mutex_, std::defer_lock) {
+    // The mutex is locked directly: std::unique_lock::lock() can throw, which links in libstdc++'s error strings
+    explicit Call(Filesystem *fs) : fs_(fs) {
       if (fs->device_->held_by_caller())
         return;
-      this->lock_.lock();
+      fs->mutex_.lock();
+      this->locked_ = true;
       this->entered_ = !fs->busy_;
       fs->busy_ = true;
     }
     ~Call() {
-      if (!this->entered_)
-        return;
-      if ((this->fs_->files_to_close_ | this->fs_->dirs_to_close_) != 0)
-        this->fs_->close_deferred_();
-      this->fs_->busy_ = false;
+      if (this->entered_) {
+        if ((this->fs_->files_to_close_ | this->fs_->dirs_to_close_) != 0)
+          this->fs_->close_deferred_();
+        this->fs_->busy_ = false;
+      }
+      if (this->locked_)
+        this->fs_->mutex_.unlock();
     }
     Call(const Call &) = delete;
     Call &operator=(const Call &) = delete;
@@ -239,7 +243,7 @@ class Filesystem : public Component {
 
    protected:
     Filesystem *fs_;
-    std::unique_lock<FsMutex> lock_;
+    bool locked_{false};
     bool entered_{false};
   };
 
