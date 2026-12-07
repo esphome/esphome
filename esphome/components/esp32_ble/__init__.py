@@ -672,6 +672,12 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
 
+    # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link
+    # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
+    if _has_gatt_client(CORE.config):
+        cg.add_define("USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE")
+        _wrap_bluedroid_symbols("btm_ble_conn_complete")
+
     # When PSRAM and BT are used together, Bluedroid should prefer SPIRAM for
     # heap allocations and use dynamic (heap-based) environment memory tables
     # instead of large static DRAM arrays. This frees ~40 kB of internal RAM.
@@ -777,5 +783,6 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "bluedroid_bond_keys.c": "USE_ESP32_BLE_BLUEDROID_BOND_KEYS",
         "bluedroid_gattc_queue.c": "USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE",
         "bluedroid_gattc_order.cpp": "USE_ESP32_BLE_GATTC_HANDLE_ORDER",
+        "bluedroid_conn_fail_handle.cpp": "USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE",
     }
 )
