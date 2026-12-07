@@ -21,7 +21,10 @@ constexpr uint8_t CONF_QUERY = 0x02;
 constexpr uint8_t DATAPOINT_REPORT = 0x07;
 constexpr uint8_t DATAPOINT_QUERY = 0x08;
 constexpr uint8_t WIFI_RSSI = 0x24;
+constexpr uint32_t HEARTBEAT_TIMEOUT_ID = 0;
+constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
 constexpr uint32_t DATAPOINT_DUMP_TIMEOUT_ID = 2;
+constexpr uint32_t INIT_RETRY_INTERVAL_ID = 4;
 constexpr uint8_t WEATHER_ENABLE = 0x20;
 constexpr uint8_t WEATHER_DATA = 0x21;
 constexpr uint8_t EXTENDED_SERVICES = 0x34;
@@ -66,6 +69,9 @@ class TuyaWeatherTest : public ::testing::Test {
 
   // The timers capture &sut_; drop them before the fixture dies
   void TearDown() override {
+    App.scheduler.cancel_timeout(&this->sut_, HEARTBEAT_TIMEOUT_ID);
+    App.scheduler.cancel_interval(&this->sut_, INIT_RETRY_INTERVAL_ID);
+    App.scheduler.cancel_interval(&this->sut_, WIFI_STATUS_INTERVAL_ID);
     App.scheduler.cancel_timeout(&this->sut_, DATAPOINT_DUMP_TIMEOUT_ID);
     App.scheduler.cancel_interval(&this->sut_, WEATHER_INTERVAL_ID);
     App.scheduler.cancel_interval(&this->sut_, WEATHER_RETRY_INTERVAL_ID);
