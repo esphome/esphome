@@ -2,6 +2,7 @@
 
 #include "bedjet_codec.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 
 namespace esphome::bedjet {
 
@@ -17,7 +18,7 @@ class BedJetClient : public Parented<BedJetHub> {
 
  protected:
   friend BedJetHub;
-  virtual std::string describe() = 0;
+  virtual const LogString *describe() const = 0;
 };
 
 }  // namespace esphome::bedjet

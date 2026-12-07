@@ -3,7 +3,7 @@
 
 namespace esphome::bedjet {
 
-std::string BedjetSensor::describe() { return "BedJet Sensor"; }
+const LogString *BedjetSensor::describe() const { return LOG_STR("BedJet Sensor"); }
 
 void BedjetSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "BedJet Sensor:");

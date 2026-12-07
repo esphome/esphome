@@ -502,7 +502,7 @@ void BedJetHub::dump_config() {
   LOG_UPDATE_INTERVAL(this);
   ESP_LOGCONFIG(TAG, "  Child components (%d):", this->children_.size());
   for (auto *child : this->children_) {
-    ESP_LOGCONFIG(TAG, "    - %s", child->describe().c_str());
+    ESP_LOGCONFIG(TAG, "    - %s", LOG_STR_ARG(child->describe()));
   }
   for (auto *child : this->children_)
     child->dump_child_config();

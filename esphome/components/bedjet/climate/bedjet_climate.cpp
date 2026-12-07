@@ -26,7 +26,7 @@ static inline BedjetButton heat_button(BedjetHeatMode mode) {
   return mode == HEAT_MODE_EXTENDED ? BTN_EXTHT : BTN_HEAT;
 }
 
-std::string BedJetClimate::describe() { return "BedJet Climate"; }
+const LogString *BedJetClimate::describe() const { return LOG_STR("BedJet Climate"); }
 
 void BedJetClimate::dump_config() {
   LOG_CLIMATE("", "BedJet Climate", this);
