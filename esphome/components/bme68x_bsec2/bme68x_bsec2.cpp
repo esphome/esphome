@@ -110,9 +110,7 @@ void BME68xBSEC2Component::dump_config() {
   LOG_SENSOR("  ", "Gas resistance", this->gas_resistance_sensor_);
   LOG_SENSOR("  ", "CO2 equivalent", this->co2_equivalent_sensor_);
   LOG_SENSOR("  ", "Breath VOC equivalent", this->breath_voc_equivalent_sensor_);
-  LOG_SENSOR("  ", "IAQ", this->iaq_sensor_);
-  LOG_SENSOR("  ", "IAQ static", this->iaq_static_sensor_);
-  LOG_SENSOR("  ", "Numeric IAQ accuracy", this->iaq_accuracy_sensor_);
+  this->dump_sub_sensors_(TAG);
 #endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "IAQ accuracy", this->iaq_accuracy_text_sensor_);

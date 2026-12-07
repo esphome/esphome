@@ -208,10 +208,7 @@ void SGP30Component::dump_config() {
     ESP_LOGCONFIG(TAG, "  Warm up time: %" PRIu32 "s", this->required_warm_up_time_);
   }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "eCO2 sensor", this->eco2_sensor_);
-  LOG_SENSOR("  ", "TVOC sensor", this->tvoc_sensor_);
-  LOG_SENSOR("  ", "eCO2 baseline sensor", this->eco2_baseline_sensor_);
-  LOG_SENSOR("  ", "TVOC baseline sensor", this->tvoc_baseline_sensor_);
+  this->dump_sub_sensors_(TAG);
   ESP_LOGCONFIG(TAG, "Store baseline: %s", YESNO(this->store_baseline_));
   if (this->humidity_sensor_ != nullptr && this->temperature_sensor_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  Compensation:");

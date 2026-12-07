@@ -156,9 +156,7 @@ void STCC4Component::dump_config() {
                   LOG_STR_ARG(this->humidity_source_sensor_->get_log_name()));
   }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void STCC4Component::update() {

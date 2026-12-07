@@ -61,12 +61,7 @@ void ADE7953::dump_config() {
   LOG_SENSOR("  ", "Current B Sensor", this->current_b_sensor_);
   LOG_SENSOR("  ", "Power Factor A Sensor", this->power_factor_a_sensor_);
   LOG_SENSOR("  ", "Power Factor B Sensor", this->power_factor_b_sensor_);
-  LOG_SENSOR("  ", "Apparent Power A Sensor", this->apparent_power_a_sensor_);
-  LOG_SENSOR("  ", "Apparent Power B Sensor", this->apparent_power_b_sensor_);
-  LOG_SENSOR("  ", "Active Power A Sensor", this->active_power_a_sensor_);
-  LOG_SENSOR("  ", "Active Power B Sensor", this->active_power_b_sensor_);
-  LOG_SENSOR("  ", "Rective Power A Sensor", this->reactive_power_a_sensor_);
-  LOG_SENSOR("  ", "Reactive Power B Sensor", this->reactive_power_b_sensor_);
+  this->dump_sub_sensors_(TAG);
   ESP_LOGCONFIG(TAG,
                 "  USE_ACC_ENERGY_REGS: %d\n"
                 "  PGA_V_8: 0x%X\n"

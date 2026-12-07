@@ -389,11 +389,7 @@ void SEN6XComponent::dump_config() {
   LOG_SENSOR("  ", "PM  4.0", this->pm_4_0_sensor_);
   LOG_SENSOR("  ", "PM 10.0", this->pm_10_0_sensor_);
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
-  LOG_SENSOR("  ", "PMC  0.5", this->pmc_0_5_sensor_);
-  LOG_SENSOR("  ", "PMC  1.0", this->pmc_1_0_sensor_);
-  LOG_SENSOR("  ", "PMC  2.5", this->pmc_2_5_sensor_);
-  LOG_SENSOR("  ", "PMC  4.0", this->pmc_4_0_sensor_);
-  LOG_SENSOR("  ", "PMC 10.0", this->pmc_10_0_sensor_);
+  this->dump_sub_sensors_(TAG);
 #endif
   LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
   LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);

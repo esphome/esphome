@@ -232,10 +232,7 @@ void BL0906::dump_config() {
     LOG_SENSOR("  ", "Energy", channel.energy);
   }
 
-  LOG_SENSOR("  ", "Total Power", this->total_power_sensor_);
-  LOG_SENSOR("  ", "Total Energy", this->total_energy_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 }  // namespace esphome::bl0906

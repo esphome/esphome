@@ -69,9 +69,7 @@ void BMI160Component::dump_config() {
   ESP_LOGCONFIG(TAG, "BMI160:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Acceleration X", this->acceleration_x_sensor_);
-  LOG_SENSOR("  ", "Acceleration Y", this->acceleration_y_sensor_);
-  LOG_SENSOR("  ", "Acceleration Z", this->acceleration_z_sensor_);
+  this->dump_sub_sensors_(TAG);
   LOG_SENSOR("  ", "Gyro X", this->gyroscope_x_sensor_);
   LOG_SENSOR("  ", "Gyro Y", this->gyroscope_y_sensor_);
   LOG_SENSOR("  ", "Gyro Z", this->gyroscope_z_sensor_);

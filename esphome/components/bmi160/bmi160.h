@@ -11,9 +11,9 @@ class BMI160Component final : public PollingComponent, public i2c::I2CDevice {
   // First so it packs into the padding after I2CDevice::address_
   bool setup_complete_{false};
 
-  SUB_SENSOR(acceleration_x)
-  SUB_SENSOR(acceleration_y)
-  SUB_SENSOR(acceleration_z)
+  SUB_SENSORS((acceleration_x, "Acceleration X"),  //
+              (acceleration_y, "Acceleration Y"),  //
+              (acceleration_z, "Acceleration Z"))
   SUB_SENSOR(temperature)
   SUB_SENSOR(gyroscope_x)
   SUB_SENSOR(gyroscope_y)

@@ -33,10 +33,7 @@ void MICS4514Component::dump_config() {
   LOG_UPDATE_INTERVAL(this);
   LOG_SENSOR("  ", "Nitrogen Dioxide", this->nitrogen_dioxide_sensor_);
   LOG_SENSOR("  ", "Carbon Monoxide", this->carbon_monoxide_sensor_);
-  LOG_SENSOR("  ", "Methane", this->methane_sensor_);
-  LOG_SENSOR("  ", "Ethanol", this->ethanol_sensor_);
-  LOG_SENSOR("  ", "Hydrogen", this->hydrogen_sensor_);
-  LOG_SENSOR("  ", "Ammonia", this->ammonia_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 void MICS4514Component::update() {
   if (!this->warmed_up_) {

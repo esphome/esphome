@@ -71,9 +71,9 @@ class BME68xBSEC2Component : public Component {
   SUB_SENSOR(pressure)
   SUB_SENSOR(humidity)
   SUB_SENSOR(gas_resistance)
-  SUB_SENSOR(iaq)
-  SUB_SENSOR(iaq_static)
-  SUB_SENSOR(iaq_accuracy)
+  SUB_SENSORS((iaq, "IAQ"),                //
+              (iaq_static, "IAQ static"),  //
+              (iaq_accuracy, "Numeric IAQ accuracy"))
   SUB_SENSOR(co2_equivalent)
   SUB_SENSOR(breath_voc_equivalent)
 #endif

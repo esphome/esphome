@@ -68,11 +68,11 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   SUB_SENSOR(pm_4_0)
   SUB_SENSOR(pm_10_0)
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
-  SUB_SENSOR(pmc_0_5)
-  SUB_SENSOR(pmc_1_0)
-  SUB_SENSOR(pmc_2_5)
-  SUB_SENSOR(pmc_4_0)
-  SUB_SENSOR(pmc_10_0)
+  SUB_SENSORS((pmc_0_5, "PMC  0.5"),  //
+              (pmc_1_0, "PMC  1.0"),  //
+              (pmc_2_5, "PMC  2.5"),  //
+              (pmc_4_0, "PMC  4.0"),  //
+              (pmc_10_0, "PMC 10.0"))
 #endif
   SUB_SENSOR(temperature)
   SUB_SENSOR(humidity)

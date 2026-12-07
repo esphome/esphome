@@ -14,11 +14,11 @@ class SPS30Component final : public PollingComponent, public sensirion_common::S
   SUB_SENSOR(pm_4_0)
   SUB_SENSOR(pm_10_0)
   SUB_SENSOR(pmc_0_5)
-  SUB_SENSOR(pmc_1_0)
-  SUB_SENSOR(pmc_2_5)
-  SUB_SENSOR(pmc_4_0)
-  SUB_SENSOR(pmc_10_0)
-  SUB_SENSOR(pm_size)
+  SUB_SENSORS((pmc_1_0, "PM1.0 Number Concentration"),  //
+              (pmc_2_5, "PM2.5 Number Concentration"),  //
+              (pmc_4_0, "PM4 Number Concentration"),    //
+              (pmc_10_0, "PM10 Number Concentration"),  //
+              (pm_size, "PM typical size"))
 
  public:
   void set_auto_cleaning_interval(uint32_t auto_cleaning_interval) { fan_interval_ = auto_cleaning_interval; }
