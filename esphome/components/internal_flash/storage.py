@@ -26,14 +26,16 @@ def _validate_size(value: int) -> int:
 
 
 def _validate_label(value: str) -> str:
-    # The label is written into the partition table CSV, which splits on commas, strips spaces and skips "#" lines
+    # The label is written into the partition table CSV, which splits on commas, strips spaces and skips "#" lines.
+    # ESP-IDF stops a label at a null byte.
     if (
         value != value.strip()
         or value.startswith("#")
-        or any(c in value for c in ",\r\n")
+        or any(c == "," or ord(c) < 0x20 for c in value)
     ):
         raise cv.Invalid(
-            "A partition label cannot contain a comma or a line break, start with '#', or start or end with a space"
+            "A partition label cannot contain a comma or a control character, start with '#', or start or end with a "
+            "space"
         )
     return value
 

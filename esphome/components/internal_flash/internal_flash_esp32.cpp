@@ -13,8 +13,6 @@ ESPHOME_LOG_TAG(TAG, "internal_flash");
 
 using storage::StorageError;
 
-// Bytes an encrypted partition is written in
-static constexpr uint16_t ENCRYPTED_WRITE_SIZE = 16;
 // A large erase is split so the watchdog is fed between parts
 static constexpr uint32_t ERASE_CHUNK_BYTES = 64 * 1024;
 
@@ -46,11 +44,14 @@ void InternalFlash::setup() {
     this->mark_failed(LOG_STR("Data partition not found"));
     return;
   }
+  // Erased encrypted flash does not read back as 0xFF, and a write is not limited to clearing bits
+  if (this->partition_->encrypted) {
+    this->mark_failed(LOG_STR("Encrypted partitions are not supported"));
+    return;
+  }
   auto &geometry = this->geometry_;
   geometry.block_size = this->partition_->erase_size;
   geometry.block_count = this->partition_->size / this->partition_->erase_size;
-  if (this->partition_->encrypted)
-    geometry.program_size = ENCRYPTED_WRITE_SIZE;
   geometry.flags = storage::BLOCK_FLAG_NEEDS_ERASE;
   if (this->partition_->readonly)
     geometry.flags |= storage::BLOCK_FLAG_READ_ONLY;
@@ -60,8 +61,7 @@ void InternalFlash::setup() {
 void InternalFlash::dump_config() {
   ESP_LOGCONFIG(TAG, "Internal flash:\n  Partition: %s", this->label_);
   if (this->partition_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Address: 0x%06" PRIX32 "\n  Encrypted: %s", this->partition_->address,
-                  YESNO(this->partition_->encrypted));
+    ESP_LOGCONFIG(TAG, "  Address: 0x%06" PRIX32, this->partition_->address);
   }
   this->dump_geometry_(TAG);
 }
