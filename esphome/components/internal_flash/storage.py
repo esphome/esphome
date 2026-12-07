@@ -2,7 +2,8 @@ import esphome.codegen as cg
 from esphome.components import esp32, storage
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_SIZE
-from esphome.core import EsphomeError
+from esphome.core import CORE, EsphomeError
+from esphome.coroutine import CoroPriority, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -74,6 +75,16 @@ FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
 )
 
 
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _check_partition_exists(label: str) -> None:
+    labels = esp32.partition_table_labels()
+    if labels is not None and label not in labels:
+        raise EsphomeError(
+            f"internal_flash: Partition '{label}' is not in the partition table. Set '{CONF_SIZE}' to add it, or "
+            "list it under 'partitions' in 'esp32'."
+        )
+
+
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID], config[CONF_PARTITION])
     await cg.register_component(var, config)
@@ -84,3 +95,5 @@ async def to_code(config: ConfigType) -> None:
             raise EsphomeError(
                 f"internal_flash: {err} Remove '{CONF_SIZE}' to use the existing partition."
             ) from err
+    else:
+        CORE.add_job(_check_partition_exists, config[CONF_PARTITION])
