@@ -30,10 +30,10 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
 /// Log a run of count sensor pointers declared next to each other by SUB_SENSORS(); used by its dump method.
 #ifdef USE_ESP8266
 /// labels is one flash string with a NUL after each label.
-void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, uint8_t count);
+void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count);
 #else
 /// One label pointer per sensor, so each label can share storage with an identical string.
-void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, uint8_t count);
+void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, size_t count);
 #endif
 
 /**
@@ -68,7 +68,7 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
 #ifdef USE_ESP8266
 #define ESPHOME_SUB_SENSORS_PACKED_(name, label) label "\0"
 #define ESPHOME_SUB_SENSORS_LABELS_(...) \
-  static constexpr char LABELS[] PROGMEM = ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_PACKED_, __VA_ARGS__);
+  const char *const LABELS = LOG_STR_LITERAL(ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_PACKED_, __VA_ARGS__));
 #else
 #define ESPHOME_SUB_SENSORS_LABEL_(name, label) label,
 #define ESPHOME_SUB_SENSORS_LABELS_(...) \

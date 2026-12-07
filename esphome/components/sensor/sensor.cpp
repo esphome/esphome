@@ -10,7 +10,7 @@ namespace esphome::sensor {
 ESPHOME_LOG_TAG(TAG, "sensor");
 
 #ifdef USE_ESP8266
-void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, uint8_t count) {
+void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count) {
   do {
     log_sensor(tag, "  ", labels, *sensors++);
     while (progmem_read_byte(reinterpret_cast<const uint8_t *>(labels++)) != 0) {
@@ -18,7 +18,7 @@ void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors
   } while (--count);
 }
 #else
-void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, uint8_t count) {
+void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, size_t count) {
   do {
     log_sensor(tag, "  ", *labels++, *sensors++);
   } while (--count);
