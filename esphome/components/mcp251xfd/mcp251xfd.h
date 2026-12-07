@@ -3,6 +3,7 @@
 #include "esphome/components/canbus/canbus.h"
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/gpio.h"
+#include "esphome/core/helpers.h"
 #include "mcp251xfd_defs.h"
 
 namespace esphome::mcp251xfd {
@@ -30,9 +31,8 @@ class MCP251XFD : public canbus::Canbus,
   uint32_t data_bit_timing_;
   uint32_t transmitter_delay_compensation_;
   uint32_t last_trec_{0};
-  // Start one interval back so the first fault logs and the first mode check runs at once.
-  uint32_t last_fault_log_time_{0u - FAULT_LOG_INTERVAL_MS};
-  uint32_t last_mode_check_time_{0u - MODE_RECOVERY_INTERVAL_MS};
+  RateLimiter<FAULT_LOG_INTERVAL_MS> fault_log_;
+  RateLimiter<MODE_RECOVERY_INTERVAL_MS> mode_check_;
   // Latched flags are polled, so these count observations rather than exact losses.
   uint32_t rx_overrun_count_{0};
   uint32_t bus_error_count_{0};
@@ -56,7 +56,6 @@ class MCP251XFD : public canbus::Canbus,
   bool read_registers_(uint16_t address, uint8_t *data, size_t length);
   bool read_register_(uint16_t address, uint32_t &value);
   bool set_comm_fault_(const LogString *reason);
-  bool should_log_fault_(uint32_t now);
   bool recover_mode_if_needed_(bool bus_off, bool retry_due);
   // Writes length bytes that follow two free bytes at transfer, which hold the command.
   void write_transfer_(uint16_t address, uint8_t *transfer, size_t length);

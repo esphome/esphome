@@ -5,7 +5,7 @@ esp32:
   board: esp32dev
   framework:
     type: esp-idf
-    version: 5.4.2
+    version: 5.4.3
 
 wifi:
   ssid: test

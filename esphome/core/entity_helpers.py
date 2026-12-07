@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 import functools
 from importlib import import_module
@@ -33,14 +33,16 @@ from esphome.const import (
     CONF_VISUAL,
     CONF_WEB_SERVER,
     CONF_WEB_SERVER_ID,
-    CONF_ZIGBEE_BINARY_SENSOR,
-    CONF_ZIGBEE_ID,
-    CONF_ZIGBEE_NUMBER,
-    CONF_ZIGBEE_SENSOR,
-    CONF_ZIGBEE_SWITCH,
     UNIT_CELSIUS,
 )
-from esphome.core import CORE, ID, CoroPriority, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    app_lists,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.core.config import (
     DEVICE_CLASS_MAX_LENGTH,
     ICON_MAX_LENGTH,
@@ -55,15 +57,9 @@ from esphome.cpp_generator import (
     add,
     get_variable,
 )
-from esphome.cpp_types import TEMPERATURE_UNITS, App
+from esphome.cpp_types import TEMPERATURE_UNITS
 import esphome.final_validate as fv
-from esphome.helpers import (
-    cpp_string_escape,
-    fnv1_hash,
-    fnv1_hash_object_id,
-    sanitize,
-    snake_case,
-)
+from esphome.helpers import cpp_string_escape, fnv1_hash_name, sanitize, snake_case
 from esphome.loader import get_component, get_platform
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType, EntityMetadata, Expression, SafeExpType
@@ -72,12 +68,81 @@ _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "entity_string_pool"
 
+_OBJECT_ID_DOMAIN = "entity_object_ids"
+
+
+@dataclass
+class ObjectIdEntity:
+    """An entity tracked by the sanitized object_id its name resolves to."""
+
+    name: str
+    config: ConfigType
+
+
+# (device_id, platform, sanitized object_id) -> entities resolving to it
+_get_object_id_registry = core_data_accessor(
+    _OBJECT_ID_DOMAIN, dict[tuple[str, str, str], list[ObjectIdEntity]]
+)
+
+
+def validate_no_object_id_conflicts(
+    reason: str,
+    conflict_filter: Callable[[str, list[ObjectIdEntity], ConfigType], bool]
+    | None = None,
+) -> Callable[[ConfigType], ConfigType]:
+    """Create a final-validate step that rejects entities with colliding object_ids.
+
+    Entity keys are hashed from the raw name, so names that only differ in characters
+    lost during sanitizing (for example two UTF-8 names) validate fine in general.
+    Components that still address entities by the sanitized object_id string must
+    reject those configs until they are migrated to raw names.
+
+    Args:
+        reason: One sentence stating what the component builds from the object_id,
+            e.g. "mqtt builds default topics from the entity object_id"
+        conflict_filter: Optional predicate receiving the platform, the colliding
+            entities and the component config; return False when the component is
+            not affected
+
+    Returns:
+        A validator function for use as (or within) FINAL_VALIDATE_SCHEMA
+    """
+
+    def validator(config: ConfigType) -> ConfigType:
+        # Skip in testing_mode, which is used for grouped component testing
+        if CORE.testing_mode:
+            return config
+        conflicts = {
+            key: entities
+            for key, entities in _get_object_id_registry().items()
+            if len(entities) > 1
+            and (conflict_filter is None or conflict_filter(key[1], entities, config))
+        }
+        if not conflicts:
+            return config
+        lines = [f"{reason}, so these entities would conflict:"]
+        lines.extend(
+            f"  - {platform} entities "
+            + ", ".join(f"'{e.name}'" for e in entities)
+            + (f" on device '{device_id}'" if device_id else "")
+            + f" share the object_id '{object_id}'"
+            for (device_id, platform, object_id), entities in conflicts.items()
+        )
+        lines.append(
+            "To fix: Add unique ASCII characters (e.g., '1', '2', or 'A', 'B') "
+            "to distinguish the names"
+        )
+        raise cv.Invalid("\n".join(lines))
+
+    return validator
+
+
 # Private config keys for storing registered string indices
 _KEY_DC_IDX = "_entity_dc_idx"
 _KEY_UOM_IDX = "_entity_uom_idx"
 _KEY_ICON_IDX = "_entity_icon_idx"
 _KEY_ENTITY_NAME = "_entity_name"
-_KEY_OBJECT_ID_HASH = "_entity_object_id_hash"
+_KEY_ENTITY_KEY = "_entity_key"
 
 # Bit layout for entity_fields in configure_entity_().
 # Keep in sync with ENTITY_FIELD_*_SHIFT constants in esphome/core/entity_base.h
@@ -93,11 +158,8 @@ _KEY_INTERNAL = "_entity_internal"
 _KEY_DISABLED_BY_DEFAULT = "_entity_disabled_by_default"
 _KEY_ENTITY_CATEGORY = "_entity_category"
 
-# Private config key for the App.register_<method> entry point.
-# When set, finalize_entity_strings() emits a single combined call
-# `App.register_<method>(var, name, hash, packed)` instead of separate
-# `App.register_<method>(var)` and `var->configure_entity_(...)` calls.
-_KEY_REGISTER_METHOD = "_entity_register_method"
+_APPLICATION = MockObj("esphome::Application", "::")
+_KEY_APP_LIST = "_entity_app_list"
 
 # Maximum unique strings per category (8-bit index, 0 = not set)
 _MAX_DEVICE_CLASSES = 0xFF  # 255
@@ -120,11 +182,7 @@ class EntityStringPool:
     tables_registered: bool = False
 
 
-def _get_pool() -> EntityStringPool:
-    """Get or create the entity string pool from CORE.data."""
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = EntityStringPool()
-    return CORE.data[DOMAIN]
+_get_pool = core_data_accessor(DOMAIN, EntityStringPool)
 
 
 def _ensure_tables_registered() -> None:
@@ -319,14 +377,8 @@ def _describe_packed_flags(config: ConfigType, entity_category: int) -> str:
 
 
 def queue_entity_register(method_name: str, config: ConfigType) -> None:
-    """Defer ``App.register_<method_name>(var)`` emission to ``finalize_entity_strings``.
-
-    When the deferred call is emitted, it is folded with ``configure_entity_`` into
-    a single ``App.register_<method_name>(var, name, hash, packed)`` call site,
-    which removes one statement and one method dispatch per entity from the
-    generated ``main.cpp``.
-    """
-    config[_KEY_REGISTER_METHOD] = method_name
+    """Add the entity to the ``App`` list of ``method_name`` in ``finalize_entity_strings``."""
+    config[_KEY_APP_LIST] = method_name
 
 
 def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
@@ -335,14 +387,13 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     Call this at the end of each component's setup function, after
     setup_entity() and any register_device_class/register_unit_of_measurement calls.
 
-    If queue_entity_register() was called for this entity, emits one combined call
-    ``App.register_<method>(var, name, hash, packed)``. Otherwise falls back to a
-    standalone ``var->configure_entity_(name, hash, packed)``.
+    Emits ``Application::configure_<entity>(var, ...)`` and adds the entity to its ``App`` list
+    when queue_entity_register() was called for it, otherwise ``var->configure_entity_(...)``.
     """
     entity_name = RawExpression(
         f"ESPHOME_PSTR({cpp_string_escape(config[_KEY_ENTITY_NAME])})"
     )
-    object_id_hash = config[_KEY_OBJECT_ID_HASH]
+    entity_key = config[_KEY_ENTITY_KEY]
     dc_idx = config.get(_KEY_DC_IDX, 0)
     uom_idx = config.get(_KEY_UOM_IDX, 0)
     icon_idx = config.get(_KEY_ICON_IDX, 0)
@@ -359,60 +410,33 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     )
     # Build inline comment describing the packed flags for readability
     comment = _describe_packed_flags(config, entity_category)
-    register_method = config.get(_KEY_REGISTER_METHOD)
-    if register_method is not None:
-        expr = getattr(App, f"register_{register_method}")(
-            var, entity_name, object_id_hash, packed
+    if (app_list := config.get(_KEY_APP_LIST)) is not None:
+        app_lists.add_entity(app_list, var)
+        expr = getattr(_APPLICATION, f"configure_{app_list}")(
+            var, entity_name, entity_key, packed
         )
     else:
-        expr = var.configure_entity_(entity_name, object_id_hash, packed)
+        expr = var.configure_entity_(entity_name, entity_key, packed)
     if comment:
         add(RawStatement(f"{expr};  // {comment}"))
     else:
         add(expr)
 
 
-def get_base_entity_object_id(
+def get_base_entity_name(
     name: str, friendly_name: str | None, device_name: str | None = None
 ) -> str:
-    """Calculate the base object ID for an entity that will be set via set_object_id().
+    """Return the base name whose hash becomes this entity's key on the device.
 
-    This function calculates what object_id_c_str_ should be set to in C++.
+    Follows the name selection in C++ EntityBase::configure_entity_() (entity_base.cpp):
+    entity name, then sub-device name, then friendly name, then the device name.
 
-    The C++ EntityBase::write_object_id_to() (entity_base.cpp) works as:
-    - If !has_own_name && is_name_add_mac_suffix_enabled():
-        return str_sanitize(str_snake_case(App.get_friendly_name()))  // Dynamic
-    - Else:
-        return object_id_c_str_ ?? ""  // What we set via set_object_id()
-
-    Since we're calculating what to pass to set_object_id(), we always need to
-    generate the object_id the same way, regardless of name_add_mac_suffix setting.
-
-    Args:
-        name: The entity name (empty string if no name)
-        friendly_name: The friendly name from CORE.friendly_name
-        device_name: The device name if entity is on a sub-device
-
-    Returns:
-        The base object ID to use for duplicate checking and to pass to set_object_id()
+    This is a config-time approximation for duplicate checking: when
+    name_add_mac_suffix is enabled the device appends the MAC suffix at runtime,
+    which is unknown here and identical for every entity on the device, so
+    ignoring it cannot change whether two entities collide with each other.
     """
-
-    if name:
-        # Entity has its own name (has_own_name will be true)
-        base_str = name
-    elif device_name:
-        # Entity has empty name and is on a sub-device
-        # C++ EntityBase::set_name() uses device->get_name() when device is set
-        base_str = device_name
-    elif friendly_name:
-        # Entity has empty name (has_own_name will be false)
-        # C++ uses App.get_friendly_name() which returns friendly_name or device name
-        base_str = friendly_name
-    else:
-        # Fallback to device name
-        base_str = CORE.name
-
-    return sanitize(snake_case(base_str))
+    return name or device_name or friendly_name or CORE.name
 
 
 def setup_entity(var_or_platform, config=None, platform=None):
@@ -471,15 +495,15 @@ async def _setup_entity_impl(var: MockObj, config: ConfigType, platform: str) ->
         device: MockObj = await get_variable(device_id_obj)
         add(var.set_device_(device))
 
-    # Pre-compute entity name and object_id hash for configure_entity_()
+    # Pre-compute entity name and entity key for configure_entity_()
     # which is emitted later by finalize_entity_strings().
-    # For named entities: pre-compute hash from entity name
-    # For empty-name entities: pass 0, C++ calculates hash at runtime from
-    # device name, friendly_name, or app name (bug-for-bug compatibility)
+    # For named entities: pre-compute the key from the raw entity name
+    # For empty-name entities: pass 0, C++ calculates the key at runtime from
+    # device name, friendly_name, or app name
     entity_name = config[CONF_NAME]
-    object_id_hash = fnv1_hash_object_id(entity_name) if entity_name else 0
+    entity_key = fnv1_hash_name(entity_name) if entity_name else 0
     config[_KEY_ENTITY_NAME] = entity_name
-    config[_KEY_OBJECT_ID_HASH] = object_id_hash
+    config[_KEY_ENTITY_KEY] = entity_key
     # Store flags for packing into configure_entity_()
     config[_KEY_DISABLED_BY_DEFAULT] = int(config[CONF_DISABLED_BY_DEFAULT])
     if CONF_INTERNAL in config:
@@ -544,28 +568,88 @@ class FollowEntity:
         add(getattr(source, self.callback)(*args, callback))
 
 
+class _HubSetter:
+    """Default ``setter`` of ``SubEntities``: the bound hub's ``set_<key>_<domain>``."""
+
+
+HUB_SETTER = _HubSetter()
+
+
 @dataclass(frozen=True, slots=True)
 class SubEntities:
     """Create the child entity configured under key, set parent (if bound) and pass it to setter.
 
     Returns None only when key is absent. ``apply``/``publish`` are documented on ``create``.
+    An omitted setter is ``set_<key>_<domain>`` on ``hub``, or on ``parent`` when no hub is bound.
     """
 
     new_entity: Callable[..., Awaitable[MockObj]]
     config: ConfigType
     parent: MockObj | ID | None = None
     apply_entity: ApplyEntity | None = None
+    hub: MockObj | ID | None = None
+    domain: str | None = None
 
-    async def __call__(
+    async def __call__(  # pylint: disable=keyword-arg-before-vararg
         self,
         key: str,
-        setter: Callable[[MockObj], Expression] | None,
+        setter: Callable[[MockObj], Expression] | _HubSetter | None = HUB_SETTER,
         *args: SafeExpType,
         **kwargs: Any,
     ) -> MockObj | None:
         if (conf := self.config.get(key)) is None:
             return None
+        if setter is HUB_SETTER:
+            setter = await self.hub_setter(key)
         return await self.create(conf, setter, *args, **kwargs)
+
+    async def each(self, *keys: str) -> list[MockObj | None]:
+        """Create each configured key's entity and pass it to the hub's ``set_<key>_<domain>``."""
+        return [await self(key) for key in keys]
+
+    async def indexed(
+        self,
+        groups: Sequence[str],
+        *keys: str,
+        prefix: str = "",
+        config_order: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        """Create each configured group's ``keys`` (or the group itself when none are given).
+
+        The entity goes to ``hub.set_<prefix>_<key>_<domain>(index, entity)``, index being the
+        group's position in ``groups``; ``kwargs`` go to ``create``. ``config_order`` creates a
+        group's entities in the order the user wrote them instead of the order of ``keys``.
+        """
+        if not keys and not prefix:
+            raise ValueError("indexed() without keys needs prefix=")
+        for index, group in enumerate(groups):
+            if (group_conf := self.config.get(group)) is None:
+                continue
+            if not keys:
+                setter = await self.hub_setter(prefix)
+                await self.create(
+                    group_conf, functools.partial(setter, index), **kwargs
+                )
+                continue
+            ordered = [k for k in group_conf if k in keys] if config_order else keys
+            for key in ordered:
+                if (conf := group_conf.get(key)) is not None:
+                    setter = await self.hub_setter(f"{prefix}_{key}" if prefix else key)
+                    await self.create(conf, functools.partial(setter, index), **kwargs)
+
+    async def hub_setter(self, key: str) -> MockObj:
+        """``set_<key>_<domain>`` of the bound hub, or of the parent when no hub is bound."""
+        if self.domain is None:
+            raise ValueError(
+                f"{key}: this helper has no domain to derive a setter; pass one"
+            )
+        hub = self.hub if self.hub is not None else self.parent
+        if hub is None:
+            raise ValueError(f"{key}: pass a setter, or bind hub= to derive it")
+        if isinstance(hub, ID):
+            hub = await get_variable(hub)
+        return getattr(hub, f"set_{key}_{self.domain}")
 
     async def create(
         self,
@@ -665,6 +749,9 @@ class SubEntities:
 def inherit_property_from(property_to_inherit, parent_id_property, transform=None):
     """Validator that inherits a configuration property from another entity, for use with FINAL_VALIDATE_SCHEMA.
     If a property is already set, it will not be inherited.
+    The parent's own inheritance chain is followed, so inheriting from a parent that
+    inherits the property itself does not depend on which component is final-validated
+    first (see resolve_inherited_property).
     Keyword arguments:
     property_to_inherit -- the name or path of the property to inherit, e.g. CONF_ICON or [CONF_SENSOR, 0, CONF_ICON]
                            (the parent must exist, otherwise nothing is done).
@@ -691,14 +778,15 @@ def inherit_property_from(property_to_inherit, parent_id_property, transform=Non
 
             # Get config for the parent entity
             parent_id = _walk_config(config, parent_id_property)
-            parent_config = fv.get_declaring_config(parent_id, fconf)
+            # Resolve the value through the parent's own inherit_property_from chain, so the
+            # property is inherited even when the parent has not been final-validated yet.
+            value = resolve_inherited_property(parent_id, property)
 
             # If parent sensor has the property set, inherit it
-            if property in parent_config:
+            if value is not None and value is not UNRESOLVED_PROPERTY:
                 this_config = _walk_config(
                     fv.get_declaring_config(config[CONF_ID], fconf), property_path
                 )
-                value = parent_config[property]
                 if transform:
                     value = transform(value, config)
                 this_config[property] = value
@@ -912,16 +1000,13 @@ def entity_duplicate_validator(
             # Use the device ID string directly for uniqueness
             device_id = device_id_obj.id
 
-        # Calculate what object_id will actually be used
-        # This handles empty names correctly by using device/friendly names
-        name_key = get_base_entity_object_id(
-            entity_name, CORE.friendly_name, device_name
-        )
+        # Hash the same raw name the device hashes into the entity key at runtime.
+        # This handles empty names correctly by using device/friendly names.
+        base_name = get_base_entity_name(entity_name, CORE.friendly_name, device_name)
+        name_hash = fnv1_hash_name(base_name)
 
-        # Check for duplicates by the FNV-1 hash of the object_id, which is the entity
-        # key that routes state to API clients. This rejects names that sanitize to the
-        # same object_id, and also two different object_ids whose 32-bit hashes collide.
-        name_hash = fnv1_hash(name_key)
+        # Check for duplicates: two entities on the same device and key namespace must not
+        # share an entity key, since the key is what routes state to API clients
         unique_key = (device_id, key_namespace or platform, name_hash)
         if unique_key in CORE.unique_ids:
             # Get the existing entity metadata
@@ -953,26 +1038,14 @@ def entity_duplicate_validator(
                 else f"across the {existing_platform} and {platform} platforms"
             )
 
-            # Distinguish names that sanitize to the same object_id from a genuine
-            # 32-bit hash collision between two different object_ids
+            # Different names can only clash here through a genuine hash collision
             collision_msg = ""
             if entity_name != existing_name:
-                existing_object_id = get_base_entity_object_id(
-                    existing_name, CORE.friendly_name, existing_device or None
+                collision_msg = (
+                    f"\n  The names '{entity_name}' and '{existing_name}' produce the"
+                    f"\n  same entity key hash ({name_hash:#010x})."
+                    "\n  To fix: Rename one of the entities"
                 )
-                if existing_object_id == name_key:
-                    collision_msg = (
-                        f"\n  Original names: '{entity_name}' and '{existing_name}'"
-                        f"\n  Both convert to ASCII ID: '{name_key}'"
-                        "\n  To fix: Add unique ASCII characters (e.g., '1', '2', or 'A', 'B')"
-                        "\n          to distinguish them"
-                    )
-                else:
-                    collision_msg = (
-                        f"\n  The object_ids '{name_key}' and '{existing_object_id}'"
-                        f"\n  produce the same entity key hash ({name_hash:#010x})."
-                        "\n  To fix: Rename one of the entities"
-                    )
 
             # Skip duplicate entity name validation when testing_mode is enabled
             # This flag is used for grouped component testing
@@ -983,6 +1056,13 @@ def entity_duplicate_validator(
                     f"Each entity on a device must have a unique name {scope}."
                     f"{collision_msg}"
                 )
+
+        # Track entities by sanitized object_id for validate_no_object_id_conflicts();
+        # scoped per device and platform, as strict as configs were before raw-name keys.
+        object_id = sanitize(snake_case(base_name))
+        _get_object_id_registry().setdefault(
+            (device_id, platform, object_id), []
+        ).append(ObjectIdEntity(base_name, config))
 
         # Store metadata about this entity
         entity_metadata: EntityMetadata = {
@@ -1096,7 +1176,6 @@ def mqtt_component_class(name: str) -> MockObjClass:
 ZIGBEE_MAX_EP_NUMBER = 239
 
 _zigbee_ns = cg.esphome_ns.namespace("zigbee")
-_ZigbeeComponent = _zigbee_ns.class_("ZigbeeComponent", cg.Component)
 ZIGBEE_REPORT = _zigbee_ns.enum("ZigbeeReportT").options(
     "coordinator", "enable", "force", "default", prefix="ZIGBEE_REPORT_"
 )
@@ -1122,7 +1201,6 @@ def zigbee_base_entity_schema(cluster_options: list[str] | None = None) -> cv.Sc
             ),
             cv.Optional(CONF_ENDPOINT): cv.All(
                 cv.requires_component("zigbee"),
-                cv.requires_component("esp32"),
                 cv.int_range(1, ZIGBEE_MAX_EP_NUMBER),
             ),
             cv.Optional(CONF_USE_DEVICE_TYPE): cv.All(
@@ -1148,43 +1226,13 @@ def zigbee_base_entity_schema(cluster_options: list[str] | None = None) -> cv.Sc
 
 
 ZIGBEE_BASE_ENTITY_SCHEMA = zigbee_base_entity_schema()
-
-# Entity platform -> (config key, zigbee C++ class, esp32 cluster options). A
-# unit test checks each class against the owning declaration in zigbee_zephyr.
-_ZIGBEE_ENTITY_CLASSES = {
-    "binary_sensor": (
-        CONF_ZIGBEE_BINARY_SENSOR,
-        "ZigbeeBinarySensor",
-        ["generic", "device_class"],
-    ),
-    "sensor": (
-        CONF_ZIGBEE_SENSOR,
-        "ZigbeeSensor",
-        ["generic", "device_class", "power_config"],
-    ),
-    "switch": (CONF_ZIGBEE_SWITCH, "ZigbeeSwitch", ["generic", "on_off"]),
-    "number": (CONF_ZIGBEE_NUMBER, "ZigbeeNumber", ["generic"]),
-}
-
-
-def _zigbee_entity_schema(platform: str) -> cv.Schema:
-    conf_key, class_name, cluster_options = _ZIGBEE_ENTITY_CLASSES[platform]
-    return zigbee_base_entity_schema(cluster_options).extend(
-        {
-            cv.OnlyWith(CONF_ZIGBEE_ID, ["nrf52", "zigbee"]): cv.use_id(
-                _ZigbeeComponent
-            ),
-            cv.OnlyWith(conf_key, ["nrf52", "zigbee"]): cv.declare_id(
-                _zigbee_ns.class_(class_name, cg.Component)
-            ),
-        }
-    )
-
-
-ZIGBEE_BINARY_SENSOR_SCHEMA = _zigbee_entity_schema("binary_sensor")
-ZIGBEE_SENSOR_SCHEMA = _zigbee_entity_schema("sensor")
-ZIGBEE_SWITCH_SCHEMA = _zigbee_entity_schema("switch")
-ZIGBEE_NUMBER_SCHEMA = _zigbee_entity_schema("number")
+ZIGBEE_BINARY_SENSOR_SCHEMA = zigbee_base_entity_schema(["generic", "device_class"])
+ZIGBEE_SENSOR_SCHEMA = zigbee_base_entity_schema(
+    ["generic", "device_class", "power_config"]
+)
+ZIGBEE_SWITCH_SCHEMA = zigbee_base_entity_schema(["generic", "on_off"])
+ZIGBEE_NUMBER_SCHEMA = zigbee_base_entity_schema(["generic"])
+ZIGBEE_LIGHT_SCHEMA = ZIGBEE_BASE_ENTITY_SCHEMA
 
 
 def lazy_load_validator(

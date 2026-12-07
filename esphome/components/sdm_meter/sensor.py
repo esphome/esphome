@@ -18,27 +18,8 @@ from esphome.const import (
     CONF_REACTIVE_POWER,
     CONF_TOTAL_POWER,
     CONF_VOLTAGE,
-    DEVICE_CLASS_APPARENT_POWER,
-    DEVICE_CLASS_CURRENT,
-    DEVICE_CLASS_ENERGY,
-    DEVICE_CLASS_FREQUENCY,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_POWER_FACTOR,
-    DEVICE_CLASS_REACTIVE_POWER,
-    DEVICE_CLASS_VOLTAGE,
     ICON_CURRENT_AC,
     ICON_FLASH,
-    STATE_CLASS_MEASUREMENT,
-    STATE_CLASS_TOTAL_INCREASING,
-    UNIT_AMPERE,
-    UNIT_DEGREES,
-    UNIT_HERTZ,
-    UNIT_KILOVOLT_AMPS_REACTIVE_HOURS,
-    UNIT_KILOWATT_HOURS,
-    UNIT_VOLT,
-    UNIT_VOLT_AMPS,
-    UNIT_VOLT_AMPS_REACTIVE,
-    UNIT_WATT,
 )
 from esphome.types import ConfigType
 
@@ -51,48 +32,24 @@ SDMMeter = sdm_meter_ns.class_(
 )
 
 PHASE_SENSORS = {
-    CONF_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=2,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
-    ),
-    CONF_CURRENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_AMPERE,
-        accuracy_decimals=3,
-        device_class=DEVICE_CLASS_CURRENT,
-        state_class=STATE_CLASS_MEASUREMENT,
-    ),
-    CONF_ACTIVE_POWER: sensor.sensor_schema(
-        unit_of_measurement=UNIT_WATT,
-        accuracy_decimals=2,
-        device_class=DEVICE_CLASS_POWER,
-        state_class=STATE_CLASS_MEASUREMENT,
-    ),
+    CONF_VOLTAGE: sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=2),
+    CONF_CURRENT: sensor.sensor_schema(kind=sensor.CURRENT, accuracy_decimals=3),
+    CONF_ACTIVE_POWER: sensor.sensor_schema(kind=sensor.POWER, accuracy_decimals=2),
     CONF_APPARENT_POWER: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT_AMPS,
-        accuracy_decimals=2,
-        device_class=DEVICE_CLASS_APPARENT_POWER,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.APPARENT_POWER, accuracy_decimals=2
     ),
     CONF_REACTIVE_POWER: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT_AMPS_REACTIVE,
-        accuracy_decimals=2,
-        device_class=DEVICE_CLASS_REACTIVE_POWER,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.REACTIVE_POWER, accuracy_decimals=2
     ),
     CONF_POWER_FACTOR: sensor.sensor_schema(
-        accuracy_decimals=3,
-        device_class=DEVICE_CLASS_POWER_FACTOR,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.POWER_FACTOR, accuracy_decimals=3
     ),
     CONF_PHASE_ANGLE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_DEGREES,
-        icon=ICON_FLASH,
-        accuracy_decimals=3,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.ANGLE, icon=ICON_FLASH, accuracy_decimals=3
     ),
 }
+
+PHASES = (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
 
 PHASE_SCHEMA = cv.Schema(
     {cv.Optional(sensor): schema for sensor, schema in PHASE_SENSORS.items()}
@@ -102,43 +59,24 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(SDMMeter),
-            cv.Optional(CONF_PHASE_A): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_B): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_C): PHASE_SCHEMA,
+            **cv.indexed_keys(PHASES, PHASE_SCHEMA),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_HERTZ,
-                icon=ICON_CURRENT_AC,
-                accuracy_decimals=3,
-                device_class=DEVICE_CLASS_FREQUENCY,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=3
             ),
             cv.Optional(CONF_TOTAL_POWER): sensor.sensor_schema(
-                unit_of_measurement=UNIT_WATT,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_POWER,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.POWER, accuracy_decimals=2
             ),
             cv.Optional(CONF_IMPORT_ACTIVE_ENERGY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_KILOWATT_HOURS,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_ENERGY,
-                state_class=STATE_CLASS_TOTAL_INCREASING,
+                kind=sensor.ENERGY_KWH, accuracy_decimals=2
             ),
             cv.Optional(CONF_EXPORT_ACTIVE_ENERGY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_KILOWATT_HOURS,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_ENERGY,
-                state_class=STATE_CLASS_TOTAL_INCREASING,
+                kind=sensor.ENERGY_KWH, accuracy_decimals=2
             ),
             cv.Optional(CONF_IMPORT_REACTIVE_ENERGY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_KILOVOLT_AMPS_REACTIVE_HOURS,
-                accuracy_decimals=2,
-                state_class=STATE_CLASS_TOTAL_INCREASING,
+                kind=sensor.REACTIVE_ENERGY_KVARH, accuracy_decimals=2
             ),
             cv.Optional(CONF_EXPORT_REACTIVE_ENERGY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_KILOVOLT_AMPS_REACTIVE_HOURS,
-                accuracy_decimals=2,
-                state_class=STATE_CLASS_TOTAL_INCREASING,
+                kind=sensor.REACTIVE_ENERGY_KVARH, accuracy_decimals=2
             ),
         }
     )
@@ -157,20 +95,14 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     var = await modbus.new_modbus_client_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TOTAL_POWER, var.set_total_power_sensor)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(CONF_IMPORT_ACTIVE_ENERGY, var.set_import_active_energy_sensor)
-    await sensors(CONF_EXPORT_ACTIVE_ENERGY, var.set_export_active_energy_sensor)
-    await sensors(CONF_IMPORT_REACTIVE_ENERGY, var.set_import_reactive_energy_sensor)
-    await sensors(CONF_EXPORT_REACTIVE_ENERGY, var.set_export_reactive_energy_sensor)
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.each(
+        CONF_TOTAL_POWER,
+        CONF_FREQUENCY,
+        CONF_IMPORT_ACTIVE_ENERGY,
+        CONF_EXPORT_ACTIVE_ENERGY,
+        CONF_IMPORT_REACTIVE_ENERGY,
+        CONF_EXPORT_REACTIVE_ENERGY,
+    )
 
-    for i, phase in enumerate([CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C]):
-        if phase not in config:
-            continue
-
-        phase_config = config[phase]
-        for sensor_type in PHASE_SENSORS:
-            if sensor_type in phase_config:
-                sens = await sensor.new_sensor(phase_config[sensor_type])
-                cg.add(getattr(var, f"set_{sensor_type}_sensor")(i, sens))
+    await sensors.indexed(PHASES, *PHASE_SENSORS)

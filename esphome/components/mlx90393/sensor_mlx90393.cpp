@@ -14,9 +14,7 @@ static constexpr uint32_t VERIFY_SETTINGS_TIMEOUT_ID = 0;
 PROGMEM_STRING_TABLE(SettingStrings, "gain", "resolution", "oversampling", "digital filtering",
                      "temperature oversampling", "temperature compensation", "hallconf", "error", "unknown");
 
-const LogString *settings_to_string(MLX90393Setting setting) {
-  return SettingStrings::get_log_str(static_cast<uint8_t>(setting), SettingStrings::LAST_INDEX);
-};
+const LogString *settings_to_string(MLX90393Setting setting) { return SettingStrings::get_log_str(setting); };
 
 bool MLX90393Cls::transceive(const uint8_t *request, size_t request_size, uint8_t *response, size_t response_size) {
   i2c::ErrorCode e = this->write(request, request_size);
@@ -113,10 +111,10 @@ void MLX90393Cls::dump_config() {
     return;
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "X Axis", this->x_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->y_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->z_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->t_sensor_);
+  LOG_SENSOR("  ", "X Axis", this->x_axis_sensor_);
+  LOG_SENSOR("  ", "Y Axis", this->y_axis_sensor_);
+  LOG_SENSOR("  ", "Z Axis", this->z_axis_sensor_);
+  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
 }
 
 void MLX90393Cls::update() {
@@ -124,10 +122,10 @@ void MLX90393Cls::update() {
 
   if (this->mlx_.readData(data) == MLX90393::STATUS_OK) {
     ESP_LOGD(TAG, "received %f %f %f", data.x, data.y, data.z);
-    PUBLISH_STATE(this->x_sensor_, data.x);
-    PUBLISH_STATE(this->y_sensor_, data.y);
-    PUBLISH_STATE(this->z_sensor_, data.z);
-    PUBLISH_STATE(this->t_sensor_, data.t);
+    PUBLISH_STATE(this->x_axis_sensor_, data.x);
+    PUBLISH_STATE(this->y_axis_sensor_, data.y);
+    PUBLISH_STATE(this->z_axis_sensor_, data.z);
+    PUBLISH_STATE(this->temperature_sensor_, data.t);
     this->status_clear_warning();
   } else {
     ESP_LOGE(TAG, "failed to read data");

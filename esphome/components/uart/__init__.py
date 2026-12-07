@@ -1,5 +1,7 @@
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
+from enum import Enum
+import itertools
 from logging import getLogger
 import math
 import re
@@ -40,11 +42,15 @@ from esphome.const import (
     CONF_DUMMY_RECEIVER,
     CONF_DUMMY_RECEIVER_ID,
     CONF_FLOW_CONTROL_PIN,
+    CONF_HARDWARE_UART,
     CONF_ID,
+    CONF_INVERTED,
     CONF_LAMBDA,
     CONF_MODE,
     CONF_NUMBER,
     CONF_OPEN_DRAIN,
+    CONF_OTA,
+    CONF_PLATFORM,
     CONF_PORT,
     CONF_PULLDOWN,
     CONF_PULLUP,
@@ -59,8 +65,15 @@ from esphome.const import (
     PLATFORM_HOST,
     PlatformFramework,
 )
-from esphome.core import CORE, ID, CoroPriority, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 import esphome.final_validate as fv
+from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 from esphome.yaml_util import make_data_base
 
@@ -85,6 +98,9 @@ LibreTinyUARTComponent = uart_ns.class_(
     "LibreTinyUARTComponent", UARTComponent, cg.Component
 )
 HostUartComponent = uart_ns.class_("HostUartComponent", UARTComponent, cg.Component)
+ZephyrUARTComponent = uart_ns.class_("ZephyrUARTComponent", UARTComponent, cg.Component)
+# Base of UARTs without a wire (uart_virtual.h)
+VirtualUARTComponent = uart_ns.class_("VirtualUARTComponent", UARTComponent)
 
 
 NATIVE_UART_CLASSES = (
@@ -92,7 +108,32 @@ NATIVE_UART_CLASSES = (
     str(ESP8266UartComponent),
     str(RP2UartComponent),
     str(LibreTinyUARTComponent),
+    str(ZephyrUARTComponent),
 )
+
+# Baud rates the nRF UARTE has a BAUDRATE register setting for
+NRF52_BAUD_RATES = (
+    1200,
+    2400,
+    4800,
+    9600,
+    14400,
+    19200,
+    28800,
+    31250,
+    38400,
+    56000,
+    57600,
+    76800,
+    115200,
+    230400,
+    250000,
+    460800,
+    921600,
+    1000000,
+)
+# UARTE1 shares no registers with the console UART (UARTE0), SPIM2 or the TWIMs
+NRF52_UART_NODE = "uart1"
 
 HOST_BAUD_RATES = [
     50,
@@ -128,7 +169,7 @@ HOST_BAUD_RATES = [
 ]
 
 UARTDevice = uart_ns.class_("UARTDevice")
-UARTDebugger = uart_ns.class_("UARTDebugger", cg.Component, automation.Action)
+UARTDebugger = uart_ns.class_("UARTDebugger", automation.FiringComponent)
 UARTDummyReceiver = uart_ns.class_("UARTDummyReceiver", cg.Component)
 MULTI_CONF = True
 MULTI_CONF_NO_DEFAULT = True
@@ -163,6 +204,89 @@ def validate_rx_pin(value):
     return value
 
 
+# (tx, rx) pin pairs that ESP8266UartComponent::setup() gives to a hardware UART; an unused pin matches any
+ESP8266_SERIAL_PINS = ((1, 3), (15, 13))
+ESP8266_SERIAL1_PINS = ((2, 8),)
+
+
+def esp8266_hardware_uart_pins(
+    tx_num: int | None, rx_num: int | None, pairs: tuple[tuple[int, int], ...]
+) -> bool:
+    return any(
+        (tx_num is None or tx_num == tx) and (rx_num is None or rx_num == rx)
+        for tx, rx in pairs
+    )
+
+
+CONF_AUTO_BAUD_SYNC_BYTE = "auto_baud_sync_byte"
+# Matches SW_SERIAL_EDGE_MODE_MAX_BAUD; auto baud times edges, so it needs the edge decoder
+ESP8266_EDGE_MODE_MAX_BAUD = 19200
+# Runs up to 4 bits still decode at a 12% rate error
+AUTO_BAUD_MAX_SYNC_RUN = 4
+
+
+def validate_auto_baud(config: ConfigType) -> ConfigType:
+    if (sync := config.get(CONF_AUTO_BAUD_SYNC_BYTE)) is None:
+        return config
+    tx_num = config[CONF_TX_PIN][CONF_NUMBER] if CONF_TX_PIN in config else None
+    rx_num = config[CONF_RX_PIN][CONF_NUMBER]
+    if esp8266_hardware_uart_pins(
+        tx_num, rx_num, ESP8266_SERIAL_PINS + ESP8266_SERIAL1_PINS
+    ):
+        raise cv.Invalid(
+            f"{CONF_AUTO_BAUD_SYNC_BYTE} needs software serial; these pins use a hardware UART",
+            [CONF_AUTO_BAUD_SYNC_BYTE],
+        )
+    if config[CONF_BAUD_RATE] > ESP8266_EDGE_MODE_MAX_BAUD:
+        raise cv.Invalid(
+            f"{CONF_AUTO_BAUD_SYNC_BYTE} works up to {ESP8266_EDGE_MODE_MAX_BAUD} baud",
+            [CONF_AUTO_BAUD_SYNC_BYTE],
+        )
+    data_bits = config[CONF_DATA_BITS]
+    if sync >> data_bits:
+        raise cv.Invalid(
+            f"Sync byte 0x{sync:02X} does not fit in {data_bits} data bits",
+            [CONF_AUTO_BAUD_SYNC_BYTE],
+        )
+    # The frame is timed from the start bit to its last edge, which must be at or after the last data bit
+    frame = [0] + [(sync >> i) & 1 for i in range(data_bits)]
+    if (parity := config[CONF_PARITY]) != "NONE":
+        frame.append((sync.bit_count() + (parity == "ODD")) & 1)
+    frame.append(1)  # stop bit
+    last_edge = max(i for i in range(1, len(frame)) if frame[i] != frame[i - 1])
+    if last_edge < data_bits:
+        raise cv.Invalid(
+            f"Sync byte 0x{sync:02X} ends in a long run of ones, too few edges to time; "
+            "use a byte with alternating bits such as 0x55",
+            [CONF_AUTO_BAUD_SYNC_BYTE],
+        )
+    # The sync byte itself is decoded at the nominal rate, so its runs must be short
+    longest = max(len(list(run)) for _, run in itertools.groupby(frame))
+    if longest > AUTO_BAUD_MAX_SYNC_RUN:
+        raise cv.Invalid(
+            f"Sync byte 0x{sync:02X} has a run of {longest} equal bits, too long to decode off the nominal rate; "
+            "use a byte with alternating bits such as 0x55",
+            [CONF_AUTO_BAUD_SYNC_BYTE],
+        )
+    return config
+
+
+def _validate_auto_baud_sync_bytes(config: ConfigType) -> None:
+    # The sync byte is a build-wide constant shared by every software UART
+    if CONF_AUTO_BAUD_SYNC_BYTE not in config:
+        return
+    syncs = {
+        conf[CONF_AUTO_BAUD_SYNC_BYTE]
+        for conf in fv.full_config.get().get(DOMAIN, [])
+        if CONF_AUTO_BAUD_SYNC_BYTE in conf
+    }
+    if len(syncs) > 1:
+        raise cv.Invalid(
+            f"All UARTs with {CONF_AUTO_BAUD_SYNC_BYTE} must use the same byte",
+            [CONF_AUTO_BAUD_SYNC_BYTE],
+        )
+
+
 def validate_host_config(config):
     if CORE.is_host:
         if CONF_TX_PIN in config or CONF_RX_PIN in config:
@@ -178,7 +302,8 @@ def validate_host_config(config):
 
 
 def validate_rx_buffer_size(config):
-    if CORE.is_esp32:
+    # Without an RX pin the buffer is not used
+    if CORE.is_esp32 and CONF_RX_PIN in config:
         # ESP32 UART hardware FIFO is 128 bytes (LP UART is 16 bytes, but we use 128 as safe minimum)
         # rx_buffer_size must be greater than the hardware FIFO length
         min_buffer_size = 128
@@ -189,6 +314,42 @@ def validate_rx_buffer_size(config):
                 config[CONF_RX_BUFFER_SIZE],
                 min_buffer_size,
             )
+    return config
+
+
+def validate_nrf52_config(config: ConfigType) -> ConfigType:
+    if not CORE.is_nrf52:
+        return config
+    from esphome.components.nrf52.const import VARIANT_NRF52840
+    from esphome.components.nrf52.framework import get_nrf52_variant
+
+    if get_nrf52_variant() != VARIANT_NRF52840:
+        raise cv.Invalid("A hardware UART is supported only on the nRF52840")
+    if config[CONF_BAUD_RATE] not in NRF52_BAUD_RATES:
+        raise cv.Invalid(
+            f"The nRF52 UART supports only these baud rates: {', '.join(map(str, NRF52_BAUD_RATES))}",
+            path=[CONF_BAUD_RATE],
+        )
+    if config[CONF_DATA_BITS] != 8:
+        raise cv.Invalid(
+            "The nRF52 UART supports only 8 data bits", path=[CONF_DATA_BITS]
+        )
+    if config[CONF_PARITY] not in ("NONE", "EVEN"):
+        raise cv.Invalid(
+            "The nRF52 UART supports only NONE or EVEN parity", path=[CONF_PARITY]
+        )
+    if CONF_RX_PIN in config and config[CONF_RX_BUFFER_SIZE] == 0:
+        raise cv.Invalid(
+            "The nRF52 UART needs an rx_buffer_size above 0 to receive",
+            path=[CONF_RX_BUFFER_SIZE],
+        )
+    for key in (CONF_TX_PIN, CONF_RX_PIN):
+        if (pin := config.get(key)) is None:
+            continue
+        if pin.get(CONF_INVERTED):
+            raise cv.Invalid("The nRF52 UART cannot invert a pin", path=[key])
+        if pin[CONF_MODE].get(CONF_OPEN_DRAIN):
+            raise cv.Invalid("The nRF52 UART cannot drive a pin open drain", path=[key])
     return config
 
 
@@ -203,6 +364,8 @@ def _uart_declare_type(value):
         return cv.declare_id(LibreTinyUARTComponent)(value)
     if CORE.is_host:
         return cv.declare_id(HostUartComponent)(value)
+    if CORE.using_zephyr:
+        return cv.declare_id(ZephyrUARTComponent)(value)
     raise NotImplementedError
 
 
@@ -258,7 +421,11 @@ DEFAULT_DEBUG_OUTPUT = "UARTDebug::log_hex(direction, bytes, ':', debug_prefix);
 DEFAULT_SEQUENCE = [{CONF_LAMBDA: make_data_base(DEFAULT_DEBUG_OUTPUT)}]
 
 
-def maybe_empty_debug(value):
+@schema_extractor("schema")
+def maybe_empty_debug(value: ConfigType | None) -> ConfigType:
+    # A bare `debug:` is valid; the schema dumper still walks DEBUG_SCHEMA
+    if value is SCHEMA_EXTRACT:
+        return DEBUG_SCHEMA
     if value is None:
         value = {}
     return DEBUG_SCHEMA(value)
@@ -291,7 +458,7 @@ DEBUG_SCHEMA = cv.Schema(
         ),
         cv.Optional(
             CONF_SEQUENCE, default=DEFAULT_SEQUENCE
-        ): automation.validate_automation(),
+        ): automation.validate_automation(single=True),
         cv.Optional(CONF_DUMMY_RECEIVER, default=False): cv.boolean,
         cv.GenerateID(CONF_DUMMY_RECEIVER_ID): cv.declare_id(UARTDummyReceiver),
         cv.Optional(CONF_DEBUG_PREFIX, default=""): cv.string,
@@ -332,11 +499,17 @@ CONFIG_SCHEMA = cv.All(
                 UART_PARITY_OPTIONS, upper=True
             ),
             cv.Optional(CONF_DEBUG): maybe_empty_debug,
+            cv.Optional(CONF_AUTO_BAUD_SYNC_BYTE): cv.All(
+                cv.only_on_esp8266, cv.hex_uint8_t
+            ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.has_at_least_one_key(CONF_TX_PIN, CONF_RX_PIN, CONF_PORT),
     validate_host_config,
+    cv.key_requires(CONF_AUTO_BAUD_SYNC_BYTE, CONF_RX_PIN),
+    validate_auto_baud,
     validate_rx_buffer_size,
+    validate_nrf52_config,
 )
 
 
@@ -365,8 +538,83 @@ def _libretiny_hardware_uart(config: ConfigType) -> "HardwareUart | None":
 
 
 def _final_validate(config: ConfigType) -> None:
+    _validate_auto_baud_sync_bytes(config)
     if CORE.is_libretiny:
         _validate_libretiny_pins(config)
+    if CORE.is_nrf52:
+        others = [
+            other
+            for other in fv.full_config.get().get(DOMAIN, [])
+            if other[CONF_ID] != config[CONF_ID]
+            and (CONF_TX_PIN in other or CONF_RX_PIN in other)
+        ]
+        if others:
+            raise cv.Invalid(
+                f"Only one hardware UART is supported on the nRF52; {others[0][CONF_ID]} already uses it"
+            )
+        if CONF_TX_PIN in config or CONF_RX_PIN in config:
+            _validate_nrf52_uart_free(fv.full_config.get())
+
+
+def _validate_nrf52_uart_free(full_config: ConfigType) -> None:
+    """Refuse other users of the UARTE that the hardware UART takes."""
+    from esphome.components.nrf52.const import CONF_TRANSPORT
+
+    for ota in full_config.get(CONF_OTA, []):
+        if (
+            ota.get(CONF_PLATFORM) == "zephyr_mcumgr"
+            and ota.get(CONF_TRANSPORT, {}).get(CONF_HARDWARE_UART) == "UART1"
+        ):
+            raise cv.Invalid(
+                "The nRF52 hardware UART uses UART1, which zephyr_mcumgr OTA also uses for its transport; "
+                "set the OTA transport's hardware_uart to another port"
+            )
+
+
+def _add_nrf52_uart_overlay(config: ConfigType) -> None:
+    """Route UARTE1 to the configured pins."""
+    from esphome.components.zephyr import zephyr_add_overlay, zephyr_add_prj_conf
+
+    zephyr_add_prj_conf("SERIAL", True)
+    zephyr_add_prj_conf("UART_INTERRUPT_DRIVEN", True)
+    zephyr_add_prj_conf("RING_BUFFER", True)
+    # Nordic SoCs default this off; setup() and load_settings() call uart_configure()
+    zephyr_add_prj_conf("UART_USE_RUNTIME_CONFIGURE", True)
+    groups = []
+    for signal, key in (("UART_TX", CONF_TX_PIN), ("UART_RX", CONF_RX_PIN)):
+        if (pin := config.get(key)) is None:
+            continue
+        number = pin[CONF_NUMBER]
+        bias = ""
+        if pin[CONF_MODE].get(CONF_PULLUP):
+            bias = "bias-pull-up;"
+        elif pin[CONF_MODE].get(CONF_PULLDOWN):
+            bias = "bias-pull-down;"
+        groups.append((f"<NRF_PSEL({signal}, {number // 32}, {number % 32})>", bias))
+
+    def group_block(low_power: bool) -> str:
+        return "".join(
+            f"group{index} {{ psels = {psel}; {bias}{' low-power-enable;' if low_power else ''} }};"
+            for index, (psel, bias) in enumerate(groups, start=1)
+        )
+
+    node = NRF52_UART_NODE
+    zephyr_add_overlay(
+        f"""
+            &pinctrl {{
+                {node}_esphome_default: {node}_esphome_default {{ {group_block(False)} }};
+                {node}_esphome_sleep: {node}_esphome_sleep {{ {group_block(True)} }};
+            }};
+            &{node} {{
+                compatible = "nordic,nrf-uarte";
+                status = "okay";
+                current-speed = <{config[CONF_BAUD_RATE]}>;
+                pinctrl-0 = <&{node}_esphome_default>;
+                pinctrl-1 = <&{node}_esphome_sleep>;
+                pinctrl-names = "default", "sleep";
+            }};
+        """
+    )
 
 
 def _validate_libretiny_pins(config: ConfigType) -> None:
@@ -423,38 +671,45 @@ def _validate_libretiny_pins(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
-async def debug_to_code(config, parent):
-    trigger = cg.new_Pvariable(config[CONF_TRIGGER_ID], parent)
-    await cg.register_component(trigger, config)
-    for action in config[CONF_SEQUENCE]:
-        await automation.build_automation(
-            trigger,
-            [
-                (UARTDirection, "direction"),
-                (cg.std_vector.template(cg.uint8), "bytes"),
-                (cg.StringRef, "debug_prefix"),
-            ],
-            action,
-        )
-    cg.add(trigger.set_direction(config[CONF_DIRECTION]))
+async def debug_to_code(config: ConfigType, parent: cg.MockObj) -> None:
+    # The debugger is named by the debug block's trigger_id
+    sequence = {**config[CONF_SEQUENCE], CONF_TRIGGER_ID: config[CONF_TRIGGER_ID]}
+    # A sequence that defers (delay, ble_client actions) keeps its arguments, so only it needs its own copy
+    bytes_type = cg.std_vector.template(cg.uint8)
+    if not automation.has_non_synchronous_actions(config[CONF_SEQUENCE]):
+        bytes_type = bytes_type.operator("ref").operator("const")
+    debugger = await automation.build_component_automation(
+        sequence,
+        automation.FireCallback,
+        template_args=[UARTDebugger],
+        args=[
+            (UARTDirection, "direction"),
+            (bytes_type, "bytes"),
+            (cg.StringRef, "debug_prefix"),
+        ],
+        ctor_args=[parent],
+    )
+    cg.add(debugger.set_direction(config[CONF_DIRECTION]))
     after = config[CONF_AFTER]
-    cg.add(trigger.set_after_bytes(after[CONF_BYTES]))
-    cg.add(trigger.set_after_timeout(after[CONF_TIMEOUT]))
+    cg.add(debugger.set_after_bytes(after[CONF_BYTES]))
+    cg.add(debugger.set_after_timeout(after[CONF_TIMEOUT]))
     if delimiter := after.get(CONF_DELIMITER):
         table = cg.shared_progmem_array(
             "uart_debug_delimiter", cg.uint8, [int(b) for b in delimiter]
         )
-        cg.add(trigger.set_after_delimiter(table, len(delimiter)))
+        cg.add(debugger.set_after_delimiter(table, len(delimiter)))
     if config[CONF_DUMMY_RECEIVER]:
         dummy = cg.new_Pvariable(config[CONF_DUMMY_RECEIVER_ID], parent)
         await cg.register_component(dummy, {})
     if debug_prefix := config[CONF_DEBUG_PREFIX]:
-        cg.add(trigger.set_debug_prefix(debug_prefix))
+        cg.add(debugger.set_debug_prefix(debug_prefix))
     cg.add_define("USE_UART_DEBUGGER")
 
 
 async def to_code(config):
     cg.add_global(uart_ns.using)
+    # A hardware UART is configured; uart can also be loaded only for virtual UARTs
+    cg.add_define("USE_UART_HARDWARE")
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 
@@ -494,11 +749,11 @@ async def to_code(config):
     if CONF_DEBUG in config:
         await debug_to_code(config[CONF_DEBUG], var)
 
-    # ESP8266: Enable the Arduino Serial objects that might be used based on pin config
-    # The C++ code selects hardware serial at runtime based on these pin combinations:
-    # - Serial (UART0): TX=1 or null, RX=3 or null
-    # - Serial (UART0 swap): TX=15 or null, RX=13 or null
-    # - Serial1: TX=2 or null, RX=8 or null
+    if (sync := config.get(CONF_AUTO_BAUD_SYNC_BYTE)) is not None:
+        cg.add_define("USE_UART_AUTO_BAUD")
+        cg.add_define("UART_AUTO_BAUD_SYNC_BYTE", sync)
+
+    # ESP8266: Enable the Arduino Serial objects that setup() may pick for these pins
     if CORE.is_esp8266:
         from esphome.components.esp8266.const import enable_serial, enable_serial1
 
@@ -506,15 +761,21 @@ async def to_code(config):
         rx_num = config[CONF_RX_PIN][CONF_NUMBER] if CONF_RX_PIN in config else None
 
         # Check if this config could use Serial (UART0 regular or swap)
-        if (tx_num is None or tx_num in (1, 15)) and (
-            rx_num is None or rx_num in (3, 13)
-        ):
+        if esp8266_hardware_uart_pins(tx_num, rx_num, ESP8266_SERIAL_PINS):
             enable_serial()
             cg.add_define("USE_ESP8266_UART_SERIAL")
         # Check if this config could use Serial1
-        if (tx_num is None or tx_num == 2) and (rx_num is None or rx_num == 8):
+        if esp8266_hardware_uart_pins(tx_num, rx_num, ESP8266_SERIAL1_PINS):
             enable_serial1()
             cg.add_define("USE_ESP8266_UART_SERIAL1")
+
+    if CORE.is_nrf52:
+        _add_nrf52_uart_overlay(config)
+        cg.add(
+            var.set_device(
+                cg.RawExpression(f"DEVICE_DT_GET(DT_NODELABEL({NRF52_UART_NODE}))")
+            )
+        )
 
     if CORE.is_libretiny and (uart := _libretiny_hardware_uart(config)) is not None:
         cg.add(var.set_hardware_port(uart.port))
@@ -543,10 +804,7 @@ class UARTData:
     unclocked: list[ID] = field(default_factory=list)
 
 
-def _get_data() -> UARTData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = UARTData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, UARTData)
 
 
 def inherit_settings(uart_id: ID, source_id: ID) -> None:
@@ -584,6 +842,15 @@ def is_unclocked(uart_id: ID) -> bool:
     return any(str(uart) == str(uart_id) for uart in _get_data().unclocked)
 
 
+class Framing(Enum):
+    """Data bits, parity and stop bits of a UART, for final_validate_device_schema(framing=...)."""
+
+    F_8N1 = (8, "NONE", 1)
+    F_8E1 = (8, "EVEN", 1)
+    F_8N2 = (8, "NONE", 2)
+    F_7E1 = (7, "EVEN", 1)
+
+
 def final_validate_device_schema(
     name: str,
     *,
@@ -591,10 +858,18 @@ def final_validate_device_schema(
     baud_rate: int | None = None,
     require_tx: bool = False,
     require_rx: bool = False,
+    framing: Framing | None = None,
     data_bits: int | None = None,
     parity: str | None = None,
     stop_bits: int | None = None,
 ):
+    if framing is not None:
+        if (data_bits, parity, stop_bits) != (None, None, None):
+            raise ValueError(
+                "framing cannot be combined with data_bits, parity or stop_bits"
+            )
+        data_bits, parity, stop_bits = framing.value
+
     def validate_baud_rate(value):
         if value != baud_rate:
             raise cv.Invalid(
@@ -698,7 +973,11 @@ def subtree_references_uart(node: object, uart_id: str, *conf_keys: str) -> bool
     conf_keys = conf_keys or (CONF_UART_ID,)
     if isinstance(node, dict):
         return any(
-            (key in conf_keys and str(value) == uart_id)
+            # the value is one id, or a list of ids
+            (
+                key in conf_keys
+                and uart_id in map(str, value if isinstance(value, list) else [value])
+            )
             or subtree_references_uart(value, uart_id, *conf_keys)
             for key, value in node.items()
         )
@@ -785,6 +1064,11 @@ automation.register_apply_action(
 )
 
 
+def request_tx_break() -> None:
+    """Compile in UARTComponent::set_tx_break() for a component that holds the TX line low."""
+    cg.add_define("USE_UART_TX_BREAK")
+
+
 @coroutine_with_priority(CoroPriority.FINAL)
 async def final_step():
     """Final code generation step to configure optional UART features."""
@@ -805,6 +1089,7 @@ _platform_filter = filter_source_files_from_platform(
         "uart_component_esp8266.cpp": {PlatformFramework.ESP8266_ARDUINO},
         "uart_component_host.cpp": {PlatformFramework.HOST_NATIVE},
         "uart_component_rp2.cpp": {PlatformFramework.RP2_ARDUINO},
+        "uart_component_zephyr.cpp": {PlatformFramework.NRF52_ZEPHYR},
         "uart_component_libretiny.cpp": {
             PlatformFramework.BK72XX_ARDUINO,
             PlatformFramework.RTL87XX_ARDUINO,
@@ -814,9 +1099,13 @@ _platform_filter = filter_source_files_from_platform(
 )
 
 # uart_debugger.cpp is fully #ifdef'd on USE_UART_DEBUGGER, set only when a
-# debug block is configured.
+# debug block is configured. uart_component_rp2.cpp names Serial1 and Serial2,
+# which links arduino-pico's SerialUART objects even when nothing uses them.
 _define_filter = filter_source_files_from_defines(
-    {"uart_debugger.cpp": "USE_UART_DEBUGGER"}
+    {
+        "uart_debugger.cpp": "USE_UART_DEBUGGER",
+        "uart_component_rp2.cpp": "USE_UART_HARDWARE",
+    }
 )
 
 

@@ -98,8 +98,7 @@ static bool answer_means_done(Operation operation, const char *line) {
 PROGMEM_STRING_TABLE(OperationStrings, "none", "stop", "start", "restart", "factory reset", "write", "save", "read");
 
 static const LogString *operation_to_str(Operation operation) {
-  return OperationStrings::get_log_str(static_cast<uint8_t>(operation),
-                                       static_cast<uint8_t>(Operation::OPERATION_NONE));
+  return OperationStrings::get_log_str(operation, Operation::OPERATION_NONE);
 }
 
 DFRobotSEN0609Component::DFRobotSEN0609Component(RunMode mode) : mode_(mode) {
@@ -141,7 +140,7 @@ void DFRobotSEN0609Component::dump_config() {
 #endif
 #ifdef USE_BUTTON
   LOG_BUTTON("  ", "FactoryReset", this->factory_reset_button_);
-  LOG_BUTTON("  ", "Query", this->query_button_);
+  LOG_BUTTON("  ", "Query", this->query_params_button_);
   LOG_BUTTON("  ", "Restart", this->restart_button_);
 #endif
 }

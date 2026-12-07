@@ -32,10 +32,8 @@ static const LogString *alarm_state_to_string(uint8_t control, uint8_t alarm) {
 PROGMEM_STRING_TABLE(SquareWaveStrings, "1 Hz", "1.024 kHz", "4.096 kHz", "8.192 kHz", "unknown");
 
 static __attribute__((noinline)) const LogString *square_wave_to_string(SquareWaveFrequency frequency) {
-  return SquareWaveStrings::get_log_str(static_cast<uint8_t>(frequency), SquareWaveStrings::LAST_INDEX);
+  return SquareWaveStrings::get_log_str(frequency);
 }
-
-void IRAM_ATTR DS3231Component::interrupt_handler(DS3231Component *arg) { arg->enable_loop_soon_any_context(); }
 
 void DS3231Component::setup() {
   if (!this->setup_check(this->read_control_status_()))
@@ -83,12 +81,8 @@ void DS3231Component::setup() {
   this->publish_alarm_state_(1, false);
   this->publish_alarm_state_(2, false);
 
-  if (this->interrupt_pin_ != nullptr) {
-    this->interrupt_pin_->setup();
-    // INT/SQW is open drain and active low: a falling edge means an enabled alarm matched.
-    // The handler only wakes the loop; the flags are read from there.
-    this->interrupt_pin_->attach_interrupt(&DS3231Component::interrupt_handler, this, gpio::INTERRUPT_FALLING_EDGE);
-  }
+  // INT/SQW is open drain and active low: a falling edge means an enabled alarm matched.
+  setup_wake_interrupt(this->interrupt_pin_, this, gpio::INTERRUPT_FALLING_EDGE);
   // Without an interrupt pin this is how alarms are seen. With one it is a fallback: it picks up an
   // edge that was missed, and latched flags (auto_clear_alarms: false) that were cleared elsewhere.
   this->set_interval(this->alarm_check_interval_, [this]() { this->check_alarms_(); });

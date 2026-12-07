@@ -20,6 +20,17 @@
 #include "esp_crt_bundle.h"
 #endif
 
+// esp_http_client_is_persistent_connection() exists from ESP-IDF 5.5.2, 6.0.1 and 6.1.1
+#if (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 2) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)) || \
+    (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 1, 0)) || \
+    ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1)
+#define HTTP_CLIENT_HAS_PERSISTENT_CHECK
+#endif
+// esp_http_client_clear_response_buffer() exists from ESP-IDF 5.5.4 and 6.0.0
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 4)
+#define HTTP_CLIENT_HAS_CLEAR_RESPONSE_BUFFER
+#endif
+
 namespace esphome::http_request {
 
 ESPHOME_LOG_TAG(TAG, "http_request");
@@ -228,7 +239,8 @@ bool HttpContainerIDF::socket_ready_(bool write) {
 
 // Each stage either finishes, or returns PENDING after a call that did not wait. The waits left are
 // the name lookup and TCP connection in the first esp_http_client_open() of each hop: a non-blocking
-// esp-tls connect that times out once never completes, as select() clears the sets it keeps.
+// esp-tls connect that times out once never completes, as select() clears the sets it keeps. The TLS
+// handshake also runs inside whichever connect call finds the TCP connection up, and its crypto can take seconds.
 HttpRequestProgress HttpContainerIDF::poll() {
   while (true) {
     switch (this->stage_) {
@@ -239,8 +251,9 @@ HttpRequestProgress HttpContainerIDF::poll() {
         return HttpRequestProgress::HTTP_REQUEST_PROGRESS_FAILED;
 
       case Stage::STAGE_CONNECT: {
-        // Only the first call of a hop waits
-        watchdog::WatchdogManager wdm(this->connecting_ ? 0 : this->get_watchdog_timeout());
+        // Only the first call of a hop waits for the network, but the TLS handshake runs inside whichever
+        // call finds the TCP connection up, and its crypto can take seconds
+        watchdog::WatchdogManager wdm(this->get_watchdog_timeout());
         esp_http_client_set_timeout_ms(this->client_, this->connecting_ ? 1 : this->timeout_ms_);
         this->feed_wdt();
         esp_err_t err = esp_http_client_open(this->client_, this->body_.size());
@@ -338,6 +351,23 @@ HttpRequestProgress HttpContainerIDF::poll() {
           }
 #endif
           this->redirects_left_--;
+          // set_redirection() only closes the connection when the host or port changes. Reuse it only when the
+          // server keeps it and the redirect has no body, which is never read (a same host GitHub release link)
+#ifdef HTTP_CLIENT_HAS_PERSISTENT_CHECK
+          // fetch_headers() reports an empty body as chunked; the raw length is -1 for chunked or unknown
+          const bool reuse = esp_http_client_get_content_length(this->client_) == 0 &&
+                             esp_http_client_is_persistent_connection(this->client_);
+#else
+          const bool reuse = false;
+#endif
+          if (!reuse) {
+#ifdef HTTP_CLIENT_HAS_CLEAR_RESPONSE_BUFFER
+            // Body bytes that came with the headers stay cached and would be read as the final response's body;
+            // set_redirection() only drops them when the host or port changes
+            esp_http_client_clear_response_buffer(this->client_);
+#endif
+            esp_http_client_close(this->client_);
+          }
           // Collect only the final response's headers; redirects do not resend the body
           this->response_headers_.clear();
           this->body_ = std::string();

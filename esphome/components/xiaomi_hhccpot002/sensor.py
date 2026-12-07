@@ -5,6 +5,8 @@ from esphome.const import (
     CONF_CONDUCTIVITY,
     CONF_MAC_ADDRESS,
     CONF_MOISTURE,
+    DEVICE_CLASS_CONDUCTIVITY,
+    DEVICE_CLASS_MOISTURE,
     ICON_FLOWER,
     ICON_WATER_PERCENT,
     STATE_CLASS_MEASUREMENT,
@@ -30,12 +32,14 @@ CONFIG_SCHEMA = cv.All(
                 unit_of_measurement=UNIT_PERCENT,
                 icon=ICON_WATER_PERCENT,
                 accuracy_decimals=0,
+                device_class=DEVICE_CLASS_MOISTURE,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
             cv.Optional(CONF_CONDUCTIVITY): sensor.sensor_schema(
                 unit_of_measurement=UNIT_MICROSIEMENS_PER_CENTIMETER,
                 icon=ICON_FLOWER,
                 accuracy_decimals=0,
+                device_class=DEVICE_CLASS_CONDUCTIVITY,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
         }
@@ -48,6 +52,4 @@ async def to_code(config: ConfigType) -> None:
 
     xiaomi_ble.setup_xiaomi_device(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_MOISTURE, var.set_moisture_sensor)
-    await sensors(CONF_CONDUCTIVITY, var.set_conductivity_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_MOISTURE, CONF_CONDUCTIVITY)
