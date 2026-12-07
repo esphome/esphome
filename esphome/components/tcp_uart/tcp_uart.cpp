@@ -110,6 +110,20 @@ void TcpUart::count_disconnect_() {
 #endif
 }
 
+void TcpUart::close_turn() {
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  if (!this->extra_.empty()) {
+    const uint8_t slot = this->holder_ != NO_SLOT ? this->holder_ : this->tx_slot_;
+    if (slot != NO_SLOT) {
+      this->slot_(slot).close();
+      this->slot_edge_(slot);
+    }
+    return;
+  }
+#endif
+  this->link_.close();
+}
+
 void TcpUart::sync_link_() {
   bool up = this->link_.connected();
   this->link_was_up_ = up;

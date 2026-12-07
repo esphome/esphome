@@ -102,8 +102,6 @@ class ServerLink : public TestLink {
 
   void hold_reply(uint8_t n) { this->tx_len_ = n; }
   void expire() { this->request_ms_ -= this->reply_timeout_ms_; }
-  // Moves the start of the quiet period back, as if the stream had been quiet that long.
-  void quiet_for(uint32_t ms) { this->resync_from_ms_ -= ms; }
 
   // Writes an RTU frame with its CRC, the way the hub answers.
   void answer(std::initializer_list<uint8_t> body) {

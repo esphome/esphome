@@ -12,9 +12,6 @@ namespace esphome::modbus_tcp_uart {
 
 ESPHOME_LOG_TAG(TAG, "modbus_tcp_uart");
 
-// A peer sends a whole frame and then waits. After this much quiet the next byte starts a frame.
-static constexpr uint32_t RESYNC_QUIET_MS = 100;
-
 void ModbusTcpUart::note_drop_(const LogString *message) {
   if (this->drop_log_.allow(App.get_loop_component_start_time())) {
     ESP_LOGW(TAG, "%s", LOG_STR_ARG(message));
@@ -71,7 +68,6 @@ void ModbusTcpUart::loop() {
       ESP_LOGW(TAG, "Link down, dropped the Modbus frame in flight");
     }
     this->link_was_up_ = false;
-    this->resync_ = false;
     this->tcp_len_ = 0;
     // A request the reader has begun to read but not answered stays open, so its late reply cannot reach the next
     // connection.
@@ -180,21 +176,6 @@ void ModbusTcpUart::read_parent_() {
   if (this->tcp_len_ != 0) {
     this->deliver_mbap_();
   }
-  if (this->resync_) {
-    // tcp_len_ is 0 while resyncing, so tcp_buf_ takes the discarded bytes.
-    const size_t have = this->parent_->available();
-    if (have != 0) {
-      if (!this->parent_->read_array(this->tcp_buf_, std::min(have, sizeof(this->tcp_buf_)))) {
-        this->note_drop_(LOG_STR("Read failed"));
-      }
-      this->resync_from_ms_ = App.get_loop_component_start_time();
-      return;
-    }
-    if (App.get_loop_component_start_time() - this->resync_from_ms_ < RESYNC_QUIET_MS) {
-      return;
-    }
-    this->resync_ = false;
-  }
   size_t room = sizeof(this->tcp_buf_) - this->tcp_len_;
   // A full buffer holds a whole frame that waits for the reader.
   if (room == 0) {
@@ -227,11 +208,10 @@ void ModbusTcpUart::deliver_mbap_() {
       case Take::TAKE_BAD: {
         // [TCP 4.4.2.2] discards only the bad frame. A usable length says where it ends.
         if (used == 0) {
-          // No frame boundary; a header found mid-frame would reach the hub with a valid CRC.
-          this->note_drop_(LOG_STR("Invalid MBAP length, dropped until the stream is quiet"));
+          // No frame boundary left in the stream, so the connection is closed; the client opens a new one.
+          this->note_drop_(LOG_STR("Invalid MBAP length, closing the connection"));
           this->tcp_len_ = 0;
-          this->resync_ = true;
-          this->resync_from_ms_ = App.get_loop_component_start_time();
+          this->parent_->close_turn();
           return;
         }
         used = used <= left ? used : 0;

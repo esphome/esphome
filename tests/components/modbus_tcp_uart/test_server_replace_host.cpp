@@ -365,18 +365,20 @@ TEST(ModbusTcpUartServer, BadProtocolIdSkipsOnlyThatFrame) {
   EXPECT_EQ(link.available(), sizeof(PDU) + 3);
 }
 
-TEST(ModbusTcpUartServer, BadLengthWaitsForAQuietStream) {
+TEST(ModbusTcpUartServer, BadLengthDropsTheConnection) {
   Pipe pipe;
   ServerLink link(&pipe);
   // Length 0x0100 is over 254, so nothing says where the frame ends.
   const uint8_t bad[] = {0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03};
   pipe.feed(bad, sizeof(bad));
-  link.loop();
-  // Still inside the quiet period: this request is dropped with the rest of the stream.
   pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
   link.loop();
+  // The bytes read with the bad header go with the closed connection.
   EXPECT_EQ(link.available(), 0u);
-  link.quiet_for(120);
+  pipe.rx_n_ = 0;
+  pipe.up_ = false;
+  link.loop();
+  pipe.up_ = true;
   link.loop();
   pipe.feed_mbap(8, 1, PDU, sizeof(PDU));
   link.loop();

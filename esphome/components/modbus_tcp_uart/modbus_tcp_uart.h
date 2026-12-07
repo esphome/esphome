@@ -55,7 +55,6 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   const uint8_t *units_{nullptr};
   // One rate limit for all drop warnings.
   RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
-  uint32_t resync_from_ms_{0};
   // Server: how long the next request waits for the reply.
   uint32_t reply_timeout_ms_{0};
   // Server: when the last request was handed to the hub.
@@ -78,8 +77,6 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   bool orphan_ : 1 {false};
   bool tx_hold_logged_ : 1 {false};
   bool link_was_up_ : 1 {false};
-  // After a header without a usable length: wait until the peer has been quiet.
-  bool resync_ : 1 {false};
   uint8_t tcp_buf_[TCP_FRAME_SIZE]{};
   uint8_t tx_[RTU_MAX_SIZE]{};
 };

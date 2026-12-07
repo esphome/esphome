@@ -69,6 +69,9 @@ class TcpUart : public uart::UARTComponent, public Component {
 #endif
   }
 
+  /// Closes the connection that has the turn, as if it dropped: a client reconnects, a server takes the next one.
+  void close_turn();
+
   void setup() override;
   void loop() override;
   void dump_config() override;
