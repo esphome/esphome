@@ -6,13 +6,11 @@
 
 namespace esphome::uart {
 
-#ifdef USE_UART_RX_SINK
 /// Takes a block of bytes in one call, so the writer's frame boundaries survive.
 class UARTSink {
  public:
   virtual void on_block(const uint8_t *data, size_t len) = 0;
 };
-#endif
 
 /// UART without a wire: the derived class writes and feeds reads with inject_rx(). Reads never wait. Main loop only.
 /// The RX_BUFFER_SIZE byte ring lives in the object; set_rx_buffer_size() does not resize it.
@@ -21,7 +19,7 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
   VirtualUARTComponent() { this->rx_buffer_size_ = RX_BUFFER_SIZE; }
 
   /// Hands one whole block to the attached sink, else adds it to the RX ring. False, and nothing kept, when it does
-  /// not fit or the sink is still inside on_block(); a sink logs the blocks it drops itself.
+  /// not fit; a sink logs the blocks it drops itself.
   bool inject_rx(const uint8_t *data, size_t len) {
 #ifdef USE_UART_RX_SINK
     if (this->rx_sink_ != nullptr)
@@ -93,16 +91,12 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
   static constexpr size_t SINK_PROGMEM_BLOCK_MAX = 256;
 
   bool push_to_sink_(const uint8_t *data, size_t len) {
-    if (this->in_rx_sink_)
-      return false;
     // read_array() is not called on these bytes, so they are passed to the debugger here
 #ifdef USE_UART_DEBUGGER
     for (size_t i = 0; i < len; i++)
       this->debug_callback_.call(UART_DIRECTION_RX, data[i]);
 #endif
-    this->in_rx_sink_ = true;
     this->rx_sink_->on_block(data, len);
-    this->in_rx_sink_ = false;
     return true;
   }
 #endif
@@ -110,7 +104,6 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
   StaticRingBuffer<uint8_t, RX_BUFFER_SIZE> rx_;
 #ifdef USE_UART_RX_SINK
   UARTSink *rx_sink_{nullptr};
-  bool in_rx_sink_{false};
 #endif
 };
 
