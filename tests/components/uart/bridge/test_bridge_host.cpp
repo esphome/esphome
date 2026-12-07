@@ -251,6 +251,28 @@ TEST(UARTBridge, FullDriverBatchWaitsForTheRestOfTheFrame) {
   EXPECT_EQ(b.writes[0], frame(17));
 }
 
+TEST(UARTBridge, BatchOfExactlyTheThresholdIsAFrameEnd) {
+  // Same driver: an 8-byte request is handed over by the rx timeout, as more than 8 never came in. The next request
+  // starts 3.5 characters after it on the line and shows up whole 11983 us after the first; it is a block of its own.
+  Link<WireUart, VirtualEnd> link(9600, 0, FROM_WIRE);
+  auto &[a, b, pipe] = link;
+  a.set_rx_full_threshold(8);
+  a.set_rx_timeout(2);
+  pipe.setup();
+  a.receive(8);
+  uint32_t t = 0;
+  for (; t < 11983; t += 100) {
+    pipe.poll(t);
+  }
+  a.receive(8, 0x80);
+  while (pipe.poll(t)) {
+    t += 100;
+  }
+  ASSERT_EQ(b.writes.size(), 2u);
+  EXPECT_EQ(b.writes[0], frame(8));
+  EXPECT_EQ(b.writes[1], frame(8, 0x80));
+}
+
 TEST(UARTBridge, DestinationWithoutBaudRateGetsTheWholeBlock) {
   Link<> link(9600, 0, FROM_WIRE | TO_WIRE);
   auto &[a, b, pipe] = link;
