@@ -361,6 +361,8 @@ TEST_F(TcpUartTwoClients, ReleasedTurnWhoseRestNeverComesEndsAfterTheTimeout) {
   this->wait_for_bytes(2);
   EXPECT_NE(this->uart_.turn(), turn_of_a);
   EXPECT_EQ(this->read_all(), "hi");
+  // A late "." would start A's next request, so A's connection is closed.
+  EXPECT_EQ(received(this->a_), "<closed>");
 }
 
 TEST_F(TcpUartTwoClients, ClosingDuringItsTurnDropsItsBytes) {

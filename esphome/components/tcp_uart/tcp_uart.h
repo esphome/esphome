@@ -61,8 +61,8 @@ class TcpUart : public uart::UARTComponent, public Component {
   }
   /// Ends the turn as soon as the bytes already read from its connection are consumed and no hold is left.
   /// Before that it reads only the `rest` bytes missing from a request started in them, until turn_timeout of quiet;
-  /// then bytes still unread go with the turn. Pass `rest` no later than the loop() that takes the last available
-  /// byte; each call replaces it.
+  /// then the turn ends and its connection closes, so a late rest is never read as a new request. Pass `rest` no
+  /// later than the loop() that takes the last available byte; each call replaces it.
   void release_turn(uint16_t rest = 0) {
     this->held_ = false;
 #ifdef USE_TCP_UART_MAX_CONNECTIONS
