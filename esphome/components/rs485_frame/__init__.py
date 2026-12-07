@@ -191,9 +191,9 @@ CRC_SCHEMA = cv.Schema(
 
 # Upper bound for every bus timing.
 MAX_BUS_TIME_MS = 10000
-_BUS_TIME = cv.All(
+_BUS_TIME = cv.time_period_range(
     cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS)),
+    max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS),
 )
 
 _GATE_DELAY = {cv.Optional(CONF_DELAY, default="0ms"): _BUS_TIME}

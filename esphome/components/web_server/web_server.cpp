@@ -68,11 +68,8 @@ template<typename T, typename Ret, size_t NAME_SIZE, size_t N>
 static typename ActionEntry<T, Ret, NAME_SIZE>::Action find_action(const UrlMatch &match,
                                                                    const ActionEntry<T, Ret, NAME_SIZE> (&table)[N]) {
   for (const auto &entry : table) {
-    if (match.method_equals(reinterpret_cast<ProgmemStr>(entry.name))) {
-      decltype(entry.action) action;
-      progmem_memcpy(&action, &entry.action, sizeof(action));
-      return action;
-    }
+    if (match.method_equals(reinterpret_cast<ProgmemStr>(entry.name)))
+      return progmem_load(&entry.action);
   }
   return nullptr;
 }

@@ -1691,6 +1691,17 @@ template<typename T, enable_if_t<(std::is_same<T, float>::value), int> = 0>
 optional<T> parse_number(const std::string &str) {
   return parse_number<T>(str.c_str());
 }
+/// Parse a number from a StringRef without building a std::string; input of 32 characters or more falls back to one.
+/// S is a template parameter so this compiles while StringRef is only forward-declared here.
+template<typename T, typename S>
+  requires std::same_as<S, StringRef> && (std::is_integral_v<T> || std::is_same_v<T, float>)
+optional<T> parse_number(const S &str) {
+  char buf[32];
+  if (str.size() >= sizeof(buf))
+    return parse_number<T>(str.str());
+  buf[str.copy(buf, sizeof(buf) - 1)] = '\0';
+  return parse_number<T>(buf);
+}
 
 /** Parse bytes from a hex-encoded string into a byte array.
  *
@@ -2429,6 +2440,30 @@ template<typename T> class Deduplicator {
   bool has_value_{false};
   bool value_unknown_{false};
   T last_value_{};
+};
+
+/// Lets something happen at most once every \p INTERVAL_MS, such as a warning that could repeat on every loop.
+/// The first call passes, unless it lands in the last \p INTERVAL_MS before the 32-bit millis() wrap; it then waits
+/// at most one interval. \p now comes from the caller, usually App.get_loop_component_start_time().
+template<uint32_t INTERVAL_MS> class RateLimiter {
+  static_assert(INTERVAL_MS > 0, "RateLimiter interval must be non-zero");
+
+ public:
+  /// Returns true and starts a new interval if \p INTERVAL_MS has passed since the last one started.
+  bool allow(uint32_t now) {
+    if (!this->ready(now))
+      return false;
+    this->last_ = now;
+    return true;
+  }
+  /// For an action that can fail: check ready() first and call mark() only once it succeeded.
+  bool ready(uint32_t now) const { return now - this->last_ >= INTERVAL_MS; }
+  void mark(uint32_t now) { this->last_ = now; }
+  /// Lets the next call pass, with the same wrap caveat as the first call.
+  void reset() { this->last_ = 0u - INTERVAL_MS; }
+
+ protected:
+  uint32_t last_{0u - INTERVAL_MS};
 };
 
 /// Helper class to easily give an object a parent of type \p T.

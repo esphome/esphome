@@ -176,7 +176,7 @@ class LD6002BTest : public ::testing::Test {
       this->sut_.set_target_x_sensor(i, &this->target_x_[i]);
       this->sut_.set_target_y_sensor(i, &this->target_y_[i]);
       this->sut_.set_target_z_sensor(i, &this->target_z_[i]);
-      this->sut_.set_target_dop_idx_sensor(i, &this->target_dop_[i]);
+      this->sut_.set_target_doppler_index_sensor(i, &this->target_dop_[i]);
       this->sut_.set_target_cluster_id_sensor(i, &this->target_cluster_[i]);
       this->sut_.set_target_presence_binary_sensor(i, &this->target_presence_[i]);
     }
