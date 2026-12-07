@@ -21,7 +21,7 @@ interval:
     then:
       - lambda: |-
           id(remote_port).set_baud_rate(38400);
-          #if defined(USE_ESP8266) || defined(USE_ESP32)
+          #ifdef USE_UART_LOAD_SETTINGS
           id(remote_port).load_settings(false);
           #endif
           id(remote_port).write_byte(0x55);

@@ -246,7 +246,7 @@ class Rfc2217Client : public uart::VirtualUARTComponent<CLIENT_RX_SIZE>, public 
   uart::UARTFlushResult flush() override;
   // From this component's up edge on, so nothing is written ahead of the option offers.
   bool is_connected() override { return this->link_was_up_ && this->tcp_->is_connected(); }
-#if defined(USE_ESP8266) || defined(USE_ESP32)
+#ifdef USE_UART_LOAD_SETTINGS
   using UARTComponent::load_settings;
   // Sends the line settings to the server.
   void load_settings(bool dump_config) override { this->request_settings_(); }
