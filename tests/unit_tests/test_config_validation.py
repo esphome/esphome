@@ -3957,3 +3957,6 @@ def test_polling_component_schema__caps_update_interval() -> None:
     )
     with pytest.raises(cv.Invalid, match="about 24.8 days"):
         schema({"update_interval": "30d"})
+    # The never sentinel's numeric value is not a way around the cap
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        schema({"update_interval": f"{SCHEDULER_DONT_RUN}ms"})

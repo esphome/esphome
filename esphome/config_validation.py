@@ -1358,10 +1358,9 @@ def update_interval(value):
 
 def poll_update_interval(value: typing.Any) -> TimePeriodMilliseconds:
     """update_interval of a PollingComponent: also at most MAX_POLL_INTERVAL_MS."""
-    result = update_interval(value)
-    if result.total_milliseconds == SCHEDULER_DONT_RUN:
-        return result
-    return _poll_interval_range(result)
+    if value == "never":
+        return update_interval(value)
+    return _poll_interval_range(update_interval(value))
 
 
 time_period = Any(time_period_str_unit, time_period_str_colon, time_period_dict)
