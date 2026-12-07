@@ -75,12 +75,7 @@ class SdSpi : public storage::BlockDevice,
   void uncache_(uint32_t sector, uint32_t count);
   storage::StorageError flush_run_(uint32_t max_sectors);
   uint32_t read_block_count_();
-  uint8_t xfer_() {
-    // Aligned, so ESP-IDF does not allocate a DMA copy of the receive byte. DMA writes a whole word.
-    alignas(4) uint8_t data[4] = {0xFF};
-    this->transfer_array(data, 1);
-    return data[0];
-  }
+  uint8_t xfer_() { return this->transfer_byte(0xFF); }
   void receive_(uint8_t *buf, uint32_t len);
   void send_(const uint8_t *buf, uint32_t len);
   void set_warning_(bool warning);
