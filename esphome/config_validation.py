@@ -1331,6 +1331,13 @@ _poll_interval_range = Range(
 )
 
 
+def _poll_interval_or_never(value: TimePeriodMilliseconds) -> TimePeriodMilliseconds:
+    # 4294967295ms is the old numeric spelling of never, still found in configs
+    if value.total_milliseconds == SCHEDULER_DONT_RUN:
+        return value
+    return _poll_interval_range(value)
+
+
 def update_interval(value):
     if value == "never":
         return TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
@@ -1358,11 +1365,7 @@ def update_interval(value):
 
 def poll_update_interval(value: typing.Any) -> TimePeriodMilliseconds:
     """update_interval of a PollingComponent: also at most MAX_POLL_INTERVAL_MS."""
-    result = update_interval(value)
-    # 4294967295ms is the old numeric spelling of never, still found in configs
-    if result.total_milliseconds == SCHEDULER_DONT_RUN:
-        return result
-    return _poll_interval_range(result)
+    return _poll_interval_or_never(update_interval(value))
 
 
 time_period = Any(time_period_str_unit, time_period_str_colon, time_period_dict)
@@ -1370,7 +1373,7 @@ positive_time_period = All(time_period, Range(min=TimePeriod()))
 positive_time_period_milliseconds = All(
     positive_time_period, time_period_in_milliseconds_
 )
-poll_interval = All(positive_time_period_milliseconds, _poll_interval_range)
+poll_interval = All(positive_time_period_milliseconds, _poll_interval_or_never)
 positive_time_period_seconds = All(positive_time_period, time_period_in_seconds_)
 positive_time_period_minutes = All(positive_time_period, time_period_in_minutes_)
 time_period_microseconds = All(time_period, time_period_in_microseconds_)

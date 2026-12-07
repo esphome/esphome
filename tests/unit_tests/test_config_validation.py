@@ -3963,6 +3963,10 @@ def test_poll_update_interval__numeric_never() -> None:
     """The numeric form of never (4294967295ms) still disables polling."""
     never = cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
     assert cv.poll_update_interval("4294967295ms") == never
+    # interval:, component.resume and addressable_light accepted it before the cap too
+    assert cv.poll_interval("4294967295ms") == never
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_interval("4294967294ms")
     schema = cv.polling_component_schema("60s")
     assert schema({"update_interval": "4294967295ms"})["update_interval"] == never
     # One below the sentinel is just a too-long interval
