@@ -129,13 +129,13 @@ class INA2XX : public PollingComponent {
 
   SUB_SENSOR(shunt_voltage)
   SUB_SENSOR(bus_voltage)
-  SUB_SENSOR(die_temperature)
+  SUB_SENSOR(temperature)
   SUB_SENSOR(current)
   SUB_SENSOR(power)
-  SUB_SENSOR(energy_j)
-  SUB_SENSOR(energy_wh)
-  SUB_SENSOR(charge_c)
-  SUB_SENSOR(charge_ah)
+  SUB_SENSOR(energy_joules)
+  SUB_SENSOR(energy)
+  SUB_SENSOR(charge_coulombs)
+  SUB_SENSOR(charge)
 
   void set_model(INAModel model) { this->ina_model_ = model; }
 
