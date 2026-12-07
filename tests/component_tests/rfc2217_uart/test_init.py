@@ -130,6 +130,16 @@ def test_rejects_a_pooled_tcp_uart(set_core_config: SetCoreConfigCallable) -> No
         _final_validate(_entry("uart_1", "link2"))
 
 
+def test_rejects_a_pooled_tcp_uart_for_a_client(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    full = _full_config()
+    full["tcp_uart"][0][CONF_MAX_CONNECTIONS] = 2
+    _set(set_core_config, full)
+    with pytest.raises(cv.Invalid, match="max_connections 1"):
+        _final_validate({"role": "client", rfc2217_uart.CONF_TCP_UART_ID: ID("link")})
+
+
 def test_rejects_dummy_receiver(set_core_config: SetCoreConfigCallable) -> None:
     _set(
         set_core_config,
