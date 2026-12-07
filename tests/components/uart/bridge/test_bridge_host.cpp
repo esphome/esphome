@@ -111,13 +111,16 @@ template<typename F> static std::string capture_logs(F action) {
   return ::testing::internal::GetCapturedStdout();
 }
 
+// The block buffers code generation gives the pipes; one pipe or bridge at a time uses them.
+static uint8_t block_buffers[2][UARTBridgePipe::BLOCK_SIZE];
+
 enum LinkEnds : uint8_t { FROM_WIRE = 1 << 0, TO_WIRE = 1 << 1 };
 
 // The source a, the destination b and the pipe from a to b, set up. A VirtualEnd pushes or takes whole blocks; a
 // WireUart is read or timed as a line only when `ends` says so. Call pipe.setup() again after changing a's driver
 // settings.
 template<typename From = WireUart, typename To = WireUart> struct Link {
-  Link(uint32_t from_baud, uint32_t to_baud, uint8_t ends) : a(from_baud), b(to_baud), pipe(&a, &b) {
+  Link(uint32_t from_baud, uint32_t to_baud, uint8_t ends) : a(from_baud), b(to_baud), pipe(&a, &b, block_buffers[0]) {
     if constexpr (std::is_same_v<From, VirtualEnd>) {
       this->pipe.set_from_virtual(&this->a);
     } else if ((ends & FROM_WIRE) != 0) {
@@ -944,7 +947,7 @@ TEST(UARTBridge, LineThatCannotReportItsRoomStillRunsFull) {
     uint32_t clock_us = 1000000;
     Rp2040Line a(115200, clock_us);
     Rp2040Line b(115200, clock_us);
-    UARTBridgePipe pipe(&a, &b);
+    UARTBridgePipe pipe(&a, &b, block_buffers[0]);
     const WakeGuard guard{&pipe};
     pipe.set_from_wire();
     pipe.set_to_wire();
@@ -969,7 +972,7 @@ TEST(UARTBridge, FrameLeavesInOneWriteToALineWithoutTxFifo) {
   WireUart a(19200);
   Rp2040Line b(19200, clock_us);
   b.tx_fifo = 0;
-  UARTBridgePipe pipe(&a, &b);
+  UARTBridgePipe pipe(&a, &b, block_buffers[0]);
   const WakeGuard guard{&pipe};
   pipe.set_from_wire();
   pipe.set_to_wire();
@@ -1009,8 +1012,8 @@ TEST(UARTBridge, BothWaysAtOnceLoseNothingOnLinesThatCannotReportTheirRoom) {
   uint32_t clock_us = 1000000;
   Rp2040Line a(9600, clock_us);
   Rp2040Line b(9600, clock_us);
-  UARTBridgePipe ab(&a, &b);
-  UARTBridgePipe ba(&b, &a);
+  UARTBridgePipe ab(&a, &b, block_buffers[0]);
+  UARTBridgePipe ba(&b, &a, block_buffers[1]);
   const WakeGuard guard_ab{&ab};
   const WakeGuard guard_ba{&ba};
   for (UARTBridgePipe *pipe : {&ab, &ba}) {
@@ -1041,7 +1044,8 @@ TEST(UARTBridge, BothWaysAtOnceLoseNothingOnLinesThatCannotReportTheirRoom) {
 TEST(UARTBridge, TwoVirtualEndsNeedNoLoop) {
   VirtualEnd a;
   VirtualEnd b;
-  UARTBridge bridge(&a, &b);
+  // Each pipe writes a pushed block straight through, so neither has a buffer.
+  UARTBridge bridge(&a, &b, nullptr, nullptr);
   bridge.set_virtual(0, &a);
   bridge.set_virtual(1, &b);
   bridge.setup();
@@ -1060,7 +1064,7 @@ TEST(UARTBridge, PushForAVirtualDestinationThatIsNotConnectedIsDropped) {
   VirtualEnd a;
   VirtualEnd b;
   b.connected = false;
-  UARTBridge bridge(&a, &b);
+  UARTBridge bridge(&a, &b, nullptr, nullptr);
   bridge.set_virtual(0, &a);
   bridge.set_virtual(1, &b);
   bridge.setup();
@@ -1072,7 +1076,7 @@ TEST(UARTBridge, PushForAVirtualDestinationThatIsNotConnectedIsDropped) {
 TEST(UARTBridge, HardwareEndKeepsTheLoop) {
   WireUart a(9600);
   VirtualEnd b;
-  UARTBridge bridge(&a, &b);
+  UARTBridge bridge(&a, &b, block_buffers[0], block_buffers[1]);
   bridge.set_wire(0);
   bridge.set_virtual(1, &b);
   bridge.setup();

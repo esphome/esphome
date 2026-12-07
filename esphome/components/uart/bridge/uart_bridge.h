@@ -19,7 +19,8 @@ class UARTBridgePipe final : public UARTSink {
   static constexpr size_t BLOCK_SIZE = 256;
   static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 
-  UARTBridgePipe(UARTComponent *from, UARTComponent *to) : from_(from), to_(to) {}
+  /// buf holds BLOCK_SIZE bytes; nullptr when both ends are virtual, as on_block() then writes straight through.
+  UARTBridgePipe(UARTComponent *from, UARTComponent *to, uint8_t *buf) : from_(from), to_(to), buf_(buf) {}
 
 #ifdef USE_UART_RX_SINK
   template<size_t N> void set_from_virtual(VirtualUARTComponent<N> *from) {
@@ -70,6 +71,8 @@ class UARTBridgePipe final : public UARTSink {
 
   UARTComponent *from_;
   UARTComponent *to_;
+  // buf_[0, len_): the block going out (block_len_, sent_ written), then at most one pushed block behind it.
+  uint8_t *const buf_;
   uint32_t last_rx_us_{0};
   // When collect_() last looked at the source, or watch_after_cut_() found it empty.
   uint32_t last_pass_us_{0};
@@ -89,7 +92,6 @@ class UARTBridgePipe final : public UARTSink {
   RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
   // Bytes dropped while drop_log_ held the warning back.
   uint32_t unlogged_drops_{0};
-  // buf_[0, len_): the block going out (block_len_, sent_ written), then at most one pushed block behind it.
   uint16_t len_{0};
   uint16_t block_len_{0};
   uint16_t sent_{0};
@@ -111,13 +113,14 @@ class UARTBridgePipe final : public UARTSink {
   bool new_frame_{true};
   bool cut_{false};
   bool wake_armed_{false};
-  uint8_t buf_[BLOCK_SIZE]{};
 };
 
 /// Copies bytes both ways between two UARTs, a block at a time.
 class UARTBridge final : public Component {
  public:
-  UARTBridge(UARTComponent *a, UARTComponent *b) : pipes_{{a, b}, {b, a}} {}
+  /// a_buf and b_buf are the block buffers of the pipes from A and from B, see UARTBridgePipe.
+  UARTBridge(UARTComponent *a, UARTComponent *b, uint8_t *a_buf, uint8_t *b_buf)
+      : pipes_{{a, b, a_buf}, {b, a, b_buf}} {}
 
   // end is 0 for A, 1 for B; pipes_[end] carries the bytes that end receives.
 #ifdef USE_UART_RX_SINK

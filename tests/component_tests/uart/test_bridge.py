@@ -133,6 +133,46 @@ _COPY_OF_UNCLOCKED = uart.uart_ns.class_("TestUnclockedCopy", uart.VirtualUARTCo
 async def test_to_code_tells_the_bridge_what_each_end_is(
     a_type: object, b_type: object, expected: list[tuple[str, int]]
 ) -> None:
+    var, add_define, _ = await _run_to_code(a_type, b_type)
+    assert [(call[0], call[1][0]) for call in var.method_calls] == expected
+    # The sink members are compiled in only for a pushed end.
+    pushed = any(name == "set_virtual" for name, _ in expected)
+    defines = {call.args for call in add_define.call_args_list}
+    assert defines == ({("USE_UART_RX_SINK",)} if pushed else set())
+
+
+_BUFFER = "uart__link_buffer__pstorage"
+_BUFFER_2 = "uart__link_buffer_2__pstorage"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("a_type", "b_type", "buffers"),
+    [
+        (_HARDWARE, _HARDWARE, [_BUFFER, _BUFFER_2]),
+        # The pipe from the virtual end reads its pushed blocks into a buffer while the line is busy.
+        (_VIRTUAL, _HARDWARE, [_BUFFER, _BUFFER_2]),
+        (_VIRTUAL, _VIRTUAL, ["nullptr", "nullptr"]),
+        # A copy of a line is polled, so the pipe from it needs a buffer.
+        (_COPY_OF_LINE, _VIRTUAL, [_BUFFER, _BUFFER_2]),
+    ],
+)
+async def test_to_code_gives_a_block_buffer_only_to_a_pipe_that_uses_it(
+    a_type: object, b_type: object, buffers: list[str]
+) -> None:
+    _, _, new_component = await _run_to_code(a_type, b_type)
+    assert [str(arg) for arg in new_component.call_args.args[3:]] == buffers
+    statements = [str(statement) for statement in CORE.global_statements]
+    assert statements == [
+        f"static uint8_t {name}[uart::UARTBridgePipe::BLOCK_SIZE];"
+        for name in buffers
+        if name != "nullptr"
+    ]
+
+
+async def _run_to_code(
+    a_type: object, b_type: object
+) -> tuple[mock.MagicMock, mock.MagicMock, mock.AsyncMock]:
     ends = {
         "end_a": ID("end_a", is_declaration=True, type=a_type),
         "end_b": ID("end_b", is_declaration=True, type=b_type),
@@ -153,15 +193,15 @@ async def test_to_code_tells_the_bridge_what_each_end_is(
         mock.patch.object(bridge.cg, "get_variable_with_full_id", side_effect=full_id),
         mock.patch.object(
             bridge.cg, "new_component", new_callable=mock.AsyncMock, return_value=var
-        ),
+        ) as new_component,
         mock.patch.object(bridge.cg, "add"),
         mock.patch.object(bridge.cg, "add_define") as add_define,
     ):
         await bridge.to_code(
-            {CONF_ID: ID("link"), CONF_UART_ID: ID("end_a"), CONF_PEER_ID: ID("end_b")}
+            {
+                CONF_ID: ID("link", is_declaration=True, type=bridge.UARTBridge),
+                CONF_UART_ID: ID("end_a"),
+                CONF_PEER_ID: ID("end_b"),
+            }
         )
-    assert [(call[0], call[1][0]) for call in var.method_calls] == expected
-    # The sink members are compiled in only for a pushed end.
-    pushed = any(name == "set_virtual" for name, _ in expected)
-    defines = {call.args for call in add_define.call_args_list}
-    assert defines == ({("USE_UART_RX_SINK",)} if pushed else set())
+    return var, add_define, new_component

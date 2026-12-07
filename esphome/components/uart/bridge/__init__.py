@@ -2,7 +2,7 @@ import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.bridge import DOMAIN as BRIDGE_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_UART_ID
+from esphome.const import CONF_ID, CONF_UART_ID
 from esphome.types import ConfigType
 
 from .. import _settings_source, uart_ns
@@ -13,6 +13,7 @@ DEPENDENCIES = ["uart"]
 CONF_PEER_ID = "peer_id"
 
 UARTBridge = uart_ns.class_("UARTBridge", cg.Component)
+UARTBridgePipe = uart_ns.class_("UARTBridgePipe")
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -34,14 +35,29 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    a_id, a = await cg.get_variable_with_full_id(config[CONF_UART_ID])
-    b_id, b = await cg.get_variable_with_full_id(config[CONF_PEER_ID])
-    var = await cg.new_component(config, a, b)
+    ends = [
+        await cg.get_variable_with_full_id(config[CONF_UART_ID]),
+        await cg.get_variable_with_full_id(config[CONF_PEER_ID]),
+    ]
     # A copy of another UART (uart.inherit_settings()) is read like that UART, not pushed.
-    for end, (end_id, end_var) in enumerate(((a_id, a), (b_id, b))):
-        source = _settings_source(end_id)
-        if source is None and end_id.type.inherits_from(uart.VirtualUARTComponent):
+    pushed = [
+        _settings_source(end_id) is None
+        and end_id.type.inherits_from(uart.VirtualUARTComponent)
+        for end_id, _ in ends
+    ]
+    # The pipe from end i to end i ^ 1 writes a pushed block straight to a virtual destination, without a buffer.
+    buffers = [
+        cg.nullptr
+        if pushed[end] and pushed[end ^ 1]
+        else cg.static_buffer(
+            config[CONF_ID], cg.uint8, f"{UARTBridgePipe}::BLOCK_SIZE"
+        )
+        for end in range(2)
+    ]
+    var = await cg.new_component(config, ends[0][1], ends[1][1], *buffers)
+    for end, (end_id, end_var) in enumerate(ends):
+        if pushed[end]:
             cg.add_define("USE_UART_RX_SINK")
             cg.add(var.set_virtual(end, end_var))
-        elif not uart.is_unclocked(source or end_id):
+        elif not uart.is_unclocked(_settings_source(end_id) or end_id):
             cg.add(var.set_wire(end))
