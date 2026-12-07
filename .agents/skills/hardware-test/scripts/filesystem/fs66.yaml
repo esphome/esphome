@@ -1,0 +1,10 @@
+substitutions:
+  name: fs66
+  fake_size: 16KB
+esphome:
+  # The heap() allocation counter wraps malloc, calloc and realloc
+  build_flags: ["-Wl,--wrap=malloc", "-Wl,--wrap=calloc", "-Wl,--wrap=realloc"]
+esp8266:
+  board: d1_mini
+packages:
+  c: !include common.yaml
