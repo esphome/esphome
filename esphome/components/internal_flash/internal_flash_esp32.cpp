@@ -2,7 +2,8 @@
 
 #include "internal_flash.h"
 
-#include "esphome/core/hal.h"
+#include <esp_task_wdt.h>
+
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -16,6 +17,14 @@ using storage::StorageError;
 static constexpr uint16_t ENCRYPTED_WRITE_SIZE = 16;
 // A large erase is split so the watchdog is fed between parts
 static constexpr uint32_t ERASE_CHUNK_BYTES = 64 * 1024;
+
+// On a task the watchdog does not watch, esp_task_wdt_reset() logs an error, so feed it only on a watched task
+static void feed_wdt() {
+#ifdef USE_ESP32_TASK_WDT
+  if (esp_task_wdt_status(nullptr) == ESP_OK)
+    esp_task_wdt_reset();
+#endif
+}
 
 static StorageError to_storage_error(esp_err_t err) {
   switch (err) {
@@ -75,7 +84,7 @@ StorageError InternalFlash::device_erase(uint32_t block, uint32_t count) {
       return to_storage_error(err);
     address += size;
     remaining -= size;
-    arch_feed_wdt();
+    feed_wdt();
   }
   return StorageError::STORAGE_ERROR_NONE;
 }

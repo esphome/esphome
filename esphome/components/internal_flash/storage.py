@@ -24,6 +24,19 @@ def _validate_size(value: int) -> int:
     return value
 
 
+def _validate_label(value: str) -> str:
+    # The label is written into the partition table CSV, which splits on commas, strips spaces and skips "#" lines
+    if (
+        value != value.strip()
+        or value.startswith("#")
+        or any(c in value for c in ",\r\n")
+    ):
+        raise cv.Invalid(
+            "A partition label cannot contain a comma or a line break, start with '#', or start or end with a space"
+        )
+    return value
+
+
 def _validate_partition_name(config: ConfigType) -> ConfigType:
     if CONF_SIZE in config and config[CONF_PARTITION] in esp32.RESERVED_PARTITION_NAMES:
         raise cv.Invalid(
@@ -37,7 +50,10 @@ CONFIG_SCHEMA = cv.All(
     storage.block_device_schema(InternalFlash).extend(
         {
             cv.Optional(CONF_PARTITION, default="storage"): cv.All(
-                cv.string_strict, cv.Length(min=1), cv.ByteLength(max=16)
+                cv.string_strict,
+                cv.Length(min=1),
+                cv.ByteLength(max=16),
+                _validate_label,
             ),
             cv.Optional(CONF_SIZE): cv.All(
                 storage.storage_size_range(min_size=2 * FLASH_SECTOR_SIZE),
