@@ -76,3 +76,15 @@ def test_an_unreadable_output_type_is_rejected(
 ) -> None:
     with pytest.raises(cv.Invalid, match=f"declares a {output_type} output"):
         validate_output(output_type, position_output)
+
+
+def test_a_single_logit_is_rejected() -> None:
+    model_io = ModelIo(
+        inputs=(TensorSpec((1, 16), "int32"),),
+        outputs=(TensorSpec((1, 1), "float32"),),
+    )
+    with (
+        patch.object(tflite_text, "read_model_io", return_value=model_io),
+        pytest.raises(cv.Invalid, match="at least 2"),
+    ):
+        tflite_text.validate_model_io(Path("text.tflite"))

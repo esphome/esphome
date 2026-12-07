@@ -26,10 +26,18 @@ inline bool has_negative_id(const uint8_t *src, size_t count) {
   return false;
 }
 
-/// Whether a model's start and end outputs are a span: finite, in order and not negative. The upper
-/// bound keeps the conversion to int defined.
-inline bool is_valid_span(float start, float end) {
-  return std::isfinite(start) && std::isfinite(end) && start >= 0.0f && end >= start && end < 65536.0f;
+/// Turns a model's start and end outputs into token positions, rounded to the nearest one.
+/// @return false unless they are finite, in order and within the @p length tokens of the input.
+inline bool to_span(float start, float end, size_t length, int &first, int &last) {
+  if (!std::isfinite(start) || !std::isfinite(end))
+    return false;
+  start = std::round(start);
+  end = std::round(end);
+  if (start < 0.0f || end < start || end >= static_cast<float>(length))
+    return false;
+  first = static_cast<int>(start);
+  last = static_cast<int>(end);
+  return true;
 }
 
 /// @brief BERT-style WordPiece tokenizer over a vocabulary stored in flash.
@@ -85,5 +93,52 @@ class WordPieceTokenizer {
   uint16_t pad_id_;
   bool lowercase_;
 };
+
+/// What fill_text_inputs() did with a payload.
+enum class TextFill : uint8_t {
+  TEXT_FILL_OK,
+  TEXT_FILL_TRUNCATED,   // filled, but some of the text did not fit
+  TEXT_FILL_NO_ROOM,     // the input cannot hold the start and end tokens
+  TEXT_FILL_EMPTY,       // no word in the text, or no token id
+  TEXT_FILL_BAD_ID,      // a negative token id
+  TEXT_FILL_NOT_FITTED,  // more token ids than the input holds, or not a whole number of them
+};
+
+/// Fill the inputs of a text model, each of @p length entries.
+///
+/// @param tokenizer  Turns @p src from UTF-8 text into tokens; nullptr when @p src holds int32 token ids.
+/// @param mask       The attention mask, or nullptr for a model without one.
+/// @param segment    The segment input, or nullptr for a model without one.
+inline TextFill fill_text_inputs(const WordPieceTokenizer *tokenizer, const uint8_t *src, size_t size, int32_t *tokens,
+                                 int32_t *mask, int32_t *segment, size_t length) {
+  TextFill result = TextFill::TEXT_FILL_OK;
+  size_t used;
+  if (tokenizer != nullptr) {
+    bool truncated;
+    used = tokenizer->encode(reinterpret_cast<const char *>(src), size, tokens, length, &truncated);
+    if (used == 0)
+      return TextFill::TEXT_FILL_NO_ROOM;
+    if (truncated)
+      result = TextFill::TEXT_FILL_TRUNCATED;
+    else if (used == 2)  // only the start and end tokens
+      return TextFill::TEXT_FILL_EMPTY;
+  } else {
+    if (size % sizeof(int32_t) != 0 || size / sizeof(int32_t) > length)
+      return TextFill::TEXT_FILL_NOT_FITTED;
+    used = size / sizeof(int32_t);
+    if (used == 0)
+      return TextFill::TEXT_FILL_EMPTY;
+    if (has_negative_id(src, used))
+      return TextFill::TEXT_FILL_BAD_ID;
+    // Clear first, so a shorter request cannot reuse the previous call's tail.
+    std::fill_n(tokens, length, 0);
+    memcpy(tokens, src, size);
+  }
+  if (mask != nullptr)
+    fill_attention_mask(mask, length, used);
+  if (segment != nullptr)
+    std::fill_n(segment, length, 0);
+  return result;
+}
 
 }  // namespace esphome::tflite_text

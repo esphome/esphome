@@ -2,9 +2,6 @@
 
 #ifdef USE_TFLITE_MICRO_HELPER
 
-#include <algorithm>
-#include <cstring>
-
 #include "esphome/core/log.h"
 
 namespace esphome::tflite_text {
@@ -27,42 +24,30 @@ bool TextInputPipeline::fill_all(TfLiteTensor *const *inputs, size_t count, cons
       return false;
     }
   }
-  int32_t *tokens = inputs[0]->data.i32;
   const size_t length = inputs[0]->bytes / sizeof(int32_t);
-  size_t used;
-  if (this->tokenizer_ != nullptr) {
-    bool truncated;
-    used = this->tokenizer_->encode(reinterpret_cast<const char *>(src), size, tokens, length, &truncated);
-    if (used == 0) {
-      ESP_LOGE(TAG, "A %zu-token input is too short for the start and end tokens", length);
-      return false;
-    }
-    if (truncated)
+  const TextFill result =
+      fill_text_inputs(this->tokenizer_, src, size, inputs[0]->data.i32, count > 1 ? inputs[1]->data.i32 : nullptr,
+                       count > 2 ? inputs[2]->data.i32 : nullptr, length);
+  switch (result) {
+    case TextFill::TEXT_FILL_OK:
+      return true;
+    case TextFill::TEXT_FILL_TRUNCATED:
       ESP_LOGW(TAG, "The text was cut to fit the %zu-token input", length);
-  } else {
-    if (size > static_cast<size_t>(inputs[0]->bytes)) {
-      ESP_LOGE(TAG, "%zu bytes of tokens do not fit the %zu-byte input", size, static_cast<size_t>(inputs[0]->bytes));
-      return false;
-    }
-    if (size % sizeof(int32_t) != 0) {
-      ESP_LOGE(TAG, "%zu bytes are not a whole number of int32 token ids", size);
-      return false;
-    }
-    const size_t ids = size / sizeof(int32_t);
-    if (ids == 0 || has_negative_id(src, ids)) {
-      ESP_LOGE(TAG, "The token ids are empty or hold a negative id");
-      return false;
-    }
-    // Clear first, so a shorter request cannot reuse the previous call's tail.
-    memset(tokens, 0, inputs[0]->bytes);
-    memcpy(tokens, src, size);
-    used = ids;
+      return true;
+    case TextFill::TEXT_FILL_NO_ROOM:
+      ESP_LOGE(TAG, "A %zu-token input is too short for the start and end tokens", length);
+      break;
+    case TextFill::TEXT_FILL_EMPTY:
+      ESP_LOGE(TAG, "There is nothing to run: the %s is empty", this->tokenizer_ != nullptr ? "text" : "token list");
+      break;
+    case TextFill::TEXT_FILL_BAD_ID:
+      ESP_LOGE(TAG, "The token ids hold a negative id");
+      break;
+    case TextFill::TEXT_FILL_NOT_FITTED:
+      ESP_LOGE(TAG, "%zu bytes are not a whole number of int32 token ids that fits the %zu-token input", size, length);
+      break;
   }
-  if (count > 1)
-    fill_attention_mask(inputs[1]->data.i32, length, used);
-  if (count > 2)
-    std::fill_n(inputs[2]->data.i32, length, 0);
-  return true;
+  return false;
 }
 
 }  // namespace esphome::tflite_text

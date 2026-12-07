@@ -10,6 +10,10 @@ namespace esphome::tflite_text {
 ESPHOME_LOG_TAG(TAG, "tflite_text");
 
 bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
+  // A failure must not leave the previous inference's result to be read.
+  this->position_ = false;
+  this->start_ = this->end_ = this->class_id_ = -1;
+  this->confidence_ = 0.0f;
   if (count != 1) {
     ESP_LOGE(TAG, "A text model needs 1 output, this one has %zu", count);
     return false;
@@ -20,7 +24,8 @@ bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return false;
   }
   const int classes = tensor->dims->data[1];
-  if (classes <= 0) {
+  // The softmax of a single logit is always 1, whatever the model says.
+  if (classes < 2) {
     ESP_LOGE(TAG, "The output tensor has %d classes", classes);
     return false;
   }
@@ -36,16 +41,13 @@ bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
       ESP_LOGE(TAG, "The positions of a type %d output cannot be read", tensor->type);
       return false;
     }
-    if (!is_valid_span(start, end)) {
+    if (!to_span(start, end, this->sequence_length_, this->start_, this->end_)) {
       ESP_LOGE(TAG, "The model reported no usable span: start %.1f, end %.1f", start, end);
       return false;
     }
     this->position_ = true;
-    this->start_ = static_cast<int>(start);
-    this->end_ = static_cast<int>(end);
     return true;
   }
-  this->position_ = false;
   // The tensor holds logits, so the winning entry is not a probability: softmax it.
   const tflite_output_processor::ProcessedOutput result = tflite_output_processor::process_output(
       tensor, tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_SOFTMAX, 1.0f, false);

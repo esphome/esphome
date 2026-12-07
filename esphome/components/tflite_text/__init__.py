@@ -128,8 +128,8 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def validate_model_io(model_path: Path, position_output: bool = False) -> None:
-    """Reject a model whose tensors the text pipeline cannot fill."""
+def validate_model_io(model_path: Path, position_output: bool = False) -> int:
+    """Reject a model whose tensors do not fit; return the tokens its input holds."""
     try:
         model_io = read_model_io(model_path)
     except ValueError as err:
@@ -178,16 +178,24 @@ def validate_model_io(model_path: Path, position_output: bool = False) -> None:
             f"position_output needs a [1, 2] output (start and end), but model "
             f"'{name}' declares {list(output.shape)}"
         )
+    if not position_output and output.shape[1] < 2:
+        raise cv.Invalid(
+            f"Model '{name}' declares one logit; classification needs at least 2 "
+            f"classes"
+        )
+    return model_io.inputs[0].shape[1]
 
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
     """Create the token pipeline and the output decoder for one model."""
-    validate_model_io(model_path, config[CONF_POSITION_OUTPUT])
+    length = validate_model_io(model_path, config[CONF_POSITION_OUTPUT])
     pipeline = cg.new_Pvariable(config[CONF_PIPELINE_ID])
     if (tokenizer := config.get(CONF_TOKENIZER)) is not None:
         cg.add(pipeline.set_tokenizer(await _new_tokenizer(tokenizer)))
     cg.add(var.set_input_pipeline(pipeline))
-    decoder = cg.new_Pvariable(config[CONF_DECODER_ID], config[CONF_POSITION_OUTPUT])
+    decoder = cg.new_Pvariable(
+        config[CONF_DECODER_ID], config[CONF_POSITION_OUTPUT], length
+    )
     cg.add(var.set_output_decoder(decoder))
 
 

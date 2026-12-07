@@ -117,13 +117,42 @@ TEST(TextInputTest, NegativeIdsAreFoundInAnUnalignedPayload) {
   EXPECT_TRUE(has_negative_id(bytes + 1, 2));
 }
 
-TEST(TextDecoderTest, OnlyAFiniteOrderedSpanIsAccepted) {
-  EXPECT_TRUE(is_valid_span(0.0f, 0.0f));
-  EXPECT_TRUE(is_valid_span(2.0f, 7.0f));
-  EXPECT_FALSE(is_valid_span(-1.0f, 7.0f));
-  EXPECT_FALSE(is_valid_span(7.0f, 2.0f));
-  EXPECT_FALSE(is_valid_span(0.0f, 1e9f));
-  EXPECT_FALSE(is_valid_span(std::numeric_limits<float>::quiet_NaN(), 1.0f));
+TEST(TextDecoderTest, ASpanIsRoundedAndWithinTheInput) {
+  int first = 0;
+  int last = 0;
+  ASSERT_TRUE(to_span(1.9999f, 6.9999f, 8, first, last));
+  EXPECT_EQ(first, 2);
+  EXPECT_EQ(last, 7);
+  EXPECT_FALSE(to_span(0.0f, 8.0f, 8, first, last));
+  EXPECT_FALSE(to_span(-1.0f, 7.0f, 8, first, last));
+  EXPECT_FALSE(to_span(7.0f, 2.0f, 8, first, last));
+  EXPECT_FALSE(to_span(std::numeric_limits<float>::quiet_NaN(), 1.0f, 8, first, last));
+}
+
+TextFill fill(const WordPieceTokenizer *tokenizer, const void *src, size_t size, std::vector<int32_t> (&inputs)[3]) {
+  return fill_text_inputs(tokenizer, static_cast<const uint8_t *>(src), size, inputs[0].data(), inputs[1].data(),
+                          inputs[2].data(), inputs[0].size());
+}
+
+TEST(TextInputTest, TextFillsTheTokensTheMaskAndTheSegment) {
+  std::vector<int32_t> inputs[3]{{9, 9, 9, 9, 9}, {9, 9, 9, 9, 9}, {9, 9, 9, 9, 9}};
+  const auto tokenizer = VOCABULARY.tokenizer();
+  ASSERT_EQ(fill(&tokenizer, "hello", 5, inputs), TextFill::TEXT_FILL_OK);
+  EXPECT_EQ(inputs[0], (std::vector<int32_t>{CLS, HELLO, SEP, PAD, PAD}));
+  EXPECT_EQ(inputs[1], (std::vector<int32_t>{1, 1, 1, 0, 0}));
+  EXPECT_EQ(inputs[2], (std::vector<int32_t>(5, 0)));
+  EXPECT_EQ(fill(&tokenizer, " \n ", 3, inputs), TextFill::TEXT_FILL_EMPTY);
+}
+
+TEST(TextInputTest, AShorterListOfIdsLeavesNothingOfTheLastOne) {
+  std::vector<int32_t> inputs[3]{{9, 9, 9, 9}, {9, 9, 9, 9}, {9, 9, 9, 9}};
+  const int32_t ids[]{101, 102, 103, 104, 105};
+  ASSERT_EQ(fill(nullptr, ids, 2 * sizeof(int32_t), inputs), TextFill::TEXT_FILL_OK);
+  EXPECT_EQ(inputs[0], (std::vector<int32_t>{101, 102, 0, 0}));
+  EXPECT_EQ(inputs[1], (std::vector<int32_t>{1, 1, 0, 0}));
+  EXPECT_EQ(fill(nullptr, ids, 0, inputs), TextFill::TEXT_FILL_EMPTY);
+  EXPECT_EQ(fill(nullptr, ids, 6, inputs), TextFill::TEXT_FILL_NOT_FITTED);
+  EXPECT_EQ(fill(nullptr, ids, sizeof(ids), inputs), TextFill::TEXT_FILL_NOT_FITTED);
 }
 
 }  // namespace esphome::tflite_text::testing
