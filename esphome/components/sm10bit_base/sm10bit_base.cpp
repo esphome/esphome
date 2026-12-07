@@ -12,6 +12,18 @@ static constexpr uint8_t SM10BIT_ADDR_START_5CH = 0x18;
 
 static constexpr uint8_t SM10BIT_DELAY = 2;
 
+// Some SM2335/SM2235 boards (observed on a BK7238 running LibreTiny) accept
+// only a single frame session after boot and then ignore all bus traffic.
+// Two LibreTiny-only changes fix this: a driven-low ack bit (flipping the
+// data pin mode to input and back mid-frame is what breaks the chip), and
+// sending each frame three times with a 20 ms gap (masks the occasional
+// dropped session that remains at the stock 2 us timing). Other platforms
+// keep today's behavior unchanged.
+#ifdef USE_LIBRETINY
+static constexpr uint8_t SM10BIT_REPEATS = 3;
+static constexpr uint8_t SM10BIT_FRAME_GAP_MS = 20;
+#endif
+
 // Power current values
 // HEX | Binary | RGB level | White level | Config value
 // 0x0 | 0000   | RGB 10mA  | CW 5mA      | 0
@@ -55,13 +67,33 @@ void Sm10BitBase::loop() {
   for (size_t i = 0; i < this->pwm_amounts_.size(); i++) {
     put_be16(data + 2 + i * 2, this->pwm_amounts_[i]);
   }
+
+  const bool all_off = !color_on && !white_on;
+
+#ifdef USE_LIBRETINY
+  for (uint8_t rep = 0; rep < SM10BIT_REPEATS; rep++) {
+    if (rep > 0) {
+      delay(SM10BIT_FRAME_GAP_MS);
+    }
+    this->write_buffer_(data, sizeof(data));
+
+    if (all_off) {
+      // All channels are off, so put the chip to sleep
+      data[0] = SM10BIT_MODEL_ID + SM10BIT_ADDR_STANDBY;
+      delay(SM10BIT_FRAME_GAP_MS);
+      this->write_buffer_(data, sizeof(data));
+      data[0] = SM10BIT_MODEL_ID + addr;
+    }
+  }
+#else
   this->write_buffer_(data, sizeof(data));
 
-  if (!color_on && !white_on) {
+  if (all_off) {
     // All channels are off, so put the chip to sleep
     data[0] = SM10BIT_MODEL_ID + SM10BIT_ADDR_STANDBY;
     this->write_buffer_(data, sizeof(data));
   }
+#endif
 }
 
 void Sm10BitBase::write_channel(uint8_t channel, float state) {
@@ -85,10 +117,19 @@ void Sm10BitBase::write_byte_(uint8_t data) {
   }
 
   // ack bit
+#ifdef USE_LIBRETINY
+  // The chip does not drive data, so keep the pin as an output held low and
+  // only provide the ninth clock pulse. Flipping the pin mode to input and
+  // back is a timing hazard on LibreTiny and gains nothing.
+  this->data_pin_->digital_write(false);
+  pulse_pin(this->clock_pin_, true, SM10BIT_DELAY);
+  delayMicroseconds(SM10BIT_DELAY);
+#else
   this->data_pin_->pin_mode(gpio::FLAG_INPUT);
   pulse_pin(this->clock_pin_, true, SM10BIT_DELAY);
   delayMicroseconds(SM10BIT_DELAY);
   this->data_pin_->pin_mode(gpio::FLAG_OUTPUT);
+#endif
 }
 
 void Sm10BitBase::write_buffer_(const uint8_t *buffer, uint8_t size) {
