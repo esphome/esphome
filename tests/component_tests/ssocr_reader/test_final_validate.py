@@ -7,8 +7,9 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import camera_decoder, esp32_camera, ssocr_reader
+from esphome.components.const import CONF_WINDOW
 from esphome.config import Config
-from esphome.const import CONF_RESOLUTION, CONF_ROTATION
+from esphome.const import CONF_HEIGHT, CONF_RESOLUTION, CONF_ROTATION, CONF_WIDTH
 from esphome.core import ID
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -40,6 +41,7 @@ def declared(
         output_type: str = "PIXEL_FORMAT_GRAYSCALE",
         rotation: int = 0,
         psram: bool = False,
+        window: tuple[int, int] | None = None,
     ) -> None:
         if psram:
             full_config["psram"] = {"disabled": False}
@@ -54,6 +56,11 @@ def declared(
                 CONF_ROTATION: rotation,
             },
         }
+        if window:
+            configs[CAMERA_ID][CONF_WINDOW] = {
+                CONF_WIDTH: window[0],
+                CONF_HEIGHT: window[1],
+            }
         monkeypatch.setattr(
             ssocr_reader.fv, "get_declaring_config", lambda id_: configs[id_]
         )
@@ -154,3 +161,38 @@ def test_warns_about_a_large_crop_without_psram(
     ssocr_reader._final_validate(_config(w=200, h=height))
 
     assert ("uses internal RAM" in caplog.text) is warns
+
+
+@pytest.mark.parametrize(
+    ("setup", "crop", "warns"),
+    [
+        pytest.param({"window": (320, 240)}, {"x": 400}, True, id="outside"),
+        pytest.param({"window": (320, 240)}, {"x": 220, "y": 200}, False, id="inside"),
+        # 330x250 is published as 320x248
+        pytest.param({"window": (330, 250)}, {"x": 225}, True, id="rounded-down"),
+        pytest.param(
+            {"window": (320, 240), "rotation": 90},
+            {"w": 40, "h": 300},
+            False,
+            id="rotated",
+        ),
+        pytest.param(
+            {"window": (320, 240), "pixel_format": "RGB565", "jpeg_quality": 12},
+            {"x": 400},
+            False,
+            id="converted-jpeg-ignores-window",
+        ),
+    ],
+)
+def test_warns_about_a_crop_outside_the_camera_window(
+    declared: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+    setup: dict[str, Any],
+    crop: dict[str, int],
+    warns: bool,
+) -> None:
+    declared(**setup)
+
+    ssocr_reader._final_validate(_config(**crop))
+
+    assert ("camera window" in caplog.text) is warns

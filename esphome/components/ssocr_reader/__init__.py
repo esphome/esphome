@@ -4,8 +4,15 @@ import logging
 
 import esphome.codegen as cg
 from esphome.components import camera, camera_decoder, esp32_camera
+from esphome.components.const import CONF_WINDOW
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_RESOLUTION, CONF_ROTATION
+from esphome.const import (
+    CONF_HEIGHT,
+    CONF_ID,
+    CONF_RESOLUTION,
+    CONF_ROTATION,
+    CONF_WIDTH,
+)
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -24,6 +31,10 @@ CONF_THRESHOLD_LEVEL = "threshold_level"
 CONF_DIGIT_COUNT = "digit_count"
 
 _LOGGER = logging.getLogger(__name__)
+
+# An OV2640 window is rounded down to whole JPEG blocks of this size.
+OV2640_BLOCK_WIDTH = 16
+OV2640_BLOCK_HEIGHT = 8
 
 # Without PSRAM the crop buffer is static internal RAM, so a larger one is worth a warning.
 LARGE_CROP_WITHOUT_PSRAM = 32 * 1024
@@ -65,6 +76,18 @@ def _resolution_dimensions(resolution: object) -> tuple[int, int]:
     raise cv.Invalid(f"Unknown camera resolution {resolution}")
 
 
+def _ov2640_window_dimensions(
+    window: ConfigType, width: int, height: int
+) -> tuple[int, int]:
+    """Return the size an OV2640 publishes for a window inside a frame of this size."""
+    window_width = min(window[CONF_WIDTH], width)
+    window_height = min(window[CONF_HEIGHT], height)
+    return (
+        max(window_width - window_width % OV2640_BLOCK_WIDTH, OV2640_BLOCK_WIDTH),
+        max(window_height - window_height % OV2640_BLOCK_HEIGHT, OV2640_BLOCK_HEIGHT),
+    )
+
+
 def _final_validate(config: ConfigType) -> ConfigType:
     """Resolve the decoded frame size and check it against the crop and the decoder."""
     camera_config = fv.get_declaring_config(config[CONF_CAMERA_ID])
@@ -92,9 +115,16 @@ def _final_validate(config: ConfigType) -> ConfigType:
             path=[CONF_DECODER_ID],
         )
 
+    # Only the OV2640 publishes a window at its own size, and only with JPEG output.
+    window_size = None
+    if pixel_format == "JPEG" and (window := camera_config.get(CONF_WINDOW)):
+        window_size = _ov2640_window_dimensions(window, width, height)
+
     # A quarter turn swaps the decoded frame dimensions that the crop is measured against.
     if decoder_config[CONF_ROTATION] in (90, 270):
         width, height = height, width
+        if window_size:
+            window_size = window_size[::-1]
 
     if (
         config[CONF_CROP_X] + config[CONF_CROP_W] > width
@@ -105,6 +135,18 @@ def _final_validate(config: ConfigType) -> ConfigType:
             f"{config[CONF_CROP_W]}x{config[CONF_CROP_H]}) does not fit in the "
             f"decoded {width}x{height} frame",
             path=[CONF_CROP_W],
+        )
+
+    # The sensor model is unknown here and the others scale a window back to the
+    # resolution, so a crop that only misses the window is not an error.
+    if window_size and (
+        config[CONF_CROP_X] + config[CONF_CROP_W] > window_size[0]
+        or config[CONF_CROP_Y] + config[CONF_CROP_H] > window_size[1]
+    ):
+        _LOGGER.warning(
+            "The ssocr_reader crop does not fit in the %dx%d camera window. An OV2640 "
+            "publishes frames of that size, so measure the crop inside the window",
+            *window_size,
         )
 
     crop_size = config[CONF_CROP_W] * config[CONF_CROP_H]
