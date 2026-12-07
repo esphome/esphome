@@ -380,6 +380,28 @@ TEST_F(TuyaResetTest, HeartbeatReplyToTheSecondSendDoesNotConfirmTheReset) {
   EXPECT_TRUE(this->unconfirmed_());
 }
 
+// A late reply ends the warning of the missed heartbeat only: the one of the reset stays until a reply in time
+TEST_F(TuyaResetTest, LateReplyKeepsTheWarningUntilAReplyInTime) {
+  this->start_reset_();
+  this->finish_reset_();
+  this->expire_reply_();
+  this->expire_reply_();
+  this->heartbeat_without_reply_();
+  ASSERT_FALSE(this->active_());
+
+  this->send_heartbeat_();
+  this->reply_wait_over_();
+  this->mcu_(HEARTBEAT, {0x01});
+
+  EXPECT_TRUE(this->unconfirmed_());
+  EXPECT_TRUE(this->sut_.status_has_warning());
+
+  this->heartbeat_with_reply_();
+
+  EXPECT_FALSE(this->unconfirmed_());
+  EXPECT_FALSE(this->sut_.status_has_warning());
+}
+
 TEST_F(TuyaResetTest, SilentMcuIsResetAgain) {
   this->start_reset_();
   this->finish_reset_();
@@ -551,33 +573,58 @@ TEST_F(TuyaResetDeathTest, ThreeResetsWithoutAnAnswerRebootTheModule) {
 TEST_F(TuyaResetDeathTest, ThreeSkippedResetsRebootTheModule) {
   this->initialized_();
   this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
-  this->miss_heartbeats_(MISSED_HEARTBEATS);
-  this->miss_heartbeats_(MISSED_HEARTBEATS);
+  // the attempts before the last one run in child processes too: a reboot there would end the test binary with 0
+  auto two_attempts = [this] {
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+  };
+  this->expect_no_reboot_(two_attempts);
 
-  EXPECT_EXIT(this->miss_heartbeats_(MISSED_HEARTBEATS), ::testing::ExitedWithCode(0), "");
+  EXPECT_EXIT(
+      {
+        two_attempts();
+        this->miss_heartbeats_(MISSED_HEARTBEATS);
+      },
+      ::testing::ExitedWithCode(0), "");
 }
 
 // Skipped resets and resets without an answer count together
 TEST_F(TuyaResetDeathTest, TwoSkippedResetsAndOneWithoutAnAnswerRebootTheModule) {
   this->initialized_();
-  this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
-  this->miss_heartbeats_(MISSED_HEARTBEATS);
-  this->miss_heartbeats_(MISSED_HEARTBEATS);
-  this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS;
-  this->start_reset_();
-  this->finish_reset_();
+  auto two_attempts = [this] {
+    this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+    this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS;
+    this->start_reset_();
+    this->finish_reset_();
+  };
+  this->expect_no_reboot_(two_attempts);
 
-  EXPECT_EXIT(this->miss_heartbeats_(MISSED_HEARTBEATS), ::testing::ExitedWithCode(0), "");
+  EXPECT_EXIT(
+      {
+        two_attempts();
+        this->miss_heartbeats_(MISSED_HEARTBEATS);
+      },
+      ::testing::ExitedWithCode(0), "");
 }
 
 // The reset skipped after two resets without an answer is the third attempt
 TEST_F(TuyaResetDeathTest, TwoResetsWithoutAnAnswerAndASkippedOneRebootTheModule) {
   this->initialized_();
-  this->resets_without_answer_(2);
-  ASSERT_EQ(this->resets_(), 2U);
-  this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT;
+  auto two_attempts = [this] {
+    this->resets_without_answer_(2);
+    ASSERT_EQ(this->resets_(), 2U);
+    this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT;
+  };
+  this->expect_no_reboot_(two_attempts);
 
-  EXPECT_EXIT(this->miss_heartbeats_(MISSED_HEARTBEATS), ::testing::ExitedWithCode(0), "");
+  EXPECT_EXIT(
+      {
+        two_attempts();
+        this->miss_heartbeats_(MISSED_HEARTBEATS);
+      },
+      ::testing::ExitedWithCode(0), "");
 }
 
 TEST_F(TuyaResetDeathTest, BusWithoutBreakRebootsAfterTheWorkingModeReply) {

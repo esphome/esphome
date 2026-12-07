@@ -146,6 +146,8 @@ void TuyaUART::loop() {
   this->handling_frame_ = true;
   this->read_frames(this->reader_, handler, App.get_loop_component_start_time(), this->last_rx_char_timestamp_,
                     RX_FRAME_TIMEOUT);
+  // a partial frame idle for the frame timeout is not completed by later bytes
+  this->reader_.drop_kept();
   this->handling_frame_ = false;
   // the reply to the query after a dropped write came without its datapoint: back to the last value from the MCU
   if (this->queried_datapoint_pending_ && this->queried_datapoint_answered_ &&
@@ -176,8 +178,12 @@ void TuyaUART::send_heartbeat_() {
     return;
 #endif
   const size_t first = std::min<size_t>(this->head_on_wire_() ? 1 : 0, this->command_queue_.size());
-  this->command_queue_.insert(this->command_queue_.begin() + first,
-                              TuyaCommand{.cmd = TuyaCommandType::HEARTBEAT, .payload = std::vector<uint8_t>{}});
+  // one heartbeat waits at most: they do not pile up behind a reply wait longer than the interval
+  if (std::none_of(this->command_queue_.begin() + first, this->command_queue_.end(),
+                   [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::HEARTBEAT; })) {
+    this->command_queue_.insert(this->command_queue_.begin() + first,
+                                TuyaCommand{.cmd = TuyaCommandType::HEARTBEAT, .payload = std::vector<uint8_t>{}});
+  }
   this->process_command_queue_();
 }
 
@@ -806,12 +812,17 @@ void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t l
            format_hex_pretty_to(hex_buf, payload, len), static_cast<uint8_t>(this->init_state_));
 #endif
 
+  // The payload may be the one of the first queued command: a UART debug action that runs inside a write only
+  // queues, the queue is not processed until the checksum is written
+  const bool handling_frame = this->handling_frame_;
+  this->handling_frame_ = true;
   this->write_array({0x55, 0xAA, version, (uint8_t) cmd, len_hi, len_lo});
   if (len != 0)
     this->write_array(payload, len);
 
   const uint8_t header_sum = 0x55 + 0xAA + (uint8_t) cmd + len_hi + len_lo;
   this->write_byte(sum_bytes(payload, len, header_sum));
+  this->handling_frame_ = handling_frame;
 }
 
 bool TuyaUART::head_on_wire_() const { return this->expected_response_.has_value() || this->resent_; }

@@ -268,8 +268,11 @@ def default_uart_port_option(framework: dict):
 def get_default_uart_port(framework: dict) -> int | None:
     """Hardware UART of a logger without a port of its own; None when the board data does not tell."""
     if (default := default_uart_port_option(framework)) is not None:
-        # an option can be an expression of the SDK
-        return int(default) if str(default).isdecimal() else None
+        # decimal, hex or octal; an option can be an expression of the SDK
+        try:
+            return int(str(default), 0)
+        except ValueError:
+            return None
     ports = {uart.port for uart in get_hardware_uarts()}
     return next(
         (

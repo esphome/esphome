@@ -277,6 +277,13 @@ def test_reset_rejects_the_default_port_set_by_an_option(tmp_path: Path) -> None
     assert any("that the logger does not write to" in err for err in errors), errors
 
 
+def test_reset_rejects_the_default_port_set_by_a_hex_option(tmp_path: Path) -> None:
+    framework = '    options:\n      LT_UART_DEFAULT_PORT: "0x1"\n'
+    yaml = _with_framework(RESET_CONFIG, framework) + "logger:\n"
+    errors = validation_errors(yaml, tmp_path)
+    assert any("that the logger does not write to" in err for err in errors), errors
+
+
 def test_reset_warns_for_a_default_port_option_that_is_an_expression(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
