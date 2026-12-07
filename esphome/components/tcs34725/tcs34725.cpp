@@ -39,12 +39,7 @@ void TCS34725Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Clear Channel", this->clear_channel_sensor_);
-  LOG_SENSOR("  ", "Red Channel", this->red_channel_sensor_);
-  LOG_SENSOR("  ", "Green Channel", this->green_channel_sensor_);
-  LOG_SENSOR("  ", "Blue Channel", this->blue_channel_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
-  LOG_SENSOR("  ", "Color Temperature", this->color_temperature_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 /*!

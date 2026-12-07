@@ -49,12 +49,7 @@ void VEML6040Component::dump_config() {
                 this->integration_time_ms_(), this->glass_attenuation_factor_, this->color_temperature_offset_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Red channel", this->red_channel_sensor_);
-  LOG_SENSOR("  ", "Green channel", this->green_channel_sensor_);
-  LOG_SENSOR("  ", "Blue channel", this->blue_channel_sensor_);
-  LOG_SENSOR("  ", "White channel", this->white_channel_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
-  LOG_SENSOR("  ", "Color temperature", this->color_temperature_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void VEML6040Component::update() {
