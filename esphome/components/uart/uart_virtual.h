@@ -1,6 +1,7 @@
 #pragma once
 
 #include "uart_component.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::uart {
@@ -23,18 +24,30 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
   /// not fit or the sink is still inside on_block().
   bool inject_rx(const uint8_t *data, size_t len) {
 #ifdef USE_UART_RX_SINK
-    if (this->rx_sink_ != nullptr) {
-      if (this->in_rx_sink_)
-        return false;
-      this->in_rx_sink_ = true;
-      this->rx_sink_->on_block(data, len);
-      this->in_rx_sink_ = false;
-      return true;
-    }
+    if (this->rx_sink_ != nullptr)
+      return this->push_to_sink_(data, len);
 #endif
     if (len > this->rx_.free_space())
       return false;
     this->rx_.push(data, len);
+    return true;
+  }
+  /// inject_rx() for a constant payload in flash on ESP8266, read without a heap copy. With a sink attached, a block
+  /// over SINK_PROGMEM_BLOCK_MAX bytes is refused: a bridge to a line takes no more in one block anyway.
+  bool inject_rx_progmem(const uint8_t *data, size_t len) {
+#ifdef USE_UART_RX_SINK
+    if (this->rx_sink_ != nullptr) {
+      uint8_t block[SINK_PROGMEM_BLOCK_MAX];
+      if (len > sizeof(block))
+        return false;
+      progmem_memcpy(block, data, len);
+      return this->push_to_sink_(block, len);
+    }
+#endif
+    if (len > this->rx_.free_space())
+      return false;
+    for (size_t i = 0; i < len; i++)
+      this->rx_.push(progmem_read_byte(data + i));
     return true;
   }
 
@@ -75,6 +88,19 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
       this->debug_callback_.call(UART_DIRECTION_TX, data[i]);
 #endif
   }
+
+#ifdef USE_UART_RX_SINK
+  static constexpr size_t SINK_PROGMEM_BLOCK_MAX = 256;
+
+  bool push_to_sink_(const uint8_t *data, size_t len) {
+    if (this->in_rx_sink_)
+      return false;
+    this->in_rx_sink_ = true;
+    this->rx_sink_->on_block(data, len);
+    this->in_rx_sink_ = false;
+    return true;
+  }
+#endif
 
   StaticRingBuffer<uint8_t, RX_BUFFER_SIZE> rx_;
 #ifdef USE_UART_RX_SINK

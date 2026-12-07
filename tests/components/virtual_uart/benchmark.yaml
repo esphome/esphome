@@ -1,0 +1,5 @@
+# A list, so the virtual_uart entries of other test directories are joined to it.
+# Runs virtual_uart's to_code, which adds the define from __init__.py.
+virtual_uart:
+  - id: virtual_uart_unit_test
+    baud_rate: 9600

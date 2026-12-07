@@ -58,6 +58,28 @@ TEST(VirtualUART, BlockThatDoesNotFitIsDropped) {
   }
 }
 
+#ifdef USE_UART_RX_SINK
+class RecordingSink : public uart::UARTSink {
+ public:
+  void on_block(const uint8_t *data, size_t len) override { this->blocks.emplace_back(data, data + len); }
+
+  std::vector<std::vector<uint8_t>> blocks;
+};
+
+// A bridged virtual_uart: a constant payload on ESP8266 goes through inject_progmem() and must reach the sink too
+TEST(VirtualUART, InjectedBlockGoesToTheSinkWhole) {
+  for (bool progmem : {false, true}) {
+    VirtualUART<16> uart;
+    RecordingSink sink;
+    uart.set_rx_sink(&sink);
+    progmem ? uart.inject_progmem(FRAME, sizeof(FRAME)) : uart.inject(FRAME, sizeof(FRAME));
+    ASSERT_EQ(sink.blocks.size(), 1u);
+    EXPECT_EQ(sink.blocks[0], std::vector<uint8_t>(std::begin(FRAME), std::end(FRAME)));
+    EXPECT_EQ(uart.available(), 0u);
+  }
+}
+#endif
+
 }  // namespace esphome::virtual_uart::testing
 
 #endif  // USE_HOST
