@@ -12,7 +12,6 @@ from esphome.const import (
     STATE_CLASS_TOTAL,
     STATE_CLASS_TOTAL_INCREASING,
 )
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 CONF_LAST_TIME = "last_time"
@@ -90,9 +89,8 @@ automation.register_apply_action(
             cv.Required(CONF_VALUE): cv.templatable(
                 cv.Any(
                     cv.uint32_t,
-                    cv.All(
-                        cv.positive_time_period_seconds,
-                        cv.Range(max=TimePeriod(seconds=4294967295)),
+                    cv.time_period_range(
+                        cv.positive_time_period_seconds, max="4294967295s"
                     ),
                 )
             ),

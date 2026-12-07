@@ -118,8 +118,8 @@ class LD2412Component final : public Component, public uart::UARTDevice {
   void get_gate_threshold();
 #endif
 #ifdef USE_SENSOR
-  void set_gate_move_sensor(uint8_t gate, sensor::Sensor *s);
-  void set_gate_still_sensor(uint8_t gate, sensor::Sensor *s);
+  void set_gate_move_energy_sensor(uint8_t gate, sensor::Sensor *s);
+  void set_gate_still_energy_sensor(uint8_t gate, sensor::Sensor *s);
 #endif
   void set_engineering_mode(bool enable);
   void read_all_info();

@@ -72,25 +72,21 @@ async def to_code(config: ConfigType) -> None:
     # The setters skip an unchanged value; the switch reports the state either way
     await switches(
         CONF_DISPLAY,
-        hub.set_display_switch,
         apply="set_display_state(state)",
         publish="after",
     )
     await switches(
         CONF_HEALTH_MODE,
-        hub.set_health_mode_switch,
         apply="set_health_mode(state)",
         publish="after",
     )
     await switches(
         CONF_BEEPER,
-        hub.set_beeper_switch,
         apply="set_beeper_state(state)",
         publish="after",
     )
     await switches(
         CONF_QUIET_MODE,
-        hub.set_quiet_mode_switch,
         apply="set_quiet_mode_state(state)",
         publish="after",
     )

@@ -209,6 +209,8 @@ void SX126x::loop() {
   this->apply_(this->radio_.poll(App.get_loop_component_start_time(), this->packet_));
 }
 
+float SX126x::get_rssi_instant() { return this->radio_.read_rssi_instant(App.get_loop_component_start_time()); }
+
 void SX126x::dump_config() {
   ESP_LOGCONFIG(TAG, "SX126x:\n  Ready for operation: %s",
                 YESNO(!this->is_failed() && this->radio_.state() == RadioState::RADIO_STATE_IDLE));

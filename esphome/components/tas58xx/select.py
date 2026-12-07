@@ -61,7 +61,6 @@ async def to_code(config: ConfigType) -> None:
     # Options run from first mode of dac_mode to MIXER_MODE_RIGHT, so index is an offset from it
     await selects(
         CONF_MIXER_MODE,
-        hub.set_mixer_mode_select,
         options=[MIXER_MODE_OPTIONS[mode] for mode in modes],
         apply=f"apply_mixer_mode(static_cast<tas58xx::MixerMode>({MIXER_MODES[modes[0]]} + index))",
     )
