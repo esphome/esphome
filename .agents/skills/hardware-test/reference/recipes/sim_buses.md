@@ -114,6 +114,9 @@ uses: an `interface: software` bus whose CLK, MOSI and MISO, and one fake `CsPin
 
 ## SX127x fake chip (#22733)
 
+Real SX1276 and SX1262 boards, their pins and the RF safety rule are in `reference/boards.md`
+(LoRa boards with real 915 MHz radios); use them for receive-only checks such as the noise floor.
+
 `scripts/sx127x_sim/`: `sxsim.hpp` is a fake SX1276, `sxrun.hpp` the scenario runner, `sxsim.yaml` the ESP32-PICO-D4
 config (no Wi-Fi; `sxpr.yaml` and `sxbase.yaml` are two-line wrappers setting `substitutions: flags: -DSXSIM_PR` or
 `-DSXSIM_BASE` and `packages: sim: !include sxsim.yaml`, since `-s flags -D...` is parsed as an option).

@@ -1,7 +1,8 @@
-pylint==4.1.4
+pylint==4.1.5
+ty==0.0.99
 ruff==0.17.6  # .pre-commit-config.yaml rev synced by script/sync_dependency_versions.py
 pyupgrade==3.22.0  # .pre-commit-config.yaml rev synced by script/sync_dependency_versions.py
-prek==0.5.12  # .github/workflows/ci.yml reads this pin
+prek==0.6.0  # .github/workflows/ci.yml reads this pin
 yamlrocks==0.7.1  # used by script/sync_dependency_versions.py
 
 # Unit tests
