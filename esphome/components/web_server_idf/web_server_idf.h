@@ -221,8 +221,9 @@ class AsyncWebServer {
 
   // NOLINTNEXTLINE(readability-identifier-naming)
   template<typename F> void onNotFound(F &&fn) {
-    static_assert(Callback<void(AsyncWebServerRequest *)>::fits_inline<F>(),
-                  "capture at most one pointer, such as [this], and keep other state in members");
+    static_assert(
+        Callback<void(AsyncWebServerRequest *)>::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
     this->on_not_found_ = Callback<void(AsyncWebServerRequest *)>::create(std::forward<F>(fn));
   }
 
