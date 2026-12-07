@@ -3,7 +3,7 @@ from esphome.components import modbus, tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
 import esphome.config_validation as cv
-from esphome.const import CONF_DEBUG, CONF_ID, CONF_UART_ID
+from esphome.const import CONF_DEBUG, CONF_ID, CONF_MAX_CONNECTIONS, CONF_UART_ID
 from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -50,9 +50,22 @@ def _claim_link(config: ConfigType) -> None:
 
 def _final_validate(config: ConfigType) -> None:
     _claim_link(config)
-    # The hub's write is a request in one role and a reply in the other.
     want = config[CONF_ROLE]
-    for role in modbus.hub_roles(fv.full_config.get(), str(config[CONF_ID])):
+    full = fv.full_config.get()
+    link = str(config[CONF_TCP_UART_ID])
+    if want == "client" and any(
+        str(parent[CONF_ID]) == link and parent.get(CONF_MAX_CONNECTIONS, 1) > 1
+        for parent in full.get(tcp_uart.DOMAIN) or []
+    ):
+        raise cv.Invalid(
+            "A client link needs a tcp_uart with one connection. With several, "
+            "a request would go to the connection that has the turn, not to the "
+            "server of its unit, and no connection has the turn before a server "
+            "sends its first byte",
+            [CONF_ROLE],
+        )
+    # The hub's write is a request in one role and a reply in the other.
+    for role in modbus.hub_roles(full, str(config[CONF_ID])):
         if role == want:
             continue
         raise cv.Invalid(

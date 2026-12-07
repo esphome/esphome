@@ -10,7 +10,7 @@ from esphome import config_validation as cv
 from esphome.components import modbus_tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
-from esphome.const import CONF_ID, CONF_UART_ID, PlatformFramework
+from esphome.const import CONF_ID, CONF_MAX_CONNECTIONS, CONF_UART_ID, PlatformFramework
 from esphome.core import ID, TimePeriod
 from esphome.types import ConfigType
 from tests.component_tests.helpers import uart_full_config
@@ -94,6 +94,31 @@ def test_the_hub_on_the_link_uses_the_link_role(
     else:
         with pytest.raises(cv.Invalid, match=error):
             modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("link_role", "connections", "error"),
+    [
+        ("client", 1, None),
+        ("client", 2, "one connection"),
+        ("server", 2, None),
+    ],
+)
+def test_a_client_link_needs_a_tcp_uart_with_one_connection(
+    set_core_config: SetCoreConfigCallable,
+    link_role: str,
+    connections: int,
+    error: str | None,
+) -> None:
+    _set(
+        set_core_config,
+        tcp_uart=[{CONF_ID: ID("link"), CONF_MAX_CONNECTIONS: connections}],
+    )
+    if error is None:
+        modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first", link_role))
+    else:
+        with pytest.raises(cv.Invalid, match=error):
+            modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first", link_role))
 
 
 def _client_hub(hub_id: str, uart_id: str) -> ConfigType:
