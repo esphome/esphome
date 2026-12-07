@@ -37,15 +37,13 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
+    text_sensors = text_sensor.sub_text_sensors(config, hub=hub)
     if CONF_VERSION in config:
         cg.add_define("USE_LD2410S_VERSION")
-    await text_sensors(CONF_VERSION, hub.set_version_text_sensor)
     if CONF_DETECTION_STATE in config:
         cg.add_define(STANDARD_OUTPUT_DEFINE)
-    await text_sensors(CONF_DETECTION_STATE, hub.set_detection_state_text_sensor)
     if CONF_SERIAL_NUMBER in config:
         # Read only on firmware 1.1.1, which the parameter code checks
         cg.add_define("USE_LD2410S_SERIAL_NUMBER")
         cg.add_define("USE_LD2410S_PARAMETERS")
-    await text_sensors(CONF_SERIAL_NUMBER, hub.set_serial_number_text_sensor)
+    await text_sensors.each(CONF_VERSION, CONF_DETECTION_STATE, CONF_SERIAL_NUMBER)

@@ -39,13 +39,11 @@ async def to_code(config: ConfigType) -> None:
     selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_RESPONSE_SPEED,
-        hub.set_response_speed_select,
         options=["Normal", "Fast"],
         apply="control_response_speed(entity, index)",
     )
     await selects(
         CONF_OUTPUT_MODE,
-        hub.set_output_mode_select,
         options=["Minimal", "Standard", "Engineering"],
         apply="control_output_mode(entity, index)",
     )
