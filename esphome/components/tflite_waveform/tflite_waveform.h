@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #ifdef USE_TFLITE_MICRO_HELPER
 #include "esphome/components/tflite_micro_runtime/tflite_micro_runtime.h"
@@ -40,6 +41,84 @@ inline int quantize(float value, float scale, int zero_point, int low, int high)
   if (scaled <= static_cast<float>(low - zero_point))
     return low;
   return static_cast<int>(std::lroundf(scaled)) + zero_point;
+}
+
+/// Element type of a tensor that holds a waveform.
+enum class SampleType : uint8_t {
+  SAMPLE_TYPE_FLOAT32,
+  SAMPLE_TYPE_INT8,
+  SAMPLE_TYPE_UINT8,
+};
+
+/// The data of a tensor that holds a waveform. The scale and zero point apply to the quantized types.
+struct SampleTensor {
+  SampleType type;
+  void *data;
+  size_t bytes;
+  float scale;
+  int zero_point;
+
+  size_t samples() const {
+    return this->type == SampleType::SAMPLE_TYPE_FLOAT32 ? this->bytes / sizeof(float) : this->bytes;
+  }
+  /// False for a quantized tensor without a scale, which would read and write nothing but silence.
+  bool has_scale() const { return this->type == SampleType::SAMPLE_TYPE_FLOAT32 || this->scale != 0.0f; }
+};
+
+/// Write one frame of 16-bit samples into @p tensor.
+/// @param src  tensor.samples() samples, which need not be aligned.
+inline void write_samples(const SampleTensor &tensor, const uint8_t *src) {
+  const size_t samples = tensor.samples();
+  for (size_t i = 0; i < samples; i++) {
+    int16_t sample;
+    memcpy(&sample, src + i * sizeof(int16_t), sizeof(int16_t));
+    const float value = pcm_to_float(sample);
+    switch (tensor.type) {
+      case SampleType::SAMPLE_TYPE_FLOAT32:
+        static_cast<float *>(tensor.data)[i] = value;
+        break;
+      case SampleType::SAMPLE_TYPE_INT8:
+        static_cast<int8_t *>(tensor.data)[i] =
+            static_cast<int8_t>(quantize(value, tensor.scale, tensor.zero_point, -128, 127));
+        break;
+      case SampleType::SAMPLE_TYPE_UINT8:
+        static_cast<uint8_t *>(tensor.data)[i] =
+            static_cast<uint8_t>(quantize(value, tensor.scale, tensor.zero_point, 0, 255));
+        break;
+    }
+  }
+}
+
+/// Read @p tensor as 16-bit samples.
+/// @param out  Room for tensor.samples() samples.
+inline void read_samples(const SampleTensor &tensor, int16_t *out) {
+  const size_t samples = tensor.samples();
+  for (size_t i = 0; i < samples; i++) {
+    float value = 0.0f;
+    switch (tensor.type) {
+      case SampleType::SAMPLE_TYPE_FLOAT32:
+        value = static_cast<const float *>(tensor.data)[i];
+        break;
+      case SampleType::SAMPLE_TYPE_INT8:
+        value = (static_cast<const int8_t *>(tensor.data)[i] - tensor.zero_point) * tensor.scale;
+        break;
+      case SampleType::SAMPLE_TYPE_UINT8:
+        value = (static_cast<const uint8_t *>(tensor.data)[i] - tensor.zero_point) * tensor.scale;
+        break;
+    }
+    out[i] = float_to_pcm(value);
+  }
+}
+
+/// Whether a frame of @p size bytes can be written into @p tensor.
+inline bool accepts_frame(const SampleTensor &tensor, size_t size) {
+  return tensor.data != nullptr && tensor.has_scale() && size == tensor.samples() * sizeof(int16_t);
+}
+
+/// Whether @p tensor can be read into a buffer of @p capacity samples.
+inline bool fits_buffer(const SampleTensor &tensor, size_t capacity) {
+  const size_t samples = tensor.samples();
+  return tensor.data != nullptr && tensor.has_scale() && samples != 0 && samples <= capacity;
 }
 
 #ifdef USE_TFLITE_MICRO_HELPER
