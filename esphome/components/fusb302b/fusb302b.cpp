@@ -225,7 +225,7 @@ void FUSB302B::run_task_() {
     if (bits & NOTIFY_REQUEST) {
       // When unattached, the new voltage is simply used at the next attach
       // Restart recovery already waits for capabilities, which use the latest requested voltage. If none arrive, the
-      // request is negotiated when recovery ends.
+      // negotiation fails and reports the request as failed.
       const bool restart_recovery =
           this->waiting_for_source_caps_ &&
           (this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT ||
@@ -516,12 +516,8 @@ void FUSB302B::send_soft_reset_(bool source_contract_unknown) {
     return;
   }
   if (!this->send_message(this->make_control_msg_(PD_CNTRL_SOFT_RESET))) {
-    // A failed send skips the soft reset response wait
-    if (source_contract_unknown) {
-      this->end_restart_recovery_();
-    } else {
-      this->source_caps_failed_();
-    }
+    // No answer can come, so do not wait for one
+    this->source_caps_failed_();
     return;
   }
   // The source answers a soft reset with new source capabilities
@@ -567,11 +563,6 @@ void FUSB302B::check_source_caps_() {
       ESP_LOGD(TAG, "No source capabilities received after a restart or lost communication, sending soft reset");
       this->send_soft_reset_(true);
       return;
-    case SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT:
-      if (elapsed < SOURCE_CAP_RETRY_MS)
-        return;
-      this->end_restart_recovery_();
-      return;
     case SourceCapStep::SOURCE_CAP_STEP_WAIT:
       if (elapsed < SOURCE_CAP_WAIT_MS)
         return;
@@ -588,7 +579,9 @@ void FUSB302B::check_source_caps_() {
       ESP_LOGD(TAG, "No source capabilities received, sending soft reset");
       this->send_soft_reset_();
       return;
+    // A source that does not answer a soft reset does not speak PD
     case SourceCapStep::SOURCE_CAP_STEP_SOFT_RESET_SENT:
+    case SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT:
       if (elapsed < SOURCE_CAP_RETRY_MS)
         return;
       this->source_caps_failed_();
