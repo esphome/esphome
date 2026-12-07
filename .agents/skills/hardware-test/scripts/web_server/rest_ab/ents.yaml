@@ -1,0 +1,265 @@
+output:
+  - platform: template
+    id: o1
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+  - platform: template
+    id: o2
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+  - platform: template
+    id: o3
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+  - platform: template
+    id: o4
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+  - platform: template
+    id: o5
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+  - platform: template
+    id: o6
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+  - platform: template
+    id: o7
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+  - platform: template
+    id: o8
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+  - platform: template
+    id: o9
+    type: float
+    write_action:
+      - lambda: "(void) state;"
+
+light:
+  - platform: rgbww
+    id: lrgbww
+    name: "RGBWW Light"
+    red: o1
+    green: o2
+    blue: o3
+    cold_white: o4
+    warm_white: o5
+    cold_white_color_temperature: 153 mireds
+    warm_white_color_temperature: 500 mireds
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 0s
+    effects:
+      - pulse:
+      - strobe:
+    on_state:
+      - lambda: |-
+          auto v = id(lrgbww).remote_values;
+          char b[200];
+          snprintf(b, sizeof(b), "on=%d st=%.6f br=%.6f cb=%.6f r=%.6f g=%.6f b=%.6f w=%.6f ct=%.6f cw=%.6f ww=%.6f m=%d fx=%u tr=%d",
+                   v.is_on(), v.get_state(), v.get_brightness(), v.get_color_brightness(), v.get_red(), v.get_green(), v.get_blue(), v.get_white(),
+                   v.get_color_temperature(), v.get_cold_white(), v.get_warm_white(), (int) v.get_color_mode(),
+                   (unsigned) id(lrgbww).get_current_effect_index(), (int) id(lrgbww).is_transformer_active());
+          id(lrgbww_dbg).publish_state(b);
+
+  - platform: rgbw
+    id: lrgbw
+    name: "RGBW Light"
+    red: o6
+    green: o7
+    blue: o8
+    white: o9
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 0s
+    on_state:
+      - lambda: |-
+          auto v = id(lrgbw).remote_values;
+          char b[200];
+          snprintf(b, sizeof(b), "on=%d st=%.6f br=%.6f cb=%.6f r=%.6f g=%.6f b=%.6f w=%.6f ct=%.6f cw=%.6f ww=%.6f m=%d fx=%u tr=%d",
+                   v.is_on(), v.get_state(), v.get_brightness(), v.get_color_brightness(), v.get_red(), v.get_green(), v.get_blue(), v.get_white(),
+                   v.get_color_temperature(), v.get_cold_white(), v.get_warm_white(), (int) v.get_color_mode(),
+                   (unsigned) id(lrgbw).get_current_effect_index(), (int) id(lrgbw).is_transformer_active());
+          id(lrgbw_dbg).publish_state(b);
+
+text_sensor:
+  - platform: template
+    id: lrgbww_dbg
+    name: "RGBWW dbg"
+    update_interval: never
+  - platform: template
+    id: lrgbw_dbg
+    name: "RGBW dbg"
+    update_interval: never
+  - platform: template
+    name: "Plain Text Sensor"
+    lambda: 'return {"hello"};'
+    update_interval: 60s
+sensor:
+  - platform: template
+    name: "Temp Sensor"
+    unit_of_measurement: "°C"
+    accuracy_decimals: 2
+    lambda: "return 21.5f;"
+    update_interval: 60s
+binary_sensor:
+  - platform: template
+    name: "Door Sensor"
+    device_class: door
+    lambda: "return true;"
+switch:
+  - platform: template
+    name: "Relay"
+    optimistic: true
+button:
+  - platform: template
+    name: "Bump"
+    on_press:
+      - number.increment: num
+  - platform: template
+    name: "Ring"
+    on_press:
+      - event.trigger:
+          id: evt
+          event_type: ring
+  - platform: template
+    name: "Knock"
+    on_press:
+      - event.trigger:
+          id: evt
+          event_type: knock
+fan:
+  - platform: template
+    name: "Fan One"
+    speed_count: 5
+    has_oscillating: true
+    has_direction: true
+    preset_modes: [Eco, Turbo]
+cover:
+  - platform: template
+    name: "Blind"
+    optimistic: true
+    has_position: true
+    restore_mode: NO_RESTORE
+    open_action: []
+    close_action: []
+    stop_action: []
+    position_action: []
+    tilt_action:
+      - lambda: "(void) tilt;"
+valve:
+  - platform: template
+    name: "Water Valve"
+    optimistic: true
+    has_position: true
+    open_action: []
+    close_action: []
+    stop_action: []
+number:
+  - platform: template
+    id: num
+    name: "Level"
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 0.5
+    initial_value: 10
+select:
+  - platform: template
+    name: "Mode Select"
+    optimistic: true
+    options: [one, two, "three four"]
+    initial_option: one
+text:
+  - platform: template
+    name: "Note"
+    optimistic: true
+    mode: text
+    max_length: 40
+datetime:
+  - platform: template
+    name: "Day"
+    type: date
+    optimistic: true
+    initial_value: "2026-01-02"
+  - platform: template
+    name: "Clock"
+    type: time
+    optimistic: true
+    initial_value: "12:34:56"
+  - platform: template
+    name: "Moment"
+    type: datetime
+    optimistic: true
+    initial_value: "2026-01-02 12:34:56"
+climate:
+  - platform: template
+    name: "Thermo"
+    optimistic: true
+    restore_mode: NO_RESTORE
+    initial_state:
+      mode: HEAT
+      target_temperature: 21.0
+      fan_mode: LOW
+    supported_modes: ["OFF", HEAT, COOL, HEAT_COOL]
+    supported_fan_modes: [AUTO, LOW, HIGH]
+    supported_swing_modes: ["OFF", VERTICAL]
+    supported_presets: [NONE, ECO]
+    visual:
+      min_temperature: 16.0
+      max_temperature: 30.0
+      temperature_step: 0.5
+  - platform: template
+    name: "Thermo2"
+    optimistic: true
+    restore_mode: NO_RESTORE
+    supports_two_point_target_temperature: true
+    initial_state:
+      mode: HEAT_COOL
+      target_temperature_low: 19.0
+      target_temperature_high: 24.0
+    supported_modes: ["OFF", HEAT_COOL]
+lock:
+  - platform: template
+    name: "Front Lock"
+    optimistic: true
+    lock_action: []
+    unlock_action: []
+    open_action: []
+alarm_control_panel:
+  - platform: template
+    name: "Alarm"
+    codes: ["1234"]
+    restore_mode: ALWAYS_DISARMED
+    arming_away_time: 0s
+    arming_home_time: 0s
+    arming_night_time: 0s
+event:
+  - platform: template
+    id: evt
+    name: "Doorbell"
+    event_types: [ring, knock]
+water_heater:
+  - platform: template
+    name: "Boiler"
+    optimistic: true
+    supported_modes: ["OFF", ECO, PERFORMANCE]
+    away: "return {};"  # empty lambdas enable the away and on/off traits
+    is_on: "return {};"
+    visual: {min_temperature: 30, max_temperature: 80}  # the 0 to 0 default clamps every target to 0

@@ -20,7 +20,7 @@ constexpr size_t dma_data_bytes(size_t color_bytes, uint16_t reset_bytes) {
   return color_bytes * SPI_BITS_PER_LED_BIT + reset_bytes;
 }
 
-class LN882xSPILEDStripLightOutput final : public light::AddressableLight {
+class LN882xSPILEDStripLightOutput final : public light::BufferedAddressableLight {
  public:
   /// The SPI encoding comes from light.py: SPI clock APB0 / 2^prescaler, the number of high SPI bits for a
   /// 0 and a 1 bit, and the zero bytes of the reset gap. `buffer` holds the color, effect and DMA data.
@@ -31,23 +31,17 @@ class LN882xSPILEDStripLightOutput final : public light::AddressableLight {
   void dump_config() override;
   float get_setup_priority() const override;
 
-  light::LightTraits get_traits() override { return this->internal_accessor_.channel_colors.traits(); }
-  int32_t size() const override { return this->num_leds_; }
-  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->num_leds_); }
   void write_state(light::LightState *state) override;
 
   /// Set a maximum refresh rate in µs as some lights do not like being updated too often.
   void set_max_refresh_rate(uint32_t interval_us) { this->max_refresh_rate_ = interval_us; }
 
  protected:
-  light::CorrectedBufferColorAccessor internal_accessor_;
-  const size_t color_data_bytes_;
   const size_t dma_data_bytes_;
   uint8_t *dma_data_{nullptr};
   uint32_t last_refresh_{0};
   uint32_t max_refresh_rate_{0};
 
-  const uint16_t num_leds_;
   const uint8_t pin_;
   const uint8_t prescaler_;
   const uint8_t bit0_high_bits_;

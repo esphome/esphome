@@ -92,11 +92,6 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     var = await modbus.new_modbus_client_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PH, var.set_ph_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_DIS1, var.set_dis1_sensor)
-    await sensors(CONF_DIS2, var.set_dis2_sensor)
-    await sensors(CONF_REDOX, var.set_redox_sensor)
-    await sensors(CONF_EC, var.set_ec_sensor)
-    await sensors(CONF_OCI, var.set_oci_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PH, CONF_TEMPERATURE, CONF_DIS1, CONF_DIS2, CONF_REDOX, CONF_EC, CONF_OCI
+    )
