@@ -258,15 +258,18 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// Override control to change settings of the climate device.
   void control(const climate::ClimateCall &call) override;
 
-  /// Change to a provided preset setting; will reset temperature, mode, fan, and swing modes accordingly
-  void change_preset_(climate::ClimatePreset preset);
-  /// Change to a provided custom preset setting; will reset temperature, mode, fan, and swing modes accordingly
-  void change_custom_preset_(const char *custom_preset) {
-    this->change_custom_preset_(custom_preset, strlen(custom_preset));
+  /// Change to a provided preset setting; will reset temperature, mode, fan, and swing modes accordingly.
+  /// Does not act on the new settings: returns true if the preset was applied, and the caller must then
+  /// refresh(). control() refreshes once at the end, after the rest of the call has been applied too.
+  bool change_preset_(climate::ClimatePreset preset);
+  /// Change to a provided custom preset setting; will reset temperature, mode, fan, and swing modes accordingly.
+  /// Like change_preset_(), returns true if the preset was applied and leaves the refresh() to the caller.
+  bool change_custom_preset_(const char *custom_preset) {
+    return this->change_custom_preset_(custom_preset, strlen(custom_preset));
   }
-  void change_custom_preset_(const char *custom_preset, size_t len);
-  void change_custom_preset_(StringRef custom_preset) {
-    this->change_custom_preset_(custom_preset.c_str(), custom_preset.size());
+  bool change_custom_preset_(const char *custom_preset, size_t len);
+  bool change_custom_preset_(StringRef custom_preset) {
+    return this->change_custom_preset_(custom_preset.c_str(), custom_preset.size());
   }
 
   /// Applies the temperature, mode, fan, and swing modes of the provided config.
