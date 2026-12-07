@@ -67,7 +67,7 @@ class MS8607HumidityDevice final : public i2c::I2CDevice {};
  */
 class MS8607Component final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS((temperature, "Temperature"),  //
-              (pressure, "Pressure"),  //
+              (pressure, "Pressure"),        //
               (humidity, "Humidity"))
 
  public:

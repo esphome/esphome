@@ -7,7 +7,7 @@ namespace esphome::xiaomi_lywsd02 {
 
 class XiaomiLYWSD02 final : public xiaomi_ble::XiaomiDevice {
   SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),  //
+              (humidity, "Humidity"),        //
               (battery_level, "Battery Level"))
 
  public:

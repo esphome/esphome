@@ -65,10 +65,10 @@ class BQ25820Component final : public PollingComponent, public i2c::I2CDevice {
 
 #ifdef USE_BQ25820_SENSOR
   SUB_SENSORS((vbat, "Battery Voltage"),  //
-              (vsys, "System Voltage"),  //
-              (vac, "Input Voltage"),  //
+              (vsys, "System Voltage"),   //
+              (vac, "Input Voltage"),     //
               (ibat, "Battery Current"),  //
-              (iac, "Input Current"),  //
+              (iac, "Input Current"),     //
               (temp_in_c, "Temperature"))
   // TS thermistor B-parameter fit: 1/T = a + b * ln(R_ntc / R_pullup), from code generation
   void set_ntc_calibration(float a, float b) {

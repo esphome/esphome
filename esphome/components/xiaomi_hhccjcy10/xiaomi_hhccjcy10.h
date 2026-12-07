@@ -6,10 +6,10 @@
 namespace esphome::xiaomi_hhccjcy10 {
 
 class XiaomiHHCCJCY10 final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (moisture, "Moisture"),  //
+  SUB_SENSORS((temperature, "Temperature"),    //
+              (moisture, "Moisture"),          //
               (conductivity, "Conductivity"),  //
-              (illuminance, "Illuminance"),  //
+              (illuminance, "Illuminance"),    //
               (battery_level, "Battery Level"))
 
  public:

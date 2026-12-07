@@ -84,8 +84,8 @@ struct SettingsChar {
 class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public PollingComponent {
 #ifdef USE_SENSOR
   SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),  //
-              (voc, "VOC"),  //
+              (humidity, "Humidity"),        //
+              (voc, "VOC"),                  //
               (direction, "Direction"))
 #endif
 #ifdef USE_BINARY_SENSOR

@@ -38,10 +38,10 @@ enum TCS34725Gain {
 
 class TCS34725Component final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS((clear_channel, "Clear Channel"),  //
-              (red_channel, "Red Channel"),  //
+              (red_channel, "Red Channel"),      //
               (green_channel, "Green Channel"),  //
-              (blue_channel, "Blue Channel"),  //
-              (illuminance, "Illuminance"),  //
+              (blue_channel, "Blue Channel"),    //
+              (illuminance, "Illuminance"),      //
               (color_temperature, "Color Temperature"))
 
  public:

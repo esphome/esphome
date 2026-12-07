@@ -8,7 +8,7 @@ namespace esphome::ina260 {
 
 class INA260Component final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS((bus_voltage, "Bus Voltage"),  //
-              (current, "Current"),  //
+              (current, "Current"),          //
               (power, "Power"))
 
  public:

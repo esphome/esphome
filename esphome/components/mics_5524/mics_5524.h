@@ -69,7 +69,7 @@ class MiCS5524Component : public PollingComponent {
   /// Deferred until the warm-up window ends.
   void request_calibration();
   SUB_SENSORS((voltage, "Voltage"),  //
-              (ratio, "Ratio"),  //
+              (ratio, "Ratio"),      //
               // RS only exists in the datasheet model.
               (rs, "RS"))
 

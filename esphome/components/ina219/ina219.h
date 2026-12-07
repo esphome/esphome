@@ -9,9 +9,9 @@
 namespace esphome::ina219 {
 
 class INA219Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((bus_voltage, "Bus Voltage"),  //
+  SUB_SENSORS((bus_voltage, "Bus Voltage"),      //
               (shunt_voltage, "Shunt Voltage"),  //
-              (current, "Current"),  //
+              (current, "Current"),              //
               (power, "Power"))
 
  public:

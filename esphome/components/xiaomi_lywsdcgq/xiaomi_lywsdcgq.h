@@ -7,7 +7,7 @@ namespace esphome::xiaomi_lywsdcgq {
 
 class XiaomiLYWSDCGQ final : public xiaomi_ble::XiaomiDevice {
   SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),  //
+              (humidity, "Humidity"),        //
               (battery_level, "Battery Level"))
 
  public:

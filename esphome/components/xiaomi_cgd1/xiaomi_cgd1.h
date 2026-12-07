@@ -7,7 +7,7 @@ namespace esphome::xiaomi_cgd1 {
 
 class XiaomiCGD1 : public xiaomi_ble::XiaomiEncryptedDevice {
   SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),  //
+              (humidity, "Humidity"),        //
               (battery_level, "Battery Level"))
 
  public:

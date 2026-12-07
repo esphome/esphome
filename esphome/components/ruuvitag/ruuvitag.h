@@ -7,15 +7,15 @@
 namespace esphome::ruuvitag {
 
 class RuuviTag final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((humidity, "Humidity"),  //
-              (temperature, "Temperature"),  //
-              (pressure, "Pressure"),  //
-              (acceleration, "Acceleration"),  //
-              (acceleration_x, "Acceleration X"),  //
-              (acceleration_y, "Acceleration Y"),  //
-              (acceleration_z, "Acceleration Z"),  //
-              (battery_voltage, "Battery Voltage"),  //
-              (tx_power, "TX Power"),  //
+  SUB_SENSORS((humidity, "Humidity"),                  //
+              (temperature, "Temperature"),            //
+              (pressure, "Pressure"),                  //
+              (acceleration, "Acceleration"),          //
+              (acceleration_x, "Acceleration X"),      //
+              (acceleration_y, "Acceleration Y"),      //
+              (acceleration_z, "Acceleration Z"),      //
+              (battery_voltage, "Battery Voltage"),    //
+              (tx_power, "TX Power"),                  //
               (movement_counter, "Movement Counter"),  //
               (measurement_sequence_number, "Measurement Sequence Number"))
 

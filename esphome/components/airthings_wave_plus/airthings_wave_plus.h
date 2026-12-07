@@ -21,9 +21,9 @@ static const char *const ACCESS_CONTROL_POINT_CHARACTERISTIC_UUID_WAVE_RADON_GEN
     "b42e50d8-ade7-11e4-89d3-123b93f75cba";
 
 class AirthingsWavePlus final : public airthings_wave_base::AirthingsWaveBase {
-  SUB_SENSORS((radon, "Radon"),  //
+  SUB_SENSORS((radon, "Radon"),                      //
               (radon_long_term, "Radon Long Term"),  //
-              (co2, "CO2"),  //
+              (co2, "CO2"),                          //
               (illuminance, "Illuminance"))
 
  public:

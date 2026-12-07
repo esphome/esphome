@@ -7,9 +7,9 @@ namespace esphome::b_parasite {
 
 class BParasite final : public ble_device_base::ESPBTDeviceListener {
   SUB_SENSORS((battery_voltage, "Battery Voltage"),  //
-              (temperature, "Temperature"),  //
-              (humidity, "Humidity"),  //
-              (moisture, "Soil Moisture"),  //
+              (temperature, "Temperature"),          //
+              (humidity, "Humidity"),                //
+              (moisture, "Soil Moisture"),           //
               (illuminance, "Illuminance"))
 
  public:

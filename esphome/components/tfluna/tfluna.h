@@ -17,8 +17,8 @@ namespace esphome::tfluna {
 
 class TFLuna : public i2c::I2CDevice, public PollingComponent {
 #ifdef USE_SENSOR
-  SUB_SENSORS((distance, "Distance:"),  //
-              (temperature, "Temperature:"),  //
+  SUB_SENSORS((distance, "Distance:"),                //
+              (temperature, "Temperature:"),          //
               (signal_strength, "Signal Strength:"),  //
               (timestamp, "Timestamp:"))
 #endif

@@ -7,7 +7,7 @@ namespace esphome::xiaomi_mhoc401 {
 
 class XiaomiMHOC401 final : public xiaomi_ble::XiaomiEncryptedDevice {
   SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),  //
+              (humidity, "Humidity"),        //
               (battery_level, "Battery Level"))
 
  public:

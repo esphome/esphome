@@ -10,7 +10,7 @@ namespace esphome::sfa40 {
 
 class SFA40Component final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
   SUB_SENSORS((formaldehyde, "Formaldehyde"),  //
-              (temperature, "Temperature"),  //
+              (temperature, "Temperature"),    //
               (humidity, "Humidity"))
 
  public:

@@ -7,7 +7,7 @@ namespace esphome::xiaomi_xmwsdj04mmc {
 
 class XiaomiXMWSDJ04MMC final : public xiaomi_ble::XiaomiEncryptedDevice {
   SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),  //
+              (humidity, "Humidity"),        //
               (battery_level, "Battery Level"))
 
  public:

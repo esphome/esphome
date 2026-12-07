@@ -7,7 +7,7 @@ namespace esphome::xiaomi_lywsd03mmc {
 
 class XiaomiLYWSD03MMC final : public xiaomi_ble::XiaomiEncryptedDevice {
   SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),  //
+              (humidity, "Humidity"),        //
               (battery_level, "Battery Level"))
 
  public:
