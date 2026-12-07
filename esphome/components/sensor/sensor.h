@@ -27,7 +27,7 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
  public: \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
-/// Log count sensor pointers declared next to each other by SUB_SENSORS(); used by its dump method.
+/// Log the count sensors of a SUB_SENSORS() run; used by its dump method.
 #ifdef USE_ESP8266
 /// labels is one flash string with a NUL after each label.
 void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count);
@@ -46,22 +46,30 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
  *   ...
  *   this->dump_sub_sensors_(TAG);
  *
- * One macro declares every member, so they stay next to each other in declaration order. Up to 48 entries,
- * one run per class.
+ * The named members share storage with the array sub_sensors_ that the dump walks (a GNU anonymous struct in a
+ * union, as GCC and Clang allow). Up to 48 entries, one run per class.
  */
 #define SUB_SENSORS(...) \
-  ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_DECL_, __VA_ARGS__) \
 \
  protected: \
+  union { \
+    struct { \
+      ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_MEMBER_, __VA_ARGS__) \
+    }; \
+    sensor::Sensor *sub_sensors_[ESPHOME_SUB_SENSORS_NARG_(__VA_ARGS__)]{}; \
+  }; \
   void dump_sub_sensors_(const char *tag) const { \
     ESPHOME_SUB_SENSORS_LABEL_TABLE_(__VA_ARGS__) \
-    sensor::log_sub_sensors(tag, ESPHOME_SUB_SENSORS_LABELS_(__VA_ARGS__), \
-                            &this->ESPHOME_SUB_SENSORS_FIRST_(__VA_ARGS__), ESPHOME_SUB_SENSORS_NARG_(__VA_ARGS__)); \
+    sensor::log_sub_sensors(tag, ESPHOME_SUB_SENSORS_LABELS_(__VA_ARGS__), this->sub_sensors_, \
+                            ESPHOME_SUB_SENSORS_NARG_(__VA_ARGS__)); \
   } \
 \
- public:
+ public: \
+  ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_SETTER_, __VA_ARGS__)
 
-#define ESPHOME_SUB_SENSORS_DECL_(name, label) SUB_SENSOR(name)
+#define ESPHOME_SUB_SENSORS_MEMBER_(name, label) sensor::Sensor *name##_sensor_;
+#define ESPHOME_SUB_SENSORS_SETTER_(name, label) \
+  void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 #ifdef USE_ESP8266
 #define ESPHOME_SUB_SENSORS_PACKED_(name, label) label "\0"
 #define ESPHOME_SUB_SENSORS_LABEL_TABLE_(...)
@@ -73,8 +81,6 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
   static constexpr const char *const LABELS[] = {ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_LABEL_, __VA_ARGS__)};
 #define ESPHOME_SUB_SENSORS_LABELS_(...) LABELS
 #endif
-#define ESPHOME_SUB_SENSORS_NAME_(name, label) name##_sensor_
-#define ESPHOME_SUB_SENSORS_FIRST_(first, ...) ESPHOME_SUB_SENSORS_NAME_ first
 
 // Count the entries and apply m to each; bounded to 48 entries.
 #define ESPHOME_SUB_SENSORS_CAT_(a, b) a##b
