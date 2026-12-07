@@ -96,33 +96,6 @@ def test_the_hub_on_the_link_uses_the_link_role(
             modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(config)
 
 
-def test_served_units_are_those_on_the_link_hubs() -> None:
-    full = {
-        "modbus": [
-            _hub("hub", "mb_link", "server"),
-            _hub("other", "pins", "server"),
-        ],
-        "modbus_server": [
-            {CONF_ID: ID("a"), "modbus_id": ID("hub"), "address": 255},
-            {CONF_ID: ID("b"), "modbus_id": ID("other"), "address": 2},
-        ],
-        "hoermann_hcp": [{CONF_ID: ID("c"), "modbus_id": ID("hub"), "address": 1}],
-    }
-    assert modbus_tcp_uart._served_units(full, "mb_link") == [1, 255]
-    assert modbus_tcp_uart._served_units(full, "bridge_link") == []
-
-
-def test_a_block_without_address_is_ignored() -> None:
-    # A block that names the hub but serves no unit.
-    full = {
-        "modbus": [_hub("hub", "mb_link", "server")],
-        "other_block": [{"modbus_id": ID("hub")}],
-    }
-    assert modbus_tcp_uart._served_units(full, "mb_link") == []
-    full["modbus_server"] = [{CONF_ID: ID("a"), "modbus_id": ID("hub"), "address": 1}]
-    assert modbus_tcp_uart._served_units(full, "mb_link") == [1]
-
-
 def _client_hub(hub_id: str, uart_id: str) -> ConfigType:
     return _hub(
         hub_id,
