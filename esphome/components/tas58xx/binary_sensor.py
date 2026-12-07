@@ -49,7 +49,7 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_TAS58XX_ID): cv.use_id(TAS58xx),
         cv.Optional(CONF_HAVE_FAULT): _FAULT_SCHEMA,
-        **{cv.Optional(key): _FAULT_SCHEMA for key in FAULT_SENSORS},
+        **cv.indexed_keys(FAULT_SENSORS, _FAULT_SCHEMA),
     }
 )
 
@@ -74,8 +74,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TAS58XX_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_HAVE_FAULT, hub.set_have_fault_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub)(CONF_HAVE_FAULT)
     for key in FAULT_SENSORS:
         if sensor_config := config.get(key):
             sens = await binary_sensor.new_binary_sensor(sensor_config)

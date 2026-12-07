@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 import logging
 from pathlib import Path
+import re
 from typing import Any
 
 import pytest
@@ -37,6 +38,7 @@ from esphome.components.esp32 import (
     _reconcile_vfs_fatfs_sdkconfig,
     _user_sdkconfig_wants_tls,
     allow_insecure_tls,
+    idf_private_headers_cmake,
     idf_version,
     require_fatfs,
     require_idf_version,
@@ -392,6 +394,63 @@ def test_esp32_watchdog_timeout_valid(
     CONFIG_SCHEMA({"variant": VARIANT_ESP32, "watchdog_timeout": watchdog_timeout})
 
 
+@pytest.mark.parametrize(
+    ("watchdog_timeout", "sdkconfig_options", "expected_ms"),
+    [
+        ("5s", {}, 5000),
+        ("12s", {}, 12000),
+        ("0s", {}, 0),
+        # The user's sdkconfig option is written last, so the firmware gets that timeout
+        ("5s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "30"}, 30000),
+        # watchdog_timeout: 0s turns the task watchdog off, a timeout option does not turn it on
+        ("0s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "30"}, 0),
+    ],
+)
+def test_effective_task_wdt_timeout_ms(
+    set_core_config: SetCoreConfigCallable,
+    watchdog_timeout: str,
+    sdkconfig_options: dict[str, str],
+    expected_ms: int,
+) -> None:
+    """The recorded timeout is the one the firmware is built with."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, effective_task_wdt_timeout_ms
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "watchdog_timeout": watchdog_timeout,
+            "framework": {"type": "esp-idf", "sdkconfig_options": sdkconfig_options},
+        }
+    )
+    assert effective_task_wdt_timeout_ms() == expected_ms
+
+
+@pytest.mark.parametrize(
+    ("watchdog_timeout", "override"),
+    [("5s", "5"), ("5s", "30"), ("5s", "60"), ("0s", "3")],
+)
+def test_task_wdt_sdkconfig_override_accepted(
+    set_core_config: SetCoreConfigCallable, watchdog_timeout: str, override: str
+) -> None:
+    """An override from 5 to 60 s passes, and a disabled watchdog ignores the option."""
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={CONF_ESPHOME: {}})
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    FINAL_VALIDATE_SCHEMA(
+        CONFIG_SCHEMA(
+            {
+                "variant": VARIANT_ESP32,
+                "watchdog_timeout": watchdog_timeout,
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": override},
+                },
+            }
+        )
+    )
+
+
 @pytest.mark.parametrize("watchdog_timeout", ["1s", "4s", "61s"])
 def test_esp32_watchdog_timeout_invalid(
     set_core_config: SetCoreConfigCallable, watchdog_timeout: str
@@ -492,7 +551,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         ),
         pytest.param(
             {
-                "variant": "esp32s2",
+                "variant": "esp32c3",
                 "framework": {
                     "type": "esp-idf",
                     "advanced": {"execute_from_psram": True},
@@ -509,7 +568,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
                     "advanced": {"execute_from_psram": True},
                 },
             },
-            r"'execute_from_psram' requires PSRAM to be configured @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
+            r"'execute_from_psram' requires PSRAM to be configured; add a 'psram:' block or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
             id="execute_from_psram_requires_psram_s3_config",
         ),
         pytest.param(
@@ -520,7 +579,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
                     "advanced": {"execute_from_psram": True},
                 },
             },
-            r"'execute_from_psram' requires PSRAM to be configured @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
+            r"'execute_from_psram' requires PSRAM to be configured; add a 'psram:' block or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
             id="execute_from_psram_requires_psram_p4_config",
         ),
         pytest.param(
@@ -532,7 +591,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
                     "advanced": {"execute_from_psram": True},
                 },
             },
-            r"'execute_from_psram' requires PSRAM to be configured @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
+            r"'execute_from_psram' requires PSRAM to be configured; add a 'psram:' block or turn off execute_from_psram @ data\['framework'\]\['advanced'\]\['execute_from_psram'\]",
             id="execute_from_psram_requires_psram_s31_config",
         ),
         pytest.param(
@@ -607,6 +666,51 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         pytest.param(
             {
                 "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "3"},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be between 5 and 60 seconds @ data\['framework'\]\['sdkconfig_options'\]",
+            id="task_wdt_sdkconfig_override_below_5s",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "120"},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be between 5 and 60 seconds @ data\['framework'\]\['sdkconfig_options'\]",
+            id="task_wdt_sdkconfig_override_above_60s",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "10s"},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be a whole number of seconds @ data\['framework'\]\['sdkconfig_options'\]\['CONFIG_ESP_TASK_WDT_TIMEOUT_S'\]",
+            id="task_wdt_sdkconfig_override_not_a_number",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
+                "framework": {
+                    "type": "esp-idf",
+                    # Written to sdkconfig as is, where Kconfig ignores a quoted number
+                    "sdkconfig_options": {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": '"30"'},
+                },
+            },
+            r"'CONFIG_ESP_TASK_WDT_TIMEOUT_S' must be a whole number of seconds @ data\['framework'\]\['sdkconfig_options'\]\['CONFIG_ESP_TASK_WDT_TIMEOUT_S'\]",
+            id="task_wdt_sdkconfig_override_quoted",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32",
                 "board": "esp32dev",
                 "flash_mode": "opi",
                 "framework": {"type": "esp-idf"},
@@ -627,6 +731,39 @@ def test_esp32_configuration_errors(
 
     with pytest.raises(cv.Invalid, match=error_match):
         FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
+
+
+@pytest.mark.parametrize("variant", [VARIANT_ESP32H4, VARIANT_ESP32S31])
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        pytest.param("5.5.4", False, id="idf_5_5_4_rejected"),
+        pytest.param("6.0.1", False, id="idf_6_0_1_rejected"),
+        pytest.param("6.1.0", True, id="idf_6_1_0_accepted"),
+        pytest.param("6.1.1", True, id="idf_6_1_1_accepted"),
+    ],
+)
+def test_variant_minimum_idf_version(
+    variant: str,
+    version: str,
+    accepted: bool,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, VARIANT_FRIENDLY
+
+    config = {"variant": variant, "framework": {"type": "esp-idf", "version": version}}
+    if accepted:
+        assert CONFIG_SCHEMA(config)["variant"] == variant
+        return
+    with pytest.raises(
+        cv.Invalid,
+        match=re.escape(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF 6.1.0 or newer, got {version} "
+            "@ data['framework']['version']"
+        ),
+    ):
+        CONFIG_SCHEMA(config)
 
 
 @pytest.mark.parametrize(
@@ -794,6 +931,36 @@ def test_certificate_bundle_sdkconfig(
     generate_main(component_config_path(config_file))
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert tuple(sdkconfig.get(name) for name in _BUNDLE_OPTIONS) == expected
+
+
+@pytest.mark.parametrize(
+    ("config_file", "tls13", "peer_cert"),
+    [
+        pytest.param("tls13_option.yaml", True, True, id="option"),
+        pytest.param("tls13_option_user_off.yaml", False, False, id="user_off_wins"),
+    ],
+)
+def test_enable_mbedtls_tls13_option(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    tls13: bool,
+    peer_cert: bool,
+) -> None:
+    """enable_mbedtls_tls13 with a TLS user turns TLS 1.3 and the peer certificate on; a user n wins."""
+    generate_main(component_config_path(config_file))
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+
+    def enabled(name: str) -> bool:
+        value = sdkconfig.get(name)
+        return (
+            value.value == "y"
+            if isinstance(value, RawSdkconfigValue)
+            else value is True
+        )
+
+    assert enabled("CONFIG_MBEDTLS_SSL_PROTO_TLS1_3") is tls13
+    assert enabled("CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE") is peer_cert
 
 
 def test_user_sdkconfig_certificate_bundle_wins(
@@ -1121,6 +1288,47 @@ _IDF61 = cv.Version(6, 1, 1)
             },
             set(_ESP_TLS_LINKING_COMPONENTS),
             id="idf_tls13_user_peer_cert_wins",
+        ),
+        pytest.param(
+            # require_mbedtls_tls13() turns TLS 1.3 on, and with it the peer certificate.
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls_required=True, tls13_required=True),
+            {},
+            {
+                **_TLS_CLIENT_ONLY,
+                **_TLS_EXTRAS_OFF,
+                "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": True,
+                "CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE": True,
+                "CONFIG_MBEDTLS_PKCS7_C": False,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_required",
+        ),
+        pytest.param(
+            # A user choice to leave TLS 1.3 off wins over require_mbedtls_tls13().
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls_required=True, tls13_required=True),
+            {"CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": RawSdkconfigValue("n")},
+            {
+                "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3": RawSdkconfigValue("n"),
+                **_TLS_CLIENT_ONLY,
+                **_TLS_EXTRAS_OFF,
+                **_PEER_CERT_PKCS7_OFF,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_user_off_wins",
+        ),
+        pytest.param(
+            # Without a TLS user, TLS is compiled out and TLS 1.3 is left alone.
+            PlatformFramework.ESP32_IDF,
+            _IDF5,
+            MbedtlsSdkconfigData(tls13_required=True),
+            {},
+            {**_TLS_OFF_IDF5, **_TLS_EXTRAS_OFF, **_PEER_CERT_PKCS7_OFF},
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf_tls13_required_without_tls",
         ),
         pytest.param(
             # advanced: disable_mbedtls_tls: false keeps TLS with no requester.
@@ -1638,36 +1846,14 @@ def test_tls_disabled_sdkconfig(
     ) is esp_tls_excluded
 
 
-def test_execute_from_psram_s3_sdkconfig(
+@pytest.mark.parametrize("variant", ["s2", "s3", "c5", "c61", "h4", "p4", "s31"])
+def test_execute_from_psram_sdkconfig(
+    variant: str,
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Test that execute_from_psram on ESP32-S3 sets the correct sdkconfig option."""
-    generate_main(component_config_path("execute_from_psram_s3.yaml"))
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
-    assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
-    assert "CONFIG_SPIRAM_RODATA" not in sdkconfig
-
-
-def test_execute_from_psram_p4_sdkconfig(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Test that execute_from_psram on ESP32-P4 sets the correct sdkconfig options."""
-    generate_main(component_config_path("execute_from_psram_p4.yaml"))
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
-    assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
-    assert "CONFIG_SPIRAM_RODATA" not in sdkconfig
-
-
-def test_execute_from_psram_s31_sdkconfig(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Test that execute_from_psram on ESP32-S31 sets the correct sdkconfig option."""
-    generate_main(component_config_path("execute_from_psram_s31.yaml"))
+    """Test that execute_from_psram sets the correct sdkconfig option on each variant that has it."""
+    generate_main(component_config_path(f"execute_from_psram_{variant}.yaml"))
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
     assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
@@ -1878,19 +2064,50 @@ def test_file_macro_is_basename_only(
     assert "-Wno-builtin-macro-redefined" in CORE.build_flags
 
 
-def test_esp_idf_5_0_is_rejected(set_core_config: SetCoreConfigCallable) -> None:
-    """ESP-IDF 5.0 is out: its Kconfig names and toolchain predate what the component writes."""
+@pytest.mark.parametrize(
+    ("framework", "version", "message"),
+    [
+        ("esp-idf", "5.2.6", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("esp-idf", "5.3.2", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("esp-idf", "5.4.2", r"Only ESP-IDF 5\.4\.3\+ is supported"),
+        ("arduino", "3.2.1", r"Only Arduino 3\.3\+ is supported"),
+    ],
+)
+def test_framework_before_esp_idf_5_4_3_is_rejected(
+    set_core_config: SetCoreConfigCallable, framework: str, version: str, message: str
+) -> None:
+    """ESP-IDF 5.4.2 and Arduino 3.2 (built on 5.4.2) are below the minimum."""
     set_core_config(PlatformFramework.ESP32_IDF)
     from esphome.components.esp32 import CONFIG_SCHEMA
 
-    with pytest.raises(cv.Invalid, match=r"Only ESP-IDF 5\.1\+ is supported"):
+    with pytest.raises(cv.Invalid, match=message):
         CONFIG_SCHEMA(
             {
                 "variant": "esp32",
                 "board": "esp32dev",
-                "framework": {"type": "esp-idf", "version": "5.0.6"},
+                "framework": {"type": framework, "version": version},
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("framework", "version"), [("esp-idf", "5.4.3"), ("arduino", "3.3.0")]
+)
+def test_framework_minimum_is_accepted(
+    set_core_config: SetCoreConfigCallable, framework: str, version: str
+) -> None:
+    """The lowest supported ESP-IDF and Arduino versions pass validation."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32",
+            "board": "esp32dev",
+            "framework": {"type": framework, "version": version},
+        }
+    )
+    assert str(config["framework"]["version"]) == version
 
 
 def test_native_idf_enables_reproducible_build(
@@ -2979,6 +3196,49 @@ def test_nvs_cache_in_psram_explicit_true_errors(
         FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
 
 
+@pytest.mark.parametrize(
+    ("sdkconfig_options", "error_match"),
+    [
+        pytest.param(
+            {"CONFIG_SPIRAM_XIP_FROM_PSRAM": "n"},
+            r"'execute_from_psram' cannot be used with the sdkconfig option 'CONFIG_SPIRAM_XIP_FROM_PSRAM: n'",
+            id="raw_override_turns_xip_off",
+        ),
+        pytest.param({}, None, id="no_raw_override"),
+        pytest.param(
+            {"CONFIG_SPIRAM_XIP_FROM_PSRAM": "y"}, None, id="raw_override_agrees"
+        ),
+    ],
+)
+def test_execute_from_psram_raw_xip_override(
+    sdkconfig_options: dict[str, str],
+    error_match: str | None,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """A raw CONFIG_SPIRAM_XIP_FROM_PSRAM: n would silently win over execute_from_psram."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        full_config={CONF_ESPHOME: {}, "psram": {"disabled": False}},
+    )
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32p4",
+            "framework": {
+                "type": "esp-idf",
+                "advanced": {"execute_from_psram": True},
+                "sdkconfig_options": sdkconfig_options,
+            },
+        }
+    )
+    if error_match is None:
+        FINAL_VALIDATE_SCHEMA(config)
+    else:
+        with pytest.raises(cv.Invalid, match=error_match):
+            FINAL_VALIDATE_SCHEMA(config)
+
+
 def test_nvs_cache_in_psram_explicit_true_rejects_encryption(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
@@ -3169,3 +3429,91 @@ def test_reconcile_unused_idf_features(
     asyncio.run(_reconcile_unused_idf_features())
 
     assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == expected
+
+
+@pytest.mark.parametrize(
+    ("advanced", "expected"),
+    [
+        pytest.param({"execute_from_psram": True}, True, id="enabled"),
+        pytest.param({"execute_from_psram": False}, False, id="disabled"),
+        pytest.param({}, False, id="omitted"),
+    ],
+)
+def test_execute_from_psram_helper(
+    advanced: dict[str, bool],
+    expected: bool,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Recorded while the esp32 config is validated, so final validation and code generation can read it."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, execute_from_psram
+
+    CONFIG_SCHEMA(
+        {"variant": "esp32p4", "framework": {"type": "esp-idf", "advanced": advanced}}
+    )
+    assert execute_from_psram() is expected
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        pytest.param({"CONFIG_FOO": "y"}, True, id="y"),
+        pytest.param({"CONFIG_FOO": "Y"}, True, id="upper_y"),
+        pytest.param({"CONFIG_FOO": "n"}, False, id="n"),
+        pytest.param({}, None, id="unset"),
+        pytest.param({"CONFIG_FOO": "yes"}, None, id="not_y_or_n"),
+    ],
+)
+def test_user_sdkconfig_bool(
+    options: dict[str, str],
+    expected: bool | None,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Other components read the user's bool sdkconfig_options through this in final validation."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome import final_validate as fv
+    from esphome.components.esp32 import CONFIG_SCHEMA, DOMAIN, user_sdkconfig_bool
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32p4",
+            "framework": {"type": "esp-idf", "sdkconfig_options": options},
+        }
+    )
+    fv.full_config.set({DOMAIN: config})
+    assert user_sdkconfig_bool("CONFIG_FOO") is expected
+
+
+def test_execute_from_psram_rejects_disabled_psram(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """A disabled psram never enables CONFIG_SPIRAM, so XIP would silently stay off."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        full_config={CONF_ESPHOME: {}, "psram": {"disabled": True}},
+    )
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {
+            "variant": "esp32p4",
+            "framework": {"type": "esp-idf", "advanced": {"execute_from_psram": True}},
+        }
+    )
+    with pytest.raises(
+        cv.Invalid, match="requires PSRAM to be enabled; remove .disabled: true."
+    ):
+        FINAL_VALIDATE_SCHEMA(config)
+
+
+def test_idf_private_headers_cmake() -> None:
+    """The source moves to its own object library with the component's include dirs and its define."""
+    cmake = idf_private_headers_cmake("bt", "x/y.c", "USE_X_HEADERS")
+    assert "idf_component_get_property(esphome_idf_lib bt COMPONENT_LIB)" in cmake
+    assert (
+        'add_library(esphome_x_y_c OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/x/y.c")'
+        in cmake
+    )
+    assert '"$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"' in cmake
+    assert "USE_X_HEADERS)" in cmake
+    assert r'EXCLUDE REGEX "/esphome/components/x/y\\.c$"' in cmake

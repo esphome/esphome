@@ -4,7 +4,8 @@ import logging
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import esp32, i2c, logger, network
-from esphome.components.const import CONF_PIXEL_FORMAT
+from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT
+from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.esp32.const import VARIANT_ESP32P4
 from esphome.components.esp_ldo import DOMAIN as ESP_LDO_DOMAIN
@@ -22,6 +23,7 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from esphome.core.entity_helpers import setup_entity
+from esphome.final_validate import platform_entries
 from esphome.types import ConfigType
 
 from .const import (
@@ -30,7 +32,6 @@ from .const import (
     CONF_FRAMERATE,
     CONF_HORIZONTAL_FLIP,
     CONF_IDLE_FRAMERATE,
-    CONF_JPEG_QUALITY,
     CONF_ON_IMAGE,
     CONF_ON_STREAM_START,
     CONF_ON_STREAM_STOP,
@@ -166,6 +167,36 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _final_validate(config: ConfigType) -> ConfigType:
+    """With a MIPI-DSI display, require the firmware to run from PSRAM.
+
+    From flash, mipi_dsi makes the DSI interrupt cache safe, and the shared DW-GDMA driver then
+    starts the camera only with a cache-safe CSI interrupt, which hangs the chip on an OTA update.
+
+    Revisit once ESP-IDF has the DW-GDMA fix (after 6.1.1) and esp_video has #106: the CSI option
+    can then go back on when DSI is cache safe, and the PSRAM requirement can be dropped.
+    https://github.com/espressif/esp-idf/commit/d04febe477f099d527e2a24feb8707bd7bafc181
+    https://github.com/espressif/esp-video-components/pull/106
+    """
+    if not platform_entries(domain=DISPLAY_DOMAIN, platform="mipi_dsi"):
+        return config
+    if not esp32.execute_from_psram():
+        raise cv.Invalid(
+            "A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM. "
+            "Set 'execute_from_psram: true' under 'esp32: framework: advanced:'"
+        )
+    if esp32.user_sdkconfig_bool("CONFIG_LCD_DSI_ISR_CACHE_SAFE"):
+        raise cv.Invalid(
+            "A MIPI-CSI camera with a MIPI-DSI display requires "
+            "'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled. "
+            "Remove it from 'esp32: framework: sdkconfig_options:'"
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
         CONF_ON_STREAM_START,
@@ -267,7 +298,5 @@ def _add_idf_config(config: ConfigType) -> None:
         # Without its spare buffer the driver writes the next frame over the one being encoded
         "CONFIG_ESP_VIDEO_DISABLE_MIPI_CSI_DRIVER_BACKUP_BUFFER": False,
         "CONFIG_VFS_SUPPORT_IO": True,  # /dev/videoN
-        # With mipi_dsi (ISR cache safe GDMA) the CSI controller must be in internal RAM
-        "CONFIG_CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE": True,
     }.items():
         add_idf_sdkconfig_option(option, value)
