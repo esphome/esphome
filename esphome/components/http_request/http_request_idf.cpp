@@ -26,6 +26,10 @@
     ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1)
 #define HTTP_CLIENT_HAS_PERSISTENT_CHECK
 #endif
+// esp_http_client_clear_response_buffer() exists from ESP-IDF 5.5.4 and 6.0.0
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 4)
+#define HTTP_CLIENT_HAS_CLEAR_RESPONSE_BUFFER
+#endif
 
 namespace esphome::http_request {
 
@@ -357,6 +361,11 @@ HttpRequestProgress HttpContainerIDF::poll() {
           const bool reuse = false;
 #endif
           if (!reuse) {
+#ifdef HTTP_CLIENT_HAS_CLEAR_RESPONSE_BUFFER
+            // Body bytes that came with the headers stay cached and would be read as the final response's body;
+            // set_redirection() only drops them when the host or port changes
+            esp_http_client_clear_response_buffer(this->client_);
+#endif
             esp_http_client_close(this->client_);
           }
           // Collect only the final response's headers; redirects do not resend the body
