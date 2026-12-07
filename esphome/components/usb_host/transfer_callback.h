@@ -23,6 +23,7 @@ struct TransferStatus {
 
 /// Runs on the USB task when a transfer completes
 using TransferCallback = Callback<void(const TransferStatus &)>;
+// Remove before 2027.7.0
 using transfer_cb_t ESPDEPRECATED("Pass a lambda that captures at most one pointer. Removed in 2027.7.0",
                                   "2027.1.0") = std::function<void(const TransferStatus &)>;
 
@@ -37,6 +38,7 @@ inline void invoke_boxed_transfer_callback(void *box, const TransferStatus &stat
   b->invoke(b, status);
 }
 
+// Remove before 2027.7.0
 // Templated on a bool, not the callable: GCC drops the warning when the callable is a std:: type
 template<bool B>
 ESPDEPRECATED("A USB transfer callback that captures more than one pointer allocates on every transfer. Capture "
@@ -45,6 +47,12 @@ ESPDEPRECATED("A USB transfer callback that captures more than one pointer alloc
 void boxed_transfer_callback() {}
 
 template<typename F> TransferCallback make_transfer_callback(F &&callback) {
+  using DecayF = std::decay_t<F>;
+  // An empty std::function or null pointer was skipped before; keep it unset so the caller skips it
+  if constexpr (std::is_pointer_v<DecayF> || std::is_same_v<DecayF, std::function<void(const TransferStatus &)>>) {
+    if (!callback)
+      return {};
+  }
   if constexpr (TransferCallback::fits_inline<F>()) {
     return TransferCallback::create(std::forward<F>(callback));
   } else {
@@ -65,7 +73,9 @@ template<typename F> TransferCallback make_transfer_callback(F &&callback) {
 /// Free the callable if make_transfer_callback() boxed it; safe to call again afterwards
 inline void free_if_boxed(TransferCallback &callback) {
   if (callback.fn_ == invoke_boxed_transfer_callback) {
-    callback.free_boxed();
+    // Through the stored type, so the conversion to the Box base is a real base-class conversion
+    TransferCallback::Box *box = static_cast<TransferCallbackBox *>(callback.ctx_);
+    box->free(box);
     callback.fn_ = nullptr;
   }
 }

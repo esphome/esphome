@@ -576,7 +576,8 @@ static void control_callback(const usb_transfer_t *xfer) {
   trq->status.data_len = xfer->actual_num_bytes;
 
   // Execute callback in USB task context
-  trq->callback.call(trq->status);
+  if (trq->callback.fn_ != nullptr)
+    trq->callback.call(trq->status);
 
   // Release transfer slot immediately in USB task
   // The release_trq() uses thread-safe atomic operations
@@ -689,7 +690,8 @@ static void transfer_callback(usb_transfer_t *xfer) {
 
   // Always execute callback in USB task context
   // Callbacks should be fast and non-blocking (e.g., copy data to queue)
-  trq->callback.call(trq->status);
+  if (trq->callback.fn_ != nullptr)
+    trq->callback.call(trq->status);
 
   // Release transfer slot AFTER callback completes to prevent slot exhaustion
   // This is critical for high-throughput transfers (e.g., USB UART at 115200 baud)

@@ -69,4 +69,12 @@ TEST(UsbHostTransferCallback, StdFunctionIsBoxed) {
   EXPECT_EQ(cb.fn_, nullptr);
 }
 
+// An empty callback was skipped before the switch from std::function; it stays unset so callers skip it
+TEST(UsbHostTransferCallback, EmptyCallbacksStayUnset) {
+  std::function<void(const TransferStatus &)> empty;
+  EXPECT_EQ(make_transfer_callback(empty).fn_, nullptr);
+  void (*null_fn)(const TransferStatus &) = nullptr;
+  EXPECT_EQ(make_transfer_callback(null_fn).fn_, nullptr);
+}
+
 }  // namespace esphome::usb_host::testing
