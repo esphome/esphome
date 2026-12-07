@@ -28,8 +28,8 @@ constexpr uint8_t EXTENDED_SERVICES = 0x34;
 constexpr uint8_t REQUEST_WEATHER = 0x03;
 // just past the 5 s in which a request counts as answered by the last frame
 constexpr uint32_t PAST_DEBOUNCE_MS = 5100;
-// just past the 300 ms the component waits for a reply
-constexpr int PAST_RECEIVE_TIMEOUT_MS = 400;
+// just past the 1 s the component waits for a reply
+constexpr int PAST_RECEIVE_TIMEOUT_MS = 1100;
 constexpr int MAX_RETRIES = 10;
 constexpr uint32_t UPDATE_INTERVAL_MS = 2000;
 constexpr uint32_t PAST_HALF_UPDATE_INTERVAL_MS = 1100;
@@ -504,8 +504,8 @@ TEST_F(TuyaWeatherTest, FrameOutsideARequestDoesNotAnswerARequest) {
   EXPECT_EQ(this->request_(), 0x01);
 }
 
-// A UART that takes two bytes per loop pass: the frame is written in parts for longer than the 300 ms the
-// component waits for a reply, and a command queued in between goes out after it
+// A UART that takes two bytes per loop pass: the frame is written in parts over many loop passes, and a command
+// queued in between goes out after it
 TEST_F(TuyaWeatherTest, LongFrameIsWrittenInPartsAndNotGivenUp) {
   this->uart_.room = 2;
   this->sut_.add_on_weather_request_callback([this](const std::vector<std::string> &) {
@@ -536,7 +536,8 @@ TEST_F(TuyaWeatherTest, ReplyWaitStartsWhenTheFrameHasLeftTheUart) {
   });
   EXPECT_EQ(this->request_(), 0x00);
   EXPECT_GT(this->sent_(WEATHER_DATA).size(), 600u);
-  this->pump_(2 * PAST_RECEIVE_TIMEOUT_MS);
+  // past a reply wait that started at the hand-over, within the one that starts when the frame has left
+  this->pump_(PAST_RECEIVE_TIMEOUT_MS + 200);
   // the ack counts: the next request is served by this frame
   this->mcu_(WEATHER_DATA, {});
   EXPECT_EQ(this->request_(), 0x00);

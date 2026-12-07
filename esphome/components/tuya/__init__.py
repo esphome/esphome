@@ -8,7 +8,9 @@ from esphome.components.sensor import Sensor
 from esphome.components.text_sensor import TextSensor
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ACTION,
     CONF_DAY,
+    CONF_HEARTBEAT,
     CONF_ID,
     CONF_ON_ERROR,
     CONF_SENSOR_DATAPOINT,
@@ -39,6 +41,11 @@ CONF_STATUS_PIN = "status_pin"
 CONF_FORCE_TIME_SYNC = "force_time_sync"
 CONF_WEATHER = "weather"
 CONF_ON_WEATHER_REQUEST = "on_weather_request"
+CONF_MCU_WATCHDOG = "mcu_watchdog"
+CONF_MISSED_HEARTBEATS = "missed_heartbeats"
+CONF_DATAPOINT_ACK = "datapoint_ack"
+
+ACTION_REBOOT = "reboot"
 
 tuya_ns = cg.esphome_ns.namespace("tuya")
 TuyaDatapointType = tuya_ns.enum("TuyaDatapointType", is_class=True)
@@ -174,6 +181,31 @@ def validate_weather_sources(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_heartbeat(config: ConfigType) -> ConfigType:
+    if not config[CONF_HEARTBEAT] and CONF_MCU_WATCHDOG in config:
+        raise cv.Invalid(
+            f"{CONF_MCU_WATCHDOG} requires {CONF_HEARTBEAT}",
+            path=[CONF_MCU_WATCHDOG],
+        )
+    return config
+
+
+# each action accepts only the options it uses
+MCU_WATCHDOG_SCHEMA = cv.typed_schema(
+    {
+        ACTION_REBOOT: cv.Schema(
+            {
+                cv.Optional(CONF_MISSED_HEARTBEATS, default=6): cv.int_range(
+                    min=1, max=20
+                ),
+            }
+        ),
+    },
+    key=CONF_ACTION,
+    lower=True,
+)
+
+
 TUYA_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_IGNORE_MCU_UPDATE_ON_DATAPOINTS): cv.ensure_list(cv.uint8_t),
@@ -195,6 +227,9 @@ UART_SCHEMA = cv.All(
             cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
             cv.Optional(CONF_FORCE_TIME_SYNC, default=False): cv.boolean,
             cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
+            cv.Optional(CONF_HEARTBEAT, default=True): cv.boolean,
+            cv.Optional(CONF_DATAPOINT_ACK, default=False): cv.boolean,
+            cv.Optional(CONF_MCU_WATCHDOG): MCU_WATCHDOG_SCHEMA,
             cv.Optional(CONF_WEATHER): cv.All(
                 weather_schema(
                     lambda label: cv.use_id(
@@ -216,6 +251,7 @@ UART_SCHEMA = cv.All(
         }
     ).extend(uart.UART_DEVICE_SCHEMA),
     _validate_time_options,
+    _validate_heartbeat,
 )
 
 
@@ -244,7 +280,7 @@ async def setup_tuya(var: MockObj, config: ConfigType) -> None:
         callback = await automation.build_trigger_callback(
             [(type_, "x")], conf, params=[(TuyaDatapoint, "x")], forward=forward
         )
-        cg.add(var.register_listener(conf[CONF_SENSOR_DATAPOINT], callback))
+        cg.add(var.register_update_trigger(conf[CONF_SENSOR_DATAPOINT], callback))
 
 
 async def to_code(config: ConfigType | AutoLoad) -> None:
@@ -257,6 +293,13 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
         if config[CONF_FORCE_TIME_SYNC]:
             cg.add(var.set_force_time_sync(True))
     await cg.add_pin(var.set_status_pin, config.get(CONF_STATUS_PIN))
+    if not config[CONF_HEARTBEAT]:
+        cg.add(var.set_heartbeat(False))
+    if config[CONF_DATAPOINT_ACK]:
+        cg.add(var.set_datapoint_ack(True))
+    if watchdog := config.get(CONF_MCU_WATCHDOG):
+        cg.add_define("USE_TUYA_MCU_WATCHDOG")
+        cg.add(var.set_mcu_watchdog(watchdog[CONF_MISSED_HEARTBEATS]))
     await setup_tuya(var, config)
     if (weather := config.get(CONF_WEATHER)) is not None:
         cg.add_define("USE_TUYA_WEATHER")

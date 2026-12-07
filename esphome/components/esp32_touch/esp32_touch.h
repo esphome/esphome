@@ -116,9 +116,11 @@ class ESP32TouchComponent final : public Component {
   static bool on_active_cb(touch_sensor_handle_t handle, const touch_active_event_data_t *event, void *ctx);
   static bool on_inactive_cb(touch_sensor_handle_t handle, const touch_inactive_event_data_t *event, void *ctx);
 
+  static constexpr uint32_t SETUP_MODE_LOG_INTERVAL_MS = 250;
+
   // Common members
   bool setup_mode_{false};
-  uint32_t setup_mode_last_log_print_{0};
+  RateLimiter<SETUP_MODE_LOG_INTERVAL_MS> setup_mode_log_;
 
   // Controller handle (new API)
   touch_sensor_handle_t sens_handle_{nullptr};

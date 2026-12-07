@@ -153,8 +153,7 @@ bool LIS3DHComponent::update_data(motion::MotionData &data) {
     return false;
   }
 
-  float scale;
-  progmem_memcpy(&scale, &SCALE_G[this->range_], sizeof(scale));
+  const float scale = progmem_load(&SCALE_G[this->range_]);
 
   // Data is little-endian and left-justified in a signed 16-bit register.
   int16_t raw_x = raw[0];
