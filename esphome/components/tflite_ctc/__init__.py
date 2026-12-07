@@ -52,13 +52,13 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def validate_model_io(model_path: Path, config: ConfigType) -> tuple[int, int]:
-    """Check the output matrix against the options; return its steps and the blank class."""
+def validate_model_io(model_path: Path, config: ConfigType) -> tuple[int, int, int]:
+    """Check the output matrix against the options; return steps, classes and blank."""
     try:
         model_io = read_model_io(model_path)
     except ValueError as err:
         raise cv.Invalid(str(err)) from err
-    name = Path(str(model_path)).name
+    name = model_path.name
     if len(model_io.outputs) != 1:
         raise cv.Invalid(
             f"Model '{name}' declares {len(model_io.outputs)} output tensors; a CTC "
@@ -89,7 +89,7 @@ def validate_model_io(model_path: Path, config: ConfigType) -> tuple[int, int]:
             f"{CONF_LABELS} needs one entry for each of the {classes - 1} classes "
             f"other than the blank, not {len(labels)}"
         )
-    return shape[1], blank
+    return shape[1], classes, blank
 
 
 def _final_validate(config: ConfigType) -> None:
@@ -105,10 +105,10 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     """Create the runtime helper from this entry, then the decoder."""
     var, model_path = await declare_model(config)
-    steps, blank = validate_model_io(model_path, config)
+    steps, classes, blank = validate_model_io(model_path, config)
     # Sized now, so decoding never allocates.
     ids = cg.static_buffer(config[CONF_DECODER_ID], cg.uint16, steps)
-    decoder = cg.new_Pvariable(config[CONF_DECODER_ID], blank, ids, steps)
+    decoder = cg.new_Pvariable(config[CONF_DECODER_ID], blank, classes, ids, steps)
     if (labels := config.get(CONF_LABELS)) is not None:
         array = cg.shared_progmem_array("tflite_ctc_labels", cg.const_char_ptr, labels)
         cg.add(decoder.set_labels(array))

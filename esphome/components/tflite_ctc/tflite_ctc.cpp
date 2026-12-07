@@ -14,10 +14,13 @@ bool CtcDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     ESP_LOGE(TAG, "A CTC model needs 1 output, this one has %zu", count);
     return false;
   }
+  if (outputs == nullptr || outputs[0] == nullptr || outputs[0]->dims == nullptr) {
+    ESP_LOGE(TAG, "decode called without an output tensor");
+    return false;
+  }
   const TfLiteTensor *tensor = outputs[0];
-  if (tensor->dims == nullptr || tensor->dims->size != 3 || tensor->dims->data[0] != 1 || tensor->dims->data[1] <= 0 ||
-      tensor->dims->data[2] <= 1) {
-    ESP_LOGE(TAG, "The output tensor is not [1, steps, classes]");
+  if (const char *error = ctc_shape_error(tensor->dims->data, tensor->dims->size, this->classes_, this->capacity_)) {
+    ESP_LOGE(TAG, "The output tensor %s", error);
     return false;
   }
   if (tensor->type != kTfLiteFloat32 && tensor->type != kTfLiteInt8 && tensor->type != kTfLiteUInt8) {
@@ -25,15 +28,7 @@ bool CtcDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return false;
   }
   const size_t steps = tensor->dims->data[1];
-  const size_t classes = tensor->dims->data[2];
-  if (this->blank_ >= classes) {
-    ESP_LOGE(TAG, "The blank class %zu is outside the %zu classes", this->blank_, classes);
-    return false;
-  }
-  if (steps > this->capacity_) {
-    ESP_LOGE(TAG, "The output has %zu steps, the buffer holds %zu", steps, this->capacity_);
-    return false;
-  }
+  const size_t classes = this->classes_;
   this->id_count_ = ctc_greedy_decode(this->ids_, steps, classes, this->blank_, [tensor](size_t index) {
     // The type was checked above, so the read cannot fail.
     float value = 0.0f;

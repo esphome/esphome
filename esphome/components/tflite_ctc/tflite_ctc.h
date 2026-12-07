@@ -67,12 +67,29 @@ inline size_t ctc_join_labels(char *out, size_t size, const uint16_t *ids, size_
   return length;
 }
 
+/// @brief Checks the shape of an output tensor against what the buffers were sized for.
+///
+/// The labels hold one entry for each class but the blank, so another class count would read past them.
+///
+/// @return nullptr when the shape is [1, steps, classes] and fits, else what is wrong with it.
+inline const char *ctc_shape_error(const int *dims, int rank, size_t classes, size_t capacity) {
+  if (rank != 3 || dims[0] != 1 || dims[1] <= 0 || dims[2] <= 1)
+    return "is not [1, steps, classes]";
+  if (static_cast<size_t>(dims[2]) != classes)
+    return "does not have the class count of the model the firmware was built for";
+  if (static_cast<size_t>(dims[1]) > capacity)
+    return "has more steps than the buffer holds";
+  return nullptr;
+}
+
 #ifdef USE_TFLITE_MICRO_HELPER
 /// @brief Decodes a [1, steps, classes] output into a sequence of class ids.
 class CtcDecoder final : public tflite_output_processor::OutputDecoder {
  public:
-  /// @param ids  Storage for @p capacity ids, one per step, from code generation.
-  CtcDecoder(size_t blank, uint16_t *ids, size_t capacity) : blank_(blank), ids_(ids), capacity_(capacity) {}
+  /// @param classes  Classes of the model's output, the blank included.
+  /// @param ids      Storage for @p capacity ids, one per step, from code generation.
+  CtcDecoder(size_t blank, size_t classes, uint16_t *ids, size_t capacity)
+      : blank_(blank), classes_(classes), ids_(ids), capacity_(capacity) {}
   /// One label per class other than the blank; code generation passes a static array.
   void set_labels(const char *const *labels) { this->labels_ = labels; }
 
@@ -86,6 +103,7 @@ class CtcDecoder final : public tflite_output_processor::OutputDecoder {
 
  protected:
   size_t blank_;
+  size_t classes_;
   const char *const *labels_{nullptr};
   uint16_t *ids_;
   size_t capacity_;

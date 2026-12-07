@@ -55,4 +55,17 @@ TEST(CtcDecoderTest, LabelsAreJoinedWhileTheyFitWhole) {
   EXPECT_EQ(ctc_join_labels(out, 0, ids, 3, labels, 2), 0u);
 }
 
+TEST(CtcDecoderTest, OnlyTheShapeTheBuffersWereSizedForIsDecoded) {
+  const int fits[] = {1, 49, 4};
+  EXPECT_EQ(ctc_shape_error(fits, 3, 4, 49), nullptr);
+  EXPECT_NE(ctc_shape_error(fits, 2, 4, 49), nullptr);  // rank
+  EXPECT_NE(ctc_shape_error(fits, 3, 3, 49), nullptr);  // more classes than there are labels for
+  EXPECT_NE(ctc_shape_error(fits, 3, 5, 49), nullptr);
+  EXPECT_NE(ctc_shape_error(fits, 3, 4, 48), nullptr);  // steps beyond the buffer
+  const int batch[] = {2, 49, 4};
+  EXPECT_NE(ctc_shape_error(batch, 3, 4, 49), nullptr);
+  const int empty[] = {1, 0, 4};
+  EXPECT_NE(ctc_shape_error(empty, 3, 4, 49), nullptr);
+}
+
 }  // namespace esphome::tflite_ctc::testing
