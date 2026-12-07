@@ -1,0 +1,10 @@
+esphome:
+  name: test
+  platformio_options:
+    board_build.partitions: partition_labels.csv
+
+esp32:
+  board: esp32dev
+  toolchain: esp-idf
+  framework:
+    type: esp-idf
