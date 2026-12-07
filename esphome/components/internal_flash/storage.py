@@ -1,7 +1,8 @@
 import esphome.codegen as cg
 from esphome.components import esp32, storage
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_PLATFORM, CONF_SIZE
+from esphome.const import CONF_ID, CONF_SIZE
+from esphome.core import EsphomeError
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -66,25 +67,21 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
-    users = fv.platform_entries(
-        domain="storage",
-        platform="internal_flash",
-        match={CONF_PARTITION: config[CONF_PARTITION]},
-    )
-    if len(users) > 1:
-        raise cv.Invalid(
-            f"Partition '{config[CONF_PARTITION]}' is used by more than one {CONF_PLATFORM}: internal_flash",
-            path=[CONF_PARTITION],
-        )
-    return config
-
-
-FINAL_VALIDATE_SCHEMA = _final_validate
+FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
+    domain="storage",
+    platform="internal_flash",
+    keys=(CONF_PARTITION,),
+    message="Partition '{partition}' is used by more than one platform: internal_flash",
+)
 
 
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID], config[CONF_PARTITION])
     await cg.register_component(var, config)
     if (size := config.get(CONF_SIZE)) is not None:
-        esp32.add_partition(config[CONF_PARTITION], "data", "undefined", size)
+        try:
+            esp32.add_partition(config[CONF_PARTITION], "data", "undefined", size)
+        except ValueError as err:
+            raise EsphomeError(
+                f"internal_flash: {err} Remove '{CONF_SIZE}' to use the existing partition."
+            ) from err
