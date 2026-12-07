@@ -14,28 +14,12 @@ from esphome.const import (
     CONF_TEMPERATURE,
     CONF_TOTAL_POWER,
     CONF_VOLTAGE,
-    DEVICE_CLASS_CURRENT,
-    DEVICE_CLASS_ENERGY,
-    DEVICE_CLASS_FREQUENCY,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_TEMPERATURE,
-    DEVICE_CLASS_VOLTAGE,
-    ICON_CURRENT_AC,
-    ICON_POWER,
     ICON_THERMOMETER,
-    STATE_CLASS_MEASUREMENT,
-    STATE_CLASS_TOTAL_INCREASING,
-    UNIT_AMPERE,
-    UNIT_CELSIUS,
-    UNIT_HERTZ,
-    UNIT_KILOWATT_HOURS,
-    UNIT_VOLT,
-    UNIT_WATT,
 )
 from esphome.types import ConfigType
 
 # Import ICONS not included in esphome's const.py, from the local components const.py
-from .const import ICON_ENERGY, ICON_FREQUENCY, ICON_VOLTAGE
+from .const import ICON_FREQUENCY
 
 DEPENDENCIES = ["uart"]
 AUTO_LOAD = ["bl0906"]
@@ -44,86 +28,54 @@ CONF_TOTAL_ENERGY = "total_energy"
 bl0906_ns = cg.esphome_ns.namespace("bl0906")
 BL0906 = bl0906_ns.class_("BL0906", cg.PollingComponent, uart.UARTDevice)
 
+CHANNEL_KEYS = cv.numbered_keys("channel_{}", 6)
+
 CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(BL0906),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
-                icon=ICON_FREQUENCY,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_FREQUENCY,
-                unit_of_measurement=UNIT_HERTZ,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.FREQUENCY, icon=ICON_FREQUENCY, accuracy_decimals=0
             ),
             cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
-                icon=ICON_THERMOMETER,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                unit_of_measurement=UNIT_CELSIUS,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.TEMPERATURE, icon=ICON_THERMOMETER, accuracy_decimals=0
             ),
             cv.Optional(CONF_VOLTAGE): sensor.sensor_schema(
-                icon=ICON_VOLTAGE,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_VOLTAGE,
-                unit_of_measurement=UNIT_VOLT,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.VOLTAGE, accuracy_decimals=1
             ),
             cv.Optional(CONF_TOTAL_POWER): sensor.sensor_schema(
-                icon=ICON_POWER,
-                accuracy_decimals=3,
-                device_class=DEVICE_CLASS_POWER,
-                unit_of_measurement=UNIT_WATT,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.POWER, accuracy_decimals=3
             ),
             cv.Optional(CONF_TOTAL_ENERGY): sensor.sensor_schema(
-                icon=ICON_ENERGY,
-                accuracy_decimals=3,
-                device_class=DEVICE_CLASS_ENERGY,
-                state_class=STATE_CLASS_TOTAL_INCREASING,
-                unit_of_measurement=UNIT_KILOWATT_HOURS,
+                kind=sensor.ENERGY_KWH
             ),
         }
     )
     .extend(
         cv.Schema(
-            {
-                cv.Optional(f"{CONF_CHANNEL}_{i + 1}"): cv.Schema(
+            cv.indexed_keys(
+                CHANNEL_KEYS,
+                cv.Schema(
                     {
                         cv.Optional(CONF_CURRENT): cv.maybe_simple_value(
                             sensor.sensor_schema(
-                                icon=ICON_CURRENT_AC,
-                                accuracy_decimals=3,
-                                device_class=DEVICE_CLASS_CURRENT,
-                                unit_of_measurement=UNIT_AMPERE,
-                                state_class=STATE_CLASS_MEASUREMENT,
+                                kind=sensor.CURRENT, accuracy_decimals=3
                             ),
                             key=CONF_NAME,
                         ),
                         cv.Optional(CONF_POWER): cv.maybe_simple_value(
                             sensor.sensor_schema(
-                                icon=ICON_POWER,
-                                accuracy_decimals=0,
-                                device_class=DEVICE_CLASS_POWER,
-                                unit_of_measurement=UNIT_WATT,
-                                state_class=STATE_CLASS_MEASUREMENT,
+                                kind=sensor.POWER, accuracy_decimals=0
                             ),
                             key=CONF_NAME,
                         ),
                         cv.Optional(CONF_ENERGY): cv.maybe_simple_value(
-                            sensor.sensor_schema(
-                                icon=ICON_ENERGY,
-                                accuracy_decimals=3,
-                                device_class=DEVICE_CLASS_ENERGY,
-                                unit_of_measurement=UNIT_KILOWATT_HOURS,
-                                state_class=STATE_CLASS_TOTAL_INCREASING,
-                            ),
+                            sensor.sensor_schema(kind=sensor.ENERGY_KWH),
                             key=CONF_NAME,
                         ),
                     }
-                )
-                for i in range(6)
-            }
+                ),
+            )
         )
     )
     .extend(uart.UART_DEVICE_SCHEMA)
@@ -148,22 +100,15 @@ automation.register_apply_action(
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.each(CONF_FREQUENCY, CONF_TEMPERATURE, CONF_VOLTAGE)
 
-    for i in range(6):
-        if channel_config := config.get(f"{CONF_CHANNEL}_{i + 1}"):
-            if current_config := channel_config.get(CONF_CURRENT):
-                sens = await sensor.new_sensor(current_config)
-                cg.add(getattr(var, f"set_current_{i + 1}_sensor")(sens))
-            if power_config := channel_config.get(CONF_POWER):
-                sens = await sensor.new_sensor(power_config)
-                cg.add(getattr(var, f"set_power_{i + 1}_sensor")(sens))
-            if energy_config := channel_config.get(CONF_ENERGY):
-                sens = await sensor.new_sensor(energy_config)
-                cg.add(getattr(var, f"set_energy_{i + 1}_sensor")(sens))
+    await sensors.indexed(
+        CHANNEL_KEYS,
+        CONF_CURRENT,
+        CONF_POWER,
+        CONF_ENERGY,
+        prefix=CONF_CHANNEL,
+    )
 
-    await sensors(CONF_TOTAL_POWER, var.set_total_power_sensor)
-    await sensors(CONF_TOTAL_ENERGY, var.set_total_energy_sensor)
+    await sensors.each(CONF_TOTAL_POWER, CONF_TOTAL_ENERGY)
