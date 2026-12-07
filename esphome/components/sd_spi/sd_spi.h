@@ -76,15 +76,16 @@ class SdSpi : public storage::BlockDevice,
   storage::StorageError flush_run_(uint32_t max_sectors);
   uint32_t read_block_count_();
   uint8_t xfer_() {
-    // Aligned, so ESP-IDF does not allocate a DMA copy of the receive byte
-    alignas(4) uint8_t data = 0xFF;
-    this->transfer_array(&data, 1);
-    return data;
+    // Aligned, so ESP-IDF does not allocate a DMA copy of the receive byte. DMA writes a whole word.
+    alignas(4) uint8_t data[4] = {0xFF};
+    this->transfer_array(data, 1);
+    return data[0];
   }
   void receive_(uint8_t *buf, uint32_t len);
   void send_(const uint8_t *buf, uint32_t len);
   void set_warning_(bool warning);
   storage::StorageError fail_(storage::StorageError error);
+  void stop_loop_();
 
   GPIOPin *card_detect_pin_{nullptr};
   uint8_t *cache_data_{nullptr};      // cache_capacity_ sectors
@@ -93,6 +94,7 @@ class SdSpi : public storage::BlockDevice,
   uint32_t init_start_{0};
   uint32_t last_write_{0};
   uint32_t dirty_since_{0};  // When the cache last went from empty to holding a sector
+  uint32_t next_flush_{0};   // The sector after the last run written from the cache
   uint16_t cache_capacity_{0};
   uint16_t cache_used_{0};
   CardState state_{CardState::CARD_STATE_NONE};
@@ -102,6 +104,7 @@ class SdSpi : public storage::BlockDevice,
   bool init_warned_{false};      // This card already failed to start, so retries log at verbose level
   bool warning_pending_{false};  // warning_ was set off the main loop, for loop() to apply
   bool warning_{false};          // The last state asked for
+  HighFrequencyLoopRequester high_freq_;
 };
 
 }  // namespace esphome::sd_spi

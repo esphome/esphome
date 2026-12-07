@@ -203,12 +203,14 @@ void SdSpi::loop() {
     this->warning_pending_ = false;
     this->set_warning_(this->warning_);
   }
+  // The start-up and cache timeouts are shorter than a long loop interval
+  this->high_freq_.start();
   if (this->state_ == CardState::CARD_STATE_INITIALIZING) {
     this->init_step_();
     return;
   }
   if (this->cache_used_ == 0 || this->state_ != CardState::CARD_STATE_READY) {
-    this->disable_loop();
+    this->stop_loop_();
     return;
   }
   // Signed, as a write from another task can be later than the time this loop pass started
@@ -225,6 +227,11 @@ void SdSpi::loop() {
     this->flush_run_(MAX_LOOP_RUN);
 }
 
+void SdSpi::stop_loop_() {
+  this->high_freq_.stop();
+  this->disable_loop();
+}
+
 // The card can take up to a second to leave the idle state.
 void SdSpi::init_step_() {
   this->select_();
@@ -232,13 +239,13 @@ void SdSpi::init_step_() {
       this->app_command_(ACMD_SEND_OP_COND, this->type_ == CardType::CARD_TYPE_SD1 ? 0 : OCR_HIGH_CAPACITY);
   this->deselect_();
   if (r1 == R1_READY) {
-    this->disable_loop();
+    this->stop_loop_();
     this->finish_init_();
     return;
   }
   if (r1 != R1_IDLE || App.get_loop_component_start_time() - this->init_start_ > INIT_TIMEOUT_MS) {
     ESP_LOGV(TAG, "Start response 0x%02X", r1);
-    this->disable_loop();
+    this->stop_loop_();
     this->init_failed_(LOG_STR("did not leave the idle state"));
   }
 }
@@ -628,11 +635,19 @@ void SdSpi::uncache_(uint32_t sector, uint32_t count) {
   }
 }
 
-// Write the lowest cached sector and those that follow it, up to max_sectors, in one command.
+// Write a cached sector and those that follow it, up to max_sectors, in one command. Each run starts at the lowest
+// cached sector after the last run, so a sector that is written again and again does not hold back the others.
 StorageError SdSpi::flush_run_(uint32_t max_sectors) {
   uint32_t first = NO_SECTOR;
-  for (uint16_t i = 0; i != this->cache_capacity_; i++)
-    first = std::min(first, this->cache_sectors_[i]);
+  uint32_t lowest = NO_SECTOR;
+  for (uint16_t i = 0; i != this->cache_capacity_; i++) {
+    const uint32_t sector = this->cache_sectors_[i];
+    lowest = std::min(lowest, sector);
+    if (sector >= this->next_flush_)
+      first = std::min(first, sector);
+  }
+  if (first == NO_SECTOR)
+    first = lowest;
   if (first == NO_SECTOR)
     return StorageError::STORAGE_ERROR_NONE;
   uint32_t count = 1;
@@ -647,6 +662,7 @@ StorageError SdSpi::flush_run_(uint32_t max_sectors) {
     this->write_error_ = err;
   }
   this->uncache_(first, count);
+  this->next_flush_ = first + count;
   return err;
 }
 

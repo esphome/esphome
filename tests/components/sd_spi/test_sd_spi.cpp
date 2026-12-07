@@ -24,6 +24,8 @@ class TestSdSpi : public SdSpi {
     this->set_cs_pin(&card->cs);
     this->set_data_rate(FAST_RATE);
   }
+  // A test can end while the loop still runs continuously
+  ~TestSdSpi() { this->high_freq_.stop(); }
 
   void spi_setup() override {
     this->delegate_ = this->card_;
@@ -615,6 +617,43 @@ TEST(SdSpi, UnchangedRateKeepsTheSpiDevice) {
   sd.start();
   ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_READY);
   EXPECT_EQ(sd.rates.size(), 1u);
+}
+
+TEST(SdSpi, SectorWrittenAgainDoesNotHoldBackOthers) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_write_cache(CACHE_SECTORS);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 11);
+  ASSERT_EQ(sd.program(100, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  ASSERT_EQ(sd.program(0, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  sd.age_cache(1000);
+  sd.tick();
+  EXPECT_EQ(card_sector(card, 0), out);
+  ASSERT_EQ(sd.program(0, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  sd.tick();
+  EXPECT_EQ(card_sector(card, 100), out);
+}
+
+TEST(SdSpi, LoopRunsContinuouslyOnlyWhileNeeded) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_write_cache(CACHE_SECTORS);
+  sd.setup();
+  sd.tick();
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  sd.run_init();
+  ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_READY);
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 12);
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  sd.tick();
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  sd.tick(PAST_FLUSH_DELAY_MS);
+  sd.tick(PAST_FLUSH_DELAY_MS);
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
 }
 
 }  // namespace esphome::sd_spi::testing
