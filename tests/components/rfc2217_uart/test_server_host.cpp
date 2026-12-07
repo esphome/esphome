@@ -717,6 +717,10 @@ TEST(Rfc2217Server, PayloadSentBeforeTheCloseReachesTheUart) {
   }
   pipe.feed(data);
   server.loop();
+  // The full buffer suspended the client while it was connected.
+  const uint8_t suspend[] = {0xFF, 0xFA, 0x2C, 108, 0xFF, 0xF0};
+  EXPECT_TRUE(pipe.sent(suspend));
+  pipe.clear();
   pipe.up_ = false;
   server.loop();
   // The line stays until the payload has left.
@@ -781,6 +785,22 @@ TEST(Rfc2217Server, NewSessionWaitsForTheLastBytesToLeaveTheUart) {
   EXPECT_EQ(serial.get_baud_rate(), 9600u);
   ASSERT_EQ(serial.n_, 1u);
   EXPECT_EQ(serial.buf_[0], 0x41);
+}
+
+TEST(Rfc2217Server, OnePassMovesMoreThanOneChunkToTheUart) {
+  Pipe pipe;
+  FakeSerial serial;
+  Server server(&pipe, &serial);
+  accept(pipe, server);
+  uint8_t data[256];
+  for (size_t i = 0; i < sizeof(data); i++) {
+    data[i] = static_cast<uint8_t>(i % 250);
+  }
+  pipe.feed(data);
+  server.loop();
+  // 128 bytes per pass would move only 8 kB/s at the default 16 ms loop, less than 115200 baud.
+  ASSERT_EQ(serial.n_, sizeof(data));
+  EXPECT_EQ(std::memcmp(serial.buf_, data, sizeof(data)), 0);
 }
 
 TEST(Rfc2217Server, EachCommandOfACodeIsAnswered) {

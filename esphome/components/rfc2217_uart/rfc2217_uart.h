@@ -37,6 +37,8 @@ class Rfc2217Base : public Component {
   static constexpr size_t BINARY = 0;
   static constexpr size_t COM_PORT = 1;
   static constexpr size_t READ_CHUNK = 128;
+  // Chunks read per loop pass: one chunk per 16 ms pass moves 8 kB/s, less than 115200 baud.
+  static constexpr uint8_t READ_PASSES = 4;
   static constexpr uint8_t SIGNATURE[] = {'E', 'S', 'P', 'H', 'o', 'm', 'e'};
 
   /// Starts or ends a session when the link state changed.
@@ -109,8 +111,13 @@ class Rfc2217Server : public Rfc2217Base, public uart::UARTDevice {
     // same TCP read join the batch; a client that waits for each answer, as pySerial does, is not affected.
     if (this->answering_() && this->to_serial_len_ != this->fence_) {
       this->read_plain_();
-    } else if (this->tcp_->available() != 0) {
-      this->read_tcp_();
+    } else {
+      // A batch of commands opened by a read is answered before the next read.
+      for (uint8_t pass = 0; pass < READ_PASSES && this->tcp_->available() != 0 &&
+                             (pass == 0 || (!this->answering_() && this->payload_room() != 0));
+           pass++) {
+        this->read_tcp_();
+      }
     }
     if (this->to_serial_len_ != 0) {
       this->write_serial_();
