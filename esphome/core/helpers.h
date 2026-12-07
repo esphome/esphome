@@ -2227,7 +2227,8 @@ template<typename... Ts> struct Callback<void(Ts...)> {
 /// Built by aggregate init:
 ///   InstanceCallback<void(int)> cb{this, [](void *self, int x) { static_cast<MyComponent *>(self)->on_x(x); }};
 /// A slot initialised with {} is unset; callers check is_set() before invoke(). The members have no default
-/// initialisers so that arrays of slots (StaticVector) are not zeroed at construction.
+/// initialisers so that arrays of slots (StaticVector) are not zeroed at construction, so a class member slot
+/// must be declared with {} (`InstanceCallback<void(int)> cb_{};`) or is_set() reads an indeterminate pointer.
 template<typename X> struct InstanceCallback;
 
 template<typename R, typename... Ts> struct InstanceCallback<R(Ts...)> {
