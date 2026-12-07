@@ -183,10 +183,6 @@ def validate_config(config: ConfigType) -> ConfigType:
                     f"'{CONF_INVERTED}' is not supported on the I2C pins",
                     [key, CONF_INVERTED],
                 )
-    if CORE.is_esp32:
-        return cv.require_framework_version(
-            esp_idf=cv.Version(5, 4, 2), esp32_arduino=cv.Version(3, 2, 1)
-        )(config)
     if CORE.is_nrf52:
         _validate_pins_in_bus_domain(config)
     if CORE.is_rp2:
@@ -378,6 +374,7 @@ async def to_code(config: ConfigType) -> None:
                         group1 {{
                             psels = <NRF_PSEL(TWIM_SDA, {config[CONF_SDA] // 32}, {config[CONF_SDA] % 32})>,
                                 <NRF_PSEL(TWIM_SCL, {config[CONF_SCL] // 32}, {config[CONF_SCL] % 32})>;
+                            bias-pull-up;
                         }};
                     }};
                     {i2c}_sleep: {i2c}_sleep {{

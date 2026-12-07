@@ -56,10 +56,10 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_AS734X_ID): cv.use_id(AS734XComponent),
         cv.Optional(CONF_COUNTS, default={}): cv.Schema(
-            {cv.Optional(band): _COUNTS_SENSOR for band in BANDS_43}
+            cv.indexed_keys(BANDS_43, _COUNTS_SENSOR)
         ),
         cv.Optional(CONF_BASIC_COUNTS, default={}): cv.Schema(
-            {cv.Optional(band): _BASIC_COUNTS_SENSOR for band in BANDS_43}
+            cv.indexed_keys(BANDS_43, _BASIC_COUNTS_SENSOR)
         ),
         cv.Optional(CONF_SATURATION_LEVEL): sensor.sensor_schema(
             kind=sensor.PERCENT, icon=ICON_SATURATION
@@ -124,10 +124,11 @@ async def to_code(config: ConfigType) -> None:
             sens = await sensor.new_sensor(conf)
             cg.add(hub.set_basic_counts_sensor(sens, i))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_SATURATION_LEVEL, hub.set_saturation_level_sensor)
-    await sensors(CONF_ILLUMINANCE, hub.set_illuminance_sensor)
-    await sensors(CONF_IRRADIANCE_PHOTOPIC, hub.set_irradiance_photopic_sensor)
-    await sensors(CONF_IRRADIANCE_PAR, hub.set_irradiance_par_sensor)
-    await sensors(CONF_PPFD, hub.set_ppfd_sensor)
-    await sensors(CONF_COLOR_TEMPERATURE, hub.set_color_temperature_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_SATURATION_LEVEL,
+        CONF_ILLUMINANCE,
+        CONF_IRRADIANCE_PHOTOPIC,
+        CONF_IRRADIANCE_PAR,
+        CONF_PPFD,
+        CONF_COLOR_TEMPERATURE,
+    )
