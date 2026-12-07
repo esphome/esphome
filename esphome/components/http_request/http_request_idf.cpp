@@ -20,6 +20,17 @@
 #include "esp_crt_bundle.h"
 #endif
 
+// esp_http_client_is_persistent_connection() exists from ESP-IDF 5.5.2, 6.0.1 and 6.1.1
+#if (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 2) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)) || \
+    (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 1, 0)) || \
+    ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1)
+#define HTTP_CLIENT_HAS_PERSISTENT_CHECK
+#endif
+// esp_http_client_clear_response_buffer() exists from ESP-IDF 5.5.4 and 6.0.0
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 4)
+#define HTTP_CLIENT_HAS_CLEAR_RESPONSE_BUFFER
+#endif
+
 namespace esphome::http_request {
 
 ESPHOME_LOG_TAG(TAG, "http_request");
@@ -340,6 +351,23 @@ HttpRequestProgress HttpContainerIDF::poll() {
           }
 #endif
           this->redirects_left_--;
+          // set_redirection() only closes the connection when the host or port changes. Reuse it only when the
+          // server keeps it and the redirect has no body, which is never read (a same host GitHub release link)
+#ifdef HTTP_CLIENT_HAS_PERSISTENT_CHECK
+          // fetch_headers() reports an empty body as chunked; the raw length is -1 for chunked or unknown
+          const bool reuse = esp_http_client_get_content_length(this->client_) == 0 &&
+                             esp_http_client_is_persistent_connection(this->client_);
+#else
+          const bool reuse = false;
+#endif
+          if (!reuse) {
+#ifdef HTTP_CLIENT_HAS_CLEAR_RESPONSE_BUFFER
+            // Body bytes that came with the headers stay cached and would be read as the final response's body;
+            // set_redirection() only drops them when the host or port changes
+            esp_http_client_clear_response_buffer(this->client_);
+#endif
+            esp_http_client_close(this->client_);
+          }
           // Collect only the final response's headers; redirects do not resend the body
           this->response_headers_.clear();
           this->body_ = std::string();
