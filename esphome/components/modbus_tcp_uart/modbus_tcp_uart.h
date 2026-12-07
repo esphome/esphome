@@ -63,8 +63,9 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   // tx_[0, tx_len_): written, not sent; a whole frame of tx_frame_len_ bytes at the front waits for room.
   uint16_t tx_len_{0};
   uint16_t tx_frame_len_{0};
-  // Length of the last frame put into rx_.
+  // Length of the last frame put into rx_, and the tcp_uart turn it came on. Server: the open request's turn.
   uint16_t rx_last_len_{0};
+  uint16_t turn_{0};
   uint8_t units_count_{0};
   // The open request's unit and function.
   uint8_t unit_{0};
@@ -72,10 +73,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   bool server_ : 1;
   // Client: a request was sent. Server: a request was delivered.
   bool txn_pending_ : 1 {false};
-  // Server: the open request came on a connection that has closed.
-  bool orphan_ : 1 {false};
   bool tx_hold_logged_ : 1 {false};
-  bool link_was_up_ : 1 {false};
   uint8_t tx_[RTU_MAX_SIZE]{};
 };
 

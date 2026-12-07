@@ -101,8 +101,13 @@ TEST(ModbusTcpUartServer, PipelinedRequestsAreAnsweredInOrder) {
   EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
 }
 
-TEST(ModbusTcpUartServer, ReplyToARequestFromAClosedConnectionIsDropped) {
-  // 7 = the old connection's request, 1 = the new client's first id.
+// How the turn passes between a request and the hub's late reply.
+enum class TurnChange : uint8_t { TURN_CHANGE_RECONNECT, TURN_CHANGE_OTHER_CONNECTION };
+
+class ModbusTcpUartLateReply : public ::testing::TestWithParam<TurnChange> {};
+
+TEST_P(ModbusTcpUartLateReply, ReplyAfterTheTurnChangedIsDropped) {
+  // 7 = the old turn's request, 1 = the new turn's first id.
   Pipe pipe;
   ServerLink link(&pipe);
   pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
@@ -110,10 +115,14 @@ TEST(ModbusTcpUartServer, ReplyToARequestFromAClosedConnectionIsDropped) {
   uint8_t taken[16];
   ASSERT_TRUE(link.read_array(taken, link.available()));
 
-  // The client closes before the hub answers, and a new client connects.
-  pipe.up_ = false;
-  link.loop();
-  pipe.up_ = true;
+  // Before the hub answers, the client reconnects or another connection gets the turn.
+  if (GetParam() == TurnChange::TURN_CHANGE_RECONNECT) {
+    pipe.set_up(false);
+    link.loop();
+    pipe.set_up(true);
+  } else {
+    pipe.pass_turn();
+  }
   pipe.feed_mbap(1, 1, PDU, sizeof(PDU));
   link.loop();
   // Request 1 waits for the old one's reply.
@@ -122,6 +131,7 @@ TEST(ModbusTcpUartServer, ReplyToARequestFromAClosedConnectionIsDropped) {
   // The hub's late reply to 7 must not go out as the reply to 1.
   link.answer({0x01, 0x03, 0x02, 0x12, 0x34});
   EXPECT_EQ(pipe.n_, 0u);
+  EXPECT_FALSE(link.pending());
 
   link.loop();
   ASSERT_EQ(link.available(), sizeof(PDU) + 3);
@@ -132,6 +142,10 @@ TEST(ModbusTcpUartServer, ReplyToARequestFromAClosedConnectionIsDropped) {
   EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
 }
 
+INSTANTIATE_TEST_SUITE_P(TurnChanges, ModbusTcpUartLateReply,
+                         ::testing::Values(TurnChange::TURN_CHANGE_RECONNECT,
+                                           TurnChange::TURN_CHANGE_OTHER_CONNECTION));
+
 TEST(ModbusTcpUartServer, ARequestTheReaderHasStartedIsReadWholeAfterTheConnectionCloses) {
   // No hub: the reader takes 3 bytes of request 7 (01 03 00 00 00 01 84 0A), then the client closes.
   Pipe pipe;
@@ -140,11 +154,11 @@ TEST(ModbusTcpUartServer, ARequestTheReaderHasStartedIsReadWholeAfterTheConnecti
   link.loop();
   uint8_t taken[16];
   ASSERT_TRUE(link.read_array(taken, 3));
-  pipe.up_ = false;
+  pipe.set_up(false);
   link.loop();
 
   // A new client sends request 1 (01 03 00 01 00 01 D5 CA).
-  pipe.up_ = true;
+  pipe.set_up(true);
   pipe.feed_mbap(1, 1, PDU_REG1, sizeof(PDU_REG1));
   link.loop();
 
@@ -172,9 +186,9 @@ TEST(ModbusTcpUartServer, RequestTheHubHasNotReadIsForgottenWhenTheConnectionClo
   link.loop();
 
   // The client closes before the hub reads 7, and a new client connects.
-  pipe.up_ = false;
+  pipe.set_up(false);
   link.loop();
-  pipe.up_ = true;
+  pipe.set_up(true);
   pipe.feed_mbap(1, 1, PDU, sizeof(PDU));
   link.loop();
   // The hub never read 7, so request 1 goes to it at once.
@@ -196,9 +210,9 @@ TEST(ModbusTcpUartServer, AReplyHeldWhenTheConnectionClosesDoesNotHoldUpTheNextC
   link.answer({0x01, 0x03, 0x02, 0x12, 0x34});
 
   // The client closes, and a new client connects.
-  pipe.up_ = false;
+  pipe.set_up(false);
   link.loop();
-  pipe.up_ = true;
+  pipe.set_up(true);
   pipe.room_ = 1024;
   pipe.feed_mbap(1, 1, PDU, sizeof(PDU));
   link.loop();
@@ -379,9 +393,9 @@ TEST(ModbusTcpUartServer, BadLengthDropsTheConnection) {
   // The bytes read with the bad header go with the closed connection.
   EXPECT_EQ(link.available(), 0u);
   EXPECT_EQ(pipe.available(), 0u);
-  pipe.up_ = false;
+  pipe.set_up(false);
   link.loop();
-  pipe.up_ = true;
+  pipe.set_up(true);
   link.loop();
   pipe.feed_mbap(8, 1, PDU, sizeof(PDU));
   link.loop();

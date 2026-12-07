@@ -63,32 +63,23 @@ void ModbusTcpUart::consume_tx_(size_t len) {
 }
 
 void ModbusTcpUart::loop() {
-  bool up = this->is_connected();
-  if (!up) {
-    // Fewer bytes than the last frame: the reader has read a part of it. The rest stays, so the reader never holds
-    // a part of a frame that the next frame would join.
-    const size_t left = this->available();
-    const bool started = left != 0 && left < this->rx_last_len_;
-    if (this->link_was_up_ &&
-        (this->txn_pending_ || this->tx_len_ != 0 || (left != 0 && !started) || this->parent_->available() != 0)) {
-      ESP_LOGW(TAG, "Link down, dropped the Modbus frame in flight");
+  // The last frame put into rx_ came on a turn that is over. The reader keeps it only once it has started it, so it
+  // never holds a part of a frame that the next one would join.
+  const size_t left = this->available();
+  if (this->turn_ != this->parent_->turn() && left != 0 && left == this->rx_last_len_) {
+    this->note_drop_(LOG_STR("Connection changed, dropped an unread Modbus frame"));
+    this->rx_.clear();
+    if (this->server_) {
+      this->txn_pending_ = false;
     }
-    this->link_was_up_ = false;
-    // A request the reader has begun to read but not answered stays open, so its late reply cannot reach the next
-    // connection.
-    this->orphan_ = this->server_ && this->txn_pending_ && (left == 0 || started) && this->tx_len_ == 0;
-    this->clear_tx_();
-    if (!started) {
-      this->rx_.clear();
-    }
-    this->txn_pending_ = this->orphan_;
-    return;
   }
-  this->link_was_up_ = true;
   if (this->tx_frame_len_ != 0) {
     this->send_tx_(0);
   }
-  this->read_parent_();
+  // Bytes of a closed session stay in tcp_uart until the next one starts. They are no requests to answer.
+  if (this->is_connected()) {
+    this->read_parent_();
+  }
 }
 
 void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
@@ -227,7 +218,6 @@ void ModbusTcpUart::read_parent_() {
             break;
           }
           this->request_ms_ = now;
-          this->orphan_ = false;
           // Address 0 is a broadcast. Nothing answers it.
           if (frame.unit != 0) {
             this->txn_ = frame.txn;
@@ -276,6 +266,7 @@ bool ModbusTcpUart::inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len
   this->rx_.push(pdu, pdu_len);
   this->rx_.push(crc, sizeof(crc));
   this->rx_last_len_ = static_cast<uint16_t>(rtu_len);
+  this->turn_ = this->parent_->turn();
   return true;
 }
 
@@ -297,8 +288,8 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
       this->consume_tx_(this->tx_frame_len_);
       return;
     }
-    if (this->orphan_) {
-      this->note_drop_(LOG_STR("Reply to a request from a closed connection, dropped"));
+    if (this->turn_ != this->parent_->turn()) {
+      this->note_drop_(LOG_STR("Reply to a request from a connection that lost its turn, dropped"));
       this->consume_tx_(this->tx_frame_len_);
       this->txn_pending_ = false;
       return;

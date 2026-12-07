@@ -107,7 +107,7 @@ TEST(ModbusTcpUartClient, FlushReportsTimeoutWhileWrittenBytesAreHeld) {
 
 TEST(ModbusTcpUartClient, FlushReportsFailedWhileAPartIsHeldOnADownLink) {
   Pipe pipe;
-  pipe.up_ = false;
+  pipe.set_up(false);
   ClientLink link(&pipe);
   link.write_array(RTU, 5);
   ASSERT_EQ(link.held(), 5u);
@@ -268,7 +268,7 @@ TEST(ModbusTcpUartClient, AResponseTheReaderHasStartedIsReadWholeAfterADisconnec
   link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
   uint8_t taken[16];
   ASSERT_TRUE(link.read_array(taken, 3));
-  pipe.up_ = false;
+  pipe.set_up(false);
   link.loop();
 
   // The reader still gets the other 4 bytes, so its first 3 bytes never join the next response.
@@ -277,14 +277,15 @@ TEST(ModbusTcpUartClient, AResponseTheReaderHasStartedIsReadWholeAfterADisconnec
   EXPECT_EQ(crc16(taken, 7), 0);
 }
 
-TEST(ModbusTcpUartClient, DisconnectDropsInFlight) {
+TEST(ModbusTcpUartClient, AResponseTheReaderHasNotStartedIsDroppedAfterADisconnect) {
   Pipe pipe;
   ClientLink link(&pipe);
+  link.write_array(RTU, sizeof(RTU));
+  link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
+  ASSERT_EQ(link.available(), sizeof(RESPONSE_PDU) + 3);
+  pipe.set_up(false);
   link.loop();
-  link.arm(3);
-  pipe.up_ = false;
-  link.loop();
-  EXPECT_FALSE(link.pending());
+  EXPECT_EQ(link.available(), 0u);
 }
 
 }  // namespace

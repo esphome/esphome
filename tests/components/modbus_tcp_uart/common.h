@@ -33,6 +33,16 @@ class Pipe : public tcp_uart::TcpUart {
     std::memcpy(this->rx_ + this->rx_end_, data, len);
     this->rx_end_ += static_cast<uint16_t>(len);
   }
+  // A session ends or starts, as tcp_uart's link edges run it: a new turn, and an empty buffer for the new session.
+  void set_up(bool up) {
+    this->up_ = up;
+    this->turn_++;
+    if (up) {
+      this->rx_start_ = this->rx_end_ = 0;
+    }
+  }
+  // Another connection gets the turn while this one stays open.
+  void pass_turn() { this->turn_++; }
   void feed_mbap(uint16_t txn, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
     uint8_t frame[32];
     ASSERT_LE(MBAP_HEADER_SIZE + pdu_len, sizeof(frame));
