@@ -101,9 +101,13 @@ void BME68xBSEC2Component::dump_config() {
                 BME68X_BSEC2_VOLTAGE_LOG(this->voltage_), this->state_save_interval_ms_, this->temperature_offset_);
 
 #ifdef USE_SENSOR
-  ESP_LOGCONFIG(TAG, "    Sample rate: %s", BME68X_BSEC2_SAMPLE_RATE_LOG(this->temperature_sample_rate_));
-  ESP_LOGCONFIG(TAG, "    Sample rate: %s", BME68X_BSEC2_SAMPLE_RATE_LOG(this->pressure_sample_rate_));
-  ESP_LOGCONFIG(TAG, "    Sample rate: %s", BME68X_BSEC2_SAMPLE_RATE_LOG(this->humidity_sample_rate_));
+  ESP_LOGCONFIG(TAG,
+                "  Temperature sample rate: %s\n"
+                "  Pressure sample rate: %s\n"
+                "  Humidity sample rate: %s",
+                BME68X_BSEC2_SAMPLE_RATE_LOG(this->temperature_sample_rate_),
+                BME68X_BSEC2_SAMPLE_RATE_LOG(this->pressure_sample_rate_),
+                BME68X_BSEC2_SAMPLE_RATE_LOG(this->humidity_sample_rate_));
   this->dump_sub_sensors_(TAG);
 #endif
 #ifdef USE_TEXT_SENSOR
