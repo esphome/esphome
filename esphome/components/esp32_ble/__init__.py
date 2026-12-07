@@ -40,7 +40,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
 )
-from esphome.core import CORE, TimePeriod, core_data_accessor
+from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -378,9 +378,8 @@ CONFIG_SCHEMA = cv.Schema(
             CONF_ADVERTISING_CYCLE_TIME, default="10s"
         ): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_DISABLE_BT_LOGS, default=True): cv.boolean,
-        cv.Optional(CONF_CONNECTION_TIMEOUT, default="20s"): cv.All(
-            cv.positive_time_period_seconds,
-            cv.Range(min=TimePeriod(seconds=10), max=TimePeriod(seconds=180)),
+        cv.Optional(CONF_CONNECTION_TIMEOUT, default="20s"): cv.time_period_range(
+            cv.positive_time_period_seconds, min="10s", max="180s"
         ),
         cv.Optional(CONF_MAX_NOTIFICATIONS, default=12): cv.All(
             cv.positive_int,

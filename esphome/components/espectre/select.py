@@ -78,13 +78,11 @@ async def to_code(config: ConfigType) -> None:
     )
     await selects(
         CONF_DETECTION_ALGORITHM,
-        hub.set_detection_algorithm_select,
         options=list(DETECTION_ALGORITHMS),
         apply="request_detection_algorithm(option)",
     )
     await selects(
         CONF_CSI_SAMPLE_SPACING,
-        hub.set_csi_sample_spacing_select,
         options=list(CSI_SAMPLE_SPACINGS),
         apply="request_csi_sample_spacing(option)",
     )

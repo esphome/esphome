@@ -259,26 +259,25 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
+    binary_sensors = binary_sensor.sub_binary_sensors(config, hub=var)
 
     if config[CONF_MODEL] == CONF_DELTASOL_BS_PLUS:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x4221))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors(CONF_RELAY1, var.set_relay1_binary_sensor)
-        await binary_sensors(CONF_RELAY2, var.set_relay2_binary_sensor)
+        await binary_sensors.each(CONF_RELAY1, CONF_RELAY2)
         await binary_sensors(CONF_SENSOR1_ERROR, var.set_s1_error_binary_sensor)
         await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
         await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
         await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
-        await binary_sensors(CONF_COLLECTOR_MAX, var.set_collector_max_binary_sensor)
-        await binary_sensors(CONF_COLLECTOR_MIN, var.set_collector_min_binary_sensor)
-        await binary_sensors(
-            CONF_COLLECTOR_FROST, var.set_collector_frost_binary_sensor
+        await binary_sensors.each(
+            CONF_COLLECTOR_MAX,
+            CONF_COLLECTOR_MIN,
+            CONF_COLLECTOR_FROST,
+            CONF_TUBE_COLLECTOR,
+            CONF_RECOOLING,
+            CONF_HQM,
         )
-        await binary_sensors(CONF_TUBE_COLLECTOR, var.set_tube_collector_binary_sensor)
-        await binary_sensors(CONF_RECOOLING, var.set_recooling_binary_sensor)
-        await binary_sensors(CONF_HQM, var.set_hqm_binary_sensor)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_BS_2009:
         cg.add(var.set_command(0x0100))
@@ -288,9 +287,7 @@ async def to_code(config: ConfigType) -> None:
         await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
         await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
         await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
-        await binary_sensors(
-            CONF_FROST_PROTECTION_ACTIVE, var.set_frost_protection_active_binary_sensor
-        )
+        await binary_sensors(CONF_FROST_PROTECTION_ACTIVE)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_BS2:
         cg.add(var.set_command(0x0100))
