@@ -18,7 +18,7 @@ enum SenseAirStatus : uint8_t {
 };
 
 class SenseAirComponent final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSOR(co2)
+  SUB_SENSORS((co2, "CO2"))
 
  public:
   void update() override;

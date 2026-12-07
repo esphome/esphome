@@ -14,7 +14,7 @@ class MAX31855Sensor final : public sensor::Sensor,
                              // the falling SCK edge (datasheet Figures 1 and 2).
                              public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW,
                                                    spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_1MHZ> {
-  SUB_SENSOR(reference_temperature)
+  SUB_SENSORS((reference_temperature, "Reference"))
 
  public:
   void setup() override;

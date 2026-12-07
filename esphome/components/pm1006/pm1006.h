@@ -9,7 +9,7 @@
 namespace esphome::pm1006 {
 
 class PM1006Component final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSOR(pm_2_5)
+  SUB_SENSORS((pm_2_5, "PM2.5"))
 
  public:
   PM1006Component() = default;

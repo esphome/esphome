@@ -20,7 +20,6 @@ void DebugComponent::dump_config() {
 #endif  // USE_TEXT_SENSOR
 #ifdef USE_SENSOR
   this->dump_sub_sensors_(TAG);
-  LOG_SENSOR("  ", "CPU frequency", this->cpu_frequency_sensor_);
 #ifdef USE_ESP8266
   LOG_SENSOR("  ", "Heap fragmentation", this->fragmentation_sensor_);
 #endif  // USE_ESP8266

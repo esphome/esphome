@@ -155,10 +155,8 @@ void Lc709203f::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
   this->dump_sub_sensors_(TAG);
-
   if (this->temperature_sensor_ != nullptr) {
-    LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-    ESP_LOGCONFIG(TAG, "    B_Constant: %d", this->b_constant_);
+    ESP_LOGCONFIG(TAG, "  B_Constant: %d", this->b_constant_);
   } else {
     ESP_LOGCONFIG(TAG, "  No Temperature Sensor");
   }

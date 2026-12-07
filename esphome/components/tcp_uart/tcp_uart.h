@@ -25,7 +25,7 @@ class TcpUart : public uart::UARTComponent, public Component {
   SUB_BINARY_SENSOR(connected)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR(disconnects)
+  SUB_SENSORS((disconnects, "Disconnects"))
 #endif
 
  public:

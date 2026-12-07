@@ -15,7 +15,7 @@ enum CM1106ABCLogic : uint8_t {
 };
 
 class CM1106Component final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSOR(co2)
+  SUB_SENSORS((co2, "CO2"))
 
  public:
   void setup() override;
