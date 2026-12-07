@@ -62,6 +62,7 @@ class UARTBridgePipe final : public UARTSink {
   // How long the block waits for the destination line before it may start.
   uint32_t line_wait_us_(uint32_t now_us) const;
   void watch_after_cut_(uint32_t now_us);
+  void wake_after_(uint32_t now_us, uint32_t wait_us);
   void collect_(uint32_t now_us);
   void clear_();
   void drop_(size_t len, const LogString *why);
@@ -82,6 +83,8 @@ class UARTBridgePipe final : public UARTSink {
   uint32_t progress_us_{0};
   // When the last paced write returned; what the line sent since then fits again.
   uint32_t last_write_end_us_{0};
+  // When the armed wake timer runs the pending send.
+  uint32_t wake_at_us_{0};
   RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
   // buf_[0, len_): the block going out (block_len_, sent_ written), then at most one pushed block behind it.
   uint16_t len_{0};
@@ -104,6 +107,7 @@ class UARTBridgePipe final : public UARTSink {
   // The block going out starts a frame; the last polled block was cut at BLOCK_SIZE and no frame gap has followed.
   bool new_frame_{true};
   bool cut_{false};
+  bool wake_armed_{false};
   uint8_t buf_[BLOCK_SIZE]{};
 };
 

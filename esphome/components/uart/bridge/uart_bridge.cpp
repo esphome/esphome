@@ -17,7 +17,8 @@ static constexpr uint32_t MIN_FRAME_GAP_US = 1750;
 // For a UART that hands over bytes in chunks.
 static constexpr uint32_t CHUNKED_FRAME_GAP_US = 50000;
 static constexpr uint32_t STALL_DROP_US = 1000000;
-// Closer to a deadline than this, or while a FIFO is fed, the loop runs at full speed.
+// While a frame comes in and its gap ends within this, the loop runs at full speed. A destination that took nothing for
+// this long is stalled.
 static constexpr uint32_t FAST_WAIT_US = 20000;
 // While passes follow closely, collect_() tests the frame end before reading and times the newest byte from the
 // previous pass: a frame ends after more than 3/4 of the gap less one character (over 1.5 characters).
@@ -135,10 +136,43 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
     this->clear_();
   }
   const bool busy = this->len_ != 0;
-  const uint32_t wait =
-      this->block_len_ == 0 ? remaining(now_us - this->last_rx_us_, this->rx_gap_us_()) : this->line_wait_us_(now_us);
-  this->fast_.set((busy || this->cut_) && !this->stalled_ && wait < FAST_WAIT_US);
+  // Only passes closer than the frame gap tell a frame end from a steady stream, as some drivers give no byte times.
+  const bool fast = (this->cut_ || (busy && this->block_len_ == 0)) && !this->stalled_ &&
+                    remaining(now_us - this->last_rx_us_, this->rx_gap_us_()) < FAST_WAIT_US;
+  this->fast_.set(fast);
+  uint32_t wait_us = 0;
+  if (!fast && this->block_len_ != 0 && !this->stalled_) {
+    // The block waits for the line to be free, else for room for at least one more character.
+    wait_us = this->line_wait_us_(now_us);
+    if (wait_us == 0) {
+      wait_us = std::max<uint32_t>(1, this->to_->chars_to_us(1));
+    }
+  }
+  this->wake_after_(now_us, wait_us);
   return busy;
+}
+
+// Runs a pass when a send that waits may go on; 0 cancels. The fast loop does not run for these waits.
+void UARTBridgePipe::wake_after_(uint32_t now_us, uint32_t wait_us) {
+  if (wait_us == 0) {
+    if (this->wake_armed_) {
+      App.scheduler.cancel_timeout(this);
+      this->wake_armed_ = false;
+    }
+    return;
+  }
+  const uint32_t at_us = now_us + wait_us;
+  if (this->wake_armed_ && at_us == this->wake_at_us_) {
+    return;
+  }
+  this->wake_armed_ = true;
+  this->wake_at_us_ = at_us;
+  // Rounded up to whole milliseconds. The scheduler counts whole milliseconds, so it can still run up to one early;
+  // send_() checks the wait again and the next pass arms the rest.
+  App.scheduler.set_timeout(this, (wait_us + 999) / 1000, [this]() {
+    this->wake_armed_ = false;
+    this->poll();
+  });
 }
 
 bool UARTBridgePipe::close_pass_(uint32_t since_pass_us) const {
