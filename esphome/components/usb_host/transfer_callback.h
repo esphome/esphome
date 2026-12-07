@@ -28,8 +28,7 @@ using transfer_cb_t ESPDEPRECATED("Pass a lambda that captures at most one point
 
 namespace internal {
 /// Heap home of a transfer callback too large to store inline; freed when the transfer is released
-struct TransferCallbackBox {
-  void (*free)(TransferCallbackBox *box);
+struct TransferCallbackBox : TransferCallback::Box {
   void (*invoke)(TransferCallbackBox *box, const TransferStatus &status);
 };
 /// The fn_ of every boxed callback, which is how a slot knows it holds a box
@@ -52,12 +51,13 @@ template<typename F> TransferCallback make_transfer_callback(F &&callback) {
     boxed_transfer_callback<!std::is_void_v<F>>();
     struct Boxed : TransferCallbackBox {
       std::decay_t<F> fn;
+      static void destroy(TransferCallback::Box *b) {
+        delete static_cast<Boxed *>(b);  // NOLINT(cppcoreguidelines-owning-memory)
+      }
+      static void run(TransferCallbackBox *b, const TransferStatus &status) { static_cast<Boxed *>(b)->fn(status); }
     };
-    auto *box = new Boxed{
-        // NOLINT(cppcoreguidelines-owning-memory)
-        {[](TransferCallbackBox *b) { delete static_cast<Boxed *>(b); },  // NOLINT(cppcoreguidelines-owning-memory)
-         [](TransferCallbackBox *b, const TransferStatus &status) { static_cast<Boxed *>(b)->fn(status); }},
-        std::forward<F>(callback)};
+    auto *box = new Boxed{{{Boxed::destroy}, Boxed::run},
+                          std::forward<F>(callback)};  // NOLINT(cppcoreguidelines-owning-memory)
     return {invoke_boxed_transfer_callback, static_cast<TransferCallbackBox *>(box)};
   }
 }
@@ -65,8 +65,7 @@ template<typename F> TransferCallback make_transfer_callback(F &&callback) {
 /// Free the callable if make_transfer_callback() boxed it; safe to call again afterwards
 inline void free_if_boxed(TransferCallback &callback) {
   if (callback.fn_ == invoke_boxed_transfer_callback) {
-    auto *box = static_cast<TransferCallbackBox *>(callback.ctx_);
-    box->free(box);
+    callback.free_boxed();
     callback.fn_ = nullptr;
   }
 }
