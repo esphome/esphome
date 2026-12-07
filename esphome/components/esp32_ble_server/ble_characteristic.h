@@ -66,7 +66,7 @@ class BLECharacteristic final {
   bool is_created();
   bool is_failed();
 
-  // Direct callback registration - only allocates when callback is set
+  // Direct callback registration
   template<typename F> void on_write(F &&callback) {
     this->on_write_callback_ = Callback<void(std::span<const uint8_t>, uint16_t)>::create(std::forward<F>(callback));
   }
