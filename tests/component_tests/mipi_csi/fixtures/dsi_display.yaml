@@ -1,0 +1,33 @@
+esphome:
+  name: p4-camera-dsi-test
+
+esp32:
+  board: esp32-p4-evboard
+  framework:
+    type: esp-idf
+    advanced:
+      execute_from_psram: true
+
+psram:
+  speed: 200MHz
+
+# The display and the camera share LDO channel 3
+esp_ldo:
+  - channel: 3
+    voltage: 2.5V
+
+i2c:
+  - id: i2c_bus
+    scl: GPIO8
+    sda: GPIO7
+
+display:
+  - platform: mipi_dsi
+    id: p4_nano
+    model: WAVESHARE-P4-NANO-10.1
+
+mipi_csi:
+  name: Camera
+  sensor: OV5647
+  resolution: 1280x960
+  sccb_frequency: 100kHz

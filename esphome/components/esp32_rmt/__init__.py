@@ -13,7 +13,7 @@ from esphome.const import (
     CONF_SETUP_PRIORITY,
     CONF_USE_DMA,
 )
-from esphome.core import CORE, ID
+from esphome.core import CORE, ID, core_data_accessor
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -118,10 +118,7 @@ class ESP32RMTData:
     registered: list[ID] = field(default_factory=list)
 
 
-def _get_data() -> ESP32RMTData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = ESP32RMTData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, ESP32RMTData)
 
 
 def _get_memory() -> RMTMemory | None:

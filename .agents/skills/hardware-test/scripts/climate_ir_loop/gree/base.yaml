@@ -1,0 +1,5 @@
+# The other models only, for a base build without YAA1FB8 (plan base).
+substitutions: {name: gree-base, idle: 250ms}
+packages:
+  common: !include common.yaml
+  others: !include others.yaml
