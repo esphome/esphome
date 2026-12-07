@@ -95,6 +95,11 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
   bool push_to_sink_(const uint8_t *data, size_t len) {
     if (this->in_rx_sink_)
       return false;
+    // read_array() is not called on these bytes, so they are passed to the debugger here
+#ifdef USE_UART_DEBUGGER
+    for (size_t i = 0; i < len; i++)
+      this->debug_callback_.call(UART_DIRECTION_RX, data[i]);
+#endif
     this->in_rx_sink_ = true;
     this->rx_sink_->on_block(data, len);
     this->in_rx_sink_ = false;
