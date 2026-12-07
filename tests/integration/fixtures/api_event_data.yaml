@@ -21,11 +21,11 @@ event:
   - platform: template
     name: "Dimmer"
     id: dimmer
-    event_types: [press, rotate_left]
+    event_types: [multi_press, rotate_left]
     variables:
-      number_of_presses:
+      press_count:
         type: int
-        event_types: [press]
+        event_types: [multi_press]
       steps:
         type: int
         event_types: [rotate_left]
@@ -51,9 +51,9 @@ button:
     on_press:
       - event.trigger:
           id: dimmer
-          event_type: press
+          event_type: multi_press
           data:
-            number_of_presses: 2
+            press_count: 2
   - platform: template
     name: "Turn Left"
     on_press:
@@ -71,15 +71,15 @@ button:
       - event.trigger:
           id: doorbell
           event_type: ring
-  # Values equal to the protobuf default; number_of_presses is variable 0
+  # Values equal to the protobuf default; press_count is variable 0
   - platform: template
     name: "Press Zero"
     on_press:
       - event.trigger:
           id: dimmer
-          event_type: press
+          event_type: multi_press
           data:
-            number_of_presses: 0
+            press_count: 0
             fast: false
   - platform: template
     name: "Turn Dial"

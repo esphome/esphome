@@ -100,7 +100,7 @@ async def test_api_event_data(
             for payload in raw.frames(LIST_EVENT)
         }
         assert variables[dimmer.key] == [
-            ("number_of_presses", INT),
+            ("press_count", INT),
             ("steps", INT),
             ("fast", BOOL),
             ("speed", FLOAT),
@@ -122,13 +122,13 @@ async def test_api_event_data(
                 (fields[EVENT_TYPE][0].decode(), values_of(payload, event_variables))
             )
         assert received == [
-            ("press", {"number_of_presses": 2}),
+            ("multi_press", {"press_count": 2}),
             (
                 "rotate_left",
                 {"steps": -3, "fast": True, "speed": 1.5, "action": "start"},
             ),
             ("ring", {}),
-            ("press", {"number_of_presses": 0, "fast": False}),
+            ("multi_press", {"press_count": 0, "fast": False}),
         ]
 
 
