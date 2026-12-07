@@ -32,7 +32,11 @@ CONFIG_SCHEMA = cv.Schema(
             accuracy_decimals=1,
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         ).extend(
-            {cv.Optional(CONF_UPDATE_INTERVAL, default="60s"): cv.update_interval}
+            {
+                cv.Optional(CONF_UPDATE_INTERVAL, default="60s"): cv.All(
+                    cv.update_interval, cv.Range(min=cv.TimePeriod(seconds=1))
+                )
+            }
         ),
     }
 )
