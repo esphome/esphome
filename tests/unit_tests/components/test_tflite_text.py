@@ -93,9 +93,68 @@ def test_a_single_logit_is_rejected() -> None:
 def test_the_vocabulary_is_read_once(tmp_path: Path) -> None:
     path = tmp_path / "vocab.txt"
     path.write_bytes(b"[PAD]\n[UNK]\n[CLS]\n[SEP]\n")
-    config = {tflite_text.CONF_VOCABULARY: path}
+    config = {tflite_text.CONF_VOCABULARY: path, tflite_text.CONF_LOWERCASE: True}
 
     tflite_text._validate_vocabulary(config)
     path.unlink()
 
     assert tflite_text._vocabulary(path) == [b"[PAD]", b"[UNK]", b"[CLS]", b"[SEP]"]
+
+
+def validate_inputs(*names: str, length: int = 16, tokenizer: bool = False) -> None:
+    model_io = ModelIo(
+        inputs=tuple(TensorSpec((1, length), "int32", name=name) for name in names),
+        outputs=(TensorSpec((1, 2), "float32"),),
+    )
+    with patch.object(tflite_text, "read_model_io", return_value=model_io):
+        tflite_text.validate_model_io(Path("text.tflite"), tokenizer=tokenizer)
+
+
+@pytest.mark.parametrize(
+    "names",
+    (
+        ("", "", ""),
+        ("serving_default_input_1:0", "input_2", "input_3"),
+        ("input_ids", "attention_mask", "token_type_ids"),
+        ("input_word_ids", "input_mask", "input_type_ids"),
+        ("input_ids", "input_mask", "segment_ids"),
+    ),
+)
+def test_inputs_in_the_expected_order_are_accepted(names: tuple[str, ...]) -> None:
+    validate_inputs(*names)
+
+
+@pytest.mark.parametrize(
+    "names",
+    (
+        ("serving_default_attention_mask:0", "serving_default_input_ids:0"),
+        ("input_ids", "token_type_ids", "attention_mask"),
+    ),
+)
+def test_inputs_named_in_another_order_are_rejected(names: tuple[str, ...]) -> None:
+    with pytest.raises(cv.Invalid, match="in that order"):
+        validate_inputs(*names)
+
+
+def test_a_tokenizer_needs_room_for_a_word_piece() -> None:
+    validate_inputs("", length=2)
+    validate_inputs("", length=3, tokenizer=True)
+    with pytest.raises(cv.Invalid, match="room for"):
+        validate_inputs("", length=2, tokenizer=True)
+
+
+@pytest.mark.parametrize(
+    ("lowercase", "warned"),
+    ((True, "1 tokens of the vocabulary can never match"), (False, "")),
+)
+def test_a_cased_token_is_reported_when_lowercasing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, lowercase: bool, warned: str
+) -> None:
+    path = tmp_path / "vocab.txt"
+    path.write_bytes(b"[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nParis\n##ing\n!\n")
+
+    tflite_text._validate_vocabulary(
+        {tflite_text.CONF_VOCABULARY: path, tflite_text.CONF_LOWERCASE: lowercase}
+    )
+
+    assert (warned in caplog.text) if warned else not caplog.text

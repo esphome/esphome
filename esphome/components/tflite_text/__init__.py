@@ -5,6 +5,7 @@ and returns logits or start/end positions. With a ``tokenizer`` the pipeline tak
 UTF-8 text and tokenizes it; without one the consumer passes the token ids.
 """
 
+import logging
 from pathlib import Path
 
 import esphome.codegen as cg
@@ -14,7 +15,7 @@ from esphome.components.tflite_micro_runtime import (
     declare_model,
     final_validate,
 )
-from esphome.components.tflite_model_io.model_reader import read_model_io
+from esphome.components.tflite_model_io.model_reader import TensorSpec, read_model_io
 from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
@@ -23,6 +24,7 @@ from esphome.types import ConfigType
 
 CODEOWNERS = ["@nliaudat"]
 DOMAIN = "tflite_text"
+_LOGGER = logging.getLogger(__name__)
 
 # The runtime is loaded for the model; only this component appears in the YAML.
 AUTO_LOAD = ["tflite_micro_runtime"]
@@ -41,6 +43,8 @@ POSITION_TYPES = (*LOGIT_TYPES, "int32")
 MAX_VOCABULARY_SIZE = 65536
 # Unknown, start, end and padding, in the order the tokenizer takes them.
 SPECIAL_TOKENS = ("[UNK]", "[CLS]", "[SEP]", "[PAD]")
+# What the pipeline writes into each input, in order.
+INPUT_ROLES = ("token ids", "attention mask", "segment mask")
 
 tflite_text_ns = cg.esphome_ns.namespace("tflite_text")
 TextInputPipeline = tflite_text_ns.class_("TextInputPipeline")
@@ -83,8 +87,23 @@ def _vocabulary(path: Path) -> list[bytes]:
     return cache[path]
 
 
+def _never_matches(token: bytes, lowercase: bool) -> bool:
+    """Whether no word of a text can be this token: it is split or lower-cased first."""
+    if token.startswith(b"[") and token.endswith(b"]"):
+        return False  # special tokens are not looked up in the text
+    return any(byte <= 0x20 for byte in token) or (lowercase and token != token.lower())
+
+
 def _validate_vocabulary(config: ConfigType) -> ConfigType:
-    _vocabulary(config[CONF_VOCABULARY])
+    lowercase = config[CONF_LOWERCASE]
+    tokens = _vocabulary(config[CONF_VOCABULARY])
+    if unused := [token for token in tokens if _never_matches(token, lowercase)]:
+        _LOGGER.warning(
+            "%d tokens of the vocabulary can never match, such as '%s'; a cased "
+            "vocabulary needs 'lowercase: false'",
+            len(unused),
+            unused[0].decode(),
+        )
     return config
 
 
@@ -137,7 +156,21 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def validate_model_io(model_path: Path, position_output: bool = False) -> int:
+def _input_role(spec: TensorSpec) -> str | None:
+    """The role an input's name states, or None for a name that says nothing."""
+    name = spec.name.lower()
+    if "mask" in name:
+        return INPUT_ROLES[1]
+    if "type" in name or "segment" in name:
+        return INPUT_ROLES[2]
+    if "ids" in name:
+        return INPUT_ROLES[0]
+    return None
+
+
+def validate_model_io(
+    model_path: Path, position_output: bool = False, tokenizer: bool = False
+) -> int:
     """Reject a model whose tensors do not fit; return the tokens its input holds."""
     try:
         model_io = read_model_io(model_path)
@@ -165,6 +198,16 @@ def validate_model_io(model_path: Path, position_output: bool = False) -> int:
                 f"Model '{name}' input {index} is {list(spec.shape)}; the masks "
                 f"need the length of the token input"
             )
+        if (role := _input_role(spec)) not in (None, INPUT_ROLES[index]):
+            raise cv.Invalid(
+                f"Model '{name}' input {index} is named '{spec.name}', the {role}; "
+                f"the inputs must be the {', the '.join(INPUT_ROLES)}, in that order"
+            )
+    if tokenizer and model_io.inputs[0].shape[1] < 3:
+        raise cv.Invalid(
+            f"Model '{name}' takes {model_io.inputs[0].shape[1]} tokens; the "
+            f"tokenizer needs room for [CLS], a word piece and [SEP]"
+        )
     if len(model_io.outputs) != 1:
         raise cv.Invalid(
             f"Model '{name}' declares {len(model_io.outputs)} output tensors; a "
@@ -197,7 +240,9 @@ def validate_model_io(model_path: Path, position_output: bool = False) -> int:
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
     """Create the token pipeline and the output decoder for one model."""
-    length = validate_model_io(model_path, config[CONF_POSITION_OUTPUT])
+    length = validate_model_io(
+        model_path, config[CONF_POSITION_OUTPUT], CONF_TOKENIZER in config
+    )
     pipeline = cg.new_Pvariable(config[CONF_PIPELINE_ID])
     if (tokenizer := config.get(CONF_TOKENIZER)) is not None:
         cg.add(pipeline.set_tokenizer(await _new_tokenizer(tokenizer)))
