@@ -24,6 +24,7 @@ class StreamingReloadTest : public ::testing::TestWithParam<unsigned> {
     host::setup_preferences();
     invocations.clear();
     output_type = kTfLiteUInt8;
+    output_params = {1.0f / 256.0f, 0};
     output_classes = 1;
     input_slices = 3;
     output_bytes = {};
@@ -121,6 +122,7 @@ TEST_F(ModelOptionsTest, AReloadStartsWithAnEmptyWindow) {
 
 TEST_F(ModelOptionsTest, TheSelectedClassOfAnInt8OutputIsTheProbability) {
   output_type = kTfLiteInt8;
+  output_params = {1.0f / 256.0f, INT8_MIN};
   output_classes = 2;
   // The raw bytes of int8 -128, a probability of 0, for both classes.
   output_bytes = {128, 128};

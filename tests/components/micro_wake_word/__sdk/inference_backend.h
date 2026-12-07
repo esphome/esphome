@@ -25,13 +25,14 @@ struct TfLiteTensor {
   TfLiteIntArray *dims;
   int type;
   TfLitePtrUnion data;
-  TfLiteQuantizationParams params{1.0f / 256.0f, 0};
+  TfLiteQuantizationParams params;
 };
 
 namespace esphome::micro_wake_word::testing {
 inline std::vector<std::array<int8_t, 120>> invocations;
-/// The output tensor the next interpreter reports: its type, class count and raw bytes.
+/// The output tensor the next interpreter reports: its type, quantization, class count and raw bytes.
 inline int output_type = kTfLiteUInt8;
+inline TfLiteQuantizationParams output_params{1.0f / 256.0f, 0};
 inline int output_classes = 1;
 /// The slices the next interpreter's input declares; its storage holds three.
 inline int input_slices = 3;
@@ -92,6 +93,7 @@ class MicroInterpreter {
     this->input_.data.int8 = this->input_bytes_.data();
     this->output_.data.uint8 = esphome::micro_wake_word::testing::output_bytes.data();
     this->output_.type = esphome::micro_wake_word::testing::output_type;
+    this->output_.params = esphome::micro_wake_word::testing::output_params;
     this->output_dimensions_.data[1] = esphome::micro_wake_word::testing::output_classes;
     this->input_dimensions_.data[1] = esphome::micro_wake_word::testing::input_slices;
   }
