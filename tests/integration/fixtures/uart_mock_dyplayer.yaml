@@ -95,10 +95,11 @@ uart_mock:
               case 0x03:
                 id(module_state) = 2;
                 break;
-              // Stop, device switch, and "end playing" without an interlude
+              // Stop, device switch, "end playing" without an interlude, and select
               case 0x04:
               case 0x0B:
               case 0x10:
+              case 0x1F:
                 id(module_state) = 0;
                 break;
               default:
@@ -129,6 +130,10 @@ button:
     name: "Set Device"
     on_press:
       - dyplayer.set_device: SD_CARD
+  - platform: template
+    name: "Select"
+    on_press:
+      - dyplayer.select: 3
   - platform: template
     name: "Pause"
     on_press:

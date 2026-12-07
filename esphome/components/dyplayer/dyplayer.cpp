@@ -115,8 +115,8 @@ void DYPlayer::play_file(uint16_t file) {
 void DYPlayer::select_file(uint16_t file) {
   ESP_LOGD(TAG, "Selecting file %u", file);
   this->send_uint16_(CMD_SELECT_FILE, file);
-  // Not known whether this ends a running playback; if it does, that is not playback that ended by itself
-  this->state_uncertain_ = true;
+  // Stops a running playback; that is not playback that ended by itself
+  this->set_state_(PLAY_STATE_STOPPED);
 }
 
 void DYPlayer::play_path(Device device, const char *path) {
@@ -225,7 +225,7 @@ void DYPlayer::send_path_(uint8_t command, Device device, const char *path) {
   }
   uint8_t data[1 + MAX_PATH_LENGTH];
   data[0] = device;
-  memcpy(data + 1, path, len);
+  std::copy_n(path, len, data + 1);
   this->send_command_(command, data, 1 + len);
 }
 

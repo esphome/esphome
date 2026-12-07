@@ -111,11 +111,25 @@ async def test_uart_mock_dyplayer(
         await answered_queries()
         assert waiter.count(FINISHED) == 1
 
+        # Selecting a file stops playback at once as well
+        playing = waiter.expect("Play state: playing")
+        press("module_play")
+        await waiter.wait(playing)
+        press("module_mute")
+        command = waiter.expect("Command AA 1F 02 00 03 CE")
+        press("select")
+        await waiter.wait(command)
+        assert not await is_playing()
+        press("module_unmute")
+        await answered_queries()
+        assert waiter.count(FINISHED) == 1
+
         # A play command after one of them is a playback of its own: its end is a finished playback. The module
         # is silent in between, so the answer to the earlier command cannot be the one that is skipped.
         for button, frame in (
             ("stop_interlude", "Command AA 10 00 BA"),
             ("set_device", "Command AA 0B 01 01 B7"),
+            ("select", "Command AA 1F 02 00 03 CE"),
         ):
             before = waiter.count(FINISHED)
             press("module_mute")
