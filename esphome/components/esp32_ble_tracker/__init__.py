@@ -31,7 +31,13 @@ from esphome.const import (
     CONF_MAX_CONNECTIONS,
     CONF_TRIGGER_ID,
 )
-from esphome.core import CORE, CoroPriority, TimePeriod, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    CoroPriority,
+    TimePeriod,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.enum import StrEnum
 from esphome.types import ConfigType
 
@@ -58,9 +64,9 @@ class BLEFeatures(StrEnum):
 ESP32_BLE_TRACKER_REQUIRED_FEATURES_KEY = "esp32_ble_tracker_required_features"
 
 
-def _get_required_features() -> set[BLEFeatures]:
-    """Get the set of required BLE features from CORE.data."""
-    return CORE.data.setdefault(ESP32_BLE_TRACKER_REQUIRED_FEATURES_KEY, set())
+_get_required_features = core_data_accessor(
+    ESP32_BLE_TRACKER_REQUIRED_FEATURES_KEY, set[BLEFeatures]
+)
 
 
 # Slot counters sizing the tracker's StaticVector storage; one request per
@@ -133,10 +139,7 @@ class TrackerData:
     connection_window_injected: bool = False
 
 
-def _get_data() -> TrackerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = TrackerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, TrackerData)
 
 
 def _scan_window_default() -> TimePeriod:
@@ -360,8 +363,6 @@ async def to_code(config: ConfigType) -> None:
 # A series without an entry keeps the guard until a fixed release is tagged; the guard is
 # harmless on fixed sources. The 5.4, 5.5 and 6.1 branches carry the fix but have no tag yet.
 DIRECT_CONN_FIX_VERSIONS = {
-    (5, 2): cv.Version(5, 2, 8),
-    (5, 3): cv.Version(5, 3, 6),
     (6, 0): cv.Version(6, 0, 3),
 }
 DIRECT_CONN_FIX_ALL_FROM = cv.Version(6, 2, 0)

@@ -13,13 +13,12 @@
 
 #include "capture_time.h"
 
-#include <algorithm>
-
 namespace esphome::i2s_audio {
 
 static const UBaseType_t MAX_LISTENERS = 16;
 
-static const uint32_t READ_DURATION_MS = 16;
+// How long the task waits before checking again for a listener
+static constexpr uint32_t IDLE_POLL_MS = 16;
 
 static constexpr uint32_t DMA_BUFFERS_COUNT = 4;
 static constexpr uint32_t DMA_FRAME_NUM = 256;
@@ -324,12 +323,11 @@ void I2SAudioMicrophone::mic_task(void *params) {
       this_microphone->dc_offset_filter_.reset(stream_info.get_sample_rate());
     }
 
-    // Read whole DMA buffers. When its queue is nearly full, the driver discards the unread rest of a buffer it is
-    // partway through without reporting it, which would throw off the capture time count.
+    // Read one whole DMA buffer at a time, so the samples buffer is one DMA buffer. A read must not end partway through
+    // a buffer: when its queue is nearly full, the driver discards the unread rest of that buffer without reporting it,
+    // which would throw off the capture time count.
     const size_t dma_buffer_bytes = this_microphone->dma_buffer_bytes_;
-    const size_t bytes_to_read =
-        std::max<size_t>(1, (stream_info.ms_to_bytes(READ_DURATION_MS) + dma_buffer_bytes / 2) / dma_buffer_bytes) *
-        dma_buffer_bytes;
+    const size_t bytes_to_read = dma_buffer_bytes;
     const uint32_t read_duration_ms =
         (stream_info.bytes_to_frames(bytes_to_read) * 1000 + stream_info.get_sample_rate() - 1) /
         stream_info.get_sample_rate();
@@ -365,7 +363,7 @@ void I2SAudioMicrophone::mic_task(void *params) {
         }
         this_microphone->publish_audio_(samples, stream_info, capture_time_us);
       } else {
-        vTaskDelay(pdMS_TO_TICKS(READ_DURATION_MS));
+        vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
       }
     }
   }

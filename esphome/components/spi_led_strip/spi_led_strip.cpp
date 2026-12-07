@@ -126,7 +126,8 @@ void GlobalBrightnessColorAccessor::set_channel_raw(int32_t index, uint8_t chann
 }
 #endif
 
-SpiLedStrip::SpiLedStrip(uint16_t num_leds) : num_leds_(num_leds) {}
+SpiLedStrip::SpiLedStrip(uint16_t num_leds)
+    : BufferedAddressableLight({2, 1, 0, light::ChannelColors::RESERVED_WHITE}, num_leds) {}
 void SpiLedStrip::set_buffer(uint8_t *buffer) {
   if (buffer == nullptr)
     return;
@@ -150,11 +151,6 @@ void SpiLedStrip::setup() {
 #endif
 
   this->spi_setup();
-}
-light::LightTraits SpiLedStrip::get_traits() {
-  auto traits = light::LightTraits();
-  traits.set_supported_color_modes({light::ColorMode::RGB});
-  return traits;
 }
 void SpiLedStrip::dump_config() {
   esph_log_config(TAG,

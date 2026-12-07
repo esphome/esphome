@@ -47,7 +47,7 @@ class GlobalBrightnessColorAccessor final : public light::BufferColorAccessor {
 };
 #endif
 
-class SpiLedStrip final : public light::AddressableLight,
+class SpiLedStrip final : public light::BufferedAddressableLight,
                           public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_HIGH,
                                                 spi::CLOCK_PHASE_TRAILING, spi::DATA_RATE_1MHZ> {
  public:
@@ -57,28 +57,15 @@ class SpiLedStrip final : public light::AddressableLight,
   void setup() override;
   float get_setup_priority() const override { return setup_priority::IO; }
 
-  int32_t size() const override { return this->num_leds_; }
-
-  light::LightTraits get_traits() override;
-
   void dump_config() override;
 
   void write_state(light::LightState *state) override;
 
-  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->num_leds_); }
-
 #ifdef USE_SPI_LED_STRIP_GLOBAL_BRIGHTNESS
   void set_use_global_brightness(bool use_global_brightness) { this->use_global_brightness_ = use_global_brightness; }
-#endif
 
  protected:
-  light::CorrectedBufferColorAccessor internal_accessor_{
-      nullptr, nullptr, {2, 1, 0, light::ChannelColors::RESERVED_WHITE}, &this->correction_};
-#ifdef USE_SPI_LED_STRIP_GLOBAL_BRIGHTNESS
   GlobalBrightnessColorAccessor global_brightness_accessor_{&this->correction_};
-#endif
-  uint16_t num_leds_;
-#ifdef USE_SPI_LED_STRIP_GLOBAL_BRIGHTNESS
   bool use_global_brightness_{false};
 #endif
 };
