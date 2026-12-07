@@ -654,6 +654,80 @@ TEST_F(TuyaWeatherTest, AnswerOfAnEarlierKeyListDoesNotStartTheRequestLimit) {
   EXPECT_EQ(this->weather_frame_(), expected);
 }
 
+// The request after a new key list is served by the retry: the ack of that frame starts the 20 min limit
+TEST_F(TuyaWeatherTest, RetryAfterANewKeyListServesTheRequest) {
+  this->sut_.add_on_weather_request_callback(
+      [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
+  this->enable_({"w.temp"});
+  this->sent_(WEATHER_DATA);
+  this->mcu_(WEATHER_ENABLE, {0x06, 'w', '.', 't', 'e', 'm', 'p', 0x06, 'w', '.', 'p', 'm', '2', '5'});
+  this->mcu_(EXTENDED_SERVICES, {REQUEST_WEATHER});
+  this->mcu_(WEATHER_DATA, {});
+  EXPECT_EQ(this->sent_(WEATHER_ENABLE), (Bytes{0x01, 0x00}));
+  EXPECT_EQ(this->sent_(EXTENDED_SERVICES), (Bytes{REQUEST_WEATHER, 0x00}));
+  this->retry_();
+  this->retry_();
+  this->weather_frame_();
+  this->advance_(PAST_DEBOUNCE_MS);
+  EXPECT_EQ(this->request_(), 0x01);
+  this->expect_nothing_sent_();
+}
+
+// A value given for the key of a refused one makes the answer complete: the 20 min limit starts
+TEST_F(TuyaWeatherTest, ReplacedTooLongValueLeavesTheAnswerComplete) {
+  this->sut_.add_on_weather_request_callback([this](const std::vector<std::string> &) {
+    this->sut_.send_weather({string_value("w.conditionNum", std::string(100, 'a'))});
+    this->sut_.send_weather({string_value("w.conditionNum", "120")});
+  });
+  EXPECT_EQ(this->request_(), 0x00);
+  this->weather_frame_();
+  this->advance_(PAST_DEBOUNCE_MS);
+  EXPECT_EQ(this->request_(), 0x01);
+  this->expect_nothing_sent_();
+}
+
+// Outside a forecast no ".0" is counted: ten values that fill the frame to 1010 bytes are all taken
+TEST_F(TuyaWeatherTest, FrameSizeIsCountedWithoutTheDayOutsideAForecast) {
+  bool sent = false;
+  this->sut_.add_on_weather_request_callback([this, &sent](const std::vector<std::string> &) {
+    sent = this->sut_.send_weather(
+        {string_value("w.conditionNum", std::string(99, 'a')), string_value("w.condition", std::string(99, 'b')),
+         string_value("w.tips", std::string(99, 'c')), string_value("w.windDir", std::string(99, 'd')),
+         string_value("w.sunrise", std::string(99, 'e')), string_value("w.sunset", std::string(99, 'f')),
+         string_value("w.pm25", std::string(99, 'g')), string_value("w.aqi", std::string(99, 'h')),
+         string_value("w.realFeel", std::string(99, 'i')), int_value("w.temp", 21)});
+  });
+  this->enable_({"w.conditionNum", "w.condition", "w.tips", "w.windDir", "w.sunrise", "w.sunset", "w.pm25", "w.aqi",
+                 "w.realFeel", "w.temp"});
+  EXPECT_EQ(this->weather_frame_().size(), 1010u);
+  EXPECT_TRUE(sent);
+}
+
+// 0x20 without a key list: configured forecast keys make it a forecast
+TEST_F(TuyaWeatherTest, EnableWithoutKeysSendsConfiguredForecastWithDays) {
+  sensor::Sensor today, tomorrow;
+  this->sut_.init_weather_sources(2, 0, 2);
+  this->sut_.add_weather_source("w.temp", &today);
+  this->sut_.add_weather_source("w.temp.1", &tomorrow);
+  today.publish_state(21.0f);
+  tomorrow.publish_state(19.0f);
+  this->enable_({});
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp.0", 0x00, {0x00, 0x00, 0x00, 0x15});
+  put_entry(expected, "w.temp.1", 0x00, {0x00, 0x00, 0x00, 0x13});
+  EXPECT_EQ(this->weather_frame_(), expected);
+}
+
+// The same for the values of a tuya.send_weather outside a request
+TEST_F(TuyaWeatherTest, SendWithoutKeysSendsAForecastWithDays) {
+  this->enable_({});
+  EXPECT_TRUE(this->sut_.send_weather({int_value("w.temp", 21), int_value("w.temp.1", 19)}));
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp.0", 0x00, {0x00, 0x00, 0x00, 0x15});
+  put_entry(expected, "w.temp.1", 0x00, {0x00, 0x00, 0x00, 0x13});
+  EXPECT_EQ(this->weather_frame_(), expected);
+}
+
 // A frame that gets no ack keeps serving the request: the ack of the frame built again starts the 20 min limit
 TEST_F(TuyaWeatherTest, AnswerBuiltAgainStartsTheRequestLimit) {
   this->sut_.add_on_weather_request_callback(

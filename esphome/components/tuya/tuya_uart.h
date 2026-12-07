@@ -168,7 +168,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void handle_datapoints_(const uint8_t *buffer, size_t len, bool ack);
 
   void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len);
-  void send_raw_command_(const TuyaCommand &command);
+  void send_raw_command_(TuyaCommand &command);
   void send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len);
   /// Whether the first queued command is written and waits for its reply or its second send
   bool head_on_wire_() const;
@@ -268,7 +268,6 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool build_weather_payload_(std::span<const TuyaWeatherValue> values, std::vector<uint8_t> &payload, bool &dropped);
   void queue_weather_frame_(std::vector<uint8_t> &&payload, TuyaWeatherFrame kind);
   bool weather_answer_queued_() const;
-  /// The key or its forecast base as the MCU spelled it, nullptr when the MCU did not ask for it
   const std::string *requested_weather_key_(StringRef key) const;
   bool weather_key_requested_(StringRef key) const;
   bool weather_source_skipped_(const char *key);
@@ -293,6 +292,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   uint8_t weather_forecast_days_ = 0;    // w.date.N in the enable list: values w.<key>.<day> for day < N
   uint8_t weather_configured_days_ = 0;  // the same from the forecast days of the configured sources
   std::vector<TuyaWeatherValue> pending_weather_;
+  std::vector<std::string> weather_rejected_;  // keys of values refused in this collection
   size_t pending_weather_count_ = 0;
   std::vector<uint8_t> weather_buffer_;           // payload of the frame on the wire, then memory for the next one
   size_t weather_tx_offset_ = 0;                  // its bytes written so far, the checksum counts as one
