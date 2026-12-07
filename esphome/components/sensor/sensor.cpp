@@ -12,7 +12,7 @@ ESPHOME_LOG_TAG(TAG, "sensor");
 void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count) {
   do {
     log_sensor(tag, "  ", labels, *sensors++);
-    labels += ESPHOME_strlen_P(labels) + 1;
+    labels = progmem_skip_strings(labels, 1);
   } while (--count);
 }
 #else

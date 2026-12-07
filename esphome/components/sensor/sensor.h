@@ -25,6 +25,8 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
   sensor::Sensor *name##_sensor_{nullptr}; \
 \
  public: \
+  ESPHOME_SUB_SENSOR_SETTER_(name)
+#define ESPHOME_SUB_SENSOR_SETTER_(name) \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
 /// Log the count sensors of a SUB_SENSORS() run; used by its dump method.
@@ -61,15 +63,14 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
   void dump_sub_sensors_(const char *tag) const { \
     ESPHOME_SUB_SENSORS_LABEL_TABLE_(__VA_ARGS__) \
     sensor::log_sub_sensors(tag, ESPHOME_SUB_SENSORS_LABELS_(__VA_ARGS__), this->sub_sensors_, \
-                            ESPHOME_SUB_SENSORS_NARG_(__VA_ARGS__)); \
+                            sizeof(this->sub_sensors_) / sizeof(this->sub_sensors_[0])); \
   } \
 \
  public: \
   ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_SETTER_, __VA_ARGS__)
 
 #define ESPHOME_SUB_SENSORS_MEMBER_(name, label) sensor::Sensor *name##_sensor_;
-#define ESPHOME_SUB_SENSORS_SETTER_(name, label) \
-  void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
+#define ESPHOME_SUB_SENSORS_SETTER_(name, label) ESPHOME_SUB_SENSOR_SETTER_(name)
 #ifdef USE_ESP8266
 #define ESPHOME_SUB_SENSORS_PACKED_(name, label) label "\0"
 #define ESPHOME_SUB_SENSORS_LABEL_TABLE_(...)
