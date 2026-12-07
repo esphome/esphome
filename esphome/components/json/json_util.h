@@ -197,42 +197,10 @@ SerializationBuffer<> build_json(JsonBuildRef f);
 template<JsonBuildCallable F> SerializationBuffer<> build_json(F &&f) { return build_json(json_build_ref(f)); }
 inline SerializationBuffer<> build_json(const json_build_t &f) { return build_json(json_build_ref(f)); }
 
-/// Non-owning reference to a JSON parse callable, valid only for the call it is passed to; the parse
-/// counterpart of JsonBuildRef.
-struct JsonParseRef {
-  bool (*fn)(void *ctx, JsonObject root);
-  void *ctx;
-  bool operator()(JsonObject root) const { return this->fn(this->ctx, root); }
-};
-
-/// A lambda or other callable object returning bool that can be called as passed. Anything else goes
-/// through the json_parse_t overloads.
-template<typename F>
-concept JsonParseCallable =
-    std::is_class_v<std::remove_cvref_t<F>> && std::is_invocable_r_v<bool, std::remove_reference_t<F> &, JsonObject>;
-
-/// Wrap `f` without copying it; `f` must outlive the returned reference.
-template<typename F> JsonParseRef json_parse_ref(F &f) {
-  return {[](void *ctx, JsonObject root) -> bool { return (*static_cast<F *>(ctx))(std::move(root)); },
-          const_cast<void *>(static_cast<const void *>(std::addressof(f)))};
-}
-
-/// Parse JSON from raw bytes and run the provided json parse function if it's valid.
-bool parse_json(const uint8_t *data, size_t len, JsonParseRef f);
-/// Parse from a JsonParseCallable; it is not copied, so its captures never allocate.
-template<JsonParseCallable F> bool parse_json(const uint8_t *data, size_t len, F &&f) {
-  return parse_json(data, len, json_parse_ref(f));
-}
-inline bool parse_json(const uint8_t *data, size_t len, const json_parse_t &f) {
-  return parse_json(data, len, json_parse_ref(f));
-}
 /// Parse a JSON string and run the provided json parse function if it's valid.
-template<JsonParseCallable F> bool parse_json(const std::string &data, F &&f) {
-  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
-}
-inline bool parse_json(const std::string &data, const json_parse_t &f) {
-  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
-}
+bool parse_json(const std::string &data, const json_parse_t &f);
+/// Parse JSON from raw bytes and run the provided json parse function if it's valid.
+bool parse_json(const uint8_t *data, size_t len, const json_parse_t &f);
 
 /// Parse a JSON string and return the root JsonDocument (or an unbound object on error)
 JsonDocument parse_json(const uint8_t *data, size_t len);
