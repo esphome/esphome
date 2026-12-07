@@ -989,9 +989,10 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
 
 bool TuyaUART::datapoint_write_waits(uint8_t datapoint_id) const {
 #ifdef USE_TUYA_LOW_POWER
-  // A sent write has left the queue; it waits until the MCU reported after it
+  // A sent write has left the queue; it waits until the MCU reported after it. A status query is not a write.
   if (this->low_power_ && this->lp_write_datapoint_ == datapoint_id &&
-      (this->lp_wire_.active() || this->lp_session_.busy()))
+      ((this->lp_wire_.active() && (this->lp_wire_.command() == 0x06 || this->lp_wire_.command() == 0x09)) ||
+       this->lp_session_.write_pending()))
     return true;
 #endif
   const TuyaCommandType write = this->datapoint_write_cmd_();

@@ -491,6 +491,26 @@ TEST_F(TuyaLowPowerFrames, VersionZeroWriteBackToTheOldValueWhileTheFirstIsSentG
   EXPECT_EQ(writes, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
 }
 
+TEST_F(TuyaLowPowerFrames, StatusPollAfterAWriteDoesNotRepeatIt) {
+  this->synchronize_v3_();
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  this->receive_(1500, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01}});
+  this->step_(1510);
+  this->uart_.sent();
+  // The next status poll is on the wire; the value it is asked for is already the MCU's
+  this->step_(1400 + 60000);
+  this->step_(1400 + 60010);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->receive_(61500, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01}});
+  this->step_(62100);
+  EXPECT_TRUE(this->uart_.sent().empty());
+}
+
 TEST_F(TuyaLowPowerFrames, QueuedWritesKeepForcedOnesAndTheirOrder) {
   this->synchronize_v3_();
   // Datapoint 2 is on the wire; the writes to datapoint 1 wait behind it
