@@ -34,12 +34,8 @@ void AbsoluteHumidityComponent::setup() {
 void AbsoluteHumidityComponent::dump_config() {
   LOG_SENSOR("", "Absolute Humidity", this);
 
-  if (this->equation_ <= WOBUS) {
-    ESP_LOGCONFIG(TAG, "Saturation Vapor Pressure Equation: %s",
-                  LOG_STR_ARG(EquationStrings::get_log_str(this->equation_)));
-  } else {
-    ESP_LOGE(TAG, "Invalid saturation vapor pressure equation selection!");
-  }
+  ESP_LOGCONFIG(TAG, "Saturation Vapor Pressure Equation: %s",
+                LOG_STR_ARG(EquationStrings::get_log_str(this->equation_)));
 
   ESP_LOGCONFIG(TAG,
                 "Sources\n"
