@@ -277,7 +277,15 @@ int32_t LittleFs::fs_write(uint8_t slot, const void *buf, uint32_t len) {
   lfs_file_t *file = &this->files_[slot];
   if ((file->flags & LFS_O_WRONLY) != LFS_O_WRONLY)
     return static_cast<int32_t>(FsError::FS_ERROR_DENIED);
-  return to_result(lfs_file_write(&this->lfs_, file, buf, clamp_at_most(len, MAX_TRANSFER)));
+  const lfs_soff_t start = lfs_file_tell(&this->lfs_, file);
+  const lfs_ssize_t res = lfs_file_write(&this->lfs_, file, buf, clamp_at_most(len, MAX_TRANSFER));
+  // A write that fails part way has stored what came before the failure; report that as a short write, as FAT does
+  if (res < 0 && start >= 0) {
+    const lfs_soff_t stored = lfs_file_tell(&this->lfs_, file) - start;
+    if (stored > 0)
+      return static_cast<int32_t>(stored);
+  }
+  return to_result(res);
 }
 
 int32_t LittleFs::fs_seek(uint8_t slot, int32_t offset, Whence whence) {
@@ -306,7 +314,16 @@ FsError LittleFs::fs_truncate(uint8_t slot) {
   return to_fs_error(lfs_file_truncate(&this->lfs_, file, pos));
 }
 
-FsError LittleFs::fs_close(uint8_t slot) { return to_fs_error(lfs_file_close(&this->lfs_, &this->files_[slot])); }
+FsError LittleFs::fs_close(uint8_t slot) {
+  lfs_file_t *file = &this->files_[slot];
+  // After a failed write, littlefs closes without storing anything written since the file was opened. A sync keeps
+  // the data written before the failure, as FAT does, or reports why it cannot.
+  int err = (file->flags & LFS_F_ERRED) ? lfs_file_sync(&this->lfs_, file) : LFS_ERR_OK;
+  const int close_err = lfs_file_close(&this->lfs_, file);
+  if (err == LFS_ERR_OK)
+    err = close_err;
+  return to_fs_error(err);
+}
 
 FsError LittleFs::fs_open_dir(uint8_t slot, const char *path) {
   return to_fs_error(lfs_dir_open(&this->lfs_, &this->dirs_[slot], path));

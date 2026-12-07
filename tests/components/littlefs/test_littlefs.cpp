@@ -251,6 +251,32 @@ TEST_F(LittleFsTest, SpaceShrinksAsFilesGrowAndFullIsNoSpace) {
   EXPECT_LT(free_after, free_before);
 }
 
+TEST_F(LittleFsTest, CloseAfterNoSpaceKeepsDataOrFails) {
+  File f = this->fs_.open("/fill.bin", OPEN_WRITE | OPEN_CREATE);
+  ASSERT_TRUE(f);
+  std::vector<uint8_t> chunk(1024, 0x5A);
+  uint32_t written = 0;
+  int32_t res = 0;
+  for (int i = 0; i != 100; i++) {
+    res = f.write(chunk.data(), chunk.size());
+    if (res < 0)
+      break;
+    written += res;
+  }
+  ASSERT_EQ(res, static_cast<int32_t>(FsError::FS_ERROR_NO_SPACE));
+  ASSERT_GT(written, 0U);
+  EXPECT_NE(written % chunk.size(), 0U);  // the last write that stored anything was short
+  const FsError closed = f.close();
+  FileInfo info;
+  ASSERT_EQ(this->fs_.stat("/fill.bin", info), FsError::FS_ERROR_NONE);
+  // A close that reports success must not lose what was written before the failure
+  if (closed == FsError::FS_ERROR_NONE) {
+    EXPECT_EQ(info.size, written);
+  } else {
+    EXPECT_LT(info.size, written);
+  }
+}
+
 TEST(LittleFs, MediaWithoutEraseIsNeverErased) {
   FlashDisk disk{512, 64, 0};
   LittleFs fs{&disk};
