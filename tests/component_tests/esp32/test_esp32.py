@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 import logging
 from pathlib import Path
+import re
 from typing import Any
 
 import pytest
@@ -550,7 +551,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         ),
         pytest.param(
             {
-                "variant": "esp32s2",
+                "variant": "esp32c3",
                 "framework": {
                     "type": "esp-idf",
                     "advanced": {"execute_from_psram": True},
@@ -730,6 +731,39 @@ def test_esp32_configuration_errors(
 
     with pytest.raises(cv.Invalid, match=error_match):
         FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
+
+
+@pytest.mark.parametrize("variant", [VARIANT_ESP32H4, VARIANT_ESP32S31])
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        pytest.param("5.5.4", False, id="idf_5_5_4_rejected"),
+        pytest.param("6.0.1", False, id="idf_6_0_1_rejected"),
+        pytest.param("6.1.0", True, id="idf_6_1_0_accepted"),
+        pytest.param("6.1.1", True, id="idf_6_1_1_accepted"),
+    ],
+)
+def test_variant_minimum_idf_version(
+    variant: str,
+    version: str,
+    accepted: bool,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, VARIANT_FRIENDLY
+
+    config = {"variant": variant, "framework": {"type": "esp-idf", "version": version}}
+    if accepted:
+        assert CONFIG_SCHEMA(config)["variant"] == variant
+        return
+    with pytest.raises(
+        cv.Invalid,
+        match=re.escape(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF 6.1.0 or newer, got {version} "
+            "@ data['framework']['version']"
+        ),
+    ):
+        CONFIG_SCHEMA(config)
 
 
 @pytest.mark.parametrize(
@@ -1812,36 +1846,14 @@ def test_tls_disabled_sdkconfig(
     ) is esp_tls_excluded
 
 
-def test_execute_from_psram_s3_sdkconfig(
+@pytest.mark.parametrize("variant", ["s2", "s3", "c5", "c61", "h4", "p4", "s31"])
+def test_execute_from_psram_sdkconfig(
+    variant: str,
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Test that execute_from_psram on ESP32-S3 sets the correct sdkconfig option."""
-    generate_main(component_config_path("execute_from_psram_s3.yaml"))
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
-    assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
-    assert "CONFIG_SPIRAM_RODATA" not in sdkconfig
-
-
-def test_execute_from_psram_p4_sdkconfig(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Test that execute_from_psram on ESP32-P4 sets the correct sdkconfig options."""
-    generate_main(component_config_path("execute_from_psram_p4.yaml"))
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
-    assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
-    assert "CONFIG_SPIRAM_RODATA" not in sdkconfig
-
-
-def test_execute_from_psram_s31_sdkconfig(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Test that execute_from_psram on ESP32-S31 sets the correct sdkconfig option."""
-    generate_main(component_config_path("execute_from_psram_s31.yaml"))
+    """Test that execute_from_psram sets the correct sdkconfig option on each variant that has it."""
+    generate_main(component_config_path(f"execute_from_psram_{variant}.yaml"))
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
     assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
@@ -3432,15 +3444,13 @@ def test_execute_from_psram_helper(
     expected: bool,
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    """Other components read the setting through esp32.execute_from_psram() in final validation."""
+    """Recorded while the esp32 config is validated, so final validation and code generation can read it."""
     set_core_config(PlatformFramework.ESP32_IDF)
-    from esphome import final_validate as fv
-    from esphome.components.esp32 import CONFIG_SCHEMA, DOMAIN, execute_from_psram
+    from esphome.components.esp32 import CONFIG_SCHEMA, execute_from_psram
 
-    config = CONFIG_SCHEMA(
+    CONFIG_SCHEMA(
         {"variant": "esp32p4", "framework": {"type": "esp-idf", "advanced": advanced}}
     )
-    fv.full_config.set({DOMAIN: config})
     assert execute_from_psram() is expected
 
 

@@ -143,13 +143,9 @@ bool USBCDCACMInstance::consume_peek_(uint8_t *&data, size_t &len) {
 
 void USBCDCACMInstance::record_tx_drop_(size_t dropped) {
   // During a sustained host stall the buffer stays full, so this runs for every write; throttle the
-  // warning. The total is never reset, so each line accounts for every byte dropped so far and the
-  // first drop since boot is logged unthrottled.
-  const bool first_drop = this->tx_dropped_bytes_ == 0;
+  // warning. The total is never reset, so each line accounts for every byte dropped so far.
   this->tx_dropped_bytes_ += dropped;
-  const uint32_t now = millis();
-  if (first_drop || (now - this->tx_dropped_log_ms_) >= LOG_THROTTLE_MS) {
-    this->tx_dropped_log_ms_ = now;
+  if (this->tx_drop_log_.allow(millis())) {
     ESP_LOGW(TAG, "USB TX itf=%d: buffer full, %zu bytes dropped total", this->itf_, this->tx_dropped_bytes_);
   }
 }
