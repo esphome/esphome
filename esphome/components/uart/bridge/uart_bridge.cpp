@@ -207,6 +207,7 @@ void UARTBridgePipe::collect_(uint32_t now_us) {
     for (size_t have = this->from_->available(); have != 0;) {
       const size_t n = std::min(have, BLOCK_SIZE);
       if (!this->from_->read_array(this->buf_, n)) {
+        this->drop_(n, LOG_STR("Source read failed"));
         break;
       }
       dropped += n;
@@ -231,6 +232,7 @@ void UARTBridgePipe::collect_(uint32_t now_us) {
     if (have != 0) {
       const size_t n = std::min(have, BLOCK_SIZE - this->len_);
       if (!this->from_->read_array(this->buf_ + this->len_, n)) {
+        this->drop_(n, LOG_STR("Source read failed"));
         return;
       }
       // Timed from the previous pass, the frame end is found before the next frame can start. The first bytes of a
@@ -292,9 +294,16 @@ void UARTBridgePipe::clear_() {
 
 void UARTBridgePipe::drop_(size_t len, const LogString *why) {
   if (!this->drop_log_.allow(App.get_loop_component_start_time())) {
+    this->unlogged_drops_ += len;
     return;
   }
-  ESP_LOGW(TAG, "%s, dropped %zu bytes", LOG_STR_ARG(why), len);
+  if (this->unlogged_drops_ == 0) {
+    ESP_LOGW(TAG, "%s, dropped %zu bytes", LOG_STR_ARG(why), len);
+    return;
+  }
+  ESP_LOGW(TAG, "%s, dropped %zu bytes (%" PRIu32 " more since the last warning)", LOG_STR_ARG(why), len,
+           this->unlogged_drops_);
+  this->unlogged_drops_ = 0;
 }
 
 void UARTBridge::setup() {

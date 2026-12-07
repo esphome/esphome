@@ -35,7 +35,7 @@ class WireUart : public UARTComponent {
     return true;
   }
   bool read_array(uint8_t *data, size_t len) override {
-    if (this->rx.size() < len) {
+    if (this->read_fails || this->rx.size() < len) {
       return false;
     }
     std::copy(this->rx.begin(), this->rx.begin() + len, data);
@@ -68,6 +68,7 @@ class WireUart : public UARTComponent {
   size_t room{SIZE_MAX};
   uint32_t clock_us{0};
   bool connected{true};
+  bool read_fails{false};
 
  protected:
   void check_logger_conflict() override {}
@@ -590,6 +591,63 @@ TEST(UARTBridge, PushForADestinationThatIsNotConnectedIsDropped) {
   b.room = SIZE_MAX;
   EXPECT_FALSE(pipe.poll(1));
   EXPECT_TRUE(b.writes.empty());
+}
+
+// Runs action with App.get_loop_component_start_time() at now_ms, which rate-limits the drop warnings.
+template<typename F> static void at_loop_ms(uint32_t now_ms, F action) {
+  const uint32_t previous_ms = App.get_loop_component_start_time();
+  {
+    const LoopBlockingGuard pass{nullptr, nullptr, now_ms};
+  }
+  action();
+  {
+    const LoopBlockingGuard pass{nullptr, nullptr, previous_ms};
+  }
+}
+
+TEST(UARTBridge, HeldBackDropsAreCountedInTheNextWarning) {
+  Link<> link(9600, 9600, FROM_WIRE);
+  auto &[a, b, pipe] = link;
+  b.connected = false;
+  const auto drop = [&](size_t len) {
+    a.receive(len);
+    return capture_logs([&] { pipe.poll(0); });
+  };
+  const uint32_t start_ms = App.get_loop_component_start_time();
+  at_loop_ms(start_ms, [&] {
+    const std::string logs = drop(12);
+    EXPECT_NE(logs.find("Destination not connected, dropped 12 bytes"), std::string::npos) << logs;
+    EXPECT_EQ(logs.find("more since"), std::string::npos) << logs;
+    EXPECT_EQ(drop(3000).find("dropped"), std::string::npos);
+    EXPECT_EQ(drop(400).find("dropped"), std::string::npos);
+  });
+  at_loop_ms(start_ms + UARTBridgePipe::DROP_LOG_INTERVAL_MS, [&] {
+    const std::string logs = drop(5);
+    EXPECT_NE(logs.find("Destination not connected, dropped 5 bytes (3400 more since the last warning)"),
+              std::string::npos)
+        << logs;
+  });
+  // The count starts again after each warning.
+  at_loop_ms(start_ms + 2 * UARTBridgePipe::DROP_LOG_INTERVAL_MS, [&] {
+    const std::string logs = drop(7);
+    EXPECT_NE(logs.find("dropped 7 bytes"), std::string::npos) << logs;
+    EXPECT_EQ(logs.find("more since"), std::string::npos) << logs;
+  });
+}
+
+TEST(UARTBridge, FailedSourceReadIsReported) {
+  // Both reads: the one that collects a block, and the one that drains the source for a destination not connected.
+  for (bool connected : {true, false}) {
+    SCOPED_TRACE(connected);
+    Link<> link(9600, 9600, FROM_WIRE);
+    auto &[a, b, pipe] = link;
+    b.connected = connected;
+    a.receive(8);
+    a.read_fails = true;
+    const std::string logs = capture_logs([&] { pipe.poll(0); });
+    EXPECT_NE(logs.find("Source read failed, dropped 8 bytes"), std::string::npos) << logs;
+    EXPECT_TRUE(b.writes.empty());
+  }
 }
 
 TEST(UARTBridge, ConstantOver256BytesIsLoggedWithItsReason) {

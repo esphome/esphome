@@ -87,6 +87,8 @@ class UARTBridgePipe final : public UARTSink {
   // When the armed wake timer runs the pending send.
   uint32_t wake_at_us_{0};
   RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
+  // Bytes dropped while drop_log_ held the warning back.
+  uint32_t unlogged_drops_{0};
   // buf_[0, len_): the block going out (block_len_, sent_ written), then at most one pushed block behind it.
   uint16_t len_{0};
   uint16_t block_len_{0};
