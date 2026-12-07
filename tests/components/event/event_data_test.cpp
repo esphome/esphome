@@ -9,13 +9,13 @@
 
 namespace esphome::event::testing {
 
-// A rotary dimmer: a press counts presses, a turn counts steps.
-enum : uint8_t { NUMBER_OF_PRESSES, STEPS, SPEED, LONG_PRESS, ACTION };
+// A rotary dimmer: a multi press counts presses, a turn counts steps.
+enum : uint8_t { PRESS_COUNT, STEPS, SPEED, LONG_PRESS, ACTION };
 
-static const char *const TYPES[] = {"press", "rotate_left"};
-static const char *const PRESS_ONLY[] = {"press", nullptr};
+static const char *const TYPES[] = {"multi_press", "rotate_left"};
+static const char *const MULTI_PRESS_ONLY[] = {"multi_press", nullptr};
 static const EventVariable VARIABLES[] = {
-    {"number_of_presses", PRESS_ONLY, 0, EVENT_VARIABLE_TYPE_INT},
+    {"press_count", MULTI_PRESS_ONLY, 0, EVENT_VARIABLE_TYPE_INT},
     {"steps", nullptr, 4, EVENT_VARIABLE_TYPE_INT},
     {"speed", nullptr, 8, EVENT_VARIABLE_TYPE_FLOAT},
     {"long_press", nullptr, 12, EVENT_VARIABLE_TYPE_BOOL},
@@ -46,7 +46,7 @@ TEST(EventData, KeepsTheValuesOfTheLastEvent) {
 TEST(EventData, MissingValuesReadAsZeroNanFalseAndEmpty) {
   Dimmer dimmer;
   dimmer.event.trigger("rotate_left", {{STEPS, 3}, {SPEED, 0.5f}, {LONG_PRESS, true}, {ACTION, "start"}});
-  dimmer.event.trigger("press");  // a new event without values
+  dimmer.event.trigger("multi_press");  // a new event without values
   EXPECT_FALSE(dimmer.data().has(STEPS));
   EXPECT_EQ(dimmer.data().get_int(STEPS), 0);
   EXPECT_TRUE(std::isnan(dimmer.data().get_float(SPEED)));
@@ -64,28 +64,29 @@ TEST(EventData, InvalidTypeKeepsTheLastValues) {
 
 TEST(EventData, VariableOfAnotherEventTypeIsLeftOut) {
   Dimmer dimmer;
-  // number_of_presses belongs to "press" only
-  dimmer.event.trigger("rotate_left", {{NUMBER_OF_PRESSES, 2}, {STEPS, 3}});
-  EXPECT_FALSE(dimmer.data().has(NUMBER_OF_PRESSES));
+  // press_count belongs to "multi_press" only
+  dimmer.event.trigger("rotate_left", {{PRESS_COUNT, 2}, {STEPS, 3}});
+  EXPECT_FALSE(dimmer.data().has(PRESS_COUNT));
   EXPECT_EQ(dimmer.data().get_int(STEPS), 3);
-  dimmer.event.trigger("press", {{NUMBER_OF_PRESSES, 2}});
-  EXPECT_EQ(dimmer.data().get_int(NUMBER_OF_PRESSES), 2);
+  dimmer.event.trigger("multi_press", {{PRESS_COUNT, 2}});
+  EXPECT_EQ(dimmer.data().get_int(PRESS_COUNT), 2);
 }
 
 TEST(EventData, TypeAddedAtRunTimeCarriesNoRestrictedVariable) {
   Dimmer dimmer;
-  dimmer.event.set_event_types({"press", "rotate_left", "hold"});
-  dimmer.event.trigger("hold", {{NUMBER_OF_PRESSES, 1}});  // number_of_presses belongs to "press" only
-  EXPECT_FALSE(dimmer.data().has(NUMBER_OF_PRESSES));
+  dimmer.event.set_event_types({"multi_press", "rotate_left", "hold"});
+  dimmer.event.trigger("hold", {{PRESS_COUNT, 1}});  // press_count belongs to "multi_press" only
+  EXPECT_FALSE(dimmer.data().has(PRESS_COUNT));
 }
 
 TEST(EventData, RestrictedVariableStaysWithItsTypeInANewOrder) {
   Dimmer dimmer;
-  dimmer.event.set_event_types({"rotate_left", "press"});  // "press" moves from the first place to the second
-  dimmer.event.trigger("press", {{NUMBER_OF_PRESSES, 2}});
-  EXPECT_EQ(dimmer.data().get_int(NUMBER_OF_PRESSES), 2);
-  dimmer.event.trigger("rotate_left", {{NUMBER_OF_PRESSES, 2}});
-  EXPECT_FALSE(dimmer.data().has(NUMBER_OF_PRESSES));
+  // "multi_press" moves from the first place to the second
+  dimmer.event.set_event_types({"rotate_left", "multi_press"});
+  dimmer.event.trigger("multi_press", {{PRESS_COUNT, 2}});
+  EXPECT_EQ(dimmer.data().get_int(PRESS_COUNT), 2);
+  dimmer.event.trigger("rotate_left", {{PRESS_COUNT, 2}});
+  EXPECT_FALSE(dimmer.data().has(PRESS_COUNT));
 }
 
 TEST(EventData, ValueOfTheWrongTypeIsLeftOut) {
@@ -150,7 +151,7 @@ TEST(EventData, ListenersReadTheValuesOfTheEventTheyGet) {
 TEST(EventData, NewEventTypesClearTheValues) {
   Dimmer dimmer;
   dimmer.event.trigger("rotate_left", {{STEPS, 3}});
-  dimmer.event.set_event_types({"press", "rotate_left"});
+  dimmer.event.set_event_types({"multi_press", "rotate_left"});
   EXPECT_FALSE(dimmer.data().has(STEPS));
 }
 
@@ -167,8 +168,8 @@ TEST(EventData, RuntimeListOverTheLimitIsRejected) {
 TEST(EventData, EventWithoutVariablesHasNoData) {
   Event button;
   button.set_event_types_static(TYPES, 2);
-  button.trigger("press", {{0, 1}});  // logged and ignored
-  EXPECT_EQ(button.get_last_event_type(), "press");
+  button.trigger("multi_press", {{0, 1}});  // logged and ignored
+  EXPECT_EQ(button.get_last_event_type(), "multi_press");
   EXPECT_EQ(button.get_last_event_data().size(), 0);
   EXPECT_FALSE(button.get_last_event_data().has(0));
 }

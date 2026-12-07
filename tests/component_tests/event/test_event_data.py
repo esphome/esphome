@@ -20,8 +20,8 @@ def test_variables_reach_the_codegen(
     # Two ints, a float and a bool: 4 + 4 + 4 + 1 bytes
     assert "static event::EventDataBlock<13> dimmer__data;" in main_cpp
     assert "dimmer->set_data(&dimmer__data, event_variables, 4);" in main_cpp
-    # The event types that carry number_of_presses and steps, by name
-    assert 'event_variable_types[] PROGMEM = {"press", nullptr};' in main_cpp
+    # The event types that carry press_count and steps, by name
+    assert 'event_variable_types[] PROGMEM = {"multi_press", nullptr};' in main_cpp
     assert (
         'event_variable_types_2[] PROGMEM = {"rotate_left", "rotate_right", nullptr};'
         in main_cpp
@@ -92,11 +92,11 @@ event:
   - platform: template
     id: dimmer
     name: Dimmer
-    event_types: [press, rotate_left]
+    event_types: [multi_press, rotate_left]
     variables:
-      number_of_presses:
+      press_count:
         type: int
-        event_types: [press]
+        event_types: [multi_press]
       steps: int
       speed: float
       action:
@@ -123,7 +123,7 @@ button:
     ("data", "error"),
     [
         ("stepz: 3", "event 'dimmer' has no variable 'stepz'"),
-        ("number_of_presses: 2", "event type 'rotate_left' does not carry"),
+        ("press_count: 2", "event type 'rotate_left' does not carry"),
         ("steps: 1.5", "steps: This option only accepts integers"),
         ("steps: true", "steps: Expected a number, got a boolean"),
         ("speed: true", "speed: Expected a number, got a boolean"),
@@ -158,22 +158,22 @@ def test_lambda_event_type_is_checked_on_the_device(
 ) -> None:
     main_cpp = generate_main(
         _trigger_config(
-            tmp_path, "number_of_presses: 2", event_type='!lambda return "press";'
+            tmp_path, "press_count: 2", event_type='!lambda return "multi_press";'
         )
     )
-    assert '"press", {{0, 2}}' in main_cpp
+    assert '"multi_press", {{0, 2}}' in main_cpp
 
 
 def test_short_and_full_form() -> None:
     assert validate_variables(
         {
             "steps": "int",
-            "number_of_presses": {"type": "int", "event_types": "press"},
+            "press_count": {"type": "int", "event_types": "multi_press"},
             "code": "string",
         }
     ) == {
         "steps": {"type": "int"},
-        "number_of_presses": {"type": "int", "event_types": ["press"]},
+        "press_count": {"type": "int", "event_types": ["multi_press"]},
         "code": {"type": "string", "max_length": 64},
     }
 
@@ -202,7 +202,7 @@ def test_invalid_variables_are_rejected(variables: dict[str, str], error: str) -
 def test_restriction_must_name_an_event_type() -> None:
     variables = validate_variables({"steps": {"type": "int", "event_types": ["turn"]}})
     with pytest.raises(cv.Invalid, match="'turn' is not one of the event types"):
-        check_variables(variables, ["press", "rotate_left"])
+        check_variables(variables, ["multi_press", "rotate_left"])
 
 
 def test_at_most_127_event_types_with_variables() -> None:

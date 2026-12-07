@@ -29,13 +29,13 @@ event:
     name: Dimmer
     id: dimmer_event
     event_types:
-      - press
+      - multi_press
       - rotate_left
       - rotate_right
     variables:
-      number_of_presses:
+      press_count:
         type: int
-        event_types: [press]
+        event_types: [multi_press]
       steps:
         type: int
         event_types: [rotate_left, rotate_right]
@@ -51,7 +51,7 @@ event:
               format: "%s: presses %d, steps %d, speed %.1f, long %d, %s, %s"
               args:
                 - event_type.c_str()
-                - (int) number_of_presses
+                - (int) press_count
                 - (int) steps
                 - speed
                 - (int) long_press
@@ -70,9 +70,9 @@ button:
     on_press:
       - event.trigger:
           id: dimmer_event
-          event_type: press
+          event_type: multi_press
           data:
-            number_of_presses: 2
+            press_count: 2
             long_press: true
       - event.trigger:
           id: dimmer_event
