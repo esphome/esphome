@@ -1,0 +1,37 @@
+# Package for idlewrite.py on a LibreTiny board (the board file adds the platform, wifi and api): web_server logs off,
+# no /events ping (the build must patch web_server.cpp's set_interval(10000 to WS_TEST_PING_MS; SCHEDULER_DONT_RUN
+# skips the timer, a finite interval lands in a later idle window), and a Busy switch that gates a 20 ms sensor.
+esphome:
+  name: ${name}
+  platformio_options:
+    build_flags:
+      - -DWS_TEST_PING_MS=4294967295UL
+logger:
+  level: DEBUG
+ota:
+  - platform: esphome
+web_server:
+  version: 3
+  log: false
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          ESP_LOGI("hb", "up=%u heap=%u", (unsigned) (millis() / 1000), (unsigned) lt_heap_get_free());
+switch:
+  - platform: template
+    name: "Relay"
+    optimistic: true
+  - platform: template
+    id: busy_sw
+    name: "Busy"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+sensor:
+  - platform: template
+    name: "Fast"
+    update_interval: 20ms
+    lambda: |-
+      if (!id(busy_sw).state)
+        return {};
+      return (float) (millis() % 100000);
