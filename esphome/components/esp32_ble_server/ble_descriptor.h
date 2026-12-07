@@ -39,8 +39,9 @@ class BLEDescriptor {
   // Direct callback registration
   template<typename F> void on_write(F &&callback) {
     using WriteCallback = Callback<void(std::span<const uint8_t>, uint16_t)>;
-    static_assert(WriteCallback::fits_inline<F>(),
-                  "capture at most one pointer, such as [this], and keep other state in members");
+    static_assert(
+        WriteCallback::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
     this->on_write_callback_ = WriteCallback::create(std::forward<F>(callback));
   }
 
