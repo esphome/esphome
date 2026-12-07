@@ -1,5 +1,7 @@
 #pragma once
 
+#if defined(USE_ESP32) || defined(USE_HOST)
+
 #include <lfs.h>
 
 #include "esphome/components/filesystem/filesystem.h"
@@ -67,3 +69,5 @@ class LittleFs final : public filesystem::Filesystem {
 };
 
 }  // namespace esphome::littlefs
+
+#endif  // USE_ESP32 || USE_HOST

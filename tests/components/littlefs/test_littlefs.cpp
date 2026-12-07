@@ -1,3 +1,5 @@
+#if defined(USE_ESP32) || defined(USE_HOST)
+
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -383,3 +385,5 @@ TEST(LittleFs, TooSmallBlocksAreRefused) {
 }
 
 }  // namespace esphome::littlefs::testing
+
+#endif  // USE_ESP32 || USE_HOST

@@ -1,3 +1,5 @@
+#if defined(USE_ESP32) || defined(USE_HOST)
+
 #include "littlefs.h"
 
 #include <cinttypes>
@@ -376,3 +378,5 @@ FsError LittleFs::fs_space(uint64_t &total, uint64_t &free) {
 }
 
 }  // namespace esphome::littlefs
+
+#endif  // USE_ESP32 || USE_HOST
