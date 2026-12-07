@@ -162,7 +162,7 @@ TEST(TAS58xxRawBiquads, NoBiquadWhileEqControlFails) {
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
-TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndStaysPending) {
+TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndTheRetryRewritesAll) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, NO_BQ, WORDS_A);
   amp.amp.add_raw_biquad(1, NO_BQ, WORDS_B);
@@ -183,9 +183,28 @@ TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndStaysPending) {
   amp.bus.writes.clear();
   amp.amp.update();
   amp.loop_until_idle();
-  EXPECT_EQ(amp.bus.eq_writes(), 2u);  // only the two still pending
+  EXPECT_EQ(amp.bus.eq_writes(), 3u);  // all three again, including the one written before the failure
   EXPECT_FALSE(amp.amp.eq_pending());
   EXPECT_FALSE(amp.amp.status_has_warning());
+}
+
+TEST(TAS58xxRawBiquads, AudioRestartAfterAFailedBiquadRewritesAll) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, NO_BQ, WORDS_A);
+  amp.amp.add_raw_biquad(1, NO_BQ, WORDS_B);
+  amp.setup();
+  amp.bus.eq_writes_left = 1;  // the first biquad is written, the second fails
+  start_audio(amp);
+  amp.loop_until_idle();
+  EXPECT_TRUE(amp.amp.eq_pending());
+
+  amp.bus.eq_writes_left = -1;
+  amp.bus.writes.clear();
+  start_audio(amp);  // the audio restarts before the update() retry
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);  // both biquads written again
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.bus.chip_muted());
 }
 
 TEST(TAS58xxRawBiquads, WritesOneItemPerCallAtTheFastLoopRate) {

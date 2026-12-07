@@ -363,7 +363,8 @@ void TAS58xx::mark_eq_pending_() {
 }
 
 void TAS58xx::restart_eq_write_() {
-  if (!this->eq_write_running_)
+  // Until the forced mute is released, an audio restart or activate means rewriting the whole EQ
+  if (!this->eq_force_mute_)
     return;
   this->mark_eq_pending_();
   this->eq_write_running_ = false;
@@ -472,6 +473,7 @@ void TAS58xx::loop() {
   if (this->eq_pending_()) {
     if (!this->write_next_eq_item_()) {
       this->return_to_book0_page0_();  // Result unused: a failed select leaves the book and page unknown
+      this->mark_eq_pending_();        // DSP may not have retained earlier EQ writes
       this->eq_write_failed_();
       return;
     }
@@ -480,7 +482,7 @@ void TAS58xx::loop() {
 
     // EQ written: check the DSP is still in Play
     if (!this->read_power_state_(power_state)) {
-      this->mark_eq_pending_();  // Unknown whether the DSP kept the writes
+      this->mark_eq_pending_();  // DSP may not have retained the EQ writes
       this->eq_write_failed_();
       return;
     }
