@@ -441,25 +441,29 @@ void BluetoothProxy::report_gatt_result_(BluetoothConnection *connection, uint16
 }
 
 void BluetoothProxy::bluetooth_gatt_read(const api::BluetoothGATTReadRequest &msg) {
-  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "read", "characteristic"))
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "read", "characteristic")) {
     this->report_gatt_result_(connection, msg.handle, connection->read_characteristic(msg.handle));
+  }
 }
 
 void BluetoothProxy::bluetooth_gatt_write(const api::BluetoothGATTWriteRequest &msg) {
-  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "write", "characteristic"))
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "write", "characteristic")) {
     this->report_gatt_result_(connection, msg.handle,
                               connection->write_characteristic(msg.handle, msg.data, msg.data_len, msg.response));
+  }
 }
 
 void BluetoothProxy::bluetooth_gatt_read_descriptor(const api::BluetoothGATTReadDescriptorRequest &msg) {
-  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "read", "descriptor"))
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "read", "descriptor")) {
     this->report_gatt_result_(connection, msg.handle, connection->read_descriptor(msg.handle));
+  }
 }
 
 void BluetoothProxy::bluetooth_gatt_write_descriptor(const api::BluetoothGATTWriteDescriptorRequest &msg) {
-  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "write", "descriptor"))
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "write", "descriptor")) {
     this->report_gatt_result_(connection, msg.handle,
                               connection->write_descriptor(msg.handle, msg.data, msg.data_len, true));
+  }
 }
 
 void BluetoothProxy::bluetooth_gatt_send_services(const api::BluetoothGATTGetServicesRequest &msg) {
@@ -501,8 +505,9 @@ void BluetoothProxy::bluetooth_gatt_send_services(const api::BluetoothGATTGetSer
 }
 
 void BluetoothProxy::bluetooth_gatt_notify(const api::BluetoothGATTNotifyRequest &msg) {
-  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "notify", "characteristic"))
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "notify", "characteristic")) {
     this->report_gatt_result_(connection, msg.handle, connection->notify_characteristic(msg.handle, msg.enable));
+  }
 }
 
 void BluetoothProxy::bluetooth_set_connection_params(const api::BluetoothSetConnectionParamsRequest &msg) {
