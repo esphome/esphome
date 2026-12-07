@@ -5,7 +5,7 @@ from esphome.automation import parent_ref
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ATTRIBUTE, CONF_ENTITY_ID, CONF_ID, CONF_INTERNAL
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 from esphome.cpp_generator import Expression, MockObj
 import esphome.final_validate as fv
@@ -74,10 +74,7 @@ class HomeAssistantData:
     state_subscription_count: int = 0
 
 
-def _get_data() -> HomeAssistantData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = HomeAssistantData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, HomeAssistantData)
 
 
 @coroutine_with_priority(CoroPriority.FINAL)

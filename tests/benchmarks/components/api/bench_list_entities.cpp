@@ -14,7 +14,6 @@ static constexpr int kInnerIterations = 2000;
 
 static ListEntitiesSensorResponse make_sensor_response() {
   ListEntitiesSensorResponse msg;
-  msg.object_id = StringRef::from_lit("living_room_temperature");
   msg.key = 0x12345678;
   msg.name = ProgmemStringRef(StringRef::from_lit("Living Room Temperature"));
 #ifdef USE_ENTITY_ICON
@@ -85,7 +84,6 @@ BENCHMARK(CalcAndEncode_ListEntitiesSensorResponse);
 
 static ListEntitiesBinarySensorResponse make_binary_sensor_response() {
   ListEntitiesBinarySensorResponse msg;
-  msg.object_id = StringRef::from_lit("front_door_contact");
   msg.key = 0xAABBCCDD;
   msg.name = ProgmemStringRef(StringRef::from_lit("Front Door Contact"));
 #ifdef USE_ENTITY_ICON
@@ -174,7 +172,6 @@ static ListEntitiesLightResponse make_light_response() {
   }
 
   ListEntitiesLightResponse msg;
-  msg.object_id = StringRef::from_lit("kitchen_ceiling_light");
   msg.key = 0x55667788;
   msg.name = ProgmemStringRef(StringRef::from_lit("Kitchen Ceiling Light"));
 #ifdef USE_ENTITY_ICON
