@@ -117,7 +117,7 @@ struct ModelInfo {
   uint8_t eq_control_page;
   uint8_t eq_control_register;
   uint8_t eq_control_length;
-  /// EQ on: unique left/right coefficients, EQ not bypassed, as the TI tuning software writes it
+  /// EQ on: unique left/right coefficients, EQ not bypassed
   uint8_t eq_control_on[8];
 #endif
 };

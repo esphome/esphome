@@ -127,7 +127,7 @@ const ModelInfo TAS5825M_MODEL = {
     .eq_control_page = 0x0B,
     .eq_control_register = 0x28,
     .eq_control_length = 8,
-    // Gang EQ and Bypass EQ flags, 4 bytes each: EQ on, not ganged
+    // Gang EQ and Bypass EQ values: unique left/right coefficients, EQ not bypassed (both reset values)
     .eq_control_on = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
 #endif
 };

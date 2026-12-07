@@ -42,7 +42,7 @@ TEST(TAS58xxRawBiquads, Tas5805mAddresses) {
   EXPECT_EQ(amp.bus.at(EQ_BOOK, 0x25, 0x08), 0xF0);  // the fifth byte starts the next page
   // BQ15 right: offset 0x10 + 29 * 20 = 596, page 0x24 + 4, register 0x08 + 116
   EXPECT_EQ(biquad_at(amp.bus, 0x28, 0x7C), BYTES_A);
-  EXPECT_EQ(amp.bus.at(0, 0, 0x66), 0x8E);
+  EXPECT_EQ(amp.bus.at(0, 0, 0x66), 0x08);
   EXPECT_FALSE(amp.amp.eq_pending());
 }
 

@@ -96,8 +96,8 @@ const ModelInfo TAS5805M_MODEL = {
     .eq_control_page = 0x00,
     .eq_control_register = 0x66,
     .eq_control_length = 1,
-    // DSP_MISC: EQ on, not ganged (bit 3); FIR and DRC bypassed (bits 2-1); bit 7 reserved, set as TI does
-    .eq_control_on = {0x8E},
+    // DSP_MISC: unique left/right coefficients (bit 3); other bits left at reset values
+    .eq_control_on = {0x08},
 #endif
 };
 
