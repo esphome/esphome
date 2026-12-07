@@ -34,6 +34,18 @@ TEST(CtcDecoderTest, EveryStepCanProduceAnId) {
   EXPECT_EQ(decode({0, 1, 0, 1}, 2), (std::vector<uint16_t>{0, 1, 0, 1}));
 }
 
+TEST(CtcDecoderTest, ANanScoreFailsTheDecode) {
+  uint16_t ids[2];
+  for (const size_t nan_at : {0u, 2u, 3u}) {
+    EXPECT_EQ(ctc_greedy_decode(ids, 2, CLASSES, 2, [nan_at](size_t index) { return index == nan_at ? NAN : 0.0f; }),
+              CTC_NAN_SCORE)
+        << nan_at;
+  }
+  // The log of a zero probability is a score like any other.
+  EXPECT_EQ(ctc_greedy_decode(ids, 2, CLASSES, 2, [](size_t index) { return index % CLASSES == 0 ? 0.0f : -INFINITY; }),
+            1u);
+}
+
 TEST(CtcDecoderTest, ALabelListLeavesOutTheBlank) {
   EXPECT_EQ(ctc_label_index(0, 2), 0u);
   EXPECT_EQ(ctc_label_index(1, 0), 0u);

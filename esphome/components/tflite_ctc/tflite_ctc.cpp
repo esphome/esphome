@@ -44,6 +44,10 @@ bool CtcDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     ESP_LOGE(TAG, "The output tensor is smaller than its shape");
     return false;
   }
+  if (id_count == CTC_NAN_SCORE) {
+    ESP_LOGE(TAG, "The output tensor holds NaN scores");
+    return false;
+  }
   this->id_count_ = id_count;
   return true;
 }

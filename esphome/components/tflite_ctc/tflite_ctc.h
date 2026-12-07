@@ -13,6 +13,9 @@
 
 namespace esphome::tflite_ctc {
 
+/// What ctc_greedy_decode() returns when a score is NaN, which no other score compares with.
+static constexpr size_t CTC_NAN_SCORE = SIZE_MAX;
+
 /// @brief Greedy CTC decoding of a steps x classes score matrix.
 ///
 /// Takes the best class of each step, collapses repeats and drops the blank, so a
@@ -20,7 +23,7 @@ namespace esphome::tflite_ctc {
 ///
 /// @param ids    Receives up to @p steps class ids.
 /// @param score  `score(index)` returns the value at step * classes + class.
-/// @return the number of ids written.
+/// @return the number of ids written, or CTC_NAN_SCORE.
 template<typename Score>
 size_t ctc_greedy_decode(uint16_t *ids, size_t steps, size_t classes, size_t blank, Score &&score) {
   size_t count = 0;
@@ -28,13 +31,17 @@ size_t ctc_greedy_decode(uint16_t *ids, size_t steps, size_t classes, size_t bla
   for (size_t step = 0; step < steps; step++) {
     size_t best = 0;
     float best_score = score(step * classes);
+    bool nan = std::isnan(best_score);
     for (size_t index = 1; index < classes; index++) {
       const float value = score(step * classes + index);
+      nan |= std::isnan(value);
       if (value > best_score) {
         best = index;
         best_score = value;
       }
     }
+    if (nan)
+      return CTC_NAN_SCORE;
     if (best != blank && best != previous)
       ids[count++] = static_cast<uint16_t>(best);
     previous = best;
