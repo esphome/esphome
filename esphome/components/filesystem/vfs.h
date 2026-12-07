@@ -50,6 +50,8 @@ class Vfs {
   };
 
   File *get_file_(int fd);
+  /// The filesystem mutex for one hook, or no lock when this task holds the device and the hook must fail
+  std::unique_lock<FsMutex> lock_();
 
   // The VFS hooks, called with this object as the context
   static int vfs_open(void *ctx, const char *path, int flags, int mode);

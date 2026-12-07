@@ -44,6 +44,8 @@ static int to_errno(FsError error) {
       return EACCES;
     case FsError::FS_ERROR_CLOSED:
       return EBADF;
+    case FsError::FS_ERROR_BUSY:
+      return EBUSY;
     case FsError::FS_ERROR_NO_MEDIA:
     case FsError::FS_ERROR_NO_FILESYSTEM:
       return ENODEV;
@@ -133,6 +135,14 @@ File *Vfs::get_file_(int fd) {
   return &this->files_[fd];
 }
 
+// A hook called while this task holds the device, such as from a log callback while a driver works in its loop(), is
+// refused before it waits for the filesystem mutex, which another task may hold while it waits for the device.
+std::unique_lock<FsMutex> Vfs::lock_() {
+  if (this->fs_->get_device()->held_by_caller())
+    return {};
+  return std::unique_lock<FsMutex>{this->fs_->mutex()};
+}
+
 int Vfs::vfs_open(void *ctx, const char *path, int flags, int mode) {
   auto *self = static_cast<Vfs *>(ctx);
   uint8_t fs_flags = 0;
@@ -156,7 +166,9 @@ int Vfs::vfs_open(void *ctx, const char *path, int flags, int mode) {
   if (flags & O_EXCL)
     fs_flags |= OPEN_EXCLUSIVE;
 
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   for (size_t fd = 0; fd != self->files_.size(); fd++) {
     // An fd stays taken until it is closed, even when its file went stale with the media
     if (self->fds_in_use_ & (1UL << fd))
@@ -173,7 +185,9 @@ int Vfs::vfs_open(void *ctx, const char *path, int flags, int mode) {
 
 ssize_t Vfs::vfs_read(void *ctx, int fd, void *dst, size_t size) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   auto *file = self->get_file_(fd);
   if (file == nullptr)
     return -1;
@@ -182,7 +196,9 @@ ssize_t Vfs::vfs_read(void *ctx, int fd, void *dst, size_t size) {
 
 ssize_t Vfs::vfs_write(void *ctx, int fd, const void *data, size_t size) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   auto *file = self->get_file_(fd);
   if (file == nullptr)
     return -1;
@@ -206,7 +222,9 @@ off_t Vfs::vfs_lseek(void *ctx, int fd, off_t offset, int mode) {
       errno = EINVAL;
       return -1;
   }
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   auto *file = self->get_file_(fd);
   if (file == nullptr)
     return -1;
@@ -215,7 +233,9 @@ off_t Vfs::vfs_lseek(void *ctx, int fd, off_t offset, int mode) {
 
 int Vfs::vfs_close(void *ctx, int fd) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   auto *file = self->get_file_(fd);
   if (file == nullptr)
     return -1;
@@ -225,7 +245,9 @@ int Vfs::vfs_close(void *ctx, int fd) {
 
 int Vfs::vfs_fstat(void *ctx, int fd, struct stat *st) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   auto *file = self->get_file_(fd);
   if (file == nullptr)
     return -1;
@@ -240,7 +262,9 @@ int Vfs::vfs_fstat(void *ctx, int fd, struct stat *st) {
 
 int Vfs::vfs_fsync(void *ctx, int fd) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   auto *file = self->get_file_(fd);
   if (file == nullptr)
     return -1;
@@ -249,7 +273,9 @@ int Vfs::vfs_fsync(void *ctx, int fd) {
 
 int Vfs::vfs_ftruncate(void *ctx, int fd, off_t length) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   auto *file = self->get_file_(fd);
   if (file == nullptr)
     return -1;
@@ -268,7 +294,9 @@ int Vfs::vfs_ftruncate(void *ctx, int fd, off_t length) {
 
 int Vfs::vfs_stat(void *ctx, const char *path, struct stat *st) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   FileInfo info;
   const FsError error = self->fs_->stat(path, info);
   if (error != FsError::FS_ERROR_NONE)
@@ -279,20 +307,26 @@ int Vfs::vfs_stat(void *ctx, const char *path, struct stat *st) {
 
 int Vfs::vfs_access(void *ctx, const char *path, int amode) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   FileInfo info;
   return fail_with(self->fs_->stat(path, info));
 }
 
 int Vfs::vfs_unlink(void *ctx, const char *path) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   return fail_with(self->fs_->remove(path));
 }
 
 int Vfs::vfs_rename(void *ctx, const char *from, const char *to) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   FsError err = self->fs_->rename(from, to);
   // POSIX rename() replaces an existing file, which FAT does not; XCSoar saves files by renaming over them
   FileInfo info;
@@ -304,13 +338,19 @@ int Vfs::vfs_rename(void *ctx, const char *from, const char *to) {
 
 int Vfs::vfs_mkdir(void *ctx, const char *path, mode_t mode) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   return fail_with(self->fs_->mkdir(path));
 }
 
 DIR *Vfs::vfs_opendir(void *ctx, const char *path) {
   auto *self = static_cast<Vfs *>(ctx);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock) {
+    fail_with(FsError::FS_ERROR_BUSY);
+    return nullptr;
+  }
   for (uint8_t i = 0; i != self->dirs_.size(); i++) {
     if (self->dirs_in_use_ & (1U << i))
       continue;
@@ -330,7 +370,11 @@ DIR *Vfs::vfs_opendir(void *ctx, const char *path) {
 struct dirent *Vfs::vfs_readdir(void *ctx, DIR *pdir) {
   auto *self = static_cast<Vfs *>(ctx);
   auto *open_dir = reinterpret_cast<OpenDir *>(pdir);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock) {
+    fail_with(FsError::FS_ERROR_BUSY);
+    return nullptr;
+  }
   FileInfo info;
   struct dirent &entry = open_dir->entry;
   const FsError error = open_dir->handle.read_next(info, entry.d_name, sizeof(entry.d_name));
@@ -348,7 +392,9 @@ struct dirent *Vfs::vfs_readdir(void *ctx, DIR *pdir) {
 int Vfs::vfs_closedir(void *ctx, DIR *pdir) {
   auto *self = static_cast<Vfs *>(ctx);
   auto *open_dir = reinterpret_cast<OpenDir *>(pdir);
-  const std::scoped_lock lock{self->fs_->mutex()};
+  const auto lock = self->lock_();
+  if (!lock)
+    return fail_with(FsError::FS_ERROR_BUSY);
   self->dirs_in_use_ &= ~(1U << (open_dir - self->dirs_.begin()));
   return fail_with(open_dir->handle.close());
 }
