@@ -16,7 +16,6 @@
 #endif
 
 #include "esp_err.h"
-
 #include "tsdb_math.h"
 
 namespace esphome::tsdb {
