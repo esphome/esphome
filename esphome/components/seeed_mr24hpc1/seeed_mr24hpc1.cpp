@@ -36,13 +36,7 @@ void MR24HPC1Component::dump_config() {
   LOG_BINARY_SENSOR(" ", "Has Target Binary Sensor", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  LOG_SENSOR(" ", "Custom Presence Of Detection Sensor", this->custom_presence_of_detection_sensor_);
-  LOG_SENSOR(" ", "Movement Signs Sensor", this->movement_signs_sensor_);
-  LOG_SENSOR(" ", "Custom Motion Distance Sensor", this->custom_motion_distance_sensor_);
-  LOG_SENSOR(" ", "Custom Spatial Static Sensor", this->custom_spatial_static_value_sensor_);
-  LOG_SENSOR(" ", "Custom Spatial Motion Sensor", this->custom_spatial_motion_value_sensor_);
-  LOG_SENSOR(" ", "Custom Motion Speed Sensor", this->custom_motion_speed_sensor_);
-  LOG_SENSOR(" ", "Custom Mode Num Sensor", this->custom_mode_num_sensor_);
+  this->dump_sub_sensors_(TAG);
 #endif
 #ifdef USE_SWITCH
   LOG_SWITCH(" ", "Underly Open Function Switch", this->underlying_open_function_switch_);
