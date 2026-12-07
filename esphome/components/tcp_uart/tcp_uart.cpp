@@ -222,10 +222,12 @@ void TcpUart::loop_pool_(bool waiting) {
         (this->rx_pending_ || this->slot_(this->holder_).ready())) {
       this->read_holder_(now);
     }
-    // Unread bytes keep the turn until it is released. A released turn's rest that never came ends with the timeout.
+    // Unread bytes keep the turn until it is released, and a released turn until they are consumed. Only the rest of a
+    // request started in them that never came ends a released turn with the timeout.
     const bool quiet = now - this->last_traffic_ms_ >= this->turn_timeout_ms_;
-    if (!this->held_ && (this->available() == 0 || (this->release_ && quiet)) &&
-        ((this->release_ && this->rest_ == 0) || quiet)) {
+    const bool over =
+        this->release_ ? (this->rest_ != 0 ? quiet : this->available() == 0) : (this->available() == 0 && quiet);
+    if (!this->held_ && over) {
       this->end_turn_(now);
     }
   }

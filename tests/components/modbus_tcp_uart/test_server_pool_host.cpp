@@ -155,6 +155,23 @@ TEST_F(ModbusTcpUartSharedPort, AnUnansweredRequestReleasesTheTurnAfterTheReplyT
   EXPECT_EQ(reply_txn(this->a_), -1);
 }
 
+TEST_F(ModbusTcpUartSharedPort, ARequestBehindABroadcastOutlastsASlowLoop) {
+  // A broadcast and a request in one read. The request waits until the hub has read the broadcast.
+  uint8_t frames[32];
+  size_t n = write_mbap(frames, 1, 0, PDU, sizeof(PDU));
+  n += write_mbap(frames + n, 2, 1, PDU, sizeof(PDU));
+  ASSERT_EQ(::write(this->a_, frames, n), static_cast<ssize_t>(n));
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+
+  // The next loop pass comes after more than the turn timeout.
+  this->at(1150);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->a_), 2);
+}
+
 }  // namespace
 }  // namespace esphome::modbus_tcp_uart::testing
 
