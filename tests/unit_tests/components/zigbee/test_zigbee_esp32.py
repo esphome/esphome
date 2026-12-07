@@ -6,7 +6,7 @@ import pytest
 
 from esphome.components.zigbee.const_esp32 import (
     CONF_CLUSTERS,
-    DEVICE_TYPE,
+    CONF_DEVICE_TYPE,
     ROLE as CLUSTER_ROLE,
 )
 from esphome.components.zigbee.zigbee_ep_esp32 import (
@@ -23,7 +23,7 @@ from esphome.core import CORE
 def test_add_zigbee_defines() -> None:
     ep_dict = {
         1: {
-            DEVICE_TYPE: "DOOR_LOCK",
+            CONF_DEVICE_TYPE: "DOOR_LOCK",
             CONF_CLUSTERS: [
                 {"id": "DOOR_LOCK"},
                 {"id": "BASIC"},
@@ -31,7 +31,7 @@ def test_add_zigbee_defines() -> None:
             ],
         },
         2: {
-            DEVICE_TYPE: "LEVEL_CONTROL_SWITCH",
+            CONF_DEVICE_TYPE: "LEVEL_CONTROL_SWITCH",
             CONF_CLUSTERS: [{"id": "BASIC"}],
         },
     }

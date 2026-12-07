@@ -1,5 +1,6 @@
 from typing import Any
 
+from esphome.components.const import CONF_DEVICE_TYPE, CONF_ROLE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -36,11 +37,9 @@ from .const_esp32 import (
     CONF_ATTRIBUTES,
     CONF_CLUSTERS,
     CONNECT,
-    DEVICE_TYPE,
     KEY_ZIGBEE_EP,
     KEY_ZIGBEE_EP_NO_NUM,
     KEY_ZIGBEE_FIRST_EP_CL,
-    ROLE,
     SCALE,
 )
 
@@ -67,7 +66,7 @@ ANALOG_INPUT_EP = {
     CONF_CLUSTERS: [
         {
             CONF_ID: "ANALOG_INPUT",
-            ROLE: "SERVER",
+            CONF_ROLE: "SERVER",
             CONF_ATTRIBUTES: [
                 {
                     CONF_ATTRIBUTE_ID: 0x55,
@@ -95,7 +94,7 @@ ANALOG_OUTPUT_EP = {
     CONF_CLUSTERS: [
         {
             CONF_ID: "ANALOG_OUTPUT",
-            ROLE: "SERVER",
+            CONF_ROLE: "SERVER",
             CONF_ATTRIBUTES: [
                 {
                     CONF_ATTRIBUTE_ID: 0x51,
@@ -115,11 +114,11 @@ ANALOG_OUTPUT_EP = {
 }
 
 BINARY_INPUT_EP = {
-    DEVICE_TYPE: "SIMPLE_SENSOR",
+    CONF_DEVICE_TYPE: "SIMPLE_SENSOR",
     CONF_CLUSTERS: [
         {
             CONF_ID: "BINARY_INPUT",
-            ROLE: "SERVER",
+            CONF_ROLE: "SERVER",
             CONF_ATTRIBUTES: [
                 {
                     CONF_ATTRIBUTE_ID: 0x55,
@@ -147,7 +146,7 @@ BINARY_OUTPUT_EP = {
     CONF_CLUSTERS: [
         {
             CONF_ID: "BINARY_OUTPUT",
-            ROLE: "SERVER",
+            CONF_ROLE: "SERVER",
             CONF_ATTRIBUTES: [
                 {
                     CONF_ATTRIBUTE_ID: 0x55,
@@ -178,7 +177,7 @@ def _pressure_ep(device_type: bool = False) -> dict[str, Any]:
         CONF_CLUSTERS: [
             {
                 CONF_ID: "PRESSURE_MEASUREMENT",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
@@ -194,7 +193,7 @@ def _pressure_ep(device_type: bool = False) -> dict[str, Any]:
         ],
     }
     if device_type:
-        ep[DEVICE_TYPE] = (
+        ep[CONF_DEVICE_TYPE] = (
             "PRESSURE_SENSOR"  # Sensor that measures pressure of liquids like water
         )
     return ep
@@ -203,11 +202,11 @@ def _pressure_ep(device_type: bool = False) -> dict[str, Any]:
 SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
     DEVICE_CLASS_TEMPERATURE: {
         ALLOWED_UNITS: [UNIT_CELSIUS],
-        DEVICE_TYPE: "TEMPERATURE_SENSOR",
+        CONF_DEVICE_TYPE: "TEMPERATURE_SENSOR",
         CONF_CLUSTERS: [
             {
                 CONF_ID: "TEMPERATURE_MEASUREMENT",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
@@ -224,7 +223,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         CONF_CLUSTERS: [
             {
                 CONF_ID: "REL_HUMIDITY_MEASUREMENT",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
@@ -240,11 +239,11 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
     DEVICE_CLASS_PRESSURE: _pressure_ep(device_type=True),
     DEVICE_CLASS_VOLUME_FLOW_RATE: {
         ALLOWED_UNITS: [UNIT_LITRE_PER_HOUR, UNIT_CUBIC_METER_PER_HOUR],
-        DEVICE_TYPE: "FLOW_SENSOR",
+        CONF_DEVICE_TYPE: "FLOW_SENSOR",
         CONF_CLUSTERS: [
             {
                 CONF_ID: "FLOW_MEASUREMENT",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
@@ -261,11 +260,11 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
     },
     DEVICE_CLASS_ILLUMINANCE: {
         ALLOWED_UNITS: [UNIT_LUX],
-        DEVICE_TYPE: "LIGHT_SENSOR",
+        CONF_DEVICE_TYPE: "LIGHT_SENSOR",
         CONF_CLUSTERS: [
             {
                 CONF_ID: "ILLUMINANCE_MEASUREMENT",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
@@ -289,7 +288,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         CONF_CLUSTERS: [
             {
                 CONF_ID: "PM2_5_MEASUREMENT",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
@@ -310,7 +309,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         CONF_CLUSTERS: [
             {
                 CONF_ID: "CARBON_DIOXIDE_MEASUREMENT",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0000,
@@ -328,11 +327,11 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
 
 BINARY_SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
     DEVICE_CLASS_OCCUPANCY: {
-        DEVICE_TYPE: "OCCUPANCY_SENSOR",
+        CONF_DEVICE_TYPE: "OCCUPANCY_SENSOR",
         CONF_CLUSTERS: [
             {
                 CONF_ID: "OCCUPANCY_SENSING",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
@@ -357,11 +356,11 @@ BINARY_SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
 
 SWITCH_EP_CONFIGS: dict[str, dict[str, Any]] = {
     "on_off": {
-        DEVICE_TYPE: "ON_OFF_OUTPUT",
+        CONF_DEVICE_TYPE: "ON_OFF_OUTPUT",
         CONF_CLUSTERS: [
             {
                 CONF_ID: "ON_OFF",
-                ROLE: "SERVER",
+                CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
@@ -390,10 +389,10 @@ def _compare_clusters(
     existing_cl_list: list[dict[str, Any]],
     cl_list: list[dict[str, Any]],
 ) -> list[tuple[str | int, str]]:
-    existing_clusters = [(cl[CONF_ID], cl[ROLE]) for cl in existing_cl_list]
+    existing_clusters = [(cl[CONF_ID], cl[CONF_ROLE]) for cl in existing_cl_list]
     return [
         cluster
-        for cluster in [(cl[CONF_ID], cl[ROLE]) for cl in cl_list]
+        for cluster in [(cl[CONF_ID], cl[CONF_ROLE]) for cl in cl_list]
         if cluster in existing_clusters
     ]
 
@@ -408,12 +407,12 @@ def _merge_cluster_attributes(
         existing_cluster = next(
             cluster
             for cluster in existing_cl_list
-            if (cluster[CONF_ID], cluster[ROLE]) == (cluster_id, role)
+            if (cluster[CONF_ID], cluster[CONF_ROLE]) == (cluster_id, role)
         )
         incoming_cluster = next(
             cluster
             for cluster in cl_list
-            if (cluster[CONF_ID], cluster[ROLE]) == (cluster_id, role)
+            if (cluster[CONF_ID], cluster[CONF_ROLE]) == (cluster_id, role)
         )
         existing_attributes = existing_cluster.setdefault(CONF_ATTRIBUTES, [])
         for incoming_attribute in incoming_cluster.get(CONF_ATTRIBUTES, []):
@@ -456,18 +455,18 @@ def _merge_endpoints(
     if clusters and not merge_attributes:
         return False
     if (
-        ep.get(DEVICE_TYPE)
-        and existing_ep.get(DEVICE_TYPE)
-        and ep.get(DEVICE_TYPE) != existing_ep.get(DEVICE_TYPE)
+        ep.get(CONF_DEVICE_TYPE)
+        and existing_ep.get(CONF_DEVICE_TYPE)
+        and ep.get(CONF_DEVICE_TYPE) != existing_ep.get(CONF_DEVICE_TYPE)
     ):
         return False
     if (
-        ep.get(DEVICE_TYPE)
-        and not existing_ep.get(DEVICE_TYPE)
+        ep.get(CONF_DEVICE_TYPE)
+        and not existing_ep.get(CONF_DEVICE_TYPE)
         and existing_ep.get(CONF_USE_DEVICE_TYPE)
     ):
         return False
-    if existing_ep.get(DEVICE_TYPE) and not ep.get(DEVICE_TYPE) and use_type:
+    if existing_ep.get(CONF_DEVICE_TYPE) and not ep.get(CONF_DEVICE_TYPE) and use_type:
         return False
     if (
         clusters
@@ -477,12 +476,12 @@ def _merge_endpoints(
         return False
     if use_type:
         existing_ep[CONF_USE_DEVICE_TYPE] = use_type
-    if ep.get(DEVICE_TYPE):
-        existing_ep[DEVICE_TYPE] = ep[DEVICE_TYPE]
+    if ep.get(CONF_DEVICE_TYPE):
+        existing_ep[CONF_DEVICE_TYPE] = ep[CONF_DEVICE_TYPE]
     existing_ep.setdefault(CONF_CLUSTERS, []).extend(
         cluster
         for cluster in incoming_clusters
-        if (cluster[CONF_ID], cluster[ROLE]) not in clusters
+        if (cluster[CONF_ID], cluster[CONF_ROLE]) not in clusters
     )
     ep_list: list[dict] = existing_ep.setdefault(_KEY_EP_REFS, [])
     ep_list.extend(ep.pop(_KEY_EP_REFS, []))
@@ -500,7 +499,7 @@ def _validate_endpoints(ep_dict: dict[int, dict]) -> None:
         if not types_dict:
             continue
         if len(types_dict) == 1:
-            ep[DEVICE_TYPE] = list(types_dict.keys())[0]
+            ep[CONF_DEVICE_TYPE] = list(types_dict.keys())[0]
             del ep[CONF_USE_DEVICE_TYPE]
             continue
         types_list = [t[0] for t in types_dict.items() if t[1]]
@@ -512,7 +511,7 @@ def _validate_endpoints(ep_dict: dict[int, dict]) -> None:
             raise cv.Invalid(
                 f"Multiple device types on endpoint: {num}. Set {CONF_USE_DEVICE_TYPE}: True on one component."
             )
-        ep[DEVICE_TYPE] = types_list[0]
+        ep[CONF_DEVICE_TYPE] = types_list[0]
         del ep[CONF_USE_DEVICE_TYPE]
 
 
@@ -534,7 +533,7 @@ def create_ep(router: bool) -> None:
         ep_type = "CUSTOM_ATTR"
         if router:
             ep_type = "RANGE_EXTENDER"
-        ep_dict[1] = {DEVICE_TYPE: ep_type}
+        ep_dict[1] = {CONF_DEVICE_TYPE: ep_type}
     if ep_list:
         # merge endpoint with different clusters
         ep_list_new: list[dict] = []
@@ -569,7 +568,7 @@ def create_ep(router: bool) -> None:
         first_ep = ep_dict[get_first_ep_num()]
         first_ep.setdefault(CONF_CLUSTERS, [])
         mergeable_clusters = {
-            (cluster[CONF_ID], cluster[ROLE])
+            (cluster[CONF_ID], cluster[CONF_ROLE])
             for cluster in cl_list
             if cluster.pop(_MERGE_ATTRIBUTES, False)
         }
@@ -593,19 +592,20 @@ def create_ep(router: bool) -> None:
                     f"{attribute_id} in cluster {cluster_id} with role {role}."
                 )
         existing_cluster_keys = {
-            (cluster[CONF_ID], cluster[ROLE]) for cluster in first_ep[CONF_CLUSTERS]
+            (cluster[CONF_ID], cluster[CONF_ROLE])
+            for cluster in first_ep[CONF_CLUSTERS]
         }
         first_ep[CONF_CLUSTERS].extend(
             cluster
             for cluster in cl_list
-            if (cluster[CONF_ID], cluster[ROLE]) not in existing_cluster_keys
+            if (cluster[CONF_ID], cluster[CONF_ROLE]) not in existing_cluster_keys
         )
         del zb_data[KEY_ZIGBEE_FIRST_EP_CL]
 
     # Add default device type to endpoints that have none
     for ep in ep_dict.values():
-        if not ep.get(DEVICE_TYPE):
-            ep[DEVICE_TYPE] = "CUSTOM_ATTR"
+        if not ep.get(CONF_DEVICE_TYPE):
+            ep[CONF_DEVICE_TYPE] = "CUSTOM_ATTR"
 
 
 def get_first_ep_num() -> int | None:
@@ -641,7 +641,7 @@ def add_ep(
         else:
             ep.setdefault(_KEY_EP_REFS, []).append(ep_ref)
     if use_type is False:
-        ep.pop(DEVICE_TYPE, None)
+        ep.pop(CONF_DEVICE_TYPE, None)
     if ep_num is None:
         if use_type:
             ep[CONF_USE_DEVICE_TYPE] = use_type
@@ -675,18 +675,18 @@ def add_ep(
                         f"Endpoint {ep_num} has more than one cluster with cluster id "
                         f"{clusters[0][0]} and role {clusters[0][1]}."
                     )
-            if ep.get(DEVICE_TYPE) or use_type:
+            if ep.get(CONF_DEVICE_TYPE) or use_type:
                 types_dict = existing_ep.setdefault(CONF_USE_DEVICE_TYPE, {})
-                if not types_dict.get(ep.get(DEVICE_TYPE)) or use_type:
-                    types_dict[ep.get(DEVICE_TYPE)] = use_type
+                if not types_dict.get(ep.get(CONF_DEVICE_TYPE)) or use_type:
+                    types_dict[ep.get(CONF_DEVICE_TYPE)] = use_type
             existing_ep.setdefault(CONF_CLUSTERS, []).extend(
                 cluster
                 for cluster in incoming_clusters
-                if (cluster[CONF_ID], cluster[ROLE]) not in clusters
+                if (cluster[CONF_ID], cluster[CONF_ROLE]) not in clusters
             )
         else:
-            if use_type or ep.get(DEVICE_TYPE):
-                ep[CONF_USE_DEVICE_TYPE] = {ep.get(DEVICE_TYPE): use_type}
+            if use_type or ep.get(CONF_DEVICE_TYPE):
+                ep[CONF_USE_DEVICE_TYPE] = {ep.get(CONF_DEVICE_TYPE): use_type}
             ep_dict[ep_num] = ep
 
 
@@ -719,10 +719,14 @@ def add_clusters_to_first_ep(
                 "can be added to first endpoint."
             )
     cl_list.extend(
-        cluster for cluster in cl if (cluster[CONF_ID], cluster[ROLE]) not in clusters
+        cluster
+        for cluster in cl
+        if (cluster[CONF_ID], cluster[CONF_ROLE]) not in clusters
     )
     if merge_attributes:
-        mergeable_cluster_keys = {(cluster[CONF_ID], cluster[ROLE]) for cluster in cl}
+        mergeable_cluster_keys = {
+            (cluster[CONF_ID], cluster[CONF_ROLE]) for cluster in cl
+        }
         for cluster in cl_list:
-            if (cluster[CONF_ID], cluster[ROLE]) in mergeable_cluster_keys:
+            if (cluster[CONF_ID], cluster[CONF_ROLE]) in mergeable_cluster_keys:
                 cluster[_MERGE_ATTRIBUTES] = True
