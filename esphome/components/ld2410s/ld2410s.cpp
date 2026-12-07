@@ -113,13 +113,13 @@ static_assert(sizeof(PARAMETER_SCALES) / sizeof(PARAMETER_SCALES[0]) == PARAMETE
 // The version answer: 4 bytes device type, then major, minor and patch as 16-bit words
 static constexpr uint8_t VERSION_TYPE_SIZE = 4;
 static constexpr uint8_t VERSION_SIZE = VERSION_TYPE_SIZE + 3 * 2;
-#ifdef USE_LD2410S_PARAMETERS
-// The only firmware whose settings are known; any other one, older or newer, only passes on the reports
+// The only firmware whose commands are known; older and newer ones differ, so on them nothing but the version read
+// and leaving configuration mode is sent, and the module only passes on its reports
 static constexpr uint16_t SUPPORTED_FIRMWARE[] PROGMEM = {1, 1, 1};
-#endif
 
 // Everything the module needs at start: configuration mode on, read the version, read the parameters when an
-// entity shows them and the firmware is 1.1.1, pick the output mode, configuration mode off
+// entity shows them, pick the output mode, configuration mode off; the steps between the version read and the end
+// are sent only on firmware 1.1.1
 static constexpr uint16_t INIT_SEQUENCE[] PROGMEM = {
     CONFIG_MODE_START_CMD,
     VERSION_READ_CMD,
@@ -574,8 +574,8 @@ void LD2410SComponent::set_standard_output(bool standard) {
     this->target_gate_sensor_.publish_state_unknown();
   }
 #endif
-  // Before the module is set up, the init sends the mode
-  if (this->init_done_)
+  // Before the module is set up, the init sends the mode; other firmware gets no mode at all
+  if (this->init_done_ && this->firmware_supported_)
     this->output_mode_pending_ = true;
 }
 #endif
@@ -637,7 +637,8 @@ void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, 
 
 void LD2410SComponent::restart_init_(uint32_t at) {
   this->init_done_ = false;
-  this->status_set_warning();  // cleared again when the new init sequence is acknowledged
+  this->firmware_supported_ = false;  // read again before any other command
+  this->status_set_warning();         // cleared again when the new init sequence is acknowledged
 #ifdef USE_LD2410S_PARAMETERS
   // The module's own values count again once it is set up anew
   if (this->parameters_dirty_) {
@@ -680,24 +681,22 @@ void LD2410SComponent::run_sequence_(uint32_t now) {
   }
 #endif
   const uint16_t command = this->current_command_();
-#ifdef USE_LD2410S_PARAMETERS
-  bool skip = command == PARAMETERS_READ_CMD && !this->firmware_supported_;
+  bool skip = !this->firmware_supported_ && command != CONFIG_MODE_START_CMD && command != VERSION_READ_CMD &&
+              command != CONFIG_MODE_END_CMD;
 #ifdef USE_LD2410S_THRESHOLDS
   // Every write saves all settings to flash, so a table with no changed gate is not written
-  if (is_threshold_cmd(command) && !this->awaiting_ack_) {
-    skip = !this->firmware_supported_ ||
-           (is_threshold_write_cmd(command) && this->thresholds_changed_[threshold_table(command)] == 0
+  if (is_threshold_write_cmd(command) && !this->awaiting_ack_) {
+    skip |= this->thresholds_changed_[threshold_table(command)] == 0
 #ifdef USE_LD2410S_FACTORY_RESET
             && this->sequence_ != FACTORY_RESET_SEQUENCE
 #endif
-           );
+        ;
   }
 #endif
   if (skip) {
     this->next_step_(now);
     return;
   }
-#endif
 #ifdef USE_LD2410S_CALIBRATION_START
   // The scan started when the module took the end of configuration mode; sending it again would stop the scan
   if (this->awaiting_ack_ && this->sequence_ == CALIBRATION_SEQUENCE && command == CONFIG_MODE_END_CMD) {
@@ -895,9 +894,9 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
 #else
   const bool scanning = false;
 #endif
-  // A switch to standard output not sent yet is no restart
+  // A switch to standard output not sent yet is no restart; other firmware never got the mode
   if (!standard && this->standard_output_ && !this->output_mode_pending_ && this->init_done_ &&
-      this->sequence_ == nullptr && !scanning &&
+      this->firmware_supported_ && this->sequence_ == nullptr && !scanning &&
       App.get_loop_component_start_time() - this->output_mode_sent_at_ > OUTPUT_MODE_LOST_MS) {
     ESP_LOGD(TAG, "Module back in minimal output, setting it up again");
     this->init_done_ = false;
@@ -1117,14 +1116,12 @@ bool LD2410SComponent::handle_version_(const uint8_t *values, uint16_t len) {
   char version[18];
   snprintf(version, sizeof(version), "%u.%u.%u", firmware[0], firmware[1], firmware[2]);
   ESP_LOGD(TAG, "Firmware %s", version);
-#ifdef USE_LD2410S_PARAMETERS
   uint16_t supported[3];
   progmem_memcpy(supported, SUPPORTED_FIRMWARE, sizeof(supported));
   this->firmware_supported_ = memcmp(firmware, supported, sizeof(firmware)) == 0;
   if (!this->firmware_supported_) {
-    ESP_LOGW(TAG, "Firmware %s is not 1.1.1, the settings are not read or changed", version);
+    ESP_LOGW(TAG, "Firmware %s is not 1.1.1, no command other than leaving configuration mode is sent", version);
   }
-#endif
 #ifdef USE_LD2410S_VERSION
   PUBLISH_STATE(this->version_text_sensor_, version);
 #endif
