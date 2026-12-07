@@ -141,6 +141,11 @@ bool StreamingModel::load_model_() {
       return false;
     }
 
+    if (!is_probability_quantization(output->type == kTfLiteInt8, output->params.scale, output->params.zero_point)) {
+      ESP_LOGW(TAG, "The output is not quantized as a probability (scale %f, zero point %d), so detection is unreliable",
+               output->params.scale, static_cast<int>(output->params.zero_point));
+    }
+
     if (this->inference_interval_ > 0) {
       const int stride = input->dims->data[1];
       this->window_ = RAMAllocator<int8_t>().make_unique_array_for_overwrite(stride * PREPROCESSOR_FEATURE_SIZE);

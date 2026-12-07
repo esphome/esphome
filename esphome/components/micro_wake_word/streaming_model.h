@@ -8,6 +8,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
+#include <cmath>
 #include <memory>
 #include <tensorflow/lite/core/c/common.h>
 #include <tensorflow/lite/micro/micro_interpreter.h>
@@ -29,6 +30,12 @@ struct DetectionEvent {
   uint8_t probability_cutoff{0};
   bool blocked_by_vad = false;
 };
+
+/// Whether an 8-bit output is quantized as a probability: the raw value, offset by the lowest one of its
+/// type, counts 256ths. The softmax and sigmoid kernels produce this.
+inline bool is_probability_quantization(bool is_int8, float scale, int zero_point) {
+  return std::fabs(scale - 1.0f / 256.0f) < 1e-6f && zero_point == (is_int8 ? INT8_MIN : 0);
+}
 
 class StreamingModel {
  public:

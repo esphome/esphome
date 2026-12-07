@@ -17,10 +17,15 @@ union TfLitePtrUnion {
   int8_t *int8;
   uint8_t *uint8;
 };
+struct TfLiteQuantizationParams {
+  float scale;
+  int32_t zero_point;
+};
 struct TfLiteTensor {
   TfLiteIntArray *dims;
   int type;
   TfLitePtrUnion data;
+  TfLiteQuantizationParams params{1.0f / 256.0f, 0};
 };
 
 namespace esphome::micro_wake_word::testing {

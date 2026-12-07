@@ -138,6 +138,13 @@ TEST_F(ModelOptionsTest, TheSelectedClassOfAnInt8OutputIsTheProbability) {
   EXPECT_TRUE(event.detected);
 }
 
+TEST_F(ModelOptionsTest, OnlyA256thScaleFromTheLowestValueIsAProbability) {
+  EXPECT_TRUE(is_probability_quantization(false, 1.0f / 256.0f, 0));
+  EXPECT_TRUE(is_probability_quantization(true, 1.0f / 256.0f, -128));
+  EXPECT_FALSE(is_probability_quantization(true, 1.0f / 256.0f, 0));
+  EXPECT_FALSE(is_probability_quantization(false, 1.0f / 128.0f, 0));
+}
+
 TEST_F(ModelOptionsTest, AClassTheModelDoesNotHaveFailsTheLoad) {
   WakeWordModel model("missing", MODEL_DATA, sizeof(MODEL_DATA), 229, 5, "example", 1024, true, false);
   model.set_output_index(1);
