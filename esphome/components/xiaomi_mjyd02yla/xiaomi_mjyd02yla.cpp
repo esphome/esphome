@@ -10,9 +10,7 @@ void XiaomiMJYD02YLA::dump_child_config() {
   this->dump_bindkey_(TAG);
   LOG_BINARY_SENSOR("  ", "Motion", this);
   LOG_BINARY_SENSOR("  ", "Light", this->light_binary_sensor_);
-  LOG_SENSOR("  ", "Idle Time", this->idle_time_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void XiaomiMJYD02YLA::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

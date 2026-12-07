@@ -99,9 +99,7 @@ void PM2005Component::dump_config() {
 
   LOG_I2C_DEVICE(this);
 
-  LOG_SENSOR("  ", "PM1.0", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM2.5", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM10 ", this->pm_10_0_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 }  // namespace esphome::pm2005

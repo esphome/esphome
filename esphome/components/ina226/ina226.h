@@ -41,10 +41,10 @@ union ConfigurationRegister {
 };
 
 class INA226Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(bus_voltage)
-  SUB_SENSOR(shunt_voltage)
-  SUB_SENSOR(current)
-  SUB_SENSOR(power)
+  SUB_SENSORS((bus_voltage, "Bus Voltage"),  //
+              (shunt_voltage, "Shunt Voltage"),  //
+              (current, "Current"),  //
+              (power, "Power"))
 
  public:
   void setup() override;

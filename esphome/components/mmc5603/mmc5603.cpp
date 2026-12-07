@@ -59,10 +59,7 @@ void MMC5603Component::dump_config() {
   LOG_UPDATE_INTERVAL(this);
   ESP_LOGCONFIG(TAG, "  Auto set/reset: %s", ONOFF(this->auto_set_reset_));
 
-  LOG_SENSOR("  ", "X Axis", this->field_strength_x_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->field_strength_y_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->field_strength_z_sensor_);
-  LOG_SENSOR("  ", "Heading", this->heading_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void MMC5603Component::update() {

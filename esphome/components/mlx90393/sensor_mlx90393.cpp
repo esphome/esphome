@@ -111,10 +111,7 @@ void MLX90393Cls::dump_config() {
     return;
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "X Axis", this->x_axis_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->y_axis_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->z_axis_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void MLX90393Cls::update() {

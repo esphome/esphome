@@ -18,10 +18,10 @@ enum HLW8012SensorModels {
 };
 
 class HLW8012Component final : public PollingComponent {
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-  SUB_SENSOR(power)
-  SUB_SENSOR(energy)
+  SUB_SENSORS((voltage, "Voltage"),  //
+              (current, "Current"),  //
+              (power, "Power"),  //
+              (energy, "Energy"))
 
  public:
   void setup() override;

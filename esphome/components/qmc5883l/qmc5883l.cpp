@@ -64,11 +64,7 @@ void QMC5883LComponent::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "X Axis", this->field_strength_x_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->field_strength_y_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->field_strength_z_sensor_);
-  LOG_SENSOR("  ", "Heading", this->heading_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  this->dump_sub_sensors_(TAG);
   LOG_PIN("  DRDY Pin: ", this->drdy_pin_);
   if (this->drdy_pin_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  DRDY mode: %s",

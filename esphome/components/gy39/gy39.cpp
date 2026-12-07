@@ -30,11 +30,7 @@ void GY39::dump_config() {
   ESP_LOGCONFIG(TAG, "GY-39:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Altitude", this->altitude_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 }  // namespace esphome::gy39

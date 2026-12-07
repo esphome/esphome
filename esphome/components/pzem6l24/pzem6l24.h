@@ -43,7 +43,6 @@ class PZEM6L24 final : public PollingComponent, public modbus::ModbusClientDevic
   // Failed polls since the last good one; stops counting at MAX_CONSECUTIVE_READ_FAILURES.
   uint8_t consecutive_failures_{0};
 
- public:
   SUB_SENSORS((voltage_a, "Voltage A"),  //
               (voltage_b, "Voltage B"),  //
               (voltage_c, "Voltage C"),  //

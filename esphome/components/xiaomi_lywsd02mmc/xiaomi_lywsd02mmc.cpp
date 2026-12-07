@@ -8,9 +8,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_lywsd02mmc");
 void XiaomiLYWSD02MMC::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi LYWSD02MMC");
   this->dump_bindkey_(TAG);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void XiaomiLYWSD02MMC::publish_result(const xiaomi_ble::XiaomiParseResult &res) {
