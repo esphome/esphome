@@ -24,11 +24,9 @@ from esphome.const import (
     CONF_VOLTAGE,
     CONF_VOLTAGE_DIVIDER,
     CONF_WARMUP_TIME,
-    DEVICE_CLASS_VOLTAGE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     UNIT_PARTS_PER_MILLION,
-    UNIT_VOLT,
 )
 from esphome.core import CORE
 from esphome.helpers import fnv1_hash
@@ -225,9 +223,9 @@ CALIBRATION_SCHEMA = cv.Schema(
         cv.Optional(CONF_SAMPLE_COUNT, default=10): cv.int_range(
             min=2, max=MAX_SAMPLE_COUNT
         ),
-        cv.Optional(CONF_SAMPLE_INTERVAL, default="20ms"): cv.All(
+        cv.Optional(CONF_SAMPLE_INTERVAL, default="20ms"): cv.time_period_range(
             cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(milliseconds=MIN_SAMPLE_INTERVAL_MS)),
+            min=cv.TimePeriod(milliseconds=MIN_SAMPLE_INTERVAL_MS),
         ),
         cv.Optional(CONF_PERSIST, default=True): cv.boolean,
     }
@@ -365,9 +363,8 @@ CONFIG_SCHEMA = cv.All(
             ): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_CALIBRATION): CALIBRATION_SCHEMA,
             cv.Optional(CONF_VOLTAGE_SENSOR): sensor.sensor_schema(
-                unit_of_measurement=UNIT_VOLT,
+                kind=sensor.VOLTAGE,
                 accuracy_decimals=3,
-                device_class=DEVICE_CLASS_VOLTAGE,
                 entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
             ),
             cv.Optional(CONF_RATIO_SENSOR): sensor.sensor_schema(

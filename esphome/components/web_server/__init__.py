@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass, field
 import gzip
 import logging
 import re
@@ -45,7 +46,6 @@ from esphome.const import (  # noqa: F401
     CONF_USERNAME,
     CONF_VERSION,
     CONF_WEB_SERVER,
-    CONF_WEB_SERVER_ID,
     CONF_WIFI,
     PLATFORM_BK72XX,
     PLATFORM_ESP32,
@@ -54,9 +54,16 @@ from esphome.const import (  # noqa: F401
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    EsphomeError,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.core.entity_helpers import WEBSERVER_SORTING_SCHEMA  # noqa: F401
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import MockObj, UnaryOpExpression
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -92,8 +99,25 @@ DEFAULT_PORT = 80
 
 web_server_ns = cg.esphome_ns.namespace("web_server")
 WebServer = web_server_ns.class_("WebServer", cg.Component)
+ProgmemStringRef = cg.esphome_ns.class_("ProgmemStringRef")
 
-sorting_groups = {}
+DEFAULT_SORTING_WEIGHT = 50.0
+
+
+@dataclass
+class SortingEntry:
+    address: cg.RawExpression
+    group_id: ID | None
+    weight: float
+
+
+@dataclass
+class WebServerData:
+    sorting_entities: list[SortingEntry] = field(default_factory=list)
+    emitted: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, WebServerData)
 
 
 # (css_url, js_url) filled in for each version when the config leaves them out.
@@ -306,29 +330,63 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def add_sorting_groups(web_server_var: MockObj, config: list[ConfigType]) -> None:
-    for group in config:
-        sorting_groups[group[CONF_ID]] = group[CONF_NAME]
-        group_sorting_weight = group.get(CONF_SORTING_WEIGHT, 50)
-        cg.add(
-            web_server_var.add_sorting_group(
-                hash(group[CONF_ID]), group[CONF_NAME], group_sorting_weight
-            )
-        )
-
-
 async def add_entity_config(entity: MockObj, config: ConfigType) -> None:
-    web_server = await cg.get_variable(config[CONF_WEB_SERVER_ID])
-    sorting_weight = config.get(CONF_SORTING_WEIGHT, 50)
-    sorting_group_hash = hash(config.get(CONF_SORTING_GROUP_ID))
-
-    cg.add_define("USE_WEBSERVER_SORTING")
-    cg.add(
-        web_server.add_entity_config(
-            entity,
-            sorting_weight,
-            sorting_group_hash,
+    if (data := _get_data()).emitted:
+        raise EsphomeError(
+            f"{entity} was sorted after the web_server sorting tables were emitted; "
+            "do it from to_code, not a FINAL job"
         )
+    address = cg.require_static_address(entity, "to be sorted in web_server")
+    data.sorting_entities.append(
+        SortingEntry(
+            cg.RawExpression(address),
+            config.get(CONF_SORTING_GROUP_ID),
+            config.get(CONF_SORTING_WEIGHT, DEFAULT_SORTING_WEIGHT),
+        )
+    )
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
+    """Emit the group and entity sorting tables once every entity has been added."""
+    data = _get_data()
+    data.emitted = True
+    if not sorting_groups and not data.sorting_entities:
+        return
+    cg.add_define("USE_WEBSERVER_SORTING")
+    reason = "entities cannot be added at run time"
+    groups = cg.extern_progmem_table(
+        "web_server::SORTING_GROUPS",
+        [
+            cg.ArrayInitializer(
+                ProgmemStringRef.static_("from_lit")(
+                    cg.shared_progmem_string(group[CONF_NAME])
+                ),
+                group.get(CONF_SORTING_WEIGHT, DEFAULT_SORTING_WEIGHT),
+            )
+            for group in sorting_groups
+        ],
+        count_define="WEBSERVER_SORTING_GROUP_COUNT",
+        reason=reason,
+        std_array=True,
+    )
+    group_index = {group[CONF_ID]: i for i, group in enumerate(sorting_groups)}
+    cg.extern_progmem_table(
+        "web_server::SORTING_ENTITIES",
+        [
+            cg.ArrayInitializer(
+                entry.address,
+                # sorting_group_id is any int id, so one that is not a group gets none, as before
+                cg.nullptr
+                if (index := group_index.get(entry.group_id)) is None
+                else UnaryOpExpression("&", groups[index]),
+                entry.weight,
+            )
+            for entry in data.sorting_entities
+        ],
+        count_define="WEBSERVER_SORTING_ENTITY_COUNT",
+        reason=reason,
+        std_array=True,
     )
 
 
@@ -528,8 +586,9 @@ async def to_code(config: ConfigType) -> None:
         cg.add(paren.set_port(port))
     cg.add_define("USE_WEBSERVER")
     cg.add_define("USE_WEBSERVER_PORT", port)
-    if CORE.is_esp32:
-        # The ESP-IDF event source builds state documents in a stack arena
+    if CORE.is_esp32 or CORE.is_libretiny:
+        # The event source builds state documents in a 2 KB stack arena; LibreTiny's main task has 8 KB,
+        # ESP8266 and RP2040 only 4 KB
         enable_arena()
     cg.add_define("USE_WEBSERVER_VERSION", version)
     if version >= 2:
@@ -610,14 +669,24 @@ async def to_code(config: ConfigType) -> None:
     if config[CONF_COMPRESSION] == "gzip":
         cg.add_define("USE_WEBSERVER_GZIP")
 
-    if (sorting_group_config := config.get(CONF_SORTING_GROUPS)) is not None:
-        cg.add_define("USE_WEBSERVER_SORTING")
-        add_sorting_groups(var, sorting_group_config)
+    CORE.add_job(_emit_sorting_tables, config.get(CONF_SORTING_GROUPS, []))
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
-    """Filter out web_server_v1.cpp when version is not 1."""
+    """Filter out web_server_v1.cpp when version is not 1, and the server on host."""
     files_to_filter: list[str] = []
+
+    # The host has no web server; it builds only sse_chunk.cpp, for its unit tests
+    if CORE.is_host:
+        files_to_filter.extend(
+            (
+                "event_source.cpp",
+                "list_entities.cpp",
+                "web_server.cpp",
+                "web_server_v1.cpp",
+            )
+        )
+        return files_to_filter
 
     # web_server_v1.cpp is only needed when version is 1
     config = CORE.config.get(DOMAIN, {})

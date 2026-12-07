@@ -69,7 +69,20 @@ static void register_esp8266(MDNSComponent *, StaticVector<MDNSService, MDNS_SER
       service_type++;
     }
     uint16_t port = service.port.value();
+#ifdef MDNS_HAS_ADD_STATIC_SERVICE_TXT
+    // Every TXT key and value outlives the responder, so it is sent from where it is, not copied
+    auto handle = mdns_responder.addService(App.get_name().c_str(), String(FPSTR(service_type)).c_str(),
+                                            String(FPSTR(proto)).c_str(), port);
+    if (handle) {
+      for (const auto &record : service.txt_records) {
+        mdns_responder.addStaticServiceTxt(handle, MDNS_STR_ARG(record.key), MDNS_STR_ARG(record.value));
+      }
+      continue;
+    }
+    // A repeated service type gets no handle, so its records are copied onto the first one by name
+#else
     mdns_responder.addService(FPSTR(service_type), FPSTR(proto), port);
+#endif
     for (const auto &record : service.txt_records) {
       mdns_responder.addServiceTxt(FPSTR(service_type), FPSTR(proto), FPSTR(MDNS_STR_ARG(record.key)),
                                    FPSTR(MDNS_STR_ARG(record.value)));

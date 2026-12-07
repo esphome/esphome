@@ -1,0 +1,9 @@
+storage:
+  - platform: ram_disk
+    id: filesystem_ram_disk
+    size: 64KB
+
+filesystem:
+  - platform: fatfs
+    id: filesystem_fat
+    storage_id: filesystem_ram_disk

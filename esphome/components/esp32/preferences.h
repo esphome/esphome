@@ -2,6 +2,7 @@
 #ifdef USE_ESP32
 
 #include "esphome/core/preference_backend.h"
+#include <esp_err.h>
 #include <soc/soc_caps.h>
 
 // RTC-backed preference storage is compiled in only when a config option actually selects it
@@ -26,13 +27,15 @@ class ESP32Preferences final : public PreferencesMixin<ESP32Preferences> {
   /// One-shot read of a stored preference by key, without allocating a backend
   bool load_from_key(uint32_t type, uint8_t *data, size_t len);
   bool sync();
+  bool sync_key(uint32_t key);
   bool reset();
 
   uint32_t nvs_handle;
 
  protected:
   ESP32PreferenceBackend make_backend_(uint32_t type) const;
-  bool is_changed_(uint32_t nvs_handle, const NVSData &to_save, const char *key_str);
+  /// Writes save unless NVS already holds it; *changed tells whether it wrote
+  esp_err_t write_if_changed_(const NVSData &save, bool *changed);
 
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   // RTC-backed storage (in_flash=false).

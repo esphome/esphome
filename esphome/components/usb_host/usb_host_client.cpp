@@ -168,14 +168,16 @@ bool copy_descriptor_string(const usb_str_desc_t *desc, std::span<char> buffer) 
   return true;
 }
 
-// Folds UTF-16 to Latin-1 for logging, dropping anything that does not fit
-template<typename T>
-static const char *utf16_to_latin1(const T *data, size_t count, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
+// Folds UTF-16 to Latin-1 for logging, dropping anything that does not fit. Takes an accessor so
+// the packed descriptor's wData is indexed in place, never through an unaligned pointer.
+template<typename F>
+static const char *utf16_to_latin1(F unit_at, size_t count, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
   char *p = buffer.data();
   char *end = p + buffer.size() - 1;
   for (size_t i = 0; i != count && p < end; i++) {
-    if (data[i] < 0x100)
-      *p++ = static_cast<char>(data[i]);
+    const auto c = unit_at(i);
+    if (c < 0x100)
+      *p++ = static_cast<char>(c);
   }
   *p = '\0';
   return buffer.data();
@@ -184,11 +186,11 @@ static const char *utf16_to_latin1(const T *data, size_t count, std::span<char, 
 static const char *get_descriptor_string(const usb_str_desc_t *desc, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
   if (desc == nullptr || desc->bLength < 2)
     return "(unspecified)";
-  return utf16_to_latin1(desc->wData, (desc->bLength - 2) / 2, buffer);
+  return utf16_to_latin1([desc](size_t i) { return desc->wData[i]; }, (desc->bLength - 2) / 2, buffer);
 }
 
 static const char *filter_string(const char16_t *filter, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
-  return utf16_to_latin1(filter, std::char_traits<char16_t>::length(filter), buffer);
+  return utf16_to_latin1([filter](size_t i) { return filter[i]; }, std::char_traits<char16_t>::length(filter), buffer);
 }
 
 // Both sides are UTF-16: the descriptor by specification, the filter because code
@@ -359,7 +361,7 @@ bool USBClient::process_usb_events_() {
     if (this->state_ == USB_CLIENT_GET_DESC) {
       const usb_str_desc_t *desc = this->string_result_();
       if (desc != nullptr && descriptor_string_equals(desc, this->interface_filter_))
-        this->interface_matched_ = true;
+        this->matched_interface_ = this->string_interface_;
       this->handle_get_desc_state_();
     } else if (this->state_ == USB_CLIENT_CONNECTED) {
       this->on_interface_string(this->string_interface_, this->string_result_());
@@ -425,7 +427,7 @@ void USBClient::handle_open_state_() {
   }
   // The interface strings are not cached by the host stack, so the filter reads them itself
   this->state_ = USB_CLIENT_GET_DESC;
-  this->interface_matched_ = false;
+  this->matched_interface_ = NO_INTERFACE;
   this->filter_interface_ = 0;
   this->handle_get_desc_state_();
 }
@@ -441,12 +443,13 @@ void USBClient::handle_get_desc_state_() {
     this->disconnect();
     return;
   }
-  while (!this->interface_matched_ && this->filter_interface_ < config_desc->bNumInterfaces) {
+  while (this->matched_interface_ == NO_INTERFACE && this->filter_interface_ < config_desc->bNumInterfaces) {
     if (this->read_interface_string_(this->filter_interface_++))
       return;
   }
-  if (!this->interface_matched_) {
-    ESP_LOGD(TAG, "Device does not match interface filter, closing");
+  if (this->matched_interface_ == NO_INTERFACE) {
+    // Every other filter matched, so this is most likely a typo in interface_description
+    ESP_LOGW(TAG, "No interface matches interface_description, closing");
     this->disconnect();
     return;
   }

@@ -200,7 +200,7 @@ def _parse_platform_version(value: Any) -> str:
 
 # The default/recommended arduino framework version
 #  - https://github.com/earlephilhower/arduino-pico/releases
-RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(6, 3, 2)
+RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(6, 4, 0)
 
 # The raspberrypi platform version to use for arduino frameworks
 #  - https://github.com/maxgerhardt/platform-raspberrypi/tags
@@ -213,8 +213,8 @@ RECOMMENDED_ARDUINO_PLATFORM_VERSION = "5d4561a05e3b212660ac6fdd3fbfb328d1988aa1
 def _arduino_check_versions(value: ConfigType) -> ConfigType:
     value = value.copy()
     lookups = {
-        "dev": (cv.Version(6, 3, 2), "https://github.com/earlephilhower/arduino-pico"),
-        "latest": (cv.Version(6, 3, 2), None),
+        "dev": (cv.Version(6, 4, 0), "https://github.com/earlephilhower/arduino-pico"),
+        "latest": (cv.Version(6, 4, 0), None),
         "recommended": (RECOMMENDED_ARDUINO_FRAMEWORK_VERSION, None),
     }
 
@@ -307,9 +307,8 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_VARIANT): cv.one_of(*VARIANTS, upper=True),
             cv.Optional(CONF_FRAMEWORK, default={}): ARDUINO_FRAMEWORK_SCHEMA,
-            cv.Optional(CONF_WATCHDOG_TIMEOUT, default="8388ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=8388)),
+            cv.Optional(CONF_WATCHDOG_TIMEOUT, default="8388ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="8388ms"
             ),
             cv.Optional(CONF_ENABLE_FULL_PRINTF, default=False): cv.boolean,
         }
