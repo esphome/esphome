@@ -73,6 +73,13 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
     return;
   }
 
+  const bool state_overflow =
+      (state_reg & STATE_REG_CORRECTION_MASK) == STATE_REG_CORRECTION_MASK && (state_reg & STATE_REG_OVERFLOW_MASK);
+  if (!state_overflow && this->overflow_state_reg_ != 0) {
+    ESP_LOGD(TAG, "State REG overflow cleared (0x%02X)", state_reg);
+    this->overflow_state_reg_ = 0;
+  }
+
   // Parse data frame
   uint32_t voltage_parameter = read_uint24(frame, VOLTAGE_PARAM_OFFSET);
   uint32_t voltage_reg = read_uint24(frame, VOLTAGE_REG_OFFSET);
@@ -90,7 +97,7 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   bool parameter_regs_usable = true;
 
   if ((state_reg & STATE_REG_CORRECTION_MASK) == STATE_REG_CORRECTION_MASK) {
-    if (state_reg & STATE_REG_OVERFLOW_MASK) {
+    if (state_overflow) {
       if (state_reg & VOLTAGE_OVERFLOW_BIT) {
         have_voltage = false;
       }
@@ -104,14 +111,17 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
         parameter_regs_usable = false;
       }
 
-      ESP_LOGW(TAG,
-               "Reports: (0x%02X)\n"
-               "  Voltage REG overflows: %s\n"
-               "  Current REG overflows: %s\n"
-               "  Power REG overflows: %s\n"
-               "  Voltage/Current/Power Parameter REGs not usable: %s\n",
-               state_reg, YESNO(!have_voltage), YESNO(!have_current), YESNO(!have_power),
-               YESNO(!parameter_regs_usable));
+      if (this->overflow_state_reg_ != state_reg) {
+        ESP_LOGW(TAG,
+                 "State REG overflow (0x%02X):\n"
+                 "  Voltage REG overflows: %s\n"
+                 "  Current REG overflows: %s\n"
+                 "  Power REG overflows: %s\n"
+                 "  Voltage/Current/Power Parameter REGs not usable: %s\n",
+                 state_reg, YESNO(!have_voltage), YESNO(!have_current), YESNO(!have_power),
+                 YESNO(!parameter_regs_usable));
+        this->overflow_state_reg_ = state_reg;
+      }
 
       if (!parameter_regs_usable) {
         return;

@@ -33,6 +33,7 @@ class HLW8032Component final : public Component, public uart::UARTDevice {
   FrameReader<FRAME_SIZE, CHECK_REG> reader_;
   uint8_t prev_byte_{0};
   uint8_t state_reg_{0};
+  uint8_t overflow_state_reg_{0};
 };
 
 }  // namespace esphome::hlw8032
