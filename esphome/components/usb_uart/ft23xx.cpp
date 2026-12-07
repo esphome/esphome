@@ -285,8 +285,7 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
 
   const auto *ep = channel->cdc_dev_.in_ep;
 
-  auto callback = [](const usb_host::TransferStatus &status) {
-    auto *channel = static_cast<USBUartChannelBase *>(status.user_data);
+  auto callback = [channel](const usb_host::TransferStatus &status) {
     auto *self = channel->get_parent();
     if (!status.success) {
       ESP_LOGE(TAG, "RX Transfer failed, status=%s", esp_err_to_name(status.error_code));
@@ -327,7 +326,8 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
     self->start_input(channel);
   };
 
-  if (!this->transfer_in(ep->bEndpointAddress, callback, channel, ep->wMaxPacketSize)) {
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
+  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
     ESP_LOGE(TAG, "RX transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
     channel->input_started_.store(false);
   }
