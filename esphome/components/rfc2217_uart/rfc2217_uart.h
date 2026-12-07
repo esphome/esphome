@@ -220,8 +220,10 @@ class Rfc2217Client : public uart::VirtualUARTComponent<CLIENT_RX_SIZE>, public 
     if (this->tcp_->is_connected() != this->link_was_up_) {
       this->link_edge_();
     }
-    if (this->tcp_->available() != 0) {
-      // After the server closed, too: what it sent before stays readable.
+    // After the server closed, too: what it sent before stays readable. Only the first read may take bytes past a
+    // full RX buffer.
+    for (uint8_t pass = 0;
+         pass < READ_PASSES && this->tcp_->available() != 0 && (pass == 0 || this->rx_.free_space() != 0); pass++) {
       this->read_tcp_();
     }
     if (!this->link_was_up_) {

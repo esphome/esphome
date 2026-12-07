@@ -420,6 +420,21 @@ TEST_F(Rfc2217ClientTest, BytesBetweenTwoUnsentLineChangesWaitForTheLast) {
   EXPECT_EQ(pipe.buf_[pipe.n_ - 1], 0x43);
 }
 
+TEST_F(Rfc2217ClientTest, OnePassTakesMoreThanOneChunk) {
+  Pipe pipe;
+  Client client(&pipe);
+  accept(pipe, client);
+  uint8_t data[256];
+  for (size_t i = 0; i < sizeof(data); i++) {
+    data[i] = static_cast<uint8_t>(i % 250);
+  }
+  pipe.feed(data);
+  client.loop();
+  // 128 bytes per pass would move only 8 kB/s at the default 16 ms loop, less than 115200 baud.
+  EXPECT_EQ(client.available(), sizeof(data));
+  EXPECT_EQ(pipe.rx_n_, 0u);
+}
+
 TEST_F(Rfc2217ClientTest, BytesSentBeforeTheCloseStayReadable) {
   Pipe pipe;
   Client client(&pipe);
