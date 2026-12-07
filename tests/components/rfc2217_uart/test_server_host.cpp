@@ -21,10 +21,13 @@ class Server : public Rfc2217Server {
 
   int reloads_{0};
   bool can_reload_{true};
+  // Bytes still wait in the UART's TX FIFO.
+  bool tx_busy_{false};
   // How many bytes the UART had taken at the last reload.
   size_t written_at_reload_{0};
 
  protected:
+  bool tx_idle() override { return !this->tx_busy_; }
   bool reload_serial() override {
     this->reloads_++;
     this->written_at_reload_ = static_cast<FakeSerial *>(this->parent_)->n_;
@@ -750,6 +753,34 @@ TEST(Rfc2217Server, NewSessionDropsWhatTheLastOneLeft) {
   serial.room_ = 1024;
   server.loop();
   EXPECT_EQ(serial.n_, 0u);
+}
+
+TEST(Rfc2217Server, NewSessionWaitsForTheLastBytesToLeaveTheUart) {
+  Pipe pipe;
+  FakeSerial serial;
+  Server server(&pipe, &serial);
+  accept(pipe, server);
+  set_baud(pipe, 19200);
+  server.loop();
+  // The client closes while its last bytes are still in the UART's TX FIFO.
+  server.tx_busy_ = true;
+  pipe.up_ = false;
+  server.loop();
+  // The next client connects and sends at once.
+  pipe.up_ = true;
+  const uint8_t data[] = {0x41};
+  pipe.feed(data);
+  server.loop();
+  // A reload now would empty the FIFO: line and payload wait.
+  EXPECT_EQ(server.reloads_, 1);
+  EXPECT_EQ(serial.get_baud_rate(), 19200u);
+  EXPECT_EQ(serial.n_, 0u);
+  server.tx_busy_ = false;
+  server.loop();
+  EXPECT_EQ(server.reloads_, 2);
+  EXPECT_EQ(serial.get_baud_rate(), 9600u);
+  ASSERT_EQ(serial.n_, 1u);
+  EXPECT_EQ(serial.buf_[0], 0x41);
 }
 
 TEST(Rfc2217Server, EachCommandOfACodeIsAnswered) {

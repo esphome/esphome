@@ -50,10 +50,8 @@ void Rfc2217Server::on_link(bool up) {
   this->dtr_on_ = false;
   this->rts_on_ = false;
   this->refusal_logged_ = false;
-  if (this->ending_ || this->restore_failed_) {
-    this->ending_ = false;
-    this->restore_line_();
-  }
+  // loop() restores the configured line once the last session's bytes have left the UART.
+  this->ending_ = this->ending_ || this->restore_failed_;
   // The driver kept whatever arrived while the link was down.
   this->discard_available();
 }
@@ -110,7 +108,7 @@ bool Rfc2217Server::reload_serial() {
   return false;
 }
 
-bool Rfc2217Server::tx_idle_() {
+bool Rfc2217Server::tx_idle() {
 #ifdef USE_ESP32
   if (this->idf_uart_) {
     auto *serial = static_cast<uart::IDFUARTComponent *>(this->parent_);
@@ -161,7 +159,7 @@ Rfc2217Server::Line &Rfc2217Server::pending_() {
 
 void Rfc2217Server::apply_line_() {
   // The payload before the commands leaves on the old line first; a reload empties the TX FIFO.
-  if (this->fence_ != 0 || !this->tx_idle_()) {
+  if (this->fence_ != 0 || !this->tx_idle()) {
     return;
   }
   if (!this->set_line_(this->pending_line_) && !this->refusal_logged_) {
