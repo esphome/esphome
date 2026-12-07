@@ -140,6 +140,12 @@ def test_validate_config_rejects_non_finite_offset(bad: float) -> None:
         _validate_config(_config(columns=[_column(offset=bad)]))
 
 
+def test_validate_config_rejects_a_file_budget_without_a_record() -> None:
+    assert _validate_config(_config(max_file_size=4096))
+    with pytest.raises(cv.Invalid, match="at least 4KB"):
+        _validate_config(_config(max_file_size=4095))
+
+
 def test_validate_config_rejects_zero_scale_factor() -> None:
     with pytest.raises(cv.Invalid, match="scale_factor must not be 0"):
         _validate_config(_config(columns=[_column(scale_factor=0.0)]))

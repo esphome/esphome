@@ -149,6 +149,9 @@ def _validate_config(config: ConfigType) -> ConfigType:
             raise cv.Invalid(f"'{name}': offset must be a finite number")
     partition = config[CONF_PARTITION_SIZE]
     max_file = config[CONF_MAX_FILE_SIZE]
+    # Capacity is derived from this budget at boot; too small a one holds no record.
+    if max_file < LITTLEFS_BLOCK_BYTES:
+        raise cv.Invalid("max_file_size must be at least 4KB")
     # A sync rewrites the whole file copy-on-write, so the partition holds it twice.
     if 2 * max_file + LITTLEFS_RESERVED_BYTES > partition:
         raise cv.Invalid(
