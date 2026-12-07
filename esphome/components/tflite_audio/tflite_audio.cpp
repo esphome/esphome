@@ -25,6 +25,7 @@ constexpr int MAX_RESOURCE_VARIABLES = 20;
 
 void TFLiteAudio::setup() {
   TFLiteMicroHelper::setup();  // checks the model data; the load is left to the task
+  this->base_arena_size_ = this->get_tensor_arena_size();
   if (!this->is_failed())
     this->window_.init(this->sliding_window_size_);
 }
@@ -132,7 +133,7 @@ void TFLiteAudio::fail_(Error error) {
   App.wake_loop_threadsafe();
 }
 
-bool TFLiteAudio::load_with_arena_(size_t arena_size) {
+bool TFLiteAudio::create_variables_() {
   if (this->variable_arena_ != nullptr)
     return false;  // a refused unload left it in use
   this->variable_arena_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(VARIABLE_ARENA_SIZE);
@@ -142,28 +143,31 @@ bool TFLiteAudio::load_with_arena_(size_t arena_size) {
       tflite::MicroAllocator::Create(this->variable_arena_.get(), VARIABLE_ARENA_SIZE);
   if (micro_allocator == nullptr)
     return false;
-  this->set_resource_variables(tflite::MicroResourceVariables::Create(micro_allocator, MAX_RESOURCE_VARIABLES));
-  this->set_tensor_arena_size(arena_size);
-  return this->load_model();
+  auto *variables = tflite::MicroResourceVariables::Create(micro_allocator, MAX_RESOURCE_VARIABLES);
+  this->set_resource_variables(variables);
+  return variables != nullptr;
 }
 
 bool TFLiteAudio::load_streaming_model_() {
   // The runtime takes a stateful model's arena size as it is, so larger sizes are tried before giving up.
-  const size_t size = this->get_tensor_arena_size();
+  const size_t size = this->base_arena_size_;
   bool loaded = false;
   for (const size_t arena_size : {size, size + size / 2, size * 2}) {
+    if (!this->create_variables_()) {  // no tensor arena would help
+      ESP_LOGE(TAG, "'%s': could not set up the resource variables", this->wake_word_);
+      break;
+    }
     if (arena_size != size) {
       ESP_LOGW(TAG, "'%s': trying a tensor arena of %zu bytes", this->wake_word_, arena_size);
     }
-    loaded = this->load_with_arena_(arena_size);
+    this->set_tensor_arena_size(arena_size);
+    loaded = this->load_model();
     if (loaded)
       break;
     this->unload_streaming_model_();  // the next attempt needs fresh resource variables
   }
-  if (!loaded) {
-    this->set_tensor_arena_size(size);  // the next start() begins from the configured size again
+  if (!loaded)
     return false;
-  }
 
   tflite_micro_runtime::InferenceSession session(this);
   const TfLiteTensor *input = session.input_tensor();
@@ -182,8 +186,10 @@ bool TFLiteAudio::load_streaming_model_() {
 
 void TFLiteAudio::unload_streaming_model_() {
   // The interpreter refers to the resource variables, so it goes first. A refused unload keeps them.
-  if (this->is_model_loaded() && !this->unload_model())
+  if (this->is_model_loaded() && !this->unload_model()) {
+    ESP_LOGW(TAG, "'%s': the model could not be unloaded", this->wake_word_);
     return;
+  }
   this->set_resource_variables(nullptr);
   this->detected_ = false;  // a detection of this session must not stop the next one
   this->variable_arena_.reset();

@@ -78,7 +78,7 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   };
 
   bool load_streaming_model_();
-  bool load_with_arena_(size_t arena_size);
+  bool create_variables_();
   void unload_streaming_model_();
   /// Add one feature slice to the model input and invoke once the input holds a full stride.
   bool invoke_on_(const int8_t *features);
@@ -93,6 +93,7 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   DetectionWindow window_;
   RAMUniquePtr<uint8_t[]> variable_arena_;
   size_t sliding_window_size_{5};
+  size_t base_arena_size_{0};  // the configured size, which a retry does not change
   size_t stride_{1};  // feature slices per inference, from the model input
   size_t stride_step_{0};
   ESPPreferenceObject preference_;

@@ -1,5 +1,4 @@
-"""Wake word detection with a streaming model, on top of tflite_micro_runtime.
-"""
+"""Wake word detection with a streaming model, on top of tflite_micro_runtime."""
 
 from pathlib import Path
 
