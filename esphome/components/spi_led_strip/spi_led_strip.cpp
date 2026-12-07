@@ -1,14 +1,21 @@
 #include "spi_led_strip.h"
 #include "esphome/core/helpers.h"
 
+#ifdef USE_SPI_LED_STRIP_GLOBAL_BRIGHTNESS
 #include <algorithm>
+#endif
 
 namespace esphome::spi_led_strip {
 
 constexpr size_t COLOR_DATA_OFFSET = 5;
+
+#ifdef USE_SPI_LED_STRIP_GLOBAL_BRIGHTNESS
 /// The top 3 bits of an LED's first frame byte, above its 5-bit global brightness
 constexpr uint8_t FRAME_START = 0xE0;
 constexpr uint8_t GLOBAL_BRIGHTNESS_MAX = 31;
+
+/// Whether a 16-bit level is below the lowest step, (1 / 31) * (1 / 255), where it rounds to an 8-bit level of 0
+static inline bool below_lowest_step(uint32_t level) { return level * GLOBAL_BRIGHTNESS_MAX + 257 / 2 < 257; }
 
 void encode_global_brightness(uint8_t *frame, uint16_t red, uint16_t green, uint16_t blue) {
   const uint16_t peak = std::max({red, green, blue});
@@ -25,14 +32,13 @@ void encode_global_brightness(uint8_t *frame, uint16_t red, uint16_t green, uint
   frame[0] = FRAME_START | global;
   for (size_t i = 0; i < 3; i++) {
     uint32_t level = std::min<uint32_t>((levels[i] * uint32_t(GLOBAL_BRIGHTNESS_MAX) + divisor / 2) / divisor, 255);
-    // Below the lowest step only the strongest channels round to 0, and they must keep the LED lit
-    if (level == 0 && levels[i] == peak)
+    // Only a peak below the lowest step rounds to 0, and the strongest channels must keep the LED lit
+    if (levels[i] == peak && below_lowest_step(peak))
       level = 1;
     frame[i + 1] = level;
   }
 }
 
-#ifdef USE_SPI_LED_STRIP_GLOBAL_BRIGHTNESS
 /// The frame byte of a channel: blue, green and red follow the global brightness byte
 static inline uint8_t frame_offset(uint8_t channel) { return 3 - channel; }
 
@@ -84,7 +90,7 @@ void GlobalBrightnessColorAccessor::set(int32_t index, Color color) {
   const uint32_t peak = std::max({red, green, blue});
   // Below the lowest step every channel rounds to 0, and the 16-bit levels are too coarse to tell which
   // channels are the strongest: light the ones the 8-bit correction keeps lit for a dark pixel
-  if (peak != 0 && peak * GLOBAL_BRIGHTNESS_MAX + 257 / 2 < 257) {
+  if (peak != 0 && below_lowest_step(peak)) {
     color.white = 0;
     const Color dark = correction->color_correct(color);
     frame[0] = FRAME_START | 1;

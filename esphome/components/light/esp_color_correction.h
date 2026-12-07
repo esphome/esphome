@@ -65,15 +65,10 @@ class ESPColorCorrection {
         this->gamma_correct_(esp_scale8_twice(value, this->max_brightness_[channel], this->local_brightness_)));
   }
   /// The corrected level of one channel at the 16 bits of the gamma table, for an output that shows more than
-  /// the 8 bits color_correct_channel() rounds it to. 0 only for a channel that is off.
+  /// the 8 bits color_correct_channel() rounds it to. 0 only for a channel that is off. It does not apply the
+  /// power estimation current limit, so an output that uses it must not set max_current_ma.
   inline uint16_t color_correct_channel_16(uint8_t channel, uint8_t value) const ESPHOME_ALWAYS_INLINE {
-    uint16_t level =
-        this->gamma_level_(esp_scale8_twice(value, this->max_brightness_[channel], this->local_brightness_));
-#ifdef USE_LIGHT_POWER_ESTIMATION
-    if (level != 0)
-      level = std::max<uint16_t>((uint32_t(level) * (this->power_brightness_ + 1)) >> 8, 1);
-#endif
-    return level;
+    return this->gamma_level_(esp_scale8_twice(value, this->max_brightness_[channel], this->local_brightness_));
   }
 
   inline Color color_uncorrect(Color raw_color) const {

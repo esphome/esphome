@@ -15,12 +15,12 @@ static constexpr size_t frame_size(uint16_t num_leds) { return num_leds * 4 + BU
 /// The frame plus one effect byte per LED
 static constexpr size_t buffer_bytes(uint16_t num_leds) { return frame_size(num_leds) + num_leds; }
 
+#ifdef USE_SPI_LED_STRIP_GLOBAL_BRIGHTNESS
 /// Split 16-bit linear levels into one LED's 4 frame bytes: the global brightness byte, then blue, green and red.
 /// The 5-bit global brightness is the smallest that keeps the levels within 8 bits, so that
 /// (global / 31) * (level / 255) is as close to level16 / 65535 as 13 bits allow. A lit LED stays lit.
 void encode_global_brightness(uint8_t *frame, uint16_t red, uint16_t green, uint16_t blue);
 
-#ifdef USE_SPI_LED_STRIP_GLOBAL_BRIGHTNESS
 /// Writes each LED's colour at 16 bits, split by encode_global_brightness() between the global brightness and
 /// the colour levels. Raw levels are what the LED shows on an 8-bit scale at full global brightness.
 class GlobalBrightnessColorAccessor final : public light::BufferColorAccessor {
