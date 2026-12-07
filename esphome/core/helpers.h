@@ -2156,6 +2156,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
   // which combined with flat address spaces on all ESPHome targets means no trap representations.
   static_assert(sizeof(void *) == sizeof(std::uintptr_t), "void* must be the same size as uintptr_t");
   // The inline path calls a copy of the callable, so a returned reference could point into it.
+  // The same holds for a pointer into the callable's own captures; return values, not addresses of captures.
   static_assert(!std::is_reference_v<R>, "Callback cannot return a reference");
 
   R (*fn_)(void *, Ts...){nullptr};
@@ -2163,6 +2164,15 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
 
   /// Invoke the callback. Only valid on Callbacks created via create(), never on default-constructed instances.
   R call(Ts... args) const { return this->fn_(this->ctx_, std::forward<Ts>(args)...); }
+
+  /// Call fn; a void Callback drops any result, others convert it implicitly as std::function did.
+  template<typename Fn> static R invoke_target(Fn &fn, Ts &...args) {
+    if constexpr (std::is_void_v<R>) {
+      std::invoke(fn, args...);
+    } else {
+      return std::invoke(fn, args...);
+    }
+  }
 
   /// Whether create() stores F inline in the ctx pointer. The inline path invokes a copy, so a
   /// callable that mutates its captures (a mutable lambda) is kept whole on the heap instead.
@@ -2192,7 +2202,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
           void *ptr;
           DecayF fn;
         } stored{c};
-        return static_cast<R>(std::invoke(stored.fn, args...));
+        return invoke_target(stored.fn, args...);
       };
       return cb;
     } else {
@@ -2200,7 +2210,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
       // Intentionally never freed: callbacks in ESPHome are registered during setup()
       // and live for device lifetime. Same lifetime as the previous std::function approach.
       auto *stored = new DecayF(std::forward<F>(callable));
-      return {[](void *c, Ts... args) -> R { return static_cast<R>(std::invoke(*static_cast<DecayF *>(c), args...)); },
+      return {[](void *c, Ts... args) -> R { return invoke_target(*static_cast<DecayF *>(c), args...); },
               static_cast<void *>(stored)};
     }
   }
@@ -2218,7 +2228,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
     auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); }},  // NOLINT(cppcoreguidelines-owning-memory)
                           std::forward<F>(callable)};
     return {[](void *c, Ts... args) -> R {
-              return static_cast<R>(std::invoke(static_cast<Boxed *>(static_cast<Box *>(c))->fn, args...));
+              return invoke_target(static_cast<Boxed *>(static_cast<Box *>(c))->fn, args...);
             },
             static_cast<Box *>(box)};
   }
