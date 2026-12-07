@@ -218,7 +218,7 @@ void FUSB302B::run_task_() {
   while (true) {
     uint32_t wait_ms = CC_POLL_INTERVAL_MS;
     if (this->attached_) {
-      // Ends a stalled request sequence after its timeout. Without the pin nothing else does that while idle.
+      // The only call that ends a stalled request sequence while nothing else is pending
       const bool ams_active = this->check_ams_();
       if (this->interrupt_pin_ == nullptr) {
         wait_ms = ATTACHED_POLL_INTERVAL_MS;
