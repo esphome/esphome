@@ -142,8 +142,11 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
   }
   const bool busy = this->len_ != 0;
   // Only passes closer than the frame gap tell a frame end from a steady stream, as some drivers give no byte times.
+  // Bytes off a wire that came by themselves, not as a full driver batch, are watched for the whole gap: below about
+  // 1750 baud it is longer than the slow loop, which would see the last byte too late to find the next frame's start.
   const bool fast = (this->cut_ || (busy && this->block_len_ == 0)) && !this->stalled_ &&
-                    remaining(now_us - this->last_rx_us_, this->rx_gap_us_()) < FAST_WAIT_US;
+                    ((this->from_wire_ && !this->batched_) ||
+                     remaining(now_us - this->last_rx_us_, this->rx_gap_us_()) < FAST_WAIT_US);
   this->fast_.set(fast);
   uint32_t wait_us = 0;
   if (!fast && this->block_len_ != 0 && !this->stalled_) {

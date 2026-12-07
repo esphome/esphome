@@ -877,6 +877,41 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenBytesComeOneByOne) {
   }
 }
 
+TEST(UARTBridge, FramesAtTheModbusGapStayApartAtTwelveHundredBaud) {
+  // At 1200 baud a character takes 8334 us and the gap is 29169 us, longer than the 16 ms loop. Bytes come one by
+  // one; the loop passes every 100 us while the pipe asks for it, else every 16 ms. A last byte seen up to 16 ms late
+  // would leave the next frame, sent after 3.5 quiet characters, inside the gap and joined to the first.
+  static constexpr uint32_t CHAR_1200_US = 8334;
+  static constexpr uint32_t SLOW_PASS_US = 16000;
+  const auto first = frame(8);
+  const auto second = frame(8, 0x80);
+  for (uint32_t offset = 0; offset < SLOW_PASS_US; offset += 1000) {
+    SCOPED_TRACE(offset);
+    const uint8_t before = FastLoopRequests::count();
+    Link<> link(1200, 1200, FROM_WIRE | TO_WIRE);
+    auto &[a, b, pipe] = link;
+    b.room = UARTBridgePipe::BLOCK_SIZE;
+    std::vector<uint32_t> at;
+    uint32_t t = offset;
+    for (size_t i = 0; i < first.size() + second.size(); i++) {
+      t += CHAR_1200_US + (i == first.size() ? 29169 : 0);
+      at.push_back(t);
+    }
+    std::vector<uint8_t> bytes(first);
+    bytes.insert(bytes.end(), second.begin(), second.end());
+    size_t next = 0;
+    for (uint32_t now = 0; now<at.back() + 200000; now += FastLoopRequests::count()> before ? PASS_US : SLOW_PASS_US) {
+      for (; next < bytes.size() && at[next] <= now; next++) {
+        a.rx.push_back(bytes[next]);
+      }
+      b.clock_us = now;
+      pipe.poll(now);
+    }
+    EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{8, 8}));
+    EXPECT_EQ(b.joined(), bytes);
+  }
+}
+
 TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenTheDriverHandsOverBursts) {
   // The ESP32 driver at 115200 hands over 114 bytes once that many are in (10 ms) or the rest 2 quiet characters
   // after the last byte, so the next frame shows up only when it is complete or 114 bytes long.
