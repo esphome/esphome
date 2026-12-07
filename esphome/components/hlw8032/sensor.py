@@ -52,11 +52,8 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_POWER, var.set_power_sensor)
-    await sensors(CONF_APPARENT_POWER, var.set_apparent_power_sensor)
-    await sensors(CONF_POWER_FACTOR, var.set_power_factor_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_VOLTAGE, CONF_CURRENT, CONF_POWER, CONF_APPARENT_POWER, CONF_POWER_FACTOR
+    )
     cg.add(var.set_current_resistor(config[CONF_CURRENT_RESISTOR]))
     cg.add(var.set_voltage_divider(config[CONF_VOLTAGE_DIVIDER]))
