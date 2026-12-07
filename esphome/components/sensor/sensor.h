@@ -27,6 +27,116 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
  public: \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
+/// Log a run of count sensor pointers declared next to each other by SUB_SENSORS(); used by its dump method.
+#ifdef USE_ESP8266
+/// labels is one flash string with a NUL after each label.
+void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, uint8_t count);
+#else
+/// One label pointer per sensor, so each label can share storage with an identical string.
+void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, uint8_t count);
+#endif
+
+/**
+ * Declare a run of sub-sensors, each as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which logs them all
+ * with LOG_SENSOR("  ", label, ...) output in one call:
+ *
+ *   SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"))
+ *   ...
+ *   this->dump_sub_sensors_(TAG);
+ *
+ * One macro declares every member, so they stay next to each other in declaration order. Up to 48 entries,
+ * one run per class.
+ */
+#define SUB_SENSORS(...) \
+ protected: \
+  ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_MEMBER_, __VA_ARGS__) \
+  void dump_sub_sensors_(const char *tag) const { \
+    ESPHOME_SUB_SENSORS_LABELS_(__VA_ARGS__) \
+    sensor::log_sub_sensors(tag, LABELS, &this->ESPHOME_SUB_SENSORS_FIRST_(__VA_ARGS__), \
+                            0 ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_ONE_, __VA_ARGS__)); \
+  } \
+\
+ public: \
+  ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_SETTER_, __VA_ARGS__)
+
+#define ESPHOME_SUB_SENSORS_MEMBER_(name, label) sensor::Sensor *name##_sensor_{nullptr};
+#define ESPHOME_SUB_SENSORS_SETTER_(name, label) \
+  void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
+#define ESPHOME_SUB_SENSORS_ONE_(name, label) +1
+#define ESPHOME_SUB_SENSORS_NAME_(name, label) name##_sensor_
+#define ESPHOME_SUB_SENSORS_FIRST_(first, ...) ESPHOME_SUB_SENSORS_NAME_ first
+#ifdef USE_ESP8266
+#define ESPHOME_SUB_SENSORS_PACKED_(name, label) label "\0"
+#define ESPHOME_SUB_SENSORS_LABELS_(...) \
+  static constexpr char LABELS[] PROGMEM = ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_PACKED_, __VA_ARGS__);
+#else
+#define ESPHOME_SUB_SENSORS_LABEL_(name, label) label,
+#define ESPHOME_SUB_SENSORS_LABELS_(...) \
+  static constexpr const char *const LABELS[] = {ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_LABEL_, __VA_ARGS__)};
+#endif
+
+// Apply m to each (name, label) entry; bounded to 48 entries.
+#define ESPHOME_SUB_SENSORS_CAT_(a, b) a##b
+#define ESPHOME_SUB_SENSORS_CAT(a, b) ESPHOME_SUB_SENSORS_CAT_(a, b)
+#define ESPHOME_SUB_SENSORS_COUNT_(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, \
+                                   _19, _20, _21, _22, _23, _24, _25, _26, _27, _28, _29, _30, _31, _32, _33, _34, \
+                                   _35, _36, _37, _38, _39, _40, _41, _42, _43, _44, _45, _46, _47, _48, n, ...) \
+  n
+#define ESPHOME_SUB_SENSORS_EACH_(m, ...) \
+  ESPHOME_SUB_SENSORS_CAT( \
+      ESPHOME_SUB_SENSORS_EACH_, \
+      ESPHOME_SUB_SENSORS_COUNT_(__VA_ARGS__, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, \
+                                 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, \
+                                 9, 8, 7, 6, 5, 4, 3, 2, 1))(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_1(m, x) m x
+#define ESPHOME_SUB_SENSORS_EACH_2(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_1(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_3(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_2(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_4(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_3(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_5(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_4(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_6(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_5(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_7(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_6(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_8(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_7(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_9(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_8(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_10(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_9(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_11(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_10(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_12(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_11(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_13(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_12(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_14(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_13(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_15(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_14(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_16(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_15(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_17(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_16(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_18(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_17(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_19(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_18(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_20(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_19(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_21(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_20(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_22(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_21(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_23(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_22(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_24(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_23(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_25(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_24(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_26(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_25(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_27(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_26(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_28(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_27(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_29(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_28(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_30(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_29(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_31(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_30(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_32(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_31(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_33(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_32(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_34(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_33(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_35(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_34(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_36(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_35(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_37(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_36(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_38(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_37(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_39(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_38(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_40(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_39(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_41(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_40(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_42(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_41(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_43(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_42(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_44(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_43(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_45(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_44(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_46(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_45(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_47(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_46(m, __VA_ARGS__)
+#define ESPHOME_SUB_SENSORS_EACH_48(m, x, ...) m x ESPHOME_SUB_SENSORS_EACH_47(m, __VA_ARGS__)
+
 /// Declare set_<name>_sensor(idx, sensor), storing into this->array[idx].field; the class declares the array.
 #define SUB_SENSOR_INDEXED(name, array, field) \
  public: \

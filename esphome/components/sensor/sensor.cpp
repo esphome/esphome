@@ -1,5 +1,6 @@
 #include "sensor.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/controller_registry.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
@@ -7,6 +8,22 @@
 namespace esphome::sensor {
 
 ESPHOME_LOG_TAG(TAG, "sensor");
+
+#ifdef USE_ESP8266
+void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, uint8_t count) {
+  do {
+    log_sensor(tag, "  ", labels, *sensors++);
+    while (progmem_read_byte(reinterpret_cast<const uint8_t *>(labels++)) != 0) {
+    }
+  } while (--count);
+}
+#else
+void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, uint8_t count) {
+  do {
+    log_sensor(tag, "  ", *labels++, *sensors++);
+  } while (--count);
+}
+#endif
 
 // Function implementation of LOG_SENSOR macro to reduce code size
 void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *obj) {
