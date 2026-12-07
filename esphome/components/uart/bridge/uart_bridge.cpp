@@ -238,6 +238,10 @@ void UARTBridgePipe::collect_(uint32_t now_us) {
 
 void UARTBridgePipe::on_block(const uint8_t *data, size_t len) {
   if (this->to_virtual_) {
+    if (!this->to_->is_connected()) {
+      this->drop_(len, LOG_STR("Destination not connected"));
+      return;
+    }
     this->to_->write_array(data, len);
     return;
   }

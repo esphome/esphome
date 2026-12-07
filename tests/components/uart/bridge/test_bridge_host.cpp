@@ -71,8 +71,10 @@ class VirtualEnd : public VirtualUARTComponent<1> {
  public:
   void write_array(const uint8_t *data, size_t len) override { this->writes.emplace_back(data, data + len); }
   UARTFlushResult flush() override { return UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
+  bool is_connected() override { return this->connected; }
 
   std::vector<std::vector<uint8_t>> writes;
+  bool connected{true};
 };
 
 // Reads how many requests for full-speed loop passes are open.
@@ -963,6 +965,19 @@ TEST(UARTBridge, TwoVirtualEndsNeedNoLoop) {
   b.inject_rx(reply.data(), reply.size());
   ASSERT_EQ(a.writes.size(), 1u);
   EXPECT_EQ(a.writes[0], reply);
+}
+
+TEST(UARTBridge, PushForAVirtualDestinationThatIsNotConnectedIsDropped) {
+  VirtualEnd a;
+  VirtualEnd b;
+  b.connected = false;
+  UARTBridge bridge(&a, &b);
+  bridge.set_virtual_a(&a);
+  bridge.set_virtual_b(&b);
+  bridge.setup();
+  const auto request = frame(8);
+  a.inject_rx(request.data(), request.size());
+  EXPECT_TRUE(b.writes.empty());
 }
 
 TEST(UARTBridge, HardwareEndKeepsTheLoop) {
