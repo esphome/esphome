@@ -376,6 +376,50 @@ TEST_F(Rfc2217ClientTest, PayloadBeforeALineChangeLeavesFirst) {
   EXPECT_EQ(pipe.buf_[pipe.n_ - 1], 0x43);
 }
 
+TEST_F(Rfc2217ClientTest, ReloadBeforeComPortKeepsThePayloadBehindTheSettings) {
+  Pipe pipe;
+  Client client(&pipe);
+  client.loop();
+  pipe.clear();
+  const uint8_t data[] = {0x41};
+  client.write_array(data, sizeof(data));
+  client.reload();
+  pipe.feed(DO_COM_PORT);
+  client.loop();
+  // The server's line is unknown until the first settings, so they still go first.
+  ASSERT_EQ(pipe.n_, sizeof(SETTINGS) + sizeof(data));
+  EXPECT_EQ(std::memcmp(pipe.buf_, SETTINGS, sizeof(SETTINGS)), 0);
+  EXPECT_EQ(pipe.buf_[pipe.n_ - 1], 0x41);
+}
+
+TEST_F(Rfc2217ClientTest, BytesBetweenTwoUnsentLineChangesWaitForTheLast) {
+  Pipe pipe;
+  Client client(&pipe);
+  accept(pipe, client);
+  pipe.feed(SERVER_SUSPEND);
+  client.loop();
+  const uint8_t before[] = {0x41};
+  const uint8_t between[] = {0x42};
+  const uint8_t after[] = {0x43};
+  client.write_array(before, sizeof(before));
+  client.set_baud_rate(19200);
+  client.reload();
+  client.write_array(between, sizeof(between));
+  client.set_baud_rate(115200);
+  client.reload();
+  client.write_array(after, sizeof(after));
+  pipe.feed(SERVER_RESUME);
+  client.loop();
+  client.loop();
+  // 19200 is never sent: byte 0x42 leaves on the line asked for last, not on the one before both changes.
+  const uint8_t baud[] = {0xFF, 0xFA, 0x2C, 0x01, 0x00, 0x01, 0xC2, 0x00, 0xFF, 0xF0};
+  ASSERT_EQ(pipe.n_, sizeof(before) + sizeof(SETTINGS) + sizeof(between) + sizeof(after));
+  EXPECT_EQ(pipe.buf_[0], 0x41);
+  EXPECT_EQ(std::memcmp(pipe.buf_ + sizeof(before), baud, sizeof(baud)), 0);
+  EXPECT_EQ(pipe.buf_[pipe.n_ - 2], 0x42);
+  EXPECT_EQ(pipe.buf_[pipe.n_ - 1], 0x43);
+}
+
 TEST_F(Rfc2217ClientTest, BytesSentBeforeTheCloseStayReadable) {
   Pipe pipe;
   Client client(&pipe);

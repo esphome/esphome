@@ -63,8 +63,12 @@ bool Rfc2217Client::tx_held_() const {
 }
 
 void Rfc2217Client::request_settings_() {
+  // Settings not sent yet keep their fence: the first settings after a connect still go before any payload, and the
+  // bytes written between two unsent changes leave on the line asked for last.
+  if (!this->settings_pending_) {
+    this->settings_fence_ = this->tx_len_;
+  }
   this->settings_pending_ = true;
-  this->settings_fence_ = this->tx_len_;
   this->send_settings_();
 }
 

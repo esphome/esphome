@@ -236,7 +236,7 @@ class Rfc2217Client : public uart::VirtualUARTComponent<CLIENT_RX_SIZE>, public 
 #endif
 
  protected:
-  /// The bytes written so far leave on the old line, the later ones after the new settings.
+  /// The bytes written before the first unsent change leave on the old line, the later ones after the new settings.
   void request_settings_();
   void send_settings_();
   void send_tx_();
