@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace esphome::uart::testing {
@@ -69,6 +70,8 @@ class WireUart : public UARTComponent {
 // A virtual end that records each write as one block.
 class VirtualEnd : public VirtualUARTComponent<1> {
  public:
+  explicit VirtualEnd(uint32_t baud = 0) { this->set_baud_rate(baud); }
+
   void write_array(const uint8_t *data, size_t len) override { this->writes.emplace_back(data, data + len); }
   UARTFlushResult flush() override { return UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
   bool is_connected() override { return this->connected; }
@@ -80,6 +83,31 @@ class VirtualEnd : public VirtualUARTComponent<1> {
 // Reads how many requests for full-speed loop passes are open.
 struct FastLoopRequests : public HighFrequencyLoopRequester {
   static uint8_t count() { return num_requests; }
+};
+
+enum LinkEnds : uint8_t { FROM_WIRE = 1 << 0, TO_WIRE = 1 << 1 };
+
+// The source a, the destination b and the pipe from a to b, set up. A VirtualEnd pushes or takes whole blocks; a
+// WireUart is read or timed as a line only when `ends` says so. Call pipe.setup() again after changing a's driver
+// settings.
+template<typename From = WireUart, typename To = WireUart> struct Link {
+  Link(uint32_t from_baud, uint32_t to_baud, uint8_t ends) : a(from_baud), b(to_baud), pipe(&a, &b) {
+    if constexpr (std::is_same_v<From, VirtualEnd>) {
+      this->pipe.set_from_virtual(&this->a);
+    } else if ((ends & FROM_WIRE) != 0) {
+      this->pipe.set_from_wire();
+    }
+    if constexpr (std::is_same_v<To, VirtualEnd>) {
+      this->pipe.set_to_virtual();
+    } else if ((ends & TO_WIRE) != 0) {
+      this->pipe.set_to_wire();
+    }
+    this->pipe.setup();
+  }
+
+  From a;
+  To b;
+  UARTBridgePipe pipe;
 };
 
 static std::vector<uint8_t> frame(size_t len, uint8_t first = 0) {
@@ -98,30 +126,52 @@ static constexpr uint32_t WIRE_8_AT_9600_US = 8334;
 static constexpr uint32_t MIN_GAP_US = 1750;
 static constexpr uint32_t CHUNKED_GAP_US = 50000;
 
-TEST(UARTBridge, BlockLeavesOnlyAfterTheGap) {
-  WireUart a(9600);
-  WireUart b(9600);
-  b.room = 128;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.setup();
-  EXPECT_EQ(pipe.frame_gap_us(), GAP_9600_US);
-  a.receive(8);
-  EXPECT_TRUE(pipe.poll(1000));
-  EXPECT_TRUE(pipe.poll(1000 + GAP_9600_US - 1));
-  EXPECT_TRUE(b.writes.empty());
-  EXPECT_FALSE(pipe.poll(1000 + GAP_9600_US));
-  ASSERT_EQ(b.writes.size(), 1u);
-  EXPECT_EQ(b.writes[0], frame(8));
+// A frame in one or two pieces leaves as one block once the source has been quiet for the frame gap after the last.
+struct FrameGapCase {
+  const char *name;
+  uint32_t from_baud;
+  uint8_t ends;
+  uint32_t gap_us;
+  size_t first;
+  // A second piece `pause_us` after the first, inside the gap.
+  size_t second;
+  uint32_t pause_us;
+};
+
+TEST(UARTBridge, BlockLeavesOnlyAfterTheFrameGap) {
+  static constexpr FrameGapCase CASES[] = {
+      {"9600 baud", 9600, FROM_WIRE, GAP_9600_US, 8, 0, 0},
+      {"pieces inside the gap", 9600, FROM_WIRE, GAP_9600_US, 5, 3, 3000},
+      // At 115200 a pause of 500 us inside a frame is allowed (1.5 characters are 750 us there).
+      {"at least 1750 us above 19200 baud", 115200, FROM_WIRE, MIN_GAP_US, 50, 159, 500},
+      // tcp_uart: bytes come in chunks, so 20 ms between two parts of one frame is normal; its baud rate is not used.
+      {"source that is not a line waits like the modbus hub", 9600, 0, CHUNKED_GAP_US, 10, 10, 20000},
+      {"source without baud rate uses the chunk gap", 0, FROM_WIRE, CHUNKED_GAP_US, 10, 0, 0},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    Link<> link(c.from_baud, 9600, c.ends);
+    auto &[a, b, pipe] = link;
+    EXPECT_EQ(pipe.frame_gap_us(), c.gap_us);
+    a.receive(c.first);
+    EXPECT_TRUE(pipe.poll(0));
+    if (c.second != 0) {
+      pipe.poll(c.pause_us);
+      a.receive(c.second, static_cast<uint8_t>(c.first));
+      pipe.poll(c.pause_us);
+    }
+    EXPECT_TRUE(pipe.poll(c.pause_us + c.gap_us - 1));
+    EXPECT_TRUE(b.writes.empty());
+    EXPECT_FALSE(pipe.poll(c.pause_us + c.gap_us));
+    ASSERT_EQ(b.writes.size(), 1u);
+    EXPECT_EQ(b.writes[0], frame(c.first + c.second));
+  }
 }
 
 TEST(UARTBridge, IdlePassOnlyAsksForBytes) {
   const uint8_t before = FastLoopRequests::count();
-  WireUart a(9600);
-  WireUart b(9600);
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.setup();
+  Link<> link(9600, 9600, FROM_WIRE);
+  auto &[a, b, pipe] = link;
   EXPECT_FALSE(pipe.poll());
   a.receive(8);
   EXPECT_TRUE(pipe.poll());
@@ -133,52 +183,10 @@ TEST(UARTBridge, IdlePassOnlyAsksForBytes) {
   EXPECT_EQ(FastLoopRequests::count(), before);
 }
 
-TEST(UARTBridge, PiecesInsideTheGapFormOneBlock) {
-  WireUart a(9600);
-  WireUart b(9600);
-  b.room = 128;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.setup();
-  a.receive(5);
-  pipe.poll(0);
-  a.receive(3, 5);
-  pipe.poll(3000);
-  pipe.poll(3000 + GAP_9600_US - 1);
-  EXPECT_TRUE(b.writes.empty());
-  pipe.poll(3000 + GAP_9600_US);
-  ASSERT_EQ(b.writes.size(), 1u);
-  EXPECT_EQ(b.writes[0], frame(8));
-}
-
-TEST(UARTBridge, GapIsAtLeast1750usAbove19200Baud) {
-  // At 115200 a pause of 500 us inside a frame is allowed (1.5 characters are 750 us there).
-  WireUart a(115200);
-  VirtualEnd b;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_virtual();
-  pipe.setup();
-  EXPECT_EQ(pipe.frame_gap_us(), MIN_GAP_US);
-  a.receive(50);
-  pipe.poll(0);
-  pipe.poll(500);
-  a.receive(159, 50);
-  pipe.poll(500);
-  pipe.poll(500 + MIN_GAP_US - 1);
-  EXPECT_TRUE(b.writes.empty());
-  pipe.poll(500 + MIN_GAP_US);
-  ASSERT_EQ(b.writes.size(), 1u);
-  EXPECT_EQ(b.writes[0], frame(209));
-}
-
 TEST(UARTBridge, FullBlockLeavesWithoutWaiting) {
-  WireUart a(9600);
-  WireUart b(9600);
+  Link<> link(9600, 9600, FROM_WIRE);
+  auto &[a, b, pipe] = link;
   b.room = 1024;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.setup();
   a.receive(300);
   pipe.poll(0);
   ASSERT_EQ(b.writes.size(), 1u);
@@ -194,13 +202,10 @@ TEST(UARTBridge, FullDriverBatchWaitsForTheRestOfTheFrame) {
   // ESP32 at 9600 with rx_full_threshold 8 and rx_timeout 2: the driver hands over 9 bytes once more than 8 are in.
   // The last 8 bytes of a 17-byte reply show up after 8 characters plus the rx timeout (about 2.4 characters on the
   // ESP32) and some interrupt latency: 10937 us later.
-  WireUart a(9600);
-  VirtualEnd b;
+  Link<WireUart, VirtualEnd> link(9600, 0, FROM_WIRE);
+  auto &[a, b, pipe] = link;
   a.set_rx_full_threshold(8);
   a.set_rx_timeout(2);
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_virtual();
   pipe.setup();
   a.receive(9);
   uint32_t t = 0;
@@ -216,47 +221,9 @@ TEST(UARTBridge, FullDriverBatchWaitsForTheRestOfTheFrame) {
   EXPECT_EQ(b.writes[0], frame(17));
 }
 
-TEST(UARTBridge, SourceThatIsNotALineWaitsLikeTheModbusHub) {
-  // tcp_uart: bytes come in chunks, so 20 ms between two parts of one frame is normal; its baud rate is not used.
-  WireUart a(9600);
-  VirtualEnd b;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_to_virtual();
-  pipe.setup();
-  EXPECT_EQ(pipe.frame_gap_us(), CHUNKED_GAP_US);
-  a.receive(10);
-  pipe.poll(0);
-  pipe.poll(20000);
-  a.receive(10, 10);
-  pipe.poll(20000);
-  pipe.poll(20000 + CHUNKED_GAP_US - 1);
-  EXPECT_TRUE(b.writes.empty());
-  pipe.poll(20000 + CHUNKED_GAP_US);
-  ASSERT_EQ(b.writes.size(), 1u);
-  EXPECT_EQ(b.writes[0], frame(20));
-}
-
-TEST(UARTBridge, SourceWithoutBaudRateUsesTheChunkGap) {
-  WireUart a(0);
-  WireUart b(9600);
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.setup();
-  EXPECT_EQ(pipe.frame_gap_us(), CHUNKED_GAP_US);
-  a.receive(10);
-  pipe.poll(0);
-  pipe.poll(CHUNKED_GAP_US);
-  ASSERT_EQ(b.writes.size(), 1u);
-  EXPECT_EQ(b.writes[0], frame(10));
-}
-
 TEST(UARTBridge, DestinationWithoutBaudRateGetsTheWholeBlock) {
-  WireUart a(9600);
-  WireUart b(0);
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_wire();
-  pipe.setup();
+  Link<> link(9600, 0, FROM_WIRE | TO_WIRE);
+  auto &[a, b, pipe] = link;
   a.receive(20);
   pipe.poll(0);
   pipe.poll(GAP_9600_US);
@@ -270,12 +237,8 @@ TEST(UARTBridge, DestinationWithoutBaudRateGetsTheWholeBlock) {
 }
 
 TEST(UARTBridge, UnknownRoomTakesTheWholeBlockInOneWrite) {
-  WireUart a(115200);
-  WireUart b(115200);
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_wire();
-  pipe.setup();
+  Link<> link(115200, 115200, FROM_WIRE | TO_WIRE);
+  auto &[a, b, pipe] = link;
   a.receive(200);
   pipe.poll(0);
   EXPECT_FALSE(pipe.poll(MIN_GAP_US));
@@ -285,12 +248,9 @@ TEST(UARTBridge, UnknownRoomTakesTheWholeBlockInOneWrite) {
 
 TEST(UARTBridge, SmallRoomFeedsTheRestOnLaterPasses) {
   const uint8_t before = FastLoopRequests::count();
-  WireUart a(9600);
-  WireUart b(9600);
+  Link<> link(9600, 9600, FROM_WIRE);
+  auto &[a, b, pipe] = link;
   b.room = 100;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.setup();
   a.receive(200);
   pipe.poll(0);
   pipe.poll(GAP_9600_US);
@@ -314,13 +274,9 @@ TEST(UARTBridge, SmallRoomFeedsTheRestOnLaterPasses) {
 TEST(UARTBridge, HardwareDestinationKeepsAFrameGapBetweenBlocks) {
   // 115200 in, 9600 out with a 128-byte FIFO: the second frame waits until the first has been on the 9600 wire for
   // 8 characters, plus 3.5 characters of silence.
-  WireUart a(115200);
-  WireUart b(9600);
+  Link<> link(115200, 9600, FROM_WIRE | TO_WIRE);
+  auto &[a, b, pipe] = link;
   b.room = 128;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_wire();
-  pipe.setup();
   uint32_t t = 0;
   for (int f = 0; f < 2; f++) {
     a.receive(8, static_cast<uint8_t>(f * 8));
@@ -343,13 +299,9 @@ TEST(UARTBridge, StreamCutIntoBlocksKeepsUpWithTheLine) {
   // 768 bytes at the line rate of 115200 baud: blocks cut at 256 bytes follow each other without a gap, so the
   // destination at the same rate never falls behind.
   const uint8_t before = FastLoopRequests::count();
-  WireUart a(115200);
-  WireUart b(115200);
+  Link<> link(115200, 115200, FROM_WIRE | TO_WIRE);
+  auto &[a, b, pipe] = link;
   b.room = UARTBridgePipe::BLOCK_SIZE;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_wire();
-  pipe.setup();
   // 256 characters of 10 bits at 115200 baud.
   const uint32_t block_us = 22223;
   uint32_t t = 1000000;
@@ -368,14 +320,10 @@ TEST(UARTBridge, StreamCutIntoBlocksKeepsUpWithTheLine) {
 
 TEST(UARTBridge, LongWaitForTheLineUsesNormalPasses) {
   const uint8_t before = FastLoopRequests::count();
-  VirtualEnd a;
-  WireUart b(9600);
+  Link<VirtualEnd, WireUart> link(0, 9600, TO_WIRE);
+  auto &[a, b, pipe] = link;
   // No room while the blocks are pushed, so the first goes out on a pass at a time the test sets.
   b.room = 0;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_virtual(&a);
-  pipe.set_to_wire();
-  pipe.setup();
   const auto first = frame(200);
   const auto second = frame(8, 0x80);
   a.inject_rx(first.data(), first.size());
@@ -397,13 +345,9 @@ TEST(UARTBridge, LongWaitForTheLineUsesNormalPasses) {
 }
 
 TEST(UARTBridge, VirtualSourcePushesTheWholeBlockAtOnce) {
-  VirtualEnd a;
-  WireUart b(9600);
+  Link<VirtualEnd, WireUart> link(0, 9600, TO_WIRE);
+  auto &[a, b, pipe] = link;
   b.room = 128;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_virtual(&a);
-  pipe.set_to_wire();
-  pipe.setup();
   const auto request = frame(8);
   a.inject_rx(request.data(), request.size());
   ASSERT_EQ(b.writes.size(), 1u);
@@ -413,14 +357,10 @@ TEST(UARTBridge, VirtualSourcePushesTheWholeBlockAtOnce) {
 
 TEST(UARTBridge, SecondPushIsItsOwnBlockAfterTheGap) {
   // A broadcast and the next request pushed in one call keep 3.5 characters of silence between them.
-  VirtualEnd a;
-  WireUart b(9600);
+  Link<VirtualEnd, WireUart> link(0, 9600, TO_WIRE);
+  auto &[a, b, pipe] = link;
   // No room while they are pushed, so the first goes out on a pass at a time the test sets.
   b.room = 0;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_virtual(&a);
-  pipe.set_to_wire();
-  pipe.setup();
   const auto broadcast = frame(13);
   const auto request = frame(8, 0x40);
   a.inject_rx(broadcast.data(), broadcast.size());
@@ -440,12 +380,9 @@ TEST(UARTBridge, SecondPushIsItsOwnBlockAfterTheGap) {
 }
 
 TEST(UARTBridge, PushThatDoesNotFitIsDroppedWhole) {
-  VirtualEnd a;
-  WireUart b(9600);
+  Link<VirtualEnd, WireUart> link(0, 9600, 0);
+  auto &[a, b, pipe] = link;
   b.room = 10;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_virtual(&a);
-  pipe.setup();
   const auto first = frame(200);
   const auto second = frame(100, 0x80);
   const auto third = frame(50, 0xC0);
@@ -464,12 +401,9 @@ TEST(UARTBridge, PushThatDoesNotFitIsDroppedWhole) {
 
 TEST(UARTBridge, PushThatFinishesThePendingBlockReleasesTheFastLoop) {
   const uint8_t before = FastLoopRequests::count();
-  VirtualEnd a;
-  WireUart b(9600);
+  Link<VirtualEnd, WireUart> link(0, 9600, 0);
+  auto &[a, b, pipe] = link;
   b.room = 4;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_virtual(&a);
-  pipe.setup();
   const auto first = frame(10);
   a.inject_rx(first.data(), first.size());
   EXPECT_EQ(FastLoopRequests::count(), before + 1);
@@ -486,13 +420,10 @@ TEST(UARTBridge, PushThatFinishesThePendingBlockReleasesTheFastLoop) {
 TEST(UARTBridge, DestinationNotConnectedDropsAndReleasesTheLoop) {
   // tcp_uart in server role while no client is connected.
   const uint8_t before = FastLoopRequests::count();
-  WireUart a(9600);
-  WireUart b(9600);
+  Link<> link(9600, 9600, FROM_WIRE);
+  auto &[a, b, pipe] = link;
   b.connected = false;
   b.room = 0;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.setup();
   a.receive(8);
   for (uint32_t t = 0; t < 100000; t += 1000) {
     pipe.poll(t);
@@ -511,13 +442,10 @@ TEST(UARTBridge, DestinationNotConnectedDropsAndReleasesTheLoop) {
 
 TEST(UARTBridge, PushForADestinationThatIsNotConnectedIsDropped) {
   const uint8_t before = FastLoopRequests::count();
-  VirtualEnd a;
-  WireUart b(9600);
+  Link<VirtualEnd, WireUart> link(0, 9600, 0);
+  auto &[a, b, pipe] = link;
   b.connected = false;
   b.room = 0;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_virtual(&a);
-  pipe.setup();
   const auto request = frame(8);
   a.inject_rx(request.data(), request.size());
   EXPECT_FALSE(pipe.poll(0));
@@ -531,13 +459,9 @@ TEST(UARTBridge, PushForADestinationThatIsNotConnectedIsDropped) {
 TEST(UARTBridge, DestinationThatTakesNothingIsDroppedAfterASecond) {
   // A connected destination that never has room, e.g. an output that only reads, or a UART whose driver failed.
   const uint8_t before = FastLoopRequests::count();
-  WireUart a(9600);
-  WireUart b(9600);
+  Link<> link(9600, 9600, FROM_WIRE | TO_WIRE);
+  auto &[a, b, pipe] = link;
   b.room = 0;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_wire();
-  pipe.setup();
   a.receive(8);
   pipe.poll(0);
   // A FIFO that is full for a moment keeps the fast passes; after 20 ms without room they stop.
@@ -575,11 +499,8 @@ class BlockingWire : public WireUart {
 };
 
 TEST(UARTBridge, BytesThatArriveDuringABlockingWriteAreTimedFromItsEnd) {
-  WireUart a(9600);
-  BlockingWire b(9600);
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.setup();
+  Link<WireUart, BlockingWire> link(9600, 9600, FROM_WIRE);
+  auto &[a, b, pipe] = link;
   a.receive(8);
   b.source = &a;
   b.last_byte = 7;
@@ -598,12 +519,8 @@ TEST(UARTBridge, BytesThatArriveDuringABlockingWriteAreTimedFromItsEnd) {
 }
 
 TEST(UARTBridge, PolledSourceGivesAVirtualDestinationTheWholeBlock) {
-  WireUart a(9600);
-  VirtualEnd b;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_virtual();
-  pipe.setup();
+  Link<WireUart, VirtualEnd> link(9600, 0, FROM_WIRE);
+  auto &[a, b, pipe] = link;
   a.receive(209);
   pipe.poll(0);
   pipe.poll(GAP_9600_US);
@@ -681,63 +598,55 @@ TEST(UARTBridge, LoneFrameArrivingByteByByteLeavesWhole) {
   // A driver that hands over each byte as it comes in (ESP8266 hardware serial, RP2040): a 64-byte frame is read over
   // many passes and leaves as one block.
   const auto reply = frame(64);
-  WireUart a(115200);
-  WireUart b(115200);
+  Link<> link(115200, 115200, FROM_WIRE | TO_WIRE);
+  auto &[a, b, pipe] = link;
   b.room = UARTBridgePipe::BLOCK_SIZE;
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_wire();
-  pipe.set_to_wire();
-  pipe.setup();
   play(pipe, a, b, {reply}, line_times({reply}, 1000, T35_115200_US));
   EXPECT_EQ(sizes(b.writes), std::vector<size_t>{64});
   EXPECT_EQ(b.joined(), reply);
 }
 
-TEST(UARTBridge, RequestsAtTheModbusGapStayApartWhenBytesComeOneByOne) {
-  // Two 8-byte requests 3.5 characters apart, from a driver that hands over each byte as it comes in. Whatever the
-  // offset between the line and the loop passes, and also with a busier loop that passes every 300 us, the destination
-  // gets two blocks.
-  const auto first = frame(8);
-  const auto second = frame(8, 0x40);
-  std::vector<uint8_t> both(first);
-  both.insert(both.end(), second.begin(), second.end());
-  for (uint32_t pass_us : {PASS_US, 3 * PASS_US}) {
-    for (uint32_t offset = 0; offset < pass_us; offset += pass_us / 10) {
-      SCOPED_TRACE(::testing::Message() << "pass " << pass_us << " us, offset " << offset << " us");
-      WireUart a(115200);
-      WireUart b(115200);
-      b.room = UARTBridgePipe::BLOCK_SIZE;
-      UARTBridgePipe pipe(&a, &b);
-      pipe.set_from_wire();
-      pipe.set_to_wire();
-      pipe.setup();
-      play(pipe, a, b, {first, second}, line_times({first, second}, 1000 + offset, T35_115200_US), pass_us);
-      EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{8, 8}));
-      EXPECT_EQ(b.joined(), both);
-    }
-  }
-}
+// Two frames 3.5 characters apart, from a driver that hands over each byte as it comes in. Whatever the offset between
+// the line and the loop passes, the destination gets two blocks.
+struct ModbusGapCase {
+  const char *name;
+  size_t first;
+  size_t second;
+  std::vector<uint32_t> passes_us;
+  // Least time between the two writes on the destination, or 0.
+  uint32_t min_write_gap_us;
+};
 
-TEST(UARTBridge, LongRepliesAtTheModbusGapStayWholeWhenBytesComeOneByOne) {
-  // Two replies of 255 bytes (125 registers) 3.5 characters apart, byte by byte as above. If the first byte of the
-  // second reply went out with the first, the rest of it would wait for its own gap: a pause of more than 1.5
-  // characters inside the second reply on the destination line.
-  const auto first = frame(255);
-  const auto second = frame(255, 0x80);
-  std::vector<uint8_t> both(first);
-  both.insert(both.end(), second.begin(), second.end());
-  for (uint32_t offset = 0; offset < PASS_US; offset += 10) {
-    SCOPED_TRACE(offset);
-    WireUart a(115200);
-    WireUart b(115200);
-    b.room = UARTBridgePipe::BLOCK_SIZE;
-    UARTBridgePipe pipe(&a, &b);
-    pipe.set_from_wire();
-    pipe.set_to_wire();
-    pipe.setup();
-    play(pipe, a, b, {first, second}, line_times({first, second}, 1000 + offset, T35_115200_US));
-    EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{255, 255}));
-    EXPECT_EQ(b.joined(), both);
+TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenBytesComeOneByOne) {
+  const ModbusGapCase cases[] = {
+      // Also with a busier loop that passes every 300 us.
+      {"two 8-byte requests", 8, 8, {PASS_US, 3 * PASS_US}, 0},
+      // 255 bytes are 125 registers. If the first byte of the second reply went out with the first, the rest of it
+      // would wait for its own gap: a pause of more than 1.5 characters inside the second reply on the destination.
+      {"two long replies", 255, 255, {PASS_US}, 0},
+      // A 256-byte frame fills one block, so its length cannot tell whether more follows. The next frame waits until
+      // the first one is out, 256 characters of 87 us (22223 us), and the line was quiet for 3.5 characters.
+      {"frame that fills a block, then a request", 256, 8, {PASS_US, 3 * PASS_US}, 22223 + T35_115200_US},
+  };
+  for (const auto &c : cases) {
+    const auto first = frame(c.first);
+    const auto second = frame(c.second, 0x80);
+    std::vector<uint8_t> both(first);
+    both.insert(both.end(), second.begin(), second.end());
+    for (uint32_t pass_us : c.passes_us) {
+      for (uint32_t offset = 0; offset < pass_us; offset += pass_us / 10) {
+        SCOPED_TRACE(::testing::Message() << c.name << ", pass " << pass_us << " us, offset " << offset << " us");
+        Link<> link(115200, 115200, FROM_WIRE | TO_WIRE);
+        auto &[a, b, pipe] = link;
+        b.room = UARTBridgePipe::BLOCK_SIZE;
+        play(pipe, a, b, {first, second}, line_times({first, second}, 1000 + offset, T35_115200_US), pass_us);
+        ASSERT_EQ(sizes(b.writes), (std::vector<size_t>{c.first, c.second}));
+        EXPECT_EQ(b.joined(), both);
+        if (c.min_write_gap_us != 0) {
+          EXPECT_GE(b.write_us[1] - b.write_us[0], c.min_write_gap_us);
+        }
+      }
+    }
   }
 }
 
@@ -749,40 +658,14 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenTheDriverHandsOverBursts) {
     const auto second = frame(len, 0x80);
     for (uint32_t offset = 0; offset < PASS_US; offset += 10) {
       SCOPED_TRACE(offset);
-      WireUart a(115200);
-      WireUart b(115200);
+      Link<> link(115200, 115200, FROM_WIRE | TO_WIRE);
+      auto &[a, b, pipe] = link;
       b.room = UARTBridgePipe::BLOCK_SIZE;
       a.set_rx_full_threshold(114);
       a.set_rx_timeout(2);
-      UARTBridgePipe pipe(&a, &b);
-      pipe.set_from_wire();
-      pipe.set_to_wire();
       pipe.setup();
       play(pipe, a, b, {first, second}, in_bursts(line_times({first, second}, 1000 + offset, T35_115200_US), 114));
       EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{len, len}));
-    }
-  }
-}
-
-TEST(UARTBridge, FrameThatFillsABlockStaysApartFromTheNextOne) {
-  // A 256-byte frame fills one block, so its length cannot tell whether more follows. The source then stays quiet for
-  // 3.5 characters, so the next 8-byte frame is a frame of its own: on the destination it waits until the first one is
-  // out, 256 characters of 87 us (22223 us), and the line was quiet for 3.5 characters.
-  const auto first = frame(256);
-  const auto second = frame(8, 0x40);
-  for (uint32_t pass_us : {PASS_US, 3 * PASS_US}) {
-    for (uint32_t offset = 0; offset < pass_us; offset += pass_us / 10) {
-      SCOPED_TRACE(::testing::Message() << "pass " << pass_us << " us, offset " << offset << " us");
-      WireUart a(115200);
-      WireUart b(115200);
-      b.room = UARTBridgePipe::BLOCK_SIZE;
-      UARTBridgePipe pipe(&a, &b);
-      pipe.set_from_wire();
-      pipe.set_to_wire();
-      pipe.setup();
-      play(pipe, a, b, {first, second}, line_times({first, second}, 1000 + offset, T35_115200_US), pass_us);
-      ASSERT_EQ(sizes(b.writes), (std::vector<size_t>{256, 8}));
-      EXPECT_GE(b.write_us[1] - b.write_us[0], 22223 + T35_115200_US);
     }
   }
 }
@@ -895,12 +778,8 @@ TEST(UARTBridge, FrameLeavesInOneWriteToALineWithoutTxFifo) {
 TEST(UARTBridge, PushedBlockGoesOutWholeToALineThatCannotReportItsRoom) {
   // A pushed block has no driver buffer to wait in. It goes out in one write, so a second push right after it fits
   // behind it and is not dropped.
-  VirtualEnd a;
-  WireUart b(115200);
-  UARTBridgePipe pipe(&a, &b);
-  pipe.set_from_virtual(&a);
-  pipe.set_to_wire();
-  pipe.setup();
+  Link<VirtualEnd, WireUart> link(0, 115200, TO_WIRE);
+  auto &[a, b, pipe] = link;
   const auto first = frame(256);
   const auto second = frame(100, 0x80);
   a.inject_rx(first.data(), first.size());
@@ -953,8 +832,8 @@ TEST(UARTBridge, TwoVirtualEndsNeedNoLoop) {
   VirtualEnd a;
   VirtualEnd b;
   UARTBridge bridge(&a, &b);
-  bridge.set_virtual_a(&a);
-  bridge.set_virtual_b(&b);
+  bridge.set_virtual(0, &a);
+  bridge.set_virtual(1, &b);
   bridge.setup();
   EXPECT_TRUE(bridge.is_idle());
   const auto request = frame(8);
@@ -972,8 +851,8 @@ TEST(UARTBridge, PushForAVirtualDestinationThatIsNotConnectedIsDropped) {
   VirtualEnd b;
   b.connected = false;
   UARTBridge bridge(&a, &b);
-  bridge.set_virtual_a(&a);
-  bridge.set_virtual_b(&b);
+  bridge.set_virtual(0, &a);
+  bridge.set_virtual(1, &b);
   bridge.setup();
   const auto request = frame(8);
   a.inject_rx(request.data(), request.size());
@@ -984,8 +863,8 @@ TEST(UARTBridge, HardwareEndKeepsTheLoop) {
   WireUart a(9600);
   VirtualEnd b;
   UARTBridge bridge(&a, &b);
-  bridge.set_wire_a();
-  bridge.set_virtual_b(&b);
+  bridge.set_wire(0);
+  bridge.set_virtual(1, &b);
   bridge.setup();
   EXPECT_FALSE(bridge.is_idle());
 }

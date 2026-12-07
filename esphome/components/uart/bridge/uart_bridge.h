@@ -17,13 +17,16 @@ namespace esphome::uart {
 class UARTBridgePipe final : public UARTSink {
  public:
   static constexpr size_t BLOCK_SIZE = 256;
+  static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 
   UARTBridgePipe(UARTComponent *from, UARTComponent *to) : from_(from), to_(to) {}
 
+#ifdef USE_UART_RX_SINK
   template<size_t N> void set_from_virtual(VirtualUARTComponent<N> *from) {
     from->set_rx_sink(this);
     this->from_pushes_ = true;
   }
+#endif
   void set_to_virtual() { this->to_virtual_ = true; }
   void set_from_wire() { this->from_wire_ = true; }
   void set_to_wire() { this->to_wire_ = true; }
@@ -37,8 +40,7 @@ class UARTBridgePipe final : public UARTSink {
     // Read the clock again: a blocking write can take most of the block's wire time.
     return this->receive_(micros());
   }
-  /// Returns true while a block is collected, waits or goes out. now_us is read again after the write, as poll() reads
-  /// the clock again, so a destination in a test can move it on while it blocks.
+  /// Like poll(), with the time given.
   bool poll(const uint32_t &now_us) {
     this->send_(now_us);
     return this->receive_(now_us);
@@ -54,6 +56,11 @@ class UARTBridgePipe final : public UARTSink {
   bool paced_();
   size_t paced_room_(uint32_t now_us) const;
   bool receive_(uint32_t now_us);
+  // How long the source must stay quiet after the newest byte for the frame to end.
+  uint32_t rx_gap_us_() const { return this->batched_ ? this->batch_us_ : this->gap_us_; }
+  bool close_pass_(uint32_t since_pass_us) const;
+  // How long the block waits for the destination line before it may start.
+  uint32_t line_wait_us_(uint32_t now_us) const;
   void watch_after_cut_(uint32_t now_us);
   void collect_(uint32_t now_us);
   void clear_();
@@ -75,7 +82,7 @@ class UARTBridgePipe final : public UARTSink {
   uint32_t progress_us_{0};
   // When the last paced write returned; what the line sent since then fits again.
   uint32_t last_write_end_us_{0};
-  uint32_t drop_log_ms_{0};
+  RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
   // buf_[0, len_): the block going out (block_len_, sent_ written), then at most one pushed block behind it.
   uint16_t len_{0};
   uint16_t block_len_{0};
@@ -103,23 +110,18 @@ class UARTBridgePipe final : public UARTSink {
 /// Copies bytes both ways between two UARTs, a block at a time.
 class UARTBridge final : public Component {
  public:
-  UARTBridge(UARTComponent *a, UARTComponent *b) : a_to_b_(a, b), b_to_a_(b, a) {}
+  UARTBridge(UARTComponent *a, UARTComponent *b) : pipes_{{a, b}, {b, a}} {}
 
-  template<size_t N> void set_virtual_a(VirtualUARTComponent<N> *a) {
-    this->a_to_b_.set_from_virtual(a);
-    this->b_to_a_.set_to_virtual();
+  // end is 0 for A, 1 for B; pipes_[end] carries the bytes that end receives.
+#ifdef USE_UART_RX_SINK
+  template<size_t N> void set_virtual(uint8_t end, VirtualUARTComponent<N> *uart) {
+    this->pipes_[end].set_from_virtual(uart);
+    this->pipes_[end ^ 1].set_to_virtual();
   }
-  template<size_t N> void set_virtual_b(VirtualUARTComponent<N> *b) {
-    this->b_to_a_.set_from_virtual(b);
-    this->a_to_b_.set_to_virtual();
-  }
-  void set_wire_a() {
-    this->a_to_b_.set_from_wire();
-    this->b_to_a_.set_to_wire();
-  }
-  void set_wire_b() {
-    this->b_to_a_.set_from_wire();
-    this->a_to_b_.set_to_wire();
+#endif
+  void set_wire(uint8_t end) {
+    this->pipes_[end].set_from_wire();
+    this->pipes_[end ^ 1].set_to_wire();
   }
 
   void setup() override;
@@ -127,8 +129,7 @@ class UARTBridge final : public Component {
   void dump_config() override;
 
  protected:
-  UARTBridgePipe a_to_b_;
-  UARTBridgePipe b_to_a_;
+  UARTBridgePipe pipes_[2];
 };
 
 }  // namespace esphome::uart

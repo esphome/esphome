@@ -17,7 +17,6 @@ static constexpr uint32_t MIN_FRAME_GAP_US = 1750;
 // For a UART that hands over bytes in chunks.
 static constexpr uint32_t CHUNKED_FRAME_GAP_US = 50000;
 static constexpr uint32_t STALL_DROP_US = 1000000;
-static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 // Closer to a deadline than this, or while a FIFO is fed, the loop runs at full speed.
 static constexpr uint32_t FAST_WAIT_US = 20000;
 // While passes follow closely, collect_() tests the frame end before reading and times the newest byte from the
@@ -77,7 +76,7 @@ void UARTBridgePipe::send_(uint32_t now_us) {
     this->clear_();
     return;
   }
-  if (this->sent_ == 0 && this->new_frame_ && now_us - this->tx_start_us_ < this->tx_busy_us_ + this->to_gap_us_) {
+  if (this->line_wait_us_(now_us) != 0) {
     return;
   }
   size_t n = this->block_len_ - this->sent_;
@@ -125,8 +124,7 @@ bool UARTBridgePipe::paced_() {
 #endif
 }
 
-// What the line sent since the last paced write returned, rounded up, so its FIFO stays full: at least one byte, at
-// most one loop interval of line time. paced_write_room() counts whole ms and rounds down: too coarse for close passes.
+// The bytes the line sent since the last paced write returned, rounded up: at least one, at most one loop interval.
 size_t UARTBridgePipe::paced_room_(uint32_t now_us) const {
   const uint64_t span_us = std::min<uint64_t>(now_us - this->last_write_end_us_, App.get_loop_interval() * 1000ULL);
   const uint64_t char_bits_us = static_cast<uint64_t>(this->to_bits_) * US_PER_SEC;
@@ -150,18 +148,21 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
     this->clear_();
   }
   const bool busy = this->len_ != 0;
-  uint32_t wait = 0;
-  if (this->block_len_ == 0) {
-    wait = remaining(now_us - this->last_rx_us_, this->batched_ ? this->batch_us_ : this->gap_us_);
-  } else if (this->sent_ == 0 && this->new_frame_) {
-    wait = remaining(now_us - this->tx_start_us_, this->tx_busy_us_ + this->to_gap_us_);
-  }
-  if ((busy || this->cut_) && !this->stalled_ && wait < FAST_WAIT_US) {
-    this->fast_.start();
-  } else {
-    this->fast_.stop();
-  }
+  const uint32_t wait =
+      this->block_len_ == 0 ? remaining(now_us - this->last_rx_us_, this->rx_gap_us_()) : this->line_wait_us_(now_us);
+  this->fast_.set((busy || this->cut_) && !this->stalled_ && wait < FAST_WAIT_US);
   return busy;
+}
+
+bool UARTBridgePipe::close_pass_(uint32_t since_pass_us) const {
+  return since_pass_us < this->gap_us_ / (this->rx_early_ ? EARLY_RX_GAP_PARTS : CLOSE_PASS_GAP_PARTS);
+}
+
+uint32_t UARTBridgePipe::line_wait_us_(uint32_t now_us) const {
+  if (this->sent_ != 0 || !this->new_frame_) {
+    return 0;
+  }
+  return remaining(now_us - this->tx_start_us_, this->tx_busy_us_ + this->to_gap_us_);
 }
 
 // After a block cut at BLOCK_SIZE, until the next one is collected: if the source stays quiet for a frame gap past the
@@ -173,8 +174,7 @@ void UARTBridgePipe::watch_after_cut_(uint32_t now_us) {
     this->last_pass_us_ = now_us;
   }
   // As in collect_(): bytes found while passes follow closely came after the last look that found the source empty.
-  const bool close = since_pass_us < this->gap_us_ / (this->rx_early_ ? EARLY_RX_GAP_PARTS : CLOSE_PASS_GAP_PARTS);
-  if ((empty || close) && now_us - this->last_rx_us_ >= (this->batched_ ? this->batch_us_ : this->gap_us_)) {
+  if ((empty || this->close_pass_(since_pass_us)) && now_us - this->last_rx_us_ >= this->rx_gap_us_()) {
     this->cut_ = false;
   }
 }
@@ -198,16 +198,14 @@ void UARTBridgePipe::collect_(uint32_t now_us) {
     return;
   }
   const auto frame_ended = [this, now_us] {
-    return this->len_ == BLOCK_SIZE ||
-           (this->len_ != 0 && now_us - this->last_rx_us_ >= (this->batched_ ? this->batch_us_ : this->gap_us_));
+    return this->len_ == BLOCK_SIZE || (this->len_ != 0 && now_us - this->last_rx_us_ >= this->rx_gap_us_());
   };
   // While passes follow closely, test the frame end first so the next frame stays in the driver; after a longer
   // pass the waiting bytes may still belong to this frame.
   const uint32_t prev_pass_us = this->last_pass_us_;
   this->last_pass_us_ = now_us;
   const uint32_t since_pass_us = now_us - prev_pass_us;
-  const bool test_first = since_pass_us < this->gap_us_ / (this->rx_early_ ? EARLY_RX_GAP_PARTS : CLOSE_PASS_GAP_PARTS);
-  if (!test_first || !frame_ended()) {
+  if (!this->close_pass_(since_pass_us) || !frame_ended()) {
     const size_t have = this->from_->available();
     if (have != 0) {
       const size_t n = std::min(have, BLOCK_SIZE - this->len_);
@@ -272,26 +270,27 @@ void UARTBridgePipe::clear_() {
 }
 
 void UARTBridgePipe::drop_(size_t len, const LogString *why) {
-  const uint32_t now = App.get_loop_component_start_time();
-  if (this->drop_log_ms_ != 0 && now - this->drop_log_ms_ < DROP_LOG_INTERVAL_MS) {
+  if (!this->drop_log_.allow(App.get_loop_component_start_time())) {
     return;
   }
-  // A zero stamp would read as "never logged".
-  this->drop_log_ms_ = now == 0 ? 1 : now;
   ESP_LOGW(TAG, "%s, dropped %zu bytes", LOG_STR_ARG(why), len);
 }
 
 void UARTBridge::setup() {
-  this->a_to_b_.setup();
-  this->b_to_a_.setup();
-  if (!this->a_to_b_.needs_loop() && !this->b_to_a_.needs_loop()) {
+  bool needs_loop = false;
+  for (auto &pipe : this->pipes_) {
+    pipe.setup();
+    needs_loop |= pipe.needs_loop();
+  }
+  if (!needs_loop) {
     this->disable_loop();
   }
 }
 
 void UARTBridge::loop() {
-  this->a_to_b_.poll();
-  this->b_to_a_.poll();
+  for (auto &pipe : this->pipes_) {
+    pipe.poll();
+  }
 }
 
 void UARTBridge::dump_config() {
@@ -299,10 +298,10 @@ void UARTBridge::dump_config() {
                 "UART Bridge:\n"
                 "  A: %s, frame gap %" PRIu32 " us\n"
                 "  B: %s, frame gap %" PRIu32 " us",
-                this->a_to_b_.from_pushes() ? LOG_STR_LITERAL("virtual") : LOG_STR_LITERAL("polled"),
-                this->a_to_b_.frame_gap_us(),
-                this->b_to_a_.from_pushes() ? LOG_STR_LITERAL("virtual") : LOG_STR_LITERAL("polled"),
-                this->b_to_a_.frame_gap_us());
+                this->pipes_[0].from_pushes() ? LOG_STR_LITERAL("virtual") : LOG_STR_LITERAL("polled"),
+                this->pipes_[0].frame_gap_us(),
+                this->pipes_[1].from_pushes() ? LOG_STR_LITERAL("virtual") : LOG_STR_LITERAL("polled"),
+                this->pipes_[1].frame_gap_us());
 }
 
 }  // namespace esphome::uart
