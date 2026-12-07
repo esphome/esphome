@@ -291,8 +291,8 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
       }
 
       if (!param->write.is_prep) {
-        if (this->on_write_callback_) {
-          (*this->on_write_callback_)(this->value_, param->write.conn_id);
+        if (this->on_write_callback_.fn_ != nullptr) {
+          this->on_write_callback_.call(this->value_, param->write.conn_id);
         }
       }
 
@@ -304,8 +304,8 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
       if (this->value_.empty())
         break;
       if (param->exec_write.exec_write_flag == ESP_GATT_PREP_WRITE_EXEC) {
-        if (this->on_write_callback_) {
-          (*this->on_write_callback_)(this->value_, param->exec_write.conn_id);
+        if (this->on_write_callback_.fn_ != nullptr) {
+          this->on_write_callback_.call(this->value_, param->exec_write.conn_id);
         }
       }
       esp_err_t err = esp_ble_gatts_send_response(gatts_if, param->exec_write.conn_id, param->exec_write.trans_id,
