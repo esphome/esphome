@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string>
 #include <cstring>
+#include <utility>
 #include <mqtt_client.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
