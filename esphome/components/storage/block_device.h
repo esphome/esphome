@@ -134,6 +134,15 @@ class BlockDevice {
   /// Changes each time media is inserted or removed, so a user can tell that its cached state is stale.
   uint16_t get_media_generation() const { return this->media_generation_; }
   DeviceMutex &mutex() { return this->mutex_; }
+  /// True when the calling task holds mutex(), so a transfer now would fail with STORAGE_ERROR_BUSY.
+  bool held_by_caller() {
+    // Fails only when another task holds it
+    if (!this->mutex_.try_lock())
+      return false;
+    const bool held = this->mutex_.depth() > 1;
+    this->mutex_.unlock();
+    return held;
+  }
 
  protected:
   virtual StorageError device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) = 0;
